@@ -2,8 +2,8 @@
 //! sections and the player's multiplier.
 //!
 //! * breaks and outros dim the sky, the beat sun and the grid;
-//! * builds gather rings into the beat sun, faster towards the end, and the
-//!   last beat before a drop goes dark;
+//! * the four bars before a drop gather rings into the beat sun, faster
+//!   towards the end, and the last beat goes dark;
 //! * a drop opens with a wave across the floor and light beams; the
 //!   multiplier lights one to four pairs of them, and the last drop is
 //!   brighter.
@@ -27,7 +27,7 @@ const EYE: [f32; 3] = [0.0, 1.6, 0.0];
 pub struct Show {
     /// Brightness of the sky, beat sun and grid (1 = as without a show).
     pub level: f32,
-    /// Progress through a build, 0..=1 (0 elsewhere).
+    /// Progress through the run-up to a drop, 0..=1 (0 elsewhere).
     pub gather: f32,
     /// Beats since the current drop began; None outside drops.
     pub drop: Option<f32>,
@@ -68,6 +68,8 @@ fn rest(s: Section) -> f32 {
 
 /// Beats a section takes to settle to its brightness (a drop is at once).
 const SETTLE: f64 = 4.0;
+/// Beats before a drop in which the rings gather.
+const RUN_UP: f64 = 16.0;
 /// Brightness in the last beat before a drop.
 const DARK: f32 = 0.25;
 /// Beats the light beams take to fade out after a drop.
@@ -114,8 +116,8 @@ impl ShowTrack {
                     show.beams = power(i - 1) * (1.0 - smooth(since / BEAMS_OUT));
                 }
             }
-            if s.section == Section::Build {
-                show.gather = (since / (s.end - s.start)).clamp(0.0, 1.0) as f32;
+            if next == Some(Section::Drop) {
+                show.gather = (1.0 - left / RUN_UP.min(s.end - s.start)).clamp(0.0, 1.0) as f32;
             }
             // Dark over the last beat, so that the drop opens the lights.
             if next == Some(Section::Drop) && left < 1.5 {
@@ -140,6 +142,8 @@ const PAIRS: [[(f32, f32); 2]; 4] = [
     [(70.0, -2.0), (58.0, 58.0)],
     [(27.0, 33.0), (44.0, 70.0)],
 ];
+/// Stacked spans of one beam, so that its ends fade instead of stopping.
+const TAPER: [(f32, f32); 4] = [(0.0, 1.0), (0.08, 0.95), (0.18, 0.88), (0.30, 0.80)];
 /// Distance of the beams from the eye, metres.
 const BEAM_M: f32 = 32.0;
 /// Swing of a beam's top, degrees each way, over 16 beats.
@@ -188,13 +192,17 @@ pub fn draw(scene: &mut Scene, show: &Show, beat: f64, heat: f32, pulse: f32, co
     if show.beams > 0.0 {
         for (k, [foot, top]) in PAIRS.into_iter().enumerate() {
             let lit = (1.0 + 3.0 * heat - k as f32).clamp(0.0, 1.0);
-            let level = lit * show.beams * (0.07 + 0.07 * pulse) * gain;
+            let level = lit * show.beams * (0.09 + 0.08 * pulse) * gain;
             if level <= 0.002 {
                 continue;
             }
             let swing = SWING * ((beat / 16.0 + 0.25 * k as f64).fract() as f32 * std::f32::consts::TAU).sin();
             for side in [-1.0, 1.0] {
-                far_beam(scene, point(side * foot.0, foot.1), point(side * (top.0 + swing), top.1), 1.1, colour, level);
+                let (a, b) = (point(side * foot.0, foot.1), point(side * (top.0 + swing), top.1));
+                for (from, to) in TAPER {
+                    let at = |u: f32| [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * u);
+                    far_beam(scene, at(from), at(to), 0.9, colour, level / TAPER.len() as f32);
+                }
             }
         }
     }
@@ -236,6 +244,10 @@ mod tests {
         assert_eq!(t.at(-4.0), t.at(0.0), "count-in");
         assert!(t.at(18.0).gather < t.at(30.0).gather);
         assert!(t.at(31.5).level < 0.3, "dark before the drop");
+        // A verse leading into a drop gathers too; a build leading elsewhere does not.
+        let t2 = ShowTrack::new(&[vec![Build; 4], vec![Verse; 8], vec![Drop; 4]].concat());
+        assert_eq!((t2.at(15.0).gather, t2.at(30.0).gather), (0.0, 0.0));
+        assert!(t2.at(40.0).gather > 0.4);
         let drop = t.at(32.0);
         assert_eq!((drop.drop, drop.beams, drop.gather), (Some(0.0), 1.0, 0.0));
         assert!(drop.level > 1.0);
@@ -269,7 +281,7 @@ mod tests {
             draw(&mut s, &show, 40.0, heat_for(m), 0.0, [1.0; 3], 1.0);
             s.lists[MeshId::Beam as usize].len()
         };
-        assert_eq!([1, 2, 4, 8].map(count), [2, 4, 6, 8]);
+        assert_eq!([1, 2, 4, 8].map(count), [2, 4, 6, 8].map(|n| n * TAPER.len()));
     }
 
     #[test]
@@ -302,7 +314,7 @@ mod tests {
             let beat = f64::from(b) * 0.1;
             let mut s = Scene::default();
             draw(&mut s, &t.at(beat), beat, 1.0, 1.0, [1.0, 0.4, 0.2], 1.0);
-            assert!(s.len() <= 40, "beat {beat}: {}", s.len());
+            assert!(s.len() <= 64, "beat {beat}: {}", s.len());
             assert!(s.lists.iter().flatten().all(|i| i.pos.iter().chain(&i.scale).chain(&i.rot).chain(&i.color).all(|v| v.is_finite())));
         }
     }

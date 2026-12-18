@@ -112,8 +112,12 @@ Decides: the open tuning calls (Expert pip radius, TUBE_RADIUS 0.30 m, HOLD_ONSE
    - FADE: notes shrink away before their beat. Fun, or too early? (Shown until 40% of the approach, gone at 72%: `modifier::fade_visibility`.)
    - 1 LIFE: one miss ends the run. Clear why it ended?
    - Are the chip and the three medal icons beside the stars understandable without words?
+13. **Light show.** Play Ember Relay on Normal and keep the combo past 60, then miss a few on purpose.
+   - Do the build, the dark beat and the drop feel like the music? Is the dark beat too much?
+   - Do you notice the beams lighting as the multiplier rises and going out when you lose it?
+   - Do beams or the floor wave ever distract from targets? Any discomfort from the slow swing?
 
-Closes: run modifiers, chart patterns, judge overlay, Expert pips, Hard holds/HOLD_ONSET, fast hold tracking, offset +80/refresh 120, assist (both lines), HUD depth, HUD height, worker 3 §8 pass, juice pass, target glow and mines, arena pulse, count-in, fail fade, Easy lane bias.
+Closes: light show, run modifiers, chart patterns, judge overlay, Expert pips, Hard holds/HOLD_ONSET, fast hold tracking, offset +80/refresh 120, assist (both lines), HUD depth, HUD height, worker 3 §8 pass, juice pass, target glow and mines, arena pulse, count-in, fail fade, Easy lane bias.
 
 ## D. Menus, song select and results (10 min)
 
