@@ -1,8 +1,9 @@
 //! Background song preparation: every catalogue song's schedule, tempo map,
 //! charts and preview point are generated on a worker thread at start-up so
 //! menus and song starts never hitch the XR frame loop. Prepared songs are
-//! kept for the whole session, which also guarantees the audio callback never
-//! drops the last reference to a schedule (see `transport`).
+//! kept for the whole session; practice-tempo builds (on demand, at most
+//! two) may be dropped, which is safe because `transport` keeps every
+//! schedule the mixer holds and frees it on the game thread.
 
 use std::collections::VecDeque;
 use std::sync::mpsc::{channel, Receiver};
@@ -190,6 +191,9 @@ impl SongBank {
     pub fn get_at(&self, i: usize, speed_pct: u32) -> Option<Arc<Prepared>> {
         if speed_pct == 100 {
             return self.get(i);
+        }
+        if i >= self.songs.len() {
+            return None;
         }
         let id = spec_at(i).id;
         self.practice.iter().find(|p| p.speed_pct == speed_pct && p.spec.id == id).cloned()

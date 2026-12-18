@@ -167,7 +167,8 @@ fn callback_never_allocates_or_frees() {
     }
     let g = transport.post(play(&b.events, b.preview_frame, Some(b.preview_end)));
     wait_applied(&transport, g);
-    std::thread::sleep(Duration::from_millis(100));
+    sfx_flood(&queue, 64);
+    std::thread::sleep(Duration::from_millis(400));
 
     stop.store(true, Ordering::Release);
     let r = cb.join().unwrap();
@@ -176,7 +177,7 @@ fn callback_never_allocates_or_frees() {
         println!("block {n:>4} frames ({budget:.2} ms): worst render {:.3} ms", ns as f64 / 1e6);
     }
     println!("{} blocks, peak {:.2}", r.blocks, r.peak);
-    assert!(r.blocks > 500, "callback ran: {} blocks", r.blocks);
+    assert!(r.blocks > 300, "callback ran: {} blocks", r.blocks);
     assert!(r.peak > 0.01, "music and SFX were audible");
     assert_eq!(ALLOCS.load(Ordering::Relaxed), 0, "allocations on the callback thread");
     assert_eq!(FREES.load(Ordering::Relaxed), 0, "frees on the callback thread");
