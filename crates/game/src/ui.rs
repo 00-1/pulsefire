@@ -177,6 +177,17 @@ impl<A: Copy + PartialEq> Layout<A> {
     }
 }
 
+/// Text size for a button: large buttons get heading text, slim rows small.
+pub fn button_px(r: Rect) -> f32 {
+    if r.hh > 0.05 {
+        HEAD_PX
+    } else if r.hh >= 0.035 {
+        BODY_PX
+    } else {
+        SMALL_PX
+    }
+}
+
 /// Per-button visual state supplied by the caller.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ButtonState {
@@ -260,7 +271,7 @@ pub fn render<A: Copy + PartialEq>(
         } else {
             TEXT
         };
-        let px = if b.rect.hh > 0.05 { HEAD_PX } else { BODY_PX };
+        let px = button_px(b.rect);
         let label = Label {
             text: b.text.clone(),
             x: b.rect.x,

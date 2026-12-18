@@ -520,20 +520,20 @@ impl FrontEnd {
                 Some(r) if r.plays > 0 => {
                     let fc = if r.full_combo { " FC" } else { "" };
                     let nf = if r.no_fail { " NF" } else { "" };
-                    l.label(format!("{}{}{}", r.grade.label(), fc, nf), x, -0.125, ui::SMALL_PX, Align::Centre, ui::GOLD);
-                    l.label(pct(r.acc_bp), x, -0.17, ui::SMALL_PX, Align::Centre, ui::DIM);
+                    l.label(format!("{}{}{}", r.grade.label(), fc, nf), x, -0.115, ui::SMALL_PX, Align::Centre, ui::GOLD);
+                    l.label(pct(r.acc_bp), x, -0.172, ui::SMALL_PX, Align::Centre, ui::DIM);
                 }
                 _ if d == Difficulty::Expert && unlocked && !open => {
-                    l.label("CLEAR HARD", x, -0.125, ui::SMALL_PX, Align::Centre, ui::DIM)
+                    l.label("CLEAR HARD", x, -0.115, ui::SMALL_PX, Align::Centre, ui::DIM)
                 }
-                _ => l.label("-", x, -0.125, ui::SMALL_PX, Align::Centre, ui::DIM),
+                _ => l.label("-", x, -0.115, ui::SMALL_PX, Align::Centre, ui::DIM),
             }
         }
         let nf = if self.no_fail { "NO-FAIL ON" } else { "NO-FAIL OFF" };
         let nf_look = if self.no_fail { ButtonLook::Selected } else { ButtonLook::Normal };
-        l.button(Act::NoFail, Rect::new(-0.40, -0.29, 0.58, 0.1), nf, unlocked, nf_look);
+        l.button(Act::NoFail, Rect::new(-0.40, -0.305, 0.58, 0.1), nf, unlocked, nf_look);
         let can_play = unlocked && progress::difficulty_unlocked(p, s, self.difficulty);
-        l.button(Act::Start, Rect::new(0.34, -0.29, 0.56, 0.13), "PLAY", can_play, ButtonLook::Primary);
+        l.button(Act::Start, Rect::new(0.34, -0.305, 0.56, 0.13), "PLAY", can_play, ButtonLook::Primary);
         l.button(Act::Back, Rect::new(-0.62, -0.435, 0.26, 0.07), "BACK", true, ButtonLook::Normal);
         l
     }
@@ -590,8 +590,8 @@ impl FrontEnd {
             l.label("FAILED", -0.45, -0.04, ui::HEAD_PX, Align::Centre, ui::WARN);
         }
         let x = -0.20;
-        l.label("SCORE", x, 0.42, ui::SMALL_PX, Align::Left, ui::DIM);
-        l.label(format!("{}", r.score), x, 0.37, ui::HEAD_PX * 1.3, Align::Left, [1.0, 1.0, 1.0]);
+        l.label("SCORE", x, 0.43, ui::SMALL_PX, Align::Left, ui::DIM);
+        l.label(format!("{}", r.score), x, 0.365, ui::HEAD_PX * 1.3, Align::Left, [1.0, 1.0, 1.0]);
         l.label(format!("ACCURACY  {}", pct(r.acc_bp)), x, 0.22, ui::BODY_PX, Align::Left, ui::TEXT);
         l.label(format!("MAX COMBO {}", r.max_combo), x, 0.15, ui::BODY_PX, Align::Left, ui::TEXT);
         let mut badges = Vec::new();
@@ -868,7 +868,8 @@ mod tests {
                 assert!(lab.y <= l.h / 2.0 && lab.y - 7.0 * lab.px >= -l.h / 2.0, "'{}' off panel vertically", lab.text);
             }
             for b in &l.buttons {
-                let w = crate::font::text_width(&b.text) as f32 * if b.rect.hh > 0.05 { ui::HEAD_PX } else { ui::BODY_PX };
+                let w = crate::font::text_width(&b.text) as f32 * ui::button_px(b.rect);
+                assert!(7.0 * ui::button_px(b.rect) <= b.rect.hh * 2.0, "button '{}' text too tall", b.text);
                 assert!(w <= b.rect.hw * 2.0 + 1e-3, "button '{}' text too wide", b.text);
                 assert!(b.rect.x.abs() + b.rect.hw <= l.w / 2.0 + 1e-3 && b.rect.y.abs() + b.rect.hh <= l.h / 2.0 + 1e-3);
             }
