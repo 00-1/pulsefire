@@ -1,0 +1,372 @@
+#!/usr/bin/env python3
+"""Reads a saved `adb logcat -s pulsefire` and reports what a headset session
+shows: one row per song played, then each logcat check of
+docs/OWNER_HEADSET_PASS.md as PASS, FAIL, LOOK or NOT SEEN.
+
+    tools/headset_log.py pf-session.log
+    tools/headset_log.py --self-test     (CI: sample log, and every line format
+                                          below still exists in the Rust source)
+
+NOT SEEN means the log has no evidence either way, not that something broke.
+"""
+import pathlib
+import re
+import statistics
+import sys
+
+# Line formats exactly as the Rust source writes them; each `{}` is captured.
+FORMATS = {
+    "start": "pulsefire {} ({}) starting",
+    "exit": "pulsefire exited",
+    "fatal": "fatal: {e}",
+    "panic": "panic: {info}",
+    "thread": "thread {tid} {name}: {r:?}",
+    "swap": "swapchain ready in {:.1} ms",
+    "renderer": "renderer: colour {:?} depth {:?} msaa 4x fdm {fdm}",
+    "glow": "sky and glow passes: {soft}",
+    "poll": "input: polling every {period_ms} ms (debug.pulsefire.input)",
+    "refresh": "display refresh rate now {hz} Hz",
+    "recentred": "recentred: yaw {:.1} deg at ({:.2}, {:.2})",
+    "norecentre": "recentre on start: no recentre after {START_RECENTRE_WAIT_SECS} s",
+    "presence": "user present: {}",
+    "pcm": "haptic pcm rate L {} R {} Hz{}",
+    "buzz": "haptic pcm hand {h}: {result:?}, consumed {consumed}, switching to buzz",
+    "route": "audio route: device {device_id} type {t} -> {}",
+    "routefail": "audio route lookup failed: {e}",
+    "reopen": "audio reopen took {:.1} ms",
+    "never": "audio never anchors after {MAX_STALL_REOPENS} reopens",
+    "source": "audio clock source {:?} -> {:?}",
+    "gap": "audio anchor missing for over {GAP_PAUSE_SECS} s mid-song",
+    "wrap": "section wrap {}: play rebuilt in {} us",
+    "pace": "best pace: {} in {:.1} ms",
+    "unplayable": "replay {} not playable: {:?}",
+    "savefail": "profile save failed: {e}",
+    "saveskip": "profile save skipped",
+    "lost": "lost {} XR events",
+    # Parts of the two statistics lines.
+    "frame": "perf {:.0}Hz frame p50 {:.2} p99 {:.2} max {:.2}ms missed {}/{}",
+    "cpu": "cpu p50 {:.2} p99 {:.2}ms",
+    "gpu": "gpu p50 {:.2} p99 {:.2}ms",
+    "display": "edge->display p50 {:.1} p99 {:.1}ms",
+    "sync": "edge->sync p50 {:.1} p99 {:.1}ms",
+    "cb": "cb p99 {:.2} max {:.2}ms over {}",
+    "fov": " | fov {}",
+    "clamp": "edge clamp {}",
+    "notif": "notif cpu {} gpu {}",
+    "state": "audio state {:?} {:?} xruns {} grows {}",
+    "clock": "clock resid max {:.2}ms resets {}",
+    "split": "split max {:.2}ms",
+    "pause": "run pause",
+    "resume": "run resume",
+    "quit": "run quit",
+    "run": "run start kind={} song={song} diff={}",
+    "end": "run end cleared={} grade={}",
+}
+
+
+def to_regex(fmt):
+    parts = re.split(r"\{[^}]*\}", fmt)
+    # A field runs to the next literal; a last one is a word, or the rest of
+    # the line for messages.
+    out = "(.*?)".join(re.escape(p) for p in parts[:-1])
+    last = r"(.*)" if fmt.startswith(("fatal", "panic", "audio route")) else r"(\S*)"
+    out += (last if not parts[-1] else "(.*?)") + re.escape(parts[-1]) if len(parts) > 1 else re.escape(parts[0])
+    return re.compile(out)
+
+
+RE = {k: to_regex(v) for k, v in FORMATS.items()}
+TAG = re.compile(r"\b[VDIWEF][/ ]pulsefire\s*(?:\(\s*\d+\))?\s*: (.*)")
+# Percentiles in a perf line cover the last 600 frames: 5 to 8 s, one line a second.
+WARM_UP = 8
+
+
+def num(x):
+    try:
+        return float(x)
+    except ValueError:
+        return float("nan")
+
+
+def grown(old, new):
+    """Increase of a cumulative counter that restarts with its stream or app."""
+    return new - old if old is not None and new >= old else (0 if old is None else new)
+
+
+class Log:
+    def __init__(self, lines):
+        self.hits = {k: [] for k in FORMATS}
+        self.runs, self.launches, self.errors = [], [], []
+        self.lines = 0
+        self.run, self.live, self.warm = None, False, 0
+        self.missed = self.frames = self.xruns = self.over = None
+        self.xruns_total = 0
+        for raw in lines:
+            m = TAG.search(raw)
+            if m:
+                self.lines += 1
+                self.line(m.group(1).rstrip())
+
+    def line(self, s):
+        got = {k: m.groups() for k, r in RE.items() if (m := r.search(s))}
+        for k, g in got.items():
+            self.hits[k].append(g)
+        if "VK_ERROR" in s or "ERROR_" in s and not s.startswith("perf"):
+            self.errors.append(s)
+        if "start" in got:
+            self.close("app restarted")
+            self.launches.append({"build": got["start"][1], "glow": "on", "poll": "off"})
+            self.missed = self.frames = self.xruns = self.over = None
+        here = self.launches[-1] if self.launches else {"build": "?", "glow": "on", "poll": "off"}
+        if "glow" in got:
+            here["glow"] = "on" if got["glow"][0] == "true" else "off"
+        if "poll" in got:
+            here["poll"] = got["poll"][0] + "ms"
+        if "run" in got:
+            self.close("restarted")
+            words = dict(w.split("=", 1) for w in s.split() if "=" in w)
+            self.run = {**words, **here, "perf": [], "missed": 0, "frames": 0, "xruns": 0, "over": 0, "end": "log ends", "launch": len(self.launches)}
+            self.runs.append(self.run)
+            self.live, self.warm = True, WARM_UP
+        if "pause" in got:
+            self.live = False
+        if "resume" in got:
+            self.live, self.warm = True, WARM_UP
+        if "quit" in got:
+            self.close("quit")
+        if "end" in got:
+            if self.run:
+                self.run.update(w.split("=", 1) for w in s.split() if "=" in w)
+            self.close("cleared" if got["end"][0] == "1" else "failed")
+        if "frame" in got:
+            self.perf(got)
+        if "state" in got:
+            x = num(got["state"][2])
+            d = grown(self.xruns, x)
+            self.xruns, self.xruns_total = x, self.xruns_total + d
+            if self.run:
+                self.run["xruns"] += d
+
+    def perf(self, got):
+        f = [num(x) for x in got["frame"]]
+        missed, frames = grown(self.missed, f[4]), grown(self.frames, f[5])
+        self.missed, self.frames = f[4], f[5]
+        over = grown(self.over, num(got["cb"][2])) if "cb" in got else 0
+        if "cb" in got:
+            self.over = num(got["cb"][2])
+        if not (self.run and self.live):
+            return
+        r = self.run
+        r["missed"] += missed
+        r["frames"] += frames
+        r["over"] += over
+        if self.warm > 0:
+            self.warm -= 1
+            return
+        row = {"hz": f[0], "frame": f[2]}
+        for k in ("cpu", "gpu", "display", "sync"):
+            if k in got:
+                row[k] = (num(got[k][0]), num(got[k][1]))
+        row["fov"] = got["fov"][0] if "fov" in got else "?"
+        r["perf"].append(row)
+
+    def close(self, how):
+        if self.run:
+            self.run["end"] = how
+        self.run, self.live = None, False
+
+
+def mid(rows, key, i):
+    v = [r[key][i] for r in rows if key in r]
+    return statistics.median(v) if v else None
+
+
+def top(rows, key, i):
+    return max((r[key][i] for r in rows if key in r), default=None)
+
+
+def show(x, digits=1):
+    return "-" if x is None else f"{x:.{digits}f}"
+
+
+def run_table(log):
+    head = ["#", "song", "diff", "kind", "Hz", "fov", "glow", "poll", "missed", "gpu p50", "gpu p99", "cpu p99", "tap>app", "tap>eye", "xruns", "hit ms", "end"]
+    rows = [head]
+    for i, r in enumerate(log.runs, 1):
+        p = r["perf"]
+        hz = statistics.median(x["hz"] for x in p) if p else None
+        hit = f"{float(r['mean_ms']):+.0f}/{float(r['sd_ms']):.0f}" if "mean_ms" in r else "-"
+        end = " ".join([r["end"]] + ([r["grade"], r["acc"] + "%"] if "grade" in r else []))
+        rows.append([str(i), r["song"], r["diff"], r["kind"], show(hz, 0), p[-1]["fov"] if p else "-", r["glow"], r["poll"],
+                     f"{r['missed']:.0f}/{r['frames']:.0f}", show(mid(p, "gpu", 0)), show(top(p, "gpu", 1)), show(top(p, "cpu", 1)),
+                     "/".join(show(mid(p, "sync", k), 0) for k in (0, 1)), "/".join(show(mid(p, "display", k), 0) for k in (0, 1)),
+                     f"{r['xruns']:.0f}", hit, end])
+    w = [max(len(r[c]) for r in rows) for c in range(len(head))]
+    return "\n".join("  ".join(x.ljust(n) for x, n in zip(r, w)).rstrip() for r in rows)
+
+
+def checks(log):
+    h, out = log.hits, []
+
+    def add(block, verdict, text):
+        out.append((block, verdict, text))
+
+    def seen(key, block, text, ok=lambda g: True, bad="FAIL"):
+        """PASS if every line is ok, `bad` if one is not, NOT SEEN without any."""
+        g = h[key]
+        if not g:
+            return add(block, "NOT SEEN", text)
+        wrong = [x for x in g if not ok(x)]
+        add(block, bad if wrong else "PASS", f"{text}: {len(g)} seen" + (f", {len(wrong)} not as expected, first {' '.join(wrong[0])}" if wrong else f", last {' '.join(g[-1]).strip()}"))
+
+    def never(key, block, text, bad="FAIL"):
+        g = h[key]
+        add(block, bad if g else "PASS", text + (f": {len(g)} times, first {' '.join(map(str, g[0])).strip()}" if g else ": none in the log"))
+
+    never("panic", "E4", "panics")
+    fatal = [g for g in h["fatal"] if "injected" not in g[0]]
+    add("E4", "FAIL" if fatal else "PASS", f"fatal errors: {fatal[0][0] if fatal else 'none in the log'}")
+    if log.errors:
+        add("E4", "FAIL", f"{len(log.errors)} Vulkan or OpenXR error lines, first: {log.errors[0]}")
+    seen("swap", "A1", "swapchain ready (ms)")
+    seen("renderer", "A1", "renderer formats, fdm true = foveation available", lambda g: g[2] == "true", "LOOK")
+    seen("thread", "A1", "thread priorities", lambda g: g[2] == "SUCCESS")
+    seen("recentred", "A1", "recentred (yaw)")
+    never("norecentre", "E2", "RECENTRE ON START timed out", "LOOK")
+    seen("route", "B1", "audio route")
+    never("routefail", "B1", "audio route lookup failed")
+    seen("pcm", "C6", "haptic PCM rate above 0 on both hands", lambda g: num(g[0]) > 0 and num(g[1]) > 0, "LOOK")
+    never("buzz", "C6", "haptics fell back to buzz", "LOOK")
+    seen("presence", "E3", "headset on/off events")
+
+    played = [r for r in log.runs if r["kind"] in ("song", "section") and r["perf"]]
+    for hz in (72, 90, 120):
+        runs = [r for r in played if abs(statistics.median(x["hz"] for x in r["perf"]) - hz) < 3]
+        if not runs:
+            if hz != 72:
+                add("A4", "NOT SEEN", f"a song at {hz} Hz")
+            continue
+        missed, frames = sum(r["missed"] for r in runs), sum(r["frames"] for r in runs)
+        share = 100 * missed / max(frames, 1)
+        add("A4", "PASS" if share <= 0.1 else "FAIL", f"{hz} Hz: {missed:.0f} of {frames:.0f} frames missed ({share:.2f}%, goal 0.1%) in {len(runs)} runs")
+        gpu = max((g for r in runs if (g := top(r["perf"], "gpu", 1)) is not None), default=None)
+        budget = {72: 10.5, 90: 8.5, 120: 6.5}[hz]
+        if gpu is None or gpu == 0:
+            add("A5", "NOT SEEN", f"{hz} Hz: GPU times")
+        else:
+            add("A5", "PASS" if gpu <= budget else "FAIL", f"{hz} Hz: worst GPU p99 {gpu:.1f} ms (budget {budget} ms)")
+    if h["sync"]:
+        add("A4", "LOOK", "tap>app and tap>eye (p50/p99, ms) are in the table: compare runs that differ only in poll")
+    never("clamp", "A4", "trigger times outside the sync interval", "LOOK")
+    over = sum(r["over"] for r in log.runs)
+    if h["cb"]:
+        add("A4", "FAIL" if over else "PASS", f"audio callbacks over budget while playing: {over:.0f}")
+    if h["state"]:
+        add("A4", "LOOK" if log.xruns_total else "PASS", f"audio xruns: {log.xruns_total:.0f}")
+        shared = [g for g in h["state"] if g[1] != "Exclusive"]
+        add("B3", "LOOK" if shared else "PASS", f"exclusive audio stream: {len(h['state']) - len(shared)} of {len(h['state'])} reports")
+    if h["clock"]:
+        resid = max(num(g[0]) for g in h["clock"])
+        add("B3", "PASS" if resid <= 2 else "LOOK", f"audio clock residual max {resid:.2f} ms (goal 2 ms)")
+    if h["split"]:
+        split = max(num(g[0]) for g in h["split"])
+        add("B3", "PASS" if split <= 2 else "LOOK", f"audio clock split max {split:.2f} ms (goal 2 ms)")
+    never("source", "B3", "audio clock source switches", "LOOK")
+    never("gap", "B3", "songs paused by a lost audio clock")
+    never("never", "B7", "audio given up")
+    if h["notif"]:
+        add("A4", "LOOK", f"thermal or performance warnings: cpu, gpu level {' '.join(h['notif'][-1])} at the end")
+    if h["wrap"]:
+        worst = max(num(g[1]) for g in h["wrap"])
+        add("D7", "PASS" if worst <= 1500 else "FAIL", f"section wrap rebuild: worst {worst:.0f} us (limit 1500)")
+    else:
+        add("D7", "NOT SEEN", "SECTION loop")
+    seen("pace", "D13", "best pace loaded (ms)", lambda g: g[0] == "ready", "LOOK")
+    never("unplayable", "D6", "replays refused", "LOOK")
+    never("savefail", "-", "profile save failures")
+    never("saveskip", "-", "profile saves skipped", "LOOK")
+    never("lost", "E3", "lost XR events", "LOOK")
+    return out
+
+
+def report(text):
+    log = Log(text.splitlines())
+    if not log.lines:
+        return "No pulsefire lines. Capture with: adb logcat -s pulsefire > pf-session.log"
+    builds = ", ".join(dict.fromkeys(x["build"] for x in log.launches)) or "unknown (start line missing)"
+    out = [f"{log.lines} lines, {len(log.launches)} launches, build {builds}", ""]
+    if log.runs:
+        out += ["Runs (gpu/cpu p99 worst, the rest medians, ms; first 8 s of each run left out of both)", run_table(log), ""]
+    else:
+        out += ["No runs in the log (builds before the `run start` line do not write them).", ""]
+    order = ["FAIL", "LOOK", "PASS", "NOT SEEN"]
+    for block, verdict, text in sorted(checks(log), key=lambda c: order.index(c[1])):
+        out.append(f"{verdict:<9}{block:<4}{text}")
+    return "\n".join(out)
+
+
+def sample():
+    """A two-launch session: a clean 90 Hz song, then a slow paused 120 Hz one."""
+    out = []
+
+    def say(s):
+        out.append(f"12-18 21:20:21.123  4242  4250 I pulsefire: {s}")
+
+    def second(hz, n, missed, gpu, fov=2):
+        say(f"perf {hz}Hz frame p50 11.11 p99 11.30 max 22.20ms missed {missed}/{n} | cpu p50 2.10 p99 3.40ms | gpu p50 5.00 p99 {gpu:.2f}ms"
+            " | edge->display p50 41.0 p99 49.0ms | audio 48000 burst 96 buf 192 excl xruns 0 sfxdrop 0 lat 9ms anchor 4ms cb p99 0.30 max 0.60ms over 0"
+            f" | edge->sync p50 6.0 p99 11.0ms | fov {fov}")
+
+    def audio(xruns):
+        say(f"audio state Started Exclusive xruns {xruns} grows 0 epoch 1 written-rendered 96fr buffer 192 sfx dropped 0 waits 0 timeouts 0 max 0ns output latency ~9.0ms"
+            " | clock resid max 0.80ms resets 0 rejected 0 stale 0 | src ts switches 0 ts age max 12ms cb lat 9.0ms jump max 0.10ms split max 0.40ms | anchor true | xr->mono Some(0)")
+
+    say("pulsefire 0.1.0 (3af3447aa) starting")
+    say("thread 4250 app main: SUCCESS")
+    say("recentred: yaw -12.0 deg at (0.10, -0.20)")
+    say("run start kind=song song=glasswork diff=normal speed=100 mod=none assist=0 seated=0 input_ms=0 visual_ms=0")
+    for i in range(30):
+        second(90, 900 + 90 * i, 3, 20.0 if i < 5 else 6.0)  # the menu's GPU peak is still in the window
+    audio(0)
+    say("run end cleared=1 grade=S acc=96.10 score=12345 perfect=90 great=8 good=2 miss=0 mine=0 stray=1 mean_ms=4.2 sd_ms=11.0")
+    say("pulsefire exited")
+    say("pulsefire 0.1.0 (3af3447aa) starting")
+    say("sky and glow passes: false")
+    say("run start kind=song song=glasswork diff=hard speed=100 mod=fade assist=0 seated=0 input_ms=0 visual_ms=0")
+    for i in range(20):
+        second(120, 120 * (i + 1), i, 7.0)
+    say("run pause")
+    second(120, 2520, 400, 7.0)
+    say("run resume")
+    for i in range(20):
+        second(120, 2640 + 120 * i, 400, 7.0)
+    audio(0)
+    audio(2)
+    say("run quit")
+    out.append("12-18 21:20:21.123  4242  4250 I other: panic: not ours")
+    return "\n".join(out)
+
+
+def self_test():
+    src = "".join(p.read_text() for p in (pathlib.Path(__file__).parent.parent / "crates/quest/src").rglob("*.rs"))
+    gone = [f for f in FORMATS.values() if f not in src]
+    assert not gone, f"log lines no longer in the source: {gone}"
+    log = Log(sample().splitlines())
+    a, b = log.runs
+    assert (a["end"], a["grade"], a["missed"], a["glow"]) == ("cleared", "S", 0, "on"), a
+    assert top(a["perf"], "gpu", 1) == 6.0, "the menu's seconds are left out"
+    assert (b["end"], b["missed"], b["xruns"], b["glow"]) == ("quit", 19, 2, "off"), "the pause's missed frames do not count"
+    assert len(b["perf"]) == 2 * (20 - WARM_UP)
+    got = {(v, t.split(":")[0]) for _, v, t in checks(log)}
+    for want in [("PASS", "panics"), ("PASS", "90 Hz"), ("FAIL", "120 Hz"), ("LOOK", "audio xruns"), ("NOT SEEN", "SECTION loop"), ("PASS", "thread priorities")]:
+        assert want in got, (want, got)
+    assert "No pulsefire lines" in report("nothing here")
+    print("headset_log.py: ok")
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["--self-test"]:
+        self_test()
+    elif len(sys.argv) == 2:
+        print(report(pathlib.Path(sys.argv[1]).read_text(errors="replace")))
+    else:
+        sys.exit(__doc__)

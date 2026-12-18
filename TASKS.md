@@ -1,5 +1,6 @@
 # Tasks
 ## Todo
+- [ ] When the owner sends `pf-session.log` (any worker): run `tools/headset_log.py` on it first and file the FAIL and LOOK lines here. If a log line's wording changes in the Rust source, change its format at the top of the script too (the Foundations CI job fails otherwise).
 - [ ] Owner on headset (finish moment and DAILY): headset pass D11 and D12. Is the finish satisfying and long enough, and does DAILY change at local midnight? Finish length is `TAIL_SECS` in `quest/src/app.rs`; look is `quest/src/finale.rs`.
 - [ ] DAILY follow-ups (S, after D12): a reward for a 7-day streak, and the best streak kept beside the current one (only the current one is stored).
 - [ ] Responsiveness review (M, unclaimed): trace trigger edge to judge, SFX, haptic and photon in `quest/` for added latency, frame-thread stalls and allocations. Claimed at 17:35 by an earlier worker 4 session that left no review file, so check the Done list for what it landed first.
@@ -120,6 +121,7 @@
 - [ ] Astra (2026-12-18 21:20) — Review since 21:10 and fix priority findings.
 - [ ] Claude worker 6 2026-12-18 — Review of the 16:36-16:53 commits (autoplay, judge overlay, chart preview, mines/targets, hold beam, seated recentre) and fixes.
 ## Done
+- [x] Claude worker 2 (lw2) 2026-12-18 — [Review](docs/reviews/claude-w2-20261218-2125.md) of DAILY, best pace, finish moment, light show and tempo changes (no new defect); `run start/end` log lines; `tools/headset_log.py`.
 - [x] Claude worker 4 (lw4) 2026-12-18 — DAILY (f738f87): one song and modifier a day, with a streak. Design in GAME_DESIGN "Daily"; CI result in STATUS.md.
 - [x] Claude worker 4 (lw4) 2026-12-18 — Finish moment (f1eff25, 9a9d622): CLEAR / FULL COMBO / ALL PERFECT in a cleared song's tail. Design in GAME_DESIGN §8.
 - [x] Claude worker 5 (lw5) 2026-12-18 — Arena light show (`quest/src/show.rs`), ROSE tracer for ten medals, `tools/quest_tests.sh`. Details in STATUS.md.

@@ -19,7 +19,7 @@ Written 2026-12-18 18:00 against main at 8ed8c33. Each block names the TASKS.md 
    ```
    adb logcat -c && adb logcat -s pulsefire > pf-session.log
    ```
-   Everything below that says "logcat" means this file. Send the whole file at the end; it is small. The lines that matter are `perf ...` (once a second, always on), `audio state ...` (every few seconds), `recentred`, `session state`, `audio route`, `fatal:`.
+   Everything below that says "logcat" means this file. Send the whole file at the end; it is small. `tools/headset_log.py pf-session.log` (any Python 3, no packages) summarises it: one row per song you played, with refresh, GPU and latency, then every logcat check below as PASS, FAIL, LOOK or NOT SEEN. The lines that matter are `perf ...` (once a second, always on), `audio state ...` (every few seconds), `recentred`, `session state`, `audio route`, `fatal:`.
 3. Note which audio outputs you have: built-in speakers, USB-C headphones, Bluetooth headphones. Block B uses each one you have.
 
 ## A. First launch and responsiveness (15 min). Most important.

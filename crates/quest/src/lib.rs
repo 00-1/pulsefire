@@ -22,6 +22,7 @@ pub mod math;
 pub mod mesh;
 pub mod perf;
 pub mod pulse;
+pub mod runlog;
 pub mod scenery;
 pub mod show;
 pub mod songbank;
@@ -49,7 +50,8 @@ fn android_main(app: android_activity::AndroidApp) {
     std::panic::set_hook(Box::new(|info| {
         log::error!("panic: {info}");
     }));
-    log::info!("pulsefire {} starting", env!("CARGO_PKG_VERSION"));
+    // The commit a CI build was made from; "local" elsewhere.
+    log::info!("pulsefire {} ({}) starting", env!("CARGO_PKG_VERSION"), option_env!("GITHUB_SHA").map_or("local", |s| s.get(..9).unwrap_or(s)));
     if let Err(e) = xr_app::run(app) {
         log::error!("fatal: {e}");
     }

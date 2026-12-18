@@ -9,3 +9,4 @@ jobs:
       - uses: actions/checkout@v7
       - run: rustc --edition=2021 --test docs/research/clock.rs -o "$RUNNER_TEMP/clock-tests"
       - run: '"$RUNNER_TEMP/clock-tests"'
+      - run: python3 tools/headset_log.py --self-test

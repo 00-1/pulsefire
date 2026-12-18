@@ -26,6 +26,7 @@ use pulsefire_game::{AudioFault, Command, Feedback, FrontEnd, Key, MenuInput, Pr
 
 use crate::game::{self, Cue, HandPose, Play, Scene};
 use crate::mesh::MeshId;
+use crate::runlog;
 use crate::songbank::{self, Prepared, SongBank};
 use crate::perf::{Perf, ERR_TICKS};
 use crate::transport::Request;
@@ -845,6 +846,7 @@ impl App {
             return;
         }
         self.fe.pause(&mut self.cmds);
+        log::info!("run pause");
         if let Some(r) = &mut self.run {
             r.gap = Gap::default();
             if r.paused_frame.is_none() {
@@ -1138,6 +1140,7 @@ impl App {
             self.audio_lost();
         }
         if watch_done {
+            log::info!("run quit");
             self.run = None;
             host.post(Request { events: None, start: 0, playing: false, loop_end: None, loop_fade: 0, delay_secs: None, music_trim: None });
             host.lowpass(20_000.0, 300.0);
@@ -1149,6 +1152,7 @@ impl App {
             host.post(Request { events: None, start: 0, playing: false, loop_end: None, loop_fade: 0, delay_secs: None, music_trim: None });
             host.lowpass(20_000.0, 300.0);
             let song_id = self.fe.songs[r.song].id;
+            log::info!("{}", runlog::end(&result));
             self.fe.song_finished(result, &mut self.cmds);
             // Keep the run for Watch Replay; the best run per chart goes to disk.
             self.last_run = None;
@@ -1641,6 +1645,12 @@ impl App {
                 if tut.is_none() && section.is_none() && speed_pct == 100 {
                     self.load_pace(song, difficulty, &prep, host);
                 }
+                let kind = match (&tut, &section) {
+                    (Some(_), _) => runlog::Kind::Tutorial,
+                    (_, Some(_)) => runlog::Kind::Section,
+                    _ => runlog::Kind::Song,
+                };
+                log::info!("{}", runlog::start(kind, prep.spec.id, difficulty, speed_pct, modifier, &self.fe.profile));
                 self.run = Some(Running {
                     song,
                     diff: difficulty,
@@ -1662,6 +1672,7 @@ impl App {
             Command::Resume => {
                 if let Some(r) = &mut self.run {
                     if let Some(p) = r.paused_frame.take() {
+                        log::info!("run resume");
                         if let Some(l) = &r.section {
                             // Section practice: the pass starts over from its count-in.
                             let (arena, view, modifier) = (r.play.judge.arena, r.play.view, r.play.modifier());
@@ -1781,6 +1792,8 @@ impl App {
                     let gen = host.post(Request { events: Some(events), start, playing: true, loop_end: None, loop_fade: 0, delay_secs: Some(lr.prep.delay_secs), music_trim: Some(lr.prep.music_trim) });
                     host.lowpass(20_000.0, 100.0);
                     self.preview = None;
+                    let kind = if lr.auto { runlog::Kind::Auto } else { runlog::Kind::Replay };
+                    log::info!("{}", runlog::start(kind, lr.prep.spec.id, lr.diff, lr.prep.speed_pct, modifier, &self.fe.profile));
                     self.run = Some(Running {
                         song: lr.song,
                         diff: lr.diff,
@@ -1801,6 +1814,7 @@ impl App {
                 }
             }
             Command::StopReplay => {
+                log::info!("run quit");
                 self.run = None;
                 self.pending = None;
                 self.replay_load = None;
@@ -1808,6 +1822,7 @@ impl App {
                 host.lowpass(20_000.0, 100.0);
             }
             Command::QuitSong => {
+                log::info!("run quit");
                 self.run = None;
                 self.pending = None;
                 self.drop_start_facing();
