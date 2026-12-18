@@ -1623,6 +1623,12 @@ impl App {
                 if matches!(k, Key::MusicVolume | Key::SfxVolume | Key::RefreshRate) {
                     self.apply_settings(host);
                 }
+                // GAME_DESIGN §7: switching SEATED MODE on recentres forward, so the
+                // compressed grid faces where the player now sits. This is never
+                // done under a run, because the gate would hold it until results.
+                if k == Key::Seated && self.fe.profile.settings.flag(Key::Seated) && self.can_recentre() {
+                    self.recentre = true;
+                }
             }
             Command::Feedback { hand, kind } => {
                 let (sfx, amp, ms) = match kind {
@@ -2485,7 +2491,13 @@ mod tests {
         }
         rig.press(Act::Inc(Key::ApproachSpeed));
         rig.press(Act::Inc(Key::ApproachSpeed));
+        let _ = rig.app.take_recentre();
         rig.press(Act::Toggle(Key::Seated));
+        assert!(rig.app.take_recentre(), "SEATED MODE on recentres forward (GAME_DESIGN §7)");
+        rig.press(Act::Toggle(Key::Seated));
+        assert!(!rig.app.take_recentre(), "switching it off does not");
+        rig.press(Act::Toggle(Key::Seated));
+        assert!(rig.app.take_recentre());
         rig.press(Act::Toggle(Key::ReduceMotion));
         rig.press(Act::Toggle(Key::Assist));
         rig.press(Act::Dec(Key::Brightness));
