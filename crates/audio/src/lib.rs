@@ -9,6 +9,7 @@
 //! * [`queue::SfxQueue`] is a bounded lock-free SPSC queue for gameplay
 //!   feedback one-shots; overflow is dropped and counted.
 
+pub mod flow;
 pub mod mixer;
 pub mod queue;
 pub mod rng;

@@ -23,6 +23,7 @@ fn main() {
     let _ = writeln!(report, "# Pulsefire simulation report\n");
     let _ = writeln!(report, "| song | bpm | length | difficulty | notes | perfect bot | good bot | novice bot |");
     let _ = writeln!(report, "|---|---|---|---|---|---|---|---|");
+    let mut flow = String::from(pulsefire_audio::flow::HEADER);
     for spec in CATALOGUE {
         let song = Song::generate(spec);
         for d in Difficulty::ALL {
@@ -32,6 +33,7 @@ fn main() {
             let chart = picked.chart;
             let mark = if picked.authored { " (authored)" } else { "" };
             std::fs::write(out.join("charts").join(format!("{}-{}.pfc", spec.id, d.name())), chart.to_text()).expect("write chart");
+            flow.push_str(&pulsefire_audio::flow::row(&song, &chart));
             let res: Vec<String> = [Bot::PERFECT, Bot::GOOD, Bot::NOVICE]
                 .iter()
                 .map(|&b| {
@@ -51,6 +53,8 @@ fn main() {
             );
         }
     }
+
+    report.push_str(&flow);
 
     // Offline render of the first 40 s of three songs, with mixer timing.
     let _ = writeln!(report, "\n## Mixer render timing (block = 192 frames = 4 ms at 48 kHz)\n");

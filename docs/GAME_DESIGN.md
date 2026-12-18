@@ -155,13 +155,12 @@ The **auto-charter** is a deterministic function of (song seed, difficulty):
 
 1. Take events at or above the salience threshold.
 2. Merge events with the same tick.
-3. Enforce spacing and density caps, keeping the higher salience and then the earlier tick.
-4. Assign lanes by instrument:
-   * kick → lower rows
-   * snare → centre
-   * lead → upper rows, following the melody's pitch contour
-   * bass → wide columns
-5. Alternate hands on fast runs, turn sustained pad or lead notes ≥ 1 beat long into holds, and turn 16th fills into bursts.
+3. Enforce spacing and density caps on whole sets of like-placed events (same kind of section, same bar of the four-bar phrase, same offset): higher salience first, then the stronger beat.
+4. Assign hands and lanes a phrase at a time, so the same music gives the same pattern:
+   * hands take turns, and every other phrase answers the one before as its mirror image
+   * lead → rows and columns following the melody's pitch contour, also where a drum shares the tick
+   * kick → lower rows, snare → near the centre, bass → wide columns
+5. Turn sustained pad or lead notes ≥ 1 beat long into holds (the free hand plays on alone), and brisk runs that are not the tune into bursts inside one bar.
 6. Place mines on rests at least a quarter beat from every shot, including individual burst pips.
 
 The result must be identical on every platform: integer maths and a seeded PCG RNG only. Fixture tests compare the generated chart text exactly.
