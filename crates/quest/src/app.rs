@@ -1065,9 +1065,9 @@ impl App {
                     r.play.gaze_scene(&head, scene);
                 }
                 if r.watch.is_some() {
-                    // Replay marker above the score, slow blink.
-                    let h = r.play.judge.arena.head;
-                    let pose = PanelPose { centre: Vec3 { x: h.x, y: h.y - 0.2, z: h.z - 5.0 }, yaw: 0.0 };
+                    // Replay marker just above the score, slow blink.
+                    let b = r.play.hud_base();
+                    let pose = PanelPose { centre: Vec3 { x: b[0], y: b[1] + game::HUD_SCORE_TOP + 0.2, z: b[2] }, yaw: 0.0 };
                     let lit = 0.55 + 0.45 * (input.t * 2.0 * std::f64::consts::PI * 0.5).cos().abs() as f32;
                     let c = gui::ACCENT;
                     let lab = &mut self.play_lab;
@@ -1083,8 +1083,8 @@ impl App {
                 if let Some(l) = &r.section {
                     // Section practice: pass number left of the combo digits, the
                     // last pass's accuracy under it (clear of the score HUD).
-                    let h = r.play.judge.arena.head;
-                    let pose = PanelPose { centre: Vec3 { x: h.x - 1.45, y: h.y - 0.42, z: h.z - 5.0 }, yaw: 0.0 };
+                    let b = r.play.hud_base();
+                    let pose = PanelPose { centre: Vec3 { x: b[0] - 1.45, y: b[1] + 0.18, z: b[2] }, yaw: 0.0 };
                     use std::fmt::Write as _;
                     let lab = &mut self.play_lab;
                     self.quads.clear();
@@ -1107,7 +1107,10 @@ impl App {
                 }
                 if let (Some(tut), Screen::Playing) = (&r.tutorial, self.fe.screen()) {
                     self.quads.clear();
-                    tut.overlay(r.play.judge.arena.head, 0.0, input.t, r.play.view.hands, &mut self.quads);
+                    let b = r.play.hud_base();
+                    let below = r.play.judge.arena.head.y - (b[1] - game::HUD_BOTTOM);
+                    let pitch = (below / game::HUD_DIST).atan();
+                    tut.overlay(r.play.judge.arena.head, 0.0, pitch, input.t, r.play.view.hands, &mut self.quads);
                     for q in &self.quads {
                         scene.push(MeshId::Cube, q.pos, q.size, q.rot, q.colour);
                     }

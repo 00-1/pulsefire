@@ -347,19 +347,22 @@ impl Tutorial {
     }
 
     /// Stage label, progress pips and the verdict flash on a panel below
-    /// the strike shell. `head`/`yaw` place it; `t` is the effects clock.
-    /// `hands` are the player's left/right colours (SETTINGS > HAND COLOURS),
-    /// so the L/R lesson matches the targets.
-    pub fn overlay(&self, head: Vec3, yaw: f32, t: f64, hands: [[f32; 3]; 2], out: &mut Vec<Quad>) {
+    /// the strike shell. `head`/`yaw` place it; `below` is the angle (radians
+    /// down from eye level) of the gameplay HUD's lowest edge, so the label
+    /// starts just under the life bar. `t` is the effects clock. `hands` are
+    /// the player's left/right colours (SETTINGS > HAND COLOURS), so the L/R
+    /// lesson matches the targets.
+    pub fn overlay(&self, head: Vec3, yaw: f32, below: f32, t: f64, hands: [[f32; 3]; 2], out: &mut Vec<Quad>) {
         // Retry flash and used-try ticks: a warning amber, not a hand colour.
         const WARN: [f32; 3] = [1.00, 0.62, 0.12];
         const DIM: [f32; 3] = [0.25, 0.3, 0.45];
         const WHITE: [f32; 3] = [0.9, 0.93, 1.0];
         const GOOD: [f32; 3] = [0.3, 1.0, 0.55];
-        // Under the gameplay HUD (score, combo, life bar end about 0.29 rad
-        // below eye level at 5 m): label at ~0.335 rad, pips ~0.42 rad.
-        // Higher, it sat on the combo digits and life bar (CI screenshot).
-        let pose = PanelPose::in_front(head, yaw, 6.5, 2.4);
+        // Under the gameplay HUD: the label's top edge 0.035 rad below the
+        // life bar, pips ~0.09 rad lower. Higher, it sat on the combo digits
+        // and life bar (CI screenshot).
+        const DIST: f32 = 6.5;
+        let pose = PanelPose::in_front(head, yaw, DIST, DIST * (below + 0.035).tan() + 0.22);
         let px = 0.045;
         let label = |text: &str, x: f32, y: f32, px: f32, colour: [f32; 3]| Label {
             text: text.to_string(),
@@ -536,7 +539,7 @@ mod tests {
         t.stage = STAGES.iter().position(|&s| s == Stage::Colours).expect("colours stage");
         let (mag, grn) = ([1.00, 0.25, 0.85], [0.20, 0.95, 0.40]);
         let mut q = Vec::new();
-        t.overlay(v3(0.0, 1.6, 0.0), 0.0, 0.0, [mag, grn], &mut q);
+        t.overlay(v3(0.0, 1.6, 0.0), 0.0, 0.29, 0.0, [mag, grn], &mut q);
         let has = |c: [f32; 3]| q.iter().any(|q| q.colour == [c[0], c[1], c[2], 1.0]);
         assert!(has(mag) && has(grn), "L/R follow HAND COLOURS");
         assert!(!has(HANDS[0]), "no default cyan left over");
@@ -547,15 +550,15 @@ mod tests {
         let mut t = Tutorial::new();
         let head = v3(0.0, 1.6, 0.0);
         let mut q = Vec::new();
-        t.overlay(head, 0.0, 0.0, HANDS, &mut q);
+        t.overlay(head, 0.0, 0.29, 0.0, HANDS, &mut q);
         assert!(q.len() > STAGES.len());
         assert!(q.iter().all(|q| q.pos[2] < -6.0 && q.pos[1] < 0.5), "panel sits low and ahead");
         let idle = ScoreState::new(Difficulty::Easy, true);
         t.finish(&idle, 10.0);
         let mut a = Vec::new();
-        t.overlay(head, 0.0, 10.1, HANDS, &mut a);
+        t.overlay(head, 0.0, 0.29, 10.1, HANDS, &mut a);
         let mut b = Vec::new();
-        t.overlay(head, 0.0, 10.0 + FLASH_SECS + 0.1, HANDS, &mut b);
+        t.overlay(head, 0.0, 0.29, 10.0 + FLASH_SECS + 0.1, HANDS, &mut b);
         // AGAIN (amber text) replaces the label, then the white label returns.
         let amber = [1.0, 0.62, 0.12, 1.0];
         let white = [0.9, 0.93, 1.0, 1.0];

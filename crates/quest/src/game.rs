@@ -1132,12 +1132,19 @@ impl Play {
 
         let swell = if calm { 0.0 } else { (-((t - self.combo_swell).max(0.0) / SWELL_SECS * 3.0) as f32).exp() };
         let broke = (1.0 - ((t - self.combo_break) / SWELL_SECS) as f32).clamp(0.0, 1.0);
-        hud(scene, &self.score, self.judge.arena.head, pulse, swell, broke);
+        let base = self.hud_base();
+        hud(scene, &self.score, base, pulse, swell, broke);
         if let (true, Some((ms, t0))) = (self.view.show_ms, self.last_err) {
             if t - t0 < ERR_SHOW_SECS {
-                error_readout(scene, ms, self.judge.arena.head, (1.0 - (t - t0) / ERR_SHOW_SECS) as f32);
+                error_readout(scene, ms, base, (1.0 - (t - t0) / ERR_SHOW_SECS) as f32);
             }
         }
+    }
+
+    /// Centre of the score digits for this run's arena and target size
+    /// ([`hud_base`]); the HUD-relative labels (REPLAY, LOOP, tutorial) use it too.
+    pub fn hud_base(&self) -> [f32; 3] {
+        hud_base(&self.judge.arena, self.judge.radius)
     }
 
     /// Miss ghosts, judgement marks and shock rings.
@@ -1352,13 +1359,35 @@ fn blaster(scene: &mut Scene, hp: &HandPose, c: [f32; 3], flash: f32, recoil: f3
     scene.push(MeshId::Cube, at([0.0, 0.0, -0.13 - len / 2.0]), [0.0025, 0.0025, len], hp.rot, [c[0], c[1], c[2], 0.35]);
 }
 
+/// Distance of the score HUD from the head, metres.
+pub const HUD_DIST: f32 = 5.0;
+/// HUD size factor: score digits are 0.42 k half-height (2.2 deg at 5 m).
+pub const HUD_K: f32 = 0.45;
+/// Gap between the lowest target's shell edge and the score's top, degrees.
+pub const HUD_CLEAR_DEG: f32 = 1.5;
+/// Score digit half-height plus half a segment: the top edge above `hud_base`.
+pub const HUD_SCORE_TOP: f32 = 0.42 * HUD_K * 1.08;
+/// Life bar bottom below `hud_base`, metres.
+pub const HUD_BOTTOM: f32 = 1.45 * HUD_K + 0.05;
+
+/// Centre of the score digits: straight ahead at [`HUD_DIST`], with the
+/// digits' top edge [`HUD_CLEAR_DEG`] below the shell edge of a target on the
+/// lowest lock-point row (row 1: -10 deg standing, -14 deg seated; charts
+/// never go lower). Before, the score sat at a fixed 0.6 m drop (-4 to -9 deg)
+/// and covered row-1 targets near the centre columns (CI screenshots).
+pub fn hud_base(arena: &Arena, radius: f32) -> [f32; 3] {
+    let (_, row1) = pulsefire_core::chart::cell_angles(3.0, 1.0, arena.seated);
+    let top = row1.to_radians() - (radius / arena.strike).atan() - HUD_CLEAR_DEG.to_radians();
+    let h = arena.head;
+    [h.x, h.y + HUD_DIST * top.tan() - HUD_SCORE_TOP, h.z - HUD_DIST]
+}
+
 /// Seven-segment digits made from cubes: score above, combo + multiplier below.
 /// `swell` (1 -> 0) enlarges the combo after a milestone; `broke` (1 -> 0)
-/// flashes it red after a combo break.
-fn hud(scene: &mut Scene, s: &ScoreState, head: Vec3, pulse: f32, swell: f32, broke: f32) {
-    // Below the target field, readable with a glance down (5 m, ~10 deg low).
-    let k = 0.55;
-    let base = [head.x, head.y - 0.6, head.z - 5.0];
+/// flashes it red after a combo break. `base` is [`hud_base`].
+fn hud(scene: &mut Scene, s: &ScoreState, base: [f32; 3], pulse: f32, swell: f32, broke: f32) {
+    // Below the target field, readable with a glance down.
+    let k = HUD_K;
     let white = [0.85, 0.9, 1.0, 0.9];
     number(scene, s.score, 7, base, 0.42 * k, white);
     let combo_col = if broke > 0.0 {
@@ -1386,14 +1415,14 @@ fn hud(scene: &mut Scene, s: &ScoreState, head: Vec3, pulse: f32, swell: f32, br
 
 /// Early/late readout between combo and multiplier: a minus bar for early,
 /// a plus for late, then whole ms (blue early, amber late, white within 5 ms).
-fn error_readout(scene: &mut Scene, ms: f32, head: Vec3, fade: f32) {
-    let k = 0.55;
+fn error_readout(scene: &mut Scene, ms: f32, base: [f32; 3], fade: f32) {
+    let k = HUD_K;
     let h = 0.2 * k;
     let n = ms.abs().round().min(999.0) as u64;
     let digits = if n >= 100 { 3 } else if n >= 10 { 2 } else { 1 };
     let c = if n <= 5 { [0.9, 0.95, 1.0] } else if ms < 0.0 { [0.45, 0.7, 1.0] } else { [1.0, 0.65, 0.3] };
     let col = [c[0], c[1], c[2], 0.3 + 0.7 * fade];
-    let centre = [head.x + 0.05 * k, head.y - 0.6 - 0.95 * k, head.z - 5.0];
+    let centre = [base[0] + 0.05 * k, base[1] - 0.95 * k, base[2]];
     number(scene, n, digits, centre, h, col);
     if n == 0 {
         return;
@@ -1838,6 +1867,39 @@ mod tests {
         p.update(tg.frame + 1, 5.0, &mut cues);
         assert!(p.tracers.is_empty() && p.particles.is_empty());
         assert_eq!(std::mem::size_of::<Instance>(), 64);
+    }
+
+    #[test]
+    fn score_hud_stays_below_the_lowest_target_row() {
+        // Every HUD cube (full score, combo, multiplier, life bar, early/late
+        // readout) must sit under the shell of a row-1 target, standing and
+        // seated, for every difficulty's target size.
+        let mut s = ScoreState::new(Difficulty::Normal, true);
+        (s.score, s.combo) = (8_888_888, 8888);
+        for seated in [false, true] {
+            for d in [Difficulty::Easy, Difficulty::Normal, Difficulty::Hard, Difficulty::Expert] {
+                let arena = Arena { seated, ..Arena::default() };
+                let r = d.target_radius();
+                let base = hud_base(&arena, r);
+                let mut scene = Scene::default();
+                hud(&mut scene, &s, base, 1.0, 1.0, 0.0);
+                error_readout(&mut scene, -88.0, base, 1.0);
+                let (_, row1) = pulsefire_core::chart::cell_angles(3.0, 1.0, seated);
+                let shell_low = row1.to_radians() - (r / arena.strike).atan();
+                let mut lowest = 0.0f32;
+                for i in scene.lists.iter().flatten() {
+                    let dz = arena.head.z - i.pos[2];
+                    let top = (i.pos[1] + i.scale[1] / 2.0 - arena.head.y).atan2(dz);
+                    let bottom = (i.pos[1] - i.scale[1] / 2.0 - arena.head.y).atan2(dz);
+                    assert!(top < shell_low, "{d:?} seated {seated}: HUD top {:.1} deg vs shell {:.1}", top.to_degrees(), shell_low.to_degrees());
+                    lowest = lowest.min(bottom);
+                }
+                // Still a glance, not a head tilt.
+                assert!(lowest.to_degrees() > -30.0, "{d:?} seated {seated}: HUD bottom {:.1} deg", lowest.to_degrees());
+                let bar = arena.head.y - (base[1] - HUD_BOTTOM);
+                assert!((bar / HUD_DIST).atan() >= -lowest - 0.002, "HUD_BOTTOM covers the life bar");
+            }
+        }
     }
 
     #[test]
