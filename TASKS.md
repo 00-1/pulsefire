@@ -1,6 +1,7 @@
 # Tasks
 ## Todo
 - [ ] **Owner on headset (GPU cost of the new sky and glow, 9c38e17):** headset pass A5 "Glow A/B" (`setprop debug.pulsefire.glow off`). The cost on Quest is unmeasured. If p99 GPU exceeds 8.5 ms at 90 Hz (6.5 ms at 120 Hz), first reduce `HALO_SCALE` and the Ember Relay seam beams, then drop the sky halo term.
+- [ ] New songs need scenery: give each one an id in `catalogue::theme` and a skyline in `quest/src/scenery.rs` (a test fails until every song has its own). Keep amber, cyan or round haloed shapes out of the target field. S per song.
 - [ ] Owner on headset (new arenas, 6e08ab5): headset pass C7. Are targets readable against every song's scenery, and do the moving parts and Undertow's overhead arches feel comfortable? Levels are in `quest/src/scenery.rs` and `shaders/sky.frag`.
 - [ ] Owner on headset (icon menus, dbcae94; pass D1): can you tell every button by its icon? Weakest guesses: heart = NO-FAIL, brackets = SECTION, robot = AUTO, film = REPLAY, chain = longest combo, arrow = stray shots. Name any that mislead; each is one 9x9 drawing in `game/src/icon.rs`.
 - [ ] Settings rows are still words only (about 25 rows). Icons per row, or only for the hard ones (offsets, assist, judge overlay), after the owner has judged the icons above. S.
