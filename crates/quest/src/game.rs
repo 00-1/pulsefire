@@ -1108,13 +1108,15 @@ impl Play {
     /// Fill `scene` for song frame `frame` (at the predicted display time),
     /// display-clock seconds `t`, musical `beat` (for pulses) and hand poses.
     pub fn build_scene(&self, frame: i64, t: f64, beat: f64, hands: &[HandPose; 2], scene: &mut Scene) {
-        self.build_scene_with(frame, t, beat, None, hands, scene);
+        self.build_scene_with(frame, t, beat, None, true, hands, scene);
     }
 
     /// [`Play::build_scene`] with the song's [`PulseTrack`]: the backdrop
     /// flashes on its accents and the monolith rims on its kicks (GAME_DESIGN
     /// §8/§9). `None` (calibration, tests) flashes both on every beat.
-    pub fn build_scene_with(&self, frame: i64, t: f64, beat: f64, pulses: Option<&PulseTrack>, hands: &[HandPose; 2], scene: &mut Scene) {
+    /// `sights` false draws the blasters without laser sights (paused: the
+    /// menu pointer is the only laser).
+    pub fn build_scene_with(&self, frame: i64, t: f64, beat: f64, pulses: Option<&PulseTrack>, sights: bool, hands: &[HandPose; 2], scene: &mut Scene) {
         let calm = self.view.reduce_motion;
         let pulse = if calm { ArenaPulse::default() } else { pulses.map_or_else(|| ArenaPulse::every_beat(beat), |p| p.at(beat)) };
         // Restore saturation over the mine shockwave's lifetime.
@@ -1253,8 +1255,8 @@ impl Play {
                 // the tube's edge, so it warns of a break instead of doubling
                 // the locked line.
                 let hand = if h == 0 { Hand::Left } else { Hand::Right };
-                let mut sight = SIGHT_ALPHA;
-                if let Some(i) = self.judge.active_hold(hand) {
+                let mut sight = if sights { SIGHT_ALPHA } else { 0.0 };
+                if let Some(i) = self.judge.active_hold(hand).filter(|_| sights) {
                     let hold = &self.judge.holds()[i];
                     if hold.state == (HoldState::Active { hand, released: false }) {
                         let cursor = self.judge.hold_cursor(hold, frame);
@@ -2515,6 +2517,19 @@ mod tests {
         // A tap on the head (released next frame) also breaks it.
         let (p, _) = run_hold(48_000 + 533);
         assert_eq!(p.score.holds_broken, 1);
+    }
+
+    #[test]
+    fn paused_scene_draws_blasters_without_sights() {
+        let p = play();
+        let hands = [HandPose { pos: [0.0, 1.3, -0.2], rot: QUAT_ID, valid: true }; 2];
+        let free = |sc: &Scene| sc.lists[MeshId::Cube as usize].iter().filter(|c| (c.scale[2] - 6.0).abs() < 1e-6 && (c.scale[0] - 0.0025).abs() < 1e-6).count();
+        let (mut on, mut off) = (Scene::default(), Scene::default());
+        p.build_scene_with(0, 0.0, 0.0, None, true, &hands, &mut on);
+        p.build_scene_with(0, 0.0, 0.0, None, false, &hands, &mut off);
+        assert_eq!(free(&on), 2);
+        assert_eq!(free(&off), 0);
+        assert_eq!(on.lists[MeshId::Cube as usize].len(), off.lists[MeshId::Cube as usize].len() + 2, "only the sights differ");
     }
 
     #[test]
