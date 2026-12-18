@@ -23,10 +23,10 @@ impl Anchor {
         song_frame(self.frame, self.ns, event_ns, self.rate, self.origin) as i64
     }
 
-    /// Monotonic ns at which song frame `f` is (or was) presented.
+    /// First integer monotonic ns in frame `f`. Ceiling inverts the forward floor.
     pub fn ns_for_song_frame(&self, f: i64) -> i64 {
         let stream = i128::from(f) + i128::from(self.origin) - i128::from(self.frame);
-        (i128::from(self.ns) + (stream * 1_000_000_000).div_euclid(i128::from(self.rate))) as i64
+        (i128::from(self.ns) - (-stream * 1_000_000_000).div_euclid(i128::from(self.rate))) as i64
     }
 }
 
@@ -107,6 +107,7 @@ mod tests {
         let a = Anchor { epoch: 0, frame: 4800, ns: 5_000_000_000, origin: 960, rate: 48_000 };
         for f in [-500i64, 0, 1, 47_999, 1_000_000] {
             assert_eq!(a.song_frame(a.ns_for_song_frame(f)), f);
+            assert_eq!(a.song_frame(a.ns_for_song_frame(f) - 1), f - 1);
         }
     }
 
