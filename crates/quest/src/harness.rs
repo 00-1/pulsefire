@@ -23,8 +23,10 @@ pub const RATE: u32 = 48_000;
 /// Audio frames per 90 Hz display frame.
 pub const STEP: i64 = 533;
 const NS_PER_FRAME: i64 = 1_000_000_000 / RATE as i64;
-/// Both blasters sit here (right hand drives the menus).
+/// Right blaster position (it drives the menus).
 pub const HAND: [f32; 3] = [0.2, 1.3, -0.3];
+/// Left and right blaster positions.
+pub const HANDS: [[f32; 3]; 2] = [[-0.2, 1.3, -0.3], HAND];
 pub const HEAD: [f32; 3] = [0.0, 1.6, 0.0];
 
 /// Host with an in-process deck; profile and replay saves stay in memory.
@@ -59,8 +61,9 @@ pub struct Driver {
     pub scene: Scene,
     /// Display clock, CLOCK_MONOTONIC-like nanoseconds.
     pub t_ns: i64,
-    /// Right-hand aim used for the last frame (menus point with it).
-    pub aim: [f32; 3],
+    /// Per-hand aim directions used for the last frame (the right one
+    /// points at menus).
+    pub aim: [[f32; 3]; 2],
     held: [bool; 2],
     buf: Vec<f32>,
 }
@@ -77,7 +80,7 @@ impl Driver {
             host: SimHost { transport, deck, cues: 0, replays: Vec::new() },
             scene: Scene::default(),
             t_ns: 1_000_000_000,
-            aim: [0.0, -0.1, -1.0],
+            aim: [[0.0, -0.1, -1.0]; 2],
             held: [false; 2],
             buf: vec![0.0; 2 * STEP as usize],
         }
@@ -87,8 +90,14 @@ impl Driver {
         self.app.screen()
     }
 
-    /// Advance one 90 Hz frame and run the app. `aim` defaults to the last aim.
+    /// Advance one 90 Hz frame and run the app; `aim` moves the right hand
+    /// (the left keeps its last aim).
     pub fn step(&mut self, shots: &[Shot], aim: Option<[f32; 3]>) {
+        self.step_hands(shots, [None, aim]);
+    }
+
+    /// Advance one 90 Hz frame with per-hand aims (None keeps the last one).
+    pub fn step_hands(&mut self, shots: &[Shot], aim: [Option<[f32; 3]>; 2]) {
         self.host.deck.render(&mut self.buf);
         self.t_ns += STEP * NS_PER_FRAME;
         let presented = self.host.deck.mixer.stream_frame();
@@ -97,17 +106,19 @@ impl Driver {
             .transport
             .origin_at(presented - 1)
             .map(|o| (Anchor { epoch: 1, frame: presented, ns: self.t_ns, origin: o.origin, rate: RATE }, o.gen));
-        if let Some(a) = aim {
-            self.aim = a;
+        for h in 0..2 {
+            if let Some(a) = aim[h] {
+                self.aim[h] = a;
+            }
         }
-        let hand = HandPose { pos: HAND, rot: math::quat_look(self.aim), valid: true };
+        let hands = [0, 1].map(|h| HandPose { pos: HANDS[h], rot: math::quat_look(self.aim[h]), valid: true });
         let input = Input {
             t: self.t_ns as f64 / 1e9,
             now_ns: self.t_ns,
             display_ns: self.t_ns,
             head: HEAD,
             yaw: 0.0,
-            hands: [hand, hand],
+            hands,
             shots,
             held: self.held,
             clock,
@@ -147,12 +158,13 @@ impl Driver {
     }
 
     /// One frame of a perfect player: shoots every note due this frame at
-    /// its exact time, keeps holds pressed and on the cursor.
+    /// its exact time with the right hand, keeps holds pressed and each
+    /// hand's aim on its own hold cursor.
     pub fn bot_step(&mut self) {
         let mut shots = Vec::new();
-        let mut aim = None;
+        let mut aim = [None; 2];
         self.held = [false; 2];
-        if let Some((play, gen, last)) = self.app.running() {
+        if let Some((play, gen, _)) = self.app.running() {
             let presented = self.host.deck.mixer.stream_frame() + STEP;
             if let Some(o) = self.host.transport.origin_at(presented - 1).filter(|o| o.gen == gen) {
                 let now = presented - o.origin;
@@ -160,26 +172,28 @@ impl Driver {
                 for (i, t) in j.targets().iter().enumerate() {
                     if t.frame <= now && t.frame > now - STEP && j.state(i) == TargetState::Pending && t.kind != NoteKind::Mine {
                         let c = j.position(t, t.frame);
-                        let d = [c.x - HAND[0], c.y - HAND[1], c.z - HAND[2]];
                         let hand = if t.kind == NoteKind::Left { 0 } else { 1 };
+                        let o = HANDS[hand];
+                        let d = [c.x - o[0], c.y - o[1], c.z - o[2]];
                         let ns = self.t_ns + STEP * NS_PER_FRAME - (now - t.frame) * NS_PER_FRAME;
-                        shots.push(Shot { hand, pose: HandPose { pos: HAND, rot: math::quat_look(d), valid: true }, mono_ns: ns });
+                        shots.push(Shot { hand, pose: HandPose { pos: o, rot: math::quat_look(d), valid: true }, mono_ns: ns });
                         self.held[hand] = true;
-                        aim = Some(d);
+                        aim[hand] = Some(d);
                     }
                 }
                 for (h, hand) in [Hand::Left, Hand::Right].into_iter().enumerate() {
                     if let Some(i) = j.active_hold(hand) {
                         self.held[h] = true;
-                        if aim.is_none() {
-                            let c = j.hold_cursor(&j.holds()[i], last);
-                            aim = Some([c.x - HAND[0], c.y - HAND[1], c.z - HAND[2]]);
+                        if aim[h].is_none() {
+                            let c = j.hold_cursor(&j.holds()[i], now);
+                            let o = HANDS[h];
+                            aim[h] = Some([c.x - o[0], c.y - o[1], c.z - o[2]]);
                         }
                     }
                 }
             }
         }
-        self.step(&shots, aim);
+        self.step_hands(&shots, aim);
     }
 
     /// Run the bot until `done` holds or `max_frames` pass; returns frames run.
