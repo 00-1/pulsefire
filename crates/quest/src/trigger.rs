@@ -21,7 +21,69 @@ pub struct Sample {
     pub last_change_time: i64, // raw XrTime
 }
 
+/// Which buttons fire (SETTINGS > FIRE, GAME_DESIGN §7 Input).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FireMode {
+    #[default]
+    Trigger,
+    Grip,
+    /// Either button: the hand is down while either is down.
+    Both,
+}
+
+impl FireMode {
+    /// From the `Key::FireButton` setting value (0 trigger, 1 grip, 2 both).
+    pub fn from_setting(v: i32) -> FireMode {
+        match v {
+            1 => FireMode::Grip,
+            2 => FireMode::Both,
+            _ => FireMode::Trigger,
+        }
+    }
+
+    /// The sample one hand's gate sees, from the trigger and grip actions
+    /// (None = inactive). `was_down` is the gate's last synced state
+    /// ([`Trigger::down`]).
+    ///
+    /// BOTH ORs the buttons. The OR changes when it differs from the gate's
+    /// last state, so pressing the second button while the first is held
+    /// fires nothing, and the hand releases only when both are up. A press
+    /// takes the earliest press time among the buttons that went down this
+    /// sync, and a release takes the latest release time.
+    pub fn sample(self, trigger: Option<Sample>, grip: Option<Sample>, was_down: bool) -> Option<Sample> {
+        match self {
+            FireMode::Trigger => trigger,
+            FireMode::Grip => grip,
+            FireMode::Both => {
+                if trigger.is_none() && grip.is_none() {
+                    return None;
+                }
+                let parts = [trigger, grip];
+                let parts = parts.iter().flatten();
+                let down = parts.clone().any(|s| s.down);
+                let changed = down != was_down;
+                let moved = parts.clone().filter(|s| s.changed && s.down == down).map(|s| s.last_change_time);
+                let last_change_time = (if !changed {
+                    parts.map(|s| s.last_change_time).max()
+                } else if down {
+                    moved.min()
+                } else {
+                    moved.max()
+                })
+                .or_else(|| [trigger, grip].iter().flatten().map(|s| s.last_change_time).max())
+                .unwrap_or(0);
+                Some(Sample { down, changed, last_change_time })
+            }
+        }
+    }
+}
+
 impl Trigger {
+    /// Last synced state was down.
+    pub fn down(&self) -> bool {
+        self.down
+    }
+
     pub fn reset(&mut self) {
         self.armed = false;
         self.down = false;
@@ -94,6 +156,64 @@ mod tests {
         hand.sync(Some(PRESS));
         hand.reset();
         assert_eq!(hand.sync_edges(Some(RELEASE)), Edges::default());
+    }
+
+    fn sample(down: bool, changed: bool, t: i64) -> Option<Sample> {
+        Some(Sample { down, changed, last_change_time: t })
+    }
+
+    #[test]
+    fn single_button_modes_pass_their_button_through() {
+        let (t, g) = (sample(true, true, 10), sample(false, false, 5));
+        assert_eq!(FireMode::Trigger.sample(t, g, false).map(|s| s.last_change_time), Some(10));
+        assert_eq!(FireMode::Grip.sample(t, g, false).map(|s| s.down), Some(false));
+        assert!(FireMode::Grip.sample(t, None, false).is_none(), "an inactive grip is an inactive hand");
+        assert_eq!(FireMode::from_setting(0), FireMode::Trigger);
+        assert_eq!(FireMode::from_setting(1), FireMode::Grip);
+        assert_eq!(FireMode::from_setting(2), FireMode::Both);
+        assert_eq!(FireMode::from_setting(9), FireMode::Trigger);
+    }
+
+    /// Drives one gate in BOTH mode through (trigger, grip) samples.
+    fn both(gate: &mut Trigger, t: Option<Sample>, g: Option<Sample>) -> Edges {
+        let s = FireMode::Both.sample(t, g, gate.down());
+        gate.sync_edges(s)
+    }
+
+    #[test]
+    fn both_fires_on_either_button_once_per_hold() {
+        let mut gate = Trigger::default();
+        let up = sample(false, false, 0);
+        both(&mut gate, up, up);
+        // Grip press fires with the grip's time.
+        assert_eq!(both(&mut gate, up, sample(true, true, 100)), Edges { press: Some(100), release: None });
+        // Trigger joins while grip is held: no second shot.
+        assert_eq!(both(&mut gate, sample(true, true, 120), sample(true, false, 100)), Edges::default());
+        // Grip lets go, trigger still held: no release.
+        assert_eq!(both(&mut gate, sample(true, false, 120), sample(false, true, 140)), Edges::default());
+        // Trigger lets go: release at the trigger's time.
+        assert_eq!(both(&mut gate, sample(false, true, 160), sample(false, false, 140)), Edges { press: None, release: Some(160) });
+        // Both pressed in one sync: the earlier press time.
+        assert_eq!(both(&mut gate, sample(true, true, 210), sample(true, true, 200)), Edges { press: Some(200), release: None });
+        // Both released in one sync: the later release time.
+        assert_eq!(both(&mut gate, sample(false, true, 250), sample(false, true, 260)), Edges { press: None, release: Some(260) });
+    }
+
+    #[test]
+    fn both_after_a_reset_needs_every_button_up() {
+        let mut gate = Trigger::default();
+        let up = sample(false, false, 0);
+        both(&mut gate, up, up);
+        both(&mut gate, sample(true, true, 100), up);
+        gate.reset();
+        // Trigger still held from before the pause, grip pressed: nothing.
+        assert_eq!(both(&mut gate, sample(true, false, 100), sample(true, true, 300)), Edges::default());
+        assert_eq!(both(&mut gate, sample(false, true, 320), sample(true, false, 300)), Edges::default());
+        assert_eq!(both(&mut gate, up, sample(false, true, 340)), Edges { press: None, release: Some(340) });
+        assert_eq!(both(&mut gate, sample(true, true, 400), up), Edges { press: Some(400), release: None });
+        // A missing grip counts as up.
+        assert_eq!(both(&mut gate, sample(false, true, 420), None), Edges { press: None, release: Some(420) });
+        assert!(FireMode::Both.sample(None, None, false).is_none());
     }
 
     #[test]

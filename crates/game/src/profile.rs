@@ -50,10 +50,16 @@ pub enum Key {
     /// Aim assist (GAME_DESIGN §2/§7 Accessibility): doubled note hit
     /// volumes; runs are flagged like No-Fail.
     Assist,
+    /// Button that fires (GAME_DESIGN §7 Input), index into [`FIRE_BUTTONS`]:
+    /// trigger, grip, or either.
+    FireButton,
 }
 
+/// FIRE choices, in setting order (0 = trigger, the default).
+pub const FIRE_BUTTONS: [&str; 3] = ["TRIGGER", "GRIP", "BOTH"];
+
 impl Key {
-    pub const ALL: [Key; 20] = [
+    pub const ALL: [Key; 21] = [
         Key::InputOffset,
         Key::VisualOffset,
         Key::Haptics,
@@ -64,6 +70,7 @@ impl Key {
         Key::Brightness,
         Key::ShowMs,
         Key::DominantHand,
+        Key::FireButton,
         Key::Seated,
         Key::ReduceMotion,
         Key::FloorGrid,
@@ -97,6 +104,7 @@ impl Key {
             Key::HitVolume => "hit_pct",
             Key::FloorGrid => "floor_grid",
             Key::Assist => "aim_assist",
+            Key::FireButton => "fire_button",
         }
     }
     pub fn label(self) -> &'static str {
@@ -121,6 +129,7 @@ impl Key {
             Key::HitVolume => "HIT VOLUME",
             Key::FloorGrid => "FLOOR GRID",
             Key::Assist => "AIM ASSIST",
+            Key::FireButton => "FIRE",
         }
     }
     /// (min, max, step, default). Booleans are 0/1; the hand is 0 left, 1 right.
@@ -143,6 +152,7 @@ impl Key {
             Key::Shell => (0, SHELLS.len() as i32 - 1, 1, 0),
             Key::HitVolume => (0, 100, 10, 100),
             Key::FloorGrid => (0, 1, 1, 1),
+            Key::FireButton => (0, FIRE_BUTTONS.len() as i32 - 1, 1, 0),
         }
     }
     pub fn is_toggle(self) -> bool {
@@ -244,6 +254,7 @@ impl Settings {
             Key::HandColours => HAND_COLOURS[v as usize].0.into(),
             Key::Arena => ARENAS[v as usize].0.into(),
             Key::Shell => SHELLS[v as usize].0.into(),
+            Key::FireButton => FIRE_BUTTONS[v as usize].into(),
             _ => (if v != 0 { "ON" } else { "OFF" }).into(),
         }
     }
@@ -647,6 +658,12 @@ mod tests {
         assert_eq!(s.step(Key::RefreshRate, 1), 120);
         assert_eq!(s.display(Key::RefreshRate), "120 HZ");
         assert_eq!(s.step(Key::RefreshRate, -1), 90);
+        assert_eq!(s.display(Key::FireButton), "TRIGGER", "trigger fires by default");
+        assert_eq!(s.step(Key::FireButton, 1), 1);
+        assert_eq!(s.display(Key::FireButton), "GRIP");
+        assert_eq!(s.step(Key::FireButton, 1), 2);
+        assert_eq!(s.display(Key::FireButton), "BOTH");
+        assert_eq!(s.step(Key::FireButton, 1), 2, "BOTH is the last choice");
     }
 
     #[test]

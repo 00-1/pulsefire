@@ -73,8 +73,9 @@ const START_TARGET_SECS: f64 = 0.5;
 /// Settings rows the Quest host applies, in screen order: page 1 is play
 /// (timing, speed, comfort, haptics, display), page 2 is look and sound
 /// (`menu::SETTINGS_ROWS` = 9 per page). AIM ASSIST sits with HAND COLOURS
-/// (accessibility), which leaves FLOOR GRID alone on page 3.
-pub const VISIBLE_SETTINGS: [Key; 19] = [
+/// (accessibility); page 3 holds FLOOR GRID and the input rows (DOMINANT
+/// HAND, FIRE).
+pub const VISIBLE_SETTINGS: [Key; 21] = [
     Key::InputOffset,
     Key::VisualOffset,
     Key::ApproachSpeed,
@@ -94,6 +95,8 @@ pub const VISIBLE_SETTINGS: [Key; 19] = [
     Key::SfxVolume,
     Key::HitVolume,
     Key::FloorGrid,
+    Key::DominantHand,
+    Key::FireButton,
 ];
 
 /// Gameplay view options from the profile settings, with song `song_id`'s
@@ -2284,6 +2287,8 @@ mod tests {
         rig.press(Act::Toggle(Key::ReduceMotion));
         rig.press(Act::Toggle(Key::Assist));
         rig.press(Act::Dec(Key::Brightness));
+        rig.press(Act::Inc(Key::FireButton));
+        assert_eq!(rig.app.fe.profile.settings.get(Key::FireButton), 1, "FIRE row steps to GRIP");
         let s = &rig.app.fe.profile.settings;
         assert_eq!((s.get(Key::ApproachSpeed), s.flag(Key::Seated), s.get(Key::Brightness)), (110, true, 90));
         // Tracer colour 1 is locked at 0 stars: hand colours stay.
