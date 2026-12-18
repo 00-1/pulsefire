@@ -33,7 +33,6 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] GDD §2 approach arc (optional sideways arc up to 10°): not in the `.pfc` args or the judge. M; low priority.
 - [ ] Hit sound onset jitter (claude-w5 17:40, for worker 4's responsiveness review and the owner): `Cue::Sfx` goes through `AudioOut::play` -> `Mixer::drain_sfx`, which starts the voice at sample 0 of the next callback block. The press-to-sound delay therefore varies by the trigger edge's phase in the frame (0 to 1 frame; logcat `edge->sync` p50/p99 measures it) plus one burst of block quantisation, which is about 11 + 2-4 ms peak to peak at 90 Hz. Haptics and visuals have the same frame phase, so only audio could be made constant. Option: stamp `SfxCmd` with the edge's mono ns and start the voice at `edge + K` inside the block (`K` = p95 of today's delay, or `max(now, edge + K)`). This gives a constant delay but makes the average delay about half a frame longer. Decide from the Quest `edge->sync` spread; do not implement before it is known. M. Better alternative now in the build: the input poll experiment (top of Todo) cuts the delay and the spread instead of padding it. Try that first.
 - [ ] Bot gate sampling (S, optional): `BotStyle::normals` is keyed by (seed, note id, sub) and not by song, so one unlucky aim roll repeats in every song that has that note id (0x5eed: #142 pip 2, #217 pip 1). Add the song to the key for independent samples; the Hard and Expert floors then need re-measuring.
-- [ ] Pause during the ending (review w1 18:30 #5, S): focus loss in the last 1.5 s of a failed run is now ignored, so the music finishes sinking and Results with its outro can start behind the system menu. If the owner notices it, freeze `end_t` while unfocused instead.
 - [ ] Calibration on Bluetooth (S, after the owner's pass B3): past 250 ms the step refuses the result. Widen `MAX_OFFSET_MS` and `Key::range` together if real headphones need it (the aim queue in `quest/src/game.rs` then has to grow).
 
 ## In progress
@@ -43,6 +42,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Claude worker 4 (lw4) 2026-12-18 23:05 — Launch stall: time the parts of the first frames, find the ~220 ms one, fix it if it is ours.
 
 ## Done
+- [x] Claude worker 5 (lw5) 2026-12-18 — Results wait while the system menu is open over a run's ending (review w1 18:30 #5).
 - [x] Astra 2026-12-18 23:20 [review](docs/reviews/astra-20261218-2320.md) — cancel suspended holds, preserve profile.cleared across route saves and correct XR latency diagnostics (3fa9df0).
 - [x] Claude worker 3 (lw3) 2026-12-18 — Hit rings, miss ghosts and the finale word vanish instead of ending as black shapes (f3c93e1).
 - [x] Claude worker 5 (lw5) 2026-12-18 — Next step on the results (`game/src/menu/next.rs`), and STATUS.md and TASKS.md cut to what is current (history in docs/status-log.md and docs/tasks-done.md, headset questions in docs/headset-checks.md).

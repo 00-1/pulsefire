@@ -35,6 +35,11 @@ pub const MESH_COUNT: usize = 8;
 /// Corners of the [`MeshId::Glow`] disc; the falloff ends inside its edges.
 const GLOW_SIDES: usize = 12;
 
+/// Whether mesh list `mesh` is drawn by the additive glow pass.
+pub fn is_glow(mesh: usize) -> bool {
+    mesh == MeshId::Glow as usize || mesh == MeshId::Beam as usize || mesh == MeshId::Shock as usize
+}
+
 /// [`MeshId::Beam`] z where its ends start to fade.
 const STRIP_FADE: f32 = 0.44;
 

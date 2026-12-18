@@ -71,7 +71,7 @@ impl Camera<'_> {
     fn capture_checked(&mut self, scene: &Scene, path: &Path, check: impl FnOnce(&[u8])) -> usize {
         // The same scene without its glow first: the difference is the glow's.
         let mut plain = Scene::default();
-        for (m, list) in scene.lists.iter().enumerate().filter(|(m, _)| !pulsefire::render::is_glow(*m)) {
+        for (m, list) in scene.lists.iter().enumerate().filter(|(m, _)| !pulsefire::mesh::is_glow(*m)) {
             plain.lists[m].clone_from(list);
         }
         let without = self.draw(&plain, None, |_| {});

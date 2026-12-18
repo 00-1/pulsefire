@@ -2643,7 +2643,7 @@ mod tests {
             let mut sc = Scene::default();
             p.fx_scene(0.97 * fx_secs(kind), false, &mut sc);
             assert!(!sc.is_empty());
-            for (m, list) in sc.lists.iter().enumerate().filter(|(m, _)| !crate::render::is_glow(*m)) {
+            for (m, list) in sc.lists.iter().enumerate().filter(|(m, _)| !crate::mesh::is_glow(*m)) {
                 for i in list {
                     let size = i.scale[..3].iter().fold(0.0f32, |a, &b| a.max(b));
                     assert!(size < 0.07, "{kind:?}: mesh {m} still {size} m");

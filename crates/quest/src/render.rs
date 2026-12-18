@@ -565,16 +565,11 @@ enum Pass {
 fn pass_of(mesh: usize) -> Pass {
     if mesh == MeshId::Sky as usize {
         Pass::Sky
-    } else if mesh == MeshId::Glow as usize || mesh == MeshId::Beam as usize || mesh == MeshId::Shock as usize {
+    } else if crate::mesh::is_glow(mesh) {
         Pass::Glow
     } else {
         Pass::Opaque
     }
-}
-
-/// Whether mesh list `mesh` is drawn by the additive glow pass.
-pub fn is_glow(mesh: usize) -> bool {
-    pass_of(mesh) == Pass::Glow
 }
 
 macro_rules! shader {

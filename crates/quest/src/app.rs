@@ -46,6 +46,8 @@ const TAIL_SECS: f64 = 2.0;
 const TUTORIAL_FIRST_BAR: u64 = 1;
 /// Fail: music sweeps down for this long before the results screen.
 const FAIL_SECS: f64 = 1.5;
+/// Results open this long after coming back to a run that ended while away.
+const BACK_SECS: f64 = 0.3;
 /// A run pauses itself when the audio anchor stays missing this long
 /// mid-song (shorter gaps hold trigger edges until it returns).
 pub const GAP_PAUSE_SECS: f64 = 0.3;
@@ -635,6 +637,8 @@ pub struct App {
     /// The XR thread never blocks on the bank: it draws a loading ring and
     /// runs the command on the first frame the song is ready.
     pending: Option<Command>,
+    /// Suspended by the host and not yet back in the foreground.
+    away: bool,
     /// Song select wants this song's preview once it is ready.
     want_preview: Option<usize>,
     /// Tutorial step 1 target while it waits to be shot (or its hit burst).
@@ -679,6 +683,7 @@ impl App {
             hud: Vec::new(),
             hud_seq: u32::MAX,
             pending: None,
+            away: false,
             want_preview: None,
             start_target: None,
             recentre: false,
@@ -879,6 +884,7 @@ impl App {
     }
 
     pub fn suspend(&mut self, host: &mut dyn Host) {
+        self.away = true;
         self.fe.cancel_holds();
         self.pause(host);
         self.fe.interrupt_calibration(&mut self.cmds);
@@ -907,6 +913,7 @@ impl App {
     }
 
     pub fn foreground(&mut self, host: &mut dyn Host) {
+        self.away = false;
         let song = match self.fe.screen() {
             Screen::SongSelect | Screen::Tour => self.fe.preview(),
             Screen::Results => self.fe.result().map(|(r, _)| r.song),
@@ -1227,6 +1234,11 @@ impl App {
                         r.end_t = Some(input.t);
                     }
                 }
+            }
+            if let (true, Some(e)) = (self.away, &mut r.end_t) {
+                // Behind the system menu: the results, their music and the
+                // grade wait for the player to come back.
+                *e = e.max(input.t + BACK_SECS);
             }
             if r.end_t.is_some_and(|e| input.t >= e) && r.watch.is_some() {
                 watch_done = true;
@@ -2952,6 +2964,32 @@ mod tests {
             rig.step(&[], None, false);
         }
         assert_eq!(rig.app.screen(), Screen::Results);
+    }
+
+    #[test]
+    fn results_wait_while_the_system_menu_is_open() {
+        use pulsefire_game::Act;
+        let mut rig = Rig::new();
+        rig.press(Act::Play);
+        rig.press(Act::Start);
+        let mut n = 0;
+        while rig.app.run.as_ref().is_some_and(|r| r.end_t.is_none()) {
+            rig.step(&[], None, false);
+            n += 1;
+            assert!(n < 90 * 300, "never failed");
+        }
+        rig.app.suspend(&mut rig.host);
+        for _ in 0..90 * 5 {
+            rig.step(&[], None, false);
+        }
+        assert_eq!(rig.app.screen(), Screen::Playing, "no results behind the system menu");
+        assert!(rig.app.preview.is_none(), "and no music");
+        rig.app.foreground(&mut rig.host);
+        for _ in 0..90 {
+            rig.step(&[], None, false);
+        }
+        assert_eq!(rig.app.screen(), Screen::Results);
+        assert!(rig.app.run.is_none());
     }
 
     #[test]
