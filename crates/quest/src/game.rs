@@ -587,16 +587,12 @@ impl Play {
         self.tracers.push(Tracer { from: pose.pos, to, t0: t, colour: self.view.tracer.unwrap_or(self.view.hands[hand as usize]) });
     }
 
-    /// Where a cosmetic tracer along `ray` stops at target `tg` (centre `c`),
-    /// or None when it passes by. It crosses the target when the ray enters
-    /// the judged hit volume (`Judge::hit_radius`: pip scale and aim assist),
-    /// so an assisted hit no longer flies through the shell; it then ends on
-    /// the drawn shell (`radius * radius_scale`), or at the ray's closest
-    /// approach to the centre when it only clipped the larger assist volume.
+    /// Where a cosmetic tracer along `ray` stops at target `tg` (centre `c`):
+    /// at the ray's closest approach to the centre when the ray passes
+    /// through the judged hit volume (`Judge::hit_radius`: pip scale and aim
+    /// assist), so an assisted hit no longer flies on through the shell.
     fn tracer_hit(&self, ray: Ray, tg: &Target, c: Vec3) -> Option<f32> {
-        ray_sphere(ray, c, self.judge.hit_radius(tg))?;
-        let drawn = self.judge.radius * tg.radius_scale;
-        Some(ray_sphere(ray, c, drawn).unwrap_or_else(|| (c - ray.origin).dot(ray.dir)))
+        ray_sphere(ray, c, self.judge.hit_radius(tg))
     }
 
     /// Replay playback: hand one recorded input to the judge unchanged, so
@@ -2141,7 +2137,7 @@ mod tests {
             p.update(tg.frame + 10, 10.0, &mut cues);
             assert_eq!(p.judge.state(i) != TargetState::Pending, assist, "assist {assist}: judged as a hit");
         }
-        // A dead-centre shot ends on the drawn shell either way.
+        // A dead-centre shot ends at the centre.
         let mut p = Play::with_arena(&chart, RATE, Arena { assist: true, ..Arena::default() });
         let i = plain(&p, 0);
         let tg = p.judge.targets()[i];
@@ -2151,7 +2147,7 @@ mod tests {
         let to = p.tracers.last().unwrap().to;
         let centre = a(p.judge.position(&tg, tg.frame));
         let gap = (0..3).map(|k| (to[k] - centre[k]).powi(2)).sum::<f32>().sqrt();
-        assert!((gap - p.judge.radius * tg.radius_scale).abs() < 1e-3, "on the drawn shell: {gap}");
+        assert!(gap < 1e-3, "at the centre: {gap}");
     }
 
     #[test]
