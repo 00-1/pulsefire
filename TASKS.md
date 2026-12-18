@@ -1,7 +1,6 @@
 # Tasks
 ## Todo
 - [ ] XR runtime job (S, any worker): play `first` at 90 Hz too, once it has been green a few times at 20 Hz (worker 2 asked for one change at a time). Set `MONADO_SERVICE` for it in `xr-runtime.yml`; its timing limits can then match `90hz`.
-- [ ] Launch stall (S, any worker): the 90 Hz session has one frame of about 220 ms (CPU) in its first seconds, then none late. Probably Mesa compiling shaders at the first draw; confirm by timing `queue_submit` and the fence wait of the first frames. If it is ours, move it before the first frame. On Quest compare the first `perf` lines after launch.
 - [ ] **Owner on headset (Bluetooth calibration, pass B3):** after CALIBRATE on Bluetooth, do the rings close on the beat you hear? The visual offset had the wrong sign until now and both offsets were cut off too low for Bluetooth. Ranges are in `Key::range` (`game/src/profile.rs`).
 - [ ] Owner on headset (PLAYERS, pass D20): title > PLAYER. Does each person start fresh and come back to their own progress and calibration, and are a number and a colour enough to tell slots apart?
 - [ ] Owner on headset (ENDLESS, pass D19): TOUR > `<`. Is the cut between songs clean, is the ramp (3 drops a step, `STEP` in `game/src/menu/endless.rs`) right, and is life too easy to keep on the early drops?
@@ -129,6 +128,7 @@
 - [ ] Pause during the ending (review w1 18:30 #5, S): focus loss in the last 1.5 s of a failed run is now ignored, so the music finishes sinking and Results with its outro can start behind the system menu. If the owner notices it, freeze `end_t` while unfocused instead.
 - [ ] Calibration on Bluetooth (S, after the owner's pass B3): the tap histogram spans only -65 to +65 ms, so a 200 ms output shows one bar at LATE. Centre it on the median if that confuses. Past 250 ms the step refuses the result: widen `MAX_OFFSET_MS` and `Key::range` together if real headphones need it (the aim queue in `quest/src/game.rs` then has to grow).
 ## In progress
+- [ ] Astra 2026-12-18 23:00 — Launch stall (S, any worker): the 90 Hz session has one frame of about 220 ms (CPU) in its first seconds, then none late. Probably Mesa compiling shaders at the first draw; confirm by timing `queue_submit` and the fence wait of the first frames. If it is ours, move it before the first frame. On Quest compare the first `perf` lines after launch.
 - [ ] Claude worker 5 (lw5) 2026-12-18 22:50 — A thirteenth song in 12/8 (four beats a bar, each in three): triplet grid in the generator and charter, its chords, hook, theme and skyline.
 - [ ] Claude worker 3 (lw3) 2026-12-18 22:42 — PLAYERS: review (profiles and replays on disk), clear a slot by holding, race the crown holder's replay.
 - [ ] Claude worker 6 2026-12-18 — Review of the 16:36-16:53 commits (autoplay, judge overlay, chart preview, mines/targets, hold beam, seated recentre) and fixes.
