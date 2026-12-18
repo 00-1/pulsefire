@@ -1175,16 +1175,16 @@ impl FrontEnd {
                     Some(_) => format!("SHIFTED   HITS {hits}/{total}"),
                     None => format!("HITS {hits}/{total}"),
                 };
-                l.label(avg, 0.0, 0.06, ui::SMALL_PX, Align::Centre, ui::TEXT);
+                l.label(avg, 0.0, 0.055, ui::SMALL_PX, Align::Centre, ui::TEXT);
                 // Input offset with 2 ms nudges.
-                l.button(Act::CalNudge(-1), Rect::new(-0.30, -0.04, 0.10, 0.07), "-", true, ButtonLook::Normal);
-                l.label(format!("INPUT {:+} MS", s.get(Key::InputOffset)), 0.0, -0.01, ui::BODY_PX, Align::Centre, ui::GOLD);
-                l.button(Act::CalNudge(1), Rect::new(0.30, -0.04, 0.10, 0.07), "+", true, ButtonLook::Normal);
+                l.button(Act::CalNudge(-1), Rect::new(-0.43, -0.06, 0.12, 0.08), "-", true, ButtonLook::Normal);
+                l.label(format!("INPUT {:+} MS", s.get(Key::InputOffset)), 0.0, -0.03, ui::BODY_PX, Align::Centre, ui::GOLD);
+                l.button(Act::CalNudge(1), Rect::new(0.43, -0.06, 0.12, 0.08), "+", true, ButtonLook::Normal);
                 let shift = result.shift_ms().filter(|_| !*shifted);
                 let text = shift.map_or_else(|| "SHIFT".to_string(), |d| format!("SHIFT {d:+} MS"));
-                l.button(Act::CalShift, Rect::new(-0.33, -0.20, 0.62, 0.09), text, shift.is_some(), ButtonLook::Normal);
-                l.button(Act::CalRetry, Rect::new(0.18, -0.20, 0.32, 0.09), "AGAIN", true, ButtonLook::Normal);
-                l.button(Act::CalAccept, Rect::new(0.52, -0.20, 0.32, 0.09), "DONE", true, ButtonLook::Primary);
+                l.button(Act::CalShift, Rect::new(-0.33, -0.23, 0.62, 0.09), text, shift.is_some(), ButtonLook::Normal);
+                l.button(Act::CalRetry, Rect::new(0.18, -0.23, 0.32, 0.09), "AGAIN", true, ButtonLook::Normal);
+                l.button(Act::CalAccept, Rect::new(0.52, -0.23, 0.32, 0.09), "DONE", true, ButtonLook::Primary);
             }
             Step::Done => {
                 head(&mut l, "CALIBRATED");
