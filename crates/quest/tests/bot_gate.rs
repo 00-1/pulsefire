@@ -46,8 +46,11 @@ type Check = fn(&pulsefire_game::RunResult, usize) -> bool;
 
 /// Play every chart of every song in order (Easy..Expert, so the Hard clear
 /// opens Expert) with the given bot; returns the failures.
-fn play_all(style: BotStyle, check: Check) -> Vec<String> {
+fn play_all(style: BotStyle, tag: &str, check: Check) -> Vec<String> {
     let mut d = Driver::new(open_profile());
+    // Per difficulty: charts, lowest accuracy, most misses (incl. mines and
+    // strays) in one chart, broken holds.
+    let mut spread = [(0usize, 10_000u32, 0u32, 0usize); 4];
     d.style = style;
     d.idle(5);
     assert_eq!(d.screen(), Screen::Title);
@@ -79,8 +82,11 @@ fn play_all(style: BotStyle, check: Check) -> Vec<String> {
             let line = match d.app.fe.result() {
                 Some((r, _)) if d.screen() == Screen::Results => {
                     charts += 1;
+                    let sp = &mut spread[diff as usize];
+                    let miss = r.counts[3..].iter().sum::<u32>();
+                    *sp = (sp.0 + 1, sp.1.min(u32::from(r.acc_bp)), sp.2.max(miss), sp.3 + d.breaks.len());
                     let line = format!(
-                        "{id} {diff:?}: {frames} frames, counts {:?} (P/G/G/M/mine/stray), max combo {}, fc {}, acc {}, timing {:?}, {}",
+                        "{tag} {id} {diff:?}: {frames} frames, counts {:?} (P/G/G/M/mine/stray), max combo {}, fc {}, acc {}, timing {:?}, {}",
                         r.counts, r.max_combo, r.full_combo, r.acc_bp, r.timing_ms, fastest.unwrap_or_default()
                     );
                     if r.difficulty != diff || !check(r, d.breaks.len()) {
@@ -89,7 +95,7 @@ fn play_all(style: BotStyle, check: Check) -> Vec<String> {
                     line
                 }
                 _ => {
-                    let l = format!("{id} {diff:?}: no results after {frames} frames (screen {:?})", d.screen());
+                    let l = format!("{tag} {id} {diff:?}: no results after {frames} frames (screen {:?})", d.screen());
                     failures.push(l.clone());
                     l
                 }
@@ -101,7 +107,11 @@ fn play_all(style: BotStyle, check: Check) -> Vec<String> {
             assert_eq!(d.screen(), Screen::SongSelect, "back to song select after {id} {diff:?}");
         }
     }
-    println!("{charts} charts played");
+    println!("{tag}: {charts} charts played");
+    for diff in Difficulty::ALL {
+        let (n, acc, miss, breaks) = spread[diff as usize];
+        println!("{tag} {diff:?}: {n} charts, lowest acc {}.{:02} %, most misses {miss}, broken holds {breaks}", acc / 100, acc % 100);
+    }
     failures
 }
 
@@ -128,27 +138,46 @@ fn fastest_hold(j: &pulsefire_core::judge::Judge) -> String {
 
 #[test]
 fn perfect_bot_gets_a_perfect_run_on_every_chart() {
-    let failures = play_all(BotStyle::default(), |r, _| {
+    let failures = play_all(BotStyle::default(), "perfect", |r, _| {
         r.counts[0] > 0 && r.counts[1..].iter().all(|&c| c == 0) && r.full_combo && r.acc_bp == 10_000
     });
     assert!(failures.is_empty(), "imperfect runs:\n{}", failures.join("\n"));
 }
 
-/// A steady human (12 ms timing spread, 0.8 degree aim spread, 30 ms behind
-/// moving hold cursors) full-combos every Easy and Normal chart (no misses,
-/// mine hits, strays or broken holds, accuracy >= 95 %), and on Hard and
-/// Expert never breaks a hold and keeps >= 90 %. Catches charts only a
-/// perfect player can clear: holds too fast to track, twins or bursts too
-/// tight. (Hard/Expert burst pips are 0.29/0.24 m at 7 m, so this aim spread
-/// misses a few of them by design; the log shows how many.)
-#[test]
-fn steady_human_bot_full_combos_easy_and_normal_and_keeps_holds() {
-    let failures = play_all(BotStyle::human(0x5eed), |r, breaks| {
+/// A steady human (12 ms timing spread, 0.8 degree aim spread, 150 ms
+/// hold onset reaction then 30 ms behind moving hold cursors, per-player aim
+/// and timing bias) full-combos every Easy and Normal chart (no misses, mine
+/// hits, strays or broken holds, accuracy >= 95 %), and on Hard and Expert
+/// never breaks a hold and keeps >= 90 %. Catches charts only a perfect
+/// player can clear: holds too fast to track, twins or bursts too tight.
+/// (Hard/Expert burst pips are 0.29/0.24 m at 7 m, so this aim spread misses
+/// a few of them by design; the log shows how many.) Three players (seeds),
+/// run as parallel tests.
+fn steady_human(seed: u64) {
+    let style = BotStyle::human(seed);
+    let (by, bp, bt) = style.bias();
+    let tag = format!("human {seed:#x} (bias {by:+.2} / {bp:+.2} deg, {bt:+.1} ms)");
+    let failures = play_all(style, &tag, |r, breaks| {
         let clean = r.counts[3..].iter().all(|&c| c == 0) && r.full_combo && r.acc_bp >= 9_500;
         let ok = breaks == 0 && r.acc_bp >= 9_000;
         ok && (clean || matches!(r.difficulty, Difficulty::Hard | Difficulty::Expert))
     });
-    assert!(failures.is_empty(), "charts a steady human cannot clear cleanly:\n{}", failures.join("\n"));
+    assert!(failures.is_empty(), "charts a steady human cannot clear cleanly ({tag}):\n{}", failures.join("\n"));
+}
+
+#[test]
+fn steady_human_bot_full_combos_easy_and_normal_and_keeps_holds() {
+    steady_human(0x5eed);
+}
+
+#[test]
+fn steady_human_bot_seed_2() {
+    steady_human(0xb0b);
+}
+
+#[test]
+fn steady_human_bot_seed_3() {
+    steady_human(0xca7);
 }
 
 /// Section practice wraps (GAME_DESIGN §10) replace the run's `Play` on the

@@ -41,14 +41,45 @@ pub struct BotStyle {
     pub aim_deg: f32,
     /// How far the hand trails a moving hold cursor, ms.
     pub hold_lag_ms: f32,
+    /// Hold onset reaction, ms: after a hold's head the hand stays on the
+    /// head this long, then chases the cursor at twice its speed until it is
+    /// back to `hold_lag_ms` behind (0 = follows at once).
+    pub hold_onset_ms: f32,
+    /// Per-player habits drawn once from `seed`: a constant aim offset with
+    /// this standard deviation per axis (degrees) and a constant timing
+    /// offset with this standard deviation (ms), added to every shot.
+    pub bias_deg: f32,
+    pub bias_ms: f32,
     pub seed: u64,
 }
 
 impl BotStyle {
     /// A steady human: 12 ms timing spread (clamped to 30 ms), 0.8 degrees
-    /// of aim spread and 30 ms behind a moving hold cursor.
+    /// of aim spread, 30 ms behind a moving hold cursor after a 150 ms
+    /// onset reaction, and per-player habits (0.4 degree aim bias and 5 ms
+    /// timing bias, standard deviations) drawn from `seed`.
     pub fn human(seed: u64) -> BotStyle {
-        BotStyle { jitter_ms: 12.0, jitter_max_ms: 30.0, aim_deg: 0.8, hold_lag_ms: 30.0, seed }
+        BotStyle { jitter_ms: 12.0, jitter_max_ms: 30.0, aim_deg: 0.8, hold_lag_ms: 30.0, hold_onset_ms: 150.0, bias_deg: 0.4, bias_ms: 5.0, seed }
+    }
+
+    /// This player's constant (yaw, pitch) aim offset, degrees, and timing
+    /// offset, ms.
+    pub fn bias(&self) -> (f32, f32, f32) {
+        let (a, b) = self.normals(u32::MAX, u8::MAX, 3);
+        let (t, _) = self.normals(u32::MAX, u8::MAX, 4);
+        (a * self.bias_deg, b * self.bias_deg, t * self.bias_ms)
+    }
+
+    /// Frames past a hold's start the hand points at, `tau` frames after it
+    /// (the cursor clamps to the head before the start).
+    pub fn hold_follow(&self, tau: i64) -> i64 {
+        let ms = |v: f32| (v * RATE as f32 / 1000.0) as i64;
+        let trail = tau - ms(self.hold_lag_ms);
+        let onset = ms(self.hold_onset_ms);
+        if onset == 0 {
+            return trail;
+        }
+        trail.min((2 * (tau - onset)).max(0))
     }
 
     /// Two independent standard normals for (note id, sub, salt).
@@ -70,29 +101,44 @@ impl BotStyle {
 
     /// Timing error for a target, song frames.
     fn jitter(&self, id: u32, sub: u8) -> i64 {
-        if self.jitter_ms == 0.0 {
+        if self.jitter_ms == 0.0 && self.bias_ms == 0.0 {
             return 0;
         }
-        let ms = (self.normals(id, sub, 1).0 * self.jitter_ms).clamp(-self.jitter_max_ms, self.jitter_max_ms);
+        let ms = (self.normals(id, sub, 1).0 * self.jitter_ms).clamp(-self.jitter_max_ms, self.jitter_max_ms) + self.bias().2;
         (ms * RATE as f32 / 1000.0).round() as i64
     }
 
     /// `d` turned by the aim error for a target.
     fn aim(&self, d: [f32; 3], id: u32, sub: u8) -> [f32; 3] {
-        if self.aim_deg == 0.0 {
+        if self.aim_deg == 0.0 && self.bias_deg == 0.0 {
             return d;
         }
         let (a, b) = self.normals(id, sub, 2);
-        let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
-        let n = [d[0] / len, d[1] / len, d[2] / len];
-        // Two axes perpendicular to the aim (n is never vertical here).
-        let mut u = [-n[2], 0.0, n[0]];
-        let ul = (u[0] * u[0] + u[2] * u[2]).sqrt().max(1e-6);
-        u = [u[0] / ul, 0.0, u[2] / ul];
-        let w = [n[1] * u[2] - n[2] * u[1], n[2] * u[0] - n[0] * u[2], n[0] * u[1] - n[1] * u[0]];
-        let k = self.aim_deg.to_radians();
-        [0, 1, 2].map(|i| n[i] + (a * u[i] + b * w[i]) * k)
+        let (by, bp, _) = self.bias();
+        turn(d, a * self.aim_deg + by, b * self.aim_deg + bp)
     }
+
+    /// `d` turned by this player's aim bias only (tracking a hold).
+    fn biased(&self, d: [f32; 3]) -> [f32; 3] {
+        if self.bias_deg == 0.0 {
+            return d;
+        }
+        let (by, bp, _) = self.bias();
+        turn(d, by, bp)
+    }
+}
+
+/// `d` (never vertical) turned `a` degrees sideways and `b` degrees up/down.
+fn turn(d: [f32; 3], a: f32, b: f32) -> [f32; 3] {
+    let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+    let n = [d[0] / len, d[1] / len, d[2] / len];
+    // Two axes perpendicular to the aim.
+    let mut u = [-n[2], 0.0, n[0]];
+    let ul = (u[0] * u[0] + u[2] * u[2]).sqrt().max(1e-6);
+    u = [u[0] / ul, 0.0, u[2] / ul];
+    let w = [n[1] * u[2] - n[2] * u[1], n[2] * u[0] - n[0] * u[2], n[0] * u[1] - n[1] * u[0]];
+    let k = 1f32.to_radians();
+    [0, 1, 2].map(|i| n[i] + (a * u[i] + b * w[i]) * k)
 }
 
 /// Host with an in-process deck; profile and replay saves stay in memory.
@@ -310,10 +356,10 @@ impl Driver {
                     if let Some(i) = j.active_hold(hand) {
                         self.held[h] = true;
                         if aim[h].is_none() {
-                            let lag = (st.hold_lag_ms * RATE as f32 / 1000.0) as i64;
-                            let c = j.hold_cursor(&j.holds()[i], now - lag);
+                            let hold = &j.holds()[i];
+                            let c = j.hold_cursor(hold, hold.start + st.hold_follow(now - hold.start));
                             let o = HANDS[h];
-                            aim[h] = Some([c.x - o[0], c.y - o[1], c.z - o[2]]);
+                            aim[h] = Some(st.biased([c.x - o[0], c.y - o[1], c.z - o[2]]));
                         }
                     }
                 }
@@ -356,6 +402,43 @@ impl Driver {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn human_bot_reacts_late_to_a_hold_then_catches_up_and_keeps_its_habits() {
+        let perfect = BotStyle::default();
+        for tau in [0, 100, 10_000] {
+            assert_eq!(perfect.hold_follow(tau), tau, "perfect tracks the cursor");
+        }
+        assert_eq!(perfect.bias(), (0.0, 0.0, 0.0));
+        let h = BotStyle::human(1);
+        let ms = |v: i64| v * RATE as i64 / 1000;
+        // Still on the head for the 150 ms onset, then twice the cursor speed
+        // until 30 ms behind (at 270 ms), then 30 ms behind.
+        assert_eq!(h.hold_follow(0), 0);
+        assert_eq!(h.hold_follow(ms(150)), 0);
+        assert_eq!(h.hold_follow(ms(200)), ms(100));
+        assert_eq!(h.hold_follow(ms(270)), ms(240));
+        assert_eq!(h.hold_follow(ms(500)), ms(470));
+        let mut last = 0;
+        for tau in 0..ms(600) {
+            let f = h.hold_follow(tau);
+            assert!(f >= last && f <= tau, "monotonic, never ahead of the cursor");
+            last = f;
+        }
+        // Habits are fixed per player and differ between players.
+        assert_eq!(h.bias(), BotStyle::human(1).bias());
+        assert_ne!(h.bias(), BotStyle::human(2).bias());
+        let (by, bp, bt) = h.bias();
+        assert!(by.abs() < 2.0 && bp.abs() < 2.0 && bt.abs() < 25.0);
+        // The aim bias turns every shot of a player the same way.
+        let d = [0.0, 0.0, -1.0];
+        let no_spread = BotStyle { aim_deg: 0.0, ..h };
+        assert_eq!(no_spread.aim(d, 3, 0), no_spread.aim(d, 40, 1));
+        assert_eq!(no_spread.aim(d, 3, 0), h.biased(d));
+        let off = h.biased(d);
+        let deg = (off[0] * off[0] + off[1] * off[1]).sqrt().atan2(-off[2]).to_degrees();
+        assert!((deg - (by * by + bp * bp).sqrt()).abs() < 0.01, "{deg} deg");
+    }
 
     #[test]
     fn driver_reaches_menus_and_the_bot_plays_without_misses() {
