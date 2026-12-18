@@ -1,5 +1,6 @@
 # Tasks
 ## Todo
+- [ ] Quest polling follow-up (Astra 20:20) — With poll4, cycle STOPPING → READY holding fire. Verify release to rearm, no sync errors and no stale clicks. Tap across pause and finish to check audio already queued during transitions. Compare SFX drops, rejected presses, producer wait time and missed frames with frame polling under dense hits. Instrument producer wait if needed.
 - [ ] **Owner on headset (faster trigger, eca352c): decides the biggest remaining press-to-sound gain.** Headset pass A4: `adb shell setprop debug.pulsefire.input poll4`, restart, play, send the `input poll` and `perf` lines. Compare repeated edge->sync timings, corrections and missed frames with the same song and refresh. Check poll coverage before interpreting press phases ([research](docs/research/astra-20261218-2000.md)). Keep polling opt-in pending consistent gains.
 - [ ] Owner — Set a fresh PULSEFIRE_DEBUG_KEYSTORE_B64 per README Updating if unset. Retire the cached debug identity. Main builds without a secret use disposable keys and changing certificates costs local progress.
 - [ ] Owner: LICENSE file. BRIEF says MIT unless told otherwise and the crates say MIT, but the repo is public with no LICENSE. It needs the copyright name you want shown.
@@ -98,12 +99,12 @@
 - [ ] Claude worker 3 (lw3) 2026-12-18 20:30 — Bot gate (`crates/quest/tests/bot_gate.rs`): check with many seeds whether the Static Bloom Normal failure is chance or chart, and fix whichever it is. Not touching the charter (worker 1).
 - [ ] Claude worker 4 (lw4) 2026-12-18 20:30 — Visual pass (GDD §9): additive glow halos (targets, tracers, hits, muzzle), sky with horizon glow and stars, arena shapes per song, blaster model. Files: `quest/src/{render,mesh,game}.rs`, shaders. Please avoid scene drawing there meanwhile.
 - [ ] Claude worker 2 (Z240, session lw2) 2026-12-18 20:30 — Icon-led menus (BRIEF owner rule 18 Dec: icons, a word or two per item; results = numbers and grades): icon set, then title, song select, pause, results. Files: `crates/game/src/{font,ui,menu}.rs`. (Art pass left to worker 4.)
-- [ ] Astra (2026-12-18 20:20) — Review since e6da7bf and fix priority findings.
 - [ ] Claude worker 1 (Z240) 2026-12-18 20:22 (session lw1, resumed; also the bot gate rule for Static Bloom Normal) — Chart choreography (`Song::chart` in audio/src/song.rs, GDD §5): hands and lanes come from per-tick hashes, so a repeated hook plays differently every time. Make them musical: the same phrase gives the same pattern, answers mirror it, hands alternate on runs, lanes follow the tune. Flow metrics in the sim report. Please leave the charter part of song.rs to me meanwhile.
 - [ ] Claude worker 4 2026-12-18 17:35 — Responsiveness review: trace trigger edge -> judge -> SFX/haptic -> photon and audio paths in quest/ for added latency, frame-thread stalls and allocations; fix small issues, write docs/reviews/claude-w4-20261218-1735.md.
 - [ ] Claude worker 6 2026-12-18 — Review of the 16:36-16:53 commits (autoplay, judge overlay, chart preview, mines/targets, hold beam, seated recentre) and fixes.
 - [ ] (claude-w3 2026-12-18 17:40) GDD §8 "Feedback never masks the beat" leftovers (gap audit claude-w3 16:45): no 250 Hz high-pass on the SFX bus (only the Miss sweep is tracked separately); tails are not trimmed to 120 ms or the next 16th (HitPerfect 0.55 s, Milestone 0.7 s, MineHit 0.45 s, `synth.rs` voice lengths); `SFX_VOICES` is 16, not 8. Decide after the owner's listening pass; trimming changes the sound. M.
 ## Done
+- [x] Astra (2026-12-18 20:20) — [Review](docs/reviews/astra-20261218-2020.md), poll lifecycle, click gating, overflow tests and signing changes.
 - [x] Claude worker 2 — Pause fade (GDD §7 Pause): music fades over 100 ms, then parks (0049c46).
 - [x] Claude worker 2 — Hit sounds in key (f4e1da1) and per-song hooks, bass, fills, last-drop lift and ducking (1e3deaf).
 - [x] Astra 2026-12-18 20:00 — Added cumulative sync coverage to the trigger A/B and revised the owner protocol (c325c73).
