@@ -1,4 +1,7 @@
 //! Executable design example. Input times share CLOCK_MONOTONIC and one stream epoch.
+#[cfg(test)]
+mod trigger;
+
 fn song_frame(anchor_frame: i64, anchor_ns: i64, event_ns: i64, rate: u32, origin: i64) -> i128 {
     assert!(rate > 0);
     let elapsed = i128::from(event_ns) - i128::from(anchor_ns);
