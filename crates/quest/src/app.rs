@@ -998,15 +998,18 @@ impl App {
             let clock = input.clock.filter(|(_, g)| *g == r.gen).map(|(a, _)| a);
             let screen = if r.watch.is_some() { Screen::Replay } else { Screen::Playing };
             let live = r.paused_frame.is_none() && self.fe.screen() == screen;
+            // Pauses and missing anchors skip judgement. Observers still
+            // read this frame and must not count the last hit again.
+            r.play.clear_outcomes();
+            let armed = if live { *r.gap.armed_ns.get_or_insert(input.now_ns) } else { i64::MAX };
+            let shots = input.shots.iter().copied().filter(|s| s.mono_ns > armed);
             if live && r.watch.is_none() && r.end_t.is_none() {
                 // In a 1 HAND run the other controller is put down and may sleep.
                 let one = r.play.modifier() == Modifier::OneHand;
                 let dominant = settings.dominant_hand() as usize;
-                let fired = [0, 1].map(|h| (!one || h == dominant) && input.shots.iter().any(|s| s.hand == h));
+                let fired = [0, 1].map(|h| (!one || h == dominant) && shots.clone().any(|s| s.hand == h));
                 hand_lost = r.hand_loss.update(input.t, input.aim_tracked, fired);
             }
-            let armed = if live { *r.gap.armed_ns.get_or_insert(input.now_ns) } else { i64::MAX };
-            let shots = input.shots.iter().copied().filter(|s| s.mono_ns > armed);
             if live && clock.is_none() && !r.gap.anchored && r.end_t.is_none() {
                 // This generation has never been presented since the start or resume.
                 let since = *r.gap.waiting.get_or_insert(input.t);
@@ -3253,6 +3256,36 @@ mod tests {
         assert_eq!((rig.app.screen(), rig.app.fe.hand_lost()), (Screen::Paused, None));
     }
 
+    #[test]
+    fn a_clock_gap_does_not_publish_the_last_hit_again() {
+        let mut rig = Rig::new();
+        rig.start_tutorial();
+        for _ in 0..90 * 30 {
+            let (shots, aim) = rig.bot();
+            rig.step(&shots, aim, false);
+            if !rig.app.run.as_ref().unwrap().play.outcomes().is_empty() {
+                rig.no_clock = true;
+                rig.step(&[], None, false);
+                assert!(rig.app.run.as_ref().unwrap().play.outcomes().is_empty());
+                return;
+            }
+        }
+        panic!("expected a tutorial judgement");
+    }
+
+    #[test]
+    fn a_pre_start_press_does_not_arm_controller_loss() {
+        let mut rig = Rig::new();
+        rig.start_tutorial();
+        let pose = HandPose { valid: true, ..Default::default() };
+        rig.step(&[Shot { hand: 0, pose, mono_ns: rig.t_ns - 10_000_000_000 }], None, false);
+        rig.tracked[0] = false;
+        for _ in 0..120 {
+            rig.step(&[], None, false);
+        }
+        assert_eq!(rig.app.screen(), Screen::Playing);
+    }
+
     /// In a 1 HAND run only the dominant controller pauses when lost, even
     /// right after a stray shot from the other one.
     #[test]
@@ -3261,6 +3294,7 @@ mod tests {
             let mut rig = Rig::new();
             rig.app.fe.profile.settings.set(Key::DominantHand, dominant);
             rig.start_tutorial();
+            rig.step(&[], None, false);
             rig.app.run.as_mut().unwrap().play.set_modifier(Modifier::OneHand);
             let pose = HandPose { pos: rig.hand_pos, rot: math::quat_look([0.0, 1.0, 0.0]), valid: true };
             rig.step(&[Shot { hand: h, pose, mono_ns: rig.t_ns }], None, false);

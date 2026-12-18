@@ -934,8 +934,12 @@ impl Play {
 
     /// Judge pending shots and expire overdue notes at song frame `now`.
     pub fn update(&mut self, now: i64, t: f64, cues: &mut Vec<Cue>) {
-        self.outcomes.clear();
+        self.clear_outcomes();
         self.continue_update(now, t, cues);
+    }
+
+    pub(crate) fn clear_outcomes(&mut self) {
+        self.outcomes.clear();
     }
 
     /// Settle another buffered poll, retaining earlier outcomes for this display frame.
