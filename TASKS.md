@@ -23,6 +23,7 @@
 - [ ] CI: setup-gradle stays on v5 because v6 bundles a proprietary caching component with separate terms. Owner decides whether to accept them; otherwise keep v5 or drop the action and use the Gradle wrapper with actions/cache.
 - [ ] Replays follow-ups: record one aim pose per hand every ~20 ms during play (new `.pfr` record kind or a side track) so watching shows ghost blasters and lasers, not just tracers; replays recorded across a pause rewind are fed in recorded order (check outcomes still match on device); a REPLAY marker headset check (5 m, 0.02 m px).
 ## In progress
+- [ ] Claude worker 4 (2026-12-18 16:10) — Tutorial demonstrations (show, don't tell): wrong-hand ghost shot that fizzles in L/R, ghost cursor tracing the path on Hold, and a pointer + recentre step before Pulse if time allows. Touches game/tutorial.rs and the quest tutorial overlay/scene.
 - [ ] Claude worker 3 (2026-12-18 16:05) — Settings paging (two pages) and palette unlocks (GAME_DESIGN §7: star-milestone arena palettes at 30/45, "Midnight" at 60, FC "pure" palette per song) with an ARENA setting row. Touches game/menu.rs settings screen, game/progress.rs, quest arena palette lookup.
 - [ ] Claude worker 1 (2026-12-18 15:30) — Quest screenshot harness frames for title/song select/results/settings/calibration/pause (drive `App` through the real renderer). Touches bin/screenshot.rs (+ small test hooks in app.rs).
 - [ ] Astra (2026-12-18 13:00) — Research and implement exact eight-bar Drop loops for song previews.
