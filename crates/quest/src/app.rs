@@ -1718,6 +1718,7 @@ mod tests {
             }
         }
         assert!(ghosts > 20, "{ghosts}");
+        rig.hand_pos = [0.2, 1.3, -0.3]; // menus point from the hands again
         assert_eq!(rig.app.screen(), Screen::Results, "replay ended after {frames} frames");
         let w = RunResult::from_score(song, diff, played.chart_hash, &watched.expect("replay ran"), RATE);
         assert_eq!((w.score, w.acc_bp, w.counts, w.max_combo, w.grade), (played.score, played.acc_bp, played.counts, played.max_combo, played.grade));
