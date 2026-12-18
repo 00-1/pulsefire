@@ -14,13 +14,14 @@ use android_activity::{AndroidApp, MainEvent, PollEvent};
 use ash::vk::{self, Handle};
 use openxr as xr;
 
+use crate::app::{self, App, Host, Input, Shot};
 use crate::audio_out::{self, AudioOut};
-use crate::beat::{self, TapStats};
-use crate::game::{Cue, HandPose, Play, Scene};
+use crate::game::{Cue, HandPose, Scene};
 use crate::math;
 use crate::render::{Renderer, Targets};
-use pulsefire_core::chart::{Difficulty, Hand};
+use crate::transport::Request;
 use pulsefire_core::clock::Anchor;
+use pulsefire_game::Profile;
 use crate::trigger::{Sample, Trigger};
 use crate::stats::FrameStats;
 
@@ -61,6 +62,10 @@ struct Hands {
     haptic: xr::Action<xr::Haptic>,
     aim: xr::Action<xr::Posef>,
     aim_spaces: Vec<xr::Space>,
+    menu: xr::Action<bool>,
+    confirm: xr::Action<bool>,
+    back: xr::Action<bool>,
+    stick: xr::Action<xr::Vector2f>,
     paths: [xr::Path; 2],
     /// Require a release before a press counts after focus is regained.
     gates: [Trigger; 2],
@@ -243,21 +248,33 @@ unsafe fn run_vulkan(
     let mut exit_requested = false;
     let mut frame = 0usize;
     let mut scene = Scene::default();
-    let mut cues: Vec<Cue> = Vec::with_capacity(32);
-    let mut play: Option<(i64, Play)> = None;
-    let mut fallback_anchor: Option<Anchor> = None;
     let mut hand_poses = [HandPose::default(); 2];
+    let mut shots: Vec<Shot> = Vec::with_capacity(4);
     let mut stats = FrameStats::default();
     let mut stats_at = Instant::now();
     let mut hands = hands;
-    // Audio drives the beat: visuals and tap timing read the AAudio clock.
-    let song = pulsefire_audio::song::find("first-light").unwrap_or(pulsefire_audio::song::CATALOGUE[0]);
-    let chart = pulsefire_audio::Song::generate(song).chart(Difficulty::Normal);
-    log::info!("chart '{}' {:?}: {} notes", chart.title, chart.difficulty, chart.notes.len());
-    let mut audio = AudioOut::start(song).map_err(|e| log::error!("audio disabled: {e}")).ok();
-    let mut taps = TapStats::default();
     let mut xr_to_mono: Option<i64> = None;
     let mut offset_at = Instant::now() - STATS_EVERY;
+    let mut head = [0.0, 1.6, 0.0];
+    let mut yaw = 0.0f32;
+
+    // Audio drives the clock; without it the game runs on a display-clock stand-in.
+    let mut audio = AudioOut::open().map_err(|e| log::error!("audio disabled: {e}")).ok();
+    let mut fake = FakeClock::default();
+    let profile_path = app
+        .internal_data_path()
+        .unwrap_or_else(|| std::path::PathBuf::from("/data/local/tmp"))
+        .join("profile.txt");
+    let (profile, note) = pulsefire_game::profile::load(&profile_path);
+    log::info!("profile {}: {note:?}", profile_path.display());
+    let mut game = App::new(profile, audio_out::RATE);
+    {
+        let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, hands: &hands, profile_path: &profile_path };
+        game.apply_settings(&mut host);
+    }
+    let mut was_focused = false;
+    // Set by Android pause, XR focus loss or audio loss; consumed on the next frame.
+    let mut pending_pause = false;
 
     'main: loop {
         // Android lifecycle: never block while the XR session is running.
@@ -268,6 +285,7 @@ unsafe fn run_vulkan(
                 PollEvent::Main(MainEvent::Pause | MainEvent::Destroy) => {
                     resumed = false;
                     hands.gates = Default::default();
+                    pending_pause = true;
                     quit |= matches!(ev, PollEvent::Main(MainEvent::Destroy));
                 }
                 _ => {}
@@ -330,63 +348,58 @@ unsafe fn run_vulkan(
             offset_at = Instant::now();
             xr_to_mono = xr_mono_offset(instance).or(xr_to_mono);
         }
+        if focused != was_focused {
+            pending_pause |= !focused;
+            was_focused = focused;
+        }
         if audio.as_ref().is_some_and(|a| a.disconnected()) {
             log::warn!("audio stream disconnected; reopening");
+            pending_pause = true;
             drop(audio.take());
-            audio = AudioOut::start(song).map_err(|e| log::error!("audio reopen failed: {e}")).ok();
+            audio = AudioOut::open().map_err(|e| log::error!("audio reopen failed: {e}")).ok();
         }
-        // Audio clock anchor; without audio, run on the display clock (practice only).
-        let anchor = audio.as_ref().and_then(|a| a.anchor()).or_else(|| {
-            Some(*fallback_anchor.get_or_insert(Anchor {
-                epoch: u32::MAX,
-                frame: 0,
-                ns: audio_out::mono_now_ns(),
-                origin: 0,
-                rate: audio_out::RATE,
-            }))
-        });
+        if std::mem::take(&mut pending_pause) {
+            let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, hands: &hands, profile_path: &profile_path };
+            game.pause(&mut host);
+        }
         let off = xr_to_mono.unwrap_or(0);
-        let t_secs = t_display as f64 / 1e9;
-        let tempo = audio.as_ref().map(|a| &a.tempo).unwrap_or(&chart.tempo);
-        let bpm = audio.as_ref().map(|a| a.bpm).unwrap_or(f64::from(song.bpm_milli) / 1000.0);
-        // A new song origin (first anchor, loop, stream reopen) starts a new play.
-        if let Some(anc) = anchor {
-            if play.as_ref().map_or(true, |(o, _)| *o != anc.origin) {
-                if let Some((_, old)) = &play {
-                    let sc = &old.score;
-                    log::info!(
-                        "play over: score {} max combo {} P/Gr/Gd/M {}/{}/{}/{} acc {:.1}% grade {}",
-                        sc.score, sc.max_combo, sc.perfect, sc.great, sc.good, sc.miss,
-                        sc.accuracy() * 100.0, sc.grade().label()
-                    );
-                }
-                let head = head_position(&session, &stage, fs.predicted_display_time);
-                play = Some((anc.origin, Play::new(&chart, anc.rate, head)));
-            }
-        }
+        let now_ns = audio_out::mono_now_ns();
+        let clock = match &audio {
+            Some(a) => a.anchor(),
+            None => fake.anchor(),
+        };
 
-
+        // Input: trigger edges with the aim pose at the edge time, buttons, stick.
+        shots.clear();
+        let mut held = [false; 2];
+        let (mut confirm, mut back, mut menu, mut stick) = (false, false, false, [0.0f32; 2]);
         let mut edges = [None; 2];
         if focused && resumed && !quit {
             session.sync_actions(&[(&hands.set).into()]).map_err(xe("sync actions"))?;
             for h in 0..2 {
                 let st = hands.trigger.state(&session, hands.paths[h]).map_err(xe("trigger state"))?;
+                held[h] = st.is_active && st.current_state;
                 edges[h] = hands.gates[h].sync(st.is_active.then_some(Sample {
                     down: st.current_state,
                     changed: st.changed_since_last_sync,
                     last_change_time: st.last_change_time.as_nanos(),
                 }));
-                if let (Some(edge), Some(anc), Some((_, p))) = (edges[h], anchor, play.as_mut()) {
+                if let Some(edge) = edges[h] {
                     // Aim where the hand pointed at the edge time, not at poll time.
                     let pose = locate_hand(&hands.aim_spaces[h], &stage, xr::Time::from_nanos(edge))
                         .filter(|p| p.valid)
                         .unwrap_or(hand_poses[h]);
-                    let frame = anc.song_frame(edge + off);
-                    let hand = if h == 0 { Hand::Left } else { Hand::Right };
-                    p.shoot(frame, hand, pose, t_secs, &mut cues);
-                    let b = tempo.beat_at_seconds(frame as f64 / f64::from(anc.rate));
-                    if b > -0.5 {
-                        taps.push(beat::nearest_beat_error_ms(b, bpm));
+                    shots.push(Shot { hand: h, pose, mono_ns: edge + off });
+                }
+                let pressed = |a: &xr::Action<bool>| {
+                    a.state(&session, hands.paths[h]).map(|s| s.is_active && s.current_state && s.changed_since_last_sync).unwrap_or(false)
+                };
+                confirm |= pressed(&hands.confirm);
+                back |= pressed(&hands.back);
+                menu |= pressed(&hands.menu);
+                if let Ok(v) = hands.stick.state(&session, hands.paths[h]) {
+                    if v.is_active && v.current_state.x.hypot(v.current_state.y) > stick[0].hypot(stick[1]) {
+                        stick = [v.current_state.x, v.current_state.y];
                     }
                 }
             }
@@ -394,24 +407,38 @@ unsafe fn run_vulkan(
         for h in 0..2 {
             hand_poses[h] = locate_hand(&hands.aim_spaces[h], &stage, fs.predicted_display_time).unwrap_or_default();
         }
-        if let (Some(anc), Some((_, p))) = (anchor, play.as_mut()) {
-            p.update(anc.song_frame(audio_out::mono_now_ns()), t_secs, &mut cues);
+
+        // Views first: head pose drives menu placement and the arena centre.
+        let (flags, views) = session
+            .locate_views(VIEW_TYPE, fs.predicted_display_time, &stage)
+            .map_err(xe("locate views"))?;
+        let required = xr::ViewStateFlags::ORIENTATION_VALID | xr::ViewStateFlags::POSITION_VALID;
+        let views_ok = views.len() == VIEW_COUNT as usize && flags.contains(required);
+        if views_ok {
+            let (a, b) = (views[0].pose.position, views[1].pose.position);
+            head = [(a.x + b.x) / 2.0, (a.y + b.y) / 2.0, (a.z + b.z) / 2.0];
+            let o = views[0].pose.orientation;
+            yaw = app::yaw_of([o.x, o.y, o.z, o.w]);
         }
-        for cue in cues.drain(..) {
-            match cue {
-                Cue::Sfx(cmd) => {
-                    if let Some(a) = &audio {
-                        a.play(cmd);
-                    }
-                }
-                Cue::Haptic { hand, amplitude, ms } => {
-                    let buzz = xr::HapticVibration::new()
-                        .amplitude(amplitude)
-                        .frequency(xr::FREQUENCY_UNSPECIFIED)
-                        .duration(xr::Duration::from_nanos(i64::from(ms) * 1_000_000));
-                    let _ = hands.haptic.apply_feedback(&session, hands.paths[hand], &buzz);
-                }
-            }
+
+        {
+            let input = Input {
+                t: t_display as f64 / 1e9,
+                now_ns,
+                display_ns: t_display + off,
+                head,
+                yaw,
+                hands: hand_poses,
+                shots: &shots,
+                held,
+                stick,
+                confirm,
+                back,
+                menu,
+                clock,
+            };
+            let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, hands: &hands, profile_path: &profile_path };
+            game.frame(&input, &mut host, &mut scene);
         }
 
         if !fs.should_render {
@@ -428,11 +455,7 @@ unsafe fn run_vulkan(
         let sc = swapchain.as_mut().unwrap();
 
         // Validate before taking an image or unsignalling a frame fence.
-        let (flags, views) = session
-            .locate_views(VIEW_TYPE, fs.predicted_display_time, &stage)
-            .map_err(xe("locate views"))?;
-        let required = xr::ViewStateFlags::ORIENTATION_VALID | xr::ViewStateFlags::POSITION_VALID;
-        if views.len() != VIEW_COUNT as usize || !flags.contains(required) {
+        if !views_ok {
             stats.gap();
             frame_stream.end(fs.predicted_display_time, blend, &[]).map_err(xe("end untracked frame"))?;
             continue;
@@ -445,12 +468,6 @@ unsafe fn run_vulkan(
         device
             .begin_command_buffer(cmd, &vk::CommandBufferBeginInfo::default().flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT))
             .map_err(xe("begin cmd"))?;
-        scene.clear();
-        if let (Some(anc), Some((_, p))) = (anchor, play.as_ref()) {
-            let display_frame = anc.song_frame(t_display + off);
-            let beat = tempo.beat_at_seconds(display_frame as f64 / f64::from(anc.rate));
-            p.build_scene(display_frame, t_secs, beat, &hand_poses, &mut scene);
-        }
         let view_proj = [eye_matrix(&views[0]), eye_matrix(&views[1])];
         renderer.record(cmd, frame, &sc.targets, image, &scene, &view_proj, CLEAR);
         device.end_command_buffer(cmd).map_err(xe("end cmd"))?;
@@ -491,19 +508,9 @@ unsafe fn run_vulkan(
                 s.frames, s.mean_ms, s.max_ms, s.missed, s.edges, s.edge_to_display_ms, s.edge_to_display_max_ms
             );
             if let Some(a) = &audio {
-                let tap = taps
-                    .median_mad()
-                    .map(|(m, d)| format!("tap vs beat median {m:+.1}ms MAD {d:.1}ms n={}", taps.len()))
-                    .unwrap_or_else(|| "no taps".into());
-                log::info!("{} | anchor {} | xr->mono {:?} | {tap}", a.health(), anchor.is_some(), xr_to_mono);
+                log::info!("{} | anchor {} | xr->mono {:?}", a.health(), clock.is_some(), xr_to_mono);
             }
-            if let Some((_, p)) = &play {
-                let sc = &p.score;
-                log::info!(
-                    "play: score {} combo {} health {:.0} P/Gr/Gd/M {}/{}/{}/{} instances {}",
-                    sc.score, sc.combo, sc.health, sc.perfect, sc.great, sc.good, sc.miss, renderer.last_instances
-                );
-            }
+            log::info!("screen {:?} | instances {}", game.screen(), renderer.last_instances);
         }
 
         frame = (frame + 1) % PIPELINE_DEPTH;
@@ -522,6 +529,79 @@ unsafe fn run_vulkan(
     device.destroy_device(None);
     vk_instance.destroy_instance(None);
     Ok(())
+}
+
+/// The game's view of the device: audio transport, haptics, profile storage.
+struct XrHost<'a> {
+    audio: Option<&'a AudioOut>,
+    fake: &'a mut FakeClock,
+    session: &'a xr::Session<xr::Vulkan>,
+    hands: &'a Hands,
+    profile_path: &'a std::path::Path,
+}
+
+impl Host for XrHost<'_> {
+    fn post(&mut self, req: Request) -> u32 {
+        match self.audio {
+            Some(a) => a.post(req),
+            None => self.fake.post(&req),
+        }
+    }
+    fn cue(&mut self, cue: Cue) {
+        match cue {
+            Cue::Sfx(cmd) => {
+                if let Some(a) = self.audio {
+                    a.play(cmd);
+                }
+            }
+            Cue::Haptic { hand, amplitude, ms } => {
+                let buzz = xr::HapticVibration::new()
+                    .amplitude(amplitude)
+                    .frequency(xr::FREQUENCY_UNSPECIFIED)
+                    .duration(xr::Duration::from_nanos(i64::from(ms) * 1_000_000));
+                let _ = self.hands.haptic.apply_feedback(self.session, self.hands.paths[hand], &buzz);
+            }
+        }
+    }
+    fn save_profile(&mut self, p: &Profile) {
+        match pulsefire_game::profile::save(self.profile_path, p) {
+            Ok(()) => log::info!("profile saved"),
+            Err(e) => log::error!("profile save failed: {e}"),
+        }
+    }
+    fn volumes(&mut self, music: f32, sfx: f32) {
+        if let Some(a) = self.audio {
+            a.controls().set_music_volume(music);
+            a.controls().set_sfx_volume(sfx);
+        }
+    }
+    fn lowpass(&mut self, hz: f32, ms: f32) {
+        if let Some(a) = self.audio {
+            a.controls().set_music_lowpass(hz, ms);
+        }
+    }
+}
+
+/// Display-clock stand-in for the audio transport when AAudio failed to open
+/// (silent practice): song frames advance with CLOCK_MONOTONIC.
+#[derive(Default)]
+struct FakeClock {
+    gen: u32,
+    origin_ns: i64,
+}
+
+impl FakeClock {
+    fn post(&mut self, req: &Request) -> u32 {
+        self.gen += 1;
+        self.origin_ns = audio_out::mono_now_ns() - req.start * 1_000_000_000 / i64::from(audio_out::RATE);
+        self.gen
+    }
+    fn anchor(&self) -> Option<(Anchor, u32)> {
+        (self.gen > 0).then_some((
+            Anchor { epoch: 0, frame: 0, ns: self.origin_ns, origin: 0, rate: audio_out::RATE },
+            self.gen,
+        ))
+    }
 }
 
 /// CLOCK_MONOTONIC minus XrTime, measured through XR_KHR_convert_timespec_time.
@@ -543,6 +623,10 @@ fn make_hands(instance: &xr::Instance, session: &xr::Session<xr::Vulkan>) -> Res
     let trigger = set.create_action::<bool>("fire", "Fire", &paths).map_err(xe("fire action"))?;
     let haptic = set.create_action::<xr::Haptic>("buzz", "Buzz", &paths).map_err(xe("haptic action"))?;
     let aim = set.create_action::<xr::Posef>("aim", "Aim", &paths).map_err(xe("aim action"))?;
+    let menu = set.create_action::<bool>("menu", "Menu", &paths).map_err(xe("menu action"))?;
+    let confirm = set.create_action::<bool>("confirm", "Confirm", &paths).map_err(xe("confirm action"))?;
+    let back = set.create_action::<bool>("back", "Back", &paths).map_err(xe("back action"))?;
+    let stick = set.create_action::<xr::Vector2f>("stick", "Navigate", &paths).map_err(xe("stick action"))?;
     let touch = p("/interaction_profiles/oculus/touch_controller")?;
     instance
         .suggest_interaction_profile_bindings(
@@ -554,6 +638,13 @@ fn make_hands(instance: &xr::Instance, session: &xr::Session<xr::Vulkan>) -> Res
                 xr::Binding::new(&haptic, p("/user/hand/right/output/haptic")?),
                 xr::Binding::new(&aim, p("/user/hand/left/input/aim/pose")?),
                 xr::Binding::new(&aim, p("/user/hand/right/input/aim/pose")?),
+                xr::Binding::new(&menu, p("/user/hand/left/input/menu/click")?),
+                xr::Binding::new(&confirm, p("/user/hand/left/input/x/click")?),
+                xr::Binding::new(&confirm, p("/user/hand/right/input/a/click")?),
+                xr::Binding::new(&back, p("/user/hand/left/input/y/click")?),
+                xr::Binding::new(&back, p("/user/hand/right/input/b/click")?),
+                xr::Binding::new(&stick, p("/user/hand/left/input/thumbstick")?),
+                xr::Binding::new(&stick, p("/user/hand/right/input/thumbstick")?),
             ],
         )
         .map_err(xe("touch bindings"))?;
@@ -568,6 +659,8 @@ fn make_hands(instance: &xr::Instance, session: &xr::Session<xr::Vulkan>) -> Res
                 xr::Binding::new(&haptic, p("/user/hand/right/output/haptic")?),
                 xr::Binding::new(&aim, p("/user/hand/left/input/aim/pose")?),
                 xr::Binding::new(&aim, p("/user/hand/right/input/aim/pose")?),
+                xr::Binding::new(&menu, p("/user/hand/left/input/menu/click")?),
+                xr::Binding::new(&menu, p("/user/hand/right/input/menu/click")?),
             ],
         )
         .map_err(xe("simple bindings"))?;
@@ -576,7 +669,7 @@ fn make_hands(instance: &xr::Instance, session: &xr::Session<xr::Vulkan>) -> Res
         .iter()
         .map(|&path| aim.create_space(session, path, xr::Posef::IDENTITY).map_err(xe("aim space")))
         .collect::<Res<Vec<_>>>()?;
-    Ok(Hands { set, trigger, haptic, aim, aim_spaces, paths, gates: Default::default() })
+    Ok(Hands { set, trigger, haptic, aim, aim_spaces, menu, confirm, back, stick, paths, gates: Default::default() })
 }
 
 /// Ask for sustained-high CPU and GPU clocks (XR_EXT_performance_settings):
@@ -665,17 +758,6 @@ fn locate_hand(space: &xr::Space, stage: &xr::Space, time: xr::Time) -> Option<H
         rot: [p.orientation.x, p.orientation.y, p.orientation.z, p.orientation.w],
         valid,
     })
-}
-
-/// Head (centre eye) position in stage space; arena default if untracked.
-fn head_position(session: &xr::Session<xr::Vulkan>, stage: &xr::Space, time: xr::Time) -> [f32; 3] {
-    match session.locate_views(VIEW_TYPE, time, stage) {
-        Ok((flags, views)) if views.len() == 2 && flags.contains(xr::ViewStateFlags::POSITION_VALID) => {
-            let (a, b) = (views[0].pose.position, views[1].pose.position);
-            [(a.x + b.x) / 2.0, (a.y + b.y) / 2.0, (a.z + b.z) / 2.0]
-        }
-        _ => [0.0, 1.6, 0.0],
-    }
 }
 
 fn eye_matrix(v: &xr::View) -> math::Mat4 {
