@@ -10,7 +10,7 @@ use pulsefire_game::ui::{ACCENT, GOLD};
 use crate::game::{self, Scene, View};
 use crate::math::{self, QUAT_ID};
 use crate::mesh::MeshId;
-use crate::scenery::{beam, glow};
+use crate::scenery::beam;
 
 /// Wait after the last judgement, so its own hit sound and flash come first.
 const DELAY_SECS: f64 = 0.15;
@@ -21,6 +21,11 @@ pub const FINALE_SECS: f64 = 2.2;
 const ACCENT_SECS: f64 = 0.24;
 const COLUMNS: i32 = 4;
 const SHARDS: u32 = 64;
+/// Rings are thin strips of light this far away, behind the word: the solid
+/// `MeshId::Ring` washed out the word and the score (CI screenshot).
+const RING_DIST: f32 = 9.0;
+const RING_SEGMENTS: u32 = 32;
+const RING_HALF_W: f32 = 0.07;
 /// The word stands just behind the strike shell, above eye level.
 const WORD_DIST: f32 = 7.5;
 const WORD_UP: f32 = 1.1;
@@ -97,17 +102,14 @@ impl Finale {
         // The word grows in over 0.15 s (no growth with reduce motion).
         let grow = if calm { 1.0 } else { (age / 0.15).min(1.0) };
         let word = at(0.0, head[1] + WORD_UP, WORD_DIST);
-        game::text(scene, self.finish.word(), word, QUAT_ID, 0.05 * grow, [c[0] * fade, c[1] * fade, c[2] * fade, 1.0]);
+        game::text(scene, self.finish.word(), word, QUAT_ID, 0.058 * grow, [c[0] * fade, c[1] * fade, c[2] * fade, 1.0]);
 
         // Light columns behind it, lighting outwards from the centre.
-        for k in -COLUMNS..=COLUMNS {
+        // None in the centre, where the word stands.
+        for k in (-COLUMNS..=COLUMNS).filter(|k| *k != 0) {
             let since = if calm { 1.0 } else { age - 0.06 * k.unsigned_abs() as f32 };
             let level = 0.35 * (since / 0.2).clamp(0.0, 1.0) * fade;
-            let hue = match k {
-                0 => c,
-                k if k < 0 => view.hands[0],
-                _ => view.hands[1],
-            };
+            let hue = view.hands[usize::from(k > 0)];
             let yaw = k as f32 * 0.24;
             beam(scene, head, at(yaw, 0.0, 9.5), at(yaw, 7.0, 9.5), 0.35, hue, level);
         }
@@ -119,9 +121,14 @@ impl Finale {
         for n in 0..self.finish.accents() {
             let k = (age - n as f32 * ACCENT_SECS as f32) / 0.8;
             if (0.0..1.0).contains(&k) {
-                let (r, dim) = (4.5 * (1.0 - (1.0 - k) * (1.0 - k)), 1.0 - k);
-                scene.push(MeshId::Ring, word, [r, r, 1.0], QUAT_ID, [c[0] * dim, c[1] * dim, c[2] * dim, 1.0]);
-                glow(scene, head, word, 2.5, c, 0.25 * dim * dim, false);
+                let (r, dim) = (0.6 + 4.4 * (1.0 - (1.0 - k) * (1.0 - k)), 1.0 - k);
+                let p = |i: u32| {
+                    let a = i as f32 / RING_SEGMENTS as f32 * std::f32::consts::TAU;
+                    [head[0] + r * a.cos(), word[1] + r * a.sin(), head[2] - RING_DIST]
+                };
+                for i in 0..RING_SEGMENTS {
+                    beam(scene, head, p(i), p(i + 1), RING_HALF_W, c, 0.8 * dim);
+                }
             }
         }
 
@@ -135,7 +142,7 @@ impl Finale {
             }
             let yaw = (r(2) - 0.5) * 1.9;
             let y = 0.6 + (4.0 + 2.5 * r(3)) * age - 2.6 * age * age;
-            let s = (0.05 + 0.06 * r(4)) * (1.0 - k);
+            let s = (0.08 + 0.09 * r(4)) * (1.0 - k);
             let hue = match i % 3 {
                 0 => c,
                 1 => view.hands[0],
@@ -198,7 +205,7 @@ mod tests {
     fn reduce_motion_keeps_the_word_still_without_rings_or_shards() {
         let calm = View { reduce_motion: true, ..View::default() };
         let (a, b) = (drawn(Finish::FullCombo, 0.05, &calm), drawn(Finish::FullCombo, 1.0, &calm));
-        assert!(a.lists[MeshId::Ring as usize].is_empty() && a.lists[MeshId::Glow as usize].is_empty());
+        assert_eq!(a.lists[MeshId::Beam as usize].len(), 2 * COLUMNS as usize, "columns only");
         assert_eq!(a.lists[MeshId::Cube as usize], b.lists[MeshId::Cube as usize]);
     }
 }
