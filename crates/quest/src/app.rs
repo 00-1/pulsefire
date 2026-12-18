@@ -770,10 +770,17 @@ impl App {
         if self.fe.screen() != Screen::Playing {
             return;
         }
+        // The run is ending (fail sweep or the tutorial's closing flash,
+        // at most FAIL_SECS): Results follows on its own. Pausing here
+        // would show PAUSED over still-playing music and then be replaced
+        // by Results, or let QUIT drop a finished attempt.
+        if self.run.as_ref().is_some_and(|r| r.end_t.is_some()) {
+            return;
+        }
         self.fe.pause(&mut self.cmds);
         if let Some(r) = &mut self.run {
             r.gap = Gap::default();
-            if r.paused_frame.is_none() && r.end_t.is_none() {
+            if r.paused_frame.is_none() {
                 r.paused_frame = Some(r.last_frame);
                 r.play.replay.record_pause(r.last_frame);
                 host.post(Request { events: None, start: r.last_frame, playing: false, loop_end: None, loop_fade: 0, delay_secs: None, music_trim: None });
@@ -1537,7 +1544,10 @@ impl App {
                             // Rewind into a count-in so the player re-enters on the beat:
                             // from the start of the beat paused in (GAME_DESIGN §10), and
                             // never from inside an earlier resume's count-in.
-                            let from = p.max(r.resume_from);
+                            // A pause in the song-start count-in (negative frames)
+                            // replays that count-in into frame 0, not four
+                            // beats earlier followed by silent beats.
+                            let from = p.max(r.resume_from).max(0);
                             r.resume_from = from;
                             let beat = r.prep.beat_frames(self.rate).max(1);
                             let start = from.div_euclid(beat) * beat - COUNT_IN_BEATS * beat;
@@ -2389,6 +2399,28 @@ mod tests {
     }
 
     #[test]
+    fn a_pause_during_the_fail_sweep_is_ignored_and_results_follow() {
+        use pulsefire_game::Act;
+        let mut rig = Rig::new();
+        rig.press(Act::Play);
+        rig.press(Act::Start);
+        let mut n = 0;
+        while rig.app.run.as_ref().is_some_and(|r| r.end_t.is_none()) {
+            rig.step(&[], None, false);
+            n += 1;
+            assert!(n < 90 * 300, "never failed");
+        }
+        assert!(rig.app.run.as_ref().unwrap().play.score.failed);
+        rig.app.pause(&mut rig.host);
+        assert_eq!(rig.app.screen(), Screen::Playing, "no PAUSED over the fail sweep");
+        assert!(rig.app.run.as_ref().unwrap().paused_frame.is_none());
+        for _ in 0..(90.0 * (FAIL_SECS + 0.5)) as usize {
+            rig.step(&[], None, false);
+        }
+        assert_eq!(rig.app.screen(), Screen::Results);
+    }
+
+    #[test]
     fn new_audio_route_mid_song_pauses_with_a_calibrate_prompt() {
         use pulsefire_core::calibration::AudioRoute;
         use pulsefire_game::Act;
@@ -2595,6 +2627,23 @@ mod tests {
         assert_eq!(r.count_in, CountIn { start: -COUNT_IN_BEATS * beat, beat, beats: COUNT_IN_BEATS as u32 });
         assert_eq!(r.count_in.at(-1), Some(COUNT_IN_BEATS as f64 - 1.0 / beat as f64));
         assert_eq!(r.count_in.at(0), None);
+    }
+
+    #[test]
+    fn a_pause_in_the_start_count_in_replays_it_into_frame_0() {
+        let mut rig = Rig::new();
+        rig.start_tutorial();
+        let beat = rig.app.run.as_ref().unwrap().prep.beat_frames(RATE);
+        for _ in 0..20 {
+            rig.step(&[], None, false);
+        }
+        let at = rig.app.run.as_ref().unwrap().last_frame;
+        assert!(at < 0, "still in the start count-in");
+        rig.app.pause(&mut rig.host);
+        rig.press(pulsefire_game::Act::Resume);
+        let r = rig.app.run.as_ref().unwrap();
+        assert_eq!(r.count_in, CountIn { start: -COUNT_IN_BEATS * beat, beat, beats: COUNT_IN_BEATS as u32 }, "clicks lead straight into the song");
+        assert_eq!(r.last_frame, -COUNT_IN_BEATS * beat);
     }
 
     #[test]
