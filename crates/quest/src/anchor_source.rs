@@ -130,8 +130,8 @@ pub struct AnchorSource {
     /// Largest |jump| over all switches since the stream opened, ns.
     pub max_jump_ns: i64,
     /// Largest |callback clock - timestamp clock| at the same `now_ns`
-    /// while both are good and the latency is learned, ns: the jump a
-    /// switch would cause right now, measured without one happening.
+    /// while both are good, ns: the jump a switch would cause right now,
+    /// measured without one happening (includes an unlearned latency).
     pub max_split_ns: i64,
 }
 
@@ -218,10 +218,14 @@ impl AnchorSource {
             }
             _ => false,
         };
-        if ts_ok && cb_ok && fresh_sample {
+        // Learn only while timestamps drive the clock: a latency change
+        // while the callback clock is in use would step the song clock with
+        // no source switch (unmeasured). Frozen, the error shows up once, as
+        // the jump on the switch back.
+        if ts_ok && cb_ok && fresh_sample && !self.using_cb {
             self.learn();
         }
-        if ts_ok && cb_ok && self.learned {
+        if ts_ok && cb_ok {
             if let Some(d) = self.split_ns(now_ns) {
                 self.max_split_ns = self.max_split_ns.max(d.abs());
             }
@@ -405,8 +409,10 @@ mod tests {
     }
 
     /// An unlearned callback latency (the buffer-size default, 4 ms here,
-    /// against 23 ms on the device): the split shows the 19 ms error while
-    /// both clocks run, before learning settles it.
+    /// against 23 ms on the device) while timestamps are missing at start:
+    /// the latency stays frozen while the callback clock runs (no silent
+    /// step), the split shows the 19 ms error once timestamps arrive, and
+    /// the switch back reports it as the jump.
     #[test]
     fn split_and_jump_report_a_latency_error() {
         let mut sim = Sim::new(BURST as i32);
@@ -415,22 +421,34 @@ mod tests {
             sim.src.update(sim.t, None, Some(cb));
         }
         assert_eq!(sim.src.source(), Source::Callback);
+        let default = sim.src.latency_ns();
         let err = LAT_NS - Sim::ns_per(2 * BURST);
-        // The callback clock runs `err` ahead of the timestamp clock.
-        let cb = sim.run();
-        let ts = sim.true_ts();
-        sim.src.ts.update(7, RATE, ts.frame, ts.ns);
-        sim.src.cb.update(7, RATE, cb.frame, cb.ns);
-        let d = sim.src.split_ns(sim.t).unwrap();
-        assert!((d - err).abs() < 2_500_000, "split {d} ns, latency error {err} ns");
-        // Back on timestamps (latency learned on the way): a small jump.
-        for _ in 0..5 {
+        let mut prev: Option<Pick> = None;
+        for k in 0..5 {
             let cb = sim.run();
-            sim.src.update(sim.t, Some(sim.true_ts()), Some(cb));
+            let p = sim.src.update(sim.t, Some(sim.true_ts()), Some(cb)).unwrap();
+            if p.source == Source::Callback {
+                assert_eq!(sim.src.latency_ns(), default, "frozen while on callbacks (frame {k})");
+                let d = sim.src.split_ns(sim.t).unwrap();
+                assert!((d - err).abs() < 2_500_000, "split {d} ns, latency error {err} ns");
+                if let Some(q) = prev {
+                    // No step inside the callback source: the clock advances one frame's time.
+                    let step = song_frame(&p, sim.t) - song_frame(&q, sim.t);
+                    assert!(step.abs() < 2, "callback clock stepped {step} frames");
+                }
+            }
+            prev = Some(p);
         }
         assert_eq!(sim.src.source(), Source::Timestamp);
         let j = sim.src.last_jump_ns.expect("return switch");
-        assert!(j.abs() < 2_500_000, "jump {j} ns");
+        assert!((j + err).abs() < 2_500_000, "jump {j} ns, expected about -{err}");
+        assert_eq!(sim.src.max_jump_ns, j.abs());
+        // Learning resumes on timestamps.
+        for _ in 0..3 {
+            let cb = sim.run();
+            sim.src.update(sim.t, Some(sim.true_ts()), Some(cb));
+        }
+        assert!((sim.src.latency_ns() - LAT_NS as f64).abs() < 2_500_000.0);
     }
 
     /// Timestamps that never arrive (position stays 0 or the query fails)
