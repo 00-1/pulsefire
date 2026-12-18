@@ -1,5 +1,7 @@
 # Tasks
 ## Todo
+- [ ] Quest section practice performance · time Play replacement (including drop) at loop boundaries on Expert at 120 Hz. Compare wrap frames with steady CPU p99 and the 8.33 ms frame budget. Reuse buffers if needed.
+- [ ] Quest audio clock · instrument source changes with the difference between old and new anchors at the same monotonic time. Measure jumps on speakers, wired and Bluetooth, including a section wrap. The synthetic <1 ms result does not bound device jitter.
 - [ ] Owner on headset: SETTINGS INPUT OFFSET +80 ms, REFRESH 120, play a hold-heavy Hard chart and deliberately aim off a hold: it must break (before the fix the aim queue starved and holds never broke by aim at large offsets). Then pause twice quickly after RESUME: the song must restart from the same beat both times.
 - [ ] Owner on headset: watch a saved best (REPLAY): is the grey gaze ring (where you looked) useful or noise; does it stay behind targets?
 - [ ] Owner design call: Expert burst pips are 0.24 m at 7 m (1.96 deg) and Hard pips 0.29 m. The steady-human bot (0.8 deg aim spread) misses about 3-5% of Expert pips and about 1% of Hard pips (CI bot-gate log). Keep (Expert is meant to demand precision) or raise PIP_RADIUS_SCALE (0.8) on Expert. Check on headset how small Expert pips feel.
@@ -40,8 +42,8 @@
 - [ ] Claude worker 4 (2026-12-18) — Section practice follow-ups: per-section practice best (dim, no stars) on the SECTION chip; softer loop wrap (music fades over the tail beat).
 - [ ] Claude worker 3 (2026-12-18) — Resume/start count-in: sample-accurate metronome clicks on the 4 count-in beats (mixer) and a shrinking ring that lands on the re-entry beat; GDD §7 pause text updated to match.
 - [ ] Claude worker 1 2026-12-18 — Count-in clicks + shrinking ring (GAME_DESIGN §10) on song start and resume.
-- [ ] Astra 2026-12-18 14:20 review of Quest timing, lifecycle, practice and CI.
 ## Done
+- [x] Astra 2026-12-18 14:20 [review](docs/reviews/astra-20261218-1420.md) · filtered transport origins, silent section loops, replay clock timeout and focus loss after a dropped XR event.
 - [x] Claude worker 6 (2026-12-18) — Replay gaze (`.pfr` v4 head slot, faint ring where the recorded head looked) and [review](docs/reviews/claude-w6-20261218-1430.md): failed runs no longer replace a cleared best/re-lock Expert; hold aim queue no longer starves at large input offsets; repeat pauses in a resume count-in no longer rewind further. CI-verified.
 - [x] Claude worker 2 (2026-12-18) — Audio faults on screen: AUDIO LOST + route chip beside the pause menu after a stall/gap pause; NO AUDIO + RETRY (pause, title) while the host runs silent on the display clock; RETRY reopens the stream. CI-verified (menu + full-app tests, `app-paused-no-audio` screenshot); untested on headset.
 - [x] Claude worker 1 (2026-12-18) — Steady-human bot gate + charter hold speed caps: `harness::BotStyle` (deterministic per-note timing jitter, aim spread, hold tracking lag); `bot_gate.rs` second pass with `BotStyle::human` (12 ms / 0.8 deg / 30 ms) must full-combo every Easy/Normal chart and keep every hold on Hard/Expert; the log prints each chart's fastest hold and its lag budget. The charter caps hold cursor speed (Normal 24, Hard 40, Expert 56 deg/s): Normal's fastest hold went from 8.05 to 2.60 m/s. CI-verified.
