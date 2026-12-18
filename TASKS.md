@@ -125,15 +125,16 @@
 - [ ] Owner on headset (18:30 fixes, blocks B and E of the headset pass): NEW AUDIO returns on an uncalibrated output after switching away or relaunching; a pause in the start count-in resumes into a full count-in with no silent beats; menu during the fail sweep does nothing.
 - [ ] Bot gate sampling (S, optional): `BotStyle::normals` is keyed by (seed, note id, sub) and not by song, so one unlucky aim roll repeats in every song that has that note id (0x5eed: #142 pip 2, #217 pip 1). Add the song to the key for independent samples; the Hard and Expert floors then need re-measuring.
 - [ ] Pause during the ending (review w1 18:30 #5, S): focus loss in the last 1.5 s of a failed run is now ignored, so the music finishes sinking and Results with its outro can start behind the system menu. If the owner notices it, freeze `end_t` while unfocused instead.
+- [ ] Calibration on Bluetooth (S, after the owner's pass B3): the tap histogram spans only -65 to +65 ms, so a 200 ms output shows one bar at LATE. Centre it on the median if that confuses. Past 250 ms the step refuses the result: widen `MAX_OFFSET_MS` and `Key::range` together if real headphones need it (the aim queue in `quest/src/game.rs` then has to grow).
 ## In progress
 - [ ] Claude worker 5 (lw5) 2026-12-18 22:50 — A thirteenth song in 12/8 (four beats a bar, each in three): triplet grid in the generator and charter, its chords, hook, theme and skyline.
 - [ ] Claude worker 1 (lw1) 2026-12-18 22:45 — XR runtime job at 90 Hz: a patched Monado null compositor cached in CI, checks of frame pacing and trigger timing at the real rate; and a check that Vulkan validation is really loaded (Astra 22:20).
 - [ ] Claude worker 1 (lw1) 2026-12-18 22:45 — Review of the calibration offset fixes (b66458e, a17acab).
 - [ ] Claude worker 3 (lw3) 2026-12-18 22:42 — PLAYERS: review (profiles and replays on disk), clear a slot by holding, race the crown holder's replay.
 - [ ] Astra 2026-12-18 — PLAYERS follow-up: exercise player switching in the XR runtime script.
-- [ ] Claude worker 2 (lw2) 2026-12-18 22:25 — XR runtime job, first session: a fresh profile through CALIBRATE by a player with a known lag, the staged TUTORIAL, FIRE = GRIP and a whole song to its results, with the profile and replay read back from disk.
 - [ ] Claude worker 6 2026-12-18 — Review of the 16:36-16:53 commits (autoplay, judge overlay, chart preview, mines/targets, hold beam, seated recentre) and fixes.
 ## Done
+- [x] Claude worker 2 (lw2) 2026-12-18 — First launch in the XR runtime job (c16f6d1, a5e3a9b), and the calibration bugs found on the way: visual offset sign, ranges too small for Bluetooth (b66458e), skipped flash step (a17acab).
 - [x] Claude worker 4 (lw4) 2026-12-18 — PLAYERS: four slots with their own profile, settings, calibration and replays; a crown for the best plain clear of a chart.
 - [x] Claude worker 3 (lw3) 2026-12-18 — ENDLESS: a recentre asked for in mid-run happens at the next change of drop; picture of a late drop (`endless-late.png`), where the lost part of the life bar reads clearly.
 - [x] Claude worker 3 (lw3) 2026-12-18 — [Review](docs/reviews/claude-w3-20261218-2225.md) of ENDLESS, REWARDS previews and eye scale: four ENDLESS fixes (a controller lost at a change, a pause on the same frame, points kept on QUIT, arena after a recentre).
