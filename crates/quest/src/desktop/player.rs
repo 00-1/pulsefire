@@ -141,6 +141,7 @@ impl Observed {
 #[derive(Debug, Default)]
 pub struct Report {
     pub hits: usize,
+    /// Up to the controller loss at the end.
     pub misses: u32,
     pub strays: u32,
     /// Hold ticks held and dropped.
@@ -172,6 +173,8 @@ pub struct Player {
 /// cannot go unnoticed.
 pub const HEAD: [f32; 3] = [0.4, 1.6, 0.3];
 pub const HEAD_YAW_DEG: f32 = 30.0;
+/// The profile's AIM ANGLE: the blaster points this much above the controller.
+pub const AIM_ANGLE_DEG: f32 = 20.0;
 
 fn yaw_quat(deg: f32) -> [f32; 4] {
     let (s, c) = (0.5 * deg.to_radians()).sin_cos();
@@ -226,7 +229,9 @@ impl Player {
 
     fn aim(&mut self, hand: usize, at: [f32; 3]) {
         let p = &mut self.packet.hands[hand].pose;
-        p.rot = math::quat_look([at[0] - p.pos[0], at[1] - p.pos[1], at[2] - p.pos[2]]);
+        let look = math::quat_look([at[0] - p.pos[0], at[1] - p.pos[1], at[2] - p.pos[2]]);
+        // The wrist makes up for the AIM ANGLE setting.
+        p.rot = math::quat_mul(look, math::quat_axis_angle([1.0, 0.0, 0.0], -AIM_ANGLE_DEG.to_radians()));
     }
 
     fn wait(&mut self, ms: u64) -> Result<(), String> {
@@ -383,17 +388,26 @@ impl Player {
         let epoch = self.app.seen().clock.map(|c| c.epoch);
         super::audio::unplug();
         self.press(Screen::Paused, Act::Resume)?;
-        self.play(6.0)?;
+        self.play(5.0)?;
         if self.app.seen().clock.map(|c| c.epoch) == epoch {
             return Err("the audio stream was not reopened".into());
         }
+
+        // The right controller's battery gives out, and is changed. Its notes
+        // of the second before the pause are missed: not the player's fault.
+        let misses = self.app.seen().misses;
+        self.packet.hands[1].active = 0;
+        self.reach(Screen::Paused)?;
+        self.packet.hands[1].active = 1;
+        self.press(Screen::Paused, Act::Resume)?;
+        self.play(3.0)?;
 
         let seen = self.app.seen();
         let mut ms: Vec<f64> = seen.errors.iter().map(|&e| e as f64 * 1e3 / f64::from(RATE)).collect();
         ms.sort_by(f64::total_cmp);
         Ok(Report {
             hits: ms.len(),
-            misses: seen.misses,
+            misses,
             strays: seen.strays,
             ticks: seen.ticks,
             median_ms: ms.get(ms.len() / 2).copied().unwrap_or(0.0),

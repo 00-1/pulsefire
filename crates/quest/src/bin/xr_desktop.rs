@@ -3,7 +3,7 @@
 //! Start it with `tools/xr_desktop.sh`.
 
 use pulsefire::desktop::android::{AndroidApp, MainEvent};
-use pulsefire::desktop::player::{Player, HEAD_YAW_DEG};
+use pulsefire::desktop::player::{Player, AIM_ANGLE_DEG, HEAD_YAW_DEG};
 use pulsefire_core::chart::Difficulty;
 use pulsefire_game::{Key, Profile};
 
@@ -26,6 +26,7 @@ fn main() {
     // A player past the first session, who stands off-centre.
     let mut p = Profile { calibrated: true, tutorial_done: true, ..Default::default() };
     p.settings.set(Key::RecentreOnStart, 1);
+    p.settings.set(Key::AimAngle, AIM_ANGLE_DEG as i32);
     std::fs::create_dir_all(&data).expect("data dir");
     pulsefire_game::profile::save(&data.join("profile.txt"), &p).expect("write profile");
 
