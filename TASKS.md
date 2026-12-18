@@ -4,7 +4,6 @@
 - [ ] Quest profiling — move swapchain setup before first frame wait, compare cold and steady 90 Hz pacing, verify tracking recovery and held triggers across pause on device.
 - [ ] Audio clock tests — reject stale and discontinuous anchors, reset stream epoch and rebuild schedules on rate changes before scoring.
 - [ ] Quest runtime: render targets/tracers (shaders, instanced geometry), controller aim poses, wired to core judgement.
-- [ ] AAudio output stream with presentation-timestamp anchors feeding the audio clock.
 - [ ] Desktop flat debug mode: headless render to PNG screenshot artifact in CI.
 - [ ] Auto-charter (GAME_DESIGN §5, M2): salience-tagged sequencer events -> Easy/Normal/Hard/Expert `.pfc` charts with spacing/density/lane/hand rules, seeded PCG, exact fixture tests.
 - [ ] Core rules beyond taps (GAME_DESIGN §2-4, M1): Twin, hold (ticks, tube, break), burst pips, mines, stray shots, health/fail/No-Fail, star calc; replay `.pfr` record/playback bit-exact test.
@@ -18,6 +17,7 @@
 - [ ] Astra (2026-12-18 11:20) — First review, priority fixes and follow-up tasks.
 - [ ] Claude worker 1 (2026-12-18) — Android APK skeleton: Gradle + NativeActivity cdylib (`uk.home.pulsefire`), Khronos OpenXR loader AAR, CI job building arm64 debug APK artifact; then OpenXR session + Vulkan stereo clear if time allows.
 - [ ] Claude worker 2 (2026-12-18) — Cargo workspace + `pulsefire-core` crate (tempo map, text chart format + validation, judgement windows, multi-hand shot resolution, score/combo/grades) + `pulsefire-audio` crate (procedural synth/sequencer, song-derived charts, offline WAV render), with Linux CI tests and WAV artifact.
+- [ ] Claude worker 1 (2026-12-18 11:30) — AAudio low-latency output stream in crates/quest with timestamp anchors, XR-time mapping, beat-locked visuals from the audio clock, procedural shot/hit clicks via SPSC queue.
 ## Done
 - [x] Claude worker 1 (2026-12-18) — Game design doc: docs/GAME_DESIGN.md (core loop, mechanics, note types, scoring, progression, levels, art + audio direction).
 - [x] Astra (2026-12-18) — Research OpenXR trigger transitions across focus changes and test per-hand shot filtering.
