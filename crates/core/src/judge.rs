@@ -44,9 +44,9 @@ pub const TWIN_GAP_MS: u32 = 60;
 /// Burst pip hit volumes relative to the difficulty radius on Hard and
 /// Expert (aim precision is part of those charts).
 pub const PIP_RADIUS_SCALE: f32 = 0.8;
-/// Burst pip hit volumes on Easy and Normal: a player with 1.2 degrees of
-/// aim spread missed up to 14 Normal pips a song at 0.8 (bot gate
-/// `slow_reactor_log_only`, 18 Dec).
+/// Easy and Normal give burst pips more aim tolerance. The slow reactor
+/// recorded up to 14 total Normal misses per song at 0.8. That baseline
+/// predates separate note and pip counts.
 pub const PIP_RADIUS_SCALE_EASY: f32 = 0.9;
 
 /// Burst pip hit volume relative to the difficulty radius.
