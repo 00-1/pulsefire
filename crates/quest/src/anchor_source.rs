@@ -269,6 +269,16 @@ impl AnchorSource {
         Some(Pick { anchor, presented: anchor.song_frame(now_ns), source: Source::Timestamp })
     }
 
+    /// The stream buffer grew by `frames` (xrun tuning): rendered frames
+    /// now wait about that much longer before presentation. Moves the
+    /// callback clock's latency at once; learning refines it while
+    /// timestamps are good.
+    pub fn buffer_grew(&mut self, frames: i32) {
+        if frames > 0 {
+            self.lat_ns = (self.lat_ns + f64::from(frames) * 1e9 / f64::from(self.rate)).min(LAT_MAX_NS);
+        }
+    }
+
     /// Track presentation time minus render time for the same frame.
     fn learn(&mut self) {
         let (Some(t), Some(c)) = (self.ts.anchor(0), self.cb.anchor(0)) else { return };
@@ -288,6 +298,16 @@ impl AnchorSource {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn buffer_growth_moves_the_callback_latency() {
+        let mut a = AnchorSource::new(1, 48_000, 96, 192);
+        assert!((a.latency_ns() - 4_000_000.0).abs() < 1.0);
+        a.buffer_grew(96);
+        assert!((a.latency_ns() - 6_000_000.0).abs() < 1.0);
+        a.buffer_grew(-96);
+        assert!((a.latency_ns() - 6_000_000.0).abs() < 1.0);
+    }
+
     use super::*;
 
     const RATE: u32 = 48_000;

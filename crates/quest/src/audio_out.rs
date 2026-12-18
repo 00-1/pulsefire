@@ -32,6 +32,7 @@ use ndk::audio::{
 use pulsefire_audio::mixer::MixerControls;
 use pulsefire_audio::{Mixer, SfxCmd, SfxQueue};
 use crate::anchor_source::{AnchorSource, Source, Stamp, StampCell};
+use crate::buffer_tuner::BufferTuner;
 use pulsefire_core::clock::Anchor;
 
 /// Mixer rate. Quest's native output rate is 48 kHz; requesting it keeps
@@ -62,6 +63,8 @@ pub struct AudioOut {
     controls: Arc<MixerControls>,
     /// Smoothed presentation clock and its source (game thread only).
     clock: Cell<AnchorSource>,
+    /// Grows the buffer a burst at a time after xruns (game thread only).
+    tuner: Cell<BufferTuner>,
     /// Output this stream plays through (None if unknown).
     pub route: Option<pulsefire_core::calibration::AudioRoute>,
 }
@@ -152,7 +155,7 @@ impl AudioOut {
         let route = crate::audio_route::route_of_device(stream.device_id());
         let clock = AnchorSource::new(shared.epoch, RATE, burst, stream.buffer_size_in_frames());
         log::info!("audio clock: timestamp age cutoff {} ms", clock.max_age_ns() / 1_000_000);
-        Ok(AudioOut { stream, shared, queue, transport, controls, clock: Cell::new(clock), route })
+        Ok(AudioOut { stream, shared, queue, transport, controls, clock: Cell::new(clock), tuner: Cell::new(BufferTuner::default()), route })
     }
 
     /// Post a transport request; returns its generation.
@@ -173,6 +176,7 @@ impl AudioOut {
         }
         let ts = self.stream.timestamp(Clockid::Monotonic).ok().map(|ts| Stamp { frame: ts.frame_position, ns: ts.time_nanoseconds });
         let mut clock = self.clock.get();
+        self.tune_buffer(now_ns, &mut clock);
         let before = clock.source();
         // Timestamps older than the cutoff (frozen or stalled) count as a
         // failed query: the callback clock takes over after a short gap.
@@ -193,6 +197,33 @@ impl AudioOut {
         let pick = pick?;
         let o = self.transport.origin_at(pick.presented)?;
         Some((Anchor { origin: o.origin, ..pick.anchor }, o.gen))
+    }
+
+    /// New xruns since the last frame: grow the buffer by a burst (see
+    /// `buffer_tuner`). Two cheap AAudio getters per frame.
+    fn tune_buffer(&self, now_ns: i64, clock: &mut AnchorSource) {
+        let mut tuner = self.tuner.get();
+        let old = self.stream.buffer_size_in_frames();
+        if let Some(want) = tuner.check(
+            now_ns,
+            self.stream.x_run_count(),
+            old,
+            self.stream.frames_per_burst(),
+            self.stream.buffer_capacity_in_frames(),
+        ) {
+            let _ = self.stream.set_buffer_size_in_frames(want);
+            let got = self.stream.buffer_size_in_frames();
+            clock.buffer_grew(got - old);
+            log::warn!(
+                "audio xruns {}: buffer {} -> {} frames (asked {}, grow {})",
+                self.stream.x_run_count(),
+                old,
+                got,
+                want,
+                tuner.grows
+            );
+        }
+        self.tuner.set(tuner);
     }
 
     /// The app saw no anchor for a fresh start or resume: reopen the stream
@@ -242,10 +273,11 @@ impl AudioOut {
         let src = self.clock.get();
         let clock = src.ts;
         format!(
-            "audio state {:?} {:?} xruns {} epoch {} written-rendered {}fr buffer {} sfx dropped {} output latency ~{} | clock resid max {:.2}ms resets {} rejected {} stale {} | src {} switches {} ts age max {:.0}ms cb lat {:.1}ms jump max {:.2}ms split max {:.2}ms",
+            "audio state {:?} {:?} xruns {} grows {} epoch {} written-rendered {}fr buffer {} sfx dropped {} output latency ~{} | clock resid max {:.2}ms resets {} rejected {} stale {} | src {} switches {} ts age max {:.0}ms cb lat {:.1}ms jump max {:.2}ms split max {:.2}ms",
             self.stream.state(),
             self.stream.sharing_mode(),
             self.stream.x_run_count(),
+            self.tuner.get().grows,
             self.shared.epoch,
             delta,
             self.stream.buffer_size_in_frames(),
