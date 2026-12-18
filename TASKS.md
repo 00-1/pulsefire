@@ -1,6 +1,5 @@
 # Tasks
 ## Todo
-- [ ] Bot gate: split the summary's misses into pips vs notes (Part::Pip vs Part::Note) so the pip-size question is answered directly. The slow reactor still misses up to 10 Normal notes at 0.9x pips (14 at 0.8x), so most of its Normal misses are probably full-size notes at 1.2 deg aim spread; decide whether Normal needs a bigger note radius for low-precision players.
 - [ ] Slow reactor on Glasswork Hard: 61 misses, max combo 58 and one broken hold (CI log `slow fail:`). Check whether one passage there (pip bursts?) is far denser in aim demand than the other Hard charts; if so, soften it in the charter.
 - [ ] Replay compatibility (Astra 15:20) — define how to handle recordings from older judgement rules. Add a Normal pip fixture at 0.85 head radii spanning 1648801. The chart hash and v4 format alone cannot distinguish the two outcomes.
 - [ ] CI soak (Astra 15:20) — distinguish run construction and section wraps from steady frames, assert a nonempty steady sample and zero allocations on each such frame. Verify one allocation every 200 frames fails even with p99 zero.
@@ -52,6 +51,7 @@
 - [ ] Frame thread, low priority (only if Quest perf lines show frame spikes at starts or section wraps): `Play::reset(chart)` that reuses the judge/replay/effect buffers instead of a fresh `Play::with_arena` (40 allocations + judge setup per start/restart/wrap).
 - [ ] Profile follow-ups (low priority, review #11): snap hand-edited settings to their step on load (`refresh_hz 100` stays 100 today). Trailing fields a newer build appends to a known kind are still dropped when an older build saves; keep each known line's tail if that ever matters.
 ## In progress
+- [ ] Astra 2026-12-18 — Split bot gate misses by pip vs note and assess Normal radius for low-precision players.
 - [ ] Claude worker 3 2026-12-18 — GDD gap fixes: shorten prose-like menu/calibration text (owner minimal-text rule), tutorial L/R overlay in the HAND COLOURS set, targets dissolve on fail (§4), DOMINANT HAND sets the default menu pointer (§7).
 - [ ] Claude worker 5 2026-12-18 — Objective mix pass on the rendered songs (nobody has listened): per-song loudness (LUFS-style), peaks/clipping, clicks, spectral balance, section level jumps; level-match songs and fix what it finds.
 - [ ] Claude worker 1 2026-12-18 — Screenshot follow-ups: practice-tempo song select, the perf HUD on (feed `app.perf` in the Driver), seated mode and each HAND COLOURS set.
