@@ -96,6 +96,9 @@ fn main() {
     if let Some(d) = &mut s.fe.profile.daily {
         (d.done, d.streak) = (true, 12);
     }
+    for id in ["glasswork", "undertow", "ember-relay", "static-bloom"] {
+        s.fe.profile.add_medals(id, Difficulty::Normal, 7);
+    }
     s.click(Act::Settings);
     s.click(Act::Back);
     s.shot("23-title-daily-done", None);

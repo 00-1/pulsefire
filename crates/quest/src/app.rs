@@ -171,11 +171,11 @@ pub trait Host {
     /// Post a transport request; returns its generation.
     fn post(&mut self, req: Request) -> u32;
     fn cue(&mut self, cue: Cue);
-    /// The profile and its best-run recordings share one persistence policy.
     /// Local days since 1970, for DAILY (0 = unknown).
     fn day(&self) -> u32 {
         0
     }
+    /// The profile and its best-run recordings share one persistence policy.
     fn saves_allowed(&self) -> bool {
         true
     }

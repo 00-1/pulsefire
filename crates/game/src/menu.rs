@@ -1461,6 +1461,12 @@ impl FrontEnd {
             l.row_button(Act::Settings, Rect::new(0.0, -0.30, 0.62, 0.1), Icon::Gear, "SETTINGS", true, ButtonLook::Normal);
         }
         l.label(format!("* {}", self.profile.total_stars()), -0.66, -0.37, ui::BODY_PX, Align::Left, ui::GOLD);
+        // Modifier medals opposite the stars, once there is one.
+        let medals = self.profile.total_medals();
+        if medals > 0 {
+            l.icon(Icon::Medal, 0.44, -0.37 + ui::BODY_PX, ui::BODY_PX, ui::GOLD);
+            l.label(medals.to_string(), 0.53, -0.37, ui::BODY_PX, Align::Left, ui::GOLD);
+        }
         if matches!(self.audio_fault, AudioFault::Off | AudioFault::Retrying) {
             // Silent display clock: say so and offer to reopen the output.
             let ready = self.audio_fault == AudioFault::Off;
@@ -2858,6 +2864,25 @@ mod tests {
         // The tutorial never takes one.
         d.fe.activate_quiet(Act::Tutorial, &mut cmds);
         assert_eq!(d.fe.run_modifier(), Modifier::None);
+    }
+
+    #[test]
+    fn the_title_counts_medals_once_there_is_one() {
+        let mut d = Driver::new();
+        let medal = |l: &Layout<Act>| l.icons.iter().any(|i| i.icon == Icon::Medal);
+        assert!(!medal(&d.fe.title_layout()));
+        // Every medal there can be: the widest count, beside the widest stars.
+        for s in 0..12 {
+            for diff in Difficulty::ALL {
+                d.fe.profile.add_medals(&format!("song-{s}"), diff, 7);
+            }
+        }
+        for calibrate in [false, true] {
+            d.fe.set_calibration_enabled(calibrate, 48_000);
+            let l = d.fe.title_layout();
+            assert!(medal(&l) && l.labels.iter().any(|x| x.text == "144"));
+            assert_no_collisions(&l, "title with medals");
+        }
     }
 
     #[test]

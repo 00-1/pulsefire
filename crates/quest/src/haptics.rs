@@ -24,6 +24,11 @@ pub fn carrier_hz(ms: u32) -> f32 {
     }
 }
 
+/// Refused one-shots in a row before a hand falls back to vibration. One or
+/// two can come from a focus change: the runtime then takes no samples but
+/// reports success.
+pub const MAX_REFUSALS: u8 = 3;
+
 /// Number of samples a cue of `ms` takes at `rate`.
 pub fn len(ms: u32, rate: f32) -> usize {
     ((ms as f32 * rate / 1000.0).ceil() as usize).min(MAX_SAMPLES)
@@ -61,11 +66,13 @@ pub struct PcmHaptics {
     buf: [[f32; MAX_SAMPLES]; 2],
     len: [usize; 2],
     partial: [PartialWrites; 2],
+    /// One-shots refused in a row.
+    refused: [u8; 2],
 }
 
 impl Default for PcmHaptics {
     fn default() -> Self {
-        PcmHaptics { rate: [0.0; 2], buf: [[0.0; MAX_SAMPLES]; 2], len: [0; 2], partial: Default::default() }
+        PcmHaptics { rate: [0.0; 2], buf: [[0.0; MAX_SAMPLES]; 2], len: [0; 2], partial: Default::default(), refused: [0; 2] }
     }
 }
 
@@ -74,6 +81,7 @@ impl PcmHaptics {
     pub fn set_rate(&mut self, hand: usize, rate: f32) {
         self.rate[hand] = if rate.is_finite() && rate > 0.0 { rate } else { 0.0 };
         self.len[hand] = 0;
+        self.refused[hand] = 0;
     }
 
     pub fn rate(&self, hand: usize) -> f32 {
@@ -106,12 +114,26 @@ impl PcmHaptics {
     /// Record a successful submission before clearing the mixed buffer.
     pub fn record_write(&mut self, hand: usize, consumed: u32) {
         let requested = self.len[hand];
+        if consumed > 0 {
+            self.refused[hand] = 0;
+        }
         if consumed > 0 && (consumed as usize) < requested {
             let stats = &mut self.partial[hand];
             stats.count += 1;
             stats.requested += requested as u64;
             stats.accepted += u64::from(consumed);
         }
+    }
+
+    /// The runtime took none of the hand's one-shot. True if the hand now
+    /// falls back to vibration, until the next [`PcmHaptics::set_rate`].
+    pub fn refuse(&mut self, hand: usize) -> bool {
+        self.refused[hand] += 1;
+        let give_up = self.refused[hand] >= MAX_REFUSALS;
+        if give_up {
+            self.set_rate(hand, 0.0);
+        }
+        give_up
     }
 
     pub fn take_partial(&mut self, hand: usize) -> PartialWrites {
@@ -196,6 +218,31 @@ mod tests {
         h.set_rate(0, 2000.0);
         assert!(h.add(0, 0.3, 10));
         assert_eq!(h.pending(0).unwrap().0[0], 0.3);
+    }
+
+    #[test]
+    fn only_refusals_in_a_row_drop_a_hand_to_vibration() {
+        let mut h = PcmHaptics::default();
+        h.set_rate(0, 2000.0);
+        h.set_rate(1, 2000.0);
+        // A focus change swallows one or two cues, then samples flow again.
+        for _ in 0..4 {
+            for _ in 1..MAX_REFUSALS {
+                assert!(h.add(0, 0.3, 10) && !h.refuse(0));
+                h.clear(0);
+            }
+            assert!(h.add(0, 0.3, 10));
+            h.record_write(0, 20);
+            h.clear(0);
+        }
+        for n in 1..=MAX_REFUSALS {
+            assert!(h.add(0, 0.3, 10));
+            assert_eq!(h.refuse(0), n == MAX_REFUSALS);
+        }
+        assert!(!h.add(0, 0.3, 10) && h.add(1, 0.3, 10), "the other hand keeps PCM");
+        // A newly bound controller starts with a clean count.
+        h.set_rate(0, 2000.0);
+        assert!(!h.refuse(0) && h.add(0, 0.3, 10));
     }
 
     #[test]

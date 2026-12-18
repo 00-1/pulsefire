@@ -10,7 +10,8 @@
 
 use std::time::{Duration, Instant};
 
-use android_activity::{AndroidApp, MainEvent, PollEvent};
+use android_activity::input::{InputEvent, Keycode};
+use android_activity::{AndroidApp, InputStatus, MainEvent, PollEvent};
 use ash::vk::{self, Handle};
 use openxr as xr;
 
@@ -341,12 +342,12 @@ pub fn run(app: AndroidApp) -> Res<()> {
     let system = instance
         .system(xr::FormFactor::HEAD_MOUNTED_DISPLAY)
         .map_err(xe("get system"))?;
-    let blend = instance
-        .enumerate_environment_blend_modes(system, VIEW_TYPE)
-        .map_err(xe("blend modes"))?
-        .first()
-        .copied()
-        .unwrap_or(xr::EnvironmentBlendMode::OPAQUE);
+    // The runtime lists its preferred mode first, which may be passthrough:
+    // take OPAQUE wherever it is in the list.
+    let modes = instance.enumerate_environment_blend_modes(system, VIEW_TYPE).map_err(xe("blend modes"))?;
+    let opaque = xr::EnvironmentBlendMode::OPAQUE;
+    let blend = if modes.contains(&opaque) { opaque } else { modes.first().copied().unwrap_or(opaque) };
+    log::info!("blend mode {blend:?} of {modes:?}");
 
     let reqs = instance
         .graphics_requirements::<xr::Vulkan>(system)
@@ -611,15 +612,20 @@ unsafe fn run_vulkan(
     'main: loop {
         // Android lifecycle: never block while the XR session is running.
         let timeout = if lc.running() { Some(Duration::ZERO) } else { Some(Duration::from_millis(100)) };
+        let mut android_input = false;
         app.poll_events(timeout, |ev| {
             match ev {
                 PollEvent::Main(MainEvent::Resume { .. }) => lc.resume(),
                 PollEvent::Main(MainEvent::Pause | MainEvent::Destroy) => {
                     lc.pause(matches!(ev, PollEvent::Main(MainEvent::Destroy)));
                 }
+                PollEvent::Main(MainEvent::InputAvailable) => android_input = true,
                 _ => {}
             }
         });
+        if android_input {
+            drain_android_input(app);
+        }
         if lc.take_exit_request() {
             match session.request_exit() {
                 Ok(()) => {}
@@ -983,7 +989,7 @@ unsafe fn run_vulkan(
         if let Some(p) = &poller {
             lock(&p.state.shared).set_click(game.shot_live());
         }
-        send_pcm(&session, &hands, &mut pcm);
+        send_pcm(&session, &hands, &mut pcm, lc.input_live());
 
         if !fs.should_render {
             game.perf.gap();
@@ -1537,28 +1543,59 @@ fn debug_property(name: &std::ffi::CStr) -> Vec<u8> {
 }
 
 /// Sends each hand's mixed PCM one-shot for this frame (replacing what is
-/// still playing, like a vibration does), then clears it.
-fn send_pcm(session: &xr::Session<xr::Vulkan>, hands: &Hands, pcm: &mut PcmHaptics) {
+/// still playing, like a vibration does), then clears it. Without input
+/// focus (`live`) the runtime plays nothing, so nothing is sent.
+fn send_pcm(session: &xr::Session<xr::Vulkan>, hands: &Hands, pcm: &mut PcmHaptics, live: bool) {
     for h in 0..2 {
+        if !live {
+            pcm.clear(h);
+            continue;
+        }
         if let Some((buf, rate)) = pcm.pending(h) {
             let mut consumed = 0u32;
             let one_shot = xr::HapticPcmVibrationFB::new().buffer(buf).sample_rate(rate).append(false).samples_consumed(&mut consumed);
             let result = hands.haptic.apply_feedback(session, hands.paths[h], &one_shot);
             if result.is_err() || consumed == 0 {
-                // All carriers start at their peak. Approximate the mixed
-                // cue once, then use ordinary vibration until a profile change.
+                // All carriers start at their peak: approximate the mixed cue
+                // with a vibration. An error, or refusals in a row, keep the
+                // hand on vibration until a profile change. (Focus lost since
+                // the last event poll is `Ok` with nothing consumed.)
                 let buzz = xr::HapticVibration::new()
                     .amplitude(buf[0])
                     .frequency(xr::FREQUENCY_UNSPECIFIED)
                     .duration(xr::Duration::from_nanos((buf.len() as f64 * 1e9 / rate as f64) as i64));
                 let _ = hands.haptic.apply_feedback(session, hands.paths[h], &buzz);
-                log::warn!("haptic pcm hand {h}: {result:?}, consumed {consumed}, switching to buzz");
-                pcm.set_rate(h, 0.0);
+                let give_up = if result.is_err() {
+                    pcm.set_rate(h, 0.0);
+                    true
+                } else {
+                    pcm.refuse(h)
+                };
+                log::warn!("haptic pcm hand {h}: {result:?}, consumed {consumed}{}", if give_up { ", switching to buzz" } else { "" });
             } else {
                 pcm.record_write(h, consumed);
             }
         }
         pcm.clear(h);
+    }
+}
+
+/// Answer every waiting Android input event. The game reads controllers
+/// through OpenXR, but key events (a Bluetooth keyboard, `adb shell input`)
+/// still reach the activity, and Android kills an app that leaves one
+/// unanswered for a few seconds. `android-activity` also stops reporting
+/// input until the queue is read.
+fn drain_android_input(app: &AndroidApp) {
+    match app.input_events_iter() {
+        Ok(mut events) => {
+            // Back would finish the activity in mid-song; the rest (volume
+            // keys) keeps the system's default action.
+            while events.next(|e| match e {
+                InputEvent::KeyEvent(k) if k.key_code() == Keycode::Back => InputStatus::Handled,
+                _ => InputStatus::Unhandled,
+            }) {}
+        }
+        Err(e) => log::warn!("android input: {e}"),
     }
 }
 
