@@ -1395,9 +1395,9 @@ impl FrontEnd {
             l.button(Act::WatchBest, Rect::new(0.58, -0.435, 0.34, 0.07), "REPLAY", true, ButtonLook::Normal);
         }
         // Autoplay: a flawless bot plays the chart (GAME_DESIGN §10); left of
-        // REPLAY, clear of the centred NEW AUDIO prompt.
+        // NEW AUDIO, clear of the section best above REPLAY.
         if self.can_autoplay() {
-            l.button(Act::Autoplay, Rect::new(0.29, -0.435, 0.20, 0.07), "AUTO", true, ButtonLook::Normal);
+            l.button(Act::Autoplay, Rect::new(-0.32, -0.435, 0.20, 0.07), "AUTO", true, ButtonLook::Normal);
         }
         l
     }
