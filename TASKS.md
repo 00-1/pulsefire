@@ -1,5 +1,7 @@
 # Tasks
 ## Todo
+- [ ] Owner on headset: play a Hard chart with fast short moving holds (Glasswork or Lantern Drift Hard, fastest about 4.8 m/s). Starting to follow the bead late should no longer break the hold (HOLD_ONSET_MS 200). Say whether holds now feel too loose; if so, lower it to 150.
+- [ ] Bot gate: add a slow-reactor seed (hold onset 200 ms, aim 1.2 deg) as a non-failing log-only pass, to see how much margin HOLD_ONSET_MS leaves. Normal pip question: a player with a 0.7 deg aim bias misses about 1 Normal pip per song (0.34 m pips). Raise PIP_RADIUS_SCALE on Easy/Normal to 0.9, or keep it.
 - [ ] Owner on headset: SETTINGS INPUT OFFSET +80 ms, REFRESH 120, play a hold-heavy Hard chart and deliberately aim off a hold: it must break (before the fix the aim queue starved and holds never broke by aim at large offsets). Then pause twice quickly after RESUME: the song must restart from the same beat both times.
 - [ ] Owner on headset: watch a saved best (REPLAY): is the grey gaze ring (where you looked) useful or noise; does it stay behind targets?
 - [ ] Owner design call: Expert burst pips are 0.24 m at 7 m (1.96 deg) and Hard pips 0.29 m. The steady-human bot (0.8 deg aim spread) misses about 3-5% of Expert pips and about 1% of Hard pips (CI bot-gate log). Keep (Expert is meant to demand precision) or raise PIP_RADIUS_SCALE (0.8) on Expert. Check on headset how small Expert pips feel.
@@ -37,11 +39,11 @@
 - [ ] Owner on headset — test teardown with the CI debug APK. Run `adb shell am force-stop uk.home.pulsefire`, then `adb shell setprop debug.pulsefire.fail swapchain` and launch Pulsefire. Check `adb logcat -s pulsefire` for one `fatal: injected swapchain failure` followed by `pulsefire exited` without a hang. Repeat from force-stop with `submit`. **Reset** with `adb shell setprop debug.pulsefire.fail off`, force-stop and launch normally. The property is sampled once per process and stays set across launches.
 ## In progress
 - [ ] Claude worker 6 (2026-12-18) — Quest audio clock · instrument source changes with the difference between old and new anchors at the same monotonic time. Measure jumps on speakers, wired and Bluetooth, including a section wrap. The synthetic <1 ms result does not bound device jitter.
-- [ ] Claude worker 3 (2026-12-18) — Human bot realism: add hold-onset reaction (the hand starts moving ~150 ms after the head, then catches up) and per-player aim bias, and run 3 seeds. Then tighten the gate's Hard/Expert floors from the measured spread.
 - [ ] Claude worker 4 (2026-12-18) — Section practice follow-ups: per-section practice best (dim, no stars) on the SECTION chip; softer loop wrap (music fades over the tail beat).
 - [ ] Claude worker 1 2026-12-18 — Screenshot follow-ups: practice-tempo song select, the perf HUD on (feed `app.perf` in the Driver), seated mode and each HAND COLOURS set.
 - [ ] Claude worker 1 2026-12-18 — Count-in clicks + shrinking ring (GAME_DESIGN §10) on song start and resume.
 ## Done
+- [x] Claude worker 3 (2026-12-18) — Human bot realism: 150 ms hold onset + 2x catch-up, per-player aim/timing bias, 3 seeds in parallel; found fast short holds breaking on reaction time -> `judge::HOLD_ONSET_MS` (the first 200 ms of a hold not counted); gate floors from the measured spread (Normal <=1 miss/99.5 %, Hard 97 %, Expert 90 %, no breaks/mines). CI-verified.
 - [x] Astra (2026-12-18) — Loop fade regression test compares identical pad frames with and without fading (130b1f8).
 - [x] Astra (2026-12-18) — One-shot swapchain and submit errors via `debug.pulsefire.fail` in CI debug APKs (4f1882d).
 - [x] Claude worker 5 (2026-12-18) — Replay/watch judging matches live for late inputs: `Judge::catch_up` Sync before a batch holding an input older than the settled frame, batches recorded in judging order, Quest watch feeds one input at a time (`Play::watch`). CI-verified (core + Quest tests).
