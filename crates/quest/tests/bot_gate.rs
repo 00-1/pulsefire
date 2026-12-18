@@ -7,6 +7,8 @@
 //! player lose points fails here. A second pass plays with a steady but
 //! imperfect human bot and must still full-combo. Release build only (a full setlist on the
 //! lock-step deck): `cargo test --release --features desktop --test bot_gate`.
+//! Two log-only passes (a slow reactor, a later hold onset) print margins
+//! without gating.
 
 use pulsefire::harness::{BotStyle, Driver};
 use pulsefire_core::chart::Difficulty;
@@ -299,4 +301,33 @@ fn section_wraps_cost_no_more_than_a_steady_frame() {
         }
     }
     assert!(failures.is_empty(), "section wraps:\n{}", failures.join("\n"));
+}
+
+/// Log-only (never fails): a slow reactor (200 ms hold onset, 60 ms behind
+/// moving hold cursors, 1.2 degree aim spread, 18 ms timing spread) to show
+/// how much margin `HOLD_ONSET_MS` (200) and the pip sizes leave below the
+/// steady human. Read the summary lines (`slow ...: broken holds N`, most
+/// misses per difficulty) in the CI log; the gated players are above.
+#[test]
+fn slow_reactor_log_only() {
+    let style = BotStyle { jitter_ms: 18.0, jitter_max_ms: 45.0, aim_deg: 1.2, hold_lag_ms: 60.0, hold_onset_ms: 200.0, ..BotStyle::human(0x51_0e) };
+    let failures = play_all(style, "slow", |r, breaks| breaks == 0 && r.counts[4] == 0);
+    println!("slow: {} charts with a broken hold or mine hit (log only)", failures.len());
+    for f in &failures {
+        println!("slow fail: {f}");
+    }
+}
+
+/// Log-only: the steady human's aim and timing with a later hold onset
+/// (250 and 300 ms against the judge's 200 ms `HOLD_ONSET_MS`): how many
+/// holds break once the reaction outlasts the onset window plus
+/// `TUBE_GRACE_MS`. Tells whether 200 ms has slack or sits at the edge.
+#[test]
+fn hold_onset_sweep_log_only() {
+    for onset in [250.0, 300.0] {
+        let style = BotStyle { hold_onset_ms: onset, ..BotStyle::human(0x5eed) };
+        let tag = format!("onset {onset:.0}ms");
+        let failures = play_all(style, &tag, |_, breaks| breaks == 0);
+        println!("{tag}: {} charts with a broken hold (log only)", failures.len());
+    }
 }
