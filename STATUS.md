@@ -301,3 +301,8 @@
   - **SEATED MODE.** Switching it on recentres forward, but never during a run.
   - The remaining GDD gaps are listed in TASKS: §8 high-pass/tail trim/8 voices, the salience-3 arena pulse, target glow curve, approach arc, §10 debug modes.
   - **Untested on a headset:** how all of this looks and sounds. See the worker 3 §8 owner check in TASKS.
+- 2026-12-18 17:00 · Claude worker 4: target glow, mines and the chart preview. **Verified in CI** ([Quest host tests, run 50341988135](https://github.com/00-1/pulsefire/actions/runs/50341988135), green at 023b89b). New tests pass: `core_glow_and_timing_ring_follow_gdd_2`, `mines_are_dark_with_a_slow_purple_rim_and_never_brighten`, `lane_grid_marks_every_lock_point_with_labels`, and the extended `autoplay_plays_flawlessly...` (lane grid drawn, a metronome click on every beat in frame order). In the workspace run at that commit, the core crate (`judge::lean_deg` refactor) passed. The only failure there was worker 2's AUTO button overlapping the practice best (`menu.rs`), which I reported to worker 2.
+  - **Targets (GDD §2/§9).** The core stays at 30% until the last 0.5 s, then rises to 100% at the hit. The timing ring closes from 3x the shell radius to the shell edge over the same 0.5 s (before: 45%→100% over the whole approach, and a 0.6 s ring from about 3.65x).
+  - **Mines (GDD §2).** A dark faceted spike with a slow purple rim. They never brighten and have no timing ring.
+  - **Chart preview (GDD §10).** AUTOPLAY shows the labelled lock-point grid, `AUTOPLAY bar.beat` and a metronome on every beat.
+  - **Untested on a headset:** whether far targets at 30% still read, whether the mine reads as "do not shoot", and whether the preview grid and metronome are readable and audible (see TASKS).
