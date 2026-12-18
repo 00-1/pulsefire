@@ -9,7 +9,7 @@
 | Pillar | What it means in practice |
 | --- | --- |
 | **Every shot answered within one frame** | A trigger edge produces a sound, a haptic pulse and a light flash. The audio command is queued before the next mixer burst, and the visual appears on the next displayed frame. Feedback never waits on judgement bookkeeping. |
-| **The audio clock is the referee** | Judgement uses the trigger's `lastChangeTime` converted to song frames ([ARCHITECTURE](ARCHITECTURE.md) "Two times for one shot"). Frame rate, dropped frames and render offsets cannot change a score. |
+| **The audio clock is the referee** | Judgement uses the trigger's `lastChangeTime` converted to song frames ([ARCHITECTURE](ARCHITECTURE.md) "Two times for one shot"). For the same captured edges and aim samples within the late-arrival allowance, frame rate and visual offsets must leave judgement unchanged. A stall can hide a complete tap between action syncs. |
 | **The music is the level** | One sequencer schedule drives the drums, the target times and the light pulses, so nothing can drift apart. |
 | **Comfortable and readable** | No artificial locomotion. Play works seated or standing. Only imminent targets are bright, and the arena stays dark. |
 | **Honest feedback** | Every judgement shows whether it was early or late and by how many milliseconds (optional). Calibration is fast and visible. |
@@ -94,8 +94,8 @@ Why these defaults:
   * Hold ticks are worth 20 each and burst pips 100/70/35 for the three hit grades.
   * Neither ticks nor pips affect the multiplier tier, but both count for combo.
 * **Combo** counts consecutive non-Miss notes. Miss, mine hit and broken hold all reset it to 0.
-* **Multiplier** is ×1 at combo 0–9, ×2 at 10–29, ×4 at 30–59 and ×8 at 60+. A reset drops it to ×1.
-* **Accuracy %** = Σ accuracy weight / number of judged notes (heads, pips and Twins). Hold ticks add 1.0 when held and 0 when dropped. A Twin counts as one note.
+* **Multiplier** counts consecutive successful heads and Twins since the last combo reset, excluding ticks and pips. It is ×1 at 0–9, ×2 at 10–29, ×4 at 30–59 and ×8 at 60+. A reset drops it to ×1.
+* **Accuracy %** = 100 × Σ accuracy weight / number of judged events (heads, pips, Twins and scheduled hold ticks). Hold ticks add 1.0 when held and 0 when dropped. A Twin counts as one note.
 * **Full Combo (FC)**: no Miss, no mine hit, no broken hold. **Perfect Run**: every note Perfect.
 
 ### Grades
