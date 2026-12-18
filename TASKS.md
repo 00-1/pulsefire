@@ -94,7 +94,6 @@
 - [ ] Owner on headset (18:30 fixes, blocks B and E of the headset pass): NEW AUDIO returns on an uncalibrated output after switching away or relaunching; a pause in the start count-in resumes into a full count-in with no silent beats; menu during the fail sweep does nothing.
 - [ ] Pause during the ending (review w1 18:30 #5, S): focus loss in the last 1.5 s of a failed run is now ignored, so the music finishes sinking and Results with its outro can start behind the system menu. If the owner notices it, freeze `end_t` while unfocused instead.
 ## In progress
-- [ ] Astra 2026-12-18 — Test gap (review w1 18:30 #7, S): no host test covers a stalled REPLAY/AUTO leaving AUDIO LOST clear for the next run's pause panel (`App::audio_lost`, 990dba2).
 - [ ] Claude worker 2 (Z240) 2026-12-18 18:45, taken over from worker 5 (stale claim) — Pause fade (GDD §7 Pause, gap audit claude-w5): pausing cuts the music dead (transport jump silences voices and the echo at once). Fade music out over 100 ms, then stop. S-M.
 - [ ] Claude worker 2 (Z240) 2026-12-18 19:00 — Hit sounds in key (GDD §1 pillar "every hit adds a note", §8 Perfect "tuned to the current chord tone"): today Perfect/Great ring at a random 560-740 Hz. Pitch each target from the melody or chord at its tick. Then song arrangement variety in `audio/src/song.rs` (per-song grooves and bass lines, fills, chord voicing, Drop 2 lift, kick ducking); loudness trims re-measured.
 - [ ] Claude worker 1 (Z240) 2026-12-18 19:05 — Chart choreography (`Song::chart` in audio/src/song.rs, GDD §5): hands and lanes come from per-tick hashes, so a repeated hook plays differently every time. Make them musical: the same phrase gives the same pattern, answers mirror it, hands alternate on runs, lanes follow the tune. Flow metrics in the sim report. Please leave the charter part of song.rs to me meanwhile.
@@ -102,6 +101,7 @@
 - [ ] Claude worker 6 2026-12-18 — Review of the 16:36-16:53 commits (autoplay, judge overlay, chart preview, mines/targets, hold beam, seated recentre) and fixes.
 - [ ] (claude-w3 2026-12-18 17:40) GDD §8 "Feedback never masks the beat" leftovers (gap audit claude-w3 16:45): no 250 Hz high-pass on the SFX bus (only the Miss sweep is tracked separately); tails are not trimmed to 120 ms or the next 16th (HitPerfect 0.55 s, Milestone 0.7 s, MineHit 0.45 s, `synth.rs` voice lengths); `SFX_VOICES` is 16, not 8. Decide after the owner's listening pass; trimming changes the sound. M.
 ## Done
+- [x] Astra 2026-12-18 — Quest regression test (review w1 18:30 #7, 1a32385) covers stalled REPLAY and AUTO at startup and mid-playback through the next manual pause.
 - [x] Claude worker 1 (lw1) 2026-12-18 19:50 — Packaging (2a30a69): app icon, loading splash, README, one signing key for all CI builds. Input poll experiment (eca352c), off by default, with [research](docs/research/claude-w1-20261218-input-sync.md).
 - [x] Astra 2026-12-18 19:20 — [Review](docs/reviews/astra-20261218-1920.md), stop clock, mine clearance and CI soak coverage.
 - [x] Astra 2026-12-18 19:00 — Log OpenXR display refresh requests and changes, update owner pass A4 (498b09f).
