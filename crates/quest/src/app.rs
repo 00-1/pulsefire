@@ -75,6 +75,14 @@ pub fn view_of(p: &Profile, song_id: &str) -> game::View {
     }
 }
 
+/// The Pulse lesson always shows the early/late readout (GAME_DESIGN §7:
+/// "pulse targets with the early/late meter on"); later lessons follow the
+/// player's setting.
+pub fn tutorial_view(mut v: game::View, stage: tutorial::Stage) -> game::View {
+    v.show_ms |= stage == tutorial::Stage::Pulse;
+    v
+}
+
 /// Arena for a new run: the player's head, seated grid and note speed.
 pub fn arena_of(p: &Profile, head: [f32; 3]) -> Arena {
     Arena {
@@ -381,9 +389,8 @@ impl App {
                             r.end_t = Some(input.t + tutorial::FLASH_SECS);
                         } else {
                             let arena = r.play.judge.arena;
-                            let view = r.play.view;
                             r.play = Play::with_arena(&tut.chart(start_bar), self.rate, arena);
-                            r.play.view = view;
+                            r.play.view = tutorial_view(view_of(&self.fe.profile, r.prep.spec.id), tut.stage());
                             r.play.set_no_fail(true);
                             r.last_note = r.play.judge.last_frame();
                         }
@@ -646,6 +653,9 @@ impl App {
                 };
                 play.set_no_fail(no_fail || tut.is_some());
                 play.view = view_of(&self.fe.profile, prep.spec.id);
+                if let Some(t) = &tut {
+                    play.view = tutorial_view(play.view, t.stage());
+                }
                 let last_note = play.judge.last_frame();
                 let start = -COUNT_IN_BEATS * prep.beat_frames(self.rate);
                 let gen = host.post(Request { events: Some(prep.events.clone()), start, playing: true, loop_from: None, delay_secs: Some(prep.delay_secs) });
@@ -1000,6 +1010,7 @@ mod tests {
         rig.step(&[], None, false);
         assert_eq!(rig.app.screen(), Screen::Title);
         assert!(rig.scene.len() > 50, "title panel + arena drawn");
+        rig.app.fe.profile.settings.set(Key::ShowMs, 0);
         rig.press(pulsefire_game::Act::Tutorial);
         assert_eq!(rig.app.screen(), Screen::Playing);
         assert!(rig.app.run.is_some());
@@ -1012,6 +1023,10 @@ mod tests {
             rig.step(&shots, aim, false);
             frames += 1;
             saw_targets |= rig.scene.lists[MeshId::Gem as usize].len() + rig.scene.lists[MeshId::Spike as usize].len() > 0;
+            if let Some(r) = rig.app.run.as_ref().filter(|r| r.end_t.is_none()) {
+                let t = r.tutorial.as_ref().unwrap();
+                assert_eq!(r.play.view.show_ms, t.stage() == tutorial::Stage::Pulse, "early/late readout only forced in the Pulse lesson ({:?})", t.stage());
+            }
             if let Some(t) = rig.app.run.as_ref().and_then(|r| r.tutorial.as_ref()) {
                 if stages.last() != Some(&t.stage()) && !t.done() {
                     stages.push(t.stage());

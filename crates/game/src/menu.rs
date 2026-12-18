@@ -759,16 +759,18 @@ impl FrontEnd {
         l.label("SHOOT TO THE BEAT", 0.0, 0.21, ui::BODY_PX, Align::Centre, ui::DIM);
         let has_tut = self.songs.iter().any(|s| s.tutorial);
         let tut = if self.profile.tutorial_done { "TUTORIAL  *" } else { "TUTORIAL" };
+        // Offered once (GAME_DESIGN §7): highlighted until done, after calibration.
+        let offer = |first: bool| if first && !self.profile.tutorial_done { ButtonLook::Selected } else { ButtonLook::Normal };
         if self.calibration_enabled {
             l.button(Act::Play, Rect::new(0.0, 0.06, 0.56, 0.11), "PLAY", true, ButtonLook::Primary);
-            l.button(Act::Tutorial, Rect::new(0.0, -0.065, 0.56, 0.09), tut, has_tut, ButtonLook::Normal);
+            l.button(Act::Tutorial, Rect::new(0.0, -0.065, 0.56, 0.09), tut, has_tut, offer(self.profile.calibrated));
             // Uncalibrated players see the entry highlighted.
             let look = if self.profile.calibrated { ButtonLook::Normal } else { ButtonLook::Selected };
             l.button(Act::Calibrate, Rect::new(0.0, -0.17, 0.56, 0.09), "CALIBRATE", true, look);
             l.button(Act::Settings, Rect::new(0.0, -0.275, 0.56, 0.09), "SETTINGS", true, ButtonLook::Normal);
         } else {
             l.button(Act::Play, Rect::new(0.0, 0.04, 0.56, 0.12), "PLAY", true, ButtonLook::Primary);
-            l.button(Act::Tutorial, Rect::new(0.0, -0.11, 0.56, 0.1), tut, has_tut, ButtonLook::Normal);
+            l.button(Act::Tutorial, Rect::new(0.0, -0.11, 0.56, 0.1), tut, has_tut, offer(true));
             l.button(Act::Settings, Rect::new(0.0, -0.24, 0.56, 0.1), "SETTINGS", true, ButtonLook::Normal);
         }
         l.label(format!("* {}", self.profile.total_stars()), -0.66, -0.37, ui::BODY_PX, Align::Left, ui::GOLD);
@@ -1333,6 +1335,30 @@ mod tests {
         assert!(d.take().contains(&Command::StartSong { song: 0, difficulty: Difficulty::Easy, no_fail: true }));
         d.fe.song_finished(run(0, Difficulty::Easy, Grade::B, 100, true), &mut d.cmds);
         assert!(d.fe.profile.tutorial_done);
+    }
+
+    #[test]
+    fn title_offers_the_tutorial_until_it_is_done() {
+        let look = |d: &Driver| d.fe.layout().buttons.iter().find(|b| b.act == Act::Tutorial).unwrap().look;
+        let d = Driver::new();
+        assert_eq!(d.fe.screen(), Screen::Title);
+        assert_eq!(look(&d), ButtonLook::Selected);
+        let mut d = Driver::new();
+        let mut p = Profile::default();
+        p.tutorial_done = true;
+        d.fe = FrontEnd::new(p, songs());
+        d.frame(MenuInput::default());
+        assert_eq!(look(&d), ButtonLook::Normal);
+        // With calibration on, calibration is offered first.
+        let mut d = Driver::new();
+        d.fe.set_calibration_enabled(true, 48_000);
+        d.fe.dirty = true;
+        d.frame(MenuInput::default());
+        assert_eq!(look(&d), ButtonLook::Normal, "uncalibrated: CALIBRATE is the highlighted entry");
+        d.fe.profile.calibrated = true;
+        d.fe.dirty = true;
+        d.frame(MenuInput::default());
+        assert_eq!(look(&d), ButtonLook::Selected);
     }
 
     #[test]
