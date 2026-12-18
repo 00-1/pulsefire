@@ -1,7 +1,8 @@
 //! Pulsefire Quest host.
 //!
 //! The pure modules (`beat`, `pulse`, `stats`, `trigger`) compile on every target and are unit
-//! tested on Linux in CI. The OpenXR/Vulkan runtime only builds for Android.
+//! tested on Linux in CI. The OpenXR/Vulkan runtime builds for Android, and with
+//! `xr-desktop` for Linux so that it can run against Monado.
 
 pub mod anchor_source;
 pub mod app;
@@ -31,14 +32,16 @@ pub mod stats;
 pub mod transport;
 pub mod trigger;
 
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", feature = "xr-desktop"))]
 mod audio_out;
-#[cfg(any(target_os = "android", test))]
+#[cfg(all(not(target_os = "android"), feature = "xr-desktop"))]
+pub mod desktop;
+#[cfg(any(target_os = "android", feature = "xr-desktop", test))]
 mod save_order;
 #[cfg(any(target_os = "android", feature = "desktop"))]
 pub mod render;
-#[cfg(target_os = "android")]
-mod xr_app;
+#[cfg(any(target_os = "android", feature = "xr-desktop"))]
+pub mod xr_app;
 
 #[cfg(target_os = "android")]
 #[no_mangle]

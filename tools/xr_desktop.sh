@@ -1,0 +1,64 @@
+#!/bin/sh
+# Runs the Quest host on Linux against Monado (OpenXR runtime, null
+# compositor, scripted headset and controllers), with the Khronos OpenXR and
+# Vulkan validation layers on. Takes under a minute per mode.
+#
+#   tools/xr_desktop.sh BINARY [poll4|frame]
+#
+# Debian trixie packages: monado-service libopenxr1-monado libopenxr-loader1
+# openxr-layer-corevalidation vulkan-validationlayers mesa-vulkan-drivers.
+# XR_PREFIX points at an unpacked copy of them instead of /usr.
+# The log is kept in xr-desktop-MODE/ beside the current directory.
+set -u
+BIN=$1 MODE=${2:-poll4} PREFIX=${XR_PREFIX:-/usr}
+OUT=$PWD/xr-desktop-$MODE
+LIB=$PREFIX/lib/x86_64-linux-gnu
+rm -rf "$OUT"
+mkdir -p "$OUT/run" "$OUT/config" "$OUT/data"
+chmod 700 "$OUT/run"
+
+export XDG_RUNTIME_DIR="$OUT/run" XDG_CONFIG_HOME="$OUT/config"
+export LD_LIBRARY_PATH="$LIB${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export VK_LOADER_DRIVERS_SELECT='lvp*'
+
+XRT_COMPOSITOR_NULL=1 P_OVERRIDE_ACTIVE_CONFIG=remote XRT_NO_STDIN=1 \
+    "$PREFIX/bin/monado-service" > "$OUT/monado.log" 2>&1 < /dev/null &
+SERVICE=$!
+trap 'kill $SERVICE 2>/dev/null; wait $SERVICE 2>/dev/null' EXIT
+i=0
+while [ ! -S "$OUT/run/monado_comp_ipc" ]; do
+    i=$((i + 1))
+    if [ $i -gt 100 ] || ! kill -0 $SERVICE 2>/dev/null; then
+        echo "monado-service did not start:"; cat "$OUT/monado.log"; exit 1
+    fi
+    sleep 0.1
+done
+
+sed "s|\"library_path\": \"[^\"]*\"|\"library_path\": \"$LIB/libopenxr_monado.so\"|" \
+    "$PREFIX/share/openxr/1/openxr_monado.json" > "$OUT/runtime.json"
+mkdir "$OUT/layers"
+sed "s|/usr/|$PREFIX/|" "$PREFIX"/share/openxr/1/api_layers/explicit.d/*.json > "$OUT/layers/core_validation.json"
+[ "$MODE" = frame ] && INPUT= || INPUT=$MODE
+timeout -k 5 110 env \
+    "debug.pulsefire.input=$INPUT" \
+    XR_RUNTIME_JSON="$OUT/runtime.json" \
+    XR_API_LAYER_PATH="$OUT/layers" \
+    XR_ENABLE_API_LAYERS=XR_APILAYER_LUNARG_core_validation \
+    XR_CORE_VALIDATION_EXPORT_TYPE=text \
+    XR_CORE_VALIDATION_FILE_NAME="$OUT/openxr-validation.txt" \
+    VK_ADD_LAYER_PATH="$PREFIX/share/vulkan/explicit_layer.d" \
+    VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation \
+    "$BIN" "$OUT/data" > "$OUT/app.log" 2>&1
+STATUS=$?
+
+grep -a 'pulsefire: \(run \|session state\|recentred\|fatal\|panic\)\|xr_desktop:' "$OUT/app.log"
+FAIL=0
+if [ $STATUS -ne 0 ]; then
+    echo "FAILED: exit status $STATUS"; FAIL=1
+fi
+for f in "$OUT/app.log" "$OUT/openxr-validation.txt"; do
+    if [ -f "$f" ] && grep -a 'VUID-\|VALID_ERROR\|VALID_WARNING\|Validation Error' "$f" | grep -v VALID_DEBUG | sort | uniq -c | sort -rn | head -20 | grep .; then
+        echo "FAILED: validation messages in $f"; FAIL=1
+    fi
+done
+exit $FAIL

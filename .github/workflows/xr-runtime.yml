@@ -1,0 +1,47 @@
+name: XR runtime
+# The Quest host (xr_app, audio_out) on Linux against a real OpenXR runtime:
+# Monado with a null compositor and scripted controllers, under the Khronos
+# OpenXR and Vulkan validation layers. See tools/xr_desktop.sh.
+on:
+  push:
+    paths: ["crates/**", "tools/xr_desktop.sh", ".github/workflows/xr-runtime.yml"]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: xr-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  session:
+    runs-on: ubuntu-latest
+    container: debian:trixie
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # Triggers read once per frame (the default) and every 4 ms.
+        input: [frame, poll4]
+    steps:
+      - name: Install Monado, validation layers, lavapipe
+        run: |
+          apt-get update -q
+          apt-get install -y -q --no-install-recommends ca-certificates curl git build-essential \
+            monado-service libopenxr1-monado libopenxr-loader1 openxr-layer-corevalidation \
+            vulkan-validationlayers mesa-vulkan-drivers libvulkan1 glslc
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: crates/quest, shared-key: xr-runtime }
+      - name: Build
+        run: cargo build --manifest-path crates/quest/Cargo.toml --features xr-desktop --bin xr_desktop
+      - name: Play a session
+        run: tools/xr_desktop.sh crates/quest/target/debug/xr_desktop ${{ matrix.input }}
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: xr-session-${{ matrix.input }}
+          path: |
+            xr-desktop-*/*.log
+            xr-desktop-*/openxr-validation.txt
+          retention-days: 14

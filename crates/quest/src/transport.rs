@@ -638,7 +638,7 @@ mod tests {
 }
 
 /// Silent playback uses the same exclusive loop end as the audio deck.
-#[cfg(any(test, target_os = "android"))]
+#[cfg(any(test, target_os = "android", feature = "xr-desktop"))]
 #[derive(Default)]
 pub(crate) struct FakeClock {
     gen: u32,
@@ -646,7 +646,7 @@ pub(crate) struct FakeClock {
     period: Option<i64>,
 }
 
-#[cfg(any(test, target_os = "android"))]
+#[cfg(any(test, target_os = "android", feature = "xr-desktop"))]
 impl FakeClock {
     pub(crate) fn post(&mut self, req: &Request, now_ns: i64, rate: u32) -> u32 {
         self.gen = self.gen.wrapping_add(1);

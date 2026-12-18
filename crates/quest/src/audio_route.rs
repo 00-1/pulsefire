@@ -25,6 +25,12 @@ pub fn route_for_type(t: i32) -> AudioRoute {
     }
 }
 
+/// The desktop stand-in device has no route.
+#[cfg(all(not(target_os = "android"), feature = "xr-desktop"))]
+pub fn route_of_device(_: i32) -> Option<AudioRoute> {
+    None
+}
+
 /// Route of output device `device_id` (from `AAudioStream_getDeviceId`).
 /// None if the id is unspecified or the lookup fails (logged).
 #[cfg(target_os = "android")]

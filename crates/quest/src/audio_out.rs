@@ -25,7 +25,11 @@ use std::sync::Arc;
 
 use crate::perf::CallbackStats;
 use crate::transport::{Deck, Request, Transport};
-use ndk::audio::{
+#[cfg(not(target_os = "android"))]
+use crate::desktop::audio as device;
+#[cfg(target_os = "android")]
+use ndk::audio as device;
+use device::{
     AudioCallbackResult, AudioContentType, AudioDirection, AudioFormat, AudioPerformanceMode,
     AudioSharingMode, AudioStream, AudioStreamBuilder, AudioStreamState, AudioUsage, Clockid,
 };

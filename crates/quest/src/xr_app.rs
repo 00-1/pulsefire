@@ -10,8 +10,12 @@
 
 use std::time::{Duration, Instant};
 
+#[cfg(target_os = "android")]
 use android_activity::input::{InputEvent, Keycode};
+#[cfg(target_os = "android")]
 use android_activity::{AndroidApp, InputStatus, MainEvent, PollEvent};
+#[cfg(not(target_os = "android"))]
+use crate::desktop::android::{AndroidApp, MainEvent, PollEvent};
 use ash::vk::{self, Handle};
 use openxr as xr;
 
@@ -155,6 +159,8 @@ struct Hands {
     /// Grip (squeeze), firing when SETTINGS > FIRE says so.
     squeeze: xr::Action<bool>,
     haptic: xr::Action<xr::Haptic>,
+    /// Kept for its spaces.
+    #[allow(dead_code)]
     aim: xr::Action<xr::Posef>,
     aim_spaces: Vec<xr::Space>,
     menu: xr::Action<bool>,
@@ -288,6 +294,9 @@ fn fire_sample(a: &xr::Action<bool>, session: &xr::Session<xr::Vulkan>, path: xr
 }
 
 pub fn run(app: AndroidApp) -> Res<()> {
+    #[cfg(not(target_os = "android"))]
+    let platform = ();
+    #[cfg(target_os = "android")]
     let platform = unsafe { xr::AndroidPlatformInfo::new(app.vm_as_ptr(), app.activity_as_ptr()) };
     let entry = unsafe { xr::Entry::load(&platform) }.map_err(xe("load OpenXR loader"))?;
     let avail = entry.enumerate_extensions().map_err(xe("enumerate extensions"))?;
@@ -296,11 +305,14 @@ pub fn run(app: AndroidApp) -> Res<()> {
     }
     let mut exts = xr::ExtensionSet::default();
     exts.khr_vulkan_enable2 = true;
-    exts.khr_android_create_instance = true;
+    #[cfg(target_os = "android")]
+    {
+        exts.khr_android_create_instance = true;
+        exts.khr_android_thread_settings = avail.khr_android_thread_settings;
+    }
     exts.fb_display_refresh_rate = avail.fb_display_refresh_rate;
     exts.khr_convert_timespec_time = avail.khr_convert_timespec_time;
     exts.ext_performance_settings = avail.ext_performance_settings;
-    exts.khr_android_thread_settings = avail.khr_android_thread_settings;
     exts.meta_performance_metrics = avail.meta_performance_metrics;
     // Quest 3 Touch Plus has its own profile; without it the runtime emulates oculus/touch.
     exts.meta_touch_controller_plus = avail.meta_touch_controller_plus;
@@ -523,7 +535,9 @@ unsafe fn run_vulkan(
     // that slot's fence signals (never blocks on in-flight work).
     let ts_bits = vk_instance.get_physical_device_queue_family_properties(pdev)[qfi as usize].timestamp_valid_bits;
     let ts_period_ns = f64::from(pprops.limits.timestamp_period);
-    sync.query_pool = if ts_bits > 0 {
+    // Mesa's software device (25.0, desktop runs only) crashes on timestamps.
+    let software = cfg!(not(target_os = "android")) && name.contains("llvmpipe");
+    sync.query_pool = if ts_bits > 0 && !software {
         device
             .create_query_pool(
                 &vk::QueryPoolCreateInfo::default().query_type(vk::QueryType::TIMESTAMP).query_count(2 * PIPELINE_DEPTH as u32),
@@ -538,7 +552,7 @@ unsafe fn run_vulkan(
     let mut queries_written = [false; PIPELINE_DEPTH];
 
     let mut swapchain: Option<Swapchain> = None;
-    let drain = DrainQueue(&device);
+    let _drain = DrainQueue(&device);
     let mut events = xr::EventDataBuffer::new();
     // Android activity + XR session state: pauses, foregrounding, input gating.
     let mut lc = Lifecycle::default();
@@ -985,6 +999,8 @@ unsafe fn run_vulkan(
                         game.foreground(&mut host);
                     }
                     game.frame(&input, &mut host, &mut scene);
+                    #[cfg(not(target_os = "android"))]
+                    app.publish(crate::desktop::player::Observed::of(&game, clock, &play_space));
                 }
             }
         }
@@ -1532,7 +1548,15 @@ fn haptics_buzz_only() -> bool {
     debug_property(c"debug.pulsefire.haptics") == b"buzz"
 }
 
+/// Off Android the "properties" are environment variables.
+#[cfg(not(target_os = "android"))]
+fn debug_property(name: &std::ffi::CStr) -> Vec<u8> {
+    use std::os::unix::ffi::{OsStrExt, OsStringExt};
+    std::env::var_os(std::ffi::OsStr::from_bytes(name.to_bytes())).map(|v| v.into_vec()).unwrap_or_default()
+}
+
 /// An Android system property's bytes (empty if unset).
+#[cfg(target_os = "android")]
 fn debug_property(name: &std::ffi::CStr) -> Vec<u8> {
     extern "C" {
         fn __system_property_get(name: *const libc::c_char, value: *mut libc::c_char) -> libc::c_int;
@@ -1591,6 +1615,7 @@ fn send_pcm(session: &xr::Session<xr::Vulkan>, hands: &Hands, pcm: &mut PcmHapti
 /// still reach the activity, and Android kills an app that leaves one
 /// unanswered for a few seconds. `android-activity` also stops reporting
 /// input until the queue is read.
+#[cfg(target_os = "android")]
 fn drain_android_input(app: &AndroidApp) {
     match app.input_events_iter() {
         Ok(mut events) => {
@@ -1605,6 +1630,9 @@ fn drain_android_input(app: &AndroidApp) {
     }
 }
 
+#[cfg(not(target_os = "android"))]
+fn drain_android_input(_: &AndroidApp) {}
+
 /// Tell the runtime which thread is frame-critical
 /// (XR_KHR_android_thread_settings, the OpenXR successor of VrApi's
 /// `vrapi_SetPerfThread`): this one XR thread simulates, judges and submits
@@ -1613,6 +1641,7 @@ fn drain_android_input(app: &AndroidApp) {
 /// (renderer last, as Meta's sample framework does). Workers (song bank,
 /// saves, replay loads) stay unclassified; the AAudio callback has its own
 /// real-time priority. Failures are logged and play goes on.
+#[cfg(target_os = "android")]
 fn set_thread_roles(instance: &xr::Instance, session: &xr::Session<xr::Vulkan>) {
     let Some(ext) = instance.exts().khr_android_thread_settings.as_ref() else {
         log::info!("XR_KHR_android_thread_settings unavailable");
@@ -1629,6 +1658,9 @@ fn set_thread_roles(instance: &xr::Instance, session: &xr::Session<xr::Vulkan>) 
         log::info!("thread {tid} {name}: {r:?}");
     }
 }
+
+#[cfg(not(target_os = "android"))]
+fn set_thread_roles(_: &xr::Instance, _: &xr::Session<xr::Vulkan>) {}
 
 /// Request the highest offered refresh rate at or below `want` (the
 /// REFRESH setting), else the default.

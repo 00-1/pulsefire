@@ -18,6 +18,8 @@ crate-type = ["cdylib", "rlib"]
 # Desktop harness: build the Vulkan renderer on Linux (lavapipe in CI) and
 # the `screenshot` binary that renders gameplay frames to PNG.
 desktop = []
+# The Quest host itself (`xr_app`) on Linux, for a desktop OpenXR runtime.
+xr-desktop = ["desktop", "dep:openxr", "dep:libc"]
 # Opt in for debug APKs even when the Rust library is optimized.
 fault-injection = []
 
@@ -25,6 +27,11 @@ fault-injection = []
 name = "screenshot"
 path = "src/bin/screenshot.rs"
 required-features = ["desktop"]
+
+[[bin]]
+name = "xr_desktop"
+path = "src/bin/xr_desktop.rs"
+required-features = ["xr-desktop"]
 
 # Perfect-bot regression gate over every chart (release + desktop only).
 [[test]]
@@ -56,6 +63,10 @@ android_logger = "0.15"
 jni = "0.21"
 ndk-context = "0.1"
 openxr = { version = "0.23", default-features = false, features = ["loaded"] }
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+openxr = { version = "0.23", default-features = false, features = ["loaded"], optional = true }
+libc = { version = "0.2", optional = true }
 
 # The host tests play whole songs: 15 s instead of 90 s on 8 cores, with
 # debug assertions and overflow checks still on.
