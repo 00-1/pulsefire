@@ -131,6 +131,21 @@ mod tests {
     }
 
     #[test]
+    fn failed_hand_falls_back_until_profile_refresh() {
+        let mut h = PcmHaptics::default();
+        h.set_rate(0, 2000.0);
+        h.set_rate(1, 2000.0);
+        assert!(h.add(0, 0.9, 25));
+        h.set_rate(0, 0.0);
+        assert!(h.pending(0).is_none());
+        assert!(!h.add(0, 0.3, 10));
+        assert!(h.add(1, 0.3, 10));
+        h.set_rate(0, 2000.0);
+        assert!(h.add(0, 0.3, 10));
+        assert_eq!(h.pending(0).unwrap().0[0], 0.3);
+    }
+
+    #[test]
     fn cues_in_one_frame_mix_and_hands_stay_apart() {
         let mut h = PcmHaptics::default();
         assert!(!h.add(0, 0.3, 10), "no rate: vibration fallback");

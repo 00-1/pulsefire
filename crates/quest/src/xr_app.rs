@@ -1288,14 +1288,6 @@ impl MetaMetrics {
     }
 }
 
-/// Tell the runtime which thread is frame-critical
-/// (XR_KHR_android_thread_settings, the OpenXR successor of VrApi's
-/// `vrapi_SetPerfThread`): this one XR thread simulates, judges and submits
-/// every frame, so it is both the application main and the renderer main
-/// thread. Meta's runtime uses the roles to place and prioritise threads
-/// (renderer last, as Meta's sample framework does). Workers (song bank,
-/// saves, replay loads) stay unclassified; the AAudio callback has its own
-/// real-time priority. Failures are logged and play goes on.
 /// The controller's PCM haptic rate for a hand, 0 without XR_FB_haptic_pcm,
 /// a bound controller, or on error.
 fn pcm_sample_rate(instance: &xr::Instance, session: &xr::Session<xr::Vulkan>, hands: &Hands, hand: usize) -> f32 {
@@ -1342,14 +1334,31 @@ fn send_pcm(session: &xr::Session<xr::Vulkan>, hands: &Hands, pcm: &mut PcmHapti
         if let Some((buf, rate)) = pcm.pending(h) {
             let mut consumed = 0u32;
             let one_shot = xr::HapticPcmVibrationFB::new().buffer(buf).sample_rate(rate).append(false).samples_consumed(&mut consumed);
-            if let Err(e) = hands.haptic.apply_feedback(session, hands.paths[h], &one_shot) {
-                log::warn!("haptic pcm hand {h}: {e}");
+            let result = hands.haptic.apply_feedback(session, hands.paths[h], &one_shot);
+            if result.is_err() || consumed == 0 {
+                // All carriers start at their peak. Approximate the mixed
+                // cue once, then use ordinary vibration until a profile change.
+                let buzz = xr::HapticVibration::new()
+                    .amplitude(buf[0])
+                    .frequency(xr::FREQUENCY_UNSPECIFIED)
+                    .duration(xr::Duration::from_nanos((buf.len() as f64 * 1e9 / rate as f64) as i64));
+                let _ = hands.haptic.apply_feedback(session, hands.paths[h], &buzz);
+                log::warn!("haptic pcm hand {h}: {result:?}, consumed {consumed}, switching to buzz");
+                pcm.set_rate(h, 0.0);
             }
         }
         pcm.clear(h);
     }
 }
 
+/// Tell the runtime which thread is frame-critical
+/// (XR_KHR_android_thread_settings, the OpenXR successor of VrApi's
+/// `vrapi_SetPerfThread`): this one XR thread simulates, judges and submits
+/// every frame, so it is both the application main and the renderer main
+/// thread. Meta's runtime uses the roles to place and prioritise threads
+/// (renderer last, as Meta's sample framework does). Workers (song bank,
+/// saves, replay loads) stay unclassified; the AAudio callback has its own
+/// real-time priority. Failures are logged and play goes on.
 fn set_thread_roles(instance: &xr::Instance, session: &xr::Session<xr::Vulkan>) {
     let Some(ext) = instance.exts().khr_android_thread_settings.as_ref() else {
         log::info!("XR_KHR_android_thread_settings unavailable");
