@@ -34,17 +34,60 @@ struct Buffer {
     size: u64,
 }
 
+impl Buffer {
+    const NULL: Buffer = Buffer { buf: vk::Buffer::null(), mem: vk::DeviceMemory::null(), ptr: std::ptr::null_mut(), size: 0 };
+
+    /// Free whatever was created (null handles are skipped by Vulkan).
+    unsafe fn free(&self, d: &ash::Device) {
+        if self.mem != vk::DeviceMemory::null() && !self.ptr.is_null() {
+            d.unmap_memory(self.mem);
+        }
+        d.destroy_buffer(self.buf, None);
+        d.free_memory(self.mem, None);
+    }
+}
+
+#[derive(Default)]
 struct Image {
     image: vk::Image,
     mem: vk::DeviceMemory,
     view: vk::ImageView,
 }
 
+impl Image {
+    unsafe fn free(&self, d: &ash::Device) {
+        d.destroy_image_view(self.view, None);
+        d.destroy_image(self.image, None);
+        d.free_memory(self.mem, None);
+    }
+}
+
+/// Attachments and framebuffers for one swapchain. Owns its Vulkan objects:
+/// dropping it destroys them, so the GPU must be done with them first (wait
+/// for the queue to idle), and the device must still exist.
 pub struct Targets {
     pub extent: vk::Extent2D,
+    device: ash::Device,
     color: Image,
     depth: Image,
     per_image: Vec<PerImage>,
+}
+
+impl Drop for Targets {
+    fn drop(&mut self) {
+        let d = &self.device;
+        unsafe {
+            for p in &self.per_image {
+                d.destroy_framebuffer(p.fb, None);
+                d.destroy_image_view(p.view, None);
+                if let Some(v) = p.fdm {
+                    d.destroy_image_view(v, None);
+                }
+            }
+            self.color.free(d);
+            self.depth.free(d);
+        }
+    }
 }
 
 struct PerImage {
@@ -103,8 +146,25 @@ impl Renderer {
             .ok_or("no depth format")?;
         log::info!("renderer: colour {:?} depth {:?} msaa 4x fdm {fdm}", color_format.as_raw(), depth_format.as_raw());
 
-        let render_pass = make_render_pass(device, color_format, depth_format, fdm)?;
-        let layout = device
+        // Filled in step by step: an error drops the partial renderer, which
+        // destroys what was created so far.
+        let meshes = MeshSet::build();
+        let mut r = Renderer {
+            device: device.clone(),
+            mem_props,
+            color_format,
+            depth_format,
+            render_pass: vk::RenderPass::null(),
+            fdm,
+            layout: vk::PipelineLayout::null(),
+            pipeline: vk::Pipeline::null(),
+            vertices: Buffer::NULL,
+            ranges: meshes.ranges,
+            instances: Vec::with_capacity(frames_in_flight),
+            last_instances: 0,
+        };
+        r.render_pass = make_render_pass(device, color_format, depth_format, fdm)?;
+        r.layout = device
             .create_pipeline_layout(
                 &vk::PipelineLayoutCreateInfo::default().push_constant_ranges(&[vk::PushConstantRange {
                     stage_flags: vk::ShaderStageFlags::VERTEX,
@@ -114,31 +174,16 @@ impl Renderer {
                 None,
             )
             .map_err(ve("pipeline layout"))?;
-        let pipeline = make_pipeline(device, render_pass, layout)?;
+        r.pipeline = make_pipeline(device, r.render_pass, r.layout)?;
 
-        let meshes = MeshSet::build();
         let vbytes = std::mem::size_of_val(meshes.vertices.as_slice()) as u64;
-        let vertices = make_buffer(device, &mem_props, vbytes, vk::BufferUsageFlags::VERTEX_BUFFER)?;
-        std::ptr::copy_nonoverlapping(meshes.vertices.as_ptr() as *const u8, vertices.ptr, vbytes as usize);
+        r.vertices = make_buffer(device, &mem_props, vbytes, vk::BufferUsageFlags::VERTEX_BUFFER)?;
+        std::ptr::copy_nonoverlapping(meshes.vertices.as_ptr() as *const u8, r.vertices.ptr, vbytes as usize);
         let ibytes = (MAX_INSTANCES * std::mem::size_of::<Instance>()) as u64;
-        let instances = (0..frames_in_flight)
-            .map(|_| make_buffer(device, &mem_props, ibytes, vk::BufferUsageFlags::VERTEX_BUFFER))
-            .collect::<Res<Vec<_>>>()?;
-
-        Ok(Renderer {
-            device: device.clone(),
-            mem_props,
-            color_format,
-            depth_format,
-            render_pass,
-            fdm,
-            layout,
-            pipeline,
-            vertices,
-            ranges: meshes.ranges,
-            instances,
-            last_instances: 0,
-        })
+        for _ in 0..frames_in_flight {
+            r.instances.push(make_buffer(device, &mem_props, ibytes, vk::BufferUsageFlags::VERTEX_BUFFER)?);
+        }
+        Ok(r)
     }
 
     /// Create attachments and framebuffers for the swapchain's images.
@@ -153,8 +198,11 @@ impl Renderer {
         if density_maps.len() != if self.fdm { images.len() } else { 0 } {
             return Err(format!("{} density maps for {} images (fdm {})", density_maps.len(), images.len(), self.fdm));
         }
-        let color = self.transient(self.color_format, vk::ImageUsageFlags::COLOR_ATTACHMENT, vk::ImageAspectFlags::COLOR, extent)?;
-        let depth = self.transient(
+        // Filled in step by step: an error drops the partial targets, which
+        // destroy what was created so far.
+        let mut t = Targets { extent, device: d.clone(), color: Image::default(), depth: Image::default(), per_image: Vec::with_capacity(images.len()) };
+        t.color = self.transient(self.color_format, vk::ImageUsageFlags::COLOR_ATTACHMENT, vk::ImageAspectFlags::COLOR, extent)?;
+        t.depth = self.transient(
             self.depth_format,
             vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT,
             if self.depth_format == vk::Format::D24_UNORM_S8_UINT {
@@ -164,7 +212,6 @@ impl Renderer {
             },
             extent,
         )?;
-        let mut per_image = Vec::with_capacity(images.len());
         for (i, &img) in images.iter().enumerate() {
             let view = d
                 .create_image_view(
@@ -176,6 +223,8 @@ impl Renderer {
                     None,
                 )
                 .map_err(ve("resolve view"))?;
+            // Owned by `t` from here on (null until created).
+            t.per_image.push(PerImage { view, fdm: None, fb: vk::Framebuffer::null() });
             let fdm = match density_maps.get(i) {
                 Some(&map) => Some(
                     d.create_image_view(
@@ -190,7 +239,8 @@ impl Renderer {
                 ),
                 None => None,
             };
-            let mut attachments = vec![color.view, depth.view, view];
+            t.per_image[i].fdm = fdm;
+            let mut attachments = vec![t.color.view, t.depth.view, view];
             attachments.extend(fdm);
             let fb = d
                 .create_framebuffer(
@@ -203,9 +253,9 @@ impl Renderer {
                     None,
                 )
                 .map_err(ve("framebuffer"))?;
-            per_image.push(PerImage { view, fdm, fb });
+            t.per_image[i].fb = fb;
         }
-        Ok(Targets { extent, color, depth, per_image })
+        Ok(t)
     }
 
     unsafe fn transient(
@@ -231,16 +281,18 @@ impl Renderer {
                 None,
             )
             .map_err(ve("transient image"))?;
-        let req = d.get_image_memory_requirements(image);
-        let ty = find_memory(&self.mem_props, req.memory_type_bits, vk::MemoryPropertyFlags::LAZILY_ALLOCATED)
-            .or_else(|| find_memory(&self.mem_props, req.memory_type_bits, vk::MemoryPropertyFlags::DEVICE_LOCAL))
-            .ok_or("no memory for transient image")?;
-        let mem = d
-            .allocate_memory(&vk::MemoryAllocateInfo::default().allocation_size(req.size).memory_type_index(ty), None)
-            .map_err(ve("transient memory"))?;
-        d.bind_image_memory(image, mem, 0).map_err(ve("bind transient"))?;
-        let view = d
-            .create_image_view(
+        let mut img = Image { image, ..Default::default() };
+        let rest = (|| -> Res<()> {
+            let req = d.get_image_memory_requirements(image);
+            let ty = find_memory(&self.mem_props, req.memory_type_bits, vk::MemoryPropertyFlags::LAZILY_ALLOCATED)
+                .or_else(|| find_memory(&self.mem_props, req.memory_type_bits, vk::MemoryPropertyFlags::DEVICE_LOCAL))
+                .ok_or("no memory for transient image")?;
+            img.mem = d
+                .allocate_memory(&vk::MemoryAllocateInfo::default().allocation_size(req.size).memory_type_index(ty), None)
+                .map_err(ve("transient memory"))?;
+            d.bind_image_memory(image, img.mem, 0).map_err(ve("bind transient"))?;
+            img.view = d
+                .create_image_view(
                 &vk::ImageViewCreateInfo::default()
                     .image(image)
                     .view_type(vk::ImageViewType::TYPE_2D_ARRAY)
@@ -249,7 +301,15 @@ impl Renderer {
                 None,
             )
             .map_err(ve("transient view"))?;
-        Ok(Image { image, mem, view })
+            Ok(())
+        })();
+        match rest {
+            Ok(()) => Ok(img),
+            Err(e) => {
+                img.free(d);
+                Err(e)
+            }
+        }
     }
 
     /// Record one multiview frame into `cmd` (already begun).
@@ -316,36 +376,21 @@ impl Renderer {
         d.cmd_end_render_pass(cmd);
     }
 
-    /// # Safety
-    /// GPU must be idle with respect to these targets.
-    pub unsafe fn destroy_targets(&self, t: Targets) {
-        let d = &self.device;
-        for p in t.per_image {
-            d.destroy_framebuffer(p.fb, None);
-            d.destroy_image_view(p.view, None);
-            if let Some(v) = p.fdm {
-                d.destroy_image_view(v, None);
-            }
-        }
-        for img in [t.color, t.depth] {
-            d.destroy_image_view(img.view, None);
-            d.destroy_image(img.image, None);
-            d.free_memory(img.mem, None);
-        }
-    }
+}
 
-    /// # Safety
-    /// GPU must be idle.
-    pub unsafe fn destroy(self) {
+/// Dropping the renderer destroys its pipeline and buffers: the GPU must be
+/// done with them (queue idle) and the device must still exist.
+impl Drop for Renderer {
+    fn drop(&mut self) {
         let d = &self.device;
-        for b in self.instances.into_iter().chain(std::iter::once(self.vertices)) {
-            d.unmap_memory(b.mem);
-            d.destroy_buffer(b.buf, None);
-            d.free_memory(b.mem, None);
+        unsafe {
+            for b in self.instances.iter().chain(std::iter::once(&self.vertices)) {
+                b.free(d);
+            }
+            d.destroy_pipeline(self.pipeline, None);
+            d.destroy_pipeline_layout(self.layout, None);
+            d.destroy_render_pass(self.render_pass, None);
         }
-        d.destroy_pipeline(self.pipeline, None);
-        d.destroy_pipeline_layout(self.layout, None);
-        d.destroy_render_pass(self.render_pass, None);
     }
 }
 
@@ -366,15 +411,25 @@ unsafe fn make_buffer(
     let buf = d
         .create_buffer(&vk::BufferCreateInfo::default().size(size).usage(usage).sharing_mode(vk::SharingMode::EXCLUSIVE), None)
         .map_err(ve("buffer"))?;
-    let req = d.get_buffer_memory_requirements(buf);
-    let ty = find_memory(props, req.memory_type_bits, vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT)
-        .ok_or("no host-visible memory")?;
-    let mem = d
-        .allocate_memory(&vk::MemoryAllocateInfo::default().allocation_size(req.size).memory_type_index(ty), None)
-        .map_err(ve("buffer memory"))?;
-    d.bind_buffer_memory(buf, mem, 0).map_err(ve("bind buffer"))?;
-    let ptr = d.map_memory(mem, 0, size, vk::MemoryMapFlags::empty()).map_err(ve("map"))? as *mut u8;
-    Ok(Buffer { buf, mem, ptr, size })
+    let mut b = Buffer { buf, size, ..Buffer::NULL };
+    let rest = (|| -> Res<()> {
+        let req = d.get_buffer_memory_requirements(buf);
+        let ty = find_memory(props, req.memory_type_bits, vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT)
+            .ok_or("no host-visible memory")?;
+        b.mem = d
+            .allocate_memory(&vk::MemoryAllocateInfo::default().allocation_size(req.size).memory_type_index(ty), None)
+            .map_err(ve("buffer memory"))?;
+        d.bind_buffer_memory(buf, b.mem, 0).map_err(ve("bind buffer"))?;
+        b.ptr = d.map_memory(b.mem, 0, size, vk::MemoryMapFlags::empty()).map_err(ve("map"))? as *mut u8;
+        Ok(())
+    })();
+    match rest {
+        Ok(()) => Ok(b),
+        Err(e) => {
+            b.free(d);
+            Err(e)
+        }
+    }
 }
 
 unsafe fn make_render_pass(d: &ash::Device, color: vk::Format, depth: vk::Format, fdm: bool) -> Res<vk::RenderPass> {
@@ -474,7 +529,13 @@ unsafe fn make_pipeline(d: &ash::Device, pass: vk::RenderPass, layout: vk::Pipel
     let vert = spirv(include_bytes!(concat!(env!("OUT_DIR"), "/scene.vert.spv")));
     let frag = spirv(include_bytes!(concat!(env!("OUT_DIR"), "/scene.frag.spv")));
     let vs = d.create_shader_module(&vk::ShaderModuleCreateInfo::default().code(&vert), None).map_err(ve("vs"))?;
-    let fs = d.create_shader_module(&vk::ShaderModuleCreateInfo::default().code(&frag), None).map_err(ve("fs"))?;
+    let fs = match d.create_shader_module(&vk::ShaderModuleCreateInfo::default().code(&frag), None) {
+        Ok(fs) => fs,
+        Err(e) => {
+            d.destroy_shader_module(vs, None);
+            return Err(ve("fs")(e));
+        }
+    };
     let stages = [
         vk::PipelineShaderStageCreateInfo::default().stage(vk::ShaderStageFlags::VERTEX).module(vs).name(c"main"),
         vk::PipelineShaderStageCreateInfo::default().stage(vk::ShaderStageFlags::FRAGMENT).module(fs).name(c"main"),
@@ -524,12 +585,11 @@ unsafe fn make_pipeline(d: &ash::Device, pass: vk::RenderPass, layout: vk::Pipel
         .layout(layout)
         .render_pass(pass)
         .subpass(0);
-    let p = d
-        .create_graphics_pipelines(vk::PipelineCache::null(), &[info], None)
-        .map_err(|(_, e)| format!("pipeline: {e:?}"))?[0];
+    let p = d.create_graphics_pipelines(vk::PipelineCache::null(), &[info], None);
     d.destroy_shader_module(vs, None);
     d.destroy_shader_module(fs, None);
-    Ok(p)
+    // On failure the returned handles are null (nothing to destroy).
+    Ok(p.map_err(|(_, e)| format!("pipeline: {e:?}"))?[0])
 }
 
 fn spirv(bytes: &[u8]) -> Vec<u32> {

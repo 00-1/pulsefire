@@ -288,8 +288,10 @@ unsafe fn run(out: &Path) {
     }
     stereo_probe(&mut cam, out);
     app_screens(&mut cam, out);
-    renderer.destroy_targets(targets);
-    renderer.destroy();
+    // Each capture waits for the queue: nothing is in flight. Targets and
+    // renderer destroy their Vulkan objects when dropped, before the device.
+    drop(targets);
+    drop(renderer);
     gpu.device.destroy_image(image, None);
     gpu.device.free_memory(image_mem, None);
     gpu.device.destroy_command_pool(gpu.pool, None);

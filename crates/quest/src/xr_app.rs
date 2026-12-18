@@ -51,6 +51,69 @@ struct Swapchain {
     fov_level: Option<foveation::Level>,
 }
 
+/// The Vulkan instance; destroyed when dropped (declare it before anything
+/// created from it, so it drops last).
+struct VkInstance(ash::Instance);
+
+impl std::ops::Deref for VkInstance {
+    type Target = ash::Instance;
+    fn deref(&self) -> &ash::Instance {
+        &self.0
+    }
+}
+
+impl Drop for VkInstance {
+    fn drop(&mut self) {
+        unsafe { self.0.destroy_instance(None) };
+    }
+}
+
+/// The Vulkan device; waits for it to idle and destroys it when dropped.
+/// Everything created on it (renderer, targets, `FrameSync`, the XR session
+/// using it) is declared after it, so it drops first on every exit path,
+/// setup and frame errors included.
+struct VkDevice(ash::Device);
+
+impl std::ops::Deref for VkDevice {
+    type Target = ash::Device;
+    fn deref(&self) -> &ash::Device {
+        &self.0
+    }
+}
+
+impl Drop for VkDevice {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = self.0.device_wait_idle();
+            self.0.destroy_device(None);
+        }
+    }
+}
+
+/// Command pool, per-slot fences and the timestamp query pool. Waits for the
+/// device to idle, then destroys them when dropped.
+struct FrameSync<'a> {
+    device: &'a ash::Device,
+    pool: vk::CommandPool,
+    fences: Vec<vk::Fence>,
+    query_pool: Option<vk::QueryPool>,
+}
+
+impl Drop for FrameSync<'_> {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = self.device.device_wait_idle();
+            if let Some(qp) = self.query_pool {
+                self.device.destroy_query_pool(qp, None);
+            }
+            for &f in &self.fences {
+                self.device.destroy_fence(f, None);
+            }
+            self.device.destroy_command_pool(self.pool, None);
+        }
+    }
+}
+
 // Declared after the swapchain slot so early returns drain submitted work
 // before OpenXR releases the images. Never wait on an unsubmitted fence.
 struct DrainQueue<'a>(&'a ash::Device);
@@ -185,7 +248,7 @@ unsafe fn run_vulkan(
             )
             .map_err(xe("xr create vk instance"))?
             .map_err(|r| format!("vkCreateInstance: {:?}", vk::Result::from_raw(r)))?;
-        ash::Instance::load(vk_entry.static_fn(), vk::Instance::from_raw(raw as _))
+        VkInstance(ash::Instance::load(vk_entry.static_fn(), vk::Instance::from_raw(raw as _)))
     };
     let pdev = vk::PhysicalDevice::from_raw(
         instance
@@ -250,6 +313,7 @@ unsafe fn run_vulkan(
         }
         Err(e) => return Err(e),
     };
+    let device = VkDevice(device);
     log::info!("foveation {}", if fdm { "on (fragment density map)" } else { "off" });
     let queue = device.get_device_queue(qfi, 0);
 
@@ -295,7 +359,8 @@ unsafe fn run_vulkan(
 
     let mut renderer = Renderer::new(&vk_instance, &device, pdev, format, PIPELINE_DEPTH, fdm)?;
 
-    let pool = device
+    let mut sync = FrameSync { device: &device, pool: vk::CommandPool::null(), fences: Vec::with_capacity(PIPELINE_DEPTH), query_pool: None };
+    sync.pool = device
         .create_command_pool(
             &vk::CommandPoolCreateInfo::default()
                 .queue_family_index(qfi)
@@ -306,22 +371,21 @@ unsafe fn run_vulkan(
     let cmds = device
         .allocate_command_buffers(
             &vk::CommandBufferAllocateInfo::default()
-                .command_pool(pool)
+                .command_pool(sync.pool)
                 .command_buffer_count(PIPELINE_DEPTH as u32),
         )
         .map_err(xe("command buffers"))?;
-    let fences: Vec<vk::Fence> = (0..PIPELINE_DEPTH)
-        .map(|_| {
-            device
-                .create_fence(&vk::FenceCreateInfo::default().flags(vk::FenceCreateFlags::SIGNALED), None)
-                .unwrap()
-        })
-        .collect();
+    for _ in 0..PIPELINE_DEPTH {
+        let f = device
+            .create_fence(&vk::FenceCreateInfo::default().flags(vk::FenceCreateFlags::SIGNALED), None)
+            .map_err(xe("fence"))?;
+        sync.fences.push(f);
+    }
     // GPU frame time: a timestamp pair per pipeline slot, read back after
     // that slot's fence signals (never blocks on in-flight work).
     let ts_bits = vk_instance.get_physical_device_queue_family_properties(pdev)[qfi as usize].timestamp_valid_bits;
     let ts_period_ns = f64::from(pprops.limits.timestamp_period);
-    let query_pool = if ts_bits > 0 {
+    sync.query_pool = if ts_bits > 0 {
         device
             .create_query_pool(
                 &vk::QueryPoolCreateInfo::default().query_type(vk::QueryType::TIMESTAMP).query_count(2 * PIPELINE_DEPTH as u32),
@@ -332,6 +396,7 @@ unsafe fn run_vulkan(
     } else {
         None
     };
+    let (fences, query_pool) = (sync.fences.clone(), sync.query_pool);
     let mut queries_written = [false; PIPELINE_DEPTH];
 
     let mut swapchain: Option<Swapchain> = None;
@@ -532,7 +597,7 @@ unsafe fn run_vulkan(
                     // Nothing has been submitted yet, so the renderer can be swapped.
                     log::warn!("foveated swapchain failed ({e}); rendering without foveation");
                     let plain = Renderer::new(&vk_instance, &device, pdev, format, PIPELINE_DEPTH, false)?;
-                    std::mem::replace(&mut renderer, plain).destroy();
+                    drop(std::mem::replace(&mut renderer, plain));
                     make_swapchain(instance, system, &session, &renderer, format)?
                 }
                 Err(e) => return Err(e),
@@ -776,21 +841,10 @@ unsafe fn run_vulkan(
         frame = (frame + 1) % PIPELINE_DEPTH;
     }
 
-    drop(drain);
-    drop((session, frame_wait, frame_stream, stage, hands));
-    if let Some(qp) = query_pool {
-        device.destroy_query_pool(qp, None);
-    }
-    for f in fences {
-        device.destroy_fence(f, None);
-    }
-    if let Some(sc) = swapchain {
-        renderer.destroy_targets(sc.targets);
-    }
-    renderer.destroy();
-    device.destroy_command_pool(pool, None);
-    device.destroy_device(None);
-    vk_instance.destroy_instance(None);
+    // Everything drops in reverse order of creation, here and on every
+    // early return: the queue drains, then the swapchain and its targets,
+    // fences and pools, the renderer, the XR session, the device and the
+    // Vulkan instance.
     Ok(())
 }
 
