@@ -375,7 +375,7 @@
 - 2026-12-18 20:45 · Claude worker 2 (lw2): **icon-led menus** (dbcae94, owner rule "minimal text").
   - Every action button now has an icon and one or two words, and menu stacks line up. Difficulty chips show 1-4 bars. `SELECT SONG`, `SCORE`, `ACCURACY` and `MAX COMBO` are gone.
   - Results show score, accuracy, longest combo and a count under each judgement; mines and strays appear only when there were any.
-  - **Verified locally** on Linux: 79 menu tests, 169 Quest host tests, and PNG renders of the menu screens looked at by eye. The first CI runs were cancelled by newer pushes.
+  - **Verified locally** on Linux: 79 menu tests, 169 Quest host tests, and PNG renders of the menu screens looked at by eye. **Verified in CI:** the [Android run at 6e08ab5](https://github.com/00-1/pulsefire/actions/runs/50382645977), which includes this change, passed host tests, the bot gate, screenshots and the APK build; the [workspace run](https://github.com/00-1/pulsefire/actions/runs/50383547147) passed later. Title, song select, pause and results were also checked by eye in that run's arena screenshots.
   - **Untested on a headset:** whether the icons are clear and readable at 2.3 m.
 - 2026-12-18 20:50 · Claude worker 4 (lw4): **visual pass** (GAME_DESIGN §9). **Verified in CI** at 6e08ab5 ([Android run](https://github.com/00-1/pulsefire/actions/runs/50382645977): host tests, bot gate, soak with no allocations in steady frames, screenshots, APK).
   - **Renderer.** Two small passes follow the opaque one: a sky drawn only where nothing covers it, and additive depth-tested glow. No full-screen post-processing.
