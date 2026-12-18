@@ -445,7 +445,8 @@ The results screen shows:
 * the song as a strip of sections (as long as they are, gold from 95% accuracy, cyan from 80%, red below, dark if not reached), the weakest one underlined;
 * an aim plot per hand, in the hand's colour: where its shots passed the target they were meant for, over a disc the size of the hit volume, with a white dot at the mean (`game/src/aim.rs`; near misses up to 1.5 radii count, hands with fewer than 8 shots show none);
 * new stars and unlocks;
-* buttons: Retry, the weakest section, Replay, Songs. The section button shows when a section with at least four judged parts is under 95%; it loops that section (section practice) at the run's tempo and with its modifier. Not in a tour or the tutorial.
+* buttons: Retry, the weakest section, Replay, Songs (the next step sits before Songs). The section button shows when a section with at least four judged parts is under 95%; it loops that section (section practice) at the run's tempo and with its modifier. Not in a tour or the tutorial.
+* one more button, the **next step** (`game/src/menu/next.rs`), also not in a tour or the tutorial. After a fail: the same song one difficulty down, or with No-Fail on Easy (none for 1 LIFE, which is meant to end early). After a run that opened a song: NEW, which goes to its card. After an A or better at full tempo without No-Fail: one difficulty up, until that one has been cleared. With five buttons, Retry and Replay are icons only.
 
 ## 8. Feel and juice
 

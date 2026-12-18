@@ -22,6 +22,7 @@ use pulsefire_core::score::Grade;
 
 pub mod daily;
 pub mod endless;
+mod next;
 pub mod players;
 mod records;
 mod rewards;
@@ -100,6 +101,8 @@ pub enum Act {
     Page(u8),
     /// Results: loop the section that went worst.
     Weakest,
+    /// Results: the step offered after this run (`next.rs`).
+    NextStep,
     /// Title: open the tour screen.
     Tour,
     /// Title: open the records grid.
@@ -1524,6 +1527,7 @@ impl FrontEnd {
                     self.start_retry = true;
                 }
             }
+            Act::NextStep => self.take_next_step(cmds),
             Act::QuitSong => {
                 cmds.push(Command::QuitSong);
                 let to = if self.one_try() { Screen::Tour } else { Screen::SongSelect };
@@ -2156,29 +2160,35 @@ impl FrontEnd {
         }
         if self.tour_run.is_some() {
             self.tour_results_buttons(&mut l);
-        } else if let Some(label) = weak {
+        } else {
+            let step = self.next_step().map(|n| n.look());
+            let mut buttons = vec![(Act::Retry, Icon::Retry, "RETRY", ButtonLook::Normal)];
             // One press loops the section that went worst.
-            let mut buttons = vec![(Act::Retry, Icon::Retry, "RETRY", ButtonLook::Normal), (Act::Weakest, Icon::Loop, label.as_str(), ButtonLook::Normal)];
+            buttons.extend(weak.as_deref().map(|label| (Act::Weakest, Icon::Loop, label, ButtonLook::Normal)));
             if self.replay_ready {
                 buttons.push((Act::WatchReplay, Icon::Replay, "REPLAY", ButtonLook::Normal));
             }
+            buttons.extend(step.map(|(icon, text)| (Act::NextStep, icon, text, ButtonLook::Normal)));
             buttons.push((Act::ToSongSelect, Icon::Songs, "SONGS", ButtonLook::Primary));
+            // With all five, the two best-known icons go without their words.
+            if buttons.len() == 5 {
+                for b in buttons.iter_mut().filter(|b| matches!(b.0, Act::Retry | Act::WatchReplay)) {
+                    b.2 = "";
+                }
+            }
             // As wide as their words, so that all have the same text size.
             let width = |text: &str| 0.13 + 0.04 * text.len() as f32;
             let gap = 0.03;
-            let mut left = -(buttons.iter().map(|b| width(b.2) + gap).sum::<f32>() - gap) / 2.0;
+            let gaps = gap * (buttons.len() - 1) as f32;
+            let words: f32 = buttons.iter().map(|b| width(b.2)).sum();
+            // Few buttons share the same row, so they get wider.
+            let wider = ((1.24 - gaps) / words).max(1.0);
+            let mut left = -(words * wider + gaps) / 2.0;
             for (act, icon, text, look) in buttons {
-                let w = width(text);
+                let w = width(text) * wider;
                 l.icon_button(act, Rect::new(left + w / 2.0, -0.51, w, 0.1), icon, text, true, look);
                 left += w + gap;
             }
-        } else if self.replay_ready {
-            l.icon_button(Act::Retry, Rect::new(-0.54, -0.51, 0.44, 0.1), Icon::Retry, "RETRY", true, ButtonLook::Normal);
-            l.icon_button(Act::WatchReplay, Rect::new(-0.08, -0.51, 0.44, 0.1), Icon::Replay, "REPLAY", true, ButtonLook::Normal);
-            l.icon_button(Act::ToSongSelect, Rect::new(0.46, -0.51, 0.60, 0.1), Icon::Songs, "SONGS", true, ButtonLook::Primary);
-        } else {
-            l.icon_button(Act::Retry, Rect::new(-0.33, -0.51, 0.6, 0.1), Icon::Retry, "RETRY", true, ButtonLook::Normal);
-            l.icon_button(Act::ToSongSelect, Rect::new(0.33, -0.51, 0.6, 0.1), Icon::Songs, "SONGS", true, ButtonLook::Primary);
         }
         l
     }
@@ -2420,20 +2430,20 @@ mod tests {
 
     const HEAD: Vec3 = v3(0.0, 1.6, 0.0);
 
-    struct Driver {
-        fe: FrontEnd,
+    pub(super) struct Driver {
+        pub(super) fe: FrontEnd,
         t: f64,
         cmds: Vec<Command>,
     }
 
     impl Driver {
-        fn new() -> Driver {
+        pub(super) fn new() -> Driver {
             let mut d = Driver { fe: FrontEnd::new(Profile::default(), songs()), t: 0.0, cmds: Vec::new() };
             d.frame(MenuInput::default());
             d
         }
         /// One frame; whatever screen it leaves must not look crowded.
-        fn frame(&mut self, input: MenuInput) {
+        pub(super) fn frame(&mut self, input: MenuInput) {
             self.t += 1.0 / 90.0;
             self.fe.update(self.t, HEAD, 0.0, &input, &mut self.cmds);
             let bad = crowding(&self.fe);
@@ -2446,7 +2456,7 @@ mod tests {
             Ray { origin: HEAD + v3(0.2, -0.3, 0.0), dir: target - (HEAD + v3(0.2, -0.3, 0.0)) }
         }
         /// Point the right hand at a button, then pull the trigger.
-        fn click(&mut self, act: Act) {
+        pub(super) fn click(&mut self, act: Act) {
             self.frame(MenuInput::default());
             // A setting row on another page: open its tab first.
             if let Act::Dec(k) | Act::Inc(k) | Act::Toggle(k) = act {
@@ -2461,7 +2471,7 @@ mod tests {
             self.frame(MenuInput { rays: [None, Some(ray)], trigger_down: [false, true], trigger_held: [false, true], ..Default::default() });
             self.frame(MenuInput { rays: [None, Some(ray)], ..Default::default() });
         }
-        fn take(&mut self) -> Vec<Command> {
+        pub(super) fn take(&mut self) -> Vec<Command> {
             std::mem::take(&mut self.cmds).into_iter().filter(|c| !matches!(c, Command::Feedback { .. })).collect()
         }
     }
@@ -4141,7 +4151,7 @@ mod tests {
 
     /// No two labels overlap, no label or icon overlaps a button, a fill or
     /// the other kind.
-    fn assert_no_collisions(l: &Layout<Act>, what: &str) {
+    pub(super) fn assert_no_collisions(l: &Layout<Act>, what: &str) {
         for m in &l.icons {
             let s = crate::icon::SIZE as f32 * m.px;
             let b = (m.x, m.y - s, m.x + s, m.y);
