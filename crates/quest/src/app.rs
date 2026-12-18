@@ -255,6 +255,7 @@ impl App {
 
     /// Tools and tests: block until every song and the practice track are
     /// prepared (deterministic starts). Never call this on the XR thread.
+    #[cfg(any(test, feature = "desktop"))]
     pub fn wait_for_songs(&mut self) {
         for i in 0..=songbank::PRACTICE {
             self.bank.wait(i);

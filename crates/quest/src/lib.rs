@@ -8,6 +8,7 @@ pub mod audio_route;
 pub mod beat;
 pub mod foveation;
 pub mod game;
+#[cfg(any(test, feature = "desktop"))]
 pub mod harness;
 pub mod math;
 pub mod mesh;

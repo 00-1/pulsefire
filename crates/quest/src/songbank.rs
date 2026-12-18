@@ -151,9 +151,9 @@ impl SongBank {
         self.queue.lock().unwrap().iter().copied().collect()
     }
 
-    /// Block until song `i` is ready. Tests only: the XR thread never waits
+    /// Block until song `i` is ready. Tests and the desktop harness only: the XR thread never waits
     /// (`App` defers a start until [`SongBank::get`] has the song).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "desktop"))]
     pub fn wait(&mut self, i: usize) -> Arc<Prepared> {
         loop {
             if let Some(p) = self.get(i) {
