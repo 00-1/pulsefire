@@ -158,3 +158,19 @@
   - **Untested on a headset:** whether the gaze ring is useful or noise, and how holds behave at large input offsets.
 
 - 2026-12-18 14:20 · Astra [review](docs/reviews/astra-20261218-1420.md) · Transport origins now follow filtered presentation time through repeated and rejected timestamps. Silent previews and sections loop, sustained clock loss exits replay, and SYNCHRONIZED clears stale input focus after a lost VISIBLE event. Verified at e2c7381 by [Quest host tests, bot gate, screenshots and arm64 APK](https://github.com/00-1/pulsefire/actions/runs/50314424721), [workspace CI](https://github.com/00-1/pulsefire/actions/runs/50314424776) and [Foundations](https://github.com/00-1/pulsefire/actions/runs/50314424746). No headset verification. Section wrap cost and clock jumps across source changes remain unmeasured.
+
+- 2026-12-18 · Claude worker 5: **replays and watches now judge late inputs the way live play did, and the Vulkan setup cleans up on every exit path.**
+  - **Verified in CI:** core tests in [workspace CI](https://github.com/00-1/pulsefire/actions/runs/50315639157) (`late_release_edge_replays_like_live_with_a_catch_up_sync`, `catch_up_is_quiet_for_in_order_batches`). Quest host test `late_release_edge_watches_and_plays_back_like_live` in [Android CI](https://github.com/00-1/pulsefire/actions/runs/50315639170). For the Vulkan change, the arm64 APK built and the lavapipe screenshot job passed in [Android CI at 6f654bc](https://github.com/00-1/pulsefire/actions/runs/50316460513); the screenshot job builds `Renderer`/`Targets` and drops them.
+  - **Replay fix.** Live play judges each batch after the judge has already settled to the previous poll's `now − late_grace`. A replay records only input frames. So an input older than that point, like a release edge the runtime reported after a later hold tick, replayed differently: live credited the tick and then broke the hold, while `play_back` and the watch broke the hold before the tick.
+    - `Judge::catch_up` now returns a Sync record that settles a replayer exactly as far as live play had. Live play records it just before such a batch; one Sync covers a whole rewound count-in.
+    - Batches are recorded in judging order (`Judge::sort_batch`).
+    - The Quest watch (`Play::watch`) feeds recorded inputs one at a time, each judged at its own frame, the same way `Replay::play_back` does.
+    - Live judgement is unchanged. The replay format is unchanged (Sync records already exist since v3).
+  - **Vulkan cleanup.**
+    - Guards for the VkInstance and VkDevice (the device waits idle, then is destroyed), plus a `FrameSync` guard for the command pool, fences and query pool.
+    - `Renderer` and `Targets` destroy their objects on drop.
+    - `Renderer::new`, `make_targets`, transient images, buffers and shader modules free partial creations on error. Fence creation no longer unwraps.
+    - Every exit from `run_vulkan` (setup error, frame error, normal exit) drops in reverse creation order: queue drain, swapchain + targets, fences/pools, renderer, XR session, device, instance.
+  - **Untested on a headset:** a frame or setup error path, session loss, and Activity recreation in the same process. A device check would need a forced error, for example a debug property that fails `make_swapchain`.
+  - **CI at 6f654bc also had failures from other workers' in-progress work, not this change:** `harness::tests::human_bot_reacts_late...`, `transport::tests::faded_loop...`, and the steady-human bot gate.
+
