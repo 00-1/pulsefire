@@ -41,7 +41,8 @@ impl FrontEnd {
         }
         let modifier = Modifier::ALL[(h >> 32) as usize % Modifier::ALL.len()];
         let streak = old.filter(|d| d.done && d.day + 1 == day).map_or(0, |d| d.streak);
-        self.profile.daily = Some(Daily { day, song: open[i].id.to_string(), modifier, done: false, streak });
+        let best = self.profile.daily.as_ref().map_or(0, |d| d.best);
+        self.profile.daily = Some(Daily { day, song: open[i].id.to_string(), modifier, done: false, streak, best });
         self.dirty = true;
     }
 
@@ -65,6 +66,7 @@ impl FrontEnd {
         let d = self.profile.daily.as_mut().filter(|d| !d.done && completes(d, id, r))?;
         d.done = true;
         d.streak = d.streak.saturating_add(1);
+        d.best = d.best.max(d.streak);
         Some(d.streak)
     }
 

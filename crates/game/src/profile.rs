@@ -205,20 +205,26 @@ pub const HAND_COLOURS: [(&str, [f32; 3], [f32; 3]); 4] = [
 ];
 
 /// Tracer colours, unlocked at total-star milestones (GAME_DESIGN §7).
-/// The last two are earned otherwise ([`TRACER_MEDAL`], [`TRACER_TOUR`]).
-pub const TRACER_COLOURS: [(&str, [f32; 3], u32); 6] = [
+/// The last three are earned otherwise ([`TRACER_MEDAL`], [`TRACER_TOUR`],
+/// [`TRACER_STREAK`]).
+pub const TRACER_COLOURS: [(&str, [f32; 3], u32); 7] = [
     ("HAND", [1.0, 1.0, 1.0], 0),
     ("ICE", [0.55, 0.95, 1.0], 5),
     ("GOLD", [1.0, 0.82, 0.30], 10),
     ("VIOLET", [0.78, 0.45, 1.0], 20),
     ("ROSE", [1.0, 0.45, 0.62], u32::MAX),
     ("MINT", [0.45, 1.0, 0.72], u32::MAX),
+    ("COBALT", [0.28, 0.45, 1.0], u32::MAX),
 ];
 /// Index of the tracer colour that [`TRACER_MEDAL_COUNT`] medals unlock.
 pub const TRACER_MEDAL: usize = 4;
 pub const TRACER_MEDAL_COUNT: u32 = 10;
 /// Index of the tracer colour that clearing a whole tour unlocks.
 pub const TRACER_TOUR: usize = 5;
+/// Index of the tracer colour that a DAILY streak of
+/// [`TRACER_STREAK_DAYS`] days unlocks for good.
+pub const TRACER_STREAK: usize = 6;
+pub const TRACER_STREAK_DAYS: u32 = 7;
 
 /// Arena palettes (GAME_DESIGN §7 cosmetic unlocks): name and total stars
 /// needed. SONG is each song's own palette; PURE is per song and opens with
@@ -355,6 +361,9 @@ pub struct Daily {
     pub done: bool,
     /// Days completed in a row (`day` included once `done`).
     pub streak: u32,
+    /// Longest streak so far (last on the line; older lines start from
+    /// their current streak).
+    pub best: u32,
 }
 
 /// Best run of a tour (`menu::tour`) on one difficulty.
@@ -412,6 +421,9 @@ pub struct Career {
     pub hits: u64,
     /// Longest combo of a full-tempo run without No-Fail or assist.
     pub combo: u32,
+    /// Seconds spent in runs, finished or not (last on the line; 0 on
+    /// older ones).
+    pub secs: u64,
 }
 
 impl Career {
@@ -605,10 +617,10 @@ impl Profile {
             let _ = writeln!(s, "tour {} {} {} {} {}", t.songs, t.difficulty.name(), t.cleared, t.score, u8::from(t.assist));
         }
         if let Some(d) = &self.daily {
-            let _ = writeln!(s, "daily {} {} {} {} {}", d.day, d.song, d.modifier.medal_bit(), u8::from(d.done), d.streak);
+            let _ = writeln!(s, "daily {} {} {} {} {} {}", d.day, d.song, d.modifier.medal_bit(), u8::from(d.done), d.streak, d.best);
         }
         if self.career != Career::default() {
-            let _ = writeln!(s, "career {} {}", self.career.hits, self.career.combo);
+            let _ = writeln!(s, "career {} {} {}", self.career.hits, self.career.combo, self.career.secs);
         }
         for l in &self.extra {
             let _ = writeln!(s, "{l}");
@@ -712,18 +724,22 @@ impl Profile {
                         assist: *assist == "1",
                     });
                 }
-                ["daily", day, song, modifier, done, streak, ..] => {
+                ["daily", day, song, modifier, done, streak, rest @ ..] => {
+                    let streak: u32 = streak.parse().map_err(|_| err())?;
+                    let best = rest.first().map_or(Ok(streak), |b| b.parse()).map_err(|_| err())?;
                     let bit: u8 = modifier.parse().map_err(|_| err())?;
                     p.daily = Some(Daily {
                         day: day.parse().map_err(|_| err())?,
                         song: (*song).to_string(),
                         modifier: Modifier::ALL.into_iter().find(|m| m.medal_bit() == bit).unwrap_or_default(),
                         done: *done == "1",
-                        streak: streak.parse().map_err(|_| err())?,
+                        streak,
+                        best: streak.max(best),
                     });
                 }
-                ["career", hits, combo, ..] => {
-                    p.career = Career { hits: hits.parse().map_err(|_| err())?, combo: combo.parse().map_err(|_| err())? };
+                ["career", hits, combo, rest @ ..] => {
+                    let secs = rest.first().map_or(Ok(0), |s| s.parse()).map_err(|_| err())?;
+                    p.career = Career { hits: hits.parse().map_err(|_| err())?, combo: combo.parse().map_err(|_| err())?, secs };
                 }
                 // A line kind from a newer build is kept for the next save; a
                 // known kind with too few fields is an error.
@@ -914,9 +930,12 @@ mod tests {
     fn daily_round_trips() {
         let mut p = Profile::default();
         for modifier in Modifier::ALL {
-            p.daily = Some(Daily { day: 20_805, song: "glasswork".into(), modifier, done: modifier == Modifier::Fade, streak: 7 });
+            p.daily = Some(Daily { day: 20_805, song: "glasswork".into(), modifier, done: modifier == Modifier::Fade, streak: 7, best: 9 });
             assert_eq!(Profile::parse(&p.to_text()).unwrap(), p);
         }
+        // Written before the best streak was stored.
+        let old = Profile::parse("pulsefire-profile 1\ndaily 20805 glasswork 0 1 4\n").unwrap();
+        assert_eq!(old.daily.unwrap().best, 4);
         assert!(Profile::parse("pulsefire-profile 1\ndaily x glasswork 0 0 1\n").is_err());
     }
 
@@ -926,7 +945,10 @@ mod tests {
         assert!(!p.to_text().contains("career"));
         p.career.add(200, 90);
         p.career.add(50, 40);
-        assert_eq!(p.career, Career { hits: 250, combo: 90 });
+        p.career.secs = 75;
+        assert_eq!(p.career, Career { hits: 250, combo: 90, secs: 75 });
+        let old = Profile::parse("pulsefire-profile 1\ncareer 5 6\n").unwrap();
+        assert_eq!(old.career, Career { hits: 5, combo: 6, secs: 0 });
         assert_eq!(Profile::parse(&p.to_text()).unwrap(), p);
         assert!(Profile::parse("pulsefire-profile 1\ncareer 5\n").is_err());
     }

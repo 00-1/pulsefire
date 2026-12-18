@@ -263,7 +263,7 @@ The chart hash (SHA-256 of the normalised text) is stored with scores and replay
 * **Stars** are earned per song and difficulty: 1 for a clear, 2 for an A, 3 for an S or S+. They are cumulative and only the best result counts.
 * Each song therefore offers 12 stars across 4 difficulties. Stars unlock songs (table above).
 * **Cosmetic unlocks** at total-star milestones:
-  * tracer colours (5, 10, 20), ROSE for 10 modifier medals, and MINT for clearing a whole tour without aim assist
+  * tracer colours (5, 10, 20), ROSE for 10 modifier medals, MINT for clearing a whole tour without aim assist, and COBALT for 7 DAILY days in a row
   * shell styles (15, 25)
   * alternate arena palettes (30, 45)
   * a "Midnight" high-contrast arena (60)
@@ -284,13 +284,17 @@ Song select's MOD chip cycles one optional twist for the next run:
 * RETRY and RESTART keep the modifier. The tutorial never takes one. AUTO shows MIRROR and FADE.
 * Profile line: `medal <song> <difficulty> <bits>` (1 MIRROR, 2 FADE, 4 1 LIFE). Older builds keep it untouched.
 
+### Rewards
+
+REWARDS on the title shows every tracer colour, shell and arena in three columns (`game/src/menu/rewards.rs`). Open ones are buttons that put them on (the same settings as SETTINGS > VISUAL). Locked ones show what they ask for: stars, medals, a whole tour, DAILY days in a row, or a full combo. The counts so far are along the top.
+
 ### Records
 
 RECORDS on the title shows the setlist on one panel (`game/src/menu/records.rs`): a row per song, a cell per difficulty with its best grade (gold = full combo, `-` = not played, lock = locked).
 
 * Pressing a cell opens song select on that chart. The thumbstick starts on the chart last chosen.
-* The bottom line has lifetime totals: plays, targets hit and the longest combo. Tutorial runs count in none of them; No-Fail, assisted and slowed runs count hits but no combo.
-* Profile line: `career <hits> <combo>`. Hits and combo count from the build that added it. Older builds keep it untouched.
+* The bottom line has lifetime totals: time played (unfinished runs too), plays, targets hit and the longest combo. Tutorial runs count in none of them; No-Fail, assisted and slowed runs count hits but no combo.
+* Profile line: `career <hits> <combo> <seconds played>`. All three count from the build that added it. Older builds keep it untouched.
 
 ### Tour
 
@@ -312,7 +316,7 @@ DAILY on the title (beside TOUR) opens song select on the day's song with the da
 * Completed days in a row make a streak, shown beside the button (gold with a tick once today is done). Missing a day resets it.
 * A calendar mark by the song counter is lit while the chosen settings would count, gold once done.
 * Moving the clock back one day changes nothing; further back starts a new streak. An unknown clock hides the button.
-* Profile line: `daily <day> <song> <modifier bit> <done> <streak>`.
+* Profile line: `daily <day> <song> <modifier bit> <done> <streak> <longest streak>`. The longest streak opens COBALT, so a missed day does not lock it again.
 
 ### Saving
 

@@ -185,6 +185,10 @@ fn app_screens(cam: &mut Camera, out: &Path) {
     d.idle(S / 2);
     cam.app(&d, out, "app-tour", Screen::Tour);
     d.press(Act::Back);
+    d.press(Act::Rewards);
+    d.idle(S / 2);
+    cam.app(&d, out, "app-rewards", Screen::Rewards);
+    d.press(Act::Back);
     d.press(Act::Play);
     d.idle(1);
     while d.app.fe.selected_song() != song {

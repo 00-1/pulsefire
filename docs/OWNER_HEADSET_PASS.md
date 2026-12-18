@@ -160,6 +160,7 @@ Closes: menus pass, settings tabs, carousel, results/song select pass, AUTO, cha
 13. **Best pace.** Clear a song, then RETRY it. Points ahead of (green +) or behind (orange -) that best show right of the score, gold once the best is beaten; results show the final difference. Is it motivating or distracting, and is it big enough? Send the logcat `best pace: ready in N ms` line.
 
 14. **Results by section.** Play a song and miss a stretch on purpose. Results show the song as a strip of blocks with the weakest underlined, and a loop button naming it. Is the strip understood without words? Does one press take you to the right place?
+15. **REWARDS** (title, right). Is it clear without words what each locked row asks for? Put on another tracer, shell and arena, play a song, and check that they changed. Are the rows (0.33 x 0.07 m) easy to point at? Title > RECORDS should show the time played beside the clock.
 
 15. **Aim.** Play a Normal song. Results show two small discs left of the grade, left hand above right: lit squares are where your shots passed the target, the white dot is the average. Is that understood without words? Then SETTINGS > INPUT > AIM ANGLE: raise and lower it and watch the pointer. Does some value let you point where you expect without bending the wrist, and is ±30 in steps of 1 right? Play again: the dot should sit nearer the middle. The log's `run end` line has the averages (`aim_l`, `aim_r`).
 

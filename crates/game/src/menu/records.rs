@@ -11,7 +11,39 @@ const MIN_ROWS: usize = 10;
 const CELL_X: f32 = 0.0;
 const CELL_PITCH: f32 = 0.175;
 
+/// `7`, `12.3K`, `4.56M`: five characters up to a thousand million.
+fn short(n: u64) -> String {
+    match n {
+        0..=9_999 => n.to_string(),
+        10_000..=99_999 => format!("{}.{}K", n / 1000, n % 1000 / 100),
+        100_000..=999_999 => format!("{}K", n / 1000),
+        1_000_000..=9_999_999 => format!("{}.{:02}M", n / 1_000_000, n % 1_000_000 / 10_000),
+        _ => format!("{}M", n / 1_000_000),
+    }
+}
+
+/// `0:07`, `99:59` (hours and minutes), then whole hours.
+fn hours(secs: u64) -> String {
+    match secs / 3600 {
+        h @ 0..=99 => format!("{h}:{:02}", secs / 60 % 60),
+        h => format!("{h}H"),
+    }
+}
+
 impl FrontEnd {
+    /// Count time spent in runs, whether or not they are finished. It is
+    /// saved with the next result or setting.
+    pub(super) fn count_play_time(&mut self, dt: f64) {
+        // Longer gaps are the headset asleep, not play.
+        if dt > 0.0 && dt < 0.25 {
+            self.play_secs += dt;
+            if self.play_secs >= 1.0 {
+                self.play_secs -= 1.0;
+                self.profile.career.secs = self.profile.career.secs.saturating_add(1);
+            }
+        }
+    }
+
     /// The setlist in unlock order, without the tutorial (it has no grades).
     fn record_rows(&self) -> Vec<usize> {
         let mut v: Vec<usize> = (0..self.songs.len()).filter(|&i| !self.songs[i].tutorial).collect();
@@ -70,14 +102,27 @@ impl FrontEnd {
             }
         }
         l.icon_button(Act::Back, Rect::new(-0.62, -0.445, 0.26, 0.08), Icon::Back, "BACK", true, ButtonLook::Normal);
-        // Lifetime totals: songs played, targets hit, longest combo.
+        // Lifetime totals: time, songs played, targets hit, longest combo.
         let plays = p.records.iter().fold(0u32, |n, (_, r)| n.saturating_add(r.plays));
-        let totals = [(Icon::Play, u64::from(plays)), (Icon::Target, p.career.hits), (Icon::Chain, u64::from(p.career.combo))];
-        for (i, (icon, n)) in totals.into_iter().enumerate() {
-            let x = -0.30 + 0.37 * i as f32;
+        let c = &p.career;
+        let totals = [(Icon::Clock, hours(c.secs)), (Icon::Play, short(plays.into())), (Icon::Target, short(c.hits)), (Icon::Chain, short(c.combo.into()))];
+        for (i, (icon, text)) in totals.into_iter().enumerate() {
+            let x = -0.42 + 0.31 * i as f32;
             l.icon(icon, x, -0.445 + 4.5 * ui::SMALL_PX, ui::SMALL_PX, ui::ACCENT);
-            l.label(n.to_string(), x + 0.075, -0.445 + 3.5 * ui::SMALL_PX, ui::SMALL_PX, Align::Left, ui::TEXT);
+            l.label(text, x + 0.075, -0.445 + 3.5 * ui::SMALL_PX, ui::SMALL_PX, Align::Left, ui::TEXT);
         }
         l
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn totals_stay_short() {
+        let n = [0, 9_999, 10_000, 99_999, 123_456, 1_234_567, 99_999_999].map(short);
+        assert_eq!(n, ["0", "9999", "10.0K", "99.9K", "123K", "1.23M", "99M"]);
+        assert_eq!([59, 3_900, 359_999, 360_000].map(hours), ["0:00", "1:05", "99:59", "100H"]);
     }
 }

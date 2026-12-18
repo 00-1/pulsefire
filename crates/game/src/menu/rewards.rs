@@ -1,0 +1,103 @@
+//! REWARDS (GAME_DESIGN §7): tracer colours, target shells and arenas in
+//! three columns. Open ones are buttons that put them on; locked ones show
+//! what they ask for.
+
+use super::*;
+use crate::profile::{ARENA_PURE, TRACER_MEDAL, TRACER_MEDAL_COUNT, TRACER_STREAK_DAYS};
+
+const W: f32 = 1.7;
+const COL_W: f32 = 0.54;
+const ROW_Y: f32 = 0.27;
+const ROW_PITCH: f32 = 0.088;
+
+/// What a locked reward asks for: an icon, a short text, or both.
+type Need = (Option<Icon>, String);
+
+impl FrontEnd {
+    /// The columns: their setting, and per row the name, a colour to show,
+    /// whether it is open and what it asks for.
+    fn reward_rows(&self, k: Key) -> Vec<(&'static str, Option<[f32; 3]>, bool, Need)> {
+        let p = &self.profile;
+        let stars = |n: u32| (None, format!("*{n}"));
+        match k {
+            Key::TracerColour => TRACER_COLOURS
+                .iter()
+                .enumerate()
+                .map(|(i, &(name, colour, n))| {
+                    let need = match i {
+                        TRACER_MEDAL => (Some(Icon::Medal), TRACER_MEDAL_COUNT.to_string()),
+                        TRACER_TOUR => (Some(Icon::Tour), String::new()),
+                        TRACER_STREAK => (Some(Icon::Daily), format!("X{TRACER_STREAK_DAYS}")),
+                        _ => stars(n),
+                    };
+                    (name, Some(colour), progress::tracer_unlocked(p, i), need)
+                })
+                .collect(),
+            Key::Shell => SHELLS.iter().enumerate().map(|(i, &(name, n))| (name, None, progress::shell_unlocked(p, i), stars(n))).collect(),
+            _ => ARENAS
+                .iter()
+                .enumerate()
+                .map(|(i, &(name, n))| {
+                    let need = if i == ARENA_PURE { (None, "FC".into()) } else { stars(n) };
+                    let (_, accent) = crate::catalogue::arena_palette(i, self.songs[self.song].id);
+                    (name, Some(accent), progress::arena_unlocked(p, i), need)
+                })
+                .collect(),
+        }
+    }
+
+    /// Put on an open reward (locked buttons are not pressable).
+    pub(super) fn equip(&mut self, k: Key, i: u8, cmds: &mut Vec<Command>) {
+        let open = self.reward_rows(k).get(usize::from(i)).is_some_and(|r| r.2);
+        if !open || self.profile.settings.get(k) == i32::from(i) {
+            return;
+        }
+        self.profile.settings.set(k, i32::from(i));
+        self.settings_dirty = true;
+        self.dirty = true;
+        cmds.push(Command::SettingChanged(k));
+    }
+
+    pub(super) fn rewards_layout(&self) -> Layout<Act> {
+        let mut l = Layout::new(W, 1.0);
+        let p = &self.profile;
+        let side = crate::icon::SIZE as f32 * ui::SMALL_PX;
+        l.label("REWARDS", -0.81, 0.47, ui::BODY_PX, Align::Left, ui::TEXT);
+        // What has been collected towards them.
+        let stars = format!("* {}", p.total_stars());
+        l.label(stars, 0.81, 0.47, ui::SMALL_PX, Align::Right, ui::GOLD);
+        let streak = p.daily.as_ref().map_or(0, |d| d.best);
+        for (icon, text, x) in [(Icon::Medal, p.total_medals().to_string(), 0.05), (Icon::Daily, format!("X{streak}"), 0.28)] {
+            l.icon(icon, x, 0.47 + 0.0065, ui::SMALL_PX, ui::GOLD);
+            l.label(text, x + side + 0.02, 0.47, ui::SMALL_PX, Align::Left, ui::GOLD);
+        }
+        for (c, (k, name)) in [(Key::TracerColour, "TRACER"), (Key::Shell, "SHELL"), (Key::Arena, "ARENA")].into_iter().enumerate() {
+            let left = -0.81 + COL_W * c as f32;
+            l.label(name, left + 0.045, 0.375, ui::SMALL_PX, Align::Left, ui::DIM);
+            for (i, (name, colour, open, (icon, text))) in self.reward_rows(k).into_iter().enumerate() {
+                let y = ROW_Y - ROW_PITCH * i as f32;
+                if let Some(colour) = colour {
+                    let dim = if open { 1.0 } else { 0.3 };
+                    l.fill(Rect::new(left + 0.015, y, 0.03, 0.062), colour.map(|v| v * dim), dim);
+                }
+                let on = open && p.settings.get(k) == i as i32;
+                let look = if on { ButtonLook::Selected } else { ButtonLook::Normal };
+                l.button(Act::Equip(k, i as u8), Rect::new(left + 0.21, y, 0.33, ROW_PITCH - 0.02), name, open, look);
+                l.buttons.last_mut().expect("just pushed").small = true;
+                if open {
+                    continue;
+                }
+                let mut x = left + 0.388;
+                if let Some(icon) = icon {
+                    l.icon(icon, x, y + side / 2.0, ui::SMALL_PX, ui::WARN);
+                    x += side + 0.012;
+                }
+                if !text.is_empty() {
+                    l.label(text, x, y + 3.5 * ui::SMALL_PX, ui::SMALL_PX, Align::Left, ui::WARN);
+                }
+            }
+        }
+        l.icon_button(Act::Back, Rect::new(-0.67, -0.445, 0.26, 0.08), Icon::Back, "BACK", true, ButtonLook::Normal);
+        l
+    }
+}

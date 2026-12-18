@@ -11,7 +11,7 @@ use pulsefire_core::modifier::Modifier;
 use crate::aim::{self, HandAim};
 use crate::calib::{self, CalCommand, Calibration, Step, Stimulus, VerifyResult};
 use crate::icon::Icon;
-use crate::profile::{Key, Profile, ARENAS, HAND_COLOURS, SHELLS, TRACER_COLOURS, TRACER_TOUR};
+use crate::profile::{Key, Profile, ARENAS, HAND_COLOURS, SHELLS, TRACER_COLOURS, TRACER_STREAK, TRACER_TOUR};
 use crate::progress::{self, ChartStats, Progress, RunResult, SongInfo};
 use crate::ui::{self, Align, ButtonLook, ButtonState, Label, Layout, PanelPose, Quad, Rect};
 use crate::practice;
@@ -22,6 +22,7 @@ use pulsefire_core::score::Grade;
 
 pub mod daily;
 mod records;
+mod rewards;
 pub mod tour;
 pub use tour::TourRun;
 
@@ -34,6 +35,8 @@ pub enum Screen {
     Tour,
     /// Every song and difficulty with its best grade.
     Records,
+    /// Cosmetic rewards: put one on, or see what it asks for.
+    Rewards,
     Playing,
     Paused,
     Results,
@@ -98,6 +101,10 @@ pub enum Act {
     Records,
     /// Records: song select on this chart.
     Record(usize, Difficulty),
+    /// Title: open the rewards screen.
+    Rewards,
+    /// Rewards: put on choice `n` of this setting.
+    Equip(Key, u8),
     /// Title: song select on the day's song and modifier.
     Daily,
     PrevTour,
@@ -289,6 +296,8 @@ pub struct FrontEnd {
     /// Tour shown on the tour screen.
     tour: usize,
     tour_run: Option<TourRun>,
+    /// Play time not yet a whole second in the career totals.
+    play_secs: f64,
     pose: PanelPose,
     anchor: bool,
     layout: Layout<Act>,
@@ -570,6 +579,7 @@ impl FrontEnd {
             start_retry: false,
             tour: 0,
             tour_run: None,
+            play_secs: 0.0,
             pose: PanelPose { centre: Vec3::ZERO, yaw: 0.0 },
             anchor: true,
             layout: Layout::new(1.0, 1.0),
@@ -922,7 +932,11 @@ impl FrontEnd {
         if !had_tour && self.profile.tour_cleared() {
             prog.tracers_unlocked.push(TRACER_TOUR);
         }
+        let had_streak = progress::tracer_unlocked(&self.profile, TRACER_STREAK);
         prog.daily = self.daily_song_finished(&r);
+        if !had_streak && progress::tracer_unlocked(&self.profile, TRACER_STREAK) {
+            prog.tracers_unlocked.push(TRACER_STREAK);
+        }
         self.result = Some((r, prog));
         self.results_t0 = self.t;
         self.grade_land = None;
@@ -974,9 +988,11 @@ impl FrontEnd {
     }
 
     pub fn update(&mut self, t: f64, head: Vec3, yaw: f32, input: &MenuInput, cmds: &mut Vec<Command>) {
+        let dt = t - self.t;
         self.t = t;
         self.schedule_grade();
         if self.screen == Screen::Playing {
+            self.count_play_time(dt);
             self.pointer = [None; 2];
             return;
         }
@@ -1099,7 +1115,7 @@ impl FrontEnd {
         }
         if input.back {
             let act = match self.screen {
-                Screen::SongSelect | Screen::Settings | Screen::Tour | Screen::Records => Some(Act::Back),
+                Screen::SongSelect | Screen::Settings | Screen::Tour | Screen::Records | Screen::Rewards => Some(Act::Back),
                 Screen::Paused => Some(Act::Resume),
                 // B/Y must not throw away a tour with songs left.
                 Screen::Results if self.tour_active() => None,
@@ -1312,7 +1328,7 @@ impl FrontEnd {
                         cmds.push(Command::SaveProfile);
                     }
                 }
-                if self.screen == Screen::Settings && self.settings_dirty {
+                if matches!(self.screen, Screen::Settings | Screen::Rewards) && self.settings_dirty {
                     self.settings_dirty = false;
                     cmds.push(Command::SaveProfile);
                 }
@@ -1495,6 +1511,11 @@ impl FrontEnd {
                 self.go(Screen::Tour, cmds);
             }
             Act::Records => self.go(Screen::Records, cmds),
+            Act::Rewards => {
+                self.settings_dirty = false;
+                self.go(Screen::Rewards, cmds)
+            }
+            Act::Equip(k, i) => self.equip(k, i, cmds),
             Act::Record(song, d) => self.open_record(song, d, cmds),
             Act::Daily => self.open_daily(cmds),
             Act::PrevTour => self.step_tour(tour::tours(&self.songs).len() - 1, cmds),
@@ -1519,6 +1540,7 @@ impl FrontEnd {
             Screen::SongSelect => self.select_layout(),
             Screen::Tour => self.tour_layout(),
             Screen::Records => self.records_layout(),
+            Screen::Rewards => self.rewards_layout(),
             Screen::Settings => self.settings_layout(),
             Screen::Paused => self.pause_layout(),
             Screen::Results => self.results_layout(),
@@ -1552,6 +1574,7 @@ impl FrontEnd {
             l.row_button(Act::Settings, Rect::new(0.0, -0.30, 0.62, 0.1), Icon::Gear, "SETTINGS", true, ButtonLook::Normal);
         }
         l.icon_button(Act::Records, Rect::new(-0.505, -0.30, 0.36, 0.07), Icon::Records, "RECORDS", true, ButtonLook::Normal);
+        l.icon_button(Act::Rewards, Rect::new(0.505, -0.30, 0.36, 0.07), Icon::Gift, "REWARDS", true, ButtonLook::Normal);
         l.label(format!("* {}", self.profile.total_stars()), -0.66, -0.37, ui::BODY_PX, Align::Left, ui::GOLD);
         // Modifier medals opposite the stars, once there is one.
         let medals = self.profile.total_medals();
@@ -3055,7 +3078,8 @@ mod tests {
             }
         }
         d.fe.profile.record_mut("glasswork", Difficulty::Easy).unwrap().plays = 99_999;
-        d.fe.profile.career.add(9_999_999, 9_999);
+        d.fe.profile.career.add(99_999_999, 99_999);
+        d.fe.profile.career.secs = 359_999;
         d.click(Act::Records);
         let l = d.fe.layout().clone();
         fits(&l, "all played");
@@ -4038,5 +4062,92 @@ mod tests {
         assert_no_collisions(&d.fe.title_layout(), "title with a streak");
         d.fe.set_day(day + 2);
         assert_eq!(d.fe.profile.daily.as_ref().unwrap().streak, 0);
+    }
+
+    #[test]
+    fn seven_daily_days_unlock_a_tracer_that_a_missed_day_keeps() {
+        let mut d = tour_driver();
+        let mut won = Vec::new();
+        for day in 20_000..20_007 {
+            d.fe.set_day(day);
+            let pick = d.fe.profile.daily.clone().unwrap();
+            let song = d.fe.songs.iter().position(|s| s.id == pick.song).unwrap();
+            let r = RunResult { modifier: pick.modifier, ..run(song, Difficulty::Easy, Grade::B, 8_000, false) };
+            d.fe.song_finished(r, &mut d.cmds);
+            won.push(d.fe.result().unwrap().1.tracers_unlocked.contains(&TRACER_STREAK));
+        }
+        assert_eq!(won, [false, false, false, false, false, false, true]);
+        d.fe.set_day(20_020);
+        let x = d.fe.profile.daily.clone().unwrap();
+        assert_eq!((x.streak, x.best), (0, 7));
+        assert!(progress::tracer_unlocked(&d.fe.profile, TRACER_STREAK));
+    }
+
+    #[test]
+    fn rewards_show_what_they_ask_for_and_put_on_the_open_ones() {
+        let mut d = Driver::new();
+        let fits = |l: &Layout<Act>, what: &str| {
+            assert_no_collisions(l, what);
+            for x in l.labels.iter().map(label_box).chain(l.buttons.iter().map(|b| rect_box(&b.rect))) {
+                assert!(x.0 >= -l.w / 2.0 && x.2 <= l.w / 2.0 && x.1 >= -l.h / 2.0 && x.3 <= l.h / 2.0, "{what}: {x:?} off the panel");
+            }
+            for b in &l.buttons {
+                let w = crate::font::text_width(&b.text) as f32 * b.content().text.1;
+                assert!(w <= 2.0 * b.rect.hw && 7.0 * b.content().text.1 < 2.0 * b.rect.hh, "{what}: '{}' too big", b.text);
+            }
+        };
+        d.click(Act::Rewards);
+        fits(d.fe.layout(), "nothing earned");
+        let enabled = |d: &Driver, a| d.fe.layout().buttons[d.fe.layout().find(a).unwrap()].enabled;
+        assert!(enabled(&d, Act::Equip(Key::TracerColour, 0)) && !enabled(&d, Act::Equip(Key::TracerColour, 1)));
+        d.take();
+        d.click(Act::Equip(Key::TracerColour, 1));
+        d.click(Act::Equip(Key::Shell, 0));
+        assert_eq!(d.take(), vec![], "locked, and already on");
+        d.click(Act::Back);
+        assert_eq!(d.take(), vec![], "nothing to save");
+        // Every reward earned, at the widest counts.
+        for (i, s) in songs().iter().enumerate().skip(1) {
+            for diff in Difficulty::ALL {
+                let r = RunResult { full_combo: true, ..run(i, diff, Grade::SPlus, 1_000, false) };
+                progress::record_result(&mut d.fe.profile, &songs(), &r);
+                d.fe.profile.add_medals(s.id, diff, 7);
+            }
+        }
+        let mut extra = d.fe.profile.records[0].1;
+        for id in ["a", "b", "c", "d"] {
+            for diff in Difficulty::ALL {
+                extra.difficulty = diff;
+                d.fe.profile.insert(id, extra);
+            }
+        }
+        d.fe.profile.record_tour(crate::profile::TourBest { songs: "a".into(), difficulty: Difficulty::Easy, cleared: 1, score: 1, assist: false });
+        d.fe.set_day(20_000);
+        d.fe.profile.daily.as_mut().unwrap().best = 999;
+        d.click(Act::Rewards);
+        fits(d.fe.layout(), "all earned");
+        assert!(d.fe.layout().buttons.iter().all(|b| b.enabled));
+        d.take();
+        for (k, n) in [(Key::TracerColour, TRACER_COLOURS.len()), (Key::Shell, SHELLS.len()), (Key::Arena, ARENAS.len())] {
+            d.click(Act::Equip(k, n as u8 - 1));
+            assert_eq!(d.take(), vec![Command::SettingChanged(k)]);
+            assert_eq!(d.fe.profile.settings.get(k), n as i32 - 1);
+        }
+        d.frame(MenuInput { back: true, ..Default::default() });
+        assert_eq!(d.fe.screen(), Screen::Title);
+        assert!(d.take().contains(&Command::SaveProfile));
+    }
+
+    #[test]
+    fn play_time_counts_runs_and_not_menus_or_sleep() {
+        let mut d = Driver::new();
+        (0..900).for_each(|_| d.frame(MenuInput::default()));
+        assert_eq!(d.fe.profile.career.secs, 0);
+        d.click(Act::Play);
+        d.click(Act::Start);
+        (0..910).for_each(|_| d.frame(MenuInput::default()));
+        d.t += 600.0;
+        d.frame(MenuInput::default());
+        assert_eq!(d.fe.profile.career.secs, 10);
     }
 }
