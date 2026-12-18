@@ -73,13 +73,15 @@ fn play_all(style: BotStyle, check: Check) -> Vec<String> {
             d.strays.clear();
             d.breaks.clear();
             let secs = d.app.fe.songs[idx].secs as usize;
-            let frames = d.bot_until(S * (secs + 60), |d| d.screen() == Screen::Results);
+            d.bot_step();
+            let fastest = d.app.running().map(|(p, _, _)| fastest_hold(&p.judge));
+            let frames = 1 + d.bot_until(S * (secs + 60), |d| d.screen() == Screen::Results);
             let line = match d.app.fe.result() {
                 Some((r, _)) if d.screen() == Screen::Results => {
                     charts += 1;
                     let line = format!(
-                        "{id} {diff:?}: {frames} frames, counts {:?} (P/G/G/M/mine/stray), max combo {}, fc {}, acc {}, timing {:?}",
-                        r.counts, r.max_combo, r.full_combo, r.acc_bp, r.timing_ms
+                        "{id} {diff:?}: {frames} frames, counts {:?} (P/G/G/M/mine/stray), max combo {}, fc {}, acc {}, timing {:?}, {}",
+                        r.counts, r.max_combo, r.full_combo, r.acc_bp, r.timing_ms, fastest.unwrap_or_default()
                     );
                     if r.difficulty != diff || !check(r, d.breaks.len()) {
                         failures.push(format!("{line} (played {:?}); strays {:?}; breaks {:?}", r.difficulty, d.strays, d.breaks));
@@ -101,6 +103,27 @@ fn play_all(style: BotStyle, check: Check) -> Vec<String> {
     }
     println!("{charts} charts played");
     failures
+}
+
+/// The fastest hold cursor on the strike shell (m/s) and how far behind it
+/// a hand may trail, ms, before the ray leaves the tube.
+fn fastest_hold(j: &pulsefire_core::judge::Judge) -> String {
+    let rate = 48_000.0;
+    let mut best = 0.0f32;
+    for h in j.holds() {
+        let n = 32;
+        let secs = (h.end - h.start) as f32 / rate / n as f32;
+        for k in 0..n {
+            let a = j.hold_point(h, k as f32 / n as f32);
+            let b = j.hold_point(h, (k + 1) as f32 / n as f32);
+            best = best.max((b - a).len() / secs);
+        }
+    }
+    if best == 0.0 {
+        "no moving holds".into()
+    } else {
+        format!("fastest hold {best:.2} m/s (lag budget {:.0} ms)", j.tube_radius() / best * 1000.0)
+    }
 }
 
 #[test]
