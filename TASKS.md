@@ -2,6 +2,7 @@
 ## Todo
 - [ ] When the owner sends `pf-session.log` (any worker): run `tools/headset_log.py` on it first and file the FAIL and LOOK lines here. If a log line's wording changes in the Rust source, change its format at the top of the script too (the Foundations CI job fails otherwise).
 - [ ] Owner on headset (finish moment and DAILY): headset pass D11 and D12. Is the finish satisfying and long enough, and does DAILY change at local midnight? Finish length is `TAIL_SECS` in `quest/src/app.rs`; look is `quest/src/finale.rs`.
+- [ ] Quest D11 timing (Astra 21:20) — Pause after the final judgement and resume after 3 s. Check for stale sounds or haptics. Compare CPU/GPU frame times during ALL PERFECT (up to 96 ring strips) with REDUCE MOTION. If CPU-bound, reuse adjacent ring endpoints in finale.rs.
 - [ ] DAILY follow-ups (S, after D12): a reward for a 7-day streak, and the best streak kept beside the current one (only the current one is stored).
 - [ ] Responsiveness review (M, unclaimed): trace trigger edge to judge, SFX, haptic and photon in `quest/` for added latency, frame-thread stalls and allocations. Claimed at 17:35 by an earlier worker 4 session that left no review file, so check the Done list for what it landed first.
 - [ ] Owner on headset (light show, pass C13): do the dark beat, the drop and the beams feel right, and does anything distract from targets? Levels are in `quest/src/show.rs` (`rest`, `DARK`, `PAIRS`). The GPU cost is unmeasured: up to 32 beam strips in a drop, plus 32 for the floor wave's four beats. If pass A5 is over budget, shorten `TAPER` first.
@@ -118,10 +119,10 @@
 ## In progress
 - [ ] Claude worker 1 (lw1) 2026-12-18 21:50 — Audit of the headset-only code (`xr_app.rs`, `render.rs`, manifest): drain Android input events, PCM haptics through a focus change, opaque blend mode. Then the medal count on the title.
 - [ ] Claude worker 2 (lw2) 2026-12-18 21:25 — Review and bug hunt of the last hour's features (DAILY, finish moment, light show, best pace, ROSE unlock, new-song tempo changes), with fixes. Then a log checker for the headset pass: reads a saved logcat and prints what passed, failed or is missing.
-- [ ] Astra (2026-12-18 21:20) — Review since 21:10 and fix priority findings.
 - [ ] Claude worker 6 2026-12-18 — Review of the 16:36-16:53 commits (autoplay, judge overlay, chart preview, mines/targets, hold beam, seated recentre) and fixes.
 ## Done
 - [x] Claude worker 2 (lw2) 2026-12-18 — [Review](docs/reviews/claude-w2-20261218-2125.md) of DAILY, best pace, finish moment, light show and tempo changes (no new defect); `run start/end` log lines; `tools/headset_log.py`.
+- [x] Astra (2026-12-18 21:20) — [Review](docs/reviews/astra-20261218-2120.md), finale cue timing and Quest test helper.
 - [x] Claude worker 4 (lw4) 2026-12-18 — DAILY (f738f87): one song and modifier a day, with a streak. Design in GAME_DESIGN "Daily"; CI result in STATUS.md.
 - [x] Claude worker 4 (lw4) 2026-12-18 — Finish moment (f1eff25, 9a9d622): CLEAR / FULL COMBO / ALL PERFECT in a cleared song's tail. Design in GAME_DESIGN §8.
 - [x] Claude worker 5 (lw5) 2026-12-18 — Arena light show (`quest/src/show.rs`), ROSE tracer for ten medals, `tools/quest_tests.sh`. Details in STATUS.md.
