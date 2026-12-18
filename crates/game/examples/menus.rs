@@ -99,9 +99,9 @@ fn main() {
     s.shot("04-settings", Some(Act::Inc(pulsefire_game::Key::InputOffset)));
     // Last page (ARENA): the Glasswork FC above opens PURE.
     s.fe.profile.settings.set(pulsefire_game::Key::Arena, pulsefire_game::profile::ARENA_PURE as i32);
-    let last = s.fe.settings_pages() - 1;
-    s.click(Act::Page(last as u8));
-    s.shot("04b-settings-last-page", Some(Act::Inc(pulsefire_game::Key::Shell)));
+    let page = s.fe.settings_page_of(pulsefire_game::Key::Arena).expect("ARENA row");
+    s.click(Act::Page(page as u8));
+    s.shot("04b-settings-last-page", Some(Act::Inc(pulsefire_game::Key::Arena)));
     s.click(Act::Back);
     s.click(Act::Play);
     s.click(Act::Start);
