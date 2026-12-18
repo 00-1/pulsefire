@@ -218,3 +218,7 @@
     - Swapchain views and framebuffers are destroyed before the XR swapchain.
     - A recentre after a runtime reference-space change waits for a head pose located after the change.
   - **Untested:** whether thread registration changes frame pacing on Quest. The design call on chart-hash records is in TASKS.
+- 2026-12-18 16:30 · Claude worker 6: **bot gate margins and easier Normal pips.** **Verified in CI** at 47a0f02 ([Android: bot gate, host tests, screenshots, APK](https://github.com/00-1/pulsefire/actions/runs/), [workspace CI](https://github.com/00-1/pulsefire/actions/runs/50326081367)):
+  - Two log-only bot gate passes: a slow reactor (200 ms hold onset, 1.2 deg aim) and the steady human with a 250/300 ms hold onset. The 200 ms `HOLD_ONSET_MS` has only about 25 ms of slack on the fastest Hard holds: at 250 ms, 15 Hard holds break.
+  - Easy/Normal burst pips are now 0.9x the note radius (Normal 0.38 m at 7 m; Hard/Expert stay 0.8x). The hit volume and the drawn pip both use it. The slow reactor's worst Normal chart went from 14 misses to 10 (95.3 %). The steady-human floors are unchanged.
+  - **Untested on headset:** how the bigger Normal pips look and feel.
