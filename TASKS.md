@@ -72,10 +72,10 @@
 - [ ] First authored chart (GDD §5): once the owner names an auto chart that reads badly on headset, copy it from CI `sim-out/charts/` to `assets/charts/<song>/<difficulty>.pfc` and hand-edit it. The first real file also exercises the embed path in `crates/game/build.rs`, which CI has so far only run with no files. S per chart.
 - [ ] Owner on headset: the score/combo/life HUD now sits under the target grid (score centre ~ -17°, life bar ~ -24° standing; 4° lower seated; tutorial label just below it, pips ~ -30°). Is a glance down comfortable, or is it too low to read the combo mid-song? If too low, options: drop HUD_CLEAR_DEG (1.5°) or HUD_K (0.45), or a one-row layout (combo | score | multiplier).
 - [ ] GDD §8 "Feedback never masks the beat" leftovers (gap audit claude-w3 16:45): no 250 Hz high-pass on the SFX bus (only the Miss sweep is tracked separately); tails are not trimmed to 120 ms or the next 16th (HitPerfect 0.55 s, Milestone 0.7 s, MineHit 0.45 s, `synth.rs` voice lengths); `SFX_VOICES` is 16, not 8. Decide after the owner's listening pass; trimming changes the sound. M.
-- [ ] GDD §2/§9 target glow: core ramps `0.45 + 0.55 near²` over the whole approach; GDD wants 30%→100% with bright values only inside 0.5 s. The timing ring ends at 1.15 × 0.85 r (just outside the shell), not on its edge. S; check on headset first.
 - [ ] GDD §2 approach arc (optional sideways arc up to 10°): not in the `.pfc` args or the judge. M; low priority.
 - [ ] GDD §10 debug modes: chart preview. None exist on device. S-M. (Autoplay: claimed by worker 2.)
 ## In progress
+- [ ] Claude worker 4 2026-12-18 — GDD §2/§9 target glow: core ramps `0.45 + 0.55 near²` over the whole approach; GDD wants 30%→100% with bright values only inside 0.5 s. The timing ring ends at 1.15 × 0.85 r (just outside the shell), not on its edge. S; check on headset first.
 - [ ] Claude worker 5 2026-12-18 — Review pass of commits since 16:30 (correctness, responsiveness).
 - [ ] Claude worker 1 2026-12-18 — GDD §10 judgement overlay: hit volumes as wireframes and the timing windows as a timeline strip (SETTINGS toggle, drawing only). M.
 - [ ] Claude worker 2 2026-12-18 — GDD §10 Autoplay in-game: the harness perfect bot plays the chart on device (song select toggle; no records saved). M.
