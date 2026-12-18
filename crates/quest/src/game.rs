@@ -14,7 +14,7 @@ use pulsefire_audio::synth::Sfx;
 use pulsefire_audio::SfxCmd;
 use pulsefire_core::chart::{Chart, Hand, NoteKind};
 use pulsefire_core::geom::{ray_sphere, Ray, Vec3};
-use pulsefire_core::judge::{Arena, HoldState, Input, InputKind, Judge, Judgement, Outcome, Part, Role, TargetState};
+use pulsefire_core::judge::{Arena, HoldState, Input, InputKind, Judge, Judgement, Outcome, Part, Role, Target, TargetState};
 use pulsefire_core::replay::{head_at, pose_at, HandSample, PoseSample, Replay};
 use pulsefire_core::score::ScoreState;
 use pulsefire_game::tutorial::Demo;
@@ -553,7 +553,7 @@ impl Play {
             let tg = self.judge.targets()[i];
             let c = self.judge.position(&tg, frame);
             let r = self.judge.radius * tg.radius_scale;
-            if let Some(d) = ray_sphere(ray, c, self.judge.radius) {
+            if let Some(d) = self.tracer_hit(ray, &tg, c) {
                 end = end.min(d);
             }
             let oc = [c.x - pose.pos[0], c.y - pose.pos[1], c.z - pose.pos[2]];
@@ -587,6 +587,18 @@ impl Play {
         self.tracers.push(Tracer { from: pose.pos, to, t0: t, colour: self.view.tracer.unwrap_or(self.view.hands[hand as usize]) });
     }
 
+    /// Where a cosmetic tracer along `ray` stops at target `tg` (centre `c`),
+    /// or None when it passes by. It crosses the target when the ray enters
+    /// the judged hit volume (`Judge::hit_radius`: pip scale and aim assist),
+    /// so an assisted hit no longer flies through the shell; it then ends on
+    /// the drawn shell (`radius * radius_scale`), or at the ray's closest
+    /// approach to the centre when it only clipped the larger assist volume.
+    fn tracer_hit(&self, ray: Ray, tg: &Target, c: Vec3) -> Option<f32> {
+        ray_sphere(ray, c, self.judge.hit_radius(tg))?;
+        let drawn = self.judge.radius * tg.radius_scale;
+        Some(ray_sphere(ray, c, drawn).unwrap_or_else(|| (c - ray.origin).dot(ray.dir)))
+    }
+
     /// Replay playback: hand one recorded input to the judge unchanged, so
     /// the run's outcomes and score come out bit for bit. Presses also click
     /// and draw a tracer like a live shot (no haptics: nobody is holding the
@@ -605,7 +617,7 @@ impl Play {
                 for i in self.judge.visible_range(input.frame) {
                     if self.judge.state(i) == TargetState::Pending {
                         let tg = self.judge.targets()[i];
-                        if let Some(d) = ray_sphere(ray, self.judge.position(&tg, input.frame), self.judge.radius) {
+                        if let Some(d) = self.tracer_hit(ray, &tg, self.judge.position(&tg, input.frame)) {
                             end = end.min(d);
                         }
                     }
@@ -2089,6 +2101,57 @@ mod tests {
         let d = |g: &Instance| (0..3).map(|k| (g.pos[k] - p[k]).powi(2)).sum::<f32>();
         let g = scene.lists[MeshId::Gem as usize].iter().min_by(|x, y| d(x).total_cmp(&d(y))).unwrap();
         [g.pos[0], g.pos[1], g.pos[2]]
+    }
+
+    #[test]
+    fn tracers_stop_at_the_hit_volume_including_aim_assist() {
+        // A shot 1.5 drawn radii off centre at hit time: inside the assisted
+        // (2x) volume, outside the plain one. With assist it hits and the
+        // tracer ends beside the shell (its closest approach), not 40 m out;
+        // without assist it strays and the tracer flies on. A replayed press
+        // draws the same tracer.
+        let song = Song::generate(find("first-light").unwrap());
+        let chart = song.chart(Difficulty::Normal);
+        for assist in [false, true] {
+            let mut p = Play::with_arena(&chart, RATE, Arena { assist, ..Arena::default() });
+            let i = plain(&p, 0);
+            let tg = p.judge.targets()[i];
+            let hand = if tg.kind == NoteKind::Right { Hand::Right } else { Hand::Left };
+            let centre = a(p.judge.position(&tg, tg.frame));
+            let r = p.judge.radius * tg.radius_scale;
+            let origin = [0.0, 1.6, 0.0];
+            let aim = [centre[0] + 1.5 * r, centre[1], centre[2]];
+            let pose = HandPose { pos: origin, rot: math::quat_look([aim[0] - origin[0], aim[1] - origin[1], aim[2] - origin[2]]), valid: true };
+            let mut cues = Vec::new();
+            p.shoot(tg.frame, hand, pose, 10.0, &mut cues);
+            let to = p.tracers.last().unwrap().to;
+            let gap = (0..3).map(|k| (to[k] - centre[k]).powi(2)).sum::<f32>().sqrt();
+            let len = (0..3).map(|k| (to[k] - origin[k]).powi(2)).sum::<f32>().sqrt();
+            if assist {
+                assert!(gap > r && gap < 1.6 * r, "assisted tracer ends beside the shell: gap {gap}, r {r}");
+            } else {
+                assert!((len - 40.0).abs() < 1e-3, "plain tracer flies past: {len}");
+            }
+            // Replay feed of the same recorded press draws the same end point.
+            let input = p.pending.last().copied().unwrap();
+            let mut q = Play::with_arena(&chart, RATE, Arena { assist, ..Arena::default() });
+            q.feed(input, 10.0, &mut cues);
+            let qto = q.tracers.last().unwrap().to;
+            assert!((0..3).all(|k| (qto[k] - to[k]).abs() < 1e-3), "replay tracer {qto:?} vs live {to:?}");
+            p.update(tg.frame + 10, 10.0, &mut cues);
+            assert_eq!(p.judge.state(i) != TargetState::Pending, assist, "assist {assist}: judged as a hit");
+        }
+        // A dead-centre shot ends on the drawn shell either way.
+        let mut p = Play::with_arena(&chart, RATE, Arena { assist: true, ..Arena::default() });
+        let i = plain(&p, 0);
+        let tg = p.judge.targets()[i];
+        let hand = if tg.kind == NoteKind::Right { Hand::Right } else { Hand::Left };
+        let pose = aim_at(&p, i, tg.frame);
+        p.shoot(tg.frame, hand, pose, 10.0, &mut Vec::new());
+        let to = p.tracers.last().unwrap().to;
+        let centre = a(p.judge.position(&tg, tg.frame));
+        let gap = (0..3).map(|k| (to[k] - centre[k]).powi(2)).sum::<f32>().sqrt();
+        assert!((gap - p.judge.radius * tg.radius_scale).abs() < 1e-3, "on the drawn shell: {gap}");
     }
 
     #[test]
