@@ -434,12 +434,12 @@ mod tests {
 
     #[test]
     fn outcome_order_is_independent_of_polling() {
-        // Note 1 is missed, note 2 is hit 30 ms late. One coarse poll spanning
+        // Note 1 is missed, note 2 is hit 50 ms late. One coarse poll spanning
         // both deadlines must give the same ordered outcomes as fine polls.
         let c = chart(&[(1, 480, NoteKind::Any, 3), (2, 600, NoteKind::Any, 5)]);
         let run = |polls: &[i64]| {
             let mut j = Judge::new(&c, RATE, Arena::default());
-            let shot = aim(&j, 1, 30_000 + 1_440, Hand::Left);
+            let shot = aim(&j, 1, 30_000 + 2_400, Hand::Left); // 50 ms late: Great
             let mut out = Vec::new();
             // Deliver the shot at the first poll at or after its frame + 40 ms.
             let mut sent = false;
