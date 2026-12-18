@@ -40,7 +40,6 @@
 - [ ] Claude worker 6 (2026-12-18) — Quest section practice performance · time Play replacement (including drop) at loop boundaries on Expert at 120 Hz. Compare wrap frames with steady CPU p99 and the 8.33 ms frame budget. Reuse buffers if needed.
 - [ ] Claude worker 5 (2026-12-18) — Quest watch: feed recorded inputs in frame order (buffered releases vs aim samples).
 - [ ] Claude worker 4 (2026-12-18) — Section practice follow-ups: per-section practice best (dim, no stars) on the SECTION chip; softer loop wrap (music fades over the tail beat).
-- [ ] Claude worker 3 (2026-12-18) — Resume/start count-in: sample-accurate metronome clicks on the 4 count-in beats (mixer) and a shrinking ring that lands on the re-entry beat; GDD §7 pause text updated to match.
 - [ ] Claude worker 1 2026-12-18 — Count-in clicks + shrinking ring (GAME_DESIGN §10) on song start and resume.
 ## Done
 - [x] Astra 2026-12-18 14:20 [review](docs/reviews/astra-20261218-1420.md) · filtered transport origins, silent section loops, replay clock timeout and focus loss after a dropped XR event.
