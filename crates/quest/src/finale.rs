@@ -82,11 +82,20 @@ impl Finale {
         Finale { finish, t0: t + DELAY_SECS, played: 0 }
     }
 
-    /// True when the next accent is due (at most one per call).
+    /// Skip stale sound and haptic cues after a pause or a stalled frame.
+    /// Keep onsets within 50 ms of their ring, well below the 240 ms spacing.
     pub fn accent_due(&mut self, t: f64) -> bool {
-        let due = self.played < self.finish.accents() && t >= self.t0 + f64::from(self.played) * ACCENT_SECS;
-        self.played += u32::from(due);
-        due
+        while self.played < self.finish.accents() {
+            let late = t - (self.t0 + f64::from(self.played) * ACCENT_SECS);
+            if late < 0.0 {
+                break;
+            }
+            self.played += 1;
+            if late <= 0.05 {
+                return true;
+            }
+        }
+        false
     }
 
     pub fn scene(&self, head: [f32; 3], t: f64, view: &View, scene: &mut Scene) {
@@ -174,6 +183,19 @@ mod tests {
             let heard = (0..270).filter(|i| f.accent_due(f64::from(*i) / 90.0)).count();
             assert_eq!(heard, n, "{finish:?}");
         }
+    }
+
+    #[test]
+    fn display_time_jumps_skip_stale_accents() {
+        let mut f = Finale::new(Finish::AllPerfect, 0.0);
+        let second = DELAY_SECS + ACCENT_SECS;
+        assert!(f.accent_due(second + 0.01));
+        assert!(!f.accent_due(second + 0.02));
+        assert!(f.accent_due(second + ACCENT_SECS + 0.01));
+
+        let mut paused = Finale::new(Finish::AllPerfect, 0.0);
+        assert!(!paused.accent_due(3.0));
+        assert!(!paused.accent_due(3.01));
     }
 
     #[test]
