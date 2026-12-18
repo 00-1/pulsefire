@@ -74,6 +74,43 @@ impl FireMode {
     }
 }
 
+/// How far before the previous sync an edge may be stamped (XrTime ns).
+/// A press reaches the runtime some ms after it happened, so its estimated
+/// time can fall before a sync that did not see it yet; OpenXR keeps at
+/// least 50 ms of pose history, which bounds what the aim lookup can use.
+pub const EDGE_SLACK_NS: i64 = 50_000_000;
+
+/// Keep an edge time inside the interval this sync covers:
+/// `[prev_sync - EDGE_SLACK_NS, sync]` (`sync - 2 * EDGE_SLACK_NS` on the
+/// first sync). OpenXR does not promise `lastChangeTime` precision, and a
+/// runtime that leaves it unset (0) or stale would otherwise produce a shot
+/// that is judged far too early or dropped as older than the arming time.
+/// Returns the time and whether it was moved.
+pub fn sane_time(t: i64, prev_sync: Option<i64>, sync: i64) -> (i64, bool) {
+    let lo = match prev_sync {
+        Some(p) if p <= sync => p - EDGE_SLACK_NS,
+        _ => sync - 2 * EDGE_SLACK_NS,
+    };
+    let c = t.clamp(lo, sync);
+    (c, c != t)
+}
+
+impl Edges {
+    /// [`sane_time`] on both edges; also returns how many were moved.
+    pub fn sane(self, prev_sync: Option<i64>, sync: i64) -> (Edges, u32) {
+        let mut moved = 0;
+        let mut fix = |t: Option<i64>| {
+            t.map(|t| {
+                let (c, m) = sane_time(t, prev_sync, sync);
+                moved += u32::from(m);
+                c
+            })
+        };
+        let e = Edges { press: fix(self.press), release: fix(self.release) };
+        (e, moved)
+    }
+}
+
 impl Trigger {
     /// Last synced state was down.
     pub fn down(&self) -> bool {
@@ -108,6 +145,25 @@ impl Trigger {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn edge_times_stay_inside_the_sync_interval() {
+        const MS: i64 = 1_000_000;
+        let (prev, now) = (Some(1_000 * MS), 1_011 * MS);
+        // A normal edge between the syncs, and one stamped a little before
+        // the previous sync (input transport delay), are kept.
+        assert_eq!(sane_time(1_005 * MS, prev, now), (1_005 * MS, false));
+        assert_eq!(sane_time(980 * MS, prev, now), (980 * MS, false));
+        // Unset (0), stale or future times are pulled into the interval.
+        assert_eq!(sane_time(0, prev, now), (950 * MS, true));
+        assert_eq!(sane_time(2_000 * MS, prev, now), (now, true));
+        // First sync, or a previous sync after this one: a 100 ms window.
+        assert_eq!(sane_time(0, None, now), (911 * MS, true));
+        assert_eq!(sane_time(0, Some(now + 1), now), (911 * MS, true));
+        let (e, n) = Edges { press: Some(0), release: Some(1_005 * MS) }.sane(prev, now);
+        assert_eq!((e.press, e.release, n), (Some(950 * MS), Some(1_005 * MS), 1));
+        assert_eq!(Edges::default().sane(prev, now), (Edges::default(), 0));
+    }
+
     use super::*;
 
     const UP: Sample = Sample { down: false, changed: false, last_change_time: 0 };

@@ -419,6 +419,8 @@ unsafe fn run_vulkan(
     let mut perf_at = Instant::now();
     let mut hands = hands;
     let mut xr_to_mono: Option<i64> = None;
+    // XrTime of the previous xrSyncActions (edge time sanity bounds).
+    let mut last_sync_xr: Option<i64> = None;
     let mut offset_at = Instant::now() - STATS_EVERY;
     let mut head = [0.0, 1.6, 0.0];
     let mut yaw = 0.0f32;
@@ -683,6 +685,7 @@ unsafe fn run_vulkan(
         if lc.input_live() {
             session.sync_actions(&[(&hands.set).into()]).map_err(xe("sync actions"))?;
             let synced_ns = audio_out::mono_now_ns();
+            let sync_xr = xr_to_mono.map(|o| synced_ns - o);
             for h in 0..2 {
                 let read = |a: &xr::Action<bool>| -> Res<Option<Sample>> {
                     let st = a.state(&session, hands.paths[h]).map_err(xe("fire state"))?;
@@ -697,7 +700,15 @@ unsafe fn run_vulkan(
                 let trig = read(&hands.trigger)?;
                 let sample = fire.sample(trig, grip, hands.gates[h].down());
                 held[h] = sample.is_some_and(|s| s.down);
-                let e = hands.gates[h].sync_edges(sample);
+                let mut e = hands.gates[h].sync_edges(sample);
+                if let Some(now) = sync_xr {
+                    let (sane, moved) = e.sane(last_sync_xr, now);
+                    if moved > 0 && game.perf.clamped < 5 {
+                        log::warn!("trigger edge time {:?} outside sync interval; using {:?}", e, sane);
+                    }
+                    game.perf.clamped += moved;
+                    e = sane;
+                }
                 edges[h] = e.press;
                 if let (Some(edge), Some(o)) = (e.press, xr_to_mono) {
                     game.perf.edge_sync(edge + o, synced_ns);
@@ -715,6 +726,10 @@ unsafe fn run_vulkan(
                     }
                 }
             }
+            last_sync_xr = sync_xr;
+        } else {
+            // No sync this frame: the next one starts a fresh interval.
+            last_sync_xr = None;
         }
         // Resolve shots in this frame's space even if historical tracking failed.
         let mut hand_poses = [HandPose::default(); 2];

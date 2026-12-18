@@ -187,6 +187,9 @@ pub struct Snapshot {
     pub notif: [i32; 2],
     /// Fixed foveation level applied (0 off, 1 low, 2 medium, 3 high).
     pub fov_level: u8,
+    /// Trigger edge times moved into their sync interval since start
+    /// (`trigger::sane_time`: unset or stale `lastChangeTime`).
+    pub clamped: u32,
     /// Snapshot sequence number (bumps every `tick`).
     pub seq: u32,
 }
@@ -211,6 +214,8 @@ pub struct Perf {
     err_n: u32,
     pub notif: [i32; 2],
     pub fov_level: u8,
+    /// See [`Snapshot::clamped`].
+    pub clamped: u32,
     pub snap: Snapshot,
 }
 
@@ -235,6 +240,7 @@ impl Default for Perf {
             err_n: 0,
             notif: [0; 2],
             fov_level: 0,
+            clamped: 0,
             snap: Snapshot::default(),
         }
     }
@@ -328,6 +334,7 @@ impl Perf {
             err_sd: if self.err_n > 1 { var.sqrt() as f32 } else { 0.0 },
             notif: self.notif,
             fov_level: self.fov_level,
+            clamped: self.clamped,
             seq: self.snap.seq.wrapping_add(1),
         };
         &self.snap
@@ -376,6 +383,9 @@ impl Snapshot {
             s.push_str(&format!(" | edge->sync p50 {:.1} p99 {:.1}ms", self.sync.p50, self.sync.p99));
         }
         s.push_str(&format!(" | fov {}", self.fov_level));
+        if self.clamped > 0 {
+            s.push_str(&format!(" | edge clamp {}", self.clamped));
+        }
         if self.notif != [0, 0] {
             s.push_str(&format!(" | notif cpu {} gpu {}", self.notif[0], self.notif[1]));
         }
