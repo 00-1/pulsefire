@@ -420,6 +420,7 @@ mod tests {
         // Cancel then a new request (host order) stands.
         g.cancel();
         g.request();
+        g.views(Some(([0.0, 1.6, 0.0], 0.2)), true, 32 * MS);
         assert!(g.due(true).is_some());
     }
 
