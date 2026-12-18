@@ -50,3 +50,19 @@ Goal: GPU headroom for the 120 Hz option (GAME_DESIGN §9 asks for "fixed foveat
 * [Hotham](https://github.com/leetvr/hotham) (`xr_context/mod.rs`, `rendering/swapchain.rs`, `render_context.rs`)
 * Godot, [`openxr_vulkan_extension.cpp`](https://github.com/godotengine/godot/blob/master/modules/openxr/extensions/platform/openxr_vulkan_extension.cpp) and `openxr_fb_foveation_extension.cpp`
 * openxr 0.23 / openxr-sys 0.15 crate source: `foveation_profile_fb.rs`, plus the generated structs `SwapchainCreateInfoFoveationFB`, `SwapchainImageFoveationVulkanFB` and `SwapchainStateFoveationFB`
+
+## Implementation (2026-12-18, CI-verified build only)
+
+* `xr_app.rs` enables the four FB extensions only together. It then checks the device for `VK_EXT_fragment_density_map` with both `fragmentDensityMap` and `fragmentDensityMapNonSubsampledImages`. If all are present, the device is created with the extension and feature, and the swapchain is created and enumerated through the raw calls with the foveation structs chained.
+* `render.rs`: `Renderer::new(.., fdm)` adds attachment 3. It is `R8G8_UNORM`, `DONT_CARE`/`DONT_CARE`, and both layouts are `FRAGMENT_DENSITY_MAP_OPTIMAL`. It is referenced only from `RenderPassFragmentDensityMapCreateInfoEXT`. Each image has a `2D_ARRAY` view with 2 layers. The screenshot harness passes `false`.
+* Fallbacks, logged as `foveation ...` at startup:
+  * If any extension or feature is missing, foveation stays off.
+  * If device creation fails with the extension added, the device is recreated without it. The runtime may add the extension itself, which we cannot check off-device.
+  * If the foveated swapchain fails, the renderer is rebuilt without the FDM and a plain swapchain is used. The 0.9x eye-buffer fallback is not implemented.
+* Policy (`foveation.rs`): MEDIUM in Playing, Paused and Replay, so resuming never changes the level. LOW in menus and results, which are cheap to render and need sharp 5×7 text. This differs from the "HIGH in menus" suggestion above.
+* The level is applied with `xrUpdateSwapchainFB` on screen changes only. The perf line shows `fov N`.
+* Hotham differs in two ways: it uses `initial_layout UNDEFINED` for the FDM attachment, and `FRAGMENT_DENSITY_MAP_DEFERRED` views (FDM2). Try those if the headset shows no foveation, corruption, or validation errors.
+* **A/B on device:**
+  * Compare `gpu p50/p99` in the `perf` line with `fov 2` against `adb shell setprop debug.oculus.foveation.level 0`. The setprop overrides the app's level.
+  * Restart the app between settings.
+  * Look for blur in the periphery of the arena and HUD at MEDIUM.
