@@ -1,5 +1,7 @@
 # Tasks
 ## Todo
+- [ ] AAudio — select loop origin by presentation frame across queued audio. Test repeated anchors and count-in boundaries.
+- [ ] AAudio — gate playback on lifecycle, move stream reopen and song generation off the XR thread, handle exclusive failure with shared fallback and test disconnect on Quest.
 - [ ] Replay determinism — compare combo and score across syncs straddling miss deadlines and later hits. Define stable outcome ordering with late grace.
 - [ ] Reconcile core and GAME_DESIGN timing windows, multiplier tiers, grades and health with boundary fixtures.
 - [ ] Profile audio callback tails under simultaneous SFX refill and music load. Verify no schedule destruction on the callback thread.
