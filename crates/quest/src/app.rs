@@ -1729,24 +1729,26 @@ impl App {
                 let hand = self.fe.profile.settings.dominant_hand();
                 let carry = self.endless_carry.take().filter(|_| section.is_some() && self.fe.endless_run().is_some_and(|r| !r.over && r.cleared > 0));
                 let arena = carry.as_ref().map_or_else(|| arena_of(&self.fe.profile, head), |c| c.1);
+                // Section practice and ENDLESS: only the section's notes. Cut
+                // before the judge is built: ENDLESS starts a drop in mid-run.
+                let chart = ready.run_chart(difficulty, modifier, hand);
+                let practice = section.filter(|_| !is_tutorial).and_then(|i| pulsefire_game::practice::sections(ready.spec.id).get(usize::from(i)).cloned());
+                let chart = match &practice {
+                    Some(s) => std::borrow::Cow::Owned(pulsefire_game::practice::section_chart(&chart, s)),
+                    None => chart,
+                };
                 let (prep, mut play, tut) = if is_tutorial {
-                    let prep = ready;
+                    let prep = ready.clone();
                     let t = Tutorial::new();
                     // The lessons' demos are placed by hand: no Easy lane bias.
                     let play = Play::with_arena(&t.chart(TUTORIAL_FIRST_BAR), self.rate, Arena { lean: None, ..arena_of(&self.fe.profile, head) });
                     (prep, play, Some(t))
                 } else {
-                    let prep = ready;
-                    let play = Play::with_arena(&prep.run_chart(difficulty, modifier, hand), self.rate, arena);
+                    let prep = ready.clone();
+                    let play = Play::with_arena(&chart, self.rate, arena);
                     (prep, play, None)
                 };
-                // Section practice: only the section's notes, looped.
-                let practice = section.filter(|_| tut.is_none()).and_then(|i| pulsefire_game::practice::sections(prep.spec.id).get(usize::from(i)).cloned());
-                let section = practice.map(|s| {
-                    let chart = pulsefire_game::practice::section_chart(&prep.run_chart(difficulty, modifier, hand), &s);
-                    play = Play::with_arena(&chart, self.rate, play.judge.arena);
-                    SectionLoop::new(&prep, &chart, &s, play.judge.approach_frames(), self.rate)
-                });
+                let section = practice.map(|s| SectionLoop::new(&prep, &chart, &s, play.judge.approach_frames(), self.rate));
                 // ENDLESS plays its section once, with a life bar.
                 let (section, endless) = match section {
                     Some(l) if self.fe.endless_active() => (None, Some((EndlessDrop { end: l.loop_end, cut: l.loop_end - l.fade }, l))),

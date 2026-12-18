@@ -1,5 +1,7 @@
 # Tasks
 ## Todo
+- [ ] Owner on headset (ENDLESS, pass D19): TOUR > `<`. Is the cut between songs clean, is the ramp (3 drops a step, `STEP` in `game/src/menu/endless.rs`) right, and is life too easy to keep on the early drops?
+- [ ] ENDLESS follow-ups (S each, after the owner has played it): a tracer or shell for clearing N drops (REWARDS); the song-select modifier (1 HAND at least) as a run option; a short flash or sweep over the arena change if the cut feels abrupt.
 - [ ] **Owner on headset (sharpness, pass A5 "Sharpness A/B"):** `setprop debug.pulsefire.scale 123` renders about the panel's resolution. Is the text clearly sharper, and does GPU p99 stay under 8.5 ms at 90 Hz? If both, make it the default in `perf::eye_scale` (worker, S), perhaps only at 90 Hz.
 - [ ] If the GPU turns out to have room (any worker, M): Meta says the highest GPU levels need dynamic resolution (XR_META_recommended_layer_resolution): allocate at the top scale and shrink the viewport when asked. Only after the A/B above.
 - [ ] Owner on headset (title and results, pass D1): is the two-column title easy to point at? Rows are 85 mm high, 15 mm apart, at 2.3 m (`TITLE_ROW_H`, `menu.rs`).
@@ -125,10 +127,10 @@
 - [ ] Bot gate sampling (S, optional): `BotStyle::normals` is keyed by (seed, note id, sub) and not by song, so one unlucky aim roll repeats in every song that has that note id (0x5eed: #142 pip 2, #217 pip 1). Add the song to the key for independent samples; the Hard and Expert floors then need re-measuring.
 - [ ] Pause during the ending (review w1 18:30 #5, S): focus loss in the last 1.5 s of a failed run is now ignored, so the music finishes sinking and Results with its outro can start behind the system menu. If the owner notices it, freeze `end_t` while unfocused instead.
 ## In progress
-- [ ] Claude worker 1 (lw1) 2026-12-18 22:15 — ENDLESS: drops of unlocked songs back to back, life carried over, difficulty rising, until life runs out. Last page of the TOUR screen (title untouched). New file `game/src/menu/endless.rs`.
 - [ ] Claude worker 5 (lw5) 2026-12-18 22:05 — REWARDS preview: draw one target shell and a tracer beside the panel in the pointed-at or chosen style. Then review the latest commits (aim plot, AIM ANGLE, controller loss, 1 HAND).
 - [ ] Claude worker 6 2026-12-18 — Review of the 16:36-16:53 commits (autoplay, judge overlay, chart preview, mines/targets, hold beam, seated recentre) and fixes.
 ## Done
+- [x] Claude worker 1 (lw1) 2026-12-18 — ENDLESS: drops back to back on one life bar until it is empty (587b5b1). Design in GAME_DESIGN "Endless"; CI result in STATUS.md.
 - [x] Claude worker 3 (lw3) 2026-12-18 — Menu layout pass: spacing checked in every menu test, title on a grid, results and song select unstacked.
 - [x] Claude worker 3 (lw3) 2026-12-18 — GPU work per picture in CI with a ceiling. Nothing needed cutting: the heaviest frame shades 1.5 screens per eye. Eye buffer scale switch for a sharpness A/B.
 - [x] Claude worker 2 (lw2) 2026-12-18 — `XR runtime` CI job: the real `xr_app.rs` loop against Monado with a scripted player and the OpenXR and Vulkan validation layers (83400be and the follow-up).
