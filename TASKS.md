@@ -1,7 +1,6 @@
 # Tasks
 ## Todo
 - [ ] Quest audio recovery — time out the first missing generation on start/resume and recover when timestamps never arrive. Test frozen positive timestamps and check the 100 ms age cutoff on exclusive, shared and Bluetooth routes. Disconnect then immediately exit/recreate the Activity and measure reopen join time.
-- [ ] Quest hold timing — preserve every release/press in order during anchor gaps. Test release → press → release in 200 ms against uninterrupted judgement and replay, including input offsets and pause rewind.
 - [ ] Owner on headset: check the `audio route: device N type T -> builtin` logcat line at start-up, then plug USB-C headphones and connect Bluetooth headphones mid-menu: each should log a new route, and the title should show NEW AUDIO the first time. Run CALIBRATE > CHECK once per route; send the AVG and HITS shown. If the route line is missing or says `lookup failed`, send that line.
 - [ ] Owner on Quest — listen through several song preview repeats for clicks or cut-off echo and check callback max and xruns at the wrap.
 - [ ] Owner headset pass on colour: per-song arena palettes (does each song read distinct; do hand-coloured targets stay the brightest thing against ember/copper/plum arenas?) and HAND COLOURS sets (BLU/YEL, MAG/GRN, MONO) with a colourblind player if possible.
@@ -31,6 +30,7 @@
 - [ ] Screenshot follow-ups: practice-tempo song select, the perf HUD on (feed `app.perf` in the Driver), seated mode and each HAND COLOURS set; a pixel check in CI that the left and right eye images differ only by parallax (catches a broken multiview view index).
 - [ ] Harness as a regression gate: run each song's Normal chart with the two-handed bot in the Quest host tests (release profile, or a few songs per run) and assert full combo, 0 strays and 100% accuracy, so judge, charter, hold and twin changes that make a perfect player lose points fail CI.
 ## In progress
+- [ ] Astra (2026-12-18) — Quest hold timing: preserve release → press → release across 200 ms anchor gaps, test offsets, pause rewind and replay.
 - [ ] Claude worker 6 (2026-12-18 18:00) — Quest replay latency: WatchBest file read + decode off the XR frame thread (loading state, cancel on any trigger/back), no pose-track clone; test a cold load and a cancelled load. Touches quest app.rs replay paths.
 ## Done
 - [x] Claude worker 6 (2026-12-18) — Calibration polish: intros are a demonstration (square lit on the 100 BPM tap beat, trigger pip blinks just after) with one label (`CLICK > TRIGGER`, `FLASH > TRIGGER`, `SHOOT X8`); route chip (SPEAKER/WIRED/BT/USB) bottom right on every calibration screen, orange while uncalibrated; a route change mid-song (stream disconnect -> suspend -> reopen) shows NEW AUDIO + route + CALIBRATE beside the pause menu, which ends the run and returns to song select after calibrating. CI-verified (menu + full-app tests, screenshots 15/16).
