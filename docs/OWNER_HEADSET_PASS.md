@@ -87,7 +87,7 @@ Decides: the open tuning calls (Expert pip radius, TUBE_RADIUS 0.30 m, HOLD_ONSE
 6. **Juice**, during any song:
    - Perfect / Great / Good: do the three rings, shard counts and sounds read as different grades? (Great has one ring and a falling blip; Good is quieter. Left-hand clicks are slightly lower.)
    - Are the floating PERFECT/GREAT/MISS marks helpful at 2 notes/s, or noise?
-   - Are the shell wobble and the 25 mm blaster recoil visible but not distracting? Are the haptic strengths right? Haptics are now PCM one-shots on Touch Plus (logcat `haptic pcm rate`): shots a short tick, hits a thump, mines a low thud. For an A/B, `adb shell setprop debug.pulsefire.haptics buzz` and restart (the old amplitude buzz); `setprop debug.pulsefire.haptics off` to reset. Say which feels tighter.
+   - Are the shell wobble and the 25 mm blaster recoil visible but not distracting? Are the haptic strengths right? Haptics are now PCM one-shots on Touch Plus (logcat `haptic pcm rate`): shots a short tick, hits a thump, mines a low thud. For an A/B, `adb shell setprop debug.pulsefire.haptics buzz` and restart (the old amplitude buzz); `setprop debug.pulsefire.haptics off` to reset. Say which feels tighter. Report any `switching to buzz` warning with the hand and whether feedback continued.
    - At combos 25 and 50, can you still hear the accent (6 dB under the hit)?
 7. **Targets and arena.**
    - Do far-out targets read against the darkest arenas, and does the brighten in the last 0.5 s with the closing ring help timing?
