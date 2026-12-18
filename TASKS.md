@@ -75,8 +75,9 @@
 - [ ] GDD §8 "Feedback never masks the beat" leftovers (gap audit claude-w3 16:45): no 250 Hz high-pass on the SFX bus (only the Miss sweep is tracked separately); tails are not trimmed to 120 ms or the next 16th (HitPerfect 0.55 s, Milestone 0.7 s, MineHit 0.45 s, `synth.rs` voice lengths); `SFX_VOICES` is 16, not 8. Decide after the owner's listening pass; trimming changes the sound. M.
 - [ ] GDD §2/§9 target glow: core ramps `0.45 + 0.55 near²` over the whole approach; GDD wants 30%→100% with bright values only inside 0.5 s. The timing ring ends at 1.15 × 0.85 r (just outside the shell), not on its edge. S; check on headset first.
 - [ ] GDD §2 approach arc (optional sideways arc up to 10°): not in the `.pfc` args or the judge. M; low priority.
-- [ ] GDD §10 debug modes: Autoplay (the harness perfect bot, in-game), chart preview, judgement overlay. None exist on device. M-L.
+- [ ] GDD §10 debug modes: chart preview, judgement overlay. None exist on device. M. (Autoplay: claimed by worker 2.)
 ## In progress
+- [ ] Claude worker 2 2026-12-18 — GDD §10 Autoplay in-game: the harness perfect bot plays the chart on device (song select toggle; no records saved). M.
 - [ ] Claude worker 6 2026-12-18 — GDD §8/§9 arena pulse: the backdrop and monoliths pulse on every beat (`game.rs` `beat.rem_euclid(1.0)`), the GDD says salience-3 beats only (monoliths "with the kick"). Needs a salience/kick track from the song to the scene. M.
 - [ ] Claude worker 3 2026-12-18 — GDD §8 hold tick visual: the held beam stays at 0.9 brightness, no brighten per tick, and the laser sight is not drawn locked to the tube centre while holding. S.
 - [ ] Claude worker 3 2026-12-18 — GDD §7 SEATED MODE "recentres forward" when switched on: today it only sets `seated`. S (use the recentre gate request).
