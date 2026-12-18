@@ -1031,12 +1031,17 @@ mod tests {
         assert_eq!(r.play.replay.header.speed_pct, 110, "replay keeps the speed");
         assert_eq!(r.play.view, game::View { brightness: 0.9, reduce_motion: true, tracer: None, show_ms: true });
         // The perfect bot still clears the seated, faster tutorial.
+        // (Each tutorial attempt is a fresh Play, so check every frame.)
+        rig.host.cues.clear();
         for _ in 0..90 * 20 {
             let (shots, aim) = rig.bot();
             rig.step(&shots, aim, false);
+            let r = rig.app.run.as_ref().unwrap();
+            assert_eq!(r.play.score.miss, 0, "{:?}", r.play.score);
+            assert_eq!(r.play.judge.arena.speed_pct, 110, "later attempts keep the speed");
         }
-        let r = rig.app.run.as_ref().unwrap();
-        assert!(r.play.score.perfect > 5 && r.play.score.miss == 0, "{:?}", r.play.score);
+        let perfect = rig.host.cues.iter().filter(|c| matches!(c, Cue::Sfx(s) if s.sfx == Sfx::HitPerfect)).count();
+        assert!(perfect > 5, "{perfect} perfect hits");
     }
 
     #[test]
