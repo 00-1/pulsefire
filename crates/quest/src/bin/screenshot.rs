@@ -14,6 +14,7 @@ use pulsefire::harness::{Driver, HAND};
 use pulsefire::math;
 use pulsefire::render::{Renderer, VIEW_COUNT};
 use pulsefire_audio::song::{find, Song};
+use pulsefire_core::modifier::Modifier;
 use pulsefire_core::chart::{Difficulty, Hand, NoteKind};
 use pulsefire_core::judge::TargetState;
 use pulsefire::perf::AudioFacts;
@@ -347,6 +348,17 @@ fn gameplay(cam: &mut Camera, out: &Path) {
             let n = cam.capture(&scene, &path);
             println!("{}: frame {frame} instances {n} score {} combo {}", path.display(), play.score.score, play.score.combo);
             assert!(n > 100, "scene unexpectedly empty");
+            // The same moment with a modifier: FADE hides near notes, 1 LIFE
+            // swaps the life bar for a gem.
+            if diff == Difficulty::Expert && label == "combo" {
+                play.set_no_fail(false);
+                for (m, name) in [(Modifier::Fade, "fade"), (Modifier::OneLife, "one-life")] {
+                    play.set_modifier(m);
+                    let mut scene = Scene::default();
+                    play.build_scene(frame, t, beat, &hands, &mut scene);
+                    cam.capture(&scene, &out.join(format!("mod-{name}.png")));
+                }
+            }
         }
     }
 }
