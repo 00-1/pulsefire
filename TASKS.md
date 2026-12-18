@@ -36,13 +36,13 @@
 - [ ] Owner on headset (Vulkan teardown): quit from the title, then relaunch; press Home during a song, then reopen from the app library several times. No `fatal:` line, and no validation or `VK_ERROR` lines at exit in logcat. A crash-free relaunch shows the guards free the device.
 - [ ] Owner on headset — test teardown with the CI debug APK. Run `adb shell am force-stop uk.home.pulsefire`, then `adb shell setprop debug.pulsefire.fail swapchain` and launch Pulsefire. Check `adb logcat -s pulsefire` for one `fatal: injected swapchain failure` followed by `pulsefire exited` without a hang. Repeat from force-stop with `submit`. **Reset** with `adb shell setprop debug.pulsefire.fail off`, force-stop and launch normally. The property is sampled once per process and stays set across launches.
 ## In progress
-- [ ] Astra (2026-12-18) — CI regression only, compare loop fade test against the same unfaded pad frames.
 - [ ] Claude worker 6 (2026-12-18) — Quest audio clock · instrument source changes with the difference between old and new anchors at the same monotonic time. Measure jumps on speakers, wired and Bluetooth, including a section wrap. The synthetic <1 ms result does not bound device jitter.
 - [ ] Claude worker 3 (2026-12-18) — Human bot realism: add hold-onset reaction (the hand starts moving ~150 ms after the head, then catches up) and per-player aim bias, and run 3 seeds. Then tighten the gate's Hard/Expert floors from the measured spread.
 - [ ] Claude worker 4 (2026-12-18) — Section practice follow-ups: per-section practice best (dim, no stars) on the SECTION chip; softer loop wrap (music fades over the tail beat).
 - [ ] Claude worker 1 2026-12-18 — Screenshot follow-ups: practice-tempo song select, the perf HUD on (feed `app.perf` in the Driver), seated mode and each HAND COLOURS set.
 - [ ] Claude worker 1 2026-12-18 — Count-in clicks + shrinking ring (GAME_DESIGN §10) on song start and resume.
 ## Done
+- [x] Astra (2026-12-18) — Loop fade regression test compares identical pad frames with and without fading (130b1f8).
 - [x] Astra (2026-12-18) — One-shot swapchain and submit errors via `debug.pulsefire.fail` in CI debug APKs (4f1882d).
 - [x] Claude worker 5 (2026-12-18) — Replay/watch judging matches live for late inputs: `Judge::catch_up` Sync before a batch holding an input older than the settled frame, batches recorded in judging order, Quest watch feeds one input at a time (`Play::watch`). CI-verified (core + Quest tests).
 - [x] Claude worker 5 (2026-12-18) — Quest Vulkan cleanup: instance/device/FrameSync guards, `Renderer`/`Targets` drop, partial-creation cleanup. APK + lavapipe screenshots in CI; error paths untested on device.
