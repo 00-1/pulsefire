@@ -89,29 +89,20 @@ jobs:
           mkdir -p ../../symbols && cp "$SO" ../../symbols/libpulsefire.so
           "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin/llvm-strip --strip-debug "$SO"
           ls -la ../../android/app/src/main/jniLibs/arm64-v8a ../../symbols
-      # One debug key for every build, so `adb install -r` keeps the profile.
-      # The repo secret wins; otherwise the key lives in the Actions cache
-      # (a lost cache means one uninstall).
-      - uses: actions/cache@v6
-        with:
-          path: signing/debug.keystore
-          key: debug-keystore-v1
+      # PRs can read base-branch caches. Never cache signing material.
       - name: Signing key
         env:
-          KEYSTORE_B64: ${{ secrets.PULSEFIRE_DEBUG_KEYSTORE_B64 }}
+          KEYSTORE_B64: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && secrets.PULSEFIRE_DEBUG_KEYSTORE_B64 || '' }}
         run: |
-          mkdir -p signing
-          KS="$PWD/signing/debug.keystore"
+          umask 077
+          KS="$RUNNER_TEMP/debug.keystore"
           if [ -n "$KEYSTORE_B64" ]; then
-            KS="$RUNNER_TEMP/debug.keystore"
             printf %s "$KEYSTORE_B64" | base64 -d > "$KS"
             echo "Signing key: repo secret"
-          elif [ -f "$KS" ]; then
-            echo "Signing key: Actions cache"
           else
             keytool -genkeypair -keystore "$KS" -storetype PKCS12 -storepass android -keypass android \
               -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10950 -dname "CN=Pulsefire Debug"
-            echo "::warning::New debug signing key: uninstall the previous APK before installing this one"
+            echo "::warning::Disposable debug key. Replacing a differently signed install erases local progress."
           fi
           echo "PULSEFIRE_KEYSTORE=$KS" >> "$GITHUB_ENV"
       - name: Assemble APK

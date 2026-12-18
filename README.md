@@ -18,9 +18,11 @@ adb install -r pf/pulsefire-debug.apk
 
 It appears in the library under Unknown Sources. First session: CALIBRATE, then TUTORIAL.
 
-**Updating** keeps the profile, as all builds share one debug key. If `adb` reports `INSTALL_FAILED_UPDATE_INCOMPATIBLE`, the installed build has another key: run `adb uninstall uk.home.pulsefire` once (this erases scores and calibration), then install again.
+**Updating** with `adb install -r` preserves the profile when both APKs use the same signing key. Main builds use the repository secret when configured. Otherwise each run uses a disposable key, as do pull requests. Compare the SHA-256 certificate digests in the APK inspection logs.
 
-The shared key is kept in the Actions cache, which GitHub may evict. To pin it for good, store a key as a repository secret:
+Retire builds signed with the old cached key. If you see `INSTALL_FAILED_UPDATE_INCOMPATIBLE`, switching keys requires removing the installed app. **Uninstalling erases scores and calibration.** Wait for a stable key before switching if you want to avoid repeated resets.
+
+To keep one signing identity for main, generate a fresh debug key once and save it as a repository secret. Keep a private backup.
 
 ```
 keytool -genkeypair -keystore debug.keystore -storetype PKCS12 -storepass android -keypass android \
