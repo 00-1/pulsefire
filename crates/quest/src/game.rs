@@ -527,11 +527,12 @@ fn arena(scene: &mut Scene, beat: f64, pulse: f32) {
     let sun = [1.0, 0.35, 0.6];
     for (k, rad) in [11.0f32, 8.5, 6.0].into_iter().enumerate() {
         let g = (0.25 + 0.75 * pulse) * (1.0 - 0.2 * k as f32);
-        scene.push(MeshId::Ring, [0.0, 7.0, -48.0], [rad, rad, 1.0], QUAT_ID, [sun[0], sun[1], sun[2], g]);
+        scene.push(MeshId::Ring, [0.0, 16.0, -48.0], [rad, rad, 1.0], QUAT_ID, [sun[0], sun[1], sun[2], g]);
     }
     // Ring of faceted monoliths whose edges pulse with the kick.
     for k in 0..18 {
-        let ang = k as f32 / 18.0 * std::f32::consts::TAU;
+        // Half-step offset keeps the straight-ahead sightline clear.
+        let ang = (k as f32 + 0.5) / 18.0 * std::f32::consts::TAU;
         let rad = 20.0;
         let h = 6.0 + 5.0 * hash01(k * 31 + 7);
         let pos = [ang.sin() * rad, h * 0.5 - 0.5, -ang.cos() * rad];
@@ -563,20 +564,22 @@ fn blaster(scene: &mut Scene, hp: &HandPose, c: [f32; 3], flash: f32) {
 
 /// Seven-segment digits made from cubes: score above, combo + multiplier below.
 fn hud(scene: &mut Scene, s: &ScoreState, head: Vec3, pulse: f32) {
-    let base = [head.x, head.y + 1.4, head.z - 8.0];
+    // Below the target field, readable with a glance down (5 m, ~10 deg low).
+    let k = 0.55;
+    let base = [head.x, head.y - 0.6, head.z - 5.0];
     let white = [0.85, 0.9, 1.0, 0.9];
-    number(scene, s.score, 7, base, 0.42, white);
+    number(scene, s.score, 7, base, 0.42 * k, white);
     let combo_col = if s.combo >= 32 { [1.0, 0.8, 0.3, 0.6 + 0.4 * pulse] } else { [0.6, 0.8, 1.0, 0.8] };
-    number(scene, u64::from(s.combo), 4, [base[0] - 1.1, base[1] - 0.95, base[2]], 0.26, combo_col);
-    number(scene, u64::from(s.multiplier()), 1, [base[0] + 1.1, base[1] - 0.95, base[2]], 0.26, [1.0, 0.6, 0.2, 1.0]);
+    number(scene, u64::from(s.combo), 4, [base[0] - 1.1 * k, base[1] - 0.95 * k, base[2]], 0.26 * k, combo_col);
+    number(scene, u64::from(s.multiplier()), 1, [base[0] + 1.1 * k, base[1] - 0.95 * k, base[2]], 0.26 * k, [1.0, 0.6, 0.2, 1.0]);
     // Life bar.
-    let w = 3.6;
+    let w = 3.6 * k;
     let life = (s.health / pulsefire_core::score::HEALTH_MAX).clamp(0.0, 1.0);
     let lc = if life < 0.25 { [1.0, 0.2, 0.2, 1.0] } else { [0.3, 1.0, 0.6, 0.8] };
-    scene.push(MeshId::Cube, [base[0], base[1] - 1.45, base[2]], [w + 0.06, 0.1, 0.02], QUAT_ID, [0.1, 0.12, 0.2, 0.2]);
+    scene.push(MeshId::Cube, [base[0], base[1] - 1.45 * k, base[2]], [w + 0.06, 0.1, 0.02], QUAT_ID, [0.1, 0.12, 0.2, 0.2]);
     scene.push(
         MeshId::Cube,
-        [base[0] - w / 2.0 + w * life / 2.0, base[1] - 1.45, base[2] + 0.02],
+        [base[0] - w / 2.0 + w * life / 2.0, base[1] - 1.45 * k, base[2] + 0.02],
         [w * life, 0.07, 0.02],
         QUAT_ID,
         lc,
