@@ -161,6 +161,10 @@ pub fn speed_label(pct: u32) -> String {
 
 const PANEL_DIST: f32 = 2.3;
 const PANEL_DROP: f32 = 0.25;
+/// The pause panel sits higher: at `PANEL_DROP` its bottom edge (-15.8 deg)
+/// covered the top of the play HUD's score under the target grid (-14 deg on
+/// Expert standing; CI screenshot). Bottom edge now -12.7 deg.
+pub const PAUSE_DROP: f32 = 0.12;
 /// Re-centre a menu when the player has turned this far away (radians).
 const FOLLOW_YAW: f32 = 0.9;
 const REPEAT_DELAY: f64 = 0.40;
@@ -830,7 +834,8 @@ impl FrontEnd {
         }
         let dyaw = (yaw - self.pose.yaw + core::f32::consts::PI).rem_euclid(core::f32::consts::TAU) - core::f32::consts::PI;
         if self.anchor || dyaw.abs() > FOLLOW_YAW {
-            self.pose = PanelPose::in_front(head, yaw, PANEL_DIST, PANEL_DROP);
+            let drop = if self.screen == Screen::Paused { PAUSE_DROP } else { PANEL_DROP };
+            self.pose = PanelPose::in_front(head, yaw, PANEL_DIST, drop);
             self.anchor = false;
         }
         if self.dirty {
