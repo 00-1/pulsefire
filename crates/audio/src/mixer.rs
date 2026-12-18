@@ -90,7 +90,12 @@ impl MasterFilter {
 }
 
 pub const MUSIC_VOICES: usize = 32;
-pub const SFX_VOICES: usize = 16;
+/// GAME_DESIGN §8: at most 8 SFX voices at once (tails end within 120 ms,
+/// so 8 covers a shot and a hit per hand on every 16th with room to spare).
+pub const SFX_VOICES: usize = 8;
+/// GAME_DESIGN §8: the SFX bus is high-passed here; the kick and bass own
+/// the low end.
+pub const SFX_HIGHPASS_HZ: f32 = 250.0;
 /// A combo accent this close to a hit counts as the same tick (GAME_DESIGN §8).
 pub const DUCK_WINDOW_SECS: f32 = 0.03;
 /// Combo accents under a hit play 6 dB down.
@@ -133,6 +138,7 @@ pub struct Mixer {
     stream: i64,
     music: Box<[Voice]>,
     sfx: Box<[Voice]>,
+    sfx_hp: HighPass,
     serial: u64,
     queue: Arc<SfxQueue>,
     send: Box<[f32]>,
@@ -145,6 +151,43 @@ pub struct Mixer {
     trim: f32,
     pub sfx_gain: f32,
     pub stats: MixerStats,
+}
+
+/// Stereo 2nd-order Butterworth high-pass (RBJ biquad, transposed direct
+/// form II) for the SFX bus.
+struct HighPass {
+    b: [f32; 3],
+    a: [f32; 2],
+    z: [[f32; 2]; 2],
+}
+
+impl HighPass {
+    fn new(fc: f32, rate: u32) -> Self {
+        let w = core::f32::consts::TAU * fc / rate as f32;
+        let (sn, cs) = w.sin_cos();
+        let alpha = sn / (2.0 * core::f32::consts::FRAC_1_SQRT_2);
+        let a0 = 1.0 + alpha;
+        let b0 = (1.0 + cs) / 2.0 / a0;
+        HighPass { b: [b0, -2.0 * b0, b0], a: [-2.0 * cs / a0, (1.0 - alpha) / a0], z: [[0.0; 2]; 2] }
+    }
+
+    fn reset(&mut self) {
+        self.z = [[0.0; 2]; 2];
+    }
+
+    /// Filters interleaved stereo in place.
+    #[inline]
+    fn process(&mut self, buf: &mut [f32]) {
+        let (b, a) = (self.b, self.a);
+        for fr in buf.chunks_exact_mut(2) {
+            for (x, z) in fr.iter_mut().zip(self.z.iter_mut()) {
+                let y = b[0] * *x + z[0];
+                z[0] = b[1] * *x - a[0] * y + z[1];
+                z[1] = b[2] * *x - a[1] * y;
+                *x = y;
+            }
+        }
+    }
 }
 
 /// Ping-pong stereo delay fed by per-instrument sends.
@@ -211,6 +254,7 @@ impl Mixer {
             stream: 0,
             music: vec![Voice::default(); MUSIC_VOICES].into_boxed_slice(),
             sfx: vec![Voice::default(); SFX_VOICES].into_boxed_slice(),
+            sfx_hp: HighPass::new(SFX_HIGHPASS_HZ, rate),
             serial: 0,
             queue,
             send: vec![0.0; 2 * MAX_CHUNK].into_boxed_slice(),
@@ -438,6 +482,7 @@ impl Mixer {
                 for v in self.sfx.iter_mut() {
                     v.render_add(scratch, self.dt);
                 }
+                self.sfx_hp.process(scratch);
                 let mut g = self.gains[1];
                 ramp_gain(scratch, &mut g, sfx_target, 1.0);
                 self.gains[1] = g;
@@ -448,6 +493,9 @@ impl Mixer {
             }
         } else {
             self.gains[1] = sfx_target;
+            // Every voice has faded to zero; drop the filter's residue so
+            // the next sound starts from rest.
+            self.sfx_hp.reset();
         }
         self.stream += frames;
         for s in out.iter_mut() {
@@ -601,6 +649,59 @@ mod tests {
         m.render(&mut buf);
         assert!(m.sfx.iter().all(|v| v.active && v.patch == Patch::Sfx(Sfx::Shot)));
         assert_eq!(m.stats.sfx_dropped_voices, 1);
+    }
+
+    /// Steady-state gain (dB) of the SFX bus high-pass for a sine at `hz`.
+    fn highpass_gain_db(hz: f32) -> f32 {
+        let rate = 48_000;
+        let mut hp = HighPass::new(SFX_HIGHPASS_HZ, rate);
+        let mut buf: Vec<f32> = (0..2 * rate as usize).map(|i| (core::f32::consts::TAU * hz * (i / 2) as f32 / rate as f32).sin()).collect();
+        hp.process(&mut buf);
+        // Skip the first half second (settling); compare RMS with the input's.
+        let tail = &buf[rate as usize..];
+        let rms = (tail.iter().map(|s| s * s).sum::<f32>() / tail.len() as f32).sqrt();
+        20.0 * (rms / core::f32::consts::FRAC_1_SQRT_2).log10()
+    }
+
+    #[test]
+    fn sfx_bus_is_high_passed_at_250_hz() {
+        // GAME_DESIGN §8: the kick and bass own the low end.
+        let (kick, corner, hit) = (highpass_gain_db(55.0), highpass_gain_db(250.0), highpass_gain_db(1000.0));
+        assert!(kick < -24.0, "55 Hz {kick} dB");
+        assert!((corner + 3.0).abs() < 0.3, "250 Hz {corner} dB");
+        assert!(hit.abs() < 0.3, "1 kHz {hit} dB");
+        // The Miss sweep still comes through, and low content does not.
+        let render = |cmd: SfxCmd| {
+            let q = Arc::new(SfxQueue::new());
+            let mut m = Mixer::new(48_000, q.clone());
+            q.push(cmd);
+            render_all(&mut m, 9_600, 256)
+        };
+        let miss = render(sfx(Sfx::Miss, 3));
+        let peak = miss.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+        assert!(peak > 0.05, "miss through the high-pass peaks at {peak}");
+        // Every SFX voice has ended by 0.2 s; the bus is silent after it.
+        assert!(miss[2 * 9_600 - 200..].iter().all(|&s| s == 0.0));
+    }
+
+    #[test]
+    fn hits_on_every_16th_at_150_bpm_never_run_out_of_voices() {
+        // Both hands shoot and hit on every 16th (100 ms) for 4 s, with a hold
+        // tick and a stray on every other one: 8 voices hold it all.
+        let q = Arc::new(SfxQueue::new());
+        let mut m = Mixer::new(48_000, q.clone());
+        let mut buf = vec![0.0; 2 * 4_800];
+        for i in 0..40 {
+            for c in [sfx(Sfx::Shot, 0), sfx(Sfx::Shot, 1), sfx(Sfx::HitPerfect, i), sfx(Sfx::HitGreat, i)] {
+                q.push(c);
+            }
+            if i % 2 == 0 {
+                q.push(sfx(Sfx::HoldTick, i));
+                q.push(sfx(Sfx::Stray, i));
+            }
+            m.render(&mut buf);
+        }
+        assert_eq!(m.stats.sfx_dropped_voices, 0);
     }
 
     #[test]

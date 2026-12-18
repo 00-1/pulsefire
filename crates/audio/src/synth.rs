@@ -64,8 +64,9 @@ pub enum Sfx {
     HitGreat,
     /// Falling sine plus filtered noise for Good (played 4 dB down).
     HitGood,
+    /// Soft 300 -> 150 Hz down-sweep, no transient, for an expired note.
     Miss,
-    /// Harsh buzz for shooting a decoy.
+    /// Harsh buzz for shooting a decoy (150 ms).
     MineHit,
     /// Rising accent on combo milestones (variant = step).
     Milestone,
@@ -79,7 +80,31 @@ pub enum Sfx {
     HoldTick,
 }
 
+/// GAME_DESIGN §8 "feedback never masks the beat": SFX tails end within
+/// 120 ms, so a hit never smears over the next 16th at play tempos (a 16th
+/// is 100-125 ms at 120-150 BPM).
+pub const SFX_TAIL_SECS: f32 = 0.12;
+/// Every SFX fades out linearly over its last 30 ms (no click at the cut).
+pub const SFX_FADE_SECS: f32 = 0.03;
+
 impl Sfx {
+    /// Total length in seconds, fade included. All sounds that can play
+    /// during a song end by [`SFX_TAIL_SECS`] except two the GDD §8 table
+    /// times itself: the mine crunch (150 ms) and the combo accent, a
+    /// 3-note arpeggio at 60 ms steps that is ducked under hits.
+    pub fn length_secs(self) -> f32 {
+        match self {
+            Sfx::Shot => 0.08,
+            Sfx::HitPerfect | Sfx::HitGreat | Sfx::Stray | Sfx::Miss => SFX_TAIL_SECS,
+            Sfx::HitGood => 0.1,
+            Sfx::MineHit => 0.15,
+            Sfx::Milestone => 0.2,
+            Sfx::UiMove | Sfx::Metronome => 0.06,
+            Sfx::UiSelect => SFX_TAIL_SECS,
+            Sfx::HoldTick => 0.05,
+        }
+    }
+
     /// [`Sfx::Shot`] variant for `hand` (0 left, 1 right) at song `frame`:
     /// the frame seeds the timbre, bit 0 carries the hand.
     pub fn shot_variant(hand: usize, frame: i64) -> u32 {
@@ -259,18 +284,7 @@ impl Voice {
             Patch::Instr(Instr::Clap) => 0.35,
             Patch::Instr(Instr::Riser) => gate + 0.05,
             Patch::Instr(Instr::SubDrop) => 1.6,
-            Patch::Sfx(Sfx::Shot) => 0.08,
-            Patch::Sfx(Sfx::HitPerfect) => 0.55,
-            Patch::Sfx(Sfx::HitGreat) => 0.3,
-            Patch::Sfx(Sfx::HitGood) => 0.25,
-            Patch::Sfx(Sfx::Miss) => 0.35,
-            Patch::Sfx(Sfx::MineHit) => 0.45,
-            Patch::Sfx(Sfx::Milestone) => 0.7,
-            Patch::Sfx(Sfx::UiMove) => 0.06,
-            Patch::Sfx(Sfx::UiSelect) => 0.2,
-            Patch::Sfx(Sfx::Metronome) => 0.06,
-            Patch::Sfx(Sfx::Stray) => 0.12,
-            Patch::Sfx(Sfx::HoldTick) => 0.05,
+            Patch::Sfx(s) => s.length_secs(),
         };
         let a = (pan.clamp(-1.0, 1.0) + 1.0) * FRAC_PI_4;
         *self = Voice {
@@ -339,7 +353,7 @@ impl Voice {
         let t = self.t;
         self.t += dt;
         let v = self.vel;
-        match self.patch {
+        let s = match self.patch {
             Patch::Instr(Instr::Kick) => {
                 let f = 45.0 + 115.0 * decay(t, 0.035);
                 let body = sine(adv(&mut self.ph[0], f, dt)) * decay(t, 0.28);
@@ -476,8 +490,14 @@ impl Voice {
                 (s + n) * v * 0.4
             }
             Patch::Sfx(Sfx::Miss) => {
-                let f = 55.0 + 55.0 * decay(t, 0.1);
-                sine(adv(&mut self.ph[0], f, dt)) * decay(t, 0.12) * v * 0.45
+                // Soft down-sweep 300 -> 150 Hz with no transient (5 ms
+                // attack). A soft triangle: its 3rd and 5th harmonics carry
+                // it over the SFX bus's 250 Hz high-pass, out of the kick and
+                // bass's range (GAME_DESIGN §8).
+                let f = 150.0 + 150.0 * decay(t, 0.05);
+                let x = tri(adv(&mut self.ph[0], f, dt));
+                let soft = onepole(&mut self.lp, x, 900.0, dt);
+                soft * (t / 0.005).min(1.0) * decay(t, 0.06) * v * 0.6
             }
             Patch::Sfx(Sfx::MineHit) => {
                 let sq = |p: f32| if p < 0.5 { 1.0 } else { -1.0 };
@@ -509,6 +529,11 @@ impl Voice {
                 let s = sine(adv(&mut self.ph[0], 880.0, dt));
                 (n * 0.6 + s * 0.4) * decay(t, 0.01) * v * 0.18
             }
+        };
+        match self.patch {
+            // GAME_DESIGN §8 tail trim: fade to zero at the voice's end.
+            Patch::Sfx(_) => s * ((self.len - t) / SFX_FADE_SECS).clamp(0.0, 1.0),
+            Patch::Instr(_) => s,
         }
     }
 
@@ -694,6 +719,47 @@ mod tests {
         };
         assert_ne!(render(0.9), render(1.0));
         assert_eq!(render(0.0), render(1.0), "no pitch given = right-hand pitch");
+    }
+
+    #[test]
+    fn sfx_tails_end_within_120_ms_and_fade_out() {
+        // GAME_DESIGN §8: tails end by 120 ms; the mine crunch (150 ms) and the
+        // combo accent's 3-note arpeggio are the only longer feedback sounds.
+        let rate = 48_000.0;
+        for &p in ALL {
+            let Patch::Sfx(sfx) = p else { continue };
+            let limit = match sfx {
+                Sfx::MineHit => 0.15,
+                Sfx::Milestone => 0.2,
+                _ => SFX_TAIL_SECS,
+            };
+            assert!(sfx.length_secs() <= limit + 1e-6, "{sfx:?} {} s", sfx.length_secs());
+            let mut v = Voice::default();
+            v.start(p, if sfx == Sfx::Milestone { 261.6 } else { 0.0 }, 1.0, 0.0, 0.0, 0.5, 1);
+            let mut buf = vec![0.0f32; 2 * (0.25 * rate) as usize];
+            v.render_add(&mut buf, 1.0 / rate);
+            assert!(!v.active, "{sfx:?} still playing");
+            let end = (sfx.length_secs() * rate) as usize;
+            // (1 ms of slack for f32 time accumulation.)
+            assert!(buf[2 * (end + 48)..].iter().all(|&s| s == 0.0), "{sfx:?} rings past {end}");
+            // The last 2 ms before the end are already near silent (faded, no click).
+            let last = buf[2 * (end - 96)..2 * end].iter().fold(0.0f32, |m, s| m.max(s.abs()));
+            assert!(last < 0.03, "{sfx:?} ends at {last}");
+        }
+    }
+
+    #[test]
+    fn miss_is_a_soft_sweep_with_no_transient() {
+        let mut v = Voice::default();
+        v.start(Patch::Sfx(Sfx::Miss), 0.0, 1.0, 0.0, 0.0, 0.5, 1);
+        let mut buf = vec![0.0f32; 2 * 4_800];
+        v.render_add(&mut buf, 1.0 / 48_000.0);
+        let peak = |a: usize, b: usize| buf[2 * a..2 * b].iter().fold(0.0f32, |m, s| m.max(s.abs()));
+        // The first millisecond is much quieter than the body (5 ms attack).
+        assert!(peak(0, 48) < 0.25 * peak(240, 1_440), "{} vs {}", peak(0, 48), peak(240, 1_440));
+        // Pitch falls: fewer rising zero crossings late than early.
+        let crossings = |a: usize, b: usize| buf[2 * a..2 * b].chunks(2).collect::<Vec<_>>().windows(2).filter(|w| w[0][0] < 0.0 && w[1][0] >= 0.0).count();
+        assert!(crossings(240, 2_160) > crossings(2_640, 4_560), "{} vs {}", crossings(240, 2_160), crossings(2_640, 4_560));
     }
 
     #[test]
