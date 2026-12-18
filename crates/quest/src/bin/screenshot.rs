@@ -528,6 +528,12 @@ fn gameplay(cam: &mut Camera, out: &Path) {
                     play.build_scene(frame, t, beat, &hands, &mut scene);
                     cam.capture(&scene, &out.join(format!("mod-{name}.png")));
                 }
+                // A late ENDLESS drop: half the life bar gone for good.
+                play.set_modifier(Modifier::None);
+                (play.score.health_cap, play.score.health) = (52.0, 38.0);
+                let mut scene = Scene::default();
+                play.build_scene(frame, t, beat, &hands, &mut scene);
+                cam.capture(&scene, &out.join("endless-late.png"));
             }
         }
     }

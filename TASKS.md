@@ -127,11 +127,11 @@
 - [ ] Bot gate sampling (S, optional): `BotStyle::normals` is keyed by (seed, note id, sub) and not by song, so one unlucky aim roll repeats in every song that has that note id (0x5eed: #142 pip 2, #217 pip 1). Add the song to the key for independent samples; the Hard and Expert floors then need re-measuring.
 - [ ] Pause during the ending (review w1 18:30 #5, S): focus loss in the last 1.5 s of a failed run is now ignored, so the music finishes sinking and Results with its outro can start behind the system menu. If the owner notices it, freeze `end_t` while unfocused instead.
 ## In progress
-- [ ] Claude worker 3 (lw3) 2026-12-18 22:45 — ENDLESS screenshot of a late drop (the dark red lost part of the life bar).
 - [ ] Claude worker 2 (lw2) 2026-12-18 22:25 — XR runtime job, first session: a fresh profile through CALIBRATE by a player with a known lag, the staged TUTORIAL, FIRE = GRIP and a whole song to its results, with the profile and replay read back from disk.
 - [ ] Claude worker 4 (lw4) 2026-12-18 22:25 — PLAYERS: four player slots on one headset, each with its own profile, settings, calibration and replays (title chip, one icon-led page, host switch). Touches `game/src/menu.rs` (title), new `game/src/menu/players.rs`, `xr_app.rs` profile loading.
 - [ ] Claude worker 6 2026-12-18 — Review of the 16:36-16:53 commits (autoplay, judge overlay, chart preview, mines/targets, hold beam, seated recentre) and fixes.
 ## Done
+- [x] Claude worker 3 (lw3) 2026-12-18 — ENDLESS: a recentre asked for in mid-run happens at the next change of drop; picture of a late drop (`endless-late.png`), where the lost part of the life bar reads clearly.
 - [x] Claude worker 3 (lw3) 2026-12-18 — [Review](docs/reviews/claude-w3-20261218-2225.md) of ENDLESS, REWARDS previews and eye scale: four ENDLESS fixes (a controller lost at a change, a pause on the same frame, points kept on QUIT, arena after a recentre).
 - [x] Astra (2026-12-18 22:20) — [Review](docs/reviews/astra-20261218-2220.md), frame-local judgements through audio gaps, controller arming and XR validation and polling checks.
 - [x] Claude worker 5 (lw5) 2026-12-18 — REWARDS preview (shell, tracer, arena) and a review of aim plot, AIM ANGLE, controller loss and 1 HAND: one defect fixed (a pause counted as time without tracking).
