@@ -1601,7 +1601,12 @@ mod tests {
             let shot = Shot { hand: 1, pose: HandPose { pos: o, rot: math::quat_look(aim), valid: true }, mono_ns: self.t_ns };
             self.step(&[shot], Some(aim), false);
             assert!(self.app.start_target().is_none(), "step 1 target hit");
+            // Until the lessons start (the target is dropped then), or the
+            // burst is over while the practice track is still building.
             for _ in 0..(START_TARGET_SECS * 90.0) as usize + 2 {
+                if self.app.start_target.is_none() {
+                    break;
+                }
                 self.step(&[], None, false);
             }
         }
@@ -2113,7 +2118,7 @@ mod tests {
         use pulsefire_game::Act;
         let mut rig = Rig::new();
         rig.no_clock = true;
-        rig.press(Act::Tutorial);
+        rig.start_tutorial();
         assert_eq!(rig.app.screen(), Screen::Playing);
         let mut frames = 0;
         while rig.app.screen() == Screen::Playing && frames < 400 {
