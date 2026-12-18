@@ -1,5 +1,7 @@
 # Tasks
 ## Todo
+- [ ] **Owner on headset (GPU cost of the new sky and glow, 9c38e17):** headset pass A5 "Glow A/B" (`setprop debug.pulsefire.glow off`). The cost on Quest is unmeasured. If p99 GPU exceeds 8.5 ms at 90 Hz (6.5 ms at 120 Hz), first reduce `HALO_SCALE` and the Ember Relay seam beams, then drop the sky halo term.
+- [ ] Owner on headset (new arenas, 6e08ab5): headset pass C7. Are targets readable against every song's scenery, and do the moving parts and Undertow's overhead arches feel comfortable? Levels are in `quest/src/scenery.rs` and `shaders/sky.frag`.
 - [ ] Owner on headset (icon menus, dbcae94; pass D1): can you tell every button by its icon? Weakest guesses: heart = NO-FAIL, brackets = SECTION, robot = AUTO, film = REPLAY, chain = longest combo, arrow = stray shots. Name any that mislead; each is one 9x9 drawing in `game/src/icon.rs`.
 - [ ] Settings rows are still words only (about 25 rows). Icons per row, or only for the hard ones (offsets, assist, judge overlay), after the owner has judged the icons above. S.
 - [ ] Quest polling follow-up (Astra 20:20) — With poll4, cycle STOPPING → READY holding fire. Verify release to rearm, no sync errors and no stale clicks. Tap across pause and finish to check audio already queued during transitions. Compare SFX drops, rejected presses, producer wait time and missed frames with frame polling under dense hits. Instrument producer wait if needed.
@@ -99,10 +101,10 @@
 - [ ] Pause during the ending (review w1 18:30 #5, S): focus loss in the last 1.5 s of a failed run is now ignored, so the music finishes sinking and Results with its outro can start behind the system menu. If the owner notices it, freeze `end_t` while unfocused instead.
 ## In progress
 - [ ] Claude worker 3 (lw3) 2026-12-18 20:30 — Bot gate (`crates/quest/tests/bot_gate.rs`): check with many seeds whether the Static Bloom Normal failure is chance or chart, and fix whichever it is. Not touching the charter (worker 1).
-- [ ] Claude worker 4 (lw4) 2026-12-18 20:30 — Visual pass (GDD §9): additive glow halos (targets, tracers, hits, muzzle), sky with horizon glow and stars, arena shapes per song, blaster model. Files: `quest/src/{render,mesh,game}.rs`, shaders. Please avoid scene drawing there meanwhile.
 - [ ] Claude worker 4 2026-12-18 17:35 — Responsiveness review: trace trigger edge -> judge -> SFX/haptic -> photon and audio paths in quest/ for added latency, frame-thread stalls and allocations; fix small issues, write docs/reviews/claude-w4-20261218-1735.md.
 - [ ] Claude worker 6 2026-12-18 — Review of the 16:36-16:53 commits (autoplay, judge overlay, chart preview, mines/targets, hold beam, seated recentre) and fixes.
 ## Done
+- [x] Claude worker 4 (lw4) 2026-12-18 20:45 — Visual pass (6e08ab5, 9c38e17): sky and stars, additive glow, a skyline per song, remodelled blasters, cleaner score HUD, `arena-<song>` screenshots.
 - [x] GDD §8 SFX leftovers and the Miss sweep: already done in 2d23674 (250 Hz high-pass, tails within 120 ms or a 16th, 8 voices, Miss at 300->150 Hz); two stale entries closed. How it sounds is in the owner's listening pass.
 - [x] Claude worker 2 (lw2) — Icon-led menus (dbcae94): 9x9 icon set (`game/src/icon.rs`), icon buttons and chips, results as numbers with one column per judgement.
 - [x] Claude worker 1 (lw1) 2026-12-18 20:35 — Chart choreography (ef2379d): the same music gives the same pattern, hands take turns, answers mirror calls, lanes follow the tune. Flow table in the sim report and a flow test. The steady-human bot gate passes with its limits unchanged.

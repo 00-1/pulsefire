@@ -44,6 +44,7 @@ Decides: whether 120 Hz becomes the default, whether the frame thread or the aud
    - `grows` in the `audio state` line should stay 0. If it rises, note when you heard clicks, and whether they stopped after the `audio xruns ...: buffer A -> B` warning.
    - **Faster trigger A/B.** `adb shell setprop debug.pulsefire.input poll4`, restart the app and play the same song, tapping at no particular rhythm for a while. Send the `input poll 4 ms: ...` and `perf` lines. Keep refresh fixed. Compare edge->sync p50 and p99, edge corrections and missed frames with polling off. Send the last cumulative presses and polls arrays per run. Empty poll bins mean no coverage. Repeat with poll2 if coverage is narrow. Do shots click sooner, and does everything else (holds, menus, haptics) still behave? Reset with `setprop debug.pulsefire.input off` and restart.
 5. **Foveation A/B.** `adb shell setprop debug.oculus.foveation.level 0`, then restart the app and play the same song once more. Send that `perf` line. Did the default run (fov 2) look blurred at the arena edges or on the HUD? Afterwards reboot the headset (this clears `debug.` properties) so the rest of the session runs the default foveation.
+   - **Glow A/B** (new sky and glow passes). Play Ember Relay once as installed, then `adb shell setprop debug.pulsefire.glow off`, restart the app and play it again. Send the GPU p50/p99 and missed frames from both `perf` lines. Then `setprop debug.pulsefire.glow on` and restart.
 6. **Feel of a hit.** In one song, shoot only on beats you are sure of. Do shot sound, haptic and flash feel instant and tight together, or does the sound feel loose or late? (This, with the `edge->sync` spread from step 4, decides the "hit sound onset jitter" line.)
 
 Closes: Quest device check, Quest profiling, thread settings, perf 90/120, `cb` check, foveation A/B, tutorial step 1, tutorial follow-ups, hit sound onset jitter (data).
@@ -97,6 +98,8 @@ Decides: the open tuning calls (Expert pip radius, TUBE_RADIUS 0.30 m, HOLD_ONSE
    - Do far-out targets read against the darkest arenas, and does the brighten in the last 0.5 s with the closing ring help timing?
    - Is a mine (dark spike, purple rim, no closing ring) clearly "do not shoot" next to lavender Pulse targets?
    - In First Light, the rims flash on every kick in a drop and the arena goes calm in a break. Is tempo still readable in the break?
+   - **New arenas.** Each song has its own sky and skyline. SONG SELECT shows each one behind the menu as you step through. In which songs is a target hard to pick out against the scenery? Is any sky too bright, or does it show bands? Do the moving parts (embers, lanterns, Parallax slabs) or the overhead arches in Undertow feel uncomfortable?
+   - **Glow.** Do halos help you see what to shoot? Is the muzzle flash too bright near your hands?
 8. **Count-in.** Pause and RESUME mid-song. Are the 4 clicks and the 4-3-2-1 ring clear, without hiding the first targets?
 9. **Fail on purpose** (Expert, don't shoot). Targets and tubes should shrink away in 0.8 s while the music sweeps down. Results show FAILED.
 10. **Easy lean.** Play an Easy song with DOMINANT HAND RIGHT, then LEFT. Targets sit 6° toward that side. Noticeable? Helpful? (Options: 12°, or off.)
