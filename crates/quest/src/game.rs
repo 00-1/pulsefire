@@ -269,6 +269,7 @@ pub struct Play {
     /// Display-clock seconds of the latest combo milestone / combo break.
     combo_swell: f64,
     combo_break: f64,
+    mine_hit: f64,
     pub(crate) milestone_key: u32,
     rate: u32,
     pub title: String,
@@ -299,6 +300,7 @@ impl Play {
             fx: Vec::with_capacity(MAX_FX),
             combo_swell: f64::MIN,
             combo_break: f64::MIN,
+            mine_hit: f64::MIN,
             milestone_key: SfxCmd::milestone_key(&chart.song),
             rate,
             title: chart.title.clone(),
@@ -566,6 +568,7 @@ impl Play {
                 }
             }
             Judgement::MineHit => {
+                self.mine_hit = t;
                 self.push_fx(Fx { kind: FxKind::Shock { radius: 1.6, secs: 0.3 }, pos: p, t0: t, colour: [0.5, 0.1, 0.6] });
             }
             _ => {}
@@ -628,7 +631,9 @@ impl Play {
     pub fn build_scene(&self, frame: i64, t: f64, beat: f64, hands: &[HandPose; 2], scene: &mut Scene) {
         let calm = self.view.reduce_motion;
         let pulse = if calm { 0.0 } else { (-(beat.rem_euclid(1.0) as f32) * 7.0).exp() };
-        arena(scene, if calm { 0.0 } else { beat }, pulse);
+        // Restore saturation over the mine shockwave's lifetime.
+        let fade = if calm { 0.0 } else { (1.0 - (t - self.mine_hit) / 0.3).clamp(0.0, 1.0) as f32 };
+        arena(scene, if calm { 0.0 } else { beat }, pulse, fade);
 
         // Targets, back to front is unnecessary (opaque + depth test).
         let rate = self.rate as f32;
@@ -831,7 +836,7 @@ impl Play {
 pub fn ambient_scene(scene: &mut Scene, t: f64, beat: Option<f64>, hands: &[HandPose; 2], reduce_motion: bool) {
     let b = if reduce_motion { 0.0 } else { beat.unwrap_or(t * 0.5) };
     let pulse = if reduce_motion { 0.0 } else { (-(b.rem_euclid(1.0) as f32) * 7.0).exp() * if beat.is_some() { 1.0 } else { 0.35 } };
-    arena(scene, b, pulse);
+    arena(scene, b, pulse, 0.0);
     for (h, hp) in hands.iter().enumerate() {
         if hp.valid {
             blaster(scene, hp, if h == 0 { LEFT_COLOUR } else { RIGHT_COLOUR }, 0.0, 0.0);
@@ -859,10 +864,17 @@ fn hands_mid(h: &[HandPose; 2]) -> [f32; 3] {
     }
 }
 
-fn arena(scene: &mut Scene, beat: f64, pulse: f32) {
+fn arena(scene: &mut Scene, beat: f64, pulse: f32, fade: f32) {
+    let tint = |rgb: [f32; 3]| {
+        let grey = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+        rgb.map(|v| v * (1.0 - fade) + grey * fade)
+    };
     // Cross lines scroll one spacing per beat towards the player: tempo you can see.
     let scroll = beat.rem_euclid(1.0) as f32 * 1.5;
-    let c = ARENA_COLOUR;
+    let [r, g, b] = ARENA_COLOUR;
+    let pillar = tint([r * 0.6, g * 0.6, b]);
+    let rim = tint([r, g + 0.2, 1.0]);
+    let c = tint(ARENA_COLOUR);
     // Floor grid, 1 m pitch, fading with distance via fog in the shader.
     for i in -12..=12 {
         let f = i as f32;
@@ -873,7 +885,7 @@ fn arena(scene: &mut Scene, beat: f64, pulse: f32) {
         scene.push(MeshId::Cube, [0.0, 0.0, -6.0 + f * 1.5 + scroll], [26.0, 0.004, w], QUAT_ID, [c[0], c[1], c[2], g]);
     }
     // Beat sun: concentric rings on the horizon that flare on every beat.
-    let sun = [1.0, 0.35, 0.6];
+    let sun = tint([1.0, 0.35, 0.6]);
     for (k, rad) in [11.0f32, 8.5, 6.0].into_iter().enumerate() {
         let g = (0.25 + 0.75 * pulse) * (1.0 - 0.2 * k as f32);
         scene.push(MeshId::Ring, [0.0, 16.0, -48.0], [rad, rad, 1.0], QUAT_ID, [sun[0], sun[1], sun[2], g]);
@@ -887,13 +899,13 @@ fn arena(scene: &mut Scene, beat: f64, pulse: f32) {
         let pos = [ang.sin() * rad, h * 0.5 - 0.5, -ang.cos() * rad];
         let q = math::quat_axis_angle([0.0, 1.0, 0.0], -ang + 0.3 * hash01(k));
         let glow = 0.08 + 0.35 * pulse * hash01(k * 13 + 1);
-        scene.push(MeshId::Cube, pos, [1.6, h, 1.6], q, [c[0] * 0.6, c[1] * 0.6, c[2], glow]);
+        scene.push(MeshId::Cube, pos, [1.6, h, 1.6], q, [pillar[0], pillar[1], pillar[2], glow]);
         scene.push(
             MeshId::Cube,
             [pos[0], h - 0.4, pos[2]],
             [1.7, 0.06, 1.7],
             q,
-            [c[0], c[1] + 0.2, 1.0, 0.5 + 0.5 * pulse],
+            [rim[0], rim[1], rim[2], 0.5 + 0.5 * pulse],
         );
     }
 }
@@ -1026,6 +1038,30 @@ mod tests {
     fn play() -> Play {
         let song = Song::generate(find("first-light").unwrap());
         Play::new(&song.chart(Difficulty::Normal), RATE, [0.0, 1.6, 0.0])
+    }
+
+    #[test]
+    fn mine_desaturates_arena_briefly_unless_motion_reduced() {
+        let mut chart = Song::generate(find("first-light").unwrap()).chart(Difficulty::Normal);
+        chart.notes.truncate(1);
+        chart.notes[0].kind = NoteKind::Mine;
+        let mut p = Play::new(&chart, RATE, [0.0, 1.6, 0.0]);
+        let frame = p.judge.targets()[0].frame;
+        let mut cues = Vec::new();
+        p.shoot(frame, Hand::Left, aim_at(&p, 0, frame), 1.0, &mut cues);
+        p.update(frame + 10, 1.0, &mut cues);
+        let grid = |p: &Play, t| {
+            let mut scene = Scene::default();
+            p.build_scene(frame, t, 0.0, &[HandPose::default(); 2], &mut scene);
+            scene.lists[MeshId::Cube as usize][0].color
+        };
+        let grey = grid(&p, 1.0);
+        assert_eq!(grey[0], grey[2]);
+        let mid = grid(&p, 1.15);
+        assert!((mid[2] - mid[0] - 0.225).abs() < 0.001);
+        assert_eq!(grid(&p, 1.31)[..3], ARENA_COLOUR);
+        p.view.reduce_motion = true;
+        assert_eq!(grid(&p, 1.0)[..3], ARENA_COLOUR);
     }
 
     /// Aim a hand straight at a target as it will be at `frame`.
