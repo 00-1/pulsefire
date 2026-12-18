@@ -406,6 +406,18 @@ impl Renderer {
 
 }
 
+/// One of every mesh in front of the eyes, so drawing it uses every pipeline.
+/// For a draw nobody sees, before the first frame.
+pub fn warm_scene() -> Scene {
+    let mut scene = Scene::default();
+    for (m, list) in scene.lists.iter_mut().enumerate() {
+        // Dim on purpose; the sky reads these as its colours and sun direction.
+        let x = m as f32 - MESH_COUNT as f32 / 2.0;
+        list.push(Instance { pos: [x, 0.0, -5.0, 0.0], scale: [1.0, 1.0, 1.0, 0.0], rot: [0.0, 0.0, 0.0, 1.0], color: [0.0, 0.0, -1.0, 0.0] });
+    }
+    scene
+}
+
 /// Dropping the renderer destroys its pipeline and buffers: the GPU must be
 /// done with them (queue idle) and the device must still exist.
 impl Drop for Renderer {
@@ -661,4 +673,18 @@ unsafe fn make_pipeline(d: &ash::Device, render_pass: vk::RenderPass, layout: vk
 fn spirv(bytes: &[u8]) -> Vec<u32> {
     assert!(bytes.len() % 4 == 0);
     bytes.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_warm_up_draws_with_every_pipeline() {
+        let scene = warm_scene();
+        for pass in [Pass::Opaque, Pass::Sky, Pass::Glow] {
+            assert!((0..MESH_COUNT).any(|m| pass_of(m) == pass && !scene.lists[m].is_empty()), "{pass:?}");
+        }
+        assert!(scene.lists.iter().all(|l| l.len() == 1));
+    }
 }

@@ -23,7 +23,7 @@ use crate::app::{self, App, Host, Input, PlaySpace, Shot};
 use crate::audio_out::{self, AudioOut};
 use crate::game::{Cue, HandPose, Scene};
 use crate::math;
-use crate::render::{Renderer, Targets};
+use crate::render::{warm_scene, Renderer, Targets};
 use crate::transport::Request;
 use crate::transport::FakeClock;
 use pulsefire_game::Profile;
@@ -845,6 +845,14 @@ unsafe fn run_vulkan(
                 Err(e) => return Err(e),
             });
             log::info!("swapchain ready in {:.1} ms", t0.elapsed().as_secs_f64() * 1e3);
+            // The driver's first-use work happens here too, in a draw that is
+            // never shown: the first frame would otherwise miss its slots.
+            let t0 = Instant::now();
+            renderer.soft = soft;
+            if let Some(sc) = swapchain.as_mut() {
+                warm_up(&device, queue, cmds[frame], fences[frame], &mut renderer, frame, sc)?;
+            }
+            log::info!("warm-up draw in {:.1} ms", t0.elapsed().as_secs_f64() * 1e3);
         }
         let fs = frame_wait.wait().map_err(xe("wait frame"))?;
         // CPU frame time: from the frame wait returning to the end-frame call.
@@ -1785,6 +1793,35 @@ unsafe fn make_swapchain(
         .collect();
     let targets = renderer.make_targets(&images, &[], resolution)?;
     Ok(Swapchain { handle, resolution, targets, fov_level: None })
+}
+
+/// Draw every pipeline once into a swapchain image and wait for the GPU. The
+/// image is released but never submitted as a layer, so nobody sees it.
+///
+/// # Safety
+/// `slot`'s command buffer and fence must be idle (fence signalled).
+unsafe fn warm_up(
+    device: &ash::Device,
+    queue: vk::Queue,
+    cmd: vk::CommandBuffer,
+    fence: vk::Fence,
+    renderer: &mut Renderer,
+    slot: usize,
+    sc: &mut Swapchain,
+) -> Res<()> {
+    let image = sc.handle.acquire_image().map_err(xe("warm-up acquire"))? as usize;
+    sc.handle.wait_image(xr::Duration::INFINITE).map_err(xe("warm-up wait"))?;
+    device
+        .begin_command_buffer(cmd, &vk::CommandBufferBeginInfo::default().flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT))
+        .map_err(xe("warm-up begin"))?;
+    let fov = xr::Fovf { angle_left: -0.8, angle_right: 0.8, angle_up: 0.8, angle_down: -0.8 };
+    let eye = eye_matrix(&xr::View { pose: xr::Posef::IDENTITY, fov });
+    renderer.record(cmd, slot, &sc.targets, image, &warm_scene(), &[eye, eye], CLEAR);
+    device.end_command_buffer(cmd).map_err(xe("warm-up end"))?;
+    device.reset_fences(&[fence]).map_err(xe("warm-up fence reset"))?;
+    device.queue_submit(queue, &[vk::SubmitInfo::default().command_buffers(&[cmd])], fence).map_err(xe("warm-up submit"))?;
+    sc.handle.release_image().map_err(xe("warm-up release"))?;
+    device.wait_for_fences(&[fence], true, u64::MAX).map_err(xe("warm-up fence"))
 }
 
 fn xr_ok(what: &'static str, r: xr::sys::Result) -> Res<()> {
