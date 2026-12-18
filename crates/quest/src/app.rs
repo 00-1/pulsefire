@@ -247,7 +247,7 @@ struct ReplayLoad {
 /// exactly the recorded best: a stale file would race the wrong run.
 fn best_pace(last: Option<Replay>, read: ReplayReader, prep: &Prepared, diff: Difficulty, rate: u32, best: u64) -> Option<Pace> {
     let race = |mut r: Replay| {
-        let chart = prep.run_chart(diff, Modifier::from_flags(r.header.flags));
+        let chart = prep.replay_chart(diff, &r.header);
         if r.header.rate != rate {
             return None;
         }
@@ -1500,7 +1500,7 @@ impl App {
         }
         match res {
             // The charter is deterministic; a different hash means the chart changed since.
-            Ok(r) if r.header.chart_hash == load.prep.run_chart(load.diff, Modifier::from_flags(r.header.flags)).hash() && r.header.rate == self.rate => {
+            Ok(r) if r.header.chart_hash == load.prep.replay_chart(load.diff, &r.header).hash() && r.header.rate == self.rate => {
                 self.last_run = Some(LastRun { song: load.song, diff: load.diff, prep: load.prep, replay: r, auto: load.auto });
                 self.command(Command::WatchReplay, host, head);
             }
@@ -1607,6 +1607,7 @@ impl App {
                 self.start_facing = StartFacing::Idle;
                 self.perf.reset_judgements();
                 let modifier = self.fe.run_modifier();
+                let hand = self.fe.profile.settings.dominant_hand();
                 let (prep, mut play, tut) = if is_tutorial {
                     let prep = ready;
                     let t = Tutorial::new();
@@ -1615,13 +1616,13 @@ impl App {
                     (prep, play, Some(t))
                 } else {
                     let prep = ready;
-                    let play = Play::with_arena(&prep.run_chart(difficulty, modifier), self.rate, arena_of(&self.fe.profile, head));
+                    let play = Play::with_arena(&prep.run_chart(difficulty, modifier, hand), self.rate, arena_of(&self.fe.profile, head));
                     (prep, play, None)
                 };
                 // Section practice: only the section's notes, looped.
                 let practice = section.filter(|_| tut.is_none()).and_then(|i| pulsefire_game::practice::sections(prep.spec.id).get(usize::from(i)).cloned());
                 let section = practice.map(|s| {
-                    let chart = pulsefire_game::practice::section_chart(&prep.run_chart(difficulty, modifier), &s);
+                    let chart = pulsefire_game::practice::section_chart(&prep.run_chart(difficulty, modifier, hand), &s);
                     play = Play::with_arena(&chart, self.rate, play.judge.arena);
                     SectionLoop::new(&prep, &chart, &s, play.judge.approach_frames(), self.rate)
                 });
@@ -1766,11 +1767,12 @@ impl App {
                 let arena = Arena { assist: false, ..arena_of(&self.fe.profile, head) };
                 let rate = self.rate;
                 let worker_prep = prep.clone();
-                // MIRROR and FADE show what the modifier does.
+                // MIRROR, FADE and 1 HAND show what the modifier does.
                 let modifier = self.fe.chosen_modifier();
+                let hand = self.fe.profile.settings.dominant_hand();
                 let (tx, rx) = std::sync::mpsc::sync_channel(1);
                 let spawned = std::thread::Builder::new().name("autoplay".into()).spawn(move || {
-                    let mut replay = pulsefire_core::autoplay::replay(&worker_prep.run_chart(difficulty, modifier), rate, arena);
+                    let mut replay = pulsefire_core::autoplay::replay(&worker_prep.run_chart(difficulty, modifier, hand), rate, arena);
                     replay.header.flags |= modifier.flag();
                     let _ = tx.send(Ok(LoadedReplay::from(replay)));
                 });
@@ -1785,7 +1787,7 @@ impl App {
             Command::WatchReplay => {
                 if let Some(lr) = &self.last_run {
                     let modifier = Modifier::from_flags(lr.replay.header.flags);
-                    let mut play = Play::with_arena(&lr.prep.run_chart(lr.diff, modifier), self.rate, lr.replay.header.arena());
+                    let mut play = Play::with_arena(&lr.prep.replay_chart(lr.diff, &lr.replay.header), self.rate, lr.replay.header.arena());
                     play.set_modifier(modifier);
                     play.view = view_of(&self.fe.profile, lr.prep.spec.id);
                     play.tune(&lr.prep.hit_notes);
@@ -3550,6 +3552,47 @@ mod tests {
 
         // Song select's REPLAY of that best: the file is for the mirrored chart.
         rig.press(Act::ToSongSelect);
+        rig.press(Act::WatchBest);
+        let mut watched = None;
+        frames = 0;
+        while rig.app.screen() == Screen::Replay && frames < 90 * 240 {
+            rig.held = [false; 2];
+            rig.step(&[], None, false);
+            if rig.app.run.is_none() {
+                // The file is read on a worker thread.
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            frames += 1;
+            watched = rig.app.run.as_ref().map(|r| r.play.score.score).or(watched);
+        }
+        assert_eq!(watched, Some(played.score));
+    }
+
+    #[test]
+    fn one_hand_plays_the_dominant_hand_alone_and_watches_after_it_changes() {
+        use pulsefire_core::chart::NoteKind;
+        use pulsefire_game::Act;
+        let mut rig = Rig::new();
+        rig.app.fe.profile.settings.set(Key::DominantHand, 0);
+        rig.press(Act::Play);
+        while rig.app.fe.chosen_modifier() != Modifier::OneHand {
+            rig.press(Act::Mods);
+        }
+        rig.press(Act::Start);
+        let kinds = |rig: &Rig| rig.app.run.as_ref().unwrap().play.judge.targets().iter().map(|t| t.kind).collect::<Vec<_>>();
+        assert!(kinds(&rig).iter().all(|&k| matches!(k, NoteKind::Left | NoteKind::Mine)));
+        let mut frames = 0;
+        while rig.app.run.is_some() && frames < 90 * 240 {
+            let (shots, aim) = rig.bot();
+            rig.step(&shots, aim, false);
+            frames += 1;
+        }
+        let (played, progress) = rig.app.fe.result().unwrap().clone();
+        assert!(played.cleared() && played.full_combo, "{played:?}");
+        assert_eq!(progress.medal, Some(Modifier::OneHand));
+        // The saved run is the left hand's, also once the setting is RIGHT.
+        rig.press(Act::ToSongSelect);
+        rig.app.fe.profile.settings.set(Key::DominantHand, 1);
         rig.press(Act::WatchBest);
         let mut watched = None;
         frames = 0;

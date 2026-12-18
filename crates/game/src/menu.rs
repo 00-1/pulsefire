@@ -55,7 +55,7 @@ pub enum Act {
     NextSong,
     Diff(Difficulty),
     NoFail,
-    /// Song select: cycle the run modifier (none, MIRROR, FADE, 1 LIFE).
+    /// Song select: cycle the run modifier (none, MIRROR, FADE, 1 LIFE, 1 HAND).
     Mods,
     /// Song select: cycle the practice tempo (x1.00 -> x0.90 -> x0.75).
     Tempo,
@@ -382,6 +382,7 @@ fn modifier_look(m: Modifier) -> (Icon, &'static str) {
         Modifier::Mirror => (Icon::Mirror, "MIRROR"),
         Modifier::Fade => (Icon::Fade, "FADE"),
         Modifier::OneLife => (Icon::OneLife, "1 LIFE"),
+        Modifier::OneHand => (Icon::OneHand, "1 HAND"),
     }
 }
 const NPS_ROW_Y: f32 = 0.045;
@@ -3115,13 +3116,13 @@ mod tests {
         // Every medal there can be: the widest count, beside the widest stars.
         for s in 0..12 {
             for diff in Difficulty::ALL {
-                d.fe.profile.add_medals(&format!("song-{s}"), diff, 7);
+                d.fe.profile.add_medals(&format!("song-{s}"), diff, 15);
             }
         }
         for calibrate in [false, true] {
             d.fe.set_calibration_enabled(calibrate, 48_000);
             let l = d.fe.title_layout();
-            assert!(medal(&l) && l.labels.iter().any(|x| x.text == "144"));
+            assert!(medal(&l) && l.labels.iter().any(|x| x.text == "192"));
             assert_no_collisions(&l, "title with medals");
         }
     }
@@ -4012,7 +4013,7 @@ mod tests {
             mods.insert(pick.modifier.medal_bit());
             last = pick.song;
         }
-        assert_eq!((songs_seen.len(), mods.len()), (4, 4), "every unlocked song and modifier comes up");
+        assert_eq!((songs_seen.len(), mods.len()), (4, 5), "every unlocked song and modifier comes up");
         // A clock set far ahead and then corrected starts over.
         d.fe.set_day(20_000);
         assert_eq!(d.fe.profile.daily.as_ref().map(|x| x.day), Some(20_000));

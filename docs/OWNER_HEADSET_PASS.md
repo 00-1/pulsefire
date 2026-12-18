@@ -164,6 +164,9 @@ Closes: menus pass, settings tabs, carousel, results/song select pass, AUTO, cha
 
 15. **Aim.** Play a Normal song. Results show two small discs left of the grade, left hand above right: lit squares are where your shots passed the target, the white dot is the average. Is that understood without words? Then SETTINGS > INPUT > AIM ANGLE: raise and lower it and watch the pointer. Does some value let you point where you expect without bending the wrist, and is ±30 in steps of 1 right? Play again: the dot should sit nearer the middle. The log's `run end` line has the averages (`aim_l`, `aim_r`).
 
+16. **RECORDS** (title, bottom left). Every song and difficulty with its best grade; gold is a full combo. Are the cells easy to point at (0.165 x 0.06 m)? A press should open that chart.
+17. **1 HAND** (song select, MOD chip). Set DOMINANT HAND, choose 1 HAND and put the other controller down. Play Normal, then Hard. Is every target comfortably reachable, and is it still fun, or too sparse or too fast? Does a song play through with the second controller asleep?
+
 ## E. Recentre, lifecycle and fire modes (10 min)
 
 1. **Recentre.**

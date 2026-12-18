@@ -154,4 +154,32 @@ mod tests {
         // The practice track wears First Light's palettes.
         assert_eq!(arena_palette(ARENA_PURE, "first-light-practice"), arena_palette(ARENA_PURE, "first-light"));
     }
+
+    /// 1 HAND (`Chart::one_handed`) on the real charts: playable, and still
+    /// a song's worth of notes.
+    #[test]
+    fn every_chart_has_a_one_handed_version() {
+        use pulsefire_core::chart::{Difficulty, Hand, NoteKind};
+        use pulsefire_core::modifier::one_hand_reaches;
+        std::thread::scope(|s| {
+            for spec in pulsefire_audio::song::CATALOGUE.iter().filter(|s| !s.tutorial) {
+                s.spawn(move || {
+                    let song = pulsefire_audio::song::Song::generate(*spec);
+                    for d in Difficulty::ALL {
+                        let full = song.chart(d);
+                        for hand in [Hand::Left, Hand::Right] {
+                            let o = full.one_handed(hand);
+                            o.validate().unwrap();
+                            let shots: Vec<_> = o.notes.iter().filter(|n| n.kind != NoteKind::Mine).collect();
+                            assert!(shots.iter().all(|n| n.kind.accepts(hand) && n.kind != NoteKind::Any));
+                            assert!(shots.windows(2).all(|w| one_hand_reaches(w[0], w[1], &o.tempo, d)), "{} {d:?}", spec.id);
+                            let of = full.notes.iter().filter(|n| n.kind != NoteKind::Mine).count();
+                            println!("{:16} {d:?} {hand:?}: {} of {of}", spec.id, shots.len());
+                            assert!(shots.len() * 10 >= of * 3, "{} {d:?} keeps {} of {of}", spec.id, shots.len());
+                        }
+                    }
+                });
+            }
+        });
+    }
 }

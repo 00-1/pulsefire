@@ -12,8 +12,9 @@ use std::sync::{Arc, Mutex};
 
 use pulsefire_audio::mixer::FrameEvent;
 use pulsefire_audio::song::{HitNotes, Section, Song, SongSpec, CATALOGUE};
-use pulsefire_core::chart::{Chart, Difficulty};
+use pulsefire_core::chart::{Chart, Difficulty, Hand};
 use pulsefire_core::modifier::Modifier;
+use pulsefire_core::replay::ReplayHeader;
 use pulsefire_core::tempo::{TempoChange, TempoMap, PPQ};
 
 pub struct Prepared {
@@ -106,13 +107,25 @@ impl Prepared {
         &self.charts[d as usize]
     }
 
-    /// The chart a run with modifier `m` plays: mirrored for MIRROR.
-    pub fn run_chart(&self, d: Difficulty, m: Modifier) -> Cow<'_, Chart> {
-        if m == Modifier::Mirror {
-            Cow::Owned(self.chart(d).mirrored())
-        } else {
-            Cow::Borrowed(self.chart(d))
+    /// The chart a run with modifier `m` plays: mirrored for MIRROR, for
+    /// `hand` (the dominant one) alone for 1 HAND.
+    pub fn run_chart(&self, d: Difficulty, m: Modifier, hand: Hand) -> Cow<'_, Chart> {
+        match m {
+            Modifier::Mirror => Cow::Owned(self.chart(d).mirrored()),
+            Modifier::OneHand => Cow::Owned(self.chart(d).one_handed(hand)),
+            _ => Cow::Borrowed(self.chart(d)),
         }
+    }
+
+    /// The chart a replay was played on, whichever hand a 1 HAND run was
+    /// for. The caller still checks the hash: the chart may have changed.
+    pub fn replay_chart(&self, d: Difficulty, h: &ReplayHeader) -> Cow<'_, Chart> {
+        let m = Modifier::from_flags(h.flags);
+        let right = self.run_chart(d, m, Hand::Right);
+        if m == Modifier::OneHand && right.hash() != h.chart_hash {
+            return self.run_chart(d, m, Hand::Left);
+        }
+        right
     }
 
     /// Song frame of beat `b`. Beats before the song keep its opening tempo.

@@ -58,7 +58,9 @@ pub const FLAG_LEAN_RIGHT: u32 = 16;
 pub const FLAG_MIRROR: u32 = 32;
 pub const FLAG_FADE: u32 = 64;
 pub const FLAG_ONE_LIFE: u32 = 128;
-const MOD_MASK: u32 = FLAG_MIRROR | FLAG_FADE | FLAG_ONE_LIFE;
+/// `chart_hash` tells which hand the chart was made for.
+pub const FLAG_ONE_HAND: u32 = 256;
+const MOD_MASK: u32 = FLAG_MIRROR | FLAG_FADE | FLAG_ONE_LIFE | FLAG_ONE_HAND;
 const LEAN_MASK: u32 = FLAG_LEAN_LEFT | FLAG_LEAN_RIGHT;
 const KNOWN_FLAGS: u32 = FLAG_NO_FAIL | FLAG_SEATED | FLAG_ASSIST | LEAN_MASK | MOD_MASK;
 const RECORD_BYTES: usize = 34;

@@ -35,6 +35,7 @@ fn modifier_name(m: Modifier) -> &'static str {
         Modifier::Mirror => "mirror",
         Modifier::Fade => "fade",
         Modifier::OneLife => "1life",
+        Modifier::OneHand => "1hand",
     }
 }
 
