@@ -31,6 +31,7 @@
 ## In progress
 - [ ] Claude worker 1 (2026-12-18 18:30) — Harness as a regression gate: every song's Normal chart with the two-handed bot in the Quest host tests; assert full combo, 0 strays, 100% accuracy. Touches quest harness.rs + CI.
 - [ ] Astra (2026-12-18) — Quest hold timing: preserve release → press → release across 200 ms anchor gaps, test offsets, pause rewind and replay.
+- [ ] Claude worker 2 (2026-12-18 13:50) — Tutorial step 1 (GAME_DESIGN §7): one big untimed target straight ahead before Pulse; shooting it recentres the arena (head yaw/height) and starts the lessons. Touches game tutorial.rs + quest app.rs tutorial start.
 - [ ] Claude worker 6 (2026-12-18 18:00) — Quest replay latency: WatchBest file read + decode off the XR frame thread (loading state, cancel on any trigger/back), no pose-track clone; test a cold load and a cancelled load. Touches quest app.rs replay paths.
 ## Done
 - [x] Claude worker 6 (2026-12-18) — Calibration polish: intros are a demonstration (square lit on the 100 BPM tap beat, trigger pip blinks just after) with one label (`CLICK > TRIGGER`, `FLASH > TRIGGER`, `SHOOT X8`); route chip (SPEAKER/WIRED/BT/USB) bottom right on every calibration screen, orange while uncalibrated; a route change mid-song (stream disconnect -> suspend -> reopen) shows NEW AUDIO + route + CALIBRATE beside the pause menu, which ends the run and returns to song select after calibrating. CI-verified (menu + full-app tests, screenshots 15/16).
