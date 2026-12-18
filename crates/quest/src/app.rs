@@ -2670,6 +2670,46 @@ mod tests {
     }
 
     #[test]
+    fn assisted_section_passes_set_no_practice_best() {
+        use pulsefire_game::{practice, Act};
+        let mut rig = Rig::new();
+        rig.app.fe.profile.settings.set(Key::Assist, 1);
+        rig.press(Act::Play);
+        let song = rig.app.fe.selected_song();
+        let prep = rig.app.bank.get(song).unwrap();
+        let (idx, sec) = rig.app.fe.sections(song)
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| practice::section_chart(prep.chart(Difficulty::Normal), s).notes.len() >= 8)
+            .min_by_key(|(_, s)| s.bars)
+            .map(|(i, s)| (i, s.clone()))
+            .expect("a section with notes");
+        for _ in 0..=idx {
+            rig.press(Act::Section);
+        }
+        for _ in 0..30 {
+            rig.step(&[], None, false);
+        }
+        rig.press(Act::Start);
+        let (loop_start, loop_end) = {
+            let r = rig.app.run.as_ref().expect("song ready: starts at once");
+            assert!(r.play.judge.arena.assist, "AIM ASSIST reaches the loop");
+            let l = r.section.as_ref().expect("section loop");
+            (l.loop_start, l.loop_end)
+        };
+        for _ in 0..(loop_end - loop_start) / 533 + 30 {
+            let (shots, aim) = rig.bot();
+            rig.step(&shots, aim, false);
+        }
+        let r = rig.app.run.as_ref().unwrap();
+        let l = r.section.as_ref().unwrap();
+        assert!(l.passes >= 1 && l.last.is_some(), "a pass ended and was scored");
+        assert!(!l.last_best);
+        let id = rig.app.fe.songs[song].id;
+        assert_eq!(rig.app.fe.profile.practice_best(id, Difficulty::Normal, sec.start_bar, sec.bars), None, "assisted passes keep no best");
+    }
+
+    #[test]
     fn section_practice_loops_one_section_with_fresh_passes_and_keeps_only_a_practice_best() {
         use pulsefire_game::{practice, Act};
         let mut rig = Rig::new();
