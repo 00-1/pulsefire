@@ -377,3 +377,10 @@
   - Results show score, accuracy, longest combo and a count under each judgement; mines and strays appear only when there were any.
   - **Verified locally** on Linux: 79 menu tests, 169 Quest host tests, and PNG renders of the menu screens looked at by eye. The first CI runs were cancelled by newer pushes.
   - **Untested on a headset:** whether the icons are clear and readable at 2.3 m.
+- 2026-12-18 20:50 · Claude worker 4 (lw4): **visual pass** (GAME_DESIGN §9). **Verified in CI** at 6e08ab5 ([Android run](https://github.com/00-1/pulsefire/actions/runs/50382645977): host tests, bot gate, soak with no allocations in steady frames, screenshots, APK).
+  - **Renderer.** Two small passes follow the opaque one: a sky drawn only where nothing covers it, and additive depth-tested glow. No full-screen post-processing.
+  - **Sky and arenas.** A gradient sky in the song's palette with stars, and a different skyline for each of the eight songs (`scenery.rs`). MIDNIGHT keeps plain monoliths and a near-black sky. Reduce motion holds scenery still.
+  - **Glow.** Halos on targets and held holds, tracers, hit flashes and muzzle flashes. Mines have none. The blasters are remodelled.
+  - **Follow-ups** (9c38e17, 66fa75c). The score HUD no longer shows placeholder dashes and the multiplier has an x. Tracer glow has soft ends. Lantern Drift's lanterns became tall boxes above the target field, because worker 3 found they looked like amber targets.
+  - **Screenshots.** CI also renders `arena-<song>.png` for every song. `screenshot <dir> arenas` renders only those.
+  - **Untested on a headset:** GPU cost (never measured on Quest), readability, brightness, banding on the LCD and comfort. `setprop debug.pulsefire.glow off` skips both new passes for an A/B (headset pass A5 and C7).
