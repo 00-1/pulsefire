@@ -179,6 +179,7 @@ pub fn run(app: AndroidApp) -> Res<()> {
     exts.khr_convert_timespec_time = avail.khr_convert_timespec_time;
     exts.ext_performance_settings = avail.ext_performance_settings;
     exts.khr_android_thread_settings = avail.khr_android_thread_settings;
+    exts.meta_performance_metrics = avail.meta_performance_metrics;
     // Fixed foveation (docs/research/claude5-20261218-foveation.md): all four
     // or none; the Vulkan device feature is checked later.
     let fov_exts = avail.fb_swapchain_update_state && avail.fb_foveation && avail.fb_foveation_configuration && avail.fb_foveation_vulkan;
@@ -417,6 +418,8 @@ unsafe fn run_vulkan(
     let mut views = [xr::View { pose: xr::Posef::IDENTITY, fov: xr::Fovf::default() }; VIEW_COUNT as usize];
     let mut stats_at = Instant::now();
     let mut perf_at = Instant::now();
+    // Runtime-side counters (XR_META_performance_metrics), once the session runs.
+    let mut meta: Option<MetaMetrics> = None;
     let mut hands = hands;
     let mut xr_to_mono: Option<i64> = None;
     // XrTime of the previous xrSyncActions (edge time sanity bounds).
@@ -507,6 +510,9 @@ unsafe fn run_vulkan(
                             }
                             set_perf_levels(instance, &session);
                             set_thread_roles(instance, &session);
+                            if meta.is_none() {
+                                meta = MetaMetrics::start(instance, &session);
+                            }
                         }
                         SessionAction::End => {
                             session.end().map_err(xe("session end"))?;
@@ -885,6 +891,9 @@ unsafe fn run_vulkan(
             perf_at = Instant::now();
             let facts: Option<AudioFacts> = audio.as_ref().map(|a| a.facts());
             log::info!("{}", game.perf.tick(facts).log_line());
+            if let Some(m) = &meta {
+                log::info!("{}", m.line(&session));
+            }
         }
         if stats_at.elapsed() >= STATS_EVERY {
             stats_at = Instant::now();
@@ -1150,6 +1159,102 @@ fn set_perf_levels(instance: &xr::Instance, session: &xr::Session<xr::Vulkan>) {
             (ext.perf_settings_set_performance_level)(session.as_raw(), domain, xr::sys::PerfSettingsLevelEXT::SUSTAINED_HIGH)
         };
         log::info!("perf level {name} sustained-high: {r:?}");
+    }
+}
+
+/// XR_META_performance_metrics: the runtime's own frame and latency
+/// counters (research claude-w2 18:05 latency). Logged once a second as a
+/// `perfmeta` line beside `perf`, for comparison with our own estimates;
+/// nothing in the game reacts to them (the spec advises against it).
+struct MetaMetrics {
+    query: xr::sys::pfn::QueryPerformanceMetricsCounterMETA,
+    counters: Vec<(&'static str, xr::Path)>,
+}
+
+/// Counters worth a logcat column: label and spec path. Missing ones are skipped.
+const META_COUNTERS: [(&str, &str); 5] = [
+    ("app mtp", "/perfmetrics_meta/app/motion_to_photon_latency"),
+    ("app cpu", "/perfmetrics_meta/app/cpu_frametime"),
+    ("app gpu", "/perfmetrics_meta/app/gpu_frametime"),
+    ("comp dropped", "/perfmetrics_meta/compositor/dropped_frame_count"),
+    ("spacewarp", "/perfmetrics_meta/compositor/spacewarp_mode"),
+];
+
+impl MetaMetrics {
+    fn start(instance: &xr::Instance, session: &xr::Session<xr::Vulkan>) -> Option<MetaMetrics> {
+        let Some(ext) = instance.exts().meta_performance_metrics.as_ref() else {
+            log::info!("XR_META_performance_metrics unavailable");
+            return None;
+        };
+        let state = xr::sys::PerformanceMetricsStateMETA {
+            ty: xr::sys::PerformanceMetricsStateMETA::TYPE,
+            next: std::ptr::null(),
+            enabled: xr::sys::TRUE,
+        };
+        // SAFETY: valid session handle; extension enabled at instance creation.
+        let r = unsafe { (ext.set_performance_metrics_state)(session.as_raw(), &state) };
+        if r != xr::sys::Result::SUCCESS {
+            log::warn!("performance metrics enable: {r:?}");
+            return None;
+        }
+        let mut n = 0u32;
+        let mut paths = Vec::new();
+        // SAFETY: two-call idiom with a buffer of the reported capacity.
+        unsafe {
+            let enumerate = ext.enumerate_performance_metrics_counter_paths;
+            if enumerate(instance.as_raw(), 0, &mut n, std::ptr::null_mut()) == xr::sys::Result::SUCCESS && n > 0 {
+                paths = vec![xr::Path::NULL; n as usize];
+                if enumerate(instance.as_raw(), n, &mut n, paths.as_mut_ptr()) != xr::sys::Result::SUCCESS {
+                    paths.clear();
+                }
+                paths.truncate(n as usize);
+            }
+        }
+        let names: Vec<String> = paths.iter().filter_map(|&p| instance.path_to_string(p).ok()).collect();
+        log::info!("performance metrics counters: {}", names.join(" "));
+        let counters: Vec<(&'static str, xr::Path)> = META_COUNTERS
+            .iter()
+            .filter_map(|&(label, path)| {
+                let p = instance.string_to_path(path).ok()?;
+                paths.contains(&p).then_some((label, p))
+            })
+            .collect();
+        if counters.is_empty() {
+            return None;
+        }
+        Some(MetaMetrics { query: ext.query_performance_metrics_counter, counters })
+    }
+
+    /// One `perfmeta` logcat line with every counter that has a value.
+    fn line(&self, session: &xr::Session<xr::Vulkan>) -> String {
+        use xr::sys::{PerformanceMetricsCounterFlagsMETA as F, PerformanceMetricsCounterUnitMETA as U};
+        let mut s = String::from("perfmeta");
+        for &(label, path) in &self.counters {
+            let mut c = xr::sys::PerformanceMetricsCounterMETA {
+                ty: xr::sys::PerformanceMetricsCounterMETA::TYPE,
+                next: std::ptr::null(),
+                counter_flags: F::EMPTY,
+                counter_unit: U::GENERIC,
+                uint_value: 0,
+                float_value: 0.0,
+            };
+            // SAFETY: valid session; `c` is a properly typed output struct.
+            if unsafe { (self.query)(session.as_raw(), path, &mut c) } != xr::sys::Result::SUCCESS {
+                continue;
+            }
+            let unit = match c.counter_unit {
+                U::MILLISECONDS => "ms",
+                U::PERCENTAGE => "%",
+                U::HERTZ => "Hz",
+                _ => "",
+            };
+            if c.counter_flags.contains(F::FLOAT_VALUE_VALID) {
+                s.push_str(&format!(" | {label} {:.2}{unit}", c.float_value));
+            } else if c.counter_flags.contains(F::UINT_VALUE_VALID) {
+                s.push_str(&format!(" | {label} {}{unit}", c.uint_value));
+            }
+        }
+        s
     }
 }
 
