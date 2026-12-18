@@ -4,7 +4,7 @@
 use crate::mixer::FrameEvent;
 use crate::rng::Rng;
 use crate::synth::{midi_to_hz, Instr, Patch};
-use pulsefire_core::chart::{Chart, Difficulty, Note, NoteKind};
+use pulsefire_core::chart::{Chart, Difficulty, Note, NoteKind, Shape, HOLD_TICK, MAX_PATH};
 use pulsefire_core::tempo::{TempoChange, TempoMap, PPQ};
 
 const BEAT: u64 = PPQ as u64;
@@ -511,6 +511,7 @@ impl Song {
         let lead_pitches: Vec<u8> = self.events.iter().filter(|e| matches!(e.instr, Instr::Lead | Instr::Bell | Instr::Pulse | Instr::Pluck)).map(|e| e.note).collect();
         let (pmin, pmax) = (lead_pitches.iter().copied().min().unwrap_or(60), lead_pitches.iter().copied().max().unwrap_or(72));
         let mut notes: Vec<Note> = Vec::new();
+        let mut srcs: Vec<SeqEvent> = Vec::new();
         let mut last_cell: [Option<(f32, f32)>; 3] = [None; 3];
         for (&tick, &i) in &accepted {
             let c = &cands[i];
@@ -560,7 +561,12 @@ impl Song {
             }
             last_cell[slot] = Some((col_f, row_f));
             notes.push(Note::tap(0, tick, c.kind, col_f.clamp(0.0, 6.0) as u8, row_f.clamp(1.0, 4.0)));
+            srcs.push(c.ev);
         }
+
+        // 5. Shapes: sustains -> holds, even runs -> bursts, salient
+        // downbeats with both hands free -> twins.
+        let notes = self.shape_pass(diff, seed, &rules, notes, &srcs);
 
         // 6. Mines on rests away from surrounding notes.
         let mut mines: Vec<Note> = Vec::new();
@@ -603,6 +609,122 @@ impl Song {
         }
     }
 
+    /// Turn suitable taps into holds, bursts and twins. Every shape is kept
+    /// physically playable: a hold's hand has no coloured notes from its
+    /// head until half a beat after its end, holds never overlap, and
+    /// bursts and twins stay clear of hold windows.
+    fn shape_pass(&self, diff: Difficulty, seed: u64, rules: &Rules, mut notes: Vec<Note>, srcs: &[SeqEvent]) -> Vec<Note> {
+        let sr = ShapeRules::for_difficulty(diff);
+        // Holds.
+        let mut holds: Vec<(u64, u64)> = Vec::new();
+        for i in 0..notes.len() {
+            if holds.len() >= sr.max_holds {
+                break;
+            }
+            let (ev, tick) = (srcs[i], notes[i].tick);
+            if !matches!(ev.instr, Instr::Pad | Instr::Lead | Instr::Bell | Instr::Pulse) || ev.len < BEAT || unit(hash3(seed, tick, 6)) >= sr.hold_chance {
+                continue;
+            }
+            let room = self.end_tick().saturating_sub(tick + BEAT);
+            let dur = ev.len.min(2 * BAR).min(room) / HOLD_TICK * HOLD_TICK;
+            let end = tick + dur;
+            if dur < BEAT || holds.last().map_or(false, |&(_, e)| e > tick) {
+                continue;
+            }
+            let busy = |k: NoteKind| notes.iter().any(|n| n.tick > tick && n.tick <= end + BEAT / 2 && n.kind == k);
+            let kind = match (notes[i].kind, busy(NoteKind::Left), busy(NoteKind::Right)) {
+                (_, true, true) | (NoteKind::Left, true, _) | (NoteKind::Right, _, true) => continue,
+                (NoteKind::Any, true, false) => NoteKind::Right,
+                (NoteKind::Any, false, true) => NoteKind::Left,
+                (k, _, _) => k,
+            };
+            // The free hand plays everything inside the window alone.
+            let solo_gap = rules.hand_gap.max(BEAT / 4);
+            let inside: Vec<u64> = notes.iter().filter(|n| n.tick > tick && n.tick <= end + BEAT / 2).map(|n| n.tick).collect();
+            if inside.windows(2).any(|w| w[1] - w[0] < solo_gap) {
+                continue;
+            }
+            if kind != notes[i].kind && notes[..i].iter().rev().find(|n| n.kind == kind).map_or(false, |n| tick - n.tick < rules.hand_gap) {
+                continue;
+            }
+            let mut path = [(0.0, 0.0); MAX_PATH];
+            let (col, row) = (f32::from(notes[i].col), notes[i].row);
+            path[0] = (col, row);
+            let h = hash3(seed, tick, 7);
+            let len = if diff == Difficulty::Easy || h % 3 == 0 {
+                1
+            } else {
+                let dc = [-2.0, -1.0, 1.0, 2.0][(h >> 8) as usize % 4];
+                let dr = [0.0, 0.5, -0.5][(h >> 16) as usize % 3];
+                path[1] = ((col + dc).clamp(0.0, 6.0), (row + dr).clamp(1.0, 4.0));
+                if path[1] == path[0] {
+                    1
+                } else {
+                    2
+                }
+            };
+            notes[i].kind = kind;
+            notes[i].shape = Shape::Hold { dur, path, len };
+            holds.push((tick, end));
+        }
+        let in_hold = |t: u64| holds.iter().any(|&(a, e)| t + BEAT / 2 >= a && t <= e + BEAT / 2);
+
+        // Bursts: runs of evenly spaced taps.
+        let mut out: Vec<Note> = Vec::with_capacity(notes.len());
+        let mut i = 0;
+        while i < notes.len() {
+            let n0 = notes[i];
+            let plain = |n: &Note| n.shape == Shape::Tap && n.kind != NoteKind::Mine && !in_hold(n.tick);
+            if sr.max_pips >= 2 && i + 1 < notes.len() && plain(&n0) {
+                let step = notes[i + 1].tick - n0.tick;
+                let mut j = i + 1;
+                while j < notes.len() && j - i <= usize::from(sr.max_pips) && notes[j].tick - notes[j - 1].tick == step && plain(&notes[j]) {
+                    j += 1;
+                }
+                let pips = j - i - 1;
+                if sr.steps.contains(&step) && pips >= 2 && unit(hash3(seed, n0.tick, 8)) < sr.burst_chance {
+                    let run = &notes[i..j];
+                    let kind = if run.iter().all(|n| n.kind == n0.kind) { n0.kind } else { NoteKind::Any };
+                    // Sweep half a column per pip towards (and past) the centre.
+                    let span = 0.5 * pips as f32;
+                    let (dir, col) = if n0.col <= 3 { (0.5, f32::from(n0.col).min(6.0 - span)) } else { (-0.5, f32::from(n0.col).max(span)) };
+                    let mut b = Note::tap(0, n0.tick, kind, col.floor() as u8, n0.row);
+                    if dir < 0.0 {
+                        b.col = col.ceil() as u8;
+                    }
+                    b.shape = Shape::Burst { n: pips as u8, step, dir: (dir, 0.0) };
+                    out.push(b);
+                    i = j;
+                    continue;
+                }
+            }
+            out.push(n0);
+            i += 1;
+        }
+
+        // Twins on bar downbeats with both hands free around them.
+        let mut twins = 0;
+        for i in 0..out.len() {
+            let t = out[i].tick;
+            let clear = (i == 0 || out[i - 1].end_tick() + BEAT / 2 <= t) && out.get(i + 1).map_or(true, |n| n.tick >= t + BEAT / 2);
+            if twins < sr.max_twins
+                && out[i].shape == Shape::Tap
+                && out[i].kind != NoteKind::Mine
+                && t % BAR == 0
+                && clear
+                && !in_hold(t)
+                && unit(hash3(seed, t, 9)) < sr.twin_chance
+            {
+                let k = 1 + (hash3(seed, t, 10) % u64::from(sr.twin_spread)) as u8;
+                out[i].kind = NoteKind::Any;
+                out[i].col = 3 - k;
+                out[i].shape = Shape::Twin { col2: 3 + k, row2: out[i].row };
+                twins += 1;
+            }
+        }
+        out
+    }
+
     /// GAME_DESIGN §5: authored charts must name this song and seed.
     pub fn check_chart(&self, c: &Chart) -> Result<(), &'static str> {
         if c.song != self.spec.id {
@@ -643,6 +765,33 @@ impl Rules {
             Difficulty::Normal => Rules { salience: 2, hand_gap: BEAT / 2, any_gap: BEAT / 4, per_2s: 7, coloured: 0.3, max_jump: 36.0, mine_chance: 0.0 },
             Difficulty::Hard => Rules { salience: 1, hand_gap: BEAT / 4, any_gap: BEAT / 8, per_2s: 11, coloured: 0.6, max_jump: 60.0, mine_chance: 0.15 },
             Difficulty::Expert => Rules { salience: 0, hand_gap: BEAT / 8, any_gap: BEAT / 16, per_2s: 16, coloured: 0.8, max_jump: 72.0, mine_chance: 0.35 },
+        }
+    }
+}
+
+/// Per-difficulty shape limits (GAME_DESIGN §5 table).
+#[derive(Clone, Copy, Debug)]
+pub struct ShapeRules {
+    pub max_holds: usize,
+    pub hold_chance: f32,
+    /// Most pips per burst (0 = no bursts).
+    pub max_pips: u8,
+    /// Allowed burst spacings in ticks.
+    pub steps: &'static [u64],
+    pub burst_chance: f32,
+    pub max_twins: usize,
+    pub twin_chance: f32,
+    /// Twin halves sit 1..=spread columns either side of centre.
+    pub twin_spread: u8,
+}
+
+impl ShapeRules {
+    pub fn for_difficulty(d: Difficulty) -> ShapeRules {
+        match d {
+            Difficulty::Easy => ShapeRules { max_holds: 4, hold_chance: 0.6, max_pips: 0, steps: &[], burst_chance: 0.0, max_twins: 0, twin_chance: 0.0, twin_spread: 1 },
+            Difficulty::Normal => ShapeRules { max_holds: 8, hold_chance: 0.5, max_pips: 3, steps: &[BEAT / 2], burst_chance: 0.5, max_twins: 4, twin_chance: 0.4, twin_spread: 2 },
+            Difficulty::Hard => ShapeRules { max_holds: 10, hold_chance: 0.5, max_pips: 5, steps: &[S16, BEAT / 2], burst_chance: 0.5, max_twins: 8, twin_chance: 0.5, twin_spread: 3 },
+            Difficulty::Expert => ShapeRules { max_holds: 12, hold_chance: 0.5, max_pips: 8, steps: &[S16, BEAT / 2], burst_chance: 0.6, max_twins: 12, twin_chance: 0.5, twin_spread: 3 },
         }
     }
 }
@@ -752,9 +901,74 @@ mod tests {
                 assert_eq!(again.hash(), c.hash());
                 assert_eq!(again.notes, c.notes);
                 song.check_chart(&again).unwrap();
-                assert!(c.notes.len() > prev, "{} {:?} not denser than previous ({} <= {prev})", spec.id, d, c.notes.len());
-                prev = c.notes.len();
+                let judged = judged_count(&c);
+                assert!(judged > prev, "{} {:?} not denser than previous ({judged} <= {prev})", spec.id, d);
+                prev = judged;
             }
+        }
+    }
+
+    /// Notes the player is judged on: burst pips count, a Twin counts once.
+    fn judged_count(c: &Chart) -> usize {
+        c.notes
+            .iter()
+            .map(|n| match n.shape {
+                Shape::Burst { n, .. } => 1 + usize::from(n),
+                _ => 1,
+            })
+            .sum()
+    }
+
+    #[test]
+    fn shapes_follow_difficulty_rules_and_stay_playable() {
+        let mut totals = [[0usize; 3]; 4]; // [holds, bursts, twins] per difficulty
+        for spec in CATALOGUE {
+            let song = Song::generate(spec);
+            let ticks: std::collections::HashSet<u64> = song.events.iter().map(|e| e.tick).collect();
+            for d in Difficulty::ALL {
+                let sr = ShapeRules::for_difficulty(d);
+                let c = song.chart(d);
+                let mut holds = Vec::new();
+                for n in &c.notes {
+                    match n.shape {
+                        Shape::Hold { dur, .. } => {
+                            totals[d as usize][0] += 1;
+                            assert!(dur >= BEAT && dur % HOLD_TICK == 0);
+                            holds.push((n.tick, n.tick + dur, n.kind));
+                        }
+                        Shape::Burst { n: pips, step, .. } => {
+                            totals[d as usize][1] += 1;
+                            assert!(pips <= sr.max_pips && sr.steps.contains(&step), "{} {d:?}", spec.id);
+                            for k in 1..=u64::from(pips) {
+                                assert!(ticks.contains(&(n.tick + k * step)), "{} {d:?}: pip without a sound", spec.id);
+                            }
+                        }
+                        Shape::Twin { .. } => {
+                            totals[d as usize][2] += 1;
+                            assert_eq!(n.tick % BAR, 0);
+                        }
+                        Shape::Tap => {}
+                    }
+                }
+                assert!(holds.len() <= sr.max_holds, "{} {d:?}", spec.id);
+                for w in holds.windows(2) {
+                    assert!(w[1].0 >= w[0].1, "{} {d:?}: overlapping holds", spec.id);
+                }
+                for &(a, e, k) in &holds {
+                    for n in c.notes.iter().filter(|n| n.tick > a && n.tick <= e + BEAT / 2) {
+                        assert!(k == NoteKind::Any || n.kind != k, "{} {d:?}: note {} needs the holding hand", spec.id, n.id);
+                        assert!(matches!(n.shape, Shape::Tap), "{} {d:?}: shape {} inside a hold", spec.id, n.id);
+                        if k == NoteKind::Any {
+                            assert!(!matches!(n.kind, NoteKind::Left | NoteKind::Right), "{} {d:?}: coloured note in an any-hand hold", spec.id);
+                        }
+                    }
+                }
+            }
+        }
+        // Easy: only a few holds. Harder difficulties use every shape.
+        assert!(totals[0][0] > 0 && totals[0][1] == 0 && totals[0][2] == 0, "{totals:?}");
+        for d in 1..4 {
+            assert!(totals[d].iter().all(|&n| n > 0), "{totals:?}");
         }
     }
 
