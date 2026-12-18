@@ -1758,16 +1758,29 @@ mod tests {
             rig.app.fe.profile.settings.set(Key::InputOffset, offset);
             rig.press(Act::Play);
             rig.press(Act::Start);
+            let chart = pulsefire_core::chart::Chart::parse(
+                "pulsefire-chart 1\nsong t\nseed 0x1\ndifficulty normal\nppq 480\ntempo 0 120.0\nhold 3840 1 R d2 dur=960 path=d2>f2\n"
+            ).unwrap();
+            rig.app.run.as_mut().unwrap().play = Play::new(&chart, RATE, [0.0, 1.6, 0.0]);
             for _ in 0..360 {
                 rig.step(&[], None, false);
             }
             rig.app.pause(&mut rig.host);
             rig.press(Act::Resume);
-            for _ in 0..10 {
+            let run = rig.app.run.as_ref().unwrap();
+            let gen = run.gen;
+            let judge = &run.play.judge;
+            let head = judge.holds()[0].start;
+            let c = judge.position(&judge.targets()[0], head);
+            let aim = [c.x - 0.2, c.y - 1.3, c.z + 0.3];
+            // Land the second press on the hold head after the count-in.
+            for _ in 0..900 {
+                if rig.song_now(gen).is_some_and(|f| f - i64::from(offset) * 48 + 9 * 533 >= head) {
+                    break;
+                }
                 rig.step(&[], None, false);
             }
             let run = rig.app.run.as_ref().unwrap();
-            let gen = run.gen;
             let start = run.play.replay.inputs.len();
             let expected = rig.song_now(gen).unwrap() - i64::from(offset) * 48;
             for n in 0..26 {
@@ -1777,7 +1790,7 @@ mod tests {
                 let mut releases = [None; 2];
                 if n == 0 || n == 9 {
                     rig.held[1] = true;
-                    shots.push(rig.shot_at(0, 0, [0.0, 0.0, -1.0]));
+                    shots.push(rig.shot_at(0, 0, if n == 0 { [1.0, 0.0, 0.0] } else { aim }));
                 } else if n == 3 || n == 16 {
                     rig.held[1] = false;
                     releases[1] = Some(rig.t_ns + 533 * NS_PER_FRAME);
@@ -1785,13 +1798,16 @@ mod tests {
                 rig.step_edges(&shots, None, false, releases);
             }
             let play = &rig.app.run.as_ref().unwrap().play;
-            let edges = &play.replay.inputs[start..];
+            let edges: Vec<_> = play.replay.inputs[start..].iter().filter(|e| e.kind != InputKind::Aim).collect();
             use InputKind::{Press, Release};
             assert_eq!(edges.iter().map(|e| e.kind).collect::<Vec<_>>(), [Press, Release, Press, Release]);
             for (edge, n) in edges.iter().zip([0, 3, 9, 16]) {
                 assert_eq!(edge.frame, expected + n * 533);
             }
             let sc = &play.score;
+            assert_eq!((sc.perfect, sc.holds_broken), (1, 1));
+            let (back, _) = play.replay.play_back(&chart).unwrap();
+            assert_eq!((back.score, back.holds_broken, back.stray), (sc.score, sc.holds_broken, sc.stray));
             (play.replay.inputs.clone(), sc.score, sc.stray, sc.miss, sc.holds_broken, sc.ticks_dropped)
         };
         for offset in [-35, 40] {
