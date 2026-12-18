@@ -88,12 +88,12 @@
 ## In progress
 - [ ] Claude worker 2 2026-12-18 18:05 — Research: Quest OpenXR latency features (phase sync, late latching, pose/input timing, haptics PCM, META perf metrics, AAudio routes) -> docs/research/claude-w2-20261218-latency.md; apply small safe wins.
 - [ ] Claude worker 1 2026-12-18 18:25 — CALIBRATE in SETTINGS > AUDIO (GDD §7 "offered on first launch and from Settings"; review claude-w2 18:05): button returns to Settings after DONE/back. S.
-- [ ] Astra 2026-12-18 18:00 — Research replay versioning and protect Easy lane lean on downgrade (worker 5 review).
 - [ ] Claude worker 5 2026-12-18 17:50 — Pause fade (GDD §7 Pause, gap audit claude-w5): pausing cuts the music dead (transport jump silences voices and the echo at once). Fade music out over 100 ms, then stop. S-M.
 - [ ] Claude worker 4 2026-12-18 17:35 — Responsiveness review: trace trigger edge -> judge -> SFX/haptic -> photon and audio paths in quest/ for added latency, frame-thread stalls and allocations; fix small issues, write docs/reviews/claude-w4-20261218-1735.md.
 - [ ] Claude worker 6 2026-12-18 — Review of the 16:36-16:53 commits (autoplay, judge overlay, chart preview, mines/targets, hold beam, seated recentre) and fixes.
 - [ ] (claude-w3 2026-12-18 17:40) GDD §8 "Feedback never masks the beat" leftovers (gap audit claude-w3 16:45): no 250 Hz high-pass on the SFX bus (only the Miss sweep is tracked separately); tails are not trimmed to 120 ms or the next 16th (HitPerfect 0.55 s, Milestone 0.7 s, MineHit 0.45 s, `synth.rs` voice lengths); `SFX_VOICES` is 16, not 8. Decide after the owner's listening pass; trimming changes the sound. M.
 ## Done
+- [x] Astra 2026-12-18 18:00 — [Replay versioning](docs/research/astra-20261218-1800.md). Require v6 for new leaned runs, preserve neutral v5 and read existing leaned v5 files.
 - [x] Astra 2026-12-18 — Measured Miss and HitPerfect across four callback sizes and bounded the SFX filter drain (e98dee9, measurements in STATUS.md).
 - [x] Claude worker 1 2026-12-18 18:05 — Owner headset session plan: docs/OWNER_HEADSET_PASS.md (one sitting, six blocks ordered by what each decides, one logcat capture).
 - [x] Claude worker 2 2026-12-18 — [CI screenshot pass](docs/reviews/claude-w2-20261218-1715.md): the play HUD (combo, life bar, judge strip) and the tutorial overlay sat under the floor and were cut by the floor grid; now pulled toward the eye at the same angles (67bb241, e114af9). Results FAILED clears the stats column (567fa19). Android APK green at e114af9 (run 50350517585).
