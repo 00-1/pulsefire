@@ -250,7 +250,7 @@ impl RouteOffsets {
 pub fn verify_chart() -> Chart {
     let beat = u64::from(PPQ);
     let notes = (0..8u32)
-        .map(|i| Note { id: i + 1, tick: 8 * beat + u64::from(i) * beat, kind: NoteKind::Any, col: [2, 4, 3, 1, 5, 3, 2, 4][i as usize], row: 2.0 + (i % 2) as f32 * 0.5 })
+        .map(|i| Note::tap(i + 1, 8 * beat + u64::from(i) * beat, NoteKind::Any, [2, 4, 3, 1, 5, 3, 2, 4][i as usize], 2.0 + (i % 2) as f32 * 0.5))
         .collect();
     Chart {
         song: "calibration".into(),
