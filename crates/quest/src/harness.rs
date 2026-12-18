@@ -131,7 +131,8 @@ pub struct Driver {
     /// Per-hand aim directions used for the last frame (the right one
     /// points at menus).
     pub aim: [[f32; 3]; 2],
-    held: [bool; 2],
+    /// Triggers held on the next frame (`bot_step` sets its own).
+    pub held: [bool; 2],
     buf: Vec<f32>,
     /// Bot shots judged Stray, with the targets around them (diagnostics).
     pub strays: Vec<String>,
@@ -179,8 +180,7 @@ impl Driver {
 
     /// Advance one 90 Hz frame with per-hand aims (None keeps the last one).
     pub fn step_hands(&mut self, shots: &[Shot], aim: [Option<[f32; 3]>; 2]) {
-        self.host.deck.render(&mut self.buf);
-        self.t_ns += STEP * NS_PER_FRAME;
+        self.tick_audio();
         let presented = self.host.deck.mixer.stream_frame();
         let clock = self
             .host
@@ -206,6 +206,13 @@ impl Driver {
             ..Default::default()
         };
         self.app.frame(&input, &mut self.host, &mut self.scene);
+    }
+
+    /// One display frame of audio and time with no app frame (the game is
+    /// suspended or the session is not running; the device keeps playing).
+    pub fn tick_audio(&mut self) {
+        self.host.deck.render(&mut self.buf);
+        self.t_ns += STEP * NS_PER_FRAME;
     }
 
     /// Idle `frames` display frames, aim unchanged.

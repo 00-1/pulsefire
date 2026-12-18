@@ -25,6 +25,7 @@ use pulsefire_game::Profile;
 use crate::trigger::{Sample, Trigger};
 use crate::perf::AudioFacts;
 use crate::foveation;
+use crate::lifecycle::{FrameCall, Lifecycle, SessionAction, XrState};
 use pulsefire_game::Key;
 
 const VIEW_TYPE: xr::ViewConfigurationType = xr::ViewConfigurationType::PRIMARY_STEREO;
@@ -336,11 +337,8 @@ unsafe fn run_vulkan(
     let mut swapchain: Option<Swapchain> = None;
     let drain = DrainQueue(&device);
     let mut events = xr::EventDataBuffer::new();
-    let mut running = false;
-    let mut resumed = false;
-    let mut focused = false;
-    let mut quit = false;
-    let mut exit_requested = false;
+    // Android activity + XR session state: pauses, foregrounding, input gating.
+    let mut lc = Lifecycle::default();
     let mut frame = 0usize;
     let mut scene = Scene::default();
     let mut hand_poses = [HandPose::default(); 2];
@@ -385,27 +383,20 @@ unsafe fn run_vulkan(
         game.set_audio_route(audio.as_ref().and_then(|a| a.route), &mut host);
         game.set_audio_off(audio.is_none());
     }
-    let mut suspended = false;
-    // Set by Android pause, XR focus loss or audio loss; consumed on the next frame.
-    let mut pending_pause = false;
 
     'main: loop {
         // Android lifecycle: never block while the XR session is running.
-        let timeout = if running { Some(Duration::ZERO) } else { Some(Duration::from_millis(100)) };
+        let timeout = if lc.running() { Some(Duration::ZERO) } else { Some(Duration::from_millis(100)) };
         app.poll_events(timeout, |ev| {
             match ev {
-                PollEvent::Main(MainEvent::Resume { .. }) => resumed = true,
+                PollEvent::Main(MainEvent::Resume { .. }) => lc.resume(),
                 PollEvent::Main(MainEvent::Pause | MainEvent::Destroy) => {
-                    resumed = false;
-                    hands.gates = Default::default();
-                    pending_pause = true;
-                    quit |= matches!(ev, PollEvent::Main(MainEvent::Destroy));
+                    lc.pause(matches!(ev, PollEvent::Main(MainEvent::Destroy)));
                 }
                 _ => {}
             }
         });
-        if quit && !exit_requested {
-            exit_requested = true;
+        if lc.take_exit_request() {
             match session.request_exit() {
                 Ok(()) => {}
                 Err(xr::sys::Result::ERROR_SESSION_NOT_RUNNING) => break 'main,
@@ -417,31 +408,30 @@ unsafe fn run_vulkan(
             match event {
                 xr::Event::SessionStateChanged(e) => {
                     log::info!("session state {:?}", e.state());
-                    match e.state() {
-                        xr::SessionState::READY => {
+                    let state = match e.state() {
+                        xr::SessionState::READY => XrState::Ready,
+                        xr::SessionState::SYNCHRONIZED => XrState::Synchronized,
+                        xr::SessionState::VISIBLE => XrState::Visible,
+                        xr::SessionState::FOCUSED => XrState::Focused,
+                        xr::SessionState::STOPPING => XrState::Stopping,
+                        xr::SessionState::EXITING => XrState::Exiting,
+                        xr::SessionState::LOSS_PENDING => XrState::LossPending,
+                        _ => XrState::Other,
+                    };
+                    match lc.session(state) {
+                        SessionAction::Begin => {
                             session.begin(VIEW_TYPE).map_err(xe("session begin"))?;
-                            running = true;
                             if avail.fb_display_refresh_rate {
                                 set_refresh_rate(&session, game.fe.profile.settings.get(Key::RefreshRate) as f32);
                             }
                             set_perf_levels(instance, &session);
                         }
-                        xr::SessionState::FOCUSED => focused = true,
-                        xr::SessionState::VISIBLE => {
-                            pending_pause |= focused;
-                            focused = false;
-                            hands.gates = Default::default();
-                        }
-                        xr::SessionState::STOPPING => {
-                            pending_pause = true;
+                        SessionAction::End => {
                             session.end().map_err(xe("session end"))?;
-                            hands.gates = Default::default();
                             game.perf.gap();
-                            running = false;
-                            focused = false;
                         }
-                        xr::SessionState::EXITING | xr::SessionState::LOSS_PENDING => break 'main,
-                        _ => {}
+                        SessionAction::Exit => break 'main,
+                        SessionAction::None => {}
                     }
                 }
                 xr::Event::PerfSettingsEXT(e) => {
@@ -461,18 +451,18 @@ unsafe fn run_vulkan(
                 }
                 xr::Event::InstanceLossPending(_) => break 'main,
                 xr::Event::EventsLost(e) => {
-                    hands.gates = Default::default();
+                    lc.events_lost();
                     log::warn!("lost {} XR events", e.lost_event_count());
                 }
                 _ => {}
             }
         }
         // RETRY with audio off: open a fresh stream (a new stall budget).
-        let retry = running && reopening.0.is_none() && audio.is_none() && RETRY_AUDIO.swap(false, std::sync::atomic::Ordering::Relaxed);
+        let retry = lc.running() && reopening.0.is_none() && audio.is_none() && RETRY_AUDIO.swap(false, std::sync::atomic::Ordering::Relaxed);
         if retry {
             stall_reopens = 0;
         }
-        if running && reopening.0.is_none() && (retry || audio.as_ref().is_some_and(|a| a.disconnected())) {
+        if lc.running() && reopening.0.is_none() && (retry || audio.as_ref().is_some_and(|a| a.disconnected())) {
             let stalled = audio.as_ref().is_some_and(|a| a.stalled());
             stall_reopens += u32::from(stalled);
             let give_up = stall_reopens > MAX_STALL_REOPENS;
@@ -485,7 +475,7 @@ unsafe fn run_vulkan(
             } else {
                 log::warn!("audio stream disconnected; reopening on a worker");
             }
-            pending_pause = true;
+            lc.audio_lost();
             let old = audio.take();
             let spawned = std::thread::Builder::new().name("audio-reopen".into()).spawn(move || {
                 let t0 = std::time::Instant::now();
@@ -508,7 +498,7 @@ unsafe fn run_vulkan(
                     audio = fresh;
                     // The new stream starts silent with a fresh epoch: suspend
                     // again so a run resumes (and previews restart) on it.
-                    pending_pause = true;
+                    lc.audio_lost();
                     let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, hands: &hands, profile_path: &profile_path, refresh_ext: avail.fb_display_refresh_rate };
                     game.apply_settings(&mut host);
                     // Headphones plugged or Bluetooth connected: swap to that route's offsets.
@@ -522,13 +512,11 @@ unsafe fn run_vulkan(
                 }
             }
         }
-        if std::mem::take(&mut pending_pause) {
-            hands.gates = Default::default();
+        if lc.take_pause() {
             let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, hands: &hands, profile_path: &profile_path, refresh_ext: avail.fb_display_refresh_rate };
             game.suspend(&mut host);
-            suspended = true;
         }
-        if !running {
+        if !lc.running() {
             continue;
         }
 
@@ -593,7 +581,10 @@ unsafe fn run_vulkan(
         let (mut confirm, mut back, mut menu, mut stick) = (false, false, false, [0.0f32; 2]);
         let mut edges = [None; 2];
         let mut releases = [None; 2];
-        if focused && resumed && !quit {
+        if lc.take_gate_reset() {
+            hands.gates = Default::default();
+        }
+        if lc.input_live() {
             session.sync_actions(&[(&hands.set).into()]).map_err(xe("sync actions"))?;
             let synced_ns = audio_out::mono_now_ns();
             for h in 0..2 {
@@ -664,20 +655,16 @@ unsafe fn run_vulkan(
                 menu,
                 clock,
             };
-            if !views_ok || !fs.should_render { hands.gates = Default::default(); }
             let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, hands: &hands, profile_path: &profile_path, refresh_ext: avail.fb_display_refresh_rate };
-            if !views_ok || !fs.should_render {
-
-                if !suspended {
-                    game.suspend(&mut host);
-                    suspended = true;
+            match lc.frame(views_ok, fs.should_render) {
+                FrameCall::Suspend => game.suspend(&mut host),
+                FrameCall::Skip => {}
+                FrameCall::Frame { foreground } => {
+                    if foreground {
+                        game.foreground(&mut host);
+                    }
+                    game.frame(&input, &mut host, &mut scene);
                 }
-            } else {
-                if suspended && focused && resumed && !quit {
-                    game.foreground(&mut host);
-                    suspended = false;
-                }
-                game.frame(&input, &mut host, &mut scene);
             }
         }
 
