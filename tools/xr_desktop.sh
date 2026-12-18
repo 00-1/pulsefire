@@ -58,6 +58,18 @@ FAIL=0
 if [ $STATUS -ne 0 ]; then
     echo "FAILED: exit status $STATUS"; FAIL=1
 fi
+# A missing layer produces no VUIDs either. Require the whole session.
+for marker in VUID-CoreValidation-Initialize VUID-CoreValidation-Destroy; do
+    if ! grep -aFq "$marker" "$OUT/openxr-validation.txt"; then
+        echo "FAILED: no $marker in OpenXR validation log"; FAIL=1
+    fi
+done
+if [ "$INPUT" = poll4 ]; then
+    if ! grep -aFq 'input: polling every 4 ms' "$OUT/app.log" ||
+        grep -aFq 'input poll stopped:' "$OUT/app.log"; then
+        echo "FAILED: 4 ms polling unavailable or stopped"; FAIL=1
+    fi
+fi
 for f in "$OUT/app.log" "$OUT/openxr-validation.txt"; do
     if [ -f "$f" ] && grep -a 'VUID-\|VALID_ERROR\|VALID_WARNING\|Validation Error' "$f" | grep -v VALID_DEBUG | sort | uniq -c | sort -rn | head -20 | grep .; then
         echo "FAILED: validation messages in $f"; FAIL=1
