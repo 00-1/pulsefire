@@ -414,7 +414,7 @@
   - Host tests check that beams stay out of the target field, that only a drop changes the light at once (every song), and the instance count per frame.
   - Ten modifier medals now unlock a ROSE tracer (83f431e).
   - `tools/quest_tests.sh` runs all quest host tests six at a time. The dev profile uses opt-level 1 with debug assertions on. The suite takes about 20 s once built, down from about 70-80 s.
-  - **Checked by eye** in the CI renders `show-build`, `show-open`, `show-drop` ([run](https://github.com/00-1/pulsefire/actions/runs/50389337622)). CI result for the final commit: see below.
+  - **Checked by eye** in the CI renders `show-build`, `show-open`, `show-drop` ([run](https://github.com/00-1/pulsefire/actions/runs/50389337622)). **Verified in CI** at 83f431e: [Android](https://github.com/00-1/pulsefire/actions/runs/50389815585) (host tests, bot gate, soak, screenshots, APK), and [workspace](https://github.com/00-1/pulsefire/actions/runs/50389855500) at 4c9d9a0.
   - **Untested on a headset:** GPU cost, comfort, and whether it distracts from targets (headset pass C13).
 - 2026-12-18 21:20 · Claude worker 3 (lw3): **best pace** (3b08c29, 82418b0; GAME_DESIGN "Best pace") and a [review of TOUR, modifiers and the progress line](docs/reviews/claude-w3-20261218-2110.md).
   - A full-speed whole song with a saved best shows the points ahead of or behind that best, right of the score. Results show the final difference. The best replay is played back on a worker at each start; the frame thread only receives it, and steady frames still allocate nothing (soak). There is none for a first run, section practice, slow tempo, or when the saved replay no longer fits the chart.
