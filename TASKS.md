@@ -27,10 +27,11 @@
 - [ ] Owner headset pass on cosmetics: ARENA (DUSK/AURORA/MIDNIGHT/PURE) and SHELL (HALO/PRISM) readability; does PRISM read as a target beside the L/R notch cube; is the 9-row settings page comfortable to point at.
 - [ ] Owner on headset: SONG SELECT > TEMPO X0.75 on one song. How long the loading ring shows before the practice build starts (built on demand, one song ~ the cold-start build time), whether the slowed song sounds right (same pitch, longer gates, slower echo), and whether practice at X0.90 helps learn a chart.
 - [ ] Owner on headset: with the PERFORMANCE HUD on, check `cb p99/max/over` on the perf line while a song starts, a preview wraps, and during dense SFX (bursts, combo accents). CI measures the debug build on a runner only (worst 1024-frame block 1.9 ms against a 21 ms budget).
-- [ ] Screenshot follow-ups: practice-tempo song select, the perf HUD on (feed `app.perf` in the Driver), seated mode and each HAND COLOURS set; a pixel check in CI that the left and right eye images differ only by parallax (catches a broken multiview view index).
+- [ ] Screenshot follow-ups: practice-tempo song select, the perf HUD on (feed `app.perf` in the Driver), seated mode and each HAND COLOURS set.
 - [ ] Owner on headset: unplug/plug headphones mid-song. The song should pause; a new output shows NEW AUDIO + its name + CALIBRATE beside the pause menu; a known output resumes with its own offsets. Check the calibration intro demo (square lit on the beat, trigger pip just after) reads without words.
 ## In progress
 - [ ] Claude worker 2 (2026-12-18 20:00) — Audio recovery follow-ups: AUDIO marker/route chip on a stall pause; on-screen sign for the silent display-clock fallback. Touches game menu pause + quest app.rs.
+- [ ] Astra (2026-12-18 14:00) — Research and implement a stereo parallax pixel check in Quest screenshot CI.
 - [ ] Claude worker 3 (2026-12-18 19:20) — Section practice: song select picks a start section (bar) for practice, count-in then loop that section until Stop; reuses preview `loop_end` wraps and the pause rewind. Touches game menu.rs song select + quest app.rs run start.
 - [ ] Claude worker 1 (2026-12-18 18:30) — Harness as a regression gate: every song's Normal chart with the two-handed bot in the Quest host tests; assert full combo, 0 strays, 100% accuracy. Touches quest harness.rs + CI.
 ## Done
