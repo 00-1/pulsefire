@@ -96,6 +96,8 @@ pub struct App {
 impl App {
     pub fn new(profile: Profile, rate: u32) -> App {
         let fe = FrontEnd::new(profile, pulsefire_game::catalogue::songs());
+        let mut fe = fe;
+        fe.set_visible_settings(&[Key::InputOffset, Key::VisualOffset, Key::Haptics, Key::MusicVolume, Key::SfxVolume, Key::HitSounds]);
         let bank = SongBank::spawn(rate, fe.selected_song());
         App { fe, bank, rate, run: None, preview: None, cmds: Vec::new(), cues: Vec::new(), quads: Vec::new() }
     }
@@ -300,6 +302,7 @@ impl App {
                         playing: true,
                         loop_from: Some(p.preview_frame),
                     });
+                    host.lowpass(1400.0, 200.0);
                     self.preview = Some((gen, p));
                 }
             }

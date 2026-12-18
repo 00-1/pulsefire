@@ -564,10 +564,17 @@ impl Host for XrHost<'_> {
         }
     }
     fn save_profile(&mut self, p: &Profile) {
-        match pulsefire_game::profile::save(self.profile_path, p) {
-            Ok(()) => log::info!("profile saved"),
-            Err(e) => log::error!("profile save failed: {e}"),
-        }
+        // fsync can take tens of ms: never on the XR thread. Saves are
+        // serialised by a global lock so the newest one lands last.
+        static SAVING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let (p, path) = (p.clone(), self.profile_path.to_path_buf());
+        std::thread::spawn(move || {
+            let _g = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+            match pulsefire_game::profile::save(&path, &p) {
+                Ok(()) => log::info!("profile saved"),
+                Err(e) => log::error!("profile save failed: {e}"),
+            }
+        });
     }
     fn volumes(&mut self, music: f32, sfx: f32) {
         if let Some(a) = self.audio {
