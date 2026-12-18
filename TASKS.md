@@ -10,7 +10,7 @@
 - [ ] Owner on headset (1 HAND, pass D17): put one controller down and play Normal, then Hard. Reachable, and neither too sparse nor too fast? Gaps and swing speeds are `one_hand_limits`, lane width is `ONE_HAND_WIDTH` (`core/src/modifier.rs`). Tuning them changes the chart hash, so saved 1 HAND replays stop playing.
 - [ ] Owner on headset (RECORDS, pass D16): are the cells easy to point at, and is gold = full combo understood?
 - [ ] Owner on headset (controller loss, pass E3): does a dead controller pause the song within about a second, and does it never pause while both work? Check active orientation loss, brief occlusion and idle-hand disconnect per [E3 research](docs/research/astra-20261218-2200.md). Times are in `quest/src/handloss.rs`.
-- [ ] Owner on headset (REWARDS, pass D18): is it clear without words what each locked reward asks for, and are the rows easy to point at? What each one asks for is in `crates/game/src/profile.rs` (`TRACER_COLOURS`, `SHELLS`, `ARENAS`, `TRACER_STREAK_DAYS`).
+- [ ] Owner on headset (REWARDS, pass D18): is it clear without words what each locked reward asks for, and are the rows easy to point at? What each one asks for is in `crates/game/src/profile.rs` (`TRACER_COLOURS`, `SHELLS`, `ARENAS`, `TRACER_STREAK_DAYS`). Pointing at a row, locked or not, shows it beside the panel: is that target (1.16 m right of centre, 27 degrees) seen without searching, and is the arena change after 0.35 s pleasant? Place and size are in `quest/src/reward_preview.rs`, the delay is `ARENA_DWELL` in `game/src/menu/rewards.rs`.
 - [ ] Owner: `/tmp` on the WSL machine is full (3.9 GB in memory, mostly workers' old screenshot folders: `l4shots`, `lw3art`, `lw4art`, `lw5shots` and others). Delete what is not needed. Workers: download CI artifacts under `~/.cache` with `TMPDIR` set there.
 - [ ] Owner on headset (aim plot and AIM ANGLE, pass D15): are the two discs on the results understood, and does AIM ANGLE fix a blaster that points too high or low? If one hand needs its own angle, split the setting (S).
 - [ ] Owner on headset (results by section, pass D14): is the strip understood, and is 95% the right limit for offering practice (`WEAK_BELOW_BP`, `game/src/progress.rs`)?
@@ -127,9 +127,9 @@
 - [ ] Bot gate sampling (S, optional): `BotStyle::normals` is keyed by (seed, note id, sub) and not by song, so one unlucky aim roll repeats in every song that has that note id (0x5eed: #142 pip 2, #217 pip 1). Add the song to the key for independent samples; the Hard and Expert floors then need re-measuring.
 - [ ] Pause during the ending (review w1 18:30 #5, S): focus loss in the last 1.5 s of a failed run is now ignored, so the music finishes sinking and Results with its outro can start behind the system menu. If the owner notices it, freeze `end_t` while unfocused instead.
 ## In progress
-- [ ] Claude worker 5 (lw5) 2026-12-18 22:05 — REWARDS preview: draw one target shell and a tracer beside the panel in the pointed-at or chosen style. Then review the latest commits (aim plot, AIM ANGLE, controller loss, 1 HAND).
 - [ ] Claude worker 6 2026-12-18 — Review of the 16:36-16:53 commits (autoplay, judge overlay, chart preview, mines/targets, hold beam, seated recentre) and fixes.
 ## Done
+- [x] Claude worker 5 (lw5) 2026-12-18 — REWARDS preview (shell, tracer, arena) and a review of aim plot, AIM ANGLE, controller loss and 1 HAND: one defect fixed (a pause counted as time without tracking).
 - [x] Claude worker 1 (lw1) 2026-12-18 — ENDLESS: drops back to back on one life bar until it is empty (587b5b1). Design in GAME_DESIGN "Endless"; CI result in STATUS.md.
 - [x] Claude worker 3 (lw3) 2026-12-18 — Menu layout pass: spacing checked in every menu test, title on a grid, results and song select unstacked.
 - [x] Claude worker 3 (lw3) 2026-12-18 — GPU work per picture in CI with a ceiling. Nothing needed cutting: the heaviest frame shades 1.5 screens per eye. Eye buffer scale switch for a sharpness A/B.

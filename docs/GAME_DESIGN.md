@@ -287,7 +287,7 @@ Song select's MOD chip cycles one optional twist for the next run:
 
 ### Rewards
 
-REWARDS on the title shows every tracer colour, shell and arena in three columns (`game/src/menu/rewards.rs`). Open ones are buttons that put them on (the same settings as SETTINGS > VISUAL). Locked ones show what they ask for: stars, medals, a whole tour, DAILY days in a row, or a full combo. The counts so far are along the top. Beside the panel a target in the pointed-at shell is shot over and over with the pointed-at tracer, locked or not (`quest/src/reward_preview.rs`); resting the pointer on an arena for 0.35 s shows the world in it.
+REWARDS on the title shows every tracer colour, shell and arena in three columns (`game/src/menu/rewards.rs`). Open ones are buttons that put them on (the same settings as SETTINGS > VISUAL). Locked ones show what they ask for: stars, medals, a whole tour, DAILY days in a row, or a full combo. The counts so far are along the top. Beside the panel a target in the pointed-at shell is shot over and over with the pointed-at tracer, locked or not, starting over at each new row (`quest/src/reward_preview.rs`); resting the pointer on an arena for 0.35 s shows the world in it.
 
 ### Records
 

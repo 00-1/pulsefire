@@ -313,8 +313,8 @@ pub struct FrontEnd {
     focus: Option<usize>,
     stick_armed: bool,
     flash: Option<(Act, f64)>,
-    /// REWARDS: the arena pointed at and since when, and the one shown.
-    arena_aim: (Option<u8>, f64),
+    /// REWARDS: the row pointed at and since when, and the arena shown.
+    reward_aim: (Option<(Key, u8)>, f64),
     arena_look: Option<u8>,
     repeat: [Option<(Act, f64)>; 2],
     result: Option<(RunResult, Progress)>,
@@ -629,7 +629,7 @@ impl FrontEnd {
             focus: None,
             stick_armed: true,
             flash: None,
-            arena_aim: (None, 0.0),
+            reward_aim: (None, 0.0),
             arena_look: None,
             repeat: [None; 2],
             result: None,
@@ -913,7 +913,7 @@ impl FrontEnd {
         self.dirty = true;
         self.hover = [None; 2];
         self.focus = None;
-        self.arena_aim = (None, self.t);
+        self.reward_aim = (None, self.t);
         self.arena_look = None;
         self.repeat = [None; 2];
         if was == Screen::Calibrate && s != Screen::Calibrate && streaming {
@@ -1110,7 +1110,7 @@ impl FrontEnd {
             }
         }
         self.pointer[1 - pointing] = None;
-        self.aim_arena_preview(t);
+        self.aim_reward_preview(t);
 
         // Trigger presses, with auto-repeat for +/- buttons.
         for h in 0..2 {
@@ -4408,8 +4408,11 @@ mod tests {
         // Locked rows show too, one column at a time, and nothing is put on.
         d.click(Act::Equip(Key::TracerColour, 3));
         assert_eq!(show(&d), (3, 0, None));
+        let r = d.fe.reward_preview().unwrap();
+        assert!(r.shot_first && d.t - r.since < 0.1, "starts over on a new row");
         d.click(Act::Equip(Key::Shell, 2));
         assert_eq!(show(&d), (0, 2, None));
+        assert!(!d.fe.reward_preview().unwrap().shot_first);
         // The arena only after the pointer has rested on it.
         d.click(Act::Equip(Key::Arena, 2));
         assert_eq!(show(&d), (0, 0, None));

@@ -26,10 +26,11 @@ pub fn draw(scene: &mut Scene, head: [f32; 3], t: f64, r: &RewardPreview, view: 
         [w.x, w.y, w.z]
     };
     let (p, muzzle) = (at(TARGET), at(MUZZLE));
+    let run = (t - r.since).max(0.0) + if r.shot_first { HIT } else { 0.0 };
     // REDUCE MOTION: a still target and a steady tracer.
-    let ph = if view.reduce_motion { HIT } else { t.rem_euclid(LOOP) };
+    let ph = if view.reduce_motion { HIT } else { run.rem_euclid(LOOP) };
     // Hands take turns, so the HAND tracer shows both colours.
-    let hand = if view.reduce_motion { 1 } else { (t / LOOP).floor().rem_euclid(2.0) as usize };
+    let hand = if view.reduce_motion { 1 } else { (run / LOOP) as usize % 2 };
     let c = view.hands[hand].map(|v| v * view.brightness);
     let grown = if ph <= HIT { (ph / GROW).min(1.0) as f32 } else { 0.0 };
     if grown > 0.0 {
@@ -67,7 +68,7 @@ mod tests {
         let draw = |t: f64, tracer: usize, shell: usize, calm: bool| {
             let mut sc = Scene::default();
             let view = View { reduce_motion: calm, ..View::default() };
-            super::draw(&mut sc, [0.0, 1.6, 0.0], t, &RewardPreview { panel, tracer, shell, arena: None }, &view);
+            super::draw(&mut sc, [0.0, 1.6, 0.0], t, &RewardPreview { panel, tracer, shell, arena: None, since: 0.0, shot_first: false }, &view);
             sc
         };
         let has = |sc: &Scene, c: [f32; 3]| sc.lists[MeshId::Cube as usize].iter().any(|x| x.color[..3] == c);
@@ -83,6 +84,11 @@ mod tests {
         // HAND takes turns between the two hand colours.
         let v = View::default();
         assert!(has(&draw(HIT + 0.05, 0, 0, false), v.hands[0]) && has(&draw(LOOP + HIT + 0.05, 0, 0, false), v.hands[1]));
+        // A row pointed at later starts over: a tracer's with the shot.
+        let mut sc = Scene::default();
+        let r = RewardPreview { panel, tracer: 1, shell: 0, arena: None, since: 7.3, shot_first: true };
+        super::draw(&mut sc, [0.0, 1.6, 0.0], 7.31, &r, &v);
+        assert!(near(&sc, MeshId::Gem, p) == 0 && has(&sc, ice));
         // REDUCE MOTION: the same picture at any time.
         let pic = |t| draw(t, 1, 1, true).lists.iter().flatten().map(|x| (x.pos, x.color)).collect::<Vec<_>>();
         assert!(pic(0.1) == pic(7.77) && has(&draw(0.1, 1, 1, true), ice));

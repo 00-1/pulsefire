@@ -23,6 +23,10 @@ pub struct RewardPreview {
     pub shell: usize,
     /// Set only while an arena row is pointed at.
     pub arena: Option<usize>,
+    /// When the pointer came to this row: the preview starts over then, with
+    /// the shot if it is a tracer's.
+    pub since: f64,
+    pub shot_first: bool,
 }
 
 /// What a locked reward asks for: an icon, a short text, or both.
@@ -73,13 +77,13 @@ impl FrontEnd {
         }
     }
 
-    pub(super) fn aim_arena_preview(&mut self, t: f64) {
-        let aim = self.aimed_reward().filter(|r| r.0 == Key::Arena).map(|r| r.1);
-        if aim != self.arena_aim.0 {
-            self.arena_aim = (aim, t);
+    pub(super) fn aim_reward_preview(&mut self, t: f64) {
+        let aim = self.aimed_reward();
+        if aim != self.reward_aim.0 {
+            self.reward_aim = (aim, t);
         }
-        if t - self.arena_aim.1 >= ARENA_DWELL {
-            self.arena_look = aim;
+        if t - self.reward_aim.1 >= ARENA_DWELL {
+            self.arena_look = aim.filter(|r| r.0 == Key::Arena).map(|r| r.1);
         }
     }
 
@@ -97,6 +101,8 @@ impl FrontEnd {
             tracer: pick(Key::TracerColour, if progress::tracer_unlocked(p, tracer) { tracer } else { 0 }),
             shell: pick(Key::Shell, progress::shell_for(p)),
             arena: self.arena_look.map(usize::from),
+            since: self.reward_aim.1,
+            shot_first: aimed.is_some_and(|r| r.0 == Key::TracerColour),
         })
     }
 
