@@ -21,7 +21,6 @@
 - [ ] Owner on headset (light show, pass C13): do the dark beat, the drop and the beams feel right, and does anything distract from targets? Levels are in `quest/src/show.rs` (`rest`, `DARK`, `PAIRS`). The GPU cost is unmeasured: up to 32 beam strips in a drop, plus 32 for the floor wave's four beats. If pass A5 is over budget, shorten `TAPER` first.
 - [ ] Owner on headset (best pace, pass D13): the `+`/`-` points right of the score once a chart has a saved best. Motivating or distracting? Is it big enough? There is no setting for it; if you want one, add a VISUAL toggle (S).
 - [ ] Owner listening and play (new songs): headset pass F1. They unlock at 26, 34, 42 and 52 stars; the full WAVs are in CI `sim-out`. Does Moth Parade swing, or sound dull (its treble is about 8 dB under the median song: add a shaker if so)? Does Second Wind's jump from 105 to 140 BPM land? Is Night Courier fair at 174 BPM? Are the unlock thresholds too far away?
-- [ ] More song ideas, after the owner has played these four: a 3/4 or 6/8 song needs a meter in `Song::generate` (bars are 4 beats throughout, also in practice sections and count-ins). M.
 - [ ] Owner on headset (run modifiers, c8fd933): headset pass C12. Is FADE's timing right, is 1 LIFE clear, do the MOD chip and medal icons read?
 - [ ] Owner on headset (TOUR, pass D9): title > TOUR. Is a four-song tour (about 10 minutes) the right length, and is one try per song right, or should a fail allow one retry? Length is `TOUR_SONGS` in `game/src/menu/tour.rs`.
 - [ ] Owner on headset (progress line, pass D10): readable under the life bar, or too thin? Height is in `progress_line`, `quest/src/game.rs`.
@@ -127,6 +126,7 @@
 - [ ] Bot gate sampling (S, optional): `BotStyle::normals` is keyed by (seed, note id, sub) and not by song, so one unlucky aim roll repeats in every song that has that note id (0x5eed: #142 pip 2, #217 pip 1). Add the song to the key for independent samples; the Hard and Expert floors then need re-measuring.
 - [ ] Pause during the ending (review w1 18:30 #5, S): focus loss in the last 1.5 s of a failed run is now ignored, so the music finishes sinking and Results with its outro can start behind the system menu. If the owner notices it, freeze `end_t` while unfocused instead.
 ## In progress
+- [ ] Claude worker 5 (lw5) 2026-12-18 22:50 — A thirteenth song in 12/8 (four beats a bar, each in three): triplet grid in the generator and charter, its chords, hook, theme and skyline.
 - [ ] Claude worker 1 (lw1) 2026-12-18 22:45 — XR runtime job at 90 Hz: a patched Monado null compositor cached in CI, checks of frame pacing and trigger timing at the real rate; and a check that Vulkan validation is really loaded (Astra 22:20).
 - [ ] Claude worker 1 (lw1) 2026-12-18 22:45 — Review of the calibration offset fixes (b66458e, a17acab).
 - [ ] Claude worker 3 (lw3) 2026-12-18 22:42 — PLAYERS: review (profiles and replays on disk), clear a slot by holding, race the crown holder's replay.
