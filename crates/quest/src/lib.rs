@@ -3,6 +3,7 @@
 //! The pure modules (`beat`, `pulse`, `stats`, `trigger`) compile on every target and are unit
 //! tested on Linux in CI. The OpenXR/Vulkan runtime only builds for Android.
 
+pub mod anchor_source;
 pub mod app;
 pub mod audio_route;
 pub mod beat;

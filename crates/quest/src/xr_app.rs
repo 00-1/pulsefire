@@ -60,6 +60,9 @@ impl Drop for DrainQueue<'_> {
     }
 }
 
+/// Stall reopens (no anchor in between) before giving up on audio.
+const MAX_STALL_REOPENS: u32 = 2;
+
 // Route discovery borrows the Activity via ndk_context. Even an early XR
 // error must finish any outstanding JNI work before android_main returns.
 #[derive(Default)]
@@ -337,6 +340,10 @@ unsafe fn run_vulkan(
     let mut audio = AudioOut::open().map_err(|e| log::error!("audio disabled: {e}")).ok();
     // A stream reopen in flight on a worker (close + open block for tens of ms).
     let mut reopening = ReopenWorker::default();
+    // Reopens because a run never anchored, since the last anchor. After
+    // `MAX_STALL_REOPENS` the game falls back to the silent display clock
+    // rather than pausing on every resume.
+    let mut stall_reopens = 0u32;
     let mut fake = FakeClock::default();
     let profile_path = app
         .internal_data_path()
@@ -436,13 +443,22 @@ unsafe fn run_vulkan(
             }
         }
         if running && reopening.0.is_none() && audio.as_ref().is_some_and(|a| a.disconnected()) {
-            log::warn!("audio stream disconnected; reopening on a worker");
+            let stalled = audio.as_ref().is_some_and(|a| a.stalled());
+            stall_reopens += u32::from(stalled);
+            let give_up = stall_reopens > MAX_STALL_REOPENS;
+            if give_up {
+                log::error!("audio never anchors after {MAX_STALL_REOPENS} reopens: continuing on the display clock, silent");
+            } else if stalled {
+                log::warn!("audio stream stalled (no anchor); reopening on a worker");
+            } else {
+                log::warn!("audio stream disconnected; reopening on a worker");
+            }
             pending_pause = true;
             let old = audio.take();
             let spawned = std::thread::Builder::new().name("audio-reopen".into()).spawn(move || {
                 let t0 = std::time::Instant::now();
                 drop(old);
-                let fresh = AudioOut::open().map_err(|e| log::error!("audio reopen failed: {e}")).ok();
+                let fresh = if give_up { None } else { AudioOut::open().map_err(|e| log::error!("audio reopen failed: {e}")).ok() };
                 log::info!("audio reopen took {:.1} ms", t0.elapsed().as_secs_f64() * 1e3);
                 fresh
             });
@@ -491,6 +507,9 @@ unsafe fn run_vulkan(
             Some(a) => a.anchor(now_ns),
             None => fake.anchor(),
         };
+        if clock.is_some() && audio.is_some() {
+            stall_reopens = 0;
+        }
 
         // Input: trigger edges with the aim pose at the edge time, buttons, stick.
         shots.clear();
@@ -732,6 +751,11 @@ struct XrHost<'a> {
 }
 
 impl Host for XrHost<'_> {
+    fn audio_stalled(&mut self) {
+        if let Some(a) = self.audio {
+            a.flag_stalled();
+        }
+    }
     fn post(&mut self, req: Request) -> u32 {
         match self.audio {
             Some(a) => a.post(req),

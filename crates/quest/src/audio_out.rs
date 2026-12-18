@@ -11,6 +11,9 @@
 //!   go through `pulsefire_core::clock::ClockFilter` before becoming the
 //!   anchor: judgement and target placement see a smooth, drift-tracking
 //!   mapping instead of per-frame noise.
+//! * Timestamps that never arrive or freeze fall back to a clock stamped by
+//!   the data callback (`anchor_source`), with the callback-to-speaker
+//!   latency learned while timestamps were good.
 //! * Exclusive (MMAP) mode is requested first; if the device refuses it the
 //!   stream is reopened in shared mode rather than running silent.
 //! * Feedback one-shots go through the mixer's bounded SPSC queue; volumes
@@ -28,7 +31,8 @@ use ndk::audio::{
 };
 use pulsefire_audio::mixer::MixerControls;
 use pulsefire_audio::{Mixer, SfxCmd, SfxQueue};
-use pulsefire_core::clock::{Anchor, ClockFilter};
+use crate::anchor_source::{AnchorSource, Source, Stamp, StampCell};
+use pulsefire_core::clock::Anchor;
 
 /// Mixer rate. Quest's native output rate is 48 kHz; requesting it keeps
 /// AAudio on the MMAP fast path (a mismatched rate forces a resampler).
@@ -40,6 +44,10 @@ static NEXT_EPOCH: AtomicU32 = AtomicU32::new(1);
 struct Shared {
     epoch: u32,
     disconnected: AtomicBool,
+    /// Flagged by the app (never anchored); also sets `disconnected`.
+    stalled: AtomicBool,
+    /// Stream frame about to be rendered and when its callback started.
+    stamp: StampCell,
     /// Data callback render durations (written by the callback).
     callback: CallbackStats,
 }
@@ -50,8 +58,8 @@ pub struct AudioOut {
     queue: Arc<SfxQueue>,
     transport: Arc<Transport>,
     controls: Arc<MixerControls>,
-    /// Smoothed presentation clock (game thread only).
-    clock: Cell<ClockFilter>,
+    /// Smoothed presentation clock and its source (game thread only).
+    clock: Cell<AnchorSource>,
     /// Output this stream plays through (None if unknown).
     pub route: Option<pulsefire_core::calibration::AudioRoute>,
 }
@@ -79,6 +87,8 @@ impl AudioOut {
         let shared = Arc::new(Shared {
             epoch: NEXT_EPOCH.fetch_add(1, Ordering::Relaxed),
             disconnected: AtomicBool::new(false),
+            stalled: AtomicBool::new(false),
+            stamp: StampCell::default(),
             callback: CallbackStats::default(),
         });
         let err_shared = shared.clone();
@@ -98,6 +108,7 @@ impl AudioOut {
                 // SAFETY: AAudio hands us `frames` interleaved stereo f32 frames.
                 let out = unsafe { std::slice::from_raw_parts_mut(data as *mut f32, frames as usize * 2) };
                 let t0 = mono_now_ns();
+                cb_shared.stamp.write(Stamp { frame: deck.mixer.stream_frame(), ns: t0 });
                 deck.render(out);
                 let budget = i64::from(frames) * 1_000_000_000 / i64::from(RATE);
                 cb_shared.callback.record(mono_now_ns() - t0, budget);
@@ -135,7 +146,9 @@ impl AudioOut {
         }
         stream.request_start().map_err(|e| format!("AAudio start: {e:?}"))?;
         let route = crate::audio_route::route_of_device(stream.device_id());
-        Ok(AudioOut { stream, shared, queue, transport, controls, clock: Cell::new(ClockFilter::default()), route })
+        let clock = AnchorSource::new(shared.epoch, RATE, burst, stream.buffer_size_in_frames());
+        log::info!("audio clock: timestamp age cutoff {} ms", clock.max_age_ns() / 1_000_000);
+        Ok(AudioOut { stream, shared, queue, transport, controls, clock: Cell::new(clock), route })
     }
 
     /// Post a transport request; returns its generation.
@@ -154,20 +167,37 @@ impl AudioOut {
         if self.stream.state() != AudioStreamState::Started || self.disconnected() {
             return None;
         }
-        let ts = self.stream.timestamp(Clockid::Monotonic).ok()?;
-        if ts.frame_position <= 0 {
-            return None;
-        }
+        let ts = self.stream.timestamp(Clockid::Monotonic).ok().map(|ts| Stamp { frame: ts.frame_position, ns: ts.time_nanoseconds });
         let mut clock = self.clock.get();
-        clock.update(self.shared.epoch, RATE, ts.frame_position, ts.time_nanoseconds);
+        let before = clock.source();
+        // Timestamps older than the cutoff (frozen or stalled) count as a
+        // failed query: the callback clock takes over after a short gap.
+        let pick = clock.update(now_ns, ts, self.shared.stamp.read());
         self.clock.set(clock);
-        // Allow ordinary repeats between bursts. Beyond 100 ms hand
-        // stalled timestamps to the same gap policy as a failed query.
-        if clock.sample_age_ns(now_ns)? > 100_000_000 {
-            return None;
+        if clock.source() != before {
+            log::warn!(
+                "audio clock source {:?} -> {:?} (latency {:.1} ms, ts age max {:.0} ms)",
+                before,
+                clock.source(),
+                clock.latency_ns() / 1e6,
+                clock.max_ts_age_ns as f64 / 1e6
+            );
         }
-        let o = self.transport.origin_at(ts.frame_position)?;
-        Some((clock.anchor(o.origin)?, o.gen))
+        let pick = pick?;
+        let o = self.transport.origin_at(pick.presented)?;
+        Some((Anchor { origin: o.origin, ..pick.anchor }, o.gen))
+    }
+
+    /// The app saw no anchor for a fresh start or resume: reopen the stream
+    /// through the disconnect path.
+    pub fn flag_stalled(&self) {
+        self.shared.stalled.store(true, Ordering::Release);
+        self.shared.disconnected.store(true, Ordering::Release);
+    }
+
+    /// The app flagged this stream as stalled (not a device disconnect).
+    pub fn stalled(&self) -> bool {
+        self.shared.stalled.load(Ordering::Acquire)
     }
 
     /// Queue a feedback one-shot. Returns false if the queue was full (counted).
@@ -193,9 +223,10 @@ impl AudioOut {
                 let ahead = (written - ts.frame_position) as f64 / RATE as f64 * 1e3;
                 ahead - (now - ts.time_nanoseconds) as f64 / 1e6
             });
-        let clock = self.clock.get();
+        let src = self.clock.get();
+        let clock = src.ts;
         format!(
-            "audio state {:?} {:?} xruns {} buffer {} sfx dropped {} output latency ~{} | clock resid max {:.2}ms resets {} rejected {} stale {}",
+            "audio state {:?} {:?} xruns {} buffer {} sfx dropped {} output latency ~{} | clock resid max {:.2}ms resets {} rejected {} stale {} | src {} switches {} ts age max {:.0}ms cb lat {:.1}ms",
             self.stream.state(),
             self.stream.sharing_mode(),
             self.stream.x_run_count(),
@@ -206,6 +237,10 @@ impl AudioOut {
             clock.resets,
             clock.rejected,
             clock.stale,
+            if src.source() == Source::Callback { "cb" } else { "ts" },
+            src.switches,
+            src.max_ts_age_ns as f64 / 1e6,
+            src.latency_ns() / 1e6,
         )
     }
 
@@ -226,7 +261,7 @@ impl AudioOut {
             sfx_dropped: self.queue.dropped(),
             voice_drops: self.queue.voice_drops(),
             latency_ms,
-            anchor_age_ms: self.clock.get().sample_age_ns(now).map(|age| age as f32 / 1e6),
+            anchor_age_ms: self.clock.get().ts.sample_age_ns(now).map(|age| age as f32 / 1e6),
             callback: self.shared.callback.take(),
         }
     }

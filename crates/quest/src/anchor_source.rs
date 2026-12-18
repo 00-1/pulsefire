@@ -1,0 +1,412 @@
+//! Audio clock recovery: which source the presentation anchor comes from.
+//!
+//! The anchor normally comes from AAudio presentation timestamps ("stream
+//! frame F reached the speaker at CLOCK_MONOTONIC T") smoothed by
+//! [`ClockFilter`]. Some routes and stream states never deliver them, or
+//! freeze them (same positive frame/time forever): the run would wait in
+//! its count-in, or pause on the anchor gap, for good. The data callback
+//! still runs, so it stamps "frame F rendered at T" into a [`StampCell`];
+//! frame F reaches the speaker about one callback-to-presentation latency
+//! later. That latency is learned while timestamps are good, so a switch
+//! moves the song clock by well under a millisecond; before any good
+//! timestamp it defaults to the stream buffer size (the per-route
+//! calibration offsets absorb the rest).
+//!
+//! [`AnchorSource`] picks the source each frame: timestamps while their
+//! newest accepted sample is younger than [`AnchorSource::max_age_ns`],
+//! the callback clock once they have been bad for [`SWITCH_NS`] while
+//! callbacks keep arriving, and timestamps again after [`RETURN_GOOD`]
+//! consecutive fresh samples. Device-free; the AAudio side is in
+//! `audio_out`.
+
+use std::sync::atomic::{AtomicI64, AtomicU32, Ordering};
+
+use pulsefire_core::clock::{Anchor, ClockFilter, ClockUpdate};
+
+/// Timestamps bad this long (callbacks running) switch to the callback clock.
+/// Shorter than the app's mid-song `GAP_PAUSE_SECS` (0.3 s).
+pub const SWITCH_NS: i64 = 150_000_000;
+/// Consecutive fresh timestamp samples before switching back.
+pub const RETURN_GOOD: u32 = 3;
+/// Floor of the sample age cutoff.
+pub const MIN_AGE_NS: i64 = 100_000_000;
+/// Learned latency smoothing per good sample.
+const LAT_GAIN: f64 = 0.05;
+/// Learned latency is clamped to this range (ns).
+const LAT_MAX_NS: f64 = 500_000_000.0;
+
+/// One (stream frame, CLOCK_MONOTONIC ns) pair.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stamp {
+    pub frame: i64,
+    pub ns: i64,
+}
+
+/// Single-writer seqlocked stamp: the audio callback writes the stream
+/// frame it is about to render and the time it started; the game thread
+/// reads it. Atomics only (real-time safe).
+pub struct StampCell {
+    seq: AtomicU32,
+    frame: AtomicI64,
+    ns: AtomicI64,
+}
+
+impl Default for StampCell {
+    fn default() -> Self {
+        StampCell { seq: AtomicU32::new(0), frame: AtomicI64::new(-1), ns: AtomicI64::new(0) }
+    }
+}
+
+impl StampCell {
+    /// Writer side (one thread).
+    pub fn write(&self, s: Stamp) {
+        let q = self.seq.load(Ordering::Relaxed);
+        self.seq.store(q.wrapping_add(1), Ordering::Relaxed); // odd: writing
+        std::sync::atomic::fence(Ordering::Release);
+        self.frame.store(s.frame, Ordering::Relaxed);
+        self.ns.store(s.ns, Ordering::Relaxed);
+        self.seq.store(q.wrapping_add(2), Ordering::Release);
+    }
+
+    /// None before the first write (or if a write kept racing).
+    pub fn read(&self) -> Option<Stamp> {
+        for _ in 0..4 {
+            let q0 = self.seq.load(Ordering::Acquire);
+            if q0 & 1 == 1 {
+                std::hint::spin_loop();
+                continue;
+            }
+            let frame = self.frame.load(Ordering::Relaxed);
+            let ns = self.ns.load(Ordering::Relaxed);
+            std::sync::atomic::fence(Ordering::Acquire);
+            if self.seq.load(Ordering::Relaxed) == q0 {
+                return (frame >= 0).then_some(Stamp { frame, ns });
+            }
+        }
+        None
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    Timestamp,
+    Callback,
+}
+
+/// This frame's mapping: `anchor` (origin 0; the caller sets the song
+/// origin) and the stream frame being presented, for the transport's
+/// origin log.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pick {
+    pub anchor: Anchor,
+    pub presented: i64,
+    pub source: Source,
+}
+
+/// Per-stream clock source picker (game thread only). Copy-free of heap.
+#[derive(Clone, Copy, Debug)]
+pub struct AnchorSource {
+    epoch: u32,
+    rate: u32,
+    pub ts: ClockFilter,
+    cb: ClockFilter,
+    max_age_ns: i64,
+    /// Callback-to-presentation latency, ns.
+    lat_ns: f64,
+    learned: bool,
+    using_cb: bool,
+    bad_since: Option<i64>,
+    good_run: u32,
+    /// Statistics since the stream opened.
+    pub switches: u32,
+    /// Oldest timestamp sample age seen while timestamps were in use, ns.
+    pub max_ts_age_ns: i64,
+}
+
+impl AnchorSource {
+    /// `burst` and `buffer` in frames (AAudio frames per burst, buffer size).
+    pub fn new(epoch: u32, rate: u32, burst: i32, buffer: i32) -> AnchorSource {
+        let per_frame = 1e9 / f64::from(rate);
+        AnchorSource {
+            epoch,
+            rate,
+            ts: ClockFilter::default(),
+            cb: ClockFilter::default(),
+            // Timestamps update about once a burst; shared/Bluetooth bursts
+            // can be long, so allow four of them.
+            max_age_ns: MIN_AGE_NS.max((4.0 * f64::from(burst.max(0)) * per_frame) as i64),
+            lat_ns: f64::from(buffer.max(0)) * per_frame,
+            learned: false,
+            using_cb: false,
+            bad_since: None,
+            good_run: 0,
+            switches: 0,
+            max_ts_age_ns: 0,
+        }
+    }
+
+    /// Timestamp samples older than this count as missing.
+    pub fn max_age_ns(&self) -> i64 {
+        self.max_age_ns
+    }
+
+    pub fn source(&self) -> Source {
+        if self.using_cb { Source::Callback } else { Source::Timestamp }
+    }
+
+    /// Learned (or default) callback-to-presentation latency, ns.
+    pub fn latency_ns(&self) -> f64 {
+        self.lat_ns
+    }
+
+    /// Feed this frame's raw timestamp (None if the query failed or the
+    /// position is not positive yet) and the newest callback stamp.
+    pub fn update(&mut self, now_ns: i64, ts: Option<Stamp>, cb: Option<Stamp>) -> Option<Pick> {
+        let mut fresh_sample = false;
+        if let Some(s) = ts.filter(|s| s.frame > 0) {
+            let u = self.ts.update(self.epoch, self.rate, s.frame, s.ns);
+            fresh_sample = matches!(u, ClockUpdate::Ok { .. } | ClockUpdate::Reset);
+        }
+        let ts_age = self.ts.sample_age_ns(now_ns);
+        let ts_ok = ts.is_some_and(|s| s.frame > 0) && ts_age.is_some_and(|a| a <= self.max_age_ns);
+        let cb_ok = match cb {
+            Some(c) if now_ns.saturating_sub(c.ns) <= self.max_age_ns => {
+                self.cb.update(self.epoch, self.rate, c.frame, c.ns);
+                true
+            }
+            _ => false,
+        };
+        if ts_ok && cb_ok && fresh_sample {
+            self.learn();
+        }
+
+        if self.using_cb {
+            self.good_run = if ts_ok && fresh_sample { self.good_run + 1 } else if ts_ok { self.good_run } else { 0 };
+            if self.good_run >= RETURN_GOOD {
+                self.using_cb = false;
+                self.bad_since = None;
+                self.good_run = 0;
+                self.switches += 1;
+            }
+        } else if ts_ok {
+            self.bad_since = None;
+        } else {
+            let since = *self.bad_since.get_or_insert(now_ns);
+            if cb_ok && now_ns - since >= SWITCH_NS {
+                self.using_cb = true;
+                self.good_run = 0;
+                self.switches += 1;
+            }
+        }
+
+        if self.using_cb {
+            if !cb_ok {
+                return None;
+            }
+            let mut anchor = self.cb.anchor(0)?;
+            anchor.ns += self.lat_ns.round() as i64;
+            let presented = anchor.frame + ((now_ns - anchor.ns) as i128 * i128::from(self.rate) / 1_000_000_000) as i64;
+            return Some(Pick { anchor, presented, source: Source::Callback });
+        }
+        if !ts_ok {
+            return None;
+        }
+        if let Some(a) = ts_age {
+            self.max_ts_age_ns = self.max_ts_age_ns.max(a);
+        }
+        let anchor = self.ts.anchor(0)?;
+        Some(Pick { anchor, presented: ts?.frame, source: Source::Timestamp })
+    }
+
+    /// Track presentation time minus render time for the same frame.
+    fn learn(&mut self) {
+        let (Some(t), Some(c)) = (self.ts.anchor(0), self.cb.anchor(0)) else { return };
+        let f = t.frame.max(c.frame);
+        let lat = (t.ns_for_song_frame(f) - c.ns_for_song_frame(f)) as f64;
+        if !(0.0..=LAT_MAX_NS).contains(&lat) {
+            return;
+        }
+        if self.learned {
+            self.lat_ns += (lat - self.lat_ns) * LAT_GAIN;
+        } else {
+            self.lat_ns = lat;
+            self.learned = true;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const RATE: u32 = 48_000;
+    const BURST: i64 = 96; // 2 ms
+    const LAT_NS: i64 = 23_000_000; // render -> speaker on the test device
+
+    /// A stream whose callback renders `BURST` frames every 2 ms from t0
+    /// and whose frame F reaches the speaker at t0 + F/RATE + `LAT_NS`.
+    struct Sim {
+        t0: i64,
+        t: i64,
+        src: AnchorSource,
+    }
+
+    impl Sim {
+        fn new(burst: i32) -> Sim {
+            Sim { t0: 1_000_000_000, t: 1_000_000_000, src: AnchorSource::new(7, RATE, burst, 2 * burst) }
+        }
+        fn ns_per(frames: i64) -> i64 {
+            frames * 1_000_000_000 / i64::from(RATE)
+        }
+        fn frames_in(ns: i64) -> i64 {
+            (ns as i128 * i128::from(RATE) / 1_000_000_000) as i64
+        }
+        /// Advance one 90 Hz frame; returns the newest callback stamp.
+        fn run(&mut self) -> Stamp {
+            self.t += 11_111_111;
+            let k = Sim::frames_in(self.t - self.t0) / BURST;
+            Stamp { frame: k * BURST, ns: self.t0 + Sim::ns_per(k * BURST) }
+        }
+        /// The true timestamp now: newest burst boundary already presented.
+        fn true_ts(&self) -> Stamp {
+            let p = Sim::frames_in(self.t - self.t0 - LAT_NS) / BURST * BURST;
+            Stamp { frame: p, ns: self.t0 + Sim::ns_per(p) + LAT_NS }
+        }
+        /// Exact song frame (origin 0) presented at `ns`.
+        fn truth_at(&self, ns: i64) -> i64 {
+            Sim::frames_in(ns - self.t0 - LAT_NS)
+        }
+    }
+
+    fn song_frame(p: &Pick, ns: i64) -> i64 {
+        p.anchor.song_frame(ns)
+    }
+
+    #[test]
+    fn stamp_cell_round_trips() {
+        let c = StampCell::default();
+        assert_eq!(c.read(), None);
+        c.write(Stamp { frame: 480, ns: 99 });
+        assert_eq!(c.read(), Some(Stamp { frame: 480, ns: 99 }));
+    }
+
+    #[test]
+    fn cutoff_is_100ms_or_four_bursts() {
+        assert_eq!(AnchorSource::new(1, RATE, 96, 192).max_age_ns(), 100_000_000); // exclusive MMAP
+        assert_eq!(AnchorSource::new(1, RATE, 960, 1920).max_age_ns(), 100_000_000); // shared 20 ms
+        assert_eq!(AnchorSource::new(1, RATE, 1920, 3840).max_age_ns(), 160_000_000); // Bluetooth 40 ms
+    }
+
+    /// Good timestamps for 1 s, then they freeze (same positive frame and
+    /// time forever): the callback clock takes over within SWITCH_NS plus
+    /// the age cutoff, and the song clock moves by under 1 ms.
+    #[test]
+    fn frozen_timestamps_switch_to_the_callback_clock_without_a_jump() {
+        let mut sim = Sim::new(BURST as i32);
+        let mut last_good = None;
+        for _ in 0..90 {
+            let cb = sim.run();
+            let ts = sim.true_ts();
+            let p = sim.src.update(sim.t, Some(ts), Some(cb)).expect("good timestamps anchor");
+            assert_eq!(p.source, Source::Timestamp);
+            last_good = Some(p);
+        }
+        let learned = sim.src.latency_ns();
+        assert!((learned - LAT_NS as f64).abs() < 1_000_000.0, "latency learned: {learned}");
+        let frozen = sim.true_ts();
+        let mut missing_ms = 0.0;
+        let mut first_cb = None;
+        for _ in 0..90 {
+            let cb = sim.run();
+            match sim.src.update(sim.t, Some(frozen), Some(cb)) {
+                Some(p) if p.source == Source::Callback => {
+                    first_cb.get_or_insert(p);
+                }
+                Some(_) => {}
+                None => missing_ms += 1000.0 / 90.0,
+            }
+        }
+        let p = first_cb.expect("callback clock took over");
+        assert!(missing_ms <= (SWITCH_NS + MIN_AGE_NS) as f64 / 1e6 + 12.0, "gap {missing_ms} ms");
+        assert!(missing_ms < 300.0, "shorter than the app's gap pause");
+        let ns = sim.t;
+        let jump = song_frame(&p, ns) - song_frame(&last_good.unwrap(), ns);
+        assert!(jump.abs() < 48, "song clock moved {jump} frames on the switch");
+        assert!((song_frame(&p, ns) - sim.truth_at(ns)).abs() < 96);
+        assert!(p.presented > frozen.frame);
+        assert_eq!(sim.src.switches, 1);
+    }
+
+    /// Timestamps that never arrive (position stays 0 or the query fails)
+    /// on start: the callback clock anchors within SWITCH_NS, using the
+    /// buffer size as the latency.
+    #[test]
+    fn missing_timestamps_on_start_fall_back_to_callbacks() {
+        for ts in [None, Some(Stamp { frame: 0, ns: 5 })] {
+            let mut sim = Sim::new(BURST as i32);
+            let mut frames = 0;
+            let p = loop {
+                frames += 1;
+                assert!(frames < 30, "no anchor");
+                let cb = sim.run();
+                if let Some(p) = sim.src.update(sim.t, ts, Some(cb)) {
+                    break p;
+                }
+            };
+            assert_eq!(p.source, Source::Callback);
+            assert!((frames - 1) as f64 * 1000.0 / 90.0 <= SWITCH_NS as f64 / 1e6 + 12.0, "{frames} frames");
+            assert_eq!(sim.src.latency_ns().round() as i64, Sim::ns_per(2 * BURST));
+        }
+    }
+
+    #[test]
+    fn timestamps_return_after_three_fresh_samples() {
+        let mut sim = Sim::new(BURST as i32);
+        for _ in 0..30 {
+            let cb = sim.run();
+            sim.src.update(sim.t, None, Some(cb));
+        }
+        assert_eq!(sim.src.source(), Source::Callback);
+        let mut sources = Vec::new();
+        for _ in 0..5 {
+            let cb = sim.run();
+            let ts = sim.true_ts();
+            sources.push(sim.src.update(sim.t, Some(ts), Some(cb)).unwrap().source);
+        }
+        assert_eq!(sources[..2], [Source::Callback, Source::Callback]);
+        assert_eq!(sources[2..], [Source::Timestamp; 3]);
+    }
+
+    /// Callbacks stopped too (dead stream): no anchor, so the app's
+    /// start timeout / gap pause handles it.
+    #[test]
+    fn no_anchor_when_callbacks_stop() {
+        let mut sim = Sim::new(BURST as i32);
+        let mut cb = None;
+        for _ in 0..10 {
+            cb = Some(sim.run());
+            sim.src.update(sim.t, Some(sim.true_ts()), cb);
+        }
+        let frozen = sim.true_ts();
+        for _ in 0..60 {
+            sim.t += 11_111_111;
+            let p = sim.src.update(sim.t, Some(frozen), cb);
+            if sim.t - cb.unwrap().ns > sim.src.max_age_ns() {
+                assert_eq!(p, None);
+            }
+        }
+    }
+
+    /// The age cutoff: a Bluetooth-sized burst keeps 120 ms-old samples, an
+    /// MMAP stream drops them.
+    #[test]
+    fn age_cutoff_per_route() {
+        for (burst, kept) in [(96, false), (1920, true)] {
+            let mut src = AnchorSource::new(1, RATE, burst, 2 * burst);
+            let ts = Stamp { frame: 48_000, ns: 1_000_000_000 };
+            assert!(src.update(1_000_000_000, Some(ts), None).is_some());
+            let later = src.update(1_120_000_000, Some(ts), None);
+            assert_eq!(later.is_some(), kept, "burst {burst}");
+        }
+    }
+}

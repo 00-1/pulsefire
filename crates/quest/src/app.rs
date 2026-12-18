@@ -51,6 +51,12 @@ struct HoldPoll {
     shots: std::ops::Range<usize>,
 }
 
+/// A start or resume whose audio never anchors (stalled stream, frozen
+/// timestamps and no callbacks) gives up after this long: the host reopens
+/// the stream and the run pauses so it can resume on the new one. Covers the
+/// slowest normal first anchor (Bluetooth, a few hundred ms) with margin.
+pub const ANCHOR_START_SECS: f64 = 1.5;
+
 /// Settings rows the Quest host applies, in screen order: page 1 is play
 /// (timing, speed, comfort, haptics, display), page 2 is look and sound
 /// (`menu::SETTINGS_ROWS` = 9 per page).
@@ -124,6 +130,9 @@ pub trait Host {
     /// Request a display refresh rate (the host picks the nearest supported
     /// rate at or below it).
     fn refresh_rate(&mut self, _hz: f32) {}
+    /// A run's audio never anchored after a start or resume
+    /// (`ANCHOR_START_SECS`): recover the stream (reopen it).
+    fn audio_stalled(&mut self) {}
     /// Write a best-run replay (`profile::replay_file` name, relative to
     /// the data dir) atomically, off the frame thread.
     /// `encode` builds the bytes: run it on the save worker (encoding a
@@ -245,6 +254,8 @@ struct Gap {
     /// Edges stamped at or before it are the menu press (PLAY, RETRY,
     /// RESUME...) that started the run: never judged, not even as strays.
     armed_ns: Option<i64>,
+    /// Display time a live start/resume began waiting for its first anchor.
+    waiting: Option<f64>,
 }
 
 struct Watch {
@@ -467,12 +478,18 @@ impl App {
         let mut finished = None;
         let mut watch_done = false;
         let mut gap_pause = false;
+        let mut stalled = false;
         if let Some(r) = &mut self.run {
             let clock = input.clock.filter(|(_, g)| *g == r.gen).map(|(a, _)| a);
             let screen = if r.watch.is_some() { Screen::Replay } else { Screen::Playing };
             let live = r.paused_frame.is_none() && self.fe.screen() == screen;
             let armed = if live { *r.gap.armed_ns.get_or_insert(input.now_ns) } else { i64::MAX };
             let shots = input.shots.iter().copied().filter(|s| s.mono_ns > armed);
+            if live && clock.is_none() && !r.gap.anchored && r.end_t.is_none() {
+                // This generation has never been presented since the start or resume.
+                let since = *r.gap.waiting.get_or_insert(input.t);
+                stalled = input.t - since > ANCHOR_START_SECS;
+            }
             if live && clock.is_none() && r.watch.is_none() {
                 // No anchor this frame: keep the stamped edges for when it returns.
                 if r.gap.polls.len() < MAX_GAP_POLLS {
@@ -592,7 +609,11 @@ impl App {
                 finished = Some(result);
             }
         }
-        if gap_pause {
+        if stalled {
+            log::warn!("audio never anchored {ANCHOR_START_SECS} s after start/resume: reopening the stream, pausing");
+            host.audio_stalled();
+            self.pause(host);
+        } else if gap_pause {
             log::warn!("audio anchor missing for over {GAP_PAUSE_SECS} s mid-song: pausing");
             self.pause(host);
         }
@@ -1148,6 +1169,8 @@ mod tests {
         deferred: Option<Vec<(String, ReplayWriter)>>,
         /// While locked by a test, replay reads block (slow storage).
         read_gate: Option<Arc<std::sync::Mutex<()>>>,
+        /// `audio_stalled` calls.
+        stalls: usize,
     }
 
     impl Host for TestHost {
@@ -1162,6 +1185,9 @@ mod tests {
         }
         fn volumes(&mut self, _m: f32, _s: f32) {}
         fn lowpass(&mut self, _hz: f32, _ms: f32) {}
+        fn audio_stalled(&mut self) {
+            self.stalls += 1;
+        }
         fn save_replay(&mut self, name: &str, encode: ReplayWriter) {
             match &mut self.deferred {
                 Some(d) => d.push((name.to_string(), encode)),
@@ -1214,7 +1240,7 @@ mod tests {
             let deck = Deck::new(Mixer::new(RATE, Arc::new(SfxQueue::new())), transport.clone());
             Rig {
                 app: App::new(Profile::default(), RATE),
-                host: TestHost { transport, deck, cues: Vec::new(), saves: 0, replays: Vec::new(), deferred: None, read_gate: None },
+                host: TestHost { transport, deck, cues: Vec::new(), saves: 0, replays: Vec::new(), deferred: None, read_gate: None, stalls: 0 },
                 scene: Scene::default(),
                 t_ns: 1_000_000_000,
                 buf: vec![0.0; 2 * 533],
@@ -1767,6 +1793,55 @@ mod tests {
         }
         let sc = rig.app.run.as_ref().unwrap().play.score.clone();
         (rig, sc, gap_shots)
+    }
+
+    /// A start whose audio never anchors (stalled stream) asks the host to
+    /// reopen the stream once and pauses; resuming on a working stream
+    /// plays on, and a slow first anchor (1 s) is not a stall.
+    #[test]
+    fn a_start_that_never_anchors_reopens_audio_and_pauses() {
+        use pulsefire_game::Act;
+        let mut rig = Rig::new();
+        rig.no_clock = true;
+        rig.press(Act::Tutorial);
+        assert_eq!(rig.app.screen(), Screen::Playing);
+        let mut frames = 0;
+        while rig.app.screen() == Screen::Playing && frames < 400 {
+            rig.step(&[], None, false);
+            frames += 1;
+        }
+        assert_eq!(rig.app.screen(), Screen::Paused);
+        assert_eq!(rig.host.stalls, 1);
+        let limit = (ANCHOR_START_SECS * 90.0).ceil() as i32;
+        assert!(frames >= limit - 2 && frames <= limit + 3, "stalled after {frames} frames");
+        for _ in 0..180 {
+            rig.step(&[], None, false);
+        }
+        assert_eq!(rig.host.stalls, 1, "paused runs do not stall again");
+
+        rig.no_clock = false;
+        rig.press(Act::Resume);
+        let at = rig.app.run.as_ref().unwrap().last_frame;
+        for _ in 0..90 * 3 {
+            let (shots, aim) = rig.bot();
+            rig.step(&shots, aim, false);
+        }
+        assert_eq!(rig.app.screen(), Screen::Playing);
+        assert!(rig.app.run.as_ref().unwrap().last_frame > at + 2 * RATE as i64, "song clock runs after resume");
+
+        rig.app.pause(&mut rig.host);
+        rig.no_clock = true;
+        rig.press(Act::Resume);
+        for _ in 0..90 {
+            rig.step(&[], None, false);
+        }
+        rig.no_clock = false;
+        for _ in 0..90 * 2 {
+            let (shots, aim) = rig.bot();
+            rig.step(&shots, aim, false);
+        }
+        assert_eq!(rig.app.screen(), Screen::Playing);
+        assert_eq!(rig.host.stalls, 1, "a 1 s first anchor is slow, not stalled");
     }
 
     #[test]
