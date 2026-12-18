@@ -20,7 +20,7 @@
 //!   and the music low-pass through lock-free `MixerControls`.
 
 use std::cell::Cell;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering};
 use std::sync::Arc;
 
 use crate::perf::CallbackStats;
@@ -50,6 +50,8 @@ struct Shared {
     stamp: StampCell,
     /// Data callback render durations (written by the callback).
     callback: CallbackStats,
+    /// End of the last rendered block, possibly still pending submission.
+    rendered: AtomicI64,
 }
 
 pub struct AudioOut {
@@ -90,6 +92,7 @@ impl AudioOut {
             stalled: AtomicBool::new(false),
             stamp: StampCell::default(),
             callback: CallbackStats::default(),
+            rendered: AtomicI64::new(0),
         });
         let err_shared = shared.clone();
         let cb_shared = shared.clone();
@@ -110,6 +113,7 @@ impl AudioOut {
                 let t0 = mono_now_ns();
                 cb_shared.stamp.write(Stamp { frame: deck.mixer.stream_frame(), ns: t0 });
                 deck.render(out);
+                cb_shared.rendered.store(deck.mixer.stream_frame(), Ordering::Release);
                 let budget = i64::from(frames) * 1_000_000_000 / i64::from(RATE);
                 cb_shared.callback.record(mono_now_ns() - t0, budget);
                 AudioCallbackResult::Continue
@@ -214,7 +218,16 @@ impl AudioOut {
 
     /// One-line health summary for periodic logging (control thread only).
     pub fn health(&self) -> String {
+        // Skip comparisons spanning a render completion. AAudio can still be
+        // submitting the last block, so compare trends within one epoch.
+        let before = self.shared.rendered.load(Ordering::Acquire);
         let written = self.stream.frames_written();
+        let after = self.shared.rendered.load(Ordering::Acquire);
+        let delta = if before == after && after > 0 && written >= 0 {
+            (written - after).to_string()
+        } else {
+            "n/a".into()
+        };
         let latency_ms = self
             .stream
             .timestamp(Clockid::Monotonic)
@@ -229,10 +242,12 @@ impl AudioOut {
         let src = self.clock.get();
         let clock = src.ts;
         format!(
-            "audio state {:?} {:?} xruns {} buffer {} sfx dropped {} output latency ~{} | clock resid max {:.2}ms resets {} rejected {} stale {} | src {} switches {} ts age max {:.0}ms cb lat {:.1}ms jump max {:.2}ms split max {:.2}ms",
+            "audio state {:?} {:?} xruns {} epoch {} written-rendered {}fr buffer {} sfx dropped {} output latency ~{} | clock resid max {:.2}ms resets {} rejected {} stale {} | src {} switches {} ts age max {:.0}ms cb lat {:.1}ms jump max {:.2}ms split max {:.2}ms",
             self.stream.state(),
             self.stream.sharing_mode(),
             self.stream.x_run_count(),
+            self.shared.epoch,
+            delta,
             self.stream.buffer_size_in_frames(),
             self.queue.dropped(),
             latency_ms.map(|l| format!("{l:.1}ms")).unwrap_or_else(|| "n/a".into()),
