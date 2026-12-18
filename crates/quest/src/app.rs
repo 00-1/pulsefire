@@ -26,7 +26,7 @@ use crate::mesh::MeshId;
 use crate::songbank::{self, Prepared, SongBank};
 use crate::perf::{Perf, ERR_TICKS};
 use crate::transport::Request;
-use pulsefire_core::judge::{Arena, Judgement, Part};
+use pulsefire_core::judge::{Arena, InputKind, Judgement, Part};
 use pulsefire_game::ui::{self as gui, Align, Label, PanelPose};
 
 /// Beats of count-in before song frame 0 and before a resume point.
@@ -337,6 +337,7 @@ impl App {
         if let Some(r) = &mut self.run {
             if r.paused_frame.is_none() && r.end_t.is_none() {
                 r.paused_frame = Some(r.last_frame);
+                r.play.replay.record_pause(r.last_frame);
                 host.post(Request { events: None, start: r.last_frame, playing: false, loop_end: None, delay_secs: None });
             }
         }
@@ -397,6 +398,11 @@ impl App {
                     while let Some(i) = w.inputs.get(w.next).filter(|i| i.frame <= now) {
                         r.play.feed(*i, input.t, &mut self.cues);
                         w.next += 1;
+                        if i.kind == InputKind::Sync {
+                            // A pause in the recorded run: settle exactly where live play
+                            // stopped before the rewound inputs that follow.
+                            r.play.update(i.frame, input.t, &mut self.cues);
+                        }
                     }
                 } else {
                     for s in input.shots {

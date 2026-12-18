@@ -468,7 +468,7 @@ impl Play {
                 self.tracers.push(Tracer { from: a(ray.origin), to: a(to), t0: t, colour: self.view.tracer.unwrap_or(self.view.hands[input.hand as usize]) });
             }
             InputKind::Release => self.was_held[h] = false,
-            InputKind::Aim => {}
+            InputKind::Aim | InputKind::Sync => {}
         }
         self.pending.push(input);
     }

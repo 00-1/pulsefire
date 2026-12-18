@@ -153,12 +153,15 @@ pub struct Shot {
 }
 
 /// One input record. Presses are shots; releases and aim samples matter
-/// only while a hold is active on that hand.
+/// only while a hold is active on that hand. `Sync` (replays only) marks
+/// the song frame the live judge had reached when the run paused, so
+/// inputs after a pause rewind meet the same settled notes on playback.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum InputKind {
     Release = 0,
     Aim = 1,
     Press = 2,
+    Sync = 3,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -492,8 +495,10 @@ impl Judge {
     fn process(&mut self, inputs: &mut [Input], now: i64, out: &mut Vec<Outcome>) {
         inputs.sort_by_key(|e| (e.frame, e.hand, e.kind));
         for &e in inputs.iter() {
-            // Everything that happened before this input is settled first.
-            self.advance(e.frame, out);
+            // Everything that happened before this input is settled first
+            // (a pause sync settles as far as live play had: `late_grace` back).
+            let settle = if e.kind == InputKind::Sync { e.frame - self.windows.late_grace } else { e.frame };
+            self.advance(settle, out);
             match e.kind {
                 InputKind::Press => {
                     // A press implies the previous release (possibly unsynced).
@@ -502,6 +507,7 @@ impl Judge {
                 }
                 InputKind::Release => self.release(e.hand, e.frame, out),
                 InputKind::Aim => self.aim(e.hand, e.frame, e.ray),
+                InputKind::Sync => {}
             }
         }
         // Without a later input, wait `late_grace` for delayed deliveries.

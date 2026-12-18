@@ -13,7 +13,8 @@
 //! u16               note speed, percent (v2+; v1 reads as 100)
 //! u32               record count
 //! records, 34 bytes each:
-//!   i64 frame, u8 hand (0 L, 1 R), u8 kind (0 release, 1 aim, 2 press),
+//!   i64 frame, u8 hand (0 L, 1 R), u8 kind (0 release, 1 aim, 2 press,
+//!   3 sync: v3+, the live judge's frame at a pause; ray unused),
 //!   f32 x 3 ray origin, f32 x 3 ray direction
 //! u32               pose sample count (v3+)
 //! pose samples, 38 bytes each (display only, never judged):
@@ -315,6 +316,7 @@ impl Replay {
                 0 => InputKind::Release,
                 1 => InputKind::Aim,
                 2 => InputKind::Press,
+                3 if v >= 3 => InputKind::Sync,
                 _ => return Err(ReplayError::BadRecord(i)),
             };
             let ray = Ray { origin: r.vec3()?, dir: r.vec3()? };
@@ -350,6 +352,14 @@ impl Replay {
             }
         }
         Ok(Replay { header, inputs, poses })
+    }
+
+    /// Mark a pause: the live judge was last updated at `frame`. Inputs
+    /// recorded after the resume rewind may have earlier frames; playback
+    /// settles the judge to `frame` before feeding them, as live play did.
+    pub fn record_pause(&mut self, frame: i64) {
+        let ray = Ray { origin: Vec3 { x: 0.0, y: 0.0, z: 0.0 }, dir: Vec3 { x: 0.0, y: 0.0, z: -1.0 } };
+        self.inputs.push(Input { frame, hand: Hand::Left, kind: InputKind::Sync, ray });
     }
 
     /// Re-run the replay against `chart`. Fails if the chart differs.
@@ -535,16 +545,16 @@ mod tests {
         }
         // 500-frame steps at a 960-frame interval keep every other sample.
         assert_eq!(r.poses.iter().map(|s| s.frame).collect::<Vec<_>>(), vec![-1000, 0, 1000, 2000, 3000]);
-        // Pause rewind to 1500: later samples go, recording continues from there.
+        // Pause rewind to 1500: later samples go (1500 itself is too close to 1000).
         r.record_pose(1500, [Some(hand(0.0, 0.0)), None], iv);
         r.record_pose(2000, [Some(hand(0.0, 0.0)), None], iv);
         r.record_pose(2500, [Some(hand(0.1, 0.0)), None], iv);
-        assert_eq!(r.poses.iter().map(|s| s.frame).collect::<Vec<_>>(), vec![-1000, 0, 1000, 1500, 2500]);
+        assert_eq!(r.poses.iter().map(|s| s.frame).collect::<Vec<_>>(), vec![-1000, 0, 1000, 2000]);
         // Quantised on record: 1 mm.
         let p = r.poses[0].hands[0].unwrap().pos;
         assert_eq!((p.x * 1000.0).round() / 1000.0, p.x);
         let b = r.to_bytes();
-        assert_eq!(b.len(), HEADER_BYTES + 4 + 5 * POSE_BYTES);
+        assert_eq!(b.len(), HEADER_BYTES + 4 + 4 * POSE_BYTES);
         let back = Replay::from_bytes(&b).unwrap();
         assert_eq!(back, r, "bytes round trip exactly");
         assert_eq!(Replay::from_bytes(&b[..b.len() - 1]).unwrap_err(), ReplayError::Truncated);
@@ -596,5 +606,55 @@ mod tests {
         let neg = HandSample { rot: [-0.0, -0.0, -0.0, -1.0], ..a };
         let m = a.lerp(neg, 0.5);
         assert!((m.rot[3].abs() - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn pause_sync_keeps_playback_equal_to_live_across_a_rewind() {
+        let c = chart();
+        let rate = 48_000;
+        let arena = Arena::default();
+        let mut judge = Judge::new(&c, rate, arena);
+        let t = judge.targets().to_vec();
+        let shot = |i: usize, judge: &Judge| {
+            let frame = t[i].frame;
+            Input { frame, hand: Hand::Left, kind: InputKind::Press, ray: Ray { origin: arena.head, dir: judge.position(&t[i], frame) - arena.head } }
+        };
+        // Live: hit note 0, then play on (no input) to just past note 3 and pause.
+        let mut live = Vec::new();
+        let mut rec = Replay::new(&c, rate, &arena, false);
+        let s0 = [shot(0, &judge)];
+        judge.update_inputs(&s0, s0[0].frame + 533, &mut live);
+        rec.record(&s0);
+        let pause = t[3].frame + 2 * 48_000 / 10; // notes 1-3 expire before the pause
+        let mut now = s0[0].frame + 533;
+        while now < pause {
+            now = (now + 533).min(pause);
+            judge.update_inputs(&[], now, &mut live);
+        }
+        rec.record_pause(pause);
+        // Resume rewinds two beats: the player shoots at note 3's spot again
+        // (a stray now), then hits notes 4 and 5.
+        for i in [3, 4, 5] {
+            let s = [shot(i, &judge)];
+            judge.update_inputs(&s, s[0].frame + 533, &mut live);
+            rec.record(&s);
+        }
+        let end = judge.last_frame() + 2 * i64::from(rate);
+        judge.update_inputs(&[], end, &mut live);
+        let back = Replay::from_bytes(&rec.to_bytes()).unwrap();
+        let (_, out) = back.play_back(&c).unwrap();
+        assert_eq!(out, live);
+        let hits = live.iter().filter(|o| o.judgement == crate::judge::Judgement::Perfect).count();
+        assert_eq!(hits, 3, "{live:?}");
+        // Without the sync the rewound shot would hit note 3 on playback.
+        let mut nosync = back.clone();
+        nosync.inputs.retain(|e| e.kind != InputKind::Sync);
+        let (_, out2) = nosync.play_back(&c).unwrap();
+        assert_ne!(out2, live);
+        // Version 2 files cannot hold a sync record.
+        let mut v2 = rec.to_bytes();
+        v2[4..6].copy_from_slice(&2u16.to_le_bytes());
+        v2.truncate(v2.len() - 4);
+        assert_eq!(Replay::from_bytes(&v2).unwrap_err(), ReplayError::BadRecord(1));
     }
 }
