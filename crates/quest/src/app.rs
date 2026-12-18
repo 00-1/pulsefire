@@ -689,9 +689,12 @@ impl App {
     }
 
     pub fn foreground(&mut self, host: &mut dyn Host) {
-        if self.fe.screen() == Screen::SongSelect {
-            self.command(Command::Preview(self.fe.preview()), host, [0.0, 1.6, 0.0]);
-        }
+        let song = match self.fe.screen() {
+            Screen::SongSelect => self.fe.preview(),
+            Screen::Results => self.fe.result().map(|(r, _)| r.song),
+            _ => return,
+        };
+        self.command(Command::Preview(song), host, [0.0, 1.6, 0.0]);
     }
 
     /// Host: focus lost or the Android activity paused.
@@ -2899,6 +2902,13 @@ mod tests {
         assert!(!matches!(rig.app.fe.profile.record(id, diff), Some(rec) if rec.plays > 0), "no record from practice");
         assert_eq!(rig.app.fe.profile.total_stars(), before.total_stars());
         assert!(rig.host.replays.is_empty(), "no replay saved from practice");
+        rig.app.suspend(&mut rig.host);
+        rig.step(&[], None, false);
+        assert!(!rig.host.deck.mixer.playing());
+        rig.app.foreground(&mut rig.host);
+        rig.step(&[], None, false);
+        assert_eq!(rig.app.screen(), Screen::Results);
+        assert!(rig.host.deck.mixer.playing(), "results outro resumes with focus");
     }
 
     #[test]
