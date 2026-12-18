@@ -1,7 +1,7 @@
 //! Stars, unlocks and folding a finished run into the profile
 //! (GAME_DESIGN §7 "Progression and unlocks").
 
-use crate::profile::{Key, Profile, Record, ARENAS, ARENA_PURE, TRACER_COLOURS};
+use crate::profile::{Key, Profile, Record, ARENAS, ARENA_PURE, SHELLS, TRACER_COLOURS};
 use pulsefire_core::chart::{Chart, Difficulty, NoteKind, Shape};
 use pulsefire_core::score::{Grade, ScoreState};
 
@@ -161,6 +161,20 @@ pub fn tracer_unlocked(p: &Profile, i: usize) -> bool {
     TRACER_COLOURS.get(i).is_some_and(|t| p.total_stars() >= t.2)
 }
 
+pub fn shell_unlocked(p: &Profile, i: usize) -> bool {
+    SHELLS.get(i).is_some_and(|s| p.total_stars() >= s.1)
+}
+
+/// Shell style index for drawing: the SHELL setting, or GEM while locked.
+pub fn shell_for(p: &Profile) -> usize {
+    let i = p.settings.get(Key::Shell) as usize;
+    if shell_unlocked(p, i) {
+        i
+    } else {
+        0
+    }
+}
+
 /// A full combo on any difficulty of `song_id` (the practice track counts
 /// as its song).
 pub fn song_fc(p: &Profile, song_id: &str) -> bool {
@@ -196,6 +210,8 @@ pub struct Progress {
     pub expert_unlocked: bool,
     /// Indices into TRACER_COLOURS.
     pub tracers_unlocked: Vec<usize>,
+    /// Indices into SHELLS.
+    pub shells_unlocked: Vec<usize>,
     /// Indices into ARENAS reached by star milestones.
     pub arenas_unlocked: Vec<usize>,
     /// First full combo on this song: its PURE palette is open.
@@ -261,6 +277,7 @@ pub fn record_result(p: &mut Profile, songs: &[SongInfo], r: &RunResult) -> Prog
         tracers_unlocked: (0..TRACER_COLOURS.len())
             .filter(|&i| TRACER_COLOURS[i].2 > before_stars && TRACER_COLOURS[i].2 <= after)
             .collect(),
+        shells_unlocked: (0..SHELLS.len()).filter(|&i| SHELLS[i].1 > before_stars && SHELLS[i].1 <= after).collect(),
         arenas_unlocked: (0..ARENAS.len())
             .filter(|&i| i != ARENA_PURE && ARENAS[i].1 > before_stars && ARENAS[i].1 <= after)
             .collect(),
@@ -376,6 +393,10 @@ pub(crate) mod tests {
         }
         assert_eq!(p.total_stars(), 30);
         assert_eq!(gained, vec![1]);
+        assert_eq!((shell_unlocked(&p, 1), shell_unlocked(&p, 2)), (true, true), "15 and 25 stars passed on the way");
+        p.settings.set(Key::Shell, 2);
+        assert_eq!(shell_for(&p), 2);
+        assert_eq!(shell_for(&Profile { settings: p.settings.clone(), ..Profile::default() }), 0, "locked at 0 stars");
         assert!(arena_unlocked(&p, 1) && !arena_unlocked(&p, 2));
         assert_eq!(arena_for(&p, "glasswork"), arena_palette(1, "glasswork"));
         // PURE: a No-Fail FC opens nothing; a real FC opens it for that song only.

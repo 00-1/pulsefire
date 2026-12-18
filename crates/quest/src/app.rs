@@ -44,22 +44,23 @@ pub const GAP_PAUSE_SECS: f64 = 0.3;
 const MAX_GAP_SHOTS: usize = 16;
 
 /// Settings rows the Quest host applies, in screen order: page 1 is play
-/// (timing, speed, comfort, display), page 2 is look and sound
-/// (`menu::SETTINGS_ROWS` = 8 per page).
-pub const VISIBLE_SETTINGS: [Key; 16] = [
+/// (timing, speed, comfort, haptics, display), page 2 is look and sound
+/// (`menu::SETTINGS_ROWS` = 9 per page).
+pub const VISIBLE_SETTINGS: [Key; 17] = [
     Key::InputOffset,
     Key::VisualOffset,
     Key::ApproachSpeed,
     Key::ShowMs,
     Key::Seated,
     Key::ReduceMotion,
+    Key::Haptics,
     Key::RefreshRate,
     Key::PerfHud,
     Key::Arena,
+    Key::Shell,
     Key::HandColours,
     Key::TracerColour,
     Key::Brightness,
-    Key::Haptics,
     Key::MusicVolume,
     Key::SfxVolume,
     Key::HitSounds,
@@ -81,6 +82,7 @@ pub fn view_of(p: &Profile, song_id: &str) -> game::View {
         tracer: (tracer > 0 && pulsefire_game::progress::tracer_unlocked(p, tracer))
             .then(|| pulsefire_game::profile::TRACER_COLOURS[tracer].1),
         show_ms: s.flag(Key::ShowMs),
+        shell: pulsefire_game::progress::shell_for(p) as u8,
         ..game::View::default()
     }
 }

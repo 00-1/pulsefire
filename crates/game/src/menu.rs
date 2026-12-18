@@ -8,7 +8,7 @@
 //! for an animation.
 
 use crate::calib::{self, CalCommand, Calibration, Step, Stimulus, VerifyResult};
-use crate::profile::{Key, Profile, ARENAS, TRACER_COLOURS};
+use crate::profile::{Key, Profile, ARENAS, SHELLS, TRACER_COLOURS};
 use crate::progress::{self, ChartStats, Progress, RunResult, SongInfo};
 use crate::ui::{self, Align, ButtonLook, ButtonState, Label, Layout, PanelPose, Quad, Rect};
 use pulsefire_core::calibration::AudioRoute;
@@ -123,7 +123,7 @@ const REPEAT_EVERY: f64 = 0.06;
 const FLASH_SECS: f64 = 0.15;
 const LASER_LEN: f32 = 3.0;
 /// Settings rows per page: tall rows are easy pointer targets at 2.3 m.
-pub const SETTINGS_ROWS: usize = 8;
+pub const SETTINGS_ROWS: usize = 9;
 
 pub struct FrontEnd {
     pub profile: Profile,
@@ -669,9 +669,10 @@ impl FrontEnd {
         let unlocked = |p: &Profile, v: i32| match k {
             Key::TracerColour => progress::tracer_unlocked(p, v as usize),
             Key::Arena => progress::arena_unlocked(p, v as usize),
+            Key::Shell => progress::shell_unlocked(p, v as usize),
             _ => true,
         };
-        if matches!(k, Key::TracerColour | Key::Arena) {
+        if matches!(k, Key::TracerColour | Key::Arena | Key::Shell) {
             // Skip choices not yet earned; the toggle-style press (dir 0) steps forward.
             let dir = if dir == 0 { 1 } else { dir };
             let mut v = before;
@@ -1003,17 +1004,17 @@ impl FrontEnd {
                 l.button(Act::Page(p as u8), Rect::new(x, 0.545, 0.10, 0.075), format!("{}", p + 1), true, look);
             }
         }
-        let pitch = 0.108;
+        let pitch = 0.10;
         let rows = self.visible_keys.iter().skip(self.settings_page * SETTINGS_ROWS).take(SETTINGS_ROWS);
         for (i, &k) in rows.enumerate() {
             let y = 0.41 - pitch * i as f32;
             l.label(k.label(), -0.70, y + 0.023, ui::SMALL_PX, Align::Left, ui::TEXT);
             if k.is_toggle() && k != Key::DominantHand {
                 let look = if s.flag(k) { ButtonLook::Selected } else { ButtonLook::Normal };
-                l.button(Act::Toggle(k), Rect::new(0.32, y, 0.40, 0.08), s.display(k), true, look);
+                l.button(Act::Toggle(k), Rect::new(0.32, y, 0.40, 0.075), s.display(k), true, look);
             } else {
-                l.button(Act::Dec(k), Rect::new(0.07, y, 0.10, 0.08), "-", true, ButtonLook::Normal);
-                l.button(Act::Inc(k), Rect::new(0.57, y, 0.10, 0.08), "+", true, ButtonLook::Normal);
+                l.button(Act::Dec(k), Rect::new(0.07, y, 0.10, 0.075), "-", true, ButtonLook::Normal);
+                l.button(Act::Inc(k), Rect::new(0.57, y, 0.10, 0.075), "+", true, ButtonLook::Normal);
                 l.label(s.display(k), 0.32, y + 0.023, ui::SMALL_PX, Align::Centre, ui::GOLD);
             }
         }
@@ -1089,6 +1090,9 @@ impl FrontEnd {
         }
         for &i in &prog.tracers_unlocked {
             news.push(format!("NEW TRACER COLOUR: {}", TRACER_COLOURS[i].0));
+        }
+        for &i in &prog.shells_unlocked {
+            news.push(format!("NEW SHELL: {}", SHELLS[i].0));
         }
         for &i in &prog.arenas_unlocked {
             news.push(format!("NEW ARENA: {}", ARENAS[i].0));

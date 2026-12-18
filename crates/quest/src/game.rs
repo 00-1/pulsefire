@@ -257,6 +257,9 @@ pub struct View {
     pub sun: [f32; 3],
     /// Tutorial demonstration for this run (drawing and sound only).
     pub demo: Option<Demo>,
+    /// Target shell style (`profile::SHELLS`): 0 gem, 1 gem + tumbling
+    /// halo, 2 spinning prism (cube). Drawing only.
+    pub shell: u8,
 }
 
 impl Default for View {
@@ -270,6 +273,7 @@ impl Default for View {
             arena: ARENA_COLOUR,
             sun: SUN_COLOUR,
             demo: None,
+            shell: 0,
         }
     }
 }
@@ -826,7 +830,17 @@ impl Play {
                     scene.push(MeshId::Spike, p, [s, s * 1.4, s], spin, [c[0], c[1], c[2], glow]);
                 }
                 _ => {
-                    scene.push(MeshId::Gem, p, [size; 3], spin, [c[0], c[1], c[2], glow]);
+                    match self.view.shell {
+                        // PRISM: a cube about the gem's visual size (corner 1.1 r).
+                        2 => scene.push(MeshId::Cube, p, [size * 1.3; 3], spin, [c[0], c[1], c[2], glow]),
+                        _ => scene.push(MeshId::Gem, p, [size; 3], spin, [c[0], c[1], c[2], glow]),
+                    }
+                    if self.view.shell == 1 {
+                        // HALO: a thin ring tumbling around the gem, dimmer than it.
+                        let tilt = math::quat_axis_angle([1.0, 0.2, 0.0], (t as f32) * 2.1 + tg.id as f32 * 0.7);
+                        let h = size * 1.45;
+                        scene.push(MeshId::Ring, p, [h, h, h], tilt, [c[0], c[1], c[2], glow * 0.6]);
+                    }
                     // Shape cue for hand-coloured targets: a notch on that side.
                     let side = match tg.kind {
                         NoteKind::Left => -1.0,
@@ -1393,6 +1407,34 @@ mod tests {
         let mut sc = Scene::default();
         ambient_scene(&mut sc, 0.0, None, &hands, &p.view);
         assert!(has(&sc, MeshId::Cube, left) && has(&sc, MeshId::Cube, right));
+    }
+
+    #[test]
+    fn shell_styles_change_the_target_mesh_only() {
+        let hands = [HandPose { pos: [0.2, 1.3, -0.3], rot: QUAT_ID, valid: true }; 2];
+        let mut p = play();
+        let i = p.judge.targets().iter().position(|t| t.kind == NoteKind::Left).unwrap();
+        let frame = p.judge.targets()[i].frame - 2000;
+        let at = a(p.judge.position(&p.judge.targets()[i], frame));
+        let near = |x: &Instance| (0..3).all(|k| (x.pos[k] - at[k]).abs() < 1e-3);
+        let draw = |p: &Play| {
+            let mut sc = Scene::default();
+            p.build_scene(frame, 0.0, 0.3, &hands, &mut sc);
+            sc
+        };
+        let count = |sc: &Scene, m: MeshId| sc.lists[m as usize].iter().filter(|x| near(x)).count();
+        let gem = draw(&p);
+        assert_eq!(count(&gem, MeshId::Gem), 1);
+        p.view.shell = 1;
+        let halo = draw(&p);
+        // (The approach ring may also sit at the target: compare with GEM.)
+        assert_eq!(count(&halo, MeshId::Gem), 1);
+        assert_eq!(count(&halo, MeshId::Ring), count(&gem, MeshId::Ring) + 1, "HALO: gem plus a ring");
+        p.view.shell = 2;
+        let prism = draw(&p);
+        assert_eq!(count(&prism, MeshId::Gem), 0, "PRISM: no gem");
+        assert_eq!(count(&prism, MeshId::Cube), count(&gem, MeshId::Cube) + 1, "PRISM: a cube instead");
+        assert_eq!(p.judge.radius, play().judge.radius, "hit volume unchanged");
     }
 
     #[test]

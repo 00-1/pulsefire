@@ -37,10 +37,12 @@ pub enum Key {
     HandColours,
     /// Arena palette (index into [`ARENAS`]); locked choices fall back to SONG.
     Arena,
+    /// Target shell style (index into [`SHELLS`]).
+    Shell,
 }
 
 impl Key {
-    pub const ALL: [Key; 17] = [
+    pub const ALL: [Key; 18] = [
         Key::InputOffset,
         Key::VisualOffset,
         Key::Haptics,
@@ -58,6 +60,7 @@ impl Key {
         Key::RefreshRate,
         Key::HandColours,
         Key::Arena,
+        Key::Shell,
     ];
     pub fn name(self) -> &'static str {
         match self {
@@ -78,6 +81,7 @@ impl Key {
             Key::RefreshRate => "refresh_hz",
             Key::HandColours => "hand_colours",
             Key::Arena => "arena",
+            Key::Shell => "shell",
         }
     }
     pub fn label(self) -> &'static str {
@@ -99,6 +103,7 @@ impl Key {
             Key::RefreshRate => "REFRESH",
             Key::HandColours => "HAND COLOURS",
             Key::Arena => "ARENA",
+            Key::Shell => "SHELL",
         }
     }
     /// (min, max, step, default). Booleans are 0/1; the hand is 0 left, 1 right.
@@ -118,6 +123,7 @@ impl Key {
             Key::RefreshRate => (90, 120, 30, 90),
             Key::HandColours => (0, HAND_COLOURS.len() as i32 - 1, 1, 0),
             Key::Arena => (0, ARENAS.len() as i32 - 1, 1, 0),
+            Key::Shell => (0, SHELLS.len() as i32 - 1, 1, 0),
         }
     }
     pub fn is_toggle(self) -> bool {
@@ -154,6 +160,10 @@ pub const TRACER_COLOURS: [(&str, [f32; 3], u32); 4] = [
 /// `catalogue::arena_palette`.
 pub const ARENAS: [(&str, u32); 5] = [("SONG", 0), ("DUSK", 30), ("AURORA", 45), ("MIDNIGHT", 60), ("PURE", 0)];
 pub const ARENA_PURE: usize = 4;
+
+/// Target shell styles (GAME_DESIGN §7 cosmetic unlocks): name and total
+/// stars needed. Drawing only: hit volumes never change.
+pub const SHELLS: [(&str, u32); 3] = [("GEM", 0), ("HALO", 15), ("PRISM", 25)];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
@@ -213,6 +223,7 @@ impl Settings {
             Key::RefreshRate => format!("{v} HZ"),
             Key::HandColours => HAND_COLOURS[v as usize].0.into(),
             Key::Arena => ARENAS[v as usize].0.into(),
+            Key::Shell => SHELLS[v as usize].0.into(),
             _ => (if v != 0 { "ON" } else { "OFF" }).into(),
         }
     }
