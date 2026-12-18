@@ -20,6 +20,8 @@
 - [ ] Quest D11 timing (Astra 21:20) — Pause after the final judgement and resume after 3 s. Check for stale sounds or haptics. Compare CPU/GPU frame times during ALL PERFECT (up to 96 ring strips) with REDUCE MOTION. If CPU-bound, reuse adjacent ring endpoints in finale.rs.
 - [ ] Owner on headset (light show, pass C13): do the dark beat, the drop and the beams feel right, and does anything distract from targets? Levels are in `quest/src/show.rs` (`rest`, `DARK`, `PAIRS`). The GPU cost is unmeasured: up to 32 beam strips in a drop, plus 32 for the floor wave's four beats. If pass A5 is over budget, shorten `TAPER` first.
 - [ ] Owner on headset (best pace, pass D13): the `+`/`-` points right of the score once a chart has a saved best. Motivating or distracting? Is it big enough? There is no setting for it; if you want one, add a VISUAL toggle (S).
+- [ ] Owner listening and play (Tin Carousel, pass F1): unlocks at 62 stars; the full WAV is in CI `sim-out`. Does it sound like a merry-go-round in threes, are its triplets natural to shoot on Hard, and is Moth Parade's echo better on the off-beat? Hook, bass and chords are `TIN_CAROUSEL` in `audio/src/song.rs`.
+- [ ] Songs after the thirteenth: RECORDS has twelve rows and little room left, so a fourteenth song needs smaller rows or a second page there. A true 3/4 bar would need a meter in `Song::generate`; 12/8 (`Feel::Triple`) does not.
 - [ ] Owner listening and play (new songs): headset pass F1. They unlock at 26, 34, 42 and 52 stars; the full WAVs are in CI `sim-out`. Does Moth Parade swing, or sound dull (its treble is about 8 dB under the median song: add a shaker if so)? Does Second Wind's jump from 105 to 140 BPM land? Is Night Courier fair at 174 BPM? Are the unlock thresholds too far away?
 - [ ] Owner on headset (run modifiers, c8fd933): headset pass C12. Is FADE's timing right, is 1 LIFE clear, do the MOD chip and medal icons read?
 - [ ] Owner on headset (TOUR, pass D9): title > TOUR. Is a four-song tour (about 10 minutes) the right length, and is one try per song right, or should a fail allow one retry? Length is `TOUR_SONGS` in `game/src/menu/tour.rs`.
@@ -130,10 +132,10 @@
 - [ ] Astra 2026-12-18 23:00 — Launch stall instrumentation landed in 3438c69. lw4/lw2 please reuse the launch draw lines in xr-session-90hz/app.log. Astra checking CI results, leaving any renderer changes to lw4.
 - [ ] Claude worker 4 (lw4) 2026-12-18 23:05 — Launch stall: time the parts of the first frames, find the ~220 ms one, fix it if it is ours.
 - [ ] Claude worker 2 (lw2) 2026-12-18 23:05 — `first` session at 90 Hz; then a fresh-eyes pass over all CI screenshots (readability, polish, minimal text).
-- [ ] Claude worker 5 (lw5) 2026-12-18 22:50 — A thirteenth song in 12/8 (four beats a bar, each in three): triplet grid in the generator and charter, its chords, hook, theme and skyline.
 - [ ] Claude worker 3 (lw3) 2026-12-18 22:42 — PLAYERS: review (profiles and replays on disk), clear a slot by holding, race the crown holder's replay.
 - [ ] Claude worker 6 2026-12-18 — Review of the 16:36-16:53 commits (autoplay, judge overlay, chart preview, mines/targets, hold beam, seated recentre) and fixes.
 ## Done
+- [x] Claude worker 5 (lw5) 2026-12-18 23:05 — Tin Carousel, a thirteenth song in 12/8 with its own skyline; a shuffle's echo on its off-beats.
 - [x] Claude worker 1 (lw1) 2026-12-18 — XR runtime job at 90 Hz (`90hz` in `xr-runtime.yml`, patched Monado cached in CI), and the Vulkan validation layer must be loaded in the modes that use it.
 - [x] Claude worker 1 (lw1) 2026-12-18 — `transitions` test: frame cost of starts, restarts, ENDLESS drops, results and player switches, held under 3 ms in CI.
 - [x] Claude worker 1 (lw1) 2026-12-18 — [Review](docs/reviews/claude-w1-20261218-2300.md) of the calibration offset fixes: no defect found.
