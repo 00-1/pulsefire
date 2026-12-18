@@ -313,6 +313,7 @@ unsafe fn run(out: &Path) {
 
     let mut cam = Camera { gpu: &gpu, renderer: &mut renderer, targets: &targets, image, extent };
     arena_gallery(&mut cam, out);
+    show_gallery(&mut cam, out);
     if std::env::args().nth(2).as_deref() != Some("arenas") {
         gameplay(&mut cam, out);
         stereo_probe(&mut cam, out);
@@ -347,6 +348,33 @@ fn arena_gallery(cam: &mut Camera, out: &Path) {
         play.build_scene_with(frame, t, beat, Some(&pulses), true, &hands, &mut scene);
         let n = cam.capture(&scene, &out.join(format!("arena-{}.png", spec.id)));
         println!("arena {}: instances {n}", spec.id);
+    }
+}
+
+/// The light show through one song on a full multiplier: the end of a build,
+/// the dark beat, the drop opening, mid-drop and the break, as
+/// `show-<moment>.png`.
+fn show_gallery(cam: &mut Camera, out: &Path) {
+    use pulsefire_audio::song::Section;
+    let song = Song::generate(find("ember-relay").expect("ember-relay"));
+    let pulses = pulsefire::game::PulseTrack::from_song(&song);
+    let chart = song.chart(Difficulty::Hard);
+    let bar = |s: Section, after: usize| song.bar_sections.iter().skip(after).position(|&x| x == s).expect("section") + after;
+    let drop = bar(Section::Drop, 0);
+    let rest = bar(Section::Break, drop);
+    let at = |bar: usize| bar as f64 * 4.0;
+    for (name, beat) in [("build", at(drop) - 2.3), ("dark", at(drop) - 0.4), ("open", at(drop) + 1.1), ("drop", at(drop) + 22.1), ("break", at(rest) + 8.5)] {
+        let secs = chart.tempo.tick_to_seconds((beat * f64::from(pulsefire_core::tempo::PPQ)) as u64);
+        let mut play = Play::new(&chart, RATE, HEAD);
+        play.view = pulsefire::app::view_of(&Profile::default(), "ember-relay");
+        let end = (secs * f64::from(RATE)) as i64;
+        let hit = play.judge.targets().iter().filter(|t| t.kind != NoteKind::Mine && t.frame < end).count();
+        render_frame(&mut play, hit);
+        let hands = hands_for(&play, end);
+        let mut scene = Scene::default();
+        play.build_scene_with(end, secs, beat, Some(&pulses), true, &hands, &mut scene);
+        let n = cam.capture(&scene, &out.join(format!("show-{name}.png")));
+        println!("show {name}: instances {n}");
     }
 }
 

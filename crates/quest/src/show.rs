@@ -1,0 +1,309 @@
+//! The arena light show (GAME_DESIGN §9): lighting that follows the song's
+//! sections and the player's multiplier.
+//!
+//! * breaks and outros dim the sky, the beat sun and the grid;
+//! * builds gather rings into the beat sun, faster towards the end, and the
+//!   last beat before a drop goes dark;
+//! * a drop opens with a wave across the floor and light beams; the
+//!   multiplier lights one to four pairs of them, and the last drop is
+//!   brighter.
+//!
+//! Every value is a closed form of the beat, so pausing, section loops and
+//! any refresh rate show the same picture. Everything is additive, at least
+//! `scenery::CLEAR_M` away (the floor wave runs under the targets) and clear
+//! of the target field. Reduce motion turns the whole show off.
+
+use pulsefire_audio::song::{Section, Song};
+
+use crate::game::Scene;
+use crate::mesh::MeshId;
+use crate::scenery::beam;
+
+const BEATS_PER_BAR: f64 = 4.0;
+const EYE: [f32; 3] = [0.0, 1.6, 0.0];
+
+/// Lighting at one moment.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Show {
+    /// Brightness of the sky, beat sun and grid (1 = as without a show).
+    pub level: f32,
+    /// Progress through a build, 0..=1 (0 elsewhere).
+    pub gather: f32,
+    /// Beats since the current drop began; None outside drops.
+    pub drop: Option<f32>,
+    /// Light beam strength: 0 outside drops, above 1 in the last drop.
+    pub beams: f32,
+}
+
+impl Default for Show {
+    /// No song structure (calibration, idle menus) and reduce motion.
+    fn default() -> Show {
+        Show { level: 1.0, gather: 0.0, drop: None, beams: 0.0 }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Span {
+    start: f64,
+    end: f64,
+    section: Section,
+}
+
+/// A song's sections in beats. Built once per prepared song.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ShowTrack {
+    spans: Vec<Span>,
+}
+
+/// Resting brightness of a section.
+fn rest(s: Section) -> f32 {
+    match s {
+        Section::Drop => 1.2,
+        Section::Verse => 0.9,
+        Section::Build => 0.8,
+        Section::Intro => 0.7,
+        Section::Break | Section::Outro => 0.5,
+    }
+}
+
+/// Beats a section takes to settle to its brightness (a drop is at once).
+const SETTLE: f64 = 4.0;
+/// Brightness in the last beat before a drop.
+const DARK: f32 = 0.25;
+/// Beats the light beams take to fade out after a drop.
+const BEAMS_OUT: f64 = 2.0;
+
+impl ShowTrack {
+    pub fn from_song(song: &Song) -> ShowTrack {
+        ShowTrack::new(&song.bar_sections)
+    }
+
+    fn new(bars: &[Section]) -> ShowTrack {
+        let mut spans: Vec<Span> = Vec::new();
+        for (b, &section) in bars.iter().enumerate() {
+            let start = b as f64 * BEATS_PER_BAR;
+            let end = start + BEATS_PER_BAR;
+            match spans.last_mut() {
+                Some(s) if s.section == section => s.end = end,
+                _ => spans.push(Span { start, end, section }),
+            }
+        }
+        ShowTrack { spans }
+    }
+
+    /// Lighting at `beat`. The count-in shows the first section, the tail
+    /// after the song its last.
+    pub fn at(&self, beat: f64) -> Show {
+        let i = self.spans.partition_point(|s| s.start <= beat).saturating_sub(1);
+        let Some(&s) = self.spans.get(i) else { return Show::default() };
+        let (since, left) = (beat - s.start, s.end - beat);
+        let prev = i.checked_sub(1).map(|p| self.spans[p].section);
+        let next = self.spans.get(i + 1).map(|n| n.section);
+        let last_drop = |i: usize| i > 0 && !self.spans[i + 1..].iter().any(|s| s.section == Section::Drop);
+        let power = |i: usize| if last_drop(i) { 1.3 } else { 1.0 };
+
+        let mut show = Show { level: rest(s.section), ..Show::default() };
+        if s.section == Section::Drop {
+            show.drop = Some(since.max(0.0) as f32);
+            show.beams = power(i);
+        } else {
+            if let Some(p) = prev {
+                let k = smooth(since / SETTLE);
+                show.level = rest(p) + (show.level - rest(p)) * k;
+                if p == Section::Drop {
+                    show.beams = power(i - 1) * (1.0 - smooth(since / BEAMS_OUT));
+                }
+            }
+            if s.section == Section::Build {
+                show.gather = (since / (s.end - s.start)).clamp(0.0, 1.0) as f32;
+            }
+            // Dark over the last beat, so that the drop opens the lights.
+            if next == Some(Section::Drop) && left < 1.5 {
+                show.level += (DARK - show.level) * smooth((1.5 - left) / 0.5);
+            }
+        }
+        show
+    }
+}
+
+fn smooth(x: f64) -> f32 {
+    let x = x.clamp(0.0, 1.0) as f32;
+    x * x * (3.0 - 2.0 * x)
+}
+
+/// Light beam pairs as (azimuth, elevation) of both ends, degrees, for the
+/// right-hand side; the left mirrors it. In the order the multiplier lights
+/// them. They rise beside the target field or hang above it.
+const PAIRS: [[(f32, f32); 2]; 4] = [
+    [(52.0, -2.0), (38.0, 58.0)],
+    [(9.0, 33.0), (20.0, 72.0)],
+    [(70.0, -2.0), (58.0, 58.0)],
+    [(27.0, 33.0), (44.0, 70.0)],
+];
+/// Distance of the beams from the eye, metres.
+const BEAM_M: f32 = 32.0;
+/// Swing of a beam's top, degrees each way, over 16 beats.
+const SWING: f32 = 7.0;
+/// Pairs lit by a multiplier of 1, 2, 4 and 8, on the 0..=1 scale of `heat`.
+pub fn heat_for(multiplier: u32) -> f32 {
+    multiplier.max(1).ilog2().min(3) as f32 / 3.0
+}
+
+fn point(az: f32, el: f32) -> [f32; 3] {
+    let (az, el) = (az.to_radians(), el.to_radians());
+    [BEAM_M * az.sin() * el.cos(), EYE[1] + BEAM_M * el.sin(), -BEAM_M * az.cos() * el.cos()]
+}
+
+/// A strip that ignores the distance fog, like the stars.
+fn far_beam(scene: &mut Scene, a: [f32; 3], b: [f32; 3], half: f32, colour: [f32; 3], level: f32) {
+    let list = MeshId::Beam as usize;
+    let n = scene.lists[list].len();
+    beam(scene, EYE, a, b, half, colour, level);
+    if let Some(i) = scene.lists[list].get_mut(n) {
+        i.scale[3] = 1.0;
+    }
+}
+
+/// A thin circle of `SEG` strips; `at` maps an angle to a point.
+fn circle(scene: &mut Scene, at: impl Fn(f32) -> [f32; 3], half: f32, colour: [f32; 3], level: f32) {
+    const SEG: u32 = 32;
+    if level <= 0.01 {
+        return;
+    }
+    // Overlap hides the strips' soft ends.
+    let step = std::f32::consts::TAU / SEG as f32;
+    for k in 0..SEG {
+        let a = k as f32 * step;
+        far_beam(scene, at(a - 0.04 * step), at(a + 1.04 * step), half, colour, level);
+    }
+}
+
+/// Centre and largest ring of the beat sun (`game::arena`).
+const SUN: [f32; 3] = [0.0, 16.0, -48.0];
+const SUN_R: f32 = 11.0;
+
+/// Draws `show`. `heat` 0..=1 is how many beam pairs the multiplier has lit,
+/// `pulse` the accent flash and `gain` the arena's sky brightness.
+pub fn draw(scene: &mut Scene, show: &Show, beat: f64, heat: f32, pulse: f32, colour: [f32; 3], gain: f32) {
+    if show.beams > 0.0 {
+        for (k, [foot, top]) in PAIRS.into_iter().enumerate() {
+            let lit = (1.0 + 3.0 * heat - k as f32).clamp(0.0, 1.0);
+            let level = lit * show.beams * (0.07 + 0.07 * pulse) * gain;
+            if level <= 0.002 {
+                continue;
+            }
+            let swing = SWING * ((beat / 16.0 + 0.25 * k as f64).fract() as f32 * std::f32::consts::TAU).sin();
+            for side in [-1.0, 1.0] {
+                far_beam(scene, point(side * foot.0, foot.1), point(side * (top.0 + swing), top.1), 1.1, colour, level);
+            }
+        }
+    }
+    if show.gather > 0.0 {
+        // One ring closes onto the sun per bar, then per half bar, then per
+        // beat over the last quarter.
+        let beats = if show.gather < 0.5 { 4.0 } else if show.gather < 0.75 { 2.0 } else { 1.0 };
+        let u = (beat / beats).rem_euclid(1.0) as f32;
+        let r = SUN_R * (2.0 - u * u);
+        let level = (0.10 + 0.30 * show.gather) * u * gain;
+        circle(scene, |a| [SUN[0] + r * a.cos(), SUN[1] + r * a.sin(), SUN[2]], 0.35, colour, level);
+    }
+    if let Some(since) = show.drop.filter(|&s| s < WAVE_BEATS) {
+        let u = since / WAVE_BEATS;
+        let r = 2.0 + 34.0 * u;
+        circle(scene, |a| [r * a.cos(), 0.03, r * a.sin()], 0.25 + 0.5 * u, colour, 0.8 * (1.0 - u) * (1.0 - u) * gain);
+    }
+}
+
+/// Beats the floor wave runs for.
+const WAVE_BEATS: f32 = 4.0;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pulsefire_audio::song::CATALOGUE;
+    use pulsefire_core::chart::cell_angles;
+    use Section::*;
+
+    fn track() -> ShowTrack {
+        let bars = [(Intro, 4), (Build, 4), (Drop, 8), (Break, 4), (Drop, 8), (Outro, 4)];
+        ShowTrack::new(&bars.iter().flat_map(|&(s, n)| vec![s; n]).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn lighting_follows_the_sections() {
+        let t = track();
+        // Build at beats 16..32, drops at 32..64 and 80..112.
+        assert_eq!(t.at(-4.0), t.at(0.0), "count-in");
+        assert!(t.at(18.0).gather < t.at(30.0).gather);
+        assert!(t.at(31.5).level < 0.3, "dark before the drop");
+        let drop = t.at(32.0);
+        assert_eq!((drop.drop, drop.beams, drop.gather), (Some(0.0), 1.0, 0.0));
+        assert!(drop.level > 1.0);
+        assert!(t.at(72.0).level < 0.6 && t.at(72.0).beams == 0.0, "calm break");
+        assert!(t.at(80.0).beams > drop.beams, "the last drop is brighter");
+        assert_eq!(t.at(500.0).level, rest(Outro), "after the song");
+        assert_eq!(ShowTrack::default().at(3.0), Show::default());
+    }
+
+    #[test]
+    fn only_a_drop_changes_the_light_at_once() {
+        for spec in CATALOGUE {
+            let t = ShowTrack::from_song(&Song::generate(spec));
+            let end = t.spans.last().unwrap().end;
+            let mut beat = -4.0;
+            while beat < end + 8.0 {
+                let (a, b) = (t.at(beat), t.at(beat + 0.02));
+                let opens = t.spans.iter().any(|s| s.section == Drop && s.start > beat && s.start <= beat + 0.021);
+                assert!(opens || (a.level - b.level).abs() < 0.08, "{} beat {beat}: {a:?} {b:?}", spec.id);
+                assert!((0.0..=1.3).contains(&b.level) && (0.0..=1.3).contains(&b.beams));
+                beat += 0.02;
+            }
+        }
+    }
+
+    #[test]
+    fn the_multiplier_lights_the_beams_pair_by_pair() {
+        let show = track().at(40.0);
+        let count = |m| {
+            let mut s = Scene::default();
+            draw(&mut s, &show, 40.0, heat_for(m), 0.0, [1.0; 3], 1.0);
+            s.lists[MeshId::Beam as usize].len()
+        };
+        assert_eq!([1, 2, 4, 8].map(count), [2, 4, 6, 8]);
+    }
+
+    #[test]
+    fn beams_stay_out_of_the_target_field() {
+        // Corner cells, the Easy lean (6 degrees) and a target's own radius.
+        let (az, el) = cell_angles(0.0, 4.0, false);
+        let (wide, high) = (az.abs() + 6.0, el + 3.0);
+        for beat in 0..64 {
+            let mut s = Scene::default();
+            let show = Show { beams: 1.3, ..Show::default() };
+            draw(&mut s, &show, f64::from(beat), 1.0, 1.0, [1.0; 3], 1.0);
+            for i in &s.lists[MeshId::Beam as usize] {
+                for step in 0..=40 {
+                    let z = (step as f32 / 40.0 - 0.5) * i.scale[2];
+                    let o = crate::math::quat_rotate(i.rot, [0.0, 0.0, z]);
+                    let p = [i.pos[0] + o[0], i.pos[1] + o[1] - EYE[1], i.pos[2] + o[2]];
+                    let flat = p[0].hypot(p[2]);
+                    assert!(flat.hypot(p[1]) > crate::scenery::CLEAR_M);
+                    let (a, e) = (p[0].atan2(-p[2]).abs().to_degrees(), p[1].atan2(flat).to_degrees());
+                    assert!(a > wide || e > high, "beat {beat}: beam at {a:.0}, {e:.0} degrees");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_frame_of_show_stays_small_and_finite() {
+        let t = track();
+        for b in 0..1200 {
+            let beat = f64::from(b) * 0.1;
+            let mut s = Scene::default();
+            draw(&mut s, &t.at(beat), beat, 1.0, 1.0, [1.0, 0.4, 0.2], 1.0);
+            assert!(s.len() <= 40, "beat {beat}: {}", s.len());
+            assert!(s.lists.iter().flatten().all(|i| i.pos.iter().chain(&i.scale).chain(&i.rot).chain(&i.color).all(|v| v.is_finite())));
+        }
+    }
+}

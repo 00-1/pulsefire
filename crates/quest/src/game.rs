@@ -27,6 +27,7 @@ use crate::finale::{Finale, Finish};
 use crate::math::{self, Quat, QUAT_ID};
 use crate::mesh::{MeshId, MESH_COUNT, RING_INNER};
 use crate::scenery::{self, beam, glow};
+use crate::show::{self, Show, ShowTrack};
 
 /// One instanced draw (64 bytes, matches the vertex shader's instance inputs).
 #[repr(C)]
@@ -548,6 +549,7 @@ pub struct Play {
     combo_swell: f64,
     combo_break: f64,
     mine_hit: f64,
+    heat: Heat,
     /// Display-clock seconds the run failed at (health reached 0).
     fail_t: Option<f64>,
     /// Last judged frame of a whole song, for the HUD's progress line;
@@ -607,6 +609,7 @@ impl Play {
             combo_swell: f64::MIN,
             combo_break: f64::MIN,
             mine_hit: f64::MIN,
+            heat: Heat::default(),
             fail_t: None,
             progress_end: None,
             finale: None,
@@ -896,6 +899,7 @@ impl Play {
         }
         let after_mult = self.score.multiplier();
         // One accent per update, however many thresholds were crossed.
+        self.heat.set(show::heat_for(after_mult), t);
         if milestone || after_mult > before_mult {
             cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Milestone, pan: 0.0, gain: 0.5, variant: self.milestone_key }));
             for hand in 0..2 {
@@ -1192,7 +1196,8 @@ impl Play {
         let pulse = if calm { ArenaPulse::default() } else { pulses.map_or_else(|| ArenaPulse::every_beat(beat), |p| p.at(beat)) };
         // Restore saturation over the mine shockwave's lifetime.
         let fade = if calm { 0.0 } else { (1.0 - (t - self.mine_hit) / 0.3).clamp(0.0, 1.0) as f32 };
-        arena(scene, &self.view, if calm { 0.0 } else { beat }, pulse, fade);
+        let show = pulses.filter(|_| !calm).map_or_else(Show::default, |p| p.show.at(beat));
+        arena(scene, &self.view, if calm { 0.0 } else { beat }, pulse, fade, &show, self.heat.at(t));
 
         // Targets, back to front is unnecessary (opaque + depth test).
         let rate = self.rate as f32;
@@ -1615,7 +1620,11 @@ pub fn ambient_scene(scene: &mut Scene, t: f64, beat: Option<(f64, Option<&Pulse
         Some((b, None)) => ArenaPulse::every_beat(b),
         None => ArenaPulse::every_beat(b).scaled(0.35),
     };
-    arena(scene, view, b, pulse, 0.0);
+    let show = match beat {
+        Some((b, Some(track))) if !reduce_motion => track.show.at(b),
+        _ => Show::default(),
+    };
+    arena(scene, view, b, pulse, 0.0, &show, MENU_HEAT);
     // Menus: no free sights. The menu's pointer laser (one hand at a time) is
     // the only ray, so the idle hand shows no second laser and the pointing
     // hand no 6 m sight through the panel.
@@ -1681,6 +1690,8 @@ pub struct PulseTrack {
     accents: Vec<f64>,
     /// Distinct beats holding a kick, ascending.
     kicks: Vec<f64>,
+    /// The song's sections, for the light show.
+    pub show: ShowTrack,
 }
 
 impl PulseTrack {
@@ -1696,6 +1707,7 @@ impl PulseTrack {
         PulseTrack {
             accents: beats(song, |e| e.salience >= 3),
             kicks: beats(song, |e| e.instr == pulsefire_audio::synth::Instr::Kick && e.vel > 0.0),
+            show: ShowTrack::from_song(song),
         }
     }
 
@@ -1721,7 +1733,31 @@ impl PulseTrack {
     }
 }
 
-fn arena(scene: &mut Scene, view: &View, beat: f64, pulse: ArenaPulse, fade: f32) {
+/// Light beams in menus, where no multiplier lights them: the first two pairs.
+const MENU_HEAT: f32 = 1.0 / 3.0;
+
+/// The multiplier as light (`show::heat_for`), easing to each new tier.
+#[derive(Clone, Copy, Debug, Default)]
+struct Heat {
+    from: f32,
+    to: f32,
+    t0: f64,
+}
+
+impl Heat {
+    fn at(&self, t: f64) -> f32 {
+        self.to + (self.from - self.to) * (-(t - self.t0).max(0.0) * 5.0).exp() as f32
+    }
+
+    fn set(&mut self, to: f32, t: f64) {
+        if to != self.to {
+            *self = Heat { from: self.at(t), to, t0: t };
+        }
+    }
+}
+
+/// `heat` 0..=1 lights the show's beams (the multiplier in play).
+fn arena(scene: &mut Scene, view: &View, beat: f64, pulse: ArenaPulse, fade: f32, show: &Show, heat: f32) {
     let kick = pulse.kick;
     let pulse = pulse.backdrop;
     let tint = |rgb: [f32; 3]| {
@@ -1739,19 +1775,20 @@ fn arena(scene: &mut Scene, view: &View, beat: f64, pulse: ArenaPulse, fade: f32
         let f = i as f32;
         let major = i % 4 == 0;
         let w = if major { 0.025 } else { 0.012 };
-        let g = if major { 0.35 + 0.4 * pulse } else { 0.18 + 0.12 * pulse };
+        let g = show.level.min(1.0) * if major { 0.35 + 0.4 * pulse } else { 0.18 + 0.12 * pulse };
         scene.push(MeshId::Cube, [f, 0.0, -6.0], [w, 0.004, 36.0], QUAT_ID, [c[0], c[1], c[2], g]);
         scene.push(MeshId::Cube, [0.0, 0.0, -6.0 + f * 1.5 + scroll], [26.0, 0.004, w], QUAT_ID, [c[0], c[1], c[2], g]);
     }
     // Beat sun: concentric rings on the horizon that flare on every beat.
     let sun = tint(view.sun);
     for (k, rad) in [11.0f32, 8.5, 6.0].into_iter().enumerate() {
-        let g = (0.25 + 0.75 * pulse) * (1.0 - 0.2 * k as f32);
+        let g = (0.25 * show.level + 0.75 * pulse) * (1.0 - 0.2 * k as f32);
         scene.push(MeshId::Ring, [0.0, 16.0, -48.0], [rad, rad, 1.0], QUAT_ID, [sun[0], sun[1], sun[2], g]);
     }
     // The song's skyline; its edges pulse with the kick.
     scenery::skyline(scene, view.theme, &scenery::Tone { body: pillar, rim, accent: sun, beat: beat as f32, kick });
-    scenery::sky(scene, c, sun, pulse, view.sky);
+    scenery::sky(scene, c, sun, pulse, view.sky * show.level);
+    show::draw(scene, show, beat, heat, pulse, sun, view.sky);
 }
 
 /// Centred line of 5x7 bitmap text (`pulsefire_game::font`) built from cubes,
@@ -3247,7 +3284,7 @@ mod tests {
         let view = play().view;
         let none = [HandPose::default(); 2];
         // Accent on beat 0, kicks on beats 0 and 2: beat 2 flashes the rims only.
-        let track = PulseTrack { accents: vec![0.0], kicks: vec![0.0, 2.0] };
+        let track = PulseTrack { accents: vec![0.0], kicks: vec![0.0, 2.0], ..Default::default() };
         let draw = |beat: f64, track: Option<&PulseTrack>| {
             let mut sc = Scene::default();
             ambient_scene(&mut sc, 0.0, Some((beat, track)), &none, &view, false);
