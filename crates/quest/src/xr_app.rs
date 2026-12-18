@@ -188,7 +188,7 @@ unsafe fn run_vulkan(
         .into_iter()
         .find(|f| formats.contains(&(f.as_raw() as _)))
         .unwrap_or_else(|| vk::Format::from_raw(formats[0] as _));
-    log::info!("swapchain format {format:?}");
+    log::info!("swapchain format {}", format.as_raw());
 
     let hands = make_hands(instance, &session)?;
     let stage = session
