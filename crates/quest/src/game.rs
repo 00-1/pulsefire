@@ -273,6 +273,46 @@ pub fn count_in_scene(scene: &mut Scene, arena: &Arena, beats: f64, total: u32) 
     number(scene, u64::from(left), if left >= 10 { 2 } else { 1 }, centre, 0.3, [c[0] * lit, c[1] * lit, c[2] * lit, 1.0]);
 }
 
+/// Chart preview lane overlay colour (faint: under every target).
+pub const LANE_COLOUR: [f32; 4] = [0.55, 0.58, 0.70, 0.35];
+/// Lock-point marker ring radius and label pixel size at the strike shell.
+const LANE_MARK_M: f32 = 0.07;
+const LANE_LABEL_PX: f32 = 0.025;
+/// Labels sit this far (degrees) outside the grid.
+const LANE_LABEL_DEG: f32 = 6.0;
+
+/// Chart preview (GAME_DESIGN §10): the 7x4 lock-point grid on the strike
+/// shell as faint rings, column letters A-G over row 4 and row digits 1-4
+/// left of column A, so a cell can be named as in a `.pfc` (`c2`).
+/// `lean_deg` is the run's Easy lane lean (`judge::lean_deg`).
+pub fn lane_grid_scene(scene: &mut Scene, arena: &Arena, lean_deg: f32) {
+    use pulsefire_core::chart::cell_angles;
+    let h = a(arena.head);
+    let at = |az: f32, el: f32| {
+        let d = pulsefire_core::geom::spherical(az + lean_deg, el, arena.strike, 0.0);
+        [h[0] + d.x, h[1] + d.y, h[2] + d.z]
+    };
+    // Face the head (yaw and pitch) so rings and labels read flat.
+    let face = |p: [f32; 3]| math::quat_look([p[0] - h[0], p[1] - h[1], p[2] - h[2]]);
+    for col in 0..7u8 {
+        for row in 1..=4u8 {
+            let (az, el) = cell_angles(f32::from(col), f32::from(row), arena.seated);
+            let p = at(az, el);
+            scene.push(MeshId::Ring, p, [LANE_MARK_M, LANE_MARK_M, 1.0], face(p), LANE_COLOUR);
+        }
+        let (az, el) = cell_angles(f32::from(col), 4.0, arena.seated);
+        let p = at(az, el + LANE_LABEL_DEG);
+        let mut buf = [0u8; 4];
+        text(scene, char::from(b'A' + col).encode_utf8(&mut buf), p, face(p), LANE_LABEL_PX, LANE_COLOUR);
+    }
+    for row in 1..=4u8 {
+        let (az, el) = cell_angles(0.0, f32::from(row), arena.seated);
+        let p = at(az - LANE_LABEL_DEG, el);
+        let mut buf = [0u8; 4];
+        text(scene, char::from(b'0' + row).encode_utf8(&mut buf), p, face(p), LANE_LABEL_PX, LANE_COLOUR);
+    }
+}
+
 /// Where the head's forward ray (-Z) meets the strike shell around
 /// `centre` (radius `strike`); `None` for a degenerate rotation.
 pub fn gaze_point(head: &HandPose, centre: [f32; 3], strike: f32) -> Option<[f32; 3]> {
@@ -1929,6 +1969,33 @@ mod tests {
             let d = [g.pos[0] - head[0], g.pos[1] - head[1], g.pos[2] - head[2]];
             dot3(d, d) < 1e-4 && g.scale[0] < p.judge.tube_radius() * 0.6
         }));
+    }
+
+    #[test]
+    fn lane_grid_marks_every_lock_point_with_labels() {
+        let arena = Arena::default();
+        let rings = |arena: &Arena, lean: f32| {
+            let mut sc = Scene::default();
+            lane_grid_scene(&mut sc, arena, lean);
+            let r: Vec<[f32; 4]> = sc.lists[MeshId::Ring as usize].iter().map(|i| i.pos).collect();
+            let labels = sc.lists[MeshId::Cube as usize].len();
+            (r, labels)
+        };
+        let (r, labels) = rings(&arena, 0.0);
+        assert_eq!(r.len(), 28);
+        assert!(labels > 11 * 3, "A-G and 1-4 drawn");
+        // d1: straight ahead at -10 deg pitch on the strike shell.
+        let el = (-10.0f32).to_radians();
+        let d1 = [0.0, arena.head.y + arena.strike * el.sin(), arena.head.z - arena.strike * el.cos()];
+        assert!(r.iter().any(|p| (0..3).all(|k| (p[k] - d1[k]).abs() < 1e-4)), "d1 at its lock point");
+        // A lean turns the whole grid.
+        let (leaned, _) = rings(&arena, 6.0);
+        assert!(leaned.iter().all(|p| !(0..3).all(|k| (p[k] - d1[k]).abs() < 1e-3)));
+        // Seated compresses it (a1 at -24 deg yaw instead of -36).
+        let seated = Arena { seated: true, ..arena };
+        let (rs, _) = rings(&seated, 0.0);
+        let min_x = |v: &[[f32; 4]]| v.iter().map(|p| p[0]).fold(f32::MAX, f32::min);
+        assert!(min_x(&rs) > min_x(&r));
     }
 
     #[test]

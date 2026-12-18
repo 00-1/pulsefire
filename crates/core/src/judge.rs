@@ -319,6 +319,15 @@ pub struct Arena {
 /// Easy lane bias, degrees of yaw (half a 12-degree grid column).
 pub const EASY_LEAN_DEG: f32 = 6.0;
 
+/// Yaw added to every lock point of a `d` chart with `lean` (Easy only).
+pub fn lean_deg(d: Difficulty, lean: Option<Hand>) -> f32 {
+    match (d, lean) {
+        (Difficulty::Easy, Some(Hand::Left)) => -EASY_LEAN_DEG,
+        (Difficulty::Easy, Some(Hand::Right)) => EASY_LEAN_DEG,
+        _ => 0.0,
+    }
+}
+
 /// Clamp range for [`Arena::speed_pct`].
 pub const SPEED_PCT_MIN: u16 = 50;
 pub const SPEED_PCT_MAX: u16 = 200;
@@ -360,11 +369,7 @@ impl Judge {
     pub fn new(chart: &Chart, rate: u32, arena: Arena) -> Self {
         let d = chart.difficulty;
         let frame = |tick: u64| chart.tempo.tick_to_frame(tick, rate);
-        let lean = match (d, arena.lean) {
-            (Difficulty::Easy, Some(Hand::Left)) => -EASY_LEAN_DEG,
-            (Difficulty::Easy, Some(Hand::Right)) => EASY_LEAN_DEG,
-            _ => 0.0,
-        };
+        let lean = lean_deg(d, arena.lean);
         let angles = |col: f32, row: f32| {
             let (az, el) = cell_angles(col, row, arena.seated);
             (az + lean, el)

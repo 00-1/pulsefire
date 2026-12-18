@@ -294,6 +294,40 @@ struct Running {
     count_in: CountIn,
 }
 
+/// Chart preview metronome level (AUTOPLAY), under the count-in clicks.
+const PREVIEW_CLICK_VEL: f32 = 0.45;
+
+/// Chart preview (GAME_DESIGN §10, AUTOPLAY): `prep`'s schedule with a
+/// metronome click on every beat from tick 0 to the end of the music (bar
+/// downbeats accented, 4/4), merged in frame order. Built on the game
+/// thread at the watch start, like the count-in merge.
+fn with_metronome(prep: &Prepared, rate: u32) -> Vec<pulsefire_audio::mixer::FrameEvent> {
+    let song = &prep.events[..];
+    let ppq = u64::from(pulsefire_core::tempo::PPQ);
+    let mut out = Vec::with_capacity(song.len() + (prep.end_frame.max(0) / prep.beat_frames(rate).max(1)) as usize + 1);
+    let mut it = song.iter().peekable();
+    for k in 0u64.. {
+        let frame = prep.tempo.tick_to_frame(k * ppq, rate);
+        if frame >= prep.end_frame {
+            break;
+        }
+        while let Some(e) = it.next_if(|e| e.frame <= frame) {
+            out.push(*e);
+        }
+        out.push(pulsefire_audio::mixer::FrameEvent {
+            frame,
+            patch: pulsefire_audio::synth::Patch::Sfx(Sfx::Metronome),
+            freq: 0.0,
+            vel: PREVIEW_CLICK_VEL,
+            gate: 0.0,
+            pan: 0.0,
+            var: if k % 4 == 0 { 1.0 } else { 0.0 },
+        });
+    }
+    out.extend(it);
+    out
+}
+
 /// A count-in (GAME_DESIGN §10): `beats` metronome clicks from song frame
 /// `start`, one per `beat` frames, the first accented.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1118,6 +1152,11 @@ impl App {
                 if let (None, Some(b)) = (r.paused_frame, r.count_in.at(frame)) {
                     game::count_in_scene(scene, &r.play.judge.arena, b, r.count_in.beats);
                 }
+                if r.watch.as_ref().is_some_and(|w| w.auto) {
+                    // Chart preview lane overlay: the lock-point grid, labelled.
+                    let arena = &r.play.judge.arena;
+                    game::lane_grid_scene(scene, arena, pulsefire_core::judge::lean_deg(r.diff, arena.lean));
+                }
                 if let Some(head) = r.watch.as_ref().and_then(|w| game::ghost_head(&w.poses, frame, self.rate)) {
                     r.play.gaze_scene(&head, scene);
                 }
@@ -1129,7 +1168,13 @@ impl App {
                     let c = gui::ACCENT;
                     let lab = &mut self.play_lab;
                     lab.text.clear();
-                    lab.text.push_str(if r.watch.as_ref().is_some_and(|w| w.auto) { "AUTOPLAY" } else { "REPLAY" });
+                    let auto = r.watch.as_ref().is_some_and(|w| w.auto);
+                    lab.text.push_str(if auto { "AUTOPLAY" } else { "REPLAY" });
+                    if auto && beat >= 0.0 {
+                        // Chart preview: bar.beat (4/4, from 1) to name a spot in the chart.
+                        use std::fmt::Write as _;
+                        let _ = write!(lab.text, " {}.{}", (beat / 4.0).floor() as i64 + 1, (beat.rem_euclid(4.0)).floor() as i64 + 1);
+                    }
                     (lab.y, lab.px, lab.colour) = (0.0, 0.02, [c[0] * lit, c[1] * lit, c[2] * lit]);
                     self.quads.clear();
                     gui::text_quads(&pose, lab, 0.0, &mut self.quads);
@@ -1579,7 +1624,9 @@ impl App {
                     let beat = lr.prep.beat_frames(self.rate).max(1);
                     let count_in = CountIn { start: -COUNT_IN_BEATS * beat, beat, beats: COUNT_IN_BEATS as u32 };
                     let start = count_in.start;
-                    let gen = host.post(Request { events: Some(count_in.schedule(&lr.prep.events)), start, playing: true, loop_end: None, loop_fade: 0, delay_secs: Some(lr.prep.delay_secs), music_trim: Some(lr.prep.music_trim) });
+                    // Autoplay doubles as the chart preview: metronome on every beat.
+                    let events = if lr.auto { count_in.schedule(&with_metronome(&lr.prep, self.rate)) } else { count_in.schedule(&lr.prep.events) };
+                    let gen = host.post(Request { events: Some(events), start, playing: true, loop_end: None, loop_fade: 0, delay_secs: Some(lr.prep.delay_secs), music_trim: Some(lr.prep.music_trim) });
                     host.lowpass(20_000.0, 100.0);
                     self.preview = None;
                     self.run = Some(Running {
@@ -3296,6 +3343,22 @@ mod tests {
         }
         let r = rig.app.run.as_ref().expect("autoplay running");
         assert!(r.watch.as_ref().is_some_and(|w| w.auto && w.next > 0));
+        // Chart preview (GAME_DESIGN §10): the labelled lane grid is drawn.
+        let lane_rings = rig.scene.lists[MeshId::Ring as usize].iter().filter(|i| i.color == game::LANE_COLOUR).count();
+        assert_eq!(lane_rings, 28, "7x4 lock points");
+        assert!(rig.scene.lists[MeshId::Cube as usize].iter().any(|i| i.color == game::LANE_COLOUR), "cell labels");
+        // ... and its schedule carries a metronome click on every beat.
+        let prep = rig.app.bank.get(song).expect("prepared");
+        let m = with_metronome(&prep, RATE);
+        let clicks: Vec<_> = m.iter().filter(|e| matches!(e.patch, pulsefire_audio::synth::Patch::Sfx(Sfx::Metronome)) && e.vel == PREVIEW_CLICK_VEL).collect();
+        assert_eq!(m.len(), prep.events.len() + clicks.len());
+        assert!(m.windows(2).all(|w| w[0].frame <= w[1].frame), "frame order");
+        assert!(clicks.len() > 100);
+        for (k, c) in clicks.iter().enumerate() {
+            assert_eq!(c.frame, prep.tempo.tick_to_frame(k as u64 * u64::from(pulsefire_core::tempo::PPQ), RATE));
+            assert_eq!(c.var, if k % 4 == 0 { 1.0 } else { 0.0 }, "bar accents");
+        }
+        assert!(clicks.last().unwrap().frame < prep.end_frame);
         let sc = &r.play.score;
         assert!(sc.perfect > 4, "{sc:?}");
         assert_eq!((sc.great, sc.good, sc.miss, sc.stray, sc.mine_hit, sc.holds_broken, sc.ticks_dropped), (0, 0, 0, 0, 0, 0, 0), "{sc:?}");
