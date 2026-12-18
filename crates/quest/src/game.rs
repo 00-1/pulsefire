@@ -116,7 +116,8 @@ const SWELL_SECS: f64 = 0.35;
 /// the same place at a given display time at 72, 90 or 120 Hz (this replaces
 /// the 1 ms substep integrator GAME_DESIGN §8 suggests: exact, not stepped).
 pub fn spring_release(tau: f32) -> f32 {
-    if tau.is_nan() || tau < 0.0 {
+    // Long settled (also covers "never kicked": t - f64::MIN is infinite).
+    if !(0.0..1.0).contains(&tau) {
         return 0.0;
     }
     let zw = SPRING_ZETA * SPRING_OMEGA;
@@ -1204,6 +1205,7 @@ mod tests {
         assert_eq!(spring_release(0.0), 1.0);
         assert_eq!(spring_release(-0.01), 0.0);
         assert_eq!(spring_release(f32::NAN), 0.0);
+        assert_eq!(spring_release((10.0 - f64::MIN) as f32), 0.0, "never-fired hand");
         // Within 5% by ~85 ms (GAME_DESIGN §8), bounded overshoot, never blows up.
         for ms in 85..1000 {
             assert!(spring_release(ms as f32 / 1000.0).abs() < 0.05, "{ms} ms");
