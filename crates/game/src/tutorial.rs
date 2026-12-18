@@ -1,0 +1,526 @@
+//! Staged First Light tutorial (GAME_DESIGN §7 "Tutorial flow"), taught by
+//! doing: each stage is a short hand-built chart of one note type, played
+//! over a long First Light practice track. A stage repeats until passed,
+//! at most [`MAX_TRIES`] times, then moves on anyway so nobody gets stuck.
+//! The last stage is a scored mixed run that cannot fail.
+//!
+//! On screen there is only a one-word stage label (hand colours for L/R), a
+//! row of progress pips and an OK / AGAIN flash. No instructions.
+//!
+//! Platform-free: the host asks for the current stage's chart at a bar
+//! boundary, plays it with the normal judge, and reports the score when the
+//! attempt is over.
+
+use pulsefire_audio::song::{Section, SongSpec, CATALOGUE};
+use pulsefire_core::chart::{Chart, Difficulty, NoteKind, Shape, MAX_PATH};
+use pulsefire_core::geom::{v3, Vec3};
+use pulsefire_core::score::ScoreState;
+use pulsefire_core::tempo::PPQ;
+use pulsefire_core::{Note, TempoMap};
+
+use crate::ui::{text_quads, Align, Label, PanelPose, Quad};
+
+const BEAT: u64 = PPQ as u64;
+pub const BAR: u64 = 4 * BEAT;
+/// Tries per stage before moving on regardless.
+pub const MAX_TRIES: u8 = 3;
+/// How long the OK / AGAIN flash stays up, seconds.
+pub const FLASH_SECS: f64 = 1.6;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stage {
+    /// Pulse targets, either hand.
+    Pulse,
+    /// Hand colours: left-only and right-only targets.
+    Colours,
+    Holds,
+    Twins,
+    Bursts,
+    Mines,
+    /// Scored mixed run, cannot fail.
+    Mix,
+}
+
+pub const STAGES: [Stage; 7] = [Stage::Pulse, Stage::Colours, Stage::Holds, Stage::Twins, Stage::Bursts, Stage::Mines, Stage::Mix];
+
+impl Stage {
+    pub fn label(self) -> &'static str {
+        match self {
+            Stage::Pulse => "PULSE",
+            Stage::Colours => "L  R",
+            Stage::Holds => "HOLD",
+            Stage::Twins => "TWIN",
+            Stage::Bursts => "BURST",
+            Stage::Mines => "MINE",
+            Stage::Mix => "MIX",
+        }
+    }
+
+    /// Bars of targets in one attempt.
+    pub fn bars(self) -> u64 {
+        if self == Stage::Mix {
+            12
+        } else {
+            4
+        }
+    }
+}
+
+// Practice track: First Light's sound, long enough for the worst case
+// (six stages x three tries plus the mixed run, with gaps).
+const PRACTICE: &[(Section, u32)] = &[
+    (Section::Intro, 2),
+    (Section::Build, 2),
+    (Section::Verse, 8),
+    (Section::Drop, 8),
+    (Section::Verse, 8),
+    (Section::Drop, 8),
+    (Section::Break, 4),
+    (Section::Build, 4),
+    (Section::Drop, 8),
+    (Section::Verse, 8),
+    (Section::Drop, 8),
+    (Section::Break, 4),
+    (Section::Build, 4),
+    (Section::Drop, 8),
+    (Section::Verse, 8),
+    (Section::Drop, 8),
+    (Section::Drop, 8),
+    (Section::Break, 4),
+    (Section::Drop, 8),
+    (Section::Drop, 8),
+    (Section::Outro, 4),
+];
+
+/// The tutorial's music: First Light's voices and tempo, 132 bars long.
+pub fn practice_spec() -> SongSpec {
+    let tut = CATALOGUE.iter().find(|s| s.tutorial).copied().unwrap_or(CATALOGUE[0]);
+    SongSpec { id: "first-light-practice", sections: PRACTICE, ..tut }
+}
+
+/// Bars in the practice track.
+pub fn practice_bars() -> u64 {
+    PRACTICE.iter().map(|&(_, n)| u64::from(n)).sum()
+}
+
+struct Draft {
+    notes: Vec<Note>,
+    t0: u64,
+}
+
+impl Draft {
+    fn at(&self, beats: f32) -> u64 {
+        self.t0 + (beats * BEAT as f32) as u64
+    }
+    fn id(&self) -> u32 {
+        self.notes.len() as u32 + 1
+    }
+    fn tap(&mut self, beat: f32, kind: NoteKind, col: u8, row: f32) {
+        let n = Note::tap(self.id(), self.at(beat), kind, col, row);
+        self.notes.push(n);
+    }
+    fn twin(&mut self, beat: f32, l: (u8, f32), r: (u8, f32)) {
+        let n = Note { shape: Shape::Twin { col2: r.0, row2: r.1 }, ..Note::tap(self.id(), self.at(beat), NoteKind::Any, l.0, l.1) };
+        self.notes.push(n);
+    }
+    fn hold(&mut self, beat: f32, kind: NoteKind, beats: f32, cells: &[(f32, f32)]) {
+        let mut path = [(0.0, 0.0); MAX_PATH];
+        path[..cells.len()].copy_from_slice(cells);
+        let shape = Shape::Hold { dur: (beats * BEAT as f32) as u64, path, len: cells.len() as u8 };
+        let n = Note { shape, ..Note::tap(self.id(), self.at(beat), kind, cells[0].0 as u8, cells[0].1) };
+        self.notes.push(n);
+    }
+    fn burst(&mut self, beat: f32, col: u8, row: f32, n: u8, dir: (f32, f32)) {
+        let shape = Shape::Burst { n, step: BEAT / 2, dir };
+        let note = Note { shape, ..Note::tap(self.id(), self.at(beat), NoteKind::Any, col, row) };
+        self.notes.push(note);
+    }
+}
+
+/// Notes of one attempt of `stage`, starting on the downbeat of `start_bar`.
+pub fn stage_notes(stage: Stage, start_bar: u64) -> Vec<Note> {
+    use NoteKind::{Any, Left as L, Mine as M, Right as R};
+    let mut d = Draft { notes: Vec::with_capacity(32), t0: start_bar * BAR };
+    match stage {
+        Stage::Pulse => {
+            let cells = [(3, 2.0), (2, 2.0), (4, 2.0), (3, 3.0), (2, 3.0), (4, 3.0), (3, 2.5), (3, 2.0)];
+            for (k, &(c, r)) in cells.iter().enumerate() {
+                d.tap(2.0 * k as f32, Any, c, r);
+            }
+        }
+        Stage::Colours => {
+            let beats = [0.0, 2.0, 4.0, 6.0, 8.0, 10.0, 12.0, 13.0, 14.0, 15.0];
+            for (k, &b) in beats.iter().enumerate() {
+                let row = if k % 4 < 2 { 2.0 } else { 2.5 };
+                if k % 2 == 0 {
+                    d.tap(b, L, if k % 4 == 0 { 2 } else { 1 }, row);
+                } else {
+                    d.tap(b, R, if k % 4 == 1 { 4 } else { 5 }, row);
+                }
+            }
+        }
+        Stage::Holds => {
+            // Still, then a sideways sweep, then a curve.
+            d.hold(0.0, Any, 3.0, &[(3.0, 2.0)]);
+            d.hold(4.0, Any, 3.0, &[(2.0, 2.0), (4.0, 2.0)]);
+            d.hold(8.0, Any, 6.0, &[(4.0, 3.0), (3.0, 2.0), (2.0, 3.0)]);
+        }
+        Stage::Twins => {
+            let pairs = [((2, 2.0), (4, 2.0)), ((1, 2.5), (5, 2.5)), ((2, 3.0), (4, 3.0)), ((1, 2.0), (5, 2.0))];
+            for k in 0..8 {
+                let (l, r) = pairs[k % 4];
+                d.twin(2.0 * k as f32, l, r);
+            }
+        }
+        Stage::Bursts => {
+            d.burst(0.0, 1, 2.0, 3, (1.0, 0.0));
+            d.burst(4.0, 5, 3.0, 3, (-1.0, 0.0));
+            d.burst(8.0, 3, 1.0, 3, (0.0, 0.5));
+            d.burst(12.0, 4, 2.0, 4, (-1.0, 0.25));
+        }
+        Stage::Mines => {
+            let taps = [(3, 2.0), (2, 2.5), (4, 2.5), (3, 3.0), (2, 2.0), (4, 2.0), (3, 2.5), (3, 2.0)];
+            let mines = [(3, 3.0), (3, 2.0), (2, 3.0), (4, 2.0), (3, 2.5), (2, 2.0), (4, 3.0)];
+            for (k, &(c, r)) in taps.iter().enumerate() {
+                d.tap(2.0 * k as f32, Any, c, r);
+                if let Some(&(mc, mr)) = mines.get(k) {
+                    d.tap(2.0 * k as f32 + 1.0, M, mc, mr);
+                }
+            }
+        }
+        Stage::Mix => {
+            d.tap(0.0, Any, 3, 2.0);
+            d.tap(2.0, L, 2, 2.0);
+            d.tap(3.0, R, 4, 2.0);
+            d.twin(4.0, (2, 2.5), (4, 2.5));
+            d.tap(6.0, Any, 3, 3.0);
+            d.tap(7.0, M, 3, 2.0);
+            d.hold(8.0, Any, 3.0, &[(2.0, 2.0), (4.0, 2.0)]);
+            d.burst(12.0, 1, 2.0, 3, (1.0, 0.0));
+            d.tap(14.0, L, 1, 3.0);
+            d.tap(15.0, R, 5, 3.0);
+            d.twin(16.0, (1, 2.0), (5, 2.0));
+            d.tap(18.0, Any, 3, 2.0);
+            d.tap(19.0, M, 3, 3.0);
+            d.tap(20.0, L, 2, 2.5);
+            d.tap(21.0, R, 4, 2.5);
+            d.twin(22.0, (2, 3.0), (4, 3.0));
+            d.hold(24.0, R, 3.0, &[(5.0, 2.0), (4.0, 3.0)]);
+            d.burst(28.0, 5, 2.0, 3, (-1.0, 0.0));
+            d.tap(30.0, Any, 3, 2.0);
+            d.tap(32.0, L, 2, 2.0);
+            d.tap(33.0, R, 4, 2.0);
+            d.tap(34.0, L, 1, 2.5);
+            d.tap(35.0, R, 5, 2.5);
+            d.twin(36.0, (2, 2.0), (4, 2.0));
+            d.tap(37.0, M, 3, 2.0);
+            d.tap(38.0, Any, 3, 3.0);
+            d.hold(40.0, L, 3.0, &[(1.0, 2.0), (2.0, 3.0)]);
+            d.burst(44.0, 3, 1.0, 4, (0.0, 0.5));
+            d.twin(47.0, (1, 3.0), (5, 3.0));
+        }
+    }
+    d.notes
+}
+
+/// A playable chart for one attempt (Easy windows, radius and approach).
+pub fn stage_chart(stage: Stage, start_bar: u64) -> Chart {
+    let spec = practice_spec();
+    Chart {
+        song: spec.id.to_string(),
+        title: "TUTORIAL".to_string(),
+        difficulty: Difficulty::Easy,
+        seed: spec.seed,
+        tempo: TempoMap::constant(spec.bpm_milli),
+        lead: None,
+        windows_ms: None,
+        radius: None,
+        notes: stage_notes(stage, start_bar),
+    }
+}
+
+/// Whether an attempt's score passes its stage.
+pub fn passed(stage: Stage, s: &ScoreState) -> bool {
+    let hits = s.perfect + s.great + s.good;
+    let judged = hits + s.miss;
+    let ratio = |a: u32, b: u32| b > 0 && a * 4 >= b * 3;
+    match stage {
+        Stage::Mix => true,
+        Stage::Holds => {
+            let ticks = s.ticks_held + s.ticks_dropped;
+            judged > 0 && hits * 3 >= judged * 2 && ticks > 0 && s.ticks_held * 5 >= ticks * 3
+        }
+        Stage::Mines => s.mine_hit == 0 && ratio(hits, judged),
+        _ => ratio(hits, judged),
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Verdict {
+    /// Stage passed; on to the next.
+    Passed,
+    /// Try the same stage again.
+    Retry,
+    /// Out of tries: on to the next stage anyway.
+    MovedOn,
+    /// The mixed run is over: show results.
+    Done,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Tutorial {
+    stage: usize,
+    tries: u8,
+    /// Result of each finished stage (true = passed).
+    pub results: Vec<bool>,
+    flash: Option<(Verdict, f64)>,
+}
+
+impl Tutorial {
+    pub fn new() -> Tutorial {
+        Tutorial::default()
+    }
+
+    pub fn stage(&self) -> Stage {
+        STAGES[self.stage.min(STAGES.len() - 1)]
+    }
+    pub fn stage_index(&self) -> usize {
+        self.stage
+    }
+    /// 1-based try number of the current attempt.
+    pub fn try_no(&self) -> u8 {
+        self.tries + 1
+    }
+    pub fn done(&self) -> bool {
+        self.stage >= STAGES.len()
+    }
+
+    /// Chart for the current stage's next attempt starting at `start_bar`.
+    pub fn chart(&self, start_bar: u64) -> Chart {
+        stage_chart(self.stage(), start_bar)
+    }
+
+    /// The attempt is over (all its notes judged). `t` is the effects clock.
+    pub fn finish(&mut self, score: &ScoreState, t: f64) -> Verdict {
+        if self.done() {
+            return Verdict::Done;
+        }
+        let stage = self.stage();
+        let v = if stage == Stage::Mix {
+            Verdict::Done
+        } else if passed(stage, score) {
+            Verdict::Passed
+        } else if self.tries + 1 >= MAX_TRIES {
+            Verdict::MovedOn
+        } else {
+            Verdict::Retry
+        };
+        if v == Verdict::Retry {
+            self.tries += 1;
+        } else {
+            self.results.push(v != Verdict::MovedOn);
+            self.stage += 1;
+            self.tries = 0;
+        }
+        self.flash = Some((v, t));
+        v
+    }
+
+    /// Stage label, progress pips and the verdict flash on a panel below
+    /// the strike shell. `head`/`yaw` place it; `t` is the effects clock.
+    pub fn overlay(&self, head: Vec3, yaw: f32, t: f64, out: &mut Vec<Quad>) {
+        const LEFT: [f32; 3] = [0.10, 0.85, 1.00];
+        const RIGHT: [f32; 3] = [1.00, 0.62, 0.12];
+        const DIM: [f32; 3] = [0.25, 0.3, 0.45];
+        const WHITE: [f32; 3] = [0.9, 0.93, 1.0];
+        const GOOD: [f32; 3] = [0.3, 1.0, 0.55];
+        let pose = PanelPose::in_front(head, yaw, 6.5, 1.75);
+        let px = 0.05;
+        let label = |text: &str, x: f32, y: f32, px: f32, colour: [f32; 3]| Label {
+            text: text.to_string(),
+            x,
+            y,
+            px,
+            align: Align::Centre,
+            colour,
+            scale: 1.0,
+        };
+        let flash = self.flash.filter(|&(_, t0)| t - t0 < FLASH_SECS && t >= t0);
+        if let Some((v, t0)) = flash {
+            let k = ((t - t0) / FLASH_SECS) as f32;
+            let (text, c) = match v {
+                Verdict::Passed => ("OK", GOOD),
+                Verdict::Retry => ("AGAIN", RIGHT),
+                Verdict::MovedOn => ("NEXT", WHITE),
+                Verdict::Done => ("CLEAR", GOOD),
+            };
+            let mut l = label(text, 0.0, 0.25, px * 1.4, c);
+            l.scale = 1.0 + 0.25 * (1.0 - k).powi(3);
+            text_quads(&pose, &l, 0.0, out);
+        } else if !self.done() {
+            if self.stage() == Stage::Colours {
+                text_quads(&pose, &label("L", -0.3, 0.25, px * 1.4, LEFT), 0.0, out);
+                text_quads(&pose, &label("R", 0.3, 0.25, px * 1.4, RIGHT), 0.0, out);
+            } else {
+                text_quads(&pose, &label(self.stage().label(), 0.0, 0.25, px * 1.4, WHITE), 0.0, out);
+            }
+        }
+        // Progress pips: passed green, moved-on white, current pulsing, rest dim.
+        let n = STAGES.len();
+        let pitch = 0.32;
+        let q = pose.quat();
+        for i in 0..n {
+            let x = (i as f32 - (n as f32 - 1.0) / 2.0) * pitch;
+            let (c, e, s) = match self.results.get(i) {
+                Some(true) => (GOOD, 1.0, 0.14),
+                Some(false) => (WHITE, 0.6, 0.12),
+                None if i == self.stage => (WHITE, 0.6 + 0.4 * (t * 4.0).sin().abs() as f32, 0.16),
+                None => (DIM, 0.3, 0.1),
+            };
+            let p = pose.to_world(v3(x, -0.35, 0.0));
+            out.push(Quad { pos: [p.x, p.y, p.z], size: [s, s, 0.02], rot: q, colour: [c[0], c[1], c[2], e] });
+        }
+        // Tries used on the current stage: small ticks under its pip.
+        if !self.done() && self.tries > 0 {
+            let x = (self.stage as f32 - (n as f32 - 1.0) / 2.0) * pitch;
+            for k in 0..self.tries {
+                let p = pose.to_world(v3(x + (f32::from(k) - (f32::from(self.tries) - 1.0) / 2.0) * 0.07, -0.5, 0.0));
+                out.push(Quad { pos: [p.x, p.y, p.z], size: [0.04, 0.04, 0.02], rot: q, colour: [RIGHT[0], RIGHT[1], RIGHT[2], 0.8] });
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pulsefire_core::judge::{Arena, Judge};
+
+    fn perfect_score(c: &Chart) -> ScoreState {
+        let j = Judge::new(c, 48_000, Arena::default());
+        let mut s = ScoreState::new(c.difficulty, true);
+        for o in j.perfect_outcomes() {
+            s.apply(&o);
+        }
+        s
+    }
+
+    #[test]
+    fn every_stage_chart_is_valid_and_fits_its_bars() {
+        for (k, &st) in STAGES.iter().enumerate() {
+            let start = 3 + 5 * k as u64;
+            let c = stage_chart(st, start);
+            c.validate().unwrap_or_else(|e| panic!("{st:?}: {e:?}"));
+            let first = c.notes.first().unwrap().tick;
+            let last = c.notes.iter().map(Note::end_tick).max().unwrap();
+            assert_eq!(first, start * BAR, "{st:?} starts on the downbeat");
+            assert!(last < (start + st.bars()) * BAR, "{st:?} ends inside its {} bars", st.bars());
+            // Round-trips through the text format, so it is a normal chart.
+            assert_eq!(Chart::parse(&c.to_text()).unwrap().notes, c.notes, "{st:?}");
+        }
+    }
+
+    #[test]
+    fn stages_teach_one_thing_each() {
+        let kinds = |st| stage_notes(st, 0);
+        assert!(kinds(Stage::Pulse).iter().all(|n| n.kind == NoteKind::Any && n.shape == Shape::Tap));
+        let col = kinds(Stage::Colours);
+        assert!(col.iter().all(|n| matches!(n.kind, NoteKind::Left | NoteKind::Right)));
+        assert!(col.iter().filter(|n| n.kind == NoteKind::Left).all(|n| n.col < 3));
+        assert!(col.iter().filter(|n| n.kind == NoteKind::Right).all(|n| n.col > 3));
+        assert!(kinds(Stage::Holds).iter().all(|n| matches!(n.shape, Shape::Hold { .. })));
+        assert!(kinds(Stage::Twins).iter().all(|n| matches!(n.shape, Shape::Twin { .. })));
+        assert!(kinds(Stage::Bursts).iter().all(|n| matches!(n.shape, Shape::Burst { .. })));
+        assert!(kinds(Stage::Mines).iter().any(|n| n.kind == NoteKind::Mine));
+        let mix = kinds(Stage::Mix);
+        let wants: [fn(&Note) -> bool; 4] = [
+            |n| matches!(n.shape, Shape::Hold { .. }),
+            |n| matches!(n.shape, Shape::Twin { .. }),
+            |n| matches!(n.shape, Shape::Burst { .. }),
+            |n| n.kind == NoteKind::Mine,
+        ];
+        for want in wants {
+            assert!(mix.iter().any(want));
+        }
+    }
+
+    #[test]
+    fn perfect_play_passes_every_stage_and_doing_nothing_passes_none() {
+        for st in STAGES {
+            let c = stage_chart(st, 2);
+            assert!(passed(st, &perfect_score(&c)), "{st:?} perfect");
+            if st != Stage::Mix {
+                // Nothing shot: every note (and hold tick) missed.
+                let mut judge = Judge::new(&c, 48_000, Arena::default());
+                let mut s = ScoreState::new(c.difficulty, true);
+                let mut out = Vec::new();
+                judge.update(&[], 1_000_000_000, &mut out);
+                for o in &out {
+                    s.apply(o);
+                }
+                assert!(!passed(st, &s), "{st:?} idle");
+            }
+        }
+        // Holds need the ticks too, not just the heads.
+        let c = stage_chart(Stage::Holds, 0);
+        let mut s = perfect_score(&c);
+        s.ticks_dropped = s.ticks_held;
+        assert!(!passed(Stage::Holds, &s));
+        // Mines: one mine hit fails an otherwise perfect attempt.
+        let mut s = perfect_score(&stage_chart(Stage::Mines, 0));
+        s.mine_hit = 1;
+        assert!(!passed(Stage::Mines, &s));
+    }
+
+    #[test]
+    fn retries_then_moves_on_and_ends_after_the_mix() {
+        let idle = ScoreState::new(Difficulty::Easy, true);
+        let mut t = Tutorial::new();
+        assert_eq!(t.stage(), Stage::Pulse);
+        assert_eq!(t.finish(&idle, 0.0), Verdict::Retry);
+        assert_eq!(t.try_no(), 2);
+        assert_eq!(t.finish(&idle, 1.0), Verdict::Retry);
+        assert_eq!(t.finish(&idle, 2.0), Verdict::MovedOn);
+        assert_eq!((t.stage(), t.try_no()), (Stage::Colours, 1));
+        for st in &STAGES[1..6] {
+            let s = perfect_score(&stage_chart(*st, 0));
+            assert_eq!(t.finish(&s, 3.0), Verdict::Passed, "{st:?}");
+        }
+        assert_eq!(t.stage(), Stage::Mix);
+        assert!(!t.done());
+        assert_eq!(t.finish(&idle, 4.0), Verdict::Done);
+        assert!(t.done());
+        assert_eq!(t.results, vec![false, true, true, true, true, true, true]);
+    }
+
+    #[test]
+    fn practice_track_outlasts_the_worst_case() {
+        // Each attempt plus up to two bars of lead-in/gap.
+        let worst: u64 = STAGES.iter().map(|s| if *s == Stage::Mix { s.bars() + 2 } else { u64::from(MAX_TRIES) * (s.bars() + 2) }).sum();
+        assert!(practice_bars() >= worst + 2, "{} bars < {}", practice_bars(), worst + 2);
+        let spec = practice_spec();
+        assert_eq!(spec.bpm_milli, CATALOGUE[0].bpm_milli);
+        assert_eq!(TempoMap::constant(spec.bpm_milli).tick_to_frame(BAR, 48_000), 128_000);
+    }
+
+    #[test]
+    fn overlay_draws_label_pips_and_flash() {
+        let mut t = Tutorial::new();
+        let head = v3(0.0, 1.6, 0.0);
+        let mut q = Vec::new();
+        t.overlay(head, 0.0, 0.0, &mut q);
+        assert!(q.len() > STAGES.len());
+        assert!(q.iter().all(|q| q.pos[2] < -6.0 && q.pos[1] < 0.5), "panel sits low and ahead");
+        let idle = ScoreState::new(Difficulty::Easy, true);
+        t.finish(&idle, 10.0);
+        let mut a = Vec::new();
+        t.overlay(head, 0.0, 10.1, &mut a);
+        let mut b = Vec::new();
+        t.overlay(head, 0.0, 10.0 + FLASH_SECS + 0.1, &mut b);
+        // AGAIN (amber text) replaces the label, then the white label returns.
+        let amber = [1.0, 0.62, 0.12, 1.0];
+        let white = [0.9, 0.93, 1.0, 1.0];
+        assert!(a.iter().any(|q| q.colour == amber) && !a.iter().any(|q| q.colour == white));
+        assert!(b.iter().any(|q| q.colour == white) && !b.iter().any(|q| q.colour == amber));
+    }
+}

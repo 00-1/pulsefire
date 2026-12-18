@@ -10,6 +10,7 @@ pub mod menu;
 pub mod profile;
 pub mod progress;
 pub mod snapshot;
+pub mod tutorial;
 pub mod ui;
 
 pub use menu::{Act, Command, Feedback, FrontEnd, MenuInput, Screen};
