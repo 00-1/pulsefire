@@ -351,7 +351,7 @@ unsafe fn run_vulkan(
         }
         if audio.as_ref().is_some_and(|a| a.disconnected()) {
             log::warn!("audio stream disconnected; reopening");
-            audio = None;
+            drop(audio.take());
             audio = AudioOut::start(song).map_err(|e| log::error!("audio reopen failed: {e}")).ok();
         }
         let anchor = audio.as_ref().and_then(|a| a.anchor());
