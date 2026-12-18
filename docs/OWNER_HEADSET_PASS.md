@@ -1,0 +1,205 @@
+# Owner headset pass: one sitting
+
+Nothing in Pulsefire has run on a Quest yet. TASKS.md has about 60 separate "owner on headset" lines. This page puts them in one ordered session, so a single sideload covers all of them. The order follows what each check decides: first the things that block release or responsiveness, then feel, then polish.
+
+The blocks are independent. If time runs out, stop after any block and send what you have. Block A on its own is already the most useful report.
+
+Written 2026-12-18 18:00 against main at 8ed8c33. Each block names the TASKS.md lines it closes, so those lines can be ticked off or updated from your notes.
+
+## 0. Setup (5 min)
+
+1. Download the newest green **Android APK** run's `pulsefire-quest-apk` artifact. It holds `pulsefire-debug.apk`, a debug build with `fault-injection`.
+   ```
+   gh run list -w "Android APK" -L 3
+   gh run download <id> -n pulsefire-quest-apk -D /tmp/pf
+   adb install -r /tmp/pf/pulsefire-debug.apk
+   ```
+2. Start one log capture for the whole session and leave it running:
+   ```
+   adb logcat -c && adb logcat -s pulsefire > pf-session.log
+   ```
+   Everything below that says "logcat" means this file. Send the whole file at the end; it is small. The lines that matter are `perf ...` (once a second, always on), `audio state ...` (every few seconds), `recentred`, `session state`, `audio route`, `fatal:`.
+3. Note which audio outputs you have: built-in speakers, USB-C headphones, Bluetooth headphones. Block B uses each one you have.
+
+## A. First launch and responsiveness (15 min). Most important.
+
+Decides: whether 120 Hz becomes the default, whether the frame thread or the audio clock needs work, and whether the hit-sound timing jitter fix is worth doing.
+
+1. **Cold start.** Launch facing away from your room's usual forward. The title should face you. Note anything wrong with orientation, scale, colours or audio pitch.
+   Logcat: `swapchain ready in N ms`, `thread N app main: SUCCESS`, `thread N renderer main: SUCCESS`, `foveation on` (or `foveation:` with a fallback), `audio route: device N type T -> builtin`, `recentred: yaw`.
+2. **CALIBRATE** from the title, on the built-in speakers. Does the intro demo read without words: a square lit on the beat, then a trigger pip just after? Note the AVG and HITS it shows.
+3. **TUTORIAL**, all stages. Notes:
+   - Step 1: are both faint laser sights visible while the big SHOOT target waits, and are they enough to aim with?
+   - Is the stage pacing right, and do the 75% / 60% pass rules feel fair?
+   - Wrong-hand demo: is the ghost shot 0.45 s before the hit readable, or too late to notice?
+   - Is the hold bead clear against its tube?
+4. **SETTINGS > PERFORMANCE HUD ON.** Play one Normal song at the default 90 Hz. Then set REFRESH 120 and play the same song again.
+   - Send both songs' `perf` lines (frame/cpu/gpu p50/p99, missed, edge->display, `edge->sync`, `cb p99/max/over`).
+   - Did 120 feel smoother or more responsive? Did anything stutter?
+   - Watch `cb` while the song starts, while a song-select preview wraps, and during dense bursts.
+5. **Foveation A/B.** `adb shell setprop debug.oculus.foveation.level 0`, then restart the app and play the same song once more. Send that `perf` line. Did the default run (fov 2) look blurred at the arena edges or on the HUD? Afterwards reboot the headset (this clears `debug.` properties) so the rest of the session runs the default foveation.
+6. **Feel of a hit.** In one song, shoot only on beats you are sure of. Do shot sound, haptic and flash feel instant and tight together, or does the sound feel loose or late? (This, with the `edge->sync` spread from step 4, decides the "hit sound onset jitter" line.)
+
+Closes: Quest device check, Quest profiling, thread settings, perf 90/120, `cb` check, foveation A/B, tutorial step 1, tutorial follow-ups, hit sound onset jitter (data).
+
+## B. Audio routes, clock and calibration (10 min)
+
+Decides: the audio clock tuning (`ClockFilter::gain`, LAT_GAIN, the timestamp age cutoff) and per-route offsets.
+
+For each output you have (speaker, then USB-C, then Bluetooth):
+1. Connect it on the title screen. A new route should log `audio route: ...` and the title should show NEW AUDIO the first time.
+2. **CALIBRATE > CHECK.** Note AVG and HITS.
+3. Play one song all the way through.
+
+Then, on headphones, mid-song:
+4. **Unplug the headphones.** The song should pause. A new output shows NEW AUDIO, its name and CALIBRATE beside the pause menu. Plug them back in: a known output resumes with its own offsets.
+5. **Unplug, then press Home immediately and reopen.** Logcat: `audio reopen took N ms`.
+6. If you have a USB-C DAC, unplug and replug it repeatedly mid-song. The pause screen should say AUDIO LOST, then NO AUDIO, and RETRY should bring sound back (logcat `audio retry`). Does RETRY ever fail?
+
+Logcat (I can read these from the file, no need to copy): per route, the `audio state` fields `src / switches / ts age max / cb lat / jump max / split max / clock resid max / resets / rejected / stale`, plus any `Timestamp -> Callback`, `audio stream stalled`, `audio never anchors`, `audio anchor back after`, `audio anchor missing` lines.
+
+Closes: audio route detection, audio recovery, audio clock, ClockFilter residuals, xruns/written-rendered capture, unplug/plug mid-song, audio faults, the calibration intro demo.
+
+## C. Play feel and the judge (15 min)
+
+Decides: the open tuning calls (Expert pip radius, TUBE_RADIUS 0.30 m, HOLD_ONSET_MS 200, assist reach, Easy lean) and HUD placement.
+
+1. **SETTINGS > COMFORT > JUDGE OVERLAY ON.** Play a Normal song, then an Expert song.
+   - Do the rings around targets match where shots count, and do near misses land just outside them?
+   - Is the strip under the life bar readable? Can you see early and late presses against the note bars? (Option if too small: double its height, or move it beside the score.)
+   - How small do Expert burst pips feel? (The steady-human bot misses 3-5% of them. Keep, or enlarge?)
+2. **Holds.** Play a Hard chart with fast moving holds (Copper Circuit, Undertow or Parallax Engine Hard).
+   - Start following a bead slightly late: the hold should survive. Track exactly: should feel forgiving.
+   - Too loose? Then HOLD_ONSET_MS goes to 150 or TUBE_RADIUS shrinks. Holds breaking when you think you were on? Then HOLD_ONSET goes to 250.
+   - While holding, your sight bends onto the bead. Does that hide whether you are really on the tube?
+   - Does the beam flash on each eighth?
+3. **Offset stress.** SETTINGS INPUT OFFSET +80 ms, REFRESH 120. Play a hold-heavy Hard chart and aim off a hold on purpose: it must break. Pause twice quickly after RESUME: both times the song should restart from the same beat. Set the offset back.
+4. **AIM ASSIST ON**, Normal song, aim loosely.
+   - Does it feel helpful without being auto-aim?
+   - A late shot right on a target must take that target, never the next one.
+   - Can you still hit a mine you aim near?
+   - Are the results `- ASSIST` and the song-select `AA` mark clear?
+   - Turn it off again.
+5. **HUD.** Glance between the targets (7 m) and the combo/life bar (now about 3.2 m standing, 2 m seated). Is the refocus comfortable? Is the combo readable mid-song, or too low (score about -17°, life about -24°)?
+6. **Juice**, during any song:
+   - Perfect / Great / Good: do the three rings, shard counts and sounds read as different grades? (Great has one ring and a falling blip; Good is quieter. Left-hand clicks are slightly lower.)
+   - Are the floating PERFECT/GREAT/MISS marks helpful at 2 notes/s, or noise?
+   - Are the shell wobble and the 25 mm blaster recoil visible but not distracting? Are the haptic strengths right?
+   - At combos 25 and 50, can you still hear the accent (6 dB under the hit)?
+7. **Targets and arena.**
+   - Do far-out targets read against the darkest arenas, and does the brighten in the last 0.5 s with the closing ring help timing?
+   - Is a mine (dark spike, purple rim, no closing ring) clearly "do not shoot" next to lavender Pulse targets?
+   - In First Light, the rims flash on every kick in a drop and the arena goes calm in a break. Is tempo still readable in the break?
+8. **Count-in.** Pause and RESUME mid-song. Are the 4 clicks and the 4-3-2-1 ring clear, without hiding the first targets?
+9. **Fail on purpose** (Expert, don't shoot). Targets and tubes should shrink away in 0.8 s while the music sweeps down. Results show FAILED.
+10. **Easy lean.** Play an Easy song with DOMINANT HAND RIGHT, then LEFT. Targets sit 6° toward that side. Noticeable? Helpful? (Options: 12°, or off.)
+
+Closes: judge overlay, Expert pips, Hard holds/HOLD_ONSET, fast hold tracking, offset +80/refresh 120, assist (both lines), HUD depth, HUD height, worker 3 §8 pass, juice pass, target glow and mines, arena pulse, count-in, fail fade, Easy lane bias.
+
+## D. Menus, song select and results (10 min)
+
+1. **Menus overall.**
+   - Is the 5×7 text readable at 2.3 m? Are the panel height and distance right?
+   - Is there pointer jitter? Are the hover/select haptics right?
+   - Only one laser shows, from the right hand. Pull the left trigger: it moves there. Does DOMINANT HAND LEFT move it at once?
+2. **SETTINGS tabs** (INPUT / VISUAL / COMFORT / AUDIO). Are the tabs easy to point at? Is each row where you expect it?
+3. **Song select carousel.**
+   - Do the narrow `<` / `>` cards read as the neighbouring songs (accent swatch, gold `*n` stars or red `@n` needed)?
+   - Do the notes/s numbers above the difficulty chips match how hard each chart feels?
+4. **AUTO** (beside BACK) on any chart.
+   - Do the ghost hands look like a player?
+   - Are the lane rings and A-G / 1-4 labels readable but out of the way? Is the metronome audible?
+   - A trigger or the menu button should stop it, and nothing should be recorded.
+   - **If any auto chart reads badly, name it by `bar.beat` and cell.** That unblocks the first hand-authored chart.
+   - Keep AUTO visible, or hide it behind a setting?
+5. **Results.**
+   - Does the grade slam in on the outro's next downbeat, then kick on each beat? Too late or too busy?
+   - Is the early/late histogram readable?
+   - Is the muffled drop loop pleasant, or should it be quieter or a dedicated outro?
+6. **REPLAY** of a saved best.
+   - Do the ghost blasters follow smoothly? Is the REPLAY marker readable?
+   - Is the grey gaze ring useful, or noise?
+   - Pause mid-song, resume, and finish with a new best, then watch it: hits after the resume should match the results.
+   - An old v4 best should still play (logcat `replay rules resolved`). `RulesUnresolved` is acceptable before release.
+7. **Practice.**
+   - **SECTION** (e.g. DROP 1) **> LOOP** for 3+ passes, once at TEMPO X0.75. Does the one-beat fade before the wrap sound right? Is one bar of count-in enough? Are the `LOOP n` marker and the dim % under the SECTION chip readable, and does the % turn gold only on a new best?
+   - Pull the trigger just before a wrap: one click and one stray clink, and no stray counted in the new pass.
+   - Do it once on an Expert drop with the PERFORMANCE HUD on: logcat `section wrap N: play rebuilt in X us`.
+   - How long does the loading ring show for X0.75, and does the slowed song sound right?
+8. **PAUSE panel.** It is now higher, about 3° below eye level. Is it comfortable to point at?
+
+Closes: menus pass, settings tabs, carousel, results/song select pass, AUTO, chart preview, results grade timing, replays pass, gaze ring, v4 replay, section loop (three lines), tempo X0.75, section wrap cost, pause panel height, first authored chart (input).
+
+## E. Recentre, lifecycle and fire modes (10 min)
+
+1. **Recentre.**
+   - Mid-menu, long-press Meta: menus come back straight ahead (logcat `reference space ... changes`, then `recentred`). Do the same on song select and on the pause panel.
+   - Take the headset off mid-menu, turn 90°, and put it back on: the menu should face you.
+   - Long-press Meta while covering the cameras for a second: the menu should face you once tracking is back, never the old direction.
+   - Start TUTORIAL, turn 90°, and shoot SHOOT: the lessons should come from where you face.
+   - Switch SEATED MODE on while looking sideways: the menu and arena should face you.
+2. **RECENTRE ON START** (COMFORT) ON.
+   - On song select, turn 60° and START: the arena should face you, with no panel jump.
+   - START, then press menu at once: RESUME should re-face you. RESTART and RETRY must not turn the arena.
+   - **Decide:** default ON? Should RESTART from pause re-face too?
+3. **Lifecycle**, during a song.
+   - Press Home and return. Open the system menu with the trigger held, then close it. Take the headset off for 10 s and put it back on.
+   - Each time the game should be on the pause menu, never auto-resumed, with no shot fired.
+   - Pause mid-hold and cycle focus: only the menu pointer should show while paused, and the sight lock should return on resume.
+   - Open and close the system overlay on Results: the outro should return.
+4. **Teardown.** Quit from the title and relaunch. Press Home mid-song and reopen from the library a few times. Logcat should have no `fatal:`, `VK_ERROR` or validation lines.
+   - Injected faults:
+     ```
+     adb shell am force-stop uk.home.pulsefire
+     adb shell setprop debug.pulsefire.fail swapchain
+     ```
+     Then launch. Expect one `fatal: injected swapchain failure`, then `pulsefire exited`, with no hang.
+   - Repeat with `submit` in place of `swapchain`.
+   - Then `adb shell setprop debug.pulsefire.fail off` and force-stop.
+5. **FIRE modes** (INPUT).
+   - **GRIP:** a squeeze fires and holds, and the trigger does nothing.
+   - **BOTH:** either button fires. The second button pressed during a hold fires nothing, and a hold ends only when both are up. Resting fingers on the grip must not fire.
+   - In BOTH, lose and regain controller tracking during a grip hold: no phantom shot and no early break.
+   - Is the grip edge crisp or mushy?
+
+Closes: recentre (four lines), recentre on start (two lines plus the restart line), lifecycle, Astra's pause-focus and overlay checks, Vulkan teardown, fault injection, FIRE modes.
+
+## F. Listening and colour (10 min, can be done separately)
+
+1. **Music.**
+   - Play First Light, then Parallax Engine, then a song-select preview loop. Are they equally loud? Is the overall level too quiet on the Quest speakers?
+   - Note any mix, level or timbre problems in any song. (The CI `sim-out` artifact has WAVs for listening off-headset.)
+   - Listen through several preview repeats for clicks or a cut-off echo at the wrap.
+2. **Hits against the music.**
+   - In a drop, do hits get lost (then raise them) or poke out (then lower Perfect 2 dB)?
+   - Does the low Miss sweep read as a miss?
+   - On the speakers, is the bass missing? (Option: a speaker-route EQ.)
+   - These answers settle the §8 lines: SFX high-pass, tail lengths, Miss sweep, speaker EQ.
+3. **Colour.**
+   - Does each song's arena read as distinct, and do the hand-coloured targets stay the brightest thing?
+   - Try HAND COLOURS BLU/YEL, MAG/GRN and MONO, with a colourblind player if possible.
+   - Check ARENA DUSK/AURORA/MIDNIGHT/PURE and SHELL HALO/PRISM. Does PRISM read as a target?
+4. **Comfort.**
+   - From a chair, can you reach the whole SEATED MODE grid?
+   - Is NOTE SPEED readable from x0.80 to x1.30? Is REDUCE MOTION calm enough?
+   - Is the early/late ms readout well placed?
+   - Do HIT VOLUME 0-100 and FLOOR GRID OFF work?
+
+Closes: listening pass, level match, §8 audibility, Miss vs §8, speaker route EQ, §8 leftovers (SFX bus), preview wrap, colour pass, cosmetics, comfort pass.
+
+## What to send back
+
+- `pf-session.log`.
+- Short notes per block. "fine" is a useful answer; a bad spot is most useful with the song, difficulty and `bar.beat`.
+- The decisions, even one word each:
+  - 120 Hz default?
+  - RECENTRE ON START default?
+  - Keep AUTO visible?
+  - HUD distance?
+  - Expert pip size?
+  - Hold looseness?
+  - Easy lean?
+  - Hits louder or quieter?
+  - Which auto chart reads worst?
+
+Off-headset owner calls that are still open: CI setup-gradle v5 vs v6 terms; records keyed by (song, difficulty) vs chart hash (decide before release).
