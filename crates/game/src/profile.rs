@@ -465,24 +465,42 @@ pub enum LoadNote {
     Created,
     /// The old file was unreadable and was moved to this path.
     Recovered(PathBuf, String),
+    /// The file was left where it is and this session must not save over it
+    /// ([`LoadNote::saves_allowed`]): it is from a newer build (a downgrade
+    /// must not wipe it), it could not be read (an I/O error is not
+    /// corruption), or it could not be moved aside.
+    Kept(String),
+}
+
+impl LoadNote {
+    /// False when saving would overwrite a profile that was not loaded.
+    pub fn saves_allowed(&self) -> bool {
+        !matches!(self, LoadNote::Kept(_))
+    }
+}
+
+/// First free backup name: `<stem>.bad`, then `<stem>.bad1`, `.bad2`, ...
+/// so a second corrupt file never overwrites the first backup.
+fn backup_path(path: &Path) -> PathBuf {
+    let first = path.with_extension("bad");
+    (1..1000).map(|n| path.with_extension(format!("bad{n}"))).fold(first, |found, next| if found.exists() { next } else { found })
 }
 
 pub fn load(path: &Path) -> (Profile, LoadNote) {
     match std::fs::read_to_string(path) {
         Ok(text) => match Profile::parse(&text) {
             Ok(p) => (p, LoadNote::Loaded),
+            Err(ProfileError::UnsupportedVersion(v)) => (Profile::default(), LoadNote::Kept(format!("profile version {v} is newer"))),
             Err(e) => {
-                let bad = path.with_extension("bad");
-                let _ = std::fs::rename(path, &bad);
-                (Profile::default(), LoadNote::Recovered(bad, format!("{e:?}")))
+                let bad = backup_path(path);
+                match std::fs::rename(path, &bad) {
+                    Ok(()) => (Profile::default(), LoadNote::Recovered(bad, format!("{e:?}"))),
+                    Err(m) => (Profile::default(), LoadNote::Kept(format!("{e:?}; move to {} failed: {m}", bad.display()))),
+                }
             }
         },
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Profile::default(), LoadNote::Created),
-        Err(e) => {
-            let bad = path.with_extension("bad");
-            let _ = std::fs::rename(path, &bad);
-            (Profile::default(), LoadNote::Recovered(bad, e.to_string()))
-        }
+        Err(e) => (Profile::default(), LoadNote::Kept(format!("read failed: {e}"))),
     }
 }
 
@@ -630,7 +648,24 @@ mod tests {
         let (r, note) = load(&path);
         assert_eq!(r, Profile::default());
         assert!(matches!(note, LoadNote::Recovered(ref b, _) if b.exists()));
+        assert!(note.saves_allowed());
         assert!(!path.exists());
+        // A second corrupt file gets its own backup; the first survives.
+        std::fs::write(&path, "also not a profile").unwrap();
+        let (_, note) = load(&path);
+        assert!(matches!(note, LoadNote::Recovered(ref b, _) if *b == path.with_extension("bad1")));
+        assert_eq!(std::fs::read_to_string(path.with_extension("bad")).unwrap(), "not a profile");
+        // A profile from a newer build is kept in place and not saved over.
+        std::fs::write(&path, "pulsefire-profile 999\nset music_pct 50\n").unwrap();
+        let (r, note) = load(&path);
+        assert_eq!(r, Profile::default());
+        assert!(matches!(note, LoadNote::Kept(_)) && !note.saves_allowed());
+        assert!(path.exists());
+        // A path that cannot be read as a file (a directory) is kept, not moved.
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir_all(&path).unwrap();
+        let (_, note) = load(&path);
+        assert!(!note.saves_allowed() && path.is_dir());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

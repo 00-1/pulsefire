@@ -264,18 +264,24 @@ pub fn record_result(p: &mut Profile, songs: &[SongInfo], r: &RunResult) -> Prog
                 (false, true) => false,
                 _ => r.score > old.score && (!r.no_fail || old.no_fail),
             };
+            // Between two clears, best grade and accuracy are kept
+            // separately from best score (GAME_DESIGN §7), whichever run
+            // scored more: a higher score at a lower grade (x8 streak of
+            // Goods) must not lower the grade or re-lock Expert, and a
+            // better grade at a lower score must still raise it.
+            let keep = new_real && old_real;
             if better {
                 new_best = true;
-                // Between two clears, best grade and accuracy are kept
-                // separately from best score (GAME_DESIGN §7): a higher
-                // score at a lower grade (x8 streak of Goods) must not
-                // lower the grade or re-lock Expert.
-                let keep = new_real && old_real;
                 old.chart_hash = r.chart_hash;
                 old.score = r.score;
-                old.acc_bp = if keep { old.acc_bp.max(r.acc_bp) } else { r.acc_bp };
-                old.grade = if keep { old.grade.max(r.grade) } else { r.grade };
                 old.no_fail = r.no_fail;
+            }
+            if keep {
+                old.acc_bp = old.acc_bp.max(r.acc_bp);
+                old.grade = old.grade.max(r.grade);
+            } else if better {
+                old.acc_bp = r.acc_bp;
+                old.grade = r.grade;
             }
         }
     }
@@ -396,6 +402,14 @@ pub(crate) mod tests {
         let r = p.record("glasswork", Difficulty::Hard).unwrap();
         assert_eq!((r.score, r.grade), (550_000, Grade::B));
         assert!(difficulty_unlocked(&p, &songs[1], Difficulty::Expert), "a clear never re-locks Expert");
+        // Mirror: a D clear with a big score, then a B clear that scores
+        // less. The score stays, but the better grade counts and opens Expert.
+        let mut p = Profile::default();
+        assert!(!record_result(&mut p, &songs, &run(3, Difficulty::Hard, Grade::D, 900_000, false)).expert_unlocked);
+        let b = record_result(&mut p, &songs, &run(3, Difficulty::Hard, Grade::B, 850_000, false));
+        assert!(!b.new_best && b.expert_unlocked, "a better grade at a lower score opens Expert");
+        let r = p.record(songs[3].id, Difficulty::Hard).unwrap();
+        assert_eq!((r.score, r.grade), (900_000, Grade::B));
 
         // First attempt fails with a high score; a lower-scoring clear replaces it and opens Expert.
         let mut p = Profile::default();

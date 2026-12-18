@@ -43,10 +43,12 @@ fn xe<E: std::fmt::Display>(what: &'static str) -> impl Fn(E) -> String {
     move |e| format!("{what}: {e}")
 }
 
+/// Fields drop in declaration order: `targets` (views and framebuffers over
+/// the swapchain's images) must go before `handle` frees those images.
 struct Swapchain {
+    targets: Targets,
     handle: xr::Swapchain<xr::Vulkan>,
     resolution: vk::Extent2D,
-    targets: Targets,
     /// Foveation level last applied (None: not foveated or not yet set).
     fov_level: Option<foveation::Level>,
 }
@@ -435,6 +437,12 @@ unsafe fn run_vulkan(
         .join("profile.txt");
     let (profile, note) = pulsefire_game::profile::load(&profile_path);
     log::info!("profile {}: {note:?}", profile_path.display());
+    // A profile from a newer build, or one that could not be read or moved
+    // aside, is never overwritten: this session plays without saving.
+    let profile_writable = note.saves_allowed();
+    if !profile_writable {
+        log::warn!("profile kept as is; progress this session will not be saved");
+    }
     let mut game = App::new(profile, audio_out::RATE);
     // Best-run replays already on disk (song select offers REPLAY for them).
     if let Ok(dir) = std::fs::read_dir(profile_path.with_file_name("replays")) {
@@ -445,7 +453,7 @@ unsafe fn run_vulkan(
         }
     }
     {
-        let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, hands: &hands, profile_path: &profile_path, refresh_ext: avail.fb_display_refresh_rate };
+        let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, hands: &hands, profile_path: &profile_path, profile_writable, refresh_ext: avail.fb_display_refresh_rate };
         game.apply_settings(&mut host);
         game.set_audio_route(audio.as_ref().and_then(|a| a.route), &mut host);
         game.set_audio_off(audio.is_none());
@@ -569,7 +577,7 @@ unsafe fn run_vulkan(
                     // The new stream starts silent with a fresh epoch: suspend
                     // again so a run resumes (and previews restart) on it.
                     lc.audio_lost();
-                    let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, hands: &hands, profile_path: &profile_path, refresh_ext: avail.fb_display_refresh_rate };
+                    let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, hands: &hands, profile_path: &profile_path, profile_writable, refresh_ext: avail.fb_display_refresh_rate };
                     game.apply_settings(&mut host);
                     // Headphones plugged or Bluetooth connected: swap to that route's offsets.
                     game.set_audio_route(audio.as_ref().and_then(|a| a.route), &mut host);
@@ -583,7 +591,7 @@ unsafe fn run_vulkan(
             }
         }
         if lc.take_pause() {
-            let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, hands: &hands, profile_path: &profile_path, refresh_ext: avail.fb_display_refresh_rate };
+            let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, hands: &hands, profile_path: &profile_path, profile_writable, refresh_ext: avail.fb_display_refresh_rate };
             game.suspend(&mut host);
         }
         if !lc.running() {
@@ -730,7 +738,7 @@ unsafe fn run_vulkan(
                 menu,
                 clock,
             };
-            let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, hands: &hands, profile_path: &profile_path, refresh_ext: avail.fb_display_refresh_rate };
+            let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, hands: &hands, profile_path: &profile_path, profile_writable, refresh_ext: avail.fb_display_refresh_rate };
             match lc.frame(views_ok, fs.should_render) {
                 FrameCall::Suspend => game.suspend(&mut host),
                 FrameCall::Skip => {}
@@ -864,6 +872,7 @@ struct XrHost<'a> {
     session: &'a xr::Session<xr::Vulkan>,
     hands: &'a Hands,
     profile_path: &'a std::path::Path,
+    profile_writable: bool,
     refresh_ext: bool,
 }
 
@@ -899,6 +908,10 @@ impl Host for XrHost<'_> {
         }
     }
     fn save_profile(&mut self, p: &Profile) {
+        if !self.profile_writable {
+            log::warn!("profile save skipped (the file on disk was kept)");
+            return;
+        }
         // Order snapshots before spawning. Workers can start in any order.
         static SAVING: crate::save_order::SaveOrder = crate::save_order::SaveOrder::new();
         let ticket = SAVING.ticket();
