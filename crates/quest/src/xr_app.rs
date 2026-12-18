@@ -512,6 +512,24 @@ unsafe fn run_vulkan(
             continue;
         }
 
+        // Build the swapchain and its targets before the first frame wait,
+        // not inside that frame (it takes tens of ms: the first frame would
+        // miss its display slot).
+        if swapchain.is_none() {
+            let t0 = Instant::now();
+            swapchain = Some(match make_swapchain(instance, system, &session, &renderer, format) {
+                Ok(sc) => sc,
+                Err(e) if renderer.fdm => {
+                    // Nothing has been submitted yet, so the renderer can be swapped.
+                    log::warn!("foveated swapchain failed ({e}); rendering without foveation");
+                    let plain = Renderer::new(&vk_instance, &device, pdev, format, PIPELINE_DEPTH, false)?;
+                    std::mem::replace(&mut renderer, plain).destroy();
+                    make_swapchain(instance, system, &session, &renderer, format)?
+                }
+                Err(e) => return Err(e),
+            });
+            log::info!("swapchain ready in {:.1} ms", t0.elapsed().as_secs_f64() * 1e3);
+        }
         let fs = frame_wait.wait().map_err(xe("wait frame"))?;
         // CPU frame time: from the frame wait returning to the end-frame call.
         let cpu_t0 = Instant::now();
@@ -651,19 +669,6 @@ unsafe fn run_vulkan(
             continue;
         }
 
-        if swapchain.is_none() {
-            swapchain = Some(match make_swapchain(instance, system, &session, &renderer, format) {
-                Ok(sc) => sc,
-                Err(e) if renderer.fdm => {
-                    // Nothing has been submitted yet, so the renderer can be swapped.
-                    log::warn!("foveated swapchain failed ({e}); rendering without foveation");
-                    let plain = Renderer::new(&vk_instance, &device, pdev, format, PIPELINE_DEPTH, false)?;
-                    std::mem::replace(&mut renderer, plain).destroy();
-                    make_swapchain(instance, system, &session, &renderer, format)?
-                }
-                Err(e) => return Err(e),
-            });
-        }
         let sc = swapchain.as_mut().unwrap();
         if renderer.fdm {
             let want = foveation::level_for(game.screen());
