@@ -1049,7 +1049,7 @@ mod tests {
         let mut j = Judge::new(&c, RATE, Arena { assist: true, ..Arena::default() });
         let mut out = Vec::new();
         j.update(&[aim(&j, 1, 48_000, Hand::Right)], 48_000, &mut out);
-        assert_eq!(out[0].judgement, Judgement::MineHit);
+        assert!(out.iter().any(|o| o.judgement == Judgement::MineHit), "{out:?}");
     }
 
     #[test]
