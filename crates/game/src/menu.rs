@@ -1218,7 +1218,9 @@ impl FrontEnd {
                 l.button(Act::RetryAudio, Rect::new(0.38, -0.11, 0.5, 0.1), "RETRY", ready, ButtonLook::Selected);
             }
         }
-        l.label("RESUME -2 BEATS", cx, -0.32, ui::SMALL_PX, Align::Centre, ui::DIM);
+        // Section practice resumes at the loop's count-in.
+        let hint = if self.current_section.is_some() { "RESUME: LOOP START" } else { "RESUME -2 BEATS" };
+        l.label(hint, cx, -0.32, ui::SMALL_PX, Align::Centre, ui::DIM);
         l
     }
 
@@ -2125,6 +2127,7 @@ mod tests {
         d.fe.pause(&mut d.cmds);
         d.frame(MenuInput::default());
         assert!(d.fe.layout().labels.iter().any(|t| t.text.ends_with(&format!("X0.90 {}", secs[2].label))));
+        assert!(d.fe.layout().labels.iter().any(|t| t.text == "RESUME: LOOP START"));
         d.click(Act::Restart);
         assert!(d.take().iter().any(|c| matches!(c, Command::StartSong { section: Some(2), .. })));
         d.fe.pause(&mut d.cmds);

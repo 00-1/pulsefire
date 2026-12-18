@@ -941,9 +941,10 @@ impl App {
                     }
                 }
                 if let Some(l) = &r.section {
-                    // Section practice: pass number above the score, last pass's accuracy under it.
+                    // Section practice: pass number left of the combo digits, the
+                    // last pass's accuracy under it (clear of the score HUD).
                     let h = r.play.judge.arena.head;
-                    let pose = PanelPose { centre: Vec3 { x: h.x, y: h.y - 0.2, z: h.z - 5.0 }, yaw: 0.0 };
+                    let pose = PanelPose { centre: Vec3 { x: h.x - 1.45, y: h.y - 0.42, z: h.z - 5.0 }, yaw: 0.0 };
                     let mut labs = vec![Label { text: format!("LOOP {}", l.passes + 1), x: 0.0, y: 0.0, px: 0.02, align: Align::Centre, colour: gui::ACCENT, scale: 1.0 }];
                     if let Some((bp, fc)) = l.last {
                         let fc = if fc { " FC" } else { "" };
