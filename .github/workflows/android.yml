@@ -32,8 +32,16 @@ jobs:
         with: { workspaces: crates/quest }
       - name: Perfect-bot gate (every chart, real App, release)
         run: cargo test --release --features desktop --manifest-path crates/quest/Cargo.toml --test bot_gate -- --nocapture
+
+  app-soak:
+    # Beside the gate, not after it: neither needs the other's result.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: crates/quest }
       - name: Tour from song to song (real App, release)
-        if: success() || failure()
         run: cargo test --release --features desktop --manifest-path crates/quest/Cargo.toml --test tour -- --nocapture
       - name: Session soak (20 min simulated, heap growth, allocations per frame)
         if: success() || failure()

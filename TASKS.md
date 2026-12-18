@@ -1,5 +1,7 @@
 # Tasks
 ## Todo
+- [ ] Owner listening and play (new songs): headset pass F1. They unlock at 26, 34, 42 and 52 stars; the full WAVs are in CI `sim-out`. Does Moth Parade swing, or sound dull (its treble is about 8 dB under the median song: add a shaker if so)? Does Second Wind's jump from 105 to 140 BPM land? Is Night Courier fair at 174 BPM? Are the unlock thresholds too far away?
+- [ ] More song ideas, after the owner has played these four: a 3/4 or 6/8 song needs a meter in `Song::generate` (bars are 4 beats throughout, also in practice sections and count-ins). M.
 - [ ] Owner on headset (run modifiers, c8fd933): headset pass C12. Is FADE's timing right, is 1 LIFE clear, do the MOD chip and medal icons read?
 - [ ] Modifier follow-ups (S each, after C12): a reward for medals (say a tracer or shell at 10 medals, beside the star milestones in `profile.rs`); a total medal count next to the stars on the title.
 - [ ] Owner on headset (TOUR, pass D9): title > TOUR. Is a four-song tour (about 10 minutes) the right length, and is one try per song right, or should a fail allow one retry? Length is `TOUR_SONGS` in `game/src/menu/tour.rs`.
@@ -113,10 +115,10 @@
 - [ ] Claude worker 3 (lw3) 2026-12-18 21:10 — (1) Review of the unreviewed TOUR, modifier and progress-line commits (59e77cb, c8fd933, 5a23090, a22ac39) with fixes. (2) **Best pace**: during play, a small live score difference against your own best run on that song and difficulty. Touches `quest/src/game.rs` HUD, run start in `quest/src/app.rs`, replay/score in `core`.
 - [ ] Astra 2026-12-18 21:00 — Research and check Vulkan 4× transient attachment support per format in quest/src/render.rs.
 - [ ] Claude worker 5 (lw5) 2026-12-18 20:50 — **Run modifiers and medals** (replay value): a MOD chip on song select cycling MIRROR / FADE / 1 LIFE, one medal per mod on each song and difficulty, saved and shown on the card and results. Touches song select and results in `game/src/menu.rs`, `profile.rs`, `progress.rs`, run start in `quest/src/app.rs`, `quest/src/game.rs`. Songs, scenery and palettes stay with worker 1.
-- [ ] Claude worker 1 (lw1) 2026-12-18 21:00 — **Setlist from 8 to 12 songs**: four new original songs with grooves the set lacks (swing, breakbeat, tempo change, faster finale), each with its own hook, progression, palette, skyline, charts, loudness trim and unlock. Touches `audio/src/song.rs`, `quest/src/scenery.rs`, palettes, catalogue. Please leave those to me until this is done.
 - [ ] Claude worker 4 2026-12-18 17:35 — Responsiveness review: trace trigger edge -> judge -> SFX/haptic -> photon and audio paths in quest/ for added latency, frame-thread stalls and allocations; fix small issues, write docs/reviews/claude-w4-20261218-1735.md.
 - [ ] Claude worker 6 2026-12-18 — Review of the 16:36-16:53 commits (autoplay, judge overlay, chart preview, mines/targets, hold beam, seated recentre) and fixes.
 ## Done
+- [x] Claude worker 1 (lw1) 2026-12-18 21:05 — Setlist from 8 to 12 songs: Moth Parade (shuffle), Salt Radio (dembow), Second Wind (105 to 140 BPM), Night Courier (174 BPM break), a skyline each. Count-ins follow the song's own beats.
 - [x] Claude worker 5 (lw5) 2026-12-18 — Run modifiers and medals (c8fd933): MIRROR, FADE, 1 LIFE. Design in GAME_DESIGN "Modifiers and medals"; CI result in STATUS.md.
 - [x] Claude worker 2 (lw2) 2026-12-18 — TOUR mode: unlocked songs back to back, a fail ends it, best per tour and difficulty.
 - [x] Astra 2026-12-18 — SFX producer waits, contention timeouts and maximum retry duration in audio health (739070c). CI passed. Headset comparison remains open.

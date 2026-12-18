@@ -3301,7 +3301,14 @@ mod tests {
 
     #[test]
     fn song_select_carousel_shows_both_neighbours_on_every_card() {
-        let mut d = Driver::new();
+        carousel(songs());
+        // The real cards too: longest titles, a two-tempo song.
+        carousel(crate::catalogue::songs());
+    }
+
+    fn carousel(list: Vec<SongInfo>) {
+        let mut d = Driver { fe: FrontEnd::new(Profile::default(), list), t: 0.0, cmds: Vec::new() };
+        d.frame(MenuInput::default());
         d.click(Act::Play);
         let n = d.fe.songs.len();
         let first = d.fe.selected_song();
