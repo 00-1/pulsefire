@@ -379,6 +379,7 @@ Calibration is offered on first launch and from Settings, and takes about 60 s.
 
 * Audio is muted. A ring flashes every 600 ms, and the player taps on each flash for 16 flashes.
 * Visual offset = median(visual taps) − input offset: how much later a picture arrives than the sound, negative on Bluetooth. It is added to the song frame that is drawn (`calibration::drawn_frame`) and applies to rendering only (ARCHITECTURE).
+* On a new output step 1 also moves the visual offset by the change in input offset, the other way: only the sound's delay is new. Skipping the flashes then still leaves the picture on the beat.
 
 **3. Verify.** Play 8 Pulse targets with both offsets applied and show the mean error. Allow fine adjustment with the thumbstick in 2 ms steps.
 

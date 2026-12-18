@@ -1542,7 +1542,15 @@ impl FrontEnd {
                 let (median, stim) = (r.median_ms, *stim);
                 match stim {
                     Stimulus::Click => {
+                        let was = self.profile.settings.get(Key::InputOffset);
                         self.profile.settings.set(Key::InputOffset, median.round() as i32);
+                        // A new output changes only how late the sound is: until
+                        // the flash step measures it, the picture moves as much.
+                        if self.route_prompt && self.profile.calibrated {
+                            let v = self.profile.settings.get(Key::VisualOffset) + was - median.round() as i32;
+                            self.profile.settings.set(Key::VisualOffset, v);
+                            cmds.push(Command::SettingChanged(Key::VisualOffset));
+                        }
                         c.step = Step::Intro(Stimulus::Flash);
                         cmds.push(Command::SettingChanged(Key::InputOffset));
                     }
@@ -2832,6 +2840,35 @@ mod tests {
         assert_eq!(d.fe.screen(), Screen::Title);
         assert!(!d.fe.route_prompt(), "NEW AUDIO clears");
         assert_eq!(d.fe.profile.route_offsets(AudioRoute::Usb).map(|o| o.0), Some(60));
+    }
+
+    #[test]
+    fn a_new_output_moves_the_picture_with_the_sound_when_the_flash_step_is_skipped() {
+        for calibrated in [true, false] {
+            let mut d = Driver::new();
+            d.fe.set_calibration_enabled(true, 48_000);
+            d.fe.profile.calibrated = calibrated;
+            d.fe.profile.settings.set(Key::InputOffset, 20);
+            d.fe.profile.settings.set(Key::VisualOffset, 5);
+            d.fe.set_audio_route(Some(AudioRoute::BuiltIn), &mut d.cmds);
+            d.fe.set_audio_route(Some(AudioRoute::Bluetooth), &mut d.cmds);
+            // Sound 180 ms later than on the speakers.
+            d.click(Act::Calibrate);
+            d.click(Act::CalStart);
+            run_step(&mut d, 200, 2);
+            d.click(Act::CalAccept);
+            d.click(Act::CalSkip);
+            d.click(Act::CalSkip);
+            let want = if calibrated { (200, -175) } else { (200, 5) };
+            assert_eq!(d.fe.profile.route_offsets(AudioRoute::Bluetooth), Some(want));
+            // Calibrating the same output again is not a new delay.
+            d.click(Act::CalDone);
+            d.click(Act::Calibrate);
+            d.click(Act::CalStart);
+            run_step(&mut d, 210, 2);
+            d.click(Act::CalAccept);
+            assert_eq!(d.fe.profile.settings.get(Key::VisualOffset), want.1);
+        }
     }
 
     #[test]
