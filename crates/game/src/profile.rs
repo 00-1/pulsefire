@@ -366,6 +366,9 @@ pub struct Daily {
     pub best: u32,
 }
 
+/// `TourBest::songs` of ENDLESS bests (`menu::endless`): not a song id.
+pub const ENDLESS_KEY: &str = "endless";
+
 /// Best run of a tour (`menu::tour`) on one difficulty.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TourBest {
@@ -540,7 +543,7 @@ impl Profile {
 
     /// A tour was cleared to its last song, on any difficulty, without assist.
     pub fn tour_cleared(&self) -> bool {
-        self.tours.iter().any(|t| !t.assist && t.cleared as usize == t.songs.split(',').count())
+        self.tours.iter().any(|t| t.songs != ENDLESS_KEY && !t.assist && t.cleared as usize == t.songs.split(',').count())
     }
 
     /// Modifier medals earned over every song and difficulty.

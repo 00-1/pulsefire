@@ -21,6 +21,7 @@ use pulsefire_core::geom::{Ray, Vec3};
 use pulsefire_core::score::Grade;
 
 pub mod daily;
+pub mod endless;
 mod records;
 mod rewards;
 pub use rewards::RewardPreview;
@@ -297,6 +298,7 @@ pub struct FrontEnd {
     /// Tour shown on the tour screen.
     tour: usize,
     tour_run: Option<TourRun>,
+    endless: Option<endless::EndlessRun>,
     /// Play time not yet a whole second in the career totals.
     play_secs: f64,
     pose: PanelPose,
@@ -615,6 +617,7 @@ impl FrontEnd {
             start_retry: false,
             tour: 0,
             tour_run: None,
+            endless: None,
             play_secs: 0.0,
             pose: PanelPose { centre: Vec3::ZERO, yaw: 0.0 },
             anchor: true,
@@ -1397,8 +1400,8 @@ impl FrontEnd {
                 cmds.push(Command::Resume);
                 self.go(Screen::Playing, cmds);
             }
-            // A tour gives each song one try.
-            Act::Restart | Act::Retry if self.tour_active() => {}
+            // A tour or an endless run gives one try.
+            Act::Restart | Act::Retry if self.one_try() => {}
             Act::Restart | Act::Retry => {
                 if let Some((s, d, nf)) = self.current {
                     let modifier = self.current_modifier;
@@ -1418,7 +1421,7 @@ impl FrontEnd {
             }
             Act::QuitSong => {
                 cmds.push(Command::QuitSong);
-                let to = if self.tour_active() { Screen::Tour } else { Screen::SongSelect };
+                let to = if self.one_try() { Screen::Tour } else { Screen::SongSelect };
                 self.end_tour();
                 self.go(to, cmds);
             }
@@ -1445,7 +1448,7 @@ impl FrontEnd {
                 self.cal_return = match self.screen {
                     Screen::Paused => {
                         cmds.push(Command::QuitSong);
-                        let to = if self.tour_active() { Screen::Tour } else { Screen::SongSelect };
+                        let to = if self.one_try() { Screen::Tour } else { Screen::SongSelect };
                         self.end_tour();
                         to
                     }
@@ -1565,6 +1568,7 @@ impl FrontEnd {
             }
             Act::Tour => {
                 self.tour_run = None;
+                self.endless = None;
                 self.select_tour(self.tour);
                 self.go(Screen::Tour, cmds);
             }
@@ -1576,8 +1580,9 @@ impl FrontEnd {
             Act::Equip(k, i) => self.equip(k, i, cmds),
             Act::Record(song, d) => self.open_record(song, d, cmds),
             Act::Daily => self.open_daily(cmds),
-            Act::PrevTour => self.step_tour(tour::tours(&self.songs).len() - 1, cmds),
+            Act::PrevTour => self.step_tour(tour::tours(&self.songs).len(), cmds),
             Act::NextTour => self.step_tour(1, cmds),
+            Act::StartTour if self.endless_page() => self.start_endless(cmds),
             Act::StartTour => self.start_tour(cmds),
             Act::NextTourSong => self.next_tour_song(cmds),
             Act::EndTour => {
@@ -1596,6 +1601,7 @@ impl FrontEnd {
         match self.screen {
             Screen::Title => self.title_layout(),
             Screen::SongSelect => self.select_layout(),
+            Screen::Tour if self.endless_page() => self.endless_layout(),
             Screen::Tour => self.tour_layout(),
             Screen::Records => self.records_layout(),
             Screen::Rewards => self.rewards_layout(),
@@ -1838,7 +1844,7 @@ impl FrontEnd {
             if self.current_modifier != Modifier::None {
                 sp = format!(" {}{sp}", modifier_look(self.current_modifier).1);
             }
-            let t = format!("{}{} - {}{}{sp}", self.tour_tag(s), self.songs[s].title.to_uppercase(), diff_label(d), if nf { " NF" } else { "" });
+            let t = format!("{}{}{} - {}{}{sp}", self.endless_tag(), self.tour_tag(s), self.songs[s].title.to_uppercase(), diff_label(d), if nf { " NF" } else { "" });
             l.label(t, 0.0, 0.19, ui::SMALL_PX, Align::Centre, ui::DIM);
         }
         // With a new-audio prompt or an audio fault the menu column moves
@@ -1847,7 +1853,7 @@ impl FrontEnd {
         let fault = !prompt && self.audio_fault != AudioFault::None;
         let cx = if prompt || fault { -0.30 } else { 0.0 };
         l.row_button(Act::Resume, Rect::new(cx, 0.05, 0.62, 0.12), Icon::Play, "RESUME", true, ButtonLook::Primary);
-        l.row_button(Act::Restart, Rect::new(cx, -0.11, 0.62, 0.1), Icon::Retry, "RESTART", !self.tour_active(), ButtonLook::Normal);
+        l.row_button(Act::Restart, Rect::new(cx, -0.11, 0.62, 0.1), Icon::Retry, "RESTART", !self.one_try(), ButtonLook::Normal);
         l.row_button(Act::QuitSong, Rect::new(cx, -0.24, 0.62, 0.1), Icon::Quit, "QUIT", true, ButtonLook::Normal);
         if let Some(h) = self.hand_lost {
             let text = if h == Hand::Left { "LEFT LOST" } else { "RIGHT LOST" };
@@ -4090,6 +4096,71 @@ mod tests {
     }
 
     #[test]
+    fn endless_chains_drops_until_it_fails_and_keeps_its_own_best() {
+        use pulsefire_core::score::ScoreState;
+        let mut d = tour_driver();
+        d.fe.songs = crate::catalogue::songs();
+        d.click(Act::Back);
+        d.click(Act::Tour);
+        d.click(Act::PrevTour);
+        assert!(d.fe.endless_page());
+        assert_no_collisions(d.fe.layout(), "endless");
+        d.take();
+        d.click(Act::StartTour);
+        let section = |cmds: &[Command]| cmds.iter().find_map(|c| if let Command::StartSong { song, section, no_fail, .. } = c { Some((*song, section.unwrap(), *no_fail)) } else { None });
+        let (song, s, no_fail) = section(&d.take()).expect("started");
+        assert!(d.fe.sections(song)[usize::from(s)].label.starts_with("DROP") && !no_fail);
+        assert!(!d.fe.start_is_retry(), "the first drop may recentre");
+        let mut score = ScoreState::new(Difficulty::Normal, false);
+        (score.score, score.perfect, score.max_combo) = (900, 40, 30);
+        d.fe.endless_cleared(&score, &mut d.cmds);
+        let cmds = d.take();
+        assert!(cmds.contains(&Command::SaveProfile));
+        assert!(section(&cmds).is_some_and(|c| c.0 != song), "another song");
+        assert!(d.fe.start_is_retry() && d.fe.screen() == Screen::Playing);
+        d.fe.pause(&mut d.cmds);
+        d.frame(MenuInput::default());
+        let l = d.fe.layout();
+        assert!(!l.buttons[l.find(Act::Restart).unwrap()].enabled && l.labels.iter().any(|l| l.text.starts_with("2  ")));
+        d.click(Act::Resume);
+        (score.score, score.perfect) = (1_000, 45);
+        d.fe.endless_failed(&score, &mut d.cmds);
+        d.frame(MenuInput::default());
+        assert_eq!(d.fe.screen(), Screen::Tour);
+        let r = d.fe.endless_run().unwrap();
+        assert!(r.over && r.new_best && (r.cleared, r.score) == (1, 1_000));
+        assert_eq!((d.fe.profile.career.hits, d.fe.profile.career.combo), (45, 30), "hits counted once");
+        assert!(!d.fe.profile.tour_cleared(), "one drop is not a whole tour");
+        let back = Profile::parse(&d.fe.profile.to_text()).unwrap();
+        assert_eq!(back.tours, d.fe.profile.tours);
+        // The longest pause line fits its panel.
+        let (long, _) = d.fe.songs.iter().enumerate().max_by_key(|(_, s)| s.title.len()).unwrap();
+        d.fe.endless = Some(endless::EndlessRun { over: false, cleared: 98, ..d.fe.endless.clone().unwrap() });
+        (d.fe.current, d.fe.current_section, d.fe.current_modifier) = (Some((long, Difficulty::Expert, false)), Some(s), Modifier::OneLife);
+        let l = d.fe.pause_layout();
+        assert!(l.labels.iter().all(|x| label_box(x).0 >= -l.w / 2.0 && label_box(x).2 <= l.w / 2.0), "pause line too long");
+        d.fe.end_tour();
+        // Quitting shows the totals too; a late report changes nothing.
+        d.click(Act::StartTour);
+        d.fe.pause(&mut d.cmds);
+        d.frame(MenuInput::default());
+        d.click(Act::QuitSong);
+        assert!(d.fe.screen() == Screen::Tour && !d.fe.endless_active());
+        d.take();
+        d.fe.endless_cleared(&score, &mut d.cmds);
+        assert!(d.take().is_empty());
+        // Widest numbers fit.
+        d.fe.profile.tours[0].assist = true;
+        d.fe.profile.tours[0].score = 88_888_888;
+        d.fe.endless.as_mut().unwrap().score = 88_888_888;
+        d.fe.endless.as_mut().unwrap().cleared = 888;
+        d.fe.endless.as_mut().unwrap().new_best = true;
+        let l = d.fe.endless_layout();
+        assert_no_collisions(&l, "endless totals");
+        assert!(l.labels.iter().all(|x| label_box(x).0 >= -0.8 && label_box(x).2 <= 0.8 && label_box(x).1 >= -0.5));
+    }
+
+    #[test]
     fn a_failed_song_or_quit_ends_the_tour() {
         let mut d = tour_driver();
         d.click(Act::StartTour);
@@ -4158,6 +4229,9 @@ mod tests {
                 }
                 d.click(Act::NextTour);
             }
+            assert!(d.fe.endless_page());
+            assert_no_collisions(&d.fe.endless_layout(), "endless");
+            d.click(Act::NextTour);
         }
     }
 

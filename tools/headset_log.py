@@ -243,7 +243,7 @@ def checks(log):
     never("buzz", "C6", "haptics fell back to buzz", "LOOK")
     seen("presence", "E3", "headset on/off events")
 
-    played = [r for r in log.runs if r["kind"] in ("song", "section") and r["perf"]]
+    played = [r for r in log.runs if r["kind"] in ("song", "section", "endless") and r["perf"]]
     for hz in (72, 90, 120):
         runs = [r for r in played if abs(statistics.median(x["hz"] for x in r["perf"]) - hz) < 3]
         if not runs:

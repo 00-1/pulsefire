@@ -48,6 +48,11 @@ required-features = ["desktop"]
 name = "tour"
 required-features = ["desktop"]
 
+# ENDLESS from drop to drop until the life bar is empty (release + desktop).
+[[test]]
+name = "endless"
+required-features = ["desktop"]
+
 [dependencies]
 pulsefire-core = { path = "../core" }
 pulsefire-audio = { path = "../audio" }

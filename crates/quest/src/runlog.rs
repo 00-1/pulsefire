@@ -12,6 +12,8 @@ use pulsefire_game::progress::RunResult;
 pub enum Kind {
     Song,
     Section,
+    /// One drop of an ENDLESS run.
+    Endless,
     Tutorial,
     Replay,
     Auto,
@@ -22,6 +24,7 @@ impl Kind {
         match self {
             Kind::Song => "song",
             Kind::Section => "section",
+            Kind::Endless => "endless",
             Kind::Tutorial => "tutorial",
             Kind::Replay => "replay",
             Kind::Auto => "auto",

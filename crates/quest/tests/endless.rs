@@ -1,0 +1,72 @@
+//! ENDLESS through the real Quest `App`: the bot clears drops, each on the
+//! score and life of the one before; a pause in mid-drop loses nothing; then
+//! nobody shoots and the empty life bar ends the run on its totals.
+//!
+//! Release build only: `cargo test --release --features desktop --test endless`.
+
+use pulsefire::harness::Driver;
+use pulsefire_core::chart::Difficulty;
+use pulsefire_game::{Act, Profile, Screen};
+
+const S: usize = 90;
+
+#[test]
+fn an_endless_run_carries_its_life_from_drop_to_drop_until_it_is_empty() {
+    let mut d = Driver::new(Profile::default());
+    d.idle(10);
+    d.press(Act::Tour);
+    d.idle(S / 2);
+    // The page before the first tour is the last one.
+    d.press(Act::PrevTour);
+    d.idle(S / 2);
+    d.press(Act::Diff(Difficulty::Easy));
+    d.press(Act::StartTour);
+    d.idle(1);
+    let cleared = |d: &Driver| d.app.fe.endless_run().expect("endless run").cleared;
+    let mut last = (usize::MAX, 0u64);
+    for n in 0..4u32 {
+        assert_eq!((d.screen(), cleared(&d)), (Screen::Playing, n));
+        let stage = d.app.fe.endless_run().unwrap().stage();
+        assert_ne!(stage.song, last.0, "another song every drop");
+        assert_eq!(d.app.fe.selected_song(), stage.song);
+        assert_eq!(stage.difficulty, if n < 3 { Difficulty::Easy } else { Difficulty::Normal });
+        let play = d.app.running().expect("running without a loading pause").0;
+        assert_eq!((play.score.score, play.score.difficulty, play.score.no_fail), (last.1, stage.difficulty, false), "drop {n}");
+        assert!(n == 0 || play.score.health > 99.0, "life carried over: {}", play.score.health);
+        if n == 1 {
+            d.bot_until(S * 12, |_| false);
+            let before = d.app.running().unwrap().0.score.score;
+            d.app.pause(&mut d.host);
+            d.idle(S);
+            assert_eq!(d.screen(), Screen::Paused);
+            d.press(Act::Restart);
+            assert_eq!(d.screen(), Screen::Paused, "one try");
+            d.press(Act::Resume);
+            assert_eq!(d.app.running().unwrap().0.score.score, before);
+        }
+        let frames = d.bot_until(S * 90, |d| cleared(d) > n);
+        let run = d.app.fe.endless_run().unwrap();
+        assert_eq!(run.cleared, n + 1, "after {frames} frames on {:?}", d.screen());
+        assert!(run.score > last.1);
+        last = (stage.song, run.score);
+        let score = &d.app.running().unwrap().0.score;
+        assert_eq!((score.miss, score.mine_hit), (0, 0), "the bot misses nothing across the change");
+    }
+    for _ in 0..S * 200 {
+        if d.screen() != Screen::Playing {
+            break;
+        }
+        d.idle(1);
+    }
+    assert_eq!(d.screen(), Screen::Tour);
+    let run = d.app.fe.endless_run().unwrap().clone();
+    assert!(run.over && run.new_best && run.cleared == 4 && run.score == last.1, "{run:?}");
+    let p = &d.app.fe.profile;
+    assert_eq!((p.tours.len(), p.tours[0].cleared, p.tours[0].score), (1, 4, last.1));
+    assert!(p.records.is_empty() && p.practice.is_empty() && !p.tour_cleared(), "no song records, no tour reward");
+    // The menu music is back under the totals.
+    d.idle(S);
+    let mut buf = vec![0.0; 2 * 48_000];
+    d.host.deck.render(&mut buf);
+    assert!(buf.iter().any(|v| v.abs() > 0.01), "silent page");
+}

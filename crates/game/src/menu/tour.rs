@@ -73,9 +73,17 @@ impl FrontEnd {
 
     /// Show tour `i`: its first song gives the arena palette and the preview.
     pub(super) fn select_tour(&mut self, i: usize) {
-        let list = &tours(&self.songs)[i];
+        let all = tours(&self.songs);
         self.tour = i;
         self.section = 0;
+        // The page after the last tour is ENDLESS.
+        let Some(list) = all.get(i) else {
+            if self.difficulty == Difficulty::Expert && !self.endless_open_at(Difficulty::Expert) {
+                self.difficulty = Difficulty::Hard;
+            }
+            self.dirty = true;
+            return;
+        };
         self.song = list[0];
         if self.difficulty == Difficulty::Expert && !self.tour_open(list, Difficulty::Expert) {
             self.difficulty = Difficulty::Hard;
@@ -85,7 +93,8 @@ impl FrontEnd {
 
     pub(super) fn step_tour(&mut self, dir: usize, cmds: &mut Vec<Command>) {
         self.tour_run = None;
-        let n = tours(&self.songs).len();
+        self.endless = None;
+        let n = tours(&self.songs).len() + 1;
         self.select_tour((self.tour + dir) % n);
         cmds.push(Command::Preview(self.preview()));
     }
@@ -123,9 +132,12 @@ impl FrontEnd {
         }
     }
 
-    /// Give up the rest of the tour and show what it reached.
+    /// Give up the rest of the tour (or the endless run) and show what it reached.
     pub(super) fn end_tour(&mut self) {
         if let Some(r) = &mut self.tour_run {
+            r.over = true;
+        }
+        if let Some(r) = &mut self.endless {
             r.over = true;
         }
     }
@@ -136,11 +148,11 @@ impl FrontEnd {
         let all = tours(&self.songs);
         let list = &all[self.tour];
         let run = self.tour_run.as_ref().filter(|r| r.tour == self.tour && r.difficulty == self.difficulty);
-        l.label(format!("{} / {}", self.tour + 1, all.len()), 0.0, 0.47, ui::SMALL_PX, Align::Centre, ui::DIM);
+        l.label(format!("{} / {}", self.tour + 1, all.len() + 1), 0.0, 0.47, ui::SMALL_PX, Align::Centre, ui::DIM);
         l.label(format!("* {}", p.total_stars()), 0.76, 0.47, ui::SMALL_PX, Align::Right, ui::GOLD);
         l.label(format!("TOUR {}", self.tour + 1), 0.0, 0.40, ui::HEAD_PX * 1.1, Align::Centre, [1.0, 1.0, 1.0]);
         for (act, x, arrow) in [(Act::PrevTour, -0.72, "<"), (Act::NextTour, 0.72, ">")] {
-            l.button(act, Rect::new(x, 0.13, 0.12, 0.24), arrow, all.len() > 1, ButtonLook::Normal);
+            l.button(act, Rect::new(x, 0.13, 0.12, 0.24), arrow, true, ButtonLook::Normal);
         }
         // One row per song: swatch, title, then this run's grade and score,
         // or the song's stars (or the stars it still needs).

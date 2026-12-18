@@ -308,6 +308,17 @@ TOUR on the title plays a fixed set of songs back to back on one difficulty (`ga
 * The best per tour and difficulty ranks by songs cleared, then by total score (points from a failed song count). It is stored after every song. An assisted run is marked AA and never replaces a plain one.
 * The tour screen shows songs, stars and bests; after a tour it shows each song's grade and score with the total.
 
+### Endless
+
+ENDLESS is the last page of the TOUR screen (`game/src/menu/endless.rs`): drops of the unlocked songs back to back until the life bar is empty.
+
+* Each drop is one DROP section with its own count-in. Songs come in shuffled laps, never the same one twice running, and laps alternate between a song's drops.
+* Life, score, combo and multiplier carry over from drop to drop.
+* The ramp: three drops on the chosen difficulty, three on the next, up to Expert (its locks do not apply inside a run). Then six Expert drops, every second one with FADE, then 1 LIFE until the end.
+* One try: RESTART is off. A pause resumes with the usual count-in. QUIT keeps the drops cleared so far.
+* It sets no song records, stars, medals or replays. Hits and combo count in the lifetime totals.
+* The best per starting difficulty ranks by drops cleared, then score, and is stored after every drop. An assisted run is marked AA and never replaces a plain one. Profile line: `tour endless <difficulty> <drops> <score> <assist>`.
+
 ### Daily
 
 DAILY on the title (beside TOUR; every title entry but PLAY is a cell of one two-column grid, `TITLE_ROWS_Y` in `menu.rs`) opens song select on the day's song with the day's modifier chosen (`game/src/menu/daily.rs`).

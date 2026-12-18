@@ -328,6 +328,7 @@ struct Running {
     gap: Gap,
     /// Section practice: the run loops one section.
     section: Option<SectionLoop>,
+    endless: Option<EndlessDrop>,
     hand_loss: HandLoss,
     /// The count-in being played (song start, resume, section loop):
     /// metronome clicks in the schedule and the closing ring on screen.
@@ -478,6 +479,35 @@ impl SectionLoop {
     }
 }
 
+/// The drop of an ENDLESS run being played (`pulsefire_game::menu::endless`):
+/// one section, played once. The next one starts when the song clock is past
+/// `end`, on the life, score and combo of this one.
+struct EndlessDrop {
+    /// One beat after the section: every note judged, tails rung out.
+    end: i64,
+    /// Music events from here on are left out of the schedule, so the drop
+    /// ends instead of running into the next section.
+    cut: i64,
+}
+
+impl EndlessDrop {
+    fn request(&self, prep: &Prepared, count_in: &CountIn, rate: u32) -> Request {
+        let events = &prep.events[..prep.events.partition_point(|e| e.frame < self.cut)];
+        Request {
+            events: Some(count_in.schedule(events)),
+            start: count_in.start(),
+            playing: true,
+            // Never reached (the next drop is posted first). With a loop
+            // point the deck's clock runs on after the last voice, where a
+            // finished song's would stop short of `end`.
+            loop_end: Some(self.end + 8 * prep.beat_frames(rate)),
+            loop_fade: 0,
+            delay_secs: Some(prep.delay_secs),
+            music_trim: Some(prep.music_trim),
+        }
+    }
+}
+
 /// Missing audio anchors during a live run. Trigger edges carry their own
 /// CLOCK_MONOTONIC stamps, so they are kept and mapped onto the song clock
 /// once the anchor is back (the judge has not advanced meanwhile and settles
@@ -557,6 +587,8 @@ pub struct App {
     bank: SongBank,
     rate: u32,
     run: Option<Running>,
+    /// Score, life and arena an ENDLESS run takes into its next drop.
+    endless_carry: Option<(pulsefire_core::score::ScoreState, Arena)>,
     last_run: Option<LastRun>,
     /// WatchBest waiting for its file (dropped to cancel).
     replay_load: Option<ReplayLoad>,
@@ -607,6 +639,7 @@ impl App {
             bank,
             rate,
             run: None,
+            endless_carry: None,
             last_run: None,
             pace_load: None,
             replay_load: None,
@@ -955,6 +988,8 @@ impl App {
         let visual_off = self.ms_frames(settings.get(Key::VisualOffset));
         let mut finished = None;
         let mut watch_done = false;
+        let mut drop_cleared = false;
+        let mut drop_failed = false;
         let mut gap_pause = false;
         let mut hand_lost = None;
         let mut stalled = false;
@@ -1137,6 +1172,8 @@ impl App {
                     if r.play.score.failed {
                         r.end_t = Some(input.t + FAIL_SECS);
                         host.lowpass(150.0, 1500.0);
+                    } else if let Some(d) = &r.endless {
+                        drop_cleared = r.play.finished() && now > d.end;
                     } else if r.play.finished() && now > r.last_note + (TAIL_SECS * f64::from(self.rate)) as i64 {
                         r.end_t = Some(input.t);
                     }
@@ -1144,6 +1181,8 @@ impl App {
             }
             if r.end_t.is_some_and(|e| input.t >= e) && r.watch.is_some() {
                 watch_done = true;
+            } else if r.end_t.is_some_and(|e| input.t >= e) && r.endless.is_some() {
+                drop_failed = true;
             } else if r.end_t.is_some_and(|e| input.t >= e) {
                 let chart = r.prep.chart(r.diff);
                 let h = chart.hash();
@@ -1185,6 +1224,27 @@ impl App {
             host.post(Request { events: None, start: 0, playing: false, loop_end: None, loop_fade: 0, delay_secs: None, music_trim: None });
             host.lowpass(20_000.0, 300.0);
             self.fe.replay_finished(&mut self.cmds);
+            self.run_commands(host, input.head);
+        }
+        if drop_cleared {
+            // The next drop replaces this run in StartSong, on this frame.
+            if let Some(r) = &self.run {
+                let score = r.play.score.clone();
+                log::info!("endless drop cleared: score {} life {:.0}", score.score, score.health);
+                self.cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Milestone, pan: 0.0, gain: 0.6, variant: r.play.milestone_key }));
+                for hand in 0..2 {
+                    self.cues.push(Cue::Haptic { hand, amplitude: 0.5, ms: 40 });
+                }
+                self.fe.endless_cleared(&score, &mut self.cmds);
+                self.endless_carry = Some((score, r.play.judge.arena));
+            }
+            self.run_commands(host, input.head);
+        }
+        if let Some(r) = self.run.take_if(|_| drop_failed) {
+            log::info!("run quit");
+            host.post(Request { events: None, start: 0, playing: false, loop_end: None, loop_fade: 0, delay_secs: None, music_trim: None });
+            host.lowpass(20_000.0, 300.0);
+            self.fe.endless_failed(&r.play.score, &mut self.cmds);
             self.run_commands(host, input.head);
         }
         if let Some(result) = finished {
@@ -1333,6 +1393,21 @@ impl App {
                         (lab.y, lab.px, lab.colour) = (-0.16 * k, 0.016 * k, colour);
                         gui::text_quads(&pose, lab, 0.0, &mut self.quads);
                     }
+                    for q in &self.quads {
+                        scene.push(MeshId::Cube, q.pos, q.size, q.rot, q.colour);
+                    }
+                }
+                if let (Some(_), Some(e)) = (&r.endless, self.fe.endless_run()) {
+                    // ENDLESS: the drop being played, where LOOP n goes.
+                    use std::fmt::Write as _;
+                    let (b, k) = (r.play.hud_base(), r.play.hud_scale());
+                    let pose = PanelPose { centre: Vec3 { x: b[0] - 1.45 * k, y: b[1] + 0.18 * k, z: b[2] }, yaw: 0.0 };
+                    let lab = &mut self.play_lab;
+                    lab.text.clear();
+                    let _ = write!(lab.text, "DROP {}", e.cleared + 1);
+                    (lab.y, lab.px, lab.colour) = (0.0, 0.02 * k, gui::ACCENT);
+                    self.quads.clear();
+                    gui::text_quads(&pose, lab, 0.0, &mut self.quads);
                     for q in &self.quads {
                         scene.push(MeshId::Cube, q.pos, q.size, q.rot, q.colour);
                     }
@@ -1613,6 +1688,10 @@ impl App {
                     // Not prepared yet (the player outran the worker, or a
                     // practice tempo is built on demand): build it next and start later.
                     self.bank.request(slot, speed_pct);
+                    if self.run.take_if(|r| r.endless.is_some()).is_some() {
+                        // An ENDLESS run waits in silence for its next song.
+                        host.post(Request { events: None, start: 0, playing: false, loop_end: None, loop_fade: 0, delay_secs: None, music_trim: None });
+                    }
                     self.run = None;
                     self.pending = Some(Command::StartSong { song, difficulty, no_fail, speed_pct, section });
                     return;
@@ -1648,6 +1727,8 @@ impl App {
                 self.perf.reset_judgements();
                 let modifier = self.fe.run_modifier();
                 let hand = self.fe.profile.settings.dominant_hand();
+                let carry = self.endless_carry.take().filter(|_| section.is_some() && self.fe.endless_run().is_some_and(|r| !r.over && r.cleared > 0));
+                let arena = carry.as_ref().map_or_else(|| arena_of(&self.fe.profile, head), |c| c.1);
                 let (prep, mut play, tut) = if is_tutorial {
                     let prep = ready;
                     let t = Tutorial::new();
@@ -1656,7 +1737,7 @@ impl App {
                     (prep, play, Some(t))
                 } else {
                     let prep = ready;
-                    let play = Play::with_arena(&prep.run_chart(difficulty, modifier, hand), self.rate, arena_of(&self.fe.profile, head));
+                    let play = Play::with_arena(&prep.run_chart(difficulty, modifier, hand), self.rate, arena);
                     (prep, play, None)
                 };
                 // Section practice: only the section's notes, looped.
@@ -1666,6 +1747,15 @@ impl App {
                     play = Play::with_arena(&chart, self.rate, play.judge.arena);
                     SectionLoop::new(&prep, &chart, &s, play.judge.approach_frames(), self.rate)
                 });
+                // ENDLESS plays its section once, with a life bar.
+                let (section, endless) = match section {
+                    Some(l) if self.fe.endless_active() => (None, Some((EndlessDrop { end: l.loop_end, cut: l.loop_end - l.fade }, l))),
+                    s => (s, None),
+                };
+                if let Some((mut score, _)) = carry {
+                    score.difficulty = difficulty;
+                    play.score = score;
+                }
                 play.set_no_fail(no_fail || tut.is_some() || section.is_some());
                 play.set_modifier(modifier);
                 play.view = view_of(&self.fe.profile, prep.spec.id);
@@ -1674,26 +1764,31 @@ impl App {
                     play.view = tutorial_view(play.view, t.stage());
                 }
                 let last_note = play.judge.last_frame();
-                play.progress_end = (tut.is_none() && section.is_none()).then_some(last_note);
+                play.progress_end = (tut.is_none() && section.is_none() && endless.is_none()).then_some(last_note);
                 if play.progress_end.is_some() {
                     let secs = pulsefire_game::practice::sections(prep.spec.id);
                     play.set_sections(secs.iter().map(|s| prep.beat_frame(i64::from(s.start_bar + s.bars) * 4, self.rate)));
                 }
-                let (count_in, loop_end) = match &section {
+                let (count_in, loop_end) = match section.as_ref().or(endless.as_ref().map(|e| &e.1)) {
                     // The deck loops the clicks with the music: every pass counts in.
                     Some(l) => (CountIn::new(&prep, i64::from(l.start_bar) * 4 - i64::from(l.count_in_beats), l.count_in_beats as usize, self.rate), Some(l.loop_end)),
                     None => (CountIn::opening(&prep, self.rate), None),
                 };
                 let start = count_in.start();
                 let loop_fade = section.as_ref().map_or(0, |l| l.fade);
-                let gen = host.post(Request { events: Some(count_in.schedule(&prep.events)), start, playing: true, loop_end, loop_fade, delay_secs: Some(prep.delay_secs), music_trim: Some(prep.music_trim) });
+                let endless = endless.map(|e| e.0);
+                let gen = host.post(match &endless {
+                    Some(e) => e.request(&prep, &count_in, self.rate),
+                    None => Request { events: Some(count_in.schedule(&prep.events)), start, playing: true, loop_end, loop_fade, delay_secs: Some(prep.delay_secs), music_trim: Some(prep.music_trim) },
+                });
                 host.lowpass(20_000.0, 100.0);
                 self.preview = None;
                 self.pace_load = None;
-                if tut.is_none() && section.is_none() && speed_pct == 100 {
+                if tut.is_none() && section.is_none() && endless.is_none() && speed_pct == 100 {
                     self.load_pace(song, difficulty, &prep, host);
                 }
                 let kind = match (&tut, &section) {
+                    _ if endless.is_some() => runlog::Kind::Endless,
                     (Some(_), _) => runlog::Kind::Tutorial,
                     (_, Some(_)) => runlog::Kind::Section,
                     _ => runlog::Kind::Song,
@@ -1716,6 +1811,7 @@ impl App {
                     gap: Gap::default(),
                     hand_loss: HandLoss::default(),
                     section,
+                    endless,
                 });
             }
             Command::Resume => {
@@ -1744,7 +1840,10 @@ impl App {
                             let first = r.prep.beat_index(from, self.rate) - COUNT_IN_BEATS;
                             r.count_in = CountIn::new(&r.prep, first, COUNT_IN_BEATS as usize, self.rate);
                             let start = r.count_in.start();
-                            r.gen = host.post(Request { events: Some(r.count_in.schedule(&r.prep.events)), start, playing: true, loop_end: None, loop_fade: 0, delay_secs: Some(r.prep.delay_secs), music_trim: Some(r.prep.music_trim) });
+                            r.gen = host.post(match &r.endless {
+                                Some(e) => e.request(&r.prep, &r.count_in, self.rate),
+                                None => Request { events: Some(r.count_in.schedule(&r.prep.events)), start, playing: true, loop_end: None, loop_fade: 0, delay_secs: Some(r.prep.delay_secs), music_trim: Some(r.prep.music_trim) },
+                            });
                             r.last_frame = start;
                         }
                         r.gap = Gap::default();
@@ -1857,6 +1956,7 @@ impl App {
                         last_note,
                         tutorial: None,
                         section: None,
+                        endless: None,
                         count_in,
                         watch: Some(Watch { inputs: lr.replay.inputs.clone(), next: 0, poses: lr.replay.poses.clone(), auto: lr.auto }),
                         gap: Gap::default(),

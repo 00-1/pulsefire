@@ -241,6 +241,18 @@ fn app_screens(cam: &mut Camera, out: &Path) {
     d.press(Act::Tour);
     d.idle(S / 2);
     cam.app(&d, out, "app-tour", Screen::Tour);
+    // ENDLESS (the page before the first): a few seconds into its first drop.
+    d.press(Act::PrevTour);
+    d.idle(S / 2);
+    cam.app(&d, out, "app-endless", Screen::Tour);
+    d.press(Act::StartTour);
+    d.idle(1);
+    d.bot_until(S * 12, |_| false);
+    cam.app(&d, out, "app-endless-play", Screen::Playing);
+    d.app.pause(&mut d.host);
+    d.idle(2);
+    d.press(Act::QuitSong);
+    d.idle(S / 2);
     d.press(Act::Back);
     d.press(Act::Rewards);
     d.idle(S / 2);

@@ -282,6 +282,17 @@ fn main() {
         }
     }
     s.shot("21-tour-totals", Some(Act::StartTour));
+    // ENDLESS, the page before the first: new, then after a run of eight drops.
+    s.click(Act::PrevTour);
+    s.shot("26-endless", Some(Act::StartTour));
+    s.click(Act::StartTour);
+    let mut score = pulsefire_core::score::ScoreState::new(Difficulty::Normal, false);
+    for k in 1..=8 {
+        (score.score, score.perfect, score.max_combo) = (k * 61_300, k as u32 * 40, 212);
+        s.fe.endless_cleared(&score, &mut s.cmds);
+    }
+    s.fe.endless_failed(&score, &mut s.cmds);
+    s.shot("27-endless-totals", Some(Act::StartTour));
     // RECORDS: a profile half way through the setlist.
     s.click(Act::Back);
     let songs = catalogue::songs();
