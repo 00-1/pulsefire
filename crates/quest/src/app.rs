@@ -227,7 +227,7 @@ impl App {
         self.preview = None;
         // Also cover preview loops and the fail sweep. Resume reloads
         // gameplay from paused_frame, independent of the stopped deck.
-        host.post(Request { events: None, start: 0, playing: false, loop_from: None });
+        host.post(Request { events: None, start: 0, playing: false, loop_from: None, delay_secs: None });
     }
 
     pub fn foreground(&mut self, host: &mut dyn Host) {
@@ -250,7 +250,7 @@ impl App {
         if let Some(r) = &mut self.run {
             if r.paused_frame.is_none() && r.end_t.is_none() {
                 r.paused_frame = Some(r.last_frame);
-                host.post(Request { events: None, start: r.last_frame, playing: false, loop_from: None });
+                host.post(Request { events: None, start: r.last_frame, playing: false, loop_from: None, delay_secs: None });
             }
         }
         self.run_commands(host, [0.0, 1.6, 0.0]);
@@ -374,14 +374,14 @@ impl App {
         }
         if watch_done {
             self.run = None;
-            host.post(Request { events: None, start: 0, playing: false, loop_from: None });
+            host.post(Request { events: None, start: 0, playing: false, loop_from: None, delay_secs: None });
             host.lowpass(20_000.0, 300.0);
             self.fe.replay_finished(&mut self.cmds);
             self.run_commands(host, input.head);
         }
         if let Some(result) = finished {
             let r = self.run.take().expect("finished run");
-            host.post(Request { events: None, start: 0, playing: false, loop_from: None });
+            host.post(Request { events: None, start: 0, playing: false, loop_from: None, delay_secs: None });
             host.lowpass(20_000.0, 300.0);
             let song_id = self.fe.songs[r.song].id;
             self.fe.song_finished(result, &mut self.cmds);
@@ -563,7 +563,7 @@ impl App {
                 play.view = view_of(&self.fe.profile);
                 let last_note = play.judge.last_frame();
                 let start = -COUNT_IN_BEATS * prep.beat_frames(self.rate);
-                let gen = host.post(Request { events: Some(prep.events.clone()), start, playing: true, loop_from: None });
+                let gen = host.post(Request { events: Some(prep.events.clone()), start, playing: true, loop_from: None, delay_secs: Some(prep.delay_secs) });
                 host.lowpass(20_000.0, 100.0);
                 self.preview = None;
                 self.run = Some(Running {
@@ -585,7 +585,7 @@ impl App {
                     if let Some(p) = r.paused_frame.take() {
                         // Rewind into a count-in so the player re-enters on the beat.
                         let start = p - COUNT_IN_BEATS * r.prep.beat_frames(self.rate);
-                        r.gen = host.post(Request { events: Some(r.prep.events.clone()), start, playing: true, loop_from: None });
+                        r.gen = host.post(Request { events: Some(r.prep.events.clone()), start, playing: true, loop_from: None, delay_secs: Some(r.prep.delay_secs) });
                         r.last_frame = start;
                     }
                 }
@@ -614,7 +614,7 @@ impl App {
                     play.set_no_fail(lr.replay.header.flags & pulsefire_core::replay::FLAG_NO_FAIL != 0);
                     let last_note = play.judge.last_frame();
                     let start = -COUNT_IN_BEATS * lr.prep.beat_frames(self.rate);
-                    let gen = host.post(Request { events: Some(lr.prep.events.clone()), start, playing: true, loop_from: None });
+                    let gen = host.post(Request { events: Some(lr.prep.events.clone()), start, playing: true, loop_from: None, delay_secs: Some(lr.prep.delay_secs) });
                     host.lowpass(20_000.0, 100.0);
                     self.preview = None;
                     self.run = Some(Running {
@@ -634,12 +634,12 @@ impl App {
             }
             Command::StopReplay => {
                 self.run = None;
-                host.post(Request { events: None, start: 0, playing: false, loop_from: None });
+                host.post(Request { events: None, start: 0, playing: false, loop_from: None, delay_secs: None });
                 host.lowpass(20_000.0, 100.0);
             }
             Command::QuitSong => {
                 self.run = None;
-                host.post(Request { events: None, start: 0, playing: false, loop_from: None });
+                host.post(Request { events: None, start: 0, playing: false, loop_from: None, delay_secs: None });
                 host.lowpass(20_000.0, 100.0);
             }
             Command::SaveProfile => host.save_profile(&self.fe.profile),
@@ -650,6 +650,7 @@ impl App {
                         start: p.preview_frame,
                         playing: true,
                         loop_from: Some(p.preview_frame),
+                        delay_secs: Some(p.delay_secs),
                     });
                     host.lowpass(1400.0, 200.0);
                     self.preview = Some((gen, p));
@@ -657,7 +658,7 @@ impl App {
             }
             Command::Preview(None) => {
                 if self.run.is_none() {
-                    host.post(Request { events: None, start: 0, playing: false, loop_from: None });
+                    host.post(Request { events: None, start: 0, playing: false, loop_from: None, delay_secs: None });
                 }
                 self.preview = None;
             }
@@ -691,12 +692,12 @@ impl App {
                 // Keep every calibration schedule alive: the callback must never free one.
                 self.cal_keep.push(events.clone());
                 self.preview = None;
-                self.cal_gen = Some(host.post(Request { events: Some(events), start: 0, playing: true, loop_from: None }));
+                self.cal_gen = Some(host.post(Request { events: Some(events), start: 0, playing: true, loop_from: None, delay_secs: None }));
                 host.lowpass(20_000.0, 50.0);
             }
             Command::Calibration(CalCommand::Stop) => {
                 self.cal_gen = None;
-                host.post(Request { events: None, start: 0, playing: false, loop_from: None });
+                host.post(Request { events: None, start: 0, playing: false, loop_from: None, delay_secs: None });
             }
         }
     }
@@ -1030,6 +1031,7 @@ mod tests {
         assert!(r.play.judge.approach_frames() < base, "faster notes arrive sooner");
         assert_eq!(r.play.replay.header.speed_pct, 110, "replay keeps the speed");
         assert_eq!(r.play.view, game::View { brightness: 0.9, reduce_motion: true, tracer: None, show_ms: true });
+        assert!(r.prep.delay_secs > 0.1 && rig.host.deck.delay_secs() == r.prep.delay_secs, "song delay time applied");
         // The perfect bot still clears the seated, faster tutorial.
         // (Each tutorial attempt is a fresh Play, so check every frame.)
         rig.host.cues.clear();

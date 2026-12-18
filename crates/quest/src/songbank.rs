@@ -24,6 +24,8 @@ pub struct Prepared {
     pub end_frame: i64,
     /// Song frame of the first drop (menu preview loop point).
     pub preview_frame: i64,
+    /// Mixer echo delay time (a dotted eighth at the song's tempo).
+    pub delay_secs: f32,
 }
 
 impl Prepared {
@@ -37,6 +39,7 @@ impl Prepared {
             bpm: f64::from(spec.bpm_milli) / 1000.0,
             preview_frame: song.tempo.tick_to_frame(bar * 4 * u64::from(PPQ), rate),
             end_frame: song.tempo.tick_to_frame(song.end_tick(), rate),
+            delay_secs: song.delay_secs(),
             tempo: song.tempo.clone(),
             events,
             charts,

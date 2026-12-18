@@ -28,6 +28,9 @@ pub struct Request {
     pub playing: bool,
     /// When the schedule ends, seek back here and keep playing (previews).
     pub loop_from: Option<i64>,
+    /// Echo delay time for this material (`Song::delay_secs`); None keeps
+    /// the current one. Applied only when it changes (clears the delay line).
+    pub delay_secs: Option<f32>,
 }
 
 #[derive(Default)]
@@ -140,11 +143,13 @@ pub struct Deck {
     transport: Arc<Transport>,
     gen: u32,
     loop_from: Option<i64>,
+    /// Delay time last applied to the mixer (0 = mixer default).
+    delay_secs: f32,
 }
 
 impl Deck {
     pub fn new(mixer: Mixer, transport: Arc<Transport>) -> Deck {
-        Deck { mixer, transport, gen: 0, loop_from: None }
+        Deck { mixer, transport, gen: 0, loop_from: None, delay_secs: 0.0 }
     }
 
     /// Real-time safe: no blocking, no allocation, no deallocation (the game
@@ -153,6 +158,10 @@ impl Deck {
         if let Ok(slot) = self.transport.slot.try_lock() {
             if slot.gen != self.gen {
                 self.gen = slot.gen;
+                if let Some(d) = slot.req.delay_secs.filter(|&d| d != self.delay_secs) {
+                    self.mixer.set_delay(d);
+                    self.delay_secs = d;
+                }
                 if let Some(ev) = &slot.req.events {
                     self.mixer.load(ev.clone(), slot.req.start);
                 } else {
@@ -175,6 +184,11 @@ impl Deck {
                 None => self.mixer.set_playing(false),
             }
         }
+    }
+
+    /// Echo delay time last applied (0 = mixer default).
+    pub fn delay_secs(&self) -> f32 {
+        self.delay_secs
     }
 
     fn mark(&self) {
@@ -207,7 +221,7 @@ mod tests {
         let mut buf = vec![0.0f32; 2 * 256];
         d.render(&mut buf); // idle: 256 stream frames
         assert_eq!(t.applied(), 0);
-        let g = t.post(Request { events: Some(schedule(4, 4800)), start: -1000, playing: true, loop_from: None });
+        let g = t.post(Request { events: Some(schedule(4, 4800)), start: -1000, playing: true, loop_from: None, delay_secs: None });
         d.render(&mut buf);
         assert_eq!(t.applied(), g);
         // Material begins at stream frame 256; song frame 0 lands 1000 frames later.
@@ -221,10 +235,10 @@ mod tests {
     fn previous_origin_survives_until_new_material_is_presented() {
         let (mut d, t) = deck();
         let mut buf = vec![0.0f32; 2 * 512];
-        let g1 = t.post(Request { events: Some(schedule(8, 4800)), start: 0, playing: true, loop_from: None });
+        let g1 = t.post(Request { events: Some(schedule(8, 4800)), start: 0, playing: true, loop_from: None, delay_secs: None });
         d.render(&mut buf);
         d.render(&mut buf);
-        let g2 = t.post(Request { events: Some(schedule(8, 2400)), start: -480, playing: true, loop_from: None });
+        let g2 = t.post(Request { events: Some(schedule(8, 2400)), start: -480, playing: true, loop_from: None, delay_secs: None });
         d.render(&mut buf);
         // Frames before 1024 still belong to the first load.
         assert_eq!(t.origin_at(1000).unwrap().gen, g1);
@@ -237,7 +251,7 @@ mod tests {
     fn loops_back_and_stops_at_end_without_loop() {
         let (mut d, t) = deck();
         let mut buf = vec![0.0f32; 2 * 4096];
-        t.post(Request { events: Some(schedule(2, 1000)), start: 0, playing: true, loop_from: Some(-200) });
+        t.post(Request { events: Some(schedule(2, 1000)), start: 0, playing: true, loop_from: Some(-200), delay_secs: None });
         for _ in 0..30 {
             d.render(&mut buf);
         }
@@ -245,7 +259,7 @@ mod tests {
         let o = t.origin_at(d.mixer.stream_frame()).unwrap();
         assert!(o.begin > 4096, "loop seeks publish new origins");
         assert_eq!(o.origin - o.begin, 200);
-        t.post(Request { events: Some(schedule(2, 1000)), start: 0, playing: true, loop_from: None });
+        t.post(Request { events: Some(schedule(2, 1000)), start: 0, playing: true, loop_from: None, delay_secs: None });
         for _ in 0..30 {
             d.render(&mut buf);
         }
@@ -256,7 +270,7 @@ mod tests {
     fn contended_slot_is_skipped_not_waited_for() {
         let (mut d, t) = deck();
         let mut buf = vec![0.0f32; 2 * 64];
-        let g = t.post(Request { events: Some(schedule(1, 10)), start: 0, playing: true, loop_from: None });
+        let g = t.post(Request { events: Some(schedule(1, 10)), start: 0, playing: true, loop_from: None, delay_secs: None });
         {
             let _held = t.slot.lock().unwrap();
             d.render(&mut buf);
@@ -264,5 +278,19 @@ mod tests {
         }
         d.render(&mut buf);
         assert_eq!(t.applied(), g);
+    }
+
+    #[test]
+    fn delay_time_follows_requests() {
+        let (mut d, t) = deck();
+        assert_eq!(d.delay_secs, 0.0);
+        let mut buf = vec![0.0f32; 2 * 256];
+        t.post(Request { events: Some(schedule(1, 10)), start: 0, playing: true, loop_from: None, delay_secs: Some(0.3) });
+        d.render(&mut buf);
+        assert_eq!(d.delay_secs, 0.3);
+        // None keeps the current time.
+        t.post(Request { events: None, start: 0, playing: false, loop_from: None, delay_secs: None });
+        d.render(&mut buf);
+        assert_eq!(d.delay_secs, 0.3);
     }
 }
