@@ -89,6 +89,8 @@ pub struct Snapshot {
     pub frame: Pct,
     /// CPU time from frame wait to submit (ms).
     pub cpu: Pct,
+    /// GPU time of the frame's command buffer (timestamp queries, ms).
+    pub gpu: Pct,
     /// Predicted display time minus trigger edge time (ms).
     pub edge: Pct,
     /// Frames over 1.5x the display period, since start.
@@ -109,6 +111,7 @@ pub struct Snapshot {
 pub struct Perf {
     frame: Window,
     cpu: Window,
+    gpu: Window,
     edge: Window,
     scratch: Box<[f32; WINDOW]>,
     last_display: Option<i64>,
@@ -131,6 +134,7 @@ impl Default for Perf {
         Perf {
             frame: Window::default(),
             cpu: Window::default(),
+            gpu: Window::default(),
             edge: Window::default(),
             scratch: Box::new([0.0; WINDOW]),
             last_display: None,
@@ -169,6 +173,11 @@ impl Perf {
         }
         self.last_display = Some(display_ns);
         self.cpu.push(cpu_ns as f32 / 1e6);
+    }
+
+    /// GPU time of one frame's command buffer (read back a frame or two later).
+    pub fn gpu(&mut self, ns: i64) {
+        self.gpu.push(ns as f32 / 1e6);
     }
 
     /// A trigger edge at `edge_ns` first shown at `display_ns` (same clock).
@@ -210,6 +219,7 @@ impl Perf {
             hz: if self.period_ns > 0 { (1e9 / self.period_ns as f64) as f32 } else { 0.0 },
             frame: self.frame.percentiles(&mut self.scratch),
             cpu: self.cpu.percentiles(&mut self.scratch),
+            gpu: self.gpu.percentiles(&mut self.scratch),
             edge: self.edge.percentiles(&mut self.scratch),
             missed: self.missed,
             frames: self.frames,
@@ -229,8 +239,19 @@ impl Snapshot {
     /// The one-line logcat summary (grep `perf`).
     pub fn log_line(&self) -> String {
         let mut s = format!(
-            "perf {:.0}Hz frame p50 {:.2} p99 {:.2} max {:.2}ms missed {}/{} | cpu p50 {:.2} p99 {:.2}ms | edge->display p50 {:.1} p99 {:.1}ms",
-            self.hz, self.frame.p50, self.frame.p99, self.frame.max, self.missed, self.frames, self.cpu.p50, self.cpu.p99, self.edge.p50, self.edge.p99
+            "perf {:.0}Hz frame p50 {:.2} p99 {:.2} max {:.2}ms missed {}/{} | cpu p50 {:.2} p99 {:.2}ms | gpu p50 {:.2} p99 {:.2}ms | edge->display p50 {:.1} p99 {:.1}ms",
+            self.hz,
+            self.frame.p50,
+            self.frame.p99,
+            self.frame.max,
+            self.missed,
+            self.frames,
+            self.cpu.p50,
+            self.cpu.p99,
+            self.gpu.p50,
+            self.gpu.p99,
+            self.edge.p50,
+            self.edge.p99
         );
         match &self.audio {
             Some(a) => s.push_str(&format!(
@@ -269,8 +290,8 @@ impl Snapshot {
             None => "AUD OFF".into(),
         };
         [
-            format!("{:.0}HZ  MISS {}", self.hz, self.missed),
-            format!("CPU {:.1}/{:.1}  FRM {:.1}/{:.1}", self.cpu.p50, self.cpu.p99, self.frame.p50, self.frame.p99),
+            format!("{:.0}HZ MISS {} FRM {:.1}/{:.1}", self.hz, self.missed, self.frame.p50, self.frame.p99),
+            format!("CPU {:.1}/{:.1} GPU {:.1}/{:.1}", self.cpu.p50, self.cpu.p99, self.gpu.p50, self.gpu.p99),
             format!("TAP>EYE {:.0}/{:.0}", self.edge.p50, self.edge.p99),
             audio,
             if self.n_err > 0 { format!("ERR {:+.0} SD {:.0}", self.err_mean, self.err_sd) } else { "ERR -".into() },
@@ -380,6 +401,7 @@ mod tests {
         perf.frame(0, 8_333_333, 2_500_000);
         perf.frame(8_333_333, 8_333_333, 2_500_000);
         perf.edge(0, 25_000_000);
+        perf.gpu(6_400_000);
         perf.judgement(-7.0);
         let audio = AudioFacts {
             rate: 48_000,
@@ -395,9 +417,10 @@ mod tests {
         let line = s.log_line();
         assert!(line.starts_with("perf 120Hz"), "{line}");
         assert!(line.contains("edge->display p50 25.0"), "{line}");
+        assert!(line.contains("gpu p50 6.40"), "{line}");
         assert!(line.contains("excl") && line.contains("err mean -7.0"), "{line}");
         for row in s.hud_rows() {
-            assert!(row.len() <= 28, "{row}");
+            assert!(row.len() <= 32, "{row}");
             for c in row.chars() {
                 let mut ink = false;
                 pulsefire_game::font::for_each_run(&c.to_string(), |_, _, _| ink = true);

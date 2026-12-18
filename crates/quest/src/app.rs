@@ -49,7 +49,7 @@ pub trait Host {
 
 /// Performance HUD panel above the left controller (GAME_DESIGN §10).
 const HUD_PX: f32 = 0.0016;
-const HUD_W: f32 = 0.30;
+const HUD_W: f32 = 0.32;
 const HUD_H: f32 = 0.105;
 /// Error ticks span +-this many ms (about the Good window).
 const HUD_ERR_SPAN_MS: f32 = 100.0;

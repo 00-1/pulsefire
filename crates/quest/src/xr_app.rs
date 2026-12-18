@@ -238,6 +238,22 @@ unsafe fn run_vulkan(
                 .unwrap()
         })
         .collect();
+    // GPU frame time: a timestamp pair per pipeline slot, read back after
+    // that slot's fence signals (never blocks on in-flight work).
+    let ts_bits = vk_instance.get_physical_device_queue_family_properties(pdev)[qfi as usize].timestamp_valid_bits;
+    let ts_period_ns = f64::from(pprops.limits.timestamp_period);
+    let query_pool = if ts_bits > 0 {
+        device
+            .create_query_pool(
+                &vk::QueryPoolCreateInfo::default().query_type(vk::QueryType::TIMESTAMP).query_count(2 * PIPELINE_DEPTH as u32),
+                None,
+            )
+            .map_err(|e| log::warn!("timestamp query pool: {e}"))
+            .ok()
+    } else {
+        None
+    };
+    let mut queries_written = [false; PIPELINE_DEPTH];
 
     let mut swapchain: Option<Swapchain> = None;
     let drain = DrainQueue(&device);
@@ -471,12 +487,30 @@ unsafe fn run_vulkan(
         let image = sc.handle.acquire_image().map_err(xe("acquire image"))? as usize;
         device.wait_for_fences(&[fences[frame]], true, u64::MAX).map_err(xe("fence wait"))?;
         device.reset_fences(&[fences[frame]]).map_err(xe("fence reset"))?;
+        let q0 = 2 * frame as u32;
+        if let (Some(qp), true) = (query_pool, queries_written[frame]) {
+            // This slot's previous submission has completed (fence above).
+            let mut ts = [0u64; 2];
+            if device.get_query_pool_results(qp, q0, &mut ts, vk::QueryResultFlags::TYPE_64).is_ok() {
+                let mask = if ts_bits >= 64 { u64::MAX } else { (1u64 << ts_bits) - 1 };
+                let ticks = (ts[1] & mask).wrapping_sub(ts[0] & mask) & mask;
+                game.perf.gpu((ticks as f64 * ts_period_ns) as i64);
+            }
+        }
         let cmd = cmds[frame];
         device
             .begin_command_buffer(cmd, &vk::CommandBufferBeginInfo::default().flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT))
             .map_err(xe("begin cmd"))?;
+        if let Some(qp) = query_pool {
+            device.cmd_reset_query_pool(cmd, qp, q0, 2);
+            device.cmd_write_timestamp(cmd, vk::PipelineStageFlags::TOP_OF_PIPE, qp, q0);
+        }
         let view_proj = [eye_matrix(&views[0]), eye_matrix(&views[1])];
         renderer.record(cmd, frame, &sc.targets, image, &scene, &view_proj, CLEAR);
+        if let Some(qp) = query_pool {
+            device.cmd_write_timestamp(cmd, vk::PipelineStageFlags::BOTTOM_OF_PIPE, qp, q0 + 1);
+            queries_written[frame] = true;
+        }
         device.end_command_buffer(cmd).map_err(xe("end cmd"))?;
 
         sc.handle.wait_image(xr::Duration::INFINITE).map_err(xe("wait image"))?;
@@ -526,6 +560,9 @@ unsafe fn run_vulkan(
 
     drop(drain);
     drop((session, frame_wait, frame_stream, stage, hands));
+    if let Some(qp) = query_pool {
+        device.destroy_query_pool(qp, None);
+    }
     for f in fences {
         device.destroy_fence(f, None);
     }
