@@ -146,6 +146,7 @@ fn main() {
     s.shot("10-calibrate-review", Some(Act::CalAccept));
     s.click(Act::CalAccept);
     s.click(Act::CalStart);
+    s.frame(MenuInput::default());
     let f = first + 3 * (48_000 * 600 / 1000) + 100;
     s.fe.calibration_frame(Some(f), Some(f), &mut s.cmds);
     s.fe.calibration_tap(f);
