@@ -1,7 +1,7 @@
 //! Beat-locked colour for the bring-up scene: a dark arena that pulses on
 //! every beat and flashes when a trigger edge lands. Times are nanoseconds on
-//! the XR display clock (predictedDisplayTime), so what is drawn matches the
-//! moment photons leave the panel rather than when the frame was started.
+//! the XR display clock (predictedDisplayTime), which estimates the
+//! display instant. Panel timing has not been measured.
 
 /// Beat phase in [0, 1) for `t_ns` relative to `origin_ns` at `bpm`.
 pub fn beat_phase(t_ns: i64, origin_ns: i64, bpm: f64) -> f64 {

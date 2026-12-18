@@ -5,6 +5,7 @@
 
 pub mod pulse;
 pub mod stats;
+pub mod trigger;
 
 #[cfg(target_os = "android")]
 mod xr_app;

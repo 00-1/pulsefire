@@ -2,7 +2,7 @@
 //!
 //! Renders a beat-locked clear colour with multiview (one pass, both eyes),
 //! reads both controllers' triggers, flashes and buzzes on each rising edge,
-//! and logs frame pacing plus an edge-to-photon estimate every few seconds.
+//! and logs frame pacing plus an edge-to-predicted-display estimate every few seconds.
 //! Structure follows the openxrs `vulkan.rs` example; see
 //! docs/ARCHITECTURE.md for where this is heading.
 
@@ -13,6 +13,7 @@ use ash::vk::{self, Handle};
 use openxr as xr;
 
 use crate::pulse;
+use crate::trigger::{Sample, Trigger};
 use crate::stats::FrameStats;
 
 const VIEW_TYPE: xr::ViewConfigurationType = xr::ViewConfigurationType::PRIMARY_STEREO;
@@ -51,7 +52,7 @@ struct Hands {
     haptic: xr::Action<xr::Haptic>,
     paths: [xr::Path; 2],
     /// Require a release before a press counts after focus is regained.
-    armed: [bool; 2],
+    gates: [Trigger; 2],
 }
 
 pub fn run(app: AndroidApp) -> Res<()> {
@@ -258,6 +259,7 @@ unsafe fn run_vulkan(
     let drain = DrainQueue(&device);
     let mut events = xr::EventDataBuffer::new();
     let mut running = false;
+    let mut resumed = false;
     let mut focused = false;
     let mut quit = false;
     let mut exit_requested = false;
@@ -272,8 +274,14 @@ unsafe fn run_vulkan(
         // Android lifecycle: never block while the XR session is running.
         let timeout = if running { Some(Duration::ZERO) } else { Some(Duration::from_millis(100)) };
         app.poll_events(timeout, |ev| {
-            if let PollEvent::Main(MainEvent::Destroy) = ev {
-                quit = true;
+            match ev {
+                PollEvent::Main(MainEvent::Resume { .. }) => resumed = true,
+                PollEvent::Main(MainEvent::Pause | MainEvent::Destroy) => {
+                    resumed = false;
+                    hands.gates = Default::default();
+                    quit |= matches!(ev, PollEvent::Main(MainEvent::Destroy));
+                }
+                _ => {}
             }
         });
         if quit && !exit_requested {
@@ -300,10 +308,12 @@ unsafe fn run_vulkan(
                         xr::SessionState::FOCUSED => focused = true,
                         xr::SessionState::VISIBLE => {
                             focused = false;
-                            hands.armed = [false; 2];
+                            hands.gates = Default::default();
                         }
                         xr::SessionState::STOPPING => {
                             session.end().map_err(xe("session end"))?;
+                            hands.gates = Default::default();
+                            stats.gap();
                             running = false;
                             focused = false;
                         }
@@ -312,7 +322,10 @@ unsafe fn run_vulkan(
                     }
                 }
                 xr::Event::InstanceLossPending(_) => break 'main,
-                xr::Event::EventsLost(e) => log::warn!("lost {} XR events", e.lost_event_count()),
+                xr::Event::EventsLost(e) => {
+                    hands.gates = Default::default();
+                    log::warn!("lost {} XR events", e.lost_event_count());
+                }
                 _ => {}
             }
         }
@@ -323,23 +336,20 @@ unsafe fn run_vulkan(
         let fs = frame_wait.wait().map_err(xe("wait frame"))?;
         frame_stream.begin().map_err(xe("begin frame"))?;
         let t_display = fs.predicted_display_time.as_nanos();
-        stats.frame(t_display, fs.predicted_display_period.as_nanos());
 
-        // Input: rising trigger edges, scored against the edge's own timestamp.
-        if focused {
+
+        let mut edges = [None; 2];
+        if focused && resumed && !quit {
             session.sync_actions(&[(&hands.set).into()]).map_err(xe("sync actions"))?;
             for h in 0..2 {
                 let st = hands.trigger.state(&session, hands.paths[h]).map_err(xe("trigger state"))?;
-                if !st.is_active {
-                    hands.armed[h] = false;
-                    continue;
-                }
-                if !st.current_state {
-                    hands.armed[h] = true;
-                } else if st.changed_since_last_sync && hands.armed[h] {
-                    let edge = st.last_change_time.as_nanos();
-                    last_flash = Some(edge);
-                    stats.edge(edge, t_display);
+                edges[h] = hands.gates[h].sync(st.is_active.then_some(Sample {
+                    down: st.current_state,
+                    changed: st.changed_since_last_sync,
+                    last_change_time: st.last_change_time.as_nanos(),
+                }));
+                if let Some(edge) = edges[h] {
+                    last_flash = last_flash.max(Some(edge));
                     let buzz = xr::HapticVibration::new()
                         .amplitude(0.6)
                         .frequency(xr::FREQUENCY_UNSPECIFIED)
@@ -349,16 +359,8 @@ unsafe fn run_vulkan(
             }
         }
 
-        if stats_at.elapsed() >= STATS_EVERY {
-            stats_at = Instant::now();
-            let s = stats.take();
-            log::info!(
-                "frames {} mean {:.2}ms max {:.2}ms missed {} | edges {} edge->photon mean {:.1}ms max {:.1}ms",
-                s.frames, s.mean_ms, s.max_ms, s.missed, s.edges, s.edge_to_photon_ms, s.edge_to_photon_max_ms
-            );
-        }
-
         if !fs.should_render {
+            stats.gap();
             frame_stream
                 .end(fs.predicted_display_time, blend, &[])
                 .map_err(xe("end frame"))?;
@@ -381,6 +383,7 @@ unsafe fn run_vulkan(
             .map_err(xe("locate views"))?;
         let required = xr::ViewStateFlags::ORIENTATION_VALID | xr::ViewStateFlags::POSITION_VALID;
         if views.len() != VIEW_COUNT as usize || !flags.contains(required) {
+            stats.gap();
             frame_stream.end(fs.predicted_display_time, blend, &[]).map_err(xe("end untracked frame"))?;
             continue;
         }
@@ -428,6 +431,19 @@ unsafe fn run_vulkan(
                 ])],
             )
             .map_err(xe("end frame"))?;
+        stats.frame(t_display, fs.predicted_display_period.as_nanos());
+        for edge in edges.into_iter().flatten() {
+            stats.edge(edge, t_display);
+        }
+        if stats_at.elapsed() >= STATS_EVERY {
+            stats_at = Instant::now();
+            let s = stats.take();
+            log::info!(
+                "frames {} mean {:.2}ms max {:.2}ms missed {} | edges {} edge->predicted display mean {:.1}ms max {:.1}ms",
+                s.frames, s.mean_ms, s.max_ms, s.missed, s.edges, s.edge_to_display_ms, s.edge_to_display_max_ms
+            );
+        }
+
         frame = (frame + 1) % PIPELINE_DEPTH;
     }
 
@@ -480,7 +496,7 @@ fn make_hands(instance: &xr::Instance, session: &xr::Session<xr::Vulkan>) -> Res
         )
         .map_err(xe("simple bindings"))?;
     session.attach_action_sets(&[&set]).map_err(xe("attach actions"))?;
-    Ok(Hands { set, trigger, haptic, paths, armed: [false; 2] })
+    Ok(Hands { set, trigger, haptic, paths, gates: Default::default() })
 }
 
 fn set_refresh_rate(session: &xr::Session<xr::Vulkan>) {

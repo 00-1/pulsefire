@@ -1,5 +1,6 @@
 //! Executable design example. Input times share CLOCK_MONOTONIC and one stream epoch.
 #[cfg(test)]
+#[path = "../../crates/quest/src/trigger.rs"]
 mod trigger;
 
 fn song_frame(anchor_frame: i64, anchor_ns: i64, event_ns: i64, rate: u32, origin: i64) -> i128 {
