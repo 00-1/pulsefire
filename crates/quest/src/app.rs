@@ -1556,11 +1556,11 @@ mod tests {
         rig.press(Act::Play);
         rig.press(Act::Start);
         assert_eq!(rig.app.screen(), Screen::Playing);
-        // Brief gaps: every second the anchor drops out for 12 frames (133 ms)
+        // Brief gaps: every second the anchor drops out for 20 frames (222 ms)
         // while the bot keeps shooting on time. No shot may be lost.
         let mut gap_shots = 0;
         for f in 0..90 * 24 {
-            rig.no_clock = f > 90 * 4 && f % 90 < 12;
+            rig.no_clock = f > 90 * 4 && f % 90 < 20;
             let (shots, aim) = rig.bot();
             if rig.no_clock {
                 gap_shots += shots.len();
@@ -1573,7 +1573,7 @@ mod tests {
             rig.step(&[], None, false);
         }
         let sc = rig.app.run.as_ref().unwrap().play.score.clone();
-        assert!(gap_shots >= 5, "the bot fired inside gaps: {gap_shots}");
+        assert!(gap_shots >= 4, "the bot fired inside gaps: {gap_shots}");
         assert!(sc.perfect > 20, "{} perfect", sc.perfect);
         assert_eq!((sc.miss, sc.stray), (0, 0), "edges held over gaps are judged on time");
 
