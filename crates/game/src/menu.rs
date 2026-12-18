@@ -166,8 +166,49 @@ const GRADE_SLAM_SECS: f64 = 0.25;
 /// grade slams in off the beat (preview still building, or no audio).
 const GRADE_WAIT_SECS: f64 = 0.6;
 const LASER_LEN: f32 = 3.0;
-/// Settings rows per page: tall rows are easy pointer targets at 2.3 m.
-pub const SETTINGS_ROWS: usize = 9;
+/// Most settings rows one tab may hold: tall rows are easy pointer
+/// targets at 2.3 m, and the panel fits this many under the tabs.
+pub const SETTINGS_ROWS: usize = 8;
+
+/// Settings tabs (GAME_DESIGN §7 Settings, its seven groups folded into
+/// four one-word tabs). A tab is shown when the host shows any of its rows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SettingsGroup {
+    /// Hand, fire button, timing offsets, aim assist.
+    Input,
+    /// Approach speed, ms numbers, brightness, colours, arena, shell.
+    Visual,
+    /// Seated, recentre, motion, floor, refresh rate, performance HUD.
+    Comfort,
+    /// Volumes and haptics.
+    Audio,
+}
+
+impl SettingsGroup {
+    pub const ALL: [SettingsGroup; 4] = [SettingsGroup::Input, SettingsGroup::Visual, SettingsGroup::Comfort, SettingsGroup::Audio];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            SettingsGroup::Input => "INPUT",
+            SettingsGroup::Visual => "VISUAL",
+            SettingsGroup::Comfort => "COMFORT",
+            SettingsGroup::Audio => "AUDIO",
+        }
+    }
+
+    pub fn of(k: Key) -> SettingsGroup {
+        match k {
+            Key::InputOffset | Key::VisualOffset | Key::DominantHand | Key::FireButton | Key::Assist => SettingsGroup::Input,
+            Key::ApproachSpeed | Key::ShowMs | Key::Brightness | Key::HandColours | Key::TracerColour | Key::Arena | Key::Shell => {
+                SettingsGroup::Visual
+            }
+            Key::Seated | Key::RecentreOnStart | Key::ReduceMotion | Key::FloorGrid | Key::RefreshRate | Key::PerfHud => {
+                SettingsGroup::Comfort
+            }
+            Key::MusicVolume | Key::SfxVolume | Key::HitVolume | Key::Haptics => SettingsGroup::Audio,
+        }
+    }
+}
 
 pub struct FrontEnd {
     pub profile: Profile,
@@ -386,14 +427,28 @@ impl FrontEnd {
         self.dirty = true;
     }
 
-    /// Number of settings pages (at least one).
-    pub fn settings_pages(&self) -> usize {
-        self.visible_keys.len().div_ceil(SETTINGS_ROWS).max(1)
+    /// Settings tabs shown, in order: the groups holding a visible key.
+    pub fn settings_groups(&self) -> impl Iterator<Item = SettingsGroup> + '_ {
+        SettingsGroup::ALL.into_iter().filter(|&g| self.visible_keys.iter().any(|&k| SettingsGroup::of(k) == g))
     }
 
-    /// Settings page holding `k`'s row, if the host shows it.
+    /// Number of settings pages (tabs; at least one).
+    pub fn settings_pages(&self) -> usize {
+        self.settings_groups().count().max(1)
+    }
+
+    /// Settings page (tab) holding `k`'s row, if the host shows it.
     pub fn settings_page_of(&self, k: Key) -> Option<usize> {
-        self.visible_keys.iter().position(|&x| x == k).map(|i| i / SETTINGS_ROWS)
+        if !self.visible_keys.contains(&k) {
+            return None;
+        }
+        self.settings_groups().position(|g| g == SettingsGroup::of(k))
+    }
+
+    /// Rows on settings page `page`, in the host's order.
+    fn settings_rows(&self, page: usize) -> impl Iterator<Item = Key> + '_ {
+        let g = self.settings_groups().nth(page);
+        self.visible_keys.iter().copied().filter(move |&k| Some(SettingsGroup::of(k)) == g).take(SETTINGS_ROWS)
     }
 
     /// Shows the CALIBRATE entry; the host must then handle
@@ -1246,19 +1301,21 @@ impl FrontEnd {
         let mut l = Layout::new(1.5, 1.2);
         let s = &self.profile.settings;
         l.label("SETTINGS", -0.70, 0.56, ui::HEAD_PX, Align::Left, ui::ACCENT);
-        // Page tabs, top right.
-        let pages = self.settings_pages();
-        if pages > 1 {
-            for p in 0..pages {
-                let x = 0.62 - 0.13 * (pages - 1 - p) as f32;
+        // One-word tabs in a row under the title.
+        let groups: Vec<SettingsGroup> = self.settings_groups().collect();
+        let mut top = 0.41;
+        if groups.len() > 1 {
+            let w = 1.40 / groups.len() as f32;
+            for (p, g) in groups.iter().enumerate() {
+                let x = -0.70 + w * (p as f32 + 0.5);
                 let look = if p == self.settings_page { ButtonLook::Selected } else { ButtonLook::Normal };
-                l.button(Act::Page(p as u8), Rect::new(x, 0.545, 0.10, 0.075), format!("{}", p + 1), true, look);
+                l.button(Act::Page(p as u8), Rect::new(x, 0.41, w - 0.03, 0.068), g.label(), true, look);
             }
+            top = 0.27;
         }
         let pitch = 0.10;
-        let rows = self.visible_keys.iter().skip(self.settings_page * SETTINGS_ROWS).take(SETTINGS_ROWS);
-        for (i, &k) in rows.enumerate() {
-            let y = 0.41 - pitch * i as f32;
+        for (i, k) in self.settings_rows(self.settings_page).enumerate() {
+            let y = top - pitch * i as f32;
             l.label(k.label(), -0.70, y + 0.023, ui::SMALL_PX, Align::Left, ui::TEXT);
             if k.is_toggle() && k != Key::DominantHand {
                 let look = if s.flag(k) { ButtonLook::Selected } else { ButtonLook::Normal };
@@ -1825,7 +1882,11 @@ mod tests {
         let mut d = Driver::new();
         d.click(Act::Settings);
         let pages = d.fe.settings_pages();
-        assert_eq!(pages, Key::ALL.len().div_ceil(SETTINGS_ROWS));
+        assert_eq!(pages, SettingsGroup::ALL.len());
+        for g in SettingsGroup::ALL {
+            let n = Key::ALL.iter().filter(|&&k| SettingsGroup::of(k) == g).count();
+            assert!((1..=SETTINGS_ROWS).contains(&n), "{g:?} has {n} rows");
+        }
         let mut seen = Vec::new();
         for p in 0..pages {
             d.click(Act::Page(p as u8));
@@ -1833,6 +1894,7 @@ mod tests {
             assert_no_collisions(l, &format!("settings page {}", p + 1));
             let tab = &l.buttons[l.find(Act::Page(p as u8)).unwrap()];
             assert_eq!(tab.look, ButtonLook::Selected);
+            assert_eq!(tab.text, SettingsGroup::ALL[p].label());
             for k in Key::ALL {
                 if l.find(Act::Inc(k)).is_some() || l.find(Act::Toggle(k)).is_some() {
                     assert_eq!(d.fe.settings_page_of(k), Some(p));
@@ -1840,7 +1902,11 @@ mod tests {
                 }
             }
         }
-        assert_eq!(seen, Key::ALL.to_vec(), "every row once, in order");
+        let mut want = Vec::new();
+        for g in SettingsGroup::ALL {
+            want.extend(Key::ALL.iter().filter(|&&k| SettingsGroup::of(k) == g));
+        }
+        assert_eq!(seen, want, "every row once, tab by tab");
         // ARENA: everything locked at 0 stars.
         d.click(Act::Inc(Key::Arena));
         assert_eq!(d.fe.profile.settings.get(Key::Arena), 0);
@@ -1896,8 +1962,15 @@ mod tests {
         d.click(Act::Settings);
         let l = d.fe.layout();
         assert!(l.find(Act::Inc(Key::InputOffset)).is_some());
-        assert!(l.find(Act::Toggle(Key::Seated)).is_some());
         assert!(l.find(Act::Inc(Key::Haptics)).is_none());
+        // Two tabs (INPUT, COMFORT); AUDIO and VISUAL have no rows.
+        assert_eq!(d.fe.settings_pages(), 2);
+        assert_eq!(d.fe.settings_page_of(Key::Seated), Some(1));
+        assert_eq!(d.fe.settings_page_of(Key::Haptics), None);
+        d.click(Act::Page(1));
+        let l = d.fe.layout();
+        assert!(l.find(Act::Toggle(Key::Seated)).is_some());
+        assert_eq!(l.buttons[l.find(Act::Page(1)).unwrap()].text, "COMFORT");
     }
 
     /// Plays one calibration step: taps `late_ms` after each stimulus with

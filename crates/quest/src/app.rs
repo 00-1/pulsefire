@@ -84,34 +84,32 @@ enum StartFacing {
     Done,
 }
 
-/// Settings rows the Quest host applies, in screen order: page 1 is play
-/// (timing, hand, fire button, speed, comfort, haptics), page 2 is display,
-/// look and sound (`menu::SETTINGS_ROWS` = 9 per page). AIM ASSIST sits with
-/// HAND COLOURS (accessibility); page 3 holds the volumes, FLOOR GRID,
-/// RECENTRE ON START and the PERFORMANCE HUD.
+/// Settings rows the Quest host applies, in row order within each tab
+/// (`menu::SettingsGroup`: INPUT, VISUAL, COMFORT, AUDIO; at most
+/// `menu::SETTINGS_ROWS` each).
 pub const VISIBLE_SETTINGS: [Key; 22] = [
     Key::InputOffset,
     Key::VisualOffset,
     Key::DominantHand,
     Key::FireButton,
+    Key::Assist,
     Key::ApproachSpeed,
     Key::ShowMs,
-    Key::Seated,
-    Key::ReduceMotion,
-    Key::Haptics,
-    Key::RefreshRate,
+    Key::Brightness,
+    Key::HandColours,
+    Key::TracerColour,
     Key::Arena,
     Key::Shell,
-    Key::HandColours,
-    Key::Assist,
-    Key::TracerColour,
-    Key::Brightness,
+    Key::Seated,
+    Key::RecentreOnStart,
+    Key::ReduceMotion,
+    Key::FloorGrid,
+    Key::RefreshRate,
+    Key::PerfHud,
     Key::MusicVolume,
     Key::SfxVolume,
     Key::HitVolume,
-    Key::FloorGrid,
-    Key::RecentreOnStart,
-    Key::PerfHud,
+    Key::Haptics,
 ];
 
 /// Gameplay view options from the profile settings, with song `song_id`'s
@@ -2384,7 +2382,7 @@ mod tests {
             rig.step(&[], None, false);
             acts.extend(rig.app.fe.layout().buttons.iter().map(|b| b.act));
         }
-        assert_eq!(rig.app.fe.settings_pages(), 3);
+        assert_eq!(rig.app.fe.settings_pages(), 4, "INPUT, VISUAL, COMFORT, AUDIO");
         for k in VISIBLE_SETTINGS {
             assert!(acts.contains(&Act::Toggle(k)) || acts.contains(&Act::Inc(k)), "{k:?} row missing");
         }

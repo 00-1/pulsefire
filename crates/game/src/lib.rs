@@ -15,7 +15,7 @@ pub mod snapshot;
 pub mod tutorial;
 pub mod ui;
 
-pub use menu::{Act, AudioFault, Command, Feedback, FrontEnd, MenuInput, Screen};
+pub use menu::{Act, AudioFault, Command, Feedback, FrontEnd, MenuInput, Screen, SettingsGroup};
 pub use profile::{Key, Profile, Settings};
 pub use progress::{RunResult, SongInfo};
 pub use ui::Quad;
