@@ -1,7 +1,7 @@
 //! Real-time mixer: scheduled music + immediate feedback one-shots.
 
 use crate::queue::SfxQueue;
-use crate::synth::{midi_to_hz, Patch, Sfx, Voice};
+use crate::synth::{midi_to_hz, Patch, Sfx, Voice, SFX_TAIL_SECS};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 
@@ -149,6 +149,9 @@ pub struct Mixer {
     pub music_gain: f32,
     /// Per-song level match (`SongSpec::music_trim`), times `music_gain`.
     trim: f32,
+    /// Longest tail of a timed feedback sound: [`SFX_TAIL_SECS`] or one 16th
+    /// of the current song, whichever is shorter (GAME_DESIGN §8).
+    sfx_tail: f32,
     pub sfx_gain: f32,
     pub stats: MixerStats,
 }
@@ -264,6 +267,7 @@ impl Mixer {
             gains: [1.0, 1.0],
             music_gain: 0.8,
             trim: 1.0,
+            sfx_tail: SFX_TAIL_SECS,
             sfx_gain: 0.9,
             stats: MixerStats::default(),
         }
@@ -279,7 +283,12 @@ impl Mixer {
     }
 
     /// Delay time in seconds (e.g. `Song::delay_secs`, a dotted eighth).
+    ///
+    /// The echo is always a dotted eighth, so this also sets the song's 16th
+    /// (a third of it) as the cap on feedback tails (GAME_DESIGN §8: tails end
+    /// at 120 ms or the next 16th if sooner; 94 ms at 160 BPM).
     pub fn set_delay(&mut self, secs: f32) {
+        self.sfx_tail = (secs / 3.0).clamp(0.05, SFX_TAIL_SECS);
         let len = (secs.clamp(0.01, MAX_DELAY_SECS) * self.rate as f32) as usize;
         self.delay.len = len.clamp(1, self.delay.l.len());
         self.delay.pos = 0;
@@ -408,6 +417,10 @@ impl Mixer {
                 _ => var,
             };
             self.sfx[slot].start(Patch::Sfx(c.sfx), freq, c.gain * self.sfx_gain, 0.0, c.pan, var, self.serial);
+            // The mine crunch and combo accent keep their own §8 lengths.
+            if !matches!(c.sfx, Sfx::MineHit | Sfx::Milestone) {
+                self.sfx[slot].cap_len(self.sfx_tail);
+            }
             // GAME_DESIGN §8: combo accents duck under a hit on the same tick,
             // in whichever order the two arrive.
             let accent = |v: &Voice| v.active && v.patch == Patch::Sfx(Sfx::Milestone) && v.age() < DUCK_WINDOW_SECS;
@@ -682,6 +695,37 @@ mod tests {
         assert!(peak > 0.05, "miss through the high-pass peaks at {peak}");
         // Every SFX voice has ended by 0.2 s; the bus is silent after it.
         assert!(miss[2 * 9_600 - 200..].iter().all(|&s| s == 0.0));
+    }
+
+    #[test]
+    fn feedback_tails_end_within_one_16th_of_fast_songs() {
+        // 160 BPM: a dotted-eighth echo of 281 ms, a 16th of 94 ms.
+        let length = |delay: Option<f32>, s: Sfx| {
+            let q = Arc::new(SfxQueue::new());
+            let mut m = Mixer::new(48_000, q.clone());
+            if let Some(d) = delay {
+                m.set_delay(d);
+            }
+            q.push(sfx(s, 1));
+            let mut buf = vec![0.0; 2 * 48];
+            // Milliseconds rendered when the voice has ended (1 ms blocks).
+            let mut ms = 0;
+            loop {
+                m.render(&mut buf);
+                ms += 1;
+                if !m.sfx.iter().any(|v| v.active) {
+                    return ms;
+                }
+            }
+        };
+        let near = |got: i32, want: i32, what: &str| assert!((got - want).abs() <= 1, "{what}: {got} ms, want {want}");
+        let fast = Some(0.75 * 60.0 / 160.0);
+        near(length(None, Sfx::HitPerfect), 120, "perfect, no song");
+        near(length(fast, Sfx::HitPerfect), 94, "perfect at 160 BPM");
+        near(length(fast, Sfx::Miss), 94, "miss at 160 BPM");
+        near(length(Some(0.75 * 60.0 / 100.0), Sfx::HitPerfect), 120, "120 ms cap at 100 BPM");
+        near(length(fast, Sfx::MineHit), 150, "the mine crunch keeps 150 ms");
+        near(length(fast, Sfx::Shot), 80, "shot");
     }
 
     #[test]

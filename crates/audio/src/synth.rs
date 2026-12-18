@@ -316,6 +316,11 @@ impl Voice {
         };
     }
 
+    /// Shorten the voice to at most `secs` (its tail fade moves with it).
+    pub fn cap_len(&mut self, secs: f32) {
+        self.len = self.len.min(secs);
+    }
+
     /// Seconds since the voice started.
     pub fn age(&self) -> f32 {
         self.t
