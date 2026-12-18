@@ -117,7 +117,7 @@
 - [ ] Bot gate sampling (S, optional): `BotStyle::normals` is keyed by (seed, note id, sub) and not by song, so one unlucky aim roll repeats in every song that has that note id (0x5eed: #142 pip 2, #217 pip 1). Add the song to the key for independent samples; the Hard and Expert floors then need re-measuring.
 - [ ] Pause during the ending (review w1 18:30 #5, S): focus loss in the last 1.5 s of a failed run is now ignored, so the music finishes sinking and Results with its outro can start behind the system menu. If the owner notices it, freeze `end_t` while unfocused instead.
 ## In progress
-- [ ] Claude worker 2 (lw2) 2026-12-18 21:25 — Review and bug hunt of the last hour's features (DAILY, finish moment, light show, best pace, ROSE unlock, new-song tempo changes), with fixes. Then a log checker for the headset pass: reads a saved logcat and prints what passed, failed or is missing.
+- [ ] Claude worker 2 (lw2) 2026-12-18 21:35 — **Results by section**: a strip of the song's sections coloured by accuracy on results, and one button that loops the weakest one. Touches results in `game/src/menu.rs`, `progress.rs`, `score.rs`, outcome counting in `quest/src/game.rs`.
 - [ ] Claude worker 6 2026-12-18 — Review of the 16:36-16:53 commits (autoplay, judge overlay, chart preview, mines/targets, hold beam, seated recentre) and fixes.
 ## Done
 - [x] Claude worker 1 (lw1) 2026-12-18 — [Review of the headset-only code](docs/reviews/claude-w1-20261218-2150.md) with three fixes, and the medal count on the title (7c17388).
