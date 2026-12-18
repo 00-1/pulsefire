@@ -107,6 +107,47 @@ const MAX_KICKS: usize = 32;
 const RECOIL_M: f32 = 0.025;
 /// Live one-shot effects (miss ghosts, judgement marks, shock rings).
 const MAX_FX: usize = 24;
+/// Aim samples buffered per hand while they wait `late_grace` (90 Hz: ~5).
+const AIM_QUEUE: usize = 16;
+
+/// Held-trigger aim rays per hand with the song frame they were sampled at,
+/// oldest first. Fixed size: never allocates on the XR thread.
+#[derive(Clone, Copy)]
+struct AimQueue {
+    buf: [(i64, Ray); AIM_QUEUE],
+    len: usize,
+}
+
+impl Default for AimQueue {
+    fn default() -> Self {
+        AimQueue { buf: [(0, Ray { origin: Vec3::ZERO, dir: Vec3::ZERO }); AIM_QUEUE], len: 0 }
+    }
+}
+
+impl AimQueue {
+    fn push(&mut self, frame: i64, ray: Ray) {
+        // Song time ran backwards (pause rewind): older samples are stale.
+        if self.len > 0 && frame < self.buf[self.len - 1].0 {
+            self.len = 0;
+        }
+        if self.len == AIM_QUEUE {
+            self.buf.copy_within(1.., 0);
+            self.len -= 1;
+        }
+        self.buf[self.len] = (frame, ray);
+        self.len += 1;
+    }
+
+    /// Remove and return (via `out`) every sample at or before `upto`.
+    fn drain_to(&mut self, upto: i64, hand: Hand, out: &mut Vec<Input>) {
+        let n = self.buf[..self.len].iter().take_while(|s| s.0 <= upto).count();
+        for &(frame, ray) in &self.buf[..n] {
+            out.push(Input { frame, hand, kind: InputKind::Aim, ray });
+        }
+        self.buf.copy_within(n..self.len, 0);
+        self.len -= n;
+    }
+}
 const MAX_MARKS: usize = 6;
 const GHOST_SECS: f64 = 0.2;
 const MARK_SECS: f64 = 0.4;
@@ -306,6 +347,8 @@ pub struct Play {
     /// Trigger held per hand at the previous `hold_input` (release detection).
     was_held: [bool; 2],
     last_press: [i64; 2],
+    /// Aim samples of held triggers waiting `late_grace` (see `hold_input`).
+    aims: [AimQueue; 2],
     outcomes: Vec<Outcome>,
     tracers: Vec<Tracer>,
     particles: Vec<Particle>,
@@ -343,6 +386,7 @@ impl Play {
             pending: Vec::with_capacity(8),
             was_held: [false; 2],
             last_press: [i64::MIN; 2],
+            aims: [AimQueue::default(); 2],
             outcomes: Vec::with_capacity(32),
             tracers: Vec::with_capacity(16),
             particles: Vec::with_capacity(MAX_PARTICLES),
@@ -478,26 +522,41 @@ impl Play {
     }
 
     /// Per-frame hold input: trigger state, release edges (song frames, when
-    /// the runtime reported one) and current aim of each hand. Aim samples
-    /// and releases without an edge time are stamped `late_grace` before
-    /// `now` so they never overtake trigger edges still in flight; the hold
-    /// rules tolerate that (an eighth note of release slack, 150 ms of tube
-    /// grace). Call after `shoot` and before `update` each frame.
+    /// the runtime reported one) and current aim of each hand, all sampled at
+    /// song frame `now`. Releases without an edge time are stamped
+    /// `late_grace` before `now`, and aim samples are held back until they
+    /// are `late_grace` old, so neither overtakes a trigger edge still in
+    /// flight. Each aim sample keeps its own frame: the judge compares it
+    /// with the hold cursor where it was drawn when the hand was there (a
+    /// player tracking a fast hold exactly never leaves the tube). Call
+    /// after `shoot` and before `update` each frame.
     pub fn hold_input(&mut self, now: i64, held: [bool; 2], hands: &[HandPose; 2], releases: [Option<i64>; 2]) {
-        let frame = now - self.judge.windows.late_grace;
+        let due = now - self.judge.windows.late_grace;
         for (h, hp) in hands.iter().enumerate() {
             let hand = if h == 0 { Hand::Left } else { Hand::Right };
             let ray = Ray { origin: v(hp.pos), dir: v(hp.forward()) };
             let active = self.judge.active_hold(hand).is_some();
-            if let Some(edge) = releases[h].filter(|_| self.was_held[h] || active) {
-                let frame = edge.max(self.last_press[h].saturating_add(1));
-                self.pending.push(Input { frame, hand, kind: InputKind::Release, ray });
+            let release = if let Some(edge) = releases[h].filter(|_| self.was_held[h] || active) {
+                Some(edge.max(self.last_press[h].saturating_add(1)))
             } else if self.was_held[h] && !held[h] {
                 // A tap shorter than the stamp lag still releases after its press.
-                let frame = frame.max(self.last_press[h].saturating_add(1));
-                self.pending.push(Input { frame, hand, kind: InputKind::Release, ray });
-            } else if held[h] && active && hp.valid {
-                self.pending.push(Input { frame, hand, kind: InputKind::Aim, ray });
+                Some(due.max(self.last_press[h].saturating_add(1)))
+            } else {
+                None
+            };
+            match release {
+                Some(frame) => {
+                    // Samples from before the release still count; none after it.
+                    self.aims[h].drain_to(frame, hand, &mut self.pending);
+                    self.aims[h].len = 0;
+                    self.pending.push(Input { frame, hand, kind: InputKind::Release, ray });
+                }
+                None => {
+                    if held[h] && active && hp.valid {
+                        self.aims[h].push(now, ray);
+                    }
+                    self.aims[h].drain_to(due, hand, &mut self.pending);
+                }
             }
             self.was_held[h] = held[h];
         }
@@ -1561,13 +1620,12 @@ mod tests {
         let look = |c: [f32; 3]| HandPose { pos: origin, rot: math::quat_look([c[0] - origin[0], c[1] - origin[1], c[2] - origin[2]]), valid: true };
         let mut hands = [HandPose::default(); 2];
         let mut f = head - 48_000;
-        let grace = p.judge.windows.late_grace;
         while f < 200_000 {
             if f >= head && f - 533 < head {
                 p.shoot(head, Hand::Right, look(a(p.judge.position(&p.judge.targets()[0], head))), 0.0, &mut cues);
             }
             let held = f >= head && f < release;
-            hands[1] = look(a(p.judge.hold_cursor(&p.judge.holds()[0], f - grace)));
+            hands[1] = look(a(p.judge.hold_cursor(&p.judge.holds()[0], f)));
             // Release edges are reported a little before the poll that sees them.
             let edge = (f >= release && f - 533 < release).then_some(release);
             p.hold_input(f, [false, held], &hands, [None, edge]);
@@ -1579,6 +1637,42 @@ mod tests {
         }
         assert!(p.finished());
         (p, scene)
+    }
+
+    /// A fast hold (4 columns = 48 degrees in half a second) tracked exactly
+    /// where its cursor is drawn: every aim sample is judged against the
+    /// cursor at its own frame, so the 50 ms input grace never puts the
+    /// ray ~0.6 m behind the cursor at 7 m and breaks the hold.
+    #[test]
+    fn exact_tracking_of_a_fast_hold_never_leaves_the_tube() {
+        let src = "pulsefire-chart 1\nsong t\nseed 0x1\ndifficulty normal\nppq 480\ntempo 0 120.0\nhold 960 1 R b2 dur=480 path=b2>f2\ntap 3840 2 any d2\n";
+        let chart = Chart::parse(src).unwrap();
+        let mut p = Play::new(&chart, RATE, [0.0, 1.6, 0.0]);
+        let mut cues = Vec::new();
+        let head = p.judge.targets()[0].frame;
+        let origin = [0.0, 1.6, 0.0];
+        let look = |c: [f32; 3]| HandPose { pos: origin, rot: math::quat_look([c[0] - origin[0], c[1] - origin[1], c[2] - origin[2]]), valid: true };
+        let mut hands = [HandPose::default(); 2];
+        let end = p.judge.holds()[0].end;
+        let mut f = head - 48_000;
+        while f < 200_000 {
+            if f >= head && f - 533 < head {
+                p.shoot(head, Hand::Right, look(a(p.judge.position(&p.judge.targets()[0], head))), 0.0, &mut cues);
+            }
+            let held = f >= head && f < end + 2_000;
+            hands[1] = look(a(p.judge.hold_cursor(&p.judge.holds()[0], f)));
+            p.hold_input(f, [false, held], &hands, [None, None]);
+            p.update(f, f as f64 / RATE as f64, &mut cues);
+            f += 533;
+        }
+        assert!(p.finished());
+        assert_eq!((p.score.holds_broken, p.score.ticks_dropped), (0, 0), "{:?}", p.score);
+        assert!(p.score.ticks_held >= 2, "{:?}", p.score);
+        // Aim samples go to the judge late_grace late, each with its own frame.
+        let aims: Vec<i64> = p.replay.inputs.iter().filter(|i| i.kind == InputKind::Aim).map(|i| i.frame).collect();
+        assert!(aims.len() > 20 && aims.windows(2).all(|w| w[1] - w[0] == 533), "{aims:?}");
+        let (back, _) = p.replay.play_back(&chart).unwrap();
+        assert_eq!(back.score, p.score.score, "replay reproduces the run");
     }
 
     #[test]
