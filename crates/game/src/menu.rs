@@ -1013,6 +1013,13 @@ impl FrontEnd {
         }
     }
 
+    /// Time without input samples cannot count towards deleting a slot
+    /// or repeating a settings change. Resume requires a fresh press.
+    pub fn cancel_holds(&mut self) {
+        self.hold = None;
+        self.repeat = [None; 2];
+    }
+
     /// Discard an interrupted timing sample set. Returning to the title
     /// also persists any offset already accepted in the previous step.
     pub fn interrupt_calibration(&mut self, cmds: &mut Vec<Command>) {
@@ -4036,6 +4043,12 @@ mod tests {
         for i in 0..300 {
             d.frame(hold(if i == 60 { card } else { bin }, false));
         }
+        assert_eq!(d.take(), vec![]);
+        // Suspension can skip all input samples until after the deadline.
+        d.frame(hold(bin, true));
+        d.fe.cancel_holds();
+        d.t += players::CLEAR_HOLD_SECS;
+        d.frame(hold(bin, false));
         assert_eq!(d.take(), vec![]);
         // Held: once, after its time.
         let t0 = d.t;

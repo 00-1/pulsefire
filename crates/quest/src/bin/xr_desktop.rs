@@ -75,7 +75,7 @@ fn main() {
                     // for a busy runner: its GPU is software.
                     need(paced(&r.pace), PACED);
                     need((0.0..12.0).contains(&r.median_ms), "median timing error within one 90 Hz frame");
-                    need(r.pace.edge_ms > 0.0 && r.pace.edge_ms < 25.0, "trigger to display within two frames");
+                    need(r.pace.edge_ms > 0.0 && r.pace.edge_ms < 25.0, "latest median trigger to predicted display below 25 ms");
                 } else if polled {
                     need(r.median_ms.abs() < 8.0, "median timing error under 8 ms");
                 } else {
@@ -140,7 +140,7 @@ fn first_launch(data: std::path::PathBuf, fast: bool) -> Vec<String> {
     need(r.clock_step_ms < 2.0, "steady song clock");
     if fast {
         need(paced(&r.pace), PACED);
-        need(r.pace.edge_ms > 0.0 && r.pace.edge_ms < 25.0, "trigger to display within two frames");
+        need(r.pace.edge_ms > 0.0 && r.pace.edge_ms < 25.0, "latest median trigger to predicted display below 25 ms");
     }
 
     // What the next launch would load.

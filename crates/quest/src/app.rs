@@ -878,6 +878,7 @@ impl App {
     }
 
     pub fn suspend(&mut self, host: &mut dyn Host) {
+        self.fe.cancel_holds();
         self.pause(host);
         self.fe.interrupt_calibration(&mut self.cmds);
         self.run_commands(host, [0.0, 1.6, 0.0]);
