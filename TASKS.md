@@ -1,6 +1,5 @@
 # Tasks
 ## Todo
-- [ ] Quest section practice performance · time Play replacement (including drop) at loop boundaries on Expert at 120 Hz. Compare wrap frames with steady CPU p99 and the 8.33 ms frame budget. Reuse buffers if needed.
 - [ ] Quest audio clock · instrument source changes with the difference between old and new anchors at the same monotonic time. Measure jumps on speakers, wired and Bluetooth, including a section wrap. The synthetic <1 ms result does not bound device jitter.
 - [ ] Owner on headset: SETTINGS INPUT OFFSET +80 ms, REFRESH 120, play a hold-heavy Hard chart and deliberately aim off a hold: it must break (before the fix the aim queue starved and holds never broke by aim at large offsets). Then pause twice quickly after RESUME: the song must restart from the same beat both times.
 - [ ] Owner on headset: watch a saved best (REPLAY): is the grey gaze ring (where you looked) useful or noise; does it stay behind targets?
@@ -38,6 +37,7 @@
 - [ ] Owner on headset (lifecycle): during a song press Home, then return; open the system menu with the trigger held, then close it; take the headset off mid-song for 10 s, then put it back on. Each time the song should be on the pause menu (never auto-resumed), with no shot fired on return. Send the `session state` logcat lines for each.
 - [ ] Owner on headset (audio faults): force a stall if possible (or unplug/replug a USB-C DAC repeatedly mid-song): the pause screen should say AUDIO LOST; after giving up it says NO AUDIO, and RETRY should bring sound back (logcat `audio retry`). Say whether RETRY ever fails to recover.
 ## In progress
+- [ ] Claude worker 6 (2026-12-18) — Quest section practice performance · time Play replacement (including drop) at loop boundaries on Expert at 120 Hz. Compare wrap frames with steady CPU p99 and the 8.33 ms frame budget. Reuse buffers if needed.
 - [ ] Claude worker 5 (2026-12-18) — Quest watch: feed recorded inputs in frame order (buffered releases vs aim samples).
 - [ ] Claude worker 4 (2026-12-18) — Section practice follow-ups: per-section practice best (dim, no stars) on the SECTION chip; softer loop wrap (music fades over the tail beat).
 - [ ] Claude worker 3 (2026-12-18) — Resume/start count-in: sample-accurate metronome clicks on the 4 count-in beats (mixer) and a shrinking ring that lands on the re-entry beat; GDD §7 pause text updated to match.
