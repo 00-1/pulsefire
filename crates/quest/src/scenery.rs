@@ -109,6 +109,10 @@ pub fn skyline(scene: &mut Scene, theme: u8, c: &Tone) {
         5 => coils(scene, c),
         6 => ribs(scene, c),
         7 => slabs(scene, c),
+        8 => moths(scene, c),
+        9 => masts(scene, c),
+        10 => turbines(scene, c),
+        11 => city(scene, c),
         _ => monoliths(scene, c),
     }
 }
@@ -295,10 +299,143 @@ fn slabs(scene: &mut Scene, c: &Tone) {
     }
 }
 
+/// Moth Parade: tall street lamps, each circled by flapping moths.
+fn moths(scene: &mut Scene, c: &Tone) {
+    const LAMPS: u32 = 12;
+    for k in 0..LAMPS {
+        let (ang, [x, z]) = spot(k, LAMPS, 19.0);
+        // Heads hang above the target field (26 degrees is 10.9 m here).
+        let h = 12.5 + 2.5 * hash01(k * 31 + 7);
+        let q = yaw(-ang);
+        scene.push(MeshId::Cube, [x, h * 0.5, z], [0.22, h, 0.22], q, rgba(c.body, 0.12));
+        scene.push(MeshId::Cube, [x, 0.3, z], [0.9, 0.6, 0.9], q, rgba(c.body, 0.08));
+        let head = [x, h + 0.5, z];
+        scene.push(MeshId::Spike, head, [0.55, 0.8, 0.55], q, rgba(c.accent.map(|v| v * 0.8), 0.25 + 0.45 * c.kick));
+        glow(scene, EYE, head, 2.4, c.accent, 0.14 + 0.26 * c.kick, false);
+        for j in 0..3u32 {
+            let s = k * 3 + j;
+            // Once round the lamp every 16 beats, half of them the other way.
+            let way = if s % 2 == 0 { 1.0 } else { -1.0 };
+            let turn = way * (c.beat / 16.0 + hash01(s * 17 + 4)) * std::f32::consts::TAU;
+            let r = 1.5 + 1.1 * hash01(s * 5 + 3);
+            let lift = 0.9 * (hash01(s * 7 + 6) - 0.5) + 0.25 * (turn * 3.0).sin();
+            let p = [head[0] + r * turn.sin(), head[1] + lift, head[2] + r * turn.cos()];
+            let body = yaw(turn + if way > 0.0 { 0.0 } else { std::f32::consts::PI });
+            // Two flaps a beat.
+            let flap = 0.5 + 0.45 * (c.beat * 2.0 * std::f32::consts::TAU + s as f32).sin();
+            for side in [-1.0f32, 1.0] {
+                let wing = math::quat_mul(body, math::quat_axis_angle([0.0, 0.0, 1.0], side * flap));
+                let off = math::quat_rotate(wing, [side * 0.28, 0.0, 0.0]);
+                scene.push(MeshId::Gem, [p[0] + off[0], p[1] + off[1], p[2] + off[2]], [0.28, 0.03, 0.2], wing, rgba(c.rim, 0.25 + 0.35 * c.kick));
+            }
+        }
+    }
+}
+
+/// Salt Radio: lattice masts whose tops send flat rings up into the sky.
+fn masts(scene: &mut Scene, c: &Tone) {
+    let flat = math::quat_axis_angle([1.0, 0.0, 0.0], std::f32::consts::FRAC_PI_2);
+    const MASTS: u32 = 10;
+    const FLOORS: u32 = 5;
+    for k in 0..MASTS {
+        let (ang, [x, z]) = spot(k, MASTS, 22.0);
+        let h = 13.0 + 3.0 * hash01(k * 31 + 7);
+        let (tx, tz) = (ang.cos(), ang.sin());
+        // A leg to each side, meeting at the top, with rungs and braces.
+        let at = |side: f32, u: f32| {
+            let w = side * 1.5 * (1.0 - u);
+            [x + tx * w, h * u, z + tz * w]
+        };
+        for side in [-1.0, 1.0] {
+            line(scene, at(side, 0.0), at(side, 1.0), 0.16, rgba(c.body, 0.16));
+        }
+        for j in 0..FLOORS {
+            let (u, v) = (j as f32 / FLOORS as f32, (j + 1) as f32 / FLOORS as f32);
+            let side = if j % 2 == 0 { 1.0 } else { -1.0 };
+            line(scene, at(side, u), at(-side, v), 0.09, rgba(c.body, 0.14));
+            // The kick climbs the mast floor by floor, fading.
+            line(scene, at(-1.0, v), at(1.0, v), 0.1, rgba(c.rim, 0.2 + 0.6 * c.kick * (1.0 - 0.12 * j as f32)));
+        }
+        scene.push(MeshId::Cube, [x, h + 0.9, z], [0.08, 1.8, 0.08], yaw(-ang), rgba(c.accent, 0.3 + 0.6 * c.kick));
+        // Level rings, seen edge on: nothing like a target's timing ring.
+        for j in 0..3u32 {
+            let u = (c.beat / 8.0 + (j as f32 + hash01(k * 3 + 2)) / 3.0).fract();
+            let r = 0.4 + 2.8 * u;
+            scene.push(MeshId::Ring, [x, h + 1.8 + 2.2 * u, z], [r, r, 1.0], flat, rgba(c.accent.map(|v| v * (1.0 - u)), 0.45 * (1.0 - u)));
+        }
+    }
+}
+
+/// Second Wind: wind turbines that turn with the beat, so they speed up
+/// when the song does, over low hills.
+fn turbines(scene: &mut Scene, c: &Tone) {
+    for k in 0..9 {
+        let (ang, [x, z]) = spot(k, 9, 31.0);
+        let h = 2.0 + 2.5 * hash01(k * 37 + 5);
+        scene.push(MeshId::Gem, [x, -0.6, z], [10.0, h, 5.0], yaw(-ang), rgba(c.body, 0.05));
+    }
+    const TURBINES: u32 = 11;
+    for k in 0..TURBINES {
+        let (ang, [x, z]) = spot(k, TURBINES, 21.0 + 3.0 * hash01(k * 11 + 3));
+        let h = 9.5 + 4.0 * hash01(k * 31 + 7);
+        let q = yaw(-ang);
+        scene.push(MeshId::Cube, [x, h * 0.5, z], [0.4, h, 0.4], q, rgba(c.body, 0.13));
+        // The rotor stands a little in front of its tower.
+        let s = 1.0 - 0.5 / 21.0;
+        let hub = [x * s, h, z * s];
+        scene.push(MeshId::Cube, hub, [0.55, 0.55, 0.9], q, rgba(c.body, 0.2));
+        // A third of a turn, one blade to the next, every four beats.
+        let spin = (c.beat / 12.0 + hash01(k * 13 + 1)) * std::f32::consts::TAU;
+        for j in 0..3 {
+            let a = spin + j as f32 * std::f32::consts::TAU / 3.0;
+            let roll = math::quat_mul(q, math::quat_axis_angle([0.0, 0.0, 1.0], a));
+            let mid = math::quat_rotate(roll, [0.0, 2.1, 0.0]);
+            let tip = math::quat_rotate(roll, [0.0, 3.9, 0.0]);
+            scene.push(MeshId::Cube, [hub[0] + mid[0], hub[1] + mid[1], hub[2] + mid[2]], [0.3, 4.2, 0.08], roll, rgba(c.rim.map(|v| v * 0.8), 0.14 + 0.2 * c.kick));
+            scene.push(MeshId::Cube, [hub[0] + tip[0], hub[1] + tip[1], hub[2] + tip[2]], [0.32, 0.6, 0.1], roll, rgba(c.accent, 0.3 + 0.6 * c.kick));
+        }
+    }
+}
+
+/// Night Courier: a city whose lit floors climb with the beat, and couriers'
+/// light trails along the streets.
+fn city(scene: &mut Scene, c: &Tone) {
+    const FLOORS: u32 = 6;
+    for k in 0..20 {
+        let (ang, [x, z]) = spot(k, 20, 18.0 + 7.0 * hash01(k * 11 + 3));
+        let h = 6.0 + 8.0 * hash01(k * 31 + 7);
+        let (w, d) = (2.2 + 1.2 * hash01(k * 5 + 2), 1.6);
+        let q = yaw(-ang);
+        scene.push(MeshId::Cube, [x, h * 0.5, z], [w, h, d], q, rgba(c.body, 0.05));
+        let lit = (c.beat.floor() as i64 + i64::from(k) * 5).rem_euclid(i64::from(FLOORS)) as u32;
+        for j in 0..FLOORS {
+            // Dark windows here and there.
+            if hash01(k * 41 + j * 7) < 0.25 {
+                continue;
+            }
+            let y = h * (0.14 + 0.15 * j as f32);
+            let (col, on) = if j == lit { (c.accent, 0.35 + 0.65 * c.kick) } else { (c.rim, 0.10 + 0.15 * c.kick) };
+            let part = 0.45 + 0.5 * hash01(k * 3 + j * 19);
+            scene.push(MeshId::Cube, [x, y, z], [w * part, h * 0.035, d + 0.06], q, rgba(col, on));
+        }
+    }
+    for k in 0..6u32 {
+        // Half a lap of the block every 32 beats, low and far: no sense of
+        // moving oneself.
+        let way = if k % 2 == 0 { 1.0 } else { -1.0 };
+        let a = way * (c.beat / 64.0 + k as f32 / 6.0) * std::f32::consts::TAU;
+        let r = 14.0 + 0.6 * k as f32;
+        let at = |a: f32| [a.sin() * r, 0.35, -a.cos() * r];
+        beam(scene, EYE, at(a), at(a + 0.22), 0.16, c.accent, 0.45 + 0.4 * c.kick);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::game::SCENE_RESERVE;
+
+    const THEMES: u8 = 12;
 
     fn draw(theme: u8, beat: f32, kick: f32) -> Scene {
         let mut s = Scene::default();
@@ -310,7 +447,7 @@ mod tests {
 
     #[test]
     fn every_theme_stays_clear_of_the_player_and_within_budget() {
-        for theme in 0..8 {
+        for theme in 0..THEMES {
             for beat in [0.0, 0.7, 13.2, 500.5] {
                 let s = draw(theme, beat, 1.0);
                 for (m, list) in s.lists.iter().enumerate() {
@@ -334,7 +471,7 @@ mod tests {
     fn themes_differ_and_flash_with_the_kick_but_hold_still_with_the_beat() {
         let shapes = |s: &Scene| s.lists.iter().map(Vec::len).collect::<Vec<_>>();
         let light = |s: &Scene| s.lists.iter().flatten().map(|i| i.color[3]).sum::<f32>();
-        for theme in 0..8 {
+        for theme in 0..THEMES {
             assert!(light(&draw(theme, 1.0, 1.0)) > light(&draw(theme, 1.0, 0.0)) + 1.0, "theme {theme}");
             assert_eq!(draw(theme, 0.0, 0.0).lists, draw(theme, 0.0, 0.0).lists);
             for other in 0..theme {

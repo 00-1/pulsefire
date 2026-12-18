@@ -13,6 +13,8 @@ pub struct SongInfo {
     pub id: &'static str,
     pub title: &'static str,
     pub bpm: f32,
+    /// Fastest tempo: above `bpm` when the song speeds up.
+    pub top_bpm: f32,
     pub secs: u32,
     pub unlock_stars: u32,
     pub tutorial: bool,
@@ -346,6 +348,7 @@ pub(crate) mod tests {
             id,
             title,
             bpm,
+            top_bpm: bpm,
             secs: 150,
             unlock_stars,
             tutorial,

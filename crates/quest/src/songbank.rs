@@ -115,6 +115,25 @@ impl Prepared {
         }
     }
 
+    /// Song frame of beat `b`. Beats before the song keep its opening tempo.
+    pub fn beat_frame(&self, b: i64, rate: u32) -> i64 {
+        if b >= 0 {
+            self.tempo.tick_to_frame(b as u64 * u64::from(PPQ), rate)
+        } else {
+            b * self.beat_frames(rate)
+        }
+    }
+
+    /// The beat sounding at song frame `frame` (0 before the song).
+    pub fn beat_index(&self, frame: i64, rate: u32) -> i64 {
+        let mut b = self.tempo.beat_at_seconds(frame.max(0) as f64 / f64::from(rate)) as i64 + 1;
+        // Beat frames are rounded: settle on the last one at or before.
+        while b > 0 && self.beat_frame(b, rate) > frame {
+            b -= 1;
+        }
+        b
+    }
+
     /// Frames in one beat at the song's base tempo.
     pub fn beat_frames(&self, rate: u32) -> i64 {
         (60.0 / self.bpm * f64::from(rate)) as i64

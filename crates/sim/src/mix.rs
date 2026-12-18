@@ -10,7 +10,7 @@
 //!   of every drop, per band (a sound pokes through if it beats the music in
 //!   at least one band).
 
-use super::{Mixer, SfxQueue, Song, CATALOGUE, RATE};
+use super::{per_song, Mixer, SfxQueue, Song, CATALOGUE, RATE};
 use pulsefire_audio::queue::SfxCmd;
 use pulsefire_audio::song::{Section, MUSIC_LUFS};
 use pulsefire_audio::synth::{Instr, Patch, Sfx};
@@ -279,7 +279,7 @@ pub fn append(report: &mut String) -> Vec<String> {
     let mut rows = Vec::new();
     // Music-only band p90 in drops, per song.
     let mut drops = Vec::new();
-    for spec in CATALOGUE {
+    for (spec, all, drop, drums) in per_song(|spec| {
         let song = Song::generate(spec);
         let mut mixer = Mixer::new(RATE, Arc::new(SfxQueue::new()));
         mixer.load(Arc::from(song.compile(RATE)), 0);
@@ -305,6 +305,9 @@ pub fn append(report: &mut String) -> Vec<String> {
                 frame += n;
             }
         }
+        let drums = drum_peak_db(&spec, &song);
+        (spec, all, drop, drums)
+    }) {
         let lufs = all.integrated();
         if (lufs - MUSIC_LUFS).abs() > LEVEL_TOLERANCE_LU {
             failures.push(format!(
@@ -315,7 +318,7 @@ pub fn append(report: &mut String) -> Vec<String> {
             ));
         }
         rows.push((spec.title, lufs, drop.integrated(), all.balance(), all.correlation()));
-        drops.push((spec.title, drop.band_p90(), drum_peak_db(&spec, &song)));
+        drops.push((spec.title, drop.band_p90(), drums));
     }
     let median = |mut v: Vec<f64>| {
         v.sort_by(f64::total_cmp);

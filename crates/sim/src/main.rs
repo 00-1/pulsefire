@@ -2,12 +2,13 @@
 //! render and mixer timing for CI artifacts.
 
 use pulsefire_audio::mixer::Mixer;
-use pulsefire_audio::song::{Song, CATALOGUE};
+use pulsefire_audio::song::{Song, SongSpec, CATALOGUE};
 use pulsefire_audio::wav::write_wav;
 use pulsefire_audio::SfxQueue;
 use pulsefire_core::chart::Difficulty;
 use pulsefire_sim::{play, Bot};
 use std::fmt::Write as _;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -15,6 +16,29 @@ mod mix;
 mod qa;
 
 const RATE: u32 = 48_000;
+
+/// `f` for every song, in setlist order, on up to four threads.
+fn per_song<T: Send>(f: impl Fn(SongSpec) -> T + Sync) -> Vec<T> {
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(4));
+    let next = AtomicUsize::new(0);
+    let mut out: Vec<(usize, T)> = std::thread::scope(|s| {
+        let workers: Vec<_> = (0..threads)
+            .map(|_| {
+                s.spawn(|| {
+                    let mut done = Vec::new();
+                    loop {
+                        let i = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(spec) = CATALOGUE.get(i) else { return done };
+                        done.push((i, f(*spec)));
+                    }
+                })
+            })
+            .collect();
+        workers.into_iter().flat_map(|w| w.join().expect("song worker")).collect()
+    });
+    out.sort_by_key(|(i, _)| *i);
+    out.into_iter().map(|(_, t)| t).collect()
+}
 
 fn main() {
     let out = std::path::PathBuf::from(std::env::args().nth(1).unwrap_or_else(|| "target/sim-out".into()));
@@ -24,7 +48,8 @@ fn main() {
     let _ = writeln!(report, "| song | bpm | length | difficulty | notes | perfect bot | good bot | novice bot |");
     let _ = writeln!(report, "|---|---|---|---|---|---|---|---|");
     let mut flow = String::from(pulsefire_audio::flow::HEADER);
-    for spec in CATALOGUE {
+    for (rows, flows) in per_song(|spec| {
+        let (mut report, mut flow) = (String::new(), String::new());
         let song = Song::generate(spec);
         for d in Difficulty::ALL {
             // The chart the game plays: an authored override when one fits.
@@ -52,6 +77,10 @@ fn main() {
                 res.join(" | ")
             );
         }
+        (report, flow)
+    }) {
+        report.push_str(&rows);
+        flow.push_str(&flows);
     }
 
     report.push_str(&flow);

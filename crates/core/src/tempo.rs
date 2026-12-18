@@ -135,16 +135,10 @@ impl TempoMap {
     /// Fractional beat position (quarter notes) at a song time in seconds.
     /// Used for visuals (pulsing to the beat), not for judgement.
     pub fn beat_at_seconds(&self, secs: f64) -> f64 {
-        let mut beat_base = 0.0;
-        let mut cur = &self.segs[0];
-        for s in &self.segs[1..] {
-            let start = s.num as f64 / s.den as f64;
-            if secs < start {
-                break;
-            }
-            cur = s;
-        }
-        beat_base += cur.tick as f64 / PPQ as f64;
+        // Binary search: a shuffled song has hundreds of segments.
+        let i = self.segs.partition_point(|s| s.num as f64 / s.den as f64 <= secs);
+        let cur = &self.segs[i.saturating_sub(1)];
+        let beat_base = cur.tick as f64 / PPQ as f64;
         let start = cur.num as f64 / cur.den as f64;
         beat_base + (secs - start) * (cur.bpm_milli as f64 / 1000.0) / 60.0
     }

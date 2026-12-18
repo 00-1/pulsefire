@@ -58,6 +58,10 @@ pub enum Groove {
     Broken,
     /// Both half-bar beats, with 16th pushes between them.
     Funk,
+    /// Four-on-the-floor under an off-beat 3+3+2 snare.
+    Dembow,
+    /// Two-step break: kicks on 1 and the push after 3, ghosted snares.
+    Breakbeat,
 }
 
 /// A four-bar melody in scale degrees from the lead's root, written against
@@ -185,6 +189,55 @@ const PARALLAX_ENGINE: Style = Style {
     bass: &[(1, 0, 1), (2, 0, 1), (3, 0, 1), (5, 0, 1), (6, 0, 1), (7, 0, 1), (9, 0, 1), (10, 0, 1), (11, 0, 1), (13, 0, 1), (14, 0, 1), (15, 7, 1)],
 };
 
+const MOTH_PARADE: Style = Style {
+    // Mixolydian I bVII IV I over a walking bass. Shuffled: even steps only.
+    chords: [0, 6, 3, 0],
+    verse: [3, 0, 6, 4],
+    hook: Hook([
+        &[(0, 4, 2), (2, 2, 2), (4, 4, 4), (8, 5, 2), (10, 4, 2), (12, 2, 4)],
+        &[(0, 6, 2), (2, 3, 2), (4, 6, 4), (8, 5, 2), (10, 3, 2), (12, 1, 4)],
+        &[(0, 5, 2), (2, 3, 2), (4, 5, 4), (8, 7, 4), (12, 5, 2), (14, 4, 2)],
+        &[(0, 4, 6), (8, 2, 2), (10, 1, 2), (12, 0, 4)],
+    ]),
+    bass: &[(0, 0, 4), (4, 2, 4), (8, 4, 4), (12, 5, 2), (14, 4, 2)],
+};
+const SALT_RADIO: Style = Style {
+    // i VII VI VII, the tune on the drums' 3+3+2.
+    chords: [0, 6, 5, 6],
+    verse: [3, 0, 5, 4],
+    hook: Hook([
+        &[(0, 4, 3), (3, 4, 3), (6, 2, 2), (8, 0, 3), (11, 2, 3), (14, 4, 2)],
+        &[(0, 3, 3), (3, 3, 3), (6, 1, 2), (8, -1, 6)],
+        &[(0, 2, 3), (3, 5, 3), (6, 4, 2), (8, 2, 3), (11, 0, 3), (14, 2, 2)],
+        &[(0, 3, 3), (3, 1, 3), (6, 3, 2), (8, 4, 3), (11, 6, 3)],
+    ]),
+    bass: &[(0, 0, 3), (3, 0, 3), (6, 4, 2), (8, 0, 3), (11, 0, 3), (14, 4, 2)],
+};
+const SECOND_WIND: Style = Style {
+    // IV I V vi, climbing.
+    chords: [3, 0, 4, 5],
+    verse: [5, 3, 0, 4],
+    hook: Hook([
+        &[(0, 5, 3), (3, 4, 1), (4, 3, 2), (6, 5, 2), (8, 7, 6), (14, 5, 2)],
+        &[(0, 4, 3), (3, 2, 1), (4, 0, 2), (6, 2, 2), (8, 4, 8)],
+        &[(0, 4, 3), (3, 6, 1), (4, 8, 4), (8, 6, 2), (10, 4, 2), (12, 6, 4)],
+        &[(0, 7, 3), (3, 5, 1), (4, 7, 2), (6, 9, 4), (10, 8, 2), (12, 7, 4)],
+    ]),
+    bass: &[(0, 0, 3), (3, 0, 1), (6, 0, 2), (8, 4, 2), (10, 7, 2), (12, 4, 2), (14, 0, 2)],
+};
+const NIGHT_COURIER: Style = Style {
+    // VI VII i i: long bell notes over a fast break.
+    chords: [5, 6, 0, 0],
+    verse: [3, 3, 5, 6],
+    hook: Hook([
+        &[(0, 2, 6), (6, 0, 2), (8, 2, 4), (12, 4, 4)],
+        &[(0, 3, 6), (6, 1, 2), (8, 3, 4), (12, 6, 4)],
+        &[(0, 7, 6), (6, 4, 2), (8, 2, 4), (12, 4, 2), (14, 6, 2)],
+        &[(0, 4, 10), (10, 2, 2), (12, 0, 4)],
+    ]),
+    bass: &[(0, 0, 6), (6, 0, 2), (10, 0, 4), (14, 4, 2)],
+};
+
 #[derive(Clone, Copy, Debug)]
 pub struct SongSpec {
     pub id: &'static str,
@@ -195,8 +248,13 @@ pub struct SongSpec {
     pub root: u8,
     pub scale: Scale,
     pub sections: &'static [(Section, u32)],
-    /// (bar, bpm*1000) tempo changes after bar 0.
+    /// (bar, bpm*1000) tempo changes after bar 0. The echo time is fixed for
+    /// a song, so pick tempi that keep it on the grid (see Second Wind).
     pub tempo_changes: &'static [(u32, u32)],
+    /// Triplet shuffle: the first eighth of every beat lasts twice the
+    /// second. It lives in the tempo map, so ticks, charts and beats are as
+    /// in a straight song. Such a song has no 16ths and no tempo changes.
+    pub swing: bool,
     pub lead: Instr,
     /// Backbeat voice: `Snare` or `Clap`.
     pub snare: Instr,
@@ -219,6 +277,13 @@ const TUTORIAL: &[(Section, u32)] = &[(Intro, 4), (Build, 4), (Drop, 8), (Break,
 const T60: &[(Section, u32)] = &[(Intro, 4), (Build, 4), (Verse, 8), (Drop, 16), (Break, 8), (Build, 4), (Drop, 12), (Outro, 4)];
 const T72: &[(Section, u32)] = &[(Intro, 8), (Build, 8), (Verse, 8), (Drop, 16), (Break, 8), (Build, 4), (Drop, 16), (Outro, 4)];
 const T84: &[(Section, u32)] = &[(Intro, 8), (Build, 8), (Verse, 16), (Drop, 16), (Break, 8), (Build, 4), (Drop, 16), (Outro, 8)];
+const PARADE: &[(Section, u32)] = &[(Intro, 4), (Verse, 8), (Build, 4), (Drop, 16), (Break, 8), (Verse, 8), (Build, 4), (Drop, 16), (Outro, 4)];
+const RADIO: &[(Section, u32)] = &[(Intro, 8), (Drop, 8), (Verse, 8), (Build, 4), (Drop, 16), (Break, 8), (Build, 4), (Drop, 12), (Outro, 4)];
+/// Second Wind changes tempo where its last drop starts.
+const WIND: &[(Section, u32)] = &[(Intro, 4), (Verse, 8), (Build, 4), (Drop, 12), (Break, 8), (Build, 4), (Drop, 24), (Outro, 8)];
+const WIND_SHIFT: u32 = 40;
+const COURIER: &[(Section, u32)] =
+    &[(Intro, 8), (Build, 8), (Drop, 16), (Verse, 16), (Build, 4), (Drop, 16), (Break, 8), (Build, 4), (Drop, 16), (Outro, 8)];
 
 const fn spec(
     id: &'static str,
@@ -244,6 +309,7 @@ const fn spec(
         scale,
         sections,
         tempo_changes: &[],
+        swing: false,
         lead,
         snare,
         bass,
@@ -266,7 +332,7 @@ pub const MUSIC_LUFS: f64 = -15.0;
 /// measured offline by the sim (`crates/sim/src/mix.rs`), which fails CI if
 /// a song drifts more than 0.5 LU from the target. Re-measure after changing
 /// a generator or voice: the sim prints the trim each song needs.
-const MUSIC_TRIM_DB: [(&str, f32); 8] = [
+const MUSIC_TRIM_DB: [(&str, f32); 12] = [
     ("first-light", -0.2),
     ("glasswork", -1.7),
     ("ember-relay", -1.3),
@@ -275,6 +341,10 @@ const MUSIC_TRIM_DB: [(&str, f32); 8] = [
     ("copper-circuit", -1.3),
     ("undertow", -1.8),
     ("parallax-engine", -2.0),
+    ("moth-parade", -1.5),
+    ("salt-radio", -2.1),
+    ("second-wind", -1.5),
+    ("night-courier", -2.7),
 ];
 
 impl SongSpec {
@@ -289,6 +359,30 @@ impl SongSpec {
         if self.root + 36 <= 72 { self.root + 36 } else { self.root + 24 }
     }
 
+    pub fn bars(&self) -> u32 {
+        self.sections.iter().map(|s| s.1).sum()
+    }
+
+    /// The song's tempo map at full speed, through its ending bar.
+    pub fn tempo_map(&self) -> TempoMap {
+        let mut changes = vec![TempoChange { tick: 0, bpm_milli: self.bpm_milli }];
+        if self.swing {
+            // 2:1 eighths: three quarters of the tempo, then one and a half.
+            let eighths = u64::from(self.bars() + 1) * 8;
+            changes = (0..eighths)
+                .map(|i| TempoChange { tick: i * BEAT / 2, bpm_milli: if i % 2 == 0 { self.bpm_milli * 3 / 4 } else { self.bpm_milli * 3 / 2 } })
+                .chain([TempoChange { tick: eighths * BEAT / 2, bpm_milli: self.bpm_milli }])
+                .collect();
+        }
+        changes.extend(self.tempo_changes.iter().map(|&(bar, bpm)| TempoChange { tick: u64::from(bar) * BAR, bpm_milli: bpm }));
+        TempoMap::new(&changes).expect("catalogue tempo map is valid")
+    }
+
+    /// Fastest tempo the song reaches, BPM * 1000.
+    pub fn top_bpm_milli(&self) -> u32 {
+        self.tempo_changes.iter().map(|c| c.1).fold(self.bpm_milli, u32::max)
+    }
+
     /// Linear music gain for [`Self::music_trim_db`].
     pub fn music_trim(&self) -> f32 {
         10f32.powf(self.music_trim_db() / 20.0)
@@ -296,7 +390,7 @@ impl SongSpec {
 }
 
 /// The built-in setlist (GAME_DESIGN §6), tutorial first, then unlock order.
-pub const CATALOGUE: [SongSpec; 8] = [
+pub const CATALOGUE: [SongSpec; 12] = [
     // (lead, backbeat, bass, arps)
     spec("first-light", "First Light", 90, 0, 36, Scale::Major, TUTORIAL, (Instr::Pluck, Instr::Clap, Instr::Bass, false), Groove::Straight, false, 0, FIRST_LIGHT),
     spec("glasswork", "Glasswork", 100, 1, 38, Scale::Minor, T60, (Instr::Bell, Instr::Snare, Instr::Bass, true), Groove::Straight, false, 0, GLASSWORK),
@@ -306,6 +400,12 @@ pub const CATALOGUE: [SongSpec; 8] = [
     spec("copper-circuit", "Copper Circuit", 132, 5, 31, Scale::Dorian, T84, (Instr::Bell, Instr::Clap, Instr::Bass, false), Groove::Funk, true, 8, COPPER_CIRCUIT),
     spec("undertow", "Undertow", 145, 6, 37, Scale::Minor, T84, (Instr::Lead, Instr::Snare, Instr::Reese, false), Groove::Broken, false, 13, UNDERTOW),
     spec("parallax-engine", "Parallax Engine", 160, 7, 35, Scale::Phrygian, T84, (Instr::Lead, Instr::Snare, Instr::Bass, true), Groove::Straight, true, 19, PARALLAX_ENGINE),
+    SongSpec { swing: true, ..spec("moth-parade", "Moth Parade", 112, 8, 34, Scale::Mixolydian, PARADE, (Instr::Pulse, Instr::Clap, Instr::Bass, false), Groove::Straight, false, 26, MOTH_PARADE) },
+    spec("salt-radio", "Salt Radio", 104, 9, 40, Scale::Minor, RADIO, (Instr::Pluck, Instr::Snare, Instr::Bass, false), Groove::Dembow, false, 34, SALT_RADIO),
+    // 105 to 140 is 3:4, so the echo (a dotted eighth of the first tempo)
+    // is exactly a beat of the second: it carries the old pulse into the new.
+    SongSpec { tempo_changes: &[(WIND_SHIFT, 140_000)], ..spec("second-wind", "Second Wind", 105, 10, 38, Scale::Major, WIND, (Instr::Lead, Instr::Clap, Instr::Bass, true), Groove::Straight, true, 42, SECOND_WIND) },
+    spec("night-courier", "Night Courier", 174, 11, 30, Scale::Minor, COURIER, (Instr::Bell, Instr::Snare, Instr::Reese, false), Groove::Breakbeat, false, 52, NIGHT_COURIER),
 ];
 
 /// Metronome clicks for calibration (`pulsefire_core::calibration`): one
@@ -402,21 +502,23 @@ fn kick_steps(g: Groove, variant: u32) -> &'static [u64] {
         (Groove::Broken, _) => &[0, 3, 8, 11],
         (Groove::Funk, 0) => &[0, 6, 8, 14],
         (Groove::Funk, _) => &[0, 3, 8, 10],
+        (Groove::Dembow, _) => &[0, 4, 8, 12],
+        (Groove::Breakbeat, 0) => &[0, 10],
+        (Groove::Breakbeat, _) => &[0, 2, 10],
     }
 }
 
 fn snare_steps(g: Groove) -> &'static [u64] {
     match g {
         Groove::HalfTime => &[8],
+        Groove::Dembow => &[3, 6, 11, 14],
         _ => &[4, 12],
     }
 }
 
 impl Song {
     pub fn generate(spec: SongSpec) -> Song {
-        let mut changes = vec![TempoChange { tick: 0, bpm_milli: spec.bpm_milli }];
-        changes.extend(spec.tempo_changes.iter().map(|&(bar, bpm)| TempoChange { tick: u64::from(bar) * BAR, bpm_milli: bpm }));
-        let tempo = TempoMap::new(&changes).expect("catalogue tempo map is valid");
+        let tempo = spec.tempo_map();
 
         let bar_sections: Vec<Section> = spec.sections.iter().flat_map(|&(s, n)| std::iter::repeat(s).take(n as usize)).collect();
         let bars = bar_sections.len() as u32;
@@ -427,7 +529,11 @@ impl Song {
         let lead_root = spec.lead_root();
         let snare = spec.snare;
         let bass = spec.bass;
-        let arp_voice = if lead == Instr::Pulse { Instr::Pulse } else { Instr::Pluck };
+        let total_drops = spec.sections.iter().filter(|s| s.0 == Drop).count() as u32;
+        // The shuffle has no 16ths to give: fast layers run in eighths.
+        let fast = if spec.swing { BEAT / 2 } else { S16 };
+        // Arps never share the lead's voice unless both are pulses.
+        let arp_voice = if matches!(lead, Instr::Pulse | Instr::Pluck) && !spec.tutorial { Instr::Pulse } else { Instr::Pluck };
 
         let mut ev = Vec::new();
         let mut push = |tick: u64, instr: Instr, note: u8, vel: f32, len: u64, section: Section, salience: u8| {
@@ -451,7 +557,7 @@ impl Song {
             // The last bar of every eight in a verse or drop ends in a fill.
             let fill = matches!(sec, Drop | Verse) && bar_in_sec % 8 == 7;
             // The last drop is the lift: harmony, fuller hats and arps.
-            let lift = sec == Drop && drops > 1;
+            let lift = sec == Drop && drops > 1 && drops == total_drops;
             let t0 = u64::from(b) * BAR;
             // Phrases count from their section, so every section opens on its
             // progression's first chord.
@@ -496,7 +602,7 @@ impl Song {
                 }
                 if sec != Outro {
                     let sixteenths = sec == Drop && (spec.hats16 || (lift && bar_in_sec >= 8));
-                    let step = if sixteenths { S16 } else { BEAT / 2 };
+                    let step = if sixteenths { fast } else { BEAT / 2 };
                     let n = BAR / step;
                     for i in 0..n {
                         let accent = (i * step) % BEAT == BEAT / 2;
@@ -507,8 +613,16 @@ impl Song {
                     for &st in snare_steps(spec.groove) {
                         push(t0 + st * S16, snare, 0, 0.95, S16, sec, 2);
                     }
+                    if spec.groove == Groove::Breakbeat {
+                        // One ghost fewer every other bar, so the loop breathes
+                        // (and 16th charts do not open every bar on one hand).
+                        let ghosts: &[u64] = if b % 2 == 0 { &[7, 9] } else { &[7] };
+                        for &st in ghosts {
+                            push(t0 + st * S16, snare, 0, 0.3, S16, sec, 0);
+                        }
+                    }
                     if fill {
-                        for i in 1..4u64 {
+                        for i in (1..4u64).filter(|i| (!spec.swing || i % 2 == 0) && !snare_steps(spec.groove).contains(&(12 + i))) {
                             push(t0 + 3 * BEAT + i * S16, Instr::Snare, 0, 0.45 + 0.12 * i as f32, S16, sec, if i == 2 { 1 } else { 0 });
                         }
                     }
@@ -536,7 +650,7 @@ impl Song {
                     }
                     if last_bar_of_sec {
                         // Snare roll into the drop (8ths salient, 16ths ghosts).
-                        for i in 0..8u64 {
+                        for i in (0..8u64).filter(|i| !spec.swing || i % 2 == 0) {
                             push(t0 + 2 * BEAT + i * S16, Instr::Snare, 0, 0.4 + 0.07 * i as f32, S16, sec, if i % 2 == 0 { 1 } else { 0 });
                         }
                     }
@@ -575,10 +689,10 @@ impl Song {
                         }
                     }
                     if (spec.arps && bar_in_sec >= 4) || (lift && bar_in_sec >= 8) {
-                        for i in 0..16u64 {
+                        for i in 0..BAR / fast {
                             let d = chord[(i % 3) as usize] + 7 * ((i / 3) % 2) as i32;
                             let sal = if i % 2 == 0 { 1 } else { 0 };
-                            push(t0 + i * S16, arp_voice, spec.scale.note(lead_root, d), if i % 4 == 0 { 0.5 } else { 0.35 }, S16, sec, sal);
+                            push(t0 + i * fast, arp_voice, spec.scale.note(lead_root, d), if i % 4 == 0 { 0.5 } else { 0.35 }, S16, sec, sal);
                         }
                     }
                 }
@@ -1270,6 +1384,32 @@ mod tests {
                 prev = judged;
             }
         }
+    }
+
+    #[test]
+    fn the_shuffle_swings_its_eighths_and_keeps_its_beats() {
+        let spec = find("moth-parade").unwrap();
+        let song = Song::generate(spec);
+        let beat = 60.0 / 112.0;
+        for b in [0u64, 1, 77, u64::from(song.bars) * 4 + 3] {
+            let at = song.tempo.tick_to_seconds(b * BEAT);
+            assert!((at - b as f64 * beat).abs() < 1e-9, "beat {b} at {at}");
+            assert!((song.tempo.tick_to_seconds(b * BEAT + BEAT / 2) - at - beat * 2.0 / 3.0).abs() < 1e-9, "off-beat {b}");
+        }
+        assert!(song.events.iter().all(|e| e.tick % (BEAT / 2) == 0), "no 16ths in a shuffle");
+        assert!(spec.tempo_changes.is_empty());
+    }
+
+    #[test]
+    fn second_wind_shifts_gear_on_its_last_drop_with_the_echo_on_the_beat() {
+        let spec = find("second-wind").unwrap();
+        let song = Song::generate(spec);
+        let shift = song.bar_sections.iter().rposition(|s| *s == Build).unwrap() + 1;
+        assert_eq!(spec.tempo_changes, &[(shift as u32, 140_000)]);
+        let t = |b: usize| song.tempo.tick_to_seconds(b as u64 * BAR);
+        assert!((t(shift) - t(shift - 1) - 240.0 / 105.0).abs() < 1e-9);
+        assert!((t(shift + 1) - t(shift) - 240.0 / 140.0).abs() < 1e-9);
+        assert!((song.delay_secs() - 60.0 / 140.0).abs() < 1e-6);
     }
 
     /// Notes the player is judged on: burst pips count, a Twin counts once.

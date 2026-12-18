@@ -333,31 +333,58 @@ fn with_metronome(prep: &Prepared, rate: u32) -> Vec<pulsefire_audio::mixer::Fra
     out
 }
 
-/// A count-in (GAME_DESIGN §10): `beats` metronome clicks from song frame
-/// `start`, one per `beat` frames, the first accented.
+/// Most beats a count-in lasts (four bars: section practice).
+const MAX_COUNT_IN: usize = 16;
+
+/// A count-in (GAME_DESIGN §10): a metronome click on each of `beats` beats,
+/// the first accented. The beats are the song's own, so clicks stay on the
+/// music across a tempo change.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct CountIn {
-    start: i64,
-    beat: i64,
-    beats: u32,
+    /// Song frame of every beat, then of the one play starts on.
+    at: [i64; MAX_COUNT_IN + 1],
+    beats: usize,
 }
 
 impl CountIn {
+    /// `beats` beats of `prep` from beat `first` (negative: before the song).
+    fn new(prep: &Prepared, first: i64, beats: usize, rate: u32) -> CountIn {
+        let beats = beats.min(MAX_COUNT_IN);
+        CountIn { at: std::array::from_fn(|i| prep.beat_frame(first + i.min(beats) as i64, rate)), beats }
+    }
+
+    /// The song start's: four beats into frame 0.
+    fn opening(prep: &Prepared, rate: u32) -> CountIn {
+        CountIn::new(prep, -COUNT_IN_BEATS, COUNT_IN_BEATS as usize, rate)
+    }
+
+    fn start(&self) -> i64 {
+        self.at[0]
+    }
+
+    fn end(&self) -> i64 {
+        self.at[self.beats]
+    }
+
     /// Elapsed beats when `frame` is inside the count-in.
     fn at(&self, frame: i64) -> Option<f64> {
-        let e = frame - self.start;
-        (e >= 0 && e < self.beat * i64::from(self.beats)).then(|| e as f64 / self.beat as f64)
+        if frame < self.start() || frame >= self.end() {
+            return None;
+        }
+        let i = self.at[..self.beats].partition_point(|&b| b <= frame) - 1;
+        Some(i as f64 + (frame - self.at[i]) as f64 / (self.at[i + 1] - self.at[i]).max(1) as f64)
     }
 
     /// `song` with the clicks merged in, in frame order (the mixer seeks
     /// by binary search). Built on the game thread at a start or resume.
     fn schedule(&self, song: &[pulsefire_audio::mixer::FrameEvent]) -> Arc<[pulsefire_audio::mixer::FrameEvent]> {
-        let mut clicks = pulsefire_audio::song::click_track(self.start, self.beat, self.beats as usize, 4);
-        for c in &mut clicks {
+        let mut clicks = pulsefire_audio::song::click_track(self.start(), 0, self.beats, 4);
+        for (c, &frame) in clicks.iter_mut().zip(&self.at) {
+            c.frame = frame;
             c.vel = COUNT_IN_CLICK_VEL;
         }
-        let at = song.partition_point(|e| e.frame < self.start);
-        let end = song.partition_point(|e| e.frame < self.start + self.beat * i64::from(self.beats));
+        let at = song.partition_point(|e| e.frame < self.start());
+        let end = song.partition_point(|e| e.frame < self.end());
         let mut out = Vec::with_capacity(song.len() + clicks.len());
         out.extend_from_slice(&song[..at]);
         let mut it = song[at..end].iter().peekable();
@@ -403,13 +430,7 @@ impl SectionLoop {
     /// the wrap.
     fn new(prep: &Prepared, chart: &pulsefire_core::chart::Chart, s: &pulsefire_game::practice::PracticeSection, approach: i64, rate: u32) -> SectionLoop {
         let beat = prep.beat_frames(rate);
-        let bar_frame = |bar: i64| {
-            if bar >= 0 {
-                prep.tempo.tick_to_frame(pulsefire_game::practice::bar_tick(bar as u32), rate)
-            } else {
-                bar * 4 * beat
-            }
-        };
+        let bar_frame = |bar: i64| prep.beat_frame(bar * 4, rate);
         let first = i64::from(s.start_bar);
         let start = bar_frame(first);
         let mut k = 1;
@@ -1186,7 +1207,7 @@ impl App {
                 let ghost = r.watch.as_ref().and_then(|w| game::ghost_hands(&w.poses, frame, self.rate));
                 r.play.build_scene_with(frame, input.t, beat, Some(&r.prep.pulses), r.paused_frame.is_none(), ghost.as_ref().unwrap_or(&input.hands), scene);
                 if let (None, Some(b)) = (r.paused_frame, r.count_in.at(frame)) {
-                    game::count_in_scene(scene, &r.play.judge.arena, b, r.count_in.beats);
+                    game::count_in_scene(scene, &r.play.judge.arena, b, r.count_in.beats as u32);
                 }
                 if r.watch.as_ref().is_some_and(|w| w.auto) {
                     // Chart preview lane overlay: the lock-point grid, labelled.
@@ -1540,13 +1561,12 @@ impl App {
                 }
                 let last_note = play.judge.last_frame();
                 play.progress_end = (tut.is_none() && section.is_none()).then_some(last_note);
-                let beat = prep.beat_frames(self.rate).max(1);
                 let (count_in, loop_end) = match &section {
                     // The deck loops the clicks with the music: every pass counts in.
-                    Some(l) => (CountIn { start: l.loop_start, beat, beats: l.count_in_beats }, Some(l.loop_end)),
-                    None => (CountIn { start: -COUNT_IN_BEATS * beat, beat, beats: COUNT_IN_BEATS as u32 }, None),
+                    Some(l) => (CountIn::new(&prep, i64::from(l.start_bar) * 4 - i64::from(l.count_in_beats), l.count_in_beats as usize, self.rate), Some(l.loop_end)),
+                    None => (CountIn::opening(&prep, self.rate), None),
                 };
-                let start = count_in.start;
+                let start = count_in.start();
                 let loop_fade = section.as_ref().map_or(0, |l| l.fade);
                 let gen = host.post(Request { events: Some(count_in.schedule(&prep.events)), start, playing: true, loop_end, loop_fade, delay_secs: Some(prep.delay_secs), music_trim: Some(prep.music_trim) });
                 host.lowpass(20_000.0, 100.0);
@@ -1591,9 +1611,9 @@ impl App {
                             // beats earlier followed by silent beats.
                             let from = p.max(r.resume_from).max(0);
                             r.resume_from = from;
-                            let beat = r.prep.beat_frames(self.rate).max(1);
-                            let start = from.div_euclid(beat) * beat - COUNT_IN_BEATS * beat;
-                            r.count_in = CountIn { start, beat, beats: COUNT_IN_BEATS as u32 };
+                            let first = r.prep.beat_index(from, self.rate) - COUNT_IN_BEATS;
+                            r.count_in = CountIn::new(&r.prep, first, COUNT_IN_BEATS as usize, self.rate);
+                            let start = r.count_in.start();
                             r.gen = host.post(Request { events: Some(r.count_in.schedule(&r.prep.events)), start, playing: true, loop_end: None, loop_fade: 0, delay_secs: Some(r.prep.delay_secs), music_trim: Some(r.prep.music_trim) });
                             r.last_frame = start;
                         }
@@ -1684,9 +1704,8 @@ impl App {
                     play.set_no_fail(lr.replay.header.flags & pulsefire_core::replay::FLAG_NO_FAIL != 0);
                     let last_note = play.judge.last_frame();
                     play.progress_end = Some(last_note);
-                    let beat = lr.prep.beat_frames(self.rate).max(1);
-                    let count_in = CountIn { start: -COUNT_IN_BEATS * beat, beat, beats: COUNT_IN_BEATS as u32 };
-                    let start = count_in.start;
+                    let count_in = CountIn::opening(&lr.prep, self.rate);
+                    let start = count_in.start();
                     // Autoplay doubles as the chart preview: metronome on every beat.
                     let events = if lr.auto { count_in.schedule(&with_metronome(&lr.prep, self.rate)) } else { count_in.schedule(&lr.prep.events) };
                     let gen = host.post(Request { events: Some(events), start, playing: true, loop_end: None, loop_fade: 0, delay_secs: Some(lr.prep.delay_secs), music_trim: Some(lr.prep.music_trim) });
@@ -2667,12 +2686,44 @@ mod tests {
         assert!(rig.app.take_recentre(), "asked afresh");
     }
 
+    /// A count-in at a steady tempo.
+    fn even(start: i64, beat: i64, beats: usize) -> CountIn {
+        CountIn { at: std::array::from_fn(|i| start + i.min(beats) as i64 * beat), beats }
+    }
+
+    #[test]
+    fn count_ins_follow_the_songs_beats_through_tempo_changes_and_swing() {
+        use pulsefire_audio::song::find;
+        let wind = Prepared::build(find("second-wind").unwrap(), RATE);
+        // Last drop: bar 40, beat 160. Two beats either side of it.
+        let ci = CountIn::new(&wind, 158, 4, RATE);
+        let gaps: Vec<i64> = ci.at.windows(2).take(4).map(|w| w[1] - w[0]).collect();
+        let (slow, fast) = (60 * i64::from(RATE) / 105, 60 * i64::from(RATE) / 140);
+        for (g, want) in gaps.iter().zip([slow, slow, fast, fast]) {
+            assert!((g - want).abs() <= 1, "{gaps:?}");
+        }
+        assert_eq!(ci.at(ci.at[2]), Some(2.0));
+        assert_eq!(ci.at(ci.end()), None);
+        let clicks: Vec<i64> = ci.schedule(&[]).iter().map(|e| e.frame).collect();
+        assert_eq!(clicks, ci.at[..4]);
+        // A shuffled song's beats are even, and every beat finds itself.
+        let moth = Prepared::build(find("moth-parade").unwrap(), RATE);
+        for p in [&wind, &moth] {
+            for b in [0, 1, 33, 159, 160, 161, 280] {
+                let f = p.beat_frame(b, RATE);
+                assert_eq!((p.beat_index(f, RATE), p.beat_index(f + 5, RATE), p.beat_index(f - 5, RATE)), (b, b, (b - 1).max(0)), "{} beat {b}", p.spec.id);
+            }
+        }
+        assert!((moth.beat_frame(281, RATE) - moth.beat_frame(280, RATE) - moth.beat_frames(RATE)).abs() <= 1);
+        assert_eq!(wind.beat_frame(-4, RATE), -4 * wind.beat_frames(RATE));
+    }
+
     #[test]
     fn count_in_schedule_merges_clicks_in_frame_order() {
         use pulsefire_audio::mixer::FrameEvent;
         use pulsefire_audio::synth::{Patch, Sfx};
         let song: Vec<FrameEvent> = pulsefire_audio::song::click_track(-1000, 250, 40, 0).into_iter().map(|mut e| { e.vel = 0.1; e }).collect();
-        let ci = CountIn { start: -600, beat: 300, beats: 4 };
+        let ci = even(-600, 300, 4);
         let out = ci.schedule(&song);
         assert_eq!(out.len(), song.len() + 4);
         assert!(out.windows(2).all(|w| w[0].frame <= w[1].frame), "sorted");
@@ -2684,7 +2735,7 @@ mod tests {
         let rest: Vec<_> = out.iter().filter(|e| e.vel != COUNT_IN_CLICK_VEL).copied().collect();
         assert_eq!(rest, song);
         // A count-in past the last event (empty tail) still lands.
-        assert_eq!(CountIn { start: 50_000, beat: 10, beats: 2 }.schedule(&song).len(), song.len() + 2);
+        assert_eq!(even(50_000, 10, 2).schedule(&song).len(), song.len() + 2);
     }
 
     #[test]
@@ -2693,7 +2744,7 @@ mod tests {
         rig.start_tutorial();
         let r = rig.app.run.as_ref().unwrap();
         let beat = r.prep.beat_frames(RATE);
-        assert_eq!(r.count_in, CountIn { start: -COUNT_IN_BEATS * beat, beat, beats: COUNT_IN_BEATS as u32 });
+        assert_eq!(r.count_in, even(-COUNT_IN_BEATS * beat, beat, COUNT_IN_BEATS as usize));
         assert_eq!(r.count_in.at(-1), Some(COUNT_IN_BEATS as f64 - 1.0 / beat as f64));
         assert_eq!(r.count_in.at(0), None);
     }
@@ -2711,7 +2762,7 @@ mod tests {
         rig.app.pause(&mut rig.host);
         rig.press(pulsefire_game::Act::Resume);
         let r = rig.app.run.as_ref().unwrap();
-        assert_eq!(r.count_in, CountIn { start: -COUNT_IN_BEATS * beat, beat, beats: COUNT_IN_BEATS as u32 }, "clicks lead straight into the song");
+        assert_eq!(r.count_in, even(-COUNT_IN_BEATS * beat, beat, COUNT_IN_BEATS as usize), "clicks lead straight into the song");
         assert_eq!(r.last_frame, -COUNT_IN_BEATS * beat);
     }
 
@@ -2740,7 +2791,7 @@ mod tests {
         let start = r.last_frame;
         assert_eq!(start.rem_euclid(beat), 0, "count-in starts on a beat");
         assert!(at - start >= COUNT_IN_BEATS * beat && at - start < (COUNT_IN_BEATS + 1) * beat);
-        assert_eq!(r.count_in, CountIn { start, beat, beats: COUNT_IN_BEATS as u32 }, "clicks and ring over the resume count-in");
+        assert_eq!(r.count_in, even(start, beat, COUNT_IN_BEATS as usize), "clicks and ring over the resume count-in");
         assert_eq!(r.count_in.at(start), Some(0.0));
         assert_eq!(r.count_in.at(start + COUNT_IN_BEATS * beat), None, "gone once play resumes");
         // Pausing again inside the count-in resumes from the same place,

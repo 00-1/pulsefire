@@ -1497,7 +1497,8 @@ impl FrontEnd {
         l.label(s.title.to_uppercase(), 0.0, 0.34, ui::HEAD_PX * 1.1, Align::Centre, title_col);
         // Centre the chip and details together, leaving room for the tutorial tag.
         let tag = if s.tutorial { "  TUTORIAL" } else { "" };
-        let details = format!("{:.0} BPM  {}{}", s.bpm, mmss(s.secs), tag);
+        let bpm = if s.top_bpm > s.bpm { format!("{:.0}-{:.0}", s.bpm, s.top_bpm) } else { format!("{:.0}", s.bpm) };
+        let details = format!("{bpm} BPM  {}{}", mmss(s.secs), tag);
         let width = crate::font::text_width(&details) as f32 * ui::BODY_PX;
         let chip = 7.0 * ui::BODY_PX;
         let gap = 3.0 * ui::BODY_PX;
