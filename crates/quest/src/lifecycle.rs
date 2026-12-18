@@ -174,6 +174,101 @@ impl Lifecycle {
     }
 }
 
+/// Views that are valid but never reported tracked count as tracked after
+/// this long (a runtime that leaves the TRACKED bits clear must still
+/// recentre; a real tracking loss rarely lasts this long).
+pub const UNTRACKED_FALLBACK_NS: i64 = 5_000_000_000;
+
+/// When the Quest loop may re-anchor the play space on the head, and on
+/// which head pose (`PlaySpace::recentred`). A recentre is wanted at start,
+/// on the game's request (tutorial step 1) and on a runtime reference space
+/// change (long-press Meta). It runs between frames, only on a head pose
+/// that was located in the current session and play space, tracked, and for
+/// a display time at or after the runtime's change time: a pose from before
+/// a session restart, from the old root, or dead-reckoned through a tracking
+/// loss would face the arena the wrong way.
+#[derive(Debug)]
+pub struct RecentreGate {
+    wanted: bool,
+    /// The runtime's reference space change time (display-time ns).
+    after: i64,
+    /// Latest usable head: play-space position, yaw, display time.
+    head: Option<([f32; 3], f32, i64)>,
+    /// Display time of the first valid-but-untracked view in a row.
+    untracked_since: Option<i64>,
+}
+
+impl Default for RecentreGate {
+    /// Wants a recentre: face the player on start.
+    fn default() -> RecentreGate {
+        RecentreGate { wanted: true, after: i64::MIN, head: None, untracked_since: None }
+    }
+}
+
+impl RecentreGate {
+    /// The game asked to face the player (`App::take_recentre`).
+    pub fn request(&mut self) {
+        self.wanted = true;
+    }
+
+    /// `XrEventDataReferenceSpaceChangePending`: views located for display
+    /// times before `change_ns` are still in the old space.
+    pub fn space_change_pending(&mut self, change_ns: i64) {
+        self.wanted = true;
+        self.after = self.after.max(change_ns);
+    }
+
+    /// `xrEndSession`: poses from this session must not seed a recentre in
+    /// the next one.
+    pub fn session_ended(&mut self) {
+        self.head = None;
+        self.untracked_since = None;
+    }
+
+    /// This frame's `xrLocateViews`: `pose` is the head (position, yaw) when
+    /// both views have valid position and orientation, `tracked` when both
+    /// are also tracked, `display_ns` the frame's predicted display time.
+    pub fn views(&mut self, pose: Option<([f32; 3], f32)>, tracked: bool, display_ns: i64) {
+        let Some((pos, yaw)) = pose else {
+            self.head = None;
+            self.untracked_since = None;
+            return;
+        };
+        let usable = if tracked {
+            self.untracked_since = None;
+            true
+        } else {
+            let since = *self.untracked_since.get_or_insert(display_ns);
+            display_ns - since >= UNTRACKED_FALLBACK_NS
+        };
+        self.head = usable.then_some((pos, yaw, display_ns));
+    }
+
+    /// The head to recentre on now, if one is wanted and allowed
+    /// (`can`: `App::can_recentre`, false during a run).
+    pub fn due(&self, can: bool) -> Option<([f32; 3], f32)> {
+        if !(self.wanted && can) {
+            return None;
+        }
+        self.head.filter(|h| h.2 >= self.after).map(|h| (h.0, h.1))
+    }
+
+    /// The play space moved: the stored head is in the old space.
+    pub fn done(&mut self) {
+        self.wanted = false;
+        self.head = None;
+    }
+
+    /// Creating the new space failed: give up until the next request.
+    pub fn failed(&mut self) {
+        self.wanted = false;
+    }
+
+    pub fn wanted(&self) -> bool {
+        self.wanted
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -275,6 +370,109 @@ mod tests {
         assert_eq!(lc.frame(true, true), FrameCall::Frame { foreground: false });
         assert_eq!(lc.session(XrState::Exiting), SessionAction::Exit);
         assert_eq!(lc.session(XrState::LossPending), SessionAction::Exit);
+    }
+
+    // Recentre gate (`RecentreGate`, used by xr_app around `PlaySpace::recentred`).
+
+    const MS: i64 = 1_000_000;
+
+    #[test]
+    fn start_up_recentre_waits_for_tracked_views() {
+        let mut g = RecentreGate::default();
+        assert_eq!(g.due(true), None, "no views yet");
+        g.views(Some(([0.0, 1.6, 0.0], 0.3), false), 10 * MS);
+        assert_eq!(g.due(true), None, "valid but untracked");
+        g.views(Some(([0.1, 1.6, 0.0], 0.4), true), 21 * MS);
+        assert_eq!(g.due(true), Some(([0.1, 1.6, 0.0], 0.4)));
+        g.done();
+        assert_eq!(g.due(true), None, "once");
+        assert!(!g.wanted());
+    }
+
+    #[test]
+    fn pending_manual_recentre_across_stopping_and_ready_uses_the_new_session_views() {
+        let mut lc = started();
+        let mut g = RecentreGate::default();
+        g.views(Some(([0.0, 1.6, 0.0], 0.0), true), 10 * MS);
+        g.due(true).expect("start-up recentre");
+        g.done();
+        // Located in the new space the next frame.
+        g.views(Some(([0.0, 1.6, 0.0], 0.0), true), 21 * MS);
+        // During a run the request waits (the arena is fixed).
+        g.request();
+        assert_eq!(g.due(false), None);
+        // The player takes the headset off: STOPPING ends the session.
+        assert_eq!(lc.session(XrState::Stopping), SessionAction::End);
+        g.session_ended();
+        // The run ended meanwhile (pause/quit): recentring is allowed, but
+        // the only head pose is from the stopped session.
+        assert_eq!(g.due(true), None, "no pose from the stopped session");
+        // Back on, turned 90 degrees: READY begins a new session.
+        assert_eq!(lc.session(XrState::Ready), SessionAction::Begin);
+        assert_eq!(g.due(true), None, "no frame located yet in the new session");
+        // The first frames of the new session are not tracked yet.
+        g.views(Some(([0.0, 1.6, 0.0], 0.0), false), 5_000 * MS);
+        assert_eq!(g.due(true), None, "stale (untracked) pose after the restart");
+        g.views(Some(([0.5, 1.5, -0.2], 1.57), true), 5_011 * MS);
+        assert_eq!(g.due(true), Some(([0.5, 1.5, -0.2], 1.57)), "the fresh tracked head from the new session");
+        g.done();
+        assert_eq!(g.due(true), None);
+    }
+
+    #[test]
+    fn tracking_loss_during_a_system_recentre_waits_for_tracked_views_after_the_change() {
+        let mut g = RecentreGate::default();
+        g.views(Some(([0.0, 1.6, 0.0], 0.0), true), 0);
+        g.due(true).expect("start-up");
+        g.done();
+        g.views(Some(([0.0, 1.6, 0.0], 0.2), true), 100 * MS);
+        // Long-press Meta: the runtime changes the space at 200 ms.
+        g.space_change_pending(200 * MS);
+        assert_eq!(g.due(true), None, "pose from before the change");
+        // Tracking is lost across the change: positions are dead-reckoned
+        // (valid, not tracked), then views go invalid.
+        g.views(Some(([0.3, 1.6, 0.0], 0.2), false), 211 * MS);
+        assert_eq!(g.due(true), None, "untracked after the change");
+        g.views(None, 222 * MS);
+        assert_eq!(g.due(true), None, "invalid views");
+        g.views(Some(([0.3, 1.6, 0.0], 0.2), false), 233 * MS);
+        assert_eq!(g.due(true), None);
+        // Tracking is back.
+        g.views(Some(([0.4, 1.6, 0.1], -0.6), true), 244 * MS);
+        assert_eq!(g.due(true), Some(([0.4, 1.6, 0.1], -0.6)));
+        // A second change while waiting moves the bar later.
+        g.space_change_pending(300 * MS);
+        assert_eq!(g.due(true), None, "pose from before the second change");
+        g.views(Some(([0.4, 1.6, 0.1], -0.5), true), 300 * MS);
+        assert_eq!(g.due(true), Some(([0.4, 1.6, 0.1], -0.5)));
+    }
+
+    #[test]
+    fn a_runtime_that_never_reports_tracked_still_recentres_after_the_fallback() {
+        let mut g = RecentreGate::default();
+        let mut t = 0;
+        while t < UNTRACKED_FALLBACK_NS {
+            g.views(Some(([0.0, 1.6, 0.0], 0.1), false), t);
+            assert_eq!(g.due(true), None, "{t}");
+            t += 11 * MS;
+        }
+        g.views(Some(([0.0, 1.6, 0.0], 0.1), false), t);
+        assert_eq!(g.due(true), Some(([0.0, 1.6, 0.0], 0.1)));
+        // An invalid frame restarts the wait.
+        g.views(None, t + 11 * MS);
+        g.views(Some(([0.0, 1.6, 0.0], 0.1), false), t + 22 * MS);
+        assert_eq!(g.due(true), None);
+    }
+
+    #[test]
+    fn a_failed_recentre_gives_up_until_the_next_request() {
+        let mut g = RecentreGate::default();
+        g.views(Some(([0.0, 1.6, 0.0], 0.0), true), 0);
+        assert!(g.due(true).is_some());
+        g.failed();
+        assert_eq!(g.due(true), None);
+        g.request();
+        assert!(g.due(true).is_some(), "the head is still in the current space");
     }
 
     /// The Quest main loop around a real [`App`]: lifecycle, trigger gates

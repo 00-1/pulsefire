@@ -25,7 +25,7 @@ use pulsefire_game::Profile;
 use crate::trigger::{Sample, Trigger};
 use crate::perf::AudioFacts;
 use crate::foveation;
-use crate::lifecycle::{FrameCall, Lifecycle, SessionAction, XrState};
+use crate::lifecycle::{FrameCall, Lifecycle, RecentreGate, SessionAction, XrState};
 use pulsefire_game::Key;
 
 const VIEW_TYPE: xr::ViewConfigurationType = xr::ViewConfigurationType::PRIMARY_STEREO;
@@ -356,9 +356,9 @@ unsafe fn run_vulkan(
     // Held only so the runtime reports LOCAL recentres (long-press Meta
     // button) even when the root is STAGE.
     let _local_probe = session.create_reference_space(xr::ReferenceSpaceType::LOCAL, xr::Posef::IDENTITY).ok();
-    // Face the player on start; later on request or a runtime recentre.
-    let mut recentre_wanted = true;
-    let mut recentre_after = 0i64;
+    // Face the player on start; later on request or a runtime recentre,
+    // only on a fresh tracked head from this session (`RecentreGate`).
+    let mut recentre = RecentreGate::default();
 
     let mut renderer = Renderer::new(&vk_instance, &device, pdev, format, PIPELINE_DEPTH, fdm)?;
 
@@ -420,10 +420,6 @@ unsafe fn run_vulkan(
     let mut head = [0.0, 1.6, 0.0];
     let mut yaw = 0.0f32;
     let mut head_rot = [0.0, 0.0, 0.0, 1.0];
-    // `head`/`yaw` came from valid views last frame (in the current play space).
-    let mut head_ok = false;
-    // Display time the last valid head pose was located for.
-    let mut head_t = 0i64;
 
     // Audio drives the clock; without it the game runs on a display-clock stand-in.
     let mut audio = AudioOut::open().map_err(|e| log::error!("audio disabled: {e}")).ok();
@@ -510,7 +506,7 @@ unsafe fn run_vulkan(
                         SessionAction::End => {
                             session.end().map_err(xe("session end"))?;
                             // A pending recentre must wait for views from the next session.
-                            head_ok = false;
+                            recentre.session_ended();
                             game.perf.gap();
                         }
                         SessionAction::Exit => break 'main,
@@ -529,8 +525,7 @@ unsafe fn run_vulkan(
                 }
                 xr::Event::ReferenceSpaceChangePending(e) => {
                     log::info!("reference space {:?} changes at {}", e.reference_space_type(), e.change_time().as_nanos());
-                    recentre_wanted = true;
-                    recentre_after = e.change_time().as_nanos();
+                    recentre.space_change_pending(e.change_time().as_nanos());
                 }
                 xr::Event::InstanceLossPending(_) => break 'main,
                 xr::Event::EventsLost(e) => {
@@ -629,23 +624,24 @@ unsafe fn run_vulkan(
         let cpu_t0 = Instant::now();
         frame_stream.begin().map_err(xe("begin frame"))?;
         let t_display = fs.predicted_display_time.as_nanos();
-        recentre_wanted |= game.take_recentre();
+        if game.take_recentre() {
+            recentre.request();
+        }
         // The head is last frame's: it must have been located after the root
         // changed, or the old-root pose is applied on top of the new root.
-        if recentre_wanted && head_ok && head_t >= recentre_after && game.can_recentre() {
+        if let Some((head, yaw)) = recentre.due(game.can_recentre()) {
             // Between frames only: this frame's views, hands and layer all use the new space.
             match session.create_reference_space(root, posef(&play_space.recentred(head, yaw))) {
                 Ok(space) => {
                     stage = space;
                     play_space = play_space.recentred(head, yaw);
-                    recentre_wanted = false;
-                    head_ok = false;
+                    recentre.done();
                     game.recentred();
                     log::info!("recentred: yaw {:.1} deg at ({:.2}, {:.2})", play_space.yaw.to_degrees(), play_space.pos[0], play_space.pos[2]);
                 }
                 Err(e) => {
                     log::warn!("recentre failed: {e}");
-                    recentre_wanted = false;
+                    recentre.failed();
                 }
             }
         }
@@ -717,10 +713,6 @@ unsafe fn run_vulkan(
         let (flags, view_count) = locate_views(&session, &stage, fs.predicted_display_time, &mut views)?;
         let required = xr::ViewStateFlags::ORIENTATION_VALID | xr::ViewStateFlags::POSITION_VALID;
         let views_ok = view_count == VIEW_COUNT as usize && flags.contains(required);
-        head_ok = views_ok;
-        if views_ok {
-            head_t = t_display;
-        }
         if views_ok {
             let (a, b) = (views[0].pose.position, views[1].pose.position);
             head = [(a.x + b.x) / 2.0, (a.y + b.y) / 2.0, (a.z + b.z) / 2.0];
@@ -728,6 +720,8 @@ unsafe fn run_vulkan(
             yaw = app::yaw_of([o.x, o.y, o.z, o.w]);
             head_rot = [o.x, o.y, o.z, o.w];
         }
+        let tracked = flags.contains(xr::ViewStateFlags::ORIENTATION_TRACKED | xr::ViewStateFlags::POSITION_TRACKED);
+        recentre.views(views_ok.then_some((head, yaw)), tracked, t_display);
 
         {
             let input = Input {
