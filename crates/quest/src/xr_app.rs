@@ -501,6 +501,13 @@ unsafe fn run_vulkan(
 
         while let Some(event) = instance.poll_event(&mut events).map_err(xe("poll event"))? {
             match event {
+                xr::Event::DisplayRefreshRateChangedFB(e) => {
+                    log::info!(
+                        "display refresh changed {} -> {} Hz",
+                        e.from_display_refresh_rate(),
+                        e.to_display_refresh_rate(),
+                    );
+                }
                 xr::Event::SessionStateChanged(e) => {
                     log::info!("session state {:?}", e.state());
                     let state = match e.state() {
@@ -1400,12 +1407,14 @@ fn set_refresh_rate(session: &xr::Session<xr::Vulkan>, want: f32) {
         Ok(rates) => {
             log::info!("display refresh rates {rates:?}, want {want}");
             if let Some(hz) = crate::perf::pick_refresh(&rates, want, DEFAULT_HZ) {
+                log::info!("requesting display refresh {hz} Hz");
                 if let Err(e) = session.request_display_refresh_rate(hz) {
                     log::warn!("request {hz} Hz failed: {e}");
                 }
             }
-            if let Ok(hz) = session.get_display_refresh_rate() {
-                log::info!("display refresh rate now {hz} Hz");
+            match session.get_display_refresh_rate() {
+                Ok(hz) => log::info!("display refresh rate now {hz} Hz"),
+                Err(e) => log::warn!("query display refresh rate: {e}"),
             }
         }
         Err(e) => log::warn!("enumerate refresh rates: {e}"),

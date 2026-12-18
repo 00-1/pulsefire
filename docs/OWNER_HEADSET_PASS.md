@@ -34,6 +34,7 @@ Decides: whether 120 Hz becomes the default, whether the frame thread or the aud
    - Wrong-hand demo: is the ghost shot 0.45 s before the hit readable, or too late to notice?
    - Is the hold bead clear against its tube?
 4. **SETTINGS > PERFORMANCE HUD ON.** Play one Normal song at the default 90 Hz. Then set REFRESH 120 and play the same song again.
+   - Include `requesting display refresh`, `display refresh rate now` and any later `display refresh changed` lines. Use the latest reported rate for each song. The HUD Hz predicts app cadence and can differ from the display rate.
    - Send both songs' `perf` lines (frame/cpu/gpu p50/p99, missed, edge->display, `edge->sync`, `cb p99/max/over`).
    - Did 120 feel smoother or more responsive? Did anything stutter?
    - Watch `cb` while the song starts, while a song-select preview wraps, and during dense bursts.
