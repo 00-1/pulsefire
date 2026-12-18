@@ -48,7 +48,12 @@ jobs:
       - name: Assemble APK
         env:
           PULSEFIRE_VERSION_CODE: ${{ github.run_number }}
-        run: gradle -p android --no-daemon assembleDebug
+        run: |
+          for i in 1 2 3; do
+            gradle -p android --no-daemon assembleDebug && exit 0
+            echo "Gradle attempt $i failed; retrying"; sleep $((i * 30))
+          done
+          exit 1
       - name: Inspect APK
         run: |
           APK=android/app/build/outputs/apk/debug/app-debug.apk
