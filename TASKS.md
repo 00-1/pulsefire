@@ -1,6 +1,6 @@
 # Tasks
 ## Todo
-- [ ] Owner on headset (tutorial step 1, 79bb8bd): TUTORIAL from the title. Both blasters should show a faint sight while the big SHOOT target waits; the sights disappear once the lessons start their own play scene (which draws them again). Is the faint 6 m sight enough to aim at the target 3 m away?
+- [ ] Owner on headset (tutorial step 1, 79bb8bd): TUTORIAL from the title. Both blasters should show their faint laser sight while the big SHOOT target waits (menus show only the pointer). Is the sight enough to aim at the target easily?
 - [ ] Audio (Astra 17:20) — Compare identical isolated Miss and HitPerfect tails at 48 kHz in 1, 48, 192 and 1024 frame blocks. Measure the discontinuity from resetting Mixer::sfx_hp on idle. If significant, drain filter residue to a fixed threshold with a bounded cost.
 - [ ] Owner on Quest (Astra 17:20) — Pause mid-hold and cycle focus. Confirm only the menu pointer remains while paused and the sight lock returns on resume without a phantom shot.
 - [ ] Owner on headset (judge overlay, b8f3016): SETTINGS > COMFORT > JUDGE OVERLAY ON, then play a Normal and an Expert song, once with AIM ASSIST. (a) Do the rings around targets match where shots count, and do near misses land just outside them? (b) Is the strip under the life bar readable, and can you see early or late presses against the note bars? (c) Use it to decide the open radius calls (Expert pips, TUBE_RADIUS 0.30, HOLD_ONSET). Option if the strip is too small: double its height, or move it beside the score.
