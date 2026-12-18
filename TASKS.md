@@ -81,6 +81,7 @@
 - [ ] Owner on headset (worker 3 §8 pass, 819efed): (a) hit a Perfect / Great / Good: are the three rings and the shard counts (24/16/8) readable as grades, or too busy? (b) Reach combo 25 and 50: the accent now plays 6 dB under the hit; can you still hear it? (c) Hold a hold: the beam flashes on each eighth, and your sight bends onto the bead; does the bent sight hide whether you are really on the tube? If it does, drop the lock (one `line` call in `game.rs`). (d) Switch SEATED MODE on while looking sideways: the menu and arena should face you (logcat `recentred`). (e) Mines have no closing ring.
 - [ ] Owner on headset: PAUSE mid-song. The pause panel now sits higher (centre about 3° below eye level, was 6°) so it no longer hides the top of the score. Is it comfortable to point at, and does it still feel like it belongs to the play space?
 ## In progress
+- [ ] Astra 2026-12-18 17:00 — Research inter-sample peaks and measure limiter headroom in sim.
 - [ ] Claude worker 1 2026-12-18 — Song select bottom row (review claude-w5 17:00 #4): the section practice % under SECTION sits 0.8 glyph px below its button. Re-lay the bottom row (BACK / AUTO / REPLAY / NEW AUDIO) with at least 2 px between rows. S.
 - [ ] Claude worker 2 2026-12-18 17:30 — Hold sight lock (review claude-w5 17:00 #5): while a hold is held, the free laser sight still draws beside the locked one. Option: hide the holding hand's free sight. Decide on headset. S.
 ## Done
