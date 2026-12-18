@@ -169,8 +169,6 @@ fn app_screens(cam: &mut Camera, out: &Path) {
     while d.app.fe.layout().buttons.iter().any(|b| b.act == Act::Section && b.text != "SECTION") {
         d.press(Act::Section);
     }
-    d.press(Act::Back);
-
     // Practice tempo chip lit at X0.75, then back to full speed.
     d.press(Act::Tempo);
     d.press(Act::Tempo);
@@ -212,6 +210,8 @@ fn app_screens(cam: &mut Camera, out: &Path) {
     d.idle(2);
     d.press(Act::QuitSong);
     d.app.fe.profile.settings = saved;
+
+    d.press(Act::Back);
 
     // Calibration: intro, then mid-session (clicks running, no taps).
     d.press(Act::Calibrate);
