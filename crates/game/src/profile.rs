@@ -14,6 +14,9 @@ use std::path::{Path, PathBuf};
 
 pub const PROFILE_VERSION: u32 = 1;
 
+/// Line kinds this build reads. Others (from newer builds) are skipped.
+const KNOWN_LINES: [&str; 8] = ["set", "tutorial", "calibrated", "seen", "route", "offsets", "best", "practice"];
+
 /// A tunable setting, its range and step. Used by the settings screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Key {
@@ -445,6 +448,9 @@ impl Profile {
                     let acc: u32 = acc.parse().map_err(|_| ProfileError::Syntax { line: ln })?;
                     p.record_practice(id, d, bar, acc, *fc == "1");
                 }
+                // A line kind from a newer build is skipped (forward
+                // compatibility); a known kind with the wrong shape is an error.
+                [kind, ..] if !KNOWN_LINES.contains(kind) => {}
                 _ => return Err(err),
             }
         }
@@ -599,6 +605,10 @@ mod tests {
         assert_eq!((p.route, p.route_offsets(AudioRoute::Wired)), (None, Some((150, -3))));
         assert_eq!(p.route_offsets.len(), 1);
         assert_eq!(Profile::parse("pulsefire-profile 1\noffsets wired x 0"), Err(ProfileError::Syntax { line: 2 }));
+        // Line kinds from a newer build are skipped, not a corrupt profile.
+        let p = Profile::parse("pulsefire-profile 1\ntutorial 1\nghost-trail glasswork 3 7\n").unwrap();
+        assert!(p.tutorial_done);
+        assert_eq!(Profile::parse("pulsefire-profile 1\ntutorial"), Err(ProfileError::Syntax { line: 2 }), "known kind, wrong shape");
     }
 
     #[test]
