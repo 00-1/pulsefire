@@ -1,7 +1,7 @@
 name: Android APK
 on:
   push:
-    paths: ["crates/**", "android/**", ".github/workflows/android.yml", "Cargo.*"]
+    paths: ["assets/charts/**/*.pfc", "crates/**", "android/**", ".github/workflows/android.yml", "Cargo.*"]
   pull_request:
   workflow_dispatch:
 permissions:
