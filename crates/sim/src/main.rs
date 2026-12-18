@@ -1,0 +1,82 @@
+//! `pulsefire-sim [out_dir]` — exports charts, bot playthrough tables, a WAV
+//! render and mixer timing for CI artifacts.
+
+use pulsefire_audio::mixer::Mixer;
+use pulsefire_audio::song::{Song, CATALOGUE};
+use pulsefire_audio::wav::write_wav;
+use pulsefire_audio::SfxQueue;
+use pulsefire_core::chart::Difficulty;
+use pulsefire_sim::{play, Bot};
+use std::fmt::Write as _;
+use std::sync::Arc;
+use std::time::Instant;
+
+const RATE: u32 = 48_000;
+
+fn main() {
+    let out = std::path::PathBuf::from(std::env::args().nth(1).unwrap_or_else(|| "target/sim-out".into()));
+    std::fs::create_dir_all(out.join("charts")).expect("create out dir");
+    let mut report = String::new();
+    let _ = writeln!(report, "# Pulsefire simulation report\n");
+    let _ = writeln!(report, "| song | bpm | length | difficulty | notes | perfect bot | good bot | novice bot |");
+    let _ = writeln!(report, "|---|---|---|---|---|---|---|---|");
+    for spec in CATALOGUE {
+        let song = Song::generate(spec);
+        for d in Difficulty::ALL {
+            let chart = song.chart(d);
+            std::fs::write(out.join("charts").join(format!("{}-{}.chart", spec.id, d.name())), chart.to_text()).expect("write chart");
+            let res: Vec<String> = [Bot::PERFECT, Bot::GOOD, Bot::NOVICE]
+                .iter()
+                .map(|&b| {
+                    let p = play(&chart, b, RATE, 90, 6);
+                    format!("{} {:.1}% x{}", p.score.grade().label(), p.score.accuracy() * 100.0, p.score.max_combo)
+                })
+                .collect();
+            let _ = writeln!(
+                report,
+                "| {} | {} | {:.0}s | {} | {} | {} |",
+                spec.title,
+                spec.bpm_milli / 1000,
+                song.duration_secs(),
+                d.name(),
+                chart.notes.len(),
+                res.join(" | ")
+            );
+        }
+    }
+
+    // Offline render of the first 40 s of two songs, with mixer timing.
+    let _ = writeln!(report, "\n## Mixer render timing (block = 192 frames = 4 ms at 48 kHz)\n");
+    for spec in [CATALOGUE[1], CATALOGUE[5]] {
+        let song = Song::generate(spec);
+        let mut m = Mixer::new(RATE, Arc::new(SfxQueue::new()));
+        m.load(Arc::from(song.compile(RATE)), 0);
+        m.set_playing(true);
+        let frames = RATE as usize * 40;
+        let mut pcm = vec![0.0f32; frames * 2];
+        let mut worst = 0f64;
+        let start = Instant::now();
+        for block in pcm.chunks_mut(192 * 2) {
+            let t = Instant::now();
+            m.render(block);
+            worst = worst.max(t.elapsed().as_secs_f64());
+        }
+        let total = start.elapsed().as_secs_f64();
+        let peak = pcm.iter().fold(0f32, |a, s| a.max(s.abs()));
+        let rms = (pcm.iter().map(|s| f64::from(*s) * f64::from(*s)).sum::<f64>() / pcm.len() as f64).sqrt();
+        let _ = writeln!(
+            report,
+            "- {}: {:.1}x real time, worst block {:.3} ms of 4 ms budget, peak {:.2}, RMS {:.3}, steals {}",
+            spec.title,
+            40.0 / total,
+            worst * 1000.0,
+            peak,
+            rms,
+            m.stats.music_steals
+        );
+        let f = std::fs::File::create(out.join(format!("{}.wav", spec.id))).expect("wav");
+        write_wav(std::io::BufWriter::new(f), RATE, 2, &pcm).expect("write wav");
+    }
+    std::fs::write(out.join("report.md"), &report).expect("report");
+    println!("{report}");
+}

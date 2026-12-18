@@ -1,0 +1,54 @@
+use pulsefire_audio::song::{Song, CATALOGUE};
+use pulsefire_core::chart::Difficulty;
+use pulsefire_core::judge::Judgement;
+use pulsefire_core::score::Grade;
+use pulsefire_sim::{play, Bot};
+
+#[test]
+fn perfect_bot_gets_ss_everywhere() {
+    for spec in CATALOGUE {
+        let song = Song::generate(spec);
+        for d in Difficulty::ALL {
+            let chart = song.chart(d);
+            let p = play(&chart, Bot::PERFECT, 48_000, 90, 0);
+            let real = chart.notes.iter().filter(|n| n.kind != pulsefire_core::NoteKind::Avoid).count() as u32;
+            assert_eq!(p.score.perfect, real, "{} {:?}: {:?}", spec.id, d, p.score);
+            assert_eq!(p.score.grade(), Grade::SS, "{} {:?}", spec.id, d);
+            assert_eq!(p.score.stray, 0);
+        }
+    }
+}
+
+#[test]
+fn judgement_is_independent_of_sync_rate_and_delivery_delay() {
+    // Same trigger edges delivered at 72/90/120 Hz and up to one 90 Hz frame
+    // late must judge identically: scoring uses edge time, not poll time.
+    // No misses, so combo order cannot differ between delivery schedules.
+    let bot = Bot { sigma_ms: 15.0, bias_ms: 0.0, aim_sigma: 0.04, skip: 0.0, decoy_hit: 0.0, seed: 9 };
+    let chart = Song::generate(CATALOGUE[3]).chart(Difficulty::Hard);
+    let reference = play(&chart, bot, 48_000, 90, 0);
+    assert_eq!(reference.score.miss, 0);
+    assert!(reference.score.great > 0, "jitter should produce some non-perfect hits");
+    for (hz, delay) in [(72, 0), (90, 11), (120, 8), (90, 30)] {
+        let p = play(&chart, bot, 48_000, hz, delay);
+        let mut a: Vec<_> = reference.outcomes.iter().filter(|o| o.judgement != Judgement::Miss).map(|o| (o.note_id, o.judgement, o.error)).collect();
+        let mut b: Vec<_> = p.outcomes.iter().filter(|o| o.judgement != Judgement::Miss).map(|o| (o.note_id, o.judgement, o.error)).collect();
+        a.sort_by_key(|x| (x.0, x.2));
+        b.sort_by_key(|x| (x.0, x.2));
+        assert_eq!(a, b, "{hz} Hz, {delay} ms");
+        assert_eq!(p.score.score, reference.score.score, "{hz} Hz, {delay} ms");
+    }
+}
+
+#[test]
+fn skill_orders_results() {
+    let chart = Song::generate(CATALOGUE[1]).chart(Difficulty::Normal);
+    let good = play(&chart, Bot::GOOD, 48_000, 90, 6).score;
+    let novice = play(&chart, Bot::NOVICE, 48_000, 90, 6).score;
+    assert!(good.accuracy() > novice.accuracy());
+    assert!(good.score > novice.score);
+    assert!(good.grade() >= Grade::B, "{:?}", good.grade());
+    // Novice hits late-biased-negative: the offset hint should say "early".
+    let (mean, _) = novice.timing_stats_ms(48_000).unwrap();
+    assert!(mean < -5.0, "{mean}");
+}

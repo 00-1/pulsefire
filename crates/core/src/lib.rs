@@ -1,0 +1,17 @@
+//! Pulsefire core: everything that decides *what happened* in a song, with no
+//! platform, audio-device or graphics dependency. All timing is in integer
+//! song frames (audio sample frames since song frame zero) so judgement is
+//! tied to the audio clock, never to render frame time.
+
+pub mod chart;
+pub mod clock;
+pub mod geom;
+pub mod input;
+pub mod judge;
+pub mod score;
+pub mod tempo;
+
+pub use chart::{Chart, ChartError, Hand, Note, NoteKind};
+pub use judge::{Judge, Judgement, Outcome, Shot, Windows};
+pub use score::{Grade, ScoreState};
+pub use tempo::TempoMap;

@@ -1,0 +1,10 @@
+[package]
+name = "pulsefire-audio"
+description = "Procedural synth, sequencer, songs and real-time mixer (device-free)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+pulsefire-core = { path = "../core" }
