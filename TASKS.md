@@ -30,7 +30,6 @@
 - [ ] Owner headset pass on cosmetics: ARENA (DUSK/AURORA/MIDNIGHT/PURE) and SHELL (HALO/PRISM) readability; does PRISM read as a target beside the L/R notch cube; is the 9-row settings page comfortable to point at.
 - [ ] Owner on headset: SONG SELECT > TEMPO X0.75 on one song. How long the loading ring shows before the practice build starts (built on demand, one song ~ the cold-start build time), whether the slowed song sounds right (same pitch, longer gates, slower echo), and whether practice at X0.90 helps learn a chart.
 - [ ] Owner on headset: with the PERFORMANCE HUD on, check `cb p99/max/over` on the perf line while a song starts, a preview wraps, and during dense SFX (bursts, combo accents). CI measures the debug build on a runner only (worst 1024-frame block 1.9 ms against a 21 ms budget).
-- [ ] Screenshot follow-ups: practice-tempo song select, the perf HUD on (feed `app.perf` in the Driver), seated mode and each HAND COLOURS set.
 - [ ] Owner on headset: unplug/plug headphones mid-song. The song should pause; a new output shows NEW AUDIO + its name + CALIBRATE beside the pause menu; a known output resumes with its own offsets. Check the calibration intro demo (square lit on the beat, trigger pip just after) reads without words.
 - [ ] Owner on headset: track a fast moving hold (Parallax Engine Hard has several) exactly with the cursor. Before f02a445 the judge compared each aim with the cursor 50 ms + display lead earlier, so fast holds broke on perfect tracking; it should now feel forgiving. If holds feel too loose, TUBE_RADIUS (0.30 m) can shrink.
 - [ ] Owner on headset (lifecycle): during a song press Home, then return; open the system menu with the trigger held, then close it; take the headset off mid-song for 10 s, then put it back on. Each time the song should be on the pause menu (never auto-resumed), with no shot fired on return. Send the `session state` logcat lines for each.
@@ -40,6 +39,7 @@
 - [ ] Claude worker 6 (2026-12-18) — Quest section practice performance · time Play replacement (including drop) at loop boundaries on Expert at 120 Hz. Compare wrap frames with steady CPU p99 and the 8.33 ms frame budget. Reuse buffers if needed.
 - [ ] Claude worker 5 (2026-12-18) — Quest watch: feed recorded inputs in frame order (buffered releases vs aim samples).
 - [ ] Claude worker 4 (2026-12-18) — Section practice follow-ups: per-section practice best (dim, no stars) on the SECTION chip; softer loop wrap (music fades over the tail beat).
+- [ ] Claude worker 1 2026-12-18 — Screenshot follow-ups: practice-tempo song select, the perf HUD on (feed `app.perf` in the Driver), seated mode and each HAND COLOURS set.
 - [ ] Claude worker 1 2026-12-18 — Count-in clicks + shrinking ring (GAME_DESIGN §10) on song start and resume.
 ## Done
 - [x] Astra 2026-12-18 14:20 [review](docs/reviews/astra-20261218-1420.md) · filtered transport origins, silent section loops, replay clock timeout and focus loss after a dropped XR event.
