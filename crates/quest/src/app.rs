@@ -1106,7 +1106,7 @@ impl App {
                 let beat = r.prep.tempo.beat_at_seconds(frame as f64 / f64::from(self.rate));
                 // Watching: the recorded hands (ghost blasters) when the replay has them.
                 let ghost = r.watch.as_ref().and_then(|w| game::ghost_hands(&w.poses, frame, self.rate));
-                r.play.build_scene(frame, input.t, beat, ghost.as_ref().unwrap_or(&input.hands), scene);
+                r.play.build_scene_with(frame, input.t, beat, Some(&r.prep.pulses), ghost.as_ref().unwrap_or(&input.hands), scene);
                 if let (None, Some(b)) = (r.paused_frame, r.count_in.at(frame)) {
                     game::count_in_scene(scene, &r.play.judge.arena, b, r.count_in.beats);
                 }
@@ -1174,7 +1174,9 @@ impl App {
                 v.play.build_scene(frame, input.t, frame as f64 / v.period as f64, &input.hands, scene);
             }
             None => {
-                let beat = self.preview_beat(input).map(|(b, _)| b);
+                // Menu music: flash with its accents and kicks, as in play.
+                let pulses = self.preview.as_ref().map(|(_, p)| &p.pulses);
+                let beat = self.preview_beat(input).map(|(b, _)| (b, pulses));
                 game::ambient_scene(scene, input.t, beat, &input.hands, &menu_view);
                 let mut quads = std::mem::take(&mut self.quads);
                 let aiming = self.start_target.as_ref().is_some_and(|st| !st.done(input.t)) && self.fe.screen() == Screen::Playing;

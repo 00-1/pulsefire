@@ -1032,8 +1032,15 @@ impl Play {
     /// Fill `scene` for song frame `frame` (at the predicted display time),
     /// display-clock seconds `t`, musical `beat` (for pulses) and hand poses.
     pub fn build_scene(&self, frame: i64, t: f64, beat: f64, hands: &[HandPose; 2], scene: &mut Scene) {
+        self.build_scene_with(frame, t, beat, None, hands, scene);
+    }
+
+    /// [`Play::build_scene`] with the song's [`PulseTrack`]: the backdrop
+    /// flashes on its accents and the monolith rims on its kicks (GAME_DESIGN
+    /// §8/§9). `None` (calibration, tests) flashes both on every beat.
+    pub fn build_scene_with(&self, frame: i64, t: f64, beat: f64, pulses: Option<&PulseTrack>, hands: &[HandPose; 2], scene: &mut Scene) {
         let calm = self.view.reduce_motion;
-        let pulse = if calm { 0.0 } else { (-(beat.rem_euclid(1.0) as f32) * 7.0).exp() };
+        let pulse = if calm { ArenaPulse::default() } else { pulses.map_or_else(|| ArenaPulse::every_beat(beat), |p| p.at(beat)) };
         // Restore saturation over the mine shockwave's lifetime.
         let fade = if calm { 0.0 } else { (1.0 - (t - self.mine_hit) / 0.3).clamp(0.0, 1.0) as f32 };
         arena(scene, &self.view, if calm { 0.0 } else { beat }, pulse, fade);
@@ -1298,10 +1305,17 @@ impl Play {
 /// Arena and blasters without a song in play (menus, results). `beat` drives
 /// the pulse from whatever music is playing (None = slow idle breathing).
 /// `reduce_motion` freezes the pulse and grid scroll.
-pub fn ambient_scene(scene: &mut Scene, t: f64, beat: Option<f64>, hands: &[HandPose; 2], view: &View) {
+/// With the music's [`PulseTrack`] the arena flashes on its accents and
+/// kicks as in play.
+pub fn ambient_scene(scene: &mut Scene, t: f64, beat: Option<(f64, Option<&PulseTrack>)>, hands: &[HandPose; 2], view: &View) {
     let reduce_motion = view.reduce_motion;
-    let b = if reduce_motion { 0.0 } else { beat.unwrap_or(t * 0.5) };
-    let pulse = if reduce_motion { 0.0 } else { (-(b.rem_euclid(1.0) as f32) * 7.0).exp() * if beat.is_some() { 1.0 } else { 0.35 } };
+    let b = if reduce_motion { 0.0 } else { beat.map_or(t * 0.5, |(b, _)| b) };
+    let pulse = match beat {
+        _ if reduce_motion => ArenaPulse::default(),
+        Some((b, Some(track))) => track.at(b),
+        Some((b, None)) => ArenaPulse::every_beat(b),
+        None => ArenaPulse::every_beat(b).scaled(0.35),
+    };
     arena(scene, view, b, pulse, 0.0);
     for (h, hp) in hands.iter().enumerate() {
         if hp.valid {
@@ -1330,7 +1344,83 @@ fn hands_mid(h: &[HandPose; 2]) -> [f32; 3] {
     }
 }
 
-fn arena(scene: &mut Scene, view: &View, beat: f64, pulse: f32, fade: f32) {
+/// How long an arena flash takes to fade, in beats (e^-7 per beat: a
+/// quarter beat later it is at 17%).
+const PULSE_DECAY_PER_BEAT: f64 = 7.0;
+
+/// Arena flash levels 0..=1 at one moment: `backdrop` (floor grid and beat
+/// sun) and `kick` (monolith edges).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ArenaPulse {
+    pub backdrop: f32,
+    pub kick: f32,
+}
+
+impl ArenaPulse {
+    /// Both flash on every beat (no song schedule: calibration, idle menus).
+    pub fn every_beat(beat: f64) -> ArenaPulse {
+        let k = (-beat.rem_euclid(1.0) * PULSE_DECAY_PER_BEAT).exp() as f32;
+        ArenaPulse { backdrop: k, kick: k }
+    }
+
+    fn scaled(self, k: f32) -> ArenaPulse {
+        ArenaPulse { backdrop: self.backdrop * k, kick: self.kick * k }
+    }
+}
+
+/// When the arena flashes during a song (GAME_DESIGN §8 "the arena backdrop
+/// pulses only on salience-3 beats", §9 "monolith edges pulse with the
+/// kick"), in beats from the song start. Built once per prepared song on the
+/// song bank's worker; lookups are a binary search (no allocation per frame).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PulseTrack {
+    /// Distinct beats holding a salience-3 event, ascending.
+    accents: Vec<f64>,
+    /// Distinct beats holding a kick, ascending.
+    kicks: Vec<f64>,
+}
+
+impl PulseTrack {
+    pub fn from_song(song: &pulsefire_audio::song::Song) -> PulseTrack {
+        use pulsefire_audio::song::{SeqEvent, Song};
+        fn beats(song: &Song, keep: impl Fn(&SeqEvent) -> bool) -> Vec<f64> {
+            let (ppq, end) = (f64::from(pulsefire_core::tempo::PPQ), song.end_tick());
+            let mut v: Vec<f64> = song.events.iter().filter(|e| e.tick <= end && keep(e)).map(|e| e.tick as f64 / ppq).collect();
+            v.sort_by(f64::total_cmp);
+            v.dedup();
+            v
+        }
+        PulseTrack {
+            accents: beats(song, |e| e.salience >= 3),
+            kicks: beats(song, |e| e.instr == pulsefire_audio::synth::Instr::Kick && e.vel > 0.0),
+        }
+    }
+
+    /// Flash levels at `beat`: each decays from 1 at its latest event.
+    pub fn at(&self, beat: f64) -> ArenaPulse {
+        let since = |v: &[f64]| {
+            let i = v.partition_point(|&b| b <= beat);
+            if i == 0 {
+                0.0
+            } else {
+                (-(beat - v[i - 1]) * PULSE_DECAY_PER_BEAT).exp() as f32
+            }
+        };
+        ArenaPulse { backdrop: since(&self.accents), kick: since(&self.kicks) }
+    }
+
+    pub fn accents(&self) -> &[f64] {
+        &self.accents
+    }
+
+    pub fn kicks(&self) -> &[f64] {
+        &self.kicks
+    }
+}
+
+fn arena(scene: &mut Scene, view: &View, beat: f64, pulse: ArenaPulse, fade: f32) {
+    let kick = pulse.kick;
+    let pulse = pulse.backdrop;
     let tint = |rgb: [f32; 3]| {
         let grey = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
         rgb.map(|v| v * (1.0 - fade) + grey * fade)
@@ -1364,14 +1454,14 @@ fn arena(scene: &mut Scene, view: &View, beat: f64, pulse: f32, fade: f32) {
         let h = 6.0 + 5.0 * hash01(k * 31 + 7);
         let pos = [ang.sin() * rad, h * 0.5 - 0.5, -ang.cos() * rad];
         let q = math::quat_axis_angle([0.0, 1.0, 0.0], -ang + 0.3 * hash01(k));
-        let glow = 0.08 + 0.35 * pulse * hash01(k * 13 + 1);
+        let glow = 0.08 + 0.35 * kick * hash01(k * 13 + 1);
         scene.push(MeshId::Cube, pos, [1.6, h, 1.6], q, [pillar[0], pillar[1], pillar[2], glow]);
         scene.push(
             MeshId::Cube,
             [pos[0], h - 0.4, pos[2]],
             [1.7, 0.06, 1.7],
             q,
-            [rim[0], rim[1], rim[2], 0.5 + 0.5 * pulse],
+            [rim[0], rim[1], rim[2], 0.5 + 0.5 * kick],
         );
     }
 }
@@ -2448,4 +2538,72 @@ mod tests {
         assert!((arena.head.z - p[2] - arena.strike) > 0.1 && (p[0] - arena.head.x).abs() < 1e-6);
     }
 
+    /// Beat-sun brightness (first ring) and mean monolith rim brightness.
+    fn arena_levels(sc: &Scene) -> (f32, f32) {
+        let sun = sc.lists[MeshId::Ring as usize].iter().find(|x| (x.pos[1] - 16.0).abs() < 1e-3).unwrap().color[3];
+        let rims: Vec<f32> = sc.lists[MeshId::Cube as usize].iter().filter(|x| (x.scale[1] - 0.06).abs() < 1e-6 && (x.scale[0] - 1.7).abs() < 1e-6).map(|x| x.color[3]).collect();
+        assert_eq!(rims.len(), 18);
+        (sun, rims.iter().sum::<f32>() / rims.len() as f32)
+    }
+
+    #[test]
+    fn pulse_track_holds_the_songs_accents_and_kicks() {
+        let ppq = f64::from(pulsefire_core::tempo::PPQ);
+        for id in ["first-light", "glasswork"] {
+            let Some(spec) = find(id) else { continue };
+            let song = Song::generate(spec);
+            let track = PulseTrack::from_song(&song);
+            let on = |v: &[f64], b: f64| v.binary_search_by(|x| x.total_cmp(&b)).is_ok();
+            for e in song.events.iter().filter(|e| e.tick <= song.end_tick()) {
+                let b = e.tick as f64 / ppq;
+                if e.salience >= 3 {
+                    assert!(on(track.accents(), b), "{id}: accent at beat {b}");
+                }
+                if e.instr == pulsefire_audio::synth::Instr::Kick && e.vel > 0.0 {
+                    assert!(on(track.kicks(), b), "{id}: kick at beat {b}");
+                }
+            }
+            assert!(track.accents().windows(2).all(|w| w[0] < w[1]) && track.kicks().windows(2).all(|w| w[0] < w[1]));
+            // Accents are rarer than beats (GDD §8: salience-3 only), kicks
+            // more common than accents.
+            let beats = song.end_tick() as f64 / ppq;
+            assert!(!track.accents().is_empty() && (track.accents().len() as f64) < 0.6 * beats, "{id}: {} accents in {beats} beats", track.accents().len());
+            assert!(track.kicks().len() > track.accents().len() / 2, "{id}");
+            // Peaks on an event, decays after, nothing before the first.
+            let k = track.kicks()[3];
+            assert_eq!(track.at(k).kick, 1.0);
+            assert!(track.at(k + 0.25).kick < 0.2 || track.kicks().iter().any(|&x| x > k && x <= k + 0.25));
+            let first = track.accents()[0].min(track.kicks()[0]);
+            assert_eq!(track.at(first - 0.01), ArenaPulse::default());
+        }
+    }
+
+    #[test]
+    fn backdrop_flashes_on_accents_and_monoliths_on_kicks_only() {
+        let view = play().view;
+        let none = [HandPose::default(); 2];
+        // Accent on beat 0, kicks on beats 0 and 2: beat 2 flashes the rims only.
+        let track = PulseTrack { accents: vec![0.0], kicks: vec![0.0, 2.0] };
+        let draw = |beat: f64, track: Option<&PulseTrack>| {
+            let mut sc = Scene::default();
+            ambient_scene(&mut sc, 0.0, Some((beat, track)), &none, &view);
+            arena_levels(&sc)
+        };
+        let (sun0, rim0) = draw(0.0, Some(&track));
+        let (sun2, rim2) = draw(2.0, Some(&track));
+        let (sun_mid, rim_mid) = draw(1.5, Some(&track));
+        assert!((sun0 - 1.0).abs() < 1e-5 && (rim0 - 1.0).abs() < 1e-5, "{sun0} {rim0}");
+        assert!(sun2 < 0.26, "no accent on beat 2: backdrop calm ({sun2})");
+        assert!((rim2 - 1.0).abs() < 1e-5, "kick on beat 2: rims flash ({rim2})");
+        assert!(sun_mid < 0.26 && rim_mid < 0.51);
+        // No track (calibration, idle menus): every beat flashes both.
+        let (sun, rim) = draw(2.0, None);
+        assert!((sun - 1.0).abs() < 1e-5 && (rim - 1.0).abs() < 1e-5);
+        // Reduce motion: no flashes at all.
+        let mut calm = view;
+        calm.reduce_motion = true;
+        let mut sc = Scene::default();
+        ambient_scene(&mut sc, 0.0, Some((0.0, Some(&track))), &none, &calm);
+        assert_eq!(arena_levels(&sc), (0.25, 0.5));
+    }
 }

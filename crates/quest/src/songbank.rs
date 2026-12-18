@@ -32,6 +32,9 @@ pub struct Prepared {
     pub music_trim: f32,
     /// Tempo in percent of the catalogue tempo (below 100 = practice).
     pub speed_pct: u32,
+    /// Arena flashes: accents and kicks in beats (ticks, so practice tempo
+    /// keeps them on the music).
+    pub pulses: crate::game::PulseTrack,
 }
 
 /// `tempo` with every segment at `pct` percent of its bpm (ticks unchanged).
@@ -87,6 +90,7 @@ impl Prepared {
             delay_secs: full_delay * 100.0 / speed_pct as f32,
             music_trim: spec.music_trim(),
             speed_pct,
+            pulses: crate::game::PulseTrack::from_song(&song),
             tempo: song.tempo.clone(),
             events,
             charts,
