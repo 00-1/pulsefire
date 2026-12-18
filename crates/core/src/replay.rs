@@ -229,13 +229,11 @@ impl Replay {
     }
 
     /// Append a pose sample if at least `interval` frames passed since the
-    /// last one. A frame at or before the last sample (a pause rewind)
-    /// drops the samples from that frame on first, so the track stays sorted.
+    /// last one. After a pause rewind the frames repeat: the samples from
+    /// before the pause are kept (watches play straight through, and the
+    /// judged shots in that window are the pre-pause ones), so recording
+    /// resumes once the frame passes the last sample again.
     pub fn record_pose(&mut self, frame: i64, hands: [Option<HandSample>; 2], interval: i64) {
-        if self.poses.last().is_some_and(|l| l.frame >= frame) {
-            let keep = self.poses.partition_point(|s| s.frame < frame);
-            self.poses.truncate(keep);
-        }
         if self.poses.last().is_some_and(|l| frame - l.frame < interval) {
             return;
         }
@@ -557,16 +555,19 @@ mod tests {
         }
         // 500-frame steps at a 960-frame interval keep every other sample.
         assert_eq!(r.poses.iter().map(|s| s.frame).collect::<Vec<_>>(), vec![-1000, 0, 1000, 2000, 3000]);
-        // Pause rewind to 1500: later samples go (1500 itself is too close to 1000).
-        r.record_pose(1500, [Some(hand(0.0, 0.0)), None], iv);
-        r.record_pose(2000, [Some(hand(0.0, 0.0)), None], iv);
-        r.record_pose(2500, [Some(hand(0.1, 0.0)), None], iv);
-        assert_eq!(r.poses.iter().map(|s| s.frame).collect::<Vec<_>>(), vec![-1000, 0, 1000, 2000]);
+        // Pause rewind to 1500: the pre-pause samples stay (the watch plays
+        // straight through); recording resumes an interval after the last one.
+        let before = r.poses[3];
+        for f in [1500, 2000, 2500, 3000, 3500, 3959, 3960] {
+            r.record_pose(f, [Some(hand(0.0, 0.0)), None], iv);
+        }
+        assert_eq!(r.poses.iter().map(|s| s.frame).collect::<Vec<_>>(), vec![-1000, 0, 1000, 2000, 3000, 3960]);
+        assert_eq!(r.poses[3], before, "pre-pause pose at 2000 kept");
         // Quantised on record: 1 mm.
         let p = r.poses[0].hands[0].unwrap().pos;
         assert_eq!((p.x * 1000.0).round() / 1000.0, p.x);
         let b = r.to_bytes();
-        assert_eq!(b.len(), HEADER_BYTES + 4 + 4 * POSE_BYTES);
+        assert_eq!(b.len(), HEADER_BYTES + 4 + 6 * POSE_BYTES);
         let back = Replay::from_bytes(&b).unwrap();
         assert_eq!(back, r, "bytes round trip exactly");
         assert_eq!(Replay::from_bytes(&b[..b.len() - 1]).unwrap_err(), ReplayError::Truncated);
