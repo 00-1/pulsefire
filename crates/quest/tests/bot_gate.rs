@@ -148,7 +148,7 @@ fn perfect_bot_gets_a_perfect_run_on_every_chart() {
 /// A steady human (12 ms timing spread, 0.8 degree aim spread, 150 ms
 /// hold onset reaction then 30 ms behind moving hold cursors, per-player aim
 /// and timing bias) must never break a hold or hit a mine on any chart.
-/// Easy: full combo. Normal: at most one aim miss (a burst pip, 0.34 m at
+/// Easy: full combo. Normal: at most one aim miss (a burst pip, 0.38 m at
 /// 7 m) and >= 99.5 %. Hard >= 97 % and Expert >= 90 %: their pips (0.29 /
 /// 0.24 m) are aim-limited by design. Floors from three seeds measured in
 /// CI on 18 Dec (lowest: Normal 99.67 %, Hard 97.92 %, Expert 91.06 %).
@@ -272,7 +272,6 @@ fn section_wraps_cost_no_more_than_a_steady_frame() {
         steady.sort_unstable();
         let pct = |q: f64| steady[((steady.len() - 1) as f64 * q) as usize];
         let (p50, p99, max) = (pct(0.5), pct(0.99), *steady.last().unwrap());
-        let wmax = wraps.iter().copied().max().unwrap_or(0);
         let line = format!(
             "{id} Expert {} ({} notes): frame p50 {:.3} p99 {:.3} max {:.3} ms; wraps {:?} ms; Play build+drop section {:.3} ms, whole chart ({} notes) {:.3} ms",
             sec.label,

@@ -22,7 +22,7 @@
 //!   [`Part::Note`] at the worse grade, or a Miss if the halves are more than
 //!   [`TWIN_GAP_MS`] apart or the window closes first.
 //! * Burst: the head and each pip are separate targets ([`Part::Pip`]), pips
-//!   with [`PIP_RADIUS_SCALE`] hit volumes.
+//!   with [`pip_radius_scale`] hit volumes.
 //! * Hold: the head is a normal target. Once hit, the hand's trigger must
 //!   stay down and its ray within the tube around the moving cursor. Each
 //!   eighth-note tick emits [`Part::Tick`] (Perfect = held, Miss = dropped).
@@ -41,8 +41,21 @@ pub const LATE_GRACE_MS: u32 = 50;
 pub const MINE_SPEED: f32 = 0.85;
 /// Both halves of a Twin must be hit within this many ms of each other.
 pub const TWIN_GAP_MS: u32 = 60;
-/// Burst pip hit volumes relative to the difficulty radius.
+/// Burst pip hit volumes relative to the difficulty radius on Hard and
+/// Expert (aim precision is part of those charts).
 pub const PIP_RADIUS_SCALE: f32 = 0.8;
+/// Burst pip hit volumes on Easy and Normal: a player with 1.2 degrees of
+/// aim spread missed up to 14 Normal pips a song at 0.8 (bot gate
+/// `slow_reactor_log_only`, 18 Dec).
+pub const PIP_RADIUS_SCALE_EASY: f32 = 0.9;
+
+/// Burst pip hit volume relative to the difficulty radius.
+pub fn pip_radius_scale(d: Difficulty) -> f32 {
+    match d {
+        Difficulty::Easy | Difficulty::Normal => PIP_RADIUS_SCALE_EASY,
+        Difficulty::Hard | Difficulty::Expert => PIP_RADIUS_SCALE,
+    }
+}
 /// Hold tube radius, metres (never smaller than the hit radius).
 pub const TUBE_RADIUS: f32 = 0.30;
 /// Time the ray may leave the hold tube before the hold breaks, ms.
@@ -326,7 +339,7 @@ impl Judge {
                 Shape::Burst { n: pips, step, .. } => {
                     targets.push(mk(n.id, 0, n.tick, n.kind, cell, Role::Note, 1.0));
                     for k in 1..=pips {
-                        targets.push(mk(n.id, k, n.tick + u64::from(k) * step, n.kind, n.pip_cell(k), Role::Pip(k), PIP_RADIUS_SCALE));
+                        targets.push(mk(n.id, k, n.tick + u64::from(k) * step, n.kind, n.pip_cell(k), Role::Pip(k), pip_radius_scale(d)));
                     }
                 }
                 Shape::Hold { dur, path, len } => {
