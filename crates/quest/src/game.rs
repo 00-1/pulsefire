@@ -1384,19 +1384,19 @@ impl Play {
         // Timeline strip, world-aligned like the score HUD.
         let base = self.hud_base();
         let w = 3.6 * HUD_K;
-        let y = base[1] - HUD_BOTTOM - 0.12;
+        let y = base[1] - HUD_BOTTOM - 0.16;
         let z = base[2];
         let rate = self.rate as f32;
         let span = OVERLAY_PAST + OVERLAY_FUTURE;
         let now_x = base[0] - w / 2.0 + w * OVERLAY_PAST / span;
         let x_of = |f: i64| now_x + (f - frame) as f32 / rate * w / span;
         let half = |frames: i64| frames as f32 / rate * w / span;
-        scene.push(MeshId::Cube, [base[0], y, z - 0.01], [w, 0.14, 0.01], QUAT_ID, [0.1, 0.12, 0.2, 0.25]);
+        scene.push(MeshId::Cube, [base[0], y, z - 0.01], [w, 0.2, 0.01], QUAT_ID, [0.1, 0.12, 0.2, 0.25]);
         let win = j.windows;
         for (frames, c) in [(win.good, [0.25, 0.3, 0.45, 0.5]), (win.great, [0.35, 0.65, 0.55, 0.6]), (win.perfect, [0.9, 0.85, 0.5, 0.8])] {
-            scene.push(MeshId::Cube, [now_x, y, z], [2.0 * half(frames), 0.1, 0.01], QUAT_ID, c);
+            scene.push(MeshId::Cube, [now_x, y, z], [2.0 * half(frames), 0.14, 0.01], QUAT_ID, c);
         }
-        scene.push(MeshId::Cube, [now_x, y, z + 0.01], [0.008, 0.16, 0.01], QUAT_ID, [1.0, 1.0, 1.0, 1.0]);
+        scene.push(MeshId::Cube, [now_x, y, z + 0.01], [0.012, 0.22, 0.01], QUAT_ID, [1.0, 1.0, 1.0, 1.0]);
         let past = (OVERLAY_PAST * rate) as i64;
         let future = (OVERLAY_FUTURE * rate) as i64;
         let ts = j.targets();
@@ -1409,12 +1409,12 @@ impl Play {
                 TargetState::Done(_) => (kind_colour(tg.kind, &self.view.hands), 0.3),
             };
             let c = if tg.kind == NoteKind::Mine { MINE_COLOUR } else { c };
-            scene.push(MeshId::Cube, [x_of(tg.frame), y, z + 0.02], [0.03, 0.12, 0.01], QUAT_ID, [c[0], c[1], c[2], alpha]);
+            scene.push(MeshId::Cube, [x_of(tg.frame), y, z + 0.02], [0.045, 0.17, 0.01], QUAT_ID, [c[0], c[1], c[2], alpha]);
         }
         for &(f, hand) in &self.shot_marks {
             if f >= frame - past && f <= frame + future {
                 let c = self.view.hands[hand as usize];
-                scene.push(MeshId::Cube, [x_of(f), y, z + 0.03], [0.012, 0.22, 0.01], QUAT_ID, [c[0], c[1], c[2], 1.0]);
+                scene.push(MeshId::Cube, [x_of(f), y, z + 0.03], [0.018, 0.3, 0.01], QUAT_ID, [c[0], c[1], c[2], 1.0]);
             }
         }
     }
@@ -2585,8 +2585,8 @@ mod tests {
             let mut sc = Scene::default();
             p.build_scene(tg.frame, 1.0, 0.0, &hands, &mut sc);
             let cubes = &sc.lists[MeshId::Cube as usize];
-            let tick = cubes.iter().find(|c| c.scale[..3] == [0.012, 0.22, 0.01]).expect("press tick");
-            let now = cubes.iter().find(|c| c.scale[..3] == [0.008, 0.16, 0.01]).expect("NOW line");
+            let tick = cubes.iter().find(|c| c.scale[..3] == [0.018, 0.3, 0.01]).expect("press tick");
+            let now = cubes.iter().find(|c| c.scale[..3] == [0.012, 0.22, 0.01]).expect("NOW line");
             let per_s = 3.6 * HUD_K / (OVERLAY_PAST + OVERLAY_FUTURE);
             assert!((tick.pos[0] - now.pos[0] - 0.020 * per_s).abs() < 2e-3, "tick {:?} now {:?}", tick.pos, now.pos);
             assert!(now.pos[1] < p.hud_base()[1] - HUD_BOTTOM, "strip under the life bar");
