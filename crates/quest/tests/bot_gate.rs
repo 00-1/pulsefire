@@ -64,6 +64,7 @@ fn perfect_bot_gets_a_perfect_run_on_every_chart() {
             d.press(Act::Diff(diff));
             d.press(Act::Start);
             d.strays.clear();
+            d.breaks.clear();
             let secs = d.app.fe.songs[idx].secs as usize;
             let frames = d.bot_until(S * (secs + 60), |d| d.screen() == Screen::Results);
             let line = match d.app.fe.result() {
@@ -76,7 +77,7 @@ fn perfect_bot_gets_a_perfect_run_on_every_chart() {
                     let perfect =
                         r.difficulty == diff && r.counts[0] > 0 && r.counts[1..].iter().all(|&c| c == 0) && r.full_combo && r.acc_bp == 10_000;
                     if !perfect {
-                        failures.push(format!("{line} (played {:?}); strays {:?}", r.difficulty, d.strays));
+                        failures.push(format!("{line} (played {:?}); strays {:?}; breaks {:?}", r.difficulty, d.strays, d.breaks));
                     }
                     line
                 }

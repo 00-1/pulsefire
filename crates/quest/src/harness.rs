@@ -69,6 +69,8 @@ pub struct Driver {
     buf: Vec<f32>,
     /// Bot shots judged Stray, with the targets around them (diagnostics).
     pub strays: Vec<String>,
+    /// Holds the bot broke, with the hold and the shots of that frame.
+    pub breaks: Vec<String>,
 }
 
 impl Driver {
@@ -87,6 +89,7 @@ impl Driver {
             held: [false; 2],
             buf: vec![0.0; 2 * STEP as usize],
             strays: Vec::new(),
+            breaks: Vec::new(),
         }
     }
 
@@ -177,6 +180,7 @@ impl Driver {
     /// hand's aim on its own hold cursor.
     pub fn bot_step(&mut self) {
         let mut shots = Vec::new();
+        let mut why: Vec<String> = Vec::new();
         let mut aim = [None; 2];
         self.held = [false; 2];
         if let Some((play, gen, _)) = self.app.running() {
@@ -196,6 +200,7 @@ impl Driver {
                             _ if busy[1] && !busy[0] => 0,
                             _ => 1,
                         };
+                        why.push(format!("hand{hand} <- #{} {:?} {:?} @{} (busy {busy:?})", t.id, t.kind, t.role, t.frame));
                         busy[hand] = true;
                         let o = HANDS[hand];
                         let d = [c.x - o[0], c.y - o[1], c.z - o[2]];
@@ -231,6 +236,11 @@ impl Driver {
                     .collect();
                 let mine: Vec<String> = shots.iter().map(|s| format!("hand{} @{}", s.hand, s.mono_ns)).collect();
                 self.strays.push(format!("stray {:?} at {} shots {mine:?} near {near:?}", o.hand, o.frame));
+            }
+            for o in play.outcomes().iter().filter(|o| o.part == pulsefire_core::judge::Part::Break) {
+                let hold = play.judge.holds().iter().find(|h| Some(h.id) == o.note_id);
+                let span = hold.map(|h| format!("start {} release_ok {} end {}", h.start, h.release_ok, h.end));
+                self.breaks.push(format!("break #{:?} {:?} at {} ({span:?}); shots {why:?}", o.note_id, o.hand, o.frame));
             }
         }
     }
