@@ -39,6 +39,9 @@ Use the runtime-selected Vulkan device and supported swapchain format. Acquire a
 
 ## Verification sequence
 
+**OpenXR loop in CI** (`XR runtime` workflow, `tools/xr_desktop.sh`, feature `xr-desktop`). `xr_app.rs` and `audio_out.rs` run unchanged on Linux. `crates/quest/src/desktop/` stands in for `android-activity` and AAudio, Monado 25.0 is the runtime, and a scripted player holds Monado's simulated controllers over TCP. It does not cover Quest-only extensions (foveation, PCM haptics, presence, performance settings and metrics, thread roles), real AAudio, the GPU timestamps, or frame rates above the 20 Hz of Monado's null compositor. When you add something to `xr_app.rs`, add a step to `desktop/player.rs`.
+
+
 1. **Linux Actions** currently runs the clock example. Add workspace tests for tempo changes, variable callback blocks, simultaneous hands, window boundaries, replay under a dropped frame and stream reset. Save a short WAV and a flat screenshot as diagnostic artifacts.
 2. **Android Actions** should assemble an arm64 debug APK, inspect its merged manifest and native libraries for exactly one loader and the game library, then upload it. A successful package establishes no headset behaviour.
 3. **Quest 3** should log refresh rate, CPU and GPU frame percentiles, missed frames, stream settings, underruns, anchor age, edge-to-poll delay and judgement error. Run a ten-minute burst chart at 90 Hz (11.11 ms interval), including suspend/resume and controller loss. Try 120 Hz (8.33 ms) only if advertised and stable. Keep compositor headroom.

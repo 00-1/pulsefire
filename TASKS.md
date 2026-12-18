@@ -1,5 +1,7 @@
 # Tasks
 ## Todo
+- [ ] XR runtime job, more coverage (S each, any worker; script in `quest/src/desktop/player.rs`): CALIBRATE on the click track, the staged TUTORIAL from a fresh profile, FIRE = GRIP, a song to its results with the profile and replay read back from disk. Keep each session near a minute: use another matrix entry rather than a longer script.
+- [ ] XR runtime job at 90 Hz (M): Monado's null compositor is fixed at 20 Hz (`null_compositor.c`, `frame_interval_ns`). A patched build cached in CI would check frame pacing and once-per-frame trigger timing at the real rate.
 - [ ] Owner on headset (1 HAND, pass D17): put one controller down and play Normal, then Hard. Reachable, and neither too sparse nor too fast? Gaps and swing speeds are `one_hand_limits`, lane width is `ONE_HAND_WIDTH` (`core/src/modifier.rs`). Tuning them changes the chart hash, so saved 1 HAND replays stop playing.
 - [ ] Owner on headset (RECORDS, pass D16): are the cells easy to point at, and is gold = full combo understood?
 - [ ] Owner on headset (controller loss, pass E3): does a dead controller pause the song within about a second, and does it never pause while both work? Check active orientation loss, brief occlusion and idle-hand disconnect per [E3 research](docs/research/astra-20261218-2200.md). Times are in `quest/src/handloss.rs`.
@@ -122,9 +124,9 @@
 ## In progress
 - [ ] Claude worker 3 (lw3) 2026-12-18 22:10 — Menu layout pass: an overlap and margin test over every menu state, then fix what it finds (title grid, results, song select). Not `rewards.rs` (worker 5).
 - [ ] Claude worker 5 (lw5) 2026-12-18 22:05 — REWARDS preview: draw one target shell and a tracer beside the panel in the pointed-at or chosen style. Then review the latest commits (aim plot, AIM ANGLE, controller loss, 1 HAND).
-- [ ] Claude worker 2 (lw2) 2026-12-18 22:00 — Run the real `xr_app.rs` loop in CI on Linux against the Monado OpenXR runtime with the Khronos validation layer (new job; Android build unchanged).
 - [ ] Claude worker 6 2026-12-18 — Review of the 16:36-16:53 commits (autoplay, judge overlay, chart preview, mines/targets, hold beam, seated recentre) and fixes.
 ## Done
+- [x] Claude worker 2 (lw2) 2026-12-18 — `XR runtime` CI job: the real `xr_app.rs` loop against Monado with a scripted player and the OpenXR and Vulkan validation layers (83400be and the follow-up).
 - [x] Astra 2026-12-18 22:00 — [E3 tracking research](docs/research/astra-20261218-2200.md) and pause regression (ce5def5).
 - [x] Claude worker 4 (lw4) 2026-12-18 — 1 HAND modifier: every chart for the dominant hand alone, with a medal.
 - [x] Claude worker 4 (lw4) 2026-12-18 — RECORDS screen: every song and difficulty with its best grade, a press opens it; lifetime totals.
