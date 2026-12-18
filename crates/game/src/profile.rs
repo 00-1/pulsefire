@@ -198,12 +198,17 @@ pub const HAND_COLOURS: [(&str, [f32; 3], [f32; 3]); 4] = [
 ];
 
 /// Tracer colours, unlocked at total-star milestones (GAME_DESIGN §7).
-pub const TRACER_COLOURS: [(&str, [f32; 3], u32); 4] = [
+/// The last one is earned with modifier medals instead ([`TRACER_MEDAL`]).
+pub const TRACER_COLOURS: [(&str, [f32; 3], u32); 5] = [
     ("HAND", [1.0, 1.0, 1.0], 0),
     ("ICE", [0.55, 0.95, 1.0], 5),
     ("GOLD", [1.0, 0.82, 0.30], 10),
     ("VIOLET", [0.78, 0.45, 1.0], 20),
+    ("ROSE", [1.0, 0.45, 0.62], u32::MAX),
 ];
+/// Index of the tracer colour that [`TRACER_MEDAL_COUNT`] medals unlock.
+pub const TRACER_MEDAL: usize = 4;
+pub const TRACER_MEDAL_COUNT: u32 = 10;
 
 /// Arena palettes (GAME_DESIGN §7 cosmetic unlocks): name and total stars
 /// needed. SONG is each song's own palette; PURE is per song and opens with
@@ -490,6 +495,12 @@ impl Profile {
     /// Medal bits (`Modifier::medal_bit`) earned on one chart.
     pub fn medals(&self, song: &str, d: Difficulty) -> u8 {
         self.medals.iter().find(|m| m.0 == song && m.1 == d).map_or(0, |m| m.2)
+    }
+
+    /// Modifier medals earned over every song and difficulty.
+    pub fn total_medals(&self) -> u32 {
+        let known = Modifier::MEDALS.iter().fold(0, |b, m| b | m.medal_bit());
+        self.medals.iter().map(|m| (m.2 & known).count_ones()).sum()
     }
 
     /// Add medal bits; returns the ones that are new. Bits this build does

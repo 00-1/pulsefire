@@ -2,7 +2,7 @@
 //! (GAME_DESIGN §7 "Progression and unlocks").
 
 use pulsefire_core::modifier::Modifier;
-use crate::profile::{Key, Profile, Record, ARENAS, ARENA_PURE, SHELLS, TRACER_COLOURS};
+use crate::profile::{Key, Profile, Record, ARENAS, ARENA_PURE, SHELLS, TRACER_COLOURS, TRACER_MEDAL, TRACER_MEDAL_COUNT};
 use pulsefire_core::chart::{Chart, Difficulty, NoteKind, Shape};
 use pulsefire_core::score::{Grade, ScoreState};
 
@@ -180,6 +180,9 @@ pub fn difficulty_unlocked(p: &Profile, s: &SongInfo, d: Difficulty) -> bool {
 }
 
 pub fn tracer_unlocked(p: &Profile, i: usize) -> bool {
+    if i == TRACER_MEDAL {
+        return p.total_medals() >= TRACER_MEDAL_COUNT;
+    }
     TRACER_COLOURS.get(i).is_some_and(|t| p.total_stars() >= t.2)
 }
 
@@ -254,6 +257,7 @@ pub fn record_result(p: &mut Profile, songs: &[SongInfo], r: &RunResult) -> Prog
     let before_songs: Vec<bool> = songs.iter().map(|s| song_unlocked(p, s)).collect();
     let before_expert = difficulty_unlocked(p, song, Difficulty::Expert);
     let before_fc = song_fc(p, song.id);
+    let before_medal_tracer = tracer_unlocked(p, TRACER_MEDAL);
     let stars = stars_for(r.grade, r.flagged());
     let fresh = Record {
         difficulty: r.difficulty,
@@ -336,7 +340,10 @@ pub fn record_result(p: &mut Profile, songs: &[SongInfo], r: &RunResult) -> Prog
         songs_unlocked,
         expert_unlocked: !before_expert && difficulty_unlocked(p, song, Difficulty::Expert),
         tracers_unlocked: (0..TRACER_COLOURS.len())
-            .filter(|&i| TRACER_COLOURS[i].2 > before_stars && TRACER_COLOURS[i].2 <= after)
+            .filter(|&i| match i {
+                TRACER_MEDAL => !before_medal_tracer && tracer_unlocked(p, i),
+                _ => TRACER_COLOURS[i].2 > before_stars && TRACER_COLOURS[i].2 <= after,
+            })
             .collect(),
         shells_unlocked: (0..SHELLS.len()).filter(|&i| SHELLS[i].1 > before_stars && SHELLS[i].1 <= after).collect(),
         arenas_unlocked: (0..ARENAS.len())
@@ -390,6 +397,21 @@ pub(crate) mod tests {
             speed_pct: 100,
             modifier: Modifier::None,
         }
+    }
+
+    #[test]
+    fn ten_medals_unlock_the_rose_tracer_once() {
+        let (songs, mut p) = (songs(), Profile::default());
+        p.add_medals("a", Difficulty::Easy, 7);
+        p.add_medals("b", Difficulty::Easy, 7);
+        // Bits from a newer build do not count.
+        p.add_medals("c", Difficulty::Easy, 7 | 0x80);
+        assert_eq!(p.total_medals(), 9);
+        assert!(!tracer_unlocked(&p, TRACER_MEDAL));
+        let r = RunResult { modifier: Modifier::Fade, ..run(1, Difficulty::Normal, Grade::C, 9_000, false) };
+        assert!(record_result(&mut p, &songs, &r).tracers_unlocked.contains(&TRACER_MEDAL));
+        assert!(tracer_unlocked(&p, TRACER_MEDAL));
+        assert!(!record_result(&mut p, &songs, &r).tracers_unlocked.contains(&TRACER_MEDAL));
     }
 
     #[test]
