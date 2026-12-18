@@ -137,6 +137,10 @@ pub trait Host {
     /// Post a transport request; returns its generation.
     fn post(&mut self, req: Request) -> u32;
     fn cue(&mut self, cue: Cue);
+    /// The profile and its best-run recordings share one persistence policy.
+    fn saves_allowed(&self) -> bool {
+        true
+    }
     fn save_profile(&mut self, p: &Profile);
     fn volumes(&mut self, music: f32, sfx: f32);
     fn lowpass(&mut self, hz: f32, ms: f32);
@@ -920,7 +924,7 @@ impl App {
                 finished = Some(result);
             }
         }
-        if save_profile {
+        if save_profile && host.saves_allowed() {
             host.save_profile(&self.fe.profile);
         }
         if stalled {
@@ -952,7 +956,7 @@ impl App {
                 let mut replay = LoadedReplay::from(r.play.replay); // moves, no copy
                 replay.header.input_offset_ms = settings.get(Key::InputOffset);
                 replay.header.visual_offset_ms = settings.get(Key::VisualOffset);
-                if self.fe.result().is_some_and(|(_, p)| p.new_best) {
+                if host.saves_allowed() && self.fe.result().is_some_and(|(_, p)| p.new_best) {
                     let name = pulsefire_game::profile::replay_file(song_id, r.diff);
                     // Encoded by the host's save worker from the shared tracks.
                     let (header, inputs, poses) = (replay.header, replay.inputs.clone(), replay.poses.clone());
@@ -1448,7 +1452,11 @@ impl App {
                 host.post(Request { events: None, start: 0, playing: false, loop_end: None, loop_fade: 0, delay_secs: None });
                 host.lowpass(20_000.0, 100.0);
             }
-            Command::SaveProfile => host.save_profile(&self.fe.profile),
+            Command::SaveProfile => {
+                if host.saves_allowed() {
+                    host.save_profile(&self.fe.profile);
+                }
+            }
             Command::RetryAudio => host.retry_audio(),
             Command::Preview(Some(i)) => {
                 self.want_preview = None;
@@ -1622,6 +1630,7 @@ mod tests {
         transport: Arc<Transport>,
         deck: Deck,
         cues: Vec<Cue>,
+        read_only: bool,
         saves: usize,
         replays: Vec<(String, Vec<u8>)>,
         /// When set, replay writers are kept here un-run (a save worker
@@ -1641,6 +1650,9 @@ mod tests {
         }
         fn cue(&mut self, cue: Cue) {
             self.cues.push(cue);
+        }
+        fn saves_allowed(&self) -> bool {
+            !self.read_only
         }
         fn save_profile(&mut self, _p: &Profile) {
             self.saves += 1;
@@ -1707,7 +1719,7 @@ mod tests {
             let deck = Deck::new(Mixer::new(RATE, Arc::new(SfxQueue::new())), transport.clone());
             Rig {
                 app: App::new(Profile::default(), RATE),
-                host: TestHost { transport, deck, cues: Vec::new(), saves: 0, replays: Vec::new(), deferred: None, read_gate: None, stalls: 0, retries: 0 },
+                host: TestHost { transport, deck, cues: Vec::new(), read_only: false, saves: 0, replays: Vec::new(), deferred: None, read_gate: None, stalls: 0, retries: 0 },
                 scene: Scene::default(),
                 t_ns: 1_000_000_000,
                 buf: vec![0.0; 2 * 533],
@@ -2704,6 +2716,27 @@ mod tests {
         assert!(!matches!(rig.app.fe.profile.record(id, diff), Some(rec) if rec.plays > 0), "no record from practice");
         assert_eq!(rig.app.fe.profile.total_stars(), before.total_stars());
         assert!(rig.host.replays.is_empty(), "no replay saved from practice");
+    }
+
+    #[test]
+    fn kept_profile_preserves_best_recording_but_allows_instant_replay() {
+        let mut rig = Rig::new();
+        rig.host.read_only = true;
+        let saves = rig.host.saves;
+        rig.press(pulsefire_game::Act::Play);
+        rig.press(pulsefire_game::Act::Start);
+        for _ in 0..90 * 240 {
+            if rig.app.run.is_none() {
+                break;
+            }
+            let (shots, aim) = rig.bot();
+            rig.step(&shots, aim, false);
+        }
+        assert_eq!(rig.app.screen(), Screen::Results);
+        assert!(rig.app.fe.result().unwrap().1.new_best);
+        assert!(rig.app.last_run.is_some());
+        assert_eq!(rig.host.saves, saves);
+        assert!(rig.host.replays.is_empty());
     }
 
     /// The frame a song ends only hands the host a writer over the run's

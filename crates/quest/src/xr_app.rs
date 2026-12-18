@@ -914,6 +914,9 @@ impl Host for XrHost<'_> {
             }
         }
     }
+    fn saves_allowed(&self) -> bool {
+        self.profile_writable
+    }
     fn save_profile(&mut self, p: &Profile) {
         if !self.profile_writable {
             log::warn!("profile save skipped (the file on disk was kept)");
