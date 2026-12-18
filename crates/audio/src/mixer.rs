@@ -239,6 +239,12 @@ impl Mixer {
         self.seek(start_frame);
     }
 
+    /// The loaded schedule (whoever replaces it must keep this alive if the
+    /// replacement happens on the audio thread).
+    pub fn events(&self) -> &Arc<[FrameEvent]> {
+        &self.events
+    }
+
     pub fn seek(&mut self, frame: i64) {
         self.frame = frame;
         self.next = self.events.partition_point(|e| e.frame < frame);

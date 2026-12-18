@@ -5,9 +5,12 @@
 //! * The audio callback owns a [`Deck`] (the mixer). Once per callback it
 //!   polls the slot with `try_lock` — it never waits; if the game thread
 //!   happens to hold the lock it simply picks the request up next callback.
-//!   Applying a request only swaps an `Arc` the game thread still holds (the
-//!   song bank keeps every schedule alive), so nothing is freed on the audio
-//!   thread.
+//!   Applying a request only swaps an `Arc` the transport still holds: every
+//!   schedule ever posted (and the mixer's initial empty one) stays in the
+//!   slot's keep list until the mixer has let go of it, and is then freed by
+//!   the game thread in [`Transport::post`]. Nothing is allocated or freed
+//!   on the audio thread (`tests/callback_rt.rs` checks this with a counting
+//!   allocator), whatever the caller does with its own handles.
 //! * Every load/seek publishes an origin record (stream frame where the new
 //!   material starts, stream frame of song frame zero, request generation)
 //!   into a two-slot seqlocked log, so the game thread can map an AAudio
@@ -37,6 +40,10 @@ pub struct Request {
 struct Slot {
     gen: u32,
     req: Request,
+    /// Schedules the mixer may still hold (replaced requests, the mixer's
+    /// initial schedule). Freed on the game thread once only this list
+    /// holds them.
+    keep: Vec<Arc<[FrameEvent]>>,
 }
 
 /// Where material from request `gen` starts on the stream.
@@ -110,8 +117,33 @@ impl Transport {
     pub fn post(&self, req: Request) -> u32 {
         let mut s = self.slot.lock().unwrap_or_else(|e| e.into_inner());
         s.gen = s.gen.wrapping_add(1);
-        s.req = req;
-        s.gen
+        let old = std::mem::replace(&mut s.req, req);
+        if let Some(ev) = old.events {
+            // Bank schedules are posted again and again: keep one handle each.
+            if !s.keep.iter().any(|k| Arc::ptr_eq(k, &ev)) {
+                s.keep.push(ev);
+            }
+        }
+        // A kept schedule with no other owner is not the mixer's (the
+        // callback only clones from `req`, under this lock), so it can never
+        // be picked up again: free it here, after unlocking.
+        let (free, keep): (Vec<_>, Vec<_>) = std::mem::take(&mut s.keep).into_iter().partition(|a| Arc::strong_count(a) == 1);
+        s.keep = keep;
+        let gen = s.gen;
+        drop(s);
+        drop(free);
+        gen
+    }
+
+    /// Game thread: hold `events` until the mixer stops using them (the
+    /// mixer's initial schedule; [`Deck::new`] calls this).
+    fn adopt(&self, events: Arc<[FrameEvent]>) {
+        self.slot.lock().unwrap_or_else(|e| e.into_inner()).keep.push(events);
+    }
+
+    /// Schedules held for the mixer besides the current request (tests).
+    pub fn kept(&self) -> usize {
+        self.slot.lock().unwrap_or_else(|e| e.into_inner()).keep.len()
     }
 
     /// Generation the callback has applied most recently.
@@ -148,12 +180,15 @@ pub struct Deck {
 }
 
 impl Deck {
+    /// Call on the game thread (it hands the mixer's current schedule to
+    /// the transport so the first load does not free it in the callback).
     pub fn new(mixer: Mixer, transport: Arc<Transport>) -> Deck {
+        transport.adopt(mixer.events().clone());
         Deck { mixer, transport, gen: 0, preview: None, delay_secs: 0.0 }
     }
 
-    /// Real-time safe: no blocking, no allocation, no deallocation (the game
-    /// thread keeps every schedule alive).
+    /// Real-time safe: no blocking, no allocation, no deallocation (the
+    /// transport keeps every schedule the mixer may drop alive).
     pub fn render(&mut self, out: &mut [f32]) {
         if let Ok(slot) = self.transport.slot.try_lock() {
             if slot.gen != self.gen {
@@ -283,6 +318,34 @@ mod tests {
             d.render(&mut buf);
         }
         assert!(!d.mixer.playing(), "song stops at its end");
+    }
+
+    #[test]
+    fn replaced_schedules_are_freed_on_the_game_thread_once_the_mixer_lets_go() {
+        let (mut d, t) = deck();
+        let mut buf = vec![0.0f32; 2 * 256];
+        let bank = schedule(4, 4800);
+        // The same bank schedule posted many times is kept once.
+        for _ in 0..50 {
+            t.post(Request { events: Some(bank.clone()), start: 0, playing: true, ..Default::default() });
+            d.render(&mut buf);
+        }
+        assert!(t.kept() <= 2, "initial + bank: {}", t.kept());
+        // A one-off schedule dropped by the caller right after posting.
+        let once = schedule(2, 100);
+        let weak = Arc::downgrade(&once);
+        t.post(Request { events: Some(once), start: 0, playing: true, ..Default::default() });
+        d.render(&mut buf);
+        assert!(weak.upgrade().is_some(), "the mixer is playing it");
+        t.post(Request { events: None, start: 0, playing: false, ..Default::default() });
+        d.render(&mut buf);
+        assert!(weak.upgrade().is_some(), "a stop leaves it loaded");
+        t.post(Request { events: Some(bank.clone()), start: 0, playing: true, ..Default::default() });
+        d.render(&mut buf); // the mixer drops its handle: not the last one
+        assert!(weak.upgrade().is_some());
+        t.post(Request::default());
+        assert!(weak.upgrade().is_none(), "freed by the next post");
+        assert_eq!(t.kept(), 1, "only the bank schedule");
     }
 
     #[test]
