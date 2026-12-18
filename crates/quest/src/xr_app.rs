@@ -24,6 +24,7 @@ use pulsefire_core::clock::Anchor;
 use pulsefire_game::Profile;
 use crate::trigger::{Sample, Trigger};
 use crate::perf::AudioFacts;
+use crate::foveation;
 use pulsefire_game::Key;
 
 const VIEW_TYPE: xr::ViewConfigurationType = xr::ViewConfigurationType::PRIMARY_STEREO;
@@ -45,6 +46,8 @@ struct Swapchain {
     handle: xr::Swapchain<xr::Vulkan>,
     resolution: vk::Extent2D,
     targets: Targets,
+    /// Foveation level last applied (None: not foveated or not yet set).
+    fov_level: Option<foveation::Level>,
 }
 
 // Declared after the swapchain slot so early returns drain submitted work
@@ -85,6 +88,13 @@ pub fn run(app: AndroidApp) -> Res<()> {
     exts.fb_display_refresh_rate = avail.fb_display_refresh_rate;
     exts.khr_convert_timespec_time = avail.khr_convert_timespec_time;
     exts.ext_performance_settings = avail.ext_performance_settings;
+    // Fixed foveation (docs/research/claude5-20261218-foveation.md): all four
+    // or none; the Vulkan device feature is checked later.
+    let fov_exts = avail.fb_swapchain_update_state && avail.fb_foveation && avail.fb_foveation_configuration && avail.fb_foveation_vulkan;
+    exts.fb_swapchain_update_state = fov_exts;
+    exts.fb_foveation = fov_exts;
+    exts.fb_foveation_configuration = fov_exts;
+    exts.fb_foveation_vulkan = fov_exts;
     let instance = entry
         .create_instance(
             &xr::ApplicationInfo {
@@ -128,7 +138,7 @@ pub fn run(app: AndroidApp) -> Res<()> {
         ));
     }
 
-    unsafe { run_vulkan(&app, &instance, system, blend, avail) }
+    unsafe { run_vulkan(&app, &instance, system, blend, avail, fov_exts) }
 }
 
 #[allow(clippy::missing_transmute_annotations)]
@@ -138,6 +148,7 @@ unsafe fn run_vulkan(
     system: xr::SystemId,
     blend: xr::EnvironmentBlendMode,
     avail: xr::ExtensionSet,
+    fov_exts: bool,
 ) -> Res<()> {
     let vk_entry = ash::Entry::load().map_err(xe("load libvulkan"))?;
     let app_info = vk::ApplicationInfo::default()
@@ -168,18 +179,43 @@ unsafe fn run_vulkan(
         .iter()
         .position(|q| q.queue_flags.contains(vk::QueueFlags::GRAPHICS))
         .ok_or("no graphics queue")? as u32;
+    // Foveation needs VK_EXT_fragment_density_map with non-subsampled
+    // attachments (our MSAA, depth and swapchain images are ordinary).
+    let fdm = fov_exts && {
+        let has_ext = vk_instance
+            .enumerate_device_extension_properties(pdev)
+            .map(|v| v.iter().any(|e| e.extension_name_as_c_str() == Ok(vk::EXT_FRAGMENT_DENSITY_MAP_NAME)))
+            .unwrap_or(false);
+        let mut f = vk::PhysicalDeviceFragmentDensityMapFeaturesEXT::default();
+        if has_ext {
+            let mut f2 = vk::PhysicalDeviceFeatures2::default().push_next(&mut f);
+            vk_instance.get_physical_device_features2(pdev, &mut f2);
+        }
+        log::info!(
+            "foveation: xr exts {fov_exts}, vk ext {has_ext}, fdm {} non-subsampled {}",
+            f.fragment_density_map,
+            f.fragment_density_map_non_subsampled_images
+        );
+        has_ext && f.fragment_density_map == vk::TRUE && f.fragment_density_map_non_subsampled_images == vk::TRUE
+    };
+    log::info!("foveation {}", if fdm { "on (fragment density map)" } else { "off" });
     let device = {
         let mut mv = vk::PhysicalDeviceMultiviewFeatures { multiview: vk::TRUE, ..Default::default() };
+        let mut fdm_features = vk::PhysicalDeviceFragmentDensityMapFeaturesEXT::default()
+            .fragment_density_map(true)
+            .fragment_density_map_non_subsampled_images(true);
+        let dev_exts = [vk::EXT_FRAGMENT_DENSITY_MAP_NAME.as_ptr()];
+        let queues = [vk::DeviceQueueCreateInfo::default().queue_family_index(qfi).queue_priorities(&[1.0])];
+        let mut info = vk::DeviceCreateInfo::default().queue_create_infos(&queues).push_next(&mut mv);
+        if fdm {
+            info = info.enabled_extension_names(&dev_exts).push_next(&mut fdm_features);
+        }
         let raw = instance
             .create_vulkan_device(
                 system,
                 std::mem::transmute(vk_entry.static_fn().get_instance_proc_addr),
                 pdev.as_raw() as _,
-                &vk::DeviceCreateInfo::default()
-                    .queue_create_infos(&[vk::DeviceQueueCreateInfo::default()
-                        .queue_family_index(qfi)
-                        .queue_priorities(&[1.0])])
-                    .push_next(&mut mv) as *const _ as *const _,
+                &info as *const _ as *const _,
             )
             .map_err(xe("xr create vk device"))?
             .map_err(|r| format!("vkCreateDevice: {:?}", vk::Result::from_raw(r)))?;
@@ -214,7 +250,7 @@ unsafe fn run_vulkan(
         .or_else(|_| session.create_reference_space(xr::ReferenceSpaceType::LOCAL, xr::Posef::IDENTITY))
         .map_err(xe("reference space"))?;
 
-    let mut renderer = Renderer::new(&vk_instance, &device, pdev, format, PIPELINE_DEPTH)?;
+    let mut renderer = Renderer::new(&vk_instance, &device, pdev, format, PIPELINE_DEPTH, fdm)?;
 
     let pool = device
         .create_command_pool(
@@ -491,6 +527,17 @@ unsafe fn run_vulkan(
             swapchain = Some(make_swapchain(instance, system, &session, &renderer, format)?);
         }
         let sc = swapchain.as_mut().unwrap();
+        if renderer.fdm {
+            let want = foveation::level_for(game.screen());
+            if sc.fov_level != Some(want) {
+                // Record the attempt either way: a failing runtime is not retried every frame.
+                sc.fov_level = Some(want);
+                match set_foveation(&session, &sc.handle, want) {
+                    Ok(()) => log::info!("foveation level {want:?}"),
+                    Err(e) => log::warn!("foveation level {want:?}: {e}"),
+                }
+            }
+        }
 
         // Validate before taking an image or unsignalling a frame fence.
         if !views_ok {
@@ -798,6 +845,11 @@ unsafe fn make_swapchain(
         height: views[0].recommended_image_rect_height,
     };
     log::info!("eye resolution {}x{}", resolution.width, resolution.height);
+    if renderer.fdm {
+        let (handle, images, maps) = make_foveated_swapchain(instance, session, format, resolution)?;
+        let targets = renderer.make_targets(&images, &maps, resolution)?;
+        return Ok(Swapchain { handle, resolution, targets, fov_level: None });
+    }
     let handle = session
         .create_swapchain(&xr::SwapchainCreateInfo {
             create_flags: xr::SwapchainCreateFlags::EMPTY,
@@ -817,8 +869,118 @@ unsafe fn make_swapchain(
         .into_iter()
         .map(vk::Image::from_raw)
         .collect();
-    let targets = renderer.make_targets(&images, resolution)?;
-    Ok(Swapchain { handle, resolution, targets })
+    let targets = renderer.make_targets(&images, &[], resolution)?;
+    Ok(Swapchain { handle, resolution, targets, fov_level: None })
+}
+
+fn xr_ok(what: &'static str, r: xr::sys::Result) -> Res<()> {
+    if r == xr::sys::Result::SUCCESS {
+        Ok(())
+    } else {
+        Err(format!("{what}: {r}"))
+    }
+}
+
+/// Swapchain created with `XrSwapchainCreateInfoFoveationFB`
+/// (FRAGMENT_DENSITY_MAP), enumerated with a
+/// `XrSwapchainImageFoveationVulkanFB` chained to every image: returns the
+/// colour images and their runtime-owned density maps.
+unsafe fn make_foveated_swapchain(
+    instance: &xr::Instance,
+    session: &xr::Session<xr::Vulkan>,
+    format: vk::Format,
+    resolution: vk::Extent2D,
+) -> Res<(xr::Swapchain<xr::Vulkan>, Vec<vk::Image>, Vec<vk::Image>)> {
+    use xr::sys::{self, Handle as _};
+    let fp = instance.fp();
+    let mut fov = sys::SwapchainCreateInfoFoveationFB {
+        ty: sys::SwapchainCreateInfoFoveationFB::TYPE,
+        next: std::ptr::null_mut(),
+        flags: sys::SwapchainCreateFoveationFlagsFB::FRAGMENT_DENSITY_MAP,
+    };
+    let info = sys::SwapchainCreateInfo {
+        ty: sys::SwapchainCreateInfo::TYPE,
+        next: &mut fov as *mut _ as *const _,
+        create_flags: xr::SwapchainCreateFlags::EMPTY,
+        usage_flags: xr::SwapchainUsageFlags::COLOR_ATTACHMENT,
+        format: format.as_raw() as _,
+        sample_count: 1,
+        width: resolution.width,
+        height: resolution.height,
+        face_count: 1,
+        array_size: VIEW_COUNT,
+        mip_count: 1,
+    };
+    let mut raw = sys::Swapchain::NULL;
+    xr_ok("create foveated swapchain", (fp.create_swapchain)(session.as_raw(), &info, &mut raw))?;
+    // Owned from here on: dropped (xrDestroySwapchain) on any later error.
+    let handle = xr::Swapchain::from_raw(session.clone(), raw);
+    let mut count = 0u32;
+    xr_ok("count swapchain images", (fp.enumerate_swapchain_images)(raw, 0, &mut count, std::ptr::null_mut()))?;
+    let mut maps: Vec<sys::SwapchainImageFoveationVulkanFB> = (0..count)
+        .map(|_| sys::SwapchainImageFoveationVulkanFB {
+            ty: sys::SwapchainImageFoveationVulkanFB::TYPE,
+            next: std::ptr::null_mut(),
+            image: 0,
+            width: 0,
+            height: 0,
+        })
+        .collect();
+    // `maps` is not resized or moved while these pointers are live.
+    let mut images: Vec<sys::SwapchainImageVulkanKHR> = maps
+        .iter_mut()
+        .map(|m| sys::SwapchainImageVulkanKHR {
+            ty: sys::SwapchainImageVulkanKHR::TYPE,
+            next: m as *mut _ as *mut _,
+            image: 0,
+        })
+        .collect();
+    xr_ok(
+        "foveated swapchain images",
+        (fp.enumerate_swapchain_images)(raw, count, &mut count, images.as_mut_ptr() as *mut sys::SwapchainImageBaseHeader),
+    )?;
+    images.truncate(count as usize);
+    maps.truncate(count as usize);
+    if let Some(m) = maps.first() {
+        log::info!("density map {}x{} for {} images", m.width, m.height, count);
+    }
+    if maps.iter().any(|m| m.image == 0) {
+        return Err("runtime returned no density map image".into());
+    }
+    Ok((
+        handle,
+        images.iter().map(|i| vk::Image::from_raw(i.image)).collect(),
+        maps.iter().map(|m| vk::Image::from_raw(m.image)).collect(),
+    ))
+}
+
+/// Apply a fixed foveation level to the swapchain (XR_FB_foveation). The
+/// profile can be destroyed once applied.
+fn set_foveation(session: &xr::Session<xr::Vulkan>, sc: &xr::Swapchain<xr::Vulkan>, level: foveation::Level) -> Res<()> {
+    use xr::sys;
+    let ext = session
+        .instance()
+        .exts()
+        .fb_swapchain_update_state
+        .as_ref()
+        .ok_or("XR_FB_swapchain_update_state not loaded")?;
+    let profile = session
+        .create_foveation_profile(Some(xr::FoveationLevelProfile {
+            level: sys::FoveationLevelFB::from_raw(level.raw()),
+            vertical_offset: 0.0,
+            dynamic: sys::FoveationDynamicFB::DISABLED,
+        }))
+        .map_err(xe("foveation profile"))?;
+    let state = sys::SwapchainStateFoveationFB {
+        ty: sys::SwapchainStateFoveationFB::TYPE,
+        next: std::ptr::null_mut(),
+        flags: sys::SwapchainStateFoveationFlagsFB::EMPTY,
+        profile: profile.as_raw(),
+    };
+    // SAFETY: valid swapchain created with foveation; extension enabled at instance creation.
+    xr_ok("update swapchain foveation", unsafe {
+        (ext.update_swapchain)(sc.as_raw(), &state as *const _ as *const sys::SwapchainStateBaseHeaderFB)
+    })
 }
 
 /// Aim pose of one hand in stage space at `time`, if the runtime can locate it.

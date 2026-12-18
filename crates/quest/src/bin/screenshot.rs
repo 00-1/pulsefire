@@ -67,10 +67,10 @@ unsafe fn run(out: &Path) {
     let mem = instance.get_physical_device_memory_properties(pdev);
     let gpu = Gpu { instance, device, pdev, queue, pool, mem };
 
-    let mut renderer = Renderer::new(&gpu.instance, &gpu.device, gpu.pdev, FORMAT, 1).expect("renderer");
+    let mut renderer = Renderer::new(&gpu.instance, &gpu.device, gpu.pdev, FORMAT, 1, false).expect("renderer");
     let extent = vk::Extent2D { width: EYE, height: EYE };
     let (image, image_mem) = make_image(&gpu, extent);
-    let targets = renderer.make_targets(&[image], extent).expect("targets");
+    let targets = renderer.make_targets(&[image], &[], extent).expect("targets");
 
     let song = Song::generate(find("first-light").expect("first-light"));
     for diff in [Difficulty::Normal, Difficulty::Expert] {

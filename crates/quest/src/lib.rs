@@ -5,6 +5,7 @@
 
 pub mod app;
 pub mod beat;
+pub mod foveation;
 pub mod game;
 pub mod math;
 pub mod mesh;

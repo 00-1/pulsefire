@@ -5,6 +5,9 @@
 //! * One pipeline; every mesh is drawn instanced from a host-visible,
 //!   persistently mapped buffer per frame in flight. Per-eye view-projection
 //!   matrices go in push constants (128 bytes), indexed by gl_ViewIndex.
+//! * Optional fixed foveation: the runtime's fragment density map
+//!   (XR_FB_foveation_vulkan) as a 4th attachment referenced only through
+//!   `VkRenderPassFragmentDensityMapCreateInfoEXT`. Off for lavapipe.
 
 use ash::vk;
 
@@ -15,6 +18,8 @@ use crate::mesh::{MeshSet, Vertex, MESH_COUNT};
 pub const VIEW_COUNT: u32 = 2;
 pub const SAMPLES: vk::SampleCountFlags = vk::SampleCountFlags::TYPE_4;
 pub const MAX_INSTANCES: usize = 8192;
+/// Fragment density map format (XR_FB_foveation_vulkan images are RG8).
+pub const FDM_FORMAT: vk::Format = vk::Format::R8G8_UNORM;
 
 type Res<T> = Result<T, String>;
 
@@ -39,8 +44,15 @@ pub struct Targets {
     pub extent: vk::Extent2D,
     color: Image,
     depth: Image,
-    /// Per swapchain image: (resolve view, framebuffer).
-    per_image: Vec<(vk::ImageView, vk::Framebuffer)>,
+    per_image: Vec<PerImage>,
+}
+
+struct PerImage {
+    /// Resolve target: the XR swapchain image.
+    view: vk::ImageView,
+    /// Fragment density map view when foveation is on.
+    fdm: Option<vk::ImageView>,
+    fb: vk::Framebuffer,
 }
 
 pub struct Renderer {
@@ -49,6 +61,8 @@ pub struct Renderer {
     pub color_format: vk::Format,
     depth_format: vk::Format,
     render_pass: vk::RenderPass,
+    /// Render pass carries a fragment density map attachment.
+    pub fdm: bool,
     layout: vk::PipelineLayout,
     pipeline: vk::Pipeline,
     vertices: Buffer,
@@ -60,12 +74,16 @@ pub struct Renderer {
 impl Renderer {
     /// # Safety
     /// `device` must be a valid device created from `pdev` on `instance`.
+    /// With `fdm`, the device must have VK_EXT_fragment_density_map with the
+    /// `fragmentDensityMap` and `fragmentDensityMapNonSubsampledImages`
+    /// features enabled, and `make_targets` needs one density map per image.
     pub unsafe fn new(
         instance: &ash::Instance,
         device: &ash::Device,
         pdev: vk::PhysicalDevice,
         color_format: vk::Format,
         frames_in_flight: usize,
+        fdm: bool,
     ) -> Res<Renderer> {
         let mem_props = instance.get_physical_device_memory_properties(pdev);
         let limits = instance.get_physical_device_properties(pdev).limits;
@@ -83,9 +101,9 @@ impl Renderer {
                     .contains(vk::FormatFeatureFlags::DEPTH_STENCIL_ATTACHMENT)
             })
             .ok_or("no depth format")?;
-        log::info!("renderer: colour {:?} depth {:?} msaa 4x", color_format.as_raw(), depth_format.as_raw());
+        log::info!("renderer: colour {:?} depth {:?} msaa 4x fdm {fdm}", color_format.as_raw(), depth_format.as_raw());
 
-        let render_pass = make_render_pass(device, color_format, depth_format)?;
+        let render_pass = make_render_pass(device, color_format, depth_format, fdm)?;
         let layout = device
             .create_pipeline_layout(
                 &vk::PipelineLayoutCreateInfo::default().push_constant_ranges(&[vk::PushConstantRange {
@@ -113,6 +131,7 @@ impl Renderer {
             color_format,
             depth_format,
             render_pass,
+            fdm,
             layout,
             pipeline,
             vertices,
@@ -126,8 +145,14 @@ impl Renderer {
     ///
     /// # Safety
     /// `images` must be the XR swapchain's images (2 array layers, `color_format`).
-    pub unsafe fn make_targets(&self, images: &[vk::Image], extent: vk::Extent2D) -> Res<Targets> {
+    /// `density_maps` must be empty without `fdm`, else hold each image's
+    /// runtime-owned density map (`FDM_FORMAT`, in
+    /// FRAGMENT_DENSITY_MAP_OPTIMAL layout).
+    pub unsafe fn make_targets(&self, images: &[vk::Image], density_maps: &[vk::Image], extent: vk::Extent2D) -> Res<Targets> {
         let d = &self.device;
+        if density_maps.len() != if self.fdm { images.len() } else { 0 } {
+            return Err(format!("{} density maps for {} images (fdm {})", density_maps.len(), images.len(), self.fdm));
+        }
         let color = self.transient(self.color_format, vk::ImageUsageFlags::COLOR_ATTACHMENT, vk::ImageAspectFlags::COLOR, extent)?;
         let depth = self.transient(
             self.depth_format,
@@ -140,7 +165,7 @@ impl Renderer {
             extent,
         )?;
         let mut per_image = Vec::with_capacity(images.len());
-        for &img in images {
+        for (i, &img) in images.iter().enumerate() {
             let view = d
                 .create_image_view(
                     &vk::ImageViewCreateInfo::default()
@@ -151,18 +176,34 @@ impl Renderer {
                     None,
                 )
                 .map_err(ve("resolve view"))?;
+            let fdm = match density_maps.get(i) {
+                Some(&map) => Some(
+                    d.create_image_view(
+                        &vk::ImageViewCreateInfo::default()
+                            .image(map)
+                            .view_type(vk::ImageViewType::TYPE_2D_ARRAY)
+                            .format(FDM_FORMAT)
+                            .subresource_range(range(vk::ImageAspectFlags::COLOR)),
+                        None,
+                    )
+                    .map_err(ve("density map view"))?,
+                ),
+                None => None,
+            };
+            let mut attachments = vec![color.view, depth.view, view];
+            attachments.extend(fdm);
             let fb = d
                 .create_framebuffer(
                     &vk::FramebufferCreateInfo::default()
                         .render_pass(self.render_pass)
-                        .attachments(&[color.view, depth.view, view])
+                        .attachments(&attachments)
                         .width(extent.width)
                         .height(extent.height)
                         .layers(1),
                     None,
                 )
                 .map_err(ve("framebuffer"))?;
-            per_image.push((view, fb));
+            per_image.push(PerImage { view, fdm, fb });
         }
         Ok(Targets { extent, color, depth, per_image })
     }
@@ -249,7 +290,7 @@ impl Renderer {
             cmd,
             &vk::RenderPassBeginInfo::default()
                 .render_pass(self.render_pass)
-                .framebuffer(targets.per_image[image].1)
+                .framebuffer(targets.per_image[image].fb)
                 .render_area(vk::Rect2D { offset: vk::Offset2D::default(), extent: targets.extent })
                 .clear_values(&clears),
             vk::SubpassContents::INLINE,
@@ -279,9 +320,12 @@ impl Renderer {
     /// GPU must be idle with respect to these targets.
     pub unsafe fn destroy_targets(&self, t: Targets) {
         let d = &self.device;
-        for (view, fb) in t.per_image {
-            d.destroy_framebuffer(fb, None);
-            d.destroy_image_view(view, None);
+        for p in t.per_image {
+            d.destroy_framebuffer(p.fb, None);
+            d.destroy_image_view(p.view, None);
+            if let Some(v) = p.fdm {
+                d.destroy_image_view(v, None);
+            }
         }
         for img in [t.color, t.depth] {
             d.destroy_image_view(img.view, None);
@@ -333,8 +377,8 @@ unsafe fn make_buffer(
     Ok(Buffer { buf, mem, ptr, size })
 }
 
-unsafe fn make_render_pass(d: &ash::Device, color: vk::Format, depth: vk::Format) -> Res<vk::RenderPass> {
-    let attachments = [
+unsafe fn make_render_pass(d: &ash::Device, color: vk::Format, depth: vk::Format, fdm: bool) -> Res<vk::RenderPass> {
+    let mut attachments = vec![
         // 0: MSAA colour, never stored (tile memory only).
         vk::AttachmentDescription {
             format: color,
@@ -372,6 +416,21 @@ unsafe fn make_render_pass(d: &ash::Device, color: vk::Format, depth: vk::Format
             ..Default::default()
         },
     ];
+    if fdm {
+        // 3: fragment density map, read by the rasteriser only. Never in a
+        // subpass (VUID-02548); load LOAD/DONT_CARE, store DONT_CARE.
+        attachments.push(vk::AttachmentDescription {
+            format: FDM_FORMAT,
+            samples: vk::SampleCountFlags::TYPE_1,
+            load_op: vk::AttachmentLoadOp::DONT_CARE,
+            store_op: vk::AttachmentStoreOp::DONT_CARE,
+            stencil_load_op: vk::AttachmentLoadOp::DONT_CARE,
+            stencil_store_op: vk::AttachmentStoreOp::DONT_CARE,
+            initial_layout: vk::ImageLayout::FRAGMENT_DENSITY_MAP_OPTIMAL_EXT,
+            final_layout: vk::ImageLayout::FRAGMENT_DENSITY_MAP_OPTIMAL_EXT,
+            ..Default::default()
+        });
+    }
     let color_ref = [vk::AttachmentReference { attachment: 0, layout: vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL }];
     let depth_ref = vk::AttachmentReference { attachment: 1, layout: vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL };
     let resolve_ref = [vk::AttachmentReference { attachment: 2, layout: vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL }];
@@ -397,15 +456,18 @@ unsafe fn make_render_pass(d: &ash::Device, color: vk::Format, depth: vk::Format
     }];
     let mask = [!(!0u32 << VIEW_COUNT)];
     let mut mv = vk::RenderPassMultiviewCreateInfo::default().view_masks(&mask).correlation_masks(&mask);
-    d.create_render_pass(
-        &vk::RenderPassCreateInfo::default()
-            .attachments(&attachments)
-            .subpasses(std::slice::from_ref(&subpass))
-            .dependencies(&deps)
-            .push_next(&mut mv),
-        None,
-    )
-    .map_err(ve("render pass"))
+    let mut density = vk::RenderPassFragmentDensityMapCreateInfoEXT::default().fragment_density_map_attachment(
+        vk::AttachmentReference { attachment: 3, layout: vk::ImageLayout::FRAGMENT_DENSITY_MAP_OPTIMAL_EXT },
+    );
+    let mut info = vk::RenderPassCreateInfo::default()
+        .attachments(&attachments)
+        .subpasses(std::slice::from_ref(&subpass))
+        .dependencies(&deps)
+        .push_next(&mut mv);
+    if fdm {
+        info = info.push_next(&mut density);
+    }
+    d.create_render_pass(&info, None).map_err(ve("render pass"))
 }
 
 unsafe fn make_pipeline(d: &ash::Device, pass: vk::RenderPass, layout: vk::PipelineLayout) -> Res<vk::Pipeline> {
