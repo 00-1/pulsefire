@@ -2142,6 +2142,7 @@ mod tests {
         d.click(Act::Diff(Difficulty::Normal));
         // Clear of REPLAY and the new-audio prompt.
         d.fe.set_saved_replay(&crate::profile::replay_file(id, Difficulty::Normal));
+        d.fe.set_calibration_enabled(true, 48_000);
         d.fe.set_audio_route(Some(AudioRoute::BuiltIn), &mut d.cmds);
         d.fe.set_audio_route(Some(AudioRoute::Bluetooth), &mut d.cmds);
         d.fe.dirty = true;

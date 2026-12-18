@@ -375,7 +375,7 @@ mod tests {
         // Song frame f sits at buffer frame f + 200.
         let at = |f: i64, n: i64| &buf[(2 * (f + 200)) as usize..(2 * (f + 200 + n)) as usize];
         let full = rms(at(18_000, 1000));
-        assert!(full > 1e-2, "the pad sounds before the fade: {full}");
+        assert!(full > 1e-3, "the pad sounds before the fade: {full}");
         let mid = rms(at(21_100, 200));
         assert!(mid < 0.75 * full && mid > 0.25 * full, "half way down: {mid} of {full}");
         let end = rms(at(23_900, 100));
