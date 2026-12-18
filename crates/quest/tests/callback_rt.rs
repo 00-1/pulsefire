@@ -107,7 +107,9 @@ fn callback_never_allocates_or_frees() {
         move || {
             let mut buf = vec![0.0f32; 2 * 1024];
             let mut r = CallbackReport { blocks: 0, worst_ns: [0; SIZES.len()], peak: 0.0 };
-            while !stop.load(Ordering::Acquire) {
+            // Run the full stress script and a minimum number of renders.
+            // Debug throughput and scheduler jitter vary across CI runners.
+            while !stop.load(Ordering::Acquire) || r.blocks <= 500 {
                 let k = r.blocks as usize % SIZES.len();
                 let out = &mut buf[..2 * SIZES[k]];
                 let t0 = Instant::now();
