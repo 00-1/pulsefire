@@ -861,6 +861,9 @@ impl Song {
 
         // 5. Shapes: sustains -> holds, even runs -> bursts, salient
         // downbeats with both hands free -> twins.
+        // Keep the sorted shot ticks before bursts fold their pips into
+        // the head. A pip is still an occupied tick for mine clearance.
+        let shots: Vec<_> = notes.iter().map(|n| n.tick).collect();
         let mut notes = self.shape_pass(diff, seed, &rules, notes, &srcs);
 
         // 6. Mines on rests away from surrounding notes.
@@ -872,9 +875,10 @@ impl Song {
                 }
                 // The off-beat 16th in this bar farthest from any note.
                 let t0 = u64::from(b) * BAR;
-                let lo = notes.partition_point(|n| n.tick + BAR < t0);
-                let near = &notes[lo..];
-                let clearance = |t: u64| near.iter().take_while(|n| n.tick <= t + BAR).map(|n| n.tick.abs_diff(t)).min().unwrap_or(u64::MAX);
+                let clearance = |t: u64| {
+                    let i = shots.partition_point(|&shot| shot < t);
+                    shots[i.saturating_sub(1)..(i + 1).min(shots.len())].iter().map(|shot| shot.abs_diff(t)).min().unwrap_or(u64::MAX)
+                };
                 let tick = (0..16u64)
                     .map(|i| t0 + i * S16)
                     .filter(|t| t % BEAT != 0)
@@ -1231,6 +1235,9 @@ mod tests {
                             totals[d as usize][1] += 1;
                             assert!(pips <= sr.max_pips && sr.steps.contains(&step), "{} {d:?}", spec.id);
                             for k in 1..=u64::from(pips) {
+                                for mine in c.notes.iter().filter(|m| m.kind == NoteKind::Mine) {
+                                    assert!(mine.tick.abs_diff(n.tick + k * step) >= BEAT / 4, "{} {d:?}: mine {} too close to burst {} pip {k}", spec.id, mine.id, n.id);
+                                }
                                 assert!(ticks.contains(&(n.tick + k * step)), "{} {d:?}: pip without a sound", spec.id);
                             }
                         }
