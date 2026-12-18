@@ -767,7 +767,7 @@ impl Host for XrHost<'_> {
             }
         });
     }
-    fn save_replay(&mut self, name: &str, bytes: Vec<u8>) {
+    fn save_replay(&mut self, name: &str, encode: crate::app::ReplayWriter) {
         // Newest replay per file wins whatever order the workers run in.
         static LATEST: std::sync::Mutex<Vec<(String, u64)>> = std::sync::Mutex::new(Vec::new());
         static TICKETS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -789,6 +789,10 @@ impl Host for XrHost<'_> {
             if stale {
                 return;
             }
+            // Encoded here, not on the XR thread in the frame the song ended.
+            let t0 = std::time::Instant::now();
+            let bytes = encode();
+            log::debug!("replay encoded: {name} in {:.2} ms", t0.elapsed().as_secs_f64() * 1e3);
             match pulsefire_game::profile::write_atomic(&path, &bytes) {
                 Ok(()) => log::info!("replay saved: {name} ({} bytes)", bytes.len()),
                 Err(e) => log::error!("replay save failed: {name}: {e}"),

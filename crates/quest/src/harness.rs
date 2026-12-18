@@ -47,8 +47,8 @@ impl Host for SimHost {
     fn save_profile(&mut self, _p: &Profile) {}
     fn volumes(&mut self, _m: f32, _s: f32) {}
     fn lowpass(&mut self, _hz: f32, _ms: f32) {}
-    fn save_replay(&mut self, name: &str, bytes: Vec<u8>) {
-        self.replays.push((name.to_string(), bytes));
+    fn save_replay(&mut self, name: &str, encode: crate::app::ReplayWriter) {
+        self.replays.push((name.to_string(), encode()));
     }
     fn replay_reader(&mut self, name: &str) -> crate::app::ReplayReader {
         let bytes = self.replays.iter().rev().find(|(n, _)| n == name).map(|(_, b)| b.clone());

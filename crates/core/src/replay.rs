@@ -252,8 +252,13 @@ impl Replay {
     }
 
     pub fn to_bytes(&self) -> Vec<u8> {
-        let h = &self.header;
-        let mut out = Vec::with_capacity(HEADER_BYTES + self.inputs.len() * RECORD_BYTES + 4 + self.poses.len() * POSE_BYTES);
+        Replay::encode(&self.header, &self.inputs, &self.poses)
+    }
+
+    /// `.pfr` bytes from borrowed tracks: hosts encode on a save worker from
+    /// tracks shared with the frame thread, without copying them first.
+    pub fn encode(h: &ReplayHeader, inputs: &[Input], poses: &[PoseSample]) -> Vec<u8> {
+        let mut out = Vec::with_capacity(HEADER_BYTES + inputs.len() * RECORD_BYTES + 4 + poses.len() * POSE_BYTES);
         out.extend_from_slice(MAGIC);
         out.extend_from_slice(&VERSION.to_le_bytes());
         out.extend_from_slice(&h.chart_hash);
@@ -263,16 +268,16 @@ impl Replay {
         out.extend_from_slice(&h.flags.to_le_bytes());
         put_vec3(&mut out, h.head);
         out.extend_from_slice(&h.speed_pct.to_le_bytes());
-        out.extend_from_slice(&(self.inputs.len() as u32).to_le_bytes());
-        for e in &self.inputs {
+        out.extend_from_slice(&(inputs.len() as u32).to_le_bytes());
+        for e in inputs {
             out.extend_from_slice(&e.frame.to_le_bytes());
             out.push(e.hand as u8);
             out.push(e.kind as u8);
             put_vec3(&mut out, e.ray.origin);
             put_vec3(&mut out, e.ray.dir);
         }
-        out.extend_from_slice(&(self.poses.len() as u32).to_le_bytes());
-        for s in &self.poses {
+        out.extend_from_slice(&(poses.len() as u32).to_le_bytes());
+        for s in poses {
             out.extend_from_slice(&s.frame.to_le_bytes());
             for h in s.hands {
                 let (p, r) = h.map(HandSample::encode).unwrap_or(([0; 3], [0, 0, 0, 32767]));

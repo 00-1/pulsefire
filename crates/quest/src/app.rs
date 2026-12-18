@@ -126,7 +126,9 @@ pub trait Host {
     fn refresh_rate(&mut self, _hz: f32) {}
     /// Write a best-run replay (`profile::replay_file` name, relative to
     /// the data dir) atomically, off the frame thread.
-    fn save_replay(&mut self, _name: &str, _bytes: Vec<u8>) {}
+    /// `encode` builds the bytes: run it on the save worker (encoding a
+    /// full song's tracks is too slow for the frame a song ends).
+    fn save_replay(&mut self, _name: &str, _encode: ReplayWriter) {}
     /// A reader for a saved replay. The app runs it on a worker thread
     /// (file I/O never runs on the XR frame thread).
     fn replay_reader(&mut self, _name: &str) -> ReplayReader {
@@ -137,17 +139,26 @@ pub trait Host {
 /// Reads one replay file's bytes (`None` if missing or unreadable).
 pub type ReplayReader = Box<dyn FnOnce() -> Option<Vec<u8>> + Send>;
 
+/// Encodes one replay's `.pfr` bytes from tracks shared with the app.
+pub type ReplayWriter = Box<dyn FnOnce() -> Vec<u8> + Send>;
+
+/// Replay tracks shared between the last run, watches and save workers.
+/// `Arc<Vec<_>>` (not `Arc<[_]>`) so a finished run's tracks move in
+/// without a copy.
+type Inputs = Arc<Vec<pulsefire_core::judge::Input>>;
+type Poses = Arc<Vec<pulsefire_core::replay::PoseSample>>;
+
 /// A saved replay decoded off the frame thread, its tracks shared with the
 /// watch (no per-watch copies).
 struct LoadedReplay {
     header: pulsefire_core::replay::ReplayHeader,
-    inputs: Arc<[pulsefire_core::judge::Input]>,
-    poses: Arc<[pulsefire_core::replay::PoseSample]>,
+    inputs: Inputs,
+    poses: Poses,
 }
 
 impl From<pulsefire_core::replay::Replay> for LoadedReplay {
     fn from(r: pulsefire_core::replay::Replay) -> Self {
-        LoadedReplay { header: r.header, inputs: r.inputs.into(), poses: r.poses.into() }
+        LoadedReplay { header: r.header, inputs: Arc::new(r.inputs), poses: Arc::new(r.poses) }
     }
 }
 
@@ -237,10 +248,10 @@ struct Gap {
 }
 
 struct Watch {
-    inputs: Arc<[pulsefire_core::judge::Input]>,
+    inputs: Inputs,
     next: usize,
     /// Recorded hand poses (ghost blasters); empty for older replays.
-    poses: Arc<[pulsefire_core::replay::PoseSample]>,
+    poses: Poses,
 }
 
 /// Calibration step 3: eight Pulse targets judged like a song with the
@@ -601,15 +612,17 @@ impl App {
             // Keep the run for Watch Replay; the best run per chart goes to disk.
             self.last_run = None;
             if r.tutorial.is_none() {
-                let mut replay = r.play.replay;
+                let mut replay = LoadedReplay::from(r.play.replay); // moves, no copy
                 replay.header.input_offset_ms = settings.get(Key::InputOffset);
                 replay.header.visual_offset_ms = settings.get(Key::VisualOffset);
                 if self.fe.result().is_some_and(|(_, p)| p.new_best) {
                     let name = pulsefire_game::profile::replay_file(song_id, r.diff);
-                    host.save_replay(&name, replay.to_bytes());
+                    // Encoded by the host's save worker from the shared tracks.
+                    let (header, inputs, poses) = (replay.header, replay.inputs.clone(), replay.poses.clone());
+                    host.save_replay(&name, Box::new(move || pulsefire_core::replay::Replay::encode(&header, &inputs, &poses)));
                     self.fe.set_saved_replay(&name);
                 }
-                self.last_run = Some(LastRun { song: r.song, diff: r.diff, prep: r.prep, replay: replay.into() });
+                self.last_run = Some(LastRun { song: r.song, diff: r.diff, prep: r.prep, replay });
             }
             self.fe.set_replay_available(self.last_run.is_some());
             self.run_commands(host, input.head);
@@ -1130,6 +1143,9 @@ mod tests {
         cues: Vec<Cue>,
         saves: usize,
         replays: Vec<(String, Vec<u8>)>,
+        /// When set, replay writers are kept here un-run (a save worker
+        /// that has not started yet) instead of encoded at once.
+        deferred: Option<Vec<(String, ReplayWriter)>>,
         /// While locked by a test, replay reads block (slow storage).
         read_gate: Option<Arc<std::sync::Mutex<()>>>,
     }
@@ -1146,8 +1162,11 @@ mod tests {
         }
         fn volumes(&mut self, _m: f32, _s: f32) {}
         fn lowpass(&mut self, _hz: f32, _ms: f32) {}
-        fn save_replay(&mut self, name: &str, bytes: Vec<u8>) {
-            self.replays.push((name.to_string(), bytes));
+        fn save_replay(&mut self, name: &str, encode: ReplayWriter) {
+            match &mut self.deferred {
+                Some(d) => d.push((name.to_string(), encode)),
+                None => self.replays.push((name.to_string(), encode())),
+            }
         }
         fn replay_reader(&mut self, name: &str) -> ReplayReader {
             let bytes = self.replays.iter().rev().find(|(n, _)| n == name).map(|(_, b)| b.clone());
@@ -1195,7 +1214,7 @@ mod tests {
             let deck = Deck::new(Mixer::new(RATE, Arc::new(SfxQueue::new())), transport.clone());
             Rig {
                 app: App::new(Profile::default(), RATE),
-                host: TestHost { transport, deck, cues: Vec::new(), saves: 0, replays: Vec::new(), read_gate: None },
+                host: TestHost { transport, deck, cues: Vec::new(), saves: 0, replays: Vec::new(), deferred: None, read_gate: None },
                 scene: Scene::default(),
                 t_ns: 1_000_000_000,
                 buf: vec![0.0; 2 * 533],
@@ -1888,6 +1907,58 @@ mod tests {
         assert!(!matches!(rig.app.fe.profile.record(id, diff), Some(rec) if rec.plays > 0), "no record from practice");
         assert_eq!(rig.app.fe.profile.total_stars(), before.total_stars());
         assert!(rig.host.replays.is_empty(), "no replay saved from practice");
+    }
+
+    /// The frame a song ends only hands the host a writer over the run's
+    /// shared tracks (no encode, no track copy on the XR thread). A save
+    /// worker that runs late, after RETRY started a new run, still writes
+    /// the finished run exactly.
+    #[test]
+    fn best_run_replay_is_encoded_by_the_save_worker_from_shared_tracks() {
+        use pulsefire_core::replay::Replay;
+        let mut rig = Rig::new();
+        rig.host.deferred = Some(Vec::new());
+        rig.press(pulsefire_game::Act::Play);
+        rig.press(pulsefire_game::Act::Start);
+        let (song, diff) = { let r = rig.app.run.as_ref().unwrap(); (r.song, r.diff) };
+        let mut frames = 0;
+        while rig.app.run.is_some() && frames < 90 * 240 {
+            let (shots, aim) = rig.bot();
+            rig.step(&shots, aim, false);
+            frames += 1;
+        }
+        assert_eq!(rig.app.screen(), Screen::Results, "song ended after {frames} frames");
+        let played = rig.app.fe.result().unwrap().0.clone();
+        assert!(rig.host.replays.is_empty(), "nothing encoded in the frame the song ended");
+        let mut writers = rig.host.deferred.take().unwrap();
+        assert_eq!(writers.len(), 1, "one best-run writer");
+        let (name, encode) = writers.pop().unwrap();
+        assert_eq!(name, pulsefire_game::profile::replay_file(rig.app.fe.songs[song].id, diff));
+        {
+            // The writer shares the last run's tracks (moved in, not copied).
+            let lr = &rig.app.last_run.as_ref().unwrap().replay;
+            assert_eq!(Arc::strong_count(&lr.inputs), 2);
+            assert_eq!(Arc::strong_count(&lr.poses), 2);
+            assert!(lr.inputs.len() > 20 && lr.poses.len() > 100);
+        }
+        let (inputs, poses, header) = {
+            let lr = &rig.app.last_run.as_ref().unwrap().replay;
+            (lr.inputs.to_vec(), lr.poses.to_vec(), lr.header)
+        };
+
+        // RETRY and play on before the worker runs.
+        rig.press(pulsefire_game::Act::Retry);
+        assert_eq!(rig.app.screen(), Screen::Playing);
+        for _ in 0..90 * 10 {
+            let (shots, aim) = rig.bot();
+            rig.step(&shots, aim, false);
+        }
+        let bytes = std::thread::spawn(encode).join().unwrap();
+        let saved = Replay::from_bytes(&bytes).expect("replay parses");
+        assert_eq!((saved.header, saved.inputs, saved.poses), (header, inputs, poses));
+        let chart = rig.app.bank.get(song).expect("song ready").chart(diff).clone();
+        let (score, _) = Replay::from_bytes(&bytes).unwrap().play_back(&chart).expect("replay matches its chart");
+        assert_eq!(score.score, played.score, "late-encoded replay plays back to the result");
     }
 
     #[test]
