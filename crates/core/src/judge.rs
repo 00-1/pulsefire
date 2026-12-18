@@ -250,11 +250,18 @@ pub struct Arena {
     pub spawn: f32,
     /// Seated comfort mode compresses the lock-point grid.
     pub seated: bool,
+    /// Note speed setting, percent (GAME_DESIGN §2: x0.8-1.3). Approach
+    /// time is the chart's lead divided by this; 100 = unchanged.
+    pub speed_pct: u16,
 }
+
+/// Clamp range for [`Arena::speed_pct`].
+pub const SPEED_PCT_MIN: u16 = 50;
+pub const SPEED_PCT_MAX: u16 = 200;
 
 impl Default for Arena {
     fn default() -> Self {
-        Arena { head: Vec3 { x: 0.0, y: 1.6, z: 0.0 }, strike: 7.0, spawn: 24.0, seated: false }
+        Arena { head: Vec3 { x: 0.0, y: 1.6, z: 0.0 }, strike: 7.0, spawn: 24.0, seated: false, speed_pct: 100 }
     }
 }
 
@@ -351,7 +358,10 @@ impl Judge {
             windows: chart.windows_ms.map_or(Windows::for_difficulty(d, rate), |(p, g, o)| Windows::from_ms(p, g, o, LATE_GRACE_MS, rate)),
             radius: chart.radius.unwrap_or(d.target_radius()),
             arena,
-            approach: (f64::from(chart.lead.unwrap_or(d.approach_secs())) * f64::from(rate)) as i64,
+            approach: {
+                let speed = f64::from(arena.speed_pct.clamp(SPEED_PCT_MIN, SPEED_PCT_MAX)) / 100.0;
+                (f64::from(chart.lead.unwrap_or(d.approach_secs())) / speed * f64::from(rate)) as i64
+            },
             rate,
             twin_gap: ms_to_frames(TWIN_GAP_MS, rate),
             tube_grace: ms_to_frames(TUBE_GRACE_MS, rate),

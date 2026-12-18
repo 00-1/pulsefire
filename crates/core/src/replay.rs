@@ -4,12 +4,13 @@
 //! Layout (little-endian):
 //! ```text
 //! "PFR1"            magic
-//! u16               format version (1)
+//! u16               format version (2; version 1 files lack the speed field)
 //! [u8; 32]          chart hash (SHA-256 of canonical chart text)
 //! u32               sample rate (song frames per second)
 //! i32, i32          input and visual offsets, ms (informational)
 //! u32               flags: bit 0 No-Fail, bit 1 seated, bit 2 assist
 //! f32 x 3           arena head position (stage space, metres)
+//! u16               note speed, percent (v2+; v1 reads as 100)
 //! u32               record count
 //! records, 34 bytes each:
 //!   i64 frame, u8 hand (0 L, 1 R), u8 kind (0 release, 1 aim, 2 press),
@@ -26,12 +27,12 @@ use crate::judge::{Arena, Input, InputKind, Judge, Outcome};
 use crate::score::ScoreState;
 
 pub const MAGIC: &[u8; 4] = b"PFR1";
-pub const VERSION: u16 = 1;
+pub const VERSION: u16 = 2;
 pub const FLAG_NO_FAIL: u32 = 1;
 pub const FLAG_SEATED: u32 = 2;
 pub const FLAG_ASSIST: u32 = 4;
 const RECORD_BYTES: usize = 34;
-const HEADER_BYTES: usize = 4 + 2 + 32 + 4 + 4 + 4 + 4 + 12 + 4;
+const HEADER_BYTES: usize = 4 + 2 + 32 + 4 + 4 + 4 + 4 + 12 + 2 + 4;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ReplayHeader {
@@ -41,6 +42,8 @@ pub struct ReplayHeader {
     pub visual_offset_ms: i32,
     pub flags: u32,
     pub head: Vec3,
+    /// Note speed (approach time divisor), percent.
+    pub speed_pct: u16,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -114,7 +117,7 @@ impl Replay {
             flags |= FLAG_SEATED;
         }
         Replay {
-            header: ReplayHeader { chart_hash: chart.hash(), rate, input_offset_ms: 0, visual_offset_ms: 0, flags, head: arena.head },
+            header: ReplayHeader { chart_hash: chart.hash(), rate, input_offset_ms: 0, visual_offset_ms: 0, flags, head: arena.head, speed_pct: arena.speed_pct },
             inputs: Vec::with_capacity(4096),
         }
     }
@@ -125,7 +128,7 @@ impl Replay {
     }
 
     pub fn arena(&self) -> Arena {
-        Arena { head: self.header.head, seated: self.header.flags & FLAG_SEATED != 0, ..Arena::default() }
+        Arena { head: self.header.head, seated: self.header.flags & FLAG_SEATED != 0, speed_pct: self.header.speed_pct, ..Arena::default() }
     }
 
     pub fn to_bytes(&self) -> Vec<u8> {
@@ -139,6 +142,7 @@ impl Replay {
         out.extend_from_slice(&h.visual_offset_ms.to_le_bytes());
         out.extend_from_slice(&h.flags.to_le_bytes());
         put_vec3(&mut out, h.head);
+        out.extend_from_slice(&h.speed_pct.to_le_bytes());
         out.extend_from_slice(&(self.inputs.len() as u32).to_le_bytes());
         for e in &self.inputs {
             out.extend_from_slice(&e.frame.to_le_bytes());
@@ -156,7 +160,7 @@ impl Replay {
             return Err(ReplayError::BadMagic);
         }
         let v = r.u16()?;
-        if v != VERSION {
+        if v != 1 && v != VERSION {
             return Err(ReplayError::UnsupportedVersion(v));
         }
         let header = ReplayHeader {
@@ -166,6 +170,7 @@ impl Replay {
             visual_offset_ms: r.i32()?,
             flags: r.u32()?,
             head: r.vec3()?,
+            speed_pct: if v >= 2 { r.u16()? } else { 100 },
         };
         if header.rate == 0 {
             return Err(ReplayError::BadRate);
@@ -304,5 +309,60 @@ mod tests {
         assert_eq!(s2.accuracy().to_bits(), score.accuracy().to_bits());
         assert_eq!(s2.health.to_bits(), score.health.to_bits());
         assert!(score.miss == 4 && score.perfect == 4, "{score:?}");
+    }
+
+    #[test]
+    fn speed_is_stored_and_v1_files_read_as_default_speed() {
+        let c = chart();
+        let arena = Arena { speed_pct: 130, seated: true, ..Arena::default() };
+        let mut r = Replay::new(&c, 48_000, &arena, false);
+        let ray = Ray { origin: v3(0.0, 1.6, 0.0), dir: v3(0.0, 0.0, -1.0) };
+        r.record(&[Input { frame: 100, hand: Hand::Right, kind: InputKind::Press, ray }]);
+        let b = r.to_bytes();
+        let back = Replay::from_bytes(&b).unwrap();
+        assert_eq!(back.header.speed_pct, 130);
+        assert_eq!(back.arena().speed_pct, 130);
+        assert!(back.arena().seated);
+        // Version 1 layout: no speed field.
+        let speed_at = 4 + 2 + 32 + 4 + 4 + 4 + 4 + 12;
+        let mut v1 = b[..speed_at].to_vec();
+        v1[4..6].copy_from_slice(&1u16.to_le_bytes());
+        v1.extend_from_slice(&b[speed_at + 2..]);
+        let old = Replay::from_bytes(&v1).unwrap();
+        assert_eq!(old.header.speed_pct, 100);
+        assert_eq!(old.inputs, r.inputs);
+        let mut v9 = b.clone();
+        v9[4..6].copy_from_slice(&9u16.to_le_bytes());
+        assert_eq!(Replay::from_bytes(&v9).unwrap_err(), ReplayError::UnsupportedVersion(9));
+    }
+
+    #[test]
+    fn note_speed_scales_approach_and_replays_reproduce_it() {
+        let c = chart();
+        let rate = 48_000;
+        let base = Judge::new(&c, rate, Arena::default()).approach_frames();
+        let fast = Arena { speed_pct: 125, ..Arena::default() };
+        let judge = Judge::new(&c, rate, fast);
+        assert_eq!(judge.approach_frames(), (f64::from(c.difficulty.approach_secs()) / 1.25 * 48_000.0) as i64);
+        assert!(judge.approach_frames() < base);
+        assert_eq!(
+            Judge::new(&c, rate, Arena { speed_pct: 1, ..Arena::default() }).approach_frames(),
+            (f64::from(c.difficulty.approach_secs()) / 0.5 * 48_000.0) as i64
+        );
+        // 30 ms early shots at the target's position on its approach.
+        let shots: Vec<Input> = judge
+            .targets()
+            .iter()
+            .map(|t| {
+                let frame = t.frame - 1440;
+                let dir = judge.position(t, frame) - fast.head;
+                Input { frame, hand: Hand::Right, kind: InputKind::Press, ray: Ray { origin: fast.head, dir } }
+            })
+            .collect();
+        let mut rec = Replay::new(&c, rate, &fast, false);
+        rec.record(&shots);
+        let (s, out) = Replay::from_bytes(&rec.to_bytes()).unwrap().play_back(&c).unwrap();
+        assert_eq!(s.miss, 0, "{out:?}");
+        assert_eq!(out.len(), shots.len());
     }
 }

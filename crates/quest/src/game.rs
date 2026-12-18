@@ -140,8 +140,38 @@ fn hash01(mut x: u32) -> f32 {
     (x >> 8) as f32 / (1u32 << 24) as f32
 }
 
+/// Player view settings (GAME_DESIGN §12 Visual/Comfort). Cosmetic only:
+/// nothing here changes judgement.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct View {
+    /// Target brightness multiplier (settings 70-130 %).
+    pub brightness: f32,
+    /// Freeze the arena's beat pulse and grid scroll.
+    pub reduce_motion: bool,
+    /// Tracer colour override; None uses the hand colour.
+    pub tracer: Option<[f32; 3]>,
+    /// Signed early/late ms of the latest hit under the score.
+    pub show_ms: bool,
+}
+
+impl Default for View {
+    fn default() -> Self {
+        View { brightness: 1.0, reduce_motion: false, tracer: None, show_ms: true }
+    }
+}
+
+/// How long the early/late ms readout stays up after a hit.
+const ERR_SHOW_SECS: f64 = 0.6;
+
+fn scale3(c: [f32; 3], k: f32) -> [f32; 3] {
+    [c[0] * k, c[1] * k, c[2] * k]
+}
+
 pub struct Play {
     pub judge: Judge,
+    pub view: View,
+    /// Latest judged hit: (error ms, display-clock seconds) for the readout.
+    last_err: Option<(f32, f64)>,
     pub score: ScoreState,
     /// Every input handed to the judge, in order (save with `to_bytes` as
     /// `replays/<song>-<diff>.pfr`; `play_back` reproduces the score).
@@ -161,9 +191,15 @@ pub struct Play {
 
 impl Play {
     pub fn new(chart: &Chart, rate: u32, head: [f32; 3]) -> Play {
-        let arena = Arena { head: v(head), ..Arena::default() };
+        Play::with_arena(chart, rate, Arena { head: v(head), ..Arena::default() })
+    }
+
+    /// A run in a given arena (head position, seated grid, note speed).
+    pub fn with_arena(chart: &Chart, rate: u32, arena: Arena) -> Play {
         Play {
             judge: Judge::new(chart, rate, arena),
+            view: View::default(),
+            last_err: None,
             replay: Replay::new(chart, rate, &arena, true),
             score: ScoreState::new(chart.difficulty, true),
             pending: Vec::with_capacity(8),
@@ -215,7 +251,7 @@ impl Play {
         if self.tracers.len() >= 16 {
             self.tracers.remove(0);
         }
-        self.tracers.push(Tracer { from: pose.pos, to, t0: t, colour: hand_colour(hand) });
+        self.tracers.push(Tracer { from: pose.pos, to, t0: t, colour: self.view.tracer.unwrap_or(hand_colour(hand)) });
     }
 
     /// Per-frame hold input: trigger state, release edges (song frames, when
@@ -254,6 +290,11 @@ impl Play {
         for i in 0..self.outcomes.len() {
             let o = self.outcomes[i];
             self.score.apply(&o);
+            if matches!(o.judgement, Judgement::Perfect | Judgement::Great | Judgement::Good)
+                && matches!(o.part, Part::Note | Part::TwinHalf | Part::Pip(_))
+            {
+                self.last_err = Some((o.error as f32 * 1000.0 / self.rate as f32, t));
+            }
             self.feedback(&o, t, cues);
         }
         let after_mult = self.score.multiplier();
@@ -342,8 +383,9 @@ impl Play {
     /// Fill `scene` for song frame `frame` (at the predicted display time),
     /// display-clock seconds `t`, musical `beat` (for pulses) and hand poses.
     pub fn build_scene(&self, frame: i64, t: f64, beat: f64, hands: &[HandPose; 2], scene: &mut Scene) {
-        let pulse = (-(beat.rem_euclid(1.0) as f32) * 7.0).exp();
-        arena(scene, beat, pulse);
+        let calm = self.view.reduce_motion;
+        let pulse = if calm { 0.0 } else { (-(beat.rem_euclid(1.0) as f32) * 7.0).exp() };
+        arena(scene, if calm { 0.0 } else { beat }, pulse);
 
         // Targets, back to front is unnecessary (opaque + depth test).
         let rate = self.rate as f32;
@@ -357,7 +399,7 @@ impl Play {
             let to_hit = (tg.frame - frame) as f32 / rate; // seconds until hit time
             let approach = self.judge.approach_frames() as f32 / rate;
             let near = (1.0 - to_hit / approach).clamp(0.0, 1.0);
-            let c = kind_colour(tg.kind);
+            let c = scale3(kind_colour(tg.kind), self.view.brightness);
             let glow = 0.45 + 0.55 * near * near;
             let spin = math::quat_axis_angle([0.3, 1.0, 0.2], (t as f32) * 1.3 + tg.id as f32);
             let size = r * 0.85 * tg.radius_scale;
@@ -439,6 +481,11 @@ impl Play {
         }
 
         hud(scene, &self.score, self.judge.arena.head, pulse);
+        if let (true, Some((ms, t0))) = (self.view.show_ms, self.last_err) {
+            if t - t0 < ERR_SHOW_SECS {
+                error_readout(scene, ms, self.judge.arena.head, (1.0 - (t - t0) / ERR_SHOW_SECS) as f32);
+            }
+        }
     }
 }
 
@@ -452,11 +499,11 @@ impl Play {
             let (from_u, bright, colour) = match h.state {
                 HoldState::Waiting if frame >= h.start - approach => {
                     let near = 1.0 - ((h.start - frame) as f32 / approach.max(1) as f32).clamp(0.0, 1.0);
-                    (0.0, 0.15 + 0.35 * near * near, kind_colour(self.judge.targets()[h.target].kind))
+                    (0.0, 0.15 + 0.35 * near * near, scale3(kind_colour(self.judge.targets()[h.target].kind), self.view.brightness))
                 }
                 HoldState::Active { hand, .. } => {
                     let u = (frame - h.start) as f32 / (h.end - h.start).max(1) as f32;
-                    (u.clamp(0.0, 1.0), 0.9, hand_colour(hand))
+                    (u.clamp(0.0, 1.0), 0.9, scale3(hand_colour(hand), self.view.brightness))
                 }
                 _ => continue,
             };
@@ -483,9 +530,10 @@ impl Play {
 
 /// Arena and blasters without a song in play (menus, results). `beat` drives
 /// the pulse from whatever music is playing (None = slow idle breathing).
-pub fn ambient_scene(scene: &mut Scene, t: f64, beat: Option<f64>, hands: &[HandPose; 2]) {
-    let b = beat.unwrap_or(t * 0.5);
-    let pulse = (-(b.rem_euclid(1.0) as f32) * 7.0).exp() * if beat.is_some() { 1.0 } else { 0.35 };
+/// `reduce_motion` freezes the pulse and grid scroll.
+pub fn ambient_scene(scene: &mut Scene, t: f64, beat: Option<f64>, hands: &[HandPose; 2], reduce_motion: bool) {
+    let b = if reduce_motion { 0.0 } else { beat.unwrap_or(t * 0.5) };
+    let pulse = if reduce_motion { 0.0 } else { (-(b.rem_euclid(1.0) as f32) * 7.0).exp() * if beat.is_some() { 1.0 } else { 0.35 } };
     arena(scene, b, pulse);
     for (h, hp) in hands.iter().enumerate() {
         if hp.valid {
@@ -590,6 +638,29 @@ fn hud(scene: &mut Scene, s: &ScoreState, head: Vec3, pulse: f32) {
     );
 }
 
+/// Early/late readout between combo and multiplier: a minus bar for early,
+/// a plus for late, then whole ms (blue early, amber late, white within 5 ms).
+fn error_readout(scene: &mut Scene, ms: f32, head: Vec3, fade: f32) {
+    let k = 0.55;
+    let h = 0.2 * k;
+    let n = ms.abs().round().min(999.0) as u64;
+    let digits = if n >= 100 { 3 } else if n >= 10 { 2 } else { 1 };
+    let c = if n <= 5 { [0.9, 0.95, 1.0] } else if ms < 0.0 { [0.45, 0.7, 1.0] } else { [1.0, 0.65, 0.3] };
+    let col = [c[0], c[1], c[2], 0.3 + 0.7 * fade];
+    let centre = [head.x + 0.05 * k, head.y - 0.6 - 0.95 * k, head.z - 5.0];
+    number(scene, n, digits, centre, h, col);
+    if n == 0 {
+        return;
+    }
+    let w = h * 0.55;
+    let t = h * 0.16;
+    let x = centre[0] - w * 1.6 * (digits as f32 + 1.0) / 2.0 - w * 0.2;
+    scene.push(MeshId::Cube, [x, centre[1], centre[2]], [w * 0.8, t, t], QUAT_ID, col);
+    if ms > 0.0 {
+        scene.push(MeshId::Cube, [x, centre[1], centre[2]], [t, w * 0.8, t], QUAT_ID, col);
+    }
+}
+
 const SEGMENTS: [u8; 10] = [0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F];
 
 fn number(scene: &mut Scene, n: u64, digits: usize, centre: [f32; 3], h: f32, col: [f32; 4]) {
@@ -670,6 +741,56 @@ mod tests {
         assert!(p.score.perfect > 20);
         assert!(cues.iter().any(|c| matches!(c, Cue::Sfx(s) if s.sfx == Sfx::HitPerfect)));
         assert!(cues.iter().any(|c| matches!(c, Cue::Haptic { .. })));
+    }
+
+    #[test]
+    fn view_options_change_drawing_only() {
+        let hands = [HandPose { pos: [0.2, 1.3, -0.3], rot: QUAT_ID, valid: true }; 2];
+        let mut p = play();
+        let i = p.judge.targets().iter().position(|t| t.kind != NoteKind::Mine && matches!(t.role, Role::Note)).unwrap();
+        let tg = p.judge.targets()[i];
+        let before = tg.frame - 2000;
+        let gem_rgb = |p: &Play| {
+            let mut sc = Scene::default();
+            p.build_scene(before, 0.0, 0.3, &hands, &mut sc);
+            sc.lists[MeshId::Gem as usize][0].color
+        };
+        let base = gem_rgb(&p);
+        p.view.brightness = 1.3;
+        let bright = gem_rgb(&p);
+        assert!((bright[0] - base[0] * 1.3).abs() < 1e-5 && (bright[1] - base[1] * 1.3).abs() < 1e-5);
+        assert_eq!(bright[3], base[3], "glow unchanged");
+
+        // Reduce motion: the arena is identical on and off the beat.
+        p.view.reduce_motion = true;
+        let arena_at = |p: &Play, beat: f64| {
+            let mut sc = Scene::default();
+            p.build_scene(before, 0.0, beat, &hands, &mut sc);
+            sc.lists[MeshId::Cube as usize].iter().map(|c| (c.pos, c.scale, c.color)).collect::<Vec<_>>()
+        };
+        assert_eq!(arena_at(&p, 4.0), arena_at(&p, 4.37));
+        p.view.reduce_motion = false;
+        assert_ne!(arena_at(&p, 4.0), arena_at(&p, 4.37));
+
+        // Tracer colour override and the early/late readout after a 12 ms late hit.
+        p.view.tracer = Some([0.1, 0.2, 0.3]);
+        let late = tg.frame + RATE as i64 * 12 / 1000;
+        let hand = if tg.kind == NoteKind::Left { Hand::Left } else { Hand::Right };
+        let mut cues = Vec::new();
+        p.shoot(late, hand, aim_at(&p, i, late), 1.0, &mut cues);
+        assert_eq!(p.tracers.last().unwrap().colour, [0.1, 0.2, 0.3]);
+        p.update(late + 10, 1.0, &mut cues);
+        let (ms, _) = p.last_err.expect("hit recorded");
+        assert!((ms - 12.0).abs() < 0.1, "{ms}");
+        let cubes = |p: &Play, t: f64| {
+            let mut sc = Scene::default();
+            p.build_scene(late + 10, t, 0.0, &hands, &mut sc);
+            sc.lists[MeshId::Cube as usize].len()
+        };
+        let shown = cubes(&p, 1.1);
+        assert!(shown > cubes(&p, 1.0 + ERR_SHOW_SECS + 0.1), "readout fades out");
+        p.view.show_ms = false;
+        assert!(cubes(&p, 1.1) < shown, "readout off");
     }
 
     #[test]

@@ -26,7 +26,7 @@ use crate::mesh::MeshId;
 use crate::songbank::{self, Prepared, SongBank};
 use crate::perf::{Perf, ERR_TICKS};
 use crate::transport::Request;
-use pulsefire_core::judge::{Judgement, Part};
+use pulsefire_core::judge::{Arena, Judgement, Part};
 use pulsefire_game::ui::{self as gui, Align, Label, PanelPose};
 
 /// Beats of count-in before song frame 0 and before a resume point.
@@ -37,6 +37,47 @@ const TAIL_SECS: f64 = 1.5;
 const TUTORIAL_FIRST_BAR: u64 = 1;
 /// Fail: music sweeps down for this long before the results screen.
 const FAIL_SECS: f64 = 1.5;
+
+/// Settings rows the Quest host applies, in screen order (14 fit the panel).
+pub const VISIBLE_SETTINGS: [Key; 14] = [
+    Key::InputOffset,
+    Key::VisualOffset,
+    Key::ApproachSpeed,
+    Key::ShowMs,
+    Key::Brightness,
+    Key::TracerColour,
+    Key::Haptics,
+    Key::MusicVolume,
+    Key::SfxVolume,
+    Key::HitSounds,
+    Key::Seated,
+    Key::ReduceMotion,
+    Key::RefreshRate,
+    Key::PerfHud,
+];
+
+/// Gameplay view options from the profile settings.
+pub fn view_of(p: &Profile) -> game::View {
+    let s = &p.settings;
+    let tracer = s.get(Key::TracerColour) as usize;
+    game::View {
+        brightness: s.get(Key::Brightness) as f32 / 100.0,
+        reduce_motion: s.flag(Key::ReduceMotion),
+        tracer: (tracer > 0 && pulsefire_game::progress::tracer_unlocked(p, tracer))
+            .then(|| pulsefire_game::profile::TRACER_COLOURS[tracer].1),
+        show_ms: s.flag(Key::ShowMs),
+    }
+}
+
+/// Arena for a new run: the player's head, seated grid and note speed.
+pub fn arena_of(p: &Profile, head: [f32; 3]) -> Arena {
+    Arena {
+        head: Vec3 { x: head[0], y: head[1], z: head[2] },
+        seated: p.settings.flag(Key::Seated),
+        speed_pct: p.settings.get(Key::ApproachSpeed).clamp(1, 1000) as u16,
+        ..Arena::default()
+    }
+}
 
 pub trait Host {
     /// Post a transport request; returns its generation.
@@ -126,7 +167,7 @@ impl App {
         let fe = FrontEnd::new(profile, pulsefire_game::catalogue::songs());
         let mut fe = fe;
         fe.set_calibration_enabled(true, rate);
-        fe.set_visible_settings(&[Key::InputOffset, Key::VisualOffset, Key::Haptics, Key::MusicVolume, Key::SfxVolume, Key::HitSounds, Key::RefreshRate, Key::PerfHud]);
+        fe.set_visible_settings(&VISIBLE_SETTINGS);
         let bank = SongBank::spawn(rate, fe.selected_song());
         App {
             fe,
@@ -271,8 +312,10 @@ impl App {
                         if v == Verdict::Done || !fits {
                             r.end_t = Some(input.t + tutorial::FLASH_SECS);
                         } else {
-                            let head = r.play.judge.arena.head;
-                            r.play = Play::new(&tut.chart(start_bar), self.rate, [head.x, head.y, head.z]);
+                            let arena = r.play.judge.arena;
+                            let view = r.play.view;
+                            r.play = Play::with_arena(&tut.chart(start_bar), self.rate, arena);
+                            r.play.view = view;
                             r.play.set_no_fail(true);
                             r.last_note = r.play.judge.last_frame();
                         }
@@ -342,7 +385,7 @@ impl App {
                     }
                     _ => None,
                 };
-                game::ambient_scene(scene, input.t, beat, &input.hands);
+                game::ambient_scene(scene, input.t, beat, &input.hands, settings.flag(Key::ReduceMotion));
             }
         }
         if self.fe.screen() != Screen::Playing {
@@ -438,14 +481,15 @@ impl App {
                 let (prep, mut play, tut) = if is_tutorial {
                     let prep = self.bank.wait(songbank::PRACTICE);
                     let t = Tutorial::new();
-                    let play = Play::new(&t.chart(TUTORIAL_FIRST_BAR), self.rate, head);
+                    let play = Play::with_arena(&t.chart(TUTORIAL_FIRST_BAR), self.rate, arena_of(&self.fe.profile, head));
                     (prep, play, Some(t))
                 } else {
                     let prep = self.bank.wait(song);
-                    let play = Play::new(prep.chart(difficulty), self.rate, head);
+                    let play = Play::with_arena(prep.chart(difficulty), self.rate, arena_of(&self.fe.profile, head));
                     (prep, play, None)
                 };
                 play.set_no_fail(no_fail || tut.is_some());
+                play.view = view_of(&self.fe.profile);
                 let last_note = play.judge.last_frame();
                 let start = -COUNT_IN_BEATS * prep.beat_frames(self.rate);
                 let gen = host.post(Request { events: Some(prep.events.clone()), start, playing: true, loop_from: None });
@@ -829,6 +873,42 @@ mod tests {
             rig.step(&shots, aim, false);
         }
         assert_eq!(rig.app.run.as_ref().unwrap().play.score.miss, misses_before, "no notes lost across pause");
+    }
+
+    #[test]
+    fn settings_screen_lists_and_runs_apply_view_and_arena_settings() {
+        use pulsefire_game::Act;
+        let mut rig = Rig::new();
+        rig.press(Act::Settings);
+        let acts: Vec<Act> = rig.app.fe.layout().buttons.iter().map(|b| b.act).collect();
+        for k in VISIBLE_SETTINGS {
+            assert!(acts.contains(&Act::Toggle(k)) || acts.contains(&Act::Inc(k)), "{k:?} row missing");
+        }
+        rig.press(Act::Inc(Key::ApproachSpeed));
+        rig.press(Act::Inc(Key::ApproachSpeed));
+        rig.press(Act::Toggle(Key::Seated));
+        rig.press(Act::Toggle(Key::ReduceMotion));
+        rig.press(Act::Dec(Key::Brightness));
+        let s = &rig.app.fe.profile.settings;
+        assert_eq!((s.get(Key::ApproachSpeed), s.flag(Key::Seated), s.get(Key::Brightness)), (110, true, 90));
+        // Tracer colour 1 is locked at 0 stars: hand colours stay.
+        rig.app.fe.profile.settings.set(Key::TracerColour, 1);
+        rig.press(Act::Back);
+        let base = Play::new(&Tutorial::new().chart(TUTORIAL_FIRST_BAR), RATE, [0.0, 1.6, 0.0]).judge.approach_frames();
+        rig.press(Act::Tutorial);
+        let r = rig.app.run.as_ref().unwrap();
+        assert_eq!(r.play.judge.arena.speed_pct, 110);
+        assert!(r.play.judge.arena.seated);
+        assert!(r.play.judge.approach_frames() < base, "faster notes arrive sooner");
+        assert_eq!(r.play.replay.header.speed_pct, 110, "replay keeps the speed");
+        assert_eq!(r.play.view, game::View { brightness: 0.9, reduce_motion: true, tracer: None, show_ms: true });
+        // The perfect bot still clears the seated, faster tutorial.
+        for _ in 0..90 * 20 {
+            let (shots, aim) = rig.bot();
+            rig.step(&shots, aim, false);
+        }
+        let r = rig.app.run.as_ref().unwrap();
+        assert!(r.play.score.perfect > 5 && r.play.score.miss == 0, "{:?}", r.play.score);
     }
 
     #[test]
