@@ -13,6 +13,7 @@ mod fault;
 pub mod finale;
 pub mod foveation;
 pub mod game;
+pub mod handloss;
 pub mod haptics;
 pub mod input_poll;
 pub mod lifecycle;

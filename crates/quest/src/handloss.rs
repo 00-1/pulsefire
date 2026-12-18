@@ -1,0 +1,76 @@
+//! Notices a controller that drops out mid-song (flat battery, asleep, out of
+//! reach of tracking for good), so that the run pauses instead of missing
+//! every note of that hand. A hand that is not being used never pauses: one
+//! controller is enough to play with, and the idle one may fall asleep.
+
+/// A usable pose missing for this long is a lost controller. Passing behind
+/// the back or a knock takes less.
+const LOST_SECS: f64 = 1.0;
+/// A hand counts as in use for this long after its last shot.
+const IN_USE_SECS: f64 = 15.0;
+
+#[derive(Clone, Copy, Debug)]
+pub struct HandLoss {
+    /// When each hand last had a pose, and last fired with one.
+    seen: [f64; 2],
+    fired: [f64; 2],
+}
+
+impl Default for HandLoss {
+    fn default() -> Self {
+        HandLoss { seen: [f64::NEG_INFINITY; 2], fired: [f64::NEG_INFINITY; 2] }
+    }
+}
+
+impl HandLoss {
+    /// One frame of live play at display time `t`. Returns a hand once when
+    /// it is lost; it can be lost again only after firing again.
+    pub fn update(&mut self, t: f64, valid: [bool; 2], fired: [bool; 2]) -> Option<usize> {
+        let mut lost = None;
+        for h in 0..2 {
+            if valid[h] {
+                self.seen[h] = t;
+                if fired[h] {
+                    self.fired[h] = t;
+                }
+            } else if t - self.seen[h] > LOST_SECS && self.seen[h] - self.fired[h] < IN_USE_SECS {
+                self.fired[h] = f64::NEG_INFINITY;
+                lost = lost.or(Some(h));
+            }
+        }
+        lost
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Frames at 90 Hz from `from` to `to` seconds; the first loss reported.
+    fn run(l: &mut HandLoss, from: f64, to: f64, valid: [bool; 2], fired: [bool; 2]) -> Option<(usize, f64)> {
+        let frames = ((to - from) * 90.0) as usize;
+        (0..frames).map(|i| from + i as f64 / 90.0).find_map(|t| l.update(t, valid, fired).map(|h| (h, t)))
+    }
+
+    #[test]
+    fn a_hand_in_use_is_lost_once_after_a_second() {
+        let mut l = HandLoss::default();
+        assert_eq!(run(&mut l, 0.0, 2.0, [true; 2], [true; 2]), None);
+        let (h, t) = run(&mut l, 2.0, 9.0, [false, true], [false, true]).expect("left is lost");
+        assert!(h == 0 && (2.98..3.05).contains(&t), "{h} {t}");
+        assert_eq!(run(&mut l, t + 0.1, 60.0, [false, true], [false, true]), None, "said once");
+        assert_eq!(run(&mut l, 60.0, 61.0, [true; 2], [true; 2]), None);
+        assert_eq!(run(&mut l, 61.0, 63.0, [false, true], [false; 2]).map(|x| x.0), Some(0), "back in use: lost again");
+    }
+
+    #[test]
+    fn short_gaps_idle_hands_and_absent_hands_are_not_losses() {
+        let mut l = HandLoss::default();
+        assert_eq!(run(&mut l, 0.0, 5.0, [false, true], [false, true]), None, "never there");
+        assert_eq!(run(&mut l, 5.0, 6.0, [true; 2], [true; 2]), None);
+        assert_eq!(run(&mut l, 6.0, 6.8, [false; 2], [false; 2]), None, "a short gap");
+        // The left hand rests for longer than IN_USE_SECS, then sleeps.
+        assert_eq!(run(&mut l, 6.8, 30.0, [true; 2], [false, true]), None);
+        assert_eq!(run(&mut l, 30.0, 60.0, [false, true], [false, true]), None);
+    }
+}

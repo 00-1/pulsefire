@@ -24,6 +24,7 @@ use pulsefire_game::calib::{CalCommand, Stimulus, VerifyResult};
 use pulsefire_game::tutorial::{self, Tutorial, Verdict};
 use pulsefire_game::{AudioFault, Command, Feedback, FrontEnd, Key, MenuInput, Profile, Quad, RunResult, Screen};
 
+use crate::handloss::HandLoss;
 use crate::game::{self, Cue, HandPose, Play, Scene};
 use crate::mesh::MeshId;
 use crate::runlog;
@@ -318,6 +319,7 @@ struct Running {
     gap: Gap,
     /// Section practice: the run loops one section.
     section: Option<SectionLoop>,
+    hand_loss: HandLoss,
     /// The count-in being played (song start, resume, section loop):
     /// metronome clicks in the schedule and the closing ring on screen.
     count_in: CountIn,
@@ -913,6 +915,11 @@ impl App {
             }
         }
 
+        // A lost controller is named until it is back or the run goes on.
+        if self.fe.hand_lost().is_some_and(|h| input.hands[h as usize].valid || self.fe.screen() != Screen::Paused) {
+            self.fe.set_hand_lost(None);
+        }
+
         // Menus.
         if self.fe.screen() != Screen::Playing {
             let mut mi = MenuInput { trigger_held: input.held, stick: input.stick, confirm: input.confirm, back: input.back, ..Default::default() }
@@ -935,12 +942,20 @@ impl App {
         let mut finished = None;
         let mut watch_done = false;
         let mut gap_pause = false;
+        let mut hand_lost = None;
         let mut stalled = false;
         let mut save_profile = false;
         if let Some(r) = &mut self.run {
             let clock = input.clock.filter(|(_, g)| *g == r.gen).map(|(a, _)| a);
             let screen = if r.watch.is_some() { Screen::Replay } else { Screen::Playing };
             let live = r.paused_frame.is_none() && self.fe.screen() == screen;
+            if live && r.watch.is_none() && r.end_t.is_none() {
+                // In a 1 HAND run the other controller is put down and may sleep.
+                let one = r.play.modifier() == Modifier::OneHand;
+                let dominant = settings.dominant_hand() as usize;
+                let fired = [0, 1].map(|h| (!one || h == dominant) && input.shots.iter().any(|s| s.hand == h));
+                hand_lost = r.hand_loss.update(input.t, input.hands.map(|h| h.valid), fired);
+            }
             let armed = if live { *r.gap.armed_ns.get_or_insert(input.now_ns) } else { i64::MAX };
             let shots = input.shots.iter().copied().filter(|s| s.mono_ns > armed);
             if live && clock.is_none() && !r.gap.anchored && r.end_t.is_none() {
@@ -1141,6 +1156,14 @@ impl App {
             log::warn!("audio anchor missing for over {GAP_PAUSE_SECS} s mid-song: pausing");
             self.pause(host);
             self.audio_lost();
+        } else if let Some(h) = hand_lost {
+            let hand = if h == 0 { Hand::Left } else { Hand::Right };
+            log::warn!("{hand:?} controller lost mid-song: pausing");
+            self.pause(host);
+            // The song may have ended on this very frame.
+            if self.fe.screen() == Screen::Paused {
+                self.fe.set_hand_lost(Some(hand));
+            }
         }
         if watch_done {
             log::info!("run quit");
@@ -1674,6 +1697,7 @@ impl App {
                     tutorial: tut,
                     watch: None,
                     gap: Gap::default(),
+                    hand_loss: HandLoss::default(),
                     section,
                 });
             }
@@ -1819,6 +1843,7 @@ impl App {
                         count_in,
                         watch: Some(Watch { inputs: lr.replay.inputs.clone(), next: 0, poses: lr.replay.poses.clone(), auto: lr.auto }),
                         gap: Gap::default(),
+                    hand_loss: HandLoss::default(),
                     });
                 }
             }
@@ -2145,6 +2170,8 @@ mod tests {
         head_rot: math::Quat,
         /// Withhold the audio anchor (simulated timestamp gap).
         no_clock: bool,
+        /// Hands with a usable pose (a dead controller has none).
+        tracked: [bool; 2],
     }
 
     impl Rig {
@@ -2171,6 +2198,7 @@ mod tests {
                 hand_pos: [0.2, 1.3, -0.3],
                 head_rot: math::QUAT_ID,
                 no_clock: false,
+                tracked: [true; 2],
             }
         }
 
@@ -2195,7 +2223,7 @@ mod tests {
                 head: [0.0, 1.6, 0.0],
                 head_rot: self.head_rot,
                 yaw: 0.0,
-                hands: [hand, hand],
+                hands: self.tracked.map(|valid| HandPose { valid, ..hand }),
                 shots,
                 held: self.held,
                 releases,
@@ -2226,7 +2254,8 @@ mod tests {
             let o = [0.2, 1.3, -0.3];
             let aim = [w.x - o[0], w.y - o[1], w.z - o[2]];
             self.step(&[], Some(aim), false);
-            let shot = Shot { hand: 1, pose: HandPose { pos: o, rot: math::quat_look(aim), valid: true }, mono_ns: self.t_ns };
+            let hand = usize::from(self.tracked[1]);
+            let shot = Shot { hand, pose: HandPose { pos: o, rot: math::quat_look(aim), valid: true }, mono_ns: self.t_ns };
             self.step(&[shot], Some(aim), false);
         }
 
@@ -3039,6 +3068,80 @@ mod tests {
         }
         let sc = rig.app.run.as_ref().unwrap().play.score.clone();
         (rig, sc, gap_shots)
+    }
+
+    /// A controller that dies mid-song pauses the run and is named on the
+    /// pause panel; without it the run can go on, and when it is back the
+    /// name goes.
+    #[test]
+    fn a_controller_lost_in_use_pauses_the_run_once() {
+        use pulsefire_game::Act;
+        let mut rig = Rig::new();
+        rig.start_tutorial();
+        let play = |rig: &mut Rig, secs: f64| {
+            for _ in 0..(secs * 90.0) as usize {
+                let (shots, aim) = rig.bot();
+                rig.step(&shots, aim, false);
+            }
+        };
+        // Every shot comes from one hand or the other: find one in use.
+        let mut fired = None;
+        for _ in 0..90 * 30 {
+            let (shots, aim) = rig.bot();
+            rig.step(&shots, aim, false);
+            fired = shots.first().map(|s| s.hand).or(fired);
+            if fired.is_some() && rig.app.run.as_ref().is_some_and(|r| r.last_frame > 0) {
+                break;
+            }
+        }
+        let h = fired.expect("the bot fires");
+        let hand = if h == 0 { Hand::Left } else { Hand::Right };
+        rig.tracked[h] = false;
+        for _ in 0..60 {
+            rig.step(&[], None, false);
+        }
+        assert_eq!(rig.app.screen(), Screen::Playing, "a short gap plays on");
+        for _ in 0..60 {
+            rig.step(&[], None, false);
+        }
+        assert_eq!((rig.app.screen(), rig.app.fe.hand_lost()), (Screen::Paused, Some(hand)));
+        // On with the other hand alone.
+        rig.press(Act::Resume);
+        for _ in 0..90 * 4 {
+            rig.step(&[], None, false);
+        }
+        assert_eq!((rig.app.screen(), rig.app.fe.hand_lost()), (Screen::Playing, None));
+        // Back, in use, lost again, and back while paused.
+        rig.tracked[h] = true;
+        play(&mut rig, 12.0);
+        rig.tracked[h] = false;
+        for _ in 0..120 {
+            rig.step(&[], None, false);
+        }
+        assert_eq!(rig.app.fe.hand_lost(), Some(hand));
+        rig.tracked[h] = true;
+        rig.step(&[], None, false);
+        assert_eq!((rig.app.screen(), rig.app.fe.hand_lost()), (Screen::Paused, None));
+    }
+
+    /// In a 1 HAND run only the dominant controller pauses when lost, even
+    /// right after a stray shot from the other one.
+    #[test]
+    fn one_hand_runs_pause_for_the_dominant_controller_only() {
+        for (dominant, h, pauses) in [(1, 0, false), (1, 1, true), (0, 1, false), (0, 0, true)] {
+            let mut rig = Rig::new();
+            rig.app.fe.profile.settings.set(Key::DominantHand, dominant);
+            rig.start_tutorial();
+            rig.app.run.as_mut().unwrap().play.set_modifier(Modifier::OneHand);
+            let pose = HandPose { pos: rig.hand_pos, rot: math::quat_look([0.0, 1.0, 0.0]), valid: true };
+            rig.step(&[Shot { hand: h, pose, mono_ns: rig.t_ns }], None, false);
+            rig.tracked[h] = false;
+            for _ in 0..120 {
+                rig.step(&[], None, false);
+            }
+            let want = if pauses { Screen::Paused } else { Screen::Playing };
+            assert_eq!(rig.app.screen(), want, "dominant {dominant}, lost {h}");
+        }
     }
 
     /// A start whose audio never anchors (stalled stream) asks the host to

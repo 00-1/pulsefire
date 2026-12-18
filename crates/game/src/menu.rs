@@ -344,6 +344,8 @@ pub struct FrontEnd {
     /// it with these unchanged must not record them as its own.
     route_guess: Option<(i32, i32)>,
     audio_fault: AudioFault,
+    /// The controller whose loss paused the run, until it is back.
+    hand_lost: Option<Hand>,
     rate: u32,
     t: f64,
 }
@@ -610,6 +612,7 @@ impl FrontEnd {
             route_prompt,
             route_guess,
             audio_fault: AudioFault::None,
+            hand_lost: None,
             rate: 48_000,
             t: 0.0,
         }
@@ -767,6 +770,19 @@ impl FrontEnd {
             self.audio_fault = f;
             self.dirty = true;
         }
+    }
+
+    /// Host: the run paused because this controller dropped out (None: it is
+    /// back, or the run goes on without it).
+    pub fn set_hand_lost(&mut self, h: Option<Hand>) {
+        if self.hand_lost != h {
+            self.hand_lost = h;
+            self.dirty = true;
+        }
+    }
+
+    pub fn hand_lost(&self) -> Option<Hand> {
+        self.hand_lost
     }
 
     pub fn audio_fault(&self) -> AudioFault {
@@ -1786,6 +1802,11 @@ impl FrontEnd {
         l.row_button(Act::Resume, Rect::new(cx, 0.05, 0.62, 0.12), Icon::Play, "RESUME", true, ButtonLook::Primary);
         l.row_button(Act::Restart, Rect::new(cx, -0.11, 0.62, 0.1), Icon::Retry, "RESTART", !self.tour_active(), ButtonLook::Normal);
         l.row_button(Act::QuitSong, Rect::new(cx, -0.24, 0.62, 0.1), Icon::Quit, "QUIT", true, ButtonLook::Normal);
+        if let Some(h) = self.hand_lost {
+            let text = if h == Hand::Left { "LEFT LOST" } else { "RIGHT LOST" };
+            l.icon(Icon::Trigger, cx - 0.27, -0.3225, ui::SMALL_PX, ui::WARN);
+            l.label(text, cx - 0.17, -0.33, ui::SMALL_PX, Align::Left, ui::WARN);
+        }
         if prompt {
             // Audio output changed mid-song to one without offsets: offer
             // calibration in a column right of the menu (ends the run).
@@ -2767,6 +2788,18 @@ mod tests {
         assert!(l.find(Act::RetryAudio).is_none());
         assert_no_collisions(l, "pause + audio lost");
         assert_eq!(l.buttons[d.fe.default_focus().unwrap()].act, Act::Resume);
+        // A lost controller is named under the menu column until it is back.
+        for h in [Hand::Left, Hand::Right] {
+            d.fe.set_hand_lost(Some(h));
+            d.frame(MenuInput::default());
+            let l = d.fe.layout();
+            let lab = l.labels.iter().find(|l| l.text.ends_with(" LOST") && l.text != "AUDIO LOST").expect("hand named");
+            assert!(label_box(lab).1 > -l.h / 2.0 + 0.01, "inside the panel");
+            assert_no_collisions(l, "pause + hand lost");
+        }
+        d.fe.set_hand_lost(None);
+        d.frame(MenuInput::default());
+        assert!(!d.fe.layout().labels.iter().any(|l| l.text == "RIGHT LOST"));
         // The host gave up: NO AUDIO and RETRY, clear of the menu column.
         d.fe.set_audio_fault(AudioFault::Off);
         d.frame(MenuInput::default());

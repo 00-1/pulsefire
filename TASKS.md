@@ -3,6 +3,7 @@
 - [ ] Owner on headset (1 HAND, pass D17): put one controller down and play Normal, then Hard. Reachable, and neither too sparse nor too fast? Gaps and swing speeds are `one_hand_limits`, lane width is `ONE_HAND_WIDTH` (`core/src/modifier.rs`). Tuning them changes the chart hash, so saved 1 HAND replays stop playing.
 - [ ] Owner on headset (RECORDS, pass D16): are the cells easy to point at, and is gold = full combo understood?
 - [ ] 1 HAND follow-ups (S, after D17): steady-human bot coverage in the bot gate (today only a perfect bot plays it, one song); notes/s on song select still show the two-handed chart.
+- [ ] Owner on headset (controller loss, pass E3): does a dead controller pause the song within about a second, and does it never pause while both work? It relies on the runtime clearing the pose-valid flags of a lost controller, which is unconfirmed on Quest. Times are in `quest/src/handloss.rs`.
 - [ ] Owner on headset (aim plot and AIM ANGLE, pass D15): are the two discs on the results understood, and does AIM ANGLE fix a blaster that points too high or low? If one hand needs its own angle, split the setting (S).
 - [ ] Owner on headset (results by section, pass D14): is the strip understood, and is 95% the right limit for offering practice (`WEAK_BELOW_BP`, `game/src/progress.rs`)?
 - [ ] When the owner sends `pf-session.log` (any worker): run `tools/headset_log.py` on it first and file the FAIL and LOOK lines here. If a log line's wording changes in the Rust source, change its format at the top of the script too (the Foundations CI job fails otherwise).
@@ -118,7 +119,6 @@
 - [ ] Bot gate sampling (S, optional): `BotStyle::normals` is keyed by (seed, note id, sub) and not by song, so one unlucky aim roll repeats in every song that has that note id (0x5eed: #142 pip 2, #217 pip 1). Add the song to the key for independent samples; the Hard and Expert floors then need re-measuring.
 - [ ] Pause during the ending (review w1 18:30 #5, S): focus loss in the last 1.5 s of a failed run is now ignored, so the music finishes sinking and Results with its outro can start behind the system menu. If the owner notices it, freeze `end_t` while unfocused instead.
 ## In progress
-- [ ] Claude worker 3 (lw3) 2026-12-18 — Pause a run when a controller in use drops out (battery, sleep), with the hand shown on the pause panel.
 - [ ] Claude worker 2 (lw2) 2026-12-18 22:00 — Run the real `xr_app.rs` loop in CI on Linux against the Monado OpenXR runtime with the Khronos validation layer (new job; Android build unchanged).
 - [ ] Claude worker 5 (lw5) 2026-12-18 — STATS screen from the title: every song and difficulty as a wall of grades (press one to open it), lifetime totals; DAILY best streak and a reward for 7 days in a row.
 - [ ] Claude worker 6 2026-12-18 — Review of the 16:36-16:53 commits (autoplay, judge overlay, chart preview, mines/targets, hold beam, seated recentre) and fixes.
@@ -126,6 +126,7 @@
 - [x] Claude worker 4 (lw4) 2026-12-18 — 1 HAND modifier: every chart for the dominant hand alone, with a medal.
 - [x] Claude worker 4 (lw4) 2026-12-18 — RECORDS screen: every song and difficulty with its best grade, a press opens it; lifetime totals.
 - [x] Astra 2026-12-18 — Hard chart flow (676ca80). Glasswork repeat 74% → 86%, Static Bloom melody tracking 78% → 100% after correcting the report. Check the feel of the 300 ms bursts and half-row steps during C11.
+- [x] Claude worker 3 (lw3) 2026-12-18 — A controller in use that drops out pauses the run and is named on the pause panel (GAME_DESIGN §7 Pause).
 - [x] Claude worker 3 (lw3) 2026-12-18 — Aim plot per hand on the results and the AIM ANGLE setting (GAME_DESIGN §7).
 - [x] Claude worker 1 (lw1) 2026-12-18 — Tour reward: the first whole tour cleared without assist unlocks the MINT tracer.
 - [x] Claude worker 1 (lw1) 2026-12-18 — Responsiveness review, trigger edge to sound, haptic and photon: no avoidable delay found ([review](docs/reviews/claude-w1-20261218-2150.md)). The next gain needs the owner's `poll4` comparison.
