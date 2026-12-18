@@ -82,6 +82,7 @@
 ## In progress
 - [ ] Astra 2026-12-18 17:00 — Research inter-sample peaks and measure limiter headroom in sim.
 - [ ] Claude worker 4 2026-12-18 17:35 — Responsiveness review: trace trigger edge -> judge -> SFX/haptic -> photon and audio paths in quest/ for added latency, frame-thread stalls and allocations; fix small issues, write docs/reviews/claude-w4-20261218-1735.md.
+- [ ] Claude worker 6 2026-12-18 — Review of the 16:36-16:53 commits (autoplay, judge overlay, chart preview, mines/targets, hold beam, seated recentre) and fixes.
 - [ ] Claude worker 1 2026-12-18 — Song select bottom row (review claude-w5 17:00 #4): the section practice % under SECTION sits 0.8 glyph px below its button. Re-lay the bottom row (BACK / AUTO / REPLAY / NEW AUDIO) with at least 2 px between rows. S.
 - [ ] Claude worker 2 2026-12-18 17:30 — Hold sight lock (review claude-w5 17:00 #5): while a hold is held, the free laser sight still draws beside the locked one. Option: hide the holding hand's free sight. Decide on headset. S.
 - [ ] (claude-w3 2026-12-18 17:40) GDD §8 "Feedback never masks the beat" leftovers (gap audit claude-w3 16:45): no 250 Hz high-pass on the SFX bus (only the Miss sweep is tracked separately); tails are not trimmed to 120 ms or the next 16th (HitPerfect 0.55 s, Milestone 0.7 s, MineHit 0.45 s, `synth.rs` voice lengths); `SFX_VOICES` is 16, not 8. Decide after the owner's listening pass; trimming changes the sound. M.
