@@ -1077,6 +1077,8 @@ impl Song {
                     shots[i.saturating_sub(1)..(i + 1).min(shots.len())].iter().map(|shot| shot.abs_diff(t)).min().unwrap_or(u64::MAX)
                 };
                 let tick = (0..16u64)
+                    // 12/8 has nothing to dodge between its thirds.
+                    .filter(|&i| self.spec.feel != Feel::Triple || Feel::Triple.has_step(i))
                     .map(|i| t0 + i * S16)
                     .filter(|t| t % BEAT != 0)
                     .max_by_key(|&t| (clearance(t).min(BEAT), hash3(seed, t, 4)))
@@ -1491,14 +1493,18 @@ mod tests {
         let song = Song::generate(find("tin-carousel").unwrap());
         let third = 60.0 / 124.0 / 3.0;
         assert!((f64::from(song.delay_secs()) - 2.0 * third).abs() < 1e-6, "the echo is two thirds of a beat");
-        let mut middle = [0; 4];
+        let (mut middle, mut mines) = ([0; 4], 0);
         for e in &song.events {
             let n = song.tempo.tick_to_seconds(e.tick) / third;
             assert!((n - n.round()).abs() < 1e-6, "{e:?} is off the thirds");
         }
         for d in Difficulty::ALL {
-            for n in song.chart(d).notes.iter().filter(|n| n.kind != NoteKind::Mine) {
-                assert_ne!(n.tick % BEAT, 3 * S16, "{d:?}");
+            for n in song.chart(d).notes {
+                assert_ne!(n.tick % BEAT, 3 * S16, "{d:?}: {n:?}");
+                if n.kind == NoteKind::Mine {
+                    mines += 1;
+                    continue;
+                }
                 // A pip sits its step in ticks after its head, so it is on a
                 // third only if the burst stays inside its beat.
                 if let Shape::Burst { n: pips, step, .. } = n.shape {
@@ -1510,6 +1516,7 @@ mod tests {
                 middle[d as usize] += usize::from(n.tick % BEAT == S16);
             }
         }
+        assert!(mines > 0);
         assert!(middle[0] == 0 && middle[2] > 20 && middle[3] > middle[2], "middle thirds: {middle:?}");
     }
 
