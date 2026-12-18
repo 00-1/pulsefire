@@ -1141,6 +1141,18 @@ impl Play {
                 let flash = (1.0 - ((t - self.last_hit[h]) / 0.15) as f32).clamp(0.0, 1.0);
                 let recoil = RECOIL_M * spring_release((t - self.last_shot[h]) as f32);
                 blaster(scene, hp, self.view.hands[h], flash, recoil);
+                // GAME_DESIGN §8 hold tick: while a hold is held, the sight locks
+                // onto the cursor at the tube's centre. Only the drawing changes;
+                // the judge reads the real aim.
+                let hand = if h == 0 { Hand::Left } else { Hand::Right };
+                if let Some(i) = self.judge.active_hold(hand) {
+                    let hold = &self.judge.holds()[i];
+                    if hold.state == (HoldState::Active { hand, released: false }) {
+                        let to = a(self.judge.hold_cursor(hold, frame));
+                        let c = self.view.hands[h];
+                        line(scene, barrel_tip(hp), to, SIGHT_LOCK_W, [c[0], c[1], c[2], 0.6 * hold_beam_bright(hold, frame, self.rate)]);
+                    }
+                }
             }
         }
 
@@ -1223,7 +1235,7 @@ impl Play {
                 }
                 HoldState::Active { hand, .. } => {
                     let u = (frame - h.start) as f32 / (h.end - h.start).max(1) as f32;
-                    (u.clamp(0.0, 1.0), 0.9, scale3(self.view.hands[hand as usize], self.view.brightness))
+                    (u.clamp(0.0, 1.0), hold_beam_bright(h, frame, self.rate), scale3(self.view.hands[hand as usize], self.view.brightness))
                 }
                 _ => continue,
             };
@@ -1357,6 +1369,23 @@ fn text(scene: &mut Scene, word: &str, centre: [f32; 3], rot: Quat, px: f32, col
         let p = [centre[0] + o[0], centre[1] + o[1], centre[2] + o[2]];
         scene.push(MeshId::Cube, p, [len as f32 * px, px, px * 0.5], rot, colour);
     });
+}
+
+/// Brightness of a held hold's beam (GAME_DESIGN §8): 0.7 at rest, flashing
+/// to 1.0 on the head and each judged tick and fading over about 80 ms.
+fn hold_beam_bright(h: &pulsefire_core::judge::Hold, frame: i64, rate: u32) -> f32 {
+    let last = h.ticks[..h.next_tick.min(h.ticks.len())].last().copied().unwrap_or(h.start);
+    let age = ((frame - last).max(0) as f32) / rate as f32;
+    0.7 + 0.3 * (-age * 25.0).exp()
+}
+
+/// Width of the sight drawn locked onto a held hold's cursor (metres).
+const SIGHT_LOCK_W: f32 = 0.0045;
+
+/// Where the laser sight leaves the blaster.
+fn barrel_tip(hp: &HandPose) -> [f32; 3] {
+    let o = math::quat_rotate(hp.rot, [0.0, 0.0, -0.13]);
+    [hp.pos[0] + o[0], hp.pos[1] + o[1], hp.pos[2] + o[2]]
 }
 
 /// `recoil` slides the barrel back along the aim (metres) after a shot.
@@ -2089,6 +2118,32 @@ mod tests {
         // A tap on the head (released next frame) also breaks it.
         let (p, _) = run_hold(48_000 + 533);
         assert_eq!(p.score.holds_broken, 1);
+    }
+
+    #[test]
+    fn held_hold_locks_the_sight_and_pulses_the_beam_on_ticks() {
+        let is_lock = |c: &&Instance| (c.scale[0] - SIGHT_LOCK_W).abs() < 1e-6 && (c.scale[1] - SIGHT_LOCK_W).abs() < 1e-6;
+        // Mid-hold (frame 72 000, held to 100 000): one locked sight, for the right hand.
+        let (p, scene) = run_hold(100_000);
+        let locks: Vec<_> = scene.lists[MeshId::Cube as usize].iter().filter(is_lock).collect();
+        assert_eq!(locks.len(), 1, "one locked sight");
+        let right = p.view.hands[1];
+        assert_eq!(&locks[0].color[..3], &right[..], "in the holding hand's colour");
+        // After the hold: no lock.
+        let hands = [HandPose { pos: [0.0, 1.6, 0.0], rot: QUAT_ID, valid: true }; 2];
+        let mut after = Scene::default();
+        p.build_scene(200_000, 200_000.0 / RATE as f64, 0.0, &hands, &mut after);
+        assert_eq!(after.lists[MeshId::Cube as usize].iter().filter(is_lock).count(), 0);
+        // Beam: flashes to 1.0 on the head and on each judged tick, back to 0.7 within about 0.2 s.
+        let mut h = p.judge.holds()[0].clone();
+        h.next_tick = 0;
+        assert!((hold_beam_bright(&h, h.start, RATE) - 1.0).abs() < 1e-6);
+        assert!(hold_beam_bright(&h, h.start + RATE as i64 / 5, RATE) < 0.71);
+        h.next_tick = 1;
+        let tick = h.ticks[0];
+        assert!((hold_beam_bright(&h, tick, RATE) - 1.0).abs() < 1e-6);
+        assert!(hold_beam_bright(&h, tick + RATE as i64 / 25, RATE) < hold_beam_bright(&h, tick + RATE as i64 / 100, RATE));
+        assert!((hold_beam_bright(&h, tick - 100, RATE) - 1.0).abs() < 1e-6, "drawn ahead of the judge: no negative age");
     }
 
     #[test]
