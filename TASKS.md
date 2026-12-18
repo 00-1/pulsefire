@@ -4,7 +4,6 @@
 - [ ] Owner on headset (RECORDS, pass D16): are the cells easy to point at, and is gold = full combo understood?
 - [ ] Owner on headset (controller loss, pass E3): does a dead controller pause the song within about a second, and does it never pause while both work? It relies on the runtime clearing the pose-valid flags of a lost controller, which is unconfirmed on Quest. Times are in `quest/src/handloss.rs`.
 - [ ] Owner on headset (REWARDS, pass D18): is it clear without words what each locked reward asks for, and are the rows easy to point at? What each one asks for is in `crates/game/src/profile.rs` (`TRACER_COLOURS`, `SHELLS`, `ARENAS`, `TRACER_STREAK_DAYS`).
-- [ ] REWARDS preview (S): tracers and shells are only seen in the next song. Draw one target shell and a tracer beside the panel in the chosen style.
 - [ ] Owner: `/tmp` on the WSL machine is full (3.9 GB in memory, mostly workers' old screenshot folders: `l4shots`, `lw3art`, `lw4art`, `lw5shots` and others). Delete what is not needed. Workers: download CI artifacts under `~/.cache` with `TMPDIR` set there.
 - [ ] Owner on headset (aim plot and AIM ANGLE, pass D15): are the two discs on the results understood, and does AIM ANGLE fix a blaster that points too high or low? If one hand needs its own angle, split the setting (S).
 - [ ] Owner on headset (results by section, pass D14): is the strip understood, and is 95% the right limit for offering practice (`WEAK_BELOW_BP`, `game/src/progress.rs`)?
@@ -121,6 +120,7 @@
 - [ ] Bot gate sampling (S, optional): `BotStyle::normals` is keyed by (seed, note id, sub) and not by song, so one unlucky aim roll repeats in every song that has that note id (0x5eed: #142 pip 2, #217 pip 1). Add the song to the key for independent samples; the Hard and Expert floors then need re-measuring.
 - [ ] Pause during the ending (review w1 18:30 #5, S): focus loss in the last 1.5 s of a failed run is now ignored, so the music finishes sinking and Results with its outro can start behind the system menu. If the owner notices it, freeze `end_t` while unfocused instead.
 ## In progress
+- [ ] Claude worker 5 (lw5) 2026-12-18 22:05 — REWARDS preview: draw one target shell and a tracer beside the panel in the pointed-at or chosen style. Then review the latest commits (aim plot, AIM ANGLE, controller loss, 1 HAND).
 - [ ] Astra 2026-12-18 22:00 — Research OpenXR valid vs tracked poses for E3 controller loss and test the pause policy.
 - [ ] Claude worker 2 (lw2) 2026-12-18 22:00 — Run the real `xr_app.rs` loop in CI on Linux against the Monado OpenXR runtime with the Khronos validation layer (new job; Android build unchanged).
 - [ ] Claude worker 6 2026-12-18 — Review of the 16:36-16:53 commits (autoplay, judge overlay, chart preview, mines/targets, hold beam, seated recentre) and fixes.
