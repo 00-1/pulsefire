@@ -25,6 +25,7 @@ FORMATS = {
     "blend": "blend mode {blend:?} of {modes:?}",
     "renderer": "renderer: colour {:?} depth {:?} msaa 4x fdm {fdm}",
     "glow": "sky and glow passes: {soft}",
+    "eye": "eye resolution {}x{} scale {scale}%",
     "poll": "input: polling every {period_ms} ms (debug.pulsefire.input)",
     "refresh": "display refresh rate now {hz} Hz",
     "recentred": "recentred: yaw {:.1} deg at ({:.2}, {:.2})",
@@ -115,11 +116,13 @@ class Log:
             self.errors.append(s)
         if "start" in got:
             self.close("app restarted")
-            self.launches.append({"build": got["start"][1], "glow": "on", "poll": "off"})
+            self.launches.append({"build": got["start"][1], "glow": "on", "poll": "off", "eye": "-"})
             self.missed = self.frames = self.xruns = self.over = None
-        here = self.launches[-1] if self.launches else {"build": "?", "glow": "on", "poll": "off"}
+        here = self.launches[-1] if self.launches else {"build": "?", "glow": "on", "poll": "off", "eye": "-"}
         if "glow" in got:
             here["glow"] = "on" if got["glow"][0] == "true" else "off"
+        if "eye" in got:
+            here["eye"] = got["eye"][2] + "%"
         if "poll" in got:
             here["poll"] = got["poll"][0] + "ms"
         if "run" in got:
@@ -190,14 +193,14 @@ def show(x, digits=1):
 
 
 def run_table(log):
-    head = ["#", "song", "diff", "kind", "Hz", "fov", "glow", "poll", "missed", "gpu p50", "gpu p99", "cpu p99", "tap>app", "tap>eye", "xruns", "hit ms", "end"]
+    head = ["#", "song", "diff", "kind", "Hz", "fov", "eye", "glow", "poll", "missed", "gpu p50", "gpu p99", "cpu p99", "tap>app", "tap>eye", "xruns", "hit ms", "end"]
     rows = [head]
     for i, r in enumerate(log.runs, 1):
         p = r["perf"]
         hz = statistics.median(x["hz"] for x in p) if p else None
         hit = f"{float(r['mean_ms']):+.0f}/{float(r['sd_ms']):.0f}" if "mean_ms" in r else "-"
         end = " ".join([r["end"]] + ([r["grade"], r["acc"] + "%"] if "grade" in r else []))
-        rows.append([str(i), r["song"], r["diff"], r["kind"], show(hz, 0), p[-1]["fov"] if p else "-", r["glow"], r["poll"],
+        rows.append([str(i), r["song"], r["diff"], r["kind"], show(hz, 0), p[-1]["fov"] if p else "-", r["eye"], r["glow"], r["poll"],
                      f"{r['missed']:.0f}/{r['frames']:.0f}", show(mid(p, "gpu", 0)), show(top(p, "gpu", 1)), show(top(p, "cpu", 1)),
                      "/".join(show(mid(p, "sync", k), 0) for k in (0, 1)), "/".join(show(mid(p, "display", k), 0) for k in (0, 1)),
                      f"{r['xruns']:.0f}", hit, end])
@@ -333,6 +336,7 @@ def sample():
     say("pulsefire exited")
     say("pulsefire 0.1.0 (3af3447aa) starting")
     say("sky and glow passes: false")
+    say("eye resolution 2064x2160 scale 123%")
     say("run start kind=song song=glasswork diff=hard speed=100 mod=fade assist=0 seated=0 input_ms=0 visual_ms=0")
     for i in range(20):
         second(120, 120 * (i + 1), i, 7.0)
@@ -356,7 +360,7 @@ def self_test():
     a, b = log.runs
     assert (a["end"], a["grade"], a["missed"], a["glow"]) == ("cleared", "S", 0, "on"), a
     assert top(a["perf"], "gpu", 1) == 6.0, "the menu's seconds are left out"
-    assert (b["end"], b["missed"], b["xruns"], b["glow"]) == ("quit", 19, 2, "off"), "the pause's missed frames do not count"
+    assert (b["end"], b["missed"], b["xruns"], b["glow"]) == ("quit", 19, 2, "off") and (a["eye"], b["eye"]) == ("-", "123%"), "the pause's missed frames do not count"
     assert len(b["perf"]) == 2 * (20 - WARM_UP)
     got = {(v, t.split(":")[0]) for _, v, t in checks(log)}
     for want in [("PASS", "panics"), ("PASS", "90 Hz"), ("FAIL", "120 Hz"), ("LOOK", "audio xruns"), ("NOT SEEN", "SECTION loop"), ("PASS", "thread priorities")]:

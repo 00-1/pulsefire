@@ -1701,11 +1701,15 @@ unsafe fn make_swapchain(
     if views.len() != VIEW_COUNT as usize {
         return Err(format!("expected 2 views, got {}", views.len()));
     }
+    // `adb shell setprop debug.pulsefire.scale 123` (then restart) renders
+    // Quest 3's panel resolution; its recommendation is lower.
+    let scale = crate::perf::eye_scale(&debug_property(c"debug.pulsefire.scale"));
+    let v = &views[0];
     let resolution = vk::Extent2D {
-        width: views[0].recommended_image_rect_width,
-        height: views[0].recommended_image_rect_height,
+        width: crate::perf::scaled_side(v.recommended_image_rect_width, v.max_image_rect_width, scale),
+        height: crate::perf::scaled_side(v.recommended_image_rect_height, v.max_image_rect_height, scale),
     };
-    log::info!("eye resolution {}x{}", resolution.width, resolution.height);
+    log::info!("eye resolution {}x{} scale {scale}%", resolution.width, resolution.height);
     if renderer.fdm {
         let (handle, images, maps) = make_foveated_swapchain(instance, session, format, resolution)?;
         let targets = renderer.make_targets(&images, &maps, resolution)?;

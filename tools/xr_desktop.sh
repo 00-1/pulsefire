@@ -38,9 +38,11 @@ sed "s|\"library_path\": \"[^\"]*\"|\"library_path\": \"$LIB/libopenxr_monado.so
     "$PREFIX/share/openxr/1/openxr_monado.json" > "$OUT/runtime.json"
 mkdir "$OUT/layers"
 sed "s|/usr/|$PREFIX/|" "$PREFIX"/share/openxr/1/api_layers/explicit.d/*.json > "$OUT/layers/core_validation.json"
-[ "$MODE" = frame ] && INPUT= || INPUT=$MODE
+# The polling run also covers a scaled eye buffer (a smaller one: no GPU here).
+[ "$MODE" = frame ] && INPUT= SCALE= || INPUT=$MODE SCALE=90
 timeout -k 5 110 env \
     "debug.pulsefire.input=$INPUT" \
+    "debug.pulsefire.scale=$SCALE" \
     XR_RUNTIME_JSON="$OUT/runtime.json" \
     XR_API_LAYER_PATH="$OUT/layers" \
     XR_ENABLE_API_LAYERS=XR_APILAYER_LUNARG_core_validation \

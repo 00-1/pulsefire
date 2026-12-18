@@ -434,9 +434,36 @@ fn opt_ms(v: Option<f32>) -> String {
     v.map_or_else(|| "n/a".into(), |v| format!("{v:.1}ms"))
 }
 
+/// `debug.pulsefire.scale`: eye buffer size in percent of the runtime's
+/// recommendation (50-150; anything else is 100).
+pub fn eye_scale(property: &[u8]) -> u32 {
+    let percent = std::str::from_utf8(property).ok().and_then(|s| s.trim().parse().ok());
+    percent.filter(|p| (50..=150).contains(p)).unwrap_or(100)
+}
+
+/// One side of the eye buffer at `percent`: a multiple of 16 no larger than
+/// the runtime allows. 100 is the recommendation untouched.
+pub fn scaled_side(recommended: u32, max: u32, percent: u32) -> u32 {
+    if percent == 100 {
+        return recommended;
+    }
+    let want = (recommended * percent / 100 + 8) / 16 * 16;
+    want.min(max.max(recommended)).max(16)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn eye_buffer_scale_is_bounded() {
+        assert_eq!([&b""[..], b"off", b"123", b"49", b"151", b"-5", b"125\n"].map(eye_scale), [100, 100, 123, 100, 100, 100, 125]);
+        // Quest 3: 1680x1760 recommended, 2064x2208 panel.
+        assert_eq!([scaled_side(1680, 8192, 123), scaled_side(1760, 8192, 123)], [2064, 2160]);
+        assert_eq!(scaled_side(1683, 1683, 100), 1683, "untouched");
+        assert_eq!(scaled_side(1680, 1800, 150), 1800, "the runtime's limit");
+        assert_eq!(scaled_side(1680, 0, 150), 1680, "a limit below the recommendation is ignored");
+    }
 
     #[test]
     fn percentiles_are_nearest_rank_over_the_window() {
