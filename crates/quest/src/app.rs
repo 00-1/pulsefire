@@ -18,11 +18,12 @@ use pulsefire_core::chart::{Difficulty, Hand};
 use pulsefire_core::clock::Anchor;
 use pulsefire_core::geom::{Ray, Vec3};
 use pulsefire_game::calib::{CalCommand, Stimulus};
+use pulsefire_game::tutorial::{self, Tutorial, Verdict};
 use pulsefire_game::{Command, Feedback, FrontEnd, Key, MenuInput, Profile, Quad, RunResult, Screen};
 
 use crate::game::{self, Cue, HandPose, Play, Scene};
 use crate::mesh::MeshId;
-use crate::songbank::{Prepared, SongBank};
+use crate::songbank::{self, Prepared, SongBank};
 use crate::perf::{Perf, ERR_TICKS};
 use crate::transport::Request;
 use pulsefire_core::judge::{Judgement, Part};
@@ -32,6 +33,8 @@ use pulsefire_game::ui::{self as gui, Align, Label, PanelPose};
 const COUNT_IN_BEATS: i64 = 4;
 /// Seconds of results-free tail after the last note before the run ends.
 const TAIL_SECS: f64 = 1.5;
+/// First tutorial attempt starts on this bar of the practice track.
+const TUTORIAL_FIRST_BAR: u64 = 1;
 /// Fail: music sweeps down for this long before the results screen.
 const FAIL_SECS: f64 = 1.5;
 
@@ -96,6 +99,8 @@ struct Running {
     paused_frame: Option<i64>,
     end_t: Option<f64>,
     last_note: i64,
+    /// Staged tutorial: `play` is the current attempt over the practice track.
+    tutorial: Option<Tutorial>,
 }
 
 pub struct App {
@@ -227,7 +232,36 @@ impl App {
                         self.perf.judgement(o.error as f32 * 1000.0 / self.rate as f32);
                     }
                 }
-                if r.end_t.is_none() {
+                if let (Some(tut), None) = (&mut r.tutorial, r.end_t) {
+                    // Attempt over one beat after its last note: judge it, then
+                    // queue the next attempt on a bar the targets can reach.
+                    let beat = r.prep.beat_frames(self.rate);
+                    if r.play.finished() && now > r.last_note + beat {
+                        let v = tut.finish(&r.play.score, input.t);
+                        let (sfx, gain) = match v {
+                            Verdict::Passed | Verdict::Done => (Sfx::Milestone, 0.6),
+                            Verdict::Retry => (Sfx::UiMove, 0.5),
+                            Verdict::MovedOn => (Sfx::UiSelect, 0.5),
+                        };
+                        self.cues.push(Cue::Sfx(SfxCmd { sfx, pan: 0.0, gain, variant: tut.stage_index() as u32 + 2 }));
+                        if matches!(v, Verdict::Passed | Verdict::Done) {
+                            for hand in 0..2 {
+                                self.cues.push(Cue::Haptic { hand, amplitude: 0.5, ms: 40 });
+                            }
+                        }
+                        let bar = 4 * beat;
+                        let start_bar = ((now + r.play.judge.approach_frames() + beat) / bar + 1) as u64;
+                        let fits = start_bar + tut.stage().bars() + 1 <= tutorial::practice_bars();
+                        if v == Verdict::Done || !fits {
+                            r.end_t = Some(input.t + tutorial::FLASH_SECS);
+                        } else {
+                            let head = r.play.judge.arena.head;
+                            r.play = Play::new(&tut.chart(start_bar), self.rate, [head.x, head.y, head.z]);
+                            r.play.set_no_fail(true);
+                            r.last_note = r.play.judge.last_frame();
+                        }
+                    }
+                } else if r.end_t.is_none() {
                     if r.play.score.failed {
                         r.end_t = Some(input.t + FAIL_SECS);
                         host.lowpass(150.0, 1500.0);
@@ -277,6 +311,13 @@ impl App {
                 };
                 let beat = r.prep.tempo.beat_at_seconds(frame as f64 / f64::from(self.rate));
                 r.play.build_scene(frame, input.t, beat, &input.hands, scene);
+                if let (Some(tut), Screen::Playing) = (&r.tutorial, self.fe.screen()) {
+                    self.quads.clear();
+                    tut.overlay(r.play.judge.arena.head, 0.0, input.t, &mut self.quads);
+                    for q in &self.quads {
+                        scene.push(MeshId::Cube, q.pos, q.size, q.rot, q.colour);
+                    }
+                }
             }
             None => {
                 let beat = match (&self.preview, input.clock) {
@@ -377,10 +418,18 @@ impl App {
         match c {
             Command::StartSong { song, difficulty, no_fail } => {
                 self.perf.reset_judgements();
-                let prep = self.bank.wait(song);
-                let chart = prep.chart(difficulty);
-                let mut play = Play::new(chart, self.rate, head);
-                play.set_no_fail(no_fail);
+                let is_tutorial = pulsefire_audio::song::CATALOGUE.get(song).is_some_and(|s| s.tutorial);
+                let (prep, mut play, tut) = if is_tutorial {
+                    let prep = self.bank.wait(songbank::PRACTICE);
+                    let t = Tutorial::new();
+                    let play = Play::new(&t.chart(TUTORIAL_FIRST_BAR), self.rate, head);
+                    (prep, play, Some(t))
+                } else {
+                    let prep = self.bank.wait(song);
+                    let play = Play::new(prep.chart(difficulty), self.rate, head);
+                    (prep, play, None)
+                };
+                play.set_no_fail(no_fail || tut.is_some());
                 let last_note = play.judge.last_frame();
                 let start = -COUNT_IN_BEATS * prep.beat_frames(self.rate);
                 let gen = host.post(Request { events: Some(prep.events.clone()), start, playing: true, loop_from: None });
@@ -396,6 +445,7 @@ impl App {
                     paused_frame: None,
                     end_t: None,
                     last_note,
+                    tutorial: tut,
                 });
             }
             Command::Resume => {
@@ -629,14 +679,26 @@ mod tests {
         rig.press(pulsefire_game::Act::Tutorial);
         assert_eq!(rig.app.screen(), Screen::Playing);
         assert!(rig.app.run.is_some());
+        assert!(rig.app.run.as_ref().unwrap().tutorial.is_some(), "tutorial button starts the staged tutorial");
         let mut saw_targets = false;
         let mut frames = 0;
+        let mut stages = Vec::new();
         while rig.app.run.is_some() && frames < 90 * 400 {
             let (shots, aim) = rig.shots_for_due_notes();
             rig.step(&shots, aim, false);
             frames += 1;
             saw_targets |= rig.scene.lists[MeshId::Gem as usize].len() + rig.scene.lists[MeshId::Spike as usize].len() > 0;
+            if let Some(t) = rig.app.run.as_ref().and_then(|r| r.tutorial.as_ref()) {
+                if stages.last() != Some(&t.stage()) && !t.done() {
+                    stages.push(t.stage());
+                }
+                if t.done() {
+                    assert_eq!(t.results, vec![true; tutorial::STAGES.len()], "perfect bot passes every stage first try");
+                }
+            }
         }
+        assert_eq!(stages, tutorial::STAGES.to_vec(), "every stage played once, in order");
+        assert!(rig.app.fe.profile.tutorial_done);
         assert!(saw_targets, "targets drawn during the song");
         assert!(rig.app.run.is_none(), "song still running after {frames} frames");
         assert_eq!(rig.app.screen(), Screen::Results);

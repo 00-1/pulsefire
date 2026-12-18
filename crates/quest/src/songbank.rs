@@ -58,23 +58,36 @@ pub struct SongBank {
     songs: Vec<Option<Arc<Prepared>>>,
 }
 
+/// Bank index of the tutorial's practice track (after the catalogue).
+pub const PRACTICE: usize = CATALOGUE.len();
+
+fn spec_at(i: usize) -> SongSpec {
+    if i == PRACTICE {
+        pulsefire_game::tutorial::practice_spec()
+    } else {
+        CATALOGUE[i]
+    }
+}
+
 impl SongBank {
-    /// Start preparing every catalogue song, `first` before the others.
+    /// Start preparing every catalogue song, `first` before the others, then
+    /// the tutorial practice track at index [`PRACTICE`].
     pub fn spawn(rate: u32, first: usize) -> SongBank {
         let (tx, rx) = channel();
         let n = CATALOGUE.len();
+        let first = first.min(n - 1);
         std::thread::Builder::new()
             .name("songbank".into())
             .spawn(move || {
-                let order = std::iter::once(first.min(n - 1)).chain((0..n).filter(|&i| i != first));
+                let order = std::iter::once(first).chain((0..n).filter(|&i| i != first)).chain(std::iter::once(PRACTICE));
                 for i in order {
-                    if tx.send((i, Prepared::build(CATALOGUE[i], rate))).is_err() {
+                    if tx.send((i, Prepared::build(spec_at(i), rate))).is_err() {
                         return;
                     }
                 }
             })
             .expect("spawn songbank");
-        SongBank { rx, songs: vec![None; n] }
+        SongBank { rx, songs: vec![None; n + 1] }
     }
 
     /// Collect finished songs (non-blocking).
@@ -122,7 +135,10 @@ mod tests {
             assert!(p.events.last().unwrap().frame <= p.end_frame + 48_000);
             assert!(!p.chart(Difficulty::Normal).notes.is_empty());
         }
+        let p = bank.wait(PRACTICE);
+        assert_eq!(p.spec.id, "first-light-practice");
+        assert_eq!(p.end_frame, p.tempo.tick_to_frame(pulsefire_game::tutorial::practice_bars() * pulsefire_game::tutorial::BAR + pulsefire_game::tutorial::BAR, 48_000));
         bank.poll();
-        assert_eq!(bank.ready(), CATALOGUE.len());
+        assert_eq!(bank.ready(), CATALOGUE.len() + 1);
     }
 }
