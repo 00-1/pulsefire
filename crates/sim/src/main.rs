@@ -11,6 +11,7 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 use std::time::Instant;
 
+mod mix;
 mod qa;
 
 const RATE: u32 = 48_000;
@@ -81,6 +82,7 @@ fn main() {
         write_wav(std::io::BufWriter::new(f), RATE, 2, &pcm).expect("write wav");
     }
     qa::append(&mut report);
+    mix::append(&mut report);
     std::fs::write(out.join("report.md"), &report).expect("report");
     println!("{report}");
 }
