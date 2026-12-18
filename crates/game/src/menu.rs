@@ -304,6 +304,11 @@ const INTRO_FRAME: [(f32, f32, f32, f32); 4] = [
     (0.08, INTRO_SQUARE_Y, 0.01, 0.17),
 ];
 
+/// Song select: top edges of the song's stars row and the notes/s row above
+/// the difficulty chips (chip tops at -0.015).
+const STARS_ROW_Y: f32 = 0.12;
+const NPS_ROW_Y: f32 = 0.045;
+
 /// Results unlock rows: 3 rows of up to 36 characters (about 1.4 m at
 /// SMALL_PX) fit between the timing line and the offset button.
 const NEWS_ROWS: usize = 3;
@@ -1333,11 +1338,14 @@ impl FrontEnd {
         let (base, _) = crate::catalogue::arena_palette(p.settings.get(Key::Arena) as usize, s.id);
         l.fill(Rect::new(-(width + gap) / 2.0, 0.20 - chip / 2.0, chip, chip), base, 1.0);
         l.label(details, (chip + gap) / 2.0, 0.20, ui::BODY_PX, Align::Centre, ui::DIM);
+        // Rows between BPM and the difficulty chips (label y is the top edge):
+        // at least 2 glyph px apart (headset readability; screenshots showed
+        // notes/s sitting 0.4 px above the chips).
         if unlocked {
-            l.label(format!("* {} / 12", p.song_stars(s.id)), 0.0, 0.10, ui::BODY_PX, Align::Centre, ui::GOLD);
+            l.label(format!("* {} / 12", p.song_stars(s.id)), 0.0, STARS_ROW_Y, ui::BODY_PX, Align::Centre, ui::GOLD);
         } else {
             let need = s.unlock_stars - p.total_stars();
-            l.label(format!("@  {need} *"), 0.0, 0.10, ui::BODY_PX, Align::Centre, ui::WARN);
+            l.label(format!("@  {need} *"), 0.0, STARS_ROW_Y, ui::BODY_PX, Align::Centre, ui::WARN);
         }
         for (i, d) in Difficulty::ALL.into_iter().enumerate() {
             let x = -0.48 + 0.32 * i as f32;
@@ -1347,7 +1355,7 @@ impl FrontEnd {
             if let Some(st) = self.chart_stats(self.song).map(|a| a[d as usize]) {
                 // Notes per second above the chip, brighter for the chosen one.
                 let col = if d == self.difficulty { ui::TEXT } else { ui::DIM };
-                l.label(format!("{:.1}/S", st.nps), x, 0.033, ui::SMALL_PX, Align::Centre, col);
+                l.label(format!("{:.1}/S", st.nps), x, NPS_ROW_Y, ui::SMALL_PX, Align::Centre, col);
             }
             match p.record(s.id, d) {
                 Some(r) if r.plays > 0 => {
@@ -2857,6 +2865,18 @@ mod tests {
         let lit: Vec<&str> = l.labels.iter().filter(|l| l.text.ends_with("/S") && l.colour == ui::TEXT).map(|l| l.text.as_str()).collect();
         assert_eq!(lit, ["1.9/S"], "the chosen difficulty (Normal) is brighter");
         assert_no_collisions(l, "song select");
+        // The rows from BPM down to the difficulty chips keep at least 2
+        // small glyph px between them (they touched on the 5x7 renders).
+        let min_gap = 2.0 * ui::SMALL_PX - 1e-4;
+        let bpm = label_box(l.labels.iter().find(|x| x.text.contains(" BPM")).unwrap());
+        let stars = label_box(l.labels.iter().find(|x| x.text.ends_with(" / 12")).unwrap());
+        let chips = rect_box(&l.buttons[l.find(Act::Diff(Difficulty::Easy)).unwrap()].rect);
+        assert!(bpm.1 - stars.3 >= min_gap, "BPM to stars: {}", bpm.1 - stars.3);
+        for x in l.labels.iter().filter(|x| x.text.ends_with("/S")) {
+            let b = label_box(x);
+            assert!(stars.1 - b.3 >= min_gap, "stars to {}: {}", x.text, stars.1 - b.3);
+            assert!(b.1 - chips.3 >= min_gap, "{} to the chips: {}", x.text, b.1 - chips.3);
+        }
         d.click(Act::Diff(Difficulty::Hard));
         assert!(d.fe.layout().labels.iter().any(|l| l.text == "3.6/S" && l.colour == ui::TEXT));
 
