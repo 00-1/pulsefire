@@ -191,6 +191,10 @@ pub struct Driver {
     fired_run: (u32, i64),
     /// Wall time of the latest `App::frame` call, ns (frame-cost tests).
     pub frame_ns: u64,
+    /// Allocation counter read around each `App::frame` call (a test's
+    /// counting allocator); `frame_allocs` is the latest call's count.
+    pub alloc_probe: Option<fn() -> u64>,
+    pub frame_allocs: u64,
 }
 
 impl Driver {
@@ -214,6 +218,8 @@ impl Driver {
             fired: Vec::new(),
             fired_run: (u32::MAX, i64::MIN),
             frame_ns: 0,
+            alloc_probe: None,
+            frame_allocs: 0,
         }
     }
 
@@ -255,9 +261,11 @@ impl Driver {
             clock,
             ..Default::default()
         };
+        let a0 = self.alloc_probe.map_or(0, |p| p());
         let t0 = std::time::Instant::now();
         self.app.frame(&input, &mut self.host, &mut self.scene);
         self.frame_ns = t0.elapsed().as_nanos() as u64;
+        self.frame_allocs = self.alloc_probe.map_or(0, |p| p() - a0);
     }
 
     /// One display frame of audio and time with no app frame (the game is
