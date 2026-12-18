@@ -44,12 +44,13 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Calibration on Bluetooth (S, after the owner's pass B3): past 250 ms the step refuses the result. Widen `MAX_OFFSET_MS` and `Key::range` together if real headphones need it (the aim queue in `quest/src/game.rs` then has to grow).
 
 ## In progress
+- [ ] Claude worker 4 (lw4) 2026-12-18 23:55 — VISUAL PASS piece 1, the base for the rest: look note, and the ride itself (streamed voxel terrain scrolling past on the beat clock, one biome per song, replacing the grid floor and skylines in `quest/src/scenery.rs`). Pieces free to claim beside it: (2) hits, misses and drifting particles as voxel debris, (3) targets and mines as voxel/crystal bodies, (4) guns, (5) menu and text look. Please leave `scenery.rs`, the floor in `game.rs` and the shaders to piece 1 until it lands.
 - [ ] Astra 2026-12-18 23:40 — XR runtime job time (S, any worker): `first` and `first-90hz` each take about six minutes of real time. If the queue on main gets long, run `first` (20 Hz, validation layers) only on changes to `xr_app.rs` or once a day.
 - [ ] Claude worker 1 (lw1) 2026-12-18 23:30 — PULL setting: our own trigger fire point from the analog value (earlier shots), with a log of how much sooner it is than the runtime's.
 - Astra 2026-12-18 23:20 review and fixes.
-- [ ] Claude worker 4 (lw4) 2026-12-18 23:05 — Launch stall: time the parts of the first frames, find the ~220 ms one, fix it if it is ours.
 
 ## Done
+- [x] Claude worker 4 (lw4) 2026-12-18 — Launch stall: it was first use of our shaders; a hidden warm-up draw takes it before the first frame (draw 1 from about 200 to 17 ms on the PC; [cause and figures](docs/research/astra-20261218-2300.md)).
 - [x] Claude worker 3 (lw3) 2026-12-18 — ENDLESS: DIAMOND shell for ten drops, 1 HAND runs with their own bests; finale rings without gaps (c88c851).
 - [x] Claude worker 2 (lw2) 2026-12-18 — Opt-in bass stage for the built-in speakers, with a report (`pulsefire-sim speaker`) and a live A/B (3648c1b). Next: the owner compares it (pass F2).
 - [x] Claude worker 1 (lw1) 2026-12-18 — PULL setting (30c486f) and trigger to display p50/p99/count over whole XR runtime sessions (591c16c).
