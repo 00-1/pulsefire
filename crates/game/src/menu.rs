@@ -1490,7 +1490,7 @@ impl FrontEnd {
             let (text, col) = if self.route_prompt { ("NEW AUDIO", ui::WARN) } else { (self.profile.route.map_or("AUDIO", route_label), ui::TEXT) };
             l.label(text, -0.70, y + 0.023, ui::SMALL_PX, Align::Left, col);
             let look = if self.profile.calibrated && !self.route_prompt { ButtonLook::Normal } else { ButtonLook::Selected };
-            l.button(Act::Calibrate, Rect::new(0.32, y, 0.40, 0.075), "CALIBRATE", true, look);
+            l.button(Act::Calibrate, Rect::new(0.32, y, 0.52, 0.075), "CALIBRATE", true, look);
         }
         l.button(Act::Back, Rect::new(0.0, -0.53, 0.6, 0.08), "SAVE + BACK", true, ButtonLook::Primary);
         l
@@ -2444,6 +2444,7 @@ mod tests {
         let b = &l.buttons[l.find(Act::Calibrate).expect("CALIBRATE on the AUDIO tab")];
         let back = &l.buttons[l.find(Act::Back).unwrap()];
         assert!(b.rect.y - b.rect.hh > back.rect.y + back.rect.hh + 0.02, "clears SAVE + BACK");
+        assert!(crate::font::text_width(&b.text) as f32 * ui::button_px(b.rect) <= b.rect.hw * 2.0 - 0.02, "CALIBRATE text inside its button");
         for o in l.buttons.iter().filter(|o| o.act != Act::Calibrate) {
             let apart = (b.rect.x - o.rect.x).abs() >= b.rect.hw + o.rect.hw || (b.rect.y - o.rect.y).abs() >= b.rect.hh + o.rect.hh;
             assert!(apart, "CALIBRATE overlaps {:?}", o.act);
@@ -2890,6 +2891,13 @@ mod tests {
         d.click(Act::Back);
         d.click(Act::Settings);
         check(&mut d);
+        // Every tab, with the AUDIO tab's CALIBRATE row shown.
+        d.fe.set_calibration_enabled(true, 48_000);
+        for p in 0..d.fe.settings_pages() {
+            d.click(Act::Page(p as u8));
+            check(&mut d);
+        }
+        d.fe.set_calibration_enabled(false, 48_000);
         d.click(Act::Back);
         d.click(Act::Play);
         d.click(Act::Start);
