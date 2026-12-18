@@ -62,6 +62,8 @@ pub struct Lifecycle {
     pending_pause: bool,
     /// Trigger gates must be reset before the next input sync.
     reset_gates: bool,
+    /// The headset is off the head (XR_EXT_user_presence, proximity sensor).
+    absent: bool,
 }
 
 impl Lifecycle {
@@ -135,6 +137,19 @@ impl Lifecycle {
         self.pending_pause = true;
     }
 
+    /// XR_EXT_user_presence (GDD §7: the proximity sensor pauses): taking the
+    /// headset off pauses like a focus loss, and input stays dead until it is
+    /// back on, so a controller knocked on the desk cannot fire or press.
+    /// Putting it back on foregrounds the game (a run stays on its pause
+    /// screen; song select restarts its preview).
+    pub fn user_presence(&mut self, present: bool) {
+        if !present && !self.absent {
+            self.pending_pause = true;
+        }
+        self.absent = !present;
+        self.reset_gates = true;
+    }
+
     /// A pause is due: suspend the game now (also when the session is not
     /// running, so audio stops at once). The gates reset with it.
     pub fn take_pause(&mut self) -> bool {
@@ -153,7 +168,7 @@ impl Lifecycle {
 
     /// Sync actions and read triggers/buttons this frame?
     pub fn input_live(&self) -> bool {
-        self.focused && self.resumed && !self.quit
+        self.focused && self.resumed && !self.quit && !self.absent
     }
 
     /// After the frame wait and view location: suspend, skip or run the game.
@@ -365,6 +380,26 @@ mod tests {
         assert!(lc.take_gate_reset());
         assert_eq!(lc.frame(true, true), FrameCall::Frame { foreground: true });
         assert!(!lc.take_gate_reset());
+    }
+
+    #[test]
+    fn headset_off_pauses_once_and_kills_input_until_it_is_back_on() {
+        let mut lc = started();
+        lc.take_gate_reset();
+        lc.user_presence(false);
+        assert!(lc.take_pause() && !lc.input_live());
+        assert!(lc.take_gate_reset());
+        // A repeated absent event is not a second pause.
+        lc.user_presence(false);
+        assert!(!lc.take_pause());
+        assert_eq!(lc.frame(true, true), FrameCall::Frame { foreground: false });
+        lc.user_presence(true);
+        assert!(!lc.take_pause() && lc.input_live() && lc.take_gate_reset());
+        assert_eq!(lc.frame(true, true), FrameCall::Frame { foreground: true });
+        assert_eq!(lc.frame(true, true), FrameCall::Frame { foreground: false });
+        // Present events alone never pause.
+        lc.user_presence(true);
+        assert!(!lc.take_pause());
     }
 
     #[test]
@@ -652,6 +687,48 @@ mod tests {
         s.frame(true, true);
         s.click(Act::Resume);
         assert_eq!(s.d.screen(), Screen::Playing);
+    }
+
+    #[test]
+    fn headset_off_mid_song_pauses_and_a_desk_bump_cannot_fire() {
+        let mut s = Sim::new();
+        s.click(Act::Play);
+        s.click(Act::Start);
+        s.d.bot_until(90 * 3, |_| false);
+        assert_eq!(s.d.screen(), Screen::Playing);
+        let at = s.d.app.running().map(|(_, _, f)| f).unwrap();
+        s.lc.user_presence(false);
+        s.frames(30);
+        assert_eq!(s.d.screen(), Screen::Paused);
+        assert_eq!(s.d.app.running().map(|(_, _, f)| f), Some(at), "frozen at the doff");
+        // Controller knocked on the desk while off the head: nothing fires.
+        let fired = s.fired;
+        s.d.point(Act::Resume);
+        s.set_trigger(1, true);
+        s.frames(5);
+        s.set_trigger(1, false);
+        s.frames(5);
+        assert_eq!(s.fired, fired, "a trigger fired with the headset off");
+        // Back on: still paused until RESUME is pressed.
+        s.lc.user_presence(true);
+        s.frames(30);
+        assert_eq!(s.d.screen(), Screen::Paused, "putting the headset on never resumes play by itself");
+        s.click(Act::Resume);
+        assert_eq!(s.d.screen(), Screen::Playing);
+    }
+
+    #[test]
+    fn headset_off_on_song_select_stops_the_preview_and_brings_it_back() {
+        let mut s = Sim::new();
+        s.click(Act::Play);
+        s.frames(5);
+        assert!(s.preview_playing());
+        s.lc.user_presence(false);
+        s.frames(5);
+        assert!(!s.preview_playing(), "preview plays to an empty room");
+        s.lc.user_presence(true);
+        s.frames(5);
+        assert!(s.preview_playing());
     }
 
     #[test]

@@ -185,6 +185,10 @@ pub fn run(app: AndroidApp) -> Res<()> {
     exts.meta_touch_controller_plus = avail.meta_touch_controller_plus;
     // PCM one-shots for sharp hit transients (haptics.rs); vibration otherwise.
     exts.fb_haptic_pcm = avail.fb_haptic_pcm;
+    // GDD §7: taking the headset off pauses (proximity sensor). Without it
+    // only the session state changes the runtime makes on doffing pause.
+    exts.ext_user_presence = avail.ext_user_presence;
+    log::info!("user presence events: {}", avail.ext_user_presence);
     // Fixed foveation (docs/research/claude5-20261218-foveation.md): all four
     // or none; the Vulkan device feature is checked later.
     let fov_exts = avail.fb_swapchain_update_state && avail.fb_foveation && avail.fb_foveation_configuration && avail.fb_foveation_vulkan;
@@ -544,6 +548,10 @@ unsafe fn run_vulkan(
                 xr::Event::ReferenceSpaceChangePending(e) => {
                     log::info!("reference space {:?} changes at {}", e.reference_space_type(), e.change_time().as_nanos());
                     recentre.space_change_pending(e.change_time().as_nanos());
+                }
+                xr::Event::UserPresenceChangedEXT(e) => {
+                    log::info!("user present: {}", e.is_user_present());
+                    lc.user_presence(e.is_user_present());
                 }
                 xr::Event::InteractionProfileChanged(_) => {
                     // The PCM rate belongs to the controller now bound (0: none, or no PCM).
