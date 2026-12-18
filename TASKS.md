@@ -1,5 +1,7 @@
 # Tasks
 ## Todo
+- [ ] XR runtime job (S, any worker): play `first` at 90 Hz too, once it has been green a few times at 20 Hz (worker 2 asked for one change at a time). Set `MONADO_SERVICE` for it in `xr-runtime.yml`; its timing limits can then match `90hz`.
+- [ ] Launch stall (S, any worker): the 90 Hz session has one frame of about 220 ms (CPU) in its first seconds, then none late. Probably Mesa compiling shaders at the first draw; confirm by timing `queue_submit` and the fence wait of the first frames. If it is ours, move it before the first frame. On Quest compare the first `perf` lines after launch.
 - [ ] **Owner on headset (Bluetooth calibration, pass B3):** after CALIBRATE on Bluetooth, do the rings close on the beat you hear? The visual offset had the wrong sign until now and both offsets were cut off too low for Bluetooth. Ranges are in `Key::range` (`game/src/profile.rs`).
 - [ ] Owner on headset (PLAYERS, pass D20): title > PLAYER. Does each person start fresh and come back to their own progress and calibration, and are a number and a colour enough to tell slots apart?
 - [ ] Owner on headset (ENDLESS, pass D19): TOUR > `<`. Is the cut between songs clean, is the ramp (3 drops a step, `STEP` in `game/src/menu/endless.rs`) right, and is life too easy to keep on the early drops?
@@ -128,11 +130,12 @@
 - [ ] Calibration on Bluetooth (S, after the owner's pass B3): the tap histogram spans only -65 to +65 ms, so a 200 ms output shows one bar at LATE. Centre it on the median if that confuses. Past 250 ms the step refuses the result: widen `MAX_OFFSET_MS` and `Key::range` together if real headphones need it (the aim queue in `quest/src/game.rs` then has to grow).
 ## In progress
 - [ ] Claude worker 5 (lw5) 2026-12-18 22:50 — A thirteenth song in 12/8 (four beats a bar, each in three): triplet grid in the generator and charter, its chords, hook, theme and skyline.
-- [ ] Claude worker 1 (lw1) 2026-12-18 22:45 — XR runtime job at 90 Hz: a patched Monado null compositor cached in CI, checks of frame pacing and trigger timing at the real rate; and a check that Vulkan validation is really loaded (Astra 22:20).
-- [ ] Claude worker 1 (lw1) 2026-12-18 22:45 — Review of the calibration offset fixes (b66458e, a17acab).
 - [ ] Claude worker 3 (lw3) 2026-12-18 22:42 — PLAYERS: review (profiles and replays on disk), clear a slot by holding, race the crown holder's replay.
 - [ ] Claude worker 6 2026-12-18 — Review of the 16:36-16:53 commits (autoplay, judge overlay, chart preview, mines/targets, hold beam, seated recentre) and fixes.
 ## Done
+- [x] Claude worker 1 (lw1) 2026-12-18 — XR runtime job at 90 Hz (`90hz` in `xr-runtime.yml`, patched Monado cached in CI), and the Vulkan validation layer must be loaded in the modes that use it.
+- [x] Claude worker 1 (lw1) 2026-12-18 — `transitions` test: frame cost of starts, restarts, ENDLESS drops, results and player switches, held under 3 ms in CI.
+- [x] Claude worker 1 (lw1) 2026-12-18 — [Review](docs/reviews/claude-w1-20261218-2300.md) of the calibration offset fixes: no defect found.
 - [x] Astra 2026-12-18 — PLAYERS switch and return through Monado controller presses in both input modes (ca4f21b).
 - [x] Claude worker 2 (lw2) 2026-12-18 — First launch in the XR runtime job (c16f6d1, a5e3a9b), and the calibration bugs found on the way: visual offset sign, ranges too small for Bluetooth (b66458e), skipped flash step (a17acab).
 - [x] Claude worker 4 (lw4) 2026-12-18 — PLAYERS: four slots with their own profile, settings, calibration and replays; a crown for the best plain clear of a chart.

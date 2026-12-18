@@ -70,11 +70,11 @@ fn main() {
                 need((r.yaw_deg - HEAD_YAW_DEG).abs() < 1.0, "song start turned the arena to the player");
                 need(r.clock_step_ms < 2.0, "steady song clock");
                 if fast {
-                    // At the Quest's rate. Software rendering drops frames, so
-                    // the middle ones count: pacing, and a trigger pull timed
-                    // within a frame and on the display in two.
-                    need(r.pace.secs_at_90 * 2 > r.pace.secs, "a frame every 11.1 ms, most of the time");
-                    need(r.pace.missed * 2 < r.pace.frames, "most frames on time");
+                    // At the Quest's rate. First seen in CI: 23 of 3579 frames
+                    // late, all at launch; 4.2 ms and 13.5 ms. The room left is
+                    // for a busy runner: its GPU is software.
+                    need(r.pace.secs_at_90 * 10 >= r.pace.secs * 9, "a frame every 11.1 ms, nine seconds in ten");
+                    need(r.pace.missed * 20 < r.pace.frames, "19 frames in 20 on time");
                     need((0.0..12.0).contains(&r.median_ms), "median timing error within one 90 Hz frame");
                     need(r.pace.edge_ms > 0.0 && r.pace.edge_ms < 25.0, "trigger to display within two frames");
                 } else if polled {
