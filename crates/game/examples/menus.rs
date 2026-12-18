@@ -118,4 +118,40 @@ fn main() {
     s.click(Act::Retry);
     s.fe.song_finished(fail, &mut s.cmds);
     s.shot("07-results-failed", None);
+
+    // Calibration: intro, a running visual step mid-flash, and a review.
+    s.click(Act::ToSongSelect);
+    s.click(Act::Back);
+    s.fe.set_calibration_enabled(true, 48_000);
+    s.shot("08-title-calibrate", Some(Act::Calibrate));
+    s.click(Act::Calibrate);
+    s.shot("09-calibrate-intro", Some(Act::CalStart));
+    s.click(Act::CalStart);
+    let (first, period, count) = s
+        .cmds
+        .iter()
+        .rev()
+        .find_map(|c| match c {
+            Command::Calibration(pulsefire_game::calib::CalCommand::Start { first, period, count, .. }) => Some((*first, *period, *count)),
+            _ => None,
+        })
+        .expect("calibration start");
+    for i in 0..count as i64 {
+        let f = first + i * period + 48 * (18 + [0, 7, -5, 3][(i % 4) as usize]);
+        s.fe.calibration_frame(Some(f), Some(f), &mut s.cmds);
+        s.fe.calibration_tap(f);
+    }
+    let end = first + count as i64 * period;
+    s.fe.calibration_frame(Some(end), Some(end), &mut s.cmds);
+    s.shot("10-calibrate-review", Some(Act::CalAccept));
+    s.click(Act::CalAccept);
+    s.click(Act::CalStart);
+    let f = first + 3 * (48_000 * 600 / 1000) + 100;
+    s.fe.calibration_frame(Some(f), Some(f), &mut s.cmds);
+    s.fe.calibration_tap(f);
+    let mut quads = Vec::new();
+    s.fe.build(&mut quads);
+    let l = s.fe.layout();
+    let img = snapshot::rasterise(&s.fe.pose(), &quads, l.w + 0.1, l.h + 0.1, 700.0);
+    std::fs::write(s.out.join("11-calibrate-flash.png"), snapshot::png(&img)).expect("write png");
 }

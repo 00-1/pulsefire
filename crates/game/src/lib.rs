@@ -3,6 +3,7 @@
 //! stars and unlocks. Renders as world-space boxes so the Quest host can
 //! draw it with its existing instanced cube mesh.
 
+pub mod calib;
 pub mod catalogue;
 pub mod font;
 pub mod menu;

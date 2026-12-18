@@ -7,6 +7,7 @@
 //! `update` call and the select feedback is emitted at once; nothing waits
 //! for an animation.
 
+use crate::calib::{self, CalCommand, Calibration, Step, Stimulus};
 use crate::profile::{Key, Profile, TRACER_COLOURS};
 use crate::progress::{self, Progress, RunResult, SongInfo};
 use crate::ui::{self, Align, ButtonLook, ButtonState, Label, Layout, PanelPose, Quad, Rect};
@@ -21,6 +22,8 @@ pub enum Screen {
     Playing,
     Paused,
     Results,
+    /// Audio and visual offset calibration (only if the host enables it).
+    Calibrate,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,6 +46,12 @@ pub enum Act {
     Dec(Key),
     Inc(Key),
     Toggle(Key),
+    Calibrate,
+    CalStart,
+    CalAccept,
+    CalRetry,
+    CalSkip,
+    CalDone,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,6 +75,8 @@ pub enum Command {
     SettingChanged(Key),
     /// `hand` None for stick/button navigation.
     Feedback { hand: Option<Hand>, kind: Feedback },
+    /// Calibration stream control (see `calib`).
+    Calibration(CalCommand),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -117,6 +128,9 @@ pub struct FrontEnd {
     settings_dirty: bool,
     /// Settings rows shown (the host lists the ones it implements).
     visible_keys: Vec<Key>,
+    calibration_enabled: bool,
+    cal: Option<Calibration>,
+    rate: u32,
     t: f64,
 }
 
@@ -173,6 +187,9 @@ impl FrontEnd {
             offset_applied: false,
             settings_dirty: false,
             visible_keys: Key::ALL.to_vec(),
+            calibration_enabled: false,
+            cal: None,
+            rate: 48_000,
             t: 0.0,
         }
     }
@@ -181,6 +198,40 @@ impl FrontEnd {
     pub fn set_visible_settings(&mut self, keys: &[Key]) {
         self.visible_keys = keys.to_vec();
         self.dirty = true;
+    }
+
+    /// Shows the CALIBRATE entry; the host must then handle
+    /// `Command::Calibration` and call `calibration_frame` / `calibration_tap`.
+    pub fn set_calibration_enabled(&mut self, on: bool, audio_rate: u32) {
+        self.calibration_enabled = on;
+        self.rate = audio_rate;
+        self.dirty = true;
+    }
+
+    /// True while trigger edges should go to `calibration_tap`.
+    pub fn calibration_running(&self) -> bool {
+        self.screen == Screen::Calibrate && matches!(self.cal.as_ref().map(|c| &c.step), Some(Step::Running(_)))
+    }
+
+    /// Host, every frame on the calibration screen: song frame at the audio
+    /// clock and at the predicted display time (None without a clock).
+    pub fn calibration_frame(&mut self, now: Option<i64>, display: Option<i64>, cmds: &mut Vec<Command>) {
+        if self.screen != Screen::Calibrate {
+            return;
+        }
+        if let Some(c) = &mut self.cal {
+            if c.frame(now, display) {
+                cmds.push(Command::Calibration(CalCommand::Stop));
+                self.dirty = true;
+            }
+        }
+    }
+
+    /// Host: a trigger edge at song frame `frame` during a running step.
+    /// Returns true if it counted as a tap.
+    pub fn calibration_tap(&mut self, frame: i64) -> bool {
+        let t = self.t;
+        self.calibration_running() && self.cal.as_mut().is_some_and(|c| c.tap(frame, t))
     }
 
     pub fn screen(&self) -> Screen {
@@ -211,6 +262,9 @@ impl FrontEnd {
         self.hover = [None; 2];
         self.focus = None;
         self.repeat = [None; 2];
+        if was == Screen::Calibrate && s != Screen::Calibrate && self.calibration_running() {
+            cmds.push(Command::Calibration(CalCommand::Stop));
+        }
         match s {
             Screen::SongSelect => cmds.push(Command::Preview(self.preview())),
             Screen::Playing | Screen::Paused => {}
@@ -286,6 +340,10 @@ impl FrontEnd {
 
         // Trigger presses, with auto-repeat for +/- buttons.
         for h in 0..2 {
+            if input.trigger_down[h] && self.calibration_running() {
+                // Taps go to the calibration session, not the buttons.
+                continue;
+            }
             if input.trigger_down[h] {
                 self.repeat[h] = None;
                 if let Some(i) = self.hover[h] {
@@ -344,6 +402,7 @@ impl FrontEnd {
                 Screen::SongSelect | Screen::Settings => Some(Act::Back),
                 Screen::Paused => Some(Act::Resume),
                 Screen::Results => Some(Act::ToSongSelect),
+                Screen::Calibrate => Some(Act::Back),
                 Screen::Title | Screen::Playing => None,
             };
             if let Some(a) = act {
@@ -435,6 +494,16 @@ impl FrontEnd {
                 }
             }
             Act::Back => {
+                if self.screen == Screen::Calibrate {
+                    if self.calibration_running() {
+                        cmds.push(Command::Calibration(CalCommand::Stop));
+                    }
+                    self.cal = None;
+                    if self.settings_dirty {
+                        self.settings_dirty = false;
+                        cmds.push(Command::SaveProfile);
+                    }
+                }
                 if self.screen == Screen::Settings && self.settings_dirty {
                     self.settings_dirty = false;
                     cmds.push(Command::SaveProfile);
@@ -465,6 +534,53 @@ impl FrontEnd {
                     cmds.push(Command::SaveProfile);
                 }
             }
+            Act::Calibrate => {
+                self.cal = Some(Calibration::new(self.rate));
+                self.settings_dirty = false;
+                cmds.push(Command::Preview(None));
+                self.go(Screen::Calibrate, cmds);
+            }
+            Act::CalStart | Act::CalRetry => {
+                if let Some(c) = &mut self.cal {
+                    let stim = match &c.step {
+                        Step::Intro(s) | Step::Review(s, _) => *s,
+                        _ => Stimulus::Click,
+                    };
+                    cmds.push(Command::Calibration(c.start(stim)));
+                    self.dirty = true;
+                }
+            }
+            Act::CalAccept => {
+                let Some(c) = &mut self.cal else { return };
+                let Step::Review(stim, Ok(r)) = &c.step else { return };
+                let (median, stim) = (r.median_ms, *stim);
+                match stim {
+                    Stimulus::Click => {
+                        self.profile.settings.set(Key::InputOffset, median.round() as i32);
+                        c.step = Step::Intro(Stimulus::Flash);
+                        cmds.push(Command::SettingChanged(Key::InputOffset));
+                    }
+                    Stimulus::Flash => {
+                        let input = self.profile.settings.get(Key::InputOffset) as f32;
+                        let v = pulsefire_core::calibration::visual_offset_ms(median, input);
+                        self.profile.settings.set(Key::VisualOffset, v.round() as i32);
+                        self.profile.calibrated = true;
+                        c.step = Step::Done;
+                        cmds.push(Command::SettingChanged(Key::VisualOffset));
+                    }
+                }
+                self.settings_dirty = true;
+                self.dirty = true;
+            }
+            Act::CalSkip => {
+                if let Some(c) = &mut self.cal {
+                    c.step = Step::Done;
+                    self.profile.calibrated = true;
+                    self.settings_dirty = true;
+                    self.dirty = true;
+                }
+            }
+            Act::CalDone => self.activate_quiet(Act::Back, cmds),
             Act::Dec(k) => self.change_setting(k, -1, cmds),
             Act::Inc(k) => self.change_setting(k, 1, cmds),
             Act::Toggle(k) => self.change_setting(k, 0, cmds),
@@ -480,6 +596,7 @@ impl FrontEnd {
             Screen::Settings => self.settings_layout(),
             Screen::Paused => self.pause_layout(),
             Screen::Results => self.results_layout(),
+            Screen::Calibrate => self.calibrate_layout(),
             Screen::Playing => Layout::new(0.0, 0.0),
         }
     }
@@ -488,11 +605,20 @@ impl FrontEnd {
         let mut l = Layout::new(1.4, 0.95);
         l.label("PULSEFIRE", 0.0, 0.40, ui::TITLE_PX, Align::Centre, ui::ACCENT);
         l.label("SHOOT TO THE BEAT", 0.0, 0.21, ui::BODY_PX, Align::Centre, ui::DIM);
-        l.button(Act::Play, Rect::new(0.0, 0.04, 0.56, 0.12), "PLAY", true, ButtonLook::Primary);
         let has_tut = self.songs.iter().any(|s| s.tutorial);
         let tut = if self.profile.tutorial_done { "TUTORIAL  *" } else { "TUTORIAL" };
-        l.button(Act::Tutorial, Rect::new(0.0, -0.11, 0.56, 0.1), tut, has_tut, ButtonLook::Normal);
-        l.button(Act::Settings, Rect::new(0.0, -0.24, 0.56, 0.1), "SETTINGS", true, ButtonLook::Normal);
+        if self.calibration_enabled {
+            l.button(Act::Play, Rect::new(0.0, 0.06, 0.56, 0.11), "PLAY", true, ButtonLook::Primary);
+            l.button(Act::Tutorial, Rect::new(0.0, -0.065, 0.56, 0.09), tut, has_tut, ButtonLook::Normal);
+            // Uncalibrated players see the entry highlighted.
+            let look = if self.profile.calibrated { ButtonLook::Normal } else { ButtonLook::Selected };
+            l.button(Act::Calibrate, Rect::new(0.0, -0.17, 0.56, 0.09), "CALIBRATE", true, look);
+            l.button(Act::Settings, Rect::new(0.0, -0.275, 0.56, 0.09), "SETTINGS", true, ButtonLook::Normal);
+        } else {
+            l.button(Act::Play, Rect::new(0.0, 0.04, 0.56, 0.12), "PLAY", true, ButtonLook::Primary);
+            l.button(Act::Tutorial, Rect::new(0.0, -0.11, 0.56, 0.1), tut, has_tut, ButtonLook::Normal);
+            l.button(Act::Settings, Rect::new(0.0, -0.24, 0.56, 0.1), "SETTINGS", true, ButtonLook::Normal);
+        }
         l.label(format!("* {}", self.profile.total_stars()), -0.66, -0.37, ui::BODY_PX, Align::Left, ui::GOLD);
         l.label("TRIGGER SELECT   B/Y BACK", 0.66, -0.38, ui::SMALL_PX, Align::Right, ui::DIM);
         l
@@ -652,6 +778,94 @@ impl FrontEnd {
         l
     }
 
+    fn calibrate_layout(&self) -> Layout<Act> {
+        let mut l = Layout::new(1.4, 0.95);
+        let Some(c) = &self.cal else { return l };
+        let head = |l: &mut Layout<Act>, t: &str| l.label(t, 0.0, 0.42, 0.0105, Align::Centre, ui::ACCENT);
+        let lines = |l: &mut Layout<Act>, ls: &[&str]| {
+            for (i, t) in ls.iter().enumerate() {
+                l.label(*t, 0.0, 0.26 - 0.07 * i as f32, ui::BODY_PX, Align::Centre, ui::TEXT);
+            }
+        };
+        let s = &self.profile.settings;
+        match &c.step {
+            Step::Intro(Stimulus::Click) => {
+                head(&mut l, "CALIBRATE 1/2: AUDIO");
+                lines(&mut l, &["PULL A TRIGGER ON", "EVERY CLICK YOU HEAR.", "24 CLICKS, STEADY RHYTHM."]);
+                l.label(format!("INPUT OFFSET NOW {:+} MS", s.get(Key::InputOffset)), 0.0, -0.02, ui::SMALL_PX, Align::Centre, ui::DIM);
+                l.button(Act::CalStart, Rect::new(0.0, -0.16, 0.5, 0.11), "START", true, ButtonLook::Primary);
+                l.button(Act::Back, Rect::new(0.0, -0.32, 0.36, 0.08), "BACK", true, ButtonLook::Normal);
+            }
+            Step::Intro(Stimulus::Flash) => {
+                head(&mut l, "CALIBRATE 2/2: VISUAL");
+                lines(&mut l, &["NO SOUND THIS TIME.", "PULL A TRIGGER EXACTLY", "WHEN THE SQUARE FLASHES."]);
+                l.button(Act::CalStart, Rect::new(0.0, -0.10, 0.5, 0.11), "START", true, ButtonLook::Primary);
+                l.button(Act::CalSkip, Rect::new(0.0, -0.25, 0.36, 0.08), "SKIP", true, ButtonLook::Normal);
+            }
+            Step::Running(sess) => {
+                let audio = sess.stimulus == Stimulus::Click;
+                head(&mut l, if audio { "TAP ON EACH CLICK" } else { "TAP ON EACH FLASH" });
+                // Square target frame; its centre is drawn live in `build`.
+                for (x, y, w, h) in [(0.0, 0.17, 0.26, 0.012), (0.0, -0.07, 0.26, 0.012), (-0.124, 0.05, 0.012, 0.25), (0.124, 0.05, 0.012, 0.25)] {
+                    l.fill(Rect::new(x, y, w, h), ui::DIM, 0.8);
+                }
+                l.label("B / Y TO CANCEL", 0.0, -0.36, ui::SMALL_PX, Align::Centre, ui::DIM);
+            }
+            Step::Review(stim, res) => {
+                let audio = *stim == Stimulus::Click;
+                head(&mut l, if audio { "AUDIO TIMING" } else { "VISUAL TIMING" });
+                match res {
+                    Ok(r) => {
+                        // Histogram: 10 ms bins from -65 to +65 ms.
+                        let max = r.histogram.iter().copied().max().unwrap_or(1).max(1) as f32;
+                        for (i, &n) in r.histogram.iter().enumerate() {
+                            let x = -0.36 + 0.06 * i as f32;
+                            let h = 0.008 + 0.2 * n as f32 / max;
+                            let c = if i == calib::HIST_BINS / 2 { ui::GOLD } else { ui::ACCENT };
+                            l.fill(Rect::new(x, 0.08 + h / 2.0, 0.045, h), c, 0.9);
+                        }
+                        l.label("EARLY", -0.36, 0.05, ui::SMALL_PX, Align::Centre, ui::DIM);
+                        l.label("0", 0.0, 0.05, ui::SMALL_PX, Align::Centre, ui::DIM);
+                        l.label("LATE", 0.36, 0.05, ui::SMALL_PX, Align::Centre, ui::DIM);
+                        l.label(
+                            format!("MEDIAN {:+.0} MS   SPREAD {:.0} MS", r.median_ms, r.mad_ms),
+                            0.0,
+                            -0.01,
+                            ui::SMALL_PX,
+                            Align::Centre,
+                            ui::TEXT,
+                        );
+                        let proposal = if audio {
+                            format!("INPUT OFFSET {:+} MS", r.median_ms.round() as i32)
+                        } else {
+                            let v = pulsefire_core::calibration::visual_offset_ms(r.median_ms, s.get(Key::InputOffset) as f32);
+                            format!("VISUAL OFFSET {:+} MS", v.round() as i32)
+                        };
+                        l.label(proposal, 0.0, -0.07, ui::BODY_PX, Align::Centre, ui::GOLD);
+                        l.button(Act::CalAccept, Rect::new(-0.17, -0.24, 0.32, 0.1), "ACCEPT", true, ButtonLook::Primary);
+                        l.button(Act::CalRetry, Rect::new(0.17, -0.24, 0.32, 0.1), "RETRY", true, ButtonLook::Normal);
+                    }
+                    Err(e) => {
+                        let (a, b) = calib::error_text(e);
+                        l.label(a, 0.0, 0.20, ui::BODY_PX, Align::Centre, ui::WARN);
+                        l.label(b, 0.0, 0.12, ui::SMALL_PX, Align::Centre, ui::DIM);
+                        l.button(Act::CalRetry, Rect::new(-0.17, -0.10, 0.32, 0.1), "RETRY", true, ButtonLook::Primary);
+                        let (act, text) = if audio { (Act::Back, "BACK") } else { (Act::CalSkip, "SKIP") };
+                        l.button(act, Rect::new(0.17, -0.10, 0.32, 0.1), text, true, ButtonLook::Normal);
+                    }
+                }
+            }
+            Step::Done => {
+                head(&mut l, "CALIBRATED");
+                l.label(format!("INPUT OFFSET  {:+} MS", s.get(Key::InputOffset)), 0.0, 0.22, ui::BODY_PX, Align::Centre, ui::TEXT);
+                l.label(format!("VISUAL OFFSET {:+} MS", s.get(Key::VisualOffset)), 0.0, 0.14, ui::BODY_PX, Align::Centre, ui::TEXT);
+                l.label("FINE-TUNE ANY TIME IN SETTINGS", 0.0, 0.03, ui::SMALL_PX, Align::Centre, ui::DIM);
+                l.button(Act::CalDone, Rect::new(0.0, -0.15, 0.5, 0.11), "DONE", true, ButtonLook::Primary);
+            }
+        }
+        l
+    }
+
     // ---- Rendering -----------------------------------------------------
 
     /// Appends the current menu's boxes (nothing while playing).
@@ -669,6 +883,25 @@ impl FrontEnd {
             }
         };
         ui::render(&self.pose, &self.layout, state, out);
+        if let (Screen::Calibrate, Some(c)) = (self.screen, &self.cal) {
+            if let Step::Running(sess) = &c.step {
+                let blink = (self.t - c.last_tap_t) < 0.08;
+                let lit = c.flash_lit();
+                let colour = if lit {
+                    [1.0, 1.0, 1.0]
+                } else if blink {
+                    ui::ACCENT
+                } else {
+                    [0.06, 0.07, 0.10]
+                };
+                let p = self.pose.to_world(pulsefire_core::geom::v3(0.0, 0.05, 0.012));
+                out.push(Quad { pos: [p.x, p.y, p.z], size: [0.2, 0.2, 0.004], rot: self.pose.quat(), colour: [colour[0], colour[1], colour[2], 1.0] });
+                let (i, n) = c.progress().unwrap_or((0, sess.stimuli().count()));
+                let text = if i == 0 { "GET READY".to_string() } else { format!("{i} / {n}   TAPS {}", c.taps) };
+                let lab = Label { text, x: 0.0, y: -0.15, px: ui::BODY_PX, align: Align::Centre, colour: ui::TEXT, scale: 1.0 };
+                ui::text_quads(&self.pose, &lab, 0.016, out);
+            }
+        }
         if self.screen == Screen::Results {
             if let Some((r, _)) = &self.result {
                 // Grade slams in over 250 ms from 2.2x.
@@ -834,6 +1067,74 @@ mod tests {
         assert!(l.find(Act::Inc(Key::InputOffset)).is_some());
         assert!(l.find(Act::Toggle(Key::Seated)).is_some());
         assert!(l.find(Act::Inc(Key::Haptics)).is_none());
+    }
+
+    /// Plays one calibration step: taps `late_ms` after each stimulus with
+    /// `jitter_ms` alternating spread, then runs the clock past the end.
+    fn run_step(d: &mut Driver, late_ms: i64, jitter_ms: i64) {
+        let start = d.cmds.iter().rev().find_map(|c| match c {
+            Command::Calibration(CalCommand::Start { first, period, count, .. }) => Some((*first, *period, *count)),
+            _ => None,
+        });
+        let (first, period, count) = start.expect("calibration stream requested");
+        assert!(d.fe.calibration_running());
+        for i in 0..count as i64 {
+            let f = first + i * period + (late_ms + if i % 2 == 0 { jitter_ms } else { -jitter_ms }) * 48;
+            d.fe.calibration_frame(Some(f), Some(f), &mut d.cmds);
+            // A trigger edge both taps and must not press buttons.
+            d.fe.calibration_tap(f);
+            d.frame(MenuInput { trigger_down: [true, false], ..Default::default() });
+        }
+        let end = first + count as i64 * period;
+        d.fe.calibration_frame(Some(end), Some(end), &mut d.cmds);
+        d.frame(MenuInput::default());
+        assert!(!d.fe.calibration_running());
+        assert_eq!(d.cmds.last(), Some(&Command::Calibration(CalCommand::Stop)));
+    }
+
+    #[test]
+    fn calibration_flow_sets_input_then_visual_offset() {
+        let mut d = Driver::new();
+        let l = d.fe.layout();
+        assert!(l.find(Act::Calibrate).is_none(), "hidden until the host enables it");
+        d.fe.set_calibration_enabled(true, 48_000);
+        d.click(Act::Calibrate);
+        assert_eq!(d.fe.screen(), Screen::Calibrate);
+        d.click(Act::CalStart);
+        run_step(&mut d, 30, 4);
+        d.click(Act::CalAccept);
+        assert_eq!(d.fe.profile.settings.get(Key::InputOffset), 30);
+        // Visual: taps 42 ms after the flash -> visual offset 42 - 30 = 12.
+        d.click(Act::CalStart);
+        run_step(&mut d, 42, 2);
+        let mut out = Vec::new();
+        d.fe.build(&mut out);
+        d.click(Act::CalAccept);
+        assert_eq!(d.fe.profile.settings.get(Key::VisualOffset), 12);
+        assert!(d.fe.profile.calibrated);
+        d.cmds.clear();
+        d.click(Act::CalDone);
+        assert_eq!(d.fe.screen(), Screen::Title);
+        assert!(d.take().contains(&Command::SaveProfile));
+    }
+
+    #[test]
+    fn unsteady_taps_must_be_retried_and_back_cancels() {
+        let mut d = Driver::new();
+        d.fe.set_calibration_enabled(true, 48_000);
+        d.click(Act::Calibrate);
+        d.click(Act::CalStart);
+        run_step(&mut d, 0, 60);
+        let l = d.fe.layout();
+        assert!(l.find(Act::CalAccept).is_none());
+        assert!(l.labels.iter().any(|x| x.text == "TAPS TOO UNEVEN"), "{:?}", l.labels);
+        d.click(Act::CalRetry);
+        assert!(d.fe.calibration_running());
+        d.cmds.clear();
+        d.frame(MenuInput { back: true, ..Default::default() });
+        assert_eq!(d.fe.screen(), Screen::Title);
+        assert!(d.cmds.contains(&Command::Calibration(CalCommand::Stop)));
+        assert_eq!(d.fe.profile.settings.get(Key::InputOffset), 0);
     }
 
     #[test]

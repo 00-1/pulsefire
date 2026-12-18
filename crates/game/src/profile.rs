@@ -199,6 +199,8 @@ pub struct Profile {
     /// Song id -> records, kept sorted for a stable file.
     pub records: Vec<(String, Record)>,
     pub tutorial_done: bool,
+    /// Both calibration steps accepted at least once.
+    pub calibrated: bool,
     /// Song ids whose unlock was already announced.
     pub seen_unlocks: Vec<String>,
 }
@@ -243,6 +245,7 @@ impl Profile {
             let _ = writeln!(s, "set {} {}", k.name(), self.settings.get(k));
         }
         let _ = writeln!(s, "tutorial {}", u8::from(self.tutorial_done));
+        let _ = writeln!(s, "calibrated {}", u8::from(self.calibrated));
         for id in &self.seen_unlocks {
             let _ = writeln!(s, "seen {id}");
         }
@@ -290,6 +293,7 @@ impl Profile {
                     }
                 }
                 ["tutorial", v] => p.tutorial_done = *v == "1",
+                ["calibrated", v] => p.calibrated = *v == "1",
                 ["seen", id] => p.seen_unlocks.push((*id).to_string()),
                 ["best", id, diff, hash, score, acc, grade, fc, nf, plays, stars] => {
                     let r = (|| {
@@ -394,6 +398,7 @@ mod tests {
         let mut p = Profile::default();
         p.settings.set(Key::InputOffset, -23);
         p.tutorial_done = true;
+        p.calibrated = true;
         p.seen_unlocks.push("lantern-drift".into());
         p.insert("glasswork", rec(Difficulty::Hard, 3));
         p.insert("ember-relay", rec(Difficulty::Normal, 2));
