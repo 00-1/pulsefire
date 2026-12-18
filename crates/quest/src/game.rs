@@ -92,6 +92,21 @@ pub const LEFT_COLOUR: [f32; 3] = [0.10, 0.85, 1.00];
 pub const RIGHT_COLOUR: [f32; 3] = [1.00, 0.62, 0.12];
 const ANY_COLOUR: [f32; 3] = [0.85, 0.75, 1.00];
 const MINE_COLOUR: [f32; 3] = [1.00, 0.12, 0.18];
+/// Mine shell (dark, faceted) and its slow purple rim (GAME_DESIGN §2).
+const MINE_SHELL: [f32; 3] = [0.32, 0.24, 0.40];
+const MINE_SHELL_GLOW: f32 = 0.25;
+const MINE_RIM: [f32; 3] = [0.60, 0.18, 1.00];
+/// Rim outer radius over the spike's size (just outside its points sideways).
+const MINE_RIM_SCALE: f32 = 1.25;
+/// The rim breathes at this rate, off any beat (mines are never shot on one).
+const MINE_RIM_HZ: f64 = 0.4;
+
+/// Mine rim emissive at display time `t`: 0.35..0.65, phase per target id;
+/// always under a target's 100% core.
+fn mine_rim_glow(t: f64, id: u32) -> f32 {
+    let ph = (t * MINE_RIM_HZ * std::f64::consts::TAU + f64::from(id)).sin() as f32;
+    0.5 + 0.15 * ph
+}
 const ARENA_COLOUR: [f32; 3] = [0.20, 0.30, 0.65];
 const SUN_COLOUR: [f32; 3] = [1.0, 0.35, 0.6];
 
@@ -1044,6 +1059,12 @@ impl Play {
         }
     }
 
+    /// Rotation turning a flat ring at `p` to face the head (yaw only).
+    fn face_head(&self, p: [f32; 3]) -> Quat {
+        let face = math::quat_look([self.judge.arena.head.x - p[0], 0.0, self.judge.arena.head.z - p[2]]);
+        math::quat_mul(face, math::quat_axis_angle([0.0, 1.0, 0.0], std::f32::consts::PI))
+    }
+
     /// Fill `scene` for song frame `frame` (at the predicted display time),
     /// display-clock seconds `t`, musical `beat` (for pulses) and hand poses.
     pub fn build_scene(&self, frame: i64, t: f64, beat: f64, hands: &[HandPose; 2], scene: &mut Scene) {
@@ -1098,8 +1119,13 @@ impl Play {
             }
             match tg.kind {
                 NoteKind::Mine => {
-                    let s = size * (0.9 + 0.15 * pulse);
-                    scene.push(MeshId::Spike, p, [s, s * 1.4, s], spin, [c[0], c[1], c[2], glow]);
+                    // GAME_DESIGN §2: a dark faceted shell with a slow purple
+                    // rim. It never brightens like a target (bright = shoot).
+                    let s = size * (0.9 + 0.15 * pulse.kick);
+                    let shell = scale3(MINE_SHELL, self.view.brightness);
+                    scene.push(MeshId::Spike, p, [s, s * 1.4, s], spin, [shell[0], shell[1], shell[2], MINE_SHELL_GLOW * live]);
+                    let rim = scale3(MINE_RIM, self.view.brightness);
+                    scene.push(MeshId::Ring, p, [s * MINE_RIM_SCALE, s * MINE_RIM_SCALE, 1.0], self.face_head(p), [rim[0], rim[1], rim[2], mine_rim_glow(if calm { 0.0 } else { t }, tg.id) * live]);
                 }
                 _ => {
                     match self.view.shell {
@@ -1137,9 +1163,7 @@ impl Play {
             if tg.kind != NoteKind::Mine && to_hit < RING_SECS && to_hit > -0.1 {
                 let k = (to_hit / RING_SECS).max(0.0);
                 let rs = ring_scale(size, to_hit);
-                let face = math::quat_look([self.judge.arena.head.x - p[0], 0.0, self.judge.arena.head.z - p[2]]);
-                let face = math::quat_mul(face, math::quat_axis_angle([0.0, 1.0, 0.0], std::f32::consts::PI));
-                scene.push(MeshId::Ring, p, [rs, rs, 1.0], face, [c[0], c[1], c[2], 0.4 + 0.6 * (1.0 - k)]);
+                scene.push(MeshId::Ring, p, [rs, rs, 1.0], self.face_head(p), [c[0], c[1], c[2], 0.4 + 0.6 * (1.0 - k)]);
             }
         }
 
@@ -1201,7 +1225,7 @@ impl Play {
         let swell = if calm { 0.0 } else { (-((t - self.combo_swell).max(0.0) / SWELL_SECS * 3.0) as f32).exp() };
         let broke = (1.0 - ((t - self.combo_break) / SWELL_SECS) as f32).clamp(0.0, 1.0);
         let base = self.hud_base();
-        hud(scene, &self.score, base, pulse, swell, broke);
+        hud(scene, &self.score, base, pulse.backdrop, swell, broke);
         if let (true, Some((ms, t0))) = (self.view.show_ms, self.last_err) {
             if t - t0 < ERR_SHOW_SECS {
                 error_readout(scene, ms, base, (1.0 - (t - t0) / ERR_SHOW_SECS) as f32);
@@ -1905,6 +1929,33 @@ mod tests {
             let d = [g.pos[0] - head[0], g.pos[1] - head[1], g.pos[2] - head[2]];
             dot3(d, d) < 1e-4 && g.scale[0] < p.judge.tube_radius() * 0.6
         }));
+    }
+
+    #[test]
+    fn mines_are_dark_with_a_slow_purple_rim_and_never_brighten() {
+        // GAME_DESIGN §2: dark faceted shell, slow purple rim, no timing ring.
+        let mut chart = Song::generate(find("first-light").unwrap()).chart(Difficulty::Normal);
+        chart.notes.truncate(1);
+        chart.notes[0].kind = NoteKind::Mine;
+        let p = Play::new(&chart, RATE, [0.0, 1.6, 0.0]);
+        let tg = p.judge.targets()[0];
+        let at_mine = |sc: &Scene, m: MeshId, frame: i64| -> Vec<[f32; 4]> {
+            let at = a(p.judge.position(&tg, frame));
+            sc.lists[m as usize].iter().filter(|x| (0..3).all(|k| (x.pos[k] - at[k]).abs() < 1e-3)).map(|x| x.color).collect()
+        };
+        for (frame, t) in [(tg.frame - RATE as i64, 0.0), (tg.frame, 0.7), (tg.frame, 1.9)] {
+            let mut sc = Scene::default();
+            p.build_scene(frame, t, 0.3, &[HandPose::default(); 2], &mut sc);
+            let shell = at_mine(&sc, MeshId::Spike, frame);
+            assert_eq!(shell.len(), 1);
+            assert_eq!(shell[0], [MINE_SHELL[0], MINE_SHELL[1], MINE_SHELL[2], MINE_SHELL_GLOW], "dark and steady, also at its note time");
+            let rings = at_mine(&sc, MeshId::Ring, frame);
+            assert_eq!(rings.len(), 1, "the rim only, no timing ring");
+            assert_eq!(rings[0][..3], MINE_RIM);
+            assert!(rings[0][3] >= 0.35 - 1e-6 && rings[0][3] <= 0.65 + 1e-6 && rings[0][3] < core_glow(0.0));
+        }
+        // Slow: under 0.1 change in emissive per 90 Hz frame.
+        assert!((mine_rim_glow(1.0, 3) - mine_rim_glow(1.0 + 1.0 / 90.0, 3)).abs() < 0.01);
     }
 
     #[test]
