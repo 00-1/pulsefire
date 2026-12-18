@@ -449,6 +449,8 @@ struct StartTarget {
     at: Option<([f32; 3], f32)>,
     /// Display time it was hit.
     hit_t: Option<f64>,
+    /// The host re-faced the space after the hit.
+    faced: bool,
 }
 
 impl StartTarget {
@@ -604,8 +606,12 @@ impl App {
             self.start_facing = StartFacing::Done;
         }
         self.fe.reanchor();
-        if let Some(st) = self.start_target.as_mut().filter(|st| st.hit_t.is_none()) {
-            st.at = None;
+        if let Some(st) = self.start_target.as_mut() {
+            if st.hit_t.is_none() {
+                st.at = None;
+            } else {
+                st.faced = true;
+            }
         }
     }
 
@@ -792,7 +798,10 @@ impl App {
     /// A run paused because its audio clock stopped: the pause screen says
     /// so (unless the host has already given up on audio).
     fn audio_lost(&mut self) {
-        if self.fe.audio_fault() == AudioFault::None {
+        // Only a run left on the pause screen says so: a stalled watch
+        // returns to a menu, and the run's ending ignores pause; a Lost
+        // set there would linger onto the next run's pause panel.
+        if self.fe.screen() == Screen::Paused && self.fe.audio_fault() == AudioFault::None {
             self.fe.set_audio_fault(AudioFault::Lost);
         }
     }
@@ -1438,7 +1447,14 @@ impl App {
                         return;
                     }
                 }
-                self.start_target = None;
+                // Step 1's recentre has not happened by now (no usable head
+                // pose since the hit): the lessons start in the old space,
+                // and the request must not re-face the arena at the
+                // tutorial's results.
+                if self.start_target.take().is_some_and(|st| st.hit_t.is_some() && !st.faced) {
+                    self.recentre = false;
+                    self.recentre_cancel = true;
+                }
                 let Some(ready) = self.bank.get_at(slot, speed_pct) else {
                     // Not prepared yet (the player outran the worker, or a
                     // practice tempo is built on demand): build it next and start later.
@@ -2396,6 +2412,25 @@ mod tests {
         rig.app.pause(&mut rig.host);
         rig.press(pulsefire_game::Act::Restart);
         assert_eq!(rig.app.perf.tick(None).n_err, 0);
+    }
+
+    #[test]
+    fn tutorial_step_1_keeps_its_recentre_once_the_host_has_faced() {
+        let mut rig = Rig::new();
+        rig.press(pulsefire_game::Act::Tutorial);
+        rig.step(&[], None, false);
+        let c = rig.app.start_target().expect("step 1 target");
+        let o = rig.hand_pos;
+        let aim = [c[0] - o[0], c[1] - o[1], c[2] - o[2]];
+        let hit = Shot { hand: 1, pose: HandPose { pos: o, rot: math::quat_look(aim), valid: true }, mono_ns: rig.t_ns };
+        rig.step(&[hit], Some(aim), false);
+        assert!(rig.app.take_recentre());
+        rig.app.recentred();
+        for _ in 0..(START_TARGET_SECS * 90.0) as usize + 2 {
+            rig.step(&[], None, false);
+        }
+        assert!(rig.app.run.is_some(), "lessons started");
+        assert!(!rig.app.take_recentre_cancel(), "nothing to drop");
     }
 
     #[test]
@@ -3677,6 +3712,7 @@ mod tests {
         let r = rig.app.run.as_ref().expect("lessons started");
         assert!(r.tutorial.is_some());
         assert!(!rig.app.can_recentre(), "the arena is fixed during a run");
+        assert!(rig.app.take_recentre_cancel(), "never re-faced by the start: the request is dropped, not kept for results");
         // The hit is not judged by the run (it predates the run's first frame).
         for _ in 0..90 * 3 {
             rig.step(&[], None, false);
