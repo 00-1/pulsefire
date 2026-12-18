@@ -1,7 +1,6 @@
 # Tasks
 ## Todo
 - [ ] Owner on headset (best pace, pass D13): the `+`/`-` points right of the score once a chart has a saved best. Motivating or distracting? Is it big enough? There is no setting for it; if you want one, add a VISUAL toggle (S).
-- [ ] 1 LIFE with SECTION practice does nothing (practice is No-Fail) but the pause header shows it. XS: hide the label, or end the pass on the first miss.
 - [ ] Owner listening and play (new songs): headset pass F1. They unlock at 26, 34, 42 and 52 stars; the full WAVs are in CI `sim-out`. Does Moth Parade swing, or sound dull (its treble is about 8 dB under the median song: add a shaker if so)? Does Second Wind's jump from 105 to 140 BPM land? Is Night Courier fair at 174 BPM? Are the unlock thresholds too far away?
 - [ ] More song ideas, after the owner has played these four: a 3/4 or 6/8 song needs a meter in `Song::generate` (bars are 4 beats throughout, also in practice sections and count-ins). M.
 - [ ] Owner on headset (run modifiers, c8fd933): headset pass C12. Is FADE's timing right, is 1 LIFE clear, do the MOD chip and medal icons read?

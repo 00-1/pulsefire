@@ -1211,7 +1211,9 @@ impl FrontEnd {
                     self.tour_run = None;
                     let section = self.section.checked_sub(1).map(|i| i as u8);
                     self.start(self.song, self.difficulty, self.no_fail, self.speed_pct, section, cmds);
-                    self.current_modifier = if self.songs[self.song].tutorial { Modifier::None } else { self.modifier };
+                    // Section practice is No-Fail: 1 LIFE would only be a label.
+                    let idle = self.songs[self.song].tutorial || (section.is_some() && self.modifier == Modifier::OneLife);
+                    self.current_modifier = if idle { Modifier::None } else { self.modifier };
                 }
             }
             Act::Back => {
@@ -2847,6 +2849,12 @@ mod tests {
         assert!(d.fe.pause_layout().labels.iter().any(|l| l.text.ends_with("NORMAL MIRROR")));
         d.click(Act::Restart);
         assert_eq!((d.fe.run_modifier(), d.fe.start_is_retry()), (Modifier::Mirror, true));
+        // Section practice cannot fail: 1 LIFE is dropped, the others stay.
+        for (m, want) in [(Modifier::OneLife, Modifier::None), (Modifier::Fade, Modifier::Fade)] {
+            (d.fe.screen, d.fe.modifier, d.fe.section) = (Screen::SongSelect, m, 1);
+            d.fe.activate_quiet(Act::Start, &mut cmds);
+            assert_eq!(d.fe.run_modifier(), want);
+        }
         // The tutorial never takes one.
         d.fe.activate_quiet(Act::Tutorial, &mut cmds);
         assert_eq!(d.fe.run_modifier(), Modifier::None);

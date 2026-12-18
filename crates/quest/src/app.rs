@@ -1456,7 +1456,7 @@ impl App {
             let t0 = std::time::Instant::now();
             let last = last.map(|(header, inputs)| Replay { header, inputs: (*inputs).clone(), poses: Vec::new() });
             let pace = best_pace(last, read, &prep, diff, rate, best);
-            log::debug!("best pace: {} in {:.1} ms", if pace.is_some() { "ready" } else { "none" }, t0.elapsed().as_secs_f64() * 1e3);
+            log::info!("best pace: {} in {:.1} ms", if pace.is_some() { "ready" } else { "none" }, t0.elapsed().as_secs_f64() * 1e3);
             let _ = tx.send(pace);
         });
         match spawned {

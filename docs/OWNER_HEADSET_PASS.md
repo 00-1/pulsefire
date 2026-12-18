@@ -157,7 +157,7 @@ Closes: light show, run modifiers, chart patterns, judge overlay, Expert pips, H
 12. **DAILY** (title, beside TOUR). It should open song select on one song with a modifier set and a lit calendar mark by the counter. Clear it plainly: results show `+ DAILY X1` and the title a gold tick. Next day the song should differ and the streak should still show. Does the day change at your local midnight? Are the two half-width title buttons easy to point at?
 
 Closes: menus pass, settings tabs, carousel, results/song select pass, AUTO, chart preview, results grade timing, replays pass, gaze ring, v4 replay, section loop (three lines), tempo X0.75, section wrap cost, pause panel height, first authored chart (input).
-13. **Best pace.** Clear a song, then RETRY it. Points ahead of (green +) or behind (orange -) that best show right of the score, gold once the best is beaten; results show the final difference. Is it motivating or distracting, and is it big enough? Send the logcat `best pace: ready in N ms` line if debug logs are on.
+13. **Best pace.** Clear a song, then RETRY it. Points ahead of (green +) or behind (orange -) that best show right of the score, gold once the best is beaten; results show the final difference. Is it motivating or distracting, and is it big enough? Send the logcat `best pace: ready in N ms` line.
 
 ## E. Recentre, lifecycle and fire modes (10 min)
 
