@@ -39,6 +39,7 @@
 - [ ] Owner on headset (lifecycle): during a song press Home, then return; open the system menu with the trigger held, then close it; take the headset off mid-song for 10 s, then put it back on. Each time the song should be on the pause menu (never auto-resumed), with no shot fired on return. Send the `session state` logcat lines for each.
 - [ ] Owner on headset (audio faults): force a stall if possible (or unplug/replug a USB-C DAC repeatedly mid-song): the pause screen should say AUDIO LOST; after giving up it says NO AUDIO, and RETRY should bring sound back (logcat `audio retry`). Say whether RETRY ever fails to recover.
 ## In progress
+- [ ] Astra 2026-12-18 14:20 review of Quest timing, lifecycle, practice and CI.
 ## Done
 - [x] Claude worker 6 (2026-12-18) — Replay gaze (`.pfr` v4 head slot, faint ring where the recorded head looked) and [review](docs/reviews/claude-w6-20261218-1430.md): failed runs no longer replace a cleared best/re-lock Expert; hold aim queue no longer starves at large input offsets; repeat pauses in a resume count-in no longer rewind further. CI-verified.
 - [x] Claude worker 2 (2026-12-18) — Audio faults on screen: AUDIO LOST + route chip beside the pause menu after a stall/gap pause; NO AUDIO + RETRY (pause, title) while the host runs silent on the display clock; RETRY reopens the stream. CI-verified (menu + full-app tests, `app-paused-no-audio` screenshot); untested on headset.
