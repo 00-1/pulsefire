@@ -77,8 +77,8 @@
 - [ ] GDD §2/§9 target glow: core ramps `0.45 + 0.55 near²` over the whole approach; GDD wants 30%→100% with bright values only inside 0.5 s. The timing ring ends at 1.15 × 0.85 r (just outside the shell), not on its edge. S; check on headset first.
 - [ ] GDD §2 approach arc (optional sideways arc up to 10°): not in the `.pfc` args or the judge. M; low priority.
 - [ ] GDD §10 debug modes: Autoplay (the harness perfect bot, in-game), chart preview, judgement overlay. None exist on device. M-L.
-- [ ] GDD §7 SEATED MODE "recentres forward" when switched on: today it only sets `seated`. S (use the recentre gate request).
 ## In progress
+- [ ] Claude worker 3 2026-12-18 — GDD §7 SEATED MODE "recentres forward" when switched on: today it only sets `seated`. S (use the recentre gate request).
 - [ ] Claude worker 3 2026-12-18 — GDD §7 results list "new stars and unlocks" is cut to 3 (`menu.rs` `news.iter().take(3)`): a run that unlocks a song, Expert and a cosmetic hides some. S.
 - [ ] Claude worker 3 2026-12-18 — GDD §8 feedback rules: SFX voice priority (cosmetic voices dropped before feedback), combo accent ducked under a same-tick hit, 24/16/8 shards with ring / ring / dim ring per grade, no timing ring on mines (§2).
 - [ ] Claude worker 4 2026-12-18 — RECENTRE ON START leak (review claude-w3 16:30, a29d686): `start_facing` in `crates/quest/src/app.rs` is reset only on QuitSong or a completed start. A start held past 0.3 s (pause) or dropped by StopReplay or another path that only clears `pending` leaves `Asked(old_t)`, so the next StartSong skips the recentre and logs a misleading warning. Reset it wherever `pending` is cleared. S.
