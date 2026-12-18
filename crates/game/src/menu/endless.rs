@@ -222,11 +222,11 @@ impl FrontEnd {
         }
         match run {
             Some(r) => {
-                l.label(r.cleared.to_string(), 0.0, 0.16, ui::TITLE_PX, Align::Centre, ui::GOLD);
+                l.label(r.cleared.to_string(), 0.0, 0.19, ui::TITLE_PX, Align::Centre, ui::GOLD);
                 let best = if r.new_best { "  NEW BEST!" } else { "" };
-                l.label(format!("{}{best}", r.score), 0.0, -0.01, ui::BODY_PX, Align::Centre, ui::GOLD);
-                l.icon(Icon::Chain, -0.08, -0.0735, ui::SMALL_PX, ui::DIM);
-                l.label(r.max_combo.to_string(), 0.0, -0.08, ui::SMALL_PX, Align::Left, ui::DIM);
+                l.label(format!("{}{best}", r.score), 0.0, 0.006, ui::BODY_PX, Align::Centre, ui::GOLD);
+                l.icon(Icon::Chain, -0.08, -0.0765, ui::SMALL_PX, ui::DIM);
+                l.label(r.max_combo.to_string(), 0.0, -0.083, ui::SMALL_PX, Align::Left, ui::DIM);
             }
             None => l.icon(Icon::Endless, -4.5 * 0.022, 0.15, 0.022, ui::ACCENT),
         }

@@ -1844,6 +1844,10 @@ impl FrontEnd {
             if self.current_modifier != Modifier::None {
                 sp = format!(" {}{sp}", modifier_look(self.current_modifier).1);
             }
+            if self.endless_active() {
+                // The drop's number says it; the line has no room for more.
+                sp.clear();
+            }
             let t = format!("{}{}{} - {}{}{sp}", self.endless_tag(), self.tour_tag(s), self.songs[s].title.to_uppercase(), diff_label(d), if nf { " NF" } else { "" });
             l.label(t, 0.0, 0.19, ui::SMALL_PX, Align::Centre, ui::DIM);
         }
@@ -4135,7 +4139,8 @@ mod tests {
         assert_eq!(back.tours, d.fe.profile.tours);
         // The longest pause line fits its panel.
         let (long, _) = d.fe.songs.iter().enumerate().max_by_key(|(_, s)| s.title.len()).unwrap();
-        d.fe.endless = Some(endless::EndlessRun { over: false, cleared: 98, ..d.fe.endless.clone().unwrap() });
+        let e = d.fe.endless.as_mut().unwrap();
+        (e.over, e.cleared) = (false, 98);
         (d.fe.current, d.fe.current_section, d.fe.current_modifier) = (Some((long, Difficulty::Expert, false)), Some(s), Modifier::OneLife);
         let l = d.fe.pause_layout();
         assert!(l.labels.iter().all(|x| label_box(x).0 >= -l.w / 2.0 && label_box(x).2 <= l.w / 2.0), "pause line too long");
