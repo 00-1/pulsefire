@@ -1246,19 +1246,25 @@ impl Play {
             if hp.valid {
                 let flash = (1.0 - ((t - self.last_hit[h]) / 0.15) as f32).clamp(0.0, 1.0);
                 let recoil = RECOIL_M * spring_release((t - self.last_shot[h]) as f32);
-                blaster(scene, hp, self.view.hands[h], flash, recoil);
                 // GAME_DESIGN §8 hold tick: while a hold is held, the sight locks
                 // onto the cursor at the tube's centre. Only the drawing changes;
-                // the judge reads the real aim.
+                // the judge reads the real aim. The free sight hides while the
+                // aim is on the cursor and fades back in as it drifts toward
+                // the tube's edge, so it warns of a break instead of doubling
+                // the locked line.
                 let hand = if h == 0 { Hand::Left } else { Hand::Right };
+                let mut sight = SIGHT_ALPHA;
                 if let Some(i) = self.judge.active_hold(hand) {
                     let hold = &self.judge.holds()[i];
                     if hold.state == (HoldState::Active { hand, released: false }) {
-                        let to = a(self.judge.hold_cursor(hold, frame));
+                        let cursor = self.judge.hold_cursor(hold, frame);
                         let c = self.view.hands[h];
-                        line(scene, barrel_tip(hp), to, SIGHT_LOCK_W, [c[0], c[1], c[2], 0.6 * hold_beam_bright(hold, frame, self.rate)]);
+                        line(scene, barrel_tip(hp), a(cursor), SIGHT_LOCK_W, [c[0], c[1], c[2], 0.6 * hold_beam_bright(hold, frame, self.rate)]);
+                        let drift = ray_point_dist(v(hp.pos), v(hp.forward()), cursor) / self.judge.tube_hit_radius();
+                        sight = held_sight_alpha(drift);
                     }
                 }
+                blaster(scene, hp, self.view.hands[h], flash, recoil, sight);
             }
         }
 
@@ -1490,7 +1496,7 @@ pub fn ambient_scene(scene: &mut Scene, t: f64, beat: Option<(f64, Option<&Pulse
     arena(scene, view, b, pulse, 0.0);
     for (h, hp) in hands.iter().enumerate() {
         if hp.valid {
-            blaster(scene, hp, view.hands[h], 0.0, 0.0);
+            blaster(scene, hp, view.hands[h], 0.0, 0.0, SIGHT_ALPHA);
         }
     }
 }
@@ -1660,6 +1666,25 @@ fn hold_beam_bright(h: &pulsefire_core::judge::Hold, frame: i64, rate: u32) -> f
 /// Width of the sight drawn locked onto a held hold's cursor (metres).
 const SIGHT_LOCK_W: f32 = 0.0045;
 
+/// Opacity of the free laser sight.
+const SIGHT_ALPHA: f32 = 0.35;
+
+/// Free sight opacity while its hand holds a hold, from the aim's distance
+/// to the cursor in judged tube radii: hidden within 0.4 (the locked line
+/// already shows the aim), full from 0.9 on, so a drift toward a break
+/// shows the real aim again.
+fn held_sight_alpha(drift: f32) -> f32 {
+    let k = ((drift - 0.4) / 0.5).clamp(0.0, 1.0);
+    SIGHT_ALPHA * k * k * (3.0 - 2.0 * k)
+}
+
+/// Distance from `p` to the ray from `o` along `d` (behind the origin: to `o`).
+fn ray_point_dist(o: Vec3, d: Vec3, p: Vec3) -> f32 {
+    let d = d.norm();
+    let w = p - o;
+    (w - d * w.dot(d).max(0.0)).len()
+}
+
 /// Where the laser sight leaves the blaster.
 fn barrel_tip(hp: &HandPose) -> [f32; 3] {
     let o = math::quat_rotate(hp.rot, [0.0, 0.0, -0.13]);
@@ -1667,7 +1692,8 @@ fn barrel_tip(hp: &HandPose) -> [f32; 3] {
 }
 
 /// `recoil` slides the barrel back along the aim (metres) after a shot.
-fn blaster(scene: &mut Scene, hp: &HandPose, c: [f32; 3], flash: f32, recoil: f32) {
+/// `sight` is the laser sight's opacity (0 draws none).
+fn blaster(scene: &mut Scene, hp: &HandPose, c: [f32; 3], flash: f32, recoil: f32, sight: f32) {
     let at = |local: [f32; 3]| {
         let o = math::quat_rotate(hp.rot, local);
         [hp.pos[0] + o[0], hp.pos[1] + o[1], hp.pos[2] + o[2]]
@@ -1676,8 +1702,10 @@ fn blaster(scene: &mut Scene, hp: &HandPose, c: [f32; 3], flash: f32, recoil: f3
     scene.push(MeshId::Cube, at([0.0, -0.015, 0.03]), [0.035, 0.05, 0.14], hp.rot, [body[0], body[1], body[2], 0.05]);
     scene.push(MeshId::Cube, at([0.0, 0.0, -0.07 + recoil]), [0.018, 0.018, 0.12], hp.rot, [c[0], c[1], c[2], 0.5 + 0.5 * flash]);
     // Faint laser sight; length keeps it out of the face at close range.
-    let len = 6.0;
-    scene.push(MeshId::Cube, at([0.0, 0.0, -0.13 - len / 2.0]), [0.0025, 0.0025, len], hp.rot, [c[0], c[1], c[2], 0.35]);
+    if sight > 0.0 {
+        let len = 6.0;
+        scene.push(MeshId::Cube, at([0.0, 0.0, -0.13 - len / 2.0]), [0.0025, 0.0025, len], hp.rot, [c[0], c[1], c[2], sight]);
+    }
 }
 
 /// Distance of the score HUD from the head, metres.
@@ -2485,6 +2513,25 @@ mod tests {
     }
 
     #[test]
+    fn held_free_sight_fades_in_as_the_aim_drifts_to_the_tube_edge() {
+        let o = Vec3 { x: 0.0, y: 1.6, z: 0.0 };
+        let fwd = Vec3 { x: 0.0, y: 0.0, z: -1.0 };
+        // 7 m ahead, 0.3 m to the side: 0.3 m from the ray; behind the origin: distance to it.
+        assert!((ray_point_dist(o, fwd, Vec3 { x: 0.3, y: 1.6, z: -7.0 }) - 0.3).abs() < 1e-5);
+        assert!((ray_point_dist(o, fwd * 2.0, Vec3 { x: 0.0, y: 1.6, z: 2.0 }) - 2.0).abs() < 1e-5);
+        assert_eq!(held_sight_alpha(0.0), 0.0);
+        assert_eq!(held_sight_alpha(0.4), 0.0);
+        assert!((held_sight_alpha(0.9) - SIGHT_ALPHA).abs() < 1e-6);
+        assert!((held_sight_alpha(3.0) - SIGHT_ALPHA).abs() < 1e-6);
+        let mut last = 0.0;
+        for i in 0..=20 {
+            let a = held_sight_alpha(0.4 + 0.025 * i as f32);
+            assert!(a >= last, "monotonic");
+            last = a;
+        }
+    }
+
+    #[test]
     fn held_hold_locks_the_sight_and_pulses_the_beam_on_ticks() {
         let is_lock = |c: &&Instance| (c.scale[0] - SIGHT_LOCK_W).abs() < 1e-6 && (c.scale[1] - SIGHT_LOCK_W).abs() < 1e-6;
         // Mid-hold (frame 72 000, held to 100 000): one locked sight, for the right hand.
@@ -2493,11 +2540,17 @@ mod tests {
         assert_eq!(locks.len(), 1, "one locked sight");
         let right = p.view.hands[1];
         assert_eq!(&locks[0].color[..3], &right[..], "in the holding hand's colour");
-        // After the hold: no lock.
+        // The holding hand aims at the cursor: its free sight is hidden, not drawn beside the lock.
+        let is_free = |c: &&Instance| (c.scale[0] - 0.0025).abs() < 1e-6 && (c.scale[2] - 6.0).abs() < 1e-6;
+        assert_eq!(scene.lists[MeshId::Cube as usize].iter().filter(is_free).count(), 0, "free sight hidden while locked on the cursor");
+        // After the hold: no lock, and both free sights are back at full opacity.
         let hands = [HandPose { pos: [0.0, 1.6, 0.0], rot: QUAT_ID, valid: true }; 2];
         let mut after = Scene::default();
         p.build_scene(200_000, 200_000.0 / RATE as f64, 0.0, &hands, &mut after);
         assert_eq!(after.lists[MeshId::Cube as usize].iter().filter(is_lock).count(), 0);
+        let free: Vec<_> = after.lists[MeshId::Cube as usize].iter().filter(is_free).collect();
+        assert_eq!(free.len(), 2);
+        assert!(free.iter().all(|c| (c.color[3] - SIGHT_ALPHA).abs() < 1e-6));
         // Beam: flashes to 1.0 on the head and on each judged tick, back to 0.7 within about 0.2 s.
         let mut h = p.judge.holds()[0].clone();
         h.next_tick = 0;
