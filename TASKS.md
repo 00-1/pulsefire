@@ -1,7 +1,6 @@
 # Tasks
 ## Todo
 - [ ] Owner on headset: check the `audio route: device N type T -> builtin` logcat line at start-up, then plug USB-C headphones and connect Bluetooth headphones mid-menu: each should log a new route, and the title should show NEW AUDIO the first time. Run CALIBRATE > CHECK once per route; send the AVG and HITS shown. If the route line is missing or says `lookup failed`, send that line.
-- [ ] Calibration polish: trim the step 1/2 intro prose to icons + one or two words (owner's minimal-text rule); a route change during a song should pause with the NEW AUDIO prompt instead of only flagging it in menus; show the route name (SPEAKER/USB/BT) on the calibration screens.
 - [ ] Owner on Quest — listen through several song preview repeats for clicks or cut-off echo and check callback max and xruns at the wrap.
 - [ ] Owner headset pass on colour: per-song arena palettes (does each song read distinct; do hand-coloured targets stay the brightest thing against ember/copper/plum arenas?) and HAND COLOURS sets (BLU/YEL, MAG/GRN, MONO) with a colourblind player if possible.
 - [ ] Owner on headset: foveation A/B. Play one song with the default build (logcat `foveation on`, perf line `fov 2`), then again after `adb shell setprop debug.oculus.foveation.level 0` and an app restart. Send both `perf` lines (`gpu p50/p99`, missed) and say whether the arena edges or HUD look blurred. If startup logs `foveation off` or a fallback warning, send the `foveation:` line.
@@ -24,6 +23,7 @@
 - [ ] Replays follow-ups: record one aim pose per hand every ~20 ms during play (new `.pfr` record kind or a side track) so watching shows ghost blasters and lasers, not just tracers; replays recorded across a pause rewind are fed in recorded order (check outcomes still match on device); a REPLAY marker headset check (5 m, 0.02 m px).
 ## In progress
 - [ ] Astra (2026-12-18 13:20) — Review since 12:20, priority fixes and CI checks.
+- [ ] Claude worker 6 (2026-12-18 17:20) — Calibration polish: icon-led calibration intros (minimal text), route name (SPEAKER/USB/BT/WIRED) on calibration screens, a route change during a song pauses with the NEW AUDIO prompt. Touches game/menu.rs calibration screens, quest app.rs route handling.
 - [ ] Claude worker 5 (2026-12-18 16:50) — Practice tempo (0.75x/0.90x): song-select SPEED chip, schedule re-rendered by the synth at a scaled tempo map (same chart ticks, same pitch), built in the background by the SongBank; practice runs save no records, stars, unlocks or replays. Touches songbank.rs, app.rs start path, game/menu.rs song select + results.
 - [ ] Claude worker 4 (2026-12-18 16:40) — Anchor gaps: keep timestamped trigger edges (presses and releases) across brief missing audio anchors and judge them when the anchor returns; pause on a sustained loss (>0.3 s). Full-app tests for both. Touches quest app.rs frame loop.
 - [ ] Claude worker 4 (2026-12-18 16:10) — Tutorial demonstrations (show, don't tell): wrong-hand ghost shot that fizzles in L/R, ghost cursor tracing the path on Hold, and a pointer + recentre step before Pulse if time allows. Touches game/tutorial.rs and the quest tutorial overlay/scene.
