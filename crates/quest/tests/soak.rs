@@ -1,5 +1,5 @@
 //! Soak (GAME_DESIGN §11, M8): about 20 minutes of a play session through
-//! the real Quest `App` on the lock-step deck, repeating the same cycle four
+//! the real Quest `App` on the lock-step deck, repeating the same cycle five
 //! times on the densest song: a full song with a pause and resume, a Hard
 //! start that restarts and quits, a looping section practice, watching the
 //! saved best, and a trip through the title and settings.
@@ -79,8 +79,8 @@ static GLOBAL: Counting = Counting;
 
 /// 90 Hz display frames per second.
 const S: usize = 90;
-const CYCLES: usize = 4;
-/// Allowed heap growth between the end of cycle 2 and the end of the last.
+const CYCLES: usize = 5;
+/// Allowed heap growth between the end of the second cycle and the end of the last.
 const GROWTH_LIMIT: i64 = 256 * 1024;
 
 /// Every song open (placeholder records carry the stars), tutorial and
