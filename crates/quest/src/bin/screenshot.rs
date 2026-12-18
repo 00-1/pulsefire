@@ -38,7 +38,28 @@ struct Camera<'a> {
     targets: &'a pulsefire::render::Targets,
     image: vk::Image,
     extent: vk::Extent2D,
+    /// Fragments counted for an empty scene: lavapipe counts its clears.
+    blank: Option<u64>,
+    /// GPU work of every capture, by picture name.
+    work: Vec<(String, Work)>,
 }
+
+/// What one frame asks of the GPU, per eye. Fragments are in screens (1.0 =
+/// every pixel shaded once). It ranks scenes and catches growth; it is not a
+/// time. The rasteriser counts 4x4 blocks, so thin shapes read high.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Work {
+    /// All fragments, and those of the additive glow pass alone.
+    screens: f64,
+    glow: f64,
+    /// Vertex shader runs, thousands.
+    kverts: f64,
+}
+
+/// Most work a picture may ask for. The heaviest on 2026-12-18 were 1.5
+/// screens (the drop opening) and 64 thousand vertices (song select).
+const MAX_SCREENS: f64 = 2.2;
+const MAX_KVERTS: f64 = 100.0;
 
 impl Camera<'_> {
     /// Render `scene` from the fixed head pose and write a stereo PNG;
@@ -48,6 +69,29 @@ impl Camera<'_> {
     }
 
     fn capture_checked(&mut self, scene: &Scene, path: &Path, check: impl FnOnce(&[u8])) -> usize {
+        // The same scene without its glow first: the difference is the glow's.
+        let mut plain = Scene::default();
+        for (m, list) in scene.lists.iter().enumerate().filter(|(m, _)| !pulsefire::render::is_glow(*m)) {
+            plain.lists[m].clone_from(list);
+        }
+        let without = self.draw(&plain, None, |_| {});
+        if self.blank.is_none() {
+            self.blank = self.draw(&Scene::default(), None, |_| {}).map(|n| n[1]);
+        }
+        // Last: the caller reads its instance count.
+        let all = self.draw(scene, Some(path), check);
+        if let (Some(a), Some(b), Some(blank)) = (all, without, self.blank) {
+            let eyes = f64::from(self.extent.width * self.extent.height) * f64::from(VIEW_COUNT);
+            let name = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+            let work = Work { screens: a[1].saturating_sub(blank) as f64 / eyes, glow: a[1].saturating_sub(b[1]) as f64 / eyes, kverts: a[0] as f64 / f64::from(VIEW_COUNT) / 1e3 };
+            self.work.push((name, work));
+        }
+        self.renderer.last_instances as usize
+    }
+
+    /// Draw a frame, optionally to a PNG; returns the vertex and fragment
+    /// shader runs if the device counts them.
+    fn draw(&mut self, scene: &Scene, path: Option<&Path>, check: impl FnOnce(&[u8])) -> Option<[u64; 2]> {
         let gpu = self.gpu;
         unsafe {
             let cmd = gpu
@@ -55,23 +99,36 @@ impl Camera<'_> {
                 .allocate_command_buffers(&vk::CommandBufferAllocateInfo::default().command_pool(gpu.pool).command_buffer_count(1))
                 .expect("cmd")[0];
             gpu.device.begin_command_buffer(cmd, &vk::CommandBufferBeginInfo::default()).expect("begin");
+            if let Some(q) = gpu.stats {
+                gpu.device.cmd_reset_query_pool(cmd, q, 0, 1);
+                gpu.device.cmd_begin_query(cmd, q, 0, vk::QueryControlFlags::empty());
+            }
             self.renderer.record(cmd, 0, self.targets, 0, scene, &eyes(), CLEAR);
-            let (buf, buf_mem, bytes) = readback(gpu, cmd, self.image, self.extent);
+            if let Some(q) = gpu.stats {
+                gpu.device.cmd_end_query(cmd, q, 0);
+            }
+            let back = path.map(|p| (p, readback(gpu, cmd, self.image, self.extent)));
             gpu.device.end_command_buffer(cmd).expect("end");
             gpu.device
                 .queue_submit(gpu.queue, &[vk::SubmitInfo::default().command_buffers(&[cmd])], vk::Fence::null())
                 .expect("submit");
             gpu.device.device_wait_idle().expect("idle");
-            let ptr = gpu.device.map_memory(buf_mem, 0, bytes, vk::MemoryMapFlags::empty()).expect("map") as *const u8;
-            let data = std::slice::from_raw_parts(ptr, bytes as usize);
-            write_stereo_png(path, data, EYE);
-            check(data);
-            gpu.device.unmap_memory(buf_mem);
-            gpu.device.destroy_buffer(buf, None);
-            gpu.device.free_memory(buf_mem, None);
+            if let Some((path, (buf, buf_mem, bytes))) = back {
+                let ptr = gpu.device.map_memory(buf_mem, 0, bytes, vk::MemoryMapFlags::empty()).expect("map") as *const u8;
+                let data = std::slice::from_raw_parts(ptr, bytes as usize);
+                write_stereo_png(path, data, EYE);
+                check(data);
+                gpu.device.unmap_memory(buf_mem);
+                gpu.device.destroy_buffer(buf, None);
+                gpu.device.free_memory(buf_mem, None);
+            }
             gpu.device.free_command_buffers(gpu.pool, &[cmd]);
+            gpu.stats.map(|q| {
+                let mut n = [[0u64; 2]];
+                gpu.device.get_query_pool_results(q, 0, &mut n, vk::QueryResultFlags::TYPE_64 | vk::QueryResultFlags::WAIT).expect("statistics");
+                n[0]
+            })
         }
-        self.renderer.last_instances as usize
     }
 
     /// Capture the driver's current scene as `<name>.png`, checking the screen.
@@ -297,6 +354,8 @@ struct Gpu {
     queue: vk::Queue,
     pool: vk::CommandPool,
     mem: vk::PhysicalDeviceMemoryProperties,
+    /// Counts vertex and fragment shader runs, where the device can.
+    stats: Option<vk::QueryPool>,
 }
 
 unsafe fn run(out: &Path) {
@@ -315,11 +374,14 @@ unsafe fn run(out: &Path) {
         .position(|q| q.queue_flags.contains(vk::QueueFlags::GRAPHICS))
         .expect("graphics queue") as u32;
     let mut mv = vk::PhysicalDeviceMultiviewFeatures { multiview: vk::TRUE, ..Default::default() };
+    let counts = instance.get_physical_device_features(pdev).pipeline_statistics_query == vk::TRUE;
+    let features = vk::PhysicalDeviceFeatures { pipeline_statistics_query: counts.into(), ..Default::default() };
     let device = instance
         .create_device(
             pdev,
             &vk::DeviceCreateInfo::default()
                 .queue_create_infos(&[vk::DeviceQueueCreateInfo::default().queue_family_index(qfi).queue_priorities(&[1.0])])
+                .enabled_features(&features)
                 .push_next(&mut mv),
             None,
         )
@@ -329,14 +391,19 @@ unsafe fn run(out: &Path) {
         .create_command_pool(&vk::CommandPoolCreateInfo::default().queue_family_index(qfi), None)
         .expect("pool");
     let mem = instance.get_physical_device_memory_properties(pdev);
-    let gpu = Gpu { instance, device, pdev, queue, pool, mem };
+    let stats = counts.then(|| {
+        let kinds = vk::QueryPipelineStatisticFlags::VERTEX_SHADER_INVOCATIONS | vk::QueryPipelineStatisticFlags::FRAGMENT_SHADER_INVOCATIONS;
+        let info = vk::QueryPoolCreateInfo::default().query_type(vk::QueryType::PIPELINE_STATISTICS).query_count(1).pipeline_statistics(kinds);
+        device.create_query_pool(&info, None).expect("query pool")
+    });
+    let gpu = Gpu { instance, device, pdev, queue, pool, mem, stats };
 
     let mut renderer = Renderer::new(&gpu.instance, &gpu.device, gpu.pdev, FORMAT, 1, false).expect("renderer");
     let extent = vk::Extent2D { width: EYE, height: EYE };
     let (image, image_mem) = make_image(&gpu, extent);
     let targets = renderer.make_targets(&[image], &[], extent).expect("targets");
 
-    let mut cam = Camera { gpu: &gpu, renderer: &mut renderer, targets: &targets, image, extent };
+    let mut cam = Camera { gpu: &gpu, renderer: &mut renderer, targets: &targets, image, extent, blank: None, work: Vec::new() };
     arena_gallery(&mut cam, out);
     show_gallery(&mut cam, out);
     if std::env::args().nth(2).as_deref() != Some("arenas") {
@@ -344,15 +411,35 @@ unsafe fn run(out: &Path) {
         stereo_probe(&mut cam, out);
         app_screens(&mut cam, out);
     }
+    let work = std::mem::take(&mut cam.work);
+    report(work, out);
     // Each capture waits for the queue: nothing is in flight. Targets and
     // renderer destroy their Vulkan objects when dropped, before the device.
     drop(targets);
     drop(renderer);
     gpu.device.destroy_image(image, None);
     gpu.device.free_memory(image_mem, None);
+    if let Some(q) = gpu.stats {
+        gpu.device.destroy_query_pool(q, None);
+    }
     gpu.device.destroy_command_pool(gpu.pool, None);
     gpu.device.destroy_device(None);
     gpu.instance.destroy_instance(None);
+}
+
+/// GPU work of every picture, heaviest first, as `gpu-work.md`.
+fn report(mut work: Vec<(String, Work)>, out: &Path) {
+    use std::fmt::Write;
+    work.sort_by(|a, b| b.1.screens.total_cmp(&a.1.screens));
+    let mut t = String::from("### GPU work per eye\n\n| Picture | Screens shaded | of which glow | Vertices (k) |\n| --- | ---: | ---: | ---: |\n");
+    for (name, w) in &work {
+        writeln!(t, "| {name} | {:.2} | {:.2} | {:.1} |", w.screens, w.glow, w.kverts).expect("string");
+    }
+    println!("{t}");
+    std::fs::write(out.join("gpu-work.md"), t).expect("write report");
+    for (name, w) in &work {
+        assert!(w.screens <= MAX_SCREENS && w.kverts <= MAX_KVERTS, "{name}: {w:?} is over {MAX_SCREENS} screens or {MAX_KVERTS}k vertices");
+    }
 }
 
 /// Every song's arena in its own palette and scenery, mid-chart just after a

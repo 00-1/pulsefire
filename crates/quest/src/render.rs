@@ -572,6 +572,11 @@ fn pass_of(mesh: usize) -> Pass {
     }
 }
 
+/// Whether mesh list `mesh` is drawn by the additive glow pass.
+pub fn is_glow(mesh: usize) -> bool {
+    pass_of(mesh) == Pass::Glow
+}
+
 macro_rules! shader {
     ($name:literal) => {
         spirv(include_bytes!(concat!(env!("OUT_DIR"), "/", $name, ".spv")))

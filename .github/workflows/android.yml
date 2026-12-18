@@ -65,6 +65,9 @@ jobs:
       - name: Render gameplay frames
         working-directory: crates/quest
         run: cargo run --release --features desktop --bin screenshot -- ../../screens
+      - name: GPU work per picture
+        if: always()
+        run: cat screens/gpu-work.md >> "$GITHUB_STEP_SUMMARY" || true
       - uses: actions/upload-artifact@v7
         with:
           name: quest-screenshots
