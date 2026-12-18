@@ -195,6 +195,10 @@ struct Gap {
     /// An anchor has been seen since the run started or resumed (the
     /// count-in's first frames have none yet: that is not a gap).
     anchored: bool,
+    /// `now_ns` of the run's first live frame since it started or resumed.
+    /// Edges stamped at or before it are the menu press (PLAY, RETRY,
+    /// RESUME...) that started the run: never judged, not even as strays.
+    armed_ns: Option<i64>,
 }
 
 struct Watch {
@@ -417,10 +421,12 @@ impl App {
             let clock = input.clock.filter(|(_, g)| *g == r.gen).map(|(a, _)| a);
             let screen = if r.watch.is_some() { Screen::Replay } else { Screen::Playing };
             let live = r.paused_frame.is_none() && self.fe.screen() == screen;
+            let armed = if live { *r.gap.armed_ns.get_or_insert(input.now_ns) } else { i64::MAX };
+            let shots = input.shots.iter().copied().filter(|s| s.mono_ns > armed);
             if live && clock.is_none() && r.watch.is_none() {
                 // No anchor this frame: keep the stamped edges for when it returns.
                 let room = MAX_GAP_SHOTS.saturating_sub(r.gap.shots.len());
-                r.gap.shots.extend(input.shots.iter().take(room));
+                r.gap.shots.extend(shots.clone().take(room));
                 for (kept, new) in r.gap.releases.iter_mut().zip(input.releases) {
                     *kept = (*kept).max(new);
                 }
@@ -449,7 +455,7 @@ impl App {
                     }
                 } else {
                     // Edges held over an anchor gap first (older), then this frame's.
-                    for s in r.gap.shots.drain(..).chain(input.shots.iter().copied()) {
+                    for s in r.gap.shots.drain(..).chain(shots) {
                         let hand = if s.hand == 0 { Hand::Left } else { Hand::Right };
                         let frame = anc.song_frame(s.mono_ns) - input_off;
                         r.play.shoot(frame, hand, s.pose, input.t, &mut self.cues);
