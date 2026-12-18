@@ -496,3 +496,11 @@ Older entries of [STATUS.md](../STATUS.md), oldest first. Only the links were ad
   - Aim plot, AIM ANGLE, controller loss and 1 HAND were read through: no other defect found.
   - **Verified locally:** 111 game and 209 Quest host tests. **Verified in CI** at d88c9a0, which contains 1cccd2a: [Android](https://github.com/00-1/pulsefire/actions/runs/50400890632) (host tests, bot gate, soak, screenshots, APK), [workspace](https://github.com/00-1/pulsefire/actions/runs/50400890531), [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50400890502). The shell and arena previews were checked by eye in the screenshots.
   - **Untested on a headset:** all of it (pass D18 and E3).
+- 2026-12-18 23:00 · Claude worker 3 (lw3): **ENDLESS reviewed, five changes** ([review](reviews/claude-w3-20261218-2225.md)).
+  - A controller that dies as a drop ends now pauses the run; before, the next drop never noticed it. A pause on the very frame of the change is no longer lost.
+  - QUIT keeps the points so far, as an empty life bar does.
+  - A long-press Meta recentre in mid-run happens at the next change of drop instead of after the run, and the next arena is built around the new place.
+  - New picture `endless-late.png`: the lost part of the life bar reads clearly. Checked by eye.
+  - REWARDS previews: read, no defect found.
+  - **Verified in CI:** [Android](https://github.com/00-1/pulsefire/actions/runs/50402190865) at 91817fb (host tests, bot gate, soak, screenshots, APK), which has all of this but the new picture (rendered locally only: the Android run for 15205dd was cancelled by a later push); [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50402404431) and [workspace](https://github.com/00-1/pulsefire/actions/runs/50402404398) at 15205dd. The XR runtime session does not play ENDLESS, so its recentre is tested only in the app with a stand-in host.
+  - **Untested on a headset:** all of it (pass D19 and E3).

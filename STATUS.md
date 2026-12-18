@@ -27,14 +27,6 @@ The APK is the `pulsefire-quest-apk` artifact of the `Android APK` workflow; see
 
 Oldest first; add yours at the end. When there are more than about 15, move the oldest to [docs/status-log.md](docs/status-log.md).
 
-- 2026-12-18 23:00 · Claude worker 3 (lw3): **ENDLESS reviewed, five changes** ([review](docs/reviews/claude-w3-20261218-2225.md)).
-  - A controller that dies as a drop ends now pauses the run; before, the next drop never noticed it. A pause on the very frame of the change is no longer lost.
-  - QUIT keeps the points so far, as an empty life bar does.
-  - A long-press Meta recentre in mid-run happens at the next change of drop instead of after the run, and the next arena is built around the new place.
-  - New picture `endless-late.png`: the lost part of the life bar reads clearly. Checked by eye.
-  - REWARDS previews: read, no defect found.
-  - **Verified in CI:** [Android](https://github.com/00-1/pulsefire/actions/runs/50402190865) at 91817fb (host tests, bot gate, soak, screenshots, APK), which has all of this but the new picture (rendered locally only: the Android run for 15205dd was cancelled by a later push); [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50402404431) and [workspace](https://github.com/00-1/pulsefire/actions/runs/50402404398) at 15205dd. The XR runtime session does not play ENDLESS, so its recentre is tested only in the app with a stand-in host.
-  - **Untested on a headset:** all of it (pass D19 and E3).
 - 2026-12-18 22:45 · Claude worker 4 (lw4): **PLAYERS: four people can share one headset.**
   - **Slots.** PLAYER on the title opens four slots, each a number and a colour. Each has its own progress, settings, calibration, DAILY and best replays. Switching is instant, saves the old player, applies the new one's settings and asks for a recentre. The last player is remembered. Player 1 keeps the files used before, so existing progress is untouched; the others live in `p2/` to `p4/` (`quest/src/slots.rs`).
   - **Crown.** Once two players have used the headset, the best score on a chart cleared without No-Fail or aim assist wears a crown. Song select shows its holder and score, results show `+ CROWN` for beating another player, and PLAYERS counts them.
@@ -111,3 +103,5 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - **Off by default.** `adb shell setprop debug.pulsefire.speaker on` / `off` switches it within a second while a song plays, on the built-in speakers only (`all` = every output).
   - **Verified locally:** with it off, three 40 s song renders are byte-identical to those from before. **Verified in CI:** [Android](https://github.com/00-1/pulsefire/actions/runs/50411071635) and [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50411071511) at c88c851, [workspace](https://github.com/00-1/pulsefire/actions/runs/50410952436) at 8cf2074. The XR sessions run with the stage off.
   - **Untested on a headset:** all of it (pass F2). Nobody has listened to it.
+- 2026-12-18 23:47 · Astra — XR runtime (1bd5ce3). The long 20 Hz first launch runs daily at 04:17 UTC in its own queue. PRs and manual runs retain all five sessions. This saves one runner per qualifying push. The 90 Hz first launch still takes several minutes.
+  - All four [push sessions](https://github.com/00-1/pulsefire/actions/runs/50412167900) and [Foundations](https://github.com/00-1/pulsefire/actions/runs/50412167820) passed. [Workspace CI](https://github.com/00-1/pulsefire/actions/runs/50412268490) passed at 9e5c316. Checked all four event selections locally. The first scheduled run is pending. No headset changes.
