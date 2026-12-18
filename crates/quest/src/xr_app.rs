@@ -625,14 +625,14 @@ impl Host for XrHost<'_> {
         }
     }
     fn save_profile(&mut self, p: &Profile) {
-        // fsync can take tens of ms: never on the XR thread. Saves are
-        // serialised by a global lock so the newest one lands last.
-        static SAVING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        // Order snapshots before spawning. Workers can start in any order.
+        static SAVING: crate::save_order::SaveOrder = crate::save_order::SaveOrder::new();
+        let ticket = SAVING.ticket();
         let (p, path) = (p.clone(), self.profile_path.to_path_buf());
         std::thread::spawn(move || {
-            let _g = SAVING.lock().unwrap_or_else(|e| e.into_inner());
-            match pulsefire_game::profile::save(&path, &p) {
-                Ok(()) => log::info!("profile saved"),
+            match SAVING.write(ticket, || pulsefire_game::profile::save(&path, &p)) {
+                Ok(true) => log::info!("profile saved"),
+                Ok(false) => log::debug!("skipped stale profile save"),
                 Err(e) => log::error!("profile save failed: {e}"),
             }
         });

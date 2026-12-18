@@ -17,6 +17,8 @@ pub mod trigger;
 
 #[cfg(target_os = "android")]
 mod audio_out;
+#[cfg(any(target_os = "android", test))]
+mod save_order;
 #[cfg(any(target_os = "android", feature = "desktop"))]
 pub mod render;
 #[cfg(target_os = "android")]
