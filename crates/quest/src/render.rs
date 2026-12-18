@@ -133,21 +133,33 @@ impl Renderer {
         fdm: bool,
     ) -> Res<Renderer> {
         let mem_props = instance.get_physical_device_memory_properties(pdev);
-        let limits = instance.get_physical_device_properties(pdev).limits;
-        if !limits.framebuffer_color_sample_counts.contains(SAMPLES)
-            || !limits.framebuffer_depth_sample_counts.contains(SAMPLES)
-        {
-            return Err("4x MSAA unsupported".into());
+        // Match transient() for both eyes. Query before fixing the render pass
+        // so an unsupported depth combination can fall through to the next.
+        let supports = |format: vk::Format, usage: vk::ImageUsageFlags| -> Res<bool> {
+            match instance.get_physical_device_image_format_properties(
+                pdev,
+                format,
+                vk::ImageType::TYPE_2D,
+                vk::ImageTiling::OPTIMAL,
+                usage | vk::ImageUsageFlags::TRANSIENT_ATTACHMENT,
+                vk::ImageCreateFlags::empty(),
+            ) {
+                Ok(props) => Ok(props.sample_counts.contains(SAMPLES) && props.max_array_layers >= VIEW_COUNT),
+                Err(vk::Result::ERROR_FORMAT_NOT_SUPPORTED) => Ok(false),
+                Err(e) => Err(format!("query transient format {}: {e:?}", format.as_raw())),
+            }
+        };
+        if !supports(color_format, vk::ImageUsageFlags::COLOR_ATTACHMENT)? {
+            return Err(format!("no stereo 4x MSAA support for colour format {}", color_format.as_raw()));
         }
-        let depth_format = [vk::Format::D32_SFLOAT, vk::Format::D16_UNORM, vk::Format::D24_UNORM_S8_UINT]
-            .into_iter()
-            .find(|&f| {
-                instance
-                    .get_physical_device_format_properties(pdev, f)
-                    .optimal_tiling_features
-                    .contains(vk::FormatFeatureFlags::DEPTH_STENCIL_ATTACHMENT)
-            })
-            .ok_or("no depth format")?;
+        let mut depth = None;
+        for format in [vk::Format::D32_SFLOAT, vk::Format::D16_UNORM, vk::Format::D24_UNORM_S8_UINT] {
+            if supports(format, vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT)? {
+                depth = Some(format);
+                break;
+            }
+        }
+        let depth_format = depth.ok_or("no stereo 4x MSAA depth format")?;
         log::info!("renderer: colour {:?} depth {:?} msaa 4x fdm {fdm}", color_format.as_raw(), depth_format.as_raw());
 
         // Filled in step by step: an error drops the partial renderer, which
