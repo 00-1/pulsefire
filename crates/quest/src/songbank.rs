@@ -4,8 +4,9 @@
 //! kept for the whole session, which also guarantees the audio callback never
 //! drops the last reference to a schedule (see `transport`).
 
+use std::collections::VecDeque;
 use std::sync::mpsc::{channel, Receiver};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use pulsefire_audio::mixer::FrameEvent;
 use pulsefire_audio::song::{Section, Song, SongSpec, CATALOGUE};
@@ -59,6 +60,10 @@ impl Prepared {
 pub struct SongBank {
     rx: Receiver<(usize, Prepared)>,
     songs: Vec<Option<Arc<Prepared>>>,
+    /// Songs the worker has not started yet, next first. The XR thread
+    /// reorders it ([`SongBank::prioritise`]); the worker only pops the
+    /// front, so either side holds the lock for a few instructions.
+    queue: Arc<Mutex<VecDeque<usize>>>,
 }
 
 /// Bank index of the tutorial's practice track (after the catalogue).
@@ -72,31 +77,55 @@ fn spec_at(i: usize) -> SongSpec {
     }
 }
 
+/// Build order: `first`, then the practice track if the player has not done
+/// the tutorial yet (the title's first button), then the rest.
+fn build_order(first: usize, practice_early: bool) -> VecDeque<usize> {
+    let n = CATALOGUE.len();
+    let first = first.min(n - 1);
+    let mut q: VecDeque<usize> = std::iter::once(first).chain((0..n).filter(|&i| i != first)).collect();
+    if practice_early {
+        q.insert(1, PRACTICE);
+    } else {
+        q.push_back(PRACTICE);
+    }
+    q
+}
+
 impl SongBank {
-    /// Start preparing every catalogue song, `first` before the others, then
-    /// the tutorial practice track at index [`PRACTICE`].
-    pub fn spawn(rate: u32, first: usize) -> SongBank {
+    /// Start preparing every catalogue song and the tutorial practice track
+    /// (index [`PRACTICE`]) on a worker, in [`build_order`].
+    pub fn spawn(rate: u32, first: usize, practice_early: bool) -> SongBank {
         let (tx, rx) = channel();
-        let n = CATALOGUE.len();
-        let first = first.min(n - 1);
+        let queue = Arc::new(Mutex::new(build_order(first, practice_early)));
+        let q = queue.clone();
         std::thread::Builder::new()
             .name("songbank".into())
-            .spawn(move || {
-                let order = std::iter::once(first).chain((0..n).filter(|&i| i != first)).chain(std::iter::once(PRACTICE));
-                for i in order {
-                    if tx.send((i, Prepared::build(spec_at(i), rate))).is_err() {
-                        return;
-                    }
+            .spawn(move || loop {
+                let next = q.lock().unwrap_or_else(|e| e.into_inner()).pop_front();
+                let Some(i) = next else { return };
+                if tx.send((i, Prepared::build(spec_at(i), rate))).is_err() {
+                    return;
                 }
             })
             .expect("spawn songbank");
-        SongBank { rx, songs: vec![None; n + 1] }
+        SongBank { rx, songs: vec![None; CATALOGUE.len() + 1], queue }
+    }
+
+    /// A bank with no worker: the test feeds prepared songs through the
+    /// returned sender (deterministic "not ready yet" states).
+    #[cfg(test)]
+    pub fn manual(first: usize, practice_early: bool) -> (SongBank, std::sync::mpsc::Sender<(usize, Prepared)>) {
+        let (tx, rx) = channel();
+        let queue = Arc::new(Mutex::new(build_order(first, practice_early)));
+        (SongBank { rx, songs: vec![None; CATALOGUE.len() + 1], queue }, tx)
     }
 
     /// Collect finished songs (non-blocking).
     pub fn poll(&mut self) {
         while let Ok((i, p)) = self.rx.try_recv() {
-            self.songs[i] = Some(Arc::new(p));
+            if let Some(s) = self.songs.get_mut(i) {
+                *s = Some(Arc::new(p));
+            }
         }
     }
 
@@ -104,7 +133,25 @@ impl SongBank {
         self.songs.get(i).cloned().flatten()
     }
 
-    /// Block until song `i` is ready (only if the player outruns the worker).
+    /// Build song `i` next if the worker has not started it (the player
+    /// asked for it). Never blocks on the build itself.
+    pub fn prioritise(&self, i: usize) {
+        let mut q = self.queue.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(pos) = q.iter().position(|&j| j == i) {
+            q.remove(pos);
+            q.push_front(i);
+        }
+    }
+
+    /// Songs not started yet, next first.
+    #[cfg(test)]
+    pub fn queued(&self) -> Vec<usize> {
+        self.queue.lock().unwrap().iter().copied().collect()
+    }
+
+    /// Block until song `i` is ready. Tests only: the XR thread never waits
+    /// (`App` defers a start until [`SongBank::get`] has the song).
+    #[cfg(test)]
     pub fn wait(&mut self, i: usize) -> Arc<Prepared> {
         loop {
             if let Some(p) = self.get(i) {
@@ -128,7 +175,7 @@ mod tests {
 
     #[test]
     fn prepares_every_song_with_charts_and_preview_inside_the_song() {
-        let mut bank = SongBank::spawn(48_000, 2);
+        let mut bank = SongBank::spawn(48_000, 2, false);
         let first = bank.wait(2);
         assert_eq!(first.spec.id, CATALOGUE[2].id);
         for i in 0..CATALOGUE.len() {
@@ -143,5 +190,39 @@ mod tests {
         assert_eq!(p.end_frame, p.tempo.tick_to_frame(pulsefire_game::tutorial::practice_bars() * pulsefire_game::tutorial::BAR + pulsefire_game::tutorial::BAR, 48_000));
         bank.poll();
         assert_eq!(bank.ready(), CATALOGUE.len() + 1);
+    }
+
+    #[test]
+    fn build_order_puts_practice_second_until_the_tutorial_is_done_and_requests_jump_the_queue() {
+        let n = CATALOGUE.len();
+        let (bank, _tx) = SongBank::manual(3, true);
+        let q = bank.queued();
+        assert_eq!(&q[..2], &[3, PRACTICE]);
+        assert_eq!(q.len(), n + 1);
+        bank.prioritise(6);
+        assert_eq!(&bank.queued()[..3], &[6, 3, PRACTICE]);
+        bank.prioritise(PRACTICE);
+        assert_eq!(&bank.queued()[..3], &[PRACTICE, 6, 3]);
+        assert_eq!(bank.queued().len(), n + 1, "reordered, nothing lost or duplicated");
+        let (late, _tx) = SongBank::manual(0, false);
+        assert_eq!(late.queued()[0], 0);
+        assert_eq!(*late.queued().last().unwrap(), PRACTICE);
+        // Out-of-range first song is clamped, unknown requests are ignored.
+        let (b, _tx) = SongBank::manual(99, false);
+        assert_eq!(b.queued()[0], n - 1);
+        b.prioritise(99);
+        assert_eq!(b.queued().len(), n + 1);
+    }
+
+    #[test]
+    fn a_requested_song_arrives_before_the_rest_of_the_queue() {
+        // Ask for the last catalogue song right away: it should be at most
+        // second (the worker may already have started the first).
+        let mut bank = SongBank::spawn(48_000, 0, false);
+        let want = CATALOGUE.len() - 1;
+        bank.prioritise(want);
+        bank.wait(want);
+        bank.poll();
+        assert!(bank.ready() <= 2, "{} songs built before the requested one", bank.ready());
     }
 }

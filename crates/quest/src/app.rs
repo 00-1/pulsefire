@@ -178,6 +178,12 @@ pub struct App {
     pub perf: Perf,
     hud: Vec<Label>,
     hud_seq: u32,
+    /// A start (StartSong / WatchBest) waiting for its song to be prepared.
+    /// The XR thread never blocks on the bank: it draws a loading ring and
+    /// runs the command on the first frame the song is ready.
+    pending: Option<Command>,
+    /// Song select wants this song's preview once it is ready.
+    want_preview: Option<usize>,
 }
 
 impl App {
@@ -186,7 +192,7 @@ impl App {
         let mut fe = fe;
         fe.set_calibration_enabled(true, rate);
         fe.set_visible_settings(&VISIBLE_SETTINGS);
-        let bank = SongBank::spawn(rate, fe.selected_song());
+        let bank = SongBank::spawn(rate, fe.selected_song(), !fe.profile.tutorial_done);
         App {
             fe,
             bank,
@@ -202,6 +208,8 @@ impl App {
             perf: Perf::default(),
             hud: Vec::new(),
             hud_seq: u32::MAX,
+            pending: None,
+            want_preview: None,
         }
     }
 
@@ -225,6 +233,7 @@ impl App {
         self.fe.interrupt_calibration(&mut self.cmds);
         self.run_commands(host, [0.0, 1.6, 0.0]);
         self.preview = None;
+        self.want_preview = None;
         // Also cover preview loops and the fail sweep. Resume reloads
         // gameplay from paused_frame, independent of the stopped deck.
         host.post(Request { events: None, start: 0, playing: false, loop_from: None, delay_secs: None });
@@ -258,6 +267,7 @@ impl App {
 
     pub fn frame(&mut self, input: &Input, host: &mut dyn Host, scene: &mut Scene) {
         self.bank.poll();
+        self.start_when_ready(host, input.head);
         if input.menu && matches!(self.fe.screen(), Screen::Playing | Screen::Replay) {
             self.pause(host);
         }
@@ -457,6 +467,9 @@ impl App {
                     _ => None,
                 };
                 game::ambient_scene(scene, input.t, beat, &input.hands, settings.flag(Key::ReduceMotion));
+                if self.pending.is_some() && matches!(self.fe.screen(), Screen::Playing | Screen::Replay) {
+                    self.loading_ring(input.head, input.t, scene);
+                }
             }
         }
         if self.fe.screen() != Screen::Playing {
@@ -533,6 +546,46 @@ impl App {
         }
     }
 
+    /// Run a deferred start once its song is prepared, if the screen still
+    /// wants it (a pause holds it; Quit/Stop cancel it). Also starts a song
+    /// select preview that was asked for before its song was ready.
+    fn start_when_ready(&mut self, host: &mut dyn Host, head: [f32; 3]) {
+        let want = match self.pending {
+            Some(Command::StartSong { song, .. }) => {
+                let tut = pulsefire_audio::song::CATALOGUE.get(song).is_some_and(|s| s.tutorial);
+                Some((if tut { songbank::PRACTICE } else { song }, Screen::Playing))
+            }
+            Some(Command::WatchBest { song, .. }) => Some((song, Screen::Replay)),
+            _ => None,
+        };
+        if let Some((i, screen)) = want {
+            if self.bank.get(i).is_some() && self.fe.screen() == screen {
+                if let Some(c) = self.pending.take() {
+                    self.command(c, host, head);
+                    self.run_commands(host, head);
+                }
+            }
+        }
+        if let Some(i) = self.want_preview {
+            if self.bank.get(i).is_some() && self.fe.screen() == Screen::SongSelect && self.run.is_none() {
+                self.command(Command::Preview(Some(i)), host, head);
+            }
+        }
+    }
+
+    /// Waiting for a song: a slow ring of eight cubes 3 m ahead at eye
+    /// height, one lit cube circling (no text).
+    fn loading_ring(&self, head: [f32; 3], t: f64, scene: &mut Scene) {
+        const N: usize = 8;
+        let lit = ((t * 8.0) as usize) % N;
+        for i in 0..N {
+            let a = i as f32 / N as f32 * std::f32::consts::TAU;
+            let pos = [head[0] + 0.12 * a.sin(), head[1] + 0.12 * a.cos(), head[2] - 3.0];
+            let (size, c) = if i == lit { (0.022, [0.4, 0.9, 1.0, 1.0]) } else { (0.014, [0.2, 0.3, 0.4, 1.0]) };
+            scene.push(MeshId::Cube, pos, [size; 3], crate::math::QUAT_ID, c);
+        }
+    }
+
     fn run_commands(&mut self, host: &mut dyn Host, head: [f32; 3]) {
         let mut guard = 0;
         while !self.cmds.is_empty() && guard < 8 {
@@ -547,15 +600,23 @@ impl App {
     fn command(&mut self, c: Command, host: &mut dyn Host, head: [f32; 3]) {
         match c {
             Command::StartSong { song, difficulty, no_fail } => {
-                self.perf.reset_judgements();
+                self.pending = None;
                 let is_tutorial = pulsefire_audio::song::CATALOGUE.get(song).is_some_and(|s| s.tutorial);
+                let Some(ready) = self.bank.get(if is_tutorial { songbank::PRACTICE } else { song }) else {
+                    // Not prepared yet (the player outran the worker): build it next and start later.
+                    self.bank.prioritise(if is_tutorial { songbank::PRACTICE } else { song });
+                    self.run = None;
+                    self.pending = Some(Command::StartSong { song, difficulty, no_fail });
+                    return;
+                };
+                self.perf.reset_judgements();
                 let (prep, mut play, tut) = if is_tutorial {
-                    let prep = self.bank.wait(songbank::PRACTICE);
+                    let prep = ready;
                     let t = Tutorial::new();
                     let play = Play::with_arena(&t.chart(TUTORIAL_FIRST_BAR), self.rate, arena_of(&self.fe.profile, head));
                     (prep, play, Some(t))
                 } else {
-                    let prep = self.bank.wait(song);
+                    let prep = ready;
                     let play = Play::with_arena(prep.chart(difficulty), self.rate, arena_of(&self.fe.profile, head));
                     (prep, play, None)
                 };
@@ -591,8 +652,14 @@ impl App {
                 }
             }
             Command::WatchBest { song, difficulty } => {
+                self.pending = None;
+                let Some(prep) = self.bank.get(song) else {
+                    self.bank.prioritise(song);
+                    self.run = None;
+                    self.pending = Some(Command::WatchBest { song, difficulty });
+                    return;
+                };
                 let name = pulsefire_game::profile::replay_file(self.fe.songs[song].id, difficulty);
-                let prep = self.bank.wait(song);
                 let replay = host.load_replay(&name).map(|b| pulsefire_core::replay::Replay::from_bytes(&b));
                 match replay {
                     // The charter is deterministic; a different hash means the chart changed since.
@@ -634,16 +701,23 @@ impl App {
             }
             Command::StopReplay => {
                 self.run = None;
+                self.pending = None;
                 host.post(Request { events: None, start: 0, playing: false, loop_from: None, delay_secs: None });
                 host.lowpass(20_000.0, 100.0);
             }
             Command::QuitSong => {
                 self.run = None;
+                self.pending = None;
                 host.post(Request { events: None, start: 0, playing: false, loop_from: None, delay_secs: None });
                 host.lowpass(20_000.0, 100.0);
             }
             Command::SaveProfile => host.save_profile(&self.fe.profile),
             Command::Preview(Some(i)) => {
+                self.want_preview = None;
+                if self.bank.get(i).is_none() {
+                    self.bank.prioritise(i);
+                    self.want_preview = Some(i);
+                }
                 if let Some(p) = self.bank.get(i) {
                     let gen = host.post(Request {
                         events: Some(p.events.clone()),
@@ -657,6 +731,7 @@ impl App {
                 }
             }
             Command::Preview(None) => {
+                self.want_preview = None;
                 if self.run.is_none() {
                     host.post(Request { events: None, start: 0, playing: false, loop_from: None, delay_secs: None });
                 }
@@ -779,7 +854,17 @@ mod tests {
     }
 
     impl Rig {
+        /// A rig whose song bank has every song ready (deterministic starts).
         fn new() -> Rig {
+            let mut rig = Rig::cold();
+            for i in 0..=songbank::PRACTICE {
+                rig.app.bank.wait(i);
+            }
+            rig
+        }
+
+        /// A rig straight after launch: the bank is still preparing songs.
+        fn cold() -> Rig {
             let transport = Arc::new(Transport::default());
             let deck = Deck::new(Mixer::new(RATE, Arc::new(SfxQueue::new())), transport.clone());
             Rig {
@@ -924,10 +1009,65 @@ mod tests {
     }
 
     #[test]
+    fn starts_wait_for_the_song_bank_without_blocking_the_frame() {
+        use pulsefire_game::Act;
+        let mut rig = Rig::cold();
+        let (bank, tx) = SongBank::manual(rig.app.fe.selected_song(), true);
+        rig.app.bank = bank;
+        rig.press(Act::Tutorial);
+        rig.step(&[], None, false);
+        assert_eq!(rig.app.screen(), Screen::Playing);
+        assert!(rig.app.run.is_none(), "practice track not prepared: nothing to play yet");
+        assert_eq!(rig.app.bank.queued()[0], songbank::PRACTICE, "the requested song is built next");
+        let ring = |rig: &Rig| rig.scene.lists[MeshId::Cube as usize].iter().filter(|i| (i.pos[2] + 3.0).abs() < 1e-4).count();
+        assert_eq!(ring(&rig), 8, "loading ring drawn while waiting");
+        for _ in 0..30 {
+            rig.step(&[], None, false);
+        }
+        assert!(rig.app.run.is_none());
+        assert!(!rig.host.deck.mixer.playing(), "silent while loading");
+
+        // A pause while loading holds the start until Resume.
+        rig.app.pause(&mut rig.host);
+        assert_eq!(rig.app.screen(), Screen::Paused);
+        tx.send((songbank::PRACTICE, Prepared::build(tutorial::practice_spec(), RATE))).unwrap();
+        for _ in 0..3 {
+            rig.step(&[], None, false);
+        }
+        assert!(rig.app.run.is_none(), "paused: start held");
+        rig.press(Act::Resume);
+        rig.step(&[], None, false);
+        let r = rig.app.run.as_ref().expect("started once ready");
+        assert!(r.tutorial.is_some());
+        assert_eq!(ring(&rig), 0, "ring gone once playing");
+        for _ in 0..90 * 12 {
+            let (shots, aim) = rig.shots_for_due_notes();
+            rig.step(&shots, aim, false);
+        }
+        let sc = &rig.app.run.as_ref().unwrap().play.score;
+        assert!(sc.perfect > 3 && sc.miss == 0, "deferred start plays on the audio clock: {} perfect, {} miss", sc.perfect, sc.miss);
+
+        // Quit, then song select asks for a preview of a song that is not ready.
+        rig.app.pause(&mut rig.host);
+        rig.press(Act::QuitSong);
+        rig.step(&[], None, false);
+        assert_eq!(rig.app.screen(), Screen::SongSelect);
+        let sel = rig.app.fe.selected_song();
+        assert_eq!(rig.app.want_preview, Some(sel));
+        assert!(rig.app.preview.is_none());
+        assert_eq!(rig.app.bank.queued()[0], sel);
+        tx.send((sel, Prepared::build(pulsefire_audio::song::CATALOGUE[sel], RATE))).unwrap();
+        rig.step(&[], None, false);
+        assert!(rig.app.preview.is_some(), "preview starts once its song is ready");
+        assert_eq!(rig.app.want_preview, None);
+        rig.step(&[], None, false);
+        assert!(rig.host.deck.mixer.playing());
+    }
+
+    #[test]
     fn interruption_stops_preview_and_discards_partial_calibration() {
         use pulsefire_game::Act;
         let mut rig = Rig::new();
-        rig.app.bank.wait(1);
         rig.press(Act::Play);
         rig.step(&[], None, false);
         assert!(rig.host.deck.mixer.playing());
