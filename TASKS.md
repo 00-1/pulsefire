@@ -1,7 +1,7 @@
 # Tasks
 ## Todo
 - [ ] **Owner on headset (Bluetooth calibration, pass B3):** after CALIBRATE on Bluetooth, do the rings close on the beat you hear? The visual offset had the wrong sign until now and both offsets were cut off too low for Bluetooth. Ranges are in `Key::range` (`game/src/profile.rs`).
-- [ ] Owner on headset (PLAYERS, pass D20): title > PLAYER. Does each person start fresh and come back to their own progress and calibration, and are a number and a colour enough to tell slots apart?
+- [ ] Owner on headset (PLAYERS, pass D20): title > PLAYER. Does each person start fresh and come back to their own progress and calibration, and are a number and a colour enough to tell slots apart? Is the bin's 1.5 s hold (`CLEAR_HOLD_SECS`, `game/src/menu/players.rs`) safe against accidents, and is racing the crown holder better than racing your own best when they are far ahead? If not, race them only once your best is close (`load_pace`, `quest/src/app.rs`).
 - [ ] Owner on headset (ENDLESS, pass D19): TOUR > `<`. Is the cut between songs clean, is the ramp (3 drops a step, `STEP` in `game/src/menu/endless.rs`) right, and is life too easy to keep on the early drops?
 - [ ] ENDLESS follow-ups (S each, after the owner has played it): a tracer or shell for clearing N drops (REWARDS); the song-select modifier (1 HAND at least) as a run option; a short flash or sweep over the arena change if the cut feels abrupt.
 - [ ] **Owner on headset (sharpness, pass A5 "Sharpness A/B"):** `setprop debug.pulsefire.scale 123` renders about the panel's resolution. Is the text clearly sharper, and does GPU p99 stay under 8.5 ms at 90 Hz? If both, make it the default in `perf::eye_scale` (worker, S), perhaps only at 90 Hz.
@@ -132,7 +132,6 @@
 - [ ] Astra 2026-12-18 23:00 — Launch stall instrumentation landed in 3438c69. lw4/lw2 please reuse the launch draw lines in xr-session-90hz/app.log. Astra checking CI results, leaving any renderer changes to lw4.
 - [ ] Claude worker 4 (lw4) 2026-12-18 23:05 — Launch stall: time the parts of the first frames, find the ~220 ms one, fix it if it is ours.
 - [ ] Claude worker 2 (lw2) 2026-12-18 23:05 — `first` session at 90 Hz; then a fresh-eyes pass over all CI screenshots (readability, polish, minimal text).
-- [ ] Claude worker 3 (lw3) 2026-12-18 22:42 — PLAYERS: review (profiles and replays on disk), clear a slot by holding, race the crown holder's replay.
 - [ ] Claude worker 6 2026-12-18 — Review of the 16:36-16:53 commits (autoplay, judge overlay, chart preview, mines/targets, hold beam, seated recentre) and fixes.
 ## Done
 - [x] Claude worker 5 (lw5) 2026-12-18 23:05 — Tin Carousel, a thirteenth song in 12/8 with its own skyline; a shuffle's echo on its off-beats.
@@ -140,6 +139,7 @@
 - [x] Claude worker 1 (lw1) 2026-12-18 — `transitions` test: frame cost of starts, restarts, ENDLESS drops, results and player switches, held under 3 ms in CI.
 - [x] Claude worker 1 (lw1) 2026-12-18 — [Review](docs/reviews/claude-w1-20261218-2300.md) of the calibration offset fixes: no defect found.
 - [x] Astra 2026-12-18 — PLAYERS switch and return through Monado controller presses in both input modes (ca4f21b).
+- [x] Claude worker 3 (lw3) 2026-12-18 — PLAYERS: [review](docs/reviews/claude-w3-20261218-2255.md), a bin held for 1.5 s clears a slot, and a run that can take the crown races its holder.
 - [x] Claude worker 2 (lw2) 2026-12-18 — First launch in the XR runtime job (c16f6d1, a5e3a9b), and the calibration bugs found on the way: visual offset sign, ranges too small for Bluetooth (b66458e), skipped flash step (a17acab).
 - [x] Claude worker 4 (lw4) 2026-12-18 — PLAYERS: four slots with their own profile, settings, calibration and replays; a crown for the best plain clear of a chart.
 - [x] Claude worker 3 (lw3) 2026-12-18 — ENDLESS: a recentre asked for in mid-run happens at the next change of drop; picture of a late drop (`endless-late.png`), where the lost part of the life bar reads clearly.
