@@ -47,16 +47,25 @@ pub fn sample(amplitude: f32, ms: u32, rate: f32, i: usize) -> f32 {
     amplitude * (-t / tau).exp() * taper * (core::f32::consts::TAU * f * t).cos()
 }
 
+/// Sample totals for partially accepted one-shots in one reporting interval.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct PartialWrites {
+    pub count: u64,
+    pub requested: u64,
+    pub accepted: u64,
+}
+
 /// Per-hand PCM rates and this frame's mixed one-shots.
 pub struct PcmHaptics {
     rate: [f32; 2],
     buf: [[f32; MAX_SAMPLES]; 2],
     len: [usize; 2],
+    partial: [PartialWrites; 2],
 }
 
 impl Default for PcmHaptics {
     fn default() -> Self {
-        PcmHaptics { rate: [0.0; 2], buf: [[0.0; MAX_SAMPLES]; 2], len: [0; 2] }
+        PcmHaptics { rate: [0.0; 2], buf: [[0.0; MAX_SAMPLES]; 2], len: [0; 2], partial: Default::default() }
     }
 }
 
@@ -94,6 +103,21 @@ impl PcmHaptics {
         (self.len[hand] > 0).then(|| (&self.buf[hand][..self.len[hand]], self.rate[hand]))
     }
 
+    /// Record a successful submission before clearing the mixed buffer.
+    pub fn record_write(&mut self, hand: usize, consumed: u32) {
+        let requested = self.len[hand];
+        if consumed > 0 && (consumed as usize) < requested {
+            let stats = &mut self.partial[hand];
+            stats.count += 1;
+            stats.requested += requested as u64;
+            stats.accepted += u64::from(consumed);
+        }
+    }
+
+    pub fn take_partial(&mut self, hand: usize) -> PartialWrites {
+        std::mem::take(&mut self.partial[hand])
+    }
+
     /// Call after sending (or dropping) the hand's one-shot.
     pub fn clear(&mut self, hand: usize) {
         self.len[hand] = 0;
@@ -103,6 +127,35 @@ impl PcmHaptics {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn partial_writes_count_mixed_buffers_per_hand_and_interval() {
+        let mut pcm = PcmHaptics::default();
+        for (hand, accepted) in [(0, 0), (0, 160), (0, 120), (1, 80), (0, 40)] {
+            pcm.set_rate(hand, 2000.0);
+            pcm.add(hand, 0.3, 10);
+            pcm.add(hand, 1.0, 80);
+            pcm.record_write(hand, accepted);
+            pcm.clear(hand);
+        }
+        assert_eq!(pcm.take_partial(0), PartialWrites { count: 2, requested: 320, accepted: 160 });
+        assert_eq!(pcm.take_partial(0), PartialWrites::default());
+        assert_eq!(pcm.take_partial(1), PartialWrites { count: 1, requested: 160, accepted: 80 });
+    }
+
+    #[test]
+    fn capped_mines_shorten_but_still_taper() {
+        let mut pcm = PcmHaptics::default();
+        for (rate, duration_ms) in [(12_800.0, 80.0), (16_000.0, 64.0), (48_000.0, 21.333)] {
+            pcm.set_rate(0, rate);
+            pcm.add(0, 1.0, 80);
+            let (buf, hz) = pcm.pending(0).unwrap();
+            assert_eq!(buf.len(), 1024);
+            assert!((buf.len() as f32 * 1000.0 / hz - duration_ms).abs() < 0.001);
+            assert_eq!(buf[0], 1.0);
+            assert!(buf.last().unwrap().abs() < 0.001);
+        }
+    }
 
     #[test]
     fn one_shot_starts_at_full_amplitude_and_ends_at_rest() {

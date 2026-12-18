@@ -918,6 +918,13 @@ unsafe fn run_vulkan(
             perf_at = Instant::now();
             let facts: Option<AudioFacts> = audio.as_ref().map(|a| a.facts());
             log::info!("{}", game.perf.tick(facts).log_line());
+            for (h, hand) in ["L", "R"].into_iter().enumerate() {
+                let stats = pcm.take_partial(h);
+                if stats.count > 0 {
+                    log::info!("haptic pcm {hand} partial {} requested {} accepted {} samples",
+                        stats.count, stats.requested, stats.accepted);
+                }
+            }
             if let Some(m) = &meta {
                 log::info!("{}", m.line(&session));
             }
@@ -1353,6 +1360,8 @@ fn send_pcm(session: &xr::Session<xr::Vulkan>, hands: &Hands, pcm: &mut PcmHapti
                 let _ = hands.haptic.apply_feedback(session, hands.paths[h], &buzz);
                 log::warn!("haptic pcm hand {h}: {result:?}, consumed {consumed}, switching to buzz");
                 pcm.set_rate(h, 0.0);
+            } else {
+                pcm.record_write(h, consumed);
             }
         }
         pcm.clear(h);
