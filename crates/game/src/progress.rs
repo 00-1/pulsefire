@@ -258,17 +258,23 @@ pub fn record_result(p: &mut Profile, songs: &[SongInfo], r: &RunResult) -> Prog
             // replay, nor re-lock Expert). Otherwise the higher score wins,
             // but an NF run never replaces a record played without it.
             let real = |cleared: bool, nf: bool| cleared && !nf;
-            let better = match (real(r.cleared(), r.no_fail), real(old.grade != Grade::F, old.no_fail)) {
+            let (new_real, old_real) = (real(r.cleared(), r.no_fail), real(old.grade != Grade::F, old.no_fail));
+            let better = match (new_real, old_real) {
                 (true, false) => true,
                 (false, true) => false,
                 _ => r.score > old.score && (!r.no_fail || old.no_fail),
             };
             if better {
                 new_best = true;
+                // Between two clears, best grade and accuracy are kept
+                // separately from best score (GAME_DESIGN §7): a higher
+                // score at a lower grade (x8 streak of Goods) must not
+                // lower the grade or re-lock Expert.
+                let keep = new_real && old_real;
                 old.chart_hash = r.chart_hash;
                 old.score = r.score;
-                old.acc_bp = r.acc_bp;
-                old.grade = r.grade;
+                old.acc_bp = if keep { old.acc_bp.max(r.acc_bp) } else { r.acc_bp };
+                old.grade = if keep { old.grade.max(r.grade) } else { r.grade };
                 old.no_fail = r.no_fail;
             }
         }
@@ -384,6 +390,12 @@ pub(crate) mod tests {
         assert!(difficulty_unlocked(&p, &songs[1], Difficulty::Expert));
         // A higher-scoring clear still replaces it.
         assert!(record_result(&mut p, &songs, &run(1, Difficulty::Hard, Grade::B, 500_000, false)).new_best);
+        // A higher score at a lower grade (a long streak of Goods) is the new
+        // best score, but the best grade stays B and Expert stays open.
+        assert!(record_result(&mut p, &songs, &run(1, Difficulty::Hard, Grade::D, 550_000, false)).new_best);
+        let r = p.record("glasswork", Difficulty::Hard).unwrap();
+        assert_eq!((r.score, r.grade), (550_000, Grade::B));
+        assert!(difficulty_unlocked(&p, &songs[1], Difficulty::Expert), "a clear never re-locks Expert");
 
         // First attempt fails with a high score; a lower-scoring clear replaces it and opens Expert.
         let mut p = Profile::default();
