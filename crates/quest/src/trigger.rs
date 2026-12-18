@@ -91,7 +91,9 @@ pub fn sane_time(t: i64, prev_sync: Option<i64>, sync: i64) -> (i64, bool) {
         Some(p) if p <= sync => p - EDGE_SLACK_NS,
         _ => sync - 2 * EDGE_SLACK_NS,
     };
-    let c = t.clamp(lo, sync);
+    // Poll time is the observation we actually have. Backdating an
+    // unknown edge to lo would add a systematic early bias.
+    let c = if t == 0 || t < lo || t > sync { sync } else { t };
     (c, c != t)
 }
 
@@ -154,13 +156,16 @@ mod tests {
         assert_eq!(sane_time(1_005 * MS, prev, now), (1_005 * MS, false));
         assert_eq!(sane_time(980 * MS, prev, now), (980 * MS, false));
         // Unset (0), stale or future times are pulled into the interval.
-        assert_eq!(sane_time(0, prev, now), (950 * MS, true));
+        assert_eq!(sane_time(0, prev, now), (now, true));
         assert_eq!(sane_time(2_000 * MS, prev, now), (now, true));
+        assert_eq!(sane_time(949 * MS, prev, now), (now, true));
+        assert_eq!(sane_time(950 * MS, prev, now), (950 * MS, false));
+        assert_eq!(sane_time(0, None, 10 * MS), (10 * MS, true));
         // First sync, or a previous sync after this one: a 100 ms window.
-        assert_eq!(sane_time(0, None, now), (911 * MS, true));
-        assert_eq!(sane_time(0, Some(now + 1), now), (911 * MS, true));
+        assert_eq!(sane_time(0, None, now), (now, true));
+        assert_eq!(sane_time(0, Some(now + 1), now), (now, true));
         let (e, n) = Edges { press: Some(0), release: Some(1_005 * MS) }.sane(prev, now);
-        assert_eq!((e.press, e.release, n), (Some(950 * MS), Some(1_005 * MS), 1));
+        assert_eq!((e.press, e.release, n), (Some(now), Some(1_005 * MS), 1));
         assert_eq!(Edges::default().sane(prev, now), (Edges::default(), 0));
     }
 

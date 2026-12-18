@@ -697,6 +697,7 @@ unsafe fn run_vulkan(
         let mut edges = [None; 2];
         let mut releases = [None; 2];
         if lc.take_gate_reset() {
+            last_sync_xr = None;
             hands.gates = Default::default();
         }
         let fire = FireMode::from_setting(game.fe.profile.settings.get(Key::FireButton));
