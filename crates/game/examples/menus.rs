@@ -46,6 +46,9 @@ impl Shots {
         for _ in 0..120 {
             self.frame(input);
         }
+        self.snap(name);
+    }
+    fn snap(&self, name: &str) {
         let mut quads = Vec::new();
         self.fe.build(&mut quads);
         let l = self.fe.layout();
@@ -321,6 +324,14 @@ fn main() {
     s.shot("26-title-players", Some(Act::Players));
     s.click(Act::Players);
     s.shot("27-players", Some(Act::Player(1)));
+    // Its bin, two thirds of the way through the hold.
+    let mut hold = s.aim(Act::ClearPlayer(1));
+    (hold.trigger_down[1], hold.trigger_held[1]) = (true, true);
+    s.frame(hold);
+    hold.trigger_down[1] = false;
+    (0..89).for_each(|_| s.frame(hold));
+    s.snap("27-players-hold");
+    s.frame(MenuInput::default());
     s.click(Act::Back);
     s.click(Act::Records);
     let glasswork = s.fe.songs.iter().position(|x| x.id == "glasswork").expect("glasswork");

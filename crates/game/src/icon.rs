@@ -53,22 +53,25 @@ pub enum Icon {
     Endless,
     /// Best of the players on this headset.
     Crown,
+    /// Waste bin.
+    Bin,
 }
 
 impl Icon {
     /// Every icon (tests, review sheet).
-    pub const ALL: [Icon; 39] = [
+    pub const ALL: [Icon; 40] = [
         Icon::Play, Icon::Loop, Icon::Retry, Icon::Songs, Icon::Gear, Icon::Target, Icon::Pulse, Icon::Back, Icon::Quit,
         Icon::Skip, Icon::Check, Icon::Heart, Icon::Clock, Icon::Section, Icon::Bot, Icon::Replay, Icon::Trigger, Icon::Eye,
         Icon::Person, Icon::Speaker, Icon::Bars(1), Icon::Bars(2), Icon::Bars(3), Icon::Bars(4), Icon::Chain, Icon::Mine, Icon::Stray,
         Icon::Mods, Icon::Mirror, Icon::Fade, Icon::OneLife, Icon::Tour, Icon::Daily, Icon::Medal,
-        Icon::Records, Icon::Gift, Icon::OneHand, Icon::Endless, Icon::Crown,
+        Icon::Records, Icon::Gift, Icon::OneHand, Icon::Endless, Icon::Crown, Icon::Bin,
     ];
 
     /// Rows top to bottom, `#` is ink.
     fn rows(self) -> [&'static str; SIZE as usize] {
         match self {
             Icon::Crown => [".........", "....#....", "#...#...#", "##.###.##", "#########", "#########", "#########", ".........", "#########"],
+            Icon::Bin => ["...###...", "#########", ".........", ".#######.", ".#.#.#.#.", ".#.#.#.#.", ".#.#.#.#.", ".#.#.#.#.", ".#######."],
             Icon::Medal => ["##.....##", ".##...##.", "..##.##..", "...###...", "..#####..", ".##...##.", ".##.#.##.", ".##...##.", "..#####.."],
             Icon::Endless => [".........", ".........", ".##...##.", "#..#.#..#", "#...#...#", "#..#.#..#", ".##...##.", ".........", "........."],
             Icon::OneHand => ["....#....", "..#.#.#..", "..#.#.#.#", "..#.#.#.#", "#.#######", "#########", ".########", "..######.", "...####.."],

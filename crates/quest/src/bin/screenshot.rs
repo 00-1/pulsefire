@@ -281,6 +281,24 @@ fn app_screens(cam: &mut Camera, out: &Path) {
         d.press(Act::NextSong);
         d.idle(1);
     }
+    // The second player on a chart whose crown the first holds: their run is
+    // raced, underlined in their colour.
+    let mut slots = [(); pulsefire_game::menu::players::PLAYERS].map(|_| pulsefire_game::Profile::default());
+    slots[0] = d.app.fe.profile.clone();
+    d.app.fe.set_players(1, slots.clone());
+    d.press(Act::Start);
+    d.idle(1);
+    std::thread::sleep(std::time::Duration::from_millis(500)); // the pace worker
+    d.bot_until(S * 20, |_| false);
+    d.idle(S * 2);
+    d.bot_until(S * 3, |_| false);
+    cam.app(&d, out, "app-pace-crown", Screen::Playing);
+    d.app.pause(&mut d.host);
+    d.idle(2);
+    d.press(Act::QuitSong);
+    d.idle(1);
+    d.app.fe.set_players(0, slots);
+    d.idle(1);
 
     // Section practice: DROP 1 looped; after one pass the LOOP 2 marker
     // and the first pass's accuracy sit above the score.

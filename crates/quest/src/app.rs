@@ -33,6 +33,7 @@ use crate::songbank::{self, Prepared, SongBank};
 use crate::perf::{Perf, ERR_TICKS};
 use crate::transport::Request;
 use pulsefire_core::judge::{Arena, Judgement, Part};
+use pulsefire_game::menu::players::PLAYER_COLOURS;
 use pulsefire_game::ui::{self as gui, Align, Label, PanelPose};
 
 /// Beats of count-in before song frame 0 and before a resume point.
@@ -193,6 +194,8 @@ pub trait Host {
     fn save_profile(&mut self, player: usize, p: &Profile);
     /// Slot `player` is the one to start with next time.
     fn player_changed(&mut self, _player: usize) {}
+    /// Delete slot `player`'s profile and replays, also any still being saved.
+    fn clear_player(&mut self, _player: usize) {}
     fn volumes(&mut self, music: f32, sfx: f32);
     fn lowpass(&mut self, hz: f32, ms: f32);
     /// Request a display refresh rate (the host picks the nearest supported
@@ -258,15 +261,17 @@ struct ReplayLoad {
 /// on disk yet) is tried before the saved file. None unless a replay scores
 /// exactly the recorded best: a stale file would race the wrong run.
 fn best_pace(last: Option<Replay>, read: ReplayReader, prep: &Prepared, diff: Difficulty, rate: u32, best: u64) -> Option<Pace> {
-    let race = |mut r: Replay| {
-        let chart = prep.replay_chart(diff, &r.header);
-        if r.header.rate != rate {
-            return None;
-        }
-        r.resolve_rules(&chart, best).ok()?;
-        PaceLine::of(&r, &chart).ok().map(Pace::new).filter(|p| p.best_total() == best)
-    };
+    let race = |r: Replay| pace_of(r, prep, diff, rate, best);
     last.and_then(race).or_else(|| race(Replay::from_bytes(&read()?).ok()?))
+}
+
+fn pace_of(mut r: Replay, prep: &Prepared, diff: Difficulty, rate: u32, best: u64) -> Option<Pace> {
+    let chart = prep.replay_chart(diff, &r.header);
+    if r.header.rate != rate {
+        return None;
+    }
+    r.resolve_rules(&chart, best).ok()?;
+    PaceLine::of(&r, &chart).ok().map(Pace::new).filter(|p| p.best_total() == best)
 }
 
 /// Performance HUD panel above the left controller (GAME_DESIGN §10).
@@ -305,6 +310,8 @@ pub struct Input<'a> {
     pub releases: [Option<i64>; 2],
     pub stick: [f32; 2],
     pub confirm: bool,
+    /// A/X down, from either hand.
+    pub confirm_held: bool,
     pub back: bool,
     /// Menu button: pause while playing.
     pub menu: bool,
@@ -607,7 +614,7 @@ pub struct App {
     /// WatchBest waiting for its file (dropped to cancel).
     replay_load: Option<ReplayLoad>,
     /// The best run's pace for the run in progress, on its way from a worker.
-    pace_load: Option<std::sync::mpsc::Receiver<Option<Pace>>>,
+    pace_load: Option<std::sync::mpsc::Receiver<Option<(Pace, Option<usize>)>>>,
     preview: Option<(u32, Arc<Prepared>)>,
     cal_gen: Option<u32>,
     cal_keep: Vec<Arc<[pulsefire_audio::mixer::FrameEvent]>>,
@@ -1001,7 +1008,7 @@ impl App {
 
         // Menus.
         if self.fe.screen() != Screen::Playing {
-            let mut mi = MenuInput { trigger_held: input.held, stick: input.stick, confirm: input.confirm, back: input.back, ..Default::default() }
+            let mut mi = MenuInput { trigger_held: input.held, stick: input.stick, confirm: input.confirm, confirm_held: input.confirm_held, back: input.back, ..Default::default() }
                 .with_hands(&input.hands);
             for s in input.shots {
                 mi.trigger_down[s.hand] = true;
@@ -1605,12 +1612,18 @@ impl App {
         }
     }
 
-    /// Read the player's best run of the chart being started and play it
-    /// back on a worker, for the live difference beside the score. It lands
-    /// during the count-in; a run without a usable replay just has none.
-    fn load_pace(&mut self, song: usize, diff: Difficulty, prep: &Arc<Prepared>, host: &mut dyn Host) {
+    /// Read the run to race and play it back on a worker, for the live
+    /// difference beside the score: the crown holder's when this run could
+    /// take the crown, else (or if theirs cannot be played) the player's own
+    /// best. It lands during the count-in; a run without a usable replay just
+    /// has none.
+    fn load_pace(&mut self, song: usize, diff: Difficulty, crown: bool, prep: &Arc<Prepared>, host: &mut dyn Host) {
         let id = self.fe.songs[song].id;
-        let Some(best) = self.fe.profile.record(id, diff).map(|r| r.score).filter(|&s| s > 0) else { return };
+        let rival = self.fe.rival(id, diff).filter(|_| crown).map(|r| (r.player, r.score, host.replay_reader(&r.replay)));
+        let best = self.fe.profile.record(id, diff).map(|r| r.score).filter(|&s| s > 0);
+        if rival.is_none() && best.is_none() {
+            return;
+        }
         let last = self.last_run.as_ref().filter(|l| !l.auto && l.song == song && l.diff == diff);
         let last = last.map(|l| (l.replay.header.clone(), l.replay.inputs.clone()));
         let read = host.replay_reader(&self.fe.replay_file(id, diff));
@@ -1618,9 +1631,17 @@ impl App {
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
         let spawned = std::thread::Builder::new().name("pace-load".into()).spawn(move || {
             let t0 = std::time::Instant::now();
-            let last = last.map(|(header, inputs)| Replay { header, inputs: (*inputs).clone(), poses: Vec::new() });
-            let pace = best_pace(last, read, &prep, diff, rate, best);
-            log::info!("best pace: {} in {:.1} ms", if pace.is_some() { "ready" } else { "none" }, t0.elapsed().as_secs_f64() * 1e3);
+            let theirs = rival.and_then(|(n, score, read)| best_pace(None, read, &prep, diff, rate, score).map(|p| (p, Some(n))));
+            let pace = theirs.or_else(|| {
+                let last = last.map(|(header, inputs)| Replay { header, inputs: (*inputs).clone(), poses: Vec::new() });
+                best_pace(last, read, &prep, diff, rate, best?).map(|p| (p, None))
+            });
+            let whose = match &pace {
+                Some((_, Some(n))) => format!("ready (player {})", n + 1),
+                Some(_) => "ready".into(),
+                None => "none".into(),
+            };
+            log::info!("best pace: {whose} in {:.1} ms", t0.elapsed().as_secs_f64() * 1e3);
             let _ = tx.send(pace);
         });
         match spawned {
@@ -1637,8 +1658,8 @@ impl App {
         };
         self.pace_load = None;
         // Each start replaces or clears the load: it can only be this run's.
-        if let (Some(pace), Some(r)) = (got, self.run.as_mut().filter(|r| r.watch.is_none())) {
-            r.play.set_pace(pace);
+        if let (Some((pace, rival)), Some(r)) = (got, self.run.as_mut().filter(|r| r.watch.is_none())) {
+            r.play.set_pace(pace, rival.map(|n| PLAYER_COLOURS[n]));
         }
     }
 
@@ -1848,7 +1869,8 @@ impl App {
                 self.preview = None;
                 self.pace_load = None;
                 if tut.is_none() && section.is_none() && endless.is_none() && speed_pct == 100 {
-                    self.load_pace(song, difficulty, &prep, host);
+                    let crown = !no_fail && self.fe.profile.settings.get(Key::Assist) == 0;
+                    self.load_pace(song, difficulty, crown, &prep, host);
                 }
                 let kind = match (&tut, &section) {
                     _ if endless.is_some() => runlog::Kind::Endless,
@@ -2055,6 +2077,19 @@ impl App {
                 self.apply_settings(host);
                 // Whoever takes the headset may face another way.
                 self.recentre |= self.can_recentre();
+            }
+            Command::ClearPlayer(n) => {
+                if !host.saves_allowed(n) {
+                    self.cmds.push(Command::Feedback { hand: None, kind: Feedback::Denied });
+                    return;
+                }
+                log::info!("player {} cleared", n + 1);
+                self.fe.clear_player(n, &mut self.cmds);
+                host.clear_player(n);
+                if n == self.fe.player() {
+                    self.last_run = None;
+                    self.apply_settings(host);
+                }
             }
             Command::RetryAudio => host.retry_audio(),
             Command::Preview(Some(i)) => {
@@ -2291,6 +2326,7 @@ mod tests {
         /// The last profile saved and its player slot.
         saved: Option<(usize, Profile)>,
         player: Option<usize>,
+        cleared: Vec<usize>,
         volume: f32,
         replays: Vec<(String, Vec<u8>)>,
         /// When set, replay writers are kept here un-run (a save worker
@@ -2323,6 +2359,9 @@ mod tests {
         }
         fn player_changed(&mut self, player: usize) {
             self.player = Some(player);
+        }
+        fn clear_player(&mut self, player: usize) {
+            self.cleared.push(player);
         }
         fn lowpass(&mut self, _hz: f32, _ms: f32) {}
         fn audio_stalled(&mut self) {
@@ -2388,7 +2427,7 @@ mod tests {
             let deck = Deck::new(Mixer::new(RATE, Arc::new(SfxQueue::new())), transport.clone());
             Rig {
                 app: App::new(Profile::default(), RATE),
-                host: TestHost { transport, deck, cues: Vec::new(), read_only: false, saves: 0, saved: None, player: None, volume: 0.0, replays: Vec::new(), deferred: None, read_gate: None, stalls: 0, retries: 0 },
+                host: TestHost { transport, deck, cues: Vec::new(), read_only: false, saves: 0, saved: None, player: None, cleared: Vec::new(), volume: 0.0, replays: Vec::new(), deferred: None, read_gate: None, stalls: 0, retries: 0 },
                 scene: Scene::default(),
                 t_ns: 1_000_000_000,
                 buf: vec![0.0; 2 * 533],
@@ -3915,6 +3954,57 @@ mod tests {
         rig.app.command(Command::SwitchPlayer(0), &mut rig.host, [0.0, 1.6, 0.0]);
         assert_eq!(rig.host.saved.as_ref().unwrap().0, 2);
         assert_eq!(rig.app.fe.profile.settings.get(Key::MusicVolume), 70);
+    }
+
+    #[test]
+    fn clearing_the_player_in_the_headset_starts_them_over() {
+        use pulsefire_game::menu::players::PLAYERS;
+        let mut rig = Rig::new();
+        let mut slots = [(); PLAYERS].map(|_| Profile::default());
+        slots[2].settings.set(Key::MusicVolume, 30);
+        rig.app.fe.set_players(0, slots);
+        rig.app.fe.profile.settings.set(Key::MusicVolume, 70);
+        rig.app.command(Command::ClearPlayer(2), &mut rig.host, [0.0, 1.6, 0.0]);
+        assert_eq!(rig.app.fe.profile.settings.get(Key::MusicVolume), 70, "somebody else's slot");
+        rig.app.command(Command::ClearPlayer(0), &mut rig.host, [0.0, 1.6, 0.0]);
+        assert_eq!(rig.host.cleared, [2, 0]);
+        assert_eq!((rig.app.fe.player(), &rig.app.fe.profile.settings), (0, &Profile::default().settings));
+        assert_eq!(rig.app.screen(), Screen::Title);
+        rig.host.read_only = true;
+        rig.app.command(Command::ClearPlayer(0), &mut rig.host, [0.0, 1.6, 0.0]);
+        assert_eq!(rig.host.cleared, [2, 0], "a slot that must not be saved over");
+    }
+
+    #[test]
+    fn a_run_that_can_take_the_crown_races_its_holder() {
+        use pulsefire_game::Act;
+        let mut rig = Rig::new();
+        rig.app.fe.set_players(0, [(); 4].map(|_| Profile::default()));
+        rig.press(Act::Play);
+        rig.press(Act::Start);
+        let mut frames = 0;
+        while rig.app.run.is_some() && frames < 90 * 240 {
+            let (shots, aim) = rig.bot();
+            rig.step(&shots, aim, false);
+            frames += 1;
+        }
+        let best = rig.app.fe.result().unwrap().0.score;
+        rig.held = [false; 2];
+        // The second player, who has played but not this chart.
+        rig.app.command(Command::SwitchPlayer(1), &mut rig.host, [0.0, 1.6, 0.0]);
+        rig.app.fe.profile.tutorial_done = true;
+        let (song, difficulty) = (rig.app.fe.selected_song(), Difficulty::Normal);
+        let rival = rig.app.fe.rival(rig.app.fe.songs[song].id, difficulty).expect("a crown to take");
+        assert_eq!((rival.player, rival.score), (0, best));
+        for (no_fail, broken, races) in [(false, false, true), (true, false, false), (false, true, false)] {
+            if broken {
+                rig.host.replays.iter_mut().for_each(|r| r.1.truncate(9));
+            }
+            let start = Command::StartSong { song, difficulty, no_fail, speed_pct: 100, section: None };
+            rig.app.command(start, &mut rig.host, [0.0, 1.6, 0.0]);
+            let pace = rig.app.pace_load.as_ref().and_then(|rx| rx.recv_timeout(std::time::Duration::from_secs(60)).unwrap());
+            assert_eq!(pace.map(|(p, n)| (p.best_total(), n)), races.then_some((best, Some(0))), "no_fail {no_fail}, broken {broken}");
+        }
     }
 
     #[test]

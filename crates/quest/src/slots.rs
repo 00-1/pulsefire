@@ -4,7 +4,7 @@ use crate::save_order::SaveOrder;
 use pulsefire_game::menu::players::{player_file, PLAYERS};
 use pulsefire_game::{profile, Profile};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{spawn, JoinHandle};
 
 /// Number (from 1) of the slot last used.
@@ -18,6 +18,50 @@ pub struct Slots {
     /// One order per file: a newer save of another slot replaces nothing.
     profiles: Arc<[SaveOrder; PLAYERS]>,
     last: Arc<SaveOrder>,
+    replays: Arc<Replays>,
+}
+
+/// Newest write (or removal) per replay file wins, whatever order the workers
+/// run in.
+#[derive(Default)]
+struct Replays {
+    /// Tickets handed out, and the newest per file. Only held briefly: the XR
+    /// thread takes it.
+    latest: Mutex<(u64, Vec<(String, u64)>)>,
+    /// Spans each write, so a stale worker cannot land after a newer one.
+    writing: Mutex<()>,
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+impl Replays {
+    fn ticket(&self, name: &str) -> u64 {
+        let (issued, files) = &mut *lock(&self.latest);
+        *issued += 1;
+        match files.iter_mut().find(|(n, _)| n == name) {
+            Some(e) => e.1 = *issued,
+            None => files.push((name.to_string(), *issued)),
+        }
+        *issued
+    }
+
+    /// Supersedes every write asked for so far below `dir`; returns its ticket.
+    fn drop_pending(&self, dir: &str) -> u64 {
+        let (issued, files) = &mut *lock(&self.latest);
+        *issued += 1;
+        files.iter_mut().filter(|(n, _)| n.starts_with(dir)).for_each(|e| e.1 = *issued);
+        *issued
+    }
+
+    fn newer(&self, name: &str, ticket: u64) -> bool {
+        lock(&self.latest).1.iter().any(|(n, t)| n == name && *t > ticket)
+    }
+
+    fn current(&self, name: &str, ticket: u64) -> bool {
+        lock(&self.latest).1.iter().any(|(n, t)| n == name && *t == ticket)
+    }
 }
 
 /// What was on disk.
@@ -51,7 +95,7 @@ impl Slots {
                 }
             }
         }
-        let slots = Slots { dir, writable, profiles: Arc::new([const { SaveOrder::new() }; PLAYERS]), last: Arc::new(SaveOrder::new()) };
+        let slots = Slots { dir, writable, profiles: Arc::new([const { SaveOrder::new() }; PLAYERS]), last: Arc::new(SaveOrder::new()), replays: Arc::default() };
         (slots, Loaded { player, profiles, replays })
     }
 
@@ -79,6 +123,61 @@ impl Slots {
         }))
     }
 
+    /// Write a best-run replay. It is encoded on the worker, not on the XR
+    /// thread in the frame the song ended.
+    pub fn save_replay(&self, name: &str, encode: crate::app::ReplayWriter) -> JoinHandle<()> {
+        let ticket = self.replays.ticket(name);
+        let (order, name, path) = (self.replays.clone(), name.to_string(), self.path(name));
+        spawn(move || {
+            let _w = lock(&order.writing);
+            if !order.current(&name, ticket) {
+                return;
+            }
+            let t0 = std::time::Instant::now();
+            let bytes = encode();
+            log::debug!("replay encoded: {name} in {:.2} ms", t0.elapsed().as_secs_f64() * 1e3);
+            match profile::write_atomic(&path, &bytes) {
+                Ok(()) => log::info!("replay saved: {name} ({} bytes)", bytes.len()),
+                Err(e) => log::error!("replay save failed: {name}: {e}"),
+            }
+        })
+    }
+
+    /// Empties a slot. The last profile cleared stays beside the new one as
+    /// `profile.cleared` (nothing in the game reads it); its replays go.
+    /// Saves asked for before this cannot bring anything back.
+    pub fn clear(&self, player: usize) -> Option<JoinHandle<()>> {
+        if !self.writable[player] {
+            return None;
+        }
+        let ticket = self.profiles[player].ticket();
+        let replays = player_file(player, "replays/");
+        let dropped = self.replays.drop_pending(&replays);
+        let (order, files) = (self.profiles.clone(), self.replays.clone());
+        let (path, dir) = (self.path(&player_file(player, "profile.txt")), self.path(&replays));
+        Some(spawn(move || {
+            let wipe = || match std::fs::rename(&path, path.with_extension("cleared")) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+                _ => Ok(()),
+            };
+            if let Err(e) = order[player].write(ticket, wipe) {
+                log::error!("player {} not cleared: {e}", player + 1);
+                return;
+            }
+            let _w = lock(&files.writing);
+            for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+                // A new best played since the clear is kept.
+                let name = format!("{replays}{}", e.file_name().to_string_lossy());
+                if name.ends_with(".pfr") && !files.newer(&name, dropped) {
+                    if let Err(e) = std::fs::remove_file(e.path()) {
+                        log::error!("replay {name} not removed: {e}");
+                    }
+                }
+            }
+            log::info!("player {} cleared", player + 1);
+        }))
+    }
+
     /// Start with `player` next time.
     pub fn save_player(&self, player: usize) -> JoinHandle<()> {
         let ticket = self.last.ticket();
@@ -96,6 +195,40 @@ impl Slots {
 mod tests {
     use super::*;
     use pulsefire_game::Key;
+
+    #[test]
+    fn a_cleared_slot_stays_empty_whatever_was_still_being_saved() {
+        let dir = std::env::temp_dir().join(format!("pulsefire-clear-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let played = Profile { tutorial_done: true, ..Default::default() };
+        for n in 0..2 {
+            profile::save(&dir.join(player_file(n, "profile.txt")), &played).unwrap();
+            profile::write_atomic(&dir.join(player_file(n, "replays/a-easy.pfr")), b"old").unwrap();
+        }
+        profile::write_atomic(&dir.join("p4/profile.txt"), b"pulsefire-profile 99\n").unwrap();
+        let (slots, _) = Slots::open(dir.clone());
+        // A replay still being encoded when its slot is cleared.
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let slow = slots.save_replay("replays/b-easy.pfr", Box::new(move || {
+            wait.recv().unwrap();
+            b"late".to_vec()
+        }));
+        let queued = slots.save_replay("replays/c-easy.pfr", Box::new(|| b"queued".to_vec()));
+        let saving = slots.save(0, &played).unwrap();
+        let clear = slots.clear(0).unwrap();
+        // A best on the emptied slot, before the clear has run.
+        let fresh = slots.save_replay("replays/a-easy.pfr", Box::new(|| b"new".to_vec()));
+        go.send(()).unwrap();
+        [slow, queued, saving, clear, fresh].into_iter().for_each(|w| w.join().unwrap());
+        assert!(slots.clear(3).is_none(), "a newer build's profile is kept");
+
+        let (_, on_disk) = Slots::open(dir.clone());
+        assert_eq!((&on_disk.profiles[0], &on_disk.profiles[1]), (&Profile::default(), &played));
+        assert_eq!(on_disk.replays, ["replays/a-easy.pfr", "p2/replays/a-easy.pfr"]);
+        assert_eq!(std::fs::read(dir.join("replays/a-easy.pfr")).unwrap(), b"new");
+        assert_eq!(profile::load(&dir.join("profile.cleared")).0, played, "the last one cleared can be put back by hand");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn slots_survive_a_restart_apart_from_each_other() {

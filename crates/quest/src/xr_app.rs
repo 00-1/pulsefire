@@ -850,6 +850,7 @@ unsafe fn run_vulkan(
         // Input: trigger edges with the aim pose at the edge time, buttons, stick.
         shots.clear();
         let mut held = [false; 2];
+        let mut confirm_held = false;
         let (mut confirm, mut back, mut menu, mut stick) = (false, false, false, [0.0f32; 2]);
         let mut edges = [None; 2];
         let mut releases = [None; 2];
@@ -932,6 +933,11 @@ unsafe fn run_vulkan(
             // No sync this frame: the next one starts a fresh interval.
             last_sync_xr = None;
         }
+        if lc.input_live() {
+            // State of the last sync, whichever thread made it.
+            let down = |h: usize| hands.confirm.state(&session, hands.paths[h]).is_ok_and(|s| s.is_active && s.current_state);
+            confirm_held = down(0) || down(1);
+        }
         // Resolve shots in this frame's space even if historical tracking failed.
         let mut hand_poses = [HandPose::default(); 2];
         let mut aim_tracked = [false; 2];
@@ -981,6 +987,7 @@ unsafe fn run_vulkan(
                 releases,
                 stick,
                 confirm,
+                confirm_held,
                 back,
                 menu,
                 clock,
@@ -1211,36 +1218,10 @@ impl Host for XrHost<'_> {
         self.slots.save(player, p);
     }
     fn save_replay(&mut self, name: &str, encode: crate::app::ReplayWriter) {
-        // Newest replay per file wins whatever order the workers run in.
-        static LATEST: std::sync::Mutex<Vec<(String, u64)>> = std::sync::Mutex::new(Vec::new());
-        static TICKETS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let ticket = TICKETS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-        {
-            let mut l = LATEST.lock().unwrap_or_else(|e| e.into_inner());
-            match l.iter_mut().find(|(n, _)| n == name) {
-                Some(e) => e.1 = ticket,
-                None => l.push((name.to_string(), ticket)),
-            }
-        }
-        let (name, path) = (name.to_string(), self.slots.path(name));
-        std::thread::spawn(move || {
-            // WRITING spans the write so a stale worker cannot land after a
-            // newer one; LATEST is only held briefly (the XR thread takes it).
-            static WRITING: std::sync::Mutex<()> = std::sync::Mutex::new(());
-            let _w = WRITING.lock().unwrap_or_else(|e| e.into_inner());
-            let stale = LATEST.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|(n, t)| *n == name && *t != ticket);
-            if stale {
-                return;
-            }
-            // Encoded here, not on the XR thread in the frame the song ended.
-            let t0 = std::time::Instant::now();
-            let bytes = encode();
-            log::debug!("replay encoded: {name} in {:.2} ms", t0.elapsed().as_secs_f64() * 1e3);
-            match pulsefire_game::profile::write_atomic(&path, &bytes) {
-                Ok(()) => log::info!("replay saved: {name} ({} bytes)", bytes.len()),
-                Err(e) => log::error!("replay save failed: {name}: {e}"),
-            }
-        });
+        self.slots.save_replay(name, encode);
+    }
+    fn clear_player(&mut self, player: usize) {
+        self.slots.clear(player);
     }
     fn replay_reader(&mut self, name: &str) -> crate::app::ReplayReader {
         let (name, path) = (name.to_string(), self.slots.path(name));

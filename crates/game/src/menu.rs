@@ -116,6 +116,8 @@ pub enum Act {
     Players,
     /// Players: hand over to slot `n`.
     Player(u8),
+    /// Players: delete slot `n`, once held down for `CLEAR_HOLD_SECS`.
+    ClearPlayer(u8),
     PrevTour,
     NextTour,
     StartTour,
@@ -147,6 +149,8 @@ pub enum Command {
     SaveProfile,
     /// Save the running profile, then call `switch_player` with this slot.
     SwitchPlayer(usize),
+    /// Call `clear_player` with this slot and delete its files.
+    ClearPlayer(usize),
     /// Loop this song's preview (None = stop previews).
     Preview(Option<usize>),
     SettingChanged(Key),
@@ -197,6 +201,8 @@ pub struct MenuInput {
     pub stick: [f32; 2],
     /// A/X pressed this frame: activate the focused button.
     pub confirm: bool,
+    /// A/X down.
+    pub confirm_held: bool,
     /// B/Y pressed this frame.
     pub back: bool,
 }
@@ -326,6 +332,9 @@ pub struct FrontEnd {
     reward_aim: (Option<(Key, u8)>, f64),
     arena_look: Option<u8>,
     repeat: [Option<(Act, f64)>; 2],
+    /// A button being held to confirm: since when and by which trigger
+    /// (None = A/X).
+    hold: Option<(Act, f64, Option<usize>)>,
     result: Option<(RunResult, Progress)>,
     results_t0: f64,
     /// Menu time the results grade lands (end of its slam); None until the
@@ -647,6 +656,7 @@ impl FrontEnd {
             reward_aim: (None, 0.0),
             arena_look: None,
             repeat: [None; 2],
+            hold: None,
             result: None,
             results_t0: 0.0,
             grade_land: None,
@@ -943,6 +953,7 @@ impl FrontEnd {
         self.reward_aim = (None, self.t);
         self.arena_look = None;
         self.repeat = [None; 2];
+        self.hold = None;
         if was == Screen::Calibrate && s != Screen::Calibrate && streaming {
             cmds.push(Command::Calibration(CalCommand::Stop));
         }
@@ -1164,7 +1175,11 @@ impl FrontEnd {
                         if matches!(act, Act::Dec(_) | Act::Inc(_)) {
                             self.repeat[h] = Some((act, t + REPEAT_DELAY));
                         }
-                        self.activate(act, Some(hand_of(h)), cmds);
+                        if matches!(act, Act::ClearPlayer(_)) {
+                            self.start_hold(act, Some(h), cmds);
+                        } else {
+                            self.activate(act, Some(hand_of(h)), cmds);
+                        }
                     } else {
                         cmds.push(Command::Feedback { hand: Some(hand_of(h)), kind: Feedback::Denied });
                     }
@@ -1202,11 +1217,16 @@ impl FrontEnd {
                 Some(i) if self.layout.buttons[i].enabled => {
                     self.focus = Some(i);
                     let act = self.layout.buttons[i].act;
-                    self.activate(act, None, cmds);
+                    if matches!(act, Act::ClearPlayer(_)) {
+                        self.start_hold(act, None, cmds);
+                    } else {
+                        self.activate(act, None, cmds);
+                    }
                 }
                 _ => cmds.push(Command::Feedback { hand: None, kind: Feedback::Denied }),
             }
         }
+        self.run_hold(input, cmds);
         if input.back {
             let act = match self.screen {
                 Screen::SongSelect | Screen::Settings | Screen::Tour | Screen::Records | Screen::Rewards | Screen::Players => Some(Act::Back),
@@ -1633,6 +1653,7 @@ impl FrontEnd {
             Act::Players => self.go(Screen::Players, cmds),
             Act::Player(n) if usize::from(n) == self.player => self.go(Screen::Title, cmds),
             Act::Player(n) => cmds.push(Command::SwitchPlayer(n.into())),
+            Act::ClearPlayer(n) => cmds.push(Command::ClearPlayer(n.into())),
             Act::Dec(k) => self.change_setting(k, -1, cmds),
             Act::Inc(k) => self.change_setting(k, 1, cmds),
             Act::Toggle(k) => self.change_setting(k, 0, cmds),
@@ -2264,6 +2285,7 @@ impl FrontEnd {
             }
         };
         ui::render(&self.pose, &self.layout, state, out);
+        self.build_hold(out);
         if let (Screen::Calibrate, Some(c)) = (self.screen, &self.cal) {
             if let Step::Intro(stim) = &c.step {
                 // Demonstration on the 100 BPM tap tempo: the square lights,
@@ -3893,6 +3915,54 @@ mod tests {
         d.take();
         d.click(Act::Player(0));
         assert_eq!((d.take(), d.fe.screen()), (vec![], Screen::Title));
+    }
+
+    #[test]
+    fn a_slot_is_cleared_only_by_holding_its_bin() {
+        let mut d = four_players();
+        let theirs = players::player_file(1, &crate::profile::replay_file("glasswork", Difficulty::Normal));
+        let mine = d.fe.replay_file("glasswork", Difficulty::Normal);
+        d.fe.set_saved_replay(&theirs);
+        d.fe.set_saved_replay(&mine);
+        d.click(Act::Players);
+        d.frame(MenuInput::default());
+        assert!(d.fe.layout().find(Act::ClearPlayer(2)).is_none(), "nothing to clear");
+        // A press, and a hold that slips off the bin, do nothing.
+        let (bin, card) = (d.ray_at(Act::ClearPlayer(1)), d.ray_at(Act::Player(2)));
+        d.click(Act::ClearPlayer(1));
+        let hold = |ray, down| MenuInput { rays: [None, Some(ray)], trigger_down: [false, down], trigger_held: [false, true], ..Default::default() };
+        d.take();
+        d.frame(hold(bin, true));
+        for i in 0..300 {
+            d.frame(hold(if i == 60 { card } else { bin }, false));
+        }
+        assert_eq!(d.take(), vec![]);
+        // Held: once, after its time.
+        let t0 = d.t;
+        d.frame(hold(bin, true));
+        while d.fe.hold.is_some() {
+            d.frame(hold(bin, false));
+        }
+        assert!((d.t - t0 - players::CLEAR_HOLD_SECS).abs() < 0.05, "{}", d.t - t0);
+        assert_eq!(d.take(), vec![Command::ClearPlayer(1)]);
+        d.fe.clear_player(1, &mut d.cmds);
+        for _ in 0..300 {
+            d.frame(hold(bin, false));
+        }
+        assert_eq!((d.take(), d.fe.screen()), (vec![], Screen::Players));
+        assert!(d.fe.layout().find(Act::ClearPlayer(1)).is_none());
+        assert_eq!(d.fe.crown("glasswork", Difficulty::Normal), None);
+        assert_eq!(d.fe.saved_replays, vec![mine], "only theirs");
+        // With the stick and A/X, on the player's own slot: back to a first launch.
+        d.fe.focus = d.fe.layout().find(Act::ClearPlayer(0));
+        d.frame(MenuInput { confirm: true, confirm_held: true, ..Default::default() });
+        for _ in 0..200 {
+            d.frame(MenuInput { confirm_held: true, ..Default::default() });
+        }
+        assert_eq!(d.take(), vec![Command::ClearPlayer(0)]);
+        d.fe.clear_player(0, &mut d.cmds);
+        assert_eq!((d.fe.screen(), d.fe.player(), d.fe.profile.tutorial_done), (Screen::Title, 0, false));
+        assert!(d.fe.saved_replays.is_empty());
     }
 
     #[test]

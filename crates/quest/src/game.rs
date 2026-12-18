@@ -574,6 +574,8 @@ pub struct Play {
     pub aim: AimPlot,
     /// Live score difference against the player's best run of this chart.
     pace: Option<Pace>,
+    /// The raced run is another player's: their colour.
+    rival: Option<[f32; 3]>,
     pub(crate) milestone_key: u32,
     /// The song's hit pitches; None (calibration, tests) plays them untuned.
     hit_notes: Option<Arc<HitNotes>>,
@@ -633,6 +635,7 @@ impl Play {
             sections: Vec::new(),
             aim: AimPlot::default(),
             pace: None,
+            rival: None,
             milestone_key: SfxCmd::milestone_key(&chart.song),
             hit_notes: None,
             demo_fired: 0,
@@ -706,8 +709,10 @@ impl Play {
         }
     }
 
-    /// Race an earlier run: its score difference shows beside the score.
-    pub fn set_pace(&mut self, best: Pace) {
+    /// Race an earlier run: its score difference shows beside the score,
+    /// underlined in `rival`'s colour when it is another player's.
+    pub fn set_pace(&mut self, best: Pace, rival: Option<[f32; 3]>) {
+        self.rival = rival;
         let w = self.judge.windows;
         self.pace = Some(best.join(w.good + w.late_grace, self.score.score));
     }
@@ -1459,7 +1464,7 @@ impl Play {
             progress_line(scene, frame as f32 / end.max(1) as f32, base, k);
         }
         if let Some((p, d)) = self.pace.as_ref().and_then(|p| Some((p, p.delta()?))) {
-            pace_readout(scene, d, p.beaten(), base, k);
+            pace_readout(scene, d, p.beaten(), self.rival, base, k);
         }
         if let (true, Some((ms, t0))) = (self.view.show_ms, self.last_err) {
             if t - t0 < ERR_SHOW_SECS {
@@ -2132,7 +2137,7 @@ const PACE_X: f32 = 1.45;
 
 /// Best pace right of the score: a plus or minus, then the points. Green
 /// ahead, orange behind, gold once the best score itself is beaten.
-fn pace_readout(scene: &mut Scene, delta: i64, beaten: bool, base: [f32; 3], scale: f32) {
+fn pace_readout(scene: &mut Scene, delta: i64, beaten: bool, rival: Option<[f32; 3]>, base: [f32; 3], scale: f32) {
     let k = HUD_K * scale;
     let h = 0.18 * k;
     let col = match delta {
@@ -2149,6 +2154,12 @@ fn pace_readout(scene: &mut Scene, delta: i64, beaten: bool, base: [f32; 3], sca
     }
     if delta > 0 {
         scene.push(MeshId::Cube, mid, [t, len, t], QUAT_ID, col);
+    }
+    if let Some([r, g, b]) = rival {
+        // Below the digits (`h` is half their height), as wide as the sign
+        // and four of them whatever the number: it does not jitter.
+        let w = h * 0.55 * 1.6 * 5.0;
+        scene.push(MeshId::Cube, [x + w / 2.0, base[1] - h * 1.6, base[2]], [w, t, t], QUAT_ID, [r, g, b, 0.9]);
     }
     // `number` is centred: shift it so the first digit stays put.
     let n = delta.unsigned_abs().min(9_999_999);
@@ -2823,7 +2834,7 @@ mod tests {
                 hud(&mut scene, &s, base, k, 1.0, 1.0, 0.0);
                 error_readout(&mut scene, -88.0, base, k, 1.0);
                 progress_line(&mut scene, 1.0, base, k);
-                pace_readout(&mut scene, -8_888_888, false, base, k);
+                pace_readout(&mut scene, -8_888_888, false, Some([1.0; 3]), base, k);
                 let (_, row1) = pulsefire_core::chart::cell_angles(3.0, 1.0, seated);
                 let shell_low = row1.to_radians() - (r / arena.strike).atan();
                 let mut lowest = 0.0f32;
@@ -2874,7 +2885,7 @@ mod tests {
         let right = |s: &Scene| s.lists.iter().flatten().map(|i| i.pos[0] + i.scale[0] / 2.0).fold(f32::MIN, f32::max);
         let at = |d: i64| {
             let mut s = Scene::default();
-            pace_readout(&mut s, d, false, base, 1.0);
+            pace_readout(&mut s, d, false, None, base, 1.0);
             let left = s.lists.iter().flatten().map(|i| i.pos[0] - i.scale[0] / 2.0).fold(f32::MAX, f32::min);
             (left, s.lists.iter().flatten().count())
         };

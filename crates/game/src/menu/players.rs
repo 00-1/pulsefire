@@ -17,9 +17,20 @@ pub fn player_file(n: usize, name: &str) -> String {
     if n == 0 { name.to_string() } else { format!("p{}/{name}", n + 1) }
 }
 
+/// How long a slot's bin is held down before the slot is cleared.
+pub const CLEAR_HOLD_SECS: f64 = 1.5;
+
 /// Somebody has played on this profile.
 fn in_use(p: &Profile) -> bool {
     p.tutorial_done || p.calibrated || !p.records.is_empty() || p.career.secs > 0
+}
+
+/// The holder of a chart's crown, to race (`FrontEnd::rival`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rival {
+    pub player: usize,
+    pub score: u64,
+    pub replay: String,
 }
 
 impl FrontEnd {
@@ -49,6 +60,25 @@ impl FrontEnd {
         }
         let next = std::mem::take(&mut self.slots[n]);
         self.slots[self.player] = std::mem::take(&mut self.profile);
+        self.hand_over(n, next, cmds);
+    }
+
+    /// Host: empty slot `n`. The running player starts over on the title, as
+    /// on a first launch. The host deletes the files.
+    pub fn clear_player(&mut self, n: usize, cmds: &mut Vec<Command>) {
+        if n >= self.slots.len() {
+            return;
+        }
+        let replays = player_file(n, "replays/");
+        self.saved_replays.retain(|f| !f.starts_with(&replays));
+        self.slots[n] = Profile::default();
+        self.dirty = true;
+        if n == self.player {
+            self.hand_over(n, Profile::default(), cmds);
+        }
+    }
+
+    fn hand_over(&mut self, n: usize, next: Profile, cmds: &mut Vec<Command>) {
         let mut fe = FrontEnd::new(next, std::mem::take(&mut self.songs));
         fe.player = n;
         // What belongs to the host and the headset, not to the player.
@@ -70,6 +100,46 @@ impl FrontEnd {
 
     fn slot(&self, n: usize) -> &Profile {
         if n == self.player { &self.profile } else { &self.slots[n] }
+    }
+
+    pub(super) fn start_hold(&mut self, act: Act, trigger: Option<usize>, cmds: &mut Vec<Command>) {
+        self.hold = Some((act, self.t, trigger));
+        cmds.push(Command::Feedback { hand: trigger.map(hand_of), kind: Feedback::Select });
+    }
+
+    /// Goes through once held long enough; letting go or leaving the button
+    /// drops it.
+    pub(super) fn run_hold(&mut self, input: &MenuInput, cmds: &mut Vec<Command>) {
+        let Some((act, since, trigger)) = self.hold else { return };
+        let (down, on) = match trigger {
+            Some(h) => (input.trigger_held[h], self.hover[h]),
+            None => (input.confirm_held, self.focus),
+        };
+        if !down || on.and_then(|i| self.layout.buttons.get(i)).map(|b| b.act) != Some(act) {
+            self.hold = None;
+        } else if self.t - since >= CLEAR_HOLD_SECS {
+            self.hold = None;
+            // The button goes with the slot: no stale hover or focus.
+            self.focus = None;
+            self.activate(act, trigger.map(hand_of), cmds);
+        }
+    }
+
+    /// The held button fills from the left.
+    pub(super) fn build_hold(&self, out: &mut Vec<Quad>) {
+        let Some((act, since, _)) = self.hold else { return };
+        let Some(b) = self.layout.buttons.iter().find(|b| b.act == act) else { return };
+        let k = ((self.t - since) / CLEAR_HOLD_SECS).clamp(0.0, 1.0) as f32;
+        let left = b.rect.x - b.rect.hw;
+        let p = self.pose.to_world(pulsefire_core::geom::v3(left + b.rect.hw * k, b.rect.y, 0.011));
+        out.push(Quad { pos: [p.x, p.y, p.z], size: [b.rect.hw * 2.0 * k, b.rect.hh * 2.0, 0.004], rot: self.pose.quat(), colour: [ui::WARN[0], ui::WARN[1], ui::WARN[2], 0.9] });
+    }
+
+    /// Another player whose crown this run could take: their score and the
+    /// replay it came from, relative to the data directory.
+    pub fn rival(&self, song_id: &str, d: Difficulty) -> Option<Rival> {
+        let (n, score) = self.crown(song_id, d).filter(|&(n, _)| n != self.player)?;
+        Some(Rival { player: n, score, replay: player_file(n, &crate::profile::replay_file(song_id, d)) })
     }
 
     /// Who leads a chart: the slot with the highest score cleared without
@@ -108,8 +178,8 @@ impl FrontEnd {
     }
 
     pub(super) fn players_layout(&self) -> Layout<Act> {
-        let mut l = Layout::new(1.6, 1.0);
-        l.label("PLAYERS", 0.0, 0.40, ui::HEAD_PX * 1.1, Align::Centre, [1.0, 1.0, 1.0]);
+        let mut l = Layout::new(1.6, 1.08);
+        l.label("PLAYERS", 0.0, 0.43, ui::HEAD_PX * 1.1, Align::Centre, [1.0, 1.0, 1.0]);
         let crowns = self.crowns();
         for n in 0..self.slots.len() {
             let p = self.slot(n);
@@ -125,6 +195,10 @@ impl FrontEnd {
             if !used {
                 continue;
             }
+            if in_use(p) {
+                l.icon_button(Act::ClearPlayer(n as u8), Rect::new(x, -0.345, 0.2, 0.08), Icon::Bin, "", true, ButtonLook::Normal);
+                l.buttons.last_mut().expect("just pushed").accent = ui::WARN;
+            }
             l.label(format!("* {}", p.total_stars()), x, -0.03, ui::BODY_PX, Align::Centre, ui::GOLD);
             for (icon, count, y) in [(Icon::Crown, crowns[n], -0.13), (Icon::Medal, p.total_medals(), -0.22)] {
                 let c = if count > 0 { ui::GOLD } else { ui::DIM };
@@ -132,7 +206,7 @@ impl FrontEnd {
                 l.label(count.to_string(), x + 0.005, y, ui::SMALL_PX, Align::Left, c);
             }
         }
-        l.icon_button(Act::Back, Rect::new(-0.62, -0.445, 0.26, 0.08), Icon::Back, "BACK", true, ButtonLook::Normal);
+        l.icon_button(Act::Back, Rect::new(-0.62, -0.475, 0.26, 0.08), Icon::Back, "BACK", true, ButtonLook::Normal);
         l
     }
 }

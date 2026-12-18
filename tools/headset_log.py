@@ -285,7 +285,7 @@ def checks(log):
         add("D7", "PASS" if worst <= 1500 else "FAIL", f"section wrap rebuild: worst {worst:.0f} us (limit 1500)")
     else:
         add("D7", "NOT SEEN", "SECTION loop")
-    seen("pace", "D13", "best pace loaded (ms)", lambda g: g[0] == "ready", "LOOK")
+    seen("pace", "D13", "best pace loaded (ms)", lambda g: g[0].startswith("ready"), "LOOK")
     never("unplayable", "D6", "replays refused", "LOOK")
     never("savefail", "-", "profile save failures")
     never("saveskip", "-", "profile saves skipped", "LOOK")
