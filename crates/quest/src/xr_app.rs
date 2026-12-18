@@ -26,14 +26,13 @@ use crate::math;
 use crate::render::{Renderer, Targets};
 use crate::transport::Request;
 use crate::transport::FakeClock;
-use pulsefire_game::menu::players::{player_file, PLAYERS};
 use pulsefire_game::Profile;
 use crate::trigger::{FireMode, Sample, Trigger};
 use crate::perf::AudioFacts;
 use crate::foveation;
 use crate::haptics::PcmHaptics;
 use crate::input_poll;
-use crate::save_order::SaveOrder;
+use crate::slots::Slots;
 use crate::lifecycle::{FrameCall, Lifecycle, RecentreGate, SessionAction, XrState};
 use pulsefire_game::Key;
 
@@ -45,9 +44,6 @@ const DEFAULT_HZ: f32 = 90.0;
 /// Background = shader fog colour so distant geometry melts into it.
 const CLEAR: [f32; 4] = [0.004, 0.006, 0.020, 1.0];
 const STATS_EVERY: Duration = Duration::from_secs(5);
-
-/// Number of the player slot last used, in the data directory.
-const PLAYER_FILE: &str = "player.txt";
 
 type Res<T> = Result<T, String>;
 
@@ -599,34 +595,16 @@ unsafe fn run_vulkan(
     // Boxed once: two 4 KB buffers, filled and sent on this thread each frame.
     let mut pcm: Box<PcmHaptics> = Box::default();
     let data_dir = app.internal_data_path().unwrap_or_else(|| std::path::PathBuf::from("/data/local/tmp"));
-    // Every player slot is read here, so switching needs no file access. A
-    // profile from a newer build, or one that could not be read or moved
-    // aside, is never overwritten: this session plays it without saving.
-    let mut writable = [true; PLAYERS];
-    let slots: [Profile; PLAYERS] = std::array::from_fn(|n| {
-        let path = data_dir.join(player_file(n, "profile.txt"));
-        let (profile, note) = pulsefire_game::profile::load(&path);
-        log::info!("profile {}: {note:?}", path.display());
-        writable[n] = note.saves_allowed();
-        if !writable[n] {
-            log::warn!("profile kept as is; progress this session will not be saved");
-        }
-        profile
-    });
-    let player = std::fs::read_to_string(data_dir.join(PLAYER_FILE)).ok().and_then(|s| s.trim().parse::<usize>().ok());
-    let player = player.filter(|n| (1..=PLAYERS).contains(n)).map_or(0, |n| n - 1);
-    let mut game = App::new(slots[player].clone(), audio_out::RATE);
-    game.fe.set_players(player, slots);
-    // Best-run replays already on disk (song select offers REPLAY for them).
-    for dir in (0..PLAYERS).map(|n| player_file(n, "replays")) {
-        for e in std::fs::read_dir(data_dir.join(&dir)).into_iter().flatten().flatten() {
-            if let Some(f) = e.file_name().to_str().filter(|f| f.ends_with(".pfr")) {
-                game.fe.set_saved_replay(&format!("{dir}/{f}"));
-            }
-        }
+    // Every player slot is read here, so switching needs no file access.
+    let (slots, on_disk) = Slots::open(data_dir);
+    let mut game = App::new(on_disk.profiles[on_disk.player].clone(), audio_out::RATE);
+    game.fe.set_players(on_disk.player, on_disk.profiles);
+    // Song select offers REPLAY for these.
+    for name in &on_disk.replays {
+        game.fe.set_saved_replay(name);
     }
     {
-        let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, hands: &hands, pcm: &mut pcm, early: &mut early, data_dir: &data_dir, writable, refresh_ext: avail.fb_display_refresh_rate };
+        let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, hands: &hands, pcm: &mut pcm, early: &mut early, slots: &slots, refresh_ext: avail.fb_display_refresh_rate };
         game.apply_settings(&mut host);
         game.set_audio_route(audio.as_ref().and_then(|a| a.route), &mut host);
         game.set_audio_off(audio.is_none());
@@ -783,7 +761,7 @@ unsafe fn run_vulkan(
                     // The new stream starts silent with a fresh epoch: suspend
                     // again so a run resumes (and previews restart) on it.
                     lc.audio_lost();
-                    let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, hands: &hands, pcm: &mut pcm, early: &mut early, data_dir: &data_dir, writable, refresh_ext: avail.fb_display_refresh_rate };
+                    let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, hands: &hands, pcm: &mut pcm, early: &mut early, slots: &slots, refresh_ext: avail.fb_display_refresh_rate };
                     game.apply_settings(&mut host);
                     // Headphones plugged or Bluetooth connected: swap to that route's offsets.
                     game.set_audio_route(audio.as_ref().and_then(|a| a.route), &mut host);
@@ -797,7 +775,7 @@ unsafe fn run_vulkan(
             }
         }
         if lc.take_pause() {
-            let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, hands: &hands, pcm: &mut pcm, early: &mut early, data_dir: &data_dir, writable, refresh_ext: avail.fb_display_refresh_rate };
+            let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, hands: &hands, pcm: &mut pcm, early: &mut early, slots: &slots, refresh_ext: avail.fb_display_refresh_rate };
             game.suspend(&mut host);
         }
         if !lc.running() {
@@ -1007,7 +985,7 @@ unsafe fn run_vulkan(
                 menu,
                 clock,
             };
-            let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, hands: &hands, pcm: &mut pcm, early: &mut early, data_dir: &data_dir, writable, refresh_ext: avail.fb_display_refresh_rate };
+            let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, hands: &hands, pcm: &mut pcm, early: &mut early, slots: &slots, refresh_ext: avail.fb_display_refresh_rate };
             match lc.frame(views_ok, fs.should_render) {
                 FrameCall::Suspend => game.suspend(&mut host),
                 FrameCall::Skip => {}
@@ -1165,9 +1143,7 @@ struct XrHost<'a> {
     pcm: &'a mut PcmHaptics,
     /// Shots the poll thread already clicked: their click is not repeated.
     early: &'a mut [bool; 2],
-    data_dir: &'a std::path::Path,
-    /// Player slots whose files may be saved over.
-    writable: [bool; PLAYERS],
+    slots: &'a Slots,
     refresh_ext: bool,
 }
 
@@ -1226,36 +1202,13 @@ impl Host for XrHost<'_> {
         }
     }
     fn saves_allowed(&self, player: usize) -> bool {
-        self.writable[player]
+        self.slots.writable(player)
     }
     fn player_changed(&mut self, player: usize) {
-        static SAVING: SaveOrder = SaveOrder::new();
-        let ticket = SAVING.ticket();
-        let path = self.data_dir.join(PLAYER_FILE);
-        std::thread::spawn(move || {
-            let text = format!("{}\n", player + 1);
-            if let Err(e) = SAVING.write(ticket, || pulsefire_game::profile::write_atomic(&path, text.as_bytes())) {
-                log::error!("player save failed: {e}");
-            }
-        });
+        self.slots.save_player(player);
     }
     fn save_profile(&mut self, player: usize, p: &Profile) {
-        if !self.writable[player] {
-            log::warn!("profile save skipped (the file on disk was kept)");
-            return;
-        }
-        // Order snapshots before spawning. Workers can start in any order.
-        // One order per slot: a newer save of another slot replaces nothing.
-        static SAVING: [SaveOrder; PLAYERS] = [const { SaveOrder::new() }; PLAYERS];
-        let ticket = SAVING[player].ticket();
-        let (p, path) = (p.clone(), self.data_dir.join(player_file(player, "profile.txt")));
-        std::thread::spawn(move || {
-            match SAVING[player].write(ticket, || pulsefire_game::profile::save(&path, &p)) {
-                Ok(true) => log::info!("profile saved"),
-                Ok(false) => log::debug!("skipped stale profile save"),
-                Err(e) => log::error!("profile save failed: {e}"),
-            }
-        });
+        self.slots.save(player, p);
     }
     fn save_replay(&mut self, name: &str, encode: crate::app::ReplayWriter) {
         // Newest replay per file wins whatever order the workers run in.
@@ -1269,7 +1222,7 @@ impl Host for XrHost<'_> {
                 None => l.push((name.to_string(), ticket)),
             }
         }
-        let (name, path) = (name.to_string(), self.data_dir.join(name));
+        let (name, path) = (name.to_string(), self.slots.path(name));
         std::thread::spawn(move || {
             // WRITING spans the write so a stale worker cannot land after a
             // newer one; LATEST is only held briefly (the XR thread takes it).
@@ -1290,7 +1243,7 @@ impl Host for XrHost<'_> {
         });
     }
     fn replay_reader(&mut self, name: &str) -> crate::app::ReplayReader {
-        let (name, path) = (name.to_string(), self.data_dir.join(name));
+        let (name, path) = (name.to_string(), self.slots.path(name));
         Box::new(move || std::fs::read(&path).map_err(|e| log::warn!("replay {name}: {e}")).ok())
     }
     fn volumes(&mut self, music: f32, sfx: f32) {

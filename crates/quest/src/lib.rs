@@ -39,6 +39,8 @@ mod audio_out;
 pub mod desktop;
 #[cfg(any(target_os = "android", feature = "xr-desktop", test))]
 mod save_order;
+#[cfg(any(target_os = "android", feature = "xr-desktop", test))]
+mod slots;
 #[cfg(any(target_os = "android", feature = "desktop"))]
 pub mod render;
 #[cfg(any(target_os = "android", feature = "xr-desktop"))]
