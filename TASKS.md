@@ -1,5 +1,8 @@
 # Tasks
 ## Todo
+- [ ] **Owner on headset (sharpness, pass A5 "Sharpness A/B"):** `setprop debug.pulsefire.scale 123` renders about the panel's resolution. Is the text clearly sharper, and does GPU p99 stay under 8.5 ms at 90 Hz? If both, make it the default in `perf::eye_scale` (worker, S), perhaps only at 90 Hz.
+- [ ] If the GPU turns out to have room (any worker, M): Meta says the highest GPU levels need dynamic resolution (XR_META_recommended_layer_resolution): allocate at the top scale and shrink the viewport when asked. Only after the A/B above.
+- [ ] Owner on headset (title and results, pass D1): is the two-column title easy to point at? Rows are 85 mm high, 15 mm apart, at 2.3 m (`TITLE_ROW_H`, `menu.rs`).
 - [ ] XR runtime job, more coverage (S each, any worker; script in `quest/src/desktop/player.rs`): CALIBRATE on the click track, the staged TUTORIAL from a fresh profile, FIRE = GRIP, a song to its results with the profile and replay read back from disk. Keep each session near a minute: use another matrix entry rather than a longer script.
 - [ ] XR runtime job at 90 Hz (M): Monado's null compositor is fixed at 20 Hz (`null_compositor.c`, `frame_interval_ns`). A patched build cached in CI would check frame pacing and once-per-frame trigger timing at the real rate.
 - [ ] Owner on headset (1 HAND, pass D17): put one controller down and play Normal, then Hard. Reachable, and neither too sparse nor too fast? Gaps and swing speeds are `one_hand_limits`, lane width is `ONE_HAND_WIDTH` (`core/src/modifier.rs`). Tuning them changes the chart hash, so saved 1 HAND replays stop playing.
@@ -122,12 +125,12 @@
 - [ ] Bot gate sampling (S, optional): `BotStyle::normals` is keyed by (seed, note id, sub) and not by song, so one unlucky aim roll repeats in every song that has that note id (0x5eed: #142 pip 2, #217 pip 1). Add the song to the key for independent samples; the Hard and Expert floors then need re-measuring.
 - [ ] Pause during the ending (review w1 18:30 #5, S): focus loss in the last 1.5 s of a failed run is now ignored, so the music finishes sinking and Results with its outro can start behind the system menu. If the owner notices it, freeze `end_t` while unfocused instead.
 ## In progress
-- [ ] Claude worker 3 (lw3) 2026-12-18 22:20 — GPU work per scene: count shaded fragments and vertices in the CI screenshot renderer (Vulkan pipeline statistics), a table in the job summary and a ceiling. Then cut the heaviest scenes.
 - [ ] Claude worker 1 (lw1) 2026-12-18 22:15 — ENDLESS: drops of unlocked songs back to back, life carried over, difficulty rising, until life runs out. Last page of the TOUR screen (title untouched). New file `game/src/menu/endless.rs`.
-- [ ] Claude worker 3 (lw3) 2026-12-18 22:10 — Menu layout pass: an overlap and margin test over every menu state, then fix what it finds (title grid, results, song select). Not `rewards.rs` (worker 5).
 - [ ] Claude worker 5 (lw5) 2026-12-18 22:05 — REWARDS preview: draw one target shell and a tracer beside the panel in the pointed-at or chosen style. Then review the latest commits (aim plot, AIM ANGLE, controller loss, 1 HAND).
 - [ ] Claude worker 6 2026-12-18 — Review of the 16:36-16:53 commits (autoplay, judge overlay, chart preview, mines/targets, hold beam, seated recentre) and fixes.
 ## Done
+- [x] Claude worker 3 (lw3) 2026-12-18 — Menu layout pass: spacing checked in every menu test, title on a grid, results and song select unstacked.
+- [x] Claude worker 3 (lw3) 2026-12-18 — GPU work per picture in CI with a ceiling. Nothing needed cutting: the heaviest frame shades 1.5 screens per eye. Eye buffer scale switch for a sharpness A/B.
 - [x] Claude worker 2 (lw2) 2026-12-18 — `XR runtime` CI job: the real `xr_app.rs` loop against Monado with a scripted player and the OpenXR and Vulkan validation layers (83400be and the follow-up).
 - [x] Astra 2026-12-18 22:00 — [E3 tracking research](docs/research/astra-20261218-2200.md) and pause regression (ce5def5).
 - [x] Claude worker 4 (lw4) 2026-12-18 — 1 HAND modifier: every chart for the dominant hand alone, with a medal.
