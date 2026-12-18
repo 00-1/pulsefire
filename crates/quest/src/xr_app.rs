@@ -26,6 +26,7 @@ use crate::trigger::{FireMode, Sample, Trigger};
 use crate::perf::AudioFacts;
 use crate::foveation;
 use crate::haptics::PcmHaptics;
+use crate::input_poll;
 use crate::lifecycle::{FrameCall, Lifecycle, RecentreGate, SessionAction, XrState};
 use pulsefire_game::Key;
 
@@ -164,6 +165,125 @@ struct Hands {
     gates: [Trigger; 2],
     /// Fire mode the gates were last fed with; a change resets them.
     fire: FireMode,
+}
+
+/// The `debug.pulsefire.input` experiment: a thread that owns action syncs and
+/// button reads (see `input_poll`). Stops and joins when dropped, so declare
+/// it after the session.
+struct InputPoller {
+    state: std::sync::Arc<PollState>,
+    thread: Option<std::thread::JoinHandle<()>>,
+    period_ms: u64,
+}
+
+#[derive(Default)]
+struct PollState {
+    shared: std::sync::Mutex<input_poll::Shared>,
+    queue: std::sync::Mutex<Option<std::sync::Arc<pulsefire_audio::SfxQueue>>>,
+    stop: std::sync::atomic::AtomicBool,
+    /// A sync failed: the frame loop takes input back.
+    failed: std::sync::atomic::AtomicBool,
+}
+
+impl InputPoller {
+    fn spawn(session: &xr::Session<xr::Vulkan>, hands: &Hands, period_ms: u64) -> Option<InputPoller> {
+        let state = std::sync::Arc::new(PollState::default());
+        let (session, set, paths, shared) = (session.clone(), hands.set.clone(), hands.paths, state.clone());
+        let (trigger, squeeze) = (hands.trigger.clone(), hands.squeeze.clone());
+        let (confirm, back, menu, stick) = (hands.confirm.clone(), hands.back.clone(), hands.menu.clone(), hands.stick.clone());
+        let thread = std::thread::Builder::new().name("input-poll".into()).spawn(move || {
+            use std::sync::atomic::Ordering;
+            // SAFETY: plain syscall on this thread; a refusal only leaves the default priority.
+            unsafe { libc::setpriority(libc::PRIO_PROCESS as _, 0, -10) };
+            let read = |raw: &mut [input_poll::Raw; 2], fire: FireMode| -> Res<i64> {
+                session.sync_actions(&[(&set).into()]).map_err(xe("sync actions"))?;
+                let synced_ns = audio_out::mono_now_ns();
+                for (h, r) in raw.iter_mut().enumerate() {
+                    let pressed = |a: &xr::Action<bool>| {
+                        a.state(&session, paths[h]).map(|s| s.is_active && s.current_state && s.changed_since_last_sync).unwrap_or(false)
+                    };
+                    r.trigger = fire_sample(&trigger, &session, paths[h])?;
+                    r.grip = if fire == FireMode::Trigger { None } else { fire_sample(&squeeze, &session, paths[h])? };
+                    (r.confirm, r.back, r.menu) = (pressed(&confirm), pressed(&back), pressed(&menu));
+                    r.stick = match stick.state(&session, paths[h]) {
+                        Ok(v) if v.is_active => [v.current_state.x, v.current_state.y],
+                        _ => [0.0; 2],
+                    };
+                }
+                Ok(synced_ns)
+            };
+            let period = Duration::from_millis(period_ms);
+            let mut due = Instant::now();
+            while !shared.stop.load(Ordering::Acquire) {
+                let (cfg, epoch) = lock(&shared.shared).start();
+                if cfg.live {
+                    let t0 = Instant::now();
+                    let mut raw = [input_poll::Raw::default(); 2];
+                    match read(&mut raw, cfg.fire) {
+                        Ok(synced_ns) => {
+                            let us = t0.elapsed().as_micros() as u32;
+                            // Taken first: one lock order everywhere.
+                            let queue = lock(&shared.queue);
+                            lock(&shared.shared).apply(epoch, raw, synced_ns, us, |h| {
+                                let cmd = crate::game::shot_click(h, synced_ns);
+                                queue.as_ref().is_some_and(|q| q.push(cmd))
+                            });
+                        }
+                        Err(e) => {
+                            log::error!("input poll stopped: {e}");
+                            shared.failed.store(true, Ordering::Release);
+                            return;
+                        }
+                    }
+                }
+                due += period;
+                let now = Instant::now();
+                if due > now {
+                    std::thread::sleep(due - now);
+                } else {
+                    due = now; // overran: no burst of catch-up syncs
+                }
+            }
+        });
+        match thread {
+            Ok(t) => {
+                log::info!("input: polling every {period_ms} ms (debug.pulsefire.input)");
+                Some(InputPoller { state, thread: Some(t), period_ms })
+            }
+            Err(e) => {
+                log::warn!("input poll thread: {e}; syncing once per frame");
+                None
+            }
+        }
+    }
+
+    fn failed(&self) -> bool {
+        self.state.failed.load(std::sync::atomic::Ordering::Acquire)
+    }
+}
+
+impl Drop for InputPoller {
+    fn drop(&mut self) {
+        self.state.stop.store(true, std::sync::atomic::Ordering::Release);
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+/// A poisoned lock still holds usable state (release builds abort on panic).
+fn lock<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// One hand's fire button after the last sync (None: inactive).
+fn fire_sample(a: &xr::Action<bool>, session: &xr::Session<xr::Vulkan>, path: xr::Path) -> Res<Option<Sample>> {
+    let st = a.state(session, path).map_err(xe("fire state"))?;
+    Ok(st.is_active.then_some(Sample {
+        down: st.current_state,
+        changed: st.changed_since_last_sync,
+        last_change_time: st.last_change_time.as_nanos(),
+    }))
 }
 
 pub fn run(app: AndroidApp) -> Res<()> {
@@ -430,6 +550,10 @@ unsafe fn run_vulkan(
     // Runtime-side counters (XR_META_performance_metrics), once the session runs.
     let mut meta: Option<MetaMetrics> = None;
     let mut hands = hands;
+    // Experiment, off by default: the poll thread owns input when it runs.
+    let mut poller = input_poll::period_ms(&debug_property(c"debug.pulsefire.input")).and_then(|ms| InputPoller::spawn(&session, &hands, ms));
+    // Hands whose shot this frame already clicked on the poll thread.
+    let mut early = [false; 2];
     let mut xr_to_mono: Option<i64> = None;
     // XrTime of the previous xrSyncActions (edge time sanity bounds).
     let mut last_sync_xr: Option<i64> = None;
@@ -471,7 +595,7 @@ unsafe fn run_vulkan(
         }
     }
     {
-        let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, hands: &hands, pcm: &mut pcm, profile_path: &profile_path, profile_writable, refresh_ext: avail.fb_display_refresh_rate };
+        let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, hands: &hands, pcm: &mut pcm, early: &mut early, profile_path: &profile_path, profile_writable, refresh_ext: avail.fb_display_refresh_rate };
         game.apply_settings(&mut host);
         game.set_audio_route(audio.as_ref().and_then(|a| a.route), &mut host);
         game.set_audio_off(audio.is_none());
@@ -620,7 +744,7 @@ unsafe fn run_vulkan(
                     // The new stream starts silent with a fresh epoch: suspend
                     // again so a run resumes (and previews restart) on it.
                     lc.audio_lost();
-                    let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, hands: &hands, pcm: &mut pcm, profile_path: &profile_path, profile_writable, refresh_ext: avail.fb_display_refresh_rate };
+                    let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, hands: &hands, pcm: &mut pcm, early: &mut early, profile_path: &profile_path, profile_writable, refresh_ext: avail.fb_display_refresh_rate };
                     game.apply_settings(&mut host);
                     // Headphones plugged or Bluetooth connected: swap to that route's offsets.
                     game.set_audio_route(audio.as_ref().and_then(|a| a.route), &mut host);
@@ -634,7 +758,7 @@ unsafe fn run_vulkan(
             }
         }
         if lc.take_pause() {
-            let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, hands: &hands, pcm: &mut pcm, profile_path: &profile_path, profile_writable, refresh_ext: avail.fb_display_refresh_rate };
+            let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, hands: &hands, pcm: &mut pcm, early: &mut early, profile_path: &profile_path, profile_writable, refresh_ext: avail.fb_display_refresh_rate };
             game.suspend(&mut host);
         }
         if !lc.running() {
@@ -711,7 +835,8 @@ unsafe fn run_vulkan(
         let (mut confirm, mut back, mut menu, mut stick) = (false, false, false, [0.0f32; 2]);
         let mut edges = [None; 2];
         let mut releases = [None; 2];
-        if lc.take_gate_reset() {
+        let gate_reset = lc.take_gate_reset();
+        if gate_reset {
             last_sync_xr = None;
             hands.gates = Default::default();
         }
@@ -721,19 +846,38 @@ unsafe fn run_vulkan(
             hands.gates = Default::default();
             hands.fire = fire;
         }
-        if lc.input_live() {
+        early = [false; 2];
+        if poller.as_ref().is_some_and(|p| p.failed()) {
+            poller = None;
+            hands.gates = Default::default();
+            last_sync_xr = None;
+        }
+        if let Some(p) = &poller {
+            *lock(&p.state.queue) = audio.as_ref().map(|a| a.queue());
+            let cfg = input_poll::Config { live: lc.input_live(), fire, click: game.shot_live(), xr_to_mono };
+            let mut shared = lock(&p.state.shared);
+            shared.configure(cfg, gate_reset, now_ns, fs.predicted_display_period.as_nanos());
+            let got = shared.take();
+            drop(shared);
+            for h in 0..2 {
+                if let Some(press) = got.press[h] {
+                    edges[h] = Some(press.edge);
+                    early[h] = press.clicked;
+                    if let Some(o) = xr_to_mono {
+                        game.perf.edge_sync(press.edge + o, press.seen_ns);
+                    }
+                }
+                releases[h] = got.release[h].map(|r| r + off);
+            }
+            held = got.held;
+            (confirm, back, menu, stick) = (got.confirm, got.back, got.menu, got.stick);
+            game.perf.clamped += got.clamped;
+        } else if lc.input_live() {
             session.sync_actions(&[(&hands.set).into()]).map_err(xe("sync actions"))?;
             let synced_ns = audio_out::mono_now_ns();
             let sync_xr = xr_to_mono.map(|o| synced_ns - o);
             for h in 0..2 {
-                let read = |a: &xr::Action<bool>| -> Res<Option<Sample>> {
-                    let st = a.state(&session, hands.paths[h]).map_err(xe("fire state"))?;
-                    Ok(st.is_active.then_some(Sample {
-                        down: st.current_state,
-                        changed: st.changed_since_last_sync,
-                        last_change_time: st.last_change_time.as_nanos(),
-                    }))
-                };
+                let read = |a: &xr::Action<bool>| fire_sample(a, &session, hands.paths[h]);
                 let grip = if fire == FireMode::Trigger { None } else { read(&hands.squeeze)? };
                 // GRIP still reads the trigger: it fires when the profile has no squeeze.
                 let trig = read(&hands.trigger)?;
@@ -816,7 +960,7 @@ unsafe fn run_vulkan(
                 menu,
                 clock,
             };
-            let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, hands: &hands, pcm: &mut pcm, profile_path: &profile_path, profile_writable, refresh_ext: avail.fb_display_refresh_rate };
+            let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, hands: &hands, pcm: &mut pcm, early: &mut early, profile_path: &profile_path, profile_writable, refresh_ext: avail.fb_display_refresh_rate };
             match lc.frame(views_ok, fs.should_render) {
                 FrameCall::Suspend => game.suspend(&mut host),
                 FrameCall::Skip => {}
@@ -932,6 +1076,10 @@ unsafe fn run_vulkan(
                         stats.count, stats.requested, stats.accepted);
                 }
             }
+            if let Some(p) = &poller {
+                let report = lock(&p.state.shared).report();
+                log::info!("{}", report.log_line(p.period_ms));
+            }
             if let Some(m) = &meta {
                 log::info!("{}", m.line(&session));
             }
@@ -962,6 +1110,8 @@ struct XrHost<'a> {
     hands: &'a Hands,
     /// This frame's PCM haptics, sent by `send_pcm` after the frame.
     pcm: &'a mut PcmHaptics,
+    /// Shots the poll thread already clicked: their click is not repeated.
+    early: &'a mut [bool; 2],
     profile_path: &'a std::path::Path,
     profile_writable: bool,
     refresh_ext: bool,
@@ -985,6 +1135,10 @@ impl Host for XrHost<'_> {
     fn cue(&mut self, cue: Cue) {
         match cue {
             Cue::Sfx(cmd) => {
+                let hand = usize::from(cmd.pan > 0.0);
+                if cmd.sfx == pulsefire_audio::synth::Sfx::Shot && std::mem::take(&mut self.early[hand]) {
+                    return;
+                }
                 if let Some(a) = self.audio {
                     a.play(cmd);
                 }
@@ -1339,14 +1493,19 @@ fn pcm_sample_rate(instance: &xr::Instance, session: &xr::Session<xr::Vulkan>, h
 
 /// `debug.pulsefire.haptics` is `buzz`: skip PCM haptics (A/B on headset).
 fn haptics_buzz_only() -> bool {
+    debug_property(c"debug.pulsefire.haptics") == b"buzz"
+}
+
+/// An Android system property's bytes (empty if unset).
+fn debug_property(name: &std::ffi::CStr) -> Vec<u8> {
     extern "C" {
         fn __system_property_get(name: *const libc::c_char, value: *mut libc::c_char) -> libc::c_int;
     }
     // Bionic writes at most PROP_VALUE_MAX (92) bytes including the NUL.
     let mut value = [0u8; 92];
     // SAFETY: NUL-terminated name; the buffer holds PROP_VALUE_MAX bytes.
-    let len = unsafe { __system_property_get(c"debug.pulsefire.haptics".as_ptr(), value.as_mut_ptr().cast()) };
-    &value[..len.clamp(0, 91) as usize] == b"buzz"
+    let len = unsafe { __system_property_get(name.as_ptr(), value.as_mut_ptr().cast()) };
+    value[..len.clamp(0, 91) as usize].to_vec()
 }
 
 /// Sends each hand's mixed PCM one-shot for this frame (replacing what is

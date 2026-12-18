@@ -1,0 +1,368 @@
+//! Trigger polling faster than the display (experiment, off by default).
+//!
+//! The frame loop syncs OpenXR actions once per frame, so a press waits up to
+//! a frame (11 ms at 90 Hz) before anything can answer it. With
+//! `adb shell setprop debug.pulsefire.input poll4` (or `poll2`) a thread owns
+//! `xrSyncActions` and every button read, syncs each 4 (2) ms, answers a live
+//! shot with its click at once and hands the timed edges to the next frame,
+//! which judges them exactly as before (edge times, not poll times).
+//!
+//! Whether the Quest runtime refreshes button state between frames is not
+//! documented (docs/research/claude-w1-20261218-input-sync.md). The log line
+//! says: presses first seen at every phase of the frame = fresh; all in one
+//! phase = latched, and the extra syncs gain nothing.
+//!
+//! This module is the pure part: per-hand gates and edge queues behind a
+//! mutex the thread never holds across a runtime call.
+
+use std::collections::VecDeque;
+
+use crate::trigger::{Edges, FireMode, Sample, Trigger};
+
+/// Edges kept per hand while no frame drains them.
+const MAX_EVENTS: usize = 32;
+/// Frame phase bins for the fresh/latched check.
+pub const PHASES: usize = 8;
+
+/// `debug.pulsefire.input`: the sync period in ms, or None for one sync per
+/// frame (unset or anything else).
+pub fn period_ms(value: &[u8]) -> Option<u64> {
+    match value {
+        b"poll2" => Some(2),
+        b"poll4" => Some(4),
+        _ => None,
+    }
+}
+
+/// What the frame loop wants from the thread this frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Config {
+    /// Input counts (focused, resumed, headset on).
+    pub live: bool,
+    pub fire: FireMode,
+    /// A press now is a shot in a running song: click at once.
+    pub click: bool,
+    pub xr_to_mono: Option<i64>,
+}
+
+/// One hand's action states after one sync.
+#[derive(Clone, Copy, Default)]
+pub struct Raw {
+    pub trigger: Option<Sample>,
+    pub grip: Option<Sample>,
+    /// Pressed since the last sync.
+    pub confirm: bool,
+    pub back: bool,
+    pub menu: bool,
+    pub stick: [f32; 2],
+}
+
+/// A press in raw XrTime, when the thread saw it (monotonic ns) and whether
+/// it has already clicked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Press {
+    pub edge: i64,
+    pub seen_ns: i64,
+    pub clicked: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Event {
+    Press(Press),
+    Release(i64),
+}
+
+/// One frame's input: at most one press and one later release per hand.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct FrameInput {
+    pub press: [Option<Press>; 2],
+    /// Raw XrTime.
+    pub release: [Option<i64>; 2],
+    pub held: [bool; 2],
+    pub confirm: bool,
+    pub back: bool,
+    pub menu: bool,
+    pub stick: [f32; 2],
+    /// Edge times moved by [`Edges::sane`].
+    pub clamped: u32,
+}
+
+/// Counters since the last report.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Report {
+    pub syncs: u32,
+    pub sync_us_max: u32,
+    pub sync_us_sum: u64,
+    /// Presses per eighth of the frame they were first seen in, all session.
+    pub phase: [u32; PHASES],
+}
+
+#[derive(Default)]
+struct HandState {
+    gate: Trigger,
+    events: VecDeque<Event>,
+    /// State after the last event a frame took.
+    held: bool,
+}
+
+/// State shared by the poll thread and the frame loop.
+#[derive(Default)]
+pub struct Shared {
+    cfg: Config,
+    /// Bumps whenever the gates reset: a sync started before is discarded.
+    epoch: u32,
+    hands: [HandState; 2],
+    buttons: FrameInput,
+    last_sync_xr: Option<i64>,
+    frame_ns: i64,
+    period_ns: i64,
+    report: Report,
+}
+
+impl Shared {
+    /// Frame loop, once per frame before [`Shared::take`]. `reset` asks for a
+    /// release before the next press, as a focus change does.
+    pub fn configure(&mut self, cfg: Config, reset: bool, frame_ns: i64, period_ns: i64) {
+        if reset || cfg.live != self.cfg.live || cfg.fire != self.cfg.fire {
+            self.epoch = self.epoch.wrapping_add(1);
+            for h in &mut self.hands {
+                h.gate.reset();
+                h.events.clear();
+                h.held = false;
+            }
+            self.buttons = FrameInput::default();
+            self.last_sync_xr = None;
+        }
+        self.cfg = cfg;
+        self.frame_ns = frame_ns;
+        self.period_ns = period_ns;
+    }
+
+    /// Poll thread: what to read, and the epoch to hand back to `apply`.
+    pub fn start(&self) -> (Config, u32) {
+        (self.cfg, self.epoch)
+    }
+
+    /// Poll thread: one sync's states, read at `synced_ns`. `click(hand)`
+    /// runs for each press that should sound now and returns whether it did.
+    pub fn apply(&mut self, epoch: u32, raw: [Raw; 2], synced_ns: i64, sync_us: u32, mut click: impl FnMut(usize) -> bool) {
+        self.report.syncs += 1;
+        self.report.sync_us_max = self.report.sync_us_max.max(sync_us);
+        self.report.sync_us_sum += u64::from(sync_us);
+        if epoch != self.epoch || !self.cfg.live {
+            return;
+        }
+        let sync_xr = self.cfg.xr_to_mono.map(|o| synced_ns - o);
+        let mut stick = [0.0f32; 2];
+        for (h, r) in raw.iter().enumerate() {
+            let hand = &mut self.hands[h];
+            let sample = self.cfg.fire.sample(r.trigger, r.grip, hand.gate.down());
+            let mut e: Edges = hand.gate.sync_edges(sample);
+            if let Some(now) = sync_xr {
+                let (sane, moved) = e.sane(self.last_sync_xr, now);
+                self.buttons.clamped += moved;
+                e = sane;
+            }
+            // One sync reports one change, so at most one of these is set.
+            if let Some(edge) = e.press {
+                let clicked = self.cfg.click && click(h);
+                if hand.events.len() < MAX_EVENTS {
+                    hand.events.push_back(Event::Press(Press { edge, seen_ns: synced_ns, clicked }));
+                }
+                if self.period_ns > 0 {
+                    let p = (synced_ns - self.frame_ns).rem_euclid(self.period_ns);
+                    self.report.phase[((p * PHASES as i64) / self.period_ns) as usize] += 1;
+                }
+            }
+            if let Some(edge) = e.release {
+                if hand.events.len() < MAX_EVENTS {
+                    hand.events.push_back(Event::Release(edge));
+                }
+            }
+            self.buttons.confirm |= r.confirm;
+            self.buttons.back |= r.back;
+            self.buttons.menu |= r.menu;
+            if r.stick[0].hypot(r.stick[1]) > stick[0].hypot(stick[1]) {
+                stick = r.stick;
+            }
+        }
+        self.buttons.stick = stick;
+        self.last_sync_xr = sync_xr;
+    }
+
+    /// Frame loop: this frame's input. Per hand a press and then a release
+    /// may come together (a tap inside one frame). A press after a release
+    /// waits for the next frame, since the game settles a frame's press
+    /// before its release; its edge time is kept, so it is judged the same.
+    pub fn take(&mut self) -> FrameInput {
+        let mut out = self.buttons;
+        self.buttons = FrameInput { stick: out.stick, ..FrameInput::default() };
+        for (h, hand) in self.hands.iter_mut().enumerate() {
+            if let Some(&Event::Press(p)) = hand.events.front() {
+                hand.events.pop_front();
+                out.press[h] = Some(p);
+                hand.held = true;
+            }
+            if let Some(&Event::Release(r)) = hand.events.front() {
+                hand.events.pop_front();
+                out.release[h] = Some(r);
+                hand.held = false;
+            }
+            if hand.events.is_empty() {
+                // Also covers a hand that went inactive without an edge.
+                hand.held = hand.gate.down();
+            }
+            out.held[h] = hand.held;
+        }
+        out
+    }
+
+    /// Sync counters since the last call; the phase counts accumulate.
+    pub fn report(&mut self) -> Report {
+        let r = self.report;
+        self.report = Report { phase: r.phase, ..Report::default() };
+        r
+    }
+}
+
+impl Report {
+    pub fn log_line(&self, period_ms: u64) -> String {
+        let mean = self.sync_us_sum / u64::from(self.syncs.max(1));
+        format!(
+            "input poll {period_ms} ms: syncs {} sync mean {mean} max {} us | presses by frame phase {:?}",
+            self.syncs, self.sync_us_max, self.phase
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MS: i64 = 1_000_000;
+    const UP: Sample = Sample { down: false, changed: false, last_change_time: 0 };
+
+    fn cfg() -> Config {
+        Config { live: true, fire: FireMode::Trigger, click: true, xr_to_mono: Some(0) }
+    }
+
+    fn left(s: Sample) -> [Raw; 2] {
+        [Raw { trigger: Some(s), ..Raw::default() }, Raw { trigger: Some(UP), ..Raw::default() }]
+    }
+
+    fn edge(down: bool, t: i64) -> [Raw; 2] {
+        left(Sample { down, changed: true, last_change_time: t })
+    }
+
+    /// Live, armed, at 1000 ms.
+    fn armed() -> Shared {
+        let mut s = Shared::default();
+        s.configure(cfg(), false, 1000 * MS, 8 * MS);
+        let (_, e) = s.start();
+        s.apply(e, left(UP), 1000 * MS, 50, |_| panic!("no press"));
+        s
+    }
+
+    #[test]
+    fn property_values() {
+        assert_eq!(period_ms(b"poll4"), Some(4));
+        assert_eq!(period_ms(b"poll2"), Some(2));
+        for v in [&b""[..], b"frame", b"poll", b"poll0", b"poll4 "] {
+            assert_eq!(period_ms(v), None);
+        }
+    }
+
+    #[test]
+    fn press_clicks_at_once_and_reaches_the_next_frame_once() {
+        let mut s = armed();
+        let (_, e) = s.start();
+        let mut clicks = vec![];
+        s.apply(e, edge(true, 1002 * MS), 1004 * MS, 50, |h| {
+            clicks.push(h);
+            true
+        });
+        // Still down on the next sync: no second edge.
+        s.apply(e, left(Sample { down: true, changed: false, last_change_time: 1002 * MS }), 1008 * MS, 50, |_| panic!("one click"));
+        assert_eq!(clicks, [0]);
+        let f = s.take();
+        assert_eq!(f.press, [Some(Press { edge: 1002 * MS, seen_ns: 1004 * MS, clicked: true }), None]);
+        assert_eq!((f.release, f.held), ([None; 2], [true, false]));
+        let f = s.take();
+        assert_eq!((f.press, f.held), ([None; 2], [true, false]));
+    }
+
+    #[test]
+    fn no_click_outside_a_song_and_a_full_queue_says_so() {
+        let mut s = armed();
+        s.configure(Config { click: false, ..cfg() }, false, 1000 * MS, 8 * MS);
+        let (_, e) = s.start();
+        s.apply(e, edge(true, 1002 * MS), 1004 * MS, 50, |_| panic!("menu press"));
+        assert!(!s.take().press[0].unwrap().clicked);
+        s.configure(cfg(), false, 1000 * MS, 8 * MS);
+        s.apply(e, edge(false, 1005 * MS), 1006 * MS, 50, |_| panic!("release"));
+        s.apply(e, edge(true, 1007 * MS), 1008 * MS, 50, |_| false);
+        assert_eq!(s.take().release[0], Some(1005 * MS));
+        assert!(!s.take().press[0].unwrap().clicked, "the frame clicks instead");
+    }
+
+    #[test]
+    fn tap_inside_a_frame_is_whole_and_a_quick_second_press_waits() {
+        let mut s = armed();
+        let (_, e) = s.start();
+        s.apply(e, edge(true, 1001 * MS), 1002 * MS, 50, |_| true);
+        s.apply(e, edge(false, 1003 * MS), 1004 * MS, 50, |_| true);
+        s.apply(e, edge(true, 1005 * MS), 1006 * MS, 50, |_| true);
+        let f = s.take();
+        assert_eq!((f.press[0].map(|p| p.edge), f.release[0], f.held[0]), (Some(1001 * MS), Some(1003 * MS), false));
+        let f = s.take();
+        assert_eq!((f.press[0].map(|p| p.edge), f.release[0], f.held[0]), (Some(1005 * MS), None, true));
+    }
+
+    #[test]
+    fn reset_drops_queued_edges_and_syncs_in_flight_and_needs_a_release() {
+        let mut s = armed();
+        let (_, e) = s.start();
+        s.apply(e, edge(true, 1001 * MS), 1002 * MS, 50, |_| true);
+        s.configure(cfg(), true, 1008 * MS, 8 * MS);
+        assert_eq!(s.take(), FrameInput::default());
+        // A sync begun before the reset lands after it.
+        s.apply(e, edge(true, 1009 * MS), 1010 * MS, 50, |_| panic!("stale"));
+        assert_eq!(s.take(), FrameInput::default());
+        // Held through the reset: not a press until released.
+        let (_, e) = s.start();
+        s.apply(e, edge(true, 1009 * MS), 1011 * MS, 50, |_| panic!("held"));
+        assert_eq!(s.take().press, [None; 2]);
+        s.apply(e, edge(false, 1012 * MS), 1013 * MS, 50, |_| panic!("release"));
+        s.apply(e, edge(true, 1014 * MS), 1015 * MS, 50, |_| true);
+        assert_eq!(s.take().release[0], Some(1012 * MS));
+        assert!(s.take().press[0].is_some());
+    }
+
+    #[test]
+    fn not_live_delivers_nothing() {
+        let mut s = armed();
+        s.configure(Config { live: false, ..cfg() }, false, 1008 * MS, 8 * MS);
+        let (_, e) = s.start();
+        s.apply(e, edge(true, 1009 * MS), 1010 * MS, 50, |_| panic!("not live"));
+        assert_eq!(s.take(), FrameInput::default());
+    }
+
+    #[test]
+    fn buttons_stick_until_taken_and_phase_counts_where_presses_were_seen() {
+        let mut s = armed();
+        let (_, e) = s.start();
+        let mut raw = edge(true, 1003 * MS);
+        raw[1].menu = true;
+        raw[1].stick = [0.0, 0.8];
+        s.apply(e, raw, 1005 * MS, 70, |_| true);
+        s.apply(e, left(Sample { down: true, changed: false, last_change_time: 0 }), 1006 * MS, 30, |_| true);
+        let f = s.take();
+        assert!(f.menu && !f.confirm && !f.back);
+        assert_eq!(f.stick, [0.0; 2], "the stick is its latest value");
+        assert!(!s.take().menu);
+        let r = s.report();
+        assert_eq!(r.phase, [0, 0, 0, 0, 0, 1, 0, 0]);
+        assert_eq!((r.syncs, r.sync_us_max, r.sync_us_sum), (3, 70, 150));
+        assert_eq!((s.report().syncs, s.report().phase), (0, r.phase));
+    }
+}

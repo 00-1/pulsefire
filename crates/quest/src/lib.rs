@@ -13,6 +13,7 @@ mod fault;
 pub mod foveation;
 pub mod game;
 pub mod haptics;
+pub mod input_poll;
 pub mod lifecycle;
 #[cfg(any(test, feature = "desktop"))]
 pub mod harness;

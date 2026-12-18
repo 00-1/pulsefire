@@ -243,6 +243,11 @@ impl AudioOut {
         self.queue.push(cmd)
     }
 
+    /// The feedback queue, for the input poll thread's own clicks.
+    pub fn queue(&self) -> Arc<SfxQueue> {
+        self.queue.clone()
+    }
+
     pub fn disconnected(&self) -> bool {
         self.shared.disconnected.load(Ordering::Acquire)
     }

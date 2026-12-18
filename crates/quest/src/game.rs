@@ -548,6 +548,12 @@ pub struct Play {
 /// (start, restart, section wrap, replay watch) from steady play.
 pub static PLAYS_BUILT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+/// The click every live shot makes; `seed` only varies its timbre.
+pub fn shot_click(hand: usize, seed: i64) -> SfxCmd {
+    let pan = if hand == 0 { -0.5 } else { 0.5 };
+    SfxCmd { sfx: Sfx::Shot, pan, gain: 0.55, variant: Sfx::shot_variant(hand, seed) }
+}
+
 impl Play {
     pub fn new(chart: &Chart, rate: u32, head: [f32; 3]) -> Play {
         Play::with_arena(chart, rate, Arena { head: v(head), ..Arena::default() })
@@ -636,8 +642,7 @@ impl Play {
         self.pending.push(Input { frame, hand, kind: InputKind::Press, ray });
         self.was_held[hand as usize] = true;
         self.last_press[hand as usize] = frame;
-        let pan = if hand == Hand::Left { -0.5 } else { 0.5 };
-        cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Shot, pan, gain: 0.55, variant: Sfx::shot_variant(hand as usize, frame) }));
+        cues.push(Cue::Sfx(shot_click(hand as usize, frame)));
         cues.push(Cue::Haptic { hand: hand as usize, amplitude: 0.30, ms: 10 });
         self.last_shot[hand as usize] = t;
         self.mark_shot(frame, hand);

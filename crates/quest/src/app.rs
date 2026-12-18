@@ -704,6 +704,16 @@ impl App {
         self.run.as_ref().map(|r| (&r.play, r.gen, r.last_frame))
     }
 
+    /// A trigger press now would be a shot in a running song (not a menu,
+    /// pause, watched run, ending or a clock gap): it may click before the
+    /// frame that judges it.
+    pub fn shot_live(&self) -> bool {
+        self.fe.screen() == Screen::Playing
+            && self.run.as_ref().is_some_and(|r| {
+                r.watch.is_none() && r.paused_frame.is_none() && r.end_t.is_none() && r.gap.anchored && r.gap.since.is_none()
+            })
+    }
+
     /// Song cards: note count and density per difficulty, once each song's
     /// charts are prepared (one small pass per song, the frame it arrives).
     /// The tutorial card has none: it plays the practice track, not its charts.

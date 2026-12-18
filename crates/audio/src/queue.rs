@@ -1,5 +1,6 @@
 //! Bounded single-producer single-consumer queue for feedback sounds.
-//! Producer: gameplay thread. Consumer: audio callback. Wait-free, no
+//! Producer: gameplay thread (and the optional input poll thread, which waits
+//! its turn briefly). Consumer: audio callback. Wait-free for the consumer, no
 //! allocation after construction.
 
 use crate::synth::Sfx;
@@ -27,6 +28,10 @@ impl SfxCmd {
 }
 
 pub const CAPACITY: usize = 64;
+
+/// Tries for the producer side before a push gives up (tens of
+/// microseconds; the other producer holds it for one slot write).
+const PUSH_SPINS: u32 = 2_000;
 
 pub struct SfxQueue {
     buf: [UnsafeCell<MaybeUninit<SfxCmd>>; CAPACITY],
@@ -66,9 +71,16 @@ impl SfxQueue {
         }
     }
 
-    /// Returns false and counts a drop on overflow or overlapping producers.
+    /// Returns false and counts a drop on overflow, or if another producer
+    /// holds the queue for longer than a push can take.
     pub fn push(&self, cmd: SfxCmd) -> bool {
-        let Some(_claim) = Claim::try_take(&self.writing) else {
+        let claim = (0..PUSH_SPINS).find_map(|_| {
+            Claim::try_take(&self.writing).or_else(|| {
+                std::hint::spin_loop();
+                None
+            })
+        });
+        let Some(_claim) = claim else {
             self.count_drop();
             return false;
         };
@@ -116,7 +128,7 @@ impl SfxQueue {
     }
 }
 
-// One attempt only. The audio thread must never wait for another caller.
+// One attempt; only `push` retries. The audio thread must never wait for another caller.
 struct Claim<'a>(&'a AtomicBool);
 
 impl<'a> Claim<'a> {
@@ -168,6 +180,33 @@ mod tests {
         for i in 0..CAPACITY as u32 {
             assert_eq!(q.pop().unwrap().variant, i);
         }
+        assert!(q.pop().is_none());
+    }
+
+    #[test]
+    fn two_producers_lose_nothing() {
+        let q = Arc::new(SfxQueue::new());
+        let threads: Vec<_> = (0..2u32)
+            .map(|p| {
+                let q = q.clone();
+                std::thread::spawn(move || {
+                    for i in 0..5_000 {
+                        while !q.push(cmd(p << 16 | i)) {
+                            std::thread::yield_now();
+                        }
+                    }
+                })
+            })
+            .collect();
+        let mut next = [0u32; 2];
+        while next != [5_000; 2] {
+            if let Some(c) = q.pop() {
+                let p = (c.variant >> 16) as usize;
+                assert_eq!(c.variant & 0xFFFF, next[p], "in order per producer");
+                next[p] += 1;
+            }
+        }
+        threads.into_iter().for_each(|t| t.join().unwrap());
         assert!(q.pop().is_none());
     }
 
