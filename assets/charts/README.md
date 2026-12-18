@@ -6,4 +6,4 @@ Start from the auto chart in the CI `sim-out` artifact (`charts/<song>-<difficul
 
 CI refuses a file that does not fit its song (`pulsefire_game::authored::check`): wrong song or difficulty, a different tempo map, a note past the song's end, mines only, or `windows` / `radius` / `lead` out of bounds. On device a refused file logs `authored chart ... refused` and the auto chart plays. The Quest bot gate plays authored charts like any other.
 
-Records and replays key on the chart hash, so a new or edited override hides the old REPLAY for that chart.
+Bests are kept per song and difficulty, but a saved REPLAY needs the same chart hash: a new or edited override hides the old REPLAY.
