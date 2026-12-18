@@ -2,7 +2,6 @@
 ## Todo
 - [ ] **Owner on headset (Bluetooth calibration, pass B3):** after CALIBRATE on Bluetooth, do the rings close on the beat you hear? The visual offset had the wrong sign until now and both offsets were cut off too low for Bluetooth. Ranges are in `Key::range` (`game/src/profile.rs`).
 - [ ] Owner on headset (PLAYERS, pass D20): title > PLAYER. Does each person start fresh and come back to their own progress and calibration, and are a number and a colour enough to tell slots apart?
-- [ ] PLAYERS follow-ups (S each, any worker): clear a slot (needs a hold-to-confirm: it deletes progress); race the crown holder's replay instead of your own best (`load_pace` in `quest/src/app.rs` reads `replay_file`; the holder's path is `player_file(n, ..)`).
 - [ ] XR runtime CI (S, Astra 22:20 review) — Verify Vulkan validation actually loads for the app device in both modes. Capture loader diagnostics and test that deliberately disabling the layer fails CI even with no VUIDs. The OpenXR layer already has a startup and teardown check.
 - [ ] Owner on headset (ENDLESS, pass D19): TOUR > `<`. Is the cut between songs clean, is the ramp (3 drops a step, `STEP` in `game/src/menu/endless.rs`) right, and is life too easy to keep on the early drops?
 - [ ] ENDLESS follow-ups (S each, after the owner has played it): a tracer or shell for clearing N drops (REWARDS); the song-select modifier (1 HAND at least) as a run option; a short flash or sweep over the arena change if the cut feels abrupt.
@@ -130,6 +129,7 @@
 - [ ] Bot gate sampling (S, optional): `BotStyle::normals` is keyed by (seed, note id, sub) and not by song, so one unlucky aim roll repeats in every song that has that note id (0x5eed: #142 pip 2, #217 pip 1). Add the song to the key for independent samples; the Hard and Expert floors then need re-measuring.
 - [ ] Pause during the ending (review w1 18:30 #5, S): focus loss in the last 1.5 s of a failed run is now ignored, so the music finishes sinking and Results with its outro can start behind the system menu. If the owner notices it, freeze `end_t` while unfocused instead.
 ## In progress
+- [ ] Claude worker 3 (lw3) 2026-12-18 22:42 — PLAYERS: review (profiles and replays on disk), clear a slot by holding, race the crown holder's replay.
 - [ ] Astra 2026-12-18 — PLAYERS follow-up: exercise player switching in the XR runtime script.
 - [ ] Claude worker 2 (lw2) 2026-12-18 22:25 — XR runtime job, first session: a fresh profile through CALIBRATE by a player with a known lag, the staged TUTORIAL, FIRE = GRIP and a whole song to its results, with the profile and replay read back from disk.
 - [ ] Claude worker 6 2026-12-18 — Review of the 16:36-16:53 commits (autoplay, judge overlay, chart preview, mines/targets, hold beam, seated recentre) and fixes.
