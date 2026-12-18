@@ -161,6 +161,17 @@ impl Driver {
         self.step(&[shot], Some(aim));
     }
 
+    /// Tutorial step 1: shoot the big target ahead, then wait out its burst
+    /// (the lessons start right after).
+    pub fn shoot_start_target(&mut self) {
+        self.step(&[], None); // placed in front of the head
+        let Some(c) = self.app.start_target() else { return };
+        let aim = [c[0] - HAND[0], c[1] - HAND[1], c[2] - HAND[2]];
+        let shot = Shot { hand: 1, pose: HandPose { pos: HAND, rot: math::quat_look(aim), valid: true }, mono_ns: self.t_ns };
+        self.step(&[shot], Some(aim));
+        self.idle(50);
+    }
+
     /// One frame of a perfect player: shoots every note due this frame at
     /// its exact time (pulse notes with a free hand), keeps holds pressed and each
     /// hand's aim on its own hold cursor.
@@ -249,6 +260,7 @@ mod tests {
         d.press(Act::Back);
         assert_eq!(d.screen(), Screen::Title);
         d.press(Act::Tutorial);
+        d.shoot_start_target();
         assert_eq!(d.screen(), Screen::Playing);
         // Attempts replace the play, so track the best and worst seen.
         let (mut perfect, mut miss) = (0, 0);
@@ -275,6 +287,7 @@ mod start_tests {
         let mut d = Driver::new(Profile::default());
         d.idle(5);
         d.press(Act::Tutorial);
+        d.shoot_start_target();
         let mut first = None;
         for f in 0..90 * 3 {
             if let Some((p, gen, last)) = d.app.running() {

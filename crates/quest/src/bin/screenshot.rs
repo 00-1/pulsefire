@@ -91,6 +91,9 @@ fn app_screens(cam: &mut Camera, out: &Path) {
 
     // Tutorial: first lesson with its label and pips, then pause over it.
     d.press(Act::Tutorial);
+    d.idle(S / 2);
+    cam.app(&d, out, "app-tutorial-start", Screen::Playing);
+    d.shoot_start_target();
     d.bot_until(S * 9, |_| false);
     cam.app(&d, out, "app-tutorial", Screen::Playing);
     d.app.pause(&mut d.host);

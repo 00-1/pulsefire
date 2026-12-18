@@ -14,7 +14,7 @@ use android_activity::{AndroidApp, MainEvent, PollEvent};
 use ash::vk::{self, Handle};
 use openxr as xr;
 
-use crate::app::{self, App, Host, Input, Shot};
+use crate::app::{self, App, Host, Input, PlaySpace, Shot};
 use crate::audio_out::{self, AudioOut};
 use crate::game::{Cue, HandPose, Scene};
 use crate::math;
@@ -270,10 +270,23 @@ unsafe fn run_vulkan(
     log::info!("swapchain format {}", format.as_raw());
 
     let hands = make_hands(instance, &session)?;
-    let stage = session
-        .create_reference_space(xr::ReferenceSpaceType::STAGE, xr::Posef::IDENTITY)
-        .or_else(|_| session.create_reference_space(xr::ReferenceSpaceType::LOCAL, xr::Posef::IDENTITY))
-        .map_err(xe("reference space"))?;
+    // Play space: the root (STAGE, else LOCAL) re-anchored on the player's
+    // head yaw and floor position by `PlaySpace::recentred`, so the arena
+    // always faces where the player stood when the app started, shot the
+    // tutorial's step 1 target, or used the system recentre.
+    let root = if session.create_reference_space(xr::ReferenceSpaceType::STAGE, xr::Posef::IDENTITY).is_ok() {
+        xr::ReferenceSpaceType::STAGE
+    } else {
+        xr::ReferenceSpaceType::LOCAL
+    };
+    let mut stage = session.create_reference_space(root, xr::Posef::IDENTITY).map_err(xe("reference space"))?;
+    let mut play_space = PlaySpace::default();
+    // Held only so the runtime reports LOCAL recentres (long-press Meta
+    // button) even when the root is STAGE.
+    let _local_probe = session.create_reference_space(xr::ReferenceSpaceType::LOCAL, xr::Posef::IDENTITY).ok();
+    // Face the player on start; later on request or a runtime recentre.
+    let mut recentre_wanted = true;
+    let mut recentre_after = 0i64;
 
     let mut renderer = Renderer::new(&vk_instance, &device, pdev, format, PIPELINE_DEPTH, fdm)?;
 
@@ -335,6 +348,8 @@ unsafe fn run_vulkan(
     let mut offset_at = Instant::now() - STATS_EVERY;
     let mut head = [0.0, 1.6, 0.0];
     let mut yaw = 0.0f32;
+    // `head`/`yaw` came from valid views last frame (in the current play space).
+    let mut head_ok = false;
 
     // Audio drives the clock; without it the game runs on a display-clock stand-in.
     let mut audio = AudioOut::open().map_err(|e| log::error!("audio disabled: {e}")).ok();
@@ -434,6 +449,11 @@ unsafe fn run_vulkan(
                     );
                     game.perf.notify(e.domain() == xr::sys::PerfSettingsDomainEXT::GPU, e.to_level().into_raw());
                 }
+                xr::Event::ReferenceSpaceChangePending(e) => {
+                    log::info!("reference space {:?} changes at {}", e.reference_space_type(), e.change_time().as_nanos());
+                    recentre_wanted = true;
+                    recentre_after = e.change_time().as_nanos();
+                }
                 xr::Event::InstanceLossPending(_) => break 'main,
                 xr::Event::EventsLost(e) => {
                     hands.gates = Default::default();
@@ -497,6 +517,24 @@ unsafe fn run_vulkan(
         let cpu_t0 = Instant::now();
         frame_stream.begin().map_err(xe("begin frame"))?;
         let t_display = fs.predicted_display_time.as_nanos();
+        recentre_wanted |= game.take_recentre();
+        if recentre_wanted && head_ok && t_display >= recentre_after && game.can_recentre() {
+            // Between frames only: this frame's views, hands and layer all use the new space.
+            match session.create_reference_space(root, posef(&play_space.recentred(head, yaw))) {
+                Ok(space) => {
+                    stage = space;
+                    play_space = play_space.recentred(head, yaw);
+                    recentre_wanted = false;
+                    head_ok = false;
+                    game.recentred();
+                    log::info!("recentred: yaw {:.1} deg at ({:.2}, {:.2})", play_space.yaw.to_degrees(), play_space.pos[0], play_space.pos[2]);
+                }
+                Err(e) => {
+                    log::warn!("recentre failed: {e}");
+                    recentre_wanted = false;
+                }
+            }
+        }
         if offset_at.elapsed() >= Duration::from_secs(1) {
             offset_at = Instant::now();
             xr_to_mono = xr_mono_offset(instance).or(xr_to_mono);
@@ -563,6 +601,7 @@ unsafe fn run_vulkan(
             .map_err(xe("locate views"))?;
         let required = xr::ViewStateFlags::ORIENTATION_VALID | xr::ViewStateFlags::POSITION_VALID;
         let views_ok = views.len() == VIEW_COUNT as usize && flags.contains(required);
+        head_ok = views_ok;
         if views_ok {
             let (a, b) = (views[0].pose.position, views[1].pose.position);
             head = [(a.x + b.x) / 2.0, (a.y + b.y) / 2.0, (a.z + b.z) / 2.0];
@@ -1124,6 +1163,15 @@ fn set_foveation(session: &xr::Session<xr::Vulkan>, sc: &xr::Swapchain<xr::Vulka
     xr_ok("update swapchain foveation", unsafe {
         (ext.update_swapchain)(sc.as_raw(), &state as *const _ as *const sys::SwapchainStateBaseHeaderFB)
     })
+}
+
+/// Root-space pose of the play space.
+fn posef(p: &PlaySpace) -> xr::Posef {
+    let q = p.orientation();
+    xr::Posef {
+        orientation: xr::Quaternionf { x: q[0], y: q[1], z: q[2], w: q[3] },
+        position: xr::Vector3f { x: p.pos[0], y: p.pos[1], z: p.pos[2] },
+    }
 }
 
 /// Aim pose of one hand in stage space at `time`, if the runtime can locate it.

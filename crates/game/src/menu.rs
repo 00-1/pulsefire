@@ -374,6 +374,12 @@ impl FrontEnd {
     }
 
     /// Host: menu button or focus loss during a replay; back to the results.
+    /// The host moved its play space (recentre): place the panel in front
+    /// of the head again on the next update.
+    pub fn reanchor(&mut self) {
+        self.anchor = true;
+    }
+
     pub fn stop_replay(&mut self, cmds: &mut Vec<Command>) {
         self.activate_quiet(Act::StopReplay, cmds);
     }

@@ -56,6 +56,15 @@ struct HoldPoll {
 /// the stream and the run pauses so it can resume on the new one. Covers the
 /// slowest normal first anchor (Bluetooth, a few hundred ms) with margin.
 pub const ANCHOR_START_SECS: f64 = 1.5;
+/// Tutorial step 1 target: distance ahead of the head, metres.
+pub const START_TARGET_DIST: f32 = 4.0;
+/// Drawn radius of the step 1 target, metres (a song target is ~0.2).
+const START_TARGET_SIZE: f32 = 0.32;
+/// Hit radius of the step 1 target: untimed and generous, it only teaches
+/// pointing (about 10 degrees either side at 4 m).
+const START_TARGET_HIT: f32 = 0.7;
+/// After the step 1 hit: burst and recentre before the lessons' count-in.
+const START_TARGET_SECS: f64 = 0.5;
 
 /// Settings rows the Quest host applies, in screen order: page 1 is play
 /// (timing, speed, comfort, haptics, display), page 2 is look and sound
@@ -258,6 +267,24 @@ struct Gap {
     waiting: Option<f64>,
 }
 
+/// Tutorial step 1 (GAME_DESIGN §7 "pointer and recentre"): one big untimed
+/// target straight ahead. Shooting it re-faces the arena to where the player
+/// looks (`App::take_recentre`) and starts the lessons.
+#[derive(Default)]
+struct StartTarget {
+    /// Centre and facing yaw; None until placed in front of the head (and
+    /// again after the host recentres while it waits).
+    at: Option<([f32; 3], f32)>,
+    /// Display time it was hit.
+    hit_t: Option<f64>,
+}
+
+impl StartTarget {
+    fn done(&self, t: f64) -> bool {
+        self.hit_t.is_some_and(|h| t >= h + START_TARGET_SECS)
+    }
+}
+
 struct Watch {
     inputs: Inputs,
     next: usize,
@@ -312,6 +339,12 @@ pub struct App {
     pending: Option<Command>,
     /// Song select wants this song's preview once it is ready.
     want_preview: Option<usize>,
+    /// Tutorial step 1 target while it waits to be shot (or its hit burst).
+    start_target: Option<StartTarget>,
+    /// The host should re-face the arena (see `take_recentre`).
+    recentre: bool,
+    /// Display time of the current frame.
+    t: f64,
 }
 
 impl App {
@@ -340,6 +373,101 @@ impl App {
             hud_seq: u32::MAX,
             pending: None,
             want_preview: None,
+            start_target: None,
+            recentre: false,
+            t: 0.0,
+        }
+    }
+
+    /// Host, once per frame: the player asked to face the arena where they
+    /// look (tutorial step 1). The host re-anchors its play space on the
+    /// head (yaw and floor position) and calls [`App::recentred`].
+    pub fn take_recentre(&mut self) -> bool {
+        std::mem::take(&mut self.recentre)
+    }
+
+    /// Whether the play space may move now: never under a run or a
+    /// calibration check (their arena is fixed at the head when they start).
+    pub fn can_recentre(&self) -> bool {
+        self.run.is_none() && self.verify.is_none()
+    }
+
+    /// Host: the play space moved (recentre, or a runtime recentre event).
+    /// Menus re-place in front of the head; a waiting step 1 target too.
+    pub fn recentred(&mut self) {
+        self.fe.reanchor();
+        if let Some(st) = self.start_target.as_mut().filter(|st| st.hit_t.is_none()) {
+            st.at = None;
+        }
+    }
+
+    /// Tests and tools: where the tutorial's step 1 target waits to be shot.
+    pub fn start_target(&self) -> Option<[f32; 3]> {
+        self.start_target.as_ref().filter(|st| st.hit_t.is_none()).and_then(|st| st.at).map(|(c, _)| c)
+    }
+
+    /// Tutorial step 1: place the target ahead of the head, then judge
+    /// trigger pulls against it (any hand, untimed).
+    fn start_target_frame(&mut self, input: &Input) {
+        if self.fe.screen() != Screen::Playing || self.run.is_some() {
+            return;
+        }
+        let Some(st) = &mut self.start_target else { return };
+        if st.hit_t.is_some() {
+            return;
+        }
+        let Some((c, _)) = st.at else {
+            let y = input.yaw;
+            let h = input.head;
+            st.at = Some(([h[0] - y.sin() * START_TARGET_DIST, h[1] - 0.1, h[2] - y.cos() * START_TARGET_DIST], y));
+            return;
+        };
+        for s in input.shots {
+            let pan = if s.hand == 0 { -0.3 } else { 0.3 };
+            self.cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Shot, pan, gain: 0.55, variant: 0 }));
+            self.cues.push(Cue::Haptic { hand: s.hand, amplitude: 0.3, ms: 10 });
+            if s.pose.valid && ray_hits(s.pose.pos, s.pose.forward(), c, START_TARGET_HIT) {
+                st.hit_t = Some(input.t);
+                self.recentre = true;
+                self.cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::HitPerfect, pan, gain: 0.9, variant: 0 }));
+                self.cues.push(Cue::Haptic { hand: s.hand, amplitude: 0.7, ms: 40 });
+                break;
+            }
+            self.cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Stray, pan, gain: 0.5, variant: 0 }));
+        }
+    }
+
+    /// The step 1 target: a big gem with a slow breathing ring and SHOOT
+    /// above; once hit, a fast expanding ring straight ahead of the head
+    /// (it outlives the recentre, so it follows the head, not the world).
+    fn draw_start_target(&self, input: &Input, view: &game::View, scene: &mut Scene, quads: &mut Vec<Quad>) {
+        let Some(st) = &self.start_target else { return };
+        let white = [0.92, 0.96, 1.0];
+        if let Some(h) = st.hit_t {
+            let k = ((input.t - h) / START_TARGET_SECS).clamp(0.0, 1.0) as f32;
+            let y = input.yaw;
+            let d = START_TARGET_DIST;
+            let c = [input.head[0] - y.sin() * d, input.head[1] - 0.1, input.head[2] - y.cos() * d];
+            let rot = crate::math::quat_look([c[0] - input.head[0], c[1] - input.head[1], c[2] - input.head[2]]);
+            let r = START_TARGET_SIZE * (1.0 + 4.0 * k);
+            scene.push(MeshId::Ring, c, [r, r, r], rot, [white[0], white[1], white[2], 1.0 - k]);
+            return;
+        }
+        let Some((c, yaw)) = st.at else { return };
+        let breath = 0.5 + 0.5 * (input.t * std::f64::consts::TAU * 0.5).sin() as f32;
+        let tint = [0.5 * (view.hands[0][0] + view.hands[1][0]), 0.5 * (view.hands[0][1] + view.hands[1][1]), 0.5 * (view.hands[0][2] + view.hands[1][2])];
+        let col = [0.5 * (tint[0] + white[0]), 0.5 * (tint[1] + white[1]), 0.5 * (tint[2] + white[2]), 0.75 + 0.25 * breath];
+        let rot = crate::math::quat_look([c[0] - input.head[0], c[1] - input.head[1], c[2] - input.head[2]]);
+        let s = START_TARGET_SIZE;
+        scene.push(MeshId::Gem, c, [s, s, s], crate::math::quat_axis_angle([0.0, 1.0, 0.0], input.t as f32 * 0.6), col);
+        let r = s * (1.45 + 0.15 * breath);
+        scene.push(MeshId::Ring, c, [r, r, r], rot, [white[0], white[1], white[2], 0.35 + 0.3 * breath]);
+        let pose = PanelPose { centre: Vec3 { x: c[0], y: c[1] + 0.7, z: c[2] }, yaw };
+        let lab = Label { text: "SHOOT".into(), x: 0.0, y: 0.0, px: 0.03, align: Align::Centre, colour: white, scale: 1.0 };
+        quads.clear();
+        gui::text_quads(&pose, &lab, 0.0, quads);
+        for q in quads.iter() {
+            scene.push(MeshId::Cube, q.pos, q.size, q.rot, q.colour);
         }
     }
 
@@ -434,7 +562,9 @@ impl App {
     }
 
     pub fn frame(&mut self, input: &Input, host: &mut dyn Host, scene: &mut Scene) {
+        self.t = input.t;
         self.bank.poll();
+        self.start_target_frame(input);
         self.start_when_ready(host, input.head);
         self.poll_replay_load(host, input.head);
         self.feed_chart_stats();
@@ -747,7 +877,13 @@ impl App {
                     _ => None,
                 };
                 game::ambient_scene(scene, input.t, beat, &input.hands, &menu_view);
-                let waiting = self.pending.is_some() || self.replay_load.is_some();
+                let mut quads = std::mem::take(&mut self.quads);
+                let aiming = self.start_target.as_ref().is_some_and(|st| !st.done(input.t)) && self.fe.screen() == Screen::Playing;
+                if aiming {
+                    self.draw_start_target(input, &menu_view, scene, &mut quads);
+                }
+                self.quads = quads;
+                let waiting = (self.pending.is_some() && !aiming) || self.replay_load.is_some();
                 if waiting && matches!(self.fe.screen(), Screen::Playing | Screen::Replay) {
                     self.loading_ring(input.head, input.t, scene);
                 }
@@ -917,6 +1053,20 @@ impl App {
                 let is_tutorial = pulsefire_audio::song::CATALOGUE.get(song).is_some_and(|s| s.tutorial);
                 let speed_pct = if is_tutorial { 100 } else { speed_pct };
                 let slot = if is_tutorial { songbank::PRACTICE } else { song };
+                if is_tutorial && self.run.is_none() {
+                    // From the title (not Restart): step 1 first, while the
+                    // practice track builds if it is not ready yet.
+                    let st = self.start_target.get_or_insert_with(StartTarget::default);
+                    if !st.done(self.t) {
+                        if self.bank.get_at(slot, 100).is_none() {
+                            self.bank.request(slot, 100);
+                        }
+                        self.run = None;
+                        self.pending = Some(Command::StartSong { song, difficulty, no_fail, speed_pct });
+                        return;
+                    }
+                }
+                self.start_target = None;
                 let Some(ready) = self.bank.get_at(slot, speed_pct) else {
                     // Not prepared yet (the player outran the worker, or a
                     // practice tempo is built on demand): build it next and start later.
@@ -1036,6 +1186,7 @@ impl App {
             Command::QuitSong => {
                 self.run = None;
                 self.pending = None;
+                self.start_target = None;
                 host.post(Request { events: None, start: 0, playing: false, loop_end: None, delay_secs: None });
                 host.lowpass(20_000.0, 100.0);
             }
@@ -1141,6 +1292,47 @@ impl WithHands for MenuInput {
         }
         self
     }
+}
+
+/// Offset of the host's play space in its root (STAGE) space: a yaw about
+/// +Y and a floor position (y stays at the root's floor). The arena is built
+/// facing -Z of the play space, so recentring turns it to face the player.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PlaySpace {
+    pub yaw: f32,
+    pub pos: [f32; 3],
+}
+
+impl PlaySpace {
+    /// Re-anchored on a head seen at `head` facing `yaw` in this play space:
+    /// in the result, that head stands at x = z = 0 facing -Z.
+    pub fn recentred(&self, head: [f32; 3], yaw: f32) -> PlaySpace {
+        let (s, c) = self.yaw.sin_cos();
+        let pos = [self.pos[0] + head[0] * c + head[2] * s, self.pos[1], self.pos[2] - head[0] * s + head[2] * c];
+        let yaw = (self.yaw + yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
+        PlaySpace { yaw, pos }
+    }
+
+    /// Rotation of the play space in the root (x, y, z, w).
+    pub fn orientation(&self) -> crate::math::Quat {
+        let (s, c) = (0.5 * self.yaw).sin_cos();
+        [0.0, s, 0.0, c]
+    }
+
+    /// A play-space point in root coordinates.
+    pub fn to_root(&self, p: [f32; 3]) -> [f32; 3] {
+        let r = crate::math::quat_rotate(self.orientation(), p);
+        [r[0] + self.pos[0], r[1] + self.pos[1], r[2] + self.pos[2]]
+    }
+}
+
+/// Whether a ray from `origin` along unit `dir` passes within `radius` of
+/// `c` ahead of the origin.
+fn ray_hits(origin: [f32; 3], dir: [f32; 3], c: [f32; 3], radius: f32) -> bool {
+    let v = [c[0] - origin[0], c[1] - origin[1], c[2] - origin[2]];
+    let along = v[0] * dir[0] + v[1] * dir[1] + v[2] * dir[2];
+    let d2 = v[0] * v[0] + v[1] * v[1] + v[2] * v[2] - along * along;
+    along > 0.0 && d2 <= radius * radius
 }
 
 /// Yaw (radians, about +Y) of a head orientation, matching `PanelPose`.
@@ -1305,6 +1497,26 @@ mod tests {
             self.step(&[shot], Some(aim), false);
         }
 
+        /// Tutorial step 1: shoot the big target ahead, then wait out its burst.
+        fn shoot_start_target(&mut self) {
+            self.step(&[], None, false); // placed in front of the head
+            let c = self.app.start_target().expect("tutorial step 1 target waiting");
+            let o = self.hand_pos;
+            let aim = [c[0] - o[0], c[1] - o[1], c[2] - o[2]];
+            let shot = Shot { hand: 1, pose: HandPose { pos: o, rot: math::quat_look(aim), valid: true }, mono_ns: self.t_ns };
+            self.step(&[shot], Some(aim), false);
+            assert!(self.app.start_target().is_none(), "step 1 target hit");
+            for _ in 0..(START_TARGET_SECS * 90.0) as usize + 2 {
+                self.step(&[], None, false);
+            }
+        }
+
+        /// TUTORIAL on the title, then step 1.
+        fn start_tutorial(&mut self) {
+            self.press(pulsefire_game::Act::Tutorial);
+            self.shoot_start_target();
+        }
+
         /// Like `shots_for_due_notes`, and also keeps the trigger down and
         /// the aim on the cursor while a hold is active.
         fn bot(&mut self) -> (Vec<Shot>, Option<[f32; 3]>) {
@@ -1364,7 +1576,7 @@ mod tests {
         assert_eq!(rig.app.screen(), Screen::Title);
         assert!(rig.scene.len() > 50, "title panel + arena drawn");
         rig.app.fe.profile.settings.set(Key::ShowMs, 0);
-        rig.press(pulsefire_game::Act::Tutorial);
+        rig.start_tutorial();
         assert_eq!(rig.app.screen(), Screen::Playing);
         assert!(rig.app.run.is_some());
         assert!(rig.app.run.as_ref().unwrap().tutorial.is_some(), "tutorial button starts the staged tutorial");
@@ -1412,6 +1624,9 @@ mod tests {
         assert_eq!(rig.app.screen(), Screen::Playing);
         assert!(rig.app.run.is_none(), "practice track not prepared: nothing to play yet");
         assert_eq!(rig.app.bank.queued()[0], songbank::PRACTICE, "the requested song is built next");
+        // Step 1 runs while the practice track builds; the ring follows it.
+        rig.shoot_start_target();
+        assert!(rig.app.run.is_none());
         // A scrolling floor line can also cross z = -3. Count only dots on the ring.
         let ring = |rig: &Rig| {
             rig.scene.lists[MeshId::Cube as usize].iter().filter(|i| {
@@ -1587,7 +1802,7 @@ mod tests {
     #[test]
     fn perf_hud_shows_judgement_errors_above_the_left_hand() {
         let mut rig = Rig::new();
-        rig.press(pulsefire_game::Act::Tutorial);
+        rig.start_tutorial();
         for _ in 0..90 * 12 {
             let (shots, aim) = rig.shots_for_due_notes();
             rig.step(&shots, aim, false);
@@ -1649,7 +1864,7 @@ mod tests {
     #[test]
     fn pause_freezes_and_resume_rewinds_into_a_count_in() {
         let mut rig = Rig::new();
-        rig.press(pulsefire_game::Act::Tutorial);
+        rig.start_tutorial();
         for _ in 0..90 * 12 {
             let (shots, aim) = rig.shots_for_due_notes();
             rig.step(&shots, aim, false);
@@ -1703,7 +1918,7 @@ mod tests {
         rig.app.fe.profile.settings.set(Key::TracerColour, 1);
         rig.press(Act::Back);
         let base = Play::new(&Tutorial::new().chart(TUTORIAL_FIRST_BAR), RATE, [0.0, 1.6, 0.0]).judge.approach_frames();
-        rig.press(Act::Tutorial);
+        rig.start_tutorial();
         rig.step(&[], None, false); // Let Deck consume the song request before checking its delay.
         let r = rig.app.run.as_ref().unwrap();
         assert_eq!(r.play.judge.arena.speed_pct, 110);
@@ -2217,6 +2432,111 @@ mod tests {
         }
         assert_eq!(rig.app.screen(), Screen::SongSelect);
         assert!(rig.app.run.is_none() && rig.app.last_run.is_none());
+    }
+
+    #[test]
+    fn tutorial_step_one_target_recentres_then_starts_the_lessons() {
+        use pulsefire_game::Act;
+        let mut rig = Rig::new();
+        rig.step(&[], None, false);
+        rig.press(Act::Tutorial);
+        rig.step(&[], None, false);
+        assert_eq!(rig.app.screen(), Screen::Playing);
+        assert!(rig.app.run.is_none(), "no lessons before step 1");
+        let c = rig.app.start_target().expect("step 1 target");
+        assert!((c[0]).abs() < 1e-4 && (c[2] + START_TARGET_DIST).abs() < 1e-4, "straight ahead of the head: {c:?}");
+        let gems = |rig: &Rig| rig.scene.lists[MeshId::Gem as usize].len();
+        assert_eq!(gems(&rig), 1, "one big target drawn");
+        assert!(!rig.app.take_recentre());
+
+        // Untimed: waiting changes nothing; a shot that misses clinks.
+        for _ in 0..90 * 3 {
+            rig.step(&[], None, false);
+        }
+        assert!(rig.app.run.is_none() && rig.app.start_target().is_some());
+        let o = rig.hand_pos;
+        let away = [1.0, 0.0, -1.0];
+        let miss = Shot { hand: 0, pose: HandPose { pos: o, rot: math::quat_look(away), valid: true }, mono_ns: rig.t_ns };
+        rig.host.cues.clear();
+        rig.step(&[miss], Some(away), false);
+        assert!(rig.host.cues.iter().any(|c| matches!(c, Cue::Sfx(s) if s.sfx == Sfx::Stray)), "miss clinks");
+        assert!(rig.app.start_target().is_some() && !rig.app.take_recentre());
+
+        // A host recentre while waiting re-places the target ahead of the head.
+        rig.app.recentred();
+        rig.step(&[], None, false);
+        assert_eq!(rig.app.start_target(), Some(c));
+
+        // Hit: recentre asked for once, the lessons start after the burst.
+        let aim = [c[0] - o[0], c[1] - o[1], c[2] - o[2]];
+        let hit = Shot { hand: 1, pose: HandPose { pos: o, rot: math::quat_look(aim), valid: true }, mono_ns: rig.t_ns };
+        rig.host.cues.clear();
+        rig.step(&[hit], Some(aim), false);
+        assert!(rig.host.cues.iter().any(|c| matches!(c, Cue::Sfx(s) if s.sfx == Sfx::HitPerfect)));
+        assert!(rig.app.take_recentre(), "hit asks the host to recentre");
+        assert!(!rig.app.take_recentre(), "once");
+        assert!(rig.app.can_recentre(), "no run yet: the play space may move");
+        rig.step(&[], None, false);
+        assert!(rig.app.run.is_none(), "burst first");
+        for _ in 0..(START_TARGET_SECS * 90.0) as usize + 1 {
+            rig.step(&[], None, false);
+        }
+        let r = rig.app.run.as_ref().expect("lessons started");
+        assert!(r.tutorial.is_some());
+        assert!(!rig.app.can_recentre(), "the arena is fixed during a run");
+        // The hit is not judged by the run (it predates the run's first frame).
+        for _ in 0..90 * 3 {
+            rig.step(&[], None, false);
+        }
+        assert_eq!(rig.app.run.as_ref().unwrap().play.score.stray, 0);
+
+        // Restart keeps the arena: no step 1 again.
+        rig.app.pause(&mut rig.host);
+        rig.press(Act::Restart);
+        rig.step(&[], None, false);
+        assert!(rig.app.run.is_some() && rig.app.start_target().is_none());
+
+        // Quit drops it; TUTORIAL from the title asks again; quitting from
+        // step 1 leaves nothing behind.
+        rig.app.pause(&mut rig.host);
+        rig.press(Act::QuitSong);
+        rig.step(&[], None, false);
+        while rig.app.screen() != Screen::Title {
+            rig.press(Act::Back);
+        }
+        rig.press(Act::Tutorial);
+        rig.step(&[], None, false);
+        assert!(rig.app.run.is_none() && rig.app.start_target().is_some());
+        rig.app.pause(&mut rig.host);
+        rig.press(Act::QuitSong);
+        for _ in 0..90 {
+            rig.step(&[], None, false);
+        }
+        assert!(rig.app.run.is_none() && rig.app.start_target().is_none() && rig.app.pending.is_none());
+    }
+
+    #[test]
+    fn play_space_recentre_puts_the_head_at_the_origin_facing_forward() {
+        let close = |a: [f32; 3], b: [f32; 3]| (0..3).all(|i| (a[i] - b[i]).abs() < 1e-4);
+        let p0 = PlaySpace::default();
+        let head = [1.0, 1.6, 2.0];
+        let p1 = p0.recentred(head, 0.5);
+        assert!((p1.yaw - 0.5).abs() < 1e-6);
+        assert!(close(p1.to_root([0.0, 1.6, 0.0]), head), "head now at the play-space origin");
+        assert!((yaw_of(p1.orientation()) - 0.5).abs() < 1e-5, "play-space -Z is where the head faced");
+        assert_eq!(p1.pos[1], 0.0, "floor height kept");
+        // Again from the recentred space: head seen in play-space coordinates.
+        let head2 = [0.5, 1.7, -1.0];
+        let root2 = p1.to_root(head2);
+        let p2 = p1.recentred(head2, -0.2);
+        assert!((p2.yaw - 0.3).abs() < 1e-5);
+        assert!(close(p2.to_root([0.0, 1.7, 0.0]), root2));
+        // Forward in play space 2 = the head's forward in root.
+        let fwd_root = math::quat_rotate(p1.orientation(), math::quat_rotate(math::quat_axis_angle([0.0, 1.0, 0.0], -0.2), [0.0, 0.0, -1.0]));
+        assert!(close(math::quat_rotate(p2.orientation(), [0.0, 0.0, -1.0]), fwd_root));
+        // Yaw wraps into (-pi, pi].
+        let p3 = PlaySpace { yaw: 3.0, pos: [0.0; 3] }.recentred([0.0; 3], 1.0);
+        assert!((p3.yaw - (4.0 - std::f32::consts::TAU)).abs() < 1e-5);
     }
 
     #[test]
