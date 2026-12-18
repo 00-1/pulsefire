@@ -41,6 +41,18 @@ pub enum Stage {
     Mix,
 }
 
+/// What a stage shows before the player tries it (GAME_DESIGN §7: teach by
+/// demonstration). Drawing and sound only: never judged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Demo {
+    /// The first left-only and first right-only target of each attempt take
+    /// a ghost shot from the wrong blaster that passes through and fizzles.
+    WrongHand,
+    /// A ghost bead runs each approaching hold's path at the hold's pace,
+    /// reaching the head exactly when the hold starts.
+    HoldPath,
+}
+
 pub const STAGES: [Stage; 7] = [Stage::Pulse, Stage::Colours, Stage::Holds, Stage::Twins, Stage::Bursts, Stage::Mines, Stage::Mix];
 
 impl Stage {
@@ -53,6 +65,14 @@ impl Stage {
             Stage::Bursts => "BURST",
             Stage::Mines => "MINE",
             Stage::Mix => "MIX",
+        }
+    }
+
+    pub fn demo(self) -> Option<Demo> {
+        match self {
+            Stage::Colours => Some(Demo::WrongHand),
+            Stage::Holds => Some(Demo::HoldPath),
+            _ => None,
         }
     }
 

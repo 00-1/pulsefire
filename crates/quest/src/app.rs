@@ -72,14 +72,16 @@ pub fn view_of(p: &Profile, song_id: &str) -> game::View {
         tracer: (tracer > 0 && pulsefire_game::progress::tracer_unlocked(p, tracer))
             .then(|| pulsefire_game::profile::TRACER_COLOURS[tracer].1),
         show_ms: s.flag(Key::ShowMs),
+        ..game::View::default()
     }
 }
 
 /// The Pulse lesson always shows the early/late readout (GAME_DESIGN §7:
 /// "pulse targets with the early/late meter on"); later lessons follow the
-/// player's setting.
+/// player's setting. Each lesson also gets its demonstration (`Stage::demo`).
 pub fn tutorial_view(mut v: game::View, stage: tutorial::Stage) -> game::View {
     v.show_ms |= stage == tutorial::Stage::Pulse;
+    v.demo = stage.demo();
     v
 }
 
@@ -1134,6 +1136,7 @@ mod tests {
             if let Some(r) = rig.app.run.as_ref().filter(|r| r.end_t.is_none()) {
                 let t = r.tutorial.as_ref().unwrap();
                 assert_eq!(r.play.view.show_ms, t.stage() == tutorial::Stage::Pulse, "early/late readout only forced in the Pulse lesson ({:?})", t.stage());
+                assert_eq!(r.play.view.demo, t.stage().demo(), "each lesson gets its demonstration");
             }
             if let Some(t) = rig.app.run.as_ref().and_then(|r| r.tutorial.as_ref()) {
                 if stages.last() != Some(&t.stage()) && !t.done() {

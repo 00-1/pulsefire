@@ -17,6 +17,7 @@ use pulsefire_core::geom::{ray_sphere, Ray, Vec3};
 use pulsefire_core::judge::{Arena, HoldState, Input, InputKind, Judge, Judgement, Outcome, Part, Role, TargetState};
 use pulsefire_core::replay::{pose_at, HandSample, PoseSample, Replay};
 use pulsefire_core::score::ScoreState;
+use pulsefire_game::tutorial::Demo;
 
 use crate::math::{self, Quat, QUAT_ID};
 use crate::mesh::{MeshId, MESH_COUNT};
@@ -109,6 +110,12 @@ const MAX_FX: usize = 24;
 const MAX_MARKS: usize = 6;
 const GHOST_SECS: f64 = 0.2;
 const MARK_SECS: f64 = 0.4;
+/// Wrong-hand demonstration: the ghost shot fires this long before the
+/// target's hit time (close to the shell, approach ring visible) and its
+/// dashed tracer, X and grey flicker last `DEMO_SHOT_SECS`.
+const DEMO_LEAD_SECS: f32 = 0.45;
+const DEMO_SHOT_SECS: f64 = 0.4;
+const FIZZLE: [f32; 3] = [0.45, 0.45, 0.5];
 /// Combo counter swell on milestones and red flash on a break.
 const SWELL_SECS: f64 = 0.35;
 
@@ -248,6 +255,8 @@ pub struct View {
     /// for the song (GAME_DESIGN §6 palettes).
     pub arena: [f32; 3],
     pub sun: [f32; 3],
+    /// Tutorial demonstration for this run (drawing and sound only).
+    pub demo: Option<Demo>,
 }
 
 impl Default for View {
@@ -260,8 +269,17 @@ impl Default for View {
             hands: [LEFT_COLOUR, RIGHT_COLOUR],
             arena: ARENA_COLOUR,
             sun: SUN_COLOUR,
+            demo: None,
         }
     }
+}
+
+/// A wrong-hand ghost shot (`Demo::WrongHand`): `hand` fired at `target`.
+#[derive(Clone, Copy, Debug)]
+struct DemoShot {
+    hand: usize,
+    target: usize,
+    t0: f64,
 }
 
 /// How long the early/late ms readout stays up after a hit.
@@ -298,6 +316,9 @@ pub struct Play {
     combo_break: f64,
     mine_hit: f64,
     pub(crate) milestone_key: u32,
+    /// Wrong-hand demo: bit 0 the first Left target done, bit 1 the first Right.
+    demo_fired: u8,
+    demo_shot: Option<DemoShot>,
     rate: u32,
     pub title: String,
 }
@@ -329,6 +350,8 @@ impl Play {
             combo_break: f64::MIN,
             mine_hit: f64::MIN,
             milestone_key: SfxCmd::milestone_key(&chart.song),
+            demo_fired: 0,
+            demo_shot: None,
             rate,
             title: chart.title.clone(),
         };
@@ -510,11 +533,100 @@ impl Play {
             }
             self.combo_swell = t;
         }
+        if self.view.demo == Some(Demo::WrongHand) {
+            self.wrong_hand_demo(now, t, cues);
+        }
         let t_now = t;
         self.tracers.retain(|tr| t_now - tr.t0 < TRACER_SECS);
         self.particles.retain(|p| t_now - p.t0 < PARTICLE_SECS);
         self.kicks.retain(|k| t_now - k.t0 < KICK_SECS);
         self.fx.retain(|f| t_now - f.t0 < fx_secs(f.kind));
+    }
+
+    /// `Demo::WrongHand`: just before the first Left-only and the first
+    /// Right-only target arrive, the other blaster fires a ghost shot that
+    /// passes through with the stray clink, buzz and a grey fizzle. The
+    /// judge never sees it, so the target is still there to hit properly.
+    fn wrong_hand_demo(&mut self, now: i64, t: f64, cues: &mut Vec<Cue>) {
+        let lead = (DEMO_LEAD_SECS * self.rate as f32) as i64;
+        for (bit, kind, wrong) in [(0u8, NoteKind::Left, Hand::Right), (1, NoteKind::Right, Hand::Left)] {
+            if self.demo_fired & (1 << bit) != 0 {
+                continue;
+            }
+            let Some(i) = self.judge.targets().iter().position(|tg| tg.kind == kind) else {
+                continue;
+            };
+            let tg = self.judge.targets()[i];
+            if now < tg.frame - lead {
+                continue;
+            }
+            self.demo_fired |= 1 << bit;
+            if self.judge.state(i) != TargetState::Pending {
+                continue;
+            }
+            let h = wrong as usize;
+            self.demo_shot = Some(DemoShot { hand: h, target: i, t0: t });
+            self.last_shot[h] = t;
+            let pan = if wrong == Hand::Left { -0.5 } else { 0.5 };
+            cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Stray, pan, gain: 0.5, variant: tg.id }));
+            cues.push(Cue::Haptic { hand: h, amplitude: 0.20, ms: 8 });
+            // A few slow grey sparks where the shot went through.
+            let p = a(self.judge.position(&tg, now));
+            for k in 0..6u32 {
+                if self.particles.len() >= MAX_PARTICLES {
+                    break;
+                }
+                let s = tg.id.wrapping_mul(131).wrapping_add(k * 7919);
+                let dir = math::normalize([hash01(s) - 0.5, hash01(s ^ 0x55) - 0.3, hash01(s ^ 0xAA) - 0.5]);
+                let speed = 1.2 + 1.2 * hash01(s ^ 0x1234);
+                self.particles.push(Particle { pos: p, vel: [dir[0] * speed, dir[1] * speed, dir[2] * speed], t0: t, colour: FIZZLE, size: 0.05 });
+            }
+        }
+    }
+
+    /// The wrong-hand ghost shot: a dashed tracer from the wrong blaster's
+    /// muzzle through the target and on past it, and a grey X on the target.
+    fn demo_shot_scene(&self, frame: i64, t: f64, hands: &[HandPose; 2], scene: &mut Scene) {
+        let Some(d) = self.demo_shot else { return };
+        let age = t - d.t0;
+        if !(0.0..DEMO_SHOT_SECS).contains(&age) || self.judge.state(d.target) != TargetState::Pending {
+            return;
+        }
+        let fade = 1.0 - (age / DEMO_SHOT_SECS) as f32;
+        let head = a(self.judge.arena.head);
+        let hp = hands[d.hand];
+        let from = if hp.valid {
+            let o = math::quat_rotate(hp.rot, [0.0, 0.0, -0.13]);
+            [hp.pos[0] + o[0], hp.pos[1] + o[1], hp.pos[2] + o[2]]
+        } else {
+            let side = if d.hand == 0 { -0.2 } else { 0.2 };
+            [head[0] + side, head[1] - 0.35, head[2] - 0.3]
+        };
+        let tg = self.judge.targets()[d.target];
+        let p = a(self.judge.position(&tg, frame));
+        let to = [p[0] - from[0], p[1] - from[1], p[2] - from[2]];
+        let len = dot3(to, to).sqrt().max(1e-3);
+        let dir = [to[0] / len, to[1] / len, to[2] / len];
+        // Dashes run outward, carrying on 2 m past the target: it went through.
+        const DASH: f32 = 0.22;
+        const PITCH: f32 = 0.4;
+        let c = scale3(self.view.hands[d.hand], 0.6 * fade);
+        let rot = math::quat_look(dir);
+        let scroll = (age as f32 * 6.0).rem_euclid(PITCH);
+        let mut s = scroll;
+        while s < len + 2.0 {
+            let m = s + DASH / 2.0;
+            let at = [from[0] + dir[0] * m, from[1] + dir[1] * m, from[2] + dir[2] * m];
+            scene.push(MeshId::Cube, at, [0.008, 0.008, DASH], rot, [c[0], c[1], c[2], 0.8]);
+            s += PITCH;
+        }
+        let face = math::quat_mul(math::quat_look([head[0] - p[0], 0.0, head[2] - p[2]]), math::quat_axis_angle([0.0, 1.0, 0.0], std::f32::consts::PI));
+        let x = scale3(FIZZLE, 0.5 + 0.5 * fade);
+        // In front of the shell (towards the player) so the gem cannot hide it.
+        let toward = math::normalize([head[0] - p[0], head[1] - p[1], head[2] - p[2]]);
+        let r = self.judge.radius * 1.2;
+        let at = [p[0] + toward[0] * r, p[1] + toward[1] * r, p[2] + toward[2] * r];
+        text(scene, "X", at, face, 0.05, [x[0], x[1], x[2], 1.0]);
     }
 
     fn push_fx(&mut self, fx: Fx) {
@@ -691,7 +803,13 @@ impl Play {
             let to_hit = (tg.frame - frame) as f32 / rate; // seconds until hit time
             let approach = self.judge.approach_frames() as f32 / rate;
             let near = (1.0 - to_hit / approach).clamp(0.0, 1.0);
-            let c = scale3(kind_colour(tg.kind, &self.view.hands), self.view.brightness);
+            let mut c = scale3(kind_colour(tg.kind, &self.view.hands), self.view.brightness);
+            if let Some(d) = self.demo_shot.filter(|d| d.target == i && t >= d.t0 && t - d.t0 < DEMO_SHOT_SECS) {
+                // Fizzle: the shell flickers grey while the ghost shot passes.
+                if ((t - d.t0) * 24.0) as i64 % 2 == 0 {
+                    c = FIZZLE;
+                }
+            }
             let glow = 0.45 + 0.55 * near * near;
             let spin = math::quat_axis_angle([0.3, 1.0, 0.2], (t as f32) * 1.3 + tg.id as f32);
             let size = r * 0.85 * tg.radius_scale;
@@ -766,6 +884,7 @@ impl Play {
         }
 
         self.fx_scene(t, calm, scene);
+        self.demo_shot_scene(frame, t, hands, scene);
 
         for (h, hp) in hands.iter().enumerate() {
             if hp.valid {
@@ -866,6 +985,23 @@ impl Play {
                 let s = self.judge.tube_radius() * 0.8 * wob;
                 let spin = math::quat_axis_angle([0.0, 1.0, 0.0], t as f32 * 4.0);
                 scene.push(MeshId::Gem, c, [s; 3], spin, [colour[0], colour[1], colour[2], 1.0]);
+            }
+            if let (HoldState::Waiting, Some(Demo::HoldPath)) = (h.state, self.view.demo) {
+                // Ghost bead with a short trail, on the hold's own clock: it
+                // runs the path once per hold length and sits on the head
+                // exactly when the hold starts.
+                let dur = (h.end - h.start).max(1);
+                let u = (frame - h.start).rem_euclid(dur) as f32 / dur as f32;
+                for k in 0..3 {
+                    let uu = u - 0.07 * k as f32;
+                    if uu < 0.0 {
+                        break;
+                    }
+                    let p = a(self.judge.hold_point(h, uu));
+                    let s = self.judge.tube_radius() * 0.5 * (1.0 - 0.25 * k as f32);
+                    let e = (0.35 + bright) * (1.0 - 0.3 * k as f32);
+                    scene.push(MeshId::Gem, p, [s; 3], QUAT_ID, [0.5 + 0.5 * colour[0], 0.5 + 0.5 * colour[1], 0.5 + 0.5 * colour[2], e.min(1.0)]);
+                }
             }
         }
     }
@@ -1080,6 +1216,97 @@ mod tests {
     fn play() -> Play {
         let song = Song::generate(find("first-light").unwrap());
         Play::new(&song.chart(Difficulty::Normal), RATE, [0.0, 1.6, 0.0])
+    }
+
+    /// Play the tutorial's L/R lesson on a 90 Hz clock, shooting every
+    /// target with its own hand on time. Returns the run, its cues and
+    /// the number of tracer dashes drawn just after the first demo shot.
+    fn colours_lesson(demo: Option<Demo>) -> (Play, Vec<Cue>, Option<usize>) {
+        use pulsefire_game::tutorial::{stage_chart, Stage};
+        let mut p = Play::new(&stage_chart(Stage::Colours, 4), RATE, [0.0, 1.6, 0.0]);
+        p.view.demo = demo;
+        let mut cues = Vec::new();
+        let mut scene = Scene::default();
+        let mut at_demo = None;
+        let step = i64::from(RATE / 90);
+        let mut next = 0;
+        let mut now = p.judge.targets()[0].frame - p.judge.approach_frames();
+        while !p.finished() {
+            let t = now as f64 / f64::from(RATE);
+            while let Some(tg) = p.judge.targets().get(next).copied().filter(|tg| tg.frame <= now) {
+                let hand = if tg.kind == NoteKind::Right { Hand::Right } else { Hand::Left };
+                let pose = aim_at(&p, next, tg.frame);
+                p.shoot(tg.frame, hand, pose, t, &mut cues);
+                next += 1;
+            }
+            p.update(now, t, &mut cues);
+            if at_demo.is_none() && p.demo_shot.is_some() {
+                scene.clear();
+                p.build_scene(now, t + 0.05, 0.0, &[HandPose::default(); 2], &mut scene);
+                let dash = |i: &&Instance| i.scale[0] == 0.008 && i.scale[2] == 0.22;
+                at_demo = Some(scene.lists[MeshId::Cube as usize].iter().filter(dash).count());
+            }
+            now += step;
+        }
+        (p, cues, at_demo)
+    }
+
+    #[test]
+    fn wrong_hand_demo_fizzles_from_the_other_blaster_and_is_never_judged() {
+        let (with, cues, at) = colours_lesson(Some(Demo::WrongHand));
+        let (without, plain_cues, none) = colours_lesson(None);
+        assert!(none.is_none() && !plain_cues.iter().any(|c| matches!(c, Cue::Sfx(s) if s.sfx == Sfx::Stray)));
+        // Exactly two demo shots: the right blaster at the first L target, then the left at the first R.
+        let strays: Vec<f32> = cues.iter().filter_map(|c| match c {
+            Cue::Sfx(s) if s.sfx == Sfx::Stray => Some(s.pan),
+            _ => None,
+        }).collect();
+        assert_eq!(strays, vec![0.5, -0.5], "right blaster first, then left");
+        let buzz: Vec<usize> = cues.iter().filter_map(|c| match c {
+            Cue::Haptic { hand, amplitude, ms: 8 } if (*amplitude - 0.2).abs() < 1e-6 => Some(*hand),
+            _ => None,
+        }).collect();
+        assert_eq!(buzz, vec![1, 0], "the wrong hand feels the stray buzz");
+        // The judge never saw it: identical outcomes, every target still hit.
+        assert_eq!(with.score.score, without.score.score);
+        assert_eq!((with.score.miss, with.score.perfect), (0, without.score.perfect));
+        assert!(with.score.perfect >= 8);
+        // The ghost shot is drawn: dashes from the right blaster through the target and past it.
+        let dashes = at.expect("demo fired");
+        assert!(dashes >= 10, "dashed tracer drawn: {dashes}");
+    }
+
+    #[test]
+    fn hold_demo_bead_runs_the_path_at_the_hold_pace() {
+        use pulsefire_game::tutorial::{stage_chart, Stage};
+        let mut p = Play::new(&stage_chart(Stage::Holds, 4), RATE, [0.0, 1.6, 0.0]);
+        // The sideways sweep: half a hold length before its start the bead is halfway along.
+        let h = p.judge.holds()[1].clone();
+        let dur = h.end - h.start;
+        let frame = h.start - dur / 2;
+        assert!(dur / 2 < p.judge.approach_frames(), "the hold is already approaching");
+        let mut cues = Vec::new();
+        p.update(frame, 0.0, &mut cues);
+        let bead = a(p.judge.hold_point(&h, 0.5));
+        let near_bead = |p: &Play| {
+            let mut scene = Scene::default();
+            p.build_scene(frame, 0.0, 0.0, &[HandPose::default(); 2], &mut scene);
+            scene.lists[MeshId::Gem as usize].iter().filter(|g| {
+                let d = [g.pos[0] - bead[0], g.pos[1] - bead[1], g.pos[2] - bead[2]];
+                dot3(d, d) < 1e-4
+            }).count()
+        };
+        assert_eq!(near_bead(&p), 0, "no bead without the demo");
+        p.view.demo = Some(Demo::HoldPath);
+        assert_eq!(near_bead(&p), 1, "bead halfway along the sweep");
+        // At the start frame it is on the head.
+        let head = a(p.judge.hold_point(&h, 0.0));
+        let mut scene = Scene::default();
+        p.build_scene(h.start, 0.0, 0.0, &[HandPose::default(); 2], &mut scene);
+        assert!(scene.lists[MeshId::Gem as usize].iter().any(|g| {
+            let d = [g.pos[0] - head[0], g.pos[1] - head[1], g.pos[2] - head[2]];
+            dot3(d, d) < 1e-4 && g.scale[0] < p.judge.tube_radius() * 0.6
+        }));
     }
 
     #[test]
