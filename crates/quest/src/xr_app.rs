@@ -421,6 +421,8 @@ unsafe fn run_vulkan(
     let mut head_rot = [0.0, 0.0, 0.0, 1.0];
     // `head`/`yaw` came from valid views last frame (in the current play space).
     let mut head_ok = false;
+    // Display time the last valid head pose was located for.
+    let mut head_t = 0i64;
 
     // Audio drives the clock; without it the game runs on a display-clock stand-in.
     let mut audio = AudioOut::open().map_err(|e| log::error!("audio disabled: {e}")).ok();
@@ -625,7 +627,9 @@ unsafe fn run_vulkan(
         frame_stream.begin().map_err(xe("begin frame"))?;
         let t_display = fs.predicted_display_time.as_nanos();
         recentre_wanted |= game.take_recentre();
-        if recentre_wanted && head_ok && t_display >= recentre_after && game.can_recentre() {
+        // The head is last frame's: it must have been located after the root
+        // changed, or the old-root pose is applied on top of the new root.
+        if recentre_wanted && head_ok && head_t >= recentre_after && game.can_recentre() {
             // Between frames only: this frame's views, hands and layer all use the new space.
             match session.create_reference_space(root, posef(&play_space.recentred(head, yaw))) {
                 Ok(space) => {
@@ -712,6 +716,9 @@ unsafe fn run_vulkan(
         let required = xr::ViewStateFlags::ORIENTATION_VALID | xr::ViewStateFlags::POSITION_VALID;
         let views_ok = views.len() == VIEW_COUNT as usize && flags.contains(required);
         head_ok = views_ok;
+        if views_ok {
+            head_t = t_display;
+        }
         if views_ok {
             let (a, b) = (views[0].pose.position, views[1].pose.position);
             head = [(a.x + b.x) / 2.0, (a.y + b.y) / 2.0, (a.z + b.z) / 2.0];
