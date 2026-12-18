@@ -355,8 +355,8 @@ The best replay per chart is saved as `replays/<song>-<diff>.pfr`, a compact bin
 
 | Group | Options |
 | --- | --- |
-| Input | Dominant hand (affects menu pointer default and Easy lane bias: on Easy every lock point and hold path turns 6° toward the dominant side, recorded in replays); trigger or grip fires; aim angle −30…+30° (tilts both blasters, their shots and the menu pointer; + is up); input offset ms (−150…+150, 1 ms steps) |
-| Visual | Visual offset ms (−100…+100); approach speed ×0.8–1.3; early/late ms numbers on/off; target brightness 70–130% |
+| Input | Dominant hand (affects menu pointer default and Easy lane bias: on Easy every lock point and hold path turns 6° toward the dominant side, recorded in replays); trigger or grip fires; aim angle −30…+30° (tilts both blasters, their shots and the menu pointer; + is up); input offset ms (−150…+250, 1 ms steps) |
+| Visual | Visual offset ms (−250…+150); approach speed ×0.8–1.3; early/late ms numbers on/off; target brightness 70–130% |
 | Haptics | Strength 0–100% (default 70); off |
 | Comfort | Seated mode (lowers and compresses grid, recentres forward); arena motion reduce (disables background pulse scaling); floor grid on/off; recentre on start (off by default; when on, a song start from song select re-faces the arena where the player looks, waiting at most 0.3 s for the runtime) |
 | Accessibility | Colourblind palette: Default (cyan/amber), Deuteranopia/Protanopia (blue/orange-yellow), Tritanopia (magenta/green), Mono + shape only; aim assist (run flagged) |
@@ -378,7 +378,7 @@ Calibration is offered on first launch and from Settings, and takes about 60 s.
 **2. Visual flash alignment.**
 
 * Audio is muted. A ring flashes every 600 ms, and the player taps on each flash for 16 flashes.
-* Visual offset = median(visual taps) − input offset. It applies to rendering only (ARCHITECTURE).
+* Visual offset = median(visual taps) − input offset: how much later a picture arrives than the sound, negative on Bluetooth. It is added to the song frame that is drawn (`calibration::drawn_frame`) and applies to rendering only (ARCHITECTURE).
 
 **3. Verify.** Play 8 Pulse targets with both offsets applied and show the mean error. Allow fine adjustment with the thumbstick in 2 ms steps.
 

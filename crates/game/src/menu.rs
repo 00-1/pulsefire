@@ -877,6 +877,14 @@ impl FrontEnd {
         self.screen == Screen::Calibrate && matches!(self.cal.as_ref().map(|c| &c.step), Some(Step::Running(_)))
     }
 
+    /// Song frames of the clicks or flashes of the running step (tools).
+    pub fn calibration_stimuli(&self) -> Vec<i64> {
+        match self.cal.as_ref().map(|c| &c.step) {
+            Some(Step::Running(s)) if self.screen == Screen::Calibrate => s.stimuli().collect(),
+            _ => Vec::new(),
+        }
+    }
+
     /// Host, every frame on the calibration screen: song frame at the audio
     /// clock and at the predicted display time (None without a clock).
     pub fn calibration_frame(&mut self, now: Option<i64>, display: Option<i64>, cmds: &mut Vec<Command>) {

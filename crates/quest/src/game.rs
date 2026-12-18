@@ -184,10 +184,10 @@ const RECOIL_M: f32 = 0.025;
 /// Live one-shot effects (miss ghosts, judgement marks, shock rings).
 const MAX_FX: usize = 24;
 /// Aim samples buffered per hand. Samples are stamped at the display frame
-/// minus the visual offset and drained at the poll frame minus the input
+/// plus the visual offset and drained at the poll frame minus the input
 /// offset and `late_grace`, so the queue spans display lead + input offset
-/// - visual offset + 50 ms: up to ~350 ms (+150 / -100 ms offsets), 42 polls
-/// at 120 Hz.
+/// + visual offset + 50 ms: up to ~500 ms (+250 / +150 ms offsets), 60 polls
+/// at 120 Hz. Calibrated offsets nearly cancel out on a late audio output.
 const AIM_QUEUE: usize = 64;
 
 /// Held-trigger aim rays per hand with the song frame they were sampled at,

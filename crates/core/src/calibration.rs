@@ -153,8 +153,20 @@ fn median(v: &mut [i64]) -> i64 {
 }
 
 /// Visual offset from the flash session's median and the accepted input offset.
+///
+/// With `a` and `d` the delays the audio and display clocks do not report and
+/// `h` the player's own lag, clicks are tapped `a + h` late and flashes `d + h`
+/// late, so this is `d - a`: how much later than the song a picture arrives.
+/// Negative on Bluetooth, whose sound comes late. See [`drawn_frame`].
 pub fn visual_offset_ms(visual_median_ms: f32, input_offset_ms: f32) -> f32 {
     visual_median_ms - input_offset_ms
+}
+
+/// Song frame to draw in a picture whose display time is at song frame
+/// `display`: the picture is seen `d` late, when the song heard is `a` behind
+/// the clock, so it must show `display + d - a`.
+pub fn drawn_frame(display: i64, visual_offset: i64) -> i64 {
+    display + visual_offset
 }
 
 /// Thumbstick fine adjustment in 2 ms steps, clamped.
@@ -315,6 +327,33 @@ mod tests {
         assert_eq!(s.tap(-p), None);
         assert_eq!(s.tap(100 * p), None);
         assert_eq!(s.tap(2 * p + p / 2), None, "exactly between stimuli");
+    }
+
+    /// Calibrates a player on an output with unreported delays, then checks
+    /// that what they see matches what they hear, and that shooting along
+    /// with either is judged exact.
+    #[test]
+    fn calibrated_offsets_line_up_sight_sound_and_shots() {
+        let ms = |v: i64| v * i64::from(RATE) / 1000;
+        // (audio delay, display delay, player lag): speakers, Bluetooth, a slow display.
+        for (a, d, h) in [(0, 0, 20), (200, 10, 30), (5, 60, -10)] {
+            let measure = |mut s: TapSession, late: i64| {
+                for f in s.stimuli().collect::<Vec<_>>() {
+                    s.tap(f + ms(late));
+                }
+                s.result().unwrap().median_ms
+            };
+            let input = measure(TapSession::audio(RATE, 72_000), a + h);
+            let visual = visual_offset_ms(measure(TapSession::visual(RATE, 72_000), d + h), input);
+            let (input, visual) = (ms_to_frames(input, RATE), ms_to_frames(visual, RATE));
+            let display = 1_000_000;
+            let drawn = drawn_frame(display, visual);
+            let heard = display + ms(d) - ms(a);
+            assert_eq!(drawn, heard, "audio {a} ms, display {d} ms late");
+            // Pulling on the target as seen, or on the beat as heard.
+            assert_eq!(display + ms(d + h) - input, drawn, "by eye");
+            assert_eq!(heard + ms(a + h) - input, heard, "by ear");
+        }
     }
 
     #[test]

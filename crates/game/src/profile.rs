@@ -154,8 +154,10 @@ impl Key {
     /// (min, max, step, default). Booleans are 0/1; the hand is 0 left, 1 right.
     pub fn range(self) -> (i32, i32, i32, i32) {
         match self {
-            Key::InputOffset => (-150, 150, 1, 0),
-            Key::VisualOffset => (-100, 100, 1, 0),
+            // Bluetooth sound is commonly 150-250 ms late: a big input offset and
+            // an equally negative visual one.
+            Key::InputOffset => (-150, 250, 1, 0),
+            Key::VisualOffset => (-250, 150, 1, 0),
             Key::Haptics => (0, 100, 10, 70),
             Key::MusicVolume | Key::SfxVolume => (0, 100, 10, 80),
             Key::ApproachSpeed => (80, 130, 5, 100),
@@ -854,13 +856,13 @@ mod tests {
     fn settings_clamp_step_and_toggle() {
         let mut s = Settings::default();
         assert_eq!(s.get(Key::Haptics), 70);
-        assert_eq!(s.set(Key::InputOffset, 999), 150);
-        assert_eq!(s.step(Key::InputOffset, -1), 149);
+        assert_eq!(s.set(Key::InputOffset, 999), 250);
+        assert_eq!(s.step(Key::InputOffset, -1), 249);
         assert_eq!(s.step(Key::Seated, 1), 1);
         assert_eq!(s.step(Key::Seated, 1), 0);
         assert_eq!(s.step(Key::Haptics, 1), 80);
         assert_eq!(s.display(Key::ApproachSpeed), "X1.00");
-        assert_eq!(s.display(Key::InputOffset), "+149 MS");
+        assert_eq!(s.display(Key::InputOffset), "+249 MS");
         assert_eq!(s.dominant_hand(), Hand::Right);
         assert_eq!(s.get(Key::RefreshRate), 90);
         assert_eq!(s.step(Key::RefreshRate, 1), 120);
@@ -1016,7 +1018,7 @@ mod tests {
         let p = Profile::parse("pulsefire-profile 1\nset hit_sounds 1\n").unwrap();
         assert_eq!((p.settings.get(Key::HitVolume), p.extra.len()), (100, 0));
         let p = Profile::parse("pulsefire-profile 1\nroute laser\noffsets laser 1 2\noffsets wired 999 -3\n").unwrap();
-        assert_eq!((p.route, p.route_offsets(AudioRoute::Wired)), (None, Some((150, -3))));
+        assert_eq!((p.route, p.route_offsets(AudioRoute::Wired)), (None, Some((250, -3))));
         assert_eq!(p.route_offsets.len(), 1);
         assert_eq!(Profile::parse("pulsefire-profile 1\noffsets wired x 0"), Err(ProfileError::Syntax { line: 2 }));
         // Line kinds from a newer build are skipped, not a corrupt profile.

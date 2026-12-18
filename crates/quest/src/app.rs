@@ -20,6 +20,7 @@ use pulsefire_audio::SfxCmd;
 use pulsefire_core::chart::{Difficulty, Hand};
 use pulsefire_core::clock::Anchor;
 use pulsefire_core::geom::{Ray, Vec3};
+use pulsefire_core::calibration::drawn_frame;
 use pulsefire_game::calib::{CalCommand, Stimulus, VerifyResult};
 use pulsefire_game::tutorial::{self, Tutorial, Verdict};
 use pulsefire_game::{AudioFault, Command, Feedback, FrontEnd, Key, MenuInput, Profile, Quad, RunResult, Screen};
@@ -824,6 +825,15 @@ impl App {
         self.run.as_ref().map(|r| (&r.play, r.gen, r.last_frame))
     }
 
+    /// The calibration check in flight, like `running`; and the running tap
+    /// step's stimuli with its generation.
+    pub fn checking(&self) -> Option<(&Play, u32, i64)> {
+        self.verify.as_ref().map(|v| (&v.play, v.gen, v.last_frame))
+    }
+    pub fn tap_step(&self) -> Option<(Vec<i64>, u32)> {
+        Some((self.fe.calibration_stimuli(), self.cal_gen?)).filter(|s| !s.0.is_empty())
+    }
+
     /// A trigger press now would be a shot in a running song (not a menu,
     /// pause, watched run, ending or a clock gap): it may click before the
     /// frame that judges it.
@@ -945,7 +955,8 @@ impl App {
     fn preview_beat(&self, input: &Input) -> Option<(f64, f64)> {
         match (&self.preview, input.clock) {
             (Some((g, p)), Some((anc, cg))) if *g == cg => {
-                let beat = p.tempo.beat_at_seconds(anc.song_frame(input.display_ns) as f64 / f64::from(self.rate));
+                let visual_off = self.ms_frames(self.fe.profile.settings.get(Key::VisualOffset));
+                let beat = p.tempo.beat_at_seconds(drawn_frame(anc.song_frame(input.display_ns), visual_off) as f64 / f64::from(self.rate));
                 let tick = (beat.max(0.0) * f64::from(pulsefire_core::tempo::PPQ)) as u64;
                 Some((beat, 60.0 / p.tempo.bpm_at(tick).max(1.0)))
             }
@@ -1143,7 +1154,7 @@ impl App {
                             r.play.shoot(corrected(s.mono_ns), hand, s.pose, input.t, &mut self.cues);
                         }
                         let frame = corrected(ns);
-                        let aim_frame = anc.song_frame(display_ns) - visual_off;
+                        let aim_frame = drawn_frame(anc.song_frame(display_ns), visual_off);
                         r.play.hold_input(frame, aim_frame, held, hands, releases.map(|edge| edge.filter(in_pass).map(corrected)));
                         if first {
                             r.play.update(frame, input.t, &mut self.cues);
@@ -1158,7 +1169,7 @@ impl App {
                     r.gap.shots.clear();
                     poll(input.now_ns, input.display_ns, input.held, &input.hands, input.releases, input.shots);
                     let head = HandPose { pos: input.head, rot: input.head_rot, valid: input.head_rot.iter().any(|c| *c != 0.0) };
-                    r.play.record_pose(anc.song_frame(input.display_ns) - visual_off, &input.hands, &head);
+                    r.play.record_pose(drawn_frame(anc.song_frame(input.display_ns), visual_off), &input.hands, &head);
                 }
                 for o in r.play.outcomes().iter().filter(|_| r.watch.is_none()) {
                     let hit = matches!(o.judgement, Judgement::Perfect | Judgement::Great | Judgement::Good);
@@ -1363,7 +1374,7 @@ impl App {
             Some(r) => {
                 let frame = match (r.paused_frame, input.clock.filter(|(_, g)| *g == r.gen)) {
                     (Some(p), _) => p,
-                    (None, Some((anc, _))) => anc.song_frame(input.display_ns) - visual_off,
+                    (None, Some((anc, _))) => drawn_frame(anc.song_frame(input.display_ns), visual_off),
                     (None, None) => r.last_frame,
                 };
                 let beat = r.prep.tempo.beat_at_seconds(frame as f64 / f64::from(self.rate));
@@ -1458,7 +1469,7 @@ impl App {
             None if self.verify.is_some() => {
                 let v = self.verify.as_ref().expect("verify run");
                 let frame = match input.clock.filter(|(_, g)| *g == v.gen) {
-                    Some((anc, _)) => anc.song_frame(input.display_ns) - visual_off,
+                    Some((anc, _)) => drawn_frame(anc.song_frame(input.display_ns), visual_off),
                     None => v.last_frame,
                 };
                 v.play.build_scene(frame, input.t, frame as f64 / v.period as f64, &input.hands, scene);
@@ -3522,6 +3533,26 @@ mod tests {
         }
         assert_eq!(rig.app.screen(), Screen::Playing);
         assert_eq!(rig.host.stalls, 1, "a 1 s first anchor is slow, not stalled");
+    }
+
+    #[test]
+    fn a_late_audio_output_draws_the_song_later() {
+        use pulsefire_game::Act;
+        for offset in [-200, 0, 40] {
+            let mut rig = Rig::new();
+            rig.app.fe.profile.settings.set(Key::VisualOffset, offset);
+            rig.press(Act::Play);
+            rig.press(Act::Start);
+            for _ in 0..400 {
+                rig.step(&[], None, false);
+            }
+            // The pose track is stamped with the drawn song frame.
+            let run = rig.app.run.as_ref().unwrap();
+            let drawn = run.play.replay.poses.last().expect("poses recorded").frame;
+            let now = rig.song_now(run.gen).unwrap();
+            let ahead_ms = (drawn - now) as f64 * 1e3 / f64::from(RATE);
+            assert!((ahead_ms - f64::from(offset)).abs() < 35.0, "offset {offset}: drawn {ahead_ms:.0} ms ahead");
+        }
     }
 
     #[test]
