@@ -2456,17 +2456,16 @@ mod tests {
         d.click(Act::Back);
         assert_eq!(d.fe.screen(), Screen::Settings);
         assert_eq!(d.fe.settings_page, audio);
-        // Full flow with SKIP to DONE also returns to Settings.
+        // The full flow (step 1, then SKIP visual and check) to DONE also returns to Settings.
         d.click(Act::Calibrate);
+        d.click(Act::CalStart);
+        run_step(&mut d, 10, 2);
+        d.click(Act::CalAccept);
         d.click(Act::CalSkip);
         d.click(Act::CalSkip);
-        d.frame(MenuInput::default());
-        if d.fe.layout().find(Act::CalDone).is_some() {
-            d.click(Act::CalDone);
-        } else {
-            d.click(Act::Back);
-        }
+        d.click(Act::CalDone);
         assert_eq!(d.fe.screen(), Screen::Settings);
+        assert_eq!(d.fe.settings_page, audio);
     }
 
     #[test]
