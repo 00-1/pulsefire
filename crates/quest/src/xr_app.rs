@@ -413,7 +413,6 @@ unsafe fn run_vulkan(
     let mut lc = Lifecycle::default();
     let mut frame = 0usize;
     let mut scene = Scene::default();
-    let mut hand_poses = [HandPose::default(); 2];
     let mut shots: Vec<Shot> = Vec::with_capacity(4);
     let mut views = [xr::View { pose: xr::Posef::IDENTITY, fov: xr::Fovf::default() }; VIEW_COUNT as usize];
     let mut stats_at = Instant::now();
@@ -700,13 +699,6 @@ unsafe fn run_vulkan(
                     game.perf.edge_sync(edge + o, synced_ns);
                 }
                 releases[h] = e.release.map(|r| r + off);
-                if let Some(edge) = edges[h] {
-                    // Aim where the hand pointed at the edge time, not at poll time.
-                    let pose = locate_hand(&hands.aim_spaces[h], &stage, xr::Time::from_nanos(edge))
-                        .filter(|p| p.valid)
-                        .unwrap_or(hand_poses[h]);
-                    shots.push(Shot { hand: h, pose, mono_ns: edge + off });
-                }
                 let pressed = |a: &xr::Action<bool>| {
                     a.state(&session, hands.paths[h]).map(|s| s.is_active && s.current_state && s.changed_since_last_sync).unwrap_or(false)
                 };
@@ -720,8 +712,17 @@ unsafe fn run_vulkan(
                 }
             }
         }
+        // Resolve shots in this frame's space even if historical tracking failed.
+        let mut hand_poses = [HandPose::default(); 2];
         for h in 0..2 {
             hand_poses[h] = locate_hand(&hands.aim_spaces[h], &stage, fs.predicted_display_time).unwrap_or_default();
+            if let Some(edge) = edges[h] {
+                // Aim where the hand pointed at the edge time, not at poll time.
+                let pose = locate_hand(&hands.aim_spaces[h], &stage, xr::Time::from_nanos(edge))
+                    .filter(|p| p.valid)
+                    .unwrap_or(hand_poses[h]);
+                shots.push(Shot { hand: h, pose, mono_ns: edge + off });
+            }
         }
 
         // Views first: head pose drives menu placement and the arena centre.
