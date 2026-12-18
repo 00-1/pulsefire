@@ -93,6 +93,9 @@ pub struct Snapshot {
     pub gpu: Pct,
     /// Predicted display time minus trigger edge time (ms).
     pub edge: Pct,
+    /// Time from the trigger edge until the app saw it after
+    /// `xrSyncActions` (ms): input polling delay, before any game work.
+    pub sync: Pct,
     /// Frames over 1.5x the display period, since start.
     pub missed: u32,
     pub frames: u32,
@@ -102,8 +105,11 @@ pub struct Snapshot {
     pub n_err: usize,
     pub err_mean: f32,
     pub err_sd: f32,
-    /// Performance level reported by the runtime (0 = unknown).
-    pub perf_level: u8,
+    /// Latest XR_EXT_performance_settings notification level per domain
+    /// [cpu, gpu]: 0 normal, 25 warning, 75 impaired.
+    pub notif: [i32; 2],
+    /// Fixed foveation level applied (0 off, 1 low, 2 medium, 3 high).
+    pub fov_level: u8,
     /// Snapshot sequence number (bumps every `tick`).
     pub seq: u32,
 }
@@ -113,6 +119,7 @@ pub struct Perf {
     cpu: Window,
     gpu: Window,
     edge: Window,
+    sync: Window,
     scratch: Box<[f32; WINDOW]>,
     last_display: Option<i64>,
     period_ns: i64,
@@ -125,7 +132,8 @@ pub struct Perf {
     err_sum: f64,
     err_sq: f64,
     err_n: u32,
-    pub perf_level: u8,
+    pub notif: [i32; 2],
+    pub fov_level: u8,
     pub snap: Snapshot,
 }
 
@@ -136,6 +144,7 @@ impl Default for Perf {
             cpu: Window::default(),
             gpu: Window::default(),
             edge: Window::default(),
+            sync: Window::default(),
             scratch: Box::new([0.0; WINDOW]),
             last_display: None,
             period_ns: 0,
@@ -147,7 +156,8 @@ impl Default for Perf {
             err_sum: 0.0,
             err_sq: 0.0,
             err_n: 0,
-            perf_level: 0,
+            notif: [0; 2],
+            fov_level: 0,
             snap: Snapshot::default(),
         }
     }
@@ -183,6 +193,16 @@ impl Perf {
     /// A trigger edge at `edge_ns` first shown at `display_ns` (same clock).
     pub fn edge(&mut self, edge_ns: i64, display_ns: i64) {
         self.edge.push((display_ns - edge_ns).max(0) as f32 / 1e6);
+    }
+
+    /// A trigger edge at `edge_ns` seen by the app at `sync_ns` (same clock).
+    pub fn edge_sync(&mut self, edge_ns: i64, sync_ns: i64) {
+        self.sync.push((sync_ns - edge_ns).max(0) as f32 / 1e6);
+    }
+
+    /// XR_EXT_performance_settings notification (`gpu` domain or CPU).
+    pub fn notify(&mut self, gpu: bool, to_level: i32) {
+        self.notif[usize::from(gpu)] = to_level;
     }
 
     /// A judged hit's timing error in ms (positive = late).
@@ -221,6 +241,7 @@ impl Perf {
             cpu: self.cpu.percentiles(&mut self.scratch),
             gpu: self.gpu.percentiles(&mut self.scratch),
             edge: self.edge.percentiles(&mut self.scratch),
+            sync: self.sync.percentiles(&mut self.scratch),
             missed: self.missed,
             frames: self.frames,
             audio,
@@ -228,7 +249,8 @@ impl Perf {
             n_err: self.err_len,
             err_mean: if self.err_n > 0 { mean as f32 } else { 0.0 },
             err_sd: if self.err_n > 1 { var.sqrt() as f32 } else { 0.0 },
-            perf_level: self.perf_level,
+            notif: self.notif,
+            fov_level: self.fov_level,
             seq: self.snap.seq.wrapping_add(1),
         };
         &self.snap
@@ -270,8 +292,12 @@ impl Snapshot {
         if self.n_err > 0 {
             s.push_str(&format!(" | err mean {:+.1} sd {:.1}ms", self.err_mean, self.err_sd));
         }
-        if self.perf_level > 0 {
-            s.push_str(&format!(" | level {}", self.perf_level));
+        if self.sync.max > 0.0 {
+            s.push_str(&format!(" | edge->sync p50 {:.1} p99 {:.1}ms", self.sync.p50, self.sync.p99));
+        }
+        s.push_str(&format!(" | fov {}", self.fov_level));
+        if self.notif != [0, 0] {
+            s.push_str(&format!(" | notif cpu {} gpu {}", self.notif[0], self.notif[1]));
         }
         s
     }
@@ -292,7 +318,7 @@ impl Snapshot {
         [
             format!("{:.0}HZ MISS {} FRM {:.1}/{:.1}", self.hz, self.missed, self.frame.p50, self.frame.p99),
             format!("CPU {:.1}/{:.1} GPU {:.1}/{:.1}", self.cpu.p50, self.cpu.p99, self.gpu.p50, self.gpu.p99),
-            format!("TAP>EYE {:.0}/{:.0}", self.edge.p50, self.edge.p99),
+            format!("TAP>APP {:.0} EYE {:.0}/{:.0}", self.sync.p99, self.edge.p50, self.edge.p99),
             audio,
             if self.n_err > 0 { format!("ERR {:+.0} SD {:.0}", self.err_mean, self.err_sd) } else { "ERR -".into() },
         ]
@@ -401,6 +427,9 @@ mod tests {
         perf.frame(0, 8_333_333, 2_500_000);
         perf.frame(8_333_333, 8_333_333, 2_500_000);
         perf.edge(0, 25_000_000);
+        perf.edge_sync(0, 4_000_000);
+        perf.fov_level = 2;
+        perf.notify(true, 25);
         perf.gpu(6_400_000);
         perf.judgement(-7.0);
         let audio = AudioFacts {
@@ -419,6 +448,9 @@ mod tests {
         assert!(line.contains("edge->display p50 25.0"), "{line}");
         assert!(line.contains("gpu p50 6.40"), "{line}");
         assert!(line.contains("excl") && line.contains("err mean -7.0"), "{line}");
+        assert!(line.contains("edge->sync p50 4.0") && line.contains("fov 2"), "{line}");
+        assert!(line.contains("notif cpu 0 gpu 25"), "{line}");
+        assert!(s.hud_rows()[2].starts_with("TAP>APP 4 EYE 25/25"), "{:?}", s.hud_rows());
         for row in s.hud_rows() {
             assert!(row.len() <= 32, "{row}");
             for c in row.chars() {

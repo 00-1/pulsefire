@@ -384,6 +384,16 @@ unsafe fn run_vulkan(
                         _ => {}
                     }
                 }
+                xr::Event::PerfSettingsEXT(e) => {
+                    log::warn!(
+                        "perf notification {:?}/{:?}: {:?} -> {:?}",
+                        e.domain(),
+                        e.sub_domain(),
+                        e.from_level(),
+                        e.to_level()
+                    );
+                    game.perf.notify(e.domain() == xr::sys::PerfSettingsDomainEXT::GPU, e.to_level().into_raw());
+                }
                 xr::Event::InstanceLossPending(_) => break 'main,
                 xr::Event::EventsLost(e) => {
                     hands.gates = Default::default();
@@ -434,6 +444,7 @@ unsafe fn run_vulkan(
         let mut releases = [None; 2];
         if focused && resumed && !quit {
             session.sync_actions(&[(&hands.set).into()]).map_err(xe("sync actions"))?;
+            let synced_ns = audio_out::mono_now_ns();
             for h in 0..2 {
                 let st = hands.trigger.state(&session, hands.paths[h]).map_err(xe("trigger state"))?;
                 held[h] = st.is_active && st.current_state;
@@ -443,6 +454,9 @@ unsafe fn run_vulkan(
                     last_change_time: st.last_change_time.as_nanos(),
                 }));
                 edges[h] = e.press;
+                if let (Some(edge), Some(o)) = (e.press, xr_to_mono) {
+                    game.perf.edge_sync(edge + o, synced_ns);
+                }
                 releases[h] = e.release.map(|r| r + off);
                 if let Some(edge) = edges[h] {
                     // Aim where the hand pointed at the edge time, not at poll time.
@@ -533,7 +547,10 @@ unsafe fn run_vulkan(
                 // Record the attempt either way: a failing runtime is not retried every frame.
                 sc.fov_level = Some(want);
                 match set_foveation(&session, &sc.handle, want) {
-                    Ok(()) => log::info!("foveation level {want:?}"),
+                    Ok(()) => {
+                        log::info!("foveation level {want:?}");
+                        game.perf.fov_level = want.raw() as u8;
+                    }
                     Err(e) => log::warn!("foveation level {want:?}: {e}"),
                 }
             }
