@@ -334,7 +334,7 @@ impl App {
                             Verdict::Retry => (Sfx::UiMove, 0.5),
                             Verdict::MovedOn => (Sfx::UiSelect, 0.5),
                         };
-                        self.cues.push(Cue::Sfx(SfxCmd { sfx, pan: 0.0, gain, variant: tut.stage_index() as u32 + 2 }));
+                        self.cues.push(Cue::Sfx(SfxCmd { sfx, pan: 0.0, gain, variant: r.play.milestone_key }));
                         if matches!(v, Verdict::Passed | Verdict::Done) {
                             for hand in 0..2 {
                                 self.cues.push(Cue::Haptic { hand, amplitude: 0.5, ms: 40 });

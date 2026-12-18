@@ -17,6 +17,15 @@ pub struct SfxCmd {
     pub variant: u32,
 }
 
+impl SfxCmd {
+    /// Milestone encodes the root pitch class and whether the third is minor.
+    pub fn milestone_key(song: &str) -> u32 {
+        crate::song::find(song).map_or(0, |s| {
+            u32::from(s.root % 12) | (u32::from(s.scale.note(s.root, 2) == s.root + 3) << 8)
+        })
+    }
+}
+
 pub const CAPACITY: usize = 64;
 
 pub struct SfxQueue {
@@ -27,6 +36,7 @@ pub struct SfxQueue {
     writing: AtomicBool,
     reading: AtomicBool,
     dropped: AtomicU32,
+    voice_drops: AtomicU32,
 }
 
 // SAFETY: each side takes an exclusive claim before accessing its cursor.
@@ -52,6 +62,7 @@ impl SfxQueue {
             writing: AtomicBool::new(false),
             reading: AtomicBool::new(false),
             dropped: AtomicU32::new(0),
+            voice_drops: AtomicU32::new(0),
         }
     }
 
@@ -91,9 +102,17 @@ impl SfxQueue {
         self.dropped.fetch_add(1, Ordering::Relaxed);
     }
 
+    pub(crate) fn count_voice_drop(&self) {
+        self.voice_drops.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn voice_drops(&self) -> u32 {
+        self.voice_drops.load(Ordering::Relaxed)
+    }
+
     /// Commands dropped because the queue or the voice pool was full.
     pub fn dropped(&self) -> u32 {
-        self.dropped.load(Ordering::Relaxed)
+        self.dropped.load(Ordering::Relaxed).wrapping_add(self.voice_drops())
     }
 }
 
@@ -129,6 +148,7 @@ mod tests {
         let writer = Claim::try_take(&q.writing).unwrap();
         assert!(!q.push(cmd(0)));
         assert_eq!(q.dropped(), 1);
+        assert_eq!(q.voice_drops(), 0);
         drop(writer);
         assert!(q.push(cmd(1)));
         let reader = Claim::try_take(&q.reading).unwrap();

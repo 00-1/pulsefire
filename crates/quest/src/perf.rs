@@ -75,6 +75,7 @@ pub struct AudioFacts {
     pub exclusive: bool,
     pub xruns: i32,
     pub sfx_dropped: u32,
+    pub voice_drops: u32,
     /// Write-to-speaker estimate.
     pub latency_ms: Option<f32>,
     /// Age of the presentation anchor when sampled.
@@ -394,12 +395,16 @@ impl Snapshot {
             ),
             None => "AUD OFF".into(),
         };
+        let mut errors = if self.n_err > 0 { format!("ERR {:+.0} SD {:.0}", self.err_mean, self.err_sd) } else { "ERR -".into() };
+        if let Some(a) = &self.audio {
+            errors.push_str(&format!(" SFX DROP {}", a.voice_drops.min(99999)));
+        }
         [
             format!("{:.0}HZ MISS {} FRM {:.1}/{:.1}", self.hz, self.missed, self.frame.p50, self.frame.p99),
             format!("CPU {:.1}/{:.1} GPU {:.1}/{:.1}", self.cpu.p50, self.cpu.p99, self.gpu.p50, self.gpu.p99),
             format!("TAP>APP {:.0} EYE {:.0}/{:.0}", self.sync.p99, self.edge.p50, self.edge.p99),
             audio,
-            if self.n_err > 0 { format!("ERR {:+.0} SD {:.0}", self.err_mean, self.err_sd) } else { "ERR -".into() },
+            errors,
         ]
     }
 }
@@ -517,7 +522,8 @@ mod tests {
             buffer: 192,
             exclusive: true,
             xruns: 0,
-            sfx_dropped: 0,
+            sfx_dropped: 9,
+            voice_drops: 7,
             latency_ms: Some(9.5),
             anchor_age_ms: Some(2.0),
             callback: CallbackSnap { n: 500, p99_ms: 0.15, max_ms: 0.4, over_budget: 0 },
@@ -532,6 +538,7 @@ mod tests {
         assert!(line.contains("edge->sync p50 4.0") && line.contains("fov 2"), "{line}");
         assert!(line.contains("notif cpu 0 gpu 25"), "{line}");
         assert!(s.hud_rows()[2].starts_with("TAP>APP 4 EYE 25/25"), "{:?}", s.hud_rows());
+        assert!(s.hud_rows()[4].ends_with("SFX DROP 7"));
         for row in s.hud_rows() {
             assert!(row.len() <= 32, "{row}");
             for c in row.chars() {

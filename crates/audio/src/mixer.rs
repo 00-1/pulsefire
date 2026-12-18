@@ -299,16 +299,20 @@ impl Mixer {
             let Some(c) = self.queue.pop() else { break };
             let Some(slot) = self.sfx.iter().position(|v| !v.active) else {
                 self.stats.sfx_dropped_voices += 1;
-                self.queue.count_drop();
+                self.queue.count_voice_drop();
                 continue;
             };
             self.serial += 1;
             let var = (c.variant.wrapping_mul(2_654_435_761) >> 8) as f32 / (1u32 << 24) as f32;
             let freq = match c.sfx {
-                Sfx::Milestone => midi_to_hz(69.0 + 2.0 * (c.variant % 6) as f32),
+                Sfx::Milestone => midi_to_hz(60.0 + (c.variant & 15) as f32),
                 _ => 0.0,
             };
-            let var = if c.sfx == Sfx::Metronome { if c.variant == 1 { 1.0 } else { 0.0 } } else { var };
+            let var = match c.sfx {
+                Sfx::Metronome => (c.variant == 1) as u8 as f32,
+                Sfx::Milestone => ((c.variant >> 8) & 1) as f32,
+                _ => var,
+            };
             self.sfx[slot].start(Patch::Sfx(c.sfx), freq, c.gain * self.sfx_gain, 0.0, c.pan, var, self.serial);
         }
     }
@@ -475,6 +479,7 @@ mod tests {
         let mut buf = vec![0.0; 256];
         m.render(&mut buf);
         assert_eq!(m.stats.sfx_dropped_voices, 40 - SFX_VOICES as u32);
+        assert_eq!(q.voice_drops(), m.stats.sfx_dropped_voices);
         assert_eq!(q.dropped(), 40 - SFX_VOICES as u32);
         assert!(buf.iter().all(|s| s.abs() <= 1.0));
     }

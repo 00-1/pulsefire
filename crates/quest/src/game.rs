@@ -269,6 +269,7 @@ pub struct Play {
     /// Display-clock seconds of the latest combo milestone / combo break.
     combo_swell: f64,
     combo_break: f64,
+    pub(crate) milestone_key: u32,
     rate: u32,
     pub title: String,
 }
@@ -298,6 +299,7 @@ impl Play {
             fx: Vec::with_capacity(MAX_FX),
             combo_swell: f64::MIN,
             combo_break: f64::MIN,
+            milestone_key: SfxCmd::milestone_key(&chart.song),
             rate,
             title: chart.title.clone(),
         }
@@ -459,7 +461,7 @@ impl Play {
         let after_mult = self.score.multiplier();
         // One accent per update, however many thresholds were crossed.
         if milestone || after_mult > before_mult {
-            cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Milestone, pan: 0.0, gain: 0.5, variant: after_mult }));
+            cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Milestone, pan: 0.0, gain: 0.5, variant: self.milestone_key }));
             for hand in 0..2 {
                 cues.push(Cue::Haptic { hand, amplitude: 0.6, ms: 36 });
             }
@@ -1379,6 +1381,7 @@ mod tests {
         p.update(tg.frame + 10, 3.0, &mut cues);
         assert_eq!(p.score.combo, 25);
         assert_eq!(cues.iter().filter(|c| matches!(c, Cue::Sfx(s) if s.sfx == Sfx::Milestone)).count(), 1);
+        assert!(cues.iter().any(|c| matches!(c, Cue::Sfx(s) if s.sfx == Sfx::Milestone && s.variant == SfxCmd::milestone_key("first-light"))));
         assert_eq!(p.combo_swell, 3.0);
         // Marks are capped so a burst can't flood the instance budget.
         for k in 0..20 {

@@ -216,6 +216,7 @@ impl AudioOut {
             exclusive: matches!(self.stream.sharing_mode(), AudioSharingMode::Exclusive),
             xruns: self.stream.x_run_count(),
             sfx_dropped: self.queue.dropped(),
+            voice_drops: self.queue.voice_drops(),
             latency_ms,
             anchor_age_ms: anchor_ns.map(|ns| (now - ns) as f32 / 1e6),
             callback: self.shared.callback.take(),

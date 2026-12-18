@@ -428,9 +428,7 @@ impl Voice {
                 onepole(&mut self.lp, raw * 0.5, 1800.0, dt) * decay(t, 0.16) * v * 0.4
             }
             Patch::Sfx(Sfx::Milestone) => {
-                let step = (t / 0.06).min(3.0) as usize;
-                let ratio = [1.0, 1.25, 1.5, 2.0][step];
-                let f = self.freq.max(220.0) * ratio;
+                let f = milestone_pitch(self.freq, self.var, t);
                 (sine(adv(&mut self.ph[0], f, dt)) * 0.7 + tri(adv(&mut self.ph[1], f * 2.0, dt)) * 0.15) * decay(t, 0.3) * v * 0.35
             }
             Patch::Sfx(Sfx::UiMove) => sine(adv(&mut self.ph[0], 1200.0, dt)) * decay(t, 0.015) * v * 0.25,
@@ -499,8 +497,27 @@ impl Voice {
     }
 }
 
+// Equal-tempered third and fifth. Sustain the fifth through the decay.
+fn milestone_pitch(root: f32, minor: f32, t: f32) -> f32 {
+    let third = if minor > 0.5 { 1.1892071 } else { 1.2599211 };
+    root * if t < 0.06 { 1.0 } else if t < 0.12 { third } else { 1.4983071 }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn milestone_follows_each_song_triad() {
+        for s in crate::song::CATALOGUE.iter() {
+            let key = crate::SfxCmd::milestone_key(s.id);
+            let root = midi_to_hz(60.0 + (key & 15) as f32);
+            for (t, degree) in [(0.0, 0), (0.06, 2), (0.12, 4), (0.3, 4)] {
+                let expected = s.scale.note(60 + s.root % 12, degree);
+                let pitch = milestone_pitch(root, (key >> 8) as f32, t);
+                assert!((pitch - midi_to_hz(expected as f32)).abs() < 0.01, "{}", s.id);
+            }
+        }
+    }
+
     use super::*;
 
     const ALL: &[Patch] = &[
