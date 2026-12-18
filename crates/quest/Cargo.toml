@@ -24,6 +24,11 @@ name = "screenshot"
 path = "src/bin/screenshot.rs"
 required-features = ["desktop"]
 
+# Perfect-bot regression gate over every chart (release + desktop only).
+[[test]]
+name = "bot_gate"
+required-features = ["desktop"]
+
 [dependencies]
 pulsefire-core = { path = "../core" }
 pulsefire-audio = { path = "../audio" }

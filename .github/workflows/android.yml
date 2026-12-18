@@ -20,6 +20,8 @@ jobs:
         with: { workspaces: crates/quest }
       - name: Unit tests (pure modules, Linux)
         run: cargo test --manifest-path crates/quest/Cargo.toml
+      - name: Perfect-bot gate (every chart, real App, release)
+        run: cargo test --release --features desktop --manifest-path crates/quest/Cargo.toml --test bot_gate -- --nocapture
 
   screenshots:
     # Real renderer (render.rs) on Mesa lavapipe: catches pipeline/shader/
