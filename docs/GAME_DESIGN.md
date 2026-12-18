@@ -1,0 +1,445 @@
+# Pulsefire game design
+
+2026-12-18 · Claude worker 1 · Design target, not yet playtested. All numbers are starting defaults chosen to be tunable. None has been validated on a headset. [Architecture](ARCHITECTURE.md) and [foundations research](research/00-foundations.md) take precedence on timing and engine questions.
+
+## 1. Pitch and pillars
+
+**Pulsefire** is a stationary VR rhythm shooter. Glowing targets drift out of a dark arena and lock into place on the beat. You fire with either hand, and every hit adds a note to a song the game synthesises live. The rhythm-shooter genre is familiar, but Pulsefire shares no music, layouts, characters or look with existing games. All of its music and sound comes from its own synthesiser.
+
+| Pillar | What it means in practice |
+| --- | --- |
+| **Every shot answered within one frame** | A trigger edge produces a sound, a haptic pulse and a light flash. The audio command is queued before the next mixer burst, and the visual appears on the next displayed frame. Feedback never waits on judgement bookkeeping. |
+| **The audio clock is the referee** | Judgement uses the trigger's `lastChangeTime` converted to song frames ([ARCHITECTURE](ARCHITECTURE.md) "Two times for one shot"). Frame rate, dropped frames and render offsets cannot change a score. |
+| **The music is the level** | One sequencer schedule drives the drums, the target times and the light pulses, so nothing can drift apart. |
+| **Comfortable and readable** | No artificial locomotion. Play works seated or standing. Only imminent targets are bright, and the arena stays dark. |
+| **Honest feedback** | Every judgement shows whether it was early or late and by how many milliseconds (optional). Calibration is fast and visible. |
+
+## 2. Core loop
+
+Calibrate once. Then pick a song and difficulty, play for 2–3 minutes, see the grade, and unlock more songs and cosmetics.
+
+The **arena** is a fixed space. The player stands at the origin, and a calibrated forward direction is set at song start. Targets come from a **spawn shell** 24 m away and travel straight to a **lock point** on the **strike shell**, a sphere 7 m from the head origin. A target reaches its lock point exactly at its note time. It holds there through the late window, then dissolves.
+
+**Lock points** sit on a 7 × 4 grid of angular cells:
+
+* Columns `a`–`g` are at −36°, −24°, −12°, 0°, +12°, +24° and +36° of yaw.
+* Rows `1`–`4` are at −10°, +2°, +14° and +26° of pitch, measured from eye height.
+* In seated comfort mode the grid compresses to ±24° yaw and −14°…+14° pitch.
+
+Fractional cells are allowed in charts (`c2.5`).
+
+**Approach.** Targets travel at constant speed along a straight radial line, with an optional sideways arc of up to 10° for authored flair. Approach time (spawn lead) depends on difficulty: Easy 1.80 s, Normal 1.50 s, Hard 1.25 s, Expert 1.05 s. Lead is defined in seconds, not beats, so readability stays constant across BPMs. The player may scale it by ×0.8–1.3 in settings. Scores at non-default speed still count.
+
+**Timing ring.** A thin ring around each target contracts from 3× the shell radius to the shell edge at note time, giving a second cue besides position. At the same moment the target's core brightens from 30% to 100% emissive.
+
+### Target types
+
+| Type | Chart kind | Hand | Visual read | Rule |
+| --- | --- | --- | --- | --- |
+| **Pulse** | `tap` | Either | White icosphere shell, 0.22 m radius, warm white core | One shot inside the window. |
+| **Left / Right** | `tap` with `L`/`R` | That hand only | Shell tinted the hand colour (default cyan L, amber R) plus a shape cue: L has a notch on its left side, R on its right | A shot from the wrong hand passes through, plays a dull "clink" and counts as a stray. |
+| **Twin** | `twin` | Both | Two hand-coloured shells joined by a faint bar | Both hands must hit within 60 ms of each other *and* each inside the window. Judged as one note at the worse of the two grades. |
+| **Sustain beam** | `hold` | Either or L/R | Head shell plus a glowing tube that runs to an end node, possibly along a path of cells | Hit the head, then keep the trigger held and the ray inside the tube (radius 0.30 m) until the end. A hold tick scores every 1/8 beat. Releasing more than 1/8 beat early, or leaving the tube for more than 150 ms, breaks the hold but does not count as a Miss. |
+| **Burst** | `burst` | Either or L/R | Head plus 2–8 small linked pips along a direction, step 1/8 or 1/16 beat | The head and each pip are separate notes with their own windows. Pip hit volumes are 0.8× the normal size. |
+| **Void mine** | `mine` | — | Dark faceted shell with a slow purple rim and no timing ring. It drifts 15% slower than notes | Do not shoot. A hit costs health and breaks combo. If left alone it dissolves silently and counts toward nothing. |
+
+**Hit volumes.** A hit volume is a sphere at the target's position evaluated at the corrected shot time. Its radius is larger than the visual shell, and aim is pass/fail (it does not grade):
+
+| Difficulty | Easy | Normal | Hard | Expert |
+| --- | --- | --- | --- | --- |
+| Hit radius at 7 m | 0.50 m (4.1°) | 0.42 m (3.4°) | 0.36 m (2.9°) | 0.30 m (2.5°) |
+
+The ray starts at the controller's aim pose at the edge time ([ARCHITECTURE](ARCHITECTURE.md)). An "assist" accessibility toggle doubles the radius and marks the run as assisted.
+
+## 3. Timing and judgement
+
+Judgement windows are symmetric half-widths in milliseconds, measured on the audio clock after the input offset is applied:
+
+| Grade | Easy | Normal | Hard | Expert | Accuracy weight | Base score |
+| --- | --- | --- | --- | --- | --- | --- |
+| Perfect | ±45 | ±38 | ±32 | ±26 | 1.00 | 300 |
+| Great | ±85 | ±72 | ±60 | ±50 | 0.70 | 200 |
+| Good | ±130 | ±110 | ±95 | ±80 | 0.35 | 100 |
+| Miss (expire) | >130 | >110 | >95 | >80 | 0 | 0 |
+
+Why these defaults:
+
+* Normal Perfect (±38 ms) is about 3.4 frames at 90 Hz. That is achievable once calibrated, yet still meaningful at 16ths of 150 BPM (100 ms apart).
+* Good never exceeds half of the tightest note spacing the difficulty allows (§5). That keeps the windows of adjacent notes in one hand from overlapping much.
+* Every window lives in a `Windows` struct in the chart's difficulty profile. Authored charts may override them, and tests pin the boundaries (inclusive ≤).
+
+**Combined aim and timing**, per shot edge, in the order defined in ARCHITECTURE "Resolution":
+
+1. Compute `t_shot = song_frame(edge) - input_offset`.
+2. Collect the eligible notes. A note is eligible if it is not consumed, its hand matches, `|t_shot - t_note| ≤ Good` and the ray intersects its hit volume at `t_shot`.
+3. Pick the note with the smallest |error|, breaking ties by lower note ID. Consume it and record the signed error (negative = early) and the grade.
+4. If nothing is eligible, the shot is a **stray**: it gets a shot SFX and tracer only, −1 health on Hard/Expert, and no combo effect.
+
+**Mines** are tested only if no note was eligible. A shot never both hits a note and detonates a mine.
+
+**Expiry.** A note expires as a Miss once `now > t_note + Good + late_grace`, where `late_grace` is 50 ms and allows for delayed sync. Edges are processed before expiry in each tick.
+
+**Multi-hand rules:**
+
+* Each hand has its own trigger gate ([trigger research](research/astra-20261218-1100.md)), so holding one trigger never hides the other.
+* Same-sync edges are processed in time order, then left before right.
+* Two hands can consume two different notes at the same instant.
+* A Twin needs one shot from each hand.
+
+**Early/late display.** Optional numeric ms under the judgement word. A per-run histogram goes to results.
+
+## 4. Scoring, health and grades
+
+* **Note score** = base score × multiplier.
+  * Hold ticks are worth 20 each and burst pips 100/70/35 for the three hit grades.
+  * Neither ticks nor pips affect the multiplier tier, but both count for combo.
+* **Combo** counts consecutive non-Miss notes. Miss, mine hit and broken hold all reset it to 0.
+* **Multiplier** is ×1 at combo 0–9, ×2 at 10–29, ×4 at 30–59 and ×8 at 60+. A reset drops it to ×1.
+* **Accuracy %** = Σ accuracy weight / number of judged notes (heads, pips and Twins). Hold ticks add 1.0 when held and 0 when dropped. A Twin counts as one note.
+* **Full Combo (FC)**: no Miss, no mine hit, no broken hold. **Perfect Run**: every note Perfect.
+
+### Grades
+
+| Grade | S+ | S | A | B | C | D | F |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Accuracy | ≥ 98% and FC | ≥ 95% | ≥ 90% | ≥ 80% | ≥ 70% | < 70% | Health reached 0 |
+
+### Health
+
+Health runs from 0 to 100 and starts at 60.
+
+| Event | Easy | Normal | Hard | Expert |
+| --- | --- | --- | --- | --- |
+| Perfect / Great / Good | +2 / +1.5 / +0.5 | +2 / +1.5 / +0.5 | +1.5 / +1 / +0.3 | +1 / +0.7 / 0 |
+| Miss | −4 | −6 | −8 | −10 |
+| Mine hit | −6 | −10 | −12 | −15 |
+| Stray shot | 0 | 0 | −1 | −1 |
+
+**Fail.** At 0 health the music low-pass sweeps down over 1.5 s, the targets dissolve and the results screen shows F.
+
+**No-Fail** is a song-select modifier. Health is shown but clamped at 1. The score is saved with a "NF" badge and earns at most 1 star (a clear). Practice tempo (§10) saves no score.
+
+## 5. Difficulties and charts
+
+| | Easy | Normal | Hard | Expert |
+| --- | --- | --- | --- | --- |
+| Minimum same-hand spacing | 1 beat | 1/2 | 1/4 | 1/8 (1/16 inside bursts) |
+| Minimum any-hand spacing | 1/2 | 1/4 | 1/8 | 1/16 |
+| Salience threshold | 3 | 2 | 1 | 0 |
+| Notes/sec cap (1 s window) | 2.0 | 3.5 | 5.5 | 8.0 |
+| Hand-coloured share | 0% (all Pulse) | 30% | 60% | 80% |
+| Twins / bursts / holds / mines | none / none / ≤4 / none | few / 2–3 pips / yes / none | yes / ≤5 pips / yes / light | yes / ≤8 pips / yes / yes |
+| Max angular jump between consecutive same-hand notes | 24° | 36° | 60° | 72° |
+
+**One schedule, thinned.** The sequencer generates the song as tick-stamped events. Each event that could become a target carries a **salience**:
+
+| Salience | Events |
+| --- | --- |
+| 3 | Bar downbeats and phrase-start kicks |
+| 2 | Backbeat snares and accented lead notes |
+| 1 | Other kicks and off-beat bass |
+| 0 | Hats and ghost notes |
+
+The **auto-charter** is a deterministic function of (song seed, difficulty):
+
+1. Take events at or above the salience threshold.
+2. Merge events with the same tick.
+3. Enforce spacing and density caps, keeping the higher salience and then the earlier tick.
+4. Assign lanes by instrument:
+   * kick → lower rows
+   * snare → centre
+   * lead → upper rows, following the melody's pitch contour
+   * bass → wide columns
+5. Alternate hands on fast runs, turn sustained pad or lead notes ≥ 1 beat long into holds, and turn 16th fills into bursts.
+6. Place mines on rests that sit away from the notes around them.
+
+The result must be identical on every platform: integer maths and a seeded PCG RNG only. Fixture tests compare the generated chart text exactly.
+
+**Authored charts** use the same format. They are loaded from `assets/charts/<song>/<difficulty>.pfc` and override the auto chart when present.
+
+### Chart format v1 (`.pfc`, UTF-8, line-based)
+
+```
+pulsefire-chart 1
+song ember-relay
+seed 0x5EED0002          # must match the song definition
+difficulty hard
+ppq 480                  # ticks per quarter note
+tempo 0 112.0            # tick bpm   (rational segments compiled to sample frames)
+tempo 61440 116.0
+meter 0 4/4
+lead 1.25                # optional approach seconds override
+windows 32 60 95         # optional ms override: perfect great good
+radius 0.36              # optional hit radius override
+# kind  tick   id  hand  cell   args
+tap     1920   1   any   d2
+tap     2400   2   L     b1
+twin    2880   3   -     b2,f2
+hold    3840   4   R     e3     dur=960 path=e3>f3>f2
+burst   5760   5   any   c2     n=4 step=120 dir=+1,0
+mine    6720   6   -     d3
+```
+
+Validation rejects any file where:
+
+* the header or version is unknown, or the song ID or seed does not match the song definition;
+* tempo is ≤ 0 or tempo changes are out of order;
+* ticks are not in non-decreasing order, or note IDs are not unique;
+* a cell is outside the grid, or a hold or burst runs past the song end.
+
+The chart hash (SHA-256 of the normalised text) is stored with scores and replays.
+
+## 6. Music and content
+
+**Synth voice set.** All voices are synthesised in the `audio` crate. Voices are preallocated, with no allocation in the callback.
+
+| Voice | Synthesis |
+| --- | --- |
+| Kick | Sine with a pitch envelope (150→45 Hz, 60 ms), 2 ms click transient, soft clip |
+| Snare / clap | Tuned body (two sines, 180/330 Hz) plus band-passed noise; clap uses three 8 ms noise bursts |
+| Hats | High-passed noise, closed 30 ms and open 220 ms; optional six-square metallic mix |
+| Bass | Two oscillators (saw + square sub) into a resonant 2-pole low-pass with an envelope; mono with glide |
+| Lead | Pulse/saw with PWM and portamento, or a 2-operator FM bell; mono or 3-voice |
+| Pad | 4 detuned saws, slow attack, gentle chorus, low-passed |
+| Pluck/arp | Karplus-Strong string |
+| FX | Noise riser, reverse swell, sub drop on section changes |
+
+**Budget**: 24 song voices plus 8 SFX voices, with a master limiter and a stereo delay send. Everything is rendered at the stream's actual rate.
+
+**Song structure template** (bars at 4/4; each song varies it):
+
+| Section | Intro | Build | Verse | Drop 1 | Break | Build 2 | Drop 2 | Outro |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Bars | 8 | 8 | 16 | 16 | 8 | 4 | 16 | 8 |
+
+* Drops use the densest salience layers, and breaks thin the material to pads and lead (sustain-heavy charts).
+* Patterns come from seeded generators over hand-written rhythmic cells and chord progressions per song.
+* The seed fixes every note, so the WAV render and the chart fixtures are reproducible.
+
+### Song list (all original, procedurally generated)
+
+| # | Title | BPM | Key / mood | Lead instrumentation | Arena palette (bg / accent) | Unlock |
+| --- | --- | --- | --- | --- | --- | --- |
+| T | **First Light** (tutorial) | 90 | C major, gentle | Kick, clap, pluck, pad | Deep navy / soft white | Always |
+| 1 | **Glasswork** | 100 | D minor, calm and crystalline | FM bell lead, plucks, airy pad | Ink blue / ice teal | Always |
+| 2 | **Ember Relay** | 112 | A minor, driving | Saw bass, pulse lead, open hats | Charcoal / ember orange | Always |
+| 3 | **Static Bloom** | 120 | F major, bright | Square lead arps, claps, chorus pad | Plum / pink-gold | Always |
+| 4 | **Lantern Drift** | 96 (half-time feel) | E♭ major, dreamy | Long holds, slow pad swells, sub bass | Midnight green / lantern yellow | 4 stars |
+| 5 | **Copper Circuit** | 132 | G Dorian, funky | Slap-ish plucked bass, FM stabs, 16th hats | Rust / copper | 8 stars |
+| 6 | **Undertow** | 145 | C♯ minor, dark | Detuned reese bass, sparse lead, broken beat | Abyss violet / cyan | 13 stars |
+| 7 | **Parallax Engine** | 160 | B Phrygian, intense finale | Everything: arps, double-time hats, risers | Black / white with red pulse | 19 stars |
+
+* Each song is 2:00–2:50, and the tutorial is about 90 s.
+* Expert on any song unlocks once that song has a Hard clear (C or better).
+* Record attributions in CREDITS.md only if any third-party asset is ever added. The current plan needs none.
+
+## 7. Game systems
+
+### Progression and unlocks
+
+* **Stars** are earned per song and difficulty: 1 for a clear, 2 for an A, 3 for an S or S+. They are cumulative and only the best result counts.
+* Each song therefore offers 12 stars across 4 difficulties. Stars unlock songs (table above).
+* **Cosmetic unlocks** at total-star milestones:
+  * tracer colours (5, 10, 20)
+  * shell styles (15, 25)
+  * alternate arena palettes (30, 45)
+  * a "Midnight" high-contrast arena (60)
+* An FC on any song unlocks its "pure" palette.
+
+### Saving
+
+`profile.json` lives in the app's internal storage. It is versioned with a `schema` field and written atomically (write to a temp file, fsync, rename), only on the results screen and on settings exit. It holds:
+
+* settings and calibration offsets;
+* per (song, difficulty, chart hash): best score, best accuracy, best grade, FC flag, NF flag, play count and stars;
+* unlock flags and total stars;
+* tutorial completion.
+
+The best replay per chart is saved as `replays/<song>-<diff>.pfr`, a compact binary of shot edges (§10). A corrupted profile is renamed `.bad` and a fresh one is created, with a log warning.
+
+### Settings
+
+| Group | Options |
+| --- | --- |
+| Input | Dominant hand (affects menu pointer default and Easy lane bias); trigger or grip fires; input offset ms (−150…+150, 1 ms steps) |
+| Visual | Visual offset ms (−100…+100); approach speed ×0.8–1.3; early/late ms numbers on/off; target brightness 70–130% |
+| Haptics | Strength 0–100% (default 70); off |
+| Comfort | Seated mode (lowers and compresses grid, recentres forward); arena motion reduce (disables background pulse scaling); floor grid on/off; recentre on start |
+| Accessibility | Colourblind palette: Default (cyan/amber), Deuteranopia/Protanopia (blue/orange-yellow), Tritanopia (magenta/green), Mono + shape only; aim assist (run flagged) |
+| Audio | Music, SFX and hit-sound volumes; hit sounds on/off |
+| Display | Refresh rate 90 / 120 Hz (offered only if the runtime advertises it); performance HUD on/off |
+
+### Calibration flow
+
+Calibration is offered on first launch and from Settings, and takes about 60 s.
+
+**1. Audio/input tap-along.**
+
+* A 100 BPM click plays with no visuals except a static ring. The player pulls the trigger on each click for 24 clicks, with the first 4 discarded.
+* Input offset = median signed error. Retry if the MAD (median absolute deviation) is above 25 ms.
+* Show the histogram and the proposed value, then let the player accept or retry.
+
+**2. Visual flash alignment.**
+
+* Audio is muted. A ring flashes every 600 ms, and the player taps on each flash for 16 flashes.
+* Visual offset = median(visual taps) − input offset. It applies to rendering only (ARCHITECTURE).
+
+**3. Verify.** Play 8 Pulse targets with both offsets applied and show the mean error. Allow fine adjustment with the thumbstick in 2 ms steps.
+
+Offsets are stored per audio route (built-in vs headphone or Bluetooth), and the player is prompted to recalibrate when the route changes.
+
+### Tutorial flow
+
+The tutorial is played to "First Light", with sections looping until passed:
+
+1. Pointer and recentre.
+2. Pulse targets, one per bar, with the early/late meter on.
+3. Hand colours, with a wrong-hand demonstration.
+4. Holds.
+5. Twins.
+6. Bursts.
+7. Mines.
+8. A 30 s mixed run that is scored but cannot fail.
+
+Each step shows one line of text on a panel below the strike shell. Completing the tutorial unlocks nothing that is otherwise gated, but it is offered once.
+
+### Menus
+
+* Menus are curved panels at 2.5 m, 1.6 m wide and slightly below eye level. They float in the dimmed arena.
+* A **laser pointer** comes from the hand that last pulled its trigger (the dominant hand first). Trigger selects, the thumbstick scrolls lists and adjusts sliders, and B/Y goes back.
+* Hover gives a 5 ms tick haptic and a soft tick sound, and selection gives a 15 ms pulse. Everything is also reachable by thumbstick focus navigation.
+* **Song select**:
+  * a horizontal carousel of song cards showing title, BPM, length, palette swatch, lock state and star count;
+  * the focused song previews its Drop 1, low-passed, looping 8 bars;
+  * difficulty chips show best grade, accuracy and FC badge;
+  * modifiers: No-Fail and practice tempo;
+  * **Play** starts a 1-bar count-in.
+
+### Pause and resume
+
+Pause is triggered by the menu button, `XR_SESSION_STATE` leaving FOCUSED, or a proximity sensor off-head event.
+
+**On pause:**
+
+* Fade the music out over 100 ms and suspend scoring.
+* Reset both trigger gates.
+* Record the song position.
+
+**On resume:**
+
+* Rewind to the start of the current beat minus 2 beats.
+* Play a 4-beat count-in with clicks and a shrinking ring.
+* Notes already judged stay judged. Unjudged notes in the rewind window become live again.
+* Triggers must be released before they can fire.
+* If the audio stream was recreated, start a new clock epoch and rebuild the schedule first (ARCHITECTURE "Degraded operation").
+
+### Results screen
+
+The results screen shows:
+
+* the grade letter (animated in on the downbeat of an outro loop), score and accuracy;
+* max combo, FC or Perfect Run badge, and counts per grade plus strays and mines;
+* the early/late histogram (−Good…+Good, 10 ms bins), mean and SD error, and a suggested offset nudge if |mean| > 12 ms;
+* new stars and unlocks;
+* buttons: Retry, Song Select, Watch Replay.
+
+## 8. Feel and juice
+
+All feedback is launched from the shot or judgement event in the same tick. SFX go through the bounded one-shot queue, so the song schedule is never affected.
+
+| Event | Sound (procedural) | Haptic (duration / amplitude, × strength) | Visual |
+| --- | --- | --- | --- |
+| Shot (any edge) | 6 ms band-passed noise click; left hand pitched 10% lower than right | 10 ms / 0.30 | Barrel kick-back spring, 90 ms tracer |
+| Perfect | Two inharmonic resonances tuned to the song key's current chord tone plus a bright tick, 90 ms | 25 ms / 0.90 | Shell shatters into 24 shards, white flash ring, "PERFECT" text |
+| Great | One resonance plus a falling sine, 80 ms | 20 ms / 0.70 | 16 shards, ring |
+| Good | Falling sine plus filtered noise, 60 ms, −4 dB | 15 ms / 0.50 | 8 shards, dim ring |
+| Miss (expired) | Soft low down-sweep, −10 dB, no transient | none | Target greys out and sinks 0.3 m over 200 ms, red "MISS" |
+| Stray | Dull clink, −8 dB | 8 ms / 0.20 | Tracer only |
+| Mine hit | Bitcrushed noise crunch, 150 ms | 80 ms / 1.00 | Purple shockwave, brief arena desaturation (not on reduced-motion) |
+| Hold tick | Quiet filtered pulse on 1/8 | 8 ms / 0.35 per tick | Beam brightens and the ray locks to its centre visually |
+| Combo 25 / 50 / 100 / every 100 | Pitched accent arpeggio (3 notes, in key) | 3 × 12 ms / 0.6 | Combo counter swells, accent ring on the strike shell |
+
+**Shell spring.** This is the original response from the [Slime Void section](research/00-foundations.md) of the foundations research:
+
+* On a hit (Good or better) or a stray near-miss within 1.5 × radius, displace the visual shell along the impact vector by 0.06 m.
+* Use a spring with ω = 60 rad/s and ζ = 0.75. It settles within 5% in about 85 ms, under the 100 ms gap between 16ths at 150 BPM.
+* Stacked displacement is capped at 0.12 m. The spring is integrated by elapsed time with a fixed 1 ms substep, so 90 and 120 Hz match.
+* The **hit volume never moves**.
+* Timbre randomisation is seeded by note ID, while onsets stay fixed.
+
+**Tracers**:
+
+* run from the barrel to the hit point or 30 m;
+* are 6 mm core plus 20 mm additive halo, depth-tested;
+* last 90 ms with a linear fade, with at most 16 live.
+
+**Particles** are CPU-simulated instanced quads with a global cap of 512 and a lifetime of 250–400 ms, oldest culled first.
+
+**Feedback never masks the beat:**
+
+* SFX are high-passed at 250 Hz (the kick and bass own the low end), and the SFX bus peaks at least 6 dB below the drum bus.
+* Tails are trimmed to 120 ms, or to the next 16th if that is sooner.
+* At most 8 SFX voices play at once. When full, cosmetic voices are dropped (and counted) before hit voices.
+* No feedback flash exceeds 40% of the brightness of an imminent target.
+* Combo accents are ducked under a hit on the same tick.
+* The arena backdrop pulses only on salience-3 beats.
+
+## 9. Art direction and performance budget
+
+**Look**:
+
+* Low-poly vector glow on a near-black arena. Geometry uses vertex colours plus an emissive scalar, with no textures except one SDF font atlas.
+* The arena is a ring of faceted monoliths and a faint floor grid in the song's background colour at 8–15% luminance. Monolith edges pulse with the kick.
+* Glow comes from additive camera-facing halo quads, not bloom.
+* Bright values are reserved for imminent targets (inside 0.5 s of their note), tracers and hit bursts.
+* Text is at least 1.2° of x-height, with no thin lines under 2 px at Quest resolution. Hand colours are always paired with a shape cue.
+
+**Budget (per frame, both eyes via multiview)**:
+
+| Item | Budget |
+| --- | --- |
+| Refresh | 90 Hz default (11.1 ms), 120 Hz optional (8.3 ms) |
+| CPU main thread | ≤ 5 ms game + render submit at 90 Hz |
+| GPU | ≤ 8.5 ms at 90 Hz and ≤ 6.5 ms at 120 Hz, leaving compositor headroom |
+| Draw calls | ≤ 60 (instanced: one per mesh/material class) |
+| Triangles | ≤ 150k |
+| Live targets | ≤ 32; ≤ 64 hold-path segments |
+| MSAA / foveation | 4× MSAA; fixed foveation medium (high in menus is fine) |
+| Post-processing | None full-screen |
+
+## 10. Performance HUD, debug and replay
+
+**Performance HUD.** A small panel, attached to the left wrist or fixed bottom-left, toggled in settings. It shows:
+
+* refresh rate;
+* CPU and GPU frame ms (p50/p99 over 5 s);
+* missed and late frames;
+* audio sample rate, burst size, buffer size, sharing mode and underrun count;
+* audio anchor age;
+* edge-to-sync delay (p50/p99);
+* the last 16 judgement errors as ticks on a line, mean/SD error, and dropped SFX count;
+* thermal or performance level if available.
+
+Everything is also logged once per second to logcat as one line.
+
+**Replay (`.pfr`)** contains a header (format version, chart hash, sample rate, input and visual offsets, settings flags) followed by ordered shot records (song frame, hand, aim-ray origin and direction as f32, trigger edge type). Replaying feeds the same records through core and must reproduce the score bit-for-bit. CI tests this.
+
+**Debug modes**:
+
+* **Autoplay** (a bot fires Perfect at each note).
+* **Chart preview** with metronome and a lane overlay.
+* **Practice**: a section loop at 50/75/100% tempo. The sequencer re-renders at the new tempo, so no time-stretching is needed. Scores are not saved.
+* **Desktop flat mode** loads songs and replays with a free camera and frame stepping, and writes PNG screenshots in CI.
+* **Judgement overlay**: hit volumes as wireframes, and windows as a timeline strip.
+
+## 11. MVP slice ordering
+
+1. **M0 Metronome slice** (ARCHITECTURE first playable): click track, one Pulse target, tracked shot, early/late readout and logged clock anchors. Prove identical scoring under a delayed frame.
+2. **M1 Core rules headless**: chart v1 parser and validator, all target types, windows per difficulty, resolution, health, score, combo and grades. Includes replay record/playback and desktop tests.
+3. **M2 Synth and sequencer**: the full voice set, the song structure template, Glasswork rendered to WAV in CI, salience-tagged events, and the auto-charter producing 4 difficulties with fixtures.
+4. **M3 Playable on Quest**: instanced targets, approach and timing ring, tracers, shot, hit and miss SFX, haptics and the shell spring, playing Glasswork Normal end to end with a results text log.
+5. **M4 Full rules on device**: all target types, health/fail, No-Fail, the results screen and pause/resume with count-in.
+6. **M5 Front end**: laser-pointer UI, song select with previews, settings, profile save and load, and stars/unlocks.
+7. **M6 Calibration and tutorial**: both calibration steps, per-route offsets and the First Light tutorial.
+8. **M7 Content**: the remaining six songs, palettes, colourblind sets, seated mode, and authored chart overrides where auto charts read poorly.
+9. **M8 Polish and measurement**: performance HUD, 120 Hz option, particle/juice tuning against the masking rules, external latency measurement (ARCHITECTURE step 4) and a ten-minute soak.
