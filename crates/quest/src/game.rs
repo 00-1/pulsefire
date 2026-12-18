@@ -443,6 +443,11 @@ pub struct Play {
     pub title: String,
 }
 
+/// Plays built so far, all threads (`Play::with_arena`). Frame-cost tests
+/// read it around each `App::frame` to tell the rare frames that build a run
+/// (start, restart, section wrap, replay watch) from steady play.
+pub static PLAYS_BUILT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 impl Play {
     pub fn new(chart: &Chart, rate: u32, head: [f32; 3]) -> Play {
         Play::with_arena(chart, rate, Arena { head: v(head), ..Arena::default() })
@@ -450,6 +455,7 @@ impl Play {
 
     /// A run in a given arena (head position, seated grid, note speed).
     pub fn with_arena(chart: &Chart, rate: u32, arena: Arena) -> Play {
+        PLAYS_BUILT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let mut p = Play {
             judge: Judge::new(chart, rate, arena),
             view: View::default(),

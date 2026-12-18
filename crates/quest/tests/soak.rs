@@ -11,13 +11,22 @@
 //! allocator lock on the frame thread) and the frame cost per cycle (a CI
 //! runner, release build: an upper bound for drift, not a Quest figure).
 //!
+//! Steady play frames (a run on screen the frame before and after, no
+//! `Play` built in the frame) must make no allocations at all, every one of
+//! them: a p99 would pass one allocation every 200 frames. Frames that build
+//! a run (start, restart, section wrap, replay watch) or follow a screen
+//! change are reported apart and only held to `SPIKE_LIMIT`. The test ends
+//! by injecting one allocation every 200 frames into a short play to show
+//! the check catches it while the p99 stays zero.
+//!
 //! Release build only: `cargo test --release --features desktop --test soak`.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 
+use pulsefire::game::PLAYS_BUILT;
 use pulsefire::harness::Driver;
 use pulsefire_core::chart::Difficulty;
 use pulsefire_core::score::Grade;
@@ -151,6 +160,40 @@ mod sites {
     }
 }
 
+/// The allocation-site profiler is on (`sites::enabled`, read once).
+static PROFILE: AtomicBool = AtomicBool::new(false);
+/// Self-check: allocate once every `INJECT`th `App::frame` (0 = off).
+static INJECT: AtomicU64 = AtomicU64::new(0);
+
+thread_local! {
+    static BUILT0: Cell<u64> = const { Cell::new(0) };
+    /// `Play`s built during the latest `App::frame` call.
+    static BUILT: Cell<u64> = const { Cell::new(0) };
+    static FRAME_NO: Cell<u64> = const { Cell::new(0) };
+}
+
+/// `Driver::frame_hook`: counts the runs built inside each `App::frame`,
+/// injects the self-check allocation and forwards to the site profiler.
+fn frame_hook(on: bool) {
+    if on {
+        BUILT0.with(|c| c.set(PLAYS_BUILT.load(Ordering::Relaxed)));
+        let every = INJECT.load(Ordering::Relaxed);
+        let n = FRAME_NO.with(|c| {
+            c.set(c.get() + 1);
+            c.get()
+        });
+        if every > 0 && n % every == 0 {
+            // Counted: the hook runs inside the driver's probe window.
+            std::hint::black_box(Box::new(n));
+        }
+    } else {
+        BUILT.with(|c| c.set(PLAYS_BUILT.load(Ordering::Relaxed) - BUILT0.with(Cell::get)));
+    }
+    if PROFILE.load(Ordering::Relaxed) {
+        sites::hook(on);
+    }
+}
+
 fn thread_allocs() -> u64 {
     ALLOCS.with(Cell::get)
 }
@@ -228,6 +271,13 @@ fn open_profile() -> Profile {
 struct Frames {
     allocs: Vec<u64>,
     ns: Vec<u64>,
+    /// Allocations of the steady frames only: the previous recorded frame
+    /// was in play too and this one built no `Play`.
+    steady: Vec<u64>,
+    /// Frames that built a run or followed a screen change.
+    transitions: usize,
+    /// The previous recorded frame had a run on screen.
+    was_playing: bool,
 }
 
 impl Frames {
@@ -236,8 +286,24 @@ impl Frames {
         if keep {
             self.allocs.push(d.frame_allocs);
             self.ns.push(d.frame_ns);
+            if self.was_playing && BUILT.with(Cell::get) == 0 {
+                self.steady.push(d.frame_allocs);
+            } else {
+                self.transitions += 1;
+            }
         }
+        self.was_playing = keep;
         sites::file(keep, d.frame_allocs);
+    }
+
+    /// A press (menu frame, not recorded) breaks the steady run.
+    fn pressed(&mut self) {
+        self.was_playing = false;
+    }
+
+    /// Steady frames that allocated: (index among steady frames, count).
+    fn steady_allocating(&self) -> Vec<(usize, u64)> {
+        self.steady.iter().enumerate().filter(|&(_, &a)| a > 0).map(|(i, &a)| (i, a)).collect()
     }
 
     fn pct(v: &[u64], p: f64) -> u64 {
@@ -274,52 +340,57 @@ fn keep_latest_replays(d: &mut Driver) {
     d.host.replays = kept;
 }
 
+fn press(d: &mut Driver, f: &mut Frames, act: Act) {
+    d.press(act);
+    f.pressed();
+}
+
 fn cycle(d: &mut Driver, f: &mut Frames, song: usize, secs: usize) {
     // 1. A full Normal run with a pause and resume 30 s in.
-    d.press(Act::Diff(Difficulty::Normal));
-    d.press(Act::Start);
+    press(d, f, Act::Diff(Difficulty::Normal));
+    press(d, f, Act::Start);
     assert_eq!(d.screen(), Screen::Playing);
     play(d, f, 30);
     d.app.pause(&mut d.host);
     assert_eq!(d.screen(), Screen::Paused);
     idle(d, f, 2 * S);
-    d.press(Act::Resume);
+    press(d, f, Act::Resume);
     play(d, f, secs + 30);
     assert_eq!(d.screen(), Screen::Results, "the song ends");
     let (r, _) = d.app.fe.result().expect("results");
     assert_eq!(r.counts[3] + r.counts[5], 0, "perfect bot: no misses or strays across the pause: {:?}", r.counts);
-    d.press(Act::ToSongSelect);
+    press(d, f, Act::ToSongSelect);
 
     // 2. Hard: restart from the pause menu, then quit.
-    d.press(Act::Diff(Difficulty::Hard));
-    d.press(Act::Start);
+    press(d, f, Act::Diff(Difficulty::Hard));
+    press(d, f, Act::Start);
     play(d, f, 20);
     d.app.pause(&mut d.host);
-    d.press(Act::Restart);
+    press(d, f, Act::Restart);
     assert_eq!(d.screen(), Screen::Playing);
     play(d, f, 10);
     d.app.pause(&mut d.host);
-    d.press(Act::QuitSong);
+    press(d, f, Act::QuitSong);
     assert_eq!(d.screen(), Screen::SongSelect);
 
     // 3. Section practice: loop the first section for a minute, then quit.
-    d.press(Act::Diff(Difficulty::Normal));
+    press(d, f, Act::Diff(Difficulty::Normal));
     let n = d.app.fe.sections(song).len();
     assert!(n > 0, "the song has sections");
-    d.press(Act::Section);
-    d.press(Act::Start);
+    press(d, f, Act::Section);
+    press(d, f, Act::Start);
     assert!(d.app.running().is_some(), "section practice runs");
     play(d, f, 60);
     assert_eq!(d.screen(), Screen::Playing, "a section loop never reaches results");
     d.app.pause(&mut d.host);
-    d.press(Act::QuitSong);
+    press(d, f, Act::QuitSong);
     for _ in 0..n {
-        d.press(Act::Section);
+        press(d, f, Act::Section);
     }
     assert!(d.app.fe.selected_section().is_none(), "back to the whole song");
 
     // 4. Watch the saved Normal best for 20 s, then leave.
-    d.press(Act::WatchBest);
+    press(d, f, Act::WatchBest);
     assert_eq!(d.screen(), Screen::Replay);
     idle(d, f, 20 * S);
     d.app.pause(&mut d.host);
@@ -327,12 +398,12 @@ fn cycle(d: &mut Driver, f: &mut Frames, song: usize, secs: usize) {
     assert_eq!(d.screen(), Screen::SongSelect);
 
     // 5. Title, settings, back to song select.
-    d.press(Act::Back);
+    press(d, f, Act::Back);
     assert_eq!(d.screen(), Screen::Title);
-    d.press(Act::Settings);
+    press(d, f, Act::Settings);
     assert_eq!(d.screen(), Screen::Settings);
-    d.press(Act::Back);
-    d.press(Act::Play);
+    press(d, f, Act::Back);
+    press(d, f, Act::Play);
     assert_eq!(d.screen(), Screen::SongSelect);
     assert_eq!(d.app.fe.selected_song(), song, "song select keeps the song");
 }
@@ -342,9 +413,8 @@ fn twenty_minute_session_keeps_the_heap_flat() {
     let mut d = Driver::new(open_profile());
     d.alloc_probe = Some(thread_allocs);
     let profile = sites::enabled();
-    if profile {
-        d.frame_hook = Some(sites::hook);
-    }
+    PROFILE.store(profile, Ordering::Relaxed);
+    d.frame_hook = Some(frame_hook);
     let cycles = if profile { 1 } else { CYCLES };
     d.idle(5);
     d.press(Act::Play);
@@ -364,6 +434,8 @@ fn twenty_minute_session_keeps_the_heap_flat() {
     let mut p99s = Vec::new();
     let mut worst = 0;
     let mut sim_frames = 0u64;
+    let mut steady_frames = 0usize;
+    let mut steady_bad = Vec::new();
     for c in 0..cycles {
         let t0 = d.t_ns;
         let mut f = Frames::default();
@@ -376,6 +448,18 @@ fn twenty_minute_session_keeps_the_heap_flat() {
         let total: u64 = f.allocs.iter().sum();
         p99s.push(Frames::pct(&f.allocs, 0.99));
         worst = worst.max(f.allocs.iter().max().copied().unwrap_or(0));
+        steady_frames += f.steady.len();
+        let bad = f.steady_allocating();
+        if !bad.is_empty() {
+            steady_bad.push((c, bad.len(), bad.iter().take(8).copied().collect::<Vec<_>>()));
+        }
+        println!(
+            "soak cycle {c}: {} steady frames, {} allocating (max {}); {} transition frames (run built or screen changed)",
+            f.steady.len(),
+            bad.len(),
+            f.steady.iter().max().copied().unwrap_or(0),
+            f.transitions,
+        );
         println!(
             "soak cycle {c}: {:.1} min simulated, heap {:.1} KiB, replays {}; {} play frames: allocs/frame mean {:.1} p50 {} p99 {} max {}, frame us p50 {} p99 {} max {}",
             (d.t_ns - t0) as f64 / 60e9,
@@ -397,10 +481,30 @@ fn twenty_minute_session_keeps_the_heap_flat() {
     }
     println!("soak: {sim_frames} play frames, {:.1} min simulated in total", (d.t_ns - 1_000_000_000) as f64 / 60e9);
     // Steady play allocates nothing on the frame thread (an allocator lock
-    // can stall the frame); only the rare Play builds do.
+    // can stall the frame), on any frame; only the rare Play builds do.
+    assert!(steady_frames > 1000 * cycles, "too few steady play frames to judge: {steady_frames}");
+    assert!(
+        steady_bad.is_empty(),
+        "steady play frames allocated: (cycle, frames, first (steady index, allocations)) {steady_bad:?} (PULSEFIRE_ALLOC_SITES=1 shows the call sites)"
+    );
     assert!(p99s.iter().all(|&p| p == 0), "allocations in steady play: p99 per cycle {p99s:?} (run with PULSEFIRE_ALLOC_SITES=1 for the call sites)");
     assert!(worst <= SPIKE_LIMIT, "worst play frame made {worst} allocations (limit {SPIKE_LIMIT}; PULSEFIRE_ALLOC_SITES=1 shows the sites)");
     let growth = live[CYCLES - 1] - live[1];
     println!("soak: heap growth after the warm-up cycles {:.1} KiB (limit {} KiB)", growth as f64 / 1024.0, GROWTH_LIMIT / 1024);
     assert!(growth <= GROWTH_LIMIT, "heap grows by {growth} bytes over {} cycles: {live:?}", CYCLES - 2);
+
+    // Self-check: one allocation every 200 frames keeps the p99 at zero but
+    // must fail the steady check.
+    let mut f = Frames::default();
+    press(&mut d, &mut f, Act::Diff(Difficulty::Normal));
+    press(&mut d, &mut f, Act::Start);
+    INJECT.store(200, Ordering::Relaxed);
+    play(&mut d, &mut f, 20);
+    INJECT.store(0, Ordering::Relaxed);
+    d.app.pause(&mut d.host);
+    press(&mut d, &mut f, Act::QuitSong);
+    let bad = f.steady_allocating();
+    println!("soak self-check: {} steady frames, p99 {}, {} with an injected allocation", f.steady.len(), Frames::pct(&f.allocs, 0.99), bad.len());
+    assert_eq!(Frames::pct(&f.allocs, 0.99), 0, "the injected rate stays under the p99");
+    assert!(bad.len() * 200 + 400 >= f.steady.len(), "the steady check misses injected allocations: {} of {} frames", bad.len(), f.steady.len());
 }
