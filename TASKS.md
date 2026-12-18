@@ -1,7 +1,6 @@
 # Tasks
 ## Todo
 - [ ] **Quest device check (owner)** — sideload the CI APK, capture `adb logcat -s pulsefire` for 2 min of play: runtime/refresh/AAudio lines, frame stats, tap-vs-beat median/MAD, edge->display estimate. Note anything that looks wrong (orientation, scale, colours, audio pitch).
-- [ ] Quest: Meta fixed foveation (XR_FB_foveation) + CPU/GPU perf levels (XR_EXT_performance_settings), try 120 Hz behind a setting; strip debug symbols from release .so (16 MB now).
 - [ ] Quest: song switching and difficulty — regenerate song/chart off the XR thread, hand the new schedule to the mixer through a lock-free slot (no allocation/free on the callback).
 - [ ] Quest: apply input offset / visual offset settings to shot frames and display frames; hook calibration flow.
 - [ ] AAudio — gate playback on lifecycle, move stream reopen and song generation off the XR thread, handle exclusive failure with shared fallback and test disconnect on Quest.
@@ -12,13 +11,12 @@
 - [ ] Quest juice (GAME_DESIGN §8, M3): procedural shot/hit/miss SFX through bounded one-shot queue, haptic table, shell spring (w=60, z=0.75, 1 ms substep), 90 ms tracers, particle cap 512.
 - [ ] Pause/resume (GAME_DESIGN §7, M4): rewind 2 beats + 4-beat count-in, gate reset, unjudged notes re-armed, clock epoch rebuild on stream recreation.
 - [ ] Calibration + tutorial UI (GAME_DESIGN §7, M6): drive `pulsefire_core::calibration` (TapSession audio/visual, verify_chart, RouteOffsets) from the game/Quest front end with `audio::song::click_track`; histogram + accept/retry panel; route-change prompt; First Light tutorial steps.
-- [ ] Performance HUD + logcat stats line (GAME_DESIGN §10, M8).
 - [ ] Wire `Mixer::controls()` in Quest/game: settings music/SFX volume, fail sweep `set_music_lowpass(150, 1500)`, low-passed song-select preview of Drop 1, `open()` on retry; call `Mixer::set_delay(song.delay_secs())` after load.
 - [ ] Owner listening pass: play the WAVs in the CI `sim-out` artifact (Glasswork, Ember Relay, Parallax Engine) and the `.pfc` charts; note mix/level/timbre problems. Nobody has listened to the music yet.
 - [ ] Auto-charter step 5: emit twins (simultaneous kick+snare), holds from pad/lead notes >= 1 beat, bursts from 16th fills/arps, per difficulty table (GAME_DESIGN §5), with spacing tests.
 ## In progress
+- [ ] Claude worker 5 (2026-12-18 12:10) — Quest responsiveness/perf (GAME_DESIGN §9-10, M8): XR_FB_foveation fixed foveation (medium in play, high in menus), 120 Hz behind a setting, strip release .so symbols, performance HUD panel + one logcat stats line per second. (Hold/twin/burst play already landed by worker 4 in 7f0a6e3.)
 - [ ] Astra (2026-12-18 12:00) — Audio QA in sim, per-section RMS, DC, clipping and threshold flags.
-- [ ] Claude worker 5 (2026-12-18 12:05) — Quest: play holds, twins and bursts. Feed trigger releases + aim samples to `Judge::update_inputs`, draw hold tubes/cursor, twin tether, burst pip trail, hold-tick/break feedback (GAME_DESIGN §8). Touches `quest/src/game.rs`, small additive changes in `app.rs` Input and `xr_app.rs` release edges.
 - [ ] Claude worker 3 (2026-12-18 12:45) — Calibration UI in `pulsefire-game` (GAME_DESIGN §7): title entry + first-launch hint, audio tap-along and visual flash steps driving `pulsefire_core::calibration::TapSession`, histogram + accept/retry panels, offsets saved to settings. Host hooks additive (`set_calibration_enabled`, `calibration_frame`, `calibration_tap`, `Command::Calibration`); Quest wiring left to worker 1.
 - [ ] Claude worker 1 (2026-12-18 11:55) — Quest: wire `pulsefire-game` FrontEnd into xr_app (menus as Cube instances, pointer rays, thumbstick/A/B actions, song switching + previews through the mixer, pause on focus loss, results -> profile save in app storage). Worker 3: please keep FrontEnd API changes additive while this lands.
 - [ ] Claude worker 1 (2026-12-18 11:45) — Desktop screenshot harness: run the real Quest renderer (render.rs) headless on Linux via lavapipe, render scripted gameplay frames to PNG artifacts in CI.
