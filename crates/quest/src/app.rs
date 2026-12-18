@@ -650,7 +650,11 @@ mod tests {
         /// the aim on the cursor while a hold is active.
         fn bot(&mut self) -> (Vec<Shot>, Option<[f32; 3]>) {
             let (shots, mut aim) = self.shots_for_due_notes();
+            // A trigger is down on its press frame.
             self.held = [false; 2];
+            for s in &shots {
+                self.held[s.hand] = true;
+            }
             if let Some(r) = self.app.run.as_ref() {
                 let j = &r.play.judge;
                 for (h, hand) in [Hand::Left, Hand::Right].into_iter().enumerate() {
