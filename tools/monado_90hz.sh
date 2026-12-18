@@ -11,7 +11,7 @@ WORK=$(mktemp -d)
 echo 'deb-src http://deb.debian.org/debian trixie main' > /etc/apt/sources.list.d/monado-src.list
 apt-get update -q
 apt-get install -y -q --no-install-recommends dpkg-dev cmake ninja-build pkg-config glslang-tools \
-    libbsd-dev libcjson-dev libeigen3-dev libgl-dev libegl-dev libsystemd-dev libudev-dev libvulkan-dev
+    libbsd-dev libcjson-dev libeigen3-dev libgl-dev libglvnd-dev libegl-dev libx11-dev libsystemd-dev libudev-dev libvulkan-dev
 cd "$WORK"
 apt-get source -q "monado=$VERSION"
 cd monado-*/

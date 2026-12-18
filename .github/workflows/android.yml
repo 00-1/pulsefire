@@ -46,6 +46,9 @@ jobs:
       - name: Endless from drop to drop (real App, release)
         if: success() || failure()
         run: cargo test --release --features desktop --manifest-path crates/quest/Cargo.toml --test endless -- --nocapture
+      - name: Frame cost of starts, restarts, drops and results (real App, release)
+        if: success() || failure()
+        run: cargo test --release --features desktop --manifest-path crates/quest/Cargo.toml --test transitions -- --nocapture
       - name: Session soak (20 min simulated, heap growth, allocations per frame)
         if: success() || failure()
         run: cargo test --release --features desktop --manifest-path crates/quest/Cargo.toml --test soak -- --nocapture

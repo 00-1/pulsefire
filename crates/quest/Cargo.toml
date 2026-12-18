@@ -53,6 +53,11 @@ required-features = ["desktop"]
 name = "endless"
 required-features = ["desktop"]
 
+# Frame cost of starts, restarts, drops and other changes (release + desktop).
+[[test]]
+name = "transitions"
+required-features = ["desktop"]
+
 [dependencies]
 pulsefire-core = { path = "../core" }
 pulsefire-audio = { path = "../audio" }
