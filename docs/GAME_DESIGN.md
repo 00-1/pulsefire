@@ -162,7 +162,7 @@ The **auto-charter** is a deterministic function of (song seed, difficulty):
    * lead → upper rows, following the melody's pitch contour
    * bass → wide columns
 5. Alternate hands on fast runs, turn sustained pad or lead notes ≥ 1 beat long into holds, and turn 16th fills into bursts.
-6. Place mines on rests that sit away from the notes around them.
+6. Place mines on rests at least a quarter beat from every shot, including individual burst pips.
 
 The result must be identical on every platform: integer maths and a seeded PCG RNG only. Fixture tests compare the generated chart text exactly.
 

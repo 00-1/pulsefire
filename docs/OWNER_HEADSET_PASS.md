@@ -37,7 +37,7 @@ Decides: whether 120 Hz becomes the default, whether the frame thread or the aud
    - Include `requesting display refresh`, `display refresh rate now` and any later `display refresh changed` lines. Use the latest reported rate for each song. The HUD Hz predicts app cadence and can differ from the display rate.
    - Send both songs' `perf` lines (frame/cpu/gpu p50/p99, missed, edge->display, `edge->sync`, `cb p99/max/over`).
    - Did 120 feel smoother or more responsive? Did anything stutter?
-   - Watch `cb` while the song starts, while a song-select preview wraps, and during dense bursts.
+   - Watch `cb` while the song starts, while a song-select preview wraps, and during dense bursts. Compare `cb p99/max/over` and xruns in a quiet break and the final drop. Can you still hear timed hits over the lead?
    - Also send the `perfmeta` lines next to them. These are the runtime's own numbers: app mtp, app cpu/gpu, comp dropped and spacewarp. Also send one `VrApi` line (`adb logcat -s VrApi`); `Lat=-1` there means Phase Sync is on.
    - `edge clamp N` should not appear in the `perf` line. If it does, the runtime's trigger timestamps are unreliable; say how often.
    - `grows` in the `audio state` line should stay 0. If it rises, note when you heard clicks, and whether they stopped after the `audio xruns ...: buffer A -> B` warning.
