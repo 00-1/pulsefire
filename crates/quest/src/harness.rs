@@ -262,3 +262,27 @@ mod tests {
         assert_eq!(miss, 0, "perfect bot misses nothing");
     }
 }
+
+#[cfg(test)]
+mod start_tests {
+    use super::*;
+
+    /// The trigger pull that presses PLAY/TUTORIAL/RETRY belongs to the menu:
+    /// it must not be judged (as a stray) by the run it starts.
+    #[test]
+    fn the_button_press_that_starts_a_run_is_not_a_stray() {
+        let mut d = Driver::new(Profile::default());
+        d.idle(5);
+        d.press(Act::Tutorial);
+        let mut first = None;
+        for f in 0..90 * 3 {
+            if let Some((p, gen, last)) = d.app.running() {
+                if p.score.stray > 0 && first.is_none() {
+                    first = Some((f, gen, last, p.outcomes().to_vec()));
+                }
+            }
+            d.idle(1);
+        }
+        assert!(first.is_none(), "stray after the start press: {first:?}");
+    }
+}
