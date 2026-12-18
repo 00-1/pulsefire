@@ -28,12 +28,18 @@ pub enum Instr {
     Riser,
     /// Sub-bass drop on section downbeats.
     SubDrop,
+    /// Long noise cymbal on phrase starts.
+    Crash,
 }
 
 impl Instr {
     /// Monophonic instruments retrigger their running voice and glide.
     pub fn mono(self) -> bool {
         matches!(self, Instr::Bass | Instr::Reese)
+    }
+    /// Dips under each kick (`mixer`'s ducking bus).
+    pub fn ducks(self) -> bool {
+        matches!(self, Instr::Bass | Instr::Reese | Instr::Pad)
     }
     /// Amount sent to the stereo delay.
     pub fn send(self) -> f32 {
@@ -43,7 +49,7 @@ impl Instr {
             Instr::Lead | Instr::Pulse | Instr::Riser => 0.25,
             Instr::Clap => 0.2,
             Instr::Pad => 0.15,
-            Instr::Snare => 0.1,
+            Instr::Snare | Instr::Crash => 0.1,
             _ => 0.0,
         }
     }
@@ -173,6 +179,9 @@ pub struct Voice {
     lp2: f32,
     svf: [f32; 2],
     noise: Noise,
+    /// Stereo difference of the last sample: added left, taken off right.
+    side: f32,
+    side_lp: f32,
     var: f32,
     /// Already ducked under a hit (GAME_DESIGN §8); ducking never stacks.
     ducked: bool,
@@ -202,6 +211,8 @@ impl Default for Voice {
             lp2: 0.0,
             svf: [0.0; 2],
             noise: Noise::new(1),
+            side: 0.0,
+            side_lp: 0.0,
             var: 0.5,
             ducked: false,
             glide_from: 0.0,
@@ -298,6 +309,7 @@ impl Voice {
             Patch::Instr(Instr::Clap) => 0.35,
             Patch::Instr(Instr::Riser) => gate + 0.05,
             Patch::Instr(Instr::SubDrop) => 1.6,
+            Patch::Instr(Instr::Crash) => 1.8,
             Patch::Sfx(s) => s.length_secs(),
         };
         let a = (pan.clamp(-1.0, 1.0) + 1.0) * FRAC_PI_4;
@@ -317,6 +329,8 @@ impl Voice {
             lp2: 0.0,
             svf: [0.0; 2],
             noise: Noise::new((var * 1e6) as u32 ^ (serial as u32).wrapping_mul(2_654_435_761)),
+            side: 0.0,
+            side_lp: 0.0,
             var,
             ducked: false,
             glide_from: freq,
@@ -375,7 +389,7 @@ impl Voice {
         let s = match self.patch {
             Patch::Instr(Instr::Kick) => {
                 let f = 45.0 + 115.0 * decay(t, 0.035);
-                let body = sine(adv(&mut self.ph[0], f, dt)) * decay(t, 0.28);
+                let body = sine(adv(&mut self.ph[0], f, dt)) * decay(t, 0.19);
                 let click = self.noise.next() * decay(t, 0.002) * 0.35;
                 (body + click) * v * 0.9
             }
@@ -397,7 +411,7 @@ impl Voice {
                 let raw = saw(adv(&mut self.ph[0], f, dt)) * 0.55 + pulse(adv(&mut self.ph[1], f * 0.5, dt), 0.5) * 0.35;
                 let fc = 110.0 + 1500.0 * decay(t, 0.07) * v;
                 let y = svf_lp(&mut self.svf, raw, fc, 2.2, dt);
-                y * ar(t, 0.003, self.gate, 0.06) * v * 0.6
+                y * ar(t, 0.003, self.gate, 0.06) * v * 0.52
             }
             Patch::Instr(Instr::Reese) => {
                 let f = self.current_freq();
@@ -435,20 +449,35 @@ impl Voice {
                 let f = 32.0 + 58.0 * decay(t, 0.22);
                 sine(adv(&mut self.ph[0], f, dt)) * decay(t, 0.45) * ar(t, 0.004, 1.2, 0.4) * v * 0.7
             }
+            Patch::Instr(Instr::Crash) => {
+                // Two uncorrelated noises: a wide cymbal.
+                let (a, b) = (self.noise.next(), self.noise.next());
+                let (la, lb) = (onepole(&mut self.lp, a, 5000.0, dt), onepole(&mut self.side_lp, b, 5000.0, dt));
+                let env = (0.6 * decay(t, 0.08) + 0.4 * decay(t, 0.5)) * ((self.len - t) / 0.2).clamp(0.0, 1.0) * v * 0.3;
+                self.side = (b - lb) * env * 0.6;
+                (a - la) * env
+            }
             Patch::Instr(Instr::Lead) => {
                 let vib = if t > 0.15 { 1.0 + 0.004 * sine(t * 5.5) } else { 1.0 };
                 let f = self.freq * vib;
-                let raw = saw(adv(&mut self.ph[0], f * 1.006, dt)) + saw(adv(&mut self.ph[1], f * 0.994, dt));
+                // The two detuned saws lean to opposite sides.
+                let (a, b) = (saw(adv(&mut self.ph[0], f * 1.006, dt)), saw(adv(&mut self.ph[1], f * 0.994, dt)));
                 let fc = 900.0 + 3200.0 * decay(t, 0.18);
-                let y = onepole(&mut self.lp, raw * 0.5, fc, dt);
-                let env = ar(t, 0.008, self.gate, 0.15) * (0.6 + 0.4 * decay(t, 0.2));
-                y * env * v * 0.3
+                let y = onepole(&mut self.lp, (a + b) * 0.5, fc, dt);
+                let d = onepole(&mut self.side_lp, (a - b) * 0.5, fc, dt);
+                let env = ar(t, 0.008, self.gate, 0.15) * (0.6 + 0.4 * decay(t, 0.2)) * v * 0.34;
+                self.side = d * env * 0.35;
+                y * env
             }
             Patch::Instr(Instr::Pad) => {
                 let f = self.freq;
-                let raw = tri(adv(&mut self.ph[0], f * 1.003, dt)) + tri(adv(&mut self.ph[1], f * 0.997, dt)) + 0.5 * tri(adv(&mut self.ph[2], f * 2.0, dt));
-                let y = onepole(&mut self.lp, raw * 0.4, 1400.0, dt);
-                y * ar(t, 0.35, self.gate, 0.6) * v * 0.16
+                let (a, b) = (tri(adv(&mut self.ph[0], f * 1.003, dt)), tri(adv(&mut self.ph[1], f * 0.997, dt)));
+                let raw = a + b + 0.5 * tri(adv(&mut self.ph[2], f * 2.0, dt));
+                let y = onepole(&mut self.lp, raw * 0.4, 1800.0, dt);
+                let d = onepole(&mut self.side_lp, (a - b) * 0.4, 1800.0, dt);
+                let env = ar(t, 0.35, self.gate, 0.6) * v * 0.2;
+                self.side = d * env * 0.8;
+                y * env
             }
             Patch::Instr(Instr::Pluck) => {
                 if self.ks_len == 0 {
@@ -565,8 +594,8 @@ impl Voice {
         }
         for fr in out.chunks_exact_mut(2) {
             let s = self.sample(dt);
-            fr[0] += s * self.gl;
-            fr[1] += s * self.gr;
+            fr[0] += s * self.gl + self.side;
+            fr[1] += s * self.gr - self.side;
         }
         if self.t >= self.len {
             self.active = false;
@@ -584,7 +613,7 @@ impl Voice {
         let k = self.send;
         for (fr, sf) in out.chunks_exact_mut(2).zip(send.chunks_exact_mut(2)) {
             let s = self.sample(dt);
-            let (l, r) = (s * self.gl, s * self.gr);
+            let (l, r) = (s * self.gl + self.side, s * self.gr - self.side);
             fr[0] += l;
             fr[1] += r;
             sf[0] += l * k;
@@ -630,6 +659,7 @@ mod tests {
         Patch::Instr(Instr::Clap),
         Patch::Instr(Instr::Riser),
         Patch::Instr(Instr::SubDrop),
+        Patch::Instr(Instr::Crash),
         Patch::Instr(Instr::Kick),
         Patch::Instr(Instr::Snare),
         Patch::Instr(Instr::Hat),

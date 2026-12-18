@@ -211,7 +211,7 @@ The chart hash (SHA-256 of the normalised text) is stored with scores and replay
 | Hats | High-passed noise, closed 30 ms and open 220 ms; optional six-square metallic mix |
 | Bass | Two oscillators (saw + square sub) into a resonant 2-pole low-pass with an envelope; mono with glide |
 | Lead | Pulse/saw with PWM and portamento, or a 2-operator FM bell; mono or 3-voice |
-| Pad | 4 detuned saws, slow attack, gentle chorus, low-passed |
+| Pad | 4 detuned saws, slow attack, gentle chorus, low-passed (as built: 3 triangles, the detuned pair spread left/right) |
 | Pluck/arp | Karplus-Strong string |
 | FX | Noise riser, reverse swell, sub drop on section changes |
 
@@ -225,6 +225,8 @@ The chart hash (SHA-256 of the normalised text) is stored with scores and replay
 
 * Drops use the densest salience layers, and breaks thin the material to pads and lead (sustain-heavy charts).
 * Patterns come from seeded generators over hand-written rhythmic cells and chord progressions per song.
+* As built (2026-12-18, `audio/src/song.rs` `Style`): every song has its own hand-written four-bar hook, main and verse progressions and drop bass line. Every 8 bars of a verse or drop end in a snare fill, crashes mark phrases, and alternate phrases answer the hook with a run up the chord. The last drop lifts: a harmony a third below, off-beat open hats, then 16th hats and arps from its ninth bar. Pads use closed inversions. Bass and pads dip 5 dB or so under each kick, and pads, crash and lead are stereo.
+* Hits ring in key: a target answers with the melody note on its tick, else a tone of the bar's chord (`Song::hit_notes`), folded into MIDI 70-86.
 * The seed fixes every note, so the WAV render and the chart fixtures are reproducible.
 
 ### Song list (all original, procedurally generated)

@@ -1,7 +1,7 @@
 //! Real-time mixer: scheduled music + immediate feedback one-shots.
 
 use crate::queue::SfxQueue;
-use crate::synth::{midi_to_hz, Patch, Sfx, Voice, SFX_TAIL_SECS};
+use crate::synth::{midi_to_hz, Instr, Patch, Sfx, Voice, SFX_TAIL_SECS};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 
@@ -100,6 +100,10 @@ pub const SFX_HIGHPASS_HZ: f32 = 250.0;
 pub const DUCK_WINDOW_SECS: f32 = 0.03;
 /// Combo accents under a hit play 6 dB down.
 pub const DUCK_GAIN: f32 = 0.5;
+/// How far each kick pushes the bass and pads down (GAME_DESIGN §8: the
+/// kick owns the low end), and how fast they come back.
+const KICK_DUCK: f32 = 0.55;
+const KICK_DUCK_SECS: f32 = 0.09;
 /// Music is rendered in chunks of at most this many frames (send scratch size).
 pub const MAX_CHUNK: usize = 1024;
 /// Time constant of the declick tail left by a cut (`Mixer::seek`).
@@ -150,6 +154,11 @@ pub struct Mixer {
     serial: u64,
     queue: Arc<SfxQueue>,
     send: Box<[f32]>,
+    /// Scratch for the voices that dip under the kick.
+    duck_bus: Box<[f32]>,
+    /// Current dip (0 = none), and where the last kick is pushing it.
+    duck: f32,
+    duck_target: f32,
     delay: Delay,
     controls: Arc<MixerControls>,
     filter: MasterFilter,
@@ -272,6 +281,9 @@ impl Mixer {
             serial: 0,
             queue,
             send: vec![0.0; 2 * MAX_CHUNK].into_boxed_slice(),
+            duck_bus: vec![0.0; 2 * MAX_CHUNK].into_boxed_slice(),
+            duck: 0.0,
+            duck_target: 0.0,
             delay: Delay::new(rate),
             controls: Arc::new(MixerControls::default()),
             filter: MasterFilter { cur: 20_000.0, target: 20_000.0, step: 1.0, st: [[0.0; 2]; 2] },
@@ -324,6 +336,7 @@ impl Mixer {
     /// milliseconds of decay from the last level so the cut does not click.
     pub fn seek(&mut self, frame: i64) {
         self.declick = self.last;
+        (self.duck, self.duck_target) = (0.0, 0.0);
         // The declick tail replaces the low-pass ringing out on its own.
         self.filter.st = [[0.0; 2]; 2];
         self.frame = frame;
@@ -386,6 +399,9 @@ impl Mixer {
     fn start_music(&mut self, e: FrameEvent) {
         self.serial += 1;
         if let Patch::Instr(i) = e.patch {
+            if i == Instr::Kick {
+                self.duck_target = self.duck_target.max(KICK_DUCK * e.vel);
+            }
             if i.mono() {
                 if let Some(v) = self.music.iter_mut().find(|v| v.active && v.patch_is(e.patch)) {
                     v.retrigger(e.freq, e.vel, e.gate, self.serial);
@@ -497,8 +513,19 @@ impl Mixer {
                     let seg = &mut out[(2 * pos) as usize..(2 * (pos + n)) as usize];
                     let send = &mut self.send[..2 * n as usize];
                     send.fill(0.0);
-                    for v in self.music.iter_mut() {
-                        v.render_add_send(seg, send, self.dt);
+                    let bus = &mut self.duck_bus[..2 * n as usize];
+                    bus.fill(0.0);
+                    for v in self.music.iter_mut().filter(|v| v.active) {
+                        let ducks = matches!(v.patch, Patch::Instr(i) if i.ducks());
+                        v.render_add_send(if ducks { &mut *bus } else { &mut *seg }, send, self.dt);
+                    }
+                    // 3 ms down, then back up; per sample, so any block size renders the same.
+                    let (down, up) = (1.0 - (-self.dt / 0.003).exp(), (-self.dt / KICK_DUCK_SECS).exp());
+                    for (o, b) in seg.chunks_exact_mut(2).zip(bus.chunks_exact(2)) {
+                        self.duck_target *= up;
+                        self.duck += (self.duck_target - self.duck) * down;
+                        o[0] += b[0] * (1.0 - self.duck);
+                        o[1] += b[1] * (1.0 - self.duck);
                     }
                     self.delay.process(send, seg);
                     if let Some((from, to)) = self.fade {
