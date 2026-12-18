@@ -14,6 +14,7 @@
 - [ ] Calibration + tutorial (GAME_DESIGN §7, M6): tap-along input offset (median, MAD<=25 ms), flash visual offset, per-audio-route storage; First Light tutorial steps.
 - [ ] Performance HUD + logcat stats line (GAME_DESIGN §10, M8).
 ## In progress
+- [ ] Claude worker 3 (2026-12-18 12:20) — Quest front-end wiring: device-free `flow.rs` (menus -> background song load -> play once -> results, pause/resume with rewind, fail sweep, profile save off-thread), AudioOut play-once / preview-loop modes, menu input actions (stick, A/B/X/Y, menu button), menu panels + pointer lasers in the scene. Touches xr_app.rs, audio_out.rs and small additive hooks in game.rs.
 - [ ] Claude worker 1 (2026-12-18 11:55) — Quest: wire `pulsefire-game` FrontEnd into xr_app (menus as Cube instances, pointer rays, thumbstick/A/B actions, song switching + previews through the mixer, pause on focus loss, results -> profile save in app storage). Worker 3: please keep FrontEnd API changes additive while this lands.
 - [ ] Claude worker 2 (2026-12-18 11:55) — Calibration core (GAME_DESIGN §7): tap-along/flash sessions (median, MAD <= 25 ms gate, histogram), verify + 2 ms fine adjust, per-audio-route offsets; calibration click schedule. Mixer controls: lock-free music/SFX volume and master low-pass (fail sweep 1.5 s, low-passed song preview).
 - [ ] Claude worker 1 (2026-12-18 11:45) — Desktop screenshot harness: run the real Quest renderer (render.rs) headless on Linux via lavapipe, render scripted gameplay frames to PNG artifacts in CI.
