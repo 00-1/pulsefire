@@ -2518,8 +2518,8 @@ mod tests {
             let mut sc = Scene::default();
             p.build_scene(tg.frame, 1.0, 0.0, &hands, &mut sc);
             let cubes = &sc.lists[MeshId::Cube as usize];
-            let tick = cubes.iter().find(|c| c.scale == [0.012, 0.22, 0.01]).expect("press tick");
-            let now = cubes.iter().find(|c| c.scale == [0.008, 0.16, 0.01]).expect("NOW line");
+            let tick = cubes.iter().find(|c| c.scale[..3] == [0.012, 0.22, 0.01]).expect("press tick");
+            let now = cubes.iter().find(|c| c.scale[..3] == [0.008, 0.16, 0.01]).expect("NOW line");
             let per_s = 3.6 * HUD_K / (OVERLAY_PAST + OVERLAY_FUTURE);
             assert!((tick.pos[0] - now.pos[0] - 0.020 * per_s).abs() < 2e-3, "tick {:?} now {:?}", tick.pos, now.pos);
             assert!(now.pos[1] < p.hud_base()[1] - HUD_BOTTOM, "strip under the life bar");
