@@ -48,9 +48,9 @@ type Check = fn(&pulsefire_game::RunResult, usize) -> bool;
 /// opens Expert) with the given bot; returns the failures.
 fn play_all(style: BotStyle, tag: &str, check: Check) -> Vec<String> {
     let mut d = Driver::new(open_profile());
-    // Per difficulty: charts, lowest accuracy, most misses (incl. mines and
-    // strays) in one chart, broken holds.
-    let mut spread = [(0usize, 10_000u32, 0u32, 0usize); 4];
+    // Per difficulty: charts, lowest accuracy, most misses (incl. mine hits)
+    // and strays in one chart, broken holds.
+    let mut spread = [(0usize, 10_000u32, 0u32, 0u32, 0usize); 4];
     d.style = style;
     d.idle(5);
     assert_eq!(d.screen(), Screen::Title);
@@ -83,8 +83,7 @@ fn play_all(style: BotStyle, tag: &str, check: Check) -> Vec<String> {
                 Some((r, _)) if d.screen() == Screen::Results => {
                     charts += 1;
                     let sp = &mut spread[diff as usize];
-                    let miss = r.counts[3..].iter().sum::<u32>();
-                    *sp = (sp.0 + 1, sp.1.min(u32::from(r.acc_bp)), sp.2.max(miss), sp.3 + d.breaks.len());
+                    *sp = (sp.0 + 1, sp.1.min(r.acc_bp), sp.2.max(r.counts[3] + r.counts[4]), sp.3.max(r.counts[5]), sp.4 + d.breaks.len());
                     let line = format!(
                         "{tag} {id} {diff:?}: {frames} frames, counts {:?} (P/G/G/M/mine/stray), max combo {}, fc {}, acc {}, timing {:?}, {}",
                         r.counts, r.max_combo, r.full_combo, r.acc_bp, r.timing_ms, fastest.unwrap_or_default()
@@ -109,8 +108,8 @@ fn play_all(style: BotStyle, tag: &str, check: Check) -> Vec<String> {
     }
     println!("{tag}: {charts} charts played");
     for diff in Difficulty::ALL {
-        let (n, acc, miss, breaks) = spread[diff as usize];
-        println!("{tag} {diff:?}: {n} charts, lowest acc {}.{:02} %, most misses {miss}, broken holds {breaks}", acc / 100, acc % 100);
+        let (n, acc, miss, stray, breaks) = spread[diff as usize];
+        println!("{tag} {diff:?}: {n} charts, lowest acc {}.{:02} %, most misses {miss}, most strays {stray}, broken holds {breaks}", acc / 100, acc % 100);
     }
     failures
 }

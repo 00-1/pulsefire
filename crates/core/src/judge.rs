@@ -28,7 +28,8 @@
 //!   eighth-note tick emits [`Part::Tick`] (Perfect = held, Miss = dropped).
 //!   Releasing earlier than one eighth before the end, or leaving the tube
 //!   for more than [`TUBE_GRACE_MS`], emits [`Part::Break`] and drops the
-//!   remaining ticks. Ticks and breaks are emitted in event-time order with
+//!   remaining ticks. Time outside the tube in the hold's first
+//!   [`HOLD_ONSET_MS`] does not count (the hand reacts to the cursor moving). Ticks and breaks are emitted in event-time order with
 //!   misses, using the same late-arrival rule.
 
 use crate::chart::{cell_angles, Chart, Difficulty, Hand, NoteKind, Shape, HOLD_TICK};
@@ -46,6 +47,12 @@ pub const PIP_RADIUS_SCALE: f32 = 0.8;
 pub const TUBE_RADIUS: f32 = 0.30;
 /// Time the ray may leave the hold tube before the hold breaks, ms.
 pub const TUBE_GRACE_MS: u32 = 150;
+/// Opening of a hold during which leaving the tube is not counted toward
+/// [`TUBE_GRACE_MS`], ms: a player starts following the cursor a reaction
+/// time after it starts moving, then catches up (fast short holds broke on a
+/// 150 ms reaction; see `bot_gate.rs`). Not moving at all still breaks, at
+/// `HOLD_ONSET_MS + TUBE_GRACE_MS`.
+pub const HOLD_ONSET_MS: u32 = 200;
 
 fn ms_to_frames(ms: u32, rate: u32) -> i64 {
     i64::from(ms) * i64::from(rate) / 1000
@@ -287,6 +294,7 @@ pub struct Judge {
     rate: u32,
     twin_gap: i64,
     tube_grace: i64,
+    hold_onset: i64,
     inputs: Vec<Input>,
     /// Furthest frame `advance` has settled to (hold ticks, breaks and
     /// expiries before it are decided).
@@ -376,6 +384,7 @@ impl Judge {
             rate,
             twin_gap: ms_to_frames(TWIN_GAP_MS, rate),
             tube_grace: ms_to_frames(TUBE_GRACE_MS, rate),
+            hold_onset: ms_to_frames(HOLD_ONSET_MS, rate),
             inputs: Vec::with_capacity(32),
             settled: i64::MIN,
             replayed: i64::MIN,
@@ -573,11 +582,13 @@ impl Judge {
             return;
         }
         let inside = ray_sphere(ray, self.hold_cursor(&self.holds[h], frame), self.tube_radius()).is_some();
+        let onset_end = self.holds[h].start + self.hold_onset;
         let hold = &mut self.holds[h];
         if inside {
             hold.out_since = None;
         } else if hold.out_since.is_none() {
-            hold.out_since = Some(frame);
+            // The excursion is timed from the end of the onset at the earliest.
+            hold.out_since = Some(frame.max(onset_end));
         }
     }
 
@@ -1150,6 +1161,19 @@ mod tests {
         let seq = drive(&c, &ins, polls(533), 0);
         assert_eq!(kinds(&seq), vec![(Perfect, Part::Note), (Perfect, t(1)), (Miss, Part::Break), (Miss, t(2)), (Miss, t(3)), (Miss, t(4)), tail]);
         assert_eq!(seq[2].3, first_out + 7_200);
+
+        // At the hold's start, time outside the tube counts only after the
+        // 200 ms onset (9600 frames from 24k): 330 ms away with 146 ms of it
+        // after the onset is forgiven; staying away breaks at 24k + onset + grace.
+        let seq = drive(&c, &hold_inputs(&j, 72_500, 24_000..40_000, 500), polls(533), 0);
+        assert_eq!(seq.len(), 6);
+        assert!(seq.iter().all(|x| x.1 == Perfect), "{seq:?}");
+        for step in [400, 500, 533] {
+            let seq = drive(&c, &hold_inputs(&j, 72_500, 24_000..60_000, step), polls(533), 0);
+            // Tick 1 (36k) falls inside the grace, so it is still held.
+            assert_eq!(kinds(&seq), vec![(Perfect, Part::Note), (Perfect, t(1)), (Miss, Part::Break), (Miss, t(2)), (Miss, t(3)), (Miss, t(4)), tail]);
+            assert_eq!(seq[2].3, 24_000 + 9_600 + 7_200, "step {step}");
+        }
 
         // A brief excursion (< 150 ms) is forgiven.
         let seq = drive(&c, &hold_inputs(&j, 72_500, 40_000..45_000, 500), polls(533), 0);
