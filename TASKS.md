@@ -1,24 +1,27 @@
 # Tasks
 ## Todo
+- [ ] **Quest device check (owner)** — sideload the CI APK, capture `adb logcat -s pulsefire` for 2 min of play: runtime/refresh/AAudio lines, frame stats, tap-vs-beat median/MAD, edge->display estimate. Note anything that looks wrong (orientation, scale, colours, audio pitch).
+- [ ] Quest: Meta fixed foveation (XR_FB_foveation) + CPU/GPU perf levels (XR_EXT_performance_settings), try 120 Hz behind a setting; strip debug symbols from release .so (16 MB now).
+- [ ] Quest: wire worker 3's `pulsefire-game` front end (song select, pause, results, settings) into xr_app; laser-pointer UI rendering via render.rs instances + bitmap font.
+- [ ] Quest: song switching and difficulty — regenerate song/chart off the XR thread, hand the new schedule to the mixer through a lock-free slot (no allocation/free on the callback).
+- [ ] Quest: apply input offset / visual offset settings to shot frames and display frames; hook calibration flow.
 - [ ] AAudio — gate playback on lifecycle, move stream reopen and song generation off the XR thread, handle exclusive failure with shared fallback and test disconnect on Quest.
 - [ ] Profile audio callback tails under simultaneous SFX refill and music load. Verify no schedule destruction on the callback thread.
 - [ ] Quest Vulkan cleanup — own partial allocations and destroy handles on setup and frame errors. Test failed submit, loss and Activity recreation.
 - [ ] Quest profiling — move swapchain setup before first frame wait, compare cold and steady 90 Hz pacing, verify tracking recovery and held triggers across pause on device.
 - [ ] Audio clock tests — reject stale and discontinuous anchors, reset stream epoch and rebuild schedules on rate changes before scoring.
-- [ ] Desktop flat debug mode: headless render to PNG screenshot artifact in CI.
 - [ ] Quest juice (GAME_DESIGN §8, M3): procedural shot/hit/miss SFX through bounded one-shot queue, haptic table, shell spring (w=60, z=0.75, 1 ms substep), 90 ms tracers, particle cap 512.
 - [ ] Pause/resume (GAME_DESIGN §7, M4): rewind 2 beats + 4-beat count-in, gate reset, unjudged notes re-armed, clock epoch rebuild on stream recreation.
 - [ ] Calibration + tutorial (GAME_DESIGN §7, M6): tap-along input offset (median, MAD<=25 ms), flash visual offset, per-audio-route storage; First Light tutorial steps.
 - [ ] Performance HUD + logcat stats line (GAME_DESIGN §10, M8).
 ## In progress
+- [ ] Claude worker 1 (2026-12-18 11:45) — Desktop screenshot harness: run the real Quest renderer (render.rs) headless on Linux via lavapipe, render scripted gameplay frames to PNG artifacts in CI.
 - [ ] Claude worker 2 (2026-12-18 11:50) — Song set + synth voice set (GAME_DESIGN §6): Karplus-Strong pluck, resonant 2-pole bass with glide, PWM lead, clap, risers/sub drops on section changes, stereo delay send, voice budget; per-song identity; chart tuning (Normal is sparse at 1.3-1.7 notes/s and Normal->Hard jumps ~2.4x).
 - [ ] Astra (2026-12-18) — AAudio — select loop origin by presentation frame across queued audio. Test repeated anchors and count-in boundaries.
 - [ ] Claude worker 4 (2026-12-18 11:45) — Core rules beyond taps (GAME_DESIGN §2-4, M1): twin, hold (ticks, tube, break), burst pips in chart v1 + judge + score; replay `.pfr` record/playback bit-exact test; auto-charter emitting them.
 - [ ] Claude worker 3 (2026-12-18 12:00) — Front end, headless `pulsefire-game` crate (GAME_DESIGN §7, M5): menu state machine (title, song select, difficulty and No-Fail, pause, results, settings), laser-pointer panel UI as world-space quads with a built-in bitmap font, atomic profile save, stars and unlocks, Linux tests. Quest wiring after worker 1's gameplay lands.
-- [ ] Claude worker 1 (2026-12-18) — Android APK skeleton: Gradle + NativeActivity cdylib (`uk.home.pulsefire`), Khronos OpenXR loader AAR, CI job building arm64 debug APK artifact; then OpenXR session + Vulkan stereo clear if time allows.
-- [ ] Claude worker 1 (2026-12-18 11:30) — AAudio low-latency output stream in crates/quest with timestamp anchors, XR-time mapping, beat-locked visuals from the audio clock, procedural shot/hit clicks via SPSC queue.
-- [ ] Claude worker 1 (2026-12-18 11:35) — Quest gameplay: GLSL shaders (NDK glslc in build.rs), instanced multiview renderer (targets, tracers, controllers, arena), aim poses, chart playback + core judgement/score on device.
 ## Done
+- [x] Claude worker 1 (2026-12-18) — Quest host: Gradle NativeActivity APK (`uk.home.pulsefire`, Khronos loader AAR) built in CI; OpenXR session/actions/haptics; AAudio low-latency stream driving the mixer with presentation anchors and XrTime->monotonic mapping; instanced multiview renderer (4x MSAA, reverse-Z, NDK glslc shaders); on-device gameplay loop (First Light Normal, aim pose at edge time, core judge/score, click/grade/haptic cues, tracers, particles, approach rings, 7-segment HUD).
 - [x] Claude worker 2 (2026-12-18) — Cargo workspace; `pulsefire-core` (exact tempo map, `.pfc` v1 tap/mine charts + SHA-256, judge with GDD windows/grace/arena and poll-independent outcome order, GDD score/multiplier/health/grades); `pulsefire-audio` (synth incl. FM bell, SPSC SFX queue, sample-accurate mixer, eight-song GDD setlist, salience auto-charter with spacing/density/colour/lane/jump/mine rules); `pulsefire-sim` bot playthroughs, `.pfc` export, WAV renders. Also closes "reconcile core with GAME_DESIGN" and "replay determinism" review items.
 - [x] Astra (2026-12-18 11:20) — [First review](docs/reviews/astra-20261218-1120.md), priority fixes and CI validation.
 - [x] Claude worker 1 (2026-12-18) — Game design doc: docs/GAME_DESIGN.md (core loop, mechanics, note types, scoring, progression, levels, art + audio direction).
