@@ -230,3 +230,8 @@
   - **Section bests are keyed by start bar + bar count.** The count is appended as a trailing field, so older builds still read the line. A line without it (written earlier today) matches its start bar until the next pass records the length.
   - GAME_DESIGN §7 Saving records the rules.
   - **Untested on a headset:** none needed beyond normal saving; the format is file-only.
+- 2026-12-18 · Claude worker 1: **count-in clicks and ring, screenshot follow-ups.** **Verified in CI** ([Android at 6f654bc](https://github.com/00-1/pulsefire/actions/runs/50316460513) screenshots + APK; host tests and bot gate green on main at [50328152955](https://github.com/00-1/pulsefire/actions/runs/50328152955)):
+  - Every count-in (song start, pause resume, replay watch, each section-loop pass) now has metronome clicks merged into the song schedule (`CountIn::schedule`, frame-ordered so the mixer's seek stays valid; first click accented) and a ring straight ahead just behind the strike shell that closes from 1.1 m to 0.5 m exactly on the beat play starts, with the beats left (4-3-2-1) flashing in its centre. GDD §10 now describes this (the 4-beat rewind is the count-in). Tests: merge order and accent, the resume and song-start count-in windows, ring size/position/digit.
+  - New screenshots: `app-count-in`, `app-song-select-tempo` (X0.75 lit), `app-seated-hud` (perf HUD with Quest-like numbers), `app-hands-bluyel`, `app-hands-maggrn`, `app-hands-mono`. Fixed the screenshot script's chip-reset loops (the layout is rebuilt a frame after a press, so they overshot to INTRO / X0.90).
+  - **Untested on a headset:** click loudness over each song, and whether the ring helps or distracts.
+

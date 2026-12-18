@@ -1,5 +1,7 @@
 # Tasks
 ## Todo
+- [ ] Owner on headset: count-in. START a song and pause/RESUME mid-song: are the 4 clicks clear over the music (COUNT_IN_CLICK_VEL 0.7) and does the closing ring + 4-3-2-1 digit (just behind the strike shell, straight ahead) help re-entry without hiding the first targets? Same in SECTION > LOOP (clicks repeat every pass).
+- [ ] Screenshot observation: in play the score digits (5 m, just below eye level) overlap targets on the low-centre lock points (seen in `app-seated-hud` and `app-section-loop`). Design call: move score/combo lower (e.g. -0.45 m) or fade HUD digits when a target is behind them.
 - [ ] Replay compatibility (Astra 15:20) — define how to handle recordings from older judgement rules. Add a Normal pip fixture at 0.85 head radii spanning 1648801. The chart hash and v4 format alone cannot distinguish the two outcomes.
 - [ ] Quest recentre (Astra 15:20) — check a pending manual recentre across STOPPING → READY after turning the headset. Confirm the request uses fresh valid views from the restarted session. Also test tracking loss during a system recentre.
 - [ ] Owner on headset: logcat at session start shows `thread N app main: SUCCESS` and `thread N renderer main: SUCCESS` (XR_KHR_android_thread_settings). Compare one song's `perf` line (frame p99, missed, cpu p99) with a capture from before 81f9e6e if you have one. If either call fails, send the result code.
@@ -54,9 +56,8 @@
 - [ ] Claude worker 6 2026-12-18 — Slow reactor on Glasswork Hard (61 misses, max combo 58, one broken hold): find the passage with the highest aim demand vs other Hard charts; soften it in the charter if it is an outlier.
 - [ ] Claude worker 3 2026-12-18 — GDD gap fixes: shorten prose-like menu/calibration text (owner minimal-text rule), tutorial L/R overlay in the HAND COLOURS set, targets dissolve on fail (§4), DOMINANT HAND sets the default menu pointer (§7).
 - [ ] Claude worker 5 2026-12-18 — Objective mix pass on the rendered songs (nobody has listened): per-song loudness (LUFS-style), peaks/clipping, clicks, spectral balance, section level jumps; level-match songs and fix what it finds.
-- [ ] Claude worker 1 2026-12-18 — Screenshot follow-ups: practice-tempo song select, the perf HUD on (feed `app.perf` in the Driver), seated mode and each HAND COLOURS set.
-- [ ] Claude worker 1 2026-12-18 — Count-in clicks + shrinking ring (GAME_DESIGN §10) on song start and resume.
 ## Done
+- [x] Claude worker 1 (2026-12-18) — Count-in (GAME_DESIGN §10, GDD updated): metronome clicks merged into the audio schedule (sample-accurate, first accented, vel 0.7) and a ring straight ahead that closes onto the beat play starts, beats left in its centre; on song start, resume, replay watch and every section-loop pass. Screenshots: `app-count-in`, `app-song-select-tempo`, `app-seated-hud` (perf HUD fed Quest-like numbers), `app-hands-bluyel/maggrn/mono`. CI-verified (tests + screenshots); untested on headset.
 - [x] Claude worker 4 2026-12-18 — Profile forward compatibility (review #7/#8): unknown lines kept and re-saved, known kinds take trailing fields, section bests keyed by start bar + bar count.
 - [x] Astra 2026-12-18 15:20 — Review through 88a449c, protect best replays, invalidate stale XR poses and correct pip radii in GAME_DESIGN. CI green at d71bd51.
 - [x] Claude worker 4 2026-12-18 — XR host loop: `locate_views` into fixed storage (one runtime call, no Vecs). `sync_actions`, `FrameStream::end`, action states, haptics and event polling do not allocate in openxr 0.23 (checked in the source).
