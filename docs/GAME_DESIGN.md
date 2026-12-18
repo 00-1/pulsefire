@@ -299,7 +299,7 @@ Offsets are stored per audio route (built-in vs headphone or Bluetooth), and the
 
 ### Tutorial flow
 
-The tutorial is played to "First Light", with sections looping until passed:
+The tutorial is played to "First Light", with up to three attempts per lesson before moving on.
 
 1. Pointer and recentre.
 2. Pulse targets, one per bar, with the early/late meter on.
@@ -310,7 +310,7 @@ The tutorial is played to "First Light", with sections looping until passed:
 7. Mines.
 8. A 30 s mixed run that is scored but cannot fail.
 
-Each step shows one line of text on a panel below the strike shell. Completing the tutorial unlocks nothing that is otherwise gated, but it is offered once.
+Teach each step through demonstration, highlighting, stage icons and progress pips. Keep text to short labels and numbers. Completing the tutorial unlocks nothing that is otherwise gated, but it is offered once.
 
 ### Menus
 

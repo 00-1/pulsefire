@@ -1,5 +1,9 @@
 # Tasks
 ## Todo
+- [ ] Quest lifecycle regression tests for VISIBLE → FOCUSED in one drain, STOPPING without another frame, invalid stereo views and rapid Home/return during holds, previews and calibration. Verify on Quest including audio disconnect and pause fade.
+- [ ] Quest timing — test short and sustained missing anchors, preserve timestamped edges across brief gaps and pause on prolonged loss. Verify active holds, input offsets and replay order across rewind on resume.
+- [ ] Quest cold start — defer StartSong until SongBank is ready instead of blocking the XR thread on recv. Retry missing previews when ready and loop exactly eight Drop bars.
+- [ ] Tutorial — keep the final lesson score separate from practice chart records, stars and replay hashes. Test skipped lessons and completion without unlocking songs.
 - [ ] Owner on headset: turn on SETTINGS > PERFORMANCE HUD, play one song at 90 Hz and one at REFRESH 120; send `adb logcat -s pulsefire | grep perf` (frame/cpu/gpu p50/p99, missed, edge->display, audio burst/buffer/latency). This decides whether 120 Hz can become the default.
 - [ ] Quest perf HUD follow-ups: subscribe to XR_EXT_performance_settings notification events (thermal/level warnings into `Perf::perf_level`), add an AAudio callback-duration p99 from the mixer, and record edge->sync (trigger edge to `xrSyncActions`) alongside edge->display.
 - [ ] Quest: call `Mixer::set_delay(song.delay_secs())` from the Deck on song loads (needs a request field); first-launch calibration hint (`profile.calibrated`).
@@ -9,7 +13,6 @@
 - [ ] Front end: results early/late histogram (add per-hit errors or 10 ms bins to `RunResult`), song cards showing note count/density per difficulty, practice tempo modifier.
 - [ ] Owner headset pass on menus: readability of 5×7 text at 2.3 m, panel height/distance, pointer jitter, hover/select haptics.
 - [ ] **Quest device check (owner)** — sideload the CI APK, capture `adb logcat -s pulsefire` for 2 min of play: runtime/refresh/AAudio lines, frame stats, tap-vs-beat median/MAD, edge->display estimate. Note anything that looks wrong (orientation, scale, colours, audio pitch).
-- [ ] AAudio — gate playback on lifecycle, move stream reopen and song generation off the XR thread, handle exclusive failure with shared fallback and test disconnect on Quest.
 - [ ] Profile audio callback tails under simultaneous SFX refill and music load. Verify no schedule destruction on the callback thread.
 - [ ] Quest Vulkan cleanup — own partial allocations and destroy handles on setup and frame errors. Test failed submit, loss and Activity recreation.
 - [ ] Quest profiling — move swapchain setup before first frame wait, compare cold and steady 90 Hz pacing, verify tracking recovery and held triggers across pause on device.
