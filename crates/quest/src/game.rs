@@ -90,6 +90,79 @@ const PARTICLES_PER_HIT: usize = 22;
 /// The approach ring closes onto the target over this many seconds.
 const RING_SECS: f32 = 0.6;
 
+// Shell spring (GAME_DESIGN §8): a shot that passes near a live target knocks
+// its visual shell 6 cm along the impact; it springs back (ω = 60 rad/s,
+// ζ = 0.75, within 5% in ~85 ms). The judge's hit volume never moves.
+pub const SPRING_OMEGA: f32 = 60.0;
+pub const SPRING_ZETA: f32 = 0.75;
+pub const KICK_M: f32 = 0.06;
+pub const KICK_CAP_M: f32 = 0.12;
+/// Shots within this many hit radii of a target's centre knock its shell.
+const KICK_REACH: f32 = 1.5;
+const KICK_SECS: f64 = 0.25;
+const MAX_KICKS: usize = 32;
+/// Blaster recoil: the barrel slides back this far on every trigger edge.
+const RECOIL_M: f32 = 0.025;
+/// Live one-shot effects (miss ghosts, judgement marks, shock rings).
+const MAX_FX: usize = 24;
+const MAX_MARKS: usize = 6;
+const GHOST_SECS: f64 = 0.2;
+const MARK_SECS: f64 = 0.4;
+/// Combo counter swell on milestones and red flash on a break.
+const SWELL_SECS: f64 = 0.35;
+
+/// Displacement of the critically-ish damped spring released at rest from
+/// unit displacement, `tau` seconds later. Closed form, so the shell is in
+/// the same place at a given display time at 72, 90 or 120 Hz (this replaces
+/// the 1 ms substep integrator GAME_DESIGN §8 suggests: exact, not stepped).
+pub fn spring_release(tau: f32) -> f32 {
+    if tau.is_nan() || tau < 0.0 {
+        return 0.0;
+    }
+    let zw = SPRING_ZETA * SPRING_OMEGA;
+    let wd = SPRING_OMEGA * (1.0 - SPRING_ZETA * SPRING_ZETA).sqrt();
+    (-zw * tau).exp() * ((wd * tau).cos() + zw / wd * (wd * tau).sin())
+}
+
+/// A knock on one target's shell (`target` indexes `Judge::targets`).
+#[derive(Clone, Copy, Debug)]
+struct Kick {
+    target: usize,
+    dir: [f32; 3],
+    t0: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum FxKind {
+    /// A missed target greys out and sinks 0.3 m over 200 ms.
+    Ghost { size: f32 },
+    /// Short floating word at the hit point.
+    Mark(Judgement),
+    /// Expanding flat ring (Perfect flash, mine shockwave).
+    Shock { radius: f32, secs: f32 },
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Fx {
+    kind: FxKind,
+    pos: [f32; 3],
+    t0: f64,
+    colour: [f32; 3],
+}
+
+fn fx_secs(k: FxKind) -> f64 {
+    match k {
+        FxKind::Ghost { .. } => GHOST_SECS,
+        FxKind::Mark(_) => MARK_SECS,
+        FxKind::Shock { secs, .. } => secs as f64,
+    }
+}
+
+/// Combo counts that earn an accent (GAME_DESIGN §8: 25, 50, 100, every 100).
+pub fn combo_milestone(before: u32, after: u32) -> bool {
+    after > before && ([25, 50].iter().any(|&m| before < m && after >= m) || after / 100 > before / 100)
+}
+
 #[derive(Clone, Copy, Debug)]
 struct Tracer {
     from: [f32; 3],
@@ -128,6 +201,9 @@ fn v(a: [f32; 3]) -> Vec3 {
 }
 fn a(v: Vec3) -> [f32; 3] {
     [v.x, v.y, v.z]
+}
+fn dot3(a: [f32; 3], b: [f32; 3]) -> f32 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
 /// Cheap deterministic hash -> [0, 1).
@@ -185,6 +261,13 @@ pub struct Play {
     particles: Vec<Particle>,
     /// Display-clock seconds of the latest judged hit per hand (blaster glow).
     last_hit: [f64; 2],
+    /// Display-clock seconds of the latest trigger edge per hand (recoil).
+    last_shot: [f64; 2],
+    kicks: Vec<Kick>,
+    fx: Vec<Fx>,
+    /// Display-clock seconds of the latest combo milestone / combo break.
+    combo_swell: f64,
+    combo_break: f64,
     rate: u32,
     pub title: String,
 }
@@ -209,6 +292,11 @@ impl Play {
             tracers: Vec::with_capacity(16),
             particles: Vec::with_capacity(MAX_PARTICLES),
             last_hit: [f64::MIN; 2],
+            last_shot: [f64::MIN; 2],
+            kicks: Vec::with_capacity(MAX_KICKS),
+            fx: Vec::with_capacity(MAX_FX),
+            combo_swell: f64::MIN,
+            combo_break: f64::MIN,
             rate,
             title: chart.title.clone(),
         }
@@ -233,19 +321,46 @@ impl Play {
         self.last_press[hand as usize] = frame;
         let pan = if hand == Hand::Left { -0.5 } else { 0.5 };
         cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Shot, pan, gain: 0.55, variant: frame as u32 }));
-        cues.push(Cue::Haptic { hand: hand as usize, amplitude: 0.35, ms: 12 });
+        cues.push(Cue::Haptic { hand: hand as usize, amplitude: 0.30, ms: 10 });
+        self.last_shot[hand as usize] = t;
 
         // Cosmetic tracer: end on the nearest visible target the ray crosses.
+        // The nearest shell the ray passes close to gets knocked (spring).
         let mut end = 40.0f32;
+        let mut knock: Option<(f32, usize, [f32; 3])> = None;
         for i in self.judge.visible_range(frame) {
             if self.judge.state(i) != TargetState::Pending {
                 continue;
             }
             let tg = self.judge.targets()[i];
             let c = self.judge.position(&tg, frame);
+            let r = self.judge.radius * tg.radius_scale;
             if let Some(d) = ray_sphere(ray, c, self.judge.radius) {
                 end = end.min(d);
             }
+            let oc = [c.x - pose.pos[0], c.y - pose.pos[1], c.z - pose.pos[2]];
+            let along = dot3(oc, dir);
+            if along <= 0.0 {
+                continue;
+            }
+            let perp = [oc[0] - dir[0] * along, oc[1] - dir[1] * along, oc[2] - dir[2] * along];
+            let miss = dot3(perp, perp).sqrt();
+            let nearer = match knock {
+                Some((best, _, _)) => along < best,
+                None => true,
+            };
+            if miss < KICK_REACH * r && nearer {
+                // Push along the shot, and sideways away from the ray when it grazed.
+                let side = if miss > 1e-4 { 0.8 / miss } else { 0.0 };
+                let d = math::normalize([dir[0] + perp[0] * side, dir[1] + perp[1] * side, dir[2] + perp[2] * side]);
+                knock = Some((along, i, d));
+            }
+        }
+        if let Some((_, target, dir)) = knock {
+            if self.kicks.len() >= MAX_KICKS {
+                self.kicks.remove(0);
+            }
+            self.kicks.push(Kick { target, dir, t0: t });
         }
         let to = [pose.pos[0] + dir[0] * end, pose.pos[1] + dir[1] * end, pose.pos[2] + dir[2] * end];
         if self.tracers.len() >= 16 {
@@ -287,23 +402,68 @@ impl Play {
         self.judge.update_inputs(&self.pending, now, &mut self.outcomes);
         self.pending.clear();
         let before_mult = self.score.multiplier();
+        let mut milestone = false;
         for i in 0..self.outcomes.len() {
             let o = self.outcomes[i];
+            let combo = self.score.combo;
             self.score.apply(&o);
             if matches!(o.judgement, Judgement::Perfect | Judgement::Great | Judgement::Good)
                 && matches!(o.part, Part::Note | Part::TwinHalf | Part::Pip(_))
             {
                 self.last_err = Some((o.error as f32 * 1000.0 / self.rate as f32, t));
             }
+            if combo_milestone(combo, self.score.combo) {
+                milestone = true;
+            }
+            if combo >= 10 && self.score.combo == 0 {
+                self.combo_break = t;
+            }
             self.feedback(&o, t, cues);
         }
         let after_mult = self.score.multiplier();
-        if after_mult > before_mult {
+        // One accent per update, however many thresholds were crossed.
+        if milestone || after_mult > before_mult {
             cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Milestone, pan: 0.0, gain: 0.5, variant: after_mult }));
+            for hand in 0..2 {
+                cues.push(Cue::Haptic { hand, amplitude: 0.6, ms: 36 });
+            }
+            self.combo_swell = t;
         }
         let t_now = t;
         self.tracers.retain(|tr| t_now - tr.t0 < TRACER_SECS);
         self.particles.retain(|p| t_now - p.t0 < PARTICLE_SECS);
+        self.kicks.retain(|k| t_now - k.t0 < KICK_SECS);
+        self.fx.retain(|f| t_now - f.t0 < fx_secs(f.kind));
+    }
+
+    fn push_fx(&mut self, fx: Fx) {
+        if let FxKind::Mark(_) = fx.kind {
+            let marks = self.fx.iter().filter(|f| matches!(f.kind, FxKind::Mark(_))).count();
+            if marks >= MAX_MARKS {
+                let oldest = self.fx.iter().position(|f| matches!(f.kind, FxKind::Mark(_))).unwrap();
+                self.fx.remove(oldest);
+            }
+        }
+        if self.fx.len() >= MAX_FX {
+            self.fx.remove(0);
+        }
+        self.fx.push(fx);
+    }
+
+    /// Visual offset of target `i`'s shell at display time `t` (sum of its
+    /// spring kicks, capped at `KICK_CAP_M`). Drawing only: never judged.
+    pub fn shell_offset(&self, i: usize, t: f64) -> [f32; 3] {
+        let mut o = [0.0f32; 3];
+        for k in self.kicks.iter().filter(|k| k.target == i) {
+            let x = KICK_M * spring_release((t - k.t0) as f32);
+            o = [o[0] + k.dir[0] * x, o[1] + k.dir[1] * x, o[2] + k.dir[2] * x];
+        }
+        let len = dot3(o, o).sqrt();
+        if len > KICK_CAP_M {
+            let s = KICK_CAP_M / len;
+            o = [o[0] * s, o[1] * s, o[2] * s];
+        }
+        o
     }
 
     fn feedback(&mut self, o: &Outcome, t: f64, cues: &mut Vec<Cue>) {
@@ -334,6 +494,30 @@ impl Play {
             _ => {}
         }
         let pip = matches!(o.part, Part::Pip(_));
+        let p = a(o.pos);
+        match o.judgement {
+            Judgement::Miss => {
+                let size = self.judge.radius * 0.85 * if pip { 0.6 } else { 1.0 };
+                self.push_fx(Fx { kind: FxKind::Ghost { size }, pos: p, t0: t, colour: [0.35, 0.35, 0.4] });
+                self.push_fx(Fx { kind: FxKind::Mark(Judgement::Miss), pos: p, t0: t, colour: [1.0, 0.2, 0.2] });
+            }
+            Judgement::Perfect | Judgement::Great | Judgement::Good if !pip => {
+                let c = match o.judgement {
+                    Judgement::Perfect => [1.0, 0.9, 0.5],
+                    Judgement::Great => [0.5, 0.9, 1.0],
+                    _ => [0.6, 0.6, 0.7],
+                };
+                self.push_fx(Fx { kind: FxKind::Mark(o.judgement), pos: p, t0: t, colour: c });
+                if o.judgement == Judgement::Perfect {
+                    let radius = self.judge.radius * 2.4;
+                    self.push_fx(Fx { kind: FxKind::Shock { radius, secs: 0.2 }, pos: p, t0: t, colour: [0.4, 0.4, 0.38] });
+                }
+            }
+            Judgement::MineHit => {
+                self.push_fx(Fx { kind: FxKind::Shock { radius: 1.6, secs: 0.3 }, pos: p, t0: t, colour: [0.5, 0.1, 0.6] });
+            }
+            _ => {}
+        }
         let (sfx, colour, burst) = match o.judgement {
             Judgement::Perfect => (Some(Sfx::HitPerfect), [1.0, 0.95, 0.7], 1.0),
             Judgement::Great => (Some(Sfx::HitGood), o.hand.map(hand_colour).unwrap_or(ANY_COLOUR), 0.8),
@@ -347,8 +531,15 @@ impl Play {
             cues.push(Cue::Sfx(SfxCmd { sfx, pan, gain, variant }));
         }
         if let (Some(h), true) = (o.hand, burst > 0.0) {
-            let amp = if o.judgement == Judgement::MineHit { 1.0 } else { 0.5 + 0.4 * burst };
-            cues.push(Cue::Haptic { hand: h as usize, amplitude: amp, ms: if o.judgement == Judgement::MineHit { 80 } else { 30 } });
+            // GAME_DESIGN §8 haptic table (scaled by the strength setting in the app).
+            let (amplitude, ms) = match o.judgement {
+                Judgement::Perfect => (0.9, 25),
+                Judgement::Great => (0.7, 20),
+                Judgement::MineHit => (1.0, 80),
+                _ => (0.5, 15),
+            };
+            let amplitude = if pip { amplitude * 0.8 } else { amplitude };
+            cues.push(Cue::Haptic { hand: h as usize, amplitude, ms });
             self.last_hit[h as usize] = t;
         }
         if burst > 0.0 {
@@ -396,6 +587,9 @@ impl Play {
             }
             let tg = self.judge.targets()[i];
             let p = a(self.judge.position(&tg, frame));
+            // Reduce motion: no shell wobble (the judged position is the same either way).
+            let k = if calm { [0.0; 3] } else { self.shell_offset(i, t) };
+            let p = [p[0] + k[0], p[1] + k[1], p[2] + k[2]];
             let to_hit = (tg.frame - frame) as f32 / rate; // seconds until hit time
             let approach = self.judge.approach_frames() as f32 / rate;
             let near = (1.0 - to_hit / approach).clamp(0.0, 1.0);
@@ -473,17 +667,68 @@ impl Play {
             scene.push(MeshId::Cube, pos, [s; 3], rot, [c[0], c[1], c[2], 1.0 - 0.5 * k]);
         }
 
+        self.fx_scene(t, calm, scene);
+
         for (h, hp) in hands.iter().enumerate() {
             if hp.valid {
                 let flash = (1.0 - ((t - self.last_hit[h]) / 0.15) as f32).clamp(0.0, 1.0);
-                blaster(scene, hp, if h == 0 { LEFT_COLOUR } else { RIGHT_COLOUR }, flash);
+                let recoil = RECOIL_M * spring_release((t - self.last_shot[h]) as f32);
+                blaster(scene, hp, if h == 0 { LEFT_COLOUR } else { RIGHT_COLOUR }, flash, recoil);
             }
         }
 
-        hud(scene, &self.score, self.judge.arena.head, pulse);
+        let swell = if calm { 0.0 } else { (-((t - self.combo_swell).max(0.0) / SWELL_SECS * 3.0) as f32).exp() };
+        let broke = (1.0 - ((t - self.combo_break) / SWELL_SECS) as f32).clamp(0.0, 1.0);
+        hud(scene, &self.score, self.judge.arena.head, pulse, swell, broke);
         if let (true, Some((ms, t0))) = (self.view.show_ms, self.last_err) {
             if t - t0 < ERR_SHOW_SECS {
                 error_readout(scene, ms, self.judge.arena.head, (1.0 - (t - t0) / ERR_SHOW_SECS) as f32);
+            }
+        }
+    }
+
+    /// Miss ghosts, judgement marks and shock rings.
+    /// `calm` (reduce motion) drops the expanding shock rings.
+    fn fx_scene(&self, t: f64, calm: bool, scene: &mut Scene) {
+        let head = a(self.judge.arena.head);
+        for f in &self.fx {
+            let age = (t - f.t0).max(0.0);
+            let k = (age / fx_secs(f.kind)) as f32;
+            if k >= 1.0 {
+                continue;
+            }
+            let c = f.colour;
+            let face = math::quat_mul(
+                math::quat_look([head[0] - f.pos[0], 0.0, head[2] - f.pos[2]]),
+                math::quat_axis_angle([0.0, 1.0, 0.0], std::f32::consts::PI),
+            );
+            match f.kind {
+                FxKind::Ghost { size } => {
+                    let p = [f.pos[0], f.pos[1] - 0.3 * k, f.pos[2]];
+                    let s = size * (1.0 - 0.4 * k);
+                    let dim = 1.0 - k;
+                    scene.push(MeshId::Gem, p, [s; 3], QUAT_ID, [c[0] * dim, c[1] * dim, c[2] * dim, 0.2]);
+                }
+                FxKind::Shock { .. } if calm => {}
+                FxKind::Shock { radius, .. } => {
+                    let r = radius * (0.4 + 0.6 * (1.0 - (1.0 - k) * (1.0 - k)));
+                    let dim = 1.0 - k;
+                    scene.push(MeshId::Ring, f.pos, [r, r, 1.0], face, [c[0] * dim, c[1] * dim, c[2] * dim, 1.0]);
+                }
+                FxKind::Mark(j) => {
+                    let word = match j {
+                        Judgement::Perfect => "PERFECT",
+                        Judgement::Great => "GREAT",
+                        Judgement::Good => "GOOD",
+                        _ => "MISS",
+                    };
+                    // ~0.25 m tall at the strike shell (about 2 degrees), rising and shrinking out.
+                    let px = 0.036 * (1.0 - 0.5 * k * k);
+                    let rise = 0.35 * (1.0 - (1.0 - k) * (1.0 - k));
+                    let centre = [f.pos[0], f.pos[1] + self.judge.radius * 1.3 + rise, f.pos[2]];
+                    let dim = 1.0 - k * k;
+                    text(scene, word, centre, face, px, [c[0] * dim, c[1] * dim, c[2] * dim, 1.0]);
+                }
             }
         }
     }
@@ -537,7 +782,7 @@ pub fn ambient_scene(scene: &mut Scene, t: f64, beat: Option<f64>, hands: &[Hand
     arena(scene, b, pulse);
     for (h, hp) in hands.iter().enumerate() {
         if hp.valid {
-            blaster(scene, hp, if h == 0 { LEFT_COLOUR } else { RIGHT_COLOUR }, 0.0);
+            blaster(scene, hp, if h == 0 { LEFT_COLOUR } else { RIGHT_COLOUR }, 0.0, 0.0);
         }
     }
 }
@@ -601,28 +846,49 @@ fn arena(scene: &mut Scene, beat: f64, pulse: f32) {
     }
 }
 
-fn blaster(scene: &mut Scene, hp: &HandPose, c: [f32; 3], flash: f32) {
+/// Centred line of 5x7 bitmap text (`pulsefire_game::font`) built from cubes,
+/// oriented by `rot` (+x along the text), `px` metres per font pixel.
+fn text(scene: &mut Scene, word: &str, centre: [f32; 3], rot: Quat, px: f32, colour: [f32; 4]) {
+    let w = pulsefire_game::font::text_width(word) as f32;
+    pulsefire_game::font::for_each_run(word, |x, y, len| {
+        let local = [(x as f32 + len as f32 * 0.5 - w * 0.5) * px, (3.5 - y as f32 - 0.5) * px, 0.0];
+        let o = math::quat_rotate(rot, local);
+        let p = [centre[0] + o[0], centre[1] + o[1], centre[2] + o[2]];
+        scene.push(MeshId::Cube, p, [len as f32 * px, px, px * 0.5], rot, colour);
+    });
+}
+
+/// `recoil` slides the barrel back along the aim (metres) after a shot.
+fn blaster(scene: &mut Scene, hp: &HandPose, c: [f32; 3], flash: f32, recoil: f32) {
     let at = |local: [f32; 3]| {
         let o = math::quat_rotate(hp.rot, local);
         [hp.pos[0] + o[0], hp.pos[1] + o[1], hp.pos[2] + o[2]]
     };
     let body = [0.2, 0.22, 0.28];
     scene.push(MeshId::Cube, at([0.0, -0.015, 0.03]), [0.035, 0.05, 0.14], hp.rot, [body[0], body[1], body[2], 0.05]);
-    scene.push(MeshId::Cube, at([0.0, 0.0, -0.07]), [0.018, 0.018, 0.12], hp.rot, [c[0], c[1], c[2], 0.5 + 0.5 * flash]);
+    scene.push(MeshId::Cube, at([0.0, 0.0, -0.07 + recoil]), [0.018, 0.018, 0.12], hp.rot, [c[0], c[1], c[2], 0.5 + 0.5 * flash]);
     // Faint laser sight; length keeps it out of the face at close range.
     let len = 6.0;
     scene.push(MeshId::Cube, at([0.0, 0.0, -0.13 - len / 2.0]), [0.0025, 0.0025, len], hp.rot, [c[0], c[1], c[2], 0.35]);
 }
 
 /// Seven-segment digits made from cubes: score above, combo + multiplier below.
-fn hud(scene: &mut Scene, s: &ScoreState, head: Vec3, pulse: f32) {
+/// `swell` (1 -> 0) enlarges the combo after a milestone; `broke` (1 -> 0)
+/// flashes it red after a combo break.
+fn hud(scene: &mut Scene, s: &ScoreState, head: Vec3, pulse: f32, swell: f32, broke: f32) {
     // Below the target field, readable with a glance down (5 m, ~10 deg low).
     let k = 0.55;
     let base = [head.x, head.y - 0.6, head.z - 5.0];
     let white = [0.85, 0.9, 1.0, 0.9];
     number(scene, s.score, 7, base, 0.42 * k, white);
-    let combo_col = if s.combo >= 32 { [1.0, 0.8, 0.3, 0.6 + 0.4 * pulse] } else { [0.6, 0.8, 1.0, 0.8] };
-    number(scene, u64::from(s.combo), 4, [base[0] - 1.1 * k, base[1] - 0.95 * k, base[2]], 0.26 * k, combo_col);
+    let combo_col = if broke > 0.0 {
+        [1.0, 0.15 + 0.6 * (1.0 - broke), 0.15 + 0.85 * (1.0 - broke), 1.0]
+    } else if s.combo >= 32 {
+        [1.0, 0.8, 0.3, 0.6 + 0.4 * pulse.max(swell)]
+    } else {
+        [0.6, 0.8, 1.0, 0.8]
+    };
+    number(scene, u64::from(s.combo), 4, [base[0] - 1.1 * k, base[1] - 0.95 * k, base[2]], 0.26 * k * (1.0 + 0.35 * swell), combo_col);
     number(scene, u64::from(s.multiplier()), 1, [base[0] + 1.1 * k, base[1] - 0.95 * k, base[2]], 0.26 * k, [1.0, 0.6, 0.2, 1.0]);
     // Life bar.
     let w = 3.6 * k;
@@ -897,4 +1163,178 @@ mod tests {
         let (p, _) = run_hold(48_000 + 533);
         assert_eq!(p.score.holds_broken, 1);
     }
+
+    #[test]
+    fn spring_settles_fast_and_combo_milestones_match_design() {
+        assert_eq!(spring_release(0.0), 1.0);
+        assert_eq!(spring_release(-0.01), 0.0);
+        assert_eq!(spring_release(f32::NAN), 0.0);
+        // Within 5% by ~85 ms (GAME_DESIGN §8), bounded overshoot, never blows up.
+        for ms in 85..1000 {
+            assert!(spring_release(ms as f32 / 1000.0).abs() < 0.05, "{ms} ms");
+        }
+        for ms in 0..85 {
+            let x = spring_release(ms as f32 / 1000.0);
+            assert!(x.is_finite() && x > -0.1 && x <= 1.0, "{ms} ms: {x}");
+        }
+        assert!(combo_milestone(24, 25) && combo_milestone(49, 51) && combo_milestone(99, 100) && combo_milestone(299, 300));
+        assert!(!combo_milestone(25, 26) && !combo_milestone(100, 0) && !combo_milestone(60, 99) && !combo_milestone(0, 0));
+    }
+
+    /// First single tap/colour note at or after index `from`.
+    fn plain(p: &Play, from: usize) -> usize {
+        (from..p.judge.targets().len())
+            .find(|&i| {
+                let t = p.judge.targets()[i];
+                t.role == Role::Note && t.kind != NoteKind::Mine
+            })
+            .unwrap()
+    }
+
+    /// Gem instance closest to `p` in the scene.
+    fn nearest_gem(scene: &Scene, p: [f32; 3]) -> [f32; 3] {
+        let d = |g: &Instance| (0..3).map(|k| (g.pos[k] - p[k]).powi(2)).sum::<f32>();
+        let g = scene.lists[MeshId::Gem as usize].iter().min_by(|x, y| d(x).total_cmp(&d(y))).unwrap();
+        [g.pos[0], g.pos[1], g.pos[2]]
+    }
+
+    #[test]
+    fn near_miss_knocks_the_shell_but_never_the_hit_volume() {
+        let mut p = play();
+        let i = plain(&p, 0);
+        let tg = p.judge.targets()[i];
+        let hand = if tg.kind == NoteKind::Right { Hand::Right } else { Hand::Left };
+        // Early shot (outside every window) that grazes 1.2 radii from the centre.
+        let f = tg.frame - RATE as i64 / 2;
+        let centre = a(p.judge.position(&tg, f));
+        let r = p.judge.radius * tg.radius_scale;
+        let origin = [0.0, 1.6, 0.0];
+        let aim = [centre[0] + 1.2 * r, centre[1], centre[2]];
+        let pose = HandPose { pos: origin, rot: math::quat_look([aim[0] - origin[0], aim[1] - origin[1], aim[2] - origin[2]]), valid: true };
+        let mut cues = Vec::new();
+        p.shoot(f, hand, pose, 10.0, &mut cues);
+        p.update(f, 10.0, &mut cues);
+        assert_eq!(p.judge.state(i), TargetState::Pending, "a graze is not a hit");
+        let hands = [HandPose::default(); 2];
+        let mut scene = Scene::default();
+        p.build_scene(f, 10.0, 0.0, &hands, &mut scene);
+        let g = nearest_gem(&scene, centre);
+        let off = ((g[0] - centre[0]).powi(2) + (g[1] - centre[1]).powi(2) + (g[2] - centre[2]).powi(2)).sqrt();
+        assert!((off - KICK_M).abs() < 1e-3, "kicked {off} m");
+        // Pushed away from the ray (to -x here) and along the shot (away from the player).
+        assert!(g[0] < centre[0] && g[2] < centre[2], "{g:?} vs {centre:?}");
+        // The judge's position is untouched, and the shell is home within ~100 ms.
+        assert_eq!(a(p.judge.position(&tg, f)), centre);
+        scene.clear();
+        p.build_scene(f, 10.1, 0.0, &hands, &mut scene);
+        let g = nearest_gem(&scene, centre);
+        assert!(((g[0] - centre[0]).powi(2) + (g[2] - centre[2]).powi(2)).sqrt() < 0.003);
+        // Stacked kicks never exceed the cap.
+        for k in 0..8 {
+            p.shoot(f, hand, pose, 20.0 + k as f64 * 0.001, &mut cues);
+        }
+        assert!(math::normalize(p.shell_offset(i, 20.008)).iter().all(|c| c.is_finite()));
+        let o = p.shell_offset(i, 20.008);
+        assert!((o[0] * o[0] + o[1] * o[1] + o[2] * o[2]).sqrt() <= KICK_CAP_M + 1e-5);
+        // A shot straight through the shell still hits at hit time.
+        let pose = aim_at(&p, i, tg.frame);
+        p.shoot(tg.frame, hand, pose, 21.0, &mut cues);
+        p.update(tg.frame + 10, 21.0, &mut cues);
+        assert_ne!(p.judge.state(i), TargetState::Pending);
+        assert_eq!(p.score.miss, 0);
+    }
+
+    #[test]
+    fn effects_are_the_same_at_90_and_120_hz() {
+        // Same shots, different update cadence: the scene at a given display time matches.
+        let run = |hz: i64| {
+            let mut p = play();
+            let mut cues = Vec::new();
+            let tg = p.judge.targets()[plain(&p, 0)];
+            let start = tg.frame - RATE as i64;
+            let shot = tg.frame - RATE as i64 / 2;
+            let probe = shot + RATE as i64 * 3 / 100;
+            let mut f = start;
+            let mut shot_done = false;
+            let mut hands = [HandPose::default(); 2];
+            while f < probe {
+                let t = f as f64 / RATE as f64;
+                if !shot_done && f >= shot {
+                    let c = a(p.judge.position(&tg, shot));
+                    let o = [0.0, 1.6, 0.0];
+                    let aim = [c[0] + p.judge.radius, c[1], c[2]];
+                    hands[0] = HandPose { pos: o, rot: math::quat_look([aim[0] - o[0], aim[1] - o[1], aim[2] - o[2]]), valid: true };
+                    p.shoot(shot, Hand::Left, hands[0], shot as f64 / RATE as f64, &mut cues);
+                    shot_done = true;
+                }
+                p.update(f, t, &mut cues);
+                f += RATE as i64 / hz;
+            }
+            let mut scene = Scene::default();
+            p.build_scene(probe, probe as f64 / RATE as f64, 0.0, &hands, &mut scene);
+            scene
+        };
+        let (a90, a120) = (run(90), run(120));
+        assert_eq!(a90.lists[MeshId::Gem as usize], a120.lists[MeshId::Gem as usize]);
+        assert_eq!(a90.lists[MeshId::Cube as usize], a120.lists[MeshId::Cube as usize], "blaster recoil");
+    }
+
+    #[test]
+    fn misses_leave_sinking_ghosts_and_marks_hits_show_marks_and_rings() {
+        let mut p = play();
+        let mut cues = Vec::new();
+        let hands = [HandPose::default(); 2];
+        let mut scene = Scene::default();
+        p.build_scene(-RATE as i64, 0.0, 0.0, &hands, &mut scene);
+        let empty_cubes = scene.lists[MeshId::Cube as usize].len();
+        // Let the first target expire.
+        let tg = p.judge.targets()[0];
+        let mut f = tg.frame;
+        while p.score.miss == 0 {
+            f += 480;
+            p.update(f, 1.0, &mut cues);
+        }
+        let ghost = p.fx.iter().find(|x| matches!(x.kind, FxKind::Ghost { .. })).copied().unwrap();
+        assert!(p.fx.iter().any(|x| x.kind == FxKind::Mark(Judgement::Miss)));
+        assert!(!cues.iter().any(|c| matches!(c, Cue::Haptic { .. })), "misses are silent in the hands");
+        scene.clear();
+        p.build_scene(f, 1.1, 0.0, &hands, &mut scene);
+        let g = scene.lists[MeshId::Gem as usize].iter().find(|g| (g.pos[0] - ghost.pos[0]).abs() < 1e-4 && (g.pos[2] - ghost.pos[2]).abs() < 1e-4).unwrap();
+        assert!((ghost.pos[1] - g.pos[1] - 0.15).abs() < 1e-3, "half way down at half life");
+        assert!(scene.lists[MeshId::Cube as usize].len() > empty_cubes + 10, "MISS text");
+        p.update(f, 1.5, &mut cues);
+        assert!(p.fx.is_empty());
+
+        // A Perfect: mark, flash ring, the §8 haptic, and the combo swell at 25.
+        let mut p = play();
+        let mut cues = Vec::new();
+        let i0 = plain(&p, 0);
+        let tg = p.judge.targets()[i0];
+        let hand = if tg.kind == NoteKind::Right { Hand::Right } else { Hand::Left };
+        p.shoot(tg.frame, hand, aim_at(&p, i0, tg.frame), 2.0, &mut cues);
+        p.update(tg.frame + 10, 2.0, &mut cues);
+        assert!(p.fx.iter().any(|x| x.kind == FxKind::Mark(Judgement::Perfect)));
+        assert!(p.fx.iter().any(|x| matches!(x.kind, FxKind::Shock { .. })));
+        assert!(cues.contains(&Cue::Haptic { hand: hand as usize, amplitude: 0.30, ms: 10 }));
+        assert!(cues.contains(&Cue::Haptic { hand: hand as usize, amplitude: 0.9, ms: 25 }));
+        p.score.combo = 24;
+        let i1 = plain(&p, i0 + 1);
+        let tg = p.judge.targets()[i1];
+        let hand = if tg.kind == NoteKind::Right { Hand::Right } else { Hand::Left };
+        cues.clear();
+        p.shoot(tg.frame, hand, aim_at(&p, i1, tg.frame), 3.0, &mut cues);
+        p.update(tg.frame + 10, 3.0, &mut cues);
+        assert_eq!(p.score.combo, 25);
+        assert_eq!(cues.iter().filter(|c| matches!(c, Cue::Sfx(s) if s.sfx == Sfx::Milestone)).count(), 1);
+        assert_eq!(p.combo_swell, 3.0);
+        // Marks are capped so a burst can't flood the instance budget.
+        for k in 0..20 {
+            p.push_fx(Fx { kind: FxKind::Mark(Judgement::Perfect), pos: [0.0, 1.6, -7.0], t0: 3.0 + k as f64 * 0.001, colour: [1.0; 3] });
+        }
+        assert!(p.fx.iter().filter(|x| matches!(x.kind, FxKind::Mark(_))).count() <= MAX_MARKS);
+        scene.clear();
+        p.build_scene(tg.frame, 3.02, 0.0, &hands, &mut scene);
+        assert!(scene.len() < 2000, "instance budget: {}", scene.len());
+    }
+
 }
