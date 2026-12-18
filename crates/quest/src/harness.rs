@@ -141,6 +141,16 @@ fn turn(d: [f32; 3], a: f32, b: f32) -> [f32; 3] {
     [0, 1, 2].map(|i| n[i] + (a * u[i] + b * w[i]) * k)
 }
 
+/// Whether a ray from `from` along `dir` passes a sphere at `centre` by more
+/// than `radius`.
+fn aims_wide(from: [f32; 3], dir: [f32; 3], centre: [f32; 3], radius: f32) -> bool {
+    let d = math::normalize(dir);
+    let w = [0, 1, 2].map(|i| centre[i] - from[i]);
+    let along = w[0] * d[0] + w[1] * d[1] + w[2] * d[2];
+    let off = [0, 1, 2].map(|i| w[i] - d[i] * along.max(0.0));
+    (off[0] * off[0] + off[1] * off[1] + off[2] * off[2]).sqrt() > radius
+}
+
 /// Host with an in-process deck; profile and replay saves stay in memory.
 pub struct SimHost {
     pub transport: Arc<Transport>,
@@ -184,6 +194,9 @@ pub struct Driver {
     pub strays: Vec<String>,
     /// Holds the bot broke, with the hold and the shots of that frame.
     pub breaks: Vec<String>,
+    /// Targets (note id, sub) whose shot this bot aimed outside the hit
+    /// volume: a miss there is the player's own aim, not the chart's.
+    pub wide: Vec<(u32, u8)>,
     /// How the bot plays (perfect by default).
     pub style: BotStyle,
     /// Targets the bot already shot at in the current play (gen, last frame).
@@ -217,6 +230,7 @@ impl Driver {
             buf: vec![0.0; 2 * STEP as usize],
             strays: Vec::new(),
             breaks: Vec::new(),
+            wide: Vec::new(),
             style: BotStyle::default(),
             fired: Vec::new(),
             fired_run: (u32::MAX, i64::MIN),
@@ -334,6 +348,7 @@ impl Driver {
         let mut why: Vec<String> = Vec::new();
         let mut aim = [None; 2];
         self.held = [false; 2];
+        let mut wide = Vec::new();
         if let Some((play, gen, _)) = self.app.running() {
             let presented = self.host.deck.mixer.stream_frame() + STEP;
             if let Some(o) = self.host.transport.origin_at(presented - 1).filter(|o| o.gen == gen) {
@@ -364,6 +379,9 @@ impl Driver {
                         busy[hand] = true;
                         let o = HANDS[hand];
                         let d = st.aim([c.x - o[0], c.y - o[1], c.z - o[2]], t.id, t.sub);
+                        if aims_wide(o, d, [c.x, c.y, c.z], j.hit_radius(t)) {
+                            wide.push((t.id, t.sub));
+                        }
                         let ns = self.t_ns + STEP * NS_PER_FRAME - (now - fire) * NS_PER_FRAME;
                         shots.push(Shot { hand, pose: HandPose { pos: o, rot: math::quat_look(d), valid: true }, mono_ns: ns });
                         self.held[hand] = true;
@@ -383,6 +401,7 @@ impl Driver {
                 }
             }
         }
+        self.wide.append(&mut wide);
         self.step_hands(&shots, aim);
         // A perfect bot should never stray: log context for any that happen.
         if let Some((play, _, _)) = self.app.running() {
@@ -420,6 +439,17 @@ impl Driver {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_shot_is_wide_only_past_the_hit_volume() {
+        let (from, centre) = ([0.2, 1.3, -0.3], [0.2, 1.3, -7.3]);
+        let at = |deg: f32| turn([0.0, 0.0, -1.0], deg, 0.0);
+        // 0.38 m at 7 m is 3.11 degrees (sine), about 3.1 in `turn`'s tangent.
+        assert!(!aims_wide(from, at(0.0), centre, 0.38));
+        assert!(!aims_wide(from, at(3.0), centre, 0.38));
+        assert!(aims_wide(from, at(3.2), centre, 0.38));
+        assert!(aims_wide(from, [0.0, 0.0, 1.0], centre, 0.38), "behind the player");
+    }
 
     #[test]
     fn human_bot_reacts_late_to_a_hold_then_catches_up_and_keeps_its_habits() {

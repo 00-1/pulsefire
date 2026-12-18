@@ -95,13 +95,24 @@ fn misses_exclude_mines_strays_and_hold_or_twin_parts() {
     assert_eq!(b.pips, Targets { missed: 1, total: 2 });
 }
 
-/// Whether a finished chart passes, given its result and the holds the bot
-/// broke during it.
-type Check = fn(&pulsefire_game::RunResult, usize) -> bool;
+/// What happened in one chart beyond its result.
+struct Run {
+    /// Holds the bot broke.
+    breaks: usize,
+    /// Missed notes and pips.
+    missed: Breakdown,
+    /// Misses whose shot was aimed inside the target: the chart's or the
+    /// judge's fault, never the player's aim.
+    unfair: Vec<(u32, u8)>,
+}
+
+/// Whether a finished chart passes.
+type Check = fn(&pulsefire_game::RunResult, &Run) -> bool;
 
 /// Play every chart of every song in order (Easy..Expert, so the Hard clear
-/// opens Expert) with the given bot; returns the failures.
-fn play_all(style: BotStyle, tag: &str, check: Check) -> Vec<String> {
+/// opens Expert) with the given bot; returns the failures and the setlist's
+/// misses per difficulty.
+fn play_all(style: BotStyle, tag: &str, check: Check) -> (Vec<String>, [Breakdown; 4]) {
     let mut d = Driver::new(open_profile());
     // Per difficulty: charts, lowest accuracy, most misses (incl. mine hits)
     // and strays in one chart, broken holds.
@@ -131,10 +142,12 @@ fn play_all(style: BotStyle, tag: &str, check: Check) -> Vec<String> {
             d.press(Act::Start);
             d.strays.clear();
             d.breaks.clear();
+            d.wide.clear();
             let secs = d.app.fe.songs[idx].secs as usize;
             d.bot_step();
             let fastest = d.app.running().map(|(p, _, _)| fastest_hold(&p.judge));
             let mut chart = Breakdown::default();
+            let mut misses: Vec<(u32, u8)> = Vec::new();
             let total = &mut totals[diff as usize];
             // bot_until checks before each step, including just after the first above.
             let frames = 1 + d.bot_until(S * (secs + 60), |d| {
@@ -142,10 +155,19 @@ fn play_all(style: BotStyle, tag: &str, check: Check) -> Vec<String> {
                     for o in play.outcomes() {
                         chart.record(o.part, o.judgement);
                         total.record(o.part, o.judgement);
+                        if o.judgement == Judgement::Miss {
+                            match o.part {
+                                Part::Note => misses.extend(o.note_id.map(|id| (id, 0))),
+                                Part::Pip(k) => misses.extend(o.note_id.map(|id| (id, k as u8))),
+                                _ => {}
+                            }
+                        }
                     }
                 }
                 d.screen() == Screen::Results
             });
+            misses.retain(|m| !d.wide.contains(m));
+            let run = Run { breaks: d.breaks.len(), missed: chart, unfair: misses };
             let line = match d.app.fe.result() {
                 Some((r, _)) if d.screen() == Screen::Results => {
                     assert_eq!(chart.notes.missed + chart.pips.missed, r.counts[3], "{tag} {id} {diff:?}");
@@ -157,8 +179,8 @@ fn play_all(style: BotStyle, tag: &str, check: Check) -> Vec<String> {
                         "{tag} {id} {diff:?}: {frames} frames, counts {:?} (P/G/G/M/mine/stray), {chart}, max combo {}, fc {}, acc {}, timing {:?}, {}",
                         r.counts, r.max_combo, r.full_combo, r.acc_bp, r.timing_ms, fastest.unwrap_or_default()
                     );
-                    if r.difficulty != diff || !check(r, d.breaks.len()) {
-                        failures.push(format!("{line} (played {:?}); strays {:?}; breaks {:?}", r.difficulty, d.strays, d.breaks));
+                    if r.difficulty != diff || !check(r, &run) {
+                        failures.push(format!("{line} (played {:?}); unfair misses {:?}; strays {:?}; breaks {:?}", r.difficulty, run.unfair, d.strays, d.breaks));
                     }
                     line
                 }
@@ -180,7 +202,7 @@ fn play_all(style: BotStyle, tag: &str, check: Check) -> Vec<String> {
         let (n, acc, miss, stray, breaks) = spread[diff as usize];
         println!("{tag} {diff:?}: {n} charts, lowest acc {}.{:02} %, most misses {miss}, most strays {stray}, broken holds {breaks}, setlist {}", acc / 100, acc % 100, totals[diff as usize]);
     }
-    failures
+    (failures, totals)
 }
 
 /// The fastest hold cursor on the strike shell (m/s) and how far behind it
@@ -206,7 +228,7 @@ fn fastest_hold(j: &pulsefire_core::judge::Judge) -> String {
 
 #[test]
 fn perfect_bot_gets_a_perfect_run_on_every_chart() {
-    let failures = play_all(BotStyle::default(), "perfect", |r, _| {
+    let (failures, _) = play_all(BotStyle::default(), "perfect", |r, _| {
         r.counts[0] > 0 && r.counts[1..].iter().all(|&c| c == 0) && r.full_combo && r.acc_bp == 10_000
     });
     assert!(failures.is_empty(), "imperfect runs:\n{}", failures.join("\n"));
@@ -215,8 +237,12 @@ fn perfect_bot_gets_a_perfect_run_on_every_chart() {
 /// A steady human (12 ms timing spread, 0.8 degree aim spread, 150 ms
 /// hold onset reaction then 30 ms behind moving hold cursors, per-player aim
 /// and timing bias) must never break a hold or hit a mine on any chart.
-/// Easy: full combo. Normal: at most one aim miss (a burst pip, 0.38 m at
-/// 7 m) and >= 99.5 %. Hard >= 97 % and Expert >= 90 %: their pips (0.29 /
+/// Easy: full combo. Normal: no missed note in any chart, no miss on a shot
+/// aimed inside its target (`Run::unfair`), and >= 99.5 % of the setlist's
+/// notes and pips hit. The player's own wide shots on burst pips (0.38 m at
+/// 7 m) are not held against a chart: aim rolls are keyed by note id, so one
+/// bad roll lands in every song that has a pip there, whatever its layout
+/// (0x5eed: #142 pip 2 and #217 pip 1 make 5 of its 7 misses). Hard >= 97 % and Expert >= 90 %: their pips (0.29 /
 /// 0.24 m) are aim-limited by design. Floors from three seeds measured in
 /// CI on 18 Dec (lowest: Normal 99.67 %, Hard 97.92 %, Expert 91.06 %).
 /// Catches charts only a perfect player can clear: holds too fast to
@@ -225,17 +251,22 @@ fn steady_human(seed: u64) {
     let style = BotStyle::human(seed);
     let (by, bp, bt) = style.bias();
     let tag = format!("human {seed:#x} (bias {by:+.2} / {bp:+.2} deg, {bt:+.1} ms)");
-    let failures = play_all(style, &tag, |r, breaks| {
+    let (mut failures, totals) = play_all(style, &tag, |r, run| {
         let [_, _, _, miss, mine, _] = r.counts;
-        breaks == 0
+        run.breaks == 0
             && mine == 0
             && match r.difficulty {
                 Difficulty::Easy => miss == 0 && r.full_combo,
-                Difficulty::Normal => miss <= 1 && r.acc_bp >= 9_950,
+                Difficulty::Normal => run.missed.notes.missed == 0 && run.unfair.is_empty(),
                 Difficulty::Hard => r.acc_bp >= 9_700,
                 Difficulty::Expert => r.acc_bp >= 9_000,
             }
     });
+    let Breakdown { notes, pips } = totals[Difficulty::Normal as usize];
+    let (missed, total) = (notes.missed + pips.missed, notes.total + pips.total);
+    if missed * 200 > total {
+        failures.push(format!("Normal setlist: {missed} of {total} targets missed (limit 0.5 %)"));
+    }
     assert!(failures.is_empty(), "charts a steady human cannot clear ({tag}):\n{}", failures.join("\n"));
 }
 
@@ -377,7 +408,7 @@ fn section_wraps_cost_no_more_than_a_steady_frame() {
 #[test]
 fn slow_reactor_log_only() {
     let style = BotStyle { jitter_ms: 18.0, jitter_max_ms: 45.0, aim_deg: 1.2, hold_lag_ms: 60.0, hold_onset_ms: 200.0, ..BotStyle::human(0x51_0e) };
-    let failures = play_all(style, "slow", |r, breaks| breaks == 0 && r.counts[4] == 0);
+    let (failures, _) = play_all(style, "slow", |r, run| run.breaks == 0 && r.counts[4] == 0);
     println!("slow: {} charts with a broken hold or mine hit (log only)", failures.len());
     for f in &failures {
         println!("slow fail: {f}");
@@ -393,7 +424,7 @@ fn hold_onset_sweep_log_only() {
     for onset in [250.0, 300.0] {
         let style = BotStyle { hold_onset_ms: onset, ..BotStyle::human(0x5eed) };
         let tag = format!("onset {onset:.0}ms");
-        let failures = play_all(style, &tag, |_, breaks| breaks == 0);
+        let (failures, _) = play_all(style, &tag, |_, run| run.breaks == 0);
         println!("{tag}: {} charts with a broken hold (log only)", failures.len());
     }
 }
