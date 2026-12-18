@@ -2,7 +2,11 @@
 
 What only a person with a Quest can answer, one line per question, with the place in the code to change. The order to do them in is [OWNER_HEADSET_PASS.md](OWNER_HEADSET_PASS.md). Workers: add new ones at the top and delete them once answered.
 
+<<<<<<< Updated upstream
 - [ ] **Owner on headset (speaker bass, pass F2):** on the built-in speakers, switch `adb shell setprop debug.pulsefire.speaker on` / `off` during a drop. Is the kick easier to hear, with nothing crackling or hollow? If you prefer it, a worker makes it the default for that output (S: `speaker_stage` in `quest/src/audio_route.rs`). Levels are `KICK_GAIN`, `BASS_GAIN` and `TRIM_HZ` in `audio/src/speaker.rs`; tune them with `cargo run --release -p pulsefire-sim -- speaker` (about 15 s).
+=======
+- [ ] PULL (30c486f, pass A4 "Earlier trigger"): how many ms does the `fire point 20%` log line promise, and do 20% or 35% feel quicker without unwanted shots or broken holds? If a light pull is clearly better, make it the default (`Key::range` in `game/src/profile.rs`). Recalibrate after changing it. The release point is 60% of the fire point (`RELEASE_AT`, `quest/src/trigger.rs`).
+>>>>>>> Stashed changes
 - [ ] Quest D20 (Astra 23:20) — On a disposable player, interrupt a partial bin hold with the system overlay for two seconds. Return holding A/X, then try the trigger. Neither should clear the player without a fresh press. Repeat in poll4 and verify the player survives relaunch.
 - [ ] Owner on headset (next step on the results, pass D22): is the offered step the one you want, and is A the right limit for offering a harder one (`next_step`, `game/src/menu/next.rs`)?
 - [ ] Owner on headset (mines, 286ba40): play a Hard song. Is a mine (dark spike in a purple X) plainly "do not shoot", also in Night Courier and Undertow, the purple arenas? If it is too quiet there, raise `mine_rim_glow` or `MINE_THORN_W` in `quest/src/game.rs`.

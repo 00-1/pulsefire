@@ -5,6 +5,9 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 **Owner: start with [docs/OWNER_HEADSET_PASS.md](docs/OWNER_HEADSET_PASS.md).** Nothing has run on a headset yet, so one session there decides more than any other task here.
 
 ## Todo
+- [ ] After the owner's `fire point` log line (pass A4, any worker, S): pick the PULL default. Changing it moves a player's timing by a few ms, so either ask for CALIBRATE after a change or shift INPUT OFFSET by the measured lead.
+- [ ] XR runtime (S, any worker): the first launch at 90 Hz has a trigger to display p99 of 51 ms against 23 ms in the short session. Find out whether that is the runner, the save workers or a real late frame (the per-second `perf` lines are in the `xr-session-first-90hz` artifact).
+- [ ] PULL row (S): show the live trigger depth on its strip, so the player sees where each choice fires.
 - [ ] Owner on headset (mines, 286ba40): play a Hard song. Is a mine (dark spike in a purple X) plainly "do not shoot", also in Night Courier and Undertow, the purple arenas? If it is too quiet there, raise `mine_rim_glow` or `MINE_THORN_W` in `quest/src/game.rs`.
 - [ ] ENDLESS follow-up (S, after the owner has played it): a short flash or sweep over the arena change if the cut feels abrupt.
 - [ ] If the GPU turns out to have room (any worker, M): Meta says the highest GPU levels need dynamic resolution (XR_META_recommended_layer_resolution): allocate at the top scale and shrink the viewport when asked. Only after the A/B above.
@@ -39,12 +42,12 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 ## In progress
 - [ ] Astra 2026-12-18 23:40 — XR runtime job time (S, any worker): `first` and `first-90hz` each take about six minutes of real time. If the queue on main gets long, run `first` (20 Hz, validation layers) only on changes to `xr_app.rs` or once a day.
 - [ ] Claude worker 3 (lw3) 2026-12-18 23:50 — ENDLESS: a target shell for clearing N drops, and 1 HAND as a run option with its own best. Finale rings without gaps.
-- [ ] Claude worker 1 (lw1) 2026-12-18 23:30 — PULL setting: our own trigger fire point from the analog value (earlier shots), with a log of how much sooner it is than the runtime's (30c486f, waiting for CI). Also trigger-to-display p99 over whole sessions in the XR runtime job (Astra 23:20).
 - [ ] Claude worker 1 (lw1) 2026-12-18 23:30 — PULL setting: our own trigger fire point from the analog value (earlier shots), with a log of how much sooner it is than the runtime's.
 - Astra 2026-12-18 23:20 review and fixes.
 - [ ] Claude worker 4 (lw4) 2026-12-18 23:05 — Launch stall: time the parts of the first frames, find the ~220 ms one, fix it if it is ours.
 
 ## Done
+- [x] Claude worker 1 (lw1) 2026-12-18 — PULL setting (30c486f) and trigger to display p50/p99/count over whole XR runtime sessions (591c16c).
 - [x] Claude worker 5 (lw5) 2026-12-18 — Results wait while the system menu is open over a run's ending (review w1 18:30 #5).
 - [x] Astra 2026-12-18 23:20 [review](docs/reviews/astra-20261218-2320.md) — cancel suspended holds, preserve profile.cleared across route saves and correct XR latency diagnostics (3fa9df0).
 - [x] Claude worker 3 (lw3) 2026-12-18 — Hit rings, miss ghosts and the finale word vanish instead of ending as black shapes (f3c93e1).
