@@ -2048,9 +2048,9 @@ impl FrontEnd {
                 l.label("*", GRADE_X + 0.12 * (f32::from(i) - 1.0), 0.04, ui::HEAD_PX, Align::Centre, c);
             }
         } else {
-            // 0.8x: at full head size its last letter sat 1.7 px off the
-            // PERFECT column (CI results-failed screenshot).
-            l.label("FAILED", GRADE_X, 0.04, ui::HEAD_PX * 0.8, Align::Centre, ui::WARN);
+            // Body size: any larger and it runs into the PERFECT column beside
+            // it, reading as one line (CI results-failed screenshot).
+            l.label("FAILED", GRADE_X, 0.04, ui::BODY_PX, Align::Centre, ui::WARN);
         }
         let x = RESULTS_COL_X;
         l.label(format!("{}", r.score), x, 0.43, ui::HEAD_PX * 1.3, Align::Left, [1.0, 1.0, 1.0]);

@@ -2179,14 +2179,16 @@ fn error_readout(scene: &mut Scene, ms: f32, base: [f32; 3], scale: f32, fade: f
     let col = [c[0], c[1], c[2], 0.3 + 0.7 * fade];
     let centre = [base[0] + 0.05 * k, base[1] - 0.95 * k, base[2]];
     number(scene, n, digits, centre, h, col);
-    if n == 0 {
-        return;
-    }
     let w = h * 0.55;
     let t = h * 0.16;
     let x = centre[0] - w * 1.6 * (digits as f32 + 1.0) / 2.0 - w * 0.2;
-    scene.push(MeshId::Cube, [x, centre[1], centre[2]], [w * 0.8, t, t], QUAT_ID, col);
-    if ms > 0.0 {
+    // Always signed (0 has both): a bare number here joins up with the combo.
+    let minus = if n == 0 { centre[1] - w * 0.7 } else { centre[1] };
+    scene.push(MeshId::Cube, [x, minus, centre[2]], [w * 0.8, t, t], QUAT_ID, col);
+    if n == 0 {
+        scene.push(MeshId::Cube, [x, centre[1], centre[2]], [w * 0.8, t, t], QUAT_ID, col);
+    }
+    if ms > 0.0 || n == 0 {
         scene.push(MeshId::Cube, [x, centre[1], centre[2]], [t, w * 0.8, t], QUAT_ID, col);
     }
 }
@@ -2206,6 +2208,9 @@ fn number(scene: &mut Scene, n: u64, digits: usize, centre: [f32; 3], h: f32, co
     for d in 0..shown {
         let x = x0 - pitch * d as f32;
         let bits = SEGMENTS[(rest % 10) as usize];
+        // A 1 is only the right-hand bars: centred in its cell, 18160 does
+        // not read as "18 160".
+        let x = if rest % 10 == 1 { x - w / 2.0 } else { x };
         rest /= 10;
         // Segments a..g: (offset, vertical).
         let segs: [([f32; 2], bool); 7] = [
@@ -2930,6 +2935,17 @@ mod tests {
     }
 
     #[test]
+    fn the_timing_readout_always_has_a_sign() {
+        let cubes = |ms: f32| {
+            let mut s = Scene::default();
+            error_readout(&mut s, ms, [0.0; 3], 1.0, 1.0);
+            s.len()
+        };
+        // Digit bars, then: minus 1, plus 2, plus-minus 3.
+        assert_eq!((cubes(-8.0), cubes(8.0), cubes(0.2), cubes(-0.2)), (7 + 1, 7 + 2, 6 + 3, 6 + 3));
+    }
+
+    #[test]
     fn seven_segment_digits_have_expected_segment_counts() {
         let mut s = Scene::default();
         number(&mut s, 8, 1, [0.0; 3], 1.0, [1.0; 4]);
@@ -2937,6 +2953,7 @@ mod tests {
         s.clear();
         number(&mut s, 1, 1, [0.0; 3], 1.0, [1.0; 4]);
         assert_eq!(s.len(), 2);
+        assert!(s.lists[MeshId::Cube as usize].iter().all(|i| i.pos[0] == 0.0), "a 1 stands in the middle of its cell");
         s.clear();
         // No leading zeros; the digits shown are centred.
         number(&mut s, 7, 4, [0.0; 3], 1.0, [1.0; 4]);

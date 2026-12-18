@@ -359,7 +359,7 @@ impl Tutorial {
         const WHITE: [f32; 3] = [0.9, 0.93, 1.0];
         const GOOD: [f32; 3] = [0.3, 1.0, 0.55];
         // Under the gameplay HUD: the label's top edge 0.035 rad below the
-        // life bar, pips ~0.09 rad lower. Higher, it sat on the combo digits
+        // life bar, pips ~0.1 rad lower. Higher, it sat on the combo digits
         // and life bar (CI screenshot).
         const DIST: f32 = 6.5;
         let pose = PanelPose::in_front(head, yaw, DIST, DIST * (below + 0.035).tan() + 0.22);
@@ -396,6 +396,8 @@ impl Tutorial {
         // Progress pips: passed green, moved-on white, current pulsing, rest dim.
         let n = STAGES.len();
         let pitch = 0.32;
+        // Clear of the label's foot (-0.22), also while the flash is enlarged.
+        const PIPS_Y: f32 = -0.44;
         let q = pose.quat();
         for i in 0..n {
             let x = (i as f32 - (n as f32 - 1.0) / 2.0) * pitch;
@@ -405,14 +407,14 @@ impl Tutorial {
                 None if i == self.stage => (WHITE, 0.6 + 0.4 * (t * 4.0).sin().abs() as f32, 0.16),
                 None => (DIM, 0.3, 0.1),
             };
-            let p = pose.to_world(v3(x, -0.32, 0.0));
+            let p = pose.to_world(v3(x, PIPS_Y, 0.0));
             out.push(Quad { pos: [p.x, p.y, p.z], size: [s, s, 0.02], rot: q, colour: [c[0], c[1], c[2], e] });
         }
         // Tries used on the current stage: small ticks under its pip.
         if !self.done() && self.tries > 0 {
             let x = (self.stage as f32 - (n as f32 - 1.0) / 2.0) * pitch;
             for k in 0..self.tries {
-                let p = pose.to_world(v3(x + (f32::from(k) - (f32::from(self.tries) - 1.0) / 2.0) * 0.07, -0.45, 0.0));
+                let p = pose.to_world(v3(x + (f32::from(k) - (f32::from(self.tries) - 1.0) / 2.0) * 0.07, PIPS_Y - 0.13, 0.0));
                 out.push(Quad { pos: [p.x, p.y, p.z], size: [0.04, 0.04, 0.02], rot: q, colour: [WARN[0], WARN[1], WARN[2], 0.8] });
             }
         }
@@ -553,6 +555,18 @@ mod tests {
         t.overlay(head, 0.0, 0.29, 0.0, HANDS, &mut q);
         assert!(q.len() > STAGES.len());
         assert!(q.iter().all(|q| q.pos[2] < -6.0 && q.pos[1] < 0.5), "panel sits low and ahead");
+        // The label and the enlarged flash end above the row of pips.
+        let gap = |q: &[Quad]| {
+            let (text, pips) = q.split_at(q.len() - STAGES.len());
+            let foot = text.iter().map(|q| q.pos[1] - q.size[1] / 2.0).fold(f32::INFINITY, f32::min);
+            foot - pips.iter().map(|q| q.pos[1] + q.size[1] / 2.0).fold(f32::NEG_INFINITY, f32::max)
+        };
+        assert!(gap(&q) > 0.08, "label to pips {:.3} m", gap(&q));
+        let mut passed = Tutorial::new();
+        passed.flash = Some((Verdict::Passed, 5.0));
+        q.clear();
+        passed.overlay(head, 0.0, 0.29, 5.0, HANDS, &mut q);
+        assert!(gap(&q) > 0.0, "flash to pips {:.3} m", gap(&q));
         let idle = ScoreState::new(Difficulty::Easy, true);
         t.finish(&idle, 10.0);
         let mut a = Vec::new();
