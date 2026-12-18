@@ -82,6 +82,7 @@ pub const RIGHT_COLOUR: [f32; 3] = [1.00, 0.62, 0.12];
 const ANY_COLOUR: [f32; 3] = [0.85, 0.75, 1.00];
 const MINE_COLOUR: [f32; 3] = [1.00, 0.12, 0.18];
 const ARENA_COLOUR: [f32; 3] = [0.20, 0.30, 0.65];
+const SUN_COLOUR: [f32; 3] = [1.0, 0.35, 0.6];
 
 const TRACER_SECS: f64 = 0.09;
 const PARTICLE_SECS: f64 = 0.45;
@@ -188,11 +189,11 @@ pub fn hand_colour(h: Hand) -> [f32; 3] {
     }
 }
 
-fn kind_colour(k: NoteKind) -> [f32; 3] {
+fn kind_colour(k: NoteKind, hands: &[[f32; 3]; 2]) -> [f32; 3] {
     match k {
         NoteKind::Any => ANY_COLOUR,
-        NoteKind::Left => LEFT_COLOUR,
-        NoteKind::Right => RIGHT_COLOUR,
+        NoteKind::Left => hands[0],
+        NoteKind::Right => hands[1],
         NoteKind::Mine => MINE_COLOUR,
     }
 }
@@ -229,11 +230,25 @@ pub struct View {
     pub tracer: Option<[f32; 3]>,
     /// Signed early/late ms of the latest hit under the score.
     pub show_ms: bool,
+    /// Left and right hand colours (HAND COLOURS setting).
+    pub hands: [[f32; 3]; 2],
+    /// Arena base colour (floor grid, monoliths) and accent (beat sun, rims)
+    /// for the song (GAME_DESIGN §6 palettes).
+    pub arena: [f32; 3],
+    pub sun: [f32; 3],
 }
 
 impl Default for View {
     fn default() -> Self {
-        View { brightness: 1.0, reduce_motion: false, tracer: None, show_ms: true }
+        View {
+            brightness: 1.0,
+            reduce_motion: false,
+            tracer: None,
+            show_ms: true,
+            hands: [LEFT_COLOUR, RIGHT_COLOUR],
+            arena: ARENA_COLOUR,
+            sun: SUN_COLOUR,
+        }
     }
 }
 
@@ -371,7 +386,7 @@ impl Play {
         if self.tracers.len() >= 16 {
             self.tracers.remove(0);
         }
-        self.tracers.push(Tracer { from: pose.pos, to, t0: t, colour: self.view.tracer.unwrap_or(hand_colour(hand)) });
+        self.tracers.push(Tracer { from: pose.pos, to, t0: t, colour: self.view.tracer.unwrap_or(self.view.hands[hand as usize]) });
     }
 
     /// Replay playback: hand one recorded input to the judge unchanged, so
@@ -401,7 +416,7 @@ impl Play {
                     self.tracers.remove(0);
                 }
                 let to = ray.origin + ray.dir * end;
-                self.tracers.push(Tracer { from: a(ray.origin), to: a(to), t0: t, colour: hand_colour(input.hand) });
+                self.tracers.push(Tracer { from: a(ray.origin), to: a(to), t0: t, colour: self.view.tracer.unwrap_or(self.view.hands[input.hand as usize]) });
             }
             InputKind::Release => self.was_held[h] = false,
             InputKind::Aim => {}
@@ -575,7 +590,7 @@ impl Play {
         }
         let (sfx, colour, burst) = match o.judgement {
             Judgement::Perfect => (Some(Sfx::HitPerfect), [1.0, 0.95, 0.7], 1.0),
-            Judgement::Great => (Some(Sfx::HitGood), o.hand.map(hand_colour).unwrap_or(ANY_COLOUR), 0.8),
+            Judgement::Great => (Some(Sfx::HitGood), o.hand.map(|h| self.view.hands[h as usize]).unwrap_or(ANY_COLOUR), 0.8),
             Judgement::Good => (Some(Sfx::HitGood), [0.55, 0.55, 0.65], 0.55),
             Judgement::Miss => (Some(Sfx::Miss), [0.35, 0.08, 0.1], 0.0),
             Judgement::MineHit => (Some(Sfx::MineHit), MINE_COLOUR, 1.0),
@@ -633,7 +648,7 @@ impl Play {
         let pulse = if calm { 0.0 } else { (-(beat.rem_euclid(1.0) as f32) * 7.0).exp() };
         // Restore saturation over the mine shockwave's lifetime.
         let fade = if calm { 0.0 } else { (1.0 - (t - self.mine_hit) / 0.3).clamp(0.0, 1.0) as f32 };
-        arena(scene, if calm { 0.0 } else { beat }, pulse, fade);
+        arena(scene, &self.view, if calm { 0.0 } else { beat }, pulse, fade);
 
         // Targets, back to front is unnecessary (opaque + depth test).
         let rate = self.rate as f32;
@@ -650,7 +665,7 @@ impl Play {
             let to_hit = (tg.frame - frame) as f32 / rate; // seconds until hit time
             let approach = self.judge.approach_frames() as f32 / rate;
             let near = (1.0 - to_hit / approach).clamp(0.0, 1.0);
-            let c = scale3(kind_colour(tg.kind), self.view.brightness);
+            let c = scale3(kind_colour(tg.kind, &self.view.hands), self.view.brightness);
             let glow = 0.45 + 0.55 * near * near;
             let spin = math::quat_axis_angle([0.3, 1.0, 0.2], (t as f32) * 1.3 + tg.id as f32);
             let size = r * 0.85 * tg.radius_scale;
@@ -730,7 +745,7 @@ impl Play {
             if hp.valid {
                 let flash = (1.0 - ((t - self.last_hit[h]) / 0.15) as f32).clamp(0.0, 1.0);
                 let recoil = RECOIL_M * spring_release((t - self.last_shot[h]) as f32);
-                blaster(scene, hp, if h == 0 { LEFT_COLOUR } else { RIGHT_COLOUR }, flash, recoil);
+                blaster(scene, hp, self.view.hands[h], flash, recoil);
             }
         }
 
@@ -801,11 +816,11 @@ impl Play {
             let (from_u, bright, colour) = match h.state {
                 HoldState::Waiting if frame >= h.start - approach => {
                     let near = 1.0 - ((h.start - frame) as f32 / approach.max(1) as f32).clamp(0.0, 1.0);
-                    (0.0, 0.15 + 0.35 * near * near, scale3(kind_colour(self.judge.targets()[h.target].kind), self.view.brightness))
+                    (0.0, 0.15 + 0.35 * near * near, scale3(kind_colour(self.judge.targets()[h.target].kind, &self.view.hands), self.view.brightness))
                 }
                 HoldState::Active { hand, .. } => {
                     let u = (frame - h.start) as f32 / (h.end - h.start).max(1) as f32;
-                    (u.clamp(0.0, 1.0), 0.9, scale3(hand_colour(hand), self.view.brightness))
+                    (u.clamp(0.0, 1.0), 0.9, scale3(self.view.hands[hand as usize], self.view.brightness))
                 }
                 _ => continue,
             };
@@ -833,13 +848,14 @@ impl Play {
 /// Arena and blasters without a song in play (menus, results). `beat` drives
 /// the pulse from whatever music is playing (None = slow idle breathing).
 /// `reduce_motion` freezes the pulse and grid scroll.
-pub fn ambient_scene(scene: &mut Scene, t: f64, beat: Option<f64>, hands: &[HandPose; 2], reduce_motion: bool) {
+pub fn ambient_scene(scene: &mut Scene, t: f64, beat: Option<f64>, hands: &[HandPose; 2], view: &View) {
+    let reduce_motion = view.reduce_motion;
     let b = if reduce_motion { 0.0 } else { beat.unwrap_or(t * 0.5) };
     let pulse = if reduce_motion { 0.0 } else { (-(b.rem_euclid(1.0) as f32) * 7.0).exp() * if beat.is_some() { 1.0 } else { 0.35 } };
-    arena(scene, b, pulse, 0.0);
+    arena(scene, view, b, pulse, 0.0);
     for (h, hp) in hands.iter().enumerate() {
         if hp.valid {
-            blaster(scene, hp, if h == 0 { LEFT_COLOUR } else { RIGHT_COLOUR }, 0.0, 0.0);
+            blaster(scene, hp, view.hands[h], 0.0, 0.0);
         }
     }
 }
@@ -864,17 +880,17 @@ fn hands_mid(h: &[HandPose; 2]) -> [f32; 3] {
     }
 }
 
-fn arena(scene: &mut Scene, beat: f64, pulse: f32, fade: f32) {
+fn arena(scene: &mut Scene, view: &View, beat: f64, pulse: f32, fade: f32) {
     let tint = |rgb: [f32; 3]| {
         let grey = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
         rgb.map(|v| v * (1.0 - fade) + grey * fade)
     };
     // Cross lines scroll one spacing per beat towards the player: tempo you can see.
     let scroll = beat.rem_euclid(1.0) as f32 * 1.5;
-    let [r, g, b] = ARENA_COLOUR;
-    let pillar = tint([r * 0.6, g * 0.6, b]);
-    let rim = tint([r, g + 0.2, 1.0]);
-    let c = tint(ARENA_COLOUR);
+    let base = view.arena;
+    let pillar = tint(base.map(|v| v * 0.75));
+    let rim = tint([0, 1, 2].map(|i| ((base[i] + view.sun[i]) * 0.6).min(1.0)));
+    let c = tint(base);
     // Floor grid, 1 m pitch, fading with distance via fog in the shader.
     for i in -12..=12 {
         let f = i as f32;
@@ -885,7 +901,7 @@ fn arena(scene: &mut Scene, beat: f64, pulse: f32, fade: f32) {
         scene.push(MeshId::Cube, [0.0, 0.0, -6.0 + f * 1.5 + scroll], [26.0, 0.004, w], QUAT_ID, [c[0], c[1], c[2], g]);
     }
     // Beat sun: concentric rings on the horizon that flare on every beat.
-    let sun = tint([1.0, 0.35, 0.6]);
+    let sun = tint(view.sun);
     for (k, rad) in [11.0f32, 8.5, 6.0].into_iter().enumerate() {
         let g = (0.25 + 0.75 * pulse) * (1.0 - 0.2 * k as f32);
         scene.push(MeshId::Ring, [0.0, 16.0, -48.0], [rad, rad, 1.0], QUAT_ID, [sun[0], sun[1], sun[2], g]);
@@ -1095,6 +1111,35 @@ mod tests {
         assert!(p.score.perfect > 20);
         assert!(cues.iter().any(|c| matches!(c, Cue::Sfx(s) if s.sfx == Sfx::HitPerfect)));
         assert!(cues.iter().any(|c| matches!(c, Cue::Haptic { .. })));
+    }
+
+    #[test]
+    fn palettes_colour_hands_targets_and_arena() {
+        let hands = [HandPose { pos: [0.2, 1.3, -0.3], rot: QUAT_ID, valid: true }; 2];
+        let mut p = play();
+        let i = p.judge.targets().iter().position(|t| t.kind == NoteKind::Left).unwrap();
+        let frame = p.judge.targets()[i].frame - 2000;
+        let draw = |p: &Play| {
+            let mut sc = Scene::default();
+            p.build_scene(frame, 0.0, 0.3, &hands, &mut sc);
+            sc
+        };
+        let has = |sc: &Scene, m: MeshId, c: [f32; 3]| sc.lists[m as usize].iter().any(|x| x.color[..3] == c);
+        let sc = draw(&p);
+        assert!(has(&sc, MeshId::Gem, LEFT_COLOUR) && has(&sc, MeshId::Cube, ARENA_COLOUR));
+        let (left, right) = ([1.0, 0.25, 0.85], [0.2, 0.95, 0.4]);
+        p.view.hands = [left, right];
+        p.view.arena = [0.42, 0.30, 0.30];
+        p.view.sun = [1.0, 0.5, 0.18];
+        let sc = draw(&p);
+        assert!(has(&sc, MeshId::Gem, left), "left target in the left colour");
+        assert!(!has(&sc, MeshId::Gem, LEFT_COLOUR));
+        assert!(has(&sc, MeshId::Cube, [0.42, 0.30, 0.30]) && !has(&sc, MeshId::Cube, ARENA_COLOUR), "grid recoloured");
+        assert!(has(&sc, MeshId::Ring, [1.0, 0.5, 0.18]), "beat sun in the accent");
+        // Ambient (menu) scene: blasters in the hand colours.
+        let mut sc = Scene::default();
+        ambient_scene(&mut sc, 0.0, None, &hands, &p.view);
+        assert!(has(&sc, MeshId::Cube, left) && has(&sc, MeshId::Cube, right));
     }
 
     #[test]

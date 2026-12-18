@@ -5,7 +5,8 @@ use pulsefire_audio::song::{SongSpec, CATALOGUE};
 
 /// Card accent per song (GAME_DESIGN §6 arena palette accents).
 pub fn accent(id: &str) -> [f32; 3] {
-    match id {
+    // The tutorial's practice track wears First Light's colours.
+    match id.trim_end_matches("-practice") {
         "first-light" => [0.92, 0.94, 1.00],
         "glasswork" => [0.45, 0.95, 0.92],
         "ember-relay" => [1.00, 0.50, 0.18],
@@ -15,6 +16,22 @@ pub fn accent(id: &str) -> [f32; 3] {
         "undertow" => [0.35, 0.85, 1.00],
         "parallax-engine" => [1.00, 0.22, 0.25],
         _ => [0.25, 0.90, 1.00],
+    }
+}
+
+/// Arena base colour per song (GAME_DESIGN §6 arena palette backgrounds,
+/// lifted so the floor grid and monoliths read in the dark).
+pub fn arena_colour(id: &str) -> [f32; 3] {
+    match id.trim_end_matches("-practice") {
+        "glasswork" => [0.14, 0.30, 0.72],
+        "ember-relay" => [0.42, 0.30, 0.30],
+        "static-bloom" => [0.48, 0.20, 0.58],
+        "lantern-drift" => [0.10, 0.45, 0.34],
+        "copper-circuit" => [0.58, 0.26, 0.14],
+        "undertow" => [0.32, 0.16, 0.62],
+        "parallax-engine" => [0.50, 0.50, 0.56],
+        // First Light and anything else: deep navy.
+        _ => [0.20, 0.30, 0.65],
     }
 }
 

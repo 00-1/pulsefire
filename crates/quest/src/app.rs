@@ -38,14 +38,15 @@ const TUTORIAL_FIRST_BAR: u64 = 1;
 /// Fail: music sweeps down for this long before the results screen.
 const FAIL_SECS: f64 = 1.5;
 
-/// Settings rows the Quest host applies, in screen order (14 fit the panel).
-pub const VISIBLE_SETTINGS: [Key; 14] = [
+/// Settings rows the Quest host applies, in screen order (15 fit the panel).
+pub const VISIBLE_SETTINGS: [Key; 15] = [
     Key::InputOffset,
     Key::VisualOffset,
     Key::ApproachSpeed,
     Key::ShowMs,
     Key::Brightness,
     Key::TracerColour,
+    Key::HandColours,
     Key::Haptics,
     Key::MusicVolume,
     Key::SfxVolume,
@@ -56,11 +57,16 @@ pub const VISIBLE_SETTINGS: [Key; 14] = [
     Key::PerfHud,
 ];
 
-/// Gameplay view options from the profile settings.
-pub fn view_of(p: &Profile) -> game::View {
+/// Gameplay view options from the profile settings, with the arena palette
+/// of song `song_id`.
+pub fn view_of(p: &Profile, song_id: &str) -> game::View {
     let s = &p.settings;
     let tracer = s.get(Key::TracerColour) as usize;
+    let (_, left, right) = pulsefire_game::profile::HAND_COLOURS[s.get(Key::HandColours) as usize];
     game::View {
+        hands: [left, right],
+        arena: pulsefire_game::catalogue::arena_colour(song_id),
+        sun: pulsefire_game::catalogue::accent(song_id),
         brightness: s.get(Key::Brightness) as f32 / 100.0,
         reduce_motion: s.flag(Key::ReduceMotion),
         tracer: (tracer > 0 && pulsefire_game::progress::tracer_unlocked(p, tracer))
@@ -317,6 +323,8 @@ impl App {
 
         // Gameplay.
         let settings = self.fe.profile.settings.clone();
+        // Menus wear the selected song's palette.
+        let menu_view = view_of(&self.fe.profile, self.fe.songs[self.fe.selected_song()].id);
         let input_off = self.ms_frames(settings.get(Key::InputOffset));
         let visual_off = self.ms_frames(settings.get(Key::VisualOffset));
         let mut finished = None;
@@ -482,7 +490,7 @@ impl App {
                     }
                     _ => None,
                 };
-                game::ambient_scene(scene, input.t, beat, &input.hands, settings.flag(Key::ReduceMotion));
+                game::ambient_scene(scene, input.t, beat, &input.hands, &menu_view);
                 if self.pending.is_some() && matches!(self.fe.screen(), Screen::Playing | Screen::Replay) {
                     self.loading_ring(input.head, input.t, scene);
                 }
@@ -496,7 +504,7 @@ impl App {
             }
             for (h, p) in self.fe.pointers().iter().enumerate() {
                 if let Some((a, b, over)) = p {
-                    let c = if h == 0 { game::LEFT_COLOUR } else { game::RIGHT_COLOUR };
+                    let c = menu_view.hands[h];
                     let glow = if *over { 1.0 } else { 0.5 };
                     game::line(scene, [a.x, a.y, a.z], [b.x, b.y, b.z], if *over { 0.006 } else { 0.004 }, [c[0], c[1], c[2], glow]);
                 }
@@ -637,7 +645,7 @@ impl App {
                     (prep, play, None)
                 };
                 play.set_no_fail(no_fail || tut.is_some());
-                play.view = view_of(&self.fe.profile);
+                play.view = view_of(&self.fe.profile, prep.spec.id);
                 let last_note = play.judge.last_frame();
                 let start = -COUNT_IN_BEATS * prep.beat_frames(self.rate);
                 let gen = host.post(Request { events: Some(prep.events.clone()), start, playing: true, loop_from: None, delay_secs: Some(prep.delay_secs) });
@@ -693,7 +701,7 @@ impl App {
             Command::WatchReplay => {
                 if let Some(lr) = &self.last_run {
                     let mut play = Play::with_arena(lr.prep.chart(lr.diff), self.rate, lr.replay.arena());
-                    play.view = view_of(&self.fe.profile);
+                    play.view = view_of(&self.fe.profile, lr.prep.spec.id);
                     play.set_no_fail(lr.replay.header.flags & pulsefire_core::replay::FLAG_NO_FAIL != 0);
                     let last_note = play.judge.last_frame();
                     let start = -COUNT_IN_BEATS * lr.prep.beat_frames(self.rate);
@@ -1207,7 +1215,15 @@ mod tests {
         assert!(r.play.judge.arena.seated);
         assert!(r.play.judge.approach_frames() < base, "faster notes arrive sooner");
         assert_eq!(r.play.replay.header.speed_pct, 110, "replay keeps the speed");
-        assert_eq!(r.play.view, game::View { brightness: 0.9, reduce_motion: true, tracer: None, show_ms: true });
+        let v = r.play.view;
+        assert_eq!((v.brightness, v.reduce_motion, v.tracer, v.show_ms), (0.9, true, None, true));
+        assert_eq!(v.hands, [game::LEFT_COLOUR, game::RIGHT_COLOUR]);
+        assert_eq!((v.arena, v.sun), (pulsefire_game::catalogue::arena_colour("first-light"), pulsefire_game::catalogue::accent("first-light")));
+        let mut p = Profile::default();
+        p.settings.set(Key::HandColours, 3);
+        let mono = view_of(&p, "ember-relay");
+        assert_eq!(mono.hands[0], mono.hands[1], "MONO: one colour, shapes tell hands apart");
+        assert_ne!(mono.arena, v.arena, "songs differ in palette");
         assert!(r.prep.delay_secs > 0.1 && rig.host.deck.delay_secs() == r.prep.delay_secs, "song delay time applied");
         // The perfect bot still clears the seated, faster tutorial.
         // (Each tutorial attempt is a fresh Play, so check every frame.)

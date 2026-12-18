@@ -32,10 +32,12 @@ pub enum Key {
     TracerColour,
     /// Display refresh request (Hz).
     RefreshRate,
+    /// Hand colour set (index into [`HAND_COLOURS`]).
+    HandColours,
 }
 
 impl Key {
-    pub const ALL: [Key; 15] = [
+    pub const ALL: [Key; 16] = [
         Key::InputOffset,
         Key::VisualOffset,
         Key::Haptics,
@@ -51,6 +53,7 @@ impl Key {
         Key::PerfHud,
         Key::TracerColour,
         Key::RefreshRate,
+        Key::HandColours,
     ];
     pub fn name(self) -> &'static str {
         match self {
@@ -69,6 +72,7 @@ impl Key {
             Key::PerfHud => "perf_hud",
             Key::TracerColour => "tracer_colour",
             Key::RefreshRate => "refresh_hz",
+            Key::HandColours => "hand_colours",
         }
     }
     pub fn label(self) -> &'static str {
@@ -88,6 +92,7 @@ impl Key {
             Key::PerfHud => "PERFORMANCE HUD",
             Key::TracerColour => "TRACER COLOUR",
             Key::RefreshRate => "REFRESH",
+            Key::HandColours => "HAND COLOURS",
         }
     }
     /// (min, max, step, default). Booleans are 0/1; the hand is 0 left, 1 right.
@@ -105,6 +110,7 @@ impl Key {
             Key::TracerColour => (0, TRACER_COLOURS.len() as i32 - 1, 1, 0),
             // 90 Hz default; 120 Hz trades GPU headroom for ~2.8 ms less frame latency.
             Key::RefreshRate => (90, 120, 30, 90),
+            Key::HandColours => (0, HAND_COLOURS.len() as i32 - 1, 1, 0),
         }
     }
     pub fn is_toggle(self) -> bool {
@@ -115,6 +121,17 @@ impl Key {
         Key::ALL.into_iter().find(|k| k.name() == s)
     }
 }
+
+/// Left/right hand colour sets (GAME_DESIGN §7 Accessibility). Targets also
+/// carry a shape cue (side notch), so MONO stays playable.
+pub const HAND_COLOURS: [(&str, [f32; 3], [f32; 3]); 4] = [
+    ("DEFAULT", [0.10, 0.85, 1.00], [1.00, 0.62, 0.12]),
+    // Deuteranopia/protanopia: blue vs orange-yellow.
+    ("BLU/YEL", [0.20, 0.45, 1.00], [1.00, 0.80, 0.10]),
+    // Tritanopia: magenta vs green.
+    ("MAG/GRN", [1.00, 0.25, 0.85], [0.20, 0.95, 0.40]),
+    ("MONO", [0.92, 0.92, 0.92], [0.92, 0.92, 0.92]),
+];
 
 /// Tracer colours, unlocked at total-star milestones (GAME_DESIGN §7).
 pub const TRACER_COLOURS: [(&str, [f32; 3], u32); 4] = [
@@ -180,6 +197,7 @@ impl Settings {
             Key::DominantHand => (if v == 0 { "LEFT" } else { "RIGHT" }).into(),
             Key::TracerColour => TRACER_COLOURS[v as usize].0.into(),
             Key::RefreshRate => format!("{v} HZ"),
+            Key::HandColours => HAND_COLOURS[v as usize].0.into(),
             _ => (if v != 0 { "ON" } else { "OFF" }).into(),
         }
     }

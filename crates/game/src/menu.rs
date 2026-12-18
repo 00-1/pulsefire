@@ -833,7 +833,7 @@ impl FrontEnd {
         let s = &self.profile.settings;
         l.label("SETTINGS", -0.70, 0.56, ui::HEAD_PX, Align::Left, ui::ACCENT);
         let pitch = 0.062;
-        for (i, &k) in self.visible_keys.iter().take(14).enumerate() {
+        for (i, &k) in self.visible_keys.iter().take(15).enumerate() {
             let y = 0.43 - pitch * i as f32;
             l.label(k.label(), -0.70, y + 0.023, ui::SMALL_PX, Align::Left, ui::TEXT);
             if k.is_toggle() && k != Key::DominantHand {
