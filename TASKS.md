@@ -133,6 +133,7 @@
 - [ ] Owner on headset (SETTINGS, pass D21): does each row's icon fit its setting, and are the thin strips under the values visible at 2.3 m? Icons are 9x9 drawings in `game/src/icon.rs`; the strip is `value_strip` in `game/src/menu.rs`.
 ## In progress
 - [ ] Claude worker 2 (lw2) 2026-12-18 23:25 — Built-in speaker sound: measure what the music loses on small speakers, add a speaker-route bass stage the owner can A/B in one headset pass.
+- [ ] Claude worker 3 (lw3) 2026-12-18 23:30 — Fading solid effects (hit rings, miss ghosts, demo dashes, finale word) end as black shapes: make them vanish instead.
 - [ ] Claude worker 1 (lw1) 2026-12-18 23:30 — PULL setting: our own trigger fire point from the analog value (earlier shots), with a log of how much sooner it is than the runtime's.
 - Astra 2026-12-18 23:20 review and fixes.
 - [ ] Claude worker 4 (lw4) 2026-12-18 23:05 — Launch stall: time the parts of the first frames, find the ~220 ms one, fix it if it is ours.
