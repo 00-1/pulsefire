@@ -380,9 +380,9 @@ mod tests {
     fn start_up_recentre_waits_for_tracked_views() {
         let mut g = RecentreGate::default();
         assert_eq!(g.due(true), None, "no views yet");
-        g.views(Some(([0.0, 1.6, 0.0], 0.3)), false), 10 * MS);
+        g.views(Some(([0.0, 1.6, 0.0], 0.3)), false, 10 * MS);
         assert_eq!(g.due(true), None, "valid but untracked");
-        g.views(Some(([0.1, 1.6, 0.0], 0.4)), true), 21 * MS);
+        g.views(Some(([0.1, 1.6, 0.0], 0.4)), true, 21 * MS);
         assert_eq!(g.due(true), Some(([0.1, 1.6, 0.0], 0.4)));
         g.done();
         assert_eq!(g.due(true), None, "once");
@@ -393,11 +393,11 @@ mod tests {
     fn pending_manual_recentre_across_stopping_and_ready_uses_the_new_session_views() {
         let mut lc = started();
         let mut g = RecentreGate::default();
-        g.views(Some(([0.0, 1.6, 0.0], 0.0)), true), 10 * MS);
+        g.views(Some(([0.0, 1.6, 0.0], 0.0)), true, 10 * MS);
         g.due(true).expect("start-up recentre");
         g.done();
         // Located in the new space the next frame.
-        g.views(Some(([0.0, 1.6, 0.0], 0.0)), true), 21 * MS);
+        g.views(Some(([0.0, 1.6, 0.0], 0.0)), true, 21 * MS);
         // During a run the request waits (the arena is fixed).
         g.request();
         assert_eq!(g.due(false), None);
@@ -411,9 +411,9 @@ mod tests {
         assert_eq!(lc.session(XrState::Ready), SessionAction::Begin);
         assert_eq!(g.due(true), None, "no frame located yet in the new session");
         // The first frames of the new session are not tracked yet.
-        g.views(Some(([0.0, 1.6, 0.0], 0.0)), false), 5_000 * MS);
+        g.views(Some(([0.0, 1.6, 0.0], 0.0)), false, 5_000 * MS);
         assert_eq!(g.due(true), None, "stale (untracked) pose after the restart");
-        g.views(Some(([0.5, 1.5, -0.2], 1.57)), true), 5_011 * MS);
+        g.views(Some(([0.5, 1.5, -0.2], 1.57)), true, 5_011 * MS);
         assert_eq!(g.due(true), Some(([0.5, 1.5, -0.2], 1.57)), "the fresh tracked head from the new session");
         g.done();
         assert_eq!(g.due(true), None);
@@ -422,28 +422,28 @@ mod tests {
     #[test]
     fn tracking_loss_during_a_system_recentre_waits_for_tracked_views_after_the_change() {
         let mut g = RecentreGate::default();
-        g.views(Some(([0.0, 1.6, 0.0], 0.0)), true), 0);
+        g.views(Some(([0.0, 1.6, 0.0], 0.0)), true, 0);
         g.due(true).expect("start-up");
         g.done();
-        g.views(Some(([0.0, 1.6, 0.0], 0.2)), true), 100 * MS);
+        g.views(Some(([0.0, 1.6, 0.0], 0.2)), true, 100 * MS);
         // Long-press Meta: the runtime changes the space at 200 ms.
         g.space_change_pending(200 * MS);
         assert_eq!(g.due(true), None, "pose from before the change");
         // Tracking is lost across the change: positions are dead-reckoned
         // (valid, not tracked), then views go invalid.
-        g.views(Some(([0.3, 1.6, 0.0], 0.2)), false), 211 * MS);
+        g.views(Some(([0.3, 1.6, 0.0], 0.2)), false, 211 * MS);
         assert_eq!(g.due(true), None, "untracked after the change");
         g.views(None, false, 222 * MS);
         assert_eq!(g.due(true), None, "invalid views");
-        g.views(Some(([0.3, 1.6, 0.0], 0.2)), false), 233 * MS);
+        g.views(Some(([0.3, 1.6, 0.0], 0.2)), false, 233 * MS);
         assert_eq!(g.due(true), None);
         // Tracking is back.
-        g.views(Some(([0.4, 1.6, 0.1], -0.6)), true), 244 * MS);
+        g.views(Some(([0.4, 1.6, 0.1], -0.6)), true, 244 * MS);
         assert_eq!(g.due(true), Some(([0.4, 1.6, 0.1], -0.6)));
         // A second change while waiting moves the bar later.
         g.space_change_pending(300 * MS);
         assert_eq!(g.due(true), None, "pose from before the second change");
-        g.views(Some(([0.4, 1.6, 0.1], -0.5)), true), 300 * MS);
+        g.views(Some(([0.4, 1.6, 0.1], -0.5)), true, 300 * MS);
         assert_eq!(g.due(true), Some(([0.4, 1.6, 0.1], -0.5)));
     }
 
@@ -452,22 +452,22 @@ mod tests {
         let mut g = RecentreGate::default();
         let mut t = 0;
         while t < UNTRACKED_FALLBACK_NS {
-            g.views(Some(([0.0, 1.6, 0.0], 0.1)), false), t);
+            g.views(Some(([0.0, 1.6, 0.0], 0.1)), false, t);
             assert_eq!(g.due(true), None, "{t}");
             t += 11 * MS;
         }
-        g.views(Some(([0.0, 1.6, 0.0], 0.1)), false), t);
+        g.views(Some(([0.0, 1.6, 0.0], 0.1)), false, t);
         assert_eq!(g.due(true), Some(([0.0, 1.6, 0.0], 0.1)));
         // An invalid frame restarts the wait.
         g.views(None, false, t + 11 * MS);
-        g.views(Some(([0.0, 1.6, 0.0], 0.1)), false), t + 22 * MS);
+        g.views(Some(([0.0, 1.6, 0.0], 0.1)), false, t + 22 * MS);
         assert_eq!(g.due(true), None);
     }
 
     #[test]
     fn a_failed_recentre_gives_up_until_the_next_request() {
         let mut g = RecentreGate::default();
-        g.views(Some(([0.0, 1.6, 0.0], 0.0)), true), 0);
+        g.views(Some(([0.0, 1.6, 0.0], 0.0)), true, 0);
         assert!(g.due(true).is_some());
         g.failed();
         assert_eq!(g.due(true), None);
