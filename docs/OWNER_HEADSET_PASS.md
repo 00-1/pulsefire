@@ -107,8 +107,12 @@ Decides: the open tuning calls (Expert pip radius, TUBE_RADIUS 0.30 m, HOLD_ONSE
    - When the hook comes back, do the targets feel like the same pattern? Every other four bars is its mirror image: good, or confusing?
    - Do targets rise and fall with the tune?
    - Is Hard or Expert too dense?
+12. **Modifiers.** SONG SELECT > MOD cycles MIRROR / FADE / 1 LIFE (c8fd933). Play one song you know on Normal with FADE, then 1 LIFE.
+   - FADE: notes shrink away before their beat. Fun, or too early? (Shown until 40% of the approach, gone at 72%: `modifier::fade_visibility`.)
+   - 1 LIFE: one miss ends the run. Clear why it ended?
+   - Are the chip and the three medal icons beside the stars understandable without words?
 
-Closes: chart patterns, judge overlay, Expert pips, Hard holds/HOLD_ONSET, fast hold tracking, offset +80/refresh 120, assist (both lines), HUD depth, HUD height, worker 3 §8 pass, juice pass, target glow and mines, arena pulse, count-in, fail fade, Easy lane bias.
+Closes: run modifiers, chart patterns, judge overlay, Expert pips, Hard holds/HOLD_ONSET, fast hold tracking, offset +80/refresh 120, assist (both lines), HUD depth, HUD height, worker 3 §8 pass, juice pass, target glow and mines, arena pulse, count-in, fail fade, Easy lane bias.
 
 ## D. Menus, song select and results (10 min)
 

@@ -1900,6 +1900,14 @@ fn hud(scene: &mut Scene, s: &ScoreState, base: [f32; 3], scale: f32, pulse: f32
         let rot = math::quat_axis_angle([0.0, 0.0, 1.0], a);
         scene.push(MeshId::Cube, [mult[0] - 0.36 * k, mult[1] - 0.12 * k, mult[2]], [0.27 * k, 0.04 * k, 0.04 * k], rot, mc);
     }
+    if s.one_life && !s.no_fail {
+        // 1 LIFE: one gem where the bar would be, gone when it is spent.
+        if !s.failed {
+            let r = 0.085 * scale * (1.0 + 0.15 * pulse);
+            scene.push(MeshId::Gem, [base[0], base[1] - 1.45 * k, base[2]], [r; 3], QUAT_ID, [0.3, 1.0, 0.6, 0.9]);
+        }
+        return;
+    }
     // Life bar.
     let w = 3.6 * k;
     let life = (s.health / pulsefire_core::score::HEALTH_MAX).clamp(0.0, 1.0);
@@ -2420,6 +2428,21 @@ mod tests {
         assert!(p.finished());
         assert!(p.score.miss > 0);
         assert_eq!(p.score.combo, 0);
+    }
+
+    #[test]
+    fn one_life_shows_a_gem_until_it_is_spent_instead_of_the_bar() {
+        let count = |s: &ScoreState| {
+            let mut sc = Scene::default();
+            hud(&mut sc, s, [0.0, 1.0, -3.0], 1.0, 0.0, 0.0, 0.0);
+            (sc.lists[MeshId::Gem as usize].len(), sc.lists[MeshId::Cube as usize].len())
+        };
+        let mut s = ScoreState::new(Difficulty::Normal, false);
+        let (_, with_bar) = count(&s);
+        s.one_life = true;
+        assert_eq!(count(&s), (1, with_bar - 2));
+        s.failed = true;
+        assert_eq!(count(&s), (0, with_bar - 2));
     }
 
     #[test]

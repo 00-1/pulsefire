@@ -266,7 +266,7 @@ Song select's MOD chip cycles one optional twist for the next run:
 | --- | --- |
 | MIRROR | Left and right swapped: lanes, hand colours, hold paths, bursts. |
 | FADE | Notes shrink away between 40% and 72% of their approach, so the last 0.3-0.5 s are played from memory and the music. Hold tubes and mines stay visible, and the judge overlay is off. |
-| 1 LIFE | The first miss, mine or broken hold fails the run. Strays do not. Choosing it turns NO-FAIL off, and the other way round. |
+| 1 LIFE | The first miss, mine or broken hold fails the run. Strays do not. Choosing it turns NO-FAIL off, and the other way round. The HUD shows one gem in place of the life bar. |
 
 * Each modifier has one **medal** per song and difficulty, earned by a full-tempo clear without No-Fail or aim assist. Song select shows the chosen difficulty's three medals beside the stars (gold when earned).
 * Scores, stars and replays of modifier runs count as usual. Records keep the plain chart's hash; the replay header flags the modifier, and a MIRROR replay holds the mirrored chart's hash.

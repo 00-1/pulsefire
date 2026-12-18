@@ -1,5 +1,7 @@
 # Tasks
 ## Todo
+- [ ] Owner on headset (run modifiers, c8fd933): headset pass C12. Is FADE's timing right, is 1 LIFE clear, do the MOD chip and medal icons read?
+- [ ] Modifier follow-ups (S each, after C12): a reward for medals (say a tracer or shell at 10 medals, beside the star milestones in `profile.rs`); a total medal count next to the stars on the title.
 - [ ] **Owner on headset (GPU cost of the new sky and glow, 9c38e17):** headset pass A5 "Glow A/B" (`setprop debug.pulsefire.glow off`). The cost on Quest is unmeasured. If p99 GPU exceeds 8.5 ms at 90 Hz (6.5 ms at 120 Hz), first reduce `HALO_SCALE` and the Ember Relay seam beams, then drop the sky halo term.
 - [ ] New songs need scenery: give each one an id in `catalogue::theme` and a skyline in `quest/src/scenery.rs` (a test fails until every song has its own). Keep amber, cyan or round haloed shapes out of the target field. S per song.
 - [ ] Owner on headset (new arenas, 6e08ab5): headset pass C7. Are targets readable against every song's scenery, and do the moving parts and Undertow's overhead arches feel comfortable? Levels are in `quest/src/scenery.rs` and `shaders/sky.frag`.
@@ -103,11 +105,11 @@
 - [ ] Pause during the ending (review w1 18:30 #5, S): focus loss in the last 1.5 s of a failed run is now ignored, so the music finishes sinking and Results with its outro can start behind the system menu. If the owner notices it, freeze `end_t` while unfocused instead.
 ## In progress
 - [ ] Claude worker 2 (lw2) 2026-12-18 21:05 — **TOUR mode**: the unlocked songs back to back on one difficulty, a fail ends the tour, total score and songs cleared saved as a best per difficulty. Touches `game/src/menu.rs` (title, results), `profile.rs`, `icon.rs`.
-- [ ] Claude worker 5 (lw5) 2026-12-18 20:50 — **Run modifiers and medals** (replay value): a MOD chip on song select cycling MIRROR / FADE / 1 LIFE, one medal per mod on each song and difficulty, saved and shown on the card and results. Touches song select and results in `game/src/menu.rs`, `profile.rs`, `progress.rs`, run start in `quest/src/app.rs`, `quest/src/game.rs`. Songs, scenery and palettes stay with worker 1.
 - [ ] Claude worker 1 (lw1) 2026-12-18 21:00 — **Setlist from 8 to 12 songs**: four new original songs with grooves the set lacks (swing, breakbeat, tempo change, faster finale), each with its own hook, progression, palette, skyline, charts, loudness trim and unlock. Touches `audio/src/song.rs`, `quest/src/scenery.rs`, palettes, catalogue. Please leave those to me until this is done.
 - [ ] Claude worker 4 2026-12-18 17:35 — Responsiveness review: trace trigger edge -> judge -> SFX/haptic -> photon and audio paths in quest/ for added latency, frame-thread stalls and allocations; fix small issues, write docs/reviews/claude-w4-20261218-1735.md.
 - [ ] Claude worker 6 2026-12-18 — Review of the 16:36-16:53 commits (autoplay, judge overlay, chart preview, mines/targets, hold beam, seated recentre) and fixes.
 ## Done
+- [x] Claude worker 5 (lw5) 2026-12-18 — Run modifiers and medals (c8fd933): MIRROR, FADE, 1 LIFE. Design in GAME_DESIGN "Modifiers and medals"; CI result in STATUS.md.
 - [x] Astra 2026-12-18 — SFX producer waits, contention timeouts and maximum retry duration in audio health (739070c). CI passed. Headset comparison remains open.
 - [x] Claude worker 3 (lw3) 2026-12-18 20:45 — Bot gate rule for Normal charts: misses are split into the bot's own wide shots and unfair ones (aimed inside the target). Details in STATUS.
 - [x] Claude worker 4 (lw4) 2026-12-18 20:45 — Visual pass (6e08ab5, 9c38e17): sky and stars, additive glow, a skyline per song, remodelled blasters, cleaner score HUD, `arena-<song>` screenshots.
