@@ -9,6 +9,11 @@ A **VR rhythm shooting game for Meta Quest 3**, built native. A fully fleshed-ou
 - Full game: menus, song select, several levels/songs with charts, difficulty levels, scoring/combo/grades, progression and unlocks, settings (handedness, offsets, comfort), calibration (audio/visual offset), tutorial, saving, polish (haptics, particles, screen-space feedback, procedural SFX), performance HUD.
 - Music: only content we can legally ship — original/procedurally generated music (a built-in synth/sequencer is ideal and fits "procedural sound"), or CC0/CC-BY tracks with attribution recorded in CREDITS.md. Charts can be authored in a text format and/or auto-generated from the sequencer.
 
+## Owner rule: minimal text, no prose (18 Dec)
+- In-game text is minimal: numbers, short labels, icons and symbols. No prose, no story text, no paragraphs, no dialogue, no lore, no long tutorial text.
+- Teach by doing (show, don't tell): the tutorial uses demonstration, highlighting and feedback, not instructions to read.
+- Menus: icon-led, a word or two per item at most. Results screens: numbers and grades.
+
 ## Rules for agents
 - Work in small, reviewed steps. Keep `STATUS.md` (what exists, what works, what's verified on device vs only in CI) and `TASKS.md` (claimable task list) current. Claim a task by moving it to "In progress" with your session date before starting; push often to avoid clashes (rebase on conflicts, never force-push main).
 - **Builds and tests run in GitHub Actions** (APK artifact for arm64 Quest + desktop build/tests for logic). Keep CI green. Desktop (Linux) build of the non-XR core so logic, audio and timing can be tested headless.
