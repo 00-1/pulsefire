@@ -166,9 +166,9 @@ impl Calibration {
 
 pub fn error_text(e: &TapError) -> (String, String) {
     match e {
-        TapError::TooFewTaps { got, need } => ("NOT ENOUGH TAPS".into(), format!("GOT {got}, NEED {need}")),
-        TapError::Unsteady { mad_ms } => ("TAPS TOO UNEVEN".into(), format!("SPREAD {mad_ms:.0} MS, MAX 25")),
-        TapError::OutOfRange { median_ms } => ("OFFSET OUT OF RANGE".into(), format!("{median_ms:+.0} MS")),
+        TapError::TooFewTaps { got, need } => ("TAPS".into(), format!("{got} / {need}")),
+        TapError::Unsteady { mad_ms } => ("UNEVEN".into(), format!("{mad_ms:.0} MS > 25")),
+        TapError::OutOfRange { median_ms } => ("OFFSET".into(), format!("{median_ms:+.0} MS")),
     }
 }
 

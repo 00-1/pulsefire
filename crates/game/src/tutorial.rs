@@ -348,9 +348,11 @@ impl Tutorial {
 
     /// Stage label, progress pips and the verdict flash on a panel below
     /// the strike shell. `head`/`yaw` place it; `t` is the effects clock.
-    pub fn overlay(&self, head: Vec3, yaw: f32, t: f64, out: &mut Vec<Quad>) {
-        const LEFT: [f32; 3] = [0.10, 0.85, 1.00];
-        const RIGHT: [f32; 3] = [1.00, 0.62, 0.12];
+    /// `hands` are the player's left/right colours (SETTINGS > HAND COLOURS),
+    /// so the L/R lesson matches the targets.
+    pub fn overlay(&self, head: Vec3, yaw: f32, t: f64, hands: [[f32; 3]; 2], out: &mut Vec<Quad>) {
+        // Retry flash and used-try ticks: a warning amber, not a hand colour.
+        const WARN: [f32; 3] = [1.00, 0.62, 0.12];
         const DIM: [f32; 3] = [0.25, 0.3, 0.45];
         const WHITE: [f32; 3] = [0.9, 0.93, 1.0];
         const GOOD: [f32; 3] = [0.3, 1.0, 0.55];
@@ -373,7 +375,7 @@ impl Tutorial {
             let k = ((t - t0) / FLASH_SECS) as f32;
             let (text, c) = match v {
                 Verdict::Passed => ("OK", GOOD),
-                Verdict::Retry => ("AGAIN", RIGHT),
+                Verdict::Retry => ("AGAIN", WARN),
                 Verdict::MovedOn => ("NEXT", WHITE),
                 Verdict::Done => ("CLEAR", GOOD),
             };
@@ -382,8 +384,8 @@ impl Tutorial {
             text_quads(&pose, &l, 0.0, out);
         } else if !self.done() {
             if self.stage() == Stage::Colours {
-                text_quads(&pose, &label("L", -0.3, 0.22, px * 1.4, LEFT), 0.0, out);
-                text_quads(&pose, &label("R", 0.3, 0.22, px * 1.4, RIGHT), 0.0, out);
+                text_quads(&pose, &label("L", -0.3, 0.22, px * 1.4, hands[0]), 0.0, out);
+                text_quads(&pose, &label("R", 0.3, 0.22, px * 1.4, hands[1]), 0.0, out);
             } else {
                 text_quads(&pose, &label(self.stage().label(), 0.0, 0.22, px * 1.4, WHITE), 0.0, out);
             }
@@ -408,7 +410,7 @@ impl Tutorial {
             let x = (self.stage as f32 - (n as f32 - 1.0) / 2.0) * pitch;
             for k in 0..self.tries {
                 let p = pose.to_world(v3(x + (f32::from(k) - (f32::from(self.tries) - 1.0) / 2.0) * 0.07, -0.45, 0.0));
-                out.push(Quad { pos: [p.x, p.y, p.z], size: [0.04, 0.04, 0.02], rot: q, colour: [RIGHT[0], RIGHT[1], RIGHT[2], 0.8] });
+                out.push(Quad { pos: [p.x, p.y, p.z], size: [0.04, 0.04, 0.02], rot: q, colour: [WARN[0], WARN[1], WARN[2], 0.8] });
             }
         }
     }
@@ -526,20 +528,34 @@ mod tests {
         assert_eq!(TempoMap::constant(spec.bpm_milli).tick_to_frame(BAR, 48_000), 128_000);
     }
 
+    const HANDS: [[f32; 3]; 2] = [[0.10, 0.85, 1.00], [1.00, 0.62, 0.12]];
+
+    #[test]
+    fn colours_lesson_draws_l_and_r_in_the_chosen_hand_colours() {
+        let mut t = Tutorial::new();
+        t.stage = STAGES.iter().position(|&s| s == Stage::Colours).expect("colours stage");
+        let (mag, grn) = ([1.00, 0.25, 0.85], [0.20, 0.95, 0.40]);
+        let mut q = Vec::new();
+        t.overlay(v3(0.0, 1.6, 0.0), 0.0, 0.0, [mag, grn], &mut q);
+        let has = |c: [f32; 3]| q.iter().any(|q| q.colour == [c[0], c[1], c[2], 1.0]);
+        assert!(has(mag) && has(grn), "L/R follow HAND COLOURS");
+        assert!(!has(HANDS[0]), "no default cyan left over");
+    }
+
     #[test]
     fn overlay_draws_label_pips_and_flash() {
         let mut t = Tutorial::new();
         let head = v3(0.0, 1.6, 0.0);
         let mut q = Vec::new();
-        t.overlay(head, 0.0, 0.0, &mut q);
+        t.overlay(head, 0.0, 0.0, HANDS, &mut q);
         assert!(q.len() > STAGES.len());
         assert!(q.iter().all(|q| q.pos[2] < -6.0 && q.pos[1] < 0.5), "panel sits low and ahead");
         let idle = ScoreState::new(Difficulty::Easy, true);
         t.finish(&idle, 10.0);
         let mut a = Vec::new();
-        t.overlay(head, 0.0, 10.1, &mut a);
+        t.overlay(head, 0.0, 10.1, HANDS, &mut a);
         let mut b = Vec::new();
-        t.overlay(head, 0.0, 10.0 + FLASH_SECS + 0.1, &mut b);
+        t.overlay(head, 0.0, 10.0 + FLASH_SECS + 0.1, HANDS, &mut b);
         // AGAIN (amber text) replaces the label, then the white label returns.
         let amber = [1.0, 0.62, 0.12, 1.0];
         let white = [0.9, 0.93, 1.0, 1.0];

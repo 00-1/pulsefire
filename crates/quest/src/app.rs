@@ -1079,7 +1079,7 @@ impl App {
                 }
                 if let (Some(tut), Screen::Playing) = (&r.tutorial, self.fe.screen()) {
                     self.quads.clear();
-                    tut.overlay(r.play.judge.arena.head, 0.0, input.t, &mut self.quads);
+                    tut.overlay(r.play.judge.arena.head, 0.0, input.t, r.play.view.hands, &mut self.quads);
                     for q in &self.quads {
                         scene.push(MeshId::Cube, q.pos, q.size, q.rot, q.colour);
                     }

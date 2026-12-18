@@ -186,6 +186,9 @@ pub struct FrontEnd {
     dirty: bool,
     hover: [Option<usize>; 2],
     pointer: [Option<(Vec3, Vec3, bool)>; 2],
+    /// Hand that last pulled its trigger in a menu; None = the dominant
+    /// hand (GAME_DESIGN §7 Menus: one laser, dominant hand first).
+    active: Option<usize>,
     focus: Option<usize>,
     stick_armed: bool,
     flash: Option<(Act, f64)>,
@@ -322,6 +325,7 @@ impl FrontEnd {
             dirty: true,
             hover: [None; 2],
             pointer: [None; 2],
+            active: None,
             focus: None,
             stick_armed: true,
             flash: None,
@@ -651,7 +655,9 @@ impl FrontEnd {
             }
         }
 
-        // Pointers and hover.
+        // Pointers and hover. Both hands hover (either trigger can select),
+        // but only the pointing hand draws a laser and gets hover ticks.
+        let pointing = self.pointing_hand(&input);
         for h in 0..2 {
             let prev = self.hover[h];
             self.hover[h] = None;
@@ -663,13 +669,14 @@ impl FrontEnd {
                     let b = self.layout.button_at(x, y);
                     self.hover[h] = b;
                     self.pointer[h] = Some((ray.origin, ray.origin + dir * d, b.is_some()));
-                    if b.is_some() && b != prev && self.layout.buttons[b.unwrap()].enabled {
+                    if h == pointing && b.is_some() && b != prev && self.layout.buttons[b.unwrap()].enabled {
                         cmds.push(Command::Feedback { hand: Some(hand_of(h)), kind: Feedback::Hover });
                     }
                 }
                 _ => self.pointer[h] = Some((ray.origin, ray.origin + dir * LASER_LEN, false)),
             }
         }
+        self.pointer[1 - pointing] = None;
 
         // Trigger presses, with auto-repeat for +/- buttons.
         for h in 0..2 {
@@ -679,6 +686,9 @@ impl FrontEnd {
             }
             if input.trigger_down[h] {
                 self.repeat[h] = None;
+                if input.rays[h].is_some() {
+                    self.active = Some(h);
+                }
                 if let Some(i) = self.hover[h] {
                     let b = &self.layout.buttons[i];
                     let act = b.act;
@@ -777,7 +787,21 @@ impl FrontEnd {
         self.go(Screen::Playing, cmds);
     }
 
+    /// The hand whose laser is drawn: the last to pull its trigger, else
+    /// the dominant hand; the other hand when that one has no ray.
+    fn pointing_hand(&self, input: &MenuInput) -> usize {
+        let h = self.active.unwrap_or(match self.profile.settings.dominant_hand() {
+            Hand::Left => 0,
+            Hand::Right => 1,
+        });
+        if input.rays[h].is_none() && input.rays[1 - h].is_some() { 1 - h } else { h }
+    }
+
     fn change_setting(&mut self, k: Key, dir: i32, cmds: &mut Vec<Command>) {
+        if k == Key::DominantHand {
+            // Show the change at once: the laser moves to the new hand.
+            self.active = None;
+        }
         let before = self.profile.settings.get(k);
         let unlocked = |p: &Profile, v: i32| match k {
             Key::TracerColour => progress::tracer_unlocked(p, v as usize),
@@ -1049,7 +1073,6 @@ impl FrontEnd {
     fn title_layout(&self) -> Layout<Act> {
         let mut l = Layout::new(1.4, 0.95);
         l.label("PULSEFIRE", 0.0, 0.40, ui::TITLE_PX, Align::Centre, ui::ACCENT);
-        l.label("SHOOT TO THE BEAT", 0.0, 0.21, ui::BODY_PX, Align::Centre, ui::DIM);
         let has_tut = self.songs.iter().any(|s| s.tutorial);
         let tut = if self.profile.tutorial_done { "TUTORIAL  *" } else { "TUTORIAL" };
         // Offered once (GAME_DESIGN §7): highlighted until done, after calibration.
@@ -1075,7 +1098,7 @@ impl FrontEnd {
             let ready = self.audio_fault == AudioFault::Off;
             l.button(Act::RetryAudio, Rect::new(0.5, 0.06, 0.36, 0.06), "NO AUDIO", ready, ButtonLook::Selected);
         }
-        l.label("TRIGGER SELECT   B/Y BACK", 0.66, -0.38, ui::SMALL_PX, Align::Right, ui::DIM);
+        l.label("B/Y BACK", 0.66, -0.38, ui::SMALL_PX, Align::Right, ui::DIM);
         l
     }
 
@@ -1099,7 +1122,7 @@ impl FrontEnd {
             l.label(format!("* {} / 12", p.song_stars(s.id)), 0.0, 0.10, ui::BODY_PX, Align::Centre, ui::GOLD);
         } else {
             let need = s.unlock_stars - p.total_stars();
-            l.label(format!("@ LOCKED: {need} MORE * NEEDED"), 0.0, 0.10, ui::BODY_PX, Align::Centre, ui::WARN);
+            l.label(format!("@  {need} *"), 0.0, 0.10, ui::BODY_PX, Align::Centre, ui::WARN);
         }
         for (i, d) in Difficulty::ALL.into_iter().enumerate() {
             let x = -0.48 + 0.32 * i as f32;
@@ -1150,7 +1173,7 @@ impl FrontEnd {
         l.button(Act::Start, Rect::new(0.545, -0.305, 0.47, 0.13), play, can_play, ButtonLook::Primary);
         l.button(Act::Back, Rect::new(-0.62, -0.435, 0.26, 0.07), "BACK", true, ButtonLook::Normal);
         if self.route_prompt() {
-            l.label("NEW AUDIO: CALIBRATE", 0.0, -0.435 + 0.023, ui::SMALL_PX, Align::Centre, ui::WARN);
+            l.label("NEW AUDIO", 0.0, -0.435 + 0.023, ui::SMALL_PX, Align::Centre, ui::WARN);
         }
         if self.best_replay_saved() {
             l.button(Act::WatchBest, Rect::new(0.58, -0.435, 0.34, 0.07), "REPLAY", true, ButtonLook::Normal);
@@ -1233,9 +1256,6 @@ impl FrontEnd {
                 l.button(Act::RetryAudio, Rect::new(0.38, -0.11, 0.5, 0.1), "RETRY", ready, ButtonLook::Selected);
             }
         }
-        // Section practice resumes at the loop's count-in.
-        let hint = if self.current_section.is_some() { "RESUME: LOOP START" } else { "RESUME -4 BEATS" };
-        l.label(hint, cx, -0.32, ui::SMALL_PX, Align::Centre, ui::DIM);
         l
     }
 
@@ -1290,22 +1310,22 @@ impl FrontEnd {
             news.push(format!("+{} *  TOTAL {}", prog.stars_gained, self.profile.total_stars()));
         }
         for &i in &prog.songs_unlocked {
-            news.push(format!("UNLOCKED: {}", self.songs[i].title.to_uppercase()));
+            news.push(format!("+ {}", self.songs[i].title.to_uppercase()));
         }
         if prog.expert_unlocked {
-            news.push(format!("EXPERT UNLOCKED: {}", s.title.to_uppercase()));
+            news.push("+ EXPERT".to_string());
         }
         for &i in &prog.tracers_unlocked {
-            news.push(format!("NEW TRACER COLOUR: {}", TRACER_COLOURS[i].0));
+            news.push(format!("+ TRACER {}", TRACER_COLOURS[i].0));
         }
         for &i in &prog.shells_unlocked {
-            news.push(format!("NEW SHELL: {}", SHELLS[i].0));
+            news.push(format!("+ SHELL {}", SHELLS[i].0));
         }
         for &i in &prog.arenas_unlocked {
-            news.push(format!("NEW ARENA: {}", ARENAS[i].0));
+            news.push(format!("+ ARENA {}", ARENAS[i].0));
         }
         if prog.pure_unlocked {
-            news.push(format!("NEW ARENA: PURE {}", s.title.to_uppercase()));
+            news.push("+ ARENA PURE".to_string());
         }
         for n in news.iter().take(3) {
             l.label(n.as_str(), 0.0, y, ui::SMALL_PX, Align::Centre, ui::GOLD);
@@ -1313,9 +1333,9 @@ impl FrontEnd {
         }
         if let Some(h) = r.offset_hint() {
             let text = if self.offset_applied {
-                format!("INPUT OFFSET NOW {:+} MS", self.profile.settings.get(Key::InputOffset))
+                format!("OFFSET {:+} MS  OK", self.profile.settings.get(Key::InputOffset))
             } else {
-                format!("SET INPUT OFFSET {h:+} MS")
+                format!("OFFSET {h:+} MS")
             };
             l.button(Act::ApplyOffset, Rect::new(0.0, -0.417, 1.24, 0.06), text, !self.offset_applied, ButtonLook::Normal);
         }
@@ -1750,8 +1770,8 @@ mod tests {
         d.frame(MenuInput::default());
         let l = d.fe.layout();
         let texts: Vec<&str> = l.labels.iter().map(|x| x.text.as_str()).collect();
-        assert!(texts.contains(&"NEW ARENA: DUSK"), "{texts:?}");
-        assert!(texts.contains(&"NEW ARENA: PURE COPPER CIRCUIT"), "{texts:?}");
+        assert!(texts.contains(&"+ ARENA DUSK"), "{texts:?}");
+        assert!(texts.contains(&"+ ARENA PURE"), "{texts:?}");
         assert_no_collisions(l, "results with unlocks");
     }
 
@@ -1897,7 +1917,7 @@ mod tests {
         d.frame(MenuInput::default());
         assert!(d.fe.layout().labels.iter().any(|l| l.text == "NEW AUDIO"));
         d.click(Act::Play);
-        assert!(d.fe.layout().labels.iter().any(|l| l.text == "NEW AUDIO: CALIBRATE"));
+        assert!(d.fe.layout().labels.iter().any(|l| l.text == "NEW AUDIO"));
         d.click(Act::Back);
         // Unknown routes change nothing.
         d.fe.set_audio_route(None, &mut d.cmds);
@@ -2073,7 +2093,7 @@ mod tests {
         run_step(&mut d, 0, 60);
         let l = d.fe.layout();
         assert!(l.find(Act::CalAccept).is_none());
-        assert!(l.labels.iter().any(|x| x.text == "TAPS TOO UNEVEN"), "{:?}", l.labels);
+        assert!(l.labels.iter().any(|x| x.text == "UNEVEN"), "{:?}", l.labels);
         d.click(Act::CalRetry);
         assert!(d.fe.calibration_running());
         d.cmds.clear();
@@ -2181,7 +2201,6 @@ mod tests {
         d.fe.pause(&mut d.cmds);
         d.frame(MenuInput::default());
         assert!(d.fe.layout().labels.iter().any(|t| t.text.ends_with(&format!("X0.90 {}", secs[2].label))));
-        assert!(d.fe.layout().labels.iter().any(|t| t.text == "RESUME: LOOP START"));
         d.click(Act::Restart);
         assert!(d.take().iter().any(|c| matches!(c, Command::StartSong { section: Some(2), .. })));
         d.fe.pause(&mut d.cmds);
@@ -2300,6 +2319,38 @@ mod tests {
         d.fe.song_finished(run(0, Difficulty::Easy, Grade::F, 0, true), &mut d.cmds);
         assert!(d.fe.profile.tutorial_done);
         assert_eq!(d.fe.profile.total_stars(), 0);
+    }
+
+    #[test]
+    fn one_laser_from_the_last_trigger_hand_and_dominant_hand_first() {
+        let mut d = Driver::new();
+        let ray = d.ray_at(Act::Settings);
+        let both = |down: [bool; 2]| MenuInput { rays: [Some(ray), Some(ray)], trigger_down: down, trigger_held: down, ..Default::default() };
+        let lasers = |d: &Driver| d.fe.pointers().map(|p| p.is_some());
+        let hovers = |c: &[Command]| c.iter().filter_map(|c| match c {
+            Command::Feedback { hand, kind: Feedback::Hover } => *hand,
+            _ => None,
+        }).collect::<Vec<_>>();
+        d.cmds.clear();
+        d.frame(both([false; 2]));
+        assert_eq!(lasers(&d), [false, true], "default dominant hand is right");
+        assert_eq!(hovers(&d.cmds), vec![Hand::Right], "hover tick only on the pointing hand");
+        // The left trigger selects too, and the laser moves to that hand.
+        d.frame(both([true, false]));
+        assert_eq!(d.fe.screen(), Screen::Settings);
+        d.frame(both([false; 2]));
+        assert_eq!(lasers(&d), [true, false]);
+        // An untracked pointing hand hands the laser to the other one.
+        d.frame(MenuInput { rays: [None, Some(ray)], ..Default::default() });
+        assert_eq!(lasers(&d), [false, true]);
+        // DOMINANT HAND = LEFT: the laser goes there at once and is the default.
+        d.click(Act::Dec(Key::DominantHand));
+        assert_eq!(d.fe.profile.settings.dominant_hand(), Hand::Left);
+        d.frame(both([false; 2]));
+        assert_eq!(lasers(&d), [true, false]);
+        let mut fresh = FrontEnd::new(d.fe.profile.clone(), songs());
+        fresh.update(0.0, HEAD, 0.0, &both([false; 2]), &mut Vec::new());
+        assert_eq!(fresh.pointers().map(|p| p.is_some()), [true, false]);
     }
 
     #[test]

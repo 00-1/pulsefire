@@ -91,6 +91,9 @@ const MAX_PARTICLES: usize = 512;
 const PARTICLES_PER_HIT: usize = 22;
 /// The approach ring closes onto the target over this many seconds.
 const RING_SECS: f32 = 0.6;
+/// Fail (GAME_DESIGN §4): live targets and hold tubes shrink and dim to
+/// nothing over this long, inside the 1.5 s music sweep before results.
+pub const DISSOLVE_SECS: f64 = 0.8;
 
 // Shell spring (GAME_DESIGN §8): a shot that passes near a live target knocks
 // its visual shell 6 cm along the impact; it springs back (ω = 60 rad/s,
@@ -425,6 +428,8 @@ pub struct Play {
     combo_swell: f64,
     combo_break: f64,
     mine_hit: f64,
+    /// Display-clock seconds the run failed at (health reached 0).
+    fail_t: Option<f64>,
     pub(crate) milestone_key: u32,
     /// Wrong-hand demo: bit 0 the first Left target done, bit 1 the first Right.
     demo_fired: u8,
@@ -460,6 +465,7 @@ impl Play {
             combo_swell: f64::MIN,
             combo_break: f64::MIN,
             mine_hit: f64::MIN,
+            fail_t: None,
             milestone_key: SfxCmd::milestone_key(&chart.song),
             demo_fired: 0,
             demo_shot: None,
@@ -687,6 +693,9 @@ impl Play {
             let o = self.outcomes[i];
             let combo = self.score.combo;
             self.score.apply(&o);
+            if self.score.failed && self.fail_t.is_none() {
+                self.fail_t = Some(t);
+            }
             if matches!(o.judgement, Judgement::Perfect | Judgement::Great | Judgement::Good)
                 && matches!(o.part, Part::Note | Part::TwinHalf | Part::Pip(_))
             {
@@ -955,6 +964,18 @@ impl Play {
         &self.outcomes
     }
 
+    /// Size/glow factor for live targets and hold tubes at display time `t`:
+    /// 1 until the run fails, then easing to 0 over [`DISSOLVE_SECS`].
+    fn live_scale(&self, t: f64) -> f32 {
+        match self.fail_t {
+            None => 1.0,
+            Some(f) => {
+                let k = (1.0 - (t - f) / DISSOLVE_SECS).clamp(0.0, 1.0) as f32;
+                k * k
+            }
+        }
+    }
+
     /// Fill `scene` for song frame `frame` (at the predicted display time),
     /// display-clock seconds `t`, musical `beat` (for pulses) and hand poses.
     pub fn build_scene(&self, frame: i64, t: f64, beat: f64, hands: &[HandPose; 2], scene: &mut Scene) {
@@ -967,7 +988,11 @@ impl Play {
         // Targets, back to front is unnecessary (opaque + depth test).
         let rate = self.rate as f32;
         let r = self.judge.radius;
+        let live = self.live_scale(t);
         for i in self.judge.visible_range(frame) {
+            if live <= 0.0 {
+                break;
+            }
             if self.judge.state(i) != TargetState::Pending {
                 continue;
             }
@@ -986,9 +1011,9 @@ impl Play {
                     c = FIZZLE;
                 }
             }
-            let glow = 0.45 + 0.55 * near * near;
+            let glow = (0.45 + 0.55 * near * near) * live;
             let spin = math::quat_axis_angle([0.3, 1.0, 0.2], (t as f32) * 1.3 + tg.id as f32);
-            let size = r * 0.85 * tg.radius_scale;
+            let size = r * 0.85 * tg.radius_scale * live;
             // Twin: a faint bar joins the two halves.
             if let Role::TwinHalf { partner } = tg.role {
                 if partner > i && self.judge.state(partner) == TargetState::Pending {
@@ -1042,7 +1067,9 @@ impl Play {
             }
         }
 
-        self.hold_scene(frame, t, scene);
+        if live > 0.0 {
+            self.hold_scene(frame, t, live, scene);
+        }
 
         for tr in &self.tracers {
             let age = ((t - tr.t0) / TRACER_SECS) as f32;
@@ -1140,7 +1167,8 @@ impl Play {
 impl Play {
     /// Sustain beams: a tube along each upcoming or active hold's path on
     /// the strike shell, an end node, and the cursor the ray must follow.
-    fn hold_scene(&self, frame: i64, t: f64, scene: &mut Scene) {
+    /// `live` (1 to 0) shrinks and dims the tubes while a failed run dissolves.
+    fn hold_scene(&self, frame: i64, t: f64, live: f32, scene: &mut Scene) {
         const STEPS: usize = 12;
         let approach = self.judge.approach_frames();
         for h in self.judge.holds() {
@@ -1155,22 +1183,23 @@ impl Play {
                 }
                 _ => continue,
             };
+            let bright = bright * live;
             let mut prev = a(self.judge.hold_point(h, from_u));
             for k in 1..=STEPS {
                 let u = from_u + (1.0 - from_u) * k as f32 / STEPS as f32;
                 let p = a(self.judge.hold_point(h, u));
-                line(scene, prev, p, 0.06, [colour[0], colour[1], colour[2], bright]);
+                line(scene, prev, p, 0.06 * live, [colour[0], colour[1], colour[2], bright]);
                 prev = p;
             }
             let end = a(self.judge.hold_point(h, 1.0));
-            let s = self.judge.radius * 0.35;
+            let s = self.judge.radius * 0.35 * live;
             scene.push(MeshId::Gem, end, [s; 3], QUAT_ID, [colour[0], colour[1], colour[2], bright]);
             if let HoldState::Active { .. } = h.state {
                 let c = a(self.judge.hold_cursor(h, frame));
                 let wob = 1.0 + 0.08 * ((t * 18.0).sin() as f32);
-                let s = self.judge.tube_radius() * 0.8 * wob;
+                let s = self.judge.tube_radius() * 0.8 * wob * live;
                 let spin = math::quat_axis_angle([0.0, 1.0, 0.0], t as f32 * 4.0);
-                scene.push(MeshId::Gem, c, [s; 3], spin, [colour[0], colour[1], colour[2], 1.0]);
+                scene.push(MeshId::Gem, c, [s; 3], spin, [colour[0], colour[1], colour[2], live]);
             }
             if let (HoldState::Waiting, Some(Demo::HoldPath)) = (h.state, self.view.demo) {
                 // Ghost bead with a short trail, on the hold's own clock: it
@@ -1725,6 +1754,39 @@ mod tests {
         assert!(p.finished());
         assert!(p.score.miss > 0);
         assert_eq!(p.score.combo, 0);
+    }
+
+    #[test]
+    fn a_failed_run_dissolves_its_targets_and_holds() {
+        let hands = [HandPose { pos: [0.2, 1.3, -0.3], rot: QUAT_ID, valid: true }; 2];
+        let mut p = play();
+        let mut cues = Vec::new();
+        let mut f = -48_000;
+        while !p.score.failed {
+            assert!(f < p.judge.targets().last().unwrap().frame, "missing everything fails Normal");
+            p.update(f, f as f64 / RATE as f64, &mut cues);
+            f += 48_000 / 90;
+        }
+        let t0 = p.fail_t.expect("fail time recorded");
+        let shells = |p: &Play, t: f64| {
+            let mut sc = Scene::default();
+            p.build_scene(f, t, 0.0, &hands, &mut sc);
+            let live: Vec<[f32; 3]> = p
+                .judge
+                .visible_range(f)
+                .filter(|&i| p.judge.state(i) == TargetState::Pending)
+                .map(|i| a(p.judge.position(&p.judge.targets()[i], f)))
+                .collect();
+            let at = |x: &Instance| live.iter().any(|q| (0..3).all(|k| (x.pos[k] - q[k]).abs() < 1e-3));
+            let n = [MeshId::Gem, MeshId::Spike, MeshId::Cube].iter().map(|&m| sc.lists[m as usize].iter().filter(|x| at(x)).count()).sum::<usize>();
+            (live.len(), n)
+        };
+        let (pending, drawn) = shells(&p, t0);
+        assert!(pending > 0 && drawn >= pending, "targets still drawn at the fail ({pending}, {drawn})");
+        let (_, half) = shells(&p, t0 + DISSOLVE_SECS * 0.5);
+        assert!(half >= pending, "still dissolving");
+        assert_eq!(shells(&p, t0 + DISSOLVE_SECS + 0.01).1, 0, "gone before results");
+        assert!(DISSOLVE_SECS < 1.5, "inside the fail sweep");
     }
 
     #[test]
