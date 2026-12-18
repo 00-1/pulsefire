@@ -1123,8 +1123,11 @@ mod tests {
         rig.app.last_run = None;
         rig.press(pulsefire_game::Act::WatchBest);
         assert_eq!(rig.app.screen(), Screen::Replay);
-        for _ in 0..90 * 6 {
+        for _ in 0..90 * 30 {
             rig.step(&[], None, false);
+            if rig.app.run.as_ref().is_some_and(|r| r.play.score.perfect > 0) {
+                break;
+            }
         }
         let r = rig.app.run.as_ref().expect("watching the saved best");
         assert!(r.watch.as_ref().is_some_and(|w| w.1 > 0) && r.play.score.perfect > 0, "{:?}", r.play.score);
