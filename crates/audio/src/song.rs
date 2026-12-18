@@ -628,7 +628,7 @@ impl Song {
             let room = self.end_tick().saturating_sub(tick + BEAT);
             let dur = ev.len.min(2 * BAR).min(room) / HOLD_TICK * HOLD_TICK;
             let end = tick + dur;
-            if dur < BEAT || holds.last().map_or(false, |&(_, e)| e > tick) {
+            if dur < BEAT || holds.last().map_or(false, |&(_, e)| e + BEAT / 2 >= tick) {
                 continue;
             }
             let busy = |k: NoteKind| notes.iter().any(|n| n.tick > tick && n.tick <= end + BEAT / 2 && n.kind == k);
@@ -952,7 +952,7 @@ mod tests {
                 }
                 assert!(holds.len() <= sr.max_holds, "{} {d:?}", spec.id);
                 for w in holds.windows(2) {
-                    assert!(w[1].0 >= w[0].1, "{} {d:?}: overlapping holds", spec.id);
+                    assert!(w[1].0 > w[0].1 + BEAT / 2, "{} {d:?}: overlapping holds", spec.id);
                 }
                 for &(a, e, k) in &holds {
                     for n in c.notes.iter().filter(|n| n.tick > a && n.tick <= e + BEAT / 2) {
@@ -1017,7 +1017,9 @@ mod tests {
                     }
                     assert!(hi - lo + 1 <= r.per_2s, "{} {d:?}: density at {:.2}s", spec.id, secs[hi]);
                 }
-                let coloured = real.iter().filter(|n| n.kind != NoteKind::Any).count() as f32 / real.len() as f32;
+                // Share over plain taps: twins and mixed bursts are hand-neutral by design.
+                let taps: Vec<&&Note> = real.iter().filter(|n| n.shape == Shape::Tap).collect();
+                let coloured = taps.iter().filter(|n| n.kind != NoteKind::Any).count() as f32 / taps.len() as f32;
                 assert!((coloured - r.coloured).abs() < 0.2, "{} {d:?}: coloured share {coloured}", spec.id);
                 let mines = c.notes.len() - real.len();
                 if r.mine_chance == 0.0 {
