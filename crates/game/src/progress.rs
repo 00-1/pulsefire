@@ -2,7 +2,7 @@
 //! (GAME_DESIGN §7 "Progression and unlocks").
 
 use crate::profile::{Profile, Record, TRACER_COLOURS};
-use pulsefire_core::chart::{Chart, Difficulty, NoteKind};
+use pulsefire_core::chart::{Chart, Difficulty, NoteKind, Shape};
 use pulsefire_core::score::{Grade, ScoreState};
 
 /// What the front end needs to know about a song. The host builds this list
@@ -33,7 +33,8 @@ pub fn hist_bin(ms: f64) -> usize {
 /// Shootable notes and density of one chart, for the song cards.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ChartStats {
-    /// Notes to shoot (taps, hold heads, twin halves, burst pips); not mines.
+    /// Shots the chart asks for: taps and hold heads 1, twins 2, bursts
+    /// 1 + pips. Mines are not counted.
     pub notes: u32,
     pub mines: u32,
     /// Shootable notes per second between the first and last note.
@@ -47,9 +48,14 @@ impl ChartStats {
             if n.kind == NoteKind::Mine {
                 mines += 1;
             } else {
-                notes += 1;
+                let (shots, end) = match n.shape {
+                    Shape::Twin { .. } => (2, n.tick),
+                    Shape::Burst { n: pips, step, .. } => (1 + u32::from(pips), n.tick + u64::from(pips) * step),
+                    Shape::Tap | Shape::Hold { .. } => (1, n.tick),
+                };
+                notes += shots;
                 first = first.min(n.tick);
-                last = last.max(n.tick);
+                last = last.max(end);
             }
         }
         if notes == 0 {
@@ -380,9 +386,9 @@ pub(crate) mod tests {
                 let st = ChartStats::of(&c);
                 let mines = c.notes.iter().filter(|n| n.kind == NoteKind::Mine).count() as u32;
                 assert_eq!(st.mines, mines);
-                assert_eq!(st.notes + st.mines, c.notes.len() as u32);
+                assert!(st.notes + st.mines >= c.notes.len() as u32);
                 assert!(st.nps > 0.3 && st.nps < 12.0, "{} {d:?}: {}", spec.id, st.nps);
-                assert!(st.nps >= last, "{}: density rises with difficulty", spec.id);
+                assert!(st.nps >= last, "{} {d:?}: density {} after {last}", spec.id, st.nps);
                 last = st.nps;
             }
         }
