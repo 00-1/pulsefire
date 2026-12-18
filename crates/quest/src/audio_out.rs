@@ -20,6 +20,7 @@ use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
 
+use crate::perf::CallbackStats;
 use crate::transport::{Deck, Request, Transport};
 use ndk::audio::{
     AudioCallbackResult, AudioContentType, AudioDirection, AudioFormat, AudioPerformanceMode,
@@ -39,6 +40,8 @@ static NEXT_EPOCH: AtomicU32 = AtomicU32::new(1);
 struct Shared {
     epoch: u32,
     disconnected: AtomicBool,
+    /// Data callback render durations (written by the callback).
+    callback: CallbackStats,
 }
 
 pub struct AudioOut {
@@ -74,8 +77,10 @@ impl AudioOut {
         let shared = Arc::new(Shared {
             epoch: NEXT_EPOCH.fetch_add(1, Ordering::Relaxed),
             disconnected: AtomicBool::new(false),
+            callback: CallbackStats::default(),
         });
         let err_shared = shared.clone();
+        let cb_shared = shared.clone();
 
         let stream = AudioStreamBuilder::new()
             .map_err(|e| format!("AAudio builder: {e:?}"))?
@@ -90,7 +95,10 @@ impl AudioOut {
             .data_callback(Box::new(move |_s, data, frames| {
                 // SAFETY: AAudio hands us `frames` interleaved stereo f32 frames.
                 let out = unsafe { std::slice::from_raw_parts_mut(data as *mut f32, frames as usize * 2) };
+                let t0 = mono_now_ns();
                 deck.render(out);
+                let budget = i64::from(frames) * 1_000_000_000 / i64::from(RATE);
+                cb_shared.callback.record(mono_now_ns() - t0, budget);
                 AudioCallbackResult::Continue
             }))
             .error_callback(Box::new(move |_s, e| {
@@ -210,6 +218,7 @@ impl AudioOut {
             sfx_dropped: self.queue.dropped(),
             latency_ms,
             anchor_age_ms: anchor_ns.map(|ns| (now - ns) as f32 / 1e6),
+            callback: self.shared.callback.take(),
         }
     }
 }

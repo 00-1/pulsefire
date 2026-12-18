@@ -79,6 +79,82 @@ pub struct AudioFacts {
     pub latency_ms: Option<f32>,
     /// Age of the presentation anchor when sampled.
     pub anchor_age_ms: Option<f32>,
+    /// Data callback durations since the last sample.
+    pub callback: CallbackSnap,
+}
+
+/// Bin width of the callback-duration histogram.
+const CB_BIN_NS: i64 = 25_000;
+/// 25 µs bins up to 5 ms; the last bin collects everything slower.
+const CB_BINS: usize = 200;
+
+/// Lock-free AAudio data-callback timing: the callback records how long
+/// each render took (wait-free, no allocation), the control thread takes
+/// a p99/max summary once per second and resets the histogram.
+pub struct CallbackStats {
+    bins: [std::sync::atomic::AtomicU32; CB_BINS],
+    max_ns: std::sync::atomic::AtomicI64,
+    over: std::sync::atomic::AtomicU32,
+}
+
+/// One sampling period of callback timing.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct CallbackSnap {
+    pub n: u32,
+    /// Nearest-rank p99 (upper edge of its 25 µs bin) and exact max, ms.
+    pub p99_ms: f32,
+    pub max_ms: f32,
+    /// Callbacks that took longer than their own buffer's playback time.
+    pub over_budget: u32,
+}
+
+impl Default for CallbackStats {
+    fn default() -> Self {
+        CallbackStats {
+            bins: std::array::from_fn(|_| std::sync::atomic::AtomicU32::new(0)),
+            max_ns: std::sync::atomic::AtomicI64::new(0),
+            over: std::sync::atomic::AtomicU32::new(0),
+        }
+    }
+}
+
+impl CallbackStats {
+    /// Audio thread: one callback took `ns` to render `budget_ns` of audio.
+    pub fn record(&self, ns: i64, budget_ns: i64) {
+        use std::sync::atomic::Ordering::Relaxed;
+        let bin = ((ns.max(0) / CB_BIN_NS) as usize).min(CB_BINS - 1);
+        self.bins[bin].fetch_add(1, Relaxed);
+        self.max_ns.fetch_max(ns, Relaxed);
+        if ns > budget_ns {
+            self.over.fetch_add(1, Relaxed);
+        }
+    }
+
+    /// Control thread: summarise and reset (a callback racing the reset
+    /// lands in one period or the next, never lost twice).
+    pub fn take(&self) -> CallbackSnap {
+        use std::sync::atomic::Ordering::Relaxed;
+        let counts: [u32; CB_BINS] = std::array::from_fn(|i| self.bins[i].swap(0, Relaxed));
+        let max_ns = self.max_ns.swap(0, Relaxed);
+        let over_budget = self.over.swap(0, Relaxed);
+        let n: u32 = counts.iter().sum();
+        if n == 0 {
+            return CallbackSnap::default();
+        }
+        let rank = ((n as f32 * 0.99).ceil() as u32).max(1);
+        let mut seen = 0;
+        let mut p99_bin = CB_BINS - 1;
+        for (i, &c) in counts.iter().enumerate() {
+            seen += c;
+            if seen >= rank {
+                p99_bin = i;
+                break;
+            }
+        }
+        let max_ms = max_ns as f32 / 1e6;
+        let p99_ms = (((p99_bin + 1) as i64 * CB_BIN_NS) as f32 / 1e6).min(max_ms);
+        CallbackSnap { n, p99_ms, max_ms, over_budget }
+    }
 }
 
 /// One second's summary.
@@ -277,7 +353,7 @@ impl Snapshot {
         );
         match &self.audio {
             Some(a) => s.push_str(&format!(
-                " | audio {} burst {} buf {} {} xruns {} sfxdrop {} lat {} anchor {}",
+                " | audio {} burst {} buf {} {} xruns {} sfxdrop {} lat {} anchor {} cb p99 {:.2} max {:.2}ms over {}",
                 a.rate,
                 a.burst,
                 a.buffer,
@@ -286,6 +362,9 @@ impl Snapshot {
                 a.sfx_dropped,
                 opt_ms(a.latency_ms),
                 opt_ms(a.anchor_age_ms),
+                a.callback.p99_ms,
+                a.callback.max_ms,
+                a.callback.over_budget,
             )),
             None => s.push_str(" | audio off"),
         }
@@ -441,6 +520,7 @@ mod tests {
             sfx_dropped: 0,
             latency_ms: Some(9.5),
             anchor_age_ms: Some(2.0),
+            callback: CallbackSnap { n: 500, p99_ms: 0.15, max_ms: 0.4, over_budget: 0 },
         };
         let s = *perf.tick(Some(audio));
         let line = s.log_line();
@@ -448,6 +528,7 @@ mod tests {
         assert!(line.contains("edge->display p50 25.0"), "{line}");
         assert!(line.contains("gpu p50 6.40"), "{line}");
         assert!(line.contains("excl") && line.contains("err mean -7.0"), "{line}");
+        assert!(line.contains("cb p99 0.15 max 0.40ms over 0"), "{line}");
         assert!(line.contains("edge->sync p50 4.0") && line.contains("fov 2"), "{line}");
         assert!(line.contains("notif cpu 0 gpu 25"), "{line}");
         assert!(s.hud_rows()[2].starts_with("TAP>APP 4 EYE 25/25"), "{:?}", s.hud_rows());
@@ -459,5 +540,29 @@ mod tests {
                 assert!(c == ' ' || ink, "{c:?} has no glyph in {row}");
             }
         }
+    }
+
+    #[test]
+    fn callback_stats_p99_max_over_budget_and_reset() {
+        let cb = CallbackStats::default();
+        // 990 fast callbacks (0.1 ms), 10 slow ones (1.2 ms), one 9 ms outlier.
+        for _ in 0..990 {
+            cb.record(100_000, 2_000_000);
+        }
+        for _ in 0..10 {
+            cb.record(1_200_000, 2_000_000);
+        }
+        cb.record(9_000_000, 2_000_000);
+        let s = cb.take();
+        assert_eq!(s.n, 1001);
+        assert_eq!(s.over_budget, 1);
+        assert!((s.max_ms - 9.0).abs() < 1e-4, "{s:?}");
+        // Rank 991 of 1001 falls in the slow bin [1.200, 1.225) ms.
+        assert!((s.p99_ms - 1.225).abs() < 1e-4, "{s:?}");
+        assert_eq!(cb.take(), CallbackSnap::default());
+        cb.record(10_000, 2_000_000);
+        let s = cb.take();
+        assert_eq!(s.n, 1);
+        assert!((s.p99_ms - 0.01).abs() < 1e-6, "p99 capped at max: {s:?}");
     }
 }
