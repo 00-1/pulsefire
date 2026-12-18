@@ -411,6 +411,7 @@ unsafe fn run_vulkan(
     let mut scene = Scene::default();
     let mut hand_poses = [HandPose::default(); 2];
     let mut shots: Vec<Shot> = Vec::with_capacity(4);
+    let mut views = [xr::View { pose: xr::Posef::IDENTITY, fov: xr::Fovf::default() }; VIEW_COUNT as usize];
     let mut stats_at = Instant::now();
     let mut perf_at = Instant::now();
     let mut hands = hands;
@@ -710,11 +711,10 @@ unsafe fn run_vulkan(
         }
 
         // Views first: head pose drives menu placement and the arena centre.
-        let (flags, views) = session
-            .locate_views(VIEW_TYPE, fs.predicted_display_time, &stage)
-            .map_err(xe("locate views"))?;
+        // Fixed storage: `Session::locate_views` builds two Vecs and calls the runtime twice per frame.
+        let (flags, view_count) = locate_views(&session, &stage, fs.predicted_display_time, &mut views)?;
         let required = xr::ViewStateFlags::ORIENTATION_VALID | xr::ViewStateFlags::POSITION_VALID;
-        let views_ok = views.len() == VIEW_COUNT as usize && flags.contains(required);
+        let views_ok = view_count == VIEW_COUNT as usize && flags.contains(required);
         head_ok = views_ok;
         if views_ok {
             head_t = t_display;
@@ -986,6 +986,52 @@ impl Host for XrHost<'_> {
             set_refresh_rate(self.session, hz);
         }
     }
+}
+
+/// `xrLocateViews` into caller-owned storage: one runtime call and no heap
+/// allocation per frame (the `openxr` wrapper queries the count, then fills
+/// a fresh Vec and maps it into a second one). Returns the view state flags
+/// and the runtime's view count; parts the flags mark invalid are reset to
+/// identity / zero, as the wrapper does. A count other than `VIEW_COUNT`
+/// (never, for PRIMARY_STEREO) comes back with empty flags: the frame is
+/// then skipped as untracked instead of ending the session.
+fn locate_views(
+    session: &xr::Session<xr::Vulkan>,
+    space: &xr::Space,
+    time: xr::Time,
+    out: &mut [xr::View; VIEW_COUNT as usize],
+) -> Res<(xr::ViewStateFlags, usize)> {
+    use xr::sys;
+    let info = sys::ViewLocateInfo {
+        ty: sys::ViewLocateInfo::TYPE,
+        next: std::ptr::null(),
+        view_configuration_type: VIEW_TYPE,
+        display_time: time,
+        space: space.as_raw(),
+    };
+    let mut state = sys::ViewState { ty: sys::ViewState::TYPE, next: std::ptr::null_mut(), view_state_flags: sys::ViewStateFlags::EMPTY };
+    let blank = sys::View { ty: sys::View::TYPE, next: std::ptr::null_mut(), pose: xr::Posef::IDENTITY, fov: xr::Fovf::default() };
+    let mut raw = [blank; VIEW_COUNT as usize];
+    let mut count = 0u32;
+    // SAFETY: live session and space handles from the same instance; `info`,
+    // `state` and `raw` are valid for the call and `raw` holds VIEW_COUNT views.
+    let r = unsafe {
+        (session.instance().fp().locate_views)(session.as_raw(), &info, &mut state, VIEW_COUNT, &mut count, raw.as_mut_ptr())
+    };
+    if r == sys::Result::ERROR_SIZE_INSUFFICIENT {
+        return Ok((sys::ViewStateFlags::EMPTY, count as usize));
+    }
+    if r.into_raw() < 0 {
+        return Err(format!("locate views: {r}"));
+    }
+    let flags = state.view_state_flags;
+    let n = (count as usize).min(VIEW_COUNT as usize);
+    for (o, v) in out.iter_mut().zip(&raw[..n]) {
+        o.pose.orientation = if flags.contains(sys::ViewStateFlags::ORIENTATION_VALID) { v.pose.orientation } else { xr::Quaternionf::IDENTITY };
+        o.pose.position = if flags.contains(sys::ViewStateFlags::POSITION_VALID) { v.pose.position } else { xr::Vector3f::default() };
+        o.fov = v.fov;
+    }
+    Ok((flags, count as usize))
 }
 
 /// CLOCK_MONOTONIC minus XrTime, measured through XR_KHR_convert_timespec_time.
