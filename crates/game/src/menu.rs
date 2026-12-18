@@ -570,6 +570,11 @@ impl FrontEnd {
         }
     }
 
+    /// Section chosen on song select for the selected song (None = whole song).
+    pub fn selected_section(&self) -> Option<practice::PracticeSection> {
+        self.section.checked_sub(1).and_then(|i| self.sections(self.song).get(i).cloned())
+    }
+
     /// Practice sections of song `i` (none for the tutorial).
     pub fn sections(&self, i: usize) -> Vec<practice::PracticeSection> {
         practice::sections(self.songs[i].id)
@@ -857,6 +862,8 @@ impl FrontEnd {
                 let n = self.sections(self.song).len();
                 self.section = if n == 0 { 0 } else { (self.section + 1) % (n + 1) };
                 self.dirty = true;
+                // The preview follows: the chosen section, or the drop again.
+                cmds.push(Command::Preview(self.preview()));
             }
             Act::Start => {
                 let s = &self.songs[self.song];
@@ -2113,8 +2120,11 @@ mod tests {
         assert_eq!((label(&d), start(&d)), ("SECTION".to_string(), "PLAY".to_string()));
         let secs = d.fe.sections(1);
         assert!(secs.len() >= 5);
+        d.take();
         d.click(Act::Section);
         assert_eq!(label(&d), secs[0].label);
+        assert!(d.take().contains(&Command::Preview(Some(1))), "the preview restarts on the chosen section");
+        assert_eq!(d.fe.selected_section(), Some(secs[0].clone()));
         d.click(Act::Section);
         d.click(Act::Section);
         assert_eq!((label(&d), start(&d)), (secs[2].label.clone(), "LOOP".to_string()));

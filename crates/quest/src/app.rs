@@ -1327,11 +1327,19 @@ impl App {
                     self.want_preview = Some(i);
                 }
                 if let Some(p) = self.bank.get(i) {
+                    // A chosen practice section previews its first eight bars.
+                    let (start, end) = match self.fe.selected_section().filter(|_| i == self.fe.selected_song()) {
+                        Some(s) => {
+                            let end = s.end_tick().min(s.start_tick() + pulsefire_game::practice::bar_tick(8));
+                            (p.tempo.tick_to_frame(s.start_tick(), self.rate), p.tempo.tick_to_frame(end, self.rate))
+                        }
+                        None => (p.preview_frame, p.preview_end),
+                    };
                     let gen = host.post(Request {
                         events: Some(p.events.clone()),
-                        start: p.preview_frame,
+                        start,
                         playing: true,
-                        loop_end: Some(p.preview_end),
+                        loop_end: Some(end),
                         delay_secs: Some(p.delay_secs),
                     });
                     host.lowpass(1400.0, 200.0);
@@ -2341,6 +2349,13 @@ mod tests {
         for _ in 0..=idx {
             rig.press(Act::Section);
         }
+        // Song select previews the chosen section.
+        for _ in 0..30 {
+            rig.step(&[], None, false);
+        }
+        let (from, to) = (prep.tempo.tick_to_frame(sec.start_tick(), RATE), prep.tempo.tick_to_frame(sec.end_tick(), RATE));
+        let at = rig.host.deck.mixer.frame();
+        assert!(at >= from && at < to, "preview plays the section: {at} not in {from}..{to}");
         rig.press(Act::Start);
         let before = rig.app.fe.profile.clone();
         let (loop_start, loop_end, sec_start, sec_end) = {
