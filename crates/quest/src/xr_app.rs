@@ -377,16 +377,19 @@ unsafe fn run_vulkan(
         let mut held = [false; 2];
         let (mut confirm, mut back, mut menu, mut stick) = (false, false, false, [0.0f32; 2]);
         let mut edges = [None; 2];
+        let mut releases = [None; 2];
         if focused && resumed && !quit {
             session.sync_actions(&[(&hands.set).into()]).map_err(xe("sync actions"))?;
             for h in 0..2 {
                 let st = hands.trigger.state(&session, hands.paths[h]).map_err(xe("trigger state"))?;
                 held[h] = st.is_active && st.current_state;
-                edges[h] = hands.gates[h].sync(st.is_active.then_some(Sample {
+                let e = hands.gates[h].sync_edges(st.is_active.then_some(Sample {
                     down: st.current_state,
                     changed: st.changed_since_last_sync,
                     last_change_time: st.last_change_time.as_nanos(),
                 }));
+                edges[h] = e.press;
+                releases[h] = e.release.map(|r| r + off);
                 if let Some(edge) = edges[h] {
                     // Aim where the hand pointed at the edge time, not at poll time.
                     let pose = locate_hand(&hands.aim_spaces[h], &stage, xr::Time::from_nanos(edge))
@@ -434,6 +437,7 @@ unsafe fn run_vulkan(
                 hands: hand_poses,
                 shots: &shots,
                 held,
+                releases,
                 stick,
                 confirm,
                 back,

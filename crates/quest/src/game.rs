@@ -218,18 +218,22 @@ impl Play {
         self.tracers.push(Tracer { from: pose.pos, to, t0: t, colour: hand_colour(hand) });
     }
 
-    /// Per-frame hold input: trigger state and current aim of each hand,
-    /// stamped `late_grace` before `now` so they never overtake trigger edges
-    /// still in flight. Releases are taken at poll resolution, which the
-    /// hold rules tolerate (an eighth note of release slack, 150 ms of tube
+    /// Per-frame hold input: trigger state, release edges (song frames, when
+    /// the runtime reported one) and current aim of each hand. Aim samples
+    /// and releases without an edge time are stamped `late_grace` before
+    /// `now` so they never overtake trigger edges still in flight; the hold
+    /// rules tolerate that (an eighth note of release slack, 150 ms of tube
     /// grace). Call after `shoot` and before `update` each frame.
-    pub fn hold_input(&mut self, now: i64, held: [bool; 2], hands: &[HandPose; 2]) {
+    pub fn hold_input(&mut self, now: i64, held: [bool; 2], hands: &[HandPose; 2], releases: [Option<i64>; 2]) {
         let frame = now - self.judge.windows.late_grace;
         for (h, hp) in hands.iter().enumerate() {
             let hand = if h == 0 { Hand::Left } else { Hand::Right };
             let ray = Ray { origin: v(hp.pos), dir: v(hp.forward()) };
             let active = self.judge.active_hold(hand).is_some();
-            if self.was_held[h] && !held[h] {
+            if let Some(edge) = releases[h].filter(|_| self.was_held[h] || active) {
+                let frame = edge.max(self.last_press[h].saturating_add(1));
+                self.pending.push(Input { frame, hand, kind: InputKind::Release, ray });
+            } else if self.was_held[h] && !held[h] {
                 // A tap shorter than the stamp lag still releases after its press.
                 let frame = frame.max(self.last_press[h].saturating_add(1));
                 self.pending.push(Input { frame, hand, kind: InputKind::Release, ray });
@@ -743,7 +747,9 @@ mod tests {
             }
             let held = f >= head && f < release;
             hands[1] = look(a(p.judge.hold_cursor(&p.judge.holds()[0], f - grace)));
-            p.hold_input(f, [false, held], &hands);
+            // Release edges are reported a little before the poll that sees them.
+            let edge = (f >= release && f - 533 < release).then_some(release);
+            p.hold_input(f, [false, held], &hands, [None, edge]);
             p.update(f, f as f64 / RATE as f64, &mut cues);
             if (72_000..72_533).contains(&f) {
                 p.build_scene(f, f as f64 / RATE as f64, 0.0, &hands, &mut scene);

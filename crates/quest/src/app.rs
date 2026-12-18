@@ -75,6 +75,8 @@ pub struct Input<'a> {
     pub hands: [HandPose; 2],
     pub shots: &'a [Shot],
     pub held: [bool; 2],
+    /// Trigger release edges on CLOCK_MONOTONIC (hold notes).
+    pub releases: [Option<i64>; 2],
     pub stick: [f32; 2],
     pub confirm: bool,
     pub back: bool,
@@ -216,7 +218,8 @@ impl App {
                 }
                 let now = anc.song_frame(input.now_ns) - input_off;
                 r.last_frame = now;
-                r.play.hold_input(now, input.held, &input.hands);
+                let releases = input.releases.map(|r| r.map(|ns| anc.song_frame(ns) - input_off));
+                r.play.hold_input(now, input.held, &input.hands, releases);
                 r.play.update(now, input.t, &mut self.cues);
                 for o in r.play.outcomes() {
                     let hit = matches!(o.judgement, Judgement::Perfect | Judgement::Great | Judgement::Good);
