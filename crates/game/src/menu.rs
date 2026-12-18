@@ -1763,6 +1763,9 @@ mod tests {
         assert_eq!(d.fe.layout().buttons[d.fe.focus.unwrap()].act, Act::Start, "stick must re-arm");
         d.frame(MenuInput::default());
         d.frame(MenuInput { stick: [-1.0, 0.0], ..Default::default() });
+        assert_eq!(d.fe.layout().buttons[d.fe.focus.unwrap()].act, Act::Tempo);
+        d.frame(MenuInput::default());
+        d.frame(MenuInput { stick: [-1.0, 0.0], ..Default::default() });
         assert_eq!(d.fe.layout().buttons[d.fe.focus.unwrap()].act, Act::NoFail);
         d.frame(MenuInput { back: true, ..Default::default() });
         assert_eq!(d.fe.screen(), Screen::Title);
@@ -1803,6 +1806,7 @@ mod tests {
         assert!(d.fe.profile.record_mut(d.fe.songs[1].id, Difficulty::Normal).is_none(), "no record from practice");
         assert_eq!(d.fe.profile.total_stars(), before.total_stars());
         assert!(!d.fe.result().unwrap().1.new_best);
+        d.frame(MenuInput::default());
         let l = d.fe.layout();
         assert!(l.labels.iter().any(|t| t.text == "X0.75"), "tempo shown where the stars would be");
         // Back on song select the chip cycles back to full tempo; the tutorial ignores it.
