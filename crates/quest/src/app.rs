@@ -3235,13 +3235,14 @@ mod tests {
         rig.app.fe.profile.insert(id, record(1234));
         watch(&mut rig);
         assert_eq!(rig.app.screen(), Screen::SongSelect, "v4 replay beside a different best refused");
-        // The run's own score (no shots: 0) resolves to the current rules.
+        // The run's own score (no shots: 0) resolves to the newest rules a
+        // v4 file can have been recorded under.
         rig.app.fe.profile.insert(id, record(0));
         watch(&mut rig);
         assert_eq!(rig.app.screen(), Screen::Replay);
         let lr = rig.app.last_run.as_ref().expect("v4 replay loaded");
-        assert_eq!(lr.replay.header.rules, pulsefire_core::judge::RULES);
-        assert_eq!(rig.app.run.as_ref().expect("watching").play.judge.arena.rules, pulsefire_core::judge::RULES);
+        assert_eq!(lr.replay.header.rules, pulsefire_core::judge::RULES_LEGACY_MAX);
+        assert_eq!(rig.app.run.as_ref().expect("watching").play.judge.arena.rules, pulsefire_core::judge::RULES_LEGACY_MAX);
     }
 
     #[test]

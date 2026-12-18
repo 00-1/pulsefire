@@ -58,7 +58,14 @@ pub const PIP_RADIUS_SCALE_EASY: f32 = 0.9;
 /// * 1: burst pips at [`PIP_RADIUS_SCALE`] on every difficulty (before
 ///   1648801, 18 Dec).
 /// * 2: Easy/Normal pips at [`PIP_RADIUS_SCALE_EASY`].
-pub const RULES: u16 = 2;
+/// * 3: with aim assist, a shot inside a target's unassisted volume takes
+///   it ahead of targets it only reaches through the assisted volume (before,
+///   timing alone ranked them, so a late shot dead on one note could take an
+///   adjacent note 1/16 later). Without assist outcomes equal rules 2.
+pub const RULES: u16 = 3;
+/// Newest rules a v1-v4 replay (no rules field) can have been recorded
+/// under: those formats predate rules 3.
+pub const RULES_LEGACY_MAX: u16 = 2;
 /// Oldest rules version this judge can still reproduce.
 pub const RULES_MIN: u16 = 1;
 
@@ -756,7 +763,10 @@ impl Judge {
 
     fn resolve(&mut self, s: Shot, out: &mut Vec<Outcome>) {
         let w = self.windows;
-        let mut best: Option<(i64, u32, u8, usize)> = None;
+        // Rank: (assist tier, |timing error|, id, sub). Tier 1 = reached only
+        // through the assisted volume (rules 3+); never set without assist.
+        let tiered = self.arena.assist && self.arena.rules >= 3;
+        let mut best: Option<(u8, i64, u32, u8, usize)> = None;
         let mut mine: Option<(f32, usize)> = None;
         for i in self.head..self.targets.len() {
             let t = self.targets[i];
@@ -781,12 +791,13 @@ impl Judge {
             if err.abs() > w.good {
                 continue;
             }
-            let key = (err.abs(), t.id, t.sub, i);
-            if best.map_or(true, |b| (key.0, key.1, key.2) < (b.0, b.1, b.2)) {
+            let tier = u8::from(tiered && ray_sphere(s.ray, self.position(&t, s.frame), self.radius * t.radius_scale).is_none());
+            let key = (tier, err.abs(), t.id, t.sub, i);
+            if best.map_or(true, |b| (key.0, key.1, key.2, key.3) < (b.0, b.1, b.2, b.3)) {
                 best = Some(key);
             }
         }
-        if let Some((_, _, _, i)) = best {
+        if let Some((_, _, _, _, i)) = best {
             let t = self.targets[i];
             let err = s.frame - t.frame;
             let j = w.classify(err).expect("within good window");
@@ -1068,6 +1079,53 @@ mod tests {
         let mut out = Vec::new();
         j.update(&[aim(&j, 1, 48_000, Hand::Right)], 48_000, &mut out);
         assert!(out.iter().any(|o| o.judgement == Judgement::MineHit), "{out:?}");
+    }
+
+    #[test]
+    fn assisted_shot_on_a_note_is_not_taken_by_a_neighbour_closer_in_time() {
+        // Normal, standing: note 2 sits half a row (6 deg, 0.73 m at 7 m)
+        // above note 1, inside note 1's assisted reach (2 x 0.42 m) but not
+        // its plain one, as fractional rows, burst pips and seated cells
+        // (8 deg columns) can. Note 1 is shot dead centre 70 ms late; note 2
+        // is due 1/16 (125 ms) after note 1, so 55 ms early at the shot.
+        let mut c = chart(&[(1, 480, NoteKind::Any, 3), (2, 600, NoteKind::Any, 3)]);
+        c.notes[1].row = 2.5;
+        let frame = 24_000 + 3_360; // 70 ms late on note 1
+        let run = |rules: u16| {
+            let mut j = Judge::new(&c, RATE, Arena { assist: true, rules, ..Arena::default() });
+            assert!(ray_sphere(aim(&j, 0, frame, Hand::Right).ray, j.position(&j.targets()[1], frame), j.hit_radius(&j.targets()[1])).is_some(), "setup: note 2 reachable");
+            let mut out = Vec::new();
+            j.update(&[aim(&j, 0, frame, Hand::Right)], 200_000, &mut out);
+            out.iter().map(|o| (o.note_id, o.judgement)).collect::<Vec<_>>()
+        };
+        // Rules 2 (kept for old replays): timing alone, note 2 is taken early
+        // and note 1 misses.
+        let old = run(2);
+        assert_eq!(old[0], (Some(2), Judgement::Great), "{old:?}");
+        assert!(old.contains(&(Some(1), Judgement::Miss)), "{old:?}");
+        // Rules 3: the note the shot is on wins; note 2 is left to expire.
+        let new = run(3);
+        assert_eq!(new[0].0, Some(1), "{new:?}");
+        assert!(new.contains(&(Some(2), Judgement::Miss)), "{new:?}");
+        // A shot inside neither unassisted volume still ranks by timing.
+        let mut j = Judge::new(&c, RATE, Arena { assist: true, ..Arena::default() });
+        let (p1, p2) = (j.position(&j.targets()[0], frame), j.position(&j.targets()[1], frame));
+        let mid = p1 + (p2 - p1) * 0.5 + Vec3 { x: 0.5, y: 0.0, z: 0.0 }; // ~0.64 m from both
+        let s = Shot { frame, hand: Hand::Right, ray: Ray { origin: j.arena.head, dir: mid - j.arena.head } };
+        for (i, p) in [(0, p1), (1, p2)] {
+            let t = j.targets()[i];
+            assert!(ray_sphere(s.ray, p, j.radius * t.radius_scale).is_none() && ray_sphere(s.ray, p, j.hit_radius(&t)).is_some(), "setup: assisted reach only");
+        }
+        let mut out = Vec::new();
+        j.update(&[s], frame, &mut out);
+        assert_eq!(out[0].note_id, Some(2), "{out:?}");
+        // Without assist, rules 2 and 3 judge identically.
+        for rules in [2, 3] {
+            let mut j = Judge::new(&c, RATE, Arena { rules, ..Arena::default() });
+            let mut out = Vec::new();
+            j.update(&[aim(&j, 0, frame, Hand::Right)], 200_000, &mut out);
+            assert_eq!(out[0].note_id, Some(1), "rules {rules}: {out:?}");
+        }
     }
 
     #[test]

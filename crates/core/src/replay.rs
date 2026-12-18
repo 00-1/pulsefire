@@ -43,7 +43,7 @@
 
 use crate::chart::{Chart, Hand};
 use crate::geom::{Ray, Vec3};
-use crate::judge::{Arena, Input, InputKind, Judge, Outcome, RULES, RULES_MIN};
+use crate::judge::{Arena, Input, InputKind, Judge, Outcome, RULES, RULES_LEGACY_MAX, RULES_MIN};
 use crate::score::ScoreState;
 
 pub const MAGIC: &[u8; 4] = b"PFR1";
@@ -456,7 +456,7 @@ impl Replay {
         if self.header.rules != 0 {
             return Ok(self.header.rules);
         }
-        for rules in (RULES_MIN..=RULES).rev() {
+        for rules in (RULES_MIN..=RULES_LEGACY_MAX).rev() {
             self.header.rules = rules;
             if self.play_back(chart)?.0.score == score {
                 return Ok(rules);
