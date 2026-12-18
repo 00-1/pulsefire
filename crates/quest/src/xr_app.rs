@@ -365,8 +365,8 @@ unsafe fn run_vulkan(
             game.apply_settings(&mut host);
         }
         if std::mem::take(&mut pending_pause) {
-            let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, hands: &hands, profile_path: &profile_path, refresh_ext: avail.fb_display_refresh_rate };
             hands.gates = Default::default();
+            let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, hands: &hands, profile_path: &profile_path, refresh_ext: avail.fb_display_refresh_rate };
             game.suspend(&mut host);
             suspended = true;
         }
@@ -462,9 +462,10 @@ unsafe fn run_vulkan(
                 menu,
                 clock,
             };
+            if !views_ok || !fs.should_render { hands.gates = Default::default(); }
             let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, hands: &hands, profile_path: &profile_path, refresh_ext: avail.fb_display_refresh_rate };
             if !views_ok || !fs.should_render {
-                hands.gates = Default::default();
+
                 if !suspended {
                     game.suspend(&mut host);
                     suspended = true;
