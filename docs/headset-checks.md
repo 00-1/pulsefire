@@ -2,6 +2,7 @@
 
 What only a person with a Quest can answer, one line per question, with the place in the code to change. The order to do them in is [OWNER_HEADSET_PASS.md](OWNER_HEADSET_PASS.md). Workers: add new ones at the top and delete them once answered.
 
+- [ ] Quest D20 (Astra 23:20) — On a disposable player, interrupt a partial bin hold with the system overlay for two seconds. Return holding A/X, then try the trigger. Neither should clear the player without a fresh press. Repeat in poll4 and verify the player survives relaunch.
 - [ ] Owner on headset (next step on the results, pass D22): is the offered step the one you want, and is A the right limit for offering a harder one (`next_step`, `game/src/menu/next.rs`)?
 - [ ] Owner on headset (mines, 286ba40): play a Hard song. Is a mine (dark spike in a purple X) plainly "do not shoot", also in Night Courier and Undertow, the purple arenas? If it is too quiet there, raise `mine_rim_glow` or `MINE_THORN_W` in `quest/src/game.rs`.
 - [ ] Owner on Quest (A4) — Compare cold launch draw 1 with draws 2–4 and the first perf line. Does the title freeze on launch?
