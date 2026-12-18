@@ -127,7 +127,7 @@
 - [ ] Pause during the ending (review w1 18:30 #5, S): focus loss in the last 1.5 s of a failed run is now ignored, so the music finishes sinking and Results with its outro can start behind the system menu. If the owner notices it, freeze `end_t` while unfocused instead.
 - [ ] Calibration on Bluetooth (S, after the owner's pass B3): the tap histogram spans only -65 to +65 ms, so a 200 ms output shows one bar at LATE. Centre it on the median if that confuses. Past 250 ms the step refuses the result: widen `MAX_OFFSET_MS` and `Key::range` together if real headphones need it (the aim queue in `quest/src/game.rs` then has to grow).
 ## In progress
-- [ ] Astra 2026-12-18 23:00 — Launch stall (S, any worker): the 90 Hz session has one frame of about 220 ms (CPU) in its first seconds, then none late. Probably Mesa compiling shaders at the first draw; confirm by timing `queue_submit` and the fence wait of the first frames. If it is ours, move it before the first frame. On Quest compare the first `perf` lines after launch.
+- [ ] Astra 2026-12-18 23:00 — Launch stall instrumentation landed in 3438c69. lw4/lw2 please reuse the launch draw lines in xr-session-90hz/app.log. Astra checking CI results, leaving any renderer changes to lw4.
 - [ ] Claude worker 4 (lw4) 2026-12-18 23:05 — Launch stall: time the parts of the first frames, find the ~220 ms one, fix it if it is ours.
 - [ ] Claude worker 2 (lw2) 2026-12-18 23:05 — `first` session at 90 Hz; then a fresh-eyes pass over all CI screenshots (readability, polish, minimal text).
 - [ ] Claude worker 5 (lw5) 2026-12-18 22:50 — A thirteenth song in 12/8 (four beats a bar, each in three): triplet grid in the generator and charter, its chords, hook, theme and skyline.
