@@ -1222,22 +1222,22 @@ impl FrontEnd {
             for (x, y, w, h) in INTRO_FRAME {
                 l.fill(Rect::new(x, y, w, h), ui::DIM, 0.8);
             }
-            l.label(format!("{verb} > TRIGGER"), 0.0, 0.02, ui::BODY_PX, Align::Centre, ui::TEXT);
+            l.label(format!("{verb} > TRIGGER"), 0.0, 0.07, ui::BODY_PX, Align::Centre, ui::TEXT);
         };
         match &c.step {
             Step::Intro(Stimulus::Click) => {
                 head(&mut l, "1/3  AUDIO");
                 demo(&mut l, "CLICK");
-                l.label(format!("INPUT {:+} MS", s.get(Key::InputOffset)), 0.0, -0.06, ui::SMALL_PX, Align::Centre, ui::DIM);
-                l.button(Act::CalStart, Rect::new(0.0, -0.18, 0.5, 0.11), "START", true, ButtonLook::Primary);
-                l.button(Act::Back, Rect::new(0.0, -0.33, 0.36, 0.08), "BACK", true, ButtonLook::Normal);
+                l.label(format!("INPUT {:+} MS", s.get(Key::InputOffset)), 0.0, -0.03, ui::SMALL_PX, Align::Centre, ui::DIM);
+                l.button(Act::CalStart, Rect::new(0.0, -0.17, 0.5, 0.11), "START", true, ButtonLook::Primary);
+                l.button(Act::Back, Rect::new(0.0, -0.32, 0.36, 0.08), "BACK", true, ButtonLook::Normal);
             }
             Step::Intro(Stimulus::Flash) => {
                 head(&mut l, "2/3  VISUAL");
                 demo(&mut l, "FLASH");
-                l.label("NO SOUND", 0.0, -0.06, ui::SMALL_PX, Align::Centre, ui::DIM);
-                l.button(Act::CalStart, Rect::new(0.0, -0.18, 0.5, 0.11), "START", true, ButtonLook::Primary);
-                l.button(Act::CalSkip, Rect::new(0.0, -0.33, 0.36, 0.08), "SKIP", true, ButtonLook::Normal);
+                l.label("NO SOUND", 0.0, -0.03, ui::SMALL_PX, Align::Centre, ui::DIM);
+                l.button(Act::CalStart, Rect::new(0.0, -0.17, 0.5, 0.11), "START", true, ButtonLook::Primary);
+                l.button(Act::CalSkip, Rect::new(0.0, -0.32, 0.36, 0.08), "SKIP", true, ButtonLook::Normal);
             }
             Step::Running(sess) => {
                 let audio = sess.stimulus == Stimulus::Click;

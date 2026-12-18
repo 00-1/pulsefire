@@ -187,6 +187,15 @@ fn main() {
     s.fe.set_audio_route(Some(pulsefire_core::calibration::AudioRoute::BuiltIn), &mut s.cmds);
     s.fe.set_audio_route(Some(pulsefire_core::calibration::AudioRoute::Bluetooth), &mut s.cmds);
     s.shot("14-title-new-audio", None);
+    // Mid-song: the route changes while paused, CALIBRATE beside the menu.
+    s.fe.set_audio_route(Some(pulsefire_core::calibration::AudioRoute::BuiltIn), &mut s.cmds);
+    s.click(Act::Play);
+    s.click(Act::Start);
+    s.fe.pause(&mut s.cmds);
+    s.fe.set_audio_route(Some(pulsefire_core::calibration::AudioRoute::Usb), &mut s.cmds);
+    s.shot("15-pause-new-audio", Some(Act::Calibrate));
+    s.click(Act::Calibrate);
+    s.shot("16-calibrate-intro-route", None);
 }
 
 /// Deterministic, roughly normal hit errors (frames at 48 kHz) for the
