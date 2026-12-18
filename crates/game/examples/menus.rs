@@ -101,7 +101,7 @@ fn main() {
     s.fe.profile.settings.set(pulsefire_game::Key::Arena, pulsefire_game::profile::ARENA_PURE as i32);
     let last = s.fe.settings_pages() - 1;
     s.click(Act::Page(last as u8));
-    s.shot("04b-settings-last-page", Some(Act::Inc(pulsefire_game::Key::Arena)));
+    s.shot("04b-settings-last-page", Some(Act::Inc(pulsefire_game::Key::Shell)));
     s.click(Act::Back);
     s.click(Act::Play);
     s.click(Act::Start);
