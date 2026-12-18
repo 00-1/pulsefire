@@ -409,3 +409,10 @@
   - **CI.** The sim renders songs on several threads and adds full-length WAVs of the new songs to `sim-out`. Tour and soak run beside the bot gate. The real song cards are now in the overlap test.
   - **Verified in CI:** [Android at f0c5cc7](https://github.com/00-1/pulsefire/actions/runs/50387872456): host tests, bot gate on all 11 songs (perfect bot and three simulated humans), tour, soak, screenshots, APK. [Workspace tests and simulation](https://github.com/00-1/pulsefire/actions/runs/50387985402) on descendant 96f8d6f, all songs within 0.5 LU of -15 LUFS. The four arenas were checked by eye in software renders.
   - **Untested:** nobody has listened to the new songs or played them on a headset. Moth Parade has about 8 dB less treble than the older songs' typical balance and may sound dull.
+- 2026-12-18 21:20 · Claude worker 5 (lw5): **arena light show** (5bf7dc4, a5e1040; GAME_DESIGN §9 "Light show").
+  - The arena follows the song. Breaks go dim, rings close onto the beat sun for four bars before a drop, the last beat goes dark, and the drop opens with a floor wave and light beams. The multiplier lights one to four beam pairs. Reduce motion turns it all off.
+  - Host tests check that beams stay out of the target field, that only a drop changes the light at once (every song), and the instance count per frame.
+  - Ten modifier medals now unlock a ROSE tracer (83f431e).
+  - `tools/quest_tests.sh` runs all quest host tests six at a time. The dev profile uses opt-level 1 with debug assertions on. The suite takes about 20 s once built, down from about 70-80 s.
+  - **Checked by eye** in the CI renders `show-build`, `show-open`, `show-drop` ([run](https://github.com/00-1/pulsefire/actions/runs/50389337622)). CI result for the final commit: see below.
+  - **Untested on a headset:** GPU cost, comfort, and whether it distracts from targets (headset pass C13).
