@@ -1096,8 +1096,9 @@ mod tests {
         assert_eq!(j.targets()[3].frame, 24_000 + 18_000);
         assert_eq!(j.targets()[2].role, Role::Pip(2));
         let mut ins: Vec<Input> = (0..4).map(|k| input(&j, k, j.targets()[k].frame, Hand::Right, InputKind::Press)).collect();
-        // Pip 2 aimed 0.9 hit radii off-centre: inside a head volume, outside a pip's.
-        let off = Vec3 { x: 0.0, y: 0.9 * j.radius, z: 0.0 };
+        // Pip 2 aimed 0.95 hit radii off-centre: inside a head volume, outside
+        // a pip's (0.9x on Easy/Normal, 0.8x on Hard/Expert).
+        let off = Vec3 { x: 0.0, y: 0.95 * j.radius, z: 0.0 };
         let p2 = j.position(&j.targets()[2], j.targets()[2].frame);
         ins[2].ray.dir = p2 + off - ins[2].ray.origin;
         let seq = drive(&c, &ins, polls(400), 0);
