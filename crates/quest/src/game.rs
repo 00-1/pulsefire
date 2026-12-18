@@ -193,6 +193,32 @@ pub const GAZE_RING_M: f32 = 0.22;
 pub const GAZE_BEHIND_M: f32 = 0.5;
 pub const GAZE_COLOUR: [f32; 4] = [0.30, 0.32, 0.36, 0.5];
 
+/// Count-in ring (GAME_DESIGN §10): straight ahead, just behind the strike
+/// shell, closing from `COUNT_IN_RING_M.0` to `.1` over the whole count-in
+/// so it lands on the beat play starts; the beats left (4, 3, 2, 1) sit in
+/// its centre and flash on each click.
+pub const COUNT_IN_RING_M: (f32, f32) = (1.4, 0.42);
+pub const COUNT_IN_COLOUR: [f32; 3] = [1.0, 0.82, 0.45];
+
+/// `beats` is the time since the count-in started, in beats (`0..total`).
+pub fn count_in_scene(scene: &mut Scene, arena: &Arena, beats: f64, total: u32) {
+    if !(0.0..f64::from(total)).contains(&beats) {
+        return;
+    }
+    let c = COUNT_IN_COLOUR;
+    let h = arena.head;
+    let centre = [h.x, h.y, h.z - (arena.strike + GAZE_BEHIND_M)];
+    let k = (beats / f64::from(total)) as f32;
+    let (r0, r1) = COUNT_IN_RING_M;
+    let r = r0 + (r1 - r0) * k;
+    let lit = 0.45 + 0.55 * k;
+    scene.push(MeshId::Ring, centre, [r, r, 1.0], QUAT_ID, [c[0] * lit, c[1] * lit, c[2] * lit, 1.0]);
+    let left = total - beats.floor() as u32;
+    let flash = (1.0 - beats.fract() as f32).powi(2);
+    let lit = 0.35 + 0.65 * flash;
+    number(scene, u64::from(left), if left >= 10 { 2 } else { 1 }, centre, 0.16, [c[0] * lit, c[1] * lit, c[2] * lit, 1.0]);
+}
+
 /// Where the head's forward ray (-Z) meets the strike shell around
 /// `centre` (radius `strike`); `None` for a degenerate rotation.
 pub fn gaze_point(head: &HandPose, centre: [f32; 3], strike: f32) -> Option<[f32; 3]> {
@@ -1972,6 +1998,31 @@ mod tests {
         scene.clear();
         p.build_scene(tg.frame, 3.02, 0.0, &hands, &mut scene);
         assert!(scene.len() < 2000, "instance budget: {}", scene.len());
+    }
+
+    #[test]
+    fn count_in_ring_closes_over_the_count_in_and_shows_beats_left() {
+        let arena = Arena::default();
+        let ring = |beats: f64| {
+            let mut sc = Scene::default();
+            count_in_scene(&mut sc, &arena, beats, 4);
+            (sc.lists[MeshId::Ring as usize].first().map(|i| i.scale[0]), sc.lists[MeshId::Cube as usize].len())
+        };
+        assert_eq!(ring(-0.01), (None, 0), "nothing before");
+        assert_eq!(ring(4.0), (None, 0), "nothing once play starts");
+        let (r0, segs4) = ring(0.0);
+        let (r_mid, segs1) = ring(3.5);
+        let (r_end, _) = ring(3.999);
+        assert!((r0.unwrap() - COUNT_IN_RING_M.0).abs() < 1e-4);
+        assert!(r_mid.unwrap() < r0.unwrap() && r_end.unwrap() < r_mid.unwrap(), "shrinks");
+        assert!((r_end.unwrap() - COUNT_IN_RING_M.1).abs() < 0.01, "lands on the beat play starts");
+        // 7-segment "4" has 4 segments, "1" has 2.
+        assert_eq!((segs4, segs1), (4, 2));
+        // Behind the strike shell, straight ahead.
+        let mut sc = Scene::default();
+        count_in_scene(&mut sc, &arena, 1.0, 4);
+        let p = sc.lists[MeshId::Ring as usize][0].pos;
+        assert!((arena.head.z - p[2] - arena.strike) > 0.1 && (p[0] - arena.head.x).abs() < 1e-6);
     }
 
 }
