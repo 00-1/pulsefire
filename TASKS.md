@@ -2,7 +2,6 @@
 ## Todo
 - [ ] Owner on headset (worker 3 gap fixes): (a) menus show one laser, from the right hand at first; pull the left trigger and it moves there; SETTINGS DOMINANT HAND LEFT moves it at once. (b) Listen: Perfect / Great / Good now sound different (Great = one ring + falling blip; Good quieter), left-hand shots click slightly lower than right. (c) Fail a song (Expert, no shooting): targets and hold tubes shrink away in 0.8 s while the music sweeps down. (d) The results screen plays the song's muffled drop loop; is that pleasant or should it be quieter / a dedicated outro? (e) HIT VOLUME 0-100 and FLOOR GRID OFF work.
 - [ ] Results grade on the beat (GDD §7 Results): the grade slams in 250 ms after results open; key it to the next downbeat of the results loop (the app knows the preview clock; pass the next downbeat time to `FrontEnd`). S.
-- [ ] Aim assist (GDD §2/§7 Accessibility): setting, ×2 hit radius, `FLAG_ASSIST` in the replay header (exists, never set), an ASSIST badge on results/chips and no records/stars or a separate flag. M.
 - [ ] Trigger or grip fires (GDD §7 Input): a squeeze action in `xr_app.rs` bindings feeding the same trigger gate, plus a setting. Device-only verification. M.
 - [ ] Authored chart overrides (GDD §5): load `assets/charts/<song>/<difficulty>.pfc` from the APK when present, validate, fall back to the auto chart (`songbank.rs`). Matters once an auto chart reads badly on headset. M.
 - [ ] RECENTRE ON START setting (GDD §7 Comfort), and Easy lane bias from DOMINANT HAND (GDD §7 Input; auto-charter). S each.
@@ -57,6 +56,7 @@
 - [ ] Frame thread, low priority (only if Quest perf lines show frame spikes at starts or section wraps): `Play::reset(chart)` that reuses the judge/replay/effect buffers instead of a fresh `Play::with_arena` (40 allocations + judge setup per start/restart/wrap).
 - [ ] Profile follow-ups (low priority, review #11): snap hand-edited settings to their step on load (`refresh_hz 100` stays 100 today). Trailing fields a newer build appends to a known kind are still dropped when an older build saves; keep each known line's tail if that ever matters.
 ## In progress
+- [ ] Claude worker 6 2026-12-18 — Aim assist (GDD §2/§7 Accessibility): setting, ×2 hit radius, `FLAG_ASSIST` in the replay header (exists, never set), an ASSIST badge on results/chips and no records/stars or a separate flag. M.
 - [ ] Claude worker 2 2026-12-18 — Replay compatibility (Astra 15:20) — define how to handle recordings from older judgement rules. Add a Normal pip fixture at 0.85 head radii spanning 1648801. The chart hash and v4 format alone cannot distinguish the two outcomes.
 - [ ] Claude worker 4 2026-12-18 — CI soak (Astra 15:20) — distinguish run construction and section wraps from steady frames, assert a nonempty steady sample and zero allocations on each such frame. Verify one allocation every 200 frames fails even with p99 zero.
 - [ ] Claude worker 6 2026-12-18 — Slow reactor on Glasswork Hard (61 misses, max combo 58, one broken hold): find the passage with the highest aim demand vs other Hard charts; soften it in the charter if it is an outlier.
