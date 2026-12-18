@@ -172,8 +172,14 @@ mod tests {
                 // Every hand present in every pose sample, frames ascending.
                 assert!(r.poses.windows(2).all(|w| w[0].frame < w[1].frame));
                 assert!(r.poses.iter().all(|p| p.hands.iter().all(Option::is_some)));
-                // Bytes round trip (what a watch would load).
-                assert_eq!(Replay::from_bytes(&r.to_bytes()).expect("decodes"), r);
+                // Encoding renormalises each already rounded quaternion, which
+                // can move a component by one quantisation step.
+                let loaded = Replay::from_bytes(&r.to_bytes()).expect("decodes");
+                let mut expected = r;
+                for pose in &mut expected.poses {
+                    pose.hands = pose.hands.map(|h| h.map(HandSample::quantised));
+                }
+                assert_eq!(loaded, expected);
             }
         }
     }
