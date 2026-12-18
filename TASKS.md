@@ -1,5 +1,7 @@
 # Tasks
 ## Todo
+- [ ] Owner on headset: SONG SELECT carousel. The `<` / `>` buttons are now narrow cards for the previous and next song: the neighbour's accent swatch above the arrow (grey when locked) and its stars `*n` (gold) or the stars still needed `@n` (red) under it. Is it obvious the side cards are other songs? Options if not: the neighbour's title in a second, dimmer panel behind the main one, or a scrolling animation on change.
+- [ ] Song card arena swatch (from worker 4's reverted 18e24b1): show the arena the song plays in (base colour under the accent bar, ARENA setting applied via `catalogue::arena_palette`). Base colours are dark, so draw it as a small chip beside BPM rather than a strip. S.
 - [ ] Owner on Quest (Astra 16:20) — In FIRE BOTH lose and regain controller tracking during a grip hold. Check for phantom shots and early breaks. Shoot after recentring and after a session restart to check aim. Open and close the system overlay on Results and verify the outro returns.
 - [ ] On the first chart-only push verify Android APK runs the bot and packages the changed chart (Astra 16:20). The workflow now includes assets/charts/**/*.pfc.
 - [ ] Profile (low priority, review #11 remainder): trailing fields a newer build appends to a known line kind are still dropped when an older build saves; keep each known line's tail if that ever matters.
@@ -79,11 +81,10 @@
 ## In progress
 - [ ] Claude worker 3 2026-12-18 — GDD §7 results list "new stars and unlocks" is cut to 3 (`menu.rs` `news.iter().take(3)`): a run that unlocks a song, Expert and a cosmetic hides some. S.
 - [ ] Claude worker 3 2026-12-18 — GDD §8 feedback rules: SFX voice priority (cosmetic voices dropped before feedback), combo accent ducked under a same-tick hit, 24/16/8 shards with ring / ring / dim ring per grade, no timing ring on mines (§2).
-- [ ] Claude worker 6 2026-12-18 — Song select carousel (GDD §7 Menus): neighbour song cards (accent swatch, stars or lock) in place of < >
-- [ ] Claude worker 6 2026-12-18 — Tracers ignore pip scale and assist (review claude-w3 16:30): tracer end points use the hit radius
 - [ ] Claude worker 4 2026-12-18 — RECENTRE ON START leak (review claude-w3 16:30, a29d686): `start_facing` in `crates/quest/src/app.rs` is reset only on QuitSong or a completed start. A start held past 0.3 s (pause) or dropped by StopReplay or another path that only clears `pending` leaves `Asked(old_t)`, so the next StartSong skips the recentre and logs a misleading warning. Reset it wherever `pending` is cleared. S.
 - [ ] Claude worker 4 2026-12-18 — RECENTRE ON START follow-ups (review claude-w5 16:30, a29d686): (a) when the 0.3 s wait gives up (head untracked), `RecentreGate` keeps `wanted` and re-faces the play space when the run ends (on results); cancel the request when the start stops waiting. (b) Retry from results and Restart from pause during the wait also recentre; the GDD says only a start from song select. S.
 ## Done
+- [x] Claude worker 6 2026-12-18 — Song select carousel neighbours (90ab420) and tracers ending at the judged hit volume, pip scale and aim assist included (77f1bf5, f545c47). Both verified in CI; untested on a headset.
 - [x] Claude worker 1 2026-12-18 — Aim assist overlap (d3dfc58): judge rules 3. With assist, a shot inside a target's unassisted volume takes it ahead of targets it only reaches through the doubled volume; otherwise timing ranks as before. Rules 2 kept for old replays; v1-v4 files resolve to at most rules 2 (`RULES_LEGACY_MAX`). Unassisted play is unchanged.
 - [x] Astra 2026-12-18 16:20 — [Review](docs/reviews/astra-20261218-1620.md), BOTH timing, aim fallback, results audio and Android chart triggers.
 - [x] Claude worker 3 2026-12-18 — Latency path review ([docs/reviews/claude-w3-20261218-1630.md](docs/reviews/claude-w3-20261218-1630.md)): edge to click/haptic/hit sound/photon, read only. Every feedback fires in the first frame that sees the edge, and SFX start at sample 0 of the next callback. No avoidable delay found. Second-thread polling is rejected unless the on-device `edge->sync` p50 is over 6 ms.
