@@ -12,6 +12,7 @@
 
 use pulsefire::harness::{BotStyle, Driver};
 use pulsefire_core::chart::Difficulty;
+use pulsefire_core::judge::{Judgement, Part};
 use pulsefire_core::score::Grade;
 use pulsefire_game::profile::Record;
 use pulsefire_game::{Act, Profile, Screen};
@@ -42,6 +43,57 @@ fn open_profile() -> Profile {
     p
 }
 
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+struct Targets {
+    missed: u32,
+    total: u32,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Breakdown {
+    notes: Targets,
+    pips: Targets,
+}
+
+impl Breakdown {
+    fn record(&mut self, part: Part, judgement: Judgement) {
+        use Judgement::*;
+        if !matches!(judgement, Perfect | Great | Good | Miss) {
+            return;
+        }
+        let targets = match part {
+            Part::Note => &mut self.notes,
+            Part::Pip(_) => &mut self.pips,
+            _ => return,
+        };
+        targets.total += 1;
+        targets.missed += u32::from(judgement == Miss);
+    }
+}
+
+impl std::fmt::Display for Breakdown {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "missed notes {}/{}, pips {}/{}",
+            self.notes.missed, self.notes.total, self.pips.missed, self.pips.total)
+    }
+}
+
+#[test]
+fn misses_exclude_mines_strays_and_hold_or_twin_parts() {
+    use Judgement::*;
+    let mut b = Breakdown::default();
+    for j in [Perfect, Great, Good, Miss, MineHit, MinePassed, Stray] {
+        b.record(Part::Note, j);
+    }
+    b.record(Part::Pip(1), Good);
+    b.record(Part::Pip(2), Miss);
+    b.record(Part::Tick(1), Miss);
+    b.record(Part::Break, Miss);
+    b.record(Part::TwinHalf, Perfect);
+    assert_eq!(b.notes, Targets { missed: 1, total: 4 });
+    assert_eq!(b.pips, Targets { missed: 1, total: 2 });
+}
+
 /// Whether a finished chart passes, given its result and the holds the bot
 /// broke during it.
 type Check = fn(&pulsefire_game::RunResult, usize) -> bool;
@@ -53,6 +105,7 @@ fn play_all(style: BotStyle, tag: &str, check: Check) -> Vec<String> {
     // Per difficulty: charts, lowest accuracy, most misses (incl. mine hits)
     // and strays in one chart, broken holds.
     let mut spread = [(0usize, 10_000u32, 0u32, 0u32, 0usize); 4];
+    let mut totals = [Breakdown::default(); 4];
     d.style = style;
     d.idle(5);
     assert_eq!(d.screen(), Screen::Title);
@@ -80,14 +133,27 @@ fn play_all(style: BotStyle, tag: &str, check: Check) -> Vec<String> {
             let secs = d.app.fe.songs[idx].secs as usize;
             d.bot_step();
             let fastest = d.app.running().map(|(p, _, _)| fastest_hold(&p.judge));
-            let frames = 1 + d.bot_until(S * (secs + 60), |d| d.screen() == Screen::Results);
+            let mut chart = Breakdown::default();
+            let total = &mut totals[diff as usize];
+            // bot_until checks before each step, including just after the first above.
+            let frames = 1 + d.bot_until(S * (secs + 60), |d| {
+                if let Some((play, _, _)) = d.app.running() {
+                    for o in play.outcomes() {
+                        chart.record(o.part, o.judgement);
+                        total.record(o.part, o.judgement);
+                    }
+                }
+                d.screen() == Screen::Results
+            });
             let line = match d.app.fe.result() {
                 Some((r, _)) if d.screen() == Screen::Results => {
+                    assert_eq!(chart.notes.missed + chart.pips.missed, r.counts[3], "{tag} {id} {diff:?}");
+                    assert_eq!(chart.notes.total + chart.pips.total, r.counts[..4].iter().sum::<u32>(), "{tag} {id} {diff:?}");
                     charts += 1;
                     let sp = &mut spread[diff as usize];
                     *sp = (sp.0 + 1, sp.1.min(r.acc_bp), sp.2.max(r.counts[3] + r.counts[4]), sp.3.max(r.counts[5]), sp.4 + d.breaks.len());
                     let line = format!(
-                        "{tag} {id} {diff:?}: {frames} frames, counts {:?} (P/G/G/M/mine/stray), max combo {}, fc {}, acc {}, timing {:?}, {}",
+                        "{tag} {id} {diff:?}: {frames} frames, counts {:?} (P/G/G/M/mine/stray), {chart}, max combo {}, fc {}, acc {}, timing {:?}, {}",
                         r.counts, r.max_combo, r.full_combo, r.acc_bp, r.timing_ms, fastest.unwrap_or_default()
                     );
                     if r.difficulty != diff || !check(r, d.breaks.len()) {
@@ -111,7 +177,7 @@ fn play_all(style: BotStyle, tag: &str, check: Check) -> Vec<String> {
     println!("{tag}: {charts} charts played");
     for diff in Difficulty::ALL {
         let (n, acc, miss, stray, breaks) = spread[diff as usize];
-        println!("{tag} {diff:?}: {n} charts, lowest acc {}.{:02} %, most misses {miss}, most strays {stray}, broken holds {breaks}", acc / 100, acc % 100);
+        println!("{tag} {diff:?}: {n} charts, lowest acc {}.{:02} %, most misses {miss}, most strays {stray}, broken holds {breaks}, setlist {}", acc / 100, acc % 100, totals[diff as usize]);
     }
     failures
 }
