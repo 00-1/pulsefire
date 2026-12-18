@@ -1556,22 +1556,35 @@ mod tests {
         assert!(perfect > 5, "{perfect} perfect hits");
     }
 
-    #[test]
-    fn anchor_gaps_keep_trigger_edges_and_a_long_gap_pauses() {
+    /// 24 s of a song with the bot; with `gaps`, every second the anchor
+    /// drops out for 20 frames (222 ms) while the bot keeps shooting on time
+    /// and keeps its triggers down (a player holding through the gap).
+    /// Returns the rig, the score and how many shots fell inside gaps.
+    fn play_with_gaps(gaps: bool) -> (Rig, pulsefire_core::score::ScoreState, usize) {
         use pulsefire_game::Act;
         let mut rig = Rig::new();
         rig.press(Act::Play);
         rig.press(Act::Start);
         assert_eq!(rig.app.screen(), Screen::Playing);
-        // Brief gaps: every second the anchor drops out for 20 frames (222 ms)
-        // while the bot keeps shooting on time. No shot may be lost.
         let mut gap_shots = 0;
+        let mut was = [false; 2];
         for f in 0..90 * 24 {
-            rig.no_clock = f > 90 * 4 && f % 90 < 20;
+            let gap = gaps && f > 90 * 4 && f % 90 < 20;
+            let after = rig.no_clock && !gap;
             let (shots, aim) = rig.bot();
-            if rig.no_clock {
+            if gap {
                 gap_shots += shots.len();
             }
+            // The judge only learns of a hold head once the anchor is back, so
+            // the bot cannot see it: keep triggers down through the gap and
+            // one frame after, as a player holding would.
+            if gap || after {
+                for h in 0..2 {
+                    rig.held[h] |= was[h];
+                }
+            }
+            was = rig.held;
+            rig.no_clock = gap;
             rig.step(&shots, aim, false);
             assert_eq!(rig.app.screen(), Screen::Playing, "brief gaps never pause (frame {f})");
         }
@@ -1580,9 +1593,18 @@ mod tests {
             rig.step(&[], None, false);
         }
         let sc = rig.app.run.as_ref().unwrap().play.score.clone();
+        (rig, sc, gap_shots)
+    }
+
+    #[test]
+    fn anchor_gaps_keep_trigger_edges_and_a_long_gap_pauses() {
+        use pulsefire_game::Act;
+        let (_, base, _) = play_with_gaps(false);
+        let (mut rig, sc, gap_shots) = play_with_gaps(true);
         assert!(gap_shots >= 4, "the bot fired inside gaps: {gap_shots}");
         assert!(sc.perfect + sc.great >= 15, "{} perfect, {} great", sc.perfect, sc.great);
-        assert_eq!((sc.miss, sc.stray), (0, 0), "edges held over gaps are judged on time");
+        let stats = |s: &pulsefire_core::score::ScoreState| (s.miss, s.stray, s.perfect + s.great + s.good, s.ticks_dropped);
+        assert_eq!(stats(&sc), stats(&base), "edges held over gaps are judged as if there was none");
 
         // A sustained loss pauses the run once it passes GAP_PAUSE_SECS.
         rig.no_clock = true;
