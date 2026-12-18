@@ -1641,7 +1641,7 @@ impl App {
                 Some(_) => "ready".into(),
                 None => "none".into(),
             };
-            log::info!("best pace: {whose} in {:.1} ms", t0.elapsed().as_secs_f64() * 1e3);
+            log::info!("best pace: {} in {:.1} ms", whose, t0.elapsed().as_secs_f64() * 1e3);
             let _ = tx.send(pace);
         });
         match spawned {

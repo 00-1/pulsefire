@@ -209,10 +209,13 @@ mod tests {
         let (slots, _) = Slots::open(dir.clone());
         // A replay still being encoded when its slot is cleared.
         let (go, wait) = std::sync::mpsc::channel::<()>();
+        let (began, encoding) = std::sync::mpsc::channel::<()>();
         let slow = slots.save_replay("replays/b-easy.pfr", Box::new(move || {
+            began.send(()).unwrap();
             wait.recv().unwrap();
             b"late".to_vec()
         }));
+        encoding.recv().unwrap();
         let queued = slots.save_replay("replays/c-easy.pfr", Box::new(|| b"queued".to_vec()));
         let saving = slots.save(0, &played).unwrap();
         let clear = slots.clear(0).unwrap();
