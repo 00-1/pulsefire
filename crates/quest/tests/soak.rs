@@ -36,6 +36,119 @@ thread_local! {
 
 fn count_alloc() {
     let _ = ALLOCS.try_with(|c| c.set(c.get() + 1));
+    sites::on_alloc();
+}
+
+/// Allocation-site profiler (`PULSEFIRE_ALLOC_SITES=1`): captures a
+/// backtrace for every `SAMPLE`th allocation made inside `App::frame` on the
+/// test thread and prints the most frequent call sites in steady play and in
+/// spike frames. Diagnostic only: it allocates itself, so the heap check is
+/// skipped while it runs.
+mod sites {
+    use std::backtrace::Backtrace;
+    use std::cell::{Cell, RefCell};
+    use std::collections::HashMap;
+
+    const SAMPLE: u64 = 2;
+    /// Frames with more allocations than this count as spikes.
+    pub const SPIKE: u64 = 20;
+
+    thread_local! {
+        static ON: Cell<bool> = const { Cell::new(false) };
+        static BUSY: Cell<bool> = const { Cell::new(false) };
+        static N: Cell<u64> = const { Cell::new(0) };
+        static FRAME: RefCell<Vec<Backtrace>> = const { RefCell::new(Vec::new()) };
+        static STEADY: RefCell<Vec<Backtrace>> = const { RefCell::new(Vec::new()) };
+        static SPIKES: RefCell<Vec<Backtrace>> = const { RefCell::new(Vec::new()) };
+        static FRAMES: Cell<(u64, u64)> = const { Cell::new((0, 0)) };
+    }
+
+    pub fn enabled() -> bool {
+        std::env::var_os("PULSEFIRE_ALLOC_SITES").is_some()
+    }
+
+    pub fn hook(on: bool) {
+        if on {
+            // Drop samples of frames nobody filed (menu presses).
+            FRAME.with(|f| f.borrow_mut().clear());
+        }
+        ON.with(|c| c.set(on));
+    }
+
+    pub fn on_alloc() {
+        let Ok(true) = ON.try_with(Cell::get) else { return };
+        if BUSY.with(|b| b.replace(true)) {
+            return;
+        }
+        let n = N.with(|c| {
+            c.set(c.get() + 1);
+            c.get()
+        });
+        if n % SAMPLE == 0 {
+            let bt = Backtrace::force_capture();
+            FRAME.with(|f| f.borrow_mut().push(bt));
+        }
+        BUSY.with(|b| b.set(false));
+    }
+
+    /// File the latest frame's samples (`keep`: the frame was in play).
+    pub fn file(keep: bool, allocs: u64) {
+        let v = FRAME.with(|f| std::mem::take(&mut *f.borrow_mut()));
+        if !keep {
+            return;
+        }
+        FRAMES.with(|c| {
+            let (s, k) = c.get();
+            c.set(if allocs > SPIKE { (s, k + 1) } else { (s + 1, k) });
+        });
+        let dst = if allocs > SPIKE { &SPIKES } else { &STEADY };
+        dst.with(|d| d.borrow_mut().extend(v));
+    }
+
+    fn key(bt: &Backtrace) -> String {
+        let text = format!("{bt}");
+        let mut out = Vec::new();
+        let mut lines = text.lines().peekable();
+        while let Some(l) = lines.next() {
+            let sym = l.trim_start().splitn(2, ": ").nth(1).unwrap_or("").to_string();
+            let at = match lines.peek() {
+                Some(n) if n.trim_start().starts_with("at ") => lines.next().unwrap().trim().to_string(),
+                _ => String::new(),
+            };
+            let ours = sym.contains("pulsefire") && !sym.contains("soak::") && !sym.contains("harness::Driver");
+            if ours {
+                let at = at.rsplit("/src/").next().unwrap_or(&at).to_string();
+                out.push(format!("{sym} [{at}]"));
+                if out.len() == 4 {
+                    break;
+                }
+            }
+        }
+        if out.is_empty() {
+            "(no pulsefire frame)".into()
+        } else {
+            out.join("\n      <- ")
+        }
+    }
+
+    fn report(name: &str, v: &[Backtrace], frames: u64) {
+        let mut m: HashMap<String, u64> = HashMap::new();
+        for bt in v {
+            *m.entry(key(bt)).or_default() += SAMPLE;
+        }
+        let mut m: Vec<_> = m.into_iter().collect();
+        m.sort_by(|a, b| b.1.cmp(&a.1));
+        println!("alloc sites, {name}: {frames} frames, ~{} allocations", v.len() as u64 * SAMPLE);
+        for (k, n) in m.iter().take(25) {
+            println!("  {:>8.3}/frame  {k}", *n as f64 / frames.max(1) as f64);
+        }
+    }
+
+    pub fn print() {
+        let (s, k) = FRAMES.with(Cell::get);
+        STEADY.with(|v| report("steady play", &v.borrow(), s));
+        SPIKES.with(|v| report(&format!("spike frames (> {SPIKE} allocations)"), &v.borrow(), k));
+    }
 }
 
 fn thread_allocs() -> u64 {
@@ -115,10 +228,12 @@ struct Frames {
 
 impl Frames {
     fn record(&mut self, d: &Driver) {
-        if matches!(d.screen(), Screen::Playing | Screen::Replay) && d.app.running().is_some() {
+        let keep = matches!(d.screen(), Screen::Playing | Screen::Replay) && d.app.running().is_some();
+        if keep {
             self.allocs.push(d.frame_allocs);
             self.ns.push(d.frame_ns);
         }
+        sites::file(keep, d.frame_allocs);
     }
 
     fn pct(v: &[u64], p: f64) -> u64 {
@@ -222,6 +337,11 @@ fn cycle(d: &mut Driver, f: &mut Frames, song: usize, secs: usize) {
 fn twenty_minute_session_keeps_the_heap_flat() {
     let mut d = Driver::new(open_profile());
     d.alloc_probe = Some(thread_allocs);
+    let profile = sites::enabled();
+    if profile {
+        d.frame_hook = Some(sites::hook);
+    }
+    let cycles = if profile { 1 } else { CYCLES };
     d.idle(5);
     d.press(Act::Play);
     assert_eq!(d.screen(), Screen::SongSelect);
@@ -238,7 +358,7 @@ fn twenty_minute_session_keeps_the_heap_flat() {
 
     let mut live = Vec::new();
     let mut sim_frames = 0u64;
-    for c in 0..CYCLES {
+    for c in 0..cycles {
         let t0 = d.t_ns;
         let mut f = Frames::default();
         cycle(&mut d, &mut f, song, secs);
@@ -262,6 +382,10 @@ fn twenty_minute_session_keeps_the_heap_flat() {
             Frames::pct(&f.ns, 0.99) / 1000,
             f.ns.iter().max().copied().unwrap_or(0) / 1000,
         );
+    }
+    if profile {
+        sites::print();
+        return;
     }
     println!("soak: {sim_frames} play frames, {:.1} min simulated in total", (d.t_ns - 1_000_000_000) as f64 / 60e9);
     let growth = live[CYCLES - 1] - live[1];

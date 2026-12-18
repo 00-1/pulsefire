@@ -195,6 +195,9 @@ pub struct Driver {
     /// counting allocator); `frame_allocs` is the latest call's count.
     pub alloc_probe: Option<fn() -> u64>,
     pub frame_allocs: u64,
+    /// Called with `true` just before and `false` just after each
+    /// `App::frame` call (a test's allocation-site profiler).
+    pub frame_hook: Option<fn(bool)>,
 }
 
 impl Driver {
@@ -220,6 +223,7 @@ impl Driver {
             frame_ns: 0,
             alloc_probe: None,
             frame_allocs: 0,
+            frame_hook: None,
         }
     }
 
@@ -262,9 +266,15 @@ impl Driver {
             ..Default::default()
         };
         let a0 = self.alloc_probe.map_or(0, |p| p());
+        if let Some(h) = self.frame_hook {
+            h(true);
+        }
         let t0 = std::time::Instant::now();
         self.app.frame(&input, &mut self.host, &mut self.scene);
         self.frame_ns = t0.elapsed().as_nanos() as u64;
+        if let Some(h) = self.frame_hook {
+            h(false);
+        }
         self.frame_allocs = self.alloc_probe.map_or(0, |p| p() - a0);
     }
 
