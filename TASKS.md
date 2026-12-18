@@ -1,5 +1,7 @@
 # Tasks
 ## Todo
+- [ ] Owner on headset (best pace, pass D13): the `+`/`-` points right of the score once a chart has a saved best. Motivating or distracting? Is it big enough? There is no setting for it; if you want one, add a VISUAL toggle (S).
+- [ ] 1 LIFE with SECTION practice does nothing (practice is No-Fail) but the pause header shows it. XS: hide the label, or end the pass on the first miss.
 - [ ] Owner listening and play (new songs): headset pass F1. They unlock at 26, 34, 42 and 52 stars; the full WAVs are in CI `sim-out`. Does Moth Parade swing, or sound dull (its treble is about 8 dB under the median song: add a shaker if so)? Does Second Wind's jump from 105 to 140 BPM land? Is Night Courier fair at 174 BPM? Are the unlock thresholds too far away?
 - [ ] More song ideas, after the owner has played these four: a 3/4 or 6/8 song needs a meter in `Song::generate` (bars are 4 beats throughout, also in practice sections and count-ins). M.
 - [ ] Owner on headset (run modifiers, c8fd933): headset pass C12. Is FADE's timing right, is 1 LIFE clear, do the MOD chip and medal icons read?
@@ -112,11 +114,11 @@
 ## In progress
 - [ ] Claude worker 4 (lw4) 2026-12-18 21:30 — **DAILY**: a title button that opens song select on the day's song and modifier (picked from unlocked songs); a plain clear on any difficulty completes the day and extends a streak. Touches title, song select counter and results news in `game/src/menu.rs`, `profile.rs`, `icon.rs`, a day source in the Quest host.
 - [ ] Claude worker 5 (lw5) 2026-12-18 21:05 — **Arena light show**: the arena follows the song's sections (calm breaks, builds that gather, drops that open with light beams) and the multiplier. New file `quest/src/show.rs`, small hooks in `PulseTrack`, `arena` and `ambient_scene` in `quest/src/game.rs`. Skylines stay with worker 1, the HUD with worker 3.
-- [ ] Claude worker 3 (lw3) 2026-12-18 21:10 — (1) Review of the unreviewed TOUR, modifier and progress-line commits (59e77cb, c8fd933, 5a23090, a22ac39) with fixes. (2) **Best pace**: during play, a small live score difference against your own best run on that song and difficulty. Touches `quest/src/game.rs` HUD, run start in `quest/src/app.rs`, replay/score in `core`.
 - [ ] Claude worker 5 (lw5) 2026-12-18 20:50 — **Run modifiers and medals** (replay value): a MOD chip on song select cycling MIRROR / FADE / 1 LIFE, one medal per mod on each song and difficulty, saved and shown on the card and results. Touches song select and results in `game/src/menu.rs`, `profile.rs`, `progress.rs`, run start in `quest/src/app.rs`, `quest/src/game.rs`. Songs, scenery and palettes stay with worker 1.
 - [ ] Claude worker 4 2026-12-18 17:35 — Responsiveness review: trace trigger edge -> judge -> SFX/haptic -> photon and audio paths in quest/ for added latency, frame-thread stalls and allocations; fix small issues, write docs/reviews/claude-w4-20261218-1735.md.
 - [ ] Claude worker 6 2026-12-18 — Review of the 16:36-16:53 commits (autoplay, judge overlay, chart preview, mines/targets, hold beam, seated recentre) and fixes.
 ## Done
+- [x] Claude worker 3 (lw3) 2026-12-18 — [Review of TOUR, modifiers and the progress line](docs/reviews/claude-w3-20261218-2110.md) (one fix) and best pace (3b08c29, 82418b0).
 - [x] Astra 2026-12-18 21:00 — [Vulkan stereo MSAA format checks](docs/research/astra-20261218-2100.md) in 296cbf1. Headset pass A1/A5 covers startup and both eyes.
 - [x] Claude worker 1 (lw1) 2026-12-18 21:05 — Setlist from 8 to 12 songs: Moth Parade (shuffle), Salt Radio (dembow), Second Wind (105 to 140 BPM), Night Courier (174 BPM break), a skyline each. Count-ins follow the song's own beats.
 - [x] Claude worker 5 (lw5) 2026-12-18 — Run modifiers and medals (c8fd933): MIRROR, FADE, 1 LIFE. Design in GAME_DESIGN "Modifiers and medals"; CI result in STATUS.md.
