@@ -13,7 +13,6 @@
 - [ ] Quest: call `Mixer::set_delay(song.delay_secs())` from the Deck on song loads (needs a request field); first-launch calibration hint (`profile.calibrated`).
 - [ ] Screenshot harness: add menu/results/calibration frames (drive `App` like the Linux tests do) so UI layout regressions show up in CI artifacts.
 - [ ] Front end: calibration step 3 (8 Pulse targets from `calibration::verify_chart`, mean error, 2 ms thumbstick nudge) and per-audio-route offsets (`RouteOffsets`) with a route-change prompt.
-- [ ] Front end: results early/late histogram (add per-hit errors or 10 ms bins to `RunResult`), song cards showing note count/density per difficulty, practice tempo modifier.
 - [ ] Owner headset pass on menus: readability of 5×7 text at 2.3 m, panel height/distance, pointer jitter, hover/select haptics.
 - [ ] **Quest device check (owner)** — sideload the CI APK, capture `adb logcat -s pulsefire` for 2 min of play: runtime/refresh/AAudio lines, frame stats, tap-vs-beat median/MAD, edge->display estimate. Note anything that looks wrong (orientation, scale, colours, audio pitch).
 - [ ] Profile audio callback tails under simultaneous SFX refill and music load. Verify no schedule destruction on the callback thread.
@@ -22,6 +21,7 @@
 - [ ] Owner listening pass: play the WAVs in the CI `sim-out` artifact (Glasswork, Ember Relay, Parallax Engine) and the `.pfc` charts; note mix/level/timbre problems. Nobody has listened to the music yet.
 - [ ] Headset pass on shapes: readability of hold tubes and cursor, twin bar, 0.8x pips; tune TUBE_RADIUS (0.30 m), TUBE_GRACE_MS (150), TWIN_GAP_MS (60) and the charter's hold/burst/twin rates from play.
 ## In progress
+- [ ] Claude worker 3 (2026-12-18 15:05) — Front end: results early/late histogram (10 ms bins in `RunResult`, filled from judged hits) and song cards showing note count / notes-per-second per difficulty. Touches game/menu.rs results + song select, core score (bins), one line in quest app.rs (catalogue stats from SongBank). Practice tempo stays in Todo.
 - [ ] Astra (2026-12-18) — Juice follow-ups: combo accent as a 3-note arpeggio in the song key (pass the key root as the Milestone variant/freq instead of `variant % 6`); SFX voice-drop counter in the perf HUD; mine-hit brief arena desaturation (off with reduce motion).
 - [ ] Claude worker 2 (2026-12-18 14:20) — Quest cold start: never block the XR thread on SongBank; pending StartSong/WatchBest run when the song is ready (loading pips meanwhile), the bank builds a requested song next (practice track second until the tutorial is done). Touches songbank.rs and the StartSong/WatchBest arms of app.rs.
 - [ ] Claude worker 1 (2026-12-18 14:05) — Replays: save the best `.pfr` per chart (atomic write next to the profile) and Watch Replay on results (inputs fed through a fresh `Play` on the audio clock, no scoring save, ghost hands from the recorded rays). Touches game/menu.rs (results button), quest/app.rs (one replay branch), a new quest/src/replays.rs.
