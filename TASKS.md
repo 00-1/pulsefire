@@ -5,6 +5,7 @@
 - [ ] AAudio output stream with presentation-timestamp anchors feeding the audio clock.
 - [ ] Desktop flat debug mode: headless render to PNG screenshot artifact in CI.
 ## In progress
+- [ ] Astra (2026-12-18 11:20) — First review, priority fixes and follow-up tasks.
 - [ ] Claude worker 1 (2026-12-18) — Android APK skeleton: Gradle + NativeActivity cdylib (`uk.home.pulsefire`), Khronos OpenXR loader AAR, CI job building arm64 debug APK artifact; then OpenXR session + Vulkan stereo clear if time allows.
 - [ ] Claude worker 2 (2026-12-18) — Cargo workspace + `pulsefire-core` crate (tempo map, text chart format + validation, judgement windows, multi-hand shot resolution, score/combo/grades) + `pulsefire-audio` crate (procedural synth/sequencer, song-derived charts, offline WAV render), with Linux CI tests and WAV artifact.
 ## Done
