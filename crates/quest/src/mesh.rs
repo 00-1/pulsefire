@@ -22,6 +22,9 @@ pub enum MeshId {
 
 pub const MESH_COUNT: usize = 4;
 
+/// `MeshId::Ring` inner radius (outer radius 1).
+pub const RING_INNER: f32 = 0.86;
+
 pub struct MeshSet {
     pub vertices: Vec<Vertex>,
     /// (first vertex, vertex count) per MeshId.
@@ -35,7 +38,7 @@ impl MeshSet {
         for (id, tris) in [
             (MeshId::Cube, cube()),
             (MeshId::Gem, gem()),
-            (MeshId::Ring, ring(32, 0.86)),
+            (MeshId::Ring, ring(32, RING_INNER)),
             (MeshId::Spike, spike()),
         ] {
             let first = vertices.len() as u32;

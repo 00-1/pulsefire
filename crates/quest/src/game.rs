@@ -20,7 +20,7 @@ use pulsefire_core::score::ScoreState;
 use pulsefire_game::tutorial::Demo;
 
 use crate::math::{self, Quat, QUAT_ID};
-use crate::mesh::{MeshId, MESH_COUNT};
+use crate::mesh::{MeshId, MESH_COUNT, RING_INNER};
 
 /// One instanced draw (64 bytes, matches the vertex shader's instance inputs).
 #[repr(C)]
@@ -100,8 +100,25 @@ const PARTICLE_SECS: f64 = 0.45;
 const MAX_PARTICLES: usize = 512;
 /// GAME_DESIGN §8: Perfect 24 shards, Great 16, Good 8 (burst 1, 2/3, 1/3).
 const PARTICLES_PER_HIT: usize = 24;
-/// The approach ring closes onto the target over this many seconds.
-const RING_SECS: f32 = 0.6;
+/// GAME_DESIGN §2/§9: in a target's last 0.5 s its timing ring contracts
+/// from 3x the shell radius to the shell edge while its core brightens from
+/// 30% to 100% emissive; before that it holds at 30% (bright values are
+/// reserved for imminent targets).
+const RING_SECS: f32 = 0.5;
+const CORE_DIM: f32 = 0.3;
+
+/// Core emissive `to_hit` seconds before a target's hit time (GAME_DESIGN §2).
+pub fn core_glow(to_hit: f32) -> f32 {
+    let k = (1.0 - to_hit / RING_SECS).clamp(0.0, 1.0);
+    CORE_DIM + (1.0 - CORE_DIM) * k
+}
+
+/// Timing ring scale (outer radius) for a shell of radius `shell`; its inner
+/// edge closes from 3x the shell radius to the shell edge at the hit time.
+pub fn ring_scale(shell: f32, to_hit: f32) -> f32 {
+    let k = (to_hit / RING_SECS).clamp(0.0, 1.0);
+    shell / RING_INNER * (1.0 + 2.0 * k)
+}
 /// -4 dB (GAME_DESIGN §8 Good row).
 const GOOD_DB_GAIN: f32 = 0.631;
 /// Fail (GAME_DESIGN §4): live targets and hold tubes shrink and dim to
@@ -1047,7 +1064,7 @@ impl Play {
                     c = FIZZLE;
                 }
             }
-            let glow = (0.45 + 0.55 * near * near) * live;
+            let glow = core_glow(to_hit) * live;
             let spin = math::quat_axis_angle([0.3, 1.0, 0.2], (t as f32) * 1.3 + tg.id as f32);
             let size = r * 0.85 * tg.radius_scale * live;
             // Twin: a faint bar joins the two halves.
@@ -1097,7 +1114,7 @@ impl Play {
             // Mines have none (GAME_DESIGN §2): there is no beat to shoot them on.
             if tg.kind != NoteKind::Mine && to_hit < RING_SECS && to_hit > -0.1 {
                 let k = (to_hit / RING_SECS).max(0.0);
-                let rs = size * (1.15 + 2.5 * k);
+                let rs = ring_scale(size, to_hit);
                 let face = math::quat_look([self.judge.arena.head.x - p[0], 0.0, self.judge.arena.head.z - p[2]]);
                 let face = math::quat_mul(face, math::quat_axis_angle([0.0, 1.0, 0.0], std::f32::consts::PI));
                 scene.push(MeshId::Ring, p, [rs, rs, 1.0], face, [c[0], c[1], c[2], 0.4 + 0.6 * (1.0 - k)]);
@@ -1805,6 +1822,38 @@ mod tests {
         assert_eq!(count(&prism, MeshId::Gem), 0, "PRISM: no gem");
         assert_eq!(count(&prism, MeshId::Cube), count(&gem, MeshId::Cube) + 1, "PRISM: a cube instead");
         assert_eq!(p.judge.radius, play().judge.radius, "hit volume unchanged");
+    }
+
+    #[test]
+    fn core_glow_and_timing_ring_follow_gdd_2() {
+        // GAME_DESIGN §2/§9: 30% core until the last 0.5 s, 100% at the hit;
+        // the ring's inner edge closes from 3x the shell radius to its edge.
+        assert_eq!(core_glow(2.0), CORE_DIM);
+        assert_eq!(core_glow(RING_SECS), CORE_DIM);
+        assert!((core_glow(RING_SECS * 0.5) - 0.65).abs() < 1e-6);
+        assert_eq!(core_glow(0.0), 1.0);
+        assert_eq!(core_glow(-0.05), 1.0, "late window stays bright");
+        let shell = 0.2;
+        assert!((ring_scale(shell, 0.0) * RING_INNER - shell).abs() < 1e-6, "on the shell edge");
+        assert!((ring_scale(shell, RING_SECS) * RING_INNER - 3.0 * shell).abs() < 1e-6, "from 3x");
+        assert!((ring_scale(shell, -0.05) * RING_INNER - shell).abs() < 1e-6);
+
+        // In the scene: a plain target far out sits at 30%, bright at its hit.
+        let p = play();
+        let i = plain(&p, 0);
+        let tg = p.judge.targets()[i];
+        let gem_glow = |frame: i64| {
+            let mut sc = Scene::default();
+            p.build_scene(frame, 0.0, 0.3, &[HandPose::default(); 2], &mut sc);
+            let at = a(p.judge.position(&tg, frame));
+            let d = |g: &Instance| (0..3).map(|k| (g.pos[k] - at[k]).powi(2)).sum::<f32>();
+            sc.lists[MeshId::Gem as usize].iter().min_by(|x, y| d(x).total_cmp(&d(y))).unwrap().color[3]
+        };
+        let far = tg.frame - (RING_SECS * 1.5 * RATE as f32) as i64;
+        if p.judge.visible_range(far).contains(&i) {
+            assert!((gem_glow(far) - CORE_DIM).abs() < 1e-6);
+        }
+        assert!((gem_glow(tg.frame) - 1.0).abs() < 1e-6);
     }
 
     #[test]
