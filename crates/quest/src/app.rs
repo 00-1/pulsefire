@@ -587,6 +587,8 @@ mod tests {
         scene: Scene,
         t_ns: i64,
         buf: Vec<f32>,
+        /// Triggers held this frame (bot holds).
+        held: [bool; 2],
     }
 
     impl Rig {
@@ -599,6 +601,7 @@ mod tests {
                 scene: Scene::default(),
                 t_ns: 1_000_000_000,
                 buf: vec![0.0; 2 * 533],
+                held: [false; 2],
             }
         }
 
@@ -620,6 +623,7 @@ mod tests {
                 yaw: 0.0,
                 hands: [hand, hand],
                 shots,
+                held: self.held,
                 confirm,
                 clock,
                 ..Default::default()
@@ -640,6 +644,26 @@ mod tests {
             self.step(&[], Some(aim), false);
             let shot = Shot { hand: 1, pose: HandPose { pos: o, rot: math::quat_look(aim), valid: true }, mono_ns: self.t_ns };
             self.step(&[shot], Some(aim), false);
+        }
+
+        /// Like `shots_for_due_notes`, and also keeps the trigger down and
+        /// the aim on the cursor while a hold is active.
+        fn bot(&mut self) -> (Vec<Shot>, Option<[f32; 3]>) {
+            let (shots, mut aim) = self.shots_for_due_notes();
+            self.held = [false; 2];
+            if let Some(r) = self.app.run.as_ref() {
+                let j = &r.play.judge;
+                for (h, hand) in [Hand::Left, Hand::Right].into_iter().enumerate() {
+                    if let Some(i) = j.active_hold(hand) {
+                        self.held[h] = true;
+                        if aim.is_none() {
+                            let c = j.hold_cursor(&j.holds()[i], r.last_frame);
+                            aim = Some([c.x - 0.2, c.y - 1.3, c.z + 0.3]);
+                        }
+                    }
+                }
+            }
+            (shots, aim)
         }
 
         fn shots_for_due_notes(&self) -> (Vec<Shot>, Option<[f32; 3]>) {
@@ -684,7 +708,7 @@ mod tests {
         let mut frames = 0;
         let mut stages = Vec::new();
         while rig.app.run.is_some() && frames < 90 * 400 {
-            let (shots, aim) = rig.shots_for_due_notes();
+            let (shots, aim) = rig.bot();
             rig.step(&shots, aim, false);
             frames += 1;
             saw_targets |= rig.scene.lists[MeshId::Gem as usize].len() + rig.scene.lists[MeshId::Spike as usize].len() > 0;
