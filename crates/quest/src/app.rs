@@ -2424,8 +2424,7 @@ mod tests {
             rig.step(&shots, aim, false);
         }
         let bytes = std::thread::spawn(encode).join().unwrap();
-        let saved = Replay::from_bytes(&bytes).expect("replay parses");
-        assert_eq!((saved.header, saved.inputs, saved.poses), (header, inputs, poses));
+        assert!(bytes == Replay::encode(&header, &inputs, &poses), "the late writer encodes the finished run, untouched by RETRY");
         let chart = rig.app.bank.get(song).expect("song ready").chart(diff).clone();
         let (score, _) = Replay::from_bytes(&bytes).unwrap().play_back(&chart).expect("replay matches its chart");
         assert_eq!(score.score, played.score, "late-encoded replay plays back to the result");
