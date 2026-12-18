@@ -509,6 +509,8 @@ unsafe fn run_vulkan(
                         }
                         SessionAction::End => {
                             session.end().map_err(xe("session end"))?;
+                            // A pending recentre must wait for views from the next session.
+                            head_ok = false;
                             game.perf.gap();
                         }
                         SessionAction::Exit => break 'main,
