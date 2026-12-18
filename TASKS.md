@@ -2,7 +2,6 @@
 ## Todo
 - [ ] Slow reactor on Glasswork Hard: 61 misses, max combo 58 and one broken hold (CI log `slow fail:`). Check whether one passage there (pip bursts?) is far denser in aim demand than the other Hard charts; if so, soften it in the charter.
 - [ ] Replay compatibility (Astra 15:20) — define how to handle recordings from older judgement rules. Add a Normal pip fixture at 0.85 head radii spanning 1648801. The chart hash and v4 format alone cannot distinguish the two outcomes.
-- [ ] CI soak (Astra 15:20) — distinguish run construction and section wraps from steady frames, assert a nonempty steady sample and zero allocations on each such frame. Verify one allocation every 200 frames fails even with p99 zero.
 - [ ] Quest recentre (Astra 15:20) — check a pending manual recentre across STOPPING → READY after turning the headset. Confirm the request uses fresh valid views from the restarted session. Also test tracking loss during a system recentre.
 - [ ] Owner on headset: logcat at session start shows `thread N app main: SUCCESS` and `thread N renderer main: SUCCESS` (XR_KHR_android_thread_settings). Compare one song's `perf` line (frame p99, missed, cpu p99) with a capture from before 81f9e6e if you have one. If either call fails, send the result code.
 - [ ] Owner on headset: long-press Meta to recentre while on song select (and during pause): menus should come back straight ahead, not offset (2f385e1).
@@ -52,6 +51,7 @@
 - [ ] Profile follow-ups (low priority, review #11): snap hand-edited settings to their step on load (`refresh_hz 100` stays 100 today). Trailing fields a newer build appends to a known kind are still dropped when an older build saves; keep each known line's tail if that ever matters.
 ## In progress
 - [ ] Astra 2026-12-18 — Split bot gate misses by pip vs note and assess Normal radius for low-precision players.
+- [ ] Claude worker 4 2026-12-18 — CI soak (Astra 15:20) — distinguish run construction and section wraps from steady frames, assert a nonempty steady sample and zero allocations on each such frame. Verify one allocation every 200 frames fails even with p99 zero.
 - [ ] Claude worker 3 2026-12-18 — GDD gap fixes: shorten prose-like menu/calibration text (owner minimal-text rule), tutorial L/R overlay in the HAND COLOURS set, targets dissolve on fail (§4), DOMINANT HAND sets the default menu pointer (§7).
 - [ ] Claude worker 5 2026-12-18 — Objective mix pass on the rendered songs (nobody has listened): per-song loudness (LUFS-style), peaks/clipping, clicks, spectral balance, section level jumps; level-match songs and fix what it finds.
 - [ ] Claude worker 1 2026-12-18 — Screenshot follow-ups: practice-tempo song select, the perf HUD on (feed `app.perf` in the Driver), seated mode and each HAND COLOURS set.
