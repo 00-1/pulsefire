@@ -438,7 +438,7 @@ Everything is also logged once per second to logcat as one line.
 
 * **Autoplay** (a bot fires Perfect at each note).
 * **Chart preview** with metronome and a lane overlay.
-* **Practice**: a section loop at 50/75/100% tempo. The sequencer re-renders at the new tempo, so no time-stretching is needed. Scores are not saved.
+* **Practice**: a section loop at 50/75/100% tempo. The sequencer re-renders at the new tempo, so no time-stretching is needed. Scores, stars and replays are not saved. As built: tempo X0.90/X0.75, whole-bar count-in before the section, the music fades out over the one tail beat after the section and the loop restarts clean (no tails carried over). Each full-tempo pass merges into a per-section **practice best** (best accuracy, FC if any pass was one), shown dim under the SECTION chip on song select; the in-run LOOP % turns gold when a pass improves it.
 * **Desktop flat mode** loads songs and replays with a free camera and frame stepping, and writes PNG screenshots in CI.
 * **Judgement overlay**: hit volumes as wireframes, and windows as a timeline strip.
 
