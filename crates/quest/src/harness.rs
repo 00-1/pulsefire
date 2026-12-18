@@ -29,6 +29,72 @@ pub const HAND: [f32; 3] = [0.2, 1.3, -0.3];
 pub const HANDS: [[f32; 3]; 2] = [[-0.2, 1.3, -0.3], HAND];
 pub const HEAD: [f32; 3] = [0.0, 1.6, 0.0];
 
+/// How the bot plays. The default is a perfect player: every shot on its
+/// note's frame at the target's centre, holds tracked exactly. The noisy
+/// fields are deterministic per note (hash of `seed`, note id and sub).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct BotStyle {
+    /// Shot timing error: standard deviation and clamp, ms (+ = late).
+    pub jitter_ms: f32,
+    pub jitter_max_ms: f32,
+    /// Aim error per axis, degrees (standard deviation).
+    pub aim_deg: f32,
+    /// How far the hand trails a moving hold cursor, ms.
+    pub hold_lag_ms: f32,
+    pub seed: u64,
+}
+
+impl BotStyle {
+    /// A steady human: 12 ms timing spread (clamped to 30 ms), 0.8 degrees
+    /// of aim spread and 30 ms behind a moving hold cursor.
+    pub fn human(seed: u64) -> BotStyle {
+        BotStyle { jitter_ms: 12.0, jitter_max_ms: 30.0, aim_deg: 0.8, hold_lag_ms: 30.0, seed }
+    }
+
+    /// Two independent standard normals for (note id, sub, salt).
+    fn normals(&self, id: u32, sub: u8, salt: u64) -> (f32, f32) {
+        let mut x = self.seed ^ (u64::from(id) << 16) ^ (u64::from(sub) << 8) ^ salt.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        let mut next = || {
+            // splitmix64
+            x = x.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let mut z = x;
+            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            ((z ^ (z >> 31)) >> 11) as f64 / (1u64 << 53) as f64
+        };
+        let (u1, u2) = (next().max(1e-12), next());
+        let r = (-2.0 * u1.ln()).sqrt();
+        let a = std::f64::consts::TAU * u2;
+        ((r * a.cos()) as f32, (r * a.sin()) as f32)
+    }
+
+    /// Timing error for a target, song frames.
+    fn jitter(&self, id: u32, sub: u8) -> i64 {
+        if self.jitter_ms == 0.0 {
+            return 0;
+        }
+        let ms = (self.normals(id, sub, 1).0 * self.jitter_ms).clamp(-self.jitter_max_ms, self.jitter_max_ms);
+        (ms * RATE as f32 / 1000.0).round() as i64
+    }
+
+    /// `d` turned by the aim error for a target.
+    fn aim(&self, d: [f32; 3], id: u32, sub: u8) -> [f32; 3] {
+        if self.aim_deg == 0.0 {
+            return d;
+        }
+        let (a, b) = self.normals(id, sub, 2);
+        let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+        let n = [d[0] / len, d[1] / len, d[2] / len];
+        // Two axes perpendicular to the aim (n is never vertical here).
+        let mut u = [-n[2], 0.0, n[0]];
+        let ul = (u[0] * u[0] + u[2] * u[2]).sqrt().max(1e-6);
+        u = [u[0] / ul, 0.0, u[2] / ul];
+        let w = [n[1] * u[2] - n[2] * u[1], n[2] * u[0] - n[0] * u[2], n[0] * u[1] - n[1] * u[0]];
+        let k = self.aim_deg.to_radians();
+        [0, 1, 2].map(|i| n[i] + (a * u[i] + b * w[i]) * k)
+    }
+}
+
 /// Host with an in-process deck; profile and replay saves stay in memory.
 pub struct SimHost {
     pub transport: Arc<Transport>,
@@ -71,6 +137,11 @@ pub struct Driver {
     pub strays: Vec<String>,
     /// Holds the bot broke, with the hold and the shots of that frame.
     pub breaks: Vec<String>,
+    /// How the bot plays (perfect by default).
+    pub style: BotStyle,
+    /// Targets the bot already shot at in the current play (gen, last frame).
+    fired: Vec<bool>,
+    fired_run: (u32, i64),
 }
 
 impl Driver {
@@ -90,6 +161,9 @@ impl Driver {
             buf: vec![0.0; 2 * STEP as usize],
             strays: Vec::new(),
             breaks: Vec::new(),
+            style: BotStyle::default(),
+            fired: Vec::new(),
+            fired_run: (u32::MAX, i64::MIN),
         }
     }
 
@@ -175,9 +249,9 @@ impl Driver {
         self.idle(50);
     }
 
-    /// One frame of a perfect player: shoots every note due this frame at
-    /// its exact time (pulse notes with a free hand), keeps holds pressed and each
-    /// hand's aim on its own hold cursor.
+    /// One frame of the bot (`style`; perfect by default): shoots every note
+    /// whose shot time falls in this frame (pulse notes with a free hand),
+    /// keeps holds pressed and each hand's aim on its own hold cursor.
     pub fn bot_step(&mut self) {
         let mut shots = Vec::new();
         let mut why: Vec<String> = Vec::new();
@@ -188,11 +262,20 @@ impl Driver {
             if let Some(o) = self.host.transport.origin_at(presented - 1).filter(|o| o.gen == gen) {
                 let now = presented - o.origin;
                 let j = &play.judge;
+                let st = self.style;
+                // A new run, a fresh play (section loop) or a rewind: shoot again.
+                if self.fired_run.0 != gen || now < self.fired_run.1 || self.fired.len() != j.targets().len() {
+                    self.fired.clear();
+                    self.fired.resize(j.targets().len(), false);
+                }
+                self.fired_run = (gen, now);
                 // Hands busy this frame: holding, or already shooting.
                 let mut busy = [Hand::Left, Hand::Right].map(|h| j.active_hold(h).is_some());
                 for (i, t) in j.targets().iter().enumerate() {
-                    if t.frame <= now && t.frame > now - STEP && j.state(i) == TargetState::Pending && t.kind != NoteKind::Mine {
-                        let c = j.position(t, t.frame);
+                    let fire = t.frame + st.jitter(t.id, t.sub);
+                    if fire <= now && fire > now - STEP && !self.fired[i] && j.state(i) == TargetState::Pending && t.kind != NoteKind::Mine {
+                        self.fired[i] = true;
+                        let c = j.position(t, fire);
                         // Pulse (Any) notes go to a free hand, right first.
                         let hand = match t.kind {
                             NoteKind::Left => 0,
@@ -203,8 +286,8 @@ impl Driver {
                         why.push(format!("hand{hand} <- #{} {:?} {:?} @{} (busy {busy:?})", t.id, t.kind, t.role, t.frame));
                         busy[hand] = true;
                         let o = HANDS[hand];
-                        let d = [c.x - o[0], c.y - o[1], c.z - o[2]];
-                        let ns = self.t_ns + STEP * NS_PER_FRAME - (now - t.frame) * NS_PER_FRAME;
+                        let d = st.aim([c.x - o[0], c.y - o[1], c.z - o[2]], t.id, t.sub);
+                        let ns = self.t_ns + STEP * NS_PER_FRAME - (now - fire) * NS_PER_FRAME;
                         shots.push(Shot { hand, pose: HandPose { pos: o, rot: math::quat_look(d), valid: true }, mono_ns: ns });
                         self.held[hand] = true;
                         aim[hand] = Some(d);
@@ -214,7 +297,8 @@ impl Driver {
                     if let Some(i) = j.active_hold(hand) {
                         self.held[h] = true;
                         if aim[h].is_none() {
-                            let c = j.hold_cursor(&j.holds()[i], now);
+                            let lag = (st.hold_lag_ms * RATE as f32 / 1000.0) as i64;
+                            let c = j.hold_cursor(&j.holds()[i], now - lag);
                             let o = HANDS[h];
                             aim[h] = Some([c.x - o[0], c.y - o[1], c.z - o[2]]);
                         }

@@ -4,10 +4,11 @@
 //! note Perfect, no strays, full combo, 100.00 %.
 //!
 //! A judge, charter, hold/twin or app-timing change that makes a perfect
-//! player lose points fails here. Release build only (a full setlist on the
+//! player lose points fails here. A second pass plays with a steady but
+//! imperfect human bot and must still full-combo. Release build only (a full setlist on the
 //! lock-step deck): `cargo test --release --features desktop --test bot_gate`.
 
-use pulsefire::harness::Driver;
+use pulsefire::harness::{BotStyle, Driver};
 use pulsefire_core::chart::Difficulty;
 use pulsefire_core::score::Grade;
 use pulsefire_game::profile::Record;
@@ -39,9 +40,14 @@ fn open_profile() -> Profile {
     p
 }
 
-#[test]
-fn perfect_bot_gets_a_perfect_run_on_every_chart() {
+/// One finished chart: its log line and whether it passed.
+type Check = fn(&pulsefire_game::RunResult) -> bool;
+
+/// Play every chart of every song in order (Easy..Expert, so the Hard clear
+/// opens Expert) with the given bot; returns the failures.
+fn play_all(style: BotStyle, check: Check) -> Vec<String> {
     let mut d = Driver::new(open_profile());
+    d.style = style;
     d.idle(5);
     assert_eq!(d.screen(), Screen::Title);
     d.press(Act::Play);
@@ -71,12 +77,10 @@ fn perfect_bot_gets_a_perfect_run_on_every_chart() {
                 Some((r, _)) if d.screen() == Screen::Results => {
                     charts += 1;
                     let line = format!(
-                        "{id} {diff:?}: {frames} frames, counts {:?} (P/G/G/M/mine/stray), max combo {}, fc {}, acc {}",
-                        r.counts, r.max_combo, r.full_combo, r.acc_bp
+                        "{id} {diff:?}: {frames} frames, counts {:?} (P/G/G/M/mine/stray), max combo {}, fc {}, acc {}, timing {:?}",
+                        r.counts, r.max_combo, r.full_combo, r.acc_bp, r.timing_ms
                     );
-                    let perfect =
-                        r.difficulty == diff && r.counts[0] > 0 && r.counts[1..].iter().all(|&c| c == 0) && r.full_combo && r.acc_bp == 10_000;
-                    if !perfect {
+                    if r.difficulty != diff || !check(r) {
                         failures.push(format!("{line} (played {:?}); strays {:?}; breaks {:?}", r.difficulty, d.strays, d.breaks));
                     }
                     line
@@ -95,5 +99,24 @@ fn perfect_bot_gets_a_perfect_run_on_every_chart() {
         }
     }
     println!("{charts} charts played");
+    failures
+}
+
+#[test]
+fn perfect_bot_gets_a_perfect_run_on_every_chart() {
+    let failures = play_all(BotStyle::default(), |r| {
+        r.counts[0] > 0 && r.counts[1..].iter().all(|&c| c == 0) && r.full_combo && r.acc_bp == 10_000
+    });
     assert!(failures.is_empty(), "imperfect runs:\n{}", failures.join("\n"));
+}
+
+/// A steady human (12 ms timing spread, 0.8 degree aim spread, 30 ms behind
+/// moving hold cursors) full-combos every chart: no misses, mine hits,
+/// strays or broken holds, and at least 90 % accuracy. Catches charts that
+/// only a perfect player can clear (holds too fast to track, twins or
+/// bursts too tight, targets too small).
+#[test]
+fn steady_human_bot_full_combos_every_chart() {
+    let failures = play_all(BotStyle::human(0x5eed), |r| r.counts[3..].iter().all(|&c| c == 0) && r.full_combo && r.acc_bp >= 9_000);
+    assert!(failures.is_empty(), "charts a steady human cannot full-combo:\n{}", failures.join("\n"));
 }
