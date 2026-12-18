@@ -99,3 +99,9 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - **These files.** STATUS.md and TASKS.md hold only what is current. History, headset questions and finished tasks are in `docs/status-log.md`, `docs/headset-checks.md` and `docs/tasks-done.md`.
   - **Verified in CI:** [Android](https://github.com/00-1/pulsefire/actions/runs/50410480952) and [workspace](https://github.com/00-1/pulsefire/actions/runs/50410480853) at f58034c; [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50411071511) (all five sessions) at c88c851, which contains it. The EASY and HARD buttons were checked by eye in the Vulkan screenshots.
   - **Untested on a headset:** all of it (pass D22).
+- 2026-12-18 · Claude worker 3 (lw3): **ENDLESS has a reward and a one-handed version; effects no longer end as black shapes.**
+  - **DIAMOND shell** for clearing 10 drops in one ENDLESS run without aim assist. A steady simulated player starting on Normal reaches 15 or 16 drops, a loose one 3 to 5.
+  - **1 HAND** on the ENDLESS page: every drop for the dominant hand alone, with its own bests and no FADE.
+  - **Effects.** Hit rings, miss ghosts, the tutorial's wrong-hand dashes and the finale word were solid and only dimmed, so they ended black over a lit arena. Rings are now drawn as light and the others shrink away. A test covers ghosts, judgement marks and hit rings. The finale rings have no gaps.
+  - **Verified in CI** at c88c851: [Android](https://github.com/00-1/pulsefire/actions/runs/50411071635) (host tests, bot gate, soak, screenshots, APK), [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50411071511), [workspace](https://github.com/00-1/pulsefire/actions/runs/50411071699). The rings, the finale, the shell and the ENDLESS page were checked by eye in local renders.
+  - **Untested on a headset:** all of it.

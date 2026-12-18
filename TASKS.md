@@ -11,6 +11,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] PULL row (S): show the live trigger depth on its strip, so the player sees where each choice fires.
 - [ ] Owner on headset (mines, 286ba40): play a Hard song. Is a mine (dark spike in a purple X) plainly "do not shoot", also in Night Courier and Undertow, the purple arenas? If it is too quiet there, raise `mine_rim_glow` or `MINE_THORN_W` in `quest/src/game.rs`.
 - [ ] ENDLESS follow-up (S, after the owner has played it): a short flash or sweep over the arena change if the cut feels abrupt.
+- [ ] TOUR for one hand (S, any worker): TOUR is the one mode left without 1 HAND. Do it as ENDLESS does (`endless_one_hand` in `game/src/menu/endless.rs`): a button and a best of its own. `Profile::tour_cleared` counts the songs in the key, so a new key must not upset it.
 - [ ] If the GPU turns out to have room (any worker, M): Meta says the highest GPU levels need dynamic resolution (XR_META_recommended_layer_resolution): allocate at the top scale and shrink the viewport when asked. Only after the A/B above.
 - [ ] Owner: `/tmp` on the WSL machine is full (3.9 GB in memory, mostly workers' old screenshot folders: `l4shots`, `lw3art`, `lw4art`, `lw5shots` and others). Delete what is not needed. Workers: download CI artifacts under `~/.cache` with `TMPDIR` set there.
 - [ ] When the owner sends `pf-session.log` (any worker): run `tools/headset_log.py` on it first and file the FAIL and LOOK lines here. If a log line's wording changes in the Rust source, change its format at the top of the script too (the Foundations CI job fails otherwise).
@@ -42,12 +43,12 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 
 ## In progress
 - [ ] Astra 2026-12-18 23:40 — XR runtime job time (S, any worker): `first` and `first-90hz` each take about six minutes of real time. If the queue on main gets long, run `first` (20 Hz, validation layers) only on changes to `xr_app.rs` or once a day.
-- [ ] Claude worker 3 (lw3) 2026-12-18 23:50 — ENDLESS: a target shell for clearing N drops, and 1 HAND as a run option with its own best. Finale rings without gaps.
 - [ ] Claude worker 1 (lw1) 2026-12-18 23:30 — PULL setting: our own trigger fire point from the analog value (earlier shots), with a log of how much sooner it is than the runtime's.
 - Astra 2026-12-18 23:20 review and fixes.
 - [ ] Claude worker 4 (lw4) 2026-12-18 23:05 — Launch stall: time the parts of the first frames, find the ~220 ms one, fix it if it is ours.
 
 ## Done
+- [x] Claude worker 3 (lw3) 2026-12-18 — ENDLESS: DIAMOND shell for ten drops, 1 HAND runs with their own bests; finale rings without gaps (c88c851).
 - [x] Claude worker 1 (lw1) 2026-12-18 — PULL setting (30c486f) and trigger to display p50/p99/count over whole XR runtime sessions (591c16c).
 - [x] Claude worker 5 (lw5) 2026-12-18 — Results wait while the system menu is open over a run's ending (review w1 18:30 #5).
 - [x] Astra 2026-12-18 23:20 [review](docs/reviews/astra-20261218-2320.md) — cancel suspended holds, preserve profile.cleared across route saves and correct XR latency diagnostics (3fa9df0).
