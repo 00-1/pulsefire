@@ -444,7 +444,7 @@ fn carousels(scene: &mut Scene, c: &Tone) {
         let r = 2.6;
         scene.push(MeshId::Cube, [x, h * 0.5, z], [0.5, h, 0.5], yaw(-ang), rgba(c.body, 0.12));
         scene.push(MeshId::Spike, [x, h + 0.9, z], [r * 1.1, 1.8, r * 1.1], yaw(-ang), rgba(c.body, 0.16 + 0.2 * c.kick));
-        scene.push(MeshId::Gem, [x, h + 2.9, z], [0.35, 0.5, 0.35], yaw(-ang), rgba(c.accent, 0.35 + 0.6 * c.kick));
+        scene.push(MeshId::Cube, [x, h + 2.2, z], [0.12, 1.4, 0.12], yaw(-ang), rgba(c.accent, 0.35 + 0.6 * c.kick));
         // Once round every 24 beats, neighbours opposite ways.
         let way = if k % 2 == 0 { 1.0 } else { -1.0 };
         let turn = way * (c.beat / 24.0 + hash01(k * 13 + 1)) * std::f32::consts::TAU;
@@ -456,7 +456,13 @@ fn carousels(scene: &mut Scene, c: &Tone) {
             let lift = ((c.beat / 2.0 - j as f32 / 6.0) * std::f32::consts::TAU).sin();
             let y = h * 0.45 + 0.7 * lift;
             scene.push(MeshId::Cube, [px, h * 0.5, pz], [0.07, h, 0.07], q, rgba(c.rim, 0.12 + 0.15 * c.kick));
-            scene.push(MeshId::Gem, [px, y, pz], [1.1, 0.5, 0.35], q, rgba(c.rim, 0.25 + 0.35 * c.kick));
+            // A horse of three boxes: nothing round, they ride at target height.
+            let coat = rgba(c.body.map(|v| v * 1.3), 0.12 + 0.2 * c.kick);
+            for (at, size, tip) in [([0.0, 0.0], [1.1, 0.34, 0.26], 0.0), ([0.55, 0.36], [0.24, 0.7, 0.2], -0.5), ([0.86, 0.62], [0.46, 0.2, 0.18], -0.4)] {
+                let (fx, fz) = (a.cos() * at[0] * way, a.sin() * at[0] * way);
+                let rot = math::quat_mul(q, math::quat_axis_angle([0.0, 0.0, 1.0], tip * way));
+                scene.push(MeshId::Cube, [px + fx, y + at[1], pz + fz], size, rot, coat);
+            }
             // Canopy and floor edges between the poles.
             let mid = a + std::f32::consts::PI / MOUNTS as f32;
             let d = r * (std::f32::consts::PI / MOUNTS as f32).cos();
