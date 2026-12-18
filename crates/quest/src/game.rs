@@ -91,6 +91,8 @@ const MAX_PARTICLES: usize = 512;
 const PARTICLES_PER_HIT: usize = 22;
 /// The approach ring closes onto the target over this many seconds.
 const RING_SECS: f32 = 0.6;
+/// -4 dB (GAME_DESIGN §8 Good row).
+const GOOD_DB_GAIN: f32 = 0.631;
 /// Fail (GAME_DESIGN §4): live targets and hold tubes shrink and dim to
 /// nothing over this long, inside the 1.5 s music sweep before results.
 pub const DISSOLVE_SECS: f64 = 0.8;
@@ -517,7 +519,7 @@ impl Play {
         self.was_held[hand as usize] = true;
         self.last_press[hand as usize] = frame;
         let pan = if hand == Hand::Left { -0.5 } else { 0.5 };
-        cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Shot, pan, gain: 0.55, variant: frame as u32 }));
+        cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Shot, pan, gain: 0.55, variant: Sfx::shot_variant(hand as usize, frame) }));
         cues.push(Cue::Haptic { hand: hand as usize, amplitude: 0.30, ms: 10 });
         self.last_shot[hand as usize] = t;
 
@@ -578,7 +580,7 @@ impl Play {
                 self.was_held[h] = true;
                 self.last_press[h] = input.frame;
                 let pan = if input.hand == Hand::Left { -0.5 } else { 0.5 };
-                cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Shot, pan, gain: 0.55, variant: input.frame as u32 }));
+                cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Shot, pan, gain: 0.55, variant: Sfx::shot_variant(h, input.frame) }));
                 let ray = Ray { origin: input.ray.origin, dir: input.ray.dir.norm() };
                 let mut end = 40.0f32;
                 for i in self.judge.visible_range(input.frame) {
@@ -913,7 +915,7 @@ impl Play {
         }
         let (sfx, colour, burst) = match o.judgement {
             Judgement::Perfect => (Some(Sfx::HitPerfect), [1.0, 0.95, 0.7], 1.0),
-            Judgement::Great => (Some(Sfx::HitGood), o.hand.map(|h| self.view.hands[h as usize]).unwrap_or(ANY_COLOUR), 0.8),
+            Judgement::Great => (Some(Sfx::HitGreat), o.hand.map(|h| self.view.hands[h as usize]).unwrap_or(ANY_COLOUR), 0.8),
             Judgement::Good => (Some(Sfx::HitGood), [0.55, 0.55, 0.65], 0.55),
             Judgement::Miss => (Some(Sfx::Miss), [0.35, 0.08, 0.1], 0.0),
             Judgement::MineHit => (Some(Sfx::MineHit), MINE_COLOUR, 1.0),
@@ -921,6 +923,8 @@ impl Play {
         };
         if let Some(sfx) = sfx {
             let gain = if o.judgement == Judgement::Miss { 0.35 } else if pip { 0.5 } else { 0.7 };
+            // GAME_DESIGN §8: Good plays 4 dB under the other hits.
+            let gain = if o.judgement == Judgement::Good { gain * GOOD_DB_GAIN } else { gain };
             cues.push(Cue::Sfx(SfxCmd { sfx, pan, gain, variant }));
         }
         if let (Some(h), true) = (o.hand, burst > 0.0) {
@@ -1760,6 +1764,7 @@ mod tests {
     fn a_failed_run_dissolves_its_targets_and_holds() {
         let hands = [HandPose { pos: [0.2, 1.3, -0.3], rot: QUAT_ID, valid: true }; 2];
         let mut p = play();
+        p.set_no_fail(false);
         let mut cues = Vec::new();
         let mut f = -48_000;
         while !p.score.failed {

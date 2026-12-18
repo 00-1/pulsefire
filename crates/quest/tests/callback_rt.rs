@@ -86,7 +86,7 @@ fn play(events: &Arc<[FrameEvent]>, start: i64, loop_end: Option<i64>) -> Reques
 }
 
 fn sfx_flood(q: &SfxQueue, n: u32) {
-    const KINDS: [Sfx; 6] = [Sfx::Shot, Sfx::HitPerfect, Sfx::HitGood, Sfx::Milestone, Sfx::Stray, Sfx::HoldTick];
+    const KINDS: [Sfx; 7] = [Sfx::Shot, Sfx::HitPerfect, Sfx::HitGreat, Sfx::HitGood, Sfx::Milestone, Sfx::Stray, Sfx::HoldTick];
     for i in 0..n {
         q.push(SfxCmd { sfx: KINDS[i as usize % KINDS.len()], pan: 0.0, gain: 0.8, variant: i });
     }

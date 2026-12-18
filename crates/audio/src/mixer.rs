@@ -331,6 +331,7 @@ impl Mixer {
             let var = (c.variant.wrapping_mul(2_654_435_761) >> 8) as f32 / (1u32 << 24) as f32;
             let freq = match c.sfx {
                 Sfx::Milestone => midi_to_hz(60.0 + (c.variant & 15) as f32),
+                Sfx::Shot => Sfx::shot_pitch(c.variant),
                 _ => 0.0,
             };
             let var = match c.sfx {

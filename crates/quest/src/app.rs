@@ -537,7 +537,7 @@ impl App {
         };
         for s in input.shots {
             let pan = if s.hand == 0 { -0.3 } else { 0.3 };
-            self.cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Shot, pan, gain: 0.55, variant: 0 }));
+            self.cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Shot, pan, gain: 0.55, variant: Sfx::shot_variant(s.hand, 0) }));
             self.cues.push(Cue::Haptic { hand: s.hand, amplitude: 0.3, ms: 10 });
             if s.pose.valid && ray_hits(s.pose.pos, s.pose.forward(), c, START_TARGET_HIT) {
                 st.hit_t = Some(input.t);
@@ -1012,7 +1012,7 @@ impl App {
                         host.cue(Cue::Haptic { hand, amplitude: (amplitude * haptic_scale).min(1.0), ms });
                     }
                 }
-                Cue::Sfx(cmd) if !hit_sounds && matches!(cmd.sfx, Sfx::HitPerfect | Sfx::HitGood | Sfx::Milestone | Sfx::HoldTick) => {}
+                Cue::Sfx(cmd) if !hit_sounds && matches!(cmd.sfx, Sfx::HitPerfect | Sfx::HitGreat | Sfx::HitGood | Sfx::Milestone | Sfx::HoldTick) => {}
                 other => host.cue(other),
             }
         }

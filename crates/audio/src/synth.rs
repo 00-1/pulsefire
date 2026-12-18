@@ -55,11 +55,14 @@ pub const KS_LEN: usize = 512;
 /// Gameplay / UI feedback one-shots.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Sfx {
-    /// Dry click on every trigger edge.
+    /// Dry click on every trigger edge (variant bit 0: 0 = left hand,
+    /// pitched 10% lower, 1 = right; see [`Sfx::shot_variant`]).
     Shot,
     /// Bright inharmonic ring for Perfect.
     HitPerfect,
-    /// Softer falling tone for Great/Good.
+    /// One resonance plus a falling sine for Great (GAME_DESIGN §8).
+    HitGreat,
+    /// Falling sine plus filtered noise for Good (played 4 dB down).
     HitGood,
     Miss,
     /// Harsh buzz for shooting a decoy.
@@ -74,6 +77,19 @@ pub enum Sfx {
     Stray,
     /// Quiet filtered pulse on each held hold tick.
     HoldTick,
+}
+
+impl Sfx {
+    /// [`Sfx::Shot`] variant for `hand` (0 left, 1 right) at song `frame`:
+    /// the frame seeds the timbre, bit 0 carries the hand.
+    pub fn shot_variant(hand: usize, frame: i64) -> u32 {
+        ((frame as u32) << 1) | (hand as u32 & 1)
+    }
+
+    /// Pitch factor of a shot click (GAME_DESIGN §8: left hand 10% lower).
+    pub fn shot_pitch(variant: u32) -> f32 {
+        if variant & 1 == 0 { 0.9 } else { 1.0 }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -230,6 +246,7 @@ impl Voice {
             Patch::Instr(Instr::SubDrop) => 1.6,
             Patch::Sfx(Sfx::Shot) => 0.08,
             Patch::Sfx(Sfx::HitPerfect) => 0.55,
+            Patch::Sfx(Sfx::HitGreat) => 0.3,
             Patch::Sfx(Sfx::HitGood) => 0.25,
             Patch::Sfx(Sfx::Miss) => 0.35,
             Patch::Sfx(Sfx::MineHit) => 0.45,
@@ -399,9 +416,11 @@ impl Voice {
                 c * decay(t, 0.55) * ar(t, 0.002, self.gate + 0.6, 0.3) * v * 0.28
             }
             Patch::Sfx(Sfx::Shot) => {
+                // `freq` is a pitch factor here (0.9 left hand, 1.0 right).
+                let pitch = if self.freq > 0.0 { self.freq } else { 1.0 };
                 let n = self.noise.next();
-                let low = onepole(&mut self.lp, n, 2500.0, dt);
-                let f = (1300.0 + 1200.0 * decay(t, 0.015)) * (0.95 + 0.1 * self.var);
+                let low = onepole(&mut self.lp, n, 2500.0 * pitch, dt);
+                let f = (1300.0 + 1200.0 * decay(t, 0.015)) * (0.95 + 0.1 * self.var) * pitch;
                 let blip = sine(adv(&mut self.ph[0], f, dt)) * decay(t, 0.02) * 0.35;
                 ((n - low) * decay(t, 0.01) + blip) * v * 0.5
             }
@@ -411,6 +430,14 @@ impl Voice {
                 let b = sine(adv(&mut self.ph[1], f0 * 2.76, dt)) * decay(t, 0.07) * 0.6;
                 let n = self.noise.next() * decay(t, 0.004) * 0.5;
                 (a + b + n) * v * 0.45
+            }
+            Patch::Sfx(Sfx::HitGreat) => {
+                // A Perfect's lower partial alone, plus a quick falling sine.
+                let f0 = 560.0 * (1.0 + 0.1 * self.var);
+                let a = sine(adv(&mut self.ph[0], f0, dt)) * decay(t, 0.1);
+                let f1 = 500.0 + 700.0 * decay(t, 0.03);
+                let b = sine(adv(&mut self.ph[1], f1, dt)) * decay(t, 0.05) * 0.5;
+                (a + b) * v * 0.42
             }
             Patch::Sfx(Sfx::HitGood) => {
                 let f = (300.0 + 600.0 * decay(t, 0.05)) * (0.95 + 0.1 * self.var);
@@ -537,6 +564,7 @@ mod tests {
         Patch::Instr(Instr::Pluck),
         Patch::Sfx(Sfx::Shot),
         Patch::Sfx(Sfx::HitPerfect),
+        Patch::Sfx(Sfx::HitGreat),
         Patch::Sfx(Sfx::HitGood),
         Patch::Sfx(Sfx::Miss),
         Patch::Sfx(Sfx::MineHit),
@@ -615,6 +643,27 @@ mod tests {
         assert!(stray_peak < 0.6 * perfect_peak && stray_e < 0.5 * good_e, "stray {stray_peak} {stray_e} vs {good_peak} {good_e}");
         assert!(tick_peak < 0.5 * good_peak && tick_e < 0.1 * good_e, "tick {tick_peak} {tick_e}");
         assert!(stray_peak > 0.02 && tick_peak > 0.02, "audible");
+    }
+
+    #[test]
+    fn great_sits_between_perfect_and_good_and_left_shots_are_lower() {
+        let (perfect_peak, perfect_e) = sfx_level(Sfx::HitPerfect);
+        let (great_peak, great_e) = sfx_level(Sfx::HitGreat);
+        let (_, good_e) = sfx_level(Sfx::HitGood);
+        assert!(great_peak > 0.1 && great_peak <= perfect_peak, "great {great_peak} perfect {perfect_peak}");
+        assert!(great_e < perfect_e && great_e > 0.3 * good_e, "great {great_e} perfect {perfect_e} good {good_e}");
+        // Shot pitch by hand: left 10% lower, and it changes the sound.
+        assert_eq!(Sfx::shot_pitch(Sfx::shot_variant(0, 1234)), 0.9);
+        assert_eq!(Sfx::shot_pitch(Sfx::shot_variant(1, 1234)), 1.0);
+        let render = |pitch: f32| {
+            let mut v = Voice::default();
+            v.start(Patch::Sfx(Sfx::Shot), pitch, 1.0, 0.0, 0.0, 0.5, 1);
+            let mut buf = vec![0.0f32; 2 * 960];
+            v.render_add(&mut buf, 1.0 / 48_000.0);
+            buf
+        };
+        assert_ne!(render(0.9), render(1.0));
+        assert_eq!(render(0.0), render(1.0), "no pitch given = right-hand pitch");
     }
 
     #[test]
