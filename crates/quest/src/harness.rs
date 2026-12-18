@@ -158,7 +158,7 @@ impl Driver {
     }
 
     /// One frame of a perfect player: shoots every note due this frame at
-    /// its exact time with the right hand, keeps holds pressed and each
+    /// its exact time (pulse notes with a free hand), keeps holds pressed and each
     /// hand's aim on its own hold cursor.
     pub fn bot_step(&mut self) {
         let mut shots = Vec::new();
@@ -169,10 +169,19 @@ impl Driver {
             if let Some(o) = self.host.transport.origin_at(presented - 1).filter(|o| o.gen == gen) {
                 let now = presented - o.origin;
                 let j = &play.judge;
+                // Hands busy this frame: holding, or already shooting.
+                let mut busy = [Hand::Left, Hand::Right].map(|h| j.active_hold(h).is_some());
                 for (i, t) in j.targets().iter().enumerate() {
                     if t.frame <= now && t.frame > now - STEP && j.state(i) == TargetState::Pending && t.kind != NoteKind::Mine {
                         let c = j.position(t, t.frame);
-                        let hand = if t.kind == NoteKind::Left { 0 } else { 1 };
+                        // Pulse (Any) notes go to a free hand, right first.
+                        let hand = match t.kind {
+                            NoteKind::Left => 0,
+                            NoteKind::Right => 1,
+                            _ if busy[1] && !busy[0] => 0,
+                            _ => 1,
+                        };
+                        busy[hand] = true;
                         let o = HANDS[hand];
                         let d = [c.x - o[0], c.y - o[1], c.z - o[2]];
                         let ns = self.t_ns + STEP * NS_PER_FRAME - (now - t.frame) * NS_PER_FRAME;
