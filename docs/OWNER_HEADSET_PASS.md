@@ -100,8 +100,12 @@ Decides: the open tuning calls (Expert pip radius, TUBE_RADIUS 0.30 m, HOLD_ONSE
 8. **Count-in.** Pause and RESUME mid-song. Are the 4 clicks and the 4-3-2-1 ring clear, without hiding the first targets?
 9. **Fail on purpose** (Expert, don't shoot). Targets and tubes should shrink away in 0.8 s while the music sweeps down. Results show FAILED.
 10. **Easy lean.** Play an Easy song with DOMINANT HAND RIGHT, then LEFT. Targets sit 6° toward that side. Noticeable? Helpful? (Options: 12°, or off.)
+11. **Chart patterns.** Play Ember Relay on Normal, then Hard, then Static Bloom on Expert.
+   - When the hook comes back, do the targets feel like the same pattern? Every other four bars is its mirror image: good, or confusing?
+   - Do targets rise and fall with the tune?
+   - Is Hard or Expert too dense?
 
-Closes: judge overlay, Expert pips, Hard holds/HOLD_ONSET, fast hold tracking, offset +80/refresh 120, assist (both lines), HUD depth, HUD height, worker 3 §8 pass, juice pass, target glow and mines, arena pulse, count-in, fail fade, Easy lane bias.
+Closes: chart patterns, judge overlay, Expert pips, Hard holds/HOLD_ONSET, fast hold tracking, offset +80/refresh 120, assist (both lines), HUD depth, HUD height, worker 3 §8 pass, juice pass, target glow and mines, arena pulse, count-in, fail fade, Easy lane bias.
 
 ## D. Menus, song select and results (10 min)
 
