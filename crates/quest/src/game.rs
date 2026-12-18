@@ -33,9 +33,19 @@ pub struct Instance {
     pub color: [f32; 4],
 }
 
-#[derive(Default)]
 pub struct Scene {
     pub lists: [Vec<Instance>; MESH_COUNT],
+}
+
+/// Instances reserved per mesh list up front (64 KiB each): a list that
+/// first reaches a new high-water mark mid-song (particle bursts, a dense
+/// passage) would otherwise reallocate on the frame thread.
+pub const SCENE_RESERVE: usize = 1024;
+
+impl Default for Scene {
+    fn default() -> Scene {
+        Scene { lists: std::array::from_fn(|_| Vec::with_capacity(SCENE_RESERVE)) }
+    }
 }
 
 impl Scene {
