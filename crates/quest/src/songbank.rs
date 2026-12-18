@@ -25,6 +25,7 @@ pub struct Prepared {
     pub end_frame: i64,
     /// Song frame of the first drop (menu preview loop point).
     pub preview_frame: i64,
+    pub preview_end: i64,
     /// Mixer echo delay time (a dotted eighth at the song's tempo).
     pub delay_secs: f32,
 }
@@ -39,6 +40,7 @@ impl Prepared {
             spec,
             bpm: f64::from(spec.bpm_milli) / 1000.0,
             preview_frame: song.tempo.tick_to_frame(bar * 4 * u64::from(PPQ), rate),
+            preview_end: song.tempo.tick_to_frame((bar + 8) * 4 * u64::from(PPQ), rate),
             end_frame: song.tempo.tick_to_frame(song.end_tick(), rate),
             delay_secs: song.delay_secs(),
             tempo: song.tempo.clone(),
@@ -182,6 +184,9 @@ mod tests {
             let p = bank.wait(i);
             assert_eq!(p.charts.len(), 4);
             assert!(p.preview_frame >= 0 && p.preview_frame < p.end_frame, "{}", p.spec.id);
+            let expected = 32.0 * 60.0 * 48_000.0 / p.bpm;
+            assert!(((p.preview_end - p.preview_frame) as f64 - expected).abs() <= 1.0);
+            assert!(p.preview_end <= p.end_frame, "{}", p.spec.id);
             assert!(p.events.last().unwrap().frame <= p.end_frame + 48_000);
             assert!(!p.chart(Difficulty::Normal).notes.is_empty());
         }
