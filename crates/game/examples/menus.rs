@@ -101,7 +101,7 @@ fn main() {
     for (i, spec) in pulsefire_audio::song::CATALOGUE.iter().enumerate().filter(|(_, s)| !s.tutorial).take(2) {
         let song = pulsefire_audio::song::Song::generate(*spec);
         let stats = Difficulty::ALL.map(|d| ChartStats::of(&song.chart(d)));
-        s.fe.set_chart_stats(i, stats);
+        s.fe.set_chart_stats(i, stats, stats);
     }
     s.fe.set_day(20_805);
     s.frame(MenuInput::default());

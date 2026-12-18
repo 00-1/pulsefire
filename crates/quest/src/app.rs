@@ -770,7 +770,7 @@ impl App {
     }
 
     /// Song cards: note count and density per difficulty, once each song's
-    /// charts are prepared (one small pass per song, the frame it arrives).
+    /// charts are prepared.
     /// The tutorial card has none: it plays the practice track, not its charts.
     fn feed_chart_stats(&mut self) {
         for i in 0..self.fe.songs.len() {
@@ -778,8 +778,8 @@ impl App {
                 continue;
             }
             if let Some(p) = self.bank.get(i) {
-                let stats = Difficulty::ALL.map(|d| pulsefire_game::progress::ChartStats::of(p.chart(d)));
-                self.fe.set_chart_stats(i, stats);
+                let [full, one_hand] = p.stats;
+                self.fe.set_chart_stats(i, full, one_hand);
             }
         }
     }

@@ -333,7 +333,7 @@ pub struct FrontEnd {
     saved_replays: Vec<String>,
     /// Per song, per difficulty (`Difficulty as usize`), once the host has
     /// prepared the charts.
-    chart_stats: Vec<Option<[ChartStats; 4]>>,
+    chart_stats: Vec<Option<[[ChartStats; 4]; 2]>>,
     /// Screen a replay returns to.
     replay_return: Screen,
     /// Screen calibration returns to (song select when started from pause).
@@ -619,8 +619,10 @@ impl FrontEnd {
     }
 
     /// Host: note counts and density of `song`'s charts, indexed by
-    /// `Difficulty as usize` (shown under the difficulty chips).
-    pub fn set_chart_stats(&mut self, song: usize, stats: [ChartStats; 4]) {
+    /// `Difficulty as usize` (shown over the difficulty chips), as written
+    /// and for 1 HAND.
+    pub fn set_chart_stats(&mut self, song: usize, full: [ChartStats; 4], one_hand: [ChartStats; 4]) {
+        let stats = [full, one_hand];
         if let Some(s) = self.chart_stats.get_mut(song) {
             if *s != Some(stats) {
                 *s = Some(stats);
@@ -629,8 +631,9 @@ impl FrontEnd {
         }
     }
 
+    /// The numbers for the chosen modifier's charts.
     pub fn chart_stats(&self, song: usize) -> Option<&[ChartStats; 4]> {
-        self.chart_stats.get(song).and_then(Option::as_ref)
+        self.chart_stats.get(song).and_then(Option::as_ref).map(|s| &s[usize::from(self.modifier == Modifier::OneHand)])
     }
 
     /// Restrict the settings screen to the keys the host applies.
@@ -3738,7 +3741,10 @@ mod tests {
         let song = d.fe.selected_song();
         assert!(!d.fe.layout().labels.iter().any(|l| l.text.ends_with("/S")), "nothing before the host has charts");
         let st = |notes, nps| ChartStats { notes, mines: 3, nps };
-        d.fe.set_chart_stats(song, [st(180, 1.2), st(296, 1.9), st(540, 3.6), st(812, 5.4)]);
+        d.fe.set_chart_stats(song, [st(180, 1.2), st(296, 1.9), st(540, 3.6), st(812, 5.4)], [st(170, 1.1); 4]);
+        d.fe.modifier = Modifier::OneHand;
+        assert!(d.fe.select_layout().labels.iter().filter(|x| x.text == "1.1/S").count() == 4, "1 HAND shows its own charts");
+        d.fe.modifier = Modifier::None;
         d.frame(MenuInput::default());
         let l = d.fe.layout();
         let dens: Vec<&str> = l.labels.iter().filter(|l| l.text.ends_with("/S")).map(|l| l.text.as_str()).collect();

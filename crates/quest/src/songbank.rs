@@ -16,8 +16,13 @@ use pulsefire_core::chart::{Chart, Difficulty, Hand};
 use pulsefire_core::modifier::Modifier;
 use pulsefire_core::replay::ReplayHeader;
 use pulsefire_core::tempo::{TempoChange, TempoMap, PPQ};
+use pulsefire_game::progress::ChartStats;
 
 pub struct Prepared {
+    /// Song card numbers per difficulty, worked out here on the worker:
+    /// the charts as written, then their 1 HAND versions (both hands' are
+    /// within a few notes of each other).
+    pub stats: [[ChartStats; 4]; 2],
     pub spec: SongSpec,
     pub tempo: TempoMap,
     pub bpm: f64,
@@ -85,8 +90,13 @@ impl Prepared {
             }
         }
         let events: Arc<[FrameEvent]> = Arc::from(song.compile(rate));
+        let stats = [
+            Difficulty::ALL.map(|d| ChartStats::of(&charts[d as usize])),
+            Difficulty::ALL.map(|d| ChartStats::of(&charts[d as usize].one_handed(Hand::Right))),
+        ];
         let bar = song.bar_sections.iter().position(|s| *s == Section::Drop).unwrap_or(0) as u64;
         Prepared {
+            stats,
             spec,
             bpm: f64::from(spec.bpm_milli) / 1000.0 * f64::from(speed_pct) / 100.0,
             preview_frame: song.tempo.tick_to_frame(bar * 4 * u64::from(PPQ), rate),
