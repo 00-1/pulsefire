@@ -1,0 +1,355 @@
+//! Objective mix pass: nobody has listened to the songs yet, so CI measures
+//! what a mix engineer would check first.
+//!
+//! * Integrated loudness per song (ITU-R BS.1770-4 K-weighting and gating, at
+//!   48 kHz), so songs can be level-matched by perceived loudness rather than
+//!   RMS (RMS over-weights sub bass).
+//! * Spectral balance in four bands, compared with the catalogue median.
+//! * Stereo correlation (mono safety on the Quest speakers).
+//! * Feedback audibility: each hit sound against the loudest 100 ms windows
+//!   of every drop, per band (a sound pokes through if it beats the music in
+//!   at least one band).
+
+use super::{Mixer, SfxQueue, Song, CATALOGUE, RATE};
+use pulsefire_audio::queue::SfxCmd;
+use pulsefire_audio::song::Section;
+use pulsefire_audio::synth::Sfx;
+use pulsefire_core::tempo::PPQ;
+use std::f64::consts::PI;
+use std::fmt::Write;
+use std::sync::Arc;
+
+/// Direct-form I biquad.
+#[derive(Clone, Copy)]
+struct Biquad {
+    b: [f64; 3],
+    a: [f64; 2],
+    x: [f64; 2],
+    y: [f64; 2],
+}
+
+impl Biquad {
+    fn new(b: [f64; 3], a: [f64; 2]) -> Self {
+        Biquad { b, a, x: [0.0; 2], y: [0.0; 2] }
+    }
+
+    /// RBJ cookbook low-pass, Q = 1/sqrt(2).
+    fn lowpass(hz: f64) -> Self {
+        let w = 2.0 * PI * hz / f64::from(RATE);
+        let alpha = w.sin() / (2.0 * std::f64::consts::FRAC_1_SQRT_2);
+        let c = w.cos();
+        let a0 = 1.0 + alpha;
+        let b1 = (1.0 - c) / a0;
+        Biquad::new([b1 / 2.0, b1, b1 / 2.0], [-2.0 * c / a0, (1.0 - alpha) / a0])
+    }
+
+    /// RBJ cookbook high-pass, Q = 1/sqrt(2).
+    fn highpass(hz: f64) -> Self {
+        let w = 2.0 * PI * hz / f64::from(RATE);
+        let alpha = w.sin() / (2.0 * std::f64::consts::FRAC_1_SQRT_2);
+        let c = w.cos();
+        let a0 = 1.0 + alpha;
+        let b1 = (1.0 + c) / a0;
+        Biquad::new([b1 / 2.0, -b1, b1 / 2.0], [-2.0 * c / a0, (1.0 - alpha) / a0])
+    }
+
+    #[inline]
+    fn run(&mut self, x: f64) -> f64 {
+        let y = self.b[0] * x + self.b[1] * self.x[0] + self.b[2] * self.x[1] - self.a[0] * self.y[0] - self.a[1] * self.y[1];
+        self.x = [x, self.x[0]];
+        self.y = [y, self.y[0]];
+        y
+    }
+}
+
+/// BS.1770 K-weighting (pre-filter shelf + RLB high-pass), 48 kHz coefficients.
+#[derive(Clone, Copy)]
+struct KWeight([Biquad; 2]);
+
+impl KWeight {
+    fn new() -> Self {
+        KWeight([
+            Biquad::new([1.535_124_859_586_97, -2.691_696_189_406_38, 1.198_392_810_852_85], [-1.690_659_293_182_41, 0.732_480_774_215_85]),
+            Biquad::new([1.0, -2.0, 1.0], [-1.990_047_454_833_98, 0.990_072_250_366_21]),
+        ])
+    }
+
+    #[inline]
+    fn run(&mut self, x: f64) -> f64 {
+        let y = self.0[0].run(x);
+        self.0[1].run(y)
+    }
+}
+
+const BANDS: [&str; 4] = ["<150", "150-2k", "2k-6k", ">6k"];
+
+/// Four bands, each a cascade of two Butterworth sections (12 dB/oct per
+/// side). Bands overlap a little at the edges; only relative levels matter.
+#[derive(Clone, Copy)]
+struct Split([[Biquad; 2]; 4]);
+
+impl Split {
+    fn new() -> Self {
+        Split([
+            [Biquad::lowpass(150.0), Biquad::lowpass(150.0)],
+            [Biquad::highpass(150.0), Biquad::lowpass(2000.0)],
+            [Biquad::highpass(2000.0), Biquad::lowpass(6000.0)],
+            [Biquad::highpass(6000.0), Biquad::highpass(6000.0)],
+        ])
+    }
+
+    #[inline]
+    fn run(&mut self, x: f64) -> [f64; 4] {
+        std::array::from_fn(|i| {
+            let [a, b] = &mut self.0[i];
+            b.run(a.run(x))
+        })
+    }
+}
+
+/// Streaming meter over interleaved stereo.
+struct Meter {
+    k: [KWeight; 2],
+    split: Split,
+    /// K-weighted energy per 100 ms step (sum over both channels, mean per frame).
+    steps: Vec<f64>,
+    /// Band energy (of the mid signal) per 100 ms step.
+    band_steps: Vec<[f64; 4]>,
+    acc: f64,
+    band_acc: [f64; 4],
+    n: usize,
+    lr: [f64; 3],
+}
+
+const STEP: usize = RATE as usize / 10;
+
+impl Meter {
+    fn new() -> Self {
+        Meter {
+            k: [KWeight::new(); 2],
+            split: Split::new(),
+            steps: Vec::new(),
+            band_steps: Vec::new(),
+            acc: 0.0,
+            band_acc: [0.0; 4],
+            n: 0,
+            lr: [0.0; 3],
+        }
+    }
+
+    fn add(&mut self, stereo: &[f32]) {
+        for fr in stereo.chunks_exact(2) {
+            let (l, r) = (f64::from(fr[0]), f64::from(fr[1]));
+            let (kl, kr) = (self.k[0].run(l), self.k[1].run(r));
+            self.acc += kl * kl + kr * kr;
+            for (a, b) in self.band_acc.iter_mut().zip(self.split.run((l + r) * 0.5)) {
+                *a += b * b;
+            }
+            self.lr[0] += l * l;
+            self.lr[1] += r * r;
+            self.lr[2] += l * r;
+            self.n += 1;
+            if self.n == STEP {
+                self.steps.push(self.acc / STEP as f64);
+                self.band_steps.push(self.band_acc.map(|e| e / STEP as f64));
+                self.acc = 0.0;
+                self.band_acc = [0.0; 4];
+                self.n = 0;
+            }
+        }
+    }
+
+    /// Gated integrated loudness in LUFS (400 ms blocks, 75% overlap).
+    fn integrated(&self) -> f64 {
+        let blocks: Vec<f64> = self.steps.windows(4).map(|w| w.iter().sum::<f64>() / 4.0).collect();
+        let lufs = |e: f64| -0.691 + 10.0 * e.log10();
+        let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len().max(1) as f64;
+        let abs: Vec<f64> = blocks.iter().copied().filter(|&e| lufs(e) > -70.0).collect();
+        let rel = lufs(mean(&abs)) - 10.0;
+        let gated: Vec<f64> = abs.into_iter().filter(|&e| lufs(e) > rel).collect();
+        lufs(mean(&gated))
+    }
+
+    /// Band energies in dB relative to the summed band energy.
+    fn balance(&self) -> [f64; 4] {
+        let mut e = [0.0; 4];
+        for s in &self.band_steps {
+            for (a, b) in e.iter_mut().zip(s) {
+                *a += b;
+            }
+        }
+        let total: f64 = e.iter().sum();
+        e.map(|x| 10.0 * (x / total).log10())
+    }
+
+    fn correlation(&self) -> f64 {
+        self.lr[2] / (self.lr[0] * self.lr[1]).sqrt().max(1e-30)
+    }
+
+    /// 90th percentile of the 100 ms band energies, in dB.
+    fn band_p90(&self) -> [f64; 4] {
+        std::array::from_fn(|b| {
+            let mut v: Vec<f64> = self.band_steps.iter().map(|s| s[b]).collect();
+            v.sort_by(f64::total_cmp);
+            10.0 * v.get(v.len() * 9 / 10).copied().unwrap_or(0.0).max(1e-30).log10()
+        })
+    }
+
+    /// Band energies of the loudest 100 ms step (by summed band energy), in dB.
+    fn band_peak_step(&self) -> [f64; 4] {
+        let s = self.band_steps.iter().copied().max_by(|a, b| a.iter().sum::<f64>().total_cmp(&b.iter().sum::<f64>())).unwrap_or([0.0; 4]);
+        s.map(|e| 10.0 * e.max(1e-30).log10())
+    }
+}
+
+/// Feedback sounds at the gains the game uses (game.rs / app.rs).
+const FEEDBACK: [(&str, Sfx, f32); 6] = [
+    ("perfect", Sfx::HitPerfect, 0.7),
+    ("perfect pip", Sfx::HitPerfect, 0.5),
+    ("great/good", Sfx::HitGood, 0.7),
+    ("shot", Sfx::Shot, 0.55),
+    ("miss", Sfx::Miss, 0.35),
+    ("hold tick", Sfx::HoldTick, 0.5),
+];
+
+fn feedback_bands(sfx: Sfx, gain: f32) -> [f64; 4] {
+    let queue = Arc::new(SfxQueue::new());
+    let mut mixer = Mixer::new(RATE, queue.clone());
+    queue.push(SfxCmd { sfx, pan: 0.0, gain, variant: 7 });
+    let mut buf = vec![0.0f32; 2 * STEP];
+    mixer.render(&mut buf);
+    let mut m = Meter::new();
+    m.add(&buf);
+    m.band_peak_step()
+}
+
+pub fn append(report: &mut String) {
+    let mut rows = Vec::new();
+    // Music-only band p90 in drops, per song.
+    let mut drops = Vec::new();
+    for spec in CATALOGUE {
+        let song = Song::generate(spec);
+        let mut mixer = Mixer::new(RATE, Arc::new(SfxQueue::new()));
+        mixer.load(Arc::from(song.compile(RATE)), 0);
+        mixer.set_delay(song.delay_secs());
+        mixer.set_playing(true);
+        let mut all = Meter::new();
+        let mut drop = Meter::new();
+        let mut buf = [0.0f32; 2 * 480];
+        let mut frame = 0usize;
+        let mut bar = 0;
+        for &(section, bars) in spec.sections {
+            bar += bars;
+            let tick = if bar == song.bars { song.end_tick() } else { u64::from(bar) * 4 * PPQ as u64 };
+            let end = song.tempo.tick_to_frame(tick, RATE) as usize;
+            while frame < end {
+                let n = (end - frame).min(buf.len() / 2);
+                mixer.render(&mut buf[..2 * n]);
+                all.add(&buf[..2 * n]);
+                if section == Section::Drop {
+                    drop.add(&buf[..2 * n]);
+                }
+                frame += n;
+            }
+        }
+        rows.push((spec.title, all.integrated(), drop.integrated(), all.balance(), all.correlation()));
+        drops.push((spec.title, drop.band_p90()));
+    }
+    let median = |mut v: Vec<f64>| {
+        v.sort_by(f64::total_cmp);
+        v[v.len() / 2]
+    };
+    let med_lufs = median(rows.iter().map(|r| r.1).collect());
+    let med_bal: [f64; 4] = std::array::from_fn(|b| median(rows.iter().map(|r| r.3[b]).collect()));
+
+    report.push_str("\n## Mix balance (music only, default volumes)\n\n");
+    report.push_str("Integrated loudness per ITU-R BS.1770-4 (K-weighted, gated). Bands: share of the mono signal's energy, dB. Flags: `level` more than 1.5 LU from the catalogue median; `band` a band more than 6 dB from the median balance; `mono` L/R correlation below 0.3.\n\n");
+    let _ = writeln!(report, "| Song | LUFS | Drop LUFS | vs median LU | {} | Corr | Flags |", BANDS.map(|b| format!("{b} Hz")).join(" | "));
+    report.push_str("|---|---|---|---|---|---|---|---|---|---|\n");
+    for (title, lufs, drop, bal, corr) in &rows {
+        let mut flags = Vec::new();
+        if (lufs - med_lufs).abs() > 1.5 {
+            flags.push("level");
+        }
+        if bal.iter().zip(med_bal).any(|(a, m)| (a - m).abs() > 6.0) {
+            flags.push("band");
+        }
+        if *corr < 0.3 {
+            flags.push("mono");
+        }
+        let _ = writeln!(
+            report,
+            "| {title} | {lufs:.1} | {drop:.1} | {:+.1} | {} | {corr:.2} | {} |",
+            lufs - med_lufs,
+            bal.map(|b| format!("{b:.1}")).join(" | "),
+            flags.join(" ")
+        );
+    }
+
+    report.push_str("\n## Feedback audibility over drops\n\nPer band: loudest 100 ms of the sound alone, minus the drop's 90th-percentile 100 ms band level (music at default volume). `best` is the band where the sound stands out most; below 0 dB the sound is likely masked in every band.\n\n");
+    let _ = writeln!(report, "| Sound | gain | {} | worst song (best band) |", BANDS.map(|b| format!("{b} Hz dB")).join(" | "));
+    report.push_str("|---|---|---|---|---|---|---|\n");
+    for (name, sfx, gain) in FEEDBACK {
+        let fb = feedback_bands(sfx, gain);
+        // Margin per band against the loudest song's drop in that band.
+        let per_song: Vec<(&str, [f64; 4])> = drops.iter().map(|(t, d)| (*t, std::array::from_fn(|b| fb[b] - d[b]))).collect();
+        let worst_band: [f64; 4] = std::array::from_fn(|b| per_song.iter().map(|s| s.1[b]).fold(f64::INFINITY, f64::min));
+        let (worst_song, worst_best) = per_song
+            .iter()
+            .map(|(t, m)| (*t, m.iter().copied().fold(f64::NEG_INFINITY, f64::max)))
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .unwrap();
+        let _ = writeln!(
+            report,
+            "| {name} | {gain:.2} | {} | {worst_song} {worst_best:+.1} |",
+            worst_band.map(|m| format!("{m:+.1}")).join(" | ")
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sine(hz: f64, amp: f64, secs: f64) -> Vec<f32> {
+        let n = (f64::from(RATE) * secs) as usize;
+        (0..n).flat_map(|i| {
+            let s = (amp * (2.0 * PI * hz * i as f64 / f64::from(RATE)).sin()) as f32;
+            [s, s]
+        })
+        .collect()
+    }
+
+    #[test]
+    fn full_scale_1k_sine_reads_about_minus_3_lufs_per_channel_pair() {
+        // BS.1770: a 0 dBFS 997 Hz sine in one channel reads -3.01 LUFS;
+        // in both channels the energy doubles, so about 0 LUFS.
+        let mut m = Meter::new();
+        m.add(&sine(997.0, 1.0, 5.0));
+        assert!((m.integrated() - 0.0).abs() < 0.1, "{}", m.integrated());
+        let mut q = Meter::new();
+        q.add(&sine(997.0, 0.1, 5.0));
+        assert!((q.integrated() + 20.0).abs() < 0.1, "{}", q.integrated());
+        assert!((m.correlation() - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn bands_split_by_frequency() {
+        for (hz, band) in [(60.0, 0), (700.0, 1), (3500.0, 2), (12000.0, 3)] {
+            let mut m = Meter::new();
+            m.add(&sine(hz, 0.5, 2.0));
+            let bal = m.balance();
+            let top = (0..4).max_by(|&a, &b| bal[a].total_cmp(&bal[b])).unwrap();
+            assert_eq!(top, band, "{hz} Hz -> {bal:?}");
+        }
+    }
+
+    #[test]
+    fn gating_ignores_silence() {
+        let mut m = Meter::new();
+        let mut x = sine(997.0, 0.1, 3.0);
+        x.extend(std::iter::repeat(0.0).take(2 * RATE as usize * 10));
+        m.add(&x);
+        assert!((m.integrated() + 20.0).abs() < 0.2, "{}", m.integrated());
+    }
+}
