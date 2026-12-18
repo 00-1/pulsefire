@@ -1256,12 +1256,14 @@ impl Play {
                 // the locked line.
                 let hand = if h == 0 { Hand::Left } else { Hand::Right };
                 let mut sight = if sights { SIGHT_ALPHA } else { 0.0 };
-                if let Some(i) = self.judge.active_hold(hand).filter(|_| sights) {
+                // A failed run dissolves the tubes (`live`): the lock fades
+                // with them and is gone once they are.
+                if let Some(i) = self.judge.active_hold(hand).filter(|_| sights && live > 0.0) {
                     let hold = &self.judge.holds()[i];
                     if hold.state == (HoldState::Active { hand, released: false }) {
                         let cursor = self.judge.hold_cursor(hold, frame);
                         let c = self.view.hands[h];
-                        line(scene, barrel_tip(hp), a(cursor), SIGHT_LOCK_W, [c[0], c[1], c[2], 0.6 * hold_beam_bright(hold, frame, self.rate)]);
+                        line(scene, barrel_tip(hp), a(cursor), SIGHT_LOCK_W, [c[0], c[1], c[2], 0.6 * live * hold_beam_bright(hold, frame, self.rate)]);
                         let drift = ray_point_dist(v(hp.pos), v(hp.forward()), cursor) / self.judge.tube_hit_radius();
                         sight = held_sight_alpha(drift);
                     }
@@ -1360,7 +1362,10 @@ impl Play {
         let j = &self.judge;
         let head = j.arena.head;
         let ring = |scene: &mut Scene, p: [f32; 3], r: f32, c: [f32; 4]| {
-            let face = math::quat_look([head.x - p[0], 0.0, head.z - p[2]]);
+            // Face the head in yaw and pitch: the judge tests a sphere, whose
+            // outline is a circle from any angle (yaw only drew an ellipse
+            // on high and low cells, understating the reach vertically).
+            let face = math::quat_look([head.x - p[0], head.y - p[1], head.z - p[2]]);
             let face = math::quat_mul(face, math::quat_axis_angle([0.0, 1.0, 0.0], std::f32::consts::PI));
             // Ring mesh: outer radius 1, so the outer edge is the volume's edge.
             scene.push(MeshId::Ring, p, [r, r, 1.0], face, c);
@@ -1383,7 +1388,8 @@ impl Play {
             }
         }
         for h in j.holds() {
-            if let HoldState::Active { .. } = h.state {
+            // Only while held: after a release the tube is no longer judged.
+            if let HoldState::Active { released: false, .. } = h.state {
                 let c = if h.out_since.is_some() { MINE_COLOUR } else { OVERLAY_COLOUR };
                 ring(scene, a(j.hold_cursor(h, frame)), j.tube_hit_radius(), [c[0], c[1], c[2], 0.8]);
             }
@@ -1663,7 +1669,19 @@ fn text(scene: &mut Scene, word: &str, centre: [f32; 3], rot: Quat, px: f32, col
 /// Brightness of a held hold's beam (GAME_DESIGN §8): 0.7 at rest, flashing
 /// to 1.0 on the head and each judged tick and fading over about 80 ms.
 fn hold_beam_bright(h: &pulsefire_core::judge::Hold, frame: i64, rate: u32) -> f32 {
-    let last = h.ticks[..h.next_tick.min(h.ticks.len())].last().copied().unwrap_or(h.start);
+    let mut last = h.ticks[..h.next_tick.min(h.ticks.len())].last().copied().unwrap_or(h.start);
+    // The drawn frame is the predicted display time, a few frames ahead of
+    // where the judge has settled: a tick is judged only after the display
+    // passed it, so timing the flash from the judgement peaked it ~30 ms
+    // into its decay (about 0.84, not 1.0). Flash the next tick when the
+    // display reaches it while the aim is on the cursor (it is about to be
+    // held); a drift out of the tube shows the break instead.
+    if let Some(&next) = h.ticks.get(h.next_tick) {
+        let held = matches!(h.state, HoldState::Active { released: false, .. }) && h.out_since.is_none();
+        if held && next <= frame {
+            last = next;
+        }
+    }
     let age = ((frame - last).max(0) as f32) / rate as f32;
     0.7 + 0.3 * (-age * 25.0).exp()
 }
@@ -2581,6 +2599,16 @@ mod tests {
         assert!((hold_beam_bright(&h, tick, RATE) - 1.0).abs() < 1e-6);
         assert!(hold_beam_bright(&h, tick + RATE as i64 / 25, RATE) < hold_beam_bright(&h, tick + RATE as i64 / 100, RATE));
         assert!((hold_beam_bright(&h, tick - 100, RATE) - 1.0).abs() < 1e-6, "drawn ahead of the judge: no negative age");
+        // The display runs ahead of the judge: while the hold is held and on
+        // the cursor, the next (not yet judged) tick flashes on its own frame.
+        let next = h.ticks[1];
+        h.state = HoldState::Active { hand: Hand::Right, released: false };
+        h.out_since = None;
+        assert!((hold_beam_bright(&h, next, RATE) - 1.0).abs() < 1e-6, "pending tick flashes when the display reaches it");
+        assert!(hold_beam_bright(&h, next - 1, RATE) < 0.75, "not before its frame");
+        // Aim out of the tube (heading for a break): no anticipated flash.
+        h.out_since = Some(next - 100);
+        assert!(hold_beam_bright(&h, next, RATE) < 0.75);
     }
 
     #[test]

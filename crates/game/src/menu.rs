@@ -1348,7 +1348,9 @@ impl FrontEnd {
         let width = crate::font::text_width(&details) as f32 * ui::BODY_PX;
         let chip = 7.0 * ui::BODY_PX;
         let gap = 3.0 * ui::BODY_PX;
-        let (base, _) = crate::catalogue::arena_palette(p.settings.get(Key::Arena) as usize, s.id);
+        // The arena this song's run will use: a locked choice, or PURE
+        // without a full combo, falls back to the song's own palette.
+        let (base, _) = progress::arena_for(p, s.id);
         l.fill(Rect::new(-(width + gap) / 2.0, 0.20 - chip / 2.0, chip, chip), base, 1.0);
         l.label(details, (chip + gap) / 2.0, 0.20, ui::BODY_PX, Align::Centre, ui::DIM);
         // Rows between BPM and the difficulty chips (label y is the top edge):
@@ -2839,7 +2841,12 @@ mod tests {
                 d.fe.song = song;
                 let l = d.fe.select_layout();
                 let bpm = label_box(l.labels.iter().find(|lab| lab.text.contains(" BPM")).unwrap());
-                let (base, _) = crate::catalogue::arena_palette(arena, d.fe.songs[song].id);
+                let id = d.fe.songs[song].id;
+                let (base, _) = progress::arena_for(&d.fe.profile, id);
+                // A fresh profile has no stars and no full combo: every
+                // choice but the song's own palette is locked, and the chip
+                // must show what the run will use, not the raw setting.
+                assert_eq!(base, crate::catalogue::arena_palette(0, id).0, "locked arena {arena} on {id}");
                 let (chip, colour, _) = l.fills.iter().find(|(r, _, _)| r.y > bpm.1 && r.y < bpm.3).unwrap();
                 assert_eq!(*colour, base);
                 assert!(chip.x + chip.hw < bpm.0);
