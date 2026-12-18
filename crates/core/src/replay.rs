@@ -4,7 +4,7 @@
 //! Layout (little-endian):
 //! ```text
 //! "PFR1"            magic
-//! u16               format version (5; v1 lacks the speed field, v1/v2 the pose track,
+//! u16               format version (6 for lean, otherwise 5; v1 lacks the speed field, v1/v2 the pose track,
 //!                   v3 the head slot in each pose sample, v1-v4 the rules field)
 //! [u8; 32]          chart hash (SHA-256 of canonical chart text)
 //! u32               sample rate (song frames per second)
@@ -34,7 +34,7 @@
 //! delay stayed within the late-arrival allowance.
 //!
 //! Judgement rules: a replay is re-judged, so it reproduces its run only
-//! under the rules it was recorded with. v5 files store `judge::RULES`;
+//! under the rules it was recorded with. v5+ files store `judge::RULES`;
 //! playback and watching judge under those rules (the judge keeps older
 //! variants selectable down to `judge::RULES_MIN`; files older than that are
 //! refused). v1-v4 files do not say: v4 files were written both before and
@@ -47,12 +47,14 @@ use crate::judge::{Arena, Input, InputKind, Judge, Outcome, RULES, RULES_LEGACY_
 use crate::score::ScoreState;
 
 pub const MAGIC: &[u8; 4] = b"PFR1";
-pub const VERSION: u16 = 5;
+pub const VERSION: u16 = 6;
 pub const FLAG_NO_FAIL: u32 = 1;
 pub const FLAG_SEATED: u32 = 2;
 pub const FLAG_ASSIST: u32 = 4;
 pub const FLAG_LEAN_LEFT: u32 = 8;
 pub const FLAG_LEAN_RIGHT: u32 = 16;
+const LEAN_MASK: u32 = FLAG_LEAN_LEFT | FLAG_LEAN_RIGHT;
+const KNOWN_FLAGS: u32 = FLAG_NO_FAIL | FLAG_SEATED | FLAG_ASSIST | LEAN_MASK;
 const RECORD_BYTES: usize = 34;
 const HEADER_BYTES: usize = 4 + 2 + 32 + 4 + 4 + 4 + 4 + 12 + 2 + 2 + 4;
 const SLOT_BYTES: usize = 1 + 6 + 8;
@@ -222,6 +224,7 @@ pub enum ReplayError {
     BadPose(usize),
     ChartMismatch,
     BadRate,
+    BadFlags(u32),
     /// Recorded under judgement rules this build cannot reproduce.
     UnsupportedRules(u16),
     /// A v1-v4 file that plays back to the expected score under no rules
@@ -329,7 +332,9 @@ impl Replay {
     pub fn encode(h: &ReplayHeader, inputs: &[Input], poses: &[PoseSample]) -> Vec<u8> {
         let mut out = Vec::with_capacity(HEADER_BYTES + inputs.len() * RECORD_BYTES + 4 + poses.len() * POSE_BYTES);
         out.extend_from_slice(MAGIC);
-        out.extend_from_slice(&VERSION.to_le_bytes());
+        // Pre-lean v5 readers silently ignore the direction and misjudge shots.
+        let version = if h.flags & LEAN_MASK != 0 { VERSION } else { 5 };
+        out.extend_from_slice(&version.to_le_bytes());
         out.extend_from_slice(&h.chart_hash);
         out.extend_from_slice(&h.rate.to_le_bytes());
         out.extend_from_slice(&h.input_offset_ms.to_le_bytes());
@@ -379,6 +384,9 @@ impl Replay {
             speed_pct: if v >= 2 { r.u16()? } else { 100 },
             rules: if v >= 5 { r.u16()? } else { 0 },
         };
+        if header.flags & !KNOWN_FLAGS != 0 || header.flags & LEAN_MASK == LEAN_MASK {
+            return Err(ReplayError::BadFlags(header.flags));
+        }
         if header.rate == 0 {
             return Err(ReplayError::BadRate);
         }
@@ -577,6 +585,27 @@ mod tests {
         assert_eq!(s2.accuracy().to_bits(), score.accuracy().to_bits());
         assert_eq!(s2.health.to_bits(), score.health.to_bits());
         assert!(score.miss == 4 && score.perfect == 4, "{score:?}");
+    }
+
+    #[test]
+    fn only_lean_requires_v6_and_legacy_v5_lean_still_loads() {
+        let c = chart();
+        let mut r = Replay::new(&c, 48_000, &Arena::default(), false);
+        assert_eq!(&r.to_bytes()[4..6], &5u16.to_le_bytes());
+        for (flag, hand) in [(FLAG_LEAN_LEFT, Hand::Left), (FLAG_LEAN_RIGHT, Hand::Right)] {
+            r.header.flags = flag;
+            let mut bytes = r.to_bytes();
+            assert_eq!(&bytes[4..6], &6u16.to_le_bytes());
+            assert_eq!(Replay::from_bytes(&bytes).unwrap().arena().lean, Some(hand));
+            bytes[4..6].copy_from_slice(&5u16.to_le_bytes());
+            let old = Replay::from_bytes(&bytes).unwrap();
+            assert_eq!(old.arena().lean, Some(hand));
+            assert_eq!(old.to_bytes(), r.to_bytes());
+        }
+        for flags in [LEAN_MASK, 1 << 31] {
+            r.header.flags = flags;
+            assert_eq!(Replay::from_bytes(&r.to_bytes()).unwrap_err(), ReplayError::BadFlags(flags));
+        }
     }
 
     #[test]
