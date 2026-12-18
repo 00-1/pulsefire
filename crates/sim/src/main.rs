@@ -17,6 +17,9 @@ mod qa;
 
 const RATE: u32 = 48_000;
 
+/// Songs rendered whole to the artifact.
+const FULL_WAVS: [&str; 4] = ["moth-parade", "salt-radio", "second-wind", "night-courier"];
+
 /// `f` for every song, in setlist order, on up to four threads.
 fn per_song<T: Send>(f: impl Fn(SongSpec) -> T + Sync) -> Vec<T> {
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(4));
@@ -119,6 +122,24 @@ fn main() {
         let f = std::fs::File::create(out.join(format!("{}.wav", spec.id))).expect("wav");
         write_wav(std::io::BufWriter::new(f), RATE, 2, &pcm).expect("write wav");
     }
+    // The newest songs in full, for a listening pass without unlocking them.
+    per_song(|spec| {
+        if !FULL_WAVS.contains(&spec.id) {
+            return;
+        }
+        let song = Song::generate(spec);
+        let mut m = Mixer::new(RATE, Arc::new(SfxQueue::new()));
+        m.load(Arc::from(song.compile(RATE)), 0);
+        m.set_delay(song.delay_secs());
+        m.set_trim(spec.music_trim());
+        m.set_playing(true);
+        let mut pcm = vec![0.0f32; song.tempo.tick_to_frame(song.end_tick(), RATE) as usize * 2];
+        for block in pcm.chunks_mut(192 * 2) {
+            m.render(block);
+        }
+        let f = std::fs::File::create(out.join(format!("{}.wav", spec.id))).expect("wav");
+        write_wav(std::io::BufWriter::new(f), RATE, 2, &pcm).expect("write wav");
+    });
     qa::append(&mut report);
     let level_failures = mix::append(&mut report);
     std::fs::write(out.join("report.md"), &report).expect("report");

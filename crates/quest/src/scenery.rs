@@ -324,9 +324,11 @@ fn moths(scene: &mut Scene, c: &Tone) {
             // Two flaps a beat.
             let flap = 0.5 + 0.45 * (c.beat * 2.0 * std::f32::consts::TAU + s as f32).sin();
             for side in [-1.0f32, 1.0] {
-                let wing = math::quat_mul(body, math::quat_axis_angle([0.0, 0.0, 1.0], side * flap));
-                let off = math::quat_rotate(wing, [side * 0.28, 0.0, 0.0]);
-                scene.push(MeshId::Gem, [p[0] + off[0], p[1] + off[1], p[2] + off[2]], [0.28, 0.03, 0.2], wing, rgba(c.rim, 0.25 + 0.35 * c.kick));
+                let up = math::quat_mul(body, math::quat_axis_angle([0.0, 0.0, 1.0], side * flap));
+                // Swept back, so a pair reads as a moth and not as two dots.
+                let wing = math::quat_mul(up, math::quat_axis_angle([0.0, 1.0, 0.0], side * 0.5));
+                let off = math::quat_rotate(wing, [side * 0.46, 0.0, 0.0]);
+                scene.push(MeshId::Gem, [p[0] + off[0], p[1] + off[1], p[2] + off[2]], [0.5, 0.03, 0.2], wing, rgba(c.rim, 0.25 + 0.35 * c.kick));
             }
         }
     }

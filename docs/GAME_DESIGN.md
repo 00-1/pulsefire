@@ -242,6 +242,13 @@ The chart hash (SHA-256 of the normalised text) is stored with scores and replay
 | 5 | **Copper Circuit** | 132 | G Dorian, funky | Slap-ish plucked bass, FM stabs, 16th hats | Rust / copper | 8 stars |
 | 6 | **Undertow** | 145 | C♯ minor, dark | Detuned reese bass, sparse lead, broken beat | Abyss violet / cyan | 13 stars |
 | 7 | **Parallax Engine** | 160 | B Phrygian, intense finale | Everything: arps, double-time hats, risers | Black / white with red pulse | 19 stars |
+| 8 | **Moth Parade** | 112 (triplet shuffle) | B♭ Mixolydian, strolling | Pulse lead, claps, walking bass, no 16ths | Olive / lime | 26 stars |
+| 9 | **Salt Radio** | 104 | E minor, sultry | Plucked lead on a 3+3+2 off-beat snare | Slate / periwinkle | 34 stars |
+| 10 | **Second Wind** | 105, then 140 | D major, soaring | Lead and arps; the last drop shifts up a gear | Sea blue / mint | 42 stars |
+| 11 | **Night Courier** | 174 | F♯ minor, urgent | Long bell notes over a two-step break and reese | Plum / magenta | 52 stars |
+
+* Shuffle lives in the tempo map (`SongSpec::swing`): each beat's first eighth is twice as long as its second. Ticks, charts and beat positions are those of a straight song.
+* Second Wind's two tempi are 3:4, so its echo, a dotted eighth at 105 BPM, is exactly one beat at 140. Count-ins and resume points follow the song's own beats across the change.
 
 * Each song is 2:00–2:50, and the tutorial is about 90 s.
 * Expert on any song unlocks once that song has a Hard clear (C or better).
@@ -437,7 +444,7 @@ All feedback is launched from the shot or judgement event in the same tick. SFX 
 * The arena is a ring of faceted monoliths and a faint floor grid in the song's background colour at 8–15% luminance. Monolith edges pulse with the kick.
 * Glow comes from additive camera-facing halo quads, not bloom. As built: targets (growing with the core), tracers, hit flashes, muzzle flashes and scenery; depth-tested, no depth write. Mines have none.
 * The sky is a gradient in the song's palette (horizon haze, a halo behind the beat sun, a dim mirror image below the horizon) with about 110 stars, shaded only where nothing covers it. The backdrop pulse brightens the halo.
-* Every song has its own skyline (`quest/src/scenery.rs`), at least 10 m away and flashing with the kick: First Light monoliths, Glasswork crystals, Ember Relay pylons and embers, Static Bloom flowers, Lantern Drift hills and lanterns, Copper Circuit coils, Undertow ribs, Parallax Engine slabs. The MIDNIGHT arena keeps plain monoliths and a near-black sky. Reduce motion holds scenery still and removes flashes.
+* Every song has its own skyline (`quest/src/scenery.rs`), at least 10 m away and flashing with the kick: First Light monoliths, Glasswork crystals, Ember Relay pylons and embers, Static Bloom flowers, Lantern Drift hills and lanterns, Copper Circuit coils, Undertow ribs, Parallax Engine slabs, Moth Parade street lamps and moths, Salt Radio masts, Second Wind turbines that turn with the beat, Night Courier a lit city. The MIDNIGHT arena keeps plain monoliths and a near-black sky. Reduce motion holds scenery still and removes flashes.
 * Bright values are reserved for imminent targets (inside 0.5 s of their note), tracers and hit bursts.
 * Text is at least 1.2° of x-height, with no thin lines under 2 px at Quest resolution. Hand colours are always paired with a shape cue.
 
