@@ -7,6 +7,7 @@ pub mod app;
 pub mod beat;
 pub mod foveation;
 pub mod game;
+pub mod harness;
 pub mod math;
 pub mod mesh;
 pub mod perf;

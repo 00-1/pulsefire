@@ -7,12 +7,15 @@
 use std::path::{Path, PathBuf};
 
 use ash::vk;
+use pulsefire::app::Shot;
 use pulsefire::game::{HandPose, Play, Scene};
+use pulsefire::harness::{Driver, HAND};
 use pulsefire::math;
 use pulsefire::render::{Renderer, VIEW_COUNT};
 use pulsefire_audio::song::{find, Song};
 use pulsefire_core::chart::{Difficulty, Hand, NoteKind};
 use pulsefire_core::judge::TargetState;
+use pulsefire_game::{Act, Profile, Screen};
 
 const RATE: u32 = 48_000;
 const EYE: u32 = 960;
@@ -24,6 +27,120 @@ fn main() {
     let out = PathBuf::from(std::env::args().nth(1).unwrap_or_else(|| "screens".into()));
     std::fs::create_dir_all(&out).expect("create output dir");
     unsafe { run(&out) }
+}
+
+struct Camera<'a> {
+    gpu: &'a Gpu,
+    renderer: &'a mut Renderer,
+    targets: &'a pulsefire::render::Targets,
+    image: vk::Image,
+    extent: vk::Extent2D,
+}
+
+impl Camera<'_> {
+    /// Render `scene` from the fixed head pose and write a stereo PNG;
+    /// returns the instance count drawn.
+    fn capture(&mut self, scene: &Scene, path: &Path) -> usize {
+        let gpu = self.gpu;
+        unsafe {
+            let cmd = gpu
+                .device
+                .allocate_command_buffers(&vk::CommandBufferAllocateInfo::default().command_pool(gpu.pool).command_buffer_count(1))
+                .expect("cmd")[0];
+            gpu.device.begin_command_buffer(cmd, &vk::CommandBufferBeginInfo::default()).expect("begin");
+            self.renderer.record(cmd, 0, self.targets, 0, scene, &eyes(), CLEAR);
+            let (buf, buf_mem, bytes) = readback(gpu, cmd, self.image, self.extent);
+            gpu.device.end_command_buffer(cmd).expect("end");
+            gpu.device
+                .queue_submit(gpu.queue, &[vk::SubmitInfo::default().command_buffers(&[cmd])], vk::Fence::null())
+                .expect("submit");
+            gpu.device.device_wait_idle().expect("idle");
+            let ptr = gpu.device.map_memory(buf_mem, 0, bytes, vk::MemoryMapFlags::empty()).expect("map") as *const u8;
+            let data = std::slice::from_raw_parts(ptr, bytes as usize);
+            write_stereo_png(path, data, EYE);
+            gpu.device.unmap_memory(buf_mem);
+            gpu.device.destroy_buffer(buf, None);
+            gpu.device.free_memory(buf_mem, None);
+            gpu.device.free_command_buffers(gpu.pool, &[cmd]);
+        }
+        self.renderer.last_instances as usize
+    }
+
+    /// Capture the driver's current scene as `<name>.png`, checking the screen.
+    fn app(&mut self, d: &Driver, out: &Path, name: &str, want: Screen) {
+        assert_eq!(d.screen(), want, "{name}: wrong screen");
+        let path = out.join(format!("{name}.png"));
+        let n = self.capture(&d.scene, &path);
+        println!("{}: {:?} instances {n}", path.display(), d.screen());
+        assert!(n > 50, "{name}: scene unexpectedly empty");
+    }
+}
+
+/// Every front-end screen, reached through the real `App` with a pointer and
+/// a perfect bot on a lock-step audio deck (`pulsefire::harness`).
+fn app_screens(cam: &mut Camera, out: &Path) {
+    const S: usize = 90; // display frames per second
+    let mut d = Driver::new(Profile::default());
+    d.idle(S / 2);
+    cam.app(&d, out, "app-title", Screen::Title);
+
+    d.press(Act::Settings);
+    d.idle(S / 4);
+    cam.app(&d, out, "app-settings", Screen::Settings);
+    d.press(Act::Back);
+
+    // Tutorial: first lesson with its label and pips, then pause over it.
+    d.press(Act::Tutorial);
+    d.bot_until(S * 9, |_| false);
+    cam.app(&d, out, "app-tutorial", Screen::Playing);
+    d.app.pause(&mut d.host);
+    d.idle(S / 3);
+    cam.app(&d, out, "app-paused", Screen::Paused);
+    d.press(Act::QuitSong);
+
+    // Song select on a real song with its preview running.
+    while d.app.fe.songs[d.app.fe.selected_song()].tutorial {
+        d.press(Act::NextSong);
+    }
+    d.idle(S);
+    cam.app(&d, out, "app-song-select", Screen::SongSelect);
+
+    // No shots: health drains, the fail sweep runs, then FAILED results.
+    d.press(Act::Start);
+    d.idle(S * 3);
+    cam.app(&d, out, "app-play-start", Screen::Playing);
+    let mut waited = 0;
+    while d.screen() != Screen::Results && waited < S * 240 {
+        d.idle(1);
+        waited += 1;
+    }
+    d.idle(S);
+    cam.app(&d, out, "app-results-failed", Screen::Results);
+
+    // Retry with the perfect bot to a clear (stars, histogram, REPLAY).
+    d.press(Act::Retry);
+    let frames = d.bot_until(S * 400, |d| d.screen() == Screen::Results);
+    println!("cleared run took {frames} frames");
+    d.idle(S);
+    cam.app(&d, out, "app-results-clear", Screen::Results);
+
+    d.press(Act::WatchReplay);
+    d.idle(S * 20);
+    cam.app(&d, out, "app-replay", Screen::Replay);
+    // Any trigger stops watching and returns to the results.
+    let shot = Shot { hand: 1, pose: HandPose { pos: HAND, rot: math::QUAT_ID, valid: true }, mono_ns: d.t_ns };
+    d.step(&[shot], None);
+    d.idle(S / 4);
+    d.press(Act::ToSongSelect);
+    d.press(Act::Back);
+
+    // Calibration: intro, then mid-session (clicks running, no taps).
+    d.press(Act::Calibrate);
+    d.idle(S / 4);
+    cam.app(&d, out, "app-calibrate", Screen::Calibrate);
+    d.press(Act::CalStart);
+    d.idle(S * 4);
+    cam.app(&d, out, "app-calibrate-taps", Screen::Calibrate);
 }
 
 struct Gpu {
@@ -72,6 +189,7 @@ unsafe fn run(out: &Path) {
     let (image, image_mem) = make_image(&gpu, extent);
     let targets = renderer.make_targets(&[image], &[], extent).expect("targets");
 
+    let mut cam = Camera { gpu: &gpu, renderer: &mut renderer, targets: &targets, image, extent };
     let song = Song::generate(find("first-light").expect("first-light"));
     for diff in [Difficulty::Normal, Difficulty::Expert] {
         let chart = song.chart(diff);
@@ -83,38 +201,13 @@ unsafe fn run(out: &Path) {
             let beat = chart.tempo.beat_at_seconds(t);
             let hands = hands_for(&play, frame);
             play.build_scene(frame, t, beat, &hands, &mut scene);
-
-            let cmd = gpu
-                .device
-                .allocate_command_buffers(&vk::CommandBufferAllocateInfo::default().command_pool(gpu.pool).command_buffer_count(1))
-                .expect("cmd")[0];
-            gpu.device.begin_command_buffer(cmd, &vk::CommandBufferBeginInfo::default()).expect("begin");
-            renderer.record(cmd, 0, &targets, 0, &scene, &eyes(), CLEAR);
-            let (buf, buf_mem, bytes) = readback(&gpu, cmd, image, extent);
-            gpu.device.end_command_buffer(cmd).expect("end");
-            gpu.device
-                .queue_submit(gpu.queue, &[vk::SubmitInfo::default().command_buffers(&[cmd])], vk::Fence::null())
-                .expect("submit");
-            gpu.device.device_wait_idle().expect("idle");
-
-            let ptr = gpu.device.map_memory(buf_mem, 0, bytes, vk::MemoryMapFlags::empty()).expect("map") as *const u8;
-            let data = std::slice::from_raw_parts(ptr, bytes as usize);
             let path = out.join(format!("{}-{}.png", diff.name().to_lowercase(), label));
-            write_stereo_png(&path, data, EYE);
-            gpu.device.unmap_memory(buf_mem);
-            gpu.device.destroy_buffer(buf, None);
-            gpu.device.free_memory(buf_mem, None);
-            gpu.device.free_command_buffers(gpu.pool, &[cmd]);
-            println!(
-                "{}: frame {frame} instances {} score {} combo {}",
-                path.display(),
-                renderer.last_instances,
-                play.score.score,
-                play.score.combo
-            );
-            assert!(renderer.last_instances > 100, "scene unexpectedly empty");
+            let n = cam.capture(&scene, &path);
+            println!("{}: frame {frame} instances {n} score {} combo {}", path.display(), play.score.score, play.score.combo);
+            assert!(n > 100, "scene unexpectedly empty");
         }
     }
+    app_screens(&mut cam, out);
     renderer.destroy_targets(targets);
     renderer.destroy();
     gpu.device.destroy_image(image, None);

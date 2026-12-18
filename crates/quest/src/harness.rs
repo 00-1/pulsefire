@@ -1,0 +1,223 @@
+//! Desktop driver for the whole [`App`]: an ideal audio device (a real
+//! `Deck` rendered in lock-step, every frame presented at once), a 90 Hz
+//! frame clock, a pointer that presses menu buttons and a perfect bot.
+//!
+//! Used by the `screenshot` binary to reach every screen through the real
+//! menus and gameplay; it has no device dependencies and runs anywhere.
+
+use std::sync::Arc;
+
+use pulsefire_audio::{Mixer, SfxQueue};
+use pulsefire_core::chart::{Hand, NoteKind};
+use pulsefire_core::clock::Anchor;
+use pulsefire_core::geom::Vec3;
+use pulsefire_core::judge::TargetState;
+use pulsefire_game::{Act, Profile, Screen};
+
+use crate::app::{App, Host, Input, Shot};
+use crate::game::{Cue, HandPose, Scene};
+use crate::math;
+use crate::transport::{Deck, Request, Transport};
+
+pub const RATE: u32 = 48_000;
+/// Audio frames per 90 Hz display frame.
+pub const STEP: i64 = 533;
+const NS_PER_FRAME: i64 = 1_000_000_000 / RATE as i64;
+/// Both blasters sit here (right hand drives the menus).
+pub const HAND: [f32; 3] = [0.2, 1.3, -0.3];
+pub const HEAD: [f32; 3] = [0.0, 1.6, 0.0];
+
+/// Host with an in-process deck; profile and replay saves stay in memory.
+pub struct SimHost {
+    pub transport: Arc<Transport>,
+    pub deck: Deck,
+    pub cues: usize,
+    pub replays: Vec<(String, Vec<u8>)>,
+}
+
+impl Host for SimHost {
+    fn post(&mut self, req: Request) -> u32 {
+        self.transport.post(req)
+    }
+    fn cue(&mut self, _cue: Cue) {
+        self.cues += 1;
+    }
+    fn save_profile(&mut self, _p: &Profile) {}
+    fn volumes(&mut self, _m: f32, _s: f32) {}
+    fn lowpass(&mut self, _hz: f32, _ms: f32) {}
+    fn save_replay(&mut self, name: &str, bytes: Vec<u8>) {
+        self.replays.push((name.to_string(), bytes));
+    }
+    fn load_replay(&mut self, name: &str) -> Option<Vec<u8>> {
+        self.replays.iter().rev().find(|(n, _)| n == name).map(|(_, b)| b.clone())
+    }
+}
+
+pub struct Driver {
+    pub app: App,
+    pub host: SimHost,
+    pub scene: Scene,
+    /// Display clock, CLOCK_MONOTONIC-like nanoseconds.
+    pub t_ns: i64,
+    /// Right-hand aim used for the last frame (menus point with it).
+    pub aim: [f32; 3],
+    held: [bool; 2],
+    buf: Vec<f32>,
+}
+
+impl Driver {
+    /// A driver whose song bank has every song ready.
+    pub fn new(profile: Profile) -> Driver {
+        let transport = Arc::new(Transport::default());
+        let deck = Deck::new(Mixer::new(RATE, Arc::new(SfxQueue::new())), transport.clone());
+        let mut app = App::new(profile, RATE);
+        app.wait_for_songs();
+        Driver {
+            app,
+            host: SimHost { transport, deck, cues: 0, replays: Vec::new() },
+            scene: Scene::default(),
+            t_ns: 1_000_000_000,
+            aim: [0.0, -0.1, -1.0],
+            held: [false; 2],
+            buf: vec![0.0; 2 * STEP as usize],
+        }
+    }
+
+    pub fn screen(&self) -> Screen {
+        self.app.screen()
+    }
+
+    /// Advance one 90 Hz frame and run the app. `aim` defaults to the last aim.
+    pub fn step(&mut self, shots: &[Shot], aim: Option<[f32; 3]>) {
+        self.host.deck.render(&mut self.buf);
+        self.t_ns += STEP * NS_PER_FRAME;
+        let presented = self.host.deck.mixer.stream_frame();
+        let clock = self
+            .host
+            .transport
+            .origin_at(presented - 1)
+            .map(|o| (Anchor { epoch: 1, frame: presented, ns: self.t_ns, origin: o.origin, rate: RATE }, o.gen));
+        if let Some(a) = aim {
+            self.aim = a;
+        }
+        let hand = HandPose { pos: HAND, rot: math::quat_look(self.aim), valid: true };
+        let input = Input {
+            t: self.t_ns as f64 / 1e9,
+            now_ns: self.t_ns,
+            display_ns: self.t_ns,
+            head: HEAD,
+            yaw: 0.0,
+            hands: [hand, hand],
+            shots,
+            held: self.held,
+            clock,
+            ..Default::default()
+        };
+        self.app.frame(&input, &mut self.host, &mut self.scene);
+    }
+
+    /// Idle `frames` display frames, aim unchanged.
+    pub fn idle(&mut self, frames: usize) {
+        for _ in 0..frames {
+            self.step(&[], None);
+        }
+    }
+
+    /// Aim at button `act` of the current screen (hover only).
+    pub fn point(&mut self, act: Act) -> [f32; 3] {
+        self.step(&[], None); // layout current
+        let fe = &self.app.fe;
+        let b = fe
+            .layout()
+            .buttons
+            .iter()
+            .find(|b| b.act == act)
+            .unwrap_or_else(|| panic!("no {act:?} on {:?}", fe.screen()));
+        let w = fe.pose().to_world(Vec3 { x: b.rect.x, y: b.rect.y, z: 0.0 });
+        let aim = [w.x - HAND[0], w.y - HAND[1], w.z - HAND[2]];
+        self.step(&[], Some(aim));
+        aim
+    }
+
+    /// Point at button `act` and pull the right trigger.
+    pub fn press(&mut self, act: Act) {
+        let aim = self.point(act);
+        let shot = Shot { hand: 1, pose: HandPose { pos: HAND, rot: math::quat_look(aim), valid: true }, mono_ns: self.t_ns };
+        self.step(&[shot], Some(aim));
+    }
+
+    /// One frame of a perfect player: shoots every note due this frame at
+    /// its exact time, keeps holds pressed and on the cursor.
+    pub fn bot_step(&mut self) {
+        let mut shots = Vec::new();
+        let mut aim = None;
+        self.held = [false; 2];
+        if let Some((play, gen, last)) = self.app.running() {
+            let presented = self.host.deck.mixer.stream_frame() + STEP;
+            if let Some(o) = self.host.transport.origin_at(presented - 1).filter(|o| o.gen == gen) {
+                let now = presented - o.origin;
+                let j = &play.judge;
+                for (i, t) in j.targets().iter().enumerate() {
+                    if t.frame <= now && t.frame > now - STEP && j.state(i) == TargetState::Pending && t.kind != NoteKind::Mine {
+                        let c = j.position(t, t.frame);
+                        let d = [c.x - HAND[0], c.y - HAND[1], c.z - HAND[2]];
+                        let hand = if t.kind == NoteKind::Left { 0 } else { 1 };
+                        let ns = self.t_ns + STEP * NS_PER_FRAME - (now - t.frame) * NS_PER_FRAME;
+                        shots.push(Shot { hand, pose: HandPose { pos: HAND, rot: math::quat_look(d), valid: true }, mono_ns: ns });
+                        self.held[hand] = true;
+                        aim = Some(d);
+                    }
+                }
+                for (h, hand) in [Hand::Left, Hand::Right].into_iter().enumerate() {
+                    if let Some(i) = j.active_hold(hand) {
+                        self.held[h] = true;
+                        if aim.is_none() {
+                            let c = j.hold_cursor(&j.holds()[i], last);
+                            aim = Some([c.x - HAND[0], c.y - HAND[1], c.z - HAND[2]]);
+                        }
+                    }
+                }
+            }
+        }
+        self.step(&shots, aim);
+    }
+
+    /// Run the bot until `done` holds or `max_frames` pass; returns frames run.
+    pub fn bot_until(&mut self, max_frames: usize, mut done: impl FnMut(&Driver) -> bool) -> usize {
+        let mut n = 0;
+        while n < max_frames && !done(self) {
+            self.bot_step();
+            n += 1;
+        }
+        n
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn driver_reaches_menus_and_the_bot_plays_without_misses() {
+        let mut d = Driver::new(Profile::default());
+        d.idle(5);
+        assert_eq!(d.screen(), Screen::Title);
+        d.press(Act::Settings);
+        assert_eq!(d.screen(), Screen::Settings);
+        d.press(Act::Back);
+        assert_eq!(d.screen(), Screen::Title);
+        d.press(Act::Tutorial);
+        assert_eq!(d.screen(), Screen::Playing);
+        // Attempts replace the play, so track the best and worst seen.
+        let (mut perfect, mut miss) = (0, 0);
+        d.bot_until(90 * 15, |d| {
+            if let Some((p, _, _)) = d.app.running() {
+                perfect = perfect.max(p.score.perfect);
+                miss = miss.max(p.score.miss);
+            }
+            false
+        });
+        assert!(perfect > 0, "bot hit the first lesson targets");
+        assert_eq!(miss, 0, "perfect bot misses nothing");
+    }
+}

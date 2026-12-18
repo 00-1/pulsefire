@@ -231,6 +231,20 @@ impl App {
         self.fe.screen()
     }
 
+    /// Tools and tests: block until every song and the practice track are
+    /// prepared (deterministic starts). Never call this on the XR thread.
+    pub fn wait_for_songs(&mut self) {
+        for i in 0..=songbank::PRACTICE {
+            self.bank.wait(i);
+        }
+    }
+
+    /// The running (or watched) play with its request generation and last
+    /// judged song frame, for desktop bots (`harness`).
+    pub fn running(&self) -> Option<(&Play, u32, i64)> {
+        self.run.as_ref().map(|r| (&r.play, r.gen, r.last_frame))
+    }
+
     /// Song cards: note count and density per difficulty, once each song's
     /// charts are prepared (one small pass per song, the frame it arrives).
     /// The tutorial card has none: it plays the practice track, not its charts.
