@@ -166,12 +166,6 @@ const GRADE_SLAM_SECS: f64 = 0.25;
 /// grade slams in off the beat (preview still building, or no audio).
 const GRADE_WAIT_SECS: f64 = 0.6;
 const LASER_LEN: f32 = 3.0;
-/// Song select carousel: the neighbour cards' centre x and width (panel
-/// metres; clear of a 15-letter title at the song card's size).
-const SIDE_CARD_X: f32 = 0.715;
-const SIDE_CARD_W: f32 = 0.13;
-/// Swatch of a locked song.
-const LOCKED_SWATCH: [f32; 3] = [0.2, 0.2, 0.25];
 /// Most settings rows one tab may hold: tall rows are easy pointer
 /// targets at 2.3 m, and the panel fits this many under the tabs.
 pub const SETTINGS_ROWS: usize = 8;
@@ -1243,7 +1237,6 @@ impl FrontEnd {
         l.label("SELECT SONG", -0.76, 0.47, ui::SMALL_PX, Align::Left, ui::DIM);
         l.label(format!("{} / {}", self.song + 1, self.songs.len()), 0.0, 0.47, ui::SMALL_PX, Align::Centre, ui::DIM);
         l.label(format!("* {}", p.total_stars()), 0.76, 0.47, ui::SMALL_PX, Align::Right, ui::GOLD);
-<<<<<<< Updated upstream
         // Carousel: the neighbouring songs as narrow cards either side, each
         // with its accent swatch over the arrow and its stars (or a lock with
         // the stars still needed) under it. Pointing at one moves to it.
@@ -1263,26 +1256,7 @@ impl FrontEnd {
             l.label(txt, x, 0.085, ui::SMALL_PX, Align::Centre, col);
         }
         let accent = if unlocked { s.accent } else { [0.2, 0.2, 0.25] };
-=======
-        // Carousel: the neighbouring songs as edge cards (their palette
-        // swatch, then stars or a lock), each one step away.
-        let n = self.songs.len();
-        for (act, x, arrow, i) in [(Act::PrevSong, -SIDE_CARD_X, "<", (self.song + n - 1) % n), (Act::NextSong, SIDE_CARD_X, ">", (self.song + 1) % n)] {
-            let ns = &self.songs[i];
-            let open = progress::song_unlocked(p, ns);
-            l.button(act, Rect::new(x, 0.20, SIDE_CARD_W, 0.28), arrow, true, ButtonLook::Normal);
-            let (base, acc) = if open { progress::arena_for(p, ns.id) } else { (LOCKED_SWATCH, LOCKED_SWATCH) };
-            l.fill(Rect::new(x, 0.372, SIDE_CARD_W, 0.012), acc, if open { 0.8 } else { 0.4 });
-            l.fill(Rect::new(x, 0.386, SIDE_CARD_W, 0.012), base, if open { 0.8 } else { 0.4 });
-            let (mark, col) = if open { (format!("*{}", p.song_stars(ns.id)), ui::GOLD) } else { ("@".to_string(), ui::WARN) };
-            l.label(mark, x, 0.10, ui::SMALL_PX, Align::Centre, col);
-        }
-        // Palette swatch: the arena this song plays in (ARENA setting
-        // applied), accent over base.
-        let (base, accent) = if unlocked { progress::arena_for(p, s.id) } else { (LOCKED_SWATCH, LOCKED_SWATCH) };
->>>>>>> Stashed changes
         l.fill(Rect::new(0.0, 0.385, 1.1, 0.012), accent, 1.0);
-        l.fill(Rect::new(0.0, 0.399, 1.1, 0.012), base, 1.0);
         let title_col = if unlocked { [1.0, 1.0, 1.0] } else { ui::DIM };
         l.label(s.title.to_uppercase(), 0.0, 0.34, ui::HEAD_PX * 1.1, Align::Centre, title_col);
         let tag = if s.tutorial { "   TUTORIAL" } else { "" };
@@ -1881,39 +1855,6 @@ mod tests {
         assert!(!l.buttons[l.find(Act::ApplyOffset).unwrap()].enabled, "applied once");
         d.click(Act::Retry);
         assert!(d.take().contains(&Command::StartSong { song: 2, difficulty: Difficulty::Hard, no_fail: false, speed_pct: 100, section: None }));
-    }
-
-    #[test]
-    fn song_select_carousel_shows_neighbour_cards_and_the_palette() {
-        let mut d = Driver::new();
-        d.click(Act::Play);
-        assert_eq!(d.fe.selected_song(), 1, "Glasswork: First Light left, Ember Relay right");
-        let l = d.fe.layout().clone();
-        let n = d.fe.songs.len();
-        let at = |x: f32| l.labels.iter().find(|lb| (lb.x - x).abs() < 1e-4 && (lb.y - 0.10).abs() < 1e-4).map(|lb| lb.text.clone());
-        assert_eq!(at(-SIDE_CARD_X).as_deref(), Some("*0"), "previous song's stars");
-        assert_eq!(at(SIDE_CARD_X).as_deref(), Some("*0"), "next song's stars");
-        // Each neighbour card wears its song's arena palette.
-        let fill_at = |x: f32| l.fills.iter().filter(|f| (f.0.x - x).abs() < 1e-4).map(|f| f.1).collect::<Vec<_>>();
-        let (base, acc) = progress::arena_for(&d.fe.profile, "ember-relay");
-        assert_eq!(fill_at(SIDE_CARD_X), vec![acc, base]);
-        let (base, acc) = progress::arena_for(&d.fe.profile, "glasswork");
-        assert_eq!(fill_at(0.0), vec![acc, base], "song card swatch");
-        // A locked neighbour shows a lock and a grey swatch.
-        d.click(Act::NextSong); // Ember Relay: Lantern Drift (locked) on the right
-        assert!(!progress::song_unlocked(&d.fe.profile, &d.fe.songs[3]));
-        let l = d.fe.layout();
-        assert!(l.labels.iter().any(|lb| (lb.x - SIDE_CARD_X).abs() < 1e-4 && lb.text == "@"));
-        assert!(l.fills.iter().filter(|f| (f.0.x - SIDE_CARD_X).abs() < 1e-4).all(|f| f.1 == LOCKED_SWATCH));
-        // The cards step through the songs and wrap.
-        d.click(Act::PrevSong);
-        d.click(Act::PrevSong);
-        d.click(Act::PrevSong);
-        assert_eq!(d.fe.selected_song(), n - 1);
-        // The longest built-in title clears the cards.
-        let widest = crate::catalogue::songs().iter().map(|s| crate::font::text_width(&s.title.to_uppercase())).max().unwrap();
-        let half = widest as f32 * ui::HEAD_PX * 1.1 * 0.5;
-        assert!(half < SIDE_CARD_X - SIDE_CARD_W * 0.5, "title half width {half}");
     }
 
     #[test]
