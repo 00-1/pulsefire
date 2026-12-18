@@ -227,6 +227,9 @@ pub struct FrontEnd {
     section: usize,
     /// Section looped by the run in progress.
     current_section: Option<u8>,
+    /// The last start was Restart (pause) or Retry (results), not a fresh
+    /// start from song select or the title.
+    start_retry: bool,
     pose: PanelPose,
     anchor: bool,
     layout: Layout<Act>,
@@ -372,6 +375,7 @@ impl FrontEnd {
             current_speed: 100,
             section: 0,
             current_section: None,
+            start_retry: false,
             pose: PanelPose { centre: Vec3::ZERO, yaw: 0.0 },
             anchor: true,
             layout: Layout::new(1.0, 1.0),
@@ -586,6 +590,12 @@ impl FrontEnd {
     pub fn calibration_tap(&mut self, frame: i64) -> bool {
         let t = self.t;
         self.calibration_running() && self.cal.as_mut().is_some_and(|c| c.tap(frame, t))
+    }
+
+    /// The last song start was RESTART (pause) or RETRY (results) rather
+    /// than a fresh start; RECENTRE ON START only re-faces fresh starts.
+    pub fn start_is_retry(&self) -> bool {
+        self.start_retry
     }
 
     pub fn screen(&self) -> Screen {
@@ -897,6 +907,7 @@ impl FrontEnd {
         self.current = Some((song, d, no_fail));
         self.current_speed = speed_pct;
         self.current_section = section;
+        self.start_retry = false;
         cmds.push(Command::Preview(None));
         cmds.push(Command::StartSong { song, difficulty: d, no_fail, speed_pct, section });
         self.go(Screen::Playing, cmds);
@@ -1036,6 +1047,7 @@ impl FrontEnd {
             Act::Restart | Act::Retry => {
                 if let Some((s, d, nf)) = self.current {
                     self.start(s, d, nf, self.current_speed, self.current_section, cmds);
+                    self.start_retry = true;
                 }
             }
             Act::QuitSong => {

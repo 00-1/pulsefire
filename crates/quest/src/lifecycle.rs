@@ -190,6 +190,9 @@ pub const UNTRACKED_FALLBACK_NS: i64 = 5_000_000_000;
 #[derive(Debug)]
 pub struct RecentreGate {
     wanted: bool,
+    /// `wanted` only because the game asked (`request`): `cancel` may drop
+    /// it. Start-up and runtime space changes always go through.
+    game_only: bool,
     /// The runtime's reference space change time (display-time ns).
     after: i64,
     /// Latest usable head: play-space position, yaw, display time.
@@ -201,20 +204,34 @@ pub struct RecentreGate {
 impl Default for RecentreGate {
     /// Wants a recentre: face the player on start.
     fn default() -> RecentreGate {
-        RecentreGate { wanted: true, after: i64::MIN, head: None, untracked_since: None }
+        RecentreGate { wanted: true, game_only: false, after: i64::MIN, head: None, untracked_since: None }
     }
 }
 
 impl RecentreGate {
     /// The game asked to face the player (`App::take_recentre`).
     pub fn request(&mut self) {
+        if !self.wanted {
+            self.game_only = true;
+        }
         self.wanted = true;
+    }
+
+    /// The game no longer wants its request (`App::take_recentre_cancel`:
+    /// RECENTRE ON START stopped waiting). A start-up or runtime recentre
+    /// still pending is kept.
+    pub fn cancel(&mut self) {
+        if self.game_only {
+            self.wanted = false;
+            self.game_only = false;
+        }
     }
 
     /// `XrEventDataReferenceSpaceChangePending`: views located for display
     /// times before `change_ns` are still in the old space.
     pub fn space_change_pending(&mut self, change_ns: i64) {
         self.wanted = true;
+        self.game_only = false;
         self.after = self.after.max(change_ns);
     }
 
@@ -256,12 +273,14 @@ impl RecentreGate {
     /// The play space moved: the stored head is in the old space.
     pub fn done(&mut self) {
         self.wanted = false;
+        self.game_only = false;
         self.head = None;
     }
 
     /// Creating the new space failed: give up until the next request.
     pub fn failed(&mut self) {
         self.wanted = false;
+        self.game_only = false;
     }
 
     pub fn wanted(&self) -> bool {
@@ -375,6 +394,34 @@ mod tests {
     // Recentre gate (`RecentreGate`, used by xr_app around `PlaySpace::recentred`).
 
     const MS: i64 = 1_000_000;
+
+    #[test]
+    fn cancel_drops_only_the_games_own_request() {
+        let mut g = RecentreGate::default();
+        g.views(Some(([0.0, 1.6, 0.0], 0.0)), true, 10 * MS);
+        // Start-up recentre survives a cancel.
+        g.cancel();
+        assert!(g.due(true).is_some(), "start-up kept");
+        g.done();
+        // A game request (RECENTRE ON START) under a run, then cancelled:
+        // the space must not re-face when the run ends.
+        g.views(Some(([0.0, 1.6, 0.0], 0.5)), true, 21 * MS);
+        g.request();
+        assert_eq!(g.due(false), None, "under a run");
+        g.cancel();
+        assert_eq!(g.due(true), None, "cancelled");
+        assert!(!g.wanted());
+        // A runtime space change during a game request is kept on cancel.
+        g.request();
+        g.space_change_pending(15 * MS);
+        g.cancel();
+        assert!(g.wanted() && g.due(true).is_some(), "runtime change kept");
+        g.done();
+        // Cancel then a new request (host order) stands.
+        g.cancel();
+        g.request();
+        assert!(g.due(true).is_some());
+    }
 
     #[test]
     fn start_up_recentre_waits_for_tracked_views() {

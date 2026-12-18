@@ -627,6 +627,9 @@ unsafe fn run_vulkan(
         let cpu_t0 = Instant::now();
         frame_stream.begin().map_err(xe("begin frame"))?;
         let t_display = fs.predicted_display_time.as_nanos();
+        if game.take_recentre_cancel() {
+            recentre.cancel();
+        }
         if game.take_recentre() {
             recentre.request();
         }

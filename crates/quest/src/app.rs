@@ -480,6 +480,8 @@ pub struct App {
     start_target: Option<StartTarget>,
     /// The host should re-face the arena (see `take_recentre`).
     recentre: bool,
+    /// The host should drop the game's recentre request (see `take_recentre_cancel`).
+    recentre_cancel: bool,
     /// RECENTRE ON START for the pending start (`Command::StartSong`).
     start_facing: StartFacing,
     /// Display time of the current frame.
@@ -516,6 +518,7 @@ impl App {
             want_preview: None,
             start_target: None,
             recentre: false,
+            recentre_cancel: false,
             start_facing: StartFacing::Idle,
             t: 0.0,
         }
@@ -526,6 +529,24 @@ impl App {
     /// head (yaw and floor position) and calls [`App::recentred`].
     pub fn take_recentre(&mut self) -> bool {
         std::mem::take(&mut self.recentre)
+    }
+
+    /// RECENTRE ON START stopped waiting (gave up, paused, cancelled or
+    /// replaced): the host drops the game's request so the space does not
+    /// re-face later (on results). The host takes this before
+    /// `take_recentre`, so a new request in the same frame still stands.
+    pub fn take_recentre_cancel(&mut self) -> bool {
+        std::mem::take(&mut self.recentre_cancel)
+    }
+
+    /// The pending start no longer waits for its recentre: forget it and
+    /// cancel an outstanding request.
+    fn drop_start_facing(&mut self) {
+        if matches!(self.start_facing, StartFacing::Asked(_)) {
+            self.recentre = false;
+            self.recentre_cancel = true;
+        }
+        self.start_facing = StartFacing::Idle;
     }
 
     /// Whether the play space may move now: never under a run or a
@@ -1245,6 +1266,14 @@ impl App {
     /// wants it (a pause holds it; Quit/Stop cancel it). Also starts a song
     /// select preview that was asked for before its song was ready.
     fn start_when_ready(&mut self, host: &mut dyn Host, head: [f32; 3]) {
+        // RECENTRE ON START belongs to one waiting start on the play screen:
+        // any path that drops it (Quit, Stop, a replay, a new start) or holds
+        // it (pause) ends the wait; a held start asks again when it resumes.
+        if self.start_facing != StartFacing::Idle
+            && (!matches!(self.pending, Some(Command::StartSong { .. })) || self.fe.screen() != Screen::Playing)
+        {
+            self.drop_start_facing();
+        }
         let want = match self.pending {
             Some(Command::StartSong { song, speed_pct, .. }) => {
                 let tut = pulsefire_audio::song::CATALOGUE.get(song).is_some_and(|s| s.tutorial);
@@ -1356,8 +1385,12 @@ impl App {
                 // RECENTRE ON START (GAME_DESIGN §7 Comfort): face the arena
                 // where the player looks. The host recentres between frames
                 // (only with no run), so the start waits a frame or two; the
-                // arena below is then built on the new space's head.
-                if !is_tutorial && self.run.is_none() && self.fe.profile.settings.flag(Key::RecentreOnStart) {
+                // arena below is then built on the new space's head. Only a
+                // start from song select: Restart and Retry keep the space.
+                let face = !is_tutorial && self.run.is_none() && !self.fe.start_is_retry() && self.fe.profile.settings.flag(Key::RecentreOnStart);
+                if !face {
+                    self.drop_start_facing();
+                } else {
                     let wait = match self.start_facing {
                         StartFacing::Idle => {
                             self.start_facing = StartFacing::Asked(self.t);
@@ -1373,6 +1406,7 @@ impl App {
                     }
                     if self.start_facing != StartFacing::Done {
                         log::warn!("recentre on start: no recentre after {START_RECENTRE_WAIT_SECS} s; starting as placed");
+                        self.drop_start_facing();
                     }
                 }
                 self.start_facing = StartFacing::Idle;
@@ -1539,7 +1573,7 @@ impl App {
             Command::QuitSong => {
                 self.run = None;
                 self.pending = None;
-                self.start_facing = StartFacing::Idle;
+                self.drop_start_facing();
                 self.start_target = None;
                 host.post(Request { events: None, start: 0, playing: false, loop_end: None, loop_fade: 0, delay_secs: None, music_trim: None });
                 host.lowpass(20_000.0, 100.0);
@@ -2293,6 +2327,65 @@ mod tests {
         }
         assert!(frames as f64 >= START_RECENTRE_WAIT_SECS * 90.0 * 0.8, "waited {frames} frames");
         assert_eq!(rig.app.start_facing, StartFacing::Idle);
+        // Giving up cancels the request, so the space does not re-face on results.
+        assert!(rig.app.take_recentre_cancel(), "give-up cancels the request");
+        rig.app.pause(&mut rig.host);
+        rig.press(Act::QuitSong);
+        assert!(!rig.app.take_recentre_cancel(), "nothing was waiting");
+    }
+
+    #[test]
+    fn recentre_on_start_ends_when_the_start_stops_waiting_and_skips_restarts() {
+        use pulsefire_game::Act;
+        let mut rig = Rig::new();
+        rig.app.fe.profile.settings.set(Key::RecentreOnStart, 1);
+        rig.press(Act::Play);
+
+        // Paused during the wait: the request is cancelled; RESUME asks again.
+        rig.press(Act::Start);
+        assert!(rig.app.take_recentre());
+        rig.app.pause(&mut rig.host);
+        rig.step(&[], None, false);
+        assert!(rig.app.run.is_none());
+        assert!(rig.app.take_recentre_cancel(), "a held start stops waiting");
+        assert_eq!(rig.app.start_facing, StartFacing::Idle);
+        rig.press(Act::Resume);
+        rig.step(&[], None, false);
+        assert!(rig.app.take_recentre(), "a resumed start asks again");
+        assert!(!rig.app.take_recentre_cancel());
+        rig.app.recentred();
+        rig.step(&[], None, false);
+        assert!(rig.app.run.is_some(), "started after the recentre");
+
+        // RESTART from pause during the wait: starts at once, no recentre.
+        rig.app.pause(&mut rig.host);
+        rig.press(Act::QuitSong);
+        rig.step(&[], None, false);
+        rig.press(Act::Start);
+        assert!(rig.app.take_recentre());
+        rig.app.pause(&mut rig.host);
+        rig.press(Act::Restart);
+        assert!(rig.app.run.is_some(), "restart does not wait");
+        assert!(!rig.app.take_recentre());
+        assert!(rig.app.take_recentre_cancel(), "the first start's request is dropped");
+        assert_eq!(rig.app.start_facing, StartFacing::Idle);
+
+        // A start dropped by another path (here a replay load) leaves no
+        // stale wait: the next start asks afresh instead of starting unrecentred.
+        rig.app.pause(&mut rig.host);
+        rig.press(Act::QuitSong);
+        rig.step(&[], None, false);
+        rig.press(Act::Start);
+        assert!(rig.app.take_recentre());
+        let held = rig.app.pending.take();
+        assert!(matches!(held, Some(Command::StartSong { .. })));
+        rig.step(&[], None, false);
+        assert!(rig.app.take_recentre_cancel());
+        assert_eq!(rig.app.start_facing, StartFacing::Idle);
+        rig.app.pending = held;
+        rig.step(&[], None, false);
+        assert!(rig.app.run.is_none(), "waits again");
+        assert!(rig.app.take_recentre(), "asked afresh");
     }
 
     #[test]
