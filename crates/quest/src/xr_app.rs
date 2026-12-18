@@ -180,6 +180,8 @@ pub fn run(app: AndroidApp) -> Res<()> {
     exts.ext_performance_settings = avail.ext_performance_settings;
     exts.khr_android_thread_settings = avail.khr_android_thread_settings;
     exts.meta_performance_metrics = avail.meta_performance_metrics;
+    // Quest 3 Touch Plus has its own profile; without it the runtime emulates oculus/touch.
+    exts.meta_touch_controller_plus = avail.meta_touch_controller_plus;
     // Fixed foveation (docs/research/claude5-20261218-foveation.md): all four
     // or none; the Vulkan device feature is checked later.
     let fov_exts = avail.fb_swapchain_update_state && avail.fb_foveation && avail.fb_foveation_configuration && avail.fb_foveation_vulkan;
@@ -1099,29 +1101,35 @@ fn make_hands(instance: &xr::Instance, session: &xr::Session<xr::Vulkan>) -> Res
     let confirm = set.create_action::<bool>("confirm", "Confirm", &paths).map_err(xe("confirm action"))?;
     let back = set.create_action::<bool>("back", "Back", &paths).map_err(xe("back action"))?;
     let stick = set.create_action::<xr::Vector2f>("stick", "Navigate", &paths).map_err(xe("stick action"))?;
+    // Same input paths on Touch (Quest 2/Pro emulation) and Touch Plus (Quest 3).
+    let touch_bindings = || -> Res<Vec<xr::Binding>> {
+        Ok(vec![
+            xr::Binding::new(&trigger, p("/user/hand/left/input/trigger/value")?),
+            xr::Binding::new(&trigger, p("/user/hand/right/input/trigger/value")?),
+            xr::Binding::new(&squeeze, p("/user/hand/left/input/squeeze/value")?),
+            xr::Binding::new(&squeeze, p("/user/hand/right/input/squeeze/value")?),
+            xr::Binding::new(&haptic, p("/user/hand/left/output/haptic")?),
+            xr::Binding::new(&haptic, p("/user/hand/right/output/haptic")?),
+            xr::Binding::new(&aim, p("/user/hand/left/input/aim/pose")?),
+            xr::Binding::new(&aim, p("/user/hand/right/input/aim/pose")?),
+            xr::Binding::new(&menu, p("/user/hand/left/input/menu/click")?),
+            xr::Binding::new(&confirm, p("/user/hand/left/input/x/click")?),
+            xr::Binding::new(&confirm, p("/user/hand/right/input/a/click")?),
+            xr::Binding::new(&back, p("/user/hand/left/input/y/click")?),
+            xr::Binding::new(&back, p("/user/hand/right/input/b/click")?),
+            xr::Binding::new(&stick, p("/user/hand/left/input/thumbstick")?),
+            xr::Binding::new(&stick, p("/user/hand/right/input/thumbstick")?),
+        ])
+    };
     let touch = p("/interaction_profiles/oculus/touch_controller")?;
-    instance
-        .suggest_interaction_profile_bindings(
-            touch,
-            &[
-                xr::Binding::new(&trigger, p("/user/hand/left/input/trigger/value")?),
-                xr::Binding::new(&trigger, p("/user/hand/right/input/trigger/value")?),
-                xr::Binding::new(&squeeze, p("/user/hand/left/input/squeeze/value")?),
-                xr::Binding::new(&squeeze, p("/user/hand/right/input/squeeze/value")?),
-                xr::Binding::new(&haptic, p("/user/hand/left/output/haptic")?),
-                xr::Binding::new(&haptic, p("/user/hand/right/output/haptic")?),
-                xr::Binding::new(&aim, p("/user/hand/left/input/aim/pose")?),
-                xr::Binding::new(&aim, p("/user/hand/right/input/aim/pose")?),
-                xr::Binding::new(&menu, p("/user/hand/left/input/menu/click")?),
-                xr::Binding::new(&confirm, p("/user/hand/left/input/x/click")?),
-                xr::Binding::new(&confirm, p("/user/hand/right/input/a/click")?),
-                xr::Binding::new(&back, p("/user/hand/left/input/y/click")?),
-                xr::Binding::new(&back, p("/user/hand/right/input/b/click")?),
-                xr::Binding::new(&stick, p("/user/hand/left/input/thumbstick")?),
-                xr::Binding::new(&stick, p("/user/hand/right/input/thumbstick")?),
-            ],
-        )
-        .map_err(xe("touch bindings"))?;
+    instance.suggest_interaction_profile_bindings(touch, &touch_bindings()?).map_err(xe("touch bindings"))?;
+    if instance.exts().meta_touch_controller_plus.is_some() {
+        let plus = p("/interaction_profiles/meta/touch_controller_plus")?;
+        match instance.suggest_interaction_profile_bindings(plus, &touch_bindings()?) {
+            Ok(()) => log::info!("touch_controller_plus bindings suggested"),
+            Err(e) => log::warn!("touch_controller_plus bindings: {e}"),
+        }
+    }
     let simple = p("/interaction_profiles/khr/simple_controller")?;
     instance
         .suggest_interaction_profile_bindings(
