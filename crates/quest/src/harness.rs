@@ -66,6 +66,8 @@ pub struct Driver {
     pub aim: [[f32; 3]; 2],
     held: [bool; 2],
     buf: Vec<f32>,
+    /// Bot shots judged Stray, with the targets around them (diagnostics).
+    pub strays: Vec<String>,
 }
 
 impl Driver {
@@ -83,6 +85,7 @@ impl Driver {
             aim: [[0.0, -0.1, -1.0]; 2],
             held: [false; 2],
             buf: vec![0.0; 2 * STEP as usize],
+            strays: Vec::new(),
         }
     }
 
@@ -203,6 +206,21 @@ impl Driver {
             }
         }
         self.step_hands(&shots, aim);
+        // A perfect bot should never stray: log context for any that happen.
+        if let Some((play, _, _)) = self.app.running() {
+            for o in play.outcomes().iter().filter(|o| o.judgement == pulsefire_core::judge::Judgement::Stray) {
+                let near: Vec<String> = play
+                    .judge
+                    .targets()
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, t)| (t.frame - o.frame).abs() < i64::from(RATE) / 4)
+                    .map(|(i, t)| format!("#{} {:?} {:?} sub{} @{} {:?}", t.id, t.kind, t.role, t.sub, t.frame - o.frame, play.judge.state(i)))
+                    .collect();
+                let mine: Vec<String> = shots.iter().map(|s| format!("hand{} @{}", s.hand, s.mono_ns)).collect();
+                self.strays.push(format!("stray {:?} at {} shots {mine:?} near {near:?}", o.hand, o.frame));
+            }
+        }
     }
 
     /// Run the bot until `done` holds or `max_frames` pass; returns frames run.

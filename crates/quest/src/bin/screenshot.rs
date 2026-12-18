@@ -120,6 +120,9 @@ fn app_screens(cam: &mut Camera, out: &Path) {
     // Retry with the perfect bot to a clear (stars, histogram, REPLAY).
     d.press(Act::Retry);
     let frames = d.bot_until(S * 400, |d| d.screen() == Screen::Results);
+    for s in &d.strays {
+        println!("bot {s}");
+    }
     let (r, _) = d.app.fe.result().expect("result");
     println!("cleared run: {frames} frames, counts {:?}, max combo {}, full combo {}, acc {}", r.counts, r.max_combo, r.full_combo, r.acc_bp);
     d.idle(S);
