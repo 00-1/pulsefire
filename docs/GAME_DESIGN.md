@@ -310,11 +310,11 @@ TOUR on the title plays a fixed set of songs back to back on one difficulty (`ga
 
 ### Daily
 
-DAILY on the title (beside TOUR) opens song select on the day's song with the day's modifier chosen (`game/src/menu/daily.rs`).
+DAILY on the title (beside TOUR; every title entry but PLAY is a cell of one two-column grid, `TITLE_ROWS_Y` in `menu.rs`) opens song select on the day's song with the day's modifier chosen (`game/src/menu/daily.rs`).
 
 * The pick is made once per local day from the songs unlocked then: never the same song two days running, and the modifier may be none.
 * A clear of that song with that modifier on any difficulty completes the day: full tempo, no No-Fail, no aim assist. It can be retried freely.
-* Completed days in a row make a streak, shown beside the button (gold with a tick once today is done). Missing a day resets it.
+* Completed days in a row make a streak, shown on the button (gold icon and a tick once today is done). Missing a day resets it.
 * A calendar mark by the song counter is lit while the chosen settings would count, gold once done.
 * Moving the clock back one day changes nothing; further back starts a new streak. An unknown clock hides the button.
 * Profile line: `daily <day> <song> <modifier bit> <done> <streak> <longest streak>`. The longest streak opens COBALT, so a missed day does not lock it again.

@@ -70,22 +70,23 @@ impl FrontEnd {
         Some(d.streak)
     }
 
-    /// Title: DAILY beside TOUR, with the streak (and a tick once done).
+    /// Title: DAILY beside TOUR, with the streak (gold with a tick once done).
     pub(super) fn daily_title(&self, l: &mut Layout<Act>, row: Rect) {
         let Some(d) = &self.profile.daily else {
-            l.row_button(Act::Tour, row, Icon::Tour, "TOUR", true, ButtonLook::Normal);
+            l.chip(Act::Tour, row, Icon::Tour, "TOUR", true, ButtonLook::Normal);
             return;
         };
-        let w = row.hw - 0.005;
-        let off = row.hw - w / 2.0;
-        l.icon_button(Act::Tour, Rect::new(row.x - off, row.y, w, 2.0 * row.hh), Icon::Tour, "TOUR", true, ButtonLook::Normal);
-        l.icon_button(Act::Daily, Rect::new(row.x + off, row.y, w, 2.0 * row.hh), Icon::Daily, "DAILY", true, ButtonLook::Normal);
+        let [left, right] = title_cells(row);
+        l.chip(Act::Tour, left, Icon::Tour, "TOUR", true, ButtonLook::Normal);
         let text = match (d.done, d.streak) {
-            (true, n) => format!("\u{2713} X{n}"),
-            (false, 0) => return,
-            (false, n) => format!("X{n}"),
+            (true, n) => format!("DAILY \u{2713}{n}"),
+            (false, 0) => "DAILY".into(),
+            (false, n) => format!("DAILY X{n}"),
         };
-        l.label(text, row.x + row.hw + 0.025, row.y + 0.023, ui::SMALL_PX, Align::Left, if d.done { ui::GOLD } else { ui::DIM });
+        l.chip(Act::Daily, right, Icon::Daily, text, true, ButtonLook::Normal);
+        if d.done {
+            l.buttons.last_mut().expect("just pushed").accent = ui::GOLD;
+        }
     }
 
     /// Song select: a mark by the song counter on the day's song. Lit while

@@ -370,6 +370,20 @@ const INTRO_FRAME: [(f32, f32, f32, f32); 4] = [
     (0.08, INTRO_SQUARE_Y, 0.01, 0.17),
 ];
 
+/// Title grid: width, row height and centres, and the top of the line of
+/// totals under it.
+const TITLE_GRID_W: f32 = 1.0;
+const TITLE_ROW_H: f32 = 0.085;
+const TITLE_ROWS_Y: [f32; 4] = [-0.01, -0.11, -0.21, -0.31];
+const TITLE_FOOT_Y: f32 = -0.385;
+
+/// The two cells of a title row.
+fn title_cells(row: Rect) -> [Rect; 2] {
+    let w = row.hw - 0.0075;
+    let off = row.hw - w / 2.0;
+    [-off, off].map(|x| Rect::new(row.x + x, row.y, w, 2.0 * row.hh))
+}
+
 /// Song select: top edges of the song's stars row and the notes/s row above
 /// the difficulty chips (chip tops at -0.015).
 const STARS_ROW_Y: f32 = 0.12;
@@ -402,6 +416,10 @@ const SECTION_BEST_Y: f32 = PRACTICE_ROW_Y - 0.05 - 2.0 * ui::SMALL_PX;
 const NEWS_ROWS: usize = 3;
 /// Left edge of the results stats column; the grade column sits left of it.
 const RESULTS_COL_X: f32 = -0.20;
+/// Centre of the grade, the stars and FAILED: between the aim discs and the column.
+const GRADE_X: f32 = -0.416;
+/// Centre of the strip of sections.
+const STRIP_Y: f32 = -0.188;
 const NEWS_ROW_CHARS: usize = 36;
 
 /// Pack the results "new stars and unlocks" entries (GAME_DESIGN §7) into at
@@ -553,6 +571,17 @@ fn results_histogram<A: Copy + PartialEq>(l: &mut Layout<A>, hist: &[u16; progre
     let label_y = base + 7.0 * ui::SMALL_PX;
     l.label("E", area.x - area.hw - 0.01, label_y, ui::SMALL_PX, Align::Right, ui::DIM);
     l.label("L", area.x + area.hw + 0.01, label_y, ui::SMALL_PX, Align::Left, ui::DIM);
+}
+
+/// The results grade at `scale` times its resting size.
+fn grade_label(grade: Grade, scale: f32) -> Label {
+    let colour = match grade {
+        Grade::F => ui::WARN,
+        Grade::S | Grade::SPlus => ui::GOLD,
+        _ => ui::ACCENT,
+    };
+    let px = 0.032 * scale;
+    Label { text: grade.label().into(), x: GRADE_X, y: 0.20 + px * 3.5, px, align: Align::Centre, colour, scale: 1.0 }
 }
 
 impl FrontEnd {
@@ -1576,36 +1605,38 @@ impl FrontEnd {
         let tut = if self.profile.tutorial_done { "TUTORIAL \u{2713}" } else { "TUTORIAL" };
         // Offered once (GAME_DESIGN §7): highlighted until done, after calibration.
         let offer = |first: bool| if first && !self.profile.tutorial_done { ButtonLook::Selected } else { ButtonLook::Normal };
+        // PLAY over a two-column grid; a row with one entry spans both.
+        let row = |y: f32| Rect::new(0.0, y, TITLE_GRID_W, TITLE_ROW_H);
+        l.icon_button(Act::Play, Rect::new(0.0, 0.11, TITLE_GRID_W, 0.12), Icon::Play, "PLAY", true, ButtonLook::Primary);
+        self.daily_title(&mut l, row(TITLE_ROWS_Y[0]));
+        let [left, right] = title_cells(row(TITLE_ROWS_Y[1]));
+        l.chip(Act::Records, left, Icon::Records, "RECORDS", true, ButtonLook::Normal);
+        l.chip(Act::Rewards, right, Icon::Gift, "REWARDS", true, ButtonLook::Normal);
+        let [left, right] = title_cells(row(TITLE_ROWS_Y[2]));
         if self.calibration_enabled {
-            l.row_button(Act::Play, Rect::new(0.0, 0.075, 0.62, 0.11), Icon::Play, "PLAY", true, ButtonLook::Primary);
-            self.daily_title(&mut l, Rect::new(0.0, -0.04, 0.62, 0.09));
-            l.row_button(Act::Tutorial, Rect::new(0.0, -0.14, 0.62, 0.09), Icon::Target, tut, has_tut, offer(self.profile.calibrated));
+            l.chip(Act::Tutorial, left, Icon::Target, tut, has_tut, offer(self.profile.calibrated));
             // Uncalibrated players (or a new audio output) see the entry highlighted.
             let look = if self.profile.calibrated && !self.route_prompt { ButtonLook::Normal } else { ButtonLook::Selected };
-            l.row_button(Act::Calibrate, Rect::new(0.0, -0.24, 0.62, 0.09), Icon::Pulse, "CALIBRATE", true, look);
-            if self.route_prompt {
-                l.label("NEW AUDIO", 0.335, -0.24 + 0.023, ui::SMALL_PX, Align::Left, ui::WARN);
-            }
-            l.row_button(Act::Settings, Rect::new(0.0, -0.34, 0.62, 0.09), Icon::Gear, "SETTINGS", true, ButtonLook::Normal);
+            l.chip(Act::Calibrate, right, Icon::Pulse, "CALIBRATE", true, look);
+            l.chip(Act::Settings, row(TITLE_ROWS_Y[3]), Icon::Gear, "SETTINGS", true, ButtonLook::Normal);
         } else {
-            l.row_button(Act::Play, Rect::new(0.0, 0.07, 0.62, 0.12), Icon::Play, "PLAY", true, ButtonLook::Primary);
-            self.daily_title(&mut l, Rect::new(0.0, -0.06, 0.62, 0.1));
-            l.row_button(Act::Tutorial, Rect::new(0.0, -0.18, 0.62, 0.1), Icon::Target, tut, has_tut, offer(true));
-            l.row_button(Act::Settings, Rect::new(0.0, -0.30, 0.62, 0.1), Icon::Gear, "SETTINGS", true, ButtonLook::Normal);
+            l.chip(Act::Tutorial, left, Icon::Target, tut, has_tut, offer(true));
+            l.chip(Act::Settings, right, Icon::Gear, "SETTINGS", true, ButtonLook::Normal);
         }
-        l.icon_button(Act::Records, Rect::new(-0.505, -0.30, 0.36, 0.07), Icon::Records, "RECORDS", true, ButtonLook::Normal);
-        l.icon_button(Act::Rewards, Rect::new(0.505, -0.30, 0.36, 0.07), Icon::Gift, "REWARDS", true, ButtonLook::Normal);
-        l.label(format!("* {}", self.profile.total_stars()), -0.66, -0.37, ui::BODY_PX, Align::Left, ui::GOLD);
+        l.label(format!("* {}", self.profile.total_stars()), -0.66, TITLE_FOOT_Y, ui::BODY_PX, Align::Left, ui::GOLD);
         // Modifier medals opposite the stars, once there is one.
         let medals = self.profile.total_medals();
         if medals > 0 {
-            l.icon(Icon::Medal, 0.44, -0.37 + ui::BODY_PX, ui::BODY_PX, ui::GOLD);
-            l.label(medals.to_string(), 0.53, -0.37, ui::BODY_PX, Align::Left, ui::GOLD);
+            l.icon(Icon::Medal, 0.44, TITLE_FOOT_Y + ui::BODY_PX, ui::BODY_PX, ui::GOLD);
+            l.label(medals.to_string(), 0.53, TITLE_FOOT_Y, ui::BODY_PX, Align::Left, ui::GOLD);
         }
         if matches!(self.audio_fault, AudioFault::Off | AudioFault::Retrying) {
             // Silent display clock: say so and offer to reopen the output.
             let ready = self.audio_fault == AudioFault::Off;
-            l.icon_button(Act::RetryAudio, Rect::new(0.505, 0.06, 0.36, 0.06), Icon::Speaker, "NO AUDIO", ready, ButtonLook::Selected);
+            l.chip(Act::RetryAudio, Rect::new(0.0, TITLE_FOOT_Y - 0.03, 0.42, 0.07), Icon::Speaker, "NO AUDIO", ready, ButtonLook::Selected);
+        } else if self.calibration_enabled && self.route_prompt {
+            // Why CALIBRATE is lit.
+            l.label("NEW AUDIO", 0.0, TITLE_FOOT_Y - 0.007, ui::SMALL_PX, Align::Centre, ui::WARN);
         }
         l
     }
@@ -1628,7 +1659,7 @@ impl FrontEnd {
             let open = progress::song_unlocked(p, ns);
             let swatch = if open { ns.accent } else { [0.2, 0.2, 0.25] };
             l.fill(Rect::new(x, 0.385, 0.10, 0.012), swatch, 1.0);
-            l.button(act, Rect::new(x, 0.22, 0.12, 0.24), arrow, true, ButtonLook::Normal);
+            l.button(act, Rect::new(x, 0.23, 0.12, 0.22), arrow, true, ButtonLook::Normal);
             // The tutorial earns no stars: no `*0` under its card.
             if ns.tutorial {
                 continue;
@@ -1638,7 +1669,7 @@ impl FrontEnd {
             } else {
                 (format!("@{}", ns.unlock_stars.saturating_sub(p.total_stars())), ui::WARN)
             };
-            l.label(txt, x, 0.085, ui::SMALL_PX, Align::Centre, col);
+            l.label(txt, x, 0.11, ui::SMALL_PX, Align::Centre, col);
         }
         let accent = if unlocked { s.accent } else { [0.2, 0.2, 0.25] };
         l.fill(Rect::new(0.0, 0.385, 1.1, 0.012), accent, 1.0);
@@ -1667,7 +1698,10 @@ impl FrontEnd {
             let medals = p.medals(s.id, self.difficulty);
             for (i, m) in Modifier::MEDALS.into_iter().enumerate() {
                 let c = if medals & m.medal_bit() != 0 { ui::GOLD } else { MEDAL_OFF };
-                l.icon(modifier_look(m).0, MEDALS_X + 0.11 * i as f32, STARS_ROW_Y + ui::BODY_PX, ui::BODY_PX, c);
+                // A little smaller than body text: clear of the notes/s below.
+                let px = 0.007;
+                let y = STARS_ROW_Y - 3.5 * ui::BODY_PX + crate::icon::SIZE as f32 * px / 2.0;
+                l.icon(modifier_look(m).0, MEDALS_X + 0.11 * i as f32, y, px, c);
             }
         } else {
             let need = s.unlock_stars - p.total_stars();
@@ -1721,19 +1755,20 @@ impl FrontEnd {
         let can_play = unlocked && (s.tutorial || progress::difficulty_unlocked(p, s, self.difficulty));
         let (icon, play) = if self.section > 0 { (Icon::Loop, "LOOP") } else { (Icon::Play, "PLAY") };
         l.icon_button(Act::Start, Rect::new(0.545, PRACTICE_ROW_Y, 0.47, 0.12), icon, play, can_play, ButtonLook::Primary);
-        l.icon_button(Act::Back, Rect::new(-0.62, BOTTOM_ROW_Y, 0.26, 0.07), Icon::Back, "BACK", true, ButtonLook::Normal);
+        // The bottom row lines up with the practice row above it.
+        l.chip(Act::Back, Rect::new(-0.59, BOTTOM_ROW_Y, 0.38, 0.07), Icon::Back, "BACK", true, ButtonLook::Normal);
         if self.route_prompt() {
             l.label("NEW AUDIO", -0.76, 0.47, ui::SMALL_PX, Align::Left, ui::WARN);
         }
         let (icon, name) = modifier_look(self.modifier);
         let look = if self.modifier == Modifier::None { ButtonLook::Normal } else { ButtonLook::Selected };
-        l.icon_button(Act::Mods, Rect::new(0.095, BOTTOM_ROW_Y, 0.38, 0.07), icon, name, unlocked && !s.tutorial, look);
+        l.chip(Act::Mods, Rect::new(0.10, BOTTOM_ROW_Y, 0.38, 0.07), icon, name, unlocked && !s.tutorial, look);
         if self.best_replay_saved() {
-            l.icon_button(Act::WatchBest, Rect::new(0.58, BOTTOM_ROW_Y, 0.34, 0.07), Icon::Replay, "REPLAY", true, ButtonLook::Normal);
+            l.chip(Act::WatchBest, Rect::new(0.545, BOTTOM_ROW_Y, 0.47, 0.07), Icon::Replay, "REPLAY", true, ButtonLook::Normal);
         }
         // Autoplay: a flawless bot plays the chart (GAME_DESIGN §10).
         if self.can_autoplay() {
-            l.icon_button(Act::Autoplay, Rect::new(-0.345, BOTTOM_ROW_Y, 0.25, 0.07), Icon::Bot, "AUTO", true, ButtonLook::Normal);
+            l.chip(Act::Autoplay, Rect::new(-0.245, BOTTOM_ROW_Y, 0.29, 0.07), Icon::Bot, "AUTO", true, ButtonLook::Normal);
         }
         l
     }
@@ -1741,7 +1776,7 @@ impl FrontEnd {
     fn settings_layout(&self) -> Layout<Act> {
         let mut l = Layout::new(1.5, 1.2);
         let s = &self.profile.settings;
-        l.icon(Icon::Gear, -0.70, 0.569, ui::HEAD_PX, ui::ACCENT);
+        l.icon(Icon::Gear, -0.70, 0.562, 0.0115, ui::ACCENT);
         l.label("SETTINGS", -0.55, 0.556, ui::HEAD_PX, Align::Left, ui::ACCENT);
         // One-word tabs in a row under the title.
         let groups: Vec<SettingsGroup> = self.settings_groups().collect();
@@ -1795,7 +1830,7 @@ impl FrontEnd {
                 sp = format!(" {}{sp}", modifier_look(self.current_modifier).1);
             }
             let t = format!("{}{} - {}{}{sp}", self.tour_tag(s), self.songs[s].title.to_uppercase(), diff_label(d), if nf { " NF" } else { "" });
-            l.label(t, 0.0, 0.20, ui::SMALL_PX, Align::Centre, ui::DIM);
+            l.label(t, 0.0, 0.19, ui::SMALL_PX, Align::Centre, ui::DIM);
         }
         // With a new-audio prompt or an audio fault the menu column moves
         // left of centre.
@@ -1860,19 +1895,19 @@ impl FrontEnd {
         // The grade letter itself is drawn animated in `build`.
         if r.speed_pct != 100 {
             // Practice earns no stars: show the tempo where they would be.
-            l.label(speed_label(r.speed_pct), -0.45, 0.04, ui::HEAD_PX, Align::Centre, ui::GOLD);
+            l.label(speed_label(r.speed_pct), GRADE_X, 0.04, ui::HEAD_PX, Align::Centre, ui::GOLD);
         } else if s.tutorial {
             // The tutorial earns no stars (GAME_DESIGN §7): none drawn.
         } else if r.cleared() {
             let stars = progress::stars_for(r.grade, r.flagged());
             for i in 0..3u8 {
                 let c = if i < stars { ui::GOLD } else { [0.18, 0.18, 0.22] };
-                l.label("*", -0.57 + 0.12 * f32::from(i), 0.04, ui::HEAD_PX, Align::Centre, c);
+                l.label("*", GRADE_X + 0.12 * (f32::from(i) - 1.0), 0.04, ui::HEAD_PX, Align::Centre, c);
             }
         } else {
             // 0.8x: at full head size its last letter sat 1.7 px off the
             // PERFECT column (CI results-failed screenshot).
-            l.label("FAILED", -0.45, 0.04, ui::HEAD_PX * 0.8, Align::Centre, ui::WARN);
+            l.label("FAILED", GRADE_X, 0.04, ui::HEAD_PX * 0.8, Align::Centre, ui::WARN);
         }
         let x = RESULTS_COL_X;
         l.label(format!("{}", r.score), x, 0.43, ui::HEAD_PX * 1.3, Align::Left, [1.0, 1.0, 1.0]);
@@ -1915,16 +1950,16 @@ impl FrontEnd {
         // Left hand above right, in the hand colours, left of the grade.
         let (_, left, right) = HAND_COLOURS[self.profile.settings.get(Key::HandColours) as usize];
         for (h, (c, y)) in [(left, 0.375), (right, 0.17)].into_iter().enumerate() {
-            results_aim(&mut l, &r.aim.hands[h], c, Rect::new(-0.665, y, 0.18, 0.18));
+            results_aim(&mut l, &r.aim.hands[h], c, Rect::new(-0.695, y, 0.18, 0.18));
         }
         results_histogram(&mut l, &r.hist, Rect::new(-0.49, -0.11, 0.42, 0.09));
         if let Some((mean, sd)) = r.timing_ms {
             // Mean and spread; the histogram's E / L ends show the direction.
             l.label(format!("{mean:+.0} MS \u{b1}{sd:.0}"), 0.76, -0.0965, ui::SMALL_PX, Align::Right, ui::DIM);
         }
-        results_sections(&mut l, &self.sections(r.song), r, Rect::new(0.0, -0.195, 1.24, 0.028));
+        results_sections(&mut l, &self.sections(r.song), r, Rect::new(0.0, STRIP_Y, 1.24, 0.028));
         let weak = r.weakest_section().and_then(|i| self.sections(r.song).get(i).map(|s| s.label.clone()));
-        let mut y = -0.23;
+        let mut y = -0.222;
         let mut news = Vec::new();
         if prog.stars_gained > 0 {
             news.push(format!("+{} *  TOTAL {}", prog.stars_gained, self.profile.total_stars()));
@@ -1955,7 +1990,7 @@ impl FrontEnd {
         }
         for row in pack_news(&news, NEWS_ROW_CHARS, NEWS_ROWS) {
             l.label(row, 0.0, y, ui::SMALL_PX, Align::Centre, ui::GOLD);
-            y -= 0.05;
+            y -= 0.0555;
         }
         if let Some(h) = r.offset_hint() {
             let text = if self.offset_applied {
@@ -1963,7 +1998,7 @@ impl FrontEnd {
             } else {
                 format!("OFFSET {h:+} MS")
             };
-            l.icon_button(Act::ApplyOffset, Rect::new(0.0, -0.417, 1.24, 0.06), Icon::Pulse, text, !self.offset_applied, ButtonLook::Normal);
+            l.icon_button(Act::ApplyOffset, Rect::new(0.0, -0.42, 1.24, 0.06), Icon::Pulse, text, !self.offset_applied, ButtonLook::Normal);
         }
         if self.tour_run.is_some() {
             self.tour_results_buttons(&mut l);
@@ -1984,9 +2019,9 @@ impl FrontEnd {
                 left += w + gap;
             }
         } else if self.replay_ready {
-            l.icon_button(Act::Retry, Rect::new(-0.56, -0.51, 0.42, 0.1), Icon::Retry, "RETRY", true, ButtonLook::Normal);
-            l.icon_button(Act::WatchReplay, Rect::new(-0.10, -0.51, 0.42, 0.1), Icon::Replay, "REPLAY", true, ButtonLook::Normal);
-            l.icon_button(Act::ToSongSelect, Rect::new(0.46, -0.51, 0.62, 0.1), Icon::Songs, "SONGS", true, ButtonLook::Primary);
+            l.icon_button(Act::Retry, Rect::new(-0.54, -0.51, 0.44, 0.1), Icon::Retry, "RETRY", true, ButtonLook::Normal);
+            l.icon_button(Act::WatchReplay, Rect::new(-0.08, -0.51, 0.44, 0.1), Icon::Replay, "REPLAY", true, ButtonLook::Normal);
+            l.icon_button(Act::ToSongSelect, Rect::new(0.46, -0.51, 0.60, 0.1), Icon::Songs, "SONGS", true, ButtonLook::Primary);
         } else {
             l.icon_button(Act::Retry, Rect::new(-0.33, -0.51, 0.6, 0.1), Icon::Retry, "RETRY", true, ButtonLook::Normal);
             l.icon_button(Act::ToSongSelect, Rect::new(0.33, -0.51, 0.6, 0.1), Icon::Songs, "SONGS", true, ButtonLook::Primary);
@@ -2190,22 +2225,7 @@ impl FrontEnd {
             if let Some((r, _)) = &self.result {
                 // Grade slams in from 2.2x, landing on an outro downbeat.
                 let Some(scale) = self.grade_scale() else { return };
-                let colour = match r.grade {
-                    pulsefire_core::score::Grade::F => ui::WARN,
-                    pulsefire_core::score::Grade::S | pulsefire_core::score::Grade::SPlus => ui::GOLD,
-                    _ => ui::ACCENT,
-                };
-                let px = 0.032 * scale;
-                let lab = Label {
-                    text: r.grade.label().into(),
-                    x: -0.45,
-                    y: 0.20 + px * 3.5,
-                    px,
-                    align: Align::Centre,
-                    colour,
-                    scale: 1.0,
-                };
-                ui::text_quads(&self.pose, &lab, 0.016, out);
+                ui::text_quads(&self.pose, &grade_label(r.grade, scale), 0.016, out);
             }
         }
     }
@@ -2254,9 +2274,12 @@ mod tests {
             d.frame(MenuInput::default());
             d
         }
+        /// One frame; whatever screen it leaves must not look crowded.
         fn frame(&mut self, input: MenuInput) {
             self.t += 1.0 / 90.0;
             self.fe.update(self.t, HEAD, 0.0, &input, &mut self.cmds);
+            let bad = crowding(&self.fe);
+            assert!(bad.is_empty(), "{:?} is crowded: {bad:?}", self.fe.screen());
         }
         fn ray_at(&self, act: Act) -> Ray {
             let l = self.fe.layout();
@@ -3212,10 +3235,10 @@ mod tests {
                     let b = &l.buttons[l.find(Act::Weakest).expect("practice button")];
                     assert_eq!(b.text, s.label);
                     // The strip: one block a section, a line under the weakest.
-                    let strip: Vec<_> = l.fills.iter().filter(|f| (f.0.y + 0.195).abs() < 1e-6).collect();
+                    let strip: Vec<_> = l.fills.iter().filter(|f| (f.0.y - STRIP_Y).abs() < 1e-6).collect();
                     assert_eq!(strip.len(), secs.len());
                     assert!(strip.iter().enumerate().all(|(k, f)| (f.1 == ui::WARN) == (k == i)));
-                    assert_eq!(l.fills.iter().filter(|f| f.0.y < -0.21).count(), 1);
+                    assert_eq!(l.fills.iter().filter(|f| f.0.y < STRIP_Y - 0.015).count(), 1);
                     assert!(l.buttons.iter().all(|b| b.rect.x.abs() + b.rect.hw <= l.w / 2.0));
                     for (k, a) in l.buttons.iter().enumerate() {
                         assert!(l.buttons[k + 1..].iter().all(|b| !overlap(rect_box(&a.rect), rect_box(&b.rect))), "buttons overlap");
@@ -3606,6 +3629,114 @@ mod tests {
 
     fn overlap(a: (f32, f32, f32, f32), b: (f32, f32, f32, f32)) -> bool {
         a.0 < b.2 - 1e-4 && b.0 < a.2 - 1e-4 && a.1 < b.3 - 1e-4 && b.1 < a.3 - 1e-4
+    }
+
+    /// Elements of the current screen closer than they should be. Text and
+    /// icons keep 1.5 small glyph px to each other and to buttons, 1 to bars
+    /// and swatches, 1.5 to the panel's edge; buttons keep 8 mm. Unlike `assert_no_collisions` this
+    /// counts the results grade, which `build` draws outside the layout.
+    fn crowding(fe: &FrontEnd) -> Vec<String> {
+        let l = fe.layout();
+        let mut text: Vec<(String, (f32, f32, f32, f32))> = l.labels.iter().map(|x| (x.text.clone(), label_box(x))).collect();
+        text.extend(l.icons.iter().map(|m| {
+            let s = crate::icon::SIZE as f32 * m.px;
+            (format!("{:?}", m.icon), (m.x, m.y - s, m.x + s, m.y))
+        }));
+        if let (Screen::Results, Some((r, _))) = (fe.screen(), &fe.result) {
+            text.push((format!("grade {}", r.grade.label()), label_box(&grade_label(r.grade, 1.0))));
+        }
+        let wide = |b: (f32, f32, f32, f32), g: f32| (b.0 - g, b.1 - g, b.2 + g, b.3 + g);
+        let mut bad = Vec::new();
+        for (i, (name, a)) in text.iter().enumerate().filter(|(_, t)| !t.0.is_empty()) {
+            let m = 1.5 * ui::SMALL_PX;
+            if a.0 < -l.w / 2.0 + m || a.2 > l.w / 2.0 - m || a.1 < -l.h / 2.0 + m || a.3 > l.h / 2.0 - m {
+                bad.push(format!("'{name}' and the panel's edge"));
+            }
+            for (other, b) in text[i + 1..].iter().filter(|t| !t.0.is_empty()) {
+                if overlap(wide(*a, 1.5 * ui::SMALL_PX), *b) {
+                    bad.push(format!("'{name}' and '{other}'"));
+                }
+            }
+            for b in l.buttons.iter().filter(|b| overlap(wide(*a, 1.5 * ui::SMALL_PX), rect_box(&b.rect))) {
+                bad.push(format!("'{name}' and button '{}'", b.text));
+            }
+            if let Some((r, _, _)) = l.fills.iter().find(|f| overlap(wide(*a, ui::SMALL_PX), rect_box(&f.0))) {
+                bad.push(format!("'{name}' and the bar at {:.3} {:.3}", r.x, r.y));
+            }
+        }
+        for (i, a) in l.buttons.iter().enumerate() {
+            for b in l.buttons[i + 1..].iter().filter(|b| overlap(wide(rect_box(&a.rect), 0.008 - 1e-4), rect_box(&b.rect))) {
+                bad.push(format!("buttons '{}' and '{}'", a.text, b.text));
+            }
+        }
+        bad
+    }
+
+    /// Every real song on a profile with the longest of everything.
+    #[test]
+    fn nothing_is_crowded_on_a_full_profile() {
+        let songs = crate::catalogue::songs();
+        let mut p = Profile { tutorial_done: true, calibrated: true, ..Default::default() };
+        for s in &songs {
+            for d in Difficulty::ALL {
+                p.insert(s.id, crate::profile::Record { difficulty: d, chart_hash: 1, score: 1_234_560, acc_bp: 10_000, grade: Grade::SPlus, full_combo: true, no_fail: false, plays: 9, stars: 3, assist: true });
+                p.add_medals(s.id, d, 15);
+            }
+        }
+        let mut d = Driver { fe: FrontEnd::new(p, songs.clone()), t: 0.0, cmds: Vec::new() };
+        d.fe.set_calibration_enabled(true, 48_000);
+        d.fe.set_day(20_805);
+        for (done, streak) in [(false, 0), (false, 365), (true, 365)] {
+            let daily = d.fe.profile.daily.as_mut().expect("a daily");
+            (daily.done, daily.streak, daily.best) = (done, streak, streak);
+            for fault in [AudioFault::None, AudioFault::Off] {
+                d.fe.set_audio_fault(fault);
+                d.fe.dirty = true;
+                d.frame(MenuInput::default());
+                assert_no_collisions(d.fe.layout(), "full title");
+            }
+        }
+        for (i, s) in songs.iter().enumerate() {
+            let stats = [ChartStats { notes: 900, mines: 9, nps: 10.4 }; 4];
+            d.fe.set_chart_stats(i, stats, stats);
+            d.fe.screen = Screen::SongSelect;
+            d.fe.song = i;
+            d.fe.replay_ready = true;
+            for section in 0..=d.fe.sections(i).len() {
+                d.fe.section = section;
+                d.fe.dirty = true;
+                d.frame(MenuInput::default());
+                assert_no_collisions(d.fe.layout(), s.id);
+            }
+            let secs = d.fe.sections(i).len();
+            let r = RunResult {
+                score: 1_234_560,
+                full_combo: true,
+                timing_ms: Some((-104.0, 38.0)),
+                hist: [9; progress::HIST_BINS],
+                counts: [1_180, 128, 104, 12, 12, 112],
+                max_combo: 1_212,
+                sections: vec![crate::progress::SectionAcc { acc_bp: 6_000, judged: 9 }; secs],
+                aim: full_aim(),
+                ..run(i, Difficulty::Expert, Grade::SPlus, 1_234_560, false)
+            };
+            d.fe.song_finished(r, &mut d.cmds);
+            for replay in [false, true] {
+                d.fe.set_replay_available(replay);
+                d.frame(MenuInput::default());
+                assert_no_collisions(d.fe.layout(), "full results");
+            }
+        }
+    }
+
+    fn full_aim() -> aim::AimPlot {
+        let mut p = aim::AimPlot::default();
+        for i in 0..60 {
+            let a = i as f32;
+            p.add(Hand::Left, [a.cos(), a.sin()]);
+            p.add(Hand::Right, [a.cos(), a.sin()]);
+        }
+        p
     }
 
     /// The section best keeps at least 2 small glyph px to the practice row
