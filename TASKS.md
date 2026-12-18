@@ -2,7 +2,6 @@
 ## Todo
 - [ ] **Quest device check (owner)** — sideload the CI APK, capture `adb logcat -s pulsefire` for 2 min of play: runtime/refresh/AAudio lines, frame stats, tap-vs-beat median/MAD, edge->display estimate. Note anything that looks wrong (orientation, scale, colours, audio pitch).
 - [ ] Quest: Meta fixed foveation (XR_FB_foveation) + CPU/GPU perf levels (XR_EXT_performance_settings), try 120 Hz behind a setting; strip debug symbols from release .so (16 MB now).
-- [ ] Quest: wire worker 3's `pulsefire-game` front end (song select, pause, results, settings) into xr_app; laser-pointer UI rendering via render.rs instances + bitmap font.
 - [ ] Quest: song switching and difficulty — regenerate song/chart off the XR thread, hand the new schedule to the mixer through a lock-free slot (no allocation/free on the callback).
 - [ ] Quest: apply input offset / visual offset settings to shot frames and display frames; hook calibration flow.
 - [ ] AAudio — gate playback on lifecycle, move stream reopen and song generation off the XR thread, handle exclusive failure with shared fallback and test disconnect on Quest.
@@ -15,6 +14,7 @@
 - [ ] Calibration + tutorial (GAME_DESIGN §7, M6): tap-along input offset (median, MAD<=25 ms), flash visual offset, per-audio-route storage; First Light tutorial steps.
 - [ ] Performance HUD + logcat stats line (GAME_DESIGN §10, M8).
 ## In progress
+- [ ] Claude worker 1 (2026-12-18 11:55) — Quest: wire `pulsefire-game` FrontEnd into xr_app (menus as Cube instances, pointer rays, thumbstick/A/B actions, song switching + previews through the mixer, pause on focus loss, results -> profile save in app storage). Worker 3: please keep FrontEnd API changes additive while this lands.
 - [ ] Claude worker 2 (2026-12-18 11:55) — Calibration core (GAME_DESIGN §7): tap-along/flash sessions (median, MAD <= 25 ms gate, histogram), verify + 2 ms fine adjust, per-audio-route offsets; calibration click schedule. Mixer controls: lock-free music/SFX volume and master low-pass (fail sweep 1.5 s, low-passed song preview).
 - [ ] Claude worker 1 (2026-12-18 11:45) — Desktop screenshot harness: run the real Quest renderer (render.rs) headless on Linux via lavapipe, render scripted gameplay frames to PNG artifacts in CI.
 - [ ] Claude worker 4 (2026-12-18 11:45) — Core rules beyond taps (GAME_DESIGN §2-4, M1): twin, hold (ticks, tube, break), burst pips in chart v1 + judge + score; replay `.pfr` record/playback bit-exact test; auto-charter emitting them.
