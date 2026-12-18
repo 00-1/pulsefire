@@ -558,6 +558,7 @@ unsafe fn run_vulkan(
     // Android activity + XR session state: pauses, foregrounding, input gating.
     let mut lc = Lifecycle::default();
     let mut frame = 0usize;
+    let mut launch_draw = 0u32;
     let mut scene = Scene::default();
     let mut shots: Vec<Shot> = Vec::with_capacity(4);
     let mut views = [xr::View { pose: xr::Posef::IDENTITY, fov: xr::Fovf::default() }; VIEW_COUNT as usize];
@@ -1042,8 +1043,23 @@ unsafe fn run_vulkan(
             continue;
         }
 
+        // Split the first few seconds without adding waits or timing steady-state draws.
+        let tracing = launch_draw < 300;
+        let mut previous = 0;
+        let mut lap = || {
+            if !tracing {
+                return 0;
+            }
+            let now = cpu_t0.elapsed().as_micros();
+            let delta = now - previous;
+            previous = now;
+            delta
+        };
+        let prep = lap();
         let image = sc.handle.acquire_image().map_err(xe("acquire image"))? as usize;
+        let acquire = lap();
         device.wait_for_fences(&[fences[frame]], true, u64::MAX).map_err(xe("fence wait"))?;
+        let fence = lap();
         device.reset_fences(&[fences[frame]]).map_err(xe("fence reset"))?;
         let q0 = 2 * frame as u32;
         if let (Some(qp), true) = (query_pool, queries_written[frame]) {
@@ -1071,14 +1087,18 @@ unsafe fn run_vulkan(
             queries_written[frame] = true;
         }
         device.end_command_buffer(cmd).map_err(xe("end cmd"))?;
+        let record = lap();
 
         sc.handle.wait_image(xr::Duration::INFINITE).map_err(xe("wait image"))?;
+        let wait = lap();
         #[cfg(feature = "fault-injection")]
         fault.check(crate::fault::Step::Submit)?;
         device
             .queue_submit(queue, &[vk::SubmitInfo::default().command_buffers(&[cmd])], fences[frame])
             .map_err(xe("submit"))?;
+        let submit = lap();
         sc.handle.release_image().map_err(xe("release image"))?;
+        let release = lap();
 
         let rect = xr::Rect2Di {
             offset: xr::Offset2Di { x: 0, y: 0 },
@@ -1098,7 +1118,19 @@ unsafe fn run_vulkan(
                 ])],
             )
             .map_err(xe("end frame"))?;
-        game.perf.frame(t_display, fs.predicted_display_period.as_nanos(), cpu_t0.elapsed().as_nanos() as i64);
+        let cpu = cpu_t0.elapsed();
+        game.perf.frame(t_display, fs.predicted_display_period.as_nanos(), cpu.as_nanos() as i64);
+        if tracing {
+            launch_draw += 1;
+            if launch_draw <= 4 || cpu > Duration::from_millis(20) {
+                let total = cpu.as_micros();
+                let end = total - previous;
+                log::info!(
+                    "launch draw {launch_draw} slot {frame} us total {total} prep {prep} acquire {acquire} \
+                     fence {fence} record {record} wait {wait} submit {submit} release {release} end {end}"
+                );
+            }
+        }
         for edge in edges.into_iter().flatten() {
             game.perf.edge(edge, t_display);
         }
