@@ -77,7 +77,7 @@ unsafe fn run(out: &Path) {
         let chart = song.chart(diff);
         for (label, shots) in shots_for(&chart) {
             let mut play = Play::new(&chart, RATE, HEAD);
-            let frame = render_frame(&mut play, &shots);
+            let frame = render_frame(&mut play, shots);
             let mut scene = Scene::default();
             let t = frame as f64 / f64::from(RATE);
             let beat = chart.tempo.beat_at_seconds(t);
