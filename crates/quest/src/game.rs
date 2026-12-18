@@ -10,6 +10,9 @@
 //! Everything here is deterministic and allocation-free per frame once the
 //! vectors have grown, and is unit-tested on Linux.
 
+use std::sync::Arc;
+
+use pulsefire_audio::song::HitNotes;
 use pulsefire_audio::synth::Sfx;
 use pulsefire_audio::SfxCmd;
 use pulsefire_core::chart::{Chart, Hand, NoteKind};
@@ -529,6 +532,8 @@ pub struct Play {
     /// Display-clock seconds the run failed at (health reached 0).
     fail_t: Option<f64>,
     pub(crate) milestone_key: u32,
+    /// The song's hit pitches; None (calibration, tests) plays them untuned.
+    hit_notes: Option<Arc<HitNotes>>,
     /// Wrong-hand demo: bit 0 the first Left target done, bit 1 the first Right.
     demo_fired: u8,
     demo_shot: Option<DemoShot>,
@@ -573,6 +578,7 @@ impl Play {
             mine_hit: f64::MIN,
             fail_t: None,
             milestone_key: SfxCmd::milestone_key(&chart.song),
+            hit_notes: None,
             demo_fired: 0,
             demo_shot: None,
             shot_marks: Vec::with_capacity(OVERLAY_SHOTS),
@@ -584,6 +590,13 @@ impl Play {
         let secs = p.judge.last_frame().max(0) as f64 / f64::from(rate) + 15.0;
         p.replay.poses.reserve((secs / POSE_INTERVAL_SECS) as usize);
         p
+    }
+
+    /// Ring hits in the song's key from now on.
+    pub fn tune(&mut self, notes: &Arc<HitNotes>) {
+        if self.hit_notes.is_none() {
+            self.hit_notes = Some(notes.clone());
+        }
     }
 
     /// Record both hands for the replay's ghost blasters (at most one
@@ -964,10 +977,12 @@ impl Play {
     fn feedback(&mut self, o: &Outcome, t: f64, cues: &mut Vec<Cue>) {
         let pan = (o.pos.x / 4.0).clamp(-1.0, 1.0);
         let variant = o.note_id.unwrap_or(0);
+        // The note due when this target was (`error` = shot - note frame).
+        let tuned = self.hit_notes.as_ref().and_then(|n| n.at(o.frame - o.error)).map_or(variant, |n| Sfx::tuned_variant(n, variant));
         match (o.part, o.judgement) {
             // Held tick: a light haptic pulse only (GAME_DESIGN §8).
             (Part::Tick(_), Judgement::Perfect) => {
-                cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::HoldTick, pan, gain: 0.5, variant }));
+                cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::HoldTick, pan, gain: 0.5, variant: tuned }));
                 if let Some(h) = o.hand {
                     cues.push(Cue::Haptic { hand: h as usize, amplitude: 0.35, ms: 8 });
                 }
@@ -1044,6 +1059,7 @@ impl Play {
             let gain = if o.judgement == Judgement::Miss { 0.35 } else if pip { 0.5 } else { 0.7 };
             // GAME_DESIGN §8: Good plays 4 dB under the other hits.
             let gain = if o.judgement == Judgement::Good { gain * GOOD_DB_GAIN } else { gain };
+            let variant = if matches!(sfx, Sfx::HitPerfect | Sfx::HitGreat) { tuned } else { variant };
             cues.push(Cue::Sfx(SfxCmd { sfx, pan, gain, variant }));
         }
         if let (Some(h), true) = (o.hand, burst > 0.0) {

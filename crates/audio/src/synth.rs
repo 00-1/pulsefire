@@ -80,6 +80,9 @@ pub enum Sfx {
     HoldTick,
 }
 
+/// Marks an [`Sfx`] variant that carries a note ([`Sfx::tuned_variant`]).
+const TUNED: u32 = 1 << 31;
+
 /// GAME_DESIGN §8 "feedback never masks the beat": SFX tails end within
 /// 120 ms, so a hit never smears over the next 16th at play tempos (a 16th
 /// is 100-125 ms at 120-150 BPM).
@@ -109,6 +112,17 @@ impl Sfx {
     /// the frame seeds the timbre, bit 0 carries the hand.
     pub fn shot_variant(hand: usize, frame: i64) -> u32 {
         ((frame as u32) << 1) | (hand as u32 & 1)
+    }
+
+    /// Variant of a hit sound tuned to MIDI `note` (GAME_DESIGN §8: hits ring
+    /// in the song's key); `id` seeds the timbre as usual.
+    pub fn tuned_variant(note: u8, id: u32) -> u32 {
+        TUNED | u32::from(note & 0x7F) << 24 | (id & 0xFF_FFFF)
+    }
+
+    /// Pitch in Hz carried by a [`Sfx::tuned_variant`], else 0 (untuned).
+    pub fn tuned_hz(variant: u32) -> f32 {
+        if variant & TUNED == 0 { 0.0 } else { midi_to_hz((variant >> 24 & 0x7F) as f32) }
     }
 
     /// Pitch factor of a shot click (GAME_DESIGN §8: left hand 10% lower).
@@ -474,7 +488,8 @@ impl Voice {
                 ((n - low) * decay(t, 0.01) + blip) * v * 0.5
             }
             Patch::Sfx(Sfx::HitPerfect) => {
-                let f0 = 660.0 * (1.0 + 0.12 * self.var);
+                // The target's note, its inharmonic partial and a bright tick.
+                let f0 = if self.freq > 0.0 { self.freq } else { 660.0 };
                 let a = sine(adv(&mut self.ph[0], f0, dt)) * decay(t, 0.16);
                 let b = sine(adv(&mut self.ph[1], f0 * 2.76, dt)) * decay(t, 0.07) * 0.6;
                 let n = self.noise.next() * decay(t, 0.004) * 0.5;
@@ -482,7 +497,7 @@ impl Voice {
             }
             Patch::Sfx(Sfx::HitGreat) => {
                 // A Perfect's lower partial alone, plus a quick falling sine.
-                let f0 = 560.0 * (1.0 + 0.1 * self.var);
+                let f0 = if self.freq > 0.0 { self.freq } else { 560.0 };
                 let a = sine(adv(&mut self.ph[0], f0, dt)) * decay(t, 0.1);
                 let f1 = 500.0 + 700.0 * decay(t, 0.03);
                 let b = sine(adv(&mut self.ph[1], f1, dt)) * decay(t, 0.05) * 0.5;
@@ -531,7 +546,8 @@ impl Voice {
             }
             Patch::Sfx(Sfx::HoldTick) => {
                 let n = onepole(&mut self.lp, self.noise.next(), 1200.0, dt);
-                let s = sine(adv(&mut self.ph[0], 880.0, dt));
+                let f = if self.freq > 0.0 { self.freq } else { 880.0 };
+                let s = sine(adv(&mut self.ph[0], f, dt));
                 (n * 0.6 + s * 0.4) * decay(t, 0.01) * v * 0.18
             }
         };

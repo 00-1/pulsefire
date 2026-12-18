@@ -941,6 +941,7 @@ impl App {
                         let (arena, view) = (r.play.judge.arena, r.play.view);
                         r.play = Play::with_arena(&l.chart, self.rate, arena);
                         r.play.view = view;
+                        r.play.tune(&r.prep.hit_notes);
                         r.play.set_no_fail(true);
                         // On-device wrap cost (Play rebuilt and the old pass dropped, XR thread).
                         log::info!("section wrap {}: play rebuilt in {} us", l.passes, t0.elapsed().as_micros());
@@ -1029,6 +1030,7 @@ impl App {
                             let arena = r.play.judge.arena;
                             r.play = Play::with_arena(&tut.chart(start_bar), self.rate, arena);
                             r.play.view = tutorial_view(view_of(&self.fe.profile, r.prep.spec.id), tut.stage());
+                            r.play.tune(&r.prep.hit_notes);
                             r.play.set_no_fail(true);
                             r.last_note = r.play.judge.last_frame();
                         }
@@ -1512,6 +1514,7 @@ impl App {
                 });
                 play.set_no_fail(no_fail || tut.is_some() || section.is_some());
                 play.view = view_of(&self.fe.profile, prep.spec.id);
+                play.tune(&prep.hit_notes);
                 if let Some(t) = &tut {
                     play.view = tutorial_view(play.view, t.stage());
                 }
@@ -1553,6 +1556,7 @@ impl App {
                             let (arena, view) = (r.play.judge.arena, r.play.view);
                             r.play = Play::with_arena(&l.chart, self.rate, arena);
                             r.play.view = view;
+                            r.play.tune(&r.prep.hit_notes);
                             r.play.set_no_fail(true);
                             r.gen = host.post(Request { events: Some(r.count_in.schedule(&r.prep.events)), start: l.loop_start, playing: true, loop_end: Some(l.loop_end), loop_fade: l.fade, delay_secs: Some(r.prep.delay_secs), music_trim: Some(r.prep.music_trim) });
                             r.last_frame = l.loop_start;
@@ -1648,6 +1652,7 @@ impl App {
                 if let Some(lr) = &self.last_run {
                     let mut play = Play::with_arena(lr.prep.chart(lr.diff), self.rate, lr.replay.header.arena());
                     play.view = view_of(&self.fe.profile, lr.prep.spec.id);
+                    play.tune(&lr.prep.hit_notes);
                     play.set_no_fail(lr.replay.header.flags & pulsefire_core::replay::FLAG_NO_FAIL != 0);
                     let last_note = play.judge.last_frame();
                     let beat = lr.prep.beat_frames(self.rate).max(1);
@@ -2817,6 +2822,7 @@ mod tests {
             assert_eq!(r.play.judge.arena.speed_pct, 110, "later attempts keep the speed");
         }
         let perfect = rig.host.cues.iter().filter(|c| matches!(c, Cue::Sfx(s) if s.sfx == Sfx::HitPerfect)).count();
+        assert!(rig.host.cues.iter().all(|c| !matches!(c, Cue::Sfx(s) if s.sfx == Sfx::HitPerfect && Sfx::tuned_hz(s.variant) < 400.0)), "hits ring in the song's key");
         assert!(perfect > 5, "{perfect} perfect hits");
     }
 

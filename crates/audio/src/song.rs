@@ -215,6 +215,46 @@ pub struct Song {
     pub bars: u32,
     /// Section of each bar.
     pub bar_sections: Vec<Section>,
+    /// Root, third and fifth of each bar's chord (MIDI, bass register).
+    pub bar_chords: Vec<[u8; 3]>,
+}
+
+/// The note each moment of a song answers a hit with (GAME_DESIGN §1 "every
+/// hit adds a note", §8): the melody note on that tick if there is one, else
+/// a tone of the bar's chord. Built with the song, off the frame thread.
+#[derive(Clone, Debug, Default)]
+pub struct HitNotes {
+    /// (song frame, MIDI note), one per melodic tick, by frame.
+    melody: Vec<(i64, u8)>,
+    /// (song frame, MIDI note) per eighth: root, fifth, third, fifth.
+    chords: Vec<(i64, u8)>,
+    /// Frames a lookup may be off by (5 ms).
+    slack: i64,
+}
+
+impl HitNotes {
+    /// Hits ring in this register (MIDI), above the bass and the pads.
+    pub const RANGE: std::ops::RangeInclusive<u8> = 70..=86;
+
+    fn fold(mut n: u8) -> u8 {
+        while n < *Self::RANGE.start() {
+            n += 12;
+        }
+        while n > *Self::RANGE.end() {
+            n -= 12;
+        }
+        n
+    }
+
+    /// MIDI note for a target due at song `frame`; None before the song.
+    pub fn at(&self, frame: i64) -> Option<u8> {
+        let i = self.melody.partition_point(|m| m.0 < frame - self.slack);
+        if let Some(m) = self.melody.get(i).filter(|m| m.0 <= frame + self.slack) {
+            return Some(m.1);
+        }
+        let j = self.chords.partition_point(|c| c.0 <= frame + self.slack);
+        self.chords.get(j.checked_sub(1)?).map(|c| c.1)
+    }
 }
 
 const PROGRESSIONS: [[i32; 4]; 6] = [[0, 5, 2, 6], [0, 3, 4, 3], [0, 6, 5, 6], [0, 5, 3, 4], [0, 2, 5, 4], [0, 4, 5, 3]];
@@ -263,6 +303,7 @@ impl Song {
             ev.push(SeqEvent { tick, instr, note, vel, len, section, salience });
         };
         let mut section_start = 0u32;
+        let mut bar_chords = Vec::with_capacity(bars as usize + 1);
         for b in 0..bars {
             let sec = bar_sections[b as usize];
             if b > 0 && bar_sections[b as usize - 1] != sec {
@@ -275,6 +316,7 @@ impl Song {
             let t0 = u64::from(b) * BAR;
             let degree = prog[(b % 4) as usize];
             let chord = [degree, degree + 2, degree + 4];
+            bar_chords.push(chord.map(|d| spec.scale.note(spec.root, d)));
             let fade = if sec == Outro { 1.0 - bar_in_sec as f32 / sec_len.max(1) as f32 * 0.7 } else { 1.0 };
             let pad_sal = if matches!(sec, Intro | Break | Outro) { 3 } else { 0 };
 
@@ -384,10 +426,11 @@ impl Song {
             }
         }
         // Final hit on the downbeat after the last bar.
+        bar_chords.push([0, 2, 4].map(|d| spec.scale.note(spec.root, d)));
         push(u64::from(bars) * BAR, Instr::Kick, 0, 1.0, S16, Outro, 3);
         push(u64::from(bars) * BAR, Instr::OpenHat, 0, 0.8, S16, Outro, 0);
         ev.sort_by_key(|e| e.tick);
-        Song { spec, tempo, events: ev, bars, bar_sections }
+        Song { spec, tempo, events: ev, bars, bar_sections, bar_chords }
     }
 
     pub fn end_tick(&self) -> u64 {
@@ -402,6 +445,36 @@ impl Song {
     /// opening tempo.
     pub fn delay_secs(&self) -> f32 {
         (0.75 * 60_000.0 / self.spec.bpm_milli as f64) as f32
+    }
+
+    /// Pitches for the hit sounds at `rate` (allocates).
+    pub fn hit_notes(&self, rate: u32) -> HitNotes {
+        let mut melody: Vec<(i64, u8)> = Vec::new();
+        let mut best = (u64::MAX, 0u8, 0.0f32);
+        for e in &self.events {
+            // The lead over arps and plucks, then the loudest.
+            let rank = match e.instr {
+                i if i == self.spec.lead => 2,
+                Instr::Lead | Instr::Bell | Instr::Pulse | Instr::Pluck => 1,
+                _ => continue,
+            };
+            let hit = (self.tempo.tick_to_frame(e.tick, rate), HitNotes::fold(e.note));
+            if e.tick != best.0 {
+                best = (e.tick, rank, e.vel);
+                melody.push(hit);
+            } else if (rank, e.vel) > (best.1, best.2) {
+                best = (e.tick, rank, e.vel);
+                *melody.last_mut().expect("a note on this tick") = hit;
+            }
+        }
+        let chords = self
+            .bar_chords
+            .iter()
+            .enumerate()
+            .flat_map(|(b, c)| [c[0], c[2], c[1], c[2], c[0], c[2], c[1], c[2]].into_iter().enumerate().map(move |(i, n)| (b as u64 * BAR + i as u64 * BEAT / 2, n)))
+            .map(|(t, n)| (self.tempo.tick_to_frame(t, rate), HitNotes::fold(n)))
+            .collect();
+        HitNotes { melody, chords, slack: i64::from(rate) / 200 }
     }
 
     /// Compile to mixer events at `rate`. Allocates: call off the audio thread.
@@ -1099,6 +1172,29 @@ mod tests {
             }
         }
         assert!(total_mines[2] > 0 && total_mines[3] > total_mines[2], "mines: {total_mines:?}");
+    }
+
+    #[test]
+    fn hits_ring_in_the_songs_key_and_follow_its_melody() {
+        for spec in CATALOGUE {
+            let song = Song::generate(spec);
+            let notes = song.hit_notes(48_000);
+            let scale: Vec<u8> = (0..7).map(|d| spec.scale.note(spec.root, d) % 12).collect();
+            let mut on_melody = 0;
+            for d in Difficulty::ALL {
+                for n in song.chart(d).notes {
+                    let hit = notes.at(song.tempo.tick_to_frame(n.tick, 48_000)).expect("a pitch for every note");
+                    assert!(HitNotes::RANGE.contains(&hit) && scale.contains(&(hit % 12)), "{} {d:?} tick {}: {hit}", spec.id, n.tick);
+                    let mut lead = song.events.iter().filter(|e| e.tick == n.tick && e.instr == spec.lead).peekable();
+                    if lead.peek().is_some() {
+                        assert!(lead.any(|e| e.note % 12 == hit % 12), "{} tick {}: not the lead's note", spec.id, n.tick);
+                        on_melody += 1;
+                    }
+                }
+            }
+            assert!(on_melody > 50, "{}: {on_melody} targets on the lead", spec.id);
+            assert_eq!(notes.at(-48_000), None, "{}: nothing before the song", spec.id);
+        }
     }
 
     #[test]

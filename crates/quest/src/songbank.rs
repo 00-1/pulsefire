@@ -10,7 +10,7 @@ use std::sync::mpsc::{channel, Receiver};
 use std::sync::{Arc, Mutex};
 
 use pulsefire_audio::mixer::FrameEvent;
-use pulsefire_audio::song::{Section, Song, SongSpec, CATALOGUE};
+use pulsefire_audio::song::{HitNotes, Section, Song, SongSpec, CATALOGUE};
 use pulsefire_core::chart::{Chart, Difficulty};
 use pulsefire_core::tempo::{TempoChange, TempoMap, PPQ};
 
@@ -35,6 +35,8 @@ pub struct Prepared {
     /// Arena flashes: accents and kicks in beats (ticks, so practice tempo
     /// keeps them on the music).
     pub pulses: crate::game::PulseTrack,
+    /// Pitch of the hit sounds through the song.
+    pub hit_notes: Arc<HitNotes>,
 }
 
 /// `tempo` with every segment at `pct` percent of its bpm (ticks unchanged).
@@ -91,6 +93,7 @@ impl Prepared {
             music_trim: spec.music_trim(),
             speed_pct,
             pulses: crate::game::PulseTrack::from_song(&song),
+            hit_notes: Arc::new(song.hit_notes(rate)),
             tempo: song.tempo.clone(),
             events,
             charts,

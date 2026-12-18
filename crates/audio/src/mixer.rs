@@ -425,6 +425,7 @@ impl Mixer {
             let freq = match c.sfx {
                 Sfx::Milestone => midi_to_hz(60.0 + (c.variant & 15) as f32),
                 Sfx::Shot => Sfx::shot_pitch(c.variant),
+                Sfx::HitPerfect | Sfx::HitGreat | Sfx::HoldTick => Sfx::tuned_hz(c.variant),
                 _ => 0.0,
             };
             let var = match c.sfx {
