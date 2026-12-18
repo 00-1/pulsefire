@@ -2,7 +2,6 @@
 ## Todo
 - [ ] Owner on headset: count-in. START a song and pause/RESUME mid-song: are the 4 clicks clear over the music (COUNT_IN_CLICK_VEL 0.7) and does the closing ring + 4-3-2-1 digit (just behind the strike shell, straight ahead) help re-entry without hiding the first targets? Same in SECTION > LOOP (clicks repeat every pass).
 - [ ] Screenshot observation: in play the score digits (5 m, just below eye level) overlap targets on the low-centre lock points (seen in `app-seated-hud` and `app-section-loop`). Design call: move score/combo lower (e.g. -0.45 m) or fade HUD digits when a target is behind them.
-- [ ] Replay compatibility (Astra 15:20) — define how to handle recordings from older judgement rules. Add a Normal pip fixture at 0.85 head radii spanning 1648801. The chart hash and v4 format alone cannot distinguish the two outcomes.
 - [ ] Quest recentre (Astra 15:20) — check a pending manual recentre across STOPPING → READY after turning the headset. Confirm the request uses fresh valid views from the restarted session. Also test tracking loss during a system recentre.
 - [ ] Owner on headset: logcat at session start shows `thread N app main: SUCCESS` and `thread N renderer main: SUCCESS` (XR_KHR_android_thread_settings). Compare one song's `perf` line (frame p99, missed, cpu p99) with a capture from before 81f9e6e if you have one. If either call fails, send the result code.
 - [ ] Owner on headset: long-press Meta to recentre while on song select (and during pause): menus should come back straight ahead, not offset (2f385e1).
@@ -51,6 +50,7 @@
 - [ ] Frame thread, low priority (only if Quest perf lines show frame spikes at starts or section wraps): `Play::reset(chart)` that reuses the judge/replay/effect buffers instead of a fresh `Play::with_arena` (40 allocations + judge setup per start/restart/wrap).
 - [ ] Profile follow-ups (low priority, review #11): snap hand-edited settings to their step on load (`refresh_hz 100` stays 100 today). Trailing fields a newer build appends to a known kind are still dropped when an older build saves; keep each known line's tail if that ever matters.
 ## In progress
+- [ ] Claude worker 2 2026-12-18 — Replay compatibility (Astra 15:20) — define how to handle recordings from older judgement rules. Add a Normal pip fixture at 0.85 head radii spanning 1648801. The chart hash and v4 format alone cannot distinguish the two outcomes.
 - [ ] Astra 2026-12-18 — Split bot gate misses by pip vs note and assess Normal radius for low-precision players.
 - [ ] Claude worker 4 2026-12-18 — CI soak (Astra 15:20) — distinguish run construction and section wraps from steady frames, assert a nonempty steady sample and zero allocations on each such frame. Verify one allocation every 200 frames fails even with p99 zero.
 - [ ] Claude worker 6 2026-12-18 — Slow reactor on Glasswork Hard (61 misses, max combo 58, one broken hold): find the passage with the highest aim demand vs other Hard charts; soften it in the charter if it is an outlier.
