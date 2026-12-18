@@ -1,5 +1,8 @@
 # Tasks
 ## Todo
+- [ ] Replay compatibility (Astra 15:20) — define how to handle recordings from older judgement rules. Add a Normal pip fixture at 0.85 head radii spanning 1648801. The chart hash and v4 format alone cannot distinguish the two outcomes.
+- [ ] CI soak (Astra 15:20) — distinguish run construction and section wraps from steady frames, assert a nonempty steady sample and zero allocations on each such frame. Verify one allocation every 200 frames fails even with p99 zero.
+- [ ] Quest recentre (Astra 15:20) — check a pending manual recentre across STOPPING → READY after turning the headset. Confirm the request uses fresh valid views from the restarted session. Also test tracking loss during a system recentre.
 - [ ] Owner on headset: logcat at session start shows `thread N app main: SUCCESS` and `thread N renderer main: SUCCESS` (XR_KHR_android_thread_settings). Compare one song's `perf` line (frame p99, missed, cpu p99) with a capture from before 81f9e6e if you have one. If either call fails, send the result code.
 - [ ] Owner on headset: long-press Meta to recentre while on song select (and during pause): menus should come back straight ahead, not offset (2f385e1).
 - [ ] Design call (review claude-w2 16:00 #6): records match (song, difficulty), not the chart hash GDD §7 keys them by. After a charter change, old bests stand and REPLAY disappears (hash mismatch). Options: keep (bests survive tuning), or on hash mismatch keep stars but start a fresh score/grade record. Decide before release.
