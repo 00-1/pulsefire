@@ -324,8 +324,9 @@ struct SectionLoop {
     count_in_beats: u32,
     /// The last finished pass improved the section's practice best.
     last_best: bool,
-    /// First bar of the section (its practice best's key).
+    /// First bar and length of the section (its practice best's key).
     start_bar: u32,
+    bars: u32,
 }
 
 impl SectionLoop {
@@ -350,7 +351,7 @@ impl SectionLoop {
         }
         let end = prep.tempo.tick_to_frame(s.end_tick() + u64::from(pulsefire_core::tempo::PPQ), rate);
         let fade = end - prep.tempo.tick_to_frame(s.end_tick(), rate);
-        SectionLoop { chart: chart.clone(), loop_start: bar_frame(first - k), loop_end: end, fade, passes: 0, last: None, count_in_beats: 4 * k as u32, last_best: false, start_bar: s.start_bar }
+        SectionLoop { chart: chart.clone(), loop_start: bar_frame(first - k), loop_end: end, fade, passes: 0, last: None, count_in_beats: 4 * k as u32, last_best: false, start_bar: s.start_bar, bars: s.bars }
     }
 }
 
@@ -802,7 +803,7 @@ impl App {
                             l.last = Some((acc, fc));
                             // Practice best: full tempo passes only (dim on song select, no stars).
                             let id = self.fe.songs[r.song].id;
-                            l.last_best = r.prep.speed_pct == 100 && self.fe.profile.record_practice(id, r.diff, l.start_bar, acc, fc);
+                            l.last_best = r.prep.speed_pct == 100 && self.fe.profile.record_practice(id, r.diff, l.start_bar, l.bars, acc, fc);
                             if l.last_best {
                                 save_profile = true;
                             }
@@ -2599,7 +2600,7 @@ mod tests {
         }
         assert_eq!(passes_seen, 3, "three wraps");
         let id = rig.app.fe.songs[song].id;
-        assert_eq!(rig.app.fe.profile.practice_best(id, Difficulty::Normal, sec.start_bar), Some((10_000, true)));
+        assert_eq!(rig.app.fe.profile.practice_best(id, Difficulty::Normal, sec.start_bar, sec.bars), Some((10_000, true)));
         assert_eq!(rig.host.saves, saves + 1, "one profile save, for the new practice best");
         // Pause mid-pass; Resume starts the pass over from its count-in (no wrap counted).
         for _ in 0..per_pass / 2 {

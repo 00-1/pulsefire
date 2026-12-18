@@ -264,7 +264,7 @@ The chart hash (SHA-256 of the normalised text) is stored with scores and replay
 * unlock flags and total stars;
 * tutorial completion.
 
-The best replay per chart is saved as `replays/<song>-<diff>.pfr`, a compact binary of shot edges (§10). A corrupted profile is renamed `.bad` and a fresh one is created, with a log warning.
+The best replay per chart is saved as `replays/<song>-<diff>.pfr`, a compact binary of shot edges (§10). A corrupted profile is renamed `.bad` and a fresh one is created, with a log warning. As built: line-based text (`pulsefire-profile 1`). Within a version a newer build only appends: an older build keeps unknown lines (new kinds, settings, audio routes) verbatim and writes them back, and reads known kinds that gained trailing fields. A newer version number is left untouched and not saved over. Section practice bests are keyed by (song, difficulty, start bar, bar count).
 
 ### Settings
 

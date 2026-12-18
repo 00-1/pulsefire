@@ -14,7 +14,8 @@ use std::path::{Path, PathBuf};
 
 pub const PROFILE_VERSION: u32 = 1;
 
-/// Line kinds this build reads. Others (from newer builds) are skipped.
+/// Line kinds this build reads. Others (from newer builds) are kept
+/// verbatim in [`Profile::extra`] and written back on save.
 const KNOWN_LINES: [&str; 8] = ["set", "tutorial", "calibrated", "seen", "route", "offsets", "best", "practice"];
 
 /// A tunable setting, its range and step. Used by the settings screen.
@@ -256,6 +257,12 @@ pub struct PracticeBest {
     pub difficulty: Difficulty,
     /// First bar of the section (stable when labels renumber).
     pub start_bar: u32,
+    /// Section length in bars; with `start_bar` the key, so a changed
+    /// section layout does not hand an old best to a different section.
+    /// 0 on lines written before the length was stored: such a best
+    /// matches its start bar at any length and takes the length of the
+    /// next pass recorded there.
+    pub bars: u32,
     /// Best pass accuracy in 0.01 % units.
     pub acc_bp: u32,
     /// Some pass was a full combo.
@@ -280,6 +287,12 @@ pub struct Profile {
     pub route_offsets: Vec<(AudioRoute, i32, i32)>,
     /// Section practice bests, kept sorted for a stable file.
     pub practice: Vec<PracticeBest>,
+    /// Lines this build does not understand (a newer build's line kinds and
+    /// settings, offsets for unknown audio routes), kept verbatim and
+    /// written back after the known lines so a round trip through an older
+    /// build loses nothing. Trailing fields a newer build added to a known
+    /// kind are not kept: that kind is rewritten in this build's shape.
+    pub extra: Vec<String>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -308,26 +321,38 @@ impl Profile {
         self.records.push((song.to_string(), r));
         self.records.sort_by(|a, b| (&a.0, a.1.difficulty).cmp(&(&b.0, b.1.difficulty)));
     }
-    /// Best pass of the section starting at `start_bar`: (accuracy bp, FC).
-    pub fn practice_best(&self, song: &str, d: Difficulty, start_bar: u32) -> Option<(u32, bool)> {
-        self.practice.iter().find(|b| b.song == song && b.difficulty == d && b.start_bar == start_bar).map(|b| (b.acc_bp, b.full_combo))
+    fn practice_index(&self, song: &str, d: Difficulty, start_bar: u32, bars: u32) -> Option<usize> {
+        let at = |b: &PracticeBest| b.song == song && b.difficulty == d && b.start_bar == start_bar;
+        // An exact length wins over a legacy entry without one.
+        self.practice.iter().position(|b| at(b) && b.bars == bars).or_else(|| self.practice.iter().position(|b| at(b) && b.bars == 0))
+    }
+    /// Best pass of the `bars`-bar section starting at `start_bar`: (accuracy bp, FC).
+    pub fn practice_best(&self, song: &str, d: Difficulty, start_bar: u32, bars: u32) -> Option<(u32, bool)> {
+        self.practice_index(song, d, start_bar, bars).map(|i| (self.practice[i].acc_bp, self.practice[i].full_combo))
     }
     /// Merge a finished pass; true when the best accuracy or FC improved.
-    pub fn record_practice(&mut self, song: &str, d: Difficulty, start_bar: u32, acc_bp: u32, full_combo: bool) -> bool {
+    pub fn record_practice(&mut self, song: &str, d: Difficulty, start_bar: u32, bars: u32, acc_bp: u32, full_combo: bool) -> bool {
         let acc_bp = acc_bp.min(10_000);
-        match self.practice.iter_mut().find(|b| b.song == song && b.difficulty == d && b.start_bar == start_bar) {
-            Some(b) => {
+        match self.practice_index(song, d, start_bar, bars) {
+            Some(i) => {
+                let b = &mut self.practice[i];
                 let better = acc_bp > b.acc_bp || (full_combo && !b.full_combo);
                 b.acc_bp = b.acc_bp.max(acc_bp);
                 b.full_combo |= full_combo;
+                // A legacy best (no length) belongs to this section from now on.
+                b.bars = bars;
+                self.sort_practice();
                 better
             }
             None => {
-                self.practice.push(PracticeBest { song: song.to_string(), difficulty: d, start_bar, acc_bp, full_combo });
-                self.practice.sort_by(|a, b| (&a.song, a.difficulty, a.start_bar).cmp(&(&b.song, b.difficulty, b.start_bar)));
+                self.practice.push(PracticeBest { song: song.to_string(), difficulty: d, start_bar, bars, acc_bp, full_combo });
+                self.sort_practice();
                 true
             }
         }
+    }
+    fn sort_practice(&mut self) {
+        self.practice.sort_by(|a, b| (&a.song, a.difficulty, a.start_bar, a.bars).cmp(&(&b.song, b.difficulty, b.start_bar, b.bars)));
     }
     pub fn route_offsets(&self, r: AudioRoute) -> Option<(i32, i32)> {
         self.route_offsets.iter().find(|e| e.0 == r).map(|e| (e.1, e.2))
@@ -382,13 +407,19 @@ impl Profile {
             );
         }
         for b in &self.practice {
-            let _ = writeln!(s, "practice {} {} {} {} {}", b.song, b.difficulty.name(), b.start_bar, b.acc_bp, u8::from(b.full_combo));
+            // The length goes last: an older build reading a trailing field ignores it.
+            let _ = writeln!(s, "practice {} {} {} {} {} {}", b.song, b.difficulty.name(), b.start_bar, b.acc_bp, u8::from(b.full_combo), b.bars);
+        }
+        for l in &self.extra {
+            let _ = writeln!(s, "{l}");
         }
         s
     }
 
-    /// Parses a profile. Unknown setting names are ignored (forward
-    /// compatibility); out-of-range values are clamped.
+    /// Parses a profile. Forward compatible within a version: unknown line
+    /// kinds, unknown setting names and offsets for unknown routes are kept
+    /// in `extra`; known kinds accept extra trailing fields (a newer build
+    /// appends, never reorders); out-of-range values are clamped.
     pub fn parse(text: &str) -> Result<Profile, ProfileError> {
         let mut lines = text.lines().enumerate().map(|(i, l)| (i + 1, l.trim())).filter(|(_, l)| !l.is_empty());
         let (_, head) = lines.next().ok_or(ProfileError::BadHeader)?;
@@ -402,30 +433,36 @@ impl Profile {
         }
         let mut p = Profile::default();
         for (ln, l) in lines {
-            let err = ProfileError::Syntax { line: ln };
+            let err = || ProfileError::Syntax { line: ln };
             let f: Vec<&str> = l.split_whitespace().collect();
             match f.as_slice() {
-                ["set", name, v] => {
-                    let v: i32 = v.parse().map_err(|_| ProfileError::Syntax { line: ln })?;
-                    if let Some(k) = Key::from_name(name) {
-                        p.settings.set(k, v);
-                    }
-                }
-                ["tutorial", v] => p.tutorial_done = *v == "1",
-                ["calibrated", v] => p.calibrated = *v == "1",
-                ["seen", id] => p.seen_unlocks.push((*id).to_string()),
-                ["route", r] => p.route = AudioRoute::from_key(r),
-                ["offsets", r, i, v] => {
-                    let clamp = |k: Key, x: &str| x.parse::<i32>().ok().map(|x| x.clamp(k.range().0, k.range().1));
-                    let (i, v) = (clamp(Key::InputOffset, i).ok_or(err)?, clamp(Key::VisualOffset, v).ok_or(ProfileError::Syntax { line: ln })?);
-                    // Unknown route names (from a newer build) are skipped.
-                    if let Some(r) = AudioRoute::from_key(r) {
-                        if !p.route_offsets.iter().any(|e| e.0 == r) {
-                            p.route_offsets.push((r, i, v));
+                ["set", name, v, ..] => {
+                    let v: i32 = v.parse().map_err(|_| err())?;
+                    match Key::from_name(name) {
+                        Some(k) => {
+                            p.settings.set(k, v);
                         }
+                        None => p.extra.push(l.to_string()),
                     }
                 }
-                ["best", id, diff, hash, score, acc, grade, fc, nf, plays, stars] => {
+                ["tutorial", v, ..] => p.tutorial_done = *v == "1",
+                ["calibrated", v, ..] => p.calibrated = *v == "1",
+                ["seen", id, ..] => p.seen_unlocks.push((*id).to_string()),
+                // An unknown live route is dropped: the host reports the route on start.
+                ["route", r, ..] => p.route = AudioRoute::from_key(r),
+                ["offsets", r, i, v, ..] => {
+                    let clamp = |k: Key, x: &str| x.parse::<i32>().ok().map(|x| x.clamp(k.range().0, k.range().1));
+                    let (i, v) = (clamp(Key::InputOffset, i).ok_or_else(err)?, clamp(Key::VisualOffset, v).ok_or_else(err)?);
+                    match AudioRoute::from_key(r) {
+                        Some(r) => {
+                            if !p.route_offsets.iter().any(|e| e.0 == r) {
+                                p.route_offsets.push((r, i, v));
+                            }
+                        }
+                        None => p.extra.push(l.to_string()),
+                    }
+                }
+                ["best", id, diff, hash, score, acc, grade, fc, nf, plays, stars, ..] => {
                     let r = (|| {
                         Some(Record {
                             difficulty: Difficulty::from_name(diff)?,
@@ -439,19 +476,24 @@ impl Profile {
                             stars: stars.parse::<u8>().ok()?.min(3),
                         })
                     })()
-                    .ok_or(err)?;
+                    .ok_or_else(err)?;
                     p.insert(id, r);
                 }
-                ["practice", id, diff, bar, acc, fc] => {
-                    let d = Difficulty::from_name(diff).ok_or(ProfileError::Syntax { line: ln })?;
-                    let bar: u32 = bar.parse().map_err(|_| ProfileError::Syntax { line: ln })?;
-                    let acc: u32 = acc.parse().map_err(|_| ProfileError::Syntax { line: ln })?;
-                    p.record_practice(id, d, bar, acc, *fc == "1");
+                ["practice", id, diff, bar, acc, fc, rest @ ..] => {
+                    let d = Difficulty::from_name(diff).ok_or_else(err)?;
+                    let bar: u32 = bar.parse().map_err(|_| err())?;
+                    let acc: u32 = acc.parse().map_err(|_| err())?;
+                    // No length: written before it was stored (see `PracticeBest::bars`).
+                    let bars: u32 = match rest.first() {
+                        Some(b) => b.parse().map_err(|_| err())?,
+                        None => 0,
+                    };
+                    p.record_practice(id, d, bar, bars, acc, *fc == "1");
                 }
-                // A line kind from a newer build is skipped (forward
-                // compatibility); a known kind with the wrong shape is an error.
-                [kind, ..] if !KNOWN_LINES.contains(kind) => {}
-                _ => return Err(err),
+                // A line kind from a newer build is kept for the next save; a
+                // known kind with too few fields is an error.
+                [kind, ..] if !KNOWN_LINES.contains(kind) => p.extra.push(l.to_string()),
+                _ => return Err(err()),
             }
         }
         Ok(p)
@@ -595,21 +637,31 @@ mod tests {
     #[test]
     fn practice_bests_merge_and_round_trip() {
         let mut p = Profile::default();
-        assert!(p.record_practice("undertow", Difficulty::Hard, 24, 9100, false), "first pass");
-        assert!(!p.record_practice("undertow", Difficulty::Hard, 24, 8800, false), "worse pass");
-        assert!(p.record_practice("undertow", Difficulty::Hard, 24, 8800, true), "first FC");
-        assert_eq!(p.practice_best("undertow", Difficulty::Hard, 24), Some((9100, true)), "best accuracy and any FC");
-        assert!(p.record_practice("undertow", Difficulty::Hard, 24, 9900, false));
-        assert!(p.record_practice("glasswork", Difficulty::Easy, 8, 12_000, true));
-        assert_eq!(p.practice_best("glasswork", Difficulty::Easy, 8), Some((10_000, true)), "clamped");
-        assert_eq!(p.practice_best("undertow", Difficulty::Expert, 24), None, "per difficulty");
-        assert_eq!(p.practice_best("undertow", Difficulty::Hard, 8), None, "per section");
+        assert!(p.record_practice("undertow", Difficulty::Hard, 24, 8, 9100, false), "first pass");
+        assert!(!p.record_practice("undertow", Difficulty::Hard, 24, 8, 8800, false), "worse pass");
+        assert!(p.record_practice("undertow", Difficulty::Hard, 24, 8, 8800, true), "first FC");
+        assert_eq!(p.practice_best("undertow", Difficulty::Hard, 24, 8), Some((9100, true)), "best accuracy and any FC");
+        assert!(p.record_practice("undertow", Difficulty::Hard, 24, 8, 9900, false));
+        assert!(p.record_practice("glasswork", Difficulty::Easy, 8, 16, 12_000, true));
+        assert_eq!(p.practice_best("glasswork", Difficulty::Easy, 8, 16), Some((10_000, true)), "clamped");
+        assert_eq!(p.practice_best("undertow", Difficulty::Expert, 24, 8), None, "per difficulty");
+        assert_eq!(p.practice_best("undertow", Difficulty::Hard, 8, 8), None, "per section");
+        assert_eq!(p.practice_best("undertow", Difficulty::Hard, 24, 16), None, "per section length");
         assert_eq!(p.practice[0].song, "glasswork", "sorted");
         assert_eq!(p.total_stars(), 0, "no stars");
         let q = Profile::parse(&p.to_text()).unwrap();
         assert_eq!(q, p);
-        assert_eq!(q.practice_best("undertow", Difficulty::Hard, 24), Some((9900, true)));
+        assert_eq!(q.practice_best("undertow", Difficulty::Hard, 24, 8), Some((9900, true)));
         assert_eq!(Profile::parse("pulsefire-profile 1\npractice x hard y 1 0"), Err(ProfileError::Syntax { line: 2 }));
+        assert_eq!(Profile::parse("pulsefire-profile 1\npractice x hard 4 1 0 z"), Err(ProfileError::Syntax { line: 2 }));
+        // A line without the length (written before it was stored) matches its
+        // start bar at any length, then takes the length of the next pass.
+        let mut q = Profile::parse("pulsefire-profile 1\npractice undertow hard 24 9000 0\n").unwrap();
+        assert_eq!(q.practice_best("undertow", Difficulty::Hard, 24, 12), Some((9000, false)));
+        assert!(!q.record_practice("undertow", Difficulty::Hard, 24, 12, 8000, false));
+        assert_eq!(q.practice[0].bars, 12);
+        assert_eq!(q.practice_best("undertow", Difficulty::Hard, 24, 8), None, "now keyed by its length");
+        assert_eq!(q.practice.len(), 1);
     }
 
     #[test]
@@ -627,6 +679,38 @@ mod tests {
         let p = Profile::parse("pulsefire-profile 1\ntutorial 1\nghost-trail glasswork 3 7\n").unwrap();
         assert!(p.tutorial_done);
         assert_eq!(Profile::parse("pulsefire-profile 1\ntutorial"), Err(ProfileError::Syntax { line: 2 }), "known kind, wrong shape");
+    }
+
+    /// A profile written by a newer build of the same version: its new line
+    /// kinds, settings and routes survive a load and save here, and known
+    /// kinds that gained trailing fields still load.
+    #[test]
+    fn newer_build_lines_survive_a_round_trip() {
+        let newer = "pulsefire-profile 1\n\
+            set music_pct 60 future\n\
+            set future_knob 5\n\
+            tutorial 1 extra\n\
+            ghost-trail glasswork 3 7\n\
+            offsets laser 1 2\n\
+            offsets wired 10 -3 99\n\
+            best glasswork hard 00000000deadbeef 900000 9612 S 1 0 4 3 newfield 7\n\
+            practice glasswork hard 16 9500 1 8 2.5\n";
+        let p = Profile::parse(newer).unwrap();
+        assert_eq!(p.settings.get(Key::MusicVolume), 60);
+        assert!(p.tutorial_done);
+        assert_eq!(p.route_offsets(AudioRoute::Wired), Some((10, -3)));
+        let r = p.record("glasswork", Difficulty::Hard).unwrap();
+        assert_eq!((r.score, r.acc_bp, r.stars, r.plays), (900_000, 9612, 3, 4));
+        assert_eq!(p.practice_best("glasswork", Difficulty::Hard, 16, 8), Some((9500, true)));
+        assert_eq!(p.extra, ["set future_knob 5", "ghost-trail glasswork 3 7", "offsets laser 1 2"]);
+        // Saved here, loaded again: the same profile, unknown lines once each.
+        let text = p.to_text();
+        assert!(text.ends_with("set future_knob 5\nghost-trail glasswork 3 7\noffsets laser 1 2\n"), "{text}");
+        let q = Profile::parse(&text).unwrap();
+        assert_eq!(q, p);
+        assert_eq!(Profile::parse(&q.to_text()).unwrap().extra.len(), 3, "no duplication over saves");
+        // Too few fields on a known kind is still corruption.
+        assert_eq!(Profile::parse("pulsefire-profile 1\nbest glasswork hard 0 1 2 S 1 0 4"), Err(ProfileError::Syntax { line: 2 }));
     }
 
     #[test]

@@ -1164,7 +1164,7 @@ impl FrontEnd {
         l.button(Act::Section, Rect::new(0.10, -0.305, 0.38, 0.1), sec, unlocked && !secs.is_empty(), sec_look);
         // The chosen section's best full-tempo pass, dim under the chip (no
         // stars, no word: it must stay clear of LOOP on the right).
-        if let Some((acc, fc)) = self.section.checked_sub(1).and_then(|i| secs.get(i)).and_then(|x| p.practice_best(s.id, self.difficulty, x.start_bar)) {
+        if let Some((acc, fc)) = self.section.checked_sub(1).and_then(|i| secs.get(i)).and_then(|x| p.practice_best(s.id, self.difficulty, x.start_bar, x.bars)) {
             let fc = if fc { " FC" } else { "" };
             l.label(format!("{}{fc}", pct(acc)), 0.10, -0.36, ui::SMALL_PX, Align::Centre, ui::DIM);
         }
@@ -2148,7 +2148,7 @@ mod tests {
         let secs = d.fe.sections(song);
         assert!(secs.len() >= 2, "song {song} has sections");
         let best = |d: &Driver| d.fe.layout().labels.iter().find(|l| l.text.contains('%') && (l.y + 0.36).abs() < 1e-6).map(|l| (l.text.clone(), l.colour));
-        d.fe.profile.record_practice(id, Difficulty::Normal, secs[1].start_bar, 9650, true);
+        d.fe.profile.record_practice(id, Difficulty::Normal, secs[1].start_bar, secs[1].bars, 9650, true);
         d.fe.dirty = true;
         d.frame(MenuInput::default());
         assert_eq!(best(&d), None, "nothing for the whole song");
@@ -2168,7 +2168,7 @@ mod tests {
         d.fe.dirty = true;
         d.frame(MenuInput::default());
         assert!(d.fe.route_prompt() && best(&d).is_some());
-        d.fe.profile.record_practice(id, Difficulty::Normal, secs[1].start_bar, 10_000, true);
+        d.fe.profile.record_practice(id, Difficulty::Normal, secs[1].start_bar, secs[1].bars, 10_000, true);
         d.fe.dirty = true;
         d.frame(MenuInput::default());
         assert_eq!(best(&d).unwrap().0, "100.00% FC");
