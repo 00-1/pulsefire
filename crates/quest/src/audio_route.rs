@@ -25,6 +25,17 @@ pub fn route_for_type(t: i32) -> AudioRoute {
     }
 }
 
+/// Whether the mixer's bass stage for small speakers runs, from
+/// `debug.pulsefire.speaker`: `on` = on the built-in speakers only, `all` =
+/// on every output, anything else = never.
+pub fn speaker_stage(property: &[u8], route: Option<AudioRoute>) -> bool {
+    match property {
+        b"on" => route == Some(AudioRoute::BuiltIn),
+        b"all" => true,
+        _ => false,
+    }
+}
+
 /// The desktop stand-in device has no route.
 #[cfg(all(not(target_os = "android"), feature = "xr-desktop"))]
 pub fn route_of_device(_: i32) -> Option<AudioRoute> {
@@ -92,6 +103,14 @@ fn device_type(device_id: i32) -> Result<Option<i32>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_speaker_stage_is_opt_in_and_for_built_in_speakers() {
+        for route in [None, Some(AudioRoute::BuiltIn), Some(AudioRoute::Bluetooth)] {
+            assert!(!speaker_stage(b"", route) && !speaker_stage(b"off", route) && speaker_stage(b"all", route));
+            assert_eq!(speaker_stage(b"on", route), route == Some(AudioRoute::BuiltIn));
+        }
+    }
 
     #[test]
     fn device_types_map_to_routes() {

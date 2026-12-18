@@ -21,7 +21,7 @@ use std::sync::Arc;
 
 /// Direct-form I biquad.
 #[derive(Clone, Copy)]
-struct Biquad {
+pub(crate) struct Biquad {
     b: [f64; 3],
     a: [f64; 2],
     x: [f64; 2],
@@ -44,7 +44,7 @@ impl Biquad {
     }
 
     /// RBJ cookbook high-pass, Q = 1/sqrt(2).
-    fn highpass(hz: f64) -> Self {
+    pub(crate) fn highpass(hz: f64) -> Self {
         let w = 2.0 * PI * hz / f64::from(RATE);
         let alpha = w.sin() / (2.0 * std::f64::consts::FRAC_1_SQRT_2);
         let c = w.cos();
@@ -54,7 +54,7 @@ impl Biquad {
     }
 
     #[inline]
-    fn run(&mut self, x: f64) -> f64 {
+    pub(crate) fn run(&mut self, x: f64) -> f64 {
         let y = self.b[0] * x + self.b[1] * self.x[0] + self.b[2] * self.x[1] - self.a[0] * self.y[0] - self.a[1] * self.y[1];
         self.x = [x, self.x[0]];
         self.y = [y, self.y[0]];
@@ -64,10 +64,10 @@ impl Biquad {
 
 /// BS.1770 K-weighting (pre-filter shelf + RLB high-pass), 48 kHz coefficients.
 #[derive(Clone, Copy)]
-struct KWeight([Biquad; 2]);
+pub(crate) struct KWeight([Biquad; 2]);
 
 impl KWeight {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         KWeight([
             Biquad::new([1.535_124_859_586_97, -2.691_696_189_406_38, 1.198_392_810_852_85], [-1.690_659_293_182_41, 0.732_480_774_215_85]),
             Biquad::new([1.0, -2.0, 1.0], [-1.990_047_454_833_98, 0.990_072_250_366_21]),
@@ -75,7 +75,7 @@ impl KWeight {
     }
 
     #[inline]
-    fn run(&mut self, x: f64) -> f64 {
+    pub(crate) fn run(&mut self, x: f64) -> f64 {
         let y = self.0[0].run(x);
         self.0[1].run(y)
     }
@@ -108,7 +108,7 @@ impl Split {
 }
 
 /// Streaming meter over interleaved stereo.
-struct Meter {
+pub(crate) struct Meter {
     k: [KWeight; 2],
     split: Split,
     /// K-weighted energy per 100 ms step (sum over both channels, mean per frame).

@@ -222,7 +222,9 @@ Closes: recentre (four lines), recentre on start (two lines plus the restart lin
 2. **Hits against the music.**
    - In a drop, do hits get lost (then raise them) or poke out (then lower Perfect 2 dB)?
    - Does the low Miss sweep read as a miss?
-   - On the speakers, is the bass missing? (Option: a speaker-route EQ.)
+   - **Speaker bass A/B.** On the built-in speakers, play a drop and switch while it plays (each takes effect within a second):
+     `adb shell setprop debug.pulsefire.speaker on`, then `... speaker off`. Logcat says `speaker stage: true` / `false`.
+     Is the kick easier to hear with it on? Does anything crackle, buzz or sound hollow, on or off? Which do you prefer?
    - These answers settle the §8 lines: SFX high-pass, tail lengths, Miss sweep, speaker EQ.
 3. **Colour.**
    - Does each song's arena read as distinct, and do the hand-coloured targets stay the brightest thing?

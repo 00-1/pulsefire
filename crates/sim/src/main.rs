@@ -13,6 +13,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 mod mix;
+mod speaker;
 mod qa;
 
 const RATE: u32 = 48_000;
@@ -44,6 +45,13 @@ fn per_song<T: Send>(f: impl Fn(SongSpec) -> T + Sync) -> Vec<T> {
 }
 
 fn main() {
+    // Only the speaker report, for tuning that stage.
+    if std::env::args().nth(1).as_deref() == Some("speaker") {
+        let mut report = String::new();
+        speaker::append(&mut report);
+        println!("{report}");
+        return;
+    }
     let out = std::path::PathBuf::from(std::env::args().nth(1).unwrap_or_else(|| "target/sim-out".into()));
     std::fs::create_dir_all(out.join("charts")).expect("create out dir");
     let mut report = String::new();
@@ -142,6 +150,7 @@ fn main() {
     });
     qa::append(&mut report);
     let level_failures = mix::append(&mut report);
+    speaker::append(&mut report);
     std::fs::write(out.join("report.md"), &report).expect("report");
     println!("{report}");
     if !level_failures.is_empty() {

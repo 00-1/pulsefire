@@ -1181,6 +1181,14 @@ unsafe fn run_vulkan(
             perf_at = Instant::now();
             let facts: Option<AudioFacts> = audio.as_ref().map(|a| a.facts());
             log::info!("{}", game.perf.tick(facts).log_line());
+            // Read every second, so the two can be compared while a song plays.
+            let want = crate::audio_route::speaker_stage(&debug_property(c"debug.pulsefire.speaker"), audio.as_ref().and_then(|a| a.route));
+            if let Some(a) = &audio {
+                if a.controls().speaker() != want {
+                    a.controls().set_speaker(want);
+                    log::info!("speaker stage: {want}");
+                }
+            }
             for (h, hand) in ["L", "R"].into_iter().enumerate() {
                 let stats = pcm.take_partial(h);
                 if stats.count > 0 {

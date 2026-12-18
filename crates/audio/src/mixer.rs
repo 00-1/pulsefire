@@ -1,8 +1,9 @@
 //! Real-time mixer: scheduled music + immediate feedback one-shots.
 
 use crate::queue::SfxQueue;
+use crate::speaker::SpeakerStage;
 use crate::synth::{midi_to_hz, Instr, Patch, Sfx, Voice, SFX_TAIL_SECS};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
 
 /// Lock-free controls written by gameplay/UI threads and read by the mixer
@@ -12,6 +13,7 @@ pub struct MixerControls {
     sfx_gain: AtomicU32,
     cutoff_hz: AtomicU32,
     sweep_ms: AtomicU32,
+    speaker: AtomicBool,
 }
 
 /// Cutoff at or above which the music low-pass is bypassed.
@@ -24,6 +26,7 @@ impl Default for MixerControls {
             sfx_gain: AtomicU32::new(1.0f32.to_bits()),
             cutoff_hz: AtomicU32::new(20_000.0f32.to_bits()),
             sweep_ms: AtomicU32::new(0f32.to_bits()),
+            speaker: AtomicBool::new(false),
         }
     }
 }
@@ -46,6 +49,13 @@ impl MixerControls {
     }
     pub fn open(&self, ms: f32) {
         self.set_music_lowpass(20_000.0, ms);
+    }
+    /// The bass stage for small speakers (see `speaker`); crossfades.
+    pub fn set_speaker(&self, on: bool) {
+        self.speaker.store(on, Ordering::Relaxed);
+    }
+    pub fn speaker(&self) -> bool {
+        self.speaker.load(Ordering::Relaxed)
     }
     fn get(a: &AtomicU32) -> f32 {
         f32::from_bits(a.load(Ordering::Relaxed))
@@ -149,13 +159,17 @@ pub struct Mixer {
     stream: i64,
     music: Box<[Voice]>,
     sfx: Box<[Voice]>,
-    sfx_hp: HighPass,
+    sfx_hp: Biquad2,
     drain_frames: usize,
     serial: u64,
     queue: Arc<SfxQueue>,
     send: Box<[f32]>,
     /// Scratch for the voices that dip under the kick.
     duck_bus: Box<[f32]>,
+    /// Kick and bass on their own, for `speaker` (unused while it is off).
+    kick_bus: Box<[f32]>,
+    bass_bus: Box<[f32]>,
+    speaker: SpeakerStage,
     /// Current dip (0 = none), and where the last kick is pushing it.
     duck: f32,
     duck_target: f32,
@@ -173,39 +187,51 @@ pub struct Mixer {
     pub stats: MixerStats,
 }
 
-/// Stereo 2nd-order Butterworth high-pass (RBJ biquad, transposed direct
-/// form II) for the SFX bus.
-struct HighPass {
+/// Stereo 2nd-order Butterworth high- or low-pass (RBJ biquad, transposed
+/// direct form II).
+pub(crate) struct Biquad2 {
     b: [f32; 3],
     a: [f32; 2],
     z: [[f32; 2]; 2],
 }
 
-impl HighPass {
-    fn new(fc: f32, rate: u32) -> Self {
+impl Biquad2 {
+    pub(crate) fn highpass(fc: f32, rate: u32) -> Self {
         let w = core::f32::consts::TAU * fc / rate as f32;
         let (sn, cs) = w.sin_cos();
         let alpha = sn / (2.0 * core::f32::consts::FRAC_1_SQRT_2);
         let a0 = 1.0 + alpha;
         let b0 = (1.0 + cs) / 2.0 / a0;
-        HighPass { b: [b0, -2.0 * b0, b0], a: [-2.0 * cs / a0, (1.0 - alpha) / a0], z: [[0.0; 2]; 2] }
+        Biquad2 { b: [b0, -2.0 * b0, b0], a: [-2.0 * cs / a0, (1.0 - alpha) / a0], z: [[0.0; 2]; 2] }
     }
 
-    fn reset(&mut self) {
+    pub(crate) fn lowpass(fc: f32, rate: u32) -> Self {
+        let w = core::f32::consts::TAU * fc / rate as f32;
+        let b0 = (1.0 - w.cos()) / 2.0 / (1.0 + w.sin() / (2.0 * core::f32::consts::FRAC_1_SQRT_2));
+        // Same poles as the high-pass, other zeros.
+        Biquad2 { b: [b0, 2.0 * b0, b0], ..Self::highpass(fc, rate) }
+    }
+
+    /// One sample of channel `c`.
+    #[inline]
+    pub(crate) fn run(&mut self, c: usize, x: f32) -> f32 {
+        let (b, a, z) = (self.b, self.a, &mut self.z[c]);
+        let y = b[0] * x + z[0];
+        z[0] = b[1] * x - a[0] * y + z[1];
+        z[1] = b[2] * x - a[1] * y;
+        y
+    }
+
+    pub(crate) fn reset(&mut self) {
         self.z = [[0.0; 2]; 2];
     }
 
     /// Filters interleaved stereo in place.
     #[inline]
     fn process(&mut self, buf: &mut [f32]) {
-        let (b, a) = (self.b, self.a);
         for fr in buf.chunks_exact_mut(2) {
-            for (x, z) in fr.iter_mut().zip(self.z.iter_mut()) {
-                let y = b[0] * *x + z[0];
-                z[0] = b[1] * *x - a[0] * y + z[1];
-                z[1] = b[2] * *x - a[1] * y;
-                *x = y;
-            }
+            fr[0] = self.run(0, fr[0]);
+            fr[1] = self.run(1, fr[1]);
         }
     }
 }
@@ -276,12 +302,15 @@ impl Mixer {
             stream: 0,
             music: vec![Voice::default(); MUSIC_VOICES].into_boxed_slice(),
             sfx: vec![Voice::default(); SFX_VOICES].into_boxed_slice(),
-            sfx_hp: HighPass::new(SFX_HIGHPASS_HZ, rate),
+            sfx_hp: Biquad2::highpass(SFX_HIGHPASS_HZ, rate),
             drain_frames: 0,
             serial: 0,
             queue,
             send: vec![0.0; 2 * MAX_CHUNK].into_boxed_slice(),
             duck_bus: vec![0.0; 2 * MAX_CHUNK].into_boxed_slice(),
+            kick_bus: vec![0.0; 2 * MAX_CHUNK].into_boxed_slice(),
+            bass_bus: vec![0.0; 2 * MAX_CHUNK].into_boxed_slice(),
+            speaker: SpeakerStage::new(rate),
             duck: 0.0,
             duck_target: 0.0,
             delay: Delay::new(rate),
@@ -339,6 +368,7 @@ impl Mixer {
         (self.duck, self.duck_target) = (0.0, 0.0);
         // The declick tail replaces the low-pass ringing out on its own.
         self.filter.st = [[0.0; 2]; 2];
+        self.speaker.reset();
         self.frame = frame;
         self.next = self.events.partition_point(|e| e.frame < frame);
         for v in self.music.iter_mut() {
@@ -499,6 +529,8 @@ impl Mixer {
         let c = &self.controls;
         self.filter.retarget(MixerControls::get(&c.cutoff_hz), MixerControls::get(&c.sweep_ms), self.rate);
         let (music_target, sfx_target) = (MixerControls::get(&c.music_gain), MixerControls::get(&c.sfx_gain));
+        self.speaker.set(c.speaker());
+        let split_low = self.speaker.active();
         let frames = (out.len() / 2) as i64;
         let mut pos = 0i64;
         if self.playing {
@@ -515,19 +547,41 @@ impl Mixer {
                     send.fill(0.0);
                     let bus = &mut self.duck_bus[..2 * n as usize];
                     bus.fill(0.0);
+                    let (kick, bass) = (&mut self.kick_bus[..2 * n as usize], &mut self.bass_bus[..2 * n as usize]);
+                    if split_low {
+                        kick.fill(0.0);
+                        bass.fill(0.0);
+                    }
                     for v in self.music.iter_mut().filter(|v| v.active) {
-                        let ducks = matches!(v.patch, Patch::Instr(i) if i.ducks());
-                        v.render_add_send(if ducks { &mut *bus } else { &mut *seg }, send, self.dt);
+                        let to = match v.patch {
+                            Patch::Instr(Instr::Kick | Instr::SubDrop) if split_low => &mut *kick,
+                            Patch::Instr(Instr::Bass | Instr::Reese) if split_low => &mut *bass,
+                            Patch::Instr(i) if i.ducks() => &mut *bus,
+                            _ => &mut *seg,
+                        };
+                        v.render_add_send(to, send, self.dt);
                     }
                     // 3 ms down, then back up; per sample, so any block size renders the same.
                     let (down, up) = (1.0 - (-self.dt / 0.003).exp(), (-self.dt / KICK_DUCK_SECS).exp());
-                    for (o, b) in seg.chunks_exact_mut(2).zip(bus.chunks_exact(2)) {
+                    for (i, (o, b)) in seg.chunks_exact_mut(2).zip(bus.chunks_exact(2)).enumerate() {
                         self.duck_target *= up;
                         self.duck += (self.duck_target - self.duck) * down;
                         o[0] += b[0] * (1.0 - self.duck);
                         o[1] += b[1] * (1.0 - self.duck);
+                        if split_low {
+                            for c in 0..2 {
+                                let low = &mut bass[2 * i + c];
+                                *low *= 1.0 - self.duck;
+                                o[c] += kick[2 * i + c] + *low;
+                            }
+                        }
                     }
                     self.delay.process(send, seg);
+                    if split_low {
+                        for ((o, k), b) in seg.chunks_exact_mut(2).zip(kick.chunks_exact(2)).zip(bass.chunks_exact(2)) {
+                            self.speaker.run(o, k, b);
+                        }
+                    }
                     if let Some((from, to)) = self.fade {
                         fade_music(seg, self.frame, from, to);
                     }
@@ -774,7 +828,7 @@ mod tests {
     /// Steady-state gain (dB) of the SFX bus high-pass for a sine at `hz`.
     fn highpass_gain_db(hz: f32) -> f32 {
         let rate = 48_000;
-        let mut hp = HighPass::new(SFX_HIGHPASS_HZ, rate);
+        let mut hp = Biquad2::highpass(SFX_HIGHPASS_HZ, rate);
         let mut buf: Vec<f32> = (0..2 * rate as usize).map(|i| (core::f32::consts::TAU * hz * (i / 2) as f32 / rate as f32).sin()).collect();
         hp.process(&mut buf);
         // Skip the first half second (settling); compare RMS with the input's.

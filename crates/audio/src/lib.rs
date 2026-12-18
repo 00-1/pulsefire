@@ -14,6 +14,7 @@ pub mod mixer;
 pub mod queue;
 pub mod rng;
 pub mod song;
+pub mod speaker;
 pub mod synth;
 pub mod wav;
 
