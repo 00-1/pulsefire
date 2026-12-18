@@ -198,8 +198,7 @@ unsafe fn run_vulkan(
         );
         has_ext && f.fragment_density_map == vk::TRUE && f.fragment_density_map_non_subsampled_images == vk::TRUE
     };
-    log::info!("foveation {}", if fdm { "on (fragment density map)" } else { "off" });
-    let device = {
+    let make_device = |fdm: bool| -> Res<ash::Device> {
         let mut mv = vk::PhysicalDeviceMultiviewFeatures { multiview: vk::TRUE, ..Default::default() };
         let mut fdm_features = vk::PhysicalDeviceFragmentDensityMapFeaturesEXT::default()
             .fragment_density_map(true)
@@ -219,8 +218,18 @@ unsafe fn run_vulkan(
             )
             .map_err(xe("xr create vk device"))?
             .map_err(|r| format!("vkCreateDevice: {:?}", vk::Result::from_raw(r)))?;
-        ash::Device::load(vk_instance.fp_v1_0(), vk::Device::from_raw(raw as _))
+        Ok(ash::Device::load(vk_instance.fp_v1_0(), vk::Device::from_raw(raw as _)))
     };
+    // The runtime adds its own device extensions; if ours clash, play unfoveated.
+    let (device, fdm) = match make_device(fdm) {
+        Ok(d) => (d, fdm),
+        Err(e) if fdm => {
+            log::warn!("device with fragment density map failed ({e}); retrying without foveation");
+            (make_device(false)?, false)
+        }
+        Err(e) => return Err(e),
+    };
+    log::info!("foveation {}", if fdm { "on (fragment density map)" } else { "off" });
     let queue = device.get_device_queue(qfi, 0);
 
     let (session, mut frame_wait, mut frame_stream) = instance
@@ -538,7 +547,17 @@ unsafe fn run_vulkan(
         }
 
         if swapchain.is_none() {
-            swapchain = Some(make_swapchain(instance, system, &session, &renderer, format)?);
+            swapchain = Some(match make_swapchain(instance, system, &session, &renderer, format) {
+                Ok(sc) => sc,
+                Err(e) if renderer.fdm => {
+                    // Nothing has been submitted yet, so the renderer can be swapped.
+                    log::warn!("foveated swapchain failed ({e}); rendering without foveation");
+                    let plain = Renderer::new(&vk_instance, &device, pdev, format, PIPELINE_DEPTH, false)?;
+                    std::mem::replace(&mut renderer, plain).destroy();
+                    make_swapchain(instance, system, &session, &renderer, format)?
+                }
+                Err(e) => return Err(e),
+            });
         }
         let sc = swapchain.as_mut().unwrap();
         if renderer.fdm {
