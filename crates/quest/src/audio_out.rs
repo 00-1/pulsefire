@@ -7,9 +7,16 @@
 //!   AAudio presentation timestamp (stream frame F presented at monotonic T)
 //!   and pairs it with the origin of the material being presented ->
 //!   `pulsefire_core::clock::Anchor`, tagged with the request generation.
+//! * Raw timestamps jitter (up to a burst, more on the shared path), so they
+//!   go through `pulsefire_core::clock::ClockFilter` before becoming the
+//!   anchor: judgement and target placement see a smooth, drift-tracking
+//!   mapping instead of per-frame noise.
+//! * Exclusive (MMAP) mode is requested first; if the device refuses it the
+//!   stream is reopened in shared mode rather than running silent.
 //! * Feedback one-shots go through the mixer's bounded SPSC queue; volumes
 //!   and the music low-pass through lock-free `MixerControls`.
 
+use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
 
@@ -20,7 +27,7 @@ use ndk::audio::{
 };
 use pulsefire_audio::mixer::MixerControls;
 use pulsefire_audio::{Mixer, SfxCmd, SfxQueue};
-use pulsefire_core::clock::Anchor;
+use pulsefire_core::clock::{Anchor, ClockFilter};
 
 /// Mixer rate. Quest's native output rate is 48 kHz; requesting it keeps
 /// AAudio on the MMAP fast path (a mismatched rate forces a resampler).
@@ -40,11 +47,24 @@ pub struct AudioOut {
     queue: Arc<SfxQueue>,
     transport: Arc<Transport>,
     controls: Arc<MixerControls>,
+    /// Smoothed presentation clock (game thread only).
+    clock: Cell<ClockFilter>,
 }
 
 impl AudioOut {
-    /// Open and start the stream (silent until a request arrives).
+    /// Open and start the stream (silent until a request arrives):
+    /// exclusive low-latency first, shared if that fails.
     pub fn open() -> Result<AudioOut, String> {
+        match Self::open_with(AudioSharingMode::Exclusive) {
+            Ok(a) => Ok(a),
+            Err(e) => {
+                log::warn!("AAudio exclusive stream failed ({e}); trying shared");
+                Self::open_with(AudioSharingMode::Shared)
+            }
+        }
+    }
+
+    fn open_with(sharing: AudioSharingMode) -> Result<AudioOut, String> {
         let queue = Arc::new(SfxQueue::new());
         let mixer = Mixer::new(RATE, queue.clone());
         let controls = mixer.controls();
@@ -61,7 +81,7 @@ impl AudioOut {
             .map_err(|e| format!("AAudio builder: {e:?}"))?
             .direction(AudioDirection::Output)
             .performance_mode(AudioPerformanceMode::LowLatency)
-            .sharing_mode(AudioSharingMode::Exclusive)
+            .sharing_mode(sharing)
             .usage(AudioUsage::Game)
             .content_type(AudioContentType::Music)
             .format(AudioFormat::PCM_Float)
@@ -104,7 +124,7 @@ impl AudioOut {
             return Err("AAudio stream incompatible with 48 kHz stereo float mixer".into());
         }
         stream.request_start().map_err(|e| format!("AAudio start: {e:?}"))?;
-        Ok(AudioOut { stream, shared, queue, transport, controls })
+        Ok(AudioOut { stream, shared, queue, transport, controls, clock: Cell::new(ClockFilter::default()) })
     }
 
     /// Post a transport request; returns its generation.
@@ -116,8 +136,9 @@ impl AudioOut {
         &self.controls
     }
 
-    /// Latest presentation anchor and the request generation whose material
-    /// is being presented. Callers must check advancement before scoring.
+    /// Latest (smoothed) presentation anchor and the request generation
+    /// whose material is being presented. Call once per frame: each call
+    /// feeds the newest raw timestamp to the clock filter.
     pub fn anchor(&self) -> Option<(Anchor, u32)> {
         if self.stream.state() != AudioStreamState::Started || self.disconnected() {
             return None;
@@ -126,11 +147,11 @@ impl AudioOut {
         if ts.frame_position <= 0 {
             return None;
         }
+        let mut clock = self.clock.get();
+        clock.update(self.shared.epoch, RATE, ts.frame_position, ts.time_nanoseconds);
+        self.clock.set(clock);
         let o = self.transport.origin_at(ts.frame_position)?;
-        Some((
-            Anchor { epoch: self.shared.epoch, frame: ts.frame_position, ns: ts.time_nanoseconds, origin: o.origin, rate: RATE },
-            o.gen,
-        ))
+        Some((clock.anchor(o.origin)?, o.gen))
     }
 
     /// Queue a feedback one-shot. Returns false if the queue was full (counted).
@@ -156,13 +177,19 @@ impl AudioOut {
                 let ahead = (written - ts.frame_position) as f64 / RATE as f64 * 1e3;
                 ahead - (now - ts.time_nanoseconds) as f64 / 1e6
             });
+        let clock = self.clock.get();
         format!(
-            "audio state {:?} xruns {} buffer {} sfx dropped {} output latency ~{}",
+            "audio state {:?} {:?} xruns {} buffer {} sfx dropped {} output latency ~{} | clock resid max {:.2}ms resets {} rejected {} stale {}",
             self.stream.state(),
+            self.stream.sharing_mode(),
             self.stream.x_run_count(),
             self.stream.buffer_size_in_frames(),
             self.queue.dropped(),
-            latency_ms.map(|l| format!("{l:.1}ms")).unwrap_or_else(|| "n/a".into())
+            latency_ms.map(|l| format!("{l:.1}ms")).unwrap_or_else(|| "n/a".into()),
+            clock.max_residual_ns as f64 / 1e6,
+            clock.resets,
+            clock.rejected,
+            clock.stale,
         )
     }
 }

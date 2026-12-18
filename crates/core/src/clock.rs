@@ -82,6 +82,145 @@ impl AnchorMonitor {
     }
 }
 
+/// What [`ClockFilter::update`] did with a raw timestamp.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClockUpdate {
+    /// First sample, epoch or rate change, frames went backwards, or a
+    /// sustained jump: the model was re-seeded from this sample.
+    Reset,
+    /// Accepted; `residual_ns` = sample time minus the model's prediction.
+    Ok { residual_ns: i64 },
+    /// Frame position has not advanced since the last accepted sample.
+    Stale,
+    /// Isolated outlier, ignored (a run of them causes a `Reset`).
+    Outlier { residual_ns: i64 },
+}
+
+/// Smooths raw audio presentation timestamps ("stream frame F was presented
+/// at monotonic T") into a stable stream-frame <-> monotonic mapping.
+///
+/// Raw AAudio timestamps jitter by up to a burst (and by much more on the
+/// shared, non-MMAP path). Both shot judgement and target placement read
+/// song frames through the anchor, so that jitter would turn into timing
+/// noise and visible stutter. The model keeps the nominal sample rate as
+/// its slope and tracks a time correction with a small gain and a per-update
+/// slew limit, so drift (ppm-level clock mismatch) is followed while output
+/// never jumps by more than `max_slew_ns` per update. Samples whose frame
+/// has not advanced are ignored; isolated samples far from the model are
+/// rejected; `reset_after` consecutive ones re-seed the model (route change,
+/// stream restart inside the same epoch). Copy and allocation-free.
+#[derive(Clone, Copy, Debug)]
+pub struct ClockFilter {
+    epoch: u32,
+    rate: u32,
+    seeded: bool,
+    base_frame: i64,
+    base_ns: i64,
+    /// Correction added to the nominal-slope prediction, ns.
+    corr_ns: f64,
+    last_frame: i64,
+    outliers: u32,
+    pub gain: f64,
+    pub max_slew_ns: f64,
+    /// |residual| above this is an outlier.
+    pub outlier_ns: i64,
+    /// Consecutive outliers that force a reset.
+    pub reset_after: u32,
+    /// Statistics since construction.
+    pub resets: u32,
+    pub rejected: u32,
+    pub stale: u32,
+    /// Largest |residual| of an accepted sample since the last reset, ns.
+    pub max_residual_ns: i64,
+}
+
+impl Default for ClockFilter {
+    fn default() -> Self {
+        ClockFilter {
+            epoch: 0,
+            rate: 0,
+            seeded: false,
+            base_frame: 0,
+            base_ns: 0,
+            corr_ns: 0.0,
+            last_frame: 0,
+            outliers: 0,
+            gain: 0.04,
+            max_slew_ns: 150_000.0,
+            outlier_ns: 12_000_000,
+            reset_after: 4,
+            resets: 0,
+            rejected: 0,
+            stale: 0,
+            max_residual_ns: 0,
+        }
+    }
+}
+
+impl ClockFilter {
+    fn predict_ns(&self, frame: i64) -> f64 {
+        let df = (frame - self.base_frame) as f64;
+        self.base_ns as f64 + self.corr_ns + df * 1e9 / f64::from(self.rate)
+    }
+
+    fn seed(&mut self, epoch: u32, rate: u32, frame: i64, ns: i64) {
+        *self = ClockFilter {
+            epoch,
+            rate,
+            seeded: true,
+            base_frame: frame,
+            base_ns: ns,
+            corr_ns: 0.0,
+            last_frame: frame,
+            outliers: 0,
+            resets: self.resets + 1,
+            max_residual_ns: 0,
+            ..*self
+        };
+    }
+
+    /// Feed one raw timestamp of stream `epoch` at `rate` Hz.
+    pub fn update(&mut self, epoch: u32, rate: u32, frame: i64, ns: i64) -> ClockUpdate {
+        assert!(rate > 0);
+        if !self.seeded || epoch != self.epoch || rate != self.rate || frame < self.last_frame {
+            self.seed(epoch, rate, frame, ns);
+            return ClockUpdate::Reset;
+        }
+        if frame == self.last_frame {
+            self.stale += 1;
+            return ClockUpdate::Stale;
+        }
+        let residual = ns as f64 - self.predict_ns(frame);
+        let residual_ns = residual.round() as i64;
+        if residual_ns.abs() > self.outlier_ns {
+            self.outliers += 1;
+            if self.outliers >= self.reset_after {
+                self.seed(epoch, rate, frame, ns);
+                return ClockUpdate::Reset;
+            }
+            self.rejected += 1;
+            return ClockUpdate::Outlier { residual_ns };
+        }
+        self.outliers = 0;
+        self.last_frame = frame;
+        self.max_residual_ns = self.max_residual_ns.max(residual_ns.abs());
+        self.corr_ns += (residual * self.gain).clamp(-self.max_slew_ns, self.max_slew_ns);
+        ClockUpdate::Ok { residual_ns }
+    }
+
+    /// The smoothed mapping as an [`Anchor`] with song origin `origin`, or
+    /// None before the first sample.
+    pub fn anchor(&self, origin: i64) -> Option<Anchor> {
+        self.seeded.then(|| Anchor {
+            epoch: self.epoch,
+            frame: self.base_frame,
+            ns: self.base_ns + self.corr_ns.round() as i64,
+            origin,
+            rate: self.rate,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -122,5 +261,114 @@ mod tests {
         assert_eq!(m.update(c, 48), AnchorUpdate::Discontinuity { residual: 480 });
         let d = Anchor { epoch: 1, ..c };
         assert!(matches!(m.update(d, 48), AnchorUpdate::Discontinuity { .. }));
+    }
+    /// Deterministic noise in [-1, 1).
+    fn noise(i: u64) -> f64 {
+        let mut x = i.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0x1234_5678;
+        x ^= x >> 29;
+        x = x.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        x ^= x >> 32;
+        (x >> 11) as f64 / (1u64 << 52) as f64 - 1.0
+    }
+
+    const RATE: u32 = 48_000;
+    const T0: i64 = 5_000_000_000;
+
+    /// True presentation time of stream frame `f` with clock skew `ppm`.
+    fn true_ns(f: i64, ppm: f64) -> i64 {
+        T0 + (f as f64 * 1e9 / f64::from(RATE) * (1.0 + ppm * 1e-6)).round() as i64
+    }
+
+    /// Error, in ns, of the filtered mapping at stream frame `f`.
+    fn err_ns(fl: &ClockFilter, f: i64, ppm: f64) -> i64 {
+        let a = fl.anchor(0).unwrap();
+        a.ns_for_song_frame(f) - true_ns(f, ppm)
+    }
+
+    #[test]
+    fn filter_smooths_jitter_and_limits_slew() {
+        // 90 Hz polling, a new timestamp per poll, +-1.5 ms jitter.
+        let mut fl = ClockFilter::default();
+        let mut prev: Option<i64> = None;
+        let mut worst = 0i64;
+        for i in 0..90 * 60u64 {
+            let f = 192 + i as i64 * 533;
+            let ns = true_ns(f, 0.0) + (noise(i) * 1.5e6) as i64;
+            fl.update(1, RATE, f, ns);
+            let a = fl.anchor(0).unwrap();
+            if let Some(p) = prev {
+                assert!((a.ns - p).abs() <= 150_001, "output moved {} ns in one update", a.ns - p);
+            }
+            prev = Some(a.ns);
+            if i > 90 * 5 {
+                worst = worst.max(err_ns(&fl, f, 0.0).abs());
+            }
+        }
+        // Raw error is up to 1.5 ms; filtered stays well under half of it.
+        assert!(worst < 600_000, "worst filtered error {worst} ns");
+        assert_eq!(fl.resets, 1);
+        assert_eq!(fl.rejected, 0);
+    }
+
+    #[test]
+    fn filter_tracks_drift_and_bursty_shared_mode_timestamps() {
+        // Shared-mode style, 120 Hz polls: the timestamp only moves every 10 ms burst, the
+        // time is reported late by 0..4 ms, and clocks disagree by 120 ppm.
+        let ppm = 120.0;
+        let mut fl = ClockFilter::default();
+        let mut worst = 0i64;
+        for i in 0..120 * 150u64 {
+            let poll_f = 96 + i as i64 * 400;
+            let f = poll_f - poll_f % 480; // last completed burst
+            let ns = true_ns(f, ppm) + ((noise(i / 2) + 1.0) * 2.0e6) as i64;
+            fl.update(3, RATE, f, ns);
+            if i > 120 * 10 {
+                worst = worst.max((err_ns(&fl, poll_f, ppm) - 2_000_000).abs());
+            }
+        }
+        // 120 ppm alone would be 18 ms over 150 s; the mean 2 ms lateness
+        // bias is a constant the calibrated offset absorbs.
+        assert!(worst < 1_000_000, "worst error vs biased truth {worst} ns");
+        assert!(fl.stale > 0);
+        assert_eq!(fl.resets, 1);
+    }
+
+    #[test]
+    fn filter_ignores_stale_rejects_spikes_and_resets_on_jumps() {
+        let mut fl = ClockFilter::default();
+        assert_eq!(fl.update(1, RATE, 4800, true_ns(4800, 0.0)), ClockUpdate::Reset);
+        let a0 = fl.anchor(7).unwrap();
+        assert_eq!(a0.origin, 7);
+        // Same frame again (no new presentation): ignored.
+        assert_eq!(fl.update(1, RATE, 4800, true_ns(4800, 0.0) + 3_000_000), ClockUpdate::Stale);
+        assert_eq!(fl.anchor(7), Some(a0));
+        // One 40 ms spike: rejected, mapping unchanged.
+        assert!(matches!(fl.update(1, RATE, 9600, true_ns(9600, 0.0) + 40_000_000), ClockUpdate::Outlier { .. }));
+        assert_eq!(fl.anchor(7), Some(a0));
+        assert!(matches!(fl.update(1, RATE, 9600, true_ns(9600, 0.0)), ClockUpdate::Ok { residual_ns: 0 }));
+        // A sustained 80 ms jump (route change): re-seeded after 4 samples.
+        let mut last = ClockUpdate::Stale;
+        for k in 0..4 {
+            let f = 14_400 + k * 480;
+            last = fl.update(1, RATE, f, true_ns(f, 0.0) + 80_000_000);
+        }
+        assert_eq!(last, ClockUpdate::Reset);
+        assert_eq!(err_ns(&fl, 20_000, 0.0), 80_000_000);
+        // Frames going backwards or a new epoch also re-seed.
+        assert_eq!(fl.update(1, RATE, 100, true_ns(100, 0.0)), ClockUpdate::Reset);
+        assert_eq!(fl.update(2, RATE, 200, true_ns(200, 0.0)), ClockUpdate::Reset);
+        assert_eq!(fl.anchor(0).unwrap().epoch, 2);
+        assert_eq!(fl.resets, 4);
+        assert_eq!(fl.rejected, 4);
+    }
+
+    #[test]
+    fn filter_anchor_maps_like_a_raw_anchor() {
+        let mut fl = ClockFilter::default();
+        assert_eq!(fl.anchor(0), None);
+        fl.update(1, RATE, 960, 20_000_000);
+        let a = fl.anchor(960).unwrap();
+        assert_eq!(a.song_frame(20_000_000), 0);
+        assert_eq!(a.song_frame(30_000_000), 480);
     }
 }
