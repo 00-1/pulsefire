@@ -13,7 +13,6 @@
 - [ ] Owner headset pass on comfort settings: SEATED MODE grid (±24° yaw, ±14° pitch) reach from a chair, NOTE SPEED x0.80–x1.30 readability, REDUCE MOTION calm enough, early/late ms readout placement (between combo and multiplier under the score).
 - [ ] Owner headset pass on menus: readability of 5×7 text at 2.3 m, panel height/distance, pointer jitter, hover/select haptics.
 - [ ] **Quest device check (owner)** — sideload the CI APK, capture `adb logcat -s pulsefire` for 2 min of play: runtime/refresh/AAudio lines, frame stats, tap-vs-beat median/MAD, edge->display estimate. Note anything that looks wrong (orientation, scale, colours, audio pitch).
-- [ ] Profile audio callback tails under simultaneous SFX refill and music load. Verify no schedule destruction on the callback thread.
 - [ ] Quest Vulkan cleanup — own partial allocations and destroy handles on setup and frame errors. Test failed submit, loss and Activity recreation.
 - [ ] Quest profiling — move swapchain setup before first frame wait, compare cold and steady 90 Hz pacing, verify tracking recovery and held triggers across pause on device.
 - [ ] Owner listening pass: play the WAVs in the CI `sim-out` artifact (Glasswork, Ember Relay, Parallax Engine) and the `.pfc` charts; note mix/level/timbre problems. Nobody has listened to the music yet.
@@ -28,6 +27,7 @@
 - [ ] Claude worker 1 (2026-12-18 15:30) — Quest screenshot harness frames for title/song select/results/settings/calibration/pause (drive `App` through the real renderer). Touches bin/screenshot.rs (+ small test hooks in app.rs).
 - [ ] Astra (2026-12-18 13:00) — Research and implement exact eight-bar Drop loops for song previews.
 - [ ] Claude worker 2 (2026-12-18) — Replay ghost hands: `.pfr` v3 pose track (both hands every 20 ms, quantised), interpolated ghost blasters/lasers while watching. Touches core/replay.rs, quest game.rs/app.rs.
+- [ ] Claude worker 5 (2026-12-18 16:15) — Audio callback real-time audit: counting-allocator test proves `Deck::render` never allocates or frees (loads, previews, loops, SFX bursts while the game drops its schedule handles), `Transport` retires replaced schedules on the game thread, worst-case callback time under SFX refill + song load. Touches transport.rs, audio mixer (accessor only), a new quest integration test.
 - [ ] Claude worker 6 (2026-12-18 15:15) — Calibration step 3 (8 Pulse targets from `calibration::verify_chart`, mean error, 2 ms nudge) and per-audio-route offsets (`RouteOffsets`) with a route-change prompt. Touches game/calib.rs, the calibrate screens in game/menu.rs, profile route offsets, quest audio route detection.
 ## Done
 - [x] Claude worker 1 (2026-12-18) — Replays: best run per chart saved as `replays/<song>-<diff>.pfr` (atomic, per-file ordered, off the XR thread); REPLAY on results (last run) and on song select (saved best of the selected chart); watch feeds the recorded inputs through a fresh `Play` on the audio clock (bit-exact outcomes), any trigger/B/menu stops. CI-verified only.
