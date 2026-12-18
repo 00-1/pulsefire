@@ -282,8 +282,9 @@ pub fn record_result(p: &mut Profile, songs: &[SongInfo], r: &RunResult) -> Prog
             // separately from best score (GAME_DESIGN §7), whichever run
             // scored more: a higher score at a lower grade (x8 streak of
             // Goods) must not lower the grade or re-lock Expert, and a
-            // better grade at a lower score must still raise it.
-            let keep = new_real && old_real;
+            // better grade at a lower score must still raise it. The same
+            // holds between two flagged (NF or assisted) clears.
+            let keep = r.cleared() && old.grade != Grade::F && new_real == old_real;
             if better {
                 new_best = true;
                 old.chart_hash = r.chart_hash;
@@ -396,6 +397,27 @@ pub(crate) mod tests {
         assert!(c.expert_unlocked);
         assert_eq!(c.tracers_unlocked, vec![1]);
         assert_eq!(p.seen_unlocks, vec!["lantern-drift".to_string()]);
+    }
+
+    #[test]
+    fn flagged_clears_keep_best_grade_and_accuracy_apart_from_score() {
+        let songs = songs();
+        let mut p = Profile::default();
+        let mut a = run(1, Difficulty::Normal, Grade::A, 800_000, true);
+        a.acc_bp = 9_500;
+        record_result(&mut p, &songs, &a);
+        // A higher-scoring No-Fail clear at a lower grade: new best score, grade and accuracy stay.
+        let mut c = run(1, Difficulty::Normal, Grade::C, 850_000, true);
+        c.acc_bp = 8_000;
+        assert!(record_result(&mut p, &songs, &c).new_best);
+        let r = p.record("glasswork", Difficulty::Normal).unwrap();
+        assert_eq!((r.score, r.grade, r.acc_bp), (850_000, Grade::A, 9_500));
+        // A better grade at a lower score still raises it.
+        let mut s = run(1, Difficulty::Normal, Grade::S, 700_000, true);
+        s.acc_bp = 9_800;
+        assert!(!record_result(&mut p, &songs, &s).new_best);
+        let r = p.record("glasswork", Difficulty::Normal).unwrap();
+        assert_eq!((r.score, r.grade, r.acc_bp), (850_000, Grade::S, 9_800));
     }
 
     #[test]
