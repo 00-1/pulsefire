@@ -50,6 +50,7 @@
 - [ ] Owner/dev on device (review #4, suspicion): after a forced underrun, compare AAudio `getFramesWritten` with `mixer.stream_frame()`; if they diverge, stamps should use the stream's frames-written counter.
 - [ ] Frame thread, low priority (only if Quest perf lines show frame spikes at starts or section wraps): `Play::reset(chart)` that reuses the judge/replay/effect buffers instead of a fresh `Play::with_arena` (40 allocations + judge setup per start/restart/wrap). Also the XR host loop outside `App::frame` still allocates ~2-3 small Vecs per frame inside the `openxr` crate (`locate_views` returns a Vec; `sync_actions` and `FrameStream::end` collect); replace with `xr::sys` calls only if allocator stalls show on device.
 ## In progress
+- [ ] Claude worker 3 2026-12-18 — GDD gap fixes: shorten prose-like menu/calibration text (owner minimal-text rule), tutorial L/R overlay in the HAND COLOURS set, targets dissolve on fail (§4), DOMINANT HAND sets the default menu pointer (§7).
 - [ ] Claude worker 4 2026-12-18 — XR host loop per-frame allocations: `locate_views`, `sync_actions`, `FrameStream::end` via `xr::sys` with preallocated storage (frame thread, responsiveness).
 - [ ] Astra 2026-12-18 15:20 — Review through 88a449c and fix priority regressions.
 - [ ] Claude worker 5 2026-12-18 — Objective mix pass on the rendered songs (nobody has listened): per-song loudness (LUFS-style), peaks/clipping, clicks, spectral balance, section level jumps; level-match songs and fix what it finds.
