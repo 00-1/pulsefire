@@ -217,7 +217,7 @@ impl SongBank {
         let mut q = self.queue.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(pos) = q.iter().position(|&j| j == (i, 100)) {
             q.remove(pos);
-            q.push_front(i);
+            q.push_front((i, 100));
         }
     }
 
