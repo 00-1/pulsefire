@@ -551,7 +551,8 @@ unsafe fn run_vulkan(
     let mut meta: Option<MetaMetrics> = None;
     let mut hands = hands;
     // Experiment, off by default: the poll thread owns input when it runs.
-    let mut poller = input_poll::period_ms(&debug_property(c"debug.pulsefire.input")).and_then(|ms| InputPoller::spawn(&session, &hands, ms));
+    let poll_ms = input_poll::period_ms(&debug_property(c"debug.pulsefire.input"));
+    let mut poller: Option<InputPoller> = None;
     // Hands whose shot this frame already clicked on the poll thread.
     let mut early = [false; 2];
     let mut xr_to_mono: Option<i64> = None;
@@ -647,6 +648,7 @@ unsafe fn run_vulkan(
                     match lc.session(state) {
                         SessionAction::Begin => {
                             session.begin(VIEW_TYPE).map_err(xe("session begin"))?;
+                            poller = poll_ms.and_then(|ms| InputPoller::spawn(&session, &hands, ms));
                             if avail.fb_display_refresh_rate {
                                 set_refresh_rate(&session, game.fe.profile.settings.get(Key::RefreshRate) as f32);
                             }
@@ -657,6 +659,8 @@ unsafe fn run_vulkan(
                             }
                         }
                         SessionAction::End => {
+                            // Join any in-flight action read before ending the session.
+                            drop(poller.take());
                             session.end().map_err(xe("session end"))?;
                             // A pending recentre must wait for views from the next session.
                             recentre.session_ended();
@@ -762,10 +766,6 @@ unsafe fn run_vulkan(
             game.suspend(&mut host);
         }
         if !lc.running() {
-            if let Some(p) = &poller {
-                // No frames to set this: stop syncing a session that is not running.
-                lock(&p.state.shared).configure(input_poll::Config::default(), true, 0, 0);
-            }
             continue;
         }
 
