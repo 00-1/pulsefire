@@ -9,11 +9,13 @@ pub mod clock;
 pub mod geom;
 pub mod input;
 pub mod judge;
+pub mod replay;
 pub mod score;
 pub mod sha256;
 pub mod tempo;
 
-pub use chart::{Chart, ChartError, Hand, Note, NoteKind};
-pub use judge::{Judge, Judgement, Outcome, Shot, Windows};
+pub use chart::{Chart, ChartError, Hand, Note, NoteKind, Shape};
+pub use judge::{Input, InputKind, Judge, Judgement, Outcome, Part, Shot, Windows};
+pub use replay::Replay;
 pub use score::{Grade, ScoreState};
 pub use tempo::TempoMap;

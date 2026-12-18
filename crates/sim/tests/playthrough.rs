@@ -1,6 +1,8 @@
 use pulsefire_audio::song::{Song, CATALOGUE};
 use pulsefire_core::chart::Difficulty;
-use pulsefire_core::judge::Judgement;
+use pulsefire_core::judge::{Arena, Judge, Judgement, Part};
+use pulsefire_core::replay::Replay;
+use pulsefire_core::score::max_score_for;
 use pulsefire_core::score::Grade;
 use pulsefire_sim::{play, Bot};
 
@@ -11,8 +13,12 @@ fn perfect_bot_gets_s_plus_everywhere() {
         for d in Difficulty::ALL {
             let chart = song.chart(d);
             let p = play(&chart, Bot::PERFECT, 48_000, 90, 0);
-            let real = chart.notes.iter().filter(|n| n.kind != pulsefire_core::NoteKind::Mine).count() as u32;
+            let judge = Judge::new(&chart, 48_000, Arena::default());
+            let perfect = judge.perfect_outcomes();
+            let real = perfect.iter().filter(|o| !matches!(o.part, Part::Tick(_))).count() as u32;
             assert_eq!(p.score.perfect, real, "{} {:?}: {:?}", spec.id, d, p.score);
+            assert_eq!(p.score.ticks_dropped + p.score.holds_broken, 0, "{} {:?}", spec.id, d);
+            assert_eq!(p.score.score, max_score_for(&judge, d), "{} {:?}", spec.id, d);
             assert_eq!(p.score.grade(), Grade::SPlus, "{} {:?}", spec.id, d);
             assert_eq!(p.score.stray, 0);
         }
@@ -70,5 +76,25 @@ fn full_outcome_sequence_with_misses_is_independent_of_polling() {
             assert_eq!(seq(&p), seq(&reference), "{} at {hz} Hz, {delay} ms", spec.id);
             assert_eq!((p.score.score, p.score.max_combo), (reference.score.score, reference.score.max_combo));
         }
+    }
+}
+
+#[test]
+fn replays_reproduce_live_play_bit_for_bit() {
+    // Record live play at an uneven sync cadence with delivery delay, write
+    // the .pfr bytes, read them back and replay: identical outcome sequence
+    // and identical score state, down to float bits.
+    for (spec, d, bot) in [(CATALOGUE[0], Difficulty::Normal, Bot::GOOD), (CATALOGUE[4], Difficulty::Hard, Bot::NOVICE), (CATALOGUE[7], Difficulty::Expert, Bot::GOOD)] {
+        let chart = Song::generate(spec).chart(d);
+        let live = play(&chart, bot, 48_000, 72, 23);
+        let bytes = live.replay.to_bytes();
+        let back = Replay::from_bytes(&bytes).unwrap();
+        assert_eq!(back, live.replay);
+        let (score, outcomes) = back.play_back(&chart).unwrap();
+        assert_eq!(outcomes, live.outcomes, "{} {:?}", spec.id, d);
+        let key = |s: &pulsefire_core::ScoreState| {
+            (s.score, s.combo, s.max_combo, s.perfect, s.great, s.good, s.miss, s.ticks_held, s.holds_broken, s.health.to_bits(), s.accuracy().to_bits())
+        };
+        assert_eq!(key(&score), key(&live.score), "{} {:?}", spec.id, d);
     }
 }

@@ -1,7 +1,7 @@
 //! Score, combo, multiplier, health and grades (docs/GAME_DESIGN.md §4).
 
 use crate::chart::Difficulty;
-use crate::judge::{Judgement, Outcome};
+use crate::judge::{Judgement, Outcome, Part};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Grade {
@@ -29,7 +29,9 @@ impl Grade {
     }
 }
 
-/// Multiplier tier for a combo count: x1 0-9, x2 10-29, x4 30-59, x8 60+.
+/// Multiplier tier for a streak count: x1 0-9, x2 10-29, x4 30-59, x8 60+.
+/// The streak counts consecutive successful notes (taps, heads, Twins)
+/// since the last combo reset; pips and hold ticks do not advance it.
 pub fn multiplier_for(combo: u32) -> u32 {
     match combo {
         0..=9 => 1,
@@ -47,6 +49,21 @@ fn base_points(j: Judgement) -> u32 {
         _ => 0,
     }
 }
+
+/// Burst pip points (GAME_DESIGN §4).
+fn pip_points(j: Judgement) -> u32 {
+    match j {
+        Judgement::Perfect => 100,
+        Judgement::Great => 70,
+        Judgement::Good => 35,
+        _ => 0,
+    }
+}
+
+/// Points per held hold tick.
+pub const TICK_POINTS: u32 = 20;
+/// Pips and broken holds move health by this fraction of a note's delta.
+pub const MINOR_HEALTH_SCALE: f32 = 0.5;
 
 fn accuracy_weight(j: Judgement) -> Option<f64> {
     match j {
@@ -95,6 +112,11 @@ pub struct ScoreState {
     pub mine_hit: u32,
     pub mine_passed: u32,
     pub stray: u32,
+    pub ticks_held: u32,
+    pub ticks_dropped: u32,
+    pub holds_broken: u32,
+    /// Consecutive successful notes since the last reset (drives the multiplier).
+    pub streak: u32,
     /// 0..=100. Reaching 0 fails the song unless `no_fail` (then clamped at 1).
     pub health: f32,
     pub no_fail: bool,
@@ -120,6 +142,10 @@ impl ScoreState {
             mine_hit: 0,
             mine_passed: 0,
             stray: 0,
+            ticks_held: 0,
+            ticks_dropped: 0,
+            holds_broken: 0,
+            streak: 0,
             health: HEALTH_START,
             no_fail,
             failed: false,
@@ -132,43 +158,84 @@ impl ScoreState {
     }
 
     pub fn multiplier(&self) -> u32 {
-        multiplier_for(self.combo)
+        multiplier_for(self.streak)
     }
 
     /// Apply one outcome. Returns true if this outcome crossed into a new
     /// multiplier tier (for the milestone accent sound / visual).
     pub fn apply(&mut self, o: &Outcome) -> bool {
         let j = o.judgement;
-        match j {
-            Judgement::Perfect => self.perfect += 1,
-            Judgement::Great => self.great += 1,
-            Judgement::Good => self.good += 1,
-            Judgement::Miss => self.miss += 1,
-            Judgement::MineHit => self.mine_hit += 1,
-            Judgement::MinePassed => self.mine_passed += 1,
-            Judgement::Stray => self.stray += 1,
-        }
+        // (points, advances streak, accuracy weight, health scale)
+        let (pts, streak, acc, health) = match o.part {
+            Part::TwinHalf => return false,
+            Part::Note => {
+                match j {
+                    Judgement::Perfect => self.perfect += 1,
+                    Judgement::Great => self.great += 1,
+                    Judgement::Good => self.good += 1,
+                    Judgement::Miss => self.miss += 1,
+                    Judgement::MineHit => self.mine_hit += 1,
+                    Judgement::MinePassed => self.mine_passed += 1,
+                    Judgement::Stray => self.stray += 1,
+                }
+                (base_points(j), true, accuracy_weight(j), 1.0)
+            }
+            Part::Pip(_) => {
+                match j {
+                    Judgement::Perfect => self.perfect += 1,
+                    Judgement::Great => self.great += 1,
+                    Judgement::Good => self.good += 1,
+                    _ => self.miss += 1,
+                }
+                (pip_points(j), false, accuracy_weight(j), MINOR_HEALTH_SCALE)
+            }
+            Part::Tick(_) => {
+                let held = j == Judgement::Perfect;
+                if held {
+                    self.ticks_held += 1;
+                } else {
+                    self.ticks_dropped += 1;
+                }
+                // A dropped tick follows a break or head miss that already
+                // reset the combo; it only costs accuracy.
+                (if held { TICK_POINTS } else { 0 }, false, Some(if held { 1.0 } else { 0.0 }), 0.0)
+            }
+            Part::Break => {
+                self.holds_broken += 1;
+                (0, false, None, MINOR_HEALTH_SCALE)
+            }
+        };
         if self.failed {
             return false;
         }
         let before = self.multiplier();
-        let pts = base_points(j);
+        let dropped_tick = matches!(o.part, Part::Tick(_)) && pts == 0;
         if pts > 0 {
             self.score += u64::from(pts * self.multiplier());
             self.combo += 1;
             self.max_combo = self.max_combo.max(self.combo);
-            self.err_sum += o.error;
-            self.err_sq += i128::from(o.error) * i128::from(o.error);
-            self.err_n += 1;
-        } else if matches!(j, Judgement::Miss | Judgement::MineHit) {
+            if streak {
+                self.streak += 1;
+            }
+            if !matches!(o.part, Part::Tick(_)) {
+                self.err_sum += o.error;
+                self.err_sq += i128::from(o.error) * i128::from(o.error);
+                self.err_n += 1;
+            }
+        } else if matches!(j, Judgement::Miss | Judgement::MineHit) && !dropped_tick {
             self.combo = 0;
+            self.streak = 0;
         }
-        if let Some(w) = accuracy_weight(j) {
+        if let Some(w) = acc {
             self.acc_sum += w;
             self.acc_n += 1;
         }
         let floor = if self.no_fail { 1.0 } else { 0.0 };
-        self.health = (self.health + health_delta(self.difficulty, j)).clamp(floor, HEALTH_MAX);
+        let delta = match o.part {
+            Part::Break => health_delta(self.difficulty, Judgement::Miss),
+            _ => health_delta(self.difficulty, j),
+        } * health;
+        self.health = (self.health + delta).clamp(floor, HEALTH_MAX);
         if self.health <= 0.0 {
             self.failed = true;
         }
@@ -185,7 +252,7 @@ impl ScoreState {
     }
 
     pub fn full_combo(&self) -> bool {
-        self.miss + self.mine_hit == 0 && !self.failed
+        self.miss + self.mine_hit + self.holds_broken == 0 && !self.failed
     }
 
     /// Every judged note Perfect.
@@ -227,7 +294,16 @@ impl ScoreState {
     }
 }
 
-/// Score for `n` consecutive Perfects (the chart's maximum).
+/// Maximum score of a chart: every note Perfect and every tick held.
+pub fn max_score_for(judge: &crate::judge::Judge, difficulty: Difficulty) -> u64 {
+    let mut s = ScoreState::new(difficulty, true);
+    for o in judge.perfect_outcomes() {
+        s.apply(&o);
+    }
+    s.score
+}
+
+/// Score for `n` consecutive Perfects (a tap-only chart's maximum).
 pub fn max_score(n: u32) -> u64 {
     (0..n).map(|c| u64::from(300 * multiplier_for(c))).sum()
 }
@@ -238,7 +314,47 @@ mod tests {
     use crate::geom::Vec3;
 
     fn o(j: Judgement, error: i64) -> Outcome {
-        Outcome { note_id: Some(0), judgement: j, error, hand: None, frame: 0, pos: Vec3::ZERO }
+        Outcome { note_id: Some(0), judgement: j, error, hand: None, frame: 0, pos: Vec3::ZERO, part: Part::Note }
+    }
+
+    fn p(part: Part, j: Judgement) -> Outcome {
+        Outcome { part, ..o(j, 0) }
+    }
+
+    #[test]
+    fn pips_ticks_and_breaks() {
+        let mut s = ScoreState::new(Difficulty::Normal, false);
+        for _ in 0..9 {
+            s.apply(&o(Judgement::Perfect, 0));
+        }
+        // Pips and ticks add combo and points at the current tier but do not
+        // advance the multiplier streak.
+        s.apply(&p(Part::Pip(1), Judgement::Great));
+        s.apply(&p(Part::Tick(1), Judgement::Perfect));
+        assert_eq!((s.combo, s.streak, s.multiplier()), (11, 9, 1));
+        assert_eq!(s.score, 9 * 300 + 70 + TICK_POINTS as u64);
+        // A Twin half is feedback only.
+        let before = s.clone();
+        s.apply(&p(Part::TwinHalf, Judgement::Perfect));
+        assert_eq!((s.score, s.combo, s.perfect), (before.score, before.combo, before.perfect));
+        assert!(s.apply(&o(Judgement::Perfect, 0)), "10th note reaches x2");
+        assert_eq!(s.multiplier(), 2);
+        // Break: combo and streak reset, half a Miss of health, no FC; the
+        // dropped ticks after it only cost accuracy.
+        let h = s.health;
+        s.apply(&p(Part::Break, Judgement::Miss));
+        assert_eq!((s.combo, s.streak, s.holds_broken), (0, 0, 1));
+        assert_eq!(s.health, h - 3.0);
+        assert!(!s.full_combo());
+        s.apply(&p(Part::Tick(2), Judgement::Miss));
+        assert_eq!((s.ticks_held, s.ticks_dropped), (1, 1));
+        assert_eq!(s.health, h - 3.0);
+        // Accuracy: 10 notes + pip 0.7 + held tick 1 + dropped tick 0 over 13.
+        assert!((s.accuracy() - 11.7 / 13.0).abs() < 1e-12, "{}", s.accuracy());
+        // Pip miss resets combo and counts as a miss.
+        s.apply(&o(Judgement::Perfect, 0));
+        s.apply(&p(Part::Pip(2), Judgement::Miss));
+        assert_eq!((s.combo, s.miss), (0, 1));
     }
 
     #[test]

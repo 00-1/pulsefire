@@ -559,7 +559,7 @@ impl Song {
                 }
             }
             last_cell[slot] = Some((col_f, row_f));
-            notes.push(Note { id: 0, tick, kind: c.kind, col: col_f.clamp(0.0, 6.0) as u8, row: row_f.clamp(1.0, 4.0) });
+            notes.push(Note::tap(0, tick, c.kind, col_f.clamp(0.0, 6.0) as u8, row_f.clamp(1.0, 4.0)));
         }
 
         // 6. Mines on rests away from surrounding notes.
@@ -581,7 +581,7 @@ impl Song {
                     .unwrap_or(t0 + BEAT / 2);
                 if clearance(tick) >= BEAT / 4 && !mines.iter().any(|n| n.tick.abs_diff(tick) < BAR) {
                     let h = hash3(seed, tick, 5);
-                    mines.push(Note { id: 0, tick, kind: NoteKind::Mine, col: 1 + (h % 5) as u8, row: 2.0 + (h / 5 % 3) as f32 * 0.5 });
+                    mines.push(Note::tap(0, tick, NoteKind::Mine, 1 + (h % 5) as u8, 2.0 + (h / 5 % 3) as f32 * 0.5));
                 }
             }
         }

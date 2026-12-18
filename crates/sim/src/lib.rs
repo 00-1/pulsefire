@@ -3,7 +3,8 @@
 use pulsefire_audio::rng::Rng;
 use pulsefire_core::chart::{Chart, Hand, NoteKind};
 use pulsefire_core::geom::{Ray, Vec3};
-use pulsefire_core::judge::{Arena, Judge, Outcome, Shot};
+use pulsefire_core::judge::{Arena, Input, InputKind, Judge, Outcome, Role};
+use pulsefire_core::replay::Replay;
 use pulsefire_core::score::ScoreState;
 
 #[derive(Clone, Copy, Debug)]
@@ -32,65 +33,94 @@ fn gauss(r: &mut Rng) -> f32 {
     (0..12).map(|_| r.f32()).sum::<f32>() - 6.0
 }
 
-/// Produce the bot's trigger edges for a chart (song frames, with aim rays).
-pub fn bot_shots(judge: &Judge, bot: Bot) -> Vec<Shot> {
-    let rate = judge.rate() as f32;
+/// Aim-sample interval while holding (a 90 Hz input sync).
+const AIM_HZ: i64 = 90;
+
+/// Produce the bot's inputs for a chart (song frames, with aim rays):
+/// presses for every note it plays, and for holds a stream of aim samples
+/// following the cursor plus a release at the end. Sorted by frame.
+pub fn bot_inputs(judge: &Judge, bot: Bot) -> Vec<Input> {
+    let rate = judge.rate();
+    let rate_f = rate as f32;
     let mut r = Rng::new(bot.seed);
-    let mut shots = Vec::new();
+    let mut inputs = Vec::new();
     let mut alt = Hand::Left;
+    // Frame until which each hand is busy holding.
+    let mut busy = [i64::MIN; 2];
+    let origin_for = |hand: Hand| judge.arena.head + Vec3 { x: if hand == Hand::Left { -0.2 } else { 0.2 }, y: -0.3, z: -0.3 };
     for t in judge.targets() {
         let jitter = gauss(&mut r) * bot.sigma_ms + bot.bias_ms;
         let decoy = t.kind == NoteKind::Mine;
         if (decoy && !r.chance(bot.decoy_hit)) || (!decoy && r.chance(bot.skip)) {
             continue;
         }
-        let frame = t.frame + (jitter * rate / 1000.0) as i64;
+        let frame = t.frame + (jitter * rate_f / 1000.0) as i64;
         let hand = match t.kind {
             NoteKind::Left => Hand::Left,
             NoteKind::Right => Hand::Right,
             _ => {
-                alt = if alt == Hand::Left { Hand::Right } else { Hand::Left };
+                let other = if alt == Hand::Left { Hand::Right } else { Hand::Left };
+                // Prefer alternating, but never a hand that is holding.
+                alt = if busy[other as usize] < frame { other } else { alt };
                 alt
             }
         };
-        let side = if hand == Hand::Left { -0.2 } else { 0.2 };
-        let origin = judge.arena.head + Vec3 { x: side, y: -0.3, z: -0.3 };
+        if busy[hand as usize] >= frame {
+            continue; // physically impossible for this bot; skip the note
+        }
+        let origin = origin_for(hand);
         let target = judge.position(t, frame)
             + Vec3 { x: gauss(&mut r) * bot.aim_sigma, y: gauss(&mut r) * bot.aim_sigma, z: 0.0 };
-        shots.push(Shot { frame, hand, ray: Ray { origin, dir: target - origin } });
+        inputs.push(Input { frame, hand, kind: InputKind::Press, ray: Ray { origin, dir: target - origin } });
+        if let Role::HoldHead { hold } = t.role {
+            let h = &judge.holds()[hold];
+            let step = i64::from(rate) / AIM_HZ;
+            let mut f = frame + step;
+            while f < h.end {
+                let p = judge.hold_cursor(h, f) + Vec3 { x: gauss(&mut r) * bot.aim_sigma * 0.5, y: gauss(&mut r) * bot.aim_sigma * 0.5, z: 0.0 };
+                inputs.push(Input { frame: f, hand, kind: InputKind::Aim, ray: Ray { origin, dir: p - origin } });
+                f += step;
+            }
+            let release = h.end + i64::from(rate) / 50;
+            inputs.push(Input { frame: release, hand, kind: InputKind::Release, ray: Ray { origin, dir: judge.hold_cursor(h, h.end) - origin } });
+            busy[hand as usize] = release;
+        }
     }
-    shots.sort_by_key(|s| s.frame);
-    shots
+    inputs.sort_by_key(|s| (s.frame, s.hand, s.kind));
+    inputs
 }
 
 #[derive(Clone, Debug)]
 pub struct Playthrough {
     pub score: ScoreState,
     pub outcomes: Vec<Outcome>,
+    /// Every input in the order it was handed to the judge.
+    pub replay: Replay,
 }
 
-/// Play `chart` with `bot`, delivering shots to the judge in batches at an
+/// Play `chart` with `bot`, delivering inputs to the judge in batches at an
 /// input-sync cadence of `sync_hz` with `sync_delay_ms` of delivery latency.
 pub fn play(chart: &Chart, bot: Bot, rate: u32, sync_hz: u32, sync_delay_ms: u32) -> Playthrough {
-    let mut judge = Judge::new(chart, rate, Arena::default());
-    let shots = bot_shots(&judge, bot);
+    let arena = Arena::default();
+    let mut judge = Judge::new(chart, rate, arena);
+    let inputs = bot_inputs(&judge, bot);
     assert!(rate > 0 && sync_hz > 0);
     let mut poll = 0i64;
     let delay = i64::from(sync_delay_ms) * i64::from(rate) / 1000;
-    let end = judge.targets().last().map_or(0, |t| t.frame) + i64::from(rate) * 2;
+    let end = judge.last_frame() + i64::from(rate) * 2;
     let mut score = ScoreState::new(chart.difficulty, true);
+    let mut replay = Replay::new(chart, rate, &arena, true);
     let mut outcomes = Vec::new();
-    let mut batch = Vec::new();
     let mut next = 0;
     let mut now = -i64::from(rate);
     while now <= end {
-        batch.clear();
-        while next < shots.len() && shots[next].frame + delay <= now {
-            batch.push(shots[next]);
+        let start = next;
+        while next < inputs.len() && inputs[next].frame + delay <= now {
             next += 1;
         }
         let first = outcomes.len();
-        judge.update(&batch, now, &mut outcomes);
+        replay.record(&inputs[start..next]);
+        judge.update_inputs(&inputs[start..next], now, &mut outcomes);
         for o in &outcomes[first..] {
             score.apply(o);
         }
@@ -98,5 +128,5 @@ pub fn play(chart: &Chart, bot: Bot, rate: u32, sync_hz: u32, sync_delay_ms: u32
         poll += 1;
         now = poll * i64::from(rate) / i64::from(sync_hz) - i64::from(rate);
     }
-    Playthrough { score, outcomes }
+    Playthrough { score, outcomes, replay }
 }

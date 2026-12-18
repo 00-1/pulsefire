@@ -15,14 +15,41 @@
 //!   event-time order (a shot at its edge frame, a miss at its window close)
 //!   and any polling schedule gives the identical sequence, combo and score.
 //!   Hits are never delayed; only miss reporting waits.
+//!
+//! Shapes (GAME_DESIGN §2): a chart note expands into one or more targets.
+//! * Twin: a left-only and a right-only half. The first half hit emits a
+//!   [`Part::TwinHalf`] (feedback only); the second emits the Twin as one
+//!   [`Part::Note`] at the worse grade, or a Miss if the halves are more than
+//!   [`TWIN_GAP_MS`] apart or the window closes first.
+//! * Burst: the head and each pip are separate targets ([`Part::Pip`]), pips
+//!   with [`PIP_RADIUS_SCALE`] hit volumes.
+//! * Hold: the head is a normal target. Once hit, the hand's trigger must
+//!   stay down and its ray within the tube around the moving cursor. Each
+//!   eighth-note tick emits [`Part::Tick`] (Perfect = held, Miss = dropped).
+//!   Releasing earlier than one eighth before the end, or leaving the tube
+//!   for more than [`TUBE_GRACE_MS`], emits [`Part::Break`] and drops the
+//!   remaining ticks. Ticks and breaks are emitted in event-time order with
+//!   misses, using the same late-arrival rule.
 
-use crate::chart::{Chart, Difficulty, Hand, NoteKind};
+use crate::chart::{cell_angles, Chart, Difficulty, Hand, NoteKind, Shape, HOLD_TICK};
 use crate::geom::{ray_sphere, spherical, Ray, Vec3};
 
 /// Allowance for late input delivery (delayed action sync), ms.
 pub const LATE_GRACE_MS: u32 = 50;
 /// Mines drift 15% slower than notes.
 pub const MINE_SPEED: f32 = 0.85;
+/// Both halves of a Twin must be hit within this many ms of each other.
+pub const TWIN_GAP_MS: u32 = 60;
+/// Burst pip hit volumes relative to the difficulty radius.
+pub const PIP_RADIUS_SCALE: f32 = 0.8;
+/// Hold tube radius, metres (never smaller than the hit radius).
+pub const TUBE_RADIUS: f32 = 0.30;
+/// Time the ray may leave the hold tube before the hold breaks, ms.
+pub const TUBE_GRACE_MS: u32 = 150;
+
+fn ms_to_frames(ms: u32, rate: u32) -> i64 {
+    i64::from(ms) * i64::from(rate) / 1000
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Windows {
@@ -35,7 +62,7 @@ pub struct Windows {
 
 impl Windows {
     pub fn from_ms(perfect: u32, great: u32, good: u32, grace: u32, rate: u32) -> Self {
-        let f = |ms: u32| i64::from(ms) * i64::from(rate) / 1000;
+        let f = |ms: u32| ms_to_frames(ms, rate);
         Windows { perfect: f(perfect), great: f(great), good: f(good), late_grace: f(grace) }
     }
     pub fn for_difficulty(d: Difficulty, rate: u32) -> Self {
@@ -76,6 +103,32 @@ pub enum Judgement {
     Stray,
 }
 
+impl Judgement {
+    fn rank(self) -> u8 {
+        match self {
+            Judgement::Perfect => 0,
+            Judgement::Great => 1,
+            Judgement::Good => 2,
+            _ => 3,
+        }
+    }
+}
+
+/// What an outcome refers to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Part {
+    /// A whole note: tap, hold head, burst head, a completed Twin, a mine or a stray.
+    Note,
+    /// First half of a Twin (feedback only; the Twin is scored as one Note).
+    TwinHalf,
+    /// Burst pip `k` (1-based).
+    Pip(u8),
+    /// Hold tick `k` (1-based): Perfect = held, Miss = dropped.
+    Tick(u16),
+    /// A hold broke (released early or left the tube). Judgement is Miss.
+    Break,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Outcome {
     /// None for `Stray`.
@@ -88,6 +141,7 @@ pub struct Outcome {
     pub frame: i64,
     /// Where it happened (target position, or along the ray for strays).
     pub pos: Vec3,
+    pub part: Part,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -98,21 +152,91 @@ pub struct Shot {
     pub ray: Ray,
 }
 
+/// One input record. Presses are shots; releases and aim samples matter
+/// only while a hold is active on that hand.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum InputKind {
+    Release = 0,
+    Aim = 1,
+    Press = 2,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Input {
+    /// Corrected song frame (edge time for press/release, sample time for aim).
+    pub frame: i64,
+    pub hand: Hand,
+    pub kind: InputKind,
+    pub ray: Ray,
+}
+
+impl From<Shot> for Input {
+    fn from(s: Shot) -> Input {
+        Input { frame: s.frame, hand: s.hand, kind: InputKind::Press, ray: s.ray }
+    }
+}
+
+/// Role of a target within its chart note.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Role {
+    Note,
+    TwinHalf { partner: usize },
+    Pip(u8),
+    HoldHead { hold: usize },
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Target {
+    /// Chart note id.
     pub id: u32,
+    /// Index within the note (twin half, pip number); tie-breaker.
+    pub sub: u8,
     pub frame: i64,
     pub kind: NoteKind,
     /// Unit bearing from the player's head.
     pub bearing: Vec3,
     pub az: f32,
     pub el: f32,
+    pub role: Role,
+    /// Hit radius relative to the judge's radius.
+    pub radius_scale: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TargetState {
     Pending,
     Done(Judgement),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HoldState {
+    /// Head not yet resolved.
+    Waiting,
+    /// Head hit by `hand`; `released` once let go inside the final eighth.
+    Active { hand: Hand, released: bool },
+    /// All ticks judged.
+    Done,
+    /// Head missed or hold broken; remaining ticks were dropped.
+    Broken,
+}
+
+#[derive(Clone, Debug)]
+pub struct Hold {
+    pub id: u32,
+    /// Index of the head target.
+    pub target: usize,
+    pub start: i64,
+    pub end: i64,
+    /// Releasing before this frame breaks the hold.
+    pub release_ok: i64,
+    /// Tick frames (eighth notes after the head, up to the end).
+    pub ticks: Vec<i64>,
+    /// Path as (yaw, pitch) degrees; at least one point.
+    pub path: Vec<(f32, f32)>,
+    pub state: HoldState,
+    pub next_tick: usize,
+    /// First aim sample outside the tube in the current excursion.
+    pub out_since: Option<i64>,
 }
 
 /// Geometry of the arena relative to the player (GAME_DESIGN §2).
@@ -137,6 +261,11 @@ impl Default for Arena {
 pub struct Judge {
     targets: Vec<Target>,
     state: Vec<TargetState>,
+    /// (frame, error) of each hit target (twin pairing).
+    hit: Vec<(i64, i64)>,
+    holds: Vec<Hold>,
+    /// Active hold per hand.
+    active: [Option<usize>; 2],
     /// All targets before this index are resolved.
     head: usize,
     pub windows: Windows,
@@ -144,38 +273,89 @@ pub struct Judge {
     pub arena: Arena,
     approach: i64,
     rate: u32,
-    shots: Vec<Shot>,
+    twin_gap: i64,
+    tube_grace: i64,
+    inputs: Vec<Input>,
 }
 
 impl Judge {
     pub fn new(chart: &Chart, rate: u32, arena: Arena) -> Self {
         let d = chart.difficulty;
-        let targets: Vec<Target> = chart
-            .notes
-            .iter()
-            .map(|n| {
-                let (az, el) = n.angles(arena.seated);
-                Target {
-                    id: n.id,
-                    frame: chart.tempo.tick_to_frame(n.tick, rate),
-                    kind: n.kind,
-                    bearing: spherical(az, el, 1.0, 0.0).norm(),
-                    az,
-                    el,
+        let frame = |tick: u64| chart.tempo.tick_to_frame(tick, rate);
+        let mk = |id, sub, tick, kind, (col, row): (f32, f32), role, radius_scale| {
+            let (az, el) = cell_angles(col, row, arena.seated);
+            Target { id, sub, frame: frame(tick), kind, bearing: spherical(az, el, 1.0, 0.0).norm(), az, el, role, radius_scale }
+        };
+        let mut targets: Vec<Target> = Vec::with_capacity(chart.notes.len());
+        let mut holds = Vec::new();
+        for n in &chart.notes {
+            let cell = (f32::from(n.col), n.row);
+            match n.shape {
+                Shape::Tap => targets.push(mk(n.id, 0, n.tick, n.kind, cell, Role::Note, 1.0)),
+                Shape::Twin { col2, row2 } => {
+                    // Partners are fixed up after sorting.
+                    targets.push(mk(n.id, 0, n.tick, NoteKind::Left, cell, Role::TwinHalf { partner: 0 }, 1.0));
+                    targets.push(mk(n.id, 1, n.tick, NoteKind::Right, (f32::from(col2), row2), Role::TwinHalf { partner: 0 }, 1.0));
                 }
-            })
-            .collect();
+                Shape::Burst { n: pips, step, .. } => {
+                    targets.push(mk(n.id, 0, n.tick, n.kind, cell, Role::Note, 1.0));
+                    for k in 1..=pips {
+                        targets.push(mk(n.id, k, n.tick + u64::from(k) * step, n.kind, n.pip_cell(k), Role::Pip(k), PIP_RADIUS_SCALE));
+                    }
+                }
+                Shape::Hold { dur, path, len } => {
+                    targets.push(mk(n.id, 0, n.tick, n.kind, cell, Role::HoldHead { hold: holds.len() }, 1.0));
+                    let end_tick = n.tick + dur;
+                    let ticks = (1..=dur / HOLD_TICK).map(|k| frame(n.tick + k * HOLD_TICK)).collect();
+                    holds.push(Hold {
+                        id: n.id,
+                        target: 0,
+                        start: frame(n.tick),
+                        end: frame(end_tick),
+                        release_ok: if dur > HOLD_TICK { frame(end_tick - HOLD_TICK) } else { frame(n.tick) },
+                        ticks,
+                        path: path[..usize::from(len.max(1))].iter().map(|&(c, r)| cell_angles(c, r, arena.seated)).collect(),
+                        state: HoldState::Waiting,
+                        next_tick: 0,
+                        out_since: None,
+                    });
+                }
+            }
+        }
+        // Stable: chart order (tick, then id order in file) breaks frame ties.
+        targets.sort_by_key(|t| t.frame);
+        let mut first_half: Vec<(u32, usize)> = Vec::new();
+        for i in 0..targets.len() {
+            let role = targets[i].role;
+            match role {
+                Role::HoldHead { hold } => holds[hold].target = i,
+                Role::TwinHalf { .. } => match first_half.iter().position(|&(id, _)| id == targets[i].id) {
+                    Some(k) => {
+                        let (_, j) = first_half.swap_remove(k);
+                        targets[i].role = Role::TwinHalf { partner: j };
+                        targets[j].role = Role::TwinHalf { partner: i };
+                    }
+                    None => first_half.push((targets[i].id, i)),
+                },
+                _ => {}
+            }
+        }
         let n = targets.len();
         Judge {
             targets,
             state: vec![TargetState::Pending; n],
+            hit: vec![(0, 0); n],
+            holds,
+            active: [None, None],
             head: 0,
             windows: chart.windows_ms.map_or(Windows::for_difficulty(d, rate), |(p, g, o)| Windows::from_ms(p, g, o, LATE_GRACE_MS, rate)),
             radius: chart.radius.unwrap_or(d.target_radius()),
             arena,
             approach: (f64::from(chart.lead.unwrap_or(d.approach_secs())) * f64::from(rate)) as i64,
             rate,
-            shots: Vec::with_capacity(16),
+            twin_gap: ms_to_frames(TWIN_GAP_MS, rate),
+            tube_grace: ms_to_frames(TUBE_GRACE_MS, rate),
+            inputs: Vec::with_capacity(32),
         }
     }
 
@@ -188,11 +368,26 @@ impl Judge {
     pub fn state(&self, i: usize) -> TargetState {
         self.state[i]
     }
+    pub fn holds(&self) -> &[Hold] {
+        &self.holds
+    }
+    /// Index of the hold currently active on `hand`.
+    pub fn active_hold(&self, hand: Hand) -> Option<usize> {
+        self.active[hand as usize]
+    }
     pub fn approach_frames(&self) -> i64 {
         self.approach
     }
+    pub fn tube_radius(&self) -> f32 {
+        TUBE_RADIUS.max(self.radius)
+    }
     pub fn finished(&self) -> bool {
-        self.head >= self.targets.len()
+        self.head >= self.targets.len() && self.active.iter().all(Option::is_none)
+    }
+    /// Frame after which nothing further can be judged.
+    pub fn last_frame(&self) -> i64 {
+        let t = self.targets.last().map_or(0, |t| t.frame);
+        self.holds.iter().map(|h| h.end).fold(t, i64::max)
     }
     /// Frames before its note time at which a target spawns.
     pub fn lead_frames(&self, t: &Target) -> i64 {
@@ -221,26 +416,208 @@ impl Judge {
         a.head + t.bearing * dist
     }
 
+    /// Point on a hold's path at fraction `u` (0 = head, 1 = end), on the strike shell.
+    pub fn hold_point(&self, h: &Hold, u: f32) -> Vec3 {
+        let (az, el) = if h.path.len() == 1 {
+            h.path[0]
+        } else {
+            let x = u.clamp(0.0, 1.0) * (h.path.len() - 1) as f32;
+            let i = (x as usize).min(h.path.len() - 2);
+            let f = x - i as f32;
+            let (a, b) = (h.path[i], h.path[i + 1]);
+            (a.0 + (b.0 - a.0) * f, a.1 + (b.1 - a.1) * f)
+        };
+        self.arena.head + spherical(az, el, 1.0, 0.0).norm() * self.arena.strike
+    }
+
+    /// Where the hold cursor (the point the ray must follow) is at `frame`.
+    pub fn hold_cursor(&self, h: &Hold, frame: i64) -> Vec3 {
+        let span = (h.end - h.start).max(1);
+        self.hold_point(h, (frame - h.start) as f32 / span as f32)
+    }
+
+    /// The outcome sequence of a flawless run (every note Perfect, every
+    /// tick held), in event order. Used for the chart's maximum score.
+    pub fn perfect_outcomes(&self) -> Vec<Outcome> {
+        let mut v = Vec::new();
+        for t in &self.targets {
+            let part = match t.role {
+                _ if t.kind == NoteKind::Mine => continue,
+                Role::TwinHalf { .. } if t.sub == 1 => continue,
+                Role::Pip(k) => Part::Pip(k),
+                _ => Part::Note,
+            };
+            let pos = self.position(t, t.frame);
+            v.push(Outcome { note_id: Some(t.id), judgement: Judgement::Perfect, error: 0, hand: None, frame: t.frame, pos, part });
+        }
+        for h in &self.holds {
+            for (k, &f) in h.ticks.iter().enumerate() {
+                let pos = self.hold_cursor(h, f);
+                v.push(Outcome { note_id: Some(h.id), judgement: Judgement::Perfect, error: 0, hand: None, frame: f, pos, part: Part::Tick(k as u16 + 1) });
+            }
+        }
+        v.sort_by_key(|o| o.frame);
+        v
+    }
+
     /// Resolve a batch of shots (e.g. all edges from one input sync), then
     /// expire anything overdue at `now`. Outcomes are appended to `out`.
     pub fn update(&mut self, shots: &[Shot], now: i64, out: &mut Vec<Outcome>) {
-        self.shots.clear();
-        self.shots.extend_from_slice(shots);
-        self.shots.sort_by_key(|s| (s.frame, s.hand));
-        for i in 0..self.shots.len() {
-            let s = self.shots[i];
-            // Notes whose window closed before this edge were missed first.
-            self.expire(s.frame, out);
-            let o = self.resolve(s);
-            out.push(o);
-        }
-        // Without a later edge, wait `late_grace` for delayed deliveries.
-        self.expire(now - self.windows.late_grace, out);
+        let mut inputs = core::mem::take(&mut self.inputs);
+        inputs.clear();
+        inputs.extend(shots.iter().map(|&s| Input::from(s)));
+        self.process(&mut inputs, now, out);
+        self.inputs = inputs;
     }
 
-    fn resolve(&mut self, s: Shot) -> Outcome {
+    /// Like [`update`](Self::update) with presses, releases and aim samples.
+    pub fn update_inputs(&mut self, batch: &[Input], now: i64, out: &mut Vec<Outcome>) {
+        let mut inputs = core::mem::take(&mut self.inputs);
+        inputs.clear();
+        inputs.extend_from_slice(batch);
+        self.process(&mut inputs, now, out);
+        self.inputs = inputs;
+    }
+
+    fn process(&mut self, inputs: &mut [Input], now: i64, out: &mut Vec<Outcome>) {
+        inputs.sort_by_key(|e| (e.frame, e.hand, e.kind));
+        for &e in inputs.iter() {
+            // Everything that happened before this input is settled first.
+            self.advance(e.frame, out);
+            match e.kind {
+                InputKind::Press => {
+                    // A press implies the previous release (possibly unsynced).
+                    self.release(e.hand, e.frame, out);
+                    self.resolve(Shot { frame: e.frame, hand: e.hand, ray: e.ray }, out);
+                }
+                InputKind::Release => self.release(e.hand, e.frame, out),
+                InputKind::Aim => self.aim(e.hand, e.frame, e.ray),
+            }
+        }
+        // Without a later input, wait `late_grace` for delayed deliveries.
+        self.advance(now - self.windows.late_grace, out);
+    }
+
+    fn release(&mut self, hand: Hand, frame: i64, out: &mut Vec<Outcome>) {
+        let Some(h) = self.active[hand as usize] else { return };
+        if let HoldState::Active { released: false, .. } = self.holds[h].state {
+            if frame < self.holds[h].release_ok {
+                self.break_hold(h, frame, out);
+            } else {
+                self.holds[h].state = HoldState::Active { hand, released: true };
+                self.holds[h].out_since = None;
+            }
+        }
+    }
+
+    fn aim(&mut self, hand: Hand, frame: i64, ray: Ray) {
+        let Some(h) = self.active[hand as usize] else { return };
+        if self.holds[h].state != (HoldState::Active { hand, released: false }) {
+            return;
+        }
+        let inside = ray_sphere(ray, self.hold_cursor(&self.holds[h], frame), self.tube_radius()).is_some();
+        let hold = &mut self.holds[h];
+        if inside {
+            hold.out_since = None;
+        } else if hold.out_since.is_none() {
+            hold.out_since = Some(frame);
+        }
+    }
+
+    fn tick_outcome(&self, h: usize, k: usize, held: bool) -> Outcome {
+        let hold = &self.holds[h];
+        let frame = hold.ticks[k];
+        let hand = match hold.state {
+            HoldState::Active { hand, .. } => Some(hand),
+            _ => None,
+        };
+        Outcome {
+            note_id: Some(hold.id),
+            judgement: if held { Judgement::Perfect } else { Judgement::Miss },
+            error: 0,
+            hand,
+            frame,
+            pos: self.hold_cursor(hold, frame),
+            part: Part::Tick(k as u16 + 1),
+        }
+    }
+
+    /// Emit a Break (if `frame` is Some) and drop the remaining ticks.
+    fn drop_hold(&mut self, h: usize, brk: Option<i64>, out: &mut Vec<Outcome>) {
+        if let Some(frame) = brk {
+            let hold = &self.holds[h];
+            let hand = match hold.state {
+                HoldState::Active { hand, .. } => Some(hand),
+                _ => None,
+            };
+            out.push(Outcome {
+                note_id: Some(hold.id),
+                judgement: Judgement::Miss,
+                error: 0,
+                hand,
+                frame,
+                pos: self.hold_cursor(hold, frame),
+                part: Part::Break,
+            });
+        }
+        for k in self.holds[h].next_tick..self.holds[h].ticks.len() {
+            out.push(self.tick_outcome(h, k, false));
+        }
+        let hold = &mut self.holds[h];
+        hold.next_tick = hold.ticks.len();
+        if let HoldState::Active { hand, .. } = hold.state {
+            self.active[hand as usize] = None;
+        }
+        hold.state = HoldState::Broken;
+    }
+
+    fn break_hold(&mut self, h: usize, frame: i64, out: &mut Vec<Outcome>) {
+        self.drop_hold(h, Some(frame), out);
+    }
+
+    fn emit_tick(&mut self, h: usize, out: &mut Vec<Outcome>) {
+        let k = self.holds[h].next_tick;
+        out.push(self.tick_outcome(h, k, true));
+        let hold = &mut self.holds[h];
+        hold.next_tick += 1;
+        if hold.next_tick == hold.ticks.len() {
+            if let HoldState::Active { hand, .. } = hold.state {
+                self.active[hand as usize] = None;
+            }
+            hold.state = HoldState::Done;
+        }
+    }
+
+    /// Next timed event of an active hold: (frame, is_break).
+    fn hold_event(&self, h: usize) -> Option<(i64, bool)> {
+        let hold = &self.holds[h];
+        let HoldState::Active { released, .. } = hold.state else { return None };
+        let tick = hold.ticks.get(hold.next_tick).map(|&f| (f, false));
+        let brk = if released { None } else { hold.out_since.map(|f| (f + self.tube_grace, true)) };
+        match (tick, brk) {
+            // A break at the same frame as a tick wins (the excursion was too long).
+            (Some(t), Some(b)) => Some(if b.0 <= t.0 { b } else { t }),
+            (t, b) => t.or(b),
+        }
+    }
+
+    fn activate(&mut self, h: usize, hand: Hand, frame: i64, out: &mut Vec<Outcome>) {
+        if self.holds[h].ticks.is_empty() {
+            self.holds[h].state = HoldState::Done;
+            return;
+        }
+        self.holds[h].state = HoldState::Active { hand, released: false };
+        self.holds[h].out_since = None;
+        self.active[hand as usize] = Some(h);
+        // A late head hit catches up ticks it was holding through.
+        while self.holds[h].next_tick < self.holds[h].ticks.len() && self.holds[h].ticks[self.holds[h].next_tick] < frame {
+            self.emit_tick(h, out);
+        }
+    }
+
+    fn resolve(&mut self, s: Shot, out: &mut Vec<Outcome>) {
         let w = self.windows;
-        let mut best: Option<(i64, u32, usize)> = None;
+        let mut best: Option<(i64, u32, u8, usize)> = None;
         let mut mine: Option<(f32, usize)> = None;
         for i in self.head..self.targets.len() {
             let t = self.targets[i];
@@ -254,7 +631,7 @@ impl Judge {
                 continue;
             }
             let err = s.frame - t.frame;
-            let Some(dist) = ray_sphere(s.ray, self.position(&t, s.frame), self.radius) else { continue };
+            let Some(dist) = ray_sphere(s.ray, self.position(&t, s.frame), self.radius * t.radius_scale) else { continue };
             if t.kind == NoteKind::Mine {
                 // Visible and not yet past: shooting it is a penalty.
                 if err >= -self.lead_frames(&t) && err <= w.good && mine.map_or(true, |(d, _)| dist < d) {
@@ -265,62 +642,115 @@ impl Judge {
             if err.abs() > w.good {
                 continue;
             }
-            let key = (err.abs(), t.id, i);
-            if best.map_or(true, |b| (key.0, key.1) < (b.0, b.1)) {
+            let key = (err.abs(), t.id, t.sub, i);
+            if best.map_or(true, |b| (key.0, key.1, key.2) < (b.0, b.1, b.2)) {
                 best = Some(key);
             }
         }
-        if let Some((_, _, i)) = best {
+        if let Some((_, _, _, i)) = best {
             let t = self.targets[i];
             let err = s.frame - t.frame;
             let j = w.classify(err).expect("within good window");
             self.state[i] = TargetState::Done(j);
-            return Outcome { note_id: Some(t.id), judgement: j, error: err, hand: Some(s.hand), frame: s.frame, pos: self.position(&t, s.frame) };
+            self.hit[i] = (s.frame, err);
+            let pos = self.position(&t, s.frame);
+            let o = Outcome { note_id: Some(t.id), judgement: j, error: err, hand: Some(s.hand), frame: s.frame, pos, part: Part::Note };
+            match t.role {
+                Role::Note => out.push(o),
+                Role::Pip(k) => out.push(Outcome { part: Part::Pip(k), ..o }),
+                Role::HoldHead { hold } => {
+                    out.push(o);
+                    self.activate(hold, s.hand, s.frame, out);
+                }
+                Role::TwinHalf { partner } => match self.state[partner] {
+                    TargetState::Pending => out.push(Outcome { part: Part::TwinHalf, ..o }),
+                    TargetState::Done(pj) => {
+                        let (pf, perr) = self.hit[partner];
+                        if (s.frame - pf).abs() <= self.twin_gap && pj.rank() < 3 {
+                            let (j, error) = if (pj.rank(), perr.abs()) > (j.rank(), err.abs()) { (pj, perr) } else { (j, err) };
+                            out.push(Outcome { judgement: j, error, ..o });
+                        } else {
+                            out.push(Outcome { judgement: Judgement::Miss, error: 0, ..o });
+                        }
+                    }
+                },
+            }
+            return;
         }
         if let Some((_, i)) = mine {
             let t = self.targets[i];
             self.state[i] = TargetState::Done(Judgement::MineHit);
-            return Outcome {
+            out.push(Outcome {
                 note_id: Some(t.id),
                 judgement: Judgement::MineHit,
                 error: s.frame - t.frame,
                 hand: Some(s.hand),
                 frame: s.frame,
                 pos: self.position(&t, s.frame),
-            };
+                part: Part::Note,
+            });
+            return;
         }
-        Outcome {
+        out.push(Outcome {
             note_id: None,
             judgement: Judgement::Stray,
             error: 0,
             hand: Some(s.hand),
             frame: s.frame,
             pos: s.ray.origin + s.ray.dir.norm() * self.arena.strike,
+            part: Part::Note,
+        });
+    }
+
+    /// Settle every timed event strictly before `limit` in frame order:
+    /// window closes (misses) and active-hold ticks and breaks. Outcomes
+    /// carry their event frame, not the poll time.
+    fn advance(&mut self, limit: i64, out: &mut Vec<Outcome>) {
+        loop {
+            while self.head < self.targets.len() && self.state[self.head] != TargetState::Pending {
+                self.head += 1;
+            }
+            let close = (self.head < self.targets.len()).then(|| self.targets[self.head].frame + self.windows.good);
+            let hold = [Hand::Left, Hand::Right]
+                .iter()
+                .filter_map(|&hd| self.active[hd as usize])
+                .filter_map(|h| self.hold_event(h).map(|(f, b)| (f, b, h)))
+                .min_by_key(|&(f, b, h)| (f, !b, h));
+            match (close, hold) {
+                (Some(c), hold) if c < limit && hold.map_or(true, |(f, _, _)| c <= f) => self.expire_head(c, out),
+                (_, Some((f, brk, h))) if f < limit => {
+                    if brk {
+                        self.break_hold(h, f, out);
+                    } else {
+                        self.emit_tick(h, out);
+                    }
+                }
+                _ => break,
+            }
         }
     }
 
-    /// Expire every pending note whose Good window closed before `limit`.
-    /// Outcomes carry that closing frame (the miss's event time), not the
-    /// poll time.
-    fn expire(&mut self, limit: i64, out: &mut Vec<Outcome>) {
-        let w = self.windows;
-        let mut i = self.head;
-        while i < self.targets.len() {
-            let t = self.targets[i];
-            let closed = t.frame + w.good;
-            if closed >= limit {
-                break;
+    /// The first pending target's window closed at `closed`.
+    fn expire_head(&mut self, closed: i64, out: &mut Vec<Outcome>) {
+        let i = self.head;
+        let t = self.targets[i];
+        let j = if t.kind == NoteKind::Mine { Judgement::MinePassed } else { Judgement::Miss };
+        self.state[i] = TargetState::Done(j);
+        let o = Outcome { note_id: Some(t.id), judgement: j, error: 0, hand: None, frame: closed, pos: self.position(&t, closed), part: Part::Note };
+        match t.role {
+            Role::Note => out.push(o),
+            Role::Pip(k) => out.push(Outcome { part: Part::Pip(k), ..o }),
+            Role::HoldHead { hold } => {
+                out.push(o);
+                self.drop_hold(hold, None, out);
             }
-            if self.state[i] == TargetState::Pending {
-                let j = if t.kind == NoteKind::Mine { Judgement::MinePassed } else { Judgement::Miss };
-                self.state[i] = TargetState::Done(j);
-                out.push(Outcome { note_id: Some(t.id), judgement: j, error: 0, hand: None, frame: closed, pos: self.position(&t, closed) });
+            Role::TwinHalf { partner } => {
+                // One Miss for the Twin whether or not the other half was hit.
+                if self.state[partner] == TargetState::Pending {
+                    self.state[partner] = TargetState::Done(Judgement::Miss);
+                }
+                out.push(o);
             }
-            i += 1;
-        }
-        // Advance past resolved prefix (shots can resolve notes out of order).
-        while self.head < self.targets.len() && self.state[self.head] != TargetState::Pending {
-            self.head += 1;
         }
     }
 }
@@ -343,7 +773,7 @@ mod tests {
             lead: None,
             windows_ms: None,
             radius: None,
-            notes: notes.iter().map(|&(id, tick, kind, col)| Note { id, tick, kind, col, row: 2.0 }).collect(),
+            notes: notes.iter().map(|&(id, tick, kind, col)| Note::tap(id, tick, kind, col, 2.0)).collect(),
         }
     }
 
@@ -485,5 +915,245 @@ mod tests {
             results.push((out[0].judgement, out[0].error));
         }
         assert!(results.windows(2).all(|w| w[0] == w[1]), "{results:?}");
+    }
+
+    // ---- Shapes ----------------------------------------------------------
+
+    use crate::chart::Shape;
+
+    fn shaped(notes: Vec<Note>) -> Chart {
+        Chart { notes, ..chart(&[]) }
+    }
+
+    fn idx(j: &Judge, id: u32, sub: u8) -> usize {
+        j.targets().iter().position(|t| t.id == id && t.sub == sub).unwrap()
+    }
+
+    fn input(j: &Judge, i: usize, frame: i64, hand: Hand, kind: InputKind) -> Input {
+        let s = aim(j, i, frame, hand);
+        Input { frame, hand, kind, ray: s.ray }
+    }
+
+    fn cursor_aim(j: &Judge, h: usize, frame: i64, hand: Hand) -> Input {
+        let origin = j.arena.head;
+        let dir = j.hold_cursor(&j.holds()[h], frame) - origin;
+        Input { frame, hand, kind: InputKind::Aim, ray: Ray { origin, dir } }
+    }
+
+    /// Deliver inputs at the first poll at or after their frame + `delay`.
+    fn drive(c: &Chart, inputs: &[Input], polls: impl Iterator<Item = i64>, delay: i64) -> Vec<(Option<u32>, Judgement, Part, i64)> {
+        let mut j = Judge::new(c, RATE, Arena::default());
+        let mut out = Vec::new();
+        let mut next = 0;
+        for now in polls {
+            let start = next;
+            while next < inputs.len() && inputs[next].frame + delay <= now {
+                next += 1;
+            }
+            j.update_inputs(&inputs[start..next], now, &mut out);
+        }
+        assert!(j.finished());
+        out.iter().map(|o| (o.note_id, o.judgement, o.part, o.frame)).collect()
+    }
+
+    fn polls(step: i64) -> impl Iterator<Item = i64> {
+        (0..).map(move |k| k * step).take_while(|&f| f < 200_000)
+    }
+
+    fn twin() -> Chart {
+        shaped(vec![Note { shape: Shape::Twin { col2: 5, row2: 2.0 }, ..Note::tap(7, 480, NoteKind::Any, 1, 2.0) }])
+    }
+
+    #[test]
+    fn twin_needs_both_hands_within_gap_and_scores_worse_grade() {
+        let c = twin();
+        let j = Judge::new(&c, RATE, Arena::default());
+        let (l, r) = (idx(&j, 7, 0), idx(&j, 7, 1));
+        assert_eq!(j.targets()[l].kind, NoteKind::Left);
+        assert_eq!(j.targets()[r].kind, NoteKind::Right);
+        let ms = |m: i64| m * 48;
+        // Right hand on the left half is a stray; then a proper pair, 50 ms apart.
+        let ins = [
+            input(&j, l, 24_000 - ms(5), Hand::Right, InputKind::Press),
+            input(&j, l, 24_000, Hand::Left, InputKind::Press),
+            input(&j, r, 24_000 + ms(50), Hand::Right, InputKind::Press),
+        ];
+        let mut j2 = Judge::new(&c, RATE, Arena::default());
+        let mut out = Vec::new();
+        j2.update_inputs(&ins, 100_000, &mut out);
+        let got: Vec<_> = out.iter().map(|o| (o.judgement, o.part, o.error)).collect();
+        assert_eq!(got, vec![
+            (Judgement::Stray, Part::Note, 0),
+            (Judgement::Perfect, Part::TwinHalf, 0),
+            (Judgement::Great, Part::Note, ms(50)),
+        ]);
+        assert!(j2.finished());
+
+        // Halves 70 ms apart: one Miss for the Twin.
+        let ins = [input(&j, l, 24_000 - ms(35), Hand::Left, InputKind::Press), input(&j, r, 24_000 + ms(35), Hand::Right, InputKind::Press)];
+        let seq = drive(&c, &ins, polls(533), 0);
+        assert_eq!(seq.iter().map(|x| (x.1, x.2)).collect::<Vec<_>>(), vec![(Judgement::Perfect, Part::TwinHalf), (Judgement::Miss, Part::Note)]);
+
+        // Only one half hit: a single Miss when the window closes.
+        let ins = [input(&j, r, 24_000, Hand::Right, InputKind::Press)];
+        let seq = drive(&c, &ins, polls(533), 0);
+        assert_eq!(seq.len(), 2);
+        assert_eq!((seq[1].1, seq[1].2, seq[1].3), (Judgement::Miss, Part::Note, 24_000 + j.windows.good));
+    }
+
+    fn burst() -> Chart {
+        // c2, 3 pips a sixteenth (6000 frames) apart moving right.
+        shaped(vec![Note { shape: Shape::Burst { n: 3, step: 120, dir: (1.0, 0.0) }, ..Note::tap(3, 480, NoteKind::Any, 2, 2.0) }])
+    }
+
+    #[test]
+    fn burst_head_and_pips_are_separate_notes_with_smaller_volumes() {
+        let c = burst();
+        let j = Judge::new(&c, RATE, Arena::default());
+        assert_eq!(j.targets().len(), 4);
+        assert_eq!(j.targets()[3].frame, 24_000 + 18_000);
+        assert_eq!(j.targets()[2].role, Role::Pip(2));
+        let mut ins: Vec<Input> = (0..4).map(|k| input(&j, k, j.targets()[k].frame, Hand::Right, InputKind::Press)).collect();
+        // Pip 2 aimed 0.9 hit radii off-centre: inside a head volume, outside a pip's.
+        let off = Vec3 { x: 0.0, y: 0.9 * j.radius, z: 0.0 };
+        let p2 = j.position(&j.targets()[2], j.targets()[2].frame);
+        ins[2].ray.dir = p2 + off - ins[2].ray.origin;
+        let seq = drive(&c, &ins, polls(400), 0);
+        let parts: Vec<_> = seq.iter().map(|x| (x.1, x.2)).collect();
+        assert_eq!(parts, vec![
+            (Judgement::Perfect, Part::Note),
+            (Judgement::Perfect, Part::Pip(1)),
+            (Judgement::Stray, Part::Note),
+            (Judgement::Miss, Part::Pip(2)),
+            (Judgement::Perfect, Part::Pip(3)),
+        ]);
+    }
+
+    fn hold() -> Chart {
+        // d2 -> f2, dur 960 ticks = 2 beats: ticks at 36k, 48k, 60k, 72k.
+        let mut path = [(0.0, 0.0); crate::chart::MAX_PATH];
+        path[0] = (3.0, 2.0);
+        path[1] = (5.0, 2.0);
+        shaped(vec![
+            Note { shape: Shape::Hold { dur: 960, path, len: 2 }, ..Note::tap(1, 480, NoteKind::Right, 3, 2.0) },
+            Note::tap(2, 2400, NoteKind::Left, 1, 2.0),
+        ])
+    }
+
+    /// Press the head, follow the cursor with aim samples every `step` frames
+    /// until `release`, optionally looking away during `away`.
+    fn hold_inputs(j: &Judge, release: i64, away: core::ops::Range<i64>, step: i64) -> Vec<Input> {
+        let mut v = vec![input(j, 0, 24_000, Hand::Right, InputKind::Press)];
+        let mut f = 24_000 + step;
+        while f < release {
+            let mut a = cursor_aim(j, 0, f, Hand::Right);
+            if away.contains(&f) {
+                a.ray.dir = Vec3 { x: 0.0, y: 1.0, z: 0.0 };
+            }
+            v.push(a);
+            f += step;
+        }
+        v.push(Input { kind: InputKind::Release, ..cursor_aim(j, 0, release, Hand::Right) });
+        let last = idx(j, 2, 0);
+        v.push(input(j, last, 120_000, Hand::Left, InputKind::Press));
+        v
+    }
+
+    fn kinds(seq: &[(Option<u32>, Judgement, Part, i64)]) -> Vec<(Judgement, Part)> {
+        seq.iter().map(|x| (x.1, x.2)).collect()
+    }
+
+    #[test]
+    fn hold_full_early_release_tube_break_and_missed_head() {
+        use Judgement::{Miss, Perfect};
+        let c = hold();
+        let j = Judge::new(&c, RATE, Arena::default());
+        let h = &j.holds()[0];
+        assert_eq!(h.ticks, vec![36_000, 48_000, 60_000, 72_000]);
+        assert_eq!((h.start, h.end, h.release_ok), (24_000, 72_000, 60_000));
+        let tail = (Perfect, Part::Note);
+        let t = |k| Part::Tick(k);
+
+        // Held to the end (released inside the final eighth is fine too).
+        for release in [72_500, 65_000] {
+            let seq = drive(&c, &hold_inputs(&j, release, 0..0, 533), polls(533), 0);
+            assert_eq!(kinds(&seq), vec![(Perfect, Part::Note), (Perfect, t(1)), (Perfect, t(2)), (Perfect, t(3)), (Perfect, t(4)), tail]);
+        }
+
+        // Released early: break at the release frame, remaining ticks dropped.
+        let seq = drive(&c, &hold_inputs(&j, 50_000, 0..0, 533), polls(533), 0);
+        assert_eq!(kinds(&seq), vec![(Perfect, Part::Note), (Perfect, t(1)), (Perfect, t(2)), (Miss, Part::Break), (Miss, t(3)), (Miss, t(4)), tail]);
+        assert_eq!(seq[3].3, 50_000);
+
+        // Out of the tube from ~40k: break 150 ms (7200 frames) after the first
+        // outside sample, before tick 2.
+        let ins = hold_inputs(&j, 72_500, 40_000..60_000, 500);
+        let first_out = ins.iter().find(|e| e.kind == InputKind::Aim && e.frame >= 40_000).unwrap().frame;
+        let seq = drive(&c, &ins, polls(533), 0);
+        assert_eq!(kinds(&seq), vec![(Perfect, Part::Note), (Perfect, t(1)), (Miss, Part::Break), (Miss, t(2)), (Miss, t(3)), (Miss, t(4)), tail]);
+        assert_eq!(seq[2].3, first_out + 7_200);
+
+        // A brief excursion (< 150 ms) is forgiven.
+        let seq = drive(&c, &hold_inputs(&j, 72_500, 40_000..45_000, 500), polls(533), 0);
+        assert_eq!(seq.len(), 6);
+        assert!(seq.iter().all(|x| x.1 == Perfect));
+
+        // Head never shot: Miss, then all ticks dropped.
+        let last = idx(&j, 2, 0);
+        let seq = drive(&c, &[input(&j, last, 120_000, Hand::Left, InputKind::Press)], polls(533), 0);
+        assert_eq!(kinds(&seq), vec![(Miss, Part::Note), (Miss, t(1)), (Miss, t(2)), (Miss, t(3)), (Miss, t(4)), tail]);
+    }
+
+    #[test]
+    fn shape_outcomes_are_independent_of_polling() {
+        // Hold break, twin and burst in one chart; the full ordered outcome
+        // sequence must not depend on sync cadence or delivery delay.
+        let mut notes = hold().notes;
+        notes.truncate(1);
+        let mut b = burst().notes[0];
+        b.id = 2;
+        b.tick = 1200; // pips at 1320..1560, between hold ticks
+        let mut t = twin().notes[0];
+        t.id = 3;
+        t.tick = 1680;
+        notes.extend([b, t]);
+        let c = shaped(notes);
+        let j = Judge::new(&c, RATE, Arena::default());
+        let mut ins = hold_inputs(&j, 72_500, 50_000..70_000, 750);
+        ins.pop(); // no note 2 tap in this chart
+        for k in 0..4 {
+            let i = idx(&j, 2, k);
+            if k != 2 {
+                ins.push(input(&j, i, j.targets()[i].frame + 300, Hand::Left, InputKind::Press));
+            }
+        }
+        ins.push(input(&j, idx(&j, 3, 0), 84_000 - 1_000, Hand::Left, InputKind::Press));
+        ins.sort_by_key(|e| e.frame);
+        let reference = drive(&c, &ins, polls(533), 0);
+        assert!(reference.iter().any(|x| x.2 == Part::Break));
+        assert!(reference.iter().any(|x| x.2 == Part::Pip(2) && x.1 == Judgement::Miss));
+        for (step, delay) in [(400, 0), (667, 600), (533, 2_000), (800, 2_399)] {
+            assert_eq!(drive(&c, &ins, polls(step), delay), reference, "{step} {delay}");
+        }
+    }
+
+    #[test]
+    fn perfect_outcomes_match_max_score() {
+        let mut notes = hold().notes;
+        let mut b = burst().notes[0];
+        b.id = 5;
+        b.tick = 3000;
+        let mut t = twin().notes[0];
+        t.id = 6;
+        t.tick = 4000;
+        notes.extend([b, t]);
+        let c = shaped(notes);
+        let j = Judge::new(&c, RATE, Arena::default());
+        let p = j.perfect_outcomes();
+        // hold head + 4 ticks, tap, burst head + 3 pips, twin.
+        assert_eq!(p.len(), 1 + 4 + 1 + 4 + 1);
+        assert!(p.windows(2).all(|w| w[0].frame <= w[1].frame));
+        let max = crate::score::max_score_for(&j, Difficulty::Normal);
+        assert_eq!(max, 4 * 300 + 4 * 20 + 3 * 100);
     }
 }

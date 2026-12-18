@@ -14,14 +14,25 @@
 //! windows 32 60 95           # optional ms override: perfect great good
 //! radius 0.36                # optional hit radius override
 //! # kind tick id hand cell
-//! tap  1920 1 any d2
-//! tap  2400 2 L   b1
-//! mine 6720 6 -   d3
+//! tap   1920 1 any d2
+//! tap   2400 2 L   b1
+//! twin  2880 3 -   b2,f2               # left-hand cell, right-hand cell
+//! hold  3840 4 R   e3 dur=960 path=e3>f3>f2
+//! burst 5760 5 any c2 n=4 step=120 dir=+1,0
+//! mine  6720 6 -   d3
 //! ```
 //! Lock-point cells: columns `a`-`g` = -36..+36 degrees yaw in 12 degree
 //! steps, rows `1`-`4` = -10..+26 degrees pitch in 12 degree steps;
-//! fractional rows are allowed (`c2.5`). `twin`, `hold` and `burst` are
-//! reserved and currently rejected as unsupported.
+//! fractional rows are allowed (`c2.5`).
+//!
+//! * `twin`: two shells, the first cell for the left hand and the second for
+//!   the right; judged as one note.
+//! * `hold`: a head plus a sustain of `dur` ticks. The optional `path` lists
+//!   up to [`MAX_PATH`] cells (starting at the head cell) visited at equal time
+//!   intervals. Ticks score every eighth note ([`HOLD_TICK`]).
+//! * `burst`: a head plus `n` (2..=8) pips, `step` ticks apart (eighths or
+//!   sixteenths), each offset by `dir` cells (column, row; fractions allowed)
+//!   from the previous one.
 
 use crate::sha256::{hex, sha256};
 use crate::tempo::{TempoChange, TempoError, TempoMap, PPQ};
@@ -31,6 +42,26 @@ pub const FORMAT_VERSION: u32 = 1;
 /// Upper bound on chart length; keeps maths comfortably in range.
 pub const MAX_TICK: u64 = 1 << 32;
 pub const COLUMNS: u8 = 7;
+/// Most cells in a hold path (head cell included).
+pub const MAX_PATH: usize = 8;
+/// Hold tick spacing in ticks: an eighth note at PPQ 480.
+pub const HOLD_TICK: u64 = PPQ as u64 / 2;
+/// Pip count limits for bursts.
+pub const MIN_PIPS: u8 = 2;
+pub const MAX_PIPS: u8 = 8;
+
+/// Note shape beyond a single shell. The hand restriction lives in
+/// [`NoteKind`]; for `Twin` it is always `Any` (each half has its own hand).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Shape {
+    Tap,
+    /// Second shell (right hand); the note's own cell is the left-hand shell.
+    Twin { col2: u8, row2: f32 },
+    /// Path cells as (column, row); `path[0]` is the head cell.
+    Hold { dur: u64, path: [(f32, f32); MAX_PATH], len: u8 },
+    /// `n` pips after the head, `step` ticks apart, moving `dir` cells each.
+    Burst { n: u8, step: u64, dir: (f32, f32) },
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Hand {
@@ -108,22 +139,56 @@ pub struct Note {
     pub col: u8,
     /// Row 1.0..=4.0 (fractional allowed).
     pub row: f32,
+    pub shape: Shape,
+}
+
+/// (yaw, pitch) in degrees of a (possibly fractional) cell.
+pub fn cell_angles(col: f32, row: f32, seated: bool) -> (f32, f32) {
+    let c = col - 3.0;
+    let r = row - 1.0;
+    if seated {
+        (c * 8.0, -14.0 + r * 28.0 / 3.0)
+    } else {
+        (c * 12.0, -10.0 + r * 12.0)
+    }
+}
+
+fn fmt_cell(col: f32, row: f32) -> String {
+    if col.fract() == 0.0 && (0.0..7.0).contains(&col) {
+        format!("{}{}", (b'a' + col as u8) as char, row)
+    } else {
+        // Fractional columns only arise inside bursts and are never written.
+        format!("{col}:{row}")
+    }
 }
 
 impl Note {
     /// (yaw, pitch) in degrees of the lock point; seated mode compresses to
     /// +-24 degrees yaw and -14..+14 pitch.
     pub fn angles(&self, seated: bool) -> (f32, f32) {
-        let c = f32::from(self.col) - 3.0;
-        let r = self.row - 1.0;
-        if seated {
-            (c * 8.0, -14.0 + r * 28.0 / 3.0)
-        } else {
-            (c * 12.0, -10.0 + r * 12.0)
-        }
+        cell_angles(f32::from(self.col), self.row, seated)
     }
     pub fn cell(&self) -> String {
-        format!("{}{}", (b'a' + self.col) as char, self.row)
+        fmt_cell(f32::from(self.col), self.row)
+    }
+    /// A plain single-shell note.
+    pub fn tap(id: u32, tick: u64, kind: NoteKind, col: u8, row: f32) -> Note {
+        Note { id, tick, kind, col, row, shape: Shape::Tap }
+    }
+    /// Last tick this note occupies (hold end, last pip).
+    pub fn end_tick(&self) -> u64 {
+        match self.shape {
+            Shape::Tap | Shape::Twin { .. } => self.tick,
+            Shape::Hold { dur, .. } => self.tick.saturating_add(dur),
+            Shape::Burst { n, step, .. } => self.tick.saturating_add(u64::from(n) * step),
+        }
+    }
+    /// Cell (column, row) of burst pip `k` (0 = head).
+    pub fn pip_cell(&self, k: u8) -> (f32, f32) {
+        match self.shape {
+            Shape::Burst { dir, .. } => (f32::from(self.col) + dir.0 * f32::from(k), self.row + dir.1 * f32::from(k)),
+            _ => (f32::from(self.col), self.row),
+        }
     }
 }
 
@@ -152,6 +217,8 @@ pub enum ChartError {
     Unordered { id: u32 },
     TickRange { id: u32 },
     CellRange { id: u32 },
+    /// Hold duration, burst count/step or path length out of range.
+    ShapeRange { id: u32 },
     NoNotes,
 }
 
@@ -183,6 +250,16 @@ fn parse_seed(s: &str) -> Option<u64> {
         Some(h) => u64::from_str_radix(h, 16).ok(),
         None => s.parse().ok(),
     }
+}
+
+fn parse_signed(s: &str) -> Option<f32> {
+    let v: f32 = s.strip_prefix('+').unwrap_or(s).parse().ok()?;
+    v.is_finite().then_some(v)
+}
+
+/// `key=value` arguments after the cell.
+fn arg<'a>(args: &[&'a str], key: &str) -> Option<&'a str> {
+    args.iter().find_map(|a| a.strip_prefix(key).and_then(|r| r.strip_prefix('=')))
 }
 
 fn parse_cell(s: &str) -> Option<(u8, f32)> {
@@ -243,21 +320,71 @@ impl Chart {
                     windows = Some((num(f.next(), ln, "windows")?, num(f.next(), ln, "windows")?, num(f.next(), ln, "windows")?))
                 }
                 "radius" => radius = Some(num::<f32>(Some(rest), ln, "radius")?),
-                "tap" | "mine" => {
+                "tap" | "mine" | "twin" | "hold" | "burst" => {
+                    let syn = |msg| ChartError::Syntax { line: ln, msg };
                     let tick = num(f.next(), ln, "note tick")?;
                     let id = num(f.next(), ln, "note id")?;
-                    let hand = f.next().ok_or(ChartError::Syntax { line: ln, msg: "note hand" })?;
+                    let hand = f.next().ok_or(syn("note hand"))?;
                     let kind = match (key, hand) {
-                        ("tap", "any") => NoteKind::Any,
-                        ("tap", "L") => NoteKind::Left,
-                        ("tap", "R") => NoteKind::Right,
+                        ("tap" | "hold" | "burst", "any") => NoteKind::Any,
+                        ("tap" | "hold" | "burst", "L") => NoteKind::Left,
+                        ("tap" | "hold" | "burst", "R") => NoteKind::Right,
                         ("mine", "-") => NoteKind::Mine,
-                        _ => return Err(ChartError::Syntax { line: ln, msg: "note hand" }),
+                        ("twin", "-") => NoteKind::Any,
+                        _ => return Err(syn("note hand")),
                     };
-                    let (col, row) = f.next().and_then(parse_cell).ok_or(ChartError::Syntax { line: ln, msg: "note cell" })?;
-                    notes.push(Note { id, tick, kind, col, row });
+                    let cell = f.next().ok_or(syn("note cell"))?;
+                    let args: Vec<&str> = f.collect();
+                    let (cell, second) = match key {
+                        "twin" => {
+                            let (a, b) = cell.split_once(',').ok_or(syn("twin cells"))?;
+                            (a, Some(parse_cell(b).ok_or(syn("note cell"))?))
+                        }
+                        _ => (cell, None),
+                    };
+                    let (col, row) = parse_cell(cell).ok_or(syn("note cell"))?;
+                    let shape = match key {
+                        "twin" => {
+                            let (col2, row2) = second.expect("twin has two cells");
+                            Shape::Twin { col2, row2 }
+                        }
+                        "hold" => {
+                            let dur = arg(&args, "dur").and_then(|v| v.parse().ok()).ok_or(syn("hold dur"))?;
+                            let mut path = [(0.0, 0.0); MAX_PATH];
+                            path[0] = (f32::from(col), row);
+                            let mut len = 1usize;
+                            if let Some(p) = arg(&args, "path") {
+                                for (i, c) in p.split('>').enumerate() {
+                                    let (pc, pr) = parse_cell(c).ok_or(syn("hold path"))?;
+                                    let cell = (f32::from(pc), pr);
+                                    if i == 0 && cell == path[0] {
+                                        continue;
+                                    }
+                                    if len == MAX_PATH {
+                                        return Err(ChartError::ShapeRange { id });
+                                    }
+                                    path[len] = cell;
+                                    len += 1;
+                                }
+                            }
+                            Shape::Hold { dur, path, len: len as u8 }
+                        }
+                        "burst" => {
+                            let n = arg(&args, "n").and_then(|v| v.parse().ok()).ok_or(syn("burst n"))?;
+                            let step = arg(&args, "step").and_then(|v| v.parse().ok()).ok_or(syn("burst step"))?;
+                            let dir = arg(&args, "dir")
+                                .and_then(|v| v.split_once(','))
+                                .and_then(|(a, b)| Some((parse_signed(a)?, parse_signed(b)?)))
+                                .ok_or(syn("burst dir"))?;
+                            Shape::Burst { n, step, dir }
+                        }
+                        _ => Shape::Tap,
+                    };
+                    if !args.is_empty() && matches!(shape, Shape::Tap | Shape::Twin { .. }) {
+                        return Err(syn("unexpected note arguments"));
+                    }
+                    notes.push(Note { id, tick, kind, col, row, shape });
                 }
-                "twin" | "hold" | "burst" => return Err(ChartError::Unsupported { line: ln, kind: key.into() }),
                 _ => return Err(ChartError::Syntax { line: ln, msg: "unknown key" }),
             }
         }
@@ -296,8 +423,36 @@ impl Chart {
             if n.tick > MAX_TICK {
                 return Err(ChartError::TickRange { id: n.id });
             }
-            if n.col >= COLUMNS || !(1.0..=4.0).contains(&n.row) {
+            let on_grid = |c: f32, r: f32| (0.0..=f32::from(COLUMNS - 1)).contains(&c) && (1.0..=4.0).contains(&r);
+            if !on_grid(f32::from(n.col), n.row) {
                 return Err(ChartError::CellRange { id: n.id });
+            }
+            match n.shape {
+                Shape::Tap => {}
+                Shape::Twin { col2, row2 } => {
+                    if !on_grid(f32::from(col2), row2) {
+                        return Err(ChartError::CellRange { id: n.id });
+                    }
+                }
+                Shape::Hold { dur, path, len } => {
+                    if dur == 0 || len == 0 || usize::from(len) > MAX_PATH || n.tick + dur > MAX_TICK {
+                        return Err(ChartError::ShapeRange { id: n.id });
+                    }
+                    if path[..usize::from(len)].iter().any(|&(c, r)| !on_grid(c, r)) {
+                        return Err(ChartError::CellRange { id: n.id });
+                    }
+                }
+                Shape::Burst { n: pips, step, .. } => {
+                    if !(MIN_PIPS..=MAX_PIPS).contains(&pips) || step < PPQ as u64 / 4 || step > PPQ as u64 || n.end_tick() > MAX_TICK {
+                        return Err(ChartError::ShapeRange { id: n.id });
+                    }
+                    if (1..=pips).any(|k| {
+                        let (c, r) = n.pip_cell(k);
+                        !on_grid(c, r)
+                    }) {
+                        return Err(ChartError::CellRange { id: n.id });
+                    }
+                }
             }
             prev = n.tick;
         }
@@ -327,13 +482,30 @@ impl Chart {
             let _ = writeln!(s, "radius {r}");
         }
         for n in &self.notes {
-            let (kind, hand) = match n.kind {
-                NoteKind::Any => ("tap", "any"),
-                NoteKind::Left => ("tap", "L"),
-                NoteKind::Right => ("tap", "R"),
-                NoteKind::Mine => ("mine", "-"),
+            let hand = match n.kind {
+                NoteKind::Any => "any",
+                NoteKind::Left => "L",
+                NoteKind::Right => "R",
+                NoteKind::Mine => "-",
             };
-            let _ = writeln!(s, "{kind} {} {} {hand} {}", n.tick, n.id, n.cell());
+            let (id, tick, cell) = (n.id, n.tick, n.cell());
+            let _ = match n.shape {
+                Shape::Tap if n.kind == NoteKind::Mine => writeln!(s, "mine {tick} {id} - {cell}"),
+                Shape::Tap => writeln!(s, "tap {tick} {id} {hand} {cell}"),
+                Shape::Twin { col2, row2 } => writeln!(s, "twin {tick} {id} - {cell},{}", fmt_cell(f32::from(col2), row2)),
+                Shape::Hold { dur, path, len } => {
+                    let _ = write!(s, "hold {tick} {id} {hand} {cell} dur={dur}");
+                    if len > 1 {
+                        let p: Vec<String> = path[..usize::from(len)].iter().map(|&(c, r)| fmt_cell(c, r)).collect();
+                        let _ = write!(s, " path={}", p.join(">"));
+                    }
+                    writeln!(s)
+                }
+                Shape::Burst { n: pips, step, dir } => {
+                    let sg = |v: f32| if v >= 0.0 { format!("+{v}") } else { format!("{v}") };
+                    writeln!(s, "burst {tick} {id} {hand} {cell} n={pips} step={step} dir={},{}", sg(dir.0), sg(dir.1))
+                }
+            };
         }
         s
     }
@@ -346,8 +518,9 @@ impl Chart {
         hex(&self.hash())
     }
 
+    /// Last tick any note occupies (hold ends and burst pips included).
     pub fn last_tick(&self) -> u64 {
-        self.notes.last().map_or(0, |n| n.tick)
+        self.notes.iter().map(Note::end_tick).max().unwrap_or(0)
     }
 }
 
@@ -388,8 +561,36 @@ mine 2400 4 - d3
     }
 
     #[test]
+    fn shapes_parse_validate_and_round_trip() {
+        let text = format!(
+            "{SAMPLE}twin 2880 5 - b2,f2\nhold 3840 6 R e3 dur=960 path=e3>f3>f2\nhold 4800 7 any d1 dur=480\nburst 5760 8 any c2 n=4 step=120 dir=+1,-0.25\n"
+        );
+        let c = Chart::parse(&text).unwrap();
+        assert_eq!(c.notes[4].shape, Shape::Twin { col2: 5, row2: 2.0 });
+        match c.notes[5].shape {
+            Shape::Hold { dur, path, len } => {
+                assert_eq!((dur, len), (960, 3));
+                assert_eq!(&path[..3], &[(4.0, 3.0), (5.0, 3.0), (5.0, 2.0)]);
+            }
+            s => panic!("{s:?}"),
+        }
+        assert_eq!(c.notes[5].kind, NoteKind::Right);
+        assert!(matches!(c.notes[6].shape, Shape::Hold { len: 1, dur: 480, .. }));
+        assert_eq!(c.notes[7].shape, Shape::Burst { n: 4, step: 120, dir: (1.0, -0.25) });
+        assert_eq!(c.notes[7].pip_cell(4), (6.0, 1.0));
+        assert_eq!(c.notes[7].end_tick(), 6240);
+        assert_eq!(c.last_tick(), 6240);
+        let again = Chart::parse(&c.to_text()).unwrap();
+        assert_eq!(again.notes, c.notes);
+        assert_eq!(again.hash(), c.hash());
+        assert!(c.to_text().contains("hold 3840 6 R e3 dur=960 path=e3>f3>f2\n"), "{}", c.to_text());
+        assert!(c.to_text().contains("burst 5760 8 any c2 n=4 step=120 dir=+1,-0.25\n"), "{}", c.to_text());
+        assert!(c.to_text().contains("twin 2880 5 - b2,f2\n"));
+    }
+
+    #[test]
     fn cell_angles() {
-        let n = |col, row| Note { id: 0, tick: 0, kind: NoteKind::Any, col, row };
+        let n = |col, row| Note::tap(0, 0, NoteKind::Any, col, row);
         assert_eq!(n(0, 1.0).angles(false), (-36.0, -10.0));
         assert_eq!(n(6, 4.0).angles(false), (36.0, 26.0));
         assert_eq!(n(3, 2.0).angles(false), (0.0, 2.0));
@@ -423,8 +624,20 @@ mine 2400 4 - d3
         assert!(matches!(Chart::parse(&cell).unwrap_err(), ChartError::Syntax { line: 10, .. }));
         let row = SAMPLE.replace("L b1", "L b5");
         assert_eq!(Chart::parse(&row).unwrap_err(), ChartError::CellRange { id: 1 });
-        let twin = format!("{SAMPLE}twin 2880 9 - b2,f2\n");
-        assert!(matches!(Chart::parse(&twin).unwrap_err(), ChartError::Unsupported { .. }));
+        let twin = format!("{SAMPLE}twin 2880 9 L b2,f2\n");
+        assert!(matches!(Chart::parse(&twin).unwrap_err(), ChartError::Syntax { msg: "note hand", .. }));
+        let twin1 = format!("{SAMPLE}twin 2880 9 - b2\n");
+        assert!(matches!(Chart::parse(&twin1).unwrap_err(), ChartError::Syntax { msg: "twin cells", .. }));
+        let hold0 = format!("{SAMPLE}hold 2880 9 any d2 dur=0\n");
+        assert_eq!(Chart::parse(&hold0).unwrap_err(), ChartError::ShapeRange { id: 9 });
+        let hold_nodur = format!("{SAMPLE}hold 2880 9 any d2\n");
+        assert!(matches!(Chart::parse(&hold_nodur).unwrap_err(), ChartError::Syntax { msg: "hold dur", .. }));
+        let off = format!("{SAMPLE}burst 2880 9 any f2 n=4 step=120 dir=+1,0\n");
+        assert_eq!(Chart::parse(&off).unwrap_err(), ChartError::CellRange { id: 9 });
+        let pips = format!("{SAMPLE}burst 2880 9 any a2 n=9 step=120 dir=+0.5,0\n");
+        assert_eq!(Chart::parse(&pips).unwrap_err(), ChartError::ShapeRange { id: 9 });
+        let args = format!("{SAMPLE}tap 2880 9 any a2 dur=5\n");
+        assert!(matches!(Chart::parse(&args).unwrap_err(), ChartError::Syntax { .. }));
         let ppq = SAMPLE.replace("ppq 480", "ppq 96");
         assert!(matches!(Chart::parse(&ppq).unwrap_err(), ChartError::Syntax { line: 6, .. }));
     }
