@@ -1494,9 +1494,12 @@ pub fn ambient_scene(scene: &mut Scene, t: f64, beat: Option<(f64, Option<&Pulse
         None => ArenaPulse::every_beat(b).scaled(0.35),
     };
     arena(scene, view, b, pulse, 0.0);
+    // No free sights: the menu's pointer laser (one hand at a time) is the
+    // only ray, so the idle hand shows no second laser and the pointing hand
+    // no 6 m sight through the panel.
     for (h, hp) in hands.iter().enumerate() {
         if hp.valid {
-            blaster(scene, hp, view.hands[h], 0.0, 0.0, SIGHT_ALPHA);
+            blaster(scene, hp, view.hands[h], 0.0, 0.0, 0.0);
         }
     }
 }
@@ -2137,6 +2140,8 @@ mod tests {
         let mut sc = Scene::default();
         ambient_scene(&mut sc, 0.0, None, &hands, &p.view);
         assert!(has(&sc, MeshId::Cube, left) && has(&sc, MeshId::Cube, right));
+        // ... without free sights (the menu pointer is the only laser).
+        assert!(!sc.lists[MeshId::Cube as usize].iter().any(|c| (c.scale[2] - 6.0).abs() < 1e-6 && (c.scale[0] - 0.0025).abs() < 1e-6));
     }
 
     #[test]
