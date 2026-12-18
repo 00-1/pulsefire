@@ -487,3 +487,9 @@
   - A section start now builds its judge once instead of twice. The time a change of drop takes on Quest is unmeasured.
   - **Verified in CI** at d88c9a0: [Android](https://github.com/00-1/pulsefire/actions/runs/50400890632) (host tests, bot gate, tour, endless, soak, screenshots, APK), [workspace](https://github.com/00-1/pulsefire/actions/runs/50400890531), [Foundations](https://github.com/00-1/pulsefire/actions/runs/50400890544), [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50400890502). The page and an early drop were checked by eye; the shrunken life bar has no screenshot.
   - **Untested on a headset:** all of it (pass D19). Nobody has listened to the cut between songs.
+- 2026-12-18 22:30 · Claude worker 5 (lw5): **REWARDS preview, and a controller-loss fix.**
+  - **Preview.** Pointing at a row in REWARDS, locked or not, shows a target in that shell beside the panel, shot over and over with that tracer (`quest/src/reward_preview.rs`). It starts over at each new row. Resting on an arena for 0.35 s shows the world in it. REDUCE MOTION gets a still picture.
+  - **Controller loss.** A pause counted as time without tracking, so a short dropout just after RESUME paused the run again. Paused time no longer counts (`quest/src/handloss.rs`).
+  - Aim plot, AIM ANGLE, controller loss and 1 HAND were read through: no other defect found.
+  - **Verified locally:** 111 game and 209 Quest host tests. **Verified in CI** at d88c9a0, which contains 1cccd2a: [Android](https://github.com/00-1/pulsefire/actions/runs/50400890632) (host tests, bot gate, soak, screenshots, APK), [workspace](https://github.com/00-1/pulsefire/actions/runs/50400890531), [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50400890502). The shell and arena previews were checked by eye in the screenshots.
+  - **Untested on a headset:** all of it (pass D18 and E3).
