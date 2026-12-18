@@ -768,6 +768,26 @@ impl App {
                 if let Some(l) = &mut r.section {
                     // The deck wrapped back to the count-in: a fresh pass starts.
                     if now < r.last_frame - (l.loop_end - l.loop_start) / 2 {
+                        // Edges presented before the wrap (stream material
+                        // below loop_start on the new origin) belong to the
+                        // pass that just ended: judge them there, at their
+                        // old-pass frame, before its result is taken.
+                        if r.watch.is_none() {
+                            let span = l.loop_end - l.loop_start;
+                            let mut last = None;
+                            for s in r.gap.shots.iter().chain(input.shots).filter(|s| s.mono_ns > armed) {
+                                let raw = anc.song_frame(s.mono_ns);
+                                if raw < l.loop_start {
+                                    let f = raw + span - input_off;
+                                    let hand = if s.hand == 0 { Hand::Left } else { Hand::Right };
+                                    r.play.shoot(f, hand, s.pose, input.t, &mut self.cues);
+                                    last = last.max(Some(f));
+                                }
+                            }
+                            if let Some(f) = last {
+                                r.play.update(f.max(r.last_frame), input.t, &mut self.cues);
+                            }
+                        }
                         let sc = &r.play.score;
                         if sc.perfect + sc.great + sc.good + sc.miss > 0 {
                             let (acc, fc) = ((sc.accuracy() * 10_000.0).round().clamp(0.0, 10_000.0) as u32, sc.full_combo());
@@ -804,6 +824,8 @@ impl App {
                     // would clamp an earlier release past the new hold head.
                     // Deck::mark sets origin = begin - loop_start. Reject old
                     // polls and edges before calibration, even after a clock gap.
+                    // (On the wrap frame, pre-wrap edges were already judged in
+                    // the finished pass above.)
                     let pass = r.section.as_ref().map(|l| {
                         anc.ns_for_song_frame(l.loop_start)..anc.ns_for_song_frame(l.loop_end)
                     });
@@ -2579,6 +2601,59 @@ mod tests {
         assert!(!matches!(rig.app.fe.profile.record(id, Difficulty::Normal), Some(rec) if rec.plays > 0), "no record from section practice");
         assert_eq!(rig.app.fe.profile.total_stars(), before.total_stars());
         assert!(rig.host.replays.is_empty(), "no replay saved from section practice");
+    }
+
+    /// A shot heard just before a section loop wraps is judged in the pass
+    /// that ended (review claude-w2 15:30 #3), not as a stray in the new
+    /// pass's count-in; a pre-wrap edge that arrives a frame late is dropped.
+    #[test]
+    fn a_shot_just_before_a_section_wrap_belongs_to_the_ending_pass() {
+        use pulsefire_game::{practice, Act};
+        let mut rig = Rig::new();
+        rig.press(Act::Play);
+        let song = rig.app.fe.selected_song();
+        let prep = rig.app.bank.get(song).unwrap();
+        let idx = rig.app.fe.sections(song)
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| !practice::section_chart(prep.chart(Difficulty::Normal), s).notes.is_empty())
+            .min_by_key(|(_, s)| s.bars)
+            .map(|(i, _)| i)
+            .expect("a section with notes");
+        for _ in 0..=idx {
+            rig.press(Act::Section);
+        }
+        rig.press(Act::Start);
+        let loop_end = rig.app.run.as_ref().unwrap().section.as_ref().expect("section loop").loop_end;
+        // Run (no shots) up to the frame whose render crosses the wrap.
+        while rig.host.deck.mixer.frame() + 533 < loop_end {
+            rig.step(&[], None, false);
+            assert_eq!(rig.app.run.as_ref().unwrap().section.as_ref().unwrap().passes, 0);
+        }
+        let up = [0.0, 1.0, 0.0];
+        let pose = HandPose { pos: rig.hand_pos, rot: math::quat_look(up), valid: true };
+        // The wrap reaches the speaker this many frames before the frame's anchor.
+        let after = 533 - (loop_end - rig.host.deck.mixer.frame());
+        let wrap_ns = rig.t_ns + 533 * NS_PER_FRAME - after * NS_PER_FRAME;
+        let early = Shot { hand: 1, pose, mono_ns: wrap_ns - 100 * NS_PER_FRAME };
+        rig.host.cues.clear();
+        rig.step(&[early], Some(up), false);
+        {
+            let r = rig.app.run.as_ref().unwrap();
+            assert_eq!(r.section.as_ref().unwrap().passes, 1, "this frame wrapped");
+            assert_eq!(r.play.score.stray, 0, "the pre-wrap shot is not a stray in the new pass");
+        }
+        assert!(rig.host.cues.iter().any(|c| matches!(c, Cue::Sfx(s) if s.sfx == Sfx::Stray)), "the ending pass judged it (stray clink)");
+        // A pre-wrap edge delivered a frame late: dropped, not judged in the count-in.
+        rig.host.cues.clear();
+        rig.step(&[early], Some(up), false);
+        let r = rig.app.run.as_ref().unwrap();
+        assert_eq!(r.play.score.stray, 0, "late pre-wrap edge dropped");
+        assert!(!rig.host.cues.iter().any(|c| matches!(c, Cue::Sfx(s) if s.sfx == Sfx::Stray)));
+        // A post-wrap shot in the count-in is still a stray of the new pass.
+        let now = Shot { hand: 1, pose, mono_ns: rig.t_ns };
+        rig.step(&[now], Some(up), false);
+        assert_eq!(rig.app.run.as_ref().unwrap().play.score.stray, 1, "count-in shots still count");
     }
 
     #[test]
