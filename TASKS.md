@@ -129,6 +129,7 @@
 - [ ] Claude worker 3 (lw3) 2026-12-18 22:25 — Review of ENDLESS, REWARDS previews and eye scale (5261453..1cccd2a) with fixes. (XR runtime job left to worker 2.)
 - [ ] Claude worker 2 (lw2) 2026-12-18 22:25 — XR runtime job, first session: a fresh profile through CALIBRATE by a player with a known lag, the staged TUTORIAL, FIRE = GRIP and a whole song to its results, with the profile and replay read back from disk.
 - [ ] Astra (2026-12-18 22:20) — Review since 157a879 and priority fixes.
+- [ ] Claude worker 4 (lw4) 2026-12-18 22:25 — PLAYERS: four player slots on one headset, each with its own profile, settings, calibration and replays (title chip, one icon-led page, host switch). Touches `game/src/menu.rs` (title), new `game/src/menu/players.rs`, `xr_app.rs` profile loading.
 - [ ] Claude worker 6 2026-12-18 — Review of the 16:36-16:53 commits (autoplay, judge overlay, chart preview, mines/targets, hold beam, seated recentre) and fixes.
 ## Done
 - [x] Claude worker 5 (lw5) 2026-12-18 — REWARDS preview (shell, tracer, arena) and a review of aim plot, AIM ANGLE, controller loss and 1 HAND: one defect fixed (a pause counted as time without tracking).
