@@ -3,7 +3,8 @@
 use crate::save_order::SaveOrder;
 use pulsefire_game::menu::players::{player_file, PLAYERS};
 use pulsefire_game::{profile, Profile};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{spawn, JoinHandle};
 
@@ -17,6 +18,9 @@ pub struct Slots {
     writable: [bool; PLAYERS],
     /// One order per file: a newer save of another slot replaces nothing.
     profiles: Arc<[SaveOrder; PLAYERS]>,
+    // Captured on the XR thread when issuing each save. A later worker
+    // may reach disk before the clear worker, but must keep its backup.
+    clears: [AtomicU64; PLAYERS],
     last: Arc<SaveOrder>,
     replays: Arc<Replays>,
 }
@@ -72,6 +76,16 @@ pub struct Loaded {
     pub replays: Vec<String>,
 }
 
+// Ticket zero and already completed clears are skipped by SaveOrder.
+// Completing the clear separately also blocks stale saves if the new
+// profile write fails after the rename.
+fn archive(order: &SaveOrder, ticket: u64, path: &Path) -> std::io::Result<bool> {
+    order.write(ticket, || match std::fs::rename(path, path.with_extension("cleared")) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    })
+}
+
 impl Slots {
     pub fn open(dir: PathBuf) -> (Slots, Loaded) {
         let mut writable = [true; PLAYERS];
@@ -95,7 +109,7 @@ impl Slots {
                 }
             }
         }
-        let slots = Slots { dir, writable, profiles: Arc::new([const { SaveOrder::new() }; PLAYERS]), last: Arc::new(SaveOrder::new()), replays: Arc::default() };
+        let slots = Slots { dir, writable, clears: [const { AtomicU64::new(0) }; PLAYERS], profiles: Arc::new([const { SaveOrder::new() }; PLAYERS]), last: Arc::new(SaveOrder::new()), replays: Arc::default() };
         (slots, Loaded { player, profiles, replays })
     }
 
@@ -116,7 +130,8 @@ impl Slots {
         // Order snapshots before spawning. Workers can start in any order.
         let ticket = self.profiles[player].ticket();
         let (order, p, path) = (self.profiles.clone(), p.clone(), self.path(&player_file(player, "profile.txt")));
-        Some(spawn(move || match order[player].write(ticket, || profile::save(&path, &p)) {
+        let clear = self.clears[player].load(Ordering::Relaxed);
+        Some(spawn(move || match archive(&order[player], clear, &path).and_then(|_| order[player].write(ticket, || profile::save(&path, &p))) {
             Ok(true) => log::info!("profile saved"),
             Ok(false) => log::debug!("skipped stale profile save"),
             Err(e) => log::error!("profile save failed: {e}"),
@@ -151,16 +166,13 @@ impl Slots {
             return None;
         }
         let ticket = self.profiles[player].ticket();
+        self.clears[player].store(ticket, Ordering::Relaxed);
         let replays = player_file(player, "replays/");
         let dropped = self.replays.drop_pending(&replays);
         let (order, files) = (self.profiles.clone(), self.replays.clone());
         let (path, dir) = (self.path(&player_file(player, "profile.txt")), self.path(&replays));
         Some(spawn(move || {
-            let wipe = || match std::fs::rename(&path, path.with_extension("cleared")) {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
-                _ => Ok(()),
-            };
-            if let Err(e) = order[player].write(ticket, wipe) {
+            if let Err(e) = archive(&order[player], ticket, &path) {
                 log::error!("player {} not cleared: {e}", player + 1);
                 return;
             }
@@ -195,6 +207,24 @@ impl Slots {
 mod tests {
     use super::*;
     use pulsefire_game::Key;
+
+    #[test]
+    fn route_save_before_clear_worker_preserves_the_backup() {
+        let dir = std::env::temp_dir().join(format!("pulsefire-route-clear-{}", std::process::id()));
+        let path = dir.join("profile.txt");
+        let old = Profile { tutorial_done: true, ..Default::default() };
+        profile::save(&path, &old).unwrap();
+        let (slots, _) = Slots::open(dir.clone());
+        // Issue the clear but defer its worker until the replacement lands.
+        let ticket = slots.profiles[0].ticket();
+        slots.clears[0].store(ticket, Ordering::Relaxed);
+        slots.save(0, &Profile::default()).unwrap().join().unwrap();
+        assert!(!archive(&slots.profiles[0], ticket, &path).unwrap());
+        assert!(path.exists());
+        assert_eq!(profile::load(&path).0, Profile::default());
+        assert_eq!(profile::load(&path.with_extension("cleared")).0, old);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn a_cleared_slot_stays_empty_whatever_was_still_being_saved() {
