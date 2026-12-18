@@ -36,7 +36,6 @@
 
 use crate::sha256::{hex, Sha256};
 use crate::tempo::{TempoChange, TempoError, TempoMap, PPQ};
-use std::fmt::Write as _;
 
 pub const FORMAT_VERSION: u32 = 1;
 /// Upper bound on chart length; keeps maths comfortably in range.
