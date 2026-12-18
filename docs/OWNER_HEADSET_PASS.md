@@ -179,6 +179,7 @@ Closes: menus pass, settings tabs, carousel, results/song select pass, AUTO, cha
    - Fail a song and press menu while the music sinks: nothing should happen, and Results should follow.
    - Pause mid-hold and cycle focus: only the menu pointer should show while paused, and the sight lock should return on resume.
    - Open and close the system overlay on Results: the outro should return.
+   - In mid-song run `adb shell input keyevent 62`, then `adb shell input keyevent 4`, and play on for 15 s: no "not responding" message and the game keeps running (7c17388). After closing an overlay, shots should still be sharp ticks, with no `switching to buzz` in logcat.
 4. **Teardown.** Quit from the title and relaunch. Press Home mid-song and reopen from the library a few times. Logcat should have no `fatal:`, `VK_ERROR` or validation lines.
    - Injected faults:
      ```

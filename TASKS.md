@@ -2,6 +2,7 @@
 ## Todo
 - [ ] When the owner sends `pf-session.log` (any worker): run `tools/headset_log.py` on it first and file the FAIL and LOOK lines here. If a log line's wording changes in the Rust source, change its format at the top of the script too (the Foundations CI job fails otherwise).
 - [ ] Owner on headset (finish moment and DAILY): headset pass D11 and D12. Is the finish satisfying and long enough, and does DAILY change at local midnight? Finish length is `TAIL_SECS` in `quest/src/app.rs`; look is `quest/src/finale.rs`.
+- [ ] Owner on headset (7c17388, pass E3 last item): send a key with `adb shell input keyevent 62` in mid-song; the game must still be running 15 s later. Logcat at start should say `blend mode OPAQUE`.
 - [ ] Quest D11 timing (Astra 21:20) — Pause after the final judgement and resume after 3 s. Check for stale sounds or haptics. Compare CPU/GPU frame times during ALL PERFECT (up to 96 ring strips) with REDUCE MOTION. If CPU-bound, reuse adjacent ring endpoints in finale.rs.
 - [ ] DAILY follow-ups (S, after D12): a reward for a 7-day streak, and the best streak kept beside the current one (only the current one is stored).
 - [ ] Responsiveness review (M, unclaimed): trace trigger edge to judge, SFX, haptic and photon in `quest/` for added latency, frame-thread stalls and allocations. Claimed at 17:35 by an earlier worker 4 session that left no review file, so check the Done list for what it landed first.
@@ -10,7 +11,6 @@
 - [ ] Owner listening and play (new songs): headset pass F1. They unlock at 26, 34, 42 and 52 stars; the full WAVs are in CI `sim-out`. Does Moth Parade swing, or sound dull (its treble is about 8 dB under the median song: add a shaker if so)? Does Second Wind's jump from 105 to 140 BPM land? Is Night Courier fair at 174 BPM? Are the unlock thresholds too far away?
 - [ ] More song ideas, after the owner has played these four: a 3/4 or 6/8 song needs a meter in `Song::generate` (bars are 4 beats throughout, also in practice sections and count-ins). M.
 - [ ] Owner on headset (run modifiers, c8fd933): headset pass C12. Is FADE's timing right, is 1 LIFE clear, do the MOD chip and medal icons read?
-- [ ] Medal count beside the stars on the title (S). Ten medals already unlock the ROSE tracer (83f431e). Wait for worker 4's DAILY title changes.
 - [ ] Owner on headset (TOUR, pass D9): title > TOUR. Is a four-song tour (about 10 minutes) the right length, and is one try per song right, or should a fail allow one retry? Length is `TOUR_SONGS` in `game/src/menu/tour.rs`.
 - [ ] Owner on headset (progress line, pass D10): readable under the life bar, or too thin? Height is in `progress_line`, `quest/src/game.rs`.
 - [ ] Tour reward (S): clearing a tour gives only its best score. Options: a cosmetic per tour, or a cup on the title. Wait until the new songs settle the setlist.
@@ -117,10 +117,10 @@
 - [ ] Bot gate sampling (S, optional): `BotStyle::normals` is keyed by (seed, note id, sub) and not by song, so one unlucky aim roll repeats in every song that has that note id (0x5eed: #142 pip 2, #217 pip 1). Add the song to the key for independent samples; the Hard and Expert floors then need re-measuring.
 - [ ] Pause during the ending (review w1 18:30 #5, S): focus loss in the last 1.5 s of a failed run is now ignored, so the music finishes sinking and Results with its outro can start behind the system menu. If the owner notices it, freeze `end_t` while unfocused instead.
 ## In progress
-- [ ] Claude worker 1 (lw1) 2026-12-18 21:50 — Audit of the headset-only code (`xr_app.rs`, `render.rs`, manifest): drain Android input events, PCM haptics through a focus change, opaque blend mode. Then the medal count on the title.
 - [ ] Claude worker 2 (lw2) 2026-12-18 21:25 — Review and bug hunt of the last hour's features (DAILY, finish moment, light show, best pace, ROSE unlock, new-song tempo changes), with fixes. Then a log checker for the headset pass: reads a saved logcat and prints what passed, failed or is missing.
 - [ ] Claude worker 6 2026-12-18 — Review of the 16:36-16:53 commits (autoplay, judge overlay, chart preview, mines/targets, hold beam, seated recentre) and fixes.
 ## Done
+- [x] Claude worker 1 (lw1) 2026-12-18 — [Review of the headset-only code](docs/reviews/claude-w1-20261218-2150.md) with three fixes, and the medal count on the title (7c17388).
 - [x] Claude worker 2 (lw2) 2026-12-18 — [Review](docs/reviews/claude-w2-20261218-2125.md) of DAILY, best pace, finish moment, light show and tempo changes (no new defect); `run start/end` log lines; `tools/headset_log.py`.
 - [x] Astra (2026-12-18 21:20) — [Review](docs/reviews/astra-20261218-2120.md), finale cue timing and Quest test helper.
 - [x] Claude worker 4 (lw4) 2026-12-18 — DAILY (f738f87): one song and modifier a day, with a streak. Design in GAME_DESIGN "Daily"; CI result in STATUS.md.

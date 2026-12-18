@@ -1571,7 +1571,11 @@ fn send_pcm(session: &xr::Session<xr::Vulkan>, hands: &Hands, pcm: &mut PcmHapti
                 } else {
                     pcm.refuse(h)
                 };
-                log::warn!("haptic pcm hand {h}: {result:?}, consumed {consumed}{}", if give_up { ", switching to buzz" } else { "" });
+                if give_up {
+                    log::warn!("haptic pcm hand {h}: {result:?}, consumed {consumed}, switching to buzz");
+                } else {
+                    log::info!("haptic pcm hand {h}: no samples taken, buzzed once");
+                }
             } else {
                 pcm.record_write(h, consumed);
             }

@@ -22,6 +22,7 @@ FORMATS = {
     "panic": "panic: {info}",
     "thread": "thread {tid} {name}: {r:?}",
     "swap": "swapchain ready in {:.1} ms",
+    "blend": "blend mode {blend:?} of {modes:?}",
     "renderer": "renderer: colour {:?} depth {:?} msaa 4x fdm {fdm}",
     "glow": "sky and glow passes: {soft}",
     "poll": "input: polling every {period_ms} ms (debug.pulsefire.input)",
@@ -229,6 +230,7 @@ def checks(log):
         add("E4", "FAIL", f"{len(log.errors)} Vulkan or OpenXR error lines, first: {log.errors[0]}")
     seen("swap", "A1", "swapchain ready (ms)")
     seen("renderer", "A1", "renderer formats, fdm true = foveation available", lambda g: g[2] == "true", "LOOK")
+    seen("blend", "A1", "blend mode is OPAQUE", lambda g: g[0] == "OPAQUE")
     seen("thread", "A1", "thread priorities", lambda g: g[2] == "SUCCESS")
     seen("recentred", "A1", "recentred (yaw)")
     never("norecentre", "E2", "RECENTRE ON START timed out", "LOOK")
