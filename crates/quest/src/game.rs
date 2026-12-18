@@ -15,7 +15,7 @@ use pulsefire_audio::SfxCmd;
 use pulsefire_core::chart::{Chart, Hand, NoteKind};
 use pulsefire_core::geom::{ray_sphere, Ray, Vec3};
 use pulsefire_core::judge::{Arena, HoldState, Input, InputKind, Judge, Judgement, Outcome, Part, Role, TargetState};
-use pulsefire_core::replay::{pose_at, HandSample, PoseSample, Replay};
+use pulsefire_core::replay::{head_at, pose_at, HandSample, PoseSample, Replay};
 use pulsefire_core::score::ScoreState;
 use pulsefire_game::tutorial::Demo;
 
@@ -174,6 +174,38 @@ pub fn ghost_hands(track: &[PoseSample], frame: i64, rate: u32) -> Option<[HandP
         return None;
     }
     Some(pose_at(track, frame, rate).map(|h| h.map_or(HandPose::default(), |s| HandPose { pos: a(s.pos), rot: s.rot, valid: true })))
+}
+
+/// The recorded head while watching a replay at `frame` (interpolated);
+/// `None` for files without a head slot or outside the track.
+pub fn ghost_head(track: &[PoseSample], frame: i64, rate: u32) -> Option<HandPose> {
+    head_at(track, frame, rate).map(|s| HandPose { pos: a(s.pos), rot: s.rot, valid: true })
+}
+
+/// Gaze marker radius (metres), how far behind the strike shell it sits
+/// (targets always draw in front of it) and its dim grey.
+pub const GAZE_RING_M: f32 = 0.22;
+pub const GAZE_BEHIND_M: f32 = 0.5;
+pub const GAZE_COLOUR: [f32; 4] = [0.30, 0.32, 0.36, 0.5];
+
+/// Where the head's forward ray (-Z) meets the strike shell around
+/// `centre` (radius `strike`); `None` for a degenerate rotation.
+pub fn gaze_point(head: &HandPose, centre: [f32; 3], strike: f32) -> Option<[f32; 3]> {
+    let len = head.rot.iter().map(|c| c * c).sum::<f32>().sqrt();
+    if !head.valid || !(len > 1e-3) {
+        return None;
+    }
+    let q = head.rot.map(|c| c / len);
+    let d = math::quat_rotate(q, [0.0, 0.0, -1.0]);
+    // |o + t d - c| = R, t > 0 (o is inside the shell in any sane run).
+    let oc = [head.pos[0] - centre[0], head.pos[1] - centre[1], head.pos[2] - centre[2]];
+    let b = dot3(oc, d);
+    let disc = b * b - (dot3(oc, oc) - strike * strike);
+    if !(disc >= 0.0) {
+        return None;
+    }
+    let t = -b + disc.sqrt();
+    (t > 0.0).then(|| [head.pos[0] + d[0] * t, head.pos[1] + d[1] * t, head.pos[2] + d[2] * t])
 }
 
 pub fn spring_release(tau: f32) -> f32 {
@@ -413,10 +445,21 @@ impl Play {
     /// Record both hands for the replay's ghost blasters (at most one
     /// sample per `POSE_INTERVAL_SECS`). `frame` is the song frame being
     /// drawn, so watching shows the hands where the player saw them.
-    pub fn record_pose(&mut self, frame: i64, hands: &[HandPose; 2]) {
+    pub fn record_pose(&mut self, frame: i64, hands: &[HandPose; 2], head: &HandPose) {
         let interval = (f64::from(self.rate) * POSE_INTERVAL_SECS) as i64;
-        let s = [0, 1].map(|h| hands[h].valid.then(|| HandSample { pos: v(hands[h].pos), rot: hands[h].rot }));
-        self.replay.record_pose(frame, s, interval);
+        let sample = |p: &HandPose| p.valid.then(|| HandSample { pos: v(p.pos), rot: p.rot });
+        self.replay.record_pose(frame, [sample(&hands[0]), sample(&hands[1])], sample(head), interval);
+    }
+
+    /// Watching: a faint ring just behind the strike shell where the recorded head
+    /// was looking (the recorded head itself sits where the viewer stands).
+    pub fn gaze_scene(&self, head: &HandPose, scene: &mut Scene) {
+        let c = a(self.judge.arena.head);
+        let Some(p) = gaze_point(head, c, self.judge.arena.strike + GAZE_BEHIND_M) else { return };
+        let face = math::quat_look([c[0] - p[0], c[1] - p[1], c[2] - p[2]]);
+        let face = math::quat_mul(face, math::quat_axis_angle([0.0, 1.0, 0.0], std::f32::consts::PI));
+        let r = GAZE_RING_M;
+        scene.push(MeshId::Ring, p, [r, r, 1.0], face, GAZE_COLOUR);
     }
 
     /// No-Fail modifier for the score and the replay header.
@@ -1292,6 +1335,29 @@ mod tests {
     use pulsefire_core::chart::Difficulty;
 
     const RATE: u32 = 48_000;
+
+    #[test]
+    fn gaze_point_lies_on_the_shell_along_the_head_forward() {
+        let c = [0.0, 1.6, 0.0];
+        let ahead = HandPose { pos: c, rot: math::QUAT_ID, valid: true };
+        let p = gaze_point(&ahead, c, 7.0).unwrap();
+        assert!((p[0]).abs() < 1e-5 && (p[1] - 1.6).abs() < 1e-5 && (p[2] + 7.0).abs() < 1e-5, "{p:?}");
+        // Off-centre head looking up and left: on the shell, along its forward ray.
+        let rot = math::quat_mul(math::quat_axis_angle([0.0, 1.0, 0.0], 0.5), math::quat_axis_angle([1.0, 0.0, 0.0], 0.3));
+        let h = HandPose { pos: [0.3, 1.5, 0.2], rot, valid: true };
+        let p = gaze_point(&h, c, 7.0).unwrap();
+        let d = [p[0] - c[0], p[1] - c[1], p[2] - c[2]];
+        assert!((dot3(d, d).sqrt() - 7.0).abs() < 1e-4);
+        let f = math::quat_rotate(rot, [0.0, 0.0, -1.0]);
+        let to = [p[0] - h.pos[0], p[1] - h.pos[1], p[2] - h.pos[2]];
+        let len = dot3(to, to).sqrt();
+        assert!((dot3(to, f) / len - 1.0).abs() < 1e-5, "along the forward ray");
+        assert!(p[0] < 0.0 && p[1] > 1.6, "left and up: {p:?}");
+        // Not tracked or degenerate: nothing.
+        assert_eq!(gaze_point(&HandPose { valid: false, ..ahead }, c, 7.0), None);
+        assert_eq!(gaze_point(&HandPose { rot: [0.0; 4], ..ahead }, c, 7.0), None);
+        assert_eq!(gaze_point(&HandPose { rot: [f32::NAN; 4], ..ahead }, c, 7.0), None);
+    }
 
     fn play() -> Play {
         let song = Song::generate(find("first-light").unwrap());

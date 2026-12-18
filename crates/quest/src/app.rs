@@ -217,6 +217,8 @@ pub struct Input<'a> {
     pub now_ns: i64,
     pub display_ns: i64,
     pub head: [f32; 3],
+    /// Head orientation (x, y, z, w; all zero reads as not tracked).
+    pub head_rot: crate::math::Quat,
     pub yaw: f32,
     /// Aim poses at the predicted display time.
     pub hands: [HandPose; 2],
@@ -766,7 +768,8 @@ impl App {
                     }
                     r.gap.shots.clear();
                     poll(input.now_ns, input.display_ns, input.held, &input.hands, input.releases, input.shots);
-                    r.play.record_pose(anc.song_frame(input.display_ns) - visual_off, &input.hands);
+                    let head = HandPose { pos: input.head, rot: input.head_rot, valid: input.head_rot.iter().any(|c| *c != 0.0) };
+                    r.play.record_pose(anc.song_frame(input.display_ns) - visual_off, &input.hands, &head);
                 }
                 for o in r.play.outcomes().iter().filter(|_| r.watch.is_none()) {
                     let hit = matches!(o.judgement, Judgement::Perfect | Judgement::Great | Judgement::Good);
@@ -927,6 +930,9 @@ impl App {
                 // Watching: the recorded hands (ghost blasters) when the replay has them.
                 let ghost = r.watch.as_ref().and_then(|w| game::ghost_hands(&w.poses, frame, self.rate));
                 r.play.build_scene(frame, input.t, beat, ghost.as_ref().unwrap_or(&input.hands), scene);
+                if let Some(head) = r.watch.as_ref().and_then(|w| game::ghost_head(&w.poses, frame, self.rate)) {
+                    r.play.gaze_scene(&head, scene);
+                }
                 if r.watch.is_some() {
                     // Replay marker above the score, slow blink.
                     let h = r.play.judge.arena.head;
@@ -1554,6 +1560,8 @@ mod tests {
         held: [bool; 2],
         /// Where both tracked hands are (stage space).
         hand_pos: [f32; 3],
+        /// Head orientation (stage space).
+        head_rot: math::Quat,
         /// Withhold the audio anchor (simulated timestamp gap).
         no_clock: bool,
     }
@@ -1580,6 +1588,7 @@ mod tests {
                 buf: vec![0.0; 2 * 533],
                 held: [false; 2],
                 hand_pos: [0.2, 1.3, -0.3],
+                head_rot: math::QUAT_ID,
                 no_clock: false,
             }
         }
@@ -1603,6 +1612,7 @@ mod tests {
                 now_ns: self.t_ns,
                 display_ns: self.t_ns,
                 head: [0.0, 1.6, 0.0],
+                head_rot: self.head_rot,
                 yaw: 0.0,
                 hands: [hand, hand],
                 shots,
@@ -2516,6 +2526,9 @@ mod tests {
         assert_eq!(rig.app.screen(), Screen::Playing);
         let (song, diff) = { let r = rig.app.run.as_ref().unwrap(); (r.song, r.diff) };
         // An imperfect player: every fifth frame with a due note is missed.
+        // The player looks 20 degrees right of ahead throughout.
+        let look = math::quat_axis_angle([0.0, 1.0, 0.0], -0.35);
+        rig.head_rot = look;
         let mut frames = 0;
         let mut due = 0;
         while rig.app.run.is_some() && frames < 90 * 240 {
@@ -2550,6 +2563,11 @@ mod tests {
         assert!(saved.poses.windows(2).all(|w| (960..=1600).contains(&(w[1].frame - w[0].frame))));
         let xs: Vec<f32> = saved.poses.iter().map(|p| p.hands[0].expect("tracked").pos.x).collect();
         assert!(xs.iter().all(|x| (0.099..=0.301).contains(x)) && xs.iter().any(|x| *x < 0.15) && xs.iter().any(|x| *x > 0.25));
+        // The head is recorded with every sample.
+        assert!(saved.poses.iter().all(|p| p.head.is_some_and(|h| (h.pos.y - 1.6).abs() < 1e-3 && (h.rot[1] - look[1]).abs() < 1e-3)));
+        rig.head_rot = math::QUAT_ID; // the viewer looks straight ahead
+        let gaze_at = [7.5 * 0.35f32.sin(), 1.6, -7.5 * 0.35f32.cos()];
+        let mut gazes = 0;
 
         // Watch it: same outcomes on the live audio clock, no profile change.
         rig.press(pulsefire_game::Act::WatchReplay);
@@ -2572,10 +2590,15 @@ mod tests {
                     assert_eq!(bodies.len(), 2, "two ghost blasters at frame {}", r.last_frame);
                     assert!(bodies.iter().all(|p| (p[0] - 0.2).abs() < 0.2 && (p[1] - 1.3).abs() < 0.1), "{bodies:?}");
                     ghosts += 1;
+                    // The recorded gaze, not the viewer's, just behind the strike shell.
+                    let rings: Vec<[f32; 4]> = rig.scene.lists[MeshId::Ring as usize].iter().filter(|i| i.color == game::GAZE_COLOUR).map(|i| i.pos).collect();
+                    assert_eq!(rings.len(), 1, "one gaze ring");
+                    assert!((0..3).all(|k| (rings[0][k] - gaze_at[k]).abs() < 0.01), "gaze at {:?}, want {gaze_at:?}", rings[0]);
+                    gazes += 1;
                 }
             }
         }
-        assert!(ghosts > 20, "{ghosts}");
+        assert!(ghosts > 20 && gazes == ghosts, "{ghosts} {gazes}");
         rig.hand_pos = [0.2, 1.3, -0.3]; // menus point from the hands again
         assert_eq!(rig.app.screen(), Screen::Results, "replay ended after {frames} frames");
         let w = RunResult::from_score(song, diff, played.chart_hash, &watched.expect("replay ran"), RATE);
@@ -2634,7 +2657,7 @@ mod tests {
         let prep = rig.app.bank.get(song).expect("prepared");
         let name = pulsefire_game::profile::replay_file(rig.app.fe.songs[song].id, Difficulty::Normal);
         let mut replay = Replay::new(prep.chart(Difficulty::Normal), RATE, &Arena::default(), false);
-        replay.record_pose(0, [None, None], 1);
+        replay.record_pose(0, [None, None], None, 1);
         rig.host.replays.push((name.clone(), replay.to_bytes()));
         rig.app.fe.set_saved_replay(&name);
         // Slow storage: the read blocks until the gate opens.

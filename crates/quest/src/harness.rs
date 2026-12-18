@@ -198,6 +198,7 @@ impl Driver {
             now_ns: self.t_ns,
             display_ns: self.t_ns,
             head: HEAD,
+            head_rot: math::QUAT_ID,
             yaw: 0.0,
             hands,
             shots,

@@ -4,7 +4,8 @@
 //! Layout (little-endian):
 //! ```text
 //! "PFR1"            magic
-//! u16               format version (3; v1 lacks the speed field, v1/v2 the pose track)
+//! u16               format version (4; v1 lacks the speed field, v1/v2 the pose track,
+//!                   v3 the head slot in each pose sample)
 //! [u8; 32]          chart hash (SHA-256 of canonical chart text)
 //! u32               sample rate (song frames per second)
 //! i32, i32          input and visual offsets, ms (informational)
@@ -17,12 +18,12 @@
 //!   3 sync: v3+, the live judge's frame at a pause; ray unused),
 //!   f32 x 3 ray origin, f32 x 3 ray direction
 //! u32               pose sample count (v3+)
-//! pose samples, 38 bytes each (display only, never judged):
-//!   i64 frame, then per hand (L, R): u8 valid, i16 x 3 position (mm),
-//!   i16 x 4 rotation quaternion x, y, z, w (/ 32767)
+//! pose samples, 53 bytes each (v3: 38, no head; display only, never judged):
+//!   i64 frame, then per slot (L hand, R hand, head): u8 valid,
+//!   i16 x 3 position (mm), i16 x 4 rotation quaternion x, y, z, w (/ 32767)
 //! ```
-//! The pose track (both hands about every 20 ms) lets a watched replay draw
-//! ghost blasters and laser sights; it is quantised when recorded, so a
+//! The pose track (both hands and the head about every 20 ms) lets a
+//! watched replay draw ghost blasters, laser sights and the player's gaze; it is quantised when recorded, so a
 //! saved file reads back identical to the run in memory.
 //! Records hold corrected song frames, so offsets are not re-applied on
 //! playback. Playback feeds each record at its own frame, which gives the
@@ -35,13 +36,16 @@ use crate::judge::{Arena, Input, InputKind, Judge, Outcome};
 use crate::score::ScoreState;
 
 pub const MAGIC: &[u8; 4] = b"PFR1";
-pub const VERSION: u16 = 3;
+pub const VERSION: u16 = 4;
 pub const FLAG_NO_FAIL: u32 = 1;
 pub const FLAG_SEATED: u32 = 2;
 pub const FLAG_ASSIST: u32 = 4;
 const RECORD_BYTES: usize = 34;
 const HEADER_BYTES: usize = 4 + 2 + 32 + 4 + 4 + 4 + 4 + 12 + 2 + 4;
-const POSE_BYTES: usize = 8 + 2 * (1 + 6 + 8);
+const SLOT_BYTES: usize = 1 + 6 + 8;
+const POSE_BYTES: usize = 8 + 3 * SLOT_BYTES;
+/// v3 pose samples: hands only.
+const POSE_BYTES_V3: usize = 8 + 2 * SLOT_BYTES;
 /// Pose samples further apart than this (seconds) are not interpolated.
 const POSE_MAX_GAP_SECS: f64 = 0.25;
 
@@ -93,35 +97,55 @@ impl HandSample {
     }
 }
 
-/// Both hands at one corrected song frame (`None`: not tracked).
+/// Both hands and the head at one corrected song frame (`None`: not
+/// tracked; the head is always `None` in v3 files).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PoseSample {
     pub frame: i64,
     pub hands: [Option<HandSample>; 2],
+    pub head: Option<HandSample>,
+}
+
+impl PoseSample {
+    fn slots(&self) -> [Option<HandSample>; 3] {
+        [self.hands[0], self.hands[1], self.head]
+    }
 }
 
 /// Hands at `frame` from a pose track sorted by frame: interpolated between
 /// the neighbouring samples, the nearer one when a hand is missing from one
 /// side or the samples are far apart, `None` well outside the track.
 pub fn pose_at(track: &[PoseSample], frame: i64, rate: u32) -> [Option<HandSample>; 2] {
+    let s = slots_at(track, frame, rate);
+    [s[0], s[1]]
+}
+
+/// The recorded head at `frame`, interpolated like [`pose_at`]; `None`
+/// outside the track and for v3 files (no head slot).
+pub fn head_at(track: &[PoseSample], frame: i64, rate: u32) -> Option<HandSample> {
+    slots_at(track, frame, rate)[2]
+}
+
+fn slots_at(track: &[PoseSample], frame: i64, rate: u32) -> [Option<HandSample>; 3] {
     let gap = (POSE_MAX_GAP_SECS * f64::from(rate)) as i64;
     let i = track.partition_point(|s| s.frame <= frame);
     match (i.checked_sub(1).map(|j| track[j]), track.get(i).copied()) {
-        (None, None) => [None; 2],
-        (Some(a), None) => if frame - a.frame <= gap { a.hands } else { [None; 2] },
-        (None, Some(b)) => if b.frame - frame <= gap { b.hands } else { [None; 2] },
+        (None, None) => [None; 3],
+        (Some(a), None) => if frame - a.frame <= gap { a.slots() } else { [None; 3] },
+        (None, Some(b)) => if b.frame - frame <= gap { b.slots() } else { [None; 3] },
         (Some(a), Some(b)) => {
             let span = b.frame - a.frame;
             let t = if span > 0 { (frame - a.frame) as f32 / span as f32 } else { 1.0 };
             let nearer = if t < 0.5 { a } else { b };
             if span > gap {
-                return if (frame - a.frame).min(b.frame - frame) <= gap { nearer.hands } else { [None; 2] };
+                return if (frame - a.frame).min(b.frame - frame) <= gap { nearer.slots() } else { [None; 3] };
             }
-            let mut out = [None; 2];
-            for h in 0..2 {
-                out[h] = match (a.hands[h], b.hands[h]) {
+            let (sa, sb, sn) = (a.slots(), b.slots(), nearer.slots());
+            let mut out = [None; 3];
+            for k in 0..3 {
+                out[k] = match (sa[k], sb[k]) {
                     (Some(x), Some(y)) => Some(x.lerp(y, t)),
-                    _ => nearer.hands[h],
+                    _ => sn[k],
                 };
             }
             out
@@ -152,7 +176,7 @@ pub struct ReplayHeader {
 pub struct Replay {
     pub header: ReplayHeader,
     pub inputs: Vec<Input>,
-    /// Hand poses for watching (sorted by frame); empty before v3.
+    /// Hand and head poses for watching (sorted by frame); empty before v3.
     pub poses: Vec<PoseSample>,
 }
 
@@ -233,11 +257,12 @@ impl Replay {
     /// before the pause are kept (watches play straight through, and the
     /// judged shots in that window are the pre-pause ones), so recording
     /// resumes once the frame passes the last sample again.
-    pub fn record_pose(&mut self, frame: i64, hands: [Option<HandSample>; 2], interval: i64) {
+    pub fn record_pose(&mut self, frame: i64, hands: [Option<HandSample>; 2], head: Option<HandSample>, interval: i64) {
         if self.poses.last().is_some_and(|l| frame - l.frame < interval) {
             return;
         }
-        self.poses.push(PoseSample { frame, hands: hands.map(|h| h.map(HandSample::quantised)) });
+        let q = |h: Option<HandSample>| h.map(HandSample::quantised);
+        self.poses.push(PoseSample { frame, hands: hands.map(q), head: q(head) });
     }
 
     /// Append inputs as they are handed to the judge.
@@ -277,7 +302,7 @@ impl Replay {
         out.extend_from_slice(&(poses.len() as u32).to_le_bytes());
         for s in poses {
             out.extend_from_slice(&s.frame.to_le_bytes());
-            for h in s.hands {
+            for h in s.slots() {
                 let (p, r) = h.map(HandSample::encode).unwrap_or(([0; 3], [0, 0, 0, 32767]));
                 out.push(h.is_some() as u8);
                 for c in p.iter().chain(r.iter()) {
@@ -335,14 +360,15 @@ impl Replay {
         let mut poses = Vec::new();
         if v >= 3 {
             let m = r.u32()? as usize;
-            if r.b.len() != m.checked_mul(POSE_BYTES).ok_or(ReplayError::Truncated)? {
+            let (size, n_slots) = if v >= 4 { (POSE_BYTES, 3) } else { (POSE_BYTES_V3, 2) };
+            if r.b.len() != m.checked_mul(size).ok_or(ReplayError::Truncated)? {
                 return Err(ReplayError::Truncated);
             }
             poses.reserve_exact(m);
             for i in 0..m {
                 let frame = r.i64()?;
-                let mut hands = [None; 2];
-                for h in &mut hands {
+                let mut slots = [None; 3];
+                for h in &mut slots[..n_slots] {
                     let valid = r.u8()?;
                     let mut p = [0i16; 3];
                     let mut q = [0i16; 4];
@@ -358,7 +384,7 @@ impl Replay {
                 if poses.last().is_some_and(|l: &PoseSample| l.frame >= frame) {
                     return Err(ReplayError::BadPose(i));
                 }
-                poses.push(PoseSample { frame, hands });
+                poses.push(PoseSample { frame, hands: [slots[0], slots[1]], head: slots[2] });
             }
         }
         Ok(Replay { header, inputs, poses })
@@ -551,7 +577,7 @@ mod tests {
         let iv = 960; // 20 ms
         for k in 0..10 {
             let f = k * 500 - 1000;
-            r.record_pose(f, [Some(hand(-0.2 + 0.0101 * k as f32, 0.1 * k as f32)), (k % 3 != 0).then(|| hand(0.2, -0.3))], iv);
+            r.record_pose(f, [Some(hand(-0.2 + 0.0101 * k as f32, 0.1 * k as f32)), (k % 3 != 0).then(|| hand(0.2, -0.3))], (k % 2 == 0).then(|| hand(0.0, 0.05 * k as f32)), iv);
         }
         // 500-frame steps at a 960-frame interval keep every other sample.
         assert_eq!(r.poses.iter().map(|s| s.frame).collect::<Vec<_>>(), vec![-1000, 0, 1000, 2000, 3000]);
@@ -559,7 +585,7 @@ mod tests {
         // straight through); recording resumes an interval after the last one.
         let before = r.poses[3];
         for f in [1500, 2000, 2500, 3000, 3500, 3959, 3960] {
-            r.record_pose(f, [Some(hand(0.0, 0.0)), None], iv);
+            r.record_pose(f, [Some(hand(0.0, 0.0)), None], None, iv);
         }
         assert_eq!(r.poses.iter().map(|s| s.frame).collect::<Vec<_>>(), vec![-1000, 0, 1000, 2000, 3000, 3960]);
         assert_eq!(r.poses[3], before, "pre-pause pose at 2000 kept");
@@ -582,9 +608,44 @@ mod tests {
         assert_eq!(s.miss, 8);
         // Non-finite input does not poison the file.
         let mut r2 = Replay::new(&c, 48_000, &Arena::default(), false);
-        r2.record_pose(0, [Some(HandSample { pos: v3(f32::NAN, 99.0, 0.0), rot: [0.0; 4] }), None], iv);
+        r2.record_pose(0, [Some(HandSample { pos: v3(f32::NAN, 99.0, 0.0), rot: [0.0; 4] }), None], None, iv);
         let h = Replay::from_bytes(&r2.to_bytes()).unwrap().poses[0].hands[0].unwrap();
         assert_eq!((h.pos.x, h.pos.y, h.rot), (0.0, 32.767, [0.0, 0.0, 0.0, 1.0]));
+    }
+
+    #[test]
+    fn head_slot_round_trips_and_v3_files_read_without_it() {
+        let c = chart();
+        let mut r = Replay::new(&c, 48_000, &Arena::default(), false);
+        for k in 0..4i64 {
+            r.record_pose(k * 960, [Some(hand(-0.2, 0.0)), Some(hand(0.2, 0.0))], (k != 2).then(|| hand(0.0, 0.1 * k as f32)), 960);
+        }
+        let b = r.to_bytes();
+        let back = Replay::from_bytes(&b).unwrap();
+        assert_eq!(back, r);
+        assert_eq!(back.poses[2].head, None);
+        assert!(back.poses[3].head.is_some());
+        // The same file as v3: version 3, two slots per sample.
+        let poses_at = b.len() - 4 * POSE_BYTES;
+        let mut old_bytes = b[..poses_at].to_vec();
+        old_bytes[4..6].copy_from_slice(&3u16.to_le_bytes());
+        for k in 0..4 {
+            let s = poses_at + k * POSE_BYTES;
+            old_bytes.extend_from_slice(&b[s..s + POSE_BYTES_V3]);
+        }
+        let old = Replay::from_bytes(&old_bytes).unwrap();
+        assert_eq!(old.inputs, r.inputs);
+        assert_eq!(old.poses.len(), 4);
+        for (o, n) in old.poses.iter().zip(&r.poses) {
+            assert_eq!((o.frame, o.hands, o.head), (n.frame, n.hands, None));
+        }
+        assert_eq!(Replay::from_bytes(&old_bytes[..old_bytes.len() - 1]).unwrap_err(), ReplayError::Truncated);
+        // A v4 reader does not take v3-sized samples as v4.
+        old_bytes[4..6].copy_from_slice(&4u16.to_le_bytes());
+        assert_eq!(Replay::from_bytes(&old_bytes).unwrap_err(), ReplayError::Truncated);
+        let mut future = b.clone();
+        future[4..6].copy_from_slice(&5u16.to_le_bytes());
+        assert_eq!(Replay::from_bytes(&future).unwrap_err(), ReplayError::UnsupportedVersion(5));
     }
 
     #[test]
@@ -593,9 +654,9 @@ mod tests {
         let a = HandSample { pos: v3(0.0, 1.0, 0.0), rot: [0.0, 0.0, 0.0, 1.0] };
         let b = HandSample { pos: v3(0.2, 1.0, 0.0), rot: [0.0, (0.25f32).sin(), 0.0, (0.25f32).cos()] };
         let track = [
-            PoseSample { frame: 0, hands: [Some(a), Some(a)] },
-            PoseSample { frame: 960, hands: [Some(b), None] },
-            PoseSample { frame: 960 + 48_000, hands: [Some(a), Some(a)] }, // 1 s gap
+            PoseSample { frame: 0, hands: [Some(a), Some(a)], head: Some(a) },
+            PoseSample { frame: 960, hands: [Some(b), None], head: Some(b) },
+            PoseSample { frame: 960 + 48_000, hands: [Some(a), Some(a)], head: None }, // 1 s gap
         ];
         let mid = pose_at(&track, 480, rate);
         let l = mid[0].unwrap();
@@ -603,6 +664,10 @@ mod tests {
         let half = (0.125f32).sin();
         assert!((l.rot[1] - half).abs() < 1e-4, "{:?}", l.rot);
         assert!((l.rot.iter().map(|c| c * c).sum::<f32>() - 1.0).abs() < 1e-5);
+        // The head interpolates like a hand.
+        let hd = head_at(&track, 480, rate).unwrap();
+        assert!((hd.pos.x - l.pos.x).abs() < 1e-6 && (hd.rot[1] - l.rot[1]).abs() < 1e-6);
+        assert_eq!(head_at(&track, 960 + 48_000 + 100, rate), None);
         // Right hand lost at 960: nearer sample.
         assert_eq!(mid[1], None, "halfway picks the later sample, where the hand is lost");
         assert_eq!(pose_at(&track, 400, rate)[1], Some(a));

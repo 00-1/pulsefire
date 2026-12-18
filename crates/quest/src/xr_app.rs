@@ -350,6 +350,7 @@ unsafe fn run_vulkan(
     let mut offset_at = Instant::now() - STATS_EVERY;
     let mut head = [0.0, 1.6, 0.0];
     let mut yaw = 0.0f32;
+    let mut head_rot = [0.0, 0.0, 0.0, 1.0];
     // `head`/`yaw` came from valid views last frame (in the current play space).
     let mut head_ok = false;
 
@@ -636,6 +637,7 @@ unsafe fn run_vulkan(
             head = [(a.x + b.x) / 2.0, (a.y + b.y) / 2.0, (a.z + b.z) / 2.0];
             let o = views[0].pose.orientation;
             yaw = app::yaw_of([o.x, o.y, o.z, o.w]);
+            head_rot = [o.x, o.y, o.z, o.w];
         }
 
         {
@@ -644,6 +646,7 @@ unsafe fn run_vulkan(
                 now_ns,
                 display_ns: t_display + off,
                 head,
+                head_rot,
                 yaw,
                 hands: hand_poses,
                 shots: &shots,
