@@ -402,10 +402,16 @@ impl FrontEnd {
 
     /// Host: the song ended (cleared or failed). Records it and shows results.
     pub fn song_finished(&mut self, r: RunResult, cmds: &mut Vec<Command>) {
-        let prog = progress::record_result(&mut self.profile, &self.songs, &r);
-        if self.songs[r.song].tutorial && r.cleared() {
+        let prog = if self.songs[r.song].tutorial {
+            // The tutorial's result is its final lesson over the practice
+            // track: show it, but it sets no record, stars or unlocks
+            // (GAME_DESIGN §7). Reaching the end completes the tutorial,
+            // also when lessons were skipped after three tries.
             self.profile.tutorial_done = true;
-        }
+            Progress::default()
+        } else {
+            progress::record_result(&mut self.profile, &self.songs, &r)
+        };
         self.result = Some((r, prog));
         self.results_t0 = self.t;
         self.offset_applied = false;
@@ -1327,6 +1333,36 @@ mod tests {
         assert!(d.take().contains(&Command::StartSong { song: 0, difficulty: Difficulty::Easy, no_fail: true }));
         d.fe.song_finished(run(0, Difficulty::Easy, Grade::B, 100, true), &mut d.cmds);
         assert!(d.fe.profile.tutorial_done);
+    }
+
+    #[test]
+    fn tutorial_result_sets_no_records_stars_or_unlocks() {
+        let mut d = Driver::new();
+        let before = d.fe.profile.clone();
+        let unlocked = |p: &Profile, d: &Driver| d.fe.songs.iter().filter(|s| progress::song_unlocked(p, s)).count();
+        let n_unlocked = unlocked(&before, &d);
+        // A strong final lesson: S grade, FC, without No-Fail.
+        d.click(Act::Tutorial);
+        d.take();
+        d.fe.song_finished(run(0, Difficulty::Easy, Grade::S, 900_000, false), &mut d.cmds);
+        assert!(d.fe.profile.tutorial_done);
+        assert_eq!(d.fe.profile.total_stars(), before.total_stars(), "no stars from the tutorial");
+        assert!(d.fe.profile.record_mut(d.fe.songs[0].id, Difficulty::Easy).is_none(), "no record for the practice chart");
+        assert_eq!(unlocked(&d.fe.profile, &d), n_unlocked, "nothing unlocked");
+        assert_eq!(d.fe.profile.seen_unlocks, before.seen_unlocks);
+        let (r, prog) = d.fe.result().unwrap();
+        assert_eq!(r.score, 900_000, "results still show the lesson score");
+        assert_eq!(*prog, Progress::default());
+        assert_eq!(d.fe.screen(), Screen::Results);
+        assert!(d.take().contains(&Command::SaveProfile), "completion is saved");
+
+        // Lessons skipped after three tries: a failing grade still completes it.
+        let mut d = Driver::new();
+        d.click(Act::Tutorial);
+        d.take();
+        d.fe.song_finished(run(0, Difficulty::Easy, Grade::F, 0, true), &mut d.cmds);
+        assert!(d.fe.profile.tutorial_done);
+        assert_eq!(d.fe.profile.total_stars(), 0);
     }
 
     #[test]
