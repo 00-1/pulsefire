@@ -333,6 +333,9 @@ impl App {
                     self.cues.push(Cue::Haptic { hand: h as usize, amplitude: amp, ms });
                 }
             }
+            // Calibration stays hidden until the host calls
+            // `FrontEnd::set_calibration_enabled` and drives these.
+            Command::Calibration(_) => {}
         }
     }
 }
