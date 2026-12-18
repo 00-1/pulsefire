@@ -1162,8 +1162,8 @@ impl App {
                 }
                 if r.watch.is_some() {
                     // Replay marker just above the score, slow blink.
-                    let b = r.play.hud_base();
-                    let pose = PanelPose { centre: Vec3 { x: b[0], y: b[1] + game::HUD_SCORE_TOP + 0.2, z: b[2] }, yaw: 0.0 };
+                    let (b, k) = (r.play.hud_base(), r.play.hud_scale());
+                    let pose = PanelPose { centre: Vec3 { x: b[0], y: b[1] + (game::HUD_SCORE_TOP + 0.2) * k, z: b[2] }, yaw: 0.0 };
                     let lit = 0.55 + 0.45 * (input.t * 2.0 * std::f64::consts::PI * 0.5).cos().abs() as f32;
                     let c = gui::ACCENT;
                     let lab = &mut self.play_lab;
@@ -1175,7 +1175,7 @@ impl App {
                         use std::fmt::Write as _;
                         let _ = write!(lab.text, " {}.{}", (beat / 4.0).floor() as i64 + 1, (beat.rem_euclid(4.0)).floor() as i64 + 1);
                     }
-                    (lab.y, lab.px, lab.colour) = (0.0, 0.02, [c[0] * lit, c[1] * lit, c[2] * lit]);
+                    (lab.y, lab.px, lab.colour) = (0.0, 0.02 * k, [c[0] * lit, c[1] * lit, c[2] * lit]);
                     self.quads.clear();
                     gui::text_quads(&pose, lab, 0.0, &mut self.quads);
                     for q in &self.quads {
@@ -1185,14 +1185,14 @@ impl App {
                 if let Some(l) = &r.section {
                     // Section practice: pass number left of the combo digits, the
                     // last pass's accuracy under it (clear of the score HUD).
-                    let b = r.play.hud_base();
-                    let pose = PanelPose { centre: Vec3 { x: b[0] - 1.45, y: b[1] + 0.18, z: b[2] }, yaw: 0.0 };
+                    let (b, k) = (r.play.hud_base(), r.play.hud_scale());
+                    let pose = PanelPose { centre: Vec3 { x: b[0] - 1.45 * k, y: b[1] + 0.18 * k, z: b[2] }, yaw: 0.0 };
                     use std::fmt::Write as _;
                     let lab = &mut self.play_lab;
                     self.quads.clear();
                     lab.text.clear();
                     let _ = write!(lab.text, "LOOP {}", l.passes + 1);
-                    (lab.y, lab.px, lab.colour) = (0.0, 0.02, gui::ACCENT);
+                    (lab.y, lab.px, lab.colour) = (0.0, 0.02 * k, gui::ACCENT);
                     gui::text_quads(&pose, lab, 0.0, &mut self.quads);
                     if let Some((bp, fc)) = l.last {
                         let fc = if fc { " FC" } else { "" };
@@ -1200,7 +1200,7 @@ impl App {
                         let _ = write!(lab.text, "{}.{}%{fc}", bp / 100, bp % 100 / 10);
                         // Gold when the pass set a new practice best.
                         let colour = if l.last_best { gui::GOLD } else { gui::TEXT };
-                        (lab.y, lab.px, lab.colour) = (-0.16, 0.016, colour);
+                        (lab.y, lab.px, lab.colour) = (-0.16 * k, 0.016 * k, colour);
                         gui::text_quads(&pose, lab, 0.0, &mut self.quads);
                     }
                     for q in &self.quads {
@@ -1209,10 +1209,11 @@ impl App {
                 }
                 if let (Some(tut), Screen::Playing) = (&r.tutorial, self.fe.screen()) {
                     self.quads.clear();
-                    let b = r.play.hud_base();
-                    let below = r.play.judge.arena.head.y - (b[1] - game::HUD_BOTTOM);
-                    let pitch = (below / game::HUD_DIST).atan();
+                    let (b, k) = (r.play.hud_base(), r.play.hud_scale());
+                    let below = r.play.judge.arena.head.y - (b[1] - game::HUD_BOTTOM * k);
+                    let pitch = (below / (game::HUD_DIST * k)).atan();
                     tut.overlay(r.play.judge.arena.head, 0.0, pitch, input.t, r.play.view.hands, &mut self.quads);
+                    pull_above_floor(r.play.judge.arena.head, &mut self.quads);
                     for q in &self.quads {
                         scene.push(MeshId::Cube, q.pos, q.size, q.rot, q.colour);
                     }
@@ -1838,11 +1839,60 @@ pub fn yaw_of(q: crate::math::Quat) -> f32 {
     (-f[0]).atan2(-f[2])
 }
 
+/// Shrinks `quads` about the eye (same angles, same angular size) until
+/// their lowest edge is [`game::HUD_FLOOR_CLEAR`] above the floor. The
+/// tutorial overlay is laid out 6.5 m away under the HUD, about 27 deg down:
+/// at that distance it sat over 1 m inside the floor, cut by the floor grid
+/// (CI tutorial screenshot).
+fn pull_above_floor(head: Vec3, quads: &mut [Quad]) {
+    let low = quads.iter().map(|q| q.pos[1] - q.size[1] / 2.0).fold(f32::INFINITY, f32::min);
+    if low >= game::HUD_FLOOR_CLEAR {
+        return;
+    }
+    let f = ((head.y - game::HUD_FLOOR_CLEAR) / (head.y - low)).clamp(0.2, 1.0);
+    let h = [head.x, head.y, head.z];
+    for q in quads {
+        for i in 0..3 {
+            q.pos[i] = h[i] + f * (q.pos[i] - h[i]);
+            q.size[i] *= f;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::math;
     use crate::transport::{Deck, Transport};
+
+    #[test]
+    fn tutorial_overlay_is_pulled_above_the_floor_keeping_its_angles() {
+        let head = Vec3 { x: 0.0, y: 1.6, z: 0.0 };
+        let t = Tutorial::new();
+        // Below the standing HUD's life bar (about 23 deg down).
+        let mut q = Vec::new();
+        t.overlay(head, 0.0, 0.40, 0.0, [[0.0, 1.0, 1.0], [1.0, 0.7, 0.2]], &mut q);
+        assert!(!q.is_empty());
+        let before = q.clone();
+        assert!(before.iter().any(|q| q.pos[1] < 0.0), "laid out inside the floor at 6.5 m");
+        pull_above_floor(head, &mut q);
+        let angle = |p: [f32; 3]| ((p[1] - head.y).atan2(-p[2]), p[0].atan2(-p[2]));
+        for (a, b) in before.iter().zip(&q) {
+            assert!(b.pos[1] - b.size[1] / 2.0 >= game::HUD_FLOOR_CLEAR - 1e-4, "{:?}", b.pos);
+            let (pa, ya) = angle(a.pos);
+            let (pb, yb) = angle(b.pos);
+            assert!((pa - pb).abs() < 1e-5 && (ya - yb).abs() < 1e-5, "same direction from the eye");
+            assert!((a.size[0] / -a.pos[2] - b.size[0] / -b.pos[2]).abs() < 1e-5, "same angular size");
+        }
+        // Already clear: untouched.
+        let mut high = before.clone();
+        for q in &mut high {
+            q.pos[1] += 3.0;
+        }
+        let kept = high.clone();
+        pull_above_floor(head, &mut high);
+        assert_eq!(high, kept);
+    }
     use pulsefire_audio::{Mixer, SfxQueue};
 
     /// Host backed by a real Deck rendered in lock-step (an ideal device:
@@ -2451,8 +2501,8 @@ mod tests {
         for seated in [false, true] {
             for d in Difficulty::ALL {
                 let arena = Arena { seated, ..Arena::default() };
-                let b = crate::game::hud_base(&arena, d.target_radius());
-                let hud_top = below(b[1] + crate::game::HUD_SCORE_TOP, crate::game::HUD_DIST);
+                let (b, k) = (crate::game::hud_base(&arena, d.target_radius()), crate::game::hud_scale(&arena, d.target_radius()));
+                let hud_top = below(b[1] + crate::game::HUD_SCORE_TOP * k, crate::game::HUD_DIST * k);
                 assert!(hud_top - panel >= 0.5, "{d:?} seated {seated}: panel bottom {panel:.1} deg vs HUD top {hud_top:.1} deg");
             }
         }

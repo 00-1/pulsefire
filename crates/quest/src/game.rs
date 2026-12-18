@@ -1274,11 +1274,11 @@ impl Play {
 
         let swell = if calm { 0.0 } else { (-((t - self.combo_swell).max(0.0) / SWELL_SECS * 3.0) as f32).exp() };
         let broke = (1.0 - ((t - self.combo_break) / SWELL_SECS) as f32).clamp(0.0, 1.0);
-        let base = self.hud_base();
-        hud(scene, &self.score, base, pulse.backdrop, swell, broke);
+        let (base, k) = (self.hud_base(), self.hud_scale());
+        hud(scene, &self.score, base, k, pulse.backdrop, swell, broke);
         if let (true, Some((ms, t0))) = (self.view.show_ms, self.last_err) {
             if t - t0 < ERR_SHOW_SECS {
-                error_readout(scene, ms, base, (1.0 - (t - t0) / ERR_SHOW_SECS) as f32);
+                error_readout(scene, ms, base, k, (1.0 - (t - t0) / ERR_SHOW_SECS) as f32);
             }
         }
     }
@@ -1287,6 +1287,13 @@ impl Play {
     /// ([`hud_base`]); the HUD-relative labels (REPLAY, LOOP, tutorial) use it too.
     pub fn hud_base(&self) -> [f32; 3] {
         hud_base(&self.judge.arena, self.judge.radius)
+    }
+
+    /// This run's HUD scale ([`hud_scale`]): every HUD length (including
+    /// [`HUD_K`], [`HUD_SCORE_TOP`], [`HUD_BOTTOM`], [`HUD_DIST`] and the
+    /// HUD-relative labels) is multiplied by it.
+    pub fn hud_scale(&self) -> f32 {
+        hud_scale(&self.judge.arena, self.judge.radius)
     }
 
     /// Miss ghosts, judgement marks and shock rings.
@@ -1396,21 +1403,23 @@ impl Play {
         }
 
         // Timeline strip, world-aligned like the score HUD.
-        let base = self.hud_base();
-        let w = 3.6 * HUD_K;
-        let y = base[1] - HUD_BOTTOM - 0.16;
+        // Lengths scale with the HUD (`hud_scale`), so the strip keeps its
+        // angular size wherever the HUD sits.
+        let (base, k) = (self.hud_base(), self.hud_scale());
+        let w = 3.6 * HUD_K * k;
+        let y = base[1] - (HUD_BOTTOM + OVERLAY_STRIP_DROP) * k;
         let z = base[2];
         let rate = self.rate as f32;
         let span = OVERLAY_PAST + OVERLAY_FUTURE;
         let now_x = base[0] - w / 2.0 + w * OVERLAY_PAST / span;
         let x_of = |f: i64| now_x + (f - frame) as f32 / rate * w / span;
         let half = |frames: i64| frames as f32 / rate * w / span;
-        scene.push(MeshId::Cube, [base[0], y, z - 0.01], [w, 0.2, 0.01], QUAT_ID, [0.1, 0.12, 0.2, 0.25]);
+        scene.push(MeshId::Cube, [base[0], y, z - 0.01 * k], [w, 0.2 * k, 0.01 * k], QUAT_ID, [0.1, 0.12, 0.2, 0.25]);
         let win = j.windows;
         for (frames, c) in [(win.good, [0.25, 0.3, 0.45, 0.5]), (win.great, [0.35, 0.65, 0.55, 0.6]), (win.perfect, [0.9, 0.85, 0.5, 0.8])] {
-            scene.push(MeshId::Cube, [now_x, y, z], [2.0 * half(frames), 0.14, 0.01], QUAT_ID, c);
+            scene.push(MeshId::Cube, [now_x, y, z], [2.0 * half(frames), 0.14 * k, 0.01 * k], QUAT_ID, c);
         }
-        scene.push(MeshId::Cube, [now_x, y, z + 0.01], [0.012, 0.22, 0.01], QUAT_ID, [1.0, 1.0, 1.0, 1.0]);
+        scene.push(MeshId::Cube, [now_x, y, z + 0.01 * k], [0.012 * k, 0.22 * k, 0.01 * k], QUAT_ID, [1.0, 1.0, 1.0, 1.0]);
         let past = (OVERLAY_PAST * rate) as i64;
         let future = (OVERLAY_FUTURE * rate) as i64;
         let ts = j.targets();
@@ -1423,12 +1432,12 @@ impl Play {
                 TargetState::Done(_) => (kind_colour(tg.kind, &self.view.hands), 0.3),
             };
             let c = if tg.kind == NoteKind::Mine { MINE_COLOUR } else { c };
-            scene.push(MeshId::Cube, [x_of(tg.frame), y, z + 0.02], [0.045, 0.17, 0.01], QUAT_ID, [c[0], c[1], c[2], alpha]);
+            scene.push(MeshId::Cube, [x_of(tg.frame), y, z + 0.02 * k], [0.045 * k, 0.17 * k, 0.01 * k], QUAT_ID, [c[0], c[1], c[2], alpha]);
         }
         for &(f, hand) in &self.shot_marks {
             if f >= frame - past && f <= frame + future {
                 let c = self.view.hands[hand as usize];
-                scene.push(MeshId::Cube, [x_of(f), y, z + 0.03], [0.018, 0.3, 0.01], QUAT_ID, [c[0], c[1], c[2], 1.0]);
+                scene.push(MeshId::Cube, [x_of(f), y, z + 0.03 * k], [0.018 * k, OVERLAY_TICK_H * k, 0.01 * k], QUAT_ID, [c[0], c[1], c[2], 1.0]);
             }
         }
     }
@@ -1734,7 +1743,8 @@ fn blaster(scene: &mut Scene, hp: &HandPose, c: [f32; 3], flash: f32, recoil: f3
     }
 }
 
-/// Distance of the score HUD from the head, metres.
+/// Distance of the score HUD from the head at full scale, metres. Like the
+/// other `HUD_*` lengths, multiply by [`hud_scale`] for a run's HUD.
 pub const HUD_DIST: f32 = 5.0;
 /// HUD size factor: score digits are 0.42 k half-height (2.2 deg at 5 m).
 pub const HUD_K: f32 = 0.45;
@@ -1745,24 +1755,57 @@ pub const HUD_SCORE_TOP: f32 = 0.42 * HUD_K * 1.08;
 /// Life bar bottom below `hud_base`, metres.
 pub const HUD_BOTTOM: f32 = 1.45 * HUD_K + 0.05;
 
-/// Centre of the score digits: straight ahead at [`HUD_DIST`], with the
-/// digits' top edge [`HUD_CLEAR_DEG`] below the shell edge of a target on the
-/// lowest lock-point row (row 1: -10 deg standing, -14 deg seated; charts
-/// never go lower). Before, the score sat at a fixed 0.6 m drop (-4 to -9 deg)
-/// and covered row-1 targets near the centre columns (CI screenshots).
-pub fn hud_base(arena: &Arena, radius: f32) -> [f32; 3] {
+/// Judge overlay strip centre below the life bar's bottom (`HUD_BOTTOM`), metres at full scale.
+const OVERLAY_STRIP_DROP: f32 = 0.16;
+/// Judge overlay press tick height (the strip's tallest part), metres at full scale.
+const OVERLAY_TICK_H: f32 = 0.3;
+/// Lowest HUD point (the judge overlay's press ticks) below `hud_base`,
+/// metres at full scale. Counted whether or not the overlay is on, so the
+/// HUD does not move with that setting.
+const HUD_STACK_BOTTOM: f32 = HUD_BOTTOM + OVERLAY_STRIP_DROP + OVERLAY_TICK_H / 2.0;
+/// The HUD's lowest point stays this far above the floor, metres.
+pub const HUD_FLOOR_CLEAR: f32 = 0.10;
+/// Smallest HUD scale ([`hud_scale`]): 2 m away, as close as the menus.
+const HUD_MIN_SCALE: f32 = 0.4;
+
+/// Pitch of the score digits' top edge: [`HUD_CLEAR_DEG`] below the shell
+/// edge of a target on the lowest lock-point row (row 1: -10 deg standing,
+/// -14 deg seated; charts never go lower), radians.
+fn hud_top_pitch(arena: &Arena, radius: f32) -> f32 {
     let (_, row1) = pulsefire_core::chart::cell_angles(3.0, 1.0, arena.seated);
-    let top = row1.to_radians() - (radius / arena.strike).atan() - HUD_CLEAR_DEG.to_radians();
+    row1.to_radians() - (radius / arena.strike).atan() - HUD_CLEAR_DEG.to_radians()
+}
+
+/// HUD scale towards the head, 1 at [`HUD_DIST`]. At 5 m the combo row and
+/// life bar sat 0.2-0.7 m under the floor (y = 0) for a 1.6 m eye height, so
+/// the floor grid cut through them (CI play screenshots) and on a headset
+/// stereo would put them inside the floor. The whole HUD shrinks about the
+/// eye by this factor until its lowest point is [`HUD_FLOOR_CLEAR`] above
+/// the floor: the same angles and angular size, just nearer (about 3.2 m
+/// standing at 1.6 m, 2 m seated at 1.2 m).
+pub fn hud_scale(arena: &Arena, radius: f32) -> f32 {
+    // Lowest point below the eye at full scale.
+    let drop = -HUD_DIST * hud_top_pitch(arena, radius).tan() + HUD_SCORE_TOP + HUD_STACK_BOTTOM;
+    ((arena.head.y - HUD_FLOOR_CLEAR) / drop).clamp(HUD_MIN_SCALE, 1.0)
+}
+
+/// Centre of the score digits: straight ahead, [`HUD_DIST`] x [`hud_scale`]
+/// away, with the digits' top edge at [`hud_top_pitch`]. Before, the score
+/// sat at a fixed 0.6 m drop (-4 to -9 deg) and covered row-1 targets near
+/// the centre columns (CI screenshots).
+pub fn hud_base(arena: &Arena, radius: f32) -> [f32; 3] {
+    let top = hud_top_pitch(arena, radius);
+    let k = hud_scale(arena, radius);
     let h = arena.head;
-    [h.x, h.y + HUD_DIST * top.tan() - HUD_SCORE_TOP, h.z - HUD_DIST]
+    [h.x, h.y + k * (HUD_DIST * top.tan() - HUD_SCORE_TOP), h.z - k * HUD_DIST]
 }
 
 /// Seven-segment digits made from cubes: score above, combo + multiplier below.
 /// `swell` (1 -> 0) enlarges the combo after a milestone; `broke` (1 -> 0)
-/// flashes it red after a combo break. `base` is [`hud_base`].
-fn hud(scene: &mut Scene, s: &ScoreState, base: [f32; 3], pulse: f32, swell: f32, broke: f32) {
+/// flashes it red after a combo break. `base` is [`hud_base`], `scale` [`hud_scale`].
+fn hud(scene: &mut Scene, s: &ScoreState, base: [f32; 3], scale: f32, pulse: f32, swell: f32, broke: f32) {
     // Below the target field, readable with a glance down.
-    let k = HUD_K;
+    let k = HUD_K * scale;
     let white = [0.85, 0.9, 1.0, 0.9];
     number(scene, s.score, 7, base, 0.42 * k, white);
     let combo_col = if broke > 0.0 {
@@ -1778,11 +1821,11 @@ fn hud(scene: &mut Scene, s: &ScoreState, base: [f32; 3], pulse: f32, swell: f32
     let w = 3.6 * k;
     let life = (s.health / pulsefire_core::score::HEALTH_MAX).clamp(0.0, 1.0);
     let lc = if life < 0.25 { [1.0, 0.2, 0.2, 1.0] } else { [0.3, 1.0, 0.6, 0.8] };
-    scene.push(MeshId::Cube, [base[0], base[1] - 1.45 * k, base[2]], [w + 0.06, 0.1, 0.02], QUAT_ID, [0.1, 0.12, 0.2, 0.2]);
+    scene.push(MeshId::Cube, [base[0], base[1] - 1.45 * k, base[2]], [w + 0.06 * scale, 0.1 * scale, 0.02 * scale], QUAT_ID, [0.1, 0.12, 0.2, 0.2]);
     scene.push(
         MeshId::Cube,
-        [base[0] - w / 2.0 + w * life / 2.0, base[1] - 1.45 * k, base[2] + 0.02],
-        [w * life, 0.07, 0.02],
+        [base[0] - w / 2.0 + w * life / 2.0, base[1] - 1.45 * k, base[2] + 0.02 * scale],
+        [w * life, 0.07 * scale, 0.02 * scale],
         QUAT_ID,
         lc,
     );
@@ -1790,8 +1833,8 @@ fn hud(scene: &mut Scene, s: &ScoreState, base: [f32; 3], pulse: f32, swell: f32
 
 /// Early/late readout between combo and multiplier: a minus bar for early,
 /// a plus for late, then whole ms (blue early, amber late, white within 5 ms).
-fn error_readout(scene: &mut Scene, ms: f32, base: [f32; 3], fade: f32) {
-    let k = HUD_K;
+fn error_readout(scene: &mut Scene, ms: f32, base: [f32; 3], scale: f32, fade: f32) {
+    let k = HUD_K * scale;
     let h = 0.2 * k;
     let n = ms.abs().round().min(999.0) as u64;
     let digits = if n >= 100 { 3 } else if n >= 10 { 2 } else { 1 };
@@ -2360,14 +2403,15 @@ mod tests {
         // seated, for every difficulty's target size.
         let mut s = ScoreState::new(Difficulty::Normal, true);
         (s.score, s.combo) = (8_888_888, 8888);
-        for seated in [false, true] {
+        for (seated, eye) in [(false, 1.6), (false, 1.9), (false, 1.3), (true, 1.6), (true, 1.2), (true, 1.0)] {
             for d in [Difficulty::Easy, Difficulty::Normal, Difficulty::Hard, Difficulty::Expert] {
-                let arena = Arena { seated, ..Arena::default() };
+                let mut arena = Arena { seated, ..Arena::default() };
+                arena.head.y = eye;
                 let r = d.target_radius();
-                let base = hud_base(&arena, r);
+                let (base, k) = (hud_base(&arena, r), hud_scale(&arena, r));
                 let mut scene = Scene::default();
-                hud(&mut scene, &s, base, 1.0, 1.0, 0.0);
-                error_readout(&mut scene, -88.0, base, 1.0);
+                hud(&mut scene, &s, base, k, 1.0, 1.0, 0.0);
+                error_readout(&mut scene, -88.0, base, k, 1.0);
                 let (_, row1) = pulsefire_core::chart::cell_angles(3.0, 1.0, seated);
                 let shell_low = row1.to_radians() - (r / arena.strike).atan();
                 let mut lowest = 0.0f32;
@@ -2377,11 +2421,18 @@ mod tests {
                     let bottom = (i.pos[1] - i.scale[1] / 2.0 - arena.head.y).atan2(dz);
                     assert!(top < shell_low, "{d:?} seated {seated}: HUD top {:.1} deg vs shell {:.1}", top.to_degrees(), shell_low.to_degrees());
                     lowest = lowest.min(bottom);
+                    // Above the floor, so the floor grid never cuts through it
+                    // (unless even the nearest HUD cannot clear a very low eye).
+                    let y = i.pos[1] - i.scale[1] / 2.0;
+                    assert!(y >= HUD_FLOOR_CLEAR - 1e-4 || k == HUD_MIN_SCALE, "{d:?} seated {seated} eye {eye}: HUD cube {y:.2} m above the floor");
+                    assert!(base[1] - y <= HUD_STACK_BOTTOM * k + 1e-4, "HUD_STACK_BOTTOM covers the HUD");
                 }
+                assert!(k == 1.0 || k == HUD_MIN_SCALE || (arena.head.y - k * (-HUD_DIST * hud_top_pitch(&arena, r).tan() + HUD_SCORE_TOP + HUD_STACK_BOTTOM) - HUD_FLOOR_CLEAR).abs() < 1e-4);
+                assert!((0.5..0.75).contains(&hud_scale(&Arena::default(), r)), "standing 1.6 m: 2.5-3.75 m away");
                 // Still a glance, not a head tilt.
                 assert!(lowest.to_degrees() > -30.0, "{d:?} seated {seated}: HUD bottom {:.1} deg", lowest.to_degrees());
-                let bar = arena.head.y - (base[1] - HUD_BOTTOM);
-                assert!((bar / HUD_DIST).atan() >= -lowest - 0.002, "HUD_BOTTOM covers the life bar");
+                let bar = arena.head.y - (base[1] - HUD_BOTTOM * k);
+                assert!((bar / (HUD_DIST * k)).atan() >= -lowest - 0.002, "HUD_BOTTOM covers the life bar");
             }
         }
     }
@@ -2689,11 +2740,14 @@ mod tests {
             let mut sc = Scene::default();
             p.build_scene(tg.frame, 1.0, 0.0, &hands, &mut sc);
             let cubes = &sc.lists[MeshId::Cube as usize];
-            let tick = cubes.iter().find(|c| c.scale[..3] == [0.018, 0.3, 0.01]).expect("press tick");
-            let now = cubes.iter().find(|c| c.scale[..3] == [0.012, 0.22, 0.01]).expect("NOW line");
-            let per_s = 3.6 * HUD_K / (OVERLAY_PAST + OVERLAY_FUTURE);
+            let k = p.hud_scale();
+            let sized = |c: &&Instance, s: [f32; 3]| (0..3).all(|i| (c.scale[i] - s[i] * k).abs() < 1e-6);
+            let tick = cubes.iter().find(|c| sized(c, [0.018, 0.3, 0.01])).expect("press tick");
+            let now = cubes.iter().find(|c| sized(c, [0.012, 0.22, 0.01])).expect("NOW line");
+            let per_s = 3.6 * HUD_K * k / (OVERLAY_PAST + OVERLAY_FUTURE);
             assert!((tick.pos[0] - now.pos[0] - 0.020 * per_s).abs() < 2e-3, "tick {:?} now {:?}", tick.pos, now.pos);
-            assert!(now.pos[1] < p.hud_base()[1] - HUD_BOTTOM, "strip under the life bar");
+            assert!(now.pos[1] < p.hud_base()[1] - HUD_BOTTOM * k, "strip under the life bar");
+            assert!(tick.pos[1] - tick.scale[1] / 2.0 >= HUD_FLOOR_CLEAR - 1e-4, "strip above the floor: {:?}", tick.pos);
         }
         // Same outcomes with the overlay on and off.
         let run = |overlay: bool| {
