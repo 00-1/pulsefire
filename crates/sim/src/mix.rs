@@ -347,9 +347,10 @@ mod tests {
     #[test]
     fn gating_ignores_silence() {
         let mut m = Meter::new();
-        let mut x = sine(997.0, 0.1, 3.0);
+        // Edge blocks straddling the cut are gated in, as BS.1770 specifies.
+        let mut x = sine(997.0, 0.1, 10.0);
         x.extend(std::iter::repeat(0.0).take(2 * RATE as usize * 10));
         m.add(&x);
-        assert!((m.integrated() + 20.0).abs() < 0.2, "{}", m.integrated());
+        assert!((m.integrated() + 20.0).abs() < 0.15, "{}", m.integrated());
     }
 }
