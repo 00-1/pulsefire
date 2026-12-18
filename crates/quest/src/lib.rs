@@ -10,7 +10,9 @@ mod loop_clock;
 pub mod math;
 pub mod mesh;
 pub mod pulse;
+pub mod songbank;
 pub mod stats;
+pub mod transport;
 pub mod trigger;
 
 #[cfg(target_os = "android")]

@@ -1,0 +1,268 @@
+//! Song transport between the game thread and the audio callback.
+//!
+//! * The game thread posts a [`Request`] (load a schedule at a song frame,
+//!   play/stop, optional loop point) into a single slot.
+//! * The audio callback owns a [`Deck`] (the mixer). Once per callback it
+//!   polls the slot with `try_lock` — it never waits; if the game thread
+//!   happens to hold the lock it simply picks the request up next callback.
+//!   Applying a request only swaps an `Arc` the game thread still holds (the
+//!   song bank keeps every schedule alive), so nothing is freed on the audio
+//!   thread.
+//! * Every load/seek publishes an origin record (stream frame where the new
+//!   material starts, stream frame of song frame zero, request generation)
+//!   into a two-slot seqlocked log, so the game thread can map an AAudio
+//!   presentation timestamp to the song actually reaching the speaker even
+//!   while the previous material is still queued.
+
+use std::sync::atomic::{AtomicI64, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+
+use pulsefire_audio::mixer::FrameEvent;
+use pulsefire_audio::Mixer;
+
+#[derive(Clone, Debug, Default)]
+pub struct Request {
+    pub events: Option<Arc<[FrameEvent]>>,
+    /// Song frame of the first rendered sample (negative = count-in).
+    pub start: i64,
+    pub playing: bool,
+    /// When the schedule ends, seek back here and keep playing (previews).
+    pub loop_from: Option<i64>,
+}
+
+#[derive(Default)]
+struct Slot {
+    gen: u32,
+    req: Request,
+}
+
+/// Where material from request `gen` starts on the stream.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Origin {
+    /// Stream frame of the first sample of this material.
+    pub begin: i64,
+    /// Stream frame corresponding to song frame zero.
+    pub origin: i64,
+    pub gen: u32,
+}
+
+struct LogSlot {
+    seq: AtomicU32,
+    begin: AtomicI64,
+    origin: AtomicI64,
+    gen: AtomicU32,
+}
+
+impl LogSlot {
+    fn new() -> Self {
+        LogSlot { seq: AtomicU32::new(0), begin: AtomicI64::new(-1), origin: AtomicI64::new(0), gen: AtomicU32::new(0) }
+    }
+    /// Single writer (audio callback).
+    fn write(&self, o: Origin) {
+        let s = self.seq.load(Ordering::Relaxed);
+        self.seq.store(s.wrapping_add(1), Ordering::Relaxed); // odd: writing
+        std::sync::atomic::fence(Ordering::Release);
+        self.begin.store(o.begin, Ordering::Relaxed);
+        self.origin.store(o.origin, Ordering::Relaxed);
+        self.gen.store(o.gen, Ordering::Relaxed);
+        self.seq.store(s.wrapping_add(2), Ordering::Release);
+    }
+    fn read(&self) -> Option<Origin> {
+        for _ in 0..4 {
+            let s0 = self.seq.load(Ordering::Acquire);
+            if s0 % 2 == 1 {
+                std::hint::spin_loop();
+                continue;
+            }
+            let o = Origin {
+                begin: self.begin.load(Ordering::Relaxed),
+                origin: self.origin.load(Ordering::Relaxed),
+                gen: self.gen.load(Ordering::Relaxed),
+            };
+            std::sync::atomic::fence(Ordering::Acquire);
+            if self.seq.load(Ordering::Relaxed) == s0 {
+                return (o.begin >= 0).then_some(o);
+            }
+        }
+        None
+    }
+}
+
+/// Shared between the game thread and the callback.
+pub struct Transport {
+    slot: Mutex<Slot>,
+    applied: AtomicU32,
+    log: [LogSlot; 2],
+    next_log: AtomicU32,
+}
+
+impl Default for Transport {
+    fn default() -> Self {
+        Transport { slot: Mutex::new(Slot::default()), applied: AtomicU32::new(0), log: [LogSlot::new(), LogSlot::new()], next_log: AtomicU32::new(0) }
+    }
+}
+
+impl Transport {
+    /// Game thread: replace any pending request. Returns its generation.
+    pub fn post(&self, req: Request) -> u32 {
+        let mut s = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+        s.gen = s.gen.wrapping_add(1);
+        s.req = req;
+        s.gen
+    }
+
+    /// Generation the callback has applied most recently.
+    pub fn applied(&self) -> u32 {
+        self.applied.load(Ordering::Acquire)
+    }
+
+    /// Origin of the material being presented at stream frame `presented`.
+    pub fn origin_at(&self, presented: i64) -> Option<Origin> {
+        self.log
+            .iter()
+            .filter_map(LogSlot::read)
+            .filter(|o| o.begin <= presented)
+            .max_by_key(|o| o.begin)
+    }
+
+    fn publish(&self, o: Origin) {
+        // Single writer: alternate slots, so the previous record survives
+        // while its tail is still queued on the device.
+        let i = self.next_log.load(Ordering::Relaxed);
+        self.log[(i % 2) as usize].write(o);
+        self.next_log.store(i.wrapping_add(1), Ordering::Relaxed);
+    }
+}
+
+/// Audio-callback side: owns the mixer.
+pub struct Deck {
+    pub mixer: Mixer,
+    transport: Arc<Transport>,
+    gen: u32,
+    loop_from: Option<i64>,
+}
+
+impl Deck {
+    pub fn new(mixer: Mixer, transport: Arc<Transport>) -> Deck {
+        Deck { mixer, transport, gen: 0, loop_from: None }
+    }
+
+    /// Real-time safe: no blocking, no allocation, no deallocation (the game
+    /// thread keeps every schedule alive).
+    pub fn render(&mut self, out: &mut [f32]) {
+        if let Ok(slot) = self.transport.slot.try_lock() {
+            if slot.gen != self.gen {
+                self.gen = slot.gen;
+                if let Some(ev) = &slot.req.events {
+                    self.mixer.load(ev.clone(), slot.req.start);
+                } else {
+                    self.mixer.seek(slot.req.start);
+                }
+                self.mixer.set_playing(slot.req.playing);
+                self.loop_from = slot.req.loop_from;
+                drop(slot);
+                self.mark();
+                self.transport.applied.store(self.gen, Ordering::Release);
+            }
+        }
+        self.mixer.render(out);
+        if self.mixer.playing() && self.mixer.song_done() {
+            match self.loop_from {
+                Some(f) => {
+                    self.mixer.seek(f);
+                    self.mark();
+                }
+                None => self.mixer.set_playing(false),
+            }
+        }
+    }
+
+    fn mark(&self) {
+        let begin = self.mixer.stream_frame();
+        self.transport.publish(Origin { begin, origin: begin - self.mixer.frame(), gen: self.gen });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pulsefire_audio::synth::{Instr, Patch};
+    use pulsefire_audio::SfxQueue;
+
+    fn schedule(n: i64, every: i64) -> Arc<[FrameEvent]> {
+        (0..n)
+            .map(|i| FrameEvent { frame: i * every, patch: Patch::Instr(Instr::Kick), freq: 50.0, vel: 0.8, gate: 0.01, pan: 0.0, var: 0.0 })
+            .collect::<Vec<_>>()
+            .into()
+    }
+
+    fn deck() -> (Deck, Arc<Transport>) {
+        let t = Arc::new(Transport::default());
+        (Deck::new(Mixer::new(48_000, Arc::new(SfxQueue::new())), t.clone()), t)
+    }
+
+    #[test]
+    fn load_publishes_origin_and_generation() {
+        let (mut d, t) = deck();
+        let mut buf = vec![0.0f32; 2 * 256];
+        d.render(&mut buf); // idle: 256 stream frames
+        assert_eq!(t.applied(), 0);
+        let g = t.post(Request { events: Some(schedule(4, 4800)), start: -1000, playing: true, loop_from: None });
+        d.render(&mut buf);
+        assert_eq!(t.applied(), g);
+        // Material begins at stream frame 256; song frame 0 lands 1000 frames later.
+        let o = t.origin_at(300).unwrap();
+        assert_eq!(o, Origin { begin: 256, origin: 1256, gen: g });
+        assert!(t.origin_at(100).is_none());
+        assert!(buf.iter().all(|s| s.is_finite()));
+    }
+
+    #[test]
+    fn previous_origin_survives_until_new_material_is_presented() {
+        let (mut d, t) = deck();
+        let mut buf = vec![0.0f32; 2 * 512];
+        let g1 = t.post(Request { events: Some(schedule(8, 4800)), start: 0, playing: true, loop_from: None });
+        d.render(&mut buf);
+        d.render(&mut buf);
+        let g2 = t.post(Request { events: Some(schedule(8, 2400)), start: -480, playing: true, loop_from: None });
+        d.render(&mut buf);
+        // Frames before 1024 still belong to the first load.
+        assert_eq!(t.origin_at(1000).unwrap().gen, g1);
+        assert_eq!(t.origin_at(1000).unwrap().origin, 0);
+        let o = t.origin_at(1100).unwrap();
+        assert_eq!((o.gen, o.begin, o.origin), (g2, 1024, 1024 + 480));
+    }
+
+    #[test]
+    fn loops_back_and_stops_at_end_without_loop() {
+        let (mut d, t) = deck();
+        let mut buf = vec![0.0f32; 2 * 4096];
+        t.post(Request { events: Some(schedule(2, 1000)), start: 0, playing: true, loop_from: Some(-200) });
+        for _ in 0..30 {
+            d.render(&mut buf);
+        }
+        assert!(d.mixer.playing(), "preview keeps looping");
+        let o = t.origin_at(d.mixer.stream_frame()).unwrap();
+        assert!(o.begin > 4096, "loop seeks publish new origins");
+        assert_eq!(o.origin - o.begin, 200);
+        t.post(Request { events: Some(schedule(2, 1000)), start: 0, playing: true, loop_from: None });
+        for _ in 0..30 {
+            d.render(&mut buf);
+        }
+        assert!(!d.mixer.playing(), "song stops at its end");
+    }
+
+    #[test]
+    fn contended_slot_is_skipped_not_waited_for() {
+        let (mut d, t) = deck();
+        let mut buf = vec![0.0f32; 2 * 64];
+        let g = t.post(Request { events: Some(schedule(1, 10)), start: 0, playing: true, loop_from: None });
+        {
+            let _held = t.slot.lock().unwrap();
+            d.render(&mut buf);
+            assert_eq!(t.applied(), 0);
+        }
+        d.render(&mut buf);
+        assert_eq!(t.applied(), g);
+    }
+}
