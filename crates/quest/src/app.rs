@@ -40,8 +40,16 @@ const FAIL_SECS: f64 = 1.5;
 /// A run pauses itself when the audio anchor stays missing this long
 /// mid-song (shorter gaps hold trigger edges until it returns).
 pub const GAP_PAUSE_SECS: f64 = 0.3;
-/// Trigger edges kept across one anchor gap (about 25 shots/s at most).
-const MAX_GAP_SHOTS: usize = 16;
+// More than 300 ms at 120 Hz. Bound storage even before the first anchor.
+const MAX_GAP_POLLS: usize = 64;
+
+struct HoldPoll {
+    ns: i64,
+    hands: [HandPose; 2],
+    held: [bool; 2],
+    releases: [Option<i64>; 2],
+    shots: std::ops::Range<usize>,
+}
 
 /// Settings rows the Quest host applies, in screen order: page 1 is play
 /// (timing, speed, comfort, haptics, display), page 2 is look and sound
@@ -216,7 +224,7 @@ struct Running {
 #[derive(Default)]
 struct Gap {
     shots: Vec<Shot>,
-    releases: [Option<i64>; 2],
+    polls: Vec<HoldPoll>,
     /// Display time the anchor went missing; None while anchored.
     since: Option<f64>,
     /// An anchor has been seen since the run started or resumed (the
@@ -456,10 +464,16 @@ impl App {
             let shots = input.shots.iter().copied().filter(|s| s.mono_ns > armed);
             if live && clock.is_none() && r.watch.is_none() {
                 // No anchor this frame: keep the stamped edges for when it returns.
-                let room = MAX_GAP_SHOTS.saturating_sub(r.gap.shots.len());
-                r.gap.shots.extend(shots.clone().take(room));
-                for (kept, new) in r.gap.releases.iter_mut().zip(input.releases) {
-                    *kept = (*kept).max(new);
+                if r.gap.polls.len() < MAX_GAP_POLLS {
+                    let start = r.gap.shots.len();
+                    r.gap.shots.extend(shots.clone());
+                    r.gap.polls.push(HoldPoll {
+                        ns: input.now_ns,
+                        hands: input.hands,
+                        held: input.held,
+                        releases: input.releases,
+                        shots: start..r.gap.shots.len(),
+                    });
                 }
                 if r.gap.anchored && r.end_t.is_none() {
                     let since = *r.gap.since.get_or_insert(input.t);
@@ -484,22 +498,33 @@ impl App {
                             r.play.update(i.frame, input.t, &mut self.cues);
                         }
                     }
+                    r.play.update(now, input.t, &mut self.cues);
                 } else {
-                    // Edges held over an anchor gap first (older), then this frame's.
-                    for s in r.gap.shots.drain(..).chain(shots) {
-                        let hand = if s.hand == 0 { Hand::Left } else { Hand::Right };
-                        let frame = anc.song_frame(s.mono_ns) - input_off;
-                        r.play.shoot(frame, hand, s.pose, input.t, &mut self.cues);
+                    // Process each poll separately. A press changes last_press and
+                    // would clamp an earlier release past the new hold head.
+                    let corrected = |ns| anc.song_frame(ns) - input_off;
+                    let mut first = true;
+                    let mut poll = |ns, held, hands: &[HandPose; 2], releases: [Option<i64>; 2], edges: &[Shot]| {
+                        for s in edges.iter().filter(|s| s.mono_ns > armed) {
+                            let hand = if s.hand == 0 { Hand::Left } else { Hand::Right };
+                            r.play.shoot(corrected(s.mono_ns), hand, s.pose, input.t, &mut self.cues);
+                        }
+                        let frame = corrected(ns);
+                        r.play.hold_input(frame, held, hands, releases.map(|edge| edge.map(corrected)));
+                        if first {
+                            r.play.update(frame, input.t, &mut self.cues);
+                            first = false;
+                        } else {
+                            r.play.continue_update(frame, input.t, &mut self.cues);
+                        }
+                    };
+                    for p in r.gap.polls.drain(..) {
+                        poll(p.ns, p.held, &p.hands, p.releases, &r.gap.shots[p.shots]);
                     }
-                    let mut releases = input.releases;
-                    for (rel, kept) in releases.iter_mut().zip(&mut r.gap.releases) {
-                        *rel = (*rel).max(kept.take());
-                    }
-                    let releases = releases.map(|r| r.map(|ns| anc.song_frame(ns) - input_off));
-                    r.play.hold_input(now, input.held, &input.hands, releases);
+                    r.gap.shots.clear();
+                    poll(input.now_ns, input.held, &input.hands, input.releases, input.shots);
                     r.play.record_pose(anc.song_frame(input.display_ns) - visual_off, &input.hands);
                 }
-                r.play.update(now, input.t, &mut self.cues);
                 for o in r.play.outcomes().iter().filter(|_| r.watch.is_none()) {
                     let hit = matches!(o.judgement, Judgement::Perfect | Judgement::Great | Judgement::Good);
                     if hit && matches!(o.part, Part::Note | Part::TwinHalf | Part::Pip(_)) {
@@ -1182,6 +1207,10 @@ mod tests {
 
         /// Advance one 90 Hz frame (533 audio frames) and run the app.
         fn step(&mut self, shots: &[Shot], aim: Option<[f32; 3]>, confirm: bool) {
+            self.step_edges(shots, aim, confirm, [None; 2]);
+        }
+
+        fn step_edges(&mut self, shots: &[Shot], aim: Option<[f32; 3]>, confirm: bool, releases: [Option<i64>; 2]) {
             self.host.deck.render(&mut self.buf);
             self.t_ns += 533 * NS_PER_FRAME;
             let presented = self.host.deck.mixer.stream_frame();
@@ -1199,6 +1228,7 @@ mod tests {
                 hands: [hand, hand],
                 shots,
                 held: self.held,
+                releases,
                 confirm,
                 clock,
                 ..Default::default()
@@ -1721,6 +1751,55 @@ mod tests {
     }
 
     #[test]
+    fn release_press_release_survives_a_gap_after_rewind() {
+        use pulsefire_game::Act;
+        let drive = |gap: bool, offset: i32| {
+            let mut rig = Rig::new();
+            rig.app.fe.profile.settings.set(Key::InputOffset, offset);
+            rig.press(Act::Play);
+            rig.press(Act::Start);
+            for _ in 0..360 {
+                rig.step(&[], None, false);
+            }
+            rig.app.pause(&mut rig.host);
+            rig.press(Act::Resume);
+            for _ in 0..10 {
+                rig.step(&[], None, false);
+            }
+            let run = rig.app.run.as_ref().unwrap();
+            let gen = run.gen;
+            let start = run.play.replay.inputs.len();
+            let expected = rig.song_now(gen).unwrap() - i64::from(offset) * 48;
+            for n in 0..26 {
+                // 18 missing polls at 90 Hz, with the first press before the gap.
+                rig.no_clock = gap && (1..=18).contains(&n);
+                let mut shots = Vec::new();
+                let mut releases = [None; 2];
+                if n == 0 || n == 9 {
+                    rig.held[1] = true;
+                    shots.push(rig.shot_at(0, 0, [0.0, 0.0, -1.0]));
+                } else if n == 3 || n == 16 {
+                    rig.held[1] = false;
+                    releases[1] = Some(rig.t_ns + 533 * NS_PER_FRAME);
+                }
+                rig.step_edges(&shots, None, false, releases);
+            }
+            let play = &rig.app.run.as_ref().unwrap().play;
+            let edges = &play.replay.inputs[start..];
+            use InputKind::{Press, Release};
+            assert_eq!(edges.iter().map(|e| e.kind).collect::<Vec<_>>(), [Press, Release, Press, Release]);
+            for (edge, n) in edges.iter().zip([0, 3, 9, 16]) {
+                assert_eq!(edge.frame, expected + n * 533);
+            }
+            let sc = &play.score;
+            (play.replay.inputs.clone(), sc.score, sc.stray, sc.miss, sc.holds_broken, sc.ticks_dropped)
+        };
+        for offset in [-35, 40] {
+            assert_eq!(drive(true, offset), drive(false, offset));
+        }
+    }
+
+    #[test]
     fn anchor_gaps_keep_trigger_edges_and_a_long_gap_pauses() {
         use pulsefire_game::Act;
         let (_, base, _) = play_with_gaps(false);
@@ -1742,7 +1821,7 @@ mod tests {
         let limit = (GAP_PAUSE_SECS * 90.0).ceil() as i32;
         assert!(frames >= limit && frames <= limit + 3, "paused after {frames} frames");
         let r = rig.app.run.as_ref().unwrap();
-        assert!(r.gap.shots.is_empty() && r.gap.since.is_none(), "pause drops held edges");
+        assert!(r.gap.polls.is_empty() && r.gap.shots.is_empty() && r.gap.since.is_none(), "pause drops held edges");
 
         // Resume with the anchor back: play carries on cleanly.
         rig.no_clock = false;

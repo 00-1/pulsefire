@@ -506,12 +506,18 @@ impl Play {
     /// Judge pending shots and expire overdue notes at song frame `now`.
     pub fn update(&mut self, now: i64, t: f64, cues: &mut Vec<Cue>) {
         self.outcomes.clear();
+        self.continue_update(now, t, cues);
+    }
+
+    /// Settle another buffered poll, retaining earlier outcomes for this display frame.
+    pub fn continue_update(&mut self, now: i64, t: f64, cues: &mut Vec<Cue>) {
+        let start = self.outcomes.len();
         self.replay.record(&self.pending);
         self.judge.update_inputs(&self.pending, now, &mut self.outcomes);
         self.pending.clear();
         let before_mult = self.score.multiplier();
         let mut milestone = false;
-        for i in 0..self.outcomes.len() {
+        for i in start..self.outcomes.len() {
             let o = self.outcomes[i];
             let combo = self.score.combo;
             self.score.apply(&o);
