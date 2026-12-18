@@ -324,6 +324,8 @@ const SECTION_BEST_Y: f32 = PRACTICE_ROW_Y - 0.05 - 2.0 * ui::SMALL_PX;
 /// Results unlock rows: 3 rows of up to 36 characters (about 1.4 m at
 /// SMALL_PX) fit between the timing line and the offset button.
 const NEWS_ROWS: usize = 3;
+/// Left edge of the results stats column; the grade column sits left of it.
+const RESULTS_COL_X: f32 = -0.20;
 const NEWS_ROW_CHARS: usize = 36;
 
 /// Pack the results "new stars and unlocks" entries (GAME_DESIGN §7) into at
@@ -1529,9 +1531,11 @@ impl FrontEnd {
                 l.label("*", -0.57 + 0.12 * f32::from(i), 0.04, ui::HEAD_PX, Align::Centre, c);
             }
         } else {
-            l.label("FAILED", -0.45, 0.04, ui::HEAD_PX, Align::Centre, ui::WARN);
+            // 0.8x: at full head size its last letter sat 1.7 px off the
+            // PERFECT column (CI results-failed screenshot).
+            l.label("FAILED", -0.45, 0.04, ui::HEAD_PX * 0.8, Align::Centre, ui::WARN);
         }
-        let x = -0.20;
+        let x = RESULTS_COL_X;
         l.label("SCORE", x, 0.43, ui::SMALL_PX, Align::Left, ui::DIM);
         l.label(format!("{}", r.score), x, 0.365, ui::HEAD_PX * 1.3, Align::Left, [1.0, 1.0, 1.0]);
         l.label(format!("ACCURACY  {}", pct(r.acc_bp)), x, 0.22, ui::BODY_PX, Align::Left, ui::TEXT);
@@ -2081,6 +2085,29 @@ mod tests {
         d.click(Act::Back);
         d.click(Act::Settings);
         assert!(d.fe.layout().find(Act::Inc(Key::InputOffset)).is_some());
+    }
+
+    /// The grade column (stars, FAILED, practice tempo) keeps at least 4
+    /// small px to the stats column beside it.
+    #[test]
+    fn results_grade_column_clears_the_stats() {
+        let cases = [(Grade::S, 100), (Grade::F, 100), (Grade::B, 75)];
+        for (grade, speed) in cases {
+            let mut d = Driver::new();
+            let mut r = run(0, Difficulty::Normal, grade, 9_000, false);
+            r.speed_pct = speed;
+            d.fe.song_finished(r, &mut d.cmds);
+            d.frame(MenuInput::default());
+            let l = d.fe.layout();
+            let stats: Vec<_> = l.labels.iter().filter(|x| x.align == Align::Left && (x.x - RESULTS_COL_X).abs() < 1e-6).map(label_box).collect();
+            assert!(!stats.is_empty());
+            for g in l.labels.iter().map(label_box).filter(|b| b.2 < RESULTS_COL_X) {
+                for s in stats.iter().filter(|s| s.1 < g.3 && g.1 < s.3) {
+                    assert!(s.0 - g.2 >= 4.0 * ui::SMALL_PX - 1e-4, "{grade:?} x{speed}: gap {}", s.0 - g.2);
+                }
+            }
+            assert_no_collisions(l, "results");
+        }
     }
 
     #[test]
