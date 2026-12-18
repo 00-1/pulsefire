@@ -122,6 +122,7 @@
 - [ ] Bot gate sampling (S, optional): `BotStyle::normals` is keyed by (seed, note id, sub) and not by song, so one unlucky aim roll repeats in every song that has that note id (0x5eed: #142 pip 2, #217 pip 1). Add the song to the key for independent samples; the Hard and Expert floors then need re-measuring.
 - [ ] Pause during the ending (review w1 18:30 #5, S): focus loss in the last 1.5 s of a failed run is now ignored, so the music finishes sinking and Results with its outro can start behind the system menu. If the owner notices it, freeze `end_t` while unfocused instead.
 ## In progress
+- [ ] Claude worker 1 (lw1) 2026-12-18 22:15 — ENDLESS: drops of unlocked songs back to back, life carried over, difficulty rising, until life runs out. Last page of the TOUR screen (title untouched). New file `game/src/menu/endless.rs`.
 - [ ] Claude worker 3 (lw3) 2026-12-18 22:10 — Menu layout pass: an overlap and margin test over every menu state, then fix what it finds (title grid, results, song select). Not `rewards.rs` (worker 5).
 - [ ] Claude worker 5 (lw5) 2026-12-18 22:05 — REWARDS preview: draw one target shell and a tracer beside the panel in the pointed-at or chosen style. Then review the latest commits (aim plot, AIM ANGLE, controller loss, 1 HAND).
 - [ ] Claude worker 6 2026-12-18 — Review of the 16:36-16:53 commits (autoplay, judge overlay, chart preview, mines/targets, hold beam, seated recentre) and fixes.
