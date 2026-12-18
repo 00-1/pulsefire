@@ -1448,6 +1448,44 @@ mod tests {
     }
 
     #[test]
+    fn new_audio_route_mid_song_pauses_with_a_calibrate_prompt() {
+        use pulsefire_core::calibration::AudioRoute;
+        use pulsefire_game::Act;
+        let mut rig = Rig::new();
+        rig.app.set_audio_route(Some(AudioRoute::BuiltIn), &mut rig.host);
+        rig.press(Act::Play);
+        rig.press(Act::Start);
+        for _ in 0..90 * 6 {
+            let (shots, aim) = rig.shots_for_due_notes();
+            rig.step(&shots, aim, false);
+        }
+        assert_eq!(rig.app.screen(), Screen::Playing);
+        // Headphones plugged: the stream disconnects, the host suspends,
+        // reopens on the new device and reports its route.
+        rig.app.suspend(&mut rig.host);
+        rig.app.set_audio_route(Some(AudioRoute::Wired), &mut rig.host);
+        rig.step(&[], None, false);
+        assert_eq!(rig.app.screen(), Screen::Paused);
+        assert!(rig.app.fe.layout().labels.iter().any(|l| l.text == "NEW AUDIO"));
+        rig.press(Act::Calibrate);
+        assert_eq!(rig.app.screen(), Screen::Calibrate);
+        assert!(rig.app.run.is_none(), "calibrating ends the run");
+        rig.press(Act::Back);
+        assert_eq!(rig.app.screen(), Screen::SongSelect);
+        // A known route mid-song: offsets swap, no prompt, resume works.
+        rig.press(Act::Start);
+        for _ in 0..90 * 6 {
+            rig.step(&[], None, false);
+        }
+        rig.app.suspend(&mut rig.host);
+        rig.app.set_audio_route(Some(AudioRoute::BuiltIn), &mut rig.host);
+        rig.step(&[], None, false);
+        assert!(rig.app.fe.layout().find(Act::Calibrate).is_none());
+        rig.press(Act::Resume);
+        assert_eq!(rig.app.screen(), Screen::Playing);
+    }
+
+    #[test]
     fn pause_freezes_and_resume_rewinds_into_a_count_in() {
         let mut rig = Rig::new();
         rig.press(pulsefire_game::Act::Tutorial);
