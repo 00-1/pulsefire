@@ -5,6 +5,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 **Owner: start with [docs/OWNER_HEADSET_PASS.md](docs/OWNER_HEADSET_PASS.md).** Nothing has run on a headset yet, so one session there decides more than any other task here.
 
 ## Todo
+- [ ] **Owner, first: one headset session** ([OWNER_HEADSET_PASS](docs/OWNER_HEADSET_PASS.md), blocks A and B), and send `pf-session.log`. It decides 120 Hz, the earlier trigger (PULL, `poll4`), sharpness and Bluetooth calibration.
 - [ ] After the owner's `fire point` log line (pass A4, any worker, S): pick the PULL default. Changing it moves a player's timing by a few ms, so either ask for CALIBRATE after a change or shift INPUT OFFSET by the measured lead.
 - [ ] XR runtime (S, any worker): the first launch at 90 Hz has a trigger to display p99 of 51 ms against 23 ms in the short session. Find out whether that is the runner, the save workers or a real late frame (the per-second `perf` lines are in the `xr-session-first-90hz` artifact).
 - [ ] PULL row (S): show the live trigger depth on its strip, so the player sees where each choice fires.

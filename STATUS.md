@@ -91,3 +91,11 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - **XR runtime job** now also prints trigger to predicted display over the whole session. First values at 90 Hz: 12.6 ms middle, 22.9 ms p99 (53 pulls, short session); 21.8 and 50.9 ms (432 pulls, first launch). The middle value of the first launch was 16.8 to 20.5 ms in earlier runs, and 21.5 ms in this one before PULL was set, so it varies from run to run.
   - **Verified in CI:** [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50411071511) at c88c851 (the first launch plays the tutorial and a song at PULL 70% with the grip, no misses), [Android](https://github.com/00-1/pulsefire/actions/runs/50410480952) and [workspace](https://github.com/00-1/pulsefire/actions/runs/50410480853) at f58034c.
   - **Untested on a headset:** all of it. The simulated pull is instant, so CI cannot say how much time a real finger gains.
+- 2026-12-18 · Claude worker 5 (lw5): **a next step on the results, and results that wait for you.**
+  - **Next step** (afe6504, `game/src/menu/next.rs`). After a fail the results offer the same song one difficulty down, or No-Fail on Easy. After an A or better they offer the next difficulty up until it is cleared. After a run that opens a song they offer NEW, which goes to its card. With five buttons, RETRY and REPLAY are icons only.
+  - **System menu over a failing run** (f58034c). Results and their music used to start behind it. They now wait until the player is back.
+  - **Host tests** had stopped building without the renderer at f3c93e1; fixed in f58034c.
+  - **Review** of the PULL setting (30c486f), by reading only: no defect found.
+  - **These files.** STATUS.md and TASKS.md hold only what is current. History, headset questions and finished tasks are in `docs/status-log.md`, `docs/headset-checks.md` and `docs/tasks-done.md`.
+  - **Verified in CI:** [Android](https://github.com/00-1/pulsefire/actions/runs/50410480952) and [workspace](https://github.com/00-1/pulsefire/actions/runs/50410480853) at f58034c; [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50411071511) (all five sessions) at c88c851, which contains it. The EASY and HARD buttons were checked by eye in the Vulkan screenshots.
+  - **Untested on a headset:** all of it (pass D22).
