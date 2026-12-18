@@ -243,6 +243,9 @@ struct Running {
     gen: u32,
     last_frame: i64,
     paused_frame: Option<i64>,
+    /// The furthest pause point resumed from: a pause inside the resume
+    /// count-in rewinds from here again, not a further 4 beats back.
+    resume_from: i64,
     end_t: Option<f64>,
     last_note: i64,
     /// Staged tutorial: `play` is the current attempt over the practice track.
@@ -1226,6 +1229,7 @@ impl App {
                     gen,
                     last_frame: start,
                     paused_frame: None,
+                    resume_from: i64::MIN,
                     end_t: None,
                     last_note,
                     tutorial: tut,
@@ -1246,8 +1250,13 @@ impl App {
                             r.gen = host.post(Request { events: Some(r.prep.events.clone()), start: l.loop_start, playing: true, loop_end: Some(l.loop_end), delay_secs: Some(r.prep.delay_secs) });
                             r.last_frame = l.loop_start;
                         } else {
-                            // Rewind into a count-in so the player re-enters on the beat.
-                            let start = p - COUNT_IN_BEATS * r.prep.beat_frames(self.rate);
+                            // Rewind into a count-in so the player re-enters on the beat:
+                            // from the start of the beat paused in (GAME_DESIGN §10), and
+                            // never from inside an earlier resume's count-in.
+                            let from = p.max(r.resume_from);
+                            r.resume_from = from;
+                            let beat = r.prep.beat_frames(self.rate).max(1);
+                            let start = from.div_euclid(beat) * beat - COUNT_IN_BEATS * beat;
                             r.gen = host.post(Request { events: Some(r.prep.events.clone()), start, playing: true, loop_end: None, delay_secs: Some(r.prep.delay_secs) });
                             r.last_frame = start;
                         }
@@ -1301,6 +1310,7 @@ impl App {
                         gen,
                         last_frame: start,
                         paused_frame: None,
+                        resume_from: i64::MIN,
                         end_t: None,
                         last_note,
                         tutorial: None,
@@ -2039,7 +2049,22 @@ mod tests {
         let r = rig.app.run.as_ref().unwrap();
         assert!(r.paused_frame.is_none());
         assert!(r.last_frame < at, "resume rewinds before the pause point");
-        let misses_before = r.play.score.miss;
+        let beat = r.prep.beat_frames(RATE);
+        let start = r.last_frame;
+        assert_eq!(start.rem_euclid(beat), 0, "count-in starts on a beat");
+        assert!(at - start >= COUNT_IN_BEATS * beat && at - start < (COUNT_IN_BEATS + 1) * beat);
+        // Pausing again inside the count-in resumes from the same place,
+        // not a further four beats back (twice over).
+        for _ in 0..2 {
+            for _ in 0..45 {
+                rig.step(&[], None, false);
+            }
+            assert!(rig.app.run.as_ref().unwrap().last_frame < at, "still in the count-in");
+            rig.app.pause(&mut rig.host);
+            rig.press(pulsefire_game::Act::Resume);
+            assert_eq!(rig.app.run.as_ref().unwrap().last_frame, start);
+        }
+        let misses_before = rig.app.run.as_ref().unwrap().play.score.miss;
         for _ in 0..90 * 4 {
             let (shots, aim) = rig.shots_for_due_notes();
             rig.step(&shots, aim, false);

@@ -1228,7 +1228,7 @@ impl FrontEnd {
             }
         }
         // Section practice resumes at the loop's count-in.
-        let hint = if self.current_section.is_some() { "RESUME: LOOP START" } else { "RESUME -2 BEATS" };
+        let hint = if self.current_section.is_some() { "RESUME: LOOP START" } else { "RESUME -4 BEATS" };
         l.label(hint, cx, -0.32, ui::SMALL_PX, Align::Centre, ui::DIM);
         l
     }
