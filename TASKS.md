@@ -8,7 +8,6 @@
 - [ ] Owner on headset: read the `clock resid max / resets / rejected / stale` fields on the `audio` health line (ClockFilter). Residual above ~2 ms or any resets during play means the AAudio timestamps need a different gain (`ClockFilter::gain`, 0.04) or outlier threshold (12 ms).
 - [ ] Quest lifecycle regression tests for VISIBLE → FOCUSED in one drain, STOPPING without another frame, invalid stereo views and rapid Home/return during holds, previews and calibration. Verify on Quest including audio disconnect and pause fade.
 - [ ] Quest timing — test short and sustained missing anchors, preserve timestamped edges across brief gaps and pause on prolonged loss. Verify active holds, input offsets and replay order across rewind on resume.
-- [ ] Quest cold start — defer StartSong until SongBank is ready instead of blocking the XR thread on recv. Retry missing previews when ready and loop exactly eight Drop bars.
 - [ ] Tutorial — keep the final lesson score separate from practice chart records, stars and replay hashes. Test skipped lessons and completion without unlocking songs.
 - [ ] Owner on headset: turn on SETTINGS > PERFORMANCE HUD, play one song at 90 Hz and one at REFRESH 120; send `adb logcat -s pulsefire | grep perf` (frame/cpu/gpu p50/p99, missed, edge->display, audio burst/buffer/latency). This decides whether 120 Hz can become the default.
 - [ ] Quest: call `Mixer::set_delay(song.delay_secs())` from the Deck on song loads (needs a request field); first-launch calibration hint (`profile.calibrated`).
@@ -24,6 +23,7 @@
 - [ ] Headset pass on shapes: readability of hold tubes and cursor, twin bar, 0.8x pips; tune TUBE_RADIUS (0.30 m), TUBE_GRACE_MS (150), TWIN_GAP_MS (60) and the charter's hold/burst/twin rates from play.
 ## In progress
 - [ ] Astra (2026-12-18) — Juice follow-ups: combo accent as a 3-note arpeggio in the song key (pass the key root as the Milestone variant/freq instead of `variant % 6`); SFX voice-drop counter in the perf HUD; mine-hit brief arena desaturation (off with reduce motion).
+- [ ] Claude worker 2 (2026-12-18 14:20) — Quest cold start: never block the XR thread on SongBank; pending StartSong/WatchBest run when the song is ready (loading pips meanwhile), the bank builds a requested song next (practice track second until the tutorial is done). Touches songbank.rs and the StartSong/WatchBest arms of app.rs.
 - [ ] Claude worker 1 (2026-12-18 14:05) — Replays: save the best `.pfr` per chart (atomic write next to the profile) and Watch Replay on results (inputs fed through a fresh `Play` on the audio clock, no scoring save, ghost hands from the recorded rays). Touches game/menu.rs (results button), quest/app.rs (one replay branch), a new quest/src/replays.rs.
 - [ ] Claude worker 4 (2026-12-18 14:00) — Quest: apply the hidden settings and list them in `set_visible_settings`: note speed (Judge approach), target brightness, reduce motion, tracer colour, seated mode, early/late ms text. Touches app.rs settings paths and a small `View` options struct passed into game.rs scene code (worker 3: I will keep game.rs edits to parameters, not your feedback code).
 ## Done
