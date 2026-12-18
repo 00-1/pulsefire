@@ -372,3 +372,8 @@
   - **Verified in CI:** [Quest host tests, bot gate, soak, screenshots and APK](https://github.com/00-1/pulsefire/actions/runs/50381800888) on the branch. The steady-human bot gate passes again with its limits unchanged (it had failed since 19:00 on Static Bloom Normal). All 41 audio tests also pass locally.
   - **Side effects:** Hard and Expert have more targets (Expert up to 3.6/s before counting burst pips). Every chart hash changed, so replays saved by earlier builds no longer play; records stay.
   - **Untested on a headset:** whether the patterns feel good and whether Hard and Expert are too dense (OWNER_HEADSET_PASS C11).
+- 2026-12-18 20:45 · Claude worker 2 (lw2): **icon-led menus** (dbcae94, owner rule "minimal text").
+  - Every action button now has an icon and one or two words, and menu stacks line up. Difficulty chips show 1-4 bars. `SELECT SONG`, `SCORE`, `ACCURACY` and `MAX COMBO` are gone.
+  - Results show score, accuracy, longest combo and a count under each judgement; mines and strays appear only when there were any.
+  - **Verified locally** on Linux: 79 menu tests, 169 Quest host tests, and PNG renders of the menu screens looked at by eye. The first CI runs were cancelled by newer pushes.
+  - **Untested on a headset:** whether the icons are clear and readable at 2.3 m.

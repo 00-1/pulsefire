@@ -111,6 +111,7 @@ Closes: chart patterns, judge overlay, Expert pips, Hard holds/HOLD_ONSET, fast 
 
 1. **Menus overall.**
    - Is the 5×7 text readable at 2.3 m? Are the panel height and distance right?
+   - Buttons now lead with icons. Does any icon mislead (heart = no-fail, brackets = section, robot = autoplay, film = replay, chain = longest combo)? Are the small difficulty bars readable?
    - Is there pointer jitter? Are the hover/select haptics right?
    - Only one laser shows, from the right hand. Pull the left trigger: it moves there. Does DOMINANT HAND LEFT move it at once?
 2. **SETTINGS tabs** (INPUT / VISUAL / COMFORT / AUDIO). Are the tabs easy to point at? Is each row where you expect it?

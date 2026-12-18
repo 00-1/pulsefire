@@ -319,6 +319,7 @@ Teach each step through demonstration, highlighting, stage icons and progress pi
 
 ### Menus
 
+* Icon-led (BRIEF "minimal text"): every action button has an icon and one or two words; results are numbers and grades.
 * Menus are curved panels at 2.5 m, 1.6 m wide and slightly below eye level. They float in the dimmed arena.
 * A **laser pointer** comes from the hand that last pulled its trigger (the dominant hand first). Trigger selects, the thumbstick scrolls lists and adjusts sliders, and B/Y goes back.
 * Hover gives a 5 ms tick haptic and a soft tick sound, and selection gives a 15 ms pulse. Everything is also reachable by thumbstick focus navigation.
@@ -355,7 +356,7 @@ The results screen shows:
 * max combo, FC or Perfect Run badge, and counts per grade plus strays and mines;
 * the early/late histogram (−Good…+Good, 10 ms bins), mean and SD error, and a suggested offset nudge if |mean| > 12 ms;
 * new stars and unlocks;
-* buttons: Retry, Song Select, Watch Replay.
+* buttons: Retry, Replay, Songs.
 
 ## 8. Feel and juice
 
