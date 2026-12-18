@@ -113,6 +113,7 @@ pub fn skyline(scene: &mut Scene, theme: u8, c: &Tone) {
         9 => masts(scene, c),
         10 => turbines(scene, c),
         11 => city(scene, c),
+        12 => carousels(scene, c),
         _ => monoliths(scene, c),
     }
 }
@@ -432,12 +433,48 @@ fn city(scene: &mut Scene, c: &Tone) {
     }
 }
 
+/// Tin Carousel: merry-go-rounds whose mounts rise one after another, three
+/// to a beat's thirds.
+fn carousels(scene: &mut Scene, c: &Tone) {
+    const RIDES: u32 = 9;
+    const MOUNTS: u32 = 6;
+    for k in 0..RIDES {
+        let (ang, [x, z]) = spot(k, RIDES, 21.0 + 3.0 * hash01(k * 11 + 3));
+        let h = 6.5 + 3.5 * hash01(k * 31 + 7);
+        let r = 2.6;
+        scene.push(MeshId::Cube, [x, h * 0.5, z], [0.5, h, 0.5], yaw(-ang), rgba(c.body, 0.12));
+        scene.push(MeshId::Spike, [x, h + 0.9, z], [r * 1.1, 1.8, r * 1.1], yaw(-ang), rgba(c.body, 0.16 + 0.2 * c.kick));
+        scene.push(MeshId::Gem, [x, h + 2.9, z], [0.35, 0.5, 0.35], yaw(-ang), rgba(c.accent, 0.35 + 0.6 * c.kick));
+        // Once round every 24 beats, neighbours opposite ways.
+        let way = if k % 2 == 0 { 1.0 } else { -1.0 };
+        let turn = way * (c.beat / 24.0 + hash01(k * 13 + 1)) * std::f32::consts::TAU;
+        for j in 0..MOUNTS {
+            let a = turn + j as f32 / MOUNTS as f32 * std::f32::consts::TAU;
+            let q = yaw(-a);
+            let (px, pz) = (x + r * a.sin(), z - r * a.cos());
+            // Two beats up and down; each mount a third of a beat behind.
+            let lift = ((c.beat / 2.0 - j as f32 / 6.0) * std::f32::consts::TAU).sin();
+            let y = h * 0.45 + 0.7 * lift;
+            scene.push(MeshId::Cube, [px, h * 0.5, pz], [0.07, h, 0.07], q, rgba(c.rim, 0.12 + 0.15 * c.kick));
+            scene.push(MeshId::Gem, [px, y, pz], [1.1, 0.5, 0.35], q, rgba(c.rim, 0.25 + 0.35 * c.kick));
+            // Canopy and floor edges between the poles.
+            let mid = a + std::f32::consts::PI / MOUNTS as f32;
+            let d = r * (std::f32::consts::PI / MOUNTS as f32).cos();
+            let (ex, ez) = (x + d * mid.sin(), z - d * mid.cos());
+            let lit = (c.beat.floor() as i64).rem_euclid(2) as u32 == j % 2;
+            let edge = if lit { rgba(c.accent, 0.25 + 0.6 * c.kick) } else { rgba(c.rim, 0.2 + 0.2 * c.kick) };
+            scene.push(MeshId::Cube, [ex, h, ez], [r, 0.22, 0.08], yaw(-mid), edge);
+            scene.push(MeshId::Cube, [ex, 0.3, ez], [r, 0.3, 0.08], yaw(-mid), rgba(c.body, 0.12));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::game::SCENE_RESERVE;
 
-    const THEMES: u8 = 12;
+    const THEMES: u8 = 13;
 
     fn draw(theme: u8, beat: f32, kick: f32) -> Scene {
         let mut s = Scene::default();

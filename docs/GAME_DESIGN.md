@@ -248,8 +248,11 @@ The chart hash (SHA-256 of the normalised text) is stored with scores and replay
 | 9 | **Salt Radio** | 104 | E minor, sultry | Plucked lead on a 3+3+2 off-beat snare | Slate / periwinkle | 34 stars |
 | 10 | **Second Wind** | 105, then 140 | D major, soaring | Lead and arps; the last drop shifts up a gear | Sea blue / mint | 42 stars |
 | 11 | **Night Courier** | 174 | F♯ minor, urgent | Long bell notes over a two-step break and reese | Plum / magenta | 52 stars |
+| 12 | **Tin Carousel** | 124 (12/8) | G♯ Dorian, giddy | Bell lead and arps in triplets over an oom-pah-pah bass | Cranberry / peach | 62 stars |
 
-* Shuffle lives in the tempo map (`SongSpec::swing`): each beat's first eighth is twice as long as its second. Ticks, charts and beat positions are those of a straight song.
+* Shuffle lives in the tempo map (`Feel::Shuffle`): each beat's first eighth is twice as long as its second. Ticks, charts and beat positions are those of a straight song.
+* Tin Carousel is 12/8 by the same means (`Feel::Triple`): on the shuffle's tempo map, 16th steps 0, 1 and 2 of a beat are its three even thirds, and step 3 is never used. A bar is still four beats, so menus, count-ins, sections and holds need nothing special.
+* The echo is a dotted eighth, or two thirds of a beat in a shuffle or 12/8, so it lands on the song's own off-beats.
 * Second Wind's two tempi are 3:4, so its echo, a dotted eighth at 105 BPM, is exactly one beat at 140. Count-ins and resume points follow the song's own beats across the change.
 
 * Each song is 2:00–2:50, and the tutorial is about 90 s.

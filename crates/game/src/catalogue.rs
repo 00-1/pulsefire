@@ -19,6 +19,7 @@ pub fn accent(id: &str) -> [f32; 3] {
         "salt-radio" => [0.62, 0.58, 1.00],
         "second-wind" => [0.48, 1.00, 0.68],
         "night-courier" => [1.00, 0.36, 0.88],
+        "tin-carousel" => [1.00, 0.76, 0.60],
         _ => [0.25, 0.90, 1.00],
     }
 }
@@ -38,6 +39,7 @@ pub fn arena_colour(id: &str) -> [f32; 3] {
         "salt-radio" => [0.22, 0.36, 0.50],
         "second-wind" => [0.16, 0.42, 0.52],
         "night-courier" => [0.40, 0.14, 0.46],
+        "tin-carousel" => [0.50, 0.16, 0.24],
         // First Light and anything else: deep navy.
         _ => [0.20, 0.30, 0.65],
     }
@@ -58,6 +60,7 @@ pub fn theme(id: &str) -> u8 {
         "salt-radio" => 9,
         "second-wind" => 10,
         "night-courier" => 11,
+        "tin-carousel" => 12,
         _ => 0,
     }
 }

@@ -18,7 +18,7 @@ mod qa;
 const RATE: u32 = 48_000;
 
 /// Songs rendered whole to the artifact.
-const FULL_WAVS: [&str; 4] = ["moth-parade", "salt-radio", "second-wind", "night-courier"];
+const FULL_WAVS: [&str; 5] = ["moth-parade", "salt-radio", "second-wind", "night-courier", "tin-carousel"];
 
 /// `f` for every song, in setlist order, on up to four threads.
 fn per_song<T: Send>(f: impl Fn(SongSpec) -> T + Sync) -> Vec<T> {

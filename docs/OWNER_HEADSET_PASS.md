@@ -214,7 +214,7 @@ Closes: recentre (four lines), recentre on start (two lines plus the restart lin
    - Play First Light, then Parallax Engine, then a song-select preview loop. Are they equally loud? Is the overall level too quiet on the Quest speakers?
    - Note any mix, level or timbre problems in any song. (The CI `sim-out` artifact has WAVs for listening off-headset.)
    - Listen through several preview repeats for clicks or a cut-off echo at the wrap.
-   - The four new songs need 26 to 52 stars in a normal profile. Until then, listen to the full-length `.wav` files in the CI `sim-out` artifact. Does Moth Parade swing, does Second Wind's jump from 105 to 140 BPM feel exciting or jarring, and is Night Courier (174 BPM) readable?
+   - The five new songs need 26 to 62 stars in a normal profile. Until then, listen to the full-length `.wav` files in the CI `sim-out` artifact. Does Moth Parade swing, does Second Wind's jump from 105 to 140 BPM feel exciting or jarring, and is Night Courier (174 BPM) readable? Does Tin Carousel sound like a merry-go-round in threes, and do its triplets feel natural to shoot?
 2. **Hits against the music.**
    - In a drop, do hits get lost (then raise them) or poke out (then lower Perfect 2 dB)?
    - Does the low Miss sweep read as a miss?
