@@ -61,18 +61,11 @@ impl FireMode {
                 let parts = [trigger, grip];
                 let parts = parts.iter().flatten();
                 let down = parts.clone().any(|s| s.down);
-                let changed = down != was_down;
-                let moved = parts.clone().filter(|s| s.changed && s.down == down).map(|s| s.last_change_time);
-                let last_change_time = (if !changed {
-                    parts.map(|s| s.last_change_time).max()
-                } else if down {
-                    moved.min()
-                } else {
-                    moved.max()
-                })
-                .or_else(|| [trigger, grip].iter().flatten().map(|s| s.last_change_time).max())
-                .unwrap_or(0);
-                Some(Sample { down, changed, last_change_time })
+                // Activity changes can flip the OR without a timed edge.
+                // Keep the held state, but never borrow a stale timestamp.
+                let moved = parts.filter(|s| s.changed && s.down == down).map(|s| s.last_change_time);
+                let edge = if down { moved.min() } else { moved.max() };
+                Some(Sample { down, changed: down != was_down && edge.is_some(), last_change_time: edge.unwrap_or(0) })
             }
         }
     }
@@ -214,6 +207,20 @@ mod tests {
         // A missing grip counts as up.
         assert_eq!(both(&mut gate, sample(false, true, 420), None), Edges { press: None, release: Some(420) });
         assert!(FireMode::Both.sample(None, None, false).is_none());
+    }
+
+    #[test]
+    fn both_activity_changes_do_not_replay_old_edges() {
+        let mut gate = Trigger::default();
+        let up = sample(false, false, 10);
+        both(&mut gate, up, up);
+        assert_eq!(both(&mut gate, up, sample(true, true, 100)).press, Some(100));
+        assert_eq!(both(&mut gate, up, None), Edges::default());
+        assert!(!gate.down());
+        assert_eq!(both(&mut gate, up, sample(true, false, 100)), Edges::default());
+        assert!(gate.down());
+        assert_eq!(both(&mut gate, up, sample(false, true, 600)).release, Some(600));
+        assert_eq!(both(&mut gate, up, sample(true, true, 700)).press, Some(700));
     }
 
     #[test]
