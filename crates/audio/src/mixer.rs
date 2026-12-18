@@ -139,6 +139,7 @@ pub struct Mixer {
     music: Box<[Voice]>,
     sfx: Box<[Voice]>,
     sfx_hp: HighPass,
+    drain_frames: usize,
     serial: u64,
     queue: Arc<SfxQueue>,
     send: Box<[f32]>,
@@ -258,6 +259,7 @@ impl Mixer {
             music: vec![Voice::default(); MUSIC_VOICES].into_boxed_slice(),
             sfx: vec![Voice::default(); SFX_VOICES].into_boxed_slice(),
             sfx_hp: HighPass::new(SFX_HIGHPASS_HZ, rate),
+            drain_frames: 0,
             serial: 0,
             queue,
             send: vec![0.0; 2 * MAX_CHUNK].into_boxed_slice(),
@@ -484,12 +486,25 @@ impl Mixer {
             ramp_gain(out, &mut self.gains[0], music_target, self.music_gain * self.trim);
         }
         // Feedback rides on top, unaffected by pause and the music filter.
-        if self.sfx.iter().any(|v| v.active) {
-            let n = out.len().min(self.send.len());
+        // A faded voice can leave the biquad ringing. Feed it silence in
+        // subsequent callbacks, for at most 20 ms (960 frames at 48 kHz).
+        // Check both delays on both channels to avoid stopping at a zero crossing.
+        let active = self.sfx.iter().any(|v| v.active);
+        let samples = if active {
+            self.drain_frames = self.rate as usize / 50;
+            out.len()
+        } else if self.drain_frames > 0 && self.sfx_hp.z.iter().flatten().any(|x| x.abs() > 1e-9) {
+            let n = self.drain_frames.min(out.len() / 2);
+            self.drain_frames -= n;
+            2 * n
+        } else {
+            0
+        };
+        if samples > 0 {
             // Render SFX into scratch so the settings volume can ramp.
             let mut done = 0;
-            while done < out.len() {
-                let len = (out.len() - done).min(n);
+            while done < samples {
+                let len = (samples - done).min(self.send.len());
                 let scratch = &mut self.send[..len];
                 scratch.fill(0.0);
                 for v in self.sfx.iter_mut() {
@@ -504,10 +519,10 @@ impl Mixer {
                 }
                 done += len;
             }
-        } else {
+        }
+        if !active && (samples == 0 || self.drain_frames == 0) {
             self.gains[1] = sfx_target;
-            // Every voice has faded to zero; drop the filter's residue so
-            // the next sound starts from rest.
+            self.drain_frames = 0;
             self.sfx_hp.reset();
         }
         self.stream += frames;
@@ -695,6 +710,41 @@ mod tests {
         assert!(peak > 0.05, "miss through the high-pass peaks at {peak}");
         // Every SFX voice has ended by 0.2 s; the bus is silent after it.
         assert!(miss[2 * 9_600 - 200..].iter().all(|&s| s == 0.0));
+    }
+
+    #[test]
+    fn isolated_feedback_tails_match_continuous_render() {
+        for cue in [Sfx::Miss, Sfx::HitPerfect] {
+            let render = |block| {
+                let queue = Arc::new(SfxQueue::new());
+                let mut mixer = Mixer::new(48_000, queue.clone());
+                queue.push(sfx(cue, 3));
+                render_all(&mut mixer, 9600, block)
+            };
+            // One call keeps the filter running through the entire tail.
+            let reference = render(9600);
+            for block in [1, 48, 192, 1024] {
+                let actual = render(block);
+                let error = actual.iter().zip(&reference).map(|(x, y)| (x - y).abs()).fold(0.0f32, f32::max);
+                assert!(error < 1e-7, "{cue:?}, {block} frames: {error}");
+                // Latest callback end for this 120 ms cue, plus the 20 ms drain budget.
+                assert!(actual[2 * (6144 + 960)..].iter().all(|&x| x == 0.0));
+                let last = actual.iter().rposition(|&x| x != 0.0).unwrap();
+                println!("{cue:?} {block}: last frame {}, step {}, peak error {error}", last / 2, actual[last].abs());
+            }
+        }
+    }
+
+    #[test]
+    fn idle_drain_checks_both_channels_and_stops_at_budget() {
+        let mut mixer = Mixer::new(48_000, Arc::new(SfxQueue::new()));
+        mixer.sfx_hp.z[1][1] = 0.1;
+        mixer.drain_frames = 2;
+        let mut out = [0.0; 8];
+        mixer.render(&mut out);
+        assert!(out[3] > 0.0);
+        assert_eq!(out[4..], [0.0; 4]);
+        assert_eq!(mixer.sfx_hp.z, [[0.0; 2]; 2]);
     }
 
     #[test]
