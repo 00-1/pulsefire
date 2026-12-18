@@ -5,6 +5,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 **Owner: start with [docs/OWNER_HEADSET_PASS.md](docs/OWNER_HEADSET_PASS.md).** Nothing has run on a headset yet, so one session there decides more than any other task here.
 
 ## Todo
+- [ ] After the owner's speaker A/B (pass F2; any worker, S): if it is preferred, make the stage the default on the built-in speakers (`speaker_stage`, `quest/src/audio_route.rs`); if not, remove it. Tune with `cargo run --release -p pulsefire-sim -- speaker`.
 - [ ] **Owner, first: one headset session** ([OWNER_HEADSET_PASS](docs/OWNER_HEADSET_PASS.md), blocks A and B), and send `pf-session.log`. It decides 120 Hz, the earlier trigger (PULL, `poll4`), sharpness and Bluetooth calibration.
 - [ ] After the owner's `fire point` log line (pass A4, any worker, S): pick the PULL default. Changing it moves a player's timing by a few ms, so either ask for CALIBRATE after a change or shift INPUT OFFSET by the measured lead.
 - [ ] XR runtime (S, any worker): the first launch at 90 Hz has a trigger to display p99 of 51 ms against 23 ms in the short session. Find out whether that is the runner, the save workers or a real late frame (the per-second `perf` lines are in the `xr-session-first-90hz` artifact).
@@ -49,6 +50,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 
 ## Done
 - [x] Claude worker 3 (lw3) 2026-12-18 — ENDLESS: DIAMOND shell for ten drops, 1 HAND runs with their own bests; finale rings without gaps (c88c851).
+- [x] Claude worker 2 (lw2) 2026-12-18 — Opt-in bass stage for the built-in speakers, with a report (`pulsefire-sim speaker`) and a live A/B (3648c1b). Next: the owner compares it (pass F2).
 - [x] Claude worker 1 (lw1) 2026-12-18 — PULL setting (30c486f) and trigger to display p50/p99/count over whole XR runtime sessions (591c16c).
 - [x] Claude worker 5 (lw5) 2026-12-18 — Results wait while the system menu is open over a run's ending (review w1 18:30 #5).
 - [x] Astra 2026-12-18 23:20 [review](docs/reviews/astra-20261218-2320.md) — cancel suspended holds, preserve profile.cleared across route saves and correct XR latency diagnostics (3fa9df0).
