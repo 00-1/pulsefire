@@ -1491,8 +1491,10 @@ impl Play {
 /// the pulse from whatever music is playing (None = slow idle breathing).
 /// `reduce_motion` freezes the pulse and grid scroll.
 /// With the music's [`PulseTrack`] the arena flashes on its accents and
-/// kicks as in play.
-pub fn ambient_scene(scene: &mut Scene, t: f64, beat: Option<(f64, Option<&PulseTrack>)>, hands: &[HandPose; 2], view: &View) {
+/// kicks as in play. `sights` draws the blasters' free laser sights: only
+/// where no menu panel is up and the player must aim (tutorial step 1's
+/// SHOOT target); menus leave it off.
+pub fn ambient_scene(scene: &mut Scene, t: f64, beat: Option<(f64, Option<&PulseTrack>)>, hands: &[HandPose; 2], view: &View, sights: bool) {
     let reduce_motion = view.reduce_motion;
     let b = if reduce_motion { 0.0 } else { beat.map_or(t * 0.5, |(b, _)| b) };
     let pulse = match beat {
@@ -1502,12 +1504,13 @@ pub fn ambient_scene(scene: &mut Scene, t: f64, beat: Option<(f64, Option<&Pulse
         None => ArenaPulse::every_beat(b).scaled(0.35),
     };
     arena(scene, view, b, pulse, 0.0);
-    // No free sights: the menu's pointer laser (one hand at a time) is the
-    // only ray, so the idle hand shows no second laser and the pointing hand
-    // no 6 m sight through the panel.
+    // Menus: no free sights. The menu's pointer laser (one hand at a time) is
+    // the only ray, so the idle hand shows no second laser and the pointing
+    // hand no 6 m sight through the panel.
+    let sight = if sights { SIGHT_ALPHA } else { 0.0 };
     for (h, hp) in hands.iter().enumerate() {
         if hp.valid {
-            blaster(scene, hp, view.hands[h], 0.0, 0.0, 0.0);
+            blaster(scene, hp, view.hands[h], 0.0, 0.0, sight);
         }
     }
 }
@@ -2158,7 +2161,7 @@ mod tests {
         assert!(has(&sc, MeshId::Ring, [1.0, 0.5, 0.18]), "beat sun in the accent");
         // Ambient (menu) scene: blasters in the hand colours.
         let mut sc = Scene::default();
-        ambient_scene(&mut sc, 0.0, None, &hands, &p.view);
+        ambient_scene(&mut sc, 0.0, None, &hands, &p.view, false);
         assert!(has(&sc, MeshId::Cube, left) && has(&sc, MeshId::Cube, right));
         // ... without free sights (the menu pointer is the only laser).
         assert!(!sc.lists[MeshId::Cube as usize].iter().any(|c| (c.scale[2] - 6.0).abs() < 1e-6 && (c.scale[0] - 0.0025).abs() < 1e-6));
@@ -2980,7 +2983,7 @@ mod tests {
         let track = PulseTrack { accents: vec![0.0], kicks: vec![0.0, 2.0] };
         let draw = |beat: f64, track: Option<&PulseTrack>| {
             let mut sc = Scene::default();
-            ambient_scene(&mut sc, 0.0, Some((beat, track)), &none, &view);
+            ambient_scene(&mut sc, 0.0, Some((beat, track)), &none, &view, false);
             arena_levels(&sc)
         };
         let (sun0, rim0) = draw(0.0, Some(&track));
@@ -2997,7 +3000,7 @@ mod tests {
         let mut calm = view;
         calm.reduce_motion = true;
         let mut sc = Scene::default();
-        ambient_scene(&mut sc, 0.0, Some((0.0, Some(&track))), &none, &calm);
+        ambient_scene(&mut sc, 0.0, Some((0.0, Some(&track))), &none, &calm, false);
         assert_eq!(arena_levels(&sc), (0.25, 0.5));
     }
 }

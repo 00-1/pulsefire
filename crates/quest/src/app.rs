@@ -1230,9 +1230,11 @@ impl App {
                 // Menu music: flash with its accents and kicks, as in play.
                 let pulses = self.preview.as_ref().map(|(_, p)| &p.pulses);
                 let beat = self.preview_beat(input).map(|(b, _)| (b, pulses));
-                game::ambient_scene(scene, input.t, beat, &input.hands, &menu_view);
-                let mut quads = std::mem::take(&mut self.quads);
+                // Tutorial step 1 has no panel and no pointer: the blasters
+                // keep their sights so the player can aim at SHOOT.
                 let aiming = self.start_target.as_ref().is_some_and(|st| !st.done(input.t)) && self.fe.screen() == Screen::Playing;
+                game::ambient_scene(scene, input.t, beat, &input.hands, &menu_view, aiming);
+                let mut quads = std::mem::take(&mut self.quads);
                 if aiming {
                     self.draw_start_target(input, &menu_view, scene, &mut quads);
                 }
@@ -3525,10 +3527,16 @@ mod tests {
         use pulsefire_game::Act;
         let mut rig = Rig::new();
         rig.step(&[], None, false);
+        // Free laser sights (6 m long, 2.5 mm thick): none on the title (the
+        // menu pointer is the only ray), one per hand at step 1, which has
+        // no panel or pointer to aim with.
+        let sights = |rig: &Rig| rig.scene.lists[MeshId::Cube as usize].iter().filter(|c| (c.scale[2] - 6.0).abs() < 1e-6 && (c.scale[0] - 0.0025).abs() < 1e-6).count();
+        assert_eq!(sights(&rig), 0, "title: no free sights");
         rig.press(Act::Tutorial);
         rig.step(&[], None, false);
         assert_eq!(rig.app.screen(), Screen::Playing);
         assert!(rig.app.run.is_none(), "no lessons before step 1");
+        assert_eq!(sights(&rig), 2, "step 1: both blasters draw a sight to aim at SHOOT");
         let c = rig.app.start_target().expect("step 1 target");
         assert!((c[0]).abs() < 1e-4 && (c[2] + START_TARGET_DIST).abs() < 1e-4, "straight ahead of the head: {c:?}");
         let gems = |rig: &Rig| rig.scene.lists[MeshId::Gem as usize].len();
