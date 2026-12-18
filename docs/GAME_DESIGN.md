@@ -336,8 +336,8 @@ Pause is triggered by the menu button, `XR_SESSION_STATE` leaving FOCUSED, or a 
 
 **On resume:**
 
-* Rewind to the start of the current beat minus 2 beats.
-* Play a 4-beat count-in with clicks and a shrinking ring.
+* Rewind to the start of the beat paused in minus 4 beats (a pause inside a resume count-in rewinds to the same place again).
+* Those 4 beats replay the music as the count-in, with metronome clicks (first accented) and a ring straight ahead that closes onto the beat play resumes, beats left (4-3-2-1) in its centre. The song start and every section-practice pass count in the same way.
 * Notes already judged stay judged. Unjudged notes in the rewind window become live again.
 * Triggers must be released before they can fire.
 * If the audio stream was recreated, start a new clock epoch and rebuild the schedule first (ARCHITECTURE "Degraded operation").

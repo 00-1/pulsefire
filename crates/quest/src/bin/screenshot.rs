@@ -120,7 +120,9 @@ fn app_screens(cam: &mut Camera, out: &Path) {
 
     // No shots: health drains, the fail sweep runs, then FAILED results.
     d.press(Act::Start);
-    d.idle(S * 3);
+    d.idle(S);
+    cam.app(&d, out, "app-count-in", Screen::Playing);
+    d.idle(S * 2);
     cam.app(&d, out, "app-play-start", Screen::Playing);
     let mut waited = 0;
     while d.screen() != Screen::Results && waited < S * 240 {
