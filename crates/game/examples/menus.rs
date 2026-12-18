@@ -6,7 +6,7 @@ use pulsefire_core::geom::{v3, Ray, Vec3};
 use pulsefire_core::score::Grade;
 use pulsefire_game::menu::{Act, Command, FrontEnd, MenuInput, Screen};
 use pulsefire_game::profile::{Profile, Record};
-use pulsefire_game::progress::RunResult;
+use pulsefire_game::progress::{histogram, ChartStats, RunResult};
 use pulsefire_game::{catalogue, snapshot};
 
 const HEAD: Vec3 = v3(0.0, 1.6, 0.0);
@@ -76,6 +76,13 @@ fn main() {
     profile.insert("glasswork", rec(Difficulty::Normal, 63_900, 9_120, Grade::A, false, 2));
     profile.insert("glasswork", rec(Difficulty::Hard, 52_100, 7_440, Grade::C, false, 1));
     let mut s = Shots { fe: FrontEnd::new(profile, songs), t: 0.0, cmds: Vec::new(), out };
+    // Chart stats as the Quest song bank supplies them (only the first two
+    // non-tutorial songs: generating every chart here is slow in debug).
+    for (i, spec) in pulsefire_audio::song::CATALOGUE.iter().enumerate().filter(|(_, s)| !s.tutorial).take(2) {
+        let song = pulsefire_audio::song::Song::generate(*spec);
+        let stats = Difficulty::ALL.map(|d| ChartStats::of(&song.chart(d)));
+        s.fe.set_chart_stats(i, stats);
+    }
     s.frame(MenuInput::default());
     s.shot("01-title", Some(Act::Play));
     s.click(Act::Play);
@@ -110,10 +117,12 @@ fn main() {
         max_combo: 212,
         counts: [180, 28, 4, 0, 0, 2],
         timing_ms: Some((14.6, 21.3)),
+        // A slightly late player: ~N(+14.6 ms, 21 ms) over 212 hits.
+        hist: histogram(&late_errors(212, 14.6, 21.3), 48_000),
     };
     s.fe.song_finished(r, &mut s.cmds);
     s.shot("06-results", Some(Act::ToSongSelect));
-    let mut fail = RunResult { grade: Grade::F, full_combo: false, score: 12_300, acc_bp: 5_120, timing_ms: Some((-4.0, 38.0)), ..s.fe.result().unwrap().0.clone() };
+    let mut fail = RunResult { grade: Grade::F, full_combo: false, score: 12_300, acc_bp: 5_120, timing_ms: Some((-4.0, 38.0)), hist: histogram(&late_errors(72, -4.0, 38.0), 48_000), ..s.fe.result().unwrap().0.clone() };
     fail.counts = [40, 22, 10, 31, 2, 9];
     s.click(Act::Retry);
     s.fe.song_finished(fail, &mut s.cmds);
@@ -155,4 +164,23 @@ fn main() {
     let l = s.fe.layout();
     let img = snapshot::rasterise(&s.fe.pose(), &quads, l.w + 0.1, l.h + 0.1, 700.0);
     std::fs::write(s.out.join("11-calibrate-flash.png"), snapshot::png(&img)).expect("write png");
+}
+
+/// Deterministic, roughly normal hit errors (frames at 48 kHz) for the
+/// results histogram screenshots.
+fn late_errors(n: usize, mean_ms: f64, sd_ms: f64) -> Vec<i32> {
+    let mut x = 0x2545_f491_4f6c_dd1du64;
+    let mut uniform = || {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        (x >> 11) as f64 / (1u64 << 53) as f64
+    };
+    (0..n)
+        .map(|_| {
+            // Irwin-Hall: the sum of 12 uniforms minus 6 is close to N(0, 1).
+            let z: f64 = (0..12).map(|_| uniform()).sum::<f64>() - 6.0;
+            ((mean_ms + sd_ms * z) * 48.0).round() as i32
+        })
+        .collect()
 }

@@ -126,6 +126,9 @@ pub struct ScoreState {
     err_sum: i64,
     err_sq: i128,
     err_n: u32,
+    /// Signed error in frames of every judged hit (not hold ticks), in
+    /// judgement order, for the results early/late histogram.
+    errors: Vec<i32>,
 }
 
 impl ScoreState {
@@ -154,6 +157,7 @@ impl ScoreState {
             err_sum: 0,
             err_sq: 0,
             err_n: 0,
+            errors: Vec::with_capacity(2048),
         }
     }
 
@@ -221,6 +225,7 @@ impl ScoreState {
                 self.err_sum += o.error;
                 self.err_sq += i128::from(o.error) * i128::from(o.error);
                 self.err_n += 1;
+                self.errors.push(o.error.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32);
             }
         } else if matches!(j, Judgement::Miss | Judgement::MineHit) && !dropped_tick {
             self.combo = 0;
@@ -282,6 +287,11 @@ impl ScoreState {
 
     /// Mean and standard deviation of hit timing error in ms (positive =
     /// late). Feeds the post-song "you are hitting early/late" offset hint.
+    /// Signed error (frames, positive = late) of every judged hit, not ticks.
+    pub fn hit_errors(&self) -> &[i32] {
+        &self.errors
+    }
+
     pub fn timing_stats_ms(&self, rate: u32) -> Option<(f64, f64)> {
         if self.err_n == 0 {
             return None;

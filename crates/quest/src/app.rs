@@ -217,6 +217,21 @@ impl App {
         self.fe.screen()
     }
 
+    /// Song cards: note count and density per difficulty, once each song's
+    /// charts are prepared (one small pass per song, the frame it arrives).
+    /// The tutorial card has none: it plays the practice track, not its charts.
+    fn feed_chart_stats(&mut self) {
+        for i in 0..self.fe.songs.len() {
+            if self.fe.songs[i].tutorial || self.fe.chart_stats(i).is_some() {
+                continue;
+            }
+            if let Some(p) = self.bank.get(i) {
+                let stats = Difficulty::ALL.map(|d| pulsefire_game::progress::ChartStats::of(p.chart(d)));
+                self.fe.set_chart_stats(i, stats);
+            }
+        }
+    }
+
     /// Apply persisted settings to the audio side (call once after start).
     pub fn apply_settings(&self, host: &mut dyn Host) {
         let s = &self.fe.profile.settings;
@@ -268,6 +283,7 @@ impl App {
     pub fn frame(&mut self, input: &Input, host: &mut dyn Host, scene: &mut Scene) {
         self.bank.poll();
         self.start_when_ready(host, input.head);
+        self.feed_chart_stats();
         if input.menu && matches!(self.fe.screen(), Screen::Playing | Screen::Replay) {
             self.pause(host);
         }
@@ -1092,6 +1108,21 @@ mod tests {
         assert_eq!(rig.app.screen(), Screen::Title);
         assert!(rig.app.cal_gen.is_none());
         assert!(!rig.host.deck.mixer.playing());
+    }
+
+    #[test]
+    fn song_cards_get_chart_stats_as_the_bank_prepares_songs() {
+        let mut rig = Rig::new();
+        let mut tries = 0;
+        while rig.app.fe.chart_stats(1).is_none() {
+            tries += 1;
+            assert!(tries < 6000, "song 1 never prepared");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            rig.step(&[], None, false);
+        }
+        let s = rig.app.fe.chart_stats(1).copied().unwrap();
+        assert!(s.windows(2).all(|w| w[0].nps <= w[1].nps && w[0].notes <= w[1].notes), "{s:?}");
+        assert!(rig.app.fe.chart_stats(0).is_none(), "tutorial card plays the practice track");
     }
 
     #[test]

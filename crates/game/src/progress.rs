@@ -2,7 +2,7 @@
 //! (GAME_DESIGN §7 "Progression and unlocks").
 
 use crate::profile::{Profile, Record, TRACER_COLOURS};
-use pulsefire_core::chart::Difficulty;
+use pulsefire_core::chart::{Chart, Difficulty, NoteKind};
 use pulsefire_core::score::{Grade, ScoreState};
 
 /// What the front end needs to know about a song. The host builds this list
@@ -17,6 +17,49 @@ pub struct SongInfo {
     pub tutorial: bool,
     /// Arena accent colour for the song card.
     pub accent: [f32; 3],
+}
+
+/// Early/late histogram on the results screen: `HIST_BINS` bins of
+/// `HIST_BIN_MS`, centred on zero; the end bins also hold everything beyond.
+pub const HIST_BINS: usize = 21;
+pub const HIST_BIN_MS: f64 = 10.0;
+
+/// Bin of a hit error in ms (negative = early).
+pub fn hist_bin(ms: f64) -> usize {
+    let half = (HIST_BINS / 2) as f64;
+    ((ms / HIST_BIN_MS).round().clamp(-half, half) + half) as usize
+}
+
+/// Shootable notes and density of one chart, for the song cards.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ChartStats {
+    /// Notes to shoot (taps, hold heads, twin halves, burst pips); not mines.
+    pub notes: u32,
+    pub mines: u32,
+    /// Shootable notes per second between the first and last note.
+    pub nps: f32,
+}
+
+impl ChartStats {
+    pub fn of(chart: &Chart) -> ChartStats {
+        let (mut notes, mut mines, mut first, mut last) = (0u32, 0u32, u64::MAX, 0u64);
+        for n in &chart.notes {
+            if n.kind == NoteKind::Mine {
+                mines += 1;
+            } else {
+                notes += 1;
+                first = first.min(n.tick);
+                last = last.max(n.tick);
+            }
+        }
+        if notes == 0 {
+            return ChartStats { notes, mines, nps: 0.0 };
+        }
+        let span = chart.tempo.tick_to_seconds(last) - chart.tempo.tick_to_seconds(first);
+        // At least one second so a handful of notes does not read as a wall.
+        let nps = f64::from(notes) / span.max(1.0);
+        ChartStats { notes, mines, nps: nps as f32 }
+    }
 }
 
 /// A finished (or failed) run, as handed to the front end by the host.
@@ -36,6 +79,8 @@ pub struct RunResult {
     pub counts: [u32; 6],
     /// Mean and standard deviation of hit error, ms (positive = late).
     pub timing_ms: Option<(f64, f64)>,
+    /// Hits per [`hist_bin`] (early on the left), from judged hits.
+    pub hist: [u16; HIST_BINS],
 }
 
 impl RunResult {
@@ -53,6 +98,7 @@ impl RunResult {
             max_combo: s.max_combo,
             counts: [s.perfect, s.great, s.good, s.miss, s.mine_hit, s.stray],
             timing_ms: s.timing_stats_ms(rate),
+            hist: histogram(s.hit_errors(), rate),
         }
     }
     pub fn cleared(&self) -> bool {
@@ -65,6 +111,17 @@ impl RunResult {
         let (mean, _) = self.timing_ms?;
         (hits >= 16 && mean.abs() > 12.0).then(|| mean.round() as i32)
     }
+}
+
+/// Bin judged hit errors (frames at `rate`) into the results histogram.
+pub fn histogram(errors: &[i32], rate: u32) -> [u16; HIST_BINS] {
+    let mut h = [0u16; HIST_BINS];
+    let k = 1000.0 / f64::from(rate.max(1));
+    for &e in errors {
+        let b = &mut h[hist_bin(f64::from(e) * k)];
+        *b = b.saturating_add(1);
+    }
+    h
 }
 
 /// 1 for a clear, 2 for A, 3 for S or S+. No-Fail earns at most 1.
@@ -207,6 +264,7 @@ pub(crate) mod tests {
             max_combo: 10,
             counts: [10, 5, 2, 1, 0, 0],
             timing_ms: Some((15.4, 20.0)),
+            hist: [0; HIST_BINS],
         }
     }
 
@@ -264,5 +322,69 @@ pub(crate) mod tests {
         r.timing_ms = Some((-30.0, 5.0));
         r.counts = [3, 3, 3, 0, 0, 0];
         assert_eq!(r.offset_hint(), None);
+    }
+
+    #[test]
+    fn histogram_bins_hits_by_ten_ms_with_clamped_ends() {
+        assert_eq!(hist_bin(0.0), HIST_BINS / 2);
+        assert_eq!(hist_bin(4.9), HIST_BINS / 2);
+        assert_eq!(hist_bin(5.1), HIST_BINS / 2 + 1);
+        assert_eq!(hist_bin(-12.0), HIST_BINS / 2 - 1);
+        assert_eq!(hist_bin(-500.0), 0);
+        assert_eq!(hist_bin(500.0), HIST_BINS - 1);
+        // 48 frames = 1 ms at 48 kHz.
+        let h = histogram(&[0, 48 * 20, 48 * 21, -48 * 30, 48 * 130], 48_000);
+        assert_eq!(h.iter().map(|&n| u32::from(n)).sum::<u32>(), 5);
+        assert_eq!(h[HIST_BINS / 2], 1);
+        assert_eq!(h[HIST_BINS / 2 + 2], 2);
+        assert_eq!(h[HIST_BINS / 2 - 3], 1);
+        assert_eq!(h[HIST_BINS - 1], 1);
+    }
+
+    #[test]
+    fn run_result_histogram_counts_every_hit_but_not_ticks_or_misses() {
+        use pulsefire_core::geom::v3;
+        use pulsefire_core::judge::{Judgement, Outcome, Part};
+        let rate = 48_000;
+        let mut s = ScoreState::new(Difficulty::Normal, false);
+        let o = |id: u32, judgement: Judgement, error_ms: i64, part: Part| Outcome {
+            note_id: Some(id),
+            judgement,
+            error: error_ms * 48,
+            hand: None,
+            frame: i64::from(id) * 24_000,
+            pos: v3(0.0, 0.0, 0.0),
+            part,
+        };
+        s.apply(&o(1, Judgement::Perfect, -8, Part::Note));
+        s.apply(&o(2, Judgement::Great, 41, Part::Note));
+        s.apply(&o(3, Judgement::Perfect, 2, Part::Tick(1)));
+        s.apply(&o(4, Judgement::Miss, 0, Part::Note));
+        s.apply(&o(5, Judgement::Good, -90, Part::Pip(1)));
+        let r = RunResult::from_score(0, Difficulty::Normal, 1, &s, rate);
+        let total: u32 = r.hist.iter().map(|&n| u32::from(n)).sum();
+        assert_eq!(total, 3, "{:?}", r.hist);
+        assert_eq!(r.hist[hist_bin(-8.0)], 1);
+        assert_eq!(r.hist[hist_bin(41.0)], 1);
+        assert_eq!(r.hist[hist_bin(-90.0)], 1);
+    }
+
+    #[test]
+    fn chart_stats_count_shots_and_density_for_every_song() {
+        use pulsefire_audio::song::{Song, CATALOGUE};
+        for spec in CATALOGUE.iter().filter(|s| !s.tutorial).take(2) {
+            let song = Song::generate(*spec);
+            let mut last = 0.0;
+            for d in Difficulty::ALL {
+                let c = song.chart(d);
+                let st = ChartStats::of(&c);
+                let mines = c.notes.iter().filter(|n| n.kind == NoteKind::Mine).count() as u32;
+                assert_eq!(st.mines, mines);
+                assert_eq!(st.notes + st.mines, c.notes.len() as u32);
+                assert!(st.nps > 0.3 && st.nps < 12.0, "{} {d:?}: {}", spec.id, st.nps);
+                assert!(st.nps >= last, "{}: density rises with difficulty", spec.id);
+                last = st.nps;
+            }
+        }
     }
 }

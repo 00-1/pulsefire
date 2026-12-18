@@ -9,7 +9,7 @@
 
 use crate::calib::{self, CalCommand, Calibration, Step, Stimulus};
 use crate::profile::{Key, Profile, TRACER_COLOURS};
-use crate::progress::{self, Progress, RunResult, SongInfo};
+use crate::progress::{self, ChartStats, Progress, RunResult, SongInfo};
 use crate::ui::{self, Align, ButtonLook, ButtonState, Label, Layout, PanelPose, Quad, Rect};
 use pulsefire_core::chart::{Difficulty, Hand};
 use pulsefire_core::geom::{Ray, Vec3};
@@ -147,6 +147,9 @@ pub struct FrontEnd {
     replay_ready: bool,
     /// Best-run replay files on disk (`profile::replay_file` names).
     saved_replays: Vec<String>,
+    /// Per song, per difficulty (`Difficulty as usize`), once the host has
+    /// prepared the charts.
+    chart_stats: Vec<Option<[ChartStats; 4]>>,
     /// Screen a replay returns to.
     replay_return: Screen,
     rate: u32,
@@ -178,11 +181,44 @@ fn pct(bp: u32) -> String {
     format!("{}.{:02}%", bp / 100, bp % 100)
 }
 
+/// Early/late histogram in `area`: one bar per 10 ms bin, early (cyan) on
+/// the left, late (amber) on the right, the centre bin gold, a tick at zero
+/// and `E` / `L` beside the ends. Bars scale to the fullest bin; empty bins
+/// leave a faint stub so the axis reads.
+fn results_histogram<A: Copy + PartialEq>(l: &mut Layout<A>, hist: &[u16; progress::HIST_BINS], area: Rect) {
+    let max = hist.iter().copied().max().unwrap_or(0);
+    if max == 0 {
+        return;
+    }
+    let n = hist.len();
+    let mid = n / 2;
+    let pitch = 2.0 * area.hw / n as f32;
+    let base = area.y - area.hh;
+    for (i, &c) in hist.iter().enumerate() {
+        let x = area.x - area.hw + pitch * (i as f32 + 0.5);
+        let h = (2.0 * area.hh * f32::from(c) / f32::from(max)).max(0.004);
+        let colour = match i.cmp(&mid) {
+            std::cmp::Ordering::Less => [0.25, 0.80, 1.0],
+            std::cmp::Ordering::Equal => ui::GOLD,
+            std::cmp::Ordering::Greater => [1.0, 0.62, 0.22],
+        };
+        let lit = if c == 0 { 0.25 } else { 1.0 };
+        l.fill(Rect::new(x, base + h * 0.5, pitch * 0.72, h), [colour[0] * lit, colour[1] * lit, colour[2] * lit], lit);
+    }
+    l.fill(Rect::new(area.x, base - 0.008, 0.004, 0.012), ui::TEXT, 1.0);
+    l.fill(Rect::new(area.x, base - 0.002, 2.0 * area.hw, 0.002), ui::DIM, 0.4);
+    // Letters beside the axis ends, sitting on the baseline.
+    let label_y = base + 7.0 * ui::SMALL_PX;
+    l.label("E", area.x - area.hw - 0.01, label_y, ui::SMALL_PX, Align::Right, ui::DIM);
+    l.label("L", area.x + area.hw + 0.01, label_y, ui::SMALL_PX, Align::Left, ui::DIM);
+}
+
 impl FrontEnd {
     pub fn new(profile: Profile, songs: Vec<SongInfo>) -> FrontEnd {
         assert!(!songs.is_empty(), "front end needs at least one song");
         // Start on the first non-tutorial song the player can play.
         let song = songs.iter().position(|s| !s.tutorial && progress::song_unlocked(&profile, s)).unwrap_or(0);
+        let n_songs = songs.len();
         FrontEnd {
             profile,
             songs,
@@ -210,10 +246,26 @@ impl FrontEnd {
             cal: None,
             replay_ready: false,
             saved_replays: Vec::new(),
+            chart_stats: vec![None; n_songs],
             replay_return: Screen::Results,
             rate: 48_000,
             t: 0.0,
         }
+    }
+
+    /// Host: note counts and density of `song`'s charts, indexed by
+    /// `Difficulty as usize` (shown under the difficulty chips).
+    pub fn set_chart_stats(&mut self, song: usize, stats: [ChartStats; 4]) {
+        if let Some(s) = self.chart_stats.get_mut(song) {
+            if *s != Some(stats) {
+                *s = Some(stats);
+                self.dirty |= song == self.song && self.screen == Screen::SongSelect;
+            }
+        }
+    }
+
+    pub fn chart_stats(&self, song: usize) -> Option<&[ChartStats; 4]> {
+        self.chart_stats.get(song).and_then(Option::as_ref)
     }
 
     /// Restrict the settings screen to the keys the host applies.
@@ -745,6 +797,12 @@ impl FrontEnd {
             let open = unlocked && progress::difficulty_unlocked(p, s, d);
             let look = if d == self.difficulty { ButtonLook::Selected } else { ButtonLook::Normal };
             l.button(Act::Diff(d), Rect::new(x, -0.06, 0.30, 0.09), diff_label(d), open, look);
+            if let Some(st) = self.chart_stats(self.song).map(|a| a[d as usize]) {
+                // Notes per second above the chip; the chosen chart also shows its note count.
+                let text = if d == self.difficulty { format!("{}  {:.1}/S", st.notes, st.nps) } else { format!("{:.1}/S", st.nps) };
+                let col = if d == self.difficulty { ui::TEXT } else { ui::DIM };
+                l.label(text, x, 0.033, ui::SMALL_PX, Align::Centre, col);
+            }
             match p.record(s.id, d) {
                 Some(r) if r.plays > 0 => {
                     let fc = if r.full_combo { " FC" } else { "" };
@@ -816,10 +874,10 @@ impl FrontEnd {
             let stars = progress::stars_for(r.grade, r.no_fail);
             for i in 0..3u8 {
                 let c = if i < stars { ui::GOLD } else { [0.18, 0.18, 0.22] };
-                l.label("*", -0.57 + 0.12 * f32::from(i), -0.04, ui::HEAD_PX, Align::Centre, c);
+                l.label("*", -0.57 + 0.12 * f32::from(i), 0.06, ui::HEAD_PX, Align::Centre, c);
             }
         } else {
-            l.label("FAILED", -0.45, -0.04, ui::HEAD_PX, Align::Centre, ui::WARN);
+            l.label("FAILED", -0.45, 0.06, ui::HEAD_PX, Align::Centre, ui::WARN);
         }
         let x = -0.20;
         l.label("SCORE", x, 0.43, ui::SMALL_PX, Align::Left, ui::DIM);
@@ -840,6 +898,7 @@ impl FrontEnd {
         l.label(format!("PERFECT {pf}  GREAT {gr}"), x, 0.02, ui::SMALL_PX, Align::Left, ui::TEXT);
         l.label(format!("GOOD {gd}  MISS {ms}"), x, -0.03, ui::SMALL_PX, Align::Left, ui::TEXT);
         l.label(format!("MINES HIT {mh}  STRAYS {st}"), x, -0.08, ui::SMALL_PX, Align::Left, ui::DIM);
+        results_histogram(&mut l, &r.hist, Rect::new(-0.49, -0.10, 0.42, 0.10));
         if let Some((mean, sd)) = r.timing_ms {
             let side = if mean >= 0.5 { "LATE" } else if mean <= -0.5 { "EARLY" } else { "" };
             l.label(format!("AVG {mean:+.0} MS {side}  SD {sd:.0}"), x, -0.13, ui::SMALL_PX, Align::Left, ui::DIM);
@@ -1327,6 +1386,85 @@ mod tests {
         let (x, y, _) = d.fe.pose().hit(Ray { origin: HEAD, dir: end - HEAD }).unwrap();
         let l = d.fe.layout();
         assert_eq!(l.button_at(x, y), l.find(Act::Retry));
+    }
+
+    /// Panel-space box (x0, y0, x1, y1) of a label.
+    fn label_box(lab: &Label) -> (f32, f32, f32, f32) {
+        let w = crate::font::text_width(&lab.text) as f32 * lab.px;
+        let x0 = match lab.align {
+            Align::Left => lab.x,
+            Align::Centre => lab.x - w / 2.0,
+            Align::Right => lab.x - w,
+        };
+        (x0, lab.y - 7.0 * lab.px, x0 + w, lab.y)
+    }
+
+    fn rect_box(r: &Rect) -> (f32, f32, f32, f32) {
+        (r.x - r.hw, r.y - r.hh, r.x + r.hw, r.y + r.hh)
+    }
+
+    fn overlap(a: (f32, f32, f32, f32), b: (f32, f32, f32, f32)) -> bool {
+        a.0 < b.2 - 1e-4 && b.0 < a.2 - 1e-4 && a.1 < b.3 - 1e-4 && b.1 < a.3 - 1e-4
+    }
+
+    /// No two labels overlap, no label overlaps a button or a fill.
+    fn assert_no_collisions(l: &Layout<Act>, what: &str) {
+        for (i, a) in l.labels.iter().enumerate() {
+            for b in &l.labels[i + 1..] {
+                assert!(!overlap(label_box(a), label_box(b)), "{what}: '{}' overlaps '{}'", a.text, b.text);
+            }
+            for b in &l.buttons {
+                assert!(!overlap(label_box(a), rect_box(&b.rect)), "{what}: '{}' overlaps button '{}'", a.text, b.text);
+            }
+            for (r, _, _) in &l.fills {
+                assert!(!overlap(label_box(a), rect_box(r)), "{what}: '{}' overlaps a fill at {:?}", a.text, r);
+            }
+        }
+    }
+
+    #[test]
+    fn song_cards_show_density_and_results_show_the_early_late_histogram() {
+        let mut d = Driver::new();
+        d.click(Act::Play);
+        let song = d.fe.selected_song();
+        assert!(!d.fe.layout().labels.iter().any(|l| l.text.ends_with("/S")), "nothing before the host has charts");
+        let st = |notes, nps| ChartStats { notes, mines: 3, nps };
+        d.fe.set_chart_stats(song, [st(180, 1.2), st(296, 1.9), st(540, 3.6), st(812, 5.4)]);
+        d.frame(MenuInput::default());
+        let l = d.fe.layout();
+        let dens: Vec<&str> = l.labels.iter().filter(|l| l.text.ends_with("/S")).map(|l| l.text.as_str()).collect();
+        assert_eq!(dens, ["1.2/S", "296  1.9/S", "3.6/S", "5.4/S"], "selected chart (Normal) also shows its note count");
+        assert_no_collisions(l, "song select");
+        d.click(Act::Diff(Difficulty::Hard));
+        assert!(d.fe.layout().labels.iter().any(|l| l.text == "540  3.6/S"));
+
+        // Results: a bar per 10 ms bin, coloured early / centre / late.
+        let mut r = run(song, Difficulty::Normal, Grade::A, 50_000, false);
+        for (i, h) in r.hist.iter_mut().enumerate() {
+            *h = (i as u16 % 7) * 3;
+        }
+        r.hist[progress::HIST_BINS / 2] = 40;
+        d.fe.song_finished(r.clone(), &mut d.cmds);
+        d.frame(MenuInput::default());
+        let l = d.fe.layout();
+        assert_eq!(l.fills.len(), progress::HIST_BINS + 2, "bars + zero tick + axis");
+        let tallest = l.fills.iter().take(progress::HIST_BINS).map(|f| f.0.hh).fold(0.0, f32::max);
+        assert_eq!(l.fills[progress::HIST_BINS / 2].0.hh, tallest);
+        assert_eq!(l.fills[progress::HIST_BINS / 2].1, ui::GOLD);
+        assert!(l.fills[0].0.x < l.fills[progress::HIST_BINS - 1].0.x, "early on the left");
+        assert_no_collisions(l, "results");
+        d.fe.set_replay_available(true);
+        assert_no_collisions(d.fe.layout(), "results + replay");
+        // Failed run: FAILED label sits clear of the histogram too.
+        r.grade = Grade::F;
+        d.fe.song_finished(r.clone(), &mut d.cmds);
+        d.frame(MenuInput::default());
+        assert_no_collisions(d.fe.layout(), "failed results");
+        // No hits: no histogram.
+        r.hist = [0; progress::HIST_BINS];
+        d.fe.song_finished(r, &mut d.cmds);
+        d.frame(MenuInput::default());
+        assert!(d.fe.layout().fills.is_empty());
     }
 
     #[test]
