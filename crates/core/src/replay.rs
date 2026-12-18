@@ -168,9 +168,10 @@ fn slots_at(track: &[PoseSample], frame: i64, rate: u32) -> [Option<HandSample>;
 
 impl ReplayHeader {
     /// The arena the run was played in (head, seated grid, note speed,
-    /// judgement rules; unknown rules judge under the current ones).
+    /// judgement rules; unknown rules (a v1-v4 file not yet resolved) judge
+    /// under the newest rules those formats can have: `RULES_LEGACY_MAX`).
     pub fn arena(&self) -> Arena {
-        let rules = if self.rules == 0 { RULES } else { self.rules };
+        let rules = if self.rules == 0 { RULES_LEGACY_MAX } else { self.rules };
         Arena {
             head: self.head,
             seated: self.flags & FLAG_SEATED != 0,
@@ -801,7 +802,7 @@ mod tests {
         let legacy = Replay::from_bytes(&v4).unwrap();
         assert_eq!(legacy.header.rules, 0);
         assert_eq!(legacy.inputs, rec.inputs);
-        assert_eq!(legacy.arena().rules, RULES, "unknown rules judge as current until resolved");
+        assert_eq!(legacy.arena().rules, RULES_LEGACY_MAX, "unknown rules judge as the newest legacy rules until resolved");
         // A v4 best saved after 1648801 plays back under rules 2 ...
         let mut a = legacy.clone();
         assert_eq!(a.resolve_rules(&c, s2.score), Ok(2));

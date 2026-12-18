@@ -693,7 +693,8 @@ unsafe fn run_vulkan(
                     }))
                 };
                 let grip = if fire == FireMode::Trigger { None } else { read(&hands.squeeze)? };
-                let trig = if fire == FireMode::Grip { None } else { read(&hands.trigger)? };
+                // GRIP still reads the trigger: it fires when the profile has no squeeze.
+                let trig = read(&hands.trigger)?;
                 let sample = fire.sample(trig, grip, hands.gates[h].down());
                 held[h] = sample.is_some_and(|s| s.down);
                 let e = hands.gates[h].sync_edges(sample);

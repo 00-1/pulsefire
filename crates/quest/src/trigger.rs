@@ -53,7 +53,10 @@ impl FireMode {
     pub fn sample(self, trigger: Option<Sample>, grip: Option<Sample>, was_down: bool) -> Option<Sample> {
         match self {
             FireMode::Trigger => trigger,
-            FireMode::Grip => grip,
+            // A controller profile with no squeeze (khr/simple_controller)
+            // fires with its select button rather than not at all: menus
+            // click only through shots, so GRIP could not be switched back.
+            FireMode::Grip => grip.or(trigger),
             FireMode::Both => {
                 if trigger.is_none() && grip.is_none() {
                     return None;
@@ -160,7 +163,8 @@ mod tests {
         let (t, g) = (sample(true, true, 10), sample(false, false, 5));
         assert_eq!(FireMode::Trigger.sample(t, g, false).map(|s| s.last_change_time), Some(10));
         assert_eq!(FireMode::Grip.sample(t, g, false).map(|s| s.down), Some(false));
-        assert!(FireMode::Grip.sample(t, None, false).is_none(), "an inactive grip is an inactive hand");
+        assert_eq!(FireMode::Grip.sample(t, None, false).map(|s| s.last_change_time), Some(10), "no squeeze on the profile: the trigger fires");
+        assert!(FireMode::Grip.sample(None, None, false).is_none(), "both inactive: an inactive hand");
         assert_eq!(FireMode::from_setting(0), FireMode::Trigger);
         assert_eq!(FireMode::from_setting(1), FireMode::Grip);
         assert_eq!(FireMode::from_setting(2), FireMode::Both);
