@@ -105,7 +105,8 @@ impl Lifecycle {
                 self.focused = true;
                 SessionAction::None
             }
-            XrState::Visible => {
+            XrState::Visible | XrState::Synchronized => {
+                // SYNCHRONIZED also covers a dropped VISIBLE event.
                 // FOCUSED -> VISIBLE: system menu or Home overlay over the game.
                 self.pending_pause |= self.focused;
                 self.focused = false;
@@ -120,7 +121,7 @@ impl Lifecycle {
                 SessionAction::End
             }
             XrState::Exiting | XrState::LossPending => SessionAction::Exit,
-            XrState::Synchronized | XrState::Other => SessionAction::None,
+            XrState::Other => SessionAction::None,
         }
     }
 
@@ -200,6 +201,18 @@ mod tests {
         let mut lc = started();
         assert!(lc.running() && lc.input_live());
         assert_eq!(lc.frame(true, true), FrameCall::Frame { foreground: false });
+    }
+
+    #[test]
+    fn synchronized_after_lost_visible_event_disables_input_and_pauses_once() {
+        let mut lc = started();
+        lc.events_lost();
+        lc.session(XrState::Synchronized);
+        assert!(!lc.input_live());
+        assert!(lc.take_pause());
+        assert!(!lc.take_pause());
+        lc.session(XrState::Focused);
+        assert_eq!(lc.frame(true, true), FrameCall::Frame { foreground: true });
     }
 
     #[test]
