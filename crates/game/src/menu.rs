@@ -1067,15 +1067,16 @@ impl FrontEnd {
         }
         l.label(badges.join("  "), x, 0.08, ui::SMALL_PX, Align::Left, ui::GOLD);
         let [pf, gr, gd, ms, mh, st] = r.counts;
+        // 0.06 pitch: 5x7 rows at SMALL_PX are 0.046 tall (0.05 left them touching).
         l.label(format!("PERFECT {pf}  GREAT {gr}"), x, 0.02, ui::SMALL_PX, Align::Left, ui::TEXT);
-        l.label(format!("GOOD {gd}  MISS {ms}"), x, -0.03, ui::SMALL_PX, Align::Left, ui::TEXT);
-        l.label(format!("MINES HIT {mh}  STRAYS {st}"), x, -0.08, ui::SMALL_PX, Align::Left, ui::DIM);
+        l.label(format!("GOOD {gd}  MISS {ms}"), x, -0.04, ui::SMALL_PX, Align::Left, ui::TEXT);
+        l.label(format!("MINES HIT {mh}  STRAYS {st}"), x, -0.10, ui::SMALL_PX, Align::Left, ui::DIM);
         results_histogram(&mut l, &r.hist, Rect::new(-0.49, -0.11, 0.42, 0.09));
         if let Some((mean, sd)) = r.timing_ms {
             let side = if mean >= 0.5 { "LATE" } else if mean <= -0.5 { "EARLY" } else { "" };
-            l.label(format!("AVG {mean:+.0} MS {side}  SD {sd:.0}"), x, -0.13, ui::SMALL_PX, Align::Left, ui::DIM);
+            l.label(format!("AVG {mean:+.0} MS {side}  SD {sd:.0}"), x, -0.16, ui::SMALL_PX, Align::Left, ui::DIM);
         }
-        let mut y = -0.20;
+        let mut y = -0.23;
         let mut news = Vec::new();
         if prog.stars_gained > 0 {
             news.push(format!("+{} *  TOTAL {}", prog.stars_gained, self.profile.total_stars()));
