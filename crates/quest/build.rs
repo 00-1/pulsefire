@@ -1,0 +1,56 @@
+//! Compiles GLSL shaders to SPIR-V for Android builds using the NDK's glslc
+//! (falls back to glslc / glslangValidator on PATH). Host builds (Linux unit
+//! tests) skip this: the renderer is Android-only.
+
+use std::path::PathBuf;
+use std::process::Command;
+
+fn main() {
+    println!("cargo:rerun-if-changed=shaders");
+    println!("cargo:rerun-if-env-changed=ANDROID_NDK_HOME");
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("android") {
+        return;
+    }
+    let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
+    let compiler = find_glslc();
+    for name in ["scene.vert", "scene.frag"] {
+        let src = PathBuf::from("shaders").join(name);
+        let dst = out.join(format!("{name}.spv"));
+        let status = match &compiler {
+            Some(Tool::Glslc(p)) => Command::new(p).args(["-O", "--target-env=vulkan1.1"]).arg(&src).arg("-o").arg(&dst).status(),
+            Some(Tool::Glslang(p)) => Command::new(p).args(["-V", "--target-env", "vulkan1.1"]).arg(&src).arg("-o").arg(&dst).status(),
+            None => panic!("no GLSL compiler: set ANDROID_NDK_HOME (NDK ships shader-tools/*/glslc) or install glslc"),
+        };
+        let status = status.expect("run shader compiler");
+        assert!(status.success(), "shader compile failed: {name}");
+    }
+}
+
+enum Tool {
+    Glslc(PathBuf),
+    Glslang(PathBuf),
+}
+
+fn find_glslc() -> Option<Tool> {
+    for var in ["ANDROID_NDK_HOME", "ANDROID_NDK_ROOT", "ANDROID_NDK"] {
+        if let Ok(ndk) = std::env::var(var) {
+            let tools = PathBuf::from(ndk).join("shader-tools");
+            if let Ok(entries) = std::fs::read_dir(&tools) {
+                for e in entries.flatten() {
+                    let p = e.path().join("glslc");
+                    if p.exists() {
+                        return Some(Tool::Glslc(p));
+                    }
+                }
+            }
+        }
+    }
+    let on_path = |exe: &str| Command::new(exe).arg("--version").output().is_ok();
+    if on_path("glslc") {
+        return Some(Tool::Glslc("glslc".into()));
+    }
+    if on_path("glslangValidator") {
+        return Some(Tool::Glslang("glslangValidator".into()));
+    }
+    None
+}

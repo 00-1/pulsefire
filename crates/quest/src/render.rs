@@ -1,0 +1,476 @@
+//! Multiview instanced renderer (Vulkan 1.1, one pass for both eyes).
+//!
+//! * 4x MSAA colour + reverse-Z depth in lazily allocated transient images
+//!   (stay in tile memory on Adreno), resolved into the XR swapchain image.
+//! * One pipeline; every mesh is drawn instanced from a host-visible,
+//!   persistently mapped buffer per frame in flight. Per-eye view-projection
+//!   matrices go in push constants (128 bytes), indexed by gl_ViewIndex.
+
+use ash::vk;
+
+use crate::game::{Instance, Scene};
+use crate::math::Mat4;
+use crate::mesh::{MeshSet, Vertex, MESH_COUNT};
+
+pub const VIEW_COUNT: u32 = 2;
+pub const SAMPLES: vk::SampleCountFlags = vk::SampleCountFlags::TYPE_4;
+pub const MAX_INSTANCES: usize = 8192;
+
+type Res<T> = Result<T, String>;
+
+fn ve(what: &'static str) -> impl Fn(vk::Result) -> String {
+    move |e| format!("{what}: {e:?}")
+}
+
+struct Buffer {
+    buf: vk::Buffer,
+    mem: vk::DeviceMemory,
+    ptr: *mut u8,
+    size: u64,
+}
+
+struct Image {
+    image: vk::Image,
+    mem: vk::DeviceMemory,
+    view: vk::ImageView,
+}
+
+pub struct Targets {
+    pub extent: vk::Extent2D,
+    color: Image,
+    depth: Image,
+    /// Per swapchain image: (resolve view, framebuffer).
+    per_image: Vec<(vk::ImageView, vk::Framebuffer)>,
+}
+
+pub struct Renderer {
+    device: ash::Device,
+    mem_props: vk::PhysicalDeviceMemoryProperties,
+    pub color_format: vk::Format,
+    depth_format: vk::Format,
+    render_pass: vk::RenderPass,
+    layout: vk::PipelineLayout,
+    pipeline: vk::Pipeline,
+    vertices: Buffer,
+    ranges: [(u32, u32); MESH_COUNT],
+    instances: Vec<Buffer>,
+    pub last_instances: usize,
+}
+
+impl Renderer {
+    /// # Safety
+    /// `device` must be a valid device created from `pdev` on `instance`.
+    pub unsafe fn new(
+        instance: &ash::Instance,
+        device: &ash::Device,
+        pdev: vk::PhysicalDevice,
+        color_format: vk::Format,
+        frames_in_flight: usize,
+    ) -> Res<Renderer> {
+        let mem_props = instance.get_physical_device_memory_properties(pdev);
+        let limits = instance.get_physical_device_properties(pdev).limits;
+        if !limits.framebuffer_color_sample_counts.contains(SAMPLES)
+            || !limits.framebuffer_depth_sample_counts.contains(SAMPLES)
+        {
+            return Err("4x MSAA unsupported".into());
+        }
+        let depth_format = [vk::Format::D32_SFLOAT, vk::Format::D16_UNORM, vk::Format::D24_UNORM_S8_UINT]
+            .into_iter()
+            .find(|&f| {
+                instance
+                    .get_physical_device_format_properties(pdev, f)
+                    .optimal_tiling_features
+                    .contains(vk::FormatFeatureFlags::DEPTH_STENCIL_ATTACHMENT)
+            })
+            .ok_or("no depth format")?;
+        log::info!("renderer: colour {:?} depth {:?} msaa 4x", color_format.as_raw(), depth_format.as_raw());
+
+        let render_pass = make_render_pass(device, color_format, depth_format)?;
+        let layout = device
+            .create_pipeline_layout(
+                &vk::PipelineLayoutCreateInfo::default().push_constant_ranges(&[vk::PushConstantRange {
+                    stage_flags: vk::ShaderStageFlags::VERTEX,
+                    offset: 0,
+                    size: 128,
+                }]),
+                None,
+            )
+            .map_err(ve("pipeline layout"))?;
+        let pipeline = make_pipeline(device, render_pass, layout)?;
+
+        let meshes = MeshSet::build();
+        let vbytes = std::mem::size_of_val(meshes.vertices.as_slice()) as u64;
+        let vertices = make_buffer(device, &mem_props, vbytes, vk::BufferUsageFlags::VERTEX_BUFFER)?;
+        std::ptr::copy_nonoverlapping(meshes.vertices.as_ptr() as *const u8, vertices.ptr, vbytes as usize);
+        let ibytes = (MAX_INSTANCES * std::mem::size_of::<Instance>()) as u64;
+        let instances = (0..frames_in_flight)
+            .map(|_| make_buffer(device, &mem_props, ibytes, vk::BufferUsageFlags::VERTEX_BUFFER))
+            .collect::<Res<Vec<_>>>()?;
+
+        Ok(Renderer {
+            device: device.clone(),
+            mem_props,
+            color_format,
+            depth_format,
+            render_pass,
+            layout,
+            pipeline,
+            vertices,
+            ranges: meshes.ranges,
+            instances,
+            last_instances: 0,
+        })
+    }
+
+    /// Create attachments and framebuffers for the swapchain's images.
+    ///
+    /// # Safety
+    /// `images` must be the XR swapchain's images (2 array layers, `color_format`).
+    pub unsafe fn make_targets(&self, images: &[vk::Image], extent: vk::Extent2D) -> Res<Targets> {
+        let d = &self.device;
+        let color = self.transient(self.color_format, vk::ImageUsageFlags::COLOR_ATTACHMENT, vk::ImageAspectFlags::COLOR, extent)?;
+        let depth = self.transient(
+            self.depth_format,
+            vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT,
+            if self.depth_format == vk::Format::D24_UNORM_S8_UINT {
+                vk::ImageAspectFlags::DEPTH | vk::ImageAspectFlags::STENCIL
+            } else {
+                vk::ImageAspectFlags::DEPTH
+            },
+            extent,
+        )?;
+        let mut per_image = Vec::with_capacity(images.len());
+        for &img in images {
+            let view = d
+                .create_image_view(
+                    &vk::ImageViewCreateInfo::default()
+                        .image(img)
+                        .view_type(vk::ImageViewType::TYPE_2D_ARRAY)
+                        .format(self.color_format)
+                        .subresource_range(range(vk::ImageAspectFlags::COLOR)),
+                    None,
+                )
+                .map_err(ve("resolve view"))?;
+            let fb = d
+                .create_framebuffer(
+                    &vk::FramebufferCreateInfo::default()
+                        .render_pass(self.render_pass)
+                        .attachments(&[color.view, depth.view, view])
+                        .width(extent.width)
+                        .height(extent.height)
+                        .layers(1),
+                    None,
+                )
+                .map_err(ve("framebuffer"))?;
+            per_image.push((view, fb));
+        }
+        Ok(Targets { extent, color, depth, per_image })
+    }
+
+    unsafe fn transient(
+        &self,
+        format: vk::Format,
+        usage: vk::ImageUsageFlags,
+        aspect: vk::ImageAspectFlags,
+        extent: vk::Extent2D,
+    ) -> Res<Image> {
+        let d = &self.device;
+        let image = d
+            .create_image(
+                &vk::ImageCreateInfo::default()
+                    .image_type(vk::ImageType::TYPE_2D)
+                    .format(format)
+                    .extent(vk::Extent3D { width: extent.width, height: extent.height, depth: 1 })
+                    .mip_levels(1)
+                    .array_layers(VIEW_COUNT)
+                    .samples(SAMPLES)
+                    .tiling(vk::ImageTiling::OPTIMAL)
+                    .usage(usage | vk::ImageUsageFlags::TRANSIENT_ATTACHMENT)
+                    .initial_layout(vk::ImageLayout::UNDEFINED),
+                None,
+            )
+            .map_err(ve("transient image"))?;
+        let req = d.get_image_memory_requirements(image);
+        let ty = find_memory(&self.mem_props, req.memory_type_bits, vk::MemoryPropertyFlags::LAZILY_ALLOCATED)
+            .or_else(|| find_memory(&self.mem_props, req.memory_type_bits, vk::MemoryPropertyFlags::DEVICE_LOCAL))
+            .ok_or("no memory for transient image")?;
+        let mem = d
+            .allocate_memory(&vk::MemoryAllocateInfo::default().allocation_size(req.size).memory_type_index(ty), None)
+            .map_err(ve("transient memory"))?;
+        d.bind_image_memory(image, mem, 0).map_err(ve("bind transient"))?;
+        let view = d
+            .create_image_view(
+                &vk::ImageViewCreateInfo::default()
+                    .image(image)
+                    .view_type(vk::ImageViewType::TYPE_2D_ARRAY)
+                    .format(format)
+                    .subresource_range(range(aspect)),
+                None,
+            )
+            .map_err(ve("transient view"))?;
+        Ok(Image { image, mem, view })
+    }
+
+    /// Record one multiview frame into `cmd` (already begun).
+    ///
+    /// # Safety
+    /// `slot`'s previous submission must have completed (fence waited).
+    pub unsafe fn record(
+        &mut self,
+        cmd: vk::CommandBuffer,
+        slot: usize,
+        targets: &Targets,
+        image: usize,
+        scene: &Scene,
+        view_proj: &[Mat4; 2],
+        clear: [f32; 4],
+    ) {
+        let d = &self.device;
+        // Upload instances, grouped per mesh.
+        let buf = &self.instances[slot];
+        let dst = buf.ptr as *mut Instance;
+        let mut offsets = [(0u32, 0u32); MESH_COUNT];
+        let mut n = 0usize;
+        for (m, list) in scene.lists.iter().enumerate() {
+            let take = list.len().min(MAX_INSTANCES - n);
+            std::ptr::copy_nonoverlapping(list.as_ptr(), dst.add(n), take);
+            offsets[m] = (n as u32, take as u32);
+            n += take;
+        }
+        self.last_instances = n;
+        debug_assert!(n as u64 * 64 <= buf.size);
+
+        let clears = [
+            vk::ClearValue { color: vk::ClearColorValue { float32: clear } },
+            vk::ClearValue { depth_stencil: vk::ClearDepthStencilValue { depth: 0.0, stencil: 0 } },
+            vk::ClearValue { color: vk::ClearColorValue { float32: clear } },
+        ];
+        d.cmd_begin_render_pass(
+            cmd,
+            &vk::RenderPassBeginInfo::default()
+                .render_pass(self.render_pass)
+                .framebuffer(targets.per_image[image].1)
+                .render_area(vk::Rect2D { offset: vk::Offset2D::default(), extent: targets.extent })
+                .clear_values(&clears),
+            vk::SubpassContents::INLINE,
+        );
+        let e = targets.extent;
+        d.cmd_set_viewport(
+            cmd,
+            0,
+            &[vk::Viewport { x: 0.0, y: 0.0, width: e.width as f32, height: e.height as f32, min_depth: 0.0, max_depth: 1.0 }],
+        );
+        d.cmd_set_scissor(cmd, 0, &[vk::Rect2D { offset: vk::Offset2D::default(), extent: e }]);
+        d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, self.pipeline);
+        let pc: &[u8] = std::slice::from_raw_parts(view_proj.as_ptr() as *const u8, 128);
+        d.cmd_push_constants(cmd, self.layout, vk::ShaderStageFlags::VERTEX, 0, pc);
+        d.cmd_bind_vertex_buffers(cmd, 0, &[self.vertices.buf, buf.buf], &[0, 0]);
+        for (m, &(first_inst, count)) in offsets.iter().enumerate() {
+            if count == 0 {
+                continue;
+            }
+            let (first_vert, verts) = self.ranges[m];
+            d.cmd_draw(cmd, verts, count, first_vert, first_inst);
+        }
+        d.cmd_end_render_pass(cmd);
+    }
+
+    /// # Safety
+    /// GPU must be idle with respect to these targets.
+    pub unsafe fn destroy_targets(&self, t: Targets) {
+        let d = &self.device;
+        for (view, fb) in t.per_image {
+            d.destroy_framebuffer(fb, None);
+            d.destroy_image_view(view, None);
+        }
+        for img in [t.color, t.depth] {
+            d.destroy_image_view(img.view, None);
+            d.destroy_image(img.image, None);
+            d.free_memory(img.mem, None);
+        }
+    }
+
+    /// # Safety
+    /// GPU must be idle.
+    pub unsafe fn destroy(self) {
+        let d = &self.device;
+        for b in self.instances.into_iter().chain(std::iter::once(self.vertices)) {
+            d.unmap_memory(b.mem);
+            d.destroy_buffer(b.buf, None);
+            d.free_memory(b.mem, None);
+        }
+        d.destroy_pipeline(self.pipeline, None);
+        d.destroy_pipeline_layout(self.layout, None);
+        d.destroy_render_pass(self.render_pass, None);
+    }
+}
+
+fn range(aspect: vk::ImageAspectFlags) -> vk::ImageSubresourceRange {
+    vk::ImageSubresourceRange { aspect_mask: aspect, base_mip_level: 0, level_count: 1, base_array_layer: 0, layer_count: VIEW_COUNT }
+}
+
+fn find_memory(props: &vk::PhysicalDeviceMemoryProperties, bits: u32, flags: vk::MemoryPropertyFlags) -> Option<u32> {
+    (0..props.memory_type_count).find(|&i| bits & (1 << i) != 0 && props.memory_types[i as usize].property_flags.contains(flags))
+}
+
+unsafe fn make_buffer(
+    d: &ash::Device,
+    props: &vk::PhysicalDeviceMemoryProperties,
+    size: u64,
+    usage: vk::BufferUsageFlags,
+) -> Res<Buffer> {
+    let buf = d
+        .create_buffer(&vk::BufferCreateInfo::default().size(size).usage(usage).sharing_mode(vk::SharingMode::EXCLUSIVE), None)
+        .map_err(ve("buffer"))?;
+    let req = d.get_buffer_memory_requirements(buf);
+    let ty = find_memory(props, req.memory_type_bits, vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT)
+        .ok_or("no host-visible memory")?;
+    let mem = d
+        .allocate_memory(&vk::MemoryAllocateInfo::default().allocation_size(req.size).memory_type_index(ty), None)
+        .map_err(ve("buffer memory"))?;
+    d.bind_buffer_memory(buf, mem, 0).map_err(ve("bind buffer"))?;
+    let ptr = d.map_memory(mem, 0, size, vk::MemoryMapFlags::empty()).map_err(ve("map"))? as *mut u8;
+    Ok(Buffer { buf, mem, ptr, size })
+}
+
+unsafe fn make_render_pass(d: &ash::Device, color: vk::Format, depth: vk::Format) -> Res<vk::RenderPass> {
+    let attachments = [
+        // 0: MSAA colour, never stored (tile memory only).
+        vk::AttachmentDescription {
+            format: color,
+            samples: SAMPLES,
+            load_op: vk::AttachmentLoadOp::CLEAR,
+            store_op: vk::AttachmentStoreOp::DONT_CARE,
+            stencil_load_op: vk::AttachmentLoadOp::DONT_CARE,
+            stencil_store_op: vk::AttachmentStoreOp::DONT_CARE,
+            initial_layout: vk::ImageLayout::UNDEFINED,
+            final_layout: vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
+            ..Default::default()
+        },
+        // 1: MSAA depth, never stored.
+        vk::AttachmentDescription {
+            format: depth,
+            samples: SAMPLES,
+            load_op: vk::AttachmentLoadOp::CLEAR,
+            store_op: vk::AttachmentStoreOp::DONT_CARE,
+            stencil_load_op: vk::AttachmentLoadOp::DONT_CARE,
+            stencil_store_op: vk::AttachmentStoreOp::DONT_CARE,
+            initial_layout: vk::ImageLayout::UNDEFINED,
+            final_layout: vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+            ..Default::default()
+        },
+        // 2: resolve target = XR swapchain image.
+        vk::AttachmentDescription {
+            format: color,
+            samples: vk::SampleCountFlags::TYPE_1,
+            load_op: vk::AttachmentLoadOp::DONT_CARE,
+            store_op: vk::AttachmentStoreOp::STORE,
+            stencil_load_op: vk::AttachmentLoadOp::DONT_CARE,
+            stencil_store_op: vk::AttachmentStoreOp::DONT_CARE,
+            initial_layout: vk::ImageLayout::UNDEFINED,
+            final_layout: vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
+            ..Default::default()
+        },
+    ];
+    let color_ref = [vk::AttachmentReference { attachment: 0, layout: vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL }];
+    let depth_ref = vk::AttachmentReference { attachment: 1, layout: vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL };
+    let resolve_ref = [vk::AttachmentReference { attachment: 2, layout: vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL }];
+    let subpass = vk::SubpassDescription::default()
+        .pipeline_bind_point(vk::PipelineBindPoint::GRAPHICS)
+        .color_attachments(&color_ref)
+        .depth_stencil_attachment(&depth_ref)
+        .resolve_attachments(&resolve_ref);
+    let stages = vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT
+        | vk::PipelineStageFlags::EARLY_FRAGMENT_TESTS
+        | vk::PipelineStageFlags::LATE_FRAGMENT_TESTS;
+    let writes = vk::AccessFlags::COLOR_ATTACHMENT_WRITE | vk::AccessFlags::DEPTH_STENCIL_ATTACHMENT_WRITE;
+    // Previous frame's attachment writes (shared transient images) complete
+    // before this frame's clears.
+    let deps = [vk::SubpassDependency {
+        src_subpass: vk::SUBPASS_EXTERNAL,
+        dst_subpass: 0,
+        src_stage_mask: stages,
+        dst_stage_mask: stages,
+        src_access_mask: writes,
+        dst_access_mask: writes | vk::AccessFlags::COLOR_ATTACHMENT_READ | vk::AccessFlags::DEPTH_STENCIL_ATTACHMENT_READ,
+        ..Default::default()
+    }];
+    let mask = [!(!0u32 << VIEW_COUNT)];
+    let mut mv = vk::RenderPassMultiviewCreateInfo::default().view_masks(&mask).correlation_masks(&mask);
+    d.create_render_pass(
+        &vk::RenderPassCreateInfo::default()
+            .attachments(&attachments)
+            .subpasses(std::slice::from_ref(&subpass))
+            .dependencies(&deps)
+            .push_next(&mut mv),
+        None,
+    )
+    .map_err(ve("render pass"))
+}
+
+unsafe fn make_pipeline(d: &ash::Device, pass: vk::RenderPass, layout: vk::PipelineLayout) -> Res<vk::Pipeline> {
+    let vert = spirv(include_bytes!(concat!(env!("OUT_DIR"), "/scene.vert.spv")));
+    let frag = spirv(include_bytes!(concat!(env!("OUT_DIR"), "/scene.frag.spv")));
+    let vs = d.create_shader_module(&vk::ShaderModuleCreateInfo::default().code(&vert), None).map_err(ve("vs"))?;
+    let fs = d.create_shader_module(&vk::ShaderModuleCreateInfo::default().code(&frag), None).map_err(ve("fs"))?;
+    let stages = [
+        vk::PipelineShaderStageCreateInfo::default().stage(vk::ShaderStageFlags::VERTEX).module(vs).name(c"main"),
+        vk::PipelineShaderStageCreateInfo::default().stage(vk::ShaderStageFlags::FRAGMENT).module(fs).name(c"main"),
+    ];
+    let bindings = [
+        vk::VertexInputBindingDescription { binding: 0, stride: std::mem::size_of::<Vertex>() as u32, input_rate: vk::VertexInputRate::VERTEX },
+        vk::VertexInputBindingDescription { binding: 1, stride: std::mem::size_of::<Instance>() as u32, input_rate: vk::VertexInputRate::INSTANCE },
+    ];
+    let f3 = vk::Format::R32G32B32_SFLOAT;
+    let f4 = vk::Format::R32G32B32A32_SFLOAT;
+    let attrs = [
+        vk::VertexInputAttributeDescription { location: 0, binding: 0, format: f3, offset: 0 },
+        vk::VertexInputAttributeDescription { location: 1, binding: 0, format: f3, offset: 12 },
+        vk::VertexInputAttributeDescription { location: 2, binding: 1, format: f4, offset: 0 },
+        vk::VertexInputAttributeDescription { location: 3, binding: 1, format: f4, offset: 16 },
+        vk::VertexInputAttributeDescription { location: 4, binding: 1, format: f4, offset: 32 },
+        vk::VertexInputAttributeDescription { location: 5, binding: 1, format: f4, offset: 48 },
+    ];
+    let vi = vk::PipelineVertexInputStateCreateInfo::default()
+        .vertex_binding_descriptions(&bindings)
+        .vertex_attribute_descriptions(&attrs);
+    let ia = vk::PipelineInputAssemblyStateCreateInfo::default().topology(vk::PrimitiveTopology::TRIANGLE_LIST);
+    let vp = vk::PipelineViewportStateCreateInfo::default().viewport_count(1).scissor_count(1);
+    let rs = vk::PipelineRasterizationStateCreateInfo::default()
+        .polygon_mode(vk::PolygonMode::FILL)
+        .cull_mode(vk::CullModeFlags::NONE)
+        .line_width(1.0);
+    let ms = vk::PipelineMultisampleStateCreateInfo::default().rasterization_samples(SAMPLES);
+    let ds = vk::PipelineDepthStencilStateCreateInfo::default()
+        .depth_test_enable(true)
+        .depth_write_enable(true)
+        .depth_compare_op(vk::CompareOp::GREATER_OR_EQUAL);
+    let blend = [vk::PipelineColorBlendAttachmentState { color_write_mask: vk::ColorComponentFlags::RGBA, ..Default::default() }];
+    let cb = vk::PipelineColorBlendStateCreateInfo::default().attachments(&blend);
+    let dyn_states = [vk::DynamicState::VIEWPORT, vk::DynamicState::SCISSOR];
+    let dy = vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&dyn_states);
+    let info = vk::GraphicsPipelineCreateInfo::default()
+        .stages(&stages)
+        .vertex_input_state(&vi)
+        .input_assembly_state(&ia)
+        .viewport_state(&vp)
+        .rasterization_state(&rs)
+        .multisample_state(&ms)
+        .depth_stencil_state(&ds)
+        .color_blend_state(&cb)
+        .dynamic_state(&dy)
+        .layout(layout)
+        .render_pass(pass)
+        .subpass(0);
+    let p = d
+        .create_graphics_pipelines(vk::PipelineCache::null(), &[info], None)
+        .map_err(|(_, e)| format!("pipeline: {e:?}"))?[0];
+    d.destroy_shader_module(vs, None);
+    d.destroy_shader_module(fs, None);
+    Ok(p)
+}
+
+fn spirv(bytes: &[u8]) -> Vec<u32> {
+    assert!(bytes.len() % 4 == 0);
+    bytes.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect()
+}
