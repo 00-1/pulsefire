@@ -20,7 +20,6 @@
 - [ ] Owner headset pass on comfort settings: SEATED MODE grid (±24° yaw, ±14° pitch) reach from a chair, NOTE SPEED x0.80–x1.30 readability, REDUCE MOTION calm enough, early/late ms readout placement (between combo and multiplier under the score).
 - [ ] Owner headset pass on menus: readability of 5×7 text at 2.3 m, panel height/distance, pointer jitter, hover/select haptics.
 - [ ] **Quest device check (owner)** — sideload the CI APK, capture `adb logcat -s pulsefire` for 2 min of play: runtime/refresh/AAudio lines, frame stats, tap-vs-beat median/MAD, edge->display estimate. Note anything that looks wrong (orientation, scale, colours, audio pitch).
-- [ ] Quest Vulkan cleanup — own partial allocations and destroy handles on setup and frame errors. Test failed submit, loss and Activity recreation.
 - [ ] Quest profiling (owner, on device): swapchain setup now runs before the first frame wait — check the `swapchain ready in N ms` logcat line and that the first perf line after launch shows no missed frames; compare cold and steady 90 Hz pacing, verify tracking recovery and held triggers across pause. Also check `replay encoded: ... in N ms` (debug log) after a new best: it now runs on the save worker.
 - [ ] Owner listening pass: play the WAVs in the CI `sim-out` artifact (Glasswork, Ember Relay, Parallax Engine) and the `.pfc` charts; note mix/level/timbre problems. Nobody has listened to the music yet.
 - [ ] Headset pass on shapes: readability of hold tubes and cursor, twin bar, 0.8x pips; tune TUBE_RADIUS (0.30 m), TUBE_GRACE_MS (150), TWIN_GAP_MS (60) and the charter's hold/burst/twin rates from play.
@@ -35,6 +34,7 @@
 - [ ] Owner on headset (lifecycle): during a song press Home, then return; open the system menu with the trigger held, then close it; take the headset off mid-song for 10 s, then put it back on. Each time the song should be on the pause menu (never auto-resumed), with no shot fired on return. Send the `session state` logcat lines for each.
 - [ ] Owner on headset (audio faults): force a stall if possible (or unplug/replug a USB-C DAC repeatedly mid-song): the pause screen should say AUDIO LOST; after giving up it says NO AUDIO, and RETRY should bring sound back (logcat `audio retry`). Say whether RETRY ever fails to recover.
 ## In progress
+- [ ] Claude worker 5 (2026-12-18) — Quest Vulkan cleanup: RAII guards so setup and frame errors destroy what was created (device idle first), in reverse order.
 - [ ] Claude worker 3 (2026-12-18) — Human bot realism: add hold-onset reaction (the hand starts moving ~150 ms after the head, then catches up) and per-player aim bias, and run 3 seeds. Then tighten the gate's Hard/Expert floors from the measured spread.
 - [ ] Claude worker 6 (2026-12-18) — Quest section practice performance · time Play replacement (including drop) at loop boundaries on Expert at 120 Hz. Compare wrap frames with steady CPU p99 and the 8.33 ms frame budget. Reuse buffers if needed.
 - [ ] Claude worker 5 (2026-12-18) — Quest watch: feed recorded inputs in frame order (buffered releases vs aim samples).
