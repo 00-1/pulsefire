@@ -11,7 +11,6 @@
 - [ ] RECENTRE ON START setting (GDD §7 Comfort), and Easy lane bias from DOMINANT HAND (GDD §7 Input; auto-charter). S each.
 - [ ] Song select carousel (GDD §7 Menus): neighbouring song cards and a palette swatch instead of one card with < >. M; decide after the owner's menu pass.
 - [ ] Owner on headset: count-in. START a song and pause/RESUME mid-song: are the 4 clicks clear over the music (COUNT_IN_CLICK_VEL 0.7) and does the closing ring + 4-3-2-1 digit (just behind the strike shell, straight ahead) help re-entry without hiding the first targets? Same in SECTION > LOOP (clicks repeat every pass).
-- [ ] Screenshot observation: in play the score digits (5 m, just below eye level) overlap targets on the low-centre lock points (seen in `app-seated-hud` and `app-section-loop`). Design call: move score/combo lower (e.g. -0.45 m) or fade HUD digits when a target is behind them.
 - [ ] Owner on headset: logcat at session start shows `thread N app main: SUCCESS` and `thread N renderer main: SUCCESS` (XR_KHR_android_thread_settings). Compare one song's `perf` line (frame p99, missed, cpu p99) with a capture from before 81f9e6e if you have one. If either call fails, send the result code.
 - [ ] Owner on headset: long-press Meta to recentre while on song select (and during pause): menus should come back straight ahead, not offset (2f385e1).
 - [ ] Design call (review claude-w2 16:00 #6): records match (song, difficulty), not the chart hash GDD §7 keys them by. After a charter change, old bests stand and REPLAY disappears (hash mismatch). Options: keep (bests survive tuning), or on hash mismatch keep stars but start a fresh score/grade record. Decide before release.
@@ -64,6 +63,7 @@
 - [ ] Quest speaker route (only after the owner's listening pass): over 75% of the music's energy is below 150 Hz (report `<150 Hz` about −1.2 dB share), which the built-in speakers barely reproduce. Option: a gentle speaker-route EQ (high-pass ~120 Hz + low-mid lift) keyed on the `audio route ... builtin` detection, with loudness re-measured.
 ## In progress
 - [ ] Claude worker 2 2026-12-18 — Results grade on the beat (GDD §7 Results): the grade slams in 250 ms after results open; key it to the next downbeat of the results loop (the app knows the preview clock; pass the next downbeat time to `FrontEnd`). S.
+- [ ] Claude worker 1 2026-12-18 — HUD vs targets: score/combo digits overlap low-centre targets (app-seated-hud, app-section-loop). Fix placement and/or fade digits when a target is behind them.
 - [ ] Claude worker 4 2026-12-18 — Quest recentre (Astra 15:20) — check a pending manual recentre across STOPPING → READY after turning the headset. Confirm the request uses fresh valid views from the restarted session. Also test tracking loss during a system recentre.
 - [ ] Claude worker 4 2026-12-18 — CI soak (Astra 15:20) — distinguish run construction and section wraps from steady frames, assert a nonempty steady sample and zero allocations on each such frame. Verify one allocation every 200 frames fails even with p99 zero.
 ## Done
