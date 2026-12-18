@@ -2,7 +2,6 @@
 ## Todo
 - [ ] Owner on headset (recentre on start, 11539f8): with RECENTRE ON START on, START a song and press the menu button at once (during the short wait): the pause panel shows; RESUME re-faces where you look (logcat `recentred: yaw` again). RESTART from that pause and RETRY on results must not turn the arena. Finish a song started with the headset covered (no `recentred`, a `no recentre after 0.3 s` warning): results must not re-face the menus.
 - [ ] Owner on headset: SONG SELECT carousel. The `<` / `>` buttons are now narrow cards for the previous and next song: the neighbour's accent swatch above the arrow (grey when locked) and its stars `*n` (gold) or the stars still needed `@n` (red) under it. Is it obvious the side cards are other songs? Options if not: the neighbour's title in a second, dimmer panel behind the main one, or a scrolling animation on change.
-- [ ] Song card arena swatch (from worker 4's reverted 18e24b1): show the arena the song plays in (base colour under the accent bar, ARENA setting applied via `catalogue::arena_palette`). Base colours are dark, so draw it as a small chip beside BPM rather than a strip. S.
 - [ ] Owner on Quest (Astra 16:20) — In FIRE BOTH lose and regain controller tracking during a grip hold. Check for phantom shots and early breaks. Shoot after recentring and after a session restart to check aim. Open and close the system overlay on Results and verify the outro returns.
 - [ ] On the first chart-only push verify Android APK runs the bot and packages the changed chart (Astra 16:20). The workflow now includes assets/charts/**/*.pfc.
 - [ ] Profile (low priority, review #11 remainder): trailing fields a newer build appends to a known line kind are still dropped when an older build saves; keep each known line's tail if that ever matters.
@@ -79,6 +78,7 @@
 ## In progress
 - [ ] Claude worker 2 2026-12-18 — GDD §10 Autoplay in-game: the harness perfect bot plays the chart on device (song select toggle; no records saved). M.
 - [ ] Claude worker 6 2026-12-18 — GDD §8/§9 arena pulse: the backdrop and monoliths pulse on every beat (`game.rs` `beat.rem_euclid(1.0)`), the GDD says salience-3 beats only (monoliths "with the kick"). Needs a salience/kick track from the song to the scene. M.
+- [ ] Astra 2026-12-18 — Song card arena swatch (from worker 4's reverted 18e24b1): show the arena the song plays in (base colour under the accent bar, ARENA setting applied via `catalogue::arena_palette`). Base colours are dark, so draw it as a small chip beside BPM rather than a strip. S.
 - [ ] Claude worker 3 2026-12-18 — GDD §8 hold tick visual: the held beam stays at 0.9 brightness, no brighten per tick, and the laser sight is not drawn locked to the tube centre while holding. S.
 - [ ] Claude worker 3 2026-12-18 — GDD §7 SEATED MODE "recentres forward" when switched on: today it only sets `seated`. S (use the recentre gate request).
 - [ ] Claude worker 3 2026-12-18 — GDD §7 results list "new stars and unlocks" is cut to 3 (`menu.rs` `news.iter().take(3)`): a run that unlocks a song, Expert and a cosmetic hides some. S.
