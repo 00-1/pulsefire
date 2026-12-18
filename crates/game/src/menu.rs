@@ -68,6 +68,8 @@ pub enum Act {
     StopReplay,
     /// Song select: watch the saved best run of the selected chart.
     WatchBest,
+    /// Pause/title while audio is off: reopen the audio output.
+    RetryAudio,
     /// Settings: show page `n` (tabs `1`, `2`, ...).
     Page(u8),
 }
@@ -106,6 +108,25 @@ pub enum Command {
     /// Load `profile::replay_file(song id, difficulty)` and watch it. If it
     /// cannot be played, call `replay_finished`.
     WatchBest { song: usize, difficulty: Difficulty },
+    /// The player asked to reopen the audio output after the host gave up
+    /// on it (`AudioFault::Off`). The host answers with `set_audio_fault`.
+    RetryAudio,
+}
+
+/// Why the game has no working audio clock, shown beside the pause menu
+/// (and on the title while audio is off).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AudioFault {
+    #[default]
+    None,
+    /// The run paused because the audio clock stopped (stall or gap); the
+    /// host is reopening the stream. Clears when the clock returns.
+    Lost,
+    /// The host gave up on audio: play continues silent on the display
+    /// clock until RETRY reopens it.
+    Off,
+    /// RETRY pressed, waiting for the host's answer.
+    Retrying,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -192,6 +213,7 @@ pub struct FrontEnd {
     cal_return: Screen,
     /// The audio output changed to one with no stored offsets.
     route_prompt: bool,
+    audio_fault: AudioFault,
     rate: u32,
     t: f64,
 }
@@ -318,6 +340,7 @@ impl FrontEnd {
             replay_return: Screen::Results,
             cal_return: Screen::Title,
             route_prompt: false,
+            audio_fault: AudioFault::None,
             rate: 48_000,
             t: 0.0,
         }
@@ -428,6 +451,19 @@ impl FrontEnd {
         }
         cmds.push(Command::SaveProfile);
         self.dirty = true;
+    }
+
+    /// Host: the audio clock's state (see `AudioFault`). `Retrying` is set
+    /// by the front end only; the host reports `None`, `Lost` or `Off`.
+    pub fn set_audio_fault(&mut self, f: AudioFault) {
+        if self.audio_fault != f {
+            self.audio_fault = f;
+            self.dirty = true;
+        }
+    }
+
+    pub fn audio_fault(&self) -> AudioFault {
+        self.audio_fault
     }
 
     /// The current audio output has no calibrated offsets yet.
@@ -871,6 +907,12 @@ impl FrontEnd {
                     cmds.push(Command::SaveProfile);
                 }
             }
+            Act::RetryAudio => {
+                if self.audio_fault == AudioFault::Off {
+                    self.set_audio_fault(AudioFault::Retrying);
+                    cmds.push(Command::RetryAudio);
+                }
+            }
             Act::Calibrate => {
                 // From pause (new audio mid-song): end the run, calibrate,
                 // then go back to song select with the same song.
@@ -1021,6 +1063,11 @@ impl FrontEnd {
             l.button(Act::Settings, Rect::new(0.0, -0.24, 0.56, 0.1), "SETTINGS", true, ButtonLook::Normal);
         }
         l.label(format!("* {}", self.profile.total_stars()), -0.66, -0.37, ui::BODY_PX, Align::Left, ui::GOLD);
+        if matches!(self.audio_fault, AudioFault::Off | AudioFault::Retrying) {
+            // Silent display clock: say so and offer to reopen the output.
+            let ready = self.audio_fault == AudioFault::Off;
+            l.button(Act::RetryAudio, Rect::new(0.5, 0.06, 0.36, 0.06), "NO AUDIO", ready, ButtonLook::Selected);
+        }
         l.label("TRIGGER SELECT   B/Y BACK", 0.66, -0.38, ui::SMALL_PX, Align::Right, ui::DIM);
         l
     }
@@ -1140,9 +1187,11 @@ impl FrontEnd {
             let t = format!("{} - {}{}{sp}", self.songs[s].title.to_uppercase(), diff_label(d), if nf { " NF" } else { "" });
             l.label(t, 0.0, 0.20, ui::SMALL_PX, Align::Centre, ui::DIM);
         }
-        // With a new-audio prompt the menu column moves left of centre.
+        // With a new-audio prompt or an audio fault the menu column moves
+        // left of centre.
         let prompt = self.route_prompt();
-        let cx = if prompt { -0.25 } else { 0.0 };
+        let fault = !prompt && self.audio_fault != AudioFault::None;
+        let cx = if prompt || fault { -0.25 } else { 0.0 };
         l.button(Act::Resume, Rect::new(cx, 0.05, 0.5, 0.12), "RESUME", true, ButtonLook::Primary);
         l.button(Act::Restart, Rect::new(cx, -0.11, 0.5, 0.1), "RESTART", true, ButtonLook::Normal);
         l.button(Act::QuitSong, Rect::new(cx, -0.24, 0.5, 0.1), "QUIT SONG", true, ButtonLook::Normal);
@@ -1153,6 +1202,21 @@ impl FrontEnd {
             l.label("NEW AUDIO", 0.38, 0.10, ui::SMALL_PX, Align::Centre, ui::WARN);
             l.label(self.profile.route.map_or("?", route_label), 0.38, 0.03, ui::SMALL_PX, Align::Centre, ui::TEXT);
             l.button(Act::Calibrate, Rect::new(0.38, -0.11, 0.5, 0.1), "CALIBRATE", true, ButtonLook::Selected);
+        } else if fault {
+            // Why the run stopped: the audio clock (the chip names the
+            // output). Off: the song plays silent until RETRY reopens it.
+            l.w = 1.5;
+            let (head, col) = match self.audio_fault {
+                AudioFault::Lost => ("AUDIO LOST", ui::WARN),
+                AudioFault::Retrying => ("AUDIO ...", ui::DIM),
+                _ => ("NO AUDIO", ui::WARN),
+            };
+            l.label(head, 0.38, 0.10, ui::SMALL_PX, Align::Centre, col);
+            l.label(self.profile.route.map_or("?", route_label), 0.38, 0.03, ui::SMALL_PX, Align::Centre, ui::TEXT);
+            if matches!(self.audio_fault, AudioFault::Off | AudioFault::Retrying) {
+                let ready = self.audio_fault == AudioFault::Off;
+                l.button(Act::RetryAudio, Rect::new(0.38, -0.11, 0.5, 0.1), "RETRY", ready, ButtonLook::Selected);
+            }
         }
         l.label("RESUME -2 BEATS", cx, -0.32, ui::SMALL_PX, Align::Centre, ui::DIM);
         l
@@ -1841,6 +1905,66 @@ mod tests {
         d.fe.set_audio_route(Some(AudioRoute::Bluetooth), &mut d.cmds);
         assert_eq!(d.fe.profile.settings.get(Key::InputOffset), 120);
         assert!(!d.fe.route_prompt());
+    }
+
+    #[test]
+    fn audio_faults_show_beside_the_pause_menu_and_off_offers_retry() {
+        let mut d = Driver::new();
+        d.fe.set_calibration_enabled(true, 48_000);
+        d.fe.set_audio_route(Some(AudioRoute::BuiltIn), &mut d.cmds);
+        d.click(Act::Play);
+        d.click(Act::Start);
+        // Stall pause: the reason and the output, no RETRY (the host reopens).
+        d.fe.pause(&mut d.cmds);
+        d.fe.set_audio_fault(AudioFault::Lost);
+        d.frame(MenuInput::default());
+        let l = d.fe.layout();
+        assert!(l.labels.iter().any(|l| l.text == "AUDIO LOST" && l.colour == ui::WARN));
+        assert!(l.labels.iter().any(|l| l.text == "SPEAKER"));
+        assert!(l.find(Act::RetryAudio).is_none());
+        assert_no_collisions(l, "pause + audio lost");
+        assert_eq!(l.buttons[d.fe.default_focus().unwrap()].act, Act::Resume);
+        // The host gave up: NO AUDIO and RETRY, clear of the menu column.
+        d.fe.set_audio_fault(AudioFault::Off);
+        d.frame(MenuInput::default());
+        let l = d.fe.layout();
+        assert!(l.labels.iter().any(|l| l.text == "NO AUDIO"));
+        assert_no_collisions(l, "pause + audio off");
+        let b = &l.buttons[l.find(Act::RetryAudio).expect("RETRY on pause")];
+        let resume = l.buttons[l.find(Act::Resume).unwrap()].rect;
+        assert!(b.enabled && b.rect.x - b.rect.hw >= resume.x + resume.hw + 0.05);
+        assert!(b.rect.x + b.rect.hw <= l.w / 2.0);
+        d.take();
+        d.click(Act::RetryAudio);
+        assert_eq!(d.take(), vec![Command::RetryAudio]);
+        assert_eq!(d.fe.audio_fault(), AudioFault::Retrying);
+        assert_eq!(d.fe.screen(), Screen::Paused);
+        d.frame(MenuInput::default());
+        let l = d.fe.layout();
+        assert!(!l.buttons[l.find(Act::RetryAudio).unwrap()].enabled, "one retry at a time");
+        // Still off: the title says so too, and RETRY works from there.
+        d.fe.set_audio_fault(AudioFault::Off);
+        d.click(Act::QuitSong);
+        while d.fe.screen() != Screen::Title {
+            d.click(Act::Back);
+        }
+        d.frame(MenuInput::default());
+        let l = d.fe.layout();
+        assert_no_collisions(l, "title + audio off");
+        let b = &l.buttons[l.find(Act::RetryAudio).expect("NO AUDIO on title")];
+        assert!(b.rect.x + b.rect.hw <= l.w / 2.0);
+        for o in &l.buttons {
+            if o.act != Act::RetryAudio {
+                let (a, c) = (b.rect, o.rect);
+                assert!(a.x - a.hw >= c.x + c.hw || a.y + a.hh <= c.y - c.hh || a.y - a.hh >= c.y + c.hh, "NO AUDIO overlaps {}", o.text);
+            }
+        }
+        d.click(Act::RetryAudio);
+        assert!(d.take().contains(&Command::RetryAudio));
+        // Back: nothing on title or pause.
+        d.fe.set_audio_fault(AudioFault::None);
+        d.frame(MenuInput::default());
+        assert!(d.fe.layout().find(Act::RetryAudio).is_none());
     }
 
     #[test]

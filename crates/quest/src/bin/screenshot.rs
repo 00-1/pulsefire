@@ -104,6 +104,11 @@ fn app_screens(cam: &mut Camera, out: &Path) {
     d.app.pause(&mut d.host);
     d.idle(S / 3);
     cam.app(&d, out, "app-paused", Screen::Paused);
+    // Audio given up mid-song: NO AUDIO + RETRY beside the pause menu.
+    d.app.set_audio_off(true);
+    d.idle(S / 6);
+    cam.app(&d, out, "app-paused-no-audio", Screen::Paused);
+    d.app.set_audio_off(false);
     d.press(Act::QuitSong);
 
     // Song select on a real song with its preview running.

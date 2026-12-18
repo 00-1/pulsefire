@@ -63,6 +63,10 @@ impl Drop for DrainQueue<'_> {
 /// Stall reopens (no anchor in between) before giving up on audio.
 const MAX_STALL_REOPENS: u32 = 2;
 
+/// Set by `Host::retry_audio` (RETRY while audio is off); the frame loop
+/// reopens the stream on the reopen worker.
+static RETRY_AUDIO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 // Route discovery borrows the Activity via ndk_context. Even an early XR
 // error must finish any outstanding JNI work before android_main returns.
 #[derive(Default)]
@@ -379,6 +383,7 @@ unsafe fn run_vulkan(
         let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, hands: &hands, profile_path: &profile_path, refresh_ext: avail.fb_display_refresh_rate };
         game.apply_settings(&mut host);
         game.set_audio_route(audio.as_ref().and_then(|a| a.route), &mut host);
+        game.set_audio_off(audio.is_none());
     }
     let mut suspended = false;
     // Set by Android pause, XR focus loss or audio loss; consumed on the next frame.
@@ -462,11 +467,18 @@ unsafe fn run_vulkan(
                 _ => {}
             }
         }
-        if running && reopening.0.is_none() && audio.as_ref().is_some_and(|a| a.disconnected()) {
+        // RETRY with audio off: open a fresh stream (a new stall budget).
+        let retry = running && reopening.0.is_none() && audio.is_none() && RETRY_AUDIO.swap(false, std::sync::atomic::Ordering::Relaxed);
+        if retry {
+            stall_reopens = 0;
+        }
+        if running && reopening.0.is_none() && (retry || audio.as_ref().is_some_and(|a| a.disconnected())) {
             let stalled = audio.as_ref().is_some_and(|a| a.stalled());
             stall_reopens += u32::from(stalled);
             let give_up = stall_reopens > MAX_STALL_REOPENS;
-            if give_up {
+            if retry {
+                log::info!("audio retry: reopening on a worker");
+            } else if give_up {
                 log::error!("audio never anchors after {MAX_STALL_REOPENS} reopens: continuing on the display clock, silent");
             } else if stalled {
                 log::warn!("audio stream stalled (no anchor); reopening on a worker");
@@ -484,7 +496,10 @@ unsafe fn run_vulkan(
             });
             match spawned {
                 Ok(worker) => reopening.0 = Some(worker),
-                Err(e) => log::error!("audio reopen worker: {e}"),
+                Err(e) => {
+                    log::error!("audio reopen worker: {e}");
+                    game.set_audio_off(true);
+                }
             }
         }
         if reopening.0.as_ref().is_some_and(|worker| worker.is_finished()) {
@@ -498,8 +513,13 @@ unsafe fn run_vulkan(
                     game.apply_settings(&mut host);
                     // Headphones plugged or Bluetooth connected: swap to that route's offsets.
                     game.set_audio_route(audio.as_ref().and_then(|a| a.route), &mut host);
+                    // Gave up or the open failed: the pause/title screens say NO AUDIO.
+                    game.set_audio_off(audio.is_none());
                 }
-                Err(_) => log::error!("audio reopen worker panicked"),
+                Err(_) => {
+                    log::error!("audio reopen worker panicked");
+                    game.set_audio_off(true);
+                }
             }
         }
         if std::mem::take(&mut pending_pause) {
@@ -795,6 +815,9 @@ struct XrHost<'a> {
 }
 
 impl Host for XrHost<'_> {
+    fn retry_audio(&mut self) {
+        RETRY_AUDIO.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
     fn audio_stalled(&mut self) {
         if let Some(a) = self.audio {
             a.flag_stalled();

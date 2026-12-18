@@ -19,7 +19,7 @@ use pulsefire_core::clock::Anchor;
 use pulsefire_core::geom::{Ray, Vec3};
 use pulsefire_game::calib::{CalCommand, Stimulus, VerifyResult};
 use pulsefire_game::tutorial::{self, Tutorial, Verdict};
-use pulsefire_game::{Command, Feedback, FrontEnd, Key, MenuInput, Profile, Quad, RunResult, Screen};
+use pulsefire_game::{AudioFault, Command, Feedback, FrontEnd, Key, MenuInput, Profile, Quad, RunResult, Screen};
 
 use crate::game::{self, Cue, HandPose, Play, Scene};
 use crate::mesh::MeshId;
@@ -144,6 +144,9 @@ pub trait Host {
     /// A run's audio never anchored after a start or resume
     /// (`ANCHOR_START_SECS`): recover the stream (reopen it).
     fn audio_stalled(&mut self) {}
+    /// The player pressed RETRY while audio is off (`set_audio_off`): try
+    /// to reopen the output, then report the outcome with `set_audio_off`.
+    fn retry_audio(&mut self) {}
     /// Write a best-run replay (`profile::replay_file` name, relative to
     /// the data dir) atomically, off the frame thread.
     /// `encode` builds the bytes: run it on the save worker (encoding a
@@ -576,6 +579,16 @@ impl App {
         self.run_commands(host, [0.0, 1.6, 0.0]);
     }
 
+    /// Host: audio is off (the stream gave up or never opened; the game
+    /// runs silent on the display clock) or working again.
+    pub fn set_audio_off(&mut self, off: bool) {
+        match (off, self.fe.audio_fault()) {
+            (true, _) => self.fe.set_audio_fault(AudioFault::Off),
+            (false, AudioFault::Off | AudioFault::Retrying) => self.fe.set_audio_fault(AudioFault::None),
+            _ => {}
+        }
+    }
+
     pub fn foreground(&mut self, host: &mut dyn Host) {
         if self.fe.screen() == Screen::SongSelect {
             self.command(Command::Preview(self.fe.preview()), host, [0.0, 1.6, 0.0]);
@@ -602,6 +615,14 @@ impl App {
             }
         }
         self.run_commands(host, [0.0, 1.6, 0.0]);
+    }
+
+    /// A run paused because its audio clock stopped: the pause screen says
+    /// so (unless the host has already given up on audio).
+    fn audio_lost(&mut self) {
+        if self.fe.audio_fault() == AudioFault::None {
+            self.fe.set_audio_fault(AudioFault::Lost);
+        }
     }
 
     pub fn frame(&mut self, input: &Input, host: &mut dyn Host, scene: &mut Scene) {
@@ -703,6 +724,9 @@ impl App {
                     log::info!("audio anchor back after {:.0} ms, {} held edges", (input.t - since) * 1000.0, r.gap.shots.len());
                 }
                 r.gap.anchored = true;
+                if self.fe.audio_fault() == AudioFault::Lost {
+                    self.fe.set_audio_fault(AudioFault::None);
+                }
                 if let Some(w) = &mut r.watch {
                     // Recorded inputs hold corrected frames: feed each once the clock reaches it.
                     while let Some(i) = w.inputs.get(w.next).filter(|i| i.frame <= now) {
@@ -804,9 +828,11 @@ impl App {
             log::warn!("audio never anchored {ANCHOR_START_SECS} s after start/resume: reopening the stream, pausing");
             host.audio_stalled();
             self.pause(host);
+            self.audio_lost();
         } else if gap_pause {
             log::warn!("audio anchor missing for over {GAP_PAUSE_SECS} s mid-song: pausing");
             self.pause(host);
+            self.audio_lost();
         }
         if watch_done {
             self.run = None;
@@ -1292,6 +1318,7 @@ impl App {
                 host.lowpass(20_000.0, 100.0);
             }
             Command::SaveProfile => host.save_profile(&self.fe.profile),
+            Command::RetryAudio => host.retry_audio(),
             Command::Preview(Some(i)) => {
                 self.want_preview = None;
                 if self.bank.get(i).is_none() {
@@ -1464,6 +1491,8 @@ mod tests {
         read_gate: Option<Arc<std::sync::Mutex<()>>>,
         /// `audio_stalled` calls.
         stalls: usize,
+        /// `retry_audio` calls.
+        retries: usize,
     }
 
     impl Host for TestHost {
@@ -1480,6 +1509,9 @@ mod tests {
         fn lowpass(&mut self, _hz: f32, _ms: f32) {}
         fn audio_stalled(&mut self) {
             self.stalls += 1;
+        }
+        fn retry_audio(&mut self) {
+            self.retries += 1;
         }
         fn save_replay(&mut self, name: &str, encode: ReplayWriter) {
             match &mut self.deferred {
@@ -1533,7 +1565,7 @@ mod tests {
             let deck = Deck::new(Mixer::new(RATE, Arc::new(SfxQueue::new())), transport.clone());
             Rig {
                 app: App::new(Profile::default(), RATE),
-                host: TestHost { transport, deck, cues: Vec::new(), saves: 0, replays: Vec::new(), deferred: None, read_gate: None, stalls: 0 },
+                host: TestHost { transport, deck, cues: Vec::new(), saves: 0, replays: Vec::new(), deferred: None, read_gate: None, stalls: 0, retries: 0 },
                 scene: Scene::default(),
                 t_ns: 1_000_000_000,
                 buf: vec![0.0; 2 * 533],
@@ -2133,6 +2165,8 @@ mod tests {
         }
         assert_eq!(rig.app.screen(), Screen::Paused);
         assert_eq!(rig.host.stalls, 1);
+        // The pause screen names the reason.
+        assert_eq!(rig.app.fe.audio_fault(), AudioFault::Lost);
         let limit = (ANCHOR_START_SECS * 90.0).ceil() as i32;
         assert!(frames >= limit - 2 && frames <= limit + 3, "stalled after {frames} frames");
         for _ in 0..180 {
@@ -2149,6 +2183,27 @@ mod tests {
         }
         assert_eq!(rig.app.screen(), Screen::Playing);
         assert!(rig.app.run.as_ref().unwrap().last_frame > at + 2 * RATE as i64, "song clock runs after resume");
+        assert_eq!(rig.app.fe.audio_fault(), AudioFault::None, "cleared once the clock returns");
+
+        // The host gives up (silent display clock): the pause screen offers
+        // RETRY, which asks the host to reopen; its answer clears the marker.
+        rig.app.pause(&mut rig.host);
+        rig.app.set_audio_off(true);
+        assert_eq!(rig.app.fe.audio_fault(), AudioFault::Off);
+        rig.press(Act::RetryAudio);
+        assert_eq!(rig.host.retries, 1);
+        assert_eq!(rig.app.fe.audio_fault(), AudioFault::Retrying);
+        rig.app.set_audio_off(true);
+        assert_eq!(rig.app.fe.audio_fault(), AudioFault::Off, "a failed reopen is still off");
+        rig.app.set_audio_off(false);
+        assert_eq!(rig.app.fe.audio_fault(), AudioFault::None);
+        assert_eq!(rig.app.screen(), Screen::Paused);
+        rig.press(Act::Resume);
+        for _ in 0..90 {
+            let (shots, aim) = rig.bot();
+            rig.step(&shots, aim, false);
+        }
+        assert_eq!(rig.app.screen(), Screen::Playing);
 
         rig.app.pause(&mut rig.host);
         rig.no_clock = true;
