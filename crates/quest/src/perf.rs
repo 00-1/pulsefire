@@ -18,11 +18,13 @@ pub struct Window {
     buf: [f32; WINDOW],
     len: usize,
     next: usize,
+    /// Samples ever pushed, through clears.
+    total: u32,
 }
 
 impl Default for Window {
     fn default() -> Self {
-        Window { buf: [0.0; WINDOW], len: 0, next: 0 }
+        Window { buf: [0.0; WINDOW], len: 0, next: 0, total: 0 }
     }
 }
 
@@ -31,6 +33,12 @@ impl Window {
         self.buf[self.next] = v;
         self.next = (self.next + 1) % WINDOW;
         self.len = (self.len + 1).min(WINDOW);
+        self.total = self.total.wrapping_add(1);
+    }
+
+    /// Samples ever pushed, and the newest two (newest first).
+    pub fn newest(&self) -> (u32, [f32; 2]) {
+        (self.total, [1, 2].map(|k| self.buf[(self.next + WINDOW - k) % WINDOW]))
     }
 
     pub fn clear(&mut self) {
@@ -276,6 +284,11 @@ impl Perf {
     /// A trigger edge at `edge_ns` first shown at `display_ns` (same clock).
     pub fn edge(&mut self, edge_ns: i64, display_ns: i64) {
         self.edge.push((display_ns - edge_ns).max(0) as f32 / 1e6);
+    }
+
+    /// Trigger edges ever timed, and the display delay of the newest two, ms.
+    pub fn newest_edges(&self) -> (u32, [f32; 2]) {
+        self.edge.newest()
     }
 
     /// A trigger edge at `edge_ns` seen by the app at `sync_ns` (same clock).

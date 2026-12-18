@@ -104,6 +104,9 @@ pub struct Observed {
     strays: u32,
     ticks: [u32; 2],
     pace: Pace,
+    /// Edges timed since start and the newest two; `update` keeps each once.
+    newest_edges: (u32, [f32; 2]),
+    edges: Vec<f32>,
 }
 
 /// The game's own frame and latency numbers (`perf::Snapshot`).
@@ -122,6 +125,24 @@ pub struct Pace {
     frame_ms: f32,
 }
 
+/// Trigger edge to predicted display over a whole session, ms.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct EdgeTimes {
+    pub count: usize,
+    pub p50: f32,
+    pub p99: f32,
+    pub max: f32,
+}
+
+impl EdgeTimes {
+    fn of(edges: &[f32]) -> EdgeTimes {
+        let mut s = edges.to_vec();
+        s.sort_by(f32::total_cmp);
+        let rank = |pct: usize| s.get((s.len() * pct).div_ceil(100).max(1) - 1).copied().unwrap_or(0.0);
+        EdgeTimes { count: s.len(), p50: rank(50), p99: rank(99), max: rank(100) }
+    }
+}
+
 impl Observed {
     pub fn of(app: &App, clock: Option<(Anchor, u32)>, space: &PlaySpace) -> Observed {
         let root = |p: Vec3| space.to_root([p.x, p.y, p.z]);
@@ -129,6 +150,7 @@ impl Observed {
         let fe = &app.fe;
         let p = &app.perf.snap;
         o.pace = Pace { frames: p.frames, missed: p.missed, frame_ms: p.frame.p50, edge_ms: p.edge.p50, seq: p.seq, ..Default::default() };
+        o.newest_edges = app.perf.newest_edges();
         o.profile = (fe.player(), fe.profile.tutorial_done, fe.profile.settings.get(pulsefire_game::Key::AimAngle));
         o.song = fe.songs[fe.selected_song()].id.to_string();
         o.grade = fe.result().map(|(r, _)| r.grade);
@@ -176,6 +198,10 @@ impl Observed {
         self.errors.append(&mut new.errors);
         new.errors = std::mem::take(&mut self.errors);
         new.missed += self.missed;
+        // A frame times at most one edge per hand.
+        let fresh = new.newest_edges.0.wrapping_sub(self.newest_edges.0).min(2) as usize;
+        new.edges = std::mem::take(&mut self.edges);
+        new.edges.extend(new.newest_edges.1.iter().take(fresh).rev());
         let tick = u32::from(new.pace.seq != self.pace.seq);
         new.pace.secs = self.pace.secs + tick;
         new.pace.secs_at_90 = self.pace.secs_at_90 + tick * u32::from((new.pace.frame_ms - 1000.0 / 90.0).abs() < 0.2);
@@ -200,6 +226,7 @@ pub struct Report {
     /// Biggest |song clock - time since the last look| in a run, ms.
     pub clock_step_ms: f64,
     pub pace: Pace,
+    pub edges: EdgeTimes,
 }
 
 /// Targets judged over a part of a session.
@@ -221,6 +248,7 @@ pub struct FirstReport {
     pub yaw_deg: f32,
     pub clock_step_ms: f64,
     pub pace: Pace,
+    pub edges: EdgeTimes,
 }
 
 pub struct Player {
@@ -548,6 +576,7 @@ impl Player {
         self.wait(1500)?;
         r.clock_step_ms = self.clock_step_ms;
         r.pace = self.app.seen().pace;
+        r.edges = EdgeTimes::of(&self.app.seen().edges);
         Ok(r)
     }
 
@@ -636,6 +665,24 @@ impl Player {
             yaw_deg,
             clock_step_ms: self.clock_step_ms,
             pace: seen.pace,
+            edges: EdgeTimes::of(&seen.edges),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_edge_is_kept_once() {
+        let frame = |count, newest| Observed { newest_edges: (count, newest), ..Default::default() };
+        let mut seen = Observed::default();
+        for f in [frame(1, [10.0, 0.0]), frame(1, [10.0, 0.0]), frame(3, [30.0, 20.0]), frame(4, [5.0, 30.0])] {
+            seen.update(f);
+        }
+        assert_eq!(seen.edges, [10.0, 20.0, 30.0, 5.0]);
+        assert_eq!(EdgeTimes::of(&seen.edges), EdgeTimes { count: 4, p50: 10.0, p99: 30.0, max: 30.0 });
+        assert_eq!(EdgeTimes::of(&[]), EdgeTimes::default());
     }
 }
