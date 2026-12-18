@@ -137,7 +137,7 @@ impl App {
 
         // Menus.
         if self.fe.screen() != Screen::Playing {
-            let mut mi = MenuInput { held: input.held, stick: input.stick, confirm: input.confirm, back: input.back, ..Default::default() }
+            let mut mi = MenuInput { trigger_held: input.held, stick: input.stick, confirm: input.confirm, back: input.back, ..Default::default() }
                 .with_hands(&input.hands);
             for s in input.shots {
                 mi.trigger_down[s.hand] = true;
