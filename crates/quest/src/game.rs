@@ -1,0 +1,568 @@
+//! Device-free gameplay for the Quest host: chart playback through
+//! `pulsefire_core::Judge`, scoring, feedback cues and the per-frame scene.
+//!
+//! Timing contract (docs/ARCHITECTURE.md):
+//! * shots carry the song frame of the trigger edge (audio clock) and are
+//!   judged on the next `update`, whatever the render frame rate;
+//! * `build_scene` places targets at the song frame that will be on screen at
+//!   the predicted display time, so what you see matches what you hear.
+//!
+//! Everything here is deterministic and allocation-free per frame once the
+//! vectors have grown, and is unit-tested on Linux.
+
+use pulsefire_audio::synth::Sfx;
+use pulsefire_audio::SfxCmd;
+use pulsefire_core::chart::{Chart, Hand, NoteKind};
+use pulsefire_core::geom::{ray_sphere, Ray, Vec3};
+use pulsefire_core::judge::{Arena, Judge, Judgement, Outcome, Shot, TargetState};
+use pulsefire_core::score::ScoreState;
+
+use crate::math::{self, Quat, QUAT_ID};
+use crate::mesh::{MeshId, MESH_COUNT};
+
+/// One instanced draw (64 bytes, matches the vertex shader's instance inputs).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Instance {
+    pub pos: [f32; 4],
+    pub scale: [f32; 4],
+    pub rot: Quat,
+    /// rgb + emissive amount in alpha (0 = lit only, 1 = fully self-lit).
+    pub color: [f32; 4],
+}
+
+#[derive(Default)]
+pub struct Scene {
+    pub lists: [Vec<Instance>; MESH_COUNT],
+}
+
+impl Scene {
+    pub fn clear(&mut self) {
+        self.lists.iter_mut().for_each(Vec::clear);
+    }
+    pub fn push(&mut self, mesh: MeshId, pos: [f32; 3], scale: [f32; 3], rot: Quat, color: [f32; 4]) {
+        self.lists[mesh as usize].push(Instance {
+            pos: [pos[0], pos[1], pos[2], 0.0],
+            scale: [scale[0], scale[1], scale[2], 0.0],
+            rot,
+            color,
+        });
+    }
+    pub fn len(&self) -> usize {
+        self.lists.iter().map(Vec::len).sum()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct HandPose {
+    pub pos: [f32; 3],
+    pub rot: Quat,
+    pub valid: bool,
+}
+
+impl HandPose {
+    pub fn forward(&self) -> [f32; 3] {
+        math::quat_rotate(self.rot, [0.0, 0.0, -1.0])
+    }
+}
+
+/// Feedback the host must dispatch immediately (audio queue / haptics).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Cue {
+    Sfx(SfxCmd),
+    Haptic { hand: usize, amplitude: f32, ms: u32 },
+}
+
+pub const LEFT_COLOUR: [f32; 3] = [0.10, 0.85, 1.00];
+pub const RIGHT_COLOUR: [f32; 3] = [1.00, 0.62, 0.12];
+const ANY_COLOUR: [f32; 3] = [0.85, 0.75, 1.00];
+const AVOID_COLOUR: [f32; 3] = [1.00, 0.12, 0.18];
+const ARENA_COLOUR: [f32; 3] = [0.20, 0.30, 0.65];
+
+const TRACER_SECS: f64 = 0.09;
+const PARTICLE_SECS: f64 = 0.45;
+const MAX_PARTICLES: usize = 512;
+const PARTICLES_PER_HIT: usize = 14;
+/// The approach ring closes onto the target over this many seconds.
+const RING_SECS: f32 = 0.6;
+
+#[derive(Clone, Copy, Debug)]
+struct Tracer {
+    from: [f32; 3],
+    to: [f32; 3],
+    t0: f64,
+    colour: [f32; 3],
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Particle {
+    pos: [f32; 3],
+    vel: [f32; 3],
+    t0: f64,
+    colour: [f32; 3],
+    size: f32,
+}
+
+pub fn hand_colour(h: Hand) -> [f32; 3] {
+    match h {
+        Hand::Left => LEFT_COLOUR,
+        Hand::Right => RIGHT_COLOUR,
+    }
+}
+
+fn kind_colour(k: NoteKind) -> [f32; 3] {
+    match k {
+        NoteKind::Any => ANY_COLOUR,
+        NoteKind::Left => LEFT_COLOUR,
+        NoteKind::Right => RIGHT_COLOUR,
+        NoteKind::Avoid => AVOID_COLOUR,
+    }
+}
+
+fn v(a: [f32; 3]) -> Vec3 {
+    Vec3 { x: a[0], y: a[1], z: a[2] }
+}
+fn a(v: Vec3) -> [f32; 3] {
+    [v.x, v.y, v.z]
+}
+
+/// Cheap deterministic hash -> [0, 1).
+fn hash01(mut x: u32) -> f32 {
+    x ^= x >> 16;
+    x = x.wrapping_mul(0x7feb_352d);
+    x ^= x >> 15;
+    x = x.wrapping_mul(0x846c_a68b);
+    x ^= x >> 16;
+    (x >> 8) as f32 / (1u32 << 24) as f32
+}
+
+pub struct Play {
+    pub judge: Judge,
+    pub score: ScoreState,
+    pending: Vec<Shot>,
+    outcomes: Vec<Outcome>,
+    tracers: Vec<Tracer>,
+    particles: Vec<Particle>,
+    /// Display-clock seconds of the latest judged hit per hand (blaster glow).
+    last_hit: [f64; 2],
+    rate: u32,
+    pub title: String,
+}
+
+impl Play {
+    pub fn new(chart: &Chart, rate: u32, head: [f32; 3]) -> Play {
+        let arena = Arena { head: v(head), ..Arena::default() };
+        Play {
+            judge: Judge::new(chart, rate, arena),
+            score: ScoreState::new(true),
+            pending: Vec::with_capacity(8),
+            outcomes: Vec::with_capacity(32),
+            tracers: Vec::with_capacity(16),
+            particles: Vec::with_capacity(MAX_PARTICLES),
+            last_hit: [f64::MIN; 2],
+            rate,
+            title: chart.title.clone(),
+        }
+    }
+
+    /// A trigger edge at song frame `frame`, aimed along `hand_pose` at that
+    /// moment. `t` is display-clock seconds (for effects). Emits the shot
+    /// click immediately; the judgement follows in `update`.
+    pub fn shoot(&mut self, frame: i64, hand: Hand, pose: HandPose, t: f64, cues: &mut Vec<Cue>) {
+        let dir = pose.forward();
+        let ray = Ray { origin: v(pose.pos), dir: v(dir) };
+        self.pending.push(Shot { frame, hand, ray });
+        let pan = if hand == Hand::Left { -0.5 } else { 0.5 };
+        cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Shot, pan, gain: 0.55, variant: frame as u32 }));
+        cues.push(Cue::Haptic { hand: hand as usize, amplitude: 0.35, ms: 12 });
+
+        // Cosmetic tracer: end on the nearest visible target the ray crosses.
+        let mut end = 40.0f32;
+        for i in self.judge.visible_range(frame) {
+            if self.judge.state(i) != TargetState::Pending {
+                continue;
+            }
+            let tg = self.judge.targets()[i];
+            let c = self.judge.position(&tg, frame);
+            if let Some(d) = ray_sphere(ray, c, self.judge.radius) {
+                end = end.min(d);
+            }
+        }
+        let to = [pose.pos[0] + dir[0] * end, pose.pos[1] + dir[1] * end, pose.pos[2] + dir[2] * end];
+        if self.tracers.len() >= 16 {
+            self.tracers.remove(0);
+        }
+        self.tracers.push(Tracer { from: pose.pos, to, t0: t, colour: hand_colour(hand) });
+    }
+
+    /// Judge pending shots and expire overdue notes at song frame `now`.
+    pub fn update(&mut self, now: i64, t: f64, cues: &mut Vec<Cue>) {
+        self.outcomes.clear();
+        self.judge.update(&self.pending, now, &mut self.outcomes);
+        self.pending.clear();
+        let before_mult = self.score.multiplier();
+        for i in 0..self.outcomes.len() {
+            let o = self.outcomes[i];
+            self.score.apply(&o);
+            self.feedback(&o, t, cues);
+        }
+        let after_mult = self.score.multiplier();
+        if after_mult > before_mult {
+            cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Milestone, pan: 0.0, gain: 0.5, variant: after_mult }));
+        }
+        let t_now = t;
+        self.tracers.retain(|tr| t_now - tr.t0 < TRACER_SECS);
+        self.particles.retain(|p| t_now - p.t0 < PARTICLE_SECS);
+    }
+
+    fn feedback(&mut self, o: &Outcome, t: f64, cues: &mut Vec<Cue>) {
+        let pan = (o.pos.x / 4.0).clamp(-1.0, 1.0);
+        let variant = o.note_id.unwrap_or(0);
+        let (sfx, colour, burst) = match o.judgement {
+            Judgement::Perfect => (Some(Sfx::HitPerfect), [1.0, 0.95, 0.7], 1.0),
+            Judgement::Great => (Some(Sfx::HitGood), o.hand.map(hand_colour).unwrap_or(ANY_COLOUR), 0.8),
+            Judgement::Good => (Some(Sfx::HitGood), [0.55, 0.55, 0.65], 0.55),
+            Judgement::Miss => (Some(Sfx::Miss), [0.35, 0.08, 0.1], 0.0),
+            Judgement::AvoidHit => (Some(Sfx::AvoidHit), AVOID_COLOUR, 1.0),
+            Judgement::AvoidPassed | Judgement::Stray => (None, [0.0; 3], 0.0),
+        };
+        if let Some(sfx) = sfx {
+            let gain = if o.judgement == Judgement::Miss { 0.35 } else { 0.7 };
+            cues.push(Cue::Sfx(SfxCmd { sfx, pan, gain, variant }));
+        }
+        if let (Some(h), true) = (o.hand, burst > 0.0) {
+            let amp = if o.judgement == Judgement::AvoidHit { 1.0 } else { 0.5 + 0.4 * burst };
+            cues.push(Cue::Haptic { hand: h as usize, amplitude: amp, ms: if o.judgement == Judgement::AvoidHit { 80 } else { 30 } });
+            self.last_hit[h as usize] = t;
+        }
+        if burst > 0.0 {
+            let n = (PARTICLES_PER_HIT as f32 * burst) as usize;
+            for k in 0..n {
+                if self.particles.len() >= MAX_PARTICLES {
+                    break;
+                }
+                let s = variant.wrapping_mul(97).wrapping_add(k as u32 * 7919);
+                let dir = math::normalize([hash01(s) - 0.5, hash01(s ^ 0x55) - 0.35, hash01(s ^ 0xAA) - 0.5]);
+                let speed = 2.0 + 4.0 * hash01(s ^ 0x1234) * burst;
+                self.particles.push(Particle {
+                    pos: a(o.pos),
+                    vel: [dir[0] * speed, dir[1] * speed, dir[2] * speed],
+                    t0: t,
+                    colour,
+                    size: 0.05 + 0.06 * hash01(s ^ 0x77),
+                });
+            }
+        }
+    }
+
+    pub fn finished(&self) -> bool {
+        self.judge.finished()
+    }
+
+    /// Fill `scene` for song frame `frame` (at the predicted display time),
+    /// display-clock seconds `t`, musical `beat` (for pulses) and hand poses.
+    pub fn build_scene(&self, frame: i64, t: f64, beat: f64, hands: &[HandPose; 2], scene: &mut Scene) {
+        let pulse = (-(beat.rem_euclid(1.0) as f32) * 7.0).exp();
+        arena(scene, pulse);
+
+        // Targets, back to front is unnecessary (opaque + depth test).
+        let rate = self.rate as f32;
+        let r = self.judge.radius;
+        for i in self.judge.visible_range(frame) {
+            if self.judge.state(i) != TargetState::Pending {
+                continue;
+            }
+            let tg = self.judge.targets()[i];
+            let p = a(self.judge.position(&tg, frame));
+            let to_hit = (tg.frame - frame) as f32 / rate; // seconds until hit time
+            let approach = self.judge.approach_frames() as f32 / rate;
+            let near = (1.0 - to_hit / approach).clamp(0.0, 1.0);
+            let c = kind_colour(tg.kind);
+            let glow = 0.25 + 0.75 * near * near;
+            let spin = math::quat_axis_angle([0.3, 1.0, 0.2], (t as f32) * 1.3 + tg.id as f32);
+            let size = r * 0.62;
+            match tg.kind {
+                NoteKind::Avoid => {
+                    let s = size * (0.9 + 0.15 * pulse);
+                    scene.push(MeshId::Spike, p, [s, s * 1.4, s], spin, [c[0], c[1], c[2], glow]);
+                }
+                _ => {
+                    scene.push(MeshId::Gem, p, [size; 3], spin, [c[0], c[1], c[2], glow]);
+                    // Shape cue for hand-coloured targets: a notch on that side.
+                    let side = match tg.kind {
+                        NoteKind::Left => -1.0,
+                        NoteKind::Right => 1.0,
+                        _ => 0.0,
+                    };
+                    if side != 0.0 {
+                        let q = math::quat_look([p[0] - hands_mid(hands)[0], 0.0, p[2] - hands_mid(hands)[2]]);
+                        let off = math::quat_rotate(q, [side * size * 1.25, 0.0, 0.0]);
+                        scene.push(
+                            MeshId::Cube,
+                            [p[0] + off[0], p[1] + off[1], p[2] + off[2]],
+                            [size * 0.35, size * 0.9, size * 0.35],
+                            q,
+                            [c[0], c[1], c[2], 1.0],
+                        );
+                    }
+                }
+            }
+            // Approach ring: closes onto the shell exactly at the hit time.
+            if to_hit < RING_SECS && to_hit > -0.1 {
+                let k = (to_hit / RING_SECS).max(0.0);
+                let rs = size * (1.15 + 2.5 * k);
+                let face = math::quat_look([self.judge.arena.head.x - p[0], 0.0, self.judge.arena.head.z - p[2]]);
+                let face = math::quat_mul(face, math::quat_axis_angle([0.0, 1.0, 0.0], std::f32::consts::PI));
+                scene.push(MeshId::Ring, p, [rs, rs, 1.0], face, [c[0], c[1], c[2], 0.4 + 0.6 * (1.0 - k)]);
+            }
+        }
+
+        for tr in &self.tracers {
+            let age = ((t - tr.t0) / TRACER_SECS) as f32;
+            let d = [tr.to[0] - tr.from[0], tr.to[1] - tr.from[1], tr.to[2] - tr.from[2]];
+            let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+            let mid = [tr.from[0] + d[0] * 0.5, tr.from[1] + d[1] * 0.5, tr.from[2] + d[2] * 0.5];
+            let w = 0.012 * (1.0 - age).max(0.1);
+            let c = tr.colour;
+            scene.push(MeshId::Cube, mid, [w, w, len], math::quat_look(d), [c[0], c[1], c[2], 1.0]);
+        }
+
+        for p in &self.particles {
+            let age = (t - p.t0) as f32;
+            let k = age / PARTICLE_SECS as f32;
+            let drag = 1.0 - 0.6 * k;
+            let pos = [
+                p.pos[0] + p.vel[0] * age * drag,
+                p.pos[1] + p.vel[1] * age * drag - 1.5 * age * age,
+                p.pos[2] + p.vel[2] * age * drag,
+            ];
+            let s = p.size * (1.0 - k);
+            let c = p.colour;
+            let rot = math::quat_axis_angle(p.vel, age * 9.0);
+            scene.push(MeshId::Cube, pos, [s; 3], rot, [c[0], c[1], c[2], 1.0 - 0.5 * k]);
+        }
+
+        for (h, hp) in hands.iter().enumerate() {
+            if hp.valid {
+                let flash = (1.0 - ((t - self.last_hit[h]) / 0.15) as f32).clamp(0.0, 1.0);
+                blaster(scene, hp, if h == 0 { LEFT_COLOUR } else { RIGHT_COLOUR }, flash);
+            }
+        }
+
+        hud(scene, &self.score, self.judge.arena.head, pulse);
+    }
+}
+
+fn hands_mid(h: &[HandPose; 2]) -> [f32; 3] {
+    match (h[0].valid, h[1].valid) {
+        (true, true) => [(h[0].pos[0] + h[1].pos[0]) / 2.0, 0.0, (h[0].pos[2] + h[1].pos[2]) / 2.0],
+        (true, false) => h[0].pos,
+        (false, true) => h[1].pos,
+        _ => [0.0; 3],
+    }
+}
+
+fn arena(scene: &mut Scene, pulse: f32) {
+    let c = ARENA_COLOUR;
+    // Floor grid, 1 m pitch, fading with distance via fog in the shader.
+    for i in -12..=12 {
+        let f = i as f32;
+        let major = i % 4 == 0;
+        let w = if major { 0.025 } else { 0.012 };
+        let g = if major { 0.35 + 0.4 * pulse } else { 0.18 + 0.12 * pulse };
+        scene.push(MeshId::Cube, [f, 0.0, -6.0], [w, 0.004, 36.0], QUAT_ID, [c[0], c[1], c[2], g]);
+        scene.push(MeshId::Cube, [0.0, 0.0, -6.0 + f * 1.5], [26.0, 0.004, w], QUAT_ID, [c[0], c[1], c[2], g]);
+    }
+    // Ring of faceted monoliths whose edges pulse with the kick.
+    for k in 0..18 {
+        let ang = k as f32 / 18.0 * std::f32::consts::TAU;
+        let rad = 20.0;
+        let h = 6.0 + 5.0 * hash01(k * 31 + 7);
+        let pos = [ang.sin() * rad, h * 0.5 - 0.5, -ang.cos() * rad];
+        let q = math::quat_axis_angle([0.0, 1.0, 0.0], -ang + 0.3 * hash01(k));
+        let glow = 0.08 + 0.35 * pulse * hash01(k * 13 + 1);
+        scene.push(MeshId::Cube, pos, [1.6, h, 1.6], q, [c[0] * 0.6, c[1] * 0.6, c[2], glow]);
+        scene.push(
+            MeshId::Cube,
+            [pos[0], h - 0.4, pos[2]],
+            [1.7, 0.06, 1.7],
+            q,
+            [c[0], c[1] + 0.2, 1.0, 0.5 + 0.5 * pulse],
+        );
+    }
+}
+
+fn blaster(scene: &mut Scene, hp: &HandPose, c: [f32; 3], flash: f32) {
+    let at = |local: [f32; 3]| {
+        let o = math::quat_rotate(hp.rot, local);
+        [hp.pos[0] + o[0], hp.pos[1] + o[1], hp.pos[2] + o[2]]
+    };
+    let body = [0.2, 0.22, 0.28];
+    scene.push(MeshId::Cube, at([0.0, -0.015, 0.03]), [0.035, 0.05, 0.14], hp.rot, [body[0], body[1], body[2], 0.05]);
+    scene.push(MeshId::Cube, at([0.0, 0.0, -0.07]), [0.018, 0.018, 0.12], hp.rot, [c[0], c[1], c[2], 0.5 + 0.5 * flash]);
+    // Faint laser sight; length keeps it out of the face at close range.
+    let len = 6.0;
+    scene.push(MeshId::Cube, at([0.0, 0.0, -0.13 - len / 2.0]), [0.0025, 0.0025, len], hp.rot, [c[0], c[1], c[2], 0.35]);
+}
+
+/// Seven-segment digits made from cubes: score above, combo + multiplier below.
+fn hud(scene: &mut Scene, s: &ScoreState, head: Vec3, pulse: f32) {
+    let base = [head.x, head.y + 1.6, head.z - 9.0];
+    let white = [0.85, 0.9, 1.0, 0.9];
+    number(scene, s.score, 7, base, 0.32, white);
+    let combo_col = if s.combo >= 32 { [1.0, 0.8, 0.3, 0.6 + 0.4 * pulse] } else { [0.6, 0.8, 1.0, 0.8] };
+    number(scene, u64::from(s.combo), 4, [base[0] - 0.9, base[1] - 0.75, base[2]], 0.2, combo_col);
+    number(scene, u64::from(s.multiplier()), 1, [base[0] + 0.9, base[1] - 0.75, base[2]], 0.2, [1.0, 0.6, 0.2, 1.0]);
+    // Life bar.
+    let w = 3.0;
+    let life = s.life.clamp(0.0, 1.0);
+    let lc = if life < 0.25 { [1.0, 0.2, 0.2, 1.0] } else { [0.3, 1.0, 0.6, 0.8] };
+    scene.push(MeshId::Cube, [base[0], base[1] - 1.2, base[2]], [w + 0.06, 0.08, 0.02], QUAT_ID, [0.1, 0.12, 0.2, 0.2]);
+    scene.push(
+        MeshId::Cube,
+        [base[0] - w / 2.0 + w * life / 2.0, base[1] - 1.2, base[2] + 0.02],
+        [w * life, 0.05, 0.02],
+        QUAT_ID,
+        lc,
+    );
+}
+
+const SEGMENTS: [u8; 10] = [0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F];
+
+fn number(scene: &mut Scene, n: u64, digits: usize, centre: [f32; 3], h: f32, col: [f32; 4]) {
+    let w = h * 0.55;
+    let t = h * 0.12;
+    let pitch = w * 1.6;
+    let x0 = centre[0] + pitch * (digits as f32 - 1.0) / 2.0;
+    let mut rest = n;
+    for d in 0..digits {
+        let x = x0 - pitch * d as f32;
+        if d > 0 && rest == 0 {
+            // Leading zeros: a dim baseline keeps the width stable.
+            scene.push(MeshId::Cube, [x, centre[1] - h, centre[2]], [w * 0.9, t, t], QUAT_ID, [0.2, 0.25, 0.35, 0.2]);
+            continue;
+        }
+        let bits = SEGMENTS[(rest % 10) as usize];
+        rest /= 10;
+        // Segments a..g: (offset, vertical).
+        let segs: [([f32; 2], bool); 7] = [
+            ([0.0, h], false),
+            ([w / 2.0, h / 2.0], true),
+            ([w / 2.0, -h / 2.0], true),
+            ([0.0, -h], false),
+            ([-w / 2.0, -h / 2.0], true),
+            ([-w / 2.0, h / 2.0], true),
+            ([0.0, 0.0], false),
+        ];
+        for (i, (o, vertical)) in segs.iter().enumerate() {
+            if bits & (1 << i) != 0 {
+                let scale = if *vertical { [t, h * 0.9, t] } else { [w * 0.9, t, t] };
+                scene.push(MeshId::Cube, [x + o[0], centre[1] + o[1], centre[2]], scale, QUAT_ID, col);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pulsefire_audio::song::{find, Song};
+    use pulsefire_core::chart::Difficulty;
+
+    const RATE: u32 = 48_000;
+
+    fn play() -> Play {
+        let song = Song::generate(find("first-light").unwrap());
+        Play::new(&song.chart(Difficulty::Normal), RATE, [0.0, 1.6, 0.0])
+    }
+
+    /// Aim a hand straight at a target as it will be at `frame`.
+    fn aim_at(p: &Play, i: usize, frame: i64) -> HandPose {
+        let origin = [0.2, 1.3, -0.3];
+        let tg = p.judge.targets()[i];
+        let c = a(p.judge.position(&tg, frame));
+        let dir = [c[0] - origin[0], c[1] - origin[1], c[2] - origin[2]];
+        HandPose { pos: origin, rot: math::quat_look(dir), valid: true }
+    }
+
+    #[test]
+    fn perfect_shots_score_and_emit_feedback() {
+        let mut p = play();
+        let mut cues = Vec::new();
+        let n = p.judge.targets().len();
+        assert!(n > 20);
+        for i in 0..n {
+            let tg = p.judge.targets()[i];
+            let hand = if tg.kind == NoteKind::Right { Hand::Right } else { Hand::Left };
+            if tg.kind == NoteKind::Avoid {
+                continue;
+            }
+            let pose = aim_at(&p, i, tg.frame);
+            p.shoot(tg.frame, hand, pose, tg.frame as f64 / RATE as f64, &mut cues);
+            p.update(tg.frame + 10, tg.frame as f64 / RATE as f64, &mut cues);
+        }
+        p.update(i64::MAX / 4, 1e6, &mut cues);
+        assert!(p.finished());
+        assert_eq!(p.score.miss, 0);
+        assert!(p.score.perfect > 20);
+        assert!(cues.iter().any(|c| matches!(c, Cue::Sfx(s) if s.sfx == Sfx::HitPerfect)));
+        assert!(cues.iter().any(|c| matches!(c, Cue::Haptic { .. })));
+    }
+
+    #[test]
+    fn missing_everything_expires_notes_and_costs_life() {
+        let mut p = play();
+        let mut cues = Vec::new();
+        let last = p.judge.targets().last().unwrap().frame;
+        let mut f = -48_000;
+        while f < last + 96_000 {
+            p.update(f, f as f64 / RATE as f64, &mut cues);
+            f += 48_000 / 90;
+        }
+        assert!(p.finished());
+        assert!(p.score.miss > 0);
+        assert_eq!(p.score.combo, 0);
+    }
+
+    #[test]
+    fn scene_contains_targets_hud_and_hands_and_effects_expire() {
+        let mut p = play();
+        let mut scene = Scene::default();
+        let tg = p.judge.targets()[0];
+        let hands = [aim_at(&p, 0, tg.frame), HandPose::default()];
+        p.build_scene(tg.frame - 1000, 0.0, 0.0, &hands, &mut scene);
+        assert!(!scene.lists[MeshId::Gem as usize].is_empty() || !scene.lists[MeshId::Spike as usize].is_empty());
+        assert!(!scene.lists[MeshId::Ring as usize].is_empty());
+        let base = scene.len();
+        assert!(base < 2000, "instance budget");
+        let mut cues = Vec::new();
+        p.shoot(tg.frame, Hand::Left, hands[0], 0.0, &mut cues);
+        p.update(tg.frame, 0.0, &mut cues);
+        scene.clear();
+        p.build_scene(tg.frame, 0.01, 0.0, &hands, &mut scene);
+        assert!(scene.len() > base / 2);
+        p.update(tg.frame + 1, 5.0, &mut cues);
+        assert!(p.tracers.is_empty() && p.particles.is_empty());
+        assert_eq!(std::mem::size_of::<Instance>(), 64);
+    }
+
+    #[test]
+    fn seven_segment_digits_have_expected_segment_counts() {
+        let mut s = Scene::default();
+        number(&mut s, 8, 1, [0.0; 3], 1.0, [1.0; 4]);
+        assert_eq!(s.len(), 7);
+        s.clear();
+        number(&mut s, 1, 1, [0.0; 3], 1.0, [1.0; 4]);
+        assert_eq!(s.len(), 2);
+        s.clear();
+        // "0007": three segments for 7 plus three dim leading bars.
+        number(&mut s, 7, 4, [0.0; 3], 1.0, [1.0; 4]);
+        assert_eq!(s.len(), 3 + 3);
+        s.clear();
+        number(&mut s, 0, 3, [0.0; 3], 1.0, [1.0; 4]);
+        assert_eq!(s.len(), 6 + 2);
+    }
+}

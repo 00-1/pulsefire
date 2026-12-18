@@ -1,0 +1,159 @@
+//! Procedural low-poly meshes (flat-shaded, CPU-generated once at start).
+//! All meshes share one vertex buffer; `MeshId` indexes draw ranges.
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Vertex {
+    pub pos: [f32; 3],
+    pub nrm: [f32; 3],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum MeshId {
+    /// Unit cube, side 1, centred.
+    Cube = 0,
+    /// Faceted sphere, radius 1 (subdivided icosahedron).
+    Gem = 1,
+    /// Flat ring in the XY plane facing +Z, outer radius 1, inner 0.86.
+    Ring = 2,
+    /// Octahedron (decoy spikes), radius 1.
+    Spike = 3,
+}
+
+pub const MESH_COUNT: usize = 4;
+
+pub struct MeshSet {
+    pub vertices: Vec<Vertex>,
+    /// (first vertex, vertex count) per MeshId.
+    pub ranges: [(u32, u32); MESH_COUNT],
+}
+
+impl MeshSet {
+    pub fn build() -> MeshSet {
+        let mut vertices = Vec::new();
+        let mut ranges = [(0, 0); MESH_COUNT];
+        for (id, tris) in [
+            (MeshId::Cube, cube()),
+            (MeshId::Gem, gem()),
+            (MeshId::Ring, ring(32, 0.86)),
+            (MeshId::Spike, spike()),
+        ] {
+            let first = vertices.len() as u32;
+            for t in tris {
+                let n = face_normal(t);
+                vertices.extend(t.iter().map(|&pos| Vertex { pos, nrm: n }));
+            }
+            ranges[id as usize] = (first, vertices.len() as u32 - first);
+        }
+        MeshSet { vertices, ranges }
+    }
+}
+
+type Tri = [[f32; 3]; 3];
+
+fn face_normal(t: Tri) -> [f32; 3] {
+    let a = sub(t[1], t[0]);
+    let b = sub(t[2], t[0]);
+    crate::math::normalize(crate::math::cross(a, b))
+}
+
+fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+fn quad(a: [f32; 3], b: [f32; 3], c: [f32; 3], d: [f32; 3]) -> [Tri; 2] {
+    [[a, b, c], [a, c, d]]
+}
+
+fn cube() -> Vec<Tri> {
+    let h = 0.5;
+    let p = |x: f32, y: f32, z: f32| [x * h, y * h, z * h];
+    let mut v = Vec::new();
+    // Counter-clockwise when viewed from outside.
+    v.extend(quad(p(1., -1., -1.), p(1., 1., -1.), p(1., 1., 1.), p(1., -1., 1.))); // +X
+    v.extend(quad(p(-1., -1., 1.), p(-1., 1., 1.), p(-1., 1., -1.), p(-1., -1., -1.))); // -X
+    v.extend(quad(p(-1., 1., -1.), p(-1., 1., 1.), p(1., 1., 1.), p(1., 1., -1.))); // +Y
+    v.extend(quad(p(-1., -1., 1.), p(-1., -1., -1.), p(1., -1., -1.), p(1., -1., 1.))); // -Y
+    v.extend(quad(p(-1., -1., 1.), p(1., -1., 1.), p(1., 1., 1.), p(-1., 1., 1.))); // +Z
+    v.extend(quad(p(1., -1., -1.), p(-1., -1., -1.), p(-1., 1., -1.), p(1., 1., -1.))); // -Z
+    v
+}
+
+fn gem() -> Vec<Tri> {
+    let t = (1.0 + 5f32.sqrt()) / 2.0;
+    let raw = [
+        [-1., t, 0.], [1., t, 0.], [-1., -t, 0.], [1., -t, 0.],
+        [0., -1., t], [0., 1., t], [0., -1., -t], [0., 1., -t],
+        [t, 0., -1.], [t, 0., 1.], [-t, 0., -1.], [-t, 0., 1.],
+    ];
+    let v: Vec<[f32; 3]> = raw.iter().map(|&p| crate::math::normalize(p)).collect();
+    let f = [
+        [0, 11, 5], [0, 5, 1], [0, 1, 7], [0, 7, 10], [0, 10, 11],
+        [1, 5, 9], [5, 11, 4], [11, 10, 2], [10, 7, 6], [7, 1, 8],
+        [3, 9, 4], [3, 4, 2], [3, 2, 6], [3, 6, 8], [3, 8, 9],
+        [4, 9, 5], [2, 4, 11], [6, 2, 10], [8, 6, 7], [9, 8, 1],
+    ];
+    let mut out = Vec::with_capacity(80);
+    let mid = |a: [f32; 3], b: [f32; 3]| crate::math::normalize([(a[0] + b[0]) / 2., (a[1] + b[1]) / 2., (a[2] + b[2]) / 2.]);
+    for [a, b, c] in f {
+        let (a, b, c) = (v[a], v[b], v[c]);
+        let (ab, bc, ca) = (mid(a, b), mid(b, c), mid(c, a));
+        out.extend([[a, ab, ca], [b, bc, ab], [c, ca, bc], [ab, bc, ca]]);
+    }
+    out
+}
+
+fn ring(segments: usize, inner: f32) -> Vec<Tri> {
+    let mut v = Vec::with_capacity(segments * 4);
+    for i in 0..segments {
+        let a0 = i as f32 / segments as f32 * std::f32::consts::TAU;
+        let a1 = (i + 1) as f32 / segments as f32 * std::f32::consts::TAU;
+        let (s0, c0) = a0.sin_cos();
+        let (s1, c1) = a1.sin_cos();
+        let o0 = [c0, s0, 0.0];
+        let o1 = [c1, s1, 0.0];
+        let i0 = [c0 * inner, s0 * inner, 0.0];
+        let i1 = [c1 * inner, s1 * inner, 0.0];
+        // Front (+Z) and back faces so it reads from either side.
+        v.extend(quad(i0, o0, o1, i1));
+        v.extend(quad(i1, o1, o0, i0));
+    }
+    v
+}
+
+fn spike() -> Vec<Tri> {
+    let px = [1., 0., 0.];
+    let nx = [-1., 0., 0.];
+    let py = [0., 1., 0.];
+    let ny = [0., -1., 0.];
+    let pz = [0., 0., 1.];
+    let nz = [0., 0., -1.];
+    vec![
+        [px, py, pz], [pz, py, nx], [nx, py, nz], [nz, py, px],
+        [pz, ny, px], [nx, ny, pz], [nz, ny, nx], [px, ny, nz],
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn meshes_have_outward_normals_and_ranges() {
+        let m = MeshSet::build();
+        assert_eq!(m.ranges[MeshId::Cube as usize].1, 36);
+        assert_eq!(m.ranges[MeshId::Gem as usize].1, 240);
+        assert_eq!(m.ranges[MeshId::Spike as usize].1, 24);
+        let total: u32 = m.ranges.iter().map(|r| r.1).sum();
+        assert_eq!(total as usize, m.vertices.len());
+        // Closed convex meshes: every face normal points away from the centre.
+        for id in [MeshId::Cube, MeshId::Gem, MeshId::Spike] {
+            let (first, n) = m.ranges[id as usize];
+            for v in &m.vertices[first as usize..(first + n) as usize] {
+                let d = v.pos[0] * v.nrm[0] + v.pos[1] * v.nrm[1] + v.pos[2] * v.nrm[2];
+                assert!(d > 0.0, "{id:?} inward normal");
+            }
+        }
+        assert_eq!(std::mem::size_of::<Vertex>(), 24);
+    }
+}

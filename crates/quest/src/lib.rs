@@ -4,6 +4,9 @@
 //! tested on Linux in CI. The OpenXR/Vulkan runtime only builds for Android.
 
 pub mod beat;
+pub mod game;
+pub mod math;
+pub mod mesh;
 pub mod pulse;
 pub mod stats;
 pub mod trigger;
