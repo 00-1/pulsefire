@@ -909,7 +909,7 @@ impl App {
                 self.cal_gen = None;
                 // Half a second of silence before the first click.
                 let start = -i64::from(self.rate) / 2;
-                let gen = host.post(Request { events: Some(events), start, playing: true, loop_from: None, delay_secs: None });
+                let gen = host.post(Request { events: Some(events), start, playing: true, loop_end: None, delay_secs: None });
                 host.lowpass(20_000.0, 50.0);
                 let last_note = play.judge.last_frame();
                 self.verify = Some(VerifyRun { play, gen, period, last_frame: start, last_note, live: false, result: VerifyResult::default() });
