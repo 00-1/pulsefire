@@ -92,6 +92,10 @@ pub trait Host {
     /// Write a best-run replay (`profile::replay_file` name, relative to
     /// the data dir) atomically, off the frame thread.
     fn save_replay(&mut self, _name: &str, _bytes: Vec<u8>) {}
+    /// Read a saved replay (small: about 34 bytes per input).
+    fn load_replay(&mut self, _name: &str) -> Option<Vec<u8>> {
+        None
+    }
 }
 
 /// Performance HUD panel above the left controller (GAME_DESIGN §10).
@@ -151,6 +155,7 @@ struct Running {
 
 /// The latest finished run, kept for Watch Replay on the results screen.
 struct LastRun {
+    song: usize,
     diff: Difficulty,
     prep: Arc<Prepared>,
     replay: pulsefire_core::replay::Replay,
@@ -387,9 +392,11 @@ impl App {
                 replay.header.input_offset_ms = settings.get(Key::InputOffset);
                 replay.header.visual_offset_ms = settings.get(Key::VisualOffset);
                 if self.fe.result().is_some_and(|(_, p)| p.new_best) {
-                    host.save_replay(&pulsefire_game::profile::replay_file(song_id, r.diff), replay.to_bytes());
+                    let name = pulsefire_game::profile::replay_file(song_id, r.diff);
+                    host.save_replay(&name, replay.to_bytes());
+                    self.fe.set_saved_replay(&name);
                 }
-                self.last_run = Some(LastRun { diff: r.diff, prep: r.prep, replay });
+                self.last_run = Some(LastRun { song: r.song, diff: r.diff, prep: r.prep, replay });
             }
             self.fe.set_replay_available(self.last_run.is_some());
             self.run_commands(host, input.head);
@@ -583,6 +590,23 @@ impl App {
                     }
                 }
             }
+            Command::WatchBest { song, difficulty } => {
+                let name = pulsefire_game::profile::replay_file(self.fe.songs[song].id, difficulty);
+                let prep = self.bank.wait(song);
+                let replay = host.load_replay(&name).map(|b| pulsefire_core::replay::Replay::from_bytes(&b));
+                match replay {
+                    // The charter is deterministic; a different hash means the chart changed since.
+                    Some(Ok(replay)) if replay.header.chart_hash == prep.chart(difficulty).hash() && replay.header.rate == self.rate => {
+                        self.last_run = Some(LastRun { song, diff: difficulty, prep, replay });
+                        self.command(Command::WatchReplay, host, head);
+                    }
+                    other => {
+                        log::warn!("replay {name} not playable: {:?}", other.map(|r| r.err()));
+                        self.fe.replay_finished(&mut self.cmds);
+                        self.cmds.push(Command::Feedback { hand: None, kind: Feedback::Denied });
+                    }
+                }
+            }
             Command::WatchReplay => {
                 if let Some(lr) = &self.last_run {
                     let mut play = Play::with_arena(lr.prep.chart(lr.diff), self.rate, lr.replay.arena());
@@ -594,7 +618,7 @@ impl App {
                     host.lowpass(20_000.0, 100.0);
                     self.preview = None;
                     self.run = Some(Running {
-                        song: self.fe.result().map_or(0, |(r, _)| r.song),
+                        song: lr.song,
                         diff: lr.diff,
                         prep: lr.prep.clone(),
                         play,
@@ -734,6 +758,9 @@ mod tests {
         fn lowpass(&mut self, _hz: f32, _ms: f32) {}
         fn save_replay(&mut self, name: &str, bytes: Vec<u8>) {
             self.replays.push((name.to_string(), bytes));
+        }
+        fn load_replay(&mut self, name: &str) -> Option<Vec<u8>> {
+            self.replays.iter().rev().find(|(n, _)| n == name).map(|(_, b)| b.clone())
         }
     }
 
@@ -1089,6 +1116,21 @@ mod tests {
         rig.app.pause(&mut rig.host);
         rig.press(pulsefire_game::Act::QuitSong);
         assert_eq!(rig.host.replays.len(), 1);
+
+        // Song select plays the saved best from disk and returns there.
+        assert_eq!(rig.app.screen(), Screen::SongSelect);
+        assert_eq!((rig.app.fe.selected_song(), rig.app.last_run.as_ref().map(|l| l.diff)), (song, Some(diff)));
+        rig.app.last_run = None;
+        rig.press(pulsefire_game::Act::WatchBest);
+        assert_eq!(rig.app.screen(), Screen::Replay);
+        for _ in 0..90 * 6 {
+            rig.step(&[], None, false);
+        }
+        let r = rig.app.run.as_ref().expect("watching the saved best");
+        assert!(r.watch.as_ref().is_some_and(|w| w.1 > 0) && r.play.score.perfect > 0, "{:?}", r.play.score);
+        rig.app.pause(&mut rig.host);
+        assert_eq!(rig.app.screen(), Screen::SongSelect, "menu button stops the replay");
+        assert!(rig.app.run.is_none());
     }
 
     #[test]

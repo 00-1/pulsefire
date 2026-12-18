@@ -332,6 +332,14 @@ unsafe fn run_vulkan(
     let (profile, note) = pulsefire_game::profile::load(&profile_path);
     log::info!("profile {}: {note:?}", profile_path.display());
     let mut game = App::new(profile, audio_out::RATE);
+    // Best-run replays already on disk (song select offers REPLAY for them).
+    if let Ok(dir) = std::fs::read_dir(profile_path.with_file_name("replays")) {
+        for e in dir.flatten() {
+            if let Some(f) = e.file_name().to_str().filter(|f| f.ends_with(".pfr")) {
+                game.fe.set_saved_replay(&format!("replays/{f}"));
+            }
+        }
+    }
     {
         let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, hands: &hands, profile_path: &profile_path, refresh_ext: avail.fb_display_refresh_rate };
         game.apply_settings(&mut host);
@@ -776,6 +784,9 @@ impl Host for XrHost<'_> {
                 Err(e) => log::error!("replay save failed: {name}: {e}"),
             }
         });
+    }
+    fn load_replay(&mut self, name: &str) -> Option<Vec<u8>> {
+        std::fs::read(self.profile_path.with_file_name(name)).map_err(|e| log::warn!("replay {name}: {e}")).ok()
     }
     fn volumes(&mut self, music: f32, sfx: f32) {
         if let Some(a) = self.audio {

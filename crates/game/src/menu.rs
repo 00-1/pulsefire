@@ -56,6 +56,8 @@ pub enum Act {
     CalDone,
     WatchReplay,
     StopReplay,
+    /// Song select: watch the saved best run of the selected chart.
+    WatchBest,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,6 +87,9 @@ pub enum Command {
     WatchReplay,
     /// Stop the replay (the player cut it short).
     StopReplay,
+    /// Load `profile::replay_file(song id, difficulty)` and watch it. If it
+    /// cannot be played, call `replay_finished`.
+    WatchBest { song: usize, difficulty: Difficulty },
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -140,6 +145,10 @@ pub struct FrontEnd {
     cal: Option<Calibration>,
     /// The host holds a replay of the run on the results screen.
     replay_ready: bool,
+    /// Best-run replay files on disk (`profile::replay_file` names).
+    saved_replays: Vec<String>,
+    /// Screen a replay returns to.
+    replay_return: Screen,
     rate: u32,
     t: f64,
 }
@@ -200,6 +209,8 @@ impl FrontEnd {
             calibration_enabled: false,
             cal: None,
             replay_ready: false,
+            saved_replays: Vec::new(),
+            replay_return: Screen::Results,
             rate: 48_000,
             t: 0.0,
         }
@@ -226,15 +237,30 @@ impl FrontEnd {
         self.dirty = true;
     }
 
+    /// Host: a best-run replay file exists (at start-up and after each save).
+    pub fn set_saved_replay(&mut self, name: &str) {
+        if !self.saved_replays.iter().any(|n| n == name) {
+            self.saved_replays.push(name.to_string());
+            self.dirty = true;
+        }
+    }
+
+    fn best_replay_saved(&self) -> bool {
+        let s = &self.songs[self.song];
+        progress::song_unlocked(&self.profile, s)
+            && self.saved_replays.contains(&crate::profile::replay_file(s.id, self.difficulty))
+    }
+
     /// Host: menu button or focus loss during a replay; back to the results.
     pub fn stop_replay(&mut self, cmds: &mut Vec<Command>) {
         self.activate_quiet(Act::StopReplay, cmds);
     }
 
-    /// Host: the replay reached its end; back to the results.
+    /// Host: the replay reached its end (or could not start); back to the
+    /// screen it was started from.
     pub fn replay_finished(&mut self, cmds: &mut Vec<Command>) {
         if self.screen == Screen::Replay {
-            self.go(Screen::Results, cmds);
+            self.go(self.replay_return, cmds);
         }
     }
 
@@ -632,13 +658,21 @@ impl FrontEnd {
             Act::WatchReplay => {
                 if self.replay_ready && self.screen == Screen::Results {
                     cmds.push(Command::WatchReplay);
+                    self.replay_return = Screen::Results;
+                    self.go(Screen::Replay, cmds);
+                }
+            }
+            Act::WatchBest => {
+                if self.screen == Screen::SongSelect && self.best_replay_saved() {
+                    cmds.push(Command::WatchBest { song: self.song, difficulty: self.difficulty });
+                    self.replay_return = Screen::SongSelect;
                     self.go(Screen::Replay, cmds);
                 }
             }
             Act::StopReplay => {
                 if self.screen == Screen::Replay {
                     cmds.push(Command::StopReplay);
-                    self.go(Screen::Results, cmds);
+                    self.go(self.replay_return, cmds);
                 }
             }
             Act::Dec(k) => self.change_setting(k, -1, cmds),
@@ -730,6 +764,9 @@ impl FrontEnd {
         let can_play = unlocked && progress::difficulty_unlocked(p, s, self.difficulty);
         l.button(Act::Start, Rect::new(0.34, -0.305, 0.56, 0.13), "PLAY", can_play, ButtonLook::Primary);
         l.button(Act::Back, Rect::new(-0.62, -0.435, 0.26, 0.07), "BACK", true, ButtonLook::Normal);
+        if self.best_replay_saved() {
+            l.button(Act::WatchBest, Rect::new(0.58, -0.435, 0.34, 0.07), "REPLAY", true, ButtonLook::Normal);
+        }
         l
     }
 
@@ -1314,6 +1351,21 @@ mod tests {
         d.fe.replay_finished(&mut d.cmds);
         assert_eq!(d.fe.screen(), Screen::Results);
         assert!(!d.take().contains(&Command::StopReplay));
+        // Song select offers the saved best of the selected chart.
+        d.click(Act::ToSongSelect);
+        let song = d.fe.selected_song();
+        let (id, diff) = (d.fe.songs[song].id, Difficulty::Normal);
+        d.click(Act::Diff(diff));
+        assert!(d.fe.layout().find(Act::WatchBest).is_none());
+        d.fe.set_saved_replay(&crate::profile::replay_file(id, diff));
+        d.take();
+        d.click(Act::WatchBest);
+        assert_eq!(d.fe.screen(), Screen::Replay);
+        assert!(d.take().contains(&Command::WatchBest { song, difficulty: diff }));
+        d.fe.replay_finished(&mut d.cmds);
+        assert_eq!(d.fe.screen(), Screen::SongSelect, "back where it started");
+        d.click(Act::Diff(Difficulty::Easy));
+        assert!(d.fe.layout().find(Act::WatchBest).is_none(), "only the selected chart's replay");
         // A new result hides the button until the host offers its replay.
         d.fe.song_finished(run(1, Difficulty::Normal, Grade::A, 40_000, false), &mut d.cmds);
         d.frame(MenuInput::default());
