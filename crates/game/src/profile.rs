@@ -16,7 +16,7 @@ pub const PROFILE_VERSION: u32 = 1;
 
 /// Line kinds this build reads. Others (from newer builds) are kept
 /// verbatim in [`Profile::extra`] and written back on save.
-const KNOWN_LINES: [&str; 9] = ["set", "tutorial", "calibrated", "seen", "route", "offsets", "best", "practice", "medal"];
+const KNOWN_LINES: [&str; 10] = ["set", "tutorial", "calibrated", "seen", "route", "offsets", "best", "practice", "medal", "tour"];
 
 /// A tunable setting, its range and step. Used by the settings screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -327,6 +327,20 @@ pub struct PracticeBest {
     pub full_combo: bool,
 }
 
+/// Best run of a tour (`menu::tour`) on one difficulty.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TourBest {
+    /// Its song ids joined by commas: a changed setlist is another tour.
+    pub songs: String,
+    pub difficulty: Difficulty,
+    /// Songs cleared before the tour ended.
+    pub cleared: u32,
+    /// Sum of the song scores.
+    pub score: u64,
+    /// Played with aim assist.
+    pub assist: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct Profile {
     pub settings: Settings,
@@ -348,6 +362,8 @@ pub struct Profile {
     /// Modifier medals: (song id, difficulty, `Modifier::medal_bit` set).
     /// Older builds keep these lines as unknown ones.
     pub medals: Vec<(String, Difficulty, u8)>,
+    /// Tour bests, kept sorted for a stable file.
+    pub tours: Vec<TourBest>,
     /// Lines this build does not understand (a newer build's line kinds and
     /// settings, offsets for unknown audio routes), kept verbatim and
     /// written back after the known lines so a round trip through an older
@@ -408,6 +424,32 @@ impl Profile {
             None => {
                 self.practice.push(PracticeBest { song: song.to_string(), difficulty: d, start_bar, bars, acc_bp, full_combo });
                 self.sort_practice();
+                true
+            }
+        }
+    }
+    pub fn tour_best(&self, songs: &str, d: Difficulty) -> Option<&TourBest> {
+        self.tours.iter().find(|t| t.songs == songs && t.difficulty == d)
+    }
+    /// Keep `t` if it beats the stored best: more songs cleared, then more
+    /// points. An assisted run never replaces a plain one; a plain run
+    /// replaces an assisted one that cleared no more songs.
+    pub fn record_tour(&mut self, t: TourBest) -> bool {
+        match self.tours.iter_mut().find(|o| o.songs == t.songs && o.difficulty == t.difficulty) {
+            Some(o) => {
+                let better = match (o.assist, t.assist) {
+                    (false, true) => false,
+                    (true, false) => t.cleared >= o.cleared,
+                    _ => (t.cleared, t.score) > (o.cleared, o.score),
+                };
+                if better {
+                    *o = t;
+                }
+                better
+            }
+            None => {
+                self.tours.push(t);
+                self.tours.sort_by(|a, b| (&a.songs, a.difficulty).cmp(&(&b.songs, b.difficulty)));
                 true
             }
         }
@@ -498,6 +540,9 @@ impl Profile {
         }
         for (id, d, bits) in &self.medals {
             let _ = writeln!(s, "medal {id} {} {bits}", d.name());
+        }
+        for t in &self.tours {
+            let _ = writeln!(s, "tour {} {} {} {} {}", t.songs, t.difficulty.name(), t.cleared, t.score, u8::from(t.assist));
         }
         for l in &self.extra {
             let _ = writeln!(s, "{l}");
@@ -591,6 +636,15 @@ impl Profile {
                 ["medal", id, diff, bits, ..] => {
                     let d = Difficulty::from_name(diff).ok_or_else(err)?;
                     p.add_medals(id, d, bits.parse().map_err(|_| err())?);
+                }
+                ["tour", songs, diff, cleared, score, assist, ..] => {
+                    p.record_tour(TourBest {
+                        songs: (*songs).to_string(),
+                        difficulty: Difficulty::from_name(diff).ok_or_else(err)?,
+                        cleared: cleared.parse().map_err(|_| err())?,
+                        score: score.parse().map_err(|_| err())?,
+                        assist: *assist == "1",
+                    });
                 }
                 // A line kind from a newer build is kept for the next save; a
                 // known kind with too few fields is an error.
@@ -775,6 +829,23 @@ mod tests {
         assert_eq!(q.records[0].0, "ember-relay");
         assert_eq!(q.total_stars(), 7);
         assert_eq!(q.song_stars("glasswork"), 4);
+    }
+
+    #[test]
+    fn tour_bests_rank_by_songs_then_score_and_round_trip() {
+        let t = |cleared, score, assist| TourBest { songs: "a,b,c".into(), difficulty: Difficulty::Hard, cleared, score, assist };
+        let mut p = Profile::default();
+        assert!(p.record_tour(t(2, 500, true)));
+        assert!(!p.record_tour(t(1, 900, false)), "fewer songs");
+        assert!(p.record_tour(t(2, 400, false)), "a plain run replaces an assisted one");
+        assert!(!p.record_tour(t(3, 900, true)), "an assisted run never replaces a plain one");
+        assert!(p.record_tour(t(2, 401, false)) && p.record_tour(t(3, 100, false)));
+        assert!(!p.record_tour(t(3, 100, false)), "a tie is no new best");
+        assert!(p.record_tour(TourBest { difficulty: Difficulty::Easy, ..t(1, 5, true) }));
+        assert_eq!(p.tour_best("a,b,c", Difficulty::Hard), Some(&t(3, 100, false)));
+        assert_eq!(p.tour_best("a,b,d", Difficulty::Hard), None);
+        assert_eq!(Profile::parse(&p.to_text()).unwrap(), p);
+        assert!(Profile::parse("pulsefire-profile 1\ntour a hard x 1 0\n").is_err());
     }
 
     #[test]

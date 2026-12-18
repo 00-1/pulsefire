@@ -17,12 +17,18 @@ use crate::practice;
 use pulsefire_core::calibration::AudioRoute;
 use pulsefire_core::chart::{Difficulty, Hand};
 use pulsefire_core::geom::{Ray, Vec3};
+use pulsefire_core::score::Grade;
+
+pub mod tour;
+pub use tour::TourRun;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Screen {
     Title,
     SongSelect,
     Settings,
+    /// Tour select, and a finished tour's totals.
+    Tour,
     Playing,
     Paused,
     Results,
@@ -79,6 +85,15 @@ pub enum Act {
     RetryAudio,
     /// Settings: show page `n` (tabs `1`, `2`, ...).
     Page(u8),
+    /// Title: open the tour screen.
+    Tour,
+    PrevTour,
+    NextTour,
+    StartTour,
+    /// Results inside a tour: play its next song.
+    NextTourSong,
+    /// Results inside a tour: end it (or leave a finished one) for its totals.
+    EndTour,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -258,6 +273,9 @@ pub struct FrontEnd {
     /// The last start was Restart (pause) or Retry (results), not a fresh
     /// start from song select or the title.
     start_retry: bool,
+    /// Tour shown on the tour screen.
+    tour: usize,
+    tour_run: Option<TourRun>,
     pose: PanelPose,
     anchor: bool,
     layout: Layout<Act>,
@@ -485,6 +503,8 @@ impl FrontEnd {
             section: 0,
             current_section: None,
             start_retry: false,
+            tour: 0,
+            tour_run: None,
             pose: PanelPose { centre: Vec3::ZERO, yaw: 0.0 },
             anchor: true,
             layout: Layout::new(1.0, 1.0),
@@ -765,12 +785,12 @@ impl FrontEnd {
             cmds.push(Command::Calibration(CalCommand::Stop));
         }
         match s {
-            Screen::SongSelect => cmds.push(Command::Preview(self.preview())),
+            Screen::SongSelect | Screen::Tour => cmds.push(Command::Preview(self.preview())),
             Screen::Playing | Screen::Paused => {}
             // Outro bed: the song's low-passed preview loop under the results
             // (GAME_DESIGN §7 Results), also back from watching the replay.
             Screen::Results => cmds.push(Command::Preview(self.result.as_ref().map(|(r, _)| r.song))),
-            _ if matches!(was, Screen::SongSelect | Screen::Results) => cmds.push(Command::Preview(None)),
+            _ if matches!(was, Screen::SongSelect | Screen::Tour | Screen::Results) => cmds.push(Command::Preview(None)),
             _ => {}
         }
     }
@@ -826,6 +846,7 @@ impl FrontEnd {
         } else {
             progress::record_result(&mut self.profile, &self.songs, &r)
         };
+        self.tour_song_finished(&r);
         self.result = Some((r, prog));
         self.results_t0 = self.t;
         self.grade_land = None;
@@ -1002,8 +1023,11 @@ impl FrontEnd {
         }
         if input.back {
             let act = match self.screen {
-                Screen::SongSelect | Screen::Settings => Some(Act::Back),
+                Screen::SongSelect | Screen::Settings | Screen::Tour => Some(Act::Back),
                 Screen::Paused => Some(Act::Resume),
+                // B/Y must not throw away a tour with songs left.
+                Screen::Results if self.tour_active() => None,
+                Screen::Results if self.tour_run.is_some() => Some(Act::EndTour),
                 Screen::Results => Some(Act::ToSongSelect),
                 Screen::Calibrate => Some(Act::Back),
                 Screen::Replay => Some(Act::StopReplay),
@@ -1117,6 +1141,7 @@ impl FrontEnd {
         match act {
             Act::Play => self.go(Screen::SongSelect, cmds),
             Act::Tutorial => {
+                self.tour_run = None;
                 if let Some(i) = self.songs.iter().position(|s| s.tutorial) {
                     self.start(i, Difficulty::Easy, true, 100, None, cmds);
                 }
@@ -1179,6 +1204,7 @@ impl FrontEnd {
             Act::Start => {
                 let s = &self.songs[self.song];
                 if progress::song_unlocked(&self.profile, s) && (s.tutorial || progress::difficulty_unlocked(&self.profile, s, self.difficulty)) {
+                    self.tour_run = None;
                     let section = self.section.checked_sub(1).map(|i| i as u8);
                     self.start(self.song, self.difficulty, self.no_fail, self.speed_pct, section, cmds);
                     self.current_modifier = if self.songs[self.song].tutorial { Modifier::None } else { self.modifier };
@@ -1212,6 +1238,8 @@ impl FrontEnd {
                 cmds.push(Command::Resume);
                 self.go(Screen::Playing, cmds);
             }
+            // A tour gives each song one try.
+            Act::Restart | Act::Retry if self.tour_active() => {}
             Act::Restart | Act::Retry => {
                 if let Some((s, d, nf)) = self.current {
                     let modifier = self.current_modifier;
@@ -1222,7 +1250,9 @@ impl FrontEnd {
             }
             Act::QuitSong => {
                 cmds.push(Command::QuitSong);
-                self.go(Screen::SongSelect, cmds);
+                let to = if self.tour_active() { Screen::Tour } else { Screen::SongSelect };
+                self.end_tour();
+                self.go(to, cmds);
             }
             Act::ToSongSelect => self.go(Screen::SongSelect, cmds),
             Act::ApplyOffset => {
@@ -1247,7 +1277,9 @@ impl FrontEnd {
                 self.cal_return = match self.screen {
                     Screen::Paused => {
                         cmds.push(Command::QuitSong);
-                        Screen::SongSelect
+                        let to = if self.tour_active() { Screen::Tour } else { Screen::SongSelect };
+                        self.end_tour();
+                        to
                     }
                     // From SETTINGS > AUDIO: keep the edits made so far, come
                     // back to the same tab.
@@ -1363,6 +1395,19 @@ impl FrontEnd {
                     self.go(self.replay_return, cmds);
                 }
             }
+            Act::Tour => {
+                self.tour_run = None;
+                self.select_tour(self.tour);
+                self.go(Screen::Tour, cmds);
+            }
+            Act::PrevTour => self.step_tour(tour::tours(&self.songs).len() - 1, cmds),
+            Act::NextTour => self.step_tour(1, cmds),
+            Act::StartTour => self.start_tour(cmds),
+            Act::NextTourSong => self.next_tour_song(cmds),
+            Act::EndTour => {
+                self.end_tour();
+                self.go(Screen::Tour, cmds);
+            }
             Act::Dec(k) => self.change_setting(k, -1, cmds),
             Act::Inc(k) => self.change_setting(k, 1, cmds),
             Act::Toggle(k) => self.change_setting(k, 0, cmds),
@@ -1375,6 +1420,7 @@ impl FrontEnd {
         match self.screen {
             Screen::Title => self.title_layout(),
             Screen::SongSelect => self.select_layout(),
+            Screen::Tour => self.tour_layout(),
             Screen::Settings => self.settings_layout(),
             Screen::Paused => self.pause_layout(),
             Screen::Results => self.results_layout(),
@@ -1391,19 +1437,21 @@ impl FrontEnd {
         // Offered once (GAME_DESIGN §7): highlighted until done, after calibration.
         let offer = |first: bool| if first && !self.profile.tutorial_done { ButtonLook::Selected } else { ButtonLook::Normal };
         if self.calibration_enabled {
-            l.row_button(Act::Play, Rect::new(0.0, 0.06, 0.62, 0.11), Icon::Play, "PLAY", true, ButtonLook::Primary);
-            l.row_button(Act::Tutorial, Rect::new(0.0, -0.065, 0.62, 0.09), Icon::Target, tut, has_tut, offer(self.profile.calibrated));
+            l.row_button(Act::Play, Rect::new(0.0, 0.075, 0.62, 0.11), Icon::Play, "PLAY", true, ButtonLook::Primary);
+            l.row_button(Act::Tour, Rect::new(0.0, -0.04, 0.62, 0.09), Icon::Tour, "TOUR", true, ButtonLook::Normal);
+            l.row_button(Act::Tutorial, Rect::new(0.0, -0.14, 0.62, 0.09), Icon::Target, tut, has_tut, offer(self.profile.calibrated));
             // Uncalibrated players (or a new audio output) see the entry highlighted.
             let look = if self.profile.calibrated && !self.route_prompt { ButtonLook::Normal } else { ButtonLook::Selected };
-            l.row_button(Act::Calibrate, Rect::new(0.0, -0.17, 0.62, 0.09), Icon::Pulse, "CALIBRATE", true, look);
+            l.row_button(Act::Calibrate, Rect::new(0.0, -0.24, 0.62, 0.09), Icon::Pulse, "CALIBRATE", true, look);
             if self.route_prompt {
-                l.label("NEW AUDIO", 0.335, -0.17 + 0.023, ui::SMALL_PX, Align::Left, ui::WARN);
+                l.label("NEW AUDIO", 0.335, -0.24 + 0.023, ui::SMALL_PX, Align::Left, ui::WARN);
             }
-            l.row_button(Act::Settings, Rect::new(0.0, -0.275, 0.62, 0.09), Icon::Gear, "SETTINGS", true, ButtonLook::Normal);
+            l.row_button(Act::Settings, Rect::new(0.0, -0.34, 0.62, 0.09), Icon::Gear, "SETTINGS", true, ButtonLook::Normal);
         } else {
-            l.row_button(Act::Play, Rect::new(0.0, 0.04, 0.62, 0.12), Icon::Play, "PLAY", true, ButtonLook::Primary);
-            l.row_button(Act::Tutorial, Rect::new(0.0, -0.11, 0.62, 0.1), Icon::Target, tut, has_tut, offer(true));
-            l.row_button(Act::Settings, Rect::new(0.0, -0.24, 0.62, 0.1), Icon::Gear, "SETTINGS", true, ButtonLook::Normal);
+            l.row_button(Act::Play, Rect::new(0.0, 0.07, 0.62, 0.12), Icon::Play, "PLAY", true, ButtonLook::Primary);
+            l.row_button(Act::Tour, Rect::new(0.0, -0.06, 0.62, 0.1), Icon::Tour, "TOUR", true, ButtonLook::Normal);
+            l.row_button(Act::Tutorial, Rect::new(0.0, -0.18, 0.62, 0.1), Icon::Target, tut, has_tut, offer(true));
+            l.row_button(Act::Settings, Rect::new(0.0, -0.30, 0.62, 0.1), Icon::Gear, "SETTINGS", true, ButtonLook::Normal);
         }
         l.label(format!("* {}", self.profile.total_stars()), -0.66, -0.37, ui::BODY_PX, Align::Left, ui::GOLD);
         if matches!(self.audio_fault, AudioFault::Off | AudioFault::Retrying) {
@@ -1596,7 +1644,7 @@ impl FrontEnd {
             if self.current_modifier != Modifier::None {
                 sp = format!(" {}{sp}", modifier_look(self.current_modifier).1);
             }
-            let t = format!("{} - {}{}{sp}", self.songs[s].title.to_uppercase(), diff_label(d), if nf { " NF" } else { "" });
+            let t = format!("{}{} - {}{}{sp}", self.tour_tag(s), self.songs[s].title.to_uppercase(), diff_label(d), if nf { " NF" } else { "" });
             l.label(t, 0.0, 0.20, ui::SMALL_PX, Align::Centre, ui::DIM);
         }
         // With a new-audio prompt or an audio fault the menu column moves
@@ -1605,7 +1653,7 @@ impl FrontEnd {
         let fault = !prompt && self.audio_fault != AudioFault::None;
         let cx = if prompt || fault { -0.30 } else { 0.0 };
         l.row_button(Act::Resume, Rect::new(cx, 0.05, 0.62, 0.12), Icon::Play, "RESUME", true, ButtonLook::Primary);
-        l.row_button(Act::Restart, Rect::new(cx, -0.11, 0.62, 0.1), Icon::Retry, "RESTART", true, ButtonLook::Normal);
+        l.row_button(Act::Restart, Rect::new(cx, -0.11, 0.62, 0.1), Icon::Retry, "RESTART", !self.tour_active(), ButtonLook::Normal);
         l.row_button(Act::QuitSong, Rect::new(cx, -0.24, 0.62, 0.1), Icon::Quit, "QUIT", true, ButtonLook::Normal);
         if prompt {
             // Audio output changed mid-song to one without offsets: offer
@@ -1652,7 +1700,7 @@ impl FrontEnd {
             _ if r.modifier == Modifier::None => (flags.to_string(), sp),
             m => (format!(" - {}{}{m}", if r.no_fail { "NF " } else { "" }, if r.assist { "AA " } else { "" }), String::new()),
         };
-        let head = if s.tutorial { s.title.to_uppercase() } else { format!("{} - {}{flags}{sp}", s.title.to_uppercase(), diff_label(r.difficulty)) };
+        let head = if s.tutorial { s.title.to_uppercase() } else { format!("{}{} - {}{flags}{sp}", self.tour_tag(r.song), s.title.to_uppercase(), diff_label(r.difficulty)) };
         l.label(head, 0.0, 0.53, ui::SMALL_PX, Align::Centre, ui::DIM);
         // The grade letter itself is drawn animated in `build`.
         if r.speed_pct != 100 {
@@ -1746,7 +1794,9 @@ impl FrontEnd {
             };
             l.icon_button(Act::ApplyOffset, Rect::new(0.0, -0.417, 1.24, 0.06), Icon::Pulse, text, !self.offset_applied, ButtonLook::Normal);
         }
-        if self.replay_ready {
+        if self.tour_run.is_some() {
+            self.tour_results_buttons(&mut l);
+        } else if self.replay_ready {
             l.icon_button(Act::Retry, Rect::new(-0.56, -0.51, 0.42, 0.1), Icon::Retry, "RETRY", true, ButtonLook::Normal);
             l.icon_button(Act::WatchReplay, Rect::new(-0.10, -0.51, 0.42, 0.1), Icon::Replay, "REPLAY", true, ButtonLook::Normal);
             l.icon_button(Act::ToSongSelect, Rect::new(0.46, -0.51, 0.62, 0.1), Icon::Songs, "SONGS", true, ButtonLook::Primary);
@@ -3408,6 +3458,164 @@ mod tests {
         d.fe.song_finished(run(1, Difficulty::Normal, Grade::A, 40_000, false), &mut d.cmds);
         d.frame(MenuInput::default());
         assert!(d.fe.layout().find(Act::WatchReplay).is_none());
+    }
+
+    fn starts(cmds: &[Command]) -> Vec<(usize, Difficulty, bool, u32)> {
+        let f = |c: &Command| match c {
+            Command::StartSong { song, difficulty, no_fail, speed_pct, section: None } => Some((*song, *difficulty, *no_fail, *speed_pct)),
+            _ => None,
+        };
+        cmds.iter().filter_map(f).collect()
+    }
+
+    /// A driver with 8 stars, so the one test tour (four songs) is open.
+    fn tour_driver() -> Driver {
+        let mut d = Driver::new();
+        for diff in [Difficulty::Easy, Difficulty::Normal, Difficulty::Hard] {
+            let r = run(1, diff, Grade::S, 10, false);
+            progress::record_result(&mut d.fe.profile, &songs(), &r);
+        }
+        d.click(Act::Tour);
+        assert_eq!(d.fe.screen(), Screen::Tour);
+        d
+    }
+
+    #[test]
+    fn tours_group_songs_in_unlock_order_without_a_lone_last_song() {
+        let base = songs()[1];
+        let of = |n: usize| -> Vec<usize> {
+            let mut v = vec![songs()[0]];
+            v.extend((0..n).map(|i| SongInfo { unlock_stars: i as u32, ..base }));
+            tour::tours(&v).iter().map(Vec::len).collect()
+        };
+        assert_eq!((of(3), of(4), of(5), of(7), of(11)), (vec![3], vec![4], vec![5], vec![4, 3], vec![4, 4, 3]));
+        let mut v = songs();
+        v.swap(1, 4);
+        assert_eq!(tour::tours(&v), vec![vec![2, 4, 3, 1]], "unlock order, no tutorial");
+        // The real catalogue: every song but the tutorial, once.
+        let real = crate::catalogue::songs();
+        let mut all = tour::tours(&real).concat();
+        all.sort_unstable();
+        assert_eq!(all, (0..real.len()).filter(|&i| !real[i].tutorial).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn a_tour_plays_its_songs_in_order_and_keeps_the_best() {
+        let mut d = tour_driver();
+        // Song-select modifiers do not leak into a tour.
+        d.fe.no_fail = true;
+        d.fe.speed_pct = 75;
+        assert!(d.take().contains(&Command::Preview(Some(1))));
+        d.click(Act::StartTour);
+        for (i, song) in [1usize, 2, 3, 4].into_iter().enumerate() {
+            assert_eq!(starts(&d.take()), vec![(song, Difficulty::Normal, false, 100)]);
+            assert_eq!(d.fe.selected_song(), song, "results keep the song's arena");
+            d.fe.pause(&mut d.cmds);
+            d.frame(MenuInput::default());
+            let l = d.fe.layout();
+            assert!(!l.buttons[l.find(Act::Restart).unwrap()].enabled, "one try per song");
+            d.click(Act::Resume);
+            d.fe.song_finished(run(song, Difficulty::Normal, Grade::A, 1_000, false), &mut d.cmds);
+            d.frame(MenuInput::default());
+            assert!(d.take().contains(&Command::SaveProfile));
+            assert!(d.fe.layout().find(Act::Retry).is_none());
+            let b = &d.fe.profile.tours[0];
+            assert_eq!((b.cleared, b.score), (i as u32 + 1, 1_000 * (i as u64 + 1)), "stored after every song");
+            if i < 3 {
+                // B/Y does nothing: it must not end the tour.
+                d.frame(MenuInput { back: true, ..Default::default() });
+                assert_eq!(d.fe.screen(), Screen::Results);
+                d.click(Act::NextTourSong);
+            }
+        }
+        assert!(d.fe.layout().find(Act::NextTourSong).is_none(), "nothing left");
+        d.click(Act::EndTour);
+        assert_eq!(d.fe.screen(), Screen::Tour);
+        let r = d.fe.tour_run().unwrap();
+        assert!(r.over && r.new_best && r.cleared() == 4 && r.score() == 4_000);
+        assert!(d.fe.layout().labels.iter().any(|l| l.text == "4/4  4000  NEW BEST!"));
+        // Every song also set its own record.
+        assert!((1..=4).all(|i| d.fe.profile.record(d.fe.songs[i].id, Difficulty::Normal).is_some()));
+        // Outside the tour the results screen is the usual one again.
+        d.click(Act::Back);
+        d.click(Act::Play);
+        d.fe.no_fail = false;
+        d.click(Act::Start);
+        d.fe.song_finished(run(4, Difficulty::Normal, Grade::A, 1_000, false), &mut d.cmds);
+        d.frame(MenuInput::default());
+        assert!(d.fe.layout().find(Act::Retry).is_some() && d.fe.layout().find(Act::EndTour).is_none());
+    }
+
+    #[test]
+    fn a_failed_song_or_quit_ends_the_tour() {
+        let mut d = tour_driver();
+        d.click(Act::StartTour);
+        d.fe.song_finished(run(1, Difficulty::Normal, Grade::B, 700, false), &mut d.cmds);
+        d.click(Act::NextTourSong);
+        d.fe.song_finished(run(2, Difficulty::Normal, Grade::F, 50, false), &mut d.cmds);
+        d.frame(MenuInput::default());
+        assert!(d.fe.layout().find(Act::NextTourSong).is_none(), "a fail ends it");
+        d.frame(MenuInput { back: true, ..Default::default() });
+        assert_eq!(d.fe.screen(), Screen::Tour);
+        let best = d.fe.profile.tours[0].clone();
+        assert_eq!((best.cleared, best.score), (1, 750), "points before the fail count");
+        // A worse tour, quit from pause: totals shown, best kept.
+        d.click(Act::StartTour);
+        d.fe.song_finished(run(1, Difficulty::Normal, Grade::B, 300, false), &mut d.cmds);
+        d.click(Act::NextTourSong);
+        d.fe.pause(&mut d.cmds);
+        d.take();
+        d.click(Act::QuitSong);
+        assert_eq!(d.fe.screen(), Screen::Tour);
+        assert!(d.take().contains(&Command::QuitSong));
+        let r = d.fe.tour_run().unwrap();
+        assert!(r.over && !r.new_best && r.score() == 300);
+        assert_eq!(d.fe.profile.tours, vec![best]);
+    }
+
+    #[test]
+    fn locked_tours_cannot_start_and_every_tour_screen_fits() {
+        let mut d = Driver::new();
+        d.fe.songs = crate::catalogue::songs();
+        d.click(Act::Tour);
+        d.take();
+        d.click(Act::StartTour);
+        assert!(starts(&d.take()).is_empty() && d.fe.screen() == Screen::Tour, "no stars: a song is locked");
+        for stars in [false, true] {
+            if stars {
+                for (i, s) in crate::catalogue::songs().iter().enumerate().filter(|(_, s)| !s.tutorial) {
+                    for diff in Difficulty::ALL {
+                        let r = run(i, diff, Grade::SPlus, 1_526_680, false);
+                        progress::record_result(&mut d.fe.profile, &crate::catalogue::songs(), &r);
+                    }
+                    assert!(d.fe.profile.song_stars(s.id) == 12);
+                }
+            }
+            for t in 0..tour::tours(&d.fe.songs).len() {
+                assert_eq!(d.fe.tour, t);
+                assert_no_collisions(&d.fe.tour_layout(), "tour");
+                if stars {
+                    d.fe.difficulty = Difficulty::Expert;
+                    d.fe.dirty = true;
+                    d.click(Act::StartTour);
+                    let list = d.fe.tour_run().unwrap().songs.clone();
+                    for &s in &list {
+                        let mut r = run(s, Difficulty::Expert, Grade::SPlus, 1_526_680, false);
+                        r.assist = true;
+                        d.fe.song_finished(r, &mut d.cmds);
+                        assert_no_collisions(&d.fe.results_layout(), "tour results");
+                        for lab in &d.fe.results_layout().labels {
+                            assert!(label_box(lab).0 >= -0.8 && label_box(lab).2 <= 0.8, "'{}' off the panel", lab.text);
+                        }
+                        d.click(if s == *list.last().unwrap() { Act::EndTour } else { Act::NextTourSong });
+                    }
+                    let l = d.fe.tour_layout();
+                    assert_no_collisions(&l, "tour totals");
+                    assert!(l.labels.iter().all(|x| label_box(x).0 >= -0.8 && label_box(x).2 <= 0.8 && label_box(x).1 >= -0.5));
+                }
+                d.click(Act::NextTour);
+            }
+        }
     }
 
     #[test]

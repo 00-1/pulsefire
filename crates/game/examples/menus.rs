@@ -222,6 +222,27 @@ fn main() {
     s.click(Act::Start);
     s.fe.pause(&mut s.cmds);
     s.shot("18-pause-section", Some(Act::Resume));
+    // TOUR: the first tour opened, then its totals after a fail on song 3.
+    s.click(Act::QuitSong);
+    s.click(Act::Back);
+    s.click(Act::Tour);
+    s.shot("19-tour", Some(Act::StartTour));
+    s.click(Act::StartTour);
+    let base = s.fe.result().expect("an earlier result").0.clone();
+    let list = s.fe.tour_run().expect("tour started").songs.clone();
+    for (i, (grade, score)) in [(Grade::S, 526_680), (Grade::A, 488_120), (Grade::F, 61_300)].into_iter().enumerate() {
+        let r = RunResult { song: list[i], grade, score, full_combo: false, perfect_run: false, ..base.clone() };
+        s.fe.song_finished(r, &mut s.cmds);
+        if grade == Grade::F {
+            s.click(Act::EndTour);
+        } else {
+            if i == 0 {
+                s.shot("20-tour-results", Some(Act::NextTourSong));
+            }
+            s.click(Act::NextTourSong);
+        }
+    }
+    s.shot("21-tour-totals", Some(Act::StartTour));
 }
 
 /// Deterministic, roughly normal hit errors (frames at 48 kHz) for the

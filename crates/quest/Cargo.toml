@@ -36,6 +36,11 @@ required-features = ["desktop"]
 name = "soak"
 required-features = ["desktop"]
 
+# TOUR from song to song to a fail (release + desktop).
+[[test]]
+name = "tour"
+required-features = ["desktop"]
+
 [dependencies]
 pulsefire-core = { path = "../core" }
 pulsefire-audio = { path = "../audio" }

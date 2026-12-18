@@ -32,6 +32,9 @@ jobs:
         with: { workspaces: crates/quest }
       - name: Perfect-bot gate (every chart, real App, release)
         run: cargo test --release --features desktop --manifest-path crates/quest/Cargo.toml --test bot_gate -- --nocapture
+      - name: Tour from song to song (real App, release)
+        if: success() || failure()
+        run: cargo test --release --features desktop --manifest-path crates/quest/Cargo.toml --test tour -- --nocapture
       - name: Session soak (20 min simulated, heap growth, allocations per frame)
         if: success() || failure()
         run: cargo test --release --features desktop --manifest-path crates/quest/Cargo.toml --test soak -- --nocapture

@@ -1,0 +1,210 @@
+//! TOUR (GAME_DESIGN §7): a fixed set of about four songs back to back on
+//! one difficulty. One failed song ends it. Every song still sets its own
+//! record; the tour keeps a best (songs cleared, then total score).
+
+use super::*;
+use crate::profile::TourBest;
+
+/// Songs per tour; a single left-over song joins the tour before it.
+const TOUR_SONGS: usize = 4;
+
+/// The tours as song indices: the catalogue without the tutorial, in unlock
+/// order, cut into groups of [`TOUR_SONGS`].
+pub fn tours(songs: &[SongInfo]) -> Vec<Vec<usize>> {
+    let mut order: Vec<usize> = (0..songs.len()).filter(|&i| !songs[i].tutorial).collect();
+    order.sort_by_key(|&i| songs[i].unlock_stars);
+    let mut out: Vec<Vec<usize>> = order.chunks(TOUR_SONGS).map(<[usize]>::to_vec).collect();
+    if out.len() > 1 && out.last().is_some_and(|t| t.len() == 1) {
+        let last = out.pop().unwrap_or_default();
+        if let Some(t) = out.last_mut() {
+            t.extend(last);
+        }
+    }
+    out
+}
+
+/// A tour being played, or just ended (its numbers stay on the tour screen).
+#[derive(Clone, Debug, PartialEq)]
+pub struct TourRun {
+    pub tour: usize,
+    pub difficulty: Difficulty,
+    pub songs: Vec<usize>,
+    /// Grade and score of each song played so far.
+    pub played: Vec<(Grade, u64)>,
+    pub new_best: bool,
+    /// Finished, failed or quit.
+    pub over: bool,
+}
+
+impl TourRun {
+    pub fn cleared(&self) -> u32 {
+        self.played.iter().filter(|p| p.0 != Grade::F).count() as u32
+    }
+    pub fn score(&self) -> u64 {
+        self.played.iter().map(|p| p.1).sum()
+    }
+}
+
+impl FrontEnd {
+    /// The tour in progress or just ended.
+    pub fn tour_run(&self) -> Option<&TourRun> {
+        self.tour_run.as_ref()
+    }
+
+    pub(super) fn tour_active(&self) -> bool {
+        self.tour_run.as_ref().is_some_and(|r| !r.over)
+    }
+
+    /// `2/4  ` in front of the song title while its tour is played.
+    pub(super) fn tour_tag(&self, song: usize) -> String {
+        let pos = self.tour_run.as_ref().and_then(|r| Some((r.songs.iter().position(|&s| s == song)?, r.songs.len())));
+        pos.map_or(String::new(), |(i, n)| format!("{}/{n}  ", i + 1))
+    }
+
+    /// Profile key of tour `i`: its song ids, so a changed setlist starts a
+    /// fresh best instead of inheriting one from other songs.
+    fn tour_key(&self, i: usize) -> String {
+        tours(&self.songs)[i].iter().map(|&s| self.songs[s].id).collect::<Vec<_>>().join(",")
+    }
+
+    fn tour_open(&self, list: &[usize], d: Difficulty) -> bool {
+        list.iter().all(|&s| progress::song_unlocked(&self.profile, &self.songs[s]) && progress::difficulty_unlocked(&self.profile, &self.songs[s], d))
+    }
+
+    /// Show tour `i`: its first song gives the arena palette and the preview.
+    pub(super) fn select_tour(&mut self, i: usize) {
+        let list = &tours(&self.songs)[i];
+        self.tour = i;
+        self.section = 0;
+        self.song = list[0];
+        if self.difficulty == Difficulty::Expert && !self.tour_open(list, Difficulty::Expert) {
+            self.difficulty = Difficulty::Hard;
+        }
+        self.dirty = true;
+    }
+
+    pub(super) fn step_tour(&mut self, dir: usize, cmds: &mut Vec<Command>) {
+        self.tour_run = None;
+        let n = tours(&self.songs).len();
+        self.select_tour((self.tour + dir) % n);
+        cmds.push(Command::Preview(self.preview()));
+    }
+
+    pub(super) fn start_tour(&mut self, cmds: &mut Vec<Command>) {
+        let songs = tours(&self.songs)[self.tour].clone();
+        if !self.tour_open(&songs, self.difficulty) {
+            return;
+        }
+        self.tour_run = Some(TourRun { tour: self.tour, difficulty: self.difficulty, songs, played: Vec::new(), new_best: false, over: false });
+        self.next_tour_song(cmds);
+    }
+
+    /// Start the first song not played yet.
+    pub(super) fn next_tour_song(&mut self, cmds: &mut Vec<Command>) {
+        let Some(run) = self.tour_run.as_ref().filter(|r| !r.over) else { return };
+        let Some(&song) = run.songs.get(run.played.len()) else { return };
+        let d = run.difficulty;
+        self.song = song;
+        self.section = 0;
+        self.start(song, d, false, 100, None, cmds);
+    }
+
+    /// Fold a finished song into the tour. The best is stored after every
+    /// song, so leaving the app between songs loses nothing.
+    pub(super) fn tour_song_finished(&mut self, r: &RunResult) {
+        let Some(run) = self.tour_run.as_mut().filter(|t| !t.over && t.songs.get(t.played.len()) == Some(&r.song)) else { return };
+        run.played.push((r.grade, r.score));
+        run.over = !r.cleared() || run.played.len() == run.songs.len();
+        let (difficulty, cleared, score) = (run.difficulty, run.cleared(), run.score());
+        let best = TourBest { songs: self.tour_key(self.tour), difficulty, cleared, score, assist: r.assist };
+        let better = cleared > 0 && self.profile.record_tour(best);
+        if let Some(run) = &mut self.tour_run {
+            run.new_best |= better;
+        }
+    }
+
+    /// Give up the rest of the tour and show what it reached.
+    pub(super) fn end_tour(&mut self) {
+        if let Some(r) = &mut self.tour_run {
+            r.over = true;
+        }
+    }
+
+    pub(super) fn tour_layout(&self) -> Layout<Act> {
+        let mut l = Layout::new(1.6, 1.0);
+        let p = &self.profile;
+        let all = tours(&self.songs);
+        let list = &all[self.tour];
+        let run = self.tour_run.as_ref().filter(|r| r.tour == self.tour && r.difficulty == self.difficulty);
+        l.label(format!("{} / {}", self.tour + 1, all.len()), 0.0, 0.47, ui::SMALL_PX, Align::Centre, ui::DIM);
+        l.label(format!("* {}", p.total_stars()), 0.76, 0.47, ui::SMALL_PX, Align::Right, ui::GOLD);
+        l.label(format!("TOUR {}", self.tour + 1), 0.0, 0.40, ui::HEAD_PX * 1.1, Align::Centre, [1.0, 1.0, 1.0]);
+        for (act, x, arrow) in [(Act::PrevTour, -0.72, "<"), (Act::NextTour, 0.72, ">")] {
+            l.button(act, Rect::new(x, 0.13, 0.12, 0.24), arrow, all.len() > 1, ButtonLook::Normal);
+        }
+        // One row per song: swatch, title, then this run's grade and score,
+        // or the song's stars (or the stars it still needs).
+        for (i, &s) in list.iter().enumerate() {
+            let s = &self.songs[s];
+            let y = 0.265 - 0.065 * i as f32;
+            let open = progress::song_unlocked(p, s);
+            l.fill(Rect::new(-0.58, y - 3.5 * ui::SMALL_PX, 0.04, 0.04), if open { s.accent } else { [0.2, 0.2, 0.25] }, 1.0);
+            let played = run.and_then(|r| r.played.get(i));
+            let dim = !open || (run.is_some() && played.is_none());
+            l.label(s.title.to_uppercase(), -0.53, y, ui::SMALL_PX, Align::Left, if dim { ui::DIM } else { ui::TEXT });
+            let (text, col) = match played {
+                Some((g, score)) => (format!("{} {score}", g.label()), if *g == Grade::F { ui::WARN } else { ui::GOLD }),
+                None if !open => (format!("@{} *", s.unlock_stars.saturating_sub(p.total_stars())), ui::WARN),
+                None if run.is_some() => ("-".into(), ui::DIM),
+                None => (format!("*{}", p.song_stars(s.id)), ui::GOLD),
+            };
+            l.label(text, 0.61, y, ui::SMALL_PX, Align::Right, col);
+        }
+        let sum = match run {
+            Some(r) => {
+                let best = if r.new_best { "  NEW BEST!" } else { "" };
+                format!("{}/{}  {}{best}", r.cleared(), r.songs.len(), r.score())
+            }
+            None => mmss(list.iter().map(|&s| self.songs[s].secs).sum()),
+        };
+        l.label(sum, 0.0, -0.07, ui::BODY_PX, Align::Centre, if run.is_some() { ui::GOLD } else { ui::DIM });
+        let key = self.tour_key(self.tour);
+        for (i, d) in Difficulty::ALL.into_iter().enumerate() {
+            let x = -0.5625 + 0.375 * i as f32;
+            let open = self.tour_open(list, d);
+            let look = if d == self.difficulty { ButtonLook::Selected } else { ButtonLook::Normal };
+            l.chip(Act::Diff(d), Rect::new(x, -0.20, 0.355, 0.09), Icon::Bars(i as u8 + 1), diff_label(d), open, look);
+            match p.tour_best(&key, d) {
+                Some(b) => {
+                    let aa = if b.assist { " AA" } else { "" };
+                    let col = if b.cleared as usize == list.len() { ui::GOLD } else { ui::TEXT };
+                    l.label(format!("{}/{}{aa}", b.cleared, list.len()), x, -0.257, ui::SMALL_PX, Align::Centre, col);
+                    l.label(format!("{}", b.score), x, -0.314, ui::SMALL_PX, Align::Centre, ui::DIM);
+                }
+                None if d == Difficulty::Expert && !open && self.tour_open(list, Difficulty::Hard) => {
+                    l.label("@ HARD", x, -0.257, ui::SMALL_PX, Align::Centre, ui::DIM)
+                }
+                None => l.label("-", x, -0.257, ui::SMALL_PX, Align::Centre, ui::DIM),
+            }
+        }
+        let can = self.tour_open(list, self.difficulty);
+        l.icon_button(Act::StartTour, Rect::new(0.545, -0.43, 0.47, 0.11), Icon::Play, "PLAY", can, ButtonLook::Primary);
+        l.icon_button(Act::Back, Rect::new(-0.62, -0.445, 0.26, 0.08), Icon::Back, "BACK", true, ButtonLook::Normal);
+        l
+    }
+
+    /// Results buttons inside a tour: no RETRY (one life), NEXT while songs
+    /// are left, else on to the tour's totals.
+    pub(super) fn tour_results_buttons(&self, l: &mut Layout<Act>) {
+        let last = if self.tour_active() {
+            l.icon_button(Act::EndTour, Rect::new(-0.56, -0.51, 0.42, 0.1), Icon::Quit, "QUIT", true, ButtonLook::Normal);
+            (Act::NextTourSong, Icon::Play, "NEXT")
+        } else {
+            (Act::EndTour, Icon::Tour, "TOUR")
+        };
+        if self.replay_ready {
+            l.icon_button(Act::WatchReplay, Rect::new(-0.10, -0.51, 0.42, 0.1), Icon::Replay, "REPLAY", true, ButtonLook::Normal);
+        }
+        l.icon_button(last.0, Rect::new(0.46, -0.51, 0.62, 0.1), last.1, last.2, true, ButtonLook::Primary);
+    }
+}

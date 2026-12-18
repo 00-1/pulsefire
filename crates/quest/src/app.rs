@@ -774,7 +774,7 @@ impl App {
 
     pub fn foreground(&mut self, host: &mut dyn Host) {
         let song = match self.fe.screen() {
-            Screen::SongSelect => self.fe.preview(),
+            Screen::SongSelect | Screen::Tour => self.fe.preview(),
             Screen::Results => self.fe.result().map(|(r, _)| r.song),
             _ => return,
         };
@@ -1385,7 +1385,7 @@ impl App {
             }
         }
         if let Some(i) = self.want_preview {
-            if self.bank.get(i).is_some() && self.fe.screen() == Screen::SongSelect && self.run.is_none() {
+            if self.bank.get(i).is_some() && matches!(self.fe.screen(), Screen::SongSelect | Screen::Tour) && self.run.is_none() {
                 self.command(Command::Preview(Some(i)), host, head);
             }
         }

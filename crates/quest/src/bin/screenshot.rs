@@ -161,6 +161,20 @@ fn app_screens(cam: &mut Camera, out: &Path) {
     d.idle(S / 4);
     d.press(Act::ToSongSelect);
 
+    // TOUR screen over its first song's arena, then back to song select.
+    let song = d.app.fe.selected_song();
+    d.press(Act::Back);
+    d.press(Act::Tour);
+    d.idle(S / 2);
+    cam.app(&d, out, "app-tour", Screen::Tour);
+    d.press(Act::Back);
+    d.press(Act::Play);
+    d.idle(1);
+    while d.app.fe.selected_song() != song {
+        d.press(Act::NextSong);
+        d.idle(1);
+    }
+
     // Section practice: DROP 1 looped; after one pass the LOOP 2 marker
     // and the first pass's accuracy sit above the score.
     let drop = d.app.fe.sections(d.app.fe.selected_song()).iter().position(|x| x.label == "DROP 1").expect("a DROP 1");

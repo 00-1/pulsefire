@@ -273,12 +273,24 @@ Song select's MOD chip cycles one optional twist for the next run:
 * RETRY and RESTART keep the modifier. The tutorial never takes one. AUTO shows MIRROR and FADE.
 * Profile line: `medal <song> <difficulty> <bits>` (1 MIRROR, 2 FADE, 4 1 LIFE). Older builds keep it untouched.
 
+### Tour
+
+TOUR on the title plays a fixed set of songs back to back on one difficulty (`game/src/menu/tour.rs`).
+
+* The setlist without the tutorial, in unlock order, is cut into tours of four songs. A single left-over song joins the tour before it.
+* A tour opens when all its songs are unlocked. Expert needs Expert open on each of them.
+* One try per song: RESTART and RETRY are off, No-Fail and practice tempo do not apply, and a failed song ends the tour. Each song starts at the normal 60 health.
+* Every song still sets its own record, stars and replay.
+* The best per tour and difficulty ranks by songs cleared, then by total score (points from a failed song count). It is stored after every song. An assisted run is marked AA and never replaces a plain one.
+* The tour screen shows songs, stars and bests; after a tour it shows each song's grade and score with the total.
+
 ### Saving
 
 `profile.json` lives in the app's internal storage. It is versioned with a `schema` field and written atomically (write to a temp file, fsync, rename), only on the results screen and on settings exit. It holds:
 
 * settings and calibration offsets;
 * per (song, difficulty, chart hash): best score, best accuracy, best grade, FC flag, NF flag, play count and stars;
+* tour bests, keyed by (song ids, difficulty), so a changed setlist starts fresh;
 * unlock flags and total stars;
 * tutorial completion.
 
