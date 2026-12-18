@@ -273,7 +273,15 @@ impl FrontEnd {
         }
     }
 
-    fn preview(&self) -> Option<usize> {
+    /// Discard an interrupted timing sample set. Returning to the title
+    /// also persists any offset already accepted in the previous step.
+    pub fn interrupt_calibration(&mut self, cmds: &mut Vec<Command>) {
+        if self.calibration_running() {
+            self.activate_quiet(Act::Back, cmds);
+        }
+    }
+
+    pub fn preview(&self) -> Option<usize> {
         progress::song_unlocked(&self.profile, &self.songs[self.song]).then_some(self.song)
     }
 

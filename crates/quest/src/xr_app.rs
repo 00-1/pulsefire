@@ -289,7 +289,7 @@ unsafe fn run_vulkan(
         let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, hands: &hands, profile_path: &profile_path, refresh_ext: avail.fb_display_refresh_rate };
         game.apply_settings(&mut host);
     }
-    let mut was_focused = false;
+    let mut suspended = false;
     // Set by Android pause, XR focus loss or audio loss; consumed on the next frame.
     let mut pending_pause = false;
 
@@ -332,10 +332,12 @@ unsafe fn run_vulkan(
                         }
                         xr::SessionState::FOCUSED => focused = true,
                         xr::SessionState::VISIBLE => {
+                            pending_pause |= focused;
                             focused = false;
                             hands.gates = Default::default();
                         }
                         xr::SessionState::STOPPING => {
+                            pending_pause = true;
                             session.end().map_err(xe("session end"))?;
                             hands.gates = Default::default();
                             game.perf.gap();
@@ -354,6 +356,20 @@ unsafe fn run_vulkan(
                 _ => {}
             }
         }
+        if running && audio.as_ref().is_some_and(|a| a.disconnected()) {
+            log::warn!("audio stream disconnected; reopening");
+            pending_pause = true;
+            drop(audio.take());
+            audio = AudioOut::open().map_err(|e| log::error!("audio reopen failed: {e}")).ok();
+            let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, hands: &hands, profile_path: &profile_path, refresh_ext: avail.fb_display_refresh_rate };
+            game.apply_settings(&mut host);
+        }
+        if std::mem::take(&mut pending_pause) {
+            let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, hands: &hands, profile_path: &profile_path, refresh_ext: avail.fb_display_refresh_rate };
+            hands.gates = Default::default();
+            game.suspend(&mut host);
+            suspended = true;
+        }
         if !running {
             continue;
         }
@@ -366,20 +382,6 @@ unsafe fn run_vulkan(
         if offset_at.elapsed() >= Duration::from_secs(1) {
             offset_at = Instant::now();
             xr_to_mono = xr_mono_offset(instance).or(xr_to_mono);
-        }
-        if focused != was_focused {
-            pending_pause |= !focused;
-            was_focused = focused;
-        }
-        if audio.as_ref().is_some_and(|a| a.disconnected()) {
-            log::warn!("audio stream disconnected; reopening");
-            pending_pause = true;
-            drop(audio.take());
-            audio = AudioOut::open().map_err(|e| log::error!("audio reopen failed: {e}")).ok();
-        }
-        if std::mem::take(&mut pending_pause) {
-            let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, hands: &hands, profile_path: &profile_path, refresh_ext: avail.fb_display_refresh_rate };
-            game.pause(&mut host);
         }
         let off = xr_to_mono.unwrap_or(0);
         let now_ns = audio_out::mono_now_ns();
@@ -461,7 +463,19 @@ unsafe fn run_vulkan(
                 clock,
             };
             let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, hands: &hands, profile_path: &profile_path, refresh_ext: avail.fb_display_refresh_rate };
-            game.frame(&input, &mut host, &mut scene);
+            if !views_ok || !fs.should_render {
+                hands.gates = Default::default();
+                if !suspended {
+                    game.suspend(&mut host);
+                    suspended = true;
+                }
+            } else {
+                if suspended && focused && resumed && !quit {
+                    game.foreground(&mut host);
+                    suspended = false;
+                }
+                game.frame(&input, &mut host, &mut scene);
+            }
         }
 
         if !fs.should_render {

@@ -160,6 +160,22 @@ impl App {
         i64::from(ms) * i64::from(self.rate) / 1000
     }
 
+    pub fn suspend(&mut self, host: &mut dyn Host) {
+        self.pause(host);
+        self.fe.interrupt_calibration(&mut self.cmds);
+        self.run_commands(host, [0.0, 1.6, 0.0]);
+        self.preview = None;
+        // Also cover preview loops and the fail sweep. Resume reloads
+        // gameplay from paused_frame, independent of the stopped deck.
+        host.post(Request { events: None, start: 0, playing: false, loop_from: None });
+    }
+
+    pub fn foreground(&mut self, host: &mut dyn Host) {
+        if self.fe.screen() == Screen::SongSelect {
+            self.command(Command::Preview(self.fe.preview()), host, [0.0, 1.6, 0.0]);
+        }
+    }
+
     /// Host: focus lost or the Android activity paused.
     pub fn pause(&mut self, host: &mut dyn Host) {
         if self.fe.screen() != Screen::Playing {
@@ -307,7 +323,7 @@ impl App {
                 let frame = match (r.paused_frame, input.clock.filter(|(_, g)| *g == r.gen)) {
                     (Some(p), _) => p,
                     (None, Some((anc, _))) => anc.song_frame(input.display_ns) - visual_off,
-                    (None, None) => -COUNT_IN_BEATS * r.prep.beat_frames(self.rate),
+                    (None, None) => r.last_frame,
                 };
                 let beat = r.prep.tempo.beat_at_seconds(frame as f64 / f64::from(self.rate));
                 r.play.build_scene(frame, input.t, beat, &input.hands, scene);
@@ -734,6 +750,32 @@ mod tests {
         let (r, _) = rig.app.fe.result().unwrap();
         assert!(r.counts[0] > 10 && r.counts[3] == 0, "perfect play on the audio clock: {:?}", r.counts);
         assert!(rig.host.cues.iter().any(|c| matches!(c, Cue::Sfx(s) if s.sfx == Sfx::HitPerfect)));
+    }
+
+    #[test]
+    fn interruption_stops_preview_and_discards_partial_calibration() {
+        use pulsefire_game::Act;
+        let mut rig = Rig::new();
+        rig.app.bank.wait(1);
+        rig.press(Act::Play);
+        rig.step(&[], None, false);
+        assert!(rig.host.deck.mixer.playing());
+        rig.app.suspend(&mut rig.host);
+        rig.step(&[], None, false);
+        assert!(!rig.host.deck.mixer.playing());
+        rig.app.foreground(&mut rig.host);
+        rig.step(&[], None, false);
+        assert!(rig.host.deck.mixer.playing());
+
+        let mut rig = Rig::new();
+        rig.press(Act::Calibrate);
+        rig.press(Act::CalStart);
+        assert!(rig.app.fe.calibration_running());
+        rig.app.suspend(&mut rig.host);
+        rig.step(&[], None, false);
+        assert_eq!(rig.app.screen(), Screen::Title);
+        assert!(rig.app.cal_gen.is_none());
+        assert!(!rig.host.deck.mixer.playing());
     }
 
     #[test]
