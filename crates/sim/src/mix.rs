@@ -211,11 +211,13 @@ impl Meter {
     }
 }
 
-/// Feedback sounds at the gains the game uses (game.rs / app.rs).
-const FEEDBACK: [(&str, Sfx, f32); 6] = [
+/// Feedback sounds at the gains the game uses (quest game.rs / app.rs; HIT
+/// VOLUME at its 100% default). Keep in step with those call sites.
+const FEEDBACK: [(&str, Sfx, f32); 7] = [
     ("perfect", Sfx::HitPerfect, 0.7),
     ("perfect pip", Sfx::HitPerfect, 0.5),
-    ("great/good", Sfx::HitGood, 0.7),
+    ("great", Sfx::HitGreat, 0.7),
+    ("good", Sfx::HitGood, 0.7 * 0.631),
     ("shot", Sfx::Shot, 0.55),
     ("miss", Sfx::Miss, 0.35),
     ("hold tick", Sfx::HoldTick, 0.5),
