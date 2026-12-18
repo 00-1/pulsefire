@@ -254,6 +254,14 @@ impl Mixer {
         self.delay.clear();
     }
 
+    /// Move the cursor like a DAW loop: sounding voices and the echo ring on
+    /// across the jump instead of being cut (preview wraps). Use `seek` for
+    /// pause rewinds and song changes, where tails must stop.
+    pub fn wrap(&mut self, frame: i64) {
+        self.frame = frame;
+        self.next = self.events.partition_point(|e| e.frame < frame);
+    }
+
     pub fn set_playing(&mut self, p: bool) {
         self.playing = p;
     }

@@ -222,7 +222,9 @@ impl Deck {
                 }
                 let (before, after) = remaining.split_at_mut(frames * 2);
                 self.mixer.render(before);
-                self.mixer.seek(start);
+                // Tails ring through the wrap: a seek would cut every voice
+                // and the echo mid-sample (a click each repeat).
+                self.mixer.wrap(start);
                 self.mark();
                 remaining = after;
             }
@@ -318,6 +320,25 @@ mod tests {
             d.render(&mut buf);
         }
         assert!(!d.mixer.playing(), "song stops at its end");
+    }
+
+    #[test]
+    fn preview_wrap_lets_tails_ring_instead_of_cutting_them() {
+        let (mut d, t) = deck();
+        // One long pad note at frame 0; the loop wraps to -200, so the
+        // first 200 frames after each wrap have no new note.
+        let pad: Arc<[FrameEvent]> = vec![FrameEvent { frame: 0, patch: Patch::Instr(Instr::Pad), freq: 220.0, vel: 0.8, gate: 2.0, pan: 0.0, var: 0.0 }].into();
+        t.post(Request { events: Some(pad), start: -200, playing: true, loop_end: Some(24_000), delay_secs: None });
+        // 0.5 s: past the pad's 0.35 s attack; the buffer ends exactly at the wrap.
+        let mut buf = vec![0.0f32; 2 * 24_200];
+        d.render(&mut buf);
+        let mut after = vec![0.0f32; 2 * 150];
+        d.render(&mut after);
+        assert!(d.mixer.frame() < 0, "wrapped: {}", d.mixer.frame());
+        let rms = (after.iter().map(|s| s * s).sum::<f32>() / after.len() as f32).sqrt();
+        assert!(rms > 1e-3, "the pad still sounds after the wrap: rms {rms}");
+        let last = buf[buf.len() - 2];
+        assert!((after[0] - last).abs() < 0.05, "no step at the wrap: {last} -> {}", after[0]);
     }
 
     #[test]
