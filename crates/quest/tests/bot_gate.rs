@@ -150,3 +150,119 @@ fn steady_human_bot_full_combos_easy_and_normal_and_keeps_holds() {
     });
     assert!(failures.is_empty(), "charts a steady human cannot clear cleanly:\n{}", failures.join("\n"));
 }
+
+/// Section practice wraps (GAME_DESIGN §10) replace the run's `Play` on the
+/// XR thread (`App::frame`). For every song's densest Expert section, loop
+/// it with the perfect bot and compare the wrap frames' `App::frame` time
+/// with the steady frames of the same run; also time `Play::with_arena` +
+/// drop alone for the section and the whole chart. Runner times, not Quest:
+/// the log is for comparison; the gate is a wrap no slower than the
+/// steady p99 plus 1 ms (a 120 Hz frame is 8.33 ms).
+#[test]
+fn section_wraps_cost_no_more_than_a_steady_frame() {
+    use pulsefire::game::Play;
+    use pulsefire::songbank::Prepared;
+    use pulsefire_core::judge::Arena;
+    use pulsefire_game::practice;
+    const RATE: u32 = 48_000;
+    let mut p = open_profile();
+    let mut d0 = Driver::new(Profile::default());
+    d0.idle(2);
+    let songs: Vec<(usize, &'static str)> = d0.app.fe.songs.iter().enumerate().filter(|(_, s)| !s.tutorial).map(|(i, s)| (i, s.id)).collect();
+    drop(d0);
+    for &(_, id) in &songs {
+        p.records.push((
+            id.to_string(),
+            Record { difficulty: Difficulty::Hard, chart_hash: 0, score: 1, acc_bp: 9_000, grade: Grade::A, full_combo: false, no_fail: false, plays: 1, stars: 0 },
+        ));
+    }
+    let mut d = Driver::new(p);
+    d.idle(5);
+    d.press(Act::Play);
+    assert_eq!(d.screen(), Screen::SongSelect);
+    let mut failures = Vec::new();
+    for &(idx, id) in &songs {
+        let spec = pulsefire_audio::song::find(id).expect("catalogue song");
+        let prep = Prepared::build(spec, RATE);
+        let full = prep.chart(Difficulty::Expert);
+        let secs = d.app.fe.sections(idx);
+        let (si, sec) = secs
+            .iter()
+            .enumerate()
+            .max_by_key(|(_, s)| practice::section_chart(full, s).notes.len())
+            .map(|(i, s)| (i, s.clone()))
+            .expect("sections");
+        let chart = practice::section_chart(full, &sec);
+        // Play construction + drop alone (best of 20: allocation and hashing, no cache noise).
+        let build = |c: &pulsefire_core::chart::Chart| {
+            (0..20)
+                .map(|_| {
+                    let t0 = std::time::Instant::now();
+                    drop(std::hint::black_box(Play::with_arena(c, RATE, Arena::default())));
+                    t0.elapsed().as_nanos() as u64
+                })
+                .min()
+                .unwrap()
+        };
+        let (b_sec, b_full) = (build(&chart), build(full));
+
+        let mut guard = 0;
+        while d.app.fe.selected_song() != idx {
+            d.press(Act::NextSong);
+            guard += 1;
+            assert!(guard < 32, "could not select {id}");
+        }
+        d.press(Act::Diff(Difficulty::Expert));
+        for _ in 0..=si {
+            d.press(Act::Section);
+        }
+        d.press(Act::Start);
+        let (mut steady, mut wraps) = (Vec::new(), Vec::new());
+        let mut last = d.app.running().map(|r| r.2).unwrap_or(0);
+        // Until two wraps (at most two minutes).
+        for _ in 0..S * 120 {
+            d.bot_step();
+            let Some((_, _, now)) = d.app.running() else { break };
+            if now < last - i64::from(RATE) {
+                wraps.push(d.frame_ns);
+            } else {
+                steady.push(d.frame_ns);
+            }
+            last = now;
+            if wraps.len() >= 2 {
+                break;
+            }
+        }
+        steady.sort_unstable();
+        let pct = |q: f64| steady[((steady.len() - 1) as f64 * q) as usize];
+        let (p50, p99, max) = (pct(0.5), pct(0.99), *steady.last().unwrap());
+        let wmax = wraps.iter().copied().max().unwrap_or(0);
+        let line = format!(
+            "{id} Expert {} ({} notes): frame p50 {:.3} p99 {:.3} max {:.3} ms; wraps {:?} ms; Play build+drop section {:.3} ms, whole chart ({} notes) {:.3} ms",
+            sec.label,
+            chart.notes.len(),
+            p50 as f64 / 1e6,
+            p99 as f64 / 1e6,
+            max as f64 / 1e6,
+            wraps.iter().map(|w| (*w as f64 / 1e4).round() / 100.0).collect::<Vec<_>>(),
+            b_sec as f64 / 1e6,
+            full.notes.len(),
+            b_full as f64 / 1e6
+        );
+        println!("{line}");
+        if wraps.len() < 2 {
+            failures.push(format!("{line}: saw {} wraps", wraps.len()));
+        } else if wraps.iter().filter(|&&w| w > p99 + 1_000_000).count() > 1 {
+            // One slow wrap can be scheduler noise; both slow is the wrap.
+            failures.push(format!("{line}: wraps cost more than a steady p99 frame + 1 ms"));
+        }
+        d.app.pause(&mut d.host);
+        d.press(Act::QuitSong);
+        assert_eq!(d.screen(), Screen::SongSelect, "back to song select after {id}");
+        // Back to the whole song for the next one.
+        while d.app.fe.selected_section().is_some() {
+            d.press(Act::Section);
+        }
+    }
+    assert!(failures.is_empty(), "section wraps:\n{}", failures.join("\n"));
+}

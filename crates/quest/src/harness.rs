@@ -143,6 +143,8 @@ pub struct Driver {
     /// Targets the bot already shot at in the current play (gen, last frame).
     fired: Vec<bool>,
     fired_run: (u32, i64),
+    /// Wall time of the latest `App::frame` call, ns (frame-cost tests).
+    pub frame_ns: u64,
 }
 
 impl Driver {
@@ -165,6 +167,7 @@ impl Driver {
             style: BotStyle::default(),
             fired: Vec::new(),
             fired_run: (u32::MAX, i64::MIN),
+            frame_ns: 0,
         }
     }
 
@@ -206,7 +209,9 @@ impl Driver {
             clock,
             ..Default::default()
         };
+        let t0 = std::time::Instant::now();
         self.app.frame(&input, &mut self.host, &mut self.scene);
+        self.frame_ns = t0.elapsed().as_nanos() as u64;
     }
 
     /// One display frame of audio and time with no app frame (the game is
