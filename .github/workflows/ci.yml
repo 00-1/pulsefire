@@ -7,7 +7,8 @@ permissions:
   contents: read
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # Let a running build finish; only the newest pending run is kept.
+  cancel-in-progress: false
 jobs:
   desktop:
     name: Linux tests + simulation
