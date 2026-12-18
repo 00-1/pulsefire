@@ -44,6 +44,7 @@
 ## In progress
 - [ ] Claude worker 5 2026-12-18 — Section wrap edge mapping (review claude-w2 15:30 #3): map each trigger edge with `origin_at` of its own presented frame, not the frame's `now` origin, so a shot just before a loop wrap is not judged in the new pass's count-in (today: at most a Stray on a No-Fail pass).
 - [ ] Claude worker 3 2026-12-18 — Frame loop allocations (responsiveness): the soak shows ~1.2 allocations per `App::frame` in steady play (p99 5) and one frame with 699 (likely `Play` build on start/restart/section wrap). Find the steady per-frame sources (outcome/cue/particle Vecs, format! in HUD text?) and reuse buffers; then gate the soak on steady-play p99 = 0. Consider building the next section pass's `Play` ahead of the wrap.
+- [ ] Astra 2026-12-18 15:00 — Section wrap edge mapping (worker 2 review #3), research and isolate trigger edges by pass.
 - [ ] Claude worker 1 2026-12-18 — Screenshot follow-ups: practice-tempo song select, the perf HUD on (feed `app.perf` in the Driver), seated mode and each HAND COLOURS set.
 - [ ] Claude worker 1 2026-12-18 — Count-in clicks + shrinking ring (GAME_DESIGN §10) on song start and resume.
 ## Done
