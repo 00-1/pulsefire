@@ -31,7 +31,6 @@ pub enum Key {
     DominantHand,
     Seated,
     ShowMs,
-    HitSounds,
     ReduceMotion,
     PerfHud,
     TracerColour,
@@ -43,22 +42,28 @@ pub enum Key {
     Arena,
     /// Target shell style (index into [`SHELLS`]).
     Shell,
+    /// Gain of hit/hold-tick/milestone sounds (%); 0 is OFF. Replaces the
+    /// older HIT SOUNDS toggle (`hit_sounds 0` loads as 0 %).
+    HitVolume,
+    /// Draw the arena floor grid (GAME_DESIGN §7 Comfort).
+    FloorGrid,
 }
 
 impl Key {
-    pub const ALL: [Key; 18] = [
+    pub const ALL: [Key; 19] = [
         Key::InputOffset,
         Key::VisualOffset,
         Key::Haptics,
         Key::MusicVolume,
         Key::SfxVolume,
-        Key::HitSounds,
+        Key::HitVolume,
         Key::ApproachSpeed,
         Key::Brightness,
         Key::ShowMs,
         Key::DominantHand,
         Key::Seated,
         Key::ReduceMotion,
+        Key::FloorGrid,
         Key::PerfHud,
         Key::TracerColour,
         Key::RefreshRate,
@@ -78,7 +83,6 @@ impl Key {
             Key::DominantHand => "dominant_hand",
             Key::Seated => "seated",
             Key::ShowMs => "show_ms",
-            Key::HitSounds => "hit_sounds",
             Key::ReduceMotion => "reduce_motion",
             Key::PerfHud => "perf_hud",
             Key::TracerColour => "tracer_colour",
@@ -86,6 +90,8 @@ impl Key {
             Key::HandColours => "hand_colours",
             Key::Arena => "arena",
             Key::Shell => "shell",
+            Key::HitVolume => "hit_pct",
+            Key::FloorGrid => "floor_grid",
         }
     }
     pub fn label(self) -> &'static str {
@@ -100,7 +106,6 @@ impl Key {
             Key::DominantHand => "DOMINANT HAND",
             Key::Seated => "SEATED MODE",
             Key::ShowMs => "EARLY/LATE MS",
-            Key::HitSounds => "HIT SOUNDS",
             Key::ReduceMotion => "REDUCE MOTION",
             Key::PerfHud => "PERFORMANCE HUD",
             Key::TracerColour => "TRACER COLOUR",
@@ -108,6 +113,8 @@ impl Key {
             Key::HandColours => "HAND COLOURS",
             Key::Arena => "ARENA",
             Key::Shell => "SHELL",
+            Key::HitVolume => "HIT VOLUME",
+            Key::FloorGrid => "FLOOR GRID",
         }
     }
     /// (min, max, step, default). Booleans are 0/1; the hand is 0 left, 1 right.
@@ -121,13 +128,15 @@ impl Key {
             Key::Brightness => (70, 130, 10, 100),
             Key::DominantHand => (0, 1, 1, 1),
             Key::Seated | Key::ReduceMotion | Key::PerfHud => (0, 1, 1, 0),
-            Key::ShowMs | Key::HitSounds => (0, 1, 1, 1),
+            Key::ShowMs => (0, 1, 1, 1),
             Key::TracerColour => (0, TRACER_COLOURS.len() as i32 - 1, 1, 0),
             // 90 Hz default; 120 Hz trades GPU headroom for ~2.8 ms less frame latency.
             Key::RefreshRate => (90, 120, 30, 90),
             Key::HandColours => (0, HAND_COLOURS.len() as i32 - 1, 1, 0),
             Key::Arena => (0, ARENAS.len() as i32 - 1, 1, 0),
             Key::Shell => (0, SHELLS.len() as i32 - 1, 1, 0),
+            Key::HitVolume => (0, 100, 10, 100),
+            Key::FloorGrid => (0, 1, 1, 1),
         }
     }
     pub fn is_toggle(self) -> bool {
@@ -220,7 +229,8 @@ impl Settings {
         let v = self.get(k);
         match k {
             Key::InputOffset | Key::VisualOffset => format!("{v:+} MS"),
-            Key::Haptics | Key::MusicVolume | Key::SfxVolume | Key::Brightness => format!("{v}%"),
+            Key::HitVolume if v == 0 => "OFF".into(),
+            Key::Haptics | Key::MusicVolume | Key::SfxVolume | Key::HitVolume | Key::Brightness => format!("{v}%"),
             Key::ApproachSpeed => format!("X{}.{:02}", v / 100, v % 100),
             Key::DominantHand => (if v == 0 { "LEFT" } else { "RIGHT" }).into(),
             Key::TracerColour => TRACER_COLOURS[v as usize].0.into(),
@@ -441,6 +451,12 @@ impl Profile {
                     match Key::from_name(name) {
                         Some(k) => {
                             p.settings.set(k, v);
+                        }
+                        // Older builds' on/off toggle: OFF carries over as 0 %.
+                        None if *name == "hit_sounds" => {
+                            if v == 0 {
+                                p.settings.set(Key::HitVolume, 0);
+                            }
                         }
                         None => p.extra.push(l.to_string()),
                     }
@@ -671,6 +687,11 @@ mod tests {
         assert_eq!(Profile::parse("pulsefire-profile 1\nbest x"), Err(ProfileError::Syntax { line: 2 }));
         let p = Profile::parse("pulsefire-profile 1\nset future_knob 5\nset haptics_pct 400\n").unwrap();
         assert_eq!(p.settings.get(Key::Haptics), 100);
+        // The retired HIT SOUNDS toggle: OFF becomes HIT VOLUME 0 %, ON keeps 100 %.
+        let p = Profile::parse("pulsefire-profile 1\nset hit_sounds 0\n").unwrap();
+        assert_eq!((p.settings.get(Key::HitVolume), p.settings.display(Key::HitVolume).as_str(), p.extra.len()), (0, "OFF", 0));
+        let p = Profile::parse("pulsefire-profile 1\nset hit_sounds 1\n").unwrap();
+        assert_eq!((p.settings.get(Key::HitVolume), p.extra.len()), (100, 0));
         let p = Profile::parse("pulsefire-profile 1\nroute laser\noffsets laser 1 2\noffsets wired 999 -3\n").unwrap();
         assert_eq!((p.route, p.route_offsets(AudioRoute::Wired)), (None, Some((150, -3))));
         assert_eq!(p.route_offsets.len(), 1);

@@ -73,7 +73,7 @@ const START_TARGET_SECS: f64 = 0.5;
 /// Settings rows the Quest host applies, in screen order: page 1 is play
 /// (timing, speed, comfort, haptics, display), page 2 is look and sound
 /// (`menu::SETTINGS_ROWS` = 9 per page).
-pub const VISIBLE_SETTINGS: [Key; 17] = [
+pub const VISIBLE_SETTINGS: [Key; 18] = [
     Key::InputOffset,
     Key::VisualOffset,
     Key::ApproachSpeed,
@@ -90,7 +90,8 @@ pub const VISIBLE_SETTINGS: [Key; 17] = [
     Key::Brightness,
     Key::MusicVolume,
     Key::SfxVolume,
-    Key::HitSounds,
+    Key::HitVolume,
+    Key::FloorGrid,
 ];
 
 /// Gameplay view options from the profile settings, with song `song_id`'s
@@ -109,6 +110,7 @@ pub fn view_of(p: &Profile, song_id: &str) -> game::View {
         tracer: (tracer > 0 && pulsefire_game::progress::tracer_unlocked(p, tracer))
             .then(|| pulsefire_game::profile::TRACER_COLOURS[tracer].1),
         show_ms: s.flag(Key::ShowMs),
+        grid: s.flag(Key::FloorGrid),
         shell: pulsefire_game::progress::shell_for(p) as u8,
         ..game::View::default()
     }
@@ -1005,7 +1007,7 @@ impl App {
 
         // Feedback, scaled by settings.
         let haptic_scale = settings.get(Key::Haptics) as f32 / 100.0;
-        let hit_sounds = settings.flag(Key::HitSounds);
+        let hit_gain = settings.get(Key::HitVolume) as f32 / 100.0;
         for c in self.cues.drain(..) {
             match c {
                 Cue::Haptic { hand, amplitude, ms } => {
@@ -1013,7 +1015,12 @@ impl App {
                         host.cue(Cue::Haptic { hand, amplitude: (amplitude * haptic_scale).min(1.0), ms });
                     }
                 }
-                Cue::Sfx(cmd) if !hit_sounds && matches!(cmd.sfx, Sfx::HitPerfect | Sfx::HitGreat | Sfx::HitGood | Sfx::Milestone | Sfx::HoldTick) => {}
+                Cue::Sfx(mut cmd) if matches!(cmd.sfx, Sfx::HitPerfect | Sfx::HitGreat | Sfx::HitGood | Sfx::Milestone | Sfx::HoldTick) => {
+                    if hit_gain > 0.0 {
+                        cmd.gain *= hit_gain;
+                        host.cue(Cue::Sfx(cmd));
+                    }
+                }
                 other => host.cue(other),
             }
         }

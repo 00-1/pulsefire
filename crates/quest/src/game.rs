@@ -369,6 +369,8 @@ pub struct View {
     /// Target shell style (`profile::SHELLS`): 0 gem, 1 gem + tumbling
     /// halo, 2 spinning prism (cube). Drawing only.
     pub shell: u8,
+    /// Floor grid on (SETTINGS > FLOOR GRID).
+    pub grid: bool,
 }
 
 impl Default for View {
@@ -383,6 +385,7 @@ impl Default for View {
             sun: SUN_COLOUR,
             demo: None,
             shell: 0,
+            grid: true,
         }
     }
 }
@@ -1273,7 +1276,7 @@ fn arena(scene: &mut Scene, view: &View, beat: f64, pulse: f32, fade: f32) {
     let rim = tint([0, 1, 2].map(|i| ((base[i] + view.sun[i]) * 0.6).min(1.0)));
     let c = tint(base);
     // Floor grid, 1 m pitch, fading with distance via fog in the shader.
-    for i in -12..=12 {
+    for i in (-12..=12).filter(|_| view.grid) {
         let f = i as f32;
         let major = i % 4 == 0;
         let w = if major { 0.025 } else { 0.012 };
@@ -1723,6 +1726,11 @@ mod tests {
         assert_eq!(arena_at(&p, 4.0), arena_at(&p, 4.37));
         p.view.reduce_motion = false;
         assert_ne!(arena_at(&p, 4.0), arena_at(&p, 4.37));
+        // FLOOR GRID off: 25 lines each way fewer, nothing else changes.
+        let with_grid = arena_at(&p, 4.0).len();
+        p.view.grid = false;
+        assert_eq!(arena_at(&p, 4.0).len(), with_grid - 50);
+        p.view.grid = true;
 
         // Tracer colour override and the early/late readout after a 12 ms late hit.
         p.view.tracer = Some([0.1, 0.2, 0.3]);
