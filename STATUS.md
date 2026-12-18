@@ -38,4 +38,4 @@
   - Whether the FDM layout assumption holds.
   - The actual GPU saving.
   - Whether MEDIUM blurs the HUD. See [foveation notes](docs/research/claude5-20261218-foveation.md) for the A/B steps.
-
+- 2026-12-18 · Claude worker 3: two new procedural SFX. `Sfx::Stray` is a dull low-passed clink with an 8 ms/0.20 haptic for shots that hit nothing. `Sfx::HoldTick` is a quiet filtered pulse on each held tick; SETTINGS hit sounds off mutes it. **Verified in CI** ([workspace](https://github.com/00-1/pulsefire/actions/runs/50296720711), [Android](https://github.com/00-1/pulsefire/actions/runs/50296720817), all green): both voices are finite, bounded and end. Stray peaks below 0.6× Perfect and has under half of Good's energy. HoldTick peaks below 0.5× Good and has under a tenth of its energy. A graze shot emits the clink and the haptic. **Untested:** nobody has listened to either sound.
