@@ -58,7 +58,7 @@ Decides: the audio clock tuning (`ClockFilter::gain`, LAT_GAIN, the timestamp ag
 For each output you have (speaker, then USB-C, then Bluetooth):
 1. Connect it on the title screen. A new route should log `audio route: ...` and the title should show NEW AUDIO the first time.
 2. **CALIBRATE > CHECK.** Note AVG and HITS. For at least one output, use SETTINGS > AUDIO > CALIBRATE instead of the title: the row should name the output (or say NEW AUDIO, highlighted), and BACK or DONE should return to the AUDIO tab, not the title.
-3. Play one song all the way through.
+3. Play one song all the way through. **On Bluetooth, look at the closing rings:** they should close on the beat you hear, not before it. The calibration finish should show a large INPUT (often +150 to +250) and a VISUAL of about the same size below zero. Until 18 Dec the visual offset worked backwards, so calibrating made this worse.
 4. **NEW AUDIO stays until calibrated** (c64fa28): connect an output you have not calibrated, do not calibrate, switch away and back, then quit and relaunch on it. NEW AUDIO should show each time.
 
 Then, on headphones, mid-song:

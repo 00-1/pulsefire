@@ -1,5 +1,6 @@
 # Tasks
 ## Todo
+- [ ] **Owner on headset (Bluetooth calibration, pass B3):** after CALIBRATE on Bluetooth, do the rings close on the beat you hear? The visual offset had the wrong sign until now and both offsets were cut off too low for Bluetooth. Ranges are in `Key::range` (`game/src/profile.rs`).
 - [ ] XR runtime CI (S, Astra 22:20 review) — Verify Vulkan validation actually loads for the app device in both modes. Capture loader diagnostics and test that deliberately disabling the layer fails CI even with no VUIDs. The OpenXR layer already has a startup and teardown check.
 - [ ] Owner on headset (ENDLESS, pass D19): TOUR > `<`. Is the cut between songs clean, is the ramp (3 drops a step, `STEP` in `game/src/menu/endless.rs`) right, and is life too easy to keep on the early drops?
 - [ ] ENDLESS follow-ups (S each, after the owner has played it): a tracer or shell for clearing N drops (REWARDS); the song-select modifier (1 HAND at least) as a run option; a short flash or sweep over the arena change if the cut feels abrupt.
