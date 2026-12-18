@@ -1530,7 +1530,9 @@ impl Play {
                         _ => "MISS",
                     };
                     // ~0.25 m tall at the strike shell (about 2 degrees), rising and shrinking out.
-                    let px = 0.036 * (1.0 - 0.5 * k * k);
+                    // Nearly gone in size by the end: the text is solid, so one
+                    // only dimmed is a black word over the next target.
+                    let px = 0.036 * (1.0 - 0.85 * k * k);
                     let rise = 0.35 * (1.0 - (1.0 - k) * (1.0 - k));
                     let centre = [f.pos[0], f.pos[1] + self.judge.radius * 1.3 + rise, f.pos[2]];
                     let dim = 1.0 - k * k;
