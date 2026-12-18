@@ -195,6 +195,12 @@ const MARK_SECS: f64 = 0.4;
 const DEMO_LEAD_SECS: f32 = 0.45;
 const DEMO_SHOT_SECS: f64 = 0.4;
 const FIZZLE: [f32; 3] = [0.45, 0.45, 0.5];
+/// Judgement overlay: hit-volume ring colour, presses kept for the strip,
+/// and the strip's span before and after NOW (seconds).
+const OVERLAY_COLOUR: [f32; 3] = [0.75, 1.0, 0.75];
+const OVERLAY_SHOTS: usize = 16;
+const OVERLAY_PAST: f32 = 0.25;
+const OVERLAY_FUTURE: f32 = 0.75;
 /// Combo counter swell on milestones and red flash on a break.
 const SWELL_SECS: f64 = 0.35;
 
@@ -399,6 +405,9 @@ pub struct View {
     pub shell: u8,
     /// Floor grid on (SETTINGS > FLOOR GRID).
     pub grid: bool,
+    /// Judgement overlay (SETTINGS > JUDGE OVERLAY, GAME_DESIGN §10): judged
+    /// hit volumes as rings and the windows as a timeline strip.
+    pub overlay: bool,
 }
 
 impl Default for View {
@@ -414,6 +423,7 @@ impl Default for View {
             demo: None,
             shell: 0,
             grid: true,
+            overlay: false,
         }
     }
 }
@@ -467,6 +477,8 @@ pub struct Play {
     /// Wrong-hand demo: bit 0 the first Left target done, bit 1 the first Right.
     demo_fired: u8,
     demo_shot: Option<DemoShot>,
+    /// Song frame and hand of the latest presses (judgement overlay strip).
+    shot_marks: Vec<(i64, Hand)>,
     rate: u32,
     pub title: String,
 }
@@ -508,6 +520,7 @@ impl Play {
             milestone_key: SfxCmd::milestone_key(&chart.song),
             demo_fired: 0,
             demo_shot: None,
+            shot_marks: Vec::with_capacity(OVERLAY_SHOTS),
             rate,
             title: chart.title.clone(),
         };
@@ -559,6 +572,7 @@ impl Play {
         cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Shot, pan, gain: 0.55, variant: Sfx::shot_variant(hand as usize, frame) }));
         cues.push(Cue::Haptic { hand: hand as usize, amplitude: 0.30, ms: 10 });
         self.last_shot[hand as usize] = t;
+        self.mark_shot(frame, hand);
 
         // Cosmetic tracer: end on the nearest visible target the ray crosses.
         // The nearest shell the ray passes close to gets knocked (spring).
@@ -624,6 +638,7 @@ impl Play {
             InputKind::Press => {
                 self.was_held[h] = true;
                 self.last_press[h] = input.frame;
+                self.mark_shot(input.frame, input.hand);
                 let pan = if input.hand == Hand::Left { -0.5 } else { 0.5 };
                 cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Shot, pan, gain: 0.55, variant: Sfx::shot_variant(h, input.frame) }));
                 let ray = Ray { origin: input.ray.origin, dir: input.ray.dir.norm() };
@@ -1159,6 +1174,9 @@ impl Play {
 
         self.fx_scene(t, calm, scene);
         self.demo_shot_scene(frame, t, hands, scene);
+        if self.view.overlay {
+            self.overlay_scene(frame, scene);
+        }
 
         for (h, hp) in hands.iter().enumerate() {
             if hp.valid {
@@ -1248,6 +1266,95 @@ impl Play {
     /// Sustain beams: a tube along each upcoming or active hold's path on
     /// the strike shell, an end node, and the cursor the ray must follow.
     /// `live` (1 to 0) shrinks and dims the tubes while a failed run dissolves.
+    fn mark_shot(&mut self, frame: i64, hand: Hand) {
+        if self.shot_marks.len() >= OVERLAY_SHOTS {
+            self.shot_marks.remove(0);
+        }
+        self.shot_marks.push((frame, hand));
+    }
+
+    /// Judgement overlay (GAME_DESIGN §10 debug, SETTINGS > JUDGE OVERLAY).
+    /// Hit volumes: a ring facing the head at each unresolved target's
+    /// judged position (no shell wobble) with the radius the judge uses
+    /// (`Judge::hit_radius`: pip scale and aim assist), plus a dim ring at
+    /// the plain radius when assist widens it; the hold tube's judged radius
+    /// around an active cursor, red while an excursion runs (`out_since`).
+    /// Windows: a strip under the life bar where time runs right to left
+    /// through a NOW line; Good/Great/Perfect bands around it, the notes as
+    /// hand-coloured bars at their hit frames and the latest presses as
+    /// taller ticks at theirs, so the gap between a shot and its note is the
+    /// timing error at a glance. Drawing only.
+    fn overlay_scene(&self, frame: i64, scene: &mut Scene) {
+        let j = &self.judge;
+        let head = j.arena.head;
+        let ring = |scene: &mut Scene, p: [f32; 3], r: f32, c: [f32; 4]| {
+            let face = math::quat_look([head.x - p[0], 0.0, head.z - p[2]]);
+            let face = math::quat_mul(face, math::quat_axis_angle([0.0, 1.0, 0.0], std::f32::consts::PI));
+            // Ring mesh: outer radius 1, so the outer edge is the volume's edge.
+            scene.push(MeshId::Ring, p, [r, r, 1.0], face, c);
+        };
+        for i in j.visible_range(frame) {
+            if j.state(i) != TargetState::Pending {
+                continue;
+            }
+            let tg = j.targets()[i];
+            if tg.frame - frame > j.lead_frames(&tg) {
+                continue;
+            }
+            let p = a(j.position(&tg, frame));
+            let c = if tg.kind == NoteKind::Mine { MINE_COLOUR } else { OVERLAY_COLOUR };
+            let hit = j.hit_radius(&tg);
+            ring(scene, p, hit, [c[0], c[1], c[2], 0.8]);
+            let plain = j.radius * tg.radius_scale;
+            if hit > plain * 1.01 {
+                ring(scene, p, plain, [c[0], c[1], c[2], 0.3]);
+            }
+        }
+        for h in j.holds() {
+            if let HoldState::Active { .. } = h.state {
+                let c = if h.out_since.is_some() { MINE_COLOUR } else { OVERLAY_COLOUR };
+                ring(scene, a(j.hold_cursor(h, frame)), j.tube_hit_radius(), [c[0], c[1], c[2], 0.8]);
+            }
+        }
+
+        // Timeline strip, world-aligned like the score HUD.
+        let base = self.hud_base();
+        let w = 3.6 * HUD_K;
+        let y = base[1] - HUD_BOTTOM - 0.12;
+        let z = base[2];
+        let rate = self.rate as f32;
+        let span = OVERLAY_PAST + OVERLAY_FUTURE;
+        let now_x = base[0] - w / 2.0 + w * OVERLAY_PAST / span;
+        let x_of = |f: i64| now_x + (f - frame) as f32 / rate * w / span;
+        let half = |frames: i64| frames as f32 / rate * w / span;
+        scene.push(MeshId::Cube, [base[0], y, z - 0.01], [w, 0.14, 0.01], QUAT_ID, [0.1, 0.12, 0.2, 0.25]);
+        let win = j.windows;
+        for (frames, c) in [(win.good, [0.25, 0.3, 0.45, 0.5]), (win.great, [0.35, 0.65, 0.55, 0.6]), (win.perfect, [0.9, 0.85, 0.5, 0.8])] {
+            scene.push(MeshId::Cube, [now_x, y, z], [2.0 * half(frames), 0.1, 0.01], QUAT_ID, c);
+        }
+        scene.push(MeshId::Cube, [now_x, y, z + 0.01], [0.008, 0.16, 0.01], QUAT_ID, [1.0, 1.0, 1.0, 1.0]);
+        let past = (OVERLAY_PAST * rate) as i64;
+        let future = (OVERLAY_FUTURE * rate) as i64;
+        let ts = j.targets();
+        let from = ts.partition_point(|t| t.frame < frame - past);
+        let to = ts.partition_point(|t| t.frame <= frame + future);
+        for (k, tg) in ts[from..to].iter().enumerate() {
+            let (c, alpha) = match j.state(from + k) {
+                TargetState::Pending => (kind_colour(tg.kind, &self.view.hands), 0.9),
+                TargetState::Done(Judgement::Miss) => (MINE_COLOUR, 0.9),
+                TargetState::Done(_) => (kind_colour(tg.kind, &self.view.hands), 0.3),
+            };
+            let c = if tg.kind == NoteKind::Mine { MINE_COLOUR } else { c };
+            scene.push(MeshId::Cube, [x_of(tg.frame), y, z + 0.02], [0.03, 0.12, 0.01], QUAT_ID, [c[0], c[1], c[2], alpha]);
+        }
+        for &(f, hand) in &self.shot_marks {
+            if f >= frame - past && f <= frame + future {
+                let c = self.view.hands[hand as usize];
+                scene.push(MeshId::Cube, [x_of(f), y, z + 0.03], [0.012, 0.22, 0.01], QUAT_ID, [c[0], c[1], c[2], 1.0]);
+            }
+        }
+    }
+
     fn hold_scene(&self, frame: i64, t: f64, live: f32, scene: &mut Scene) {
         const STEPS: usize = 12;
         let approach = self.judge.approach_frames();
@@ -2318,6 +2425,74 @@ mod tests {
         let d = |g: &Instance| (0..3).map(|k| (g.pos[k] - p[k]).powi(2)).sum::<f32>();
         let g = scene.lists[MeshId::Gem as usize].iter().min_by(|x, y| d(x).total_cmp(&d(y))).unwrap();
         [g.pos[0], g.pos[1], g.pos[2]]
+    }
+
+    #[test]
+    fn judge_overlay_draws_judged_volumes_and_the_window_strip_only_when_on() {
+        // Rings at the judged radius (assist doubles notes, not mines, and adds
+        // a dim plain ring); the strip shows each press at its frame. Turning
+        // it on never changes what is judged.
+        let song = Song::generate(find("first-light").unwrap());
+        let chart = song.chart(Difficulty::Normal);
+        let hands = [HandPose { pos: [0.2, 1.3, -0.3], rot: QUAT_ID, valid: true }; 2];
+        for assist in [false, true] {
+            let mut p = Play::with_arena(&chart, RATE, Arena { assist, ..Arena::default() });
+            let i = plain(&p, 0);
+            let tg = p.judge.targets()[i];
+            let frame = tg.frame - RATE as i64 / 4;
+            let scene = |p: &Play| {
+                let mut sc = Scene::default();
+                p.build_scene(frame, 1.0, 0.0, &hands, &mut sc);
+                sc
+            };
+            let off = scene(&p);
+            p.view.overlay = true;
+            let on = scene(&p);
+            let rings = |sc: &Scene| sc.lists[MeshId::Ring as usize].iter().map(|r| r.scale[0]).collect::<Vec<_>>();
+            let added: Vec<f32> = rings(&on).into_iter().filter(|r| !rings(&off).contains(r)).collect();
+            let hit = p.judge.hit_radius(&tg);
+            let plain_r = p.judge.radius * tg.radius_scale;
+            assert!(added.iter().any(|&r| (r - hit).abs() < 1e-5), "assist {assist}: ring at the judged radius {hit}: {added:?}");
+            assert_eq!(added.iter().any(|&r| (r - plain_r).abs() < 1e-5 && assist), assist, "dim plain ring only with assist: {added:?}");
+            if assist {
+                assert!((hit - 2.0 * plain_r).abs() < 1e-5);
+            }
+            for (k, m) in [MeshId::Gem, MeshId::Spike].into_iter().enumerate() {
+                assert_eq!(off.lists[m as usize].len(), on.lists[m as usize].len(), "mesh {k}: targets drawn the same");
+            }
+            // A press 20 ms late shows as a tick 20 ms right of the note's bar.
+            let late = tg.frame + RATE as i64 * 20 / 1000;
+            let hand = if tg.kind == NoteKind::Right { Hand::Right } else { Hand::Left };
+            p.shoot(late, hand, aim_at(&p, i, late), 1.0, &mut Vec::new());
+            let mut sc = Scene::default();
+            p.build_scene(tg.frame, 1.0, 0.0, &hands, &mut sc);
+            let cubes = &sc.lists[MeshId::Cube as usize];
+            let tick = cubes.iter().find(|c| c.scale == [0.012, 0.22, 0.01]).expect("press tick");
+            let now = cubes.iter().find(|c| c.scale == [0.008, 0.16, 0.01]).expect("NOW line");
+            let per_s = 3.6 * HUD_K / (OVERLAY_PAST + OVERLAY_FUTURE);
+            assert!((tick.pos[0] - now.pos[0] - 0.020 * per_s).abs() < 2e-3, "tick {:?} now {:?}", tick.pos, now.pos);
+            assert!(now.pos[1] < p.hud_base()[1] - HUD_BOTTOM, "strip under the life bar");
+        }
+        // Same outcomes with the overlay on and off.
+        let run = |overlay: bool| {
+            let mut p = Play::new(&chart, RATE, [0.0, 1.6, 0.0]);
+            p.view.overlay = overlay;
+            let mut cues = Vec::new();
+            let mut sc = Scene::default();
+            for k in 0..p.judge.targets().len().min(12) {
+                let tg = p.judge.targets()[k];
+                if tg.kind == NoteKind::Mine {
+                    continue;
+                }
+                let hand = if tg.kind == NoteKind::Left { Hand::Left } else { Hand::Right };
+                p.shoot(tg.frame, hand, aim_at(&p, k, tg.frame), 1.0, &mut cues);
+                p.update(tg.frame + 1, 1.0, &mut cues);
+                sc.clear();
+                p.build_scene(tg.frame, 1.0, 0.0, &hands, &mut sc);
+            }
+            p.score.score
+        };
+        assert_eq!(run(false), run(true));
     }
 
     #[test]

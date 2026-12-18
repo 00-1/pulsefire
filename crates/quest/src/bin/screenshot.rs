@@ -211,6 +211,17 @@ fn app_screens(cam: &mut Camera, out: &Path) {
         }
         cam.app(&d, out, name, Screen::Playing);
     }
+    // JUDGE OVERLAY (GAME_DESIGN §10): hit-volume rings and the window strip.
+    d.app.fe.profile.settings.set(Key::HandColours, 0);
+    d.app.fe.profile.settings.set(Key::JudgeOverlay, 1);
+    d.app.pause(&mut d.host);
+    d.idle(2);
+    d.press(Act::Restart);
+    for _ in 0..S * 7 {
+        d.bot_step();
+    }
+    cam.app(&d, out, "app-judge-overlay", Screen::Playing);
+    d.app.fe.profile.settings.set(Key::JudgeOverlay, 0);
     d.app.pause(&mut d.host);
     d.idle(2);
     d.press(Act::QuitSong);

@@ -56,13 +56,16 @@ pub enum Key {
     /// Button that fires (GAME_DESIGN §7 Input), index into [`FIRE_BUTTONS`]:
     /// trigger, grip, or either.
     FireButton,
+    /// Judgement overlay (GAME_DESIGN §10 debug): judged hit volumes as
+    /// rings and the timing windows as a timeline strip. Drawing only.
+    JudgeOverlay,
 }
 
 /// FIRE choices, in setting order (0 = trigger, the default).
 pub const FIRE_BUTTONS: [&str; 3] = ["TRIGGER", "GRIP", "BOTH"];
 
 impl Key {
-    pub const ALL: [Key; 22] = [
+    pub const ALL: [Key; 23] = [
         Key::InputOffset,
         Key::VisualOffset,
         Key::Haptics,
@@ -79,6 +82,7 @@ impl Key {
         Key::FloorGrid,
         Key::RecentreOnStart,
         Key::PerfHud,
+        Key::JudgeOverlay,
         Key::TracerColour,
         Key::RefreshRate,
         Key::HandColours,
@@ -110,6 +114,7 @@ impl Key {
             Key::Assist => "aim_assist",
             Key::RecentreOnStart => "recentre_on_start",
             Key::FireButton => "fire_button",
+            Key::JudgeOverlay => "judge_overlay",
         }
     }
     pub fn label(self) -> &'static str {
@@ -136,6 +141,7 @@ impl Key {
             Key::Assist => "AIM ASSIST",
             Key::RecentreOnStart => "RECENTRE ON START",
             Key::FireButton => "FIRE",
+            Key::JudgeOverlay => "JUDGE OVERLAY",
         }
     }
     /// (min, max, step, default). Booleans are 0/1; the hand is 0 left, 1 right.
@@ -148,7 +154,7 @@ impl Key {
             Key::ApproachSpeed => (80, 130, 5, 100),
             Key::Brightness => (70, 130, 10, 100),
             Key::DominantHand => (0, 1, 1, 1),
-            Key::Seated | Key::ReduceMotion | Key::PerfHud | Key::Assist | Key::RecentreOnStart => (0, 1, 1, 0),
+            Key::Seated | Key::ReduceMotion | Key::PerfHud | Key::Assist | Key::RecentreOnStart | Key::JudgeOverlay => (0, 1, 1, 0),
             Key::ShowMs => (0, 1, 1, 1),
             Key::TracerColour => (0, TRACER_COLOURS.len() as i32 - 1, 1, 0),
             // 90 Hz default; 120 Hz trades GPU headroom for ~2.8 ms less frame latency.

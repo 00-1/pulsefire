@@ -87,7 +87,7 @@ enum StartFacing {
 /// Settings rows the Quest host applies, in row order within each tab
 /// (`menu::SettingsGroup`: INPUT, VISUAL, COMFORT, AUDIO; at most
 /// `menu::SETTINGS_ROWS` each).
-pub const VISIBLE_SETTINGS: [Key; 22] = [
+pub const VISIBLE_SETTINGS: [Key; 23] = [
     Key::InputOffset,
     Key::VisualOffset,
     Key::DominantHand,
@@ -106,6 +106,7 @@ pub const VISIBLE_SETTINGS: [Key; 22] = [
     Key::FloorGrid,
     Key::RefreshRate,
     Key::PerfHud,
+    Key::JudgeOverlay,
     Key::MusicVolume,
     Key::SfxVolume,
     Key::HitVolume,
@@ -128,6 +129,7 @@ pub fn view_of(p: &Profile, song_id: &str) -> game::View {
         tracer: (tracer > 0 && pulsefire_game::progress::tracer_unlocked(p, tracer))
             .then(|| pulsefire_game::profile::TRACER_COLOURS[tracer].1),
         show_ms: s.flag(Key::ShowMs),
+        overlay: s.flag(Key::JudgeOverlay),
         grid: s.flag(Key::FloorGrid),
         shell: pulsefire_game::progress::shell_for(p) as u8,
         ..game::View::default()

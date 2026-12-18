@@ -185,7 +185,7 @@ pub enum SettingsGroup {
     Input,
     /// Approach speed, ms numbers, brightness, colours, arena, shell.
     Visual,
-    /// Seated, recentre, motion, floor, refresh rate, performance HUD.
+    /// Seated, recentre, motion, floor, refresh rate, performance HUD, judge overlay.
     Comfort,
     /// Volumes and haptics.
     Audio,
@@ -209,7 +209,7 @@ impl SettingsGroup {
             Key::ApproachSpeed | Key::ShowMs | Key::Brightness | Key::HandColours | Key::TracerColour | Key::Arena | Key::Shell => {
                 SettingsGroup::Visual
             }
-            Key::Seated | Key::RecentreOnStart | Key::ReduceMotion | Key::FloorGrid | Key::RefreshRate | Key::PerfHud => {
+            Key::Seated | Key::RecentreOnStart | Key::ReduceMotion | Key::FloorGrid | Key::RefreshRate | Key::PerfHud | Key::JudgeOverlay => {
                 SettingsGroup::Comfort
             }
             Key::MusicVolume | Key::SfxVolume | Key::HitVolume | Key::Haptics => SettingsGroup::Audio,
