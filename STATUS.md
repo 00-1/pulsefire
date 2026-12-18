@@ -306,3 +306,5 @@
   - **Mines (GDD §2).** A dark faceted spike with a slow purple rim. They never brighten and have no timing ring.
   - **Chart preview (GDD §10).** AUTOPLAY shows the labelled lock-point grid, `AUTOPLAY bar.beat` and a metronome on every beat.
   - **Untested on a headset:** whether far targets at 30% still read, whether the mine reads as "do not shoot", and whether the preview grid and metronome are readable and audible (see TASKS).
+
+- 2026-12-18 · Astra added a song-select chip beside BPM showing the active arena base colour while preserving the song accent bar. Tests check colour and layout for every song and ARENA setting. Also moved AUTO beside BACK to clear the section best, corrected the overlay test to compare XYZ dimensions and accounted for quaternion rounding in the autoplay replay test. [Workspace CI](https://github.com/00-1/pulsefire/actions/runs/50342078053), [Foundations](https://github.com/00-1/pulsefire/actions/runs/50342077946) and [Android host tests, screenshots, APK and bot gate](https://github.com/00-1/pulsefire/actions/runs/50342078102) passed at ee040fc. Dark chip visibility and AUTO placement remain unverified on Quest.
