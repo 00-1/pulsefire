@@ -1219,7 +1219,9 @@ impl FrontEnd {
                 _ => ("NO AUDIO", ui::WARN),
             };
             l.label(head, 0.38, 0.10, ui::SMALL_PX, Align::Centre, col);
-            l.label(self.profile.route.map_or("?", route_label), 0.38, 0.03, ui::SMALL_PX, Align::Centre, ui::TEXT);
+            if let Some(r) = self.profile.route {
+                l.label(route_label(r), 0.38, 0.03, ui::SMALL_PX, Align::Centre, ui::TEXT);
+            }
             if matches!(self.audio_fault, AudioFault::Off | AudioFault::Retrying) {
                 let ready = self.audio_fault == AudioFault::Off;
                 l.button(Act::RetryAudio, Rect::new(0.38, -0.11, 0.5, 0.1), "RETRY", ready, ButtonLook::Selected);
