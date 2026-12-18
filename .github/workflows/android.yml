@@ -1,0 +1,75 @@
+name: Android APK
+on:
+  push:
+    paths: ["crates/**", "android/**", ".github/workflows/android.yml", "Cargo.*"]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  quest-host-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: crates/quest }
+      - name: Unit tests (pure modules, Linux)
+        run: cargo test --manifest-path crates/quest/Cargo.toml
+
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: aarch64-linux-android }
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: crates/quest }
+      - uses: taiki-e/install-action@v2
+        with: { tool: cargo-ndk }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: "8.14.3" }
+      - name: Pick NDK
+        run: |
+          echo "NDK: $ANDROID_NDK_LATEST_HOME"
+          echo "ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_VERSION=$(basename "$ANDROID_NDK_LATEST_HOME")" >> "$GITHUB_ENV"
+      - name: Build Rust cdylib (arm64-v8a, release)
+        run: |
+          cargo ndk --manifest-path crates/quest/Cargo.toml -t arm64-v8a --platform 32 \
+            -o android/app/src/main/jniLibs build --release
+          ls -la android/app/src/main/jniLibs/arm64-v8a
+      - name: Assemble APK
+        env:
+          PULSEFIRE_VERSION_CODE: ${{ github.run_number }}
+        run: gradle -p android --no-daemon assembleDebug
+      - name: Inspect APK
+        run: |
+          APK=android/app/build/outputs/apk/debug/app-debug.apk
+          unzip -l "$APK" | grep -E '\.so$|AndroidManifest'
+          AAPT2=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)aapt2
+          "$AAPT2" dump badging "$APK" | head -20
+          "$AAPT2" dump xmltree --file AndroidManifest.xml "$APK" > manifest.txt
+          cat manifest.txt
+          # Exactly one loader and our game library, arm64 only.
+          test "$(unzip -l "$APK" | grep -c 'lib/arm64-v8a/libopenxr_loader.so')" = 1
+          test "$(unzip -l "$APK" | grep -c 'lib/arm64-v8a/libpulsefire.so')" = 1
+          ! unzip -l "$APK" | grep -E 'lib/(armeabi-v7a|x86|x86_64)/'
+          grep -q 'uk.home.pulsefire' manifest.txt
+          grep -q 'android.app.lib_name' manifest.txt
+          # The cdylib must export the NativeActivity entry point.
+          NM=$(ls "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin/llvm-nm)
+          "$NM" -D --defined-only android/app/src/main/jniLibs/arm64-v8a/libpulsefire.so | grep -E 'ANativeActivity_onCreate|android_main'
+          cp "$APK" pulsefire-debug.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pulsefire-quest-apk
+          path: |
+            pulsefire-debug.apk
+            manifest.txt
+          retention-days: 30

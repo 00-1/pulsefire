@@ -1,0 +1,28 @@
+[package]
+name = "pulsefire-quest"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Pulsefire Quest 3 host: Android NativeActivity + OpenXR + Vulkan"
+publish = false
+
+# Standalone workspace root so this crate never collides with the repo's
+# desktop workspace while the Android build is being brought up.
+[workspace]
+
+[lib]
+name = "pulsefire"
+crate-type = ["cdylib", "rlib"]
+
+[target.'cfg(target_os = "android")'.dependencies]
+android-activity = { version = "0.6", features = ["native-activity"] }
+android_logger = "0.15"
+log = "0.4"
+openxr = { version = "0.23", default-features = false, features = ["loaded"] }
+ash = { version = "0.38", default-features = false, features = ["loaded", "std"] }
+
+[profile.release]
+debug = 1
+panic = "abort"
+lto = "thin"
+codegen-units = 1

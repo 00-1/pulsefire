@@ -1,0 +1,40 @@
+plugins {
+    id("com.android.application")
+}
+
+android {
+    namespace = "uk.home.pulsefire"
+    compileSdk = 34
+    // Native libraries (libpulsefire.so) are built by cargo-ndk into
+    // src/main/jniLibs/arm64-v8a before Gradle runs; see .github/workflows/android.yml.
+    ndkVersion = System.getenv("ANDROID_NDK_VERSION") ?: "27.2.12479018"
+
+    defaultConfig {
+        applicationId = "uk.home.pulsefire"
+        minSdk = 32
+        targetSdk = 32
+        versionCode = (System.getenv("PULSEFIRE_VERSION_CODE") ?: "1").toInt()
+        versionName = "0.1.0"
+        ndk { abiFilters += listOf("arm64-v8a") }
+    }
+
+    buildTypes {
+        getByName("debug") {
+            isDebuggable = true
+            isJniDebuggable = false
+        }
+    }
+
+    packaging {
+        jniLibs {
+            // Keep .so files uncompressed and page-aligned for fast loading.
+            useLegacyPackaging = false
+            keepDebugSymbols += "**/libpulsefire.so"
+        }
+    }
+}
+
+dependencies {
+    // Khronos standard OpenXR loader for Android (runtime-broker discovery).
+    implementation("org.khronos.openxr:openxr_loader_for_android:1.1.65")
+}

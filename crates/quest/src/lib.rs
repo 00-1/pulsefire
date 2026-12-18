@@ -1,0 +1,28 @@
+//! Pulsefire Quest host.
+//!
+//! The pure modules (`pulse`, `stats`) compile on every target and are unit
+//! tested on Linux in CI. The OpenXR/Vulkan runtime only builds for Android.
+
+pub mod pulse;
+pub mod stats;
+
+#[cfg(target_os = "android")]
+mod xr_app;
+
+#[cfg(target_os = "android")]
+#[no_mangle]
+fn android_main(app: android_activity::AndroidApp) {
+    android_logger::init_once(
+        android_logger::Config::default()
+            .with_max_level(log::LevelFilter::Info)
+            .with_tag("pulsefire"),
+    );
+    std::panic::set_hook(Box::new(|info| {
+        log::error!("panic: {info}");
+    }));
+    log::info!("pulsefire {} starting", env!("CARGO_PKG_VERSION"));
+    if let Err(e) = xr_app::run(app) {
+        log::error!("fatal: {e}");
+    }
+    log::info!("pulsefire exited");
+}
