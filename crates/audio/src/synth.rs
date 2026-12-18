@@ -70,6 +70,10 @@ pub enum Sfx {
     UiSelect,
     /// Calibration click; variant 1 = accented downbeat.
     Metronome,
+    /// Dull clink for a shot that hit nothing (quieter and darker than a hit).
+    Stray,
+    /// Quiet filtered pulse on each held hold tick.
+    HoldTick,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -233,6 +237,8 @@ impl Voice {
             Patch::Sfx(Sfx::UiMove) => 0.06,
             Patch::Sfx(Sfx::UiSelect) => 0.2,
             Patch::Sfx(Sfx::Metronome) => 0.06,
+            Patch::Sfx(Sfx::Stray) => 0.12,
+            Patch::Sfx(Sfx::HoldTick) => 0.05,
         };
         let a = (pan.clamp(-1.0, 1.0) + 1.0) * FRAC_PI_4;
         *self = Voice {
@@ -436,6 +442,18 @@ impl Voice {
                 let f = if self.var > 0.5 { 1500.0 } else { 1000.0 };
                 sine(adv(&mut self.ph[0], f, dt)) * decay(t, 0.012) * v * 0.6
             }
+            Patch::Sfx(Sfx::Stray) => {
+                // Two inharmonic partials through a low-pass: a muted "tink".
+                let f = 420.0 * (0.95 + 0.1 * self.var);
+                let a = sine(adv(&mut self.ph[0], f, dt)) + 0.5 * sine(adv(&mut self.ph[1], f * 2.31, dt));
+                let n = self.noise.next() * decay(t, 0.003) * 0.4;
+                onepole(&mut self.lp, a + n, 1400.0, dt) * decay(t, 0.03) * v * 0.2
+            }
+            Patch::Sfx(Sfx::HoldTick) => {
+                let n = onepole(&mut self.lp, self.noise.next(), 1200.0, dt);
+                let s = sine(adv(&mut self.ph[0], 880.0, dt));
+                (n * 0.6 + s * 0.4) * decay(t, 0.01) * v * 0.18
+            }
         }
     }
 
@@ -509,6 +527,8 @@ mod tests {
         Patch::Sfx(Sfx::UiMove),
         Patch::Sfx(Sfx::UiSelect),
         Patch::Sfx(Sfx::Metronome),
+        Patch::Sfx(Sfx::Stray),
+        Patch::Sfx(Sfx::HoldTick),
     ];
 
     #[test]
@@ -557,6 +577,27 @@ mod tests {
         v.render_add(&mut buf, 1.0 / 48_000.0);
         assert!((v.current_freq() - 110.0).abs() < 2.0);
         assert!(v.active);
+    }
+
+    /// Peak and energy of one SFX voice at full velocity.
+    fn sfx_level(sfx: Sfx) -> (f32, f32) {
+        let mut v = Voice::default();
+        v.start(Patch::Sfx(sfx), 0.0, 1.0, 0.0, 0.0, 0.5, 1);
+        let mut buf = vec![0.0f32; 2 * 24_000];
+        v.render_add(&mut buf, 1.0 / 48_000.0);
+        (buf.iter().fold(0.0f32, |m, s| m.max(s.abs())), buf.iter().map(|s| s * s).sum())
+    }
+
+    #[test]
+    fn stray_and_hold_tick_sit_under_the_hit_sounds() {
+        let (good_peak, good_e) = sfx_level(Sfx::HitGood);
+        let (perfect_peak, _) = sfx_level(Sfx::HitPerfect);
+        let (stray_peak, stray_e) = sfx_level(Sfx::Stray);
+        let (tick_peak, tick_e) = sfx_level(Sfx::HoldTick);
+        // GAME_DESIGN §8: a stray is a dull clink well below a hit; ticks are quiet.
+        assert!(stray_peak < 0.6 * perfect_peak && stray_e < 0.5 * good_e, "stray {stray_peak} {stray_e} vs {good_peak} {good_e}");
+        assert!(tick_peak < 0.5 * good_peak && tick_e < 0.1 * good_e, "tick {tick_peak} {tick_e}");
+        assert!(stray_peak > 0.02 && tick_peak > 0.02, "audible");
     }
 
     #[test]

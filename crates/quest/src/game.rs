@@ -508,8 +508,22 @@ impl Play {
         match (o.part, o.judgement) {
             // Held tick: a light haptic pulse only (GAME_DESIGN §8).
             (Part::Tick(_), Judgement::Perfect) => {
+                cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::HoldTick, pan, gain: 0.5, variant }));
                 if let Some(h) = o.hand {
                     cues.push(Cue::Haptic { hand: h as usize, amplitude: 0.35, ms: 8 });
+                }
+                return;
+            }
+            // A shot that hit nothing: a dull clink and a weaker buzz than a hit.
+            (_, Judgement::Stray) => {
+                let pan = match o.hand {
+                    Some(Hand::Left) => -0.5,
+                    Some(Hand::Right) => 0.5,
+                    None => pan,
+                };
+                cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Stray, pan, gain: 0.5, variant }));
+                if let Some(h) = o.hand {
+                    cues.push(Cue::Haptic { hand: h as usize, amplitude: 0.20, ms: 8 });
                 }
                 return;
             }
@@ -1252,6 +1266,8 @@ mod tests {
         p.shoot(f, hand, pose, 10.0, &mut cues);
         p.update(f, 10.0, &mut cues);
         assert_eq!(p.judge.state(i), TargetState::Pending, "a graze is not a hit");
+        assert!(cues.iter().any(|c| matches!(c, Cue::Sfx(s) if s.sfx == Sfx::Stray)), "stray clink");
+        assert!(cues.contains(&Cue::Haptic { hand: hand as usize, amplitude: 0.20, ms: 8 }));
         let hands = [HandPose::default(); 2];
         let mut scene = Scene::default();
         p.build_scene(f, 10.0, 0.0, &hands, &mut scene);

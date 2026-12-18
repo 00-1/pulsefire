@@ -412,7 +412,7 @@ impl App {
                         host.cue(Cue::Haptic { hand, amplitude: (amplitude * haptic_scale).min(1.0), ms });
                     }
                 }
-                Cue::Sfx(cmd) if !hit_sounds && matches!(cmd.sfx, Sfx::HitPerfect | Sfx::HitGood | Sfx::Milestone) => {}
+                Cue::Sfx(cmd) if !hit_sounds && matches!(cmd.sfx, Sfx::HitPerfect | Sfx::HitGood | Sfx::Milestone | Sfx::HoldTick) => {}
                 other => host.cue(other),
             }
         }
