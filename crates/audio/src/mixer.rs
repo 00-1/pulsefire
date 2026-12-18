@@ -70,7 +70,7 @@ impl Mixer {
 
     /// Install a compiled song schedule (built off the audio thread) and
     /// position the cursor at `start_frame` (negative = count-in pre-roll).
-    /// Allocation-free: the Arc is built by the caller.
+    /// Load off the callback thread. Replacing the last Arc may free the old schedule.
     pub fn load(&mut self, events: Arc<[FrameEvent]>, start_frame: i64) {
         self.events = events;
         self.seek(start_frame);
@@ -122,7 +122,9 @@ impl Mixer {
     }
 
     fn drain_sfx(&mut self) {
-        while let Some(c) = self.queue.pop() {
+        // Concurrent refills cannot extend callback work indefinitely.
+        for _ in 0..crate::queue::CAPACITY {
+            let Some(c) = self.queue.pop() else { break };
             let Some(slot) = self.sfx.iter().position(|v| !v.active) else {
                 self.stats.sfx_dropped_voices += 1;
                 self.queue.count_drop();

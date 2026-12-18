@@ -5,7 +5,7 @@
 use crate::synth::Sfx;
 use std::cell::UnsafeCell;
 use std::mem::MaybeUninit;
-use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SfxCmd {
@@ -23,10 +23,15 @@ pub struct SfxQueue {
     buf: [UnsafeCell<MaybeUninit<SfxCmd>>; CAPACITY],
     head: AtomicUsize, // next read (consumer)
     tail: AtomicUsize, // next write (producer)
+    // The safe Arc API cannot assume callers obey the SPSC topology.
+    writing: AtomicBool,
+    reading: AtomicBool,
     dropped: AtomicU32,
 }
 
-// SAFETY: slots are handed over through acquire/release on head/tail; each
+// SAFETY: each side takes an exclusive claim before accessing its cursor.
+// Release/acquire transfers cursor ownership even if a thread changes.
+// Slots are handed over through acquire/release on head/tail; each
 // slot is written only by the single producer while not visible to the
 // consumer, and read only by the single consumer after publication.
 unsafe impl Sync for SfxQueue {}
@@ -44,12 +49,18 @@ impl SfxQueue {
             buf: std::array::from_fn(|_| UnsafeCell::new(MaybeUninit::uninit())),
             head: AtomicUsize::new(0),
             tail: AtomicUsize::new(0),
+            writing: AtomicBool::new(false),
+            reading: AtomicBool::new(false),
             dropped: AtomicU32::new(0),
         }
     }
 
-    /// Producer side. Returns false (and counts a drop) when full.
+    /// Returns false and counts a drop on overflow or overlapping producers.
     pub fn push(&self, cmd: SfxCmd) -> bool {
+        let Some(_claim) = Claim::try_take(&self.writing) else {
+            self.count_drop();
+            return false;
+        };
         let tail = self.tail.load(Ordering::Relaxed);
         let head = self.head.load(Ordering::Acquire);
         if tail.wrapping_sub(head) >= CAPACITY {
@@ -62,8 +73,9 @@ impl SfxQueue {
         true
     }
 
-    /// Consumer side.
+    /// Returns None if empty or another consumer is already reading.
     pub fn pop(&self) -> Option<SfxCmd> {
+        let _claim = Claim::try_take(&self.reading)?;
         let head = self.head.load(Ordering::Relaxed);
         let tail = self.tail.load(Ordering::Acquire);
         if head == tail {
@@ -85,6 +97,23 @@ impl SfxQueue {
     }
 }
 
+// One attempt only. The audio thread must never wait for another caller.
+struct Claim<'a>(&'a AtomicBool);
+
+impl<'a> Claim<'a> {
+    fn try_take(flag: &'a AtomicBool) -> Option<Self> {
+        flag.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .ok()
+            .map(|_| Self(flag))
+    }
+}
+
+impl Drop for Claim<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -92,6 +121,20 @@ mod tests {
 
     fn cmd(v: u32) -> SfxCmd {
         SfxCmd { sfx: Sfx::Shot, pan: 0.0, gain: 1.0, variant: v }
+    }
+
+    #[test]
+    fn overlapping_callers_cannot_access_the_same_slot() {
+        let q = SfxQueue::new();
+        let writer = Claim::try_take(&q.writing).unwrap();
+        assert!(!q.push(cmd(0)));
+        assert_eq!(q.dropped(), 1);
+        drop(writer);
+        assert!(q.push(cmd(1)));
+        let reader = Claim::try_take(&q.reading).unwrap();
+        assert!(q.pop().is_none());
+        drop(reader);
+        assert_eq!(q.pop(), Some(cmd(1)));
     }
 
     #[test]
