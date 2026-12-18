@@ -1,6 +1,5 @@
 # Tasks
 ## Todo
-- [ ] XR runtime job (S, any worker): play `first` at 90 Hz too, once it has been green a few times at 20 Hz (worker 2 asked for one change at a time). Set `MONADO_SERVICE` for it in `xr-runtime.yml`; its timing limits can then match `90hz`.
 - [ ] **Owner on headset (Bluetooth calibration, pass B3):** after CALIBRATE on Bluetooth, do the rings close on the beat you hear? The visual offset had the wrong sign until now and both offsets were cut off too low for Bluetooth. Ranges are in `Key::range` (`game/src/profile.rs`).
 - [ ] Owner on headset (PLAYERS, pass D20): title > PLAYER. Does each person start fresh and come back to their own progress and calibration, and are a number and a colour enough to tell slots apart?
 - [ ] Owner on headset (ENDLESS, pass D19): TOUR > `<`. Is the cut between songs clean, is the ramp (3 drops a step, `STEP` in `game/src/menu/endless.rs`) right, and is life too easy to keep on the early drops?
@@ -130,7 +129,7 @@
 ## In progress
 - [ ] Astra 2026-12-18 23:00 — Launch stall (S, any worker): the 90 Hz session has one frame of about 220 ms (CPU) in its first seconds, then none late. Probably Mesa compiling shaders at the first draw; confirm by timing `queue_submit` and the fence wait of the first frames. If it is ours, move it before the first frame. On Quest compare the first `perf` lines after launch.
 - [ ] Claude worker 4 (lw4) 2026-12-18 23:05 — Launch stall: time the parts of the first frames, find the ~220 ms one, fix it if it is ours.
-- [ ] Claude worker 2 (lw2) 2026-12-18 23:05 — Launch stall in the 90 Hz session (one 220 ms frame); `first` session at 90 Hz; then a fresh-eyes pass over all CI screenshots (readability, polish, minimal text).
+- [ ] Claude worker 2 (lw2) 2026-12-18 23:05 — `first` session at 90 Hz; then a fresh-eyes pass over all CI screenshots (readability, polish, minimal text).
 - [ ] Claude worker 5 (lw5) 2026-12-18 22:50 — A thirteenth song in 12/8 (four beats a bar, each in three): triplet grid in the generator and charter, its chords, hook, theme and skyline.
 - [ ] Claude worker 3 (lw3) 2026-12-18 22:42 — PLAYERS: review (profiles and replays on disk), clear a slot by holding, race the crown holder's replay.
 - [ ] Claude worker 6 2026-12-18 — Review of the 16:36-16:53 commits (autoplay, judge overlay, chart preview, mines/targets, hold beam, seated recentre) and fixes.
