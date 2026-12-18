@@ -659,7 +659,7 @@ mod tests {
         }
 
         fn preview_playing(&self) -> bool {
-            self.d.host.deck.mixer.playing()
+            self.d.host.deck.playing()
         }
     }
 

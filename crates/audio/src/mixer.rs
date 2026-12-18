@@ -102,6 +102,8 @@ pub const DUCK_WINDOW_SECS: f32 = 0.03;
 pub const DUCK_GAIN: f32 = 0.5;
 /// Music is rendered in chunks of at most this many frames (send scratch size).
 pub const MAX_CHUNK: usize = 1024;
+/// Time constant of the declick tail left by a cut (`Mixer::seek`).
+const DECLICK_SECS: f32 = 0.002;
 /// Longest supported delay time, seconds.
 pub const MAX_DELAY_SECS: f32 = 2.0;
 
@@ -134,6 +136,11 @@ pub struct Mixer {
     /// Music fades from full at song frame `.0` to silence at `.1` (section
     /// loop tails); outside the span the music is untouched.
     fade: Option<(i64, i64)>,
+    /// Music bus level of the last rendered frame (L, R).
+    last: [f32; 2],
+    /// What a cut left standing on the music bus, decaying to zero so the
+    /// jump to silence (or to new material) does not click.
+    declick: [f32; 2],
     /// Total frames rendered since creation (the device stream position).
     stream: i64,
     music: Box<[Voice]>,
@@ -255,6 +262,8 @@ impl Mixer {
             frame: 0,
             playing: false,
             fade: None,
+            last: [0.0; 2],
+            declick: [0.0; 2],
             stream: 0,
             music: vec![Voice::default(); MUSIC_VOICES].into_boxed_slice(),
             sfx: vec![Voice::default(); SFX_VOICES].into_boxed_slice(),
@@ -311,7 +320,12 @@ impl Mixer {
         &self.events
     }
 
+    /// Cut to song frame `frame`: voices and echo stop at once, with a few
+    /// milliseconds of decay from the last level so the cut does not click.
     pub fn seek(&mut self, frame: i64) {
+        self.declick = self.last;
+        // The declick tail replaces the low-pass ringing out on its own.
+        self.filter.st = [[0.0; 2]; 2];
         self.frame = frame;
         self.next = self.events.partition_point(|e| e.frame < frame);
         for v in self.music.iter_mut() {
@@ -328,9 +342,6 @@ impl Mixer {
         self.next = self.events.partition_point(|e| e.frame < frame);
     }
 
-    /// Fade the music (with its echo) linearly to silence between song
-    /// frames `from` and `to`, silent at and after `to`; None = no fade.
-    /// Feedback SFX are unaffected.
     /// Per-song music level trim (linear), applied at once.
     pub fn set_trim(&mut self, g: f32) {
         self.trim = g;
@@ -340,6 +351,9 @@ impl Mixer {
         self.trim
     }
 
+    /// Fade the music (with its echo) linearly to silence between song
+    /// frames `from` and `to`, silent at and after `to`; None = no fade.
+    /// Feedback SFX are unaffected.
     pub fn set_music_fade(&mut self, span: Option<(i64, i64)>) {
         self.fade = span.filter(|(a, b)| b > a);
     }
@@ -442,6 +456,24 @@ impl Mixer {
             .min_by_key(|&i| self.sfx[i].serial)
     }
 
+    /// Adds the decaying remainder of the last cut to the music bus (before
+    /// feedback is mixed in) and remembers the level it ends on.
+    fn add_declick(&mut self, out: &mut [f32]) {
+        if self.declick != [0.0; 2] {
+            let k = (-self.dt / DECLICK_SECS).exp();
+            for fr in out.chunks_exact_mut(2) {
+                for (x, d) in fr.iter_mut().zip(self.declick.iter_mut()) {
+                    // Stop well below audibility, at the same sample for any block size.
+                    *d = if d.abs() < 1e-6 { 0.0 } else { *d * k };
+                    *x += *d;
+                }
+            }
+        }
+        if let [.., l, r] = *out {
+            self.last = [l, r];
+        }
+    }
+
     /// Render interleaved stereo into `out` (len = 2 * frames). Real-time
     /// safe: no allocation, locking or I/O.
     pub fn render(&mut self, out: &mut [f32]) {
@@ -485,6 +517,7 @@ impl Mixer {
             self.filter.process(out, self.dt);
             ramp_gain(out, &mut self.gains[0], music_target, self.music_gain * self.trim);
         }
+        self.add_declick(out);
         // Feedback rides on top, unaffected by pause and the music filter.
         // A faded voice can leave the biquad ringing. Feed it silence in
         // subsequent callbacks, for at most 20 ms (960 frames at 48 kHz).
@@ -628,6 +661,37 @@ mod tests {
         let right: f32 = buf.chunks(2).map(|f| f[1].abs()).sum();
         assert!(left > 1.0 && right < 1e-4, "hard-left pan: {left} {right}");
         assert_eq!(m.stream_frame(), 8000 + 256);
+    }
+
+    #[test]
+    fn cuts_decay_instead_of_clicking() {
+        // A held pad, plain and through the preview low-pass: seek, stop.
+        let pad = FrameEvent { frame: 0, patch: Patch::Instr(Instr::Pad), freq: 220.0, vel: 0.8, gate: 4.0, pan: 0.0, var: 0.0 };
+        for (lowpass, stop) in [(false, false), (false, true), (true, false), (true, true)] {
+            let mut m = Mixer::new(48_000, Arc::new(SfxQueue::new()));
+            if lowpass {
+                m.controls().set_music_lowpass(900.0, 0.0);
+            }
+            m.load(Arc::from(vec![pad]), 0);
+            m.set_playing(true);
+            let mut before = render_all(&mut m, 24_000, 256);
+            // Cut at a loud sample, where a hard stop would click most.
+            let peak = before[before.len() - 2 * 2_400..].chunks(2).fold(0.0f32, |p, f| p.max(f[0].abs()));
+            assert!(peak > 0.01, "the pad sounds: {peak}");
+            for _ in 0..4_800 {
+                if before[before.len() - 2].abs() > 0.7 * peak {
+                    break;
+                }
+                before.extend(render_all(&mut m, 1, 1));
+            }
+            let last = before[before.len() - 2];
+            m.seek(1_000_000);
+            m.set_playing(!stop);
+            let after = render_all(&mut m, 2_400, 64);
+            let step = after.chunks(2).map(|f| f[0]).scan(last, |p, x| Some((x - std::mem::replace(p, x)).abs())).fold(0.0f32, f32::max);
+            assert!(step < 0.02 * last.abs(), "lowpass {lowpass} stop {stop}: step {step} from {last}");
+            assert!(after[2 * 1_920..].iter().all(|&s| s == 0.0), "silent within 40 ms");
+        }
     }
 
     #[test]

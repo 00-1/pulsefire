@@ -2229,7 +2229,7 @@ mod tests {
             rig.step(&[], None, false);
         }
         assert!(rig.app.run.is_none());
-        assert!(!rig.host.deck.mixer.playing(), "silent while loading");
+        assert!(!rig.host.deck.playing(), "silent while loading");
 
         // A pause while loading holds the start until Resume.
         rig.app.pause(&mut rig.host);
@@ -2265,7 +2265,7 @@ mod tests {
         assert!(rig.app.preview.is_some(), "preview starts once its song is ready");
         assert_eq!(rig.app.want_preview, None);
         rig.step(&[], None, false);
-        assert!(rig.host.deck.mixer.playing());
+        assert!(rig.host.deck.playing());
     }
 
     impl Rig {
@@ -2335,7 +2335,7 @@ mod tests {
         }
         assert!(drew_targets);
         assert!(rig.app.verify.is_none());
-        assert!(!rig.host.deck.mixer.playing(), "check stream stopped");
+        assert!(!rig.host.deck.playing(), "check stream stopped");
         rig.step(&[], None, false);
         let l = rig.app.fe.layout();
         let shift = l.buttons.iter().find(|b| b.act == Act::CalShift).expect("check review");
@@ -2356,13 +2356,13 @@ mod tests {
         let mut rig = Rig::new();
         rig.press(Act::Play);
         rig.step(&[], None, false);
-        assert!(rig.host.deck.mixer.playing());
+        assert!(rig.host.deck.playing());
         rig.app.suspend(&mut rig.host);
         rig.step(&[], None, false);
-        assert!(!rig.host.deck.mixer.playing());
+        assert!(!rig.host.deck.playing());
         rig.app.foreground(&mut rig.host);
         rig.step(&[], None, false);
-        assert!(rig.host.deck.mixer.playing());
+        assert!(rig.host.deck.playing());
 
         let mut rig = Rig::new();
         rig.press(Act::Calibrate);
@@ -2372,7 +2372,7 @@ mod tests {
         rig.step(&[], None, false);
         assert_eq!(rig.app.screen(), Screen::Title);
         assert!(rig.app.cal_gen.is_none());
-        assert!(!rig.host.deck.mixer.playing());
+        assert!(!rig.host.deck.playing());
     }
 
     #[test]
@@ -3265,11 +3265,11 @@ mod tests {
         assert!(rig.host.replays.is_empty(), "no replay saved from practice");
         rig.app.suspend(&mut rig.host);
         rig.step(&[], None, false);
-        assert!(!rig.host.deck.mixer.playing());
+        assert!(!rig.host.deck.playing());
         rig.app.foreground(&mut rig.host);
         rig.step(&[], None, false);
         assert_eq!(rig.app.screen(), Screen::Results);
-        assert!(rig.host.deck.mixer.playing(), "results outro resumes with focus");
+        assert!(rig.host.deck.playing(), "results outro resumes with focus");
     }
 
     #[test]
