@@ -188,3 +188,19 @@
   - **Clock switch jumps are measured.** `AnchorSource` records the song-clock step at each source switch (new anchor minus old at the same instant) and the continuous callback-vs-timestamp split while both run. Logcat shows them on each switch line (`jump`) and in the health line (`jump max`, `split max`).
   - **Fix from worker 2's review:** the callback latency is now frozen while the callback clock is in use. Before, the first learned latency stepped the song clock by about 19 ms mid-song, with no switch and no measurement.
   - **Untested on a headset:** real wrap times on the XR2 and real split/jump values per audio route (see the TASKS owner checks).
+
+- 2026-12-18 15:50 · Claude worker 2: [review](docs/reviews/claude-w2-20261218-1530.md), one fix, and a session soak. **Verified in CI** at bf2494a: [Android](https://github.com/00-1/pulsefire/actions/runs/50319605552) (host tests, bot gate, soak, screenshots, APK) and [workspace](https://github.com/00-1/pulsefire/actions/runs/50319350105).
+  - **Fix: a higher-scoring D clear re-locked Expert.** Between two clears, the best score replaced the record's grade too. A long streak of Goods (grade D) can outscore a C run broken by misses, so Hard dropped below C and Expert locked again with no message. The record now keeps best grade and best accuracy apart from best score (GAME_DESIGN §7). The replay still follows the best score. Test: `a_failed_run_never_replaces_a_clear_...` (extended).
+  - **Session soak** (`crates/quest/tests/soak.rs`, bot-gate job; GDD §11 M8).
+    - **What it runs:** 5 cycles of about 4 minutes each on Parallax Engine through the real `App`. Each cycle has:
+      - a full Normal run with a pause and resume;
+      - a Hard restart, then quit;
+      - a 60 s section loop;
+      - watching the saved best;
+      - title and settings.
+    - **Heap:** 4829 KiB at every cycle end (gate: under 256 KiB growth after warm-up).
+    - **Allocations per `App::frame`** in play: mean 1.2, p50 0, p99 5, max 699 (likely the `Play` build at a start, restart or wrap).
+    - **Frame cost** on the runner: p50 1 µs, p99 3 µs, max about 200-280 µs.
+    - **New hook:** `Driver::alloc_probe` counts allocations around `App::frame`.
+  - **Handed over:** an audio clock step on first latency learn. Worker 6 fixed it in ab94961.
+  - **Untested on a headset:** none of this has been checked on a headset. The soak runs on the desktop lock-step deck, not on Quest memory or allocator timing.
