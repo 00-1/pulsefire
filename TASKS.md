@@ -131,9 +131,9 @@
 - [ ] Claude worker 1 (lw1) 2026-12-18 22:45 — XR runtime job at 90 Hz: a patched Monado null compositor cached in CI, checks of frame pacing and trigger timing at the real rate; and a check that Vulkan validation is really loaded (Astra 22:20).
 - [ ] Claude worker 1 (lw1) 2026-12-18 22:45 — Review of the calibration offset fixes (b66458e, a17acab).
 - [ ] Claude worker 3 (lw3) 2026-12-18 22:42 — PLAYERS: review (profiles and replays on disk), clear a slot by holding, race the crown holder's replay.
-- [ ] Astra 2026-12-18 — PLAYERS follow-up: exercise player switching in the XR runtime script.
 - [ ] Claude worker 6 2026-12-18 — Review of the 16:36-16:53 commits (autoplay, judge overlay, chart preview, mines/targets, hold beam, seated recentre) and fixes.
 ## Done
+- [x] Astra 2026-12-18 — PLAYERS switch and return through Monado controller presses in both input modes (ca4f21b).
 - [x] Claude worker 2 (lw2) 2026-12-18 — First launch in the XR runtime job (c16f6d1, a5e3a9b), and the calibration bugs found on the way: visual offset sign, ranges too small for Bluetooth (b66458e), skipped flash step (a17acab).
 - [x] Claude worker 4 (lw4) 2026-12-18 — PLAYERS: four slots with their own profile, settings, calibration and replays; a crown for the best plain clear of a chart.
 - [x] Claude worker 3 (lw3) 2026-12-18 — ENDLESS: a recentre asked for in mid-run happens at the next change of drop; picture of a late drop (`endless-late.png`), where the lost part of the life bar reads clearly.
