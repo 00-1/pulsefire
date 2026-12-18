@@ -12,7 +12,10 @@ use android_activity::{AndroidApp, MainEvent, PollEvent};
 use ash::vk::{self, Handle};
 use openxr as xr;
 
+use crate::audio_out::{self, AudioOut};
+use crate::beat::{self, TapStats};
 use crate::pulse;
+use pulsefire_audio::{synth::Sfx, SfxCmd};
 use crate::trigger::{Sample, Trigger};
 use crate::stats::FrameStats;
 
@@ -269,6 +272,12 @@ unsafe fn run_vulkan(
     let mut stats = FrameStats::default();
     let mut stats_at = Instant::now();
     let mut hands = hands;
+    // Audio drives the beat: visuals and tap timing read the AAudio clock.
+    let song = pulsefire_audio::song::find("first-light").unwrap_or(pulsefire_audio::song::CATALOGUE[0]);
+    let mut audio = AudioOut::start(song).map_err(|e| log::error!("audio disabled: {e}")).ok();
+    let mut taps = TapStats::default();
+    let mut xr_to_mono: Option<i64> = None;
+    let mut offset_at = Instant::now() - STATS_EVERY;
 
     'main: loop {
         // Android lifecycle: never block while the XR session is running.
@@ -336,6 +345,16 @@ unsafe fn run_vulkan(
         let fs = frame_wait.wait().map_err(xe("wait frame"))?;
         frame_stream.begin().map_err(xe("begin frame"))?;
         let t_display = fs.predicted_display_time.as_nanos();
+        if offset_at.elapsed() >= Duration::from_secs(1) {
+            offset_at = Instant::now();
+            xr_to_mono = xr_mono_offset(instance).or(xr_to_mono);
+        }
+        if audio.as_ref().is_some_and(|a| a.disconnected()) {
+            log::warn!("audio stream disconnected; reopening");
+            audio = None;
+            audio = AudioOut::start(song).map_err(|e| log::error!("audio reopen failed: {e}")).ok();
+        }
+        let anchor = audio.as_ref().and_then(|a| a.anchor());
 
 
         let mut edges = [None; 2];
@@ -350,6 +369,20 @@ unsafe fn run_vulkan(
                 }));
                 if let Some(edge) = edges[h] {
                     last_flash = last_flash.max(Some(edge));
+                    if let Some(a) = &audio {
+                        // Feedback first: the click must not wait on any judgement.
+                        let pan = if h == 0 { -0.6 } else { 0.6 };
+                        a.play(SfxCmd { sfx: Sfx::Shot, pan, gain: 0.7, variant: edge as u32 });
+                        if let (Some(anc), Some(off)) = (anchor, xr_to_mono) {
+                            let b = beat::beat_at(&anc, &a.tempo, edge + off);
+                            let err = beat::nearest_beat_error_ms(b, a.bpm);
+                            if b > -0.5 {
+                                taps.push(err);
+                                let sfx = if err.abs() <= 45.0 { Sfx::HitPerfect } else if err.abs() <= 110.0 { Sfx::HitGood } else { Sfx::Miss };
+                                a.play(SfxCmd { sfx, pan, gain: 0.6, variant: b.round() as u32 });
+                            }
+                        }
+                    }
                     let buzz = xr::HapticVibration::new()
                         .amplitude(0.6)
                         .frequency(xr::FREQUENCY_UNSPECIFIED)
@@ -373,7 +406,10 @@ unsafe fn run_vulkan(
         let sc = swapchain.as_mut().unwrap();
 
         let origin = *beat_origin.get_or_insert(t_display);
-        let phase = pulse::beat_phase(t_display, origin, BPM);
+        let phase = match (&audio, anchor, xr_to_mono) {
+            (Some(a), Some(anc), Some(off)) => beat::beat_at(&anc, &a.tempo, t_display + off).rem_euclid(1.0),
+            _ => pulse::beat_phase(t_display, origin, BPM),
+        };
         let flash_age = last_flash.map(|e| (t_display - e) as f64 / 1e9);
         let colour = pulse::clear_colour(phase, 60e9 / BPM, flash_age);
 
@@ -442,6 +478,13 @@ unsafe fn run_vulkan(
                 "frames {} mean {:.2}ms max {:.2}ms missed {} | edges {} edge->predicted display mean {:.1}ms max {:.1}ms",
                 s.frames, s.mean_ms, s.max_ms, s.missed, s.edges, s.edge_to_display_ms, s.edge_to_display_max_ms
             );
+            if let Some(a) = &audio {
+                let tap = taps
+                    .median_mad()
+                    .map(|(m, d)| format!("tap vs beat median {m:+.1}ms MAD {d:.1}ms n={}", taps.len()))
+                    .unwrap_or_else(|| "no taps".into());
+                log::info!("{} | anchor {} | xr->mono {:?} | {tap}", a.health(), anchor.is_some(), xr_to_mono);
+            }
         }
 
         frame = (frame + 1) % PIPELINE_DEPTH;
@@ -463,6 +506,18 @@ unsafe fn run_vulkan(
     device.destroy_device(None);
     vk_instance.destroy_instance(None);
     Ok(())
+}
+
+/// CLOCK_MONOTONIC minus XrTime, measured through XR_KHR_convert_timespec_time.
+/// None if the extension is unavailable (taps are then not timed).
+fn xr_mono_offset(instance: &xr::Instance) -> Option<i64> {
+    let ext = instance.exts().khr_convert_timespec_time.as_ref()?;
+    let mono = audio_out::mono_now_ns();
+    let ts = libc::timespec { tv_sec: (mono / 1_000_000_000) as _, tv_nsec: (mono % 1_000_000_000) as _ };
+    let mut out = xr::Time::from_nanos(0);
+    // SAFETY: valid instance handle and pointers; extension enabled at instance creation.
+    let r = unsafe { (ext.convert_timespec_time_to_time)(instance.as_raw(), &ts as *const _ as *const _, &mut out) };
+    (r == xr::sys::Result::SUCCESS).then(|| mono - out.as_nanos())
 }
 
 fn make_hands(instance: &xr::Instance, session: &xr::Session<xr::Vulkan>) -> Res<Hands> {

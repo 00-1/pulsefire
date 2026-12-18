@@ -14,7 +14,13 @@ publish = false
 name = "pulsefire"
 crate-type = ["cdylib", "rlib"]
 
+[dependencies]
+pulsefire-core = { path = "../core" }
+pulsefire-audio = { path = "../audio" }
+
 [target.'cfg(target_os = "android")'.dependencies]
+ndk = { version = "0.9", features = ["audio"] }
+libc = "0.2"
 android-activity = { version = "0.6", features = ["native-activity"] }
 android_logger = "0.15"
 log = "0.4"

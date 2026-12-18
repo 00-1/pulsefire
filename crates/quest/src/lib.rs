@@ -1,12 +1,15 @@
 //! Pulsefire Quest host.
 //!
-//! The pure modules (`pulse`, `stats`) compile on every target and are unit
+//! The pure modules (`beat`, `pulse`, `stats`, `trigger`) compile on every target and are unit
 //! tested on Linux in CI. The OpenXR/Vulkan runtime only builds for Android.
 
+pub mod beat;
 pub mod pulse;
 pub mod stats;
 pub mod trigger;
 
+#[cfg(target_os = "android")]
+mod audio_out;
 #[cfg(target_os = "android")]
 mod xr_app;
 
