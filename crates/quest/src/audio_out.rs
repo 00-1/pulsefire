@@ -25,10 +25,12 @@ use pulsefire_core::TempoMap;
 /// AAudio on the MMAP fast path (a mismatched rate forces a resampler).
 pub const RATE: u32 = 48_000;
 
+// Each opened stream has its own frame counter, even after a route change.
+static NEXT_EPOCH: AtomicU32 = AtomicU32::new(1);
+
 struct Shared {
     origin: AtomicI64,
-    /// Bumped by the error callback (disconnect / route change).
-    epoch: AtomicU32,
+    epoch: u32,
     disconnected: AtomicBool,
 }
 
@@ -57,7 +59,7 @@ impl AudioOut {
 
         let shared = Arc::new(Shared {
             origin: AtomicI64::new(mixer.song_origin()),
-            epoch: AtomicU32::new(0),
+            epoch: NEXT_EPOCH.fetch_add(1, Ordering::Relaxed),
             disconnected: AtomicBool::new(false),
         });
         let cb_shared = shared.clone();
@@ -86,7 +88,6 @@ impl AudioOut {
             .error_callback(Box::new(move |_s, e| {
                 // Only flag here; the game thread reopens the stream.
                 err_shared.disconnected.store(true, Ordering::Release);
-                err_shared.epoch.fetch_add(1, Ordering::AcqRel);
                 let _ = e;
             }))
             .open_stream()
@@ -109,25 +110,28 @@ impl AudioOut {
             spec.title,
             bpm
         );
-        if stream.sample_rate() != RATE as i32 {
-            log::warn!("AAudio rate {} != mixer rate {RATE}: pitch and timing will be wrong", stream.sample_rate());
+        // Validate before request_start enables the raw stereo f32 callback.
+        if stream.sample_rate() != RATE as i32
+            || stream.channel_count() != 2
+            || !matches!(stream.format(), AudioFormat::PCM_Float)
+        {
+            return Err("AAudio stream incompatible with 48 kHz stereo float mixer".into());
         }
         stream.request_start().map_err(|e| format!("AAudio start: {e:?}"))?;
         Ok(AudioOut { stream, shared, queue, tempo, bpm, title: spec.title })
     }
 
-    /// Fresh presentation anchor, or None until the stream reports a valid,
-    /// advancing timestamp (AAudio returns an error until frames are presented).
+    /// Latest positive timestamp. Callers must check advancement before scoring.
     pub fn anchor(&self) -> Option<Anchor> {
         if self.stream.state() != AudioStreamState::Started {
             return None;
         }
         let ts = self.stream.timestamp(Clockid::Monotonic).ok()?;
-        if ts.frame_position <= 0 {
+        if ts.frame_position <= 0 || self.disconnected() {
             return None;
         }
         Some(Anchor {
-            epoch: self.shared.epoch.load(Ordering::Acquire),
+            epoch: self.shared.epoch,
             frame: ts.frame_position,
             ns: ts.time_nanoseconds,
             origin: self.shared.origin.load(Ordering::Acquire),
