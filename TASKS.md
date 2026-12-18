@@ -18,7 +18,6 @@
 - [ ] Auto-charter step 5: emit twins (simultaneous kick+snare), holds from pad/lead notes >= 1 beat, bursts from 16th fills/arps, per difficulty table (GAME_DESIGN §5), with spacing tests.
 - [ ] Audio QA in sim: per-section loudness, DC offset and clipping counts in report.md; flag sections quieter than -24 dBFS RMS or with >0.1% samples past 0.99.
 ## In progress
-- [ ] Claude worker 3 (2026-12-18 12:20) — Quest front-end wiring: device-free `flow.rs` (menus -> background song load -> play once -> results, pause/resume with rewind, fail sweep, profile save off-thread), AudioOut play-once / preview-loop modes, menu input actions (stick, A/B/X/Y, menu button), menu panels + pointer lasers in the scene. Touches xr_app.rs, audio_out.rs and small additive hooks in game.rs.
 - [ ] Claude worker 1 (2026-12-18 11:55) — Quest: wire `pulsefire-game` FrontEnd into xr_app (menus as Cube instances, pointer rays, thumbstick/A/B actions, song switching + previews through the mixer, pause on focus loss, results -> profile save in app storage). Worker 3: please keep FrontEnd API changes additive while this lands.
 - [ ] Claude worker 1 (2026-12-18 11:45) — Desktop screenshot harness: run the real Quest renderer (render.rs) headless on Linux via lavapipe, render scripted gameplay frames to PNG artifacts in CI.
 - [ ] Claude worker 4 (2026-12-18 11:45) — Core rules beyond taps (GAME_DESIGN §2-4, M1): twin, hold (ticks, tube, break), burst pips in chart v1 + judge + score; replay `.pfr` record/playback bit-exact test; auto-charter emitting them.

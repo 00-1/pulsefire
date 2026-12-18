@@ -115,6 +115,8 @@ pub struct FrontEnd {
     results_t0: f64,
     offset_applied: bool,
     settings_dirty: bool,
+    /// Settings rows shown (the host lists the ones it implements).
+    visible_keys: Vec<Key>,
     t: f64,
 }
 
@@ -170,8 +172,15 @@ impl FrontEnd {
             results_t0: 0.0,
             offset_applied: false,
             settings_dirty: false,
+            visible_keys: Key::ALL.to_vec(),
             t: 0.0,
         }
+    }
+
+    /// Restrict the settings screen to the keys the host applies.
+    pub fn set_visible_settings(&mut self, keys: &[Key]) {
+        self.visible_keys = keys.to_vec();
+        self.dirty = true;
     }
 
     pub fn screen(&self) -> Screen {
@@ -543,7 +552,7 @@ impl FrontEnd {
         let s = &self.profile.settings;
         l.label("SETTINGS", -0.70, 0.56, ui::HEAD_PX, Align::Left, ui::ACCENT);
         let pitch = 0.062;
-        for (i, k) in Key::ALL.into_iter().enumerate() {
+        for (i, &k) in self.visible_keys.iter().take(14).enumerate() {
             let y = 0.43 - pitch * i as f32;
             l.label(k.label(), -0.70, y + 0.023, ui::SMALL_PX, Align::Left, ui::TEXT);
             if k.is_toggle() && k != Key::DominantHand {
@@ -814,6 +823,17 @@ mod tests {
         d.click(Act::Back);
         assert_eq!(d.take(), vec![Command::SaveProfile]);
         assert_eq!(d.fe.screen(), Screen::Title);
+    }
+
+    #[test]
+    fn settings_screen_lists_only_host_keys() {
+        let mut d = Driver::new();
+        d.fe.set_visible_settings(&[Key::InputOffset, Key::Seated]);
+        d.click(Act::Settings);
+        let l = d.fe.layout();
+        assert!(l.find(Act::Inc(Key::InputOffset)).is_some());
+        assert!(l.find(Act::Toggle(Key::Seated)).is_some());
+        assert!(l.find(Act::Inc(Key::Haptics)).is_none());
     }
 
     #[test]
