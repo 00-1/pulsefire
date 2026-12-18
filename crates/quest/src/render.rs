@@ -2,7 +2,9 @@
 //!
 //! * 4x MSAA colour + reverse-Z depth in lazily allocated transient images
 //!   (stay in tile memory on Adreno), resolved into the XR swapchain image.
-//! * One pipeline; every mesh is drawn instanced from a host-visible,
+//! * Three pipelines: opaque meshes, then the sky dome where nothing covers
+//!   it, then additive depth-tested glow (no depth write, no full-screen
+//!   post-processing). Every mesh is drawn instanced from a host-visible,
 //!   persistently mapped buffer per frame in flight. Per-eye view-projection
 //!   matrices go in push constants (128 bytes), indexed by gl_ViewIndex.
 //! * Optional fixed foveation: the runtime's fragment density map
@@ -13,7 +15,7 @@ use ash::vk;
 
 use crate::game::{Instance, Scene};
 use crate::math::Mat4;
-use crate::mesh::{MeshSet, Vertex, MESH_COUNT};
+use crate::mesh::{MeshId, MeshSet, Vertex, MESH_COUNT};
 
 pub const VIEW_COUNT: u32 = 2;
 pub const SAMPLES: vk::SampleCountFlags = vk::SampleCountFlags::TYPE_4;
@@ -107,7 +109,7 @@ pub struct Renderer {
     /// Render pass carries a fragment density map attachment.
     pub fdm: bool,
     layout: vk::PipelineLayout,
-    pipeline: vk::Pipeline,
+    pipelines: [vk::Pipeline; 3],
     vertices: Buffer,
     ranges: [(u32, u32); MESH_COUNT],
     instances: Vec<Buffer>,
@@ -157,7 +159,7 @@ impl Renderer {
             render_pass: vk::RenderPass::null(),
             fdm,
             layout: vk::PipelineLayout::null(),
-            pipeline: vk::Pipeline::null(),
+            pipelines: [vk::Pipeline::null(); 3],
             vertices: Buffer::NULL,
             ranges: meshes.ranges,
             instances: Vec::with_capacity(frames_in_flight),
@@ -174,7 +176,9 @@ impl Renderer {
                 None,
             )
             .map_err(ve("pipeline layout"))?;
-        r.pipeline = make_pipeline(device, r.render_pass, r.layout)?;
+        for pass in [Pass::Opaque, Pass::Sky, Pass::Glow] {
+            r.pipelines[pass as usize] = make_pipeline(device, r.render_pass, r.layout, pass)?;
+        }
 
         let vbytes = std::mem::size_of_val(meshes.vertices.as_slice()) as u64;
         r.vertices = make_buffer(device, &mem_props, vbytes, vk::BufferUsageFlags::VERTEX_BUFFER)?;
@@ -362,13 +366,19 @@ impl Renderer {
             &[vk::Viewport { x: 0.0, y: 0.0, width: e.width as f32, height: e.height as f32, min_depth: 0.0, max_depth: 1.0 }],
         );
         d.cmd_set_scissor(cmd, 0, &[vk::Rect2D { offset: vk::Offset2D::default(), extent: e }]);
-        d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, self.pipeline);
         let pc: &[u8] = std::slice::from_raw_parts(view_proj.as_ptr() as *const u8, 128);
         d.cmd_push_constants(cmd, self.layout, vk::ShaderStageFlags::VERTEX, 0, pc);
         d.cmd_bind_vertex_buffers(cmd, 0, &[self.vertices.buf, buf.buf], &[0, 0]);
+        // Lists are in pass order (opaque, sky, glow): at most three binds.
+        let mut bound = None;
         for (m, &(first_inst, count)) in offsets.iter().enumerate() {
             if count == 0 {
                 continue;
+            }
+            let pass = pass_of(m);
+            if bound != Some(pass) {
+                d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, self.pipelines[pass as usize]);
+                bound = Some(pass);
             }
             let (first_vert, verts) = self.ranges[m];
             d.cmd_draw(cmd, verts, count, first_vert, first_inst);
@@ -387,7 +397,9 @@ impl Drop for Renderer {
             for b in self.instances.iter().chain(std::iter::once(&self.vertices)) {
                 b.free(d);
             }
-            d.destroy_pipeline(self.pipeline, None);
+            for p in self.pipelines {
+                d.destroy_pipeline(p, None);
+            }
             d.destroy_pipeline_layout(self.layout, None);
             d.destroy_render_pass(self.render_pass, None);
         }
@@ -525,9 +537,35 @@ unsafe fn make_render_pass(d: &ash::Device, color: vk::Format, depth: vk::Format
     d.create_render_pass(&info, None).map_err(ve("render pass"))
 }
 
-unsafe fn make_pipeline(d: &ash::Device, pass: vk::RenderPass, layout: vk::PipelineLayout) -> Res<vk::Pipeline> {
-    let vert = spirv(include_bytes!(concat!(env!("OUT_DIR"), "/scene.vert.spv")));
-    let frag = spirv(include_bytes!(concat!(env!("OUT_DIR"), "/scene.frag.spv")));
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Pass {
+    Opaque = 0,
+    Sky = 1,
+    Glow = 2,
+}
+
+fn pass_of(mesh: usize) -> Pass {
+    if mesh == MeshId::Sky as usize {
+        Pass::Sky
+    } else if mesh == MeshId::Glow as usize || mesh == MeshId::Beam as usize {
+        Pass::Glow
+    } else {
+        Pass::Opaque
+    }
+}
+
+macro_rules! shader {
+    ($name:literal) => {
+        spirv(include_bytes!(concat!(env!("OUT_DIR"), "/", $name, ".spv")))
+    };
+}
+
+unsafe fn make_pipeline(d: &ash::Device, render_pass: vk::RenderPass, layout: vk::PipelineLayout, pass: Pass) -> Res<vk::Pipeline> {
+    let (vert, frag) = match pass {
+        Pass::Opaque => (shader!("scene.vert"), shader!("scene.frag")),
+        Pass::Sky => (shader!("sky.vert"), shader!("sky.frag")),
+        Pass::Glow => (shader!("glow.vert"), shader!("glow.frag")),
+    };
     let vs = d.create_shader_module(&vk::ShaderModuleCreateInfo::default().code(&vert), None).map_err(ve("vs"))?;
     let fs = match d.create_shader_module(&vk::ShaderModuleCreateInfo::default().code(&frag), None) {
         Ok(fs) => fs,
@@ -566,9 +604,19 @@ unsafe fn make_pipeline(d: &ash::Device, pass: vk::RenderPass, layout: vk::Pipel
     let ms = vk::PipelineMultisampleStateCreateInfo::default().rasterization_samples(SAMPLES);
     let ds = vk::PipelineDepthStencilStateCreateInfo::default()
         .depth_test_enable(true)
-        .depth_write_enable(true)
+        .depth_write_enable(pass == Pass::Opaque)
         .depth_compare_op(vk::CompareOp::GREATER_OR_EQUAL);
-    let blend = [vk::PipelineColorBlendAttachmentState { color_write_mask: vk::ColorComponentFlags::RGBA, ..Default::default() }];
+    let blend = [vk::PipelineColorBlendAttachmentState {
+        blend_enable: if pass == Pass::Glow { vk::TRUE } else { vk::FALSE },
+        src_color_blend_factor: vk::BlendFactor::ONE,
+        dst_color_blend_factor: vk::BlendFactor::ONE,
+        color_blend_op: vk::BlendOp::ADD,
+        // Alpha stays what the opaque passes wrote.
+        src_alpha_blend_factor: vk::BlendFactor::ZERO,
+        dst_alpha_blend_factor: vk::BlendFactor::ONE,
+        alpha_blend_op: vk::BlendOp::ADD,
+        color_write_mask: vk::ColorComponentFlags::RGBA,
+    }];
     let cb = vk::PipelineColorBlendStateCreateInfo::default().attachments(&blend);
     let dyn_states = [vk::DynamicState::VIEWPORT, vk::DynamicState::SCISSOR];
     let dy = vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&dyn_states);
@@ -583,7 +631,7 @@ unsafe fn make_pipeline(d: &ash::Device, pass: vk::RenderPass, layout: vk::Pipel
         .color_blend_state(&cb)
         .dynamic_state(&dy)
         .layout(layout)
-        .render_pass(pass)
+        .render_pass(render_pass)
         .subpass(0);
     let p = d.create_graphics_pipelines(vk::PipelineCache::null(), &[info], None);
     d.destroy_shader_module(vs, None);

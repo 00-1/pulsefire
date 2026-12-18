@@ -120,10 +120,14 @@ pub fn view_of(p: &Profile, song_id: &str) -> game::View {
     let tracer = s.get(Key::TracerColour) as usize;
     let (_, left, right) = pulsefire_game::profile::HAND_COLOURS[s.get(Key::HandColours) as usize];
     let (arena, sun) = pulsefire_game::progress::arena_for(p, song_id);
+    // MIDNIGHT is the high-contrast arena: plain monoliths, a near-black sky.
+    let midnight = (arena, sun) == pulsefire_game::catalogue::arena_palette(3, song_id);
     game::View {
         hands: [left, right],
         arena,
         sun,
+        theme: if midnight { 0 } else { pulsefire_game::catalogue::theme(song_id) },
+        sky: if midnight { 0.3 } else { 1.0 },
         brightness: s.get(Key::Brightness) as f32 / 100.0,
         reduce_motion: s.flag(Key::ReduceMotion),
         tracer: (tracer > 0 && pulsefire_game::progress::tracer_unlocked(p, tracer))
@@ -2817,6 +2821,7 @@ mod tests {
                 assist: false,
             },
         );
+        assert_eq!((view_of(&p, "ember-relay").theme, view_of(&p, "ember-relay").sky), (pulsefire_game::catalogue::theme("ember-relay"), 1.0));
         let pure = pulsefire_game::catalogue::arena_palette(pulsefire_game::profile::ARENA_PURE, "ember-relay");
         assert_eq!((view_of(&p, "ember-relay").arena, view_of(&p, "ember-relay").sun), pure);
         assert_eq!(view_of(&p, "glasswork").arena, pulsefire_game::catalogue::arena_colour("glasswork"));

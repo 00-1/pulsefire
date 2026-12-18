@@ -21,6 +21,7 @@ pub mod math;
 pub mod mesh;
 pub mod perf;
 pub mod pulse;
+pub mod scenery;
 pub mod songbank;
 pub mod stats;
 pub mod transport;

@@ -18,9 +18,19 @@ pub enum MeshId {
     Ring = 2,
     /// Octahedron (decoy spikes), radius 1.
     Spike = 3,
+    /// Sky dome around both eyes at infinity; one instance, filled by
+    /// `game::sky`. Drawn after the opaque meshes, where nothing covers it.
+    Sky = 4,
+    /// Additive soft disc in the XY plane, radius 1 (halos, flashes, stars).
+    Glow = 5,
+    /// Additive soft strip, x in -1..1 (fades to the sides), z length 1.
+    Beam = 6,
 }
 
-pub const MESH_COUNT: usize = 4;
+pub const MESH_COUNT: usize = 7;
+
+/// Corners of the [`MeshId::Glow`] disc; the falloff ends inside its edges.
+const GLOW_SIDES: usize = 12;
 
 /// `MeshId::Ring` inner radius (outer radius 1).
 pub const RING_INNER: f32 = 0.86;
@@ -45,6 +55,15 @@ impl MeshSet {
             for t in tris {
                 let n = face_normal(t);
                 vertices.extend(t.iter().map(|&pos| Vertex { pos, nrm: n }));
+            }
+            ranges[id as usize] = (first, vertices.len() as u32 - first);
+        }
+        // The soft meshes carry their falloff coordinate in the normal.
+        for (id, tris) in [(MeshId::Sky, gem()), (MeshId::Glow, disc(GLOW_SIDES)), (MeshId::Beam, strip())] {
+            let first = vertices.len() as u32;
+            for p in tris.into_iter().flatten() {
+                let nrm = if id == MeshId::Beam { [p[0], 0.0, 0.0] } else { p };
+                vertices.push(Vertex { pos: p, nrm });
             }
             ranges[id as usize] = (first, vertices.len() as u32 - first);
         }
@@ -124,6 +143,18 @@ fn ring(segments: usize, inner: f32) -> Vec<Tri> {
     v
 }
 
+fn disc(sides: usize) -> Vec<Tri> {
+    let at = |i: usize| {
+        let (s, c) = (i as f32 / sides as f32 * std::f32::consts::TAU).sin_cos();
+        [c, s, 0.0]
+    };
+    (0..sides).map(|i| [[0.0; 3], at(i), at(i + 1)]).collect()
+}
+
+fn strip() -> Vec<Tri> {
+    quad([-1.0, 0.0, 0.5], [1.0, 0.0, 0.5], [1.0, 0.0, -0.5], [-1.0, 0.0, -0.5]).to_vec()
+}
+
 fn spike() -> Vec<Tri> {
     let px = [1., 0., 0.];
     let nx = [-1., 0., 0.];
@@ -158,5 +189,10 @@ mod tests {
             }
         }
         assert_eq!(std::mem::size_of::<Vertex>(), 24);
+        // glow.frag's falloff reaches 0 at r^2 = 0.93: inside the disc's flats.
+        let flat = (std::f32::consts::PI / GLOW_SIDES as f32).cos();
+        assert!(flat * flat > 0.93);
+        let (first, n) = m.ranges[MeshId::Beam as usize];
+        assert!(m.vertices[first as usize..(first + n) as usize].iter().all(|v| v.nrm[0].abs() == 1.0 && v.nrm[1] == 0.0));
     }
 }

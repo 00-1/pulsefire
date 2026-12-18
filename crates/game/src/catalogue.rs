@@ -35,6 +35,21 @@ pub fn arena_colour(id: &str) -> [f32; 3] {
     }
 }
 
+/// Arena scenery per song (`quest::scenery`): the setlist's order. Drawing
+/// only. 0 is the plain monolith ring.
+pub fn theme(id: &str) -> u8 {
+    match id.trim_end_matches("-practice") {
+        "glasswork" => 1,
+        "ember-relay" => 2,
+        "static-bloom" => 3,
+        "lantern-drift" => 4,
+        "copper-circuit" => 5,
+        "undertow" => 6,
+        "parallax-engine" => 7,
+        _ => 0,
+    }
+}
+
 /// (arena base, accent) for arena choice `choice` (index into
 /// `profile::ARENAS`) on song `id`. No grid is brighter than the brightest
 /// stock song palette, so targets stay the brightest thing; PURE is a
@@ -94,6 +109,14 @@ mod tests {
             assert_ne!(accent(spec.id), accent("unknown"), "{} has no accent", spec.id);
         }
         assert_eq!(songs().iter().filter(|s| s.tutorial).count(), 1);
+    }
+
+    #[test]
+    fn every_song_has_its_own_scenery() {
+        let mut t: Vec<u8> = CATALOGUE.iter().map(|s| theme(s.id)).collect();
+        t.sort_unstable();
+        assert_eq!(t, (0..CATALOGUE.len() as u8).collect::<Vec<_>>());
+        assert_eq!(theme("first-light-practice"), theme("first-light"));
     }
 
     #[test]

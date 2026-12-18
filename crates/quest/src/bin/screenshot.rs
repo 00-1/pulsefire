@@ -2,7 +2,8 @@
 //!
 //! Runs `pulsefire::render::Renderer` (the same code the APK uses) on any
 //! Vulkan 1.1 device with multiview — in CI that is Mesa's lavapipe — and
-//! writes side-by-side stereo PNGs. Usage: `screenshot <out-dir>`.
+//! writes side-by-side stereo PNGs. Usage: `screenshot <out-dir> [arenas]`
+//! (`arenas`: only the per-song arena gallery, a few seconds).
 
 use std::path::{Path, PathBuf};
 
@@ -292,6 +293,45 @@ unsafe fn run(out: &Path) {
     let targets = renderer.make_targets(&[image], &[], extent).expect("targets");
 
     let mut cam = Camera { gpu: &gpu, renderer: &mut renderer, targets: &targets, image, extent };
+    arena_gallery(&mut cam, out);
+    if std::env::args().nth(2).as_deref() != Some("arenas") {
+        gameplay(&mut cam, out);
+        stereo_probe(&mut cam, out);
+        app_screens(&mut cam, out);
+    }
+    // Each capture waits for the queue: nothing is in flight. Targets and
+    // renderer destroy their Vulkan objects when dropped, before the device.
+    drop(targets);
+    drop(renderer);
+    gpu.device.destroy_image(image, None);
+    gpu.device.free_memory(image_mem, None);
+    gpu.device.destroy_command_pool(gpu.pool, None);
+    gpu.device.destroy_device(None);
+    gpu.instance.destroy_instance(None);
+}
+
+/// Every song's arena in its own palette and scenery, mid-chart just after a
+/// hit, as `arena-<song>.png`.
+fn arena_gallery(cam: &mut Camera, out: &Path) {
+    let profile = Profile::default();
+    for spec in pulsefire_audio::song::CATALOGUE {
+        let song = Song::generate(spec);
+        let pulses = pulsefire::game::PulseTrack::from_song(&song);
+        let chart = song.chart(Difficulty::Hard);
+        let mut play = Play::new(&chart, RATE, HEAD);
+        play.view = pulsefire::app::view_of(&profile, spec.id);
+        let frame = render_frame(&mut play, chart.notes.len() / 3);
+        let t = frame as f64 / f64::from(RATE);
+        let beat = chart.tempo.beat_at_seconds(t);
+        let hands = hands_for(&play, frame);
+        let mut scene = Scene::default();
+        play.build_scene_with(frame, t, beat, Some(&pulses), true, &hands, &mut scene);
+        let n = cam.capture(&scene, &out.join(format!("arena-{}.png", spec.id)));
+        println!("arena {}: instances {n}", spec.id);
+    }
+}
+
+fn gameplay(cam: &mut Camera, out: &Path) {
     let song = Song::generate(find("first-light").expect("first-light"));
     for diff in [Difficulty::Normal, Difficulty::Expert] {
         let chart = song.chart(diff);
@@ -309,17 +349,6 @@ unsafe fn run(out: &Path) {
             assert!(n > 100, "scene unexpectedly empty");
         }
     }
-    stereo_probe(&mut cam, out);
-    app_screens(&mut cam, out);
-    // Each capture waits for the queue: nothing is in flight. Targets and
-    // renderer destroy their Vulkan objects when dropped, before the device.
-    drop(targets);
-    drop(renderer);
-    gpu.device.destroy_image(image, None);
-    gpu.device.free_memory(image_mem, None);
-    gpu.device.destroy_command_pool(gpu.pool, None);
-    gpu.device.destroy_device(None);
-    gpu.instance.destroy_instance(None);
 }
 
 /// Scenario name -> number of leading notes to shoot perfectly before the

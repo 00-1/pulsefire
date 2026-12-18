@@ -24,6 +24,7 @@ use pulsefire_game::tutorial::Demo;
 
 use crate::math::{self, Quat, QUAT_ID};
 use crate::mesh::{MeshId, MESH_COUNT, RING_INNER};
+use crate::scenery::{self, beam, glow};
 
 /// One instanced draw (64 bytes, matches the vertex shader's instance inputs).
 #[repr(C)]
@@ -114,6 +115,16 @@ const ARENA_COLOUR: [f32; 3] = [0.20, 0.30, 0.65];
 const SUN_COLOUR: [f32; 3] = [1.0, 0.35, 0.6];
 
 const TRACER_SECS: f64 = 0.09;
+/// Soft halo along a tracer (GAME_DESIGN §8): half width and level.
+const TRACER_HALO_M: f32 = 0.028;
+const TRACER_MUZZLE_M: f32 = 0.14;
+const TRACER_HALO: f32 = 0.5;
+/// Halo around a target: radius over the shell's, level at full core glow.
+const HALO_SCALE: f32 = 2.3;
+const HALO_LEVEL: f32 = 0.55;
+/// Muzzle flash: duration and radius.
+const MUZZLE_SECS: f64 = 0.06;
+const MUZZLE_M: f32 = 0.09;
 const PARTICLE_SECS: f64 = 0.45;
 const MAX_PARTICLES: usize = 512;
 /// GAME_DESIGN §8: Perfect 24 shards, Great 16, Good 8 (burst 1, 2/3, 1/3).
@@ -429,7 +440,7 @@ fn dot3(a: [f32; 3], b: [f32; 3]) -> f32 {
 }
 
 /// Cheap deterministic hash -> [0, 1).
-fn hash01(mut x: u32) -> f32 {
+pub(crate) fn hash01(mut x: u32) -> f32 {
     x ^= x >> 16;
     x = x.wrapping_mul(0x7feb_352d);
     x ^= x >> 15;
@@ -456,6 +467,10 @@ pub struct View {
     /// for the song (GAME_DESIGN §6 palettes).
     pub arena: [f32; 3],
     pub sun: [f32; 3],
+    /// Arena scenery of the song (`catalogue::theme`). Drawing only.
+    pub theme: u8,
+    /// Sky and star brightness (1 = full).
+    pub sky: f32,
     /// Tutorial demonstration for this run (drawing and sound only).
     pub demo: Option<Demo>,
     /// Target shell style (`profile::SHELLS`): 0 gem, 1 gem + tumbling
@@ -478,6 +493,8 @@ impl Default for View {
             hands: [LEFT_COLOUR, RIGHT_COLOUR],
             arena: ARENA_COLOUR,
             sun: SUN_COLOUR,
+            theme: 0,
+            sky: 1.0,
             demo: None,
             shell: 0,
             grid: true,
@@ -1148,6 +1165,7 @@ impl Play {
         let rate = self.rate as f32;
         let r = self.judge.radius;
         let live = self.live_scale(t);
+        let head = a(self.judge.arena.head);
         for i in self.judge.visible_range(frame) {
             if live <= 0.0 {
                 break;
@@ -1170,7 +1188,7 @@ impl Play {
                     c = FIZZLE;
                 }
             }
-            let glow = core_glow(to_hit) * live;
+            let glow_k = core_glow(to_hit) * live;
             let spin = math::quat_axis_angle([0.3, 1.0, 0.2], (t as f32) * 1.3 + tg.id as f32);
             let size = r * 0.85 * tg.radius_scale * live;
             // Twin: a faint bar joins the two halves.
@@ -1179,6 +1197,10 @@ impl Play {
                     let q = a(self.judge.position(&self.judge.targets()[partner], frame));
                     line(scene, p, q, 0.03, [ANY_COLOUR[0], ANY_COLOUR[1], ANY_COLOUR[2], 0.25 + 0.4 * near]);
                 }
+            }
+            if tg.kind != NoteKind::Mine {
+                // Halo around the shell, growing with the core as its beat nears.
+                glow(scene, head, p, size * HALO_SCALE, c, HALO_LEVEL * glow_k, false);
             }
             match tg.kind {
                 NoteKind::Mine => {
@@ -1193,14 +1215,14 @@ impl Play {
                 _ => {
                     match self.view.shell {
                         // PRISM: a cube about the gem's visual size (corner 1.1 r).
-                        2 => scene.push(MeshId::Cube, p, [size * 1.3; 3], spin, [c[0], c[1], c[2], glow]),
-                        _ => scene.push(MeshId::Gem, p, [size; 3], spin, [c[0], c[1], c[2], glow]),
+                        2 => scene.push(MeshId::Cube, p, [size * 1.3; 3], spin, [c[0], c[1], c[2], glow_k]),
+                        _ => scene.push(MeshId::Gem, p, [size; 3], spin, [c[0], c[1], c[2], glow_k]),
                     }
                     if self.view.shell == 1 {
                         // HALO: a thin ring tumbling around the gem, dimmer than it.
                         let tilt = math::quat_axis_angle([1.0, 0.2, 0.0], (t as f32) * 2.1 + tg.id as f32 * 0.7);
                         let h = size * 1.45;
-                        scene.push(MeshId::Ring, p, [h, h, h], tilt, [c[0], c[1], c[2], glow * 0.6]);
+                        scene.push(MeshId::Ring, p, [h, h, h], tilt, [c[0], c[1], c[2], glow_k * 0.6]);
                     }
                     // Shape cue for hand-coloured targets: a notch on that side.
                     let side = match tg.kind {
@@ -1242,6 +1264,10 @@ impl Play {
             let w = 0.012 * (1.0 - age).max(0.1);
             let c = tr.colour;
             scene.push(MeshId::Cube, mid, [w, w, len], math::quat_look(d), [c[0], c[1], c[2], 1.0]);
+            // From the muzzle, not the hand behind it.
+            let k = (TRACER_MUZZLE_M / len.max(TRACER_MUZZLE_M)).min(1.0);
+            let muzzle = [tr.from[0] + d[0] * k, tr.from[1] + d[1] * k, tr.from[2] + d[2] * k];
+            beam(scene, head, muzzle, tr.to, TRACER_HALO_M, c, TRACER_HALO * (1.0 - age).clamp(0.0, 1.0));
         }
 
         for p in &self.particles {
@@ -1290,6 +1316,11 @@ impl Play {
                     }
                 }
                 blaster(scene, hp, self.view.hands[h], flash, recoil, sight);
+                // Muzzle flash on every shot, hit or not.
+                let muzzle = (1.0 - (t - self.last_shot[h]) / MUZZLE_SECS).clamp(0.0, 1.0) as f32;
+                if t >= self.last_shot[h] {
+                    glow(scene, head, barrel_tip(hp), MUZZLE_M, self.view.hands[h], 0.8 * muzzle * muzzle, false);
+                }
             }
         }
 
@@ -1344,6 +1375,8 @@ impl Play {
                     let r = radius * (0.4 + 0.6 * (1.0 - (1.0 - k) * (1.0 - k)));
                     let dim = 1.0 - k;
                     scene.push(MeshId::Ring, f.pos, [r, r, 1.0], face, [c[0] * dim, c[1] * dim, c[2] * dim, 1.0]);
+                    // Flash inside the ring, gone well before it.
+                    glow(scene, head, f.pos, radius, c, dim * dim * dim, false);
                 }
                 FxKind::Mark(j) => {
                     let word = match j {
@@ -1495,6 +1528,7 @@ impl Play {
                 let s = self.judge.tube_radius() * 0.8 * wob * live;
                 let spin = math::quat_axis_angle([0.0, 1.0, 0.0], t as f32 * 4.0);
                 scene.push(MeshId::Gem, c, [s; 3], spin, [colour[0], colour[1], colour[2], live]);
+                glow(scene, a(self.judge.arena.head), c, s * 2.2, colour, HALO_LEVEL * bright, false);
             }
             if let (HoldState::Waiting, Some(Demo::HoldPath)) = (h.state, self.view.demo) {
                 // Ghost bead with a short trail, on the hold's own clock: it
@@ -1667,24 +1701,9 @@ fn arena(scene: &mut Scene, view: &View, beat: f64, pulse: ArenaPulse, fade: f32
         let g = (0.25 + 0.75 * pulse) * (1.0 - 0.2 * k as f32);
         scene.push(MeshId::Ring, [0.0, 16.0, -48.0], [rad, rad, 1.0], QUAT_ID, [sun[0], sun[1], sun[2], g]);
     }
-    // Ring of faceted monoliths whose edges pulse with the kick.
-    for k in 0..18 {
-        // Half-step offset keeps the straight-ahead sightline clear.
-        let ang = (k as f32 + 0.5) / 18.0 * std::f32::consts::TAU;
-        let rad = 20.0;
-        let h = 6.0 + 5.0 * hash01(k * 31 + 7);
-        let pos = [ang.sin() * rad, h * 0.5 - 0.5, -ang.cos() * rad];
-        let q = math::quat_axis_angle([0.0, 1.0, 0.0], -ang + 0.3 * hash01(k));
-        let glow = 0.08 + 0.35 * kick * hash01(k * 13 + 1);
-        scene.push(MeshId::Cube, pos, [1.6, h, 1.6], q, [pillar[0], pillar[1], pillar[2], glow]);
-        scene.push(
-            MeshId::Cube,
-            [pos[0], h - 0.4, pos[2]],
-            [1.7, 0.06, 1.7],
-            q,
-            [rim[0], rim[1], rim[2], 0.5 + 0.5 * kick],
-        );
-    }
+    // The song's skyline; its edges pulse with the kick.
+    scenery::skyline(scene, view.theme, &scenery::Tone { body: pillar, rim, accent: sun, beat: beat as f32, kick });
+    scenery::sky(scene, c, sun, pulse, view.sky);
 }
 
 /// Centred line of 5x7 bitmap text (`pulsefire_game::font`) built from cubes,
@@ -1754,9 +1773,22 @@ fn blaster(scene: &mut Scene, hp: &HandPose, c: [f32; 3], flash: f32, recoil: f3
         let o = math::quat_rotate(hp.rot, local);
         [hp.pos[0] + o[0], hp.pos[1] + o[1], hp.pos[2] + o[2]]
     };
-    let body = [0.2, 0.22, 0.28];
-    scene.push(MeshId::Cube, at([0.0, -0.015, 0.03]), [0.035, 0.05, 0.14], hp.rot, [body[0], body[1], body[2], 0.05]);
-    scene.push(MeshId::Cube, at([0.0, 0.0, -0.07 + recoil]), [0.018, 0.018, 0.12], hp.rot, [c[0], c[1], c[2], 0.5 + 0.5 * flash]);
+    let mut part = |p: [f32; 3], size: [f32; 3], rot: Quat, c: [f32; 3], e: f32| scene.push(MeshId::Cube, at(p), size, rot, [c[0], c[1], c[2], e]);
+    let (body, dark) = ([0.2, 0.22, 0.28], [0.09, 0.10, 0.14]);
+    // Receiver, raked grip and guard.
+    part([0.0, -0.015, 0.03], [0.035, 0.05, 0.14], hp.rot, body, 0.05);
+    let rake = math::quat_mul(hp.rot, math::quat_axis_angle([1.0, 0.0, 0.0], -0.35));
+    part([0.0, -0.075, 0.075], [0.028, 0.09, 0.036], rake, dark, 0.05);
+    part([0.0, -0.052, 0.015], [0.008, 0.006, 0.07], hp.rot, dark, 0.05);
+    // Sliding barrel between two fixed rails.
+    part([0.0, 0.0, -0.07 + recoil], [0.018, 0.018, 0.12], hp.rot, c, 0.5 + 0.5 * flash);
+    part([0.0, 0.012, -0.065], [0.006, 0.012, 0.11], hp.rot, dark, 0.05);
+    part([0.0, -0.017, -0.065], [0.022, 0.012, 0.11], hp.rot, dark, 0.05);
+    part([0.0, 0.018, 0.035], [0.016, 0.02, 0.09], hp.rot, dark, 0.05);
+    // Side strips in the hand colour flash with a hit.
+    for x in [-0.0185, 0.0185] {
+        part([x, -0.008, 0.03], [0.002, 0.007, 0.11], hp.rot, c, 0.35 + 0.65 * flash);
+    }
     // Faint laser sight; length keeps it out of the face at close range.
     if sight > 0.0 {
         let len = 6.0;
