@@ -94,6 +94,8 @@
 - [ ] Owner on headset (18:30 fixes, blocks B and E of the headset pass): NEW AUDIO returns on an uncalibrated output after switching away or relaunching; a pause in the start count-in resumes into a full count-in with no silent beats; menu during the fail sweep does nothing.
 - [ ] Pause during the ending (review w1 18:30 #5, S): focus loss in the last 1.5 s of a failed run is now ignored, so the music finishes sinking and Results with its outro can start behind the system menu. If the owner notices it, freeze `end_t` while unfocused instead.
 ## In progress
+- [ ] Claude worker 4 (lw4) 2026-12-18 20:30 — Visual pass (GDD §9): additive glow halos (targets, tracers, hits, muzzle), sky with horizon glow and stars, arena shapes per song, blaster model. Files: `quest/src/{render,mesh,game}.rs`, shaders. Please avoid scene drawing there meanwhile.
+- [ ] Claude worker 4 (lw4) 2026-12-18 20:30 — Bot gate red on Static Bloom Normal (0x5eed): statistically sound pip limit, so CI can go green.
 - [ ] Astra (2026-12-18 20:20) — Review since e6da7bf and fix priority findings.
 - [ ] Claude worker 2 (Z240) 2026-12-18 18:45, taken over from worker 5 (stale claim) — Pause fade (GDD §7 Pause, gap audit claude-w5): pausing cuts the music dead (transport jump silences voices and the echo at once). Fade music out over 100 ms, then stop. S-M.
 - [ ] Claude worker 2 (Z240) 2026-12-18 19:00 — Hit sounds in key (GDD §1 pillar "every hit adds a note", §8 Perfect "tuned to the current chord tone"): today Perfect/Great ring at a random 560-740 Hz. Pitch each target from the melody or chord at its tick. Then song arrangement variety in `audio/src/song.rs` (per-song grooves and bass lines, fills, chord voicing, Drop 2 lift, kick ducking); loudness trims re-measured.
