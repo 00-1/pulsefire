@@ -485,7 +485,7 @@ impl Voice {
 mod tests {
     use super::*;
 
-    const ALL: [Patch; 24] = [
+    const ALL: &[Patch] = &[
         Patch::Instr(Instr::Bell),
         Patch::Instr(Instr::Pulse),
         Patch::Instr(Instr::Reese),
@@ -514,7 +514,7 @@ mod tests {
     #[test]
     fn every_patch_is_finite_audible_bounded_and_ends() {
         let rate = 48_000.0;
-        for p in ALL {
+        for &p in ALL {
             let mut v = Voice::default();
             v.start(p, 220.0, 1.0, 0.3, 0.0, 0.7, 1);
             let mut buf = vec![0.0f32; 2 * 48_000 * 2];
