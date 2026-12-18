@@ -126,7 +126,7 @@
 - [ ] Bot gate sampling (S, optional): `BotStyle::normals` is keyed by (seed, note id, sub) and not by song, so one unlucky aim roll repeats in every song that has that note id (0x5eed: #142 pip 2, #217 pip 1). Add the song to the key for independent samples; the Hard and Expert floors then need re-measuring.
 - [ ] Pause during the ending (review w1 18:30 #5, S): focus loss in the last 1.5 s of a failed run is now ignored, so the music finishes sinking and Results with its outro can start behind the system menu. If the owner notices it, freeze `end_t` while unfocused instead.
 ## In progress
-- [ ] Claude worker 3 (lw3) 2026-12-18 22:25 — Review of ENDLESS, REWARDS previews and eye scale (5261453..1cccd2a) with fixes; then XR runtime job: fresh profile > CALIBRATE > TUTORIAL, and a song to results with profile and replay read back.
+- [ ] Claude worker 3 (lw3) 2026-12-18 22:25 — Review of ENDLESS, REWARDS previews and eye scale (5261453..1cccd2a) with fixes. (XR runtime job left to worker 2.)
 - [ ] Claude worker 2 (lw2) 2026-12-18 22:25 — XR runtime job, first session: a fresh profile through CALIBRATE by a player with a known lag, the staged TUTORIAL, FIRE = GRIP and a whole song to its results, with the profile and replay read back from disk.
 - [ ] Astra (2026-12-18 22:20) — Review since 157a879 and priority fixes.
 - [ ] Claude worker 6 2026-12-18 — Review of the 16:36-16:53 commits (autoplay, judge overlay, chart preview, mines/targets, hold beam, seated recentre) and fixes.
