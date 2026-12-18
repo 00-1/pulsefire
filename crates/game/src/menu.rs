@@ -961,10 +961,14 @@ impl FrontEnd {
     fn default_focus(&self) -> Option<usize> {
         // Title: A/X and the first stick push go to the offered entry
         // (CALIBRATE on first launch, then TUTORIAL), not past it to PLAY.
+        // CALIBRATE first when both are offered (NEW AUDIO before the
+        // tutorial is done): the tutorial judges against the offsets.
         if self.screen == Screen::Title {
-            let offered = self.layout.buttons.iter().position(|b| b.enabled && b.look == ButtonLook::Selected && matches!(b.act, Act::Calibrate | Act::Tutorial));
-            if offered.is_some() {
-                return offered;
+            for act in [Act::Calibrate, Act::Tutorial] {
+                let offered = self.layout.buttons.iter().position(|b| b.enabled && b.look == ButtonLook::Selected && b.act == act);
+                if offered.is_some() {
+                    return offered;
+                }
             }
         }
         let primary = self.layout.buttons.iter().position(|b| b.enabled && b.look == ButtonLook::Primary);
@@ -2575,6 +2579,17 @@ mod tests {
         let l = d.fe.layout();
         assert_eq!(l.buttons[d.fe.default_focus().unwrap()].act, Act::Tutorial);
         assert!(!l.labels.iter().any(|x| x.text.contains("B/Y")), "B/Y does nothing on the title");
+        // Calibrated, tutorial not done, then a new output: both are
+        // offered and A/X goes to CALIBRATE first.
+        d.fe.set_calibration_enabled(true, 48_000);
+        d.fe.profile.calibrated = true;
+        d.fe.set_audio_route(Some(AudioRoute::BuiltIn), &mut d.cmds);
+        d.fe.set_audio_route(Some(AudioRoute::Bluetooth), &mut d.cmds);
+        assert!(d.fe.route_prompt());
+        d.frame(MenuInput::default());
+        let l = d.fe.layout();
+        assert_eq!(l.buttons[d.fe.default_focus().unwrap()].act, Act::Calibrate, "NEW AUDIO before the tutorial");
+        d.fe.set_calibration_enabled(false, 48_000);
         d.fe.profile.tutorial_done = true;
         d.fe.dirty = true; // relayout: TUTORIAL no longer offered
         d.frame(MenuInput::default());
