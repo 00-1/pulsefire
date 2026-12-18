@@ -485,6 +485,7 @@ All feedback is launched from the shot or judgement event in the same tick. SFX 
 **Feedback never masks the beat:**
 
 * SFX are high-passed at 250 Hz (the kick and bass own the low end), and the SFX bus peaks at least 6 dB below the drum bus.
+* Small speakers lose the kick's fundamental. An opt-in stage (`audio/src/speaker.rs`) adds its harmonics 2 to 4, does the same for the bass, and trims the music below 80 Hz. Whether it becomes the default on the built-in speakers is decided on the headset (pass F2).
 * Tails are trimmed to 120 ms, or to the next 16th if that is sooner.
 * At most 8 SFX voices play at once. When full, cosmetic voices are dropped (and counted) before hit voices.
 * No feedback flash exceeds 40% of the brightness of an imminent target.

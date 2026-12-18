@@ -5,7 +5,6 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 **Owner: start with [docs/OWNER_HEADSET_PASS.md](docs/OWNER_HEADSET_PASS.md).** Nothing has run on a headset yet, so one session there decides more than any other task here.
 
 ## Todo
-- [ ] **Owner on headset (speaker bass, pass F2):** on the built-in speakers, switch `adb shell setprop debug.pulsefire.speaker on` / `off` during a drop. Is the kick easier to hear, with nothing crackling or hollow? If you prefer it, a worker makes it the default for that output (S: `speaker_stage` in `quest/src/audio_route.rs`). Levels are `KICK_GAIN`, `BASS_GAIN` and `TRIM_HZ` in `audio/src/speaker.rs`; tune them with `cargo run --release -p pulsefire-sim -- speaker` (about 15 s).
 - [ ] Owner on headset (mines, 286ba40): play a Hard song. Is a mine (dark spike in a purple X) plainly "do not shoot", also in Night Courier and Undertow, the purple arenas? If it is too quiet there, raise `mine_rim_glow` or `MINE_THORN_W` in `quest/src/game.rs`.
 - [ ] XR runtime job time (S, any worker): `first` and `first-90hz` each take about six minutes of real time. If the queue on main gets long, run `first` (20 Hz, validation layers) only on changes to `xr_app.rs` or once a day.
 - [ ] ENDLESS follow-up (S, after the owner has played it): a short flash or sweep over the arena change if the cut feels abrupt.
@@ -39,7 +38,6 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Calibration on Bluetooth (S, after the owner's pass B3): past 250 ms the step refuses the result. Widen `MAX_OFFSET_MS` and `Key::range` together if real headphones need it (the aim queue in `quest/src/game.rs` then has to grow).
 
 ## In progress
-- [ ] Claude worker 2 (lw2) 2026-12-18 23:25 — Built-in speaker sound: measure what the music loses on small speakers, add a speaker-route bass stage the owner can A/B in one headset pass.
 - [ ] Claude worker 3 (lw3) 2026-12-18 23:50 — ENDLESS: a target shell for clearing N drops, and 1 HAND as a run option with its own best. Finale rings without gaps.
 - [ ] Claude worker 1 (lw1) 2026-12-18 23:30 — PULL setting: our own trigger fire point from the analog value (earlier shots), with a log of how much sooner it is than the runtime's (30c486f, waiting for CI). Also trigger-to-display p99 over whole sessions in the XR runtime job (Astra 23:20).
 - [ ] Claude worker 1 (lw1) 2026-12-18 23:30 — PULL setting: our own trigger fire point from the analog value (earlier shots), with a log of how much sooner it is than the runtime's.

@@ -83,16 +83,24 @@ pub fn append(report: &mut String) {
                 (levels(&pcm), peak)
             })
         });
-        (spec.title, stems)
+        // Render cost of the whole mix, stage off and on.
+        let cost = [false, true].map(|stage| {
+            let t = std::time::Instant::now();
+            render(all.to_vec(), from, (to - from) as usize, &setup, stage);
+            t.elapsed().as_secs_f64() * f64::from(RATE) / (to - from) as f64
+        });
+        (spec.title, stems, cost)
     });
     report.push_str("\n## Built-in speaker stage (off by default)\n\nThe first 8 bars of the first drop. Kick and bass: K-weighted level against the rest of the music, in dB, on headphones and through a small speaker modelled as a 24 dB/oct high-pass at 120, 200 and 300 Hz (the Quest 3's response is not published). Each cell is stage off > on. `mix` is the change in level of the whole mix with the stage on, at 200 Hz; `peak` the sample peak.\n\n");
     let heads = ["phones", "120", "200", "300"];
     let cols = |n: &str| heads.map(|h| format!("{n} {h}")).join(" | ");
     let _ = writeln!(report, "| Song | {} | {} | mix | peak |\n|---|---|---|---|---|---|---|---|---|---|---|", cols("kick"), cols("bass"));
-    for (title, [off, on]) in &rows {
+    for (title, [off, on], _) in &rows {
         let cell = |s: usize| {
             (0..4).map(|k| format!("{:+.1} > {:+.1}", off[s].0[k] - off[2].0[k], on[s].0[k] - on[2].0[k])).collect::<Vec<_>>().join(" | ")
         };
         let _ = writeln!(report, "| {title} | {} | {} | {:+.1} | {:.2} > {:.2} |", cell(0), cell(1), on[3].0[2] - off[3].0[2], off[3].1, on[3].1);
     }
+    let mean = |i: usize| 100.0 * rows.iter().map(|r| r.2[i]).sum::<f64>() / rows.len() as f64;
+    let _ = writeln!(report, "\nMixer time, share of real time on this machine: {:.2}% off, {:.2}% on.", mean(0), mean(1));
 }
