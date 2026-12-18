@@ -1320,7 +1320,7 @@ mod tests {
         let mut cues = Vec::new();
         let hands = [HandPose::default(); 2];
         let mut scene = Scene::default();
-        p.build_scene(-RATE as i64, 0.0, 0.0, &hands, &mut scene);
+        p.build_scene(-(RATE as i64), 0.0, 0.0, &hands, &mut scene);
         let empty_cubes = scene.lists[MeshId::Cube as usize].len();
         // Let the first target expire.
         let tg = p.judge.targets()[0];
