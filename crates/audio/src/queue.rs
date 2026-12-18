@@ -1,4 +1,4 @@
-//! Bounded single-producer single-consumer queue for feedback sounds.
+//! Bounded multi-producer single-consumer queue for feedback sounds.
 //! Producer: gameplay thread (and the optional input poll thread, which waits
 //! its turn briefly). Consumer: audio callback. Wait-free for the consumer, no
 //! allocation after construction.
@@ -42,6 +42,9 @@ pub struct SfxQueue {
     reading: AtomicBool,
     dropped: AtomicU32,
     voice_drops: AtomicU32,
+    waits: AtomicU32,
+    wait_timeouts: AtomicU32,
+    max_wait_ns: AtomicU32,
 }
 
 // SAFETY: each side takes an exclusive claim before accessing its cursor.
@@ -68,18 +71,16 @@ impl SfxQueue {
             reading: AtomicBool::new(false),
             dropped: AtomicU32::new(0),
             voice_drops: AtomicU32::new(0),
+            waits: AtomicU32::new(0),
+            wait_timeouts: AtomicU32::new(0),
+            max_wait_ns: AtomicU32::new(0),
         }
     }
 
     /// Returns false and counts a drop on overflow, or if another producer
     /// holds the queue for longer than a push can take.
     pub fn push(&self, cmd: SfxCmd) -> bool {
-        let claim = (0..PUSH_SPINS).find_map(|_| {
-            Claim::try_take(&self.writing).or_else(|| {
-                std::hint::spin_loop();
-                None
-            })
-        });
+        let claim = Claim::try_take(&self.writing).or_else(|| self.retry_writer());
         let Some(_claim) = claim else {
             self.count_drop();
             return false;
@@ -94,6 +95,32 @@ impl SfxQueue {
         unsafe { (*self.buf[tail % CAPACITY].get()).write(cmd) };
         self.tail.store(tail.wrapping_add(1), Ordering::Release);
         true
+    }
+
+    // Only contended producers read the clock. Keep the original attempt budget.
+    fn retry_writer(&self) -> Option<Claim<'_>> {
+        let start = std::time::Instant::now();
+        let claim = (1..PUSH_SPINS).find_map(|_| {
+            std::hint::spin_loop();
+            Claim::try_take(&self.writing)
+        });
+        let ns = start.elapsed().as_nanos().min(u32::MAX as u128) as u32;
+        self.max_wait_ns.fetch_max(ns, Ordering::Relaxed);
+        self.waits.fetch_add(1, Ordering::Relaxed);
+        if claim.is_none() {
+            self.wait_timeouts.fetch_add(1, Ordering::Relaxed);
+        }
+        claim
+    }
+
+    /// Cumulative contended pushes, timed-out pushes and peak retry time
+    /// (nanoseconds, including timeouts). Independent diagnostic samples.
+    pub fn producer_waits(&self) -> (u32, u32, u32) {
+        (
+            self.waits.load(Ordering::Relaxed),
+            self.wait_timeouts.load(Ordering::Relaxed),
+            self.max_wait_ns.load(Ordering::Relaxed),
+        )
     }
 
     /// Returns None if empty or another consumer is already reading.
@@ -122,7 +149,7 @@ impl SfxQueue {
         self.voice_drops.load(Ordering::Relaxed)
     }
 
-    /// Commands dropped because the queue or the voice pool was full.
+    /// Commands dropped including contention timeouts, queue overflow and voice drops.
     pub fn dropped(&self) -> u32 {
         self.dropped.load(Ordering::Relaxed).wrapping_add(self.voice_drops())
     }
@@ -161,7 +188,15 @@ mod tests {
         assert!(!q.push(cmd(0)));
         assert_eq!(q.dropped(), 1);
         assert_eq!(q.voice_drops(), 0);
+        let (waits, timeouts, peak) = q.producer_waits();
+        assert_eq!((waits, timeouts), (1, 1));
         drop(writer);
+        // Simulate the other writer releasing just before the first retry.
+        drop(q.retry_writer().unwrap());
+        let (waits, timeouts, new_peak) = q.producer_waits();
+        assert_eq!((waits, timeouts), (2, 1));
+        assert!(new_peak >= peak);
+        assert_eq!(q.dropped(), 1);
         assert!(q.push(cmd(1)));
         let reader = Claim::try_take(&q.reading).unwrap();
         assert!(q.pop().is_none());
@@ -176,6 +211,7 @@ mod tests {
             assert!(q.push(cmd(i)));
         }
         assert!(!q.push(cmd(999)));
+        assert_eq!(q.producer_waits(), (0, 0, 0));
         assert_eq!(q.dropped(), 1);
         for i in 0..CAPACITY as u32 {
             assert_eq!(q.pop().unwrap().variant, i);

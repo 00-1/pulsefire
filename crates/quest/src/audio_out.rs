@@ -277,8 +277,9 @@ impl AudioOut {
             });
         let src = self.clock.get();
         let clock = src.ts;
+        let (waits, timeouts, peak_ns) = self.queue.producer_waits();
         format!(
-            "audio state {:?} {:?} xruns {} grows {} epoch {} written-rendered {}fr buffer {} sfx dropped {} output latency ~{} | clock resid max {:.2}ms resets {} rejected {} stale {} | src {} switches {} ts age max {:.0}ms cb lat {:.1}ms jump max {:.2}ms split max {:.2}ms",
+            "audio state {:?} {:?} xruns {} grows {} epoch {} written-rendered {}fr buffer {} sfx dropped {} waits {waits} timeouts {timeouts} max {peak_ns}ns output latency ~{} | clock resid max {:.2}ms resets {} rejected {} stale {} | src {} switches {} ts age max {:.0}ms cb lat {:.1}ms jump max {:.2}ms split max {:.2}ms",
             self.stream.state(),
             self.stream.sharing_mode(),
             self.stream.x_run_count(),
