@@ -74,9 +74,10 @@
 - [ ] GDD §8 "Feedback never masks the beat" leftovers (gap audit claude-w3 16:45): no 250 Hz high-pass on the SFX bus (only the Miss sweep is tracked separately); tails are not trimmed to 120 ms or the next 16th (HitPerfect 0.55 s, Milestone 0.7 s, MineHit 0.45 s, `synth.rs` voice lengths); `SFX_VOICES` is 16, not 8. Decide after the owner's listening pass; trimming changes the sound. M.
 - [ ] GDD §2/§9 target glow: core ramps `0.45 + 0.55 near²` over the whole approach; GDD wants 30%→100% with bright values only inside 0.5 s. The timing ring ends at 1.15 × 0.85 r (just outside the shell), not on its edge. S; check on headset first.
 - [ ] GDD §2 approach arc (optional sideways arc up to 10°): not in the `.pfc` args or the judge. M; low priority.
-- [ ] GDD §10 debug modes: chart preview, judgement overlay. None exist on device. M. (Autoplay: claimed by worker 2.)
+- [ ] GDD §10 debug modes: chart preview. None exist on device. S-M. (Autoplay: claimed by worker 2.)
 ## In progress
 - [ ] Claude worker 5 2026-12-18 — Review pass of commits since 16:30 (correctness, responsiveness).
+- [ ] Claude worker 1 2026-12-18 — GDD §10 judgement overlay: hit volumes as wireframes and the timing windows as a timeline strip (SETTINGS toggle, drawing only). M.
 - [ ] Claude worker 2 2026-12-18 — GDD §10 Autoplay in-game: the harness perfect bot plays the chart on device (song select toggle; no records saved). M.
 - [ ] Claude worker 6 2026-12-18 — GDD §8/§9 arena pulse: the backdrop and monoliths pulse on every beat (`game.rs` `beat.rem_euclid(1.0)`), the GDD says salience-3 beats only (monoliths "with the kick"). Needs a salience/kick track from the song to the scene. M.
 - [ ] Astra 2026-12-18 — Song card arena swatch (from worker 4's reverted 18e24b1): show the arena the song plays in (base colour under the accent bar, ARENA setting applied via `catalogue::arena_palette`). Base colours are dark, so draw it as a small chip beside BPM rather than a strip. S.
