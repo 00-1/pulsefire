@@ -57,6 +57,11 @@ jni = "0.21"
 ndk-context = "0.1"
 openxr = { version = "0.23", default-features = false, features = ["loaded"] }
 
+# The host tests play whole songs: 15 s instead of 90 s on 8 cores, with
+# debug assertions and overflow checks still on.
+[profile.test]
+opt-level = 1
+
 [profile.release]
 debug = 1
 panic = "abort"
