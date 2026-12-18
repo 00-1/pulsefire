@@ -37,6 +37,9 @@ Decides: whether 120 Hz becomes the default, whether the frame thread or the aud
    - Send both songs' `perf` lines (frame/cpu/gpu p50/p99, missed, edge->display, `edge->sync`, `cb p99/max/over`).
    - Did 120 feel smoother or more responsive? Did anything stutter?
    - Watch `cb` while the song starts, while a song-select preview wraps, and during dense bursts.
+   - Also send the `perfmeta` lines next to them. These are the runtime's own numbers: app mtp, app cpu/gpu, comp dropped and spacewarp. Also send one `VrApi` line (`adb logcat -s VrApi`); `Lat=-1` there means Phase Sync is on.
+   - `edge clamp N` should not appear in the `perf` line. If it does, the runtime's trigger timestamps are unreliable; say how often.
+   - `grows` in the `audio state` line should stay 0. If it rises, note when you heard clicks, and whether they stopped after the `audio xruns ...: buffer A -> B` warning.
 5. **Foveation A/B.** `adb shell setprop debug.oculus.foveation.level 0`, then restart the app and play the same song once more. Send that `perf` line. Did the default run (fov 2) look blurred at the arena edges or on the HUD? Afterwards reboot the headset (this clears `debug.` properties) so the rest of the session runs the default foveation.
 6. **Feel of a hit.** In one song, shoot only on beats you are sure of. Do shot sound, haptic and flash feel instant and tight together, or does the sound feel loose or late? (This, with the `edge->sync` spread from step 4, decides the "hit sound onset jitter" line.)
 
