@@ -58,6 +58,9 @@ pub enum Key {
     /// Button that fires (GAME_DESIGN §7 Input), index into [`FIRE_BUTTONS`]:
     /// trigger, grip, or either.
     FireButton,
+    /// How far the trigger (or grip) is pulled when it fires, index into
+    /// [`FIRE_POINTS`]; 0 leaves it to the headset's runtime.
+    FirePoint,
     /// Blaster tilt against the controller, degrees (positive = up), for
     /// wrists that rest above or below the runtime's aim direction.
     AimAngle,
@@ -69,8 +72,11 @@ pub enum Key {
 /// FIRE choices, in setting order (0 = trigger, the default).
 pub const FIRE_BUTTONS: [&str; 3] = ["TRIGGER", "GRIP", "BOTH"];
 
+/// PULL choices, in percent of the full pull; 0 = the runtime decides.
+pub const FIRE_POINTS: [i32; 5] = [0, 20, 35, 50, 70];
+
 impl Key {
-    pub const ALL: [Key; 24] = [
+    pub const ALL: [Key; 25] = [
         Key::InputOffset,
         Key::VisualOffset,
         Key::Haptics,
@@ -82,6 +88,7 @@ impl Key {
         Key::ShowMs,
         Key::DominantHand,
         Key::FireButton,
+        Key::FirePoint,
         Key::AimAngle,
         Key::Seated,
         Key::ReduceMotion,
@@ -120,6 +127,7 @@ impl Key {
             Key::Assist => "aim_assist",
             Key::RecentreOnStart => "recentre_on_start",
             Key::FireButton => "fire_button",
+            Key::FirePoint => "fire_point",
             Key::AimAngle => "aim_angle_deg",
             Key::JudgeOverlay => "judge_overlay",
         }
@@ -148,6 +156,7 @@ impl Key {
             Key::Assist => "AIM ASSIST",
             Key::RecentreOnStart => "AUTO RECENTRE",
             Key::FireButton => "FIRE",
+            Key::FirePoint => "PULL",
             Key::AimAngle => "AIM ANGLE",
             Key::JudgeOverlay => "JUDGE OVERLAY",
         }
@@ -177,6 +186,7 @@ impl Key {
             Key::Assist => Icon::Magnet,
             Key::RecentreOnStart => Icon::Recentre,
             Key::FireButton => Icon::Trigger,
+            Key::FirePoint => Icon::Pull,
             Key::AimAngle => Icon::Angle,
             Key::JudgeOverlay => Icon::Rings,
         }
@@ -204,6 +214,7 @@ impl Key {
             Key::HitVolume => (0, 100, 10, 100),
             Key::FloorGrid => (0, 1, 1, 1),
             Key::AimAngle => (-30, 30, 1, 0),
+            Key::FirePoint => (0, FIRE_POINTS.len() as i32 - 1, 1, 0),
             Key::FireButton => (0, FIRE_BUTTONS.len() as i32 - 1, 1, 0),
         }
     }
@@ -332,6 +343,8 @@ impl Settings {
             Key::Arena => ARENAS[v as usize].0.into(),
             Key::Shell => SHELLS[v as usize].0.into(),
             Key::FireButton => FIRE_BUTTONS[v as usize].into(),
+            Key::FirePoint if v == 0 => "AUTO".into(),
+            Key::FirePoint => format!("{}%", FIRE_POINTS[v as usize]),
             _ => (if v != 0 { "ON" } else { "OFF" }).into(),
         }
     }
@@ -905,6 +918,9 @@ mod tests {
         assert_eq!(s.step(Key::FireButton, 1), 2);
         assert_eq!(s.display(Key::FireButton), "BOTH");
         assert_eq!(s.step(Key::FireButton, 1), 2, "BOTH is the last choice");
+        assert_eq!(s.display(Key::FirePoint), "AUTO", "the runtime's own point by default");
+        assert_eq!(s.step(Key::FirePoint, 1), 1);
+        assert_eq!(s.display(Key::FirePoint), "20%");
     }
 
     #[test]

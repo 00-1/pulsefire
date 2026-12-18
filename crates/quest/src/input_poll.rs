@@ -39,6 +39,8 @@ pub struct Config {
     /// Input counts (focused, resumed, headset on).
     pub live: bool,
     pub fire: FireMode,
+    /// Our own fire point (SETTINGS > PULL); the thread applies it.
+    pub point: Option<f32>,
     /// A press now is a shot in a running song: click at once.
     pub click: bool,
     pub xr_to_mono: Option<i64>,
@@ -125,7 +127,7 @@ impl Shared {
     /// Frame loop, once per frame before [`Shared::take`]. `reset` asks for a
     /// release before the next press, as a focus change does.
     pub fn configure(&mut self, cfg: Config, reset: bool, frame_ns: i64, period_ns: i64) {
-        if reset || cfg.live != self.cfg.live || cfg.fire != self.cfg.fire {
+        if reset || cfg.live != self.cfg.live || cfg.fire != self.cfg.fire || cfg.point != self.cfg.point {
             self.epoch = self.epoch.wrapping_add(1);
             for h in &mut self.hands {
                 h.gate.reset();
@@ -268,7 +270,7 @@ mod tests {
     const UP: Sample = Sample { down: false, changed: false, last_change_time: 0 };
 
     fn cfg() -> Config {
-        Config { live: true, fire: FireMode::Trigger, click: true, xr_to_mono: Some(0) }
+        Config { live: true, fire: FireMode::Trigger, point: None, click: true, xr_to_mono: Some(0) }
     }
 
     fn left(s: Sample) -> [Raw; 2] {

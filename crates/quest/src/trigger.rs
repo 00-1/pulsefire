@@ -113,6 +113,129 @@ impl Edges {
     }
 }
 
+/// Fraction of the fire point the pull must fall back to before it counts as
+/// released: a finger easing off during a hold does not drop it.
+const RELEASE_AT: f32 = 0.6;
+/// The fire point compared with the runtime's while PULL is AUTO.
+const SHADOW_POINT: f32 = 0.20;
+/// Longest time the movement between two syncs is spread over, so a late
+/// sync cannot backdate a press by more than a 90 Hz frame or so.
+const MAX_SPREAD_NS: i64 = 12_000_000;
+/// Presses per line of [`Lead`] statistics.
+const LEAD_PRESSES: u32 = 16;
+
+/// One hand's analog button after a sync: how far it is pulled (0-1) and
+/// when that last changed (raw XrTime).
+#[derive(Clone, Copy, Debug)]
+pub struct Analog {
+    pub value: f32,
+    pub last_change_time: i64,
+}
+
+/// Turns an analog pull into press and release edges at our own fire point.
+///
+/// OpenXR leaves the point where a boolean action flips to the runtime. Here
+/// the crossing time is interpolated between the last sync's value and this
+/// one, since `lastChangeTime` of a moving analog value is only the time of
+/// its newest reading.
+#[derive(Default)]
+struct Pull {
+    down: bool,
+    /// Last sync (XrTime) and the value it read.
+    last: Option<(i64, f32)>,
+}
+
+impl Pull {
+    fn sync(&mut self, a: Analog, sync: i64, point: f32) -> Sample {
+        let release = point * RELEASE_AT;
+        let down = if self.down { a.value > release } else { a.value >= point };
+        let changed = down != self.down;
+        let (t, _) = sane_time(a.last_change_time, self.last.map(|l| l.0), sync);
+        let time = match self.last {
+            Some((prev, from)) if changed && t > prev && from != a.value => {
+                let level = if down { point } else { release };
+                let after = ((a.value - level) / (a.value - from)).clamp(0.0, 1.0);
+                t - ((t - prev).min(MAX_SPREAD_NS) as f64 * f64::from(after)) as i64
+            }
+            _ => t,
+        };
+        self.down = down;
+        self.last = Some((sync, a.value));
+        Sample { down, changed, last_change_time: time }
+    }
+}
+
+/// How much sooner our fire point is crossed than the runtime's.
+#[derive(Default)]
+struct Lead {
+    ours: Option<i64>,
+    runtimes: Option<i64>,
+    presses: u32,
+    sum_ns: i64,
+    /// Smallest pull read when the runtime had just called it a press.
+    at: Option<f32>,
+}
+
+impl Lead {
+    /// Returns a log line every [`LEAD_PRESSES`] presses.
+    fn sync(&mut self, ours: Sample, runtimes: Sample, value: f32, point: f32) -> Option<String> {
+        if ours.changed && ours.down {
+            self.ours = Some(ours.last_change_time);
+        }
+        if runtimes.changed && runtimes.down {
+            self.runtimes = Some(runtimes.last_change_time);
+            self.at = Some(self.at.map_or(value, |v| v.min(value)));
+        }
+        if let (Some(o), Some(r)) = (self.ours, self.runtimes) {
+            (self.ours, self.runtimes) = (None, None);
+            self.presses += 1;
+            self.sum_ns += r - o;
+        }
+        if !ours.down && !runtimes.down {
+            // A pull that only one of the two called a press.
+            (self.ours, self.runtimes) = (None, None);
+        }
+        if self.presses < LEAD_PRESSES {
+            return None;
+        }
+        let ms = self.sum_ns as f64 / f64::from(self.presses) / 1e6;
+        let line = format!("fire point {:.0}%: {:.1} ms before the runtime's, which is at {:.0}% or less", point * 100.0, ms, self.at.unwrap_or(0.0) * 100.0);
+        *self = Lead::default();
+        Some(line)
+    }
+}
+
+/// One hand's fire buttons, trigger then grip, with our own fire point.
+#[derive(Default)]
+pub struct FireReader {
+    pulls: [Pull; 2],
+    lead: Lead,
+}
+
+impl FireReader {
+    /// The samples for [`FireMode::sample`]. `point` None, or a profile with
+    /// no analog value, leaves the runtime's buttons as they are. Also
+    /// returns a line for the log now and then.
+    pub fn read(&mut self, point: Option<f32>, buttons: [Option<Sample>; 2], analog: [Option<Analog>; 2], sync: Option<i64>) -> ([Option<Sample>; 2], Option<String>) {
+        let (mut out, mut line) = (buttons, None);
+        for i in 0..2 {
+            let (Some(a), Some(sync)) = (analog[i], sync) else {
+                self.pulls[i] = Pull::default();
+                continue;
+            };
+            let p = point.unwrap_or(SHADOW_POINT);
+            let ours = self.pulls[i].sync(a, sync, p);
+            if let (0, Some(b)) = (i, buttons[i]) {
+                line = self.lead.sync(ours, b, a.value, p);
+            }
+            if point.is_some() {
+                out[i] = Some(ours);
+            }
+        }
+        (out, line)
+    }
+}
+
 impl Trigger {
     /// Last synced state was down.
     pub fn down(&self) -> bool {
@@ -293,5 +416,90 @@ mod tests {
         let mut hand = Trigger::default();
         hand.sync(Some(UP));
         assert_eq!(hand.sync(Some(Sample { last_change_time: 100, ..UP })), None);
+    }
+
+    const MS: i64 = 1_000_000;
+
+    fn analog(value: f32, ms: i64) -> Analog {
+        Analog { value, last_change_time: ms * MS }
+    }
+
+    #[test]
+    fn pull_fires_at_its_point_with_the_crossing_time() {
+        let mut p = Pull::default();
+        assert!(!p.sync(analog(0.0, 0), 1000 * MS, 0.2).down);
+        // 0 to 0.5 between 1000 and 1010 ms: 0.2 is crossed at 1004.
+        let s = p.sync(analog(0.5, 1010), 1011 * MS, 0.2);
+        assert!(s.down && s.changed);
+        assert!((s.last_change_time - 1004 * MS).abs() < MS / 100, "{}", s.last_change_time);
+        assert!(!p.sync(analog(1.0, 1020), 1022 * MS, 0.2).changed);
+        // Easing off above the release point (0.12) keeps it down.
+        assert!(p.sync(analog(0.15, 1030), 1033 * MS, 0.2).down);
+        let s = p.sync(analog(0.0, 1041), 1044 * MS, 0.2);
+        assert!(!s.down && s.changed);
+        assert!((1033 * MS..1041 * MS).contains(&s.last_change_time));
+        // Chatter around the point: no second press until it was released.
+        assert!(p.sync(analog(0.21, 1050), 1055 * MS, 0.2).changed);
+        for (i, v) in [0.19, 0.21, 0.18, 0.22].into_iter().enumerate() {
+            let t = 1060 + 11 * i as i64;
+            assert!(!p.sync(analog(v, t), (t + 1) * MS, 0.2).changed);
+        }
+    }
+
+    #[test]
+    fn pull_edge_times_stay_bounded() {
+        // A late sync backdates by MAX_SPREAD_NS at most.
+        let mut p = Pull::default();
+        p.sync(analog(0.0, 0), 1000 * MS, 0.2);
+        let s = p.sync(analog(1.0, 1200), 1200 * MS, 0.2);
+        assert!((1188 * MS..1200 * MS).contains(&s.last_change_time));
+        // No earlier sync, unset or stale time: the sync's own.
+        assert_eq!(Pull::default().sync(analog(0.9, 0), 50 * MS, 0.2).last_change_time, 50 * MS);
+        // Stamped before the last sync (transport delay): kept.
+        let mut p = Pull::default();
+        p.sync(analog(0.1, 990), 1000 * MS, 0.2);
+        assert_eq!(p.sync(analog(0.9, 995), 1011 * MS, 0.2).last_change_time, 995 * MS);
+    }
+
+    #[test]
+    fn reader_leaves_auto_and_digital_buttons_alone() {
+        let up = Some(UP);
+        let mut r = FireReader::default();
+        let sync = Some(1000 * MS);
+        // AUTO: 0.5 is past our shadow point, but the runtime says up.
+        assert!(!r.read(None, [up, None], [Some(analog(0.5, 999)), None], sync).0[0].unwrap().down);
+        let mut r = FireReader::default();
+        let (s, _) = r.read(Some(0.35), [up, up], [Some(analog(0.5, 999)), Some(analog(0.1, 999))], sync);
+        assert!(s[0].unwrap().down && !s[1].unwrap().down);
+        // No analog value (select/click): the button still fires.
+        assert!(r.read(Some(0.35), [Some(PRESS), None], [None, None], sync).0[0].unwrap().down);
+    }
+
+    #[test]
+    fn a_pull_held_through_a_reset_does_not_fire() {
+        let (mut r, mut gate) = (FireReader::default(), Trigger::default());
+        let mut feed = |v: f32, ms: i64| {
+            let (s, _) = r.read(Some(0.2), [Some(UP), None], [Some(analog(v, ms)), None], Some((ms + 1) * MS));
+            gate.sync_edges(FireMode::Trigger.sample(s[0], s[1], gate.down()))
+        };
+        assert_eq!(feed(0.9, 1000).press, None, "held since before");
+        assert_eq!(feed(0.0, 1010).press, None);
+        assert!(feed(0.9, 1020).press.is_some());
+    }
+
+    #[test]
+    fn lead_compares_both_points_and_reports() {
+        let mut r = FireReader::default();
+        let mut lines = vec![];
+        for i in 0..i64::from(LEAD_PRESSES) {
+            let t = 1000 + 100 * i;
+            // Steady pull, 0.1 per 10 ms; the runtime flips at 0.5.
+            for k in 0..=10 {
+                let (v, at) = (k as f32 * 0.1, t + 10 * k);
+                let b = Sample { down: k >= 5, changed: k == 5 || k == 0, last_change_time: at * MS };
+                lines.extend(r.read(None, [Some(b), None], [Some(analog(v, at)), None], Some(at * MS)).1);
+            }
+        }
+        assert_eq!(lines, ["fire point 20%: 30.0 ms before the runtime's, which is at 50% or less"]);
     }
 }

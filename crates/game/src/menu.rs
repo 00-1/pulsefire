@@ -277,7 +277,7 @@ impl SettingsGroup {
 
     pub fn of(k: Key) -> SettingsGroup {
         match k {
-            Key::InputOffset | Key::VisualOffset | Key::DominantHand | Key::FireButton | Key::AimAngle | Key::Assist => SettingsGroup::Input,
+            Key::InputOffset | Key::VisualOffset | Key::DominantHand | Key::FireButton | Key::FirePoint | Key::AimAngle | Key::Assist => SettingsGroup::Input,
             Key::ApproachSpeed | Key::ShowMs | Key::Brightness | Key::HandColours | Key::TracerColour | Key::Arena | Key::Shell => {
                 SettingsGroup::Visual
             }
@@ -642,7 +642,7 @@ fn value_strip(l: &mut Layout<Act>, s: &Settings, k: Key, x: f32, y: f32) {
         // Choice 0 takes each hand's own colour.
         Key::TracerColour if v == 0 => cells(2, &hands),
         Key::TracerColour => cells(1, &|_| TRACER_COLOURS[v as usize].1),
-        Key::DominantHand | Key::FireButton | Key::RefreshRate | Key::Arena | Key::Shell => {
+        Key::DominantHand | Key::FireButton | Key::FirePoint | Key::RefreshRate | Key::Arena | Key::Shell => {
             let chosen = ((v - lo) / step) as usize;
             cells(((hi - lo) / step) as usize + 1, &|i| if i == chosen { ui::GOLD } else { OFF });
         }

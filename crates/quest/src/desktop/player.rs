@@ -486,7 +486,7 @@ impl Player {
     }
 
     /// A first launch: CALIBRATE by a player who hears `input_ms` late and
-    /// sees `flash_ms` late, FIRE = GRIP, the TUTORIAL, then a whole song on
+    /// sees `flash_ms` late, FIRE = GRIP, PULL = 70%, the TUTORIAL, then a whole song on
     /// Normal to its results.
     pub fn first_session(&mut self, input_ms: i64, flash_ms: i64) -> Result<FirstReport, String> {
         let mut r = FirstReport::default();
@@ -508,6 +508,10 @@ impl Player {
         self.press(Screen::Title, Act::Settings)?;
         self.press(Screen::Settings, Act::Inc(pulsefire_game::Key::FireButton))?;
         self.grip = true;
+        // PULL: the deepest fire point, read from the analog grip from here on.
+        for _ in 1..pulsefire_game::profile::FIRE_POINTS.len() {
+            self.press(Screen::Settings, Act::Inc(pulsefire_game::Key::FirePoint))?;
+        }
         self.press(Screen::Settings, Act::Back)?;
 
         // Turned away from where the menus faced: shooting the first target

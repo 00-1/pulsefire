@@ -24,6 +24,7 @@ pub enum Icon {
     Bot,
     Replay,
     Trigger,
+    Pull,
     Eye,
     Person,
     Speaker,
@@ -99,9 +100,9 @@ pub enum Icon {
 
 impl Icon {
     /// Every icon (tests, review sheet).
-    pub const ALL: [Icon; 60] = [
+    pub const ALL: [Icon; 61] = [
         Icon::Play, Icon::Loop, Icon::Retry, Icon::Songs, Icon::Gear, Icon::Target, Icon::Pulse, Icon::Back, Icon::Quit,
-        Icon::Skip, Icon::Check, Icon::Heart, Icon::Clock, Icon::Section, Icon::Bot, Icon::Replay, Icon::Trigger, Icon::Eye,
+        Icon::Skip, Icon::Check, Icon::Heart, Icon::Clock, Icon::Section, Icon::Bot, Icon::Replay, Icon::Trigger, Icon::Pull, Icon::Eye,
         Icon::Person, Icon::Speaker, Icon::Bars(1), Icon::Bars(2), Icon::Bars(3), Icon::Bars(4), Icon::Chain, Icon::Mine, Icon::Stray,
         Icon::Mods, Icon::Mirror, Icon::Fade, Icon::OneLife, Icon::Tour, Icon::Daily, Icon::Medal,
         Icon::Records, Icon::Gift, Icon::OneHand, Icon::Endless, Icon::Crown, Icon::Bin,
@@ -161,6 +162,7 @@ impl Icon {
             Icon::Bot => ["....#....", "....#....", ".#######.", ".#.###.#.", "##.###.##", "#########", ".#.....#.", ".#######.", "..#...#.."],
             Icon::Replay => ["#########", "#.#.#.#.#", "#########", "##.######", "##...####", "##..#####", "#########", "#.#.#.#.#", "#########"],
             Icon::Trigger => ["........#", "#########", "#########", "########.", "..#.###..", "..##.###.", ".....###.", "......###", "......###"],
+            Icon::Pull => ["#........", "#...#....", "#..##....", "#.#######", "#########", "#.#######", "#..##....", "#...#....", "#........"],
             Icon::Eye => [".........", "..#####..", ".##...##.", "##.###.##", "#..###..#", "##.###.##", ".##...##.", "..#####..", "........."],
             Icon::Person => ["...###...", "...###...", "...###...", ".........", ".#######.", "#########", "#########", "#########", "#########"],
             Icon::Speaker => ["...##..#.", "..###...#", "#####.#.#", "#####..##", "#####..##", "#####..##", "#####.#.#", "..###...#", "...##..#."],

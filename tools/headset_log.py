@@ -27,6 +27,7 @@ FORMATS = {
     "glow": "sky and glow passes: {soft}",
     "eye": "eye resolution {}x{} scale {scale}%",
     "poll": "input: polling every {period_ms} ms (debug.pulsefire.input)",
+    "lead": "fire point {:.0}%: {:.1} ms before the runtime's, which is at {:.0}% or less",
     "refresh": "display refresh rate now {hz} Hz",
     "recentred": "recentred: yaw {:.1} deg at ({:.2}, {:.2})",
     "norecentre": "recentre on start: no recentre after {START_RECENTRE_WAIT_SECS} s",
@@ -261,6 +262,8 @@ def checks(log):
             add("A5", "PASS" if gpu <= budget else "FAIL", f"{hz} Hz: worst GPU p99 {gpu:.1f} ms (budget {budget} ms)")
     if h["sync"]:
         add("A4", "LOOK", "tap>app and tap>eye (p50/p99, ms) are in the table: compare runs that differ only in poll")
+    for point, ms, at in h["lead"][-1:]:
+        add("A4", "LOOK", f"PULL: a {point}% fire point is {ms} ms ahead of the runtime's (at {at}% or less)")
     never("clamp", "A4", "trigger times outside the sync interval", "LOOK")
     over = sum(r["over"] for r in log.runs)
     if h["cb"]:

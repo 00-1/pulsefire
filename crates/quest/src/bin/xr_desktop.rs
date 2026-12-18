@@ -151,6 +151,7 @@ fn first_launch(data: std::path::PathBuf, fast: bool) -> Vec<String> {
     need(near(Key::InputOffset, INPUT_MS), "profile: input offset is the player's lag");
     need(near(Key::VisualOffset, FLASH_MS - INPUT_MS), "profile: visual offset");
     need(p.settings.get(Key::FireButton) == 1, "profile: FIRE = GRIP");
+    need(p.settings.get(Key::FirePoint) == 4, "profile: PULL = 70%");
     match p.record(&r.song, Difficulty::Normal) {
         None => need(false, "profile: the song's record"),
         Some(rec) => {

@@ -27,7 +27,7 @@ use crate::render::{Renderer, Targets};
 use crate::transport::Request;
 use crate::transport::FakeClock;
 use pulsefire_game::Profile;
-use crate::trigger::{FireMode, Sample, Trigger};
+use crate::trigger::{Analog, FireMode, FireReader, Sample, Trigger};
 use crate::perf::AudioFacts;
 use crate::foveation;
 use crate::haptics::PcmHaptics;
@@ -159,6 +159,8 @@ struct Hands {
     trigger: xr::Action<bool>,
     /// Grip (squeeze), firing when SETTINGS > FIRE says so.
     squeeze: xr::Action<bool>,
+    /// The same buttons as pull depths, for our own fire point (SETTINGS > PULL).
+    pulls: [xr::Action<f32>; 2],
     haptic: xr::Action<xr::Haptic>,
     /// Kept for its spaces.
     #[allow(dead_code)]
@@ -171,8 +173,17 @@ struct Hands {
     paths: [xr::Path; 2],
     /// Require a release before a press counts after focus is regained.
     gates: [Trigger; 2],
-    /// Fire mode the gates were last fed with; a change resets them.
-    fire: FireMode,
+    readers: [FireReader; 2],
+    /// Fire mode and point the gates were last fed with; a change resets them.
+    fire: (FireMode, Option<f32>),
+}
+
+impl Hands {
+    /// The next press needs a release first.
+    fn reset_gates(&mut self) {
+        self.gates = Default::default();
+        self.readers = Default::default();
+    }
 }
 
 /// The `debug.pulsefire.input` experiment: a thread that owns action syncs and
@@ -197,21 +208,27 @@ impl InputPoller {
     fn spawn(session: &xr::Session<xr::Vulkan>, hands: &Hands, period_ms: u64) -> Option<InputPoller> {
         let state = std::sync::Arc::new(PollState::default());
         let (session, set, paths, shared) = (session.clone(), hands.set.clone(), hands.paths, state.clone());
-        let (trigger, squeeze) = (hands.trigger.clone(), hands.squeeze.clone());
+        let (trigger, squeeze, pulls) = (hands.trigger.clone(), hands.squeeze.clone(), hands.pulls.clone());
         let (confirm, back, menu, stick) = (hands.confirm.clone(), hands.back.clone(), hands.menu.clone(), hands.stick.clone());
         let thread = std::thread::Builder::new().name("input-poll".into()).spawn(move || {
             use std::sync::atomic::Ordering;
             // SAFETY: plain syscall on this thread; a refusal only leaves the default priority.
             unsafe { libc::setpriority(libc::PRIO_PROCESS as _, 0, -10) };
-            let read = |raw: &mut [input_poll::Raw; 2], fire: FireMode| -> Res<i64> {
+            let mut readers: [FireReader; 2] = Default::default();
+            let mut read_epoch = 0;
+            let mut read = |raw: &mut [input_poll::Raw; 2], cfg: &input_poll::Config, epoch: u32| -> Res<i64> {
+                if epoch != read_epoch {
+                    readers = Default::default();
+                    read_epoch = epoch;
+                }
                 session.sync_actions(&[(&set).into()]).map_err(xe("sync actions"))?;
                 let synced_ns = audio_out::mono_now_ns();
                 for (h, r) in raw.iter_mut().enumerate() {
                     let pressed = |a: &xr::Action<bool>| {
                         a.state(&session, paths[h]).map(|s| s.is_active && s.current_state && s.changed_since_last_sync).unwrap_or(false)
                     };
-                    r.trigger = fire_sample(&trigger, &session, paths[h])?;
-                    r.grip = if fire == FireMode::Trigger { None } else { fire_sample(&squeeze, &session, paths[h])? };
+                    let sync_xr = cfg.xr_to_mono.map(|o| synced_ns - o);
+                    [r.trigger, r.grip] = fire_buttons(&mut readers[h], [&trigger, &squeeze], &pulls, &session, paths[h], (cfg.fire, cfg.point), sync_xr)?;
                     (r.confirm, r.back, r.menu) = (pressed(&confirm), pressed(&back), pressed(&menu));
                     r.stick = match stick.state(&session, paths[h]) {
                         Ok(v) if v.is_active => [v.current_state.x, v.current_state.y],
@@ -227,7 +244,7 @@ impl InputPoller {
                 if cfg.live {
                     let t0 = Instant::now();
                     let mut raw = [input_poll::Raw::default(); 2];
-                    match read(&mut raw, cfg.fire) {
+                    match read(&mut raw, &cfg, epoch) {
                         Ok(synced_ns) => {
                             let us = t0.elapsed().as_micros() as u32;
                             // Taken first: one lock order everywhere.
@@ -292,6 +309,31 @@ fn fire_sample(a: &xr::Action<bool>, session: &xr::Session<xr::Vulkan>, path: xr
         changed: st.changed_since_last_sync,
         last_change_time: st.last_change_time.as_nanos(),
     }))
+}
+
+/// Both fire buttons of one hand after a sync, through our own fire point if
+/// one is set.
+fn fire_buttons(
+    reader: &mut FireReader,
+    buttons: [&xr::Action<bool>; 2],
+    pulls: &[xr::Action<f32>; 2],
+    session: &xr::Session<xr::Vulkan>,
+    path: xr::Path,
+    (fire, point): (FireMode, Option<f32>),
+    sync_xr: Option<i64>,
+) -> Res<[Option<Sample>; 2]> {
+    let (mut samples, mut analog) = ([None; 2], [None; 2]);
+    // GRIP still reads the trigger: it fires when the profile has no squeeze.
+    for i in 0..if fire == FireMode::Trigger { 1 } else { 2 } {
+        samples[i] = fire_sample(buttons[i], session, path)?;
+        let v = pulls[i].state(session, path).map_err(xe("pull state"))?;
+        analog[i] = v.is_active.then_some(Analog { value: v.current_state, last_change_time: v.last_change_time.as_nanos() });
+    }
+    let (samples, line) = reader.read(point, samples, analog, sync_xr);
+    if let Some(line) = line {
+        log::info!("{line}");
+    }
+    Ok(samples)
 }
 
 pub fn run(app: AndroidApp) -> Res<()> {
@@ -858,23 +900,25 @@ unsafe fn run_vulkan(
         let gate_reset = lc.take_gate_reset();
         if gate_reset {
             last_sync_xr = None;
-            hands.gates = Default::default();
+            hands.reset_gates();
         }
         let fire = FireMode::from_setting(game.fe.profile.settings.get(Key::FireButton));
-        if fire != hands.fire {
+        let percent = pulsefire_game::profile::FIRE_POINTS[game.fe.profile.settings.get(Key::FirePoint) as usize];
+        let point = (percent > 0).then_some(percent as f32 / 100.0);
+        if (fire, point) != hands.fire {
             // A button held across the switch must be released first.
-            hands.gates = Default::default();
-            hands.fire = fire;
+            hands.reset_gates();
+            hands.fire = (fire, point);
         }
         early = [false; 2];
         if poller.as_ref().is_some_and(|p| p.failed()) {
             poller = None;
-            hands.gates = Default::default();
+            hands.reset_gates();
             last_sync_xr = None;
         }
         if let Some(p) = &poller {
             *lock(&p.state.queue) = audio.as_ref().map(|a| a.queue());
-            let cfg = input_poll::Config { live: lc.input_live(), fire, click: game.shot_live(), xr_to_mono };
+            let cfg = input_poll::Config { live: lc.input_live(), fire, point, click: game.shot_live(), xr_to_mono };
             let mut shared = lock(&p.state.shared);
             shared.configure(cfg, gate_reset, now_ns, fs.predicted_display_period.as_nanos());
             let got = shared.take();
@@ -897,10 +941,8 @@ unsafe fn run_vulkan(
             let synced_ns = audio_out::mono_now_ns();
             let sync_xr = xr_to_mono.map(|o| synced_ns - o);
             for h in 0..2 {
-                let read = |a: &xr::Action<bool>| fire_sample(a, &session, hands.paths[h]);
-                let grip = if fire == FireMode::Trigger { None } else { read(&hands.squeeze)? };
-                // GRIP still reads the trigger: it fires when the profile has no squeeze.
-                let trig = read(&hands.trigger)?;
+                let buttons = [&hands.trigger, &hands.squeeze];
+                let [trig, grip] = fire_buttons(&mut hands.readers[h], buttons, &hands.pulls, &session, hands.paths[h], hands.fire, sync_xr)?;
                 let sample = fire.sample(trig, grip, hands.gates[h].down());
                 held[h] = sample.is_some_and(|s| s.down);
                 let mut e = hands.gates[h].sync_edges(sample);
@@ -1341,6 +1383,10 @@ fn make_hands(instance: &xr::Instance, session: &xr::Session<xr::Vulkan>) -> Res
     let set = instance.create_action_set("gameplay", "Gameplay", 0).map_err(xe("action set"))?;
     let trigger = set.create_action::<bool>("fire", "Fire", &paths).map_err(xe("fire action"))?;
     let squeeze = set.create_action::<bool>("squeeze", "Grip fire", &paths).map_err(xe("squeeze action"))?;
+    let pulls = [
+        set.create_action::<f32>("pull", "Trigger pull", &paths).map_err(xe("pull action"))?,
+        set.create_action::<f32>("grip_pull", "Grip pull", &paths).map_err(xe("grip pull action"))?,
+    ];
     let haptic = set.create_action::<xr::Haptic>("buzz", "Buzz", &paths).map_err(xe("haptic action"))?;
     let aim = set.create_action::<xr::Posef>("aim", "Aim", &paths).map_err(xe("aim action"))?;
     let menu = set.create_action::<bool>("menu", "Menu", &paths).map_err(xe("menu action"))?;
@@ -1354,6 +1400,10 @@ fn make_hands(instance: &xr::Instance, session: &xr::Session<xr::Vulkan>) -> Res
             xr::Binding::new(&trigger, p("/user/hand/right/input/trigger/value")?),
             xr::Binding::new(&squeeze, p("/user/hand/left/input/squeeze/value")?),
             xr::Binding::new(&squeeze, p("/user/hand/right/input/squeeze/value")?),
+            xr::Binding::new(&pulls[0], p("/user/hand/left/input/trigger/value")?),
+            xr::Binding::new(&pulls[0], p("/user/hand/right/input/trigger/value")?),
+            xr::Binding::new(&pulls[1], p("/user/hand/left/input/squeeze/value")?),
+            xr::Binding::new(&pulls[1], p("/user/hand/right/input/squeeze/value")?),
             xr::Binding::new(&haptic, p("/user/hand/left/output/haptic")?),
             xr::Binding::new(&haptic, p("/user/hand/right/output/haptic")?),
             xr::Binding::new(&aim, p("/user/hand/left/input/aim/pose")?),
@@ -1397,7 +1447,7 @@ fn make_hands(instance: &xr::Instance, session: &xr::Session<xr::Vulkan>) -> Res
         .iter()
         .map(|&path| aim.create_space(session, path, xr::Posef::IDENTITY).map_err(xe("aim space")))
         .collect::<Res<Vec<_>>>()?;
-    Ok(Hands { set, trigger, squeeze, haptic, aim, aim_spaces, menu, confirm, back, stick, paths, gates: Default::default(), fire: FireMode::Trigger })
+    Ok(Hands { set, trigger, squeeze, pulls, haptic, aim, aim_spaces, menu, confirm, back, stick, paths, gates: Default::default(), readers: Default::default(), fire: (FireMode::Trigger, None) })
 }
 
 /// Ask for sustained-high CPU and GPU clocks (XR_EXT_performance_settings):
