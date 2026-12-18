@@ -1165,6 +1165,7 @@ mod tests {
         rig.press(Act::Back);
         let base = Play::new(&Tutorial::new().chart(TUTORIAL_FIRST_BAR), RATE, [0.0, 1.6, 0.0]).judge.approach_frames();
         rig.press(Act::Tutorial);
+        rig.step(&[], None, false); // Let Deck consume the song request before checking its delay.
         let r = rig.app.run.as_ref().unwrap();
         assert_eq!(r.play.judge.arena.speed_pct, 110);
         assert!(r.play.judge.arena.seated);
