@@ -26,7 +26,11 @@ fn main() {
     for spec in CATALOGUE {
         let song = Song::generate(spec);
         for d in Difficulty::ALL {
-            let chart = song.chart(d);
+            // The chart the game plays: an authored override when one fits.
+            let picked = pulsefire_game::authored::chart(&song, d);
+            assert!(picked.rejected.is_none(), "{} {}: authored chart refused: {:?}", spec.id, d.name(), picked.rejected);
+            let chart = picked.chart;
+            let mark = if picked.authored { " (authored)" } else { "" };
             std::fs::write(out.join("charts").join(format!("{}-{}.pfc", spec.id, d.name())), chart.to_text()).expect("write chart");
             let res: Vec<String> = [Bot::PERFECT, Bot::GOOD, Bot::NOVICE]
                 .iter()
@@ -41,7 +45,7 @@ fn main() {
                 spec.title,
                 spec.bpm_milli / 1000,
                 song.duration_secs(),
-                d.name(),
+                format!("{}{mark}", d.name()),
                 chart.notes.len(),
                 res.join(" | ")
             );

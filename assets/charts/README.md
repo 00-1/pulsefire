@@ -1,0 +1,9 @@
+# Authored charts
+
+`<song id>/<difficulty>.pfc` (difficulty: `easy`, `normal`, `hard`, `expert`) replaces the auto chart for that song and difficulty (GAME_DESIGN §5). Files are embedded at compile time by `crates/game/build.rs`.
+
+Start from the auto chart in the CI `sim-out` artifact (`charts/<song>-<difficulty>.pfc`) and edit it. Keep the header's `song`, `difficulty` and `tempo` lines unchanged.
+
+CI refuses a file that does not fit its song (`pulsefire_game::authored::check`): wrong song or difficulty, a different tempo map, a note past the song's end, mines only, or `windows` / `radius` / `lead` out of bounds. On device a refused file logs `authored chart ... refused` and the auto chart plays. The Quest bot gate plays authored charts like any other.
+
+Records and replays key on the chart hash, so a new or edited override hides the old REPLAY for that chart.

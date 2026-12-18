@@ -55,7 +55,20 @@ impl Prepared {
     /// rules pick the very same notes).
     pub fn build_at(spec: SongSpec, rate: u32, speed_pct: u32) -> Prepared {
         let mut song = Song::generate(spec);
-        let mut charts: Vec<Chart> = Difficulty::ALL.iter().map(|&d| song.chart(d)).collect();
+        // Authored overrides (assets/charts, GAME_DESIGN §5) before any
+        // practice scaling, so a slowed song slows its authored chart too.
+        let mut charts: Vec<Chart> = Difficulty::ALL
+            .iter()
+            .map(|&d| {
+                let p = pulsefire_game::authored::chart(&song, d);
+                if let Some(r) = &p.rejected {
+                    log::warn!("authored chart {}/{} refused, auto chart plays: {r:?}", spec.id, d.name());
+                } else if p.authored && speed_pct == 100 {
+                    log::info!("authored chart {}/{}: {} notes", spec.id, d.name(), p.chart.notes.len());
+                }
+                p.chart
+            })
+            .collect();
         let full_delay = song.delay_secs();
         if speed_pct != 100 {
             song.tempo = scaled_tempo(&song.tempo, speed_pct);

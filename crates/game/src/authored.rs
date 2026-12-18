@@ -1,0 +1,206 @@
+//! Authored chart overrides (GAME_DESIGN §5). A hand-edited
+//! `assets/charts/<song id>/<difficulty>.pfc` replaces the auto chart for
+//! that song and difficulty. `build.rs` embeds the files at compile time, so
+//! the APK carries them inside the native library and needs no asset
+//! manager. Start from the auto chart: CI's `sim-out/charts/` has every one
+//! as `<song>-<difficulty>.pfc`.
+//!
+//! An override must fit its song or it is refused and the auto chart plays:
+//! same song id and difficulty, the song's exact tempo map (otherwise targets
+//! drift off the music), every note ending before the song does, at least
+//! one target to shoot, and timing windows, radius and lead (when given)
+//! inside sane bounds. CI fails on any refused file (`tests` below), so the
+//! device fallback is only a safety net.
+
+use pulsefire_audio::song::Song;
+use pulsefire_core::chart::{Chart, ChartError, Difficulty, NoteKind};
+
+mod files {
+    include!(concat!(env!("OUT_DIR"), "/authored_files.rs"));
+}
+
+/// Every embedded file: (song id, difficulty file stem, text).
+pub fn files() -> &'static [(&'static str, &'static str, &'static str)] {
+    files::FILES
+}
+
+/// The embedded text for (song, difficulty), if any.
+pub fn file(song_id: &str, d: Difficulty) -> Option<&'static str> {
+    files::FILES.iter().find(|(s, f, _)| *s == song_id && *f == d.name()).map(|(_, _, t)| *t)
+}
+
+/// Why an authored chart was refused.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Reject {
+    Parse(ChartError),
+    Invalid(ChartError),
+    /// The header names another song.
+    WrongSong(String),
+    /// The header names another difficulty than the file name.
+    WrongDifficulty(Difficulty),
+    /// The tempo lines differ from the song's tempo map.
+    Tempo,
+    /// Note `id` ends at `tick`, after the song's last tick `end`.
+    PastEnd { id: u32, tick: u64, end: u64 },
+    /// Only mines.
+    NoTargets,
+    /// `windows` must be 10 <= perfect < great < good <= 150 ms.
+    Windows((u32, u32, u32)),
+    /// `radius` must be 0.20..=0.70 m.
+    Radius(f32),
+    /// `lead` must be 0.8..=3.0 s.
+    Lead(f32),
+}
+
+pub const WINDOW_MS: (u32, u32) = (10, 150);
+pub const RADIUS_M: (f32, f32) = (0.20, 0.70);
+pub const LEAD_S: (f32, f32) = (0.8, 3.0);
+
+/// Parse `text` and check it fits `song` at difficulty `d`.
+pub fn check(text: &str, song: &Song, d: Difficulty) -> Result<Chart, Reject> {
+    let c = Chart::parse(text).map_err(Reject::Parse)?;
+    c.validate().map_err(Reject::Invalid)?;
+    if c.song != song.spec.id {
+        return Err(Reject::WrongSong(c.song));
+    }
+    if c.difficulty != d {
+        return Err(Reject::WrongDifficulty(c.difficulty));
+    }
+    if !c.tempo.changes().eq(song.tempo.changes()) {
+        return Err(Reject::Tempo);
+    }
+    let end = song.end_tick();
+    if let Some(n) = c.notes.iter().find(|n| n.end_tick() > end) {
+        return Err(Reject::PastEnd { id: n.id, tick: n.end_tick(), end });
+    }
+    if c.notes.iter().all(|n| n.kind == NoteKind::Mine) {
+        return Err(Reject::NoTargets);
+    }
+    if let Some(w @ (p, g, o)) = c.windows_ms {
+        if !(WINDOW_MS.0 <= p && p < g && g < o && o <= WINDOW_MS.1) {
+            return Err(Reject::Windows(w));
+        }
+    }
+    if let Some(r) = c.radius {
+        if !(RADIUS_M.0..=RADIUS_M.1).contains(&r) {
+            return Err(Reject::Radius(r));
+        }
+    }
+    if let Some(l) = c.lead {
+        if !(LEAD_S.0..=LEAD_S.1).contains(&l) {
+            return Err(Reject::Lead(l));
+        }
+    }
+    Ok(c)
+}
+
+/// The chart a song plays at `d`.
+pub struct Picked {
+    pub chart: Chart,
+    /// An authored override replaced the auto chart.
+    pub authored: bool,
+    /// An authored file exists but was refused (the auto chart plays).
+    pub rejected: Option<Reject>,
+}
+
+/// The authored override for (`song`, `d`) when one is embedded and fits,
+/// else the auto chart.
+pub fn chart(song: &Song, d: Difficulty) -> Picked {
+    pick(file(song.spec.id, d), song, d)
+}
+
+fn pick(text: Option<&str>, song: &Song, d: Difficulty) -> Picked {
+    match text.map(|t| check(t, song, d)) {
+        Some(Ok(chart)) => Picked { chart, authored: true, rejected: None },
+        Some(Err(r)) => Picked { chart: song.chart(d), authored: false, rejected: Some(r) },
+        None => Picked { chart: song.chart(d), authored: false, rejected: None },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pulsefire_audio::song::CATALOGUE;
+
+    fn song() -> Song {
+        Song::generate(CATALOGUE[1])
+    }
+
+    /// The auto Hard chart with its last note dropped and every Right
+    /// note made a Pulse: an obviously different, valid authored chart.
+    fn edited(song: &Song) -> String {
+        let mut c = song.chart(Difficulty::Hard);
+        c.notes.pop();
+        for n in &mut c.notes {
+            if n.kind == NoteKind::Right {
+                n.kind = NoteKind::Any;
+            }
+        }
+        c.to_text()
+    }
+
+    #[test]
+    fn every_embedded_file_is_a_known_song_and_difficulty_and_fits() {
+        for &(id, stem, text) in files() {
+            let spec = CATALOGUE.iter().find(|s| s.id == id).unwrap_or_else(|| panic!("assets/charts/{id}: no catalogue song with that id"));
+            let d = Difficulty::from_name(stem).unwrap_or_else(|| panic!("assets/charts/{id}/{stem}.pfc: not easy/normal/hard/expert"));
+            let song = Song::generate(*spec);
+            let c = check(text, &song, d).unwrap_or_else(|e| panic!("assets/charts/{id}/{stem}.pfc refused: {e:?}"));
+            let p = chart(&song, d);
+            assert!(p.authored && p.rejected.is_none());
+            assert_eq!(p.chart.hash(), c.hash());
+        }
+    }
+
+    #[test]
+    fn a_fitting_override_replaces_the_auto_chart() {
+        let s = song();
+        let text = edited(&s);
+        let p = pick(Some(&text), &s, Difficulty::Hard);
+        assert!(p.authored, "{:?}", p.rejected);
+        assert_eq!(p.chart.notes.len(), s.chart(Difficulty::Hard).notes.len() - 1);
+        assert!(!p.chart.notes.iter().any(|n| n.kind == NoteKind::Right));
+        assert_ne!(p.chart.hash(), s.chart(Difficulty::Hard).hash());
+        // No file: the auto chart, untouched.
+        let none = pick(None, &s, Difficulty::Hard);
+        assert!(!none.authored && none.rejected.is_none());
+        assert_eq!(none.chart.hash(), s.chart(Difficulty::Hard).hash());
+    }
+
+    #[test]
+    fn misfits_are_refused_and_the_auto_chart_plays() {
+        let s = song();
+        let ok = edited(&s);
+        let auto = s.chart(Difficulty::Hard).hash();
+        let refuse = |text: &str, d: Difficulty| {
+            let p = pick(Some(text), &s, d);
+            assert!(!p.authored);
+            assert_eq!(p.chart.hash(), s.chart(d).hash());
+            p.rejected.expect("refused")
+        };
+        assert!(matches!(refuse("not a chart", Difficulty::Hard), Reject::Parse(_)));
+        assert_eq!(refuse(&ok, Difficulty::Normal), Reject::WrongDifficulty(Difficulty::Hard));
+        let other = ok.replacen(&format!("song {}", s.spec.id), "song nope", 1);
+        assert_eq!(refuse(&other, Difficulty::Hard), Reject::WrongSong("nope".into()));
+        let t0 = s.tempo.changes().next().unwrap();
+        let tempo_line = format!("tempo 0 {}", pulsefire_core::chart::format_milli(t0.bpm_milli));
+        assert!(ok.contains(&tempo_line), "{tempo_line}");
+        let faster = ok.replacen(&tempo_line, &format!("tempo 0 {}", pulsefire_core::chart::format_milli(t0.bpm_milli + 1000)), 1);
+        assert_eq!(refuse(&faster, Difficulty::Hard), Reject::Tempo);
+        let end = s.end_tick();
+        let late = format!("{ok}tap {} 999999 any d2\n", end + 1);
+        assert!(matches!(refuse(&late, Difficulty::Hard), Reject::PastEnd { id: 999_999, .. }));
+        let note = |l: &str| ["tap ", "mine ", "twin ", "hold ", "burst "].iter().any(|k| l.starts_with(k));
+        let header: String = ok.lines().take_while(|l| !note(l)).map(|l| format!("{l}\n")).collect();
+        assert!(header.contains("difficulty hard") && !header.contains("\ntap"), "{header}");
+        assert_eq!(refuse(&format!("{header}mine 480 1 - d2\n"), Difficulty::Hard), Reject::NoTargets);
+        assert!(matches!(refuse(&format!("{header}windows 30 20 90\ntap 480 1 any d2\n"), Difficulty::Hard), Reject::Windows(_)));
+        assert!(matches!(refuse(&format!("{header}radius 2.5\ntap 480 1 any d2\n"), Difficulty::Hard), Reject::Radius(_)));
+        assert!(matches!(refuse(&format!("{header}lead 0.2\ntap 480 1 any d2\n"), Difficulty::Hard), Reject::Lead(_)));
+        // Sane overrides pass.
+        let tuned = pick(Some(&format!("{header}windows 30 60 100\nradius 0.4\nlead 1.5\ntap 480 1 any d2\n")), &s, Difficulty::Hard);
+        assert!(tuned.authored, "{:?}", tuned.rejected);
+        assert_eq!(tuned.chart.windows_ms, Some((30, 60, 100)));
+        assert_ne!(tuned.chart.hash(), auto);
+    }
+}
