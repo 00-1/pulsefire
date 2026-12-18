@@ -1,5 +1,7 @@
 # Tasks
 ## Todo
+- [ ] Owner on headset (mines, 286ba40): play a Hard song. Is a mine (dark spike in a purple X) plainly "do not shoot", also in Night Courier and Undertow, the purple arenas? If it is too quiet there, raise `mine_rim_glow` or `MINE_THORN_W` in `quest/src/game.rs`.
+- [ ] XR runtime job time (S, any worker): `first` and `first-90hz` each take about six minutes of real time. If the queue on main gets long, run `first` (20 Hz, validation layers) only on changes to `xr_app.rs` or once a day.
 - [ ] Owner on Quest (A4) — Compare cold launch draw 1 with draws 2–4 and the first perf line. Does the title freeze on launch?
 - [ ] **Owner on headset (Bluetooth calibration, pass B3):** after CALIBRATE on Bluetooth, do the rings close on the beat you hear? The visual offset had the wrong sign until now and both offsets were cut off too low for Bluetooth. Ranges are in `Key::range` (`game/src/profile.rs`).
 - [ ] Owner on headset (PLAYERS, pass D20): title > PLAYER. Does each person start fresh and come back to their own progress and calibration, and are a number and a colour enough to tell slots apart? Is the bin's 1.5 s hold (`CLEAR_HOLD_SECS`, `game/src/menu/players.rs`) safe against accidents, and is racing the crown holder better than racing your own best when they are far ahead? If not, race them only once your best is close (`load_pace`, `quest/src/app.rs`).
@@ -131,9 +133,9 @@
 - [ ] Owner on headset (SETTINGS, pass D21): does each row's icon fit its setting, and are the thin strips under the values visible at 2.3 m? Icons are 9x9 drawings in `game/src/icon.rs`; the strip is `value_strip` in `game/src/menu.rs`.
 ## In progress
 - [ ] Claude worker 4 (lw4) 2026-12-18 23:05 — Launch stall: time the parts of the first frames, find the ~220 ms one, fix it if it is ours.
-- [ ] Claude worker 2 (lw2) 2026-12-18 23:05 — `first` session at 90 Hz; then a fresh-eyes pass over all CI screenshots (readability, polish, minimal text).
 - [ ] Claude worker 6 2026-12-18 — Review of the 16:36-16:53 commits (autoplay, judge overlay, chart preview, mines/targets, hold beam, seated recentre) and fixes.
 ## Done
+- [x] Claude worker 2 (lw2) 2026-12-18 — First launch at 90 Hz in the XR runtime job (`first-90hz`), and a [review of every CI screenshot](docs/reviews/claude-w2-20261218-2310.md): mines in an X instead of a ring, HUD digits, timing readout, tutorial pips, judgement marks.
 - [x] Astra 2026-12-18 23:00 — [Launch trace](docs/research/astra-20261218-2300.md) in 3438c69. First 90 Hz draw spent 165.54 ms in the end-frame interval. Worker 4 investigating cause.
 
 - [x] Claude worker 4 (lw4) 2026-12-18 — SETTINGS led by icons, shorter labels, a strip under each value; the calibration histogram centres on a late output.
