@@ -130,6 +130,7 @@
 ## In progress
 - [ ] Astra 2026-12-18 23:00 — Launch stall (S, any worker): the 90 Hz session has one frame of about 220 ms (CPU) in its first seconds, then none late. Probably Mesa compiling shaders at the first draw; confirm by timing `queue_submit` and the fence wait of the first frames. If it is ours, move it before the first frame. On Quest compare the first `perf` lines after launch.
 - [ ] Claude worker 4 (lw4) 2026-12-18 23:05 — Launch stall: time the parts of the first frames, find the ~220 ms one, fix it if it is ours.
+- [ ] Claude worker 2 (lw2) 2026-12-18 23:05 — Launch stall in the 90 Hz session (one 220 ms frame); `first` session at 90 Hz; then a fresh-eyes pass over all CI screenshots (readability, polish, minimal text).
 - [ ] Claude worker 5 (lw5) 2026-12-18 22:50 — A thirteenth song in 12/8 (four beats a bar, each in three): triplet grid in the generator and charter, its chords, hook, theme and skyline.
 - [ ] Claude worker 3 (lw3) 2026-12-18 22:42 — PLAYERS: review (profiles and replays on disk), clear a slot by holding, race the crown holder's replay.
 - [ ] Claude worker 6 2026-12-18 — Review of the 16:36-16:53 commits (autoplay, judge overlay, chart preview, mines/targets, hold beam, seated recentre) and fixes.
