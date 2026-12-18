@@ -253,7 +253,7 @@ mod tests {
 
     impl Sim {
         fn new(burst: i32) -> Sim {
-            Sim { t0: 1_000_000_000, t: 1_000_000_000, src: AnchorSource::new(7, RATE, burst, 2 * burst) }
+            Sim { t0: 1_000_000_000, t: 1_100_000_000, src: AnchorSource::new(7, RATE, burst, 2 * burst) }
         }
         fn ns_per(frames: i64) -> i64 {
             frames * 1_000_000_000 / i64::from(RATE)
