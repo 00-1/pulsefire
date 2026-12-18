@@ -22,8 +22,8 @@ jobs:
       matrix:
         # Triggers read once per frame (the default) and every 4 ms.
         # `first`: a first launch, calibration to a whole song's results.
-        # `90hz`: the `frame` session at the Quest's rate.
-        input: [frame, poll4, first, 90hz]
+        # `90hz`, `first-90hz`: `frame` and `first` at the Quest's rate.
+        input: [frame, poll4, first, 90hz, first-90hz]
     steps:
       - name: Install Monado, validation layers, lavapipe
         run: |
@@ -36,23 +36,23 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with: { workspaces: crates/quest, shared-key: xr-runtime }
       - name: Monado version
-        if: matrix.input == '90hz'
+        if: endsWith(matrix.input, '90hz')
         id: monado
         run: dpkg-query -W -f 'version=${Version}\n' monado-service >> "$GITHUB_OUTPUT"
       - uses: actions/cache@v6
-        if: matrix.input == '90hz'
+        if: endsWith(matrix.input, '90hz')
         id: service
         with:
           path: monado-90hz
           key: monado-90hz-${{ steps.monado.outputs.version }}-${{ hashFiles('tools/monado_90hz.sh') }}
       - name: Build Monado at 90 Hz
-        if: matrix.input == '90hz' && steps.service.outputs.cache-hit != 'true'
+        if: endsWith(matrix.input, '90hz') && steps.service.outputs.cache-hit != 'true'
         run: tools/monado_90hz.sh "$PWD/monado-90hz/monado-service"
       - name: Build
         run: cargo build --manifest-path crates/quest/Cargo.toml --features xr-desktop --bin xr_desktop
       - name: Play a session
         run: |
-          if [ "${{ matrix.input }}" = 90hz ]; then export MONADO_SERVICE="$PWD/monado-90hz/monado-service"; fi
+          case "${{ matrix.input }}" in *90hz) export MONADO_SERVICE="$PWD/monado-90hz/monado-service" ;; esac
           tools/xr_desktop.sh crates/quest/target/debug/xr_desktop ${{ matrix.input }}
       - uses: actions/upload-artifact@v7
         if: always()

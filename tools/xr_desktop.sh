@@ -1,9 +1,10 @@
 #!/bin/sh
 # Runs the Quest host on Linux against Monado (OpenXR runtime, null
 # compositor, scripted headset and controllers), with the Khronos OpenXR and
-# Vulkan validation layers on. Takes under a minute, but for `first`.
+# Vulkan validation layers on. Takes under a minute, but for `first`
+# and `first-90hz`.
 #
-#   tools/xr_desktop.sh BINARY [poll4|frame|first|90hz]
+#   tools/xr_desktop.sh BINARY [poll4|frame|first|90hz|first-90hz]
 #
 # `first` is a first launch (calibrate, tutorial, a whole song), about six
 # minutes of real time, with the triggers read every 4 ms.
@@ -11,6 +12,8 @@
 # `90hz` is the `frame` session at the Quest's rate. It needs a Monado whose
 # null compositor runs at 90 Hz (tools/monado_90hz.sh; MONADO_SERVICE is its path) and leaves out
 # the layers, the glow and most pixels, since the GPU here is software.
+#
+# `first-90hz` is the first launch at that rate, in the same way.
 #
 # Debian trixie packages: monado-service libopenxr1-monado libopenxr-loader1
 # openxr-layer-corevalidation vulkan-validationlayers mesa-vulkan-drivers.
@@ -52,6 +55,7 @@ GLOW=
 case $MODE in
     frame) INPUT= SCALE= ARG= LIMIT=110 ;;
     first) INPUT=poll4 SCALE=50 ARG=first LIMIT=540 ;;
+    first-90hz) INPUT=poll4 SCALE=50 ARG=first-90hz LIMIT=540 GLOW=off XR_LAYER= VK_LAYER= ;;
     90hz) INPUT= SCALE=50 ARG=90hz LIMIT=110 GLOW=off XR_LAYER= VK_LAYER= ;;
     *) INPUT=$MODE SCALE=90 ARG= LIMIT=110 ;;
 esac

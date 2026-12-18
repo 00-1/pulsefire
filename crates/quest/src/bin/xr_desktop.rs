@@ -3,7 +3,7 @@
 //! Start it with `tools/xr_desktop.sh`.
 
 use pulsefire::desktop::android::{AndroidApp, MainEvent};
-use pulsefire::desktop::player::{Player, AIM_ANGLE_DEG, HEAD_YAW_DEG};
+use pulsefire::desktop::player::{Pace, Player, AIM_ANGLE_DEG, HEAD_YAW_DEG};
 use pulsefire_core::chart::Difficulty;
 use pulsefire_game::{Key, Profile};
 
@@ -19,14 +19,14 @@ impl log::Log for Stderr {
 }
 
 fn main() {
-    let data = std::path::PathBuf::from(std::env::args().nth(1).expect("usage: xr_desktop DATA_DIR [first|90hz]"));
+    let data = std::path::PathBuf::from(std::env::args().nth(1).expect("usage: xr_desktop DATA_DIR [first|90hz|first-90hz]"));
     let mode = std::env::args().nth(2).unwrap_or_default();
-    let (first, fast) = (mode == "first", mode == "90hz");
+    let (first, fast) = (mode.starts_with("first"), mode.ends_with("90hz"));
     log::set_logger(&Stderr).unwrap();
     log::set_max_level(log::LevelFilter::Info);
 
     if first {
-        finish(first_launch(data));
+        finish(first_launch(data, fast));
     }
 
     // A player past the first session, who stands off-centre.
@@ -73,8 +73,7 @@ fn main() {
                     // At the Quest's rate. First seen in CI: 23 of 3579 frames
                     // late, all at launch; 4.2 ms and 13.5 ms. The room left is
                     // for a busy runner: its GPU is software.
-                    need(r.pace.secs_at_90 * 10 >= r.pace.secs * 9, "a frame every 11.1 ms, nine seconds in ten");
-                    need(r.pace.missed * 20 < r.pace.frames, "19 frames in 20 on time");
+                    need(paced(&r.pace), PACED);
                     need((0.0..12.0).contains(&r.median_ms), "median timing error within one 90 Hz frame");
                     need(r.pace.edge_ms > 0.0 && r.pace.edge_ms < 25.0, "trigger to display within two frames");
                 } else if polled {
@@ -87,6 +86,11 @@ fn main() {
         }
     }
     finish(bad);
+}
+
+const PACED: &str = "a frame every 11.1 ms nine seconds in ten, 19 frames in 20 on time";
+fn paced(p: &Pace) -> bool {
+    p.secs > 0 && p.secs_at_90 * 10 >= p.secs * 9 && p.missed * 20 < p.frames
 }
 
 fn finish(bad: Vec<String>) -> ! {
@@ -102,7 +106,7 @@ const INPUT_MS: i64 = 70;
 const FLASH_MS: i64 = 100;
 
 /// No profile at all: calibrate, learn, play a song, and find it on disk.
-fn first_launch(data: std::path::PathBuf) -> Vec<String> {
+fn first_launch(data: std::path::PathBuf, fast: bool) -> Vec<String> {
     let app = AndroidApp::new(data.clone());
     let activity = app.clone();
     let player = std::thread::spawn(move || {
@@ -134,6 +138,10 @@ fn first_launch(data: std::path::PathBuf) -> Vec<String> {
     need(r.run.hits >= 100 && r.run.misses * 20 <= r.run.hits as u32, "song: hardly any misses");
     need(r.run.median_ms.abs() < 8.0, "song: median timing error under 8 ms");
     need(r.clock_step_ms < 2.0, "steady song clock");
+    if fast {
+        need(paced(&r.pace), PACED);
+        need(r.pace.edge_ms > 0.0 && r.pace.edge_ms < 25.0, "trigger to display within two frames");
+    }
 
     // What the next launch would load.
     let (p, note) = pulsefire_game::profile::load(&data.join("profile.txt"));

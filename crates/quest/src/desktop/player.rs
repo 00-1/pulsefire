@@ -220,6 +220,7 @@ pub struct FirstReport {
     pub grade: Option<Grade>,
     pub yaw_deg: f32,
     pub clock_step_ms: f64,
+    pub pace: Pace,
 }
 
 pub struct Player {
@@ -542,6 +543,7 @@ impl Player {
         // The save worker writes the replay.
         self.wait(1500)?;
         r.clock_step_ms = self.clock_step_ms;
+        r.pace = self.app.seen().pace;
         Ok(r)
     }
 
