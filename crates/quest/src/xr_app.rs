@@ -795,8 +795,9 @@ impl Host for XrHost<'_> {
             }
         });
     }
-    fn load_replay(&mut self, name: &str) -> Option<Vec<u8>> {
-        std::fs::read(self.profile_path.with_file_name(name)).map_err(|e| log::warn!("replay {name}: {e}")).ok()
+    fn replay_reader(&mut self, name: &str) -> crate::app::ReplayReader {
+        let (name, path) = (name.to_string(), self.profile_path.with_file_name(name));
+        Box::new(move || std::fs::read(&path).map_err(|e| log::warn!("replay {name}: {e}")).ok())
     }
     fn volumes(&mut self, music: f32, sfx: f32) {
         if let Some(a) = self.audio {

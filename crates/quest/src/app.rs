@@ -119,10 +119,37 @@ pub trait Host {
     /// Write a best-run replay (`profile::replay_file` name, relative to
     /// the data dir) atomically, off the frame thread.
     fn save_replay(&mut self, _name: &str, _bytes: Vec<u8>) {}
-    /// Read a saved replay (small: about 34 bytes per input).
-    fn load_replay(&mut self, _name: &str) -> Option<Vec<u8>> {
-        None
+    /// A reader for a saved replay. The app runs it on a worker thread
+    /// (file I/O never runs on the XR frame thread).
+    fn replay_reader(&mut self, _name: &str) -> ReplayReader {
+        Box::new(|| None)
     }
+}
+
+/// Reads one replay file's bytes (`None` if missing or unreadable).
+pub type ReplayReader = Box<dyn FnOnce() -> Option<Vec<u8>> + Send>;
+
+/// A saved replay decoded off the frame thread, its tracks shared with the
+/// watch (no per-watch copies).
+struct LoadedReplay {
+    header: pulsefire_core::replay::ReplayHeader,
+    inputs: Arc<[pulsefire_core::judge::Input]>,
+    poses: Arc<[pulsefire_core::replay::PoseSample]>,
+}
+
+impl From<pulsefire_core::replay::Replay> for LoadedReplay {
+    fn from(r: pulsefire_core::replay::Replay) -> Self {
+        LoadedReplay { header: r.header, inputs: r.inputs.into(), poses: r.poses.into() }
+    }
+}
+
+/// Song select REPLAY: the saved best being read and decoded on a worker.
+struct ReplayLoad {
+    song: usize,
+    diff: Difficulty,
+    prep: Arc<Prepared>,
+    name: String,
+    rx: std::sync::mpsc::Receiver<Result<LoadedReplay, String>>,
 }
 
 /// Performance HUD panel above the left controller (GAME_DESIGN §10).
@@ -226,7 +253,7 @@ struct LastRun {
     song: usize,
     diff: Difficulty,
     prep: Arc<Prepared>,
-    replay: pulsefire_core::replay::Replay,
+    replay: LoadedReplay,
 }
 
 pub struct App {
@@ -235,6 +262,8 @@ pub struct App {
     rate: u32,
     run: Option<Running>,
     last_run: Option<LastRun>,
+    /// WatchBest waiting for its file (dropped to cancel).
+    replay_load: Option<ReplayLoad>,
     preview: Option<(u32, Arc<Prepared>)>,
     cal_gen: Option<u32>,
     cal_keep: Vec<Arc<[pulsefire_audio::mixer::FrameEvent]>>,
@@ -268,6 +297,7 @@ impl App {
             rate,
             run: None,
             last_run: None,
+            replay_load: None,
             preview: None,
             cal_gen: None,
             cal_keep: Vec::new(),
@@ -376,6 +406,7 @@ impl App {
     pub fn frame(&mut self, input: &Input, host: &mut dyn Host, scene: &mut Scene) {
         self.bank.poll();
         self.start_when_ready(host, input.head);
+        self.poll_replay_load(host, input.head);
         self.feed_chart_stats();
         if input.menu && matches!(self.fe.screen(), Screen::Playing | Screen::Replay) {
             self.pause(host);
@@ -553,7 +584,7 @@ impl App {
                     host.save_replay(&name, replay.to_bytes());
                     self.fe.set_saved_replay(&name);
                 }
-                self.last_run = Some(LastRun { song: r.song, diff: r.diff, prep: r.prep, replay });
+                self.last_run = Some(LastRun { song: r.song, diff: r.diff, prep: r.prep, replay: replay.into() });
             }
             self.fe.set_replay_available(self.last_run.is_some());
             self.run_commands(host, input.head);
@@ -657,7 +688,8 @@ impl App {
                     _ => None,
                 };
                 game::ambient_scene(scene, input.t, beat, &input.hands, &menu_view);
-                if self.pending.is_some() && matches!(self.fe.screen(), Screen::Playing | Screen::Replay) {
+                let waiting = self.pending.is_some() || self.replay_load.is_some();
+                if waiting && matches!(self.fe.screen(), Screen::Playing | Screen::Replay) {
                     self.loading_ring(input.head, input.t, scene);
                 }
             }
@@ -763,6 +795,38 @@ impl App {
         }
     }
 
+    /// A saved replay arrived from its worker: watch it if song select's
+    /// REPLAY is still waiting for it (StopReplay drops the load).
+    fn poll_replay_load(&mut self, host: &mut dyn Host, head: [f32; 3]) {
+        let Some(load) = &self.replay_load else { return };
+        let res = match load.rx.try_recv() {
+            Ok(r) => r,
+            Err(std::sync::mpsc::TryRecvError::Empty) => return,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => Err("worker ended".into()),
+        };
+        let load = self.replay_load.take().expect("load in flight");
+        if self.fe.screen() != Screen::Replay {
+            return;
+        }
+        match res {
+            // The charter is deterministic; a different hash means the chart changed since.
+            Ok(r) if r.header.chart_hash == load.prep.chart(load.diff).hash() && r.header.rate == self.rate => {
+                self.last_run = Some(LastRun { song: load.song, diff: load.diff, prep: load.prep, replay: r });
+                self.command(Command::WatchReplay, host, head);
+            }
+            other => {
+                log::warn!("replay {} not playable: {:?}", load.name, other.err().unwrap_or_else(|| "chart or rate changed".into()));
+                self.replay_denied();
+            }
+        }
+        self.run_commands(host, head);
+    }
+
+    fn replay_denied(&mut self) {
+        self.fe.replay_finished(&mut self.cmds);
+        self.cmds.push(Command::Feedback { hand: None, kind: Feedback::Denied });
+    }
+
     /// Waiting for a song: a slow ring of eight cubes 3 m ahead at eye
     /// height, one lit cube circling (no text).
     fn loading_ring(&self, head: [f32; 3], t: f64, scene: &mut Scene) {
@@ -857,24 +921,29 @@ impl App {
                     self.pending = Some(Command::WatchBest { song, difficulty });
                     return;
                 };
+                // Read and decode on a worker; `poll_replay_load` starts the
+                // watch when it arrives (the loading ring shows meanwhile).
                 let name = pulsefire_game::profile::replay_file(self.fe.songs[song].id, difficulty);
-                let replay = host.load_replay(&name).map(|b| pulsefire_core::replay::Replay::from_bytes(&b));
-                match replay {
-                    // The charter is deterministic; a different hash means the chart changed since.
-                    Some(Ok(replay)) if replay.header.chart_hash == prep.chart(difficulty).hash() && replay.header.rate == self.rate => {
-                        self.last_run = Some(LastRun { song, diff: difficulty, prep, replay });
-                        self.command(Command::WatchReplay, host, head);
-                    }
-                    other => {
-                        log::warn!("replay {name} not playable: {:?}", other.map(|r| r.err()));
-                        self.fe.replay_finished(&mut self.cmds);
-                        self.cmds.push(Command::Feedback { hand: None, kind: Feedback::Denied });
+                let read = host.replay_reader(&name);
+                let (tx, rx) = std::sync::mpsc::sync_channel(1);
+                let spawned = std::thread::Builder::new().name("replay-load".into()).spawn(move || {
+                    let r = match read() {
+                        Some(b) => pulsefire_core::replay::Replay::from_bytes(&b).map(LoadedReplay::from).map_err(|e| format!("{e:?}")),
+                        None => Err("not readable".into()),
+                    };
+                    let _ = tx.send(r);
+                });
+                match spawned {
+                    Ok(_) => self.replay_load = Some(ReplayLoad { song, diff: difficulty, prep, name, rx }),
+                    Err(e) => {
+                        log::error!("replay load worker: {e}");
+                        self.replay_denied();
                     }
                 }
             }
             Command::WatchReplay => {
                 if let Some(lr) = &self.last_run {
-                    let mut play = Play::with_arena(lr.prep.chart(lr.diff), self.rate, lr.replay.arena());
+                    let mut play = Play::with_arena(lr.prep.chart(lr.diff), self.rate, lr.replay.header.arena());
                     play.view = view_of(&self.fe.profile, lr.prep.spec.id);
                     play.set_no_fail(lr.replay.header.flags & pulsefire_core::replay::FLAG_NO_FAIL != 0);
                     let last_note = play.judge.last_frame();
@@ -893,7 +962,7 @@ impl App {
                         end_t: None,
                         last_note,
                         tutorial: None,
-                        watch: Some(Watch { inputs: lr.replay.inputs.clone().into(), next: 0, poses: lr.replay.poses.clone().into() }),
+                        watch: Some(Watch { inputs: lr.replay.inputs.clone(), next: 0, poses: lr.replay.poses.clone() }),
                         gap: Gap::default(),
                     });
                 }
@@ -901,6 +970,7 @@ impl App {
             Command::StopReplay => {
                 self.run = None;
                 self.pending = None;
+                self.replay_load = None;
                 host.post(Request { events: None, start: 0, playing: false, loop_end: None, delay_secs: None });
                 host.lowpass(20_000.0, 100.0);
             }
@@ -1035,6 +1105,8 @@ mod tests {
         cues: Vec<Cue>,
         saves: usize,
         replays: Vec<(String, Vec<u8>)>,
+        /// While locked by a test, replay reads block (slow storage).
+        read_gate: Option<Arc<std::sync::Mutex<()>>>,
     }
 
     impl Host for TestHost {
@@ -1052,8 +1124,16 @@ mod tests {
         fn save_replay(&mut self, name: &str, bytes: Vec<u8>) {
             self.replays.push((name.to_string(), bytes));
         }
-        fn load_replay(&mut self, name: &str) -> Option<Vec<u8>> {
-            self.replays.iter().rev().find(|(n, _)| n == name).map(|(_, b)| b.clone())
+        fn replay_reader(&mut self, name: &str) -> ReplayReader {
+            let bytes = self.replays.iter().rev().find(|(n, _)| n == name).map(|(_, b)| b.clone());
+            let gate = self.read_gate.clone();
+            Box::new(move || {
+                // A slow storage read: held until the test opens the gate.
+                if let Some(g) = gate {
+                    drop(g.lock());
+                }
+                bytes
+            })
         }
     }
 
@@ -1090,7 +1170,7 @@ mod tests {
             let deck = Deck::new(Mixer::new(RATE, Arc::new(SfxQueue::new())), transport.clone());
             Rig {
                 app: App::new(Profile::default(), RATE),
-                host: TestHost { transport, deck, cues: Vec::new(), saves: 0, replays: Vec::new() },
+                host: TestHost { transport, deck, cues: Vec::new(), saves: 0, replays: Vec::new(), read_gate: None },
                 scene: Scene::default(),
                 t_ns: 1_000_000_000,
                 buf: vec![0.0; 2 * 533],
@@ -1829,6 +1909,73 @@ mod tests {
         rig.app.pause(&mut rig.host);
         assert_eq!(rig.app.screen(), Screen::SongSelect, "menu button stops the replay");
         assert!(rig.app.run.is_none());
+    }
+
+    #[test]
+    fn watch_best_reads_off_the_frame_thread_and_cancels_cleanly() {
+        use pulsefire_core::replay::Replay;
+        use pulsefire_game::Act;
+        let mut rig = Rig::new();
+        rig.press(Act::Play);
+        rig.press(Act::Diff(Difficulty::Normal));
+        let song = rig.app.fe.selected_song();
+        let prep = rig.app.bank.get(song).expect("prepared");
+        let name = pulsefire_game::profile::replay_file(rig.app.fe.songs[song].id, Difficulty::Normal);
+        let mut replay = Replay::new(prep.chart(Difficulty::Normal), RATE, &Arena::default(), false);
+        replay.record_pose(0, [None, None], 1);
+        rig.host.replays.push((name.clone(), replay.to_bytes()));
+        rig.app.fe.set_saved_replay(&name);
+        // Slow storage: the read blocks until the gate opens.
+        let gate = Arc::new(std::sync::Mutex::new(()));
+        rig.host.read_gate = Some(gate.clone());
+        let held = gate.lock().unwrap();
+        rig.press(Act::WatchBest);
+        for _ in 0..30 {
+            rig.step(&[], None, false);
+        }
+        assert_eq!(rig.app.screen(), Screen::Replay, "frames keep running while the read is stuck");
+        assert!(rig.app.run.is_none() && rig.app.replay_load.is_some());
+        // The menu button cancels the load; the late answer changes nothing.
+        rig.app.pause(&mut rig.host);
+        assert_eq!(rig.app.screen(), Screen::SongSelect);
+        assert!(rig.app.replay_load.is_none());
+        drop(held);
+        for _ in 0..30 {
+            rig.step(&[], None, false);
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert!(rig.app.run.is_none());
+        assert_eq!(rig.app.screen(), Screen::SongSelect);
+        // A cold load completes: the watch starts when the worker answers,
+        // sharing the loaded tracks (no copy).
+        rig.press(Act::WatchBest);
+        for _ in 0..2000 {
+            if rig.app.run.is_some() {
+                break;
+            }
+            rig.step(&[], None, false);
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        let r = rig.app.run.as_ref().expect("watching after the load");
+        let (w, lr) = (r.watch.as_ref().expect("a watch"), rig.app.last_run.as_ref().unwrap());
+        assert!(Arc::ptr_eq(&w.poses, &lr.replay.poses) && Arc::ptr_eq(&w.inputs, &lr.replay.inputs));
+        assert_eq!(rig.app.screen(), Screen::Replay);
+        rig.app.pause(&mut rig.host);
+        // A replay of an older chart is refused once it arrives.
+        let mut stale = replay;
+        stale.header.chart_hash[0] ^= 1;
+        rig.host.replays.push((name, stale.to_bytes()));
+        rig.app.last_run = None;
+        rig.press(Act::WatchBest);
+        for _ in 0..2000 {
+            if rig.app.screen() != Screen::Replay {
+                break;
+            }
+            rig.step(&[], None, false);
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert_eq!(rig.app.screen(), Screen::SongSelect);
+        assert!(rig.app.run.is_none() && rig.app.last_run.is_none());
     }
 
     #[test]

@@ -129,6 +129,13 @@ pub fn pose_at(track: &[PoseSample], frame: i64, rate: u32) -> [Option<HandSampl
     }
 }
 
+impl ReplayHeader {
+    /// The arena the run was played in (head, seated grid, note speed).
+    pub fn arena(&self) -> Arena {
+        Arena { head: self.head, seated: self.flags & FLAG_SEATED != 0, speed_pct: self.speed_pct, ..Arena::default() }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ReplayHeader {
     pub chart_hash: [u8; 32],
@@ -241,7 +248,7 @@ impl Replay {
     }
 
     pub fn arena(&self) -> Arena {
-        Arena { head: self.header.head, seated: self.header.flags & FLAG_SEATED != 0, speed_pct: self.header.speed_pct, ..Arena::default() }
+        self.header.arena()
     }
 
     pub fn to_bytes(&self) -> Vec<u8> {

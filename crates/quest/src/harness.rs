@@ -50,8 +50,9 @@ impl Host for SimHost {
     fn save_replay(&mut self, name: &str, bytes: Vec<u8>) {
         self.replays.push((name.to_string(), bytes));
     }
-    fn load_replay(&mut self, name: &str) -> Option<Vec<u8>> {
-        self.replays.iter().rev().find(|(n, _)| n == name).map(|(_, b)| b.clone())
+    fn replay_reader(&mut self, name: &str) -> crate::app::ReplayReader {
+        let bytes = self.replays.iter().rev().find(|(n, _)| n == name).map(|(_, b)| b.clone());
+        Box::new(move || bytes)
     }
 }
 
