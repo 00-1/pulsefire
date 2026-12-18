@@ -2044,8 +2044,9 @@ mod tests {
         d.frame(MenuInput::default());
         let l = d.fe.layout();
         let texts: Vec<&str> = l.labels.iter().map(|x| x.text.as_str()).collect();
-        assert!(texts.contains(&"+ ARENA DUSK"), "{texts:?}");
-        assert!(texts.contains(&"+ ARENA PURE"), "{texts:?}");
+        // Unlocks share rows (pack_news): look inside each label.
+        assert!(texts.iter().any(|t| t.contains("+ ARENA DUSK")), "{texts:?}");
+        assert!(texts.iter().any(|t| t.contains("+ ARENA PURE")), "{texts:?}");
         assert_no_collisions(l, "results with unlocks");
     }
 
