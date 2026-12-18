@@ -566,7 +566,7 @@ impl Song {
 
         // 5. Shapes: sustains -> holds, even runs -> bursts, salient
         // downbeats with both hands free -> twins.
-        let notes = self.shape_pass(diff, seed, &rules, notes, &srcs);
+        let mut notes = self.shape_pass(diff, seed, &rules, notes, &srcs);
 
         // 6. Mines on rests away from surrounding notes.
         let mut mines: Vec<Note> = Vec::new();
