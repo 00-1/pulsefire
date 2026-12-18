@@ -91,6 +91,10 @@ impl MasterFilter {
 
 pub const MUSIC_VOICES: usize = 32;
 pub const SFX_VOICES: usize = 16;
+/// A combo accent this close to a hit counts as the same tick (GAME_DESIGN §8).
+pub const DUCK_WINDOW_SECS: f32 = 0.03;
+/// Combo accents under a hit play 6 dB down.
+pub const DUCK_GAIN: f32 = 0.5;
 /// Music is rendered in chunks of at most this many frames (send scratch size).
 pub const MAX_CHUNK: usize = 1024;
 /// Longest supported delay time, seconds.
@@ -334,11 +338,19 @@ impl Mixer {
         // Concurrent refills cannot extend callback work indefinitely.
         for _ in 0..crate::queue::CAPACITY {
             let Some(c) = self.queue.pop() else { break };
-            let Some(slot) = self.sfx.iter().position(|v| !v.active) else {
+            // GAME_DESIGN §8: when every voice is busy, cosmetic voices are
+            // dropped (and counted) before feedback voices.
+            let free = self.sfx.iter().position(|v| !v.active);
+            let slot = match free {
+                Some(i) => Some(i),
+                None if !c.sfx.cosmetic() => self.oldest_cosmetic_sfx(),
+                None => None,
+            };
+            if free.is_none() {
                 self.stats.sfx_dropped_voices += 1;
                 self.queue.count_voice_drop();
-                continue;
-            };
+            }
+            let Some(slot) = slot else { continue };
             self.serial += 1;
             let var = (c.variant.wrapping_mul(2_654_435_761) >> 8) as f32 / (1u32 << 24) as f32;
             let freq = match c.sfx {
@@ -352,7 +364,23 @@ impl Mixer {
                 _ => var,
             };
             self.sfx[slot].start(Patch::Sfx(c.sfx), freq, c.gain * self.sfx_gain, 0.0, c.pan, var, self.serial);
+            // GAME_DESIGN §8: combo accents duck under a hit on the same tick,
+            // in whichever order the two arrive.
+            let accent = |v: &Voice| v.active && v.patch == Patch::Sfx(Sfx::Milestone) && v.age() < DUCK_WINDOW_SECS;
+            let hit = |v: &Voice| v.active && matches!(v.patch, Patch::Sfx(h) if h.is_hit()) && v.age() < DUCK_WINDOW_SECS;
+            if c.sfx.is_hit() || (c.sfx == Sfx::Milestone && self.sfx.iter().any(hit)) {
+                for v in self.sfx.iter_mut().filter(|v| accent(&**v)) {
+                    v.duck(DUCK_GAIN);
+                }
+            }
         }
+    }
+
+    /// The longest-playing cosmetic SFX voice, if any.
+    fn oldest_cosmetic_sfx(&self) -> Option<usize> {
+        (0..self.sfx.len())
+            .filter(|&i| matches!(self.sfx[i].patch, Patch::Sfx(s) if s.cosmetic()))
+            .min_by_key(|&i| self.sfx[i].serial)
     }
 
     /// Render interleaved stereo into `out` (len = 2 * frames). Real-time
@@ -539,6 +567,70 @@ mod tests {
         assert_eq!(q.voice_drops(), m.stats.sfx_dropped_voices);
         assert_eq!(q.dropped(), 40 - SFX_VOICES as u32);
         assert!(buf.iter().all(|s| s.abs() <= 1.0));
+    }
+
+    fn sfx(sfx: Sfx, variant: u32) -> SfxCmd {
+        SfxCmd { sfx, pan: 0.0, gain: 1.0, variant }
+    }
+
+    #[test]
+    fn full_voices_drop_cosmetic_sounds_before_hits() {
+        let q = Arc::new(SfxQueue::new());
+        let mut m = Mixer::new(48_000, q.clone());
+        for i in 0..SFX_VOICES as u32 {
+            q.push(sfx(Sfx::HoldTick, i));
+        }
+        let mut buf = vec![0.0; 64];
+        m.render(&mut buf);
+        assert_eq!(m.stats.sfx_dropped_voices, 0);
+        // A hit takes the oldest cosmetic voice; another cosmetic sound is dropped.
+        q.push(sfx(Sfx::HitPerfect, 0));
+        q.push(sfx(Sfx::Stray, 0));
+        m.render(&mut buf);
+        let patches: Vec<_> = m.sfx.iter().map(|v| v.patch).collect();
+        assert_eq!(patches.iter().filter(|p| **p == Patch::Sfx(Sfx::HitPerfect)).count(), 1);
+        assert!(!patches.contains(&Patch::Sfx(Sfx::Stray)));
+        assert_eq!(m.sfx[0].patch, Patch::Sfx(Sfx::HitPerfect), "the oldest voice was stolen");
+        assert_eq!(m.stats.sfx_dropped_voices, 2);
+        assert_eq!(q.voice_drops(), 2);
+        // With only feedback voices playing, a new hit is dropped, not a playing one.
+        let mut m = Mixer::new(48_000, q.clone());
+        for i in 0..=SFX_VOICES as u32 {
+            q.push(sfx(Sfx::Shot, i));
+        }
+        m.render(&mut buf);
+        assert!(m.sfx.iter().all(|v| v.active && v.patch == Patch::Sfx(Sfx::Shot)));
+        assert_eq!(m.stats.sfx_dropped_voices, 1);
+    }
+
+    #[test]
+    fn combo_accent_ducks_under_a_hit_on_the_same_tick() {
+        let peak = |cmds: &[SfxCmd], gap: usize| {
+            let q = Arc::new(SfxQueue::new());
+            let mut m = Mixer::new(48_000, q.clone());
+            let mut buf = vec![0.0; 2 * 48];
+            q.push(cmds[0]);
+            for _ in 0..gap {
+                m.render(&mut buf);
+            }
+            for c in &cmds[1..] {
+                q.push(*c);
+            }
+            m.render(&mut buf);
+            let i = m.sfx.iter().position(|v| v.patch == Patch::Sfx(Sfx::Milestone)).unwrap();
+            (m.sfx[i].gl, m.sfx[i].gr)
+        };
+        let alone = peak(&[sfx(Sfx::Milestone, 0)], 0);
+        let after_hit = peak(&[sfx(Sfx::HitGreat, 0), sfx(Sfx::Milestone, 0)], 0);
+        let before_hit = peak(&[sfx(Sfx::Milestone, 0), sfx(Sfx::HitPerfect, 0)], 2);
+        let two_hits = peak(&[sfx(Sfx::Milestone, 0), sfx(Sfx::HitPerfect, 0), sfx(Sfx::HitGood, 1)], 1);
+        let late = peak(&[sfx(Sfx::Milestone, 0), sfx(Sfx::HitPerfect, 0)], 40);
+        let shot = peak(&[sfx(Sfx::Shot, 0), sfx(Sfx::Milestone, 0)], 0);
+        for ducked in [after_hit, before_hit, two_hits] {
+            assert!((ducked.0 - alone.0 * DUCK_GAIN).abs() < 1e-6 && (ducked.1 - alone.1 * DUCK_GAIN).abs() < 1e-6, "{ducked:?} vs {alone:?}");
+        }
+        assert_eq!(late, alone, "a hit 40 ms after the accent is another tick");
+        assert_eq!(shot, alone, "a shot click does not duck the accent");
     }
 
     #[test]

@@ -98,7 +98,8 @@ const SUN_COLOUR: [f32; 3] = [1.0, 0.35, 0.6];
 const TRACER_SECS: f64 = 0.09;
 const PARTICLE_SECS: f64 = 0.45;
 const MAX_PARTICLES: usize = 512;
-const PARTICLES_PER_HIT: usize = 22;
+/// GAME_DESIGN §8: Perfect 24 shards, Great 16, Good 8 (burst 1, 2/3, 1/3).
+const PARTICLES_PER_HIT: usize = 24;
 /// The approach ring closes onto the target over this many seconds.
 const RING_SECS: f32 = 0.6;
 /// -4 dB (GAME_DESIGN §8 Good row).
@@ -929,10 +930,14 @@ impl Play {
                     _ => [0.6, 0.6, 0.7],
                 };
                 self.push_fx(Fx { kind: FxKind::Mark(o.judgement), pos: p, t0: t, colour: c });
-                if o.judgement == Judgement::Perfect {
-                    let radius = self.judge.radius * 2.4;
-                    self.push_fx(Fx { kind: FxKind::Shock { radius, secs: 0.2 }, pos: p, t0: t, colour: [0.4, 0.4, 0.38] });
-                }
+                // GAME_DESIGN §8: white flash ring, ring, dim ring (all under 40% of a target).
+                let (scale, secs, colour) = match o.judgement {
+                    Judgement::Perfect => (2.4, 0.2, [0.4, 0.4, 0.38]),
+                    Judgement::Great => (2.0, 0.18, [0.26, 0.28, 0.3]),
+                    _ => (1.6, 0.15, [0.12, 0.12, 0.14]),
+                };
+                let radius = self.judge.radius * scale;
+                self.push_fx(Fx { kind: FxKind::Shock { radius, secs }, pos: p, t0: t, colour });
             }
             Judgement::MineHit => {
                 self.mine_hit = t;
@@ -942,8 +947,8 @@ impl Play {
         }
         let (sfx, colour, burst) = match o.judgement {
             Judgement::Perfect => (Some(Sfx::HitPerfect), [1.0, 0.95, 0.7], 1.0),
-            Judgement::Great => (Some(Sfx::HitGreat), o.hand.map(|h| self.view.hands[h as usize]).unwrap_or(ANY_COLOUR), 0.8),
-            Judgement::Good => (Some(Sfx::HitGood), [0.55, 0.55, 0.65], 0.55),
+            Judgement::Great => (Some(Sfx::HitGreat), o.hand.map(|h| self.view.hands[h as usize]).unwrap_or(ANY_COLOUR), 2.0 / 3.0),
+            Judgement::Good => (Some(Sfx::HitGood), [0.55, 0.55, 0.65], 1.0 / 3.0),
             Judgement::Miss => (Some(Sfx::Miss), [0.35, 0.08, 0.1], 0.0),
             Judgement::MineHit => (Some(Sfx::MineHit), MINE_COLOUR, 1.0),
             Judgement::MinePassed | Judgement::Stray => (None, [0.0; 3], 0.0),
@@ -967,7 +972,7 @@ impl Play {
             self.last_hit[h as usize] = t;
         }
         if burst > 0.0 {
-            let n = (PARTICLES_PER_HIT as f32 * burst * if pip { 0.5 } else { 1.0 }) as usize;
+            let n = (PARTICLES_PER_HIT as f32 * burst * if pip { 0.5 } else { 1.0 }).round() as usize;
             for k in 0..n {
                 if self.particles.len() >= MAX_PARTICLES {
                     break;
@@ -1089,7 +1094,8 @@ impl Play {
                 }
             }
             // Approach ring: closes onto the shell exactly at the hit time.
-            if to_hit < RING_SECS && to_hit > -0.1 {
+            // Mines have none (GAME_DESIGN §2): there is no beat to shoot them on.
+            if tg.kind != NoteKind::Mine && to_hit < RING_SECS && to_hit > -0.1 {
                 let k = (to_hit / RING_SECS).max(0.0);
                 let rs = size * (1.15 + 2.5 * k);
                 let face = math::quat_look([self.judge.arena.head.x - p[0], 0.0, self.judge.arena.head.z - p[2]]);
@@ -1544,6 +1550,27 @@ mod tests {
     fn play() -> Play {
         let song = Song::generate(find("first-light").unwrap());
         Play::new(&song.chart(Difficulty::Normal), RATE, [0.0, 1.6, 0.0])
+    }
+
+    #[test]
+    fn hit_grades_shatter_into_24_16_8_shards_with_fading_rings() {
+        // GAME_DESIGN §8: Perfect 24 shards + white flash ring, Great 16 + ring, Good 8 + dim ring.
+        let mut rings = Vec::new();
+        for (judgement, shards) in [(Judgement::Perfect, 24), (Judgement::Great, 16), (Judgement::Good, 8)] {
+            let mut p = play();
+            let mut cues = Vec::new();
+            let pos = Vec3 { x: 0.0, y: 1.6, z: -7.0 };
+            let o = Outcome { note_id: Some(3), judgement, error: 0, hand: Some(Hand::Right), frame: 0, pos, part: Part::Note };
+            p.feedback(&o, 1.0, &mut cues);
+            assert_eq!(p.particles.len(), shards, "{judgement:?}");
+            let ring = p.fx.iter().find_map(|x| match x.kind {
+                FxKind::Shock { radius, .. } => Some((radius, x.colour[0].max(x.colour[1]).max(x.colour[2]))),
+                _ => None,
+            });
+            rings.push(ring.unwrap_or_else(|| panic!("{judgement:?} has a ring")));
+        }
+        assert!(rings[0].0 > rings[1].0 && rings[1].0 > rings[2].0, "{rings:?}");
+        assert!(rings[0].1 > rings[1].1 && rings[1].1 > rings[2].1 && rings[0].1 <= 0.4, "{rings:?}");
     }
 
     /// Play the tutorial's L/R lesson on a 90 Hz clock, shooting every

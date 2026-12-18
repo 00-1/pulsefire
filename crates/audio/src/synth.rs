@@ -90,6 +90,18 @@ impl Sfx {
     pub fn shot_pitch(variant: u32) -> f32 {
         if variant & 1 == 0 { 0.9 } else { 1.0 }
     }
+
+    /// Cosmetic one-shots (GAME_DESIGN §8): when every SFX voice is busy,
+    /// these are dropped first. They also lose their voice to a feedback sound.
+    /// Feedback sounds are the shot click, judgements, the calibration click and select.
+    pub fn cosmetic(self) -> bool {
+        matches!(self, Sfx::Milestone | Sfx::HoldTick | Sfx::Stray | Sfx::UiMove)
+    }
+
+    /// A judgement sound that a combo accent on the same tick ducks under.
+    pub fn is_hit(self) -> bool {
+        matches!(self, Sfx::HitPerfect | Sfx::HitGreat | Sfx::HitGood | Sfx::MineHit)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -115,14 +127,16 @@ pub struct Voice {
     len: f32,
     freq: f32,
     vel: f32,
-    gl: f32,
-    gr: f32,
+    pub(crate) gl: f32,
+    pub(crate) gr: f32,
     ph: [f32; 3],
     lp: f32,
     lp2: f32,
     svf: [f32; 2],
     noise: Noise,
     var: f32,
+    /// Already ducked under a hit (GAME_DESIGN §8); ducking never stacks.
+    ducked: bool,
     /// Glide start frequency (mono instruments).
     glide_from: f32,
     send: f32,
@@ -150,6 +164,7 @@ impl Default for Voice {
             svf: [0.0; 2],
             noise: Noise::new(1),
             var: 0.5,
+            ducked: false,
             glide_from: 0.0,
             send: 0.0,
             ks_len: 0,
@@ -275,6 +290,7 @@ impl Voice {
             svf: [0.0; 2],
             noise: Noise::new((var * 1e6) as u32 ^ (serial as u32).wrapping_mul(2_654_435_761)),
             var,
+            ducked: false,
             glide_from: freq,
             send: match patch {
                 Patch::Instr(i) => i.send(),
@@ -284,6 +300,20 @@ impl Voice {
             ks_pos: 0,
             ks: self.ks, // contents are re-seeded on first sample
         };
+    }
+
+    /// Seconds since the voice started.
+    pub fn age(&self) -> f32 {
+        self.t
+    }
+
+    /// Scale the voice's output by `k` once (later calls do nothing).
+    pub fn duck(&mut self, k: f32) {
+        if !self.ducked {
+            self.ducked = true;
+            self.gl *= k;
+            self.gr *= k;
+        }
     }
 
     /// Retrigger a running mono voice: keeps phase and filter state and
