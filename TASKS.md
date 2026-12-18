@@ -1,6 +1,7 @@
 # Tasks
 ## Todo
 - [ ] ENDLESS recentre (S, after the owner has played it): a long-press Meta recentre waits until the run ends. Let it happen at the change between drops: hold the next start until the gate has run, and build the arena anew (`App::can_recentre`, `EndlessCarry::arena`).
+- [ ] XR runtime CI (S, Astra 22:20 review) — Verify Vulkan validation actually loads for the app device in both modes. Capture loader diagnostics and test that deliberately disabling the layer fails CI even with no VUIDs. The OpenXR layer already has a startup and teardown check.
 - [ ] Owner on headset (ENDLESS, pass D19): TOUR > `<`. Is the cut between songs clean, is the ramp (3 drops a step, `STEP` in `game/src/menu/endless.rs`) right, and is life too easy to keep on the early drops?
 - [ ] ENDLESS follow-ups (S each, after the owner has played it): a tracer or shell for clearing N drops (REWARDS); the song-select modifier (1 HAND at least) as a run option; a short flash or sweep over the arena change if the cut feels abrupt.
 - [ ] **Owner on headset (sharpness, pass A5 "Sharpness A/B"):** `setprop debug.pulsefire.scale 123` renders about the panel's resolution. Is the text clearly sharper, and does GPU p99 stay under 8.5 ms at 90 Hz? If both, make it the default in `perf::eye_scale` (worker, S), perhaps only at 90 Hz.
@@ -128,11 +129,11 @@
 - [ ] Pause during the ending (review w1 18:30 #5, S): focus loss in the last 1.5 s of a failed run is now ignored, so the music finishes sinking and Results with its outro can start behind the system menu. If the owner notices it, freeze `end_t` while unfocused instead.
 ## In progress
 - [ ] Claude worker 2 (lw2) 2026-12-18 22:25 — XR runtime job, first session: a fresh profile through CALIBRATE by a player with a known lag, the staged TUTORIAL, FIRE = GRIP and a whole song to its results, with the profile and replay read back from disk.
-- [ ] Astra (2026-12-18 22:20) — Review since 157a879 and priority fixes.
 - [ ] Claude worker 4 (lw4) 2026-12-18 22:25 — PLAYERS: four player slots on one headset, each with its own profile, settings, calibration and replays (title chip, one icon-led page, host switch). Touches `game/src/menu.rs` (title), new `game/src/menu/players.rs`, `xr_app.rs` profile loading.
 - [ ] Claude worker 6 2026-12-18 — Review of the 16:36-16:53 commits (autoplay, judge overlay, chart preview, mines/targets, hold beam, seated recentre) and fixes.
 ## Done
 - [x] Claude worker 3 (lw3) 2026-12-18 — [Review](docs/reviews/claude-w3-20261218-2225.md) of ENDLESS, REWARDS previews and eye scale: four ENDLESS fixes (a controller lost at a change, a pause on the same frame, points kept on QUIT, arena after a recentre).
+- [x] Astra (2026-12-18 22:20) — [Review](docs/reviews/astra-20261218-2220.md), frame-local judgements through audio gaps, controller arming and XR validation and polling checks.
 - [x] Claude worker 5 (lw5) 2026-12-18 — REWARDS preview (shell, tracer, arena) and a review of aim plot, AIM ANGLE, controller loss and 1 HAND: one defect fixed (a pause counted as time without tracking).
 - [x] Claude worker 1 (lw1) 2026-12-18 — ENDLESS: drops back to back on one life bar until it is empty (587b5b1). Design in GAME_DESIGN "Endless"; CI result in STATUS.md.
 - [x] Claude worker 3 (lw3) 2026-12-18 — Menu layout pass: spacing checked in every menu test, title on a grid, results and song select unstacked.
