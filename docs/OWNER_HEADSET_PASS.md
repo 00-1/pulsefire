@@ -159,6 +159,8 @@ Closes: light show, run modifiers, chart patterns, judge overlay, Expert pips, H
 Closes: menus pass, settings tabs, carousel, results/song select pass, AUTO, chart preview, results grade timing, replays pass, gaze ring, v4 replay, section loop (three lines), tempo X0.75, section wrap cost, pause panel height, first authored chart (input).
 13. **Best pace.** Clear a song, then RETRY it. Points ahead of (green +) or behind (orange -) that best show right of the score, gold once the best is beaten; results show the final difference. Is it motivating or distracting, and is it big enough? Send the logcat `best pace: ready in N ms` line.
 
+14. **Results by section.** Play a song and miss a stretch on purpose. Results show the song as a strip of blocks with the weakest underlined, and a loop button naming it. Is the strip understood without words? Does one press take you to the right place?
+
 ## E. Recentre, lifecycle and fire modes (10 min)
 
 1. **Recentre.**

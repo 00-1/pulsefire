@@ -265,6 +265,11 @@ impl ScoreState {
         }
     }
 
+    /// Accuracy so far as (sum of weights, judged parts).
+    pub fn accuracy_parts(&self) -> (f64, u32) {
+        (self.acc_sum, self.acc_n)
+    }
+
     pub fn full_combo(&self) -> bool {
         self.miss + self.mine_hit + self.holds_broken == 0 && !self.failed
     }

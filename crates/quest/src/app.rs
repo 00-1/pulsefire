@@ -1123,6 +1123,7 @@ impl App {
                 result.modifier = r.play.modifier();
                 result.speed_pct = r.prep.speed_pct;
                 result.assist = r.play.judge.arena.assist;
+                result.sections = r.play.section_accuracy();
                 finished = Some(result);
             }
         }
@@ -1631,6 +1632,10 @@ impl App {
                 }
                 let last_note = play.judge.last_frame();
                 play.progress_end = (tut.is_none() && section.is_none()).then_some(last_note);
+                if play.progress_end.is_some() {
+                    let secs = pulsefire_game::practice::sections(prep.spec.id);
+                    play.set_sections(secs.iter().map(|s| prep.beat_frame(i64::from(s.start_bar + s.bars) * 4, self.rate)));
+                }
                 let (count_in, loop_end) = match &section {
                     // The deck loops the clicks with the music: every pass counts in.
                     Some(l) => (CountIn::new(&prep, i64::from(l.start_bar) * 4 - i64::from(l.count_in_beats), l.count_in_beats as usize, self.rate), Some(l.loop_end)),
@@ -3621,7 +3626,10 @@ mod tests {
             rig.step(&shots, aim, false);
             frames += 1;
         }
-        let best = rig.app.fe.result().unwrap().0.score;
+        let result = rig.app.fe.result().unwrap().0.clone();
+        let best = result.score;
+        assert!(result.sections.len() >= 5 && result.sections.iter().all(|s| s.judged == 0 || s.acc_bp > 9_900), "{:?}", result.sections);
+        assert_eq!(result.weakest_section(), None, "a perfect run has none");
         rig.held = [false; 2];
         rig.press(Act::Retry);
         // The worker plays the best back during the count-in.
@@ -3636,8 +3644,16 @@ mod tests {
             last = rig.app.run.as_ref().and_then(|r| r.play.pace_delta()).or(last);
         }
         assert!(last.is_some_and(|d| d < 0 && d >= -(best as i64)), "{last:?} against {best}");
+        // It failed early: the sections never reached hold nothing, and one
+        // press loops the one that went wrong.
+        let sections = rig.app.fe.result().unwrap().0.sections.clone();
+        assert!(sections.iter().any(|s| s.judged > 0 && s.acc_bp == 0) && sections.last().unwrap().judged == 0, "{sections:?}");
+        rig.press(Act::Weakest);
+        assert!(rig.app.run.as_ref().is_some_and(|r| r.section.is_some()));
+        rig.app.pause(&mut rig.host);
+        rig.step(&[], None, false);
+        rig.press(Act::QuitSong);
         // Practice tempo has another timeline: no race.
-        rig.press(Act::ToSongSelect);
         rig.press(Act::Tempo);
         rig.press(Act::Start);
         assert!(rig.app.pace_load.is_none());

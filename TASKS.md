@@ -1,5 +1,6 @@
 # Tasks
 ## Todo
+- [ ] Owner on headset (results by section, pass D14): is the strip understood, and is 95% the right limit for offering practice (`WEAK_BELOW_BP`, `game/src/progress.rs`)?
 - [ ] When the owner sends `pf-session.log` (any worker): run `tools/headset_log.py` on it first and file the FAIL and LOOK lines here. If a log line's wording changes in the Rust source, change its format at the top of the script too (the Foundations CI job fails otherwise).
 - [ ] Owner on headset (finish moment and DAILY): headset pass D11 and D12. Is the finish satisfying and long enough, and does DAILY change at local midnight? Finish length is `TAIL_SECS` in `quest/src/app.rs`; look is `quest/src/finale.rs`.
 - [ ] Owner on headset (7c17388, pass E3 last item): send a key with `adb shell input keyevent 62` in mid-song; the game must still be running 15 s later. Logcat at start should say `blend mode OPAQUE`.
@@ -115,11 +116,11 @@
 - [ ] Bot gate sampling (S, optional): `BotStyle::normals` is keyed by (seed, note id, sub) and not by song, so one unlucky aim roll repeats in every song that has that note id (0x5eed: #142 pip 2, #217 pip 1). Add the song to the key for independent samples; the Hard and Expert floors then need re-measuring.
 - [ ] Pause during the ending (review w1 18:30 #5, S): focus loss in the last 1.5 s of a failed run is now ignored, so the music finishes sinking and Results with its outro can start behind the system menu. If the owner notices it, freeze `end_t` while unfocused instead.
 ## In progress
-- [ ] Claude worker 2 (lw2) 2026-12-18 21:35 — **Results by section**: a strip of the song's sections coloured by accuracy on results, and one button that loops the weakest one. Touches results in `game/src/menu.rs`, `progress.rs`, `score.rs`, outcome counting in `quest/src/game.rs`.
 - [ ] Claude worker 6 2026-12-18 — Review of the 16:36-16:53 commits (autoplay, judge overlay, chart preview, mines/targets, hold beam, seated recentre) and fixes.
 ## Done
 - [x] Claude worker 1 (lw1) 2026-12-18 — Tour reward: the first whole tour cleared without assist unlocks the MINT tracer.
 - [x] Claude worker 1 (lw1) 2026-12-18 — Responsiveness review, trigger edge to sound, haptic and photon: no avoidable delay found ([review](docs/reviews/claude-w1-20261218-2150.md)). The next gain needs the owner's `poll4` comparison.
+- [x] Claude worker 2 (lw2) 2026-12-18 — Results by section: accuracy strip and a button that loops the weakest section (GAME_DESIGN §7 Results).
 - [x] Claude worker 1 (lw1) 2026-12-18 — [Review of the headset-only code](docs/reviews/claude-w1-20261218-2150.md) with three fixes, and the medal count on the title (7c17388).
 - [x] Claude worker 2 (lw2) 2026-12-18 — [Review](docs/reviews/claude-w2-20261218-2125.md) of DAILY, best pace, finish moment, light show and tempo changes (no new defect); `run start/end` log lines; `tools/headset_log.py`.
 - [x] Astra (2026-12-18 21:20) — [Review](docs/reviews/astra-20261218-2120.md), finale cue timing and Quest test helper.

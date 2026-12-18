@@ -22,6 +22,7 @@ use pulsefire_core::geom::{ray_sphere, Ray, Vec3};
 use pulsefire_core::judge::{Arena, HoldState, Input, InputKind, Judge, Judgement, Outcome, Part, Role, Target, TargetState};
 use pulsefire_core::replay::{head_at, pose_at, HandSample, PoseSample, Replay};
 use pulsefire_core::score::ScoreState;
+use pulsefire_game::progress::SectionAcc;
 use pulsefire_game::tutorial::Demo;
 
 use crate::finale::{Finale, Finish};
@@ -558,6 +559,8 @@ pub struct Play {
     pub progress_end: Option<i64>,
     /// The finish moment of a cleared whole song (`progress_end` set).
     pub finale: Option<Finale>,
+    /// Accuracy per section: end frame, sum of weights, judged parts.
+    sections: Vec<(i64, f64, u32)>,
     /// Live score difference against the player's best run of this chart.
     pace: Option<Pace>,
     pub(crate) milestone_key: u32,
@@ -616,6 +619,7 @@ impl Play {
             fail_t: None,
             progress_end: None,
             finale: None,
+            sections: Vec::new(),
             pace: None,
             milestone_key: SfxCmd::milestone_key(&chart.song),
             hit_notes: None,
@@ -666,6 +670,28 @@ impl Play {
         self.score.no_fail = no_fail;
         let f = &mut self.replay.header.flags;
         *f = if no_fail { *f | FLAG_NO_FAIL } else { *f & !FLAG_NO_FAIL };
+    }
+
+    /// Keep accuracy apart for the sections that end at song frames `ends`.
+    pub fn set_sections(&mut self, ends: impl Iterator<Item = i64>) {
+        self.sections = ends.map(|e| (e, 0.0, 0)).collect();
+    }
+
+    /// Accuracy of each section set with [`Play::set_sections`].
+    pub fn section_accuracy(&self) -> Vec<SectionAcc> {
+        let of = |&(_, sum, n): &(i64, f64, u32)| SectionAcc { acc_bp: (sum / f64::from(n.max(1)) * 10_000.0).round() as u32, judged: n };
+        self.sections.iter().map(of).collect()
+    }
+
+    /// File what the latest outcome `o` added to the accuracy since `before`
+    /// under its target's section (notes after the last one count there).
+    fn count_section(&mut self, o: &Outcome, before: (f64, u32)) {
+        let (sum, n) = self.score.accuracy_parts();
+        if n > before.1 && !self.sections.is_empty() {
+            let i = self.sections.partition_point(|s| s.0 <= o.frame - o.error).min(self.sections.len() - 1);
+            self.sections[i].1 += sum - before.0;
+            self.sections[i].2 += n - before.1;
+        }
     }
 
     /// Race an earlier run: its score difference shows beside the score.
@@ -886,7 +912,9 @@ impl Play {
         for i in start..self.outcomes.len() {
             let o = self.outcomes[i];
             let (combo, points) = (self.score.combo, self.score.score);
+            let accuracy = self.score.accuracy_parts();
             self.score.apply(&o);
+            self.count_section(&o, accuracy);
             if let Some(p) = &mut self.pace {
                 p.scored(&o, self.score.score - points);
             }

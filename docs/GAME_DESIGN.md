@@ -404,8 +404,9 @@ The results screen shows:
 * the grade letter (animated in on the downbeat of an outro loop), score and accuracy;
 * max combo, FC or Perfect Run badge, and counts per grade plus strays and mines;
 * the early/late histogram (−Good…+Good, 10 ms bins), mean and SD error, and a suggested offset nudge if |mean| > 12 ms;
+* the song as a strip of sections (as long as they are, gold from 95% accuracy, cyan from 80%, red below, dark if not reached), the weakest one underlined;
 * new stars and unlocks;
-* buttons: Retry, Replay, Songs.
+* buttons: Retry, the weakest section, Replay, Songs. The section button shows when a section with at least four judged parts is under 95%; it loops that section (section practice) at the run's tempo and with its modifier. Not in a tour or the tutorial.
 
 ## 8. Feel and juice
 

@@ -95,9 +95,31 @@ pub struct RunResult {
     /// Tempo in percent; below 100 is practice (no records).
     pub speed_pct: u32,
     pub modifier: Modifier,
+    /// Accuracy per section of the song (`practice::sections`), in order;
+    /// empty for runs that are not a whole song.
+    pub sections: Vec<SectionAcc>,
 }
 
+/// Accuracy in one section of a run.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SectionAcc {
+    pub acc_bp: u32,
+    /// Judged parts; 0 = not reached, or nothing to hit.
+    pub judged: u32,
+}
+
+/// Sections above this accuracy are not worth a practice button.
+const WEAK_BELOW_BP: u32 = 9_500;
+/// Fewer judged parts say nothing about a section.
+const WEAK_MIN_JUDGED: u32 = 4;
+
 impl RunResult {
+    /// The section with the lowest accuracy, if one needs practice.
+    pub fn weakest_section(&self) -> Option<usize> {
+        let weak = self.sections.iter().enumerate().filter(|(_, s)| s.judged >= WEAK_MIN_JUDGED && s.acc_bp < WEAK_BELOW_BP);
+        weak.min_by_key(|(_, s)| s.acc_bp).map(|(i, _)| i)
+    }
+
     pub fn from_score(song: usize, difficulty: Difficulty, chart_hash: u64, s: &ScoreState, rate: u32) -> RunResult {
         RunResult {
             song,
@@ -116,6 +138,7 @@ impl RunResult {
             hist: histogram(s.hit_errors(), rate),
             speed_pct: 100,
             modifier: Modifier::None,
+            sections: Vec::new(),
         }
     }
     pub fn cleared(&self) -> bool {
@@ -399,7 +422,17 @@ pub(crate) mod tests {
             hist: [0; HIST_BINS],
             speed_pct: 100,
             modifier: Modifier::None,
+            sections: Vec::new(),
         }
+    }
+
+    #[test]
+    fn the_weakest_section_has_enough_notes_and_needs_practice() {
+        let of = |v: &[(u32, u32)]| RunResult { sections: v.iter().map(|&(acc_bp, judged)| SectionAcc { acc_bp, judged }).collect(), ..run(1, Difficulty::Normal, Grade::B, 1, false) }.weakest_section();
+        assert_eq!(of(&[(9_000, 20), (7_000, 20), (2_000, 3), (0, 0)]), Some(1));
+        assert_eq!(of(&[(7_000, 20), (7_000, 20)]), Some(0), "the first of equals");
+        assert_eq!(of(&[(9_500, 20), (10_000, 20)]), None);
+        assert_eq!(of(&[]), None);
     }
 
     #[test]

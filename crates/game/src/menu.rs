@@ -86,6 +86,8 @@ pub enum Act {
     RetryAudio,
     /// Settings: show page `n` (tabs `1`, `2`, ...).
     Page(u8),
+    /// Results: loop the section that went worst.
+    Weakest,
     /// Title: open the tour screen.
     Tour,
     /// Title: song select on the day's song and modifier.
@@ -453,6 +455,30 @@ const HIST_LATE: [f32; 3] = [1.0, 0.48, 0.16];
 /// the left, late (orange) on the right, the centre bin white, a tick at zero
 /// and `E` / `L` beside the ends. Bars scale to the fullest bin; empty bins
 /// leave a faint stub so the axis reads.
+/// The song as a strip of sections, wide as they are long, coloured by
+/// accuracy; the weakest is underlined, the ones not reached are dark.
+fn results_sections<A: Copy + PartialEq>(l: &mut Layout<A>, secs: &[practice::PracticeSection], r: &RunResult, area: Rect) {
+    let bars: u32 = secs.iter().map(|s| s.bars).sum();
+    if bars == 0 || secs.len() != r.sections.len() {
+        return;
+    }
+    let weak = r.weakest_section();
+    for (i, (s, a)) in secs.iter().zip(&r.sections).enumerate() {
+        let w = 2.0 * area.hw * s.bars as f32 / bars as f32;
+        let x = area.x - area.hw + 2.0 * area.hw * (s.start_bar as f32 + s.bars as f32 / 2.0) / bars as f32;
+        let (c, alpha) = match a.acc_bp {
+            _ if a.judged == 0 => ([0.18, 0.18, 0.22], 1.0),
+            9_500.. => (ui::GOLD, 0.9),
+            8_000.. => (ui::ACCENT, 0.8),
+            _ => (ui::WARN, 0.9),
+        };
+        l.fill(Rect::new(x, area.y, w - 0.008, 2.0 * area.hh), c, alpha);
+        if weak == Some(i) {
+            l.fill(Rect::new(x, area.y - area.hh - 0.007, w - 0.008, 0.005), ui::TEXT, 1.0);
+        }
+    }
+}
+
 fn results_histogram<A: Copy + PartialEq>(l: &mut Layout<A>, hist: &[u16; progress::HIST_BINS], area: Rect) {
     let max = hist.iter().copied().max().unwrap_or(0);
     if max == 0 {
@@ -1258,6 +1284,15 @@ impl FrontEnd {
                     self.start_retry = true;
                 }
             }
+            Act::Weakest => {
+                let weak = self.result.as_ref().and_then(|(r, _)| Some((r.song, r.difficulty, r.speed_pct, r.modifier, r.weakest_section()?)));
+                if let Some((song, d, speed, modifier, i)) = weak.filter(|_| self.tour_run.is_none()) {
+                    self.start(song, d, false, speed, Some(i as u8), cmds);
+                    // Section practice cannot fail (see START).
+                    self.current_modifier = if modifier == Modifier::OneLife { Modifier::None } else { modifier };
+                    self.start_retry = true;
+                }
+            }
             Act::QuitSong => {
                 cmds.push(Command::QuitSong);
                 let to = if self.tour_active() { Screen::Tour } else { Screen::SongSelect };
@@ -1781,6 +1816,8 @@ impl FrontEnd {
             // Mean and spread; the histogram's E / L ends show the direction.
             l.label(format!("{mean:+.0} MS \u{b1}{sd:.0}"), 0.76, -0.0965, ui::SMALL_PX, Align::Right, ui::DIM);
         }
+        results_sections(&mut l, &self.sections(r.song), r, Rect::new(0.0, -0.195, 1.24, 0.028));
+        let weak = r.weakest_section().and_then(|i| self.sections(r.song).get(i).map(|s| s.label.clone()));
         let mut y = -0.23;
         let mut news = Vec::new();
         if prog.stars_gained > 0 {
@@ -1824,6 +1861,22 @@ impl FrontEnd {
         }
         if self.tour_run.is_some() {
             self.tour_results_buttons(&mut l);
+        } else if let Some(label) = weak {
+            // One press loops the section that went worst.
+            let mut buttons = vec![(Act::Retry, Icon::Retry, "RETRY", ButtonLook::Normal), (Act::Weakest, Icon::Loop, label.as_str(), ButtonLook::Normal)];
+            if self.replay_ready {
+                buttons.push((Act::WatchReplay, Icon::Replay, "REPLAY", ButtonLook::Normal));
+            }
+            buttons.push((Act::ToSongSelect, Icon::Songs, "SONGS", ButtonLook::Primary));
+            // As wide as their words, so that all have the same text size.
+            let width = |text: &str| 0.13 + 0.04 * text.len() as f32;
+            let gap = 0.03;
+            let mut left = -(buttons.iter().map(|b| width(b.2) + gap).sum::<f32>() - gap) / 2.0;
+            for (act, icon, text, look) in buttons {
+                let w = width(text);
+                l.icon_button(act, Rect::new(left + w / 2.0, -0.51, w, 0.1), icon, text, true, look);
+                left += w + gap;
+            }
         } else if self.replay_ready {
             l.icon_button(Act::Retry, Rect::new(-0.56, -0.51, 0.42, 0.1), Icon::Retry, "RETRY", true, ButtonLook::Normal);
             l.icon_button(Act::WatchReplay, Rect::new(-0.10, -0.51, 0.42, 0.1), Icon::Replay, "REPLAY", true, ButtonLook::Normal);
@@ -2911,6 +2964,48 @@ mod tests {
                 let b = label_box(&l.labels[0]);
                 assert!(b.0 > -l.w / 2.0 && b.2 < l.w / 2.0, "{}", l.labels[0].text);
             }
+        }
+    }
+
+    #[test]
+    fn results_offer_the_weakest_section_and_loop_it() {
+        use crate::progress::SectionAcc;
+        let mut d = Driver::new();
+        let secs = d.fe.sections(1);
+        let mut sections = vec![SectionAcc { acc_bp: 9_900, judged: 20 }; secs.len()];
+        let finish = |d: &mut Driver, sections: &[SectionAcc], m| {
+            let r = RunResult { sections: sections.to_vec(), modifier: m, speed_pct: 90, ..crate::progress::tests::run(1, Difficulty::Normal, Grade::B, 8_888_888, false) };
+            d.fe.song_finished(r, &mut Vec::new());
+            d.frame(MenuInput::default());
+        };
+        finish(&mut d, &sections, Modifier::None);
+        assert!(d.fe.layout().find(Act::Weakest).is_none(), "nothing to practise");
+        for (i, s) in secs.iter().enumerate() {
+            sections[i].acc_bp = 6_000;
+            for m in [Modifier::Mirror, Modifier::OneLife] {
+                for replay in [false, true] {
+                    finish(&mut d, &sections, m);
+                    d.fe.replay_ready = replay;
+                    let l = d.fe.results_layout();
+                    assert_no_collisions(&l, &s.label);
+                    let b = &l.buttons[l.find(Act::Weakest).expect("practice button")];
+                    assert_eq!(b.text, s.label);
+                    // The strip: one block a section, a line under the weakest.
+                    let strip: Vec<_> = l.fills.iter().filter(|f| (f.0.y + 0.195).abs() < 1e-6).collect();
+                    assert_eq!(strip.len(), secs.len());
+                    assert!(strip.iter().enumerate().all(|(k, f)| (f.1 == ui::WARN) == (k == i)));
+                    assert_eq!(l.fills.iter().filter(|f| f.0.y < -0.21).count(), 1);
+                    assert!(l.buttons.iter().all(|b| b.rect.x.abs() + b.rect.hw <= l.w / 2.0));
+                    for (k, a) in l.buttons.iter().enumerate() {
+                        assert!(l.buttons[k + 1..].iter().all(|b| !overlap(rect_box(&a.rect), rect_box(&b.rect))), "buttons overlap");
+                    }
+                }
+                d.take();
+                d.click(Act::Weakest);
+                assert!(d.take().contains(&Command::StartSong { song: 1, difficulty: Difficulty::Normal, no_fail: false, speed_pct: 90, section: Some(i as u8) }));
+                assert_eq!(d.fe.run_modifier(), if m == Modifier::OneLife { Modifier::None } else { m });
+            }
+            sections[i].acc_bp = 9_900;
         }
     }
 
