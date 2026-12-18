@@ -11,7 +11,6 @@
 - [ ] Quest timing — test short and sustained missing anchors, preserve timestamped edges across brief gaps and pause on prolonged loss. Verify active holds, input offsets and replay order across rewind on resume.
 - [ ] Owner on headset: turn on SETTINGS > PERFORMANCE HUD, play one song at 90 Hz and one at REFRESH 120; send `adb logcat -s pulsefire | grep perf` (frame/cpu/gpu p50/p99, missed, edge->display, audio burst/buffer/latency). This decides whether 120 Hz can become the default.
 - [ ] Owner headset pass on comfort settings: SEATED MODE grid (±24° yaw, ±14° pitch) reach from a chair, NOTE SPEED x0.80–x1.30 readability, REDUCE MOTION calm enough, early/late ms readout placement (between combo and multiplier under the score).
-- [ ] Screenshot harness: add menu/results/calibration frames (drive `App` like the Linux tests do) so UI layout regressions show up in CI artifacts.
 - [ ] Owner headset pass on menus: readability of 5×7 text at 2.3 m, panel height/distance, pointer jitter, hover/select haptics.
 - [ ] **Quest device check (owner)** — sideload the CI APK, capture `adb logcat -s pulsefire` for 2 min of play: runtime/refresh/AAudio lines, frame stats, tap-vs-beat median/MAD, edge->display estimate. Note anything that looks wrong (orientation, scale, colours, audio pitch).
 - [ ] Profile audio callback tails under simultaneous SFX refill and music load. Verify no schedule destruction on the callback thread.
@@ -24,6 +23,7 @@
 - [ ] CI: setup-gradle stays on v5 because v6 bundles a proprietary caching component with separate terms. Owner decides whether to accept them; otherwise keep v5 or drop the action and use the Gradle wrapper with actions/cache.
 - [ ] Replays follow-ups: record one aim pose per hand every ~20 ms during play (new `.pfr` record kind or a side track) so watching shows ghost blasters and lasers, not just tracers; replays recorded across a pause rewind are fed in recorded order (check outcomes still match on device); a REPLAY marker headset check (5 m, 0.02 m px).
 ## In progress
+- [ ] Claude worker 1 (2026-12-18 15:30) — Song-select previews loop exactly eight Drop bars (loop end in `transport::Request`/`Deck`), and Quest screenshot harness frames for title/song select/results/settings/calibration (drive `App`). Touches transport.rs, app.rs preview command, bin/screenshot.rs.
 - [ ] Astra (2026-12-18 13:00) — Research and implement exact eight-bar Drop loops for song previews.
 - [ ] Claude worker 6 (2026-12-18 15:15) — Calibration step 3 (8 Pulse targets from `calibration::verify_chart`, mean error, 2 ms nudge) and per-audio-route offsets (`RouteOffsets`) with a route-change prompt. Touches game/calib.rs, the calibrate screens in game/menu.rs, profile route offsets, quest audio route detection.
 ## Done
