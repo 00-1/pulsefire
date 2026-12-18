@@ -289,7 +289,10 @@ impl Replay {
         if arena.assist {
             flags |= FLAG_ASSIST;
         }
-        match arena.lean {
+        // Lean moves targets on Easy only. Off Easy it changes nothing, so
+        // it is not recorded: those files stay v5 for pre-lean readers.
+        let lean = if crate::judge::lean_deg(chart.difficulty, arena.lean) != 0.0 { arena.lean } else { None };
+        match lean {
             Some(Hand::Left) => flags |= FLAG_LEAN_LEFT,
             Some(Hand::Right) => flags |= FLAG_LEAN_RIGHT,
             None => {}
@@ -592,6 +595,13 @@ mod tests {
         let c = chart();
         let mut r = Replay::new(&c, 48_000, &Arena::default(), false);
         assert_eq!(&r.to_bytes()[4..6], &5u16.to_le_bytes());
+        // The host passes DOMINANT HAND on every difficulty; off Easy it
+        // moves nothing, so the file stays v5 with no lean.
+        let hard = Replay::new(&c, 48_000, &Arena { lean: Some(Hand::Left), ..Arena::default() }, false);
+        assert_eq!((&hard.to_bytes()[4..6], hard.arena().lean), (&5u16.to_le_bytes()[..], None));
+        let easy = Chart { difficulty: crate::chart::Difficulty::Easy, ..chart() };
+        let leaned = Replay::new(&easy, 48_000, &Arena { lean: Some(Hand::Left), ..Arena::default() }, false);
+        assert_eq!((&leaned.to_bytes()[4..6], leaned.arena().lean), (&6u16.to_le_bytes()[..], Some(Hand::Left)));
         for (flag, hand) in [(FLAG_LEAN_LEFT, Hand::Left), (FLAG_LEAN_RIGHT, Hand::Right)] {
             r.header.flags = flag;
             let mut bytes = r.to_bytes();
@@ -610,7 +620,8 @@ mod tests {
 
     #[test]
     fn speed_is_stored_and_v1_files_read_as_default_speed() {
-        let c = chart();
+        // Easy: the only difficulty that records lean.
+        let c = Chart { difficulty: crate::chart::Difficulty::Easy, ..chart() };
         let arena = Arena { speed_pct: 130, seated: true, assist: true, lean: Some(Hand::Left), ..Arena::default() };
         let mut r = Replay::new(&c, 48_000, &arena, false);
         assert_eq!(r.header.flags, FLAG_SEATED | FLAG_ASSIST | FLAG_LEAN_LEFT);
