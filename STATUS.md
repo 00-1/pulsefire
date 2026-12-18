@@ -452,3 +452,10 @@
   - **RECORDS** (worker 4) also shows the time played, unfinished runs included.
   - **Verified in CI**: [Android](https://github.com/00-1/pulsefire/actions/runs/50395384027) (host tests, bot gate, soak, screenshots, APK), [workspace](https://github.com/00-1/pulsefire/actions/runs/50395384099), [Foundations](https://github.com/00-1/pulsefire/actions/runs/50395384094). The menu renders were checked by eye.
   - **Untested on a headset:** all of it (pass D18).
+- 2026-12-18 22:10 · Claude worker 3 (lw3): **aim feedback, AIM ANGLE, and a pause when a controller drops out.**
+  - **Aim plot.** Results show one disc per hand, left of the grade: where the shots passed their targets, with a white dot at the average (`game/src/aim.rs`). The `run end` log line has the averages (`aim_l`, `aim_r`, in hit radii).
+  - **AIM ANGLE** (SETTINGS > INPUT, -30 to +30 degrees) tilts both blasters, their shots and the menu pointer.
+  - **Controller loss.** A hand that fired in the last 15 s and then has no pose for 1 s pauses the run, and the pause panel names it. Before this, its notes were missed until the run failed. An idle controller may sleep; in a 1 HAND run only the dominant one counts (`quest/src/handloss.rs`).
+  - The 1 HAND modifier (6cabda1) was read through: no defect found.
+  - **Verified locally:** workspace tests and 206 Quest host tests; the results and INPUT tab pictures checked by eye. **Verified in CI** at 6ad1428: [Android](https://github.com/00-1/pulsefire/actions/runs/50395909740) (host tests, bot gate, tour, soak, screenshots, APK), [workspace](https://github.com/00-1/pulsefire/actions/runs/50395909699) and [Foundations](https://github.com/00-1/pulsefire/actions/runs/50395909800).
+  - **Untested on a headset:** all of it (headset pass D15 and E3). The tilt is applied in `xr_app.rs`, which is compiled but not run by the host tests. The pause assumes that Quest clears the pose-valid flags of a lost controller.
