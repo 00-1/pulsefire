@@ -137,6 +137,8 @@ pub struct Mixer {
     filter: MasterFilter,
     gains: [f32; 2],
     pub music_gain: f32,
+    /// Per-song level match (`SongSpec::music_trim`), times `music_gain`.
+    trim: f32,
     pub sfx_gain: f32,
     pub stats: MixerStats,
 }
@@ -213,6 +215,7 @@ impl Mixer {
             filter: MasterFilter { cur: 20_000.0, target: 20_000.0, step: 1.0, st: [[0.0; 2]; 2] },
             gains: [1.0, 1.0],
             music_gain: 0.8,
+            trim: 1.0,
             sfx_gain: 0.9,
             stats: MixerStats::default(),
         }
@@ -269,6 +272,15 @@ impl Mixer {
     /// Fade the music (with its echo) linearly to silence between song
     /// frames `from` and `to`, silent at and after `to`; None = no fade.
     /// Feedback SFX are unaffected.
+    /// Per-song music level trim (linear), applied at once.
+    pub fn set_trim(&mut self, g: f32) {
+        self.trim = g;
+    }
+
+    pub fn trim(&self) -> f32 {
+        self.trim
+    }
+
     pub fn set_music_fade(&mut self, span: Option<(i64, i64)>) {
         self.fade = span.filter(|(a, b)| b > a);
     }
@@ -384,7 +396,7 @@ impl Mixer {
                 }
             }
             self.filter.process(out, self.dt);
-            ramp_gain(out, &mut self.gains[0], music_target, self.music_gain);
+            ramp_gain(out, &mut self.gains[0], music_target, self.music_gain * self.trim);
         }
         // Feedback rides on top, unaffected by pause and the music filter.
         if self.sfx.iter().any(|v| v.active) {

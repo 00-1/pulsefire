@@ -55,6 +55,7 @@ fn main() {
         let mut m = Mixer::new(RATE, Arc::new(SfxQueue::new()));
         m.load(Arc::from(song.compile(RATE)), 0);
         m.set_delay(song.delay_secs());
+        m.set_trim(spec.music_trim());
         m.set_playing(true);
         let frames = RATE as usize * 40;
         let mut pcm = vec![0.0f32; frames * 2];
@@ -82,7 +83,13 @@ fn main() {
         write_wav(std::io::BufWriter::new(f), RATE, 2, &pcm).expect("write wav");
     }
     qa::append(&mut report);
-    mix::append(&mut report);
+    let level_failures = mix::append(&mut report);
     std::fs::write(out.join("report.md"), &report).expect("report");
     println!("{report}");
+    if !level_failures.is_empty() {
+        for f in &level_failures {
+            eprintln!("music level off target: {f}");
+        }
+        std::process::exit(1);
+    }
 }

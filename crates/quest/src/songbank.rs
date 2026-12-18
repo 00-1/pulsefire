@@ -28,6 +28,8 @@ pub struct Prepared {
     pub preview_end: i64,
     /// Mixer echo delay time (a dotted eighth at the song's tempo).
     pub delay_secs: f32,
+    /// Music level trim (`SongSpec::music_trim`).
+    pub music_trim: f32,
     /// Tempo in percent of the catalogue tempo (below 100 = practice).
     pub speed_pct: u32,
 }
@@ -70,6 +72,7 @@ impl Prepared {
             preview_end: song.tempo.tick_to_frame((bar + 8) * 4 * u64::from(PPQ), rate),
             end_frame: song.tempo.tick_to_frame(song.end_tick(), rate),
             delay_secs: full_delay * 100.0 / speed_pct as f32,
+            music_trim: spec.music_trim(),
             speed_pct,
             tempo: song.tempo.clone(),
             events,
