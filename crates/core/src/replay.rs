@@ -4,14 +4,16 @@
 //! Layout (little-endian):
 //! ```text
 //! "PFR1"            magic
-//! u16               format version (4; v1 lacks the speed field, v1/v2 the pose track,
-//!                   v3 the head slot in each pose sample)
+//! u16               format version (5; v1 lacks the speed field, v1/v2 the pose track,
+//!                   v3 the head slot in each pose sample, v1-v4 the rules field)
 //! [u8; 32]          chart hash (SHA-256 of canonical chart text)
 //! u32               sample rate (song frames per second)
 //! i32, i32          input and visual offsets, ms (informational)
 //! u32               flags: bit 0 No-Fail, bit 1 seated, bit 2 assist
 //! f32 x 3           arena head position (stage space, metres)
 //! u16               note speed, percent (v2+; v1 reads as 100)
+//! u16               judgement rules version (`judge::RULES`; v5+, older files
+//!                   read as 0 = unknown, see `Replay::resolve_rules`)
 //! u32               record count
 //! records, 34 bytes each:
 //!   i64 frame, u8 hand (0 L, 1 R), u8 kind (0 release, 1 aim, 2 press,
@@ -29,19 +31,27 @@
 //! playback. Playback feeds each record at its own frame, which gives the
 //! same outcome sequence as live play for any sync cadence whose delivery
 //! delay stayed within the late-arrival allowance.
+//!
+//! Judgement rules: a replay is re-judged, so it reproduces its run only
+//! under the rules it was recorded with. v5 files store `judge::RULES`;
+//! playback and watching judge under those rules (the judge keeps older
+//! variants selectable down to `judge::RULES_MIN`; files older than that are
+//! refused). v1-v4 files do not say: v4 files were written both before and
+//! after the Easy/Normal pip change (rules 1 to 2), so the host resolves
+//! them against the saved record's score before watching.
 
 use crate::chart::{Chart, Hand};
 use crate::geom::{Ray, Vec3};
-use crate::judge::{Arena, Input, InputKind, Judge, Outcome};
+use crate::judge::{Arena, Input, InputKind, Judge, Outcome, RULES, RULES_MIN};
 use crate::score::ScoreState;
 
 pub const MAGIC: &[u8; 4] = b"PFR1";
-pub const VERSION: u16 = 4;
+pub const VERSION: u16 = 5;
 pub const FLAG_NO_FAIL: u32 = 1;
 pub const FLAG_SEATED: u32 = 2;
 pub const FLAG_ASSIST: u32 = 4;
 const RECORD_BYTES: usize = 34;
-const HEADER_BYTES: usize = 4 + 2 + 32 + 4 + 4 + 4 + 4 + 12 + 2 + 4;
+const HEADER_BYTES: usize = 4 + 2 + 32 + 4 + 4 + 4 + 4 + 12 + 2 + 2 + 4;
 const SLOT_BYTES: usize = 1 + 6 + 8;
 const POSE_BYTES: usize = 8 + 3 * SLOT_BYTES;
 /// v3 pose samples: hands only.
@@ -154,9 +164,11 @@ fn slots_at(track: &[PoseSample], frame: i64, rate: u32) -> [Option<HandSample>;
 }
 
 impl ReplayHeader {
-    /// The arena the run was played in (head, seated grid, note speed).
+    /// The arena the run was played in (head, seated grid, note speed,
+    /// judgement rules; unknown rules judge under the current ones).
     pub fn arena(&self) -> Arena {
-        Arena { head: self.head, seated: self.flags & FLAG_SEATED != 0, speed_pct: self.speed_pct, ..Arena::default() }
+        let rules = if self.rules == 0 { RULES } else { self.rules };
+        Arena { head: self.head, seated: self.flags & FLAG_SEATED != 0, speed_pct: self.speed_pct, rules, ..Arena::default() }
     }
 }
 
@@ -170,6 +182,9 @@ pub struct ReplayHeader {
     pub head: Vec3,
     /// Note speed (approach time divisor), percent.
     pub speed_pct: u16,
+    /// Judgement rules the run was judged under (`judge::RULES`); 0 = not
+    /// recorded (v1-v4 file).
+    pub rules: u16,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -189,6 +204,11 @@ pub enum ReplayError {
     BadPose(usize),
     ChartMismatch,
     BadRate,
+    /// Recorded under judgement rules this build cannot reproduce.
+    UnsupportedRules(u16),
+    /// A v1-v4 file that plays back to the expected score under no rules
+    /// this build knows.
+    RulesUnresolved,
 }
 
 struct Reader<'a> {
@@ -246,7 +266,7 @@ impl Replay {
             flags |= FLAG_SEATED;
         }
         Replay {
-            header: ReplayHeader { chart_hash: chart.hash(), rate, input_offset_ms: 0, visual_offset_ms: 0, flags, head: arena.head, speed_pct: arena.speed_pct },
+            header: ReplayHeader { chart_hash: chart.hash(), rate, input_offset_ms: 0, visual_offset_ms: 0, flags, head: arena.head, speed_pct: arena.speed_pct, rules: arena.rules },
             inputs: Vec::with_capacity(4096),
             poses: Vec::new(),
         }
@@ -291,6 +311,7 @@ impl Replay {
         out.extend_from_slice(&h.flags.to_le_bytes());
         put_vec3(&mut out, h.head);
         out.extend_from_slice(&h.speed_pct.to_le_bytes());
+        out.extend_from_slice(&h.rules.to_le_bytes());
         out.extend_from_slice(&(inputs.len() as u32).to_le_bytes());
         for e in inputs {
             out.extend_from_slice(&e.frame.to_le_bytes());
@@ -330,9 +351,13 @@ impl Replay {
             flags: r.u32()?,
             head: r.vec3()?,
             speed_pct: if v >= 2 { r.u16()? } else { 100 },
+            rules: if v >= 5 { r.u16()? } else { 0 },
         };
         if header.rate == 0 {
             return Err(ReplayError::BadRate);
+        }
+        if v >= 5 && !(RULES_MIN..=RULES).contains(&header.rules) {
+            return Err(ReplayError::UnsupportedRules(header.rules));
         }
         let n = r.u32()? as usize;
         let need = n.checked_mul(RECORD_BYTES).ok_or(ReplayError::Truncated)?;
@@ -396,6 +421,24 @@ impl Replay {
     pub fn record_pause(&mut self, frame: i64) {
         let ray = Ray { origin: Vec3 { x: 0.0, y: 0.0, z: 0.0 }, dir: Vec3 { x: 0.0, y: 0.0, z: -1.0 } };
         self.inputs.push(Input { frame, hand: Hand::Left, kind: InputKind::Sync, ray });
+    }
+
+    /// Settle unknown rules (a v1-v4 file) to the newest ones under which the
+    /// replay plays back to `score`, the saved record it was written with.
+    /// Files that store their rules are left alone. Runs a full playback
+    /// per candidate: call it off the frame thread.
+    pub fn resolve_rules(&mut self, chart: &Chart, score: u64) -> Result<u16, ReplayError> {
+        if self.header.rules != 0 {
+            return Ok(self.header.rules);
+        }
+        for rules in (RULES_MIN..=RULES).rev() {
+            self.header.rules = rules;
+            if self.play_back(chart)?.0.score == score {
+                return Ok(rules);
+            }
+        }
+        self.header.rules = 0;
+        Err(ReplayError::RulesUnresolved)
     }
 
     /// Re-run the replay against `chart`. Fails if the chart differs.
@@ -526,7 +569,7 @@ mod tests {
         let speed_at = 4 + 2 + 32 + 4 + 4 + 4 + 4 + 12;
         let mut v1 = b[..speed_at].to_vec();
         v1[4..6].copy_from_slice(&1u16.to_le_bytes());
-        v1.extend_from_slice(&b[speed_at + 2..b.len() - 4]); // no pose count either
+        v1.extend_from_slice(&b[speed_at + 4..b.len() - 4]); // no rules or pose count either
         let old = Replay::from_bytes(&v1).unwrap();
         assert_eq!(old.header.speed_pct, 100);
         assert_eq!(old.inputs, r.inputs);
@@ -627,8 +670,7 @@ mod tests {
         assert!(back.poses[3].head.is_some());
         // The same file as v3: version 3, two slots per sample.
         let poses_at = b.len() - 4 * POSE_BYTES;
-        let mut old_bytes = b[..poses_at].to_vec();
-        old_bytes[4..6].copy_from_slice(&3u16.to_le_bytes());
+        let mut old_bytes = without_rules(&b[..poses_at], 3);
         for k in 0..4 {
             let s = poses_at + k * POSE_BYTES;
             old_bytes.extend_from_slice(&b[s..s + POSE_BYTES_V3]);
@@ -644,8 +686,109 @@ mod tests {
         old_bytes[4..6].copy_from_slice(&4u16.to_le_bytes());
         assert_eq!(Replay::from_bytes(&old_bytes).unwrap_err(), ReplayError::Truncated);
         let mut future = b.clone();
-        future[4..6].copy_from_slice(&5u16.to_le_bytes());
-        assert_eq!(Replay::from_bytes(&future).unwrap_err(), ReplayError::UnsupportedVersion(5));
+        future[4..6].copy_from_slice(&6u16.to_le_bytes());
+        assert_eq!(Replay::from_bytes(&future).unwrap_err(), ReplayError::UnsupportedVersion(6));
+    }
+
+    /// Offset of the v5 rules field.
+    const RULES_AT: usize = 4 + 2 + 32 + 4 + 4 + 4 + 4 + 12 + 2;
+
+    /// `b` (a v5 file) rewritten as version `v` (< 5): no rules field.
+    fn without_rules(b: &[u8], v: u16) -> Vec<u8> {
+        let mut out = b[..RULES_AT].to_vec();
+        out[4..6].copy_from_slice(&v.to_le_bytes());
+        out.extend_from_slice(&b[RULES_AT + 2..]);
+        out
+    }
+
+    /// Replay compatibility fixture: a Normal burst whose second pip is shot
+    /// 0.85 head radii off-centre. Under rules 1 (pips 0.8x on every
+    /// difficulty, before 1648801) that shot misses; under rules 2 (Easy and
+    /// Normal pips 0.9x) it hits. Every other target is hit dead centre.
+    fn pip_fixture() -> (Chart, Replay) {
+        use crate::chart::Shape;
+        let c = Chart {
+            difficulty: crate::chart::Difficulty::Normal,
+            notes: vec![
+                Note { shape: Shape::Burst { n: 3, step: 120, dir: (1.0, 0.0) }, ..Note::tap(1, 480, NoteKind::Any, 2, 2.0) },
+                Note::tap(2, 1920, NoteKind::Any, 4, 2.0),
+            ],
+            ..chart()
+        };
+        let rate = 48_000;
+        let arena = Arena::default();
+        let judge = Judge::new(&c, rate, arena);
+        assert_eq!(judge.targets().len(), 5);
+        let mut rec = Replay::new(&c, rate, &arena, false);
+        for (k, t) in judge.targets().iter().enumerate() {
+            let mut aim = judge.position(t, t.frame);
+            if t.role == crate::judge::Role::Pip(2) {
+                aim = aim + v3(0.0, 0.85 * judge.radius, 0.0);
+            }
+            let hand = if k % 2 == 0 { Hand::Left } else { Hand::Right };
+            rec.record(&[Input { frame: t.frame, hand, kind: InputKind::Press, ray: Ray { origin: arena.head, dir: aim - arena.head } }]);
+        }
+        (c, rec)
+    }
+
+    #[test]
+    fn rules_are_recorded_and_old_rules_reproduce_old_outcomes() {
+        use crate::judge::Judgement;
+        let (c, rec) = pip_fixture();
+        assert_eq!(rec.header.rules, RULES);
+        let b = rec.to_bytes();
+        let now = Replay::from_bytes(&b).unwrap();
+        assert_eq!(now, rec);
+        let (s2, out2) = now.play_back(&c).unwrap();
+        assert_eq!((s2.miss, out2.iter().filter(|o| o.judgement == Judgement::Perfect).count()), (0, 5), "{out2:?}");
+        // The same file recorded under rules 1: the off-centre pip misses.
+        let mut b1 = b.clone();
+        b1[RULES_AT..RULES_AT + 2].copy_from_slice(&1u16.to_le_bytes());
+        let old = Replay::from_bytes(&b1).unwrap();
+        assert_eq!(old.arena().rules, 1);
+        let (s1, _) = old.play_back(&c).unwrap();
+        assert_eq!(s1.miss, 1);
+        assert!(s1.score < s2.score);
+        // Rules outside what this build reproduces are refused.
+        for bad in [0u16, RULES + 1] {
+            let mut x = b.clone();
+            x[RULES_AT..RULES_AT + 2].copy_from_slice(&bad.to_le_bytes());
+            assert_eq!(Replay::from_bytes(&x).unwrap_err(), ReplayError::UnsupportedRules(bad));
+        }
+    }
+
+    #[test]
+    fn v4_files_resolve_their_rules_from_the_saved_score() {
+        let (c, rec) = pip_fixture();
+        let b = rec.to_bytes();
+        let (s2, _) = rec.play_back(&c).unwrap();
+        let mut r1 = rec.clone();
+        r1.header.rules = 1;
+        let (s1, _) = r1.play_back(&c).unwrap();
+        assert_ne!(s1.score, s2.score);
+        let v4 = without_rules(&b, 4);
+        let legacy = Replay::from_bytes(&v4).unwrap();
+        assert_eq!(legacy.header.rules, 0);
+        assert_eq!(legacy.inputs, rec.inputs);
+        assert_eq!(legacy.arena().rules, RULES, "unknown rules judge as current until resolved");
+        // A v4 best saved after 1648801 plays back under rules 2 ...
+        let mut a = legacy.clone();
+        assert_eq!(a.resolve_rules(&c, s2.score), Ok(2));
+        assert_eq!(a.play_back(&c).unwrap().0.score, s2.score);
+        // ... one saved before it, from the same inputs, under rules 1.
+        let mut b_ = legacy.clone();
+        assert_eq!(b_.resolve_rules(&c, s1.score), Ok(1));
+        assert_eq!(b_.play_back(&c).unwrap().0.score, s1.score);
+        // A score no known rules reproduce (older judge changes, or a stale
+        // file beside a newer record) is refused, and stays unresolved.
+        let mut z = legacy.clone();
+        assert_eq!(z.resolve_rules(&c, s2.score + 1), Err(ReplayError::RulesUnresolved));
+        assert_eq!(z.header.rules, 0);
+        // v5 files keep their recorded rules whatever score is given.
+        let mut v5 = Replay::from_bytes(&b).unwrap();
+        assert_eq!(v5.resolve_rules(&c, 0), Ok(RULES));
+        // Re-saving a resolved v4 file writes v5 with its rules.
+        assert_eq!(Replay::from_bytes(&b_.to_bytes()).unwrap().header.rules, 1);
     }
 
     #[test]

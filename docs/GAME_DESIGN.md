@@ -432,7 +432,7 @@ All feedback is launched from the shot or judgement event in the same tick. SFX 
 
 Everything is also logged once per second to logcat as one line.
 
-**Replay (`.pfr`)** contains a header (format version, chart hash, sample rate, input and visual offsets, settings flags) followed by ordered shot records (song frame, hand, aim-ray origin and direction as f32, trigger edge type). Replaying feeds the same records through core and must reproduce the score bit-for-bit. CI tests this. Version 3 appends a display-only pose track (both hands every 20 ms, 1 mm / 1/32767 quantised, about 1.9 KB per second) so watching draws ghost blasters and laser sights; it never reaches the judge.
+**Replay (`.pfr`)** contains a header (format version, chart hash, sample rate, input and visual offsets, settings flags) followed by ordered shot records (song frame, hand, aim-ray origin and direction as f32, trigger edge type). Replaying feeds the same records through core and must reproduce the score bit-for-bit. CI tests this. Version 3 appends a display-only pose track (both hands every 20 ms, 1 mm / 1/32767 quantised, about 1.9 KB per second) so watching draws ghost blasters and laser sights; it never reaches the judge. Version 5 records the judgement rules version (`judge::RULES`, bumped by any judge change that can turn the same inputs into different outcomes); playback and watching judge under the recorded rules, and files under rules the build no longer reproduces (`judge::RULES_MIN`) are refused like a changed chart. v1-v4 files carry no rules: before watching, the host replays them under each known rule set and keeps the newest that reproduces the saved best's score, else refuses the replay.
 
 **Debug modes**:
 

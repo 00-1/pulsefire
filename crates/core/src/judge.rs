@@ -49,11 +49,24 @@ pub const PIP_RADIUS_SCALE: f32 = 0.8;
 /// predates separate note and pip counts.
 pub const PIP_RADIUS_SCALE_EASY: f32 = 0.9;
 
-/// Burst pip hit volume relative to the difficulty radius.
-pub fn pip_radius_scale(d: Difficulty) -> f32 {
+/// Judgement rules version, recorded in replays (`.pfr` v5+). Bump it with
+/// any judge change that can turn the same inputs into different outcomes,
+/// and either keep the older behaviour selectable through [`Arena::rules`]
+/// (old bests stay watchable) or raise [`RULES_MIN`] past it (replays
+/// recorded under it are refused, like a changed chart).
+///
+/// * 1: burst pips at [`PIP_RADIUS_SCALE`] on every difficulty (before
+///   1648801, 18 Dec).
+/// * 2: Easy/Normal pips at [`PIP_RADIUS_SCALE_EASY`].
+pub const RULES: u16 = 2;
+/// Oldest rules version this judge can still reproduce.
+pub const RULES_MIN: u16 = 1;
+
+/// Burst pip hit volume relative to the difficulty radius, under `rules`.
+pub fn pip_radius_scale(d: Difficulty, rules: u16) -> f32 {
     match d {
-        Difficulty::Easy | Difficulty::Normal => PIP_RADIUS_SCALE_EASY,
-        Difficulty::Hard | Difficulty::Expert => PIP_RADIUS_SCALE,
+        Difficulty::Easy | Difficulty::Normal if rules >= 2 => PIP_RADIUS_SCALE_EASY,
+        _ => PIP_RADIUS_SCALE,
     }
 }
 /// Hold tube radius, metres (never smaller than the hit radius).
@@ -278,6 +291,8 @@ pub struct Arena {
     /// Note speed setting, percent (GAME_DESIGN §2: x0.8-1.3). Approach
     /// time is the chart's lead divided by this; 100 = unchanged.
     pub speed_pct: u16,
+    /// Judgement rules version ([`RULES`] for live play; a replay's own).
+    pub rules: u16,
 }
 
 /// Clamp range for [`Arena::speed_pct`].
@@ -286,7 +301,7 @@ pub const SPEED_PCT_MAX: u16 = 200;
 
 impl Default for Arena {
     fn default() -> Self {
-        Arena { head: Vec3 { x: 0.0, y: 1.6, z: 0.0 }, strike: 7.0, spawn: 24.0, seated: false, speed_pct: 100 }
+        Arena { head: Vec3 { x: 0.0, y: 1.6, z: 0.0 }, strike: 7.0, spawn: 24.0, seated: false, speed_pct: 100, rules: RULES }
     }
 }
 
@@ -339,7 +354,7 @@ impl Judge {
                 Shape::Burst { n: pips, step, .. } => {
                     targets.push(mk(n.id, 0, n.tick, n.kind, cell, Role::Note, 1.0));
                     for k in 1..=pips {
-                        targets.push(mk(n.id, k, n.tick + u64::from(k) * step, n.kind, n.pip_cell(k), Role::Pip(k), pip_radius_scale(d)));
+                        targets.push(mk(n.id, k, n.tick + u64::from(k) * step, n.kind, n.pip_cell(k), Role::Pip(k), pip_radius_scale(d, arena.rules)));
                     }
                 }
                 Shape::Hold { dur, path, len } => {

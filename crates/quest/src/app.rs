@@ -1399,10 +1399,23 @@ impl App {
                 // watch when it arrives (the loading ring shows meanwhile).
                 let name = pulsefire_game::profile::replay_file(self.fe.songs[song].id, difficulty);
                 let read = host.replay_reader(&name);
+                // A v1-v4 file does not record its judgement rules: settle
+                // them against the saved best's score (`Replay::resolve_rules`).
+                let best = self.fe.profile.record(self.fe.songs[song].id, difficulty).map(|r| r.score);
+                let worker_prep = prep.clone();
                 let (tx, rx) = std::sync::mpsc::sync_channel(1);
                 let spawned = std::thread::Builder::new().name("replay-load".into()).spawn(move || {
                     let r = match read() {
-                        Some(b) => pulsefire_core::replay::Replay::from_bytes(&b).map(LoadedReplay::from).map_err(|e| format!("{e:?}")),
+                        Some(b) => pulsefire_core::replay::Replay::from_bytes(&b)
+                            .and_then(|mut r| {
+                                if r.header.rules == 0 {
+                                    let rules = r.resolve_rules(worker_prep.chart(difficulty), best.ok_or(pulsefire_core::replay::ReplayError::RulesUnresolved)?)?;
+                                    log::info!("replay rules resolved: v4 file judged under rules {rules}");
+                                }
+                                Ok(r)
+                            })
+                            .map(LoadedReplay::from)
+                            .map_err(|e| format!("{e:?}")),
                         None => Err("not readable".into()),
                     };
                     let _ = tx.send(r);
@@ -3010,6 +3023,52 @@ mod tests {
         }
         assert_eq!(rig.app.screen(), Screen::SongSelect);
         assert!(rig.app.run.is_none() && rig.app.last_run.is_none());
+
+        // A v4 file (no rules field) of the same run: watched only once its
+        // rules resolve against the saved best's score.
+        let v5 = replay.to_bytes();
+        let rules_at = 4 + 2 + 32 + 4 + 4 + 4 + 4 + 12 + 2;
+        let mut v4 = v5[..rules_at].to_vec();
+        v4[4..6].copy_from_slice(&4u16.to_le_bytes());
+        v4.extend_from_slice(&v5[rules_at + 2..]);
+        rig.host.replays.push((name, v4));
+        let watch = |rig: &mut Rig| {
+            rig.app.last_run = None;
+            rig.press(Act::WatchBest);
+            for _ in 0..2000 {
+                if rig.app.screen() != Screen::Replay || rig.app.run.is_some() {
+                    break;
+                }
+                rig.step(&[], None, false);
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        };
+        let id = rig.app.fe.songs[song].id;
+        let record = |score| pulsefire_game::profile::Record {
+            difficulty: Difficulty::Normal,
+            chart_hash: 1,
+            score,
+            acc_bp: 0,
+            grade: pulsefire_core::score::Grade::F,
+            full_combo: false,
+            no_fail: false,
+            plays: 1,
+            stars: 0,
+        };
+        // No record to check against: refused.
+        watch(&mut rig);
+        assert_eq!(rig.app.screen(), Screen::SongSelect, "unresolvable v4 replay refused");
+        // A record this run cannot have scored: refused.
+        rig.app.fe.profile.insert(id, record(1234));
+        watch(&mut rig);
+        assert_eq!(rig.app.screen(), Screen::SongSelect, "v4 replay beside a different best refused");
+        // The run's own score (no shots: 0) resolves to the current rules.
+        rig.app.fe.profile.insert(id, record(0));
+        watch(&mut rig);
+        assert_eq!(rig.app.screen(), Screen::Replay);
+        let lr = rig.app.last_run.as_ref().expect("v4 replay loaded");
+        assert_eq!(lr.replay.header.rules, pulsefire_core::judge::RULES);
+        assert_eq!(rig.app.run.as_ref().expect("watching").play.judge.arena.rules, pulsefire_core::judge::RULES);
     }
 
     #[test]
