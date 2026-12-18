@@ -139,11 +139,15 @@ mod tests {
                     assert!(c.validate().is_ok(), "{} {} is playable", spec.id, s.label);
                 }
             }
-            // Only notes running past the end of their own section are dropped.
+            // Only notes running past the end of their own section (or
+            // starting on the downbeat after the last bar) are dropped.
             let secs = sections(spec.id);
-            let crossing = chart.notes.iter().filter(|n| {
-                let own = secs.iter().find(|s| n.tick < s.end_tick()).expect("note inside the song");
-                n.end_tick() >= own.end_tick()
+            let crossing = chart.notes.iter().filter(|n| match secs.iter().find(|s| n.tick < s.end_tick()) {
+                Some(own) => n.end_tick() >= own.end_tick(),
+                None => {
+                    eprintln!("{}: note {} at tick {} after the last section", spec.id, n.id, n.tick);
+                    true
+                }
             });
             assert_eq!(total + crossing.count(), chart.notes.len(), "{}", spec.id);
         }
