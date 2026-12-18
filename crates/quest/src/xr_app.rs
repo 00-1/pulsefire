@@ -976,6 +976,9 @@ unsafe fn run_vulkan(
                 }
             }
         }
+        if let Some(p) = &poller {
+            lock(&p.state.shared).set_click(game.shot_live());
+        }
         send_pcm(&session, &hands, &mut pcm);
 
         if !fs.should_render {

@@ -89,6 +89,7 @@ pub struct FrameInput {
 /// Counters since the last report.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Report {
+    pub rejected: u32,
     pub syncs: u32,
     pub sync_us_max: u32,
     pub sync_us_sum: u64,
@@ -100,6 +101,7 @@ pub struct Report {
 #[derive(Default)]
 struct HandState {
     gate: Trigger,
+    rejected_until_up: bool,
     events: VecDeque<Event>,
     /// State after the last event a frame took.
     held: bool,
@@ -127,6 +129,7 @@ impl Shared {
             self.epoch = self.epoch.wrapping_add(1);
             for h in &mut self.hands {
                 h.gate.reset();
+                h.rejected_until_up = false;
                 h.events.clear();
                 h.held = false;
             }
@@ -136,6 +139,11 @@ impl Shared {
         self.cfg = cfg;
         self.frame_ns = frame_ns;
         self.period_ns = period_ns;
+    }
+
+    /// Publish pause/finish immediately, including to a sync already in flight.
+    pub fn set_click(&mut self, enabled: bool) {
+        self.cfg.click = enabled;
     }
 
     /// Poll thread: what to read, and the epoch to hand back to `apply`.
@@ -163,7 +171,14 @@ impl Shared {
         for (h, r) in raw.iter().enumerate() {
             let hand = &mut self.hands[h];
             let sample = self.cfg.fire.sample(r.trigger, r.grip, hand.gate.down());
+            if hand.rejected_until_up && sample.is_some_and(|s| !s.down) {
+                hand.rejected_until_up = false;
+            }
             let mut e: Edges = hand.gate.sync_edges(sample);
+            if hand.rejected_until_up {
+                hand.gate.reset();
+                e = Edges::default();
+            }
             if let Some(now) = sync_xr {
                 let (sane, moved) = e.sane(self.last_sync_xr, now);
                 self.buttons.clamped += moved;
@@ -171,9 +186,14 @@ impl Shared {
             }
             // One sync reports one change, so at most one of these is set.
             if let Some(edge) = e.press {
-                let clicked = self.cfg.click && click(h);
-                if hand.events.len() < MAX_EVENTS {
+                // Reserve room for the release even if the frame loop stalls.
+                if hand.events.len() + 2 <= MAX_EVENTS {
+                    let clicked = self.cfg.click && click(h);
                     hand.events.push_back(Event::Press(Press { edge, seen_ns: synced_ns, clicked }));
+                } else {
+                    self.report.rejected += 1;
+                    hand.rejected_until_up = true;
+                    hand.gate.reset();
                 }
                 if let Some(bin) = phase {
                     self.report.phase[bin] += 1;
@@ -234,8 +254,8 @@ impl Report {
     pub fn log_line(&self, period_ms: u64) -> String {
         let mean = self.sync_us_sum / u64::from(self.syncs.max(1));
         format!(
-            "input poll {period_ms} ms: syncs {} sync mean {mean} max {} us | presses by frame phase {:?} | polls {:?}",
-            self.syncs, self.sync_us_max, self.phase, self.polls
+            "input poll {period_ms} ms: syncs {} sync mean {mean} max {} us | presses by frame phase {:?} | polls {:?} | rejected {}",
+            self.syncs, self.sync_us_max, self.phase, self.polls, self.rejected
         )
     }
 }
@@ -266,6 +286,37 @@ mod tests {
         let (_, e) = s.start();
         s.apply(e, left(UP), 1000 * MS, 50, |_| panic!("no press"));
         s
+    }
+
+    #[test]
+    fn pause_silences_in_flight_press_without_losing_menu_input() {
+        let mut s = armed();
+        let (_, epoch) = s.start();
+        s.set_click(false);
+        s.apply(epoch, edge(true, 1002 * MS), 1004 * MS, 50, |_| panic!("paused"));
+        assert!(!s.take().press[0].unwrap().clicked);
+    }
+
+    #[test]
+    fn overflow_keeps_complete_taps_and_rejects_silent_press_until_release() {
+        let mut s = armed();
+        let (_, epoch) = s.start();
+        for i in 1..=MAX_EVENTS {
+            let t = (1000 + i as i64) * MS;
+            s.apply(epoch, edge(i % 2 == 1, t), t, 50, |_| true);
+        }
+        let t = (1001 + MAX_EVENTS as i64) * MS;
+        s.apply(epoch, edge(true, t), t, 50, |_| panic!("overflow"));
+        assert_eq!(s.report().rejected, 1);
+        for _ in 0..MAX_EVENTS / 2 {
+            let f = s.take();
+            assert!(f.press[0].unwrap().clicked && f.release[0].is_some());
+        }
+        s.apply(epoch, left(Sample { down: true, changed: false, last_change_time: t }), t + MS / 2, 50, |_| panic!("held"));
+        assert!(!s.take().held[0]);
+        s.apply(epoch, edge(false, t + MS), t + MS, 50, |_| panic!("release"));
+        s.apply(epoch, edge(true, t + 2 * MS), t + 2 * MS, 50, |_| true);
+        assert!(s.take().press[0].unwrap().clicked);
     }
 
     #[test]
