@@ -263,7 +263,7 @@ The chart hash (SHA-256 of the normalised text) is stored with scores and replay
 * **Stars** are earned per song and difficulty: 1 for a clear, 2 for an A, 3 for an S or S+. They are cumulative and only the best result counts.
 * Each song therefore offers 12 stars across 4 difficulties. Stars unlock songs (table above).
 * **Cosmetic unlocks** at total-star milestones:
-  * tracer colours (5, 10, 20), and ROSE for 10 modifier medals
+  * tracer colours (5, 10, 20), ROSE for 10 modifier medals, and MINT for clearing a whole tour without aim assist
   * shell styles (15, 25)
   * alternate arena palettes (30, 45)
   * a "Midnight" high-contrast arena (60)

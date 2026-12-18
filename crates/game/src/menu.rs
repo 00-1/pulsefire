@@ -10,7 +10,7 @@
 use pulsefire_core::modifier::Modifier;
 use crate::calib::{self, CalCommand, Calibration, Step, Stimulus, VerifyResult};
 use crate::icon::Icon;
-use crate::profile::{Key, Profile, ARENAS, SHELLS, TRACER_COLOURS};
+use crate::profile::{Key, Profile, ARENAS, SHELLS, TRACER_COLOURS, TRACER_TOUR};
 use crate::progress::{self, ChartStats, Progress, RunResult, SongInfo};
 use crate::ui::{self, Align, ButtonLook, ButtonState, Label, Layout, PanelPose, Quad, Rect};
 use crate::practice;
@@ -849,7 +849,11 @@ impl FrontEnd {
         } else {
             progress::record_result(&mut self.profile, &self.songs, &r)
         };
+        let had_tour = self.profile.tour_cleared();
         self.tour_song_finished(&r);
+        if !had_tour && self.profile.tour_cleared() {
+            prog.tracers_unlocked.push(TRACER_TOUR);
+        }
         prog.daily = self.daily_song_finished(&r);
         self.result = Some((r, prog));
         self.results_t0 = self.t;
@@ -3594,6 +3598,9 @@ mod tests {
             assert!(d.fe.layout().find(Act::Retry).is_none());
             let b = &d.fe.profile.tours[0];
             assert_eq!((b.cleared, b.score), (i as u32 + 1, 1_000 * (i as u64 + 1)), "stored after every song");
+            // The last song brings the MINT tracer, once.
+            let won = d.fe.result().unwrap().1.tracers_unlocked.contains(&TRACER_TOUR);
+            assert_eq!((won, progress::tracer_unlocked(&d.fe.profile, TRACER_TOUR)), (i == 3, i == 3));
             if i < 3 {
                 // B/Y does nothing: it must not end the tour.
                 d.frame(MenuInput { back: true, ..Default::default() });
@@ -3617,6 +3624,10 @@ mod tests {
         d.fe.song_finished(run(4, Difficulty::Normal, Grade::A, 1_000, false), &mut d.cmds);
         d.frame(MenuInput::default());
         assert!(d.fe.layout().find(Act::Retry).is_some() && d.fe.layout().find(Act::EndTour).is_none());
+        assert!(!d.fe.result().unwrap().1.tracers_unlocked.contains(&TRACER_TOUR));
+        // An assisted tour does not count.
+        d.fe.profile.tours[0].assist = true;
+        assert!(!progress::tracer_unlocked(&d.fe.profile, TRACER_TOUR));
     }
 
     #[test]

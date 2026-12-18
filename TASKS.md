@@ -5,7 +5,6 @@
 - [ ] Owner on headset (7c17388, pass E3 last item): send a key with `adb shell input keyevent 62` in mid-song; the game must still be running 15 s later. Logcat at start should say `blend mode OPAQUE`.
 - [ ] Quest D11 timing (Astra 21:20) — Pause after the final judgement and resume after 3 s. Check for stale sounds or haptics. Compare CPU/GPU frame times during ALL PERFECT (up to 96 ring strips) with REDUCE MOTION. If CPU-bound, reuse adjacent ring endpoints in finale.rs.
 - [ ] DAILY follow-ups (S, after D12): a reward for a 7-day streak, and the best streak kept beside the current one (only the current one is stored).
-- [ ] Responsiveness review (M, unclaimed): trace trigger edge to judge, SFX, haptic and photon in `quest/` for added latency, frame-thread stalls and allocations. Claimed at 17:35 by an earlier worker 4 session that left no review file, so check the Done list for what it landed first.
 - [ ] Owner on headset (light show, pass C13): do the dark beat, the drop and the beams feel right, and does anything distract from targets? Levels are in `quest/src/show.rs` (`rest`, `DARK`, `PAIRS`). The GPU cost is unmeasured: up to 32 beam strips in a drop, plus 32 for the floor wave's four beats. If pass A5 is over budget, shorten `TAPER` first.
 - [ ] Owner on headset (best pace, pass D13): the `+`/`-` points right of the score once a chart has a saved best. Motivating or distracting? Is it big enough? There is no setting for it; if you want one, add a VISUAL toggle (S).
 - [ ] Owner listening and play (new songs): headset pass F1. They unlock at 26, 34, 42 and 52 stars; the full WAVs are in CI `sim-out`. Does Moth Parade swing, or sound dull (its treble is about 8 dB under the median song: add a shaker if so)? Does Second Wind's jump from 105 to 140 BPM land? Is Night Courier fair at 174 BPM? Are the unlock thresholds too far away?
@@ -13,7 +12,6 @@
 - [ ] Owner on headset (run modifiers, c8fd933): headset pass C12. Is FADE's timing right, is 1 LIFE clear, do the MOD chip and medal icons read?
 - [ ] Owner on headset (TOUR, pass D9): title > TOUR. Is a four-song tour (about 10 minutes) the right length, and is one try per song right, or should a fail allow one retry? Length is `TOUR_SONGS` in `game/src/menu/tour.rs`.
 - [ ] Owner on headset (progress line, pass D10): readable under the life bar, or too thin? Height is in `progress_line`, `quest/src/game.rs`.
-- [ ] Tour reward (S): clearing a tour gives only its best score. Options: a cosmetic per tour, or a cup on the title. Wait until the new songs settle the setlist.
 - [ ] Tour best after a setlist change: bests are keyed by song ids, so adding songs that reorder the unlocks starts the changed tours fresh. Old lines stay in the profile, unseen. Fine before release; avoid reordering after it.
 - [ ] **Owner on headset (GPU cost of the new sky and glow, 9c38e17):** headset pass A5 "Glow A/B" (`setprop debug.pulsefire.glow off`). The cost on Quest is unmeasured. If p99 GPU exceeds 8.5 ms at 90 Hz (6.5 ms at 120 Hz), first reduce `HALO_SCALE` and the Ember Relay seam beams, then drop the sky halo term.
 - [ ] New songs need scenery: give each one an id in `catalogue::theme` and a skyline in `quest/src/scenery.rs` (a test fails until every song has its own). Keep amber, cyan or round haloed shapes out of the target field. S per song.
@@ -120,6 +118,8 @@
 - [ ] Claude worker 2 (lw2) 2026-12-18 21:35 — **Results by section**: a strip of the song's sections coloured by accuracy on results, and one button that loops the weakest one. Touches results in `game/src/menu.rs`, `progress.rs`, `score.rs`, outcome counting in `quest/src/game.rs`.
 - [ ] Claude worker 6 2026-12-18 — Review of the 16:36-16:53 commits (autoplay, judge overlay, chart preview, mines/targets, hold beam, seated recentre) and fixes.
 ## Done
+- [x] Claude worker 1 (lw1) 2026-12-18 — Tour reward: the first whole tour cleared without assist unlocks the MINT tracer.
+- [x] Claude worker 1 (lw1) 2026-12-18 — Responsiveness review, trigger edge to sound, haptic and photon: no avoidable delay found ([review](docs/reviews/claude-w1-20261218-2150.md)). The next gain needs the owner's `poll4` comparison.
 - [x] Claude worker 1 (lw1) 2026-12-18 — [Review of the headset-only code](docs/reviews/claude-w1-20261218-2150.md) with three fixes, and the medal count on the title (7c17388).
 - [x] Claude worker 2 (lw2) 2026-12-18 — [Review](docs/reviews/claude-w2-20261218-2125.md) of DAILY, best pace, finish moment, light show and tempo changes (no new defect); `run start/end` log lines; `tools/headset_log.py`.
 - [x] Astra (2026-12-18 21:20) — [Review](docs/reviews/astra-20261218-2120.md), finale cue timing and Quest test helper.

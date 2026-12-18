@@ -2,7 +2,7 @@
 //! (GAME_DESIGN §7 "Progression and unlocks").
 
 use pulsefire_core::modifier::Modifier;
-use crate::profile::{Key, Profile, Record, ARENAS, ARENA_PURE, SHELLS, TRACER_COLOURS, TRACER_MEDAL, TRACER_MEDAL_COUNT};
+use crate::profile::{Key, Profile, Record, ARENAS, ARENA_PURE, SHELLS, TRACER_COLOURS, TRACER_MEDAL, TRACER_MEDAL_COUNT, TRACER_TOUR};
 use pulsefire_core::chart::{Chart, Difficulty, NoteKind, Shape};
 use pulsefire_core::score::{Grade, ScoreState};
 
@@ -182,6 +182,9 @@ pub fn difficulty_unlocked(p: &Profile, s: &SongInfo, d: Difficulty) -> bool {
 pub fn tracer_unlocked(p: &Profile, i: usize) -> bool {
     if i == TRACER_MEDAL {
         return p.total_medals() >= TRACER_MEDAL_COUNT;
+    }
+    if i == TRACER_TOUR {
+        return p.tour_cleared();
     }
     TRACER_COLOURS.get(i).is_some_and(|t| p.total_stars() >= t.2)
 }

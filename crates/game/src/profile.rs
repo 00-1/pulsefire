@@ -198,17 +198,20 @@ pub const HAND_COLOURS: [(&str, [f32; 3], [f32; 3]); 4] = [
 ];
 
 /// Tracer colours, unlocked at total-star milestones (GAME_DESIGN §7).
-/// The last one is earned with modifier medals instead ([`TRACER_MEDAL`]).
-pub const TRACER_COLOURS: [(&str, [f32; 3], u32); 5] = [
+/// The last two are earned otherwise ([`TRACER_MEDAL`], [`TRACER_TOUR`]).
+pub const TRACER_COLOURS: [(&str, [f32; 3], u32); 6] = [
     ("HAND", [1.0, 1.0, 1.0], 0),
     ("ICE", [0.55, 0.95, 1.0], 5),
     ("GOLD", [1.0, 0.82, 0.30], 10),
     ("VIOLET", [0.78, 0.45, 1.0], 20),
     ("ROSE", [1.0, 0.45, 0.62], u32::MAX),
+    ("MINT", [0.45, 1.0, 0.72], u32::MAX),
 ];
 /// Index of the tracer colour that [`TRACER_MEDAL_COUNT`] medals unlock.
 pub const TRACER_MEDAL: usize = 4;
 pub const TRACER_MEDAL_COUNT: u32 = 10;
+/// Index of the tracer colour that clearing a whole tour unlocks.
+pub const TRACER_TOUR: usize = 5;
 
 /// Arena palettes (GAME_DESIGN §7 cosmetic unlocks): name and total stars
 /// needed. SONG is each song's own palette; PURE is per song and opens with
@@ -495,6 +498,11 @@ impl Profile {
     /// Medal bits (`Modifier::medal_bit`) earned on one chart.
     pub fn medals(&self, song: &str, d: Difficulty) -> u8 {
         self.medals.iter().find(|m| m.0 == song && m.1 == d).map_or(0, |m| m.2)
+    }
+
+    /// A tour was cleared to its last song, on any difficulty, without assist.
+    pub fn tour_cleared(&self) -> bool {
+        self.tours.iter().any(|t| !t.assist && t.cleared as usize == t.songs.split(',').count())
     }
 
     /// Modifier medals earned over every song and difficulty.
