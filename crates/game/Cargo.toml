@@ -1,0 +1,11 @@
+[package]
+name = "pulsefire-game"
+description = "Platform-free front end: menus, pointer UI, profile save, stars and unlocks."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+pulsefire-core = { path = "../core" }
+pulsefire-audio = { path = "../audio" }

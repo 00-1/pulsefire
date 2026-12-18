@@ -1,0 +1,17 @@
+//! Pulsefire front end, platform-free: menus driven by laser pointers and
+//! the thumbstick, the player profile (settings, best scores, atomic save),
+//! stars and unlocks. Renders as world-space boxes so the Quest host can
+//! draw it with its existing instanced cube mesh.
+
+pub mod catalogue;
+pub mod font;
+pub mod menu;
+pub mod profile;
+pub mod progress;
+pub mod snapshot;
+pub mod ui;
+
+pub use menu::{Act, Command, Feedback, FrontEnd, MenuInput, Screen};
+pub use profile::{Key, Profile, Settings};
+pub use progress::{RunResult, SongInfo};
+pub use ui::Quad;

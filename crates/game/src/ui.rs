@@ -1,0 +1,324 @@
+//! Flat world-space panels built from boxes: layout, pointer hit tests and
+//! quad output. Panel space is metres, x right, y up, z towards the player,
+//! origin at the panel centre.
+
+use crate::font;
+use pulsefire_core::geom::{v3, Ray, Vec3};
+
+/// One box to draw with the shared unit-cube mesh. `rot` is an (x, y, z, w)
+/// quaternion; `colour` alpha is the emissive amount (Instance convention).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Quad {
+    pub pos: [f32; 3],
+    pub size: [f32; 3],
+    pub rot: [f32; 4],
+    pub colour: [f32; 4],
+}
+
+/// Where a panel sits: centre and the yaw of its normal (0 = facing +z,
+/// i.e. a panel in front of a player looking down -z).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PanelPose {
+    pub centre: Vec3,
+    pub yaw: f32,
+}
+
+impl PanelPose {
+    /// A panel `dist` metres along the player's view yaw, `drop` metres
+    /// below eye height.
+    pub fn in_front(head: Vec3, yaw: f32, dist: f32, drop: f32) -> PanelPose {
+        let fwd = v3(-yaw.sin(), 0.0, -yaw.cos());
+        PanelPose { centre: v3(head.x + fwd.x * dist, head.y - drop, head.z + fwd.z * dist), yaw }
+    }
+    fn rotate(&self, p: Vec3) -> Vec3 {
+        let (s, c) = self.yaw.sin_cos();
+        v3(p.x * c + p.z * s, p.y, -p.x * s + p.z * c)
+    }
+    fn unrotate(&self, p: Vec3) -> Vec3 {
+        let (s, c) = self.yaw.sin_cos();
+        v3(p.x * c - p.z * s, p.y, p.x * s + p.z * c)
+    }
+    pub fn to_world(&self, local: Vec3) -> Vec3 {
+        self.centre + self.rotate(local)
+    }
+    pub fn quat(&self) -> [f32; 4] {
+        let h = self.yaw * 0.5;
+        [0.0, h.sin(), 0.0, h.cos()]
+    }
+    /// Where a ray meets the panel plane from the front, in panel space,
+    /// with the distance along the (normalised) ray.
+    pub fn hit(&self, ray: Ray) -> Option<(f32, f32, f32)> {
+        let o = self.unrotate(ray.origin - self.centre);
+        let d = self.unrotate(ray.dir.norm());
+        if d.z >= -1e-4 || o.z <= 0.0 {
+            return None;
+        }
+        let t = -o.z / d.z;
+        Some((o.x + d.x * t, o.y + d.y * t, t))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rect {
+    pub x: f32,
+    pub y: f32,
+    pub hw: f32,
+    pub hh: f32,
+}
+
+impl Rect {
+    pub const fn new(x: f32, y: f32, w: f32, h: f32) -> Rect {
+        Rect { x, y, hw: w * 0.5, hh: h * 0.5 }
+    }
+    pub fn contains(&self, x: f32, y: f32) -> bool {
+        (x - self.x).abs() <= self.hw && (y - self.y).abs() <= self.hh
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Align {
+    Left,
+    Centre,
+    Right,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Label {
+    pub text: String,
+    /// Anchor point (top edge of the text), panel space.
+    pub x: f32,
+    pub y: f32,
+    /// Pixel size in metres.
+    pub px: f32,
+    pub align: Align,
+    pub colour: [f32; 3],
+    /// Extra scale about the anchor (animations).
+    pub scale: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ButtonLook {
+    Normal,
+    /// Chip that is currently chosen (difficulty, toggles).
+    Selected,
+    /// Primary call to action.
+    Primary,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Button<A> {
+    pub act: A,
+    pub rect: Rect,
+    pub text: String,
+    pub enabled: bool,
+    pub look: ButtonLook,
+    pub accent: [f32; 3],
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Layout<A> {
+    pub w: f32,
+    pub h: f32,
+    pub labels: Vec<Label>,
+    pub buttons: Vec<Button<A>>,
+    /// Decorative filled rects (bars, swatches): rect, colour, emissive.
+    pub fills: Vec<(Rect, [f32; 3], f32)>,
+}
+
+pub const BODY_PX: f32 = 0.0085;
+pub const SMALL_PX: f32 = 0.0065;
+pub const HEAD_PX: f32 = 0.013;
+pub const TITLE_PX: f32 = 0.024;
+
+pub const TEXT: [f32; 3] = [0.92, 0.95, 1.0];
+pub const DIM: [f32; 3] = [0.45, 0.52, 0.62];
+pub const ACCENT: [f32; 3] = [0.25, 0.90, 1.0];
+pub const WARN: [f32; 3] = [1.0, 0.45, 0.35];
+pub const GOLD: [f32; 3] = [1.0, 0.82, 0.30];
+
+impl<A: Copy + PartialEq> Layout<A> {
+    pub fn new(w: f32, h: f32) -> Self {
+        Layout { w, h, labels: Vec::new(), buttons: Vec::new(), fills: Vec::new() }
+    }
+    pub fn label(&mut self, text: impl Into<String>, x: f32, y: f32, px: f32, align: Align, colour: [f32; 3]) {
+        self.labels.push(Label { text: text.into(), x, y, px, align, colour, scale: 1.0 });
+    }
+    pub fn button(&mut self, act: A, rect: Rect, text: impl Into<String>, enabled: bool, look: ButtonLook) {
+        self.buttons.push(Button { act, rect, text: text.into(), enabled, look, accent: ACCENT });
+    }
+    pub fn fill(&mut self, rect: Rect, colour: [f32; 3], emissive: f32) {
+        self.fills.push((rect, colour, emissive));
+    }
+    /// Topmost enabled-or-not button under a panel-space point.
+    pub fn button_at(&self, x: f32, y: f32) -> Option<usize> {
+        if x.abs() > self.w * 0.5 || y.abs() > self.h * 0.5 {
+            return None;
+        }
+        self.buttons.iter().rposition(|b| b.rect.contains(x, y))
+    }
+    pub fn find(&self, act: A) -> Option<usize> {
+        self.buttons.iter().position(|b| b.act == act)
+    }
+    /// Focus navigation: nearest enabled button in a direction.
+    pub fn neighbour(&self, from: usize, dx: f32, dy: f32) -> Option<usize> {
+        let a = self.buttons.get(from)?.rect;
+        self.buttons
+            .iter()
+            .enumerate()
+            .filter(|(i, b)| *i != from && b.enabled)
+            .filter_map(|(i, b)| {
+                let (ox, oy) = (b.rect.x - a.x, b.rect.y - a.y);
+                let along = ox * dx + oy * dy;
+                let across = (ox * dy - oy * dx).abs();
+                (along > 0.005).then_some((along + 2.5 * across, i))
+            })
+            .min_by(|p, q| p.0.total_cmp(&q.0))
+            .map(|(_, i)| i)
+    }
+}
+
+/// Per-button visual state supplied by the caller.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ButtonState {
+    pub hovered: bool,
+    pub focused: bool,
+    /// 1 right after a press, decaying to 0.
+    pub flash: f32,
+}
+
+const Z_PANEL: f32 = 0.0;
+const Z_FILL: f32 = 0.008;
+const Z_TEXT: f32 = 0.016;
+const DEPTH: f32 = 0.004;
+
+pub fn text_quads(pose: &PanelPose, l: &Label, z: f32, out: &mut Vec<Quad>) {
+    let px = l.px * l.scale;
+    let w = font::text_width(&l.text) as f32 * px;
+    let x0 = match l.align {
+        Align::Left => l.x,
+        Align::Centre => l.x - w * 0.5,
+        Align::Right => l.x - w,
+    };
+    let q = pose.quat();
+    let c = [l.colour[0], l.colour[1], l.colour[2], 1.0];
+    font::for_each_run(&l.text, |x, y, len| {
+        let cx = x0 + (x as f32 + len as f32 * 0.5) * px;
+        let cy = l.y - (y as f32 + 0.5) * px;
+        let p = pose.to_world(v3(cx, cy, z));
+        out.push(Quad { pos: [p.x, p.y, p.z], size: [len as f32 * px, px, DEPTH], rot: q, colour: c });
+    });
+}
+
+fn rect_quad(pose: &PanelPose, r: Rect, z: f32, depth: f32, colour: [f32; 3], emissive: f32) -> Quad {
+    let p = pose.to_world(v3(r.x, r.y, z));
+    Quad { pos: [p.x, p.y, p.z], size: [r.hw * 2.0, r.hh * 2.0, depth], rot: pose.quat(), colour: [colour[0], colour[1], colour[2], emissive] }
+}
+
+fn scale3(c: [f32; 3], k: f32) -> [f32; 3] {
+    [c[0] * k, c[1] * k, c[2] * k]
+}
+
+/// Emits the whole panel. `state(i)` gives each button's visual state.
+pub fn render<A: Copy + PartialEq>(
+    pose: &PanelPose,
+    l: &Layout<A>,
+    state: impl Fn(usize) -> ButtonState,
+    out: &mut Vec<Quad>,
+) {
+    let bg = Rect::new(0.0, 0.0, l.w, l.h);
+    out.push(rect_quad(pose, bg, Z_PANEL, 0.01, [0.015, 0.02, 0.04], 0.6));
+    // Hairline frame: top and bottom accent edges.
+    for y in [l.h * 0.5, -l.h * 0.5] {
+        out.push(rect_quad(pose, Rect::new(0.0, y, l.w, 0.004), Z_FILL, DEPTH, scale3(ACCENT, 0.6), 1.0));
+    }
+    for (r, c, e) in &l.fills {
+        out.push(rect_quad(pose, *r, Z_FILL, DEPTH, *c, *e));
+    }
+    for (i, b) in l.buttons.iter().enumerate() {
+        let s = state(i);
+        let lit = b.enabled && (s.hovered || s.focused);
+        let base = match (b.enabled, b.look) {
+            (false, _) => [0.05, 0.05, 0.07],
+            (true, ButtonLook::Selected) => scale3(b.accent, 0.45),
+            (true, ButtonLook::Primary) => scale3(b.accent, 0.30),
+            (true, ButtonLook::Normal) => [0.07, 0.09, 0.15],
+        };
+        let k = if lit { 1.6 } else { 1.0 } + s.flash * 1.5;
+        let grow = if lit { 1.04 } else { 1.0 };
+        let r = Rect { hw: b.rect.hw * grow, hh: b.rect.hh * grow, ..b.rect };
+        out.push(rect_quad(pose, r, Z_FILL, DEPTH, scale3(base, k), 0.9));
+        if lit || b.look == ButtonLook::Selected {
+            // Underline glow marks hover/focus and chosen chips.
+            let ul = Rect::new(r.x, r.y - r.hh + 0.004, r.hw * 2.0, 0.006);
+            let c = if lit { b.accent } else { scale3(b.accent, 0.7) };
+            out.push(rect_quad(pose, ul, Z_TEXT, DEPTH, c, 1.0));
+        }
+        let colour = if !b.enabled {
+            DIM
+        } else if lit || b.look != ButtonLook::Normal {
+            [1.0, 1.0, 1.0]
+        } else {
+            TEXT
+        };
+        let px = if b.rect.hh > 0.05 { HEAD_PX } else { BODY_PX };
+        let label = Label {
+            text: b.text.clone(),
+            x: b.rect.x,
+            y: b.rect.y + font::HEIGHT as f32 * px * 0.5,
+            px,
+            align: Align::Centre,
+            colour,
+            scale: 1.0,
+        };
+        text_quads(pose, &label, Z_TEXT, out);
+    }
+    for lab in &l.labels {
+        text_quads(pose, lab, Z_TEXT, out);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ray_hits_panel_in_front_at_the_expected_point() {
+        let head = v3(0.0, 1.6, 0.0);
+        for yaw in [0.0f32, 0.7, -2.0, 3.1] {
+            let pose = PanelPose::in_front(head, yaw, 2.5, 0.2);
+            let target = pose.to_world(v3(0.3, -0.1, 0.0));
+            let (x, y, t) = pose.hit(Ray { origin: head, dir: target - head }).expect("hit");
+            assert!((x - 0.3).abs() < 1e-4 && (y + 0.1).abs() < 1e-4, "yaw {yaw}: {x} {y}");
+            assert!((t - (target - head).len()).abs() < 1e-3);
+            // Pointing away misses.
+            assert!(pose.hit(Ray { origin: head, dir: head - target }).is_none());
+        }
+    }
+
+    #[test]
+    fn quat_matches_rotation() {
+        let pose = PanelPose { centre: Vec3::ZERO, yaw: 0.9 };
+        let [x, y, z, w] = pose.quat();
+        // Rotate +x by the quaternion: v' = v + 2w(q x v) + 2 q x (q x v).
+        let q = v3(x, y, z);
+        let v = v3(1.0, 0.0, 0.0);
+        let t = q.cross(v) * 2.0;
+        let r = v + t * w + q.cross(t);
+        let e = pose.to_world(v);
+        assert!((r - e).len() < 1e-5, "{r:?} vs {e:?}");
+    }
+
+    #[test]
+    fn neighbour_navigation_prefers_aligned_buttons() {
+        let mut l: Layout<u8> = Layout::new(1.6, 1.0);
+        l.button(0, Rect::new(0.0, 0.2, 0.3, 0.08), "A", true, ButtonLook::Normal);
+        l.button(1, Rect::new(0.0, 0.0, 0.3, 0.08), "B", true, ButtonLook::Normal);
+        l.button(2, Rect::new(0.5, 0.05, 0.3, 0.08), "C", true, ButtonLook::Normal);
+        l.button(3, Rect::new(0.0, -0.2, 0.3, 0.08), "D", false, ButtonLook::Normal);
+        assert_eq!(l.neighbour(0, 0.0, -1.0), Some(1));
+        assert_eq!(l.neighbour(1, 0.0, -1.0), None, "disabled skipped");
+        assert_eq!(l.neighbour(1, 1.0, 0.0), Some(2));
+        assert_eq!(l.button_at(0.1, 0.01), Some(1));
+        assert_eq!(l.button_at(5.0, 0.0), None);
+    }
+}

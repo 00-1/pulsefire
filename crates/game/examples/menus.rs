@@ -1,0 +1,121 @@
+//! `cargo run -p pulsefire-game --example menus -- <out_dir>`: renders every
+//! front-end screen to PNG for the CI artifact (visual review without a headset).
+
+use pulsefire_core::chart::Difficulty;
+use pulsefire_core::geom::{v3, Ray, Vec3};
+use pulsefire_core::score::Grade;
+use pulsefire_game::menu::{Act, Command, FrontEnd, MenuInput, Screen};
+use pulsefire_game::profile::{Profile, Record};
+use pulsefire_game::progress::RunResult;
+use pulsefire_game::{catalogue, snapshot};
+
+const HEAD: Vec3 = v3(0.0, 1.6, 0.0);
+
+struct Shots {
+    fe: FrontEnd,
+    t: f64,
+    cmds: Vec<Command>,
+    out: std::path::PathBuf,
+}
+
+impl Shots {
+    fn frame(&mut self, input: MenuInput) {
+        self.t += 1.0 / 90.0;
+        self.fe.update(self.t, HEAD, 0.0, &input, &mut self.cmds);
+    }
+    fn aim(&mut self, act: Act) -> MenuInput {
+        self.frame(MenuInput::default());
+        let l = self.fe.layout();
+        let b = &l.buttons[l.find(act).expect("button on screen")];
+        let target = self.fe.pose().to_world(v3(b.rect.x, b.rect.y, 0.0));
+        let origin = HEAD + v3(0.25, -0.35, -0.2);
+        MenuInput { rays: [None, Some(Ray { origin, dir: target - origin })], ..Default::default() }
+    }
+    fn click(&mut self, act: Act) {
+        let mut i = self.aim(act);
+        self.frame(i);
+        i.trigger_down = [false, true];
+        self.frame(i);
+    }
+    fn shot(&mut self, name: &str, hover: Option<Act>) {
+        let input = match hover {
+            Some(a) => self.aim(a),
+            None => MenuInput::default(),
+        };
+        for _ in 0..60 {
+            self.frame(input);
+        }
+        let mut quads = Vec::new();
+        self.fe.build(&mut quads);
+        let l = self.fe.layout();
+        let img = snapshot::rasterise(&self.fe.pose(), &quads, l.w + 0.1, l.h + 0.1, 700.0);
+        let path = self.out.join(format!("{name}.png"));
+        std::fs::write(&path, snapshot::png(&img)).expect("write png");
+        println!("{} {:?}: {} quads, {}x{}", path.display(), self.fe.screen(), quads.len(), img.w, img.h);
+    }
+}
+
+fn main() {
+    let out = std::path::PathBuf::from(std::env::args().nth(1).unwrap_or_else(|| "target/menus".into()));
+    std::fs::create_dir_all(&out).expect("out dir");
+    let songs = catalogue::songs();
+    // A mid-progress profile: a few stars, some records.
+    let mut profile = Profile::default();
+    let rec = |d, score, acc_bp, grade, fc, stars| Record {
+        difficulty: d,
+        chart_hash: 1,
+        score,
+        acc_bp,
+        grade,
+        full_combo: fc,
+        no_fail: false,
+        plays: 2,
+        stars,
+    };
+    profile.insert("glasswork", rec(Difficulty::Easy, 41_200, 9_871, Grade::SPlus, true, 3));
+    profile.insert("glasswork", rec(Difficulty::Normal, 63_900, 9_120, Grade::A, false, 2));
+    profile.insert("glasswork", rec(Difficulty::Hard, 52_100, 7_440, Grade::C, false, 1));
+    let mut s = Shots { fe: FrontEnd::new(profile, songs), t: 0.0, cmds: Vec::new(), out };
+    s.frame(MenuInput::default());
+    s.shot("01-title", Some(Act::Play));
+    s.click(Act::Play);
+    s.shot("02-song-select", Some(Act::Start));
+    s.click(Act::NextSong);
+    s.click(Act::NextSong);
+    s.click(Act::NextSong);
+    s.shot("03-song-select-locked", Some(Act::NextSong));
+    s.click(Act::PrevSong);
+    s.click(Act::PrevSong);
+    s.click(Act::PrevSong);
+    s.click(Act::Back);
+    s.click(Act::Settings);
+    s.shot("04-settings", Some(Act::Inc(pulsefire_game::Key::InputOffset)));
+    s.click(Act::Back);
+    s.click(Act::Play);
+    s.click(Act::Start);
+    assert_eq!(s.fe.screen(), Screen::Playing);
+    s.fe.pause(&mut s.cmds);
+    s.shot("05-pause", Some(Act::Resume));
+    s.click(Act::Resume);
+    let r = RunResult {
+        song: 1,
+        difficulty: Difficulty::Normal,
+        chart_hash: 1,
+        no_fail: false,
+        score: 88_450,
+        acc_bp: 9_634,
+        grade: Grade::S,
+        full_combo: true,
+        perfect_run: false,
+        max_combo: 212,
+        counts: [180, 28, 4, 0, 0, 2],
+        timing_ms: Some((14.6, 21.3)),
+    };
+    s.fe.song_finished(r, &mut s.cmds);
+    s.shot("06-results", Some(Act::ToSongSelect));
+    let mut fail = RunResult { grade: Grade::F, full_combo: false, score: 12_300, acc_bp: 5_120, timing_ms: Some((-4.0, 38.0)), ..s.fe.result().unwrap().0.clone() };
+    fail.counts = [40, 22, 10, 31, 2, 9];
+    s.click(Act::Retry);
+    s.fe.song_finished(fail, &mut s.cmds);
+    s.shot("07-results-failed", None);
+}

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/core", "crates/audio", "crates/sim"]
+members = ["crates/core", "crates/audio", "crates/game", "crates/sim"]
 # The Quest host is its own workspace while Android bring-up settles.
 exclude = ["crates/quest"]
 

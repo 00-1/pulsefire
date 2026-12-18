@@ -1,0 +1,440 @@
+//! Player profile: settings, calibration, best results and tutorial state.
+//!
+//! Stored as line-based text (`pulsefire-profile 1`) rather than JSON so the
+//! crate needs no dependencies and the file stays diff-able. Writes are
+//! atomic: temp file, fsync, rename. A profile that fails to parse is moved
+//! aside to `<name>.bad` and replaced by defaults (GAME_DESIGN §7 "Saving").
+
+use pulsefire_core::chart::{Difficulty, Hand};
+use pulsefire_core::score::Grade;
+use std::fmt::Write as _;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+
+pub const PROFILE_VERSION: u32 = 1;
+
+/// A tunable setting, its range and step. Used by the settings screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Key {
+    InputOffset,
+    VisualOffset,
+    Haptics,
+    MusicVolume,
+    SfxVolume,
+    ApproachSpeed,
+    Brightness,
+    DominantHand,
+    Seated,
+    ShowMs,
+    HitSounds,
+    ReduceMotion,
+    PerfHud,
+    TracerColour,
+}
+
+impl Key {
+    pub const ALL: [Key; 14] = [
+        Key::InputOffset,
+        Key::VisualOffset,
+        Key::Haptics,
+        Key::MusicVolume,
+        Key::SfxVolume,
+        Key::HitSounds,
+        Key::ApproachSpeed,
+        Key::Brightness,
+        Key::ShowMs,
+        Key::DominantHand,
+        Key::Seated,
+        Key::ReduceMotion,
+        Key::PerfHud,
+        Key::TracerColour,
+    ];
+    pub fn name(self) -> &'static str {
+        match self {
+            Key::InputOffset => "input_offset_ms",
+            Key::VisualOffset => "visual_offset_ms",
+            Key::Haptics => "haptics_pct",
+            Key::MusicVolume => "music_pct",
+            Key::SfxVolume => "sfx_pct",
+            Key::ApproachSpeed => "approach_pct",
+            Key::Brightness => "brightness_pct",
+            Key::DominantHand => "dominant_hand",
+            Key::Seated => "seated",
+            Key::ShowMs => "show_ms",
+            Key::HitSounds => "hit_sounds",
+            Key::ReduceMotion => "reduce_motion",
+            Key::PerfHud => "perf_hud",
+            Key::TracerColour => "tracer_colour",
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Key::InputOffset => "INPUT OFFSET",
+            Key::VisualOffset => "VISUAL OFFSET",
+            Key::Haptics => "HAPTICS",
+            Key::MusicVolume => "MUSIC VOLUME",
+            Key::SfxVolume => "SFX VOLUME",
+            Key::ApproachSpeed => "NOTE SPEED",
+            Key::Brightness => "TARGET BRIGHTNESS",
+            Key::DominantHand => "DOMINANT HAND",
+            Key::Seated => "SEATED MODE",
+            Key::ShowMs => "EARLY/LATE MS",
+            Key::HitSounds => "HIT SOUNDS",
+            Key::ReduceMotion => "REDUCE MOTION",
+            Key::PerfHud => "PERFORMANCE HUD",
+            Key::TracerColour => "TRACER COLOUR",
+        }
+    }
+    /// (min, max, step, default). Booleans are 0/1; the hand is 0 left, 1 right.
+    pub fn range(self) -> (i32, i32, i32, i32) {
+        match self {
+            Key::InputOffset => (-150, 150, 1, 0),
+            Key::VisualOffset => (-100, 100, 1, 0),
+            Key::Haptics => (0, 100, 10, 70),
+            Key::MusicVolume | Key::SfxVolume => (0, 100, 10, 80),
+            Key::ApproachSpeed => (80, 130, 5, 100),
+            Key::Brightness => (70, 130, 10, 100),
+            Key::DominantHand => (0, 1, 1, 1),
+            Key::Seated | Key::ReduceMotion | Key::PerfHud => (0, 1, 1, 0),
+            Key::ShowMs | Key::HitSounds => (0, 1, 1, 1),
+            Key::TracerColour => (0, TRACER_COLOURS.len() as i32 - 1, 1, 0),
+        }
+    }
+    pub fn is_toggle(self) -> bool {
+        let (lo, hi, _, _) = self.range();
+        lo == 0 && hi == 1
+    }
+    fn from_name(s: &str) -> Option<Key> {
+        Key::ALL.into_iter().find(|k| k.name() == s)
+    }
+}
+
+/// Tracer colours, unlocked at total-star milestones (GAME_DESIGN §7).
+pub const TRACER_COLOURS: [(&str, [f32; 3], u32); 4] = [
+    ("HAND", [1.0, 1.0, 1.0], 0),
+    ("ICE", [0.55, 0.95, 1.0], 5),
+    ("GOLD", [1.0, 0.82, 0.30], 10),
+    ("VIOLET", [0.78, 0.45, 1.0], 20),
+];
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Settings {
+    values: [i32; Key::ALL.len()],
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        let mut values = [0; Key::ALL.len()];
+        for (i, k) in Key::ALL.iter().enumerate() {
+            values[i] = k.range().3;
+        }
+        Settings { values }
+    }
+}
+
+impl Settings {
+    fn idx(k: Key) -> usize {
+        Key::ALL.iter().position(|&x| x == k).expect("key listed")
+    }
+    pub fn get(&self, k: Key) -> i32 {
+        self.values[Self::idx(k)]
+    }
+    /// Sets a clamped value; returns the stored value.
+    pub fn set(&mut self, k: Key, v: i32) -> i32 {
+        let (lo, hi, _, _) = k.range();
+        let v = v.clamp(lo, hi);
+        self.values[Self::idx(k)] = v;
+        v
+    }
+    pub fn step(&mut self, k: Key, dir: i32) -> i32 {
+        let (_, _, step, _) = k.range();
+        if k.is_toggle() {
+            return self.set(k, 1 - self.get(k));
+        }
+        self.set(k, self.get(k) + dir.signum() * step)
+    }
+    pub fn flag(&self, k: Key) -> bool {
+        self.get(k) != 0
+    }
+    pub fn dominant_hand(&self) -> Hand {
+        if self.get(Key::DominantHand) == 0 {
+            Hand::Left
+        } else {
+            Hand::Right
+        }
+    }
+    /// Value as shown in the settings screen.
+    pub fn display(&self, k: Key) -> String {
+        let v = self.get(k);
+        match k {
+            Key::InputOffset | Key::VisualOffset => format!("{v:+} MS"),
+            Key::Haptics | Key::MusicVolume | Key::SfxVolume | Key::Brightness => format!("{v}%"),
+            Key::ApproachSpeed => format!("X{}.{:02}", v / 100, v % 100),
+            Key::DominantHand => (if v == 0 { "LEFT" } else { "RIGHT" }).into(),
+            Key::TracerColour => TRACER_COLOURS[v as usize].0.into(),
+            _ => (if v != 0 { "ON" } else { "OFF" }).into(),
+        }
+    }
+}
+
+/// Best result for one (song, difficulty).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Record {
+    pub difficulty: Difficulty,
+    pub chart_hash: u64,
+    pub score: u64,
+    /// Accuracy in 0.01 % units (10000 = 100 %).
+    pub acc_bp: u32,
+    pub grade: Grade,
+    pub full_combo: bool,
+    /// Best result was set with No-Fail.
+    pub no_fail: bool,
+    pub plays: u32,
+    pub stars: u8,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct Profile {
+    pub settings: Settings,
+    /// Song id -> records, kept sorted for a stable file.
+    pub records: Vec<(String, Record)>,
+    pub tutorial_done: bool,
+    /// Song ids whose unlock was already announced.
+    pub seen_unlocks: Vec<String>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum ProfileError {
+    BadHeader,
+    UnsupportedVersion(u32),
+    Syntax { line: usize },
+}
+
+fn grade_from(s: &str) -> Option<Grade> {
+    [Grade::F, Grade::D, Grade::C, Grade::B, Grade::A, Grade::S, Grade::SPlus].into_iter().find(|g| g.label() == s)
+}
+
+impl Profile {
+    pub fn record(&self, song: &str, d: Difficulty) -> Option<&Record> {
+        self.records.iter().find(|(s, r)| s == song && r.difficulty == d).map(|(_, r)| r)
+    }
+    pub fn record_mut(&mut self, song: &str, d: Difficulty) -> Option<&mut Record> {
+        self.records.iter_mut().find(|(s, r)| s == song && r.difficulty == d).map(|(_, r)| r)
+    }
+    pub fn insert(&mut self, song: &str, r: Record) {
+        if let Some(x) = self.record_mut(song, r.difficulty) {
+            *x = r;
+            return;
+        }
+        self.records.push((song.to_string(), r));
+        self.records.sort_by(|a, b| (&a.0, a.1.difficulty).cmp(&(&b.0, b.1.difficulty)));
+    }
+    pub fn total_stars(&self) -> u32 {
+        self.records.iter().map(|(_, r)| u32::from(r.stars)).sum()
+    }
+    pub fn song_stars(&self, song: &str) -> u32 {
+        self.records.iter().filter(|(s, _)| s == song).map(|(_, r)| u32::from(r.stars)).sum()
+    }
+
+    pub fn to_text(&self) -> String {
+        let mut s = String::new();
+        let _ = writeln!(s, "pulsefire-profile {PROFILE_VERSION}");
+        for k in Key::ALL {
+            let _ = writeln!(s, "set {} {}", k.name(), self.settings.get(k));
+        }
+        let _ = writeln!(s, "tutorial {}", u8::from(self.tutorial_done));
+        for id in &self.seen_unlocks {
+            let _ = writeln!(s, "seen {id}");
+        }
+        for (id, r) in &self.records {
+            let _ = writeln!(
+                s,
+                "best {} {} {:016x} {} {} {} {} {} {} {}",
+                id,
+                r.difficulty.name(),
+                r.chart_hash,
+                r.score,
+                r.acc_bp,
+                r.grade.label(),
+                u8::from(r.full_combo),
+                u8::from(r.no_fail),
+                r.plays,
+                r.stars
+            );
+        }
+        s
+    }
+
+    /// Parses a profile. Unknown setting names are ignored (forward
+    /// compatibility); out-of-range values are clamped.
+    pub fn parse(text: &str) -> Result<Profile, ProfileError> {
+        let mut lines = text.lines().enumerate().map(|(i, l)| (i + 1, l.trim())).filter(|(_, l)| !l.is_empty());
+        let (_, head) = lines.next().ok_or(ProfileError::BadHeader)?;
+        let mut h = head.split_whitespace();
+        if h.next() != Some("pulsefire-profile") {
+            return Err(ProfileError::BadHeader);
+        }
+        let ver: u32 = h.next().and_then(|v| v.parse().ok()).ok_or(ProfileError::BadHeader)?;
+        if ver != PROFILE_VERSION {
+            return Err(ProfileError::UnsupportedVersion(ver));
+        }
+        let mut p = Profile::default();
+        for (ln, l) in lines {
+            let err = ProfileError::Syntax { line: ln };
+            let f: Vec<&str> = l.split_whitespace().collect();
+            match f.as_slice() {
+                ["set", name, v] => {
+                    let v: i32 = v.parse().map_err(|_| ProfileError::Syntax { line: ln })?;
+                    if let Some(k) = Key::from_name(name) {
+                        p.settings.set(k, v);
+                    }
+                }
+                ["tutorial", v] => p.tutorial_done = *v == "1",
+                ["seen", id] => p.seen_unlocks.push((*id).to_string()),
+                ["best", id, diff, hash, score, acc, grade, fc, nf, plays, stars] => {
+                    let r = (|| {
+                        Some(Record {
+                            difficulty: Difficulty::from_name(diff)?,
+                            chart_hash: u64::from_str_radix(hash, 16).ok()?,
+                            score: score.parse().ok()?,
+                            acc_bp: acc.parse::<u32>().ok()?.min(10_000),
+                            grade: grade_from(grade)?,
+                            full_combo: *fc == "1",
+                            no_fail: *nf == "1",
+                            plays: plays.parse().ok()?,
+                            stars: stars.parse::<u8>().ok()?.min(3),
+                        })
+                    })()
+                    .ok_or(err)?;
+                    p.insert(id, r);
+                }
+                _ => return Err(err),
+            }
+        }
+        Ok(p)
+    }
+}
+
+/// Where the profile lives and what happened when loading it.
+#[derive(Debug)]
+pub enum LoadNote {
+    Loaded,
+    Created,
+    /// The old file was unreadable and was moved to this path.
+    Recovered(PathBuf, String),
+}
+
+pub fn load(path: &Path) -> (Profile, LoadNote) {
+    match std::fs::read_to_string(path) {
+        Ok(text) => match Profile::parse(&text) {
+            Ok(p) => (p, LoadNote::Loaded),
+            Err(e) => {
+                let bad = path.with_extension("bad");
+                let _ = std::fs::rename(path, &bad);
+                (Profile::default(), LoadNote::Recovered(bad, format!("{e:?}")))
+            }
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Profile::default(), LoadNote::Created),
+        Err(e) => {
+            let bad = path.with_extension("bad");
+            let _ = std::fs::rename(path, &bad);
+            (Profile::default(), LoadNote::Recovered(bad, e.to_string()))
+        }
+    }
+}
+
+/// Atomic save: write `<path>.tmp`, fsync, rename over `path`.
+pub fn save(path: &Path, p: &Profile) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let tmp = path.with_extension("tmp");
+    {
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(p.to_text().as_bytes())?;
+        f.sync_all()?;
+    }
+    std::fs::rename(&tmp, path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rec(d: Difficulty, stars: u8) -> Record {
+        Record {
+            difficulty: d,
+            chart_hash: 0xdead_beef_0123_4567,
+            score: 123_456,
+            acc_bp: 9_512,
+            grade: Grade::S,
+            full_combo: true,
+            no_fail: false,
+            plays: 3,
+            stars,
+        }
+    }
+
+    #[test]
+    fn settings_clamp_step_and_toggle() {
+        let mut s = Settings::default();
+        assert_eq!(s.get(Key::Haptics), 70);
+        assert_eq!(s.set(Key::InputOffset, 999), 150);
+        assert_eq!(s.step(Key::InputOffset, -1), 149);
+        assert_eq!(s.step(Key::Seated, 1), 1);
+        assert_eq!(s.step(Key::Seated, 1), 0);
+        assert_eq!(s.step(Key::Haptics, 1), 80);
+        assert_eq!(s.display(Key::ApproachSpeed), "X1.00");
+        assert_eq!(s.display(Key::InputOffset), "+149 MS");
+        assert_eq!(s.dominant_hand(), Hand::Right);
+    }
+
+    #[test]
+    fn round_trip_and_sorted_records() {
+        let mut p = Profile::default();
+        p.settings.set(Key::InputOffset, -23);
+        p.tutorial_done = true;
+        p.seen_unlocks.push("lantern-drift".into());
+        p.insert("glasswork", rec(Difficulty::Hard, 3));
+        p.insert("ember-relay", rec(Difficulty::Normal, 2));
+        p.insert("glasswork", rec(Difficulty::Easy, 1));
+        let text = p.to_text();
+        let q = Profile::parse(&text).unwrap();
+        assert_eq!(q, p);
+        assert_eq!(q.records[0].0, "ember-relay");
+        assert_eq!(q.total_stars(), 6);
+        assert_eq!(q.song_stars("glasswork"), 4);
+    }
+
+    #[test]
+    fn rejects_garbage_and_ignores_unknown_settings() {
+        assert_eq!(Profile::parse(""), Err(ProfileError::BadHeader));
+        assert_eq!(Profile::parse("pulsefire-profile 7"), Err(ProfileError::UnsupportedVersion(7)));
+        assert_eq!(Profile::parse("pulsefire-profile 1\nbest x"), Err(ProfileError::Syntax { line: 2 }));
+        let p = Profile::parse("pulsefire-profile 1\nset future_knob 5\nset haptics_pct 400\n").unwrap();
+        assert_eq!(p.settings.get(Key::Haptics), 100);
+    }
+
+    #[test]
+    fn atomic_save_load_and_corrupt_recovery() {
+        let dir = std::env::temp_dir().join(format!("pulsefire-profile-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("profile.txt");
+        let (p, note) = load(&path);
+        assert!(matches!(note, LoadNote::Created));
+        assert_eq!(p, Profile::default());
+        let mut p = p;
+        p.insert("glasswork", rec(Difficulty::Expert, 3));
+        save(&path, &p).unwrap();
+        assert!(!path.with_extension("tmp").exists());
+        let (q, note) = load(&path);
+        assert!(matches!(note, LoadNote::Loaded));
+        assert_eq!(q, p);
+        std::fs::write(&path, "not a profile").unwrap();
+        let (r, note) = load(&path);
+        assert_eq!(r, Profile::default());
+        assert!(matches!(note, LoadNote::Recovered(ref b, _) if b.exists()));
+        assert!(!path.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

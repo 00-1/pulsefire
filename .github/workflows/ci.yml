@@ -20,6 +20,8 @@ jobs:
         run: cargo test --workspace
       - name: Simulate (charts, bot playthroughs, WAV renders, mixer timing)
         run: cargo run --release -p pulsefire-sim -- sim-out
+      - name: Menu screenshots
+        run: cargo run --release -p pulsefire-game --example menus -- sim-out/menus
       - name: Job summary
         run: cat sim-out/report.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
