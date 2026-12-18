@@ -3020,9 +3020,9 @@ mod tests {
         assert_eq!(rig.app.screen(), Screen::Replay);
         rig.app.pause(&mut rig.host);
         // A replay of an older chart is refused once it arrives.
-        let mut stale = replay;
+        let mut stale = replay.clone();
         stale.header.chart_hash[0] ^= 1;
-        rig.host.replays.push((name, stale.to_bytes()));
+        rig.host.replays.push((name.clone(), stale.to_bytes()));
         rig.app.last_run = None;
         rig.press(Act::WatchBest);
         for _ in 0..2000 {
