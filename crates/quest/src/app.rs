@@ -780,10 +780,13 @@ impl App {
                             }
                         }
                         l.passes += 1;
+                        let t0 = std::time::Instant::now();
                         let (arena, view) = (r.play.judge.arena, r.play.view);
                         r.play = Play::with_arena(&l.chart, self.rate, arena);
                         r.play.view = view;
                         r.play.set_no_fail(true);
+                        // On-device wrap cost (Play rebuilt and the old pass dropped, XR thread).
+                        log::info!("section wrap {}: play rebuilt in {} us", l.passes, t0.elapsed().as_micros());
                     }
                 }
                 r.last_frame = now;
