@@ -154,8 +154,10 @@ pub struct Shot {
 
 /// One input record. Presses are shots; releases and aim samples matter
 /// only while a hold is active on that hand. `Sync` (replays only) marks
-/// the song frame the live judge had reached when the run paused, so
-/// inputs after a pause rewind meet the same settled notes on playback.
+/// the song frame the live judge had reached (`frame - late_grace`) when
+/// the run paused, or before a batch holding a late input
+/// (`Judge::catch_up`), so those inputs meet the same settled notes, ticks
+/// and breaks on playback.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum InputKind {
     Release = 0,
@@ -286,6 +288,12 @@ pub struct Judge {
     twin_gap: i64,
     tube_grace: i64,
     inputs: Vec<Input>,
+    /// Furthest frame `advance` has settled to (hold ticks, breaks and
+    /// expiries before it are decided).
+    settled: i64,
+    /// Furthest frame a per-input replayer reaches from the inputs judged so
+    /// far (each input's frame; a Sync's `frame - late_grace`).
+    replayed: i64,
 }
 
 impl Judge {
@@ -369,6 +377,8 @@ impl Judge {
             twin_gap: ms_to_frames(TWIN_GAP_MS, rate),
             tube_grace: ms_to_frames(TUBE_GRACE_MS, rate),
             inputs: Vec::with_capacity(32),
+            settled: i64::MIN,
+            replayed: i64::MIN,
         }
     }
 
@@ -492,12 +502,43 @@ impl Judge {
         self.inputs = inputs;
     }
 
+    /// The order a batch is judged in (stable). Replays record each batch
+    /// in this order so a per-input replayer judges it the same way.
+    pub fn sort_batch(batch: &mut [Input]) {
+        batch.sort_by_key(|e| (e.frame, e.hand, e.kind));
+    }
+
+    /// Furthest frame judged so far (see `settled`).
+    pub fn settled(&self) -> i64 {
+        self.settled
+    }
+
+    /// Call before judging `batch` live and recording it in a replay.
+    /// When an input in it is older than the frame live judgement has
+    /// already settled to (a release edge or buffered input delivered after
+    /// a later aim sample or poll), a replayer that only sees input frames
+    /// would decide hold ticks and breaks in between differently. Returns a
+    /// Sync record that settles a replayer exactly that far: record it just
+    /// before the batch. `None` when no input is late or the replay already
+    /// settles that far (one Sync covers a whole rewound count-in).
+    pub fn catch_up(&mut self, batch: &[Input]) -> Option<Input> {
+        let late = batch.iter().any(|e| e.frame < self.settled);
+        if !late || self.replayed >= self.settled {
+            return None;
+        }
+        self.replayed = self.settled;
+        let g = self.windows.late_grace;
+        let ray = Ray { origin: Vec3 { x: 0.0, y: 0.0, z: 0.0 }, dir: Vec3 { x: 0.0, y: 0.0, z: -1.0 } };
+        Some(Input { frame: self.settled.saturating_add(g), hand: Hand::Left, kind: InputKind::Sync, ray })
+    }
+
     fn process(&mut self, inputs: &mut [Input], now: i64, out: &mut Vec<Outcome>) {
-        inputs.sort_by_key(|e| (e.frame, e.hand, e.kind));
+        Self::sort_batch(inputs);
         for &e in inputs.iter() {
             // Everything that happened before this input is settled first
             // (a pause sync settles as far as live play had: `late_grace` back).
             let settle = if e.kind == InputKind::Sync { e.frame - self.windows.late_grace } else { e.frame };
+            self.replayed = self.replayed.max(settle);
             self.advance(settle, out);
             match e.kind {
                 InputKind::Press => {
@@ -722,6 +763,7 @@ impl Judge {
     /// window closes (misses) and active-hold ticks and breaks. Outcomes
     /// carry their event frame, not the poll time.
     fn advance(&mut self, limit: i64, out: &mut Vec<Outcome>) {
+        self.settled = self.settled.max(limit);
         loop {
             while self.head < self.targets.len() && self.state[self.head] != TargetState::Pending {
                 self.head += 1;
@@ -1118,6 +1160,76 @@ mod tests {
         let last = idx(&j, 2, 0);
         let seq = drive(&c, &[input(&j, last, 120_000, Hand::Left, InputKind::Press)], polls(533), 0);
         assert_eq!(kinds(&seq), vec![(Miss, Part::Note), (Miss, t(1)), (Miss, t(2)), (Miss, t(3)), (Miss, t(4)), tail]);
+    }
+
+    /// Judge one live batch the way hosts do: sorted, with a catch-up Sync
+    /// recorded before it when it holds a late input.
+    fn live_batch(j: &mut Judge, rec: &mut crate::replay::Replay, mut b: Vec<Input>, now: i64, out: &mut Vec<Outcome>) {
+        Judge::sort_batch(&mut b);
+        if let Some(s) = j.catch_up(&b) {
+            rec.record(&[s]);
+        }
+        rec.record(&b);
+        j.update_inputs(&b, now, out);
+    }
+
+    #[test]
+    fn late_release_edge_replays_like_live_with_a_catch_up_sync() {
+        use crate::replay::Replay;
+        use Judgement::{Miss, Perfect};
+        let c = hold();
+        let geo = Judge::new(&c, RATE, Arena::default());
+        let mut j = Judge::new(&c, RATE, Arena::default());
+        let mut rec = Replay::new(&c, RATE, &Arena::default(), false);
+        let mut live = Vec::new();
+        let g = j.windows.late_grace;
+        live_batch(&mut j, &mut rec, vec![input(&geo, 0, 24_000, Hand::Right, InputKind::Press)], 24_533, &mut live);
+        let mut f = 24_533;
+        while f < 47_400 {
+            live_batch(&mut j, &mut rec, vec![cursor_aim(&geo, 0, f, Hand::Right)], f + 533, &mut live);
+            f += 533;
+        }
+        // A poll with no input settles past tick 2 (48k): live credits it.
+        live_batch(&mut j, &mut rec, vec![], 48_000 + g + 500, &mut live);
+        assert_eq!(j.settled(), 48_500);
+        // The release edge (47.9k, before tick 2) arrives one poll later.
+        let rel = Input { kind: InputKind::Release, ..cursor_aim(&geo, 0, 47_900, Hand::Right) };
+        live_batch(&mut j, &mut rec, vec![rel], 48_000 + g + 1_033, &mut live);
+        // Later polls bring no late input: no more Syncs.
+        live_batch(&mut j, &mut rec, vec![input(&geo, idx(&geo, 2, 0), 120_000, Hand::Left, InputKind::Press)], 120_533, &mut live);
+        j.update_inputs(&[], 200_000, &mut live);
+        let t = |k| Part::Tick(k);
+        let got: Vec<_> = live.iter().map(|o| (o.judgement, o.part)).collect();
+        assert_eq!(got[..3], [(Perfect, Part::Note), (Perfect, t(1)), (Perfect, t(2))], "{got:?}");
+        assert!(got.contains(&(Miss, Part::Break)), "{got:?}");
+        let syncs: Vec<_> = rec.inputs.iter().filter(|e| e.kind == InputKind::Sync).map(|e| e.frame).collect();
+        assert_eq!(syncs, vec![48_500 + g], "one Sync, settling to where live play was");
+
+        let back = Replay::from_bytes(&rec.to_bytes()).unwrap();
+        let (_, out) = back.play_back(&c).unwrap();
+        assert_eq!(out, live, "playback matches live");
+        // Without the Sync, playback breaks the hold before tick 2.
+        let mut nosync = back.clone();
+        nosync.inputs.retain(|e| e.kind != InputKind::Sync);
+        let (_, out2) = nosync.play_back(&c).unwrap();
+        assert_ne!(out2, live);
+        assert!(out2.iter().any(|o| o.part == t(2) && o.judgement == Miss), "{out2:?}");
+    }
+
+    #[test]
+    fn catch_up_is_quiet_for_in_order_batches() {
+        let c = hold();
+        let geo = Judge::new(&c, RATE, Arena::default());
+        let mut j = Judge::new(&c, RATE, Arena::default());
+        let mut out = Vec::new();
+        for ins in hold_inputs(&geo, 72_500, 40_000..45_000, 533) {
+            assert_eq!(j.catch_up(&[ins]), None);
+            j.update_inputs(&[ins], ins.frame + 533, &mut out);
+        }
+        // Unsorted within a batch: still in order once sorted, and on time.
+        let mut b = vec![cursor_aim(&geo, 0, 30_000, Hand::Right), input(&geo, 0, 24_000, Hand::Right, InputKind::Press)];
+        Judge::sort_batch(&mut b);
+        assert_eq!(b[0].kind, InputKind::Press);
     }
 
     #[test]

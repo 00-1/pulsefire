@@ -595,6 +595,31 @@ impl Play {
         self.pending.push(input);
     }
 
+    /// Watching a replay at song frame `now`: feed the recorded `inputs`
+    /// from `*next` whose frame the clock has reached, one at a time in
+    /// recorded order, each judged at its own frame like
+    /// `Replay::play_back`; then settle at `now`. Live play records each
+    /// batch in judging order, after a Sync when it held a late input (a
+    /// pause rewind, a release edge behind a later aim sample), so the
+    /// watch scores exactly like the run did.
+    pub fn watch(&mut self, inputs: &[Input], next: &mut usize, now: i64, t: f64, cues: &mut Vec<Cue>) {
+        let mut first = true;
+        while let Some(&i) = inputs.get(*next).filter(|i| i.frame <= now) {
+            self.feed(i, t, cues);
+            *next += 1;
+            if std::mem::take(&mut first) {
+                self.update(i.frame, t, cues);
+            } else {
+                self.continue_update(i.frame, t, cues);
+            }
+        }
+        if first {
+            self.update(now, t, cues);
+        } else {
+            self.continue_update(now, t, cues);
+        }
+    }
+
     /// Per-frame hold input: trigger state and release edges (song frames,
     /// when the runtime reported one) polled at song frame `now`, and each
     /// hand's aim at `aim_frame`, the frame the hold cursor is drawn at for
@@ -646,6 +671,13 @@ impl Play {
     /// Settle another buffered poll, retaining earlier outcomes for this display frame.
     pub fn continue_update(&mut self, now: i64, t: f64, cues: &mut Vec<Cue>) {
         let start = self.outcomes.len();
+        // Record each batch in the order the judge takes it, after a Sync
+        // when it holds an input older than judgement has settled to, so
+        // replays and watches (one input at a time) judge it like live play.
+        pulsefire_core::judge::Judge::sort_batch(&mut self.pending);
+        if let Some(sync) = self.judge.catch_up(&self.pending) {
+            self.replay.record(&[sync]);
+        }
         self.replay.record(&self.pending);
         self.judge.update_inputs(&self.pending, now, &mut self.outcomes);
         self.pending.clear();
@@ -1765,6 +1797,54 @@ mod tests {
         }
         assert!(p.finished());
         (p, scene)
+    }
+
+    /// A release edge delivered after judgement already settled past it
+    /// (the runtime reported it 100 ms late, after a later hold tick): live
+    /// play credits the tick, then breaks the hold at the edge. The replay
+    /// gets one catch-up Sync, and both `play_back` and a watch fed one
+    /// input at a time score exactly like the live run.
+    #[test]
+    fn late_release_edge_watches_and_plays_back_like_live() {
+        let chart = Chart::parse(HOLD_CHART).unwrap();
+        let mut p = Play::new(&chart, RATE, [0.0, 1.6, 0.0]);
+        let mut cues = Vec::new();
+        let head = p.judge.targets()[0].frame;
+        let origin = [0.0, 1.6, 0.0];
+        let look = |c: [f32; 3]| HandPose { pos: origin, rot: math::quat_look([c[0] - origin[0], c[1] - origin[1], c[2] - origin[2]]), valid: true };
+        let mut hands = [HandPose::default(); 2];
+        let tick = p.judge.holds()[0].ticks[1];
+        let release = tick - 100;
+        let seen = release + 2 * p.judge.windows.late_grace;
+        let mut f = head - 48_000;
+        while f < 200_000 {
+            if f >= head && f - 533 < head {
+                p.shoot(head, Hand::Right, look(a(p.judge.position(&p.judge.targets()[0], head))), 0.0, &mut cues);
+            }
+            let held = f >= head && f < seen;
+            hands[1] = look(a(p.judge.hold_cursor(&p.judge.holds()[0], f)));
+            let edge = (f >= seen && f - 533 < seen).then_some(release);
+            p.hold_input(f, f, [false, held], &hands, [None, edge]);
+            p.update(f, 0.0, &mut cues);
+            f += 533;
+        }
+        assert!(p.finished());
+        assert_eq!((p.score.ticks_held, p.score.holds_broken), (2, 1), "tick 2 credited before the late edge broke the hold: {:?}", p.score);
+        let syncs = p.replay.inputs.iter().filter(|i| i.kind == InputKind::Sync).count();
+        assert_eq!(syncs, 1);
+
+        let (back, _) = p.replay.play_back(&chart).unwrap();
+        assert_eq!(format!("{back:?}"), format!("{:?}", p.score), "play_back");
+
+        let mut q = Play::new(&chart, RATE, [0.0, 1.6, 0.0]);
+        let mut next = 0;
+        let mut f = head - 48_000;
+        while f < 200_000 {
+            q.watch(&p.replay.inputs, &mut next, f, 0.0, &mut cues);
+            f += 533;
+        }
+        assert_eq!(next, p.replay.inputs.len());
+        assert_eq!(format!("{:?}", q.score), format!("{:?}", p.score), "watch");
     }
 
     /// A fast hold (4 columns = 48 degrees in half a second) tracked exactly

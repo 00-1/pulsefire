@@ -26,7 +26,7 @@ use crate::mesh::MeshId;
 use crate::songbank::{self, Prepared, SongBank};
 use crate::perf::{Perf, ERR_TICKS};
 use crate::transport::Request;
-use pulsefire_core::judge::{Arena, InputKind, Judgement, Part};
+use pulsefire_core::judge::{Arena, Judgement, Part};
 use pulsefire_game::ui::{self as gui, Align, Label, PanelPose};
 
 /// Beats of count-in before song frame 0 and before a resume point.
@@ -795,17 +795,7 @@ impl App {
                     self.fe.set_audio_fault(AudioFault::None);
                 }
                 if let Some(w) = &mut r.watch {
-                    // Recorded inputs hold corrected frames: feed each once the clock reaches it.
-                    while let Some(i) = w.inputs.get(w.next).filter(|i| i.frame <= now) {
-                        r.play.feed(*i, input.t, &mut self.cues);
-                        w.next += 1;
-                        if i.kind == InputKind::Sync {
-                            // A pause in the recorded run: settle exactly where live play
-                            // stopped before the rewound inputs that follow.
-                            r.play.update(i.frame, input.t, &mut self.cues);
-                        }
-                    }
-                    r.play.update(now, input.t, &mut self.cues);
+                    r.play.watch(&w.inputs, &mut w.next, now, input.t, &mut self.cues);
                 } else {
                     // Process each poll separately. A press changes last_press and
                     // would clamp an earlier release past the new hold head.
@@ -2426,8 +2416,8 @@ mod tests {
                 rig.step_edges(&shots, None, false, releases);
             }
             let play = &rig.app.run.as_ref().unwrap().play;
-            let edges: Vec<_> = play.replay.inputs[start..].iter().filter(|e| e.kind != InputKind::Aim).collect();
-            use InputKind::{Press, Release};
+            use pulsefire_core::judge::InputKind::{Press, Release};
+            let edges: Vec<_> = play.replay.inputs[start..].iter().filter(|e| matches!(e.kind, Press | Release)).collect();
             assert_eq!(edges.iter().map(|e| e.kind).collect::<Vec<_>>(), [Press, Release, Press, Release]);
             for (edge, n) in edges.iter().zip([0, 3, 9, 16]) {
                 assert_eq!(edge.frame, expected + n * 533);

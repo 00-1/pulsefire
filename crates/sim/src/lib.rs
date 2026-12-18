@@ -119,6 +119,9 @@ pub fn play(chart: &Chart, bot: Bot, rate: u32, sync_hz: u32, sync_delay_ms: u32
             next += 1;
         }
         let first = outcomes.len();
+        if let Some(sync) = judge.catch_up(&inputs[start..next]) {
+            replay.record(&[sync]);
+        }
         replay.record(&inputs[start..next]);
         judge.update_inputs(&inputs[start..next], now, &mut outcomes);
         for o in &outcomes[first..] {
