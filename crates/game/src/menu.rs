@@ -124,6 +124,8 @@ pub enum Act {
     PrevTour,
     NextTour,
     StartTour,
+    /// ENDLESS for one hand, on or off.
+    EndlessOneHand,
     /// Results inside a tour: play its next song.
     NextTourSong,
     /// Results inside a tour: end it (or leave a finished one) for its totals.
@@ -317,6 +319,8 @@ pub struct FrontEnd {
     tour: usize,
     tour_run: Option<TourRun>,
     endless: Option<endless::EndlessRun>,
+    /// The next ENDLESS run is for one hand (until the app closes, as MOD).
+    endless_one_hand: bool,
     /// Play time not yet a whole second in the career totals.
     play_secs: f64,
     pose: PanelPose,
@@ -690,6 +694,7 @@ impl FrontEnd {
             tour: 0,
             tour_run: None,
             endless: None,
+            endless_one_hand: false,
             play_secs: 0.0,
             pose: PanelPose { centre: Vec3::ZERO, yaw: 0.0 },
             anchor: true,
@@ -1699,6 +1704,10 @@ impl FrontEnd {
             Act::Daily => self.open_daily(cmds),
             Act::PrevTour => self.step_tour(tour::tours(&self.songs).len(), cmds),
             Act::NextTour => self.step_tour(1, cmds),
+            Act::EndlessOneHand => {
+                self.endless_one_hand ^= true;
+                self.dirty = true;
+            }
             Act::StartTour if self.endless_page() => self.start_endless(cmds),
             Act::StartTour => self.start_tour(cmds),
             Act::NextTourSong => self.next_tour_song(cmds),
@@ -4537,6 +4546,56 @@ mod tests {
     }
 
     #[test]
+    fn ten_endless_drops_open_the_diamond_and_one_hand_keeps_its_own_best() {
+        use crate::profile::{ENDLESS_KEY, ENDLESS_ONE_HAND_KEY, SHELL_ENDLESS, SHELL_ENDLESS_DROPS};
+        use pulsefire_core::score::ScoreState;
+        let mut d = tour_driver();
+        d.fe.songs = crate::catalogue::songs();
+        d.click(Act::Back);
+        d.click(Act::Tour);
+        d.click(Act::PrevTour);
+        let mut score = ScoreState::new(Difficulty::Normal, false);
+        let mut run = |d: &mut Driver, drops: u32| {
+            d.click(Act::StartTour);
+            for n in 1..=drops {
+                let stage = d.fe.endless_run().unwrap().stage();
+                assert_eq!(d.fe.run_modifier(), stage.modifier);
+                score.score = u64::from(n) * 100;
+                d.fe.endless_cleared(&score, &mut d.cmds);
+            }
+            let stage = d.fe.endless_run().unwrap().stage();
+            d.fe.endless_failed(&score, &mut d.cmds);
+            d.frame(MenuInput::default());
+            stage
+        };
+        let shell = |d: &Driver| (progress::shell_unlocked(&d.fe.profile, SHELL_ENDLESS), d.fe.layout().labels.iter().any(|l| l.text == "+ SHELL DIAMOND"));
+        // Aim assist earns no shell, and does not stand in the way of it.
+        d.fe.profile.settings.set(Key::Assist, 1);
+        run(&mut d, SHELL_ENDLESS_DROPS + 2);
+        assert_eq!(shell(&d), (false, false));
+        d.fe.profile.settings.set(Key::Assist, 0);
+        run(&mut d, SHELL_ENDLESS_DROPS - 1);
+        assert_eq!(shell(&d), (false, false));
+        assert!(d.fe.profile.tours[0].assist, "a shorter plain run leaves the assisted best");
+        assert_eq!(run(&mut d, SHELL_ENDLESS_DROPS).modifier, Modifier::None);
+        assert_eq!(shell(&d), (true, true));
+        assert_no_collisions(d.fe.layout(), "endless with a new shell");
+        run(&mut d, SHELL_ENDLESS_DROPS);
+        assert_eq!(shell(&d), (true, false), "told once");
+        // 1 HAND: every drop, also where FADE would be, and a best of its own.
+        d.click(Act::EndlessOneHand);
+        assert_no_collisions(d.fe.layout(), "endless for one hand");
+        let last = run(&mut d, 9);
+        assert_eq!((last.difficulty, last.modifier, last.life), (Difficulty::Expert, Modifier::OneHand, 88));
+        let best = |d: &Driver, key| d.fe.profile.tour_best(key, Difficulty::Normal).map(|b| b.cleared);
+        assert_eq!((best(&d, ENDLESS_KEY), best(&d, ENDLESS_ONE_HAND_KEY)), (Some(SHELL_ENDLESS_DROPS), Some(9)));
+        assert!(!d.fe.profile.tour_cleared());
+        assert_eq!(Profile::parse(&d.fe.profile.to_text()).unwrap().tours, d.fe.profile.tours);
+        // The chosen MOD of song select is not touched.
+        assert_eq!(d.fe.chosen_modifier(), Modifier::None);
+    }
+
+    #[test]
     fn a_failed_song_or_quit_ends_the_tour() {
         let mut d = tour_driver();
         d.click(Act::StartTour);
@@ -4752,6 +4811,7 @@ mod tests {
             }
         }
         d.fe.profile.record_tour(crate::profile::TourBest { songs: "a".into(), difficulty: Difficulty::Easy, cleared: 1, score: 1, assist: false });
+        d.fe.profile.record_tour(crate::profile::TourBest { songs: crate::profile::ENDLESS_KEY.into(), difficulty: Difficulty::Easy, cleared: 10, score: 1, assist: false });
         d.fe.set_day(20_000);
         d.fe.profile.daily.as_mut().unwrap().best = 999;
         d.click(Act::Rewards);

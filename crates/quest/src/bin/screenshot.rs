@@ -262,6 +262,9 @@ fn app_screens(cam: &mut Camera, out: &Path) {
     d.point(Act::Equip(Key::Shell, 1));
     d.idle(S / 3);
     cam.app(&d, out, "app-rewards-shell", Screen::Rewards);
+    d.point(Act::Equip(Key::Shell, 3));
+    d.idle(S / 3);
+    cam.app(&d, out, "app-rewards-diamond", Screen::Rewards);
     d.point(Act::Equip(Key::Arena, 1));
     d.idle(S / 2);
     cam.app(&d, out, "app-rewards-arena", Screen::Rewards);

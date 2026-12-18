@@ -4,7 +4,7 @@
 //! starting difficulty (drops cleared, then score) is kept like a tour's.
 
 use super::*;
-use crate::profile::{TourBest, ENDLESS_KEY};
+use crate::profile::{TourBest, ENDLESS_KEY, ENDLESS_ONE_HAND_KEY, SHELL_ENDLESS};
 use pulsefire_core::score::ScoreState;
 
 /// Drops on one step of the ramp: each difficulty up to Expert. After a step
@@ -72,11 +72,15 @@ fn mix(x: u64) -> u64 {
 pub struct EndlessRun {
     /// Difficulty of the first drop.
     pub start: Difficulty,
+    /// Every drop for the dominant hand alone; its bests are kept apart.
+    pub one_hand: bool,
     /// Drops cleared.
     pub cleared: u32,
     pub score: u64,
     pub max_combo: u32,
     pub new_best: bool,
+    /// It reached the drops that open the DIAMOND shell.
+    pub new_shell: bool,
     /// Failed or quit.
     pub over: bool,
     pool: Vec<usize>,
@@ -89,8 +93,14 @@ impl EndlessRun {
     /// The drop being played.
     pub fn stage(&self) -> Stage {
         let (difficulty, modifier, life) = ramp(self.start, self.cleared);
+        // A run has one modifier at a time: 1 HAND stays instead of FADE.
+        let modifier = if self.one_hand { Modifier::OneHand } else { modifier };
         Stage { song: song_at(&self.pool, self.seed, self.cleared), difficulty, modifier, life }
     }
+}
+
+fn endless_key(one_hand: bool) -> &'static str {
+    if one_hand { ENDLESS_ONE_HAND_KEY } else { ENDLESS_KEY }
 }
 
 impl FrontEnd {
@@ -141,7 +151,7 @@ impl FrontEnd {
         }
         // When the button was pressed is as good as dice.
         let seed = mix(self.t.to_bits());
-        self.endless = Some(EndlessRun { start: self.difficulty, cleared: 0, score: 0, max_combo: 0, new_best: false, over: false, pool, seed, hits: 0 });
+        self.endless = Some(EndlessRun { start: self.difficulty, one_hand: self.endless_one_hand, cleared: 0, score: 0, max_combo: 0, new_best: false, new_shell: false, over: false, pool, seed, hits: 0 });
         self.endless_stage(cmds);
     }
 
@@ -166,9 +176,11 @@ impl FrontEnd {
         let hits = score.perfect + score.great + score.good;
         self.profile.career.add(u64::from(hits.saturating_sub(run.hits)), if assist { 0 } else { run.max_combo });
         run.hits = hits;
-        let best = TourBest { songs: ENDLESS_KEY.into(), difficulty: run.start, cleared: run.cleared, score: run.score, assist };
+        let best = TourBest { songs: endless_key(run.one_hand).into(), difficulty: run.start, cleared: run.cleared, score: run.score, assist };
         if run.cleared > 0 {
+            let had = progress::shell_unlocked(&self.profile, SHELL_ENDLESS);
             run.new_best |= self.profile.record_tour(best);
+            run.new_shell |= !had && progress::shell_unlocked(&self.profile, SHELL_ENDLESS);
         }
     }
 
@@ -216,7 +228,7 @@ impl FrontEnd {
         let p = &self.profile;
         let pages = tour::tours(&self.songs).len() + 1;
         let pool = self.endless_pool();
-        let run = self.endless.as_ref().filter(|r| r.start == self.difficulty);
+        let run = self.endless.as_ref().filter(|r| (r.start, r.one_hand) == (self.difficulty, self.endless_one_hand));
         l.label(format!("{pages} / {pages}"), 0.0, 0.47, ui::SMALL_PX, Align::Centre, ui::DIM);
         l.label(format!("* {}", p.total_stars()), 0.76, 0.47, ui::SMALL_PX, Align::Right, ui::GOLD);
         l.label("ENDLESS", 0.0, 0.40, ui::HEAD_PX * 1.1, Align::Centre, [1.0, 1.0, 1.0]);
@@ -238,6 +250,9 @@ impl FrontEnd {
                 l.label(format!("{}{best}", r.score), 0.0, 0.006, ui::BODY_PX, Align::Centre, ui::GOLD);
                 l.icon(Icon::Chain, -0.08, -0.0765, ui::SMALL_PX, ui::DIM);
                 l.label(r.max_combo.to_string(), 0.0, -0.083, ui::SMALL_PX, Align::Left, ui::DIM);
+                if r.new_shell {
+                    l.label(format!("+ SHELL {}", SHELLS[SHELL_ENDLESS].0), 0.76, -0.083, ui::SMALL_PX, Align::Right, ui::GOLD);
+                }
             }
             None => l.icon(Icon::Endless, -4.5 * 0.022, 0.15, 0.022, ui::ACCENT),
         }
@@ -246,7 +261,7 @@ impl FrontEnd {
             let open = self.endless_open(&pool, d);
             let look = if d == self.difficulty { ButtonLook::Selected } else { ButtonLook::Normal };
             l.chip(Act::Diff(d), Rect::new(x, -0.20, 0.355, 0.09), Icon::Bars(i as u8 + 1), diff_label(d), open, look);
-            match p.tour_best(ENDLESS_KEY, d) {
+            match p.tour_best(endless_key(self.endless_one_hand), d) {
                 Some(b) => {
                     let aa = if b.assist { " AA" } else { "" };
                     l.label(format!("{}{aa}", b.cleared), x, -0.257, ui::SMALL_PX, Align::Centre, ui::GOLD);
@@ -257,6 +272,9 @@ impl FrontEnd {
             }
         }
         let can = self.endless_open(&pool, self.difficulty);
+        let (icon, name) = modifier_look(Modifier::OneHand);
+        let look = if self.endless_one_hand { ButtonLook::Selected } else { ButtonLook::Normal };
+        l.icon_button(Act::EndlessOneHand, Rect::new(-0.16, -0.445, 0.36, 0.08), icon, name, true, look);
         l.icon_button(Act::StartTour, Rect::new(0.545, -0.43, 0.47, 0.11), Icon::Play, "PLAY", can, ButtonLook::Primary);
         l.icon_button(Act::Back, Rect::new(-0.62, -0.445, 0.26, 0.08), Icon::Back, "BACK", true, ButtonLook::Normal);
         l

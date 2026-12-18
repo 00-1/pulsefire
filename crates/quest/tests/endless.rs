@@ -73,6 +73,31 @@ fn an_endless_run_carries_its_life_from_drop_to_drop_until_it_is_empty() {
     assert!(buf.iter().any(|v| v.abs() > 0.01), "silent page");
 }
 
+/// The same for one hand: the dominant one alone clears drops across a step
+/// of the ramp, and the run's best is kept apart.
+#[test]
+fn an_endless_run_for_one_hand_chains_drops_too() {
+    use pulsefire_core::modifier::Modifier;
+    let mut d = Driver::new(Profile::default());
+    d.idle(10);
+    d.press(Act::Tour);
+    d.press(Act::PrevTour);
+    d.press(Act::Diff(Difficulty::Easy));
+    d.press(Act::EndlessOneHand);
+    d.press(Act::StartTour);
+    d.idle(1);
+    let cleared = |d: &Driver| d.app.fe.endless_run().expect("endless run").cleared;
+    for n in 0..4u32 {
+        assert_eq!((d.screen(), cleared(&d)), (Screen::Playing, n));
+        assert_eq!(d.app.running().unwrap().0.modifier(), Modifier::OneHand, "drop {n}");
+        d.bot_until(S * 90, |d| cleared(d) > n);
+    }
+    let score = &d.app.running().unwrap().0.score;
+    assert_eq!((cleared(&d), score.miss, score.mine_hit), (4, 0, 0));
+    let best = &d.app.fe.profile.tours;
+    assert_eq!((best.len(), best[0].songs.as_str(), best[0].cleared), (1, pulsefire_game::profile::ENDLESS_ONE_HAND_KEY, 4));
+}
+
 /// Where the ramp stops two simulated players starting on Normal with the
 /// whole setlist open. Prints the numbers behind `menu::endless`'s ramp.
 #[test]

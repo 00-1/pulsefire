@@ -278,7 +278,12 @@ pub const ARENA_PURE: usize = 4;
 
 /// Target shell styles (GAME_DESIGN §7 cosmetic unlocks): name and total
 /// stars needed. Drawing only: hit volumes never change.
-pub const SHELLS: [(&str, u32); 3] = [("GEM", 0), ("HALO", 15), ("PRISM", 25)];
+/// The last one is earned in ENDLESS ([`SHELL_ENDLESS`]).
+pub const SHELLS: [(&str, u32); 4] = [("GEM", 0), ("HALO", 15), ("PRISM", 25), ("DIAMOND", u32::MAX)];
+/// Index of the shell that clearing [`SHELL_ENDLESS_DROPS`] drops in one
+/// ENDLESS run unlocks, whatever it started on.
+pub const SHELL_ENDLESS: usize = 3;
+pub const SHELL_ENDLESS_DROPS: u32 = 10;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
@@ -413,6 +418,8 @@ pub struct Daily {
 
 /// `TourBest::songs` of ENDLESS bests (`menu::endless`): not a song id.
 pub const ENDLESS_KEY: &str = "endless";
+/// The same for runs with 1 HAND.
+pub const ENDLESS_ONE_HAND_KEY: &str = "endless-1hand";
 
 /// Best run of a tour (`menu::tour`) on one difficulty.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -426,6 +433,13 @@ pub struct TourBest {
     pub score: u64,
     /// Played with aim assist.
     pub assist: bool,
+}
+
+impl TourBest {
+    /// A best of ENDLESS, not of a tour.
+    pub fn endless(&self) -> bool {
+        self.songs == ENDLESS_KEY || self.songs == ENDLESS_ONE_HAND_KEY
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
@@ -548,7 +562,9 @@ impl Profile {
             Some(o) => {
                 let better = match (o.assist, t.assist) {
                     (false, true) => false,
-                    (true, false) => t.cleared >= o.cleared,
+                    // A plain ENDLESS run that earns the shell counts even
+                    // behind a longer assisted one.
+                    (true, false) => t.cleared >= o.cleared || (t.endless() && t.cleared >= SHELL_ENDLESS_DROPS),
                     _ => (t.cleared, t.score) > (o.cleared, o.score),
                 };
                 if better {
@@ -587,8 +603,12 @@ impl Profile {
     }
 
     /// A tour was cleared to its last song, on any difficulty, without assist.
+    /// Most drops cleared in one ENDLESS run without aim assist.
+    pub fn endless_drops(&self) -> u32 {
+        self.tours.iter().filter(|t| t.endless() && !t.assist).map(|t| t.cleared).max().unwrap_or(0)
+    }
     pub fn tour_cleared(&self) -> bool {
-        self.tours.iter().any(|t| t.songs != ENDLESS_KEY && !t.assist && t.cleared as usize == t.songs.split(',').count())
+        self.tours.iter().any(|t| !t.endless() && !t.assist && t.cleared as usize == t.songs.split(',').count())
     }
 
     /// Modifier medals earned over every song and difficulty.

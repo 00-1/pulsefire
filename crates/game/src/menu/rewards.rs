@@ -3,7 +3,7 @@
 //! what they ask for.
 
 use super::*;
-use crate::profile::{ARENA_PURE, TRACER_MEDAL, TRACER_MEDAL_COUNT, TRACER_STREAK_DAYS};
+use crate::profile::{ARENA_PURE, SHELL_ENDLESS, SHELL_ENDLESS_DROPS, TRACER_MEDAL, TRACER_MEDAL_COUNT, TRACER_STREAK_DAYS};
 
 const W: f32 = 1.7;
 const COL_W: f32 = 0.54;
@@ -52,7 +52,14 @@ impl FrontEnd {
                     (name, Some(colour), progress::tracer_unlocked(p, i), need)
                 })
                 .collect(),
-            Key::Shell => SHELLS.iter().enumerate().map(|(i, &(name, n))| (name, None, progress::shell_unlocked(p, i), stars(n))).collect(),
+            Key::Shell => SHELLS
+                .iter()
+                .enumerate()
+                .map(|(i, &(name, n))| {
+                    let need = if i == SHELL_ENDLESS { (Some(Icon::Endless), SHELL_ENDLESS_DROPS.to_string()) } else { stars(n) };
+                    (name, None, progress::shell_unlocked(p, i), need)
+                })
+                .collect(),
             _ => ARENAS
                 .iter()
                 .enumerate()
@@ -132,7 +139,8 @@ impl FrontEnd {
             l.label(text, x + side + 0.02, 0.47, ui::SMALL_PX, Align::Left, ui::GOLD);
         }
         for (c, (k, name)) in [(Key::TracerColour, "TRACER"), (Key::Shell, "SHELL"), (Key::Arena, "ARENA")].into_iter().enumerate() {
-            let left = -0.81 + COL_W * c as f32;
+            // SHELL has no colours in front: that room goes behind it.
+            let left = -0.81 + COL_W * c as f32 - if k == Key::Shell { 0.03 } else { 0.0 };
             l.label(name, left + 0.045, 0.375, ui::SMALL_PX, Align::Left, ui::DIM);
             for (i, (name, colour, open, (icon, text))) in self.reward_rows(k).into_iter().enumerate() {
                 let y = ROW_Y - ROW_PITCH * i as f32;

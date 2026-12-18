@@ -132,12 +132,13 @@ impl Finale {
             let k = (age - n as f32 * ACCENT_SECS as f32) / 0.8;
             if (0.0..1.0).contains(&k) {
                 let (r, dim) = (0.6 + 4.4 * (1.0 - (1.0 - k) * (1.0 - k)), 1.0 - k);
-                let p = |i: u32| {
-                    let a = i as f32 / RING_SEGMENTS as f32 * std::f32::consts::TAU;
+                let p = |i: f32| {
+                    let a = i / RING_SEGMENTS as f32 * std::f32::consts::TAU;
                     [head[0] + r * a.cos(), word[1] + r * a.sin(), head[2] - RING_DIST]
                 };
                 for i in 0..RING_SEGMENTS {
-                    beam(scene, head, p(i), p(i + 1), RING_HALF_W, c, 0.8 * dim);
+                    // Overlap hides the strips' soft ends.
+                    beam(scene, head, p(i as f32 - 0.04), p(i as f32 + 1.04), RING_HALF_W, c, 0.8 * dim);
                 }
             }
         }

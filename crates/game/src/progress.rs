@@ -3,7 +3,7 @@
 
 use crate::aim::AimPlot;
 use pulsefire_core::modifier::Modifier;
-use crate::profile::{Key, Profile, Record, ARENAS, ARENA_PURE, SHELLS, TRACER_COLOURS, TRACER_MEDAL, TRACER_MEDAL_COUNT, TRACER_STREAK, TRACER_STREAK_DAYS, TRACER_TOUR};
+use crate::profile::{Key, Profile, Record, ARENAS, ARENA_PURE, SHELLS, SHELL_ENDLESS, SHELL_ENDLESS_DROPS, TRACER_COLOURS, TRACER_MEDAL, TRACER_MEDAL_COUNT, TRACER_STREAK, TRACER_STREAK_DAYS, TRACER_TOUR};
 use pulsefire_core::chart::{Chart, Difficulty, NoteKind, Shape};
 use pulsefire_core::score::{Grade, ScoreState};
 
@@ -220,6 +220,9 @@ pub fn tracer_unlocked(p: &Profile, i: usize) -> bool {
 }
 
 pub fn shell_unlocked(p: &Profile, i: usize) -> bool {
+    if i == SHELL_ENDLESS {
+        return p.endless_drops() >= SHELL_ENDLESS_DROPS;
+    }
     SHELLS.get(i).is_some_and(|s| p.total_stars() >= s.1)
 }
 

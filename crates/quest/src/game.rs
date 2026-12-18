@@ -491,7 +491,7 @@ pub struct View {
     /// Tutorial demonstration for this run (drawing and sound only).
     pub demo: Option<Demo>,
     /// Target shell style (`profile::SHELLS`): 0 gem, 1 gem + tumbling
-    /// halo, 2 spinning prism (cube). Drawing only.
+    /// halo, 2 spinning prism (cube), 3 upright crystal. Drawing only.
     pub shell: u8,
     /// Floor grid on (SETTINGS > FLOOR GRID).
     pub grid: bool,
@@ -1746,6 +1746,9 @@ pub fn shell_scene(scene: &mut Scene, shell: u8, p: [f32; 3], size: f32, t: f32,
     match shell {
         // PRISM: a cube about the gem's visual size (corner 1.1 r).
         2 => scene.push(MeshId::Cube, p, [size * 1.3; 3], spin, c),
+        // DIAMOND: a tall crystal turning about its upright axis, so it never
+        // points sideways like a left or right mark or leans like a mine.
+        3 => scene.push(MeshId::Spike, p, [size, size * 1.35, size], math::quat_axis_angle([0.0, 1.0, 0.0], t * 1.6 + id), c),
         _ => scene.push(MeshId::Gem, p, [size; 3], spin, c),
     }
     if shell == 1 {
