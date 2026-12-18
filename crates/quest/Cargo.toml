@@ -14,18 +14,28 @@ publish = false
 name = "pulsefire"
 crate-type = ["cdylib", "rlib"]
 
+[features]
+# Desktop harness: build the Vulkan renderer on Linux (lavapipe in CI) and
+# the `screenshot` binary that renders gameplay frames to PNG.
+desktop = []
+
+[[bin]]
+name = "screenshot"
+path = "src/bin/screenshot.rs"
+required-features = ["desktop"]
+
 [dependencies]
 pulsefire-core = { path = "../core" }
 pulsefire-audio = { path = "../audio" }
+ash = { version = "0.38", default-features = false, features = ["loaded", "std"] }
+log = "0.4"
 
 [target.'cfg(target_os = "android")'.dependencies]
 ndk = { version = "0.9", features = ["audio", "api-level-28"] }
 libc = "0.2"
 android-activity = { version = "0.6", features = ["native-activity"] }
 android_logger = "0.15"
-log = "0.4"
 openxr = { version = "0.23", default-features = false, features = ["loaded"] }
-ash = { version = "0.38", default-features = false, features = ["loaded", "std"] }
 
 [profile.release]
 debug = 1

@@ -21,6 +21,26 @@ jobs:
       - name: Unit tests (pure modules, Linux)
         run: cargo test --manifest-path crates/quest/Cargo.toml
 
+  screenshots:
+    # Real renderer (render.rs) on Mesa lavapipe: catches pipeline/shader/
+    # validation errors and shows what the scene looks like without a headset.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: crates/quest }
+      - name: Install lavapipe and glslc
+        run: sudo apt-get update -q && sudo apt-get install -y -q mesa-vulkan-drivers libvulkan1 glslc
+      - name: Render gameplay frames
+        working-directory: crates/quest
+        run: cargo run --release --features desktop --bin screenshot -- ../../screens
+      - uses: actions/upload-artifact@v4
+        with:
+          name: quest-screenshots
+          path: screens/*.png
+          retention-days: 30
+
   apk:
     runs-on: ubuntu-latest
     steps:

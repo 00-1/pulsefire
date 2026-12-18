@@ -1,0 +1,376 @@
+//! Headless screenshots of real gameplay frames through the Quest renderer.
+//!
+//! Runs `pulsefire::render::Renderer` (the same code the APK uses) on any
+//! Vulkan 1.1 device with multiview — in CI that is Mesa's lavapipe — and
+//! writes side-by-side stereo PNGs. Usage: `screenshot <out-dir>`.
+
+use std::path::{Path, PathBuf};
+
+use ash::vk;
+use pulsefire::game::{HandPose, Play, Scene};
+use pulsefire::math;
+use pulsefire::render::{Renderer, VIEW_COUNT};
+use pulsefire_audio::song::{find, Song};
+use pulsefire_core::chart::{Difficulty, Hand, NoteKind};
+use pulsefire_core::judge::TargetState;
+
+const RATE: u32 = 48_000;
+const EYE: u32 = 960;
+const FORMAT: vk::Format = vk::Format::R8G8B8A8_SRGB;
+const CLEAR: [f32; 4] = [0.004, 0.006, 0.020, 1.0];
+const HEAD: [f32; 3] = [0.0, 1.6, 0.0];
+
+fn main() {
+    let out = PathBuf::from(std::env::args().nth(1).unwrap_or_else(|| "screens".into()));
+    std::fs::create_dir_all(&out).expect("create output dir");
+    unsafe { run(&out) }
+}
+
+struct Gpu {
+    instance: ash::Instance,
+    device: ash::Device,
+    pdev: vk::PhysicalDevice,
+    queue: vk::Queue,
+    pool: vk::CommandPool,
+    mem: vk::PhysicalDeviceMemoryProperties,
+}
+
+unsafe fn run(out: &Path) {
+    let entry = ash::Entry::load().expect("libvulkan");
+    let app = vk::ApplicationInfo::default().api_version(vk::make_api_version(0, 1, 1, 0));
+    let instance = entry
+        .create_instance(&vk::InstanceCreateInfo::default().application_info(&app), None)
+        .expect("vkCreateInstance");
+    let pdev = instance.enumerate_physical_devices().expect("devices")[0];
+    let props = instance.get_physical_device_properties(pdev);
+    let name = std::ffi::CStr::from_ptr(props.device_name.as_ptr()).to_string_lossy().into_owned();
+    println!("device: {name}");
+    let qfi = instance
+        .get_physical_device_queue_family_properties(pdev)
+        .iter()
+        .position(|q| q.queue_flags.contains(vk::QueueFlags::GRAPHICS))
+        .expect("graphics queue") as u32;
+    let mut mv = vk::PhysicalDeviceMultiviewFeatures { multiview: vk::TRUE, ..Default::default() };
+    let device = instance
+        .create_device(
+            pdev,
+            &vk::DeviceCreateInfo::default()
+                .queue_create_infos(&[vk::DeviceQueueCreateInfo::default().queue_family_index(qfi).queue_priorities(&[1.0])])
+                .push_next(&mut mv),
+            None,
+        )
+        .expect("vkCreateDevice");
+    let queue = device.get_device_queue(qfi, 0);
+    let pool = device
+        .create_command_pool(&vk::CommandPoolCreateInfo::default().queue_family_index(qfi), None)
+        .expect("pool");
+    let mem = instance.get_physical_device_memory_properties(pdev);
+    let gpu = Gpu { instance, device, pdev, queue, pool, mem };
+
+    let mut renderer = Renderer::new(&gpu.instance, &gpu.device, gpu.pdev, FORMAT, 1).expect("renderer");
+    let extent = vk::Extent2D { width: EYE, height: EYE };
+    let (image, image_mem) = make_image(&gpu, extent);
+    let targets = renderer.make_targets(&[image], extent).expect("targets");
+
+    let song = Song::generate(find("first-light").expect("first-light"));
+    for diff in [Difficulty::Normal, Difficulty::Expert] {
+        let chart = song.chart(diff);
+        for (label, shots) in shots_for(&chart) {
+            let mut play = Play::new(&chart, RATE, HEAD);
+            let frame = render_frame(&mut play, &shots);
+            let mut scene = Scene::default();
+            let t = frame as f64 / f64::from(RATE);
+            let beat = chart.tempo.beat_at_seconds(t);
+            let hands = hands_for(&play, frame);
+            play.build_scene(frame, t, beat, &hands, &mut scene);
+
+            let cmd = gpu
+                .device
+                .allocate_command_buffers(&vk::CommandBufferAllocateInfo::default().command_pool(gpu.pool).command_buffer_count(1))
+                .expect("cmd")[0];
+            gpu.device.begin_command_buffer(cmd, &vk::CommandBufferBeginInfo::default()).expect("begin");
+            renderer.record(cmd, 0, &targets, 0, &scene, &eyes(), CLEAR);
+            let (buf, buf_mem, bytes) = readback(&gpu, cmd, image, extent);
+            gpu.device.end_command_buffer(cmd).expect("end");
+            gpu.device
+                .queue_submit(gpu.queue, &[vk::SubmitInfo::default().command_buffers(&[cmd])], vk::Fence::null())
+                .expect("submit");
+            gpu.device.device_wait_idle().expect("idle");
+
+            let ptr = gpu.device.map_memory(buf_mem, 0, bytes, vk::MemoryMapFlags::empty()).expect("map") as *const u8;
+            let data = std::slice::from_raw_parts(ptr, bytes as usize);
+            let path = out.join(format!("{}-{}.png", diff.name().to_lowercase(), label));
+            write_stereo_png(&path, data, EYE);
+            gpu.device.unmap_memory(buf_mem);
+            gpu.device.destroy_buffer(buf, None);
+            gpu.device.free_memory(buf_mem, None);
+            gpu.device.free_command_buffers(gpu.pool, &[cmd]);
+            println!(
+                "{}: frame {frame} instances {} score {} combo {}",
+                path.display(),
+                renderer.last_instances,
+                play.score.score,
+                play.score.combo
+            );
+            assert!(renderer.last_instances > 100, "scene unexpectedly empty");
+        }
+    }
+    renderer.destroy_targets(targets);
+    renderer.destroy();
+    gpu.device.destroy_image(image, None);
+    gpu.device.free_memory(image_mem, None);
+    gpu.device.destroy_command_pool(gpu.pool, None);
+    gpu.device.destroy_device(None);
+    gpu.instance.destroy_instance(None);
+}
+
+/// Scenario name -> number of leading notes to shoot perfectly before the
+/// captured frame (0 = pure approach view).
+fn shots_for(chart: &pulsefire_core::Chart) -> Vec<(&'static str, usize)> {
+    let n = chart.notes.len();
+    vec![("approach", 0), ("combo", (n / 3).max(1)), ("late", (2 * n / 3).max(1))]
+}
+
+/// Shoot the first `count` notes perfectly; return the frame to capture
+/// (40 ms after the last shot so the hit burst and tracer are visible), or a
+/// frame just before the first note for the approach view.
+fn render_frame(play: &mut Play, count: usize) -> i64 {
+    let mut cues = Vec::new();
+    let targets = play.judge.targets().to_vec();
+    if count == 0 {
+        return targets[0].frame - (RATE as i64) / 4;
+    }
+    let mut last = 0;
+    let mut shot = 0;
+    for (i, tg) in targets.iter().enumerate() {
+        if shot >= count {
+            break;
+        }
+        if tg.kind == NoteKind::Mine {
+            continue;
+        }
+        let hand = if tg.kind == NoteKind::Right { Hand::Right } else { Hand::Left };
+        let pose = aim(play, i, tg.frame, hand);
+        let t = tg.frame as f64 / f64::from(RATE);
+        play.update(tg.frame - 1, t, &mut cues);
+        play.shoot(tg.frame, hand, pose, t, &mut cues);
+        play.update(tg.frame, t, &mut cues);
+        last = tg.frame;
+        shot += 1;
+    }
+    let frame = last + (RATE as i64) * 40 / 1000;
+    play.update(frame, frame as f64 / f64::from(RATE), &mut cues);
+    frame
+}
+
+fn hand_origin(hand: Hand) -> [f32; 3] {
+    match hand {
+        Hand::Left => [-0.22, 1.25, -0.35],
+        Hand::Right => [0.22, 1.25, -0.35],
+    }
+}
+
+fn aim(play: &Play, i: usize, frame: i64, hand: Hand) -> HandPose {
+    let o = hand_origin(hand);
+    let tg = play.judge.targets()[i];
+    let c = play.judge.position(&tg, frame);
+    HandPose { pos: o, rot: math::quat_look([c.x - o[0], c.y - o[1], c.z - o[2]]), valid: true }
+}
+
+/// Hands pointing at the next pending target (or straight ahead).
+fn hands_for(play: &Play, frame: i64) -> [HandPose; 2] {
+    let next = play
+        .judge
+        .visible_range(frame)
+        .find(|&i| play.judge.state(i) == TargetState::Pending && play.judge.targets()[i].kind != NoteKind::Mine);
+    [Hand::Left, Hand::Right].map(|h| match next {
+        Some(i) => aim(play, i, frame, h),
+        None => HandPose { pos: hand_origin(h), rot: math::quat_look([0.0, -0.1, -1.0]), valid: true },
+    })
+}
+
+/// Stereo views: eyes 64 mm apart, Quest-3-like asymmetric field of view.
+fn eyes() -> [math::Mat4; 2] {
+    let d = |x: f32| x.to_radians();
+    let ipd = 0.064;
+    [(-1.0f32, d(-52.0), d(42.0)), (1.0, d(-42.0), d(52.0))].map(|(side, l, r)| {
+        let proj = math::projection(l, r, d(44.0), d(-50.0));
+        let pos = [HEAD[0] + side * ipd / 2.0, HEAD[1], HEAD[2]];
+        math::mul(&proj, &math::view(math::QUAT_ID, pos))
+    })
+}
+
+unsafe fn find_mem(gpu: &Gpu, bits: u32, flags: vk::MemoryPropertyFlags) -> u32 {
+    (0..gpu.mem.memory_type_count)
+        .find(|&i| bits & (1 << i) != 0 && gpu.mem.memory_types[i as usize].property_flags.contains(flags))
+        .expect("memory type")
+}
+
+unsafe fn make_image(gpu: &Gpu, e: vk::Extent2D) -> (vk::Image, vk::DeviceMemory) {
+    let image = gpu
+        .device
+        .create_image(
+            &vk::ImageCreateInfo::default()
+                .image_type(vk::ImageType::TYPE_2D)
+                .format(FORMAT)
+                .extent(vk::Extent3D { width: e.width, height: e.height, depth: 1 })
+                .mip_levels(1)
+                .array_layers(VIEW_COUNT)
+                .samples(vk::SampleCountFlags::TYPE_1)
+                .tiling(vk::ImageTiling::OPTIMAL)
+                .usage(vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::TRANSFER_SRC),
+            None,
+        )
+        .expect("image");
+    let req = gpu.device.get_image_memory_requirements(image);
+    let mem = gpu
+        .device
+        .allocate_memory(
+            &vk::MemoryAllocateInfo::default()
+                .allocation_size(req.size)
+                .memory_type_index(find_mem(gpu, req.memory_type_bits, vk::MemoryPropertyFlags::DEVICE_LOCAL)),
+            None,
+        )
+        .expect("image memory");
+    gpu.device.bind_image_memory(image, mem, 0).expect("bind");
+    (image, mem)
+}
+
+/// Record a copy of both layers into a host-visible buffer.
+unsafe fn readback(gpu: &Gpu, cmd: vk::CommandBuffer, image: vk::Image, e: vk::Extent2D) -> (vk::Buffer, vk::DeviceMemory, u64) {
+    let bytes = u64::from(e.width) * u64::from(e.height) * 4 * u64::from(VIEW_COUNT);
+    let buf = gpu
+        .device
+        .create_buffer(&vk::BufferCreateInfo::default().size(bytes).usage(vk::BufferUsageFlags::TRANSFER_DST), None)
+        .expect("buffer");
+    let req = gpu.device.get_buffer_memory_requirements(buf);
+    let mem = gpu
+        .device
+        .allocate_memory(
+            &vk::MemoryAllocateInfo::default().allocation_size(req.size).memory_type_index(find_mem(
+                gpu,
+                req.memory_type_bits,
+                vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT,
+            )),
+            None,
+        )
+        .expect("buffer memory");
+    gpu.device.bind_buffer_memory(buf, mem, 0).expect("bind buffer");
+    let range = vk::ImageSubresourceRange {
+        aspect_mask: vk::ImageAspectFlags::COLOR,
+        base_mip_level: 0,
+        level_count: 1,
+        base_array_layer: 0,
+        layer_count: VIEW_COUNT,
+    };
+    gpu.device.cmd_pipeline_barrier(
+        cmd,
+        vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT,
+        vk::PipelineStageFlags::TRANSFER,
+        vk::DependencyFlags::empty(),
+        &[],
+        &[],
+        &[vk::ImageMemoryBarrier::default()
+            .src_access_mask(vk::AccessFlags::COLOR_ATTACHMENT_WRITE)
+            .dst_access_mask(vk::AccessFlags::TRANSFER_READ)
+            .old_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+            .new_layout(vk::ImageLayout::TRANSFER_SRC_OPTIMAL)
+            .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+            .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+            .image(image)
+            .subresource_range(range)],
+    );
+    gpu.device.cmd_copy_image_to_buffer(
+        cmd,
+        image,
+        vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+        buf,
+        &[vk::BufferImageCopy {
+            buffer_offset: 0,
+            buffer_row_length: 0,
+            buffer_image_height: 0,
+            image_subresource: vk::ImageSubresourceLayers {
+                aspect_mask: vk::ImageAspectFlags::COLOR,
+                mip_level: 0,
+                base_array_layer: 0,
+                layer_count: VIEW_COUNT,
+            },
+            image_offset: vk::Offset3D::default(),
+            image_extent: vk::Extent3D { width: e.width, height: e.height, depth: 1 },
+        }],
+    );
+    gpu.device.cmd_pipeline_barrier(
+        cmd,
+        vk::PipelineStageFlags::TRANSFER,
+        vk::PipelineStageFlags::HOST,
+        vk::DependencyFlags::empty(),
+        &[vk::MemoryBarrier::default().src_access_mask(vk::AccessFlags::TRANSFER_WRITE).dst_access_mask(vk::AccessFlags::HOST_READ)],
+        &[],
+        &[],
+    );
+    (buf, mem, bytes)
+}
+
+/// Write the two eye layers side by side as an RGB PNG (stored deflate
+/// blocks: no compression dependency).
+fn write_stereo_png(path: &Path, rgba: &[u8], eye: u32) {
+    let (w, h) = (eye * 2, eye);
+    let layer = (eye * eye * 4) as usize;
+    let mut raw = Vec::with_capacity(((w * 3 + 1) * h) as usize);
+    for y in 0..eye as usize {
+        raw.push(0u8);
+        for l in 0..2 {
+            let row = &rgba[l * layer + y * eye as usize * 4..][..eye as usize * 4];
+            for px in row.chunks_exact(4) {
+                raw.extend_from_slice(&px[..3]);
+            }
+        }
+    }
+    let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+    let mut ihdr = Vec::new();
+    ihdr.extend_from_slice(&w.to_be_bytes());
+    ihdr.extend_from_slice(&h.to_be_bytes());
+    ihdr.extend_from_slice(&[8, 2, 0, 0, 0]);
+    chunk(&mut png, b"IHDR", &ihdr);
+    let mut z = vec![0x78, 0x01];
+    for (i, block) in raw.chunks(65_535).enumerate() {
+        let last = (i + 1) * 65_535 >= raw.len();
+        z.push(u8::from(last));
+        z.extend_from_slice(&(block.len() as u16).to_le_bytes());
+        z.extend_from_slice(&(!(block.len() as u16)).to_le_bytes());
+        z.extend_from_slice(block);
+    }
+    z.extend_from_slice(&adler32(&raw).to_be_bytes());
+    chunk(&mut png, b"IDAT", &z);
+    chunk(&mut png, b"IEND", &[]);
+    std::fs::write(path, png).expect("write png");
+}
+
+fn chunk(out: &mut Vec<u8>, ty: &[u8; 4], data: &[u8]) {
+    out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+    let start = out.len();
+    out.extend_from_slice(ty);
+    out.extend_from_slice(data);
+    let crc = crc32(&out[start..]);
+    out.extend_from_slice(&crc.to_be_bytes());
+}
+
+fn crc32(data: &[u8]) -> u32 {
+    let mut c = 0xFFFF_FFFFu32;
+    for &b in data {
+        c ^= u32::from(b);
+        for _ in 0..8 {
+            c = if c & 1 != 0 { 0xEDB8_8320 ^ (c >> 1) } else { c >> 1 };
+        }
+    }
+    !c
+}
+
+fn adler32(data: &[u8]) -> u32 {
+    let (mut a, mut b) = (1u32, 0u32);
+    for &x in data {
+        a = (a + u32::from(x)) % 65_521;
+        b = (b + a) % 65_521;
+    }
+    (b << 16) | a
+}

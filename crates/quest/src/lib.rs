@@ -15,8 +15,8 @@ pub mod trigger;
 
 #[cfg(target_os = "android")]
 mod audio_out;
-#[cfg(target_os = "android")]
-mod render;
+#[cfg(any(target_os = "android", feature = "desktop"))]
+pub mod render;
 #[cfg(target_os = "android")]
 mod xr_app;
 

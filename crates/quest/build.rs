@@ -1,6 +1,6 @@
 //! Compiles GLSL shaders to SPIR-V for Android builds using the NDK's glslc
 //! (falls back to glslc / glslangValidator on PATH). Host builds (Linux unit
-//! tests) skip this: the renderer is Android-only.
+//! tests) skip this unless the `desktop` feature builds the renderer.
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -8,7 +8,8 @@ use std::process::Command;
 fn main() {
     println!("cargo:rerun-if-changed=shaders");
     println!("cargo:rerun-if-env-changed=ANDROID_NDK_HOME");
-    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("android") {
+    let android = std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android");
+    if !android && std::env::var_os("CARGO_FEATURE_DESKTOP").is_none() {
         return;
     }
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
