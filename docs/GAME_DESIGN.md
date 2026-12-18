@@ -372,7 +372,8 @@ All feedback is launched from the shot or judgement event in the same tick. SFX 
 
 * On a hit (Good or better) or a stray near-miss within 1.5 × radius, displace the visual shell along the impact vector by 0.06 m.
 * Use a spring with ω = 60 rad/s and ζ = 0.75. It settles within 5% in about 85 ms, under the 100 ms gap between 16ths at 150 BPM.
-* Stacked displacement is capped at 0.12 m. The spring is integrated by elapsed time with a fixed 1 ms substep, so 90 and 120 Hz match.
+* Stacked displacement is capped at 0.12 m. As implemented, each knock uses the spring's closed-form release response evaluated at display time (no integrator), so 72, 90 and 120 Hz draw the same shell position; a Linux test checks 90 vs 120 Hz.
+* As implemented, the knock comes from any shot whose ray passes within 1.5 × radius of a live target (only the nearest along the ray), pushed along the shot and away from the ray. Hit targets shatter, so the visible wobble is on near-misses and early shots. Reduce motion turns it off.
 * The **hit volume never moves**.
 * Timbre randomisation is seeded by note ID, while onsets stay fixed.
 
