@@ -196,6 +196,24 @@ fn main() {
     s.shot("15-pause-new-audio", Some(Act::Calibrate));
     s.click(Act::Calibrate);
     s.shot("16-calibrate-intro-route", None);
+    // Section practice: DROP 1 at X0.90 on song select, then paused in it.
+    for _ in 0..6 {
+        match s.fe.screen() {
+            Screen::SongSelect => break,
+            Screen::Title => s.click(Act::Play),
+            _ => s.click(Act::Back),
+        }
+    }
+    let song = s.fe.selected_song();
+    let drop = s.fe.sections(song).iter().position(|x| x.label == "DROP 1").expect("a DROP 1");
+    for _ in 0..=drop {
+        s.click(Act::Section);
+    }
+    s.click(Act::Tempo);
+    s.shot("17-song-select-section", Some(Act::Start));
+    s.click(Act::Start);
+    s.fe.pause(&mut s.cmds);
+    s.shot("18-pause-section", Some(Act::Resume));
 }
 
 /// Deterministic, roughly normal hit errors (frames at 48 kHz) for the
