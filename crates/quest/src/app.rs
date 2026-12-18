@@ -1019,7 +1019,12 @@ mod tests {
         assert_eq!(rig.app.screen(), Screen::Playing);
         assert!(rig.app.run.is_none(), "practice track not prepared: nothing to play yet");
         assert_eq!(rig.app.bank.queued()[0], songbank::PRACTICE, "the requested song is built next");
-        let ring = |rig: &Rig| rig.scene.lists[MeshId::Cube as usize].iter().filter(|i| (i.pos[2] + 3.0).abs() < 1e-4).count();
+        // A scrolling floor line can also cross z = -3. Count only dots on the ring.
+        let ring = |rig: &Rig| {
+            rig.scene.lists[MeshId::Cube as usize].iter().filter(|i| {
+                (i.pos[2] + 3.0).abs() < 1e-4 && (i.pos[0].hypot(i.pos[1] - 1.6) - 0.12).abs() < 1e-4
+            }).count()
+        };
         assert_eq!(ring(&rig), 8, "loading ring drawn while waiting");
         for _ in 0..30 {
             rig.step(&[], None, false);
