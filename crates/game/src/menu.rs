@@ -179,11 +179,33 @@ pub struct FrontEnd {
     chart_stats: Vec<Option<[ChartStats; 4]>>,
     /// Screen a replay returns to.
     replay_return: Screen,
+    /// Screen calibration returns to (song select when started from pause).
+    cal_return: Screen,
     /// The audio output changed to one with no stored offsets.
     route_prompt: bool,
     rate: u32,
     t: f64,
 }
+
+/// Short name of an audio output for menus.
+pub fn route_label(r: AudioRoute) -> &'static str {
+    match r {
+        AudioRoute::BuiltIn => "SPEAKER",
+        AudioRoute::Wired => "WIRED",
+        AudioRoute::Bluetooth => "BT",
+        AudioRoute::Usb => "USB",
+        AudioRoute::Other => "AUDIO",
+    }
+}
+
+/// Calibration intro demo: square centre and its frame (x, y, w, h).
+const INTRO_SQUARE_Y: f32 = 0.21;
+const INTRO_FRAME: [(f32, f32, f32, f32); 4] = [
+    (0.0, INTRO_SQUARE_Y + 0.08, 0.17, 0.01),
+    (0.0, INTRO_SQUARE_Y - 0.08, 0.17, 0.01),
+    (-0.08, INTRO_SQUARE_Y, 0.01, 0.17),
+    (0.08, INTRO_SQUARE_Y, 0.01, 0.17),
+];
 
 fn hand_of(i: usize) -> Hand {
     if i == 0 {
@@ -283,6 +305,7 @@ impl FrontEnd {
             saved_replays: Vec::new(),
             chart_stats: vec![None; n_songs],
             replay_return: Screen::Results,
+            cal_return: Screen::Title,
             route_prompt: false,
             rate: 48_000,
             t: 0.0,
@@ -788,7 +811,8 @@ impl FrontEnd {
                     self.settings_dirty = false;
                     cmds.push(Command::SaveProfile);
                 }
-                self.go(Screen::Title, cmds);
+                let to = if self.screen == Screen::Calibrate { self.cal_return } else { Screen::Title };
+                self.go(to, cmds);
             }
             Act::Resume => {
                 cmds.push(Command::Resume);
@@ -815,6 +839,14 @@ impl FrontEnd {
                 }
             }
             Act::Calibrate => {
+                // From pause (new audio mid-song): end the run, calibrate,
+                // then go back to song select with the same song.
+                self.cal_return = if self.screen == Screen::Paused {
+                    cmds.push(Command::QuitSong);
+                    Screen::SongSelect
+                } else {
+                    Screen::Title
+                };
                 self.cal = Some(Calibration::new(self.rate));
                 self.settings_dirty = false;
                 cmds.push(Command::Preview(None));
@@ -1067,7 +1099,15 @@ impl FrontEnd {
         l.button(Act::Resume, Rect::new(0.0, 0.05, 0.5, 0.12), "RESUME", true, ButtonLook::Primary);
         l.button(Act::Restart, Rect::new(0.0, -0.11, 0.5, 0.1), "RESTART", true, ButtonLook::Normal);
         l.button(Act::QuitSong, Rect::new(0.0, -0.24, 0.5, 0.1), "QUIT SONG", true, ButtonLook::Normal);
-        l.label("RESUME REWINDS 2 BEATS", 0.0, -0.32, ui::SMALL_PX, Align::Centre, ui::DIM);
+        if self.route_prompt() {
+            // Audio output changed mid-song to one without offsets: offer
+            // calibration in a column right of the menu (ends the run).
+            l.w = 1.5;
+            l.label("NEW AUDIO", 0.49, 0.10, ui::SMALL_PX, Align::Centre, ui::WARN);
+            l.label(self.profile.route.map_or("?", route_label), 0.49, 0.03, ui::SMALL_PX, Align::Centre, ui::TEXT);
+            l.button(Act::Calibrate, Rect::new(0.49, -0.11, 0.46, 0.1), "CALIBRATE", true, ButtonLook::Selected);
+        }
+        l.label("RESUME -2 BEATS", 0.0, -0.32, ui::SMALL_PX, Align::Centre, ui::DIM);
         l
     }
 
@@ -1172,28 +1212,41 @@ impl FrontEnd {
             }
         };
         let s = &self.profile.settings;
+        // Which output these offsets belong to (top right).
+        if let Some(route) = self.profile.route {
+            l.label(route_label(route), 0.66, -0.41, ui::SMALL_PX, Align::Right, if self.route_prompt { ui::WARN } else { ui::DIM });
+        }
+        // Intros show the step as a demonstration (see `build`): a square
+        // lit on the beat, then a trigger blink. Words: one label each.
+        let demo = |l: &mut Layout<Act>, verb: &str| {
+            for (x, y, w, h) in INTRO_FRAME {
+                l.fill(Rect::new(x, y, w, h), ui::DIM, 0.8);
+            }
+            l.label(format!("{verb} > TRIGGER"), 0.0, 0.02, ui::BODY_PX, Align::Centre, ui::TEXT);
+        };
         match &c.step {
             Step::Intro(Stimulus::Click) => {
-                head(&mut l, "CALIBRATE 1/3: AUDIO");
-                lines(&mut l, &["PULL A TRIGGER ON", "EVERY CLICK YOU HEAR.", "24 CLICKS, STEADY RHYTHM."]);
-                l.label(format!("INPUT OFFSET NOW {:+} MS", s.get(Key::InputOffset)), 0.0, -0.02, ui::SMALL_PX, Align::Centre, ui::DIM);
-                l.button(Act::CalStart, Rect::new(0.0, -0.16, 0.5, 0.11), "START", true, ButtonLook::Primary);
-                l.button(Act::Back, Rect::new(0.0, -0.32, 0.36, 0.08), "BACK", true, ButtonLook::Normal);
+                head(&mut l, "1/3  AUDIO");
+                demo(&mut l, "CLICK");
+                l.label(format!("INPUT {:+} MS", s.get(Key::InputOffset)), 0.0, -0.06, ui::SMALL_PX, Align::Centre, ui::DIM);
+                l.button(Act::CalStart, Rect::new(0.0, -0.18, 0.5, 0.11), "START", true, ButtonLook::Primary);
+                l.button(Act::Back, Rect::new(0.0, -0.33, 0.36, 0.08), "BACK", true, ButtonLook::Normal);
             }
             Step::Intro(Stimulus::Flash) => {
-                head(&mut l, "CALIBRATE 2/3: VISUAL");
-                lines(&mut l, &["NO SOUND THIS TIME.", "PULL A TRIGGER EXACTLY", "WHEN THE SQUARE FLASHES."]);
-                l.button(Act::CalStart, Rect::new(0.0, -0.10, 0.5, 0.11), "START", true, ButtonLook::Primary);
-                l.button(Act::CalSkip, Rect::new(0.0, -0.25, 0.36, 0.08), "SKIP", true, ButtonLook::Normal);
+                head(&mut l, "2/3  VISUAL");
+                demo(&mut l, "FLASH");
+                l.label("NO SOUND", 0.0, -0.06, ui::SMALL_PX, Align::Centre, ui::DIM);
+                l.button(Act::CalStart, Rect::new(0.0, -0.18, 0.5, 0.11), "START", true, ButtonLook::Primary);
+                l.button(Act::CalSkip, Rect::new(0.0, -0.33, 0.36, 0.08), "SKIP", true, ButtonLook::Normal);
             }
             Step::Running(sess) => {
                 let audio = sess.stimulus == Stimulus::Click;
-                head(&mut l, if audio { "TAP ON EACH CLICK" } else { "TAP ON EACH FLASH" });
+                head(&mut l, if audio { "CLICK > TRIGGER" } else { "FLASH > TRIGGER" });
                 // Square target frame; its centre is drawn live in `build`.
                 for (x, y, w, h) in [(0.0, 0.17, 0.26, 0.012), (0.0, -0.07, 0.26, 0.012), (-0.124, 0.05, 0.012, 0.25), (0.124, 0.05, 0.012, 0.25)] {
                     l.fill(Rect::new(x, y, w, h), ui::DIM, 0.8);
                 }
-                l.label("B / Y TO CANCEL", 0.0, -0.36, ui::SMALL_PX, Align::Centre, ui::DIM);
+                l.label("B/Y BACK", 0.0, -0.36, ui::SMALL_PX, Align::Centre, ui::DIM);
             }
             Step::Review(stim, res) => {
                 let audio = *stim == Stimulus::Click;
@@ -1240,8 +1293,8 @@ impl FrontEnd {
                 }
             }
             Step::VerifyIntro => {
-                head(&mut l, "CALIBRATE 3/3: CHECK");
-                lines(&mut l, &["SHOOT 8 TARGETS", "ON THE CLICKS."]);
+                head(&mut l, "3/3  CHECK");
+                lines(&mut l, &["SHOOT X8"]);
                 l.button(Act::CalStart, Rect::new(0.0, -0.06, 0.5, 0.11), "START", true, ButtonLook::Primary);
                 l.button(Act::CalSkip, Rect::new(0.0, -0.21, 0.36, 0.08), "SKIP", true, ButtonLook::Normal);
             }
@@ -1281,9 +1334,8 @@ impl FrontEnd {
             }
             Step::Done => {
                 head(&mut l, "CALIBRATED");
-                l.label(format!("INPUT OFFSET  {:+} MS", s.get(Key::InputOffset)), 0.0, 0.22, ui::BODY_PX, Align::Centre, ui::TEXT);
-                l.label(format!("VISUAL OFFSET {:+} MS", s.get(Key::VisualOffset)), 0.0, 0.14, ui::BODY_PX, Align::Centre, ui::TEXT);
-                l.label("FINE-TUNE ANY TIME IN SETTINGS", 0.0, 0.03, ui::SMALL_PX, Align::Centre, ui::DIM);
+                l.label(format!("INPUT  {:+} MS", s.get(Key::InputOffset)), 0.0, 0.22, ui::BODY_PX, Align::Centre, ui::TEXT);
+                l.label(format!("VISUAL {:+} MS", s.get(Key::VisualOffset)), 0.0, 0.14, ui::BODY_PX, Align::Centre, ui::TEXT);
                 l.button(Act::CalDone, Rect::new(0.0, -0.15, 0.5, 0.11), "DONE", true, ButtonLook::Primary);
             }
         }
@@ -1308,6 +1360,22 @@ impl FrontEnd {
         };
         ui::render(&self.pose, &self.layout, state, out);
         if let (Screen::Calibrate, Some(c)) = (self.screen, &self.cal) {
+            if let Step::Intro(stim) = &c.step {
+                // Demonstration on the 100 BPM tap tempo: the square lights,
+                // then a trigger blink (the player's part) just after it.
+                let beat = 60.0 / f64::from(pulsefire_core::calibration::TAP_BPM);
+                let ph = (self.t % beat) / beat;
+                let lit = (1.0 - ph / 0.25).max(0.0) as f32;
+                let base = if *stim == Stimulus::Click { ui::ACCENT } else { [1.0, 1.0, 1.0] };
+                let colour = [0.06 + (base[0] - 0.06) * lit, 0.07 + (base[1] - 0.07) * lit, 0.10 + (base[2] - 0.10) * lit, 1.0];
+                let p = self.pose.to_world(pulsefire_core::geom::v3(0.0, INTRO_SQUARE_Y, 0.012));
+                out.push(Quad { pos: [p.x, p.y, p.z], size: [0.12, 0.12, 0.004], rot: self.pose.quat(), colour });
+                // Trigger pip right of the frame blinks 40-140 ms after the beat.
+                let on = (0.04..0.14).contains(&(ph * beat));
+                let pc = if on { ui::GOLD } else { [0.15, 0.15, 0.18] };
+                let q = self.pose.to_world(pulsefire_core::geom::v3(0.16, INTRO_SQUARE_Y, 0.012));
+                out.push(Quad { pos: [q.x, q.y, q.z], size: [0.035, 0.035, 0.004], rot: self.pose.quat(), colour: [pc[0], pc[1], pc[2], 1.0] });
+            }
             if let Step::Running(sess) = &c.step {
                 let blink = (self.t - c.last_tap_t) < 0.08;
                 let lit = c.flash_lit();
@@ -1726,6 +1794,85 @@ mod tests {
         d.fe.set_audio_route(Some(AudioRoute::Bluetooth), &mut d.cmds);
         assert_eq!(d.fe.profile.settings.get(Key::InputOffset), 120);
         assert!(!d.fe.route_prompt());
+    }
+
+    #[test]
+    fn new_audio_mid_song_pauses_with_a_calibrate_prompt() {
+        let mut d = Driver::new();
+        d.fe.set_calibration_enabled(true, 48_000);
+        d.fe.set_audio_route(Some(AudioRoute::BuiltIn), &mut d.cmds);
+        d.click(Act::Play);
+        let song = d.fe.selected_song();
+        d.click(Act::Start);
+        // Known route: the pause screen has no prompt.
+        d.fe.pause(&mut d.cmds);
+        d.frame(MenuInput::default());
+        assert!(d.fe.layout().find(Act::Calibrate).is_none());
+        d.click(Act::Resume);
+        // Headphones plugged mid-song: the host pauses, then reports the route.
+        d.fe.pause(&mut d.cmds);
+        d.fe.set_audio_route(Some(AudioRoute::Wired), &mut d.cmds);
+        d.frame(MenuInput::default());
+        let l = d.fe.layout();
+        assert!(l.labels.iter().any(|l| l.text == "NEW AUDIO") && l.labels.iter().any(|l| l.text == "WIRED"));
+        assert_no_collisions(l, "pause + new audio");
+        let b = &l.buttons[l.find(Act::Calibrate).expect("CALIBRATE on pause")];
+        assert!(b.rect.x - b.rect.hw >= l.buttons[l.find(Act::Resume).unwrap()].rect.hw, "right of the menu column");
+        assert!(b.rect.x + b.rect.hw <= l.w / 2.0);
+        // RESUME stays the default; CALIBRATE ends the run and calibrates.
+        assert_eq!(l.buttons[d.fe.default_focus().unwrap()].act, Act::Resume);
+        d.take();
+        d.click(Act::Calibrate);
+        assert_eq!(d.fe.screen(), Screen::Calibrate);
+        assert!(d.take().contains(&Command::QuitSong));
+        // The calibration screens name the route.
+        d.frame(MenuInput::default());
+        assert!(d.fe.layout().labels.iter().any(|l| l.text == "WIRED" && l.colour == ui::WARN));
+        d.click(Act::CalStart);
+        run_step(&mut d, 40, 3);
+        d.click(Act::CalAccept);
+        d.click(Act::CalSkip);
+        d.click(Act::CalSkip);
+        assert!(!d.fe.route_prompt());
+        assert_eq!(d.fe.profile.route_offsets(AudioRoute::Wired).map(|o| o.0), Some(40));
+        // DONE goes back to song select on the same song.
+        d.click(Act::CalDone);
+        assert_eq!(d.fe.screen(), Screen::SongSelect);
+        assert_eq!(d.fe.selected_song(), song);
+        // From the title, calibration still returns to the title.
+        d.click(Act::Back);
+        d.click(Act::Calibrate);
+        d.click(Act::Back);
+        assert_eq!(d.fe.screen(), Screen::Title);
+    }
+
+    #[test]
+    fn calibration_intros_are_demonstrations_not_prose() {
+        let mut d = Driver::new();
+        d.fe.set_calibration_enabled(true, 48_000);
+        d.click(Act::Calibrate);
+        for step in 0..2 {
+            d.frame(MenuInput::default());
+            let l = d.fe.layout();
+            assert_no_collisions(l, "calibration intro");
+            assert!(l.labels.iter().all(|l| l.text.split_whitespace().count() <= 3), "{:?}", l.labels.iter().map(|l| &l.text).collect::<Vec<_>>());
+            assert!(l.labels.iter().any(|l| l.text.ends_with("> TRIGGER")));
+            // The demo square lights on the beat and goes dark between beats.
+            let lum = |d: &mut Driver, t: f64| {
+                d.fe.t = t;
+                let mut out = Vec::new();
+                d.fe.build(&mut out);
+                out.iter().filter(|q| (q.size[0] - 0.12).abs() < 1e-6).map(|q| q.colour[0] + q.colour[1] + q.colour[2]).next().unwrap()
+            };
+            let on = lum(&mut d, 0.005);
+            let off = lum(&mut d, 0.3);
+            assert!(on > 1.8 && off < 0.5, "step {step}: lit {on}, dark {off}");
+            if step == 0 {
+                d.click(Act::CalStart);
+                run_step(&mut d, 10, 2);
+                d.click(Act::CalAccept);
+            }
+        }
     }
 
     #[test]
