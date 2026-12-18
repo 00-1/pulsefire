@@ -181,8 +181,11 @@ fn pct(bp: u32) -> String {
     format!("{}.{:02}%", bp / 100, bp % 100)
 }
 
+const HIST_EARLY: [f32; 3] = [0.25, 0.75, 1.0];
+const HIST_LATE: [f32; 3] = [1.0, 0.48, 0.16];
+
 /// Early/late histogram in `area`: one bar per 10 ms bin, early (cyan) on
-/// the left, late (amber) on the right, the centre bin gold, a tick at zero
+/// the left, late (orange) on the right, the centre bin white, a tick at zero
 /// and `E` / `L` beside the ends. Bars scale to the fullest bin; empty bins
 /// leave a faint stub so the axis reads.
 fn results_histogram<A: Copy + PartialEq>(l: &mut Layout<A>, hist: &[u16; progress::HIST_BINS], area: Rect) {
@@ -198,14 +201,14 @@ fn results_histogram<A: Copy + PartialEq>(l: &mut Layout<A>, hist: &[u16; progre
         let x = area.x - area.hw + pitch * (i as f32 + 0.5);
         let h = (2.0 * area.hh * f32::from(c) / f32::from(max)).max(0.004);
         let colour = match i.cmp(&mid) {
-            std::cmp::Ordering::Less => [0.25, 0.80, 1.0],
-            std::cmp::Ordering::Equal => ui::GOLD,
-            std::cmp::Ordering::Greater => [1.0, 0.62, 0.22],
+            std::cmp::Ordering::Less => HIST_EARLY,
+            std::cmp::Ordering::Equal => ui::TEXT,
+            std::cmp::Ordering::Greater => HIST_LATE,
         };
         let lit = if c == 0 { 0.25 } else { 1.0 };
         l.fill(Rect::new(x, base + h * 0.5, pitch * 0.72, h), [colour[0] * lit, colour[1] * lit, colour[2] * lit], lit);
     }
-    l.fill(Rect::new(area.x, base - 0.008, 0.004, 0.012), ui::TEXT, 1.0);
+    l.fill(Rect::new(area.x, base - 0.009, 0.005, 0.014), ui::TEXT, 1.0);
     l.fill(Rect::new(area.x, base - 0.002, 2.0 * area.hw, 0.002), ui::DIM, 0.4);
     // Letters beside the axis ends, sitting on the baseline.
     let label_y = base + 7.0 * ui::SMALL_PX;
@@ -806,10 +809,9 @@ impl FrontEnd {
             let look = if d == self.difficulty { ButtonLook::Selected } else { ButtonLook::Normal };
             l.button(Act::Diff(d), Rect::new(x, -0.06, 0.30, 0.09), diff_label(d), open, look);
             if let Some(st) = self.chart_stats(self.song).map(|a| a[d as usize]) {
-                // Notes per second above the chip; the chosen chart also shows its note count.
-                let text = if d == self.difficulty { format!("{}  {:.1}/S", st.notes, st.nps) } else { format!("{:.1}/S", st.nps) };
+                // Notes per second above the chip, brighter for the chosen one.
                 let col = if d == self.difficulty { ui::TEXT } else { ui::DIM };
-                l.label(text, x, 0.033, ui::SMALL_PX, Align::Centre, col);
+                l.label(format!("{:.1}/S", st.nps), x, 0.033, ui::SMALL_PX, Align::Centre, col);
             }
             match p.record(s.id, d) {
                 Some(r) if r.plays > 0 => {
@@ -882,10 +884,10 @@ impl FrontEnd {
             let stars = progress::stars_for(r.grade, r.no_fail);
             for i in 0..3u8 {
                 let c = if i < stars { ui::GOLD } else { [0.18, 0.18, 0.22] };
-                l.label("*", -0.57 + 0.12 * f32::from(i), 0.06, ui::HEAD_PX, Align::Centre, c);
+                l.label("*", -0.57 + 0.12 * f32::from(i), 0.04, ui::HEAD_PX, Align::Centre, c);
             }
         } else {
-            l.label("FAILED", -0.45, 0.06, ui::HEAD_PX, Align::Centre, ui::WARN);
+            l.label("FAILED", -0.45, 0.04, ui::HEAD_PX, Align::Centre, ui::WARN);
         }
         let x = -0.20;
         l.label("SCORE", x, 0.43, ui::SMALL_PX, Align::Left, ui::DIM);
@@ -906,7 +908,7 @@ impl FrontEnd {
         l.label(format!("PERFECT {pf}  GREAT {gr}"), x, 0.02, ui::SMALL_PX, Align::Left, ui::TEXT);
         l.label(format!("GOOD {gd}  MISS {ms}"), x, -0.03, ui::SMALL_PX, Align::Left, ui::TEXT);
         l.label(format!("MINES HIT {mh}  STRAYS {st}"), x, -0.08, ui::SMALL_PX, Align::Left, ui::DIM);
-        results_histogram(&mut l, &r.hist, Rect::new(-0.49, -0.10, 0.42, 0.10));
+        results_histogram(&mut l, &r.hist, Rect::new(-0.49, -0.11, 0.42, 0.09));
         if let Some((mean, sd)) = r.timing_ms {
             let side = if mean >= 0.5 { "LATE" } else if mean <= -0.5 { "EARLY" } else { "" };
             l.label(format!("AVG {mean:+.0} MS {side}  SD {sd:.0}"), x, -0.13, ui::SMALL_PX, Align::Left, ui::DIM);
@@ -1495,10 +1497,12 @@ mod tests {
         d.frame(MenuInput::default());
         let l = d.fe.layout();
         let dens: Vec<&str> = l.labels.iter().filter(|l| l.text.ends_with("/S")).map(|l| l.text.as_str()).collect();
-        assert_eq!(dens, ["1.2/S", "296  1.9/S", "3.6/S", "5.4/S"], "selected chart (Normal) also shows its note count");
+        assert_eq!(dens, ["1.2/S", "1.9/S", "3.6/S", "5.4/S"]);
+        let lit: Vec<&str> = l.labels.iter().filter(|l| l.text.ends_with("/S") && l.colour == ui::TEXT).map(|l| l.text.as_str()).collect();
+        assert_eq!(lit, ["1.9/S"], "the chosen difficulty (Normal) is brighter");
         assert_no_collisions(l, "song select");
         d.click(Act::Diff(Difficulty::Hard));
-        assert!(d.fe.layout().labels.iter().any(|l| l.text == "540  3.6/S"));
+        assert!(d.fe.layout().labels.iter().any(|l| l.text == "3.6/S" && l.colour == ui::TEXT));
 
         // Results: a bar per 10 ms bin, coloured early / centre / late.
         let mut r = run(song, Difficulty::Normal, Grade::A, 50_000, false);
@@ -1512,7 +1516,8 @@ mod tests {
         assert_eq!(l.fills.len(), progress::HIST_BINS + 2, "bars + zero tick + axis");
         let tallest = l.fills.iter().take(progress::HIST_BINS).map(|f| f.0.hh).fold(0.0, f32::max);
         assert_eq!(l.fills[progress::HIST_BINS / 2].0.hh, tallest);
-        assert_eq!(l.fills[progress::HIST_BINS / 2].1, ui::GOLD);
+        assert_eq!(l.fills[progress::HIST_BINS / 2].1, ui::TEXT);
+        assert_eq!((l.fills[1].1, l.fills[progress::HIST_BINS - 1].1), (HIST_EARLY, HIST_LATE), "lit bins");
         assert!(l.fills[0].0.x < l.fills[progress::HIST_BINS - 1].0.x, "early on the left");
         assert_no_collisions(l, "results");
         d.fe.set_replay_available(true);
