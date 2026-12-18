@@ -1106,7 +1106,7 @@ impl FrontEnd {
             } else {
                 format!("SET INPUT OFFSET {h:+} MS")
             };
-            l.button(Act::ApplyOffset, Rect::new(0.0, -0.40, 1.24, 0.07), text, !self.offset_applied, ButtonLook::Normal);
+            l.button(Act::ApplyOffset, Rect::new(0.0, -0.417, 1.24, 0.06), text, !self.offset_applied, ButtonLook::Normal);
         }
         if self.replay_ready {
             l.button(Act::Retry, Rect::new(-0.56, -0.51, 0.42, 0.1), "RETRY", true, ButtonLook::Normal);
