@@ -172,6 +172,7 @@ pub fn run(app: AndroidApp) -> Res<()> {
     exts.fb_display_refresh_rate = avail.fb_display_refresh_rate;
     exts.khr_convert_timespec_time = avail.khr_convert_timespec_time;
     exts.ext_performance_settings = avail.ext_performance_settings;
+    exts.khr_android_thread_settings = avail.khr_android_thread_settings;
     // Fixed foveation (docs/research/claude5-20261218-foveation.md): all four
     // or none; the Vulkan device feature is checked later.
     let fov_exts = avail.fb_swapchain_update_state && avail.fb_foveation && avail.fb_foveation_configuration && avail.fb_foveation_vulkan;
@@ -493,6 +494,7 @@ unsafe fn run_vulkan(
                                 set_refresh_rate(&session, game.fe.profile.settings.get(Key::RefreshRate) as f32);
                             }
                             set_perf_levels(instance, &session);
+                            set_thread_roles(instance, &session);
                         }
                         SessionAction::End => {
                             session.end().map_err(xe("session end"))?;
@@ -1044,6 +1046,31 @@ fn set_perf_levels(instance: &xr::Instance, session: &xr::Session<xr::Vulkan>) {
             (ext.perf_settings_set_performance_level)(session.as_raw(), domain, xr::sys::PerfSettingsLevelEXT::SUSTAINED_HIGH)
         };
         log::info!("perf level {name} sustained-high: {r:?}");
+    }
+}
+
+/// Tell the runtime which thread is frame-critical
+/// (XR_KHR_android_thread_settings, the OpenXR successor of VrApi's
+/// `vrapi_SetPerfThread`): this one XR thread simulates, judges and submits
+/// every frame, so it is both the application main and the renderer main
+/// thread. Meta's runtime uses the roles to place and prioritise threads
+/// (renderer last, as Meta's sample framework does). Workers (song bank,
+/// saves, replay loads) stay unclassified; the AAudio callback has its own
+/// real-time priority. Failures are logged and play goes on.
+fn set_thread_roles(instance: &xr::Instance, session: &xr::Session<xr::Vulkan>) {
+    let Some(ext) = instance.exts().khr_android_thread_settings.as_ref() else {
+        log::info!("XR_KHR_android_thread_settings unavailable");
+        return;
+    };
+    // SAFETY: gettid has no preconditions.
+    let tid = unsafe { libc::gettid() } as u32;
+    for (name, role) in [
+        ("app main", xr::sys::AndroidThreadTypeKHR::APPLICATION_MAIN),
+        ("renderer main", xr::sys::AndroidThreadTypeKHR::RENDERER_MAIN),
+    ] {
+        // SAFETY: valid session handle; extension enabled at instance creation; tid is this thread.
+        let r = unsafe { (ext.set_android_application_thread)(session.as_raw(), role, tid) };
+        log::info!("thread {tid} {name}: {r:?}");
     }
 }
 
