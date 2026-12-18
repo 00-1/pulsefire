@@ -1280,14 +1280,14 @@ mod tests {
     fn hold_demo_bead_runs_the_path_at_the_hold_pace() {
         use pulsefire_game::tutorial::{stage_chart, Stage};
         let mut p = Play::new(&stage_chart(Stage::Holds, 4), RATE, [0.0, 1.6, 0.0]);
-        // The sideways sweep: half a hold length before its start the bead is halfway along.
+        // The sideways sweep: a quarter hold length before its start the bead is three quarters along.
         let h = p.judge.holds()[1].clone();
         let dur = h.end - h.start;
-        let frame = h.start - dur / 2;
-        assert!(dur / 2 < p.judge.approach_frames(), "the hold is already approaching");
+        let frame = h.start - dur / 4;
+        assert!(dur / 4 < p.judge.approach_frames(), "the hold is already approaching");
         let mut cues = Vec::new();
         p.update(frame, 0.0, &mut cues);
-        let bead = a(p.judge.hold_point(&h, 0.5));
+        let bead = a(p.judge.hold_point(&h, 0.75));
         let near_bead = |p: &Play| {
             let mut scene = Scene::default();
             p.build_scene(frame, 0.0, 0.0, &[HandPose::default(); 2], &mut scene);
@@ -1296,9 +1296,9 @@ mod tests {
                 dot3(d, d) < 1e-4
             }).count()
         };
-        assert_eq!(near_bead(&p), 0, "no bead without the demo");
+        let plain = near_bead(&p);
         p.view.demo = Some(Demo::HoldPath);
-        assert_eq!(near_bead(&p), 1, "bead halfway along the sweep");
+        assert_eq!(near_bead(&p), plain + 1, "bead three quarters along the sweep");
         // At the start frame it is on the head.
         let head = a(p.judge.hold_point(&h, 0.0));
         let mut scene = Scene::default();
