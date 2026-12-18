@@ -2,7 +2,6 @@
 ## Todo
 - [ ] Owner on headset: SETTINGS INPUT OFFSET +80 ms, REFRESH 120, play a hold-heavy Hard chart and deliberately aim off a hold: it must break (before the fix the aim queue starved and holds never broke by aim at large offsets). Then pause twice quickly after RESUME: the song must restart from the same beat both times.
 - [ ] Owner on headset: watch a saved best (REPLAY): is the grey gaze ring (where you looked) useful or noise; does it stay behind targets?
-- [ ] Design call (GAME_DESIGN §10): the resume is "beat start − 4 beats of music" with no count-in clicks; the GDD asks for beat start − 2 beats plus a 4-beat count-in with clicks and a shrinking ring. Either implement the clicks/ring or update the GDD.
 - [ ] Quest watch: feed recorded inputs in frame order (a buffered release recorded after a later aim sample could break a hold only in the watch; see docs/reviews/claude-w6-20261218-1430.md).
 - [ ] Owner design call: Expert burst pips are 0.24 m at 7 m (1.96 deg) and Hard pips 0.29 m. The steady-human bot (0.8 deg aim spread) misses about 3-5% of Expert pips and about 1% of Hard pips (CI bot-gate log). Keep (Expert is meant to demand precision) or raise PIP_RADIUS_SCALE (0.8) on Expert. Check on headset how small Expert pips feel.
 - [ ] Human bot realism: add hold-onset reaction (the hand starts moving ~150 ms after the head, then catches up) and per-player aim bias, and run 3 seeds. Then tighten the gate's Hard/Expert floors from the measured spread.
@@ -39,6 +38,7 @@
 - [ ] Owner on headset (lifecycle): during a song press Home, then return; open the system menu with the trigger held, then close it; take the headset off mid-song for 10 s, then put it back on. Each time the song should be on the pause menu (never auto-resumed), with no shot fired on return. Send the `session state` logcat lines for each.
 - [ ] Owner on headset (audio faults): force a stall if possible (or unplug/replug a USB-C DAC repeatedly mid-song): the pause screen should say AUDIO LOST; after giving up it says NO AUDIO, and RETRY should bring sound back (logcat `audio retry`). Say whether RETRY ever fails to recover.
 ## In progress
+- [ ] Claude worker 3 (2026-12-18) — Resume/start count-in: sample-accurate metronome clicks on the 4 count-in beats (mixer) and a shrinking ring that lands on the re-entry beat; GDD §7 pause text updated to match.
 - [ ] Claude worker 1 2026-12-18 — Count-in clicks + shrinking ring (GAME_DESIGN §10) on song start and resume.
 - [ ] Astra 2026-12-18 14:20 review of Quest timing, lifecycle, practice and CI.
 ## Done
