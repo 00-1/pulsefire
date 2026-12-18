@@ -130,7 +130,7 @@ fn app_screens(cam: &mut Camera, out: &Path) {
         d.idle(1);
         waited += 1;
     }
-    d.idle(S);
+    grade_landed(&mut d, S);
     cam.app(&d, out, "app-results-failed", Screen::Results);
 
     // Retry with the perfect bot to a clear (stars, histogram, REPLAY).
@@ -141,7 +141,7 @@ fn app_screens(cam: &mut Camera, out: &Path) {
     }
     let (r, _) = d.app.fe.result().expect("result");
     println!("cleared run: {frames} frames, counts {:?}, max combo {}, full combo {}, acc {}", r.counts, r.max_combo, r.full_combo, r.acc_bp);
-    d.idle(S);
+    grade_landed(&mut d, S);
     cam.app(&d, out, "app-results-clear", Screen::Results);
 
     d.press(Act::WatchReplay);
@@ -605,4 +605,16 @@ fn adler32(data: &[u8]) -> u32 {
         b = (b + a) % 65_521;
     }
     (b << 16) | a
+}
+
+/// Idle until the results grade has slammed in and settled (it waits for the
+/// outro loop's next downbeat, up to a bar), so captures show the grade.
+fn grade_landed(d: &mut Driver, fps: usize) {
+    for _ in 0..fps * 6 {
+        if d.app.fe.grade_scale().is_some_and(|s| s < 1.1) {
+            break;
+        }
+        d.idle(1);
+    }
+    d.idle(fps / 4);
 }
