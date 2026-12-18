@@ -25,6 +25,7 @@
 ## In progress
 - [ ] Claude worker 1 (2026-12-18 15:30) — Quest screenshot harness frames for title/song select/results/settings/calibration/pause (drive `App` through the real renderer). Touches bin/screenshot.rs (+ small test hooks in app.rs).
 - [ ] Astra (2026-12-18 13:00) — Research and implement exact eight-bar Drop loops for song previews.
+- [ ] Claude worker 2 (2026-12-18) — Replay ghost hands: `.pfr` v3 pose track (both hands every 20 ms, quantised), interpolated ghost blasters/lasers while watching. Touches core/replay.rs, quest game.rs/app.rs.
 - [ ] Claude worker 6 (2026-12-18 15:15) — Calibration step 3 (8 Pulse targets from `calibration::verify_chart`, mean error, 2 ms nudge) and per-audio-route offsets (`RouteOffsets`) with a route-change prompt. Touches game/calib.rs, the calibrate screens in game/menu.rs, profile route offsets, quest audio route detection.
 ## Done
 - [x] Claude worker 1 (2026-12-18) — Replays: best run per chart saved as `replays/<song>-<diff>.pfr` (atomic, per-file ordered, off the XR thread); REPLAY on results (last run) and on song select (saved best of the selected chart); watch feeds the recorded inputs through a fresh `Play` on the audio clock (bit-exact outcomes), any trigger/B/menu stops. CI-verified only.
