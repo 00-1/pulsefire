@@ -107,8 +107,12 @@ const MAX_KICKS: usize = 32;
 const RECOIL_M: f32 = 0.025;
 /// Live one-shot effects (miss ghosts, judgement marks, shock rings).
 const MAX_FX: usize = 24;
-/// Aim samples buffered per hand while they wait `late_grace` (90 Hz: ~5).
-const AIM_QUEUE: usize = 16;
+/// Aim samples buffered per hand. Samples are stamped at the display frame
+/// minus the visual offset and drained at the poll frame minus the input
+/// offset and `late_grace`, so the queue spans display lead + input offset
+/// - visual offset + 50 ms: up to ~350 ms (+150 / -100 ms offsets), 42 polls
+/// at 120 Hz.
+const AIM_QUEUE: usize = 64;
 
 /// Held-trigger aim rays per hand with the song frame they were sampled at,
 /// oldest first. Fixed size: never allocates on the XR thread.
@@ -131,7 +135,8 @@ impl AimQueue {
             self.len = 0;
         }
         if self.len == AIM_QUEUE {
-            self.buf.copy_within(1.., 0);
+            // Full: replace the newest sample. Dropping the oldest would drop
+            // the next one due every poll, and none would ever be judged.
             self.len -= 1;
         }
         self.buf[self.len] = (frame, ray);
@@ -1335,6 +1340,36 @@ mod tests {
     use pulsefire_core::chart::Difficulty;
 
     const RATE: u32 = 48_000;
+
+    #[test]
+    fn aim_queue_keeps_draining_when_the_offsets_exceed_its_span() {
+        let ray = |x: f32| Ray { origin: Vec3 { x, y: 0.0, z: 0.0 }, dir: Vec3 { x: 0.0, y: 0.0, z: -1.0 } };
+        // Worst case: 350 ms between stamp and drain at 120 Hz (400 frames a poll).
+        let (step, lag) = (400i64, 350 * 48);
+        let mut q = AimQueue::default();
+        let mut out = Vec::new();
+        for k in 0..300i64 {
+            q.push(k * step, ray(k as f32));
+            q.drain_to(k * step - lag, Hand::Left, &mut out);
+        }
+        assert!(q.len <= AIM_QUEUE);
+        let frames: Vec<i64> = out.iter().map(|i| i.frame).collect();
+        // Every sample due by the end was judged, in order.
+        let due = (0..300i64).filter(|k| k * step <= 299 * step - lag).count();
+        assert_eq!(frames.len(), due, "{} of {due}", frames.len());
+        assert!(frames.windows(2).all(|w| w[0] < w[1]));
+        // Past capacity (4x the span): still flowing, newest replaced.
+        let mut q = AimQueue::default();
+        out.clear();
+        for k in 0..1000i64 {
+            q.push(k * step, ray(k as f32));
+            q.drain_to(k * step - 4 * AIM_QUEUE as i64 * step, Hand::Left, &mut out);
+        }
+        // 64 slots over a 256-poll span: about one sample in four, never none.
+        assert!(out.len() > 100, "{}", out.len());
+        assert!(out.windows(2).all(|w| w[0].frame < w[1].frame));
+        assert_eq!(out[0].frame, 0, "the oldest sample is judged");
+    }
 
     #[test]
     fn gaze_point_lies_on_the_shell_along_the_head_forward() {

@@ -252,8 +252,17 @@ pub fn record_result(p: &mut Profile, songs: &[SongInfo], r: &RunResult) -> Prog
             // Stars and FC are monotonic: the best of every attempt counts.
             old.stars = old.stars.max(stars);
             old.full_combo |= r.full_combo && !r.no_fail;
-            // A cleared run without No-Fail beats an NF best whatever its score.
-            let better = (r.score > old.score && (!r.no_fail || old.no_fail)) || (old.no_fail && !r.no_fail && r.cleared());
+            // A clear without No-Fail outranks failed and NF runs whatever
+            // their score (a failed run keeps the points it scored before
+            // failing: it must not replace a clear, its grade or its
+            // replay, nor re-lock Expert). Otherwise the higher score wins,
+            // but an NF run never replaces a record played without it.
+            let real = |cleared: bool, nf: bool| cleared && !nf;
+            let better = match (real(r.cleared(), r.no_fail), real(old.grade != Grade::F, old.no_fail)) {
+                (true, false) => true,
+                (false, true) => false,
+                _ => r.score > old.score && (!r.no_fail || old.no_fail),
+            };
             if better {
                 new_best = true;
                 old.chart_hash = r.chart_hash;
@@ -359,6 +368,36 @@ pub(crate) mod tests {
         assert!(c.expert_unlocked);
         assert_eq!(c.tracers_unlocked, vec![1]);
         assert_eq!(p.seen_unlocks, vec!["lantern-drift".to_string()]);
+    }
+
+    #[test]
+    fn a_failed_run_never_replaces_a_clear_and_a_clear_replaces_a_failed_best() {
+        let songs = songs();
+        let mut p = Profile::default();
+        // Hard cleared at C opens Expert.
+        assert!(record_result(&mut p, &songs, &run(1, Difficulty::Hard, Grade::C, 450_000, false)).expert_unlocked);
+        // A later attempt scores more before failing late: the clear stays, Expert stays open.
+        let f = record_result(&mut p, &songs, &run(1, Difficulty::Hard, Grade::F, 600_000, false));
+        assert!(!f.new_best);
+        let r = p.record("glasswork", Difficulty::Hard).unwrap();
+        assert_eq!((r.score, r.grade, r.plays), (450_000, Grade::C, 2));
+        assert!(difficulty_unlocked(&p, &songs[1], Difficulty::Expert));
+        // A higher-scoring clear still replaces it.
+        assert!(record_result(&mut p, &songs, &run(1, Difficulty::Hard, Grade::B, 500_000, false)).new_best);
+
+        // First attempt fails with a high score; a lower-scoring clear replaces it and opens Expert.
+        let mut p = Profile::default();
+        assert!(record_result(&mut p, &songs, &run(2, Difficulty::Hard, Grade::F, 600_000, false)).new_best);
+        assert!(!difficulty_unlocked(&p, &songs[2], Difficulty::Expert));
+        let c = record_result(&mut p, &songs, &run(2, Difficulty::Hard, Grade::C, 500_000, false));
+        assert!(c.new_best && c.expert_unlocked);
+        assert_eq!(p.record("ember-relay", Difficulty::Hard).unwrap().grade, Grade::C);
+        // Among failed runs the higher score is the best.
+        let mut p = Profile::default();
+        record_result(&mut p, &songs, &run(2, Difficulty::Hard, Grade::F, 100_000, false));
+        assert!(record_result(&mut p, &songs, &run(2, Difficulty::Hard, Grade::F, 200_000, false)).new_best);
+        // An NF run never replaces a non-NF record, even a failed one.
+        assert!(!record_result(&mut p, &songs, &run(2, Difficulty::Hard, Grade::S, 900_000, true)).new_best);
     }
 
     #[test]
