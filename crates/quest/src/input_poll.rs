@@ -8,9 +8,8 @@
 //! which judges them exactly as before (edge times, not poll times).
 //!
 //! Whether the Quest runtime refreshes button state between frames is not
-//! documented (docs/research/claude-w1-20261218-input-sync.md). The log line
-//! says: presses first seen at every phase of the frame = fresh; all in one
-//! phase = latched, and the extra syncs gain nothing.
+//! documented. Compare press phases with poll coverage and edge->sync
+//! timings (docs/research/astra-20261218-2000.md).
 //!
 //! This module is the pure part: per-hand gates and edge queues behind a
 //! mutex the thread never holds across a runtime call.
@@ -93,7 +92,8 @@ pub struct Report {
     pub syncs: u32,
     pub sync_us_max: u32,
     pub sync_us_sum: u64,
-    /// Presses per eighth of the frame they were first seen in, all session.
+    /// Live syncs and observed presses per eighth of a frame, all session.
+    pub polls: [u32; PHASES],
     pub phase: [u32; PHASES],
 }
 
@@ -152,6 +152,12 @@ impl Shared {
         if epoch != self.epoch || !self.cfg.live {
             return;
         }
+        let phase = (self.period_ns > 0).then(|| {
+            let p = (synced_ns - self.frame_ns).rem_euclid(self.period_ns);
+            let bin = ((p * PHASES as i64) / self.period_ns) as usize;
+            self.report.polls[bin] += 1;
+            bin
+        });
         let sync_xr = self.cfg.xr_to_mono.map(|o| synced_ns - o);
         let mut stick = [0.0f32; 2];
         for (h, r) in raw.iter().enumerate() {
@@ -169,9 +175,8 @@ impl Shared {
                 if hand.events.len() < MAX_EVENTS {
                     hand.events.push_back(Event::Press(Press { edge, seen_ns: synced_ns, clicked }));
                 }
-                if self.period_ns > 0 {
-                    let p = (synced_ns - self.frame_ns).rem_euclid(self.period_ns);
-                    self.report.phase[((p * PHASES as i64) / self.period_ns) as usize] += 1;
+                if let Some(bin) = phase {
+                    self.report.phase[bin] += 1;
                 }
             }
             if let Some(edge) = e.release {
@@ -220,7 +225,7 @@ impl Shared {
     /// Sync counters since the last call; the phase counts accumulate.
     pub fn report(&mut self) -> Report {
         let r = self.report;
-        self.report = Report { phase: r.phase, ..Report::default() };
+        self.report = Report { polls: r.polls, phase: r.phase, ..Report::default() };
         r
     }
 }
@@ -229,8 +234,8 @@ impl Report {
     pub fn log_line(&self, period_ms: u64) -> String {
         let mean = self.sync_us_sum / u64::from(self.syncs.max(1));
         format!(
-            "input poll {period_ms} ms: syncs {} sync mean {mean} max {} us | presses by frame phase {:?}",
-            self.syncs, self.sync_us_max, self.phase
+            "input poll {period_ms} ms: syncs {} sync mean {mean} max {} us | presses by frame phase {:?} | polls {:?}",
+            self.syncs, self.sync_us_max, self.phase, self.polls
         )
     }
 }
@@ -364,5 +369,20 @@ mod tests {
         assert_eq!(r.phase, [0, 0, 0, 0, 0, 1, 0, 0]);
         assert_eq!((r.syncs, r.sync_us_max, r.sync_us_sum), (3, 70, 150));
         assert_eq!((s.report().syncs, s.report().phase), (0, r.phase));
+    }
+
+    #[test]
+    fn four_ms_polls_can_sample_only_two_phases() {
+        let mut s = armed();
+        let (_, e) = s.start();
+        for i in 1..=4 {
+            let t = (1000 + 4 * i) * MS;
+            let hand = edge(i % 2 == 1, t - MS)[0];
+            s.apply(e, [hand; 2], t, 20, |_| true);
+        }
+        let r = s.report();
+        assert_eq!(r.polls, [3, 0, 0, 0, 2, 0, 0, 0]);
+        assert_eq!(r.phase, [0, 0, 0, 0, 4, 0, 0, 0]);
+        assert_eq!(s.report().polls, r.polls);
     }
 }

@@ -21,7 +21,4 @@ The frame loop syncs once, right after the frame wait. A press then waits 0-11 m
 - In a running song a press clicks from that thread at once. The hit sound, haptics and judgement still come from the next frame.
 - The thread logs `input poll 4 ms: syncs N sync mean M max K us | presses by frame phase [8 bins]` every second. The `edge->sync` field of the `perf` line then measures press to poll.
 
-## Reading the result
-- **Presses spread over all eight phases and `edge->sync` p50 near half the poll period:** state is fresh. Make polling the default, and consider judging on that thread too, so that the hit sound gains as well.
-- **Presses in one or two phases:** state is latched per frame. Remove the thread.
-- If `edge->sync` stays near its frame-loop value although phases spread, `lastChangeTime` includes a fixed transport delay. Compare p99 minus p50 instead.
+See the [updated measurement protocol](astra-20261218-2000.md). Phase spread alone cannot establish freshness.
