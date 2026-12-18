@@ -797,7 +797,10 @@ pub struct ShapeRules {
     pub twin_spread: u8,
     /// Fastest a moving hold's cursor may sweep, degrees per second (on the
     /// standing grid, 12 degrees per cell), so it stays trackable: a hand
-    /// trailing it by `TUBE_RADIUS / speed` leaves the tube.
+    /// trailing it by `TUBE_RADIUS / speed` leaves the tube. Hard is 32
+    /// (3.9 m/s on the 7 m shell): at 40, Glasswork and Lantern Drift Hard
+    /// had 4.7-4.8 m/s holds, faster than any Expert chart, and the bot
+    /// gate's slow reactor (200 ms onset, 60 ms trail) broke one of them.
     pub max_hold_dps: f32,
 }
 
@@ -811,7 +814,7 @@ impl ShapeRules {
         match d {
             Difficulty::Easy => ShapeRules { max_holds: 4, hold_chance: 0.6, max_pips: 0, steps: &[], burst_chance: 0.0, max_twins: 0, twin_chance: 0.0, twin_spread: 1, max_hold_dps: 0.0 },
             Difficulty::Normal => ShapeRules { max_holds: 8, hold_chance: 0.5, max_pips: 3, steps: &[BEAT / 2], burst_chance: 0.5, max_twins: 4, twin_chance: 0.4, twin_spread: 2, max_hold_dps: 24.0 },
-            Difficulty::Hard => ShapeRules { max_holds: 10, hold_chance: 0.5, max_pips: 5, steps: &[S16, BEAT / 2], burst_chance: 0.5, max_twins: 8, twin_chance: 0.5, twin_spread: 3, max_hold_dps: 40.0 },
+            Difficulty::Hard => ShapeRules { max_holds: 10, hold_chance: 0.5, max_pips: 5, steps: &[S16, BEAT / 2], burst_chance: 0.5, max_twins: 8, twin_chance: 0.5, twin_spread: 3, max_hold_dps: 32.0 },
             Difficulty::Expert => ShapeRules { max_holds: 12, hold_chance: 0.5, max_pips: 8, steps: &[S16, BEAT / 2], burst_chance: 0.6, max_twins: 12, twin_chance: 0.5, twin_spread: 3, max_hold_dps: 56.0 },
         }
     }
