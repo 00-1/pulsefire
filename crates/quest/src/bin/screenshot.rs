@@ -15,7 +15,8 @@ use pulsefire::render::{Renderer, VIEW_COUNT};
 use pulsefire_audio::song::{find, Song};
 use pulsefire_core::chart::{Difficulty, Hand, NoteKind};
 use pulsefire_core::judge::TargetState;
-use pulsefire_game::{Act, Profile, Screen};
+use pulsefire::perf::AudioFacts;
+use pulsefire_game::{Act, Key, Profile, Screen};
 
 const RATE: u32 = 48_000;
 const EYE: u32 = 960;
@@ -169,6 +170,48 @@ fn app_screens(cam: &mut Camera, out: &Path) {
         d.press(Act::Section);
     }
     d.press(Act::Back);
+
+    // Practice tempo chip lit at X0.75, then back to full speed.
+    d.press(Act::Tempo);
+    d.press(Act::Tempo);
+    d.idle(S / 2);
+    cam.app(&d, out, "app-song-select-tempo", Screen::SongSelect);
+    while d.app.fe.layout().buttons.iter().any(|b| b.act == Act::Tempo && b.text != "TEMPO") {
+        d.press(Act::Tempo);
+    }
+
+    // Seated mode with the performance HUD fed plausible Quest numbers,
+    // once per HAND COLOURS set (colours are taken at the start of a run).
+    let saved = d.app.fe.profile.settings.clone();
+    d.app.fe.profile.settings.set(Key::Seated, 1);
+    d.app.fe.profile.settings.set(Key::PerfHud, 1);
+    for (i, name) in ["app-seated-hud", "app-hands-bluyel", "app-hands-maggrn", "app-hands-mono"].into_iter().enumerate() {
+        d.app.fe.profile.settings.set(Key::HandColours, i as i32);
+        if i == 0 {
+            d.press(Act::Start);
+        } else {
+            d.app.pause(&mut d.host);
+            d.idle(2);
+            d.press(Act::Restart);
+        }
+        for f in 0..S * 7 {
+            d.bot_step();
+            let jitter = (f % 7) as i64 * 90_000;
+            d.app.perf.frame(d.t_ns, 11_111_111, 3_200_000 + jitter);
+            d.app.perf.gpu(6_400_000 + jitter * 2);
+            d.app.perf.edge(d.t_ns - 24_000_000 - jitter, d.t_ns);
+            d.app.perf.edge_sync(d.t_ns - 4_000_000, d.t_ns);
+            if f % S == S - 1 {
+                let audio = AudioFacts { rate: 48_000, burst: 96, buffer: 192, exclusive: true, latency_ms: Some(21.0), anchor_age_ms: Some(3.0), ..Default::default() };
+                d.app.perf.tick(Some(audio));
+            }
+        }
+        cam.app(&d, out, name, Screen::Playing);
+    }
+    d.app.pause(&mut d.host);
+    d.idle(2);
+    d.press(Act::QuitSong);
+    d.app.fe.profile.settings = saved;
 
     // Calibration: intro, then mid-session (clicks running, no taps).
     d.press(Act::Calibrate);
