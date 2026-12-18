@@ -5,6 +5,7 @@
 //! two) may be dropped, which is safe because `transport` keeps every
 //! schedule the mixer holds and frees it on the game thread.
 
+use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::{Arc, Mutex};
@@ -12,6 +13,7 @@ use std::sync::{Arc, Mutex};
 use pulsefire_audio::mixer::FrameEvent;
 use pulsefire_audio::song::{HitNotes, Section, Song, SongSpec, CATALOGUE};
 use pulsefire_core::chart::{Chart, Difficulty};
+use pulsefire_core::modifier::Modifier;
 use pulsefire_core::tempo::{TempoChange, TempoMap, PPQ};
 
 pub struct Prepared {
@@ -102,6 +104,15 @@ impl Prepared {
 
     pub fn chart(&self, d: Difficulty) -> &Chart {
         &self.charts[d as usize]
+    }
+
+    /// The chart a run with modifier `m` plays: mirrored for MIRROR.
+    pub fn run_chart(&self, d: Difficulty, m: Modifier) -> Cow<'_, Chart> {
+        if m == Modifier::Mirror {
+            Cow::Owned(self.chart(d).mirrored())
+        } else {
+            Cow::Borrowed(self.chart(d))
+        }
     }
 
     /// Frames in one beat at the song's base tempo.

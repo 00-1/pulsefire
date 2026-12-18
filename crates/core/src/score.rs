@@ -120,6 +120,9 @@ pub struct ScoreState {
     /// 0..=100. Reaching 0 fails the song unless `no_fail` (then clamped at 1).
     pub health: f32,
     pub no_fail: bool,
+    /// 1 LIFE modifier: the first miss, mine hit or broken hold fails the
+    /// run. No effect with `no_fail`.
+    pub one_life: bool,
     pub failed: bool,
     acc_sum: f64,
     acc_n: u32,
@@ -151,6 +154,7 @@ impl ScoreState {
             streak: 0,
             health: HEALTH_START,
             no_fail,
+            one_life: false,
             failed: false,
             acc_sum: 0.0,
             acc_n: 0,
@@ -241,6 +245,11 @@ impl ScoreState {
             _ => health_delta(self.difficulty, j),
         } * health;
         self.health = (self.health + delta).clamp(floor, HEALTH_MAX);
+        // One life: nothing to wear down, so the bar stays full until it goes.
+        if self.one_life && !self.no_fail {
+            let lost = matches!(o.part, Part::Break) || (matches!(j, Judgement::Miss | Judgement::MineHit) && !dropped_tick);
+            self.health = if lost { 0.0 } else { HEALTH_MAX };
+        }
         if self.health <= 0.0 {
             self.failed = true;
         }
@@ -391,6 +400,27 @@ mod tests {
         assert_eq!(s.combo, 0);
         assert_eq!(s.grade(), Grade::S, "98.6% but not FC");
         assert!(!s.full_combo());
+    }
+
+    #[test]
+    fn one_life_ends_on_the_first_mistake_only() {
+        let run = |bad: Outcome| {
+            let mut s = ScoreState::new(Difficulty::Expert, false);
+            s.one_life = true;
+            for good in [o(Judgement::Good, 0), o(Judgement::Stray, 0), o(Judgement::MinePassed, 0), p(Part::TwinHalf, Judgement::Perfect)] {
+                s.apply(&good);
+            }
+            assert_eq!((s.failed, s.health), (false, HEALTH_MAX), "strays and weak hits are fine");
+            s.apply(&bad);
+            s.failed
+        };
+        assert!(run(o(Judgement::Miss, 0)) && run(o(Judgement::MineHit, 0)));
+        assert!(run(p(Part::Break, Judgement::Miss)) && run(p(Part::Pip(1), Judgement::Miss)));
+        // With No-Fail (section practice) it does nothing.
+        let mut s = ScoreState::new(Difficulty::Normal, true);
+        s.one_life = true;
+        s.apply(&o(Judgement::Miss, 0));
+        assert_eq!((s.failed, s.health), (false, HEALTH_START - 6.0));
     }
 
     #[test]

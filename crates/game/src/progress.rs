@@ -1,6 +1,7 @@
 //! Stars, unlocks and folding a finished run into the profile
 //! (GAME_DESIGN §7 "Progression and unlocks").
 
+use pulsefire_core::modifier::Modifier;
 use crate::profile::{Key, Profile, Record, ARENAS, ARENA_PURE, SHELLS, TRACER_COLOURS};
 use pulsefire_core::chart::{Chart, Difficulty, NoteKind, Shape};
 use pulsefire_core::score::{Grade, ScoreState};
@@ -91,6 +92,7 @@ pub struct RunResult {
     pub hist: [u16; HIST_BINS],
     /// Tempo in percent; below 100 is practice (no records).
     pub speed_pct: u32,
+    pub modifier: Modifier,
 }
 
 impl RunResult {
@@ -111,6 +113,7 @@ impl RunResult {
             timing_ms: s.timing_stats_ms(rate),
             hist: histogram(s.hit_errors(), rate),
             speed_pct: 100,
+            modifier: Modifier::None,
         }
     }
     pub fn cleared(&self) -> bool {
@@ -120,6 +123,11 @@ impl RunResult {
     /// or replaces a plain record.
     pub fn flagged(&self) -> bool {
         self.no_fail || self.assist
+    }
+    /// Medal bits this run earns: a full-tempo clear with a modifier and
+    /// without No-Fail or assist.
+    pub fn medal_bits(&self) -> u8 {
+        if self.cleared() && !self.flagged() && self.speed_pct == 100 { self.modifier.medal_bit() } else { 0 }
     }
     /// Suggested input-offset change in ms, when the mean error is large
     /// enough to be worth correcting (|mean| > 12 ms over >= 16 hits).
@@ -228,6 +236,8 @@ pub struct Progress {
     pub arenas_unlocked: Vec<usize>,
     /// First full combo on this song: its PURE palette is open.
     pub pure_unlocked: bool,
+    /// First clear of this chart with this modifier.
+    pub medal: Option<Modifier>,
 }
 
 /// Folds a run into the profile and reports new stars and unlocks.
@@ -301,6 +311,7 @@ pub fn record_result(p: &mut Profile, songs: &[SongInfo], r: &RunResult) -> Prog
             }
         }
     }
+    let medal = (p.add_medals(song.id, r.difficulty, r.medal_bits()) != 0).then_some(r.modifier);
     let after = p.total_stars();
     let songs_unlocked: Vec<usize> =
         songs.iter().enumerate().filter(|(i, s)| !before_songs[*i] && song_unlocked(p, s)).map(|(i, _)| i).collect();
@@ -322,6 +333,7 @@ pub fn record_result(p: &mut Profile, songs: &[SongInfo], r: &RunResult) -> Prog
             .filter(|&i| i != ARENA_PURE && ARENAS[i].1 > before_stars && ARENAS[i].1 <= after)
             .collect(),
         pure_unlocked: !before_fc && song_fc(p, song.id),
+        medal,
     }
 }
 
@@ -365,7 +377,25 @@ pub(crate) mod tests {
             timing_ms: Some((15.4, 20.0)),
             hist: [0; HIST_BINS],
             speed_pct: 100,
+            modifier: Modifier::None,
         }
+    }
+
+    #[test]
+    fn medals_need_a_plain_full_tempo_clear_and_are_kept_per_difficulty() {
+        let songs = songs();
+        let mut p = Profile::default();
+        let fade = |g, nf| RunResult { modifier: Modifier::Fade, ..run(1, Difficulty::Normal, g, 1_000, nf) };
+        assert_eq!(record_result(&mut p, &songs, &fade(Grade::F, false)).medal, None);
+        assert_eq!(record_result(&mut p, &songs, &fade(Grade::C, true)).medal, None, "No-Fail");
+        assert_eq!(RunResult { speed_pct: 75, ..fade(Grade::S, false) }.medal_bits(), 0);
+        assert_eq!(RunResult { assist: true, ..fade(Grade::S, false) }.medal_bits(), 0);
+        assert_eq!(record_result(&mut p, &songs, &fade(Grade::D, false)).medal, Some(Modifier::Fade));
+        assert_eq!(record_result(&mut p, &songs, &fade(Grade::S, false)).medal, None, "only once");
+        assert_eq!(p.medals("glasswork", Difficulty::Normal), Modifier::Fade.medal_bit());
+        assert_eq!(p.medals("glasswork", Difficulty::Hard), 0);
+        assert_eq!(record_result(&mut p, &songs, &run(1, Difficulty::Hard, Grade::S, 9_000, false)).medal, None, "no modifier");
+        assert_eq!(p.record("glasswork", Difficulty::Normal).unwrap().stars, 3, "modifier runs earn stars as usual");
     }
 
     #[test]

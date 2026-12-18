@@ -10,6 +10,7 @@
 //! Everything here is deterministic and allocation-free per frame once the
 //! vectors have grown, and is unit-tested on Linux.
 
+use pulsefire_core::modifier::{fade_visibility, Modifier};
 use std::sync::Arc;
 
 use pulsefire_audio::song::HitNotes;
@@ -556,6 +557,7 @@ pub struct Play {
     demo_shot: Option<DemoShot>,
     /// Song frame and hand of the latest presses (judgement overlay strip).
     shot_marks: Vec<(i64, Hand)>,
+    modifier: Modifier,
     rate: u32,
     pub title: String,
 }
@@ -605,6 +607,7 @@ impl Play {
             demo_fired: 0,
             demo_shot: None,
             shot_marks: Vec::with_capacity(OVERLAY_SHOTS),
+            modifier: Modifier::None,
             rate,
             title: chart.title.clone(),
         };
@@ -648,6 +651,19 @@ impl Play {
         self.score.no_fail = no_fail;
         let f = &mut self.replay.header.flags;
         *f = if no_fail { *f | FLAG_NO_FAIL } else { *f & !FLAG_NO_FAIL };
+    }
+
+    /// Run modifier for the score, the drawing and the replay header. MIRROR
+    /// changes the chart itself: build the play from `Prepared::run_chart`.
+    pub fn set_modifier(&mut self, m: Modifier) {
+        self.modifier = m;
+        self.score.one_life = m == Modifier::OneLife;
+        let f = &mut self.replay.header.flags;
+        *f = Modifier::MEDALS.iter().fold(*f, |f, m| f & !m.flag()) | m.flag();
+    }
+
+    pub fn modifier(&self) -> Modifier {
+        self.modifier
     }
 
     /// A trigger edge at song frame `frame`, aimed along `hand_pose` at that
@@ -1181,6 +1197,13 @@ impl Play {
             let to_hit = (tg.frame - frame) as f32 / rate; // seconds until hit time
             let approach = self.judge.approach_frames() as f32 / rate;
             let near = (1.0 - to_hit / approach).clamp(0.0, 1.0);
+            // FADE: the shell, its ring and its glow shrink away before the
+            // beat. Mines stay: what must not be shot is never hidden.
+            let vis = if self.modifier == Modifier::Fade && tg.kind != NoteKind::Mine { fade_visibility(near) } else { 1.0 };
+            if vis <= 0.01 {
+                continue;
+            }
+            let live = live * vis;
             let mut c = scale3(kind_colour(tg.kind, &self.view.hands), self.view.brightness);
             if let Some(d) = self.demo_shot.filter(|d| d.target == i && t >= d.t0 && t - d.t0 < DEMO_SHOT_SECS) {
                 // Fizzle: the shell flickers grey while the ghost shot passes.
@@ -1195,7 +1218,7 @@ impl Play {
             if let Role::TwinHalf { partner } = tg.role {
                 if partner > i && self.judge.state(partner) == TargetState::Pending {
                     let q = a(self.judge.position(&self.judge.targets()[partner], frame));
-                    line(scene, p, q, 0.03, [ANY_COLOUR[0], ANY_COLOUR[1], ANY_COLOUR[2], 0.25 + 0.4 * near]);
+                    line(scene, p, q, 0.03, [ANY_COLOUR[0], ANY_COLOUR[1], ANY_COLOUR[2], (0.25 + 0.4 * near) * vis]);
                 }
             }
             if tg.kind != NoteKind::Mine {
@@ -1248,7 +1271,7 @@ impl Play {
             if tg.kind != NoteKind::Mine && to_hit < RING_SECS && to_hit > -0.1 {
                 let k = (to_hit / RING_SECS).max(0.0);
                 let rs = ring_scale(size, to_hit);
-                scene.push(MeshId::Ring, p, [rs, rs, 1.0], self.face_head(p), [c[0], c[1], c[2], 0.4 + 0.6 * (1.0 - k)]);
+                scene.push(MeshId::Ring, p, [rs, rs, 1.0], self.face_head(p), [c[0], c[1], c[2], (0.4 + 0.6 * (1.0 - k)) * vis]);
             }
         }
 
@@ -1287,7 +1310,8 @@ impl Play {
 
         self.fx_scene(t, calm, scene);
         self.demo_shot_scene(frame, t, hands, scene);
-        if self.view.overlay {
+        // The overlay's rings would give FADE's hidden targets away.
+        if self.view.overlay && self.modifier != Modifier::Fade {
             self.overlay_scene(frame, scene);
         }
 
@@ -2396,6 +2420,39 @@ mod tests {
         assert!(p.finished());
         assert!(p.score.miss > 0);
         assert_eq!(p.score.combo, 0);
+    }
+
+    #[test]
+    fn fade_hides_notes_before_their_beat_but_never_mines_and_judges_the_same() {
+        let hands = [HandPose { pos: [0.2, 1.3, -0.3], rot: QUAT_ID, valid: true }; 2];
+        let chart = Song::generate(find("glasswork").unwrap()).chart(Difficulty::Expert);
+        let mut p = Play::new(&chart, RATE, [0.0, 1.6, 0.0]);
+        let lead = p.judge.approach_frames();
+        // Meshes centred on target `i` at `near` of its approach.
+        let drawn = |p: &Play, i: usize, near: f64| {
+            let tg = p.judge.targets()[i];
+            let f = tg.frame - ((1.0 - near) * lead as f64) as i64;
+            let mut sc = Scene::default();
+            p.build_scene(f, 1.0, 0.0, &hands, &mut sc);
+            let at = a(p.judge.position(&tg, f));
+            [MeshId::Gem, MeshId::Spike, MeshId::Ring, MeshId::Glow]
+                .iter()
+                .flat_map(|&m| sc.lists[m as usize].iter())
+                .filter(|x| (0..3).all(|k| (x.pos[k] - at[k]).abs() < 1e-3))
+                .count()
+        };
+        let of = |p: &Play, mine: bool| p.judge.targets().iter().position(|t| (t.kind == NoteKind::Mine) == mine && t.role == Role::Note).unwrap();
+        let (note, mine) = (of(&p, false), of(&p, true));
+        assert!(drawn(&p, note, 0.95) > 0);
+        p.set_modifier(Modifier::Fade);
+        p.view.overlay = true;
+        assert!(drawn(&p, note, 0.3) > 0, "seen on the way in");
+        assert_eq!(drawn(&p, note, 0.8), 0, "gone before the beat");
+        assert_eq!(drawn(&p, note, 1.0), 0);
+        assert!(drawn(&p, mine, 0.95) > 0, "mines stay visible");
+        assert_eq!(p.replay.header.flags & Modifier::Fade.flag(), Modifier::Fade.flag());
+        p.set_modifier(Modifier::OneLife);
+        assert_eq!((Modifier::from_flags(p.replay.header.flags), p.score.one_life), (Modifier::OneLife, true), "one at a time");
     }
 
     #[test]

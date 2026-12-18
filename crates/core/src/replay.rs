@@ -53,8 +53,14 @@ pub const FLAG_SEATED: u32 = 2;
 pub const FLAG_ASSIST: u32 = 4;
 pub const FLAG_LEAN_LEFT: u32 = 8;
 pub const FLAG_LEAN_RIGHT: u32 = 16;
+/// Run modifiers (`modifier::Modifier`), at most one per run. `chart_hash`
+/// of a MIRROR run is the mirrored chart's.
+pub const FLAG_MIRROR: u32 = 32;
+pub const FLAG_FADE: u32 = 64;
+pub const FLAG_ONE_LIFE: u32 = 128;
+const MOD_MASK: u32 = FLAG_MIRROR | FLAG_FADE | FLAG_ONE_LIFE;
 const LEAN_MASK: u32 = FLAG_LEAN_LEFT | FLAG_LEAN_RIGHT;
-const KNOWN_FLAGS: u32 = FLAG_NO_FAIL | FLAG_SEATED | FLAG_ASSIST | LEAN_MASK;
+const KNOWN_FLAGS: u32 = FLAG_NO_FAIL | FLAG_SEATED | FLAG_ASSIST | LEAN_MASK | MOD_MASK;
 const RECORD_BYTES: usize = 34;
 const HEADER_BYTES: usize = 4 + 2 + 32 + 4 + 4 + 4 + 4 + 12 + 2 + 2 + 4;
 const SLOT_BYTES: usize = 1 + 6 + 8;
@@ -335,8 +341,9 @@ impl Replay {
     pub fn encode(h: &ReplayHeader, inputs: &[Input], poses: &[PoseSample]) -> Vec<u8> {
         let mut out = Vec::with_capacity(HEADER_BYTES + inputs.len() * RECORD_BYTES + 4 + poses.len() * POSE_BYTES);
         out.extend_from_slice(MAGIC);
-        // Pre-lean v5 readers silently ignore the direction and misjudge shots.
-        let version = if h.flags & LEAN_MASK != 0 { VERSION } else { 5 };
+        // Pre-lean v5 readers silently ignore the direction (and modifiers)
+        // and misjudge the run; v6 readers refuse flags they do not know.
+        let version = if h.flags & (LEAN_MASK | MOD_MASK) != 0 { VERSION } else { 5 };
         out.extend_from_slice(&version.to_le_bytes());
         out.extend_from_slice(&h.chart_hash);
         out.extend_from_slice(&h.rate.to_le_bytes());
@@ -387,7 +394,7 @@ impl Replay {
             speed_pct: if v >= 2 { r.u16()? } else { 100 },
             rules: if v >= 5 { r.u16()? } else { 0 },
         };
-        if header.flags & !KNOWN_FLAGS != 0 || header.flags & LEAN_MASK == LEAN_MASK {
+        if header.flags & !KNOWN_FLAGS != 0 || header.flags & LEAN_MASK == LEAN_MASK || (header.flags & MOD_MASK).count_ones() > 1 {
             return Err(ReplayError::BadFlags(header.flags));
         }
         if header.rate == 0 {
@@ -485,6 +492,7 @@ impl Replay {
         }
         let mut judge = Judge::new(chart, self.header.rate, self.arena());
         let mut score = ScoreState::new(chart.difficulty, self.header.flags & FLAG_NO_FAIL != 0);
+        score.one_life = self.header.flags & FLAG_ONE_LIFE != 0;
         let mut out = Vec::new();
         for e in &self.inputs {
             judge.update_inputs(core::slice::from_ref(e), e.frame, &mut out);
@@ -612,7 +620,13 @@ mod tests {
             assert_eq!(old.arena().lean, Some(hand));
             assert_eq!(old.to_bytes(), r.to_bytes());
         }
-        for flags in [LEAN_MASK, 1 << 31] {
+        for m in crate::modifier::Modifier::MEDALS {
+            r.header.flags = m.flag();
+            let bytes = r.to_bytes();
+            assert_eq!(&bytes[4..6], &6u16.to_le_bytes(), "v5 readers would misjudge {m:?}");
+            assert_eq!(crate::modifier::Modifier::from_flags(Replay::from_bytes(&bytes).unwrap().header.flags), m);
+        }
+        for flags in [LEAN_MASK, FLAG_FADE | FLAG_MIRROR, 1 << 31] {
             r.header.flags = flags;
             assert_eq!(Replay::from_bytes(&r.to_bytes()).unwrap_err(), ReplayError::BadFlags(flags));
         }

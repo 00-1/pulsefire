@@ -10,6 +10,7 @@
 //! request generation matches the running song; drawing uses the song frame
 //! at the predicted display time, shifted by the visual offset.
 
+use pulsefire_core::modifier::Modifier;
 use std::sync::Arc;
 
 use pulsefire_audio::synth::Sfx;
@@ -952,9 +953,10 @@ impl App {
                         }
                         l.passes += 1;
                         let t0 = std::time::Instant::now();
-                        let (arena, view) = (r.play.judge.arena, r.play.view);
+                        let (arena, view, modifier) = (r.play.judge.arena, r.play.view, r.play.modifier());
                         r.play = Play::with_arena(&l.chart, self.rate, arena);
                         r.play.view = view;
+                        r.play.set_modifier(modifier);
                         r.play.tune(&r.prep.hit_notes);
                         r.play.set_no_fail(true);
                         // On-device wrap cost (Play rebuilt and the old pass dropped, XR thread).
@@ -1064,7 +1066,9 @@ impl App {
                 let chart = r.prep.chart(r.diff);
                 let h = chart.hash();
                 let hash = u64::from_le_bytes([h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7]]);
+                // The plain chart's hash, MIRROR or not: records are per chart.
                 let mut result = RunResult::from_score(r.song, r.diff, hash, &r.play.score, self.rate);
+                result.modifier = r.play.modifier();
                 result.speed_pct = r.prep.speed_pct;
                 result.assist = r.play.judge.arena.assist;
                 finished = Some(result);
@@ -1402,7 +1406,7 @@ impl App {
         }
         match res {
             // The charter is deterministic; a different hash means the chart changed since.
-            Ok(r) if r.header.chart_hash == load.prep.chart(load.diff).hash() && r.header.rate == self.rate => {
+            Ok(r) if r.header.chart_hash == load.prep.run_chart(load.diff, Modifier::from_flags(r.header.flags)).hash() && r.header.rate == self.rate => {
                 self.last_run = Some(LastRun { song: load.song, diff: load.diff, prep: load.prep, replay: r, auto: load.auto });
                 self.command(Command::WatchReplay, host, head);
             }
@@ -1508,6 +1512,7 @@ impl App {
                 }
                 self.start_facing = StartFacing::Idle;
                 self.perf.reset_judgements();
+                let modifier = self.fe.run_modifier();
                 let (prep, mut play, tut) = if is_tutorial {
                     let prep = ready;
                     let t = Tutorial::new();
@@ -1516,17 +1521,18 @@ impl App {
                     (prep, play, Some(t))
                 } else {
                     let prep = ready;
-                    let play = Play::with_arena(prep.chart(difficulty), self.rate, arena_of(&self.fe.profile, head));
+                    let play = Play::with_arena(&prep.run_chart(difficulty, modifier), self.rate, arena_of(&self.fe.profile, head));
                     (prep, play, None)
                 };
                 // Section practice: only the section's notes, looped.
                 let practice = section.filter(|_| tut.is_none()).and_then(|i| pulsefire_game::practice::sections(prep.spec.id).get(usize::from(i)).cloned());
                 let section = practice.map(|s| {
-                    let chart = pulsefire_game::practice::section_chart(prep.chart(difficulty), &s);
+                    let chart = pulsefire_game::practice::section_chart(&prep.run_chart(difficulty, modifier), &s);
                     play = Play::with_arena(&chart, self.rate, play.judge.arena);
                     SectionLoop::new(&prep, &chart, &s, play.judge.approach_frames(), self.rate)
                 });
                 play.set_no_fail(no_fail || tut.is_some() || section.is_some());
+                play.set_modifier(modifier);
                 play.view = view_of(&self.fe.profile, prep.spec.id);
                 play.tune(&prep.hit_notes);
                 if let Some(t) = &tut {
@@ -1567,9 +1573,10 @@ impl App {
                     if let Some(p) = r.paused_frame.take() {
                         if let Some(l) = &r.section {
                             // Section practice: the pass starts over from its count-in.
-                            let (arena, view) = (r.play.judge.arena, r.play.view);
+                            let (arena, view, modifier) = (r.play.judge.arena, r.play.view, r.play.modifier());
                             r.play = Play::with_arena(&l.chart, self.rate, arena);
                             r.play.view = view;
+                            r.play.set_modifier(modifier);
                             r.play.tune(&r.prep.hit_notes);
                             r.play.set_no_fail(true);
                             r.gen = host.post(Request { events: Some(r.count_in.schedule(&r.prep.events)), start: l.loop_start, playing: true, loop_end: Some(l.loop_end), loop_fade: l.fade, delay_secs: Some(r.prep.delay_secs), music_trim: Some(r.prep.music_trim) });
@@ -1650,9 +1657,13 @@ impl App {
                 let arena = Arena { assist: false, ..arena_of(&self.fe.profile, head) };
                 let rate = self.rate;
                 let worker_prep = prep.clone();
+                // MIRROR and FADE show what the modifier does.
+                let modifier = self.fe.chosen_modifier();
                 let (tx, rx) = std::sync::mpsc::sync_channel(1);
                 let spawned = std::thread::Builder::new().name("autoplay".into()).spawn(move || {
-                    let _ = tx.send(Ok(LoadedReplay::from(pulsefire_core::autoplay::replay(worker_prep.chart(difficulty), rate, arena))));
+                    let mut replay = pulsefire_core::autoplay::replay(&worker_prep.run_chart(difficulty, modifier), rate, arena);
+                    replay.header.flags |= modifier.flag();
+                    let _ = tx.send(Ok(LoadedReplay::from(replay)));
                 });
                 match spawned {
                     Ok(_) => self.replay_load = Some(ReplayLoad { song, diff: difficulty, prep, name: "autoplay".into(), auto: true, rx }),
@@ -1664,7 +1675,9 @@ impl App {
             }
             Command::WatchReplay => {
                 if let Some(lr) = &self.last_run {
-                    let mut play = Play::with_arena(lr.prep.chart(lr.diff), self.rate, lr.replay.header.arena());
+                    let modifier = Modifier::from_flags(lr.replay.header.flags);
+                    let mut play = Play::with_arena(&lr.prep.run_chart(lr.diff, modifier), self.rate, lr.replay.header.arena());
+                    play.set_modifier(modifier);
                     play.view = view_of(&self.fe.profile, lr.prep.spec.id);
                     play.tune(&lr.prep.hit_notes);
                     play.set_no_fail(lr.replay.header.flags & pulsefire_core::replay::FLAG_NO_FAIL != 0);
@@ -3363,6 +3376,99 @@ mod tests {
         let chart = rig.app.bank.get(song).expect("song ready").chart(diff).clone();
         let (score, _) = Replay::from_bytes(&bytes).unwrap().play_back(&chart).expect("replay matches its chart");
         assert_eq!(score.score, played.score, "late-encoded replay plays back to the result");
+    }
+
+    #[test]
+    fn a_mirror_clear_earns_its_medal_and_its_saved_replay_watches_to_the_same_score() {
+        use pulsefire_game::Act;
+        let mut rig = Rig::new();
+        rig.press(Act::Play);
+        rig.press(Act::Mods);
+        assert_eq!(rig.app.fe.chosen_modifier(), Modifier::Mirror);
+        rig.press(Act::Start);
+        let (song, diff) = { let r = rig.app.run.as_ref().unwrap(); (r.song, r.diff) };
+        {
+            let r = rig.app.run.as_ref().unwrap();
+            let want = Play::new(&r.prep.chart(diff).mirrored(), RATE, [0.0, 1.6, 0.0]);
+            assert!(r.play.judge.targets().iter().map(|t| (t.frame, t.kind)).eq(want.judge.targets().iter().map(|t| (t.frame, t.kind))));
+        }
+        let mut frames = 0;
+        while rig.app.run.is_some() && frames < 90 * 240 {
+            let (shots, aim) = rig.bot();
+            rig.step(&shots, aim, false);
+            frames += 1;
+        }
+        let (played, progress) = rig.app.fe.result().unwrap().clone();
+        assert!(played.cleared() && played.modifier == Modifier::Mirror);
+        assert_eq!(progress.medal, Some(Modifier::Mirror));
+        let id = rig.app.fe.songs[song].id;
+        assert_eq!(rig.app.fe.profile.medals(id, diff), Modifier::Mirror.medal_bit());
+
+        // Song select's REPLAY of that best: the file is for the mirrored chart.
+        rig.press(Act::ToSongSelect);
+        rig.press(Act::WatchBest);
+        let mut watched = None;
+        frames = 0;
+        while rig.app.screen() == Screen::Replay && frames < 90 * 240 {
+            rig.held = [false; 2];
+            rig.step(&[], None, false);
+            if rig.app.run.is_none() {
+                // The file is read on a worker thread.
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            frames += 1;
+            watched = rig.app.run.as_ref().map(|r| r.play.score.score).or(watched);
+        }
+        assert_eq!(watched, Some(played.score));
+    }
+
+    #[test]
+    fn one_life_fails_on_the_first_miss_and_a_retry_keeps_it() {
+        use pulsefire_game::Act;
+        let mut rig = Rig::new();
+        rig.press(Act::Play);
+        for _ in 0..3 {
+            rig.press(Act::Mods);
+        }
+        rig.press(Act::Start);
+        for _ in 0..2 {
+            let mut n = 0;
+            while rig.app.run.is_some() {
+                assert_eq!(rig.app.run.as_ref().unwrap().play.modifier(), Modifier::OneLife);
+                rig.step(&[], None, false);
+                n += 1;
+                assert!(n < 90 * 60, "the first miss ends it");
+            }
+            let (r, p) = rig.app.fe.result().unwrap().clone();
+            assert!(!r.cleared() && r.counts[3] >= 1 && p.medal.is_none(), "{r:?}");
+            rig.press(Act::Retry);
+        }
+        // Pause menu RESTART keeps it too.
+        rig.step(&[], None, false);
+        rig.app.pause(&mut rig.host);
+        rig.press(Act::Restart);
+        assert_eq!(rig.app.run.as_ref().unwrap().play.modifier(), Modifier::OneLife);
+    }
+
+    #[test]
+    fn section_practice_keeps_the_modifier_over_a_wrap_and_a_resume() {
+        use pulsefire_game::Act;
+        let mut rig = Rig::new();
+        rig.press(Act::Play);
+        rig.press(Act::Mods);
+        rig.press(Act::Mods);
+        rig.press(Act::Section);
+        rig.press(Act::Start);
+        let mut n = 0;
+        while rig.app.run.as_ref().unwrap().section.as_ref().unwrap().passes == 0 {
+            rig.step(&[], None, false);
+            n += 1;
+            assert!(n < 90 * 120, "never wrapped");
+        }
+        assert_eq!(rig.app.run.as_ref().unwrap().play.modifier(), Modifier::Fade);
+        rig.app.pause(&mut rig.host);
+        rig.press(Act::Resume);
+        assert_eq!(rig.app.run.as_ref().unwrap().play.modifier(), Modifier::Fade);
     }
 
     #[test]

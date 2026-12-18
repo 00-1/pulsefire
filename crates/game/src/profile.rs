@@ -16,7 +16,7 @@ pub const PROFILE_VERSION: u32 = 1;
 
 /// Line kinds this build reads. Others (from newer builds) are kept
 /// verbatim in [`Profile::extra`] and written back on save.
-const KNOWN_LINES: [&str; 8] = ["set", "tutorial", "calibrated", "seen", "route", "offsets", "best", "practice"];
+const KNOWN_LINES: [&str; 9] = ["set", "tutorial", "calibrated", "seen", "route", "offsets", "best", "practice", "medal"];
 
 /// A tunable setting, its range and step. Used by the settings screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -345,6 +345,9 @@ pub struct Profile {
     pub route_offsets: Vec<(AudioRoute, i32, i32)>,
     /// Section practice bests, kept sorted for a stable file.
     pub practice: Vec<PracticeBest>,
+    /// Modifier medals: (song id, difficulty, `Modifier::medal_bit` set).
+    /// Older builds keep these lines as unknown ones.
+    pub medals: Vec<(String, Difficulty, u8)>,
     /// Lines this build does not understand (a newer build's line kinds and
     /// settings, offsets for unknown audio routes), kept verbatim and
     /// written back after the known lines so a round trip through an older
@@ -427,6 +430,30 @@ impl Profile {
     pub fn total_stars(&self) -> u32 {
         self.records.iter().map(|(_, r)| u32::from(r.stars)).sum()
     }
+    /// Medal bits (`Modifier::medal_bit`) earned on one chart.
+    pub fn medals(&self, song: &str, d: Difficulty) -> u8 {
+        self.medals.iter().find(|m| m.0 == song && m.1 == d).map_or(0, |m| m.2)
+    }
+
+    /// Add medal bits; returns the ones that are new. Bits this build does
+    /// not know are kept.
+    pub fn add_medals(&mut self, song: &str, d: Difficulty, bits: u8) -> u8 {
+        if bits == 0 {
+            return 0;
+        }
+        match self.medals.iter_mut().find(|m| m.0 == song && m.1 == d) {
+            Some(m) => {
+                let new = bits & !m.2;
+                m.2 |= bits;
+                new
+            }
+            None => {
+                self.medals.push((song.to_string(), d, bits));
+                bits
+            }
+        }
+    }
+
     pub fn song_stars(&self, song: &str) -> u32 {
         self.records.iter().filter(|(s, _)| s == song).map(|(_, r)| u32::from(r.stars)).sum()
     }
@@ -468,6 +495,9 @@ impl Profile {
         for b in &self.practice {
             // The length goes last: an older build reading a trailing field ignores it.
             let _ = writeln!(s, "practice {} {} {} {} {} {}", b.song, b.difficulty.name(), b.start_bar, b.acc_bp, u8::from(b.full_combo), b.bars);
+        }
+        for (id, d, bits) in &self.medals {
+            let _ = writeln!(s, "medal {id} {} {bits}", d.name());
         }
         for l in &self.extra {
             let _ = writeln!(s, "{l}");
@@ -557,6 +587,10 @@ impl Profile {
                         None => 0,
                     };
                     p.record_practice(id, d, bar, bars, acc, *fc == "1");
+                }
+                ["medal", id, diff, bits, ..] => {
+                    let d = Difficulty::from_name(diff).ok_or_else(err)?;
+                    p.add_medals(id, d, bits.parse().map_err(|_| err())?);
                 }
                 // A line kind from a newer build is kept for the next save; a
                 // known kind with too few fields is an error.
@@ -728,6 +762,8 @@ mod tests {
         p.insert("ember-relay", rec(Difficulty::Normal, 2));
         p.insert("glasswork", rec(Difficulty::Easy, 1));
         p.insert("undertow", Record { assist: true, stars: 1, ..rec(Difficulty::Normal, 1) });
+        assert_eq!((p.add_medals("glasswork", Difficulty::Hard, 5), p.add_medals("glasswork", Difficulty::Hard, 6)), (5, 2));
+        assert_eq!((p.medals("glasswork", Difficulty::Hard), p.medals("glasswork", Difficulty::Easy)), (7, 0));
         let text = p.to_text();
         let q = Profile::parse(&text).unwrap();
         assert_eq!(q, p);

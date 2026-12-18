@@ -7,6 +7,7 @@
 //! `update` call and the select feedback is emitted at once; nothing waits
 //! for an animation.
 
+use pulsefire_core::modifier::Modifier;
 use crate::calib::{self, CalCommand, Calibration, Step, Stimulus, VerifyResult};
 use crate::icon::Icon;
 use crate::profile::{Key, Profile, ARENAS, SHELLS, TRACER_COLOURS};
@@ -40,6 +41,8 @@ pub enum Act {
     NextSong,
     Diff(Difficulty),
     NoFail,
+    /// Song select: cycle the run modifier (none, MIRROR, FADE, 1 LIFE).
+    Mods,
     /// Song select: cycle the practice tempo (x1.00 -> x0.90 -> x0.75).
     Tempo,
     /// Song select: cycle section practice (whole song -> each section).
@@ -238,6 +241,10 @@ pub struct FrontEnd {
     song: usize,
     difficulty: Difficulty,
     no_fail: bool,
+    /// Modifier for the next start.
+    modifier: Modifier,
+    /// Modifier of the run in progress.
+    current_modifier: Modifier,
     /// Practice tempo for the next start (100 = full speed).
     speed_pct: u32,
     /// The run in progress (for Restart / Retry).
@@ -324,10 +331,23 @@ const INTRO_FRAME: [(f32, f32, f32, f32); 4] = [
 /// Song select: top edges of the song's stars row and the notes/s row above
 /// the difficulty chips (chip tops at -0.015).
 const STARS_ROW_Y: f32 = 0.12;
+/// Left edge of the medals on the stars row, and a medal not yet earned.
+const MEDALS_X: f32 = 0.14;
+const MEDAL_OFF: [f32; 3] = [0.26, 0.28, 0.34];
+
+/// A modifier's icon and short name.
+fn modifier_look(m: Modifier) -> (Icon, &'static str) {
+    match m {
+        Modifier::None => (Icon::Mods, "MOD"),
+        Modifier::Mirror => (Icon::Mirror, "MIRROR"),
+        Modifier::Fade => (Icon::Fade, "FADE"),
+        Modifier::OneLife => (Icon::OneLife, "1 LIFE"),
+    }
+}
 const NPS_ROW_Y: f32 = 0.045;
 
 /// Song select: centres of the practice row (NO-FAIL, TEMPO, SECTION, PLAY)
-/// and the bottom row (BACK, AUTO, NEW AUDIO, REPLAY). The section best sits
+/// and the bottom row (BACK, AUTO, modifier, REPLAY). The section best sits
 /// between them with at least 2 small glyph px above and below; the bottom
 /// row ends 0.01 inside the panel edge (-0.5).
 const PRACTICE_ROW_Y: f32 = -0.295;
@@ -457,6 +477,8 @@ impl FrontEnd {
             song,
             difficulty: Difficulty::Normal,
             no_fail: false,
+            modifier: Modifier::None,
+            current_modifier: Modifier::None,
             speed_pct: 100,
             current: None,
             current_speed: 100,
@@ -564,6 +586,16 @@ impl FrontEnd {
             self.saved_replays.push(name.to_string());
             self.dirty = true;
         }
+    }
+
+    /// Host: modifier of the run being started or played.
+    pub fn run_modifier(&self) -> Modifier {
+        self.current_modifier
+    }
+
+    /// Host: modifier chosen on song select (AUTO shows it).
+    pub fn chosen_modifier(&self) -> Modifier {
+        self.modifier
     }
 
     fn best_replay_saved(&self) -> bool {
@@ -1024,6 +1056,8 @@ impl FrontEnd {
         self.current_speed = speed_pct;
         self.current_section = section;
         self.start_retry = false;
+        // Song select's START and the retries set it after this.
+        self.current_modifier = Modifier::None;
         cmds.push(Command::Preview(None));
         cmds.push(Command::StartSong { song, difficulty: d, no_fail, speed_pct, section });
         self.go(Screen::Playing, cmds);
@@ -1118,6 +1152,16 @@ impl FrontEnd {
             }
             Act::NoFail => {
                 self.no_fail = !self.no_fail;
+                if self.no_fail && self.modifier == Modifier::OneLife {
+                    self.modifier = Modifier::None;
+                }
+                self.dirty = true;
+            }
+            Act::Mods => {
+                self.modifier = self.modifier.next();
+                if self.modifier == Modifier::OneLife {
+                    self.no_fail = false;
+                }
                 self.dirty = true;
             }
             Act::Tempo => {
@@ -1137,6 +1181,7 @@ impl FrontEnd {
                 if progress::song_unlocked(&self.profile, s) && (s.tutorial || progress::difficulty_unlocked(&self.profile, s, self.difficulty)) {
                     let section = self.section.checked_sub(1).map(|i| i as u8);
                     self.start(self.song, self.difficulty, self.no_fail, self.speed_pct, section, cmds);
+                    self.current_modifier = if self.songs[self.song].tutorial { Modifier::None } else { self.modifier };
                 }
             }
             Act::Back => {
@@ -1169,7 +1214,9 @@ impl FrontEnd {
             }
             Act::Restart | Act::Retry => {
                 if let Some((s, d, nf)) = self.current {
+                    let modifier = self.current_modifier;
                     self.start(s, d, nf, self.current_speed, self.current_section, cmds);
+                    self.current_modifier = modifier;
                     self.start_retry = true;
                 }
             }
@@ -1417,7 +1464,13 @@ impl FrontEnd {
         if s.tutorial {
             // Its own No-Fail lessons: no stars, difficulties or NO-FAIL.
         } else if unlocked {
-            l.label(format!("* {} / 12", p.song_stars(s.id)), 0.0, STARS_ROW_Y, ui::BODY_PX, Align::Centre, ui::GOLD);
+            l.label(format!("* {} / 12", p.song_stars(s.id)), -0.16, STARS_ROW_Y, ui::BODY_PX, Align::Centre, ui::GOLD);
+            // The chosen difficulty's modifier medals beside them.
+            let medals = p.medals(s.id, self.difficulty);
+            for (i, m) in Modifier::MEDALS.into_iter().enumerate() {
+                let c = if medals & m.medal_bit() != 0 { ui::GOLD } else { MEDAL_OFF };
+                l.icon(modifier_look(m).0, MEDALS_X + 0.11 * i as f32, STARS_ROW_Y + ui::BODY_PX, ui::BODY_PX, c);
+            }
         } else {
             let need = s.unlock_stars - p.total_stars();
             l.label(format!("@  {need} *"), 0.0, STARS_ROW_Y, ui::BODY_PX, Align::Centre, ui::WARN);
@@ -1472,13 +1525,15 @@ impl FrontEnd {
         l.icon_button(Act::Start, Rect::new(0.545, PRACTICE_ROW_Y, 0.47, 0.12), icon, play, can_play, ButtonLook::Primary);
         l.icon_button(Act::Back, Rect::new(-0.62, BOTTOM_ROW_Y, 0.26, 0.07), Icon::Back, "BACK", true, ButtonLook::Normal);
         if self.route_prompt() {
-            l.label("NEW AUDIO", 0.0, BOTTOM_ROW_Y + 0.023, ui::SMALL_PX, Align::Centre, ui::WARN);
+            l.label("NEW AUDIO", -0.76, 0.47, ui::SMALL_PX, Align::Left, ui::WARN);
         }
+        let (icon, name) = modifier_look(self.modifier);
+        let look = if self.modifier == Modifier::None { ButtonLook::Normal } else { ButtonLook::Selected };
+        l.icon_button(Act::Mods, Rect::new(0.095, BOTTOM_ROW_Y, 0.38, 0.07), icon, name, unlocked && !s.tutorial, look);
         if self.best_replay_saved() {
             l.icon_button(Act::WatchBest, Rect::new(0.58, BOTTOM_ROW_Y, 0.34, 0.07), Icon::Replay, "REPLAY", true, ButtonLook::Normal);
         }
-        // Autoplay: a flawless bot plays the chart (GAME_DESIGN §10); left of
-        // NEW AUDIO, clear of the section best above REPLAY.
+        // Autoplay: a flawless bot plays the chart (GAME_DESIGN §10).
         if self.can_autoplay() {
             l.icon_button(Act::Autoplay, Rect::new(-0.345, BOTTOM_ROW_Y, 0.25, 0.07), Icon::Bot, "AUTO", true, ButtonLook::Normal);
         }
@@ -1538,6 +1593,9 @@ impl FrontEnd {
             if let Some(x) = self.current_section.and_then(|i| self.sections(s).get(usize::from(i)).cloned()) {
                 sp = format!("{sp} {}", x.label);
             }
+            if self.current_modifier != Modifier::None {
+                sp = format!(" {}{sp}", modifier_look(self.current_modifier).1);
+            }
             let t = format!("{} - {}{}{sp}", self.songs[s].title.to_uppercase(), diff_label(d), if nf { " NF" } else { "" });
             l.label(t, 0.0, 0.20, ui::SMALL_PX, Align::Centre, ui::DIM);
         }
@@ -1587,6 +1645,12 @@ impl FrontEnd {
             (true, false) => " - NO-FAIL",
             (false, true) => " - ASSIST",
             (false, false) => "",
+        };
+        // With a modifier the flags shorten and the tempo is left to the
+        // stars' place, so the longest title still fits the panel.
+        let (flags, sp) = match modifier_look(r.modifier).1 {
+            _ if r.modifier == Modifier::None => (flags.to_string(), sp),
+            m => (format!(" - {}{}{m}", if r.no_fail { "NF " } else { "" }, if r.assist { "AA " } else { "" }), String::new()),
         };
         let head = if s.tutorial { s.title.to_uppercase() } else { format!("{} - {}{flags}{sp}", s.title.to_uppercase(), diff_label(r.difficulty)) };
         l.label(head, 0.0, 0.53, ui::SMALL_PX, Align::Centre, ui::DIM);
@@ -1648,6 +1712,9 @@ impl FrontEnd {
         let mut news = Vec::new();
         if prog.stars_gained > 0 {
             news.push(format!("+{} *  TOTAL {}", prog.stars_gained, self.profile.total_stars()));
+        }
+        if let Some(m) = prog.medal {
+            news.push(format!("+ MEDAL {}", modifier_look(m).1));
         }
         for &i in &prog.songs_unlocked {
             news.push(format!("+ {}", self.songs[i].title.to_uppercase()));
@@ -2690,6 +2757,58 @@ mod tests {
         assert_eq!(d.fe.layout().buttons[d.fe.focus.unwrap()].act, Act::NoFail);
         d.frame(MenuInput { back: true, ..Default::default() });
         assert_eq!(d.fe.screen(), Screen::Title);
+    }
+
+    #[test]
+    fn modifier_cycles_excludes_no_fail_on_one_life_and_lasts_through_retries() {
+        let mut d = Driver::new();
+        d.fe.song = 1;
+        d.click(Act::Play);
+        d.click(Act::NoFail);
+        d.click(Act::Mods);
+        d.click(Act::Mods);
+        assert_eq!((d.fe.chosen_modifier(), d.fe.no_fail), (Modifier::Fade, true));
+        d.click(Act::Mods);
+        assert_eq!((d.fe.chosen_modifier(), d.fe.no_fail), (Modifier::OneLife, false), "1 LIFE ends NO-FAIL");
+        d.click(Act::NoFail);
+        assert_eq!((d.fe.chosen_modifier(), d.fe.no_fail), (Modifier::None, true), "and the other way round");
+        d.click(Act::NoFail);
+        d.click(Act::Mods);
+        d.click(Act::Start);
+        assert_eq!(d.fe.run_modifier(), Modifier::Mirror);
+        let mut cmds = Vec::new();
+        d.fe.pause(&mut cmds);
+        assert!(d.fe.pause_layout().labels.iter().any(|l| l.text.ends_with("NORMAL MIRROR")));
+        d.click(Act::Restart);
+        assert_eq!((d.fe.run_modifier(), d.fe.start_is_retry()), (Modifier::Mirror, true));
+        // The tutorial never takes one.
+        d.fe.activate_quiet(Act::Tutorial, &mut cmds);
+        assert_eq!(d.fe.run_modifier(), Modifier::None);
+    }
+
+    #[test]
+    fn a_new_medal_lights_on_the_results_and_the_card() {
+        let mut d = Driver::new();
+        let r = RunResult { modifier: Modifier::OneLife, ..crate::progress::tests::run(1, Difficulty::Normal, Grade::A, 9_000, false) };
+        d.fe.song_finished(r, &mut Vec::new());
+        let l = d.fe.results_layout();
+        assert!(l.labels.iter().any(|x| x.text.contains("+ MEDAL 1 LIFE")) && l.labels[0].text.ends_with("- 1 LIFE"));
+        assert_no_collisions(&l, "medal results");
+        (d.fe.song, d.fe.difficulty) = (1, Difficulty::Normal);
+        let lit = |fe: &FrontEnd| fe.select_layout().icons.iter().filter(|i| i.colour == ui::GOLD).map(|i| i.icon).collect::<Vec<_>>();
+        assert_eq!(lit(&d.fe), vec![Icon::OneLife]);
+        d.fe.difficulty = Difficulty::Hard;
+        assert!(lit(&d.fe).is_empty(), "per difficulty");
+        // The longest headers stay on the panel.
+        for song in 0..d.fe.songs.len() {
+            for m in Modifier::MEDALS {
+                let r = RunResult { modifier: m, no_fail: m != Modifier::OneLife, assist: true, speed_pct: 75, ..crate::progress::tests::run(song, Difficulty::Expert, Grade::A, 1, false) };
+                d.fe.song_finished(r, &mut Vec::new());
+                let l = d.fe.results_layout();
+                let b = label_box(&l.labels[0]);
+                assert!(b.0 > -l.w / 2.0 && b.2 < l.w / 2.0, "{}", l.labels[0].text);
+            }
+        }
     }
 
     #[test]

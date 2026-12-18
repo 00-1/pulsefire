@@ -77,6 +77,7 @@ fn main() {
     profile.insert("glasswork", rec(Difficulty::Easy, 41_200, 9_871, Grade::SPlus, true, 3));
     profile.insert("glasswork", rec(Difficulty::Normal, 63_900, 9_120, Grade::A, false, 2));
     profile.insert("glasswork", rec(Difficulty::Hard, 52_100, 7_440, Grade::C, false, 1));
+    profile.add_medals("glasswork", Difficulty::Normal, 1);
     let mut s = Shots { fe: FrontEnd::new(profile, songs), t: 0.0, cmds: Vec::new(), out };
     // Chart stats as the Quest song bank supplies them (only the first two
     // non-tutorial songs: generating every chart here is slow in debug).
@@ -128,6 +129,7 @@ fn main() {
         // A slightly late player: ~N(+14.6 ms, 21 ms) over 212 hits.
         hist: histogram(&late_errors(212, 14.6, 21.3), 48_000),
         speed_pct: 100,
+        modifier: pulsefire_core::modifier::Modifier::Fade,
     };
     s.fe.song_finished(r, &mut s.cmds);
     s.shot("06-results", Some(Act::ToSongSelect));
@@ -213,6 +215,9 @@ fn main() {
         s.click(Act::Section);
     }
     s.click(Act::Tempo);
+    for _ in 0..3 {
+        s.click(Act::Mods);
+    }
     s.shot("17-song-select-section", Some(Act::Start));
     s.click(Act::Start);
     s.fe.pause(&mut s.cmds);

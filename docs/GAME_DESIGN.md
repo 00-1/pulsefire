@@ -258,6 +258,21 @@ The chart hash (SHA-256 of the normalised text) is stored with scores and replay
   * a "Midnight" high-contrast arena (60)
 * An FC on any song unlocks its "pure" palette.
 
+### Modifiers and medals
+
+Song select's MOD chip cycles one optional twist for the next run:
+
+| Modifier | Effect |
+| --- | --- |
+| MIRROR | Left and right swapped: lanes, hand colours, hold paths, bursts. |
+| FADE | Notes shrink away between 40% and 72% of their approach, so the last 0.3-0.5 s are played from memory and the music. Hold tubes and mines stay visible, and the judge overlay is off. |
+| 1 LIFE | The first miss, mine or broken hold fails the run. Strays do not. Choosing it turns NO-FAIL off, and the other way round. |
+
+* Each modifier has one **medal** per song and difficulty, earned by a full-tempo clear without No-Fail or aim assist. Song select shows the chosen difficulty's three medals beside the stars (gold when earned).
+* Scores, stars and replays of modifier runs count as usual. Records keep the plain chart's hash; the replay header flags the modifier, and a MIRROR replay holds the mirrored chart's hash.
+* RETRY and RESTART keep the modifier. The tutorial never takes one. AUTO shows MIRROR and FADE.
+* Profile line: `medal <song> <difficulty> <bits>` (1 MIRROR, 2 FADE, 4 1 LIFE). Older builds keep it untouched.
+
 ### Saving
 
 `profile.json` lives in the app's internal storage. It is versioned with a `schema` field and written atomically (write to a temp file, fsync, rename), only on the results screen and on settings exit. It holds:
@@ -327,7 +342,7 @@ Teach each step through demonstration, highlighting, stage icons and progress pi
   * a horizontal carousel of song cards showing title, BPM, length, palette swatch, lock state and star count;
   * the focused song previews its Drop 1, low-passed, looping 8 bars;
   * difficulty chips show best grade, accuracy and FC badge;
-  * modifiers: No-Fail and practice tempo;
+  * No-Fail, practice tempo, section practice and one run modifier (above);
   * **Play** starts a 1-bar count-in.
 
 ### Pause and resume

@@ -10,6 +10,7 @@ pub mod clock;
 pub mod geom;
 pub mod input;
 pub mod judge;
+pub mod modifier;
 pub mod replay;
 pub mod score;
 pub mod sha256;
