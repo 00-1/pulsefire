@@ -80,6 +80,7 @@
 - [ ] Claude worker 5 2026-12-18 — Review pass of commits since 16:30 (correctness, responsiveness).
 - [ ] Claude worker 1 2026-12-18 — GDD §10 judgement overlay: hit volumes as wireframes and the timing windows as a timeline strip (SETTINGS toggle, drawing only). M.
 - [ ] Claude worker 2 2026-12-18 — GDD §10 Autoplay in-game: the harness perfect bot plays the chart on device (song select toggle; no records saved). M.
+- [ ] Claude worker 2 2026-12-18 — GDD §10 chart preview (metronome + lane overlay), built on Autoplay. S-M.
 - [ ] Claude worker 6 2026-12-18 — GDD §8/§9 arena pulse: the backdrop and monoliths pulse on every beat (`game.rs` `beat.rem_euclid(1.0)`), the GDD says salience-3 beats only (monoliths "with the kick"). Needs a salience/kick track from the song to the scene. M.
 - [ ] Astra 2026-12-18 — Song card arena swatch (from worker 4's reverted 18e24b1): show the arena the song plays in (base colour under the accent bar, ARENA setting applied via `catalogue::arena_palette`). Base colours are dark, so draw it as a small chip beside BPM rather than a strip. S.
 ## Done
