@@ -1,0 +1,156 @@
+//! PCM haptic one-shots for controllers that take them (XR_FB_haptic_pcm).
+//!
+//! On Touch Plus the PCM samples drive the voice-coil motor directly
+//! (research claude-w2 18:05), so a 10 ms shot can be one sharp tick instead
+//! of the shortest buzz the amplitude/duration path makes. Each frame's
+//! haptic cues for a hand are mixed into one buffer and sent once with
+//! `append = false` after the frame, so a shot click and its Perfect thump
+//! land together instead of the later one replacing the earlier.
+//!
+//! Pure and allocation-free: buffers are fixed arrays, filled on the XR
+//! thread. The host (`xr_app`) owns the runtime calls.
+
+/// Longest one-shot, in samples. 4000 is the runtime's documented maximum;
+/// the longest cue (mine, 80 ms) needs 160 at 2 kHz and 640 at 8 kHz.
+pub const MAX_SAMPLES: usize = 1024;
+
+/// Carrier frequency for a cue of `ms`: short cues are a high tick, hit
+/// thumps sit in the middle, long ones (mine) are a low thud.
+pub fn carrier_hz(ms: u32) -> f32 {
+    match ms {
+        0..=12 => 250.0,
+        13..=30 => 170.0,
+        _ => 90.0,
+    }
+}
+
+/// Number of samples a cue of `ms` takes at `rate`.
+pub fn len(ms: u32, rate: f32) -> usize {
+    ((ms as f32 * rate / 1000.0).ceil() as usize).min(MAX_SAMPLES)
+}
+
+/// Sample `i` of a one-shot: a cosine carrier (so it starts at full
+/// amplitude: the transient is the point) under an exponential decay that
+/// is tapered linearly to zero over the last fifth, so the motor is not
+/// left mid-swing. The carrier stays at or below a quarter of the rate.
+pub fn sample(amplitude: f32, ms: u32, rate: f32, i: usize) -> f32 {
+    let n = len(ms, rate);
+    if rate <= 0.0 || i >= n {
+        return 0.0;
+    }
+    let t = i as f32 / rate;
+    let dur = n as f32 / rate;
+    // Long cues ring longer relative to their length.
+    let tau = if ms > 30 { dur / 2.0 } else { dur / 3.0 };
+    let f = carrier_hz(ms).min(rate / 4.0);
+    let taper = ((n - i) as f32 / (0.2 * n as f32)).min(1.0);
+    amplitude * (-t / tau).exp() * taper * (core::f32::consts::TAU * f * t).cos()
+}
+
+/// Per-hand PCM rates and this frame's mixed one-shots.
+pub struct PcmHaptics {
+    rate: [f32; 2],
+    buf: [[f32; MAX_SAMPLES]; 2],
+    len: [usize; 2],
+}
+
+impl Default for PcmHaptics {
+    fn default() -> Self {
+        PcmHaptics { rate: [0.0; 2], buf: [[0.0; MAX_SAMPLES]; 2], len: [0; 2] }
+    }
+}
+
+impl PcmHaptics {
+    /// The runtime's PCM rate for a hand (0: no PCM, use vibration).
+    pub fn set_rate(&mut self, hand: usize, rate: f32) {
+        self.rate[hand] = if rate.is_finite() && rate > 0.0 { rate } else { 0.0 };
+        self.len[hand] = 0;
+    }
+
+    pub fn rate(&self, hand: usize) -> f32 {
+        self.rate[hand]
+    }
+
+    /// Mixes a cue into the hand's pending one-shot. False if the hand has
+    /// no PCM (the caller buzzes as before).
+    pub fn add(&mut self, hand: usize, amplitude: f32, ms: u32) -> bool {
+        let rate = self.rate[hand];
+        if rate <= 0.0 {
+            return false;
+        }
+        let n = len(ms, rate);
+        let buf = &mut self.buf[hand];
+        for (i, s) in buf[..n].iter_mut().enumerate() {
+            let v = sample(amplitude, ms, rate, i);
+            // Fresh samples past the current end start from 0.
+            *s = if i < self.len[hand] { (*s + v).clamp(-1.0, 1.0) } else { v.clamp(-1.0, 1.0) };
+        }
+        self.len[hand] = self.len[hand].max(n);
+        true
+    }
+
+    /// The hand's mixed one-shot, if any cue came this frame, with its rate.
+    pub fn pending(&self, hand: usize) -> Option<(&[f32], f32)> {
+        (self.len[hand] > 0).then(|| (&self.buf[hand][..self.len[hand]], self.rate[hand]))
+    }
+
+    /// Call after sending (or dropping) the hand's one-shot.
+    pub fn clear(&mut self, hand: usize) {
+        self.len[hand] = 0;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_shot_starts_at_full_amplitude_and_ends_at_rest() {
+        for rate in [1000.0, 2000.0, 8000.0] {
+            for (amp, ms) in [(0.3, 10), (0.9, 25), (1.0, 80), (0.2, 8), (0.15, 5)] {
+                let n = len(ms, rate);
+                assert_eq!(n, (ms as f32 * rate / 1000.0).ceil() as usize);
+                assert!((sample(amp, ms, rate, 0) - amp).abs() < 1e-6, "transient at once");
+                let peak = (0..n).map(|i| sample(amp, ms, rate, i).abs()).fold(0.0, f32::max);
+                assert!(peak <= amp + 1e-6);
+                assert!(sample(amp, ms, rate, n - 1).abs() < 0.2 * amp, "tapered: {rate} {ms}");
+                assert_eq!(sample(amp, ms, rate, n), 0.0);
+            }
+        }
+        assert_eq!(len(10, 0.0), 0);
+        assert_eq!(len(10_000, 8000.0), MAX_SAMPLES);
+    }
+
+    #[test]
+    fn carrier_stays_under_a_quarter_of_the_rate() {
+        // At 500 Hz a 250 Hz tick would sit on Nyquist (+1 every 2 samples:
+        // cos(2pi * 250 * 0.004) = 1); held at 125 Hz, sample 2 is a trough.
+        assert!(sample(1.0, 10, 500.0, 2) < -0.2);
+        assert!(sample(1.0, 10, 2000.0, 4) < -0.3, "250 Hz at 2 kHz: trough at 2 ms");
+        assert!(carrier_hz(10) > carrier_hz(25) && carrier_hz(25) > carrier_hz(80));
+    }
+
+    #[test]
+    fn cues_in_one_frame_mix_and_hands_stay_apart() {
+        let mut h = PcmHaptics::default();
+        assert!(!h.add(0, 0.3, 10), "no rate: vibration fallback");
+        assert!(h.pending(0).is_none());
+        h.set_rate(0, 2000.0);
+        h.set_rate(1, f32::NAN);
+        assert_eq!(h.rate(1), 0.0);
+        assert!(h.add(0, 0.3, 10));
+        assert!(h.add(0, 0.9, 25));
+        let (buf, rate) = h.pending(0).unwrap();
+        assert_eq!((buf.len(), rate), (len(25, 2000.0), 2000.0));
+        // Shot click + Perfect thump: summed, clamped.
+        assert!((buf[0] - 1.0).abs() < 1e-6);
+        let i = len(10, 2000.0) + 3;
+        assert!((buf[i] - sample(0.9, 25, 2000.0, i)).abs() < 1e-6, "past the click only the thump");
+        assert!(h.pending(1).is_none());
+        h.clear(0);
+        assert!(h.pending(0).is_none());
+        // A shorter cue after clearing does not keep the old tail.
+        h.add(0, 0.2, 8);
+        assert_eq!(h.pending(0).unwrap().0.len(), len(8, 2000.0));
+    }
+}

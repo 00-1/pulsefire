@@ -25,6 +25,7 @@ use pulsefire_game::Profile;
 use crate::trigger::{FireMode, Sample, Trigger};
 use crate::perf::AudioFacts;
 use crate::foveation;
+use crate::haptics::PcmHaptics;
 use crate::lifecycle::{FrameCall, Lifecycle, RecentreGate, SessionAction, XrState};
 use pulsefire_game::Key;
 
@@ -182,6 +183,8 @@ pub fn run(app: AndroidApp) -> Res<()> {
     exts.meta_performance_metrics = avail.meta_performance_metrics;
     // Quest 3 Touch Plus has its own profile; without it the runtime emulates oculus/touch.
     exts.meta_touch_controller_plus = avail.meta_touch_controller_plus;
+    // PCM one-shots for sharp hit transients (haptics.rs); vibration otherwise.
+    exts.fb_haptic_pcm = avail.fb_haptic_pcm;
     // Fixed foveation (docs/research/claude5-20261218-foveation.md): all four
     // or none; the Vulkan device feature is checked later.
     let fov_exts = avail.fb_swapchain_update_state && avail.fb_foveation && avail.fb_foveation_configuration && avail.fb_foveation_vulkan;
@@ -440,6 +443,8 @@ unsafe fn run_vulkan(
     // rather than pausing on every resume.
     let mut stall_reopens = 0u32;
     let mut fake = FakeClock::default();
+    // Boxed once: two 4 KB buffers, filled and sent on this thread each frame.
+    let mut pcm: Box<PcmHaptics> = Box::default();
     let profile_path = app
         .internal_data_path()
         .unwrap_or_else(|| std::path::PathBuf::from("/data/local/tmp"))
@@ -462,7 +467,7 @@ unsafe fn run_vulkan(
         }
     }
     {
-        let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, hands: &hands, profile_path: &profile_path, profile_writable, refresh_ext: avail.fb_display_refresh_rate };
+        let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, hands: &hands, pcm: &mut pcm, profile_path: &profile_path, profile_writable, refresh_ext: avail.fb_display_refresh_rate };
         game.apply_settings(&mut host);
         game.set_audio_route(audio.as_ref().and_then(|a| a.route), &mut host);
         game.set_audio_off(audio.is_none());
@@ -540,6 +545,16 @@ unsafe fn run_vulkan(
                     log::info!("reference space {:?} changes at {}", e.reference_space_type(), e.change_time().as_nanos());
                     recentre.space_change_pending(e.change_time().as_nanos());
                 }
+                xr::Event::InteractionProfileChanged(_) => {
+                    // The PCM rate belongs to the controller now bound (0: none, or no PCM).
+                    // `adb shell setprop debug.pulsefire.haptics buzz` (then restart) keeps the
+                    // amplitude/duration buzz for an A/B on the headset.
+                    let buzz = haptics_buzz_only();
+                    for h in 0..2 {
+                        pcm.set_rate(h, if buzz { 0.0 } else { pcm_sample_rate(instance, &session, &hands, h) });
+                    }
+                    log::info!("haptic pcm rate L {} R {} Hz{}", pcm.rate(0), pcm.rate(1), if buzz { " (buzz forced)" } else { "" });
+                }
                 xr::Event::InstanceLossPending(_) => break 'main,
                 xr::Event::EventsLost(e) => {
                     lc.events_lost();
@@ -590,7 +605,7 @@ unsafe fn run_vulkan(
                     // The new stream starts silent with a fresh epoch: suspend
                     // again so a run resumes (and previews restart) on it.
                     lc.audio_lost();
-                    let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, hands: &hands, profile_path: &profile_path, profile_writable, refresh_ext: avail.fb_display_refresh_rate };
+                    let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, hands: &hands, pcm: &mut pcm, profile_path: &profile_path, profile_writable, refresh_ext: avail.fb_display_refresh_rate };
                     game.apply_settings(&mut host);
                     // Headphones plugged or Bluetooth connected: swap to that route's offsets.
                     game.set_audio_route(audio.as_ref().and_then(|a| a.route), &mut host);
@@ -604,7 +619,7 @@ unsafe fn run_vulkan(
             }
         }
         if lc.take_pause() {
-            let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, hands: &hands, profile_path: &profile_path, profile_writable, refresh_ext: avail.fb_display_refresh_rate };
+            let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, hands: &hands, pcm: &mut pcm, profile_path: &profile_path, profile_writable, refresh_ext: avail.fb_display_refresh_rate };
             game.suspend(&mut host);
         }
         if !lc.running() {
@@ -785,7 +800,7 @@ unsafe fn run_vulkan(
                 menu,
                 clock,
             };
-            let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, hands: &hands, profile_path: &profile_path, profile_writable, refresh_ext: avail.fb_display_refresh_rate };
+            let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, hands: &hands, pcm: &mut pcm, profile_path: &profile_path, profile_writable, refresh_ext: avail.fb_display_refresh_rate };
             match lc.frame(views_ok, fs.should_render) {
                 FrameCall::Suspend => game.suspend(&mut host),
                 FrameCall::Skip => {}
@@ -797,6 +812,7 @@ unsafe fn run_vulkan(
                 }
             }
         }
+        send_pcm(&session, &hands, &mut pcm);
 
         if !fs.should_render {
             game.perf.gap();
@@ -921,6 +937,8 @@ struct XrHost<'a> {
     fake: &'a mut FakeClock,
     session: &'a xr::Session<xr::Vulkan>,
     hands: &'a Hands,
+    /// This frame's PCM haptics, sent by `send_pcm` after the frame.
+    pcm: &'a mut PcmHaptics,
     profile_path: &'a std::path::Path,
     profile_writable: bool,
     refresh_ext: bool,
@@ -949,6 +967,9 @@ impl Host for XrHost<'_> {
                 }
             }
             Cue::Haptic { hand, amplitude, ms } => {
+                if self.pcm.add(hand, amplitude, ms) {
+                    return;
+                }
                 let buzz = xr::HapticVibration::new()
                     .amplitude(amplitude)
                     .frequency(xr::FREQUENCY_UNSPECIFIED)
@@ -1274,6 +1295,60 @@ impl MetaMetrics {
 /// (renderer last, as Meta's sample framework does). Workers (song bank,
 /// saves, replay loads) stay unclassified; the AAudio callback has its own
 /// real-time priority. Failures are logged and play goes on.
+/// The controller's PCM haptic rate for a hand, 0 without XR_FB_haptic_pcm,
+/// a bound controller, or on error.
+fn pcm_sample_rate(instance: &xr::Instance, session: &xr::Session<xr::Vulkan>, hands: &Hands, hand: usize) -> f32 {
+    let Some(ext) = instance.exts().fb_haptic_pcm.as_ref() else {
+        return 0.0;
+    };
+    let info = xr::sys::HapticActionInfo {
+        ty: xr::sys::HapticActionInfo::TYPE,
+        next: std::ptr::null(),
+        action: hands.haptic.as_raw(),
+        subaction_path: hands.paths[hand],
+    };
+    let mut out = xr::sys::DevicePcmSampleRateStateFB {
+        ty: xr::sys::DevicePcmSampleRateStateFB::TYPE,
+        next: std::ptr::null_mut(),
+        sample_rate: 0.0,
+    };
+    // SAFETY: valid session and action handles; extension enabled at instance creation; `out` is a typed output struct.
+    let r = unsafe { (ext.get_device_sample_rate)(session.as_raw(), &info, &mut out) };
+    if r == xr::sys::Result::SUCCESS {
+        out.sample_rate
+    } else {
+        log::warn!("haptic pcm rate hand {hand}: {r:?}");
+        0.0
+    }
+}
+
+/// `debug.pulsefire.haptics` is `buzz`: skip PCM haptics (A/B on headset).
+fn haptics_buzz_only() -> bool {
+    extern "C" {
+        fn __system_property_get(name: *const libc::c_char, value: *mut libc::c_char) -> libc::c_int;
+    }
+    // Bionic writes at most PROP_VALUE_MAX (92) bytes including the NUL.
+    let mut value = [0u8; 92];
+    // SAFETY: NUL-terminated name; the buffer holds PROP_VALUE_MAX bytes.
+    let len = unsafe { __system_property_get(c"debug.pulsefire.haptics".as_ptr(), value.as_mut_ptr().cast()) };
+    &value[..len.clamp(0, 91) as usize] == b"buzz"
+}
+
+/// Sends each hand's mixed PCM one-shot for this frame (replacing what is
+/// still playing, like a vibration does), then clears it.
+fn send_pcm(session: &xr::Session<xr::Vulkan>, hands: &Hands, pcm: &mut PcmHaptics) {
+    for h in 0..2 {
+        if let Some((buf, rate)) = pcm.pending(h) {
+            let mut consumed = 0u32;
+            let one_shot = xr::HapticPcmVibrationFB::new().buffer(buf).sample_rate(rate).append(false).samples_consumed(&mut consumed);
+            if let Err(e) = hands.haptic.apply_feedback(session, hands.paths[h], &one_shot) {
+                log::warn!("haptic pcm hand {h}: {e}");
+            }
+        }
+        pcm.clear(h);
+    }
+}
+
 fn set_thread_roles(instance: &xr::Instance, session: &xr::Session<xr::Vulkan>) {
     let Some(ext) = instance.exts().khr_android_thread_settings.as_ref() else {
         log::info!("XR_KHR_android_thread_settings unavailable");

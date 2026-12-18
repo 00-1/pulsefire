@@ -12,6 +12,7 @@ pub mod buffer_tuner;
 mod fault;
 pub mod foveation;
 pub mod game;
+pub mod haptics;
 pub mod lifecycle;
 #[cfg(any(test, feature = "desktop"))]
 pub mod harness;
