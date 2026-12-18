@@ -565,7 +565,7 @@ enum Pass {
 fn pass_of(mesh: usize) -> Pass {
     if mesh == MeshId::Sky as usize {
         Pass::Sky
-    } else if mesh == MeshId::Glow as usize || mesh == MeshId::Beam as usize {
+    } else if mesh == MeshId::Glow as usize || mesh == MeshId::Beam as usize || mesh == MeshId::Shock as usize {
         Pass::Glow
     } else {
         Pass::Opaque

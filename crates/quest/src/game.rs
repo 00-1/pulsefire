@@ -1089,14 +1089,15 @@ impl Play {
         // Dashes run outward, carrying on 2 m past the target: it went through.
         const DASH: f32 = 0.22;
         const PITCH: f32 = 0.4;
-        let c = scale3(self.view.hands[d.hand], 0.6 * fade);
+        // The dashes thin out instead of dimming to black.
+        let c = scale3(self.view.hands[d.hand], 0.6);
         let rot = math::quat_look(dir);
         let scroll = (age as f32 * 6.0).rem_euclid(PITCH);
         let mut s = scroll;
         while s < len + 2.0 {
             let m = s + DASH / 2.0;
             let at = [from[0] + dir[0] * m, from[1] + dir[1] * m, from[2] + dir[2] * m];
-            scene.push(MeshId::Cube, at, [0.008, 0.008, DASH], rot, [c[0], c[1], c[2], 0.8]);
+            scene.push(MeshId::Cube, at, [0.008 * fade, 0.008 * fade, DASH], rot, [c[0], c[1], c[2], 0.8]);
             s += PITCH;
         }
         let face = math::quat_mul(math::quat_look([head[0] - p[0], 0.0, head[2] - p[2]]), math::quat_axis_angle([0.0, 1.0, 0.0], std::f32::consts::PI));
@@ -1517,7 +1518,9 @@ impl Play {
             match f.kind {
                 FxKind::Ghost { size } => {
                     let p = [f.pos[0], f.pos[1] - 0.3 * k, f.pos[2]];
-                    let s = size * (1.0 - 0.4 * k);
+                    // Shrinks to nothing: it is solid, so one only dimmed would
+                    // pop out as a black ball.
+                    let s = size * (1.0 - k * k);
                     let dim = 1.0 - k;
                     scene.push(MeshId::Gem, p, [s; 3], QUAT_ID, [c[0] * dim, c[1] * dim, c[2] * dim, 0.2]);
                 }
@@ -1525,7 +1528,7 @@ impl Play {
                 FxKind::Shock { radius, .. } => {
                     let r = radius * (0.4 + 0.6 * (1.0 - (1.0 - k) * (1.0 - k)));
                     let dim = 1.0 - k;
-                    scene.push(MeshId::Ring, f.pos, [r, r, 1.0], face, [c[0] * dim, c[1] * dim, c[2] * dim, 1.0]);
+                    scene.push(MeshId::Shock, f.pos, [r, r, 1.0], face, [c[0], c[1], c[2], dim]);
                     // Flash inside the ring, gone well before it.
                     glow(scene, head, f.pos, radius, c, dim * dim * dim, false);
                 }
@@ -2352,7 +2355,7 @@ mod tests {
             if at_demo.is_none() && p.demo_shot.is_some() {
                 scene.clear();
                 p.build_scene(now, t + 0.05, 0.0, &[HandPose::default(); 2], &mut scene);
-                let dash = |i: &&Instance| i.scale[0] == 0.008 && i.scale[2] == 0.22;
+                let dash = |i: &&Instance| (0.001..=0.008).contains(&i.scale[0]) && i.scale[2] == 0.22;
                 at_demo = Some(scene.lists[MeshId::Cube as usize].iter().filter(dash).count());
             }
             now += step;
@@ -2626,6 +2629,27 @@ mod tests {
         assert_eq!(count(&prism, MeshId::Gem), 0, "PRISM: no gem");
         assert_eq!(count(&prism, MeshId::Cube), count(&gem, MeshId::Cube) + 1, "PRISM: a cube instead");
         assert_eq!(p.judge.radius, play().judge.radius, "hit volume unchanged");
+    }
+
+    #[test]
+    fn effects_vanish_instead_of_ending_as_black_shapes() {
+        // Solid meshes cannot fade: dimmed ones are black over a lit arena.
+        // So late in its life an effect is additive or nearly gone in size.
+        let mut p = play();
+        let pos = [0.0, 1.6, -7.0];
+        for kind in [FxKind::Ghost { size: 0.22 }, FxKind::Mark(Judgement::Perfect), FxKind::Shock { radius: 0.7, secs: 0.3 }] {
+            p.fx.clear();
+            p.push_fx(Fx { kind, pos, t0: 0.0, colour: [0.9; 3] });
+            let mut sc = Scene::default();
+            p.fx_scene(0.97 * fx_secs(kind), false, &mut sc);
+            assert!(!sc.is_empty());
+            for (m, list) in sc.lists.iter().enumerate().filter(|(m, _)| !crate::render::is_glow(*m)) {
+                for i in list {
+                    let size = i.scale[..3].iter().fold(0.0f32, |a, &b| a.max(b));
+                    assert!(size < 0.07, "{kind:?}: mesh {m} still {size} m");
+                }
+            }
+        }
     }
 
     #[test]

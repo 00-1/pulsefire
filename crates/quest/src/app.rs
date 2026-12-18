@@ -793,7 +793,7 @@ impl App {
             let c = [input.head[0] - y.sin() * d, input.head[1] - 0.1, input.head[2] - y.cos() * d];
             let rot = crate::math::quat_look([c[0] - input.head[0], c[1] - input.head[1], c[2] - input.head[2]]);
             let r = START_TARGET_SIZE * (1.0 + 4.0 * k);
-            scene.push(MeshId::Ring, c, [r, r, r], rot, [white[0], white[1], white[2], 1.0 - k]);
+            scene.push(MeshId::Shock, c, [r, r, r], rot, [white[0], white[1], white[2], 1.0 - k]);
             return;
         }
         let Some((c, yaw)) = st.at else { return };

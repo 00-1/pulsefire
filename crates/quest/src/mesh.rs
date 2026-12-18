@@ -25,9 +25,12 @@ pub enum MeshId {
     Glow = 5,
     /// Additive soft strip, x in -1..1 (fades to the sides and ends), z length 1.
     Beam = 6,
+    /// Additive soft ring in the XY plane, outer radius 1, seen from both
+    /// sides. For rings that fade: a solid [`MeshId::Ring`] only dims to black.
+    Shock = 7,
 }
 
-pub const MESH_COUNT: usize = 7;
+pub const MESH_COUNT: usize = 8;
 
 /// Corners of the [`MeshId::Glow`] disc; the falloff ends inside its edges.
 const GLOW_SIDES: usize = 12;
@@ -37,6 +40,9 @@ const STRIP_FADE: f32 = 0.44;
 
 /// `MeshId::Ring` inner radius (outer radius 1).
 pub const RING_INNER: f32 = 0.86;
+
+/// [`MeshId::Shock`] inner radius; its soft edges make it look thinner.
+const SHOCK_INNER: f32 = 0.78;
 
 pub struct MeshSet {
     pub vertices: Vec<Vertex>,
@@ -62,11 +68,16 @@ impl MeshSet {
             ranges[id as usize] = (first, vertices.len() as u32 - first);
         }
         // The soft meshes carry their falloff coordinate in the normal.
-        for (id, tris) in [(MeshId::Sky, gem()), (MeshId::Glow, disc(GLOW_SIDES)), (MeshId::Beam, strip())] {
+        for (id, tris) in [(MeshId::Sky, gem()), (MeshId::Glow, disc(GLOW_SIDES)), (MeshId::Beam, strip()), (MeshId::Shock, soft_ring(32))] {
             let first = vertices.len() as u32;
             for p in tris.into_iter().flatten() {
                 let end = if p[2].abs() > STRIP_FADE { 1.0 } else { 0.0 };
-                let nrm = if id == MeshId::Beam { [p[0], end, 0.0] } else { p };
+                let nrm = match id {
+                    MeshId::Beam => [p[0], end, 0.0],
+                    // -1 at the inner edge, 0 in the middle, 1 at the outer.
+                    MeshId::Shock => [2.0 * (p[0].hypot(p[1]) - SHOCK_INNER) / (1.0 - SHOCK_INNER) - 1.0, 0.0, 0.0],
+                    _ => p,
+                };
                 vertices.push(Vertex { pos: p, nrm });
             }
             ranges[id as usize] = (first, vertices.len() as u32 - first);
@@ -147,6 +158,11 @@ fn ring(segments: usize, inner: f32) -> Vec<Tri> {
     v
 }
 
+/// One face is enough: the glow pass does not cull.
+fn soft_ring(segments: usize) -> Vec<Tri> {
+    ring(segments, SHOCK_INNER).chunks(4).flat_map(|c| [c[0], c[1]]).collect()
+}
+
 fn disc(sides: usize) -> Vec<Tri> {
     let at = |i: usize| {
         let (s, c) = (i as f32 / sides as f32 * std::f32::consts::TAU).sin_cos();
@@ -199,5 +215,9 @@ mod tests {
         assert!(flat * flat > 0.93);
         let (first, n) = m.ranges[MeshId::Beam as usize];
         assert!(m.vertices[first as usize..(first + n) as usize].iter().all(|v| v.nrm[0].abs() == 1.0 && (v.nrm[1] == 1.0) == (v.pos[2].abs() == 0.5)));
+        // The soft ring: one face, dark at both edges.
+        let (first, n) = m.ranges[MeshId::Shock as usize];
+        assert_eq!(n, 32 * 6);
+        assert!(m.vertices[first as usize..(first + n) as usize].iter().all(|v| (v.nrm[0].abs() - 1.0).abs() < 1e-4));
     }
 }

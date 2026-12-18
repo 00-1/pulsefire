@@ -108,8 +108,9 @@ impl Finale {
         let calm = view.reduce_motion;
         let at = |yaw: f32, y: f32, d: f32| [head[0] + d * yaw.sin(), y, head[2] - d * yaw.cos()];
 
-        // The word grows in over 0.15 s (no growth with reduce motion).
-        let grow = if calm { 1.0 } else { (age / 0.15).min(1.0) };
+        // The word grows in over 0.15 s (no growth with reduce motion) and
+        // shrinks out: it is solid, so dimming alone would leave it black.
+        let grow = if calm { 1.0 } else { (age / 0.15).min(1.0) } * (1.0 - (1.0 - fade) * (1.0 - fade));
         let word = at(0.0, head[1] + WORD_UP, WORD_DIST);
         game::text(scene, self.finish.word(), word, QUAT_ID, 0.058 * grow, [c[0] * fade, c[1] * fade, c[2] * fade, 1.0]);
 

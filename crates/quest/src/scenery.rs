@@ -364,7 +364,7 @@ fn masts(scene: &mut Scene, c: &Tone) {
         for j in 0..3u32 {
             let u = (c.beat / 8.0 + (j as f32 + hash01(k * 3 + 2)) / 3.0).fract();
             let r = 0.4 + 2.8 * u;
-            scene.push(MeshId::Ring, [x, h + 1.8 + 2.2 * u, z], [r, r, 1.0], flat, rgba(c.accent.map(|v| v * (1.0 - u)), 0.45 * (1.0 - u)));
+            scene.push(MeshId::Shock, [x, h + 1.8 + 2.2 * u, z], [r, r, 1.0], flat, rgba(c.accent, 0.6 * (1.0 - u)));
         }
     }
 }
