@@ -377,7 +377,7 @@ impl App {
                 let prep = self.bank.wait(song);
                 let chart = prep.chart(difficulty);
                 let mut play = Play::new(chart, self.rate, head);
-                play.score.no_fail = no_fail;
+                play.set_no_fail(no_fail);
                 let last_note = play.judge.last_frame();
                 let start = -COUNT_IN_BEATS * prep.beat_frames(self.rate);
                 let gen = host.post(Request { events: Some(prep.events.clone()), start, playing: true, loop_from: None });

@@ -15,6 +15,7 @@ use pulsefire_audio::SfxCmd;
 use pulsefire_core::chart::{Chart, Hand, NoteKind};
 use pulsefire_core::geom::{ray_sphere, Ray, Vec3};
 use pulsefire_core::judge::{Arena, HoldState, Input, InputKind, Judge, Judgement, Outcome, Part, Role, TargetState};
+use pulsefire_core::replay::Replay;
 use pulsefire_core::score::ScoreState;
 
 use crate::math::{self, Quat, QUAT_ID};
@@ -142,6 +143,9 @@ fn hash01(mut x: u32) -> f32 {
 pub struct Play {
     pub judge: Judge,
     pub score: ScoreState,
+    /// Every input handed to the judge, in order (save with `to_bytes` as
+    /// `replays/<song>-<diff>.pfr`; `play_back` reproduces the score).
+    pub replay: Replay,
     pending: Vec<Input>,
     /// Trigger held per hand at the previous `hold_input` (release detection).
     was_held: [bool; 2],
@@ -160,6 +164,7 @@ impl Play {
         let arena = Arena { head: v(head), ..Arena::default() };
         Play {
             judge: Judge::new(chart, rate, arena),
+            replay: Replay::new(chart, rate, &arena, true),
             score: ScoreState::new(chart.difficulty, true),
             pending: Vec::with_capacity(8),
             was_held: [false; 2],
@@ -171,6 +176,14 @@ impl Play {
             rate,
             title: chart.title.clone(),
         }
+    }
+
+    /// No-Fail modifier for the score and the replay header.
+    pub fn set_no_fail(&mut self, no_fail: bool) {
+        use pulsefire_core::replay::FLAG_NO_FAIL;
+        self.score.no_fail = no_fail;
+        let f = &mut self.replay.header.flags;
+        *f = if no_fail { *f | FLAG_NO_FAIL } else { *f & !FLAG_NO_FAIL };
     }
 
     /// A trigger edge at song frame `frame`, aimed along `hand_pose` at that
@@ -230,6 +243,7 @@ impl Play {
     /// Judge pending shots and expire overdue notes at song frame `now`.
     pub fn update(&mut self, now: i64, t: f64, cues: &mut Vec<Cue>) {
         self.outcomes.clear();
+        self.replay.record(&self.pending);
         self.judge.update_inputs(&self.pending, now, &mut self.outcomes);
         self.pending.clear();
         let before_mult = self.score.multiplier();
@@ -743,6 +757,10 @@ mod tests {
         assert_eq!((p.score.ticks_held, p.score.holds_broken), (4, 0), "{:?}", p.score);
         assert!(scene.lists[MeshId::Cube as usize].len() >= 12, "tube segments");
         // Let go half way: the hold breaks and the rest is dropped.
+        // The recorded replay reproduces the run exactly.
+        let (back_score, back) = p.replay.play_back(&Chart::parse(HOLD_CHART).unwrap()).unwrap();
+        assert_eq!((back_score.score, back_score.ticks_held), (p.score.score, p.score.ticks_held));
+        assert!(back.iter().any(|o| matches!(o.part, Part::Tick(4))));
         let (p, _) = run_hold(70_000);
         assert_eq!((p.score.ticks_held, p.score.ticks_dropped, p.score.holds_broken), (1, 3, 1), "{:?}", p.score);
         // A tap on the head (released next frame) also breaks it.
