@@ -248,6 +248,11 @@ impl Deck {
             self.begin_stop(start);
         }
         let out = self.render_stop(out);
+        // During a stop the fade owns the clock, even past the last voice.
+        // Natural song completion would freeze it before we publish the park.
+        if out.is_empty() {
+            return;
+        }
         if let Some((start, end)) = self.preview {
             // AAudio may ask for samples on both sides of the loop point.
             let mut remaining = out;
@@ -471,6 +476,22 @@ mod tests {
         t.post(Request { events: None, start: 0, playing: true, loop_end: Some(1000), loop_fade: 0, delay_secs: None, music_trim: None });
         d.render(&mut after);
         assert_eq!(d.fade(), None);
+    }
+
+    #[test]
+    fn stop_in_a_silent_loop_tail_still_parks_on_time() {
+        let (mut d, t) = deck();
+        let play = t.post(Request { events: Some(schedule(1, 1)), playing: true, loop_end: Some(96_000), ..Default::default() });
+        d.render(&mut vec![0.0; 2 * 48_000]);
+        assert!(d.mixer.song_done() && d.playing());
+        let stop = t.post(Request { start: 123, ..Default::default() });
+        for _ in 0..25 {
+            d.render(&mut [0.0; 2 * 192]);
+        }
+        assert_eq!(t.origin_at(52_799).unwrap().gen, play);
+        assert_eq!(t.origin_at(52_800).unwrap().gen, stop);
+        assert_eq!(d.mixer.frame(), 123);
+        assert!(!d.mixer.playing());
     }
 
     #[test]
