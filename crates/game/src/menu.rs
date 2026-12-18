@@ -23,6 +23,7 @@ use pulsefire_core::score::Grade;
 pub mod daily;
 mod records;
 mod rewards;
+pub use rewards::RewardPreview;
 pub mod tour;
 pub use tour::TourRun;
 
@@ -310,6 +311,9 @@ pub struct FrontEnd {
     focus: Option<usize>,
     stick_armed: bool,
     flash: Option<(Act, f64)>,
+    /// REWARDS: the arena pointed at and since when, and the one shown.
+    arena_aim: (Option<u8>, f64),
+    arena_look: Option<u8>,
     repeat: [Option<(Act, f64)>; 2],
     result: Option<(RunResult, Progress)>,
     results_t0: f64,
@@ -622,6 +626,8 @@ impl FrontEnd {
             focus: None,
             stick_armed: true,
             flash: None,
+            arena_aim: (None, 0.0),
+            arena_look: None,
             repeat: [None; 2],
             result: None,
             results_t0: 0.0,
@@ -904,6 +910,8 @@ impl FrontEnd {
         self.dirty = true;
         self.hover = [None; 2];
         self.focus = None;
+        self.arena_aim = (None, self.t);
+        self.arena_look = None;
         self.repeat = [None; 2];
         if was == Screen::Calibrate && s != Screen::Calibrate && streaming {
             cmds.push(Command::Calibration(CalCommand::Stop));
@@ -1099,6 +1107,7 @@ impl FrontEnd {
             }
         }
         self.pointer[1 - pointing] = None;
+        self.aim_arena_preview(t);
 
         // Trigger presses, with auto-repeat for +/- buttons.
         for h in 0..2 {
@@ -4307,6 +4316,32 @@ mod tests {
         d.frame(MenuInput { back: true, ..Default::default() });
         assert_eq!(d.fe.screen(), Screen::Title);
         assert!(d.take().contains(&Command::SaveProfile));
+    }
+
+    #[test]
+    fn rewards_preview_follows_the_pointer_and_arenas_wait() {
+        let mut d = Driver::new();
+        assert_eq!(d.fe.reward_preview(), None);
+        d.click(Act::Rewards);
+        let show = |d: &Driver| d.fe.reward_preview().map(|r| (r.tracer, r.shell, r.arena)).unwrap();
+        (0..60).for_each(|_| d.frame(MenuInput::default()));
+        assert_eq!(show(&d), (0, 0, None), "what is on");
+        // Locked rows show too, one column at a time, and nothing is put on.
+        d.click(Act::Equip(Key::TracerColour, 3));
+        assert_eq!(show(&d), (3, 0, None));
+        d.click(Act::Equip(Key::Shell, 2));
+        assert_eq!(show(&d), (0, 2, None));
+        // The arena only after the pointer has rested on it.
+        d.click(Act::Equip(Key::Arena, 2));
+        assert_eq!(show(&d), (0, 0, None));
+        let ray = d.ray_at(Act::Equip(Key::Arena, 2));
+        (0..60).for_each(|_| d.frame(MenuInput { rays: [None, Some(ray)], ..Default::default() }));
+        assert_eq!(show(&d), (0, 0, Some(2)));
+        assert_eq!(d.fe.profile.settings.get(Key::Arena), 0);
+        d.click(Act::Back);
+        assert_eq!(d.fe.reward_preview(), None);
+        d.click(Act::Rewards);
+        assert_eq!(show(&d).2, None);
     }
 
     #[test]

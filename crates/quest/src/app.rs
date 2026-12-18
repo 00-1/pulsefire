@@ -27,7 +27,7 @@ use pulsefire_game::{AudioFault, Command, Feedback, FrontEnd, Key, MenuInput, Pr
 use crate::handloss::HandLoss;
 use crate::game::{self, Cue, HandPose, Play, Scene};
 use crate::mesh::MeshId;
-use crate::runlog;
+use crate::{reward_preview, runlog};
 use crate::songbank::{self, Prepared, SongBank};
 use crate::perf::{Perf, ERR_TICKS};
 use crate::transport::Request;
@@ -125,15 +125,8 @@ pub fn view_of(p: &Profile, song_id: &str) -> game::View {
     let s = &p.settings;
     let tracer = s.get(Key::TracerColour) as usize;
     let (_, left, right) = pulsefire_game::profile::HAND_COLOURS[s.get(Key::HandColours) as usize];
-    let (arena, sun) = pulsefire_game::progress::arena_for(p, song_id);
-    // MIDNIGHT is the high-contrast arena: plain monoliths, a near-black sky.
-    let midnight = (arena, sun) == pulsefire_game::catalogue::arena_palette(3, song_id);
-    game::View {
+    let v = game::View {
         hands: [left, right],
-        arena,
-        sun,
-        theme: if midnight { 0 } else { pulsefire_game::catalogue::theme(song_id) },
-        sky: if midnight { 0.3 } else { 1.0 },
         brightness: s.get(Key::Brightness) as f32 / 100.0,
         reduce_motion: s.flag(Key::ReduceMotion),
         tracer: (tracer > 0 && pulsefire_game::progress::tracer_unlocked(p, tracer))
@@ -143,6 +136,20 @@ pub fn view_of(p: &Profile, song_id: &str) -> game::View {
         grid: s.flag(Key::FloorGrid),
         shell: pulsefire_game::progress::shell_for(p) as u8,
         ..game::View::default()
+    };
+    in_arena(v, pulsefire_game::progress::arena_for(p, song_id), song_id)
+}
+
+/// `v` in song `song_id`'s arena with this (base, accent) palette.
+fn in_arena(v: game::View, palette: ([f32; 3], [f32; 3]), song_id: &str) -> game::View {
+    // MIDNIGHT is the high-contrast arena: plain monoliths, a near-black sky.
+    let midnight = palette == pulsefire_game::catalogue::arena_palette(3, song_id);
+    game::View {
+        arena: palette.0,
+        sun: palette.1,
+        theme: if midnight { 0 } else { pulsefire_game::catalogue::theme(song_id) },
+        sky: if midnight { 0.3 } else { 1.0 },
+        ..v
     }
 }
 
@@ -938,7 +945,12 @@ impl App {
         // Gameplay.
         let settings = self.fe.profile.settings.clone();
         // Menus wear the selected song's palette.
-        let menu_view = view_of(&self.fe.profile, self.fe.songs[self.fe.selected_song()].id);
+        let song_id = self.fe.songs[self.fe.selected_song()].id;
+        let reward = self.fe.reward_preview();
+        let mut menu_view = view_of(&self.fe.profile, song_id);
+        if let Some(i) = reward.and_then(|r| r.arena) {
+            menu_view = in_arena(menu_view, pulsefire_game::catalogue::arena_palette(i, song_id), song_id);
+        }
         let input_off = self.ms_frames(settings.get(Key::InputOffset));
         let visual_off = self.ms_frames(settings.get(Key::VisualOffset));
         let mut finished = None;
@@ -1365,6 +1377,9 @@ impl App {
             }
         }
         if self.fe.screen() != Screen::Playing {
+            if let Some(r) = &reward {
+                reward_preview::draw(scene, input.head, input.t, r, &menu_view);
+            }
             self.quads.clear();
             self.fe.build(&mut self.quads);
             for q in &self.quads {

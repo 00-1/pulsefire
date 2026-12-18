@@ -8,17 +8,20 @@
 const LOST_SECS: f64 = 1.0;
 /// A hand counts as in use for this long after its last shot.
 const IN_USE_SECS: f64 = 15.0;
+/// No update for this long is a pause, not play: its time does not count.
+const PAUSED_SECS: f64 = 0.25;
 
 #[derive(Clone, Copy, Debug)]
 pub struct HandLoss {
     /// When each hand last had tracking, and last fired with one.
     seen: [f64; 2],
     fired: [f64; 2],
+    last: f64,
 }
 
 impl Default for HandLoss {
     fn default() -> Self {
-        HandLoss { seen: [f64::NEG_INFINITY; 2], fired: [f64::NEG_INFINITY; 2] }
+        HandLoss { seen: [f64::NEG_INFINITY; 2], fired: [f64::NEG_INFINITY; 2], last: f64::NEG_INFINITY }
     }
 }
 
@@ -26,6 +29,13 @@ impl HandLoss {
     /// One frame of live play at display time `t`. Returns a hand once when
     /// it is lost; it can be lost again only after firing again.
     pub fn update(&mut self, t: f64, tracked: [bool; 2], fired: [bool; 2]) -> Option<usize> {
+        let gap = t - self.last;
+        if gap > PAUSED_SECS && self.last.is_finite() {
+            for v in self.seen.iter_mut().chain(&mut self.fired) {
+                *v += gap;
+            }
+        }
+        self.last = t;
         let mut lost = None;
         for h in 0..2 {
             if tracked[h] {
@@ -61,6 +71,18 @@ mod tests {
         assert_eq!(run(&mut l, t + 0.1, 60.0, [false, true], [false, true]), None, "said once");
         assert_eq!(run(&mut l, 60.0, 61.0, [true; 2], [true; 2]), None);
         assert_eq!(run(&mut l, 61.0, 63.0, [false, true], [false; 2]).map(|x| x.0), Some(0), "back in use: lost again");
+    }
+
+    #[test]
+    fn a_pause_does_not_count_as_time_without_a_pose() {
+        let mut l = HandLoss::default();
+        assert_eq!(run(&mut l, 0.0, 2.0, [true; 2], [true; 2]), None);
+        // Paused for 20 s; the left pose is late by half a second on resume.
+        assert_eq!(run(&mut l, 22.0, 22.5, [false, true], [false, true]), None);
+        assert_eq!(run(&mut l, 22.5, 24.0, [true; 2], [false, true]), None);
+        // Really gone after another pause: lost a second into play.
+        let (h, t) = run(&mut l, 50.0, 55.0, [false, true], [false, true]).expect("left is lost");
+        assert!(h == 0 && (50.9..51.1).contains(&t), "{h} {t}");
     }
 
     #[test]

@@ -134,8 +134,8 @@ const TRACER_HALO_M: f32 = 0.028;
 const TRACER_MUZZLE_M: f32 = 0.14;
 const TRACER_HALO: f32 = 0.5;
 /// Halo around a target: radius over the shell's, level at full core glow.
-const HALO_SCALE: f32 = 2.3;
-const HALO_LEVEL: f32 = 0.55;
+pub const HALO_SCALE: f32 = 2.3;
+pub const HALO_LEVEL: f32 = 0.55;
 /// Muzzle flash: duration and radius.
 const MUZZLE_SECS: f64 = 0.06;
 const MUZZLE_M: f32 = 0.09;
@@ -147,7 +147,7 @@ const PARTICLES_PER_HIT: usize = 24;
 /// from 3x the shell radius to the shell edge while its core brightens from
 /// 30% to 100% emissive; before that it holds at 30% (bright values are
 /// reserved for imminent targets).
-const RING_SECS: f32 = 0.5;
+pub const RING_SECS: f32 = 0.5;
 const CORE_DIM: f32 = 0.3;
 
 /// Core emissive `to_hit` seconds before a target's hit time (GAME_DESIGN §2).
@@ -1351,17 +1351,7 @@ impl Play {
                     scene.push(MeshId::Ring, p, [s * MINE_RIM_SCALE, s * MINE_RIM_SCALE, 1.0], self.face_head(p), [rim[0], rim[1], rim[2], mine_rim_glow(if calm { 0.0 } else { t }, tg.id) * live]);
                 }
                 _ => {
-                    match self.view.shell {
-                        // PRISM: a cube about the gem's visual size (corner 1.1 r).
-                        2 => scene.push(MeshId::Cube, p, [size * 1.3; 3], spin, [c[0], c[1], c[2], glow_k]),
-                        _ => scene.push(MeshId::Gem, p, [size; 3], spin, [c[0], c[1], c[2], glow_k]),
-                    }
-                    if self.view.shell == 1 {
-                        // HALO: a thin ring tumbling around the gem, dimmer than it.
-                        let tilt = math::quat_axis_angle([1.0, 0.2, 0.0], (t as f32) * 2.1 + tg.id as f32 * 0.7);
-                        let h = size * 1.45;
-                        scene.push(MeshId::Ring, p, [h, h, h], tilt, [c[0], c[1], c[2], glow_k * 0.6]);
-                    }
+                    shell_scene(scene, self.view.shell, p, size, t as f32, tg.id as f32, [c[0], c[1], c[2], glow_k]);
                     // Shape cue for hand-coloured targets: a notch on that side.
                     let side = match tg.kind {
                         NoteKind::Left => -1.0,
@@ -1396,16 +1386,7 @@ impl Play {
 
         for tr in &self.tracers {
             let age = ((t - tr.t0) / TRACER_SECS) as f32;
-            let d = [tr.to[0] - tr.from[0], tr.to[1] - tr.from[1], tr.to[2] - tr.from[2]];
-            let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
-            let mid = [tr.from[0] + d[0] * 0.5, tr.from[1] + d[1] * 0.5, tr.from[2] + d[2] * 0.5];
-            let w = 0.012 * (1.0 - age).max(0.1);
-            let c = tr.colour;
-            scene.push(MeshId::Cube, mid, [w, w, len], math::quat_look(d), [c[0], c[1], c[2], 1.0]);
-            // From the muzzle, not the hand behind it.
-            let k = (TRACER_MUZZLE_M / len.max(TRACER_MUZZLE_M)).min(1.0);
-            let muzzle = [tr.from[0] + d[0] * k, tr.from[1] + d[1] * k, tr.from[2] + d[2] * k];
-            beam(scene, head, muzzle, tr.to, TRACER_HALO_M, c, TRACER_HALO * (1.0 - age).clamp(0.0, 1.0));
+            tracer_scene(scene, head, tr.from, tr.to, age, tr.colour);
         }
 
         for p in &self.particles {
@@ -1735,6 +1716,35 @@ pub fn ambient_scene(scene: &mut Scene, t: f64, beat: Option<(f64, Option<&Pulse
             blaster(scene, hp, view.hands[h], 0.0, 0.0, sight);
         }
     }
+}
+
+/// A target's shell in style `shell` (`profile::SHELLS`), tumbling with `t`;
+/// `id` offsets the phase so neighbours differ. `c`'s alpha is the core glow.
+pub fn shell_scene(scene: &mut Scene, shell: u8, p: [f32; 3], size: f32, t: f32, id: f32, c: [f32; 4]) {
+    let spin = math::quat_axis_angle([0.3, 1.0, 0.2], t * 1.3 + id);
+    match shell {
+        // PRISM: a cube about the gem's visual size (corner 1.1 r).
+        2 => scene.push(MeshId::Cube, p, [size * 1.3; 3], spin, c),
+        _ => scene.push(MeshId::Gem, p, [size; 3], spin, c),
+    }
+    if shell == 1 {
+        // HALO: a thin ring tumbling around the gem, dimmer than it.
+        let tilt = math::quat_axis_angle([1.0, 0.2, 0.0], t * 2.1 + id * 0.7);
+        scene.push(MeshId::Ring, p, [size * 1.45; 3], tilt, [c[0], c[1], c[2], c[3] * 0.6]);
+    }
+}
+
+/// A shot's tracer from the hand at `from`, `age` 0 (fired) to 1 (gone).
+pub fn tracer_scene(scene: &mut Scene, head: [f32; 3], from: [f32; 3], to: [f32; 3], age: f32, c: [f32; 3]) {
+    let d = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
+    let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+    let mid = [from[0] + d[0] * 0.5, from[1] + d[1] * 0.5, from[2] + d[2] * 0.5];
+    let w = 0.012 * (1.0 - age).max(0.1);
+    scene.push(MeshId::Cube, mid, [w, w, len], math::quat_look(d), [c[0], c[1], c[2], 1.0]);
+    // From the muzzle, not the hand behind it.
+    let k = (TRACER_MUZZLE_M / len.max(TRACER_MUZZLE_M)).min(1.0);
+    let muzzle = [from[0] + d[0] * k, from[1] + d[1] * k, from[2] + d[2] * k];
+    beam(scene, head, muzzle, to, TRACER_HALO_M, c, TRACER_HALO * (1.0 - age).clamp(0.0, 1.0));
 }
 
 /// A straight glowing line (menu pointers).

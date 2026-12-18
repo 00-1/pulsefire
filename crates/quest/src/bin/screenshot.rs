@@ -188,6 +188,14 @@ fn app_screens(cam: &mut Camera, out: &Path) {
     d.press(Act::Rewards);
     d.idle(S / 2);
     cam.app(&d, out, "app-rewards", Screen::Rewards);
+    // Pointing at locked rows previews them: the shell, then (after a
+    // moment) the arena, the target still on its way to its beat.
+    d.point(Act::Equip(Key::Shell, 1));
+    d.idle(S / 3);
+    cam.app(&d, out, "app-rewards-shell", Screen::Rewards);
+    d.point(Act::Equip(Key::Arena, 1));
+    d.idle(S / 2);
+    cam.app(&d, out, "app-rewards-arena", Screen::Rewards);
     d.press(Act::Back);
     d.press(Act::Play);
     d.idle(1);

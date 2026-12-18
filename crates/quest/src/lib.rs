@@ -24,6 +24,7 @@ pub mod math;
 pub mod mesh;
 pub mod perf;
 pub mod pulse;
+pub mod reward_preview;
 pub mod runlog;
 pub mod scenery;
 pub mod show;

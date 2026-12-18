@@ -10,6 +10,21 @@ const COL_W: f32 = 0.54;
 const ROW_Y: f32 = 0.27;
 const ROW_PITCH: f32 = 0.088;
 
+/// How long an arena row is pointed at before the world changes to it, so
+/// sweeping the pointer over the column does not flash the whole view.
+const ARENA_DWELL: f64 = 0.35;
+
+/// What REWARDS shows beside its panel: the choice pointed at, locked or
+/// not, else the one that is on. Indices into the `profile` tables.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RewardPreview {
+    pub panel: PanelPose,
+    pub tracer: usize,
+    pub shell: usize,
+    /// Set only while an arena row is pointed at.
+    pub arena: Option<usize>,
+}
+
 /// What a locked reward asks for: an icon, a short text, or both.
 type Need = (Option<Icon>, String);
 
@@ -44,6 +59,45 @@ impl FrontEnd {
                 })
                 .collect(),
         }
+    }
+
+    /// The reward row under the laser, else the one the stick is on.
+    fn aimed_reward(&self) -> Option<(Key, u8)> {
+        if self.screen != Screen::Rewards {
+            return None;
+        }
+        let hover = (0..2).find(|&h| self.pointer[h].is_some()).and_then(|h| self.hover[h]);
+        match self.layout.buttons.get(hover.or(self.focus)?)?.act {
+            Act::Equip(k, i) => Some((k, i)),
+            _ => None,
+        }
+    }
+
+    pub(super) fn aim_arena_preview(&mut self, t: f64) {
+        let aim = self.aimed_reward().filter(|r| r.0 == Key::Arena).map(|r| r.1);
+        if aim != self.arena_aim.0 {
+            self.arena_aim = (aim, t);
+        }
+        if t - self.arena_aim.1 >= ARENA_DWELL {
+            self.arena_look = aim;
+        }
+    }
+
+    /// None off the REWARDS screen.
+    pub fn reward_preview(&self) -> Option<RewardPreview> {
+        if self.screen != Screen::Rewards {
+            return None;
+        }
+        let aimed = self.aimed_reward();
+        let pick = |k: Key, on: usize| aimed.filter(|r| r.0 == k).map_or(on, |r| usize::from(r.1));
+        let p = &self.profile;
+        let tracer = p.settings.get(Key::TracerColour) as usize;
+        Some(RewardPreview {
+            panel: self.pose,
+            tracer: pick(Key::TracerColour, if progress::tracer_unlocked(p, tracer) { tracer } else { 0 }),
+            shell: pick(Key::Shell, progress::shell_for(p)),
+            arena: self.arena_look.map(usize::from),
+        })
     }
 
     /// Put on an open reward (locked buttons are not pressable).
