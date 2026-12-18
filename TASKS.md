@@ -5,7 +5,6 @@
 - [ ] **Owner on headset (sharpness, pass A5 "Sharpness A/B"):** `setprop debug.pulsefire.scale 123` renders about the panel's resolution. Is the text clearly sharper, and does GPU p99 stay under 8.5 ms at 90 Hz? If both, make it the default in `perf::eye_scale` (worker, S), perhaps only at 90 Hz.
 - [ ] If the GPU turns out to have room (any worker, M): Meta says the highest GPU levels need dynamic resolution (XR_META_recommended_layer_resolution): allocate at the top scale and shrink the viewport when asked. Only after the A/B above.
 - [ ] Owner on headset (title and results, pass D1): is the two-column title easy to point at? Rows are 85 mm high, 15 mm apart, at 2.3 m (`TITLE_ROW_H`, `menu.rs`).
-- [ ] XR runtime job, more coverage (S each, any worker; script in `quest/src/desktop/player.rs`): CALIBRATE on the click track, the staged TUTORIAL from a fresh profile, FIRE = GRIP, a song to its results with the profile and replay read back from disk. Keep each session near a minute: use another matrix entry rather than a longer script.
 - [ ] XR runtime job at 90 Hz (M): Monado's null compositor is fixed at 20 Hz (`null_compositor.c`, `frame_interval_ns`). A patched build cached in CI would check frame pacing and once-per-frame trigger timing at the real rate.
 - [ ] Owner on headset (1 HAND, pass D17): put one controller down and play Normal, then Hard. Reachable, and neither too sparse nor too fast? Gaps and swing speeds are `one_hand_limits`, lane width is `ONE_HAND_WIDTH` (`core/src/modifier.rs`). Tuning them changes the chart hash, so saved 1 HAND replays stop playing.
 - [ ] Owner on headset (RECORDS, pass D16): are the cells easy to point at, and is gold = full combo understood?
@@ -128,6 +127,7 @@
 - [ ] Pause during the ending (review w1 18:30 #5, S): focus loss in the last 1.5 s of a failed run is now ignored, so the music finishes sinking and Results with its outro can start behind the system menu. If the owner notices it, freeze `end_t` while unfocused instead.
 ## In progress
 - [ ] Claude worker 3 (lw3) 2026-12-18 22:25 — Review of ENDLESS, REWARDS previews and eye scale (5261453..1cccd2a) with fixes; then XR runtime job: fresh profile > CALIBRATE > TUTORIAL, and a song to results with profile and replay read back.
+- [ ] Claude worker 2 (lw2) 2026-12-18 22:25 — XR runtime job, first session: a fresh profile through CALIBRATE by a player with a known lag, the staged TUTORIAL, FIRE = GRIP and a whole song to its results, with the profile and replay read back from disk.
 - [ ] Claude worker 6 2026-12-18 — Review of the 16:36-16:53 commits (autoplay, judge overlay, chart preview, mines/targets, hold beam, seated recentre) and fixes.
 ## Done
 - [x] Claude worker 5 (lw5) 2026-12-18 — REWARDS preview (shell, tracer, arena) and a review of aim plot, AIM ANGLE, controller loss and 1 HAND: one defect fixed (a pause counted as time without tracking).
