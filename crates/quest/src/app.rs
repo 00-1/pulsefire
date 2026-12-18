@@ -310,12 +310,18 @@ struct SectionLoop {
     chart: pulsefire_core::chart::Chart,
     loop_start: i64,
     loop_end: i64,
+    /// Music fade before the wrap: the tail beat after the section.
+    fade: i64,
     /// Passes finished (wraps).
     passes: u32,
     /// Accuracy (basis points) and full combo of the last finished pass.
     last: Option<(u32, bool)>,
     /// Whole bars of count-in before the section, in beats.
     count_in_beats: u32,
+    /// The last finished pass improved the section's practice best.
+    last_best: bool,
+    /// First bar of the section (its practice best's key).
+    start_bar: u32,
 }
 
 impl SectionLoop {
@@ -339,7 +345,8 @@ impl SectionLoop {
             k += 1;
         }
         let end = prep.tempo.tick_to_frame(s.end_tick() + u64::from(pulsefire_core::tempo::PPQ), rate);
-        SectionLoop { chart: chart.clone(), loop_start: bar_frame(first - k), loop_end: end, passes: 0, last: None, count_in_beats: 4 * k as u32 }
+        let fade = end - prep.tempo.tick_to_frame(s.end_tick(), rate);
+        SectionLoop { chart: chart.clone(), loop_start: bar_frame(first - k), loop_end: end, fade, passes: 0, last: None, count_in_beats: 4 * k as u32, last_best: false, start_bar: s.start_bar }
     }
 }
 
@@ -622,7 +629,7 @@ impl App {
         self.want_preview = None;
         // Also cover preview loops and the fail sweep. Resume reloads
         // gameplay from paused_frame, independent of the stopped deck.
-        host.post(Request { events: None, start: 0, playing: false, loop_end: None, delay_secs: None });
+        host.post(Request { events: None, start: 0, playing: false, loop_end: None, loop_fade: 0, delay_secs: None });
     }
 
     /// Host: the audio output after every stream open (offsets are per route).
@@ -663,7 +670,7 @@ impl App {
             if r.paused_frame.is_none() && r.end_t.is_none() {
                 r.paused_frame = Some(r.last_frame);
                 r.play.replay.record_pause(r.last_frame);
-                host.post(Request { events: None, start: r.last_frame, playing: false, loop_end: None, delay_secs: None });
+                host.post(Request { events: None, start: r.last_frame, playing: false, loop_end: None, loop_fade: 0, delay_secs: None });
             }
         }
         self.run_commands(host, [0.0, 1.6, 0.0]);
@@ -725,6 +732,7 @@ impl App {
         let mut watch_done = false;
         let mut gap_pause = false;
         let mut stalled = false;
+        let mut save_profile = false;
         if let Some(r) = &mut self.run {
             let clock = input.clock.filter(|(_, g)| *g == r.gen).map(|(a, _)| a);
             let screen = if r.watch.is_some() { Screen::Replay } else { Screen::Playing };
@@ -762,7 +770,14 @@ impl App {
                     if now < r.last_frame - (l.loop_end - l.loop_start) / 2 {
                         let sc = &r.play.score;
                         if sc.perfect + sc.great + sc.good + sc.miss > 0 {
-                            l.last = Some(((sc.accuracy() * 10_000.0).round().clamp(0.0, 10_000.0) as u32, sc.full_combo()));
+                            let (acc, fc) = ((sc.accuracy() * 10_000.0).round().clamp(0.0, 10_000.0) as u32, sc.full_combo());
+                            l.last = Some((acc, fc));
+                            // Practice best: full tempo passes only (dim on song select, no stars).
+                            let id = self.fe.songs[r.song].id;
+                            l.last_best = r.prep.speed_pct == 100 && self.fe.profile.record_practice(id, r.diff, l.start_bar, acc, fc);
+                            if l.last_best {
+                                save_profile = true;
+                            }
                         }
                         l.passes += 1;
                         let (arena, view) = (r.play.judge.arena, r.play.view);
@@ -877,6 +892,9 @@ impl App {
                 finished = Some(result);
             }
         }
+        if save_profile {
+            host.save_profile(&self.fe.profile);
+        }
         if stalled {
             log::warn!("audio never anchored {ANCHOR_START_SECS} s after start/resume: reopening the stream, pausing");
             host.audio_stalled();
@@ -889,14 +907,14 @@ impl App {
         }
         if watch_done {
             self.run = None;
-            host.post(Request { events: None, start: 0, playing: false, loop_end: None, delay_secs: None });
+            host.post(Request { events: None, start: 0, playing: false, loop_end: None, loop_fade: 0, delay_secs: None });
             host.lowpass(20_000.0, 300.0);
             self.fe.replay_finished(&mut self.cmds);
             self.run_commands(host, input.head);
         }
         if let Some(result) = finished {
             let r = self.run.take().expect("finished run");
-            host.post(Request { events: None, start: 0, playing: false, loop_end: None, delay_secs: None });
+            host.post(Request { events: None, start: 0, playing: false, loop_end: None, loop_fade: 0, delay_secs: None });
             host.lowpass(20_000.0, 300.0);
             let song_id = self.fe.songs[r.song].id;
             self.fe.song_finished(result, &mut self.cmds);
@@ -1008,7 +1026,9 @@ impl App {
                     if let Some((bp, fc)) = l.last {
                         let fc = if fc { " FC" } else { "" };
                         let text = format!("{}.{}%{fc}", bp / 100, bp % 100 / 10);
-                        labs.push(Label { text, x: 0.0, y: -0.16, px: 0.016, align: Align::Centre, colour: gui::GOLD, scale: 1.0 });
+                        // Gold when the pass set a new practice best.
+                        let colour = if l.last_best { gui::GOLD } else { gui::TEXT };
+                        labs.push(Label { text, x: 0.0, y: -0.16, px: 0.016, align: Align::Centre, colour, scale: 1.0 });
                     }
                     self.quads.clear();
                     for lab in &labs {
@@ -1271,7 +1291,8 @@ impl App {
                     None => (CountIn { start: -COUNT_IN_BEATS * beat, beat, beats: COUNT_IN_BEATS as u32 }, None),
                 };
                 let start = count_in.start;
-                let gen = host.post(Request { events: Some(count_in.schedule(&prep.events)), start, playing: true, loop_end, delay_secs: Some(prep.delay_secs) });
+                let loop_fade = section.as_ref().map_or(0, |l| l.fade);
+                let gen = host.post(Request { events: Some(count_in.schedule(&prep.events)), start, playing: true, loop_end, loop_fade, delay_secs: Some(prep.delay_secs) });
                 host.lowpass(20_000.0, 100.0);
                 self.preview = None;
                 self.run = Some(Running {
@@ -1301,7 +1322,7 @@ impl App {
                             r.play = Play::with_arena(&l.chart, self.rate, arena);
                             r.play.view = view;
                             r.play.set_no_fail(true);
-                            r.gen = host.post(Request { events: Some(r.count_in.schedule(&r.prep.events)), start: l.loop_start, playing: true, loop_end: Some(l.loop_end), delay_secs: Some(r.prep.delay_secs) });
+                            r.gen = host.post(Request { events: Some(r.count_in.schedule(&r.prep.events)), start: l.loop_start, playing: true, loop_end: Some(l.loop_end), loop_fade: l.fade, delay_secs: Some(r.prep.delay_secs) });
                             r.last_frame = l.loop_start;
                         } else {
                             // Rewind into a count-in so the player re-enters on the beat:
@@ -1312,7 +1333,7 @@ impl App {
                             let beat = r.prep.beat_frames(self.rate).max(1);
                             let start = from.div_euclid(beat) * beat - COUNT_IN_BEATS * beat;
                             r.count_in = CountIn { start, beat, beats: COUNT_IN_BEATS as u32 };
-                            r.gen = host.post(Request { events: Some(r.count_in.schedule(&r.prep.events)), start, playing: true, loop_end: None, delay_secs: Some(r.prep.delay_secs) });
+                            r.gen = host.post(Request { events: Some(r.count_in.schedule(&r.prep.events)), start, playing: true, loop_end: None, loop_fade: 0, delay_secs: Some(r.prep.delay_secs) });
                             r.last_frame = start;
                         }
                         r.gap = Gap::default();
@@ -1356,7 +1377,7 @@ impl App {
                     let beat = lr.prep.beat_frames(self.rate).max(1);
                     let count_in = CountIn { start: -COUNT_IN_BEATS * beat, beat, beats: COUNT_IN_BEATS as u32 };
                     let start = count_in.start;
-                    let gen = host.post(Request { events: Some(count_in.schedule(&lr.prep.events)), start, playing: true, loop_end: None, delay_secs: Some(lr.prep.delay_secs) });
+                    let gen = host.post(Request { events: Some(count_in.schedule(&lr.prep.events)), start, playing: true, loop_end: None, loop_fade: 0, delay_secs: Some(lr.prep.delay_secs) });
                     host.lowpass(20_000.0, 100.0);
                     self.preview = None;
                     self.run = Some(Running {
@@ -1382,14 +1403,14 @@ impl App {
                 self.run = None;
                 self.pending = None;
                 self.replay_load = None;
-                host.post(Request { events: None, start: 0, playing: false, loop_end: None, delay_secs: None });
+                host.post(Request { events: None, start: 0, playing: false, loop_end: None, loop_fade: 0, delay_secs: None });
                 host.lowpass(20_000.0, 100.0);
             }
             Command::QuitSong => {
                 self.run = None;
                 self.pending = None;
                 self.start_target = None;
-                host.post(Request { events: None, start: 0, playing: false, loop_end: None, delay_secs: None });
+                host.post(Request { events: None, start: 0, playing: false, loop_end: None, loop_fade: 0, delay_secs: None });
                 host.lowpass(20_000.0, 100.0);
             }
             Command::SaveProfile => host.save_profile(&self.fe.profile),
@@ -1414,6 +1435,7 @@ impl App {
                         start,
                         playing: true,
                         loop_end: Some(end),
+                        loop_fade: 0,
                         delay_secs: Some(p.delay_secs),
                     });
                     host.lowpass(1400.0, 200.0);
@@ -1423,7 +1445,7 @@ impl App {
             Command::Preview(None) => {
                 self.want_preview = None;
                 if self.run.is_none() {
-                    host.post(Request { events: None, start: 0, playing: false, loop_end: None, delay_secs: None });
+                    host.post(Request { events: None, start: 0, playing: false, loop_end: None, loop_fade: 0, delay_secs: None });
                 }
                 self.preview = None;
             }
@@ -1457,7 +1479,7 @@ impl App {
                 // Keep every calibration schedule alive: the callback must never free one.
                 self.cal_keep.push(events.clone());
                 self.preview = None;
-                self.cal_gen = Some(host.post(Request { events: Some(events), start: 0, playing: true, loop_end: None, delay_secs: None }));
+                self.cal_gen = Some(host.post(Request { events: Some(events), start: 0, playing: true, loop_end: None, loop_fade: 0, delay_secs: None }));
                 host.lowpass(20_000.0, 50.0);
             }
             Command::Calibration(CalCommand::Verify { period, count }) => {
@@ -1472,7 +1494,7 @@ impl App {
                 self.cal_gen = None;
                 // Half a second of silence before the first click.
                 let start = -i64::from(self.rate) / 2;
-                let gen = host.post(Request { events: Some(events), start, playing: true, loop_end: None, delay_secs: None });
+                let gen = host.post(Request { events: Some(events), start, playing: true, loop_end: None, loop_fade: 0, delay_secs: None });
                 host.lowpass(20_000.0, 50.0);
                 let last_note = play.judge.last_frame();
                 self.verify = Some(VerifyRun { play, gen, period, last_frame: start, last_note, live: false, result: VerifyResult::default() });
@@ -1480,7 +1502,7 @@ impl App {
             Command::Calibration(CalCommand::Stop) => {
                 self.verify = None;
                 self.cal_gen = None;
-                host.post(Request { events: None, start: 0, playing: false, loop_end: None, delay_secs: None });
+                host.post(Request { events: None, start: 0, playing: false, loop_end: None, loop_fade: 0, delay_secs: None });
             }
         }
     }
@@ -2458,7 +2480,7 @@ mod tests {
     }
 
     #[test]
-    fn section_practice_loops_one_section_with_fresh_passes_and_saves_nothing() {
+    fn section_practice_loops_one_section_with_fresh_passes_and_keeps_only_a_practice_best() {
         use pulsefire_game::{practice, Act};
         let mut rig = Rig::new();
         rig.press(Act::Play);
@@ -2497,6 +2519,10 @@ mod tests {
             assert!(l.loop_end > sec_end && r.last_frame == l.loop_start);
             (l.loop_start, l.loop_end, sec_start, sec_end)
         };
+        // The music fades over the tail beat after the section, then the deck seeks back.
+        rig.step(&[], None, false);
+        assert_eq!(rig.host.deck.fade(), Some((sec_end, loop_end)), "tail beat fades");
+        let saves = rig.host.saves;
         eprintln!("section {} bars {}: loop {loop_start}..{loop_end}, section {sec_start}..{sec_end}", sec.label, sec.bars);
         // Three passes with the two-handed bot: the music wraps on the deck,
         // each pass is a fresh, perfect run of the section.
@@ -2512,12 +2538,16 @@ mod tests {
             if l.passes != passes_seen {
                 passes_seen = l.passes;
                 assert_eq!(l.last, Some((10_000, true)), "pass {passes_seen}: perfect bot, {:?}", r.play.score);
+                assert_eq!(l.last_best, passes_seen == 1, "only the first perfect pass is a new practice best");
                 assert!(r.last_frame < sec_start, "a new pass starts in the count-in");
                 assert_eq!(r.play.score.perfect, 0, "fresh pass");
             }
             assert_eq!(r.play.score.stray, 0, "no strays across wraps (frame {f})");
         }
         assert_eq!(passes_seen, 3, "three wraps");
+        let id = rig.app.fe.songs[song].id;
+        assert_eq!(rig.app.fe.profile.practice_best(id, Difficulty::Normal, sec.start_bar), Some((10_000, true)));
+        assert_eq!(rig.host.saves, saves + 1, "one profile save, for the new practice best");
         // Pause mid-pass; Resume starts the pass over from its count-in (no wrap counted).
         for _ in 0..per_pass / 2 {
             let (shots, aim) = rig.bot();
@@ -2538,7 +2568,6 @@ mod tests {
         rig.press(Act::QuitSong);
         assert_eq!(rig.app.screen(), Screen::SongSelect);
         assert!(rig.app.run.is_none());
-        let id = rig.app.fe.songs[song].id;
         assert!(!matches!(rig.app.fe.profile.record(id, Difficulty::Normal), Some(rec) if rec.plays > 0), "no record from section practice");
         assert_eq!(rig.app.fe.profile.total_stars(), before.total_stars());
         assert!(rig.host.replays.is_empty(), "no replay saved from section practice");

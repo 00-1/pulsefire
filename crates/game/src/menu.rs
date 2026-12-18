@@ -1139,6 +1139,12 @@ impl FrontEnd {
             None => ("SECTION".to_string(), ButtonLook::Normal),
         };
         l.button(Act::Section, Rect::new(0.10, -0.305, 0.38, 0.1), sec, unlocked && !secs.is_empty(), sec_look);
+        // The chosen section's best full-tempo pass, dim under the chip (no
+        // stars, no word: it must stay clear of LOOP on the right).
+        if let Some((acc, fc)) = self.section.checked_sub(1).and_then(|i| secs.get(i)).and_then(|x| p.practice_best(s.id, self.difficulty, x.start_bar)) {
+            let fc = if fc { " FC" } else { "" };
+            l.label(format!("{}{fc}", pct(acc)), 0.10, -0.36, ui::SMALL_PX, Align::Centre, ui::DIM);
+        }
         let can_play = unlocked && progress::difficulty_unlocked(p, s, self.difficulty);
         let play = if self.section > 0 { "LOOP" } else { "PLAY" };
         l.button(Act::Start, Rect::new(0.545, -0.305, 0.47, 0.13), play, can_play, ButtonLook::Primary);
@@ -2111,6 +2117,41 @@ mod tests {
         assert!(d.take().contains(&Command::StartSong { song: 0, difficulty: Difficulty::Easy, no_fail: true, speed_pct: 100, section: None }));
         d.fe.song_finished(run(0, Difficulty::Easy, Grade::B, 100, true), &mut d.cmds);
         assert!(d.fe.profile.tutorial_done);
+    }
+
+    #[test]
+    fn section_chip_shows_the_practice_best_dim_under_it() {
+        let mut d = Driver::new();
+        d.click(Act::Play);
+        let song = d.fe.selected_song();
+        let id = d.fe.songs[song].id;
+        let secs = d.fe.sections(song);
+        assert!(secs.len() >= 2, "song {song} has sections");
+        let best = |d: &Driver| d.fe.layout().labels.iter().find(|l| l.text.contains('%') && (l.y + 0.36).abs() < 1e-6).map(|l| (l.text.clone(), l.colour));
+        d.fe.profile.record_practice(id, Difficulty::Normal, secs[1].start_bar, 9650, true);
+        d.fe.dirty = true;
+        d.frame(MenuInput::default());
+        assert_eq!(best(&d), None, "nothing for the whole song");
+        d.click(Act::Section);
+        assert_eq!(best(&d), None, "nothing for a section never looped");
+        d.click(Act::Section);
+        assert_eq!(best(&d), Some(("96.50% FC".to_string(), ui::DIM)));
+        // Per difficulty.
+        d.click(Act::Diff(Difficulty::Easy));
+        assert_eq!(best(&d), None);
+        d.click(Act::Diff(Difficulty::Normal));
+        // Clear of REPLAY and the new-audio prompt.
+        d.fe.set_saved_replay(&crate::profile::replay_file(id, Difficulty::Normal));
+        d.fe.set_audio_route(Some(AudioRoute::BuiltIn), &mut d.cmds);
+        d.fe.set_audio_route(Some(AudioRoute::Bluetooth), &mut d.cmds);
+        d.fe.dirty = true;
+        d.frame(MenuInput::default());
+        assert!(d.fe.route_prompt() && best(&d).is_some());
+        d.fe.profile.record_practice(id, Difficulty::Normal, secs[1].start_bar, 10_000, true);
+        d.fe.dirty = true;
+        d.frame(MenuInput::default());
+        assert_eq!(best(&d).unwrap().0, "100.00% FC");
+        assert_no_collisions(d.fe.layout(), "song select + practice best");
     }
 
     #[test]

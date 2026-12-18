@@ -122,6 +122,9 @@ pub struct Mixer {
     /// Song frame of the next sample to be rendered (negative during pre-roll).
     frame: i64,
     playing: bool,
+    /// Music fades from full at song frame `.0` to silence at `.1` (section
+    /// loop tails); outside the span the music is untouched.
+    fade: Option<(i64, i64)>,
     /// Total frames rendered since creation (the device stream position).
     stream: i64,
     music: Box<[Voice]>,
@@ -198,6 +201,7 @@ impl Mixer {
             next: 0,
             frame: 0,
             playing: false,
+            fade: None,
             stream: 0,
             music: vec![Voice::default(); MUSIC_VOICES].into_boxed_slice(),
             sfx: vec![Voice::default(); SFX_VOICES].into_boxed_slice(),
@@ -260,6 +264,13 @@ impl Mixer {
     pub fn wrap(&mut self, frame: i64) {
         self.frame = frame;
         self.next = self.events.partition_point(|e| e.frame < frame);
+    }
+
+    /// Fade the music (with its echo) linearly to silence between song
+    /// frames `from` and `to`, silent at and after `to`; None = no fade.
+    /// Feedback SFX are unaffected.
+    pub fn set_music_fade(&mut self, span: Option<(i64, i64)>) {
+        self.fade = span.filter(|(a, b)| b > a);
     }
 
     pub fn set_playing(&mut self, p: bool) {
@@ -357,6 +368,9 @@ impl Mixer {
                         v.render_add_send(seg, send, self.dt);
                     }
                     self.delay.process(send, seg);
+                    if let Some((from, to)) = self.fade {
+                        fade_music(seg, self.frame, from, to);
+                    }
                     pos += n;
                     self.frame += n;
                 }
@@ -398,6 +412,22 @@ impl Mixer {
         for s in out.iter_mut() {
             *s = soft_clip(*s);
         }
+    }
+}
+
+/// Linear fade on interleaved stereo whose first frame is song frame
+/// `first`: gain 1 up to `from`, 0 from `to` on.
+#[inline]
+fn fade_music(seg: &mut [f32], first: i64, from: i64, to: i64) {
+    if first + (seg.len() / 2) as i64 <= from {
+        return;
+    }
+    let span = (to - from) as f32;
+    for (k, fr) in seg.chunks_exact_mut(2).enumerate() {
+        let f = first + k as i64;
+        let g = ((to - f) as f32 / span).clamp(0.0, 1.0);
+        fr[0] *= g;
+        fr[1] *= g;
     }
 }
 

@@ -31,6 +31,10 @@ pub struct Request {
     pub playing: bool,
     /// Exclusive song frame at which previews return to start.
     pub loop_end: Option<i64>,
+    /// Frames before `loop_end` over which the music fades to silence; the
+    /// deck then seeks back (cutting tails and echo, silent by then) rather
+    /// than wrapping with tails ringing. 0 = plain wrap (previews).
+    pub loop_fade: i64,
     /// Echo delay time for this material (`Song::delay_secs`); None keeps
     /// the current one. Applied only when it changes (clears the delay line).
     pub delay_secs: Option<f32>,
@@ -175,6 +179,8 @@ pub struct Deck {
     transport: Arc<Transport>,
     gen: u32,
     preview: Option<(i64, i64)>,
+    /// Music fade-out before the loop point (song frames from, to).
+    fade: Option<(i64, i64)>,
     /// Delay time last applied to the mixer (0 = mixer default).
     delay_secs: f32,
 }
@@ -184,7 +190,7 @@ impl Deck {
     /// the transport so the first load does not free it in the callback).
     pub fn new(mixer: Mixer, transport: Arc<Transport>) -> Deck {
         transport.adopt(mixer.events().clone());
-        Deck { mixer, transport, gen: 0, preview: None, delay_secs: 0.0 }
+        Deck { mixer, transport, gen: 0, preview: None, fade: None, delay_secs: 0.0 }
     }
 
     /// Real-time safe: no blocking, no allocation, no deallocation (the
@@ -206,6 +212,11 @@ impl Deck {
                 self.preview = slot.req.loop_end
                     .filter(|&end| slot.req.playing && end > slot.req.start)
                     .map(|end| (slot.req.start, end));
+                self.fade = match self.preview {
+                    Some((start, end)) if slot.req.loop_fade > 0 => Some((end - slot.req.loop_fade.min(end - start), end)),
+                    _ => None,
+                };
+                self.mixer.set_music_fade(self.fade);
                 drop(slot);
                 self.mark();
                 self.transport.applied.store(self.gen, Ordering::Release);
@@ -222,9 +233,14 @@ impl Deck {
                 }
                 let (before, after) = remaining.split_at_mut(frames * 2);
                 self.mixer.render(before);
-                // Tails ring through the wrap: a seek would cut every voice
-                // and the echo mid-sample (a click each repeat).
-                self.mixer.wrap(start);
+                if self.fade.is_some() {
+                    // Faded to silence: cut the tails so none come back at full level.
+                    self.mixer.seek(start);
+                } else {
+                    // Tails ring through the wrap: a seek would cut every voice
+                    // and the echo mid-sample (a click each repeat).
+                    self.mixer.wrap(start);
+                }
                 self.mark();
                 remaining = after;
             }
@@ -234,6 +250,11 @@ impl Deck {
                 self.mixer.set_playing(false);
             }
         }
+    }
+
+    /// Music fade before the loop point (song frames from, to), if any.
+    pub fn fade(&self) -> Option<(i64, i64)> {
+        self.fade
     }
 
     /// Echo delay time last applied (0 = mixer default).
@@ -271,7 +292,7 @@ mod tests {
         let mut buf = vec![0.0f32; 2 * 256];
         d.render(&mut buf); // idle: 256 stream frames
         assert_eq!(t.applied(), 0);
-        let g = t.post(Request { events: Some(schedule(4, 4800)), start: -1000, playing: true, loop_end: None, delay_secs: None });
+        let g = t.post(Request { events: Some(schedule(4, 4800)), start: -1000, playing: true, loop_end: None, loop_fade: 0, delay_secs: None });
         d.render(&mut buf);
         assert_eq!(t.applied(), g);
         // Material begins at stream frame 256; song frame 0 lands 1000 frames later.
@@ -285,10 +306,10 @@ mod tests {
     fn previous_origin_survives_until_new_material_is_presented() {
         let (mut d, t) = deck();
         let mut buf = vec![0.0f32; 2 * 512];
-        let g1 = t.post(Request { events: Some(schedule(8, 4800)), start: 0, playing: true, loop_end: None, delay_secs: None });
+        let g1 = t.post(Request { events: Some(schedule(8, 4800)), start: 0, playing: true, loop_end: None, loop_fade: 0, delay_secs: None });
         d.render(&mut buf);
         d.render(&mut buf);
-        let g2 = t.post(Request { events: Some(schedule(8, 2400)), start: -480, playing: true, loop_end: None, delay_secs: None });
+        let g2 = t.post(Request { events: Some(schedule(8, 2400)), start: -480, playing: true, loop_end: None, loop_fade: 0, delay_secs: None });
         d.render(&mut buf);
         // Frames before 1024 still belong to the first load.
         assert_eq!(t.origin_at(1000).unwrap().gen, g1);
@@ -301,7 +322,7 @@ mod tests {
     fn loops_back_and_stops_at_end_without_loop() {
         let (mut d, t) = deck();
         let mut buf = vec![0.0f32; 2 * 4096];
-        t.post(Request { events: Some(schedule(2, 1000)), start: -200, playing: true, loop_end: Some(800), delay_secs: None });
+        t.post(Request { events: Some(schedule(2, 1000)), start: -200, playing: true, loop_end: Some(800), loop_fade: 0, delay_secs: None });
         for _ in 0..30 {
             d.render(&mut buf);
         }
@@ -315,7 +336,7 @@ mod tests {
         assert_eq!(d.mixer.frame(), -200);
         assert_eq!(t.origin_at(123_000).unwrap().begin, 123_000);
         assert_eq!(o.origin - o.begin, 200);
-        t.post(Request { events: Some(schedule(2, 1000)), start: 0, playing: true, loop_end: None, delay_secs: None });
+        t.post(Request { events: Some(schedule(2, 1000)), start: 0, playing: true, loop_end: None, loop_fade: 0, delay_secs: None });
         for _ in 0..30 {
             d.render(&mut buf);
         }
@@ -328,7 +349,7 @@ mod tests {
         // One long pad note at frame 0; the loop wraps to -200, so the
         // first 200 frames after each wrap have no new note.
         let pad: Arc<[FrameEvent]> = vec![FrameEvent { frame: 0, patch: Patch::Instr(Instr::Pad), freq: 220.0, vel: 0.8, gate: 2.0, pan: 0.0, var: 0.0 }].into();
-        t.post(Request { events: Some(pad), start: -200, playing: true, loop_end: Some(24_000), delay_secs: None });
+        t.post(Request { events: Some(pad), start: -200, playing: true, loop_end: Some(24_000), loop_fade: 0, delay_secs: None });
         // 0.5 s: past the pad's 0.35 s attack; the buffer ends exactly at the wrap.
         let mut buf = vec![0.0f32; 2 * 24_200];
         d.render(&mut buf);
@@ -339,6 +360,35 @@ mod tests {
         assert!(rms > 1e-3, "the pad still sounds after the wrap: rms {rms}");
         let last = buf[buf.len() - 2];
         assert!((after[0] - last).abs() < 0.05, "no step at the wrap: {last} -> {}", after[0]);
+    }
+
+    #[test]
+    fn faded_loop_goes_silent_before_the_wrap_and_restarts_clean() {
+        let (mut d, t) = deck();
+        let rms = |b: &[f32]| (b.iter().map(|s| s * s).sum::<f32>() / b.len().max(1) as f32).sqrt();
+        // A held pad from frame 0; the loop runs -200..24_000 and fades over its last 4800 frames.
+        let pad: Arc<[FrameEvent]> = vec![FrameEvent { frame: 0, patch: Patch::Instr(Instr::Pad), freq: 220.0, vel: 0.8, gate: 2.0, pan: 0.0, var: 0.0 }].into();
+        t.post(Request { events: Some(pad), start: -200, playing: true, loop_end: Some(24_000), loop_fade: 4800, delay_secs: Some(0.3) });
+        let mut buf = vec![0.0f32; 2 * 24_200];
+        d.render(&mut buf);
+        assert_eq!(d.fade(), Some((19_200, 24_000)));
+        // Song frame f sits at buffer frame f + 200.
+        let at = |f: i64, n: i64| &buf[(2 * (f + 200)) as usize..(2 * (f + 200 + n)) as usize];
+        let full = rms(at(18_000, 1000));
+        assert!(full > 1e-2, "the pad sounds before the fade: {full}");
+        let mid = rms(at(21_100, 200));
+        assert!(mid < 0.75 * full && mid > 0.25 * full, "half way down: {mid} of {full}");
+        let end = rms(at(23_900, 100));
+        assert!(end < 0.03 * full, "silent at the loop point: {end} of {full}");
+        // After the seek back: no tail of the pad or its echo before the pad's next note.
+        let mut after = vec![0.0f32; 2 * 150];
+        d.render(&mut after);
+        assert!(d.mixer.frame() < 0, "wrapped: {}", d.mixer.frame());
+        assert!(rms(&after) < 1e-4, "tails cut at the silent wrap: {}", rms(&after));
+        // A plain preview loop (no fade) clears the fade.
+        t.post(Request { events: None, start: 0, playing: true, loop_end: Some(1000), loop_fade: 0, delay_secs: None });
+        d.render(&mut after);
+        assert_eq!(d.fade(), None);
     }
 
     #[test]
@@ -373,7 +423,7 @@ mod tests {
     fn contended_slot_is_skipped_not_waited_for() {
         let (mut d, t) = deck();
         let mut buf = vec![0.0f32; 2 * 64];
-        let g = t.post(Request { events: Some(schedule(1, 10)), start: 0, playing: true, loop_end: None, delay_secs: None });
+        let g = t.post(Request { events: Some(schedule(1, 10)), start: 0, playing: true, loop_end: None, loop_fade: 0, delay_secs: None });
         {
             let _held = t.slot.lock().unwrap();
             d.render(&mut buf);
@@ -388,11 +438,11 @@ mod tests {
         let (mut d, t) = deck();
         assert_eq!(d.delay_secs, 0.0);
         let mut buf = vec![0.0f32; 2 * 256];
-        t.post(Request { events: Some(schedule(1, 10)), start: 0, playing: true, loop_end: None, delay_secs: Some(0.3) });
+        t.post(Request { events: Some(schedule(1, 10)), start: 0, playing: true, loop_end: None, loop_fade: 0, delay_secs: Some(0.3) });
         d.render(&mut buf);
         assert_eq!(d.delay_secs, 0.3);
         // None keeps the current time.
-        t.post(Request { events: None, start: 0, playing: false, loop_end: None, delay_secs: None });
+        t.post(Request { events: None, start: 0, playing: false, loop_end: None, loop_fade: 0, delay_secs: None });
         d.render(&mut buf);
         assert_eq!(d.delay_secs, 0.3);
     }

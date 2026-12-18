@@ -245,6 +245,20 @@ pub struct Record {
     pub stars: u8,
 }
 
+/// Best pass of one section practice loop (GAME_DESIGN §10), full tempo
+/// only. Shown dim on song select; gives no stars, unlocks or records.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PracticeBest {
+    pub song: String,
+    pub difficulty: Difficulty,
+    /// First bar of the section (stable when labels renumber).
+    pub start_bar: u32,
+    /// Best pass accuracy in 0.01 % units.
+    pub acc_bp: u32,
+    /// Some pass was a full combo.
+    pub full_combo: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct Profile {
     pub settings: Settings,
@@ -261,6 +275,8 @@ pub struct Profile {
     /// Stored (input, visual) offsets in ms for the other routes. The entry
     /// for `route` itself may be stale: the live settings win.
     pub route_offsets: Vec<(AudioRoute, i32, i32)>,
+    /// Section practice bests, kept sorted for a stable file.
+    pub practice: Vec<PracticeBest>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -288,6 +304,27 @@ impl Profile {
         }
         self.records.push((song.to_string(), r));
         self.records.sort_by(|a, b| (&a.0, a.1.difficulty).cmp(&(&b.0, b.1.difficulty)));
+    }
+    /// Best pass of the section starting at `start_bar`: (accuracy bp, FC).
+    pub fn practice_best(&self, song: &str, d: Difficulty, start_bar: u32) -> Option<(u32, bool)> {
+        self.practice.iter().find(|b| b.song == song && b.difficulty == d && b.start_bar == start_bar).map(|b| (b.acc_bp, b.full_combo))
+    }
+    /// Merge a finished pass; true when the best accuracy or FC improved.
+    pub fn record_practice(&mut self, song: &str, d: Difficulty, start_bar: u32, acc_bp: u32, full_combo: bool) -> bool {
+        let acc_bp = acc_bp.min(10_000);
+        match self.practice.iter_mut().find(|b| b.song == song && b.difficulty == d && b.start_bar == start_bar) {
+            Some(b) => {
+                let better = acc_bp > b.acc_bp || (full_combo && !b.full_combo);
+                b.acc_bp = b.acc_bp.max(acc_bp);
+                b.full_combo |= full_combo;
+                better
+            }
+            None => {
+                self.practice.push(PracticeBest { song: song.to_string(), difficulty: d, start_bar, acc_bp, full_combo });
+                self.practice.sort_by(|a, b| (&a.song, a.difficulty, a.start_bar).cmp(&(&b.song, b.difficulty, b.start_bar)));
+                true
+            }
+        }
     }
     pub fn route_offsets(&self, r: AudioRoute) -> Option<(i32, i32)> {
         self.route_offsets.iter().find(|e| e.0 == r).map(|e| (e.1, e.2))
@@ -340,6 +377,9 @@ impl Profile {
                 r.plays,
                 r.stars
             );
+        }
+        for b in &self.practice {
+            let _ = writeln!(s, "practice {} {} {} {} {}", b.song, b.difficulty.name(), b.start_bar, b.acc_bp, u8::from(b.full_combo));
         }
         s
     }
@@ -398,6 +438,12 @@ impl Profile {
                     })()
                     .ok_or(err)?;
                     p.insert(id, r);
+                }
+                ["practice", id, diff, bar, acc, fc] => {
+                    let d = Difficulty::from_name(diff).ok_or(ProfileError::Syntax { line: ln })?;
+                    let bar: u32 = bar.parse().map_err(|_| ProfileError::Syntax { line: ln })?;
+                    let acc: u32 = acc.parse().map_err(|_| ProfileError::Syntax { line: ln })?;
+                    p.record_practice(id, d, bar, acc, *fc == "1");
                 }
                 _ => return Err(err),
             }
@@ -520,6 +566,26 @@ mod tests {
         assert_eq!(q.records[0].0, "ember-relay");
         assert_eq!(q.total_stars(), 6);
         assert_eq!(q.song_stars("glasswork"), 4);
+    }
+
+    #[test]
+    fn practice_bests_merge_and_round_trip() {
+        let mut p = Profile::default();
+        assert!(p.record_practice("undertow", Difficulty::Hard, 24, 9100, false), "first pass");
+        assert!(!p.record_practice("undertow", Difficulty::Hard, 24, 8800, false), "worse pass");
+        assert!(p.record_practice("undertow", Difficulty::Hard, 24, 8800, true), "first FC");
+        assert_eq!(p.practice_best("undertow", Difficulty::Hard, 24), Some((9100, true)), "best accuracy and any FC");
+        assert!(p.record_practice("undertow", Difficulty::Hard, 24, 9900, false));
+        assert!(p.record_practice("glasswork", Difficulty::Easy, 8, 12_000, true));
+        assert_eq!(p.practice_best("glasswork", Difficulty::Easy, 8), Some((10_000, true)), "clamped");
+        assert_eq!(p.practice_best("undertow", Difficulty::Expert, 24), None, "per difficulty");
+        assert_eq!(p.practice_best("undertow", Difficulty::Hard, 8), None, "per section");
+        assert_eq!(p.practice[0].song, "glasswork", "sorted");
+        assert_eq!(p.total_stars(), 0, "no stars");
+        let q = Profile::parse(&p.to_text()).unwrap();
+        assert_eq!(q, p);
+        assert_eq!(q.practice_best("undertow", Difficulty::Hard, 24), Some((9900, true)));
+        assert_eq!(Profile::parse("pulsefire-profile 1\npractice x hard y 1 0"), Err(ProfileError::Syntax { line: 2 }));
     }
 
     #[test]
