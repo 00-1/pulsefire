@@ -277,6 +277,7 @@ impl Driver {
             head_rot: math::QUAT_ID,
             yaw: 0.0,
             hands,
+            aim_tracked: [true; 2],
             shots,
             held: self.held,
             clock,

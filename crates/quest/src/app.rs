@@ -286,6 +286,8 @@ pub struct Input<'a> {
     pub yaw: f32,
     /// Aim poses at the predicted display time.
     pub hands: [HandPose; 2],
+    /// Valid display pose with active orientation tracking. Position may be inferred.
+    pub aim_tracked: [bool; 2],
     pub shots: &'a [Shot],
     pub held: [bool; 2],
     /// Trigger release edges on CLOCK_MONOTONIC (hold notes).
@@ -916,7 +918,7 @@ impl App {
         }
 
         // A lost controller is named until it is back or the run goes on.
-        if self.fe.hand_lost().is_some_and(|h| input.hands[h as usize].valid || self.fe.screen() != Screen::Paused) {
+        if self.fe.hand_lost().is_some_and(|h| input.aim_tracked[h as usize] || self.fe.screen() != Screen::Paused) {
             self.fe.set_hand_lost(None);
         }
 
@@ -954,7 +956,7 @@ impl App {
                 let one = r.play.modifier() == Modifier::OneHand;
                 let dominant = settings.dominant_hand() as usize;
                 let fired = [0, 1].map(|h| (!one || h == dominant) && input.shots.iter().any(|s| s.hand == h));
-                hand_lost = r.hand_loss.update(input.t, input.hands.map(|h| h.valid), fired);
+                hand_lost = r.hand_loss.update(input.t, input.aim_tracked, fired);
             }
             let armed = if live { *r.gap.armed_ns.get_or_insert(input.now_ns) } else { i64::MAX };
             let shots = input.shots.iter().copied().filter(|s| s.mono_ns > armed);
@@ -2172,6 +2174,7 @@ mod tests {
         no_clock: bool,
         /// Hands with a usable pose (a dead controller has none).
         tracked: [bool; 2],
+        inferred: [bool; 2],
     }
 
     impl Rig {
@@ -2199,6 +2202,7 @@ mod tests {
                 head_rot: math::QUAT_ID,
                 no_clock: false,
                 tracked: [true; 2],
+                inferred: [false; 2],
             }
         }
 
@@ -2223,7 +2227,8 @@ mod tests {
                 head: [0.0, 1.6, 0.0],
                 head_rot: self.head_rot,
                 yaw: 0.0,
-                hands: self.tracked.map(|valid| HandPose { valid, ..hand }),
+                hands: [0, 1].map(|h| HandPose { valid: self.tracked[h] || self.inferred[h], ..hand }),
+                aim_tracked: self.tracked,
                 shots,
                 held: self.held,
                 releases,
@@ -3115,10 +3120,13 @@ mod tests {
         rig.tracked[h] = true;
         play(&mut rig, 12.0);
         rig.tracked[h] = false;
+        rig.inferred[h] = true; // Last-known pose stays valid through loss and pause.
         for _ in 0..120 {
             rig.step(&[], None, false);
         }
         assert_eq!(rig.app.fe.hand_lost(), Some(hand));
+        rig.step(&[], None, false);
+        assert_eq!(rig.app.fe.hand_lost(), Some(hand), "inferred aim cannot dismiss the warning");
         rig.tracked[h] = true;
         rig.step(&[], None, false);
         assert_eq!((rig.app.screen(), rig.app.fe.hand_lost()), (Screen::Paused, None));

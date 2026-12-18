@@ -3,7 +3,7 @@
 //! every note of that hand. A hand that is not being used never pauses: one
 //! controller is enough to play with, and the idle one may fall asleep.
 
-/// A usable pose missing for this long is a lost controller. Passing behind
+/// Active aim tracking missing for this long is a lost controller. Passing behind
 /// the back or a knock takes less.
 const LOST_SECS: f64 = 1.0;
 /// A hand counts as in use for this long after its last shot.
@@ -11,7 +11,7 @@ const IN_USE_SECS: f64 = 15.0;
 
 #[derive(Clone, Copy, Debug)]
 pub struct HandLoss {
-    /// When each hand last had a pose, and last fired with one.
+    /// When each hand last had tracking, and last fired with one.
     seen: [f64; 2],
     fired: [f64; 2],
 }
@@ -25,10 +25,10 @@ impl Default for HandLoss {
 impl HandLoss {
     /// One frame of live play at display time `t`. Returns a hand once when
     /// it is lost; it can be lost again only after firing again.
-    pub fn update(&mut self, t: f64, valid: [bool; 2], fired: [bool; 2]) -> Option<usize> {
+    pub fn update(&mut self, t: f64, tracked: [bool; 2], fired: [bool; 2]) -> Option<usize> {
         let mut lost = None;
         for h in 0..2 {
-            if valid[h] {
+            if tracked[h] {
                 self.seen[h] = t;
                 if fired[h] {
                     self.fired[h] = t;
@@ -47,9 +47,9 @@ mod tests {
     use super::*;
 
     /// Frames at 90 Hz from `from` to `to` seconds; the first loss reported.
-    fn run(l: &mut HandLoss, from: f64, to: f64, valid: [bool; 2], fired: [bool; 2]) -> Option<(usize, f64)> {
+    fn run(l: &mut HandLoss, from: f64, to: f64, tracked: [bool; 2], fired: [bool; 2]) -> Option<(usize, f64)> {
         let frames = ((to - from) * 90.0) as usize;
-        (0..frames).map(|i| from + i as f64 / 90.0).find_map(|t| l.update(t, valid, fired).map(|h| (h, t)))
+        (0..frames).map(|i| from + i as f64 / 90.0).find_map(|t| l.update(t, tracked, fired).map(|h| (h, t)))
     }
 
     #[test]

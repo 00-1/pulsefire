@@ -944,13 +944,17 @@ unsafe fn run_vulkan(
         }
         // Resolve shots in this frame's space even if historical tracking failed.
         let mut hand_poses = [HandPose::default(); 2];
+        let mut aim_tracked = [false; 2];
         // SETTINGS > AIM ANGLE turns the blaster, its shots and the pointer alike.
         let tilt = game.fe.profile.settings.get(Key::AimAngle) as f32;
         for h in 0..2 {
-            hand_poses[h] = locate_hand(&hands.aim_spaces[h], &stage, fs.predicted_display_time).unwrap_or_default().tilted(tilt);
+            let (pose, tracked) = locate_hand(&hands.aim_spaces[h], &stage, fs.predicted_display_time).unwrap_or_default();
+            hand_poses[h] = pose.tilted(tilt);
+            aim_tracked[h] = tracked;
             if let Some(edge) = edges[h] {
                 // Aim where the hand pointed at the edge time, not at poll time.
                 let pose = locate_hand(&hands.aim_spaces[h], &stage, xr::Time::from_nanos(edge))
+                    .map(|(pose, _)| pose)
                     .filter(|p| p.valid)
                     .map_or(hand_poses[h], |p| p.tilted(tilt));
                 shots.push(Shot { hand: h, pose, mono_ns: edge + off });
@@ -981,6 +985,7 @@ unsafe fn run_vulkan(
                 head_rot,
                 yaw,
                 hands: hand_poses,
+                aim_tracked,
                 shots: &shots,
                 held,
                 releases,
@@ -1849,17 +1854,18 @@ fn posef(p: &PlaySpace) -> xr::Posef {
 }
 
 /// Aim pose of one hand in stage space at `time`, if the runtime can locate it.
-fn locate_hand(space: &xr::Space, stage: &xr::Space, time: xr::Time) -> Option<HandPose> {
+fn locate_hand(space: &xr::Space, stage: &xr::Space, time: xr::Time) -> Option<(HandPose, bool)> {
     let loc = space.locate(stage, time).ok()?;
     let valid = loc
         .location_flags
         .contains(xr::SpaceLocationFlags::ORIENTATION_VALID | xr::SpaceLocationFlags::POSITION_VALID);
     let p = loc.pose;
-    Some(HandPose {
+    let pose = HandPose {
         pos: [p.position.x, p.position.y, p.position.z],
         rot: [p.orientation.x, p.orientation.y, p.orientation.z, p.orientation.w],
         valid,
-    })
+    };
+    Some((pose, valid && loc.location_flags.contains(xr::SpaceLocationFlags::ORIENTATION_TRACKED)))
 }
 
 fn eye_matrix(v: &xr::View) -> math::Mat4 {
