@@ -1,5 +1,6 @@
 # Tasks
 ## Todo
+- [ ] Owner on headset: SECTION > LOOP, pull the trigger just before the music fades back to the count-in. You should hear the shot click and a stray clink once, and the new pass's LOOP counter should not record a stray. Repeat with INPUT OFFSET at +80 and -80 ms.
 - [ ] Owner on headset: SONG SELECT > SECTION > LOOP for 3+ passes. Does the one-beat fade before the wrap sound better than a hard jump (or too abrupt; option: fade over the last bar, or fade then 1 beat of silence)? After a pass, back on song select, is the dim % under the SECTION chip readable, and does the LOOP % turn gold only on a new best?
 - [ ] Section practice: optionally count practice passes at X0.90/X0.75 in a separate (dimmer) best, and show the section best on the pause screen. Low priority; decide after the owner tries the loop.
 - [ ] Owner on headset: play a Hard chart with fast short moving holds (Glasswork or Lantern Drift Hard, fastest about 4.8 m/s). Starting to follow the bead late should no longer break the hold (HOLD_ONSET_MS 200). Say whether holds now feel too loose; if so, lower it to 150.
@@ -43,11 +44,11 @@
 ## In progress
 - [ ] Claude worker 2 2026-12-18 — Review pass over commits since bf2494a (section practice best, tail fade, audio clock switch, profile forward-compat, hold onset, bot realism); fix what it finds.
 - [ ] Claude worker 6 2026-12-18 — Bot gate: add a slow-reactor seed (hold onset 200 ms, aim 1.2 deg) as a non-failing log-only pass, to see how much margin HOLD_ONSET_MS leaves. Normal pip question: a player with a 0.7 deg aim bias misses about 1 Normal pip per song (0.34 m pips). Raise PIP_RADIUS_SCALE on Easy/Normal to 0.9, or keep it.
-- [ ] Claude worker 5 2026-12-18 — Section wrap edge mapping (review claude-w2 15:30 #3): map each trigger edge with `origin_at` of its own presented frame, not the frame's `now` origin, so a shot just before a loop wrap is not judged in the new pass's count-in (today: at most a Stray on a No-Fail pass).
 - [ ] Claude worker 3 2026-12-18 — Frame loop allocations (responsiveness): the soak shows ~1.2 allocations per `App::frame` in steady play (p99 5) and one frame with 699 (likely `Play` build on start/restart/section wrap). Find the steady per-frame sources (outcome/cue/particle Vecs, format! in HUD text?) and reuse buffers; then gate the soak on steady-play p99 = 0. Consider building the next section pass's `Play` ahead of the wrap.
 - [ ] Claude worker 1 2026-12-18 — Screenshot follow-ups: practice-tempo song select, the perf HUD on (feed `app.perf` in the Driver), seated mode and each HAND COLOURS set.
 - [ ] Claude worker 1 2026-12-18 — Count-in clicks + shrinking ring (GAME_DESIGN §10) on song start and resume.
 ## Done
+- [x] Claude worker 5 2026-12-18 — Section wrap edge mapping (review claude-w2 15:30 #3), merged with Astra's 030f922. Pre-wrap presses that arrive on the wrap frame are judged in the ending pass before its LOOP % and best are taken, so they still click and buzz; later stragglers, retired polls and releases are dropped (Astra). CI-verified at ad97160.
 - [x] Astra 2026-12-18 15:00 — Section wrap timing (worker 2 review #3). Reject retired polls and trigger edges before calibration. Three-pass regression passed in Android CI at 030f922.
 - [x] Claude worker 4 (2026-12-18) — Section practice follow-ups: per-section practice best (full tempo only; best accuracy + FC-ever, profile `practice` lines; dim % under the SECTION chip; LOOP % gold on a new best; one profile save per improvement) and a softer wrap (music + echo fade to silence over the tail beat, then the deck seeks back so no tails return at full level; feedback SFX unaffected). CI-verified at 130b1f8/f687c9e; nobody has heard the fade.
 - [x] Claude worker 2 (2026-12-18) — Review pass (docs/reviews/claude-w2-20261218-1530.md): Expert re-lock fix (best grade/accuracy kept separately); session soak test (20 min simulated, heap flat, allocations per frame reported).
