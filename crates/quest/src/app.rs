@@ -17,7 +17,7 @@ use pulsefire_audio::SfxCmd;
 use pulsefire_core::chart::{Difficulty, Hand};
 use pulsefire_core::clock::Anchor;
 use pulsefire_core::geom::{Ray, Vec3};
-use pulsefire_game::calib::{CalCommand, Stimulus};
+use pulsefire_game::calib::{CalCommand, Stimulus, VerifyResult};
 use pulsefire_game::tutorial::{self, Tutorial, Verdict};
 use pulsefire_game::{Command, Feedback, FrontEnd, Key, MenuInput, Profile, Quad, RunResult, Screen};
 
@@ -167,6 +167,19 @@ struct Running {
     watch: Option<(Arc<[pulsefire_core::judge::Input]>, usize)>,
 }
 
+/// Calibration step 3: eight Pulse targets judged like a song with the
+/// current offsets, over a click track (song frame 0 = first click).
+struct VerifyRun {
+    play: Play,
+    gen: u32,
+    period: i64,
+    last_frame: i64,
+    last_note: i64,
+    /// False on the frame START was pressed: that trigger is not a shot.
+    live: bool,
+    result: VerifyResult,
+}
+
 /// The latest finished run, kept for Watch Replay on the results screen.
 struct LastRun {
     song: usize,
@@ -184,6 +197,7 @@ pub struct App {
     preview: Option<(u32, Arc<Prepared>)>,
     cal_gen: Option<u32>,
     cal_keep: Vec<Arc<[pulsefire_audio::mixer::FrameEvent]>>,
+    verify: Option<VerifyRun>,
     cmds: Vec<Command>,
     cues: Vec<Cue>,
     quads: Vec<Quad>,
@@ -216,6 +230,7 @@ impl App {
             preview: None,
             cal_gen: None,
             cal_keep: Vec::new(),
+            verify: None,
             cmds: Vec::new(),
             cues: Vec::new(),
             quads: Vec::new(),
@@ -266,6 +281,12 @@ impl App {
         // Also cover preview loops and the fail sweep. Resume reloads
         // gameplay from paused_frame, independent of the stopped deck.
         host.post(Request { events: None, start: 0, playing: false, loop_from: None, delay_secs: None });
+    }
+
+    /// Host: the audio output after every stream open (offsets are per route).
+    pub fn set_audio_route(&mut self, route: Option<pulsefire_core::calibration::AudioRoute>, host: &mut dyn Host) {
+        self.fe.set_audio_route(route, &mut self.cmds);
+        self.run_commands(host, [0.0, 1.6, 0.0]);
     }
 
     pub fn foreground(&mut self, host: &mut dyn Host) {
@@ -443,6 +464,39 @@ impl App {
             self.run_commands(host, input.head);
         }
 
+        // Calibration step 3: judged like a song, with both offsets applied.
+        let mut verified = None;
+        if let Some(v) = &mut self.verify {
+            if let Some(anc) = input.clock.filter(|(_, g)| *g == v.gen).map(|(a, _)| a) {
+                let now = anc.song_frame(input.now_ns) - input_off;
+                v.last_frame = now;
+                for s in input.shots.iter().filter(|_| v.live) {
+                    let hand = if s.hand == 0 { Hand::Left } else { Hand::Right };
+                    v.play.shoot(anc.song_frame(s.mono_ns) - input_off, hand, s.pose, input.t, &mut self.cues);
+                }
+                v.live = true;
+                v.play.update(now, input.t, &mut self.cues);
+                for o in v.play.outcomes().iter().filter(|o| o.part == Part::Note) {
+                    match o.judgement {
+                        Judgement::Perfect | Judgement::Great | Judgement::Good => {
+                            v.result.errors_ms.push(o.error as f32 * 1000.0 / self.rate as f32)
+                        }
+                        Judgement::Miss => v.result.misses += 1,
+                        _ => {}
+                    }
+                }
+                // Half a beat after the last target, so its hit effects play out.
+                if v.play.finished() && now > v.last_note + v.period / 2 {
+                    verified = Some(std::mem::take(&mut v.result));
+                }
+            }
+        }
+        if let Some(r) = verified {
+            self.verify = None;
+            self.fe.verify_finished(r, &mut self.cmds);
+            self.run_commands(host, input.head);
+        }
+
         // Feedback, scaled by settings.
         let haptic_scale = settings.get(Key::Haptics) as f32 / 100.0;
         let hit_sounds = settings.flag(Key::HitSounds);
@@ -489,6 +543,14 @@ impl App {
                         scene.push(MeshId::Cube, q.pos, q.size, q.rot, q.colour);
                     }
                 }
+            }
+            None if self.verify.is_some() => {
+                let v = self.verify.as_ref().expect("verify run");
+                let frame = match input.clock.filter(|(_, g)| *g == v.gen) {
+                    Some((anc, _)) => anc.song_frame(input.display_ns) - visual_off,
+                    None => v.last_frame,
+                };
+                v.play.build_scene(frame, input.t, frame as f64 / v.period as f64, &input.hands, scene);
             }
             None => {
                 let beat = match (&self.preview, input.clock) {
@@ -804,7 +866,25 @@ impl App {
                 self.cal_gen = Some(host.post(Request { events: Some(events), start: 0, playing: true, loop_from: None, delay_secs: None }));
                 host.lowpass(20_000.0, 50.0);
             }
+            Command::Calibration(CalCommand::Verify { period, count }) => {
+                let chart = pulsefire_core::calibration::verify_chart();
+                let mut play = Play::with_arena(&chart, self.rate, arena_of(&self.fe.profile, head));
+                play.set_no_fail(true);
+                // Neutral arena palette: not any song's.
+                play.view = view_of(&self.fe.profile, "calibration");
+                let events: Arc<[pulsefire_audio::mixer::FrameEvent]> = pulsefire_audio::song::click_track(0, period, count, 4).into();
+                self.cal_keep.push(events.clone());
+                self.preview = None;
+                self.cal_gen = None;
+                // Half a second of silence before the first click.
+                let start = -i64::from(self.rate) / 2;
+                let gen = host.post(Request { events: Some(events), start, playing: true, loop_from: None, delay_secs: None });
+                host.lowpass(20_000.0, 50.0);
+                let last_note = play.judge.last_frame();
+                self.verify = Some(VerifyRun { play, gen, period, last_frame: start, last_note, live: false, result: VerifyResult::default() });
+            }
             Command::Calibration(CalCommand::Stop) => {
+                self.verify = None;
                 self.cal_gen = None;
                 host.post(Request { events: None, start: 0, playing: false, loop_from: None, delay_secs: None });
             }
@@ -1106,6 +1186,88 @@ mod tests {
         assert_eq!(rig.app.want_preview, None);
         rig.step(&[], None, false);
         assert!(rig.host.deck.mixer.playing());
+    }
+
+    impl Rig {
+        /// Song frame presented by the end of the next step on stream `gen`.
+        fn song_now(&self, gen: u32) -> Option<i64> {
+            let presented = self.host.deck.mixer.stream_frame() + 533;
+            self.host.transport.origin_at(presented - 1).filter(|o| o.gen == gen).map(|o| presented - o.origin)
+        }
+        /// Trigger edge at song frame `f`, inside the next step.
+        fn shot_at(&self, song_now: i64, f: i64, aim: [f32; 3]) -> Shot {
+            let ns = self.t_ns + 533 * NS_PER_FRAME - (song_now - f) * NS_PER_FRAME;
+            Shot { hand: 1, pose: HandPose { pos: [0.2, 1.3, -0.3], rot: math::quat_look(aim), valid: true }, mono_ns: ns }
+        }
+    }
+
+    #[test]
+    fn calibration_check_judges_eight_targets_with_the_new_offsets() {
+        use pulsefire_game::Act;
+        let mut rig = Rig::new();
+        rig.press(Act::Calibrate);
+        rig.press(Act::CalStart);
+        // Step 1: a steady player tapping exactly on the clicks.
+        let (first, period) = ((1.5 * RATE as f64) as i64, i64::from(RATE) * 60 / 100);
+        let mut guard = 0;
+        while rig.app.fe.calibration_running() {
+            guard += 1;
+            assert!(guard < 3000, "audio step never finished");
+            let mut shots = Vec::new();
+            if let Some(now) = rig.app.cal_gen.and_then(|g| rig.song_now(g)) {
+                for i in 0..24 {
+                    let f = first + i * period;
+                    if f <= now && f > now - 533 {
+                        shots.push(rig.shot_at(now, f, [0.0, 0.0, -1.0]));
+                    }
+                }
+            }
+            rig.step(&shots, None, false);
+        }
+        rig.press(Act::CalAccept);
+        assert_eq!(rig.app.fe.profile.settings.get(Key::InputOffset), 0);
+        rig.press(Act::CalSkip);
+        let gems = |rig: &Rig| rig.scene.lists[crate::mesh::MeshId::Gem as usize].len();
+        let menu_gems = gems(&rig);
+        rig.press(Act::CalStart);
+        assert!(rig.app.fe.verifying() && rig.app.verify.is_some());
+        // Step 3: hit every target 8 ms late, except the fourth (missed).
+        let late = 8 * i64::from(RATE) / 1000;
+        let mut guard = 0;
+        let mut drew_targets = false;
+        while rig.app.fe.verifying() {
+            guard += 1;
+            assert!(guard < 1500, "check never finished");
+            let mut shots = Vec::new();
+            let v = rig.app.verify.as_ref().expect("verify run while verifying");
+            if let Some(now) = rig.song_now(v.gen) {
+                let j = &v.play.judge;
+                for (i, t) in j.targets().iter().enumerate() {
+                    let f = t.frame + late;
+                    if i != 3 && f <= now && f > now - 533 && j.state(i) == pulsefire_core::judge::TargetState::Pending {
+                        let c = j.position(t, t.frame);
+                        shots.push(rig.shot_at(now, f, [c.x - 0.2, c.y - 1.3, c.z + 0.3]));
+                    }
+                }
+            }
+            rig.step(&shots, None, false);
+            drew_targets |= rig.app.verify.is_some() && gems(&rig) > menu_gems;
+        }
+        assert!(drew_targets);
+        assert!(rig.app.verify.is_none());
+        assert!(!rig.host.deck.mixer.playing(), "check stream stopped");
+        rig.step(&[], None, false);
+        let l = rig.app.fe.layout();
+        let shift = l.buttons.iter().find(|b| b.act == Act::CalShift).expect("check review");
+        assert_eq!(shift.text, "SHIFT +8 MS");
+        assert!(l.labels.iter().any(|x| x.text == "AVG +8 MS   HITS 7/8"), "{:?}", l.labels.iter().map(|x| &x.text).collect::<Vec<_>>());
+        rig.press(Act::CalShift);
+        assert_eq!(rig.app.fe.profile.settings.get(Key::InputOffset), 8);
+        let saves = rig.host.saves;
+        rig.press(Act::CalAccept);
+        rig.press(Act::CalDone);
+        assert_eq!(rig.app.screen(), Screen::Title);
+        assert!(rig.host.saves > saves);
     }
 
     #[test]

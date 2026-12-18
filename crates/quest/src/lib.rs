@@ -4,6 +4,7 @@
 //! tested on Linux in CI. The OpenXR/Vulkan runtime only builds for Android.
 
 pub mod app;
+pub mod audio_route;
 pub mod beat;
 pub mod foveation;
 pub mod game;

@@ -5,6 +5,7 @@
 //! atomic: temp file, fsync, rename. A profile that fails to parse is moved
 //! aside to `<name>.bad` and replaced by defaults (GAME_DESIGN §7 "Saving").
 
+use pulsefire_core::calibration::AudioRoute;
 use pulsefire_core::chart::{Difficulty, Hand};
 use pulsefire_core::score::Grade;
 use std::fmt::Write as _;
@@ -229,6 +230,12 @@ pub struct Profile {
     pub calibrated: bool,
     /// Song ids whose unlock was already announced.
     pub seen_unlocks: Vec<String>,
+    /// Audio output the live `InputOffset`/`VisualOffset` settings belong to
+    /// (None until the host first reports a route).
+    pub route: Option<AudioRoute>,
+    /// Stored (input, visual) offsets in ms for the other routes. The entry
+    /// for `route` itself may be stale: the live settings win.
+    pub route_offsets: Vec<(AudioRoute, i32, i32)>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -257,6 +264,18 @@ impl Profile {
         self.records.push((song.to_string(), r));
         self.records.sort_by(|a, b| (&a.0, a.1.difficulty).cmp(&(&b.0, b.1.difficulty)));
     }
+    pub fn route_offsets(&self, r: AudioRoute) -> Option<(i32, i32)> {
+        self.route_offsets.iter().find(|e| e.0 == r).map(|e| (e.1, e.2))
+    }
+    /// Remember the live offsets as those of the current route.
+    pub fn store_route_offsets(&mut self) {
+        let Some(r) = self.route else { return };
+        let v = (r, self.settings.get(Key::InputOffset), self.settings.get(Key::VisualOffset));
+        match self.route_offsets.iter_mut().find(|e| e.0 == r) {
+            Some(e) => *e = v,
+            None => self.route_offsets.push(v),
+        }
+    }
     pub fn total_stars(&self) -> u32 {
         self.records.iter().map(|(_, r)| u32::from(r.stars)).sum()
     }
@@ -274,6 +293,12 @@ impl Profile {
         let _ = writeln!(s, "calibrated {}", u8::from(self.calibrated));
         for id in &self.seen_unlocks {
             let _ = writeln!(s, "seen {id}");
+        }
+        if let Some(r) = self.route {
+            let _ = writeln!(s, "route {}", r.key());
+        }
+        for (r, i, v) in &self.route_offsets {
+            let _ = writeln!(s, "offsets {} {i} {v}", r.key());
         }
         for (id, r) in &self.records {
             let _ = writeln!(
@@ -321,6 +346,17 @@ impl Profile {
                 ["tutorial", v] => p.tutorial_done = *v == "1",
                 ["calibrated", v] => p.calibrated = *v == "1",
                 ["seen", id] => p.seen_unlocks.push((*id).to_string()),
+                ["route", r] => p.route = AudioRoute::from_key(r),
+                ["offsets", r, i, v] => {
+                    let clamp = |k: Key, x: &str| x.parse::<i32>().ok().map(|x| x.clamp(k.range().0, k.range().1));
+                    let (i, v) = (clamp(Key::InputOffset, i).ok_or(err)?, clamp(Key::VisualOffset, v).ok_or(ProfileError::Syntax { line: ln })?);
+                    // Unknown route names (from a newer build) are skipped.
+                    if let Some(r) = AudioRoute::from_key(r) {
+                        if !p.route_offsets.iter().any(|e| e.0 == r) {
+                            p.route_offsets.push((r, i, v));
+                        }
+                    }
+                }
                 ["best", id, diff, hash, score, acc, grade, fc, nf, plays, stars] => {
                     let r = (|| {
                         Some(Record {
@@ -448,6 +484,8 @@ mod tests {
         p.tutorial_done = true;
         p.calibrated = true;
         p.seen_unlocks.push("lantern-drift".into());
+        p.route = Some(AudioRoute::Bluetooth);
+        p.route_offsets = vec![(AudioRoute::BuiltIn, 12, -4), (AudioRoute::Bluetooth, 140, 0)];
         p.insert("glasswork", rec(Difficulty::Hard, 3));
         p.insert("ember-relay", rec(Difficulty::Normal, 2));
         p.insert("glasswork", rec(Difficulty::Easy, 1));
@@ -466,6 +504,10 @@ mod tests {
         assert_eq!(Profile::parse("pulsefire-profile 1\nbest x"), Err(ProfileError::Syntax { line: 2 }));
         let p = Profile::parse("pulsefire-profile 1\nset future_knob 5\nset haptics_pct 400\n").unwrap();
         assert_eq!(p.settings.get(Key::Haptics), 100);
+        let p = Profile::parse("pulsefire-profile 1\nroute laser\noffsets laser 1 2\noffsets wired 999 -3\n").unwrap();
+        assert_eq!((p.route, p.route_offsets(AudioRoute::Wired)), (None, Some((150, -3))));
+        assert_eq!(p.route_offsets.len(), 1);
+        assert_eq!(Profile::parse("pulsefire-profile 1\noffsets wired x 0"), Err(ProfileError::Syntax { line: 2 }));
     }
 
     #[test]
