@@ -668,6 +668,8 @@ impl Song {
                     path[1] = (col + ((path[1].0 - col) * k).trunc(), row + ((path[1].1 - row) * k * 2.0).trunc() / 2.0);
                 }
                 if path[1] == path[0] {
+                    // A still hold: unused path points stay zero (as parsed).
+                    path[1] = (0.0, 0.0);
                     1
                 } else {
                     2
