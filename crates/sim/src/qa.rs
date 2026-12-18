@@ -44,6 +44,7 @@ pub fn append(report: &mut String) {
         let mut mixer = Mixer::new(RATE, Arc::new(SfxQueue::new()));
         mixer.load(Arc::from(song.compile(RATE)), 0);
         mixer.set_delay(song.delay_secs());
+        mixer.set_trim(spec.music_trim());
         mixer.set_playing(true);
         let mut frame = 0;
         let mut bar = 0;

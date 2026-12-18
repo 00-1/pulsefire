@@ -12,7 +12,7 @@
 
 use super::{Mixer, SfxQueue, Song, CATALOGUE, RATE};
 use pulsefire_audio::queue::SfxCmd;
-use pulsefire_audio::song::Section;
+use pulsefire_audio::song::{Section, MUSIC_LUFS};
 use pulsefire_audio::synth::Sfx;
 use pulsefire_core::tempo::PPQ;
 use std::f64::consts::PI;
@@ -113,15 +113,19 @@ struct Meter {
     split: Split,
     /// K-weighted energy per 100 ms step (sum over both channels, mean per frame).
     steps: Vec<f64>,
-    /// Band energy (of the mid signal) per 100 ms step.
+    /// Band energy (of the mid signal) per `BAND_WIN` window.
     band_steps: Vec<[f64; 4]>,
     acc: f64,
     band_acc: [f64; 4],
     n: usize,
+    band_n: usize,
     lr: [f64; 3],
 }
 
 const STEP: usize = RATE as usize / 10;
+/// Band windows are 20 ms: about the length of a hit transient, so a short
+/// click is not averaged away against sustained music.
+const BAND_WIN: usize = RATE as usize / 50;
 
 impl Meter {
     fn new() -> Self {
@@ -133,6 +137,7 @@ impl Meter {
             acc: 0.0,
             band_acc: [0.0; 4],
             n: 0,
+            band_n: 0,
             lr: [0.0; 3],
         }
     }
@@ -151,10 +156,14 @@ impl Meter {
             self.n += 1;
             if self.n == STEP {
                 self.steps.push(self.acc / STEP as f64);
-                self.band_steps.push(self.band_acc.map(|e| e / STEP as f64));
                 self.acc = 0.0;
-                self.band_acc = [0.0; 4];
                 self.n = 0;
+            }
+            self.band_n += 1;
+            if self.band_n == BAND_WIN {
+                self.band_steps.push(self.band_acc.map(|e| e / BAND_WIN as f64));
+                self.band_acc = [0.0; 4];
+                self.band_n = 0;
             }
         }
     }
@@ -186,7 +195,7 @@ impl Meter {
         self.lr[2] / (self.lr[0] * self.lr[1]).sqrt().max(1e-30)
     }
 
-    /// 90th percentile of the 100 ms band energies, in dB.
+    /// 90th percentile of the 20 ms band energies, in dB.
     fn band_p90(&self) -> [f64; 4] {
         std::array::from_fn(|b| {
             let mut v: Vec<f64> = self.band_steps.iter().map(|s| s[b]).collect();
@@ -195,7 +204,7 @@ impl Meter {
         })
     }
 
-    /// Band energies of the loudest 100 ms step (by summed band energy), in dB.
+    /// Band energies of the loudest 20 ms window (by summed band energy), in dB.
     fn band_peak_step(&self) -> [f64; 4] {
         let s = self.band_steps.iter().copied().max_by(|a, b| a.iter().sum::<f64>().total_cmp(&b.iter().sum::<f64>())).unwrap_or([0.0; 4]);
         s.map(|e| 10.0 * e.max(1e-30).log10())
@@ -216,14 +225,20 @@ fn feedback_bands(sfx: Sfx, gain: f32) -> [f64; 4] {
     let queue = Arc::new(SfxQueue::new());
     let mut mixer = Mixer::new(RATE, queue.clone());
     queue.push(SfxCmd { sfx, pan: 0.0, gain, variant: 7 });
-    let mut buf = vec![0.0f32; 2 * STEP];
+    let mut buf = vec![0.0f32; 2 * STEP * 2];
     mixer.render(&mut buf);
     let mut m = Meter::new();
     m.add(&buf);
     m.band_peak_step()
 }
 
-pub fn append(report: &mut String) {
+/// Allowed distance of a trimmed song from `MUSIC_LUFS`.
+const LEVEL_TOLERANCE_LU: f64 = 0.5;
+
+/// Appends the report; returns one message per song whose trimmed level is
+/// off target (the caller fails the run after writing the report).
+pub fn append(report: &mut String) -> Vec<String> {
+    let mut failures = Vec::new();
     let mut rows = Vec::new();
     // Music-only band p90 in drops, per song.
     let mut drops = Vec::new();
@@ -232,6 +247,7 @@ pub fn append(report: &mut String) {
         let mut mixer = Mixer::new(RATE, Arc::new(SfxQueue::new()));
         mixer.load(Arc::from(song.compile(RATE)), 0);
         mixer.set_delay(song.delay_secs());
+        mixer.set_trim(spec.music_trim());
         mixer.set_playing(true);
         let mut all = Meter::new();
         let mut drop = Meter::new();
@@ -252,7 +268,16 @@ pub fn append(report: &mut String) {
                 frame += n;
             }
         }
-        rows.push((spec.title, all.integrated(), drop.integrated(), all.balance(), all.correlation()));
+        let lufs = all.integrated();
+        if (lufs - MUSIC_LUFS).abs() > LEVEL_TOLERANCE_LU {
+            failures.push(format!(
+                "{}: {lufs:.2} LUFS with trim {:+.1} dB, target {MUSIC_LUFS}: set its MUSIC_TRIM_DB to {:+.1}",
+                spec.id,
+                spec.music_trim_db(),
+                f64::from(spec.music_trim_db()) + MUSIC_LUFS - lufs
+            ));
+        }
+        rows.push((spec.title, lufs, drop.integrated(), all.balance(), all.correlation()));
         drops.push((spec.title, drop.band_p90()));
     }
     let median = |mut v: Vec<f64>| {
@@ -262,13 +287,14 @@ pub fn append(report: &mut String) {
     let med_lufs = median(rows.iter().map(|r| r.1).collect());
     let med_bal: [f64; 4] = std::array::from_fn(|b| median(rows.iter().map(|r| r.3[b]).collect()));
 
-    report.push_str("\n## Mix balance (music only, default volumes)\n\n");
-    report.push_str("Integrated loudness per ITU-R BS.1770-4 (K-weighted, gated). Bands: share of the mono signal's energy, dB. Flags: `level` more than 1.5 LU from the catalogue median; `band` a band more than 6 dB from the median balance; `mono` L/R correlation below 0.3.\n\n");
-    let _ = writeln!(report, "| Song | LUFS | Drop LUFS | vs median LU | {} | Corr | Flags |", BANDS.map(|b| format!("{b} Hz")).join(" | "));
-    report.push_str("|---|---|---|---|---|---|---|---|---|---|\n");
+    report.push_str("\n## Mix balance (music only, full music volume, per-song trim applied)\n\n");
+    let _ = writeln!(report, "Integrated loudness per ITU-R BS.1770-4 (K-weighted, gated); target {MUSIC_LUFS} LUFS ± {LEVEL_TOLERANCE_LU} (CI fails outside). Bands: share of the mono signal's energy, dB. Flags: `level` off target; `band` a band more than 6 dB from the median balance; `mono` L/R correlation below 0.3.\n");
+    let _ = writeln!(report, "| Song | Trim dB | LUFS | Drop LUFS | vs median LU | {} | Corr | Flags |", BANDS.map(|b| format!("{b} Hz")).join(" | "));
+    report.push_str("|---|---|---|---|---|---|---|---|---|---|---|\n");
     for (title, lufs, drop, bal, corr) in &rows {
+        let trim = CATALOGUE.iter().find(|s| s.title == *title).map_or(0.0, |s| s.music_trim_db());
         let mut flags = Vec::new();
-        if (lufs - med_lufs).abs() > 1.5 {
+        if (lufs - MUSIC_LUFS).abs() > LEVEL_TOLERANCE_LU {
             flags.push("level");
         }
         if bal.iter().zip(med_bal).any(|(a, m)| (a - m).abs() > 6.0) {
@@ -279,14 +305,14 @@ pub fn append(report: &mut String) {
         }
         let _ = writeln!(
             report,
-            "| {title} | {lufs:.1} | {drop:.1} | {:+.1} | {} | {corr:.2} | {} |",
+            "| {title} | {trim:+.1} | {lufs:.1} | {drop:.1} | {:+.1} | {} | {corr:.2} | {} |",
             lufs - med_lufs,
             bal.map(|b| format!("{b:.1}")).join(" | "),
             flags.join(" ")
         );
     }
 
-    report.push_str("\n## Feedback audibility over drops\n\nPer band: loudest 100 ms of the sound alone, minus the drop's 90th-percentile 100 ms band level (music at default volume). `best` is the band where the sound stands out most; below 0 dB the sound is likely masked in every band.\n\n");
+    report.push_str("\n## Feedback audibility over drops\n\nPer band: loudest 20 ms of the sound alone, minus the drop's 90th-percentile 20 ms band level (music and SFX at the same volume setting, trims applied). Hits land on beats, where the drums peak, hence the 90th percentile. `best` is the band where the sound stands out most; below 0 dB the sound is likely masked in every band.\n\n");
     let _ = writeln!(report, "| Sound | gain | {} | worst song (best band) |", BANDS.map(|b| format!("{b} Hz dB")).join(" | "));
     report.push_str("|---|---|---|---|---|---|---|\n");
     for (name, sfx, gain) in FEEDBACK {
@@ -305,6 +331,7 @@ pub fn append(report: &mut String) {
             worst_band.map(|m| format!("{m:+.1}")).join(" | ")
         );
     }
+    failures
 }
 
 #[cfg(test)]

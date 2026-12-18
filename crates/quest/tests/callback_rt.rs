@@ -82,7 +82,7 @@ fn wait_applied(t: &Transport, gen: u32) {
 }
 
 fn play(events: &Arc<[FrameEvent]>, start: i64, loop_end: Option<i64>) -> Request {
-    Request { events: Some(events.clone()), start, playing: true, loop_end, loop_fade: 0, delay_secs: Some(0.3) }
+    Request { events: Some(events.clone()), start, playing: true, loop_end, loop_fade: 0, delay_secs: Some(0.3), music_trim: None }
 }
 
 fn sfx_flood(q: &SfxQueue, n: u32) {
@@ -150,7 +150,7 @@ fn callback_never_allocates_or_frees() {
     wait_applied(&transport, g);
     sfx_flood(&queue, 64);
     std::thread::sleep(Duration::from_millis(50));
-    let g = transport.post(Request { events: None, start: 0, playing: false, loop_end: None, loop_fade: 0, delay_secs: None });
+    let g = transport.post(Request { events: None, start: 0, playing: false, loop_end: None, loop_fade: 0, delay_secs: None, music_trim: None });
     wait_applied(&transport, g);
     let g = transport.post(play(&b.events, 0, None));
     wait_applied(&transport, g);

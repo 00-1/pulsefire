@@ -126,6 +126,39 @@ const fn spec(
     }
 }
 
+/// Integrated loudness every song's music is trimmed to (BS.1770, LUFS) at
+/// full music volume. Leaves feedback sounds room above the drops (the sim
+/// `mix` report measures both; at the default 80% music volume the music
+/// plays about 2 dB lower).
+pub const MUSIC_LUFS: f64 = -15.0;
+
+/// Per-song music trim in dB that brings each song to [`MUSIC_LUFS`],
+/// measured offline by the sim (`crates/sim/src/mix.rs`), which fails CI if
+/// a song drifts more than 0.5 LU from the target. Re-measure after changing
+/// a generator or voice: the sim prints the trim each song needs.
+const MUSIC_TRIM_DB: [(&str, f32); 8] = [
+    ("first-light", 0.7),
+    ("glasswork", -1.7),
+    ("ember-relay", -1.5),
+    ("static-bloom", -2.1),
+    ("lantern-drift", -0.9),
+    ("copper-circuit", -1.1),
+    ("undertow", -1.8),
+    ("parallax-engine", -2.2),
+];
+
+impl SongSpec {
+    /// Music trim in dB (0 for a song without a measured trim).
+    pub fn music_trim_db(&self) -> f32 {
+        MUSIC_TRIM_DB.iter().find(|(id, _)| *id == self.id).map_or(0.0, |t| t.1)
+    }
+
+    /// Linear music gain for [`Self::music_trim_db`].
+    pub fn music_trim(&self) -> f32 {
+        10f32.powf(self.music_trim_db() / 20.0)
+    }
+}
+
 /// The built-in setlist (GAME_DESIGN §6), tutorial first, then unlock order.
 pub const CATALOGUE: [SongSpec; 8] = [
     // (lead, backbeat, bass, arps)
@@ -903,6 +936,15 @@ impl Motif {
 mod tests {
     use super::*;
     use pulsefire_core::chart::Chart as C;
+
+    #[test]
+    fn every_song_has_a_measured_music_trim() {
+        for spec in CATALOGUE {
+            assert!(MUSIC_TRIM_DB.iter().any(|(id, _)| *id == spec.id), "{} has no trim (run the sim)", spec.id);
+            assert!(spec.music_trim_db().abs() <= 6.0, "{}", spec.id);
+        }
+        assert_eq!(MUSIC_TRIM_DB.len(), CATALOGUE.len());
+    }
 
     #[test]
     fn catalogue_lengths_match_design() {
