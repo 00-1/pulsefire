@@ -498,8 +498,8 @@ unsafe fn run_vulkan(
             if let Some((_, p)) = &play {
                 let sc = &p.score;
                 log::info!(
-                    "play: score {} combo {} life {:.2} P/Gr/Gd/M {}/{}/{}/{} instances {}",
-                    sc.score, sc.combo, sc.life, sc.perfect, sc.great, sc.good, sc.miss, renderer.last_instances
+                    "play: score {} combo {} health {:.0} P/Gr/Gd/M {}/{}/{}/{} instances {}",
+                    sc.score, sc.combo, sc.health, sc.perfect, sc.great, sc.good, sc.miss, renderer.last_instances
                 );
             }
         }

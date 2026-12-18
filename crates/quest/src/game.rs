@@ -79,7 +79,7 @@ pub enum Cue {
 pub const LEFT_COLOUR: [f32; 3] = [0.10, 0.85, 1.00];
 pub const RIGHT_COLOUR: [f32; 3] = [1.00, 0.62, 0.12];
 const ANY_COLOUR: [f32; 3] = [0.85, 0.75, 1.00];
-const AVOID_COLOUR: [f32; 3] = [1.00, 0.12, 0.18];
+const MINE_COLOUR: [f32; 3] = [1.00, 0.12, 0.18];
 const ARENA_COLOUR: [f32; 3] = [0.20, 0.30, 0.65];
 
 const TRACER_SECS: f64 = 0.09;
@@ -118,7 +118,7 @@ fn kind_colour(k: NoteKind) -> [f32; 3] {
         NoteKind::Any => ANY_COLOUR,
         NoteKind::Left => LEFT_COLOUR,
         NoteKind::Right => RIGHT_COLOUR,
-        NoteKind::Avoid => AVOID_COLOUR,
+        NoteKind::Mine => MINE_COLOUR,
     }
 }
 
@@ -157,7 +157,7 @@ impl Play {
         let arena = Arena { head: v(head), ..Arena::default() };
         Play {
             judge: Judge::new(chart, rate, arena),
-            score: ScoreState::new(true),
+            score: ScoreState::new(chart.difficulty, true),
             pending: Vec::with_capacity(8),
             outcomes: Vec::with_capacity(32),
             tracers: Vec::with_capacity(16),
@@ -226,16 +226,16 @@ impl Play {
             Judgement::Great => (Some(Sfx::HitGood), o.hand.map(hand_colour).unwrap_or(ANY_COLOUR), 0.8),
             Judgement::Good => (Some(Sfx::HitGood), [0.55, 0.55, 0.65], 0.55),
             Judgement::Miss => (Some(Sfx::Miss), [0.35, 0.08, 0.1], 0.0),
-            Judgement::AvoidHit => (Some(Sfx::AvoidHit), AVOID_COLOUR, 1.0),
-            Judgement::AvoidPassed | Judgement::Stray => (None, [0.0; 3], 0.0),
+            Judgement::MineHit => (Some(Sfx::MineHit), MINE_COLOUR, 1.0),
+            Judgement::MinePassed | Judgement::Stray => (None, [0.0; 3], 0.0),
         };
         if let Some(sfx) = sfx {
             let gain = if o.judgement == Judgement::Miss { 0.35 } else { 0.7 };
             cues.push(Cue::Sfx(SfxCmd { sfx, pan, gain, variant }));
         }
         if let (Some(h), true) = (o.hand, burst > 0.0) {
-            let amp = if o.judgement == Judgement::AvoidHit { 1.0 } else { 0.5 + 0.4 * burst };
-            cues.push(Cue::Haptic { hand: h as usize, amplitude: amp, ms: if o.judgement == Judgement::AvoidHit { 80 } else { 30 } });
+            let amp = if o.judgement == Judgement::MineHit { 1.0 } else { 0.5 + 0.4 * burst };
+            cues.push(Cue::Haptic { hand: h as usize, amplitude: amp, ms: if o.judgement == Judgement::MineHit { 80 } else { 30 } });
             self.last_hit[h as usize] = t;
         }
         if burst > 0.0 {
@@ -285,7 +285,7 @@ impl Play {
             let spin = math::quat_axis_angle([0.3, 1.0, 0.2], (t as f32) * 1.3 + tg.id as f32);
             let size = r * 0.62;
             match tg.kind {
-                NoteKind::Avoid => {
+                NoteKind::Mine => {
                     let s = size * (0.9 + 0.15 * pulse);
                     scene.push(MeshId::Spike, p, [s, s * 1.4, s], spin, [c[0], c[1], c[2], glow]);
                 }
@@ -418,7 +418,7 @@ fn hud(scene: &mut Scene, s: &ScoreState, head: Vec3, pulse: f32) {
     number(scene, u64::from(s.multiplier()), 1, [base[0] + 0.9, base[1] - 0.75, base[2]], 0.2, [1.0, 0.6, 0.2, 1.0]);
     // Life bar.
     let w = 3.0;
-    let life = s.life.clamp(0.0, 1.0);
+    let life = (s.health / pulsefire_core::score::HEALTH_MAX).clamp(0.0, 1.0);
     let lc = if life < 0.25 { [1.0, 0.2, 0.2, 1.0] } else { [0.3, 1.0, 0.6, 0.8] };
     scene.push(MeshId::Cube, [base[0], base[1] - 1.2, base[2]], [w + 0.06, 0.08, 0.02], QUAT_ID, [0.1, 0.12, 0.2, 0.2]);
     scene.push(
@@ -497,7 +497,7 @@ mod tests {
         for i in 0..n {
             let tg = p.judge.targets()[i];
             let hand = if tg.kind == NoteKind::Right { Hand::Right } else { Hand::Left };
-            if tg.kind == NoteKind::Avoid {
+            if tg.kind == NoteKind::Mine {
                 continue;
             }
             let pose = aim_at(&p, i, tg.frame);
