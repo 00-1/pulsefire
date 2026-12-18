@@ -10,6 +10,7 @@ use pulsefire_core::chart::{Difficulty, Hand, NoteKind};
 use pulsefire_core::clock::Anchor;
 use pulsefire_core::geom::Vec3;
 use pulsefire_core::judge::{Judgement, TargetState};
+use pulsefire_core::score::Grade;
 use pulsefire_game::{Act, Screen};
 
 use super::android::{AndroidApp, MainEvent};
@@ -61,10 +62,13 @@ struct Packet {
 const SIZE: usize = std::mem::size_of::<Packet>();
 const _: () = assert!(SIZE == 376);
 
+/// Note id, part and song frame (tutorial lessons reuse ids).
+type Key = (u32, u8, i64);
+
 /// A target still to be shot.
 #[derive(Clone, Copy, Debug)]
 struct Mark {
-    key: (u32, u8),
+    key: Key,
     frame: i64,
     /// Where it is on its beat, in the runtime's root space.
     at: [f32; 3],
@@ -81,10 +85,19 @@ pub struct Observed {
     /// Per hand: the active hold's cursor over the next frames.
     holds: [Vec<(i64, [f32; 3])>; 2],
     buttons: Vec<(Act, [f32; 3])>,
+    /// Clicks or flashes of a calibration step in progress, song frames.
+    stimuli: Vec<i64>,
+    /// The tutorial's first target, untimed.
+    start_target: Option<[f32; 3]>,
+    /// Song shown on song select.
+    song: String,
+    grade: Option<Grade>,
     /// Play space origin and yaw in the root space.
     space: ([f32; 3], f32),
     /// Signed error of every hit judged this session, song frames.
     errors: Vec<i64>,
+    /// Misses judged this session (`misses` is the current run's).
+    missed: u32,
     misses: u32,
     strays: u32,
     ticks: [u32; 2],
@@ -95,12 +108,18 @@ impl Observed {
         let root = |p: Vec3| space.to_root([p.x, p.y, p.z]);
         let mut o = Observed { screen: Some(app.screen()), clock: clock.map(|c| c.0), space: (space.pos, space.yaw), ..Default::default() };
         let fe = &app.fe;
-        if o.screen != Some(Screen::Playing) {
+        o.song = fe.songs[fe.selected_song()].id.to_string();
+        o.grade = fe.result().map(|(r, _)| r.grade);
+        o.start_target = app.start_target().map(|p| space.to_root(p));
+        if let Some((stimuli, gen)) = app.tap_step().filter(|s| clock.is_some_and(|c| c.1 == s.1)) {
+            (o.stimuli, o.running) = (stimuli, gen != 0);
+        }
+        if o.screen != Some(Screen::Playing) && app.checking().is_none() {
             let pose = fe.pose();
             o.buttons = fe.layout().buttons.iter().map(|b| (b.act, root(pose.to_world(Vec3 { x: b.rect.x, y: b.rect.y, z: 0.0 })))).collect();
         }
-        if let Some((play, gen, last)) = app.running() {
-            o.running = clock.is_some_and(|c| c.1 == gen) && app.shot_live();
+        if let Some((play, gen, last)) = app.running().or_else(|| app.checking()) {
+            o.running = clock.is_some_and(|c| c.1 == gen) && (app.shot_live() || app.checking().is_some());
             let j = &play.judge;
             let soon = last + i64::from(RATE);
             o.marks = j
@@ -108,7 +127,7 @@ impl Observed {
                 .iter()
                 .enumerate()
                 .filter(|(i, t)| t.frame < soon && t.kind != NoteKind::Mine && j.state(*i) == TargetState::Pending)
-                .map(|(_, t)| Mark { key: (t.id, t.sub), frame: t.frame, at: root(j.position(t, t.frame)), kind: t.kind })
+                .map(|(_, t)| Mark { key: (t.id, t.sub, t.frame), frame: t.frame, at: root(j.position(t, t.frame)), kind: t.kind })
                 .collect();
             for (h, hand) in [Hand::Left, Hand::Right].into_iter().enumerate() {
                 if let Some(i) = j.active_hold(hand) {
@@ -124,6 +143,7 @@ impl Observed {
                 .filter(|x| matches!(x.judgement, Judgement::Perfect | Judgement::Great | Judgement::Good) && x.note_id.is_some())
                 .map(|x| x.error)
                 .collect();
+            o.missed = play.outcomes().iter().filter(|x| x.judgement == Judgement::Miss).count() as u32;
             (o.misses, o.strays, o.ticks) = (play.score.miss, play.score.stray, [play.score.ticks_held, play.score.ticks_dropped]);
         }
         o
@@ -133,6 +153,7 @@ impl Observed {
     pub fn update(&mut self, mut new: Observed) {
         self.errors.append(&mut new.errors);
         new.errors = std::mem::take(&mut self.errors);
+        new.missed += self.missed;
         *self = new;
     }
 }
@@ -155,6 +176,26 @@ pub struct Report {
     pub clock_step_ms: f64,
 }
 
+/// Targets judged over a part of a session.
+#[derive(Debug, Default)]
+pub struct Tally {
+    pub hits: usize,
+    pub misses: u32,
+    pub median_ms: f64,
+}
+
+/// What a first launch showed.
+#[derive(Debug, Default)]
+pub struct FirstReport {
+    pub check: Tally,
+    pub tutorial: Tally,
+    pub run: Tally,
+    pub song: String,
+    pub grade: Option<Grade>,
+    pub yaw_deg: f32,
+    pub clock_step_ms: f64,
+}
+
 pub struct Player {
     app: AndroidApp,
     net: TcpStream,
@@ -163,7 +204,11 @@ pub struct Player {
     busy: [(i64, i64); 2],
     /// Shots planned per hand.
     plan: [Vec<Mark>; 2],
-    shot: Vec<(u32, u8)>,
+    shot: Vec<Key>,
+    /// Fires with the grip instead of the trigger.
+    grip: bool,
+    /// How late this player pulls, ns.
+    lag: i64,
     clock_step_ms: f64,
     last_clock: Option<(Anchor, i64)>,
 }
@@ -204,7 +249,7 @@ impl Player {
             return Err(format!("remote driver packet layout changed (head height reads {head_y})"));
         }
         let packet = Packet { header: *b"mndrmt3\0", ..Default::default() };
-        let mut p = Player { app, net, packet, busy: [(0, 0); 2], plan: Default::default(), shot: Vec::new(), clock_step_ms: 0.0, last_clock: None };
+        let mut p = Player { app, net, packet, busy: [(0, 0); 2], plan: Default::default(), shot: Vec::new(), grip: false, lag: 0, clock_step_ms: 0.0, last_clock: None };
         p.face(0.0);
         p.send()?;
         Ok(p)
@@ -263,14 +308,35 @@ impl Player {
         let at = seen.buttons.iter().find(|b| b.0 == act).ok_or_else(|| format!("no {act:?} on {screen:?}"))?.1;
         self.aim(1, at);
         self.wait(200)?;
-        self.packet.hands[1].trigger = 1.0;
+        self.pull(1, true);
         self.wait(120)?;
-        self.packet.hands[1].trigger = 0.0;
+        self.pull(1, false);
         self.wait(120)
+    }
+
+    fn pull(&mut self, hand: usize, down: bool) {
+        let (h, v) = (&mut self.packet.hands[hand], if down { 1.0 } else { 0.0 });
+        // `squeeze` is value and force.
+        if self.grip { h.squeeze = [v; 2] } else { h.trigger = v }
+    }
+
+    fn pulled(&self, hand: usize) -> bool {
+        let h = &self.packet.hands[hand];
+        h.trigger > 0.0 || h.squeeze[0] > 0.0
     }
 
     /// Plays for `secs` of running song.
     fn play(&mut self, secs: f64) -> Result<(), String> {
+        self.play_while(secs, |_| true)
+    }
+
+    /// Plays until `on` ends, which must take at most `secs` of running song.
+    fn play_out(&mut self, secs: f64, on: impl Fn(&Observed) -> bool) -> Result<(), String> {
+        self.play_while(secs, &on)?;
+        if on(&self.app.seen()) { Err(format!("still playing after {secs} s")) } else { Ok(()) }
+    }
+
+    fn play_while(&mut self, secs: f64, on: impl Fn(&Observed) -> bool) -> Result<(), String> {
         self.plan = Default::default();
         self.last_clock = None;
         let t0 = Instant::now();
@@ -280,6 +346,9 @@ impl Player {
             let now = mono_now_ns();
             if t0.elapsed().as_secs_f64() > secs + 20.0 {
                 return Err(format!("song did not run for {secs} s (screen {:?}, clock {:?})", seen.screen, seen.clock));
+            }
+            if first.is_some() && !on(&seen) {
+                break;
             }
             let clock = seen.clock.filter(|_| seen.running);
             if let Some(c) = clock {
@@ -297,8 +366,8 @@ impl Player {
             self.send()?;
             std::thread::sleep(Duration::from_millis(1));
         }
-        for h in &mut self.packet.hands {
-            h.trigger = 0.0;
+        for h in 0..2 {
+            self.pull(h, false);
         }
         self.wait(100)
     }
@@ -307,7 +376,7 @@ impl Player {
     fn hands(&mut self, seen: &Observed, clock: &Anchor, now: i64) {
         let ahead = clock.song_frame(now + 500 * MS);
         for m in &seen.marks {
-            let late = clock.ns_for_song_frame(m.frame) < now - 20 * MS;
+            let late = clock.ns_for_song_frame(m.frame) + self.lag < now - 20 * MS;
             if m.frame > ahead || late || self.shot.contains(&m.key) || self.plan.iter().flatten().any(|p| p.key == m.key) {
                 continue;
             }
@@ -326,9 +395,9 @@ impl Player {
         for h in 0..2 {
             let held = !seen.holds[h].is_empty();
             if let Some(m) = self.plan[h].first().copied() {
-                if clock.ns_for_song_frame(m.frame) <= now {
+                if clock.ns_for_song_frame(m.frame) + self.lag <= now {
                     self.aim(h, m.at);
-                    self.packet.hands[h].trigger = 1.0;
+                    self.pull(h, true);
                     self.busy[h] = (now + PULL_NS, now + FOLLOW_NS);
                     self.shot.push(m.key);
                     self.plan[h].remove(0);
@@ -343,8 +412,8 @@ impl Player {
                 continue;
             }
             // A hold's head keeps the trigger down until the game shows the hold.
-            if !held && now >= self.busy[h].0 && !(follow && self.packet.hands[h].trigger > 0.0 && self.keeps(seen, h)) {
-                self.packet.hands[h].trigger = 0.0;
+            if !held && now >= self.busy[h].0 && !(follow && self.pulled(h) && self.keeps(seen, h)) {
+                self.pull(h, false);
             }
             if !follow {
                 if let Some(m) = self.plan[h].first().copied() {
@@ -357,6 +426,101 @@ impl Player {
     /// Whether `hand` just shot something the game has not judged yet.
     fn keeps(&self, seen: &Observed, _hand: usize) -> bool {
         self.shot.last().is_some_and(|k| seen.marks.iter().any(|m| m.key == *k))
+    }
+
+    /// Pulls `late` after each click or flash of a calibration step.
+    fn tap_along(&mut self, late: i64) -> Result<(), String> {
+        let t0 = Instant::now();
+        let (mut next, mut started) = (0, false);
+        loop {
+            let seen = self.app.seen();
+            if started && seen.stimuli.is_empty() {
+                self.pull(1, false);
+                return self.wait(100);
+            }
+            if t0.elapsed() > Duration::from_secs(30) {
+                return Err("the calibration step never ended".into());
+            }
+            let now = mono_now_ns();
+            if let (Some(c), Some(&f)) = (seen.clock.filter(|_| seen.running), seen.stimuli.get(next)) {
+                started = true;
+                let since = now - c.ns_for_song_frame(f) - late;
+                if since >= 0 {
+                    self.pull(1, since < 80 * MS);
+                    next += usize::from(since >= 80 * MS);
+                }
+            }
+            self.send()?;
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    /// A first launch: CALIBRATE by a player who hears `input_ms` late and
+    /// sees `flash_ms` late, FIRE = GRIP, the TUTORIAL, then a whole song on
+    /// Normal to its results.
+    pub fn first_session(&mut self, input_ms: i64, flash_ms: i64) -> Result<FirstReport, String> {
+        let mut r = FirstReport::default();
+        self.press(Screen::Title, Act::Calibrate)?;
+        self.press(Screen::Calibrate, Act::CalStart)?;
+        self.tap_along(input_ms * MS)?;
+        self.press(Screen::Calibrate, Act::CalAccept)?;
+        self.press(Screen::Calibrate, Act::CalStart)?;
+        self.tap_along(flash_ms * MS)?;
+        self.press(Screen::Calibrate, Act::CalAccept)?;
+        self.lag = input_ms * MS;
+        self.press(Screen::Calibrate, Act::CalStart)?;
+        self.play_out(20.0, |s| s.buttons.is_empty())?;
+        r.check = self.tally(&Default::default());
+        self.press(Screen::Calibrate, Act::CalAccept)?;
+        self.press(Screen::Calibrate, Act::CalDone)?;
+
+        self.press(Screen::Title, Act::Settings)?;
+        self.press(Screen::Settings, Act::Inc(pulsefire_game::Key::FireButton))?;
+        self.grip = true;
+        self.press(Screen::Settings, Act::Back)?;
+
+        // Turned away from where the menus faced: shooting the first target
+        // brings the arena round.
+        let before = self.app.seen();
+        self.press(Screen::Title, Act::Tutorial)?;
+        self.reach(Screen::Playing)?;
+        self.wait(400)?;
+        let at = self.app.seen().start_target.ok_or("no first target in the tutorial")?;
+        let rot = yaw_quat(HEAD_YAW_DEG);
+        self.packet.head.rot = rot;
+        self.aim(1, at);
+        self.wait(200)?;
+        self.pull(1, true);
+        self.wait(120)?;
+        self.pull(1, false);
+        self.play_out(240.0, |s| s.screen == Some(Screen::Playing))?;
+        self.reach(Screen::Results)?;
+        r.yaw_deg = self.app.seen().space.1.to_degrees();
+        r.tutorial = self.tally(&before);
+
+        self.press(Screen::Results, Act::ToSongSelect)?;
+        self.reach(Screen::SongSelect)?;
+        let seen = self.app.seen();
+        self.press(Screen::SongSelect, Act::Diff(Difficulty::Normal))?;
+        self.press(Screen::SongSelect, Act::Start)?;
+        self.reach(Screen::Playing)?;
+        r.song = self.app.seen().song;
+        self.play_out(200.0, |s| s.screen == Some(Screen::Playing))?;
+        self.reach(Screen::Results)?;
+        r.run = self.tally(&seen);
+        r.grade = self.app.seen().grade;
+        // The save worker writes the replay.
+        self.wait(1500)?;
+        r.clock_step_ms = self.clock_step_ms;
+        Ok(r)
+    }
+
+    /// Hits and misses since `before`.
+    fn tally(&self, before: &Observed) -> Tally {
+        let now = self.app.seen();
+        let mut ms: Vec<f64> = now.errors[before.errors.len()..].iter().map(|&e| e as f64 * 1e3 / f64::from(RATE)).collect();
+        ms.sort_by(f64::total_cmp);
+        Tally { hits: ms.len(), misses: now.missed - before.missed, median_ms: ms.get(ms.len() / 2).copied().unwrap_or(0.0) }
     }
 
     /// Title to song, the menu button, the system taking focus, and out.

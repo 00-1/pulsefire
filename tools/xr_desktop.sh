@@ -1,9 +1,12 @@
 #!/bin/sh
 # Runs the Quest host on Linux against Monado (OpenXR runtime, null
 # compositor, scripted headset and controllers), with the Khronos OpenXR and
-# Vulkan validation layers on. Takes under a minute per mode.
+# Vulkan validation layers on. Takes under a minute, but for `first`.
 #
-#   tools/xr_desktop.sh BINARY [poll4|frame]
+#   tools/xr_desktop.sh BINARY [poll4|frame|first]
+#
+# `first` is a first launch (calibrate, tutorial, a whole song), about six
+# minutes of real time, with the triggers read every 4 ms.
 #
 # Debian trixie packages: monado-service libopenxr1-monado libopenxr-loader1
 # openxr-layer-corevalidation vulkan-validationlayers mesa-vulkan-drivers.
@@ -39,8 +42,12 @@ sed "s|\"library_path\": \"[^\"]*\"|\"library_path\": \"$LIB/libopenxr_monado.so
 mkdir "$OUT/layers"
 sed "s|/usr/|$PREFIX/|" "$PREFIX"/share/openxr/1/api_layers/explicit.d/*.json > "$OUT/layers/core_validation.json"
 # The polling run also covers a scaled eye buffer (a smaller one: no GPU here).
-[ "$MODE" = frame ] && INPUT= SCALE= || INPUT=$MODE SCALE=90
-timeout -k 5 110 env \
+case $MODE in
+    frame) INPUT= SCALE= ARG= LIMIT=110 ;;
+    first) INPUT=poll4 SCALE=50 ARG=first LIMIT=540 ;;
+    *) INPUT=$MODE SCALE=90 ARG= LIMIT=110 ;;
+esac
+timeout -k 5 $LIMIT env \
     "debug.pulsefire.input=$INPUT" \
     "debug.pulsefire.scale=$SCALE" \
     XR_RUNTIME_JSON="$OUT/runtime.json" \
@@ -50,7 +57,7 @@ timeout -k 5 110 env \
     XR_CORE_VALIDATION_FILE_NAME="$OUT/openxr-validation.txt" \
     VK_ADD_LAYER_PATH="$PREFIX/share/vulkan/explicit_layer.d" \
     VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation \
-    "$BIN" "$OUT/data" > "$OUT/app.log" 2>&1
+    "$BIN" "$OUT/data" $ARG > "$OUT/app.log" 2>&1
 STATUS=$?
 
 grep -a 'pulsefire: \(run \|session state\|recentred\|fatal\|panic\)\|xr_desktop:' "$OUT/app.log"

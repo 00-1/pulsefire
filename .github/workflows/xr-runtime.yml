@@ -21,7 +21,8 @@ jobs:
       fail-fast: false
       matrix:
         # Triggers read once per frame (the default) and every 4 ms.
-        input: [frame, poll4]
+        # `first`: a first launch, calibration to a whole song's results.
+        input: [frame, poll4, first]
     steps:
       - name: Install Monado, validation layers, lavapipe
         run: |

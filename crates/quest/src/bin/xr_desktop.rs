@@ -19,9 +19,14 @@ impl log::Log for Stderr {
 }
 
 fn main() {
-    let data = std::path::PathBuf::from(std::env::args().nth(1).expect("usage: xr_desktop DATA_DIR"));
+    let data = std::path::PathBuf::from(std::env::args().nth(1).expect("usage: xr_desktop DATA_DIR [first]"));
+    let first = std::env::args().nth(2).is_some_and(|a| a == "first");
     log::set_logger(&Stderr).unwrap();
     log::set_max_level(log::LevelFilter::Info);
+
+    if first {
+        finish(first_launch(data));
+    }
 
     // A player past the first session, who stands off-centre.
     let mut p = Profile { calibrated: true, tutorial_done: true, ..Default::default() };
@@ -72,8 +77,84 @@ fn main() {
             Err(e) => bad.push(e),
         }
     }
+    finish(bad);
+}
+
+fn finish(bad: Vec<String>) -> ! {
     for b in &bad {
         eprintln!("ERROR xr_desktop: FAILED {b}");
     }
     std::process::exit(i32::from(!bad.is_empty()));
+}
+
+/// Sound and the player's own lag, then picture and lag, ms. Late enough
+/// that nothing would be Perfect on Normal without the calibration.
+const INPUT_MS: i64 = 70;
+const FLASH_MS: i64 = 100;
+
+/// No profile at all: calibrate, learn, play a song, and find it on disk.
+fn first_launch(data: std::path::PathBuf) -> Vec<String> {
+    let app = AndroidApp::new(data.clone());
+    let activity = app.clone();
+    let player = std::thread::spawn(move || {
+        let r = Player::connect(activity.clone()).and_then(|mut p| p.first_session(INPUT_MS, FLASH_MS));
+        activity.post(MainEvent::Pause);
+        activity.post(MainEvent::Destroy);
+        r
+    });
+    let host = pulsefire::xr_app::run(app);
+    eprintln!("INFO xr_desktop: host returned {host:?}");
+    if let Err(e) = host {
+        return vec![e];
+    }
+    let r = match player.join().expect("player thread") {
+        Ok(r) => r,
+        Err(e) => return vec![e],
+    };
+    eprintln!("INFO xr_desktop: {r:?}");
+    let mut bad = Vec::new();
+    let mut need = |ok: bool, what: &str| {
+        if !ok {
+            bad.push(what.to_string());
+        }
+    };
+    need(r.check.hits == 8 && r.check.misses == 0, "calibration check: 8 of 8 hit");
+    need(r.check.median_ms.abs() < 8.0, "calibration check centred");
+    need(r.tutorial.hits >= 60 && r.tutorial.misses * 20 <= r.tutorial.hits as u32, "tutorial: every lesson hit");
+    need((r.yaw_deg - HEAD_YAW_DEG).abs() < 1.0, "the first target turned the arena to the player");
+    need(r.run.hits >= 100 && r.run.misses * 20 <= r.run.hits as u32, "song: hardly any misses");
+    need(r.run.median_ms.abs() < 8.0, "song: median timing error under 8 ms");
+    need(r.clock_step_ms < 2.0, "steady song clock");
+
+    // What the next launch would load.
+    let (p, note) = pulsefire_game::profile::load(&data.join("profile.txt"));
+    eprintln!("INFO xr_desktop: profile {note:?}");
+    let near = |k: Key, want: i64| (i64::from(p.settings.get(k)) - want).abs() <= 6;
+    need(p.calibrated && p.tutorial_done, "profile: calibrated and tutorial done");
+    need(near(Key::InputOffset, INPUT_MS), "profile: input offset is the player's lag");
+    need(near(Key::VisualOffset, FLASH_MS - INPUT_MS), "profile: visual offset");
+    need(p.settings.get(Key::FireButton) == 1, "profile: FIRE = GRIP");
+    match p.record(&r.song, Difficulty::Normal) {
+        None => need(false, "profile: the song's record"),
+        Some(rec) => {
+            eprintln!("INFO xr_desktop: record {rec:?}");
+            need(Some(rec.grade) == r.grade && rec.stars > 0 && rec.plays == 1, "profile: the grade shown, with stars");
+            match replayed(&data, &r.song) {
+                Ok(score) => need(score == rec.score, "replay: plays back to the recorded score"),
+                Err(e) => need(false, &format!("replay: {e}")),
+            }
+        }
+    }
+    bad
+}
+
+/// Score of the song's saved Normal replay, judged again from its inputs.
+fn replayed(data: &std::path::Path, song: &str) -> Result<u64, String> {
+    let file = data.join(pulsefire_game::profile::replay_file(song, Difficulty::Normal));
+    let bytes = std::fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let replay = pulsefire_core::replay::Replay::from_bytes(&bytes).map_err(|e| format!("{e:?}"))?;
+    let spec = *pulsefire_audio::song::CATALOGUE.iter().find(|s| s.id == song).ok_or("unknown song")?;
+    let prep = pulsefire::songbank::Prepared::build(spec, pulsefire::harness::RATE);
+    let (score, _) = replay.play_back(prep.chart(Difficulty::Normal)).map_err(|e| format!("{e:?}"))?;
+    Ok(score.score)
 }
