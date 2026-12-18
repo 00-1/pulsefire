@@ -165,9 +165,11 @@ fn app_screens(cam: &mut Camera, out: &Path) {
     d.app.pause(&mut d.host);
     d.idle(2);
     d.press(Act::QuitSong);
-    d.press(Act::Section);
+    // The layout is rebuilt on the frame after a press: idle before reading it.
+    d.idle(1);
     while d.app.fe.layout().buttons.iter().any(|b| b.act == Act::Section && b.text != "SECTION") {
         d.press(Act::Section);
+        d.idle(1);
     }
     // Practice tempo chip lit at X0.75, then back to full speed.
     d.press(Act::Tempo);
@@ -176,7 +178,9 @@ fn app_screens(cam: &mut Camera, out: &Path) {
     cam.app(&d, out, "app-song-select-tempo", Screen::SongSelect);
     while d.app.fe.layout().buttons.iter().any(|b| b.act == Act::Tempo && b.text != "TEMPO") {
         d.press(Act::Tempo);
+        d.idle(1);
     }
+    assert!(d.app.fe.selected_section().is_none(), "whole song, full tempo");
 
     // Seated mode with the performance HUD fed plausible Quest numbers,
     // once per HAND COLOURS set (colours are taken at the start of a run).
@@ -192,6 +196,7 @@ fn app_screens(cam: &mut Camera, out: &Path) {
             d.idle(2);
             d.press(Act::Restart);
         }
+        d.app.perf.gap();
         for f in 0..S * 7 {
             d.bot_step();
             let jitter = (f % 7) as i64 * 90_000;
