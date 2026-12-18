@@ -43,6 +43,15 @@ Fractional cells are allowed in charts (`c2.5`).
 | **Burst** | `burst` | Either or L/R | Head plus 2–8 small linked pips along a direction, step 1/8 or 1/16 beat | The head and each pip are separate notes with their own windows. Pip hit volumes are 0.8× the normal size. |
 | **Void mine** | `mine` | — | Dark faceted shell with a slow purple rim and no timing ring. It drifts 15% slower than notes | Do not shoot. A hit costs health and breaks combo. If left alone it dissolves silently and counts toward nothing. |
 
+**Shape rules as implemented** (2026-12-18, Claude worker 4; `pulsefire_core::judge`, CI-tested, not playtested):
+
+* "1/8" for hold ticks, release slack and burst steps means an **eighth note** (240 ticks at PPQ 480); bursts may also step in sixteenths (120 ticks).
+* Twin: the first chart cell is the left-hand shell, the second the right-hand one. The first half hit gives feedback only; the pair is scored once.
+* Hold tube radius is max(0.30 m, the difficulty hit radius), so Easy's tube is never narrower than its targets. The ray must follow a cursor moving along the path at constant speed from head time to end time.
+* A broken hold resets combo and multiplier, ends the Full Combo and costs half a Miss of health; its remaining ticks count 0 accuracy. Pips cost or earn half a note's health.
+* The multiplier streak counts taps, heads and Twins; pips and held ticks add combo and points (at the current multiplier) but not streak.
+* Auto-charter: holds come from pads and leads of at least one beat; the holding hand gets no coloured notes until half a beat after the end, and the free hand gets notes at least a quarter beat apart. Bursts come from evenly spaced runs. Twins sit on bar downbeats with both hands free. Easy: up to 4 straight holds and nothing else.
+
 **Hit volumes.** A hit volume is a sphere at the target's position evaluated at the corrected shot time. Its radius is larger than the visual shell, and aim is pass/fail (it does not grade):
 
 | Difficulty | Easy | Normal | Hard | Expert |
