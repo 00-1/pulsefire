@@ -52,6 +52,8 @@ pub struct AudioOut {
     controls: Arc<MixerControls>,
     /// Smoothed presentation clock (game thread only).
     clock: Cell<ClockFilter>,
+    /// Output this stream plays through (None if unknown).
+    pub route: Option<pulsefire_core::calibration::AudioRoute>,
 }
 
 impl AudioOut {
@@ -132,7 +134,8 @@ impl AudioOut {
             return Err("AAudio stream incompatible with 48 kHz stereo float mixer".into());
         }
         stream.request_start().map_err(|e| format!("AAudio start: {e:?}"))?;
-        Ok(AudioOut { stream, shared, queue, transport, controls, clock: Cell::new(ClockFilter::default()) })
+        let route = crate::audio_route::route_of_device(stream.device_id());
+        Ok(AudioOut { stream, shared, queue, transport, controls, clock: Cell::new(ClockFilter::default()), route })
     }
 
     /// Post a transport request; returns its generation.

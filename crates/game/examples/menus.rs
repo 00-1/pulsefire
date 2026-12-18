@@ -164,6 +164,23 @@ fn main() {
     let l = s.fe.layout();
     let img = snapshot::rasterise(&s.fe.pose(), &quads, l.w + 0.1, l.h + 0.1, 700.0);
     std::fs::write(s.out.join("11-calibrate-flash.png"), snapshot::png(&img)).expect("write png");
+
+    // Step 3 (check): intro and a review with a late cluster; the gameplay
+    // run itself is the Quest host's (see the quest-screenshots artifact).
+    let end = first + 16 * (48_000 * 600 / 1000);
+    s.fe.calibration_frame(Some(end), Some(end), &mut s.cmds);
+    s.click(Act::CalSkip);
+    s.shot("12-calibrate-check", Some(Act::CalStart));
+    s.click(Act::CalStart);
+    let errors_ms = vec![9.0, 14.0, 6.0, 11.0, -3.0, 12.0, 8.0];
+    s.fe.verify_finished(pulsefire_game::calib::VerifyResult { errors_ms, misses: 1 }, &mut s.cmds);
+    s.shot("13-calibrate-check-review", Some(Act::CalShift));
+    s.click(Act::CalAccept);
+    s.click(Act::CalDone);
+    // A new audio output flags CALIBRATE.
+    s.fe.set_audio_route(Some(pulsefire_core::calibration::AudioRoute::BuiltIn), &mut s.cmds);
+    s.fe.set_audio_route(Some(pulsefire_core::calibration::AudioRoute::Bluetooth), &mut s.cmds);
+    s.shot("14-title-new-audio", None);
 }
 
 /// Deterministic, roughly normal hit errors (frames at 48 kHz) for the

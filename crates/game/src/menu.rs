@@ -7,10 +7,11 @@
 //! `update` call and the select feedback is emitted at once; nothing waits
 //! for an animation.
 
-use crate::calib::{self, CalCommand, Calibration, Step, Stimulus};
+use crate::calib::{self, CalCommand, Calibration, Step, Stimulus, VerifyResult};
 use crate::profile::{Key, Profile, TRACER_COLOURS};
 use crate::progress::{self, ChartStats, Progress, RunResult, SongInfo};
 use crate::ui::{self, Align, ButtonLook, ButtonState, Label, Layout, PanelPose, Quad, Rect};
+use pulsefire_core::calibration::AudioRoute;
 use pulsefire_core::chart::{Difficulty, Hand};
 use pulsefire_core::geom::{Ray, Vec3};
 
@@ -54,6 +55,10 @@ pub enum Act {
     CalRetry,
     CalSkip,
     CalDone,
+    /// Step 3 review: apply the suggested shift to the input offset.
+    CalShift,
+    /// Step 3 review: input offset -/+ 2 ms.
+    CalNudge(i32),
     WatchReplay,
     StopReplay,
     /// Song select: watch the saved best run of the selected chart.
@@ -152,6 +157,8 @@ pub struct FrontEnd {
     chart_stats: Vec<Option<[ChartStats; 4]>>,
     /// Screen a replay returns to.
     replay_return: Screen,
+    /// The audio output changed to one with no stored offsets.
+    route_prompt: bool,
     rate: u32,
     t: f64,
 }
@@ -251,6 +258,7 @@ impl FrontEnd {
             saved_replays: Vec::new(),
             chart_stats: vec![None; n_songs],
             replay_return: Screen::Results,
+            route_prompt: false,
             rate: 48_000,
             t: 0.0,
         }
@@ -319,6 +327,56 @@ impl FrontEnd {
         }
     }
 
+    /// Host: the audio output in use (after every stream open). Offsets are
+    /// kept per route: leaving a route stores its live offsets, entering a
+    /// known route restores its own, and entering an unknown one keeps the
+    /// current values and flags CALIBRATE. The first route ever reported
+    /// adopts the existing offsets. `None` (unknown) changes nothing.
+    pub fn set_audio_route(&mut self, route: Option<AudioRoute>, cmds: &mut Vec<Command>) {
+        let Some(new) = route else { return };
+        if self.profile.route == Some(new) {
+            return;
+        }
+        let first = self.profile.route.is_none();
+        self.profile.store_route_offsets();
+        self.profile.route = Some(new);
+        match self.profile.route_offsets(new) {
+            Some((i, v)) => {
+                self.route_prompt = false;
+                self.profile.settings.set(Key::InputOffset, i);
+                self.profile.settings.set(Key::VisualOffset, v);
+                cmds.push(Command::SettingChanged(Key::InputOffset));
+                cmds.push(Command::SettingChanged(Key::VisualOffset));
+            }
+            None => self.route_prompt = !first,
+        }
+        cmds.push(Command::SaveProfile);
+        self.dirty = true;
+    }
+
+    /// The current audio output has no calibrated offsets yet.
+    pub fn route_prompt(&self) -> bool {
+        self.route_prompt && self.calibration_enabled
+    }
+
+    /// True while the host runs calibration step 3 (draw gameplay, judge
+    /// shots with the current offsets, no menu panel).
+    pub fn verifying(&self) -> bool {
+        self.screen == Screen::Calibrate && matches!(self.cal.as_ref().map(|c| &c.step), Some(Step::Verifying))
+    }
+
+    /// Host: step 3 ended (every target judged). Stops the stream.
+    pub fn verify_finished(&mut self, result: VerifyResult, cmds: &mut Vec<Command>) {
+        if !self.verifying() {
+            return;
+        }
+        if let Some(c) = &mut self.cal {
+            c.step = Step::VerifyReview { result, shifted: false };
+        }
+        cmds.push(Command::Calibration(CalCommand::Stop));
+        self.dirty = true;
+    }
+
     /// True while trigger edges should go to `calibration_tap`.
     pub fn calibration_running(&self) -> bool {
         self.screen == Screen::Calibrate && matches!(self.cal.as_ref().map(|c| &c.step), Some(Step::Running(_)))
@@ -367,13 +425,14 @@ impl FrontEnd {
 
     fn go(&mut self, s: Screen, cmds: &mut Vec<Command>) {
         let was = self.screen;
+        let streaming = self.calibration_running() || self.verifying();
         self.screen = s;
         self.anchor = true;
         self.dirty = true;
         self.hover = [None; 2];
         self.focus = None;
         self.repeat = [None; 2];
-        if was == Screen::Calibrate && s != Screen::Calibrate && self.calibration_running() {
+        if was == Screen::Calibrate && s != Screen::Calibrate && streaming {
             cmds.push(Command::Calibration(CalCommand::Stop));
         }
         match s {
@@ -389,6 +448,13 @@ impl FrontEnd {
     pub fn interrupt_calibration(&mut self, cmds: &mut Vec<Command>) {
         if self.calibration_running() {
             self.activate_quiet(Act::Back, cmds);
+        } else if self.verifying() {
+            // Offsets from steps 1-2 are already live; offer step 3 again.
+            if let Some(c) = &mut self.cal {
+                c.step = Step::VerifyIntro;
+            }
+            cmds.push(Command::Calibration(CalCommand::Stop));
+            self.dirty = true;
         }
     }
 
@@ -427,6 +493,14 @@ impl FrontEnd {
         self.t = t;
         if self.screen == Screen::Playing {
             self.pointer = [None; 2];
+            return;
+        }
+        if self.verifying() {
+            // Targets are in flight: no panel, no lasers; B/Y cancels.
+            self.pointer = [None; 2];
+            if input.back {
+                self.activate(Act::Back, None, cmds);
+            }
             return;
         }
         if self.screen == Screen::Replay {
@@ -557,6 +631,14 @@ impl FrontEnd {
         self.activate_quiet(act, cmds);
     }
 
+    /// The offsets now belong to the current audio route.
+    fn calibration_done(&mut self) {
+        self.profile.store_route_offsets();
+        self.route_prompt = false;
+        self.settings_dirty = true;
+        self.dirty = true;
+    }
+
     fn start(&mut self, song: usize, d: Difficulty, no_fail: bool, cmds: &mut Vec<Command>) {
         self.current = Some((song, d, no_fail));
         cmds.push(Command::Preview(None));
@@ -630,7 +712,7 @@ impl FrontEnd {
             }
             Act::Back => {
                 if self.screen == Screen::Calibrate {
-                    if self.calibration_running() {
+                    if self.calibration_running() || self.verifying() {
                         cmds.push(Command::Calibration(CalCommand::Stop));
                     }
                     self.cal = None;
@@ -677,16 +759,42 @@ impl FrontEnd {
             }
             Act::CalStart | Act::CalRetry => {
                 if let Some(c) = &mut self.cal {
-                    let stim = match &c.step {
-                        Step::Intro(s) | Step::Review(s, _) => *s,
-                        _ => Stimulus::Click,
+                    let cmd = match &c.step {
+                        Step::VerifyIntro | Step::VerifyReview { .. } => c.start_verify(),
+                        Step::Intro(s) | Step::Review(s, _) => c.start(*s),
+                        _ => c.start(Stimulus::Click),
                     };
-                    cmds.push(Command::Calibration(c.start(stim)));
+                    cmds.push(Command::Calibration(cmd));
+                    self.dirty = true;
+                }
+            }
+            Act::CalShift => {
+                let Some(Calibration { step: Step::VerifyReview { result, shifted }, .. }) = &mut self.cal else { return };
+                if let (Some(d), false) = (result.shift_ms(), *shifted) {
+                    *shifted = true;
+                    let v = self.profile.settings.get(Key::InputOffset) + d;
+                    self.profile.settings.set(Key::InputOffset, v);
+                    cmds.push(Command::SettingChanged(Key::InputOffset));
+                    self.settings_dirty = true;
+                    self.dirty = true;
+                }
+            }
+            Act::CalNudge(dir) => {
+                if matches!(self.cal.as_ref().map(|c| &c.step), Some(Step::VerifyReview { .. })) {
+                    let v = pulsefire_core::calibration::nudge(self.profile.settings.get(Key::InputOffset) as f32, dir.signum());
+                    self.profile.settings.set(Key::InputOffset, v.round() as i32);
+                    cmds.push(Command::SettingChanged(Key::InputOffset));
+                    self.settings_dirty = true;
                     self.dirty = true;
                 }
             }
             Act::CalAccept => {
                 let Some(c) = &mut self.cal else { return };
+                if matches!(c.step, Step::VerifyReview { .. }) {
+                    c.step = Step::Done;
+                    self.calibration_done();
+                    return;
+                }
                 let Step::Review(stim, Ok(r)) = &c.step else { return };
                 let (median, stim) = (r.median_ms, *stim);
                 match stim {
@@ -700,7 +808,7 @@ impl FrontEnd {
                         let v = pulsefire_core::calibration::visual_offset_ms(median, input);
                         self.profile.settings.set(Key::VisualOffset, v.round() as i32);
                         self.profile.calibrated = true;
-                        c.step = Step::Done;
+                        c.step = Step::VerifyIntro;
                         cmds.push(Command::SettingChanged(Key::VisualOffset));
                     }
                 }
@@ -709,8 +817,13 @@ impl FrontEnd {
             }
             Act::CalSkip => {
                 if let Some(c) = &mut self.cal {
-                    c.step = Step::Done;
+                    // Skipping the visual step still offers the check; skipping the check ends.
+                    let verify = matches!(c.step, Step::Intro(Stimulus::Flash) | Step::Review(Stimulus::Flash, _));
+                    c.step = if verify { Step::VerifyIntro } else { Step::Done };
                     self.profile.calibrated = true;
+                    if !verify {
+                        self.calibration_done();
+                    }
                     self.settings_dirty = true;
                     self.dirty = true;
                 }
@@ -767,9 +880,12 @@ impl FrontEnd {
         if self.calibration_enabled {
             l.button(Act::Play, Rect::new(0.0, 0.06, 0.56, 0.11), "PLAY", true, ButtonLook::Primary);
             l.button(Act::Tutorial, Rect::new(0.0, -0.065, 0.56, 0.09), tut, has_tut, offer(self.profile.calibrated));
-            // Uncalibrated players see the entry highlighted.
-            let look = if self.profile.calibrated { ButtonLook::Normal } else { ButtonLook::Selected };
+            // Uncalibrated players (or a new audio output) see the entry highlighted.
+            let look = if self.profile.calibrated && !self.route_prompt { ButtonLook::Normal } else { ButtonLook::Selected };
             l.button(Act::Calibrate, Rect::new(0.0, -0.17, 0.56, 0.09), "CALIBRATE", true, look);
+            if self.route_prompt {
+                l.label("NEW AUDIO", 0.31, -0.17 + 0.023, ui::SMALL_PX, Align::Left, ui::WARN);
+            }
             l.button(Act::Settings, Rect::new(0.0, -0.275, 0.56, 0.09), "SETTINGS", true, ButtonLook::Normal);
         } else {
             l.button(Act::Play, Rect::new(0.0, 0.04, 0.56, 0.12), "PLAY", true, ButtonLook::Primary);
@@ -832,6 +948,9 @@ impl FrontEnd {
         let can_play = unlocked && progress::difficulty_unlocked(p, s, self.difficulty);
         l.button(Act::Start, Rect::new(0.34, -0.305, 0.56, 0.13), "PLAY", can_play, ButtonLook::Primary);
         l.button(Act::Back, Rect::new(-0.62, -0.435, 0.26, 0.07), "BACK", true, ButtonLook::Normal);
+        if self.route_prompt() {
+            l.label("NEW AUDIO: CALIBRATE", 0.0, -0.435 + 0.023, ui::SMALL_PX, Align::Centre, ui::WARN);
+        }
         if self.best_replay_saved() {
             l.button(Act::WatchBest, Rect::new(0.58, -0.435, 0.34, 0.07), "REPLAY", true, ButtonLook::Normal);
         }
@@ -962,14 +1081,14 @@ impl FrontEnd {
         let s = &self.profile.settings;
         match &c.step {
             Step::Intro(Stimulus::Click) => {
-                head(&mut l, "CALIBRATE 1/2: AUDIO");
+                head(&mut l, "CALIBRATE 1/3: AUDIO");
                 lines(&mut l, &["PULL A TRIGGER ON", "EVERY CLICK YOU HEAR.", "24 CLICKS, STEADY RHYTHM."]);
                 l.label(format!("INPUT OFFSET NOW {:+} MS", s.get(Key::InputOffset)), 0.0, -0.02, ui::SMALL_PX, Align::Centre, ui::DIM);
                 l.button(Act::CalStart, Rect::new(0.0, -0.16, 0.5, 0.11), "START", true, ButtonLook::Primary);
                 l.button(Act::Back, Rect::new(0.0, -0.32, 0.36, 0.08), "BACK", true, ButtonLook::Normal);
             }
             Step::Intro(Stimulus::Flash) => {
-                head(&mut l, "CALIBRATE 2/2: VISUAL");
+                head(&mut l, "CALIBRATE 2/3: VISUAL");
                 lines(&mut l, &["NO SOUND THIS TIME.", "PULL A TRIGGER EXACTLY", "WHEN THE SQUARE FLASHES."]);
                 l.button(Act::CalStart, Rect::new(0.0, -0.10, 0.5, 0.11), "START", true, ButtonLook::Primary);
                 l.button(Act::CalSkip, Rect::new(0.0, -0.25, 0.36, 0.08), "SKIP", true, ButtonLook::Normal);
@@ -1027,6 +1146,46 @@ impl FrontEnd {
                     }
                 }
             }
+            Step::VerifyIntro => {
+                head(&mut l, "CALIBRATE 3/3: CHECK");
+                lines(&mut l, &["SHOOT 8 TARGETS", "ON THE CLICKS."]);
+                l.button(Act::CalStart, Rect::new(0.0, -0.06, 0.5, 0.11), "START", true, ButtonLook::Primary);
+                l.button(Act::CalSkip, Rect::new(0.0, -0.21, 0.36, 0.08), "SKIP", true, ButtonLook::Normal);
+            }
+            // Gameplay owns the view; nothing is drawn (see `build`).
+            Step::Verifying => {}
+            Step::VerifyReview { result, shifted } => {
+                head(&mut l, "CHECK");
+                // One tick per hit on a +-60 ms line; gold centre.
+                const SPAN_MS: f32 = 60.0;
+                const HALF: f32 = 0.42;
+                l.fill(Rect::new(0.0, 0.20, 2.0 * HALF, 0.006), ui::DIM, 0.8);
+                l.fill(Rect::new(0.0, 0.20, 0.008, 0.09), ui::GOLD, 0.9);
+                for e in &result.errors_ms {
+                    let x = (e / SPAN_MS).clamp(-1.0, 1.0) * HALF;
+                    let c = if *e > 0.0 { [1.0, 0.55, 0.25] } else { ui::ACCENT };
+                    l.fill(Rect::new(x, 0.20, 0.010, 0.06), c, 1.0);
+                }
+                l.label("EARLY", -HALF, 0.12, ui::SMALL_PX, Align::Centre, ui::DIM);
+                l.label("LATE", HALF, 0.12, ui::SMALL_PX, Align::Centre, ui::DIM);
+                let hits = result.errors_ms.len();
+                let total = hits + result.misses as usize;
+                let avg = match result.mean_ms() {
+                    Some(m) if !*shifted => format!("AVG {m:+.0} MS   HITS {hits}/{total}"),
+                    Some(_) => format!("SHIFTED   HITS {hits}/{total}"),
+                    None => format!("HITS {hits}/{total}"),
+                };
+                l.label(avg, 0.0, 0.06, ui::SMALL_PX, Align::Centre, ui::TEXT);
+                // Input offset with 2 ms nudges.
+                l.button(Act::CalNudge(-1), Rect::new(-0.30, -0.04, 0.10, 0.07), "-", true, ButtonLook::Normal);
+                l.label(format!("INPUT {:+} MS", s.get(Key::InputOffset)), 0.0, -0.01, ui::BODY_PX, Align::Centre, ui::GOLD);
+                l.button(Act::CalNudge(1), Rect::new(0.30, -0.04, 0.10, 0.07), "+", true, ButtonLook::Normal);
+                let shift = result.shift_ms().filter(|_| !*shifted);
+                let text = shift.map_or_else(|| "SHIFT".to_string(), |d| format!("SHIFT {d:+} MS"));
+                l.button(Act::CalShift, Rect::new(-0.33, -0.20, 0.62, 0.09), text, shift.is_some(), ButtonLook::Normal);
+                l.button(Act::CalRetry, Rect::new(0.18, -0.20, 0.32, 0.09), "AGAIN", true, ButtonLook::Normal);
+                l.button(Act::CalAccept, Rect::new(0.52, -0.20, 0.32, 0.09), "DONE", true, ButtonLook::Primary);
+            }
             Step::Done => {
                 head(&mut l, "CALIBRATED");
                 l.label(format!("INPUT OFFSET  {:+} MS", s.get(Key::InputOffset)), 0.0, 0.22, ui::BODY_PX, Align::Centre, ui::TEXT);
@@ -1042,7 +1201,7 @@ impl FrontEnd {
 
     /// Appends the current menu's boxes (nothing while playing).
     pub fn build(&self, out: &mut Vec<Quad>) {
-        if matches!(self.screen, Screen::Playing | Screen::Replay) {
+        if matches!(self.screen, Screen::Playing | Screen::Replay) || self.verifying() {
             return;
         }
         let flash = self.flash.filter(|(_, t0)| self.t - t0 < FLASH_SECS);
@@ -1284,10 +1443,119 @@ mod tests {
         d.click(Act::CalAccept);
         assert_eq!(d.fe.profile.settings.get(Key::VisualOffset), 12);
         assert!(d.fe.profile.calibrated);
+        // Step 3: the host runs eight targets with the new offsets.
+        d.cmds.clear();
+        d.click(Act::CalStart);
+        assert!(d.take().contains(&Command::Calibration(CalCommand::Verify { period: 28_800, count: 16 })));
+        assert!(d.fe.verifying() && !d.fe.calibration_running());
+        let mut out = Vec::new();
+        d.fe.build(&mut out);
+        assert!(out.is_empty(), "no panel in front of the targets");
+        // Triggers during the check do not press anything.
+        d.frame(MenuInput { trigger_down: [true, true], ..Default::default() });
+        assert!(d.fe.pointers().iter().all(Option::is_none));
+        d.fe.verify_finished(VerifyResult { errors_ms: vec![4.0, 7.0, 6.0, 5.0, 8.0, 6.0, 6.0], misses: 1 }, &mut d.cmds);
+        assert_eq!(d.cmds.last(), Some(&Command::Calibration(CalCommand::Stop)));
+        assert!(!d.fe.verifying());
+        d.click(Act::CalShift);
+        assert_eq!(d.fe.profile.settings.get(Key::InputOffset), 36);
+        // Applied once only.
+        d.frame(MenuInput::default());
+        assert!(!d.fe.layout().buttons[d.fe.layout().find(Act::CalShift).unwrap()].enabled);
+        d.click(Act::CalNudge(-1));
+        assert_eq!(d.fe.profile.settings.get(Key::InputOffset), 34);
+        assert!(d.take().contains(&Command::SettingChanged(Key::InputOffset)));
+        d.click(Act::CalAccept);
         d.cmds.clear();
         d.click(Act::CalDone);
         assert_eq!(d.fe.screen(), Screen::Title);
         assert!(d.take().contains(&Command::SaveProfile));
+    }
+
+    #[test]
+    fn verify_can_be_cancelled_interrupted_and_skipped() {
+        let mut d = Driver::new();
+        d.fe.set_calibration_enabled(true, 48_000);
+        d.click(Act::Calibrate);
+        d.click(Act::CalStart);
+        run_step(&mut d, 10, 2);
+        d.click(Act::CalAccept);
+        // Skipping the visual step still offers the check.
+        d.click(Act::CalSkip);
+        d.click(Act::CalStart);
+        assert!(d.fe.verifying());
+        // Focus loss: back to the step 3 intro with the stream stopped.
+        d.cmds.clear();
+        d.fe.interrupt_calibration(&mut d.cmds);
+        assert!(!d.fe.verifying());
+        assert!(d.cmds.contains(&Command::Calibration(CalCommand::Stop)));
+        d.click(Act::CalStart);
+        assert!(d.fe.verifying());
+        // B/Y cancels to the title, stops the stream and keeps step 1.
+        d.cmds.clear();
+        d.frame(MenuInput { back: true, ..Default::default() });
+        assert_eq!(d.fe.screen(), Screen::Title);
+        assert!(d.cmds.contains(&Command::Calibration(CalCommand::Stop)));
+        assert!(d.cmds.contains(&Command::SaveProfile));
+        assert_eq!(d.fe.profile.settings.get(Key::InputOffset), 10);
+        // A stale report after cancelling is ignored.
+        d.fe.verify_finished(VerifyResult::default(), &mut d.cmds);
+        assert_eq!(d.fe.screen(), Screen::Title);
+        // Skip at step 3 finishes.
+        d.click(Act::Calibrate);
+        d.click(Act::CalStart);
+        run_step(&mut d, 10, 2);
+        d.click(Act::CalAccept);
+        d.click(Act::CalSkip);
+        d.click(Act::CalSkip);
+        assert!(d.fe.layout().find(Act::CalDone).is_some());
+    }
+
+    #[test]
+    fn offsets_follow_the_audio_route() {
+        let mut d = Driver::new();
+        d.fe.set_calibration_enabled(true, 48_000);
+        d.fe.profile.settings.set(Key::InputOffset, 20);
+        d.fe.profile.settings.set(Key::VisualOffset, 5);
+        // The first route ever reported adopts the existing offsets, no prompt.
+        d.fe.set_audio_route(Some(AudioRoute::BuiltIn), &mut d.cmds);
+        assert_eq!(d.fe.profile.route, Some(AudioRoute::BuiltIn));
+        assert!(!d.fe.route_prompt());
+        // Unknown output: offsets kept as a guess, CALIBRATE flagged on title and song select.
+        d.cmds.clear();
+        d.fe.set_audio_route(Some(AudioRoute::Bluetooth), &mut d.cmds);
+        assert!(d.fe.route_prompt());
+        assert!(d.cmds.contains(&Command::SaveProfile));
+        assert_eq!(d.fe.profile.route_offsets(AudioRoute::BuiltIn), Some((20, 5)));
+        assert_eq!(d.fe.profile.settings.get(Key::InputOffset), 20);
+        d.frame(MenuInput::default());
+        assert!(d.fe.layout().labels.iter().any(|l| l.text == "NEW AUDIO"));
+        d.click(Act::Play);
+        assert!(d.fe.layout().labels.iter().any(|l| l.text == "NEW AUDIO: CALIBRATE"));
+        d.click(Act::Back);
+        // Unknown routes change nothing.
+        d.fe.set_audio_route(None, &mut d.cmds);
+        assert_eq!(d.fe.profile.route, Some(AudioRoute::Bluetooth));
+        // Calibrating stores the new route's offsets and clears the prompt.
+        d.click(Act::Calibrate);
+        d.click(Act::CalStart);
+        run_step(&mut d, 120, 3);
+        d.click(Act::CalAccept);
+        d.click(Act::CalSkip);
+        d.click(Act::CalSkip);
+        assert!(!d.fe.route_prompt());
+        assert_eq!(d.fe.profile.route_offsets(AudioRoute::Bluetooth), Some((120, 5)));
+        // Back on the speakers: their own offsets return, and the Bluetooth ones survive a save.
+        d.cmds.clear();
+        d.fe.set_audio_route(Some(AudioRoute::BuiltIn), &mut d.cmds);
+        assert_eq!((d.fe.profile.settings.get(Key::InputOffset), d.fe.profile.settings.get(Key::VisualOffset)), (20, 5));
+        assert!(d.cmds.contains(&Command::SettingChanged(Key::InputOffset)));
+        let p = Profile::parse(&d.fe.profile.to_text()).unwrap();
+        assert_eq!(p.route, Some(AudioRoute::BuiltIn));
+        assert_eq!(p.route_offsets(AudioRoute::Bluetooth), Some((120, 5)));
+        d.fe.set_audio_route(Some(AudioRoute::Bluetooth), &mut d.cmds);
+        assert_eq!(d.fe.profile.settings.get(Key::InputOffset), 120);
+        assert!(!d.fe.route_prompt());
     }
 
     #[test]
@@ -1450,6 +1718,28 @@ mod tests {
         let (x, y, _) = d.fe.pose().hit(Ray { origin: HEAD, dir: end - HEAD }).unwrap();
         let l = d.fe.layout();
         assert_eq!(l.button_at(x, y), l.find(Act::Retry));
+        // Title with a new-audio prompt, and every calibration screen.
+        d.fe.set_calibration_enabled(true, 48_000);
+        d.fe.set_audio_route(Some(AudioRoute::BuiltIn), &mut d.cmds);
+        d.fe.set_audio_route(Some(AudioRoute::Usb), &mut d.cmds);
+        d.click(Act::ToSongSelect);
+        check(&mut d);
+        d.click(Act::Back);
+        check(&mut d);
+        d.click(Act::Calibrate);
+        check(&mut d);
+        d.click(Act::CalStart);
+        run_step(&mut d, 12, 2);
+        check(&mut d);
+        d.click(Act::CalAccept);
+        check(&mut d);
+        d.click(Act::CalSkip);
+        check(&mut d);
+        d.click(Act::CalStart);
+        d.fe.verify_finished(VerifyResult { errors_ms: vec![-70.0, -12.0, 3.0, 9.0, 80.0], misses: 3 }, &mut d.cmds);
+        check(&mut d);
+        d.click(Act::CalAccept);
+        check(&mut d);
     }
 
     /// Panel-space box (x0, y0, x1, y1) of a label.
