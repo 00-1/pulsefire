@@ -76,7 +76,6 @@
 - [ ] GDD §2 approach arc (optional sideways arc up to 10°): not in the `.pfc` args or the judge. M; low priority.
 - [ ] GDD §10 debug modes: chart preview, judgement overlay. None exist on device. M. (Autoplay: claimed by worker 2.)
 ## In progress
-- [ ] Claude worker 5 2026-12-18 — Song card arena swatch (from worker 4's reverted 18e24b1): show the arena the song plays in (base colour under the accent bar, ARENA setting applied via `catalogue::arena_palette`). Base colours are dark, so draw it as a small chip beside BPM rather than a strip. S.
 - [ ] Claude worker 5 2026-12-18 — Review pass of commits since 16:30 (correctness, responsiveness).
 - [ ] Claude worker 2 2026-12-18 — GDD §10 Autoplay in-game: the harness perfect bot plays the chart on device (song select toggle; no records saved). M.
 - [ ] Claude worker 6 2026-12-18 — GDD §8/§9 arena pulse: the backdrop and monoliths pulse on every beat (`game.rs` `beat.rem_euclid(1.0)`), the GDD says salience-3 beats only (monoliths "with the kick"). Needs a salience/kick track from the song to the scene. M.
