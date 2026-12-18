@@ -195,6 +195,12 @@ fn blooms(scene: &mut Scene, c: &Tone) {
     }
 }
 
+/// Cosine of the half-width (55 degrees) of the sector holding targets.
+const FIELD_COS: f32 = 0.574;
+/// Lowest lantern there, as the tangent of its elevation (32 degrees for its
+/// centre: its base stays clear of the top row, 26 degrees, as it bobs).
+const LANTERN_LOW: f32 = 0.63;
+
 /// Lantern Drift: low hills under slowly bobbing lanterns.
 fn lanterns(scene: &mut Scene, c: &Tone) {
     for k in 0..11 {
@@ -204,15 +210,24 @@ fn lanterns(scene: &mut Scene, c: &Tone) {
     }
     for k in 0..34u32 {
         let (ang, _) = spot(k, 34, 1.0);
-        let rad = 13.0 + 13.0 * hash01(k * 7 + 1);
+        let rad = 14.0 + 12.0 * hash01(k * 7 + 1);
+        // In front they hang above the target field; elsewhere anywhere.
+        let low = if ang.cos() > FIELD_COS { LANTERN_LOW } else { 0.05 };
+        let up = low + 0.45 * hash01(k * 19 + 5);
         // Bob over 16 beats; held still with reduce motion.
         let bob = ((c.beat / 16.0 + hash01(k * 3)) * std::f32::consts::TAU).sin();
-        let p = [ang.sin() * rad, 2.0 + 11.0 * hash01(k * 19 + 5) + 0.35 * bob, -ang.cos() * rad];
-        let s = 0.26 + 0.2 * hash01(k * 23 + 1);
-        let lit = 0.45 + 0.35 * c.kick * hash01(k * 13 + 1);
-        scene.push(MeshId::Gem, p, [s, s * 1.35, s], yaw(ang), rgba(c.accent, lit));
-        scene.push(MeshId::Cube, [p[0], p[1] + s * 1.4, p[2]], [s * 0.9, s * 0.2, s * 0.9], yaw(-ang), rgba(c.body, 0.1));
-        glow(scene, EYE, p, s * 4.5, c.accent, 0.30 * lit, false);
+        let p = [ang.sin() * rad, 1.6 + rad * up + 0.35 * bob, -ang.cos() * rad];
+        // Tall paper boxes, dimmer than any target: nothing round or ringed
+        // that could pass for an amber one.
+        let w = 0.5 + 0.3 * hash01(k * 23 + 1);
+        let h = w * 1.7;
+        let q = yaw(-ang + 0.6 * (hash01(k * 5) - 0.5));
+        let lit = 0.20 + 0.22 * c.kick * hash01(k * 13 + 1);
+        scene.push(MeshId::Cube, p, [w, h, w], q, rgba(c.accent.map(|v| v * 0.8), lit));
+        for dy in [-0.53, 0.53] {
+            scene.push(MeshId::Cube, [p[0], p[1] + dy * h, p[2]], [w * 1.15, h * 0.08, w * 1.15], q, rgba(c.body, 0.1));
+        }
+        glow(scene, EYE, p, w * 2.6, c.accent, 0.22 * lit, false);
     }
 }
 
@@ -325,6 +340,28 @@ mod tests {
             for other in 0..theme {
                 assert_ne!(shapes(&draw(theme, 0.0, 0.0)), shapes(&draw(other, 0.0, 0.0)), "{theme} vs {other}");
             }
+        }
+    }
+
+    #[test]
+    fn lanterns_hang_above_the_target_field() {
+        use pulsefire_core::chart::cell_angles;
+        // The whole grid: columns a-g, rows 1-4, standing.
+        let (left, top) = cell_angles(0.0, 4.0, false);
+        assert!(left.abs().to_radians().cos() > FIELD_COS, "sector covers column a ({left})");
+        for beat in 0..16 {
+            let s = draw(4, beat as f32, 1.0);
+            let boxes = s.lists[MeshId::Cube as usize].iter().filter(|i| i.scale[1] > i.scale[0]);
+            let mut ahead = 0;
+            for i in boxes {
+                let flat = (i.pos[0].powi(2) + i.pos[2].powi(2)).sqrt();
+                if -i.pos[2] / flat > FIELD_COS {
+                    ahead += 1;
+                    let low = ((i.pos[1] - i.scale[1] * 0.6 - 1.6) / flat).atan().to_degrees();
+                    assert!(low > top + 2.0, "lantern at {low:.1} deg, top row {top:.1}");
+                }
+            }
+            assert!(ahead >= 6, "still a sky full of lanterns ({ahead})");
         }
     }
 
