@@ -13,7 +13,7 @@
 use super::{Mixer, SfxQueue, Song, CATALOGUE, RATE};
 use pulsefire_audio::queue::SfxCmd;
 use pulsefire_audio::song::{Section, MUSIC_LUFS};
-use pulsefire_audio::synth::Sfx;
+use pulsefire_audio::synth::{Instr, Patch, Sfx};
 use pulsefire_core::tempo::PPQ;
 use std::f64::consts::PI;
 use std::fmt::Write;
@@ -223,7 +223,8 @@ const FEEDBACK: [(&str, Sfx, f32); 7] = [
     ("hold tick", Sfx::HoldTick, 0.5),
 ];
 
-fn feedback_bands(sfx: Sfx, gain: f32) -> [f64; 4] {
+/// Band levels of the loudest 20 ms and the sample peak (dBFS) of one sound.
+fn feedback_bands(sfx: Sfx, gain: f32) -> ([f64; 4], f64) {
     let queue = Arc::new(SfxQueue::new());
     let mut mixer = Mixer::new(RATE, queue.clone());
     queue.push(SfxCmd { sfx, pan: 0.0, gain, variant: 7 });
@@ -231,7 +232,41 @@ fn feedback_bands(sfx: Sfx, gain: f32) -> [f64; 4] {
     mixer.render(&mut buf);
     let mut m = Meter::new();
     m.add(&buf);
-    m.band_peak_step()
+    (m.band_peak_step(), peak_db(&buf))
+}
+
+fn peak_db(buf: &[f32]) -> f64 {
+    20.0 * f64::from(buf.iter().fold(0f32, |a, s| a.max(s.abs()))).max(1e-9).log10()
+}
+
+fn is_drum(e: &pulsefire_audio::mixer::FrameEvent) -> bool {
+    matches!(e.patch, Patch::Instr(Instr::Kick | Instr::Snare | Instr::Clap | Instr::Hat | Instr::OpenHat))
+}
+
+/// Sample peak (dBFS) of the drums alone over the song's drops, trim applied.
+fn drum_peak_db(spec: &pulsefire_audio::SongSpec, song: &Song) -> f64 {
+    let drums: Vec<_> = song.compile(RATE).into_iter().filter(is_drum).collect();
+    let mut mixer = Mixer::new(RATE, Arc::new(SfxQueue::new()));
+    mixer.load(Arc::from(drums), 0);
+    mixer.set_delay(song.delay_secs());
+    mixer.set_trim(spec.music_trim());
+    mixer.set_playing(true);
+    let mut buf = [0.0f32; 2 * 480];
+    let (mut frame, mut bar, mut peak) = (0usize, 0, f64::NEG_INFINITY);
+    for &(section, bars) in spec.sections {
+        bar += bars;
+        let tick = if bar == song.bars { song.end_tick() } else { u64::from(bar) * 4 * PPQ as u64 };
+        let end = song.tempo.tick_to_frame(tick, RATE) as usize;
+        while frame < end {
+            let n = (end - frame).min(buf.len() / 2);
+            mixer.render(&mut buf[..2 * n]);
+            if section == Section::Drop {
+                peak = peak.max(peak_db(&buf[..2 * n]));
+            }
+            frame += n;
+        }
+    }
+    peak
 }
 
 /// Allowed distance of a trimmed song from `MUSIC_LUFS`.
@@ -280,7 +315,7 @@ pub fn append(report: &mut String) -> Vec<String> {
             ));
         }
         rows.push((spec.title, lufs, drop.integrated(), all.balance(), all.correlation()));
-        drops.push((spec.title, drop.band_p90()));
+        drops.push((spec.title, drop.band_p90(), drum_peak_db(&spec, &song)));
     }
     let median = |mut v: Vec<f64>| {
         v.sort_by(f64::total_cmp);
@@ -314,13 +349,16 @@ pub fn append(report: &mut String) -> Vec<String> {
         );
     }
 
-    report.push_str("\n## Feedback audibility over drops\n\nPer band: loudest 20 ms of the sound alone, minus the drop's 90th-percentile 20 ms band level (music and SFX at the same volume setting, trims applied). Hits land on beats, where the drums peak, hence the 90th percentile. `best` is the band where the sound stands out most; below 0 dB the sound is likely masked in every band.\n\n");
-    let _ = writeln!(report, "| Sound | gain | {} | worst song (best band) |", BANDS.map(|b| format!("{b} Hz dB")).join(" | "));
-    report.push_str("|---|---|---|---|---|---|---|\n");
+    report.push_str("\n## Feedback audibility over drops\n\nPer band: loudest 20 ms of the sound alone, minus the drop's 90th-percentile 20 ms band level (music and SFX at the same volume setting, trims applied). Hits land on beats, where the drums peak, hence the 90th percentile. `best` is the band where the sound stands out most. This is a coarse proxy: four wide bands, and a tonal hit stays audible well below a broadband masker's band level, so treat values far below 0 dB as at risk, not as proof of masking. The last column compares the sound's sample peak with the drums-only bus peak over the drops of the song with the quietest drums.\n\n");
+    let _ = writeln!(report, "| Sound | gain | {} | worst song (best band) | peak vs drums dB (§8: ≤ −6) |", BANDS.map(|b| format!("{b} Hz dB")).join(" | "));
+    report.push_str("|---|---|---|---|---|---|---|---|\n");
     for (name, sfx, gain) in FEEDBACK {
-        let fb = feedback_bands(sfx, gain);
+        let (fb, peak) = feedback_bands(sfx, gain);
+        // GAME_DESIGN §8: the SFX bus peaks at least 6 dB below the drum bus.
+        let (quiet_drums, drum_peak) = drops.iter().map(|d| (d.0, d.2)).min_by(|a, b| a.1.total_cmp(&b.1)).unwrap();
+        let under = peak - drum_peak;
         // Margin per band against the loudest song's drop in that band.
-        let per_song: Vec<(&str, [f64; 4])> = drops.iter().map(|(t, d)| (*t, std::array::from_fn(|b| fb[b] - d[b]))).collect();
+        let per_song: Vec<(&str, [f64; 4])> = drops.iter().map(|(t, d, _)| (*t, std::array::from_fn(|b| fb[b] - d[b]))).collect();
         let worst_band: [f64; 4] = std::array::from_fn(|b| per_song.iter().map(|s| s.1[b]).fold(f64::INFINITY, f64::min));
         let (worst_song, worst_best) = per_song
             .iter()
@@ -329,8 +367,9 @@ pub fn append(report: &mut String) -> Vec<String> {
             .unwrap();
         let _ = writeln!(
             report,
-            "| {name} | {gain:.2} | {} | {worst_song} {worst_best:+.1} |",
-            worst_band.map(|m| format!("{m:+.1}")).join(" | ")
+            "| {name} | {gain:.2} | {} | {worst_song} {worst_best:+.1} | {under:+.1} vs {quiet_drums}{} |",
+            worst_band.map(|m| format!("{m:+.1}")).join(" | "),
+            if under > -6.0 { " (over)" } else { "" }
         );
     }
     failures
