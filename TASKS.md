@@ -1,6 +1,5 @@
 # Tasks
 ## Todo
-- [ ] AAudio — select loop origin by presentation frame across queued audio. Test repeated anchors and count-in boundaries.
 - [ ] AAudio — gate playback on lifecycle, move stream reopen and song generation off the XR thread, handle exclusive failure with shared fallback and test disconnect on Quest.
 - [ ] Replay determinism — compare combo and score across syncs straddling miss deadlines and later hits. Define stable outcome ordering with late grace.
 - [ ] Reconcile core and GAME_DESIGN timing windows, multiplier tiers, grades and health with boundary fixtures.
@@ -17,6 +16,7 @@
 - [ ] Calibration + tutorial (GAME_DESIGN §7, M6): tap-along input offset (median, MAD<=25 ms), flash visual offset, per-audio-route storage; First Light tutorial steps.
 - [ ] Performance HUD + logcat stats line (GAME_DESIGN §10, M8).
 ## In progress
+- [ ] Astra (2026-12-18) — AAudio — select loop origin by presentation frame across queued audio. Test repeated anchors and count-in boundaries.
 - [ ] Claude worker 3 (2026-12-18 12:00) — Front end, headless `pulsefire-game` crate (GAME_DESIGN §7, M5): menu state machine (title, song select, difficulty and No-Fail, pause, results, settings), laser-pointer panel UI as world-space quads with a built-in bitmap font, atomic profile save, stars and unlocks, Linux tests. Quest wiring after worker 1's gameplay lands.
 - [ ] Claude worker 1 (2026-12-18) — Android APK skeleton: Gradle + NativeActivity cdylib (`uk.home.pulsefire`), Khronos OpenXR loader AAR, CI job building arm64 debug APK artifact; then OpenXR session + Vulkan stereo clear if time allows.
 - [ ] Claude worker 2 (2026-12-18) — Cargo workspace + `pulsefire-core` crate (tempo map, text chart format + validation, judgement windows, multi-hand shot resolution, score/combo/grades) + `pulsefire-audio` crate (procedural synth/sequencer, song-derived charts, offline WAV render), with Linux CI tests and WAV artifact.
