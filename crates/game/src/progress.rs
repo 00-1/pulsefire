@@ -87,6 +87,8 @@ pub struct RunResult {
     pub timing_ms: Option<(f64, f64)>,
     /// Hits per [`hist_bin`] (early on the left), from judged hits.
     pub hist: [u16; HIST_BINS],
+    /// Tempo in percent; below 100 is practice (no records).
+    pub speed_pct: u32,
 }
 
 impl RunResult {
@@ -105,6 +107,7 @@ impl RunResult {
             counts: [s.perfect, s.great, s.good, s.miss, s.mine_hit, s.stray],
             timing_ms: s.timing_stats_ms(rate),
             hist: histogram(s.hit_errors(), rate),
+            speed_pct: 100,
         }
     }
     pub fn cleared(&self) -> bool {
@@ -323,6 +326,7 @@ pub(crate) mod tests {
             counts: [10, 5, 2, 1, 0, 0],
             timing_ms: Some((15.4, 20.0)),
             hist: [0; HIST_BINS],
+            speed_pct: 100,
         }
     }
 

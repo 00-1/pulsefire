@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use pulsefire_audio::mixer::FrameEvent;
 use pulsefire_audio::song::{Section, Song, SongSpec, CATALOGUE};
 use pulsefire_core::chart::{Chart, Difficulty};
-use pulsefire_core::tempo::PPQ;
+use pulsefire_core::tempo::{TempoChange, TempoMap, PPQ};
 use pulsefire_core::TempoMap;
 
 pub struct Prepared {
@@ -28,21 +28,49 @@ pub struct Prepared {
     pub preview_end: i64,
     /// Mixer echo delay time (a dotted eighth at the song's tempo).
     pub delay_secs: f32,
+    /// Tempo in percent of the catalogue tempo (below 100 = practice).
+    pub speed_pct: u32,
+}
+
+/// `tempo` with every segment at `pct` percent of its bpm (ticks unchanged).
+pub fn scaled_tempo(tempo: &TempoMap, pct: u32) -> TempoMap {
+    let changes: Vec<TempoChange> = tempo
+        .changes()
+        .map(|c| TempoChange { tick: c.tick, bpm_milli: (u64::from(c.bpm_milli) * u64::from(pct) / 100) as u32 })
+        .collect();
+    TempoMap::new(&changes).expect("a scaled valid tempo map is valid")
 }
 
 impl Prepared {
     pub fn build(spec: SongSpec, rate: u32) -> Prepared {
-        let song = Song::generate(spec);
+        Self::build_at(spec, rate, 100)
+    }
+
+    /// Practice tempo: the same song and charts with every tempo segment at
+    /// `speed_pct` percent. The synth re-renders the schedule from the
+    /// scaled tempo map, so pitch and timbre are unchanged and notes keep
+    /// their ticks (the charter runs at full tempo first, so its spacing
+    /// rules pick the very same notes).
+    pub fn build_at(spec: SongSpec, rate: u32, speed_pct: u32) -> Prepared {
+        let mut song = Song::generate(spec);
+        let mut charts: Vec<Chart> = Difficulty::ALL.iter().map(|&d| song.chart(d)).collect();
+        let full_delay = song.delay_secs();
+        if speed_pct != 100 {
+            song.tempo = scaled_tempo(&song.tempo, speed_pct);
+            for c in &mut charts {
+                c.tempo = song.tempo.clone();
+            }
+        }
         let events: Arc<[FrameEvent]> = Arc::from(song.compile(rate));
-        let charts = Difficulty::ALL.iter().map(|&d| song.chart(d)).collect();
         let bar = song.bar_sections.iter().position(|s| *s == Section::Drop).unwrap_or(0) as u64;
         Prepared {
             spec,
-            bpm: f64::from(spec.bpm_milli) / 1000.0,
+            bpm: f64::from(spec.bpm_milli) / 1000.0 * f64::from(speed_pct) / 100.0,
             preview_frame: song.tempo.tick_to_frame(bar * 4 * u64::from(PPQ), rate),
             preview_end: song.tempo.tick_to_frame((bar + 8) * 4 * u64::from(PPQ), rate),
             end_frame: song.tempo.tick_to_frame(song.end_tick(), rate),
-            delay_secs: song.delay_secs(),
+            delay_secs: full_delay * 100.0 / speed_pct as f32,
+            speed_pct,
             tempo: song.tempo.clone(),
             events,
             charts,
@@ -62,11 +90,17 @@ impl Prepared {
 pub struct SongBank {
     rx: Receiver<(usize, Prepared)>,
     songs: Vec<Option<Arc<Prepared>>>,
-    /// Songs the worker has not started yet, next first. The XR thread
-    /// reorders it ([`SongBank::prioritise`]); the worker only pops the
-    /// front, so either side holds the lock for a few instructions.
-    queue: Arc<Mutex<VecDeque<usize>>>,
+    /// Practice-tempo builds, newest last (at most [`PRACTICE_KEEP`]).
+    practice: Vec<Arc<Prepared>>,
+    /// (song, tempo %) builds the worker has not started yet, next first.
+    /// The XR thread reorders it ([`SongBank::prioritise`],
+    /// [`SongBank::request`]); the worker only pops the front, so either
+    /// side holds the lock for a few instructions.
+    queue: Arc<Mutex<VecDeque<(usize, u32)>>>,
 }
+
+/// Practice-tempo builds kept at once (each is one song's schedule).
+const PRACTICE_KEEP: usize = 2;
 
 /// Bank index of the tutorial's practice track (after the catalogue).
 pub const PRACTICE: usize = CATALOGUE.len();
@@ -81,14 +115,14 @@ fn spec_at(i: usize) -> SongSpec {
 
 /// Build order: `first`, then the practice track if the player has not done
 /// the tutorial yet (the title's first button), then the rest.
-fn build_order(first: usize, practice_early: bool) -> VecDeque<usize> {
+fn build_order(first: usize, practice_early: bool) -> VecDeque<(usize, u32)> {
     let n = CATALOGUE.len();
     let first = first.min(n - 1);
-    let mut q: VecDeque<usize> = std::iter::once(first).chain((0..n).filter(|&i| i != first)).collect();
+    let mut q: VecDeque<(usize, u32)> = std::iter::once(first).chain((0..n).filter(|&i| i != first)).map(|i| (i, 100)).collect();
     if practice_early {
-        q.insert(1, PRACTICE);
+        q.insert(1, (PRACTICE, 100));
     } else {
-        q.push_back(PRACTICE);
+        q.push_back((PRACTICE, 100));
     }
     q
 }
@@ -104,13 +138,21 @@ impl SongBank {
             .name("songbank".into())
             .spawn(move || loop {
                 let next = q.lock().unwrap_or_else(|e| e.into_inner()).pop_front();
-                let Some(i) = next else { return };
-                if tx.send((i, Prepared::build(spec_at(i), rate))).is_err() {
+                let Some((i, pct)) = next else {
+                    // Idle: practice builds may still be requested, until
+                    // the bank (the queue's other owner) is gone.
+                    if Arc::strong_count(&q) == 1 {
+                        return;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                    continue;
+                };
+                if tx.send((i, Prepared::build_at(spec_at(i), rate, pct))).is_err() {
                     return;
                 }
             })
             .expect("spawn songbank");
-        SongBank { rx, songs: vec![None; CATALOGUE.len() + 1], queue }
+        SongBank { rx, songs: vec![None; CATALOGUE.len() + 1], practice: Vec::new(), queue }
     }
 
     /// A bank with no worker: the test feeds prepared songs through the
@@ -119,15 +161,25 @@ impl SongBank {
     pub fn manual(first: usize, practice_early: bool) -> (SongBank, std::sync::mpsc::Sender<(usize, Prepared)>) {
         let (tx, rx) = channel();
         let queue = Arc::new(Mutex::new(build_order(first, practice_early)));
-        (SongBank { rx, songs: vec![None; CATALOGUE.len() + 1], queue }, tx)
+        (SongBank { rx, songs: vec![None; CATALOGUE.len() + 1], practice: Vec::new(), queue }, tx)
     }
 
     /// Collect finished songs (non-blocking).
     pub fn poll(&mut self) {
         while let Ok((i, p)) = self.rx.try_recv() {
-            if let Some(s) = self.songs.get_mut(i) {
-                *s = Some(Arc::new(p));
+            self.store(i, p);
+        }
+    }
+
+    fn store(&mut self, i: usize, p: Prepared) {
+        if p.speed_pct != 100 {
+            if self.practice.len() >= PRACTICE_KEEP {
+                // A running practice song keeps its own Arc.
+                self.practice.remove(0);
             }
+            self.practice.push(Arc::new(p));
+        } else if let Some(s) = self.songs.get_mut(i) {
+            *s = Some(Arc::new(p));
         }
     }
 
@@ -135,11 +187,36 @@ impl SongBank {
         self.songs.get(i).cloned().flatten()
     }
 
+    /// Song `i` at `speed_pct` (100 = [`SongBank::get`]).
+    pub fn get_at(&self, i: usize, speed_pct: u32) -> Option<Arc<Prepared>> {
+        if speed_pct == 100 {
+            return self.get(i);
+        }
+        let id = spec_at(i).id;
+        self.practice.iter().find(|p| p.speed_pct == speed_pct && p.spec.id == id).cloned()
+    }
+
+    /// Build song `i` at `speed_pct` next (practice tempos are built on
+    /// demand; 100 = [`SongBank::prioritise`]). Never blocks on the build.
+    pub fn request(&self, i: usize, speed_pct: u32) {
+        if speed_pct == 100 {
+            return self.prioritise(i);
+        }
+        if i >= self.songs.len() || self.get_at(i, speed_pct).is_some() {
+            return;
+        }
+        let mut q = self.queue.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(pos) = q.iter().position(|&j| j == (i, speed_pct)) {
+            q.remove(pos);
+        }
+        q.push_front((i, speed_pct));
+    }
+
     /// Build song `i` next if the worker has not started it (the player
     /// asked for it). Never blocks on the build itself.
     pub fn prioritise(&self, i: usize) {
         let mut q = self.queue.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(pos) = q.iter().position(|&j| j == i) {
+        if let Some(pos) = q.iter().position(|&j| j == (i, 100)) {
             q.remove(pos);
             q.push_front(i);
         }
@@ -148,7 +225,7 @@ impl SongBank {
     /// Songs not started yet, next first.
     #[cfg(test)]
     pub fn queued(&self) -> Vec<usize> {
-        self.queue.lock().unwrap().iter().copied().collect()
+        self.queue.lock().unwrap().iter().map(|&(i, _)| i).collect()
     }
 
     /// Block until song `i` is ready. Tests and the desktop harness only: the XR thread never waits
@@ -160,8 +237,22 @@ impl SongBank {
                 return p;
             }
             match self.rx.recv() {
-                Ok((j, p)) => self.songs[j] = Some(Arc::new(p)),
+                Ok((j, p)) => self.store(j, p),
                 Err(_) => panic!("songbank worker ended without song {i}"),
+            }
+        }
+    }
+
+    /// Block until song `i` at `speed_pct` is ready (tests only).
+    #[cfg(test)]
+    pub fn wait_at(&mut self, i: usize, speed_pct: u32) -> Arc<Prepared> {
+        loop {
+            if let Some(p) = self.get_at(i, speed_pct) {
+                return p;
+            }
+            match self.rx.recv() {
+                Ok((j, p)) => self.store(j, p),
+                Err(_) => panic!("songbank worker ended without song {i} at {speed_pct}%"),
             }
         }
     }
@@ -217,6 +308,62 @@ mod tests {
         assert_eq!(b.queued()[0], n - 1);
         b.prioritise(99);
         assert_eq!(b.queued().len(), n + 1);
+    }
+
+    #[test]
+    fn practice_tempo_keeps_ticks_and_pitch_and_stretches_time() {
+        let spec = CATALOGUE[1];
+        let full = Prepared::build(spec, 48_000);
+        let slow = Prepared::build_at(spec, 48_000, 75);
+        assert_eq!(slow.speed_pct, 75);
+        assert!((slow.bpm - full.bpm * 0.75).abs() < 1e-9);
+        assert_eq!(full.events.len(), slow.events.len());
+        for (a, b) in full.events.iter().zip(slow.events.iter()).step_by(97) {
+            assert_eq!(a.freq, b.freq, "same pitch");
+            assert!((b.frame as f64 - a.frame as f64 / 0.75).abs() <= 2.0, "{} vs {}", a.frame, b.frame);
+            assert!((b.gate - a.gate / 0.75).abs() < 1e-3);
+        }
+        for d in Difficulty::ALL {
+            let (a, b) = (full.chart(d), slow.chart(d));
+            let ticks = |c: &Chart| c.notes.iter().map(|n| (n.tick, n.col, n.kind)).collect::<Vec<_>>();
+            assert_eq!(ticks(a), ticks(b), "{d:?}: the same notes");
+            assert_ne!(a.hash(), b.hash(), "a practice chart is a different chart");
+            let last = b.notes.last().unwrap().tick;
+            let (fa, fb) = (a.tempo.tick_to_frame(last, 48_000), b.tempo.tick_to_frame(last, 48_000));
+            assert!((fb as f64 - fa as f64 / 0.75).abs() <= 2.0);
+        }
+        assert!((slow.end_frame as f64 - full.end_frame as f64 / 0.75).abs() <= 2.0);
+        assert!((slow.delay_secs - full.delay_secs / 0.75).abs() < 1e-4);
+        // Songs with tempo changes scale every segment.
+        if let Some(i) = CATALOGUE.iter().position(|s| !s.tempo_changes.is_empty()) {
+            let full = Prepared::build(CATALOGUE[i], 48_000);
+            let slow = Prepared::build_at(CATALOGUE[i], 48_000, 90);
+            let (a, b): (Vec<_>, Vec<_>) = (full.tempo.changes().collect(), slow.tempo.changes().collect());
+            assert_eq!(a.len(), b.len());
+            for (x, y) in a.iter().zip(&b) {
+                assert_eq!(x.tick, y.tick);
+                assert_eq!(y.bpm_milli, x.bpm_milli * 9 / 10);
+            }
+        }
+    }
+
+    #[test]
+    fn practice_builds_are_requested_on_demand_and_kept_two_at_a_time() {
+        let mut bank = SongBank::spawn(48_000, 1, false);
+        assert!(bank.get_at(1, 75).is_none());
+        bank.request(1, 75);
+        let p = bank.wait_at(1, 75);
+        assert_eq!((p.spec.id, p.speed_pct), (CATALOGUE[1].id, 75));
+        bank.request(1, 75); // already built: nothing queued
+        assert!(!bank.queue.lock().unwrap().contains(&(1, 75)));
+        bank.request(2, 90);
+        bank.wait_at(2, 90);
+        bank.request(3, 75);
+        bank.wait_at(3, 75);
+        assert!(bank.get_at(1, 75).is_none(), "oldest practice build dropped");
+        assert!(bank.get_at(2, 90).is_some() && bank.get_at(3, 75).is_some());
+        assert!(bank.get_at(1, 90).is_none(), "keyed by tempo too");
+        assert_eq!(bank.get_at(1, 100).map(|p| p.speed_pct), bank.get(1).map(|p| p.speed_pct));
     }
 
     #[test]

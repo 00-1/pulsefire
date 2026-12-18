@@ -124,6 +124,7 @@ fn main() {
         timing_ms: Some((14.6, 21.3)),
         // A slightly late player: ~N(+14.6 ms, 21 ms) over 212 hits.
         hist: histogram(&late_errors(212, 14.6, 21.3), 48_000),
+        speed_pct: 100,
     };
     s.fe.song_finished(r, &mut s.cmds);
     s.shot("06-results", Some(Act::ToSongSelect));

@@ -514,7 +514,9 @@ impl App {
                 let chart = r.prep.chart(r.diff);
                 let h = chart.hash();
                 let hash = u64::from_le_bytes([h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7]]);
-                finished = Some(RunResult::from_score(r.song, r.diff, hash, &r.play.score, self.rate));
+                let mut result = RunResult::from_score(r.song, r.diff, hash, &r.play.score, self.rate);
+                result.speed_pct = r.prep.speed_pct;
+                finished = Some(result);
             }
         }
         if gap_pause {
@@ -733,15 +735,15 @@ impl App {
     /// select preview that was asked for before its song was ready.
     fn start_when_ready(&mut self, host: &mut dyn Host, head: [f32; 3]) {
         let want = match self.pending {
-            Some(Command::StartSong { song, .. }) => {
+            Some(Command::StartSong { song, speed_pct, .. }) => {
                 let tut = pulsefire_audio::song::CATALOGUE.get(song).is_some_and(|s| s.tutorial);
-                Some((if tut { songbank::PRACTICE } else { song }, Screen::Playing))
+                Some((if tut { songbank::PRACTICE } else { song }, speed_pct, Screen::Playing))
             }
-            Some(Command::WatchBest { song, .. }) => Some((song, Screen::Replay)),
+            Some(Command::WatchBest { song, .. }) => Some((song, 100, Screen::Replay)),
             _ => None,
         };
-        if let Some((i, screen)) = want {
-            if self.bank.get(i).is_some() && self.fe.screen() == screen {
+        if let Some((i, speed, screen)) = want {
+            if self.bank.get_at(i, speed).is_some() && self.fe.screen() == screen {
                 if let Some(c) = self.pending.take() {
                     self.command(c, host, head);
                     self.run_commands(host, head);
@@ -781,14 +783,17 @@ impl App {
 
     fn command(&mut self, c: Command, host: &mut dyn Host, head: [f32; 3]) {
         match c {
-            Command::StartSong { song, difficulty, no_fail } => {
+            Command::StartSong { song, difficulty, no_fail, speed_pct } => {
                 self.pending = None;
                 let is_tutorial = pulsefire_audio::song::CATALOGUE.get(song).is_some_and(|s| s.tutorial);
-                let Some(ready) = self.bank.get(if is_tutorial { songbank::PRACTICE } else { song }) else {
-                    // Not prepared yet (the player outran the worker): build it next and start later.
-                    self.bank.prioritise(if is_tutorial { songbank::PRACTICE } else { song });
+                let speed_pct = if is_tutorial { 100 } else { speed_pct };
+                let slot = if is_tutorial { songbank::PRACTICE } else { song };
+                let Some(ready) = self.bank.get_at(slot, speed_pct) else {
+                    // Not prepared yet (the player outran the worker, or a
+                    // practice tempo is built on demand): build it next and start later.
+                    self.bank.request(slot, speed_pct);
                     self.run = None;
-                    self.pending = Some(Command::StartSong { song, difficulty, no_fail });
+                    self.pending = Some(Command::StartSong { song, difficulty, no_fail, speed_pct });
                     return;
                 };
                 self.perf.reset_judgements();
@@ -1603,6 +1608,45 @@ mod tests {
         assert_eq!(rig.app.screen(), Screen::Playing);
         let after = &rig.app.run.as_ref().unwrap().play.score;
         assert!(after.perfect > sc.perfect, "play resumed");
+    }
+
+    #[test]
+    fn practice_tempo_builds_on_demand_plays_on_the_audio_clock_and_saves_nothing() {
+        let mut rig = Rig::new();
+        rig.press(pulsefire_game::Act::Play);
+        rig.press(pulsefire_game::Act::Tempo);
+        rig.press(pulsefire_game::Act::Tempo);
+        rig.press(pulsefire_game::Act::Start);
+        assert_eq!(rig.app.screen(), Screen::Playing);
+        // Not built yet: a pending start (loading ring) until the worker has it.
+        assert!(rig.app.run.is_none() && rig.app.pending.is_some());
+        let t0 = std::time::Instant::now();
+        while rig.app.run.is_none() {
+            assert!(t0.elapsed().as_secs() < 60, "practice build never arrived");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            rig.step(&[], None, false);
+        }
+        let (song, diff, full_bpm) = {
+            let r = rig.app.run.as_ref().unwrap();
+            assert_eq!(r.prep.speed_pct, 75);
+            (r.song, r.diff, rig.app.bank.get(r.song).unwrap().bpm)
+        };
+        assert!((rig.app.run.as_ref().unwrap().prep.bpm - 0.75 * full_bpm).abs() < 1e-9);
+        let before = rig.app.fe.profile.clone();
+        let mut frames = 0;
+        while rig.app.run.is_some() && frames < 90 * 300 {
+            let (shots, aim) = rig.bot();
+            rig.step(&shots, aim, false);
+            frames += 1;
+        }
+        assert_eq!(rig.app.screen(), Screen::Results, "song ended after {frames} frames");
+        let r = rig.app.fe.result().unwrap().0.clone();
+        assert_eq!(r.speed_pct, 75);
+        assert!(r.counts[0] > 20 && r.counts[3] == 0, "perfect play at 0.75x on the audio clock: {:?}", r.counts);
+        let id = rig.app.fe.songs[song].id;
+        assert!(!matches!(rig.app.fe.profile.record(id, diff), Some(rec) if rec.plays > 0), "no record from practice");
+        assert_eq!(rig.app.fe.profile.total_stars(), before.total_stars());
+        assert!(rig.host.replays.is_empty(), "no replay saved from practice");
     }
 
     #[test]
