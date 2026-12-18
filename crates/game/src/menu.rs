@@ -313,6 +313,14 @@ const INTRO_FRAME: [(f32, f32, f32, f32); 4] = [
 const STARS_ROW_Y: f32 = 0.12;
 const NPS_ROW_Y: f32 = 0.045;
 
+/// Song select: centres of the practice row (NO-FAIL, TEMPO, SECTION, PLAY)
+/// and the bottom row (BACK, AUTO, NEW AUDIO, REPLAY). The section best sits
+/// between them with at least 2 small glyph px above and below; the bottom
+/// row ends 0.01 inside the panel edge (-0.5).
+const PRACTICE_ROW_Y: f32 = -0.295;
+const BOTTOM_ROW_Y: f32 = -0.455;
+const SECTION_BEST_Y: f32 = PRACTICE_ROW_Y - 0.05 - 2.0 * ui::SMALL_PX;
+
 /// Results unlock rows: 3 rows of up to 36 characters (about 1.4 m at
 /// SMALL_PX) fit between the timing line and the offset button.
 const NEWS_ROWS: usize = 3;
@@ -1377,40 +1385,40 @@ impl FrontEnd {
             }
         }
         let nf_look = if self.no_fail { ButtonLook::Selected } else { ButtonLook::Normal };
-        l.button(Act::NoFail, Rect::new(-0.59, -0.305, 0.38, 0.1), "NO-FAIL", unlocked, nf_look);
+        l.button(Act::NoFail, Rect::new(-0.59, PRACTICE_ROW_Y, 0.38, 0.1), "NO-FAIL", unlocked, nf_look);
         // Practice tempo chip: TEMPO at full speed, X0.90 / X0.75 lit when slowed.
         let (tempo, tempo_look) = match self.speed_pct {
             100 => ("TEMPO".to_string(), ButtonLook::Normal),
             p => (speed_label(p), ButtonLook::Selected),
         };
-        l.button(Act::Tempo, Rect::new(-0.245, -0.305, 0.29, 0.1), tempo, unlocked && !s.tutorial, tempo_look);
+        l.button(Act::Tempo, Rect::new(-0.245, PRACTICE_ROW_Y, 0.29, 0.1), tempo, unlocked && !s.tutorial, tempo_look);
         // Section practice chip: SECTION for the whole song, else the looped section lit.
         let secs = self.sections(self.song);
         let (sec, sec_look) = match self.section.checked_sub(1).and_then(|i| secs.get(i)) {
             Some(x) => (x.label.clone(), ButtonLook::Selected),
             None => ("SECTION".to_string(), ButtonLook::Normal),
         };
-        l.button(Act::Section, Rect::new(0.10, -0.305, 0.38, 0.1), sec, unlocked && !secs.is_empty(), sec_look);
+        l.button(Act::Section, Rect::new(0.10, PRACTICE_ROW_Y, 0.38, 0.1), sec, unlocked && !secs.is_empty(), sec_look);
         // The chosen section's best full-tempo pass, dim under the chip (no
         // stars, no word: it must stay clear of LOOP on the right).
         if let Some((acc, fc)) = self.section.checked_sub(1).and_then(|i| secs.get(i)).and_then(|x| p.practice_best(s.id, self.difficulty, x.start_bar, x.bars)) {
             let fc = if fc { " FC" } else { "" };
-            l.label(format!("{}{fc}", pct(acc)), 0.10, -0.36, ui::SMALL_PX, Align::Centre, ui::DIM);
+            l.label(format!("{}{fc}", pct(acc)), 0.10, SECTION_BEST_Y, ui::SMALL_PX, Align::Centre, ui::DIM);
         }
         let can_play = unlocked && progress::difficulty_unlocked(p, s, self.difficulty);
         let play = if self.section > 0 { "LOOP" } else { "PLAY" };
-        l.button(Act::Start, Rect::new(0.545, -0.305, 0.47, 0.13), play, can_play, ButtonLook::Primary);
-        l.button(Act::Back, Rect::new(-0.62, -0.435, 0.26, 0.07), "BACK", true, ButtonLook::Normal);
+        l.button(Act::Start, Rect::new(0.545, PRACTICE_ROW_Y, 0.47, 0.12), play, can_play, ButtonLook::Primary);
+        l.button(Act::Back, Rect::new(-0.62, BOTTOM_ROW_Y, 0.26, 0.07), "BACK", true, ButtonLook::Normal);
         if self.route_prompt() {
-            l.label("NEW AUDIO", 0.0, -0.435 + 0.023, ui::SMALL_PX, Align::Centre, ui::WARN);
+            l.label("NEW AUDIO", 0.0, BOTTOM_ROW_Y + 0.023, ui::SMALL_PX, Align::Centre, ui::WARN);
         }
         if self.best_replay_saved() {
-            l.button(Act::WatchBest, Rect::new(0.58, -0.435, 0.34, 0.07), "REPLAY", true, ButtonLook::Normal);
+            l.button(Act::WatchBest, Rect::new(0.58, BOTTOM_ROW_Y, 0.34, 0.07), "REPLAY", true, ButtonLook::Normal);
         }
         // Autoplay: a flawless bot plays the chart (GAME_DESIGN §10); left of
         // NEW AUDIO, clear of the section best above REPLAY.
         if self.can_autoplay() {
-            l.button(Act::Autoplay, Rect::new(-0.32, -0.435, 0.20, 0.07), "AUTO", true, ButtonLook::Normal);
+            l.button(Act::Autoplay, Rect::new(-0.32, BOTTOM_ROW_Y, 0.20, 0.07), "AUTO", true, ButtonLook::Normal);
         }
         l
     }
@@ -2475,7 +2483,7 @@ mod tests {
         let id = d.fe.songs[song].id;
         let secs = d.fe.sections(song);
         assert!(secs.len() >= 2, "song {song} has sections");
-        let best = |d: &Driver| d.fe.layout().labels.iter().find(|l| l.text.contains('%') && (l.y + 0.36).abs() < 1e-6).map(|l| (l.text.clone(), l.colour));
+        let best = |d: &Driver| d.fe.layout().labels.iter().find(|l| l.text.contains('%') && (l.y - SECTION_BEST_Y).abs() < 1e-6).map(|l| (l.text.clone(), l.colour));
         d.fe.profile.record_practice(id, Difficulty::Normal, secs[1].start_bar, secs[1].bars, 9650, true);
         d.fe.dirty = true;
         d.frame(MenuInput::default());
@@ -2496,6 +2504,7 @@ mod tests {
         d.fe.dirty = true;
         d.frame(MenuInput::default());
         assert!(d.fe.route_prompt() && best(&d).is_some());
+        assert_section_best_spaced(d.fe.layout());
         d.fe.profile.record_practice(id, Difficulty::Normal, secs[1].start_bar, secs[1].bars, 10_000, true);
         d.fe.dirty = true;
         d.frame(MenuInput::default());
@@ -2779,6 +2788,31 @@ mod tests {
 
     fn overlap(a: (f32, f32, f32, f32), b: (f32, f32, f32, f32)) -> bool {
         a.0 < b.2 - 1e-4 && b.0 < a.2 - 1e-4 && a.1 < b.3 - 1e-4 && b.1 < a.3 - 1e-4
+    }
+
+    /// The section best keeps at least 2 small glyph px to the practice row
+    /// above and to everything below it that it shares columns with (review
+    /// claude-w5 17:00 #4: it sat 0.8 px under SECTION, 1 px over NEW AUDIO).
+    fn assert_section_best_spaced(l: &Layout<Act>) {
+        let min_gap = 2.0 * ui::SMALL_PX - 1e-4;
+        let best = label_box(l.labels.iter().find(|x| x.text.contains('%') && (x.y - SECTION_BEST_Y).abs() < 1e-6).expect("section best"));
+        let sec = rect_box(&l.buttons[l.find(Act::Section).unwrap()].rect);
+        assert!(sec.1 - best.3 >= min_gap, "SECTION to its best: {}", sec.1 - best.3);
+        let below = l.buttons.iter().filter(|b| b.rect.y < sec.1).map(|b| (b.text.clone(), rect_box(&b.rect)));
+        let below = below.chain(l.labels.iter().filter(|x| x.y < best.1).map(|x| (x.text.clone(), label_box(x))));
+        for (text, b) in below {
+            if b.0 < best.2 && best.0 < b.2 {
+                assert!(best.1 - b.3 >= min_gap, "section best to '{text}': {}", best.1 - b.3);
+            }
+        }
+        // The practice row (PLAY is the tallest) keeps the same gap to the
+        // grade and accuracy rows under the difficulty chips.
+        for b in l.buttons.iter().filter(|b| (b.rect.y - PRACTICE_ROW_Y).abs() < 1e-6) {
+            let r = rect_box(&b.rect);
+            for x in l.labels.iter().map(label_box).filter(|x| x.1 > r.3 && x.0 < r.2 && r.0 < x.2) {
+                assert!(x.1 - r.3 >= min_gap, "'{}' to the row above: {}", b.text, x.1 - r.3);
+            }
+        }
     }
 
     /// No two labels overlap, no label overlaps a button or a fill.
