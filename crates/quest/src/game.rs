@@ -15,7 +15,7 @@ use pulsefire_audio::SfxCmd;
 use pulsefire_core::chart::{Chart, Hand, NoteKind};
 use pulsefire_core::geom::{ray_sphere, Ray, Vec3};
 use pulsefire_core::judge::{Arena, HoldState, Input, InputKind, Judge, Judgement, Outcome, Part, Role, TargetState};
-use pulsefire_core::replay::Replay;
+use pulsefire_core::replay::{pose_at, HandSample, PoseSample, Replay};
 use pulsefire_core::score::ScoreState;
 
 use crate::math::{self, Quat, QUAT_ID};
@@ -116,6 +116,18 @@ const SWELL_SECS: f64 = 0.35;
 /// unit displacement, `tau` seconds later. Closed form, so the shell is in
 /// the same place at a given display time at 72, 90 or 120 Hz (this replaces
 /// the 1 ms substep integrator GAME_DESIGN §8 suggests: exact, not stepped).
+/// Replay pose track cadence (both hands per sample).
+pub const POSE_INTERVAL_SECS: f64 = 0.02;
+
+/// Hands to draw while watching a replay at `frame`: the recorded track,
+/// interpolated; `None` when the replay has no track (older files).
+pub fn ghost_hands(track: &[PoseSample], frame: i64, rate: u32) -> Option<[HandPose; 2]> {
+    if track.is_empty() {
+        return None;
+    }
+    Some(pose_at(track, frame, rate).map(|h| h.map_or(HandPose::default(), |s| HandPose { pos: a(s.pos), rot: s.rot, valid: true })))
+}
+
 pub fn spring_release(tau: f32) -> f32 {
     // Long settled (also covers "never kicked": t - f64::MIN is infinite).
     if !(0.0..1.0).contains(&tau) {
@@ -297,7 +309,7 @@ impl Play {
 
     /// A run in a given arena (head position, seated grid, note speed).
     pub fn with_arena(chart: &Chart, rate: u32, arena: Arena) -> Play {
-        Play {
+        let mut p = Play {
             judge: Judge::new(chart, rate, arena),
             view: View::default(),
             last_err: None,
@@ -319,7 +331,21 @@ impl Play {
             milestone_key: SfxCmd::milestone_key(&chart.song),
             rate,
             title: chart.title.clone(),
-        }
+        };
+        // Pose track for the whole song plus count-in and tail, allocated
+        // now so recording never reallocates on the XR thread.
+        let secs = p.judge.last_frame().max(0) as f64 / f64::from(rate) + 15.0;
+        p.replay.poses.reserve((secs / POSE_INTERVAL_SECS) as usize);
+        p
+    }
+
+    /// Record both hands for the replay's ghost blasters (at most one
+    /// sample per `POSE_INTERVAL_SECS`). `frame` is the song frame being
+    /// drawn, so watching shows the hands where the player saw them.
+    pub fn record_pose(&mut self, frame: i64, hands: &[HandPose; 2]) {
+        let interval = (f64::from(self.rate) * POSE_INTERVAL_SECS) as i64;
+        let s = [0, 1].map(|h| hands[h].valid.then(|| HandSample { pos: v(hands[h].pos), rot: hands[h].rot }));
+        self.replay.record_pose(frame, s, interval);
     }
 
     /// No-Fail modifier for the score and the replay header.

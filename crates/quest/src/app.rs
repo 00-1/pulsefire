@@ -164,7 +164,14 @@ struct Running {
     /// Staged tutorial: `play` is the current attempt over the practice track.
     tutorial: Option<Tutorial>,
     /// Watching a replay: recorded inputs and the next one to feed.
-    watch: Option<(Arc<[pulsefire_core::judge::Input]>, usize)>,
+    watch: Option<Watch>,
+}
+
+struct Watch {
+    inputs: Arc<[pulsefire_core::judge::Input]>,
+    next: usize,
+    /// Recorded hand poses (ghost blasters); empty for older replays.
+    poses: Arc<[pulsefire_core::replay::PoseSample]>,
 }
 
 /// Calibration step 3: eight Pulse targets judged like a song with the
@@ -378,11 +385,11 @@ impl App {
             if let (Some(anc), None, true) = (clock, r.paused_frame, self.fe.screen() == screen) {
                 let now = anc.song_frame(input.now_ns) - input_off;
                 r.last_frame = now;
-                if let Some((inputs, next)) = &mut r.watch {
+                if let Some(w) = &mut r.watch {
                     // Recorded inputs hold corrected frames: feed each once the clock reaches it.
-                    while let Some(i) = inputs.get(*next).filter(|i| i.frame <= now) {
+                    while let Some(i) = w.inputs.get(w.next).filter(|i| i.frame <= now) {
                         r.play.feed(*i, input.t, &mut self.cues);
-                        *next += 1;
+                        w.next += 1;
                     }
                 } else {
                     for s in input.shots {
@@ -392,6 +399,7 @@ impl App {
                     }
                     let releases = input.releases.map(|r| r.map(|ns| anc.song_frame(ns) - input_off));
                     r.play.hold_input(now, input.held, &input.hands, releases);
+                    r.play.record_pose(anc.song_frame(input.display_ns) - visual_off, &input.hands);
                 }
                 r.play.update(now, input.t, &mut self.cues);
                 for o in r.play.outcomes().iter().filter(|_| r.watch.is_none()) {
@@ -536,7 +544,9 @@ impl App {
                     (None, None) => r.last_frame,
                 };
                 let beat = r.prep.tempo.beat_at_seconds(frame as f64 / f64::from(self.rate));
-                r.play.build_scene(frame, input.t, beat, &input.hands, scene);
+                // Watching: the recorded hands (ghost blasters) when the replay has them.
+                let ghost = r.watch.as_ref().and_then(|w| game::ghost_hands(&w.poses, frame, self.rate));
+                r.play.build_scene(frame, input.t, beat, ghost.as_ref().unwrap_or(&input.hands), scene);
                 if r.watch.is_some() {
                     // Replay marker above the score, slow blink.
                     let h = r.play.judge.arena.head;
@@ -805,7 +815,7 @@ impl App {
                         end_t: None,
                         last_note,
                         tutorial: None,
-                        watch: Some((lr.replay.inputs.clone().into(), 0)),
+                        watch: Some(Watch { inputs: lr.replay.inputs.clone().into(), next: 0, poses: lr.replay.poses.clone().into() }),
                     });
                 }
             }
@@ -979,6 +989,8 @@ mod tests {
         buf: Vec<f32>,
         /// Triggers held this frame (bot holds).
         held: [bool; 2],
+        /// Where both tracked hands are (stage space).
+        hand_pos: [f32; 3],
     }
 
     impl Rig {
@@ -1002,6 +1014,7 @@ mod tests {
                 t_ns: 1_000_000_000,
                 buf: vec![0.0; 2 * 533],
                 held: [false; 2],
+                hand_pos: [0.2, 1.3, -0.3],
             }
         }
 
@@ -1014,7 +1027,7 @@ mod tests {
                 (Anchor { epoch: 1, frame: presented, ns: self.t_ns, origin: o.origin, rate: RATE }, o.gen)
             });
             let dir = aim.unwrap_or([0.0, 0.0, -1.0]);
-            let hand = HandPose { pos: [0.2, 1.3, -0.3], rot: math::quat_look(dir), valid: true };
+            let hand = HandPose { pos: self.hand_pos, rot: math::quat_look(dir), valid: true };
             let input = Input {
                 t: self.t_ns as f64 / 1e9,
                 now_ns: self.t_ns,
@@ -1450,6 +1463,8 @@ mod tests {
                     rig.held = [false; 2];
                 }
             }
+            // Hands sway left and right (recorded for the ghost blasters).
+            rig.hand_pos = [0.2 + 0.1 * (frames as f32 * 0.05).sin(), 1.3, -0.3];
             rig.step(&shots, aim, false);
             frames += 1;
         }
@@ -1466,6 +1481,11 @@ mod tests {
         let chart = rig.app.last_run.as_ref().unwrap().prep.chart(diff).clone();
         let (score, _) = saved.play_back(&chart).expect("replay matches its chart");
         assert_eq!(score.score, played.score, "saved replay plays back to the result");
+        // Pose track: both hands about every 20 ms (every other 533-frame step), sorted, swaying.
+        assert!(saved.poses.len() as i64 > i64::from(frames) / 2 - 30, "{} poses for {frames} frames", saved.poses.len());
+        assert!(saved.poses.windows(2).all(|w| (960..=1600).contains(&(w[1].frame - w[0].frame))));
+        let xs: Vec<f32> = saved.poses.iter().map(|p| p.hands[0].expect("tracked").pos.x).collect();
+        assert!(xs.iter().all(|x| (0.099..=0.301).contains(x)) && xs.iter().any(|x| *x < 0.15) && xs.iter().any(|x| *x > 0.25));
 
         // Watch it: same outcomes on the live audio clock, no profile change.
         rig.press(pulsefire_game::Act::WatchReplay);
@@ -1473,14 +1493,25 @@ mod tests {
         let mut watched = None;
         rig.host.cues.clear();
         frames = 0;
+        // The viewer's own hands are elsewhere: the blasters drawn are the recorded ones.
+        rig.hand_pos = [3.0, 3.0, 3.0];
+        let mut ghosts = 0;
         while rig.app.run.is_some() && frames < 90 * 240 {
             rig.held = [false; 2];
             rig.step(&[], None, false);
             frames += 1;
             if let Some(r) = rig.app.run.as_ref() {
                 watched = Some(r.play.score.clone());
+                let bodies: Vec<[f32; 4]> = rig.scene.lists[MeshId::Cube as usize].iter().filter(|i| i.scale[..3] == [0.035, 0.05, 0.14]).map(|i| i.pos).collect();
+                assert!(bodies.iter().all(|p| p[0] < 1.0), "viewer's hands are not drawn: {bodies:?}");
+                if r.last_frame > 0 && frames % 50 == 0 {
+                    assert_eq!(bodies.len(), 2, "two ghost blasters at frame {}", r.last_frame);
+                    assert!(bodies.iter().all(|p| (p[0] - 0.2).abs() < 0.2 && (p[1] - 1.3).abs() < 0.1), "{bodies:?}");
+                    ghosts += 1;
+                }
             }
         }
+        assert!(ghosts > 20, "{ghosts}");
         assert_eq!(rig.app.screen(), Screen::Results, "replay ended after {frames} frames");
         let w = RunResult::from_score(song, diff, played.chart_hash, &watched.expect("replay ran"), RATE);
         assert_eq!((w.score, w.acc_bp, w.counts, w.max_combo, w.grade), (played.score, played.acc_bp, played.counts, played.max_combo, played.grade));
@@ -1493,7 +1524,7 @@ mod tests {
         for _ in 0..90 * 3 {
             rig.step(&[], None, false);
         }
-        assert!(rig.app.run.as_ref().is_some_and(|r| r.watch.as_ref().is_some_and(|w| w.1 > 0)), "inputs fed");
+        assert!(rig.app.run.as_ref().is_some_and(|r| r.watch.as_ref().is_some_and(|w| w.next > 0)), "inputs fed");
         let shot = Shot { hand: 0, pose: HandPose { pos: [0.0, 1.3, -0.3], rot: math::QUAT_ID, valid: true }, mono_ns: rig.t_ns };
         rig.step(&[shot], None, false);
         assert_eq!(rig.app.screen(), Screen::Results);
@@ -1521,7 +1552,7 @@ mod tests {
             }
         }
         let r = rig.app.run.as_ref().expect("watching the saved best");
-        assert!(r.watch.as_ref().is_some_and(|w| w.1 > 0) && r.play.score.perfect > 0, "{:?}", r.play.score);
+        assert!(r.watch.as_ref().is_some_and(|w| w.next > 0) && r.play.score.perfect > 0, "{:?}", r.play.score);
         rig.app.pause(&mut rig.host);
         assert_eq!(rig.app.screen(), Screen::SongSelect, "menu button stops the replay");
         assert!(rig.app.run.is_none());
