@@ -89,6 +89,9 @@ pub trait Host {
     /// Request a display refresh rate (the host picks the nearest supported
     /// rate at or below it).
     fn refresh_rate(&mut self, _hz: f32) {}
+    /// Write a best-run replay (`profile::replay_file` name, relative to
+    /// the data dir) atomically, off the frame thread.
+    fn save_replay(&mut self, _name: &str, _bytes: Vec<u8>) {}
 }
 
 /// Performance HUD panel above the left controller (GAME_DESIGN §10).
@@ -142,6 +145,15 @@ struct Running {
     last_note: i64,
     /// Staged tutorial: `play` is the current attempt over the practice track.
     tutorial: Option<Tutorial>,
+    /// Watching a replay: recorded inputs and the next one to feed.
+    watch: Option<(Arc<[pulsefire_core::judge::Input]>, usize)>,
+}
+
+/// The latest finished run, kept for Watch Replay on the results screen.
+struct LastRun {
+    diff: Difficulty,
+    prep: Arc<Prepared>,
+    replay: pulsefire_core::replay::Replay,
 }
 
 pub struct App {
@@ -149,6 +161,7 @@ pub struct App {
     bank: SongBank,
     rate: u32,
     run: Option<Running>,
+    last_run: Option<LastRun>,
     preview: Option<(u32, Arc<Prepared>)>,
     cal_gen: Option<u32>,
     cal_keep: Vec<Arc<[pulsefire_audio::mixer::FrameEvent]>>,
@@ -174,6 +187,7 @@ impl App {
             bank,
             rate,
             run: None,
+            last_run: None,
             preview: None,
             cal_gen: None,
             cal_keep: Vec::new(),
@@ -219,6 +233,11 @@ impl App {
 
     /// Host: focus lost or the Android activity paused.
     pub fn pause(&mut self, host: &mut dyn Host) {
+        if self.fe.screen() == Screen::Replay {
+            self.fe.stop_replay(&mut self.cmds);
+            self.run_commands(host, [0.0, 1.6, 0.0]);
+            return;
+        }
         if self.fe.screen() != Screen::Playing {
             return;
         }
@@ -234,7 +253,7 @@ impl App {
 
     pub fn frame(&mut self, input: &Input, host: &mut dyn Host, scene: &mut Scene) {
         self.bank.poll();
-        if input.menu && self.fe.screen() == Screen::Playing {
+        if input.menu && matches!(self.fe.screen(), Screen::Playing | Screen::Replay) {
             self.pause(host);
         }
 
@@ -270,20 +289,30 @@ impl App {
         let input_off = self.ms_frames(settings.get(Key::InputOffset));
         let visual_off = self.ms_frames(settings.get(Key::VisualOffset));
         let mut finished = None;
+        let mut watch_done = false;
         if let Some(r) = &mut self.run {
             let clock = input.clock.filter(|(_, g)| *g == r.gen).map(|(a, _)| a);
-            if let (Some(anc), None, Screen::Playing) = (clock, r.paused_frame, self.fe.screen()) {
-                for s in input.shots {
-                    let hand = if s.hand == 0 { Hand::Left } else { Hand::Right };
-                    let frame = anc.song_frame(s.mono_ns) - input_off;
-                    r.play.shoot(frame, hand, s.pose, input.t, &mut self.cues);
-                }
+            let screen = if r.watch.is_some() { Screen::Replay } else { Screen::Playing };
+            if let (Some(anc), None, true) = (clock, r.paused_frame, self.fe.screen() == screen) {
                 let now = anc.song_frame(input.now_ns) - input_off;
                 r.last_frame = now;
-                let releases = input.releases.map(|r| r.map(|ns| anc.song_frame(ns) - input_off));
-                r.play.hold_input(now, input.held, &input.hands, releases);
+                if let Some((inputs, next)) = &mut r.watch {
+                    // Recorded inputs hold corrected frames: feed each once the clock reaches it.
+                    while let Some(i) = inputs.get(*next).filter(|i| i.frame <= now) {
+                        r.play.feed(*i, input.t, &mut self.cues);
+                        *next += 1;
+                    }
+                } else {
+                    for s in input.shots {
+                        let hand = if s.hand == 0 { Hand::Left } else { Hand::Right };
+                        let frame = anc.song_frame(s.mono_ns) - input_off;
+                        r.play.shoot(frame, hand, s.pose, input.t, &mut self.cues);
+                    }
+                    let releases = input.releases.map(|r| r.map(|ns| anc.song_frame(ns) - input_off));
+                    r.play.hold_input(now, input.held, &input.hands, releases);
+                }
                 r.play.update(now, input.t, &mut self.cues);
-                for o in r.play.outcomes() {
+                for o in r.play.outcomes().iter().filter(|_| r.watch.is_none()) {
                     let hit = matches!(o.judgement, Judgement::Perfect | Judgement::Great | Judgement::Good);
                     if hit && matches!(o.part, Part::Note | Part::TwinHalf | Part::Pip(_)) {
                         self.perf.judgement(o.error as f32 * 1000.0 / self.rate as f32);
@@ -329,18 +358,40 @@ impl App {
                     }
                 }
             }
-            if r.end_t.is_some_and(|e| input.t >= e) {
+            if r.end_t.is_some_and(|e| input.t >= e) && r.watch.is_some() {
+                watch_done = true;
+            } else if r.end_t.is_some_and(|e| input.t >= e) {
                 let chart = r.prep.chart(r.diff);
                 let h = chart.hash();
                 let hash = u64::from_le_bytes([h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7]]);
                 finished = Some(RunResult::from_score(r.song, r.diff, hash, &r.play.score, self.rate));
             }
         }
-        if let Some(result) = finished {
+        if watch_done {
             self.run = None;
             host.post(Request { events: None, start: 0, playing: false, loop_from: None });
             host.lowpass(20_000.0, 300.0);
+            self.fe.replay_finished(&mut self.cmds);
+            self.run_commands(host, input.head);
+        }
+        if let Some(result) = finished {
+            let r = self.run.take().expect("finished run");
+            host.post(Request { events: None, start: 0, playing: false, loop_from: None });
+            host.lowpass(20_000.0, 300.0);
+            let song_id = self.fe.songs[r.song].id;
             self.fe.song_finished(result, &mut self.cmds);
+            // Keep the run for Watch Replay; the best run per chart goes to disk.
+            self.last_run = None;
+            if r.tutorial.is_none() {
+                let mut replay = r.play.replay;
+                replay.header.input_offset_ms = settings.get(Key::InputOffset);
+                replay.header.visual_offset_ms = settings.get(Key::VisualOffset);
+                if self.fe.result().is_some_and(|(_, p)| p.new_best) {
+                    host.save_replay(&pulsefire_game::profile::replay_file(song_id, r.diff), replay.to_bytes());
+                }
+                self.last_run = Some(LastRun { diff: r.diff, prep: r.prep, replay });
+            }
+            self.fe.set_replay_available(self.last_run.is_some());
             self.run_commands(host, input.head);
         }
 
@@ -370,6 +421,19 @@ impl App {
                 };
                 let beat = r.prep.tempo.beat_at_seconds(frame as f64 / f64::from(self.rate));
                 r.play.build_scene(frame, input.t, beat, &input.hands, scene);
+                if r.watch.is_some() {
+                    // Replay marker above the score, slow blink.
+                    let h = r.play.judge.arena.head;
+                    let pose = PanelPose { centre: Vec3 { x: h.x, y: h.y - 0.2, z: h.z - 5.0 }, yaw: 0.0 };
+                    let lit = 0.55 + 0.45 * (input.t * 2.0 * std::f64::consts::PI * 0.5).cos().abs() as f32;
+                    let c = gui::ACCENT;
+                    let lab = Label { text: "REPLAY".into(), x: 0.0, y: 0.0, px: 0.02, align: Align::Centre, colour: [c[0] * lit, c[1] * lit, c[2] * lit], scale: 1.0 };
+                    self.quads.clear();
+                    gui::text_quads(&pose, &lab, 0.0, &mut self.quads);
+                    for q in &self.quads {
+                        scene.push(MeshId::Cube, q.pos, q.size, q.rot, q.colour);
+                    }
+                }
                 if let (Some(tut), Screen::Playing) = (&r.tutorial, self.fe.screen()) {
                     self.quads.clear();
                     tut.overlay(r.play.judge.arena.head, 0.0, input.t, &mut self.quads);
@@ -506,6 +570,7 @@ impl App {
                     end_t: None,
                     last_note,
                     tutorial: tut,
+                    watch: None,
                 });
             }
             Command::Resume => {
@@ -517,6 +582,36 @@ impl App {
                         r.last_frame = start;
                     }
                 }
+            }
+            Command::WatchReplay => {
+                if let Some(lr) = &self.last_run {
+                    let mut play = Play::with_arena(lr.prep.chart(lr.diff), self.rate, lr.replay.arena());
+                    play.view = view_of(&self.fe.profile);
+                    play.set_no_fail(lr.replay.header.flags & pulsefire_core::replay::FLAG_NO_FAIL != 0);
+                    let last_note = play.judge.last_frame();
+                    let start = -COUNT_IN_BEATS * lr.prep.beat_frames(self.rate);
+                    let gen = host.post(Request { events: Some(lr.prep.events.clone()), start, playing: true, loop_from: None });
+                    host.lowpass(20_000.0, 100.0);
+                    self.preview = None;
+                    self.run = Some(Running {
+                        song: self.fe.result().map_or(0, |(r, _)| r.song),
+                        diff: lr.diff,
+                        prep: lr.prep.clone(),
+                        play,
+                        gen,
+                        last_frame: start,
+                        paused_frame: None,
+                        end_t: None,
+                        last_note,
+                        tutorial: None,
+                        watch: Some((lr.replay.inputs.clone().into(), 0)),
+                    });
+                }
+            }
+            Command::StopReplay => {
+                self.run = None;
+                host.post(Request { events: None, start: 0, playing: false, loop_from: None });
+                host.lowpass(20_000.0, 100.0);
             }
             Command::QuitSong => {
                 self.run = None;
@@ -622,6 +717,7 @@ mod tests {
         deck: Deck,
         cues: Vec<Cue>,
         saves: usize,
+        replays: Vec<(String, Vec<u8>)>,
     }
 
     impl Host for TestHost {
@@ -636,6 +732,9 @@ mod tests {
         }
         fn volumes(&mut self, _m: f32, _s: f32) {}
         fn lowpass(&mut self, _hz: f32, _ms: f32) {}
+        fn save_replay(&mut self, name: &str, bytes: Vec<u8>) {
+            self.replays.push((name.to_string(), bytes));
+        }
     }
 
     const RATE: u32 = 48_000;
@@ -657,7 +756,7 @@ mod tests {
             let deck = Deck::new(Mixer::new(RATE, Arc::new(SfxQueue::new())), transport.clone());
             Rig {
                 app: App::new(Profile::default(), RATE),
-                host: TestHost { transport, deck, cues: Vec::new(), saves: 0 },
+                host: TestHost { transport, deck, cues: Vec::new(), saves: 0, replays: Vec::new() },
                 scene: Scene::default(),
                 t_ns: 1_000_000_000,
                 buf: vec![0.0; 2 * 533],
@@ -909,6 +1008,85 @@ mod tests {
         }
         let r = rig.app.run.as_ref().unwrap();
         assert!(r.play.score.perfect > 5 && r.play.score.miss == 0, "{:?}", r.play.score);
+    }
+
+    #[test]
+    fn best_run_saves_its_replay_and_watch_replay_reproduces_the_score() {
+        use pulsefire_core::replay::Replay;
+        let mut rig = Rig::new();
+        rig.press(pulsefire_game::Act::Play);
+        rig.press(pulsefire_game::Act::Start);
+        assert_eq!(rig.app.screen(), Screen::Playing);
+        let (song, diff) = { let r = rig.app.run.as_ref().unwrap(); (r.song, r.diff) };
+        // An imperfect player: every fifth frame with a due note is missed.
+        let mut frames = 0;
+        let mut due = 0;
+        while rig.app.run.is_some() && frames < 90 * 240 {
+            let (mut shots, aim) = rig.bot();
+            if !shots.is_empty() {
+                due += 1;
+                if due % 5 == 0 {
+                    shots.clear();
+                    rig.held = [false; 2];
+                }
+            }
+            rig.step(&shots, aim, false);
+            frames += 1;
+        }
+        assert_eq!(rig.app.screen(), Screen::Results, "song ended after {frames} frames");
+        let played = rig.app.fe.result().unwrap().0.clone();
+        assert!(played.counts[0] > 20 && played.counts[3] > 3, "mixed run: {:?}", played.counts);
+
+        // New best: one replay on disk under the chart's name; it plays back to the same score.
+        let id = rig.app.fe.songs[song].id;
+        assert_eq!(rig.host.replays.len(), 1);
+        let (name, bytes) = &rig.host.replays[0];
+        assert_eq!(*name, pulsefire_game::profile::replay_file(id, diff));
+        let saved = Replay::from_bytes(bytes).expect("replay parses");
+        let chart = rig.app.last_run.as_ref().unwrap().prep.chart(diff).clone();
+        let (score, _) = saved.play_back(&chart).expect("replay matches its chart");
+        assert_eq!(score.score, played.score, "saved replay plays back to the result");
+
+        // Watch it: same outcomes on the live audio clock, no profile change.
+        rig.press(pulsefire_game::Act::WatchReplay);
+        assert_eq!(rig.app.screen(), Screen::Replay);
+        let mut watched = None;
+        rig.host.cues.clear();
+        frames = 0;
+        while rig.app.run.is_some() && frames < 90 * 240 {
+            rig.held = [false; 2];
+            rig.step(&[], None, false);
+            frames += 1;
+            if let Some(r) = rig.app.run.as_ref() {
+                watched = Some(r.play.score.clone());
+            }
+        }
+        assert_eq!(rig.app.screen(), Screen::Results, "replay ended after {frames} frames");
+        let w = RunResult::from_score(song, diff, played.chart_hash, &watched.expect("replay ran"), RATE);
+        assert_eq!((w.score, w.acc_bp, w.counts, w.max_combo, w.grade), (played.score, played.acc_bp, played.counts, played.max_combo, played.grade));
+        assert!(rig.host.cues.iter().any(|c| matches!(c, Cue::Sfx(s) if s.sfx == Sfx::Shot)), "replayed shots click");
+        assert_eq!(rig.app.fe.profile.record(id, diff).unwrap().plays, 1, "watching does not count as a play");
+        assert_eq!(rig.host.replays.len(), 1);
+
+        // A trigger cuts a replay short.
+        rig.press(pulsefire_game::Act::WatchReplay);
+        for _ in 0..90 * 3 {
+            rig.step(&[], None, false);
+        }
+        assert!(rig.app.run.as_ref().is_some_and(|r| r.watch.as_ref().is_some_and(|w| w.1 > 0)), "inputs fed");
+        let shot = Shot { hand: 0, pose: HandPose { pos: [0.0, 1.3, -0.3], rot: math::QUAT_ID, valid: true }, mono_ns: rig.t_ns };
+        rig.step(&[shot], None, false);
+        assert_eq!(rig.app.screen(), Screen::Results);
+        assert!(rig.app.run.is_none());
+
+        // A worse run is not saved over the best one.
+        rig.press(pulsefire_game::Act::Retry);
+        for _ in 0..90 * 2 {
+            rig.step(&[], None, false);
+        }
+        rig.app.pause(&mut rig.host);
+        rig.press(pulsefire_game::Act::QuitSong);
+        assert_eq!(rig.host.replays.len(), 1);
     }
 
     #[test]

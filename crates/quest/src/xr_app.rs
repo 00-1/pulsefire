@@ -684,6 +684,34 @@ impl Host for XrHost<'_> {
             }
         });
     }
+    fn save_replay(&mut self, name: &str, bytes: Vec<u8>) {
+        // Newest replay per file wins whatever order the workers run in.
+        static LATEST: std::sync::Mutex<Vec<(String, u64)>> = std::sync::Mutex::new(Vec::new());
+        static TICKETS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let ticket = TICKETS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        {
+            let mut l = LATEST.lock().unwrap_or_else(|e| e.into_inner());
+            match l.iter_mut().find(|(n, _)| n == name) {
+                Some(e) => e.1 = ticket,
+                None => l.push((name.to_string(), ticket)),
+            }
+        }
+        let (name, path) = (name.to_string(), self.profile_path.with_file_name(name));
+        std::thread::spawn(move || {
+            // WRITING spans the write so a stale worker cannot land after a
+            // newer one; LATEST is only held briefly (the XR thread takes it).
+            static WRITING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+            let _w = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+            let stale = LATEST.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|(n, t)| *n == name && *t != ticket);
+            if stale {
+                return;
+            }
+            match pulsefire_game::profile::write_atomic(&path, &bytes) {
+                Ok(()) => log::info!("replay saved: {name} ({} bytes)", bytes.len()),
+                Err(e) => log::error!("replay save failed: {name}: {e}"),
+            }
+        });
+    }
     fn volumes(&mut self, music: f32, sfx: f32) {
         if let Some(a) = self.audio {
             a.controls().set_music_volume(music);

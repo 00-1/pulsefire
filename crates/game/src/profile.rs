@@ -357,16 +357,33 @@ pub fn load(path: &Path) -> (Profile, LoadNote) {
 
 /// Atomic save: write `<path>.tmp`, fsync, rename over `path`.
 pub fn save(path: &Path, p: &Profile) -> std::io::Result<()> {
+    write_atomic(path, p.to_text().as_bytes())
+}
+
+/// Write `bytes` to `<path>.tmp`, fsync, rename over `path` (creating
+/// parent directories). A crash leaves either the old file or the new one.
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
     let tmp = path.with_extension("tmp");
     {
         let mut f = std::fs::File::create(&tmp)?;
-        f.write_all(p.to_text().as_bytes())?;
+        f.write_all(bytes)?;
         f.sync_all()?;
     }
     std::fs::rename(&tmp, path)
+}
+
+/// File name of the best-run replay for a chart, relative to the data dir.
+pub fn replay_file(song_id: &str, d: Difficulty) -> String {
+    let d = match d {
+        Difficulty::Easy => "easy",
+        Difficulty::Normal => "normal",
+        Difficulty::Hard => "hard",
+        Difficulty::Expert => "expert",
+    };
+    format!("replays/{song_id}-{d}.pfr")
 }
 
 #[cfg(test)]

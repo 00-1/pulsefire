@@ -369,6 +369,41 @@ impl Play {
         self.tracers.push(Tracer { from: pose.pos, to, t0: t, colour: self.view.tracer.unwrap_or(hand_colour(hand)) });
     }
 
+    /// Replay playback: hand one recorded input to the judge unchanged, so
+    /// the run's outcomes and score come out bit for bit. Presses also click
+    /// and draw a tracer like a live shot (no haptics: nobody is holding the
+    /// trigger). Feed each input once the song clock reaches its frame, then
+    /// call `update`; no `shoot` or `hold_input` for a replayed run.
+    pub fn feed(&mut self, input: Input, t: f64, cues: &mut Vec<Cue>) {
+        let h = input.hand as usize;
+        match input.kind {
+            InputKind::Press => {
+                self.was_held[h] = true;
+                self.last_press[h] = input.frame;
+                let pan = if input.hand == Hand::Left { -0.5 } else { 0.5 };
+                cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Shot, pan, gain: 0.55, variant: input.frame as u32 }));
+                let ray = Ray { origin: input.ray.origin, dir: input.ray.dir.norm() };
+                let mut end = 40.0f32;
+                for i in self.judge.visible_range(input.frame) {
+                    if self.judge.state(i) == TargetState::Pending {
+                        let tg = self.judge.targets()[i];
+                        if let Some(d) = ray_sphere(ray, self.judge.position(&tg, input.frame), self.judge.radius) {
+                            end = end.min(d);
+                        }
+                    }
+                }
+                if self.tracers.len() >= 16 {
+                    self.tracers.remove(0);
+                }
+                let to = ray.origin + ray.dir * end;
+                self.tracers.push(Tracer { from: a(ray.origin), to: a(to), t0: t, colour: hand_colour(input.hand) });
+            }
+            InputKind::Release => self.was_held[h] = false,
+            InputKind::Aim => {}
+        }
+        self.pending.push(input);
+    }
+
     /// Per-frame hold input: trigger state, release edges (song frames, when
     /// the runtime reported one) and current aim of each hand. Aim samples
     /// and releases without an edge time are stamped `late_grace` before

@@ -24,6 +24,8 @@ pub enum Screen {
     Results,
     /// Audio and visual offset calibration (only if the host enables it).
     Calibrate,
+    /// Watching the finished run's replay; any trigger or button returns to Results.
+    Replay,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,6 +54,8 @@ pub enum Act {
     CalRetry,
     CalSkip,
     CalDone,
+    WatchReplay,
+    StopReplay,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -77,6 +81,10 @@ pub enum Command {
     Feedback { hand: Option<Hand>, kind: Feedback },
     /// Calibration stream control (see `calib`).
     Calibration(CalCommand),
+    /// Play the finished run's replay (host feeds its inputs through a fresh run).
+    WatchReplay,
+    /// Stop the replay (the player cut it short).
+    StopReplay,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -130,6 +138,8 @@ pub struct FrontEnd {
     visible_keys: Vec<Key>,
     calibration_enabled: bool,
     cal: Option<Calibration>,
+    /// The host holds a replay of the run on the results screen.
+    replay_ready: bool,
     rate: u32,
     t: f64,
 }
@@ -189,6 +199,7 @@ impl FrontEnd {
             visible_keys: Key::ALL.to_vec(),
             calibration_enabled: false,
             cal: None,
+            replay_ready: false,
             rate: 48_000,
             t: 0.0,
         }
@@ -206,6 +217,25 @@ impl FrontEnd {
         self.calibration_enabled = on;
         self.rate = audio_rate;
         self.dirty = true;
+    }
+
+    /// Host: whether a replay of the run on the results screen can be
+    /// watched (shows REPLAY). Call after `song_finished`.
+    pub fn set_replay_available(&mut self, on: bool) {
+        self.replay_ready = on;
+        self.dirty = true;
+    }
+
+    /// Host: menu button or focus loss during a replay; back to the results.
+    pub fn stop_replay(&mut self, cmds: &mut Vec<Command>) {
+        self.activate_quiet(Act::StopReplay, cmds);
+    }
+
+    /// Host: the replay reached its end; back to the results.
+    pub fn replay_finished(&mut self, cmds: &mut Vec<Command>) {
+        if self.screen == Screen::Replay {
+            self.go(Screen::Results, cmds);
+        }
     }
 
     /// True while trigger edges should go to `calibration_tap`.
@@ -301,6 +331,7 @@ impl FrontEnd {
         self.result = Some((r, prog));
         self.results_t0 = self.t;
         self.offset_applied = false;
+        self.replay_ready = false;
         cmds.push(Command::SaveProfile);
         self.go(Screen::Results, cmds);
     }
@@ -309,6 +340,14 @@ impl FrontEnd {
         self.t = t;
         if self.screen == Screen::Playing {
             self.pointer = [None; 2];
+            return;
+        }
+        if self.screen == Screen::Replay {
+            self.pointer = [None; 2];
+            if input.trigger_down.contains(&true) || input.confirm || input.back {
+                let hand = input.trigger_down.iter().position(|d| *d).map(hand_of);
+                self.activate(Act::StopReplay, hand, cmds);
+            }
             return;
         }
         let dyaw = (yaw - self.pose.yaw + core::f32::consts::PI).rem_euclid(core::f32::consts::TAU) - core::f32::consts::PI;
@@ -411,6 +450,7 @@ impl FrontEnd {
                 Screen::Paused => Some(Act::Resume),
                 Screen::Results => Some(Act::ToSongSelect),
                 Screen::Calibrate => Some(Act::Back),
+                Screen::Replay => Some(Act::StopReplay),
                 Screen::Title | Screen::Playing => None,
             };
             if let Some(a) = act {
@@ -589,6 +629,18 @@ impl FrontEnd {
                 }
             }
             Act::CalDone => self.activate_quiet(Act::Back, cmds),
+            Act::WatchReplay => {
+                if self.replay_ready && self.screen == Screen::Results {
+                    cmds.push(Command::WatchReplay);
+                    self.go(Screen::Replay, cmds);
+                }
+            }
+            Act::StopReplay => {
+                if self.screen == Screen::Replay {
+                    cmds.push(Command::StopReplay);
+                    self.go(Screen::Results, cmds);
+                }
+            }
             Act::Dec(k) => self.change_setting(k, -1, cmds),
             Act::Inc(k) => self.change_setting(k, 1, cmds),
             Act::Toggle(k) => self.change_setting(k, 0, cmds),
@@ -605,7 +657,7 @@ impl FrontEnd {
             Screen::Paused => self.pause_layout(),
             Screen::Results => self.results_layout(),
             Screen::Calibrate => self.calibrate_layout(),
-            Screen::Playing => Layout::new(0.0, 0.0),
+            Screen::Playing | Screen::Replay => Layout::new(0.0, 0.0),
         }
     }
 
@@ -781,8 +833,14 @@ impl FrontEnd {
             };
             l.button(Act::ApplyOffset, Rect::new(0.0, -0.40, 1.24, 0.07), text, !self.offset_applied, ButtonLook::Normal);
         }
-        l.button(Act::Retry, Rect::new(-0.33, -0.51, 0.6, 0.1), "RETRY", true, ButtonLook::Normal);
-        l.button(Act::ToSongSelect, Rect::new(0.33, -0.51, 0.6, 0.1), "SONG SELECT", true, ButtonLook::Primary);
+        if self.replay_ready {
+            l.button(Act::Retry, Rect::new(-0.56, -0.51, 0.42, 0.1), "RETRY", true, ButtonLook::Normal);
+            l.button(Act::WatchReplay, Rect::new(-0.10, -0.51, 0.42, 0.1), "REPLAY", true, ButtonLook::Normal);
+            l.button(Act::ToSongSelect, Rect::new(0.46, -0.51, 0.62, 0.1), "SONG SELECT", true, ButtonLook::Primary);
+        } else {
+            l.button(Act::Retry, Rect::new(-0.33, -0.51, 0.6, 0.1), "RETRY", true, ButtonLook::Normal);
+            l.button(Act::ToSongSelect, Rect::new(0.33, -0.51, 0.6, 0.1), "SONG SELECT", true, ButtonLook::Primary);
+        }
         l
     }
 
@@ -878,7 +936,7 @@ impl FrontEnd {
 
     /// Appends the current menu's boxes (nothing while playing).
     pub fn build(&self, out: &mut Vec<Quad>) {
-        if self.screen == Screen::Playing {
+        if matches!(self.screen, Screen::Playing | Screen::Replay) {
             return;
         }
         let flash = self.flash.filter(|(_, t0)| self.t - t0 < FLASH_SECS);
@@ -1222,6 +1280,8 @@ mod tests {
         r.full_combo = true;
         d.fe.song_finished(r, &mut d.cmds);
         check(&mut d);
+        d.fe.set_replay_available(true);
+        check(&mut d);
         // Laser ends on the panel when pointing at a button.
         let ray = d.ray_at(Act::Retry);
         d.frame(MenuInput { rays: [Some(ray), None], ..Default::default() });
@@ -1230,6 +1290,34 @@ mod tests {
         let (x, y, _) = d.fe.pose().hit(Ray { origin: HEAD, dir: end - HEAD }).unwrap();
         let l = d.fe.layout();
         assert_eq!(l.button_at(x, y), l.find(Act::Retry));
+    }
+
+    #[test]
+    fn results_replay_button_watches_and_returns() {
+        let mut d = Driver::new();
+        d.fe.song_finished(run(1, Difficulty::Normal, Grade::A, 50_000, false), &mut d.cmds);
+        d.frame(MenuInput::default());
+        assert!(d.fe.layout().find(Act::WatchReplay).is_none(), "no REPLAY until the host has one");
+        d.fe.set_replay_available(true);
+        d.click(Act::WatchReplay);
+        assert_eq!(d.fe.screen(), Screen::Replay);
+        assert!(d.take().contains(&Command::WatchReplay));
+        let mut out = Vec::new();
+        d.fe.build(&mut out);
+        assert!(out.is_empty() && d.fe.pointers().iter().all(|p| p.is_none()), "nothing drawn over the replay");
+        // Any trigger cuts it short.
+        d.frame(MenuInput { trigger_down: [true, false], trigger_held: [true, false], ..Default::default() });
+        assert_eq!(d.fe.screen(), Screen::Results);
+        assert!(d.take().contains(&Command::StopReplay));
+        // Or it runs to its end.
+        d.click(Act::WatchReplay);
+        d.fe.replay_finished(&mut d.cmds);
+        assert_eq!(d.fe.screen(), Screen::Results);
+        assert!(!d.take().contains(&Command::StopReplay));
+        // A new result hides the button until the host offers its replay.
+        d.fe.song_finished(run(1, Difficulty::Normal, Grade::A, 40_000, false), &mut d.cmds);
+        d.frame(MenuInput::default());
+        assert!(d.fe.layout().find(Act::WatchReplay).is_none());
     }
 
     #[test]
