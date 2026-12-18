@@ -657,6 +657,16 @@ impl Song {
                 let dc = [-2.0, -1.0, 1.0, 2.0][(h >> 8) as usize % 4];
                 let dr = [0.0, 0.5, -0.5][(h >> 16) as usize % 3];
                 path[1] = ((col + dc).clamp(0.0, 6.0), (row + dr).clamp(1.0, 4.0));
+                // Too fast to track at this difficulty: shorten the sweep
+                // (whole columns, half rows; the chart format has no fractional
+                // columns) keeping its direction, else hold still.
+                let secs = (self.tempo.tick_to_seconds(end) - self.tempo.tick_to_seconds(tick)) as f32;
+                let budget = sr.max_hold_dps * secs;
+                let sweep = cell_sweep_deg(path[0], path[1]);
+                if sweep > budget {
+                    let k = budget / sweep;
+                    path[1] = (col + ((path[1].0 - col) * k).trunc(), row + ((path[1].1 - row) * k * 2.0).trunc() / 2.0);
+                }
                 if path[1] == path[0] {
                     1
                 } else {
@@ -783,15 +793,24 @@ pub struct ShapeRules {
     pub twin_chance: f32,
     /// Twin halves sit 1..=spread columns either side of centre.
     pub twin_spread: u8,
+    /// Fastest a moving hold's cursor may sweep, degrees per second (on the
+    /// standing grid, 12 degrees per cell), so it stays trackable: a hand
+    /// trailing it by `TUBE_RADIUS / speed` leaves the tube.
+    pub max_hold_dps: f32,
+}
+
+/// Degrees between two standing-grid cells (12 per column and per row).
+pub fn cell_sweep_deg(a: (f32, f32), b: (f32, f32)) -> f32 {
+    12.0 * ((b.0 - a.0).hypot(b.1 - a.1))
 }
 
 impl ShapeRules {
     pub fn for_difficulty(d: Difficulty) -> ShapeRules {
         match d {
-            Difficulty::Easy => ShapeRules { max_holds: 4, hold_chance: 0.6, max_pips: 0, steps: &[], burst_chance: 0.0, max_twins: 0, twin_chance: 0.0, twin_spread: 1 },
-            Difficulty::Normal => ShapeRules { max_holds: 8, hold_chance: 0.5, max_pips: 3, steps: &[BEAT / 2], burst_chance: 0.5, max_twins: 4, twin_chance: 0.4, twin_spread: 2 },
-            Difficulty::Hard => ShapeRules { max_holds: 10, hold_chance: 0.5, max_pips: 5, steps: &[S16, BEAT / 2], burst_chance: 0.5, max_twins: 8, twin_chance: 0.5, twin_spread: 3 },
-            Difficulty::Expert => ShapeRules { max_holds: 12, hold_chance: 0.5, max_pips: 8, steps: &[S16, BEAT / 2], burst_chance: 0.6, max_twins: 12, twin_chance: 0.5, twin_spread: 3 },
+            Difficulty::Easy => ShapeRules { max_holds: 4, hold_chance: 0.6, max_pips: 0, steps: &[], burst_chance: 0.0, max_twins: 0, twin_chance: 0.0, twin_spread: 1, max_hold_dps: 0.0 },
+            Difficulty::Normal => ShapeRules { max_holds: 8, hold_chance: 0.5, max_pips: 3, steps: &[BEAT / 2], burst_chance: 0.5, max_twins: 4, twin_chance: 0.4, twin_spread: 2, max_hold_dps: 24.0 },
+            Difficulty::Hard => ShapeRules { max_holds: 10, hold_chance: 0.5, max_pips: 5, steps: &[S16, BEAT / 2], burst_chance: 0.5, max_twins: 8, twin_chance: 0.5, twin_spread: 3, max_hold_dps: 40.0 },
+            Difficulty::Expert => ShapeRules { max_holds: 12, hold_chance: 0.5, max_pips: 8, steps: &[S16, BEAT / 2], burst_chance: 0.6, max_twins: 12, twin_chance: 0.5, twin_spread: 3, max_hold_dps: 56.0 },
         }
     }
 }
@@ -931,8 +950,11 @@ mod tests {
                 let mut holds = Vec::new();
                 for n in &c.notes {
                     match n.shape {
-                        Shape::Hold { dur, .. } => {
+                        Shape::Hold { dur, path, len } => {
                             totals[d as usize][0] += 1;
+                            let secs = song.tempo.tick_to_seconds(n.tick + dur) - song.tempo.tick_to_seconds(n.tick);
+                            let sweep: f32 = path[..usize::from(len)].windows(2).map(|w| cell_sweep_deg(w[0], w[1])).sum();
+                            assert!(f64::from(sweep) <= f64::from(sr.max_hold_dps) * secs + 1e-3, "{} {d:?}: hold {} sweeps {sweep} deg in {secs} s", spec.id, n.id);
                             assert!(dur >= BEAT && dur % HOLD_TICK == 0);
                             holds.push((n.tick, n.tick + dur, n.kind));
                         }
