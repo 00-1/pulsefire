@@ -186,6 +186,15 @@ impl FrontEnd {
         self.endless_stage(cmds);
     }
 
+    /// Host: paused in mid-drop. QUIT from here, or never coming back, keeps
+    /// the points so far, as an empty life bar does.
+    pub fn endless_paused(&mut self, score: &ScoreState, cmds: &mut Vec<Command>) {
+        if self.endless_active() {
+            self.endless_tally(score);
+            cmds.push(Command::SaveProfile);
+        }
+    }
+
     /// Host: the life bar is empty. Shows what the run reached.
     pub fn endless_failed(&mut self, score: &ScoreState, cmds: &mut Vec<Command>) {
         if !self.endless_active() {

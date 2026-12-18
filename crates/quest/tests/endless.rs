@@ -39,6 +39,8 @@ fn an_endless_run_carries_its_life_from_drop_to_drop_until_it_is_empty() {
             d.app.pause(&mut d.host);
             d.idle(S);
             assert_eq!(d.screen(), Screen::Paused);
+            let p = &d.app.fe.profile;
+            assert!(before > last.1 && p.tours[0].score == before && p.tours[0].cleared == 1, "a pause keeps the points so far");
             d.press(Act::Restart);
             assert_eq!(d.screen(), Screen::Paused, "one try");
             d.press(Act::Resume);

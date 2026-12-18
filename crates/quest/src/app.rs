@@ -508,6 +508,15 @@ impl EndlessDrop {
     }
 }
 
+/// What an ENDLESS run takes into its next drop.
+struct EndlessCarry {
+    score: pulsefire_core::score::ScoreState,
+    /// None once the play space moved (while the next song was built).
+    arena: Option<Arena>,
+    /// A controller that died in the last second is still to be noticed.
+    hand_loss: HandLoss,
+}
+
 /// Missing audio anchors during a live run. Trigger edges carry their own
 /// CLOCK_MONOTONIC stamps, so they are kept and mapped onto the song clock
 /// once the anchor is back (the judge has not advanced meanwhile and settles
@@ -587,8 +596,7 @@ pub struct App {
     bank: SongBank,
     rate: u32,
     run: Option<Running>,
-    /// Score, life and arena an ENDLESS run takes into its next drop.
-    endless_carry: Option<(pulsefire_core::score::ScoreState, Arena)>,
+    endless_carry: Option<EndlessCarry>,
     last_run: Option<LastRun>,
     /// WatchBest waiting for its file (dropped to cancel).
     replay_load: Option<ReplayLoad>,
@@ -701,6 +709,9 @@ impl App {
     pub fn recentred(&mut self) {
         if matches!(self.start_facing, StartFacing::Asked(_)) {
             self.start_facing = StartFacing::Done;
+        }
+        if let Some(c) = &mut self.endless_carry {
+            c.arena = None;
         }
         self.fe.reanchor();
         if let Some(st) = self.start_target.as_mut() {
@@ -892,6 +903,9 @@ impl App {
         }
         self.fe.pause(&mut self.cmds);
         log::info!("run pause");
+        if let Some(r) = self.run.as_ref().filter(|r| r.endless.is_some()) {
+            self.fe.endless_paused(&r.play.score, &mut self.cmds);
+        }
         if let Some(r) = &mut self.run {
             r.gap = Gap::default();
             if r.paused_frame.is_none() {
@@ -1229,7 +1243,9 @@ impl App {
             self.fe.replay_finished(&mut self.cmds);
             self.run_commands(host, input.head);
         }
-        if drop_cleared {
+        // A pause on this very frame (a lost controller) goes first: RESUME
+        // replays the last beats and the drop clears again.
+        if drop_cleared && self.fe.screen() == Screen::Playing {
             // The next drop replaces this run in StartSong, on this frame.
             if let Some(r) = &self.run {
                 let score = r.play.score.clone();
@@ -1239,7 +1255,7 @@ impl App {
                     self.cues.push(Cue::Haptic { hand, amplitude: 0.5, ms: 40 });
                 }
                 self.fe.endless_cleared(&score, &mut self.cmds);
-                self.endless_carry = Some((score, r.play.judge.arena));
+                self.endless_carry = Some(EndlessCarry { score, arena: Some(r.play.judge.arena), hand_loss: r.hand_loss });
             }
             self.run_commands(host, input.head);
         }
@@ -1731,7 +1747,7 @@ impl App {
                 let modifier = self.fe.run_modifier();
                 let hand = self.fe.profile.settings.dominant_hand();
                 let carry = self.endless_carry.take().filter(|_| section.is_some() && self.fe.endless_run().is_some_and(|r| !r.over && r.cleared > 0));
-                let arena = carry.as_ref().map_or_else(|| arena_of(&self.fe.profile, head), |c| c.1);
+                let arena = carry.as_ref().and_then(|c| c.arena).unwrap_or_else(|| arena_of(&self.fe.profile, head));
                 // Section practice and ENDLESS: only the section's notes. Cut
                 // before the judge is built: ENDLESS starts a drop in mid-run.
                 let chart = ready.run_chart(difficulty, modifier, hand);
@@ -1757,9 +1773,11 @@ impl App {
                     Some(l) if self.fe.endless_active() => (None, Some((EndlessDrop { end: l.loop_end, cut: l.loop_end - l.fade }, l))),
                     s => (s, None),
                 };
-                if let Some((mut score, _)) = carry {
-                    score.difficulty = difficulty;
-                    play.score = score;
+                let mut hand_loss = HandLoss::default();
+                if let Some(c) = carry {
+                    play.score = c.score;
+                    play.score.difficulty = difficulty;
+                    hand_loss = c.hand_loss;
                 }
                 if let (Some(_), Some(run)) = (&endless, self.fe.endless_run()) {
                     play.score.health_cap = run.stage().life as f32;
@@ -1818,7 +1836,7 @@ impl App {
                     tutorial: tut,
                     watch: None,
                     gap: Gap::default(),
-                    hand_loss: HandLoss::default(),
+                    hand_loss,
                     section,
                     endless,
                 });
@@ -2693,6 +2711,52 @@ mod tests {
         let s = rig.app.fe.chart_stats(1).copied().unwrap();
         assert!(s.windows(2).all(|w| w[0].nps <= w[1].nps && w[0].notes <= w[1].notes), "{s:?}");
         assert!(rig.app.fe.chart_stats(0).is_none(), "tutorial card plays the practice track");
+    }
+
+    #[test]
+    fn a_controller_that_dies_as_an_endless_drop_ends_still_pauses() {
+        use pulsefire_game::Act;
+        // Frames before the drop's end at which the right controller goes:
+        // noticed in the next drop, on the very frame of the change, before.
+        for before in [45, 87, 88, 89, 90, 91, 92, 93, 120] {
+            let mut rig = Rig::new();
+            rig.press(Act::Tour);
+            rig.press(Act::PrevTour);
+            rig.press(Act::StartTour);
+            rig.step(&[], None, false);
+            let left = |rig: &Rig| {
+                let r = rig.app.run.as_ref().expect("a drop");
+                (r.endless.as_ref().unwrap().end - r.last_frame) / 533
+            };
+            rig.app.run.as_mut().unwrap().play.set_no_fail(true);
+            while left(&rig) > before + 60 {
+                rig.step(&[], None, false);
+            }
+            let pose = HandPose { pos: rig.hand_pos, rot: math::QUAT_ID, valid: true };
+            let shot = Shot { hand: 1, pose, mono_ns: rig.t_ns };
+            rig.step(&[shot], None, false);
+            while left(&rig) > before {
+                rig.step(&[], None, false);
+            }
+            rig.tracked[1] = false;
+            let n = (0..180).take_while(|_| {
+                rig.step(&[], None, false);
+                rig.app.screen() == Screen::Playing
+            });
+            let n = n.count();
+            assert!((85..100).contains(&n), "{before}: paused after {n} frames");
+            assert_eq!(rig.app.fe.hand_lost(), Some(Hand::Right), "{before}");
+            assert!(rig.app.run.as_ref().unwrap().paused_frame.is_some(), "{before}");
+        }
+    }
+
+    #[test]
+    fn a_recentre_between_endless_drops_moves_the_arena_too() {
+        let mut rig = Rig::new();
+        let arena = Arena { head: Vec3 { x: 3.0, y: 1.6, z: 0.0 }, ..Arena::default() };
+        rig.app.endless_carry = Some(EndlessCarry { score: pulsefire_core::score::ScoreState::new(Difficulty::Easy, false), arena: Some(arena), hand_loss: HandLoss::default() });
+        rig.app.recentred();
+        assert!(rig.app.endless_carry.as_ref().is_some_and(|c| c.arena.is_none()), "score kept, arena built anew");
     }
 
     #[test]

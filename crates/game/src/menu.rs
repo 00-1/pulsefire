@@ -4147,10 +4147,15 @@ mod tests {
         d.fe.end_tour();
         // Quitting shows the totals too; a late report changes nothing.
         d.click(Act::StartTour);
+        d.fe.endless_cleared(&score, &mut d.cmds);
         d.fe.pause(&mut d.cmds);
+        (score.score, score.perfect) = (1_500, 50);
+        d.fe.endless_paused(&score, &mut d.cmds);
         d.frame(MenuInput::default());
         d.click(Act::QuitSong);
         assert!(d.fe.screen() == Screen::Tour && !d.fe.endless_active());
+        assert_eq!((d.fe.endless_run().unwrap().score, d.fe.profile.tours[0].score), (1_500, 1_500), "points of the drop quit in");
+        assert_eq!(d.fe.profile.career.hits, 95, "hits counted once");
         d.take();
         d.fe.endless_cleared(&score, &mut d.cmds);
         assert!(d.take().is_empty());
