@@ -762,6 +762,10 @@ unsafe fn run_vulkan(
             game.suspend(&mut host);
         }
         if !lc.running() {
+            if let Some(p) = &poller {
+                // No frames to set this: stop syncing a session that is not running.
+                lock(&p.state.shared).configure(input_poll::Config::default(), true, 0, 0);
+            }
             continue;
         }
 
