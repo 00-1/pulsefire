@@ -22,6 +22,7 @@ use pulsefire_core::geom::{ray_sphere, Ray, Vec3};
 use pulsefire_core::judge::{Arena, HoldState, Input, InputKind, Judge, Judgement, Outcome, Part, Role, Target, TargetState};
 use pulsefire_core::replay::{head_at, pose_at, HandSample, PoseSample, Replay};
 use pulsefire_core::score::ScoreState;
+use pulsefire_game::aim::AimPlot;
 use pulsefire_game::progress::SectionAcc;
 use pulsefire_game::tutorial::Demo;
 
@@ -87,6 +88,14 @@ pub struct HandPose {
 impl HandPose {
     pub fn forward(&self) -> [f32; 3] {
         math::quat_rotate(self.rot, [0.0, 0.0, -1.0])
+    }
+
+    /// Turned about the hand's own left-right axis, `deg` degrees up.
+    pub fn tilted(self, deg: f32) -> HandPose {
+        if deg == 0.0 {
+            return self;
+        }
+        HandPose { rot: math::quat_mul(self.rot, math::quat_axis_angle([1.0, 0.0, 0.0], deg.to_radians())), ..self }
     }
 }
 
@@ -561,6 +570,8 @@ pub struct Play {
     pub finale: Option<Finale>,
     /// Accuracy per section: end frame, sum of weights, judged parts.
     sections: Vec<(i64, f64, u32)>,
+    /// Where live shots landed against their targets.
+    pub aim: AimPlot,
     /// Live score difference against the player's best run of this chart.
     pace: Option<Pace>,
     pub(crate) milestone_key: u32,
@@ -620,6 +631,7 @@ impl Play {
             progress_end: None,
             finale: None,
             sections: Vec::new(),
+            aim: AimPlot::default(),
             pace: None,
             milestone_key: SfxCmd::milestone_key(&chart.song),
             hit_notes: None,
@@ -731,6 +743,7 @@ impl Play {
         cues.push(Cue::Haptic { hand: hand as usize, amplitude: 0.30, ms: 10 });
         self.last_shot[hand as usize] = t;
         self.mark_shot(frame, hand);
+        self.plot_aim(frame, hand, ray);
 
         // Cosmetic tracer: end on the nearest visible target the ray crosses.
         // The nearest shell the ray passes close to gets knocked (spring).
@@ -775,6 +788,37 @@ impl Play {
             self.tracers.remove(0);
         }
         self.tracers.push(Tracer { from: pose.pos, to, t0: t, colour: self.view.tracer.unwrap_or(self.view.hands[hand as usize]) });
+    }
+
+    /// File the shot under the target it was aimed at: the nearest one (in
+    /// its own hit radii) that this hand could hit inside the timing window.
+    fn plot_aim(&mut self, frame: i64, hand: Hand, ray: Ray) {
+        let d = ray.dir.norm();
+        let mut best: Option<(f32, [f32; 2])> = None;
+        for i in self.judge.visible_range(frame) {
+            let tg = self.judge.targets()[i];
+            let open = self.judge.state(i) == TargetState::Pending && (frame - tg.frame).abs() <= self.judge.windows.good;
+            if !open || tg.kind == NoteKind::Mine || !tg.kind.accepts(hand) {
+                continue;
+            }
+            let to = self.judge.position(&tg, frame) - ray.origin;
+            let along = to.dot(d);
+            if along <= 0.0 {
+                continue;
+            }
+            // From the target's centre to the ray, as the player sees it.
+            let off = d * along - to;
+            let right = to.cross(Vec3 { x: 0.0, y: 1.0, z: 0.0 }).norm();
+            let up = right.cross(to).norm();
+            let r = self.judge.radius * tg.radius_scale;
+            let dist = off.len() / r;
+            if best.map_or(true, |b| dist < b.0) {
+                best = Some((dist, [off.dot(right) / r, off.dot(up) / r]));
+            }
+        }
+        if let Some((_, off)) = best {
+            self.aim.add(hand, off);
+        }
     }
 
     /// Where a cosmetic tracer along `ray` stops at target `tg` (centre `c`):
@@ -2403,6 +2447,43 @@ mod tests {
     }
 
     /// Aim a hand straight at a target as it will be at `frame`.
+    #[test]
+    fn tilt_turns_the_hand_about_its_own_side_axis() {
+        let hand = |rot| HandPose { pos: [0.1, 1.2, -0.3], rot, valid: true };
+        let up = hand(QUAT_ID).tilted(10.0);
+        assert!((up.forward()[1] - 10f32.to_radians().sin()).abs() < 1e-5 && up.pos == [0.1, 1.2, -0.3] && up.valid);
+        // A hand rolled a quarter turn left tilts to the left.
+        let side = hand(math::quat_axis_angle([0.0, 0.0, 1.0], std::f32::consts::FRAC_PI_2)).tilted(10.0).forward();
+        assert!(side[0] < -0.17 && side[1].abs() < 1e-5, "{side:?}");
+        assert_eq!(hand(QUAT_ID).tilted(0.0).rot, QUAT_ID);
+    }
+
+    #[test]
+    fn shots_are_plotted_where_they_pass_their_target() {
+        let mut p = play();
+        let (mut cues, mut want) = (Vec::new(), 0.0);
+        let shots = 6;
+        for i in 0..shots {
+            let tg = p.judge.targets()[i];
+            let hand = if tg.kind.accepts(Hand::Right) { Hand::Right } else { Hand::Left };
+            let aim = aim_at(&p, i, tg.frame).tilted(1.0);
+            let c = p.judge.position(&tg, tg.frame);
+            let dist = (c - v(aim.pos)).len();
+            want += dist * 1f32.to_radians().sin() / (p.judge.radius * tg.radius_scale) / shots as f32;
+            p.shoot(tg.frame, hand, aim, 0.0, &mut cues);
+            p.update(tg.frame, 0.0, &mut cues);
+        }
+        let h = p.aim.hands;
+        assert_eq!(h[0].shots + h[1].shots, shots as u32);
+        let of = |axis: usize| h.iter().filter_map(|h| Some(h.mean()?[axis] * h.shots as f32)).sum::<f32>() / shots as f32;
+        assert!(of(0).abs() < 0.02 && (of(1) - want).abs() < 0.02, "{} {} {want}", of(0), of(1));
+        // Nothing is due now: a shot at empty air is not plotted.
+        let next = p.judge.targets()[shots];
+        let pose = aim_at(&p, shots, next.frame);
+        p.shoot(next.frame - 2 * p.judge.windows.good, Hand::Right, pose, 0.0, &mut cues);
+        assert_eq!(p.aim.hands, h);
+    }
+
     fn aim_at(p: &Play, i: usize, frame: i64) -> HandPose {
         let origin = [0.2, 1.3, -0.3];
         let tg = p.judge.targets()[i];

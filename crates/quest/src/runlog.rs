@@ -41,7 +41,7 @@ fn modifier_name(m: Modifier) -> &'static str {
 pub fn start(kind: Kind, song: &str, diff: Difficulty, speed_pct: u32, modifier: Modifier, p: &Profile) -> String {
     let s = &p.settings;
     format!(
-        "run start kind={} song={song} diff={} speed={speed_pct} mod={} assist={} seated={} input_ms={} visual_ms={}",
+        "run start kind={} song={song} diff={} speed={speed_pct} mod={} assist={} seated={} input_ms={} visual_ms={} aim_deg={}",
         kind.name(),
         diff.name(),
         modifier_name(modifier),
@@ -49,6 +49,7 @@ pub fn start(kind: Kind, song: &str, diff: Difficulty, speed_pct: u32, modifier:
         u8::from(s.flag(Key::Seated)),
         s.get(Key::InputOffset),
         s.get(Key::VisualOffset),
+        s.get(Key::AimAngle),
     )
 }
 
@@ -64,6 +65,12 @@ pub fn end(r: &RunResult) -> String {
     if let Some((mean, sd)) = r.timing_ms {
         s.push_str(&format!(" mean_ms={mean:.1} sd_ms={sd:.1}"));
     }
+    // Mean landing place per hand, in hit radii (x right, y up).
+    for (name, h) in [("l", &r.aim.hands[0]), ("r", &r.aim.hands[1])] {
+        if let Some([x, y]) = h.mean() {
+            s.push_str(&format!(" aim_{name}={x:+.2},{y:+.2}"));
+        }
+    }
     s
 }
 
@@ -77,7 +84,10 @@ mod tests {
         let a = start(Kind::Song, "glasswork", Difficulty::Hard, 100, Modifier::OneLife, &Profile::default());
         assert!(a.starts_with("run start kind=song song=glasswork diff=hard speed=100 mod=1life assist=0 seated=0 input_ms="), "{a}");
         let score = ScoreState::new(Difficulty::Hard, false);
-        let b = end(&RunResult::from_score(1, Difficulty::Hard, 0, &score, 48_000));
+        let mut r = RunResult::from_score(1, Difficulty::Hard, 0, &score, 48_000);
+        r.aim.add(pulsefire_core::chart::Hand::Right, [0.25, -0.5]);
+        let b = end(&r);
+        assert!(b.ends_with(" aim_r=+0.25,-0.50"), "{b}");
         assert!(b.starts_with("run end cleared=1 grade="), "{b}");
         for l in [a, b] {
             assert!(l.split(' ').skip(2).all(|w| w.split('=').count() == 2 && !w.ends_with('=')), "{l}");

@@ -1,6 +1,7 @@
 //! Stars, unlocks and folding a finished run into the profile
 //! (GAME_DESIGN §7 "Progression and unlocks").
 
+use crate::aim::AimPlot;
 use pulsefire_core::modifier::Modifier;
 use crate::profile::{Key, Profile, Record, ARENAS, ARENA_PURE, SHELLS, TRACER_COLOURS, TRACER_MEDAL, TRACER_MEDAL_COUNT, TRACER_TOUR};
 use pulsefire_core::chart::{Chart, Difficulty, NoteKind, Shape};
@@ -98,6 +99,8 @@ pub struct RunResult {
     /// Accuracy per section of the song (`practice::sections`), in order;
     /// empty for runs that are not a whole song.
     pub sections: Vec<SectionAcc>,
+    /// Where the shots landed against their targets.
+    pub aim: AimPlot,
 }
 
 /// Accuracy in one section of a run.
@@ -139,6 +142,7 @@ impl RunResult {
             speed_pct: 100,
             modifier: Modifier::None,
             sections: Vec::new(),
+            aim: AimPlot::default(),
         }
     }
     pub fn cleared(&self) -> bool {
@@ -423,6 +427,7 @@ pub(crate) mod tests {
             speed_pct: 100,
             modifier: Modifier::None,
             sections: Vec::new(),
+            aim: AimPlot::default(),
         }
     }
 

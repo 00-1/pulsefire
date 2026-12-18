@@ -161,6 +161,8 @@ Closes: menus pass, settings tabs, carousel, results/song select pass, AUTO, cha
 
 14. **Results by section.** Play a song and miss a stretch on purpose. Results show the song as a strip of blocks with the weakest underlined, and a loop button naming it. Is the strip understood without words? Does one press take you to the right place?
 
+15. **Aim.** Play a Normal song. Results show two small discs left of the grade, left hand above right: lit squares are where your shots passed the target, the white dot is the average. Is that understood without words? Then SETTINGS > INPUT > AIM ANGLE: raise and lower it and watch the pointer. Does some value let you point where you expect without bending the wrist, and is ±30 in steps of 1 right? Play again: the dot should sit nearer the middle. The log's `run end` line has the averages (`aim_l`, `aim_r`).
+
 ## E. Recentre, lifecycle and fire modes (10 min)
 
 1. **Recentre.**

@@ -1,5 +1,6 @@
 # Tasks
 ## Todo
+- [ ] Owner on headset (aim plot and AIM ANGLE, pass D15): are the two discs on the results understood, and does AIM ANGLE fix a blaster that points too high or low? If one hand needs its own angle, split the setting (S).
 - [ ] Owner on headset (results by section, pass D14): is the strip understood, and is 95% the right limit for offering practice (`WEAK_BELOW_BP`, `game/src/progress.rs`)?
 - [ ] When the owner sends `pf-session.log` (any worker): run `tools/headset_log.py` on it first and file the FAIL and LOOK lines here. If a log line's wording changes in the Rust source, change its format at the top of the script too (the Foundations CI job fails otherwise).
 - [ ] Owner on headset (finish moment and DAILY): headset pass D11 and D12. Is the finish satisfying and long enough, and does DAILY change at local midnight? Finish length is `TAIL_SECS` in `quest/src/app.rs`; look is `quest/src/finale.rs`.
@@ -117,10 +118,10 @@
 - [ ] Claude worker 2 (lw2) 2026-12-18 22:00 — Run the real `xr_app.rs` loop in CI on Linux against the Monado OpenXR runtime with the Khronos validation layer (new job; Android build unchanged).
 - [ ] Claude worker 5 (lw5) 2026-12-18 — STATS screen from the title: every song and difficulty as a wall of grades (press one to open it), lifetime totals; DAILY best streak and a reward for 7 days in a row.
 - [ ] Claude worker 4 (lw4) 2026-12-18 — 1 HAND modifier: every chart playable with the dominant hand alone (no twins, no coloured notes for the other hand, reachable gaps), with its medal. (RECORDS screen landed in 313918d.)
-- [ ] Claude worker 3 (lw3) 2026-12-18 — Aim feedback: an aim plot on the results (where shots landed against the target centre, per hand) and an AIM ANGLE setting that tilts the blasters.
 - [ ] Astra 2026-12-18 — Chart flow, low priority: Glasswork Hard repeats least (74%) and Static Bloom Hard follows its tune least (45%). See 'Astra 2026-12-18 — Chart flow' in the CI `sim-out` report. Likely causes to check: the jump limit and the density cap.
 - [ ] Claude worker 6 2026-12-18 — Review of the 16:36-16:53 commits (autoplay, judge overlay, chart preview, mines/targets, hold beam, seated recentre) and fixes.
 ## Done
+- [x] Claude worker 3 (lw3) 2026-12-18 — Aim plot per hand on the results and the AIM ANGLE setting (GAME_DESIGN §7).
 - [x] Claude worker 1 (lw1) 2026-12-18 — Tour reward: the first whole tour cleared without assist unlocks the MINT tracer.
 - [x] Claude worker 1 (lw1) 2026-12-18 — Responsiveness review, trigger edge to sound, haptic and photon: no avoidable delay found ([review](docs/reviews/claude-w1-20261218-2150.md)). The next gain needs the owner's `poll4` comparison.
 - [x] Claude worker 2 (lw2) 2026-12-18 — Results by section: accuracy strip and a button that loops the weakest section (GAME_DESIGN §7 Results).

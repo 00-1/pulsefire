@@ -1,7 +1,7 @@
 //! `cargo run -p pulsefire-game --example menus -- <out_dir>`: renders every
 //! front-end screen to PNG for the CI artifact (visual review without a headset).
 
-use pulsefire_core::chart::Difficulty;
+use pulsefire_core::chart::{Difficulty, Hand};
 use pulsefire_core::geom::{v3, Ray, Vec3};
 use pulsefire_core::score::Grade;
 use pulsefire_game::menu::{Act, Command, FrontEnd, MenuInput, Screen};
@@ -54,6 +54,17 @@ impl Shots {
         std::fs::write(&path, snapshot::png(&img)).expect("write png");
         println!("{} {:?}: {} quads, {}x{}", path.display(), self.fe.screen(), quads.len(), img.w, img.h);
     }
+}
+
+/// A steady left hand and a right hand that shoots a little high.
+fn aim() -> pulsefire_game::aim::AimPlot {
+    let mut p = pulsefire_game::aim::AimPlot::default();
+    for i in 0..110u32 {
+        let (a, r) = (i as f32 * 2.399_963, (i as f32 / 110.0).sqrt());
+        p.add(Hand::Left, [0.6 * r * r * a.cos(), 0.6 * r * r * a.sin()]);
+        p.add(Hand::Right, [0.2 + 0.9 * r * r * a.cos(), 0.5 + 0.9 * r * r * a.sin()]);
+    }
+    p
 }
 
 /// Section accuracies, the rest of `n` not reached.
@@ -156,6 +167,7 @@ fn main() {
         speed_pct: 100,
         modifier: pulsefire_core::modifier::Modifier::Fade,
         sections: sections(&[9_900, 9_700, 8_900, 9_800, 9_600, 9_900, 9_750, 9_400, 9_900], s.fe.sections(1).len()),
+        aim: aim(),
     };
     s.fe.song_finished(r, &mut s.cmds);
     s.shot("06-results", Some(Act::ToSongSelect));

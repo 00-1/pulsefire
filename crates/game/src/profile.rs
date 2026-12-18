@@ -57,6 +57,9 @@ pub enum Key {
     /// Button that fires (GAME_DESIGN §7 Input), index into [`FIRE_BUTTONS`]:
     /// trigger, grip, or either.
     FireButton,
+    /// Blaster tilt against the controller, degrees (positive = up), for
+    /// wrists that rest above or below the runtime's aim direction.
+    AimAngle,
     /// Judgement overlay (GAME_DESIGN §10 debug): judged hit volumes as
     /// rings and the timing windows as a timeline strip. Drawing only.
     JudgeOverlay,
@@ -66,7 +69,7 @@ pub enum Key {
 pub const FIRE_BUTTONS: [&str; 3] = ["TRIGGER", "GRIP", "BOTH"];
 
 impl Key {
-    pub const ALL: [Key; 23] = [
+    pub const ALL: [Key; 24] = [
         Key::InputOffset,
         Key::VisualOffset,
         Key::Haptics,
@@ -78,6 +81,7 @@ impl Key {
         Key::ShowMs,
         Key::DominantHand,
         Key::FireButton,
+        Key::AimAngle,
         Key::Seated,
         Key::ReduceMotion,
         Key::FloorGrid,
@@ -115,6 +119,7 @@ impl Key {
             Key::Assist => "aim_assist",
             Key::RecentreOnStart => "recentre_on_start",
             Key::FireButton => "fire_button",
+            Key::AimAngle => "aim_angle_deg",
             Key::JudgeOverlay => "judge_overlay",
         }
     }
@@ -142,6 +147,7 @@ impl Key {
             Key::Assist => "AIM ASSIST",
             Key::RecentreOnStart => "RECENTRE ON START",
             Key::FireButton => "FIRE",
+            Key::AimAngle => "AIM ANGLE",
             Key::JudgeOverlay => "JUDGE OVERLAY",
         }
     }
@@ -165,6 +171,7 @@ impl Key {
             Key::Shell => (0, SHELLS.len() as i32 - 1, 1, 0),
             Key::HitVolume => (0, 100, 10, 100),
             Key::FloorGrid => (0, 1, 1, 1),
+            Key::AimAngle => (-30, 30, 1, 0),
             Key::FireButton => (0, FIRE_BUTTONS.len() as i32 - 1, 1, 0),
         }
     }
@@ -275,6 +282,8 @@ impl Settings {
         let v = self.get(k);
         match k {
             Key::InputOffset | Key::VisualOffset => format!("{v:+} MS"),
+            Key::AimAngle if v == 0 => "0".into(),
+            Key::AimAngle => format!("{v:+}"),
             Key::HitVolume if v == 0 => "OFF".into(),
             Key::Haptics | Key::MusicVolume | Key::SfxVolume | Key::HitVolume | Key::Brightness => format!("{v}%"),
             Key::ApproachSpeed => format!("X{}.{:02}", v / 100, v % 100),

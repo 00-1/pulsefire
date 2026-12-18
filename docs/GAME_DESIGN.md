@@ -330,7 +330,7 @@ The best replay per chart is saved as `replays/<song>-<diff>.pfr`, a compact bin
 
 | Group | Options |
 | --- | --- |
-| Input | Dominant hand (affects menu pointer default and Easy lane bias: on Easy every lock point and hold path turns 6° toward the dominant side, recorded in replays); trigger or grip fires; input offset ms (−150…+150, 1 ms steps) |
+| Input | Dominant hand (affects menu pointer default and Easy lane bias: on Easy every lock point and hold path turns 6° toward the dominant side, recorded in replays); trigger or grip fires; aim angle −30…+30° (tilts both blasters, their shots and the menu pointer; + is up); input offset ms (−150…+150, 1 ms steps) |
 | Visual | Visual offset ms (−100…+100); approach speed ×0.8–1.3; early/late ms numbers on/off; target brightness 70–130% |
 | Haptics | Strength 0–100% (default 70); off |
 | Comfort | Seated mode (lowers and compresses grid, recentres forward); arena motion reduce (disables background pulse scaling); floor grid on/off; recentre on start (off by default; when on, a song start from song select re-faces the arena where the player looks, waiting at most 0.3 s for the runtime) |
@@ -413,6 +413,7 @@ The results screen shows:
 * max combo, FC or Perfect Run badge, and counts per grade plus strays and mines;
 * the early/late histogram (−Good…+Good, 10 ms bins), mean and SD error, and a suggested offset nudge if |mean| > 12 ms;
 * the song as a strip of sections (as long as they are, gold from 95% accuracy, cyan from 80%, red below, dark if not reached), the weakest one underlined;
+* an aim plot per hand, in the hand's colour: where its shots passed the target they were meant for, over a disc the size of the hit volume, with a white dot at the mean (`game/src/aim.rs`; near misses up to 1.5 radii count, hands with fewer than 8 shots show none);
 * new stars and unlocks;
 * buttons: Retry, the weakest section, Replay, Songs. The section button shows when a section with at least four judged parts is under 95%; it loops that section (section practice) at the run's tempo and with its modifier. Not in a tour or the tutorial.
 

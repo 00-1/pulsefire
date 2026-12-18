@@ -930,13 +930,15 @@ unsafe fn run_vulkan(
         }
         // Resolve shots in this frame's space even if historical tracking failed.
         let mut hand_poses = [HandPose::default(); 2];
+        // SETTINGS > AIM ANGLE turns the blaster, its shots and the pointer alike.
+        let tilt = game.fe.profile.settings.get(Key::AimAngle) as f32;
         for h in 0..2 {
-            hand_poses[h] = locate_hand(&hands.aim_spaces[h], &stage, fs.predicted_display_time).unwrap_or_default();
+            hand_poses[h] = locate_hand(&hands.aim_spaces[h], &stage, fs.predicted_display_time).unwrap_or_default().tilted(tilt);
             if let Some(edge) = edges[h] {
                 // Aim where the hand pointed at the edge time, not at poll time.
                 let pose = locate_hand(&hands.aim_spaces[h], &stage, xr::Time::from_nanos(edge))
                     .filter(|p| p.valid)
-                    .unwrap_or(hand_poses[h]);
+                    .map_or(hand_poses[h], |p| p.tilted(tilt));
                 shots.push(Shot { hand: h, pose, mono_ns: edge + off });
             }
         }

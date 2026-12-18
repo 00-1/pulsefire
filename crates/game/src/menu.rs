@@ -8,9 +8,10 @@
 //! for an animation.
 
 use pulsefire_core::modifier::Modifier;
+use crate::aim::{self, HandAim};
 use crate::calib::{self, CalCommand, Calibration, Step, Stimulus, VerifyResult};
 use crate::icon::Icon;
-use crate::profile::{Key, Profile, ARENAS, SHELLS, TRACER_COLOURS, TRACER_TOUR};
+use crate::profile::{Key, Profile, ARENAS, HAND_COLOURS, SHELLS, TRACER_COLOURS, TRACER_TOUR};
 use crate::progress::{self, ChartStats, Progress, RunResult, SongInfo};
 use crate::ui::{self, Align, ButtonLook, ButtonState, Label, Layout, PanelPose, Quad, Rect};
 use crate::practice;
@@ -216,7 +217,7 @@ pub const SETTINGS_ROWS: usize = 8;
 /// four one-word tabs). A tab is shown when the host shows any of its rows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SettingsGroup {
-    /// Hand, fire button, timing offsets, aim assist.
+    /// Hand, fire button, aim angle, timing offsets, aim assist.
     Input,
     /// Approach speed, ms numbers, brightness, colours, arena, shell.
     Visual,
@@ -249,7 +250,7 @@ impl SettingsGroup {
 
     pub fn of(k: Key) -> SettingsGroup {
         match k {
-            Key::InputOffset | Key::VisualOffset | Key::DominantHand | Key::FireButton | Key::Assist => SettingsGroup::Input,
+            Key::InputOffset | Key::VisualOffset | Key::DominantHand | Key::FireButton | Key::AimAngle | Key::Assist => SettingsGroup::Input,
             Key::ApproachSpeed | Key::ShowMs | Key::Brightness | Key::HandColours | Key::TracerColour | Key::Arena | Key::Shell => {
                 SettingsGroup::Visual
             }
@@ -484,6 +485,34 @@ fn results_sections<A: Copy + PartialEq>(l: &mut Layout<A>, secs: &[practice::Pr
             l.fill(Rect::new(x, area.y - area.hh - 0.007, w - 0.008, 0.005), ui::TEXT, 1.0);
         }
     }
+}
+
+/// One hand's shots as lit cells over a dim disc the size of the targets'
+/// hit volume; the white dot is their mean.
+fn results_aim<A: Copy + PartialEq>(l: &mut Layout<A>, aim: &HandAim, colour: [f32; 3], area: Rect) {
+    let Some(mean) = aim.mean().filter(|_| aim.shots >= aim::MIN_SHOTS) else { return };
+    let max = f32::from(aim.cells.iter().flatten().copied().max().unwrap_or(1));
+    let pitch = 2.0 * area.hw / aim::CELLS as f32;
+    let at = |off: [f32; 2]| (area.x + off[0] / aim::REACH * area.hw, area.y + off[1] / aim::REACH * area.hh);
+    for (row, cells) in aim.cells.iter().enumerate() {
+        for (col, &n) in cells.iter().enumerate() {
+            let off = [aim::cell_centre(col), aim::cell_centre(row)];
+            let disc = off[0].hypot(off[1]) <= 1.1;
+            let (c, lit) = match n {
+                0 if disc => ([0.16, 0.17, 0.22], 1.0),
+                0 => continue,
+                // Square root: single shots stay visible beside a full cell.
+                _ => {
+                    let k = 0.3 + 0.7 * (f32::from(n) / max).sqrt();
+                    (colour.map(|v| v * k), k)
+                }
+            };
+            let (x, y) = at(off);
+            l.fill(Rect::new(x, y, pitch * 0.86, pitch * 0.86), c, lit);
+        }
+    }
+    let (x, y) = at(mean);
+    l.fill(Rect::new(x, y, 0.012, 0.012), [1.0, 1.0, 1.0], 1.0);
 }
 
 fn results_histogram<A: Copy + PartialEq>(l: &mut Layout<A>, hist: &[u16; progress::HIST_BINS], area: Rect) {
@@ -1835,6 +1864,11 @@ impl FrontEnd {
                 ix += 0.24;
             }
         }
+        // Left hand above right, in the hand colours, left of the grade.
+        let (_, left, right) = HAND_COLOURS[self.profile.settings.get(Key::HandColours) as usize];
+        for (h, (c, y)) in [(left, 0.375), (right, 0.17)].into_iter().enumerate() {
+            results_aim(&mut l, &r.aim.hands[h], c, Rect::new(-0.665, y, 0.18, 0.18));
+        }
         results_histogram(&mut l, &r.hist, Rect::new(-0.49, -0.11, 0.42, 0.09));
         if let Some((mean, sd)) = r.timing_ms {
             // Mean and spread; the histogram's E / L ends show the direction.
@@ -2391,6 +2425,36 @@ mod tests {
         d.click(Act::Back);
         d.click(Act::Settings);
         assert!(d.fe.layout().find(Act::Inc(Key::InputOffset)).is_some());
+    }
+
+    /// A hand with enough shots shows its plot, clear of every label.
+    #[test]
+    fn results_plot_the_aim_of_hands_that_shot() {
+        let fills = |shots: [u32; 2]| {
+            let mut d = Driver::new();
+            let mut r = run(1, Difficulty::Normal, Grade::SPlus, 8_888_888, false);
+            for (h, n) in shots.into_iter().enumerate() {
+                for _ in 0..n {
+                    r.aim.add(hand_of(h), [1.4, 1.4]);
+                }
+            }
+            d.click(Act::Play);
+            d.click(Act::Start);
+            d.fe.song_finished(r, &mut d.cmds);
+            d.frame(MenuInput::default());
+            let l = d.fe.layout();
+            let plot: Vec<_> = l.fills.iter().map(|f| rect_box(&f.0)).filter(|b| b.2 < -0.56 && b.1 > 0.05).collect();
+            for b in &plot {
+                assert!(b.0 > -l.w * 0.5 && !l.labels.iter().any(|x| overlap(*b, label_box(x))), "{b:?}");
+            }
+            plot.len()
+        };
+        let min = aim::MIN_SHOTS;
+        let one = fills([min, 0]);
+        assert!(one > 30, "{one}");
+        assert_eq!(fills([min, min]), 2 * one);
+        assert_eq!(fills([min - 1, min]), one);
+        assert_eq!(fills([0, 0]), 0);
     }
 
     /// The grade column (stars, FAILED, practice tempo) keeps at least 4

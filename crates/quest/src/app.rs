@@ -91,11 +91,12 @@ enum StartFacing {
 /// Settings rows the Quest host applies, in row order within each tab
 /// (`menu::SettingsGroup`: INPUT, VISUAL, COMFORT, AUDIO; at most
 /// `menu::SETTINGS_ROWS` each).
-pub const VISIBLE_SETTINGS: [Key; 23] = [
+pub const VISIBLE_SETTINGS: [Key; 24] = [
     Key::InputOffset,
     Key::VisualOffset,
     Key::DominantHand,
     Key::FireButton,
+    Key::AimAngle,
     Key::Assist,
     Key::ApproachSpeed,
     Key::ShowMs,
@@ -1124,6 +1125,7 @@ impl App {
                 result.speed_pct = r.prep.speed_pct;
                 result.assist = r.play.judge.arena.assist;
                 result.sections = r.play.section_accuracy();
+                result.aim = r.play.aim;
                 finished = Some(result);
             }
         }
