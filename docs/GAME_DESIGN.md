@@ -284,6 +284,14 @@ Song select's MOD chip cycles one optional twist for the next run:
 * RETRY and RESTART keep the modifier. The tutorial never takes one. AUTO shows MIRROR and FADE.
 * Profile line: `medal <song> <difficulty> <bits>` (1 MIRROR, 2 FADE, 4 1 LIFE). Older builds keep it untouched.
 
+### Records
+
+RECORDS on the title shows the setlist on one panel (`game/src/menu/records.rs`): a row per song, a cell per difficulty with its best grade (gold = full combo, `-` = not played, lock = locked).
+
+* Pressing a cell opens song select on that chart. The thumbstick starts on the chart last chosen.
+* The bottom line has lifetime totals: plays, targets hit and the longest combo. Tutorial runs count in none of them; No-Fail, assisted and slowed runs count hits but no combo.
+* Profile line: `career <hits> <combo>`. Hits and combo count from the build that added it. Older builds keep it untouched.
+
 ### Tour
 
 TOUR on the title plays a fixed set of songs back to back on one difficulty (`game/src/menu/tour.rs`).

@@ -17,7 +17,7 @@ pub const PROFILE_VERSION: u32 = 1;
 
 /// Line kinds this build reads. Others (from newer builds) are kept
 /// verbatim in [`Profile::extra`] and written back on save.
-const KNOWN_LINES: [&str; 11] = ["set", "tutorial", "calibrated", "seen", "route", "offsets", "best", "practice", "medal", "tour", "daily"];
+const KNOWN_LINES: [&str; 12] = ["set", "tutorial", "calibrated", "seen", "route", "offsets", "best", "practice", "medal", "tour", "daily", "career"];
 
 /// A tunable setting, its range and step. Used by the settings screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -387,12 +387,29 @@ pub struct Profile {
     pub tours: Vec<TourBest>,
     /// The latest DAILY pick and streak (`menu::daily`).
     pub daily: Option<Daily>,
+    pub career: Career,
     /// Lines this build does not understand (a newer build's line kinds and
     /// settings, offsets for unknown audio routes), kept verbatim and
     /// written back after the known lines so a round trip through an older
     /// build loses nothing. Trailing fields a newer build added to a known
     /// kind are not kept: that kind is rewritten in this build's shape.
     pub extra: Vec<String>,
+}
+
+/// Lifetime totals over finished songs (plays are counted by the records).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Career {
+    /// Targets hit, any grade.
+    pub hits: u64,
+    /// Longest combo of a full-tempo run without No-Fail or assist.
+    pub combo: u32,
+}
+
+impl Career {
+    pub fn add(&mut self, hits: u64, combo: u32) {
+        self.hits = self.hits.saturating_add(hits);
+        self.combo = self.combo.max(combo);
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -581,6 +598,9 @@ impl Profile {
         if let Some(d) = &self.daily {
             let _ = writeln!(s, "daily {} {} {} {} {}", d.day, d.song, d.modifier.medal_bit(), u8::from(d.done), d.streak);
         }
+        if self.career != Career::default() {
+            let _ = writeln!(s, "career {} {}", self.career.hits, self.career.combo);
+        }
         for l in &self.extra {
             let _ = writeln!(s, "{l}");
         }
@@ -692,6 +712,9 @@ impl Profile {
                         done: *done == "1",
                         streak: streak.parse().map_err(|_| err())?,
                     });
+                }
+                ["career", hits, combo, ..] => {
+                    p.career = Career { hits: hits.parse().map_err(|_| err())?, combo: combo.parse().map_err(|_| err())? };
                 }
                 // A line kind from a newer build is kept for the next save; a
                 // known kind with too few fields is an error.
@@ -886,6 +909,17 @@ mod tests {
             assert_eq!(Profile::parse(&p.to_text()).unwrap(), p);
         }
         assert!(Profile::parse("pulsefire-profile 1\ndaily x glasswork 0 0 1\n").is_err());
+    }
+
+    #[test]
+    fn career_adds_up_and_round_trips() {
+        let mut p = Profile::default();
+        assert!(!p.to_text().contains("career"));
+        p.career.add(200, 90);
+        p.career.add(50, 40);
+        assert_eq!(p.career, Career { hits: 250, combo: 90 });
+        assert_eq!(Profile::parse(&p.to_text()).unwrap(), p);
+        assert!(Profile::parse("pulsefire-profile 1\ncareer 5\n").is_err());
     }
 
     #[test]

@@ -20,6 +20,7 @@ use pulsefire_core::geom::{Ray, Vec3};
 use pulsefire_core::score::Grade;
 
 pub mod daily;
+mod records;
 pub mod tour;
 pub use tour::TourRun;
 
@@ -30,6 +31,8 @@ pub enum Screen {
     Settings,
     /// Tour select, and a finished tour's totals.
     Tour,
+    /// Every song and difficulty with its best grade.
+    Records,
     Playing,
     Paused,
     Results,
@@ -90,6 +93,10 @@ pub enum Act {
     Weakest,
     /// Title: open the tour screen.
     Tour,
+    /// Title: open the records grid.
+    Records,
+    /// Records: song select on this chart.
+    Record(usize, Difficulty),
     /// Title: song select on the day's song and modifier.
     Daily,
     PrevTour,
@@ -875,6 +882,12 @@ impl FrontEnd {
         } else {
             progress::record_result(&mut self.profile, &self.songs, &r)
         };
+        if !self.songs[r.song].tutorial {
+            let hits = r.counts[..3].iter().map(|&n| u64::from(n)).sum();
+            // The longest combo, like records, is for plain full-tempo runs.
+            let combo = if r.flagged() || r.speed_pct != 100 { 0 } else { r.max_combo };
+            self.profile.career.add(hits, combo);
+        }
         let had_tour = self.profile.tour_cleared();
         self.tour_song_finished(&r);
         if !had_tour && self.profile.tour_cleared() {
@@ -1057,7 +1070,7 @@ impl FrontEnd {
         }
         if input.back {
             let act = match self.screen {
-                Screen::SongSelect | Screen::Settings | Screen::Tour => Some(Act::Back),
+                Screen::SongSelect | Screen::Settings | Screen::Tour | Screen::Records => Some(Act::Back),
                 Screen::Paused => Some(Act::Resume),
                 // B/Y must not throw away a tour with songs left.
                 Screen::Results if self.tour_active() => None,
@@ -1084,6 +1097,13 @@ impl FrontEnd {
                 if offered.is_some() {
                     return offered;
                 }
+            }
+        }
+        // Records: the chart last chosen, so the stick starts near it.
+        if self.screen == Screen::Records {
+            let at = self.layout.find(Act::Record(self.song, self.difficulty)).filter(|&i| self.layout.buttons[i].enabled);
+            if at.is_some() {
+                return at;
             }
         }
         let primary = self.layout.buttons.iter().position(|b| b.enabled && b.look == ButtonLook::Primary);
@@ -1445,6 +1465,8 @@ impl FrontEnd {
                 self.select_tour(self.tour);
                 self.go(Screen::Tour, cmds);
             }
+            Act::Records => self.go(Screen::Records, cmds),
+            Act::Record(song, d) => self.open_record(song, d, cmds),
             Act::Daily => self.open_daily(cmds),
             Act::PrevTour => self.step_tour(tour::tours(&self.songs).len() - 1, cmds),
             Act::NextTour => self.step_tour(1, cmds),
@@ -1467,6 +1489,7 @@ impl FrontEnd {
             Screen::Title => self.title_layout(),
             Screen::SongSelect => self.select_layout(),
             Screen::Tour => self.tour_layout(),
+            Screen::Records => self.records_layout(),
             Screen::Settings => self.settings_layout(),
             Screen::Paused => self.pause_layout(),
             Screen::Results => self.results_layout(),
@@ -1499,6 +1522,7 @@ impl FrontEnd {
             l.row_button(Act::Tutorial, Rect::new(0.0, -0.18, 0.62, 0.1), Icon::Target, tut, has_tut, offer(true));
             l.row_button(Act::Settings, Rect::new(0.0, -0.30, 0.62, 0.1), Icon::Gear, "SETTINGS", true, ButtonLook::Normal);
         }
+        l.icon_button(Act::Records, Rect::new(-0.505, -0.30, 0.36, 0.07), Icon::Records, "RECORDS", true, ButtonLook::Normal);
         l.label(format!("* {}", self.profile.total_stars()), -0.66, -0.37, ui::BODY_PX, Align::Left, ui::GOLD);
         // Modifier medals opposite the stars, once there is one.
         let medals = self.profile.total_medals();
@@ -2921,6 +2945,78 @@ mod tests {
         // The tutorial never takes one.
         d.fe.activate_quiet(Act::Tutorial, &mut cmds);
         assert_eq!(d.fe.run_modifier(), Modifier::None);
+    }
+
+    #[test]
+    fn records_show_every_chart_and_open_the_pressed_one() {
+        let mut d = Driver::new();
+        d.fe.songs = crate::catalogue::songs();
+        let songs = d.fe.songs.clone();
+        let at = |id: &str| songs.iter().position(|s| s.id == id).unwrap();
+        let cell = |l: &Layout<Act>, s: usize, diff| l.buttons[l.find(Act::Record(s, diff)).unwrap()].clone();
+        let fits = |l: &Layout<Act>, what: &str| {
+            assert_no_collisions(l, what);
+            for x in l.labels.iter().map(label_box).chain(l.buttons.iter().map(|b| rect_box(&b.rect))) {
+                assert!(x.0 >= -l.w / 2.0 && x.2 <= l.w / 2.0 && x.1 >= -l.h / 2.0 && x.3 <= l.h / 2.0, "{what}: {x:?} off the panel");
+            }
+            for (i, a) in l.buttons.iter().enumerate() {
+                assert!(l.buttons[i + 1..].iter().all(|b| !overlap(rect_box(&a.rect), rect_box(&b.rect))), "{what}: '{}' overlaps a button", a.text);
+            }
+        };
+        assert_no_collisions(&d.fe.title_layout(), "title");
+        d.click(Act::Records);
+        let l = d.fe.layout().clone();
+        fits(&l, "new profile");
+        let (glass, courier) = (at("glasswork"), at("night-courier"));
+        assert!(cell(&l, glass, Difficulty::Normal).enabled && !cell(&l, glass, Difficulty::Expert).enabled);
+        assert!(!cell(&l, courier, Difficulty::Easy).enabled, "locked song");
+        // The stick starts on the chart last chosen.
+        assert_eq!(d.fe.default_focus(), l.find(Act::Record(d.fe.selected_song(), Difficulty::Normal)));
+        // A press opens that chart as a whole song; B goes back to the title.
+        d.fe.section = 2;
+        d.take();
+        d.click(Act::Record(glass, Difficulty::Hard));
+        assert_eq!((d.fe.screen(), d.fe.selected_song(), d.fe.difficulty, d.fe.section), (Screen::SongSelect, glass, Difficulty::Hard, 0));
+        assert!(d.take().contains(&Command::Preview(Some(glass))));
+        d.click(Act::Back);
+        d.click(Act::Records);
+        d.frame(MenuInput { back: true, ..Default::default() });
+        assert_eq!(d.fe.screen(), Screen::Title);
+        // Everything played, at the widest numbers there can be.
+        for (i, _) in songs.iter().enumerate().filter(|(_, s)| !s.tutorial) {
+            for diff in Difficulty::ALL {
+                let mut r = run(i, diff, Grade::SPlus, 1_526_680, false);
+                r.full_combo = true;
+                progress::record_result(&mut d.fe.profile, &songs, &r);
+            }
+        }
+        d.fe.profile.record_mut("glasswork", Difficulty::Easy).unwrap().plays = 99_999;
+        d.fe.profile.career.add(9_999_999, 9_999);
+        d.click(Act::Records);
+        let l = d.fe.layout().clone();
+        fits(&l, "all played");
+        for (i, _) in songs.iter().enumerate().filter(|(_, s)| !s.tutorial) {
+            for diff in Difficulty::ALL {
+                let b = cell(&l, i, diff);
+                assert!(b.enabled && b.text == "S+" && b.look == ButtonLook::Selected && b.accent == ui::GOLD);
+            }
+        }
+    }
+
+    #[test]
+    fn lifetime_totals_count_hits_but_no_tutorial_or_flagged_combo() {
+        let mut d = Driver::new();
+        let career = |d: &Driver| (d.fe.profile.career.hits, d.fe.profile.career.combo);
+        d.fe.song_finished(run(0, Difficulty::Easy, Grade::S, 10, true), &mut d.cmds);
+        assert_eq!(career(&d), (0, 0), "tutorial");
+        d.fe.song_finished(run(1, Difficulty::Easy, Grade::S, 10, true), &mut d.cmds);
+        assert_eq!(career(&d), (17, 0), "No-Fail");
+        let mut slow = run(1, Difficulty::Easy, Grade::S, 10, false);
+        slow.speed_pct = 75;
+        d.fe.song_finished(slow, &mut d.cmds);
+        assert_eq!(career(&d), (34, 0), "practice tempo");
+        d.fe.song_finished(run(1, Difficulty::Easy, Grade::S, 10, false), &mut d.cmds);
+        assert_eq!(career(&d), (51, 10));
     }
 
     #[test]

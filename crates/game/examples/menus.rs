@@ -270,6 +270,19 @@ fn main() {
         }
     }
     s.shot("21-tour-totals", Some(Act::StartTour));
+    // RECORDS: a profile half way through the setlist.
+    s.click(Act::Back);
+    let songs = catalogue::songs();
+    let grades = [Grade::SPlus, Grade::S, Grade::A, Grade::B, Grade::C, Grade::D, Grade::F];
+    for (i, song) in songs.iter().filter(|x| !x.tutorial).enumerate().take(7) {
+        for (k, d) in Difficulty::ALL.into_iter().enumerate().take(4 - i / 2) {
+            let g = (i + 2 * k) % grades.len();
+            s.fe.profile.insert(song.id, rec(d, 400_000, 9_000, grades[g], g == 0, [3, 3, 2, 1, 1, 1, 0][g]));
+        }
+    }
+    s.fe.profile.career.add(18_402, 356);
+    s.click(Act::Records);
+    s.shot("24-records", Some(Act::Record(3, Difficulty::Hard)));
 }
 
 /// Deterministic, roughly normal hit errors (frames at 48 kHz) for the
