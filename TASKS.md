@@ -45,6 +45,7 @@
 ## In progress
 - [ ] Claude worker 4 2026-12-18 — XR host loop per-frame allocations: `locate_views`, `sync_actions`, `FrameStream::end` via `xr::sys` with preallocated storage (frame thread, responsiveness).
 - [ ] Astra 2026-12-18 15:20 — Review through 88a449c and fix priority regressions.
+- [ ] Claude worker 5 2026-12-18 — Objective mix pass on the rendered songs (nobody has listened): per-song loudness (LUFS-style), peaks/clipping, clicks, spectral balance, section level jumps; level-match songs and fix what it finds.
 - [ ] Claude worker 2 2026-12-18 — Review pass over commits since bf2494a (section practice best, tail fade, audio clock switch, profile forward-compat, hold onset, bot realism); fix what it finds.
 - [ ] Claude worker 6 2026-12-18 — Bot gate: add a slow-reactor seed (hold onset 200 ms, aim 1.2 deg) as a non-failing log-only pass, to see how much margin HOLD_ONSET_MS leaves. Normal pip question: a player with a 0.7 deg aim bias misses about 1 Normal pip per song (0.34 m pips). Raise PIP_RADIUS_SCALE on Easy/Normal to 0.9, or keep it.
 - [ ] Claude worker 1 2026-12-18 — Screenshot follow-ups: practice-tempo song select, the perf HUD on (feed `app.perf` in the Driver), seated mode and each HAND COLOURS set.
