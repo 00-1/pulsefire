@@ -161,6 +161,15 @@ impl Key {
             Key::FireButton => (0, FIRE_BUTTONS.len() as i32 - 1, 1, 0),
         }
     }
+    /// `v` clamped to the range and rounded to the nearest step from the
+    /// minimum (halves round up), e.g. a hand-edited `refresh_hz 100` -> 90
+    /// and `haptics 75` -> 80.
+    pub fn snap(self, v: i32) -> i32 {
+        let (lo, hi, step, _) = self.range();
+        let v = v.clamp(lo, hi);
+        let n = (v - lo + step / 2) / step;
+        (lo + n * step).min(hi)
+    }
     pub fn is_toggle(self) -> bool {
         let (lo, hi, _, _) = self.range();
         lo == 0 && hi == 1
@@ -463,7 +472,8 @@ impl Profile {
     /// Parses a profile. Forward compatible within a version: unknown line
     /// kinds, unknown setting names and offsets for unknown routes are kept
     /// in `extra`; known kinds accept extra trailing fields (a newer build
-    /// appends, never reorders); out-of-range values are clamped.
+    /// appends, never reorders); out-of-range values are clamped and
+    /// off-step values snap to the nearest step.
     pub fn parse(text: &str) -> Result<Profile, ProfileError> {
         let mut lines = text.lines().enumerate().map(|(i, l)| (i + 1, l.trim())).filter(|(_, l)| !l.is_empty());
         let (_, head) = lines.next().ok_or(ProfileError::BadHeader)?;
@@ -483,8 +493,9 @@ impl Profile {
                 ["set", name, v, ..] => {
                     let v: i32 = v.parse().map_err(|_| err())?;
                     match Key::from_name(name) {
+                        // Hand-edited values snap to the screen's steps.
                         Some(k) => {
-                            p.settings.set(k, v);
+                            p.settings.set(k, k.snap(v));
                         }
                         // Older builds' on/off toggle: OFF carries over as 0 %.
                         None if *name == "hit_sounds" => {
@@ -670,6 +681,32 @@ mod tests {
         assert_eq!(s.step(Key::FireButton, 1), 2);
         assert_eq!(s.display(Key::FireButton), "BOTH");
         assert_eq!(s.step(Key::FireButton, 1), 2, "BOTH is the last choice");
+    }
+
+    #[test]
+    fn hand_edited_settings_snap_to_their_step_on_load() {
+        for (k, v, want) in [
+            (Key::RefreshRate, 100, 90),
+            (Key::RefreshRate, 105, 120),
+            (Key::RefreshRate, 500, 120),
+            (Key::Haptics, 75, 80),
+            (Key::Haptics, 74, 70),
+            (Key::Haptics, -5, 0),
+            (Key::ApproachSpeed, 82, 80),
+            (Key::ApproachSpeed, 83, 85),
+            (Key::ApproachSpeed, 129, 130),
+            (Key::InputOffset, -23, -23),
+            (Key::Seated, 7, 1),
+        ] {
+            assert_eq!(k.snap(v), want, "{k:?} {v}");
+            let p = Profile::parse(&format!("pulsefire-profile 1\nset {} {v}\n", k.name())).unwrap();
+            assert_eq!(p.settings.get(k), want, "{k:?} {v} loaded");
+        }
+        // Every default sits on a step.
+        for k in Key::ALL {
+            let d = k.range().3;
+            assert_eq!(k.snap(d), d, "{k:?}");
+        }
     }
 
     #[test]
