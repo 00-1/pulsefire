@@ -11,6 +11,7 @@ use crate::calib::{self, CalCommand, Calibration, Step, Stimulus, VerifyResult};
 use crate::profile::{Key, Profile, ARENAS, SHELLS, TRACER_COLOURS};
 use crate::progress::{self, ChartStats, Progress, RunResult, SongInfo};
 use crate::ui::{self, Align, ButtonLook, ButtonState, Label, Layout, PanelPose, Quad, Rect};
+use crate::practice;
 use pulsefire_core::calibration::AudioRoute;
 use pulsefire_core::chart::{Difficulty, Hand};
 use pulsefire_core::geom::{Ray, Vec3};
@@ -40,6 +41,8 @@ pub enum Act {
     NoFail,
     /// Song select: cycle the practice tempo (x1.00 -> x0.90 -> x0.75).
     Tempo,
+    /// Song select: cycle section practice (whole song -> each section).
+    Section,
     Start,
     Back,
     Resume,
@@ -83,7 +86,9 @@ pub enum Feedback {
 pub enum Command {
     /// `speed_pct` < 100 is practice: the song re-rendered at that tempo
     /// (same chart, same pitch); no records, stars, unlocks or replays.
-    StartSong { song: usize, difficulty: Difficulty, no_fail: bool, speed_pct: u32 },
+    /// `section` (index into `practice::sections`) loops that section with
+    /// No-Fail until the player quits; it never reaches results.
+    StartSong { song: usize, difficulty: Difficulty, no_fail: bool, speed_pct: u32, section: Option<u8> },
     Resume,
     QuitSong,
     SaveProfile,
@@ -150,6 +155,10 @@ pub struct FrontEnd {
     current: Option<(usize, Difficulty, bool)>,
     /// Tempo of the run in progress.
     current_speed: u32,
+    /// Section practice for the next start: 0 = whole song, n = section n - 1.
+    section: usize,
+    /// Section looped by the run in progress.
+    current_section: Option<u8>,
     pose: PanelPose,
     anchor: bool,
     layout: Layout<Act>,
@@ -283,6 +292,8 @@ impl FrontEnd {
             speed_pct: 100,
             current: None,
             current_speed: 100,
+            section: 0,
+            current_section: None,
             pose: PanelPose { centre: Vec3::ZERO, yaw: 0.0 },
             anchor: true,
             layout: Layout::new(1.0, 1.0),
@@ -523,6 +534,11 @@ impl FrontEnd {
         }
     }
 
+    /// Practice sections of song `i` (none for the tutorial).
+    pub fn sections(&self, i: usize) -> Vec<practice::PracticeSection> {
+        practice::sections(self.songs[i].id)
+    }
+
     pub fn preview(&self) -> Option<usize> {
         progress::song_unlocked(&self.profile, &self.songs[self.song]).then_some(self.song)
     }
@@ -707,13 +723,16 @@ impl FrontEnd {
         self.dirty = true;
     }
 
-    fn start(&mut self, song: usize, d: Difficulty, no_fail: bool, speed_pct: u32, cmds: &mut Vec<Command>) {
+    fn start(&mut self, song: usize, d: Difficulty, no_fail: bool, speed_pct: u32, section: Option<u8>, cmds: &mut Vec<Command>) {
         // The tutorial always runs at full tempo (its lessons are timed).
-        let speed_pct = if self.songs[song].tutorial { 100 } else { speed_pct };
+        let tut = self.songs[song].tutorial;
+        let speed_pct = if tut { 100 } else { speed_pct };
+        let section = section.filter(|&i| !tut && usize::from(i) < self.sections(song).len());
         self.current = Some((song, d, no_fail));
         self.current_speed = speed_pct;
+        self.current_section = section;
         cmds.push(Command::Preview(None));
-        cmds.push(Command::StartSong { song, difficulty: d, no_fail, speed_pct });
+        cmds.push(Command::StartSong { song, difficulty: d, no_fail, speed_pct, section });
         self.go(Screen::Playing, cmds);
     }
 
@@ -758,7 +777,7 @@ impl FrontEnd {
             Act::Play => self.go(Screen::SongSelect, cmds),
             Act::Tutorial => {
                 if let Some(i) = self.songs.iter().position(|s| s.tutorial) {
-                    self.start(i, Difficulty::Easy, true, 100, cmds);
+                    self.start(i, Difficulty::Easy, true, 100, None, cmds);
                 }
             }
             Act::Settings => {
@@ -777,6 +796,8 @@ impl FrontEnd {
             Act::PrevSong | Act::NextSong => {
                 let n = self.songs.len();
                 self.song = if act == Act::NextSong { (self.song + 1) % n } else { (self.song + n - 1) % n };
+                // Sections differ per song: back to the whole song.
+                self.section = 0;
                 if !progress::difficulty_unlocked(&self.profile, &self.songs[self.song], self.difficulty) {
                     self.difficulty = Difficulty::Hard;
                 }
@@ -796,10 +817,16 @@ impl FrontEnd {
                 self.speed_pct = PRACTICE_SPEEDS[(i + 1) % PRACTICE_SPEEDS.len()];
                 self.dirty = true;
             }
+            Act::Section => {
+                let n = self.sections(self.song).len();
+                self.section = if n == 0 { 0 } else { (self.section + 1) % (n + 1) };
+                self.dirty = true;
+            }
             Act::Start => {
                 let s = &self.songs[self.song];
                 if progress::song_unlocked(&self.profile, s) && progress::difficulty_unlocked(&self.profile, s, self.difficulty) {
-                    self.start(self.song, self.difficulty, self.no_fail, self.speed_pct, cmds);
+                    let section = self.section.checked_sub(1).map(|i| i as u8);
+                    self.start(self.song, self.difficulty, self.no_fail, self.speed_pct, section, cmds);
                 }
             }
             Act::Back => {
@@ -826,7 +853,7 @@ impl FrontEnd {
             }
             Act::Restart | Act::Retry => {
                 if let Some((s, d, nf)) = self.current {
-                    self.start(s, d, nf, self.current_speed, cmds);
+                    self.start(s, d, nf, self.current_speed, self.current_section, cmds);
                 }
             }
             Act::QuitSong => {
@@ -1044,15 +1071,23 @@ impl FrontEnd {
             }
         }
         let nf_look = if self.no_fail { ButtonLook::Selected } else { ButtonLook::Normal };
-        l.button(Act::NoFail, Rect::new(-0.53, -0.305, 0.40, 0.1), "NO-FAIL", unlocked, nf_look);
+        l.button(Act::NoFail, Rect::new(-0.59, -0.305, 0.38, 0.1), "NO-FAIL", unlocked, nf_look);
         // Practice tempo chip: TEMPO at full speed, X0.90 / X0.75 lit when slowed.
         let (tempo, tempo_look) = match self.speed_pct {
             100 => ("TEMPO".to_string(), ButtonLook::Normal),
             p => (speed_label(p), ButtonLook::Selected),
         };
-        l.button(Act::Tempo, Rect::new(-0.13, -0.305, 0.32, 0.1), tempo, unlocked && !s.tutorial, tempo_look);
+        l.button(Act::Tempo, Rect::new(-0.245, -0.305, 0.29, 0.1), tempo, unlocked && !s.tutorial, tempo_look);
+        // Section practice chip: SECTION for the whole song, else the looped section lit.
+        let secs = self.sections(self.song);
+        let (sec, sec_look) = match self.section.checked_sub(1).and_then(|i| secs.get(i)) {
+            Some(x) => (x.label.clone(), ButtonLook::Selected),
+            None => ("SECTION".to_string(), ButtonLook::Normal),
+        };
+        l.button(Act::Section, Rect::new(0.10, -0.305, 0.38, 0.1), sec, unlocked && !secs.is_empty(), sec_look);
         let can_play = unlocked && progress::difficulty_unlocked(p, s, self.difficulty);
-        l.button(Act::Start, Rect::new(0.34, -0.305, 0.56, 0.13), "PLAY", can_play, ButtonLook::Primary);
+        let play = if self.section > 0 { "LOOP" } else { "PLAY" };
+        l.button(Act::Start, Rect::new(0.545, -0.305, 0.47, 0.13), play, can_play, ButtonLook::Primary);
         l.button(Act::Back, Rect::new(-0.62, -0.435, 0.26, 0.07), "BACK", true, ButtonLook::Normal);
         if self.route_prompt() {
             l.label("NEW AUDIO: CALIBRATE", 0.0, -0.435 + 0.023, ui::SMALL_PX, Align::Centre, ui::WARN);
@@ -1098,7 +1133,10 @@ impl FrontEnd {
         let mut l = Layout::new(1.2, 0.8);
         l.label("PAUSED", 0.0, 0.34, ui::HEAD_PX * 1.4, Align::Centre, ui::ACCENT);
         if let Some((s, d, nf)) = self.current {
-            let sp = if self.current_speed != 100 { format!(" {}", speed_label(self.current_speed)) } else { String::new() };
+            let mut sp = if self.current_speed != 100 { format!(" {}", speed_label(self.current_speed)) } else { String::new() };
+            if let Some(x) = self.current_section.and_then(|i| self.sections(s).get(usize::from(i)).cloned()) {
+                sp = format!("{sp} {}", x.label);
+            }
             let t = format!("{} - {}{}{sp}", self.songs[s].title.to_uppercase(), diff_label(d), if nf { " NF" } else { "" });
             l.label(t, 0.0, 0.20, ui::SMALL_PX, Align::Centre, ui::DIM);
         }
@@ -1493,7 +1531,7 @@ mod tests {
         d.click(Act::Start);
         assert_eq!(d.fe.screen(), Screen::Playing);
         let c = d.take();
-        assert!(c.contains(&Command::StartSong { song: 2, difficulty: Difficulty::Hard, no_fail: false, speed_pct: 100 }), "{c:?}");
+        assert!(c.contains(&Command::StartSong { song: 2, difficulty: Difficulty::Hard, no_fail: false, speed_pct: 100, section: None }), "{c:?}");
         assert!(c.contains(&Command::Preview(None)));
         // Pause, resume, pause, restart.
         d.fe.pause(&mut d.cmds);
@@ -1502,7 +1540,7 @@ mod tests {
         assert_eq!(d.take(), vec![Command::Resume]);
         d.fe.pause(&mut d.cmds);
         d.click(Act::Restart);
-        assert!(d.take().contains(&Command::StartSong { song: 2, difficulty: Difficulty::Hard, no_fail: false, speed_pct: 100 }));
+        assert!(d.take().contains(&Command::StartSong { song: 2, difficulty: Difficulty::Hard, no_fail: false, speed_pct: 100, section: None }));
         // Finish with an S: 3 stars, results shown, save requested.
         d.fe.song_finished(run(2, Difficulty::Hard, Grade::S, 9_000, false), &mut d.cmds);
         assert_eq!(d.fe.screen(), Screen::Results);
@@ -1516,7 +1554,7 @@ mod tests {
         let l = d.fe.layout();
         assert!(!l.buttons[l.find(Act::ApplyOffset).unwrap()].enabled, "applied once");
         d.click(Act::Retry);
-        assert!(d.take().contains(&Command::StartSong { song: 2, difficulty: Difficulty::Hard, no_fail: false, speed_pct: 100 }));
+        assert!(d.take().contains(&Command::StartSong { song: 2, difficulty: Difficulty::Hard, no_fail: false, speed_pct: 100, section: None }));
     }
 
     #[test]
@@ -1920,6 +1958,9 @@ mod tests {
         assert_eq!(d.fe.layout().buttons[d.fe.focus.unwrap()].act, Act::Start, "stick must re-arm");
         d.frame(MenuInput::default());
         d.frame(MenuInput { stick: [-1.0, 0.0], ..Default::default() });
+        assert_eq!(d.fe.layout().buttons[d.fe.focus.unwrap()].act, Act::Section);
+        d.frame(MenuInput::default());
+        d.frame(MenuInput { stick: [-1.0, 0.0], ..Default::default() });
         assert_eq!(d.fe.layout().buttons[d.fe.focus.unwrap()].act, Act::Tempo);
         d.frame(MenuInput::default());
         d.frame(MenuInput { stick: [-1.0, 0.0], ..Default::default() });
@@ -1932,9 +1973,58 @@ mod tests {
     fn tutorial_runs_no_fail_and_marks_done() {
         let mut d = Driver::new();
         d.click(Act::Tutorial);
-        assert!(d.take().contains(&Command::StartSong { song: 0, difficulty: Difficulty::Easy, no_fail: true, speed_pct: 100 }));
+        assert!(d.take().contains(&Command::StartSong { song: 0, difficulty: Difficulty::Easy, no_fail: true, speed_pct: 100, section: None }));
         d.fe.song_finished(run(0, Difficulty::Easy, Grade::B, 100, true), &mut d.cmds);
         assert!(d.fe.profile.tutorial_done);
+    }
+
+    #[test]
+    fn section_chip_cycles_sections_and_loops_the_chosen_one() {
+        let mut d = Driver::new();
+        d.click(Act::Play);
+        let label = |d: &Driver| d.fe.layout().buttons.iter().find(|b| b.act == Act::Section).unwrap().text.clone();
+        let start = |d: &Driver| d.fe.layout().buttons.iter().find(|b| b.act == Act::Start).unwrap().text.clone();
+        assert_eq!((label(&d), start(&d)), ("SECTION".to_string(), "PLAY".to_string()));
+        let secs = d.fe.sections(1);
+        assert!(secs.len() >= 5);
+        d.click(Act::Section);
+        assert_eq!(label(&d), secs[0].label);
+        d.click(Act::Section);
+        d.click(Act::Section);
+        assert_eq!((label(&d), start(&d)), (secs[2].label.clone(), "LOOP".to_string()));
+        d.click(Act::Tempo);
+        d.take();
+        d.click(Act::Start);
+        let c = d.take();
+        assert!(c.contains(&Command::StartSong { song: 1, difficulty: Difficulty::Normal, no_fail: false, speed_pct: 90, section: Some(2) }), "{c:?}");
+        // Pause names the section; Restart loops the same one.
+        d.fe.pause(&mut d.cmds);
+        d.frame(MenuInput::default());
+        assert!(d.fe.layout().labels.iter().any(|t| t.text.ends_with(&format!("X0.90 {}", secs[2].label))));
+        d.click(Act::Restart);
+        assert!(d.take().iter().any(|c| matches!(c, Command::StartSong { section: Some(2), .. })));
+        d.fe.pause(&mut d.cmds);
+        d.click(Act::QuitSong);
+        assert_eq!(d.fe.screen(), Screen::SongSelect);
+        assert_eq!(label(&d), secs[2].label, "kept for the next start");
+        // Cycling past the last section returns to the whole song.
+        for _ in 2..secs.len() {
+            d.click(Act::Section);
+        }
+        assert_eq!(label(&d), "SECTION");
+        d.click(Act::Section);
+        // Another song starts on its whole song again.
+        d.click(Act::NextSong);
+        assert_eq!(label(&d), "SECTION");
+        // The tutorial card offers no sections and never loops one.
+        while d.fe.selected_song() != 0 {
+            d.click(Act::NextSong);
+        }
+        assert!(!d.fe.layout().buttons.iter().find(|b| b.act == Act::Section).unwrap().enabled);
+        d.click(Act::Back);
+        d.take();
+        d.click(Act::Tutorial);
+        assert!(d.take().iter().any(|c| matches!(c, Command::StartSong { section: None, .. })));
     }
 
     #[test]
@@ -1950,11 +2040,11 @@ mod tests {
         d.take();
         d.click(Act::Start);
         let c = d.take();
-        assert!(c.contains(&Command::StartSong { song: 1, difficulty: Difficulty::Normal, no_fail: false, speed_pct: 75 }), "{c:?}");
+        assert!(c.contains(&Command::StartSong { song: 1, difficulty: Difficulty::Normal, no_fail: false, speed_pct: 75, section: None }), "{c:?}");
         // Restart keeps the run's tempo.
         d.fe.pause(&mut d.cmds);
         d.click(Act::Restart);
-        assert!(d.take().contains(&Command::StartSong { song: 1, difficulty: Difficulty::Normal, no_fail: false, speed_pct: 75 }));
+        assert!(d.take().contains(&Command::StartSong { song: 1, difficulty: Difficulty::Normal, no_fail: false, speed_pct: 75, section: None }));
         let before = d.fe.profile.clone();
         let mut r = progress::tests::run(1, Difficulty::Normal, Grade::S, 9_000, false);
         r.speed_pct = 75;

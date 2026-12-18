@@ -243,6 +243,47 @@ struct Running {
     /// Watching a replay: recorded inputs and the next one to feed.
     watch: Option<Watch>,
     gap: Gap,
+    /// Section practice: the run loops one section.
+    section: Option<SectionLoop>,
+}
+
+/// Section practice (GAME_DESIGN §10). The deck loops the music from
+/// `loop_start` (count-in bars before the section) to `loop_end` (one beat
+/// after it); each time the song clock jumps back a fresh pass of the
+/// section's notes starts. Always No-Fail; never reaches results.
+struct SectionLoop {
+    chart: pulsefire_core::chart::Chart,
+    loop_start: i64,
+    loop_end: i64,
+    /// Passes finished (wraps).
+    passes: u32,
+    /// Accuracy (basis points) and full combo of the last finished pass.
+    last: Option<(u32, bool)>,
+}
+
+impl SectionLoop {
+    /// Loop bounds for section `s` of `prep`: enough whole bars of count-in
+    /// (at least one) for the section's first targets to fly in from their
+    /// spawn point, and one beat of tail so the last note is judged before
+    /// the wrap.
+    fn new(prep: &Prepared, chart: &pulsefire_core::chart::Chart, s: &pulsefire_game::practice::PracticeSection, approach: i64, rate: u32) -> SectionLoop {
+        let beat = prep.beat_frames(rate);
+        let bar_frame = |bar: i64| {
+            if bar >= 0 {
+                prep.tempo.tick_to_frame(pulsefire_game::practice::bar_tick(bar as u32), rate)
+            } else {
+                bar * 4 * beat
+            }
+        };
+        let first = i64::from(s.start_bar);
+        let start = bar_frame(first);
+        let mut k = 1;
+        while k < 4 && start - bar_frame(first - k) < approach + beat {
+            k += 1;
+        }
+        let end = prep.tempo.tick_to_frame(s.end_tick() + u64::from(pulsefire_core::tempo::PPQ), rate);
+        SectionLoop { chart: chart.clone(), loop_start: bar_frame(first - k), loop_end: end, passes: 0, last: None }
+    }
 }
 
 /// Missing audio anchors during a live run. Trigger edges carry their own
@@ -640,6 +681,20 @@ impl App {
             }
             if let (Some(anc), None, true) = (clock, r.paused_frame, self.fe.screen() == screen) {
                 let now = anc.song_frame(input.now_ns) - input_off;
+                if let Some(l) = &mut r.section {
+                    // The deck wrapped back to the count-in: a fresh pass starts.
+                    if now < r.last_frame - (l.loop_end - l.loop_start) / 2 {
+                        let sc = &r.play.score;
+                        if sc.perfect + sc.great + sc.good + sc.miss > 0 {
+                            l.last = Some(((sc.accuracy() * 10_000.0).round().clamp(0.0, 10_000.0) as u32, sc.full_combo()));
+                        }
+                        l.passes += 1;
+                        let (arena, view) = (r.play.judge.arena, r.play.view);
+                        r.play = Play::with_arena(&l.chart, self.rate, arena);
+                        r.play.view = view;
+                        r.play.set_no_fail(true);
+                    }
+                }
                 r.last_frame = now;
                 if let Some(since) = r.gap.since.take() {
                     log::info!("audio anchor back after {:.0} ms, {} held edges", (input.t - since) * 1000.0, r.gap.shots.len());
@@ -719,7 +774,7 @@ impl App {
                             r.last_note = r.play.judge.last_frame();
                         }
                     }
-                } else if r.end_t.is_none() {
+                } else if r.end_t.is_none() && r.section.is_none() {
                     if r.play.score.failed {
                         r.end_t = Some(input.t + FAIL_SECS);
                         host.lowpass(150.0, 1500.0);
@@ -849,6 +904,24 @@ impl App {
                     let lab = Label { text: "REPLAY".into(), x: 0.0, y: 0.0, px: 0.02, align: Align::Centre, colour: [c[0] * lit, c[1] * lit, c[2] * lit], scale: 1.0 };
                     self.quads.clear();
                     gui::text_quads(&pose, &lab, 0.0, &mut self.quads);
+                    for q in &self.quads {
+                        scene.push(MeshId::Cube, q.pos, q.size, q.rot, q.colour);
+                    }
+                }
+                if let Some(l) = &r.section {
+                    // Section practice: pass number above the score, last pass's accuracy under it.
+                    let h = r.play.judge.arena.head;
+                    let pose = PanelPose { centre: Vec3 { x: h.x, y: h.y - 0.2, z: h.z - 5.0 }, yaw: 0.0 };
+                    let mut labs = vec![Label { text: format!("LOOP {}", l.passes + 1), x: 0.0, y: 0.0, px: 0.02, align: Align::Centre, colour: gui::ACCENT, scale: 1.0 }];
+                    if let Some((bp, fc)) = l.last {
+                        let fc = if fc { " FC" } else { "" };
+                        let text = format!("{}.{}%{fc}", bp / 100, bp % 100 / 10);
+                        labs.push(Label { text, x: 0.0, y: -0.16, px: 0.016, align: Align::Centre, colour: gui::GOLD, scale: 1.0 });
+                    }
+                    self.quads.clear();
+                    for lab in &labs {
+                        gui::text_quads(&pose, lab, 0.0, &mut self.quads);
+                    }
                     for q in &self.quads {
                         scene.push(MeshId::Cube, q.pos, q.size, q.rot, q.colour);
                     }
@@ -1048,7 +1121,7 @@ impl App {
 
     fn command(&mut self, c: Command, host: &mut dyn Host, head: [f32; 3]) {
         match c {
-            Command::StartSong { song, difficulty, no_fail, speed_pct } => {
+            Command::StartSong { song, difficulty, no_fail, speed_pct, section } => {
                 self.pending = None;
                 let is_tutorial = pulsefire_audio::song::CATALOGUE.get(song).is_some_and(|s| s.tutorial);
                 let speed_pct = if is_tutorial { 100 } else { speed_pct };
@@ -1072,7 +1145,7 @@ impl App {
                     // practice tempo is built on demand): build it next and start later.
                     self.bank.request(slot, speed_pct);
                     self.run = None;
-                    self.pending = Some(Command::StartSong { song, difficulty, no_fail, speed_pct });
+                    self.pending = Some(Command::StartSong { song, difficulty, no_fail, speed_pct, section });
                     return;
                 };
                 self.perf.reset_judgements();
@@ -1086,14 +1159,24 @@ impl App {
                     let play = Play::with_arena(prep.chart(difficulty), self.rate, arena_of(&self.fe.profile, head));
                     (prep, play, None)
                 };
-                play.set_no_fail(no_fail || tut.is_some());
+                // Section practice: only the section's notes, looped.
+                let practice = section.filter(|_| tut.is_none()).and_then(|i| pulsefire_game::practice::sections(prep.spec.id).get(usize::from(i)).cloned());
+                let section = practice.map(|s| {
+                    let chart = pulsefire_game::practice::section_chart(prep.chart(difficulty), &s);
+                    play = Play::with_arena(&chart, self.rate, play.judge.arena);
+                    SectionLoop::new(&prep, &chart, &s, play.judge.approach_frames(), self.rate)
+                });
+                play.set_no_fail(no_fail || tut.is_some() || section.is_some());
                 play.view = view_of(&self.fe.profile, prep.spec.id);
                 if let Some(t) = &tut {
                     play.view = tutorial_view(play.view, t.stage());
                 }
                 let last_note = play.judge.last_frame();
-                let start = -COUNT_IN_BEATS * prep.beat_frames(self.rate);
-                let gen = host.post(Request { events: Some(prep.events.clone()), start, playing: true, loop_end: None, delay_secs: Some(prep.delay_secs) });
+                let (start, loop_end) = match &section {
+                    Some(l) => (l.loop_start, Some(l.loop_end)),
+                    None => (-COUNT_IN_BEATS * prep.beat_frames(self.rate), None),
+                };
+                let gen = host.post(Request { events: Some(prep.events.clone()), start, playing: true, loop_end, delay_secs: Some(prep.delay_secs) });
                 host.lowpass(20_000.0, 100.0);
                 self.preview = None;
                 self.run = Some(Running {
@@ -1109,15 +1192,26 @@ impl App {
                     tutorial: tut,
                     watch: None,
                     gap: Gap::default(),
+                    section,
                 });
             }
             Command::Resume => {
                 if let Some(r) = &mut self.run {
                     if let Some(p) = r.paused_frame.take() {
-                        // Rewind into a count-in so the player re-enters on the beat.
-                        let start = p - COUNT_IN_BEATS * r.prep.beat_frames(self.rate);
-                        r.gen = host.post(Request { events: Some(r.prep.events.clone()), start, playing: true, loop_end: None, delay_secs: Some(r.prep.delay_secs) });
-                        r.last_frame = start;
+                        if let Some(l) = &r.section {
+                            // Section practice: the pass starts over from its count-in.
+                            let (arena, view) = (r.play.judge.arena, r.play.view);
+                            r.play = Play::with_arena(&l.chart, self.rate, arena);
+                            r.play.view = view;
+                            r.play.set_no_fail(true);
+                            r.gen = host.post(Request { events: Some(r.prep.events.clone()), start: l.loop_start, playing: true, loop_end: Some(l.loop_end), delay_secs: Some(r.prep.delay_secs) });
+                            r.last_frame = l.loop_start;
+                        } else {
+                            // Rewind into a count-in so the player re-enters on the beat.
+                            let start = p - COUNT_IN_BEATS * r.prep.beat_frames(self.rate);
+                            r.gen = host.post(Request { events: Some(r.prep.events.clone()), start, playing: true, loop_end: None, delay_secs: Some(r.prep.delay_secs) });
+                            r.last_frame = start;
+                        }
                         r.gap = Gap::default();
                     }
                 }
@@ -1171,6 +1265,7 @@ impl App {
                         end_t: None,
                         last_note,
                         tutorial: None,
+                        section: None,
                         watch: Some(Watch { inputs: lr.replay.inputs.clone(), next: 0, poses: lr.replay.poses.clone() }),
                         gap: Gap::default(),
                     });
@@ -2158,6 +2253,86 @@ mod tests {
         assert_eq!(rig.app.screen(), Screen::Playing);
         let after = &rig.app.run.as_ref().unwrap().play.score;
         assert!(after.perfect > sc.perfect, "play resumed");
+    }
+
+    #[test]
+    fn section_practice_loops_one_section_with_fresh_passes_and_saves_nothing() {
+        use pulsefire_game::{practice, Act};
+        let mut rig = Rig::new();
+        rig.press(Act::Play);
+        let song = rig.app.fe.selected_song();
+        let secs = rig.app.fe.sections(song);
+        // The shortest section with something to shoot keeps the test quick.
+        let prep = rig.app.bank.get(song).unwrap();
+        let (idx, sec) = secs
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| practice::section_chart(prep.chart(Difficulty::Normal), s).notes.len() >= 8)
+            .min_by_key(|(_, s)| s.bars)
+            .map(|(i, s)| (i, s.clone()))
+            .expect("a section with notes");
+        for _ in 0..=idx {
+            rig.press(Act::Section);
+        }
+        rig.press(Act::Start);
+        let before = rig.app.fe.profile.clone();
+        let (loop_start, loop_end, sec_start, sec_end) = {
+            let r = rig.app.run.as_ref().expect("song ready: starts at once");
+            let l = r.section.as_ref().expect("section loop");
+            let sec_start = prep.tempo.tick_to_frame(sec.start_tick(), RATE);
+            let sec_end = prep.tempo.tick_to_frame(sec.end_tick(), RATE);
+            assert!(r.play.score.no_fail, "section practice is No-Fail");
+            let t = r.play.judge.targets();
+            assert!(!t.is_empty() && t.iter().all(|t| t.frame >= sec_start && t.frame < sec_end), "only the section's notes");
+            assert!(l.loop_start <= sec_start - r.play.judge.approach_frames(), "count-in long enough for the first targets to fly in");
+            assert!(l.loop_end > sec_end && r.last_frame == l.loop_start);
+            (l.loop_start, l.loop_end, sec_start, sec_end)
+        };
+        eprintln!("section {} bars {}: loop {loop_start}..{loop_end}, section {sec_start}..{sec_end}", sec.label, sec.bars);
+        // Three passes with the two-handed bot: the music wraps on the deck,
+        // each pass is a fresh, perfect run of the section.
+        let per_pass = (loop_end - loop_start) / 533 + 1;
+        let mut passes_seen = 0;
+        for f in 0..per_pass * 3 + 30 {
+            let (shots, aim) = rig.bot();
+            rig.step(&shots, aim, false);
+            assert_eq!(rig.app.screen(), Screen::Playing, "never ends (frame {f})");
+            let r = rig.app.run.as_ref().unwrap();
+            let l = r.section.as_ref().unwrap();
+            assert!(r.last_frame >= loop_start - 533 && r.last_frame <= loop_end + 533, "song clock stays in the loop: {}", r.last_frame);
+            if l.passes != passes_seen {
+                passes_seen = l.passes;
+                assert_eq!(l.last, Some((10_000, true)), "pass {passes_seen}: perfect bot, {:?}", r.play.score);
+                assert!(r.last_frame < sec_start, "a new pass starts in the count-in");
+                assert_eq!(r.play.score.perfect, 0, "fresh pass");
+            }
+            assert_eq!(r.play.score.stray, 0, "no strays across wraps (frame {f})");
+        }
+        assert_eq!(passes_seen, 3, "three wraps");
+        // Pause mid-pass; Resume starts the pass over from its count-in (no wrap counted).
+        for _ in 0..per_pass / 2 {
+            let (shots, aim) = rig.bot();
+            rig.step(&shots, aim, false);
+        }
+        rig.app.pause(&mut rig.host);
+        assert_eq!(rig.app.screen(), Screen::Paused);
+        rig.press(Act::Resume);
+        rig.step(&[], None, false);
+        {
+            let r = rig.app.run.as_ref().unwrap();
+            assert!(r.last_frame < loop_start + 3 * 533, "resume restarts the pass: {}", r.last_frame);
+            assert_eq!(r.section.as_ref().unwrap().passes, 3);
+            assert_eq!(r.play.score.perfect + r.play.score.miss, 0, "fresh pass after resume");
+        }
+        // Quit: nothing recorded.
+        rig.app.pause(&mut rig.host);
+        rig.press(Act::QuitSong);
+        assert_eq!(rig.app.screen(), Screen::SongSelect);
+        assert!(rig.app.run.is_none());
+        let id = rig.app.fe.songs[song].id;
+        assert!(!matches!(rig.app.fe.profile.record(id, Difficulty::Normal), Some(rec) if rec.plays > 0), "no record from section practice");
+        assert_eq!(rig.app.fe.profile.total_stars(), before.total_stars());
+        assert!(rig.host.replays.is_empty(), "no replay saved from section practice");
     }
 
     #[test]

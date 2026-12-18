@@ -7,6 +7,7 @@ pub mod calib;
 pub mod catalogue;
 pub mod font;
 pub mod menu;
+pub mod practice;
 pub mod profile;
 pub mod progress;
 pub mod snapshot;
