@@ -74,10 +74,11 @@ pub fn measure(song: &Song, chart: &Chart) -> Flow {
     }
 
     // Melody steps of up to a beat between neighbouring targets.
-    let tune: HashMap<u64, u8> = song.events.iter().filter(|e| e.instr == song.spec.lead && e.salience >= 1).map(|e| (e.tick, e.note)).collect();
+    let tune = song.lead_notes();
     let (mut with, mut steps) = (0, 0);
     for w in notes.windows(2) {
         if let (Some(a), Some(b)) = (tune.get(&w[0].tick), tune.get(&w[1].tick)) {
+            let (a, b) = (a.note, b.note);
             if a != b && w[1].tick - w[0].tick <= u64::from(PPQ) {
                 steps += 1;
                 with += usize::from((b > a) == (w[1].row > w[0].row) && w[1].row != w[0].row);
@@ -161,6 +162,10 @@ mod tests {
                 let f = measure(&song, &song.chart(d));
                 let tag = format!("{} {d:?}: {f:?}", spec.id);
                 assert!(f.repeat >= 0.7, "{tag}");
+                if d == Difficulty::Hard {
+                    assert!(f.repeat >= 0.8, "{tag}");
+                    assert!(f.contour >= 0.9, "{tag}");
+                }
                 assert!((0.4..=0.6).contains(&f.left), "{tag}");
                 assert!(f.jacks <= 3.0, "{tag}");
                 assert!(f.speed <= 120.0, "{tag}");

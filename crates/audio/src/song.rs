@@ -830,6 +830,19 @@ impl Song {
             .collect()
     }
 
+    /// The hook and a quieter arpeggio can share a voice and tick.
+    /// Placement and flow measurement must follow the same pitch.
+    pub(crate) fn lead_notes(&self) -> std::collections::BTreeMap<u64, &SeqEvent> {
+        let mut tune_at: std::collections::BTreeMap<u64, &SeqEvent> = std::collections::BTreeMap::new();
+        for e in self.events.iter().filter(|e| e.instr == self.spec.lead && e.salience >= 1) {
+            let best = tune_at.entry(e.tick).or_insert(e);
+            if e.salience > best.salience {
+                *best = e;
+            }
+        }
+        tune_at
+    }
+
     /// The auto-charter (GAME_DESIGN §5): a deterministic function of the
     /// song seed and difficulty that thins the one event schedule.
     pub fn chart(&self, diff: Difficulty) -> Chart {
@@ -851,13 +864,7 @@ impl Song {
         }
 
         // Where the tune plays too, the target is the tune's.
-        let mut tune_at: std::collections::BTreeMap<u64, &SeqEvent> = std::collections::BTreeMap::new();
-        for e in self.events.iter().filter(|e| e.instr == self.spec.lead && e.salience >= 1) {
-            let best = tune_at.entry(e.tick).or_insert(e);
-            if e.salience > best.salience {
-                *best = e;
-            }
-        }
+        let tune_at = self.lead_notes();
         let by_tick: Vec<SeqEvent> =
             by_tick.into_iter().map(|e| tune_at.get(&e.tick).map_or(*e, |t| SeqEvent { salience: e.salience, ..**t })).collect();
 
@@ -959,6 +966,18 @@ impl Song {
             let row = if diff == Difficulty::Easy { row.clamp(1.5, 3.0) } else { row.min(4.0) };
             let sign = if hand == 0 { -1 } else { 1 };
             let (mut col, mut row) = ((3 + sign * out) as f32, row);
+            // On Hard, preserve small lead steps lost to half-row rounding.
+            // Stay within a half row of the pitch map, even on long runs.
+            if diff == Difficulty::Hard && tune_at.contains_key(&tick) {
+                if let Some(prev) = notes.last().filter(|n| tick - n.tick <= BEAT) {
+                    if let Some(prior) = tune_at.get(&prev.tick) {
+                        let dir = (i16::from(ev.note) - i16::from(prior.note)).signum() as f32;
+                        if (row - prev.row) * dir <= 0.0 {
+                            row = (row + 0.5 * dir).clamp(1.0, 4.0);
+                        }
+                    }
+                }
+            }
             // Max angular jump between consecutive same-hand notes.
             if let Some((pc, pr)) = last_cell[hand] {
                 let dist = cell_sweep_deg((pc, pr), (col, row));
@@ -1144,7 +1163,9 @@ impl Song {
                 let pips = j - i - 1;
                 // A run of the tune itself keeps its shape as taps.
                 let tune = 2 * srcs[i..j].iter().filter(|s| s.ev.instr == self.spec.lead).count() > j - i;
-                let brisk = self.tempo.tick_to_seconds(n0.tick + step) - self.tempo.tick_to_seconds(n0.tick) <= BURST_STEP_SECS;
+                // At 100 BPM every eighth is exactly 300 ms. Allow a
+                // nanosecond for cancellation when subtracting song times.
+                let brisk = self.tempo.tick_to_seconds(n0.tick + step) - self.tempo.tick_to_seconds(n0.tick) <= BURST_STEP_SECS + 1e-9;
                 if sr.steps.contains(&step) && brisk && pips >= 2 && unit(hash3(seed, srcs[i].key, 8)) < sr.burst_chance && !tune {
                     let run = &notes[i..j];
                     let kind = if run.iter().all(|n| n.kind == n0.kind) { n0.kind } else { NoteKind::Any };
