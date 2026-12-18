@@ -1758,6 +1758,10 @@ impl App {
                     score.difficulty = difficulty;
                     play.score = score;
                 }
+                if let (Some(_), Some(run)) = (&endless, self.fe.endless_run()) {
+                    play.score.health_cap = run.stage().life as f32;
+                    play.score.health = play.score.health.min(play.score.health_cap);
+                }
                 play.set_no_fail(no_fail || tut.is_some() || section.is_some());
                 play.set_modifier(modifier);
                 play.view = view_of(&self.fe.profile, prep.spec.id);

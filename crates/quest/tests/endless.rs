@@ -70,3 +70,50 @@ fn an_endless_run_carries_its_life_from_drop_to_drop_until_it_is_empty() {
     d.host.deck.render(&mut buf);
     assert!(buf.iter().any(|v| v.abs() > 0.01), "silent page");
 }
+
+/// Where the ramp stops two simulated players starting on Normal with the
+/// whole setlist open. Prints the numbers behind `menu::endless`'s ramp.
+#[test]
+fn the_ramp_lets_a_steady_player_reach_expert_and_then_ends() {
+    use pulsefire::harness::BotStyle;
+    let run = |style: BotStyle, seed: u64| {
+        let mut profile = Profile::default();
+        for s in pulsefire_game::catalogue::songs().iter().filter(|s| !s.tutorial) {
+            for difficulty in Difficulty::ALL {
+                let r = pulsefire_game::profile::Record { difficulty, chart_hash: 0, score: 1, acc_bp: 9_600, grade: pulsefire_core::score::Grade::S, full_combo: false, no_fail: false, plays: 1, stars: 3, assist: false };
+                profile.insert(s.id, r);
+            }
+        }
+        let mut d = Driver::new(profile);
+        // The moment of the press picks the songs.
+        d.idle(10 + seed as usize);
+        d.press(Act::Tour);
+        d.press(Act::PrevTour);
+        d.press(Act::Diff(Difficulty::Normal));
+        d.press(Act::StartTour);
+        d.style = style;
+        let mut life = Vec::new();
+        while d.screen() == Screen::Playing && life.len() < 40 {
+            let n = d.app.fe.endless_run().unwrap().cleared;
+            d.bot_until(S * 120, |d| d.screen() != Screen::Playing || d.app.fe.endless_run().unwrap().cleared > n);
+            life.push(d.app.running().map_or(0, |r| r.0.score.health as u32));
+        }
+        (d.app.fe.endless_run().unwrap().cleared, life)
+    };
+    let loose = |seed| BotStyle { jitter_ms: 30.0, jitter_max_ms: 90.0, aim_deg: 1.5, ..BotStyle::human(seed) };
+    std::thread::scope(|s| {
+        // Two threads: the machines this runs on are shared.
+        let a = s.spawn(|| (1..=3).map(|k| run(BotStyle::human(k), k)).collect::<Vec<_>>());
+        let b = s.spawn(|| (1..=3).map(|k| run(loose(k), k)).collect::<Vec<_>>());
+        let (steady, loose) = (a.join().unwrap(), b.join().unwrap());
+        for (name, v) in [("steady", &steady), ("loose", &loose)] {
+            for (n, life) in v {
+                println!("{name}: {n} drops, life after each {life:?}");
+            }
+        }
+        // Expert starts at drop 7; the life bar shrinks from drop 10 on.
+        assert!(steady.iter().all(|r| (9..40).contains(&r.0)), "steady: {steady:?}");
+        let sum = |v: &[(u32, Vec<u32>)]| v.iter().map(|r| r.0).sum::<u32>();
+        assert!(sum(&loose) < sum(&steady), "a looser player ends sooner");
+    });
+}

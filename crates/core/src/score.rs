@@ -119,6 +119,8 @@ pub struct ScoreState {
     pub streak: u32,
     /// 0..=100. Reaching 0 fails the song unless `no_fail` (then clamped at 1).
     pub health: f32,
+    /// Most life the bar holds (ENDLESS lowers it late in a run).
+    pub health_cap: f32,
     pub no_fail: bool,
     /// 1 LIFE modifier: the first miss, mine hit or broken hold fails the
     /// run. No effect with `no_fail`.
@@ -153,6 +155,7 @@ impl ScoreState {
             holds_broken: 0,
             streak: 0,
             health: HEALTH_START,
+            health_cap: HEALTH_MAX,
             no_fail,
             one_life: false,
             failed: false,
@@ -244,7 +247,7 @@ impl ScoreState {
             Part::Break => health_delta(self.difficulty, Judgement::Miss),
             _ => health_delta(self.difficulty, j),
         } * health;
-        self.health = (self.health + delta).clamp(floor, HEALTH_MAX);
+        self.health = (self.health + delta).clamp(floor, self.health_cap.max(1.0));
         // One life: nothing to wear down, so the bar stays full until it goes.
         if self.one_life && !self.no_fail {
             let lost = matches!(o.part, Part::Break) || (matches!(j, Judgement::Miss | Judgement::MineHit) && !dropped_tick);

@@ -2096,6 +2096,17 @@ fn hud(scene: &mut Scene, s: &ScoreState, base: [f32; 3], scale: f32, pulse: f32
         QUAT_ID,
         lc,
     );
+    // ENDLESS: the part of the bar that is gone for good.
+    let lost = (1.0 - s.health_cap / pulsefire_core::score::HEALTH_MAX).clamp(0.0, 1.0);
+    if lost > 0.0 {
+        scene.push(
+            MeshId::Cube,
+            [base[0] + w * (1.0 - lost) / 2.0, base[1] - 1.45 * k, base[2] + 0.02 * scale],
+            [w * lost, 0.035 * scale, 0.02 * scale],
+            QUAT_ID,
+            [0.45, 0.08, 0.12, 0.35],
+        );
+    }
 }
 
 /// Song progress: a thin line under the life bar that fills left to right

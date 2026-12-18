@@ -314,7 +314,7 @@ ENDLESS is the last page of the TOUR screen (`game/src/menu/endless.rs`): drops 
 
 * Each drop is one DROP section with its own count-in. Songs come in shuffled laps, never the same one twice running, and laps alternate between a song's drops.
 * Life, score, combo and multiplier carry over from drop to drop.
-* The ramp: three drops on the chosen difficulty, three on the next, up to Expert (its locks do not apply inside a run). Then six Expert drops, every second one with FADE, then 1 LIFE until the end.
+* The ramp: three drops on the chosen difficulty, three on the next, up to Expert (its locks do not apply inside a run). After three Expert drops every second one has FADE, and the life bar loses 12 of its 100 for good with each drop, down to 10 (one Expert miss). The lost part is drawn dark red. The `endless` test prints where simulated players end (steady and loose, from Normal).
 * One try: RESTART is off. A pause resumes with the usual count-in. QUIT keeps the drops cleared so far.
 * It sets no song records, stars, medals or replays. Hits and combo count in the lifetime totals.
 * The best per starting difficulty ranks by drops cleared, then score, and is stored after every drop. An assisted run is marked AA and never replaces a plain one. Profile line: `tour endless <difficulty> <drops> <score> <assist>`.

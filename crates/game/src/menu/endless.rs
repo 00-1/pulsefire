@@ -7,10 +7,13 @@ use super::*;
 use crate::profile::{TourBest, ENDLESS_KEY};
 use pulsefire_core::score::ScoreState;
 
-/// Drops on one step of the ramp: each difficulty up to Expert, then FADE.
+/// Drops on one step of the ramp: each difficulty up to Expert. After a step
+/// of plain Expert, FADE on every second drop and a shrinking life bar.
 pub const STEP: u32 = 3;
-/// Steps of Expert with FADE on every second drop before 1 LIFE ends it all.
-const FADE_STEPS: u32 = 2;
+/// Life the bar loses for good with each drop after that, and what it keeps
+/// (an Expert miss costs 10).
+const CAP_STEP: u32 = 12;
+const CAP_MIN: u32 = 10;
 
 /// One drop of an endless run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -18,19 +21,18 @@ pub struct Stage {
     pub song: usize,
     pub difficulty: Difficulty,
     pub modifier: Modifier,
+    /// Most life the bar holds.
+    pub life: u32,
 }
 
-/// Difficulty and modifier of drop `n` (from 0) of a run started on `start`.
-pub fn ramp(start: Difficulty, n: u32) -> (Difficulty, Modifier) {
-    let step = start as u32 + n / STEP;
+/// Difficulty, modifier and fullest life bar of drop `n` (from 0) of a run started on `start`.
+pub fn ramp(start: Difficulty, n: u32) -> (Difficulty, Modifier, u32) {
     let expert = Difficulty::Expert as u32;
-    let d = Difficulty::ALL[step.min(expert) as usize];
-    let m = match step.saturating_sub(expert) {
-        0 => Modifier::None,
-        s if s <= FADE_STEPS => [Modifier::Fade, Modifier::None][(n % 2) as usize],
-        _ => Modifier::OneLife,
-    };
-    (d, m)
+    let d = Difficulty::ALL[(start as u32 + n / STEP).min(expert) as usize];
+    // Drops past the first step of Expert, from 1.
+    let past = (n + 1).saturating_sub((expert - start as u32 + 1) * STEP);
+    let m = if past % 2 == 1 { Modifier::Fade } else { Modifier::None };
+    (d, m, 100u32.saturating_sub(past.saturating_mul(CAP_STEP)).max(CAP_MIN))
 }
 
 /// Song of drop `n`: the pool in a new shuffled order each lap, never the
@@ -86,8 +88,8 @@ pub struct EndlessRun {
 impl EndlessRun {
     /// The drop being played.
     pub fn stage(&self) -> Stage {
-        let (difficulty, modifier) = ramp(self.start, self.cleared);
-        Stage { song: song_at(&self.pool, self.seed, self.cleared), difficulty, modifier }
+        let (difficulty, modifier, life) = ramp(self.start, self.cleared);
+        Stage { song: song_at(&self.pool, self.seed, self.cleared), difficulty, modifier, life }
     }
 }
 
@@ -257,15 +259,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_ramp_climbs_to_expert_then_fade_then_one_life() {
+    fn the_ramp_climbs_to_expert_then_fades_and_shrinks_the_life_bar() {
         let easy: Vec<_> = (0..24).map(|n| ramp(Difficulty::Easy, n)).collect();
-        assert_eq!(easy[0], (Difficulty::Easy, Modifier::None));
-        assert_eq!(easy[3].0, Difficulty::Normal);
-        assert_eq!(easy[9], (Difficulty::Expert, Modifier::None));
-        assert!(easy[12..18].iter().all(|s| s.0 == Difficulty::Expert) && easy[12..18].iter().filter(|s| s.1 == Modifier::Fade).count() == 3);
-        assert_eq!(easy[18], (Difficulty::Expert, Modifier::OneLife));
-        assert_eq!(ramp(Difficulty::Expert, 9).1, Modifier::OneLife);
-        assert_eq!(ramp(Difficulty::Easy, u32::MAX).1, Modifier::OneLife);
+        assert_eq!(easy[0], (Difficulty::Easy, Modifier::None, 100));
+        assert_eq!((easy[2].0, easy[3].0), (Difficulty::Easy, Difficulty::Normal));
+        assert!(easy[9..12].iter().all(|s| *s == (Difficulty::Expert, Modifier::None, 100)));
+        assert_eq!(easy[12], (Difficulty::Expert, Modifier::Fade, 88));
+        assert_eq!(easy[13], (Difficulty::Expert, Modifier::None, 76));
+        assert!(easy[11..].windows(2).all(|w| w[1].2 < w[0].2 || w[1].2 == CAP_MIN));
+        assert_eq!(easy[23].2, CAP_MIN);
+        assert_eq!(ramp(Difficulty::Expert, 3), (Difficulty::Expert, Modifier::Fade, 88));
+        assert_eq!(ramp(Difficulty::Easy, u32::MAX - 1).2, CAP_MIN);
     }
 
     #[test]
