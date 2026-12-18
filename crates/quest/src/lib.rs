@@ -8,6 +8,7 @@ pub mod beat;
 pub mod game;
 pub mod math;
 pub mod mesh;
+pub mod perf;
 pub mod pulse;
 pub mod songbank;
 pub mod stats;

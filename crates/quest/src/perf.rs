@@ -1,0 +1,408 @@
+//! Performance meter (GAME_DESIGN §10): rolling p50/p99 windows for frame
+//! interval, CPU frame time and trigger-edge-to-display latency, judgement
+//! error ticks, and a once-per-second snapshot that feeds both the logcat
+//! stats line and the in-game HUD panel.
+//!
+//! Device-free and allocation-free on the per-frame path: samples go into
+//! fixed rings, percentiles are taken once per second into a fixed scratch
+//! buffer.
+
+/// About 5 s at 120 Hz.
+const WINDOW: usize = 600;
+/// Judgement error ticks shown on the HUD.
+pub const ERR_TICKS: usize = 16;
+
+/// Fixed ring of the most recent `WINDOW` samples.
+#[derive(Clone)]
+pub struct Window {
+    buf: [f32; WINDOW],
+    len: usize,
+    next: usize,
+}
+
+impl Default for Window {
+    fn default() -> Self {
+        Window { buf: [0.0; WINDOW], len: 0, next: 0 }
+    }
+}
+
+impl Window {
+    pub fn push(&mut self, v: f32) {
+        self.buf[self.next] = v;
+        self.next = (self.next + 1) % WINDOW;
+        self.len = (self.len + 1).min(WINDOW);
+    }
+
+    pub fn clear(&mut self) {
+        self.len = 0;
+        self.next = 0;
+    }
+
+    pub fn len(&self) -> usize {
+        self.len
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    /// (p50, p99, max) over the window; zeros when empty. Nearest-rank.
+    pub fn percentiles(&self, scratch: &mut [f32; WINDOW]) -> Pct {
+        if self.len == 0 {
+            return Pct::default();
+        }
+        let s = &mut scratch[..self.len];
+        s.copy_from_slice(&self.buf[..self.len]);
+        s.sort_unstable_by(f32::total_cmp);
+        let rank = |p: f32| s[(((p * self.len as f32).ceil() as usize).max(1) - 1).min(self.len - 1)];
+        Pct { p50: rank(0.50), p99: rank(0.99), max: s[self.len - 1] }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Pct {
+    pub p50: f32,
+    pub p99: f32,
+    pub max: f32,
+}
+
+/// Audio stream facts the host samples once per second.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct AudioFacts {
+    pub rate: u32,
+    pub burst: i32,
+    pub buffer: i32,
+    pub exclusive: bool,
+    pub xruns: i32,
+    pub sfx_dropped: u32,
+    /// Write-to-speaker estimate.
+    pub latency_ms: Option<f32>,
+    /// Age of the presentation anchor when sampled.
+    pub anchor_age_ms: Option<f32>,
+}
+
+/// One second's summary.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Snapshot {
+    pub hz: f32,
+    /// Display interval between frames (ms).
+    pub frame: Pct,
+    /// CPU time from frame wait to submit (ms).
+    pub cpu: Pct,
+    /// Predicted display time minus trigger edge time (ms).
+    pub edge: Pct,
+    /// Frames over 1.5x the display period, since start.
+    pub missed: u32,
+    pub frames: u32,
+    pub audio: Option<AudioFacts>,
+    /// Most recent judgement errors (ms, +late), oldest first; `n_err` valid.
+    pub errs: [f32; ERR_TICKS],
+    pub n_err: usize,
+    pub err_mean: f32,
+    pub err_sd: f32,
+    /// Performance level reported by the runtime (0 = unknown).
+    pub perf_level: u8,
+    /// Snapshot sequence number (bumps every `tick`).
+    pub seq: u32,
+}
+
+pub struct Perf {
+    frame: Window,
+    cpu: Window,
+    edge: Window,
+    scratch: Box<[f32; WINDOW]>,
+    last_display: Option<i64>,
+    period_ns: i64,
+    missed: u32,
+    frames: u32,
+    errs: [f32; ERR_TICKS],
+    err_next: usize,
+    err_len: usize,
+    /// Running sums over the whole run (mean/SD).
+    err_sum: f64,
+    err_sq: f64,
+    err_n: u32,
+    pub perf_level: u8,
+    pub snap: Snapshot,
+}
+
+impl Default for Perf {
+    fn default() -> Self {
+        Perf {
+            frame: Window::default(),
+            cpu: Window::default(),
+            edge: Window::default(),
+            scratch: Box::new([0.0; WINDOW]),
+            last_display: None,
+            period_ns: 0,
+            missed: 0,
+            frames: 0,
+            errs: [0.0; ERR_TICKS],
+            err_next: 0,
+            err_len: 0,
+            err_sum: 0.0,
+            err_sq: 0.0,
+            err_n: 0,
+            perf_level: 0,
+            snap: Snapshot::default(),
+        }
+    }
+}
+
+impl Perf {
+    /// Break frame-interval continuity (pause, no projection layer).
+    pub fn gap(&mut self) {
+        self.last_display = None;
+    }
+
+    /// One rendered frame: predicted display time, runtime period and the
+    /// CPU time spent between the frame wait and the submit.
+    pub fn frame(&mut self, display_ns: i64, period_ns: i64, cpu_ns: i64) {
+        self.period_ns = period_ns;
+        if let Some(last) = self.last_display {
+            let dt = display_ns - last;
+            self.frame.push(dt as f32 / 1e6);
+            self.frames += 1;
+            if period_ns > 0 && dt * 2 > period_ns * 3 {
+                self.missed += 1;
+            }
+        }
+        self.last_display = Some(display_ns);
+        self.cpu.push(cpu_ns as f32 / 1e6);
+    }
+
+    /// A trigger edge at `edge_ns` first shown at `display_ns` (same clock).
+    pub fn edge(&mut self, edge_ns: i64, display_ns: i64) {
+        self.edge.push((display_ns - edge_ns).max(0) as f32 / 1e6);
+    }
+
+    /// A judged hit's timing error in ms (positive = late).
+    pub fn judgement(&mut self, err_ms: f32) {
+        self.errs[self.err_next] = err_ms;
+        self.err_next = (self.err_next + 1) % ERR_TICKS;
+        self.err_len = (self.err_len + 1).min(ERR_TICKS);
+        self.err_sum += f64::from(err_ms);
+        self.err_sq += f64::from(err_ms) * f64::from(err_ms);
+        self.err_n += 1;
+    }
+
+    /// Forget judgement errors (new run).
+    pub fn reset_judgements(&mut self) {
+        self.err_len = 0;
+        self.err_next = 0;
+        self.err_sum = 0.0;
+        self.err_sq = 0.0;
+        self.err_n = 0;
+    }
+
+    /// Take the once-per-second snapshot. Percentiles cover the rolling
+    /// window (about 5 s); `missed` counts since start.
+    pub fn tick(&mut self, audio: Option<AudioFacts>) -> &Snapshot {
+        let mut errs = [0.0; ERR_TICKS];
+        let start = (self.err_next + ERR_TICKS - self.err_len) % ERR_TICKS;
+        for (i, e) in errs.iter_mut().take(self.err_len).enumerate() {
+            *e = self.errs[(start + i) % ERR_TICKS];
+        }
+        let n = f64::from(self.err_n.max(1));
+        let mean = self.err_sum / n;
+        let var = (self.err_sq / n - mean * mean).max(0.0);
+        self.snap = Snapshot {
+            hz: if self.period_ns > 0 { (1e9 / self.period_ns as f64) as f32 } else { 0.0 },
+            frame: self.frame.percentiles(&mut self.scratch),
+            cpu: self.cpu.percentiles(&mut self.scratch),
+            edge: self.edge.percentiles(&mut self.scratch),
+            missed: self.missed,
+            frames: self.frames,
+            audio,
+            errs,
+            n_err: self.err_len,
+            err_mean: if self.err_n > 0 { mean as f32 } else { 0.0 },
+            err_sd: if self.err_n > 1 { var.sqrt() as f32 } else { 0.0 },
+            perf_level: self.perf_level,
+            seq: self.snap.seq.wrapping_add(1),
+        };
+        &self.snap
+    }
+}
+
+impl Snapshot {
+    /// The one-line logcat summary (grep `perf`).
+    pub fn log_line(&self) -> String {
+        let mut s = format!(
+            "perf {:.0}Hz frame p50 {:.2} p99 {:.2} max {:.2}ms missed {}/{} | cpu p50 {:.2} p99 {:.2}ms | edge->display p50 {:.1} p99 {:.1}ms",
+            self.hz, self.frame.p50, self.frame.p99, self.frame.max, self.missed, self.frames, self.cpu.p50, self.cpu.p99, self.edge.p50, self.edge.p99
+        );
+        match &self.audio {
+            Some(a) => s.push_str(&format!(
+                " | audio {} burst {} buf {} {} xruns {} sfxdrop {} lat {} anchor {}",
+                a.rate,
+                a.burst,
+                a.buffer,
+                if a.exclusive { "excl" } else { "shared" },
+                a.xruns,
+                a.sfx_dropped,
+                opt_ms(a.latency_ms),
+                opt_ms(a.anchor_age_ms),
+            )),
+            None => s.push_str(" | audio off"),
+        }
+        if self.n_err > 0 {
+            s.push_str(&format!(" | err mean {:+.1} sd {:.1}ms", self.err_mean, self.err_sd));
+        }
+        if self.perf_level > 0 {
+            s.push_str(&format!(" | level {}", self.perf_level));
+        }
+        s
+    }
+
+    /// Short HUD rows: numbers and labels only (BRIEF: minimal text).
+    pub fn hud_rows(&self) -> [String; 5] {
+        let audio = match &self.audio {
+            Some(a) => format!(
+                "AUD {}/{} {} XR {} LAT {}",
+                a.burst,
+                a.buffer,
+                if a.exclusive { "EX" } else { "SH" },
+                a.xruns,
+                a.latency_ms.map_or("-".into(), |l| format!("{l:.0}"))
+            ),
+            None => "AUD OFF".into(),
+        };
+        [
+            format!("{:.0}HZ  MISS {}", self.hz, self.missed),
+            format!("CPU {:.1}/{:.1}  FRM {:.1}/{:.1}", self.cpu.p50, self.cpu.p99, self.frame.p50, self.frame.p99),
+            format!("TAP>EYE {:.0}/{:.0}", self.edge.p50, self.edge.p99),
+            audio,
+            if self.n_err > 0 { format!("ERR {:+.0} SD {:.0}", self.err_mean, self.err_sd) } else { "ERR -".into() },
+        ]
+    }
+}
+
+/// Highest offered rate at or below `want` (0.5 Hz tolerance), else
+/// `fallback` if offered, else None (leave the runtime's choice).
+pub fn pick_refresh(rates: &[f32], want: f32, fallback: f32) -> Option<f32> {
+    rates
+        .iter()
+        .copied()
+        .filter(|r| *r <= want + 0.5)
+        .max_by(f32::total_cmp)
+        .or_else(|| rates.iter().copied().find(|r| (r - fallback).abs() < 0.5))
+}
+
+fn opt_ms(v: Option<f32>) -> String {
+    v.map_or_else(|| "n/a".into(), |v| format!("{v:.1}ms"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn percentiles_are_nearest_rank_over_the_window() {
+        let mut w = Window::default();
+        let mut scratch = [0.0; WINDOW];
+        assert_eq!(w.percentiles(&mut scratch), Pct::default());
+        for i in 1..=100 {
+            w.push(i as f32);
+        }
+        let p = w.percentiles(&mut scratch);
+        assert_eq!((p.p50, p.p99, p.max), (50.0, 99.0, 100.0));
+        // Old samples roll out once the ring is full.
+        for _ in 0..WINDOW {
+            w.push(1.0);
+        }
+        let p = w.percentiles(&mut scratch);
+        assert_eq!((p.p50, p.p99, p.max, w.len()), (1.0, 1.0, 1.0, WINDOW));
+    }
+
+    #[test]
+    fn refresh_pick_prefers_highest_at_or_below_the_setting() {
+        let quest3 = [72.0, 80.0, 90.0, 120.0];
+        assert_eq!(pick_refresh(&quest3, 120.0, 90.0), Some(120.0));
+        assert_eq!(pick_refresh(&quest3, 90.0, 90.0), Some(90.0));
+        assert_eq!(pick_refresh(&[72.0, 90.0], 120.0, 90.0), Some(90.0));
+        assert_eq!(pick_refresh(&[120.0], 90.0, 90.0), None);
+        assert_eq!(pick_refresh(&[], 120.0, 90.0), None);
+    }
+
+    #[test]
+    fn frames_missed_and_hz_at_90_and_120() {
+        for hz in [90.0f64, 120.0] {
+            let p = (1e9 / hz) as i64;
+            let mut perf = Perf::default();
+            let mut t = 0;
+            for i in 0..200 {
+                t += if i == 100 { 2 * p } else { p };
+                perf.frame(t, p, 3_000_000);
+            }
+            let s = *perf.tick(None);
+            assert!((s.hz - hz as f32).abs() < 0.5, "{}", s.hz);
+            assert_eq!((s.frames, s.missed), (199, 1));
+            assert!((s.frame.p50 - (p as f32 / 1e6)).abs() < 0.01);
+            assert!((s.frame.max - 2.0 * p as f32 / 1e6).abs() < 0.01);
+            assert!((s.cpu.p99 - 3.0).abs() < 1e-3);
+        }
+    }
+
+    #[test]
+    fn gap_excludes_pause_from_intervals() {
+        let mut perf = Perf::default();
+        perf.frame(0, 11_111_111, 0);
+        perf.frame(11_111_111, 11_111_111, 0);
+        perf.gap();
+        perf.frame(10_000_000_000, 11_111_111, 0);
+        let s = *perf.tick(None);
+        assert_eq!((s.frames, s.missed), (1, 0));
+    }
+
+    #[test]
+    fn judgement_ticks_keep_the_latest_in_order_with_mean_and_sd() {
+        let mut perf = Perf::default();
+        for i in 0..20 {
+            perf.judgement(if i % 2 == 0 { 10.0 } else { -10.0 });
+        }
+        perf.judgement(5.0);
+        let s = *perf.tick(None);
+        assert_eq!(s.n_err, ERR_TICKS);
+        assert_eq!(s.errs[ERR_TICKS - 1], 5.0);
+        assert_eq!(s.errs[ERR_TICKS - 2], -10.0);
+        assert!((s.err_mean - 5.0 / 21.0).abs() < 1e-3);
+        assert!((s.err_sd - 10.0).abs() < 0.2, "{}", s.err_sd);
+        perf.reset_judgements();
+        let s = *perf.tick(None);
+        assert_eq!((s.n_err, s.err_mean, s.err_sd), (0, 0.0, 0.0));
+        assert_eq!(s.seq, 2);
+    }
+
+    #[test]
+    fn log_line_and_hud_rows_use_only_hud_font_glyphs() {
+        let mut perf = Perf::default();
+        perf.frame(0, 8_333_333, 2_500_000);
+        perf.frame(8_333_333, 8_333_333, 2_500_000);
+        perf.edge(0, 25_000_000);
+        perf.judgement(-7.0);
+        let audio = AudioFacts {
+            rate: 48_000,
+            burst: 96,
+            buffer: 192,
+            exclusive: true,
+            xruns: 0,
+            sfx_dropped: 0,
+            latency_ms: Some(9.5),
+            anchor_age_ms: Some(2.0),
+        };
+        let s = *perf.tick(Some(audio));
+        let line = s.log_line();
+        assert!(line.starts_with("perf 120Hz"), "{line}");
+        assert!(line.contains("edge->display p50 25.0"), "{line}");
+        assert!(line.contains("excl") && line.contains("err mean -7.0"), "{line}");
+        for row in s.hud_rows() {
+            assert!(row.len() <= 28, "{row}");
+            for c in row.chars() {
+                let mut ink = false;
+                pulsefire_game::font::for_each_run(&c.to_string(), |_, _, _| ink = true);
+                assert!(c == ' ' || ink, "{c:?} has no glyph in {row}");
+            }
+        }
+    }
+}

@@ -23,7 +23,10 @@ use pulsefire_game::{Command, Feedback, FrontEnd, Key, MenuInput, Profile, Quad,
 use crate::game::{self, Cue, HandPose, Play, Scene};
 use crate::mesh::MeshId;
 use crate::songbank::{Prepared, SongBank};
+use crate::perf::{Perf, ERR_TICKS};
 use crate::transport::Request;
+use pulsefire_core::judge::{Judgement, Part};
+use pulsefire_game::ui::{self as gui, Align, Label, PanelPose};
 
 /// Beats of count-in before song frame 0 and before a resume point.
 const COUNT_IN_BEATS: i64 = 4;
@@ -39,7 +42,17 @@ pub trait Host {
     fn save_profile(&mut self, p: &Profile);
     fn volumes(&mut self, music: f32, sfx: f32);
     fn lowpass(&mut self, hz: f32, ms: f32);
+    /// Request a display refresh rate (the host picks the nearest supported
+    /// rate at or below it).
+    fn refresh_rate(&mut self, _hz: f32) {}
 }
+
+/// Performance HUD panel above the left controller (GAME_DESIGN §10).
+const HUD_PX: f32 = 0.0016;
+const HUD_W: f32 = 0.30;
+const HUD_H: f32 = 0.105;
+/// Error ticks span +-this many ms (about the Good window).
+const HUD_ERR_SPAN_MS: f32 = 100.0;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Shot {
@@ -94,6 +107,11 @@ pub struct App {
     cmds: Vec<Command>,
     cues: Vec<Cue>,
     quads: Vec<Quad>,
+    /// Frame pacing, latency and judgement-error meter; the host feeds frame
+    /// and edge samples and calls `perf.tick` once per second.
+    pub perf: Perf,
+    hud: Vec<Label>,
+    hud_seq: u32,
 }
 
 impl App {
@@ -101,9 +119,23 @@ impl App {
         let fe = FrontEnd::new(profile, pulsefire_game::catalogue::songs());
         let mut fe = fe;
         fe.set_calibration_enabled(true, rate);
-        fe.set_visible_settings(&[Key::InputOffset, Key::VisualOffset, Key::Haptics, Key::MusicVolume, Key::SfxVolume, Key::HitSounds]);
+        fe.set_visible_settings(&[Key::InputOffset, Key::VisualOffset, Key::Haptics, Key::MusicVolume, Key::SfxVolume, Key::HitSounds, Key::RefreshRate, Key::PerfHud]);
         let bank = SongBank::spawn(rate, fe.selected_song());
-        App { fe, bank, rate, run: None, preview: None, cal_gen: None, cal_keep: Vec::new(), cmds: Vec::new(), cues: Vec::new(), quads: Vec::new() }
+        App {
+            fe,
+            bank,
+            rate,
+            run: None,
+            preview: None,
+            cal_gen: None,
+            cal_keep: Vec::new(),
+            cmds: Vec::new(),
+            cues: Vec::new(),
+            quads: Vec::new(),
+            perf: Perf::default(),
+            hud: Vec::new(),
+            hud_seq: u32::MAX,
+        }
     }
 
     pub fn screen(&self) -> Screen {
@@ -114,6 +146,7 @@ impl App {
     pub fn apply_settings(&self, host: &mut dyn Host) {
         let s = &self.fe.profile.settings;
         host.volumes(s.get(Key::MusicVolume) as f32 / 100.0, s.get(Key::SfxVolume) as f32 / 100.0);
+        host.refresh_rate(s.get(Key::RefreshRate) as f32);
     }
 
     fn ms_frames(&self, ms: i32) -> i64 {
@@ -185,6 +218,12 @@ impl App {
                 r.last_frame = now;
                 r.play.hold_input(now, input.held, &input.hands);
                 r.play.update(now, input.t, &mut self.cues);
+                for o in r.play.outcomes() {
+                    let hit = matches!(o.judgement, Judgement::Perfect | Judgement::Great | Judgement::Good);
+                    if hit && matches!(o.part, Part::Note | Part::TwinHalf | Part::Pip(_)) {
+                        self.perf.judgement(o.error as f32 * 1000.0 / self.rate as f32);
+                    }
+                }
                 if r.end_t.is_none() {
                     if r.play.score.failed {
                         r.end_t = Some(input.t + FAIL_SECS);
@@ -260,6 +299,64 @@ impl App {
                 }
             }
         }
+        if settings.flag(Key::PerfHud) {
+            self.draw_hud(input, scene);
+        }
+    }
+
+    /// Performance HUD: five short rows of numbers plus the latest judgement
+    /// errors as ticks on a line, on a small panel above the left controller
+    /// turned towards the head. Text is rebuilt only when the 1 Hz snapshot
+    /// changes.
+    fn draw_hud(&mut self, input: &Input, scene: &mut Scene) {
+        let hand = &input.hands[0];
+        if !hand.valid {
+            return;
+        }
+        let snap = &self.perf.snap;
+        if self.hud_seq != snap.seq {
+            self.hud_seq = snap.seq;
+            self.hud.clear();
+            let row_h = HUD_PX * 10.0;
+            for (i, text) in snap.hud_rows().into_iter().enumerate() {
+                self.hud.push(Label {
+                    text,
+                    x: -HUD_W * 0.5 + 0.008,
+                    y: HUD_H * 0.5 - 0.006 - i as f32 * row_h,
+                    px: HUD_PX,
+                    align: Align::Left,
+                    colour: if i == 0 { gui::ACCENT } else { gui::TEXT },
+                    scale: 1.0,
+                });
+            }
+        }
+        let centre = Vec3 { x: hand.pos[0], y: hand.pos[1] + 0.12, z: hand.pos[2] };
+        let pose = PanelPose { centre, yaw: (input.head[0] - centre.x).atan2(input.head[2] - centre.z) };
+        let rot = pose.quat();
+        scene.push(MeshId::Cube, [centre.x, centre.y, centre.z], [HUD_W, HUD_H, 0.002], rot, [0.015, 0.02, 0.045, 0.0]);
+        self.quads.clear();
+        for l in &self.hud {
+            gui::text_quads(&pose, l, 0.003, &mut self.quads);
+        }
+        // Error line: centre mark, then one tick per recent judgement (+late right).
+        let half = HUD_W * 0.5 - 0.012;
+        let y = -HUD_H * 0.5 + 0.008;
+        let tick = |x: f32, h: f32, c: [f32; 3], out: &mut Vec<Quad>| {
+            let p = pose.to_world(Vec3 { x, y, z: 0.003 });
+            out.push(Quad { pos: [p.x, p.y, p.z], size: [0.0018, h, 0.002], rot, colour: [c[0], c[1], c[2], 1.0] });
+        };
+        let p = pose.to_world(Vec3 { x: 0.0, y, z: 0.002 });
+        self.quads.push(Quad { pos: [p.x, p.y, p.z], size: [half * 2.0, 0.0008, 0.002], rot, colour: [0.3, 0.35, 0.45, 0.6] });
+        tick(0.0, 0.010, gui::DIM, &mut self.quads);
+        for (i, e) in snap.errs.iter().take(snap.n_err.min(ERR_TICKS)).enumerate() {
+            let x = (e / HUD_ERR_SPAN_MS).clamp(-1.0, 1.0) * half;
+            let fresh = (i + 1) as f32 / snap.n_err as f32;
+            let c = if *e > 0.0 { [1.0, 0.55, 0.25] } else { [0.3, 0.8, 1.0] };
+            tick(x, 0.004 + 0.004 * fresh, [c[0] * fresh, c[1] * fresh, c[2] * fresh], &mut self.quads);
+        }
+        for q in &self.quads {
+            scene.push(MeshId::Cube, q.pos, q.size, q.rot, q.colour);
+        }
     }
 
     fn run_commands(&mut self, host: &mut dyn Host, head: [f32; 3]) {
@@ -276,6 +373,7 @@ impl App {
     fn command(&mut self, c: Command, host: &mut dyn Host, head: [f32; 3]) {
         match c {
             Command::StartSong { song, difficulty, no_fail } => {
+                self.perf.reset_judgements();
                 let prep = self.bank.wait(song);
                 let chart = prep.chart(difficulty);
                 let mut play = Play::new(chart, self.rate, head);
@@ -332,7 +430,7 @@ impl App {
                 self.preview = None;
             }
             Command::SettingChanged(k) => {
-                if matches!(k, Key::MusicVolume | Key::SfxVolume) {
+                if matches!(k, Key::MusicVolume | Key::SfxVolume | Key::RefreshRate) {
                     self.apply_settings(host);
                 }
             }
@@ -543,6 +641,30 @@ mod tests {
         let (r, _) = rig.app.fe.result().unwrap();
         assert!(r.counts[0] > 10 && r.counts[3] == 0, "perfect play on the audio clock: {:?}", r.counts);
         assert!(rig.host.cues.iter().any(|c| matches!(c, Cue::Sfx(s) if s.sfx == Sfx::HitPerfect)));
+    }
+
+    #[test]
+    fn perf_hud_shows_judgement_errors_above_the_left_hand() {
+        let mut rig = Rig::new();
+        rig.press(pulsefire_game::Act::Tutorial);
+        for _ in 0..90 * 12 {
+            let (shots, aim) = rig.shots_for_due_notes();
+            rig.step(&shots, aim, false);
+        }
+        let snap = *rig.app.perf.tick(None);
+        assert!(snap.n_err > 3, "hits recorded: {}", snap.n_err);
+        assert!(snap.err_mean.abs() < 1.0 && snap.err_sd < 1.0, "bot shots are on time: {snap:?}");
+        rig.step(&[], None, false);
+        let cubes = rig.scene.lists[MeshId::Cube as usize].len();
+        rig.app.fe.profile.settings.set(Key::PerfHud, 1);
+        rig.step(&[], None, false);
+        let with_hud = rig.scene.lists[MeshId::Cube as usize].len();
+        assert!(with_hud > cubes + 100, "HUD text drawn: {cubes} -> {with_hud}");
+        // New run, fresh error ticks.
+        rig.app.fe.profile.settings.set(Key::PerfHud, 0);
+        rig.app.pause(&mut rig.host);
+        rig.press(pulsefire_game::Act::Restart);
+        assert_eq!(rig.app.perf.tick(None).n_err, 0);
     }
 
     #[test]

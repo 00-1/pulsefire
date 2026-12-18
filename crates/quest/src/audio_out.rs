@@ -192,6 +192,26 @@ impl AudioOut {
             clock.stale,
         )
     }
+
+    /// Stream facts for the performance HUD / 1 Hz stats line (control
+    /// thread only). `anchor_ns` is the latest anchor's presentation time.
+    pub fn facts(&self, anchor_ns: Option<i64>) -> crate::perf::AudioFacts {
+        let now = mono_now_ns();
+        let written = self.stream.frames_written();
+        let latency_ms = self.stream.timestamp(Clockid::Monotonic).ok().map(|ts| {
+            ((written - ts.frame_position) as f64 / f64::from(RATE) * 1e3 - (now - ts.time_nanoseconds) as f64 / 1e6) as f32
+        });
+        crate::perf::AudioFacts {
+            rate: RATE,
+            burst: self.stream.frames_per_burst(),
+            buffer: self.stream.buffer_size_in_frames(),
+            exclusive: matches!(self.stream.sharing_mode(), AudioSharingMode::Exclusive),
+            xruns: self.stream.x_run_count(),
+            sfx_dropped: self.queue.dropped(),
+            latency_ms,
+            anchor_age_ms: anchor_ns.map(|ns| (now - ns) as f32 / 1e6),
+        }
+    }
 }
 
 impl Drop for AudioOut {

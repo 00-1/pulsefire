@@ -23,13 +23,14 @@ use crate::transport::Request;
 use pulsefire_core::clock::Anchor;
 use pulsefire_game::Profile;
 use crate::trigger::{Sample, Trigger};
-use crate::stats::FrameStats;
+use crate::perf::AudioFacts;
+use pulsefire_game::Key;
 
 const VIEW_TYPE: xr::ViewConfigurationType = xr::ViewConfigurationType::PRIMARY_STEREO;
 const VIEW_COUNT: u32 = 2;
 const PIPELINE_DEPTH: usize = 2;
-/// Preferred refresh rate. 90 Hz first; 120 Hz once the full game holds it.
-const PREFERRED_HZ: f32 = 90.0;
+/// Fallback refresh rate when the requested one is not offered.
+const DEFAULT_HZ: f32 = 90.0;
 /// Background = shader fog colour so distant geometry melts into it.
 const CLEAR: [f32; 4] = [0.004, 0.006, 0.020, 1.0];
 const STATS_EVERY: Duration = Duration::from_secs(5);
@@ -250,8 +251,8 @@ unsafe fn run_vulkan(
     let mut scene = Scene::default();
     let mut hand_poses = [HandPose::default(); 2];
     let mut shots: Vec<Shot> = Vec::with_capacity(4);
-    let mut stats = FrameStats::default();
     let mut stats_at = Instant::now();
+    let mut perf_at = Instant::now();
     let mut hands = hands;
     let mut xr_to_mono: Option<i64> = None;
     let mut offset_at = Instant::now() - STATS_EVERY;
@@ -269,7 +270,7 @@ unsafe fn run_vulkan(
     log::info!("profile {}: {note:?}", profile_path.display());
     let mut game = App::new(profile, audio_out::RATE);
     {
-        let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, hands: &hands, profile_path: &profile_path };
+        let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, hands: &hands, profile_path: &profile_path, refresh_ext: avail.fb_display_refresh_rate };
         game.apply_settings(&mut host);
     }
     let mut was_focused = false;
@@ -309,7 +310,7 @@ unsafe fn run_vulkan(
                             session.begin(VIEW_TYPE).map_err(xe("session begin"))?;
                             running = true;
                             if avail.fb_display_refresh_rate {
-                                set_refresh_rate(&session);
+                                set_refresh_rate(&session, game.fe.profile.settings.get(Key::RefreshRate) as f32);
                             }
                             set_perf_levels(instance, &session);
                         }
@@ -321,7 +322,7 @@ unsafe fn run_vulkan(
                         xr::SessionState::STOPPING => {
                             session.end().map_err(xe("session end"))?;
                             hands.gates = Default::default();
-                            stats.gap();
+                            game.perf.gap();
                             running = false;
                             focused = false;
                         }
@@ -342,6 +343,8 @@ unsafe fn run_vulkan(
         }
 
         let fs = frame_wait.wait().map_err(xe("wait frame"))?;
+        // CPU frame time: from the frame wait returning to the end-frame call.
+        let cpu_t0 = Instant::now();
         frame_stream.begin().map_err(xe("begin frame"))?;
         let t_display = fs.predicted_display_time.as_nanos();
         if offset_at.elapsed() >= Duration::from_secs(1) {
@@ -359,7 +362,7 @@ unsafe fn run_vulkan(
             audio = AudioOut::open().map_err(|e| log::error!("audio reopen failed: {e}")).ok();
         }
         if std::mem::take(&mut pending_pause) {
-            let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, hands: &hands, profile_path: &profile_path };
+            let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, hands: &hands, profile_path: &profile_path, refresh_ext: avail.fb_display_refresh_rate };
             game.pause(&mut host);
         }
         let off = xr_to_mono.unwrap_or(0);
@@ -437,12 +440,12 @@ unsafe fn run_vulkan(
                 menu,
                 clock,
             };
-            let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, hands: &hands, profile_path: &profile_path };
+            let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, hands: &hands, profile_path: &profile_path, refresh_ext: avail.fb_display_refresh_rate };
             game.frame(&input, &mut host, &mut scene);
         }
 
         if !fs.should_render {
-            stats.gap();
+            game.perf.gap();
             frame_stream
                 .end(fs.predicted_display_time, blend, &[])
                 .map_err(xe("end frame"))?;
@@ -456,7 +459,7 @@ unsafe fn run_vulkan(
 
         // Validate before taking an image or unsignalling a frame fence.
         if !views_ok {
-            stats.gap();
+            game.perf.gap();
             frame_stream.end(fs.predicted_display_time, blend, &[]).map_err(xe("end untracked frame"))?;
             continue;
         }
@@ -496,17 +499,18 @@ unsafe fn run_vulkan(
                 ])],
             )
             .map_err(xe("end frame"))?;
-        stats.frame(t_display, fs.predicted_display_period.as_nanos());
+        game.perf.frame(t_display, fs.predicted_display_period.as_nanos(), cpu_t0.elapsed().as_nanos() as i64);
         for edge in edges.into_iter().flatten() {
-            stats.edge(edge, t_display);
+            game.perf.edge(edge, t_display);
+        }
+        if perf_at.elapsed() >= Duration::from_secs(1) {
+            // One line per second (GAME_DESIGN §10); also feeds the HUD panel.
+            perf_at = Instant::now();
+            let facts: Option<AudioFacts> = audio.as_ref().map(|a| a.facts(clock.map(|(anc, _)| anc.ns)));
+            log::info!("{}", game.perf.tick(facts).log_line());
         }
         if stats_at.elapsed() >= STATS_EVERY {
             stats_at = Instant::now();
-            let s = stats.take();
-            log::info!(
-                "frames {} mean {:.2}ms max {:.2}ms missed {} | edges {} edge->predicted display mean {:.1}ms max {:.1}ms",
-                s.frames, s.mean_ms, s.max_ms, s.missed, s.edges, s.edge_to_display_ms, s.edge_to_display_max_ms
-            );
             if let Some(a) = &audio {
                 log::info!("{} | anchor {} | xr->mono {:?}", a.health(), clock.is_some(), xr_to_mono);
             }
@@ -538,6 +542,7 @@ struct XrHost<'a> {
     session: &'a xr::Session<xr::Vulkan>,
     hands: &'a Hands,
     profile_path: &'a std::path::Path,
+    refresh_ext: bool,
 }
 
 impl Host for XrHost<'_> {
@@ -585,6 +590,11 @@ impl Host for XrHost<'_> {
     fn lowpass(&mut self, hz: f32, ms: f32) {
         if let Some(a) = self.audio {
             a.controls().set_music_lowpass(hz, ms);
+        }
+    }
+    fn refresh_rate(&mut self, hz: f32) {
+        if self.refresh_ext {
+            set_refresh_rate(self.session, hz);
         }
     }
 }
@@ -695,13 +705,15 @@ fn set_perf_levels(instance: &xr::Instance, session: &xr::Session<xr::Vulkan>) {
     }
 }
 
-fn set_refresh_rate(session: &xr::Session<xr::Vulkan>) {
+/// Request the highest offered refresh rate at or below `want` (the
+/// REFRESH setting), else the default.
+fn set_refresh_rate(session: &xr::Session<xr::Vulkan>, want: f32) {
     match session.enumerate_display_refresh_rates() {
         Ok(rates) => {
-            log::info!("display refresh rates {rates:?}");
-            if rates.iter().any(|r| (r - PREFERRED_HZ).abs() < 0.5) {
-                if let Err(e) = session.request_display_refresh_rate(PREFERRED_HZ) {
-                    log::warn!("request {PREFERRED_HZ} Hz failed: {e}");
+            log::info!("display refresh rates {rates:?}, want {want}");
+            if let Some(hz) = crate::perf::pick_refresh(&rates, want, DEFAULT_HZ) {
+                if let Err(e) = session.request_display_refresh_rate(hz) {
+                    log::warn!("request {hz} Hz failed: {e}");
                 }
             }
             if let Ok(hz) = session.get_display_refresh_rate() {

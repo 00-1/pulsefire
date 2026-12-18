@@ -30,10 +30,12 @@ pub enum Key {
     ReduceMotion,
     PerfHud,
     TracerColour,
+    /// Display refresh request (Hz).
+    RefreshRate,
 }
 
 impl Key {
-    pub const ALL: [Key; 14] = [
+    pub const ALL: [Key; 15] = [
         Key::InputOffset,
         Key::VisualOffset,
         Key::Haptics,
@@ -48,6 +50,7 @@ impl Key {
         Key::ReduceMotion,
         Key::PerfHud,
         Key::TracerColour,
+        Key::RefreshRate,
     ];
     pub fn name(self) -> &'static str {
         match self {
@@ -65,6 +68,7 @@ impl Key {
             Key::ReduceMotion => "reduce_motion",
             Key::PerfHud => "perf_hud",
             Key::TracerColour => "tracer_colour",
+            Key::RefreshRate => "refresh_hz",
         }
     }
     pub fn label(self) -> &'static str {
@@ -83,6 +87,7 @@ impl Key {
             Key::ReduceMotion => "REDUCE MOTION",
             Key::PerfHud => "PERFORMANCE HUD",
             Key::TracerColour => "TRACER COLOUR",
+            Key::RefreshRate => "REFRESH",
         }
     }
     /// (min, max, step, default). Booleans are 0/1; the hand is 0 left, 1 right.
@@ -98,6 +103,8 @@ impl Key {
             Key::Seated | Key::ReduceMotion | Key::PerfHud => (0, 1, 1, 0),
             Key::ShowMs | Key::HitSounds => (0, 1, 1, 1),
             Key::TracerColour => (0, TRACER_COLOURS.len() as i32 - 1, 1, 0),
+            // 90 Hz default; 120 Hz trades GPU headroom for ~2.8 ms less frame latency.
+            Key::RefreshRate => (90, 120, 30, 90),
         }
     }
     pub fn is_toggle(self) -> bool {
@@ -172,6 +179,7 @@ impl Settings {
             Key::ApproachSpeed => format!("X{}.{:02}", v / 100, v % 100),
             Key::DominantHand => (if v == 0 { "LEFT" } else { "RIGHT" }).into(),
             Key::TracerColour => TRACER_COLOURS[v as usize].0.into(),
+            Key::RefreshRate => format!("{v} HZ"),
             _ => (if v != 0 { "ON" } else { "OFF" }).into(),
         }
     }
@@ -391,6 +399,11 @@ mod tests {
         assert_eq!(s.display(Key::ApproachSpeed), "X1.00");
         assert_eq!(s.display(Key::InputOffset), "+149 MS");
         assert_eq!(s.dominant_hand(), Hand::Right);
+        assert_eq!(s.get(Key::RefreshRate), 90);
+        assert_eq!(s.step(Key::RefreshRate, 1), 120);
+        assert_eq!(s.step(Key::RefreshRate, 1), 120);
+        assert_eq!(s.display(Key::RefreshRate), "120 HZ");
+        assert_eq!(s.step(Key::RefreshRate, -1), 90);
     }
 
     #[test]
