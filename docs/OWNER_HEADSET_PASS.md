@@ -146,6 +146,7 @@ Closes: run modifiers, chart patterns, judge overlay, Expert pips, Hard holds/HO
    - Do it once on an Expert drop with the PERFORMANCE HUD on: logcat `section wrap N: play rebuilt in X us`.
    - How long does the loading ring show for X0.75, and does the slowed song sound right?
 8. **PAUSE panel.** It is now higher, about 3° below eye level. Is it comfortable to point at?
+9. **TOUR** (title > TOUR, opens once its four songs are unlocked). Clear a song and press NEXT, then fail one on purpose. Does the next song start without a hitch? Is the totals screen clear? Is about 10 minutes the right length, and is one try per song fair?
 
 Closes: menus pass, settings tabs, carousel, results/song select pass, AUTO, chart preview, results grade timing, replays pass, gaze ring, v4 replay, section loop (three lines), tempo X0.75, section wrap cost, pause panel height, first authored chart (input).
 

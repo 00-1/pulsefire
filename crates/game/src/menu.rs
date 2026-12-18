@@ -3468,7 +3468,7 @@ mod tests {
         cmds.iter().filter_map(f).collect()
     }
 
-    /// A driver with 8 stars, so the one test tour (four songs) is open.
+    /// A driver with 9 stars, so the one test tour (four songs) is open.
     fn tour_driver() -> Driver {
         let mut d = Driver::new();
         for diff in [Difficulty::Easy, Difficulty::Normal, Difficulty::Hard] {
