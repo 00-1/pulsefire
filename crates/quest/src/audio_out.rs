@@ -1,18 +1,19 @@
 //! AAudio low-latency output driving the device-free `pulsefire_audio::Mixer`.
 //!
 //! * The data callback owns the mixer: no allocation, locks, logging or I/O.
-//!   It publishes the stream frame of song frame zero (`origin`) after each
-//!   block so the control side can build presentation anchors.
+//!   At each seek it publishes the next count-in start, retaining the
+//!   previous loop while its final samples are still queued.
 //! * The game thread calls [`AudioOut::anchor`] once per frame: it reads the
 //!   AAudio presentation timestamp (stream frame F presented at monotonic T)
-//!   and pairs it with the published origin -> `pulsefire_core::clock::Anchor`.
+//!   and pairs it with the corresponding loop origin -> `pulsefire_core::clock::Anchor`.
 //! * Feedback one-shots go through the mixer's bounded SPSC queue.
 //!
 //! The bring-up song loops forever with a one-bar count-in.
 
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
 
+use crate::loop_clock::LoopClock;
 use ndk::audio::{
     AudioCallbackResult, AudioContentType, AudioDirection, AudioFormat, AudioPerformanceMode,
     AudioSharingMode, AudioStream, AudioStreamBuilder, AudioStreamState, AudioUsage, Clockid,
@@ -29,7 +30,7 @@ pub const RATE: u32 = 48_000;
 static NEXT_EPOCH: AtomicU32 = AtomicU32::new(1);
 
 struct Shared {
-    origin: AtomicI64,
+    loops: LoopClock,
     epoch: u32,
     disconnected: AtomicBool,
 }
@@ -58,7 +59,7 @@ impl AudioOut {
         mixer.set_playing(true);
 
         let shared = Arc::new(Shared {
-            origin: AtomicI64::new(mixer.song_origin()),
+            loops: LoopClock::new(-count_in),
             epoch: NEXT_EPOCH.fetch_add(1, Ordering::Relaxed),
             disconnected: AtomicBool::new(false),
         });
@@ -81,8 +82,8 @@ impl AudioOut {
                 mixer.render(out);
                 if mixer.song_done() {
                     mixer.seek(count_in);
+                    cb_shared.loops.begin_loop(mixer.stream_frame());
                 }
-                cb_shared.origin.store(mixer.song_origin(), Ordering::Release);
                 AudioCallbackResult::Continue
             }))
             .error_callback(Box::new(move |_s, e| {
@@ -134,7 +135,7 @@ impl AudioOut {
             epoch: self.shared.epoch,
             frame: ts.frame_position,
             ns: ts.time_nanoseconds,
-            origin: self.shared.origin.load(Ordering::Acquire),
+            origin: self.shared.loops.origin_at(ts.frame_position)?,
             rate: RATE,
         })
     }

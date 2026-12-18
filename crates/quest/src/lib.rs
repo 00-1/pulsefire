@@ -5,6 +5,8 @@
 
 pub mod beat;
 pub mod game;
+#[cfg(any(test, target_os = "android"))]
+mod loop_clock;
 pub mod math;
 pub mod mesh;
 pub mod pulse;
