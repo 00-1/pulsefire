@@ -85,7 +85,7 @@ const ARENA_COLOUR: [f32; 3] = [0.20, 0.30, 0.65];
 const TRACER_SECS: f64 = 0.09;
 const PARTICLE_SECS: f64 = 0.45;
 const MAX_PARTICLES: usize = 512;
-const PARTICLES_PER_HIT: usize = 14;
+const PARTICLES_PER_HIT: usize = 22;
 /// The approach ring closes onto the target over this many seconds.
 const RING_SECS: f32 = 0.6;
 
@@ -246,13 +246,13 @@ impl Play {
                 }
                 let s = variant.wrapping_mul(97).wrapping_add(k as u32 * 7919);
                 let dir = math::normalize([hash01(s) - 0.5, hash01(s ^ 0x55) - 0.35, hash01(s ^ 0xAA) - 0.5]);
-                let speed = 2.0 + 4.0 * hash01(s ^ 0x1234) * burst;
+                let speed = 3.0 + 5.0 * hash01(s ^ 0x1234) * burst;
                 self.particles.push(Particle {
                     pos: a(o.pos),
                     vel: [dir[0] * speed, dir[1] * speed, dir[2] * speed],
                     t0: t,
                     colour,
-                    size: 0.05 + 0.06 * hash01(s ^ 0x77),
+                    size: 0.08 + 0.10 * hash01(s ^ 0x77),
                 });
             }
         }
@@ -266,7 +266,7 @@ impl Play {
     /// display-clock seconds `t`, musical `beat` (for pulses) and hand poses.
     pub fn build_scene(&self, frame: i64, t: f64, beat: f64, hands: &[HandPose; 2], scene: &mut Scene) {
         let pulse = (-(beat.rem_euclid(1.0) as f32) * 7.0).exp();
-        arena(scene, pulse);
+        arena(scene, beat, pulse);
 
         // Targets, back to front is unnecessary (opaque + depth test).
         let rate = self.rate as f32;
@@ -281,9 +281,9 @@ impl Play {
             let approach = self.judge.approach_frames() as f32 / rate;
             let near = (1.0 - to_hit / approach).clamp(0.0, 1.0);
             let c = kind_colour(tg.kind);
-            let glow = 0.25 + 0.75 * near * near;
+            let glow = 0.45 + 0.55 * near * near;
             let spin = math::quat_axis_angle([0.3, 1.0, 0.2], (t as f32) * 1.3 + tg.id as f32);
-            let size = r * 0.62;
+            let size = r * 0.85;
             match tg.kind {
                 NoteKind::Mine => {
                     let s = size * (0.9 + 0.15 * pulse);
@@ -365,7 +365,9 @@ fn hands_mid(h: &[HandPose; 2]) -> [f32; 3] {
     }
 }
 
-fn arena(scene: &mut Scene, pulse: f32) {
+fn arena(scene: &mut Scene, beat: f64, pulse: f32) {
+    // Cross lines scroll one spacing per beat towards the player: tempo you can see.
+    let scroll = beat.rem_euclid(1.0) as f32 * 1.5;
     let c = ARENA_COLOUR;
     // Floor grid, 1 m pitch, fading with distance via fog in the shader.
     for i in -12..=12 {
@@ -374,7 +376,13 @@ fn arena(scene: &mut Scene, pulse: f32) {
         let w = if major { 0.025 } else { 0.012 };
         let g = if major { 0.35 + 0.4 * pulse } else { 0.18 + 0.12 * pulse };
         scene.push(MeshId::Cube, [f, 0.0, -6.0], [w, 0.004, 36.0], QUAT_ID, [c[0], c[1], c[2], g]);
-        scene.push(MeshId::Cube, [0.0, 0.0, -6.0 + f * 1.5], [26.0, 0.004, w], QUAT_ID, [c[0], c[1], c[2], g]);
+        scene.push(MeshId::Cube, [0.0, 0.0, -6.0 + f * 1.5 + scroll], [26.0, 0.004, w], QUAT_ID, [c[0], c[1], c[2], g]);
+    }
+    // Beat sun: concentric rings on the horizon that flare on every beat.
+    let sun = [1.0, 0.35, 0.6];
+    for (k, rad) in [11.0f32, 8.5, 6.0].into_iter().enumerate() {
+        let g = (0.25 + 0.75 * pulse) * (1.0 - 0.2 * k as f32);
+        scene.push(MeshId::Ring, [0.0, 7.0, -48.0], [rad, rad, 1.0], QUAT_ID, [sun[0], sun[1], sun[2], g]);
     }
     // Ring of faceted monoliths whose edges pulse with the kick.
     for k in 0..18 {
@@ -410,21 +418,21 @@ fn blaster(scene: &mut Scene, hp: &HandPose, c: [f32; 3], flash: f32) {
 
 /// Seven-segment digits made from cubes: score above, combo + multiplier below.
 fn hud(scene: &mut Scene, s: &ScoreState, head: Vec3, pulse: f32) {
-    let base = [head.x, head.y + 1.6, head.z - 9.0];
+    let base = [head.x, head.y + 1.4, head.z - 8.0];
     let white = [0.85, 0.9, 1.0, 0.9];
-    number(scene, s.score, 7, base, 0.32, white);
+    number(scene, s.score, 7, base, 0.42, white);
     let combo_col = if s.combo >= 32 { [1.0, 0.8, 0.3, 0.6 + 0.4 * pulse] } else { [0.6, 0.8, 1.0, 0.8] };
-    number(scene, u64::from(s.combo), 4, [base[0] - 0.9, base[1] - 0.75, base[2]], 0.2, combo_col);
-    number(scene, u64::from(s.multiplier()), 1, [base[0] + 0.9, base[1] - 0.75, base[2]], 0.2, [1.0, 0.6, 0.2, 1.0]);
+    number(scene, u64::from(s.combo), 4, [base[0] - 1.1, base[1] - 0.95, base[2]], 0.26, combo_col);
+    number(scene, u64::from(s.multiplier()), 1, [base[0] + 1.1, base[1] - 0.95, base[2]], 0.26, [1.0, 0.6, 0.2, 1.0]);
     // Life bar.
-    let w = 3.0;
+    let w = 3.6;
     let life = (s.health / pulsefire_core::score::HEALTH_MAX).clamp(0.0, 1.0);
     let lc = if life < 0.25 { [1.0, 0.2, 0.2, 1.0] } else { [0.3, 1.0, 0.6, 0.8] };
-    scene.push(MeshId::Cube, [base[0], base[1] - 1.2, base[2]], [w + 0.06, 0.08, 0.02], QUAT_ID, [0.1, 0.12, 0.2, 0.2]);
+    scene.push(MeshId::Cube, [base[0], base[1] - 1.45, base[2]], [w + 0.06, 0.1, 0.02], QUAT_ID, [0.1, 0.12, 0.2, 0.2]);
     scene.push(
         MeshId::Cube,
-        [base[0] - w / 2.0 + w * life / 2.0, base[1] - 1.2, base[2] + 0.02],
-        [w * life, 0.05, 0.02],
+        [base[0] - w / 2.0 + w * life / 2.0, base[1] - 1.45, base[2] + 0.02],
+        [w * life, 0.07, 0.02],
         QUAT_ID,
         lc,
     );
@@ -434,7 +442,7 @@ const SEGMENTS: [u8; 10] = [0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F
 
 fn number(scene: &mut Scene, n: u64, digits: usize, centre: [f32; 3], h: f32, col: [f32; 4]) {
     let w = h * 0.55;
-    let t = h * 0.12;
+    let t = h * 0.16;
     let pitch = w * 1.6;
     let x0 = centre[0] + pitch * (digits as f32 - 1.0) / 2.0;
     let mut rest = n;
