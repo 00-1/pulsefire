@@ -827,6 +827,7 @@ unsafe fn run_vulkan(
         }
         // The head is last frame's: it must have been located after the root
         // changed, or the old-root pose is applied on top of the new root.
+        game.set_recentre_waits(recentre.wanted());
         if let Some((head, yaw)) = recentre.due(game.can_recentre()) {
             // Between frames only: this frame's views, hands and layer all use the new space.
             match session.create_reference_space(root, posef(&play_space.recentred(head, yaw))) {

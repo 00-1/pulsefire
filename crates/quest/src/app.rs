@@ -597,6 +597,8 @@ pub struct App {
     rate: u32,
     run: Option<Running>,
     endless_carry: Option<EndlessCarry>,
+    /// The host holds back a recentre until no run is on.
+    recentre_waits: bool,
     last_run: Option<LastRun>,
     /// WatchBest waiting for its file (dropped to cancel).
     replay_load: Option<ReplayLoad>,
@@ -648,6 +650,7 @@ impl App {
             rate,
             run: None,
             endless_carry: None,
+            recentre_waits: false,
             last_run: None,
             pace_load: None,
             replay_load: None,
@@ -702,6 +705,12 @@ impl App {
     /// calibration check (their arena is fixed at the head when they start).
     pub fn can_recentre(&self) -> bool {
         self.run.is_none() && self.verify.is_none()
+    }
+
+    /// Host, once per frame: a recentre is wanted but not allowed yet. An
+    /// ENDLESS run makes room for it at its next change of drop.
+    pub fn set_recentre_waits(&mut self, waits: bool) {
+        self.recentre_waits = waits;
     }
 
     /// Host: the play space moved (recentre, or a runtime recentre event).
@@ -1720,7 +1729,14 @@ impl App {
                 // (only with no run), so the start waits a frame or two; the
                 // arena below is then built on the new space's head. Only a
                 // start from song select: Restart and Retry keep the space.
-                let face = !is_tutorial && self.run.is_none() && !self.fe.start_is_retry() && self.fe.profile.settings.flag(Key::RecentreOnStart);
+                let mut face = !is_tutorial && self.run.is_none() && !self.fe.start_is_retry() && self.fe.profile.settings.flag(Key::RecentreOnStart);
+                // A recentre the player asked for during an ENDLESS run.
+                if self.recentre_waits && self.endless_carry.is_some() && self.fe.endless_active() {
+                    if self.run.take().is_some() {
+                        host.post(Request { events: None, start: 0, playing: false, loop_end: None, loop_fade: 0, delay_secs: None, music_trim: None });
+                    }
+                    face = true;
+                }
                 if !face {
                     self.drop_start_facing();
                 } else {
@@ -2750,13 +2766,49 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_recentre_between_endless_drops_moves_the_arena_too() {
+    /// `served`: the host recentres when it may; else it has no usable head.
+    fn endless_change_with_a_recentre_waiting(served: bool) {
+        use pulsefire_game::Act;
         let mut rig = Rig::new();
-        let arena = Arena { head: Vec3 { x: 3.0, y: 1.6, z: 0.0 }, ..Arena::default() };
-        rig.app.endless_carry = Some(EndlessCarry { score: pulsefire_core::score::ScoreState::new(Difficulty::Easy, false), arena: Some(arena), hand_loss: HandLoss::default() });
-        rig.app.recentred();
-        assert!(rig.app.endless_carry.as_ref().is_some_and(|c| c.arena.is_none()), "score kept, arena built anew");
+        rig.press(Act::Tour);
+        rig.press(Act::PrevTour);
+        rig.press(Act::StartTour);
+        rig.step(&[], None, false);
+        let r = rig.app.run.as_mut().unwrap();
+        r.play.set_no_fail(true);
+        let here = r.play.judge.arena.head;
+        let old = Vec3 { x: here.x + 3.0, ..here };
+        r.play.judge.arena.head = old;
+        r.play.score.score = 777;
+        rig.app.set_recentre_waits(true);
+        rig.step(&[], None, false);
+        assert!(rig.app.run.is_some(), "never in mid-drop");
+        for _ in 0..90 * 90 {
+            rig.step(&[], None, false);
+            if rig.app.run.is_none() {
+                break;
+            }
+        }
+        assert!(rig.app.can_recentre() && rig.app.take_recentre() && rig.app.screen() == Screen::Playing);
+        if served {
+            rig.app.recentred();
+            rig.app.set_recentre_waits(false);
+        }
+        let n = (0..90).take_while(|_| {
+            rig.step(&[], None, false);
+            rig.app.run.is_none()
+        });
+        let n = n.count();
+        assert!(n <= if served { 2 } else { 30 }, "the next drop starts: {n} frames");
+        let play = &rig.app.run.as_ref().unwrap().play;
+        assert_eq!(play.judge.arena.head, if served { here } else { old });
+        assert_eq!((play.score.score, rig.app.fe.endless_run().unwrap().cleared), (777, 1), "the run goes on");
+    }
+
+    #[test]
+    fn a_waiting_recentre_happens_between_endless_drops() {
+        endless_change_with_a_recentre_waiting(true);
+        endless_change_with_a_recentre_waiting(false);
     }
 
     #[test]
