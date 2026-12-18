@@ -37,6 +37,11 @@ const TAIL_SECS: f64 = 1.5;
 const TUTORIAL_FIRST_BAR: u64 = 1;
 /// Fail: music sweeps down for this long before the results screen.
 const FAIL_SECS: f64 = 1.5;
+/// A run pauses itself when the audio anchor stays missing this long
+/// mid-song (shorter gaps hold trigger edges until it returns).
+pub const GAP_PAUSE_SECS: f64 = 0.3;
+/// Trigger edges kept across one anchor gap (about 25 shots/s at most).
+const MAX_GAP_SHOTS: usize = 16;
 
 /// Settings rows the Quest host applies, in screen order: page 1 is play
 /// (timing, speed, comfort, display), page 2 is look and sound
@@ -171,6 +176,23 @@ struct Running {
     tutorial: Option<Tutorial>,
     /// Watching a replay: recorded inputs and the next one to feed.
     watch: Option<Watch>,
+    gap: Gap,
+}
+
+/// Missing audio anchors during a live run. Trigger edges carry their own
+/// CLOCK_MONOTONIC stamps, so they are kept and mapped onto the song clock
+/// once the anchor is back (the judge has not advanced meanwhile and settles
+/// inputs in time order, so late delivery changes nothing). A gap longer
+/// than `GAP_PAUSE_SECS` pauses the run.
+#[derive(Default)]
+struct Gap {
+    shots: Vec<Shot>,
+    releases: [Option<i64>; 2],
+    /// Display time the anchor went missing; None while anchored.
+    since: Option<f64>,
+    /// An anchor has been seen since the run started or resumed (the
+    /// count-in's first frames have none yet: that is not a gap).
+    anchored: bool,
 }
 
 struct Watch {
@@ -335,6 +357,7 @@ impl App {
         }
         self.fe.pause(&mut self.cmds);
         if let Some(r) = &mut self.run {
+            r.gap = Gap::default();
             if r.paused_frame.is_none() && r.end_t.is_none() {
                 r.paused_frame = Some(r.last_frame);
                 r.play.replay.record_pause(r.last_frame);
@@ -387,12 +410,30 @@ impl App {
         let visual_off = self.ms_frames(settings.get(Key::VisualOffset));
         let mut finished = None;
         let mut watch_done = false;
+        let mut gap_pause = false;
         if let Some(r) = &mut self.run {
             let clock = input.clock.filter(|(_, g)| *g == r.gen).map(|(a, _)| a);
             let screen = if r.watch.is_some() { Screen::Replay } else { Screen::Playing };
+            let live = r.paused_frame.is_none() && self.fe.screen() == screen;
+            if live && clock.is_none() && r.watch.is_none() {
+                // No anchor this frame: keep the stamped edges for when it returns.
+                let room = MAX_GAP_SHOTS.saturating_sub(r.gap.shots.len());
+                r.gap.shots.extend(input.shots.iter().take(room));
+                for (kept, new) in r.gap.releases.iter_mut().zip(input.releases) {
+                    *kept = (*kept).max(new);
+                }
+                if r.gap.anchored && r.end_t.is_none() {
+                    let since = *r.gap.since.get_or_insert(input.t);
+                    gap_pause = input.t - since > GAP_PAUSE_SECS;
+                }
+            }
             if let (Some(anc), None, true) = (clock, r.paused_frame, self.fe.screen() == screen) {
                 let now = anc.song_frame(input.now_ns) - input_off;
                 r.last_frame = now;
+                if let Some(since) = r.gap.since.take() {
+                    log::info!("audio anchor back after {:.0} ms, {} held edges", (input.t - since) * 1000.0, r.gap.shots.len());
+                }
+                r.gap.anchored = true;
                 if let Some(w) = &mut r.watch {
                     // Recorded inputs hold corrected frames: feed each once the clock reaches it.
                     while let Some(i) = w.inputs.get(w.next).filter(|i| i.frame <= now) {
@@ -405,12 +446,17 @@ impl App {
                         }
                     }
                 } else {
-                    for s in input.shots {
+                    // Edges held over an anchor gap first (older), then this frame's.
+                    for s in r.gap.shots.drain(..).chain(input.shots.iter().copied()) {
                         let hand = if s.hand == 0 { Hand::Left } else { Hand::Right };
                         let frame = anc.song_frame(s.mono_ns) - input_off;
                         r.play.shoot(frame, hand, s.pose, input.t, &mut self.cues);
                     }
-                    let releases = input.releases.map(|r| r.map(|ns| anc.song_frame(ns) - input_off));
+                    let mut releases = input.releases;
+                    for (rel, kept) in releases.iter_mut().zip(&mut r.gap.releases) {
+                        *rel = (*rel).max(kept.take());
+                    }
+                    let releases = releases.map(|r| r.map(|ns| anc.song_frame(ns) - input_off));
                     r.play.hold_input(now, input.held, &input.hands, releases);
                     r.play.record_pose(anc.song_frame(input.display_ns) - visual_off, &input.hands);
                 }
@@ -468,6 +514,10 @@ impl App {
                 let hash = u64::from_le_bytes([h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7]]);
                 finished = Some(RunResult::from_score(r.song, r.diff, hash, &r.play.score, self.rate));
             }
+        }
+        if gap_pause {
+            log::warn!("audio anchor missing for over {GAP_PAUSE_SECS} s mid-song: pausing");
+            self.pause(host);
         }
         if watch_done {
             self.run = None;
@@ -772,6 +822,7 @@ impl App {
                     last_note,
                     tutorial: tut,
                     watch: None,
+                    gap: Gap::default(),
                 });
             }
             Command::Resume => {
@@ -781,6 +832,7 @@ impl App {
                         let start = p - COUNT_IN_BEATS * r.prep.beat_frames(self.rate);
                         r.gen = host.post(Request { events: Some(r.prep.events.clone()), start, playing: true, loop_end: None, delay_secs: Some(r.prep.delay_secs) });
                         r.last_frame = start;
+                        r.gap = Gap::default();
                     }
                 }
             }
@@ -829,6 +881,7 @@ impl App {
                         last_note,
                         tutorial: None,
                         watch: Some(Watch { inputs: lr.replay.inputs.clone().into(), next: 0, poses: lr.replay.poses.clone().into() }),
+                        gap: Gap::default(),
                     });
                 }
             }
@@ -1004,6 +1057,8 @@ mod tests {
         held: [bool; 2],
         /// Where both tracked hands are (stage space).
         hand_pos: [f32; 3],
+        /// Withhold the audio anchor (simulated timestamp gap).
+        no_clock: bool,
     }
 
     impl Rig {
@@ -1028,6 +1083,7 @@ mod tests {
                 buf: vec![0.0; 2 * 533],
                 held: [false; 2],
                 hand_pos: [0.2, 1.3, -0.3],
+                no_clock: false,
             }
         }
 
@@ -1036,7 +1092,7 @@ mod tests {
             self.host.deck.render(&mut self.buf);
             self.t_ns += 533 * NS_PER_FRAME;
             let presented = self.host.deck.mixer.stream_frame();
-            let clock = self.host.transport.origin_at(presented - 1).map(|o| {
+            let clock = self.host.transport.origin_at(presented - 1).filter(|_| !self.no_clock).map(|o| {
                 (Anchor { epoch: 1, frame: presented, ns: self.t_ns, origin: o.origin, rate: RATE }, o.gen)
             });
             let dir = aim.unwrap_or([0.0, 0.0, -1.0]);
@@ -1491,6 +1547,60 @@ mod tests {
         }
         let perfect = rig.host.cues.iter().filter(|c| matches!(c, Cue::Sfx(s) if s.sfx == Sfx::HitPerfect)).count();
         assert!(perfect > 5, "{perfect} perfect hits");
+    }
+
+    #[test]
+    fn anchor_gaps_keep_trigger_edges_and_a_long_gap_pauses() {
+        use pulsefire_game::Act;
+        let mut rig = Rig::new();
+        rig.press(Act::Play);
+        rig.press(Act::Start);
+        assert_eq!(rig.app.screen(), Screen::Playing);
+        // Brief gaps: every second the anchor drops out for 12 frames (133 ms)
+        // while the bot keeps shooting on time. No shot may be lost.
+        let mut gap_shots = 0;
+        for f in 0..90 * 24 {
+            rig.no_clock = f > 90 * 4 && f % 90 < 12;
+            let (shots, aim) = rig.bot();
+            if rig.no_clock {
+                gap_shots += shots.len();
+            }
+            rig.step(&shots, aim, false);
+            assert_eq!(rig.app.screen(), Screen::Playing, "brief gaps never pause (frame {f})");
+        }
+        rig.no_clock = false;
+        for _ in 0..3 {
+            rig.step(&[], None, false);
+        }
+        let sc = rig.app.run.as_ref().unwrap().play.score.clone();
+        assert!(gap_shots >= 5, "the bot fired inside gaps: {gap_shots}");
+        assert!(sc.perfect > 20, "{} perfect", sc.perfect);
+        assert_eq!((sc.miss, sc.stray), (0, 0), "edges held over gaps are judged on time");
+
+        // A sustained loss pauses the run once it passes GAP_PAUSE_SECS.
+        rig.no_clock = true;
+        let mut frames = 0;
+        while rig.app.screen() == Screen::Playing && frames < 90 {
+            let (shots, aim) = rig.bot();
+            rig.step(&shots, aim, false);
+            frames += 1;
+        }
+        assert_eq!(rig.app.screen(), Screen::Paused);
+        let limit = (GAP_PAUSE_SECS * 90.0).ceil() as i32;
+        assert!(frames >= limit && frames <= limit + 3, "paused after {frames} frames");
+        let r = rig.app.run.as_ref().unwrap();
+        assert!(r.gap.shots.is_empty() && r.gap.since.is_none(), "pause drops held edges");
+
+        // Resume with the anchor back: play carries on cleanly.
+        rig.no_clock = false;
+        rig.press(Act::Resume);
+        for _ in 0..90 * 8 {
+            let (shots, aim) = rig.bot();
+            rig.step(&shots, aim, false);
+        }
+        assert_eq!(rig.app.screen(), Screen::Playing);
+        let after = &rig.app.run.as_ref().unwrap().play.score;
+        assert!(after.perfect > sc.perfect, "play resumed");
     }
 
     #[test]
