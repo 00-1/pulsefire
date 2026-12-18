@@ -39,3 +39,12 @@
   - The actual GPU saving.
   - Whether MEDIUM blurs the HUD. See [foveation notes](docs/research/claude5-20261218-foveation.md) for the A/B steps.
 - 2026-12-18 · Claude worker 3: two new procedural SFX. `Sfx::Stray` is a dull low-passed clink with an 8 ms/0.20 haptic for shots that hit nothing. `Sfx::HoldTick` is a quiet filtered pulse on each held tick; SETTINGS hit sounds off mutes it. **Verified in CI** ([workspace](https://github.com/00-1/pulsefire/actions/runs/50296720711), [Android](https://github.com/00-1/pulsefire/actions/runs/50296720817), all green): both voices are finite, bounded and end. Stray peaks below 0.6× Perfect and has under half of Good's energy. HoldTick peaks below 0.5× Good and has under a tenth of its energy. A graze shot emits the clink and the haptic. **Untested:** nobody has listened to either sound.
+- 2026-12-18 · Claude worker 4: all comfort and visual settings now apply on Quest, and SETTINGS lists 14 rows. **Verified in CI** ([Android run](https://github.com/00-1/pulsefire/actions/runs/50296720817), [workspace run](https://github.com/00-1/pulsefire/actions/runs/50296720711)):
+  - NOTE SPEED ×0.80–1.30 divides the approach time. It is stored in the arena and in `.pfr` replays (format v2; v1 files still load at ×1.00). A replay at ×1.25 plays back with no misses.
+  - SEATED MODE uses the compressed lock-point grid. It is also recorded in replays.
+  - TARGET BRIGHTNESS scales the colour of targets and hold tubes; glow is unchanged.
+  - REDUCE MOTION freezes the arena pulse and grid scroll in play and menus.
+  - TRACER COLOUR applies only when unlocked.
+  - EARLY/LATE MS shows a signed ms readout for 0.6 s after each hit, under the score: blue for early, amber for late, white within 5 ms.
+  - A full-app test changes the settings through the real settings screen, then a perfect bot clears the seated ×1.10 tutorial with no misses, and the speed carries across every attempt.
+  - **Untested on a headset:** seated reach, readout placement, and whether the speed range feels right.
