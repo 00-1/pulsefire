@@ -61,6 +61,9 @@ fn glyph(c: char) -> [u8; 7] {
         '<' => [0b00010, 0b00100, 0b01000, 0b10000, 0b01000, 0b00100, 0b00010],
         '>' => [0b01000, 0b00100, 0b00010, 0b00001, 0b00010, 0b00100, 0b01000],
         '#' => [0b01010, 0b01010, 0b11111, 0b01010, 0b11111, 0b01010, 0b01010],
+        '\u{b1}' => [0b00100, 0b00100, 0b11111, 0b00100, 0b00100, 0, 0b11111],
+        // Tick (done).
+        '\u{2713}' => [0, 0b00001, 0b00011, 0b10110, 0b11100, 0b01000, 0],
         // Star (progression), drawn solid.
         '*' => [0b00100, 0b00100, 0b11111, 0b01110, 0b01110, 0b11011, 0b10001],
         // Lock icon.
@@ -108,7 +111,7 @@ mod tests {
 
     #[test]
     fn all_printable_glyphs_used_by_menus_have_ink() {
-        for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.,:-+=/%!?()'<>#*@".chars() {
+        for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.,:-+=/%!?()'<>#*@\u{b1}\u{2713}".chars() {
             assert!(glyph(c).iter().any(|r| *r != 0), "glyph {c:?} is blank");
             assert!(glyph(c).iter().all(|r| *r < 32), "glyph {c:?} wider than 5");
         }

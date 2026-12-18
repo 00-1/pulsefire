@@ -42,7 +42,8 @@ impl Shots {
             Some(a) => self.aim(a),
             None => MenuInput::default(),
         };
-        for _ in 0..60 {
+        // Long enough for the results grade to land.
+        for _ in 0..120 {
             self.frame(input);
         }
         let mut quads = Vec::new();

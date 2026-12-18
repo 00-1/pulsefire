@@ -3,6 +3,7 @@
 //! origin at the panel centre.
 
 use crate::font;
+use crate::icon::{self, Icon};
 use pulsefire_core::geom::{v3, Ray, Vec3};
 
 /// One box to draw with the shared unit-cube mesh. `rot` is an (x, y, z, w)
@@ -113,6 +114,70 @@ pub struct Button<A> {
     pub enabled: bool,
     pub look: ButtonLook,
     pub accent: [f32; 3],
+    /// Drawn left of the text (alone when the text is empty).
+    pub icon: Option<Icon>,
+    /// Menu stack row: icon and text start at fixed columns, so a column of
+    /// buttons lines up. Otherwise the pair is centred.
+    pub row: bool,
+    /// Small text whatever the height: chips in one line share a size.
+    pub small: bool,
+}
+
+/// A free-standing icon (top-left corner, panel space).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct IconMark {
+    pub icon: Icon,
+    pub x: f32,
+    pub y: f32,
+    pub px: f32,
+    pub colour: [f32; 3],
+}
+
+/// Where a button's icon and text go.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Content {
+    /// Icon left edge and pixel size; None when there is none or the text
+    /// leaves no room for it.
+    pub icon: Option<(f32, f32)>,
+    /// Text left edge and pixel size.
+    pub text: (f32, f32),
+}
+
+/// Clear space kept each side of a button's content.
+const PAD: f32 = 0.006;
+/// Icon pixel size cap: icons never outgrow body text by much.
+const ICON_MAX_PX: f32 = 0.0098;
+const ROW_ICON_X: f32 = 0.032;
+const ROW_TEXT_X: f32 = 0.15;
+
+impl<A> Button<A> {
+    /// Text at its usual size beside the icon; else small text; else no icon.
+    pub fn content(&self) -> Content {
+        let r = self.rect;
+        let px = if self.small { SMALL_PX } else { button_px(r) };
+        let n = font::text_width(&self.text) as f32;
+        let side = icon::SIZE as f32;
+        let left = r.x - r.hw;
+        if self.icon.is_some() {
+            // Roomy gap first; a tight one before losing the icon.
+            for (px, gap) in [(px, 4.0), (SMALL_PX, 4.0), (SMALL_PX, 2.0)] {
+                let ipx = px.min(ICON_MAX_PX);
+                if self.row {
+                    if ROW_TEXT_X + n * px + PAD <= 2.0 * r.hw {
+                        return Content { icon: Some((left + ROW_ICON_X, ipx)), text: (left + ROW_TEXT_X, px) };
+                    }
+                    continue;
+                }
+                let gap = if n > 0.0 { gap * ipx } else { 0.0 };
+                let w = side * ipx + gap + n * px;
+                if w + 2.0 * PAD <= 2.0 * r.hw {
+                    let x0 = r.x - w * 0.5;
+                    return Content { icon: Some((x0, ipx)), text: (x0 + side * ipx + gap, px) };
+                }
+            }
+        }
+        Content { icon: None, text: (r.x - n * px * 0.5, px) }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -123,6 +188,7 @@ pub struct Layout<A> {
     pub buttons: Vec<Button<A>>,
     /// Decorative filled rects (bars, swatches): rect, colour, emissive.
     pub fills: Vec<(Rect, [f32; 3], f32)>,
+    pub icons: Vec<IconMark>,
 }
 
 pub const BODY_PX: f32 = 0.0085;
@@ -138,13 +204,31 @@ pub const GOLD: [f32; 3] = [1.0, 0.82, 0.30];
 
 impl<A: Copy + PartialEq> Layout<A> {
     pub fn new(w: f32, h: f32) -> Self {
-        Layout { w, h, labels: Vec::new(), buttons: Vec::new(), fills: Vec::new() }
+        Layout { w, h, labels: Vec::new(), buttons: Vec::new(), fills: Vec::new(), icons: Vec::new() }
     }
     pub fn label(&mut self, text: impl Into<String>, x: f32, y: f32, px: f32, align: Align, colour: [f32; 3]) {
         self.labels.push(Label { text: text.into(), x, y, px, align, colour, scale: 1.0 });
     }
     pub fn button(&mut self, act: A, rect: Rect, text: impl Into<String>, enabled: bool, look: ButtonLook) {
-        self.buttons.push(Button { act, rect, text: text.into(), enabled, look, accent: ACCENT });
+        self.buttons.push(Button { act, rect, text: text.into(), enabled, look, accent: ACCENT, icon: None, row: false, small: false });
+    }
+    /// A button led by an icon.
+    pub fn icon_button(&mut self, act: A, rect: Rect, icon: Icon, text: impl Into<String>, enabled: bool, look: ButtonLook) {
+        self.button(act, rect, text, enabled, look);
+        self.buttons.last_mut().expect("just pushed").icon = Some(icon);
+    }
+    /// One row of a menu stack (see `Button::row`).
+    pub fn row_button(&mut self, act: A, rect: Rect, icon: Icon, text: impl Into<String>, enabled: bool, look: ButtonLook) {
+        self.icon_button(act, rect, icon, text, enabled, look);
+        self.buttons.last_mut().expect("just pushed").row = true;
+    }
+    /// A chip: icon and small text, so a line of chips matches.
+    pub fn chip(&mut self, act: A, rect: Rect, icon: Icon, text: impl Into<String>, enabled: bool, look: ButtonLook) {
+        self.icon_button(act, rect, icon, text, enabled, look);
+        self.buttons.last_mut().expect("just pushed").small = true;
+    }
+    pub fn icon(&mut self, icon: Icon, x: f32, y: f32, px: f32, colour: [f32; 3]) {
+        self.icons.push(IconMark { icon, x, y, px, colour });
     }
     pub fn fill(&mut self, rect: Rect, colour: [f32; 3], emissive: f32) {
         self.fills.push((rect, colour, emissive));
@@ -220,6 +304,14 @@ pub fn text_quads(pose: &PanelPose, l: &Label, z: f32, out: &mut Vec<Quad>) {
     });
 }
 
+fn icon_quads(pose: &PanelPose, m: &IconMark, z: f32, out: &mut Vec<Quad>) {
+    let q = pose.quat();
+    icon::for_each_run(m.icon, |x, y, len| {
+        let p = pose.to_world(v3(m.x + (x as f32 + len as f32 * 0.5) * m.px, m.y - (y as f32 + 0.5) * m.px, z));
+        out.push(Quad { pos: [p.x, p.y, p.z], size: [len as f32 * m.px, m.px, DEPTH], rot: q, colour: [m.colour[0], m.colour[1], m.colour[2], 1.0] });
+    });
+}
+
 fn rect_quad(pose: &PanelPose, r: Rect, z: f32, depth: f32, colour: [f32; 3], emissive: f32) -> Quad {
     let p = pose.to_world(v3(r.x, r.y, z));
     Quad { pos: [p.x, p.y, p.z], size: [r.hw * 2.0, r.hh * 2.0, depth], rot: pose.quat(), colour: [colour[0], colour[1], colour[2], emissive] }
@@ -271,17 +363,26 @@ pub fn render<A: Copy + PartialEq>(
         } else {
             TEXT
         };
-        let px = button_px(b.rect);
+        let c = b.content();
+        if let (Some(icon), Some((x, px))) = (b.icon, c.icon) {
+            // Icons carry the accent so they lead; white once lit or chosen.
+            let colour = if b.enabled && !lit && b.look == ButtonLook::Normal { b.accent } else { colour };
+            icon_quads(pose, &IconMark { icon, x, y: b.rect.y + icon::SIZE as f32 * px * 0.5, px, colour }, Z_TEXT, out);
+        }
+        let (x, px) = c.text;
         let label = Label {
             text: b.text.clone(),
-            x: b.rect.x,
+            x,
             y: b.rect.y + font::HEIGHT as f32 * px * 0.5,
             px,
-            align: Align::Centre,
+            align: Align::Left,
             colour,
             scale: 1.0,
         };
         text_quads(pose, &label, Z_TEXT, out);
+    }
+    for m in &l.icons {
+        icon_quads(pose, m, Z_TEXT, out);
     }
     for lab in &l.labels {
         text_quads(pose, lab, Z_TEXT, out);
@@ -331,5 +432,25 @@ mod tests {
         assert_eq!(l.neighbour(1, 1.0, 0.0), Some(2));
         assert_eq!(l.button_at(0.1, 0.01), Some(1));
         assert_eq!(l.button_at(5.0, 0.0), None);
+    }
+
+    #[test]
+    fn button_content_shrinks_then_drops_the_icon_and_rows_line_up() {
+        let mut l: Layout<u8> = Layout::new(1.6, 1.0);
+        for (w, text) in [(0.6, "REPLAY"), (0.32, "REPLAY"), (0.26, "REPLAY"), (0.12, "")] {
+            l.icon_button(0, Rect::new(0.1, 0.0, w, 0.1), Icon::Replay, text, true, ButtonLook::Normal);
+        }
+        let c: Vec<Content> = l.buttons.iter().map(Button::content).collect();
+        assert!(c[0].icon.is_some() && c[0].text.1 == BODY_PX);
+        assert!(c[1].icon.is_some() && c[1].text.1 == SMALL_PX, "small text keeps the icon");
+        assert_eq!(c[2].icon, None, "no room: the word wins");
+        let (x, px) = c[3].icon.unwrap();
+        assert!((x + 4.5 * px - 0.1).abs() < 1e-5, "icon alone is centred");
+        let mut l: Layout<u8> = Layout::new(1.6, 1.0);
+        for text in ["PLAY", "CALIBRATE"] {
+            l.row_button(0, Rect::new(0.0, 0.0, 0.62, 0.09), Icon::Play, text, true, ButtonLook::Normal);
+        }
+        assert_eq!(l.buttons[0].content().icon.unwrap().0, l.buttons[1].content().icon.unwrap().0);
+        assert_eq!(l.buttons[0].content().text.0, l.buttons[1].content().text.0);
     }
 }

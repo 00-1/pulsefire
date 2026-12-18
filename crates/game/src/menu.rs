@@ -8,6 +8,7 @@
 //! for an animation.
 
 use crate::calib::{self, CalCommand, Calibration, Step, Stimulus, VerifyResult};
+use crate::icon::Icon;
 use crate::profile::{Key, Profile, ARENAS, SHELLS, TRACER_COLOURS};
 use crate::progress::{self, ChartStats, Progress, RunResult, SongInfo};
 use crate::ui::{self, Align, ButtonLook, ButtonState, Label, Layout, PanelPose, Quad, Rect};
@@ -204,6 +205,15 @@ impl SettingsGroup {
             SettingsGroup::Visual => "VISUAL",
             SettingsGroup::Comfort => "COMFORT",
             SettingsGroup::Audio => "AUDIO",
+        }
+    }
+
+    pub fn icon(self) -> Icon {
+        match self {
+            SettingsGroup::Input => Icon::Trigger,
+            SettingsGroup::Visual => Icon::Eye,
+            SettingsGroup::Comfort => Icon::Person,
+            SettingsGroup::Audio => Icon::Speaker,
         }
     }
 
@@ -1330,29 +1340,29 @@ impl FrontEnd {
         let mut l = Layout::new(1.4, 0.95);
         l.label("PULSEFIRE", 0.0, 0.40, ui::TITLE_PX, Align::Centre, ui::ACCENT);
         let has_tut = self.songs.iter().any(|s| s.tutorial);
-        let tut = if self.profile.tutorial_done { "TUTORIAL  *" } else { "TUTORIAL" };
+        let tut = if self.profile.tutorial_done { "TUTORIAL \u{2713}" } else { "TUTORIAL" };
         // Offered once (GAME_DESIGN §7): highlighted until done, after calibration.
         let offer = |first: bool| if first && !self.profile.tutorial_done { ButtonLook::Selected } else { ButtonLook::Normal };
         if self.calibration_enabled {
-            l.button(Act::Play, Rect::new(0.0, 0.06, 0.56, 0.11), "PLAY", true, ButtonLook::Primary);
-            l.button(Act::Tutorial, Rect::new(0.0, -0.065, 0.56, 0.09), tut, has_tut, offer(self.profile.calibrated));
+            l.row_button(Act::Play, Rect::new(0.0, 0.06, 0.62, 0.11), Icon::Play, "PLAY", true, ButtonLook::Primary);
+            l.row_button(Act::Tutorial, Rect::new(0.0, -0.065, 0.62, 0.09), Icon::Target, tut, has_tut, offer(self.profile.calibrated));
             // Uncalibrated players (or a new audio output) see the entry highlighted.
             let look = if self.profile.calibrated && !self.route_prompt { ButtonLook::Normal } else { ButtonLook::Selected };
-            l.button(Act::Calibrate, Rect::new(0.0, -0.17, 0.56, 0.09), "CALIBRATE", true, look);
+            l.row_button(Act::Calibrate, Rect::new(0.0, -0.17, 0.62, 0.09), Icon::Pulse, "CALIBRATE", true, look);
             if self.route_prompt {
-                l.label("NEW AUDIO", 0.31, -0.17 + 0.023, ui::SMALL_PX, Align::Left, ui::WARN);
+                l.label("NEW AUDIO", 0.335, -0.17 + 0.023, ui::SMALL_PX, Align::Left, ui::WARN);
             }
-            l.button(Act::Settings, Rect::new(0.0, -0.275, 0.56, 0.09), "SETTINGS", true, ButtonLook::Normal);
+            l.row_button(Act::Settings, Rect::new(0.0, -0.275, 0.62, 0.09), Icon::Gear, "SETTINGS", true, ButtonLook::Normal);
         } else {
-            l.button(Act::Play, Rect::new(0.0, 0.04, 0.56, 0.12), "PLAY", true, ButtonLook::Primary);
-            l.button(Act::Tutorial, Rect::new(0.0, -0.11, 0.56, 0.1), tut, has_tut, offer(true));
-            l.button(Act::Settings, Rect::new(0.0, -0.24, 0.56, 0.1), "SETTINGS", true, ButtonLook::Normal);
+            l.row_button(Act::Play, Rect::new(0.0, 0.04, 0.62, 0.12), Icon::Play, "PLAY", true, ButtonLook::Primary);
+            l.row_button(Act::Tutorial, Rect::new(0.0, -0.11, 0.62, 0.1), Icon::Target, tut, has_tut, offer(true));
+            l.row_button(Act::Settings, Rect::new(0.0, -0.24, 0.62, 0.1), Icon::Gear, "SETTINGS", true, ButtonLook::Normal);
         }
         l.label(format!("* {}", self.profile.total_stars()), -0.66, -0.37, ui::BODY_PX, Align::Left, ui::GOLD);
         if matches!(self.audio_fault, AudioFault::Off | AudioFault::Retrying) {
             // Silent display clock: say so and offer to reopen the output.
             let ready = self.audio_fault == AudioFault::Off;
-            l.button(Act::RetryAudio, Rect::new(0.5, 0.06, 0.36, 0.06), "NO AUDIO", ready, ButtonLook::Selected);
+            l.icon_button(Act::RetryAudio, Rect::new(0.505, 0.06, 0.36, 0.06), Icon::Speaker, "NO AUDIO", ready, ButtonLook::Selected);
         }
         l
     }
@@ -1362,7 +1372,6 @@ impl FrontEnd {
         let p = &self.profile;
         let s = &self.songs[self.song];
         let unlocked = progress::song_unlocked(p, s);
-        l.label("SELECT SONG", -0.76, 0.47, ui::SMALL_PX, Align::Left, ui::DIM);
         l.label(format!("{} / {}", self.song + 1, self.songs.len()), 0.0, 0.47, ui::SMALL_PX, Align::Centre, ui::DIM);
         l.label(format!("* {}", p.total_stars()), 0.76, 0.47, ui::SMALL_PX, Align::Right, ui::GOLD);
         // Carousel: the neighbouring songs as narrow cards either side, each
@@ -1414,10 +1423,10 @@ impl FrontEnd {
             l.label(format!("@  {need} *"), 0.0, STARS_ROW_Y, ui::BODY_PX, Align::Centre, ui::WARN);
         }
         for (i, d) in Difficulty::ALL.into_iter().enumerate().filter(|_| !s.tutorial) {
-            let x = -0.48 + 0.32 * i as f32;
+            let x = -0.5625 + 0.375 * i as f32;
             let open = unlocked && progress::difficulty_unlocked(p, s, d);
             let look = if d == self.difficulty { ButtonLook::Selected } else { ButtonLook::Normal };
-            l.button(Act::Diff(d), Rect::new(x, -0.06, 0.30, 0.09), diff_label(d), open, look);
+            l.chip(Act::Diff(d), Rect::new(x, -0.06, 0.355, 0.09), Icon::Bars(i as u8 + 1), diff_label(d), open, look);
             if let Some(st) = self.chart_stats(self.song).map(|a| a[d as usize]) {
                 // Notes per second above the chip, brighter for the chosen one.
                 let col = if d == self.difficulty { ui::TEXT } else { ui::DIM };
@@ -1432,26 +1441,26 @@ impl FrontEnd {
                     l.label(pct(r.acc_bp), x, -0.172, ui::SMALL_PX, Align::Centre, ui::DIM);
                 }
                 _ if d == Difficulty::Expert && unlocked && !open => {
-                    l.label("CLEAR HARD", x, -0.115, ui::SMALL_PX, Align::Centre, ui::DIM)
+                    l.label("@ HARD", x, -0.115, ui::SMALL_PX, Align::Centre, ui::DIM)
                 }
                 _ => l.label("-", x, -0.115, ui::SMALL_PX, Align::Centre, ui::DIM),
             }
         }
         let nf_look = if self.no_fail { ButtonLook::Selected } else { ButtonLook::Normal };
-        l.button(Act::NoFail, Rect::new(-0.59, PRACTICE_ROW_Y, 0.38, 0.1), "NO-FAIL", unlocked && !s.tutorial, nf_look);
+        l.chip(Act::NoFail, Rect::new(-0.59, PRACTICE_ROW_Y, 0.38, 0.1), Icon::Heart, "NO-FAIL", unlocked && !s.tutorial, nf_look);
         // Practice tempo chip: TEMPO at full speed, X0.90 / X0.75 lit when slowed.
         let (tempo, tempo_look) = match self.speed_pct {
             100 => ("TEMPO".to_string(), ButtonLook::Normal),
             p => (speed_label(p), ButtonLook::Selected),
         };
-        l.button(Act::Tempo, Rect::new(-0.245, PRACTICE_ROW_Y, 0.29, 0.1), tempo, unlocked && !s.tutorial, tempo_look);
+        l.chip(Act::Tempo, Rect::new(-0.245, PRACTICE_ROW_Y, 0.29, 0.1), Icon::Clock, tempo, unlocked && !s.tutorial, tempo_look);
         // Section practice chip: SECTION for the whole song, else the looped section lit.
         let secs = self.sections(self.song);
         let (sec, sec_look) = match self.section.checked_sub(1).and_then(|i| secs.get(i)) {
             Some(x) => (x.label.clone(), ButtonLook::Selected),
             None => ("SECTION".to_string(), ButtonLook::Normal),
         };
-        l.button(Act::Section, Rect::new(0.10, PRACTICE_ROW_Y, 0.38, 0.1), sec, unlocked && !secs.is_empty(), sec_look);
+        l.chip(Act::Section, Rect::new(0.10, PRACTICE_ROW_Y, 0.38, 0.1), Icon::Section, sec, unlocked && !secs.is_empty(), sec_look);
         // The chosen section's best full-tempo pass, dim under the chip (no
         // stars, no word: it must stay clear of LOOP on the right).
         if let Some((acc, fc)) = self.section.checked_sub(1).and_then(|i| secs.get(i)).and_then(|x| p.practice_best(s.id, self.difficulty, x.start_bar, x.bars)) {
@@ -1459,19 +1468,19 @@ impl FrontEnd {
             l.label(format!("{}{fc}", pct(acc)), 0.10, SECTION_BEST_Y, ui::SMALL_PX, Align::Centre, ui::DIM);
         }
         let can_play = unlocked && (s.tutorial || progress::difficulty_unlocked(p, s, self.difficulty));
-        let play = if self.section > 0 { "LOOP" } else { "PLAY" };
-        l.button(Act::Start, Rect::new(0.545, PRACTICE_ROW_Y, 0.47, 0.12), play, can_play, ButtonLook::Primary);
-        l.button(Act::Back, Rect::new(-0.62, BOTTOM_ROW_Y, 0.26, 0.07), "BACK", true, ButtonLook::Normal);
+        let (icon, play) = if self.section > 0 { (Icon::Loop, "LOOP") } else { (Icon::Play, "PLAY") };
+        l.icon_button(Act::Start, Rect::new(0.545, PRACTICE_ROW_Y, 0.47, 0.12), icon, play, can_play, ButtonLook::Primary);
+        l.icon_button(Act::Back, Rect::new(-0.62, BOTTOM_ROW_Y, 0.26, 0.07), Icon::Back, "BACK", true, ButtonLook::Normal);
         if self.route_prompt() {
             l.label("NEW AUDIO", 0.0, BOTTOM_ROW_Y + 0.023, ui::SMALL_PX, Align::Centre, ui::WARN);
         }
         if self.best_replay_saved() {
-            l.button(Act::WatchBest, Rect::new(0.58, BOTTOM_ROW_Y, 0.34, 0.07), "REPLAY", true, ButtonLook::Normal);
+            l.icon_button(Act::WatchBest, Rect::new(0.58, BOTTOM_ROW_Y, 0.34, 0.07), Icon::Replay, "REPLAY", true, ButtonLook::Normal);
         }
         // Autoplay: a flawless bot plays the chart (GAME_DESIGN §10); left of
         // NEW AUDIO, clear of the section best above REPLAY.
         if self.can_autoplay() {
-            l.button(Act::Autoplay, Rect::new(-0.32, BOTTOM_ROW_Y, 0.20, 0.07), "AUTO", true, ButtonLook::Normal);
+            l.icon_button(Act::Autoplay, Rect::new(-0.345, BOTTOM_ROW_Y, 0.25, 0.07), Icon::Bot, "AUTO", true, ButtonLook::Normal);
         }
         l
     }
@@ -1479,16 +1488,17 @@ impl FrontEnd {
     fn settings_layout(&self) -> Layout<Act> {
         let mut l = Layout::new(1.5, 1.2);
         let s = &self.profile.settings;
-        l.label("SETTINGS", -0.70, 0.56, ui::HEAD_PX, Align::Left, ui::ACCENT);
+        l.icon(Icon::Gear, -0.70, 0.569, ui::HEAD_PX, ui::ACCENT);
+        l.label("SETTINGS", -0.55, 0.556, ui::HEAD_PX, Align::Left, ui::ACCENT);
         // One-word tabs in a row under the title.
         let groups: Vec<SettingsGroup> = self.settings_groups().collect();
         let mut top = 0.41;
         if groups.len() > 1 {
-            let w = 1.40 / groups.len() as f32;
+            let w = 1.46 / groups.len() as f32;
             for (p, g) in groups.iter().enumerate() {
-                let x = -0.70 + w * (p as f32 + 0.5);
+                let x = -0.73 + w * (p as f32 + 0.5);
                 let look = if p == self.settings_page { ButtonLook::Selected } else { ButtonLook::Normal };
-                l.button(Act::Page(p as u8), Rect::new(x, 0.41, w - 0.03, 0.068), g.label(), true, look);
+                l.icon_button(Act::Page(p as u8), Rect::new(x, 0.41, w - 0.012, 0.068), g.icon(), g.label(), true, look);
             }
             top = 0.27;
         }
@@ -1514,9 +1524,9 @@ impl FrontEnd {
             let (text, col) = if self.route_prompt { ("NEW AUDIO", ui::WARN) } else { (self.profile.route.map_or("AUDIO", route_label), ui::TEXT) };
             l.label(text, -0.70, y + 0.023, ui::SMALL_PX, Align::Left, col);
             let look = if self.profile.calibrated && !self.route_prompt { ButtonLook::Normal } else { ButtonLook::Selected };
-            l.button(Act::Calibrate, Rect::new(0.32, y, 0.52, 0.075), "CALIBRATE", true, look);
+            l.icon_button(Act::Calibrate, Rect::new(0.32, y, 0.60, 0.075), Icon::Pulse, "CALIBRATE", true, look);
         }
-        l.button(Act::Back, Rect::new(0.0, -0.53, 0.6, 0.08), "SAVE + BACK", true, ButtonLook::Primary);
+        l.icon_button(Act::Back, Rect::new(0.0, -0.53, 0.6, 0.08), Icon::Back, "BACK", true, ButtonLook::Primary);
         l
     }
 
@@ -1535,17 +1545,17 @@ impl FrontEnd {
         // left of centre.
         let prompt = self.route_prompt();
         let fault = !prompt && self.audio_fault != AudioFault::None;
-        let cx = if prompt || fault { -0.25 } else { 0.0 };
-        l.button(Act::Resume, Rect::new(cx, 0.05, 0.5, 0.12), "RESUME", true, ButtonLook::Primary);
-        l.button(Act::Restart, Rect::new(cx, -0.11, 0.5, 0.1), "RESTART", true, ButtonLook::Normal);
-        l.button(Act::QuitSong, Rect::new(cx, -0.24, 0.5, 0.1), "QUIT SONG", true, ButtonLook::Normal);
+        let cx = if prompt || fault { -0.30 } else { 0.0 };
+        l.row_button(Act::Resume, Rect::new(cx, 0.05, 0.62, 0.12), Icon::Play, "RESUME", true, ButtonLook::Primary);
+        l.row_button(Act::Restart, Rect::new(cx, -0.11, 0.62, 0.1), Icon::Retry, "RESTART", true, ButtonLook::Normal);
+        l.row_button(Act::QuitSong, Rect::new(cx, -0.24, 0.62, 0.1), Icon::Quit, "QUIT", true, ButtonLook::Normal);
         if prompt {
             // Audio output changed mid-song to one without offsets: offer
             // calibration in a column right of the menu (ends the run).
             l.w = 1.5;
             l.label("NEW AUDIO", 0.38, 0.10, ui::SMALL_PX, Align::Centre, ui::WARN);
             l.label(self.profile.route.map_or("?", route_label), 0.38, 0.03, ui::SMALL_PX, Align::Centre, ui::TEXT);
-            l.button(Act::Calibrate, Rect::new(0.38, -0.11, 0.5, 0.1), "CALIBRATE", true, ButtonLook::Selected);
+            l.icon_button(Act::Calibrate, Rect::new(0.40, -0.11, 0.62, 0.1), Icon::Pulse, "CALIBRATE", true, ButtonLook::Selected);
         } else if fault {
             // Why the run stopped: the audio clock (the chip names the
             // output). Off: the song plays silent until RETRY reopens it.
@@ -1561,7 +1571,7 @@ impl FrontEnd {
             }
             if matches!(self.audio_fault, AudioFault::Off | AudioFault::Retrying) {
                 let ready = self.audio_fault == AudioFault::Off;
-                l.button(Act::RetryAudio, Rect::new(0.38, -0.11, 0.5, 0.1), "RETRY", ready, ButtonLook::Selected);
+                l.icon_button(Act::RetryAudio, Rect::new(0.38, -0.11, 0.5, 0.1), Icon::Retry, "RETRY", ready, ButtonLook::Selected);
             }
         }
         l
@@ -1598,10 +1608,11 @@ impl FrontEnd {
             l.label("FAILED", -0.45, 0.04, ui::HEAD_PX * 0.8, Align::Centre, ui::WARN);
         }
         let x = RESULTS_COL_X;
-        l.label("SCORE", x, 0.43, ui::SMALL_PX, Align::Left, ui::DIM);
-        l.label(format!("{}", r.score), x, 0.365, ui::HEAD_PX * 1.3, Align::Left, [1.0, 1.0, 1.0]);
-        l.label(format!("ACCURACY  {}", pct(r.acc_bp)), x, 0.22, ui::BODY_PX, Align::Left, ui::TEXT);
-        l.label(format!("MAX COMBO {}", r.max_combo), x, 0.15, ui::BODY_PX, Align::Left, ui::TEXT);
+        l.label(format!("{}", r.score), x, 0.43, ui::HEAD_PX * 1.3, Align::Left, [1.0, 1.0, 1.0]);
+        l.label(pct(r.acc_bp), x, 0.27, ui::HEAD_PX, Align::Left, ui::TEXT);
+        // Longest combo: chain links and the number.
+        l.icon(Icon::Chain, 0.40, 0.2625, ui::BODY_PX, ui::ACCENT);
+        l.label(format!("{}", r.max_combo), 0.50, 0.254, ui::BODY_PX, Align::Left, ui::TEXT);
         let mut badges = Vec::new();
         if r.perfect_run {
             badges.push("PERFECT RUN");
@@ -1611,16 +1622,27 @@ impl FrontEnd {
         if prog.new_best {
             badges.push("NEW BEST!");
         }
-        l.label(badges.join("  "), x, 0.08, ui::SMALL_PX, Align::Left, ui::GOLD);
+        l.label(badges.join("  "), x, 0.135, ui::SMALL_PX, Align::Left, ui::GOLD);
         let [pf, gr, gd, ms, mh, st] = r.counts;
-        // 0.06 pitch: 5x7 rows at SMALL_PX are 0.046 tall (0.05 left them touching).
-        l.label(format!("PERFECT {pf}  GREAT {gr}"), x, 0.02, ui::SMALL_PX, Align::Left, ui::TEXT);
-        l.label(format!("GOOD {gd}  MISS {ms}"), x, -0.04, ui::SMALL_PX, Align::Left, ui::TEXT);
-        l.label(format!("MINES HIT {mh}  STRAYS {st}"), x, -0.10, ui::SMALL_PX, Align::Left, ui::DIM);
+        // One column per judgement: short heading, count under it.
+        for (dx, name, n, col) in [(0.0, "PERFECT", pf, ui::GOLD), (0.33, "GREAT", gr, ui::ACCENT), (0.58, "GOOD", gd, ui::TEXT), (0.79, "MISS", ms, ui::WARN)] {
+            let live = n > 0;
+            l.label(name, x + dx, 0.06, ui::SMALL_PX, Align::Left, if live { col } else { ui::DIM });
+            l.label(format!("{n}"), x + dx, -0.005, ui::BODY_PX, Align::Left, if live { ui::TEXT } else { ui::DIM });
+        }
+        // Mines shot and stray shots, only when there were any.
+        let mut ix = x;
+        for (icon, n, col) in [(Icon::Mine, mh, ui::WARN), (Icon::Stray, st, ui::DIM)] {
+            if n > 0 {
+                l.icon(icon, ix, -0.09, ui::SMALL_PX, col);
+                l.label(format!("{n}"), ix + 0.072, -0.0965, ui::SMALL_PX, Align::Left, ui::TEXT);
+                ix += 0.24;
+            }
+        }
         results_histogram(&mut l, &r.hist, Rect::new(-0.49, -0.11, 0.42, 0.09));
         if let Some((mean, sd)) = r.timing_ms {
-            let side = if mean >= 0.5 { "LATE" } else if mean <= -0.5 { "EARLY" } else { "" };
-            l.label(format!("AVG {mean:+.0} MS {side}  SD {sd:.0}"), x, -0.16, ui::SMALL_PX, Align::Left, ui::DIM);
+            // Mean and spread; the histogram's E / L ends show the direction.
+            l.label(format!("{mean:+.0} MS \u{b1}{sd:.0}"), 0.76, -0.0965, ui::SMALL_PX, Align::Right, ui::DIM);
         }
         let mut y = -0.23;
         let mut news = Vec::new();
@@ -1655,15 +1677,15 @@ impl FrontEnd {
             } else {
                 format!("OFFSET {h:+} MS")
             };
-            l.button(Act::ApplyOffset, Rect::new(0.0, -0.417, 1.24, 0.06), text, !self.offset_applied, ButtonLook::Normal);
+            l.icon_button(Act::ApplyOffset, Rect::new(0.0, -0.417, 1.24, 0.06), Icon::Pulse, text, !self.offset_applied, ButtonLook::Normal);
         }
         if self.replay_ready {
-            l.button(Act::Retry, Rect::new(-0.56, -0.51, 0.42, 0.1), "RETRY", true, ButtonLook::Normal);
-            l.button(Act::WatchReplay, Rect::new(-0.10, -0.51, 0.42, 0.1), "REPLAY", true, ButtonLook::Normal);
-            l.button(Act::ToSongSelect, Rect::new(0.46, -0.51, 0.62, 0.1), "SONG SELECT", true, ButtonLook::Primary);
+            l.icon_button(Act::Retry, Rect::new(-0.56, -0.51, 0.42, 0.1), Icon::Retry, "RETRY", true, ButtonLook::Normal);
+            l.icon_button(Act::WatchReplay, Rect::new(-0.10, -0.51, 0.42, 0.1), Icon::Replay, "REPLAY", true, ButtonLook::Normal);
+            l.icon_button(Act::ToSongSelect, Rect::new(0.46, -0.51, 0.62, 0.1), Icon::Songs, "SONGS", true, ButtonLook::Primary);
         } else {
-            l.button(Act::Retry, Rect::new(-0.33, -0.51, 0.6, 0.1), "RETRY", true, ButtonLook::Normal);
-            l.button(Act::ToSongSelect, Rect::new(0.33, -0.51, 0.6, 0.1), "SONG SELECT", true, ButtonLook::Primary);
+            l.icon_button(Act::Retry, Rect::new(-0.33, -0.51, 0.6, 0.1), Icon::Retry, "RETRY", true, ButtonLook::Normal);
+            l.icon_button(Act::ToSongSelect, Rect::new(0.33, -0.51, 0.6, 0.1), Icon::Songs, "SONGS", true, ButtonLook::Primary);
         }
         l
     }
@@ -1695,15 +1717,15 @@ impl FrontEnd {
                 head(&mut l, "1/3  AUDIO");
                 demo(&mut l, "CLICK");
                 l.label(format!("INPUT {:+} MS", s.get(Key::InputOffset)), 0.0, -0.03, ui::SMALL_PX, Align::Centre, ui::DIM);
-                l.button(Act::CalStart, Rect::new(0.0, -0.17, 0.5, 0.11), "START", true, ButtonLook::Primary);
-                l.button(Act::Back, Rect::new(0.0, -0.32, 0.36, 0.08), "BACK", true, ButtonLook::Normal);
+                l.icon_button(Act::CalStart, Rect::new(0.0, -0.17, 0.54, 0.11), Icon::Play, "START", true, ButtonLook::Primary);
+                l.icon_button(Act::Back, Rect::new(0.0, -0.32, 0.36, 0.08), Icon::Back, "BACK", true, ButtonLook::Normal);
             }
             Step::Intro(Stimulus::Flash) => {
                 head(&mut l, "2/3  VISUAL");
                 demo(&mut l, "FLASH");
                 l.label("NO SOUND", 0.0, -0.03, ui::SMALL_PX, Align::Centre, ui::DIM);
-                l.button(Act::CalStart, Rect::new(0.0, -0.17, 0.5, 0.11), "START", true, ButtonLook::Primary);
-                l.button(Act::CalSkip, Rect::new(0.0, -0.32, 0.36, 0.08), "SKIP", true, ButtonLook::Normal);
+                l.icon_button(Act::CalStart, Rect::new(0.0, -0.17, 0.54, 0.11), Icon::Play, "START", true, ButtonLook::Primary);
+                l.icon_button(Act::CalSkip, Rect::new(0.0, -0.32, 0.36, 0.08), Icon::Skip, "SKIP", true, ButtonLook::Normal);
             }
             Step::Running(sess) => {
                 let audio = sess.stimulus == Stimulus::Click;
@@ -1745,24 +1767,24 @@ impl FrontEnd {
                             format!("VISUAL OFFSET {:+} MS", v.round() as i32)
                         };
                         l.label(proposal, 0.0, -0.07, ui::BODY_PX, Align::Centre, ui::GOLD);
-                        l.button(Act::CalAccept, Rect::new(-0.17, -0.24, 0.32, 0.1), "ACCEPT", true, ButtonLook::Primary);
-                        l.button(Act::CalRetry, Rect::new(0.17, -0.24, 0.32, 0.1), "RETRY", true, ButtonLook::Normal);
+                        l.icon_button(Act::CalAccept, Rect::new(-0.17, -0.24, 0.32, 0.1), Icon::Check, "ACCEPT", true, ButtonLook::Primary);
+                        l.icon_button(Act::CalRetry, Rect::new(0.17, -0.24, 0.32, 0.1), Icon::Retry, "RETRY", true, ButtonLook::Normal);
                     }
                     Err(e) => {
                         let (a, b) = calib::error_text(e);
                         l.label(a, 0.0, 0.20, ui::BODY_PX, Align::Centre, ui::WARN);
                         l.label(b, 0.0, 0.12, ui::SMALL_PX, Align::Centre, ui::DIM);
-                        l.button(Act::CalRetry, Rect::new(-0.17, -0.10, 0.32, 0.1), "RETRY", true, ButtonLook::Primary);
-                        let (act, text) = if audio { (Act::Back, "BACK") } else { (Act::CalSkip, "SKIP") };
-                        l.button(act, Rect::new(0.17, -0.10, 0.32, 0.1), text, true, ButtonLook::Normal);
+                        l.icon_button(Act::CalRetry, Rect::new(-0.17, -0.10, 0.32, 0.1), Icon::Retry, "RETRY", true, ButtonLook::Primary);
+                        let (act, icon, text) = if audio { (Act::Back, Icon::Back, "BACK") } else { (Act::CalSkip, Icon::Skip, "SKIP") };
+                        l.icon_button(act, Rect::new(0.17, -0.10, 0.32, 0.1), icon, text, true, ButtonLook::Normal);
                     }
                 }
             }
             Step::VerifyIntro => {
                 head(&mut l, "3/3  CHECK");
                 lines(&mut l, &["SHOOT X8"]);
-                l.button(Act::CalStart, Rect::new(0.0, -0.06, 0.5, 0.11), "START", true, ButtonLook::Primary);
-                l.button(Act::CalSkip, Rect::new(0.0, -0.21, 0.36, 0.08), "SKIP", true, ButtonLook::Normal);
+                l.icon_button(Act::CalStart, Rect::new(0.0, -0.06, 0.54, 0.11), Icon::Play, "START", true, ButtonLook::Primary);
+                l.icon_button(Act::CalSkip, Rect::new(0.0, -0.21, 0.36, 0.08), Icon::Skip, "SKIP", true, ButtonLook::Normal);
             }
             // Gameplay owns the view; nothing is drawn (see `build`).
             Step::Verifying => {}
@@ -1795,14 +1817,14 @@ impl FrontEnd {
                 let shift = result.shift_ms().filter(|_| !*shifted);
                 let text = shift.map_or_else(|| "SHIFT".to_string(), |d| format!("SHIFT {d:+} MS"));
                 l.button(Act::CalShift, Rect::new(-0.33, -0.23, 0.62, 0.09), text, shift.is_some(), ButtonLook::Normal);
-                l.button(Act::CalRetry, Rect::new(0.18, -0.23, 0.32, 0.09), "AGAIN", true, ButtonLook::Normal);
-                l.button(Act::CalAccept, Rect::new(0.52, -0.23, 0.32, 0.09), "DONE", true, ButtonLook::Primary);
+                l.icon_button(Act::CalRetry, Rect::new(0.18, -0.23, 0.32, 0.09), Icon::Retry, "AGAIN", true, ButtonLook::Normal);
+                l.icon_button(Act::CalAccept, Rect::new(0.52, -0.23, 0.32, 0.09), Icon::Check, "DONE", true, ButtonLook::Primary);
             }
             Step::Done => {
                 head(&mut l, "CALIBRATED");
                 l.label(format!("INPUT  {:+} MS", s.get(Key::InputOffset)), 0.0, 0.22, ui::BODY_PX, Align::Centre, ui::TEXT);
                 l.label(format!("VISUAL {:+} MS", s.get(Key::VisualOffset)), 0.0, 0.14, ui::BODY_PX, Align::Centre, ui::TEXT);
-                l.button(Act::CalDone, Rect::new(0.0, -0.15, 0.5, 0.11), "DONE", true, ButtonLook::Primary);
+                l.icon_button(Act::CalDone, Rect::new(0.0, -0.15, 0.5, 0.11), Icon::Check, "DONE", true, ButtonLook::Primary);
             }
         }
         l
@@ -2064,7 +2086,7 @@ mod tests {
         d.click(Act::PrevSong);
         let l = d.fe.layout();
         assert!(!l.buttons[l.find(Act::Diff(Difficulty::Expert)).unwrap()].enabled);
-        assert!(l.labels.iter().any(|x| x.text == "CLEAR HARD"));
+        assert!(l.labels.iter().any(|x| x.text == "@ HARD"));
     }
 
     #[test]
@@ -2943,7 +2965,10 @@ mod tests {
                 assert!(lab.y <= l.h / 2.0 && lab.y - 7.0 * lab.px >= -l.h / 2.0, "'{}' off panel vertically", lab.text);
             }
             for b in &l.buttons {
-                let w = crate::font::text_width(&b.text) as f32 * ui::button_px(b.rect);
+                let c = b.content();
+                let w = crate::font::text_width(&b.text) as f32 * c.text.1;
+                assert!(b.icon.is_none() || c.icon.is_some() || matches!(b.act, Act::Section | Act::Tempo), "button '{}' lost its icon", b.text);
+                assert!(c.text.0 >= b.rect.x - b.rect.hw - 1e-3 && c.text.0 + w <= b.rect.x + b.rect.hw + 1e-3, "button '{}' content off its button", b.text);
                 assert!(7.0 * ui::button_px(b.rect) <= b.rect.hh * 2.0, "button '{}' text too tall", b.text);
                 assert!(w <= b.rect.hw * 2.0 + 1e-3, "button '{}' text too wide", b.text);
                 assert!(b.rect.x.abs() + b.rect.hw <= l.w / 2.0 + 1e-3 && b.rect.y.abs() + b.rect.hh <= l.h / 2.0 + 1e-3);
@@ -3053,8 +3078,17 @@ mod tests {
         }
     }
 
-    /// No two labels overlap, no label overlaps a button or a fill.
+    /// No two labels overlap, no label or icon overlaps a button, a fill or
+    /// the other kind.
     fn assert_no_collisions(l: &Layout<Act>, what: &str) {
+        for m in &l.icons {
+            let s = crate::icon::SIZE as f32 * m.px;
+            let b = (m.x, m.y - s, m.x + s, m.y);
+            assert!(b.0 >= -l.w / 2.0 && b.2 <= l.w / 2.0 && b.3 <= l.h / 2.0, "{what}: {:?} off the panel", m.icon);
+            assert!(l.labels.iter().all(|x| !overlap(label_box(x), b)), "{what}: {:?} under a label", m.icon);
+            assert!(l.buttons.iter().all(|x| !overlap(rect_box(&x.rect), b)), "{what}: {:?} under a button", m.icon);
+            assert!(l.fills.iter().all(|x| !overlap(rect_box(&x.0), b)), "{what}: {:?} under a fill", m.icon);
+        }
         for (i, a) in l.labels.iter().enumerate() {
             for b in &l.labels[i + 1..] {
                 assert!(!overlap(label_box(a), label_box(b)), "{what}: '{}' overlaps '{}'", a.text, b.text);
