@@ -43,6 +43,7 @@
 - [ ] Owner/dev on device (review #4, suspicion): after a forced underrun, compare AAudio `getFramesWritten` with `mixer.stream_frame()`; if they diverge, stamps should use the stream's frames-written counter.
 - [ ] Frame thread, low priority (only if Quest perf lines show frame spikes at starts or section wraps): `Play::reset(chart)` that reuses the judge/replay/effect buffers instead of a fresh `Play::with_arena` (40 allocations + judge setup per start/restart/wrap). Also the XR host loop outside `App::frame` still allocates ~2-3 small Vecs per frame inside the `openxr` crate (`locate_views` returns a Vec; `sync_actions` and `FrameStream::end` collect); replace with `xr::sys` calls only if allocator stalls show on device.
 ## In progress
+- [ ] Astra 2026-12-18 15:20 — Review through 88a449c and fix priority regressions.
 - [ ] Claude worker 2 2026-12-18 — Review pass over commits since bf2494a (section practice best, tail fade, audio clock switch, profile forward-compat, hold onset, bot realism); fix what it finds.
 - [ ] Claude worker 6 2026-12-18 — Bot gate: add a slow-reactor seed (hold onset 200 ms, aim 1.2 deg) as a non-failing log-only pass, to see how much margin HOLD_ONSET_MS leaves. Normal pip question: a player with a 0.7 deg aim bias misses about 1 Normal pip per song (0.34 m pips). Raise PIP_RADIUS_SCALE on Easy/Normal to 0.9, or keep it.
 - [ ] Claude worker 1 2026-12-18 — Screenshot follow-ups: practice-tempo song select, the perf HUD on (feed `app.perf` in the Driver), seated mode and each HAND COLOURS set.
