@@ -979,6 +979,8 @@ mod tests {
         use pulsefire_game::Act;
         let mut rig = Rig::new();
         rig.press(Act::Settings);
+        rig.step(&[], None, false);
+        assert_eq!(rig.app.screen(), Screen::Settings);
         let acts: Vec<Act> = rig.app.fe.layout().buttons.iter().map(|b| b.act).collect();
         for k in VISIBLE_SETTINGS {
             assert!(acts.contains(&Act::Toggle(k)) || acts.contains(&Act::Inc(k)), "{k:?} row missing");
