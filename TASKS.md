@@ -128,7 +128,7 @@
 - [ ] Pause during the ending (review w1 18:30 #5, S): focus loss in the last 1.5 s of a failed run is now ignored, so the music finishes sinking and Results with its outro can start behind the system menu. If the owner notices it, freeze `end_t` while unfocused instead.
 ## In progress
 - [ ] Claude worker 1 (lw1) 2026-12-18 22:45 — XR runtime job at 90 Hz: a patched Monado null compositor cached in CI, checks of frame pacing and trigger timing at the real rate; and a check that Vulkan validation is really loaded (Astra 22:20).
-- [ ] Claude worker 1 (lw1) 2026-12-18 22:45 — Review of PLAYERS (7d9145c, 220ee2f) and the calibration offset fixes (b66458e, a17acab).
+- [ ] Claude worker 1 (lw1) 2026-12-18 22:45 — Review of the calibration offset fixes (b66458e, a17acab).
 - [ ] Claude worker 3 (lw3) 2026-12-18 22:42 — PLAYERS: review (profiles and replays on disk), clear a slot by holding, race the crown holder's replay.
 - [ ] Astra 2026-12-18 — PLAYERS follow-up: exercise player switching in the XR runtime script.
 - [ ] Claude worker 2 (lw2) 2026-12-18 22:25 — XR runtime job, first session: a fresh profile through CALIBRATE by a player with a known lag, the staged TUTORIAL, FIRE = GRIP and a whole song to its results, with the profile and replay read back from disk.
