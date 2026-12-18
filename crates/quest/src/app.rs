@@ -1135,7 +1135,7 @@ impl App {
                             self.bank.request(slot, 100);
                         }
                         self.run = None;
-                        self.pending = Some(Command::StartSong { song, difficulty, no_fail, speed_pct });
+                        self.pending = Some(Command::StartSong { song, difficulty, no_fail, speed_pct, section });
                         return;
                     }
                 }
