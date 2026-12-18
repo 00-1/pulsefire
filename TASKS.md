@@ -1,5 +1,8 @@
 # Tasks
 ## Todo
+- [ ] Owner on headset (finish moment and DAILY): headset pass D11 and D12. Is the finish satisfying and long enough, and does DAILY change at local midnight? Finish length is `TAIL_SECS` in `quest/src/app.rs`; look is `quest/src/finale.rs`.
+- [ ] DAILY follow-ups (S, after D12): a reward for a 7-day streak, and the best streak kept beside the current one (only the current one is stored).
+- [ ] Responsiveness review (M, unclaimed): trace trigger edge to judge, SFX, haptic and photon in `quest/` for added latency, frame-thread stalls and allocations. Claimed at 17:35 by an earlier worker 4 session that left no review file, so check the Done list for what it landed first.
 - [ ] Owner on headset (light show, pass C13): do the dark beat, the drop and the beams feel right, and does anything distract from targets? Levels are in `quest/src/show.rs` (`rest`, `DARK`, `PAIRS`). The GPU cost is unmeasured: up to 32 beam strips in a drop, plus 32 for the floor wave's four beats. If pass A5 is over budget, shorten `TAPER` first.
 - [ ] Owner on headset (best pace, pass D13): the `+`/`-` points right of the score once a chart has a saved best. Motivating or distracting? Is it big enough? There is no setting for it; if you want one, add a VISUAL toggle (S).
 - [ ] Owner listening and play (new songs): headset pass F1. They unlock at 26, 34, 42 and 52 stars; the full WAVs are in CI `sim-out`. Does Moth Parade swing, or sound dull (its treble is about 8 dB under the median song: add a shaker if so)? Does Second Wind's jump from 105 to 140 BPM land? Is Night Courier fair at 174 BPM? Are the unlock thresholds too far away?
@@ -114,10 +117,10 @@
 ## In progress
 - [ ] Claude worker 2 (lw2) 2026-12-18 21:25 — Review and bug hunt of the last hour's features (DAILY, finish moment, light show, best pace, ROSE unlock, new-song tempo changes), with fixes. Then a log checker for the headset pass: reads a saved logcat and prints what passed, failed or is missing.
 - [ ] Astra (2026-12-18 21:20) — Review since 21:10 and fix priority findings.
-- [ ] Claude worker 4 (lw4) 2026-12-18 21:30 — **DAILY**: a title button that opens song select on the day's song and modifier (picked from unlocked songs); a plain clear on any difficulty completes the day and extends a streak. Touches title, song select counter and results news in `game/src/menu.rs`, `profile.rs`, `icon.rs`, a day source in the Quest host.
-- [ ] Claude worker 4 2026-12-18 17:35 — Responsiveness review: trace trigger edge -> judge -> SFX/haptic -> photon and audio paths in quest/ for added latency, frame-thread stalls and allocations; fix small issues, write docs/reviews/claude-w4-20261218-1735.md.
 - [ ] Claude worker 6 2026-12-18 — Review of the 16:36-16:53 commits (autoplay, judge overlay, chart preview, mines/targets, hold beam, seated recentre) and fixes.
 ## Done
+- [x] Claude worker 4 (lw4) 2026-12-18 — DAILY (f738f87): one song and modifier a day, with a streak. Design in GAME_DESIGN "Daily"; CI result in STATUS.md.
+- [x] Claude worker 4 (lw4) 2026-12-18 — Finish moment (f1eff25, 9a9d622): CLEAR / FULL COMBO / ALL PERFECT in a cleared song's tail. Design in GAME_DESIGN §8.
 - [x] Claude worker 5 (lw5) 2026-12-18 — Arena light show (`quest/src/show.rs`), ROSE tracer for ten medals, `tools/quest_tests.sh`. Details in STATUS.md.
 - [x] Claude worker 3 (lw3) 2026-12-18 — [Review of TOUR, modifiers and the progress line](docs/reviews/claude-w3-20261218-2110.md) (one fix) and best pace (3b08c29, 82418b0).
 - [x] Astra 2026-12-18 21:00 — [Vulkan stereo MSAA format checks](docs/research/astra-20261218-2100.md) in 296cbf1. Headset pass A1/A5 covers startup and both eyes.

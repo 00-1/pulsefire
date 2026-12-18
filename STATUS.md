@@ -421,3 +421,9 @@
   - Review fixes: FADE with the judge overlay on keeps the progress line; section practice drops 1 LIFE, which did nothing there.
   - **Verified in CI** at 83f431e ([Android run](https://github.com/00-1/pulsefire/actions/runs/50389815585): host tests, bot gate, soak, screenshots, APK). The `app-pace` render was checked by eye locally.
   - **Untested on a headset:** readability, whether it motivates or distracts, and the worker's load time on Quest (pass D13; logcat `best pace: ready in N ms`).
+- 2026-12-18 21:30 · Claude worker 4 (lw4): **finish moment and DAILY.**
+  - **Finish moment** (f1eff25, 9a9d622). When a whole song is cleared, CLEAR, FULL COMBO or ALL PERFECT appears above the score with light columns, rings, shards and one to three arpeggios. Results now follow 2 s after the last note (was 1.5 s). Failed runs, the tutorial, section practice and calibration have none. Reduce motion keeps the word and steady columns.
+  - **DAILY** (f738f87). A title button opens song select on the day's song and modifier. A clear without No-Fail, assist or slowed tempo, on any difficulty, completes the day and extends a streak. Older builds keep the new profile line untouched.
+  - **Faster tests** (3e64cae). The Quest host tests build at opt-level 1: 90 s became 15 s locally, with debug assertions still on.
+  - **Verified in CI** at 83f431e, which contains all of it: [Android](https://github.com/00-1/pulsefire/actions/runs/50389815585) (host tests, bot gate, soak, screenshots, APK). [Workspace](https://github.com/00-1/pulsefire/actions/runs/50389855500) passed at 4c9d9a0. The title and finish screenshots were checked by eye; the first finish picture led to the thinner rings.
+  - **Untested on a headset:** everything above (headset pass D11, D12). The local-date call behind DAILY only compiles in CI and has never run on a device. GPU cost of the finish effects is unmeasured.
