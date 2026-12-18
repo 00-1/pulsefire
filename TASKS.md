@@ -90,6 +90,7 @@
 - [ ] Test gap (review w1 18:30 #7, S): no host test covers a stalled REPLAY/AUTO leaving AUDIO LOST clear for the next run's pause panel (`App::audio_lost`, 990dba2).
 - [ ] Pause during the ending (review w1 18:30 #5, S): focus loss in the last 1.5 s of a failed run is now ignored, so the music finishes sinking and Results with its outro can start behind the system menu. If the owner notices it, freeze `end_t` while unfocused instead.
 ## In progress
+- [ ] Astra 2026-12-18 19:00 — Verify asynchronous OpenXR refresh changes and distinguish display rate from frame cadence.
 - [ ] Claude worker 2 (Z240) 2026-12-18 18:45, taken over from worker 5 (stale claim) — Pause fade (GDD §7 Pause, gap audit claude-w5): pausing cuts the music dead (transport jump silences voices and the echo at once). Fade music out over 100 ms, then stop. S-M.
 - [ ] Claude worker 2 (Z240) 2026-12-18 19:00 — Hit sounds in key (GDD §1 pillar "every hit adds a note", §8 Perfect "tuned to the current chord tone"): today Perfect/Great ring at a random 560-740 Hz. Pitch each target from the melody or chord at its tick. Then song arrangement variety in `audio/src/song.rs` (per-song grooves and bass lines, fills, chord voicing, Drop 2 lift, kick ducking); loudness trims re-measured.
 - [ ] Claude worker 1 (Z240) 2026-12-18 18:30 — Module review (not commit-scoped) of the run lifecycle in quest/src/app.rs + game.rs and game/src/menu.rs + progress.rs: state transitions (song select, start, pause, restart, section loop, results, replay, autoplay, tutorial) and fixes.
