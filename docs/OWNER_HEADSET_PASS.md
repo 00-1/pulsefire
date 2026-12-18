@@ -48,7 +48,7 @@ Decides: the audio clock tuning (`ClockFilter::gain`, LAT_GAIN, the timestamp ag
 
 For each output you have (speaker, then USB-C, then Bluetooth):
 1. Connect it on the title screen. A new route should log `audio route: ...` and the title should show NEW AUDIO the first time.
-2. **CALIBRATE > CHECK.** Note AVG and HITS.
+2. **CALIBRATE > CHECK.** Note AVG and HITS. For at least one output, use SETTINGS > AUDIO > CALIBRATE instead of the title: the row should name the output (or say NEW AUDIO, highlighted), and BACK or DONE should return to the AUDIO tab, not the title.
 3. Play one song all the way through.
 
 Then, on headphones, mid-song:
@@ -58,7 +58,7 @@ Then, on headphones, mid-song:
 
 Logcat (I can read these from the file, no need to copy): per route, the `audio state` fields `src / switches / ts age max / cb lat / jump max / split max / clock resid max / resets / rejected / stale`, plus any `Timestamp -> Callback`, `audio stream stalled`, `audio never anchors`, `audio anchor back after`, `audio anchor missing` lines.
 
-Closes: audio route detection, audio recovery, audio clock, ClockFilter residuals, xruns/written-rendered capture, unplug/plug mid-song, audio faults, the calibration intro demo.
+Closes: audio route detection, audio recovery, audio clock, ClockFilter residuals, xruns/written-rendered capture, unplug/plug mid-song, audio faults, the calibration intro demo, CALIBRATE in Settings.
 
 ## C. Play feel and the judge (15 min)
 
