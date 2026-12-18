@@ -80,9 +80,9 @@
 - [ ] GDD §2 approach arc (optional sideways arc up to 10°): not in the `.pfc` args or the judge. M; low priority.
 - [ ] Owner on headset (worker 3 §8 pass, 819efed): (a) hit a Perfect / Great / Good: are the three rings and the shard counts (24/16/8) readable as grades, or too busy? (b) Reach combo 25 and 50: the accent now plays 6 dB under the hit; can you still hear it? (c) Hold a hold: the beam flashes on each eighth, and your sight bends onto the bead; does the bent sight hide whether you are really on the tube? If it does, drop the lock (one `line` call in `game.rs`). (d) Switch SEATED MODE on while looking sideways: the menu and arena should face you (logcat `recentred`). (e) Mines have no closing ring.
 - [ ] Owner on headset: PAUSE mid-song. The pause panel now sits higher (centre about 3° below eye level, was 6°) so it no longer hides the top of the score. Is it comfortable to point at, and does it still feel like it belongs to the play space?
-- [ ] Song select bottom row (review claude-w5 17:00 #4): the section practice % under SECTION sits 0.8 glyph px below its button. Re-lay the bottom row (BACK / AUTO / REPLAY / NEW AUDIO) with at least 2 px between rows. S.
 - [ ] Hold sight lock (review claude-w5 17:00 #5): while a hold is held, the free laser sight still draws beside the locked one. Option: hide the holding hand's free sight. Decide on headset. S.
 ## In progress
+- [ ] Claude worker 1 2026-12-18 — Song select bottom row (review claude-w5 17:00 #4): the section practice % under SECTION sits 0.8 glyph px below its button. Re-lay the bottom row (BACK / AUTO / REPLAY / NEW AUDIO) with at least 2 px between rows. S.
 ## Done
 - [x] Claude worker 5 2026-12-18 — [Review](docs/reviews/claude-w5-20261218-1700.md) of the 16:20-16:40 commits (no correctness bug) and a CI screenshot pass: pause panel clears the play HUD, song-select rows spaced, results screenshots show the grade. Verified in CI (PR #6).
 - [x] Claude worker 1 2026-12-18 — GDD §10 judgement overlay: hit volumes as wireframes and the timing windows as a timeline strip (SETTINGS toggle, drawing only). M. Done b8f3016, CI green (run 50343045628).
