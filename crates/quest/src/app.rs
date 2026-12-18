@@ -38,35 +38,39 @@ const TUTORIAL_FIRST_BAR: u64 = 1;
 /// Fail: music sweeps down for this long before the results screen.
 const FAIL_SECS: f64 = 1.5;
 
-/// Settings rows the Quest host applies, in screen order (15 fit the panel).
-pub const VISIBLE_SETTINGS: [Key; 15] = [
+/// Settings rows the Quest host applies, in screen order: page 1 is play
+/// (timing, speed, comfort, display), page 2 is look and sound
+/// (`menu::SETTINGS_ROWS` = 8 per page).
+pub const VISIBLE_SETTINGS: [Key; 16] = [
     Key::InputOffset,
     Key::VisualOffset,
     Key::ApproachSpeed,
     Key::ShowMs,
-    Key::Brightness,
-    Key::TracerColour,
-    Key::HandColours,
-    Key::Haptics,
-    Key::MusicVolume,
-    Key::SfxVolume,
-    Key::HitSounds,
     Key::Seated,
     Key::ReduceMotion,
     Key::RefreshRate,
     Key::PerfHud,
+    Key::Arena,
+    Key::HandColours,
+    Key::TracerColour,
+    Key::Brightness,
+    Key::Haptics,
+    Key::MusicVolume,
+    Key::SfxVolume,
+    Key::HitSounds,
 ];
 
-/// Gameplay view options from the profile settings, with the arena palette
-/// of song `song_id`.
+/// Gameplay view options from the profile settings, with song `song_id`'s
+/// arena palette as chosen by SETTINGS > ARENA (`progress::arena_for`).
 pub fn view_of(p: &Profile, song_id: &str) -> game::View {
     let s = &p.settings;
     let tracer = s.get(Key::TracerColour) as usize;
     let (_, left, right) = pulsefire_game::profile::HAND_COLOURS[s.get(Key::HandColours) as usize];
+    let (arena, sun) = pulsefire_game::progress::arena_for(p, song_id);
     game::View {
         hands: [left, right],
-        arena: pulsefire_game::catalogue::arena_colour(song_id),
-        sun: pulsefire_game::catalogue::accent(song_id),
+        arena,
+        sun,
         brightness: s.get(Key::Brightness) as f32 / 100.0,
         reduce_motion: s.flag(Key::ReduceMotion),
         tracer: (tracer > 0 && pulsefire_game::progress::tracer_unlocked(p, tracer))
@@ -1052,6 +1056,15 @@ mod tests {
         /// Point the right hand at a button of the current screen and pull the trigger.
         fn press(&mut self, act: pulsefire_game::Act) {
             self.step(&[], None, false); // make sure the layout is current
+            // A setting row on another settings page: open its tab first.
+            if let pulsefire_game::Act::Dec(k) | pulsefire_game::Act::Inc(k) | pulsefire_game::Act::Toggle(k) = act {
+                if self.app.fe.layout().find(act).is_none() {
+                    if let Some(p) = self.app.fe.settings_page_of(k) {
+                        self.press(pulsefire_game::Act::Page(p as u8));
+                        self.step(&[], None, false);
+                    }
+                }
+            }
             let fe = &self.app.fe;
             let b = fe.layout().buttons.iter().find(|b| b.act == act).unwrap_or_else(|| panic!("no {act:?} on {:?}", fe.screen()));
             let w = fe.pose().to_world(Vec3 { x: b.rect.x, y: b.rect.y, z: 0.0 });
@@ -1401,7 +1414,13 @@ mod tests {
         rig.press(Act::Settings);
         rig.step(&[], None, false);
         assert_eq!(rig.app.screen(), Screen::Settings);
-        let acts: Vec<Act> = rig.app.fe.layout().buttons.iter().map(|b| b.act).collect();
+        let mut acts: Vec<Act> = Vec::new();
+        for p in 0..rig.app.fe.settings_pages() {
+            rig.press(Act::Page(p as u8));
+            rig.step(&[], None, false);
+            acts.extend(rig.app.fe.layout().buttons.iter().map(|b| b.act));
+        }
+        assert_eq!(rig.app.fe.settings_pages(), 2);
         for k in VISIBLE_SETTINGS {
             assert!(acts.contains(&Act::Toggle(k)) || acts.contains(&Act::Inc(k)), "{k:?} row missing");
         }
@@ -1432,6 +1451,27 @@ mod tests {
         let mono = view_of(&p, "ember-relay");
         assert_eq!(mono.hands[0], mono.hands[1], "MONO: one colour, shapes tell hands apart");
         assert_ne!(mono.arena, v.arena, "songs differ in palette");
+        // ARENA: a locked or not-yet-earned choice shows the song's own palette;
+        // PURE applies to songs with a full combo.
+        p.settings.set(Key::Arena, pulsefire_game::profile::ARENA_PURE as i32);
+        assert_eq!(view_of(&p, "ember-relay").arena, pulsefire_game::catalogue::arena_colour("ember-relay"));
+        p.insert(
+            "ember-relay",
+            pulsefire_game::profile::Record {
+                difficulty: Difficulty::Normal,
+                chart_hash: 1,
+                score: 1,
+                acc_bp: 10_000,
+                grade: pulsefire_core::score::Grade::SPlus,
+                full_combo: true,
+                no_fail: false,
+                plays: 1,
+                stars: 3,
+            },
+        );
+        let pure = pulsefire_game::catalogue::arena_palette(pulsefire_game::profile::ARENA_PURE, "ember-relay");
+        assert_eq!((view_of(&p, "ember-relay").arena, view_of(&p, "ember-relay").sun), pure);
+        assert_eq!(view_of(&p, "glasswork").arena, pulsefire_game::catalogue::arena_colour("glasswork"));
         assert!(r.prep.delay_secs > 0.1 && rig.host.deck.delay_secs() == r.prep.delay_secs, "song delay time applied");
         // The perfect bot still clears the seated, faster tutorial.
         // (Each tutorial attempt is a fresh Play, so check every frame.)

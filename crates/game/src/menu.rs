@@ -8,7 +8,7 @@
 //! for an animation.
 
 use crate::calib::{self, CalCommand, Calibration, Step, Stimulus, VerifyResult};
-use crate::profile::{Key, Profile, TRACER_COLOURS};
+use crate::profile::{Key, Profile, ARENAS, TRACER_COLOURS};
 use crate::progress::{self, ChartStats, Progress, RunResult, SongInfo};
 use crate::ui::{self, Align, ButtonLook, ButtonState, Label, Layout, PanelPose, Quad, Rect};
 use pulsefire_core::calibration::AudioRoute;
@@ -63,6 +63,8 @@ pub enum Act {
     StopReplay,
     /// Song select: watch the saved best run of the selected chart.
     WatchBest,
+    /// Settings: show page `n` (tabs `1`, `2`, ...).
+    Page(u8),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -120,6 +122,8 @@ const REPEAT_DELAY: f64 = 0.40;
 const REPEAT_EVERY: f64 = 0.06;
 const FLASH_SECS: f64 = 0.15;
 const LASER_LEN: f32 = 3.0;
+/// Settings rows per page: tall rows are easy pointer targets at 2.3 m.
+pub const SETTINGS_ROWS: usize = 8;
 
 pub struct FrontEnd {
     pub profile: Profile,
@@ -146,6 +150,8 @@ pub struct FrontEnd {
     settings_dirty: bool,
     /// Settings rows shown (the host lists the ones it implements).
     visible_keys: Vec<Key>,
+    /// Settings page shown (`SETTINGS_ROWS` rows each).
+    settings_page: usize,
     calibration_enabled: bool,
     cal: Option<Calibration>,
     /// The host holds a replay of the run on the results screen.
@@ -252,6 +258,7 @@ impl FrontEnd {
             offset_applied: false,
             settings_dirty: false,
             visible_keys: Key::ALL.to_vec(),
+            settings_page: 0,
             calibration_enabled: false,
             cal: None,
             replay_ready: false,
@@ -282,7 +289,18 @@ impl FrontEnd {
     /// Restrict the settings screen to the keys the host applies.
     pub fn set_visible_settings(&mut self, keys: &[Key]) {
         self.visible_keys = keys.to_vec();
+        self.settings_page = self.settings_page.min(self.settings_pages() - 1);
         self.dirty = true;
+    }
+
+    /// Number of settings pages (at least one).
+    pub fn settings_pages(&self) -> usize {
+        self.visible_keys.len().div_ceil(SETTINGS_ROWS).max(1)
+    }
+
+    /// Settings page holding `k`'s row, if the host shows it.
+    pub fn settings_page_of(&self, k: Key) -> Option<usize> {
+        self.visible_keys.iter().position(|&x| x == k).map(|i| i / SETTINGS_ROWS)
     }
 
     /// Shows the CALIBRATE entry; the host must then handle
@@ -648,8 +666,14 @@ impl FrontEnd {
 
     fn change_setting(&mut self, k: Key, dir: i32, cmds: &mut Vec<Command>) {
         let before = self.profile.settings.get(k);
-        if k == Key::TracerColour {
-            // Skip colours not yet earned.
+        let unlocked = |p: &Profile, v: i32| match k {
+            Key::TracerColour => progress::tracer_unlocked(p, v as usize),
+            Key::Arena => progress::arena_unlocked(p, v as usize),
+            _ => true,
+        };
+        if matches!(k, Key::TracerColour | Key::Arena) {
+            // Skip choices not yet earned; the toggle-style press (dir 0) steps forward.
+            let dir = if dir == 0 { 1 } else { dir };
             let mut v = before;
             loop {
                 let (lo, hi, _, _) = k.range();
@@ -658,7 +682,7 @@ impl FrontEnd {
                     v = before;
                     break;
                 }
-                if progress::tracer_unlocked(&self.profile, v as usize) {
+                if unlocked(&self.profile, v) {
                     break;
                 }
             }
@@ -685,7 +709,16 @@ impl FrontEnd {
             }
             Act::Settings => {
                 self.settings_dirty = false;
+                self.settings_page = 0;
                 self.go(Screen::Settings, cmds)
+            }
+            Act::Page(n) => {
+                if usize::from(n) < self.settings_pages() && usize::from(n) != self.settings_page {
+                    self.settings_page = usize::from(n);
+                    self.dirty = true;
+                    self.hover = [None; 2];
+                    self.repeat = [None; 2];
+                }
             }
             Act::PrevSong | Act::NextSong => {
                 let n = self.songs.len();
@@ -961,16 +994,26 @@ impl FrontEnd {
         let mut l = Layout::new(1.5, 1.2);
         let s = &self.profile.settings;
         l.label("SETTINGS", -0.70, 0.56, ui::HEAD_PX, Align::Left, ui::ACCENT);
-        let pitch = 0.062;
-        for (i, &k) in self.visible_keys.iter().take(15).enumerate() {
-            let y = 0.43 - pitch * i as f32;
+        // Page tabs, top right.
+        let pages = self.settings_pages();
+        if pages > 1 {
+            for p in 0..pages {
+                let x = 0.62 - 0.13 * (pages - 1 - p) as f32;
+                let look = if p == self.settings_page { ButtonLook::Selected } else { ButtonLook::Normal };
+                l.button(Act::Page(p as u8), Rect::new(x, 0.545, 0.10, 0.075), format!("{}", p + 1), true, look);
+            }
+        }
+        let pitch = 0.108;
+        let rows = self.visible_keys.iter().skip(self.settings_page * SETTINGS_ROWS).take(SETTINGS_ROWS);
+        for (i, &k) in rows.enumerate() {
+            let y = 0.41 - pitch * i as f32;
             l.label(k.label(), -0.70, y + 0.023, ui::SMALL_PX, Align::Left, ui::TEXT);
             if k.is_toggle() && k != Key::DominantHand {
                 let look = if s.flag(k) { ButtonLook::Selected } else { ButtonLook::Normal };
-                l.button(Act::Toggle(k), Rect::new(0.32, y, 0.40, 0.05), s.display(k), true, look);
+                l.button(Act::Toggle(k), Rect::new(0.32, y, 0.40, 0.08), s.display(k), true, look);
             } else {
-                l.button(Act::Dec(k), Rect::new(0.07, y, 0.09, 0.05), "-", true, ButtonLook::Normal);
-                l.button(Act::Inc(k), Rect::new(0.57, y, 0.09, 0.05), "+", true, ButtonLook::Normal);
+                l.button(Act::Dec(k), Rect::new(0.07, y, 0.10, 0.08), "-", true, ButtonLook::Normal);
+                l.button(Act::Inc(k), Rect::new(0.57, y, 0.10, 0.08), "+", true, ButtonLook::Normal);
                 l.label(s.display(k), 0.32, y + 0.023, ui::SMALL_PX, Align::Centre, ui::GOLD);
             }
         }
@@ -1045,6 +1088,12 @@ impl FrontEnd {
         }
         for &i in &prog.tracers_unlocked {
             news.push(format!("NEW TRACER COLOUR: {}", TRACER_COLOURS[i].0));
+        }
+        for &i in &prog.arenas_unlocked {
+            news.push(format!("NEW ARENA: {}", ARENAS[i].0));
+        }
+        if prog.pure_unlocked {
+            news.push(format!("NEW ARENA: PURE {}", s.title.to_uppercase()));
         }
         for n in news.iter().take(3) {
             l.label(n.as_str(), 0.0, y, ui::SMALL_PX, Align::Centre, ui::GOLD);
@@ -1293,6 +1342,14 @@ mod tests {
         /// Point the right hand at a button, then pull the trigger.
         fn click(&mut self, act: Act) {
             self.frame(MenuInput::default());
+            // A setting row on another page: open its tab first.
+            if let Act::Dec(k) | Act::Inc(k) | Act::Toggle(k) = act {
+                if self.fe.layout().find(act).is_none() {
+                    if let Some(p) = self.fe.settings_page_of(k) {
+                        self.click(Act::Page(p as u8));
+                    }
+                }
+            }
             let ray = self.ray_at(act);
             self.frame(MenuInput { rays: [None, Some(ray)], ..Default::default() });
             self.frame(MenuInput { rays: [None, Some(ray)], trigger_down: [false, true], trigger_held: [false, true], ..Default::default() });
@@ -1387,6 +1444,75 @@ mod tests {
         d.click(Act::Back);
         assert_eq!(d.take(), vec![Command::SaveProfile]);
         assert_eq!(d.fe.screen(), Screen::Title);
+    }
+
+    #[test]
+    fn settings_pages_hold_every_row_without_collisions_and_skip_locked_arenas() {
+        let mut d = Driver::new();
+        d.click(Act::Settings);
+        let pages = d.fe.settings_pages();
+        assert_eq!(pages, Key::ALL.len().div_ceil(SETTINGS_ROWS));
+        let mut seen = Vec::new();
+        for p in 0..pages {
+            d.click(Act::Page(p as u8));
+            let l = d.fe.layout();
+            assert_no_collisions(l, &format!("settings page {}", p + 1));
+            let tab = &l.buttons[l.find(Act::Page(p as u8)).unwrap()];
+            assert_eq!(tab.look, ButtonLook::Selected);
+            for k in Key::ALL {
+                if l.find(Act::Inc(k)).is_some() || l.find(Act::Toggle(k)).is_some() {
+                    assert_eq!(d.fe.settings_page_of(k), Some(p));
+                    seen.push(k);
+                }
+            }
+        }
+        assert_eq!(seen, Key::ALL.to_vec(), "every row once, in order");
+        // ARENA: everything locked at 0 stars.
+        d.click(Act::Inc(Key::Arena));
+        assert_eq!(d.fe.profile.settings.get(Key::Arena), 0);
+        // 30 stars open DUSK; AURORA (45) and MIDNIGHT (60) are skipped; no FC: no PURE.
+        let songs = songs();
+        for s in 0..5 {
+            for diff in [Difficulty::Easy, Difficulty::Normal] {
+                progress::record_result(&mut d.fe.profile, &songs, &run(s, diff, Grade::S, 9_000, false));
+            }
+        }
+        d.click(Act::Inc(Key::Arena));
+        d.click(Act::Inc(Key::Arena));
+        assert_eq!(d.fe.profile.settings.display(Key::Arena), "DUSK");
+        let mut fc = run(1, Difficulty::Hard, Grade::S, 9_000, false);
+        fc.full_combo = true;
+        progress::record_result(&mut d.fe.profile, &songs, &fc);
+        d.click(Act::Inc(Key::Arena));
+        assert_eq!(d.fe.profile.settings.display(Key::Arena), "PURE");
+        d.click(Act::Dec(Key::Arena));
+        assert_eq!(d.fe.profile.settings.display(Key::Arena), "DUSK");
+        // Re-entering settings opens page 1.
+        d.click(Act::Back);
+        d.click(Act::Settings);
+        assert!(d.fe.layout().find(Act::Inc(Key::InputOffset)).is_some());
+    }
+
+    #[test]
+    fn results_announce_new_arenas() {
+        let mut d = Driver::new();
+        let songs = songs();
+        for s in 0..5 {
+            progress::record_result(&mut d.fe.profile, &songs, &run(s, Difficulty::Easy, Grade::S, 9_000, false));
+        }
+        for s in 0..4 {
+            progress::record_result(&mut d.fe.profile, &songs, &run(s, Difficulty::Normal, Grade::S, 9_000, false));
+        }
+        assert_eq!(d.fe.profile.total_stars(), 27);
+        let mut r = run(4, Difficulty::Normal, Grade::S, 9_000, false);
+        r.full_combo = true;
+        d.fe.song_finished(r, &mut d.cmds);
+        d.frame(MenuInput::default());
+        let l = d.fe.layout();
+        let texts: Vec<&str> = l.labels.iter().map(|x| x.text.as_str()).collect();
+        assert!(texts.contains(&"NEW ARENA: DUSK"), "{texts:?}");
+        assert!(texts.contains(&"NEW ARENA: PURE COPPER CIRCUIT"), "{texts:?}");
+        assert_no_collisions(l, "results with unlocks");
     }
 
     #[test]

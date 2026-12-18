@@ -35,6 +35,31 @@ pub fn arena_colour(id: &str) -> [f32; 3] {
     }
 }
 
+/// (arena base, accent) for arena choice `choice` (index into
+/// `profile::ARENAS`) on song `id`. No grid is brighter than the brightest
+/// stock song palette, so targets stay the brightest thing; PURE is a
+/// single-hue arena: the song's accent, saturated, for both grid (dimmed)
+/// and sun.
+pub fn arena_palette(choice: usize, id: &str) -> ([f32; 3], [f32; 3]) {
+    let (base, acc) = (arena_colour(id), accent(id));
+    match choice {
+        // DUSK: wine grid, coral sun.
+        1 => ([0.40, 0.16, 0.34], [1.00, 0.56, 0.40]),
+        // AURORA: deep teal grid, lime sun.
+        2 => ([0.08, 0.40, 0.36], [0.62, 1.00, 0.50]),
+        // MIDNIGHT: neutral grey grid, white sun: no hue competes with targets.
+        3 => ([0.36, 0.38, 0.44], [0.95, 0.97, 1.00]),
+        crate::profile::ARENA_PURE => {
+            let top = acc.iter().copied().fold(1e-3f32, f32::max);
+            let lo = acc.iter().copied().fold(1.0f32, f32::min);
+            // Stretch the accent to full brightness and away from grey.
+            let sat = acc.map(|v| ((v - lo * 0.6) / (top - lo * 0.6)).clamp(0.0, 1.0));
+            (sat.map(|v| v * 0.45), sat)
+        }
+        _ => (base, acc),
+    }
+}
+
 pub fn info(spec: &SongSpec) -> SongInfo {
     let bars: u32 = spec.sections.iter().map(|(_, b)| *b).sum();
     // 4/4 at the base tempo; songs in the catalogue have no tempo changes.
@@ -69,5 +94,29 @@ mod tests {
             assert_ne!(accent(spec.id), accent("unknown"), "{} has no accent", spec.id);
         }
         assert_eq!(songs().iter().filter(|s| s.tutorial).count(), 1);
+    }
+
+    #[test]
+    fn arena_palettes_stay_below_hand_colours() {
+        use crate::profile::{ARENAS, ARENA_PURE, HAND_COLOURS};
+        let luma = |c: [f32; 3]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+        let stock_max = CATALOGUE.iter().map(|s| luma(arena_colour(s.id))).fold(0.0, f32::max);
+        let dimmest_hand = HAND_COLOURS.iter().flat_map(|h| [h.1, h.2]).map(luma).fold(1.0, f32::min);
+        for spec in CATALOGUE {
+            assert_eq!(arena_palette(0, spec.id), (arena_colour(spec.id), accent(spec.id)));
+            for i in 0..ARENAS.len() {
+                let (base, acc) = arena_palette(i, spec.id);
+                assert!(base.iter().chain(&acc).all(|v| (0.0..=1.0).contains(v)), "{} {i}", spec.id);
+                assert!(luma(base) <= stock_max + 1e-6, "{} {}: grid {base:?} brighter than any stock arena", spec.id, ARENAS[i].0);
+                if i != 0 {
+                    assert!(luma(base) < dimmest_hand, "{} {}: grid {base:?} outshines a hand colour", spec.id, ARENAS[i].0);
+                }
+            }
+            let (pure, pure_acc) = arena_palette(ARENA_PURE, spec.id);
+            assert_ne!(pure, arena_colour(spec.id));
+            assert!(pure_acc.iter().copied().fold(0.0, f32::max) > 0.99, "{} pure accent at full brightness", spec.id);
+        }
+        // The practice track wears First Light's palettes.
+        assert_eq!(arena_palette(ARENA_PURE, "first-light-practice"), arena_palette(ARENA_PURE, "first-light"));
     }
 }

@@ -1,7 +1,7 @@
 //! Stars, unlocks and folding a finished run into the profile
 //! (GAME_DESIGN §7 "Progression and unlocks").
 
-use crate::profile::{Profile, Record, TRACER_COLOURS};
+use crate::profile::{Key, Profile, Record, ARENAS, ARENA_PURE, TRACER_COLOURS};
 use pulsefire_core::chart::{Chart, Difficulty, NoteKind, Shape};
 use pulsefire_core::score::{Grade, ScoreState};
 
@@ -161,6 +161,31 @@ pub fn tracer_unlocked(p: &Profile, i: usize) -> bool {
     TRACER_COLOURS.get(i).is_some_and(|t| p.total_stars() >= t.2)
 }
 
+/// A full combo on any difficulty of `song_id` (the practice track counts
+/// as its song).
+pub fn song_fc(p: &Profile, song_id: &str) -> bool {
+    let id = song_id.trim_end_matches("-practice");
+    p.records.iter().any(|(s, r)| s == id && r.full_combo)
+}
+
+/// Arena choice `i` (index into ARENAS) can be selected: the star
+/// milestones, and PURE once any song has a full combo.
+pub fn arena_unlocked(p: &Profile, i: usize) -> bool {
+    match i {
+        ARENA_PURE => p.records.iter().any(|(_, r)| r.full_combo),
+        _ => ARENAS.get(i).is_some_and(|a| p.total_stars() >= a.1),
+    }
+}
+
+/// (arena base, accent) for a run or menu on `song_id` from the ARENA
+/// setting. Locked choices, and PURE on a song without a full combo, show
+/// the song's own palette.
+pub fn arena_for(p: &Profile, song_id: &str) -> ([f32; 3], [f32; 3]) {
+    let i = p.settings.get(Key::Arena) as usize;
+    let ok = arena_unlocked(p, i) && (i != ARENA_PURE || song_fc(p, song_id));
+    crate::catalogue::arena_palette(if ok { i } else { 0 }, song_id)
+}
+
 /// What changed when a result was recorded.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Progress {
@@ -171,6 +196,10 @@ pub struct Progress {
     pub expert_unlocked: bool,
     /// Indices into TRACER_COLOURS.
     pub tracers_unlocked: Vec<usize>,
+    /// Indices into ARENAS reached by star milestones.
+    pub arenas_unlocked: Vec<usize>,
+    /// First full combo on this song: its PURE palette is open.
+    pub pure_unlocked: bool,
 }
 
 /// Folds a run into the profile and reports new stars and unlocks.
@@ -179,6 +208,7 @@ pub fn record_result(p: &mut Profile, songs: &[SongInfo], r: &RunResult) -> Prog
     let before_stars = p.total_stars();
     let before_songs: Vec<bool> = songs.iter().map(|s| song_unlocked(p, s)).collect();
     let before_expert = difficulty_unlocked(p, song, Difficulty::Expert);
+    let before_fc = song_fc(p, song.id);
     let stars = stars_for(r.grade, r.no_fail);
     let fresh = Record {
         difficulty: r.difficulty,
@@ -186,7 +216,8 @@ pub fn record_result(p: &mut Profile, songs: &[SongInfo], r: &RunResult) -> Prog
         score: r.score,
         acc_bp: r.acc_bp,
         grade: r.grade,
-        full_combo: r.full_combo,
+        // An FC only counts without No-Fail (as for later attempts).
+        full_combo: r.full_combo && !r.no_fail,
         no_fail: r.no_fail,
         plays: 1,
         stars,
@@ -230,6 +261,10 @@ pub fn record_result(p: &mut Profile, songs: &[SongInfo], r: &RunResult) -> Prog
         tracers_unlocked: (0..TRACER_COLOURS.len())
             .filter(|&i| TRACER_COLOURS[i].2 > before_stars && TRACER_COLOURS[i].2 <= after)
             .collect(),
+        arenas_unlocked: (0..ARENAS.len())
+            .filter(|&i| i != ARENA_PURE && ARENAS[i].1 > before_stars && ARENAS[i].1 <= after)
+            .collect(),
+        pure_unlocked: !before_fc && song_fc(p, song.id),
     }
 }
 
@@ -317,6 +352,46 @@ pub(crate) mod tests {
         assert!(b.new_best && b.expert_unlocked);
         let r = p.record("ember-relay", Difficulty::Hard).unwrap();
         assert_eq!((r.score, r.no_fail, r.stars), (4_000, false, 1));
+    }
+
+    #[test]
+    fn arena_palettes_unlock_at_star_milestones_and_pure_per_song_fc() {
+        use crate::catalogue::arena_palette;
+        let songs = songs();
+        let mut p = Profile::default();
+        p.settings.set(Key::Arena, 1);
+        // Locked: DUSK shows the song's own palette.
+        assert!(!arena_unlocked(&p, 1));
+        assert_eq!(arena_for(&p, "glasswork"), arena_palette(0, "glasswork"));
+        // Ten S runs (3 stars each): the 30th star opens DUSK.
+        let mut runs = Vec::new();
+        for s in 0..5 {
+            for d in [Difficulty::Easy, Difficulty::Normal] {
+                runs.push((s, d));
+            }
+        }
+        let mut gained = Vec::new();
+        for (s, d) in runs {
+            gained.extend(record_result(&mut p, &songs, &run(s, d, Grade::S, 9_000, false)).arenas_unlocked);
+        }
+        assert_eq!(p.total_stars(), 30);
+        assert_eq!(gained, vec![1]);
+        assert!(arena_unlocked(&p, 1) && !arena_unlocked(&p, 2));
+        assert_eq!(arena_for(&p, "glasswork"), arena_palette(1, "glasswork"));
+        // PURE: a No-Fail FC opens nothing; a real FC opens it for that song only.
+        assert!(!arena_unlocked(&p, ARENA_PURE));
+        let mut nf = run(2, Difficulty::Hard, Grade::S, 9_000, true);
+        nf.full_combo = true;
+        assert!(!record_result(&mut p, &songs, &nf).pure_unlocked);
+        assert!(!song_fc(&p, "ember-relay"));
+        let mut fc = run(1, Difficulty::Hard, Grade::S, 9_000, false);
+        fc.full_combo = true;
+        assert!(record_result(&mut p, &songs, &fc).pure_unlocked);
+        assert!(!record_result(&mut p, &songs, &fc).pure_unlocked, "only the first FC announces it");
+        assert!(arena_unlocked(&p, ARENA_PURE));
+        p.settings.set(Key::Arena, ARENA_PURE as i32);
+        assert_eq!(arena_for(&p, "glasswork"), arena_palette(ARENA_PURE, "glasswork"));
+        assert_eq!(arena_for(&p, "ember-relay"), arena_palette(0, "ember-relay"));
     }
 
     #[test]

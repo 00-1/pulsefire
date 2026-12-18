@@ -35,10 +35,12 @@ pub enum Key {
     RefreshRate,
     /// Hand colour set (index into [`HAND_COLOURS`]).
     HandColours,
+    /// Arena palette (index into [`ARENAS`]); locked choices fall back to SONG.
+    Arena,
 }
 
 impl Key {
-    pub const ALL: [Key; 16] = [
+    pub const ALL: [Key; 17] = [
         Key::InputOffset,
         Key::VisualOffset,
         Key::Haptics,
@@ -55,6 +57,7 @@ impl Key {
         Key::TracerColour,
         Key::RefreshRate,
         Key::HandColours,
+        Key::Arena,
     ];
     pub fn name(self) -> &'static str {
         match self {
@@ -74,6 +77,7 @@ impl Key {
             Key::TracerColour => "tracer_colour",
             Key::RefreshRate => "refresh_hz",
             Key::HandColours => "hand_colours",
+            Key::Arena => "arena",
         }
     }
     pub fn label(self) -> &'static str {
@@ -94,6 +98,7 @@ impl Key {
             Key::TracerColour => "TRACER COLOUR",
             Key::RefreshRate => "REFRESH",
             Key::HandColours => "HAND COLOURS",
+            Key::Arena => "ARENA",
         }
     }
     /// (min, max, step, default). Booleans are 0/1; the hand is 0 left, 1 right.
@@ -112,6 +117,7 @@ impl Key {
             // 90 Hz default; 120 Hz trades GPU headroom for ~2.8 ms less frame latency.
             Key::RefreshRate => (90, 120, 30, 90),
             Key::HandColours => (0, HAND_COLOURS.len() as i32 - 1, 1, 0),
+            Key::Arena => (0, ARENAS.len() as i32 - 1, 1, 0),
         }
     }
     pub fn is_toggle(self) -> bool {
@@ -141,6 +147,13 @@ pub const TRACER_COLOURS: [(&str, [f32; 3], u32); 4] = [
     ("GOLD", [1.0, 0.82, 0.30], 10),
     ("VIOLET", [0.78, 0.45, 1.0], 20),
 ];
+
+/// Arena palettes (GAME_DESIGN §7 cosmetic unlocks): name and total stars
+/// needed. SONG is each song's own palette; PURE is per song and opens with
+/// a full combo on that song ([`ARENA_PURE`]); the colours live in
+/// `catalogue::arena_palette`.
+pub const ARENAS: [(&str, u32); 5] = [("SONG", 0), ("DUSK", 30), ("AURORA", 45), ("MIDNIGHT", 60), ("PURE", 0)];
+pub const ARENA_PURE: usize = 4;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
@@ -199,6 +212,7 @@ impl Settings {
             Key::TracerColour => TRACER_COLOURS[v as usize].0.into(),
             Key::RefreshRate => format!("{v} HZ"),
             Key::HandColours => HAND_COLOURS[v as usize].0.into(),
+            Key::Arena => ARENAS[v as usize].0.into(),
             _ => (if v != 0 { "ON" } else { "OFF" }).into(),
         }
     }
