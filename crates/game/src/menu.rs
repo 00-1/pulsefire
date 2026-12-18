@@ -1237,8 +1237,24 @@ impl FrontEnd {
         l.label("SELECT SONG", -0.76, 0.47, ui::SMALL_PX, Align::Left, ui::DIM);
         l.label(format!("{} / {}", self.song + 1, self.songs.len()), 0.0, 0.47, ui::SMALL_PX, Align::Centre, ui::DIM);
         l.label(format!("* {}", p.total_stars()), 0.76, 0.47, ui::SMALL_PX, Align::Right, ui::GOLD);
-        l.button(Act::PrevSong, Rect::new(-0.71, 0.22, 0.1, 0.32), "<", true, ButtonLook::Normal);
-        l.button(Act::NextSong, Rect::new(0.71, 0.22, 0.1, 0.32), ">", true, ButtonLook::Normal);
+        // Carousel: the neighbouring songs as narrow cards either side, each
+        // with its accent swatch over the arrow and its stars (or a lock with
+        // the stars still needed) under it. Pointing at one moves to it.
+        let n = self.songs.len();
+        for (act, side, k, arrow) in [(Act::PrevSong, -1.0f32, n - 1, "<"), (Act::NextSong, 1.0, 1, ">")] {
+            let ns = &self.songs[(self.song + k) % n];
+            let x = 0.72 * side;
+            let open = progress::song_unlocked(p, ns);
+            let swatch = if open { ns.accent } else { [0.2, 0.2, 0.25] };
+            l.fill(Rect::new(x, 0.385, 0.10, 0.012), swatch, 1.0);
+            l.button(act, Rect::new(x, 0.22, 0.12, 0.24), arrow, true, ButtonLook::Normal);
+            let (txt, col) = if open {
+                (format!("*{}", p.song_stars(ns.id)), ui::GOLD)
+            } else {
+                (format!("@{}", ns.unlock_stars.saturating_sub(p.total_stars())), ui::WARN)
+            };
+            l.label(txt, x, 0.085, ui::SMALL_PX, Align::Centre, col);
+        }
         let accent = if unlocked { s.accent } else { [0.2, 0.2, 0.25] };
         l.fill(Rect::new(0.0, 0.385, 1.1, 0.012), accent, 1.0);
         let title_col = if unlocked { [1.0, 1.0, 1.0] } else { ui::DIM };
@@ -2665,6 +2681,43 @@ mod tests {
                 assert!(!overlap(label_box(a), rect_box(r)), "{what}: '{}' overlaps a fill at {:?}", a.text, r);
             }
         }
+    }
+
+    #[test]
+    fn song_select_carousel_shows_both_neighbours_on_every_card() {
+        let mut d = Driver::new();
+        d.click(Act::Play);
+        let n = d.fe.songs.len();
+        let first = d.fe.selected_song();
+        for _ in 0..n {
+            d.frame(MenuInput::default());
+            let cur = d.fe.selected_song();
+            let l = d.fe.layout();
+            assert_no_collisions(l, "song select carousel");
+            for (act, k, side) in [(Act::PrevSong, n - 1, -1.0f32), (Act::NextSong, 1, 1.0)] {
+                let ns = d.fe.songs[(cur + k) % n];
+                let b = &l.buttons[l.find(act).expect("neighbour card")];
+                assert!(b.rect.x * side > 0.6, "{act:?} card on its side");
+                // Swatch above the card: the neighbour's accent, grey when locked.
+                let open = progress::song_unlocked(&d.fe.profile, &ns);
+                let sw = l.fills.iter().find(|f| (f.0.x - b.rect.x).abs() < 1e-4).expect("swatch");
+                assert_eq!(sw.1 == ns.accent, open, "{}: swatch", ns.id);
+                // Under it: its stars, or a lock with the stars still needed.
+                let lab = l.labels.iter().find(|x| (x.x - b.rect.x).abs() < 1e-4).expect("stars or lock");
+                let want = if open {
+                    format!("*{}", d.fe.profile.song_stars(ns.id))
+                } else {
+                    format!("@{}", ns.unlock_stars - d.fe.profile.total_stars())
+                };
+                assert_eq!(lab.text, want);
+            }
+            d.click(Act::NextSong);
+            assert_eq!(d.fe.selected_song(), (cur + 1) % n);
+        }
+        // Round the whole list and back; both directions wrap.
+        assert_eq!(d.fe.selected_song(), first);
+        d.click(Act::PrevSong);
+        assert_eq!(d.fe.selected_song(), (first + n - 1) % n);
     }
 
     #[test]
