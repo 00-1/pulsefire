@@ -1,0 +1,204 @@
+//! Best pace: the live score difference against an earlier run of the same
+//! chart. Points are filed under their target's frame, not the moment of the
+//! hit, and both runs are compared only where every target is settled, so
+//! hitting a note earlier or later than last time never flickers the number.
+
+use crate::chart::Chart;
+use crate::judge::Outcome;
+use crate::replay::{Replay, ReplayError, FLAG_NO_FAIL, FLAG_ONE_LIFE};
+use crate::score::ScoreState;
+
+/// The points of a finished run by target frame, ascending.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PaceLine {
+    points: Vec<(i64, u64)>,
+    total: u64,
+}
+
+impl PaceLine {
+    /// Plays `replay` back against `chart`. Costs a whole run's judging:
+    /// call it off the frame thread.
+    pub fn of(replay: &Replay, chart: &Chart) -> Result<PaceLine, ReplayError> {
+        let (_, outcomes) = replay.play_back(chart)?;
+        let flags = replay.header.flags;
+        let mut score = ScoreState::new(chart.difficulty, flags & FLAG_NO_FAIL != 0);
+        score.one_life = flags & FLAG_ONE_LIFE != 0;
+        let mut points = Vec::new();
+        for o in &outcomes {
+            let before = score.score;
+            score.apply(o);
+            if score.score > before {
+                points.push((target_frame(o), score.score - before));
+            }
+        }
+        points.sort_unstable_by_key(|p| p.0);
+        Ok(PaceLine { points, total: score.score })
+    }
+
+    /// The run's final score.
+    pub fn total(&self) -> u64 {
+        self.total
+    }
+}
+
+/// Song frame of the target an outcome belongs to.
+fn target_frame(o: &Outcome) -> i64 {
+    o.frame - o.error
+}
+
+/// A run in progress measured against a [`PaceLine`]. Allocation-free in
+/// play (the pending list holds one judging window of hits).
+#[derive(Clone, Debug)]
+pub struct Pace {
+    best: PaceLine,
+    /// First point of `best` not yet counted.
+    next: usize,
+    best_sum: u64,
+    /// This run's points whose targets are not settled yet.
+    pending: Vec<(i64, u64)>,
+    sum: u64,
+    /// Frames after a target until no shot can change it any more.
+    settle: i64,
+    started: bool,
+}
+
+impl Pace {
+    /// `score`: points this run already has (0 at its start).
+    pub fn new(best: PaceLine, settle: i64, score: u64) -> Pace {
+        Pace { best, next: 0, best_sum: 0, pending: Vec::with_capacity(64), sum: score, settle, started: false }
+    }
+
+    /// This run scored `points` with outcome `o`.
+    pub fn scored(&mut self, o: &Outcome, points: u64) {
+        if points > 0 {
+            self.pending.push((target_frame(o), points));
+        }
+    }
+
+    /// Count everything settled at song frame `now`.
+    pub fn advance(&mut self, now: i64) {
+        let edge = now - self.settle;
+        while let Some(&(_, p)) = self.best.points.get(self.next).filter(|p| p.0 <= edge) {
+            self.best_sum += p;
+            self.next += 1;
+            self.started = true;
+        }
+        let (sum, started) = (&mut self.sum, &mut self.started);
+        self.pending.retain(|&(f, p)| {
+            if f <= edge {
+                *sum += p;
+                *started = true;
+            }
+            f > edge
+        });
+    }
+
+    /// Points ahead of (positive) or behind the best run at the same place
+    /// in the song; None until either run has scored.
+    pub fn delta(&self) -> Option<i64> {
+        self.started.then(|| self.sum as i64 - self.best_sum as i64)
+    }
+
+    /// The best run's final score is already beaten.
+    pub fn beaten(&self) -> bool {
+        self.sum > self.best.total
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::chart::{Difficulty, Note, NoteKind};
+    use crate::geom::{Ray, Vec3};
+    use crate::judge::{Arena, Input, InputKind, Judge, Judgement, Part};
+    use crate::tempo::TempoMap;
+
+    const RATE: u32 = 48_000;
+
+    fn chart() -> Chart {
+        Chart {
+            song: "t".into(),
+            title: "t".into(),
+            difficulty: Difficulty::Normal,
+            seed: 1,
+            tempo: TempoMap::constant(120_000),
+            lead: None,
+            windows_ms: None,
+            radius: None,
+            notes: (0..24).map(|i| Note::tap(i + 1, 480 * u64::from(i + 1), NoteKind::Any, 3, 2.0)).collect(),
+        }
+    }
+
+    /// A run hitting every target in `hits`, `late` frames after its beat.
+    fn run(chart: &Chart, hits: impl Fn(usize) -> bool, late: i64) -> Replay {
+        let arena = Arena::default();
+        let judge = Judge::new(chart, RATE, arena);
+        let mut r = Replay::new(chart, RATE, &arena, true);
+        for (i, t) in judge.targets().iter().enumerate().filter(|(i, _)| hits(*i)) {
+            let hand = if i % 2 == 0 { crate::chart::Hand::Left } else { crate::chart::Hand::Right };
+            let p = judge.position(t, t.frame);
+            let o = arena.head;
+            let ray = Ray { origin: o, dir: Vec3 { x: p.x - o.x, y: p.y - o.y, z: p.z - o.z }.norm() };
+            r.record(&[
+                Input { frame: t.frame + late, hand, kind: InputKind::Press, ray },
+                Input { frame: t.frame + late + 2_000, hand, kind: InputKind::Release, ray },
+            ]);
+        }
+        r
+    }
+
+    /// Plays `live` against `best`; the delta after every 10 ms.
+    fn race(chart: &Chart, live: &Replay, best: &Replay) -> (Vec<i64>, Pace) {
+        let (_, outcomes) = live.play_back(chart).unwrap();
+        let mut pace = Pace::new(PaceLine::of(best, chart).unwrap(), 10_000, 0);
+        let mut score = ScoreState::new(chart.difficulty, true);
+        let (mut i, mut seen) = (0, Vec::new());
+        for now in (0..RATE as i64 * 16).step_by(480) {
+            while i < outcomes.len() && outcomes[i].frame <= now {
+                let before = score.score;
+                score.apply(&outcomes[i]);
+                pace.scored(&outcomes[i], score.score - before);
+                i += 1;
+            }
+            pace.advance(now);
+            seen.extend(pace.delta());
+        }
+        (seen, pace)
+    }
+
+    #[test]
+    fn the_same_grades_at_other_moments_never_flicker() {
+        let c = chart();
+        let (seen, pace) = race(&c, &run(&c, |_| true, 900), &run(&c, |_| true, -900));
+        assert!(!seen.is_empty() && seen.iter().all(|&d| d == 0), "{seen:?}");
+        assert!(!pace.beaten(), "a tie is not a new best");
+    }
+
+    #[test]
+    fn a_miss_falls_behind_and_the_end_matches_both_scores() {
+        let c = chart();
+        let (full, holed) = (run(&c, |_| true, 0), run(&c, |i| i != 12, 0));
+        let total = |r: &Replay| r.play_back(&c).unwrap().0.score as i64;
+        assert_eq!(PaceLine::of(&full, &c).unwrap().total() as i64, total(&full));
+        let (seen, pace) = race(&c, &holed, &full);
+        assert_eq!((seen[0], *seen.last().unwrap()), (0, total(&holed) - total(&full)));
+        assert!(*seen.last().unwrap() < 0 && !pace.beaten());
+        let (seen, pace) = race(&c, &full, &holed);
+        assert_eq!(*seen.last().unwrap(), total(&full) - total(&holed));
+        assert!(pace.beaten());
+    }
+
+    #[test]
+    fn joining_late_still_ends_on_the_true_difference() {
+        let c = chart();
+        let best = PaceLine::of(&run(&c, |i| i != 3, 0), &c).unwrap();
+        let mut pace = Pace::new(best.clone(), 10_000, 5_000);
+        assert_eq!(pace.delta(), None, "nothing to show before the first target");
+        let hit = Outcome { note_id: Some(9), judgement: Judgement::Perfect, error: 100, hand: None, frame: 200_100, pos: Vec3::ZERO, part: Part::Note };
+        pace.scored(&hit, 300);
+        pace.advance(200_000);
+        assert!(pace.delta().unwrap() > 0);
+        pace.advance(i64::from(RATE) * 60);
+        assert_eq!(pace.delta(), Some(5_300 - best.total() as i64));
+    }
+}

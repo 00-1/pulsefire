@@ -11,6 +11,7 @@
 //! vectors have grown, and is unit-tested on Linux.
 
 use pulsefire_core::modifier::{fade_visibility, Modifier};
+use pulsefire_core::pace::{Pace, PaceLine};
 use std::sync::Arc;
 
 use pulsefire_audio::song::HitNotes;
@@ -557,6 +558,8 @@ pub struct Play {
     pub progress_end: Option<i64>,
     /// The finish moment of a cleared whole song (`progress_end` set).
     pub finale: Option<Finale>,
+    /// Live score difference against the player's best run of this chart.
+    pace: Option<Pace>,
     pub(crate) milestone_key: u32,
     /// The song's hit pitches; None (calibration, tests) plays them untuned.
     hit_notes: Option<Arc<HitNotes>>,
@@ -613,6 +616,7 @@ impl Play {
             fail_t: None,
             progress_end: None,
             finale: None,
+            pace: None,
             milestone_key: SfxCmd::milestone_key(&chart.song),
             hit_notes: None,
             demo_fired: 0,
@@ -662,6 +666,17 @@ impl Play {
         self.score.no_fail = no_fail;
         let f = &mut self.replay.header.flags;
         *f = if no_fail { *f | FLAG_NO_FAIL } else { *f & !FLAG_NO_FAIL };
+    }
+
+    /// Race an earlier run: its score difference shows beside the score.
+    pub fn set_pace(&mut self, best: PaceLine) {
+        let w = self.judge.windows;
+        self.pace = Some(Pace::new(best, w.good + w.late_grace, self.score.score));
+    }
+
+    /// Points ahead of the raced run ([`Play::set_pace`]).
+    pub fn pace_delta(&self) -> Option<i64> {
+        self.pace.as_ref().and_then(Pace::delta)
     }
 
     /// Run modifier for the score, the drawing and the replay header. MIRROR
@@ -870,8 +885,11 @@ impl Play {
         let mut milestone = false;
         for i in start..self.outcomes.len() {
             let o = self.outcomes[i];
-            let combo = self.score.combo;
+            let (combo, points) = (self.score.combo, self.score.score);
             self.score.apply(&o);
+            if let Some(p) = &mut self.pace {
+                p.scored(&o, self.score.score - points);
+            }
             if self.score.failed && self.fail_t.is_none() {
                 self.fail_t = Some(t);
             }
@@ -896,6 +914,9 @@ impl Play {
             for hand in 0..2 {
                 cues.push(Cue::Haptic { hand, amplitude: 0.7, ms: 40 });
             }
+        }
+        if let Some(p) = &mut self.pace {
+            p.advance(now);
         }
         let after_mult = self.score.multiplier();
         // One accent per update, however many thresholds were crossed.
@@ -1335,8 +1356,7 @@ impl Play {
             f.scene(head, t, &self.view, scene);
         }
         self.demo_shot_scene(frame, t, hands, scene);
-        // The overlay's rings would give FADE's hidden targets away.
-        if self.view.overlay && self.modifier != Modifier::Fade {
+        if self.overlay_shown() {
             self.overlay_scene(frame, scene);
         }
 
@@ -1378,14 +1398,23 @@ impl Play {
         let (base, k) = (self.hud_base(), self.hud_scale());
         hud(scene, &self.score, base, k, pulse.backdrop, swell, broke);
         // The judge overlay's strip and press ticks use the same place.
-        if let (Some(end), false) = (self.progress_end, self.view.overlay) {
+        if let (Some(end), false) = (self.progress_end, self.overlay_shown()) {
             progress_line(scene, frame as f32 / end.max(1) as f32, base, k);
+        }
+        if let Some((p, d)) = self.pace.as_ref().and_then(|p| Some((p, p.delta()?))) {
+            pace_readout(scene, d, p.beaten(), base, k);
         }
         if let (true, Some((ms, t0))) = (self.view.show_ms, self.last_err) {
             if t - t0 < ERR_SHOW_SECS {
                 error_readout(scene, ms, base, k, (1.0 - (t - t0) / ERR_SHOW_SECS) as f32);
             }
         }
+    }
+
+    /// The judge overlay is on and drawn: never with FADE, whose hidden
+    /// targets its rings would give away.
+    fn overlay_shown(&self) -> bool {
+        self.view.overlay && self.modifier != Modifier::Fade
     }
 
     /// Centre of the score digits for this run's arena and target size
@@ -1998,6 +2027,37 @@ fn progress_line(scene: &mut Scene, done: f32, base: [f32; 3], scale: f32) {
         let x = base[0] - w * (1.0 - done) / 2.0;
         scene.push(MeshId::Cube, [x, y, base[2] + 0.01 * scale], [w * done, 0.018 * scale, 0.01 * scale], QUAT_ID, [0.75, 0.82, 0.95, 0.6]);
     }
+}
+
+/// Left edge of the pace readout right of `hud_base`, in `HUD_K` units: clear
+/// of a seven-digit score.
+const PACE_X: f32 = 1.45;
+
+/// Best pace right of the score: a plus or minus, then the points. Green
+/// ahead, orange behind, gold once the best score itself is beaten.
+fn pace_readout(scene: &mut Scene, delta: i64, beaten: bool, base: [f32; 3], scale: f32) {
+    let k = HUD_K * scale;
+    let h = 0.14 * k;
+    let col = match delta {
+        _ if beaten => [1.0, 0.8, 0.3, 0.9],
+        0 => [0.6, 0.65, 0.75, 0.7],
+        d if d > 0 => [0.35, 1.0, 0.6, 0.8],
+        _ => [1.0, 0.55, 0.3, 0.8],
+    };
+    let x = base[0] + PACE_X * k;
+    let (len, t) = (h * 0.8, h * 0.18);
+    let mid = [x + len / 2.0, base[1], base[2]];
+    if delta != 0 {
+        scene.push(MeshId::Cube, mid, [len, t, t], QUAT_ID, col);
+    }
+    if delta > 0 {
+        scene.push(MeshId::Cube, mid, [t, len, t], QUAT_ID, col);
+    }
+    // `number` is centred: shift it so the first digit stays put.
+    let n = delta.unsigned_abs().min(9_999_999);
+    let digits = n.checked_ilog10().unwrap_or(0) as usize + 1;
+    let pitch = h * 0.55 * 1.6;
+    number(scene, n, digits, [x + len + pitch * (digits as f32 + 1.0) / 2.0, base[1], base[2]], h, col);
 }
 
 /// Early/late readout between combo and multiplier: a minus bar for early,
@@ -2629,6 +2689,7 @@ mod tests {
                 hud(&mut scene, &s, base, k, 1.0, 1.0, 0.0);
                 error_readout(&mut scene, -88.0, base, k, 1.0);
                 progress_line(&mut scene, 1.0, base, k);
+                pace_readout(&mut scene, -8_888_888, false, base, k);
                 let (_, row1) = pulsefire_core::chart::cell_angles(3.0, 1.0, seated);
                 let shell_low = row1.to_radians() - (r / arena.strike).atan();
                 let mut lowest = 0.0f32;
@@ -2669,6 +2730,43 @@ mod tests {
             p.update(end + RATE as i64, 2.0, &mut cues);
             assert_eq!(p.finale.map(|f| f.finish), want, "whole {whole}, no fail {no_fail}");
         }
+    }
+
+    #[test]
+    fn pace_readout_is_signed_and_starts_right_of_a_full_score() {
+        let base = [0.0, 1.0, -3.0];
+        let mut score = Scene::default();
+        number(&mut score, 8_888_888, 7, base, 0.42 * HUD_K, [1.0; 4]);
+        let right = |s: &Scene| s.lists.iter().flatten().map(|i| i.pos[0] + i.scale[0] / 2.0).fold(f32::MIN, f32::max);
+        let at = |d: i64| {
+            let mut s = Scene::default();
+            pace_readout(&mut s, d, false, base, 1.0);
+            let left = s.lists.iter().flatten().map(|i| i.pos[0] - i.scale[0] / 2.0).fold(f32::MAX, f32::min);
+            (left, s.lists.iter().flatten().count())
+        };
+        for d in [-8_888_888, -7, 0, 7, 120, 8_888_888] {
+            assert!(at(d).0 > right(&score) + 0.05 * HUD_K, "{d} runs into the score");
+        }
+        assert_eq!(at(8).1, at(-8).1 + 1, "a plus has one bar more");
+        assert_eq!(at(0).1, 6, "level: no sign");
+    }
+
+    #[test]
+    fn fade_keeps_the_progress_line_when_the_judge_overlay_is_on() {
+        let chart = Song::generate(find("glasswork").unwrap()).chart(Difficulty::Normal);
+        let mut p = Play::new(&chart, RATE, [0.0, 1.6, 0.0]);
+        p.set_modifier(Modifier::Fade);
+        let hands = [HandPose { pos: [0.2, 1.3, -0.3], rot: QUAT_ID, valid: true }; 2];
+        let cubes = |p: &Play| {
+            let mut s = Scene::default();
+            p.build_scene(0, 1.0, 0.0, &hands, &mut s);
+            s.lists[MeshId::Cube as usize].len()
+        };
+        let without = cubes(&p);
+        p.progress_end = Some(1_000);
+        assert_eq!(cubes(&p), without + 1);
+        p.view.overlay = true;
+        assert_eq!(cubes(&p), without + 1, "FADE hides the overlay, so its place is free");
     }
 
     #[test]

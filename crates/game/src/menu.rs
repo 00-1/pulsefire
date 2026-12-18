@@ -1741,7 +1741,11 @@ impl FrontEnd {
         if prog.new_best {
             badges.push("NEW BEST!");
         }
-        l.label(badges.join("  "), x, 0.135, ui::SMALL_PX, Align::Left, ui::GOLD);
+        // Points against the earlier best: gold with a badge, else dim.
+        let colour = if badges.is_empty() { ui::DIM } else { ui::GOLD };
+        let diff = prog.score_diff.filter(|&d| d != 0).map(|d| format!("{d:+}"));
+        badges.extend(diff.as_deref());
+        l.label(badges.join("  "), x, 0.135, ui::SMALL_PX, Align::Left, colour);
         let [pf, gr, gd, ms, mh, st] = r.counts;
         // One column per judgement: short heading, count under it.
         for (dx, name, n, col) in [(0.0, "PERFECT", pf, ui::GOLD), (0.33, "GREAT", gr, ui::ACCENT), (0.58, "GOOD", gd, ui::TEXT), (0.79, "MISS", ms, ui::WARN)] {

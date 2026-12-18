@@ -11,6 +11,8 @@
 //! at the predicted display time, shifted by the visual offset.
 
 use pulsefire_core::modifier::Modifier;
+use pulsefire_core::pace::PaceLine;
+use pulsefire_core::replay::Replay;
 use std::sync::Arc;
 
 use pulsefire_audio::synth::Sfx;
@@ -235,6 +237,22 @@ struct ReplayLoad {
     /// Autoplay: a flawless run built on the worker, not a file.
     auto: bool,
     rx: std::sync::mpsc::Receiver<Result<LoadedReplay, String>>,
+}
+
+/// Best pace: the points by song frame of the player's best run of this
+/// chart, played back on a worker. `last` (the run just finished, perhaps not
+/// on disk yet) is tried before the saved file. None unless a replay scores
+/// exactly the recorded best: a stale file would race the wrong run.
+fn best_pace(last: Option<Replay>, read: ReplayReader, prep: &Prepared, diff: Difficulty, rate: u32, best: u64) -> Option<PaceLine> {
+    let race = |mut r: Replay| {
+        let chart = prep.run_chart(diff, Modifier::from_flags(r.header.flags));
+        if r.header.rate != rate {
+            return None;
+        }
+        r.resolve_rules(&chart, best).ok()?;
+        PaceLine::of(&r, &chart).ok().filter(|p| p.total() == best)
+    };
+    last.and_then(race).or_else(|| race(Replay::from_bytes(&read()?).ok()?))
 }
 
 /// Performance HUD panel above the left controller (GAME_DESIGN §10).
@@ -529,6 +547,8 @@ pub struct App {
     last_run: Option<LastRun>,
     /// WatchBest waiting for its file (dropped to cancel).
     replay_load: Option<ReplayLoad>,
+    /// The best run's pace for the run in progress, on its way from a worker.
+    pace_load: Option<std::sync::mpsc::Receiver<Option<PaceLine>>>,
     preview: Option<(u32, Arc<Prepared>)>,
     cal_gen: Option<u32>,
     cal_keep: Vec<Arc<[pulsefire_audio::mixer::FrameEvent]>>,
@@ -575,6 +595,7 @@ impl App {
             rate,
             run: None,
             last_run: None,
+            pace_load: None,
             replay_load: None,
             preview: None,
             cal_gen: None,
@@ -868,6 +889,7 @@ impl App {
         self.start_target_frame(input);
         self.start_when_ready(host, input.head);
         self.poll_replay_load(host, input.head);
+        self.poll_pace_load();
         self.feed_chart_stats();
         if input.menu && matches!(self.fe.screen(), Screen::Playing | Screen::Replay) {
             self.pause(host);
@@ -1419,6 +1441,43 @@ impl App {
         }
     }
 
+    /// Read the player's best run of the chart being started and play it
+    /// back on a worker, for the live difference beside the score. It lands
+    /// during the count-in; a run without a usable replay just has none.
+    fn load_pace(&mut self, song: usize, diff: Difficulty, prep: &Arc<Prepared>, host: &mut dyn Host) {
+        let id = self.fe.songs[song].id;
+        let Some(best) = self.fe.profile.record(id, diff).map(|r| r.score).filter(|&s| s > 0) else { return };
+        let last = self.last_run.as_ref().filter(|l| !l.auto && l.song == song && l.diff == diff);
+        let last = last.map(|l| (l.replay.header.clone(), l.replay.inputs.clone()));
+        let read = host.replay_reader(&pulsefire_game::profile::replay_file(id, diff));
+        let (prep, rate) = (prep.clone(), self.rate);
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        let spawned = std::thread::Builder::new().name("pace-load".into()).spawn(move || {
+            let t0 = std::time::Instant::now();
+            let last = last.map(|(header, inputs)| Replay { header, inputs: (*inputs).clone(), poses: Vec::new() });
+            let pace = best_pace(last, read, &prep, diff, rate, best);
+            log::debug!("best pace: {} in {:.1} ms", if pace.is_some() { "ready" } else { "none" }, t0.elapsed().as_secs_f64() * 1e3);
+            let _ = tx.send(pace);
+        });
+        match spawned {
+            Ok(_) => self.pace_load = Some(rx),
+            Err(e) => log::warn!("pace worker: {e}"),
+        }
+    }
+
+    fn poll_pace_load(&mut self) {
+        let Some(rx) = &self.pace_load else { return };
+        let got = match rx.try_recv() {
+            Err(std::sync::mpsc::TryRecvError::Empty) => return,
+            got => got.ok().flatten(),
+        };
+        self.pace_load = None;
+        // Each start replaces or clears the load: it can only be this run's.
+        if let (Some(pace), Some(r)) = (got, self.run.as_mut().filter(|r| r.watch.is_none())) {
+            r.play.set_pace(pace);
+        }
+    }
+
     /// A saved replay arrived from its worker: watch it if song select's
     /// REPLAY is still waiting for it (StopReplay drops the load).
     fn poll_replay_load(&mut self, host: &mut dyn Host, head: [f32; 3]) {
@@ -1578,6 +1637,10 @@ impl App {
                 let gen = host.post(Request { events: Some(count_in.schedule(&prep.events)), start, playing: true, loop_end, loop_fade, delay_secs: Some(prep.delay_secs), music_trim: Some(prep.music_trim) });
                 host.lowpass(20_000.0, 100.0);
                 self.preview = None;
+                self.pace_load = None;
+                if tut.is_none() && section.is_none() && speed_pct == 100 {
+                    self.load_pace(song, difficulty, &prep, host);
+                }
                 self.run = Some(Running {
                     song,
                     diff: difficulty,
@@ -3393,7 +3456,6 @@ mod tests {
     /// the finished run exactly.
     #[test]
     fn best_run_replay_is_encoded_by_the_save_worker_from_shared_tracks() {
-        use pulsefire_core::replay::Replay;
         let mut rig = Rig::new();
         rig.host.deferred = Some(Vec::new());
         rig.press(pulsefire_game::Act::Play);
@@ -3532,8 +3594,42 @@ mod tests {
     }
 
     #[test]
+    fn a_retry_races_the_best_run_and_a_failed_one_falls_behind() {
+        use pulsefire_game::Act;
+        let mut rig = Rig::new();
+        rig.press(Act::Play);
+        rig.press(Act::Start);
+        let mut frames = 0;
+        while rig.app.run.is_some() && frames < 90 * 240 {
+            assert_eq!(rig.app.run.as_ref().unwrap().play.pace_delta(), None, "a first run races nobody");
+            let (shots, aim) = rig.bot();
+            rig.step(&shots, aim, false);
+            frames += 1;
+        }
+        let best = rig.app.fe.result().unwrap().0.score;
+        rig.held = [false; 2];
+        rig.press(Act::Retry);
+        // The worker plays the best back during the count-in.
+        let t0 = std::time::Instant::now();
+        while rig.app.pace_load.is_some() && t0.elapsed().as_secs() < 60 {
+            rig.app.poll_pace_load();
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        let mut last = None;
+        while rig.app.run.is_some() {
+            rig.step(&[], None, false);
+            last = rig.app.run.as_ref().and_then(|r| r.play.pace_delta()).or(last);
+        }
+        assert!(last.is_some_and(|d| d < 0 && d >= -(best as i64)), "{last:?} against {best}");
+        // Practice tempo has another timeline: no race.
+        rig.press(Act::ToSongSelect);
+        rig.press(Act::Tempo);
+        rig.press(Act::Start);
+        assert!(rig.app.pace_load.is_none());
+    }
+
+    #[test]
     fn best_run_saves_its_replay_and_watch_replay_reproduces_the_score() {
-        use pulsefire_core::replay::Replay;
         let mut rig = Rig::new();
         rig.press(pulsefire_game::Act::Play);
         rig.press(pulsefire_game::Act::Start);
@@ -3729,7 +3825,6 @@ mod tests {
     }
 
     fn rig_with_saved_replay() -> (Rig, String, pulsefire_core::replay::Replay) {
-        use pulsefire_core::replay::Replay;
         use pulsefire_game::Act;
         let mut rig = Rig::new();
         rig.press(Act::Play);
