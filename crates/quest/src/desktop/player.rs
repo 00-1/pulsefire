@@ -207,6 +207,8 @@ pub struct Player {
     shot: Vec<Key>,
     /// Fires with the grip instead of the trigger.
     grip: bool,
+    /// The profile's AIM ANGLE, degrees.
+    tilt: f32,
     /// How late this player pulls, ns.
     lag: i64,
     clock_step_ms: f64,
@@ -249,7 +251,7 @@ impl Player {
             return Err(format!("remote driver packet layout changed (head height reads {head_y})"));
         }
         let packet = Packet { header: *b"mndrmt3\0", ..Default::default() };
-        let mut p = Player { app, net, packet, busy: [(0, 0); 2], plan: Default::default(), shot: Vec::new(), grip: false, lag: 0, clock_step_ms: 0.0, last_clock: None };
+        let mut p = Player { app, net, packet, busy: [(0, 0); 2], plan: Default::default(), shot: Vec::new(), grip: false, tilt: AIM_ANGLE_DEG, lag: 0, clock_step_ms: 0.0, last_clock: None };
         p.face(0.0);
         p.send()?;
         Ok(p)
@@ -273,10 +275,11 @@ impl Player {
     }
 
     fn aim(&mut self, hand: usize, at: [f32; 3]) {
+        let tilt = self.tilt;
         let p = &mut self.packet.hands[hand].pose;
         let look = math::quat_look([at[0] - p.pos[0], at[1] - p.pos[1], at[2] - p.pos[2]]);
         // The wrist makes up for the AIM ANGLE setting.
-        p.rot = math::quat_mul(look, math::quat_axis_angle([1.0, 0.0, 0.0], -AIM_ANGLE_DEG.to_radians()));
+        p.rot = math::quat_mul(look, math::quat_axis_angle([1.0, 0.0, 0.0], -tilt.to_radians()));
     }
 
     fn wait(&mut self, ms: u64) -> Result<(), String> {
@@ -460,6 +463,7 @@ impl Player {
     /// Normal to its results.
     pub fn first_session(&mut self, input_ms: i64, flash_ms: i64) -> Result<FirstReport, String> {
         let mut r = FirstReport::default();
+        self.tilt = 0.0;
         self.press(Screen::Title, Act::Calibrate)?;
         self.press(Screen::Calibrate, Act::CalStart)?;
         self.tap_along(input_ms * MS)?;
