@@ -549,6 +549,9 @@ pub struct Play {
     mine_hit: f64,
     /// Display-clock seconds the run failed at (health reached 0).
     fail_t: Option<f64>,
+    /// Last judged frame of a whole song, for the HUD's progress line;
+    /// None (tutorial, section loops, calibration) draws none.
+    pub progress_end: Option<i64>,
     pub(crate) milestone_key: u32,
     /// The song's hit pitches; None (calibration, tests) plays them untuned.
     hit_notes: Option<Arc<HitNotes>>,
@@ -602,6 +605,7 @@ impl Play {
             combo_break: f64::MIN,
             mine_hit: f64::MIN,
             fail_t: None,
+            progress_end: None,
             milestone_key: SfxCmd::milestone_key(&chart.song),
             hit_notes: None,
             demo_fired: 0,
@@ -1352,6 +1356,10 @@ impl Play {
         let broke = (1.0 - ((t - self.combo_break) / SWELL_SECS) as f32).clamp(0.0, 1.0);
         let (base, k) = (self.hud_base(), self.hud_scale());
         hud(scene, &self.score, base, k, pulse.backdrop, swell, broke);
+        // The judge overlay's strip and press ticks use the same place.
+        if let (Some(end), false) = (self.progress_end, self.view.overlay) {
+            progress_line(scene, frame as f32 / end.max(1) as f32, base, k);
+        }
         if let (true, Some((ms, t0))) = (self.view.show_ms, self.last_err) {
             if t - t0 < ERR_SHOW_SECS {
                 error_readout(scene, ms, base, k, (1.0 - (t - t0) / ERR_SHOW_SECS) as f32);
@@ -1832,6 +1840,10 @@ pub const HUD_SCORE_TOP: f32 = 0.42 * HUD_K * 1.08;
 /// Life bar bottom below `hud_base`, metres.
 pub const HUD_BOTTOM: f32 = 1.45 * HUD_K + 0.05;
 
+/// Progress line below the life bar's centre, metres at full scale: clear of
+/// the bar and of the 1 LIFE gem.
+const PROGRESS_DROP: f32 = 0.115;
+
 /// Judge overlay strip centre below the life bar's bottom (`HUD_BOTTOM`), metres at full scale.
 const OVERLAY_STRIP_DROP: f32 = 0.16;
 /// Judge overlay press tick height (the strip's tallest part), metres at full scale.
@@ -1920,6 +1932,19 @@ fn hud(scene: &mut Scene, s: &ScoreState, base: [f32; 3], scale: f32, pulse: f32
         QUAT_ID,
         lc,
     );
+}
+
+/// Song progress: a thin line under the life bar that fills left to right
+/// until the last note.
+fn progress_line(scene: &mut Scene, done: f32, base: [f32; 3], scale: f32) {
+    let w = 3.6 * HUD_K * scale;
+    let done = done.clamp(0.0, 1.0);
+    let y = base[1] - (1.45 * HUD_K + PROGRESS_DROP) * scale;
+    scene.push(MeshId::Cube, [base[0], y, base[2]], [w, 0.018 * scale, 0.01 * scale], QUAT_ID, [0.2, 0.24, 0.34, 0.3]);
+    if done > 0.0 {
+        let x = base[0] - w * (1.0 - done) / 2.0;
+        scene.push(MeshId::Cube, [x, y, base[2] + 0.01 * scale], [w * done, 0.018 * scale, 0.01 * scale], QUAT_ID, [0.75, 0.82, 0.95, 0.6]);
+    }
 }
 
 /// Early/late readout between combo and multiplier: a minus bar for early,
@@ -2550,6 +2575,7 @@ mod tests {
                 let mut scene = Scene::default();
                 hud(&mut scene, &s, base, k, 1.0, 1.0, 0.0);
                 error_readout(&mut scene, -88.0, base, k, 1.0);
+                progress_line(&mut scene, 1.0, base, k);
                 let (_, row1) = pulsefire_core::chart::cell_angles(3.0, 1.0, seated);
                 let shell_low = row1.to_radians() - (r / arena.strike).atan();
                 let mut lowest = 0.0f32;
@@ -2570,9 +2596,25 @@ mod tests {
                 // Still a glance, not a head tilt.
                 assert!(lowest.to_degrees() > -30.0, "{d:?} seated {seated}: HUD bottom {:.1} deg", lowest.to_degrees());
                 let bar = arena.head.y - (base[1] - HUD_BOTTOM * k);
-                assert!((bar / (HUD_DIST * k)).atan() >= -lowest - 0.002, "HUD_BOTTOM covers the life bar");
+                let line = bar + (PROGRESS_DROP - 0.05 + 0.01) * k;
+                assert!((line / (HUD_DIST * k)).atan() >= -lowest - 0.002, "HUD_BOTTOM covers the life bar");
             }
         }
+    }
+
+    #[test]
+    fn progress_line_fills_left_to_right_inside_its_track() {
+        let at = |done: f32| {
+            let mut s = Scene::default();
+            progress_line(&mut s, done, [0.0, 1.0, -3.0], 1.0);
+            s.lists.iter().flatten().map(|i| (i.pos[0] - i.scale[0] / 2.0, i.pos[0] + i.scale[0] / 2.0)).collect::<Vec<_>>()
+        };
+        // Count-in: the track only.
+        assert_eq!(at(-0.1).len(), 1);
+        let (half, full) = (at(0.5), at(1.7));
+        let (track, fill) = (half[0], half[1]);
+        assert!((fill.0 - track.0).abs() < 1e-5 && fill.1.abs() < 1e-5, "{half:?}");
+        assert!((full[1].0 - full[0].0).abs() < 1e-5 && (full[1].1 - full[0].1).abs() < 1e-5, "{full:?}");
     }
 
     #[test]

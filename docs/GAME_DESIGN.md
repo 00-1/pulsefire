@@ -30,6 +30,8 @@ Fractional cells are allowed in charts (`c2.5`).
 
 **Score HUD.** Score, combo, multiplier and life bar sit straight ahead at 5 m, below the grid: the score's top edge is 1.5° under the shell edge of a row-1 target (about −15° to −24° standing, 4° lower seated), so no lock point is ever behind a digit. HUD-relative labels (REPLAY, LOOP, the tutorial overlay) follow it.
 
+A thin **progress line** under the life bar fills until the last note. Tutorial, section loops and calibration have none, and the judge overlay's strip replaces it.
+
 **Approach.** Targets travel at constant speed along a straight radial line, with an optional sideways arc of up to 10° for authored flair. Approach time (spawn lead) depends on difficulty: Easy 1.80 s, Normal 1.50 s, Hard 1.25 s, Expert 1.05 s. Lead is defined in seconds, not beats, so readability stays constant across BPMs. The player may scale it by ×0.8–1.3 in settings. Scores at non-default speed still count.
 
 **Timing ring.** A thin ring around each target contracts from 3× the shell radius to the shell edge at note time, giving a second cue besides position. At the same moment the target's core brightens from 30% to 100% emissive.

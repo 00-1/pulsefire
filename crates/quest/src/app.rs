@@ -1539,6 +1539,7 @@ impl App {
                     play.view = tutorial_view(play.view, t.stage());
                 }
                 let last_note = play.judge.last_frame();
+                play.progress_end = (tut.is_none() && section.is_none()).then_some(last_note);
                 let beat = prep.beat_frames(self.rate).max(1);
                 let (count_in, loop_end) = match &section {
                     // The deck loops the clicks with the music: every pass counts in.
@@ -1682,6 +1683,7 @@ impl App {
                     play.tune(&lr.prep.hit_notes);
                     play.set_no_fail(lr.replay.header.flags & pulsefire_core::replay::FLAG_NO_FAIL != 0);
                     let last_note = play.judge.last_frame();
+                    play.progress_end = Some(last_note);
                     let beat = lr.prep.beat_frames(self.rate).max(1);
                     let count_in = CountIn { start: -COUNT_IN_BEATS * beat, beat, beats: COUNT_IN_BEATS as u32 };
                     let start = count_in.start;
