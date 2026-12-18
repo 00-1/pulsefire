@@ -7,8 +7,8 @@
 //! its count-in, or pause on the anchor gap, for good. The data callback
 //! still runs, so it stamps "frame F rendered at T" into a [`StampCell`];
 //! frame F reaches the speaker about one callback-to-presentation latency
-//! later. That latency is learned while timestamps are good, so a switch
-//! moves the song clock by well under a millisecond; before any good
+//! later. That latency is learned while timestamps are good, with switch error
+//! dependent on route latency and callback jitter. Before any good
 //! timestamp it defaults to the stream buffer size (the per-route
 //! calibration offsets absorb the rest).
 //!
@@ -205,7 +205,7 @@ impl AnchorSource {
             }
             let mut anchor = self.cb.anchor(0)?;
             anchor.ns += self.lat_ns.round() as i64;
-            let presented = anchor.frame + ((now_ns - anchor.ns) as i128 * i128::from(self.rate) / 1_000_000_000) as i64;
+            let presented = anchor.song_frame(now_ns);
             return Some(Pick { anchor, presented, source: Source::Callback });
         }
         if !ts_ok {
@@ -215,7 +215,7 @@ impl AnchorSource {
             self.max_ts_age_ns = self.max_ts_age_ns.max(a);
         }
         let anchor = self.ts.anchor(0)?;
-        Some(Pick { anchor, presented: ts?.frame, source: Source::Timestamp })
+        Some(Pick { anchor, presented: anchor.song_frame(now_ns), source: Source::Timestamp })
     }
 
     /// Track presentation time minus render time for the same frame.
@@ -242,6 +242,18 @@ mod tests {
     const RATE: u32 = 48_000;
     const BURST: i64 = 96; // 2 ms
     const LAT_NS: i64 = 23_000_000; // render -> speaker on the test device
+
+    #[test]
+    fn origin_selection_tracks_filtered_time_across_repeats_and_outliers() {
+        let mut src = AnchorSource::new(1, RATE, 96, 192);
+        let first = Stamp { frame: 4800, ns: 1_000_000_000 };
+        src.update(first.ns, Some(first), None).unwrap();
+        let repeat = src.update(first.ns + 20_000_000, Some(first), None).unwrap();
+        assert_eq!(repeat.presented, 5760);
+        let bad = Stamp { frame: 48000, ns: first.ns + 30_000_000 };
+        let pick = src.update(bad.ns, Some(bad), None).unwrap();
+        assert_eq!(pick.presented, 6240);
+    }
 
     /// A stream whose callback renders `BURST` frames every 2 ms from t0
     /// and whose frame F reaches the speaker at t0 + F/RATE + `LAT_NS`.
