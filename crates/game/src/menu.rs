@@ -2327,6 +2327,7 @@ mod tests {
         assert_eq!(d.fe.profile.settings.get(Key::InputOffset), 120);
         assert!(!d.fe.route_prompt());
         // B/Y out of the check (step 3) keeps steps 1-2 for the new output, as SKIP does.
+        d.click(Act::CalDone);
         d.fe.set_audio_route(Some(AudioRoute::Usb), &mut d.cmds);
         assert!(d.fe.route_prompt());
         d.click(Act::Calibrate);
@@ -2507,6 +2508,7 @@ mod tests {
         assert_eq!(l.buttons[d.fe.default_focus().unwrap()].act, Act::Tutorial);
         assert!(!l.labels.iter().any(|x| x.text.contains("B/Y")), "B/Y does nothing on the title");
         d.fe.profile.tutorial_done = true;
+        d.fe.dirty = true; // relayout: TUTORIAL no longer offered
         d.frame(MenuInput::default());
         // Confirm with nothing focused presses the primary button.
         d.frame(MenuInput { confirm: true, ..Default::default() });
