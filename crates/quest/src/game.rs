@@ -197,7 +197,7 @@ pub const GAZE_COLOUR: [f32; 4] = [0.30, 0.32, 0.36, 0.5];
 /// shell, closing from `COUNT_IN_RING_M.0` to `.1` over the whole count-in
 /// so it lands on the beat play starts; the beats left (4, 3, 2, 1) sit in
 /// its centre and flash on each click.
-pub const COUNT_IN_RING_M: (f32, f32) = (1.4, 0.42);
+pub const COUNT_IN_RING_M: (f32, f32) = (1.1, 0.5);
 pub const COUNT_IN_COLOUR: [f32; 3] = [1.0, 0.82, 0.45];
 
 /// `beats` is the time since the count-in started, in beats (`0..total`).
@@ -215,8 +215,8 @@ pub fn count_in_scene(scene: &mut Scene, arena: &Arena, beats: f64, total: u32) 
     scene.push(MeshId::Ring, centre, [r, r, 1.0], QUAT_ID, [c[0] * lit, c[1] * lit, c[2] * lit, 1.0]);
     let left = total - beats.floor() as u32;
     let flash = (1.0 - beats.fract() as f32).powi(2);
-    let lit = 0.35 + 0.65 * flash;
-    number(scene, u64::from(left), if left >= 10 { 2 } else { 1 }, centre, 0.16, [c[0] * lit, c[1] * lit, c[2] * lit, 1.0]);
+    let lit = 0.55 + 0.45 * flash;
+    number(scene, u64::from(left), if left >= 10 { 2 } else { 1 }, centre, 0.3, [c[0] * lit, c[1] * lit, c[2] * lit, 1.0]);
 }
 
 /// Where the head's forward ray (-Z) meets the strike shell around
