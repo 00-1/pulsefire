@@ -1303,8 +1303,15 @@ impl FrontEnd {
         l.fill(Rect::new(0.0, 0.385, 1.1, 0.012), accent, 1.0);
         let title_col = if unlocked { [1.0, 1.0, 1.0] } else { ui::DIM };
         l.label(s.title.to_uppercase(), 0.0, 0.34, ui::HEAD_PX * 1.1, Align::Centre, title_col);
-        let tag = if s.tutorial { "   TUTORIAL" } else { "" };
-        l.label(format!("{:.0} BPM   {}{}", s.bpm, mmss(s.secs), tag), 0.0, 0.20, ui::BODY_PX, Align::Centre, ui::DIM);
+        // Centre the chip and details together, leaving room for the tutorial tag.
+        let tag = if s.tutorial { "  TUTORIAL" } else { "" };
+        let details = format!("{:.0} BPM  {}{}", s.bpm, mmss(s.secs), tag);
+        let width = crate::font::text_width(&details) as f32 * ui::BODY_PX;
+        let chip = 7.0 * ui::BODY_PX;
+        let gap = 3.0 * ui::BODY_PX;
+        let (base, _) = crate::catalogue::arena_palette(p.settings.get(Key::Arena) as usize, s.id);
+        l.fill(Rect::new(-(width + gap) / 2.0, 0.20 - chip / 2.0, chip, chip), base, 1.0);
+        l.label(details, (chip + gap) / 2.0, 0.20, ui::BODY_PX, Align::Centre, ui::DIM);
         if unlocked {
             l.label(format!("* {} / 12", p.song_stars(s.id)), 0.0, 0.10, ui::BODY_PX, Align::Centre, ui::GOLD);
         } else {
@@ -2746,6 +2753,28 @@ mod tests {
             }
             for (r, _, _) in &l.fills {
                 assert!(!overlap(label_box(a), rect_box(r)), "{what}: '{}' overlaps a fill at {:?}", a.text, r);
+            }
+        }
+    }
+
+    #[test]
+    fn arena_chip_tracks_song_and_setting_beside_bpm() {
+        let mut d = Driver::new();
+        for arena in 0..crate::profile::ARENAS.len() {
+            d.fe.profile.settings.set(Key::Arena, arena as i32);
+            for song in 0..d.fe.songs.len() {
+                d.fe.song = song;
+                let l = d.fe.select_layout();
+                let bpm = label_box(l.labels.iter().find(|lab| lab.text.contains(" BPM")).unwrap());
+                let (base, _) = crate::catalogue::arena_palette(arena, d.fe.songs[song].id);
+                let (chip, colour, _) = l.fills.iter().find(|(r, _, _)| r.y > bpm.1 && r.y < bpm.3).unwrap();
+                assert_eq!(*colour, base);
+                assert!(chip.x + chip.hw < bpm.0);
+                assert!((chip.x - chip.hw + bpm.2).abs() < 1e-4);
+                for button in &l.buttons {
+                    assert!(!overlap(rect_box(chip), rect_box(&button.rect)));
+                }
+                assert_no_collisions(&l, "arena chip");
             }
         }
     }
