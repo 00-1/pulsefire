@@ -318,3 +318,5 @@
   - **Pause panel** sits 0.13 m higher (`PAUSE_DROP` 0.12 m). Its bottom edge used to cover the top of the play HUD's score. It now clears the score by at least 1.2° on every difficulty, standing or seated (`pause_panel_clears_the_play_hud_on_every_difficulty`).
   - **Song select:** the stars row and the notes/s row above the difficulty chips sit at least 2 glyph px apart (before, notes/s touched the chips).
   - **Screenshots:** results captures wait for the grade to land on its outro downbeat, so `app-results-*.png` show the grade letter again.
+
+- 2026-12-18 17:00 · Astra added [music peak estimates](docs/research/astra-20261218-1700.md) to the full-song sim report in 50b50f5. Separate convolution of three 40 s WAV excerpts from [earlier CI](https://github.com/00-1/pulsefire/actions/runs/50343173709) found up to 0.85 dB less headroom than sample peaks suggest (Parallax Engine, −1.47 dBTP). No runtime changes. A concurrent push cancelled [the implementation run](https://github.com/00-1/pulsefire/actions/runs/50344603733). Rust tests and full-song results await CI. No headset or live SFX verification.
