@@ -143,7 +143,11 @@ fn app_screens(cam: &mut Camera, out: &Path) {
 
     // Retry with the perfect bot to a clear (stars, histogram, REPLAY).
     d.press(Act::Retry);
-    let frames = d.bot_until(S * 400, |d| d.screen() == Screen::Results);
+    // The finish moment half a second in, then on to the results.
+    let mut frames = d.bot_until(S * 400, |d| d.app.running().is_some_and(|(p, ..)| p.finale.is_some()));
+    frames += d.bot_until(S * 3 / 4, |_| false);
+    cam.app(&d, out, "app-finale", Screen::Playing);
+    frames += d.bot_until(S * 10, |d| d.screen() == Screen::Results);
     for s in &d.strays {
         println!("bot {s}");
     }

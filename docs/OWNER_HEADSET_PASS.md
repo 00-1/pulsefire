@@ -149,6 +149,7 @@ Closes: run modifiers, chart patterns, judge overlay, Expert pips, Hard holds/HO
 8. **PAUSE panel.** It is now higher, about 3° below eye level. Is it comfortable to point at?
 9. **TOUR** (title > TOUR, opens once its four songs are unlocked). Clear a song and press NEXT, then fail one on purpose. Does the next song start without a hitch? Is the totals screen clear? Is about 10 minutes the right length, and is one try per song fair?
 10. **Song progress.** During a song, is the thin line under the life bar readable at a glance, or too thin?
+11. **Finish moment.** Clear any song. Within half a second of the last note CLEAR (or FULL COMBO / ALL PERFECT) should appear above the score with light columns and shards, then results after about 2 s. Is it satisfying, too much, or too short? Try once with REDUCE MOTION (word and steady columns only).
 
 Closes: menus pass, settings tabs, carousel, results/song select pass, AUTO, chart preview, results grade timing, replays pass, gaze ring, v4 replay, section loop (three lines), tempo X0.75, section wrap cost, pause panel height, first authored chart (input).
 

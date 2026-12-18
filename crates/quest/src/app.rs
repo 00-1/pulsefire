@@ -35,7 +35,7 @@ const COUNT_IN_BEATS: i64 = 4;
 /// Count-in click loudness: clear over the music without masking it.
 const COUNT_IN_CLICK_VEL: f32 = 0.7;
 /// Seconds of results-free tail after the last note before the run ends.
-const TAIL_SECS: f64 = 1.5;
+const TAIL_SECS: f64 = 2.0;
 /// First tutorial attempt starts on this bar of the practice track.
 const TUTORIAL_FIRST_BAR: u64 = 1;
 /// Fail: music sweeps down for this long before the results screen.

@@ -23,6 +23,7 @@ use pulsefire_core::replay::{head_at, pose_at, HandSample, PoseSample, Replay};
 use pulsefire_core::score::ScoreState;
 use pulsefire_game::tutorial::Demo;
 
+use crate::finale::{Finale, Finish};
 use crate::math::{self, Quat, QUAT_ID};
 use crate::mesh::{MeshId, MESH_COUNT, RING_INNER};
 use crate::scenery::{self, beam, glow};
@@ -552,6 +553,8 @@ pub struct Play {
     /// Last judged frame of a whole song, for the HUD's progress line;
     /// None (tutorial, section loops, calibration) draws none.
     pub progress_end: Option<i64>,
+    /// The finish moment of a cleared whole song (`progress_end` set).
+    pub finale: Option<Finale>,
     pub(crate) milestone_key: u32,
     /// The song's hit pitches; None (calibration, tests) plays them untuned.
     hit_notes: Option<Arc<HitNotes>>,
@@ -606,6 +609,7 @@ impl Play {
             mine_hit: f64::MIN,
             fail_t: None,
             progress_end: None,
+            finale: None,
             milestone_key: SfxCmd::milestone_key(&chart.song),
             hit_notes: None,
             demo_fired: 0,
@@ -880,6 +884,15 @@ impl Play {
                 self.combo_break = t;
             }
             self.feedback(&o, t, cues);
+        }
+        if self.finale.is_none() && self.progress_end.is_some() && !self.score.failed && self.judge.finished() {
+            self.finale = Some(Finale::new(Finish::of(&self.score), t));
+        }
+        if self.finale.as_mut().is_some_and(|f| f.accent_due(t)) {
+            cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Milestone, pan: 0.0, gain: 0.7, variant: self.milestone_key }));
+            for hand in 0..2 {
+                cues.push(Cue::Haptic { hand, amplitude: 0.7, ms: 40 });
+            }
         }
         let after_mult = self.score.multiplier();
         // One accent per update, however many thresholds were crossed.
@@ -1313,6 +1326,9 @@ impl Play {
         }
 
         self.fx_scene(t, calm, scene);
+        if let Some(f) = &self.finale {
+            f.scene(head, t, &self.view, scene);
+        }
         self.demo_shot_scene(frame, t, hands, scene);
         // The overlay's rings would give FADE's hidden targets away.
         if self.view.overlay && self.modifier != Modifier::Fade {
@@ -1740,7 +1756,7 @@ fn arena(scene: &mut Scene, view: &View, beat: f64, pulse: ArenaPulse, fade: f32
 
 /// Centred line of 5x7 bitmap text (`pulsefire_game::font`) built from cubes,
 /// oriented by `rot` (+x along the text), `px` metres per font pixel.
-fn text(scene: &mut Scene, word: &str, centre: [f32; 3], rot: Quat, px: f32, colour: [f32; 4]) {
+pub(crate) fn text(scene: &mut Scene, word: &str, centre: [f32; 3], rot: Quat, px: f32, colour: [f32; 4]) {
     let w = pulsefire_game::font::text_width(word) as f32;
     pulsefire_game::font::for_each_run(word, |x, y, len| {
         let local = [(x as f32 + len as f32 * 0.5 - w * 0.5) * px, (3.5 - y as f32 - 0.5) * px, 0.0];
@@ -2599,6 +2615,22 @@ mod tests {
                 let line = bar + (PROGRESS_DROP - 0.05 + 0.01) * k;
                 assert!((line / (HUD_DIST * k)).atan() >= -lowest - 0.002, "HUD_BOTTOM covers the life bar");
             }
+        }
+    }
+
+    #[test]
+    fn a_cleared_song_ends_in_a_finale_but_a_failed_run_or_a_lesson_does_not() {
+        // (whole song, No-Fail) with nobody shooting.
+        for (whole, no_fail, want) in [(true, true, Some(Finish::Clear)), (true, false, None), (false, true, None)] {
+            let mut p = play();
+            p.set_no_fail(no_fail);
+            let end = p.judge.last_frame();
+            p.progress_end = whole.then_some(end);
+            let mut cues = Vec::new();
+            p.update(end - RATE as i64, 1.0, &mut cues);
+            assert!(p.finale.is_none(), "not before the last note");
+            p.update(end + RATE as i64, 2.0, &mut cues);
+            assert_eq!(p.finale.map(|f| f.finish), want, "whole {whole}, no fail {no_fail}");
         }
     }
 
