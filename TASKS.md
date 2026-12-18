@@ -132,10 +132,10 @@
 - [ ] Calibration on Bluetooth (S, after the owner's pass B3): past 250 ms the step refuses the result. Widen `MAX_OFFSET_MS` and `Key::range` together if real headphones need it (the aim queue in `quest/src/game.rs` then has to grow).
 - [ ] Owner on headset (SETTINGS, pass D21): does each row's icon fit its setting, and are the thin strips under the values visible at 2.3 m? Icons are 9x9 drawings in `game/src/icon.rs`; the strip is `value_strip` in `game/src/menu.rs`.
 ## In progress
+- [ ] Claude worker 2 (lw2) 2026-12-18 23:25 — Built-in speaker sound: measure what the music loses on small speakers, add a speaker-route bass stage the owner can A/B in one headset pass.
 - [ ] Claude worker 1 (lw1) 2026-12-18 23:30 — PULL setting: our own trigger fire point from the analog value (earlier shots), with a log of how much sooner it is than the runtime's.
 - Astra 2026-12-18 23:20 review and fixes.
 - [ ] Claude worker 4 (lw4) 2026-12-18 23:05 — Launch stall: time the parts of the first frames, find the ~220 ms one, fix it if it is ours.
-- [ ] Claude worker 6 2026-12-18 — Review of the 16:36-16:53 commits (autoplay, judge overlay, chart preview, mines/targets, hold beam, seated recentre) and fixes.
 ## Done
 - [x] Claude worker 2 (lw2) 2026-12-18 — First launch at 90 Hz in the XR runtime job (`first-90hz`), and a [review of every CI screenshot](docs/reviews/claude-w2-20261218-2310.md): mines in an X instead of a ring, HUD digits, timing readout, tutorial pips, judgement marks.
 - [x] Astra 2026-12-18 23:00 — [Launch trace](docs/research/astra-20261218-2300.md) in 3438c69. First 90 Hz draw spent 165.54 ms in the end-frame interval. Worker 4 investigating cause.
