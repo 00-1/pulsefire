@@ -7,10 +7,13 @@ on:
     paths: ["crates/**", "tools/xr_desktop.sh", "tools/monado_90hz.sh", ".github/workflows/xr-runtime.yml"]
   pull_request:
   workflow_dispatch:
+  schedule:
+    - cron: '17 4 * * *'
 permissions:
   contents: read
 concurrency:
-  group: xr-${{ github.ref }}
+  # A burst of pushes must not replace the pending daily session.
+  group: xr-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: false
 jobs:
   session:
@@ -23,7 +26,14 @@ jobs:
         # Triggers read once per frame (the default) and every 4 ms.
         # `first`: a first launch, calibration to a whole song's results.
         # `90hz`, `first-90hz`: `frame` and `first` at the Quest's rate.
-        input: [frame, poll4, first, 90hz, first-90hz]
+        # Run the long 20 Hz validation session daily. PRs and manual
+        # runs still exercise all five modes together.
+        input: >-
+          ${{ fromJSON(
+            github.event_name == 'schedule' && '["first"]' ||
+            github.event_name == 'push' && '["frame","poll4","90hz","first-90hz"]' ||
+            '["frame","poll4","first","90hz","first-90hz"]'
+          ) }}
     steps:
       - name: Install Monado, validation layers, lavapipe
         run: |
