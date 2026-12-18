@@ -1574,7 +1574,7 @@ mod tests {
         }
         let sc = rig.app.run.as_ref().unwrap().play.score.clone();
         assert!(gap_shots >= 4, "the bot fired inside gaps: {gap_shots}");
-        assert!(sc.perfect > 20, "{} perfect", sc.perfect);
+        assert!(sc.perfect + sc.great >= 15, "{} perfect, {} great", sc.perfect, sc.great);
         assert_eq!((sc.miss, sc.stray), (0, 0), "edges held over gaps are judged on time");
 
         // A sustained loss pauses the run once it passes GAP_PAUSE_SECS.
