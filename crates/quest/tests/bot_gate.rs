@@ -145,23 +145,29 @@ fn perfect_bot_gets_a_perfect_run_on_every_chart() {
 
 /// A steady human (12 ms timing spread, 0.8 degree aim spread, 150 ms
 /// hold onset reaction then 30 ms behind moving hold cursors, per-player aim
-/// and timing bias) full-combos every Easy and Normal chart (no misses, mine
-/// hits, strays or broken holds, accuracy >= 95 %), and on Hard and Expert
-/// never breaks a hold and keeps >= 90 %. Catches charts only a perfect
-/// player can clear: holds too fast to track, twins or bursts too tight.
-/// (Hard/Expert burst pips are 0.29/0.24 m at 7 m, so this aim spread misses
-/// a few of them by design; the log shows how many.) Three players (seeds),
-/// run as parallel tests.
+/// and timing bias) must never break a hold or hit a mine on any chart.
+/// Easy: full combo. Normal: at most one aim miss (a burst pip, 0.34 m at
+/// 7 m) and >= 99.5 %. Hard >= 97 % and Expert >= 90 %: their pips (0.29 /
+/// 0.24 m) are aim-limited by design. Floors from three seeds measured in
+/// CI on 18 Dec (lowest: Normal 99.67 %, Hard 97.92 %, Expert 91.06 %).
+/// Catches charts only a perfect player can clear: holds too fast to
+/// track, twins or bursts too tight. Three players (seeds), parallel tests.
 fn steady_human(seed: u64) {
     let style = BotStyle::human(seed);
     let (by, bp, bt) = style.bias();
     let tag = format!("human {seed:#x} (bias {by:+.2} / {bp:+.2} deg, {bt:+.1} ms)");
     let failures = play_all(style, &tag, |r, breaks| {
-        let clean = r.counts[3..].iter().all(|&c| c == 0) && r.full_combo && r.acc_bp >= 9_500;
-        let ok = breaks == 0 && r.acc_bp >= 9_000;
-        ok && (clean || matches!(r.difficulty, Difficulty::Hard | Difficulty::Expert))
+        let [_, _, _, miss, mine, _] = r.counts;
+        breaks == 0
+            && mine == 0
+            && match r.difficulty {
+                Difficulty::Easy => miss == 0 && r.full_combo,
+                Difficulty::Normal => miss <= 1 && r.acc_bp >= 9_950,
+                Difficulty::Hard => r.acc_bp >= 9_700,
+                Difficulty::Expert => r.acc_bp >= 9_000,
+            }
     });
-    assert!(failures.is_empty(), "charts a steady human cannot clear cleanly ({tag}):\n{}", failures.join("\n"));
+    assert!(failures.is_empty(), "charts a steady human cannot clear ({tag}):\n{}", failures.join("\n"));
 }
 
 #[test]

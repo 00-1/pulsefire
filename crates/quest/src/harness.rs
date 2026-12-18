@@ -79,7 +79,7 @@ impl BotStyle {
         if onset == 0 {
             return trail;
         }
-        trail.min((2 * (tau - onset)).max(0))
+        trail.min(2 * (tau - onset)).max(0)
     }
 
     /// Two independent standard normals for (note id, sub, salt).
