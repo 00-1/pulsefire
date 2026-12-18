@@ -78,6 +78,7 @@ pub fn run(app: AndroidApp) -> Res<()> {
     exts.khr_android_create_instance = true;
     exts.fb_display_refresh_rate = avail.fb_display_refresh_rate;
     exts.khr_convert_timespec_time = avail.khr_convert_timespec_time;
+    exts.ext_performance_settings = avail.ext_performance_settings;
     let instance = entry
         .create_instance(
             &xr::ApplicationInfo {
@@ -292,6 +293,7 @@ unsafe fn run_vulkan(
                             if avail.fb_display_refresh_rate {
                                 set_refresh_rate(&session);
                             }
+                            set_perf_levels(instance, &session);
                         }
                         xr::SessionState::FOCUSED => focused = true,
                         xr::SessionState::VISIBLE => {
@@ -575,6 +577,22 @@ fn make_hands(instance: &xr::Instance, session: &xr::Session<xr::Vulkan>) -> Res
         .map(|&path| aim.create_space(session, path, xr::Posef::IDENTITY).map_err(xe("aim space")))
         .collect::<Res<Vec<_>>>()?;
     Ok(Hands { set, trigger, haptic, aim, aim_spaces, paths, gates: Default::default() })
+}
+
+/// Ask for sustained-high CPU and GPU clocks (XR_EXT_performance_settings):
+/// steadier frame times at a thermal cost the runtime still manages.
+fn set_perf_levels(instance: &xr::Instance, session: &xr::Session<xr::Vulkan>) {
+    let Some(ext) = instance.exts().ext_performance_settings.as_ref() else {
+        log::info!("XR_EXT_performance_settings unavailable");
+        return;
+    };
+    for (name, domain) in [("cpu", xr::sys::PerfSettingsDomainEXT::CPU), ("gpu", xr::sys::PerfSettingsDomainEXT::GPU)] {
+        // SAFETY: valid session handle; extension enabled at instance creation.
+        let r = unsafe {
+            (ext.perf_settings_set_performance_level)(session.as_raw(), domain, xr::sys::PerfSettingsLevelEXT::SUSTAINED_HIGH)
+        };
+        log::info!("perf level {name} sustained-high: {r:?}");
+    }
 }
 
 fn set_refresh_rate(session: &xr::Session<xr::Vulkan>) {
