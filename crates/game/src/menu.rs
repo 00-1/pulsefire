@@ -959,6 +959,14 @@ impl FrontEnd {
     }
 
     fn default_focus(&self) -> Option<usize> {
+        // Title: A/X and the first stick push go to the offered entry
+        // (CALIBRATE on first launch, then TUTORIAL), not past it to PLAY.
+        if self.screen == Screen::Title {
+            let offered = self.layout.buttons.iter().position(|b| b.enabled && b.look == ButtonLook::Selected && matches!(b.act, Act::Calibrate | Act::Tutorial));
+            if offered.is_some() {
+                return offered;
+            }
+        }
         let primary = self.layout.buttons.iter().position(|b| b.enabled && b.look == ButtonLook::Primary);
         primary.or_else(|| self.layout.buttons.iter().position(|b| b.enabled))
     }
@@ -1067,7 +1075,8 @@ impl FrontEnd {
                 self.song = if act == Act::NextSong { (self.song + 1) % n } else { (self.song + n - 1) % n };
                 // Sections differ per song: back to the whole song.
                 self.section = 0;
-                if !progress::difficulty_unlocked(&self.profile, &self.songs[self.song], self.difficulty) {
+                let s = &self.songs[self.song];
+                if !s.tutorial && !progress::difficulty_unlocked(&self.profile, s, self.difficulty) {
                     self.difficulty = Difficulty::Hard;
                 }
                 self.dirty = true;
@@ -1095,7 +1104,7 @@ impl FrontEnd {
             }
             Act::Start => {
                 let s = &self.songs[self.song];
-                if progress::song_unlocked(&self.profile, s) && progress::difficulty_unlocked(&self.profile, s, self.difficulty) {
+                if progress::song_unlocked(&self.profile, s) && (s.tutorial || progress::difficulty_unlocked(&self.profile, s, self.difficulty)) {
                     let section = self.section.checked_sub(1).map(|i| i as u8);
                     self.start(self.song, self.difficulty, self.no_fail, self.speed_pct, section, cmds);
                 }
@@ -1104,6 +1113,12 @@ impl FrontEnd {
                 if self.screen == Screen::Calibrate {
                     if self.calibration_running() || self.verifying() {
                         cmds.push(Command::Calibration(CalCommand::Stop));
+                    }
+                    // Backing out of the check (step 3) keeps the offsets
+                    // steps 1-2 set, as SKIP does: they now belong to this
+                    // output, so NEW AUDIO clears.
+                    if self.cal.as_ref().is_some_and(|c| matches!(c.step, Step::VerifyIntro | Step::Verifying | Step::VerifyReview { .. })) {
+                        self.calibration_done();
                     }
                     self.cal = None;
                     if self.settings_dirty {
@@ -1310,7 +1325,6 @@ impl FrontEnd {
             let ready = self.audio_fault == AudioFault::Off;
             l.button(Act::RetryAudio, Rect::new(0.5, 0.06, 0.36, 0.06), "NO AUDIO", ready, ButtonLook::Selected);
         }
-        l.label("B/Y BACK", 0.66, -0.38, ui::SMALL_PX, Align::Right, ui::DIM);
         l
     }
 
@@ -1358,13 +1372,15 @@ impl FrontEnd {
         // Rows between BPM and the difficulty chips (label y is the top edge):
         // at least 2 glyph px apart (headset readability; screenshots showed
         // notes/s sitting 0.4 px above the chips).
-        if unlocked {
+        if s.tutorial {
+            // Its own No-Fail lessons: no stars, difficulties or NO-FAIL.
+        } else if unlocked {
             l.label(format!("* {} / 12", p.song_stars(s.id)), 0.0, STARS_ROW_Y, ui::BODY_PX, Align::Centre, ui::GOLD);
         } else {
             let need = s.unlock_stars - p.total_stars();
             l.label(format!("@  {need} *"), 0.0, STARS_ROW_Y, ui::BODY_PX, Align::Centre, ui::WARN);
         }
-        for (i, d) in Difficulty::ALL.into_iter().enumerate() {
+        for (i, d) in Difficulty::ALL.into_iter().enumerate().filter(|_| !s.tutorial) {
             let x = -0.48 + 0.32 * i as f32;
             let open = unlocked && progress::difficulty_unlocked(p, s, d);
             let look = if d == self.difficulty { ButtonLook::Selected } else { ButtonLook::Normal };
@@ -1389,7 +1405,7 @@ impl FrontEnd {
             }
         }
         let nf_look = if self.no_fail { ButtonLook::Selected } else { ButtonLook::Normal };
-        l.button(Act::NoFail, Rect::new(-0.59, PRACTICE_ROW_Y, 0.38, 0.1), "NO-FAIL", unlocked, nf_look);
+        l.button(Act::NoFail, Rect::new(-0.59, PRACTICE_ROW_Y, 0.38, 0.1), "NO-FAIL", unlocked && !s.tutorial, nf_look);
         // Practice tempo chip: TEMPO at full speed, X0.90 / X0.75 lit when slowed.
         let (tempo, tempo_look) = match self.speed_pct {
             100 => ("TEMPO".to_string(), ButtonLook::Normal),
@@ -1409,7 +1425,7 @@ impl FrontEnd {
             let fc = if fc { " FC" } else { "" };
             l.label(format!("{}{fc}", pct(acc)), 0.10, SECTION_BEST_Y, ui::SMALL_PX, Align::Centre, ui::DIM);
         }
-        let can_play = unlocked && progress::difficulty_unlocked(p, s, self.difficulty);
+        let can_play = unlocked && (s.tutorial || progress::difficulty_unlocked(p, s, self.difficulty));
         let play = if self.section > 0 { "LOOP" } else { "PLAY" };
         l.button(Act::Start, Rect::new(0.545, PRACTICE_ROW_Y, 0.47, 0.12), play, can_play, ButtonLook::Primary);
         l.button(Act::Back, Rect::new(-0.62, BOTTOM_ROW_Y, 0.26, 0.07), "BACK", true, ButtonLook::Normal);
@@ -1518,12 +1534,14 @@ impl FrontEnd {
             (false, true) => " - ASSIST",
             (false, false) => "",
         };
-        let head = format!("{} - {}{flags}{sp}", s.title.to_uppercase(), diff_label(r.difficulty));
+        let head = if s.tutorial { s.title.to_uppercase() } else { format!("{} - {}{flags}{sp}", s.title.to_uppercase(), diff_label(r.difficulty)) };
         l.label(head, 0.0, 0.53, ui::SMALL_PX, Align::Centre, ui::DIM);
         // The grade letter itself is drawn animated in `build`.
         if r.speed_pct != 100 {
             // Practice earns no stars: show the tempo where they would be.
             l.label(speed_label(r.speed_pct), -0.45, 0.04, ui::HEAD_PX, Align::Centre, ui::GOLD);
+        } else if s.tutorial {
+            // The tutorial earns no stars (GAME_DESIGN §7): none drawn.
         } else if r.cleared() {
             let stars = progress::stars_for(r.grade, r.flagged());
             for i in 0..3u8 {
@@ -2094,7 +2112,8 @@ mod tests {
         let cases = [(Grade::S, 100), (Grade::F, 100), (Grade::B, 75)];
         for (grade, speed) in cases {
             let mut d = Driver::new();
-            let mut r = run(0, Difficulty::Normal, grade, 9_000, false);
+            // Song 1: the tutorial (song 0) draws no stars.
+            let mut r = run(1, Difficulty::Normal, grade, 9_000, false);
             r.speed_pct = speed;
             d.fe.song_finished(r, &mut d.cmds);
             d.frame(MenuInput::default());
@@ -2307,6 +2326,18 @@ mod tests {
         d.fe.set_audio_route(Some(AudioRoute::Bluetooth), &mut d.cmds);
         assert_eq!(d.fe.profile.settings.get(Key::InputOffset), 120);
         assert!(!d.fe.route_prompt());
+        // B/Y out of the check (step 3) keeps steps 1-2 for the new output, as SKIP does.
+        d.fe.set_audio_route(Some(AudioRoute::Usb), &mut d.cmds);
+        assert!(d.fe.route_prompt());
+        d.click(Act::Calibrate);
+        d.click(Act::CalStart);
+        run_step(&mut d, 60, 3);
+        d.click(Act::CalAccept);
+        d.click(Act::CalSkip);
+        d.frame(MenuInput { back: true, ..Default::default() });
+        assert_eq!(d.fe.screen(), Screen::Title);
+        assert!(!d.fe.route_prompt(), "NEW AUDIO clears");
+        assert_eq!(d.fe.profile.route_offsets(AudioRoute::Usb).map(|o| o.0), Some(60));
     }
 
     #[test]
@@ -2471,6 +2502,12 @@ mod tests {
     #[test]
     fn stick_focus_navigation_and_back_button() {
         let mut d = Driver::new();
+        // A first launch offers the tutorial: A/X goes there, not past it.
+        let l = d.fe.layout();
+        assert_eq!(l.buttons[d.fe.default_focus().unwrap()].act, Act::Tutorial);
+        assert!(!l.labels.iter().any(|x| x.text.contains("B/Y")), "B/Y does nothing on the title");
+        d.fe.profile.tutorial_done = true;
+        d.frame(MenuInput::default());
         // Confirm with nothing focused presses the primary button.
         d.frame(MenuInput { confirm: true, ..Default::default() });
         assert_eq!(d.fe.screen(), Screen::SongSelect);
@@ -2493,6 +2530,29 @@ mod tests {
         assert_eq!(d.fe.layout().buttons[d.fe.focus.unwrap()].act, Act::NoFail);
         d.frame(MenuInput { back: true, ..Default::default() });
         assert_eq!(d.fe.screen(), Screen::Title);
+    }
+
+    #[test]
+    fn tutorial_card_shows_no_stars_difficulties_or_no_fail() {
+        let mut d = Driver::new();
+        d.click(Act::Play);
+        d.click(Act::Diff(Difficulty::Hard));
+        while d.fe.selected_song() != 0 {
+            d.click(Act::PrevSong);
+        }
+        let l = d.fe.layout();
+        assert!(Difficulty::ALL.iter().all(|&x| l.find(Act::Diff(x)).is_none()), "no difficulty chips");
+        assert!(!l.buttons[l.find(Act::NoFail).unwrap()].enabled);
+        assert!(!l.labels.iter().any(|x| x.text.contains("/ 12")), "no song stars row");
+        assert!(l.buttons[l.find(Act::Start).unwrap()].enabled);
+        assert_no_collisions(l, "tutorial card");
+        // Passing the card keeps the chosen difficulty.
+        d.click(Act::NextSong);
+        assert_eq!(d.fe.difficulty, Difficulty::Hard);
+        d.click(Act::PrevSong);
+        d.cmds.clear();
+        d.click(Act::Start);
+        assert!(d.take().iter().any(|c| matches!(c, Command::StartSong { song: 0, .. })), "PLAY starts the tutorial at any chosen difficulty");
     }
 
     #[test]
@@ -2676,6 +2736,10 @@ mod tests {
         assert_eq!(r.score, 900_000, "results still show the lesson score");
         assert_eq!(*prog, Progress::default());
         assert_eq!(d.fe.screen(), Screen::Results);
+        d.frame(MenuInput::default());
+        let l = d.fe.layout();
+        assert!(!l.labels.iter().any(|x| x.text == "*"), "the tutorial earns no stars, so none are drawn");
+        assert!(l.labels.iter().any(|x| x.text == "FIRST LIGHT"), "header is the title only: {:?}", l.labels.iter().map(|x| &x.text).collect::<Vec<_>>());
         assert!(d.take().contains(&Command::SaveProfile), "completion is saved");
 
         // Lessons skipped after three tries: a failing grade still completes it.
