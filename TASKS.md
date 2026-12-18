@@ -2,8 +2,8 @@
 ## Todo
 - [ ] Owner on headset (1 HAND, pass D17): put one controller down and play Normal, then Hard. Reachable, and neither too sparse nor too fast? Gaps and swing speeds are `one_hand_limits`, lane width is `ONE_HAND_WIDTH` (`core/src/modifier.rs`). Tuning them changes the chart hash, so saved 1 HAND replays stop playing.
 - [ ] Owner on headset (RECORDS, pass D16): are the cells easy to point at, and is gold = full combo understood?
-- [ ] 1 HAND follow-ups (S, after D17): steady-human bot coverage in the bot gate (today only a perfect bot plays it, one song); notes/s on song select still show the two-handed chart.
 - [ ] Owner on headset (controller loss, pass E3): does a dead controller pause the song within about a second, and does it never pause while both work? It relies on the runtime clearing the pose-valid flags of a lost controller, which is unconfirmed on Quest. Times are in `quest/src/handloss.rs`.
+- [ ] 1 HAND follow-up (S): notes/s on song select still show the two-handed chart when 1 HAND is chosen.
 - [ ] Owner on headset (aim plot and AIM ANGLE, pass D15): are the two discs on the results understood, and does AIM ANGLE fix a blaster that points too high or low? If one hand needs its own angle, split the setting (S).
 - [ ] Owner on headset (results by section, pass D14): is the strip understood, and is 95% the right limit for offering practice (`WEAK_BELOW_BP`, `game/src/progress.rs`)?
 - [ ] When the owner sends `pf-session.log` (any worker): run `tools/headset_log.py` on it first and file the FAIL and LOOK lines here. If a log line's wording changes in the Rust source, change its format at the top of the script too (the Foundations CI job fails otherwise).

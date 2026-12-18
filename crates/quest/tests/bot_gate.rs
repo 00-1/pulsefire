@@ -13,6 +13,7 @@
 use pulsefire::harness::{BotStyle, Driver};
 use pulsefire_core::chart::Difficulty;
 use pulsefire_core::judge::{Judgement, Part};
+use pulsefire_core::modifier::Modifier;
 use pulsefire_core::score::Grade;
 use pulsefire_game::profile::Record;
 use pulsefire_game::{Act, Profile, Screen};
@@ -110,9 +111,9 @@ struct Run {
 type Check = fn(&pulsefire_game::RunResult, &Run) -> bool;
 
 /// Play every chart of every song in order (Easy..Expert, so the Hard clear
-/// opens Expert) with the given bot; returns the failures and the setlist's
+/// opens Expert) with the given bot and run modifier; returns the failures and the setlist's
 /// misses per difficulty.
-fn play_all(style: BotStyle, tag: &str, check: Check) -> (Vec<String>, [Breakdown; 4]) {
+fn play_all(style: BotStyle, tag: &str, modifier: Modifier, check: Check) -> (Vec<String>, [Breakdown; 4]) {
     let mut d = Driver::new(open_profile());
     // Per difficulty: charts, lowest accuracy, most misses (incl. mine hits)
     // and strays in one chart, broken holds.
@@ -123,6 +124,9 @@ fn play_all(style: BotStyle, tag: &str, check: Check) -> (Vec<String>, [Breakdow
     assert_eq!(d.screen(), Screen::Title);
     d.press(Act::Play);
     assert_eq!(d.screen(), Screen::SongSelect);
+    while d.app.fe.chosen_modifier() != modifier {
+        d.press(Act::Mods);
+    }
 
     let songs: Vec<(usize, &'static str)> =
         d.app.fe.songs.iter().enumerate().filter(|(_, s)| !s.tutorial).map(|(i, s)| (i, s.id)).collect();
@@ -228,7 +232,7 @@ fn fastest_hold(j: &pulsefire_core::judge::Judge) -> String {
 
 #[test]
 fn perfect_bot_gets_a_perfect_run_on_every_chart() {
-    let (failures, _) = play_all(BotStyle::default(), "perfect", |r, _| {
+    let (failures, _) = play_all(BotStyle::default(), "perfect", Modifier::None, |r, _| {
         r.counts[0] > 0 && r.counts[1..].iter().all(|&c| c == 0) && r.full_combo && r.acc_bp == 10_000
     });
     assert!(failures.is_empty(), "imperfect runs:\n{}", failures.join("\n"));
@@ -247,11 +251,11 @@ fn perfect_bot_gets_a_perfect_run_on_every_chart() {
 /// CI on 18 Dec (lowest: Normal 99.67 %, Hard 97.92 %, Expert 91.06 %).
 /// Catches charts only a perfect player can clear: holds too fast to
 /// track, twins or bursts too tight. Three players (seeds), parallel tests.
-fn steady_human(seed: u64) {
+fn steady_human(seed: u64, modifier: Modifier) {
     let style = BotStyle::human(seed);
     let (by, bp, bt) = style.bias();
-    let tag = format!("human {seed:#x} (bias {by:+.2} / {bp:+.2} deg, {bt:+.1} ms)");
-    let (mut failures, totals) = play_all(style, &tag, |r, run| {
+    let tag = format!("human {modifier:?} {seed:#x} (bias {by:+.2} / {bp:+.2} deg, {bt:+.1} ms)");
+    let (mut failures, totals) = play_all(style, &tag, modifier, |r, run| {
         let [_, _, _, miss, mine, _] = r.counts;
         run.breaks == 0
             && mine == 0
@@ -272,17 +276,32 @@ fn steady_human(seed: u64) {
 
 #[test]
 fn steady_human_bot_full_combos_easy_and_normal_and_keeps_holds() {
-    steady_human(0x5eed);
+    steady_human(0x5eed, Modifier::None);
 }
 
 #[test]
 fn steady_human_bot_seed_2() {
-    steady_human(0xb0b);
+    steady_human(0xb0b, Modifier::None);
 }
 
 #[test]
 fn steady_human_bot_seed_3() {
-    steady_human(0xca7);
+    steady_human(0xca7, Modifier::None);
+}
+
+/// 1 HAND: the thinned charts hold up for the same two players, under the
+/// same limits (every target reachable in time, nothing overlapping).
+#[test]
+fn one_hand_perfect_bot_gets_a_perfect_run_on_every_chart() {
+    let (failures, _) = play_all(BotStyle::default(), "perfect 1 HAND", Modifier::OneHand, |r, _| {
+        r.modifier == Modifier::OneHand && r.counts[0] > 0 && r.counts[1..].iter().all(|&c| c == 0) && r.full_combo && r.acc_bp == 10_000
+    });
+    assert!(failures.is_empty(), "imperfect runs:\n{}", failures.join("\n"));
+}
+
+#[test]
+fn one_hand_steady_human_clears_every_chart() {
+    steady_human(0xb0b, Modifier::OneHand);
 }
 
 /// Section practice wraps (GAME_DESIGN §10) replace the run's `Play` on the
@@ -408,7 +427,7 @@ fn section_wraps_cost_no_more_than_a_steady_frame() {
 #[test]
 fn slow_reactor_log_only() {
     let style = BotStyle { jitter_ms: 18.0, jitter_max_ms: 45.0, aim_deg: 1.2, hold_lag_ms: 60.0, hold_onset_ms: 200.0, ..BotStyle::human(0x51_0e) };
-    let (failures, _) = play_all(style, "slow", |r, run| run.breaks == 0 && r.counts[4] == 0);
+    let (failures, _) = play_all(style, "slow", Modifier::None, |r, run| run.breaks == 0 && r.counts[4] == 0);
     println!("slow: {} charts with a broken hold or mine hit (log only)", failures.len());
     for f in &failures {
         println!("slow fail: {f}");
@@ -424,7 +443,7 @@ fn hold_onset_sweep_log_only() {
     for onset in [250.0, 300.0] {
         let style = BotStyle { hold_onset_ms: onset, ..BotStyle::human(0x5eed) };
         let tag = format!("onset {onset:.0}ms");
-        let (failures, _) = play_all(style, &tag, |_, run| run.breaks == 0);
+        let (failures, _) = play_all(style, &tag, Modifier::None, |_, run| run.breaks == 0);
         println!("{tag}: {} charts with a broken hold (log only)", failures.len());
     }
 }
