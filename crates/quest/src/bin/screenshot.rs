@@ -41,6 +41,10 @@ impl Camera<'_> {
     /// Render `scene` from the fixed head pose and write a stereo PNG;
     /// returns the instance count drawn.
     fn capture(&mut self, scene: &Scene, path: &Path) -> usize {
+        self.capture_checked(scene, path, |_| {})
+    }
+
+    fn capture_checked(&mut self, scene: &Scene, path: &Path, check: impl FnOnce(&[u8])) -> usize {
         let gpu = self.gpu;
         unsafe {
             let cmd = gpu
@@ -58,6 +62,7 @@ impl Camera<'_> {
             let ptr = gpu.device.map_memory(buf_mem, 0, bytes, vk::MemoryMapFlags::empty()).expect("map") as *const u8;
             let data = std::slice::from_raw_parts(ptr, bytes as usize);
             write_stereo_png(path, data, EYE);
+            check(data);
             gpu.device.unmap_memory(buf_mem);
             gpu.device.destroy_buffer(buf, None);
             gpu.device.free_memory(buf_mem, None);
@@ -231,6 +236,7 @@ unsafe fn run(out: &Path) {
             assert!(n > 100, "scene unexpectedly empty");
         }
     }
+    stereo_probe(&mut cam, out);
     app_screens(&mut cam, out);
     renderer.destroy_targets(targets);
     renderer.destroy();
@@ -304,6 +310,47 @@ fn hands_for(play: &Play, frame: i64) -> [HandPose; 2] {
         Some(i) => aim(play, i, frame, h),
         None => HandPose { pos: hand_origin(h), rot: math::quat_look([0.0, -0.1, -1.0]), valid: true },
     })
+}
+
+// Independent frustum calculation in docs/research/astra-20261218-1400.md.
+// The asymmetric FOV alone would make the eyes differ even at zero IPD.
+fn stereo_probe(cam: &mut Camera<'_>, out: &Path) {
+    let mut scene = Scene::default();
+    for (z, slope, color) in [(1.0, 0.2, [1., 0., 0., 1.]), (4.0, -0.2, [0., 1., 0., 1.])] {
+        scene.push(
+            pulsefire::mesh::MeshId::Cube,
+            [0., HEAD[1] + slope * z, -z],
+            [0.1 * z, 0.1 * z, 0.001],
+            math::QUAT_ID,
+            color,
+        );
+    }
+    cam.capture_checked(&scene, &out.join("stereo-probe.png"), |rgba| {
+        let w = EYE as usize;
+        assert_eq!(rgba.len(), 2 * w * w * 4);
+        for (eye, layer) in rgba.chunks_exact(w * w * 4).enumerate() {
+            for (channel, left, top) in [(0, 577.64, 340.71), (1, 567.08, 518.70)] {
+                let mut count = 0;
+                let (mut sx, mut sy) = (0usize, 0usize);
+                for (i, pixel) in layer.chunks_exact(4).enumerate() {
+                    if pixel[channel] > 128 {
+                        count += 1;
+                        sx += i % w;
+                        sy += i / w;
+                    }
+                }
+                assert!(count > 100, "missing marker {channel} in eye {eye}");
+                let x = sx as f64 / count as f64 + 0.5;
+                let y = sy as f64 / count as f64 + 0.5;
+                let expected = if eye == 0 { left } else { 960.0 - left };
+                println!("eye {eye} marker {channel} at ({x:.2}, {y:.2})");
+                assert!(
+                    (x - expected).abs() <= 1.0 && (y - top).abs() <= 1.0,
+                    "eye {eye} marker {channel} expected ({expected}, {top}), got ({x}, {y})"
+                );
+            }
+        }
+    });
 }
 
 /// Stereo views: eyes 64 mm apart, Quest-3-like asymmetric field of view.
