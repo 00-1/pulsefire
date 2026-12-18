@@ -103,6 +103,23 @@ pub struct Observed {
     misses: u32,
     strays: u32,
     ticks: [u32; 2],
+    pace: Pace,
+}
+
+/// The game's own frame and latency numbers (`perf::Snapshot`).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Pace {
+    /// Frames since start, and those shown over 1.5 periods after the last.
+    pub frames: u32,
+    pub missed: u32,
+    /// Seconds of the session, and those whose middle frame came 11.1 ms
+    /// after the one before (Monado halves the rate of a slow game).
+    pub secs: u32,
+    pub secs_at_90: u32,
+    /// Middle time from a trigger edge to its picture, ms.
+    pub edge_ms: f32,
+    seq: u32,
+    frame_ms: f32,
 }
 
 impl Observed {
@@ -110,6 +127,8 @@ impl Observed {
         let root = |p: Vec3| space.to_root([p.x, p.y, p.z]);
         let mut o = Observed { screen: Some(app.screen()), clock: clock.map(|c| c.0), space: (space.pos, space.yaw), ..Default::default() };
         let fe = &app.fe;
+        let p = &app.perf.snap;
+        o.pace = Pace { frames: p.frames, missed: p.missed, frame_ms: p.frame.p50, edge_ms: p.edge.p50, seq: p.seq, ..Default::default() };
         o.profile = (fe.player(), fe.profile.tutorial_done, fe.profile.settings.get(pulsefire_game::Key::AimAngle));
         o.song = fe.songs[fe.selected_song()].id.to_string();
         o.grade = fe.result().map(|(r, _)| r.grade);
@@ -157,6 +176,9 @@ impl Observed {
         self.errors.append(&mut new.errors);
         new.errors = std::mem::take(&mut self.errors);
         new.missed += self.missed;
+        let tick = u32::from(new.pace.seq != self.pace.seq);
+        new.pace.secs = self.pace.secs + tick;
+        new.pace.secs_at_90 = self.pace.secs_at_90 + tick * u32::from((new.pace.frame_ms - 1000.0 / 90.0).abs() < 0.2);
         *self = new;
     }
 }
@@ -177,6 +199,7 @@ pub struct Report {
     pub yaw_deg: f32,
     /// Biggest |song clock - time since the last look| in a run, ms.
     pub clock_step_ms: f64,
+    pub pace: Pace,
 }
 
 /// Targets judged over a part of a session.
@@ -606,6 +629,7 @@ impl Player {
             worst_ms: ms.iter().fold(0.0, |w, e| if e.abs() > f64::abs(w) { *e } else { w }),
             yaw_deg,
             clock_step_ms: self.clock_step_ms,
+            pace: seen.pace,
         })
     }
 }

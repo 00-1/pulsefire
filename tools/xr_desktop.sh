@@ -3,10 +3,14 @@
 # compositor, scripted headset and controllers), with the Khronos OpenXR and
 # Vulkan validation layers on. Takes under a minute, but for `first`.
 #
-#   tools/xr_desktop.sh BINARY [poll4|frame|first]
+#   tools/xr_desktop.sh BINARY [poll4|frame|first|90hz]
 #
 # `first` is a first launch (calibrate, tutorial, a whole song), about six
 # minutes of real time, with the triggers read every 4 ms.
+#
+# `90hz` is the `frame` session at the Quest's rate. It needs a Monado whose
+# null compositor runs at 90 Hz (tools/monado_90hz.sh; MONADO_SERVICE is its path) and leaves out
+# the layers, the glow and most pixels, since the GPU here is software.
 #
 # Debian trixie packages: monado-service libopenxr1-monado libopenxr-loader1
 # openxr-layer-corevalidation vulkan-validationlayers mesa-vulkan-drivers.
@@ -25,7 +29,7 @@ export LD_LIBRARY_PATH="$LIB${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 export VK_LOADER_DRIVERS_SELECT='lvp*'
 
 XRT_COMPOSITOR_NULL=1 P_OVERRIDE_ACTIVE_CONFIG=remote XRT_NO_STDIN=1 \
-    "$PREFIX/bin/monado-service" > "$OUT/monado.log" 2>&1 < /dev/null &
+    "${MONADO_SERVICE:-$PREFIX/bin/monado-service}" > "$OUT/monado.log" 2>&1 < /dev/null &
 SERVICE=$!
 trap 'kill $SERVICE 2>/dev/null; wait $SERVICE 2>/dev/null' EXIT
 i=0
@@ -42,21 +46,27 @@ sed "s|\"library_path\": \"[^\"]*\"|\"library_path\": \"$LIB/libopenxr_monado.so
 mkdir "$OUT/layers"
 sed "s|/usr/|$PREFIX/|" "$PREFIX"/share/openxr/1/api_layers/explicit.d/*.json > "$OUT/layers/core_validation.json"
 # The polling run also covers a scaled eye buffer (a smaller one: no GPU here).
+XR_LAYER=XR_APILAYER_LUNARG_core_validation
+VK_LAYER=${XR_VK_LAYER-VK_LAYER_KHRONOS_validation}
+GLOW=
 case $MODE in
     frame) INPUT= SCALE= ARG= LIMIT=110 ;;
     first) INPUT=poll4 SCALE=50 ARG=first LIMIT=540 ;;
+    90hz) INPUT= SCALE=50 ARG=90hz LIMIT=110 GLOW=off XR_LAYER= VK_LAYER= ;;
     *) INPUT=$MODE SCALE=90 ARG= LIMIT=110 ;;
 esac
 timeout -k 5 $LIMIT env \
     "debug.pulsefire.input=$INPUT" \
     "debug.pulsefire.scale=$SCALE" \
+    "debug.pulsefire.glow=$GLOW" \
     XR_RUNTIME_JSON="$OUT/runtime.json" \
     XR_API_LAYER_PATH="$OUT/layers" \
-    XR_ENABLE_API_LAYERS=XR_APILAYER_LUNARG_core_validation \
+    XR_ENABLE_API_LAYERS=$XR_LAYER \
     XR_CORE_VALIDATION_EXPORT_TYPE=text \
     XR_CORE_VALIDATION_FILE_NAME="$OUT/openxr-validation.txt" \
     VK_ADD_LAYER_PATH="$PREFIX/share/vulkan/explicit_layer.d" \
-    VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation \
+    VK_INSTANCE_LAYERS="$VK_LAYER" \
+    VK_LOADER_DEBUG=layer \
     "$BIN" "$OUT/data" $ARG > "$OUT/app.log" 2>&1
 STATUS=$?
 
@@ -65,12 +75,19 @@ FAIL=0
 if [ $STATUS -ne 0 ]; then
     echo "FAILED: exit status $STATUS"; FAIL=1
 fi
-# A missing layer produces no VUIDs either. Require the whole session.
-for marker in VUID-CoreValidation-Initialize VUID-CoreValidation-Destroy; do
-    if ! grep -aFq "$marker" "$OUT/openxr-validation.txt"; then
-        echo "FAILED: no $marker in OpenXR validation log"; FAIL=1
+if [ -n "$XR_LAYER" ]; then
+    # A missing layer produces no VUIDs either. Require the whole session.
+    for marker in VUID-CoreValidation-Initialize VUID-CoreValidation-Destroy; do
+        if ! grep -aFq "$marker" "$OUT/openxr-validation.txt"; then
+            echo "FAILED: no $marker in OpenXR validation log"; FAIL=1
+        fi
+    done
+    # The Vulkan loader names the layers of each instance it makes. Run with
+    # XR_VK_LAYER= to see this check fail.
+    if ! grep -aq 'Insert instance layer "VK_LAYER_KHRONOS_validation"' "$OUT/app.log"; then
+        echo "FAILED: the Vulkan validation layer was not loaded"; FAIL=1
     fi
-done
+fi
 if [ "$INPUT" = poll4 ]; then
     if ! grep -aFq 'input: polling every 4 ms' "$OUT/app.log" ||
         grep -aFq 'input poll stopped:' "$OUT/app.log"; then

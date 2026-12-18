@@ -19,8 +19,9 @@ impl log::Log for Stderr {
 }
 
 fn main() {
-    let data = std::path::PathBuf::from(std::env::args().nth(1).expect("usage: xr_desktop DATA_DIR [first]"));
-    let first = std::env::args().nth(2).is_some_and(|a| a == "first");
+    let data = std::path::PathBuf::from(std::env::args().nth(1).expect("usage: xr_desktop DATA_DIR [first|90hz]"));
+    let mode = std::env::args().nth(2).unwrap_or_default();
+    let (first, fast) = (mode == "first", mode == "90hz");
     log::set_logger(&Stderr).unwrap();
     log::set_max_level(log::LevelFilter::Info);
 
@@ -68,7 +69,15 @@ fn main() {
                 need(!polled || r.ticks[0] > r.ticks[1], "holds held");
                 need((r.yaw_deg - HEAD_YAW_DEG).abs() < 1.0, "song start turned the arena to the player");
                 need(r.clock_step_ms < 2.0, "steady song clock");
-                if polled {
+                if fast {
+                    // At the Quest's rate. Software rendering drops frames, so
+                    // the middle ones count: pacing, and a trigger pull timed
+                    // within a frame and on the display in two.
+                    need(r.pace.secs_at_90 * 2 > r.pace.secs, "a frame every 11.1 ms, most of the time");
+                    need(r.pace.missed * 2 < r.pace.frames, "most frames on time");
+                    need((0.0..12.0).contains(&r.median_ms), "median timing error within one 90 Hz frame");
+                    need(r.pace.edge_ms > 0.0 && r.pace.edge_ms < 25.0, "trigger to display within two frames");
+                } else if polled {
                     need(r.median_ms.abs() < 8.0, "median timing error under 8 ms");
                 } else {
                     need((0.0..60.0).contains(&r.median_ms), "median timing error within one 20 Hz frame");
