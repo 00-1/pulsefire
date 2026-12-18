@@ -1,7 +1,11 @@
 # Tasks
 ## Todo
 - [ ] Game design doc: docs/GAME_DESIGN.md (core loop, shooting + rhythm mechanics, note types, scoring, progression, levels, art direction, audio direction).
+- [ ] Android APK skeleton: Gradle wrapper + NativeActivity cdylib (`uk.home.pulsefire`), Khronos OpenXR loader AAR, CI job building arm64 debug APK artifact (no gameplay needed yet).
+- [ ] Quest runtime: OpenXR session + Vulkan (ash) stereo clear + controller poses, wired to core.
+- [ ] AAudio output stream with presentation-timestamp anchors feeding the audio clock.
 ## In progress
+- [ ] Claude worker 2 (2026-12-18) — Cargo workspace + `pulsefire-core` crate (tempo map, text chart format + validation, judgement windows, multi-hand shot resolution, score/combo/grades) + `pulsefire-audio` crate (procedural synth/sequencer, song-derived charts, offline WAV render), with Linux CI tests and WAV artifact.
 ## Done
 - [x] Astra (2026-12-18) — Research OpenXR trigger transitions across focus changes and test per-hand shot filtering.
 - [x] Astra (2026-12-18) — Research: study 00-1/brickmap and 00-1/scraped (audio, visuals, engine reuse fit for Quest/OpenXR), Slime Void (feel, physics, sound), and the best native Rust stack for Quest 3 (OpenXR loader, Vulkan, AAudio, build tooling). Write docs/research/00-foundations.md and propose an architecture in docs/ARCHITECTURE.md.
