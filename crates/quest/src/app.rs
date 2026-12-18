@@ -221,6 +221,8 @@ struct ReplayLoad {
     diff: Difficulty,
     prep: Arc<Prepared>,
     name: String,
+    /// Autoplay: a flawless run built on the worker, not a file.
+    auto: bool,
     rx: std::sync::mpsc::Receiver<Result<LoadedReplay, String>>,
 }
 
@@ -424,6 +426,8 @@ struct Watch {
     next: usize,
     /// Recorded hand poses (ghost blasters); empty for older replays.
     poses: Poses,
+    /// Autoplay (marker AUTOPLAY instead of REPLAY).
+    auto: bool,
 }
 
 /// Calibration step 3: eight Pulse targets judged like a song with the
@@ -445,6 +449,8 @@ struct LastRun {
     diff: Difficulty,
     prep: Arc<Prepared>,
     replay: LoadedReplay,
+    /// An autoplay run (watched, never a player's run).
+    auto: bool,
 }
 
 pub struct App {
@@ -1035,7 +1041,7 @@ impl App {
                     host.save_replay(&name, Box::new(move || pulsefire_core::replay::Replay::encode(&header, &inputs, &poses)));
                     self.fe.set_saved_replay(&name);
                 }
-                self.last_run = Some(LastRun { song: r.song, diff: r.diff, prep: r.prep, replay });
+                self.last_run = Some(LastRun { song: r.song, diff: r.diff, prep: r.prep, replay, auto: false });
             }
             self.fe.set_replay_available(self.last_run.is_some());
             self.run_commands(host, input.head);
@@ -1121,7 +1127,7 @@ impl App {
                     let c = gui::ACCENT;
                     let lab = &mut self.play_lab;
                     lab.text.clear();
-                    lab.text.push_str("REPLAY");
+                    lab.text.push_str(if r.watch.as_ref().is_some_and(|w| w.auto) { "AUTOPLAY" } else { "REPLAY" });
                     (lab.y, lab.px, lab.colour) = (0.0, 0.02, [c[0] * lit, c[1] * lit, c[2] * lit]);
                     self.quads.clear();
                     gui::text_quads(&pose, lab, 0.0, &mut self.quads);
@@ -1281,7 +1287,7 @@ impl App {
                 let tut = pulsefire_audio::song::CATALOGUE.get(song).is_some_and(|s| s.tutorial);
                 Some((if tut { songbank::PRACTICE } else { song }, speed_pct, Screen::Playing))
             }
-            Some(Command::WatchBest { song, .. }) => Some((song, 100, Screen::Replay)),
+            Some(Command::WatchBest { song, .. } | Command::Autoplay { song, .. }) => Some((song, 100, Screen::Replay)),
             _ => None,
         };
         if let Some((i, speed, screen)) = want {
@@ -1315,7 +1321,7 @@ impl App {
         match res {
             // The charter is deterministic; a different hash means the chart changed since.
             Ok(r) if r.header.chart_hash == load.prep.chart(load.diff).hash() && r.header.rate == self.rate => {
-                self.last_run = Some(LastRun { song: load.song, diff: load.diff, prep: load.prep, replay: r });
+                self.last_run = Some(LastRun { song: load.song, diff: load.diff, prep: load.prep, replay: r, auto: load.auto });
                 self.command(Command::WatchReplay, host, head);
             }
             other => {
@@ -1527,9 +1533,37 @@ impl App {
                     let _ = tx.send(r);
                 });
                 match spawned {
-                    Ok(_) => self.replay_load = Some(ReplayLoad { song, diff: difficulty, prep, name, rx }),
+                    Ok(_) => self.replay_load = Some(ReplayLoad { song, diff: difficulty, prep, name, auto: false, rx }),
                     Err(e) => {
                         log::error!("replay load worker: {e}");
+                        self.replay_denied();
+                    }
+                }
+            }
+            Command::Autoplay { song, difficulty } => {
+                self.pending = None;
+                let Some(prep) = self.bank.get(song) else {
+                    self.bank.prioritise(song);
+                    self.run = None;
+                    self.pending = Some(Command::Autoplay { song, difficulty });
+                    return;
+                };
+                // GAME_DESIGN §10 Autoplay: a flawless run of the chart in the
+                // player's arena (seat, speed, lean, assist), built on a worker
+                // (a long Expert chart is thousands of inputs and poses) and
+                // watched like a saved best. Nothing is recorded.
+                // Its aim is dead centre: no assist.
+                let arena = Arena { assist: false, ..arena_of(&self.fe.profile, head) };
+                let rate = self.rate;
+                let worker_prep = prep.clone();
+                let (tx, rx) = std::sync::mpsc::sync_channel(1);
+                let spawned = std::thread::Builder::new().name("autoplay".into()).spawn(move || {
+                    let _ = tx.send(Ok(LoadedReplay::from(pulsefire_core::autoplay::replay(worker_prep.chart(difficulty), rate, arena))));
+                });
+                match spawned {
+                    Ok(_) => self.replay_load = Some(ReplayLoad { song, diff: difficulty, prep, name: "autoplay".into(), auto: true, rx }),
+                    Err(e) => {
+                        log::error!("autoplay worker: {e}");
                         self.replay_denied();
                     }
                 }
@@ -1560,7 +1594,7 @@ impl App {
                         tutorial: None,
                         section: None,
                         count_in,
-                        watch: Some(Watch { inputs: lr.replay.inputs.clone(), next: 0, poses: lr.replay.poses.clone() }),
+                        watch: Some(Watch { inputs: lr.replay.inputs.clone(), next: 0, poses: lr.replay.poses.clone(), auto: lr.auto }),
                         gap: Gap::default(),
                     });
                 }
@@ -3235,6 +3269,40 @@ mod tests {
         rig.app.pause(&mut rig.host);
         assert_eq!(rig.app.screen(), Screen::SongSelect, "menu button stops the replay");
         assert!(rig.app.run.is_none());
+    }
+
+    #[test]
+    fn autoplay_plays_flawlessly_off_a_worker_and_records_nothing() {
+        use pulsefire_game::Act;
+        let mut rig = Rig::new();
+        rig.press(Act::Play);
+        rig.press(Act::Diff(Difficulty::Normal));
+        let song = rig.app.fe.selected_song();
+        let id = rig.app.fe.songs[song].id;
+        rig.press(Act::Autoplay);
+        assert_eq!(rig.app.screen(), Screen::Replay);
+        for _ in 0..2000 {
+            if rig.app.run.is_some() {
+                break;
+            }
+            rig.step(&[], None, false);
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert!(rig.app.last_run.as_ref().is_some_and(|l| l.auto && l.diff == Difficulty::Normal));
+        for _ in 0..90 * 25 {
+            rig.step(&[], None, false);
+        }
+        let r = rig.app.run.as_ref().expect("autoplay running");
+        assert!(r.watch.as_ref().is_some_and(|w| w.auto && w.next > 0));
+        let sc = &r.play.score;
+        assert!(sc.perfect > 4, "{sc:?}");
+        assert_eq!((sc.great, sc.good, sc.miss, sc.stray, sc.mine_hit, sc.holds_broken, sc.ticks_dropped), (0, 0, 0, 0, 0, 0, 0), "{sc:?}");
+        // The menu button stops it; nothing was recorded.
+        rig.app.pause(&mut rig.host);
+        assert_eq!(rig.app.screen(), Screen::SongSelect);
+        assert!(rig.app.run.is_none());
+        assert!(rig.app.fe.profile.record(id, Difficulty::Normal).is_none_or(|r| r.plays == 0));
+        assert!(rig.host.replays.is_empty());
     }
 
     #[test]

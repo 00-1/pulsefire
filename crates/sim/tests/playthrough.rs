@@ -98,3 +98,23 @@ fn replays_reproduce_live_play_bit_for_bit() {
         assert_eq!(key(&score), key(&live.score), "{} {:?}", spec.id, d);
     }
 }
+
+#[test]
+fn autoplay_is_flawless_on_every_chart_and_arena() {
+    use pulsefire_core::chart::Hand;
+    let arenas = [Arena::default(), Arena { seated: true, speed_pct: 80, lean: Some(Hand::Right), ..Arena::default() }, Arena { speed_pct: 130, lean: Some(Hand::Left), ..Arena::default() }];
+    for spec in CATALOGUE {
+        let song = Song::generate(spec);
+        for d in Difficulty::ALL {
+            let chart = song.chart(d);
+            for arena in arenas {
+                let r = pulsefire_core::autoplay::replay(&chart, 48_000, arena);
+                let (score, _) = r.play_back(&chart).expect("same chart");
+                let judge = Judge::new(&chart, 48_000, arena);
+                assert!(score.perfect_run(), "{} {:?} {:?}: {:?}", spec.id, d, arena.seated, score);
+                assert_eq!((score.stray, score.mine_hit, score.ticks_dropped, score.holds_broken), (0, 0, 0, 0), "{} {:?}", spec.id, d);
+                assert_eq!(score.score, max_score_for(&judge, d), "{} {:?}", spec.id, d);
+            }
+        }
+    }
+}

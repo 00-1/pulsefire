@@ -68,6 +68,9 @@ pub enum Act {
     StopReplay,
     /// Song select: watch the saved best run of the selected chart.
     WatchBest,
+    /// Song select: watch a flawless bot play the selected chart
+    /// (GAME_DESIGN §10 Autoplay).
+    Autoplay,
     /// Pause/title while audio is off: reopen the audio output.
     RetryAudio,
     /// Settings: show page `n` (tabs `1`, `2`, ...).
@@ -108,6 +111,10 @@ pub enum Command {
     /// Load `profile::replay_file(song id, difficulty)` and watch it. If it
     /// cannot be played, call `replay_finished`.
     WatchBest { song: usize, difficulty: Difficulty },
+    /// Watch a flawless bot play this chart (GAME_DESIGN §10 Autoplay)
+    /// through the replay path: Screen::Replay, no records. If it cannot
+    /// start, call `replay_finished`.
+    Autoplay { song: usize, difficulty: Difficulty },
     /// The player asked to reopen the audio output after the host gave up
     /// on it (`AudioFault::Off`). The host answers with `set_audio_fault`.
     RetryAudio,
@@ -526,6 +533,13 @@ impl FrontEnd {
         let s = &self.songs[self.song];
         progress::song_unlocked(&self.profile, s)
             && self.saved_replays.contains(&crate::profile::replay_file(s.id, self.difficulty))
+    }
+
+    /// Autoplay is offered for a chart the player could start (not the
+    /// tutorial, which plays its own staged chart).
+    fn can_autoplay(&self) -> bool {
+        let s = &self.songs[self.song];
+        !s.tutorial && progress::song_unlocked(&self.profile, s) && progress::difficulty_unlocked(&self.profile, s, self.difficulty)
     }
 
     /// Host: menu button or focus loss during a replay; back to the results.
@@ -1215,6 +1229,13 @@ impl FrontEnd {
                     self.go(Screen::Replay, cmds);
                 }
             }
+            Act::Autoplay => {
+                if self.screen == Screen::SongSelect && self.can_autoplay() {
+                    cmds.push(Command::Autoplay { song: self.song, difficulty: self.difficulty });
+                    self.replay_return = Screen::SongSelect;
+                    self.go(Screen::Replay, cmds);
+                }
+            }
             Act::StopReplay => {
                 if self.screen == Screen::Replay {
                     cmds.push(Command::StopReplay);
@@ -1372,6 +1393,11 @@ impl FrontEnd {
         }
         if self.best_replay_saved() {
             l.button(Act::WatchBest, Rect::new(0.58, -0.435, 0.34, 0.07), "REPLAY", true, ButtonLook::Normal);
+        }
+        // Autoplay: a flawless bot plays the chart (GAME_DESIGN §10); left of
+        // REPLAY, clear of the centred NEW AUDIO prompt.
+        if self.can_autoplay() {
+            l.button(Act::Autoplay, Rect::new(0.29, -0.435, 0.20, 0.07), "AUTO", true, ButtonLook::Normal);
         }
         l
     }
@@ -2903,6 +2929,20 @@ mod tests {
         assert_eq!(d.fe.screen(), Screen::SongSelect, "back where it started");
         d.click(Act::Diff(Difficulty::Easy));
         assert!(d.fe.layout().find(Act::WatchBest).is_none(), "only the selected chart's replay");
+        // AUTO watches a flawless bot on the selected chart, then comes back.
+        d.take();
+        d.click(Act::Autoplay);
+        assert_eq!(d.fe.screen(), Screen::Replay);
+        assert!(d.take().contains(&Command::Autoplay { song, difficulty: Difficulty::Easy }));
+        d.fe.replay_finished(&mut d.cmds);
+        assert_eq!(d.fe.screen(), Screen::SongSelect);
+        // Not on the tutorial (it plays its own staged chart).
+        if let Some(t) = d.fe.songs.iter().position(|s| s.tutorial) {
+            d.fe.song = t;
+            d.fe.dirty = true;
+            d.frame(MenuInput::default());
+            assert!(d.fe.layout().find(Act::Autoplay).is_none(), "no AUTO on the tutorial");
+        }
         // A new result hides the button until the host offers its replay.
         d.fe.song_finished(run(1, Difficulty::Normal, Grade::A, 40_000, false), &mut d.cmds);
         d.frame(MenuInput::default());
