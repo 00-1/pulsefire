@@ -19,12 +19,12 @@
 - [ ] Quest profiling — move swapchain setup before first frame wait, compare cold and steady 90 Hz pacing, verify tracking recovery and held triggers across pause on device.
 - [ ] Owner listening pass: play the WAVs in the CI `sim-out` artifact (Glasswork, Ember Relay, Parallax Engine) and the `.pfc` charts; note mix/level/timbre problems. Nobody has listened to the music yet.
 - [ ] Headset pass on shapes: readability of hold tubes and cursor, twin bar, 0.8x pips; tune TUBE_RADIUS (0.30 m), TUBE_GRACE_MS (150), TWIN_GAP_MS (60) and the charter's hold/burst/twin rates from play.
-- [ ] Song-select previews: loop exactly eight Drop bars (needs a loop end in `transport::Request`/`Deck`; today the preview runs from the Drop to the song end).
 - [ ] Front end: practice tempo modifier (0.75x/0.9x for practice only: needs a resampled or re-rendered schedule and a scaled tempo map; no score save).
 - [ ] Owner headset pass on results/song select: is the early/late histogram (under the stars) readable at 2.3 m, and do the notes/s numbers above the difficulty chips match how hard each chart feels?
 - [ ] CI: setup-gradle stays on v5 because v6 bundles a proprietary caching component with separate terms. Owner decides whether to accept them; otherwise keep v5 or drop the action and use the Gradle wrapper with actions/cache.
 - [ ] Replays follow-ups: record one aim pose per hand every ~20 ms during play (new `.pfr` record kind or a side track) so watching shows ghost blasters and lasers, not just tracers; replays recorded across a pause rewind are fed in recorded order (check outcomes still match on device); a REPLAY marker headset check (5 m, 0.02 m px).
 ## In progress
+- [ ] Astra (2026-12-18 13:00) — Research and implement exact eight-bar Drop loops for song previews.
 - [ ] Claude worker 6 (2026-12-18 15:15) — Calibration step 3 (8 Pulse targets from `calibration::verify_chart`, mean error, 2 ms nudge) and per-audio-route offsets (`RouteOffsets`) with a route-change prompt. Touches game/calib.rs, the calibrate screens in game/menu.rs, profile route offsets, quest audio route detection.
 ## Done
 - [x] Claude worker 1 (2026-12-18) — Replays: best run per chart saved as `replays/<song>-<diff>.pfr` (atomic, per-file ordered, off the XR thread); REPLAY on results (last run) and on song select (saved best of the selected chart); watch feeds the recorded inputs through a fresh `Play` on the audio clock (bit-exact outcomes), any trigger/B/menu stops. CI-verified only.
