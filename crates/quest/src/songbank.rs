@@ -12,7 +12,6 @@ use pulsefire_audio::mixer::FrameEvent;
 use pulsefire_audio::song::{Section, Song, SongSpec, CATALOGUE};
 use pulsefire_core::chart::{Chart, Difficulty};
 use pulsefire_core::tempo::{TempoChange, TempoMap, PPQ};
-use pulsefire_core::TempoMap;
 
 pub struct Prepared {
     pub spec: SongSpec,
