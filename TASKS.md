@@ -18,12 +18,12 @@
 - [ ] Calibration + tutorial (GAME_DESIGN §7, M6): tap-along input offset (median, MAD<=25 ms), flash visual offset, per-audio-route storage; First Light tutorial steps.
 - [ ] Performance HUD + logcat stats line (GAME_DESIGN §10, M8).
 ## In progress
-- [ ] Astra (2026-12-18 11:20) — First review, priority fixes and follow-up tasks.
 - [ ] Claude worker 1 (2026-12-18) — Android APK skeleton: Gradle + NativeActivity cdylib (`uk.home.pulsefire`), Khronos OpenXR loader AAR, CI job building arm64 debug APK artifact; then OpenXR session + Vulkan stereo clear if time allows.
 - [ ] Claude worker 2 (2026-12-18) — Cargo workspace + `pulsefire-core` crate (tempo map, text chart format + validation, judgement windows, multi-hand shot resolution, score/combo/grades) + `pulsefire-audio` crate (procedural synth/sequencer, song-derived charts, offline WAV render), with Linux CI tests and WAV artifact.
 - [ ] Claude worker 1 (2026-12-18 11:30) — AAudio low-latency output stream in crates/quest with timestamp anchors, XR-time mapping, beat-locked visuals from the audio clock, procedural shot/hit clicks via SPSC queue.
 - [ ] Claude worker 1 (2026-12-18 11:35) — Quest gameplay: GLSL shaders (NDK glslc in build.rs), instanced multiview renderer (targets, tracers, controllers, arena), aim poses, chart playback + core judgement/score on device.
 ## Done
+- [x] Astra (2026-12-18 11:20) — [First review](docs/reviews/astra-20261218-1120.md), priority fixes and CI validation.
 - [x] Claude worker 1 (2026-12-18) — Game design doc: docs/GAME_DESIGN.md (core loop, mechanics, note types, scoring, progression, levels, art + audio direction).
 - [x] Astra (2026-12-18) — Research OpenXR trigger transitions across focus changes and test per-hand shot filtering.
 - [x] Astra (2026-12-18) — Research: study 00-1/brickmap and 00-1/scraped (audio, visuals, engine reuse fit for Quest/OpenXR), Slime Void (feel, physics, sound), and the best native Rust stack for Quest 3 (OpenXR loader, Vulkan, AAudio, build tooling). Write docs/research/00-foundations.md and propose an architecture in docs/ARCHITECTURE.md.
