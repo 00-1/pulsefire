@@ -2226,7 +2226,7 @@ impl FrontEnd {
                 head(&mut l, if audio { "AUDIO TIMING" } else { "VISUAL TIMING" });
                 match res {
                     Ok(r) => {
-                        // Histogram: 10 ms bins from -65 to +65 ms.
+                        // Histogram: 10 ms bins, 65 ms each side of its centre.
                         let max = r.histogram.iter().copied().max().unwrap_or(1).max(1) as f32;
                         for (i, &n) in r.histogram.iter().enumerate() {
                             let x = -0.36 + 0.06 * i as f32;
@@ -2234,9 +2234,12 @@ impl FrontEnd {
                             let c = if i == calib::HIST_BINS / 2 { ui::GOLD } else { ui::ACCENT };
                             l.fill(Rect::new(x, 0.08 + h / 2.0, 0.045, h), c, 0.9);
                         }
-                        l.label("EARLY", -0.36, 0.05, ui::SMALL_PX, Align::Centre, ui::DIM);
-                        l.label("0", 0.0, 0.05, ui::SMALL_PX, Align::Centre, ui::DIM);
-                        l.label("LATE", 0.36, 0.05, ui::SMALL_PX, Align::Centre, ui::DIM);
+                        // Far from zero the ends are numbers, not EARLY / LATE.
+                        let mid = r.centre_ms;
+                        let marks = if mid == 0 { ["EARLY".into(), "0".into(), "LATE".into()] } else { [mid - 60, mid, mid + 60].map(|v| format!("{v:+}")) };
+                        for (text, x) in marks.into_iter().zip([-0.36, 0.0, 0.36]) {
+                            l.label(text, x, 0.05, ui::SMALL_PX, Align::Centre, ui::DIM);
+                        }
                         l.label(
                             format!("MEDIAN {:+.0} MS   SPREAD {:.0} MS", r.median_ms, r.mad_ms),
                             0.0,
@@ -2971,6 +2974,9 @@ mod tests {
             d.click(Act::Calibrate);
             d.click(Act::CalStart);
             run_step(&mut d, 200, 2);
+            let texts: Vec<&str> = d.fe.layout().labels.iter().map(|l| l.text.as_str()).collect();
+            assert!(["+140", "+200", "+260"].iter().all(|t| texts.contains(t)), "{texts:?}");
+            assert_no_collisions(d.fe.layout(), "late output review");
             d.click(Act::CalAccept);
             d.click(Act::CalSkip);
             d.click(Act::CalSkip);

@@ -21,7 +21,8 @@ pub const MAX_MAD_MS: f64 = 25.0;
 pub const FINE_STEP_MS: f32 = 2.0;
 /// Offsets beyond this are treated as input errors.
 pub const MAX_OFFSET_MS: f32 = 250.0;
-/// Histogram: 13 bins of 10 ms centred on 0 (-65..+65 ms; outer bins clamp).
+/// Histogram: 13 bins of 10 ms around [`TapResult::centre_ms`] (65 ms each
+/// way; outer bins clamp).
 pub const HIST_BINS: usize = 13;
 
 pub fn ms_to_frames(ms: f32, rate: u32) -> i64 {
@@ -54,6 +55,9 @@ pub struct TapResult {
     pub mad_ms: f32,
     pub taps: usize,
     pub histogram: [u16; HIST_BINS],
+    /// Middle of the histogram: 0, or the median to the nearest 10 ms once it
+    /// is over 35 ms off (a late output would otherwise pile up in one bar).
+    pub centre_ms: i32,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -122,13 +126,15 @@ impl TapSession {
         let med = median(&mut errs);
         let mut dev: Vec<i64> = errs.iter().map(|e| (e - med).abs()).collect();
         let mad = median(&mut dev);
+        let median_ms = med as f32 * k;
+        let centre_ms = if median_ms.abs() > 35.0 { (median_ms / 10.0).round() as i32 * 10 } else { 0 };
         let mut histogram = [0u16; HIST_BINS];
         for &e in &errs {
             let ms = e as f32 * k;
-            let bin = ((ms + 65.0) / 10.0).floor().clamp(0.0, (HIST_BINS - 1) as f32) as usize;
+            let bin = ((ms - centre_ms as f32 + 65.0) / 10.0).floor().clamp(0.0, (HIST_BINS - 1) as f32) as usize;
             histogram[bin] += 1;
         }
-        let r = TapResult { median_ms: med as f32 * k, mad_ms: mad as f32 * k, taps: errs.len(), histogram };
+        let r = TapResult { median_ms, mad_ms: mad as f32 * k, taps: errs.len(), histogram, centre_ms };
         if r.median_ms.abs() > MAX_OFFSET_MS {
             return Err(TapError::OutOfRange { median_ms: r.median_ms });
         }
@@ -301,6 +307,19 @@ mod tests {
         assert!((r.mad_ms - 4.0).abs() < 1e-3);
         assert_eq!(r.histogram.iter().map(|&c| c as usize).sum::<usize>(), 20);
         assert_eq!(r.histogram[9], 20); // 25..35 ms bin
+    }
+
+    #[test]
+    fn a_late_output_keeps_its_spread_on_the_histogram() {
+        let mut s = TapSession::audio(RATE, 0);
+        let stim: Vec<i64> = s.stimuli().collect();
+        for (i, &f) in stim.iter().enumerate() {
+            s.tap(f + i64::from(200 + [-20, 0, 20][i % 3]) * 48);
+        }
+        let r = s.result().unwrap();
+        assert_eq!(r.centre_ms, 200);
+        let filled = r.histogram.iter().filter(|&&n| n > 0).count();
+        assert!(filled == 3 && r.histogram[HIST_BINS / 2] > 0, "{r:?}");
     }
 
     #[test]

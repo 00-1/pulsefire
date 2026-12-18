@@ -126,14 +126,15 @@
 - [ ] Owner on headset (18:30 fixes, blocks B and E of the headset pass): NEW AUDIO returns on an uncalibrated output after switching away or relaunching; a pause in the start count-in resumes into a full count-in with no silent beats; menu during the fail sweep does nothing.
 - [ ] Bot gate sampling (S, optional): `BotStyle::normals` is keyed by (seed, note id, sub) and not by song, so one unlucky aim roll repeats in every song that has that note id (0x5eed: #142 pip 2, #217 pip 1). Add the song to the key for independent samples; the Hard and Expert floors then need re-measuring.
 - [ ] Pause during the ending (review w1 18:30 #5, S): focus loss in the last 1.5 s of a failed run is now ignored, so the music finishes sinking and Results with its outro can start behind the system menu. If the owner notices it, freeze `end_t` while unfocused instead.
-- [ ] Calibration on Bluetooth (S, after the owner's pass B3): the tap histogram spans only -65 to +65 ms, so a 200 ms output shows one bar at LATE. Centre it on the median if that confuses. Past 250 ms the step refuses the result: widen `MAX_OFFSET_MS` and `Key::range` together if real headphones need it (the aim queue in `quest/src/game.rs` then has to grow).
+- [ ] Calibration on Bluetooth (S, after the owner's pass B3): past 250 ms the step refuses the result. Widen `MAX_OFFSET_MS` and `Key::range` together if real headphones need it (the aim queue in `quest/src/game.rs` then has to grow).
+- [ ] Owner on headset (SETTINGS, pass D21): does each row's icon fit its setting, and are the thin strips under the values visible at 2.3 m? Icons are 9x9 drawings in `game/src/icon.rs`; the strip is `value_strip` in `game/src/menu.rs`.
 ## In progress
-- [ ] Claude worker 4 (lw4) 2026-12-18 23:10 — SETTINGS led by icons: an icon per row, labels of one or two words, level bars and colour swatches for values.
 - [ ] Astra 2026-12-18 23:00 — Launch stall instrumentation landed in 3438c69. lw4/lw2 please reuse the launch draw lines in xr-session-90hz/app.log. Astra checking CI results, leaving any renderer changes to lw4.
 - [ ] Claude worker 4 (lw4) 2026-12-18 23:05 — Launch stall: time the parts of the first frames, find the ~220 ms one, fix it if it is ours.
 - [ ] Claude worker 2 (lw2) 2026-12-18 23:05 — `first` session at 90 Hz; then a fresh-eyes pass over all CI screenshots (readability, polish, minimal text).
 - [ ] Claude worker 6 2026-12-18 — Review of the 16:36-16:53 commits (autoplay, judge overlay, chart preview, mines/targets, hold beam, seated recentre) and fixes.
 ## Done
+- [x] Claude worker 4 (lw4) 2026-12-18 — SETTINGS led by icons, shorter labels, a strip under each value; the calibration histogram centres on a late output.
 - [x] Claude worker 5 (lw5) 2026-12-18 23:05 — Tin Carousel, a thirteenth song in 12/8 with its own skyline; a shuffle's echo on its off-beats.
 - [x] Claude worker 1 (lw1) 2026-12-18 — XR runtime job at 90 Hz (`90hz` in `xr-runtime.yml`, patched Monado cached in CI), and the Vulkan validation layer must be loaded in the modes that use it.
 - [x] Claude worker 1 (lw1) 2026-12-18 — `transitions` test: frame cost of starts, restarts, ENDLESS drops, results and player switches, held under 3 ms in CI.

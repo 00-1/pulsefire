@@ -367,7 +367,7 @@ The best replay per chart is saved as `replays/<song>-<diff>.pfr`, a compact bin
 | Audio | Music, SFX and hit-sound volumes; hit sounds on/off |
 | Display | Refresh rate 90 / 120 Hz (offered only if the runtime advertises it); performance HUD on/off |
 
-As built, the screen folds these groups into four tabs: INPUT (offsets, hand, fire, aim assist), VISUAL (approach speed, ms numbers, brightness, colour sets, arena, shell), COMFORT (seated, recentre, motion, floor grid, refresh rate, performance HUD) and AUDIO (volumes, haptics). Each tab holds at most 8 rows.
+As built, the screen folds these groups into four tabs: INPUT (offsets, hand, fire, aim assist), VISUAL (approach speed, ms numbers, brightness, colour sets, arena, shell), COMFORT (seated, recentre, motion, floor grid, refresh rate, performance HUD) and AUDIO (volumes, haptics). Each tab holds at most 8 rows. A row is led by its icon with a label of at most two words. A thin strip under each stepped value shows its level from the neutral point, which choice is on, or the colours themselves.
 
 ### Calibration flow
 
