@@ -802,18 +802,27 @@ impl App {
                 } else {
                     // Process each poll separately. A press changes last_press and
                     // would clamp an earlier release past the new hold head.
+                    // Deck::mark sets origin = begin - loop_start. Reject old
+                    // polls and edges before calibration, even after a clock gap.
+                    let pass = r.section.as_ref().map(|l| {
+                        anc.ns_for_song_frame(l.loop_start)..anc.ns_for_song_frame(l.loop_end)
+                    });
+                    let in_pass = |ns: &i64| pass.as_ref().map_or(true, |span| span.contains(ns));
                     let corrected = |ns| anc.song_frame(ns) - input_off;
                     let mut first = true;
                     // Hands are located at the predicted display time, where the
                     // hold cursor is drawn: aim samples are judged at that frame.
                     let mut poll = |ns, display_ns, held, hands: &[HandPose; 2], releases: [Option<i64>; 2], edges: &[Shot]| {
-                        for s in edges.iter().filter(|s| s.mono_ns > armed) {
+                        if !in_pass(&ns) {
+                            return;
+                        }
+                        for s in edges.iter().filter(|s| s.mono_ns > armed && in_pass(&s.mono_ns)) {
                             let hand = if s.hand == 0 { Hand::Left } else { Hand::Right };
                             r.play.shoot(corrected(s.mono_ns), hand, s.pose, input.t, &mut self.cues);
                         }
                         let frame = corrected(ns);
                         let aim_frame = anc.song_frame(display_ns) - visual_off;
-                        r.play.hold_input(frame, aim_frame, held, hands, releases.map(|edge| edge.map(corrected)));
+                        r.play.hold_input(frame, aim_frame, held, hands, releases.map(|edge| edge.filter(in_pass).map(corrected)));
                         if first {
                             r.play.update(frame, input.t, &mut self.cues);
                             first = false;
@@ -2522,7 +2531,13 @@ mod tests {
         let per_pass = (loop_end - loop_start) / 533 + 1;
         let mut passes_seen = 0;
         for f in 0..per_pass * 3 + 30 {
-            let (shots, aim) = rig.bot();
+            let (mut shots, aim) = rig.bot();
+            let next = rig.host.deck.mixer.frame() + 533;
+            if next > loop_end {
+                // The next poll sees the new count-in. The press happened
+                // one sample before the wrap and belongs to the retired pass.
+                shots.push(rig.shot_at(next, loop_end - 1, [0.0, 0.0, -1.0]));
+            }
             rig.step(&shots, aim, false);
             assert_eq!(rig.app.screen(), Screen::Playing, "never ends (frame {f})");
             let r = rig.app.run.as_ref().unwrap();
