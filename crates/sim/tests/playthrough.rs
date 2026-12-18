@@ -21,13 +21,15 @@ fn perfect_bot_gets_ss_everywhere() {
 
 #[test]
 fn judgement_is_independent_of_sync_rate_and_delivery_delay() {
-    // Same trigger edges delivered at 72/90/120 Hz and up to one 90 Hz frame
+    // Same trigger edges delivered at 72/90/120 Hz and up to 30 ms
     // late must judge identically: scoring uses edge time, not poll time.
     // No misses, so combo order cannot differ between delivery schedules.
-    let bot = Bot { sigma_ms: 15.0, bias_ms: 0.0, aim_sigma: 0.04, skip: 0.0, decoy_hit: 0.0, seed: 9 };
+    // Centre on the Hard Perfect boundary. Bounded jitter stays within Great.
+    let bot = Bot { sigma_ms: 6.0, bias_ms: 40.0, aim_sigma: 0.04, skip: 0.0, decoy_hit: 0.0, seed: 9 };
     let chart = Song::generate(CATALOGUE[3]).chart(Difficulty::Hard);
     let reference = play(&chart, bot, 48_000, 90, 0);
     assert_eq!(reference.score.miss, 0);
+    assert!(reference.score.perfect > 0);
     assert!(reference.score.great > 0, "jitter should produce some non-perfect hits");
     for (hz, delay) in [(72, 0), (90, 11), (120, 8), (90, 30)] {
         let p = play(&chart, bot, 48_000, hz, delay);

@@ -74,7 +74,8 @@ pub struct Playthrough {
 pub fn play(chart: &Chart, bot: Bot, rate: u32, sync_hz: u32, sync_delay_ms: u32) -> Playthrough {
     let mut judge = Judge::new(chart, rate, Arena::default());
     let shots = bot_shots(&judge, bot);
-    let period = i64::from(rate) / i64::from(sync_hz);
+    assert!(rate > 0 && sync_hz > 0);
+    let mut poll = 0i64;
     let delay = i64::from(sync_delay_ms) * i64::from(rate) / 1000;
     let end = judge.targets().last().map_or(0, |t| t.frame) + i64::from(rate) * 2;
     let mut score = ScoreState::new(true);
@@ -93,7 +94,9 @@ pub fn play(chart: &Chart, bot: Bot, rate: u32, sync_hz: u32, sync_delay_ms: u32
         for o in &outcomes[first..] {
             score.apply(o);
         }
-        now += period;
+        // Round each absolute poll time to avoid drift at 72 and 90 Hz.
+        poll += 1;
+        now = poll * i64::from(rate) / i64::from(sync_hz) - i64::from(rate);
     }
     Playthrough { score, outcomes }
 }
