@@ -1949,7 +1949,8 @@ impl FrontEnd {
         if self.calibration_enabled && groups.get(self.settings_page).copied().unwrap_or(SettingsGroup::Audio) == SettingsGroup::Audio {
             let y = top - pitch * rows as f32;
             let (text, col) = if self.route_prompt { ("NEW AUDIO", ui::WARN) } else { (self.profile.route.map_or("AUDIO", route_label), ui::TEXT) };
-            l.label(text, -0.70, y + 0.023, ui::SMALL_PX, Align::Left, col);
+            l.icon(Icon::Output, -0.70, y + 0.5 * icon::SIZE as f32 * ROW_ICON_PX, ROW_ICON_PX, ui::ACCENT);
+            l.label(text, -0.60, y + 0.023, ui::SMALL_PX, Align::Left, col);
             let look = if self.profile.calibrated && !self.route_prompt { ButtonLook::Normal } else { ButtonLook::Selected };
             l.icon_button(Act::Calibrate, Rect::new(0.32, y, 0.60, 0.075), Icon::Pulse, "CALIBRATE", true, look);
         }
