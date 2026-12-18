@@ -1096,18 +1096,21 @@ impl FrontEnd {
             let t = format!("{} - {}{}{sp}", self.songs[s].title.to_uppercase(), diff_label(d), if nf { " NF" } else { "" });
             l.label(t, 0.0, 0.20, ui::SMALL_PX, Align::Centre, ui::DIM);
         }
-        l.button(Act::Resume, Rect::new(0.0, 0.05, 0.5, 0.12), "RESUME", true, ButtonLook::Primary);
-        l.button(Act::Restart, Rect::new(0.0, -0.11, 0.5, 0.1), "RESTART", true, ButtonLook::Normal);
-        l.button(Act::QuitSong, Rect::new(0.0, -0.24, 0.5, 0.1), "QUIT SONG", true, ButtonLook::Normal);
-        if self.route_prompt() {
+        // With a new-audio prompt the menu column moves left of centre.
+        let prompt = self.route_prompt();
+        let cx = if prompt { -0.25 } else { 0.0 };
+        l.button(Act::Resume, Rect::new(cx, 0.05, 0.5, 0.12), "RESUME", true, ButtonLook::Primary);
+        l.button(Act::Restart, Rect::new(cx, -0.11, 0.5, 0.1), "RESTART", true, ButtonLook::Normal);
+        l.button(Act::QuitSong, Rect::new(cx, -0.24, 0.5, 0.1), "QUIT SONG", true, ButtonLook::Normal);
+        if prompt {
             // Audio output changed mid-song to one without offsets: offer
             // calibration in a column right of the menu (ends the run).
             l.w = 1.5;
-            l.label("NEW AUDIO", 0.49, 0.10, ui::SMALL_PX, Align::Centre, ui::WARN);
-            l.label(self.profile.route.map_or("?", route_label), 0.49, 0.03, ui::SMALL_PX, Align::Centre, ui::TEXT);
-            l.button(Act::Calibrate, Rect::new(0.49, -0.11, 0.46, 0.1), "CALIBRATE", true, ButtonLook::Selected);
+            l.label("NEW AUDIO", 0.38, 0.10, ui::SMALL_PX, Align::Centre, ui::WARN);
+            l.label(self.profile.route.map_or("?", route_label), 0.38, 0.03, ui::SMALL_PX, Align::Centre, ui::TEXT);
+            l.button(Act::Calibrate, Rect::new(0.38, -0.11, 0.5, 0.1), "CALIBRATE", true, ButtonLook::Selected);
         }
-        l.label("RESUME -2 BEATS", 0.0, -0.32, ui::SMALL_PX, Align::Centre, ui::DIM);
+        l.label("RESUME -2 BEATS", cx, -0.32, ui::SMALL_PX, Align::Centre, ui::DIM);
         l
     }
 
@@ -1817,7 +1820,8 @@ mod tests {
         assert!(l.labels.iter().any(|l| l.text == "NEW AUDIO") && l.labels.iter().any(|l| l.text == "WIRED"));
         assert_no_collisions(l, "pause + new audio");
         let b = &l.buttons[l.find(Act::Calibrate).expect("CALIBRATE on pause")];
-        assert!(b.rect.x - b.rect.hw >= l.buttons[l.find(Act::Resume).unwrap()].rect.hw, "right of the menu column");
+        let resume = l.buttons[l.find(Act::Resume).unwrap()].rect;
+        assert!(b.rect.x - b.rect.hw >= resume.x + resume.hw + 0.05, "clear of the menu column");
         assert!(b.rect.x + b.rect.hw <= l.w / 2.0);
         // RESUME stays the default; CALIBRATE ends the run and calibrates.
         assert_eq!(l.buttons[d.fe.default_focus().unwrap()].act, Act::Resume);
