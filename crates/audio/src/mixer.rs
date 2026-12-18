@@ -4,8 +4,12 @@ use crate::queue::SfxQueue;
 use crate::synth::{midi_to_hz, Patch, Sfx, Voice};
 use std::sync::Arc;
 
-pub const MUSIC_VOICES: usize = 48;
-pub const SFX_VOICES: usize = 24;
+pub const MUSIC_VOICES: usize = 32;
+pub const SFX_VOICES: usize = 16;
+/// Music is rendered in chunks of at most this many frames (send scratch size).
+pub const MAX_CHUNK: usize = 1024;
+/// Longest supported delay time, seconds.
+pub const MAX_DELAY_SECS: f32 = 2.0;
 
 /// A sequencer event compiled to an absolute song frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -35,13 +39,66 @@ pub struct Mixer {
     playing: bool,
     /// Total frames rendered since creation (the device stream position).
     stream: i64,
-    music: [Voice; MUSIC_VOICES],
-    sfx: [Voice; SFX_VOICES],
+    music: Box<[Voice]>,
+    sfx: Box<[Voice]>,
     serial: u64,
     queue: Arc<SfxQueue>,
+    send: Box<[f32]>,
+    delay: Delay,
     pub music_gain: f32,
     pub sfx_gain: f32,
     pub stats: MixerStats,
+}
+
+/// Ping-pong stereo delay fed by per-instrument sends.
+struct Delay {
+    l: Box<[f32]>,
+    r: Box<[f32]>,
+    len: usize,
+    pos: usize,
+    feedback: f32,
+    wet: f32,
+    damp: f32,
+}
+
+impl Delay {
+    fn new(rate: u32) -> Self {
+        let cap = (rate as f32 * MAX_DELAY_SECS) as usize + 1;
+        Delay {
+            l: vec![0.0; cap].into_boxed_slice(),
+            r: vec![0.0; cap].into_boxed_slice(),
+            len: (rate as f32 * 0.375) as usize,
+            pos: 0,
+            feedback: 0.38,
+            wet: 0.55,
+            damp: 0.0,
+        }
+    }
+
+    fn clear(&mut self) {
+        self.l.fill(0.0);
+        self.r.fill(0.0);
+        self.damp = 0.0;
+    }
+
+    /// Adds the echoes of `send` into `out`.
+    #[inline]
+    fn process(&mut self, send: &[f32], out: &mut [f32]) {
+        for (s, o) in send.chunks_exact(2).zip(out.chunks_exact_mut(2)) {
+            let yl = self.l[self.pos];
+            let yr = self.r[self.pos];
+            // Darken repeats so they sit behind the dry signal.
+            self.damp += (yr - self.damp) * 0.35;
+            self.l[self.pos] = (s[0] + s[1]) * 0.5 + self.damp * self.feedback;
+            self.r[self.pos] = yl;
+            o[0] += yl * self.wet;
+            o[1] += yr * self.wet;
+            self.pos += 1;
+            if self.pos >= self.len {
+                self.pos = 0;
+            }
+        }
+    }
 }
 
 impl Mixer {
@@ -54,10 +111,12 @@ impl Mixer {
             frame: 0,
             playing: false,
             stream: 0,
-            music: [Voice::default(); MUSIC_VOICES],
-            sfx: [Voice::default(); SFX_VOICES],
+            music: vec![Voice::default(); MUSIC_VOICES].into_boxed_slice(),
+            sfx: vec![Voice::default(); SFX_VOICES].into_boxed_slice(),
             serial: 0,
             queue,
+            send: vec![0.0; 2 * MAX_CHUNK].into_boxed_slice(),
+            delay: Delay::new(rate),
             music_gain: 0.8,
             sfx_gain: 0.9,
             stats: MixerStats::default(),
@@ -66,6 +125,14 @@ impl Mixer {
 
     pub fn rate(&self) -> u32 {
         self.rate
+    }
+
+    /// Delay time in seconds (e.g. `Song::delay_secs`, a dotted eighth).
+    pub fn set_delay(&mut self, secs: f32) {
+        let len = (secs.clamp(0.01, MAX_DELAY_SECS) * self.rate as f32) as usize;
+        self.delay.len = len.clamp(1, self.delay.l.len());
+        self.delay.pos = 0;
+        self.delay.clear();
     }
 
     /// Install a compiled song schedule (built off the audio thread) and
@@ -79,9 +146,10 @@ impl Mixer {
     pub fn seek(&mut self, frame: i64) {
         self.frame = frame;
         self.next = self.events.partition_point(|e| e.frame < frame);
-        for v in &mut self.music {
+        for v in self.music.iter_mut() {
             v.active = false;
         }
+        self.delay.clear();
     }
 
     pub fn set_playing(&mut self, p: bool) {
@@ -111,6 +179,14 @@ impl Mixer {
 
     fn start_music(&mut self, e: FrameEvent) {
         self.serial += 1;
+        if let Patch::Instr(i) = e.patch {
+            if i.mono() {
+                if let Some(v) = self.music.iter_mut().find(|v| v.active && v.patch_is(e.patch)) {
+                    v.retrigger(e.freq, e.vel, e.gate, self.serial);
+                    return;
+                }
+            }
+        }
         let slot = match self.music.iter().position(|v| !v.active) {
             Some(i) => i,
             None => {
@@ -155,12 +231,15 @@ impl Mixer {
                     Some(e) if e.frame < block_end => e.frame.max(self.frame),
                     _ => block_end,
                 };
-                let n = split - self.frame;
+                let n = (split - self.frame).min(MAX_CHUNK as i64);
                 if n > 0 {
                     let seg = &mut out[(2 * pos) as usize..(2 * (pos + n)) as usize];
+                    let send = &mut self.send[..2 * n as usize];
+                    send.fill(0.0);
                     for v in self.music.iter_mut() {
-                        v.render_add(seg, self.dt);
+                        v.render_add_send(seg, send, self.dt);
                     }
+                    self.delay.process(send, seg);
                     pos += n;
                     self.frame += n;
                 }

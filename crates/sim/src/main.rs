@@ -51,6 +51,7 @@ fn main() {
         let song = Song::generate(spec);
         let mut m = Mixer::new(RATE, Arc::new(SfxQueue::new()));
         m.load(Arc::from(song.compile(RATE)), 0);
+        m.set_delay(song.delay_secs());
         m.set_playing(true);
         let frames = RATE as usize * 40;
         let mut pcm = vec![0.0f32; frames * 2];

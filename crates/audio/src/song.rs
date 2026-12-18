@@ -71,6 +71,12 @@ pub struct SongSpec {
     /// (bar, bpm*1000) tempo changes after bar 0.
     pub tempo_changes: &'static [(u32, u32)],
     pub lead: Instr,
+    /// Backbeat voice: `Snare` or `Clap`.
+    pub snare: Instr,
+    /// Bass voice: `Bass` or `Reese`.
+    pub bass: Instr,
+    /// 16th-note arpeggio layer in drops.
+    pub arps: bool,
     pub groove: Groove,
     /// 16th-note hats in drops.
     pub hats16: bool,
@@ -94,11 +100,12 @@ const fn spec(
     root: u8,
     scale: Scale,
     sections: &'static [(Section, u32)],
-    lead: Instr,
+    voices: (Instr, Instr, Instr, bool),
     groove: Groove,
     hats16: bool,
     unlock_stars: u32,
 ) -> SongSpec {
+    let (lead, snare, bass, arps) = voices;
     SongSpec {
         id,
         title,
@@ -109,6 +116,9 @@ const fn spec(
         sections,
         tempo_changes: &[],
         lead,
+        snare,
+        bass,
+        arps,
         groove,
         hats16,
         unlock_stars,
@@ -118,14 +128,15 @@ const fn spec(
 
 /// The built-in setlist (GAME_DESIGN §6), tutorial first, then unlock order.
 pub const CATALOGUE: [SongSpec; 8] = [
-    spec("first-light", "First Light", 90, 0, 36, Scale::Major, TUTORIAL, Instr::Pluck, Groove::Straight, false, 0),
-    spec("glasswork", "Glasswork", 100, 1, 38, Scale::Minor, T60, Instr::Bell, Groove::Straight, false, 0),
-    spec("ember-relay", "Ember Relay", 112, 2, 33, Scale::Minor, T72, Instr::Lead, Groove::Straight, false, 0),
-    spec("static-bloom", "Static Bloom", 120, 3, 41, Scale::Major, T72, Instr::Lead, Groove::Straight, true, 0),
-    spec("lantern-drift", "Lantern Drift", 96, 4, 39, Scale::Major, T60, Instr::Bell, Groove::HalfTime, false, 4),
-    spec("copper-circuit", "Copper Circuit", 132, 5, 31, Scale::Dorian, T84, Instr::Bell, Groove::Straight, true, 8),
-    spec("undertow", "Undertow", 145, 6, 37, Scale::Minor, T84, Instr::Lead, Groove::Broken, false, 13),
-    spec("parallax-engine", "Parallax Engine", 160, 7, 35, Scale::Phrygian, T84, Instr::Lead, Groove::Straight, true, 19),
+    // (lead, backbeat, bass, arps)
+    spec("first-light", "First Light", 90, 0, 36, Scale::Major, TUTORIAL, (Instr::Pluck, Instr::Clap, Instr::Bass, false), Groove::Straight, false, 0),
+    spec("glasswork", "Glasswork", 100, 1, 38, Scale::Minor, T60, (Instr::Bell, Instr::Snare, Instr::Bass, true), Groove::Straight, false, 0),
+    spec("ember-relay", "Ember Relay", 112, 2, 33, Scale::Minor, T72, (Instr::Pulse, Instr::Snare, Instr::Bass, false), Groove::Straight, false, 0),
+    spec("static-bloom", "Static Bloom", 120, 3, 41, Scale::Major, T72, (Instr::Pulse, Instr::Clap, Instr::Bass, true), Groove::Straight, true, 0),
+    spec("lantern-drift", "Lantern Drift", 96, 4, 39, Scale::Major, T60, (Instr::Bell, Instr::Clap, Instr::Reese, false), Groove::HalfTime, false, 4),
+    spec("copper-circuit", "Copper Circuit", 132, 5, 31, Scale::Dorian, T84, (Instr::Bell, Instr::Clap, Instr::Bass, false), Groove::Straight, true, 8),
+    spec("undertow", "Undertow", 145, 6, 37, Scale::Minor, T84, (Instr::Lead, Instr::Snare, Instr::Reese, false), Groove::Broken, false, 13),
+    spec("parallax-engine", "Parallax Engine", 160, 7, 35, Scale::Phrygian, T84, (Instr::Lead, Instr::Snare, Instr::Bass, true), Groove::Straight, true, 19),
 ];
 
 pub fn find(id: &str) -> Option<SongSpec> {
@@ -193,7 +204,10 @@ impl Song {
         let alt_motif = motif.vary(&mut rng);
         let open_hat_beat = rng.below(4) as u64;
         let lead = spec.lead;
-        let lead_root = spec.root + if lead == Instr::Bell { 48 } else { 36 };
+        let lead_root = spec.root + 36;
+        let snare = spec.snare;
+        let bass = spec.bass;
+        let arp_voice = if lead == Instr::Pulse { Instr::Pulse } else { Instr::Pluck };
 
         let mut ev = Vec::new();
         let mut push = |tick: u64, instr: Instr, note: u8, vel: f32, len: u64, section: Section, salience: u8| {
@@ -247,11 +261,17 @@ impl Song {
                 }
                 if matches!(sec, Drop | Verse) {
                     for &st in snare_steps(spec.groove) {
-                        push(t0 + st * S16, Instr::Snare, 0, 0.95, S16, sec, 2);
+                        push(t0 + st * S16, snare, 0, 0.95, S16, sec, 2);
                     }
                     if sec == Drop {
                         push(t0 + open_hat_beat * BEAT + BEAT / 2, Instr::OpenHat, 0, 0.5, S16, sec, 0);
                     }
+                }
+                if sec == Build && bar_in_sec + 2 == sec_len.max(2) {
+                    push(t0, Instr::Riser, 0, 0.9, 2 * BAR, sec, 0);
+                }
+                if sec == Drop && bar_in_sec == 0 {
+                    push(t0, Instr::SubDrop, 0, 1.0, BAR, sec, 0);
                 }
                 if sec == Build {
                     if bar_in_sec >= sec_len / 2 {
@@ -272,16 +292,23 @@ impl Song {
                         if on {
                             let up = if sec == Drop && i == 14 { 12 } else { 0 };
                             let sal = if i % 4 == 2 { 1 } else { 0 };
-                            push(t0 + i * S16, Instr::Bass, bass_root + up, 0.9, S16 + S16 / 2, sec, sal);
+                            push(t0 + i * S16, bass, bass_root + up, 0.9, S16 + S16 / 2, sec, sal);
                         }
                     }
                 }
                 if sec == Drop {
                     let m = if (bar_in_sec / 4) % 2 == 1 { &alt_motif } else { &motif };
                     m.emit(t0, bar_in_sec % 2, degree, |tick, d, len, vel| {
-                        let sal = if vel > 0.9 { 2 } else { 1 };
+                        let sal = if vel > 0.9 || tick % (BEAT / 2) == 0 { 2 } else { 1 };
                         push(tick, lead, spec.scale.note(lead_root, d), vel, len, sec, sal)
                     });
+                    if spec.arps && bar_in_sec >= 4 {
+                        for i in 0..16u64 {
+                            let d = chord[(i % 3) as usize] + 7 * ((i / 3) % 2) as i32;
+                            let sal = if i % 2 == 0 { 1 } else { 0 };
+                            push(t0 + i * S16, arp_voice, spec.scale.note(spec.root + 36, d), if i % 4 == 0 { 0.6 } else { 0.42 }, S16, sec, sal);
+                        }
+                    }
                 }
                 if sec == Verse && bar_in_sec % 2 == 1 {
                     for i in [0u64, 3, 6] {
@@ -292,10 +319,10 @@ impl Song {
             }
             if sec == Break {
                 // Half-time snare and an arpeggio over the chord.
-                push(t0 + 2 * BEAT, Instr::Snare, 0, 0.6, S16, sec, 2);
+                push(t0 + 2 * BEAT, snare, 0, 0.6, S16, sec, 2);
                 for i in 0..8u64 {
                     let d = chord[(i as usize) % 3] + if i >= 4 { 7 } else { 0 };
-                    let sal = if i % 2 == 0 { 1 } else { 0 };
+                    let sal = if i % 2 == 0 { 2 } else { 1 };
                     push(t0 + i * BEAT / 2, Instr::Pluck, spec.scale.note(spec.root + 36, d), 0.8, BEAT / 2, sec, sal);
                 }
                 if bar_in_sec % 2 == 1 {
@@ -322,6 +349,12 @@ impl Song {
         self.tempo.tick_to_seconds(self.end_tick())
     }
 
+    /// Delay time for the mixer's echo send: a dotted eighth at the
+    /// opening tempo.
+    pub fn delay_secs(&self) -> f32 {
+        (0.75 * 60_000.0 / self.spec.bpm_milli as f64) as f32
+    }
+
     /// Compile to mixer events at `rate`. Allocates: call off the audio thread.
     pub fn compile(&self, rate: u32) -> Vec<FrameEvent> {
         let mut rng = Rng::new(self.spec.seed ^ 0xA5A5);
@@ -330,10 +363,11 @@ impl Song {
             .enumerate()
             .map(|(i, e)| {
                 let pan = match e.instr {
-                    Instr::Kick | Instr::Bass => 0.0,
+                    Instr::Kick | Instr::Bass | Instr::Reese | Instr::Riser | Instr::SubDrop => 0.0,
                     Instr::Snare => 0.05,
+                    Instr::Clap => 0.1,
                     Instr::Hat | Instr::OpenHat => 0.3,
-                    Instr::Lead | Instr::Bell => -0.12,
+                    Instr::Lead | Instr::Bell | Instr::Pulse => -0.12,
                     Instr::Pad => {
                         if e.note % 2 == 0 {
                             -0.4
@@ -373,7 +407,7 @@ impl Song {
         // 1-2. Events at or above the threshold, one per tick (highest
         // salience, then instrument priority).
         let mut by_tick: Vec<&SeqEvent> = Vec::new();
-        for e in self.events.iter().filter(|e| e.salience >= rules.salience && e.tick < self.end_tick()) {
+        for e in self.events.iter().filter(|e| e.salience >= rules.salience && e.tick < self.end_tick() && chartable(e.instr)) {
             match by_tick.last_mut() {
                 Some(last) if last.tick == e.tick => {
                     if (e.salience, instr_priority(e.instr)) > (last.salience, instr_priority(last.instr)) {
@@ -391,9 +425,9 @@ impl Song {
             .iter()
             .map(|e| {
                 let natural = match e.instr {
-                    Instr::Kick | Instr::Bass => NoteKind::Left,
-                    Instr::Snare => NoteKind::Right,
-                    Instr::Lead | Instr::Bell => {
+                    Instr::Kick | Instr::Bass | Instr::Reese => NoteKind::Left,
+                    Instr::Snare | Instr::Clap => NoteKind::Right,
+                    Instr::Lead | Instr::Bell | Instr::Pulse => {
                         let up = e.note >= prev_lead;
                         prev_lead = e.note;
                         if up {
@@ -458,7 +492,7 @@ impl Song {
 
         // 4. Lanes. Kick low, snare centre, lead high following pitch,
         // bass wide; hands keep to their side; a slow phrase drift adds flow.
-        let lead_pitches: Vec<u8> = self.events.iter().filter(|e| matches!(e.instr, Instr::Lead | Instr::Bell)).map(|e| e.note).collect();
+        let lead_pitches: Vec<u8> = self.events.iter().filter(|e| matches!(e.instr, Instr::Lead | Instr::Bell | Instr::Pulse | Instr::Pluck)).map(|e| e.note).collect();
         let (pmin, pmax) = (lead_pitches.iter().copied().min().unwrap_or(60), lead_pitches.iter().copied().max().unwrap_or(72));
         let mut notes: Vec<Note> = Vec::new();
         let mut last_cell: [Option<(f32, f32)>; 3] = [None; 3];
@@ -469,9 +503,9 @@ impl Song {
             let r = hash3(seed, tick, 2);
             let base_col: i32 = match c.ev.instr {
                 Instr::Kick => [1, 2, 1, 2][((tick / BEAT) % 4) as usize],
-                Instr::Snare => 3 + [0, 1, -1][(r % 3) as usize],
-                Instr::Bass => if r % 2 == 0 { 0 } else { 6 },
-                Instr::Lead | Instr::Bell | Instr::Pluck => 1 + ((tick / S16) % 5) as i32,
+                Instr::Snare | Instr::Clap => 3 + [0, 1, -1][(r % 3) as usize],
+                Instr::Bass | Instr::Reese => if r % 2 == 0 { 0 } else { 6 },
+                Instr::Lead | Instr::Bell | Instr::Pluck | Instr::Pulse => 1 + ((tick / S16) % 5) as i32,
                 _ => 1 + (r % 5) as i32,
             };
             let mut col = base_col + drift;
@@ -482,12 +516,12 @@ impl Song {
             };
             let row: f32 = match c.ev.instr {
                 Instr::Kick => 1.0 + 0.5 * (r % 2) as f32,
-                Instr::Snare => 2.0 + 0.5 * (r % 2) as f32,
-                Instr::Lead | Instr::Bell | Instr::Pluck => {
+                Instr::Snare | Instr::Clap => 2.0 + 0.5 * (r % 2) as f32,
+                Instr::Lead | Instr::Bell | Instr::Pluck | Instr::Pulse => {
                     let k = if pmax > pmin { f32::from(c.ev.note.saturating_sub(pmin)) / f32::from(pmax - pmin) } else { 0.5 };
                     (2.5 + (k * 3.0).round() * 0.5).min(4.0)
                 }
-                Instr::Bass => 1.5,
+                Instr::Bass | Instr::Reese => 1.5,
                 Instr::Pad => 2.5,
                 _ => 3.0,
             };
@@ -600,14 +634,19 @@ impl Rules {
 fn instr_priority(i: Instr) -> u8 {
     match i {
         Instr::Kick => 7,
-        Instr::Snare => 6,
-        Instr::Lead | Instr::Bell => 5,
-        Instr::Bass => 4,
+        Instr::Snare | Instr::Clap => 6,
+        Instr::Lead | Instr::Bell | Instr::Pulse => 5,
+        Instr::Bass | Instr::Reese => 4,
         Instr::Pluck => 3,
         Instr::Pad => 2,
         Instr::OpenHat => 1,
-        Instr::Hat => 0,
+        Instr::Hat | Instr::Riser | Instr::SubDrop => 0,
     }
+}
+
+/// Transition effects are never charted.
+fn chartable(i: Instr) -> bool {
+    !matches!(i, Instr::Riser | Instr::SubDrop)
 }
 
 fn kind_order(k: NoteKind) -> u8 {

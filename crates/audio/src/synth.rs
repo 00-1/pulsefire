@@ -14,10 +14,43 @@ pub enum Instr {
     Bass,
     Lead,
     Pad,
+    /// Karplus-Strong plucked string.
     Pluck,
     /// Two-operator FM bell lead.
     Bell,
+    /// Pulse-width-modulated lead through a resonant filter.
+    Pulse,
+    /// Detuned-saw "reese" bass (mono, glides).
+    Reese,
+    /// Three-burst hand clap.
+    Clap,
+    /// Filtered noise riser over the gate length (section transitions).
+    Riser,
+    /// Sub-bass drop on section downbeats.
+    SubDrop,
 }
+
+impl Instr {
+    /// Monophonic instruments retrigger their running voice and glide.
+    pub fn mono(self) -> bool {
+        matches!(self, Instr::Bass | Instr::Reese)
+    }
+    /// Amount sent to the stereo delay.
+    pub fn send(self) -> f32 {
+        match self {
+            Instr::Bell => 0.35,
+            Instr::Pluck => 0.3,
+            Instr::Lead | Instr::Pulse | Instr::Riser => 0.25,
+            Instr::Clap => 0.2,
+            Instr::Pad => 0.15,
+            Instr::Snare => 0.1,
+            _ => 0.0,
+        }
+    }
+}
+
+/// Karplus-Strong delay line length (supports >= 94 Hz at 48 kHz).
+pub const KS_LEN: usize = 512;
 
 /// Gameplay / UI feedback one-shots.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -67,8 +100,15 @@ pub struct Voice {
     ph: [f32; 3],
     lp: f32,
     lp2: f32,
+    svf: [f32; 2],
     noise: Noise,
     var: f32,
+    /// Glide start frequency (mono instruments).
+    glide_from: f32,
+    send: f32,
+    ks_len: usize,
+    ks_pos: usize,
+    ks: [f32; KS_LEN],
 }
 
 impl Default for Voice {
@@ -87,8 +127,14 @@ impl Default for Voice {
             ph: [0.0; 3],
             lp: 0.0,
             lp2: 0.0,
+            svf: [0.0; 2],
             noise: Noise::new(1),
             var: 0.5,
+            glide_from: 0.0,
+            send: 0.0,
+            ks_len: 0,
+            ks_pos: 0,
+            ks: [0.0; KS_LEN],
         }
     }
 }
@@ -124,6 +170,29 @@ fn onepole(state: &mut f32, x: f32, fc: f32, dt: f32) -> f32 {
 fn decay(t: f32, tau: f32) -> f32 {
     (-t / tau).exp()
 }
+/// Resonant 2-pole low-pass (trapezoidal state-variable filter).
+#[inline]
+fn svf_lp(st: &mut [f32; 2], x: f32, fc: f32, q: f32, dt: f32) -> f32 {
+    let g = (core::f32::consts::PI * (fc * dt).min(0.45)).tan();
+    let k = 1.0 / q;
+    let a1 = 1.0 / (1.0 + g * (g + k));
+    let a2 = g * a1;
+    let a3 = g * a2;
+    let v3 = x - st[1];
+    let v1 = a1 * st[0] + a2 * v3;
+    let v2 = st[1] + a2 * st[0] + a3 * v3;
+    st[0] = 2.0 * v1 - st[0];
+    st[1] = 2.0 * v2 - st[1];
+    v2
+}
+#[inline]
+fn pulse(ph: f32, width: f32) -> f32 {
+    if ph - ph.floor() < width {
+        1.0
+    } else {
+        -1.0
+    }
+}
 /// Attack / gate / release envelope.
 #[inline]
 fn ar(t: f32, attack: f32, gate: f32, release: f32) -> f32 {
@@ -148,8 +217,13 @@ impl Voice {
             Patch::Instr(Instr::Bass) => gate + 0.06,
             Patch::Instr(Instr::Lead) => gate + 0.15,
             Patch::Instr(Instr::Pad) => gate + 0.6,
-            Patch::Instr(Instr::Pluck) => 0.9,
+            Patch::Instr(Instr::Pluck) => gate + 0.3,
             Patch::Instr(Instr::Bell) => gate + 0.9,
+            Patch::Instr(Instr::Pulse) => gate + 0.15,
+            Patch::Instr(Instr::Reese) => gate + 0.08,
+            Patch::Instr(Instr::Clap) => 0.35,
+            Patch::Instr(Instr::Riser) => gate + 0.05,
+            Patch::Instr(Instr::SubDrop) => 1.6,
             Patch::Sfx(Sfx::Shot) => 0.08,
             Patch::Sfx(Sfx::HitPerfect) => 0.55,
             Patch::Sfx(Sfx::HitGood) => 0.25,
@@ -175,9 +249,35 @@ impl Voice {
             ph: [0.0, 0.25 * var, 0.5 * var],
             lp: 0.0,
             lp2: 0.0,
+            svf: [0.0; 2],
             noise: Noise::new((var * 1e6) as u32 ^ (serial as u32).wrapping_mul(2_654_435_761)),
             var,
+            glide_from: freq,
+            send: match patch {
+                Patch::Instr(i) => i.send(),
+                Patch::Sfx(_) => 0.0,
+            },
+            ks_len: 0,
+            ks_pos: 0,
+            ks: self.ks, // contents are re-seeded on first sample
         };
+    }
+
+    /// Retrigger a running mono voice: keeps phase and filter state and
+    /// glides from the current pitch.
+    pub fn retrigger(&mut self, freq: f32, vel: f32, gate: f32, serial: u64) {
+        self.glide_from = self.current_freq();
+        self.freq = freq;
+        self.vel = vel;
+        self.gate = gate;
+        self.t = 0.0;
+        self.serial = serial;
+        self.len = gate + if matches!(self.patch, Patch::Instr(Instr::Reese)) { 0.08 } else { 0.06 };
+        self.active = true;
+    }
+
+    fn current_freq(&self) -> f32 {
+        self.freq + (self.glide_from - self.freq) * decay(self.t, 0.025)
     }
 
     /// Next mono sample; advances time.
@@ -207,12 +307,47 @@ impl Voice {
                 (n - low) * decay(t, tau) * v * 0.35
             }
             Patch::Instr(Instr::Bass) => {
+                let f = self.current_freq();
+                let raw = saw(adv(&mut self.ph[0], f, dt)) * 0.55 + pulse(adv(&mut self.ph[1], f * 0.5, dt), 0.5) * 0.35;
+                let fc = 110.0 + 1500.0 * decay(t, 0.07) * v;
+                let y = svf_lp(&mut self.svf, raw, fc, 2.2, dt);
+                y * ar(t, 0.003, self.gate, 0.06) * v * 0.6
+            }
+            Patch::Instr(Instr::Reese) => {
+                let f = self.current_freq();
+                let raw = saw(adv(&mut self.ph[0], f * 1.008, dt)) + saw(adv(&mut self.ph[1], f * 0.992, dt));
+                let sub = sine(adv(&mut self.ph[2], f * 0.5, dt));
+                let fc = 380.0 + 260.0 * sine(t * 0.35 + self.var);
+                let y = svf_lp(&mut self.svf, raw * 0.45, fc, 1.4, dt);
+                (y + sub * 0.4) * ar(t, 0.006, self.gate, 0.08) * v * 0.6
+            }
+            Patch::Instr(Instr::Pulse) => {
                 let f = self.freq;
-                let raw = saw(adv(&mut self.ph[0], f, dt)) * 0.6 + sine(adv(&mut self.ph[1], f * 0.5, dt)) * 0.6;
-                let fc = 180.0 + 1600.0 * decay(t, 0.09) * v;
-                let y = onepole(&mut self.lp, raw, fc, dt);
-                let y = onepole(&mut self.lp2, y, fc * 1.5, dt);
-                y * ar(t, 0.004, self.gate, 0.06) * v * 0.55
+                let width = 0.5 + 0.32 * sine(t * 0.8 + self.var);
+                let raw = pulse(adv(&mut self.ph[0], f, dt), width) * 0.7 + saw(adv(&mut self.ph[1], f * 1.004, dt)) * 0.3;
+                let fc = 700.0 + 4200.0 * decay(t, 0.14);
+                let y = svf_lp(&mut self.svf, raw, fc, 1.8, dt);
+                y * ar(t, 0.004, self.gate, 0.15) * (0.65 + 0.35 * decay(t, 0.25)) * v * 0.24
+            }
+            Patch::Instr(Instr::Clap) => {
+                // Three 8 ms bursts 10 ms apart, then a short diffuse tail.
+                let burst = |o: f32| if t >= o && t < o + 0.008 { decay(t - o, 0.003) } else { 0.0 };
+                let env = burst(0.0) + burst(0.010) + burst(0.020) + if t > 0.02 { 0.5 * decay(t - 0.02, 0.09) } else { 0.0 };
+                let n = self.noise.next();
+                let low = onepole(&mut self.lp, n, 700.0, dt);
+                let band = onepole(&mut self.lp2, n - low, 2600.0, dt);
+                band * env * v * 1.1
+            }
+            Patch::Instr(Instr::Riser) => {
+                let k = (t / self.gate.max(0.01)).min(1.0);
+                let fc = 250.0 + 7500.0 * k * k;
+                let y = svf_lp(&mut self.svf, self.noise.next(), fc, 3.0, dt);
+                let tail = if t > self.gate { decay(t - self.gate, 0.012) } else { 1.0 };
+                y * k * k * tail * v * 0.35
+            }
+            Patch::Instr(Instr::SubDrop) => {
+                let f = 32.0 + 58.0 * decay(t, 0.22);
+                sine(adv(&mut self.ph[0], f, dt)) * decay(t, 0.45) * ar(t, 0.004, 1.2, 0.4) * v * 0.7
             }
             Patch::Instr(Instr::Lead) => {
                 let vib = if t > 0.15 { 1.0 + 0.004 * sine(t * 5.5) } else { 1.0 };
@@ -230,10 +365,24 @@ impl Voice {
                 y * ar(t, 0.35, self.gate, 0.6) * v * 0.16
             }
             Patch::Instr(Instr::Pluck) => {
-                let p = adv(&mut self.ph[0], self.freq, dt);
-                let raw = if p < 0.3 { 1.0 } else { -0.43 };
-                let y = onepole(&mut self.lp, raw, 300.0 + 5000.0 * decay(t, 0.06), dt);
-                y * decay(t, 0.22) * v * 0.22
+                if self.ks_len == 0 {
+                    // Seed the string with a bright, slightly low-passed burst.
+                    let len = ((1.0 / (self.freq * dt)).round() as usize).clamp(2, KS_LEN);
+                    let mut lp = 0.0;
+                    for i in 0..len {
+                        let n = self.noise.next();
+                        lp += (n - lp) * (0.5 + 0.4 * self.var);
+                        self.ks[i] = lp;
+                    }
+                    self.ks_len = len;
+                    self.ks_pos = 0;
+                }
+                let i = self.ks_pos;
+                let j = if i + 1 == self.ks_len { 0 } else { i + 1 };
+                let y = self.ks[i];
+                self.ks[i] = (y + self.ks[j]) * 0.4985;
+                self.ks_pos = j;
+                y * ar(t, 0.0, self.gate, 0.3) * v * 0.55
             }
             Patch::Instr(Instr::Bell) => {
                 let f = self.freq;
@@ -290,7 +439,7 @@ impl Voice {
         }
     }
 
-    /// Mix `frames` stereo frames into `out` (interleaved L,R).
+    /// Mix stereo frames into `out` (interleaved L,R).
     pub fn render_add(&mut self, out: &mut [f32], dt: f32) {
         if !self.active {
             return;
@@ -304,14 +453,45 @@ impl Voice {
             self.active = false;
         }
     }
+
+    /// As `render_add`, also adding `send * signal` into `send` (same layout).
+    pub fn render_add_send(&mut self, out: &mut [f32], send: &mut [f32], dt: f32) {
+        if !self.active {
+            return;
+        }
+        if self.send == 0.0 {
+            return self.render_add(out, dt);
+        }
+        let k = self.send;
+        for (fr, sf) in out.chunks_exact_mut(2).zip(send.chunks_exact_mut(2)) {
+            let s = self.sample(dt);
+            let (l, r) = (s * self.gl, s * self.gr);
+            fr[0] += l;
+            fr[1] += r;
+            sf[0] += l * k;
+            sf[1] += r * k;
+        }
+        if self.t >= self.len {
+            self.active = false;
+        }
+    }
+
+    pub fn patch_is(&self, p: Patch) -> bool {
+        self.patch == p
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const ALL: [Patch; 18] = [
+    const ALL: [Patch; 24] = [
         Patch::Instr(Instr::Bell),
+        Patch::Instr(Instr::Pulse),
+        Patch::Instr(Instr::Reese),
+        Patch::Instr(Instr::Clap),
+        Patch::Instr(Instr::Riser),
+        Patch::Instr(Instr::SubDrop),
         Patch::Instr(Instr::Kick),
         Patch::Instr(Instr::Snare),
         Patch::Instr(Instr::Hat),
@@ -349,6 +529,34 @@ mod tests {
             // Tail is silent once the voice has ended.
             assert!(buf[buf.len() - 200..].iter().all(|&s| s == 0.0), "{p:?} rings past end");
         }
+    }
+
+    #[test]
+    fn karplus_strong_pitch_tracks_frequency() {
+        // Count rising zero crossings of a 220 Hz pluck over 0.2 s.
+        let mut v = Voice::default();
+        v.start(Patch::Instr(Instr::Pluck), 220.0, 1.0, 0.5, 0.0, 0.5, 1);
+        let mut buf = vec![0.0f32; 2 * 48_000];
+        v.render_add(&mut buf, 1.0 / 48_000.0);
+        let mono: Vec<f32> = buf.chunks(2).map(|f| f[0]).skip(4_800).take(9_600).collect();
+        // Low-pass the period: compare autocorrelation at the expected lag.
+        let lag = (48_000.0f32 / 220.0).round() as usize;
+        let corr = |l: usize| mono.iter().zip(&mono[l..]).map(|(a, b)| a * b).sum::<f32>();
+        assert!(corr(lag) > 0.8 * corr(0), "{} vs {}", corr(lag), corr(0));
+        assert!(corr(lag / 2) < corr(lag));
+    }
+
+    #[test]
+    fn mono_retrigger_glides_without_restarting_phase() {
+        let mut v = Voice::default();
+        v.start(Patch::Instr(Instr::Bass), 55.0, 1.0, 0.2, 0.0, 0.5, 1);
+        let mut buf = vec![0.0f32; 2 * 4_800];
+        v.render_add(&mut buf, 1.0 / 48_000.0);
+        v.retrigger(110.0, 1.0, 0.2, 2);
+        assert!((v.current_freq() - 55.0).abs() < 0.5);
+        v.render_add(&mut buf, 1.0 / 48_000.0);
+        assert!((v.current_freq() - 110.0).abs() < 2.0);
+        assert!(v.active);
     }
 
     #[test]
