@@ -1425,8 +1425,8 @@ impl Play {
         let ts = j.targets();
         let from = ts.partition_point(|t| t.frame < frame - past);
         let to = ts.partition_point(|t| t.frame <= frame + future);
-        for (k, tg) in ts[from..to].iter().enumerate() {
-            let (c, alpha) = match j.state(from + k) {
+        for (n, tg) in ts[from..to].iter().enumerate() {
+            let (c, alpha) = match j.state(from + n) {
                 TargetState::Pending => (kind_colour(tg.kind, &self.view.hands), 0.9),
                 TargetState::Done(Judgement::Miss) => (MINE_COLOUR, 0.9),
                 TargetState::Done(_) => (kind_colour(tg.kind, &self.view.hands), 0.3),
