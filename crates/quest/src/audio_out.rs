@@ -150,7 +150,7 @@ impl AudioOut {
     /// Latest (smoothed) presentation anchor and the request generation
     /// whose material is being presented. Call once per frame: each call
     /// feeds the newest raw timestamp to the clock filter.
-    pub fn anchor(&self) -> Option<(Anchor, u32)> {
+    pub fn anchor(&self, now_ns: i64) -> Option<(Anchor, u32)> {
         if self.stream.state() != AudioStreamState::Started || self.disconnected() {
             return None;
         }
@@ -161,6 +161,11 @@ impl AudioOut {
         let mut clock = self.clock.get();
         clock.update(self.shared.epoch, RATE, ts.frame_position, ts.time_nanoseconds);
         self.clock.set(clock);
+        // Allow ordinary repeats between bursts. Beyond 100 ms hand
+        // stalled timestamps to the same gap policy as a failed query.
+        if clock.sample_age_ns(now_ns)? > 100_000_000 {
+            return None;
+        }
         let o = self.transport.origin_at(ts.frame_position)?;
         Some((clock.anchor(o.origin)?, o.gen))
     }
@@ -205,8 +210,8 @@ impl AudioOut {
     }
 
     /// Stream facts for the performance HUD / 1 Hz stats line (control
-    /// thread only). `anchor_ns` is the latest anchor's presentation time.
-    pub fn facts(&self, anchor_ns: Option<i64>) -> crate::perf::AudioFacts {
+    /// thread only).
+    pub fn facts(&self) -> crate::perf::AudioFacts {
         let now = mono_now_ns();
         let written = self.stream.frames_written();
         let latency_ms = self.stream.timestamp(Clockid::Monotonic).ok().map(|ts| {
@@ -221,7 +226,7 @@ impl AudioOut {
             sfx_dropped: self.queue.dropped(),
             voice_drops: self.queue.voice_drops(),
             latency_ms,
-            anchor_age_ms: anchor_ns.map(|ns| (now - ns) as f32 / 1e6),
+            anchor_age_ms: self.clock.get().sample_age_ns(now).map(|age| age as f32 / 1e6),
             callback: self.shared.callback.take(),
         }
     }

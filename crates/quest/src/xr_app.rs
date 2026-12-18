@@ -488,7 +488,7 @@ unsafe fn run_vulkan(
         let off = xr_to_mono.unwrap_or(0);
         let now_ns = audio_out::mono_now_ns();
         let clock = match &audio {
-            Some(a) => a.anchor(),
+            Some(a) => a.anchor(now_ns),
             None => fake.anchor(),
         };
 
@@ -689,7 +689,7 @@ unsafe fn run_vulkan(
         if perf_at.elapsed() >= Duration::from_secs(1) {
             // One line per second (GAME_DESIGN §10); also feeds the HUD panel.
             perf_at = Instant::now();
-            let facts: Option<AudioFacts> = audio.as_ref().map(|a| a.facts(clock.map(|(anc, _)| anc.ns)));
+            let facts: Option<AudioFacts> = audio.as_ref().map(|a| a.facts());
             log::info!("{}", game.perf.tick(facts).log_line());
         }
         if stats_at.elapsed() >= STATS_EVERY {

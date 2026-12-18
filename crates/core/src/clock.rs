@@ -119,6 +119,7 @@ pub struct ClockFilter {
     /// Correction added to the nominal-slope prediction, ns.
     corr_ns: f64,
     last_frame: i64,
+    last_ns: i64,
     outliers: u32,
     pub gain: f64,
     pub max_slew_ns: f64,
@@ -144,6 +145,7 @@ impl Default for ClockFilter {
             base_ns: 0,
             corr_ns: 0.0,
             last_frame: 0,
+            last_ns: 0,
             outliers: 0,
             gain: 0.04,
             max_slew_ns: 150_000.0,
@@ -172,6 +174,7 @@ impl ClockFilter {
             base_ns: ns,
             corr_ns: 0.0,
             last_frame: frame,
+            last_ns: ns,
             outliers: 0,
             resets: self.resets + 1,
             max_residual_ns: 0,
@@ -203,9 +206,16 @@ impl ClockFilter {
         }
         self.outliers = 0;
         self.last_frame = frame;
+        self.last_ns = ns;
         self.max_residual_ns = self.max_residual_ns.max(residual_ns.abs());
         self.corr_ns += (residual * self.gain).clamp(-self.max_slew_ns, self.max_slew_ns);
         ClockUpdate::Ok { residual_ns }
+    }
+
+    /// Age of the last accepted presentation sample. The anchor itself
+    /// stays based at the seed frame to preserve exact rounding.
+    pub fn sample_age_ns(&self, now_ns: i64) -> Option<i64> {
+        self.seeded.then(|| now_ns.saturating_sub(self.last_ns))
     }
 
     /// The smoothed mapping as an [`Anchor`] with song origin `origin`, or
@@ -283,6 +293,21 @@ mod tests {
     fn err_ns(fl: &ClockFilter, f: i64, ppm: f64) -> i64 {
         let a = fl.anchor(0).unwrap();
         a.ns_for_song_frame(f) - true_ns(f, ppm)
+    }
+
+    #[test]
+    fn only_accepted_frames_refresh_sample_age() {
+        let mut fl = ClockFilter::default();
+        assert_eq!(fl.sample_age_ns(T0), None);
+        fl.update(1, RATE, 0, T0);
+        let t = T0 + 1_000_000_000;
+        fl.update(1, RATE, i64::from(RATE), t);
+        assert_eq!(fl.sample_age_ns(t + 123), Some(123));
+        assert_eq!(fl.update(1, RATE, i64::from(RATE), t + 200_000_000), ClockUpdate::Stale);
+        assert!(matches!(fl.update(1, RATE, i64::from(RATE) + 1, t + 200_000_000), ClockUpdate::Outlier { .. }));
+        assert_eq!(fl.sample_age_ns(t + 200_000_000), Some(200_000_000));
+        fl.update(2, RATE, 0, t + 200_000_000);
+        assert_eq!(fl.sample_age_ns(t + 200_000_000), Some(0));
     }
 
     #[test]
