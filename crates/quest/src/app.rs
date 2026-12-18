@@ -17,6 +17,7 @@ use pulsefire_audio::SfxCmd;
 use pulsefire_core::chart::{Difficulty, Hand};
 use pulsefire_core::clock::Anchor;
 use pulsefire_core::geom::{Ray, Vec3};
+use pulsefire_game::calib::{CalCommand, Stimulus};
 use pulsefire_game::{Command, Feedback, FrontEnd, Key, MenuInput, Profile, Quad, RunResult, Screen};
 
 use crate::game::{self, Cue, HandPose, Play, Scene};
@@ -88,6 +89,8 @@ pub struct App {
     rate: u32,
     run: Option<Running>,
     preview: Option<(u32, Arc<Prepared>)>,
+    cal_gen: Option<u32>,
+    cal_keep: Vec<Arc<[pulsefire_audio::mixer::FrameEvent]>>,
     cmds: Vec<Command>,
     cues: Vec<Cue>,
     quads: Vec<Quad>,
@@ -97,9 +100,10 @@ impl App {
     pub fn new(profile: Profile, rate: u32) -> App {
         let fe = FrontEnd::new(profile, pulsefire_game::catalogue::songs());
         let mut fe = fe;
+        fe.set_calibration_enabled(true, rate);
         fe.set_visible_settings(&[Key::InputOffset, Key::VisualOffset, Key::Haptics, Key::MusicVolume, Key::SfxVolume, Key::HitSounds]);
         let bank = SongBank::spawn(rate, fe.selected_song());
-        App { fe, bank, rate, run: None, preview: None, cmds: Vec::new(), cues: Vec::new(), quads: Vec::new() }
+        App { fe, bank, rate, run: None, preview: None, cal_gen: None, cal_keep: Vec::new(), cmds: Vec::new(), cues: Vec::new(), quads: Vec::new() }
     }
 
     pub fn screen(&self) -> Screen {
@@ -135,6 +139,21 @@ impl App {
         self.bank.poll();
         if input.menu && self.fe.screen() == Screen::Playing {
             self.pause(host);
+        }
+
+        // Calibration: clock frames every frame, taps without input offset.
+        if self.fe.screen() == Screen::Calibrate {
+            let anc = input.clock.filter(|(_, g)| Some(*g) == self.cal_gen).map(|(a, _)| a);
+            let now = anc.map(|a| a.song_frame(input.now_ns));
+            let display = anc.map(|a| a.song_frame(input.display_ns));
+            self.fe.calibration_frame(now, display, &mut self.cmds);
+            if let (Some(a), true) = (anc, self.fe.calibration_running()) {
+                for s in input.shots {
+                    if self.fe.calibration_tap(a.song_frame(s.mono_ns)) {
+                        self.cues.push(Cue::Haptic { hand: s.hand, amplitude: 0.3, ms: 10 });
+                    }
+                }
+            }
         }
 
         // Menus.
@@ -333,9 +352,22 @@ impl App {
                     self.cues.push(Cue::Haptic { hand: h as usize, amplitude: amp, ms });
                 }
             }
-            // Calibration stays hidden until the host calls
-            // `FrontEnd::set_calibration_enabled` and drives these.
-            Command::Calibration(_) => {}
+            Command::Calibration(CalCommand::Start { stimulus, first, period, count }) => {
+                // Song frame 0 = first rendered sample. Flash steps need only the clock.
+                let events: Arc<[pulsefire_audio::mixer::FrameEvent]> = match stimulus {
+                    Stimulus::Click => pulsefire_audio::song::click_track(first, period, count, 4).into(),
+                    _ => Vec::new().into(),
+                };
+                // Keep every calibration schedule alive: the callback must never free one.
+                self.cal_keep.push(events.clone());
+                self.preview = None;
+                self.cal_gen = Some(host.post(Request { events: Some(events), start: 0, playing: true, loop_from: None }));
+                host.lowpass(20_000.0, 50.0);
+            }
+            Command::Calibration(CalCommand::Stop) => {
+                self.cal_gen = None;
+                host.post(Request { events: None, start: 0, playing: false, loop_from: None });
+            }
         }
     }
 }
