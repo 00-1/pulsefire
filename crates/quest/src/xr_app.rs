@@ -35,6 +35,16 @@ struct Swapchain {
     buffers: Vec<(vk::Framebuffer, vk::ImageView)>,
 }
 
+// Declared after the swapchain slot so early returns drain submitted work
+// before OpenXR releases the images. Never wait on an unsubmitted fence.
+struct DrainQueue<'a>(&'a ash::Device);
+
+impl Drop for DrainQueue<'_> {
+    fn drop(&mut self) {
+        unsafe { let _ = self.0.device_wait_idle(); }
+    }
+}
+
 struct Hands {
     set: xr::ActionSet,
     trigger: xr::Action<bool>,
@@ -245,6 +255,7 @@ unsafe fn run_vulkan(
         .collect();
 
     let mut swapchain: Option<Swapchain> = None;
+    let drain = DrainQueue(&device);
     let mut events = xr::EventDataBuffer::new();
     let mut running = false;
     let mut focused = false;
@@ -364,6 +375,16 @@ unsafe fn run_vulkan(
         let flash_age = last_flash.map(|e| (t_display - e) as f64 / 1e9);
         let colour = pulse::clear_colour(phase, 60e9 / BPM, flash_age);
 
+        // Validate before taking an image or unsignalling a frame fence.
+        let (flags, views) = session
+            .locate_views(VIEW_TYPE, fs.predicted_display_time, &stage)
+            .map_err(xe("locate views"))?;
+        let required = xr::ViewStateFlags::ORIENTATION_VALID | xr::ViewStateFlags::POSITION_VALID;
+        if views.len() != VIEW_COUNT as usize || !flags.contains(required) {
+            frame_stream.end(fs.predicted_display_time, blend, &[]).map_err(xe("end untracked frame"))?;
+            continue;
+        }
+
         let image = sc.handle.acquire_image().map_err(xe("acquire image"))? as usize;
         device.wait_for_fences(&[fences[frame]], true, u64::MAX).map_err(xe("fence wait"))?;
         device.reset_fences(&[fences[frame]]).map_err(xe("fence reset"))?;
@@ -383,10 +404,6 @@ unsafe fn run_vulkan(
         device.cmd_end_render_pass(cmd);
         device.end_command_buffer(cmd).map_err(xe("end cmd"))?;
 
-        // Views are located as late as possible, just before submit.
-        let (_, views) = session
-            .locate_views(VIEW_TYPE, fs.predicted_display_time, &stage)
-            .map_err(xe("locate views"))?;
         sc.handle.wait_image(xr::Duration::INFINITE).map_err(xe("wait image"))?;
         device
             .queue_submit(queue, &[vk::SubmitInfo::default().command_buffers(&[cmd])], fences[frame])
@@ -414,10 +431,8 @@ unsafe fn run_vulkan(
         frame = (frame + 1) % PIPELINE_DEPTH;
     }
 
-    // Teardown: XR handles first, then drain the GPU, then Vulkan objects.
-    let _ = device.device_wait_idle();
+    drop(drain);
     drop((session, frame_wait, frame_stream, stage, hands));
-    let _ = device.wait_for_fences(&fences, true, u64::MAX);
     for f in fences {
         device.destroy_fence(f, None);
     }
