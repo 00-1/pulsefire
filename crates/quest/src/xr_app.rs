@@ -22,7 +22,7 @@ use crate::render::{Renderer, Targets};
 use crate::transport::Request;
 use crate::transport::FakeClock;
 use pulsefire_game::Profile;
-use crate::trigger::{Sample, Trigger};
+use crate::trigger::{FireMode, Sample, Trigger};
 use crate::perf::AudioFacts;
 use crate::foveation;
 use crate::lifecycle::{FrameCall, Lifecycle, RecentreGate, SessionAction, XrState};
@@ -149,6 +149,8 @@ impl Drop for ReopenWorker {
 struct Hands {
     set: xr::ActionSet,
     trigger: xr::Action<bool>,
+    /// Grip (squeeze), firing when SETTINGS > FIRE says so.
+    squeeze: xr::Action<bool>,
     haptic: xr::Action<xr::Haptic>,
     aim: xr::Action<xr::Posef>,
     aim_spaces: Vec<xr::Space>,
@@ -159,6 +161,8 @@ struct Hands {
     paths: [xr::Path; 2],
     /// Require a release before a press counts after focus is regained.
     gates: [Trigger; 2],
+    /// Fire mode the gates were last fed with; a change resets them.
+    fire: FireMode,
 }
 
 pub fn run(app: AndroidApp) -> Res<()> {
@@ -668,17 +672,29 @@ unsafe fn run_vulkan(
         if lc.take_gate_reset() {
             hands.gates = Default::default();
         }
+        let fire = FireMode::from_setting(game.fe.profile.settings.get(Key::FireButton));
+        if fire != hands.fire {
+            // A button held across the switch must be released first.
+            hands.gates = Default::default();
+            hands.fire = fire;
+        }
         if lc.input_live() {
             session.sync_actions(&[(&hands.set).into()]).map_err(xe("sync actions"))?;
             let synced_ns = audio_out::mono_now_ns();
             for h in 0..2 {
-                let st = hands.trigger.state(&session, hands.paths[h]).map_err(xe("trigger state"))?;
-                held[h] = st.is_active && st.current_state;
-                let e = hands.gates[h].sync_edges(st.is_active.then_some(Sample {
-                    down: st.current_state,
-                    changed: st.changed_since_last_sync,
-                    last_change_time: st.last_change_time.as_nanos(),
-                }));
+                let read = |a: &xr::Action<bool>| -> Res<Option<Sample>> {
+                    let st = a.state(&session, hands.paths[h]).map_err(xe("fire state"))?;
+                    Ok(st.is_active.then_some(Sample {
+                        down: st.current_state,
+                        changed: st.changed_since_last_sync,
+                        last_change_time: st.last_change_time.as_nanos(),
+                    }))
+                };
+                let grip = if fire == FireMode::Trigger { None } else { read(&hands.squeeze)? };
+                let trig = if fire == FireMode::Grip { None } else { read(&hands.trigger)? };
+                let sample = fire.sample(trig, grip, hands.gates[h].down());
+                held[h] = sample.is_some_and(|s| s.down);
+                let e = hands.gates[h].sync_edges(sample);
                 edges[h] = e.press;
                 if let (Some(edge), Some(o)) = (e.press, xr_to_mono) {
                     game.perf.edge_sync(edge + o, synced_ns);
@@ -1047,6 +1063,7 @@ fn make_hands(instance: &xr::Instance, session: &xr::Session<xr::Vulkan>) -> Res
     let paths = [p("/user/hand/left")?, p("/user/hand/right")?];
     let set = instance.create_action_set("gameplay", "Gameplay", 0).map_err(xe("action set"))?;
     let trigger = set.create_action::<bool>("fire", "Fire", &paths).map_err(xe("fire action"))?;
+    let squeeze = set.create_action::<bool>("squeeze", "Grip fire", &paths).map_err(xe("squeeze action"))?;
     let haptic = set.create_action::<xr::Haptic>("buzz", "Buzz", &paths).map_err(xe("haptic action"))?;
     let aim = set.create_action::<xr::Posef>("aim", "Aim", &paths).map_err(xe("aim action"))?;
     let menu = set.create_action::<bool>("menu", "Menu", &paths).map_err(xe("menu action"))?;
@@ -1060,6 +1077,8 @@ fn make_hands(instance: &xr::Instance, session: &xr::Session<xr::Vulkan>) -> Res
             &[
                 xr::Binding::new(&trigger, p("/user/hand/left/input/trigger/value")?),
                 xr::Binding::new(&trigger, p("/user/hand/right/input/trigger/value")?),
+                xr::Binding::new(&squeeze, p("/user/hand/left/input/squeeze/value")?),
+                xr::Binding::new(&squeeze, p("/user/hand/right/input/squeeze/value")?),
                 xr::Binding::new(&haptic, p("/user/hand/left/output/haptic")?),
                 xr::Binding::new(&haptic, p("/user/hand/right/output/haptic")?),
                 xr::Binding::new(&aim, p("/user/hand/left/input/aim/pose")?),
@@ -1095,7 +1114,7 @@ fn make_hands(instance: &xr::Instance, session: &xr::Session<xr::Vulkan>) -> Res
         .iter()
         .map(|&path| aim.create_space(session, path, xr::Posef::IDENTITY).map_err(xe("aim space")))
         .collect::<Res<Vec<_>>>()?;
-    Ok(Hands { set, trigger, haptic, aim, aim_spaces, menu, confirm, back, stick, paths, gates: Default::default() })
+    Ok(Hands { set, trigger, squeeze, haptic, aim, aim_spaces, menu, confirm, back, stick, paths, gates: Default::default(), fire: FireMode::Trigger })
 }
 
 /// Ask for sustained-high CPU and GPU clocks (XR_EXT_performance_settings):

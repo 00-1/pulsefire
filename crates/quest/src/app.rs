@@ -85,14 +85,15 @@ enum StartFacing {
 }
 
 /// Settings rows the Quest host applies, in screen order: page 1 is play
-/// (timing, hand, speed, comfort, haptics, display), page 2 is look and
-/// sound (`menu::SETTINGS_ROWS` = 9 per page). AIM ASSIST sits with HAND
-/// COLOURS (accessibility); page 3 holds FLOOR GRID, RECENTRE ON START and
-/// the PERFORMANCE HUD.
-pub const VISIBLE_SETTINGS: [Key; 21] = [
+/// (timing, hand, fire button, speed, comfort, haptics), page 2 is display,
+/// look and sound (`menu::SETTINGS_ROWS` = 9 per page). AIM ASSIST sits with
+/// HAND COLOURS (accessibility); page 3 holds the volumes, FLOOR GRID,
+/// RECENTRE ON START and the PERFORMANCE HUD.
+pub const VISIBLE_SETTINGS: [Key; 22] = [
     Key::InputOffset,
     Key::VisualOffset,
     Key::DominantHand,
+    Key::FireButton,
     Key::ApproachSpeed,
     Key::ShowMs,
     Key::Seated,
@@ -2393,6 +2394,8 @@ mod tests {
         rig.press(Act::Toggle(Key::ReduceMotion));
         rig.press(Act::Toggle(Key::Assist));
         rig.press(Act::Dec(Key::Brightness));
+        rig.press(Act::Inc(Key::FireButton));
+        assert_eq!(rig.app.fe.profile.settings.get(Key::FireButton), 1, "FIRE row steps to GRIP");
         let s = &rig.app.fe.profile.settings;
         assert_eq!((s.get(Key::ApproachSpeed), s.flag(Key::Seated), s.get(Key::Brightness)), (110, true, 90));
         // Tracer colour 1 is locked at 0 stars: hand colours stay.
