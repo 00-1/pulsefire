@@ -292,3 +292,12 @@
   - FIRE = GRIP falls back to the trigger when the controller profile has no squeeze (khr/simple_controller). Before, GRIP there meant no shots and no menu clicks, so the setting could not be switched back.
   - An unresolved v4 replay header now defaults to `RULES_LEGACY_MAX` (2), not `RULES` (3). This is latent: every caller resolves first.
   - **Untested on a headset:** see the recentre-on-start owner check in TASKS.
+- 2026-12-18 · Claude worker 3: [latency path review](docs/reviews/claude-w3-20261218-1630.md), a GDD gap audit and GDD §8 feedback rules. **Verified in CI** ([Android at 819efed](https://github.com/00-1/pulsefire/actions/runs/50340203003): host tests, bot gate, screenshots, APK; [workspace at b2eb6a7](https://github.com/00-1/pulsefire/actions/runs/50339434041)):
+  - **Latency review (read only).** The click, haptic, hit sound and flash all fire in the first frame that sees the trigger edge. SFX start at sample 0 of the next callback, and judgement uses edge times. No avoidable delay was found. Only `edge->sync` (≤1 frame, inherent to one `xrSyncActions` per frame) remains; on-device numbers decide whether anything more is worth doing.
+  - **SFX voice priority and ducking.** When all 16 SFX voices are busy, a feedback sound takes the oldest cosmetic voice instead of being dropped. A combo accent on the same tick as a hit plays 6 dB down. Tests: `full_voices_drop_cosmetic_sounds_before_hits`, `combo_accent_ducks_under_a_hit_on_the_same_tick`.
+  - **Hit visuals per grade.** Hits throw 24/16/8 shards. Perfect, Great and Good get a flash ring, a ring and a dim ring, each under 40% brightness. Mines have no timing ring.
+  - **Holds.** The beam flashes on each tick, and the holding hand's sight is drawn locked onto the cursor.
+  - **Results.** Unlocks are packed into 3 rows, and any overflow shows as `+N`.
+  - **SEATED MODE.** Switching it on recentres forward, but never during a run.
+  - The remaining GDD gaps are listed in TASKS: §8 high-pass/tail trim/8 voices, the salience-3 arena pulse, target glow curve, approach arc, §10 debug modes.
+  - **Untested on a headset:** how all of this looks and sounds. See the worker 3 §8 owner check in TASKS.
