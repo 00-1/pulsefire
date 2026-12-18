@@ -175,12 +175,15 @@ impl AudioOut {
         let pick = clock.update(now_ns, ts, self.shared.stamp.read());
         self.clock.set(clock);
         if clock.source() != before {
+            // `jump`: the song clock's step at this switch (new anchor minus
+            // old at the same instant; + = ahead). Known once both sources anchored.
             log::warn!(
-                "audio clock source {:?} -> {:?} (latency {:.1} ms, ts age max {:.0} ms)",
+                "audio clock source {:?} -> {:?} (latency {:.1} ms, ts age max {:.0} ms, jump {})",
                 before,
                 clock.source(),
                 clock.latency_ns() / 1e6,
-                clock.max_ts_age_ns as f64 / 1e6
+                clock.max_ts_age_ns as f64 / 1e6,
+                clock.last_jump_ns.map(|j| format!("{:+.2} ms", j as f64 / 1e6)).unwrap_or_else(|| "n/a".into())
             );
         }
         let pick = pick?;
@@ -226,7 +229,7 @@ impl AudioOut {
         let src = self.clock.get();
         let clock = src.ts;
         format!(
-            "audio state {:?} {:?} xruns {} buffer {} sfx dropped {} output latency ~{} | clock resid max {:.2}ms resets {} rejected {} stale {} | src {} switches {} ts age max {:.0}ms cb lat {:.1}ms",
+            "audio state {:?} {:?} xruns {} buffer {} sfx dropped {} output latency ~{} | clock resid max {:.2}ms resets {} rejected {} stale {} | src {} switches {} ts age max {:.0}ms cb lat {:.1}ms jump max {:.2}ms split max {:.2}ms",
             self.stream.state(),
             self.stream.sharing_mode(),
             self.stream.x_run_count(),
@@ -241,6 +244,8 @@ impl AudioOut {
             src.switches,
             src.max_ts_age_ns as f64 / 1e6,
             src.latency_ns() / 1e6,
+            src.max_jump_ns as f64 / 1e6,
+            src.max_split_ns as f64 / 1e6,
         )
     }
 

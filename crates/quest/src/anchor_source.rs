@@ -121,6 +121,18 @@ pub struct AnchorSource {
     pub switches: u32,
     /// Oldest timestamp sample age seen while timestamps were in use, ns.
     pub max_ts_age_ns: i64,
+    /// The source and anchor of the latest pick (switch jumps).
+    last: Option<(Source, Anchor)>,
+    /// Song-clock step at the latest source switch: the new anchor's frame
+    /// minus the old one's at the same `now_ns`, in ns (positive = the
+    /// clock jumped ahead). None until a switch with both anchors.
+    pub last_jump_ns: Option<i64>,
+    /// Largest |jump| over all switches since the stream opened, ns.
+    pub max_jump_ns: i64,
+    /// Largest |callback clock - timestamp clock| at the same `now_ns`
+    /// while both are good and the latency is learned, ns: the jump a
+    /// switch would cause right now, measured without one happening.
+    pub max_split_ns: i64,
 }
 
 impl AnchorSource {
@@ -142,6 +154,10 @@ impl AnchorSource {
             good_run: 0,
             switches: 0,
             max_ts_age_ns: 0,
+            last: None,
+            last_jump_ns: None,
+            max_jump_ns: 0,
+            max_split_ns: 0,
         }
     }
 
@@ -162,6 +178,32 @@ impl AnchorSource {
     /// Feed this frame's raw timestamp (None if the query failed or the
     /// position is not positive yet) and the newest callback stamp.
     pub fn update(&mut self, now_ns: i64, ts: Option<Stamp>, cb: Option<Stamp>) -> Option<Pick> {
+        let pick = self.pick(now_ns, ts, cb);
+        if let Some(p) = pick {
+            if let Some((_, old)) = self.last.filter(|(src, _)| *src != p.source) {
+                let jump = self.frames_ns(p.anchor.song_frame(now_ns) - old.song_frame(now_ns));
+                self.last_jump_ns = Some(jump);
+                self.max_jump_ns = self.max_jump_ns.max(jump.abs());
+            }
+            self.last = Some((p.source, p.anchor));
+        }
+        pick
+    }
+
+    fn frames_ns(&self, frames: i64) -> i64 {
+        (i128::from(frames) * 1_000_000_000 / i128::from(self.rate.max(1))) as i64
+    }
+
+    /// The callback clock (shifted by the learned latency) minus the
+    /// timestamp clock at `now_ns`, ns; None unless both have anchors.
+    pub fn split_ns(&self, now_ns: i64) -> Option<i64> {
+        let t = self.ts.anchor(0)?;
+        let mut c = self.cb.anchor(0)?;
+        c.ns += self.lat_ns.round() as i64;
+        Some(self.frames_ns(c.song_frame(now_ns) - t.song_frame(now_ns)))
+    }
+
+    fn pick(&mut self, now_ns: i64, ts: Option<Stamp>, cb: Option<Stamp>) -> Option<Pick> {
         let mut fresh_sample = false;
         if let Some(s) = ts.filter(|s| s.frame > 0) {
             let u = self.ts.update(self.epoch, self.rate, s.frame, s.ns);
@@ -178,6 +220,11 @@ impl AnchorSource {
         };
         if ts_ok && cb_ok && fresh_sample {
             self.learn();
+        }
+        if ts_ok && cb_ok && self.learned {
+            if let Some(d) = self.split_ns(now_ns) {
+                self.max_split_ns = self.max_split_ns.max(d.abs());
+            }
         }
 
         if self.using_cb {
@@ -325,6 +372,10 @@ mod tests {
         }
         let learned = sim.src.latency_ns();
         assert!((learned - LAT_NS as f64).abs() < 1_000_000.0, "latency learned: {learned}");
+        // Both clocks good: the split (the jump a switch would cause now) is measured.
+        assert!(sim.src.max_split_ns < 1_000_000, "split {} ns", sim.src.max_split_ns);
+        assert_eq!(sim.src.split_ns(sim.t).map(|d| d.abs() < 1_000_000), Some(true));
+        assert_eq!(sim.src.last_jump_ns, None, "no switch yet");
         let frozen = sim.true_ts();
         let mut missing_ms = 0.0;
         let mut first_cb = None;
@@ -347,6 +398,39 @@ mod tests {
         assert!((song_frame(&p, ns) - sim.truth_at(ns)).abs() < 96);
         assert!(p.presented > frozen.frame);
         assert_eq!(sim.src.switches, 1);
+        // The switch's own jump (old anchor vs new at the same instant) is recorded.
+        let j = sim.src.last_jump_ns.expect("switch jump recorded");
+        assert!(j.abs() < 1_000_000, "jump {j} ns");
+        assert_eq!(sim.src.max_jump_ns, j.abs());
+    }
+
+    /// An unlearned callback latency (the buffer-size default, 4 ms here,
+    /// against 23 ms on the device): the split shows the 19 ms error while
+    /// both clocks run, before learning settles it.
+    #[test]
+    fn split_and_jump_report_a_latency_error() {
+        let mut sim = Sim::new(BURST as i32);
+        for _ in 0..30 {
+            let cb = sim.run();
+            sim.src.update(sim.t, None, Some(cb));
+        }
+        assert_eq!(sim.src.source(), Source::Callback);
+        let err = LAT_NS - Sim::ns_per(2 * BURST);
+        // The callback clock runs `err` ahead of the timestamp clock.
+        let cb = sim.run();
+        let ts = sim.true_ts();
+        sim.src.ts.update(7, RATE, ts.frame, ts.ns);
+        sim.src.cb.update(7, RATE, cb.frame, cb.ns);
+        let d = sim.src.split_ns(sim.t).unwrap();
+        assert!((d - err).abs() < 2_500_000, "split {d} ns, latency error {err} ns");
+        // Back on timestamps (latency learned on the way): a small jump.
+        for _ in 0..5 {
+            let cb = sim.run();
+            sim.src.update(sim.t, Some(sim.true_ts()), Some(cb));
+        }
+        assert_eq!(sim.src.source(), Source::Timestamp);
+        let j = sim.src.last_jump_ns.expect("return switch");
+        assert!(j.abs() < 2_500_000, "jump {j} ns");
     }
 
     /// Timestamps that never arrive (position stays 0 or the query fails)
