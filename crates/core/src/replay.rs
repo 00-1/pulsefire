@@ -873,8 +873,7 @@ mod tests {
         let (_, out2) = nosync.play_back(&c).unwrap();
         assert_ne!(out2, live);
         // Version 2 files cannot hold a sync record.
-        let mut v2 = rec.to_bytes();
-        v2[4..6].copy_from_slice(&2u16.to_le_bytes());
+        let mut v2 = without_rules(&rec.to_bytes(), 2);
         v2.truncate(v2.len() - 4);
         assert_eq!(Replay::from_bytes(&v2).unwrap_err(), ReplayError::BadRecord(1));
     }
