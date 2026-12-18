@@ -23,7 +23,7 @@ pub enum MeshId {
     Sky = 4,
     /// Additive soft disc in the XY plane, radius 1 (halos, flashes, stars).
     Glow = 5,
-    /// Additive soft strip, x in -1..1 (fades to the sides), z length 1.
+    /// Additive soft strip, x in -1..1 (fades to the sides and ends), z length 1.
     Beam = 6,
 }
 
@@ -31,6 +31,9 @@ pub const MESH_COUNT: usize = 7;
 
 /// Corners of the [`MeshId::Glow`] disc; the falloff ends inside its edges.
 const GLOW_SIDES: usize = 12;
+
+/// [`MeshId::Beam`] z where its ends start to fade.
+const STRIP_FADE: f32 = 0.44;
 
 /// `MeshId::Ring` inner radius (outer radius 1).
 pub const RING_INNER: f32 = 0.86;
@@ -62,7 +65,8 @@ impl MeshSet {
         for (id, tris) in [(MeshId::Sky, gem()), (MeshId::Glow, disc(GLOW_SIDES)), (MeshId::Beam, strip())] {
             let first = vertices.len() as u32;
             for p in tris.into_iter().flatten() {
-                let nrm = if id == MeshId::Beam { [p[0], 0.0, 0.0] } else { p };
+                let end = if p[2].abs() > STRIP_FADE { 1.0 } else { 0.0 };
+                let nrm = if id == MeshId::Beam { [p[0], end, 0.0] } else { p };
                 vertices.push(Vertex { pos: p, nrm });
             }
             ranges[id as usize] = (first, vertices.len() as u32 - first);
@@ -152,7 +156,8 @@ fn disc(sides: usize) -> Vec<Tri> {
 }
 
 fn strip() -> Vec<Tri> {
-    quad([-1.0, 0.0, 0.5], [1.0, 0.0, 0.5], [1.0, 0.0, -0.5], [-1.0, 0.0, -0.5]).to_vec()
+    // Three spans: the outer two fade the ends (see the falloff below).
+    [0.5, STRIP_FADE, -STRIP_FADE, -0.5].windows(2).flat_map(|z| quad([-1.0, 0.0, z[0]], [1.0, 0.0, z[0]], [1.0, 0.0, z[1]], [-1.0, 0.0, z[1]])).collect()
 }
 
 fn spike() -> Vec<Tri> {
@@ -193,6 +198,6 @@ mod tests {
         let flat = (std::f32::consts::PI / GLOW_SIDES as f32).cos();
         assert!(flat * flat > 0.93);
         let (first, n) = m.ranges[MeshId::Beam as usize];
-        assert!(m.vertices[first as usize..(first + n) as usize].iter().all(|v| v.nrm[0].abs() == 1.0 && v.nrm[1] == 0.0));
+        assert!(m.vertices[first as usize..(first + n) as usize].iter().all(|v| v.nrm[0].abs() == 1.0 && (v.nrm[1] == 1.0) == (v.pos[2].abs() == 0.5)));
     }
 }

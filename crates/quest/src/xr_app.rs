@@ -551,6 +551,10 @@ unsafe fn run_vulkan(
     let mut meta: Option<MetaMetrics> = None;
     let mut hands = hands;
     // Experiment, off by default: the poll thread owns input when it runs.
+    // `adb shell setprop debug.pulsefire.glow off` (then restart) skips the
+    // sky and glow passes, to read their GPU cost from the `perf` line.
+    let soft = debug_property(c"debug.pulsefire.glow") != b"off";
+    log::info!("sky and glow passes: {soft}");
     let poll_ms = input_poll::period_ms(&debug_property(c"debug.pulsefire.input"));
     let mut poller: Option<InputPoller> = None;
     // Hands whose shot this frame already clicked on the poll thread.
@@ -1034,6 +1038,7 @@ unsafe fn run_vulkan(
             device.cmd_write_timestamp(cmd, vk::PipelineStageFlags::TOP_OF_PIPE, qp, q0);
         }
         let view_proj = [eye_matrix(&views[0]), eye_matrix(&views[1])];
+        renderer.soft = soft;
         renderer.record(cmd, frame, &sc.targets, image, &scene, &view_proj, CLEAR);
         if let Some(qp) = query_pool {
             device.cmd_write_timestamp(cmd, vk::PipelineStageFlags::BOTTOM_OF_PIPE, qp, q0 + 1);

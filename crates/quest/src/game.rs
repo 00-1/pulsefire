@@ -1869,7 +1869,13 @@ fn hud(scene: &mut Scene, s: &ScoreState, base: [f32; 3], scale: f32, pulse: f32
         [0.6, 0.8, 1.0, 0.8]
     };
     number(scene, u64::from(s.combo), 4, [base[0] - 1.1 * k, base[1] - 0.95 * k, base[2]], 0.26 * k * (1.0 + 0.35 * swell), combo_col);
-    number(scene, u64::from(s.multiplier()), 1, [base[0] + 1.1 * k, base[1] - 0.95 * k, base[2]], 0.26 * k, [1.0, 0.6, 0.2, 1.0]);
+    // Multiplier: an x and its digit.
+    let (mult, mc) = ([base[0] + 1.1 * k, base[1] - 0.95 * k, base[2]], [1.0, 0.6, 0.2, 1.0]);
+    number(scene, u64::from(s.multiplier()), 1, mult, 0.26 * k, mc);
+    for a in [0.785, -0.785] {
+        let rot = math::quat_axis_angle([0.0, 0.0, 1.0], a);
+        scene.push(MeshId::Cube, [mult[0] - 0.36 * k, mult[1] - 0.12 * k, mult[2]], [0.27 * k, 0.04 * k, 0.04 * k], rot, mc);
+    }
     // Life bar.
     let w = 3.6 * k;
     let life = (s.health / pulsefire_core::score::HEALTH_MAX).clamp(0.0, 1.0);
@@ -1909,19 +1915,18 @@ fn error_readout(scene: &mut Scene, ms: f32, base: [f32; 3], scale: f32, fade: f
 
 const SEGMENTS: [u8; 10] = [0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F];
 
+/// Seven-segment `n` (at most `digits` low digits) centred on `centre`, `h`
+/// metres half-height.
 fn number(scene: &mut Scene, n: u64, digits: usize, centre: [f32; 3], h: f32, col: [f32; 4]) {
     let w = h * 0.55;
     let t = h * 0.16;
     let pitch = w * 1.6;
-    let x0 = centre[0] + pitch * (digits as f32 - 1.0) / 2.0;
+    // Centred on the digits shown (no leading zeros or placeholders).
+    let shown = (n.checked_ilog10().unwrap_or(0) as usize + 1).min(digits);
+    let x0 = centre[0] + pitch * (shown as f32 - 1.0) / 2.0;
     let mut rest = n;
-    for d in 0..digits {
+    for d in 0..shown {
         let x = x0 - pitch * d as f32;
-        if d > 0 && rest == 0 {
-            // Leading zeros: a dim baseline keeps the width stable.
-            scene.push(MeshId::Cube, [x, centre[1] - h, centre[2]], [w * 0.9, t, t], QUAT_ID, [0.2, 0.25, 0.35, 0.2]);
-            continue;
-        }
         let bits = SEGMENTS[(rest % 10) as usize];
         rest /= 10;
         // Segments a..g: (offset, vertical).
@@ -2499,12 +2504,13 @@ mod tests {
         number(&mut s, 1, 1, [0.0; 3], 1.0, [1.0; 4]);
         assert_eq!(s.len(), 2);
         s.clear();
-        // "0007": three segments for 7 plus three dim leading bars.
+        // No leading zeros; the digits shown are centred.
         number(&mut s, 7, 4, [0.0; 3], 1.0, [1.0; 4]);
-        assert_eq!(s.len(), 3 + 3);
+        assert_eq!(s.len(), 3);
+        assert!(s.lists[MeshId::Cube as usize].iter().any(|i| i.pos[0] == 0.0));
         s.clear();
         number(&mut s, 0, 3, [0.0; 3], 1.0, [1.0; 4]);
-        assert_eq!(s.len(), 6 + 2);
+        assert_eq!(s.len(), 6);
     }
 
     const HOLD_CHART: &str = "pulsefire-chart 1\nsong t\nseed 0x1\ndifficulty normal\nppq 480\ntempo 0 120.0\nhold 960 1 R d2 dur=960 path=d2>f2\ntap 3840 2 any d2\n";

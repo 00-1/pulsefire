@@ -114,6 +114,8 @@ pub struct Renderer {
     ranges: [(u32, u32); MESH_COUNT],
     instances: Vec<Buffer>,
     pub last_instances: usize,
+    /// Draw the sky and glow passes (off: GPU cost comparison on Quest).
+    pub soft: bool,
 }
 
 impl Renderer {
@@ -164,6 +166,7 @@ impl Renderer {
             ranges: meshes.ranges,
             instances: Vec::with_capacity(frames_in_flight),
             last_instances: 0,
+            soft: true,
         };
         r.render_pass = make_render_pass(device, color_format, depth_format, fdm)?;
         r.layout = device
@@ -376,6 +379,9 @@ impl Renderer {
                 continue;
             }
             let pass = pass_of(m);
+            if pass != Pass::Opaque && !self.soft {
+                continue;
+            }
             if bound != Some(pass) {
                 d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, self.pipelines[pass as usize]);
                 bound = Some(pass);
