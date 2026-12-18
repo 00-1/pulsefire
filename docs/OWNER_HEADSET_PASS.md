@@ -14,6 +14,7 @@ Written 2026-12-18 18:00 against main at 8ed8c33. Each block names the TASKS.md 
    gh run download <id> -n pulsefire-quest-apk -D /tmp/pf
    adb install -r /tmp/pf/pulsefire-debug.apk
    ```
+   Builds share one signing key, so this updates in place and keeps your profile. If it says `INSTALL_FAILED_UPDATE_INCOMPATIBLE`, run `adb uninstall uk.home.pulsefire` once (erases scores and calibration) and install again. Note whether the library tile shows the icon (a white gem in a cyan/amber ring), and whether the same picture shows on black while the app loads.
 2. Start one log capture for the whole session and leave it running:
    ```
    adb logcat -c && adb logcat -s pulsefire > pf-session.log

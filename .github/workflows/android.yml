@@ -89,6 +89,31 @@ jobs:
           mkdir -p ../../symbols && cp "$SO" ../../symbols/libpulsefire.so
           "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin/llvm-strip --strip-debug "$SO"
           ls -la ../../android/app/src/main/jniLibs/arm64-v8a ../../symbols
+      # One debug key for every build, so `adb install -r` keeps the profile.
+      # The repo secret wins; otherwise the key lives in the Actions cache
+      # (a lost cache means one uninstall).
+      - uses: actions/cache@v6
+        with:
+          path: signing/debug.keystore
+          key: debug-keystore-v1
+      - name: Signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.PULSEFIRE_DEBUG_KEYSTORE_B64 }}
+        run: |
+          mkdir -p signing
+          KS="$PWD/signing/debug.keystore"
+          if [ -n "$KEYSTORE_B64" ]; then
+            KS="$RUNNER_TEMP/debug.keystore"
+            printf %s "$KEYSTORE_B64" | base64 -d > "$KS"
+            echo "Signing key: repo secret"
+          elif [ -f "$KS" ]; then
+            echo "Signing key: Actions cache"
+          else
+            keytool -genkeypair -keystore "$KS" -storetype PKCS12 -storepass android -keypass android \
+              -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10950 -dname "CN=Pulsefire Debug"
+            echo "::warning::New debug signing key: uninstall the previous APK before installing this one"
+          fi
+          echo "PULSEFIRE_KEYSTORE=$KS" >> "$GITHUB_ENV"
       - name: Assemble APK
         env:
           PULSEFIRE_VERSION_CODE: ${{ github.run_number }}
@@ -106,6 +131,10 @@ jobs:
           "$AAPT2" dump badging "$APK" | head -20
           "$AAPT2" dump xmltree --file AndroidManifest.xml "$APK" > manifest.txt
           cat manifest.txt
+          "$(dirname "$AAPT2")/apksigner" verify --print-certs "$APK" | grep -i 'SHA-256 digest'
+          grep -q 'com.oculus.ossplash' manifest.txt
+          "$AAPT2" dump badging "$APK" | grep "^application:.*icon='res/"
+          unzip -l "$APK" | grep -q 'assets/vr_splash.png'
           # Exactly one loader and our game library, arm64 only.
           test "$(unzip -l "$APK" | grep -c 'lib/arm64-v8a/libopenxr_loader.so')" = 1
           test "$(unzip -l "$APK" | grep -c 'lib/arm64-v8a/libpulsefire.so')" = 1

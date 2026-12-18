@@ -18,6 +18,17 @@ android {
         ndk { abiFilters += listOf("arm64-v8a") }
     }
 
+    // CI passes one persistent key so a new APK installs over the last one
+    // (each runner's own debug key differs). Local builds use ~/.android.
+    System.getenv("PULSEFIRE_KEYSTORE")?.let { path ->
+        signingConfigs.getByName("debug") {
+            storeFile = file(path)
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+
     buildTypes {
         getByName("debug") {
             isDebuggable = true

@@ -1,0 +1,55 @@
+# Pulsefire
+
+![icon](android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png)
+
+A VR rhythm shooter for Meta Quest 3 and 3S. Native Rust on OpenXR, Vulkan and AAudio. All music and sound is synthesised by the game.
+
+**State:** playable in CI (simulated players clear the charts, the real renderer draws screenshots). Not yet run on a headset. See [STATUS.md](STATUS.md).
+
+## Install
+
+Needs a Quest in developer mode, `adb` and the GitHub CLI.
+
+```
+gh run list -R 00-1/pulsefire -w "Android APK" -L 3
+gh run download <id> -R 00-1/pulsefire -n pulsefire-quest-apk -D pf
+adb install -r pf/pulsefire-debug.apk
+```
+
+It appears in the library under Unknown Sources. First session: CALIBRATE, then TUTORIAL.
+
+**Updating** keeps the profile, as all builds share one debug key. If `adb` reports `INSTALL_FAILED_UPDATE_INCOMPATIBLE`, the installed build has another key: run `adb uninstall uk.home.pulsefire` once (this erases scores and calibration), then install again.
+
+The shared key is kept in the Actions cache, which GitHub may evict. To pin it for good, store a key as a repository secret:
+
+```
+keytool -genkeypair -keystore debug.keystore -storetype PKCS12 -storepass android -keypass android \
+  -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10950 -dname "CN=Pulsefire Debug"
+base64 -w0 debug.keystore | gh secret set PULSEFIRE_DEBUG_KEYSTORE_B64 -R 00-1/pulsefire
+```
+
+This is a debug key for sideloading, not a store release key.
+
+## Controls
+
+| Input | Action |
+| --- | --- |
+| Trigger (or grip, in SETTINGS) | Fire, select |
+| Menu button | Pause |
+| A / X | Confirm |
+| B / Y | Back |
+| Thumbstick | Move focus, adjust |
+
+## Code
+
+| Crate | Contents |
+| --- | --- |
+| `crates/core` | Charts, judging, scoring, clocks, replays |
+| `crates/audio` | Synth, sequencer, songs, auto-charter, mixer |
+| `crates/game` | Menus, profile, progression, tutorial |
+| `crates/quest` | The app: OpenXR, Vulkan, AAudio, gameplay |
+| `crates/sim` | Headless renders and mix reports |
+
+`cargo test` runs the portable crates and `cargo test --manifest-path crates/quest/Cargo.toml` the app's host tests. The APK is built by [the Android workflow](.github/workflows/android.yml). `python3 tools/make_icon.py` redraws the icon and splash.
+
+More: [brief](BRIEF.md), [design](docs/GAME_DESIGN.md), [architecture](docs/ARCHITECTURE.md), [headset test session](docs/OWNER_HEADSET_PASS.md), [tasks](TASKS.md).

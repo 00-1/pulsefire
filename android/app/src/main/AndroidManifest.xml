@@ -22,11 +22,16 @@
 
     <application
         android:label="@string/app_name"
+        android:icon="@mipmap/ic_launcher"
+        android:appCategory="game"
         android:hasCode="false"
         android:allowBackup="false"
         android:extractNativeLibs="false">
 
         <meta-data android:name="com.oculus.supportedDevices" android:value="quest3|quest3s" />
+        <!-- System splash until the first frame: assets/vr_splash.png on black. -->
+        <meta-data android:name="com.oculus.ossplash" android:value="true" />
+        <meta-data android:name="com.oculus.ossplash.background" android:value="black" />
 
         <activity
             android:name="android.app.NativeActivity"
@@ -37,6 +42,8 @@
             android:excludeFromRecents="false"
             android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen"
             android:configChanges="density|keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|uiMode">
+            <!-- The app handles focus loss itself: it pauses and ignores input under an overlay. -->
+            <meta-data android:name="com.oculus.vr.focusaware" android:value="true" />
             <meta-data android:name="android.app.lib_name" android:value="pulsefire" />
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
