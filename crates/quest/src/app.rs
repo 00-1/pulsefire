@@ -45,6 +45,8 @@ const MAX_GAP_POLLS: usize = 64;
 
 struct HoldPoll {
     ns: i64,
+    /// Predicted display time the hand poses were located at.
+    display_ns: i64,
     hands: [HandPose; 2],
     held: [bool; 2],
     releases: [Option<i64>; 2],
@@ -668,6 +670,7 @@ impl App {
                     r.gap.shots.extend(shots.clone());
                     r.gap.polls.push(HoldPoll {
                         ns: input.now_ns,
+                        display_ns: input.display_ns,
                         hands: input.hands,
                         held: input.held,
                         releases: input.releases,
@@ -717,13 +720,16 @@ impl App {
                     // would clamp an earlier release past the new hold head.
                     let corrected = |ns| anc.song_frame(ns) - input_off;
                     let mut first = true;
-                    let mut poll = |ns, held, hands: &[HandPose; 2], releases: [Option<i64>; 2], edges: &[Shot]| {
+                    // Hands are located at the predicted display time, where the
+                    // hold cursor is drawn: aim samples are judged at that frame.
+                    let mut poll = |ns, display_ns, held, hands: &[HandPose; 2], releases: [Option<i64>; 2], edges: &[Shot]| {
                         for s in edges.iter().filter(|s| s.mono_ns > armed) {
                             let hand = if s.hand == 0 { Hand::Left } else { Hand::Right };
                             r.play.shoot(corrected(s.mono_ns), hand, s.pose, input.t, &mut self.cues);
                         }
                         let frame = corrected(ns);
-                        r.play.hold_input(frame, held, hands, releases.map(|edge| edge.map(corrected)));
+                        let aim_frame = anc.song_frame(display_ns) - visual_off;
+                        r.play.hold_input(frame, aim_frame, held, hands, releases.map(|edge| edge.map(corrected)));
                         if first {
                             r.play.update(frame, input.t, &mut self.cues);
                             first = false;
@@ -732,10 +738,10 @@ impl App {
                         }
                     };
                     for p in r.gap.polls.drain(..) {
-                        poll(p.ns, p.held, &p.hands, p.releases, &r.gap.shots[p.shots]);
+                        poll(p.ns, p.display_ns, p.held, &p.hands, p.releases, &r.gap.shots[p.shots]);
                     }
                     r.gap.shots.clear();
-                    poll(input.now_ns, input.held, &input.hands, input.releases, input.shots);
+                    poll(input.now_ns, input.display_ns, input.held, &input.hands, input.releases, input.shots);
                     r.play.record_pose(anc.song_frame(input.display_ns) - visual_off, &input.hands);
                 }
                 for o in r.play.outcomes().iter().filter(|_| r.watch.is_none()) {

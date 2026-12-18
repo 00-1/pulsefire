@@ -521,16 +521,17 @@ impl Play {
         self.pending.push(input);
     }
 
-    /// Per-frame hold input: trigger state, release edges (song frames, when
-    /// the runtime reported one) and current aim of each hand, all sampled at
-    /// song frame `now`. Releases without an edge time are stamped
-    /// `late_grace` before `now`, and aim samples are held back until they
-    /// are `late_grace` old, so neither overtakes a trigger edge still in
-    /// flight. Each aim sample keeps its own frame: the judge compares it
-    /// with the hold cursor where it was drawn when the hand was there (a
-    /// player tracking a fast hold exactly never leaves the tube). Call
-    /// after `shoot` and before `update` each frame.
-    pub fn hold_input(&mut self, now: i64, held: [bool; 2], hands: &[HandPose; 2], releases: [Option<i64>; 2]) {
+    /// Per-frame hold input: trigger state and release edges (song frames,
+    /// when the runtime reported one) polled at song frame `now`, and each
+    /// hand's aim at `aim_frame`, the frame the hold cursor is drawn at for
+    /// the display time the hands were located at. Releases without an edge
+    /// time are stamped `late_grace` before `now`, and aim samples wait until
+    /// `now - late_grace` reaches them, so neither overtakes a trigger edge
+    /// still in flight. Each aim sample keeps its own frame: the judge
+    /// compares it with the cursor as drawn when the hand was there (a player
+    /// tracking a fast hold exactly never leaves the tube). Call after
+    /// `shoot` and before `update` each frame.
+    pub fn hold_input(&mut self, now: i64, aim_frame: i64, held: [bool; 2], hands: &[HandPose; 2], releases: [Option<i64>; 2]) {
         let due = now - self.judge.windows.late_grace;
         for (h, hp) in hands.iter().enumerate() {
             let hand = if h == 0 { Hand::Left } else { Hand::Right };
@@ -553,7 +554,7 @@ impl Play {
                 }
                 None => {
                     if held[h] && active && hp.valid {
-                        self.aims[h].push(now, ray);
+                        self.aims[h].push(aim_frame, ray);
                     }
                     self.aims[h].drain_to(due, hand, &mut self.pending);
                 }
@@ -1628,7 +1629,7 @@ mod tests {
             hands[1] = look(a(p.judge.hold_cursor(&p.judge.holds()[0], f)));
             // Release edges are reported a little before the poll that sees them.
             let edge = (f >= release && f - 533 < release).then_some(release);
-            p.hold_input(f, [false, held], &hands, [None, edge]);
+            p.hold_input(f, f, [false, held], &hands, [None, edge]);
             p.update(f, f as f64 / RATE as f64, &mut cues);
             if (72_000..72_533).contains(&f) {
                 p.build_scene(f, f as f64 / RATE as f64, 0.0, &hands, &mut scene);
@@ -1641,8 +1642,8 @@ mod tests {
 
     /// A fast hold (4 columns = 48 degrees in half a second) tracked exactly
     /// where its cursor is drawn: every aim sample is judged against the
-    /// cursor at its own frame, so the 50 ms input grace never puts the
-    /// ray ~0.6 m behind the cursor at 7 m and breaks the hold.
+    /// cursor at the frame it was drawn for, so neither the 50 ms input grace
+    /// nor the display lead puts the ray ~0.6 m off the cursor at 7 m.
     #[test]
     fn exact_tracking_of_a_fast_hold_never_leaves_the_tube() {
         let src = "pulsefire-chart 1\nsong t\nseed 0x1\ndifficulty normal\nppq 480\ntempo 0 120.0\nhold 960 1 R b2 dur=480 path=b2>f2\ntap 3840 2 any d2\n";
@@ -1654,14 +1655,17 @@ mod tests {
         let look = |c: [f32; 3]| HandPose { pos: origin, rot: math::quat_look([c[0] - origin[0], c[1] - origin[1], c[2] - origin[2]]), valid: true };
         let mut hands = [HandPose::default(); 2];
         let end = p.judge.holds()[0].end;
+        let lead = 1_440;
         let mut f = head - 48_000;
         while f < 200_000 {
             if f >= head && f - 533 < head {
                 p.shoot(head, Hand::Right, look(a(p.judge.position(&p.judge.targets()[0], head))), 0.0, &mut cues);
             }
             let held = f >= head && f < end + 2_000;
-            hands[1] = look(a(p.judge.hold_cursor(&p.judge.holds()[0], f)));
-            p.hold_input(f, [false, held], &hands, [None, None]);
+            // Hands are located for the display 30 ms ahead, where the cursor is drawn.
+            let shown = f + lead;
+            hands[1] = look(a(p.judge.hold_cursor(&p.judge.holds()[0], shown)));
+            p.hold_input(f, shown, [false, held], &hands, [None, None]);
             p.update(f, f as f64 / RATE as f64, &mut cues);
             f += 533;
         }
