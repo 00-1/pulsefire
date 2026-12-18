@@ -193,6 +193,10 @@ static GLOBAL: Counting = Counting;
 /// 90 Hz display frames per second.
 const S: usize = 90;
 const CYCLES: usize = 5;
+/// Allocations allowed in the worst play frame: a `Play` build on start,
+/// restart or section wrap (judge, replay and effect buffers). The chart hash
+/// used to format the whole chart into heap strings there (~700).
+const SPIKE_LIMIT: u64 = 120;
 /// Allowed heap growth between the end of the second cycle and the end of the last.
 const GROWTH_LIMIT: i64 = 256 * 1024;
 
@@ -357,6 +361,8 @@ fn twenty_minute_session_keeps_the_heap_flat() {
     println!("soak: {} ({secs} s), {CYCLES} cycles", d.app.fe.songs[song].id);
 
     let mut live = Vec::new();
+    let mut p99s = Vec::new();
+    let mut worst = 0;
     let mut sim_frames = 0u64;
     for c in 0..cycles {
         let t0 = d.t_ns;
@@ -368,6 +374,8 @@ fn twenty_minute_session_keeps_the_heap_flat() {
         live.push(bytes);
         sim_frames += f.ns.len() as u64;
         let total: u64 = f.allocs.iter().sum();
+        p99s.push(Frames::pct(&f.allocs, 0.99));
+        worst = worst.max(f.allocs.iter().max().copied().unwrap_or(0));
         println!(
             "soak cycle {c}: {:.1} min simulated, heap {:.1} KiB, replays {}; {} play frames: allocs/frame mean {:.1} p50 {} p99 {} max {}, frame us p50 {} p99 {} max {}",
             (d.t_ns - t0) as f64 / 60e9,
@@ -388,6 +396,10 @@ fn twenty_minute_session_keeps_the_heap_flat() {
         return;
     }
     println!("soak: {sim_frames} play frames, {:.1} min simulated in total", (d.t_ns - 1_000_000_000) as f64 / 60e9);
+    // Steady play allocates nothing on the frame thread (an allocator lock
+    // can stall the frame); only the rare Play builds do.
+    assert!(p99s.iter().all(|&p| p == 0), "allocations in steady play: p99 per cycle {p99s:?} (run with PULSEFIRE_ALLOC_SITES=1 for the call sites)");
+    assert!(worst <= SPIKE_LIMIT, "worst play frame made {worst} allocations (limit {SPIKE_LIMIT}; PULSEFIRE_ALLOC_SITES=1 shows the sites)");
     let growth = live[CYCLES - 1] - live[1];
     println!("soak: heap growth after the warm-up cycles {:.1} KiB (limit {} KiB)", growth as f64 / 1024.0, GROWTH_LIMIT / 1024);
     assert!(growth <= GROWTH_LIMIT, "heap grows by {growth} bytes over {} cycles: {live:?}", CYCLES - 2);

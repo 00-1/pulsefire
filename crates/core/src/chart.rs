@@ -34,7 +34,7 @@
 //!   sixteenths), each offset by `dir` cells (column, row; fractions allowed)
 //!   from the previous one.
 
-use crate::sha256::{hex, sha256};
+use crate::sha256::{hex, Sha256};
 use crate::tempo::{TempoChange, TempoError, TempoMap, PPQ};
 use std::fmt::Write as _;
 
@@ -154,11 +154,51 @@ pub fn cell_angles(col: f32, row: f32, seated: bool) -> (f32, f32) {
 }
 
 fn fmt_cell(col: f32, row: f32) -> String {
-    if col.fract() == 0.0 && (0.0..7.0).contains(&col) {
-        format!("{}{}", (b'a' + col as u8) as char, row)
-    } else {
-        // Fractional columns only arise inside bursts and are never written.
-        format!("{col}:{row}")
+    CellText(col, row).to_string()
+}
+
+/// A cell as chart text (`c2`, `d2.5`), without a heap string.
+struct CellText(f32, f32);
+
+impl std::fmt::Display for CellText {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (col, row) = (self.0, self.1);
+        if col.fract() == 0.0 && (0.0..7.0).contains(&col) {
+            write!(f, "{}{}", (b'a' + col as u8) as char, row)
+        } else {
+            // Fractional columns only arise inside bursts and are never written.
+            write!(f, "{col}:{row}")
+        }
+    }
+}
+
+/// A burst direction component with an explicit sign (`+1`, `-0.5`).
+struct Signed(f32);
+
+impl std::fmt::Display for Signed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.0 >= 0.0 {
+            write!(f, "+{}", self.0)
+        } else {
+            write!(f, "{}", self.0)
+        }
+    }
+}
+
+/// A milli value as `format_milli` writes it, without a heap string.
+struct Milli(u32);
+
+impl std::fmt::Display for Milli {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (int, mut frac, mut width) = (self.0 / 1000, self.0 % 1000, 3);
+        if frac == 0 {
+            return write!(f, "{int}.0");
+        }
+        while frac % 10 == 0 {
+            frac /= 10;
+            width -= 1;
+        }
+        write!(f, "{int}.{frac:0width$}")
     }
 }
 
@@ -238,11 +278,7 @@ pub fn parse_milli(s: &str) -> Option<u32> {
 }
 
 pub fn format_milli(v: u32) -> String {
-    if v % 1000 == 0 {
-        format!("{}.0", v / 1000)
-    } else {
-        format!("{}.{:03}", v / 1000, v % 1000).trim_end_matches('0').to_string()
-    }
+    Milli(v).to_string()
 }
 
 fn parse_seed(s: &str) -> Option<u64> {
@@ -462,6 +498,13 @@ impl Chart {
     /// Canonical (normalised) text; `parse(to_text())` round-trips.
     pub fn to_text(&self) -> String {
         let mut s = String::new();
+        self.write_text(&mut s);
+        s
+    }
+
+    /// Writes the canonical text into `s` without heap strings of its own
+    /// (`hash` streams it into SHA-256 on the frame thread).
+    pub fn write_text(&self, s: &mut impl std::fmt::Write) {
         let _ = writeln!(s, "pulsefire-chart {FORMAT_VERSION}");
         let _ = writeln!(s, "song {}", self.song);
         let _ = writeln!(s, "title {}", self.title);
@@ -469,7 +512,7 @@ impl Chart {
         let _ = writeln!(s, "difficulty {}", self.difficulty.name());
         let _ = writeln!(s, "ppq {PPQ}");
         for t in self.tempo.changes() {
-            let _ = writeln!(s, "tempo {} {}", t.tick, format_milli(t.bpm_milli));
+            let _ = writeln!(s, "tempo {} {}", t.tick, Milli(t.bpm_milli));
         }
         let _ = writeln!(s, "meter 0 4/4");
         if let Some(l) = self.lead {
@@ -488,31 +531,33 @@ impl Chart {
                 NoteKind::Right => "R",
                 NoteKind::Mine => "-",
             };
-            let (id, tick, cell) = (n.id, n.tick, n.cell());
+            let (id, tick, cell) = (n.id, n.tick, CellText(f32::from(n.col), n.row));
             let _ = match n.shape {
                 Shape::Tap if n.kind == NoteKind::Mine => writeln!(s, "mine {tick} {id} - {cell}"),
                 Shape::Tap => writeln!(s, "tap {tick} {id} {hand} {cell}"),
-                Shape::Twin { col2, row2 } => writeln!(s, "twin {tick} {id} - {cell},{}", fmt_cell(f32::from(col2), row2)),
+                Shape::Twin { col2, row2 } => writeln!(s, "twin {tick} {id} - {cell},{}", CellText(f32::from(col2), row2)),
                 Shape::Hold { dur, path, len } => {
                     let _ = write!(s, "hold {tick} {id} {hand} {cell} dur={dur}");
                     if len > 1 {
-                        let p: Vec<String> = path[..usize::from(len)].iter().map(|&(c, r)| fmt_cell(c, r)).collect();
-                        let _ = write!(s, " path={}", p.join(">"));
+                        let _ = write!(s, " path=");
+                        for (i, &(c, r)) in path[..usize::from(len)].iter().enumerate() {
+                            let _ = write!(s, "{}{}", if i > 0 { ">" } else { "" }, CellText(c, r));
+                        }
                     }
                     writeln!(s)
                 }
                 Shape::Burst { n: pips, step, dir } => {
-                    let sg = |v: f32| if v >= 0.0 { format!("+{v}") } else { format!("{v}") };
-                    writeln!(s, "burst {tick} {id} {hand} {cell} n={pips} step={step} dir={},{}", sg(dir.0), sg(dir.1))
+                    writeln!(s, "burst {tick} {id} {hand} {cell} n={pips} step={step} dir={},{}", Signed(dir.0), Signed(dir.1))
                 }
             };
         }
-        s
     }
 
     /// SHA-256 of the canonical text; stored with scores and replays.
     pub fn hash(&self) -> [u8; 32] {
-        sha256(self.to_text().as_bytes())
+        let mut h = Sha256::default();
+        self.write_text(&mut h);
+        h.finish()
     }
     pub fn hash_hex(&self) -> String {
         hex(&self.hash())
@@ -586,6 +631,11 @@ mine 2400 4 - d3
         assert!(c.to_text().contains("hold 3840 6 R e3 dur=960 path=e3>f3>f2\n"), "{}", c.to_text());
         assert!(c.to_text().contains("burst 5760 8 any c2 n=4 step=120 dir=+1,-0.25\n"), "{}", c.to_text());
         assert!(c.to_text().contains("twin 2880 5 - b2,f2\n"));
+        // The streamed hash is the hash of the canonical text.
+        assert_eq!(c.hash(), crate::sha256::sha256(c.to_text().as_bytes()));
+        for (v, t) in [(120_000, "120.0"), (116_500, "116.5"), (100_050, "100.05"), (1, "0.001"), (99_999, "99.999")] {
+            assert_eq!(format_milli(v), t);
+        }
     }
 
     #[test]

@@ -433,6 +433,9 @@ pub struct App {
     cmds: Vec<Command>,
     cues: Vec<Cue>,
     quads: Vec<Quad>,
+    /// Scratch label for per-frame in-play text (replay marker, section loop
+    /// counter): its string is reused, so steady play allocates nothing.
+    play_lab: Label,
     /// Frame pacing, latency and judgement-error meter; the host feeds frame
     /// and edge samples and calls `perf.tick` once per second.
     pub perf: Perf,
@@ -473,6 +476,7 @@ impl App {
             cmds: Vec::new(),
             cues: Vec::new(),
             quads: Vec::new(),
+            play_lab: Label { text: String::with_capacity(32), x: 0.0, y: 0.0, px: 0.02, align: Align::Centre, colour: gui::TEXT, scale: 1.0 },
             perf: Perf::default(),
             hud: Vec::new(),
             hud_seq: u32::MAX,
@@ -1034,9 +1038,12 @@ impl App {
                     let pose = PanelPose { centre: Vec3 { x: h.x, y: h.y - 0.2, z: h.z - 5.0 }, yaw: 0.0 };
                     let lit = 0.55 + 0.45 * (input.t * 2.0 * std::f64::consts::PI * 0.5).cos().abs() as f32;
                     let c = gui::ACCENT;
-                    let lab = Label { text: "REPLAY".into(), x: 0.0, y: 0.0, px: 0.02, align: Align::Centre, colour: [c[0] * lit, c[1] * lit, c[2] * lit], scale: 1.0 };
+                    let lab = &mut self.play_lab;
+                    lab.text.clear();
+                    lab.text.push_str("REPLAY");
+                    (lab.y, lab.px, lab.colour) = (0.0, 0.02, [c[0] * lit, c[1] * lit, c[2] * lit]);
                     self.quads.clear();
-                    gui::text_quads(&pose, &lab, 0.0, &mut self.quads);
+                    gui::text_quads(&pose, lab, 0.0, &mut self.quads);
                     for q in &self.quads {
                         scene.push(MeshId::Cube, q.pos, q.size, q.rot, q.colour);
                     }
@@ -1046,16 +1053,20 @@ impl App {
                     // last pass's accuracy under it (clear of the score HUD).
                     let h = r.play.judge.arena.head;
                     let pose = PanelPose { centre: Vec3 { x: h.x - 1.45, y: h.y - 0.42, z: h.z - 5.0 }, yaw: 0.0 };
-                    let mut labs = vec![Label { text: format!("LOOP {}", l.passes + 1), x: 0.0, y: 0.0, px: 0.02, align: Align::Centre, colour: gui::ACCENT, scale: 1.0 }];
+                    use std::fmt::Write as _;
+                    let lab = &mut self.play_lab;
+                    self.quads.clear();
+                    lab.text.clear();
+                    let _ = write!(lab.text, "LOOP {}", l.passes + 1);
+                    (lab.y, lab.px, lab.colour) = (0.0, 0.02, gui::ACCENT);
+                    gui::text_quads(&pose, lab, 0.0, &mut self.quads);
                     if let Some((bp, fc)) = l.last {
                         let fc = if fc { " FC" } else { "" };
-                        let text = format!("{}.{}%{fc}", bp / 100, bp % 100 / 10);
+                        lab.text.clear();
+                        let _ = write!(lab.text, "{}.{}%{fc}", bp / 100, bp % 100 / 10);
                         // Gold when the pass set a new practice best.
                         let colour = if l.last_best { gui::GOLD } else { gui::TEXT };
-                        labs.push(Label { text, x: 0.0, y: -0.16, px: 0.016, align: Align::Centre, colour, scale: 1.0 });
-                    }
-                    self.quads.clear();
-                    for lab in &labs {
+                        (lab.y, lab.px, lab.colour) = (-0.16, 0.016, colour);
                         gui::text_quads(&pose, lab, 0.0, &mut self.quads);
                     }
                     for q in &self.quads {
