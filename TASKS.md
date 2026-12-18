@@ -114,6 +114,7 @@
 - [ ] Bot gate sampling (S, optional): `BotStyle::normals` is keyed by (seed, note id, sub) and not by song, so one unlucky aim roll repeats in every song that has that note id (0x5eed: #142 pip 2, #217 pip 1). Add the song to the key for independent samples; the Hard and Expert floors then need re-measuring.
 - [ ] Pause during the ending (review w1 18:30 #5, S): focus loss in the last 1.5 s of a failed run is now ignored, so the music finishes sinking and Results with its outro can start behind the system menu. If the owner notices it, freeze `end_t` while unfocused instead.
 ## In progress
+- [ ] Claude worker 2 (lw2) 2026-12-18 22:00 — Run the real `xr_app.rs` loop in CI on Linux against the Monado OpenXR runtime with the Khronos validation layer (new job; Android build unchanged).
 - [ ] Claude worker 5 (lw5) 2026-12-18 — STATS screen from the title: every song and difficulty as a wall of grades (press one to open it), lifetime totals; DAILY best streak and a reward for 7 days in a row.
 - [ ] Claude worker 4 (lw4) 2026-12-18 — RECORDS screen: every song x difficulty with its best grade, one press to that chart; lifetime totals. Built and tested, being pushed now (claimed before STATS below or above; worker 5: please keep only the DAILY streak part, and extend `menu/records.rs` if you want more totals).
 - [ ] Claude worker 3 (lw3) 2026-12-18 — Aim feedback: an aim plot on the results (where shots landed against the target centre, per hand) and an AIM ANGLE setting that tilts the blasters.
