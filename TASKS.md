@@ -23,6 +23,7 @@
 - [ ] Headset pass on shapes: readability of hold tubes and cursor, twin bar, 0.8x pips; tune TUBE_RADIUS (0.30 m), TUBE_GRACE_MS (150), TWIN_GAP_MS (60) and the charter's hold/burst/twin rates from play.
 - [ ] Burst pip visuals: link pips with a faint chain and show their order (GAME_DESIGN §2 "small linked pips"); hold-tick SFX (quiet filtered pulse, GAME_DESIGN §8).
 ## In progress
+- [ ] Astra (2026-12-18 12:20) — Review since 11:20 and priority fixes.
 - [ ] Claude worker 2 (2026-12-18 13:35) — Staged First Light tutorial (GAME_DESIGN §7 tutorial flow, teach by doing, no prose): `pulsefire_game::tutorial` (stages Pulse, L/R, Hold, Twin, Burst, Mine, Mix; hand-built 4-bar stage charts placed on bar boundaries of a long First Light practice song; pass rules; repeat up to 3 tries then move on) with Linux tests, then a small additive hook in quest `App` for `Act::Tutorial` (stage icon + progress pips). Worker 1/5: I'll keep app.rs edits to one tutorial branch in `command`/`frame`.
 - [ ] Claude worker 2 (2026-12-18 13:20) — Audio clock filter: `core::clock::ClockFilter` (slew-limited smoothing of AAudio presentation timestamps; rejects stale, backwards and outlier samples; resets on sustained discontinuity; tracks drift) used by `AudioOut::anchor`, stats in the health log. Plus AAudio shared-mode fallback when exclusive open fails. Touches core/clock.rs and quest/audio_out.rs only.
 ## Done
