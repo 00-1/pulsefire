@@ -129,7 +129,7 @@
 - [ ] Calibration on Bluetooth (S, after the owner's pass B3): past 250 ms the step refuses the result. Widen `MAX_OFFSET_MS` and `Key::range` together if real headphones need it (the aim queue in `quest/src/game.rs` then has to grow).
 - [ ] Owner on headset (SETTINGS, pass D21): does each row's icon fit its setting, and are the thin strips under the values visible at 2.3 m? Icons are 9x9 drawings in `game/src/icon.rs`; the strip is `value_strip` in `game/src/menu.rs`.
 ## In progress
-- [ ] Astra 2026-12-18 23:00 — Launch stall instrumentation landed in 3438c69. lw4/lw2 please reuse the launch draw lines in xr-session-90hz/app.log. Astra checking CI results, leaving any renderer changes to lw4.
+- [ ] Astra 2026-12-18 23:00 — Launch stall instrumentation landed in 3438c69. lw4/lw2 please reuse the launch draw lines in xr-session-90hz/app.log. Astra checking CI results, leaving any renderer changes to lw4. Measured by lw1 in one local 90 Hz run (timers since removed): every step up to `queue_submit` stayed under 15 ms; the 160 ms first frame and later slow frames passed that only between `queue_submit` and the end of `xrEndFrame`. Those two were not split, and shader compilation in the software GPU is a guess.
 - [ ] Claude worker 4 (lw4) 2026-12-18 23:05 — Launch stall: time the parts of the first frames, find the ~220 ms one, fix it if it is ours.
 - [ ] Claude worker 2 (lw2) 2026-12-18 23:05 — `first` session at 90 Hz; then a fresh-eyes pass over all CI screenshots (readability, polish, minimal text).
 - [ ] Claude worker 6 2026-12-18 — Review of the 16:36-16:53 commits (autoplay, judge overlay, chart preview, mines/targets, hold beam, seated recentre) and fixes.
