@@ -139,6 +139,23 @@ fn app_screens(cam: &mut Camera, out: &Path) {
     d.step(&[shot], None);
     d.idle(S / 4);
     d.press(Act::ToSongSelect);
+
+    // Section practice: DROP 1 looped; after one pass the LOOP 2 marker
+    // and the first pass's accuracy sit above the score.
+    let drop = d.app.fe.sections(d.app.fe.selected_song()).iter().position(|x| x.label == "DROP 1").expect("a DROP 1");
+    for _ in 0..=drop {
+        d.press(Act::Section);
+    }
+    d.press(Act::Start);
+    d.bot_until(S * 46, |_| false);
+    cam.app(&d, out, "app-section-loop", Screen::Playing);
+    d.app.pause(&mut d.host);
+    d.idle(2);
+    d.press(Act::QuitSong);
+    d.press(Act::Section);
+    while d.app.fe.layout().buttons.iter().any(|b| b.act == Act::Section && b.text != "SECTION") {
+        d.press(Act::Section);
+    }
     d.press(Act::Back);
 
     // Calibration: intro, then mid-session (clicks running, no taps).
