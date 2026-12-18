@@ -168,7 +168,14 @@ impl ReplayHeader {
     /// judgement rules; unknown rules judge under the current ones).
     pub fn arena(&self) -> Arena {
         let rules = if self.rules == 0 { RULES } else { self.rules };
-        Arena { head: self.head, seated: self.flags & FLAG_SEATED != 0, speed_pct: self.speed_pct, rules, ..Arena::default() }
+        Arena {
+            head: self.head,
+            seated: self.flags & FLAG_SEATED != 0,
+            speed_pct: self.speed_pct,
+            rules,
+            assist: self.flags & FLAG_ASSIST != 0,
+            ..Arena::default()
+        }
     }
 }
 
@@ -264,6 +271,9 @@ impl Replay {
         }
         if arena.seated {
             flags |= FLAG_SEATED;
+        }
+        if arena.assist {
+            flags |= FLAG_ASSIST;
         }
         Replay {
             header: ReplayHeader { chart_hash: chart.hash(), rate, input_offset_ms: 0, visual_offset_ms: 0, flags, head: arena.head, speed_pct: arena.speed_pct, rules: arena.rules },
@@ -556,8 +566,9 @@ mod tests {
     #[test]
     fn speed_is_stored_and_v1_files_read_as_default_speed() {
         let c = chart();
-        let arena = Arena { speed_pct: 130, seated: true, ..Arena::default() };
+        let arena = Arena { speed_pct: 130, seated: true, assist: true, ..Arena::default() };
         let mut r = Replay::new(&c, 48_000, &arena, false);
+        assert_eq!(r.header.flags, FLAG_SEATED | FLAG_ASSIST);
         let ray = Ray { origin: v3(0.0, 1.6, 0.0), dir: v3(0.0, 0.0, -1.0) };
         r.record(&[Input { frame: 100, hand: Hand::Right, kind: InputKind::Press, ray }]);
         let b = r.to_bytes();
@@ -565,6 +576,8 @@ mod tests {
         assert_eq!(back.header.speed_pct, 130);
         assert_eq!(back.arena().speed_pct, 130);
         assert!(back.arena().seated);
+        assert!(back.arena().assist);
+        assert!(!Replay::new(&c, 48_000, &Arena::default(), false).arena().assist);
         // Version 1 layout: no speed field.
         let speed_at = 4 + 2 + 32 + 4 + 4 + 4 + 4 + 12;
         let mut v1 = b[..speed_at].to_vec();

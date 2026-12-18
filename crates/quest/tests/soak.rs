@@ -259,6 +259,7 @@ fn open_profile() -> Profile {
                 no_fail: false,
                 plays: 1,
                 stars: 250,
+                assist: false,
             },
         ));
     }

@@ -37,6 +37,7 @@ fn open_profile() -> Profile {
                 no_fail: false,
                 plays: 1,
                 stars: 250,
+                assist: false,
             },
         ));
     }
@@ -275,7 +276,7 @@ fn section_wraps_cost_no_more_than_a_steady_frame() {
     for &(_, id) in &songs {
         p.records.push((
             id.to_string(),
-            Record { difficulty: Difficulty::Hard, chart_hash: 0, score: 1, acc_bp: 9_000, grade: Grade::A, full_combo: false, no_fail: false, plays: 1, stars: 0 },
+            Record { difficulty: Difficulty::Hard, chart_hash: 0, score: 1, acc_bp: 9_000, grade: Grade::A, full_combo: false, no_fail: false, plays: 1, stars: 0, assist: false },
         ));
     }
     let mut d = Driver::new(p);

@@ -75,6 +75,8 @@ pub struct RunResult {
     pub difficulty: Difficulty,
     pub chart_hash: u64,
     pub no_fail: bool,
+    /// Played with aim assist (flagged like No-Fail).
+    pub assist: bool,
     pub score: u64,
     pub acc_bp: u32,
     pub grade: Grade,
@@ -98,6 +100,7 @@ impl RunResult {
             difficulty,
             chart_hash,
             no_fail: s.no_fail,
+            assist: false,
             score: s.score,
             acc_bp: (s.accuracy() * 10_000.0).round().clamp(0.0, 10_000.0) as u32,
             grade: s.grade(),
@@ -112,6 +115,11 @@ impl RunResult {
     }
     pub fn cleared(&self) -> bool {
         self.grade != Grade::F
+    }
+    /// No-Fail or aim assist: at most one star, no FC, never opens Expert
+    /// or replaces a plain record.
+    pub fn flagged(&self) -> bool {
+        self.no_fail || self.assist
     }
     /// Suggested input-offset change in ms, when the mean error is large
     /// enough to be worth correcting (|mean| > 12 ms over >= 16 hits).
@@ -152,12 +160,13 @@ pub fn song_unlocked(p: &Profile, s: &SongInfo) -> bool {
     p.total_stars() >= s.unlock_stars
 }
 
-/// Expert opens once the song has a Hard clear (C or better, not No-Fail).
+/// Expert opens once the song has a Hard clear (C or better, not No-Fail
+/// or assisted).
 pub fn difficulty_unlocked(p: &Profile, s: &SongInfo, d: Difficulty) -> bool {
     if d != Difficulty::Expert {
         return true;
     }
-    p.record(s.id, Difficulty::Hard).is_some_and(|r| r.grade >= Grade::C && !r.no_fail)
+    p.record(s.id, Difficulty::Hard).is_some_and(|r| r.grade >= Grade::C && !r.flagged())
 }
 
 pub fn tracer_unlocked(p: &Profile, i: usize) -> bool {
@@ -228,18 +237,19 @@ pub fn record_result(p: &mut Profile, songs: &[SongInfo], r: &RunResult) -> Prog
     let before_songs: Vec<bool> = songs.iter().map(|s| song_unlocked(p, s)).collect();
     let before_expert = difficulty_unlocked(p, song, Difficulty::Expert);
     let before_fc = song_fc(p, song.id);
-    let stars = stars_for(r.grade, r.no_fail);
+    let stars = stars_for(r.grade, r.flagged());
     let fresh = Record {
         difficulty: r.difficulty,
         chart_hash: r.chart_hash,
         score: r.score,
         acc_bp: r.acc_bp,
         grade: r.grade,
-        // An FC only counts without No-Fail (as for later attempts).
-        full_combo: r.full_combo && !r.no_fail,
+        // An FC only counts without No-Fail or assist (as for later attempts).
+        full_combo: r.full_combo && !r.flagged(),
         no_fail: r.no_fail,
         plays: 1,
         stars,
+        assist: r.assist,
     };
     let mut new_best = false;
     match p.record_mut(song.id, r.difficulty) {
@@ -251,18 +261,19 @@ pub fn record_result(p: &mut Profile, songs: &[SongInfo], r: &RunResult) -> Prog
             old.plays = old.plays.saturating_add(1);
             // Stars and FC are monotonic: the best of every attempt counts.
             old.stars = old.stars.max(stars);
-            old.full_combo |= r.full_combo && !r.no_fail;
+            old.full_combo |= r.full_combo && !r.flagged();
             // A clear without No-Fail outranks failed and NF runs whatever
             // their score (a failed run keeps the points it scored before
             // failing: it must not replace a clear, its grade or its
             // replay, nor re-lock Expert). Otherwise the higher score wins,
             // but an NF run never replaces a record played without it.
             let real = |cleared: bool, nf: bool| cleared && !nf;
-            let (new_real, old_real) = (real(r.cleared(), r.no_fail), real(old.grade != Grade::F, old.no_fail));
+            // Assisted runs rank as NF runs do.
+            let (new_real, old_real) = (real(r.cleared(), r.flagged()), real(old.grade != Grade::F, old.flagged()));
             let better = match (new_real, old_real) {
                 (true, false) => true,
                 (false, true) => false,
-                _ => r.score > old.score && (!r.no_fail || old.no_fail),
+                _ => r.score > old.score && (!r.flagged() || old.flagged()),
             };
             // Between two clears, best grade and accuracy are kept
             // separately from best score (GAME_DESIGN §7), whichever run
@@ -275,6 +286,7 @@ pub fn record_result(p: &mut Profile, songs: &[SongInfo], r: &RunResult) -> Prog
                 old.chart_hash = r.chart_hash;
                 old.score = r.score;
                 old.no_fail = r.no_fail;
+                old.assist = r.assist;
             }
             if keep {
                 old.acc_bp = old.acc_bp.max(r.acc_bp);
@@ -338,6 +350,7 @@ pub(crate) mod tests {
             difficulty: d,
             chart_hash: 1,
             no_fail,
+            assist: false,
             score,
             acc_bp: 9_000,
             grade,
@@ -438,6 +451,26 @@ pub(crate) mod tests {
         assert!(b.new_best && b.expert_unlocked);
         let r = p.record("ember-relay", Difficulty::Hard).unwrap();
         assert_eq!((r.score, r.no_fail, r.stars), (4_000, false, 1));
+    }
+
+    #[test]
+    fn assist_is_flagged_like_no_fail() {
+        let songs = songs();
+        let mut p = Profile::default();
+        let aa = |g, score| RunResult { assist: true, full_combo: true, ..run(2, Difficulty::Hard, g, score, false) };
+        let a = record_result(&mut p, &songs, &aa(Grade::S, 9_000));
+        assert_eq!(a.stars_gained, 1);
+        assert!(!difficulty_unlocked(&p, &songs[2], Difficulty::Expert));
+        let r = p.record("ember-relay", Difficulty::Hard).unwrap();
+        assert!(r.assist && !r.full_combo && r.flagged());
+        // A lower-scoring plain clear replaces it and opens Expert ...
+        let b = record_result(&mut p, &songs, &run(2, Difficulty::Hard, Grade::B, 4_000, false));
+        assert!(b.new_best && b.expert_unlocked);
+        let r = p.record("ember-relay", Difficulty::Hard).unwrap();
+        assert_eq!((r.score, r.assist, r.no_fail), (4_000, false, false));
+        // ... and a higher-scoring assisted run never replaces it.
+        assert!(!record_result(&mut p, &songs, &aa(Grade::S, 900_000)).new_best);
+        assert_eq!(p.record("ember-relay", Difficulty::Hard).unwrap().score, 4_000);
     }
 
     #[test]

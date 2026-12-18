@@ -47,10 +47,13 @@ pub enum Key {
     HitVolume,
     /// Draw the arena floor grid (GAME_DESIGN §7 Comfort).
     FloorGrid,
+    /// Aim assist (GAME_DESIGN §2/§7 Accessibility): doubled note hit
+    /// volumes; runs are flagged like No-Fail.
+    Assist,
 }
 
 impl Key {
-    pub const ALL: [Key; 19] = [
+    pub const ALL: [Key; 20] = [
         Key::InputOffset,
         Key::VisualOffset,
         Key::Haptics,
@@ -68,6 +71,7 @@ impl Key {
         Key::TracerColour,
         Key::RefreshRate,
         Key::HandColours,
+        Key::Assist,
         Key::Arena,
         Key::Shell,
     ];
@@ -92,6 +96,7 @@ impl Key {
             Key::Shell => "shell",
             Key::HitVolume => "hit_pct",
             Key::FloorGrid => "floor_grid",
+            Key::Assist => "aim_assist",
         }
     }
     pub fn label(self) -> &'static str {
@@ -115,6 +120,7 @@ impl Key {
             Key::Shell => "SHELL",
             Key::HitVolume => "HIT VOLUME",
             Key::FloorGrid => "FLOOR GRID",
+            Key::Assist => "AIM ASSIST",
         }
     }
     /// (min, max, step, default). Booleans are 0/1; the hand is 0 left, 1 right.
@@ -127,7 +133,7 @@ impl Key {
             Key::ApproachSpeed => (80, 130, 5, 100),
             Key::Brightness => (70, 130, 10, 100),
             Key::DominantHand => (0, 1, 1, 1),
-            Key::Seated | Key::ReduceMotion | Key::PerfHud => (0, 1, 1, 0),
+            Key::Seated | Key::ReduceMotion | Key::PerfHud | Key::Assist => (0, 1, 1, 0),
             Key::ShowMs => (0, 1, 1, 1),
             Key::TracerColour => (0, TRACER_COLOURS.len() as i32 - 1, 1, 0),
             // 90 Hz default; 120 Hz trades GPU headroom for ~2.8 ms less frame latency.
@@ -257,6 +263,16 @@ pub struct Record {
     pub no_fail: bool,
     pub plays: u32,
     pub stars: u8,
+    /// Best result was set with aim assist (stored last on the `best`
+    /// line; older lines read as unassisted).
+    pub assist: bool,
+}
+
+impl Record {
+    /// Set with No-Fail or aim assist: ranks below a plain clear.
+    pub fn flagged(&self) -> bool {
+        self.no_fail || self.assist
+    }
 }
 
 /// Best pass of one section practice loop (GAME_DESIGN §10), full tempo
@@ -403,7 +419,7 @@ impl Profile {
         for (id, r) in &self.records {
             let _ = writeln!(
                 s,
-                "best {} {} {:016x} {} {} {} {} {} {} {}",
+                "best {} {} {:016x} {} {} {} {} {} {} {} {}",
                 id,
                 r.difficulty.name(),
                 r.chart_hash,
@@ -413,7 +429,8 @@ impl Profile {
                 u8::from(r.full_combo),
                 u8::from(r.no_fail),
                 r.plays,
-                r.stars
+                r.stars,
+                u8::from(r.assist)
             );
         }
         for b in &self.practice {
@@ -478,7 +495,7 @@ impl Profile {
                         None => p.extra.push(l.to_string()),
                     }
                 }
-                ["best", id, diff, hash, score, acc, grade, fc, nf, plays, stars, ..] => {
+                ["best", id, diff, hash, score, acc, grade, fc, nf, plays, stars, rest @ ..] => {
                     let r = (|| {
                         Some(Record {
                             difficulty: Difficulty::from_name(diff)?,
@@ -490,6 +507,7 @@ impl Profile {
                             no_fail: *nf == "1",
                             plays: plays.parse().ok()?,
                             stars: stars.parse::<u8>().ok()?.min(3),
+                            assist: rest.first() == Some(&"1"),
                         })
                     })()
                     .ok_or_else(err)?;
@@ -608,6 +626,7 @@ mod tests {
             no_fail: false,
             plays: 3,
             stars,
+            assist: false,
         }
     }
 
@@ -642,11 +661,17 @@ mod tests {
         p.insert("glasswork", rec(Difficulty::Hard, 3));
         p.insert("ember-relay", rec(Difficulty::Normal, 2));
         p.insert("glasswork", rec(Difficulty::Easy, 1));
+        p.insert("undertow", Record { assist: true, stars: 1, ..rec(Difficulty::Normal, 1) });
         let text = p.to_text();
         let q = Profile::parse(&text).unwrap();
         assert_eq!(q, p);
+        assert!(q.record("undertow", Difficulty::Normal).unwrap().assist);
+        // A `best` line from before the assist field reads as unassisted.
+        let old = text.lines().find(|l| l.starts_with("best undertow")).unwrap().strip_suffix(" 1").unwrap().to_string();
+        let o = Profile::parse(&format!("pulsefire-profile {PROFILE_VERSION}\n{old}\n")).unwrap();
+        assert!(!o.record("undertow", Difficulty::Normal).unwrap().assist);
         assert_eq!(q.records[0].0, "ember-relay");
-        assert_eq!(q.total_stars(), 6);
+        assert_eq!(q.total_stars(), 7);
         assert_eq!(q.song_stars("glasswork"), 4);
     }
 

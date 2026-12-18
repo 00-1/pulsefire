@@ -71,6 +71,11 @@ pub fn pip_radius_scale(d: Difficulty, rules: u16) -> f32 {
 }
 /// Hold tube radius, metres (never smaller than the hit radius).
 pub const TUBE_RADIUS: f32 = 0.30;
+/// Aim assist (GAME_DESIGN §2/§7 Accessibility, [`Arena::assist`]): note,
+/// pip and hold-tube hit volumes grow by this factor. Mines keep theirs
+/// (a bigger mine would punish the player assist is meant to help), and
+/// nothing is drawn bigger.
+pub const ASSIST_RADIUS_SCALE: f32 = 2.0;
 /// Time the ray may leave the hold tube before the hold breaks, ms.
 pub const TUBE_GRACE_MS: u32 = 150;
 /// Opening of a hold during which leaving the tube is not counted toward
@@ -293,6 +298,9 @@ pub struct Arena {
     pub speed_pct: u16,
     /// Judgement rules version ([`RULES`] for live play; a replay's own).
     pub rules: u16,
+    /// Aim assist: [`ASSIST_RADIUS_SCALE`] hit volumes for everything but
+    /// mines. Recorded in replays (`FLAG_ASSIST`); the run is flagged.
+    pub assist: bool,
 }
 
 /// Clamp range for [`Arena::speed_pct`].
@@ -301,7 +309,7 @@ pub const SPEED_PCT_MAX: u16 = 200;
 
 impl Default for Arena {
     fn default() -> Self {
-        Arena { head: Vec3 { x: 0.0, y: 1.6, z: 0.0 }, strike: 7.0, spawn: 24.0, seated: false, speed_pct: 100, rules: RULES }
+        Arena { head: Vec3 { x: 0.0, y: 1.6, z: 0.0 }, strike: 7.0, spawn: 24.0, seated: false, speed_pct: 100, rules: RULES, assist: false }
     }
 }
 
@@ -438,8 +446,25 @@ impl Judge {
     pub fn approach_frames(&self) -> i64 {
         self.approach
     }
+    /// Drawn hold tube radius (also the judged one without assist).
     pub fn tube_radius(&self) -> f32 {
         TUBE_RADIUS.max(self.radius)
+    }
+    /// Radius the ray must stay within to keep a hold.
+    pub fn tube_hit_radius(&self) -> f32 {
+        self.tube_radius() * self.assist_scale()
+    }
+    /// Hit radius of target `t` (pip scale and aim assist included).
+    pub fn hit_radius(&self, t: &Target) -> f32 {
+        let assist = if t.kind == NoteKind::Mine { 1.0 } else { self.assist_scale() };
+        self.radius * t.radius_scale * assist
+    }
+    fn assist_scale(&self) -> f32 {
+        if self.arena.assist {
+            ASSIST_RADIUS_SCALE
+        } else {
+            1.0
+        }
     }
     pub fn finished(&self) -> bool {
         self.head >= self.targets.len() && self.active.iter().all(Option::is_none)
@@ -609,7 +634,7 @@ impl Judge {
         if self.holds[h].state != (HoldState::Active { hand, released: false }) {
             return;
         }
-        let inside = ray_sphere(ray, self.hold_cursor(&self.holds[h], frame), self.tube_radius()).is_some();
+        let inside = ray_sphere(ray, self.hold_cursor(&self.holds[h], frame), self.tube_hit_radius()).is_some();
         let onset_end = self.holds[h].start + self.hold_onset;
         let hold = &mut self.holds[h];
         if inside {
@@ -727,7 +752,7 @@ impl Judge {
                 continue;
             }
             let err = s.frame - t.frame;
-            let Some(dist) = ray_sphere(s.ray, self.position(&t, s.frame), self.radius * t.radius_scale) else { continue };
+            let Some(dist) = ray_sphere(s.ray, self.position(&t, s.frame), self.hit_radius(&t)) else { continue };
             if t.kind == NoteKind::Mine {
                 // Visible and not yet past: shooting it is a penalty.
                 if err >= -self.lead_frames(&t) && err <= w.good && mine.map_or(true, |(d, _)| dist < d) {
@@ -996,6 +1021,35 @@ mod tests {
         j.update(&[], 200_000, &mut out);
         assert_eq!(out[1].judgement, Judgement::MinePassed);
         assert!(j.finished());
+    }
+
+    #[test]
+    fn aim_assist_doubles_note_volumes_but_not_mines() {
+        // A tap (col 3) and a mine (col 6), each shot 1.5 hit radii above
+        // centre: a stray and an unshot mine without assist; with assist
+        // the tap is Perfect and the mine still unhit.
+        let c = chart(&[(1, 480, NoteKind::Any, 3), (2, 960, NoteKind::Mine, 6)]);
+        let off = |j: &Judge, i: usize, frame: i64| {
+            let mut s = aim(j, i, frame, Hand::Right);
+            s.ray.dir = j.position(&j.targets()[i], frame) + Vec3 { x: 0.0, y: 1.5 * j.radius, z: 0.0 } - s.ray.origin;
+            s
+        };
+        for assist in [false, true] {
+            let mut j = Judge::new(&c, RATE, Arena { assist, ..Arena::default() });
+            let mut out = Vec::new();
+            let shots = [off(&j, 0, 24_000), off(&j, 1, 48_000)];
+            j.update(&shots, 200_000, &mut out);
+            let n = |k: Judgement| out.iter().filter(|o| o.judgement == k).count();
+            let got = [Judgement::Perfect, Judgement::Miss, Judgement::Stray, Judgement::MineHit, Judgement::MinePassed].map(n);
+            let want = if assist { [1, 0, 1, 0, 1] } else { [0, 1, 2, 0, 1] };
+            assert_eq!(got, want, "assist {assist}: {out:?}");
+            assert_eq!(j.radius, chart(&[]).difficulty.target_radius(), "drawn size unchanged");
+        }
+        // Aimed at the mine's centre it still counts with assist.
+        let mut j = Judge::new(&c, RATE, Arena { assist: true, ..Arena::default() });
+        let mut out = Vec::new();
+        j.update(&[aim(&j, 1, 48_000, Hand::Right)], 48_000, &mut out);
+        assert_eq!(out[0].judgement, Judgement::MineHit);
     }
 
     #[test]

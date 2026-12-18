@@ -1141,7 +1141,8 @@ impl FrontEnd {
                 Some(r) if r.plays > 0 => {
                     let fc = if r.full_combo { " FC" } else { "" };
                     let nf = if r.no_fail { " NF" } else { "" };
-                    l.label(format!("{}{}{}", r.grade.label(), fc, nf), x, -0.115, ui::SMALL_PX, Align::Centre, ui::GOLD);
+                    let aa = if r.assist { " AA" } else { "" };
+                    l.label(format!("{}{}{}{}", r.grade.label(), fc, nf, aa), x, -0.115, ui::SMALL_PX, Align::Centre, ui::GOLD);
                     l.label(pct(r.acc_bp), x, -0.172, ui::SMALL_PX, Align::Centre, ui::DIM);
                 }
                 _ if d == Difficulty::Expert && unlocked && !open => {
@@ -1267,14 +1268,20 @@ impl FrontEnd {
         let Some((r, prog)) = &self.result else { return l };
         let s = &self.songs[r.song];
         let sp = if r.speed_pct != 100 { format!(" - {}", speed_label(r.speed_pct)) } else { String::new() };
-        let head = format!("{} - {}{}{sp}", s.title.to_uppercase(), diff_label(r.difficulty), if r.no_fail { " - NO-FAIL" } else { "" });
+        let flags = match (r.no_fail, r.assist) {
+            (true, true) => " - NF AA",
+            (true, false) => " - NO-FAIL",
+            (false, true) => " - ASSIST",
+            (false, false) => "",
+        };
+        let head = format!("{} - {}{flags}{sp}", s.title.to_uppercase(), diff_label(r.difficulty));
         l.label(head, 0.0, 0.53, ui::SMALL_PX, Align::Centre, ui::DIM);
         // The grade letter itself is drawn animated in `build`.
         if r.speed_pct != 100 {
             // Practice earns no stars: show the tempo where they would be.
             l.label(speed_label(r.speed_pct), -0.45, 0.04, ui::HEAD_PX, Align::Centre, ui::GOLD);
         } else if r.cleared() {
-            let stars = progress::stars_for(r.grade, r.no_fail);
+            let stars = progress::stars_for(r.grade, r.flagged());
             for i in 0..3u8 {
                 let c = if i < stars { ui::GOLD } else { [0.18, 0.18, 0.22] };
                 l.label("*", -0.57 + 0.12 * f32::from(i), 0.04, ui::HEAD_PX, Align::Centre, c);

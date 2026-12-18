@@ -71,6 +71,7 @@ fn main() {
         no_fail: false,
         plays: 2,
         stars,
+        assist: false,
     };
     profile.insert("glasswork", rec(Difficulty::Easy, 41_200, 9_871, Grade::SPlus, true, 3));
     profile.insert("glasswork", rec(Difficulty::Normal, 63_900, 9_120, Grade::A, false, 2));
@@ -114,6 +115,7 @@ fn main() {
         difficulty: Difficulty::Normal,
         chart_hash: 1,
         no_fail: false,
+        assist: false,
         score: 88_450,
         acc_bp: 9_634,
         grade: Grade::S,

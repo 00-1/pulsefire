@@ -72,8 +72,9 @@ const START_TARGET_SECS: f64 = 0.5;
 
 /// Settings rows the Quest host applies, in screen order: page 1 is play
 /// (timing, speed, comfort, haptics, display), page 2 is look and sound
-/// (`menu::SETTINGS_ROWS` = 9 per page).
-pub const VISIBLE_SETTINGS: [Key; 18] = [
+/// (`menu::SETTINGS_ROWS` = 9 per page). AIM ASSIST sits with HAND COLOURS
+/// (accessibility), which leaves FLOOR GRID alone on page 3.
+pub const VISIBLE_SETTINGS: [Key; 19] = [
     Key::InputOffset,
     Key::VisualOffset,
     Key::ApproachSpeed,
@@ -86,6 +87,7 @@ pub const VISIBLE_SETTINGS: [Key; 18] = [
     Key::Arena,
     Key::Shell,
     Key::HandColours,
+    Key::Assist,
     Key::TracerColour,
     Key::Brightness,
     Key::MusicVolume,
@@ -125,11 +127,13 @@ pub fn tutorial_view(mut v: game::View, stage: tutorial::Stage) -> game::View {
     v
 }
 
-/// Arena for a new run: the player's head, seated grid and note speed.
+/// Arena for a new run: the player's head, seated grid, note speed and
+/// aim assist.
 pub fn arena_of(p: &Profile, head: [f32; 3]) -> Arena {
     Arena {
         head: Vec3 { x: head[0], y: head[1], z: head[2] },
         seated: p.settings.flag(Key::Seated),
+        assist: p.settings.flag(Key::Assist),
         speed_pct: p.settings.get(Key::ApproachSpeed).clamp(1, 1000) as u16,
         ..Arena::default()
     }
@@ -924,6 +928,7 @@ impl App {
                 let hash = u64::from_le_bytes([h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7]]);
                 let mut result = RunResult::from_score(r.song, r.diff, hash, &r.play.score, self.rate);
                 result.speed_pct = r.prep.speed_pct;
+                result.assist = r.play.judge.arena.assist;
                 finished = Some(result);
             }
         }
@@ -2268,7 +2273,7 @@ mod tests {
             rig.step(&[], None, false);
             acts.extend(rig.app.fe.layout().buttons.iter().map(|b| b.act));
         }
-        assert_eq!(rig.app.fe.settings_pages(), 2);
+        assert_eq!(rig.app.fe.settings_pages(), 3);
         for k in VISIBLE_SETTINGS {
             assert!(acts.contains(&Act::Toggle(k)) || acts.contains(&Act::Inc(k)), "{k:?} row missing");
         }
@@ -2276,6 +2281,7 @@ mod tests {
         rig.press(Act::Inc(Key::ApproachSpeed));
         rig.press(Act::Toggle(Key::Seated));
         rig.press(Act::Toggle(Key::ReduceMotion));
+        rig.press(Act::Toggle(Key::Assist));
         rig.press(Act::Dec(Key::Brightness));
         let s = &rig.app.fe.profile.settings;
         assert_eq!((s.get(Key::ApproachSpeed), s.flag(Key::Seated), s.get(Key::Brightness)), (110, true, 90));
@@ -2288,6 +2294,8 @@ mod tests {
         let r = rig.app.run.as_ref().unwrap();
         assert_eq!(r.play.judge.arena.speed_pct, 110);
         assert!(r.play.judge.arena.seated);
+        assert!(r.play.judge.arena.assist, "AIM ASSIST reaches the judge");
+        assert_ne!(r.play.replay.header.flags & pulsefire_core::replay::FLAG_ASSIST, 0, "and the replay header");
         assert!(r.play.judge.approach_frames() < base, "faster notes arrive sooner");
         assert_eq!(r.play.replay.header.speed_pct, 110, "replay keeps the speed");
         let v = r.play.view;
@@ -2315,6 +2323,7 @@ mod tests {
                 no_fail: false,
                 plays: 1,
                 stars: 3,
+                assist: false,
             },
         );
         let pure = pulsefire_game::catalogue::arena_palette(pulsefire_game::profile::ARENA_PURE, "ember-relay");
@@ -3055,6 +3064,7 @@ mod tests {
             no_fail: false,
             plays: 1,
             stars: 0,
+            assist: false,
         };
         // No record to check against: refused.
         watch(&mut rig);
