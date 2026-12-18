@@ -3557,8 +3557,7 @@ mod tests {
         assert!(rig.host.replays.is_empty());
     }
 
-    #[test]
-    fn watch_best_reads_off_the_frame_thread_and_cancels_cleanly() {
+    fn rig_with_saved_replay() -> (Rig, String, pulsefire_core::replay::Replay) {
         use pulsefire_core::replay::Replay;
         use pulsefire_game::Act;
         let mut rig = Rig::new();
@@ -3571,6 +3570,63 @@ mod tests {
         replay.record_pose(0, [None, None], None, 1);
         rig.host.replays.push((name.clone(), replay.to_bytes()));
         rig.app.fe.set_saved_replay(&name);
+        (rig, name, replay)
+    }
+
+    #[test]
+    fn stalled_playback_leaves_the_next_pause_free_of_audio_warnings() {
+        use pulsefire_game::Act;
+        for action in [Act::WatchBest, Act::Autoplay] {
+            for missing_at_start in [true, false] {
+                let (mut rig, _, _) = rig_with_saved_replay();
+                rig.no_clock = missing_at_start;
+                rig.press(action);
+                for _ in 0..2000 {
+                    if rig.app.run.is_some() {
+                        break;
+                    }
+                    rig.step(&[], None, false);
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+                assert_eq!(rig.app.screen(), Screen::Replay);
+                if !missing_at_start {
+                    for _ in 0..90 {
+                        rig.step(&[], None, false);
+                    }
+                }
+                let run = rig.app.run.as_ref().expect("playback loaded");
+                assert_eq!(run.watch.as_ref().unwrap().auto, action == Act::Autoplay);
+                assert_eq!(run.gap.anchored, !missing_at_start);
+
+                rig.no_clock = true;
+                for _ in 0..400 {
+                    rig.step(&[], None, false);
+                    if rig.app.screen() != Screen::Replay {
+                        break;
+                    }
+                }
+                assert_eq!(rig.host.stalls, usize::from(missing_at_start));
+                assert_eq!(rig.app.screen(), Screen::SongSelect);
+                assert!(rig.app.run.is_none());
+                assert_eq!(rig.app.fe.audio_fault(), AudioFault::None);
+
+                rig.no_clock = false;
+                rig.press(Act::Start);
+                assert_eq!(rig.app.screen(), Screen::Playing);
+                rig.app.pause(&mut rig.host);
+                rig.step(&[], None, false);
+                assert_eq!(rig.app.screen(), Screen::Paused);
+                assert_eq!(rig.app.fe.audio_fault(), AudioFault::None);
+                assert!(!rig.app.fe.layout().labels.iter().any(|l| l.text == "AUDIO LOST"));
+            }
+        }
+    }
+
+    #[test]
+    fn watch_best_reads_off_the_frame_thread_and_cancels_cleanly() {
+        use pulsefire_game::Act;
+        let (mut rig, name, replay) = rig_with_saved_replay();
+        let song = rig.app.fe.selected_song();
         // Slow storage: the read blocks until the gate opens.
         let gate = Arc::new(std::sync::Mutex::new(()));
         rig.host.read_gate = Some(gate.clone());
