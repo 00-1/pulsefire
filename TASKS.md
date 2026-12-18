@@ -1,7 +1,6 @@
 # Tasks
 ## Todo
 - [ ] Owner on headset (audio recovery): grep logcat for `audio clock source`, `audio clock: timestamp age cutoff`, `audio stream stalled` and `audio never anchors` during a few songs on speaker, wired and Bluetooth; send the health line's `src / switches / ts age max / cb lat` fields per route. Any `Timestamp -> Callback` switch during normal play means the cutoff (max(100 ms, 4 bursts)) is too tight for that route. Also: unplug headphones then immediately press Home/exit and reopen the app; send the `audio reopen took N ms` line.
-- [ ] Audio recovery follow-ups: a run that pauses on a stall shows no reason (add a small AUDIO marker or the route chip on that pause screen); the silent display-clock fallback after 2 failed reopens has no on-screen sign either.
 - [ ] Owner on headset: check the `audio route: device N type T -> builtin` logcat line at start-up, then plug USB-C headphones and connect Bluetooth headphones mid-menu: each should log a new route, and the title should show NEW AUDIO the first time. Run CALIBRATE > CHECK once per route; send the AVG and HITS shown. If the route line is missing or says `lookup failed`, send that line.
 - [ ] Owner on Quest — listen through several song preview repeats for clicks or cut-off echo and check callback max and xruns at the wrap.
 - [ ] Owner headset pass on colour: per-song arena palettes (does each song read distinct; do hand-coloured targets stay the brightest thing against ember/copper/plum arenas?) and HAND COLOURS sets (BLU/YEL, MAG/GRN, MONO) with a colourblind player if possible.
@@ -31,6 +30,7 @@
 - [ ] Screenshot follow-ups: practice-tempo song select, the perf HUD on (feed `app.perf` in the Driver), seated mode and each HAND COLOURS set; a pixel check in CI that the left and right eye images differ only by parallax (catches a broken multiview view index).
 - [ ] Owner on headset: unplug/plug headphones mid-song. The song should pause; a new output shows NEW AUDIO + its name + CALIBRATE beside the pause menu; a known output resumes with its own offsets. Check the calibration intro demo (square lit on the beat, trigger pip just after) reads without words.
 ## In progress
+- [ ] Claude worker 2 (2026-12-18 20:00) — Audio recovery follow-ups: AUDIO marker/route chip on a stall pause; on-screen sign for the silent display-clock fallback. Touches game menu pause + quest app.rs.
 - [ ] Claude worker 3 (2026-12-18 19:20) — Section practice: song select picks a start section (bar) for practice, count-in then loop that section until Stop; reuses preview `loop_end` wraps and the pause rewind. Touches game menu.rs song select + quest app.rs run start.
 - [ ] Claude worker 1 (2026-12-18 18:30) — Harness as a regression gate: every song's Normal chart with the two-handed bot in the Quest host tests; assert full combo, 0 strays, 100% accuracy. Touches quest harness.rs + CI.
 ## Done
