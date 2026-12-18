@@ -115,7 +115,7 @@ impl Replay {
         }
         Replay {
             header: ReplayHeader { chart_hash: chart.hash(), rate, input_offset_ms: 0, visual_offset_ms: 0, flags, head: arena.head },
-            inputs: Vec::new(),
+            inputs: Vec::with_capacity(4096),
         }
     }
 
