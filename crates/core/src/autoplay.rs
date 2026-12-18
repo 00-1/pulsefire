@@ -43,9 +43,14 @@ pub fn inputs(judge: &Judge) -> Vec<Input> {
     let rate = i64::from(judge.rate());
     let head = judge.arena.head;
     let mut out = Vec::new();
-    // Frame until which each hand is holding.
+    // Last occupied frame, including a press or hold release.
     let mut busy = [i64::MIN; 2];
-    for t in judge.targets() {
+    // Reserve fixed hands first within a chord, even if a Pulse comes
+    // first in the file. A trigger can produce only one edge per frame.
+    let ordered = judge.targets().chunk_by(|a, b| a.frame == b.frame).flat_map(|chord| {
+        chord.iter().filter(|t| t.kind != NoteKind::Any).chain(chord.iter().filter(|t| t.kind == NoteKind::Any))
+    });
+    for t in ordered {
         if t.kind == NoteKind::Mine {
             continue;
         }
@@ -67,6 +72,7 @@ pub fn inputs(judge: &Judge) -> Vec<Input> {
         if !free(hand) {
             continue; // unplayable for two hands: `authored::check` refuses such a chart
         }
+        busy[hand as usize] = t.frame;
         let origin = head + hand_offset(hand);
         out.push(Input { frame: t.frame, hand, kind: InputKind::Press, ray: Ray { origin, dir: at - origin } });
         if let Role::HoldHead { hold } = t.role {

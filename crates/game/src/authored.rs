@@ -16,7 +16,8 @@
 
 use pulsefire_audio::song::Song;
 use pulsefire_core::chart::{Chart, ChartError, Difficulty, Hand, NoteKind};
-use pulsefire_core::judge::{Arena, Judgement};
+use pulsefire_core::judge::{Arena, Judge, Judgement};
+use pulsefire_core::replay::Replay;
 
 mod files {
     include!(concat!(env!("OUT_DIR"), "/authored_files.rs"));
@@ -113,16 +114,13 @@ const CHECK_RATE: u32 = 48_000;
 /// change who can reach what). Runs where charts are picked: the song bank
 /// worker on device, never the frame thread.
 fn unplayable(c: &Chart) -> Option<Option<u32>> {
-    let arenas = [
-        Arena::default(),
-        Arena { seated: true, ..Arena::default() },
-        Arena { lean: Some(Hand::Left), ..Arena::default() },
-        Arena { lean: Some(Hand::Right), ..Arena::default() },
-    ];
-    for arena in arenas {
-        let r = pulsefire_core::autoplay::replay(c, CHECK_RATE, arena);
-        // Built from this chart, so the hash always matches.
-        let Ok((score, out)) = r.play_back(c) else { continue };
+    let leans = [None, Some(Hand::Left), Some(Hand::Right)];
+    let count = if c.difficulty == Difficulty::Easy { 3 } else { 1 };
+    for arena in leans[..count].iter().flat_map(|&lean| [false, true].map(|seated| Arena { seated, lean, ..Arena::default() })) {
+        // Playback judges inputs only. Skip the full ghost animation.
+        let mut r = Replay::new(c, CHECK_RATE, &arena, true);
+        r.inputs = pulsefire_core::autoplay::inputs(&Judge::new(c, CHECK_RATE, arena));
+        let Ok((score, out)) = r.play_back(c) else { return Some(None) };
         let clean = score.perfect_run() && (score.stray, score.mine_hit, score.ticks_dropped, score.holds_broken) == (0, 0, 0, 0);
         if !clean {
             let bad = out.iter().find(|o| !matches!(o.judgement, Judgement::Perfect | Judgement::MinePassed));
@@ -239,6 +237,15 @@ mod tests {
         let hold = format!("{header}hold 480 1 L d2 dur=1920\ntap 1440 2 L f2\n");
         assert!(pulsefire_core::chart::Chart::parse(&hold).is_ok_and(|c| c.validate().is_ok()), "parses and validates: only two hands make it unplayable");
         assert_eq!(refuse(&hold, Difficulty::Hard), Reject::Unplayable { id: Some(2) });
+        for chord in [
+            "tap 480 1 L a2\ntap 480 2 L c2\n",
+            "tap 480 1 any a2\ntap 480 2 any d2\ntap 480 3 any g2\n",
+        ] {
+            assert!(matches!(refuse(&format!("{header}{chord}"), Difficulty::Hard), Reject::Unplayable { .. }));
+        }
+        // The Pulse prefers Left, but the fixed note needs that hand.
+        let pair = format!("{header}tap 480 1 any a2\ntap 480 2 L c2\n");
+        assert!(check(&pair, &s, Difficulty::Hard).is_ok());
         // Sane overrides pass.
         let tuned = pick(Some(&format!("{header}windows 30 60 100\nradius 0.4\nlead 1.5\ntap 480 1 any d2\n")), &s, Difficulty::Hard);
         assert!(tuned.authored, "{:?}", tuned.rejected);
