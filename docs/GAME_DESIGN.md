@@ -272,10 +272,10 @@ The best replay per chart is saved as `replays/<song>-<diff>.pfr`, a compact bin
 
 | Group | Options |
 | --- | --- |
-| Input | Dominant hand (affects menu pointer default and Easy lane bias); trigger or grip fires; input offset ms (−150…+150, 1 ms steps) |
+| Input | Dominant hand (affects menu pointer default and Easy lane bias: on Easy every lock point and hold path turns 6° toward the dominant side, recorded in replays); trigger or grip fires; input offset ms (−150…+150, 1 ms steps) |
 | Visual | Visual offset ms (−100…+100); approach speed ×0.8–1.3; early/late ms numbers on/off; target brightness 70–130% |
 | Haptics | Strength 0–100% (default 70); off |
-| Comfort | Seated mode (lowers and compresses grid, recentres forward); arena motion reduce (disables background pulse scaling); floor grid on/off; recentre on start |
+| Comfort | Seated mode (lowers and compresses grid, recentres forward); arena motion reduce (disables background pulse scaling); floor grid on/off; recentre on start (off by default; when on, a song start from song select re-faces the arena where the player looks, waiting at most 0.3 s for the runtime) |
 | Accessibility | Colourblind palette: Default (cyan/amber), Deuteranopia/Protanopia (blue/orange-yellow), Tritanopia (magenta/green), Mono + shape only; aim assist (run flagged) |
 | Audio | Music, SFX and hit-sound volumes; hit sounds on/off |
 | Display | Refresh rate 90 / 120 Hz (offered only if the runtime advertises it); performance HUD on/off |

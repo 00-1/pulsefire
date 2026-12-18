@@ -69,21 +69,36 @@ const START_TARGET_SIZE: f32 = 0.32;
 const START_TARGET_HIT: f32 = 0.7;
 /// After the step 1 hit: burst and recentre before the lessons' count-in.
 const START_TARGET_SECS: f64 = 0.5;
+/// RECENTRE ON START: how long a start waits for the host to re-face the
+/// play space (normally one frame) before it starts unrecentred (no
+/// tracked head, or the runtime refused the new space).
+pub const START_RECENTRE_WAIT_SECS: f64 = 0.3;
+
+/// RECENTRE ON START progress for the pending start.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum StartFacing {
+    Idle,
+    /// Recentre asked at this display time; the start waits for it.
+    Asked(f64),
+    /// The host recentred: the start may run.
+    Done,
+}
 
 /// Settings rows the Quest host applies, in screen order: page 1 is play
-/// (timing, speed, comfort, haptics, display), page 2 is look and sound
-/// (`menu::SETTINGS_ROWS` = 9 per page). AIM ASSIST sits with HAND COLOURS
-/// (accessibility), which leaves FLOOR GRID alone on page 3.
-pub const VISIBLE_SETTINGS: [Key; 19] = [
+/// (timing, hand, speed, comfort, haptics, display), page 2 is look and
+/// sound (`menu::SETTINGS_ROWS` = 9 per page). AIM ASSIST sits with HAND
+/// COLOURS (accessibility); page 3 holds FLOOR GRID, RECENTRE ON START and
+/// the PERFORMANCE HUD.
+pub const VISIBLE_SETTINGS: [Key; 21] = [
     Key::InputOffset,
     Key::VisualOffset,
+    Key::DominantHand,
     Key::ApproachSpeed,
     Key::ShowMs,
     Key::Seated,
     Key::ReduceMotion,
     Key::Haptics,
     Key::RefreshRate,
-    Key::PerfHud,
     Key::Arena,
     Key::Shell,
     Key::HandColours,
@@ -94,6 +109,8 @@ pub const VISIBLE_SETTINGS: [Key; 19] = [
     Key::SfxVolume,
     Key::HitVolume,
     Key::FloorGrid,
+    Key::RecentreOnStart,
+    Key::PerfHud,
 ];
 
 /// Gameplay view options from the profile settings, with song `song_id`'s
@@ -134,6 +151,8 @@ pub fn arena_of(p: &Profile, head: [f32; 3]) -> Arena {
         head: Vec3 { x: head[0], y: head[1], z: head[2] },
         seated: p.settings.flag(Key::Seated),
         assist: p.settings.flag(Key::Assist),
+        // The judge applies it on Easy charts only.
+        lean: Some(p.settings.dominant_hand()),
         speed_pct: p.settings.get(Key::ApproachSpeed).clamp(1, 1000) as u16,
         ..Arena::default()
     }
@@ -462,6 +481,8 @@ pub struct App {
     start_target: Option<StartTarget>,
     /// The host should re-face the arena (see `take_recentre`).
     recentre: bool,
+    /// RECENTRE ON START for the pending start (`Command::StartSong`).
+    start_facing: StartFacing,
     /// Display time of the current frame.
     t: f64,
 }
@@ -496,6 +517,7 @@ impl App {
             want_preview: None,
             start_target: None,
             recentre: false,
+            start_facing: StartFacing::Idle,
             t: 0.0,
         }
     }
@@ -516,6 +538,9 @@ impl App {
     /// Host: the play space moved (recentre, or a runtime recentre event).
     /// Menus re-place in front of the head; a waiting step 1 target too.
     pub fn recentred(&mut self) {
+        if matches!(self.start_facing, StartFacing::Asked(_)) {
+            self.start_facing = StartFacing::Done;
+        }
         self.fe.reanchor();
         if let Some(st) = self.start_target.as_mut().filter(|st| st.hit_t.is_none()) {
             st.at = None;
@@ -1325,11 +1350,35 @@ impl App {
                     self.pending = Some(Command::StartSong { song, difficulty, no_fail, speed_pct, section });
                     return;
                 };
+                // RECENTRE ON START (GAME_DESIGN §7 Comfort): face the arena
+                // where the player looks. The host recentres between frames
+                // (only with no run), so the start waits a frame or two; the
+                // arena below is then built on the new space's head.
+                if !is_tutorial && self.run.is_none() && self.fe.profile.settings.flag(Key::RecentreOnStart) {
+                    let wait = match self.start_facing {
+                        StartFacing::Idle => {
+                            self.start_facing = StartFacing::Asked(self.t);
+                            self.recentre = true;
+                            true
+                        }
+                        StartFacing::Asked(t0) => self.t - t0 < START_RECENTRE_WAIT_SECS,
+                        StartFacing::Done => false,
+                    };
+                    if wait {
+                        self.pending = Some(Command::StartSong { song, difficulty, no_fail, speed_pct, section });
+                        return;
+                    }
+                    if self.start_facing != StartFacing::Done {
+                        log::warn!("recentre on start: no recentre after {START_RECENTRE_WAIT_SECS} s; starting as placed");
+                    }
+                }
+                self.start_facing = StartFacing::Idle;
                 self.perf.reset_judgements();
                 let (prep, mut play, tut) = if is_tutorial {
                     let prep = ready;
                     let t = Tutorial::new();
-                    let play = Play::with_arena(&t.chart(TUTORIAL_FIRST_BAR), self.rate, arena_of(&self.fe.profile, head));
+                    // The lessons' demos are placed by hand: no Easy lane bias.
+                    let play = Play::with_arena(&t.chart(TUTORIAL_FIRST_BAR), self.rate, Arena { lean: None, ..arena_of(&self.fe.profile, head) });
                     (prep, play, Some(t))
                 } else {
                     let prep = ready;
@@ -1487,6 +1536,7 @@ impl App {
             Command::QuitSong => {
                 self.run = None;
                 self.pending = None;
+                self.start_facing = StartFacing::Idle;
                 self.start_target = None;
                 host.post(Request { events: None, start: 0, playing: false, loop_end: None, loop_fade: 0, delay_secs: None, music_trim: None });
                 host.lowpass(20_000.0, 100.0);
@@ -1567,7 +1617,8 @@ impl App {
             }
             Command::Calibration(CalCommand::Verify { period, count }) => {
                 let chart = pulsefire_core::calibration::verify_chart();
-                let mut play = Play::with_arena(&chart, self.rate, arena_of(&self.fe.profile, head));
+                // Straight-ahead targets: no Easy lane bias in the timing check.
+                let mut play = Play::with_arena(&chart, self.rate, Arena { lean: None, ..arena_of(&self.fe.profile, head) });
                 play.set_no_fail(true);
                 // Neutral arena palette: not any song's.
                 play.view = view_of(&self.fe.profile, "calibration");
@@ -2193,6 +2244,52 @@ mod tests {
         assert!(rig.app.fe.layout().find(Act::Calibrate).is_none());
         rig.press(Act::Resume);
         assert_eq!(rig.app.screen(), Screen::Playing);
+    }
+
+    #[test]
+    fn recentre_on_start_waits_for_the_host_then_starts_on_the_new_space() {
+        use pulsefire_game::Act;
+        // Off (default): the song starts at once and asks for no recentre.
+        let mut rig = Rig::new();
+        rig.press(Act::Play);
+        rig.press(Act::Start);
+        assert!(rig.app.run.is_some());
+        assert!(!rig.app.take_recentre());
+        assert_eq!(rig.app.run.as_ref().unwrap().play.judge.arena.lean, Some(Hand::Right), "DOMINANT HAND reaches the judge");
+        rig.app.pause(&mut rig.host);
+        rig.press(Act::QuitSong);
+
+        // On: the start asks once, waits, and runs the frame after the host recentres.
+        rig.app.fe.profile.settings.set(Key::RecentreOnStart, 1);
+        rig.app.fe.profile.settings.set(Key::DominantHand, 0);
+        rig.step(&[], None, false);
+        assert_eq!(rig.app.screen(), Screen::SongSelect);
+        rig.press(Act::Start);
+        assert!(rig.app.run.is_none(), "waits for the recentre");
+        assert!(rig.app.take_recentre());
+        assert!(rig.app.can_recentre());
+        rig.step(&[], None, false);
+        assert!(rig.app.run.is_none() && !rig.app.take_recentre(), "asked once");
+        rig.app.recentred();
+        rig.step(&[], None, false);
+        let r = rig.app.run.as_ref().expect("started after the recentre");
+        assert_eq!(r.play.judge.arena.lean, Some(Hand::Left));
+        assert_eq!(rig.app.start_facing, StartFacing::Idle);
+        rig.app.pause(&mut rig.host);
+        rig.press(Act::QuitSong);
+
+        // No recentre arrives (no tracked head): the start goes ahead after the wait.
+        rig.step(&[], None, false);
+        rig.press(Act::Start);
+        assert!(rig.app.take_recentre());
+        let mut frames = 0;
+        while rig.app.run.is_none() {
+            rig.step(&[], None, false);
+            frames += 1;
+            assert!(frames < 90, "start never ran");
+        }
+        assert!(frames as f64 >= START_RECENTRE_WAIT_SECS * 90.0 * 0.8, "waited {frames} frames");
+        assert_eq!(rig.app.start_facing, StartFacing::Idle);
     }
 
     #[test]

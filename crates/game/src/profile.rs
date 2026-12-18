@@ -50,10 +50,13 @@ pub enum Key {
     /// Aim assist (GAME_DESIGN §2/§7 Accessibility): doubled note hit
     /// volumes; runs are flagged like No-Fail.
     Assist,
+    /// Face the arena where the player looks when a song starts
+    /// (GAME_DESIGN §7 Comfort): the host recentres before the run.
+    RecentreOnStart,
 }
 
 impl Key {
-    pub const ALL: [Key; 20] = [
+    pub const ALL: [Key; 21] = [
         Key::InputOffset,
         Key::VisualOffset,
         Key::Haptics,
@@ -67,6 +70,7 @@ impl Key {
         Key::Seated,
         Key::ReduceMotion,
         Key::FloorGrid,
+        Key::RecentreOnStart,
         Key::PerfHud,
         Key::TracerColour,
         Key::RefreshRate,
@@ -97,6 +101,7 @@ impl Key {
             Key::HitVolume => "hit_pct",
             Key::FloorGrid => "floor_grid",
             Key::Assist => "aim_assist",
+            Key::RecentreOnStart => "recentre_on_start",
         }
     }
     pub fn label(self) -> &'static str {
@@ -121,6 +126,7 @@ impl Key {
             Key::HitVolume => "HIT VOLUME",
             Key::FloorGrid => "FLOOR GRID",
             Key::Assist => "AIM ASSIST",
+            Key::RecentreOnStart => "RECENTRE ON START",
         }
     }
     /// (min, max, step, default). Booleans are 0/1; the hand is 0 left, 1 right.
@@ -133,7 +139,7 @@ impl Key {
             Key::ApproachSpeed => (80, 130, 5, 100),
             Key::Brightness => (70, 130, 10, 100),
             Key::DominantHand => (0, 1, 1, 1),
-            Key::Seated | Key::ReduceMotion | Key::PerfHud | Key::Assist => (0, 1, 1, 0),
+            Key::Seated | Key::ReduceMotion | Key::PerfHud | Key::Assist | Key::RecentreOnStart => (0, 1, 1, 0),
             Key::ShowMs => (0, 1, 1, 1),
             Key::TracerColour => (0, TRACER_COLOURS.len() as i32 - 1, 1, 0),
             // 90 Hz default; 120 Hz trades GPU headroom for ~2.8 ms less frame latency.

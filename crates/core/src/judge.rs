@@ -301,7 +301,16 @@ pub struct Arena {
     /// Aim assist: [`ASSIST_RADIUS_SCALE`] hit volumes for everything but
     /// mines. Recorded in replays (`FLAG_ASSIST`); the run is flagged.
     pub assist: bool,
+    /// Easy lane bias (GAME_DESIGN §7 Input): on Easy charts every lock
+    /// point and hold path turns [`EASY_LEAN_DEG`] toward this hand's side,
+    /// so a one-handed beginner reaches less across the body. Recorded in
+    /// replays (`FLAG_LEAN_LEFT`/`FLAG_LEAN_RIGHT`); other difficulties and
+    /// `None` keep the chart's own angles.
+    pub lean: Option<Hand>,
 }
+
+/// Easy lane bias, degrees of yaw (half a 12-degree grid column).
+pub const EASY_LEAN_DEG: f32 = 6.0;
 
 /// Clamp range for [`Arena::speed_pct`].
 pub const SPEED_PCT_MIN: u16 = 50;
@@ -309,7 +318,7 @@ pub const SPEED_PCT_MAX: u16 = 200;
 
 impl Default for Arena {
     fn default() -> Self {
-        Arena { head: Vec3 { x: 0.0, y: 1.6, z: 0.0 }, strike: 7.0, spawn: 24.0, seated: false, speed_pct: 100, rules: RULES, assist: false }
+        Arena { head: Vec3 { x: 0.0, y: 1.6, z: 0.0 }, strike: 7.0, spawn: 24.0, seated: false, speed_pct: 100, rules: RULES, assist: false, lean: None }
     }
 }
 
@@ -344,8 +353,17 @@ impl Judge {
     pub fn new(chart: &Chart, rate: u32, arena: Arena) -> Self {
         let d = chart.difficulty;
         let frame = |tick: u64| chart.tempo.tick_to_frame(tick, rate);
-        let mk = |id, sub, tick, kind, (col, row): (f32, f32), role, radius_scale| {
+        let lean = match (d, arena.lean) {
+            (Difficulty::Easy, Some(Hand::Left)) => -EASY_LEAN_DEG,
+            (Difficulty::Easy, Some(Hand::Right)) => EASY_LEAN_DEG,
+            _ => 0.0,
+        };
+        let angles = |col: f32, row: f32| {
             let (az, el) = cell_angles(col, row, arena.seated);
+            (az + lean, el)
+        };
+        let mk = |id, sub, tick, kind, (col, row): (f32, f32), role, radius_scale| {
+            let (az, el) = angles(col, row);
             Target { id, sub, frame: frame(tick), kind, bearing: spherical(az, el, 1.0, 0.0).norm(), az, el, role, radius_scale }
         };
         let mut targets: Vec<Target> = Vec::with_capacity(chart.notes.len());
@@ -376,7 +394,7 @@ impl Judge {
                         end: frame(end_tick),
                         release_ok: if dur > HOLD_TICK { frame(end_tick - HOLD_TICK) } else { frame(n.tick) },
                         ticks,
-                        path: path[..usize::from(len.max(1))].iter().map(|&(c, r)| cell_angles(c, r, arena.seated)).collect(),
+                        path: path[..usize::from(len.max(1))].iter().map(|&(c, r)| angles(c, r)).collect(),
                         state: HoldState::Waiting,
                         next_tick: 0,
                         out_since: None,
@@ -1050,6 +1068,23 @@ mod tests {
         let mut out = Vec::new();
         j.update(&[aim(&j, 1, 48_000, Hand::Right)], 48_000, &mut out);
         assert!(out.iter().any(|o| o.judgement == Judgement::MineHit), "{out:?}");
+    }
+
+    #[test]
+    fn easy_lane_bias_turns_easy_targets_toward_the_dominant_side_only() {
+        let mut c = chart(&[(1, 480, NoteKind::Any, 3), (2, 960, NoteKind::Any, 1)]);
+        let azs = |c: &Chart, lean| Judge::new(c, RATE, Arena { lean, ..Arena::default() }).targets().iter().map(|t| t.az).collect::<Vec<_>>();
+        // Normal: the lean is ignored.
+        assert_eq!(azs(&c, Some(Hand::Right)), azs(&c, None));
+        c.difficulty = Difficulty::Easy;
+        assert_eq!(azs(&c, None), vec![0.0, -24.0]);
+        assert_eq!(azs(&c, Some(Hand::Right)), vec![EASY_LEAN_DEG, -24.0 + EASY_LEAN_DEG]);
+        assert_eq!(azs(&c, Some(Hand::Left)), vec![-EASY_LEAN_DEG, -24.0 - EASY_LEAN_DEG]);
+        // A shot at the leaned lock point hits it.
+        let mut j = Judge::new(&c, RATE, Arena { lean: Some(Hand::Left), ..Arena::default() });
+        let mut out = Vec::new();
+        j.update(&[aim(&j, 0, 24_000, Hand::Left)], 24_000, &mut out);
+        assert_eq!(out[0].judgement, Judgement::Perfect);
     }
 
     #[test]

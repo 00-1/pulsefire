@@ -9,7 +9,8 @@
 //! [u8; 32]          chart hash (SHA-256 of canonical chart text)
 //! u32               sample rate (song frames per second)
 //! i32, i32          input and visual offsets, ms (informational)
-//! u32               flags: bit 0 No-Fail, bit 1 seated, bit 2 assist
+//! u32               flags: bit 0 No-Fail, bit 1 seated, bit 2 assist,
+//!                   bits 3/4 Easy lane bias left/right (`Arena::lean`)
 //! f32 x 3           arena head position (stage space, metres)
 //! u16               note speed, percent (v2+; v1 reads as 100)
 //! u16               judgement rules version (`judge::RULES`; v5+, older files
@@ -50,6 +51,8 @@ pub const VERSION: u16 = 5;
 pub const FLAG_NO_FAIL: u32 = 1;
 pub const FLAG_SEATED: u32 = 2;
 pub const FLAG_ASSIST: u32 = 4;
+pub const FLAG_LEAN_LEFT: u32 = 8;
+pub const FLAG_LEAN_RIGHT: u32 = 16;
 const RECORD_BYTES: usize = 34;
 const HEADER_BYTES: usize = 4 + 2 + 32 + 4 + 4 + 4 + 4 + 12 + 2 + 2 + 4;
 const SLOT_BYTES: usize = 1 + 6 + 8;
@@ -174,6 +177,13 @@ impl ReplayHeader {
             speed_pct: self.speed_pct,
             rules,
             assist: self.flags & FLAG_ASSIST != 0,
+            lean: if self.flags & FLAG_LEAN_LEFT != 0 {
+                Some(Hand::Left)
+            } else if self.flags & FLAG_LEAN_RIGHT != 0 {
+                Some(Hand::Right)
+            } else {
+                None
+            },
             ..Arena::default()
         }
     }
@@ -274,6 +284,11 @@ impl Replay {
         }
         if arena.assist {
             flags |= FLAG_ASSIST;
+        }
+        match arena.lean {
+            Some(Hand::Left) => flags |= FLAG_LEAN_LEFT,
+            Some(Hand::Right) => flags |= FLAG_LEAN_RIGHT,
+            None => {}
         }
         Replay {
             header: ReplayHeader { chart_hash: chart.hash(), rate, input_offset_ms: 0, visual_offset_ms: 0, flags, head: arena.head, speed_pct: arena.speed_pct, rules: arena.rules },
@@ -566,9 +581,9 @@ mod tests {
     #[test]
     fn speed_is_stored_and_v1_files_read_as_default_speed() {
         let c = chart();
-        let arena = Arena { speed_pct: 130, seated: true, assist: true, ..Arena::default() };
+        let arena = Arena { speed_pct: 130, seated: true, assist: true, lean: Some(Hand::Left), ..Arena::default() };
         let mut r = Replay::new(&c, 48_000, &arena, false);
-        assert_eq!(r.header.flags, FLAG_SEATED | FLAG_ASSIST);
+        assert_eq!(r.header.flags, FLAG_SEATED | FLAG_ASSIST | FLAG_LEAN_LEFT);
         let ray = Ray { origin: v3(0.0, 1.6, 0.0), dir: v3(0.0, 0.0, -1.0) };
         r.record(&[Input { frame: 100, hand: Hand::Right, kind: InputKind::Press, ray }]);
         let b = r.to_bytes();
@@ -577,7 +592,10 @@ mod tests {
         assert_eq!(back.arena().speed_pct, 130);
         assert!(back.arena().seated);
         assert!(back.arena().assist);
+        assert_eq!(back.arena().lean, Some(Hand::Left));
         assert!(!Replay::new(&c, 48_000, &Arena::default(), false).arena().assist);
+        assert_eq!(Replay::new(&c, 48_000, &Arena::default(), false).arena().lean, None);
+        assert_eq!(Replay::new(&c, 48_000, &Arena { lean: Some(Hand::Right), ..Arena::default() }, false).arena().lean, Some(Hand::Right));
         // Version 1 layout: no speed field.
         let speed_at = 4 + 2 + 32 + 4 + 4 + 4 + 4 + 12;
         let mut v1 = b[..speed_at].to_vec();
