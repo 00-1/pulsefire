@@ -63,9 +63,21 @@ pub struct Pace {
 }
 
 impl Pace {
-    /// `score`: points this run already has (0 at its start).
-    pub fn new(best: PaceLine, settle: i64, score: u64) -> Pace {
-        Pace { best, next: 0, best_sum: 0, pending: Vec::with_capacity(64), sum: score, settle, started: false }
+    /// Allocates; [`Pace::join`] then starts the race without allocating.
+    pub fn new(best: PaceLine) -> Pace {
+        Pace { best, next: 0, best_sum: 0, pending: Vec::with_capacity(64), sum: 0, settle: 0, started: false }
+    }
+
+    /// Start measuring a run that has `score` points so far; its targets
+    /// settle `settle` frames after their beat.
+    pub fn join(mut self, settle: i64, score: u64) -> Pace {
+        (self.settle, self.sum) = (settle, score);
+        self
+    }
+
+    /// The final score of the run being raced.
+    pub fn best_total(&self) -> u64 {
+        self.best.total
     }
 
     /// This run scored `points` with outcome `o`.
@@ -150,7 +162,7 @@ mod tests {
     /// Plays `live` against `best`; the delta after every 10 ms.
     fn race(chart: &Chart, live: &Replay, best: &Replay) -> (Vec<i64>, Pace) {
         let (_, outcomes) = live.play_back(chart).unwrap();
-        let mut pace = Pace::new(PaceLine::of(best, chart).unwrap(), 10_000, 0);
+        let mut pace = Pace::new(PaceLine::of(best, chart).unwrap()).join(10_000, 0);
         let mut score = ScoreState::new(chart.difficulty, true);
         let (mut i, mut seen) = (0, Vec::new());
         for now in (0..RATE as i64 * 16).step_by(480) {
@@ -192,7 +204,7 @@ mod tests {
     fn joining_late_still_ends_on_the_true_difference() {
         let c = chart();
         let best = PaceLine::of(&run(&c, |i| i != 3, 0), &c).unwrap();
-        let mut pace = Pace::new(best.clone(), 10_000, 5_000);
+        let mut pace = Pace::new(best.clone()).join(10_000, 5_000);
         assert_eq!(pace.delta(), None, "nothing to show before the first target");
         let hit = Outcome { note_id: Some(9), judgement: Judgement::Perfect, error: 100, hand: None, frame: 200_100, pos: Vec3::ZERO, part: Part::Note };
         pace.scored(&hit, 300);

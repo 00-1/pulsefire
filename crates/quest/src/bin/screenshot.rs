@@ -165,6 +165,19 @@ fn app_screens(cam: &mut Camera, out: &Path) {
     d.idle(S / 4);
     d.press(Act::ToSongSelect);
 
+    // The same chart again, a few notes missed: behind the best run's pace.
+    d.press(Act::Start);
+    d.idle(1);
+    std::thread::sleep(std::time::Duration::from_millis(500)); // the pace worker
+    d.bot_until(S * 20, |_| false);
+    d.idle(S * 2);
+    d.bot_until(S * 3, |_| false);
+    cam.app(&d, out, "app-pace", Screen::Playing);
+    d.app.pause(&mut d.host);
+    d.idle(2);
+    d.press(Act::QuitSong);
+    d.idle(1);
+
     // TOUR screen over its first song's arena, then back to song select.
     let song = d.app.fe.selected_song();
     d.press(Act::Back);

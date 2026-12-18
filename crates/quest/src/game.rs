@@ -11,7 +11,7 @@
 //! vectors have grown, and is unit-tested on Linux.
 
 use pulsefire_core::modifier::{fade_visibility, Modifier};
-use pulsefire_core::pace::{Pace, PaceLine};
+use pulsefire_core::pace::Pace;
 use std::sync::Arc;
 
 use pulsefire_audio::song::HitNotes;
@@ -669,9 +669,9 @@ impl Play {
     }
 
     /// Race an earlier run: its score difference shows beside the score.
-    pub fn set_pace(&mut self, best: PaceLine) {
+    pub fn set_pace(&mut self, best: Pace) {
         let w = self.judge.windows;
-        self.pace = Some(Pace::new(best, w.good + w.late_grace, self.score.score));
+        self.pace = Some(best.join(w.good + w.late_grace, self.score.score));
     }
 
     /// Points ahead of the raced run ([`Play::set_pace`]).
@@ -2037,7 +2037,7 @@ const PACE_X: f32 = 1.45;
 /// ahead, orange behind, gold once the best score itself is beaten.
 fn pace_readout(scene: &mut Scene, delta: i64, beaten: bool, base: [f32; 3], scale: f32) {
     let k = HUD_K * scale;
-    let h = 0.14 * k;
+    let h = 0.18 * k;
     let col = match delta {
         _ if beaten => [1.0, 0.8, 0.3, 0.9],
         0 => [0.6, 0.65, 0.75, 0.7],

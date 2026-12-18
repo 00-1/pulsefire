@@ -1741,11 +1741,13 @@ impl FrontEnd {
         if prog.new_best {
             badges.push("NEW BEST!");
         }
-        // Points against the earlier best: gold with a badge, else dim.
-        let colour = if badges.is_empty() { ui::DIM } else { ui::GOLD };
-        let diff = prog.score_diff.filter(|&d| d != 0).map(|d| format!("{d:+}"));
-        badges.extend(diff.as_deref());
-        l.label(badges.join("  "), x, 0.135, ui::SMALL_PX, Align::Left, colour);
+        l.label(badges.join("  "), x, 0.135, ui::SMALL_PX, Align::Left, ui::GOLD);
+        // Points against the earlier best, at the score's right.
+        if let Some(d) = prog.score_diff.filter(|&d| d != 0) {
+            // Smaller beside a seven-digit score.
+            let px = if r.score < 1_000_000 { ui::SMALL_PX } else { 0.0055 };
+            l.label(format!("{d:+}"), 0.76, 0.40, px, Align::Right, if d > 0 { ui::GOLD } else { ui::DIM });
+        }
         let [pf, gr, gd, ms, mh, st] = r.counts;
         // One column per judgement: short heading, count under it.
         for (dx, name, n, col) in [(0.0, "PERFECT", pf, ui::GOLD), (0.33, "GREAT", gr, ui::ACCENT), (0.58, "GOOD", gd, ui::TEXT), (0.79, "MISS", ms, ui::WARN)] {
@@ -2873,6 +2875,23 @@ mod tests {
                 assert!(b.0 > -l.w / 2.0 && b.2 < l.w / 2.0, "{}", l.labels[0].text);
             }
         }
+    }
+
+    #[test]
+    fn results_show_the_points_against_the_earlier_best() {
+        let mut d = Driver::new();
+        let mut finish = |score| {
+            let r = RunResult { score, full_combo: true, perfect_run: true, ..crate::progress::tests::run(1, Difficulty::Normal, Grade::SPlus, 1, false) };
+            d.fe.song_finished(r, &mut Vec::new());
+            let l = d.fe.results_layout();
+            assert_no_collisions(&l, "score difference");
+            assert!(l.labels.iter().all(|x| label_box(x).2 <= l.w / 2.0));
+            l.labels.iter().find(|x| x.y == 0.40).map(|x| x.text.clone())
+        };
+        assert_eq!(finish(1_000), None, "a first run has nothing to beat");
+        assert_eq!(finish(8_888_888).as_deref(), Some("+8887888"));
+        assert_eq!(finish(8_888_000).as_deref(), Some("-888"));
+        assert_eq!(finish(8_888_888), None, "level");
     }
 
     #[test]

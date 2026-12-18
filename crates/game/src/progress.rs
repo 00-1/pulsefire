@@ -226,7 +226,8 @@ pub fn arena_for(p: &Profile, song_id: &str) -> ([f32; 3], [f32; 3]) {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Progress {
     pub new_best: bool,
-    /// Score against the best one before this run; None on a first run.
+    /// Score against the best one before this run; None on a first run
+    /// or when nothing was scored before.
     pub score_diff: Option<i64>,
     pub stars_gained: u32,
     /// Indices of songs that became playable.
@@ -268,7 +269,7 @@ pub fn record_result(p: &mut Profile, songs: &[SongInfo], r: &RunResult) -> Prog
         assist: r.assist,
     };
     let mut new_best = false;
-    let score_diff = p.record(song.id, r.difficulty).map(|o| r.score as i64 - o.score as i64);
+    let score_diff = p.record(song.id, r.difficulty).filter(|o| o.score > 0).map(|o| r.score as i64 - o.score as i64);
     match p.record_mut(song.id, r.difficulty) {
         None => {
             new_best = r.score > 0 || r.cleared();

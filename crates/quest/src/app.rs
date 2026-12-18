@@ -11,7 +11,7 @@
 //! at the predicted display time, shifted by the visual offset.
 
 use pulsefire_core::modifier::Modifier;
-use pulsefire_core::pace::PaceLine;
+use pulsefire_core::pace::{Pace, PaceLine};
 use pulsefire_core::replay::Replay;
 use std::sync::Arc;
 
@@ -243,14 +243,14 @@ struct ReplayLoad {
 /// chart, played back on a worker. `last` (the run just finished, perhaps not
 /// on disk yet) is tried before the saved file. None unless a replay scores
 /// exactly the recorded best: a stale file would race the wrong run.
-fn best_pace(last: Option<Replay>, read: ReplayReader, prep: &Prepared, diff: Difficulty, rate: u32, best: u64) -> Option<PaceLine> {
+fn best_pace(last: Option<Replay>, read: ReplayReader, prep: &Prepared, diff: Difficulty, rate: u32, best: u64) -> Option<Pace> {
     let race = |mut r: Replay| {
         let chart = prep.run_chart(diff, Modifier::from_flags(r.header.flags));
         if r.header.rate != rate {
             return None;
         }
         r.resolve_rules(&chart, best).ok()?;
-        PaceLine::of(&r, &chart).ok().filter(|p| p.total() == best)
+        PaceLine::of(&r, &chart).ok().map(Pace::new).filter(|p| p.best_total() == best)
     };
     last.and_then(race).or_else(|| race(Replay::from_bytes(&read()?).ok()?))
 }
@@ -548,7 +548,7 @@ pub struct App {
     /// WatchBest waiting for its file (dropped to cancel).
     replay_load: Option<ReplayLoad>,
     /// The best run's pace for the run in progress, on its way from a worker.
-    pace_load: Option<std::sync::mpsc::Receiver<Option<PaceLine>>>,
+    pace_load: Option<std::sync::mpsc::Receiver<Option<Pace>>>,
     preview: Option<(u32, Arc<Prepared>)>,
     cal_gen: Option<u32>,
     cal_keep: Vec<Arc<[pulsefire_audio::mixer::FrameEvent]>>,
