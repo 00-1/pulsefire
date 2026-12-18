@@ -2426,6 +2426,41 @@ mod tests {
     }
 
     #[test]
+    fn pause_panel_clears_the_play_hud_on_every_difficulty() {
+        // CI screenshot: at the menus' 0.25 m drop the pause panel's bottom
+        // edge covered the top of the score under the target grid.
+        use pulsefire_core::chart::Difficulty;
+        use pulsefire_core::judge::Arena;
+        let mut rig = Rig::new();
+        rig.press(pulsefire_game::Act::Play);
+        rig.press(pulsefire_game::Act::Start);
+        for _ in 0..3 {
+            rig.step(&[], None, false);
+        }
+        assert!(rig.app.run.is_some());
+        rig.app.pause(&mut rig.host);
+        rig.step(&[], None, false);
+        assert_eq!(rig.app.screen(), Screen::Paused);
+        let fe = &rig.app.fe;
+        let bottom = fe.pose().to_world(Vec3 { x: 0.0, y: -fe.layout().h / 2.0, z: 0.0 });
+        let head = [0.0f32, 1.6, 0.0];
+        let below = |y: f32, dist: f32| ((head[1] - y) / dist).atan().to_degrees();
+        let panel = below(bottom.y, -bottom.z);
+        for seated in [false, true] {
+            for d in Difficulty::ALL {
+                let arena = Arena { seated, ..Arena::default() };
+                let b = crate::game::hud_base(&arena, d.target_radius());
+                let hud_top = below(b[1] + crate::game::HUD_SCORE_TOP, crate::game::HUD_DIST);
+                assert!(hud_top - panel >= 0.5, "{d:?} seated {seated}: panel bottom {panel:.1} deg vs HUD top {hud_top:.1} deg");
+            }
+        }
+        // Other menus keep their usual height.
+        rig.press(pulsefire_game::Act::QuitSong);
+        rig.step(&[], None, false);
+        assert!(rig.app.fe.pose().centre.y < bottom.y + rig.app.fe.layout().h / 2.0 - 0.1, "song select stays lower");
+    }
+
+    #[test]
     fn recentre_on_start_ends_when_the_start_stops_waiting_and_skips_restarts() {
         use pulsefire_game::Act;
         let mut rig = Rig::new();
