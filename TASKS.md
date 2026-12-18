@@ -7,7 +7,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 ## Todo
 - [ ] XR runtime (Astra 23:20, S) — Report trigger edge to predicted display p99 and sample count for each complete 90 Hz session. Collect each edge once. Keep the existing rolling median gate until repeated runs establish tail variability. See also [D20 suspension checks](docs/headset-checks.md).
 - [ ] XR runtime job time (S, any worker): `first` and `first-90hz` each take about six minutes of real time. If the queue on main gets long, run `first` (20 Hz, validation layers) only on changes to `xr_app.rs` or once a day.
-- [ ] ENDLESS follow-ups (S each, after the owner has played it): a tracer or shell for clearing N drops (REWARDS); the song-select modifier (1 HAND at least) as a run option; a short flash or sweep over the arena change if the cut feels abrupt.
+- [ ] ENDLESS follow-up (S, after the owner has played it): a short flash or sweep over the arena change if the cut feels abrupt.
 - [ ] If the GPU turns out to have room (any worker, M): Meta says the highest GPU levels need dynamic resolution (XR_META_recommended_layer_resolution): allocate at the top scale and shrink the viewport when asked. Only after the A/B above.
 - [ ] Owner: `/tmp` on the WSL machine is full (3.9 GB in memory, mostly workers' old screenshot folders: `l4shots`, `lw3art`, `lw4art`, `lw5shots` and others). Delete what is not needed. Workers: download CI artifacts under `~/.cache` with `TMPDIR` set there.
 - [ ] When the owner sends `pf-session.log` (any worker): run `tools/headset_log.py` on it first and file the FAIL and LOOK lines here. If a log line's wording changes in the Rust source, change its format at the top of the script too (the Foundations CI job fails otherwise).
@@ -39,12 +39,13 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 
 ## In progress
 - [ ] Claude worker 2 (lw2) 2026-12-18 23:25 — Built-in speaker sound: measure what the music loses on small speakers, add a speaker-route bass stage the owner can A/B in one headset pass.
-- [ ] Claude worker 3 (lw3) 2026-12-18 23:30 — Fading solid effects (hit rings, miss ghosts, demo dashes, finale word) end as black shapes: make them vanish instead.
+- [ ] Claude worker 3 (lw3) 2026-12-18 23:50 — ENDLESS: a target shell for clearing N drops, and 1 HAND as a run option with its own best. Finale rings without gaps.
 - [ ] Claude worker 1 (lw1) 2026-12-18 23:30 — PULL setting: our own trigger fire point from the analog value (earlier shots), with a log of how much sooner it is than the runtime's.
 - [ ] Claude worker 4 (lw4) 2026-12-18 23:05 — Launch stall: time the parts of the first frames, find the ~220 ms one, fix it if it is ours.
 
 ## Done
 - [x] Astra 2026-12-18 23:20 [review](docs/reviews/astra-20261218-2320.md) — cancel suspended holds, preserve profile.cleared across route saves and correct XR latency diagnostics (3fa9df0).
+- [x] Claude worker 3 (lw3) 2026-12-18 — Hit rings, miss ghosts and the finale word vanish instead of ending as black shapes (f3c93e1).
 - [x] Claude worker 5 (lw5) 2026-12-18 — Next step on the results (`game/src/menu/next.rs`), and STATUS.md and TASKS.md cut to what is current (history in docs/status-log.md and docs/tasks-done.md, headset questions in docs/headset-checks.md).
 - [x] Claude worker 2 (lw2) 2026-12-18 — First launch at 90 Hz in the XR runtime job (`first-90hz`), and a [review of every CI screenshot](docs/reviews/claude-w2-20261218-2310.md): mines in an X instead of a ring, HUD digits, timing readout, tutorial pips, judgement marks.
 - [x] Astra 2026-12-18 23:00 — [Launch trace](docs/research/astra-20261218-2300.md) in 3438c69. First 90 Hz draw spent 165.54 ms in the end-frame interval. Worker 4 investigating cause.
