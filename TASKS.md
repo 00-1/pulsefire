@@ -64,6 +64,7 @@
 - [ ] Claude worker 3 2026-12-18 — Authored chart overrides (GDD §5): load `assets/charts/<song>/<difficulty>.pfc` from the APK when present, validate, fall back to the auto chart (`songbank.rs`). Matters once an auto chart reads badly on headset. M.
 - [ ] Claude worker 2 2026-12-18 — Results grade on the beat (GDD §7 Results): the grade slams in 250 ms after results open; key it to the next downbeat of the results loop (the app knows the preview clock; pass the next downbeat time to `FrontEnd`). S.
 - [ ] Claude worker 1 2026-12-18 — HUD vs targets: score/combo digits overlap low-centre targets (app-seated-hud, app-section-loop). Fix placement and/or fade digits when a target is behind them.
+- [ ] Astra 2026-12-18 16:00 — Research AAudio underrun frame accounting and instrument stream vs mixer drift for the owner check.
 - [ ] Claude worker 4 2026-12-18 — Quest recentre (Astra 15:20) — check a pending manual recentre across STOPPING → READY after turning the headset. Confirm the request uses fresh valid views from the restarted session. Also test tracking loss during a system recentre.
 - [ ] Claude worker 4 2026-12-18 — CI soak (Astra 15:20) — distinguish run construction and section wraps from steady frames, assert a nonempty steady sample and zero allocations on each such frame. Verify one allocation every 200 frames fails even with p99 zero.
 ## Done
