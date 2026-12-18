@@ -554,7 +554,10 @@ impl FrontEnd {
         match s {
             Screen::SongSelect => cmds.push(Command::Preview(self.preview())),
             Screen::Playing | Screen::Paused => {}
-            _ if was == Screen::SongSelect => cmds.push(Command::Preview(None)),
+            // Outro bed: the song's low-passed preview loop under the results
+            // (GAME_DESIGN §7 Results), also back from watching the replay.
+            Screen::Results => cmds.push(Command::Preview(self.result.as_ref().map(|(r, _)| r.song))),
+            _ if matches!(was, Screen::SongSelect | Screen::Results) => cmds.push(Command::Preview(None)),
             _ => {}
         }
     }
@@ -1645,7 +1648,7 @@ mod tests {
         // Finish with an S: 3 stars, results shown, save requested.
         d.fe.song_finished(run(2, Difficulty::Hard, Grade::S, 9_000, false), &mut d.cmds);
         assert_eq!(d.fe.screen(), Screen::Results);
-        assert_eq!(d.take(), vec![Command::SaveProfile]);
+        assert_eq!(d.take(), vec![Command::SaveProfile, Command::Preview(Some(2))], "save, then the outro loop");
         assert_eq!(d.fe.profile.total_stars(), 3);
         assert!(d.fe.result().unwrap().1.expert_unlocked);
         // Offset hint: mean +15.4 ms late -> +15.
@@ -2537,7 +2540,9 @@ mod tests {
         d.click(Act::WatchReplay);
         d.fe.replay_finished(&mut d.cmds);
         assert_eq!(d.fe.screen(), Screen::Results);
-        assert!(!d.take().contains(&Command::StopReplay));
+        let c = d.take();
+        assert!(!c.contains(&Command::StopReplay));
+        assert_eq!(c.last(), Some(&Command::Preview(Some(d.fe.result().unwrap().0.song))), "the outro loop returns");
         // Song select offers the saved best of the selected chart.
         d.click(Act::ToSongSelect);
         let song = d.fe.selected_song();
