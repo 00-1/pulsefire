@@ -273,7 +273,10 @@ pub fn record_result(p: &mut Profile, songs: &[SongInfo], r: &RunResult) -> Prog
             let better = match (new_real, old_real) {
                 (true, false) => true,
                 (false, true) => false,
-                _ => r.score > old.score && (!r.flagged() || old.flagged()),
+                // Neither is a plain clear: a failed run still never
+                // replaces a clear (an assisted or NF clear, a plain fail
+                // that scored more before failing), nor its replay.
+                _ => r.score > old.score && (!r.flagged() || old.flagged()) && (r.cleared() || old.grade == Grade::F),
             };
             // Between two clears, best grade and accuracy are kept
             // separately from best score (GAME_DESIGN §7), whichever run
@@ -471,6 +474,24 @@ pub(crate) mod tests {
         // ... and a higher-scoring assisted run never replaces it.
         assert!(!record_result(&mut p, &songs, &aa(Grade::S, 900_000)).new_best);
         assert_eq!(p.record("ember-relay", Difficulty::Hard).unwrap().score, 4_000);
+    }
+
+    #[test]
+    fn a_failed_plain_run_never_replaces_an_assisted_or_no_fail_clear() {
+        let songs = songs();
+        for flag in ["assist", "no_fail"] {
+            let mut p = Profile::default();
+            let mut clear = run(2, Difficulty::Normal, Grade::A, 600_000, flag == "no_fail");
+            clear.assist = flag == "assist";
+            assert!(record_result(&mut p, &songs, &clear).new_best);
+            // A plain attempt scores more, then fails late.
+            assert!(!record_result(&mut p, &songs, &run(2, Difficulty::Normal, Grade::F, 650_000, false)).new_best, "{flag}");
+            let r = p.record("ember-relay", Difficulty::Normal).unwrap();
+            assert_eq!((r.score, r.grade, r.plays), (600_000, Grade::A, 2), "{flag}");
+            assert!(r.flagged());
+            // A plain clear still replaces it, whatever it scored.
+            assert!(record_result(&mut p, &songs, &run(2, Difficulty::Normal, Grade::C, 300_000, false)).new_best, "{flag}");
+        }
     }
 
     #[test]

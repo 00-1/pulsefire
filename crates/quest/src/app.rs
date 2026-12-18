@@ -846,9 +846,10 @@ impl App {
                         if sc.perfect + sc.great + sc.good + sc.miss > 0 {
                             let (acc, fc) = ((sc.accuracy() * 10_000.0).round().clamp(0.0, 10_000.0) as u32, sc.full_combo());
                             l.last = Some((acc, fc));
-                            // Practice best: full tempo passes only (dim on song select, no stars).
+                            // Practice best: full tempo passes without aim assist only
+                            // (dim on song select, no stars; PracticeBest has no flag).
                             let id = self.fe.songs[r.song].id;
-                            l.last_best = r.prep.speed_pct == 100 && self.fe.profile.record_practice(id, r.diff, l.start_bar, l.bars, acc, fc);
+                            l.last_best = r.prep.speed_pct == 100 && !r.play.judge.arena.assist && self.fe.profile.record_practice(id, r.diff, l.start_bar, l.bars, acc, fc);
                             if l.last_best {
                                 save_profile = true;
                             }
