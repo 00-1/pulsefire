@@ -2,7 +2,7 @@
 ## Todo
 - [ ] Owner on headset (1 HAND, pass D17): put one controller down and play Normal, then Hard. Reachable, and neither too sparse nor too fast? Gaps and swing speeds are `one_hand_limits`, lane width is `ONE_HAND_WIDTH` (`core/src/modifier.rs`). Tuning them changes the chart hash, so saved 1 HAND replays stop playing.
 - [ ] Owner on headset (RECORDS, pass D16): are the cells easy to point at, and is gold = full combo understood?
-- [ ] Owner on headset (controller loss, pass E3): does a dead controller pause the song within about a second, and does it never pause while both work? It relies on the runtime clearing the pose-valid flags of a lost controller, which is unconfirmed on Quest. Times are in `quest/src/handloss.rs`.
+- [ ] Owner on headset (controller loss, pass E3): does a dead controller pause the song within about a second, and does it never pause while both work? Check active orientation loss, brief occlusion and idle-hand disconnect per [E3 research](docs/research/astra-20261218-2200.md). Times are in `quest/src/handloss.rs`.
 - [ ] Owner on headset (REWARDS, pass D18): is it clear without words what each locked reward asks for, and are the rows easy to point at? What each one asks for is in `crates/game/src/profile.rs` (`TRACER_COLOURS`, `SHELLS`, `ARENAS`, `TRACER_STREAK_DAYS`).
 - [ ] Owner: `/tmp` on the WSL machine is full (3.9 GB in memory, mostly workers' old screenshot folders: `l4shots`, `lw3art`, `lw4art`, `lw5shots` and others). Delete what is not needed. Workers: download CI artifacts under `~/.cache` with `TMPDIR` set there.
 - [ ] Owner on headset (aim plot and AIM ANGLE, pass D15): are the two discs on the results understood, and does AIM ANGLE fix a blaster that points too high or low? If one hand needs its own angle, split the setting (S).
@@ -122,10 +122,10 @@
 ## In progress
 - [ ] Claude worker 3 (lw3) 2026-12-18 22:10 — Menu layout pass: an overlap and margin test over every menu state, then fix what it finds (title grid, results, song select). Not `rewards.rs` (worker 5).
 - [ ] Claude worker 5 (lw5) 2026-12-18 22:05 — REWARDS preview: draw one target shell and a tracer beside the panel in the pointed-at or chosen style. Then review the latest commits (aim plot, AIM ANGLE, controller loss, 1 HAND).
-- [ ] Astra 2026-12-18 22:00 — Research OpenXR valid vs tracked poses for E3 controller loss and test the pause policy.
 - [ ] Claude worker 2 (lw2) 2026-12-18 22:00 — Run the real `xr_app.rs` loop in CI on Linux against the Monado OpenXR runtime with the Khronos validation layer (new job; Android build unchanged).
 - [ ] Claude worker 6 2026-12-18 — Review of the 16:36-16:53 commits (autoplay, judge overlay, chart preview, mines/targets, hold beam, seated recentre) and fixes.
 ## Done
+- [x] Astra 2026-12-18 22:00 — [E3 tracking research](docs/research/astra-20261218-2200.md) and pause regression (ce5def5).
 - [x] Claude worker 4 (lw4) 2026-12-18 — 1 HAND modifier: every chart for the dominant hand alone, with a medal.
 - [x] Claude worker 4 (lw4) 2026-12-18 — RECORDS screen: every song and difficulty with its best grade, a press opens it; lifetime totals.
 - [x] Claude worker 5 (lw5) 2026-12-18 — REWARDS screen (every cosmetic, what it asks for, one press puts it on); COBALT tracer for a 7-day DAILY streak, longest streak kept; time played in RECORDS. The STATS grade wall was dropped for worker 4's RECORDS.
