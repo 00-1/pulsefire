@@ -3278,7 +3278,9 @@ mod tests {
         let mut rig = Rig::new();
         rig.start_tutorial();
         let pose = HandPose { valid: true, ..Default::default() };
-        rig.step(&[Shot { hand: 0, pose, mono_ns: rig.t_ns - 10_000_000_000 }], None, false);
+        rig.step(&[], None, false);
+        let mono_ns = rig.app.run.as_ref().unwrap().gap.armed_ns.unwrap();
+        rig.step(&[Shot { hand: 0, pose, mono_ns }], None, false);
         rig.tracked[0] = false;
         for _ in 0..120 {
             rig.step(&[], None, false);
@@ -3297,7 +3299,8 @@ mod tests {
             rig.step(&[], None, false);
             rig.app.run.as_mut().unwrap().play.set_modifier(Modifier::OneHand);
             let pose = HandPose { pos: rig.hand_pos, rot: math::quat_look([0.0, 1.0, 0.0]), valid: true };
-            rig.step(&[Shot { hand: h, pose, mono_ns: rig.t_ns }], None, false);
+            let mono_ns = rig.app.run.as_ref().unwrap().gap.armed_ns.unwrap() + 1;
+            rig.step(&[Shot { hand: h, pose, mono_ns }], None, false);
             rig.tracked[h] = false;
             for _ in 0..120 {
                 rig.step(&[], None, false);
