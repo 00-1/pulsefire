@@ -53,11 +53,12 @@ For each output you have (speaker, then USB-C, then Bluetooth):
 1. Connect it on the title screen. A new route should log `audio route: ...` and the title should show NEW AUDIO the first time.
 2. **CALIBRATE > CHECK.** Note AVG and HITS. For at least one output, use SETTINGS > AUDIO > CALIBRATE instead of the title: the row should name the output (or say NEW AUDIO, highlighted), and BACK or DONE should return to the AUDIO tab, not the title.
 3. Play one song all the way through.
+4. **NEW AUDIO stays until calibrated** (c64fa28): connect an output you have not calibrated, do not calibrate, switch away and back, then quit and relaunch on it. NEW AUDIO should show each time.
 
 Then, on headphones, mid-song:
-4. **Unplug the headphones.** The song should pause. A new output shows NEW AUDIO, its name and CALIBRATE beside the pause menu. Plug them back in: a known output resumes with its own offsets.
-5. **Unplug, then press Home immediately and reopen.** Logcat: `audio reopen took N ms`.
-6. If you have a USB-C DAC, unplug and replug it repeatedly mid-song. The pause screen should say AUDIO LOST, then NO AUDIO, and RETRY should bring sound back (logcat `audio retry`). Does RETRY ever fail?
+5. **Unplug the headphones.** The song should pause. A new output shows NEW AUDIO, its name and CALIBRATE beside the pause menu. Plug them back in: a known output resumes with its own offsets.
+6. **Unplug, then press Home immediately and reopen.** Logcat: `audio reopen took N ms`.
+7. If you have a USB-C DAC, unplug and replug it repeatedly mid-song. The pause screen should say AUDIO LOST, then NO AUDIO, and RETRY should bring sound back (logcat `audio retry`). Does RETRY ever fail?
 
 Logcat (I can read these from the file, no need to copy): per route, the `audio state` fields `src / switches / ts age max / cb lat / jump max / split max / clock resid max / resets / rejected / stale`, plus any `Timestamp -> Callback`, `audio stream stalled`, `audio never anchors`, `audio anchor back after`, `audio anchor missing` lines.
 
@@ -149,6 +150,8 @@ Closes: menus pass, settings tabs, carousel, results/song select pass, AUTO, cha
    - Press Home and return. Open the system menu with the trigger held, then close it. Take the headset off for 10 s and put it back on.
    - Each time the game should be on the pause menu, never auto-resumed, with no shot fired.
    - Headset off (2608815): logcat should show `user presence events: true` at start and `user present: false` within a second of lifting the headset; the song should pause at once (not after the sleep timer), and the song select preview should stop. Back on: `user present: true`, still paused. If no `user present` line ever appears, the runtime does not send the event (a Quest 3S bug is reported on Meta's feedback portal) and only the session-state pause applies.
+   - Press menu during the 4-3-2-1 at the start of a song, then RESUME (ece6d2b): the four clicks should replay and lead straight into the music, with no silent beats.
+   - Fail a song and press menu while the music sinks: nothing should happen, and Results should follow.
    - Pause mid-hold and cycle focus: only the menu pointer should show while paused, and the sight lock should return on resume.
    - Open and close the system overlay on Results: the outro should return.
 4. **Teardown.** Quit from the title and relaunch. Press Home mid-song and reopen from the library a few times. Logcat should have no `fatal:`, `VK_ERROR` or validation lines.
