@@ -51,16 +51,14 @@ fn count_alloc() {
 /// Allocation-site profiler (`PULSEFIRE_ALLOC_SITES=1`): captures a
 /// backtrace for every `SAMPLE`th allocation made inside `App::frame` on the
 /// test thread and prints the most frequent call sites in steady play and in
-/// spike frames. Diagnostic only: it allocates itself, so the heap check is
+/// transition frames. Diagnostic only: it allocates itself, so the heap check is
 /// skipped while it runs.
 mod sites {
     use std::backtrace::Backtrace;
     use std::cell::{Cell, RefCell};
     use std::collections::HashMap;
 
-    const SAMPLE: u64 = 2;
-    /// Frames with more allocations than this count as spikes.
-    pub const SPIKE: u64 = 20;
+    const SAMPLE: u64 = 1;
 
     thread_local! {
         static ON: Cell<bool> = const { Cell::new(false) };
@@ -100,17 +98,18 @@ mod sites {
         BUSY.with(|b| b.set(false));
     }
 
-    /// File the latest frame's samples (`keep`: the frame was in play).
-    pub fn file(keep: bool, allocs: u64) {
+    /// File the latest frame's samples (`keep`: the frame was in play;
+    /// `steady`: no run built and no screen change, see `Frames::record`).
+    pub fn file(keep: bool, steady: bool) {
         let v = FRAME.with(|f| std::mem::take(&mut *f.borrow_mut()));
         if !keep {
             return;
         }
         FRAMES.with(|c| {
             let (s, k) = c.get();
-            c.set(if allocs > SPIKE { (s, k + 1) } else { (s + 1, k) });
+            c.set(if steady { (s + 1, k) } else { (s, k + 1) });
         });
-        let dst = if allocs > SPIKE { &SPIKES } else { &STEADY };
+        let dst = if steady { &STEADY } else { &SPIKES };
         dst.with(|d| d.borrow_mut().extend(v));
     }
 
@@ -156,7 +155,7 @@ mod sites {
     pub fn print() {
         let (s, k) = FRAMES.with(Cell::get);
         STEADY.with(|v| report("steady play", &v.borrow(), s));
-        SPIKES.with(|v| report(&format!("spike frames (> {SPIKE} allocations)"), &v.borrow(), k));
+        SPIKES.with(|v| report("transition frames (run built or screen changed)", &v.borrow(), k));
     }
 }
 
@@ -283,17 +282,18 @@ struct Frames {
 impl Frames {
     fn record(&mut self, d: &Driver) {
         let keep = matches!(d.screen(), Screen::Playing | Screen::Replay) && d.app.running().is_some();
+        let steady = keep && self.was_playing && BUILT.with(Cell::get) == 0;
         if keep {
             self.allocs.push(d.frame_allocs);
             self.ns.push(d.frame_ns);
-            if self.was_playing && BUILT.with(Cell::get) == 0 {
+            if steady {
                 self.steady.push(d.frame_allocs);
             } else {
                 self.transitions += 1;
             }
         }
         self.was_playing = keep;
-        sites::file(keep, d.frame_allocs);
+        sites::file(keep, steady);
     }
 
     /// A press (menu frame, not recorded) breaks the steady run.
