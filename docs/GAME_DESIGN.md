@@ -47,7 +47,7 @@ A thin **progress line** under the life bar fills until the last note. Tutorial,
 | **Twin** | `twin` | Both | Two hand-coloured shells joined by a faint bar | Both hands must hit within 60 ms of each other *and* each inside the window. Judged as one note at the worse of the two grades. |
 | **Sustain beam** | `hold` | Either or L/R | Head shell plus a glowing tube that runs to an end node, possibly along a path of cells | Hit the head, then keep the trigger held and the ray inside the tube (radius 0.30 m) until the end. A hold tick scores every 1/8 beat. Releasing more than 1/8 beat early, or leaving the tube for more than 150 ms, breaks the hold but does not count as a Miss. Time outside the tube in the hold's first 200 ms is not counted (reaction time to the cursor starting to move). |
 | **Burst** | `burst` | Either or L/R | Head plus 2–8 small linked pips along a direction, step 1/8 or 1/16 beat | The head and each pip are separate notes with their own windows. Pip hit radii are 0.9× the head radius on Easy and Normal, 0.8× on Hard and Expert. |
-| **Void mine** | `mine` | — | Dark faceted shell with a slow purple rim and no timing ring. It drifts 15% slower than notes | Do not shoot. A hit costs health and breaks combo. If left alone it dissolves silently and counts toward nothing. |
+| **Void mine** | `mine` | — | Dark faceted shell in a slow purple X, with no ring (a closed ring means shoot). It drifts 15% slower than notes | Do not shoot. A hit costs health and breaks combo. If left alone it dissolves silently and counts toward nothing. |
 
 **Shape rules as implemented** (2026-12-18, Claude worker 4; `pulsefire_core::judge`, CI-tested, not playtested):
 

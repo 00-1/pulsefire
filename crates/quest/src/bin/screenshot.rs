@@ -444,6 +444,7 @@ unsafe fn run(out: &Path) {
 
     let mut cam = Camera { gpu: &gpu, renderer: &mut renderer, targets: &targets, image, extent, blank: None, work: Vec::new() };
     arena_gallery(&mut cam, out);
+    mine_gallery(&mut cam, out);
     show_gallery(&mut cam, out);
     if std::env::args().nth(2).as_deref() != Some("arenas") {
         gameplay(&mut cam, out);
@@ -499,6 +500,29 @@ fn arena_gallery(cam: &mut Camera, out: &Path) {
         play.build_scene_with(frame, t, beat, Some(&pulses), true, &hands, &mut scene);
         let n = cam.capture(&scene, &out.join(format!("arena-{}.png", spec.id)));
         println!("arena {}: instances {n}", spec.id);
+    }
+}
+
+/// A mine about to land, in the two purple arenas (nearest its rim's colour),
+/// a blue and a warm one, as `mine-<song>.png`.
+fn mine_gallery(cam: &mut Camera, out: &Path) {
+    for id in ["undertow", "night-courier", "glasswork", "copper-circuit"] {
+        let song = Song::generate(find(id).expect("song"));
+        let chart = song.chart(Difficulty::Hard);
+        let mut play = Play::new(&chart, RATE, HEAD);
+        play.view = pulsefire::app::view_of(&Profile::default(), id);
+        let mine = play.judge.targets().iter().find(|t| t.kind == NoteKind::Mine).expect("a Hard chart has mines").frame;
+        let frame = mine - i64::from(RATE) / 10;
+        let hit = play.judge.targets().iter().filter(|t| t.kind != NoteKind::Mine && t.frame < frame).count();
+        if hit > 0 {
+            render_frame(&mut play, hit);
+        }
+        let t = frame as f64 / f64::from(RATE);
+        play.update(frame, t, &mut Vec::new());
+        let hands = hands_for(&play, frame);
+        let mut scene = Scene::default();
+        play.build_scene_with(frame, t, chart.tempo.beat_at_seconds(t), None, true, &hands, &mut scene);
+        cam.capture(&scene, &out.join(format!("mine-{id}.png")));
     }
 }
 

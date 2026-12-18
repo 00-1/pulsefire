@@ -110,16 +110,19 @@ pub const LEFT_COLOUR: [f32; 3] = [0.10, 0.85, 1.00];
 pub const RIGHT_COLOUR: [f32; 3] = [1.00, 0.62, 0.12];
 const ANY_COLOUR: [f32; 3] = [0.85, 0.75, 1.00];
 const MINE_COLOUR: [f32; 3] = [1.00, 0.12, 0.18];
-/// Mine shell (dark, faceted) and its slow purple rim (GAME_DESIGN §2).
+/// Mine shell (dark, faceted) and its slow purple thorns (GAME_DESIGN §2).
 const MINE_SHELL: [f32; 3] = [0.32, 0.24, 0.40];
 const MINE_SHELL_GLOW: f32 = 0.25;
 const MINE_RIM: [f32; 3] = [0.60, 0.18, 1.00];
-/// Rim outer radius over the spike's size (just outside its points sideways).
-const MINE_RIM_SCALE: f32 = 1.25;
-/// The rim breathes at this rate, off any beat (mines are never shot on one).
+/// Reach of the four diagonal thorns, and their thickness, over the shell's
+/// size. An X, never a ring: a ring closed on a shell is a target's "now"
+/// (CI screenshots), and colour alone does not tell them apart.
+const MINE_THORN: f32 = 1.9;
+const MINE_THORN_W: f32 = 0.26;
+/// The thorns breathe at this rate, off any beat (mines are never shot on one).
 const MINE_RIM_HZ: f64 = 0.4;
 
-/// Mine rim emissive at display time `t`: 0.35..0.65, phase per target id;
+/// Mine thorn emissive at display time `t`: 0.35..0.65, phase per target id;
 /// always under a target's 100% core.
 fn mine_rim_glow(t: f64, id: u32) -> f32 {
     let ph = (t * MINE_RIM_HZ * std::f64::consts::TAU + f64::from(id)).sin() as f32;
@@ -1351,13 +1354,17 @@ impl Play {
             }
             match tg.kind {
                 NoteKind::Mine => {
-                    // GAME_DESIGN §2: a dark faceted shell with a slow purple
-                    // rim. It never brightens like a target (bright = shoot).
+                    // GAME_DESIGN §2: a dark faceted shell with slow purple
+                    // thorns in an X. It never brightens like a target (bright = shoot).
                     let s = size * (0.9 + 0.15 * pulse.kick);
                     let shell = scale3(MINE_SHELL, self.view.brightness);
                     scene.push(MeshId::Spike, p, [s, s * 1.4, s], spin, [shell[0], shell[1], shell[2], MINE_SHELL_GLOW * live]);
                     let rim = scale3(MINE_RIM, self.view.brightness);
-                    scene.push(MeshId::Ring, p, [s * MINE_RIM_SCALE, s * MINE_RIM_SCALE, 1.0], self.face_head(p), [rim[0], rim[1], rim[2], mine_rim_glow(if calm { 0.0 } else { t }, tg.id) * live]);
+                    let col = [rim[0], rim[1], rim[2], mine_rim_glow(if calm { 0.0 } else { t }, tg.id) * live];
+                    for turn in [std::f32::consts::FRAC_PI_4, -std::f32::consts::FRAC_PI_4] {
+                        let q = math::quat_mul(self.face_head(p), math::quat_axis_angle([0.0, 0.0, 1.0], turn));
+                        scene.push(MeshId::Cube, p, [s * MINE_THORN * 2.0, s * MINE_THORN_W, s * MINE_THORN_W], q, col);
+                    }
                 }
                 _ => {
                     shell_scene(scene, self.view.shell, p, size, t as f32, tg.id as f32, [c[0], c[1], c[2], glow_k]);
@@ -2439,8 +2446,8 @@ mod tests {
     }
 
     #[test]
-    fn mines_are_dark_with_a_slow_purple_rim_and_never_brighten() {
-        // GAME_DESIGN §2: dark faceted shell, slow purple rim, no timing ring.
+    fn mines_are_dark_with_a_slow_purple_x_and_never_brighten() {
+        // GAME_DESIGN §2: dark faceted shell, slow purple X, no ring of any kind.
         let mut chart = Song::generate(find("first-light").unwrap()).chart(Difficulty::Normal);
         chart.notes.truncate(1);
         chart.notes[0].kind = NoteKind::Mine;
@@ -2456,10 +2463,13 @@ mod tests {
             let shell = at_mine(&sc, MeshId::Spike, frame);
             assert_eq!(shell.len(), 1);
             assert_eq!(shell[0], [MINE_SHELL[0], MINE_SHELL[1], MINE_SHELL[2], MINE_SHELL_GLOW], "dark and steady, also at its note time");
-            let rings = at_mine(&sc, MeshId::Ring, frame);
-            assert_eq!(rings.len(), 1, "the rim only, no timing ring");
-            assert_eq!(rings[0][..3], MINE_RIM);
-            assert!(rings[0][3] >= 0.35 - 1e-6 && rings[0][3] <= 0.65 + 1e-6 && rings[0][3] < core_glow(0.0));
+            assert!(at_mine(&sc, MeshId::Ring, frame).is_empty(), "a closed ring means shoot");
+            let bars = at_mine(&sc, MeshId::Cube, frame);
+            assert_eq!(bars.len(), 2, "the two bars of the X");
+            for c in bars {
+                assert_eq!(c[..3], MINE_RIM);
+                assert!(c[3] >= 0.35 - 1e-6 && c[3] <= 0.65 + 1e-6 && c[3] < core_glow(0.0));
+            }
         }
         // Slow: under 0.1 change in emissive per 90 Hz frame.
         assert!((mine_rim_glow(1.0, 3) - mine_rim_glow(1.0 + 1.0 / 90.0, 3)).abs() < 0.01);

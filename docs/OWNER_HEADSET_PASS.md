@@ -99,7 +99,7 @@ Decides: the open tuning calls (Expert pip radius, TUBE_RADIUS 0.30 m, HOLD_ONSE
    - At combos 25 and 50, can you still hear the accent (6 dB under the hit)?
 7. **Targets and arena.**
    - Do far-out targets read against the darkest arenas, and does the brighten in the last 0.5 s with the closing ring help timing?
-   - Is a mine (dark spike, purple rim, no closing ring) clearly "do not shoot" next to lavender Pulse targets?
+   - Is a mine (dark spike in a purple X, no ring) clearly "do not shoot" next to lavender Pulse targets?
    - In First Light, the rims flash on every kick in a drop and the arena goes calm in a break. Is tempo still readable in the break?
    - **New arenas.** Each song has its own sky and skyline. SONG SELECT shows each one behind the menu as you step through. In which songs is a target hard to pick out against the scenery? Is any sky too bright, or does it show bands? Do the moving parts (embers, lanterns, Parallax slabs) or the overhead arches in Undertow feel uncomfortable?
    - **Glow.** Do halos help you see what to shoot? Is the muzzle flash too bright near your hands?
