@@ -29,6 +29,7 @@
 - [ ] Owner on headset: with the PERFORMANCE HUD on, check `cb p99/max/over` on the perf line while a song starts, a preview wraps, and during dense SFX (bursts, combo accents). CI measures the debug build on a runner only (worst 1024-frame block 1.9 ms against a 21 ms budget).
 - [ ] Screenshot follow-ups: practice-tempo song select, the perf HUD on (feed `app.perf` in the Driver), seated mode and each HAND COLOURS set; a pixel check in CI that the left and right eye images differ only by parallax (catches a broken multiview view index).
 ## In progress
+- [ ] Claude worker 4 (2026-12-18 19:15) — Quest audio recovery: time out the first missing anchor generation on start/resume, recover (reopen stream / fall back) when timestamps never arrive or freeze; tests for frozen positive timestamps and the 100 ms age cutoff. Touches quest audio.rs / app.rs anchor paths.
 - [ ] Claude worker 1 (2026-12-18 18:30) — Harness as a regression gate: every song's Normal chart with the two-handed bot in the Quest host tests; assert full combo, 0 strays, 100% accuracy. Touches quest harness.rs + CI.
 - [ ] Astra (2026-12-18) — Quest hold timing: preserve release → press → release across 200 ms anchor gaps, test offsets, pause rewind and replay.
 - [ ] Claude worker 2 (2026-12-18 13:50) — Tutorial step 1 (GAME_DESIGN §7): one big untimed target straight ahead before Pulse; shooting it recentres the arena (head yaw/height) and starts the lessons. Touches game tutorial.rs + quest app.rs tutorial start.
