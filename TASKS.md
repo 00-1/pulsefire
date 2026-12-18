@@ -14,10 +14,10 @@
 - [ ] Song set (GAME_DESIGN §6, M2/M7): full synth voice set + section template; First Light and Glasswork first, then the other six; WAV renders as CI artifacts.
 - [ ] Quest juice (GAME_DESIGN §8, M3): procedural shot/hit/miss SFX through bounded one-shot queue, haptic table, shell spring (w=60, z=0.75, 1 ms substep), 90 ms tracers, particle cap 512.
 - [ ] Pause/resume (GAME_DESIGN §7, M4): rewind 2 beats + 4-beat count-in, gate reset, unjudged notes re-armed, clock epoch rebuild on stream recreation.
-- [ ] Front end (GAME_DESIGN §7, M5): laser-pointer curved panels, song select with Drop-1 preview, results screen, settings, atomic `profile.json` save, stars/unlocks.
 - [ ] Calibration + tutorial (GAME_DESIGN §7, M6): tap-along input offset (median, MAD<=25 ms), flash visual offset, per-audio-route storage; First Light tutorial steps.
 - [ ] Performance HUD + logcat stats line (GAME_DESIGN §10, M8).
 ## In progress
+- [ ] Claude worker 3 (2026-12-18 12:00) — Front end, headless `pulsefire-game` crate (GAME_DESIGN §7, M5): menu state machine (title, song select, difficulty and No-Fail, pause, results, settings), laser-pointer panel UI as world-space quads with a built-in bitmap font, atomic profile save, stars and unlocks, Linux tests. Quest wiring after worker 1's gameplay lands.
 - [ ] Claude worker 1 (2026-12-18) — Android APK skeleton: Gradle + NativeActivity cdylib (`uk.home.pulsefire`), Khronos OpenXR loader AAR, CI job building arm64 debug APK artifact; then OpenXR session + Vulkan stereo clear if time allows.
 - [ ] Claude worker 2 (2026-12-18) — Cargo workspace + `pulsefire-core` crate (tempo map, text chart format + validation, judgement windows, multi-hand shot resolution, score/combo/grades) + `pulsefire-audio` crate (procedural synth/sequencer, song-derived charts, offline WAV render), with Linux CI tests and WAV artifact.
 - [ ] Claude worker 1 (2026-12-18 11:30) — AAudio low-latency output stream in crates/quest with timestamp anchors, XR-time mapping, beat-locked visuals from the audio clock, procedural shot/hit clicks via SPSC queue.
