@@ -2,7 +2,92 @@
 
 use crate::queue::SfxQueue;
 use crate::synth::{midi_to_hz, Patch, Sfx, Voice};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
+
+/// Lock-free controls written by gameplay/UI threads and read by the mixer
+/// once per callback. All values are f32 stored as bits.
+pub struct MixerControls {
+    music_gain: AtomicU32,
+    sfx_gain: AtomicU32,
+    cutoff_hz: AtomicU32,
+    sweep_ms: AtomicU32,
+}
+
+/// Cutoff at or above which the music low-pass is bypassed.
+pub const LOWPASS_OPEN_HZ: f32 = 18_000.0;
+
+impl Default for MixerControls {
+    fn default() -> Self {
+        MixerControls {
+            music_gain: AtomicU32::new(1.0f32.to_bits()),
+            sfx_gain: AtomicU32::new(1.0f32.to_bits()),
+            cutoff_hz: AtomicU32::new(20_000.0f32.to_bits()),
+            sweep_ms: AtomicU32::new(0f32.to_bits()),
+        }
+    }
+}
+
+impl MixerControls {
+    /// Settings volume for music, 0..=1 (smoothed by the mixer).
+    pub fn set_music_volume(&self, v: f32) {
+        self.music_gain.store(v.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
+    }
+    /// Settings volume for feedback sounds, 0..=1.
+    pub fn set_sfx_volume(&self, v: f32) {
+        self.sfx_gain.store(v.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
+    }
+    /// Sweep the music low-pass to `hz` over `ms` (exponential). Use e.g.
+    /// `(150.0, 1500.0)` for the fail sweep, `(900.0, 200.0)` for a menu
+    /// preview, and `open(300.0)` to restore.
+    pub fn set_music_lowpass(&self, hz: f32, ms: f32) {
+        self.sweep_ms.store(ms.max(0.0).to_bits(), Ordering::Relaxed);
+        self.cutoff_hz.store(hz.clamp(40.0, 20_000.0).to_bits(), Ordering::Relaxed);
+    }
+    pub fn open(&self, ms: f32) {
+        self.set_music_lowpass(20_000.0, ms);
+    }
+    fn get(a: &AtomicU32) -> f32 {
+        f32::from_bits(a.load(Ordering::Relaxed))
+    }
+}
+
+/// Music-bus low-pass with an exponential cutoff glide.
+struct MasterFilter {
+    cur: f32,
+    target: f32,
+    step: f32,
+    st: [[f32; 2]; 2],
+}
+
+impl MasterFilter {
+    fn retarget(&mut self, target: f32, ms: f32, rate: u32) {
+        if target == self.target {
+            return;
+        }
+        self.target = target;
+        let frames = (ms * rate as f32 / 1000.0).max(1.0);
+        self.step = (target / self.cur).powf(1.0 / frames);
+    }
+
+    #[inline]
+    fn process(&mut self, buf: &mut [f32], dt: f32) {
+        if self.cur >= LOWPASS_OPEN_HZ && self.target >= LOWPASS_OPEN_HZ {
+            self.cur = self.target;
+            self.st = [[0.0; 2]; 2];
+            return;
+        }
+        for fr in buf.chunks_exact_mut(2) {
+            if self.cur != self.target {
+                let next = self.cur * self.step;
+                self.cur = if (self.step < 1.0 && next <= self.target) || (self.step > 1.0 && next >= self.target) { self.target } else { next };
+            }
+            let fc = self.cur.min(LOWPASS_OPEN_HZ);
+            fr[0] = crate::synth::svf_lp(&mut self.st[0], fr[0], fc, 0.707, dt);
+            fr[1] = crate::synth::svf_lp(&mut self.st[1], fr[1], fc, 0.707, dt);
+        }
+    }
+}
 
 pub const MUSIC_VOICES: usize = 32;
 pub const SFX_VOICES: usize = 16;
@@ -45,6 +130,9 @@ pub struct Mixer {
     queue: Arc<SfxQueue>,
     send: Box<[f32]>,
     delay: Delay,
+    controls: Arc<MixerControls>,
+    filter: MasterFilter,
+    gains: [f32; 2],
     pub music_gain: f32,
     pub sfx_gain: f32,
     pub stats: MixerStats,
@@ -117,6 +205,9 @@ impl Mixer {
             queue,
             send: vec![0.0; 2 * MAX_CHUNK].into_boxed_slice(),
             delay: Delay::new(rate),
+            controls: Arc::new(MixerControls::default()),
+            filter: MasterFilter { cur: 20_000.0, target: 20_000.0, step: 1.0, st: [[0.0; 2]; 2] },
+            gains: [1.0, 1.0],
             music_gain: 0.8,
             sfx_gain: 0.9,
             stats: MixerStats::default(),
@@ -125,6 +216,11 @@ impl Mixer {
 
     pub fn rate(&self) -> u32 {
         self.rate
+    }
+
+    /// Shared controls (volumes, low-pass sweeps) for other threads.
+    pub fn controls(&self) -> Arc<MixerControls> {
+        self.controls.clone()
     }
 
     /// Delay time in seconds (e.g. `Song::delay_secs`, a dotted eighth).
@@ -222,6 +318,9 @@ impl Mixer {
     pub fn render(&mut self, out: &mut [f32]) {
         out.fill(0.0);
         self.drain_sfx();
+        let c = &self.controls;
+        self.filter.retarget(MixerControls::get(&c.cutoff_hz), MixerControls::get(&c.sweep_ms), self.rate);
+        let (music_target, sfx_target) = (MixerControls::get(&c.music_gain), MixerControls::get(&c.sfx_gain));
         let frames = (out.len() / 2) as i64;
         let mut pos = 0i64;
         if self.playing {
@@ -251,17 +350,48 @@ impl Mixer {
                     self.start_music(e);
                 }
             }
-            let g = self.music_gain;
-            out.iter_mut().for_each(|s| *s *= g);
+            self.filter.process(out, self.dt);
+            ramp_gain(out, &mut self.gains[0], music_target, self.music_gain);
         }
-        // Feedback rides on top, unaffected by pause (gain applied at start).
-        for v in self.sfx.iter_mut() {
-            v.render_add(out, self.dt);
+        // Feedback rides on top, unaffected by pause and the music filter.
+        if self.sfx.iter().any(|v| v.active) {
+            let n = out.len().min(self.send.len());
+            // Render SFX into scratch so the settings volume can ramp.
+            let mut done = 0;
+            while done < out.len() {
+                let len = (out.len() - done).min(n);
+                let scratch = &mut self.send[..len];
+                scratch.fill(0.0);
+                for v in self.sfx.iter_mut() {
+                    v.render_add(scratch, self.dt);
+                }
+                let mut g = self.gains[1];
+                ramp_gain(scratch, &mut g, sfx_target, 1.0);
+                self.gains[1] = g;
+                for (o, s) in out[done..done + len].iter_mut().zip(scratch.iter()) {
+                    *o += s;
+                }
+                done += len;
+            }
+        } else {
+            self.gains[1] = sfx_target;
         }
         self.stream += frames;
         for s in out.iter_mut() {
             *s = soft_clip(*s);
         }
+    }
+}
+
+/// Multiply interleaved stereo by a gain ramping from `*cur` toward
+/// `target` (about 5 ms per 10% at 48 kHz), times a fixed `base`.
+#[inline]
+fn ramp_gain(buf: &mut [f32], cur: &mut f32, target: f32, base: f32) {
+    for fr in buf.chunks_exact_mut(2) {
+        *cur += (target - *cur) * 0.002;
+        let g = *cur * base;
+        fr[0] *= g;
+        fr[1] *= g;
     }
 }
 
@@ -347,6 +477,50 @@ mod tests {
         assert_eq!(m.stats.sfx_dropped_voices, 40 - SFX_VOICES as u32);
         assert_eq!(q.dropped(), 40 - SFX_VOICES as u32);
         assert!(buf.iter().all(|s| s.abs() <= 1.0));
+    }
+
+    #[test]
+    fn fail_sweep_darkens_music_but_not_feedback() {
+        // White-ish music: a dense hat pattern. Compare high-frequency energy
+        // (first difference) before and after a fast low-pass sweep.
+        let hats: Vec<FrameEvent> = (0..400)
+            .map(|i| FrameEvent { frame: i * 240, patch: Patch::Instr(Instr::Hat), freq: 0.0, vel: 1.0, gate: 0.05, pan: 0.0, var: 0.5 })
+            .collect();
+        let q = Arc::new(SfxQueue::new());
+        let mut m = Mixer::new(48_000, q.clone());
+        m.load(Arc::from(hats), 0);
+        m.set_playing(true);
+        let hf = |b: &[f32]| b.chunks(2).collect::<Vec<_>>().windows(2).map(|w| (w[1][0] - w[0][0]).abs()).sum::<f32>();
+        let before = render_all(&mut m, 9_600, 256);
+        m.controls().set_music_lowpass(150.0, 100.0);
+        let _sweep = render_all(&mut m, 9_600, 256);
+        let after = render_all(&mut m, 9_600, 256);
+        assert!(hf(&after) < 0.02 * hf(&before), "{} vs {}", hf(&after), hf(&before));
+        // Feedback sounds stay bright while the music is filtered.
+        q.push(SfxCmd { sfx: Sfx::Shot, pan: 0.0, gain: 1.0, variant: 1 });
+        let shot = render_all(&mut m, 2_400, 256);
+        assert!(hf(&shot) > 5.0 * hf(&after));
+        // Re-opening restores the bright signal.
+        m.controls().open(10.0);
+        let _ = render_all(&mut m, 4_800, 256);
+        let reopened = render_all(&mut m, 9_600, 256);
+        assert!(hf(&reopened) > 0.5 * hf(&before));
+    }
+
+    #[test]
+    fn volume_controls_ramp_without_steps() {
+        let q = Arc::new(SfxQueue::new());
+        let mut m = Mixer::new(48_000, q.clone());
+        m.load(Arc::from(vec![kick(0)]), 0);
+        m.set_playing(true);
+        m.controls().set_music_volume(0.0);
+        let out = render_all(&mut m, 9_600, 64);
+        let early: f32 = out[..200].iter().map(|s| s.abs()).sum();
+        let late: f32 = out[out.len() - 200..].iter().map(|s| s.abs()).sum();
+        assert!(early > 0.0 && late < 1e-3 * early, "{early} {late}");
+        // After the kick's click transient, no sample-to-sample steps (clicks).
+        let max_step = out.chunks(2).skip(480).collect::<Vec<_>>().windows(2).map(|w| (w[1][0] - w[0][0]).abs()).fold(0.0f32, f32::max);
+        assert!(max_step < 0.05, "{max_step}");
     }
 
     #[test]

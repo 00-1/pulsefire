@@ -172,7 +172,7 @@ fn decay(t: f32, tau: f32) -> f32 {
 }
 /// Resonant 2-pole low-pass (trapezoidal state-variable filter).
 #[inline]
-fn svf_lp(st: &mut [f32; 2], x: f32, fc: f32, q: f32, dt: f32) -> f32 {
+pub(crate) fn svf_lp(st: &mut [f32; 2], x: f32, fc: f32, q: f32, dt: f32) -> f32 {
     let g = (core::f32::consts::PI * (fc * dt).min(0.45)).tan();
     let k = 1.0 / q;
     let a1 = 1.0 / (1.0 + g * (g + k));

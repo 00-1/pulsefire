@@ -3,6 +3,7 @@
 //! song frames (audio sample frames since song frame zero) so judgement is
 //! tied to the audio clock, never to render frame time.
 
+pub mod calibration;
 pub mod chart;
 pub mod clock;
 pub mod geom;

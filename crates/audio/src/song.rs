@@ -139,6 +139,22 @@ pub const CATALOGUE: [SongSpec; 8] = [
     spec("parallax-engine", "Parallax Engine", 160, 7, 35, Scale::Phrygian, T84, (Instr::Lead, Instr::Snare, Instr::Bass, true), Groove::Straight, true, 19),
 ];
 
+/// Metronome clicks for calibration (`pulsefire_core::calibration`): one
+/// every `period` frames from `first`, accenting every `accent_every`th.
+pub fn click_track(first: i64, period: i64, count: usize, accent_every: usize) -> Vec<FrameEvent> {
+    (0..count)
+        .map(|i| FrameEvent {
+            frame: first + i as i64 * period,
+            patch: Patch::Sfx(crate::synth::Sfx::Metronome),
+            freq: 0.0,
+            vel: 0.9,
+            gate: 0.0,
+            pan: 0.0,
+            var: if accent_every > 0 && i % accent_every == 0 { 1.0 } else { 0.0 },
+        })
+        .collect()
+}
+
 pub fn find(id: &str) -> Option<SongSpec> {
     CATALOGUE.iter().copied().find(|s| s.id == id)
 }
@@ -798,6 +814,14 @@ mod tests {
             }
         }
         assert!(total_mines[2] > 0 && total_mines[3] > total_mines[2], "mines: {total_mines:?}");
+    }
+
+    #[test]
+    fn click_track_matches_calibration_session() {
+        let s = pulsefire_core::calibration::TapSession::audio(48_000, 9_600);
+        let clicks = click_track(9_600, s.period_frames(), pulsefire_core::calibration::TAP_CLICKS, 4);
+        assert!(clicks.iter().map(|c| c.frame).eq(s.stimuli()));
+        assert_eq!(clicks.iter().filter(|c| c.var > 0.5).count(), 6);
     }
 
     #[test]
