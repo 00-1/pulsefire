@@ -700,6 +700,19 @@ impl App {
         }
     }
 
+    /// The menu music's (song select preview or results outro loop) beat
+    /// at display time and seconds per beat, once its clock is presented.
+    fn preview_beat(&self, input: &Input) -> Option<(f64, f64)> {
+        match (&self.preview, input.clock) {
+            (Some((g, p)), Some((anc, cg))) if *g == cg => {
+                let beat = p.tempo.beat_at_seconds(anc.song_frame(input.display_ns) as f64 / f64::from(self.rate));
+                let tick = (beat.max(0.0) * f64::from(pulsefire_core::tempo::PPQ)) as u64;
+                Some((beat, 60.0 / p.tempo.bpm_at(tick).max(1.0)))
+            }
+            _ => None,
+        }
+    }
+
     pub fn frame(&mut self, input: &Input, host: &mut dyn Host, scene: &mut Scene) {
         self.t = input.t;
         self.bank.poll();
@@ -734,6 +747,7 @@ impl App {
                 mi.trigger_down[s.hand] = true;
             }
             let head = Vec3 { x: input.head[0], y: input.head[1], z: input.head[2] };
+            self.fe.set_music_beat(self.preview_beat(input));
             self.fe.update(input.t, head, input.yaw, &mi, &mut self.cmds);
         }
         self.run_commands(host, input.head);
@@ -1108,12 +1122,7 @@ impl App {
                 v.play.build_scene(frame, input.t, frame as f64 / v.period as f64, &input.hands, scene);
             }
             None => {
-                let beat = match (&self.preview, input.clock) {
-                    (Some((g, p)), Some((anc, cg))) if *g == cg => {
-                        Some(p.tempo.beat_at_seconds(anc.song_frame(input.display_ns) as f64 / f64::from(self.rate)))
-                    }
-                    _ => None,
-                };
+                let beat = self.preview_beat(input).map(|(b, _)| b);
                 game::ambient_scene(scene, input.t, beat, &input.hands, &menu_view);
                 let mut quads = std::mem::take(&mut self.quads);
                 let aiming = self.start_target.as_ref().is_some_and(|st| !st.done(input.t)) && self.fe.screen() == Screen::Playing;

@@ -159,6 +159,12 @@ const FOLLOW_YAW: f32 = 0.9;
 const REPEAT_DELAY: f64 = 0.40;
 const REPEAT_EVERY: f64 = 0.06;
 const FLASH_SECS: f64 = 0.15;
+/// Results grade: the slam lasts this long and ends on a downbeat of the
+/// outro loop (GAME_DESIGN §7 Results).
+const GRADE_SLAM_SECS: f64 = 0.25;
+/// Results grade: how long to wait for the outro loop's clock before the
+/// grade slams in off the beat (preview still building, or no audio).
+const GRADE_WAIT_SECS: f64 = 0.6;
 const LASER_LEN: f32 = 3.0;
 /// Settings rows per page: tall rows are easy pointer targets at 2.3 m.
 pub const SETTINGS_ROWS: usize = 9;
@@ -195,6 +201,12 @@ pub struct FrontEnd {
     repeat: [Option<(Act, f64)>; 2],
     result: Option<(RunResult, Progress)>,
     results_t0: f64,
+    /// Menu time the results grade lands (end of its slam); None until the
+    /// outro loop's beat is known or `GRADE_WAIT_SECS` pass.
+    grade_land: Option<f64>,
+    /// Host: the menu music's beat now (quarter notes, display time) and
+    /// seconds per beat; None without a music clock.
+    music_beat: Option<(f64, f64)>,
     offset_applied: bool,
     settings_dirty: bool,
     /// Settings rows shown (the host lists the ones it implements).
@@ -332,6 +344,8 @@ impl FrontEnd {
             repeat: [None; 2],
             result: None,
             results_t0: 0.0,
+            grade_land: None,
+            music_beat: None,
             offset_applied: false,
             settings_dirty: false,
             visible_keys: Key::ALL.to_vec(),
@@ -615,14 +629,57 @@ impl FrontEnd {
         };
         self.result = Some((r, prog));
         self.results_t0 = self.t;
+        self.grade_land = None;
         self.offset_applied = false;
         self.replay_ready = false;
         cmds.push(Command::SaveProfile);
         self.go(Screen::Results, cmds);
     }
 
+    /// Host, every frame before `update`: the menu music's beat position
+    /// (quarter notes from the song start, 4/4, at display time) and the
+    /// seconds per beat, or None while no preview or outro loop is audible.
+    pub fn set_music_beat(&mut self, beat: Option<(f64, f64)>) {
+        self.music_beat = beat.filter(|(b, spb)| b.is_finite() && spb.is_finite() && *spb > 0.0);
+    }
+
+    /// Results grade size factor now: None while it waits for its downbeat,
+    /// then 2.2 easing to 1.0 over the slam, with a small kick on each
+    /// later beat of the outro loop.
+    pub fn grade_scale(&self) -> Option<f32> {
+        let land = self.grade_land?;
+        let k = 1.0 - (land - self.t) / GRADE_SLAM_SECS;
+        if k < 0.0 {
+            return None;
+        }
+        let k = k.min(1.0) as f32;
+        let ease = 1.0 - (1.0 - k) * (1.0 - k);
+        let kick = match self.music_beat {
+            Some((b, _)) if self.t > land => (1.0 - b.rem_euclid(1.0) / 0.2).max(0.0) as f32 * 0.06,
+            _ => 0.0,
+        };
+        Some(2.2 - 1.2 * ease + kick)
+    }
+
+    /// Locks the results grade's landing time to the outro loop's next
+    /// downbeat once its clock is known (or lands it off the beat after
+    /// `GRADE_WAIT_SECS`). Locked once, so clock jitter cannot move it.
+    fn schedule_grade(&mut self) {
+        if self.screen != Screen::Results || self.grade_land.is_some() || self.result.is_none() {
+            return;
+        }
+        self.grade_land = match self.music_beat {
+            // A downbeat closer than the slam still lands on it, with the
+            // slam partly done: never wait more than one bar.
+            Some((b, spb)) => Some(self.t + (4.0 - b.rem_euclid(4.0)) * spb),
+            None if self.t - self.results_t0 >= GRADE_WAIT_SECS => Some(self.t + GRADE_SLAM_SECS),
+            None => None,
+        };
+    }
+
     pub fn update(&mut self, t: f64, head: Vec3, yaw: f32, input: &MenuInput, cmds: &mut Vec<Command>) {
         self.t = t;
+        self.schedule_grade();
         if self.screen == Screen::Playing {
             self.pointer = [None; 2];
             return;
@@ -1554,15 +1611,14 @@ impl FrontEnd {
         }
         if self.screen == Screen::Results {
             if let Some((r, _)) = &self.result {
-                // Grade slams in over 250 ms from 2.2x.
-                let k = ((self.t - self.results_t0) / 0.25).clamp(0.0, 1.0) as f32;
-                let ease = 1.0 - (1.0 - k) * (1.0 - k);
+                // Grade slams in from 2.2x, landing on an outro downbeat.
+                let Some(scale) = self.grade_scale() else { return };
                 let colour = match r.grade {
                     pulsefire_core::score::Grade::F => ui::WARN,
                     pulsefire_core::score::Grade::S | pulsefire_core::score::Grade::SPlus => ui::GOLD,
                     _ => ui::ACCENT,
                 };
-                let px = 0.032 * (2.2 - 1.2 * ease);
+                let px = 0.032 * scale;
                 let lab = Label {
                     text: r.grade.label().into(),
                     x: -0.45,
@@ -1628,6 +1684,54 @@ mod tests {
         fn take(&mut self) -> Vec<Command> {
             std::mem::take(&mut self.cmds).into_iter().filter(|c| !matches!(c, Command::Feedback { .. })).collect()
         }
+    }
+
+    #[test]
+    fn results_grade_lands_on_the_outro_downbeat() {
+        let mut d = Driver::new();
+        d.fe.song_finished(run(0, Difficulty::Normal, Grade::A, 9_000, false), &mut d.cmds);
+        // Outro loop at 120 BPM (0.5 s a beat), half a beat before beat 8.
+        d.fe.set_music_beat(Some((7.5, 0.5)));
+        d.frame(MenuInput::default());
+        let land = d.t + 0.25;
+        assert!(d.fe.grade_scale().is_some_and(|s| s > 2.1), "slam starts at once: {:?}", d.fe.grade_scale());
+        while d.t < land - 1e-6 {
+            d.fe.set_music_beat(Some((7.5 + (d.t + 1.0 / 90.0 - (land - 0.25)) * 2.0, 0.5)));
+            d.frame(MenuInput::default());
+        }
+        let s = d.fe.grade_scale().unwrap();
+        assert!((1.0..1.08).contains(&s), "landed on beat 8 with its kick: {s}");
+        // Later beats do not move the landing.
+        d.fe.set_music_beat(Some((8.5, 0.5)));
+        d.frame(MenuInput::default());
+        assert!(d.fe.grade_scale().is_some_and(|s| (s - 1.0).abs() < 1e-4), "no kick off the beat");
+
+        // Beat 6.0: two beats (1 s) to the bar line, hidden until the slam starts.
+        d.fe.song_finished(run(0, Difficulty::Normal, Grade::A, 9_000, false), &mut d.cmds);
+        d.fe.set_music_beat(Some((6.0, 0.5)));
+        d.frame(MenuInput::default());
+        let land = d.t + 1.0;
+        d.fe.set_music_beat(None);
+        while d.t + 1.0 / 90.0 < land - 0.25 {
+            d.frame(MenuInput::default());
+            assert_eq!(d.fe.grade_scale(), None, "waits for the downbeat");
+        }
+        while d.t < land {
+            d.frame(MenuInput::default());
+        }
+        assert!(d.fe.grade_scale().is_some());
+
+        // No music clock: the grade slams in after the wait, off the beat.
+        d.fe.song_finished(run(0, Difficulty::Normal, Grade::A, 9_000, false), &mut d.cmds);
+        let t0 = d.t;
+        while d.t - t0 < GRADE_WAIT_SECS - 0.02 {
+            d.frame(MenuInput::default());
+            assert_eq!(d.fe.grade_scale(), None);
+        }
+        for _ in 0..30 {
+            d.frame(MenuInput::default());
+        }
+        assert!(d.fe.grade_scale().is_some_and(|s| (s - 1.0).abs() < 1e-4), "landed without a clock");
     }
 
     #[test]
