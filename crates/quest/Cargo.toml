@@ -18,6 +18,8 @@ crate-type = ["cdylib", "rlib"]
 # Desktop harness: build the Vulkan renderer on Linux (lavapipe in CI) and
 # the `screenshot` binary that renders gameplay frames to PNG.
 desktop = []
+# Opt in for debug APKs even when the Rust library is optimized.
+fault-injection = []
 
 [[bin]]
 name = "screenshot"

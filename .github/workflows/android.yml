@@ -75,7 +75,7 @@ jobs:
       - name: Build Rust cdylib (arm64-v8a, release)
         working-directory: crates/quest
         run: |
-          cargo ndk -t arm64-v8a --platform 32 -o ../../android/app/src/main/jniLibs build --release
+          cargo ndk -t arm64-v8a --platform 32 -o ../../android/app/src/main/jniLibs build --release --features fault-injection
           # Ship a stripped library (smaller APK, faster install/load); keep
           # the symbolised copy as an artifact for tombstone symbolication.
           SO=../../android/app/src/main/jniLibs/arm64-v8a/libpulsefire.so

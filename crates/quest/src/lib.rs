@@ -7,6 +7,8 @@ pub mod anchor_source;
 pub mod app;
 pub mod audio_route;
 pub mod beat;
+#[cfg(any(test, all(target_os = "android", feature = "fault-injection")))]
+mod fault;
 pub mod foveation;
 pub mod game;
 pub mod lifecycle;

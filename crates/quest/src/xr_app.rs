@@ -450,6 +450,8 @@ unsafe fn run_vulkan(
         game.set_audio_off(audio.is_none());
     }
 
+    #[cfg(feature = "fault-injection")]
+    let fault = crate::fault::configured();
     'main: loop {
         // Android lifecycle: never block while the XR session is running.
         let timeout = if lc.running() { Some(Duration::ZERO) } else { Some(Duration::from_millis(100)) };
@@ -591,6 +593,9 @@ unsafe fn run_vulkan(
         // miss its display slot).
         if swapchain.is_none() {
             let t0 = Instant::now();
+            // Fail the whole setup step, including on devices with an FDM fallback.
+            #[cfg(feature = "fault-injection")]
+            fault.check(crate::fault::Step::Swapchain)?;
             swapchain = Some(match make_swapchain(instance, system, &session, &renderer, format) {
                 Ok(sc) => sc,
                 Err(e) if renderer.fdm => {
@@ -797,6 +802,8 @@ unsafe fn run_vulkan(
         device.end_command_buffer(cmd).map_err(xe("end cmd"))?;
 
         sc.handle.wait_image(xr::Duration::INFINITE).map_err(xe("wait image"))?;
+        #[cfg(feature = "fault-injection")]
+        fault.check(crate::fault::Step::Submit)?;
         device
             .queue_submit(queue, &[vk::SubmitInfo::default().command_buffers(&[cmd])], fences[frame])
             .map_err(xe("submit"))?;
