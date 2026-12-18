@@ -20,7 +20,7 @@ use crate::game::{Cue, HandPose, Scene};
 use crate::math;
 use crate::render::{Renderer, Targets};
 use crate::transport::Request;
-use pulsefire_core::clock::Anchor;
+use crate::transport::FakeClock;
 use pulsefire_game::Profile;
 use crate::trigger::{Sample, Trigger};
 use crate::perf::AudioFacts;
@@ -570,7 +570,7 @@ unsafe fn run_vulkan(
         let now_ns = audio_out::mono_now_ns();
         let clock = match &audio {
             Some(a) => a.anchor(now_ns),
-            None => fake.anchor(),
+            None => fake.anchor(now_ns),
         };
         if clock.is_some() && audio.is_some() {
             stall_reopens = 0;
@@ -816,7 +816,7 @@ impl Host for XrHost<'_> {
     fn post(&mut self, req: Request) -> u32 {
         match self.audio {
             Some(a) => a.post(req),
-            None => self.fake.post(&req),
+            None => self.fake.post(&req, audio_out::mono_now_ns(), audio_out::RATE),
         }
     }
     fn cue(&mut self, cue: Cue) {
@@ -899,28 +899,6 @@ impl Host for XrHost<'_> {
         if self.refresh_ext {
             set_refresh_rate(self.session, hz);
         }
-    }
-}
-
-/// Display-clock stand-in for the audio transport when AAudio failed to open
-/// (silent practice): song frames advance with CLOCK_MONOTONIC.
-#[derive(Default)]
-struct FakeClock {
-    gen: u32,
-    origin_ns: i64,
-}
-
-impl FakeClock {
-    fn post(&mut self, req: &Request) -> u32 {
-        self.gen += 1;
-        self.origin_ns = audio_out::mono_now_ns() - req.start * 1_000_000_000 / i64::from(audio_out::RATE);
-        self.gen
-    }
-    fn anchor(&self) -> Option<(Anchor, u32)> {
-        (self.gen > 0).then_some((
-            Anchor { epoch: 0, frame: 0, ns: self.origin_ns, origin: 0, rate: audio_out::RATE },
-            self.gen,
-        ))
     }
 }
 

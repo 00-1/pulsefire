@@ -397,3 +397,51 @@ mod tests {
         assert_eq!(d.delay_secs, 0.3);
     }
 }
+
+/// Silent playback uses the same exclusive loop end as the audio deck.
+#[cfg(any(test, target_os = "android"))]
+#[derive(Default)]
+pub(crate) struct FakeClock {
+    gen: u32,
+    start: Option<pulsefire_core::clock::Anchor>,
+    period: Option<i64>,
+}
+
+#[cfg(any(test, target_os = "android"))]
+impl FakeClock {
+    pub(crate) fn post(&mut self, req: &Request, now_ns: i64, rate: u32) -> u32 {
+        self.gen = self.gen.wrapping_add(1);
+        self.start = req.playing.then_some(pulsefire_core::clock::Anchor {
+            epoch: 0, frame: req.start, ns: now_ns, origin: 0, rate,
+        });
+        self.period = req.loop_end.filter(|&end| end > req.start).map(|end| end - req.start);
+        self.gen
+    }
+
+    pub(crate) fn anchor(&self, now_ns: i64) -> Option<(pulsefire_core::clock::Anchor, u32)> {
+        let mut a = self.start?;
+        if let Some(period) = self.period {
+            // Keep the original ns reference so fractional frames never accumulate.
+            let elapsed = (a.song_frame(now_ns) - a.frame).max(0);
+            a.origin = elapsed / period * period;
+        }
+        Some((a, self.gen))
+    }
+}
+
+#[test]
+fn silent_clock_wraps_count_in_without_drift_and_stops() {
+    let mut clock = FakeClock::default();
+    let req = Request { playing: true, start: -48, loop_end: Some(49), ..Request::default() };
+    let gen = clock.post(&req, 0, 48_000);
+    let (base, _) = clock.anchor(0).unwrap();
+    for pass in [1, 2, 1000] {
+        let wrap = base.ns_for_song_frame(-48 + pass * 97);
+        for (ns, expected) in [(wrap - 1, 48), (wrap, -48)] {
+            let (a, g) = clock.anchor(ns).unwrap();
+            assert_eq!((a.song_frame(ns), g), (expected, gen));
+        }
+    }
+    clock.post(&Request::default(), 0, 48_000);
+    assert!(clock.anchor(0).is_none());
+}
