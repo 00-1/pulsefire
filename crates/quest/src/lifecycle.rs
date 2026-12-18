@@ -233,7 +233,7 @@ impl RecentreGate {
     }
 
     /// The game no longer wants its request (`App::take_recentre_cancel`:
-    /// RECENTRE ON START stopped waiting). A start-up or runtime recentre
+    /// AUTO RECENTRE stopped waiting). A start-up or runtime recentre
     /// still pending is kept.
     pub fn cancel(&mut self) {
         if self.game_only {
@@ -438,7 +438,7 @@ mod tests {
         g.cancel();
         assert!(g.due(true).is_some(), "start-up kept");
         g.done();
-        // A game request (RECENTRE ON START) under a run, then cancelled:
+        // A game request (AUTO RECENTRE) under a run, then cancelled:
         // the space must not re-face when the run ends.
         g.views(Some(([0.0, 1.6, 0.0], 0.5)), true, 21 * MS);
         g.request();

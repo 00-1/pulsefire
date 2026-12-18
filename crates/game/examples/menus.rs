@@ -144,6 +144,11 @@ fn main() {
     let page = s.fe.settings_page_of(pulsefire_game::Key::Arena).expect("ARENA row");
     s.click(Act::Page(page as u8));
     s.shot("04b-settings-last-page", Some(Act::Inc(pulsefire_game::Key::Arena)));
+    for (name, k) in [("04c-settings-comfort", pulsefire_game::Key::Seated), ("04d-settings-audio", pulsefire_game::Key::MusicVolume)] {
+        let page = s.fe.settings_page_of(k).expect("row");
+        s.click(Act::Page(page as u8));
+        s.shot(name, None);
+    }
     s.click(Act::Back);
     s.click(Act::Play);
     s.click(Act::Start);

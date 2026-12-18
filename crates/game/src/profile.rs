@@ -5,6 +5,7 @@
 //! atomic: temp file, fsync, rename. A profile that fails to parse is moved
 //! aside to `<name>.bad` and replaced by defaults (GAME_DESIGN §7 "Saving").
 
+use crate::icon::Icon;
 use pulsefire_core::calibration::AudioRoute;
 use pulsefire_core::chart::{Difficulty, Hand};
 use pulsefire_core::modifier::Modifier;
@@ -128,27 +129,56 @@ impl Key {
             Key::InputOffset => "INPUT OFFSET",
             Key::VisualOffset => "VISUAL OFFSET",
             Key::Haptics => "HAPTICS",
-            Key::MusicVolume => "MUSIC VOLUME",
-            Key::SfxVolume => "SFX VOLUME",
+            Key::MusicVolume => "MUSIC",
+            Key::SfxVolume => "SFX",
             Key::ApproachSpeed => "NOTE SPEED",
-            Key::Brightness => "TARGET BRIGHTNESS",
+            Key::Brightness => "BRIGHTNESS",
             Key::DominantHand => "DOMINANT HAND",
-            Key::Seated => "SEATED MODE",
-            Key::ShowMs => "EARLY/LATE MS",
+            Key::Seated => "SEATED",
+            Key::ShowMs => "EARLY/LATE",
             Key::ReduceMotion => "REDUCE MOTION",
             Key::PerfHud => "PERFORMANCE HUD",
-            Key::TracerColour => "TRACER COLOUR",
+            Key::TracerColour => "TRACER",
             Key::RefreshRate => "REFRESH",
             Key::HandColours => "HAND COLOURS",
             Key::Arena => "ARENA",
             Key::Shell => "SHELL",
-            Key::HitVolume => "HIT VOLUME",
+            Key::HitVolume => "HITS",
             Key::FloorGrid => "FLOOR GRID",
             Key::Assist => "AIM ASSIST",
-            Key::RecentreOnStart => "RECENTRE ON START",
+            Key::RecentreOnStart => "AUTO RECENTRE",
             Key::FireButton => "FIRE",
             Key::AimAngle => "AIM ANGLE",
             Key::JudgeOverlay => "JUDGE OVERLAY",
+        }
+    }
+    /// Leads the row in SETTINGS; no two rows share one.
+    pub fn icon(self) -> Icon {
+        match self {
+            Key::InputOffset => Icon::Press,
+            Key::VisualOffset => Icon::Eye,
+            Key::Haptics => Icon::Buzz,
+            Key::MusicVolume => Icon::Songs,
+            Key::SfxVolume => Icon::Speaker,
+            Key::ApproachSpeed => Icon::Speed,
+            Key::Brightness => Icon::Sun,
+            Key::DominantHand => Icon::OneHand,
+            Key::Seated => Icon::Chair,
+            Key::ShowMs => Icon::EarlyLate,
+            Key::ReduceMotion => Icon::Calm,
+            Key::PerfHud => Icon::Graph,
+            Key::TracerColour => Icon::Tracer,
+            Key::RefreshRate => Icon::Display,
+            Key::HandColours => Icon::Duo,
+            Key::Arena => Icon::Arena,
+            Key::Shell => Icon::Gem,
+            Key::HitVolume => Icon::Hit,
+            Key::FloorGrid => Icon::Grid,
+            Key::Assist => Icon::Magnet,
+            Key::RecentreOnStart => Icon::Recentre,
+            Key::FireButton => Icon::Trigger,
+            Key::AimAngle => Icon::Angle,
+            Key::JudgeOverlay => Icon::Rings,
         }
     }
     /// (min, max, step, default). Booleans are 0/1; the hand is 0 left, 1 right.
@@ -1012,7 +1042,7 @@ mod tests {
         assert_eq!(Profile::parse("pulsefire-profile 1\nbest x"), Err(ProfileError::Syntax { line: 2 }));
         let p = Profile::parse("pulsefire-profile 1\nset future_knob 5\nset haptics_pct 400\n").unwrap();
         assert_eq!(p.settings.get(Key::Haptics), 100);
-        // The retired HIT SOUNDS toggle: OFF becomes HIT VOLUME 0 %, ON keeps 100 %.
+        // The retired HIT SOUNDS toggle: OFF becomes HITS 0 %, ON keeps 100 %.
         let p = Profile::parse("pulsefire-profile 1\nset hit_sounds 0\n").unwrap();
         assert_eq!((p.settings.get(Key::HitVolume), p.settings.display(Key::HitVolume).as_str(), p.extra.len()), (0, "OFF", 0));
         let p = Profile::parse("pulsefire-profile 1\nset hit_sounds 1\n").unwrap();

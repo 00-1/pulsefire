@@ -10,8 +10,8 @@
 use pulsefire_core::modifier::Modifier;
 use crate::aim::{self, HandAim};
 use crate::calib::{self, CalCommand, Calibration, Step, Stimulus, VerifyResult};
-use crate::icon::Icon;
-use crate::profile::{Key, Profile, ARENAS, HAND_COLOURS, SHELLS, TRACER_COLOURS, TRACER_STREAK, TRACER_TOUR};
+use crate::icon::{self, Icon};
+use crate::profile::{Key, Profile, Settings, ARENAS, HAND_COLOURS, SHELLS, TRACER_COLOURS, TRACER_STREAK, TRACER_TOUR};
 use crate::progress::{self, ChartStats, Progress, RunResult, SongInfo};
 use crate::ui::{self, Align, ButtonLook, ButtonState, Label, Layout, PanelPose, Quad, Rect};
 use crate::practice;
@@ -614,6 +614,51 @@ fn grade_label(grade: Grade, scale: f32) -> Label {
     Label { text: grade.label().into(), x: GRADE_X, y: 0.20 + px * 3.5, px, align: Align::Centre, colour, scale: 1.0 }
 }
 
+/// Icon pixel size in a SETTINGS row.
+const ROW_ICON_PX: f32 = 0.0075;
+
+/// The value of setting `k` as a thin strip under its text: colours for the
+/// colour sets, one cell per choice, or a level filled from its neutral
+/// point (zero, or 100% for speed and brightness).
+fn value_strip(l: &mut Layout<Act>, s: &Settings, k: Key, x: f32, y: f32) {
+    const W: f32 = 0.34;
+    const H: f32 = 0.010;
+    const OFF: [f32; 3] = [0.14, 0.17, 0.24];
+    let v = s.get(k);
+    let (lo, hi, step, _) = k.range();
+    let mut cells = |n: usize, colour: &dyn Fn(usize) -> [f32; 3]| {
+        let w = W / n as f32;
+        for i in 0..n {
+            l.fill(Rect::new(x - W * 0.5 + w * (i as f32 + 0.5), y, w - 0.010, H), colour(i), 1.0);
+        }
+    };
+    let (_, left, right) = HAND_COLOURS[s.get(Key::HandColours) as usize];
+    let hands = |i: usize| if i == 0 { left } else { right };
+    match k {
+        Key::HandColours => cells(2, &hands),
+        // Choice 0 takes each hand's own colour.
+        Key::TracerColour if v == 0 => cells(2, &hands),
+        Key::TracerColour => cells(1, &|_| TRACER_COLOURS[v as usize].1),
+        Key::DominantHand | Key::FireButton | Key::RefreshRate | Key::Arena | Key::Shell => {
+            let chosen = ((v - lo) / step) as usize;
+            cells(((hi - lo) / step) as usize + 1, &|i| if i == chosen { ui::GOLD } else { OFF });
+        }
+        _ => {
+            let at = |v: i32| W * ((v - lo) as f32 / (hi - lo) as f32 - 0.5);
+            let neutral = if matches!(k, Key::ApproachSpeed | Key::Brightness) { 100 } else { 0 };
+            let (a, b) = (at(v.min(neutral)), at(v.max(neutral)));
+            l.fill(Rect::new(x, y, W, H * 0.5), OFF, 1.0);
+            if lo < neutral {
+                // A tick marks the neutral point of a two-sided range.
+                l.fill(Rect::new(x + at(neutral), y, 0.004, H), ui::DIM, 1.0);
+            }
+            if b > a {
+                l.fill(Rect::new(x + (a + b) * 0.5, y, b - a, H), ui::GOLD, 1.0);
+            }
+        }
+    }
+}
+
 impl FrontEnd {
     pub fn new(profile: Profile, songs: Vec<SongInfo>) -> FrontEnd {
         assert!(!songs.is_empty(), "front end needs at least one song");
@@ -917,7 +962,7 @@ impl FrontEnd {
     }
 
     /// The last song start was RESTART (pause) or RETRY (results) rather
-    /// than a fresh start; RECENTRE ON START only re-faces fresh starts.
+    /// than a fresh start; AUTO RECENTRE only re-faces fresh starts.
     pub fn start_is_retry(&self) -> bool {
         self.start_retry
     }
@@ -1887,14 +1932,16 @@ impl FrontEnd {
         for (i, k) in self.settings_rows(self.settings_page).enumerate() {
             rows = i + 1;
             let y = top - pitch * i as f32;
-            l.label(k.label(), -0.70, y + 0.023, ui::SMALL_PX, Align::Left, ui::TEXT);
+            l.icon(k.icon(), -0.70, y + 0.5 * icon::SIZE as f32 * ROW_ICON_PX, ROW_ICON_PX, ui::ACCENT);
+            l.label(k.label(), -0.60, y + 0.023, ui::SMALL_PX, Align::Left, ui::TEXT);
             if k.is_toggle() && k != Key::DominantHand {
                 let look = if s.flag(k) { ButtonLook::Selected } else { ButtonLook::Normal };
                 l.button(Act::Toggle(k), Rect::new(0.32, y, 0.40, 0.075), s.display(k), true, look);
             } else {
                 l.button(Act::Dec(k), Rect::new(0.07, y, 0.10, 0.075), "-", true, ButtonLook::Normal);
                 l.button(Act::Inc(k), Rect::new(0.57, y, 0.10, 0.075), "+", true, ButtonLook::Normal);
-                l.label(s.display(k), 0.32, y + 0.023, ui::SMALL_PX, Align::Centre, ui::GOLD);
+                l.label(s.display(k), 0.32, y + 0.030, ui::SMALL_PX, Align::Centre, ui::GOLD);
+                value_strip(&mut l, s, k, 0.32, y - 0.029);
             }
         }
         // GAME_DESIGN §7: calibration is also reachable from Settings. The
@@ -2596,6 +2643,52 @@ mod tests {
         d.click(Act::Back);
         d.click(Act::Settings);
         assert!(d.fe.layout().find(Act::Inc(Key::InputOffset)).is_some());
+    }
+
+    /// Every row has its own icon and fits at each end of its range, and the
+    /// strip under a value follows it.
+    #[test]
+    fn settings_rows_are_led_by_icons_and_show_their_level() {
+        for (i, a) in Key::ALL.iter().enumerate() {
+            assert!(Key::ALL[i + 1..].iter().all(|b| b.icon() != a.icon()), "{a:?} shares its icon");
+            assert!(a.label().split(' ').count() <= 2, "{a:?}");
+        }
+        let gold = |l: &Layout<Act>, y: f32| -> Vec<Rect> {
+            l.fills.iter().filter(|f| f.1 == ui::GOLD && (f.0.y - y).abs() < 0.04).map(|f| f.0).collect()
+        };
+        let mut d = Driver::new();
+        for at_max in [false, true] {
+            for k in Key::ALL {
+                let (lo, hi, _, _) = k.range();
+                d.fe.profile.settings.set(k, if at_max { hi } else { lo });
+            }
+            for p in 0..d.fe.settings_pages() {
+                d.fe.settings_page = p;
+                let l = d.fe.settings_layout();
+                assert_no_collisions(&l, &format!("settings page {} at max {at_max}", p + 1));
+                for k in d.fe.settings_rows(p) {
+                    assert!(l.icons.iter().any(|m| m.icon == k.icon()), "{k:?}");
+                }
+            }
+        }
+        d.fe.settings_page = d.fe.settings_page_of(Key::MusicVolume).unwrap();
+        let mut widths = Vec::new();
+        for v in [0, 50, 100] {
+            d.fe.profile.settings.set(Key::MusicVolume, v);
+            let l = d.fe.settings_layout();
+            let y = l.buttons[l.find(Act::Inc(Key::MusicVolume)).unwrap()].rect.y;
+            widths.push(gold(&l, y).iter().map(|r| 2.0 * r.hw).sum::<f32>());
+        }
+        assert!(widths[0] == 0.0 && widths[1] > 0.1 && (widths[2] - 2.0 * widths[1]).abs() < 1e-5, "{widths:?}");
+        // Two-sided: early and late fill opposite sides of the zero mark.
+        d.fe.settings_page = d.fe.settings_page_of(Key::AimAngle).unwrap();
+        let mut side = |v: i32| {
+            d.fe.profile.settings.set(Key::AimAngle, v);
+            let l = d.fe.settings_layout();
+            let b = l.buttons[l.find(Act::Inc(Key::AimAngle)).unwrap()].rect;
+            gold(&l, b.y).first().map(|r| r.x - 0.32)
+        };
+        assert!(side(-10).unwrap() < 0.0 && side(10).unwrap() > 0.0 && side(0).is_none());
     }
 
     /// A hand with enough shots shows its plot, clear of every label.

@@ -153,7 +153,7 @@ impl FrontEnd {
         self.section = 0;
         self.start(stage.song, stage.difficulty, false, 100, Some(section), cmds);
         self.current_modifier = stage.modifier;
-        // Only the first drop may re-face the arena (RECENTRE ON START).
+        // Only the first drop may re-face the arena (AUTO RECENTRE).
         self.start_retry = n > 0;
     }
 

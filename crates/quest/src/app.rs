@@ -76,12 +76,12 @@ const START_TARGET_SIZE: f32 = 0.32;
 const START_TARGET_HIT: f32 = 0.7;
 /// After the step 1 hit: burst and recentre before the lessons' count-in.
 const START_TARGET_SECS: f64 = 0.5;
-/// RECENTRE ON START: how long a start waits for the host to re-face the
+/// AUTO RECENTRE: how long a start waits for the host to re-face the
 /// play space (normally one frame) before it starts unrecentred (no
 /// tracked head, or the runtime refused the new space).
 pub const START_RECENTRE_WAIT_SECS: f64 = 0.3;
 
-/// RECENTRE ON START progress for the pending start.
+/// AUTO RECENTRE progress for the pending start.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum StartFacing {
     Idle,
@@ -642,7 +642,7 @@ pub struct App {
     recentre: bool,
     /// The host should drop the game's recentre request (see `take_recentre_cancel`).
     recentre_cancel: bool,
-    /// RECENTRE ON START for the pending start (`Command::StartSong`).
+    /// AUTO RECENTRE for the pending start (`Command::StartSong`).
     start_facing: StartFacing,
     /// Display time of the current frame.
     t: f64,
@@ -694,7 +694,7 @@ impl App {
         std::mem::take(&mut self.recentre)
     }
 
-    /// RECENTRE ON START stopped waiting (gave up, paused, cancelled or
+    /// AUTO RECENTRE stopped waiting (gave up, paused, cancelled or
     /// replaced): the host drops the game's request so the space does not
     /// re-face later (on results). The host takes this before
     /// `take_recentre`, so a new request in the same frame still stands.
@@ -1581,7 +1581,7 @@ impl App {
     /// wants it (a pause holds it; Quit/Stop cancel it). Also starts a song
     /// select preview that was asked for before its song was ready.
     fn start_when_ready(&mut self, host: &mut dyn Host, head: [f32; 3]) {
-        // RECENTRE ON START belongs to one waiting start on the play screen:
+        // AUTO RECENTRE belongs to one waiting start on the play screen:
         // any path that drops it (Quit, Stop, a replay, a new start) or holds
         // it (pause) ends the wait; a held start asks again when it resumes.
         if self.start_facing != StartFacing::Idle
@@ -1765,7 +1765,7 @@ impl App {
                     self.pending = Some(Command::StartSong { song, difficulty, no_fail, speed_pct, section });
                     return;
                 };
-                // RECENTRE ON START (GAME_DESIGN §7 Comfort): face the arena
+                // AUTO RECENTRE (GAME_DESIGN §7 Comfort): face the arena
                 // where the player looks. The host recentres between frames
                 // (only with no run), so the start waits a frame or two; the
                 // arena below is then built on the new space's head. Only a
@@ -2131,7 +2131,7 @@ impl App {
                 if matches!(k, Key::MusicVolume | Key::SfxVolume | Key::RefreshRate) {
                     self.apply_settings(host);
                 }
-                // GAME_DESIGN §7: switching SEATED MODE on recentres forward, so the
+                // GAME_DESIGN §7: switching SEATED on recentres forward, so the
                 // compressed grid faces where the player now sits. This is never
                 // done under a run, because the gate would hold it until results.
                 if k == Key::Seated && self.fe.profile.settings.flag(Key::Seated) && self.can_recentre() {
@@ -3278,7 +3278,7 @@ mod tests {
         rig.press(Act::Inc(Key::ApproachSpeed));
         let _ = rig.app.take_recentre();
         rig.press(Act::Toggle(Key::Seated));
-        assert!(rig.app.take_recentre(), "SEATED MODE on recentres forward (GAME_DESIGN §7)");
+        assert!(rig.app.take_recentre(), "SEATED on recentres forward (GAME_DESIGN §7)");
         rig.press(Act::Toggle(Key::Seated));
         assert!(!rig.app.take_recentre(), "switching it off does not");
         rig.press(Act::Toggle(Key::Seated));

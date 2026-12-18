@@ -236,7 +236,7 @@ def checks(log):
     seen("blend", "A1", "blend mode is OPAQUE", lambda g: g[0] == "OPAQUE")
     seen("thread", "A1", "thread priorities", lambda g: g[2] == "SUCCESS")
     seen("recentred", "A1", "recentred (yaw)")
-    never("norecentre", "E2", "RECENTRE ON START timed out", "LOOK")
+    never("norecentre", "E2", "AUTO RECENTRE timed out", "LOOK")
     seen("route", "B1", "audio route")
     never("routefail", "B1", "audio route lookup failed")
     seen("pcm", "C6", "haptic PCM rate above 0 on both hands", lambda g: num(g[0]) > 0 and num(g[1]) > 0, "LOOK")

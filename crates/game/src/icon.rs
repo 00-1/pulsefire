@@ -55,21 +55,81 @@ pub enum Icon {
     Crown,
     /// Waste bin.
     Bin,
+    /// A press landing on a line: input offset.
+    Press,
+    /// Aim angle: a wedge over its base.
+    Angle,
+    /// Aim assist.
+    Magnet,
+    /// Note speed: chevrons.
+    Speed,
+    /// Either side of the beat.
+    EarlyLate,
+    /// Brightness.
+    Sun,
+    /// One disc in two colours.
+    Duo,
+    /// A streak and its head.
+    Tracer,
+    /// Peaks on a horizon.
+    Arena,
+    /// Target shell.
+    Gem,
+    /// Seated.
+    Chair,
+    /// Cross-hair closing on the middle.
+    Recentre,
+    /// A swell flattening out.
+    Calm,
+    /// Floor tiles.
+    Grid,
+    /// Screen on a stand.
+    Display,
+    /// Bars on axes.
+    Graph,
+    /// Judged area round a target.
+    Rings,
+    /// Burst.
+    Hit,
+    /// A controller shaking.
+    Buzz,
 }
 
 impl Icon {
     /// Every icon (tests, review sheet).
-    pub const ALL: [Icon; 40] = [
+    pub const ALL: [Icon; 59] = [
         Icon::Play, Icon::Loop, Icon::Retry, Icon::Songs, Icon::Gear, Icon::Target, Icon::Pulse, Icon::Back, Icon::Quit,
         Icon::Skip, Icon::Check, Icon::Heart, Icon::Clock, Icon::Section, Icon::Bot, Icon::Replay, Icon::Trigger, Icon::Eye,
         Icon::Person, Icon::Speaker, Icon::Bars(1), Icon::Bars(2), Icon::Bars(3), Icon::Bars(4), Icon::Chain, Icon::Mine, Icon::Stray,
         Icon::Mods, Icon::Mirror, Icon::Fade, Icon::OneLife, Icon::Tour, Icon::Daily, Icon::Medal,
         Icon::Records, Icon::Gift, Icon::OneHand, Icon::Endless, Icon::Crown, Icon::Bin,
+        Icon::Press, Icon::Angle, Icon::Magnet, Icon::Speed, Icon::EarlyLate, Icon::Sun, Icon::Duo, Icon::Tracer,
+        Icon::Arena, Icon::Gem, Icon::Chair, Icon::Recentre, Icon::Calm, Icon::Grid, Icon::Display, Icon::Graph,
+        Icon::Rings, Icon::Hit, Icon::Buzz,
     ];
 
     /// Rows top to bottom, `#` is ink.
     fn rows(self) -> [&'static str; SIZE as usize] {
         match self {
+            Icon::Press => ["..#####..", "..#####..", "..#####..", "#########", ".#######.", "..#####..", "....#....", ".........", "#########"],
+            Icon::Angle => [".......##", "......##.", ".....##..", "....##.#.", "...##..#.", "..##...##", ".##....##", "#########", "#########"],
+            Icon::Magnet => ["###...###", "###...###", ".........", "###...###", "###...###", "###...###", "####.####", ".#######.", "..#####.."],
+            Icon::Speed => ["#...#....", "##..##...", ".##..##..", "..##..##.", "...##..##", "..##..##.", ".##..##..", "##..##...", "#...#...."],
+            Icon::EarlyLate => ["....#....", "....#....", "..#.#.#..", ".##.#.##.", "###.#.###", ".##.#.##.", "..#.#.#..", "....#....", "....#...."],
+            Icon::Sun => ["....#....", ".#.....#.", "...###...", "..#####..", "#.#####.#", "..#####..", "...###...", ".#.....#.", "....#...."],
+            Icon::Duo => ["..#####..", ".####..#.", "#####...#", "#####...#", "#####...#", "#####...#", "#####...#", ".####..#.", "..#####.."],
+            Icon::Tracer => [".....###.", ".....####", "......###", ".....#.#.", "....#....", "...#.....", "..#......", ".#.......", "#........"],
+            Icon::Arena => [".........", "...#.....", "..###....", "..###..#.", ".#####.##", ".########", "#########", ".........", "#########"],
+            Icon::Gem => [".........", "..#####..", ".#.#.#.#.", "#########", ".#..#..#.", "..#.#.#..", "...###...", "....#....", "........."],
+            Icon::Chair => [".##......", ".##......", ".##......", ".##......", ".#######.", ".#######.", ".##...##.", ".##...##.", ".##...##."],
+            Icon::Recentre => ["....#....", "....#....", "....#....", ".........", "###.#.###", ".........", "....#....", "....#....", "....#...."],
+            Icon::Calm => [".##......", "#..#.....", "#...#...#", ".....###.", ".........", "#########", ".........", ".........", "#########"],
+            Icon::Grid => ["#########", "#...#...#", "#...#...#", "#...#...#", "#########", "#...#...#", "#...#...#", "#...#...#", "#########"],
+            Icon::Display => ["#########", "#.......#", "#.......#", "#.......#", "#.......#", "#########", "....#....", "....#....", "..#####.."],
+            Icon::Graph => ["#........", "#......#.", "#......#.", "#...#..#.", "#.#.#..#.", "#.#.#.##.", "#.#.#.##.", "#........", "#########"],
+            Icon::Rings => ["..##.##..", ".#.....#.", "#.......#", "#...#...#", "...###...", "#...#...#", "#.......#", ".#.....#.", "..##.##.."],
+            Icon::Hit => ["#...#...#", ".#..#..#.", "..#...#..", ".........", "###...###", ".........", "..#...#..", ".#..#..#.", "#...#...#"],
+            Icon::Buzz => ["...###...", "#..###..#", "#.#####.#", "#.#####.#", "#.#####.#", "#.#####.#", "#.#####.#", "#..###..#", "...###..."],
             Icon::Crown => [".........", "....#....", "#...#...#", "##.###.##", "#########", "#########", "#########", ".........", "#########"],
             Icon::Bin => ["...###...", "#########", ".........", ".#######.", ".#.#.#.#.", ".#.#.#.#.", ".#.#.#.#.", ".#.#.#.#.", ".#######."],
             Icon::Medal => ["##.....##", ".##...##.", "..##.##..", "...###...", "..#####..", ".##...##.", ".##.#.##.", ".##...##.", "..#####.."],

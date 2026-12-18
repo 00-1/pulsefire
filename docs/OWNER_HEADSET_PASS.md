@@ -177,8 +177,8 @@ Closes: menus pass, settings tabs, carousel, results/song select pass, AUTO, cha
    - Take the headset off mid-menu, turn 90°, and put it back on: the menu should face you.
    - Long-press Meta while covering the cameras for a second: the menu should face you once tracking is back, never the old direction.
    - Start TUTORIAL, turn 90°, and shoot SHOOT: the lessons should come from where you face.
-   - Switch SEATED MODE on while looking sideways: the menu and arena should face you.
-2. **RECENTRE ON START** (COMFORT) ON.
+   - Switch SEATED on while looking sideways: the menu and arena should face you.
+2. **AUTO RECENTRE** (COMFORT) ON.
    - On song select, turn 60° and START: the arena should face you, with no panel jump.
    - START, then press menu at once: RESUME should re-face you. RESTART and RETRY must not turn the arena.
    - **Decide:** default ON? Should RESTART from pause re-face too?
@@ -226,10 +226,10 @@ Closes: recentre (four lines), recentre on start (two lines plus the restart lin
    - Try HAND COLOURS BLU/YEL, MAG/GRN and MONO, with a colourblind player if possible.
    - Check ARENA DUSK/AURORA/MIDNIGHT/PURE and SHELL HALO/PRISM. Does PRISM read as a target?
 4. **Comfort.**
-   - From a chair, can you reach the whole SEATED MODE grid?
+   - From a chair, can you reach the whole SEATED grid?
    - Is NOTE SPEED readable from x0.80 to x1.30? Is REDUCE MOTION calm enough?
    - Is the early/late ms readout well placed?
-   - Do HIT VOLUME 0-100 and FLOOR GRID OFF work?
+   - Do AUDIO > HITS 0-100 and FLOOR GRID OFF work?
 
 Closes: listening pass, level match, §8 audibility, Miss vs §8, speaker route EQ, §8 leftovers (SFX bus), preview wrap, colour pass, cosmetics, comfort pass.
 
@@ -239,7 +239,7 @@ Closes: listening pass, level match, §8 audibility, Miss vs §8, speaker route 
 - Short notes per block. "fine" is a useful answer; a bad spot is most useful with the song, difficulty and `bar.beat`.
 - The decisions, even one word each:
   - 120 Hz default?
-  - RECENTRE ON START default?
+  - AUTO RECENTRE default?
   - Keep AUTO visible?
   - HUD distance?
   - Expert pip size?
