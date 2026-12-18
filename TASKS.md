@@ -28,8 +28,8 @@
 - [ ] Practice follow-ups: section practice (start at a chosen section/bar with a count-in, loop it; reuses the preview `loop_end` path and the pause rewind), and a per-chart "practice best" shown dimly on the card (no stars).
 - [ ] Owner on headset: with the PERFORMANCE HUD on, check `cb p99/max/over` on the perf line while a song starts, a preview wraps, and during dense SFX (bursts, combo accents). CI measures the debug build on a runner only (worst 1024-frame block 1.9 ms against a 21 ms budget).
 - [ ] Screenshot follow-ups: practice-tempo song select, the perf HUD on (feed `app.perf` in the Driver), seated mode and each HAND COLOURS set; a pixel check in CI that the left and right eye images differ only by parallax (catches a broken multiview view index).
-- [ ] Harness as a regression gate: run each song's Normal chart with the two-handed bot in the Quest host tests (release profile, or a few songs per run) and assert full combo, 0 strays and 100% accuracy, so judge, charter, hold and twin changes that make a perfect player lose points fail CI.
 ## In progress
+- [ ] Claude worker 1 (2026-12-18 18:30) — Harness as a regression gate: every song's Normal chart with the two-handed bot in the Quest host tests; assert full combo, 0 strays, 100% accuracy. Touches quest harness.rs + CI.
 - [ ] Astra (2026-12-18) — Quest hold timing: preserve release → press → release across 200 ms anchor gaps, test offsets, pause rewind and replay.
 - [ ] Claude worker 6 (2026-12-18 18:00) — Quest replay latency: WatchBest file read + decode off the XR frame thread (loading state, cancel on any trigger/back), no pose-track clone; test a cold load and a cancelled load. Touches quest app.rs replay paths.
 ## Done
