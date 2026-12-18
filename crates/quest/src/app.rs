@@ -689,9 +689,9 @@ impl App {
                 let since = *r.gap.waiting.get_or_insert(input.t);
                 stalled = input.t - since > ANCHOR_START_SECS;
             }
-            if live && clock.is_none() && r.watch.is_none() {
+            if live && clock.is_none() {
                 // No anchor this frame: keep the stamped edges for when it returns.
-                if r.gap.polls.len() < MAX_GAP_POLLS {
+                if r.watch.is_none() && r.gap.polls.len() < MAX_GAP_POLLS {
                     let start = r.gap.shots.len();
                     r.gap.shots.extend(shots.clone());
                     r.gap.polls.push(HoldPoll {
@@ -2642,6 +2642,24 @@ mod tests {
         rig.step(&[shot], None, false);
         assert_eq!(rig.app.screen(), Screen::Results);
         assert!(rig.app.run.is_none());
+
+        // A watch tolerates brief loss but exits on sustained clock loss.
+        rig.press(pulsefire_game::Act::WatchReplay);
+        for _ in 0..90 {
+            rig.step(&[], None, false);
+        }
+        rig.no_clock = true;
+        for _ in 0..10 {
+            rig.step(&[], None, false);
+        }
+        assert_eq!(rig.app.screen(), Screen::Replay);
+        assert!(rig.app.run.as_ref().unwrap().gap.polls.is_empty());
+        for _ in 0..30 {
+            rig.step(&[], None, false);
+        }
+        assert_eq!(rig.app.screen(), Screen::Results);
+        assert!(rig.app.run.is_none());
+        rig.no_clock = false;
 
         // A worse run is not saved over the best one.
         rig.press(pulsefire_game::Act::Retry);
