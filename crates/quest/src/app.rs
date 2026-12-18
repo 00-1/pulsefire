@@ -162,6 +162,7 @@ impl App {
                 }
                 let now = anc.song_frame(input.now_ns) - input_off;
                 r.last_frame = now;
+                r.play.hold_input(now, input.held, &input.hands);
                 r.play.update(now, input.t, &mut self.cues);
                 if r.end_t.is_none() {
                     if r.play.score.failed {
@@ -258,7 +259,7 @@ impl App {
                 let chart = prep.chart(difficulty);
                 let mut play = Play::new(chart, self.rate, head);
                 play.score.no_fail = no_fail;
-                let last_note = play.judge.targets().last().map_or(0, |t| t.frame);
+                let last_note = play.judge.last_frame();
                 let start = -COUNT_IN_BEATS * prep.beat_frames(self.rate);
                 let gen = host.post(Request { events: Some(prep.events.clone()), start, playing: true, loop_from: None });
                 host.lowpass(20_000.0, 100.0);
