@@ -5,15 +5,15 @@ use pulsefire_core::score::Grade;
 use pulsefire_sim::{play, Bot};
 
 #[test]
-fn perfect_bot_gets_ss_everywhere() {
+fn perfect_bot_gets_s_plus_everywhere() {
     for spec in CATALOGUE {
         let song = Song::generate(spec);
         for d in Difficulty::ALL {
             let chart = song.chart(d);
             let p = play(&chart, Bot::PERFECT, 48_000, 90, 0);
-            let real = chart.notes.iter().filter(|n| n.kind != pulsefire_core::NoteKind::Avoid).count() as u32;
+            let real = chart.notes.iter().filter(|n| n.kind != pulsefire_core::NoteKind::Mine).count() as u32;
             assert_eq!(p.score.perfect, real, "{} {:?}: {:?}", spec.id, d, p.score);
-            assert_eq!(p.score.grade(), Grade::SS, "{} {:?}", spec.id, d);
+            assert_eq!(p.score.grade(), Grade::SPlus, "{} {:?}", spec.id, d);
             assert_eq!(p.score.stray, 0);
         }
     }
@@ -25,7 +25,7 @@ fn judgement_is_independent_of_sync_rate_and_delivery_delay() {
     // late must judge identically: scoring uses edge time, not poll time.
     // No misses, so combo order cannot differ between delivery schedules.
     // Centre on the Hard Perfect boundary. Bounded jitter stays within Great.
-    let bot = Bot { sigma_ms: 6.0, bias_ms: 40.0, aim_sigma: 0.04, skip: 0.0, decoy_hit: 0.0, seed: 9 };
+    let bot = Bot { sigma_ms: 6.0, bias_ms: 32.0, aim_sigma: 0.04, skip: 0.0, decoy_hit: 0.0, seed: 9 };
     let chart = Song::generate(CATALOGUE[3]).chart(Difficulty::Hard);
     let reference = play(&chart, bot, 48_000, 90, 0);
     assert_eq!(reference.score.miss, 0);
@@ -53,4 +53,22 @@ fn skill_orders_results() {
     // Novice hits late-biased-negative: the offset hint should say "early".
     let (mean, _) = novice.timing_stats_ms(48_000).unwrap();
     assert!(mean < -5.0, "{mean}");
+}
+
+#[test]
+fn full_outcome_sequence_with_misses_is_independent_of_polling() {
+    // With misses and strays in play, the ordered outcome sequence (and so
+    // combo and score) must not depend on sync rate or delivery delay up to
+    // the late-arrival allowance (50 ms, including one sync period).
+    for spec in [CATALOGUE[1], CATALOGUE[5]] {
+        let chart = Song::generate(spec).chart(Difficulty::Expert);
+        let reference = play(&chart, Bot::NOVICE, 48_000, 90, 0);
+        assert!(reference.score.miss > 0 && reference.score.perfect > 0);
+        let seq = |p: &pulsefire_sim::Playthrough| p.outcomes.iter().map(|o| (o.note_id, o.judgement, o.error, o.frame)).collect::<Vec<_>>();
+        for (hz, delay) in [(72, 0), (72, 36), (90, 20), (120, 41)] {
+            let p = play(&chart, Bot::NOVICE, 48_000, hz, delay);
+            assert_eq!(seq(&p), seq(&reference), "{} at {hz} Hz, {delay} ms", spec.id);
+            assert_eq!((p.score.score, p.score.max_combo), (reference.score.score, reference.score.max_combo));
+        }
+    }
 }

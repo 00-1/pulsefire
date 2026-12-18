@@ -9,6 +9,7 @@ pub mod geom;
 pub mod input;
 pub mod judge;
 pub mod score;
+pub mod sha256;
 pub mod tempo;
 
 pub use chart::{Chart, ChartError, Hand, Note, NoteKind};

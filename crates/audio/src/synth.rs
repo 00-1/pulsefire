@@ -15,6 +15,8 @@ pub enum Instr {
     Lead,
     Pad,
     Pluck,
+    /// Two-operator FM bell lead.
+    Bell,
 }
 
 /// Gameplay / UI feedback one-shots.
@@ -28,7 +30,7 @@ pub enum Sfx {
     HitGood,
     Miss,
     /// Harsh buzz for shooting a decoy.
-    AvoidHit,
+    MineHit,
     /// Rising accent on combo milestones (variant = step).
     Milestone,
     UiMove,
@@ -147,11 +149,12 @@ impl Voice {
             Patch::Instr(Instr::Lead) => gate + 0.15,
             Patch::Instr(Instr::Pad) => gate + 0.6,
             Patch::Instr(Instr::Pluck) => 0.9,
+            Patch::Instr(Instr::Bell) => gate + 0.9,
             Patch::Sfx(Sfx::Shot) => 0.08,
             Patch::Sfx(Sfx::HitPerfect) => 0.55,
             Patch::Sfx(Sfx::HitGood) => 0.25,
             Patch::Sfx(Sfx::Miss) => 0.35,
-            Patch::Sfx(Sfx::AvoidHit) => 0.45,
+            Patch::Sfx(Sfx::MineHit) => 0.45,
             Patch::Sfx(Sfx::Milestone) => 0.7,
             Patch::Sfx(Sfx::UiMove) => 0.06,
             Patch::Sfx(Sfx::UiSelect) => 0.2,
@@ -232,6 +235,14 @@ impl Voice {
                 let y = onepole(&mut self.lp, raw, 300.0 + 5000.0 * decay(t, 0.06), dt);
                 y * decay(t, 0.22) * v * 0.22
             }
+            Patch::Instr(Instr::Bell) => {
+                let f = self.freq;
+                let index = 0.6 + 3.5 * decay(t, 0.12);
+                let m = sine(adv(&mut self.ph[1], f * 3.5, dt)) * index;
+                let p = adv(&mut self.ph[0], f, dt);
+                let c = ((p + m / TAU) * TAU).sin();
+                c * decay(t, 0.55) * ar(t, 0.002, self.gate + 0.6, 0.3) * v * 0.28
+            }
             Patch::Sfx(Sfx::Shot) => {
                 let n = self.noise.next();
                 let low = onepole(&mut self.lp, n, 2500.0, dt);
@@ -256,7 +267,7 @@ impl Voice {
                 let f = 55.0 + 55.0 * decay(t, 0.1);
                 sine(adv(&mut self.ph[0], f, dt)) * decay(t, 0.12) * v * 0.45
             }
-            Patch::Sfx(Sfx::AvoidHit) => {
+            Patch::Sfx(Sfx::MineHit) => {
                 let sq = |p: f32| if p < 0.5 { 1.0 } else { -1.0 };
                 let raw = sq(adv(&mut self.ph[0], 98.0, dt)) + sq(adv(&mut self.ph[1], 103.5, dt));
                 onepole(&mut self.lp, raw * 0.5, 1800.0, dt) * decay(t, 0.16) * v * 0.4
@@ -299,7 +310,8 @@ impl Voice {
 mod tests {
     use super::*;
 
-    const ALL: [Patch; 17] = [
+    const ALL: [Patch; 18] = [
+        Patch::Instr(Instr::Bell),
         Patch::Instr(Instr::Kick),
         Patch::Instr(Instr::Snare),
         Patch::Instr(Instr::Hat),
@@ -312,7 +324,7 @@ mod tests {
         Patch::Sfx(Sfx::HitPerfect),
         Patch::Sfx(Sfx::HitGood),
         Patch::Sfx(Sfx::Miss),
-        Patch::Sfx(Sfx::AvoidHit),
+        Patch::Sfx(Sfx::MineHit),
         Patch::Sfx(Sfx::Milestone),
         Patch::Sfx(Sfx::UiMove),
         Patch::Sfx(Sfx::UiSelect),

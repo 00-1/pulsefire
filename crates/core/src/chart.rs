@@ -1,23 +1,36 @@
-//! Text chart format, parsing, validation and canonical serialisation.
+//! Chart format v1 (`.pfc`), parsing, validation and canonical text
+//! (docs/GAME_DESIGN.md §5).
 //!
 //! ```text
 //! pulsefire-chart 1
-//! id neon-drift
-//! title Neon Drift
-//! artist Pulsefire Synth
-//! difficulty normal
-//! seed 42
-//! tempo 0 128000          # tick bpm*1000 (one line per change)
-//! note 1 1920 L -20 5     # id tick kind azimuth_deg elevation_deg
+//! song ember-relay
+//! title Ember Relay          # optional display title
+//! seed 0x5EED0002
+//! difficulty hard
+//! ppq 480
+//! tempo 0 112.0              # tick bpm (decimal, up to 3 places)
+//! meter 0 4/4
+//! lead 1.25                  # optional approach seconds override
+//! windows 32 60 95           # optional ms override: perfect great good
+//! radius 0.36                # optional hit radius override
+//! # kind tick id hand cell
+//! tap  1920 1 any d2
+//! tap  2400 2 L   b1
+//! mine 6720 6 -   d3
 //! ```
-//! Kinds: `A` any hand, `L` left only, `R` right only, `X` avoid (do not shoot).
+//! Lock-point cells: columns `a`-`g` = -36..+36 degrees yaw in 12 degree
+//! steps, rows `1`-`4` = -10..+26 degrees pitch in 12 degree steps;
+//! fractional rows are allowed (`c2.5`). `twin`, `hold` and `burst` are
+//! reserved and currently rejected as unsupported.
 
-use crate::tempo::{TempoChange, TempoError, TempoMap};
+use crate::sha256::{hex, sha256};
+use crate::tempo::{TempoChange, TempoError, TempoMap, PPQ};
 use std::fmt::Write as _;
 
 pub const FORMAT_VERSION: u32 = 1;
-/// Upper bound on chart length (about 9 hours at 60 BPM); keeps maths in range.
+/// Upper bound on chart length; keeps maths comfortably in range.
 pub const MAX_TICK: u64 = 1 << 32;
+pub const COLUMNS: u8 = 7;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Hand {
@@ -27,37 +40,21 @@ pub enum Hand {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum NoteKind {
+    /// Pulse: either hand.
     Any,
     Left,
     Right,
-    /// A decoy: shooting it is a penalty, letting it pass is fine.
-    Avoid,
+    /// Void mine: do not shoot.
+    Mine,
 }
 
 impl NoteKind {
     pub fn accepts(self, hand: Hand) -> bool {
         match self {
-            NoteKind::Any | NoteKind::Avoid => true,
+            NoteKind::Any | NoteKind::Mine => true,
             NoteKind::Left => hand == Hand::Left,
             NoteKind::Right => hand == Hand::Right,
         }
-    }
-    fn code(self) -> char {
-        match self {
-            NoteKind::Any => 'A',
-            NoteKind::Left => 'L',
-            NoteKind::Right => 'R',
-            NoteKind::Avoid => 'X',
-        }
-    }
-    fn from_code(s: &str) -> Option<Self> {
-        Some(match s {
-            "A" => NoteKind::Any,
-            "L" => NoteKind::Left,
-            "R" => NoteKind::Right,
-            "X" => NoteKind::Avoid,
-            _ => return None,
-        })
     }
 }
 
@@ -82,22 +79,22 @@ impl Difficulty {
     pub fn from_name(s: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|d| d.name() == s)
     }
-    /// Seconds a target is visible before its hit time.
+    /// Approach time (spawn lead) in seconds.
     pub fn approach_secs(self) -> f32 {
         match self {
-            Difficulty::Easy => 2.4,
-            Difficulty::Normal => 2.0,
-            Difficulty::Hard => 1.6,
-            Difficulty::Expert => 1.3,
+            Difficulty::Easy => 1.80,
+            Difficulty::Normal => 1.50,
+            Difficulty::Hard => 1.25,
+            Difficulty::Expert => 1.05,
         }
     }
-    /// Hit-sphere radius in metres at the hit distance (aim assist).
+    /// Hit-volume radius in metres at the 7 m strike shell.
     pub fn target_radius(self) -> f32 {
         match self {
-            Difficulty::Easy => 0.55,
-            Difficulty::Normal => 0.45,
-            Difficulty::Hard => 0.38,
-            Difficulty::Expert => 0.32,
+            Difficulty::Easy => 0.50,
+            Difficulty::Normal => 0.42,
+            Difficulty::Hard => 0.36,
+            Difficulty::Expert => 0.30,
         }
     }
 }
@@ -107,19 +104,39 @@ pub struct Note {
     pub id: u32,
     pub tick: u64,
     pub kind: NoteKind,
-    /// Bearing of the hit position from the player, degrees.
-    pub az: f32,
-    pub el: f32,
+    /// Column index 0..7 (`a`..`g`).
+    pub col: u8,
+    /// Row 1.0..=4.0 (fractional allowed).
+    pub row: f32,
+}
+
+impl Note {
+    /// (yaw, pitch) in degrees of the lock point; seated mode compresses to
+    /// +-24 degrees yaw and -14..+14 pitch.
+    pub fn angles(&self, seated: bool) -> (f32, f32) {
+        let c = f32::from(self.col) - 3.0;
+        let r = self.row - 1.0;
+        if seated {
+            (c * 8.0, -14.0 + r * 28.0 / 3.0)
+        } else {
+            (c * 12.0, -10.0 + r * 12.0)
+        }
+    }
+    pub fn cell(&self) -> String {
+        format!("{}{}", (b'a' + self.col) as char, self.row)
+    }
 }
 
 #[derive(Clone, Debug)]
 pub struct Chart {
-    pub id: String,
+    pub song: String,
     pub title: String,
-    pub artist: String,
     pub difficulty: Difficulty,
     pub seed: u64,
     pub tempo: TempoMap,
+    pub lead: Option<f32>,
+    pub windows_ms: Option<(u32, u32, u32)>,
+    pub radius: Option<f32>,
     pub notes: Vec<Note>,
 }
 
@@ -128,17 +145,54 @@ pub enum ChartError {
     BadHeader,
     UnsupportedVersion(u32),
     Syntax { line: usize, msg: &'static str },
+    Unsupported { line: usize, kind: String },
     Missing(&'static str),
     Tempo(TempoError),
     DuplicateId(u32),
     Unordered { id: u32 },
     TickRange { id: u32 },
-    AngleRange { id: u32 },
+    CellRange { id: u32 },
     NoNotes,
 }
 
-fn parse_num<T: core::str::FromStr>(s: Option<&str>, line: usize, msg: &'static str) -> Result<T, ChartError> {
+fn num<T: core::str::FromStr>(s: Option<&str>, line: usize, msg: &'static str) -> Result<T, ChartError> {
     s.and_then(|v| v.parse().ok()).ok_or(ChartError::Syntax { line, msg })
+}
+
+/// Parses "112", "112.5", "112.125" to thousandths exactly.
+pub fn parse_milli(s: &str) -> Option<u32> {
+    let (int, frac) = s.split_once('.').unwrap_or((s, ""));
+    if frac.len() > 3 || !frac.bytes().all(|b| b.is_ascii_digit()) || int.is_empty() {
+        return None;
+    }
+    let i: u32 = int.parse().ok()?;
+    let f: u32 = if frac.is_empty() { 0 } else { format!("{frac:0<3}").parse().ok()? };
+    i.checked_mul(1000)?.checked_add(f)
+}
+
+pub fn format_milli(v: u32) -> String {
+    if v % 1000 == 0 {
+        format!("{}.0", v / 1000)
+    } else {
+        format!("{}.{:03}", v / 1000, v % 1000).trim_end_matches('0').to_string()
+    }
+}
+
+fn parse_seed(s: &str) -> Option<u64> {
+    match s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
+        Some(h) => u64::from_str_radix(h, 16).ok(),
+        None => s.parse().ok(),
+    }
+}
+
+fn parse_cell(s: &str) -> Option<(u8, f32)> {
+    let mut ch = s.chars();
+    let c = ch.next()?;
+    if !('a'..='g').contains(&c) {
+        return None;
+    }
+    let row: f32 = ch.as_str().parse().ok()?;
+    Some((c as u8 - b'a', row))
 }
 
 impl Chart {
@@ -153,11 +207,12 @@ impl Chart {
         if h.next() != Some("pulsefire-chart") {
             return Err(ChartError::BadHeader);
         }
-        let ver: u32 = parse_num(h.next(), 1, "version")?;
+        let ver: u32 = num(h.next(), 1, "version")?;
         if ver != FORMAT_VERSION {
             return Err(ChartError::UnsupportedVersion(ver));
         }
-        let (mut id, mut title, mut artist, mut diff, mut seed) = (None, None, None, None, None);
+        let (mut song, mut title, mut diff, mut seed) = (None, None, None, None);
+        let (mut lead, mut windows, mut radius) = (None, None, None);
         let mut tempo = Vec::new();
         let mut notes = Vec::new();
         for (ln, l) in lines {
@@ -165,42 +220,65 @@ impl Chart {
             let rest = rest.trim();
             let mut f = rest.split_whitespace();
             match key {
-                "id" => id = Some(rest.to_string()),
+                "song" => song = Some(rest.to_string()),
                 "title" => title = Some(rest.to_string()),
-                "artist" => artist = Some(rest.to_string()),
-                "difficulty" => {
-                    diff = Some(Difficulty::from_name(rest).ok_or(ChartError::Syntax { line: ln, msg: "difficulty" })?)
+                "difficulty" => diff = Some(Difficulty::from_name(rest).ok_or(ChartError::Syntax { line: ln, msg: "difficulty" })?),
+                "seed" => seed = Some(parse_seed(rest).ok_or(ChartError::Syntax { line: ln, msg: "seed" })?),
+                "ppq" => {
+                    if num::<u32>(Some(rest), ln, "ppq")? != PPQ {
+                        return Err(ChartError::Syntax { line: ln, msg: "ppq must be 480" });
+                    }
                 }
-                "seed" => seed = Some(parse_num(Some(rest), ln, "seed")?),
                 "tempo" => tempo.push(TempoChange {
-                    tick: parse_num(f.next(), ln, "tempo tick")?,
-                    bpm_milli: parse_num(f.next(), ln, "tempo bpm")?,
+                    tick: num(f.next(), ln, "tempo tick")?,
+                    bpm_milli: f.next().and_then(parse_milli).ok_or(ChartError::Syntax { line: ln, msg: "tempo bpm" })?,
                 }),
-                "note" => notes.push(Note {
-                    id: parse_num(f.next(), ln, "note id")?,
-                    tick: parse_num(f.next(), ln, "note tick")?,
-                    kind: f.next().and_then(NoteKind::from_code).ok_or(ChartError::Syntax { line: ln, msg: "note kind" })?,
-                    az: parse_num(f.next(), ln, "note azimuth")?,
-                    el: parse_num(f.next(), ln, "note elevation")?,
-                }),
+                "meter" => {
+                    if f.nth(1) != Some("4/4") {
+                        return Err(ChartError::Unsupported { line: ln, kind: "meter other than 4/4".into() });
+                    }
+                }
+                "lead" => lead = Some(num::<f32>(Some(rest), ln, "lead")?),
+                "windows" => {
+                    windows = Some((num(f.next(), ln, "windows")?, num(f.next(), ln, "windows")?, num(f.next(), ln, "windows")?))
+                }
+                "radius" => radius = Some(num::<f32>(Some(rest), ln, "radius")?),
+                "tap" | "mine" => {
+                    let tick = num(f.next(), ln, "note tick")?;
+                    let id = num(f.next(), ln, "note id")?;
+                    let hand = f.next().ok_or(ChartError::Syntax { line: ln, msg: "note hand" })?;
+                    let kind = match (key, hand) {
+                        ("tap", "any") => NoteKind::Any,
+                        ("tap", "L") => NoteKind::Left,
+                        ("tap", "R") => NoteKind::Right,
+                        ("mine", "-") => NoteKind::Mine,
+                        _ => return Err(ChartError::Syntax { line: ln, msg: "note hand" }),
+                    };
+                    let (col, row) = f.next().and_then(parse_cell).ok_or(ChartError::Syntax { line: ln, msg: "note cell" })?;
+                    notes.push(Note { id, tick, kind, col, row });
+                }
+                "twin" | "hold" | "burst" => return Err(ChartError::Unsupported { line: ln, kind: key.into() }),
                 _ => return Err(ChartError::Syntax { line: ln, msg: "unknown key" }),
             }
         }
+        let song = song.filter(|s| !s.is_empty()).ok_or(ChartError::Missing("song"))?;
         let chart = Chart {
-            id: id.filter(|s| !s.is_empty()).ok_or(ChartError::Missing("id"))?,
-            title: title.ok_or(ChartError::Missing("title"))?,
-            artist: artist.unwrap_or_default(),
+            title: title.unwrap_or_else(|| song.clone()),
+            song,
             difficulty: diff.ok_or(ChartError::Missing("difficulty"))?,
-            seed: seed.unwrap_or(0),
+            seed: seed.ok_or(ChartError::Missing("seed"))?,
             tempo: TempoMap::new(&tempo).map_err(ChartError::Tempo)?,
+            lead,
+            windows_ms: windows,
+            radius,
             notes,
         };
         chart.validate()?;
         Ok(chart)
     }
 
-    /// Checks invariants relied on by the judge: unique ids, non-decreasing
-    /// ticks, sane ranges.
+    /// Invariants relied on by the judge: unique ids, non-decreasing ticks,
+    /// cells on the grid.
     pub fn validate(&self) -> Result<(), ChartError> {
         if self.notes.is_empty() {
             return Err(ChartError::NoNotes);
@@ -218,51 +296,59 @@ impl Chart {
             if n.tick > MAX_TICK {
                 return Err(ChartError::TickRange { id: n.id });
             }
-            if !(-180.0..=180.0).contains(&n.az) || !(-60.0..=80.0).contains(&n.el) {
-                return Err(ChartError::AngleRange { id: n.id });
+            if n.col >= COLUMNS || !(1.0..=4.0).contains(&n.row) {
+                return Err(ChartError::CellRange { id: n.id });
             }
             prev = n.tick;
         }
         Ok(())
     }
 
-    /// Canonical text form; `parse(to_text())` round-trips.
+    /// Canonical (normalised) text; `parse(to_text())` round-trips.
     pub fn to_text(&self) -> String {
         let mut s = String::new();
         let _ = writeln!(s, "pulsefire-chart {FORMAT_VERSION}");
-        let _ = writeln!(s, "id {}", self.id);
+        let _ = writeln!(s, "song {}", self.song);
         let _ = writeln!(s, "title {}", self.title);
-        if !self.artist.is_empty() {
-            let _ = writeln!(s, "artist {}", self.artist);
-        }
+        let _ = writeln!(s, "seed 0x{:08X}", self.seed);
         let _ = writeln!(s, "difficulty {}", self.difficulty.name());
-        let _ = writeln!(s, "seed {}", self.seed);
+        let _ = writeln!(s, "ppq {PPQ}");
         for t in self.tempo.changes() {
-            let _ = writeln!(s, "tempo {} {}", t.tick, t.bpm_milli);
+            let _ = writeln!(s, "tempo {} {}", t.tick, format_milli(t.bpm_milli));
+        }
+        let _ = writeln!(s, "meter 0 4/4");
+        if let Some(l) = self.lead {
+            let _ = writeln!(s, "lead {l}");
+        }
+        if let Some((p, g, o)) = self.windows_ms {
+            let _ = writeln!(s, "windows {p} {g} {o}");
+        }
+        if let Some(r) = self.radius {
+            let _ = writeln!(s, "radius {r}");
         }
         for n in &self.notes {
-            let _ = writeln!(s, "note {} {} {} {} {}", n.id, n.tick, n.kind.code(), n.az, n.el);
+            let (kind, hand) = match n.kind {
+                NoteKind::Any => ("tap", "any"),
+                NoteKind::Left => ("tap", "L"),
+                NoteKind::Right => ("tap", "R"),
+                NoteKind::Mine => ("mine", "-"),
+            };
+            let _ = writeln!(s, "{kind} {} {} {hand} {}", n.tick, n.id, n.cell());
         }
         s
     }
 
-    /// FNV-1a 64 of the canonical text; recorded in replays and high scores.
-    pub fn hash(&self) -> u64 {
-        fnv1a(self.to_text().as_bytes())
+    /// SHA-256 of the canonical text; stored with scores and replays.
+    pub fn hash(&self) -> [u8; 32] {
+        sha256(self.to_text().as_bytes())
+    }
+    pub fn hash_hex(&self) -> String {
+        hex(&self.hash())
     }
 
     pub fn last_tick(&self) -> u64 {
         self.notes.last().map_or(0, |n| n.tick)
     }
-}
-
-pub fn fnv1a(bytes: &[u8]) -> u64 {
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for &b in bytes {
-        h ^= u64::from(b);
-        h = h.wrapping_mul(0x0100_0000_01b3);
-    }
-    h
 }
 
 #[cfg(test)]
@@ -272,16 +358,17 @@ mod tests {
     const SAMPLE: &str = "\
 # a comment
 pulsefire-chart 1
-id test-song
-title Test Song
+song test-song
+seed 0x5EED0002
 difficulty hard
-seed 7
-tempo 0 120000
-tempo 1920 140000
-note 1 960 L -20 5
-note 2 960 R 20 5   # simultaneous
-note 3 1440 A 0 10.5
-note 4 2400 X 0 -5
+ppq 480
+tempo 0 112.0
+tempo 1920 116.5
+meter 0 4/4
+tap 960 1 L b1
+tap 960 2 R f1   # simultaneous
+tap 1440 3 any d2.5
+mine 2400 4 - d3
 ";
 
     #[test]
@@ -289,23 +376,56 @@ note 4 2400 X 0 -5
         let c = Chart::parse(SAMPLE).unwrap();
         assert_eq!(c.notes.len(), 4);
         assert_eq!(c.difficulty, Difficulty::Hard);
-        assert_eq!(c.notes[2].el, 10.5);
+        assert_eq!(c.seed, 0x5EED0002);
+        assert_eq!(c.title, "test-song");
+        assert_eq!(c.notes[2].row, 2.5);
+        assert_eq!(c.notes[3].kind, NoteKind::Mine);
+        assert_eq!(c.tempo.bpm_at(2000), 116.5);
         let again = Chart::parse(&c.to_text()).unwrap();
         assert_eq!(again.notes, c.notes);
         assert_eq!(again.hash(), c.hash());
+        assert_eq!(again.hash_hex().len(), 64);
+    }
+
+    #[test]
+    fn cell_angles() {
+        let n = |col, row| Note { id: 0, tick: 0, kind: NoteKind::Any, col, row };
+        assert_eq!(n(0, 1.0).angles(false), (-36.0, -10.0));
+        assert_eq!(n(6, 4.0).angles(false), (36.0, 26.0));
+        assert_eq!(n(3, 2.0).angles(false), (0.0, 2.0));
+        assert_eq!(n(6, 4.0).angles(true), (24.0, 14.0));
+        assert_eq!(n(2, 2.5).cell(), "c2.5");
+    }
+
+    #[test]
+    fn decimal_bpm() {
+        assert_eq!(parse_milli("112"), Some(112_000));
+        assert_eq!(parse_milli("116.5"), Some(116_500));
+        assert_eq!(parse_milli("128.125"), Some(128_125));
+        assert_eq!(parse_milli("1.2345"), None);
+        assert_eq!(parse_milli("-5"), None);
+        for v in [112_000, 116_500, 128_125, 99_050] {
+            assert_eq!(parse_milli(&format_milli(v)), Some(v));
+        }
     }
 
     #[test]
     fn rejects_invalid() {
-        let dup = SAMPLE.replace("note 2 960", "note 1 960");
+        let dup = SAMPLE.replace("960 2 R", "960 1 R");
         assert_eq!(Chart::parse(&dup).unwrap_err(), ChartError::DuplicateId(1));
-        let unordered = SAMPLE.replace("note 3 1440", "note 3 100");
+        let unordered = SAMPLE.replace("tap 1440 3", "tap 100 3");
         assert_eq!(Chart::parse(&unordered).unwrap_err(), ChartError::Unordered { id: 3 });
-        let kind = SAMPLE.replace("A 0 10.5", "Q 0 10.5");
-        assert!(matches!(Chart::parse(&kind).unwrap_err(), ChartError::Syntax { line: 11, .. }));
+        let hand = SAMPLE.replace("3 any d2.5", "3 Q d2.5");
+        assert!(matches!(Chart::parse(&hand).unwrap_err(), ChartError::Syntax { line: 12, .. }));
         assert_eq!(Chart::parse("nope 1").unwrap_err(), ChartError::BadHeader);
         assert_eq!(Chart::parse("pulsefire-chart 9").unwrap_err(), ChartError::UnsupportedVersion(9));
-        let angle = SAMPLE.replace("-20 5", "-200 5");
-        assert_eq!(Chart::parse(&angle).unwrap_err(), ChartError::AngleRange { id: 1 });
+        let cell = SAMPLE.replace("L b1", "L h1");
+        assert!(matches!(Chart::parse(&cell).unwrap_err(), ChartError::Syntax { line: 10, .. }));
+        let row = SAMPLE.replace("L b1", "L b5");
+        assert_eq!(Chart::parse(&row).unwrap_err(), ChartError::CellRange { id: 1 });
+        let twin = format!("{SAMPLE}twin 2880 9 - b2,f2\n");
+        assert!(matches!(Chart::parse(&twin).unwrap_err(), ChartError::Unsupported { .. }));
+        let ppq = SAMPLE.replace("ppq 480", "ppq 96");
+        assert!(matches!(Chart::parse(&ppq).unwrap_err(), ChartError::Syntax { line: 6, .. }));
     }
 }

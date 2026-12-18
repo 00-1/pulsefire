@@ -24,7 +24,7 @@ fn main() {
         let song = Song::generate(spec);
         for d in Difficulty::ALL {
             let chart = song.chart(d);
-            std::fs::write(out.join("charts").join(format!("{}-{}.chart", spec.id, d.name())), chart.to_text()).expect("write chart");
+            std::fs::write(out.join("charts").join(format!("{}-{}.pfc", spec.id, d.name())), chart.to_text()).expect("write chart");
             let res: Vec<String> = [Bot::PERFECT, Bot::GOOD, Bot::NOVICE]
                 .iter()
                 .map(|&b| {
@@ -45,9 +45,9 @@ fn main() {
         }
     }
 
-    // Offline render of the first 40 s of two songs, with mixer timing.
+    // Offline render of the first 40 s of three songs, with mixer timing.
     let _ = writeln!(report, "\n## Mixer render timing (block = 192 frames = 4 ms at 48 kHz)\n");
-    for spec in [CATALOGUE[1], CATALOGUE[5]] {
+    for spec in [CATALOGUE[1], CATALOGUE[2], CATALOGUE[7]] {
         let song = Song::generate(spec);
         let mut m = Mixer::new(RATE, Arc::new(SfxQueue::new()));
         m.load(Arc::from(song.compile(RATE)), 0);

@@ -40,7 +40,7 @@ pub fn bot_shots(judge: &Judge, bot: Bot) -> Vec<Shot> {
     let mut alt = Hand::Left;
     for t in judge.targets() {
         let jitter = gauss(&mut r) * bot.sigma_ms + bot.bias_ms;
-        let decoy = t.kind == NoteKind::Avoid;
+        let decoy = t.kind == NoteKind::Mine;
         if (decoy && !r.chance(bot.decoy_hit)) || (!decoy && r.chance(bot.skip)) {
             continue;
         }
@@ -78,7 +78,7 @@ pub fn play(chart: &Chart, bot: Bot, rate: u32, sync_hz: u32, sync_delay_ms: u32
     let mut poll = 0i64;
     let delay = i64::from(sync_delay_ms) * i64::from(rate) / 1000;
     let end = judge.targets().last().map_or(0, |t| t.frame) + i64::from(rate) * 2;
-    let mut score = ScoreState::new(true);
+    let mut score = ScoreState::new(chart.difficulty, true);
     let mut outcomes = Vec::new();
     let mut batch = Vec::new();
     let mut next = 0;
