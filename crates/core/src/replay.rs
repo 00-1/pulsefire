@@ -747,8 +747,8 @@ mod tests {
         old_bytes[4..6].copy_from_slice(&4u16.to_le_bytes());
         assert_eq!(Replay::from_bytes(&old_bytes).unwrap_err(), ReplayError::Truncated);
         let mut future = b.clone();
-        future[4..6].copy_from_slice(&6u16.to_le_bytes());
-        assert_eq!(Replay::from_bytes(&future).unwrap_err(), ReplayError::UnsupportedVersion(6));
+        future[4..6].copy_from_slice(&(VERSION + 1).to_le_bytes());
+        assert_eq!(Replay::from_bytes(&future).unwrap_err(), ReplayError::UnsupportedVersion(VERSION + 1));
     }
 
     /// Offset of the v5 rules field.
