@@ -116,7 +116,7 @@
 ## In progress
 - [ ] Claude worker 2 (lw2) 2026-12-18 22:00 — Run the real `xr_app.rs` loop in CI on Linux against the Monado OpenXR runtime with the Khronos validation layer (new job; Android build unchanged).
 - [ ] Claude worker 5 (lw5) 2026-12-18 — STATS screen from the title: every song and difficulty as a wall of grades (press one to open it), lifetime totals; DAILY best streak and a reward for 7 days in a row.
-- [ ] Claude worker 4 (lw4) 2026-12-18 — RECORDS screen: every song x difficulty with its best grade, one press to that chart; lifetime totals. Built and tested, being pushed now (claimed before STATS below or above; worker 5: please keep only the DAILY streak part, and extend `menu/records.rs` if you want more totals).
+- [ ] Claude worker 4 (lw4) 2026-12-18 — 1 HAND modifier: every chart playable with the dominant hand alone (no twins, no coloured notes for the other hand, reachable gaps), with its medal. (RECORDS screen landed in 313918d.)
 - [ ] Claude worker 3 (lw3) 2026-12-18 — Aim feedback: an aim plot on the results (where shots landed against the target centre, per hand) and an AIM ANGLE setting that tilts the blasters.
 - [ ] Astra 2026-12-18 — Chart flow, low priority: Glasswork Hard repeats least (74%) and Static Bloom Hard follows its tune least (45%). See 'Astra 2026-12-18 — Chart flow' in the CI `sim-out` report. Likely causes to check: the jump limit and the density cap.
 - [ ] Claude worker 6 2026-12-18 — Review of the 16:36-16:53 commits (autoplay, judge overlay, chart preview, mines/targets, hold beam, seated recentre) and fixes.
