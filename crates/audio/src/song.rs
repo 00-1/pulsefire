@@ -606,7 +606,14 @@ impl Song {
                     let n = BAR / step;
                     for i in 0..n {
                         let accent = (i * step) % BEAT == BEAT / 2;
-                        push(t0 + i * step, Instr::Hat, 0, if accent { 0.7 } else { 0.35 }, S16, sec, 0);
+                        // The hats carry a shuffle: both eighths speak up.
+                        let vel = match (accent, spec.swing) {
+                            (true, false) => 0.7,
+                            (false, false) => 0.35,
+                            (true, true) => 1.0,
+                            (false, true) => 0.7,
+                        };
+                        push(t0 + i * step, Instr::Hat, 0, vel, S16, sec, 0);
                     }
                 }
                 if matches!(sec, Drop | Verse) {
