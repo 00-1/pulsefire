@@ -3,10 +3,9 @@
 //! The pure modules (`beat`, `pulse`, `stats`, `trigger`) compile on every target and are unit
 //! tested on Linux in CI. The OpenXR/Vulkan runtime only builds for Android.
 
+pub mod app;
 pub mod beat;
 pub mod game;
-#[cfg(any(test, target_os = "android"))]
-mod loop_clock;
 pub mod math;
 pub mod mesh;
 pub mod pulse;

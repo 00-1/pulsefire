@@ -356,6 +356,30 @@ impl Play {
     }
 }
 
+/// Arena and blasters without a song in play (menus, results). `beat` drives
+/// the pulse from whatever music is playing (None = slow idle breathing).
+pub fn ambient_scene(scene: &mut Scene, t: f64, beat: Option<f64>, hands: &[HandPose; 2]) {
+    let b = beat.unwrap_or(t * 0.5);
+    let pulse = (-(b.rem_euclid(1.0) as f32) * 7.0).exp() * if beat.is_some() { 1.0 } else { 0.35 };
+    arena(scene, b, pulse);
+    for (h, hp) in hands.iter().enumerate() {
+        if hp.valid {
+            blaster(scene, hp, if h == 0 { LEFT_COLOUR } else { RIGHT_COLOUR }, 0.0);
+        }
+    }
+}
+
+/// A straight glowing line (menu pointers).
+pub fn line(scene: &mut Scene, from: [f32; 3], to: [f32; 3], width: f32, colour: [f32; 4]) {
+    let d = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
+    let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+    if len <= 1e-4 {
+        return;
+    }
+    let mid = [from[0] + d[0] * 0.5, from[1] + d[1] * 0.5, from[2] + d[2] * 0.5];
+    scene.push(MeshId::Cube, mid, [width, width, len], math::quat_look(d), colour);
+}
+
 fn hands_mid(h: &[HandPose; 2]) -> [f32; 3] {
     match (h[0].valid, h[1].valid) {
         (true, true) => [(h[0].pos[0] + h[1].pos[0]) / 2.0, 0.0, (h[0].pos[2] + h[1].pos[2]) / 2.0],

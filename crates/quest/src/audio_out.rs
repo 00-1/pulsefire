@@ -1,26 +1,26 @@
 //! AAudio low-latency output driving the device-free `pulsefire_audio::Mixer`.
 //!
-//! * The data callback owns the mixer: no allocation, locks, logging or I/O.
-//!   At each seek it publishes the next count-in start, retaining the
-//!   previous loop while its final samples are still queued.
+//! * The data callback owns a [`Deck`] (mixer + transport): no allocation,
+//!   deallocation, blocking locks, logging or I/O. Song loads, previews,
+//!   pause and resume arrive as transport requests (see `transport`).
 //! * The game thread calls [`AudioOut::anchor`] once per frame: it reads the
 //!   AAudio presentation timestamp (stream frame F presented at monotonic T)
-//!   and pairs it with the corresponding loop origin -> `pulsefire_core::clock::Anchor`.
-//! * Feedback one-shots go through the mixer's bounded SPSC queue.
-//!
-//! The bring-up song loops forever with a one-bar count-in.
+//!   and pairs it with the origin of the material being presented ->
+//!   `pulsefire_core::clock::Anchor`, tagged with the request generation.
+//! * Feedback one-shots go through the mixer's bounded SPSC queue; volumes
+//!   and the music low-pass through lock-free `MixerControls`.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
 
-use crate::loop_clock::LoopClock;
+use crate::transport::{Deck, Request, Transport};
 use ndk::audio::{
     AudioCallbackResult, AudioContentType, AudioDirection, AudioFormat, AudioPerformanceMode,
     AudioSharingMode, AudioStream, AudioStreamBuilder, AudioStreamState, AudioUsage, Clockid,
 };
-use pulsefire_audio::{Mixer, SfxCmd, SfxQueue, Song, SongSpec};
+use pulsefire_audio::mixer::MixerControls;
+use pulsefire_audio::{Mixer, SfxCmd, SfxQueue};
 use pulsefire_core::clock::Anchor;
-use pulsefire_core::TempoMap;
 
 /// Mixer rate. Quest's native output rate is 48 kHz; requesting it keeps
 /// AAudio on the MMAP fast path (a mismatched rate forces a resampler).
@@ -30,7 +30,6 @@ pub const RATE: u32 = 48_000;
 static NEXT_EPOCH: AtomicU32 = AtomicU32::new(1);
 
 struct Shared {
-    loops: LoopClock,
     epoch: u32,
     disconnected: AtomicBool,
 }
@@ -39,31 +38,23 @@ pub struct AudioOut {
     stream: AudioStream,
     shared: Arc<Shared>,
     queue: Arc<SfxQueue>,
-    pub tempo: TempoMap,
-    pub bpm: f64,
-    pub title: &'static str,
+    transport: Arc<Transport>,
+    controls: Arc<MixerControls>,
 }
 
 impl AudioOut {
-    pub fn start(spec: SongSpec) -> Result<AudioOut, String> {
-        let song = Song::generate(spec);
-        let tempo = song.tempo.clone();
-        let bpm = spec.bpm_milli as f64 / 1000.0;
-        let events: Arc<[_]> = Arc::from(song.compile(RATE));
-        // One bar of count-in before song frame 0.
-        let count_in = -((4.0 * 60.0 / bpm) * RATE as f64) as i64;
-
+    /// Open and start the stream (silent until a request arrives).
+    pub fn open() -> Result<AudioOut, String> {
         let queue = Arc::new(SfxQueue::new());
-        let mut mixer = Mixer::new(RATE, queue.clone());
-        mixer.load(events, count_in);
-        mixer.set_playing(true);
+        let mixer = Mixer::new(RATE, queue.clone());
+        let controls = mixer.controls();
+        let transport = Arc::new(Transport::default());
+        let mut deck = Deck::new(mixer, transport.clone());
 
         let shared = Arc::new(Shared {
-            loops: LoopClock::new(-count_in),
             epoch: NEXT_EPOCH.fetch_add(1, Ordering::Relaxed),
             disconnected: AtomicBool::new(false),
         });
-        let cb_shared = shared.clone();
         let err_shared = shared.clone();
 
         let stream = AudioStreamBuilder::new()
@@ -79,11 +70,7 @@ impl AudioOut {
             .data_callback(Box::new(move |_s, data, frames| {
                 // SAFETY: AAudio hands us `frames` interleaved stereo f32 frames.
                 let out = unsafe { std::slice::from_raw_parts_mut(data as *mut f32, frames as usize * 2) };
-                mixer.render(out);
-                if mixer.song_done() {
-                    mixer.seek(count_in);
-                    cb_shared.loops.begin_loop(mixer.stream_frame());
-                }
+                deck.render(out);
                 AudioCallbackResult::Continue
             }))
             .error_callback(Box::new(move |_s, e| {
@@ -99,7 +86,7 @@ impl AudioOut {
             let _ = stream.set_buffer_size_in_frames(2 * burst);
         }
         log::info!(
-            "AAudio: rate {} ch {} fmt {:?} sharing {:?} perf {:?} burst {} buffer {}/{} song '{}' {} BPM",
+            "AAudio: rate {} ch {} fmt {:?} sharing {:?} perf {:?} burst {} buffer {}/{}",
             stream.sample_rate(),
             stream.channel_count(),
             stream.format(),
@@ -108,8 +95,6 @@ impl AudioOut {
             burst,
             stream.buffer_size_in_frames(),
             stream.buffer_capacity_in_frames(),
-            spec.title,
-            bpm
         );
         // Validate before request_start enables the raw stereo f32 callback.
         if stream.sample_rate() != RATE as i32
@@ -119,25 +104,33 @@ impl AudioOut {
             return Err("AAudio stream incompatible with 48 kHz stereo float mixer".into());
         }
         stream.request_start().map_err(|e| format!("AAudio start: {e:?}"))?;
-        Ok(AudioOut { stream, shared, queue, tempo, bpm, title: spec.title })
+        Ok(AudioOut { stream, shared, queue, transport, controls })
     }
 
-    /// Latest positive timestamp. Callers must check advancement before scoring.
-    pub fn anchor(&self) -> Option<Anchor> {
-        if self.stream.state() != AudioStreamState::Started {
+    /// Post a transport request; returns its generation.
+    pub fn post(&self, req: Request) -> u32 {
+        self.transport.post(req)
+    }
+
+    pub fn controls(&self) -> &MixerControls {
+        &self.controls
+    }
+
+    /// Latest presentation anchor and the request generation whose material
+    /// is being presented. Callers must check advancement before scoring.
+    pub fn anchor(&self) -> Option<(Anchor, u32)> {
+        if self.stream.state() != AudioStreamState::Started || self.disconnected() {
             return None;
         }
         let ts = self.stream.timestamp(Clockid::Monotonic).ok()?;
-        if ts.frame_position <= 0 || self.disconnected() {
+        if ts.frame_position <= 0 {
             return None;
         }
-        Some(Anchor {
-            epoch: self.shared.epoch,
-            frame: ts.frame_position,
-            ns: ts.time_nanoseconds,
-            origin: self.shared.loops.origin_at(ts.frame_position)?,
-            rate: RATE,
-        })
+        let o = self.transport.origin_at(ts.frame_position)?;
+        Some((
+            Anchor { epoch: self.shared.epoch, frame: ts.frame_position, ns: ts.time_nanoseconds, origin: o.origin, rate: RATE },
+            o.gen,
+        ))
     }
 
     /// Queue a feedback one-shot. Returns false if the queue was full (counted).

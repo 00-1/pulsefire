@@ -1,0 +1,544 @@
+//! The whole game above the device layer: front-end menus (`pulsefire-game`),
+//! song bank, audio transport requests and gameplay (`game::Play`).
+//!
+//! The XR host gathers one [`Input`] per frame (poses, trigger edges with
+//! their monotonic timestamps, buttons, the audio presentation anchor) and
+//! implements [`Host`] (post transport requests, dispatch cues, save). All
+//! decisions live here so they run identically in Linux tests.
+//!
+//! Clocks: shots and judgement use song frames from the audio anchor whose
+//! request generation matches the running song; drawing uses the song frame
+//! at the predicted display time, shifted by the visual offset.
+
+use std::sync::Arc;
+
+use pulsefire_audio::synth::Sfx;
+use pulsefire_audio::SfxCmd;
+use pulsefire_core::chart::{Difficulty, Hand};
+use pulsefire_core::clock::Anchor;
+use pulsefire_core::geom::{Ray, Vec3};
+use pulsefire_game::{Command, Feedback, FrontEnd, Key, MenuInput, Profile, Quad, RunResult, Screen};
+
+use crate::game::{self, Cue, HandPose, Play, Scene};
+use crate::mesh::MeshId;
+use crate::songbank::{Prepared, SongBank};
+use crate::transport::Request;
+
+/// Beats of count-in before song frame 0 and before a resume point.
+const COUNT_IN_BEATS: i64 = 4;
+/// Seconds of results-free tail after the last note before the run ends.
+const TAIL_SECS: f64 = 1.5;
+/// Fail: music sweeps down for this long before the results screen.
+const FAIL_SECS: f64 = 1.5;
+
+pub trait Host {
+    /// Post a transport request; returns its generation.
+    fn post(&mut self, req: Request) -> u32;
+    fn cue(&mut self, cue: Cue);
+    fn save_profile(&mut self, p: &Profile);
+    fn volumes(&mut self, music: f32, sfx: f32);
+    fn lowpass(&mut self, hz: f32, ms: f32);
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Shot {
+    pub hand: usize,
+    /// Aim pose located at the edge time.
+    pub pose: HandPose,
+    /// Trigger edge on CLOCK_MONOTONIC.
+    pub mono_ns: i64,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Input<'a> {
+    /// Predicted display time, seconds (effects clock).
+    pub t: f64,
+    pub now_ns: i64,
+    pub display_ns: i64,
+    pub head: [f32; 3],
+    pub yaw: f32,
+    /// Aim poses at the predicted display time.
+    pub hands: [HandPose; 2],
+    pub shots: &'a [Shot],
+    pub held: [bool; 2],
+    pub stick: [f32; 2],
+    pub confirm: bool,
+    pub back: bool,
+    /// Menu button: pause while playing.
+    pub menu: bool,
+    /// Audio presentation anchor and the request generation being presented.
+    pub clock: Option<(Anchor, u32)>,
+}
+
+struct Running {
+    song: usize,
+    diff: Difficulty,
+    prep: Arc<Prepared>,
+    play: Play,
+    gen: u32,
+    last_frame: i64,
+    paused_frame: Option<i64>,
+    end_t: Option<f64>,
+    last_note: i64,
+}
+
+pub struct App {
+    pub fe: FrontEnd,
+    bank: SongBank,
+    rate: u32,
+    run: Option<Running>,
+    preview: Option<(u32, Arc<Prepared>)>,
+    cmds: Vec<Command>,
+    cues: Vec<Cue>,
+    quads: Vec<Quad>,
+}
+
+impl App {
+    pub fn new(profile: Profile, rate: u32) -> App {
+        let fe = FrontEnd::new(profile, pulsefire_game::catalogue::songs());
+        let bank = SongBank::spawn(rate, fe.selected_song());
+        App { fe, bank, rate, run: None, preview: None, cmds: Vec::new(), cues: Vec::new(), quads: Vec::new() }
+    }
+
+    pub fn screen(&self) -> Screen {
+        self.fe.screen()
+    }
+
+    /// Apply persisted settings to the audio side (call once after start).
+    pub fn apply_settings(&self, host: &mut dyn Host) {
+        let s = &self.fe.profile.settings;
+        host.volumes(s.get(Key::MusicVolume) as f32 / 100.0, s.get(Key::SfxVolume) as f32 / 100.0);
+    }
+
+    fn ms_frames(&self, ms: i32) -> i64 {
+        i64::from(ms) * i64::from(self.rate) / 1000
+    }
+
+    /// Host: focus lost or the Android activity paused.
+    pub fn pause(&mut self, host: &mut dyn Host) {
+        if self.fe.screen() != Screen::Playing {
+            return;
+        }
+        self.fe.pause(&mut self.cmds);
+        if let Some(r) = &mut self.run {
+            if r.paused_frame.is_none() && r.end_t.is_none() {
+                r.paused_frame = Some(r.last_frame);
+                host.post(Request { events: None, start: r.last_frame, playing: false, loop_from: None });
+            }
+        }
+        self.run_commands(host, [0.0, 1.6, 0.0]);
+    }
+
+    pub fn frame(&mut self, input: &Input, host: &mut dyn Host, scene: &mut Scene) {
+        self.bank.poll();
+        if input.menu && self.fe.screen() == Screen::Playing {
+            self.pause(host);
+        }
+
+        // Menus.
+        if self.fe.screen() != Screen::Playing {
+            let mut mi = MenuInput { held: input.held, stick: input.stick, confirm: input.confirm, back: input.back, ..Default::default() }
+                .with_hands(&input.hands);
+            for s in input.shots {
+                mi.trigger_down[s.hand] = true;
+            }
+            let head = Vec3 { x: input.head[0], y: input.head[1], z: input.head[2] };
+            self.fe.update(input.t, head, input.yaw, &mi, &mut self.cmds);
+        }
+        self.run_commands(host, input.head);
+
+        // Gameplay.
+        let settings = self.fe.profile.settings.clone();
+        let input_off = self.ms_frames(settings.get(Key::InputOffset));
+        let visual_off = self.ms_frames(settings.get(Key::VisualOffset));
+        let mut finished = None;
+        if let Some(r) = &mut self.run {
+            let clock = input.clock.filter(|(_, g)| *g == r.gen).map(|(a, _)| a);
+            if let (Some(anc), None, Screen::Playing) = (clock, r.paused_frame, self.fe.screen()) {
+                for s in input.shots {
+                    let hand = if s.hand == 0 { Hand::Left } else { Hand::Right };
+                    let frame = anc.song_frame(s.mono_ns) - input_off;
+                    r.play.shoot(frame, hand, s.pose, input.t, &mut self.cues);
+                }
+                let now = anc.song_frame(input.now_ns) - input_off;
+                r.last_frame = now;
+                r.play.update(now, input.t, &mut self.cues);
+                if r.end_t.is_none() {
+                    if r.play.score.failed {
+                        r.end_t = Some(input.t + FAIL_SECS);
+                        host.lowpass(150.0, 1500.0);
+                    } else if r.play.finished() && now > r.last_note + (TAIL_SECS * f64::from(self.rate)) as i64 {
+                        r.end_t = Some(input.t);
+                    }
+                }
+            }
+            if r.end_t.is_some_and(|e| input.t >= e) {
+                let chart = r.prep.chart(r.diff);
+                let h = chart.hash();
+                let hash = u64::from_le_bytes([h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7]]);
+                finished = Some(RunResult::from_score(r.song, r.diff, hash, &r.play.score, self.rate));
+            }
+        }
+        if let Some(result) = finished {
+            self.run = None;
+            host.post(Request { events: None, start: 0, playing: false, loop_from: None });
+            host.lowpass(20_000.0, 300.0);
+            self.fe.song_finished(result, &mut self.cmds);
+            self.run_commands(host, input.head);
+        }
+
+        // Feedback, scaled by settings.
+        let haptic_scale = settings.get(Key::Haptics) as f32 / 100.0;
+        let hit_sounds = settings.flag(Key::HitSounds);
+        for c in self.cues.drain(..) {
+            match c {
+                Cue::Haptic { hand, amplitude, ms } => {
+                    if haptic_scale > 0.0 {
+                        host.cue(Cue::Haptic { hand, amplitude: (amplitude * haptic_scale).min(1.0), ms });
+                    }
+                }
+                Cue::Sfx(cmd) if !hit_sounds && matches!(cmd.sfx, Sfx::HitPerfect | Sfx::HitGood | Sfx::Milestone) => {}
+                other => host.cue(other),
+            }
+        }
+
+        // Scene.
+        scene.clear();
+        match &self.run {
+            Some(r) => {
+                let frame = match (r.paused_frame, input.clock.filter(|(_, g)| *g == r.gen)) {
+                    (Some(p), _) => p,
+                    (None, Some((anc, _))) => anc.song_frame(input.display_ns) - visual_off,
+                    (None, None) => -COUNT_IN_BEATS * r.prep.beat_frames(self.rate),
+                };
+                let beat = r.prep.tempo.beat_at_seconds(frame as f64 / f64::from(self.rate));
+                r.play.build_scene(frame, input.t, beat, &input.hands, scene);
+            }
+            None => {
+                let beat = match (&self.preview, input.clock) {
+                    (Some((g, p)), Some((anc, cg))) if *g == cg => {
+                        Some(p.tempo.beat_at_seconds(anc.song_frame(input.display_ns) as f64 / f64::from(self.rate)))
+                    }
+                    _ => None,
+                };
+                game::ambient_scene(scene, input.t, beat, &input.hands);
+            }
+        }
+        if self.fe.screen() != Screen::Playing {
+            self.quads.clear();
+            self.fe.build(&mut self.quads);
+            for q in &self.quads {
+                scene.push(MeshId::Cube, q.pos, q.size, q.rot, q.colour);
+            }
+            for (h, p) in self.fe.pointers().iter().enumerate() {
+                if let Some((a, b, over)) = p {
+                    let c = if h == 0 { game::LEFT_COLOUR } else { game::RIGHT_COLOUR };
+                    let glow = if *over { 1.0 } else { 0.5 };
+                    game::line(scene, [a.x, a.y, a.z], [b.x, b.y, b.z], if *over { 0.006 } else { 0.004 }, [c[0], c[1], c[2], glow]);
+                }
+            }
+        }
+    }
+
+    fn run_commands(&mut self, host: &mut dyn Host, head: [f32; 3]) {
+        let mut guard = 0;
+        while !self.cmds.is_empty() && guard < 8 {
+            guard += 1;
+            let cmds: Vec<Command> = self.cmds.drain(..).collect();
+            for c in cmds {
+                self.command(c, host, head);
+            }
+        }
+    }
+
+    fn command(&mut self, c: Command, host: &mut dyn Host, head: [f32; 3]) {
+        match c {
+            Command::StartSong { song, difficulty, no_fail } => {
+                let prep = self.bank.wait(song);
+                let chart = prep.chart(difficulty);
+                let mut play = Play::new(chart, self.rate, head);
+                play.score.no_fail = no_fail;
+                let last_note = play.judge.targets().last().map_or(0, |t| t.frame);
+                let start = -COUNT_IN_BEATS * prep.beat_frames(self.rate);
+                let gen = host.post(Request { events: Some(prep.events.clone()), start, playing: true, loop_from: None });
+                host.lowpass(20_000.0, 100.0);
+                self.preview = None;
+                self.run = Some(Running {
+                    song,
+                    diff: difficulty,
+                    prep,
+                    play,
+                    gen,
+                    last_frame: start,
+                    paused_frame: None,
+                    end_t: None,
+                    last_note,
+                });
+            }
+            Command::Resume => {
+                if let Some(r) = &mut self.run {
+                    if let Some(p) = r.paused_frame.take() {
+                        // Rewind into a count-in so the player re-enters on the beat.
+                        let start = p - COUNT_IN_BEATS * r.prep.beat_frames(self.rate);
+                        r.gen = host.post(Request { events: Some(r.prep.events.clone()), start, playing: true, loop_from: None });
+                        r.last_frame = start;
+                    }
+                }
+            }
+            Command::QuitSong => {
+                self.run = None;
+                host.post(Request { events: None, start: 0, playing: false, loop_from: None });
+                host.lowpass(20_000.0, 100.0);
+            }
+            Command::SaveProfile => host.save_profile(&self.fe.profile),
+            Command::Preview(Some(i)) => {
+                if let Some(p) = self.bank.get(i) {
+                    let gen = host.post(Request {
+                        events: Some(p.events.clone()),
+                        start: p.preview_frame,
+                        playing: true,
+                        loop_from: Some(p.preview_frame),
+                    });
+                    self.preview = Some((gen, p));
+                }
+            }
+            Command::Preview(None) => {
+                if self.run.is_none() {
+                    host.post(Request { events: None, start: 0, playing: false, loop_from: None });
+                }
+                self.preview = None;
+            }
+            Command::SettingChanged(k) => {
+                if matches!(k, Key::MusicVolume | Key::SfxVolume) {
+                    self.apply_settings(host);
+                }
+            }
+            Command::Feedback { hand, kind } => {
+                let (sfx, amp, ms) = match kind {
+                    Feedback::Hover => (Sfx::UiMove, 0.15, 5),
+                    Feedback::Select => (Sfx::UiSelect, 0.45, 15),
+                    Feedback::Denied => (Sfx::Miss, 0.3, 30),
+                };
+                let pan = match hand {
+                    Some(Hand::Left) => -0.4,
+                    Some(Hand::Right) => 0.4,
+                    None => 0.0,
+                };
+                self.cues.push(Cue::Sfx(SfxCmd { sfx, pan, gain: 0.5, variant: 0 }));
+                if let Some(h) = hand {
+                    self.cues.push(Cue::Haptic { hand: h as usize, amplitude: amp, ms });
+                }
+            }
+        }
+    }
+}
+
+trait WithHands {
+    fn with_hands(self, hands: &[HandPose; 2]) -> Self;
+}
+
+impl WithHands for MenuInput {
+    fn with_hands(mut self, hands: &[HandPose; 2]) -> Self {
+        for (i, h) in hands.iter().enumerate() {
+            if h.valid {
+                let d = h.forward();
+                self.rays[i] = Some(Ray {
+                    origin: Vec3 { x: h.pos[0], y: h.pos[1], z: h.pos[2] },
+                    dir: Vec3 { x: d[0], y: d[1], z: d[2] },
+                });
+            }
+        }
+        self
+    }
+}
+
+/// Yaw (radians, about +Y) of a head orientation, matching `PanelPose`.
+pub fn yaw_of(q: crate::math::Quat) -> f32 {
+    let f = crate::math::quat_rotate(q, [0.0, 0.0, -1.0]);
+    (-f[0]).atan2(-f[2])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::math;
+    use crate::transport::{Deck, Transport};
+    use pulsefire_audio::{Mixer, SfxQueue};
+
+    /// Host backed by a real Deck rendered in lock-step (an ideal device:
+    /// every rendered frame is presented immediately).
+    struct TestHost {
+        transport: Arc<Transport>,
+        deck: Deck,
+        cues: Vec<Cue>,
+        saves: usize,
+    }
+
+    impl Host for TestHost {
+        fn post(&mut self, req: Request) -> u32 {
+            self.transport.post(req)
+        }
+        fn cue(&mut self, cue: Cue) {
+            self.cues.push(cue);
+        }
+        fn save_profile(&mut self, _p: &Profile) {
+            self.saves += 1;
+        }
+        fn volumes(&mut self, _m: f32, _s: f32) {}
+        fn lowpass(&mut self, _hz: f32, _ms: f32) {}
+    }
+
+    const RATE: u32 = 48_000;
+    const NS_PER_FRAME: i64 = 1_000_000_000 / RATE as i64; // 20833 (truncated)
+
+    struct Rig {
+        app: App,
+        host: TestHost,
+        scene: Scene,
+        t_ns: i64,
+        buf: Vec<f32>,
+    }
+
+    impl Rig {
+        fn new() -> Rig {
+            let transport = Arc::new(Transport::default());
+            let deck = Deck::new(Mixer::new(RATE, Arc::new(SfxQueue::new())), transport.clone());
+            Rig {
+                app: App::new(Profile::default(), RATE),
+                host: TestHost { transport, deck, cues: Vec::new(), saves: 0 },
+                scene: Scene::default(),
+                t_ns: 1_000_000_000,
+                buf: vec![0.0; 2 * 533],
+            }
+        }
+
+        /// Advance one 90 Hz frame (533 audio frames) and run the app.
+        fn step(&mut self, shots: &[Shot], aim: Option<[f32; 3]>, confirm: bool) {
+            self.host.deck.render(&mut self.buf);
+            self.t_ns += 533 * NS_PER_FRAME;
+            let presented = self.host.deck.mixer.stream_frame();
+            let clock = self.host.transport.origin_at(presented - 1).map(|o| {
+                (Anchor { epoch: 1, frame: presented, ns: self.t_ns, origin: o.origin, rate: RATE }, o.gen)
+            });
+            let dir = aim.unwrap_or([0.0, 0.0, -1.0]);
+            let hand = HandPose { pos: [0.2, 1.3, -0.3], rot: math::quat_look(dir), valid: true };
+            let input = Input {
+                t: self.t_ns as f64 / 1e9,
+                now_ns: self.t_ns,
+                display_ns: self.t_ns,
+                head: [0.0, 1.6, 0.0],
+                yaw: 0.0,
+                hands: [hand, hand],
+                shots,
+                confirm,
+                clock,
+                ..Default::default()
+            };
+            self.app.frame(&input, &mut self.host, &mut self.scene);
+        }
+    }
+
+    impl Rig {
+        /// Point the right hand at a button of the current screen and pull the trigger.
+        fn press(&mut self, act: pulsefire_game::Act) {
+            self.step(&[], None, false); // make sure the layout is current
+            let fe = &self.app.fe;
+            let b = fe.layout().buttons.iter().find(|b| b.act == act).unwrap_or_else(|| panic!("no {act:?} on {:?}", fe.screen()));
+            let w = fe.pose().to_world(Vec3 { x: b.rect.x, y: b.rect.y, z: 0.0 });
+            let o = [0.2, 1.3, -0.3];
+            let aim = [w.x - o[0], w.y - o[1], w.z - o[2]];
+            self.step(&[], Some(aim), false);
+            let shot = Shot { hand: 1, pose: HandPose { pos: o, rot: math::quat_look(aim), valid: true }, mono_ns: self.t_ns };
+            self.step(&[shot], Some(aim), false);
+        }
+
+        fn shots_for_due_notes(&self) -> (Vec<Shot>, Option<[f32; 3]>) {
+            let r = self.app.run.as_ref().unwrap();
+            let presented = self.host.deck.mixer.stream_frame() + 533;
+            let Some(o) = self.host.transport.origin_at(presented - 1).filter(|o| o.gen == r.gen) else {
+                return (Vec::new(), None);
+            };
+            let song_now = presented - o.origin;
+            let mut shots = Vec::new();
+            let mut aim = None;
+            for (i, t) in r.play.judge.targets().iter().enumerate() {
+                if t.frame <= song_now
+                    && t.frame > song_now - 533
+                    && r.play.judge.state(i) == pulsefire_core::judge::TargetState::Pending
+                    && t.kind != pulsefire_core::chart::NoteKind::Mine
+                {
+                    let c = r.play.judge.position(t, t.frame);
+                    let o3 = [0.2, 1.3, -0.3];
+                    let d = [c.x - o3[0], c.y - o3[1], c.z - o3[2]];
+                    let hand = if t.kind == pulsefire_core::chart::NoteKind::Left { 0 } else { 1 };
+                    let ns = self.t_ns + 533 * NS_PER_FRAME - (song_now - t.frame) * NS_PER_FRAME;
+                    shots.push(Shot { hand, pose: HandPose { pos: o3, rot: math::quat_look(d), valid: true }, mono_ns: ns });
+                    aim = Some(d);
+                }
+            }
+            (shots, aim)
+        }
+    }
+
+    #[test]
+    fn tutorial_from_title_plays_to_results_and_saves() {
+        let mut rig = Rig::new();
+        rig.step(&[], None, false);
+        assert_eq!(rig.app.screen(), Screen::Title);
+        assert!(rig.scene.len() > 50, "title panel + arena drawn");
+        rig.press(pulsefire_game::Act::Tutorial);
+        assert_eq!(rig.app.screen(), Screen::Playing);
+        assert!(rig.app.run.is_some());
+        let mut saw_targets = false;
+        let mut frames = 0;
+        while rig.app.run.is_some() && frames < 90 * 400 {
+            let (shots, aim) = rig.shots_for_due_notes();
+            rig.step(&shots, aim, false);
+            frames += 1;
+            saw_targets |= rig.scene.lists[MeshId::Gem as usize].len() + rig.scene.lists[MeshId::Spike as usize].len() > 0;
+        }
+        assert!(saw_targets, "targets drawn during the song");
+        assert!(rig.app.run.is_none(), "song still running after {frames} frames");
+        assert_eq!(rig.app.screen(), Screen::Results);
+        assert!(rig.host.saves >= 1, "results saved the profile");
+        let (r, _) = rig.app.fe.result().unwrap();
+        assert!(r.counts[0] > 10 && r.counts[3] == 0, "perfect play on the audio clock: {:?}", r.counts);
+        assert!(rig.host.cues.iter().any(|c| matches!(c, Cue::Sfx(s) if s.sfx == Sfx::HitPerfect)));
+    }
+
+    #[test]
+    fn pause_freezes_and_resume_rewinds_into_a_count_in() {
+        let mut rig = Rig::new();
+        rig.press(pulsefire_game::Act::Tutorial);
+        for _ in 0..90 * 12 {
+            let (shots, aim) = rig.shots_for_due_notes();
+            rig.step(&shots, aim, false);
+        }
+        let at = rig.app.run.as_ref().unwrap().last_frame;
+        assert!(at > 0);
+        rig.app.pause(&mut rig.host);
+        assert_eq!(rig.app.screen(), Screen::Paused);
+        for _ in 0..30 {
+            rig.step(&[], None, false);
+        }
+        assert_eq!(rig.app.run.as_ref().unwrap().paused_frame, Some(at), "frozen while paused");
+        rig.press(pulsefire_game::Act::Resume);
+        assert_eq!(rig.app.screen(), Screen::Playing);
+        let r = rig.app.run.as_ref().unwrap();
+        assert!(r.paused_frame.is_none());
+        assert!(r.last_frame < at, "resume rewinds before the pause point");
+        let misses_before = r.play.score.miss;
+        for _ in 0..90 * 4 {
+            let (shots, aim) = rig.shots_for_due_notes();
+            rig.step(&shots, aim, false);
+        }
+        assert_eq!(rig.app.run.as_ref().unwrap().play.score.miss, misses_before, "no notes lost across pause");
+    }
+
+    #[test]
+    fn yaw_matches_panel_convention() {
+        let q = math::quat_axis_angle([0.0, 1.0, 0.0], 0.5);
+        assert!((yaw_of(q) - 0.5).abs() < 1e-5);
+        assert!(yaw_of(math::QUAT_ID).abs() < 1e-6);
+    }
+}

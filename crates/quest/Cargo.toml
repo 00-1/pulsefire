@@ -27,6 +27,7 @@ required-features = ["desktop"]
 [dependencies]
 pulsefire-core = { path = "../core" }
 pulsefire-audio = { path = "../audio" }
+pulsefire-game = { path = "../game" }
 ash = { version = "0.38", default-features = false, features = ["loaded", "std"] }
 log = "0.4"
 
