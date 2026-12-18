@@ -184,11 +184,14 @@ pub trait Host {
     fn day(&self) -> u32 {
         0
     }
-    /// The profile and its best-run recordings share one persistence policy.
-    fn saves_allowed(&self) -> bool {
+    /// Player slot `player`'s profile and its best-run recordings share one
+    /// persistence policy.
+    fn saves_allowed(&self, _player: usize) -> bool {
         true
     }
-    fn save_profile(&mut self, p: &Profile);
+    fn save_profile(&mut self, player: usize, p: &Profile);
+    /// Slot `player` is the one to start with next time.
+    fn player_changed(&mut self, _player: usize) {}
     fn volumes(&mut self, music: f32, sfx: f32);
     fn lowpass(&mut self, hz: f32, ms: f32);
     /// Request a display refresh rate (the host picks the nearest supported
@@ -200,7 +203,7 @@ pub trait Host {
     /// The player pressed RETRY while audio is off (`set_audio_off`): try
     /// to reopen the output, then report the outcome with `set_audio_off`.
     fn retry_audio(&mut self) {}
-    /// Write a best-run replay (`profile::replay_file` name, relative to
+    /// Write a best-run replay (`FrontEnd::replay_file` name, relative to
     /// the data dir) atomically, off the frame thread.
     /// `encode` builds the bytes: run it on the save worker (encoding a
     /// full song's tracks is too slow for the frame a song ends).
@@ -1223,8 +1226,8 @@ impl App {
                 finished = Some(result);
             }
         }
-        if save_profile && host.saves_allowed() {
-            host.save_profile(&self.fe.profile);
+        if save_profile {
+            self.save_profile(host);
         }
         if stalled {
             log::warn!("audio never anchored {ANCHOR_START_SECS} s after start/resume: reopening the stream, pausing");
@@ -1288,8 +1291,8 @@ impl App {
                 let mut replay = LoadedReplay::from(r.play.replay); // moves, no copy
                 replay.header.input_offset_ms = settings.get(Key::InputOffset);
                 replay.header.visual_offset_ms = settings.get(Key::VisualOffset);
-                if host.saves_allowed() && self.fe.result().is_some_and(|(_, p)| p.new_best) {
-                    let name = pulsefire_game::profile::replay_file(song_id, r.diff);
+                if host.saves_allowed(self.fe.player()) && self.fe.result().is_some_and(|(_, p)| p.new_best) {
+                    let name = self.fe.replay_file(song_id, r.diff);
                     // Encoded by the host's save worker from the shared tracks.
                     let (header, inputs, poses) = (replay.header, replay.inputs.clone(), replay.poses.clone());
                     host.save_replay(&name, Box::new(move || pulsefire_core::replay::Replay::encode(&header, &inputs, &poses)));
@@ -1599,7 +1602,7 @@ impl App {
         let Some(best) = self.fe.profile.record(id, diff).map(|r| r.score).filter(|&s| s > 0) else { return };
         let last = self.last_run.as_ref().filter(|l| !l.auto && l.song == song && l.diff == diff);
         let last = last.map(|l| (l.replay.header.clone(), l.replay.inputs.clone()));
-        let read = host.replay_reader(&pulsefire_game::profile::replay_file(id, diff));
+        let read = host.replay_reader(&self.fe.replay_file(id, diff));
         let (prep, rate) = (prep.clone(), self.rate);
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
         let spawned = std::thread::Builder::new().name("pace-load".into()).spawn(move || {
@@ -1670,6 +1673,12 @@ impl App {
             let pos = [head[0] + 0.12 * a.sin(), head[1] + 0.12 * a.cos(), head[2] - 3.0];
             let (size, c) = if i == lit { (0.022, [0.4, 0.9, 1.0, 1.0]) } else { (0.014, [0.2, 0.3, 0.4, 1.0]) };
             scene.push(MeshId::Cube, pos, [size; 3], crate::math::QUAT_ID, c);
+        }
+    }
+
+    fn save_profile(&self, host: &mut dyn Host) {
+        if host.saves_allowed(self.fe.player()) {
+            host.save_profile(self.fe.player(), &self.fe.profile);
         }
     }
 
@@ -1903,7 +1912,7 @@ impl App {
                 };
                 // Read and decode on a worker; `poll_replay_load` starts the
                 // watch when it arrives (the loading ring shows meanwhile).
-                let name = pulsefire_game::profile::replay_file(self.fe.songs[song].id, difficulty);
+                let name = self.fe.replay_file(self.fe.songs[song].id, difficulty);
                 let read = host.replay_reader(&name);
                 // A v1-v4 file does not record its judgement rules: settle
                 // them against the saved best's score (`Replay::resolve_rules`).
@@ -2024,10 +2033,17 @@ impl App {
                 host.post(Request { events: None, start: 0, playing: false, loop_end: None, loop_fade: 0, delay_secs: None, music_trim: None });
                 host.lowpass(20_000.0, 100.0);
             }
-            Command::SaveProfile => {
-                if host.saves_allowed() {
-                    host.save_profile(&self.fe.profile);
-                }
+            Command::SaveProfile => self.save_profile(host),
+            Command::SwitchPlayer(n) => {
+                self.save_profile(host);
+                self.fe.switch_player(n, &mut self.cmds);
+                log::info!("player {}", self.fe.player() + 1);
+                host.player_changed(self.fe.player());
+                // The last run was somebody else's.
+                self.last_run = None;
+                self.apply_settings(host);
+                // Whoever takes the headset may face another way.
+                self.recentre |= self.can_recentre();
             }
             Command::RetryAudio => host.retry_audio(),
             Command::Preview(Some(i)) => {
@@ -2261,6 +2277,10 @@ mod tests {
         cues: Vec<Cue>,
         read_only: bool,
         saves: usize,
+        /// The last profile saved and its player slot.
+        saved: Option<(usize, Profile)>,
+        player: Option<usize>,
+        volume: f32,
         replays: Vec<(String, Vec<u8>)>,
         /// When set, replay writers are kept here un-run (a save worker
         /// that has not started yet) instead of encoded at once.
@@ -2280,13 +2300,19 @@ mod tests {
         fn cue(&mut self, cue: Cue) {
             self.cues.push(cue);
         }
-        fn saves_allowed(&self) -> bool {
+        fn saves_allowed(&self, _player: usize) -> bool {
             !self.read_only
         }
-        fn save_profile(&mut self, _p: &Profile) {
+        fn save_profile(&mut self, player: usize, p: &Profile) {
             self.saves += 1;
+            self.saved = Some((player, p.clone()));
         }
-        fn volumes(&mut self, _m: f32, _s: f32) {}
+        fn volumes(&mut self, m: f32, _s: f32) {
+            self.volume = m;
+        }
+        fn player_changed(&mut self, player: usize) {
+            self.player = Some(player);
+        }
         fn lowpass(&mut self, _hz: f32, _ms: f32) {}
         fn audio_stalled(&mut self) {
             self.stalls += 1;
@@ -2351,7 +2377,7 @@ mod tests {
             let deck = Deck::new(Mixer::new(RATE, Arc::new(SfxQueue::new())), transport.clone());
             Rig {
                 app: App::new(Profile::default(), RATE),
-                host: TestHost { transport, deck, cues: Vec::new(), read_only: false, saves: 0, replays: Vec::new(), deferred: None, read_gate: None, stalls: 0, retries: 0 },
+                host: TestHost { transport, deck, cues: Vec::new(), read_only: false, saves: 0, saved: None, player: None, volume: 0.0, replays: Vec::new(), deferred: None, read_gate: None, stalls: 0, retries: 0 },
                 scene: Scene::default(),
                 t_ns: 1_000_000_000,
                 buf: vec![0.0; 2 * 533],
@@ -3836,6 +3862,28 @@ mod tests {
         rig.step(&[], None, false);
         assert_eq!(rig.app.screen(), Screen::Results);
         assert!(rig.host.deck.playing(), "results outro resumes with focus");
+    }
+
+    #[test]
+    fn switching_player_saves_the_old_one_and_starts_on_the_new() {
+        use pulsefire_game::menu::players::PLAYERS;
+        let mut rig = Rig::new();
+        let mut slots = [(); PLAYERS].map(|_| Profile::default());
+        slots[2].settings.set(Key::MusicVolume, 30);
+        rig.app.fe.set_players(0, slots);
+        rig.app.fe.profile.settings.set(Key::MusicVolume, 70);
+        rig.app.command(Command::SwitchPlayer(2), &mut rig.host, [0.0, 1.6, 0.0]);
+        let (slot, saved) = rig.host.saved.clone().expect("saved");
+        assert_eq!((slot, saved.settings.get(Key::MusicVolume)), (0, 70));
+        assert_eq!((rig.host.player, rig.host.volume), (Some(2), 0.3), "remembered, and their volume applied");
+        rig.app.command(Command::SaveProfile, &mut rig.host, [0.0, 1.6, 0.0]);
+        let (slot, saved) = rig.host.saved.clone().expect("saved");
+        assert_eq!((slot, saved.settings.get(Key::MusicVolume)), (2, 30));
+        // A slot that must not be saved over is left alone.
+        rig.host.read_only = true;
+        rig.app.command(Command::SwitchPlayer(0), &mut rig.host, [0.0, 1.6, 0.0]);
+        assert_eq!(rig.host.saved.as_ref().unwrap().0, 2);
+        assert_eq!(rig.app.fe.profile.settings.get(Key::MusicVolume), 70);
     }
 
     #[test]

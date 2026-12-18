@@ -261,6 +261,8 @@ pub fn arena_for(p: &Profile, song_id: &str) -> ([f32; 3], [f32; 3]) {
 /// What changed when a result was recorded.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Progress {
+    /// Took the chart's crown from another player (`menu::players`).
+    pub crown: bool,
     pub new_best: bool,
     /// Score against the best one before this run; None on a first run
     /// or when nothing was scored before.
@@ -367,6 +369,7 @@ pub fn record_result(p: &mut Profile, songs: &[SongInfo], r: &RunResult) -> Prog
     }
     Progress {
         daily: None,
+        crown: false,
         new_best,
         score_diff,
         stars_gained: after - before_stars,

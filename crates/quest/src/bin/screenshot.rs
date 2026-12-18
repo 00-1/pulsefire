@@ -266,6 +266,15 @@ fn app_screens(cam: &mut Camera, out: &Path) {
     d.idle(S / 2);
     cam.app(&d, out, "app-rewards-arena", Screen::Rewards);
     d.press(Act::Back);
+    // PLAYERS: a second player with the first's progress.
+    let mut slots = [(); pulsefire_game::menu::players::PLAYERS].map(|_| pulsefire_game::Profile::default());
+    slots[1] = d.app.fe.profile.clone();
+    d.app.fe.set_players(0, slots);
+    d.idle(1);
+    d.press(Act::Players);
+    d.idle(S / 2);
+    cam.app(&d, out, "app-players", Screen::Players);
+    d.press(Act::Back);
     d.press(Act::Play);
     d.idle(1);
     while d.app.fe.selected_song() != song {

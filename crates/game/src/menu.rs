@@ -22,6 +22,7 @@ use pulsefire_core::score::Grade;
 
 pub mod daily;
 pub mod endless;
+pub mod players;
 mod records;
 mod rewards;
 pub use rewards::RewardPreview;
@@ -39,6 +40,8 @@ pub enum Screen {
     Records,
     /// Cosmetic rewards: put one on, or see what it asks for.
     Rewards,
+    /// Player slots.
+    Players,
     Playing,
     Paused,
     Results,
@@ -109,6 +112,10 @@ pub enum Act {
     Equip(Key, u8),
     /// Title: song select on the day's song and modifier.
     Daily,
+    /// Title: open the player slots.
+    Players,
+    /// Players: hand over to slot `n`.
+    Player(u8),
     PrevTour,
     NextTour,
     StartTour,
@@ -138,6 +145,8 @@ pub enum Command {
     Resume,
     QuitSong,
     SaveProfile,
+    /// Save the running profile, then call `switch_player` with this slot.
+    SwitchPlayer(usize),
     /// Loop this song's preview (None = stop previews).
     Preview(Option<usize>),
     SettingChanged(Key),
@@ -149,7 +158,7 @@ pub enum Command {
     WatchReplay,
     /// Stop the replay (the player cut it short).
     StopReplay,
-    /// Load `profile::replay_file(song id, difficulty)` and watch it. If it
+    /// Load `FrontEnd::replay_file(song id, difficulty)` and watch it. If it
     /// cannot be played, call `replay_finished`.
     WatchBest { song: usize, difficulty: Difficulty },
     /// Watch a flawless bot play this chart (GAME_DESIGN §10 Autoplay)
@@ -335,8 +344,14 @@ pub struct FrontEnd {
     cal: Option<Calibration>,
     /// The host holds a replay of the run on the results screen.
     replay_ready: bool,
-    /// Best-run replay files on disk (`profile::replay_file` names).
+    /// Best-run replay files on disk (`FrontEnd::replay_file` names).
     saved_replays: Vec<String>,
+    /// Slot being played, and every slot's profile (the running one's entry
+    /// is stale). Empty unless the host has slots.
+    player: usize,
+    slots: Vec<Profile>,
+    /// Audio output last reported by the host.
+    host_route: Option<AudioRoute>,
     /// Per song, per difficulty (`Difficulty as usize`), once the host has
     /// prepared the charts.
     chart_stats: Vec<Option<[[ChartStats; 4]; 2]>>,
@@ -644,6 +659,9 @@ impl FrontEnd {
             cal: None,
             replay_ready: false,
             saved_replays: Vec::new(),
+            player: 0,
+            slots: Vec::new(),
+            host_route: None,
             chart_stats: vec![None; n_songs],
             replay_return: Screen::Results,
             cal_return: Screen::Title,
@@ -741,7 +759,7 @@ impl FrontEnd {
     fn best_replay_saved(&self) -> bool {
         let s = &self.songs[self.song];
         progress::song_unlocked(&self.profile, s)
-            && self.saved_replays.contains(&crate::profile::replay_file(s.id, self.difficulty))
+            && self.saved_replays.contains(&self.replay_file(s.id, self.difficulty))
     }
 
     /// Autoplay is offered for a chart the player could start (not the
@@ -777,6 +795,7 @@ impl FrontEnd {
     /// adopts the existing offsets. `None` (unknown) changes nothing.
     pub fn set_audio_route(&mut self, route: Option<AudioRoute>, cmds: &mut Vec<Command>) {
         let Some(new) = route else { return };
+        self.host_route = route;
         if self.profile.route == Some(new) {
             return;
         }
@@ -979,7 +998,13 @@ impl FrontEnd {
             // Practice tempo: a different (easier) run of the chart.
             Progress::default()
         } else {
-            progress::record_result(&mut self.profile, &self.songs, &r)
+            let id = self.songs[r.song].id;
+            let before = self.crown(id, r.difficulty);
+            let mut p = progress::record_result(&mut self.profile, &self.songs, &r);
+            // Beaten, not equalled: two flawless runs score the same.
+            let after = self.crown(id, r.difficulty);
+            p.crown = before.zip(after).is_some_and(|(b, a)| b.0 != self.player && a.0 == self.player && a.1 > b.1);
+            p
         };
         if !self.songs[r.song].tutorial {
             let hits = r.counts[..3].iter().map(|&n| u64::from(n)).sum();
@@ -1176,7 +1201,7 @@ impl FrontEnd {
         }
         if input.back {
             let act = match self.screen {
-                Screen::SongSelect | Screen::Settings | Screen::Tour | Screen::Records | Screen::Rewards => Some(Act::Back),
+                Screen::SongSelect | Screen::Settings | Screen::Tour | Screen::Records | Screen::Rewards | Screen::Players => Some(Act::Back),
                 Screen::Paused => Some(Act::Resume),
                 // B/Y must not throw away a tour with songs left.
                 Screen::Results if self.tour_active() => None,
@@ -1589,6 +1614,9 @@ impl FrontEnd {
                 self.end_tour();
                 self.go(Screen::Tour, cmds);
             }
+            Act::Players => self.go(Screen::Players, cmds),
+            Act::Player(n) if usize::from(n) == self.player => self.go(Screen::Title, cmds),
+            Act::Player(n) => cmds.push(Command::SwitchPlayer(n.into())),
             Act::Dec(k) => self.change_setting(k, -1, cmds),
             Act::Inc(k) => self.change_setting(k, 1, cmds),
             Act::Toggle(k) => self.change_setting(k, 0, cmds),
@@ -1605,6 +1633,7 @@ impl FrontEnd {
             Screen::Tour => self.tour_layout(),
             Screen::Records => self.records_layout(),
             Screen::Rewards => self.rewards_layout(),
+            Screen::Players => self.players_layout(),
             Screen::Settings => self.settings_layout(),
             Screen::Paused => self.pause_layout(),
             Screen::Results => self.results_layout(),
@@ -1633,10 +1662,19 @@ impl FrontEnd {
             // Uncalibrated players (or a new audio output) see the entry highlighted.
             let look = if self.profile.calibrated && !self.route_prompt { ButtonLook::Normal } else { ButtonLook::Selected };
             l.chip(Act::Calibrate, right, Icon::Pulse, "CALIBRATE", true, look);
-            l.chip(Act::Settings, row(TITLE_ROWS_Y[3]), Icon::Gear, "SETTINGS", true, ButtonLook::Normal);
+            let mut settings = row(TITLE_ROWS_Y[3]);
+            if !self.slots.is_empty() {
+                let [left, right] = title_cells(settings);
+                self.player_title(&mut l, right);
+                settings = left;
+            }
+            l.chip(Act::Settings, settings, Icon::Gear, "SETTINGS", true, ButtonLook::Normal);
         } else {
             l.chip(Act::Tutorial, left, Icon::Target, tut, has_tut, offer(true));
             l.chip(Act::Settings, right, Icon::Gear, "SETTINGS", true, ButtonLook::Normal);
+            if !self.slots.is_empty() {
+                self.player_title(&mut l, row(TITLE_ROWS_Y[3]));
+            }
         }
         l.label(format!("* {}", self.profile.total_stars()), -0.66, TITLE_FOOT_Y, ui::BODY_PX, Align::Left, ui::GOLD);
         // Modifier medals opposite the stars, once there is one.
@@ -1774,6 +1812,8 @@ impl FrontEnd {
         l.chip(Act::Back, Rect::new(-0.59, BOTTOM_ROW_Y, 0.38, 0.07), Icon::Back, "BACK", true, ButtonLook::Normal);
         if self.route_prompt() {
             l.label("NEW AUDIO", -0.76, 0.47, ui::SMALL_PX, Align::Left, ui::WARN);
+        } else {
+            self.crown_mark(&mut l);
         }
         let (icon, name) = modifier_look(self.modifier);
         let look = if self.modifier == Modifier::None { ButtonLook::Normal } else { ButtonLook::Selected };
@@ -1982,6 +2022,9 @@ impl FrontEnd {
         let mut news = Vec::new();
         if prog.stars_gained > 0 {
             news.push(format!("+{} *  TOTAL {}", prog.stars_gained, self.profile.total_stars()));
+        }
+        if prog.crown {
+            news.push("+ CROWN".to_string());
         }
         if let Some(m) = prog.medal {
             news.push(format!("+ MEDAL {}", modifier_look(m).1));
@@ -3705,6 +3748,15 @@ mod tests {
         let mut d = Driver { fe: FrontEnd::new(p, songs.clone()), t: 0.0, cmds: Vec::new() };
         d.fe.set_calibration_enabled(true, 48_000);
         d.fe.set_day(20_805);
+        // Everybody at the top, with every crown and medal on the page.
+        let mut top = d.fe.profile.clone();
+        top.records.iter_mut().for_each(|(_, r)| r.assist = false);
+        d.fe.set_players(3, [(); players::PLAYERS].map(|_| top.clone()));
+        d.frame(MenuInput::default());
+        d.click(Act::Players);
+        d.frame(MenuInput::default());
+        assert_no_collisions(d.fe.layout(), "full players");
+        d.click(Act::Back);
         for (done, streak) in [(false, 0), (false, 365), (true, 365)] {
             let daily = d.fe.profile.daily.as_mut().expect("a daily");
             (daily.done, daily.streak, daily.best) = (done, streak, streak);
@@ -3746,6 +3798,82 @@ mod tests {
                 assert_no_collisions(d.fe.layout(), "full results");
             }
         }
+    }
+
+    fn clear(score: u64) -> crate::profile::Record {
+        crate::profile::Record { difficulty: Difficulty::Normal, chart_hash: 1, score, acc_bp: 9_000, grade: Grade::A, full_combo: false, no_fail: false, plays: 1, stars: 2, assist: false }
+    }
+
+    /// Four players; the second holds `glasswork` Normal.
+    fn four_players() -> Driver {
+        let mut d = Driver { fe: FrontEnd::new(Profile { tutorial_done: true, calibrated: true, ..Default::default() }, crate::catalogue::songs()), t: 0.0, cmds: Vec::new() };
+        d.fe.set_calibration_enabled(true, 48_000);
+        let mut slots = [(); players::PLAYERS].map(|_| Profile::default());
+        slots[1].tutorial_done = true;
+        slots[1].settings.set(Key::DominantHand, 0);
+        slots[1].insert("glasswork", clear(5_000));
+        d.fe.set_players(0, slots);
+        d.frame(MenuInput::default());
+        d
+    }
+
+    #[test]
+    fn players_keep_their_own_progress_settings_and_replays() {
+        let mut d = four_players();
+        let replay = d.fe.replay_file("glasswork", Difficulty::Normal);
+        assert_eq!(replay, crate::profile::replay_file("glasswork", Difficulty::Normal), "the first player's files stay where they were");
+        d.fe.set_saved_replay(&replay);
+        d.fe.set_audio_route(Some(AudioRoute::Usb), &mut d.cmds);
+        d.fe.profile.insert("glasswork", clear(4_000));
+        let first = d.fe.profile.clone();
+        d.click(Act::Players);
+        assert_eq!(d.fe.screen(), Screen::Players);
+        d.take();
+        d.click(Act::Player(1));
+        assert_eq!(d.take(), vec![Command::SwitchPlayer(1)], "the host saves before the swap");
+        d.fe.switch_player(1, &mut d.cmds);
+        assert_eq!((d.fe.player(), d.fe.screen()), (1, Screen::Title));
+        assert_eq!(d.fe.profile.total_stars(), 2);
+        assert_eq!(d.fe.profile.settings.dominant_hand(), Hand::Left);
+        assert_eq!(d.fe.profile.route, Some(AudioRoute::Usb), "the output in use now");
+        assert_eq!(d.fe.replay_file("glasswork", Difficulty::Normal), format!("p2/{replay}"));
+        d.frame(MenuInput::default());
+        d.click(Act::Play);
+        assert!(d.fe.layout().find(Act::WatchBest).is_none(), "the first player's replay is not offered");
+        d.fe.switch_player(0, &mut d.cmds);
+        assert_eq!(d.fe.profile, first, "nothing lost on the way");
+        // Their own card only closes the page.
+        d.frame(MenuInput::default());
+        d.click(Act::Players);
+        d.take();
+        d.click(Act::Player(0));
+        assert_eq!((d.take(), d.fe.screen()), (vec![], Screen::Title));
+    }
+
+    #[test]
+    fn the_crown_goes_to_the_best_plain_clear_once_two_have_played() {
+        let mut d = four_players();
+        let song = d.fe.songs.iter().position(|s| s.id == "glasswork").unwrap();
+        let crown = |d: &Driver| d.fe.crown("glasswork", Difficulty::Normal);
+        assert_eq!(crown(&d), Some((1, 5_000)));
+        d.click(Act::Play);
+        assert!(d.fe.layout().labels.iter().any(|l| l.text == "2  5000"), "the score to beat");
+        for (score, no_fail, takes) in [(4_000, false, false), (9_000, true, false), (6_000, false, true), (7_000, false, false)] {
+            d.fe.song_finished(run(song, Difficulty::Normal, Grade::A, score, no_fail), &mut d.cmds);
+            assert_eq!(d.fe.result().unwrap().1.crown, takes, "{score}");
+            d.frame(MenuInput::default());
+            assert_eq!(d.fe.layout().labels.iter().any(|l| l.text.contains("+ CROWN")), takes);
+        }
+        assert_eq!(crown(&d), Some((0, 7_000)));
+        // Equalling the holder takes nothing.
+        let mut tie = four_players();
+        tie.fe.song_finished(run(song, Difficulty::Normal, Grade::A, 5_000, false), &mut tie.cmds);
+        assert!(!tie.fe.result().unwrap().1.crown);
+        // A headset with one player shows none.
+        let mut one = four_players();
+        one.fe.set_players(0, [(); players::PLAYERS].map(|_| Profile::default()));
+        one.fe.profile.insert("glasswork", clear(4_000));
+        assert_eq!(crown(&one), None);
     }
 
     fn full_aim() -> aim::AimPlot {

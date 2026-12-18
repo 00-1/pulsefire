@@ -169,7 +169,7 @@ impl Host for SimHost {
     fn cue(&mut self, _cue: Cue) {
         self.cues += 1;
     }
-    fn save_profile(&mut self, _p: &Profile) {}
+    fn save_profile(&mut self, _player: usize, _p: &Profile) {}
     fn volumes(&mut self, _m: f32, _s: f32) {}
     fn lowpass(&mut self, _hz: f32, _ms: f32) {}
     fn save_replay(&mut self, name: &str, encode: crate::app::ReplayWriter) {

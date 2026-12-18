@@ -1,0 +1,138 @@
+//! PLAYERS (GAME_DESIGN §7): four player slots on one headset. Each has its
+//! own profile: progress, settings, calibration and replays. The best plain
+//! clear of a chart among them wears its crown.
+//!
+//! The host loads every slot at start-up, so a switch is a swap in memory.
+
+use super::*;
+
+pub const PLAYERS: usize = 4;
+
+/// Slot colours; the number is always shown too.
+pub const PLAYER_COLOURS: [[f32; 3]; PLAYERS] = [[0.45, 0.95, 0.60], [0.75, 0.55, 1.0], [1.0, 0.50, 0.50], [0.95, 0.90, 0.45]];
+
+/// Where slot `n` (from 0) keeps `name`, relative to the data directory. The
+/// first slot's files are where they were before there were slots.
+pub fn player_file(n: usize, name: &str) -> String {
+    if n == 0 { name.to_string() } else { format!("p{}/{name}", n + 1) }
+}
+
+/// Somebody has played on this profile.
+fn in_use(p: &Profile) -> bool {
+    p.tutorial_done || p.calibrated || !p.records.is_empty() || p.career.secs > 0
+}
+
+impl FrontEnd {
+    /// Host: turns player slots on. The running profile is slot `player`;
+    /// `slots` holds every slot's (that one's entry is not used).
+    pub fn set_players(&mut self, player: usize, slots: [Profile; PLAYERS]) {
+        self.player = player.min(PLAYERS - 1);
+        self.slots = slots.into();
+        self.dirty = true;
+    }
+
+    /// Slot being played (from 0).
+    pub fn player(&self) -> usize {
+        self.player
+    }
+
+    /// This player's best-run replay of a chart, relative to the data directory.
+    pub fn replay_file(&self, song_id: &str, d: Difficulty) -> String {
+        player_file(self.player, &crate::profile::replay_file(song_id, d))
+    }
+
+    /// Host: hand over to slot `n`, on the title, as after a fresh start.
+    /// The host saves the old player's profile first.
+    pub fn switch_player(&mut self, n: usize, cmds: &mut Vec<Command>) {
+        if n == self.player || n >= self.slots.len() {
+            return;
+        }
+        let next = std::mem::take(&mut self.slots[n]);
+        self.slots[self.player] = std::mem::take(&mut self.profile);
+        let mut fe = FrontEnd::new(next, std::mem::take(&mut self.songs));
+        fe.player = n;
+        // What belongs to the host and the headset, not to the player.
+        fe.slots = std::mem::take(&mut self.slots);
+        fe.saved_replays = std::mem::take(&mut self.saved_replays);
+        fe.chart_stats = std::mem::take(&mut self.chart_stats);
+        fe.visible_keys = std::mem::take(&mut self.visible_keys);
+        fe.calibration_enabled = self.calibration_enabled;
+        fe.rate = self.rate;
+        fe.audio_fault = self.audio_fault;
+        fe.hand_lost = self.hand_lost;
+        fe.host_route = self.host_route;
+        fe.t = self.t;
+        fe.stick_armed = self.stick_armed;
+        *self = fe;
+        // This player's offsets for the output in use now.
+        self.set_audio_route(self.host_route, cmds);
+    }
+
+    fn slot(&self, n: usize) -> &Profile {
+        if n == self.player { &self.profile } else { &self.slots[n] }
+    }
+
+    /// Who leads a chart: the slot with the highest score cleared without
+    /// No-Fail or aim assist (the lower slot on a tie). None until two
+    /// players have used the headset.
+    pub(super) fn crown(&self, song_id: &str, d: Difficulty) -> Option<(usize, u64)> {
+        if (0..self.slots.len()).filter(|&n| in_use(self.slot(n))).count() < 2 {
+            return None;
+        }
+        let clear = |n: usize| self.slot(n).record(song_id, d).filter(|r| r.plays > 0 && r.grade != Grade::F && !r.no_fail && !r.assist);
+        (0..self.slots.len()).filter_map(|n| clear(n).map(|r| (n, r.score))).max_by_key(|&(n, score)| (score, std::cmp::Reverse(n)))
+    }
+
+    fn crowns(&self) -> [u32; PLAYERS] {
+        let mut out = [0; PLAYERS];
+        for s in self.songs.iter().filter(|s| !s.tutorial) {
+            for (n, _) in Difficulty::ALL.into_iter().filter_map(|d| self.crown(s.id, d)) {
+                out[n] += 1;
+            }
+        }
+        out
+    }
+
+    /// Title: the player's cell, once the host has slots.
+    pub(super) fn player_title(&self, l: &mut Layout<Act>, cell: Rect) {
+        l.chip(Act::Players, cell, Icon::Person, format!("PLAYER {}", self.player + 1), true, ButtonLook::Normal);
+        l.buttons.last_mut().expect("just pushed").accent = PLAYER_COLOURS[self.player];
+    }
+
+    /// Song select: the score to beat on the chosen chart and whose it is.
+    pub(super) fn crown_mark(&self, l: &mut Layout<Act>) {
+        let s = &self.songs[self.song];
+        let Some((n, score)) = self.crown(s.id, self.difficulty).filter(|_| !s.tutorial) else { return };
+        l.icon(Icon::Crown, -0.76, 0.475, ui::SMALL_PX, PLAYER_COLOURS[n]);
+        l.label(format!("{}  {score}", n + 1), -0.68, 0.47, ui::SMALL_PX, Align::Left, PLAYER_COLOURS[n]);
+    }
+
+    pub(super) fn players_layout(&self) -> Layout<Act> {
+        let mut l = Layout::new(1.6, 1.0);
+        l.label("PLAYERS", 0.0, 0.40, ui::HEAD_PX * 1.1, Align::Centre, [1.0, 1.0, 1.0]);
+        let crowns = self.crowns();
+        for n in 0..self.slots.len() {
+            let p = self.slot(n);
+            let x = -0.5625 + 0.375 * n as f32;
+            let here = n == self.player;
+            let used = here || in_use(p);
+            let look = if here { ButtonLook::Selected } else { ButtonLook::Normal };
+            l.fill(Rect::new(x, 0.235, 0.355, 0.02), PLAYER_COLOURS[n], 1.0);
+            // An unused slot is a `+`.
+            let text = if used { (n + 1).to_string() } else { "+".into() };
+            l.icon_button(Act::Player(n as u8), Rect::new(x, 0.11, 0.355, 0.18), Icon::Person, text, true, look);
+            l.buttons.last_mut().expect("just pushed").accent = PLAYER_COLOURS[n];
+            if !used {
+                continue;
+            }
+            l.label(format!("* {}", p.total_stars()), x, -0.03, ui::BODY_PX, Align::Centre, ui::GOLD);
+            for (icon, count, y) in [(Icon::Crown, crowns[n], -0.13), (Icon::Medal, p.total_medals(), -0.22)] {
+                let c = if count > 0 { ui::GOLD } else { ui::DIM };
+                l.icon(icon, x - 0.085, y + ui::SMALL_PX, ui::SMALL_PX, c);
+                l.label(count.to_string(), x + 0.005, y, ui::SMALL_PX, Align::Left, c);
+            }
+        }
+        l.icon_button(Act::Back, Rect::new(-0.62, -0.445, 0.26, 0.08), Icon::Back, "BACK", true, ButtonLook::Normal);
+        l
+    }
+}

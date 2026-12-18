@@ -1,4 +1,4 @@
-//! One profile per app process. Assign tickets on the XR thread, before
+//! One order per file that is saved over and over. Assign tickets on the XR thread, before
 //! spawning workers. A slow older worker must never replace a newer save.
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;

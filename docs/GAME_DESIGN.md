@@ -330,6 +330,15 @@ DAILY on the title (beside TOUR; every title entry but PLAY is a cell of one two
 * Moving the clock back one day changes nothing; further back starts a new streak. An unknown clock hides the button.
 * Profile line: `daily <day> <song> <modifier bit> <done> <streak> <longest streak>`. The longest streak opens COBALT, so a missed day does not lock it again.
 
+### Players
+
+PLAYER on the title opens four slots for people who share a headset (`game/src/menu/players.rs`). There are no names to type: a slot is a number and a colour.
+
+* Each slot has its own profile (progress, settings, calibration, DAILY, records) and best replays. An unused slot shows `+` and starts as a first launch does.
+* All slots are read at start-up, so a switch is instant. It saves the old player, applies the new one's settings and asks for a recentre. The last player is remembered.
+* The **crown** of a chart goes to the highest score cleared without No-Fail or aim assist, once two players have used the headset (the lower slot shows on a tie). Song select shows its holder and score at the top left; beating another player's shows `+ CROWN` on the results. PLAYERS counts each player's stars, crowns and medals.
+* Files: player 1 keeps `profile.txt` and `replays/`; the others use `p2/` to `p4/` with the same names inside. `player.txt` holds the last player's number.
+
 ### Saving
 
 `profile.json` lives in the app's internal storage. It is versioned with a `schema` field and written atomically (write to a temp file, fsync, rename), only on the results screen and on settings exit. It holds:
