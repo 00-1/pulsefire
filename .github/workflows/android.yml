@@ -14,7 +14,7 @@ jobs:
   quest-host-tests:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with: { workspaces: crates/quest }
@@ -26,7 +26,7 @@ jobs:
     # validation errors and shows what the scene looks like without a headset.
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with: { workspaces: crates/quest }
@@ -35,7 +35,7 @@ jobs:
       - name: Render gameplay frames
         working-directory: crates/quest
         run: cargo run --release --features desktop --bin screenshot -- ../../screens
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: quest-screenshots
           path: screens/*.png
@@ -44,16 +44,16 @@ jobs:
   apk:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with: { targets: aarch64-linux-android }
       - uses: Swatinem/rust-cache@v2
         with: { workspaces: crates/quest }
       - uses: taiki-e/install-action@v2
         with: { tool: cargo-ndk }
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with: { distribution: temurin, java-version: "17" }
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v5
         with: { gradle-version: "8.14.3" }
       - name: Pick NDK
         run: |
@@ -102,7 +102,7 @@ jobs:
           unzip -p "$APK" lib/arm64-v8a/libpulsefire.so > packaged.so
           "$NM" -D --defined-only packaged.so | grep -E '[[:space:]]ANativeActivity_onCreate$'
           cp "$APK" pulsefire-debug.apk
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: pulsefire-quest-apk
           path: |

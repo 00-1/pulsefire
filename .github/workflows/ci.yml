@@ -13,7 +13,7 @@ jobs:
     name: Linux tests + simulation
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Test workspace
@@ -24,7 +24,7 @@ jobs:
         run: cargo run --release -p pulsefire-game --example menus -- sim-out/menus
       - name: Job summary
         run: cat sim-out/report.md >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: sim-out
           path: sim-out
