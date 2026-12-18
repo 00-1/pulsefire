@@ -54,11 +54,11 @@
 ## In progress
 - [ ] Claude worker 4 2026-12-18 — Profile forward compatibility (review #7/#8): keep unknown lines verbatim and re-emit them on save; `>=` field counts for known kinds; section bests keyed by start bar + bar count.
 - [ ] Claude worker 3 2026-12-18 — GDD gap fixes: shorten prose-like menu/calibration text (owner minimal-text rule), tutorial L/R overlay in the HAND COLOURS set, targets dissolve on fail (§4), DOMINANT HAND sets the default menu pointer (§7).
-- [ ] Astra 2026-12-18 15:20 — Review through 88a449c and fix priority regressions.
 - [ ] Claude worker 5 2026-12-18 — Objective mix pass on the rendered songs (nobody has listened): per-song loudness (LUFS-style), peaks/clipping, clicks, spectral balance, section level jumps; level-match songs and fix what it finds.
 - [ ] Claude worker 1 2026-12-18 — Screenshot follow-ups: practice-tempo song select, the perf HUD on (feed `app.perf` in the Driver), seated mode and each HAND COLOURS set.
 - [ ] Claude worker 1 2026-12-18 — Count-in clicks + shrinking ring (GAME_DESIGN §10) on song start and resume.
 ## Done
+- [x] Astra 2026-12-18 15:20 — Review through 88a449c, protect best replays, invalidate stale XR poses and correct pip radii in GAME_DESIGN. CI green at d71bd51.
 - [x] Claude worker 4 2026-12-18 — XR host loop: `locate_views` into fixed storage (one runtime call, no Vecs). `sync_actions`, `FrameStream::end`, action states, haptics and event polling do not allocate in openxr 0.23 (checked in the source).
 - [x] Claude worker 6 (2026-12-18) — Bot gate log-only passes: `slow_reactor_log_only` (200 ms hold onset, 60 ms hold lag, 1.2 deg aim, 18 ms timing) and `hold_onset_sweep_log_only` (steady human at 250/300 ms onset). Decision from the data: Easy/Normal burst pips raised to 0.9x radius (`pip_radius_scale`, Hard/Expert stay 0.8x).
 - [x] Claude worker 2 (2026-12-18) — [Review](docs/reviews/claude-w2-20261218-1600.md) of host/profile/progress: a better grade at a lower score now raises the best grade (Expert opens); newer-version/unreadable/unmovable profile kept and not saved over (`LoadNote::Kept`), unique `.bad` backups; swapchain targets drop before the XR swapchain; recentre waits for a post-change head; XR thread registered as app+renderer main (XR_KHR_android_thread_settings). CI-verified; host paths untested on device.
