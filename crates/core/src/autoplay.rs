@@ -65,7 +65,7 @@ pub fn inputs(judge: &Judge) -> Vec<Input> {
             }
         };
         if !free(hand) {
-            continue; // unplayable for two hands; never in a validated chart
+            continue; // unplayable for two hands: `authored::check` refuses such a chart
         }
         let origin = head + hand_offset(hand);
         out.push(Input { frame: t.frame, hand, kind: InputKind::Press, ray: Ray { origin, dir: at - origin } });

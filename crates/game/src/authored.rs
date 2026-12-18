@@ -9,11 +9,14 @@
 //! same song id and difficulty, the song's exact tempo map (otherwise targets
 //! drift off the music), every note ending before the song does, at least
 //! one target to shoot, and timing windows, radius and lead (when given)
-//! inside sane bounds. CI fails on any refused file (`tests` below), so the
+//! inside sane bounds, and playable with two hands (the Autoplay bot,
+//! `core::autoplay`, must clear it flawlessly: no same-hand note while that
+//! hand holds, no more simultaneous targets than hands). CI fails on any refused file (`tests` below), so the
 //! device fallback is only a safety net.
 
 use pulsefire_audio::song::Song;
-use pulsefire_core::chart::{Chart, ChartError, Difficulty, NoteKind};
+use pulsefire_core::chart::{Chart, ChartError, Difficulty, Hand, NoteKind};
+use pulsefire_core::judge::{Arena, Judgement};
 
 mod files {
     include!(concat!(env!("OUT_DIR"), "/authored_files.rs"));
@@ -50,6 +53,10 @@ pub enum Reject {
     Radius(f32),
     /// `lead` must be 0.8..=3.0 s.
     Lead(f32),
+    /// Two hands cannot clear it: the flawless bot (`core::autoplay`) does
+    /// not score a perfect run. `id` is the first note it could not hit
+    /// Perfect (None when only a stray or a mine went wrong).
+    Unplayable { id: Option<u32> },
 }
 
 pub const WINDOW_MS: (u32, u32) = (10, 150);
@@ -91,7 +98,38 @@ pub fn check(text: &str, song: &Song, d: Difficulty) -> Result<Chart, Reject> {
             return Err(Reject::Lead(l));
         }
     }
+    if let Some(id) = unplayable(&c) {
+        return Err(Reject::Unplayable { id });
+    }
     Ok(c)
+}
+
+/// Judge rate for the playability check (any rate judges the same notes).
+const CHECK_RATE: u32 = 48_000;
+
+/// `Some(first bad note)` when the flawless bot cannot clear `c` with two
+/// hands, standing, seated or with the Easy lean to either side (the arenas
+/// the Quest can judge a chart in, besides speed and assist which do not
+/// change who can reach what). Runs where charts are picked: the song bank
+/// worker on device, never the frame thread.
+fn unplayable(c: &Chart) -> Option<Option<u32>> {
+    let arenas = [
+        Arena::default(),
+        Arena { seated: true, ..Arena::default() },
+        Arena { lean: Some(Hand::Left), ..Arena::default() },
+        Arena { lean: Some(Hand::Right), ..Arena::default() },
+    ];
+    for arena in arenas {
+        let r = pulsefire_core::autoplay::replay(c, CHECK_RATE, arena);
+        // Built from this chart, so the hash always matches.
+        let Ok((score, out)) = r.play_back(c) else { continue };
+        let clean = score.perfect_run() && (score.stray, score.mine_hit, score.ticks_dropped, score.holds_broken) == (0, 0, 0, 0);
+        if !clean {
+            let bad = out.iter().find(|o| !matches!(o.judgement, Judgement::Perfect | Judgement::MinePassed));
+            return Some(bad.and_then(|o| o.note_id));
+        }
+    }
+    None
 }
 
 /// The chart a song plays at `d`.
@@ -197,6 +235,10 @@ mod tests {
         assert!(matches!(refuse(&format!("{header}windows 30 20 90\ntap 480 1 any d2\n"), Difficulty::Hard), Reject::Windows(_)));
         assert!(matches!(refuse(&format!("{header}radius 2.5\ntap 480 1 any d2\n"), Difficulty::Hard), Reject::Radius(_)));
         assert!(matches!(refuse(&format!("{header}lead 0.2\ntap 480 1 any d2\n"), Difficulty::Hard), Reject::Lead(_)));
+        // A Left tap in the middle of a Left hold: one hand cannot do both.
+        let hold = format!("{header}hold 480 1 L d2 dur=1920\ntap 1440 2 L f2\n");
+        assert!(pulsefire_core::chart::Chart::parse(&hold).is_ok_and(|c| c.validate().is_ok()), "parses and validates: only two hands make it unplayable");
+        assert_eq!(refuse(&hold, Difficulty::Hard), Reject::Unplayable { id: Some(2) });
         // Sane overrides pass.
         let tuned = pick(Some(&format!("{header}windows 30 60 100\nradius 0.4\nlead 1.5\ntap 480 1 any d2\n")), &s, Difficulty::Hard);
         assert!(tuned.authored, "{:?}", tuned.rejected);
