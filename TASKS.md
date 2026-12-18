@@ -1,5 +1,8 @@
 # Tasks
 ## Todo
+- [ ] Replay determinism — compare combo and score across syncs straddling miss deadlines and later hits. Define stable outcome ordering with late grace.
+- [ ] Reconcile core and GAME_DESIGN timing windows, multiplier tiers, grades and health with boundary fixtures.
+- [ ] Profile audio callback tails under simultaneous SFX refill and music load. Verify no schedule destruction on the callback thread.
 - [ ] Quest Vulkan cleanup — own partial allocations and destroy handles on setup and frame errors. Test failed submit, loss and Activity recreation.
 - [ ] Quest profiling — move swapchain setup before first frame wait, compare cold and steady 90 Hz pacing, verify tracking recovery and held triggers across pause on device.
 - [ ] Audio clock tests — reject stale and discontinuous anchors, reset stream epoch and rebuild schedules on rate changes before scoring.
