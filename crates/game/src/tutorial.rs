@@ -354,8 +354,11 @@ impl Tutorial {
         const DIM: [f32; 3] = [0.25, 0.3, 0.45];
         const WHITE: [f32; 3] = [0.9, 0.93, 1.0];
         const GOOD: [f32; 3] = [0.3, 1.0, 0.55];
-        let pose = PanelPose::in_front(head, yaw, 6.5, 1.75);
-        let px = 0.05;
+        // Under the gameplay HUD (score, combo, life bar end about 0.29 rad
+        // below eye level at 5 m): label at ~0.335 rad, pips ~0.39 rad.
+        // Higher, it sat on the combo digits and life bar (CI screenshot).
+        let pose = PanelPose::in_front(head, yaw, 6.5, 2.4);
+        let px = 0.045;
         let label = |text: &str, x: f32, y: f32, px: f32, colour: [f32; 3]| Label {
             text: text.to_string(),
             x,
@@ -374,15 +377,15 @@ impl Tutorial {
                 Verdict::MovedOn => ("NEXT", WHITE),
                 Verdict::Done => ("CLEAR", GOOD),
             };
-            let mut l = label(text, 0.0, 0.25, px * 1.4, c);
+            let mut l = label(text, 0.0, 0.22, px * 1.4, c);
             l.scale = 1.0 + 0.25 * (1.0 - k).powi(3);
             text_quads(&pose, &l, 0.0, out);
         } else if !self.done() {
             if self.stage() == Stage::Colours {
-                text_quads(&pose, &label("L", -0.3, 0.25, px * 1.4, LEFT), 0.0, out);
-                text_quads(&pose, &label("R", 0.3, 0.25, px * 1.4, RIGHT), 0.0, out);
+                text_quads(&pose, &label("L", -0.3, 0.22, px * 1.4, LEFT), 0.0, out);
+                text_quads(&pose, &label("R", 0.3, 0.22, px * 1.4, RIGHT), 0.0, out);
             } else {
-                text_quads(&pose, &label(self.stage().label(), 0.0, 0.25, px * 1.4, WHITE), 0.0, out);
+                text_quads(&pose, &label(self.stage().label(), 0.0, 0.22, px * 1.4, WHITE), 0.0, out);
             }
         }
         // Progress pips: passed green, moved-on white, current pulsing, rest dim.
@@ -397,14 +400,14 @@ impl Tutorial {
                 None if i == self.stage => (WHITE, 0.6 + 0.4 * (t * 4.0).sin().abs() as f32, 0.16),
                 None => (DIM, 0.3, 0.1),
             };
-            let p = pose.to_world(v3(x, -0.35, 0.0));
+            let p = pose.to_world(v3(x, -0.12, 0.0));
             out.push(Quad { pos: [p.x, p.y, p.z], size: [s, s, 0.02], rot: q, colour: [c[0], c[1], c[2], e] });
         }
         // Tries used on the current stage: small ticks under its pip.
         if !self.done() && self.tries > 0 {
             let x = (self.stage as f32 - (n as f32 - 1.0) / 2.0) * pitch;
             for k in 0..self.tries {
-                let p = pose.to_world(v3(x + (f32::from(k) - (f32::from(self.tries) - 1.0) / 2.0) * 0.07, -0.5, 0.0));
+                let p = pose.to_world(v3(x + (f32::from(k) - (f32::from(self.tries) - 1.0) / 2.0) * 0.07, -0.24, 0.0));
                 out.push(Quad { pos: [p.x, p.y, p.z], size: [0.04, 0.04, 0.02], rot: q, colour: [RIGHT[0], RIGHT[1], RIGHT[2], 0.8] });
             }
         }
