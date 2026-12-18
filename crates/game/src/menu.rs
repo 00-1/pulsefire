@@ -3114,8 +3114,14 @@ mod tests {
                 let open = progress::song_unlocked(&d.fe.profile, &ns);
                 let sw = l.fills.iter().find(|f| (f.0.x - b.rect.x).abs() < 1e-4).expect("swatch");
                 assert_eq!(sw.1 == ns.accent, open, "{}: swatch", ns.id);
-                // Under it: its stars, or a lock with the stars still needed.
-                let lab = l.labels.iter().find(|x| (x.x - b.rect.x).abs() < 1e-4).expect("stars or lock");
+                // Under it: its stars, or a lock with the stars still needed
+                // (nothing for the tutorial, which earns no stars).
+                let lab = l.labels.iter().find(|x| (x.x - b.rect.x).abs() < 1e-4);
+                if ns.tutorial {
+                    assert!(lab.is_none(), "no stars under the tutorial card");
+                    continue;
+                }
+                let lab = lab.expect("stars or lock");
                 let want = if open {
                     format!("*{}", d.fe.profile.song_stars(ns.id))
                 } else {
