@@ -1167,11 +1167,20 @@ impl FrontEnd {
             Act::Calibrate => {
                 // From pause (new audio mid-song): end the run, calibrate,
                 // then go back to song select with the same song.
-                self.cal_return = if self.screen == Screen::Paused {
-                    cmds.push(Command::QuitSong);
-                    Screen::SongSelect
-                } else {
-                    Screen::Title
+                self.cal_return = match self.screen {
+                    Screen::Paused => {
+                        cmds.push(Command::QuitSong);
+                        Screen::SongSelect
+                    }
+                    // From SETTINGS > AUDIO: keep the edits made so far, come
+                    // back to the same tab.
+                    Screen::Settings => {
+                        if self.settings_dirty {
+                            cmds.push(Command::SaveProfile);
+                        }
+                        Screen::Settings
+                    }
+                    _ => Screen::Title,
                 };
                 self.cal = Some(Calibration::new(self.rate));
                 self.settings_dirty = false;
@@ -1460,7 +1469,9 @@ impl FrontEnd {
             top = 0.27;
         }
         let pitch = 0.10;
+        let mut rows = 0;
         for (i, k) in self.settings_rows(self.settings_page).enumerate() {
+            rows = i + 1;
             let y = top - pitch * i as f32;
             l.label(k.label(), -0.70, y + 0.023, ui::SMALL_PX, Align::Left, ui::TEXT);
             if k.is_toggle() && k != Key::DominantHand {
@@ -1471,6 +1482,15 @@ impl FrontEnd {
                 l.button(Act::Inc(k), Rect::new(0.57, y, 0.10, 0.075), "+", true, ButtonLook::Normal);
                 l.label(s.display(k), 0.32, y + 0.023, ui::SMALL_PX, Align::Centre, ui::GOLD);
             }
+        }
+        // GAME_DESIGN §7: calibration is also reachable from Settings. The
+        // row names the output whose offsets it sets; it returns here.
+        if self.calibration_enabled && groups.get(self.settings_page).copied().unwrap_or(SettingsGroup::Audio) == SettingsGroup::Audio {
+            let y = top - pitch * rows as f32;
+            let (text, col) = if self.route_prompt { ("NEW AUDIO", ui::WARN) } else { (self.profile.route.map_or("AUDIO", route_label), ui::TEXT) };
+            l.label(text, -0.70, y + 0.023, ui::SMALL_PX, Align::Left, col);
+            let look = if self.profile.calibrated && !self.route_prompt { ButtonLook::Normal } else { ButtonLook::Selected };
+            l.button(Act::Calibrate, Rect::new(0.32, y, 0.40, 0.075), "CALIBRATE", true, look);
         }
         l.button(Act::Back, Rect::new(0.0, -0.53, 0.6, 0.08), "SAVE + BACK", true, ButtonLook::Primary);
         l
@@ -2399,6 +2419,54 @@ mod tests {
         d.fe.set_audio_fault(AudioFault::None);
         d.frame(MenuInput::default());
         assert!(d.fe.layout().find(Act::RetryAudio).is_none());
+    }
+
+    #[test]
+    fn settings_audio_tab_calibrates_and_returns() {
+        let mut d = Driver::new();
+        d.click(Act::Settings);
+        let audio = d.fe.settings_page_of(Key::MusicVolume).expect("audio tab");
+        d.click(Act::Page(audio as u8));
+        assert!(d.fe.layout().find(Act::Calibrate).is_none(), "hidden until the host enables it");
+        d.click(Act::Back);
+        d.fe.set_calibration_enabled(true, 48_000);
+        d.fe.set_audio_route(Some(AudioRoute::Wired), &mut d.cmds);
+        d.click(Act::Settings);
+        // Only on the AUDIO tab.
+        assert_eq!(d.fe.settings_page, 0);
+        d.frame(MenuInput::default());
+        assert!(d.fe.layout().find(Act::Calibrate).is_none());
+        // An unsaved edit is saved on the way into calibration.
+        d.click(Act::Dec(Key::MusicVolume));
+        assert_eq!(d.fe.settings_page, audio);
+        d.frame(MenuInput::default());
+        let l = d.fe.layout();
+        let b = &l.buttons[l.find(Act::Calibrate).expect("CALIBRATE on the AUDIO tab")];
+        let back = &l.buttons[l.find(Act::Back).unwrap()];
+        assert!(b.rect.y - b.rect.hh > back.rect.y + back.rect.hh + 0.02, "clears SAVE + BACK");
+        for o in l.buttons.iter().filter(|o| o.act != Act::Calibrate) {
+            let apart = (b.rect.x - o.rect.x).abs() >= b.rect.hw + o.rect.hw || (b.rect.y - o.rect.y).abs() >= b.rect.hh + o.rect.hh;
+            assert!(apart, "CALIBRATE overlaps {:?}", o.act);
+        }
+        d.cmds.clear();
+        d.click(Act::Calibrate);
+        assert_eq!(d.fe.screen(), Screen::Calibrate);
+        assert!(d.cmds.contains(&Command::SaveProfile));
+        // BACK (or B/Y) returns to the same tab, not the title.
+        d.click(Act::Back);
+        assert_eq!(d.fe.screen(), Screen::Settings);
+        assert_eq!(d.fe.settings_page, audio);
+        // Full flow with SKIP to DONE also returns to Settings.
+        d.click(Act::Calibrate);
+        d.click(Act::CalSkip);
+        d.click(Act::CalSkip);
+        d.frame(MenuInput::default());
+        if d.fe.layout().find(Act::CalDone).is_some() {
+            d.click(Act::CalDone);
+        } else {
+            d.click(Act::Back);
+        }
+        assert_eq!(d.fe.screen(), Screen::Settings);
     }
 
     #[test]

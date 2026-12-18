@@ -93,6 +93,12 @@ fn app_screens(cam: &mut Camera, out: &Path) {
     d.press(Act::Settings);
     d.idle(S / 4);
     cam.app(&d, out, "app-settings", Screen::Settings);
+    // AUDIO tab: volumes and the CALIBRATE row (GAME_DESIGN §7).
+    if let Some(p) = d.app.fe.settings_page_of(Key::MusicVolume) {
+        d.press(Act::Page(p as u8));
+        d.idle(S / 4);
+        cam.app(&d, out, "app-settings-audio", Screen::Settings);
+    }
     d.press(Act::Back);
 
     // Tutorial: first lesson with its label and pips, then pause over it.
