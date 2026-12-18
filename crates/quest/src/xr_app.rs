@@ -322,6 +322,8 @@ unsafe fn run_vulkan(
 
     // Audio drives the clock; without it the game runs on a display-clock stand-in.
     let mut audio = AudioOut::open().map_err(|e| log::error!("audio disabled: {e}")).ok();
+    // A stream reopen in flight on a worker (close + open block for tens of ms).
+    let mut reopening: Option<std::sync::mpsc::Receiver<Option<AudioOut>>> = None;
     let mut fake = FakeClock::default();
     let profile_path = app
         .internal_data_path()
@@ -411,13 +413,40 @@ unsafe fn run_vulkan(
                 _ => {}
             }
         }
-        if running && audio.as_ref().is_some_and(|a| a.disconnected()) {
-            log::warn!("audio stream disconnected; reopening");
+        if running && reopening.is_none() && audio.as_ref().is_some_and(|a| a.disconnected()) {
+            log::warn!("audio stream disconnected; reopening on a worker");
             pending_pause = true;
-            drop(audio.take());
-            audio = AudioOut::open().map_err(|e| log::error!("audio reopen failed: {e}")).ok();
-            let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, hands: &hands, profile_path: &profile_path, refresh_ext: avail.fb_display_refresh_rate };
-            game.apply_settings(&mut host);
+            let old = audio.take();
+            let (tx, rx) = std::sync::mpsc::sync_channel(1);
+            let spawned = std::thread::Builder::new().name("audio-reopen".into()).spawn(move || {
+                let t0 = std::time::Instant::now();
+                drop(old);
+                let fresh = AudioOut::open().map_err(|e| log::error!("audio reopen failed: {e}")).ok();
+                log::info!("audio reopen took {:.1} ms", t0.elapsed().as_secs_f64() * 1e3);
+                let _ = tx.send(fresh);
+            });
+            match spawned {
+                Ok(_) => reopening = Some(rx),
+                Err(e) => log::error!("audio reopen worker: {e}"),
+            }
+        }
+        if let Some(rx) = &reopening {
+            match rx.try_recv() {
+                Ok(fresh) => {
+                    reopening = None;
+                    audio = fresh;
+                    // The new stream starts silent with a fresh epoch: suspend
+                    // again so a run resumes (and previews restart) on it.
+                    pending_pause = true;
+                    let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, hands: &hands, profile_path: &profile_path, refresh_ext: avail.fb_display_refresh_rate };
+                    game.apply_settings(&mut host);
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    log::error!("audio reopen worker ended without a stream");
+                    reopening = None;
+                }
+            }
         }
         if std::mem::take(&mut pending_pause) {
             hands.gates = Default::default();

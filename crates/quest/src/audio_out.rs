@@ -223,6 +223,12 @@ impl AudioOut {
     }
 }
 
+// SAFETY: AAudio stream calls are thread-safe as long as they are not made
+// concurrently on the same stream; an AudioOut has one owner at a time and
+// is only moved to a worker to be closed or after being opened there. The
+// callbacks it owns are already `Send`.
+unsafe impl Send for AudioOut {}
+
 impl Drop for AudioOut {
     fn drop(&mut self) {
         let _ = self.stream.request_stop();
