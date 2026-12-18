@@ -368,18 +368,30 @@ mod tests {
         let rms = |b: &[f32]| (b.iter().map(|s| s * s).sum::<f32>() / b.len().max(1) as f32).sqrt();
         // A held pad from frame 0; the loop runs -200..24_000 and fades over its last 4800 frames.
         let pad: Arc<[FrameEvent]> = vec![FrameEvent { frame: 0, patch: Patch::Instr(Instr::Pad), freq: 220.0, vel: 0.8, gate: 2.0, pan: 0.0, var: 0.0 }].into();
-        t.post(Request { events: Some(pad), start: -200, playing: true, loop_end: Some(24_000), loop_fade: 4800, delay_secs: Some(0.3) });
+        let request = Request { events: Some(pad), start: -200, playing: true, loop_end: Some(24_000), loop_fade: 4800, delay_secs: Some(0.3) };
+        // The pad changes level as it plays. Compare each window with the
+        // same frames from an otherwise identical render without the fade.
+        let (mut reference, control) = deck();
+        control.post(Request { loop_fade: 0, ..request.clone() });
+        t.post(request);
         let mut buf = vec![0.0f32; 2 * 24_200];
+        let mut dry = vec![0.0f32; buf.len()];
+        reference.render(&mut dry);
         d.render(&mut buf);
         assert_eq!(d.fade(), Some((19_200, 24_000)));
-        // Song frame f sits at buffer frame f + 200.
-        let at = |f: i64, n: i64| &buf[(2 * (f + 200)) as usize..(2 * (f + 200 + n)) as usize];
-        let full = rms(at(18_000, 1000));
-        assert!(full > 1e-3, "the pad sounds before the fade: {full}");
-        let mid = rms(at(21_100, 200));
-        assert!(mid < 0.75 * full && mid > 0.25 * full, "half way down: {mid} of {full}");
-        let end = rms(at(23_900, 100));
-        assert!(end < 0.03 * full, "silent at the loop point: {end} of {full}");
+        let gain = |frame: usize, count: usize| {
+            let start = 2 * (frame + 200);
+            let range = start..start + 2 * count;
+            let full = rms(&dry[range.clone()]);
+            assert!(full > 1e-3, "reference pad at {frame}: {full}");
+            rms(&buf[range]) / full
+        };
+        let before = gain(18_000, 1000);
+        assert!((before - 1.0).abs() < 0.01, "before fade: {before}");
+        let mid = gain(21_500, 200);
+        assert!((mid - 0.5).abs() < 0.05, "half way down: {mid}");
+        let end = gain(23_900, 100);
+        assert!(end < 0.03, "silent at the loop point: {end}");
         // After the seek back: no tail of the pad or its echo before the pad's next note.
         let mut after = vec![0.0f32; 2 * 150];
         d.render(&mut after);
