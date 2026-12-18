@@ -59,12 +59,17 @@ jobs:
           # Exactly one loader and our game library, arm64 only.
           test "$(unzip -l "$APK" | grep -c 'lib/arm64-v8a/libopenxr_loader.so')" = 1
           test "$(unzip -l "$APK" | grep -c 'lib/arm64-v8a/libpulsefire.so')" = 1
-          ! unzip -l "$APK" | grep -E 'lib/(armeabi-v7a|x86|x86_64)/'
+          unzip -Z1 "$APK" > entries.txt
+          if grep '^lib/' entries.txt | grep -v '^lib/arm64-v8a/'; then
+            echo "Unexpected ABI in APK"
+            exit 1
+          fi
           grep -q 'uk.home.pulsefire' manifest.txt
           grep -q 'android.app.lib_name' manifest.txt
           # The cdylib must export the NativeActivity entry point.
           NM=$(ls "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin/llvm-nm)
-          "$NM" -D --defined-only android/app/src/main/jniLibs/arm64-v8a/libpulsefire.so | grep -E 'ANativeActivity_onCreate|android_main'
+          unzip -p "$APK" lib/arm64-v8a/libpulsefire.so > packaged.so
+          "$NM" -D --defined-only packaged.so | grep -E '[[:space:]]ANativeActivity_onCreate$'
           cp "$APK" pulsefire-debug.apk
       - uses: actions/upload-artifact@v4
         with:
