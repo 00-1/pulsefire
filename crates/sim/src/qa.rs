@@ -1,3 +1,5 @@
+mod peak;
+
 use super::{Mixer, SfxQueue, Song, CATALOGUE, RATE};
 use pulsefire_core::tempo::PPQ;
 use std::fmt::Write;
@@ -39,7 +41,9 @@ impl Levels {
 pub fn append(report: &mut String) {
     report.push_str("\n## Section levels at 48 kHz\n\nQuiet below −24 dBFS RMS. Hot above 0.1% of samples past ±0.99. Full counts samples at or beyond ±1. Clips count values the WAV writer would clamp. Outro includes the ending bar.\n\n");
     report.push_str("| Song | Start bar | Section | RMS dBFS | DC L | DC R | Past ±0.99 | Full | Clips | Flags |\n|---|---|---|---|---|---|---|---|---|---|\n");
+    let mut peaks = String::from("\n## Music peaks at 48 kHz\n\nFourfold interpolation estimates peaks between samples. Positive dBTP warrants review. Gameplay feedback excluded.\n\n| Song | Sample dBFS | Estimated dBTP |\n|---|---:|---:|\n");
     for spec in CATALOGUE {
+        let mut peak = peak::Peak::default();
         let song = Song::generate(spec);
         let mut mixer = Mixer::new(RATE, Arc::new(SfxQueue::new()));
         mixer.load(Arc::from(song.compile(RATE)), 0);
@@ -58,6 +62,7 @@ pub fn append(report: &mut String) {
             while frame < end {
                 let n = (end - frame).min(buf.len() / 2);
                 mixer.render(&mut buf[..2 * n]);
+                peak.add(&buf[..2 * n]);
                 levels.add(&buf[..2 * n]);
                 frame += n;
             }
@@ -70,7 +75,10 @@ pub fn append(report: &mut String) {
                 spec.title, levels.db(), dc[0], dc[1], levels.near, levels.full, levels.clipped
             ).unwrap();
         }
+        let (sample, estimate) = peak.finish();
+        writeln!(peaks, "| {} | {sample:.2} | {estimate:.2} |", spec.title).unwrap();
     }
+    report.push_str(&peaks);
 }
 
 #[cfg(test)]
