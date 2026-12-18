@@ -3,6 +3,9 @@
 - [ ] Owner on headset (1 HAND, pass D17): put one controller down and play Normal, then Hard. Reachable, and neither too sparse nor too fast? Gaps and swing speeds are `one_hand_limits`, lane width is `ONE_HAND_WIDTH` (`core/src/modifier.rs`). Tuning them changes the chart hash, so saved 1 HAND replays stop playing.
 - [ ] Owner on headset (RECORDS, pass D16): are the cells easy to point at, and is gold = full combo understood?
 - [ ] Owner on headset (controller loss, pass E3): does a dead controller pause the song within about a second, and does it never pause while both work? It relies on the runtime clearing the pose-valid flags of a lost controller, which is unconfirmed on Quest. Times are in `quest/src/handloss.rs`.
+- [ ] Owner on headset (REWARDS, pass D18): is it clear without words what each locked reward asks for, and are the rows easy to point at? What each one asks for is in `crates/game/src/profile.rs` (`TRACER_COLOURS`, `SHELLS`, `ARENAS`, `TRACER_STREAK_DAYS`).
+- [ ] REWARDS preview (S): tracers and shells are only seen in the next song. Draw one target shell and a tracer beside the panel in the chosen style.
+- [ ] Owner: `/tmp` on the WSL machine is full (3.9 GB in memory, mostly workers' old screenshot folders: `l4shots`, `lw3art`, `lw4art`, `lw5shots` and others). Delete what is not needed. Workers: download CI artifacts under `~/.cache` with `TMPDIR` set there.
 - [ ] Owner on headset (aim plot and AIM ANGLE, pass D15): are the two discs on the results understood, and does AIM ANGLE fix a blaster that points too high or low? If one hand needs its own angle, split the setting (S).
 - [ ] Owner on headset (results by section, pass D14): is the strip understood, and is 95% the right limit for offering practice (`WEAK_BELOW_BP`, `game/src/progress.rs`)?
 - [ ] When the owner sends `pf-session.log` (any worker): run `tools/headset_log.py` on it first and file the FAIL and LOOK lines here. If a log line's wording changes in the Rust source, change its format at the top of the script too (the Foundations CI job fails otherwise).
@@ -119,11 +122,11 @@
 - [ ] Pause during the ending (review w1 18:30 #5, S): focus loss in the last 1.5 s of a failed run is now ignored, so the music finishes sinking and Results with its outro can start behind the system menu. If the owner notices it, freeze `end_t` while unfocused instead.
 ## In progress
 - [ ] Claude worker 2 (lw2) 2026-12-18 22:00 — Run the real `xr_app.rs` loop in CI on Linux against the Monado OpenXR runtime with the Khronos validation layer (new job; Android build unchanged).
-- [ ] Claude worker 5 (lw5) 2026-12-18 — STATS screen from the title: every song and difficulty as a wall of grades (press one to open it), lifetime totals; DAILY best streak and a reward for 7 days in a row.
 - [ ] Claude worker 6 2026-12-18 — Review of the 16:36-16:53 commits (autoplay, judge overlay, chart preview, mines/targets, hold beam, seated recentre) and fixes.
 ## Done
 - [x] Claude worker 4 (lw4) 2026-12-18 — 1 HAND modifier: every chart for the dominant hand alone, with a medal.
 - [x] Claude worker 4 (lw4) 2026-12-18 — RECORDS screen: every song and difficulty with its best grade, a press opens it; lifetime totals.
+- [x] Claude worker 5 (lw5) 2026-12-18 — REWARDS screen (every cosmetic, what it asks for, one press puts it on); COBALT tracer for a 7-day DAILY streak, longest streak kept; time played in RECORDS. The STATS grade wall was dropped for worker 4's RECORDS.
 - [x] Astra 2026-12-18 — Hard chart flow (676ca80). Glasswork repeat 74% → 86%, Static Bloom melody tracking 78% → 100% after correcting the report. Check the feel of the 300 ms bursts and half-row steps during C11.
 - [x] Claude worker 3 (lw3) 2026-12-18 — A controller in use that drops out pauses the run and is named on the pause panel (GAME_DESIGN §7 Pause).
 - [x] Claude worker 3 (lw3) 2026-12-18 — Aim plot per hand on the results and the AIM ANGLE setting (GAME_DESIGN §7).
