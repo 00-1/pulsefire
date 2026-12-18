@@ -1129,7 +1129,23 @@ struct XrHost<'a> {
     refresh_ext: bool,
 }
 
+/// Local days since 1970 from the wall clock and time zone; 0 if unknown.
+fn local_day() -> u32 {
+    // SAFETY: both calls only write the locals passed to them.
+    unsafe {
+        let now = libc::time(std::ptr::null_mut());
+        let mut tm: libc::tm = std::mem::zeroed();
+        if now <= 0 || libc::localtime_r(&now, &mut tm).is_null() {
+            return 0;
+        }
+        u32::try_from((i64::from(now) + i64::from(tm.tm_gmtoff)).div_euclid(86_400)).unwrap_or(0)
+    }
+}
+
 impl Host for XrHost<'_> {
+    fn day(&self) -> u32 {
+        local_day()
+    }
     fn retry_audio(&mut self) {
         RETRY_AUDIO.store(true, std::sync::atomic::Ordering::Relaxed);
     }

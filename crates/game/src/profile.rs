@@ -7,6 +7,7 @@
 
 use pulsefire_core::calibration::AudioRoute;
 use pulsefire_core::chart::{Difficulty, Hand};
+use pulsefire_core::modifier::Modifier;
 use pulsefire_core::score::Grade;
 use std::fmt::Write as _;
 use std::io::Write as _;
@@ -16,7 +17,7 @@ pub const PROFILE_VERSION: u32 = 1;
 
 /// Line kinds this build reads. Others (from newer builds) are kept
 /// verbatim in [`Profile::extra`] and written back on save.
-const KNOWN_LINES: [&str; 10] = ["set", "tutorial", "calibrated", "seen", "route", "offsets", "best", "practice", "medal", "tour"];
+const KNOWN_LINES: [&str; 11] = ["set", "tutorial", "calibrated", "seen", "route", "offsets", "best", "practice", "medal", "tour", "daily"];
 
 /// A tunable setting, its range and step. Used by the settings screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -327,6 +328,18 @@ pub struct PracticeBest {
     pub full_combo: bool,
 }
 
+/// One day's DAILY (`menu::daily`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Daily {
+    /// Local days since 1970.
+    pub day: u32,
+    pub song: String,
+    pub modifier: Modifier,
+    pub done: bool,
+    /// Days completed in a row (`day` included once `done`).
+    pub streak: u32,
+}
+
 /// Best run of a tour (`menu::tour`) on one difficulty.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TourBest {
@@ -364,6 +377,8 @@ pub struct Profile {
     pub medals: Vec<(String, Difficulty, u8)>,
     /// Tour bests, kept sorted for a stable file.
     pub tours: Vec<TourBest>,
+    /// The latest DAILY pick and streak (`menu::daily`).
+    pub daily: Option<Daily>,
     /// Lines this build does not understand (a newer build's line kinds and
     /// settings, offsets for unknown audio routes), kept verbatim and
     /// written back after the known lines so a round trip through an older
@@ -544,6 +559,9 @@ impl Profile {
         for t in &self.tours {
             let _ = writeln!(s, "tour {} {} {} {} {}", t.songs, t.difficulty.name(), t.cleared, t.score, u8::from(t.assist));
         }
+        if let Some(d) = &self.daily {
+            let _ = writeln!(s, "daily {} {} {} {} {}", d.day, d.song, d.modifier.medal_bit(), u8::from(d.done), d.streak);
+        }
         for l in &self.extra {
             let _ = writeln!(s, "{l}");
         }
@@ -644,6 +662,16 @@ impl Profile {
                         cleared: cleared.parse().map_err(|_| err())?,
                         score: score.parse().map_err(|_| err())?,
                         assist: *assist == "1",
+                    });
+                }
+                ["daily", day, song, modifier, done, streak, ..] => {
+                    let bit: u8 = modifier.parse().map_err(|_| err())?;
+                    p.daily = Some(Daily {
+                        day: day.parse().map_err(|_| err())?,
+                        song: (*song).to_string(),
+                        modifier: Modifier::ALL.into_iter().find(|m| m.medal_bit() == bit).unwrap_or_default(),
+                        done: *done == "1",
+                        streak: streak.parse().map_err(|_| err())?,
                     });
                 }
                 // A line kind from a newer build is kept for the next save; a
@@ -829,6 +857,16 @@ mod tests {
         assert_eq!(q.records[0].0, "ember-relay");
         assert_eq!(q.total_stars(), 7);
         assert_eq!(q.song_stars("glasswork"), 4);
+    }
+
+    #[test]
+    fn daily_round_trips() {
+        let mut p = Profile::default();
+        for modifier in Modifier::ALL {
+            p.daily = Some(Daily { day: 20_805, song: "glasswork".into(), modifier, done: modifier == Modifier::Fade, streak: 7 });
+            assert_eq!(Profile::parse(&p.to_text()).unwrap(), p);
+        }
+        assert!(Profile::parse("pulsefire-profile 1\ndaily x glasswork 0 0 1\n").is_err());
     }
 
     #[test]

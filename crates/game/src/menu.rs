@@ -19,6 +19,7 @@ use pulsefire_core::chart::{Difficulty, Hand};
 use pulsefire_core::geom::{Ray, Vec3};
 use pulsefire_core::score::Grade;
 
+pub mod daily;
 pub mod tour;
 pub use tour::TourRun;
 
@@ -87,6 +88,8 @@ pub enum Act {
     Page(u8),
     /// Title: open the tour screen.
     Tour,
+    /// Title: song select on the day's song and modifier.
+    Daily,
     PrevTour,
     NextTour,
     StartTour,
@@ -833,7 +836,7 @@ impl FrontEnd {
 
     /// Host: the song ended (cleared or failed). Records it and shows results.
     pub fn song_finished(&mut self, r: RunResult, cmds: &mut Vec<Command>) {
-        let prog = if self.songs[r.song].tutorial {
+        let mut prog = if self.songs[r.song].tutorial {
             // The tutorial's result is its final lesson over the practice
             // track: show it, but it sets no record, stars or unlocks
             // (GAME_DESIGN §7). Reaching the end completes the tutorial,
@@ -847,6 +850,7 @@ impl FrontEnd {
             progress::record_result(&mut self.profile, &self.songs, &r)
         };
         self.tour_song_finished(&r);
+        prog.daily = self.daily_song_finished(&r);
         self.result = Some((r, prog));
         self.results_t0 = self.t;
         self.grade_land = None;
@@ -1400,6 +1404,7 @@ impl FrontEnd {
                 self.select_tour(self.tour);
                 self.go(Screen::Tour, cmds);
             }
+            Act::Daily => self.open_daily(cmds),
             Act::PrevTour => self.step_tour(tour::tours(&self.songs).len() - 1, cmds),
             Act::NextTour => self.step_tour(1, cmds),
             Act::StartTour => self.start_tour(cmds),
@@ -1438,7 +1443,7 @@ impl FrontEnd {
         let offer = |first: bool| if first && !self.profile.tutorial_done { ButtonLook::Selected } else { ButtonLook::Normal };
         if self.calibration_enabled {
             l.row_button(Act::Play, Rect::new(0.0, 0.075, 0.62, 0.11), Icon::Play, "PLAY", true, ButtonLook::Primary);
-            l.row_button(Act::Tour, Rect::new(0.0, -0.04, 0.62, 0.09), Icon::Tour, "TOUR", true, ButtonLook::Normal);
+            self.daily_title(&mut l, Rect::new(0.0, -0.04, 0.62, 0.09));
             l.row_button(Act::Tutorial, Rect::new(0.0, -0.14, 0.62, 0.09), Icon::Target, tut, has_tut, offer(self.profile.calibrated));
             // Uncalibrated players (or a new audio output) see the entry highlighted.
             let look = if self.profile.calibrated && !self.route_prompt { ButtonLook::Normal } else { ButtonLook::Selected };
@@ -1449,7 +1454,7 @@ impl FrontEnd {
             l.row_button(Act::Settings, Rect::new(0.0, -0.34, 0.62, 0.09), Icon::Gear, "SETTINGS", true, ButtonLook::Normal);
         } else {
             l.row_button(Act::Play, Rect::new(0.0, 0.07, 0.62, 0.12), Icon::Play, "PLAY", true, ButtonLook::Primary);
-            l.row_button(Act::Tour, Rect::new(0.0, -0.06, 0.62, 0.1), Icon::Tour, "TOUR", true, ButtonLook::Normal);
+            self.daily_title(&mut l, Rect::new(0.0, -0.06, 0.62, 0.1));
             l.row_button(Act::Tutorial, Rect::new(0.0, -0.18, 0.62, 0.1), Icon::Target, tut, has_tut, offer(true));
             l.row_button(Act::Settings, Rect::new(0.0, -0.30, 0.62, 0.1), Icon::Gear, "SETTINGS", true, ButtonLook::Normal);
         }
@@ -1468,6 +1473,7 @@ impl FrontEnd {
         let s = &self.songs[self.song];
         let unlocked = progress::song_unlocked(p, s);
         l.label(format!("{} / {}", self.song + 1, self.songs.len()), 0.0, 0.47, ui::SMALL_PX, Align::Centre, ui::DIM);
+        self.daily_mark(&mut l);
         l.label(format!("* {}", p.total_stars()), 0.76, 0.47, ui::SMALL_PX, Align::Right, ui::GOLD);
         // Carousel: the neighbouring songs as narrow cards either side, each
         // with its accent swatch over the arrow and its stars (or a lock with
@@ -1764,6 +1770,9 @@ impl FrontEnd {
         }
         if let Some(m) = prog.medal {
             news.push(format!("+ MEDAL {}", modifier_look(m).1));
+        }
+        if let Some(n) = prog.daily {
+            news.push(format!("+ DAILY X{n}"));
         }
         for &i in &prog.songs_unlocked {
             news.push(format!("+ {}", self.songs[i].title.to_uppercase()));
@@ -3634,5 +3643,78 @@ mod tests {
         assert_eq!(d.fe.pose().centre, c0, "small turns keep the panel still");
         d.fe.update(1.1, HEAD, 1.5, &MenuInput::default(), &mut d.cmds);
         assert!((d.fe.pose().yaw - 1.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn the_daily_pick_is_stable_for_the_day_and_never_repeats_the_song() {
+        let mut d = Driver::new();
+        assert!(d.fe.layout().find(Act::Daily).is_none(), "no clock, no DAILY");
+        d.fe.set_day(0);
+        assert!(d.fe.profile.daily.is_none());
+        // Everything unlocked: three stars on each difficulty of song 1 is 9, enough here.
+        let mut d = tour_driver();
+        let (mut songs_seen, mut mods) = (std::collections::HashSet::new(), std::collections::HashSet::new());
+        let mut last = String::new();
+        for day in 20_000..20_060 {
+            d.fe.set_day(day);
+            let pick = d.fe.profile.daily.clone().unwrap();
+            assert_ne!(pick.song, last, "day {day}");
+            d.fe.set_day(day);
+            d.fe.set_day(day - 1);
+            assert_eq!(d.fe.profile.daily, Some(pick.clone()), "same day, or one back");
+            songs_seen.insert(pick.song.clone());
+            mods.insert(pick.modifier.medal_bit());
+            last = pick.song;
+        }
+        assert_eq!((songs_seen.len(), mods.len()), (4, 4), "every unlocked song and modifier comes up");
+        // A clock set far ahead and then corrected starts over.
+        d.fe.set_day(20_000);
+        assert_eq!(d.fe.profile.daily.as_ref().map(|x| x.day), Some(20_000));
+    }
+
+    #[test]
+    fn daily_opens_its_run_and_a_plain_clear_extends_the_streak_once() {
+        let mut d = Driver::new();
+        let day = (20_000..).find(|&n| {
+            d.fe.profile.daily = None;
+            d.fe.set_day(n);
+            d.fe.profile.daily.as_ref().unwrap().modifier == Modifier::OneLife
+        });
+        let day = day.unwrap();
+        d.frame(MenuInput::default());
+        assert_no_collisions(d.fe.layout(), "title with daily");
+        d.fe.no_fail = true;
+        d.fe.speed_pct = 75;
+        d.click(Act::Daily);
+        assert_eq!(d.fe.screen(), Screen::SongSelect);
+        let pick = d.fe.profile.daily.clone().unwrap();
+        assert_eq!((d.fe.songs[d.fe.song].id, d.fe.modifier, d.fe.no_fail, d.fe.speed_pct), (pick.song.as_str(), Modifier::OneLife, false, 100));
+        assert_no_collisions(d.fe.layout(), "daily song select");
+        let song = d.fe.song;
+        let good = RunResult { modifier: Modifier::OneLife, ..run(song, Difficulty::Easy, Grade::B, 8_000, false) };
+        let finish = |d: &mut Driver, r: RunResult| {
+            d.fe.song_finished(r, &mut Vec::new());
+            d.fe.result().unwrap().1.daily
+        };
+        // Wrong modifier, No-Fail, assist, slowed, failed: none count.
+        for r in [
+            RunResult { modifier: Modifier::None, ..good.clone() },
+            RunResult { no_fail: true, ..good.clone() },
+            RunResult { assist: true, ..good.clone() },
+            RunResult { speed_pct: 90, ..good.clone() },
+            RunResult { grade: Grade::F, ..good.clone() },
+        ] {
+            assert_eq!(finish(&mut d, r), None);
+        }
+        assert_eq!(finish(&mut d, good.clone()), Some(1));
+        assert_no_collisions(&d.fe.results_layout(), "daily results");
+        assert_eq!(finish(&mut d, good), None, "once a day");
+        // The next day keeps the streak until it is missed.
+        d.fe.set_day(day + 1);
+        let x = d.fe.profile.daily.clone().unwrap();
+        assert_eq!((x.done, x.streak), (false, 1));
+        assert_no_collisions(&d.fe.title_layout(), "title with a streak");
+        d.fe.set_day(day + 2);
+        assert_eq!(d.fe.profile.daily.as_ref().unwrap().streak, 0);
     }
 }

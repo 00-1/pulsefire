@@ -240,6 +240,8 @@ pub struct Progress {
     pub pure_unlocked: bool,
     /// First clear of this chart with this modifier.
     pub medal: Option<Modifier>,
+    /// The run completed the day's DAILY: the streak, this day included.
+    pub daily: Option<u32>,
 }
 
 /// Folds a run into the profile and reports new stars and unlocks.
@@ -323,6 +325,7 @@ pub fn record_result(p: &mut Profile, songs: &[SongInfo], r: &RunResult) -> Prog
         }
     }
     Progress {
+        daily: None,
         new_best,
         stars_gained: after - before_stars,
         songs_unlocked,

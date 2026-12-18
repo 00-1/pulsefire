@@ -293,6 +293,17 @@ TOUR on the title plays a fixed set of songs back to back on one difficulty (`ga
 * The best per tour and difficulty ranks by songs cleared, then by total score (points from a failed song count). It is stored after every song. An assisted run is marked AA and never replaces a plain one.
 * The tour screen shows songs, stars and bests; after a tour it shows each song's grade and score with the total.
 
+### Daily
+
+DAILY on the title (beside TOUR) opens song select on the day's song with the day's modifier chosen (`game/src/menu/daily.rs`).
+
+* The pick is made once per local day from the songs unlocked then: never the same song two days running, and the modifier may be none.
+* A clear of that song with that modifier on any difficulty completes the day: full tempo, no No-Fail, no aim assist. It can be retried freely.
+* Completed days in a row make a streak, shown beside the button (gold with a tick once today is done). Missing a day resets it.
+* A calendar mark by the song counter is lit while the chosen settings would count, gold once done.
+* Moving the clock back one day changes nothing; further back starts a new streak. An unknown clock hides the button.
+* Profile line: `daily <day> <song> <modifier bit> <done> <streak>`.
+
 ### Saving
 
 `profile.json` lives in the app's internal storage. It is versioned with a `schema` field and written atomically (write to a temp file, fsync, rename), only on the results screen and on settings exit. It holds:

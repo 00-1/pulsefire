@@ -160,6 +160,9 @@ pub struct SimHost {
 }
 
 impl Host for SimHost {
+    fn day(&self) -> u32 {
+        20_805
+    }
     fn post(&mut self, req: Request) -> u32 {
         self.transport.post(req)
     }

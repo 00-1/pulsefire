@@ -169,6 +169,10 @@ pub trait Host {
     fn post(&mut self, req: Request) -> u32;
     fn cue(&mut self, cue: Cue);
     /// The profile and its best-run recordings share one persistence policy.
+    /// Local days since 1970, for DAILY (0 = unknown).
+    fn day(&self) -> u32 {
+        0
+    }
     fn saves_allowed(&self) -> bool {
         true
     }
@@ -858,6 +862,9 @@ impl App {
     pub fn frame(&mut self, input: &Input, host: &mut dyn Host, scene: &mut Scene) {
         self.t = input.t;
         self.bank.poll();
+        if self.fe.screen() == Screen::Title {
+            self.fe.set_day(host.day());
+        }
         self.start_target_frame(input);
         self.start_when_ready(host, input.head);
         self.poll_replay_load(host, input.head);

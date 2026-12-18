@@ -86,8 +86,24 @@ fn main() {
         let stats = Difficulty::ALL.map(|d| ChartStats::of(&song.chart(d)));
         s.fe.set_chart_stats(i, stats);
     }
+    s.fe.set_day(20_805);
     s.frame(MenuInput::default());
     s.shot("01-title", Some(Act::Play));
+    // DAILY: its song select, then the title a day later with a streak.
+    s.click(Act::Daily);
+    s.shot("22-daily-select", None);
+    s.click(Act::Back);
+    if let Some(d) = &mut s.fe.profile.daily {
+        (d.done, d.streak) = (true, 12);
+    }
+    s.click(Act::Settings);
+    s.click(Act::Back);
+    s.shot("23-title-daily-done", None);
+    s.click(Act::Daily);
+    while s.fe.chosen_modifier() != pulsefire_core::modifier::Modifier::None {
+        s.click(Act::Mods);
+    }
+    s.click(Act::Back);
     s.click(Act::Play);
     s.shot("02-song-select", Some(Act::Start));
     s.click(Act::NextSong);
