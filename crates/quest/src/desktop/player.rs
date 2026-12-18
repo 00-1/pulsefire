@@ -79,6 +79,8 @@ struct Mark {
 #[derive(Clone, Default)]
 pub struct Observed {
     screen: Option<Screen>,
+    // Slot, tutorial completion and wrist correction on the title screen.
+    profile: (usize, bool, i32),
     clock: Option<Anchor>,
     running: bool,
     marks: Vec<Mark>,
@@ -108,6 +110,7 @@ impl Observed {
         let root = |p: Vec3| space.to_root([p.x, p.y, p.z]);
         let mut o = Observed { screen: Some(app.screen()), clock: clock.map(|c| c.0), space: (space.pos, space.yaw), ..Default::default() };
         let fe = &app.fe;
+        o.profile = (fe.player(), fe.profile.tutorial_done, fe.profile.settings.get(pulsefire_game::Key::AimAngle));
         o.song = fe.songs[fe.selected_song()].id.to_string();
         o.grade = fe.result().map(|(r, _)| r.grade);
         o.start_target = app.start_target().map(|p| space.to_root(p));
@@ -527,8 +530,29 @@ impl Player {
         Tally { hits: ms.len(), misses: now.missed - before.missed, median_ms: ms.get(ms.len() / 2).copied().unwrap_or(0.0) }
     }
 
+    /// Hand the controllers to a new player, then back to the returning one.
+    fn change_players(&mut self) -> Result<(), String> {
+        for (step, slot) in [0, 1, 0].into_iter().enumerate() {
+            if step > 0 {
+                self.press(Screen::Title, Act::Players)?;
+                self.press(Screen::Players, Act::Player(slot as u8))?;
+            }
+            let seen = self.reach(Screen::Title)?.profile;
+            let tilt = if slot == 0 { AIM_ANGLE_DEG } else { 0.0 };
+            let expected = (slot, slot == 0, tilt as i32);
+            if seen != expected {
+                return Err(format!("player (slot, tutorial, aim): expected {expected:?}, saw {seen:?}"));
+            }
+            // The next menu press must work with this player's wrist angle.
+            self.tilt = tilt;
+            log::info!("xr_desktop: player {} ready, aim {tilt}", slot + 1);
+        }
+        Ok(())
+    }
+
     /// Title to song, the menu button, the system taking focus, and out.
     pub fn session(&mut self, diff: Difficulty) -> Result<Report, String> {
+        self.change_players()?;
         self.press(Screen::Title, Act::Play)?;
         self.press(Screen::SongSelect, Act::Diff(diff))?;
         self.face(HEAD_YAW_DEG);
