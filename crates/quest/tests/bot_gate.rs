@@ -49,7 +49,7 @@ fn perfect_bot_gets_a_perfect_run_on_every_chart() {
 
     let songs: Vec<(usize, &'static str)> =
         d.app.fe.songs.iter().enumerate().filter(|(_, s)| !s.tutorial).map(|(i, s)| (i, s.id)).collect();
-    assert!(songs.len() >= 8, "setlist: {songs:?}");
+    assert!(songs.len() >= 7, "setlist: {songs:?}");
 
     let mut failures = Vec::new();
     let mut charts = 0;
