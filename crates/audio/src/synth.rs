@@ -448,7 +448,8 @@ pub(crate) fn svf_lp(st: &mut [f32; 2], x: f32, fc: f32, q: f32, dt: f32) -> f32
 }
 /// Six detuned squares of a cymbal machine `t` seconds in, -1..=1.
 #[inline]
-fn metal(t: f32, var: f32) -> f32 {
+fn metal(t: f32, var: f32, pitch: f32) -> f32 {
+    let t = t * pitch;
     const HZ: [f32; 6] = [421.0, 623.1, 757.8, 1073.5, 1107.2, 1641.9];
     let sum: f32 = HZ.iter().enumerate().map(|(i, hz)| if (t * hz + var * i as f32).fract() < 0.5 { 1.0 } else { -1.0 }).sum();
     sum / HZ.len() as f32
@@ -647,7 +648,7 @@ impl Voice {
             }
             Patch::Instr(Instr::Snare) => {
                 let k = self.kit;
-                let tone = sine(adv(&mut self.ph[0], k.snare_hz, dt)) * decay(t, 0.05) * k.snare_tone;
+                let tone = sine(adv(&mut self.ph[0], k.snare_hz, dt)) * decay(t, k.snare_fall) * k.snare_tone;
                 let n = self.noise.next();
                 let low = onepole(&mut self.lp, n, k.snare_band[0], dt);
                 let band = onepole(&mut self.lp2, n - low, k.snare_band[1], dt);
@@ -657,13 +658,15 @@ impl Voice {
                 // Ringing squares and noise, keeping only the top.
                 // `var` gives each stroke its own length.
                 let open = matches!(self.patch, Patch::Instr(Instr::OpenHat));
-                let x = self.noise.next() * 0.6 + metal(t, self.var) * 0.9;
-                let a = 1.0 - (-TAU * self.kit.hat_hz * dt).exp();
+                let k = self.kit;
+                let x = self.noise.next() * 1.5 * (1.0 - k.hat_metal) + metal(t, self.var, k.hat_pitch) * 1.5 * k.hat_metal;
+                let a = 1.0 - (-TAU * k.hat_hz * dt).exp();
                 self.lp += (x - self.lp) * a;
                 let y = x - self.lp;
                 self.lp2 += (y - self.lp2) * a;
                 let tau = if open { 0.14 } else { 0.022 + 0.012 * self.var };
-                (y - self.lp2) * decay(t, tau * self.kit.hat_len) * v * 0.5 * self.kit.gain[2]
+                self.svf[0] += (y - self.lp2 - self.svf[0]) * (1.0 - (-TAU * k.hat_top * dt).exp());
+                self.svf[0] * decay(t, tau * k.hat_len) * v * 0.5 * k.gain[2]
             }
             Patch::Instr(Instr::Bass) => {
                 let f = self.current_freq();

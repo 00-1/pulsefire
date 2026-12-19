@@ -276,7 +276,7 @@ const LEVEL_TOLERANCE_LU: f64 = 0.5;
 /// Least a song's last drop rises over its first.
 const LAST_DROP_LU: f64 = 0.7;
 /// Least a song's first drop rises over the verses.
-const FIRST_DROP_LU: f64 = 0.5;
+const FIRST_DROP_LU: f64 = 2.0;
 
 /// Appends the report; returns one message per song whose trimmed level is
 /// off target (the caller fails the run after writing the report).
