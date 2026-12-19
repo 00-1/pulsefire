@@ -80,7 +80,9 @@ impl MeshSet {
         ] {
             let first = vertices.len() as u32;
             for t in tris {
-                let n = face_normal(t);
+                // Signed zero from the cross product would split identical
+                // ring vertices in the bitwise weld. Keep both face directions.
+                let n = face_normal(t).map(|x| if x == 0.0 { 0.0 } else { x });
                 vertices.extend(t.iter().map(|&pos| Vertex { pos, nrm: n }));
             }
             ranges[id as usize] = (first, vertices.len() as u32 - first);
@@ -268,6 +270,7 @@ mod tests {
             used.len()
         };
         assert_eq!((of(MeshId::Tile), of(MeshId::Cube)), (4, 24));
+        assert!(of(MeshId::Ring) <= 2 * 33 * 2, "two rims per side, including the seam");
     }
 
     #[test]
