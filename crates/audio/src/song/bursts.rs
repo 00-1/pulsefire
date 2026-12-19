@@ -13,16 +13,27 @@ fn distance_sq((x, y): (i32, i32), (u, v): (i32, i32)) -> i32 {
     (x - u).pow(2) + (y - v).pow(2)
 }
 
+/// Whose the note is: its colour's hand, else the hand on its side. `true`
+/// for the left, nothing for a neutral one in the middle.
+fn left_side(n: &Note) -> Option<bool> {
+    match n.kind {
+        NoteKind::Left => Some(true),
+        NoteKind::Right => Some(false),
+        _ if n.col == 3 => None,
+        _ => Some(n.col < 3),
+    }
+}
+
 pub(super) fn steer(mut notes: &mut [Note]) {
     while let Some((head, following)) = notes.split_first_mut() {
         notes = following;
-        let Shape::Burst { n, step, .. } = head.shape else { continue };
-        let left = head.col < 3;
+        let Shape::Burst { n, step, dir } = head.shape else { continue };
+        let Some(left) = left_side(head) else { continue };
         let end = head.end_tick();
         let next = notes.iter().take_while(|a| a.tick <= end + 2 * BEAT).find_map(|a| match a.shape {
             _ if a.kind == NoteKind::Mine => None,
             Shape::Twin { col2, row2 } if !left => Some(cell(col2, row2)),
-            _ if (a.col < 3) == left => Some(cell(a.col, a.row)),
+            _ if left_side(a) == Some(left) => Some(cell(a.col, a.row)),
             _ => None,
         });
         let Some(goal) = next else { continue };
@@ -30,7 +41,7 @@ pub(super) fn steer(mut notes: &mut [Note]) {
         // Try the original inward sweep first. A 3-4-5 diagonal travels
         // exactly as far as the horizontal or vertical half-cell step.
         let (x, y) = cell(head.col, head.row);
-        let sign = if left { 1 } else { -1 };
+        let sign = if dir.0 > 0.0 { 1 } else { -1 };
         let dirs = [(5, 0), (4, 3), (4, -3), (-4, 3), (-4, -3), (-5, 0), (0, 5), (0, -5)];
         let limit = distance_sq((x + sign * 5 * i32::from(n), y), goal);
         // Accept a tie with a blocked original, never a longer return.
@@ -76,7 +87,11 @@ mod tests {
                 let mut answer = chart.mirrored();
                 for b in &mut answer.notes {
                     if let Shape::Burst { dir, .. } = &mut b.shape {
-                        *dir = (if b.col < 3 { 0.5 } else { -0.5 }, 0.0);
+                        // Middle heads are mirrored, not rebuilt.
+                        *dir = match b.col {
+                            3 => (dir.0, 0.0),
+                            c => (if c < 3 { 0.5 } else { -0.5 }, 0.0),
+                        };
                     }
                 }
                 steer(&mut answer.notes);
@@ -86,14 +101,15 @@ mod tests {
                     let (x, y) = b.pip_cell(0);
                     let exit = b.pip_cell(n);
                     assert!((cell_sweep_deg((x, y), exit) - 6.0 * f32::from(n)).abs() < 0.001);
-                    let old = (x + if x < 3.0 { 0.5 } else { -0.5 } * f32::from(n), y);
+                    let Some(left) = left_side(b) else { continue };
+                    let old = (x + if x <= 3.0 { 0.5 } else { -0.5 } * f32::from(n), y);
                     for a in &chart.notes[i + 1..] {
                         if a.kind == NoteKind::Mine {
                             continue;
                         }
                         let goal = match a.shape {
-                            Shape::Twin { col2, row2 } if x > 3.0 => (f32::from(col2), row2),
-                            _ if (a.col < 3) == (x < 3.0) => a.pip_cell(0),
+                            Shape::Twin { col2, row2 } if !left => (f32::from(col2), row2),
+                            _ if left_side(a) == Some(left) => a.pip_cell(0),
                             _ => continue,
                         };
                         let before = cell_sweep_deg(old, goal);
