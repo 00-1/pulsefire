@@ -199,7 +199,7 @@ mod tests {
             let want = match hits {
                 25 | 50 => Some(Gain::Combo(hits)),
                 _ if multiplier_for(hits) > paid => Some(Gain::Tier(multiplier_for(hits))),
-                _ if paid >= 2 => Some(Gain::Points(300 * paid)),
+                _ if paid >= 2 => Some(Gain::Points(450 * paid)),
                 _ => None,
             };
             assert_eq!(*g, want, "hit {hits}");

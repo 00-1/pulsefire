@@ -2,6 +2,7 @@
 
 use super::{Act, FrontEnd};
 use crate::aim::{self, HandAim};
+use crate::icon::Icon;
 use crate::practice;
 use crate::profile::{Key, HAND_COLOURS};
 use crate::progress::{self, RunResult};
@@ -9,6 +10,8 @@ use crate::ui::{self, Align, Layout, Rect};
 
 /// Centre of the strip of sections.
 pub(super) const STRIP_Y: f32 = -0.188;
+/// Small enough for "100%" beside the grade.
+const BULLSEYE_PX: f32 = 0.0055;
 pub(super) const HIST_EARLY: [f32; 3] = [0.25, 0.75, 1.0];
 pub(super) const HIST_LATE: [f32; 3] = [1.0, 0.48, 0.16];
 
@@ -17,8 +20,14 @@ impl FrontEnd {
     pub(super) fn results_plots(&self, l: &mut Layout<Act>, r: &RunResult) -> Option<String> {
         // Left hand above right, in the hand colours, left of the grade.
         let (_, left, right) = HAND_COLOURS[self.profile.settings.get(Key::HandColours) as usize];
-        for (h, (c, y)) in [(left, 0.375), (right, 0.17)].into_iter().enumerate() {
+        for (h, (c, y)) in [(left, 0.39), (right, 0.195)].into_iter().enumerate() {
             results_aim(l, &r.aim.hands[h], c, Rect::new(-0.695, y, 0.18, 0.18));
+        }
+        // Share of the hits that went through the middle, under the plots.
+        let (centred, hits) = r.bullseyes;
+        if hits > 0 && !r.assist {
+            l.icon(Icon::Target, -0.785, 0.079, BULLSEYE_PX, ui::GOLD);
+            l.label(format!("{}%", (centred * 100 + hits / 2) / hits), -0.73, 0.074, BULLSEYE_PX, Align::Left, ui::TEXT);
         }
         results_histogram(l, &r.hist, Rect::new(-0.49, -0.11, 0.42, 0.09));
         if let Some((mean, sd)) = r.timing_ms {

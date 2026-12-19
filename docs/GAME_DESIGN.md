@@ -133,6 +133,7 @@ Why these defaults:
 ## 4. Scoring, health and grades
 
 * **Points** use the multiplier before the hit. Heads and complete Twins use the table in §3. Burst pips, splitter shards and extra armour hits pay 100/70/35 for Perfect/Great/Good. Each held tick pays 20.
+* **Bullseye:** a shot that passes within 40% of the hit radius from the target's centre pays half the hit's points again (450/300/150). Heads and complete Twins only, and a Twin needs both halves. Accuracy, grade, combo and health ignore it. Aim assist gives it up. Replays from before rules 33 score without it.
 * **Combo** grows with every such hit or held tick. Only heads and complete Twins advance the multiplier. After 10, 30 and 60 of these, the next hit pays ×2, ×4 and ×8 respectively.
 * **Reset** on a miss (including a pip), broken hold, mine hit or obstacle collision. Combo returns to zero and the multiplier to ×1. Dropped ticks after a break or missed head do not reset it again.
 * **Accuracy** averages heads, Twins (once), pips, splitter shards, extra armour hits, scheduled ticks and mines hit. Perfect or held earns 100%, Great 70%, Good 35%, everything else in that list zero. Ignore strays, avoided mines and all obstacle outcomes.
@@ -598,6 +599,7 @@ The results screen shows:
 * the early/late histogram (−Good…+Good, 10 ms bins), mean and SD error, and a suggested offset nudge if |mean| > 12 ms;
 * the song as a strip of sections (as long as they are, gold from 95% accuracy, cyan from 80%, red below, dark if not reached), the weakest one underlined;
 * an aim plot per hand, in the hand's colour: where its shots passed the target they were meant for, over a disc the size of the hit volume, with a white dot at the mean (`game/src/aim.rs`; near misses up to 1.5 radii count, hands with fewer than 8 shots show none);
+* under the plots, a target icon with the share of hits that were bullseyes (not with aim assist);
 * new stars and unlocks;
 * buttons: Retry, the weakest section, Replay, Songs (the next step sits before Songs). The section button shows when a section with at least four judged parts is under 95%; it loops that section (section practice) at the run's tempo and with its modifier. Not in a tour or the tutorial.
 * one more button, the **next step** (`game/src/menu/next.rs`), also not in a tour. After a clear it is the green button that A/X presses; after a fail that is SONGS. After the tutorial it is PLAY (First launch, above), until a song has been finished. At practice tempo an A or better offers the next speed (75% → 90% → 100%) with the same modifier and No-Fail setting. From the second failed full-speed attempt on an uncleared chart, results offer 90% if the level below has two stars (for modifiers, the matching medal instead). A failure at 90% offers 75%. Neither applies to 1 LIFE. After other failures: the same song one difficulty down, or with No-Fail on Easy (none for 1 LIFE, which is meant to end early). After a run that opened a song: NEW, which goes to its card. After an A or better at full tempo without No-Fail: one difficulty up, until that one has been cleared. With a modifier, an unassisted A or better offers the next difficulty until its matching medal is won. With five buttons, Retry and Replay are icons only.
@@ -617,6 +619,7 @@ Shot clicks and judgement sounds go straight to the bounded one-shot queue. The 
 | Perfect | Target note, the twelfth above it and a bright tick, up to 120 ms | 25 ms / 0.90 | The enemy breaks into 24 voxels in its own colours, in two fans either side of the shot, which thin out in a dither order; white flash ring. Shards and ring hang for 30 ms before they fly. No word (with reduced motion, "PERFECT") |
 | Great | Target note plus a falling sine, up to 120 ms | 20 ms / 0.70 | 16 voxels, ring. No word (with reduced motion, "GREAT") |
 | Good | Falling sine plus filtered noise, up to 100 ms | 15 ms / 0.50 | 8 grey voxels, dim ring, "GOOD" |
+| Bullseye, on top of the hit | A quiet glint two octaves over the target's note (one over a high note), up to 100 ms | none | A small white ring in the middle for 80 ms, flaring while a Perfect hangs. Reduced motion leaves it out |
 | Miss (expired) | Soft low down-sweep, −10 dB, no transient | none | Target crumbles into eight grey blocks that sink 0.3 m over 200 ms, red "MISS" (not on burst pips) |
 | Stray | Dull clink, −8 dB | 8 ms / 0.20 | Tracer only |
 | Mine hit | Bitcrushed noise crunch, 150 ms | 80 ms / 1.00 | Purple voxels and shockwave, brief arena desaturation (not on reduced-motion) |

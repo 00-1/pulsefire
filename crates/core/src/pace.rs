@@ -225,7 +225,7 @@ mod tests {
         apart.inputs.sort_by_key(|e| e.frame);
         for (live, best) in [(&apart, &together), (&together, &apart)] {
             let (seen, pace) = race(&c, live, best);
-            assert_eq!(pace.best_total(), 300);
+            assert_eq!(pace.best_total(), 450, "a Perfect through both middles");
             assert!(!seen.is_empty() && seen.iter().all(|&delta| delta == 0), "pace flickered by {:?}", seen.iter().find(|&&d| d != 0));
         }
     }
@@ -280,7 +280,7 @@ mod tests {
         let best = PaceLine::of(&run(&c, |i| i != 3, 0), &c).unwrap();
         let mut pace = Pace::new(best.clone()).join(10_000, 5_000);
         assert_eq!(pace.delta(), None, "nothing to show before the first target");
-        let hit = Outcome { note_id: Some(9), judgement: Judgement::Perfect, error: 100, hand: None, frame: 200_100, target_frame: 200_000, pos: Vec3::ZERO, part: Part::Note };
+        let hit = Outcome { note_id: Some(9), judgement: Judgement::Perfect, error: 100, hand: None, frame: 200_100, target_frame: 200_000, pos: Vec3::ZERO, part: Part::Note, bullseye: false };
         pace.scored(&hit, 300);
         pace.advance(200_000);
         assert!(pace.delta().unwrap() > 0);

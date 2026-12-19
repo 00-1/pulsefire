@@ -91,7 +91,7 @@ mod tests {
 
     fn outcome(p: &Play, part: Part, judgement: Judgement, frame: i64) -> Outcome {
         let tg = p.judge.targets()[0];
-        Outcome { note_id: Some(tg.id), judgement, error: 0, hand: Some(Hand::Right), frame, target_frame: tg.frame, pos: p.judge.position(&tg, tg.frame), part }
+        Outcome { note_id: Some(tg.id), judgement, error: 0, hand: Some(Hand::Right), frame, target_frame: tg.frame, pos: p.judge.position(&tg, tg.frame), part, bullseye: false }
     }
 
     /// The grey joints drawn `secs` after the break.

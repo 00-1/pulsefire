@@ -207,6 +207,10 @@ const SIDE_MARK: f32 = 1.55;
 const MAX_PARTICLES: usize = 512;
 /// A Perfect's shards and ring hang this long before they move.
 const HIT_STOP_SECS: f32 = 0.03;
+/// The small white ring in the middle of a bullseye: size in hit radii.
+const BULLSEYE_SPARK: f32 = 0.7;
+const BULLSEYE_SECS: f32 = 0.08;
+const BULLSEYE_COLOUR: [f32; 3] = [0.8, 0.8, 0.78];
 /// GAME_DESIGN §8: Perfect 24 voxels, Great 16, Good 8 (burst 1, 2/3, 1/3).
 const PARTICLES_PER_HIT: usize = 24;
 /// GAME_DESIGN §2/§9: in a target's last 0.5 s its timing ring contracts
@@ -1515,6 +1519,11 @@ impl Play {
                 _ => variant,
             };
             cues.push(Cue::Sfx(SfxCmd { sfx, pan, gain, variant }));
+        }
+        if o.bullseye {
+            // A glint on the hit, and a spark that flares while a Perfect's pieces still hang.
+            cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Bullseye, pan, gain: 0.7, variant: tuned }));
+            self.push_fx(Fx { kind: FxKind::Shock { radius: self.judge.radius * BULLSEYE_SPARK, secs: BULLSEYE_SECS }, pos: twin.unwrap_or(p), t0: t, colour: BULLSEYE_COLOUR });
         }
         if let (Some(h), true) = (o.hand, burst > 0.0) {
             // GAME_DESIGN §8 haptic table (scaled by the strength setting in the app).
@@ -3024,7 +3033,7 @@ mod tests {
         let edge = p.judge.windows.good;
         let gap = i64::from(RATE) * 150 / 1000;
         let mut hit = |hand, frame, error, judgement, part| {
-            let o = Outcome { note_id: None, judgement, error, hand: Some(hand), frame, target_frame: frame - error, pos: p.judge.arena.head, part };
+            let o = Outcome { note_id: None, judgement, error, hand: Some(hand), frame, target_frame: frame - error, pos: p.judge.arena.head, part, bullseye: false };
             let mut cues = Vec::new();
             p.feedback(&o, 1.0, &mut cues);
             let Cue::Haptic { amplitude, ms, .. } = *cues.last().unwrap() else { panic!() };
@@ -3071,7 +3080,7 @@ mod tests {
     fn perfect_impact_builds_with_each_multiplier_tier() {
         let mut p = play();
         let pos = Vec3 { x: 0.0, y: 1.6, z: -7.0 };
-        let o = Outcome { note_id: Some(3), judgement: Judgement::Perfect, error: 0, hand: Some(Hand::Right), frame: 0, target_frame: 0, pos, part: Part::Note };
+        let o = Outcome { note_id: Some(3), judgement: Judgement::Perfect, error: 0, hand: Some(Hand::Right), frame: 0, target_frame: 0, pos, part: Part::Note, bullseye: false };
         let mut previous = (0.0, 0.0);
         for (streak, shards) in [(0, 24), (10, 30), (30, 36), (60, 42)] {
             p.score.streak = streak;
@@ -3094,7 +3103,7 @@ mod tests {
             let mut p = play();
             let mut cues = Vec::new();
             let pos = Vec3 { x: 0.0, y: 1.6, z: -7.0 };
-            let o = Outcome { note_id: Some(3), judgement, error: 0, hand: Some(Hand::Right), frame: 0, target_frame: 0, pos, part: Part::Note };
+            let o = Outcome { note_id: Some(3), judgement, error: 0, hand: Some(Hand::Right), frame: 0, target_frame: 0, pos, part: Part::Note, bullseye: false };
             p.feedback(&o, 1.0, &mut cues);
             assert_eq!(p.particles.len(), shards, "{judgement:?}");
             let ring = p.fx.iter().find_map(|x| match x.kind {
@@ -3390,7 +3399,7 @@ mod tests {
         p.last_shot[0] = f64::MIN;
         assert!(fired == draw(&p));
 
-        let mine = Outcome { note_id: None, judgement: Judgement::MineHit, error: 0, hand: Some(Hand::Left), frame, target_frame: frame, pos: p.judge.arena.head, part: Part::Note };
+        let mine = Outcome { note_id: None, judgement: Judgement::MineHit, error: 0, hand: Some(Hand::Left), frame, target_frame: frame, pos: p.judge.arena.head, part: Part::Note, bullseye: false };
         p.feedback(&mine, 1.1, &mut cues);
         assert!(p.particles.is_empty());
         assert!(p.fx.iter().any(|f| matches!(f.kind, FxKind::Mark(Judgement::MineHit))));
@@ -3943,7 +3952,7 @@ mod tests {
     fn felt(chart: &str, part: Part, judgement: Judgement) -> (usize, Vec<(Sfx, f32)>, [f32; 2]) {
         let mut p = Play::new(&Chart::parse(chart).unwrap(), RATE, [0.0, 1.6, 0.0]);
         let tg = p.judge.targets()[0];
-        let o = Outcome { note_id: Some(tg.id), judgement, error: 0, hand: Some(Hand::Right), frame: tg.frame, target_frame: tg.frame, pos: p.judge.position(&tg, tg.frame), part };
+        let o = Outcome { note_id: Some(tg.id), judgement, error: 0, hand: Some(Hand::Right), frame: tg.frame, target_frame: tg.frame, pos: p.judge.position(&tg, tg.frame), part, bullseye: false };
         let mut cues = Vec::new();
         p.feedback(&o, 1.0, &mut cues);
         let mut buzz = [0.0f32; 2];
@@ -4070,7 +4079,7 @@ mod tests {
         let pitch = notes.at(tg.frame).unwrap();
         p.tune(&notes);
         let mut sound = |part, judgement, id| {
-            let o = Outcome { note_id: Some(id), judgement, error: 0, hand: Some(Hand::Right), frame: tg.frame, target_frame: tg.frame, pos: p.judge.position(&tg, tg.frame), part };
+            let o = Outcome { note_id: Some(id), judgement, error: 0, hand: Some(Hand::Right), frame: tg.frame, target_frame: tg.frame, pos: p.judge.position(&tg, tg.frame), part, bullseye: false };
             let mut cues = Vec::new();
             p.feedback(&o, 1.0, &mut cues);
             cues.into_iter().find_map(|c| if let Cue::Sfx(s) = c { Some(s.variant) } else { None }).unwrap()
@@ -4089,7 +4098,7 @@ mod tests {
         let (id, ticks) = (h.id, h.ticks.clone());
         for (k, late, ms, progress) in [(1, 0, 96, 0), (3, 170, 60, 255), (3, 245, 8, 255)] {
             let frame = ticks[k as usize - 1];
-            let o = Outcome { note_id: Some(id), judgement: Judgement::Perfect, error: 0, hand: Some(Hand::Right), frame, target_frame: frame, pos: p.judge.position(&p.judge.targets()[0], frame), part: Part::Tick(k) };
+            let o = Outcome { note_id: Some(id), judgement: Judgement::Perfect, error: 0, hand: Some(Hand::Right), frame, target_frame: frame, pos: p.judge.position(&p.judge.targets()[0], frame), part: Part::Tick(k), bullseye: false };
             let mut cues = Vec::new();
             p.feedback_at(&o, frame + late * i64::from(RATE) / 1000, 1.0, &mut cues);
             assert_eq!(cues[1], Cue::Hold { hand: 1, amplitude: 0.35, ms, progress });
@@ -4922,7 +4931,7 @@ mod tests {
             p.build_scene(tg.frame, 2.0 + age, 0.0, &[HandPose::default(); 2], &mut sc);
             sc.lists[MeshId::Shock as usize].len()
         };
-        assert_eq!(rings(0.05, false), 2);
+        assert_eq!(rings(0.05, false), 3, "its own, the rim and the bullseye's spark");
         assert_eq!(rings(0.05, true), 0);
         assert_eq!(rings(0.25, false), 1);
         assert_eq!(rings(0.36, false), 0);

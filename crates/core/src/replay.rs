@@ -1135,7 +1135,9 @@ mod tests {
     fn v4_files_resolve_their_rules_from_the_saved_score() {
         let (c, rec) = pip_fixture();
         let b = rec.to_bytes();
-        let (s2, _) = rec.play_back(&c).unwrap();
+        let mut r2 = rec.clone();
+        r2.header.rules = 2;
+        let (s2, _) = r2.play_back(&c).unwrap();
         let mut r1 = rec.clone();
         r1.header.rules = 1;
         let (s1, _) = r1.play_back(&c).unwrap();
