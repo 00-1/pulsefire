@@ -2282,6 +2282,16 @@ impl FrontEnd {
 
     // ---- Rendering -----------------------------------------------------
 
+    // Same two marks in the demo and the exercise. The small square
+    // is the stimulus alone: even an early tap cannot mask its onset.
+    fn calibration_marks(&self, out: &mut Vec<Quad>, y: f32, side: f32, square: [f32; 3], tap: bool) {
+        let pip = if tap { ui::GOLD } else { [0.15, 0.15, 0.18] };
+        for (x, side, c) in [(0.0, side, square), (0.16, 0.035, pip)] {
+            let p = self.pose.to_world(pulsefire_core::geom::v3(x, y, 0.012));
+            out.push(Quad { pos: [p.x, p.y, p.z], size: [side, side, 0.004], rot: self.pose.quat(), colour: [c[0], c[1], c[2], 1.0] });
+        }
+    }
+
     /// Appends the current menu's boxes (nothing while playing).
     pub fn build(&self, out: &mut Vec<Quad>) {
         self.build_in(&ui::Rim::default(), out);
@@ -2311,34 +2321,38 @@ impl FrontEnd {
             if self.audio_off() {
                 return;
             }
+            let calm_square = |lit: bool| if lit { [0.65; 3] } else { [0.06, 0.07, 0.10] };
             if let Step::Intro(stim) = &c.step {
                 // Demonstration on the 100 BPM tap tempo: the square lights,
                 // then a trigger blink (the player's part) just after it.
                 let beat = 60.0 / f64::from(pulsefire_core::calibration::TAP_BPM);
                 let ph = (self.t % beat) / beat;
-                let lit = (1.0 - ph / 0.25).max(0.0) as f32;
-                let base = if *stim == Stimulus::Click { ui::ACCENT } else { [1.0, 1.0, 1.0] };
-                let colour = [0.06 + (base[0] - 0.06) * lit, 0.07 + (base[1] - 0.07) * lit, 0.10 + (base[2] - 0.10) * lit, 1.0];
-                let p = self.pose.to_world(pulsefire_core::geom::v3(0.0, INTRO_SQUARE_Y, 0.012));
-                out.push(Quad { pos: [p.x, p.y, p.z], size: [0.12, 0.12, 0.004], rot: self.pose.quat(), colour });
-                // Trigger pip right of the frame blinks 40-140 ms after the beat.
                 let on = (0.04..0.14).contains(&(ph * beat));
-                let pc = if on { ui::GOLD } else { [0.15, 0.15, 0.18] };
-                let q = self.pose.to_world(pulsefire_core::geom::v3(0.16, INTRO_SQUARE_Y, 0.012));
-                out.push(Quad { pos: [q.x, q.y, q.z], size: [0.035, 0.035, 0.004], rot: self.pose.quat(), colour: [pc[0], pc[1], pc[2], 1.0] });
+                if calm {
+                    self.calibration_marks(out, INTRO_SQUARE_Y, 0.06, calm_square(ph * beat < calib::FLASH_SECS), on);
+                } else {
+                    let lit = (1.0 - ph / 0.25).max(0.0) as f32;
+                    let base = if *stim == Stimulus::Click { ui::ACCENT } else { [1.0, 1.0, 1.0] };
+                    let colour = [0.06 + (base[0] - 0.06) * lit, 0.07 + (base[1] - 0.07) * lit, 0.10 + (base[2] - 0.10) * lit];
+                    self.calibration_marks(out, INTRO_SQUARE_Y, 0.12, colour, on);
+                }
             }
             if let Step::Running(sess) = &c.step {
                 let blink = (self.t - c.last_tap_t) < 0.08;
                 let lit = c.flash_lit();
-                let colour = if lit {
-                    [1.0, 1.0, 1.0]
-                } else if blink {
-                    ui::ACCENT
+                if calm {
+                    self.calibration_marks(out, 0.05, 0.06, calm_square(lit), blink);
                 } else {
-                    [0.06, 0.07, 0.10]
-                };
-                let p = self.pose.to_world(pulsefire_core::geom::v3(0.0, 0.05, 0.012));
-                out.push(Quad { pos: [p.x, p.y, p.z], size: [0.2, 0.2, 0.004], rot: self.pose.quat(), colour: [colour[0], colour[1], colour[2], 1.0] });
+                    let colour = if lit {
+                        [1.0, 1.0, 1.0]
+                    } else if blink {
+                        ui::ACCENT
+                    } else {
+                        [0.06, 0.07, 0.10]
+                    };
+                    let p = self.pose.to_world(pulsefire_core::geom::v3(0.0, 0.05, 0.012));
+                    out.push(Quad { pos: [p.x, p.y, p.z], size: [0.2, 0.2, 0.004], rot: self.pose.quat(), colour: [colour[0], colour[1], colour[2], 1.0] });
+                }
                 let (i, n) = c.progress().unwrap_or((0, sess.stimuli().count()));
                 let text = if i == 0 { "GET READY".to_string() } else { format!("{i} / {n}   TAPS {}", c.taps) };
                 let lab = Label { text, x: 0.0, y: -0.15, px: ui::BODY_PX, align: Align::Centre, colour: ui::TEXT, scale: 1.0 };
@@ -2360,6 +2374,7 @@ mod tests {
     use super::*;
     use crate::aim;
 
+    mod calm;
     mod grade;
     mod practice_reset;
     mod replay;
