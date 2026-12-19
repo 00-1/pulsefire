@@ -3,7 +3,7 @@
 //! autoplay hands take them; twins and mines are left out, and a burst is
 //! its head.
 
-use crate::song::Song;
+use crate::song::{Section, Song};
 use pulsefire_core::chart::{Chart, Note, NoteKind, Shape};
 use pulsefire_core::tempo::PPQ;
 use std::collections::HashMap;
@@ -145,6 +145,30 @@ pub fn row(song: &Song, c: &Chart) -> String {
         f.speed,
         f.left * 100.0
     )
+}
+
+/// Title and head of the section table, for [`section_row`]s.
+pub const SECTION_HEADER: &str = "\n## Charts by section\n\nTargets per second (a burst counts once), then holds.\n\n| song | difficulty | verse | break | drop | verse holds | break holds | drop holds |\n|---|---|---:|---:|---:|---:|---:|---:|\n";
+
+/// One chart's line of the section table.
+pub fn section_row(song: &Song, c: &Chart) -> String {
+    const KINDS: [Section; 3] = [Section::Verse, Section::Break, Section::Drop];
+    let (mut secs, mut count, mut holds) = ([0.0f64; 3], [0usize; 3], [0usize; 3]);
+    for (b, s) in song.bar_sections.iter().enumerate() {
+        if let Some(k) = KINDS.iter().position(|x| x == s) {
+            let t0 = b as u64 * BAR;
+            secs[k] += song.tempo.tick_to_seconds(t0 + BAR) - song.tempo.tick_to_seconds(t0);
+        }
+    }
+    for n in c.notes.iter().filter(|n| n.kind != NoteKind::Mine) {
+        let s = song.bar_sections.get((n.tick / BAR) as usize);
+        if let Some(k) = s.and_then(|s| KINDS.iter().position(|x| x == s)) {
+            count[k] += 1;
+            holds[k] += usize::from(matches!(n.shape, Shape::Hold { .. }));
+        }
+    }
+    let rate = |k: usize| if secs[k] > 0.0 { format!("{:.2}", count[k] as f64 / secs[k]) } else { "-".into() };
+    format!("| {} | {} | {} | {} | {} | {} | {} | {} |\n", c.song, c.difficulty.name(), rate(0), rate(1), rate(2), holds[0], holds[1], holds[2])
 }
 
 #[cfg(test)]

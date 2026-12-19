@@ -24,7 +24,7 @@ jobs:
       - name: Menu screenshots
         run: cargo run --release -p pulsefire-game --example menus -- sim-out/menus
       - name: Job summary
-        run: cat sim-out/report.md >> "$GITHUB_STEP_SUMMARY"
+        run: tee -a "$GITHUB_STEP_SUMMARY" < sim-out/report.md
       # On their own: sim-out is 160 MB of audio.
       - uses: actions/upload-artifact@v7
         with:
