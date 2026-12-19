@@ -10,11 +10,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 2. Keep main green when cloud patches are harvested (S): the harvester marks red builds after the fact, and be17044 left `app-soak` red for every worker. Run `bash tools/app_soak.sh soak` (about a minute once built) on a harvested patch that touches `crates/quest` before it is pushed.
 3. [M-MASTER](docs/plans/cloud-20261219-1652.md): everything is done or claimed except what waits for the owner (next line).
 4. Waiting for the owner's call: the setlist order (B1), colours in Easy's last drop (B4), and a miss costing one multiplier step instead of all (C2).
-<<<<<<< HEAD
-5. Free now, S each: the panel tests from the [17:21 review](docs/reviews/cloud-20261219-1721.md). (Clippy for the Android target is claimed by lw13.)
-=======
-5. Free now, S each: the [haptic sync measurement mode](docs/research/cloud-20261219-1311.md#5-measuring-the-haptic-latency-l-without-equipment-s-code--owner-5-min), which turns the 10 ms guess for the motor (`MOTOR_NS`) into a number; the panel tests and “judging is identical with hit effects on and off” from the [17:21 review](docs/reviews/cloud-20261219-1721.md).
->>>>>>> f16ba00 (Quality: the step reaches the perf line with the first drawn frame; tasks)
+5. Free now, S each: the panel tests from the [17:21 review](docs/reviews/cloud-20261219-1721.md).
 
 - [ ] After the owner has played for bullseyes and looked at the sun (end of pass C; S, any worker): set `BULLSEYE` in `core/src/judge.rs` (bump `RULES`), and `SUN_REST` and `SUN_FLASH` in `quest/src/show.rs`.
 - [ ] After the owner has timed shots by the new ring (end of pass C; XS, any worker): set `ring_lead` in `quest/src/game.rs`. If rings crowd each other on Normal, lower its 0.6.
