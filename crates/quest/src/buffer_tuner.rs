@@ -69,7 +69,7 @@ impl BufferTuner {
             return None;
         }
         if xruns <= self.seen {
-            // Counters only rise; a lower value means a new stream.
+            // Counters only rise, and each stream gets its own tuner.
             self.seen = xruns;
             return None;
         }
