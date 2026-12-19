@@ -65,10 +65,10 @@ pub struct Poll {
 pub struct Raw {
     pub trigger: Option<Sample>,
     pub grip: Option<Sample>,
-    /// Pressed since the last sync.
-    pub confirm: bool,
+    /// Pressed since the last sync: when, in raw XrTime.
+    pub confirm: Option<i64>,
     pub confirm_down: bool,
-    pub back: bool,
+    pub back: Option<i64>,
     pub menu: bool,
     pub stick: [f32; 2],
 }
@@ -131,8 +131,10 @@ pub struct FrameInput {
     pub synced_ns: i64,
     /// A trigger disappeared while down, possibly between frames.
     pub lost_hold: bool,
-    pub confirm: bool,
-    pub back: bool,
+    /// Latest press since the last frame, CLOCK_MONOTONIC. The frame decides
+    /// whether its panel was already on screen.
+    pub confirm: Option<i64>,
+    pub back: Option<i64>,
     pub menu: bool,
     pub stick: [f32; 2],
     /// Edge times moved by [`Edges::sane`].
@@ -279,9 +281,10 @@ impl Shared {
                     hand.events.push_back(Event::Release(crate::xr_clock::mono_ns(edge, xr_to_mono, synced_ns)));
                 }
             }
-            self.confirm.sync(h, r.confirm, r.confirm_down);
-            self.buttons.confirm |= r.confirm;
-            self.buttons.back |= r.back;
+            self.confirm.sync(h, r.confirm.is_some(), r.confirm_down);
+            let pressed = |t| crate::trigger::press_ns(t, xr_to_mono, self.last_sync_xr, synced_ns);
+            self.buttons.confirm = self.buttons.confirm.max(r.confirm.map(pressed));
+            self.buttons.back = self.buttons.back.max(r.back.map(pressed));
             self.buttons.menu |= r.menu;
             if r.stick[0].hypot(r.stick[1]) > stick[0].hypot(stick[1]) {
                 stick = r.stick;
@@ -533,12 +536,12 @@ mod tests {
             let menu = Config { click: false, ..cfg() };
             s.configure(menu, false, 1015 * MS, 11 * MS);
             let mut stale = edge(false, 1016 * MS);
-            stale[1].back = true;
+            stale[1].back = Some(1016 * MS);
             s.apply(p, stale, 1016 * MS, 50, |_| panic!("old poll"));
             let fresh = s.start();
             s.apply(fresh, edge(true, 1012 * MS), 1020 * MS, 50, |_| panic!("held"));
             let f = s.take();
-            assert!(f.press[0].is_none() && !f.back);
+            assert!(f.press[0].is_none() && f.back.is_none());
             s.apply(fresh, edge(false, 1023 * MS), 1024 * MS, 50, |_| false);
             assert!(s.take().press[0].is_none());
             s.apply(fresh, edge(true, 1027 * MS), 1028 * MS, 50, |_| panic!("menu click"));
@@ -687,8 +690,8 @@ mod tests {
         let mut s = armed();
         let old = s.start();
         let mut raw = edge(true, 1001 * MS);
-        raw[1].back = true;
-        raw[1].confirm = true;
+        raw[1].back = Some(1001 * MS);
+        raw[1].confirm = Some(1001 * MS);
         raw[1].confirm_down = true;
         raw[1].stick = [1.0, 0.0];
         s.apply(old, raw, 1002 * MS, 10, |_| false);
@@ -713,27 +716,44 @@ mod tests {
         let mut s = armed();
         let e = s.start();
         let mut raw = [Raw::default(); 2];
-        raw[0].confirm = true;
+        raw[0].confirm = Some(1001 * MS);
         raw[0].confirm_down = true;
         raw[1].confirm_down = true; // already held before focus
         s.apply(e, raw, 1001 * MS, 10, |_| false);
         let f = s.take();
-        assert!(f.confirm && f.confirm_held);
+        assert!(f.confirm == Some(1001 * MS) && f.confirm_held);
         assert!(s.take().confirm_held, "no intervening sync");
 
-        raw[0].confirm = false;
+        raw[0].confirm = None;
         raw[0].confirm_down = false;
         s.apply(e, raw, 1002 * MS, 10, |_| false);
         raw[0].confirm_down = true;
         s.apply(e, raw, 1003 * MS, 10, |_| false);
         assert!(!s.take().confirm_held);
 
-        raw[1].confirm = true;
+        raw[1].confirm = Some(1004 * MS);
         s.apply(e, raw, 1004 * MS, 10, |_| false);
         assert!(s.take().confirm_held);
         s.configure(cfg(), true, 1005 * MS, 8 * MS);
         s.apply(e, raw, 1006 * MS, 10, |_| false);
         assert_eq!(s.take(), FrameInput::default());
+    }
+
+    #[test]
+    fn button_presses_keep_the_latest_time_on_the_song_clock() {
+        // The XR clock runs 500 ms behind ours.
+        let mut s = Shared::default();
+        s.configure(Config { xr_to_mono: Some(500 * MS), ..cfg() }, false, 1000 * MS, 11 * MS);
+        let e = s.start();
+        let raw = |back, confirm| [Raw { back, ..Raw::default() }, Raw { confirm, ..Raw::default() }];
+        s.apply(e, raw(None, None), 1000 * MS, 10, |_| false);
+        s.apply(e, raw(Some(502 * MS), None), 1004 * MS, 10, |_| false);
+        // An unset time becomes the sync that saw the press.
+        s.apply(e, raw(Some(506 * MS), Some(0)), 1008 * MS, 10, |_| false);
+        let f = s.take();
+        assert_eq!((f.back, f.confirm), (Some(1006 * MS), Some(1008 * MS)));
+        let f = s.take();
+        assert_eq!((f.back, f.confirm), (None, None));
     }
 
     #[test]
@@ -746,7 +766,7 @@ mod tests {
         s.apply(e, raw, 1005 * MS, 70, |_| true);
         s.apply(e, left(Sample { down: true, changed: false, last_change_time: 0 }), 1006 * MS, 30, |_| true);
         let f = s.take();
-        assert!(f.menu && !f.confirm && !f.back);
+        assert!(f.menu && f.confirm.is_none() && f.back.is_none());
         assert_eq!(f.stick, [0.0; 2], "the stick is its latest value");
         assert!(!s.take().menu);
         let r = s.report();

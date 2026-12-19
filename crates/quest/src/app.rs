@@ -21,6 +21,7 @@ mod play_space;
 mod replay_load;
 mod rewards;
 pub use play_space::{PlaySpace, yaw_of};
+use replay_load::Refused;
 
 use pulsefire_core::modifier::Modifier;
 use pulsefire_core::pace::PaceLine;
@@ -299,7 +300,7 @@ struct ReplayLoad {
     name: String,
     /// Autoplay: a flawless run built on the worker, not a file.
     auto: bool,
-    rx: std::sync::mpsc::Receiver<Result<LoadedReplay, String>>,
+    rx: std::sync::mpsc::Receiver<Result<LoadedReplay, Refused>>,
 }
 
 /// Best pace: the points by song frame of the player's best run of this
@@ -359,10 +360,12 @@ pub struct Input<'a> {
     /// Trigger release edges on CLOCK_MONOTONIC (hold notes).
     pub releases: [Option<i64>; 2],
     pub stick: [f32; 2],
-    pub confirm: bool,
+    /// Latest A/X press since the last frame, CLOCK_MONOTONIC.
+    pub confirm: Option<i64>,
     /// A/X down, from either hand.
     pub confirm_held: bool,
-    pub back: bool,
+    /// Latest B/Y press, likewise.
+    pub back: Option<i64>,
     /// Menu button: pause while playing.
     pub menu: bool,
     /// Audio presentation anchor and the request generation being presented.
@@ -1097,9 +1100,10 @@ impl App {
     }
 
     fn menu_frame(&mut self, input: &Input, accept_input: bool) {
-        // A pull after sync can still belong to the song on screen. Wait
-        // for the first picture of the new panel, even when a pause was
-        // requested between frames. WATCH itself still takes stop presses.
+        // A pull or a button press after sync can still belong to the song
+        // on screen. Wait for the first picture of the new panel, even when
+        // a pause was requested between frames. WATCH itself still takes
+        // stop presses.
         let after = if self.input_capture().is_none() {
             *self.panel_since_ns.get_or_insert(input.display_ns.max(input.now_ns))
         } else {
@@ -1127,9 +1131,9 @@ impl App {
         if accept_input && !input.head_lost {
             mi.trigger_held = input.held;
             mi.stick = input.stick;
-            mi.confirm = input.confirm;
+            mi.confirm = input.confirm.is_some_and(|t| t > after);
             mi.confirm_held = input.confirm_held;
-            mi.back = input.back;
+            mi.back = input.back.is_some_and(|t| t > after);
             for s in presses.clone() {
                 mi.trigger_down[s.hand] = true;
             }
@@ -1949,7 +1953,7 @@ impl App {
         let res = match load.rx.try_recv() {
             Ok(r) => r,
             Err(std::sync::mpsc::TryRecvError::Empty) => return,
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => Err("worker ended".into()),
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => Err(Refused::Retry("worker ended".into())),
         };
         let load = self.replay_load.take().expect("load in flight");
         if self.fe.screen() != Screen::Replay {
@@ -1957,12 +1961,18 @@ impl App {
         }
         match res {
             // The charter is deterministic; a different hash means the chart changed since.
-            Ok(r) if r.header.rate == self.rate && load.prep.matches_replay(load.diff, &r.header) => {
+            Ok(r) if load.prep.matches_replay(load.diff, &r.header) => {
                 self.last_run = Some(LastRun { song: load.song, diff: load.diff, prep: load.prep, replay: r, auto: load.auto, new_best: false });
                 self.command(Command::WatchReplay, host, head);
             }
             other => {
-                log::warn!("replay {} not playable: {:?}", load.name, other.err().unwrap_or_else(|| "chart or rate changed".into()));
+                let why = other.err().unwrap_or_else(|| Refused::Stale("chart changed".into()));
+                log::warn!("replay {} not playable: {why:?}", load.name);
+                // Stop offering it. The score stays, and the next best to be
+                // saved brings REPLAY back.
+                if matches!(why, Refused::Stale(_)) && !load.auto {
+                    self.fe.forget_saved_replay(&load.name);
+                }
                 self.replay_denied();
             }
         }
@@ -2289,10 +2299,10 @@ impl App {
                     let r = match read() {
                         Some(b) => replay_load::decode(&b, &worker_prep, rate).and_then(|mut r| {
                             let chart = worker_prep.replay_chart(difficulty, &r.header);
-                            r.verify_saved(&chart, best).map_err(|e| format!("{e:?}"))?;
+                            r.verify_saved(&chart, best).map_err(|e| Refused::Stale(format!("{e:?}")))?;
                             Ok(LoadedReplay::from(r))
                         }),
-                        None => Err("not readable".into()),
+                        None => Err(Refused::Retry("not readable".into())),
                     };
                     let _ = tx.send(r);
                 });
@@ -2835,7 +2845,7 @@ mod tests {
                 shots,
                 held: self.held,
                 releases,
-                confirm,
+                confirm: confirm.then_some(self.t_ns),
                 clock,
                 ..Default::default()
             };
@@ -4035,7 +4045,7 @@ mod tests {
                 input.hands[1] = HandPose { pos: rig.hand_pos, rot: math::quat_look([p.x - x, p.y - y, p.z - z]), valid: true };
             }
             let shot = Shot { hand: 1, pose: input.hands[1], mono_ns: rig.t_ns };
-            let frame = Input { shots: &[shot], back: true, confirm: true, ..input };
+            let frame = Input { shots: &[shot], back: Some(rig.t_ns), confirm: Some(rig.t_ns), ..input };
             rig.app.frame(&frame, &mut rig.host, &mut rig.scene);
             assert!(rig.host.cues.is_empty());
             if rig.app.screen() == Screen::Paused {
@@ -4049,6 +4059,43 @@ mod tests {
         assert!(rig.app.preview.is_none() && rig.app.want_preview.is_none());
         rig.app.foreground(&mut rig.host);
         assert!(rig.app.preview.is_some() || rig.app.want_preview.is_some());
+    }
+
+    #[test]
+    fn a_button_pressed_before_the_pause_picture_cannot_undo_the_pause() {
+        use pulsefire_game::Act;
+        const MS: i64 = 1_000_000;
+        // B/Y and A/X, each just before, at and just after the first picture.
+        for back in [true, false] {
+            let mut rig = Rig::new();
+            rig.press(Act::Play);
+            rig.press(Act::Start);
+            rig.step(&[], None, false);
+            let t0 = rig.t_ns;
+            let mut frame = |k: i64, menu: bool, press: Option<i64>| {
+                let now = t0 + k * 11 * MS;
+                let press = press.map(|ms| t0 + ms * MS);
+                let input = Input {
+                    t: now as f64 / 1e9,
+                    now_ns: now,
+                    // Each picture is due 11 ms after its sync.
+                    display_ns: now + 11 * MS,
+                    head: [0.0, 1.6, 0.0],
+                    menu,
+                    back: press.filter(|_| back),
+                    confirm: press.filter(|_| !back),
+                    ..Default::default()
+                };
+                rig.app.frame(&input, &mut rig.host, &mut rig.scene);
+                rig.app.screen()
+            };
+            assert_eq!(frame(1, true, None), Screen::Paused);
+            // Seen by the next sync, but made while the song was on screen.
+            assert_eq!(frame(2, false, Some(16)), Screen::Paused, "back {back}");
+            assert_eq!(frame(3, false, Some(22)), Screen::Paused, "back {back}");
+            assert_eq!(frame(4, false, None), Screen::Paused);
+            assert_eq!(frame(5, false, Some(50)), Screen::Playing, "a fresh press, back {back}");
+        }
     }
 
     #[test]
@@ -4069,7 +4116,7 @@ mod tests {
         };
         // A B/Y edge in the same sync used to undo the pause.
         let at = rig.app.running().unwrap().2;
-        rig.app.frame(&Input { back: true, ..pause }, &mut rig.host, &mut rig.scene);
+        rig.app.frame(&Input { back: Some(rig.t_ns), ..pause }, &mut rig.host, &mut rig.scene);
         assert_eq!(rig.app.screen(), Screen::Paused);
         assert_eq!(rig.app.run.as_ref().unwrap().paused_frame, Some(at));
         let fe = &rig.app.fe;
@@ -6175,6 +6222,11 @@ mod tests {
         }
         assert_eq!(rig.app.screen(), Screen::SongSelect);
         assert!(rig.app.run.is_none() && rig.app.last_run.is_none());
+        // It is not offered again until another best replaces it.
+        assert!(rig.app.fe.layout().find(Act::WatchBest).is_none());
+        rig.app.fe.set_saved_replay(&name);
+        rig.step(&[], None, false);
+        assert!(rig.app.fe.layout().find(Act::WatchBest).is_some());
 
         // A v4 file (no rules field) of the same run: watched only once its
         // rules resolve against the saved best's score.
@@ -6185,6 +6237,8 @@ mod tests {
         v4.extend_from_slice(&v5[rules_at + 2..]);
         let watch = |rig: &mut Rig| {
             rig.app.last_run = None;
+            rig.app.fe.set_saved_replay(&name);
+            rig.step(&[], None, false);
             rig.press(Act::WatchBest);
             for _ in 0..2000 {
                 if rig.app.screen() != Screen::Replay || rig.app.run.is_some() {
@@ -6268,7 +6322,7 @@ mod tests {
         assert!(rig.app.run.is_none() && rig.app.last_run.is_none());
 
         // Same chart, explicit rules, stale file after a new best.
-        rig.host.replays.push((name, v5));
+        rig.host.replays.push((name.clone(), v5));
         rig.app.fe.profile.insert(id, record(1234));
         watch(&mut rig);
         assert_eq!(rig.app.screen(), Screen::SongSelect);

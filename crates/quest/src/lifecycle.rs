@@ -118,8 +118,9 @@ impl MenuGates {
         self.buttons[0].down()
     }
 
-    pub fn sync(&mut self, samples: [Option<crate::trigger::Sample>; 3]) -> [bool; 3] {
-        std::array::from_fn(|i| self.buttons[i].sync(samples[i]).is_some())
+    /// Fresh presses of confirm, back and menu, in raw XrTime.
+    pub fn sync(&mut self, samples: [Option<crate::trigger::Sample>; 3]) -> [Option<i64>; 3] {
+        std::array::from_fn(|i| self.buttons[i].sync(samples[i]))
     }
 }
 
@@ -1089,15 +1090,15 @@ mod tests {
         assert_eq!(frame(&mut shared, false, true, 11 * MS).press, [None; 2]);
         let poll = shared.start();
         assert!(poll.config.live, "a song still accepts shots");
-        let back = [Raw { back: true, ..Default::default() }, Raw::default()];
+        let back = [Raw { back: Some(22 * MS), ..Default::default() }, Raw::default()];
         shared.apply(poll, back, 15 * MS, 0, |_| false);
         // A manual pause opened while the last view was untracked.
         // The next frame already has tracking again.
-        assert!(!frame(&mut shared, true, false, 22 * MS).back);
+        assert!(frame(&mut shared, true, false, 22 * MS).back.is_none());
         shared.apply(poll, back, 23 * MS, 0, |_| false);
-        assert!(!shared.take().back);
+        assert!(shared.take().back.is_none());
         shared.apply(shared.start(), back, 27 * MS, 0, |_| false);
-        assert!(shared.take().back, "fresh B/Y after the gate reset");
+        assert!(shared.take().back.is_some(), "fresh B/Y after the gate reset");
     }
 
     #[test]
@@ -1153,7 +1154,7 @@ mod tests {
             let [confirm, back, menu] = buttons.sync(down.map(|down| Some(Sample { down, changed: true, last_change_time: now })));
             let input = crate::app::Input {
                 t: now as f64 / 1e9, now_ns: now, display_ns: now, head: crate::harness::HEAD,
-                confirm, back, menu, ..Default::default()
+                confirm, back, menu: menu.is_some(), ..Default::default()
             };
             s.d.app.frame(&input, &mut s.d.host, &mut s.d.scene);
             s.d.screen()

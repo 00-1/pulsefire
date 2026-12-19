@@ -225,7 +225,9 @@ impl InputPoller {
                     let sync_xr = cfg.xr_to_mono.map(|o| synced_ns - o);
                     [r.trigger, r.grip] = fire_buttons(&mut readers[h], [&trigger, &squeeze], &pulls, &session, paths[h], (cfg.fire, cfg.point), sync_xr)?;
                     let actions = [&confirm, &back, &menu];
-                    [r.confirm, r.back, r.menu] = menu_gates[h].sync(actions.map(|a| button_sample(a, &session, paths[h]).ok().flatten()));
+                    let menu;
+                    [r.confirm, r.back, menu] = menu_gates[h].sync(actions.map(|a| button_sample(a, &session, paths[h]).ok().flatten()));
+                    r.menu = menu.is_some();
                     r.confirm_down = menu_gates[h].confirm_down();
                     r.stick = menu_gates[h].stick(stick_sample(&stick, &session, paths[h]));
                 }
@@ -964,7 +966,7 @@ unsafe fn run_vulkan(
         shots.clear();
         let mut held = [false; 2];
         let mut confirm_held = false;
-        let (mut confirm, mut back, mut menu, mut stick) = (false, false, false, [0.0f32; 2]);
+        let (mut confirm, mut back, mut menu, mut stick) = (None, None, false, [0.0f32; 2]);
         let mut presses = [None; 2];
         let mut observed_ns = now_ns;
         let mut releases = [None; 2];
@@ -1033,10 +1035,11 @@ unsafe fn run_vulkan(
                 releases[h] = e.release.map(|r| crate::xr_clock::mono_ns(r, xr_to_mono, synced_ns));
                 let actions = [&hands.confirm, &hands.back, &hands.menu];
                 let pressed = hands.menu_gates[h].sync(actions.map(|a| button_sample(a, &session, hands.paths[h]).ok().flatten()));
-                hands.confirm_hold.sync(h, pressed[0], hands.menu_gates[h].confirm_down());
-                confirm |= pressed[0];
-                back |= pressed[1];
-                menu |= pressed[2];
+                hands.confirm_hold.sync(h, pressed[0].is_some(), hands.menu_gates[h].confirm_down());
+                let pressed_ns = |t| crate::trigger::press_ns(t, xr_to_mono, last_sync_xr, synced_ns);
+                confirm = confirm.max(pressed[0].map(pressed_ns));
+                back = back.max(pressed[1].map(pressed_ns));
+                menu |= pressed[2].is_some();
                 let [x, y] = hands.menu_gates[h].stick(stick_sample(&hands.stick, &session, hands.paths[h]));
                 if x.hypot(y) > stick[0].hypot(stick[1]) {
                     stick = [x, y];
