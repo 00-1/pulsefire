@@ -578,6 +578,46 @@ mod tests {
     }
 
     #[test]
+    fn paused_section_changes_survive_quit_and_play() {
+        fn play_then_pause(d: &mut Driver) -> (usize, i64) {
+            wait_for_track(d);
+            let scored = |d: &Driver| d.app.running().unwrap().0.score.perfect > 0;
+            d.bot_until(90 * 30, scored);
+            assert!(scored(d));
+            let targets = d.app.running().unwrap().0.judge.targets();
+            let chart = (targets.len(), targets.last().unwrap().frame);
+            d.app.pause(&mut d.host);
+            d.held = [false; 2];
+            d.idle(10);
+            assert_eq!(d.screen(), Screen::Paused);
+            chart
+        }
+
+        let mut d = left_only_hard();
+        d.press(Act::Section);
+        d.press(Act::Start);
+        let section = play_then_pause(&mut d);
+        d.press(Act::RestartAt(75));
+        let slow = play_then_pause(&mut d);
+        assert_eq!(slow.0, section.0);
+        assert!(slow.1 > section.1);
+        d.press(Act::QuitSong);
+        d.press(Act::Start);
+        assert_eq!(play_then_pause(&mut d), slow);
+
+        d.press(Act::FullSong);
+        let full = play_then_pause(&mut d);
+        assert!(full.0 > section.0);
+        assert_eq!(d.app.fe.run_modifier(), pulsefire_core::modifier::Modifier::OneHand);
+        // The first section keeps its chart times inside FULL X1.00.
+        assert_eq!(d.app.running().unwrap().0.judge.targets()[section.0 - 1].frame, section.1);
+        d.press(Act::QuitSong);
+        assert!(d.app.fe.selected_section().is_none());
+        d.press(Act::Start);
+        assert_eq!(play_then_pause(&mut d), full);
+    }
+
+    #[test]
     fn seated_modifiers_round_trip() {
         use crate::songbank::Prepared;
         use pulsefire_audio::song::CATALOGUE;
