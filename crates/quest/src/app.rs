@@ -4488,7 +4488,7 @@ mod tests {
         // Chart preview (GAME_DESIGN §10): the labelled lane grid is drawn.
         let lane_rings = rig.scene.lists[MeshId::Ring as usize].iter().filter(|i| i.color == game::LANE_COLOUR).count();
         assert_eq!(lane_rings, 28, "7x4 lock points");
-        assert!(rig.scene.lists[MeshId::Cube as usize].iter().any(|i| i.color == game::LANE_COLOUR), "cell labels");
+        assert!(rig.scene.lists[MeshId::Tile as usize].iter().any(|i| i.color == game::LANE_COLOUR), "cell labels");
         // ... and its schedule carries a metronome click on every beat.
         let prep = rig.app.bank.get(song).expect("prepared");
         let m = with_metronome(&prep, RATE);

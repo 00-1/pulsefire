@@ -52,7 +52,7 @@ impl Shots {
         let mut quads = Vec::new();
         self.fe.build(&mut quads);
         let l = self.fe.layout();
-        let img = snapshot::rasterise(&self.fe.pose(), &quads, l.w + 0.1, l.h + 0.1, 700.0);
+        let img = snapshot::rasterise(&self.fe.pose(), &quads, l.w + 0.2, l.h + 0.2, 700.0);
         let path = self.out.join(format!("{name}.png"));
         std::fs::write(&path, snapshot::png(&img)).expect("write png");
         println!("{} {:?}: {} quads, {}x{}", path.display(), self.fe.screen(), quads.len(), img.w, img.h);
@@ -220,7 +220,7 @@ fn main() {
     let mut quads = Vec::new();
     s.fe.build(&mut quads);
     let l = s.fe.layout();
-    let img = snapshot::rasterise(&s.fe.pose(), &quads, l.w + 0.1, l.h + 0.1, 700.0);
+    let img = snapshot::rasterise(&s.fe.pose(), &quads, l.w + 0.2, l.h + 0.2, 700.0);
     std::fs::write(s.out.join("11-calibrate-flash.png"), snapshot::png(&img)).expect("write png");
 
     // Step 3 (check): intro and a review with a late cluster; the gameplay

@@ -131,7 +131,7 @@ impl FrontEnd {
         let Some(b) = self.layout.buttons.iter().find(|b| b.act == act) else { return };
         let k = ((self.t - since) / CLEAR_HOLD_SECS).clamp(0.0, 1.0) as f32;
         let left = b.rect.x - b.rect.hw;
-        let p = self.pose.to_world(pulsefire_core::geom::v3(left + b.rect.hw * k, b.rect.y, 0.011));
+        let p = self.pose.to_world(pulsefire_core::geom::v3(left + b.rect.hw * k, b.rect.y, 0.011 + crate::ui::HOVER_LIFT));
         out.push(Quad { pos: [p.x, p.y, p.z], size: [b.rect.hw * 2.0 * k, b.rect.hh * 2.0, 0.004], rot: self.pose.quat(), colour: [ui::WARN[0], ui::WARN[1], ui::WARN[2], 0.9] });
     }
 

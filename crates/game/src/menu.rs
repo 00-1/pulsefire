@@ -224,7 +224,8 @@ const PANEL_DIST: f32 = 2.3;
 const PANEL_DROP: f32 = 0.25;
 /// The pause panel sits higher: at `PANEL_DROP` its bottom edge (-15.8 deg)
 /// covered the top of the play HUD's score under the target grid (-14 deg on
-/// Expert standing; CI screenshot). Bottom edge now -12.7 deg.
+/// Expert standing; CI screenshot). Bottom edge now -12.7 deg, -13.4 with its
+/// stone rim.
 pub const PAUSE_DROP: f32 = 0.12;
 /// Re-centre a menu when the player has turned this far away (radians).
 const FOLLOW_YAW: f32 = 0.9;
@@ -2402,7 +2403,7 @@ impl FrontEnd {
             if let Some((r, _)) = &self.result {
                 // Grade slams in from 2.2x, landing on an outro downbeat.
                 let Some(scale) = self.grade_scale() else { return };
-                ui::text_quads(&self.pose, &grade_label(r.grade, scale), 0.016, out);
+                ui::block_text(&self.pose, &grade_label(r.grade, scale), out);
             }
         }
     }

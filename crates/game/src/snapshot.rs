@@ -17,13 +17,13 @@ pub fn rasterise(pose: &PanelPose, quads: &[Quad], w_m: f32, h_m: f32, px_per_m:
     let w = (w_m * px_per_m).ceil() as u32;
     let h = (h_m * px_per_m).ceil() as u32;
     let mut rgb = vec![0u8; (w * h * 3) as usize];
-    // Back-to-front by panel-space depth.
+    // Back-to-front by the panel-space depth of the front face.
     let (s, c) = pose.yaw.sin_cos();
     let mut local: Vec<(f32, f32, f32, &Quad)> = quads
         .iter()
         .map(|q| {
             let d = v3(q.pos[0], q.pos[1], q.pos[2]) - pose.centre;
-            (d.x * c - d.z * s, d.y, d.x * s + d.z * c, q)
+            (d.x * c - d.z * s, d.y, d.x * s + d.z * c + q.size[2] * 0.5, q)
         })
         .collect();
     local.sort_by(|a, b| a.2.total_cmp(&b.2));

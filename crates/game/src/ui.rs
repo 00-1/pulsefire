@@ -286,6 +286,108 @@ const Z_FILL: f32 = 0.008;
 const Z_TEXT: f32 = 0.016;
 const DEPTH: f32 = 0.004;
 
+/// Quads at least this deep are blocks whose sides show; thinner ones are
+/// pixels and only their front is drawn.
+pub const SOLID_DEPTH: f32 = 0.012;
+/// How far a pointed-at button stands out. A press pushes it back in. Its
+/// front stays behind `Z_TEXT`, so a label is never swallowed.
+pub const HOVER_LIFT: f32 = 0.006;
+/// Front of a button at rest: just over the fills.
+const BUTTON_FRONT: f32 = 0.0105;
+/// One voxel off each corner of a button, and its lit and shaded edges.
+const BUTTON_EDGE: f32 = 0.008;
+/// Side of the stone blocks around a panel.
+const BLOCK: f32 = 0.03;
+/// Side of the faint patches on a panel's face.
+const PATCH: f32 = 0.1;
+const FACE: [f32; 3] = [0.015, 0.02, 0.04];
+
+/// A fixed random number in 0..1 per cell, so a panel looks the same in
+/// every frame.
+fn grain(x: i32, y: i32, salt: u32) -> f32 {
+    let mut h = (x as u32).wrapping_mul(0x9E37_79B1) ^ (y as u32).wrapping_mul(0x85EB_CA77) ^ salt.wrapping_mul(0xC2B2_AE3D);
+    h = (h ^ (h >> 15)).wrapping_mul(0x2C1B_3C6D);
+    h = (h ^ (h >> 12)).wrapping_mul(0x297A_2D39);
+    (h ^ (h >> 15)) as f32 / u32::MAX as f32
+}
+
+/// A box given by its front face.
+fn block(pose: &PanelPose, r: Rect, front: f32, depth: f32, colour: [f32; 3], emissive: f32) -> Quad {
+    rect_quad(pose, r, front - depth * 0.5, depth, colour, emissive)
+}
+
+/// The panel itself: a dark face with faint patches, in a rim of uneven
+/// stone blocks with a few glowing crystals. The rim lies outside `w` x `h`,
+/// so it never covers content; the bottom is one even row because the play
+/// HUD is right under the pause panel.
+fn slab(pose: &PanelPose, w: f32, h: f32, out: &mut Vec<Quad>) {
+    out.push(rect_quad(pose, Rect::new(0.0, 0.0, w, h), Z_PANEL, 0.01, FACE, 0.6));
+    let cells = |len: f32, side: f32| ((len / side).round() as i32).max(1);
+    let (nx, ny) = (cells(w, PATCH), cells(h, PATCH));
+    let (cw, ch) = (w / nx as f32, h / ny as f32);
+    for y in 0..ny {
+        for x in 0..nx {
+            let k = match grain(x, y, 1) {
+                g if g < 0.22 => 0.6,
+                g if g > 0.80 => 1.5,
+                _ => continue,
+            };
+            let r = Rect::new((x as f32 + 0.5) * cw - w * 0.5, (y as f32 + 0.5) * ch - h * 0.5, cw, ch);
+            out.push(rect_quad(pose, r, 0.004, DEPTH, scale3(FACE, k), 0.6));
+        }
+    }
+    let (nx, ny) = (cells(w, BLOCK), cells(h, BLOCK));
+    let (bw, bh) = (w / nx as f32, h / ny as f32);
+    let mut stone = |x: i32, y: i32| {
+        let r = Rect::new((x as f32 + 0.5) * bw - w * 0.5, (y as f32 + 0.5) * bh - h * 0.5, bw, bh);
+        let front = 0.008 + 0.024 * grain(x, y, 2);
+        if grain(x, y, 3) > 0.94 {
+            out.push(block(pose, r, front + 0.008, 0.05, scale3(ACCENT, 0.7), 0.9));
+        } else {
+            out.push(block(pose, r, front, 0.05, scale3([0.10, 0.13, 0.20], 0.6 + 0.8 * grain(x, y, 4)), 0.35));
+        }
+    };
+    for x in -1..=nx {
+        stone(x, -1);
+        stone(x, ny);
+        // A broken skyline on top.
+        if grain(x, 0, 5) > 0.66 {
+            stone(x, ny + 1);
+        }
+    }
+    for y in 0..ny {
+        for (x, beyond) in [(-1, -2), (nx, nx + 1)] {
+            stone(x, y);
+            if grain(x, y, 5) > 0.82 {
+                stone(beyond, y);
+            }
+        }
+    }
+}
+
+/// Text at least this big (pixel size, metres) is built from blocks.
+const BLOCK_TEXT_PX: f32 = 0.018;
+
+/// Large text: a block per pixel, lit from above, each a little different.
+pub fn block_text(pose: &PanelPose, l: &Label, out: &mut Vec<Quad>) {
+    let px = l.px * l.scale;
+    let w = font::text_width(&l.text) as f32 * px;
+    let x0 = match l.align {
+        Align::Left => l.x,
+        Align::Centre => l.x - w * 0.5,
+        Align::Right => l.x - w,
+    };
+    font::for_each_run(&l.text, |x, y, len| {
+        for x in x as i32..(x + len) as i32 {
+            let y = y as i32;
+            let r = Rect::new(x0 + (x as f32 + 0.5) * px, l.y - (y as f32 + 0.5) * px, px, px);
+            let g = grain(x, y, 6);
+            let c = scale3(l.colour, 1.1 - 0.07 * y as f32 + 0.12 * (g - 0.5));
+            out.push(block(pose, r, Z_TEXT + DEPTH * 0.5 + 0.25 * px * g, px.max(SOLID_DEPTH), c, 0.85));
+        }
+    });
+}
+
 pub fn text_quads(pose: &PanelPose, l: &Label, z: f32, out: &mut Vec<Quad>) {
     let px = l.px * l.scale;
     let w = font::text_width(&l.text) as f32 * px;
@@ -328,12 +430,7 @@ pub fn render<A: Copy + PartialEq>(
     state: impl Fn(usize) -> ButtonState,
     out: &mut Vec<Quad>,
 ) {
-    let bg = Rect::new(0.0, 0.0, l.w, l.h);
-    out.push(rect_quad(pose, bg, Z_PANEL, 0.01, [0.015, 0.02, 0.04], 0.6));
-    // Hairline frame: top and bottom accent edges.
-    for y in [l.h * 0.5, -l.h * 0.5] {
-        out.push(rect_quad(pose, Rect::new(0.0, y, l.w, 0.004), Z_FILL, DEPTH, scale3(ACCENT, 0.6), 1.0));
-    }
+    slab(pose, l.w, l.h, out);
     for (r, c, e) in &l.fills {
         out.push(rect_quad(pose, *r, Z_FILL, DEPTH, *c, *e));
     }
@@ -349,12 +446,20 @@ pub fn render<A: Copy + PartialEq>(
         let k = if lit { 1.6 } else { 1.0 } + s.flash * 1.5;
         let grow = if lit { 1.04 } else { 1.0 };
         let r = Rect { hw: b.rect.hw * grow, hh: b.rect.hh * grow, ..b.rect };
-        out.push(rect_quad(pose, r, Z_FILL, DEPTH, scale3(base, k), 0.9));
+        let lift = if lit { HOVER_LIFT * (1.0 - s.flash) } else { 0.0 };
+        let face = scale3(base, k);
+        let e = BUTTON_EDGE.min(r.hh * 0.3);
+        out.push(block(pose, Rect { hh: r.hh - e, ..r }, BUTTON_FRONT + lift, SOLID_DEPTH, face, 0.9));
+        for (side, shade) in [(1.0, 1.5), (-1.0, 0.5)] {
+            let lip = Rect { x: r.x, y: r.y + side * (r.hh - e * 0.5), hw: r.hw - e, hh: e * 0.5 };
+            out.push(block(pose, lip, BUTTON_FRONT + lift, SOLID_DEPTH, scale3(face, shade), 0.9));
+        }
+        let z_text = Z_TEXT + lift;
         if lit || b.look == ButtonLook::Selected {
             // Underline glow marks hover/focus and chosen chips.
-            let ul = Rect::new(r.x, r.y - r.hh + 0.004, r.hw * 2.0, 0.006);
+            let ul = Rect::new(r.x, r.y - r.hh + 0.004, (r.hw - e) * 2.0, 0.006);
             let c = if lit { b.accent } else { scale3(b.accent, 0.7) };
-            out.push(rect_quad(pose, ul, Z_TEXT, DEPTH, c, 1.0));
+            out.push(rect_quad(pose, ul, z_text, DEPTH, c, 1.0));
         }
         let colour = if !b.enabled {
             DIM
@@ -367,7 +472,7 @@ pub fn render<A: Copy + PartialEq>(
         if let (Some(icon), Some((x, px))) = (b.icon, c.icon) {
             // Icons carry the accent so they lead; white once lit or chosen.
             let colour = if b.enabled && !lit && b.look == ButtonLook::Normal { b.accent } else { colour };
-            icon_quads(pose, &IconMark { icon, x, y: b.rect.y + icon::SIZE as f32 * px * 0.5, px, colour }, Z_TEXT, out);
+            icon_quads(pose, &IconMark { icon, x, y: b.rect.y + icon::SIZE as f32 * px * 0.5, px, colour }, z_text, out);
         }
         let (x, px) = c.text;
         let label = Label {
@@ -379,13 +484,17 @@ pub fn render<A: Copy + PartialEq>(
             colour,
             scale: 1.0,
         };
-        text_quads(pose, &label, Z_TEXT, out);
+        text_quads(pose, &label, z_text, out);
     }
     for m in &l.icons {
         icon_quads(pose, m, Z_TEXT, out);
     }
     for lab in &l.labels {
-        text_quads(pose, lab, Z_TEXT, out);
+        if lab.px * lab.scale >= BLOCK_TEXT_PX {
+            block_text(pose, lab, out);
+        } else {
+            text_quads(pose, lab, Z_TEXT, out);
+        }
     }
 }
 
@@ -432,6 +541,39 @@ mod tests {
         assert_eq!(l.neighbour(1, 1.0, 0.0), Some(2));
         assert_eq!(l.button_at(0.1, 0.01), Some(1));
         assert_eq!(l.button_at(5.0, 0.0), None);
+    }
+
+    #[test]
+    fn a_button_stands_out_under_the_pointer_and_sinks_when_pressed() {
+        let pose = PanelPose { centre: Vec3::ZERO, yaw: 0.0 };
+        let mut l: Layout<u8> = Layout::new(1.0, 0.6);
+        l.button(0, Rect::new(0.0, 0.0, 0.4, 0.1), "GO", true, ButtonLook::Normal);
+        let front = |hovered: bool, flash: f32| {
+            let mut out = Vec::new();
+            render(&pose, &l, |_| ButtonState { hovered, focused: false, flash }, &mut out);
+            let text = out.last().unwrap();
+            let body = out.iter().filter(|q| q.size[2] == SOLID_DEPTH && q.size[0] > 0.39).map(|q| q.pos[2] + q.size[2] * 0.5).next().unwrap();
+            assert!(text.pos[2] + text.size[2] * 0.5 > body, "text in front of its button");
+            assert!(body < Z_TEXT + DEPTH * 0.5, "a button never covers a label");
+            body
+        };
+        assert!(front(true, 0.0) > front(true, 0.5) && front(true, 0.5) > front(true, 1.0));
+        assert_eq!(front(true, 1.0), front(false, 0.0));
+    }
+
+    #[test]
+    fn the_stone_rim_leaves_the_panel_free_and_is_low_at_the_bottom() {
+        let pose = PanelPose { centre: Vec3::ZERO, yaw: 0.0 };
+        let (w, h) = (1.4, 0.95);
+        let mut out = Vec::new();
+        slab(&pose, w, h, &mut out);
+        let rim: Vec<&Quad> = out.iter().filter(|q| q.size[2] >= SOLID_DEPTH).collect();
+        assert!((100..250).contains(&rim.len()), "{}", rim.len());
+        for q in rim {
+            let (x, y) = (q.pos[0].abs() - q.size[0] * 0.5, q.pos[1].abs() - q.size[1] * 0.5);
+            assert!(x > w * 0.5 - 1e-4 || y > h * 0.5 - 1e-4, "a block over the content at {:?}", q.pos);
+            assert!(q.pos[1] - q.size[1] * 0.5 > -h * 0.5 - 1.1 * BLOCK);
+        }
     }
 
     #[test]

@@ -1898,13 +1898,18 @@ fn arena(scene: &mut Scene, view: &View, beat: f64, pulse: ArenaPulse, fade: f32
 }
 
 /// A menu quad. Glyphs and panels are a few millimetres thick, so only the
-/// front is drawn, where the cube's front face would be.
+/// front is drawn, where the cube's front face would be. Deeper ones are
+/// blocks (stone rim, buttons, large text) with all their sides.
 pub(crate) fn flat(scene: &mut Scene, q: &pulsefire_game::Quad) {
+    if q.size[2] >= pulsefire_game::ui::SOLID_DEPTH {
+        scene.push(MeshId::Cube, q.pos, q.size, q.rot, q.colour);
+        return;
+    }
     let o = math::quat_rotate(q.rot, [0.0, 0.0, 0.5 * q.size[2]]);
     scene.push(MeshId::Tile, [q.pos[0] + o[0], q.pos[1] + o[1], q.pos[2] + o[2]], [q.size[0], q.size[1], 1.0], q.rot, q.colour);
 }
 
-/// Centred line of 5x7 bitmap text (`pulsefire_game::font`) built from cubes,
+/// Centred line of 5x7 bitmap text (`pulsefire_game::font`) built from tiles,
 /// oriented by `rot` (+x along the text), `px` metres per font pixel.
 pub(crate) fn text(scene: &mut Scene, word: &str, centre: [f32; 3], rot: Quat, px: f32, colour: [f32; 4]) {
     let w = pulsefire_game::font::text_width(word) as f32;
@@ -1912,7 +1917,7 @@ pub(crate) fn text(scene: &mut Scene, word: &str, centre: [f32; 3], rot: Quat, p
         let local = [(x as f32 + len as f32 * 0.5 - w * 0.5) * px, (3.5 - y as f32 - 0.5) * px, 0.0];
         let o = math::quat_rotate(rot, local);
         let p = [centre[0] + o[0], centre[1] + o[1], centre[2] + o[2]];
-        scene.push(MeshId::Cube, p, [len as f32 * px, px, px * 0.5], rot, colour);
+        scene.push(MeshId::Tile, p, [len as f32 * px, px, 1.0], rot, colour);
     });
 }
 
@@ -2100,7 +2105,10 @@ pub fn hud_base(arena: &Arena, radius: f32) -> [f32; 3] {
     [h.x, h.y + k * (HUD_DIST * top.tan() - HUD_SCORE_TOP), h.z - k * HUD_DIST]
 }
 
-/// Seven-segment digits made from cubes: score above, combo + multiplier below.
+/// Blocks in a full life bar.
+const LIFE_BLOCKS: usize = 20;
+
+/// Seven-segment digits: score above, combo + multiplier below.
 /// `swell` (1 -> 0) enlarges the combo after a milestone; `broke` (1 -> 0)
 /// flashes it red after a combo break. `base` is [`hud_base`], `scale` [`hud_scale`].
 fn hud(scene: &mut Scene, s: &ScoreState, base: [f32; 3], scale: f32, pulse: f32, swell: f32, broke: f32) {
@@ -2136,13 +2144,17 @@ fn hud(scene: &mut Scene, s: &ScoreState, base: [f32; 3], scale: f32, pulse: f32
     let life = (s.health / pulsefire_core::score::HEALTH_MAX).clamp(0.0, 1.0);
     let lc = if life < 0.25 { [1.0, 0.2, 0.2, 1.0] } else { [0.3, 1.0, 0.6, 0.8] };
     scene.push(MeshId::Cube, [base[0], base[1] - 1.45 * k, base[2]], [w + 0.06 * scale, 0.1 * scale, 0.02 * scale], QUAT_ID, [0.1, 0.12, 0.2, 0.2]);
-    scene.push(
-        MeshId::Cube,
-        [base[0] - w / 2.0 + w * life / 2.0, base[1] - 1.45 * k, base[2] + 0.02 * scale],
-        [w * life, 0.07 * scale, 0.02 * scale],
-        QUAT_ID,
-        lc,
-    );
+    // A row of blocks; the last one lit shrinks with what is left of it.
+    let cell = w / LIFE_BLOCKS as f32;
+    for i in 0..LIFE_BLOCKS {
+        let part = (life * LIFE_BLOCKS as f32 - i as f32).min(1.0);
+        if part <= 0.0 {
+            break;
+        }
+        let wide = cell * 0.86 * part;
+        let x = base[0] - w / 2.0 + cell * (i as f32 + 0.07) + wide / 2.0;
+        scene.push(MeshId::Tile, [x, base[1] - 1.45 * k, base[2] + 0.03 * scale], [wide, 0.07 * scale, 1.0], QUAT_ID, lc);
+    }
     // ENDLESS: the part of the bar that is gone for good.
     let lost = (1.0 - s.health_cap / pulsefire_core::score::HEALTH_MAX).clamp(0.0, 1.0);
     if lost > 0.0 {
@@ -2262,8 +2274,8 @@ fn number(scene: &mut Scene, n: u64, digits: usize, centre: [f32; 3], h: f32, co
         ];
         for (i, (o, vertical)) in segs.iter().enumerate() {
             if bits & (1 << i) != 0 {
-                let scale = if *vertical { [t, h * 0.9, t] } else { [w * 0.9, t, t] };
-                scene.push(MeshId::Cube, [x + o[0], centre[1] + o[1], centre[2]], scale, QUAT_ID, col);
+                let scale = if *vertical { [t, h * 0.9, 1.0] } else { [w * 0.9, t, 1.0] };
+                scene.push(MeshId::Tile, [x + o[0], centre[1] + o[1], centre[2]], scale, QUAT_ID, col);
             }
         }
     }
@@ -2454,7 +2466,7 @@ mod tests {
             let mut sc = Scene::default();
             lane_grid_scene(&mut sc, arena, lean);
             let r: Vec<[f32; 4]> = sc.lists[MeshId::Ring as usize].iter().map(|i| i.pos).collect();
-            let labels = sc.lists[MeshId::Cube as usize].len();
+            let labels = sc.lists[MeshId::Tile as usize].len();
             (r, labels)
         };
         let (r, labels) = rings(&arena, 0.0);
@@ -2790,9 +2802,9 @@ mod tests {
         let mut s = ScoreState::new(Difficulty::Normal, false);
         let (_, with_bar) = count(&s);
         s.one_life = true;
-        assert_eq!(count(&s), (1, with_bar - 2));
+        assert_eq!(count(&s), (1, with_bar - 1), "no track");
         s.failed = true;
-        assert_eq!(count(&s), (0, with_bar - 2));
+        assert_eq!(count(&s), (0, with_bar - 1));
     }
 
     #[test]
@@ -3015,12 +3027,12 @@ mod tests {
         s.clear();
         number(&mut s, 1, 1, [0.0; 3], 1.0, [1.0; 4]);
         assert_eq!(s.len(), 2);
-        assert!(s.lists[MeshId::Cube as usize].iter().all(|i| i.pos[0] == 0.0), "a 1 stands in the middle of its cell");
+        assert!(s.lists[MeshId::Tile as usize].iter().all(|i| i.pos[0] == 0.0), "a 1 stands in the middle of its cell");
         s.clear();
         // No leading zeros; the digits shown are centred.
         number(&mut s, 7, 4, [0.0; 3], 1.0, [1.0; 4]);
         assert_eq!(s.len(), 3);
-        assert!(s.lists[MeshId::Cube as usize].iter().any(|i| i.pos[0] == 0.0));
+        assert!(s.lists[MeshId::Tile as usize].iter().any(|i| i.pos[0] == 0.0));
         s.clear();
         number(&mut s, 0, 3, [0.0; 3], 1.0, [1.0; 4]);
         assert_eq!(s.len(), 6);
@@ -3499,7 +3511,7 @@ mod tests {
         let hands = [HandPose::default(); 2];
         let mut scene = Scene::default();
         p.build_scene(-(RATE as i64), 0.0, 0.0, &hands, &mut scene);
-        let empty_cubes = scene.lists[MeshId::Cube as usize].len();
+        let empty_tiles = scene.lists[MeshId::Tile as usize].len();
         // Let the first target expire.
         let tg = p.judge.targets()[0];
         let mut f = tg.frame;
@@ -3517,7 +3529,7 @@ mod tests {
         let blocks: Vec<f32> = scene.lists[MeshId::Cube as usize].iter().filter(near).map(|c| ghost.pos[1] - c.pos[1]).collect();
         assert_eq!(blocks.len(), 8, "{blocks:?}");
         assert!((blocks.iter().sum::<f32>() / 8.0 - 0.15).abs() < 1e-3, "{blocks:?}");
-        assert!(scene.lists[MeshId::Cube as usize].len() > empty_cubes + 10, "MISS text");
+        assert!(scene.lists[MeshId::Tile as usize].len() > empty_tiles + 10, "MISS text");
         p.update(f, 1.5, &mut cues);
         assert!(p.fx.is_empty());
 
@@ -3560,7 +3572,7 @@ mod tests {
         let ring = |beats: f64| {
             let mut sc = Scene::default();
             count_in_scene(&mut sc, &arena, beats, 4);
-            (sc.lists[MeshId::Ring as usize].first().map(|i| i.scale[0]), sc.lists[MeshId::Cube as usize].len())
+            (sc.lists[MeshId::Ring as usize].first().map(|i| i.scale[0]), sc.lists[MeshId::Tile as usize].len())
         };
         assert_eq!(ring(-0.01), (None, 0), "nothing before");
         assert_eq!(ring(4.0), (None, 0), "nothing once play starts");
