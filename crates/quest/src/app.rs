@@ -3285,15 +3285,21 @@ mod tests {
 
     #[test]
     fn calibration_check_judges_eight_targets_with_the_new_offsets() {
-        drive_calibration_check(false);
+        drive_calibration_check(false, false);
     }
 
     #[test]
     fn calibration_keeps_taps_and_check_shots_during_clock_gaps() {
-        drive_calibration_check(true);
+        drive_calibration_check(true, false);
     }
 
-    fn drive_calibration_check(gaps: bool) {
+    #[test]
+    fn check_ignores_incomplete_rays_but_still_clicks() {
+        drive_calibration_check(false, true);
+        drive_calibration_check(true, true);
+    }
+
+    fn drive_calibration_check(gaps: bool, incomplete: bool) {
         use pulsefire_game::Act;
         let mut rig = Rig::new();
         rig.press(Act::Calibrate);
@@ -3338,9 +3344,11 @@ mod tests {
                 let j = &v.play.judge;
                 for (i, t) in j.targets().iter().enumerate() {
                     let f = t.frame + late;
-                    if i != 3 && f <= now && f > now - 533 && j.state(i) == pulsefire_core::judge::TargetState::Pending {
+                    if (i != 3 || incomplete) && f <= now && f > now - 533 && j.state(i) == pulsefire_core::judge::TargetState::Pending {
                         let c = j.position(t, t.frame);
-                        shots.push(rig.shot_at(now, f, [c.x - 0.2, c.y - 1.3, c.z + 0.3]));
+                        let mut shot = rig.shot_at(now, f, [c.x - 0.2, c.y - 1.3, c.z + 0.3]);
+                        shot.pose.valid = i != 3;
+                        shots.push(shot);
                     }
                 }
             }
@@ -4774,6 +4782,43 @@ mod tests {
         };
         for dodge in [false, true] {
             assert_eq!(drive(true, dodge), drive(false, dodge));
+        }
+    }
+
+    #[test]
+    fn incomplete_shot_clicks_without_scoring_or_entering_the_replay() {
+        use pulsefire_core::judge::InputKind;
+        for gap in [false, true] {
+            let mut rig = Rig::new();
+            rig.start_tutorial();
+            let (mut shots, aim) = (0..90 * 12).find_map(|_| {
+                let (shots, aim) = rig.shots_for_due_notes();
+                if !shots.is_empty() {
+                    return Some((shots, aim));
+                }
+                rig.step(&[], aim, false);
+                None
+            }).expect("first tutorial shot");
+            let hand = shots[0].hand;
+            rig.tracked[hand] = false;
+            shots[0].pose.valid = false;
+            rig.host.cues.clear();
+            rig.no_clock = gap;
+            rig.step(&shots, aim, false);
+            assert!(rig.host.cues.iter().any(|c| matches!(c, Cue::Haptic { hand: h, ms: 10, .. } if *h == hand)));
+            rig.no_clock = false;
+            for _ in 0..6 {
+                rig.step(&[], aim, false);
+            }
+            assert_eq!(rig.host.cues.iter().filter(|c| matches!(c, Cue::Sfx(s) if s.sfx == Sfx::Shot)).count(), 1);
+            let play = &rig.app.run.as_ref().unwrap().play;
+            assert_eq!(play.score.perfect, 0);
+            assert!(!play.replay.inputs.iter().any(|i| i.kind == InputKind::Press));
+            // The edge still identifies a controller in use.
+            for _ in 0..120 {
+                rig.step(&[], None, false);
+            }
+            assert_eq!(rig.app.fe.hand_lost(), Some(if hand == 0 { Hand::Left } else { Hand::Right }));
         }
     }
 

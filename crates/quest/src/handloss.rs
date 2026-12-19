@@ -17,13 +17,14 @@ pub struct HandLoss {
     seen: [f64; 2],
     active: [f64; 2],
     last: f64,
+    reported: [bool; 2],
     /// The controller a 1 HAND chart needs even after a long rest.
     required: [bool; 2],
 }
 
 impl Default for HandLoss {
     fn default() -> Self {
-        HandLoss { seen: [f64::NEG_INFINITY; 2], active: [f64::NEG_INFINITY; 2], last: f64::NEG_INFINITY, required: [false; 2] }
+        HandLoss { seen: [f64::NEG_INFINITY; 2], active: [f64::NEG_INFINITY; 2], last: f64::NEG_INFINITY, reported: [false; 2], required: [false; 2] }
     }
 }
 
@@ -45,14 +46,15 @@ impl HandLoss {
     pub fn paused(&mut self, tracked: [bool; 2]) {
         for (h, tracked) in tracked.into_iter().enumerate() {
             if self.required[h] && tracked {
+                self.reported[h] = false;
                 self.seen[h] = self.last;
                 self.active[h] = self.last;
             }
         }
     }
 
-    /// One frame of live play at display time `t`. Returns a hand once when
-    /// lost. Another shot or tracking the required hand re-arms it.
+    /// One frame of live play at display time `t`. Report each loss only
+    /// once until tracking returns, even if the trigger keeps firing.
     pub fn update(&mut self, t: f64, tracked: [bool; 2], fired: [bool; 2]) -> Option<usize> {
         let gap = t - self.last;
         if gap > PAUSED_SECS && self.last.is_finite() {
@@ -64,11 +66,24 @@ impl HandLoss {
         let mut lost = None;
         for h in 0..2 {
             if tracked[h] {
+                self.reported[h] = false;
                 self.seen[h] = t;
                 if fired[h] || self.required[h] {
                     self.active[h] = t;
                 }
-            } else if t - self.seen[h] > LOST_SECS && self.seen[h] - self.active[h] < IN_USE_SECS {
+                continue;
+            }
+            if self.reported[h] {
+                continue;
+            }
+            // A trigger can still work without a pose. Start the grace
+            // period on first use, never extend it with repeated shots.
+            let in_use = self.seen[h] - self.active[h] < IN_USE_SECS;
+            if fired[h] && !in_use {
+                self.seen[h] = t;
+                self.active[h] = t;
+            } else if in_use && t - self.seen[h] > LOST_SECS {
+                self.reported[h] = true;
                 self.active[h] = f64::NEG_INFINITY;
                 lost = lost.or(Some(h));
             }
@@ -103,6 +118,15 @@ mod tests {
                 assert_eq!(run(&mut l, start + 4.0, start + 5.0, tracked, [false; 2]), None);
             }
         }
+    }
+
+    #[test]
+    fn firing_without_tracking_starts_one_grace_period() {
+        let mut l = HandLoss::default();
+        let lost: Vec<_> = (0..450).filter_map(|i| {
+            l.update(i as f64 / 90.0, [false, true], [i % 9 == 0, false]).map(|h| (i, h))
+        }).collect();
+        assert_eq!(lost, [(91, 0)]);
     }
 
     #[test]
