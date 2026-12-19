@@ -561,6 +561,11 @@ fn expert_peaks(cam: &mut Camera, out: &Path) {
             vertices.observe(v, step, &d.scene);
         }
         assert_eq!(d.screen(), Screen::Results, "{id}");
+        // Failure also reaches Results, skipping later drops and the finale.
+        let (result, _) = d.app.fe.result().expect("Expert results");
+        assert_eq!(d.app.fe.songs[result.song].id, id);
+        assert_eq!(result.difficulty, Difficulty::Expert);
+        assert!(result.perfect_run, "{id}: incomplete peak coverage, counts {:?}", result.counts);
         assert!(instances.value > 0 && vertices.value > 0);
         println!("Expert {id}: {}/{} instances at step {}, {} vertices at step {}",
             instances.value, MAX_INSTANCES, instances.frame, vertices.value, vertices.frame);
