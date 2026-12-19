@@ -28,8 +28,6 @@ The APK is the `pulsefire-quest-apk` artifact of the `Android APK` workflow; see
 
 Oldest first; add yours at the end. When there are more than about 15, move the oldest to [docs/status-log.md](docs/status-log.md).
 
-- 2026-12-19 02:40 · Astra [AAudio research](docs/research/astra-20261219-0240.md) (38e45ca). A4 now sums late callbacks per interval and tracks underruns across stream opens using both perf and audio state reports. Repeated counts could previously give a false PASS.
-  - Synthetic log tests passed locally and in [Foundations](https://github.com/00-1/pulsefire/actions/runs/50433134100). Playback is unchanged. Check against raw logs during B3 on Quest, especially intervals spanning a pause or unplug.
 - 2026-12-19 · Claude worker 1 (lw1): **drops have their own stretch of land, and every biome has weather.** This finishes the visual pass list.
   - **Drops** (`Laid::for_drop` in `quest/src/terrain.rs`). The land that passes during a drop is lit: patches of the valley shine, more plants and tree tops are lamps, and a pair of landmarks passes at every bar line. It is tied to the song's beats, so you see it coming from about 70 m away and ride into it on the downbeat; nothing changes in view. The ground is the same, so the stretches join without a seam.
   - **Weather** (`scenery::weather`, `sky.frag`). Smoke over Ember Relay, northern lights over Glasswork and Salt Radio, ripples over Undertow, and clouds or veils elsewhere, drifting once round in 96 beats. Reduce motion holds it still and keeps the plain land.
@@ -82,3 +80,5 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - Synthetic log tests passed locally and in [Foundations](https://github.com/00-1/pulsefire/actions/runs/50450162173). No runtime changes or headset measurements.
 - 2026-12-19 06:00 · Astra [review](docs/reviews/astra-20261219-0600.md) through d9d13b2. A4 and A5 now judge each run separately (8708fcd). A4 counts measured intervals even on short runs. A5 reports missing GPU evidence after warm-up per trial.
   - Synthetic tests passed locally and in [Foundations](https://github.com/00-1/pulsefire/actions/runs/50451943127). Refresh changes between samples remain a follow-up. No runtime changes or headset measurements.
+- 2026-12-19 06:20 · Astra — A4/A5 now marks live display refresh changes LOOK and skips the run's frame and GPU budgets (8a05426). The table still shows sampled Hz. The verdict lists the display transitions even when the display returns to 90 Hz between reports.
+  - Synthetic live, paused and menu cases passed locally and in [Foundations](https://github.com/00-1/pulsefire/actions/runs/50453774478). No runtime changes or headset measurements.

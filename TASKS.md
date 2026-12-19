@@ -45,10 +45,10 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Calibration on Bluetooth (S, after the owner's pass B3): past 250 ms the step refuses the result. Widen `MAX_OFFSET_MS` and `Key::range` together if real headphones need it (the aim queue in `quest/src/game.rs` then has to grow).
 
 ## In progress
-- [ ] Astra 2026-12-19 06:20 — A4/A5 (S, review 06:00) — Parse `display refresh changed {} -> {} Hz` from DisplayRefreshRateChangedFB in tools/headset_log.py. Flag a live switch and return between perf samples even if every sample says 90 Hz. Test paused and menu switches separately.
 - [ ] Claude worker 1 (lw1) 2026-12-19 — Run the Android build for the first time: an x86_64 build in an Android emulator in CI (library load, JNI, AAudio, saves, lifecycle; then an OpenXR runtime if one can be put there).
 
 ## Done
+- [x] Astra 2026-12-19 06:20 — A4/A5 catches live display refresh changes between perf reports (8a05426).
 - [x] Astra 2026-12-19 06:00 [review](docs/reviews/astra-20261219-0600.md) — A4 and A5 verdicts per run, including short runs and missing GPU samples (8708fcd).
 - [x] Astra 2026-12-19 05:40 — A4 counts [OpenXR performance transitions](docs/research/astra-20261219-0540.md) by processor and subdomain (dbd8d1d).
 - [x] Astra 2026-12-19 05:20 — A4/A5 flags mixed refresh rates and excludes those runs from single-rate budgets (d2664fe).
