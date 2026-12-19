@@ -1072,10 +1072,8 @@ unsafe fn run_vulkan(
                 if press.xr_to_mono.is_some() {
                     game.perf.edge_sync(mono_ns, press.seen_ns);
                 }
-                let pose = press.aim(t_display, pose, |t| {
+                let pose = press.aim(t_display, (pose, flags), |t| {
                     locate_hand(&hands.aim_spaces[h], &stage, xr::Time::from_nanos(t))
-                        .filter(|(_, flags)| flags.contains(xr::SpaceLocationFlags::ORIENTATION_VALID))
-                        .map(|(p, _)| p)
                 }).tilted(tilt);
                 shots.push(Shot { hand: h, pose, mono_ns });
             }

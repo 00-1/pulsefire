@@ -19,6 +19,8 @@ use std::collections::VecDeque;
 
 #[cfg(any(test, target_os = "android", feature = "xr-desktop"))]
 use crate::game::HandPose;
+#[cfg(any(test, target_os = "android", feature = "xr-desktop"))]
+use openxr::SpaceLocationFlags as Flags;
 use crate::trigger::{Edges, FireMode, Sample, Trigger};
 use pulsefire_game::Screen;
 
@@ -85,24 +87,26 @@ impl Press {
     /// Prefer the edge. If history is missing, try one closer observation
     /// before using the predicted hand. Use the offset from this poll even
     /// if the frame thread has since acquired a different clock mapping.
-    /// The locator returns only orientation-valid samples. Keep the
-    /// earliest rotation, but require a complete pose for the origin.
+    /// Rotation and position can lose validity independently. Take each
+    /// from the earliest valid sample, including inferred (untracked) data.
     #[cfg(any(test, target_os = "android", feature = "xr-desktop"))]
-    pub(crate) fn aim(self, display: i64, predicted: HandPose, mut locate: impl FnMut(i64) -> Option<HandPose>) -> HandPose {
+    pub(crate) fn aim(self, display: i64, predicted: (HandPose, Flags), locate: impl FnMut(i64) -> Option<(HandPose, Flags)>) -> HandPose {
         let sync = self.xr_to_mono.and_then(|o| self.seen_ns.checked_sub(o));
         let times = [Some(self.edge), sync.filter(|&t| t > self.edge && t < display)];
-        let mut rotation = None;
-        let mut origin = predicted;
-        for t in times.into_iter().flatten().filter(|&t| t > 0) {
-            if let Some(p) = locate(t) {
-                rotation.get_or_insert(p.rot);
-                if p.valid {
-                    origin = p;
-                    break;
-                }
+        let history = times.into_iter().flatten().filter(|&t| t > 0).filter_map(locate);
+        let (mut pos, mut rot) = (None, None);
+        for (pose, flags) in history.chain([predicted]) {
+            if flags.contains(Flags::POSITION_VALID) {
+                pos.get_or_insert(pose.pos);
+            }
+            if flags.contains(Flags::ORIENTATION_VALID) {
+                rot.get_or_insert(pose.rot);
+            }
+            if let (Some(pos), Some(rot)) = (pos, rot) {
+                return HandPose { pos, rot, valid: true };
             }
         }
-        HandPose { rot: rotation.unwrap_or(origin.rot), ..origin }
+        HandPose { pos: pos.unwrap_or_default(), rot: rot.unwrap_or(crate::math::QUAT_ID), valid: false }
     }
 
     pub fn mono_ns(self) -> i64 {
@@ -340,6 +344,10 @@ impl Report {
 mod tests {
     use super::*;
 
+    fn complete(pose: HandPose) -> (HandPose, Flags) {
+        (pose, Flags::POSITION_VALID | Flags::ORIENTATION_VALID)
+    }
+
     const MS: i64 = 1_000_000;
     const UP: Sample = Sample { down: false, changed: false, last_change_time: 0 };
 
@@ -355,11 +363,11 @@ mod tests {
         let predicted = hand(display);
         let error = |p: HandPose| p.forward()[0].abs().asin().to_degrees();
         assert!((error(predicted) - 10.).abs() < 0.001);
-        let recovered = press.aim(display, predicted, |t| (t > press.edge).then(|| hand(t)));
+        let recovered = press.aim(display, complete(predicted), |t| (t > press.edge).then(|| complete(hand(t))));
         assert!((error(recovered) - 2.).abs() < 0.001);
-        let exact = press.aim(display, predicted, |t| {
+        let exact = press.aim(display, complete(predicted), |t| {
             assert_eq!(t, press.edge);
-            Some(hand(t))
+            Some(complete(hand(t)))
         });
         assert_eq!(error(exact), 0.);
     }
@@ -369,9 +377,9 @@ mod tests {
         let p = Press { edge: 100, seen_ns: 604, xr_to_mono: Some(500), clicked: false };
         for (offset, calls) in [(None, 1), (Some(504), 1), (Some(484), 1), (Some(500), 2)] {
             let mut n = 0;
-            let pose = Press { xr_to_mono: offset, ..p }.aim(120, HandPose { valid: true, ..HandPose::default() }, |_| {
+            let pose = Press { xr_to_mono: offset, ..p }.aim(120, complete(HandPose { valid: true, ..HandPose::default() }), |_| {
                 n += 1;
-                Some(HandPose::default())
+                Some(Default::default())
             });
             assert!(pose.valid);
             assert_eq!(n, calls);
@@ -384,11 +392,19 @@ mod tests {
         let edge = HandPose { rot: [0., 0., 0., 1.], ..HandPose::default() };
         let sync = HandPose { valid: true, pos: [1., 2., 3.], ..edge.tilted(10.) };
         let display = HandPose { pos: [2., 3., 4.], ..sync.tilted(10.) };
-        let ray = p.aim(120, display, |t| Some(if t == 100 { edge } else { sync }));
+        let edge_only = (edge, Flags::ORIENTATION_VALID);
+        let ray = p.aim(120, complete(display), |t| Some(if t == 100 { edge_only } else { complete(sync) }));
         assert_eq!((ray.valid, ray.pos, ray.rot), (true, sync.pos, edge.rot));
-        let ray = p.aim(120, display, |_| Some(edge));
+        let ray = p.aim(120, complete(display), |_| Some(edge_only));
         assert_eq!((ray.pos, ray.rot), (display.pos, edge.rot));
-        assert!(!p.aim(120, HandPose::default(), |_| Some(edge)).valid);
+        assert!(!p.aim(120, Default::default(), |_| Some(edge_only)).valid);
+
+        let origin = (HandPose { valid: false, ..sync }, Flags::POSITION_VALID);
+        let ray = p.aim(120, origin, |_| Some(edge_only));
+        assert_eq!((ray.valid, ray.pos, ray.rot), (true, sync.pos, edge.rot));
+        let ray = p.aim(120, complete(display), |t| Some(if t == 100 { origin } else { edge_only }));
+        assert_eq!((ray.valid, ray.pos, ray.rot), (true, sync.pos, edge.rot));
+        assert!(!p.aim(120, origin, |_| Some(origin)).valid);
     }
 
     fn cfg() -> Config {
