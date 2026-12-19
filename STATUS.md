@@ -187,3 +187,5 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - **Untested on Quest 3:** whether the lesson says “shoot it” to a new player (Volleys in [headset-checks](docs/headset-checks.md)).
 
 - The red `screenshots` job at 68d3885 is fixed, and cloud patch b37fd232 was not the cause. The culling check compared a timing ring's two faces, which lie in one plane; since 2aa7ad7 a ring starts faint and they are lit differently. The game draws it right, so the check now leaves rings out (Static Bloom: 2,091 pixels with them, 4 without). 7963dd9 also crossed with the score check and broke the build of that job; the list of picture sets no longer has a fixed length.
+
+- **CI red on main** ([Android APK](https://github.com/00-1/pulsefire/actions/runs/50530144343)) after cloud patch(es) 698aa509 "Biomes: gorse, flints, fence lengths and creels on Second Wind's downs". Not proven to be the cause; not reverted.
