@@ -127,4 +127,184 @@ mod tests {
             assert!(pose(beat).iter().all(|x| x.abs() < 1e-5));
         }
     }
+
+    #[test]
+    fn both_eyes_see_clear_rings_and_both_knobs_above_the_plates() {
+        use crate::enemies::Tone;
+        use crate::mesh::MeshId;
+        use pulsefire_core::chart::{cell_angles, Difficulty};
+        use pulsefire_core::judge::Arena;
+
+        let meshes = enemies::meshes();
+        let mut scene = Scene::default();
+        enemies::plates(&mut scene, &stance(None), 2);
+        let plate = scene.lists[MeshId::Cube as usize][0];
+        let top = plate.pos[1] + 0.5 * plate.scale[1];
+
+        // The ring turns in yaw only. Project onto its plane in shell
+        // radii from the lowest seated and highest standing sightlines.
+        let mut views = Vec::new();
+        for pitch in [
+            cell_angles(3., 1., true).1,
+            0.,
+            cell_angles(3., 4., false).1,
+        ] {
+            let (sin, cos) = pitch.to_radians().sin_cos();
+            let strike = Arena::default().strike;
+            for radius in [
+                Difficulty::Easy.target_radius(),
+                Difficulty::Expert.target_radius(),
+            ] {
+                let depth = strike * cos;
+                let py = move |y, z| (depth * y + strike * sin * z) / (depth - radius * z);
+                let [a, b] = [-0.5, 0.5].map(|k| py(top, plate.pos[2] + k * plate.scale[2]));
+                views.push((depth, radius, py, a.max(b)));
+            }
+        }
+        for s in [SnowHare, Ptarmigan, ArcticFox, Radio] {
+            // The 3+3+2 repeats after two beats. Include every initial
+            // phase of the slower body lean and the motionless pose.
+            let moving = (0..8).flat_map(|id| {
+                (0..64).map(move |k| Stance {
+                    id,
+                    ..stance(Some(f64::from(k) / 32.))
+                })
+            });
+            for st in moving.chain([stance(None)]) {
+                scene.clear();
+                enemies::draw_timed(&mut scene, s, &st, Some(0.));
+                let mut knobs = [false; 2];
+                for (list, mesh) in scene.lists[BASE_MESHES..].iter().zip(&meshes) {
+                    for item in list {
+                        for v in mesh {
+                            let p = math::quat_rotate(
+                                item.rot,
+                                [0, 1, 2].map(|i| v.pos[i] * item.scale[i]),
+                            );
+                            let [x, y, z] = [0, 1, 2].map(|i| item.pos[i] + p[i]);
+                            for &(depth, radius, py, edge) in &views {
+                                // Use the farther-out projection of the two eyes.
+                                // The ring's inner edge is 0.995 at its narrowest.
+                                let px = (x.abs() * depth + 0.032 * z.abs()) / (depth - radius * z);
+                                let y = py(y, z);
+                                assert!(
+                                    px.hypot(y) < 0.98,
+                                    "{s:?} touches ring at {:?}: {px}, {y}",
+                                    st.beat
+                                );
+                                if s == Radio && v.nrm[2] == Tone::Hot as i32 as f32 {
+                                    assert!(y > edge + 0.02, "knob behind plate");
+                                    knobs[usize::from(x > 0.)] = true;
+                                }
+                            }
+                        }
+                    }
+                }
+                if s == Radio {
+                    assert_eq!(knobs, [true; 2]);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn last_snare_turns_the_two_aerials_apart_without_moving_the_shot() {
+        use crate::boss;
+        use crate::game::{HandPose, Play};
+        use crate::harness::{HANDS, HEAD, RATE};
+        use crate::mesh::{MeshId, RING_INNER};
+        use pulsefire_core::chart::{Hand, NoteKind};
+        use pulsefire_core::judge::{Judgement, TargetState};
+        use pulsefire_core::Chart;
+        use pulsefire_game::{Key, Profile};
+
+        // The radio's three hits land on the 3+3+2 figure at beats
+        // 8, 8.75 and 9.5. At the last one the giant is at beat 4.75.
+        let chart = Chart::parse(
+            "pulsefire-chart 1\nsong salt-radio\nseed 1\ndifficulty hard\ntempo 0 104\n\
+             tap 1920 1 L d4\ntap 2400 2 R f2\ntap 2880 3 L b1\narmour 3840 4 R d3 n=2 step=360\n",
+        )
+        .unwrap();
+        let run = |still: bool| {
+            let mut profile = Profile::default();
+            profile.settings.set(Key::HandColours, 3);
+            profile.settings.set(Key::ReduceMotion, i32::from(still));
+            let mut play = Play::new(&chart, RATE, HEAD);
+            play.view = crate::app::view_of(&profile, "salt-radio-practice");
+            play.set_boss([1920, 4800].map(|tick| chart.tempo.tick_to_frame(tick, RATE)));
+            let mut scene = Scene::default();
+            let mut cues = Vec::new();
+            let mut outcomes = Vec::new();
+            let aerial = BASE_MESHES + enemies::SPECIES + enemies::AERIAL;
+            let cast = [Ptarmigan, ArcticFox, SnowHare, Radio, Radio, Radio];
+            for (i, species) in cast.into_iter().enumerate() {
+                let tg = play.judge.targets()[i];
+                let t = tg.frame as f64 / f64::from(RATE);
+                let p = play.judge.position(&tg, tg.frame);
+                let draw = |play: &Play, scene: &mut Scene| {
+                    scene.clear();
+                    play.build_scene(
+                        tg.frame,
+                        t,
+                        chart.tempo.beat_at_seconds(t),
+                        &[HandPose::default(); 2],
+                        scene,
+                    );
+                };
+                draw(&play, &mut scene);
+                let at = |m: &crate::game::Instance| m.pos[..3] == [p.x, p.y, p.z];
+                let ring = scene.lists[MeshId::Ring as usize]
+                    .iter()
+                    .find(|m| at(m))
+                    .unwrap();
+                let radius = play.judge.radius * tg.radius_scale;
+                assert!((ring.scale[0] * RING_INNER - radius).abs() < 1e-5);
+                assert!(scene.lists[BASE_MESHES + species as usize].iter().any(at));
+                if i + 1 == cast.len() {
+                    let parts = &scene.lists[aerial];
+                    assert_eq!(parts.len(), 2);
+                    for size in [boss::SIZE, radius] {
+                        let rod = parts.iter().find(|m| m.scale[2] == size).unwrap();
+                        let x = math::quat_rotate(rod.rot, [1., 0., 0.])[0];
+                        if still {
+                            assert!(x.abs() < 1e-5);
+                        } else if size == boss::SIZE {
+                            assert!(x > 0.6);
+                        } else {
+                            assert!(x < -0.6);
+                        }
+                    }
+                }
+
+                let hand = if tg.kind == NoteKind::Left {
+                    Hand::Left
+                } else {
+                    Hand::Right
+                };
+                let pos = HANDS[hand as usize];
+                let rot = math::quat_look([p.x - pos[0], p.y - pos[1], p.z - pos[2]]);
+                play.shoot(
+                    tg.frame,
+                    hand,
+                    HandPose {
+                        pos,
+                        rot,
+                        valid: true,
+                    },
+                    t,
+                    &mut cues,
+                );
+                play.update(tg.frame, t, &mut cues);
+                assert_eq!(play.judge.state(i), TargetState::Done(Judgement::Perfect));
+                outcomes.extend_from_slice(play.outcomes());
+                if i + 1 == cast.len() {
+                    draw(&play, &mut scene);
+                    assert!(scene.lists[aerial].is_empty());
+                    assert!(scene.lists[BASE_MESHES + Radio as usize].is_empty());
+                }
+            }
+            (play.score.score, outcomes)
+        };
+        assert_eq!(run(false), run(true));
+    }
 }
