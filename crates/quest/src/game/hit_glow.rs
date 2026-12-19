@@ -88,19 +88,47 @@ mod tests {
     }
 
     #[test]
+    fn catalogue_replies_fit_between_accents_at_every_practice_speed() {
+        use pulsefire_audio::song::{Song, CATALOGUE};
+        for spec in CATALOGUE {
+            let song = Song::generate(spec);
+            let track = PulseTrack::from_song(&song);
+            for speed in pulsefire_game::menu::PRACTICE_SPEEDS {
+                let tempo = crate::songbank::scaled_tempo(&song.tempo, speed);
+                let seconds = |beat: f64| tempo.tick_to_seconds((beat * f64::from(super::PPQ)).round() as u64);
+                for pair in track.accents().windows(2) {
+                    let (a, b) = (seconds(pair[0]), seconds(pair[1]));
+                    assert!(b - a >= GAP, "{} {speed}% {pair:?}", spec.id);
+                    // Probe either edge and the widest opening, with a late first draw.
+                    for hit in [a + GAP - 0.001, (a + b) / 2.0, b - GAP + 0.001] {
+                        let age = 0.023;
+                        let beat = tempo.beat_at_seconds(hit + age);
+                        let reply = super::between(age, beat, &Default::default(), &tempo, track.accents());
+                        assert_eq!(reply > 0.0, (hit - a).min(b - hit) >= GAP, "{} {speed}% {pair:?} at {hit}", spec.id);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn shuffle_cannot_relight_a_hit_or_hide_a_safe_reply() {
         use pulsefire_core::tempo::{TempoChange, TempoMap};
         let track = PulseTrack { accents: vec![0.0, 2.0], ..Default::default() };
-        for speed in pulsefire_game::menu::PRACTICE_SPEEDS {
-            let tempo = TempoMap::new(&[
+        let moth = pulsefire_audio::song::find("moth-parade").unwrap().tempo_map();
+        for (speed, tempo) in pulsefire_game::menu::PRACTICE_SPEEDS.into_iter().flat_map(|speed| {
+            let fast_start = TempoMap::new(&[
                 TempoChange { tick: 0, bpm_milli: 1680 * speed },
                 TempoChange { tick: 480, bpm_milli: 840 * speed },
             ]).unwrap();
-            // Hit in the fast beat, then cross into the slow beat. Include
+            [(speed, fast_start), (speed, crate::songbank::scaled_tempo(&moth, speed))]
+        }) {
+            // Moth Parade starts its short eighth just outside the gap.
+            // The synthetic fast opening puts beat 0.5 inside it. Include
             // a first picture delayed across the change and both gap edges.
             let end = tempo.tick_to_seconds(960);
             for start in [0.0, 0.2] {
-                for hit in [end / 6.0, GAP - 0.001, GAP + 0.001, end - GAP - 0.001, end - GAP + 0.001] {
+                for hit in [tempo.tick_to_seconds(240), GAP - 0.001, GAP + 0.001, end - GAP - 0.001, end - GAP + 0.001] {
                     let mut p = shoot(0, Perfect, false);
                     p.tempo = tempo.clone();
                     for i in 0..30 {
