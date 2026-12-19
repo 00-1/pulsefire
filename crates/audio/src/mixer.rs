@@ -2374,39 +2374,44 @@ mod tests {
         assert!(max_step < 0.05, "{max_step}");
     }
 
-    /// A hit shot on the drums of the loudest drop must come out as it does
-    /// in silence. The master used to bend every sample, so a kick took up to
-    /// 3 dB off the hit under it.
+    /// A hit shot on the drums of the fullest drop comes out as it does in
+    /// silence. The master used to bend every sample, so each kick took some
+    /// of the hit on it and left distortion in its place. Only the drop's
+    /// loudest beats may still reach the ceiling.
     #[test]
     fn the_drums_leave_a_hit_on_them_alone() {
+        const BEATS: usize = 16;
         let spec = crate::song::CATALOGUE.iter().find(|s| s.id == "parallax-engine").unwrap();
         let song = crate::song::Song::generate(*spec);
         let events: Arc<[FrameEvent]> = Arc::from(song.compile(48_000));
-        let drop = song.tempo.tick_to_frame(song.last_drop_tick().unwrap(), 48_000);
-        // Four beats of the drop, with a Perfect on the first beat or none.
-        let play = |music: bool, hit: bool| {
+        let drop = song.last_drop_tick().unwrap();
+        let at = |beat: usize| song.tempo.tick_to_frame(drop + beat as u64 * u64::from(pulsefire_core::tempo::PPQ), 48_000);
+        // The drop's first beats with a Perfect on each. Either side is muted,
+        // never left out: every voice started seeds the noise of the next.
+        let play = |music: bool, hits: bool| {
             let queue = Arc::new(SfxQueue::new());
             let mut m = Mixer::new(48_000, queue.clone());
-            if music {
-                m.load(events.clone(), drop - 4_800);
-                m.set_trim(spec.music_trim());
-                m.set_playing(true);
-            }
-            let mut out = vec![0.0f32; 2 * 14_400];
-            m.render(&mut out[..2 * 4_800]);
-            if hit {
-                queue.push(SfxCmd { sfx: Sfx::HitPerfect, pan: 0.0, gain: 0.7, variant: 7 });
-            }
-            m.render(&mut out[2 * 4_800..]);
-            out
+            m.load(events.clone(), at(0));
+            m.set_trim(if music { spec.music_trim() } else { 0.0 });
+            m.set_playing(true);
+            (0..BEATS).map(|beat| {
+                let gain = if hits { 0.7 } else { 0.0 };
+                queue.push(SfxCmd { sfx: Sfx::HitPerfect, pan: 0.0, gain, variant: 7 });
+                let mut out = vec![0.0f32; 2 * (at(beat + 1) - at(beat)) as usize];
+                m.render(&mut out);
+                out
+            }).collect::<Vec<_>>()
         };
         let (alone, drums, both) = (play(false, true), play(true, false), play(true, true));
         let power = |x: f32| f64::from(x) * f64::from(x);
-        let hit: f64 = alone.iter().map(|x| power(*x)).sum();
-        let lost: f64 = alone.iter().zip(&drums).zip(&both).map(|((a, d), b)| power(b - d - a)).sum();
-        let db = 10.0 * (lost / hit).log10();
-        assert!(hit > 1.0, "{hit}");
-        assert!(db < -25.0, "the drums change the hit: error {db:.1} dB under it");
+        let mut error: Vec<f64> = (0..BEATS).map(|b| {
+            let hit: f64 = alone[b].iter().map(|x| power(*x)).sum();
+            let lost: f64 = alone[b].iter().zip(&drums[b]).zip(&both[b]).map(|((a, d), b)| power(b - d - a)).sum();
+            assert!(hit > 1.0, "{hit}");
+            10.0 * (lost / hit).max(1e-12).log10()
+        }).collect();
+        error.sort_by(f64::total_cmp);
+        assert!(error[BEATS / 2] < -35.0 && error[BEATS - 1] < -28.0, "what the drums change of a hit, dB under it: {error:.0?}");
     }
 
     #[test]

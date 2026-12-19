@@ -318,7 +318,7 @@ The chart hash (SHA-256 of the normalised text) is stored with scores and replay
 | Pluck/arp | Karplus-Strong string |
 | FX | Noise riser, reverse swell, sub drop on section changes |
 
-**Master** (`soft_clip`, `audio/src/mixer.rs`): straight up to 0.8 of full scale, then bending so that peaks stay under 1. At normal levels music and hits pass untouched and do not push each other down; a song alone goes over it for well under 0.06% of its samples. It adds no delay.
+**Master** (`soft_clip`, `audio/src/mixer.rs`): straight up to 0.8 of full scale, then bending so that peaks stay under 1. At normal levels music and hits pass untouched and do not push each other down; a song alone goes over it for well under 0.06% of its samples. It adds no delay. The sim also checks that hits, the shot click and the dodge cues stay audible at every eighth of every drop at x8 (`sim/src/audible.rs`).
 
 **Budget**: 24 song voices plus 8 SFX voices, with a master limiter and a stereo delay send. Everything is rendered at the stream's actual rate.
 
