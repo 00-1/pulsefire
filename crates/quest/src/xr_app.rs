@@ -631,6 +631,8 @@ unsafe fn run_vulkan(
     // while it runs, with the same input deadline as a device change.
     let initial = routes.clone();
     if let Err(e) = reopening.initial(move || {
+        #[cfg(feature = "fault-injection")]
+        crate::fault::configured().stall(crate::fault::Step::AudioOpen);
         AudioOut::open(&initial).map_err(|e| log::error!("initial audio open failed: {e}")).ok()
     }) {
         log::error!("audio reopen worker: {e}");

@@ -17,9 +17,13 @@ pub(crate) enum Close {
 /// this worker, to give the old exclusive stream time to release the device.
 pub(crate) fn close_stream(stream: impl Send + 'static, why: Close) -> Option<JoinHandle<()>> {
     Builder::new().name("audio-close".into()).spawn(move || {
-        if matches!(why, Close::Home) {
+        match why {
             // Let the pause fade play before closing in the background.
-            std::thread::sleep(Duration::from_millis(100));
+            Close::Home => std::thread::sleep(Duration::from_millis(100)),
+            Close::Exit => {
+                #[cfg(all(target_os = "android", feature = "fault-injection"))]
+                crate::fault::configured().stall(crate::fault::Step::AudioClose);
+            }
         }
         drop(stream);
     }).map_err(|e| log::error!("audio close worker: {e}")).ok()
