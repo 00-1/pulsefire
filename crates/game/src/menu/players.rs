@@ -22,7 +22,7 @@ pub const CLEAR_HOLD_SECS: f64 = 1.5;
 
 /// Somebody has played on this profile.
 fn in_use(p: &Profile) -> bool {
-    p.tutorial_done || p.calibrated || !p.records.is_empty() || p.career.secs > 0
+    p.tutorial_done || p.calibrated || !p.records.is_empty() || !p.tours.is_empty() || p.career.secs > 0
 }
 
 /// A slot can have personal settings before its first play. Merely opening
@@ -187,11 +187,42 @@ impl FrontEnd {
         (0..self.slots.len()).filter_map(|n| self.crown_score(n, song_id, d).map(|score| (n, score))).max_by_key(|&(n, score)| (score, std::cmp::Reverse(n)))
     }
 
+    // Like chart crowns, but distance beats points even on a partial run.
+    fn run_crown(&self, key: &str, d: Difficulty) -> Option<(usize, u32, u64)> {
+        if !self.shared_headset() {
+            return None;
+        }
+        (0..self.slots.len())
+            .filter_map(|n| {
+                let b = self.slot(n).tour_best(key, d)?;
+                (!b.assist && b.cleared > 0).then_some((n, b.cleared, b.score))
+            })
+            .max_by_key(|&(n, cleared, score)| (cleared, score, std::cmp::Reverse(n)))
+    }
+
+    pub(super) fn run_mark(&self, l: &mut Layout<Act>, key: &str) {
+        let Some((n, cleared, score)) = self.run_crown(key, self.difficulty) else { return };
+        let text = format!("{}  {cleared}  {score}", n + 1);
+        let px = ui::SMALL_PX.min(0.54 / crate::font::text_width(&text) as f32);
+        l.icon(Icon::Crown, -0.76, 0.475, ui::SMALL_PX, PLAYER_COLOURS[n]);
+        l.label(text, -0.68, 0.47, px, Align::Left, PLAYER_COLOURS[n]);
+    }
+
     fn crowns(&self) -> [u32; PLAYERS] {
         let mut out = [0; PLAYERS];
         for s in self.songs.iter().filter(|s| !s.tutorial) {
             for (n, _) in Difficulty::ALL.into_iter().filter_map(|d| self.crown(s.id, d)) {
                 out[n] += 1;
+            }
+        }
+        // Count only playable setlists, never retired keys in old saves.
+        let count = tour::tours(&self.songs).len();
+        for hand in [false, true] {
+            let keys = (0..count).map(|i| self.tour_key(i, hand));
+            for key in keys.chain(std::iter::once(endless::endless_key(hand).to_owned())) {
+                for (n, _, _) in Difficulty::ALL.into_iter().filter_map(|d| self.run_crown(&key, d)) {
+                    out[n] += 1;
+                }
             }
         }
         out
@@ -252,4 +283,32 @@ impl FrontEnd {
         l.icon_button(Act::Back, Rect::new(-0.62, -0.475, 0.26, 0.08), Icon::Back, "BACK", true, ButtonLook::Normal);
         l
     }
+}
+
+#[test]
+fn run_crowns_follow_live_bests_and_current_setlists() {
+    let saved = |rows: &str| Profile::parse(&format!("pulsefire-profile 1\n{rows}")).unwrap();
+    let mut fe = FrontEnd::new(saved("tour endless hard 5 100 0"), crate::catalogue::songs());
+    fe.difficulty = Difficulty::Hard;
+    let mut slots = [(); PLAYERS].map(|_| Profile::default());
+    fe.set_players(0, slots.clone());
+    assert_eq!(fe.crowns(), [0; PLAYERS]);
+
+    let key = fe.tour_key(0, false);
+    slots[1] = saved(&format!("tour {key} hard 3 12345678 0\ntour endless hard 4 900 0\ntour old,list hard 4 300 0"));
+    slots[2] = saved("tour endless hard 5 101 0");
+    slots[3] = saved("tour endless hard 6 200 1");
+    fe.set_players(0, slots);
+    assert_eq!(fe.crowns(), [0, 1, 1, 0]);
+    for (layout, target) in [(fe.tour_layout(), "2  3  12345678"), (fe.endless_layout(), "3  5  101")] {
+        assert!(layout.labels.iter().any(|l| l.text == target));
+        super::tests::assert_no_collisions(&layout, target);
+    }
+    fe.profile = saved("tour endless hard 5 101 0");
+    assert_eq!(fe.crowns(), [1, 1, 0, 0], "lower slot on a tie");
+    fe.set_xr_clock_available(false);
+    super::tests::assert_no_collisions(&fe.endless_layout(), "practice over crown");
+    fe.set_xr_clock_available(true);
+    fe.one_hand_runs = true;
+    assert!(!fe.endless_layout().labels.iter().any(|l| l.text == "1  5  101"));
 }

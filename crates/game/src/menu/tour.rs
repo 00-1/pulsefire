@@ -65,7 +65,7 @@ impl FrontEnd {
 
     /// Profile key of tour `i`: its song ids, so a changed setlist starts a
     /// fresh best instead of inheriting one from other songs.
-    fn tour_key(&self, i: usize, one_hand: bool) -> String {
+    pub(super) fn tour_key(&self, i: usize, one_hand: bool) -> String {
         let ids = tours(&self.songs)[i].iter().map(|&s| self.songs[s].id).collect::<Vec<_>>().join(",");
         if one_hand { format!("{TOUR_ONE_HAND_PREFIX}{ids}") } else { ids }
     }
@@ -153,7 +153,6 @@ impl FrontEnd {
         let list = &all[self.tour];
         let run = self.tour_run.as_ref().filter(|r| (r.tour, r.difficulty, r.one_hand) == (self.tour, self.difficulty, self.one_hand_runs));
         l.label(format!("{} / {}", self.tour + 1, all.len() + 1), 0.0, 0.47, ui::SMALL_PX, Align::Centre, ui::DIM);
-        self.tour_timing(&mut l, run.is_some());
         l.label(format!("* {}", p.total_stars()), 0.76, 0.47, ui::SMALL_PX, Align::Right, ui::GOLD);
         l.label(format!("TOUR {}", self.tour + 1), 0.0, 0.40, ui::HEAD_PX * 1.1, Align::Centre, [1.0, 1.0, 1.0]);
         for (act, x, arrow) in [(Act::PrevTour, -0.72, "<"), (Act::NextTour, 0.72, ">")] {
@@ -186,6 +185,7 @@ impl FrontEnd {
         };
         l.label(sum, 0.0, -0.07, ui::BODY_PX, Align::Centre, if run.is_some() { ui::GOLD } else { ui::DIM });
         let key = self.tour_key(self.tour, self.one_hand_runs);
+        self.tour_header(&mut l, run.is_some(), &key);
         for (i, d) in Difficulty::ALL.into_iter().enumerate() {
             let x = -0.5625 + 0.375 * i as f32;
             let open = self.tour_open(list, d);

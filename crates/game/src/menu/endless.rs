@@ -99,7 +99,7 @@ impl EndlessRun {
     }
 }
 
-fn endless_key(one_hand: bool) -> &'static str {
+pub(super) fn endless_key(one_hand: bool) -> &'static str {
     if one_hand { ENDLESS_ONE_HAND_KEY } else { ENDLESS_KEY }
 }
 
@@ -237,7 +237,6 @@ impl FrontEnd {
         let pool = self.endless_pool();
         let run = self.endless.as_ref().filter(|r| (r.start, r.one_hand) == (self.difficulty, self.one_hand_runs));
         l.label(format!("{pages} / {pages}"), 0.0, 0.47, ui::SMALL_PX, Align::Centre, ui::DIM);
-        self.tour_timing(&mut l, run.is_some());
         l.label(format!("* {}", p.total_stars()), 0.76, 0.47, ui::SMALL_PX, Align::Right, ui::GOLD);
         l.label("ENDLESS", 0.0, 0.40, ui::HEAD_PX * 1.1, Align::Centre, [1.0, 1.0, 1.0]);
         for (act, x, arrow) in [(Act::PrevTour, -0.72, "<"), (Act::NextTour, 0.72, ">")] {
@@ -264,6 +263,7 @@ impl FrontEnd {
             }
             None => l.icon(Icon::Endless, -4.5 * 0.022, 0.15, 0.022, ui::ACCENT),
         }
+        self.tour_header(&mut l, run.is_some(), endless_key(self.one_hand_runs));
         for (i, d) in Difficulty::ALL.into_iter().enumerate() {
             let x = -0.5625 + 0.375 * i as f32;
             let open = self.endless_open(&pool, d);

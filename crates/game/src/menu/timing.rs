@@ -35,9 +35,11 @@ impl FrontEnd {
         self.estimated_run
     }
 
-    pub(super) fn tour_timing(&self, layout: &mut Layout<Act>, showing_run: bool) {
+    pub(super) fn tour_header(&self, layout: &mut Layout<Act>, showing_run: bool, key: &str) {
         if self.estimated_input || (showing_run && self.estimated_run) {
             layout.label("PRACTICE", -0.76, 0.47, ui::SMALL_PX, Align::Left, ui::WARN);
+        } else {
+            self.run_mark(layout, key);
         }
     }
 }
