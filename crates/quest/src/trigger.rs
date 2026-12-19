@@ -149,7 +149,9 @@ impl Pull {
     fn sync(&mut self, a: Analog, sync: i64, point: f32) -> Sample {
         let release = point * RELEASE_AT;
         let down = if self.down { a.value > release } else { a.value >= point };
-        let changed = down != self.down;
+        // A returning action may already be held. The digital fallback
+        // or the other button in BOTH may have kept the gate armed.
+        let changed = self.last.is_some() && down != self.down;
         let (t, _) = sane_time(a.last_change_time, self.last.map(|l| l.0), sync);
         let time = match self.last {
             Some((prev, from)) if changed && t > prev && from != a.value => {
@@ -168,6 +170,7 @@ impl Pull {
 /// How much sooner our fire point is crossed than the runtime's.
 #[derive(Default)]
 struct Lead {
+    waiting_for_release: bool,
     ours: Option<i64>,
     runtimes: Option<i64>,
     presses: u32,
@@ -177,8 +180,18 @@ struct Lead {
 }
 
 impl Lead {
+    fn interrupt(&mut self) {
+        self.ours = None;
+        self.runtimes = None;
+        self.waiting_for_release = true;
+    }
+
     /// Returns a log line every [`LEAD_PRESSES`] presses.
     fn sync(&mut self, ours: Sample, runtimes: Sample, value: f32, point: f32) -> Option<String> {
+        if self.waiting_for_release {
+            self.waiting_for_release = ours.down || runtimes.down;
+            return None;
+        }
         if ours.changed && ours.down {
             self.ours = Some(ours.last_change_time);
         }
@@ -220,13 +233,26 @@ impl FireReader {
         let (mut out, mut line) = (buttons, None);
         for i in 0..2 {
             let (Some(a), Some(sync)) = (analog[i], sync) else {
+                if i == 0 {
+                    self.lead.interrupt();
+                }
                 self.pulls[i] = Pull::default();
                 continue;
             };
             let p = point.unwrap_or(SHADOW_POINT);
+            let prev = self.pulls[i].last.map(|l| l.0);
             let ours = self.pulls[i].sync(a, sync, p);
-            if let (0, Some(b)) = (i, buttons[i]) {
-                line = self.lead.sync(ours, b, a.value, p);
+            if i == 0 {
+                // A corrected time is useful for gameplay but would bias
+                // the comparison. Skip this pull on either bad timestamp.
+                let bad = |s: Sample, t| s.changed && s.down && sane_time(t, prev, sync).1;
+                match buttons[i] {
+                    Some(b) if prev.is_some() && !bad(ours, a.last_change_time) && !bad(b, b.last_change_time) => {
+                        line = self.lead.sync(ours, b, a.value, p);
+                    }
+                    Some(b) if !ours.down && !b.down => self.lead.waiting_for_release = false,
+                    _ => self.lead.interrupt(),
+                }
             }
             if point.is_some() {
                 out[i] = Some(ours);
@@ -485,6 +511,38 @@ mod tests {
         assert_eq!(feed(0.9, 1000).press, None, "held since before");
         assert_eq!(feed(0.0, 1010).press, None);
         assert!(feed(0.9, 1020).press.is_some());
+    }
+
+    #[test]
+    fn analog_return_while_held_needs_a_release() {
+        let (mut reader, mut gate) = (FireReader::default(), Trigger::default());
+        let mut feed = |depth: Option<f32>, ms: i64| {
+            let a = depth.map(|v| analog(v, ms));
+            let (s, _) = reader.read(Some(0.2), [Some(UP), None], [a, None], Some(ms * MS));
+            gate.sync(s[0])
+        };
+        assert_eq!(feed(Some(0.0), 1000), None);
+        assert_eq!(feed(None, 1010), None);
+        assert_eq!(feed(Some(0.3), 1020), None);
+        assert_eq!(feed(Some(0.0), 1030), None);
+        assert!(feed(Some(0.3), 1040).is_some());
+    }
+
+    #[test]
+    fn lead_skips_bad_timestamps_and_interrupted_pulls() {
+        let mut r = FireReader::default();
+        for (ms, depth, button) in [
+            (1000, Some(0.0), UP),
+            (1010, Some(0.6), Sample { last_change_time: 0, ..PRESS }),
+            (1020, Some(0.0), UP),
+            (1030, Some(0.3), UP),
+            (1040, None, UP),
+            (1050, Some(0.6), Sample { last_change_time: 1050 * MS, ..PRESS }),
+        ] {
+            r.read(None, [Some(button), None], [depth.map(|v| analog(v, ms)), None], Some(ms * MS));
+        }
+        assert_eq!(r.lead.presses, 0);
+        assert_eq!(r.lead.ours, None);
     }
 
     #[test]
