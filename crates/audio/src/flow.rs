@@ -248,13 +248,8 @@ mod tests {
                 let of = |k, finale| strain(&song, &r, k, finale).unwrap_or(0.0);
                 let (first, last) = (of(Section::Drop, false), of(Section::Drop, true));
                 let drop = first.max(last);
-                // The last drop is the top of the song. Parallax Engine's
-                // Normal chart is the one that has not got there yet.
-                let least = match d {
-                    Difficulty::Easy => 0.85,
-                    Difficulty::Normal if spec.id == "parallax-engine" => 0.6,
-                    _ => 0.99,
-                };
+                // The last drop is the top of the song.
+                let least = if d == Difficulty::Easy { 0.85 } else { 0.99 };
                 assert!(last >= least * first, "{} {d:?}: {last:.1} in the last drop after {first:.1}", spec.id);
                 for k in [Section::Intro, Section::Build, Section::Verse, Section::Break] {
                     // Easy has few shots anywhere: a tie will do.
