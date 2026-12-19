@@ -12,6 +12,8 @@ use crate::math::{self, Quat};
 use crate::mesh::{MeshId, Vertex, BASE_MESHES};
 use std::f32::consts::{PI, TAU};
 
+mod glass_rays;
+
 /// What a voxel is made of. Carried to `scene.vert` as the length of its
 /// normal; 1 is every other mesh's plain colour.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,12 +52,16 @@ pub enum Species {
     Sprout,
     /// The small one: bursts and what a splitter leaves.
     Mite,
+    Skate,
+    Stingray,
+    Manta,
+    CrownRay,
 }
 
-pub const SPECIES: usize = 13;
+pub const SPECIES: usize = 17;
 pub const ALL: [Species; SPECIES] = {
     use Species::*;
-    [Moth, Jelly, Crab, Beetle, Fish, Drone, Lantern, Watcher, Owl, Gearbot, Hopper, Sprout, Mite]
+    [Moth, Jelly, Crab, Beetle, Fish, Drone, Lantern, Watcher, Owl, Gearbot, Hopper, Sprout, Mite, Skate, Stingray, Manta, CrownRay]
 };
 
 /// Left half of each body with the middle column, top row first.
@@ -73,6 +79,10 @@ const BODIES: [&[&str]; SPECIES] = [
     &[".bb..", "bhdb.", "bhdbb", "bbbbb", "bssss", "bbttt", ".bttt", "tb.bb", "tt..."],
     &["..t.t", "...tt", "..bbb", ".bbbb", ".bdhb", ".bddb", ".bbss", "..bbb", "...tt"],
     &[".t..", "..bb", ".bbb", "bdhb", "bddb", ".bbb", ".t.t"],
+    glass_rays::SKATE,
+    glass_rays::STINGRAY,
+    glass_rays::MANTA,
+    glass_rays::CROWN,
 ];
 
 /// A moving part: a flat picture whose left column is the joint. A `whole`
@@ -89,7 +99,8 @@ const LEG: usize = 3;
 const ROTOR: usize = 4;
 const COG: usize = 5;
 const LEAF: usize = 6;
-const PARTS: [Part; 7] = [
+const SAIL: usize = 7;
+const PARTS: [Part; 8] = [
     Part { rows: &[".tt.", "tttt", "tbtt", "tttt", "ttt.", ".tt.", ".t.."], whole: false },
     Part { rows: &["..b.b", "..bbb", "bbbb.", "...b."], whole: false },
     Part { rows: &["..t", "ttt", "tst", "ttt", "..t"], whole: false },
@@ -97,6 +108,7 @@ const PARTS: [Part; 7] = [
     Part { rows: &["tthh"], whole: true },
     Part { rows: &["...tt", ".t.tt", "..ttt", "ttt..", "ttt..", "ttt..", "..ttt", ".t.tt", "...tt"], whole: true },
     Part { rows: &[".tt", "ttt", "tt."], whole: false },
+    Part { rows: glass_rays::SAIL, whole: false },
 ];
 
 pub const ENEMY_MESHES: usize = SPECIES + PARTS.len();
@@ -110,6 +122,8 @@ const BULGE: i32 = 3;
 enum Move {
     /// Up and down about the joint: radians, times a beat.
     Flap(f32, f32),
+    /// Downstroke and a swept-back recovery, strokes per beat.
+    Glide(f64),
     /// Round the body's upright axis, turns a beat.
     Whirl(f32),
     /// Like a wheel facing the player, turns a beat.
@@ -137,7 +151,9 @@ fn limb(s: Species) -> Option<Limb> {
         Species::Sprout => pair(LEAF, 3.0, 0.0, 0.0, Move::Flap(0.4, 0.5)),
         Species::Drone => one(ROTOR, 5.0, 0.0, Move::Whirl(0.75)),
         Species::Gearbot => one(COG, -0.3, -1.5, Move::Wheel(0.125)),
-        Species::Jelly | Species::Lantern | Species::Watcher | Species::Hopper | Species::Mite => None,
+        Species::Manta => pair(SAIL, 2.0, 0.25, -0.65, Move::Glide(1.0)),
+        Species::CrownRay => pair(SAIL, 2.0, 1.0, -0.65, Move::Glide(0.5)),
+        Species::Jelly | Species::Lantern | Species::Watcher | Species::Hopper | Species::Mite | Species::Skate | Species::Stingray => None,
     }
 }
 
@@ -146,7 +162,7 @@ const BIOMES: [[Species; 4]; 13] = {
     use Species::*;
     [
         [Owl, Jelly, Moth, Beetle],
-        [Watcher, Jelly, Fish, Crab],
+        [Skate, Stingray, Manta, CrownRay],
         [Lantern, Beetle, Owl, Gearbot],
         [Sprout, Moth, Hopper, Beetle],
         [Lantern, Moth, Fish, Hopper],
@@ -269,6 +285,7 @@ pub fn draw(scene: &mut Scene, s: Species, st: &Stance) {
                 // Turned about, the same part is the other side's.
                 math::quat_mul(about_z(side * a), about_y(if side > 0.0 { 0.0 } else { PI }))
             }
+            Move::Glide(rate) => glass_rays::glide(st.beat, rate, side),
             Move::Whirl(rate) => about_y(st.beat.map_or(0.0, |b| turn(b * f64::from(rate) + phase))),
             Move::Wheel(rate) => about_z(st.beat.map_or(0.0, |b| turn(b * f64::from(rate) + phase))),
         };
