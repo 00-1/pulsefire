@@ -478,7 +478,7 @@ First Light starts with a **SHOOT** target.
 
 SETTINGS > INPUT > 1 HAND defaults songs, TOUR and ENDLESS to the dominant hand and highlights the one-hand lesson when offered. Each player keeps this preference. The modifier and tour controls still allow temporary changes.
 
-Choose **1 HAND** beside TUTORIAL or on the First Light card to practise with the dominant hand. This skips hand colours and twins, keeps all four burst drills at one shot per beat and converts the mixed run like a 1 HAND song. Either tutorial counts as complete. Neither earns medals.
+Choose **1 HAND** beside TUTORIAL or on the First Light card to practise with the dominant hand. This skips hand colours and twins, keeps the burst drills and all three MIX sweeps at one shot per beat and narrows the grid like a 1 HAND song. Either tutorial counts as complete. Neither earns medals.
 
 #### Lesson order
 
@@ -490,7 +490,7 @@ Choose **1 HAND** beside TUTORIAL or on the First Light card to practise with th
 6. **TOUGH** — armoured, splitting and shielded enemies.
 7. **MINE** — avoid every mine.
 8. **DODGE** — a wall each way, then a beam (another wall seated). Skipped with OBSTACLES off.
-9. **MIX** — scored, always passes.
+9. **MIX** — scored, always passes. After the second sweep, shoot twice in place on the armour, then cross between the shards one row higher.
 
 Most lessons need 75% hits. MINE and DODGE also require avoiding every hazard. HOLD needs two of three heads and 60% of the ticks. After three failed attempts the next lesson starts anyway.
 

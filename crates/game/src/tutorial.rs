@@ -174,7 +174,7 @@ impl Draft {
 
 /// Notes of one attempt of `stage`, starting on the downbeat of `start_bar`.
 pub fn stage_notes(stage: Stage, start_bar: u64) -> Vec<Note> {
-    attempt_notes(stage, start_bar, HoldDrill::Intro)
+    attempt_notes(stage, start_bar, HoldDrill::Intro, false)
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -184,7 +184,7 @@ enum HoldDrill {
     Turn,
 }
 
-fn attempt_notes(stage: Stage, start_bar: u64, drill: HoldDrill) -> Vec<Note> {
+fn attempt_notes(stage: Stage, start_bar: u64, drill: HoldDrill, one_hand: bool) -> Vec<Note> {
     use NoteKind::{Any, Left as L, Mine as M, Right as R};
     let mut d = Draft { notes: Vec::with_capacity(32), t0: start_bar * BAR };
     match stage {
@@ -285,9 +285,15 @@ fn attempt_notes(stage: Stage, start_bar: u64, drill: HoldDrill) -> Vec<Note> {
             d.shaped(6.0, 3, 3.0, Shape::Guard { side: Hand::Right });
             d.tap(7.0, M, 3, 2.0);
             d.hold(8.0, Any, 3.0, &[(2.0, 2.0), (4.0, 2.0)]);
-            d.burst(12.0, 1, 2.0, 3, BEAT / 2, (1.0, 0.0));
-            d.tap(14.0, L, 1, 3.0);
-            d.tap(15.0, R, 5, 3.0);
+            // At Easy's one-hand spacing a sweep needs the whole bar.
+            // Give it the answering taps too, or the song modifier turns
+            // the half-beat run into a single shot.
+            let step = if one_hand { BEAT } else { BEAT / 2 };
+            d.burst(12.0, 1, 2.0, 3, step, (1.0, 0.0));
+            if !one_hand {
+                d.tap(14.0, L, 1, 3.0);
+                d.tap(15.0, R, 5, 3.0);
+            }
             d.twin(16.0, (1, 2.0), (5, 2.0));
             d.tap(18.0, Any, 3, 2.0);
             d.tap(19.0, M, 3, 3.0);
@@ -295,17 +301,19 @@ fn attempt_notes(stage: Stage, start_bar: u64, drill: HoldDrill) -> Vec<Note> {
             d.tap(21.0, R, 4, 2.5);
             d.twin(22.0, (2, 3.0), (4, 3.0));
             d.hold(24.0, R, 3.0, &[(5.0, 2.0), (4.0, 3.0)]);
-            d.burst(28.0, 5, 2.0, 3, BEAT / 2, (-1.0, 0.0));
-            d.shaped(30.0, 3, 2.0, Shape::Armour { n: 1, step: BEAT });
-            d.tap(32.0, L, 2, 2.0);
-            d.tap(33.0, R, 4, 2.0);
-            d.tap(34.0, L, 1, 2.5);
-            d.tap(35.0, R, 5, 2.5);
-            d.twin(36.0, (2, 2.0), (4, 2.0));
+            d.burst(28.0, 5, 2.0, 3, step, (-1.0, 0.0));
+            // Repeat at centre, then cross on the shards one row up.
+            // One hand finishes the crossing in place of the twin.
+            let armour = if one_hand { 32.0 } else { 30.0 };
+            d.shaped(armour, 3, 2.0, Shape::Armour { n: 1, step: BEAT });
+            d.shaped(armour + 2.0, 3, 3.0, Shape::Split { step: BEAT, dir: (-1.0, 0.0) });
+            if !one_hand {
+                d.twin(36.0, (2, 2.0), (4, 2.0));
+            }
             d.tap(37.0, M, 3, 2.0);
             d.tap(38.0, Any, 3, 3.0);
             d.hold(40.0, L, 3.0, &[(1.0, 2.0), (2.0, 3.0)]);
-            d.burst(44.0, 3, 1.0, 4, BEAT / 2, (0.0, 0.5));
+            d.burst(44.0, 3, 1.0, if one_hand { 2 } else { 4 }, step, (0.0, 0.5));
             d.twin(47.0, (1, 3.0), (5, 3.0));
         }
     }
@@ -314,10 +322,10 @@ fn attempt_notes(stage: Stage, start_bar: u64, drill: HoldDrill) -> Vec<Note> {
 
 /// A playable chart for one attempt (Easy windows, radius and approach).
 pub fn stage_chart(stage: Stage, start_bar: u64) -> Chart {
-    attempt_chart(stage, start_bar, HoldDrill::Intro)
+    attempt_chart(stage, start_bar, HoldDrill::Intro, false)
 }
 
-fn attempt_chart(stage: Stage, start_bar: u64, drill: HoldDrill) -> Chart {
+fn attempt_chart(stage: Stage, start_bar: u64, drill: HoldDrill, one_hand: bool) -> Chart {
     let spec = practice_spec();
     Chart {
         song: spec.id.to_string(),
@@ -328,7 +336,7 @@ fn attempt_chart(stage: Stage, start_bar: u64, drill: HoldDrill) -> Chart {
         lead: None,
         windows_ms: None,
         radius: None,
-        notes: attempt_notes(stage, start_bar, drill),
+        notes: attempt_notes(stage, start_bar, drill, one_hand),
     }
 }
 
@@ -427,7 +435,7 @@ impl Tutorial {
 
     /// Chart for the current stage's next attempt starting at `start_bar`.
     pub fn chart(&self, start_bar: u64) -> Chart {
-        let mut chart = attempt_chart(self.stage(), start_bar, self.hold_drill);
+        let mut chart = attempt_chart(self.stage(), start_bar, self.hold_drill, self.hand.is_some());
         if self.stage() == Stage::Pulse && self.tries > 0 {
             // Keep the familiar downbeats, but give a struggling player
             // a full bar to read the timing meter and line up the next shot.
@@ -838,8 +846,9 @@ mod tests {
         assert!(kinds(Stage::Tough).iter().all(|n| matches!(n.shape, Shape::Armour { .. } | Shape::Split { .. } | Shape::Guard { .. })));
         assert!(kinds(Stage::Mines).iter().any(|n| n.kind == NoteKind::Mine));
         let mix = kinds(Stage::Mix);
-        let wants: [fn(&Note) -> bool; 6] = [
+        let wants: [fn(&Note) -> bool; 7] = [
             |n| matches!(n.shape, Shape::Armour { .. }),
+            |n| matches!(n.shape, Shape::Split { .. }),
             |n| matches!(n.shape, Shape::Guard { .. }),
             |n| matches!(n.shape, Shape::Hold { .. }),
             |n| matches!(n.shape, Shape::Twin { .. }),
@@ -1170,6 +1179,70 @@ mod tests {
                         assert_eq!(tut.finish(&slips, 1.0), Verdict::Passed);
                     }
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn one_hand_mix_keeps_the_sweeps_and_crossing() {
+        use pulsefire_core::{geom::Ray, judge::{Input, InputKind}};
+
+        for hand in [Hand::Left, Hand::Right] {
+            let mut tut = Tutorial::new(false).one_handed(hand);
+            while tut.stage() != Stage::Mix {
+                assert_eq!(tut.finish(&perfect_score(&tut.chart(1)), 0.0), Verdict::Passed);
+            }
+            let chart = tut.chart(42);
+            chart.validate().unwrap();
+            let sweeps: Vec<_> = chart.notes.iter().filter_map(|n| match n.shape {
+                Shape::Burst { n, step, .. } => Some((n, step)),
+                _ => None,
+            }).collect();
+            assert_eq!(sweeps, [(3, BEAT), (3, BEAT), (2, BEAT)]);
+            assert!(chart.notes.iter().any(|n| matches!(n.shape, Shape::Split { .. })));
+            assert!(chart.notes.iter().any(|n| matches!(n.shape, Shape::Armour { .. })));
+            let play = |seated, heads_only| {
+                let arena = Arena { seated, ..Arena::default() };
+                let mut j = Judge::new(&chart, 48_000, arena);
+                let origin = arena.head + v3(if hand == Hand::Left { -0.2 } else { 0.2 }, -0.3, -0.3);
+                let mut inputs = Vec::new();
+                let mut ready = 0;
+                for t in j.targets().iter().filter(|t| t.kind != NoteKind::Mine) {
+                    if heads_only && t.sub > 0 {
+                        continue;
+                    }
+                    assert!(t.frame >= ready);
+                    let ray = Ray { origin, dir: j.position(t, t.frame) - origin };
+                    inputs.push(Input { hand, frame: t.frame, kind: InputKind::Press, ray });
+                    let mut end = t.frame;
+                    if let Some(h) = j.holds().iter().find(|h| h.id == t.id) {
+                        end = h.end;
+                        for frame in (h.start + 480..=end).step_by(480) {
+                            let ray = Ray { origin, dir: j.hold_cursor(h, frame) - origin };
+                            inputs.push(Input { hand, frame, kind: InputKind::Aim, ray });
+                        }
+                    }
+                    inputs.push(Input { hand, frame: end + 480, kind: InputKind::Release, ray });
+                    ready = end + 24_000;
+                }
+                let mut out = Vec::new();
+                j.update_inputs(&inputs, j.last_frame() + 48_000, &mut out);
+                let mut score = ScoreState::new(chart.difficulty, true);
+                for o in &out {
+                    score.apply(o);
+                }
+                score
+            };
+            for seated in [false, true] {
+                let score = play(seated, false);
+                assert_eq!(score.perfect, perfect_score(&chart).perfect);
+                assert_eq!((score.mine_hit, score.ticks_dropped), (0, 0));
+                assert_eq!(tut.clone().finish(&score, 0.0), Verdict::Done);
+
+                // Eight pips, one plate follow-up and two shards.
+                let missed = play(seated, true);
+                assert_eq!(missed.miss, 11);
+                assert_eq!(tut.clone().finish(&missed, 0.0), Verdict::Done);
             }
         }
     }
