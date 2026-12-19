@@ -395,6 +395,16 @@ fn copper_bass(bar: u32, step: u8, up: i32) -> (i32, f32) {
     }
 }
 
+// Slip a pluck between each beat and the next offbeat. Shorten the
+// reply as the bells fill the second half of bars three and four.
+fn copper_pluck(bar: u32, step: u64) -> f32 {
+    match (bar % 4, step) {
+        (2 | 3, 8..) => 0.26,
+        (_, 1 | 5 | 9 | 13) => 0.59,
+        _ => 0.28,
+    }
+}
+
 const COPPER_CIRCUIT: Style = Style {
     // Dorian i IV vamp: stabs around the beat, octave pops.
     chords: [0, 3, 0, 6],
@@ -1385,6 +1395,8 @@ impl Song {
                                 undertow_pluck(bar_in_sec, st)
                             } else if spec.id == "salt-radio" {
                                 radio_pulse(bar_in_sec, st)
+                            } else if spec.id == "copper-circuit" {
+                                copper_pluck(bar_in_sec, st)
                             } else if i % round == 0 {
                                 0.5
                             } else {
