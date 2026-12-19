@@ -313,7 +313,10 @@ fn attempt_notes(stage: Stage, start_bar: u64, drill: HoldDrill, one_hand: bool)
             d.tap(20.0, L, 2, 2.5);
             d.tap(21.0, R, 4, 2.5);
             d.twin(22.0, (2, 3.0), (4, 3.0));
-            d.hold(24.0, R, 3.0, &[(5.0, 2.0), (4.0, 3.0)]);
+            // Narrowing maps columns 4 and 5 to the same lane (and
+            // 1 and 2 on the left). Keep a one-cell diagonal after it.
+            let inward = if one_hand { 2.0 } else { 1.0 };
+            d.hold(24.0, R, 3.0, &[(5.0, 2.0), (5.0 - inward, 3.0)]);
             d.burst(28.0, 5, 2.0, 3, step, (-1.0, 0.0));
             // Repeat at centre, then cross on the shards one row up.
             // One hand finishes the crossing in place of the twin.
@@ -325,7 +328,7 @@ fn attempt_notes(stage: Stage, start_bar: u64, drill: HoldDrill, one_hand: bool)
             }
             d.tap(37.0, M, 3, 2.0);
             d.tap(38.0, Any, 3, 3.0);
-            d.hold(40.0, L, 3.0, &[(1.0, 2.0), (2.0, 3.0)]);
+            d.hold(40.0, L, 3.0, &[(1.0, 2.0), (1.0 + inward, 3.0)]);
             d.burst(44.0, 3, 1.0, if one_hand { 2 } else { 4 }, step, (0.0, 0.5));
             d.twin(47.0, (1, 3.0), (5, 3.0));
         }
@@ -1207,6 +1210,11 @@ mod tests {
             }
             let chart = tut.chart(42);
             chart.validate().unwrap();
+            let moves: Vec<_> = chart.notes.iter().filter_map(|n| match n.shape {
+                Shape::Hold { path, len: 2, .. } => Some((path[1].0 - path[0].0, path[1].1 - path[0].1)),
+                _ => None,
+            }).collect();
+            assert_eq!(moves, [(2.0, 0.0), (-1.0, 1.0), (1.0, 1.0)]);
             let sweeps: Vec<_> = chart.notes.iter().filter_map(|n| match n.shape {
                 Shape::Burst { n, step, .. } => Some((n, step)),
                 _ => None,
