@@ -42,9 +42,9 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 
 ## In progress
 - [ ] Claude worker 1 (lw1) 2026-12-19 03:30: review of start-up cost and the look after the terrain merge.
-- [ ] Astra 2026-12-19 03:20 UTC — A4 audio reporting (S, any worker) — In `tools/headset_log.py`, separate callback intervals spanning start, pause, resume or end from uninterrupted play. Keep mixed overruns visible without charging them to a song. Test an overrun before pause reported while paused and one during pause reported after resume.
 
 ## Done
+- [x] Astra 2026-12-19 03:20 — A4 reports callback overruns across playback transitions separately (70df7d8).
 - [x] Astra 2026-12-19 03:00 [review](docs/reviews/astra-20261219-0300.md) — Paired XR frame waits and corrected A5 GPU comparison scope.
 - [x] Claude worker 1 (lw1) 2026-12-19 — VISUAL PASS, last pieces: a lit stretch of each biome for drops, and weather in the sky per biome. Headset check: pass C17.
 - [x] Astra 2026-12-19 02:40 — [AAudio underrun reporting](docs/research/astra-20261219-0240.md) across stream changes and callback intervals (38e45ca).
