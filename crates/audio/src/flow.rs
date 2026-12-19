@@ -3,7 +3,7 @@
 //! autoplay hands take them; twins and mines are left out, and a burst is
 //! its head.
 
-use crate::song::figures;
+use crate::song::{figures, mines};
 use crate::song::{Section, Song};
 use pulsefire_core::chart::{Chart, Note, NoteKind, Shape};
 use pulsefire_core::rating::Rating;
@@ -132,13 +132,14 @@ pub fn measure(song: &Song, chart: &Chart) -> Flow {
 }
 
 /// Title and head of the sim report's flow table, for [`row`]s.
-pub const HEADER: &str = "\n## Chart flow\n\nRepeat: notes placed as in an earlier bar of the same music, or mirrored. Contour: melody steps the targets follow. Jacks: one hand twice in a row within 300 ms, per 100 notes. Speed: p95 travel of one hand. Crossed: hand-coloured targets on the other hand's side. Turn: how far the middle of the action swings, 10th to 90th percentile. Row: targets in the fullest half row. Jerks: a hand thrown over 48 degrees and back within a second.\n\n| song | difficulty | notes | per s | repeat | contour | jacks | speed deg/s | left | crossed | turn deg | row | jerks |\n|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n";
+pub const HEADER: &str = "\n## Chart flow\n\nRepeat: notes placed as in an earlier bar of the same music, or mirrored. Contour: melody steps the targets follow. Jacks: one hand twice in a row within 300 ms, per 100 notes. Speed: p95 travel of one hand. Crossed: hand-coloured targets on the other hand's side. Turn: how far the middle of the action swings, 10th to 90th percentile. Row: targets in the fullest half row. Jerks: a hand thrown over 48 degrees and back within a second. Mines: all, then those in gates round a target. On way: single mines in a hand's path.\n\n| song | difficulty | notes | per s | repeat | contour | jacks | speed deg/s | left | crossed | turn deg | row | jerks | mines | on way |\n|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n";
 
 /// One chart's line of the flow table.
 pub fn row(song: &Song, c: &Chart) -> String {
     let (f, m) = (measure(song, c), figures::moves(&c.notes, &c.tempo));
+    let [all, gates, past, on] = mines::count(&c.notes);
     format!(
-        "| {} | {} | {} | {:.1} | {:.0}% | {:.0}% | {:.1} | {:.0} | {:.0}% | {} | {:.0} | {:.0}% | {} |\n",
+        "| {} | {} | {} | {:.1} | {:.0}% | {:.0}% | {:.1} | {:.0} | {:.0}% | {} | {:.0} | {:.0}% | {} | {} ({}) | {} of {} |\n",
         c.song,
         c.difficulty.name(),
         c.notes.len(),
@@ -151,7 +152,11 @@ pub fn row(song: &Song, c: &Chart) -> String {
         m.crossed,
         m.turn,
         m.row * 100.0,
-        m.jerks
+        m.jerks,
+        all,
+        gates,
+        on,
+        past
     )
 }
 
