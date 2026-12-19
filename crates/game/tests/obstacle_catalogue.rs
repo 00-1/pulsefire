@@ -8,8 +8,9 @@
 use pulsefire_audio::song::{Song, CATALOGUE};
 use pulsefire_core::autoplay;
 use pulsefire_core::chart::{Chart, Difficulty};
-use pulsefire_core::judge::{Arena, Input, Judge, Judgement, Outcome, Part};
-use pulsefire_core::obstacle::{spacing_beats, Kind, Level, Obstacle, LEAN_SEATED_M};
+use pulsefire_core::geom::Vec3;
+use pulsefire_core::judge::{Arena, Form, Input, Judge, Judgement, Outcome, Part};
+use pulsefire_core::obstacle::{spacing_beats, Kind, Level, Obstacle, EDGE_M, LEAN_SEATED_M};
 use pulsefire_core::tempo::PPQ;
 
 const RATE: u32 = 48_000;
@@ -173,6 +174,60 @@ fn a_seated_lean_is_not_enough_standing() {
     let out = play(&mut Judge::new(&c, RATE, standing), heads(&j, lean, |_| LEAN_SEATED_M + 0.03, 1.0));
     let hit = j.obstacles().list().iter().zip(dodges(&out)).filter(|(o, d)| o.kind != Kind::Beam && *d == Judgement::MineHit).count();
     assert_eq!(hit, walls, "{}", spec.id);
+}
+
+/// Whether a head at `o`'s way out sees `to` (from the head, metres) past
+/// it while it is `ahead` metres in front, with the target's own size: the
+/// drawn edge, which is kinder than the judged one, never covers it.
+fn in_sight(o: &Obstacle, to: Vec3, ahead: f32) -> bool {
+    if ahead < 0.4 {
+        return true; // its blocks have shrunk away
+    }
+    let at = o.way_out();
+    let k = ahead / (-to.z).max(1.0);
+    let (x, y, size) = (at.x + (to.x - at.x) * k, at.y + (to.y - at.y) * k, 0.2 * k);
+    let edge = o.clear - EDGE_M;
+    match o.kind {
+        Kind::WallLeft => x - size >= edge,
+        Kind::WallRight => x + size <= -edge,
+        Kind::Beam => y + size <= -edge,
+    }
+}
+
+/// The planner checks each target at its lock point and each hold at its
+/// whole path. Players see them where they are: a shard still crossing
+/// from its splitter, a hold cursor moving along its path. Follow those
+/// real places every 5 ms through the time GAME_DESIGN §2 promises: the
+/// last 0.12 s before a target is due, the whole hold up to the beat.
+#[test]
+fn targets_shards_and_hold_cursors_stay_in_sight_where_they_really_are() {
+    let ms = |m: i64| m * i64::from(RATE) / 1000;
+    let (mut shards, mut cursors) = (0, 0);
+    for (name, c) in charts() {
+        for seated in [false, true] {
+            let j = Judge::new(&c, RATE, Arena { obstacles: Level::Full, seated, ..Arena::default() });
+            let head = j.arena.head;
+            for o in j.obstacles().list() {
+                let early = o.frame - ms(550);
+                let check = |what: &str, frames: std::ops::RangeInclusive<i64>, at: &dyn Fn(i64) -> Vec3| {
+                    for f in frames.step_by(ms(5) as usize) {
+                        assert!(in_sight(o, at(f) - head, o.distance(f, RATE)), "{name} seated {seated}: {what} behind {:?} at {f}", o.kind);
+                    }
+                };
+                for t in j.targets().iter().filter(|t| (early..=o.frame).contains(&t.frame)) {
+                    shards += usize::from(matches!(t.form, Form::Shard { .. }) && t.frame - t.arrive < ms(270));
+                    check(&format!("target {}.{}", t.id, t.sub), t.frame - ms(120)..=t.frame, &|f| j.position(t, f));
+                }
+                for h in j.holds().iter().filter(|h| h.end >= early && h.start <= o.frame) {
+                    cursors += 1;
+                    let from = h.start.max(early) - ms(120);
+                    check(&format!("hold {}", h.id), from..=h.end.min(o.frame), &|f| j.hold_cursor(h, f.max(h.start)));
+                }
+            }
+        }
+    }
+    // Shards still crossing in the last 0.12 s, and holds, both occur.
+    assert!(shards > 0 && cursors > 0, "{shards} shards, {cursors} holds");
 }
 
 #[test]
