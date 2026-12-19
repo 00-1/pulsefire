@@ -1030,6 +1030,9 @@ impl App {
         // The player may quit from the system menu.
         self.fe.flush_settings(&mut self.cmds);
         self.run_commands(host, [0.0, 1.6, 0.0]);
+        if self.fe.daily_unsaved() {
+            self.save_profile(host);
+        }
         self.preview = None;
         self.want_preview = None;
         self.title_music = false;
@@ -1968,9 +1971,10 @@ impl App {
         }
     }
 
-    fn save_profile(&self, host: &mut dyn Host) {
+    fn save_profile(&mut self, host: &mut dyn Host) {
         if host.saves_allowed(self.fe.player()) {
             host.save_profile(self.fe.player(), &self.fe.profile);
+            self.fe.profile_saved();
         }
     }
 
@@ -2592,6 +2596,7 @@ mod tests {
         haptic_limit: f32,
         cues: Vec<Cue>,
         read_only: bool,
+        day: u32,
         saves: usize,
         /// The last profile saved and its player slot.
         saved: Option<(usize, Profile)>,
@@ -2618,6 +2623,9 @@ mod tests {
     }
 
     impl Host for TestHost {
+        fn day(&self) -> u32 {
+            self.day
+        }
         fn next_entrance(&self) -> Option<BossEntrance> {
             Some(self.deck.mixer.controls().next_entrance())
         }
@@ -2723,11 +2731,15 @@ mod tests {
 
         /// A rig straight after launch: the bank is still preparing songs.
         fn cold() -> Rig {
+            Self::with_profile(Profile::default())
+        }
+
+        fn with_profile(profile: Profile) -> Rig {
             let transport = Arc::new(Transport::default());
             let deck = Deck::new(Mixer::new(RATE, Arc::new(SfxQueue::new())), transport.clone());
             Rig {
-                app: App::new(Profile::default(), RATE),
-                host: TestHost { transport, deck, haptic_limit: 0.0, cues: Vec::new(), read_only: false, saves: 0, saved: None, player: None, cleared: Vec::new(), volume: 0.0, refresh: Vec::new(), replays: Vec::new(), deferred: None, read_gate: None, ambience: (0, 0.0), heat: 0, lowpass: 20_000.0, stalls: 0, retries: 0 },
+                app: App::new(profile, RATE),
+                host: TestHost { transport, deck, haptic_limit: 0.0, cues: Vec::new(), read_only: false, day: 0, saves: 0, saved: None, player: None, cleared: Vec::new(), volume: 0.0, refresh: Vec::new(), replays: Vec::new(), deferred: None, read_gate: None, ambience: (0, 0.0), heat: 0, lowpass: 20_000.0, stalls: 0, retries: 0 },
                 scene: Scene::default(),
                 t_ns: 1_000_000_000,
                 buf: vec![0.0; 2 * 533],
@@ -5015,6 +5027,38 @@ mod tests {
         rig.step(&[], None, false);
         assert_eq!(rig.app.screen(), Screen::Results);
         assert!(rig.host.deck.playing(), "results outro resumes with focus");
+    }
+
+    #[test]
+    fn title_only_visits_save_each_daily_offer_once() {
+        use pulsefire_core::calibration::AudioRoute;
+        let route = Some(AudioRoute::BuiltIn);
+        let mut profile = Profile::default();
+        profile.route = route;
+        for (day, writes) in [(20801, 1), (20801, 0), (0, 0), (20802, 1), (20801, 0)] {
+            let mut rig = Rig::with_profile(profile.clone());
+            rig.host.day = day;
+            rig.app.set_audio_route(route, &mut rig.host);
+            for _ in 0..3 {
+                rig.step(&[], None, false);
+            }
+            assert_eq!(rig.app.screen(), Screen::Title);
+            assert_eq!(rig.host.saves, 0);
+            rig.app.suspend(&mut rig.host);
+            rig.app.suspend(&mut rig.host);
+            assert_eq!(rig.host.saves, writes, "day {day}");
+            if let Some((slot, saved)) = rig.host.saved {
+                assert_eq!(slot, 0);
+                let next = Profile::parse(&saved.to_text()).unwrap();
+                let offer = next.daily.as_ref().unwrap();
+                assert_eq!(offer.day, day);
+                if let Some(old) = profile.daily {
+                    assert_ne!(offer.song, old.song);
+                    assert!(next.drawn.contains(&old.song));
+                }
+                profile = next;
+            }
+        }
     }
 
     #[test]

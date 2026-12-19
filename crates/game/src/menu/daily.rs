@@ -110,6 +110,9 @@ impl FrontEnd {
         // A fresh pick retires the previous row even if a later clock
         // rollback happens to draw the same song and modifier again.
         self.profile.tails.retain(|key, _| !key.starts_with("daily "));
+        // Opening an editor resets settings_dirty. Keep the offer pending
+        // independently until a profile save (at latest on suspend).
+        self.daily_dirty = true;
         self.profile.daily = Some(Daily { day, song: open[i].id.to_string(), modifier, unknown_modifier: None, done, streak, best });
         self.dirty = true;
     }

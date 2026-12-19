@@ -381,6 +381,7 @@ pub struct FrontEnd {
     host_route: Option<AudioRoute>,
     /// None until the host reports a date, zero while its clock is unavailable.
     host_day: Option<u32>,
+    daily_dirty: bool,
     /// Per song, per difficulty (`Difficulty as usize`), once the host has
     /// prepared the charts.
     chart_stats: Vec<Option<[[ChartStats; 4]; 2]>>,
@@ -614,6 +615,7 @@ impl FrontEnd {
             can_save: [true; players::PLAYERS],
             host_route: None,
             host_day: None,
+            daily_dirty: false,
             chart_stats: vec![None; n_songs],
             replay_return: Screen::Results,
             cal_return: Screen::Title,
@@ -1184,6 +1186,16 @@ impl FrontEnd {
         self.flash = Some((act, self.t));
         cmds.push(Command::Feedback { hand, kind: Feedback::Select, source: self.button_source(index) });
         self.activate_quiet(act, cmds);
+    }
+
+    /// Every full profile write includes the current DAILY rotation.
+    pub fn profile_saved(&mut self) {
+        self.daily_dirty = false;
+    }
+
+    /// A title-only visit can end without a settings edit or a run.
+    pub fn daily_unsaved(&self) -> bool {
+        self.daily_dirty
     }
 
     /// Saves edits not saved yet: leaving their screen does, and so does
