@@ -60,8 +60,20 @@ pub fn command(w: &[&str]) -> Option<String> {
         ["pulse", path, ms] => {
             let ms = ms.parse().ok()?;
             s.set(path, 1.0);
+            let frames = |s: &crate::state::State| s.counts.get("frames").copied().unwrap_or(0);
+            let first = frames(&s);
             drop(s);
             std::thread::sleep(Duration::from_millis(ms));
+            // A button is read once a frame, and a software GPU can take
+            // longer than the press to draw one.
+            if path.ends_with("/click") {
+                for _ in 0..300 {
+                    if frames(&state()) >= first + 2 {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            }
             state().set(path, 0.0);
         }
         // x y z yaw pitch, or cameras covered

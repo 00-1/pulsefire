@@ -25,7 +25,7 @@ import zlib
 PKG = "uk.home.pulsefire"
 ACTIVITY = f"{PKG}/android.app.NativeActivity"
 PORT = 4300
-LIMIT = 240
+LIMIT = 300
 LEFT, RIGHT = "/user/hand/left/input", "/user/hand/right/input"
 CRASH = re.compile(r" F DEBUG| F libc|FATAL EXCEPTION|ANR in " + re.escape(PKG) + r"|pulsefire: .*panic:|MISUSE")
 
@@ -232,7 +232,7 @@ def main(apk, out):
 
         print("\n-- a song")
         headset.press(f"{RIGHT}/a/click")
-        time.sleep(1)
+        time.sleep(1.5)
         headset.picture(out, "2-songs")
         log.mark()
         headset.press(f"{RIGHT}/a/click")

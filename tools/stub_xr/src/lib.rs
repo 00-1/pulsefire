@@ -24,7 +24,7 @@ use sys::{pfn, Handle, Result as R, SessionState};
 
 use state::{hand_of, now, state, ActionDef, FrameStep, Place};
 
-const EYE: [u32; 2] = [640, 672];
+const EYE: [u32; 2] = [400, 420];
 const RATES: [f32; 4] = [72.0, 80.0, 90.0, 120.0];
 const PCM_RATE: f32 = 2000.0;
 
