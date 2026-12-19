@@ -89,11 +89,11 @@ impl FrontEnd {
             let (s, v, y) = (k.spec(), knobs::get(k), 0.195 - 0.10 * i as f32);
             let tuned = lab.tuned[k as usize];
             l.label(s.label, -0.56, y + 0.023, ui::SMALL_PX, Align::Left, ui::TEXT);
-            l.button(Act::LabTurn(k, false), Rect::new(0.0, y, 0.10, 0.075), "-", v > s.lo, ButtonLook::Normal);
-            l.label(format!("{v}"), 0.15, y + 0.023, ui::SMALL_PX, Align::Centre, ui::GOLD);
-            l.button(Act::LabTurn(k, true), Rect::new(0.30, y, 0.10, 0.075), "+", v < s.hi, ButtonLook::Normal);
+            l.button(Act::LabTurn(k, false), Rect::new(-0.06, y, 0.10, 0.075), "-", v > s.lo, ButtonLook::Normal);
+            l.label(format!("{v}"), 0.13, y + 0.023, ui::SMALL_PX, Align::Centre, ui::GOLD);
+            l.button(Act::LabTurn(k, true), Rect::new(0.32, y, 0.10, 0.075), "+", v < s.hi, ButtonLook::Normal);
             let b = v != s.default;
-            l.button(Act::LabAb(k), Rect::new(0.48, y, 0.14, 0.075), if b { "B" } else { "A" }, b || tuned != s.default, if b { ButtonLook::Selected } else { ButtonLook::Normal });
+            l.button(Act::LabAb(k), Rect::new(0.49, y, 0.14, 0.075), if b { "B" } else { "A" }, b || tuned != s.default, if b { ButtonLook::Selected } else { ButtonLook::Normal });
         }
         l.icon_button(Act::Lab, Rect::new(0.0, -0.325, 0.5, 0.08), Icon::Back, "BACK", true, ButtonLook::Primary);
         l
