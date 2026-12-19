@@ -221,10 +221,13 @@ fn attempt_notes(stage: Stage, start_bar: u64, drill: HoldDrill) -> Vec<Note> {
             d.hold(8.0, Any, 6.0, &turn);
         }
         Stage::Twins => {
-            let pairs = [((2, 2.0), (4, 2.0)), ((1, 2.5), (5, 2.5)), ((2, 3.0), (4, 3.0)), ((1, 2.0), (5, 2.0))];
-            for k in 0..8 {
-                let (l, r) = pairs[k % 4];
-                d.twin(2.0 * k as f32, l, r);
+            // Start on the opening L/R cells before asking either
+            // hand to move. Reach out and back with one gun at a time,
+            // then move both together like the twins in MIX.
+            let home = (2, 4, 2.0);
+            let pairs = [home, (1, 4, 2.0), home, (2, 5, 2.0), home, (1, 5, 2.0), (2, 4, 2.5), (1, 5, 3.0)];
+            for (k, (l, r, row)) in pairs.into_iter().enumerate() {
+                d.twin(2.0 * k as f32, (l, row), (r, row));
             }
         }
         Stage::Bursts => {
@@ -362,6 +365,7 @@ pub struct Tutorial {
     stage: usize,
     tries: u8,
     hold_drill: HoldDrill,
+    stationary_twins: bool,
     isolate_dodges: bool,
     /// Result of each finished stage (true = passed).
     pub results: Vec<bool>,
@@ -381,6 +385,7 @@ impl Tutorial {
             stage: 0,
             tries: 0,
             hold_drill: HoldDrill::Intro,
+            stationary_twins: false,
             isolate_dodges: false,
             results: Vec::new(),
             flash: None,
@@ -417,6 +422,23 @@ impl Tutorial {
             // Keep the familiar downbeats, but give a struggling player
             // a full bar to read the timing meter and line up the next shot.
             chart.notes.retain(|n| n.tick % BAR == 0);
+        }
+        if self.stage() == Stage::Twins && self.tries > 0 {
+            // No complete pair yet: isolate the trigger gap. Otherwise
+            // repeat the single-hand reaches instead of moving both guns.
+            if self.stationary_twins {
+                // Give identical pairs a full bar so their chains never
+                // overlap during Easy's 1.8 s approach at 90 BPM.
+                chart.notes.retain(|n| n.tick % BAR == 0);
+            }
+            let home = (2, 4);
+            let reaches = [home, (1, 4), home, (2, 5)];
+            for (i, note) in chart.notes.iter_mut().enumerate() {
+                let (left, right) = if self.stationary_twins { home } else { reaches[i % reaches.len()] };
+                note.col = left;
+                note.row = 2.0;
+                note.shape = Shape::Twin { col2: right, row2: 2.0 };
+            }
         }
         if self.stage() == Stage::Mines && self.tries > 0 {
             // Leave every shot in place. Isolate one mine per bar,
@@ -506,6 +528,9 @@ impl Tutorial {
         if v == Verdict::Retry {
             if stage == Stage::Holds {
                 self.hold_drill = if score.ticks_held == 0 { HoldDrill::Sustain } else { HoldDrill::Turn };
+            }
+            if stage == Stage::Twins {
+                self.stationary_twins = score.perfect + score.great + score.good == 0;
             }
             if stage == Stage::Dodge {
                 self.isolate_dodges = score.obstacles_passed < 3;
@@ -857,6 +882,68 @@ mod tests {
                     assert_eq!(tut.finish(&score, bar as f64 * 4.0), verdict);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn twins_retry_the_gap_then_the_reach() {
+        use pulsefire_core::{
+            geom::Ray,
+            judge::{Shot, TWIN_GAP_MS},
+        };
+
+        let intro = [0, 1, 1, 1, 1, 2, 2, 2];
+        let still = [0; 4];
+        let reach = [0, 1, 1, 1, 1, 1, 1, 1];
+        for (seated, second) in [(false, 2), (true, 3)] {
+            let mut tut = Tutorial::new(true);
+            tut.stage = tut.stages.iter().position(|s| *s == Stage::Twins).unwrap();
+            for (bar, together, motion) in [(2, 0, &intro[..]), (7, second, &still[..]), (12, 6, &reach[..])] {
+                let chart = tut.chart(bar);
+                chart.validate().unwrap();
+                let arena = Arena { seated, ..Arena::default() };
+                let mut judge = Judge::new(&chart, 48_000, arena);
+                let mut shots = Vec::new();
+                if motion.len() == 4 {
+                    assert!(chart.notes.iter().all(|n| n.tick % BAR == 0));
+                }
+                let mut moves = [0; 2];
+                for (i, pair) in judge.targets().chunks_exact(2).enumerate() {
+                    let mut moving = 0;
+                    for (side, t) in pair.iter().enumerate() {
+                        if i > 0 && t.bearing != judge.targets()[2 * (i - 1) + side].bearing {
+                            moves[side] += 1;
+                            moving += 1;
+                        }
+                        let hand = [Hand::Left, Hand::Right][side];
+                        let origin = arena.head + v3([-0.2, 0.2][side], -0.3, -0.3);
+                        // Both on target and in the note window, but the
+                        // last pairs land just outside the pairing gap.
+                        let gap = i64::from(TWIN_GAP_MS) + i64::from(i >= together);
+                        let frame = t.frame + if side == 0 { 0 } else { gap * 48 };
+                        let dir = judge.position(t, frame) - origin;
+                        shots.push(Shot { frame, hand, ray: Ray { origin, dir } });
+                    }
+                    assert_eq!(moving, motion[i]);
+                }
+                if bar == 12 {
+                    assert!(moves.into_iter().all(|n| n >= 3));
+                }
+                let mut out = Vec::new();
+                judge.update(&shots, judge.last_frame() + 48_000, &mut out);
+                let mut score = ScoreState::new(chart.difficulty, true);
+                for o in &out {
+                    score.apply(o);
+                }
+                assert_eq!(chart.notes.len(), motion.len());
+                assert_eq!(score.miss as usize, motion.len() - together);
+                if together == 3 || together == 6 {
+                    assert_eq!(tut.finish(&score, 0.0), Verdict::Passed);
+                    break;
+                }
+                assert_eq!(tut.finish(&score, 0.0), Verdict::Retry);
+            }
+            assert_eq!(tut.stage(), Stage::Bursts);
         }
     }
 
