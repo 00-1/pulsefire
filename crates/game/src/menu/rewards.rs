@@ -72,25 +72,19 @@ impl FrontEnd {
         }
     }
 
-    /// The reward row under the laser, else the one the stick is on.
-    fn aimed_reward(&self) -> Option<(Key, u8)> {
-        if self.screen != Screen::Rewards {
-            return None;
-        }
-        let hover = (0..2).find(|&h| self.pointer[h].is_some()).and_then(|h| self.hover[h]);
-        match self.layout.buttons.get(hover.or(self.focus)?)?.act {
-            Act::Equip(k, i) => Some((k, i)),
+    pub(super) fn inspect_reward(&mut self, target: Option<usize>) {
+        let aim = match target.map(|i| self.layout.buttons[i].act) {
+            Some(Act::Equip(k, i)) => Some((k, i)),
             _ => None,
+        };
+        if aim != self.reward_aim.0 {
+            self.reward_aim = (aim, self.t);
         }
     }
 
-    pub(super) fn aim_reward_preview(&mut self, t: f64) {
-        let aim = self.aimed_reward();
-        if aim != self.reward_aim.0 {
-            self.reward_aim = (aim, t);
-        }
-        if t - self.reward_aim.1 >= ARENA_DWELL {
-            self.arena_look = aim.filter(|r| r.0 == Key::Arena).map(|r| r.1);
+    pub(super) fn tick_arena(&mut self) {
+        if self.t - self.reward_aim.1 >= ARENA_DWELL {
+            self.arena_look = self.reward_aim.0.filter(|r| r.0 == Key::Arena).map(|r| r.1);
         }
     }
 
@@ -99,7 +93,7 @@ impl FrontEnd {
         if self.screen != Screen::Rewards {
             return None;
         }
-        let aimed = self.aimed_reward();
+        let aimed = self.reward_aim.0;
         let pick = |k: Key, on: usize| aimed.filter(|r| r.0 == k).map_or(on, |r| usize::from(r.1));
         let p = &self.profile;
         let tracer = p.settings.get(Key::TracerColour) as usize;
@@ -151,7 +145,9 @@ impl FrontEnd {
                 let on = open && p.settings.get(k) == i as i32;
                 let look = if on { ButtonLook::Selected } else { ButtonLook::Normal };
                 l.button(Act::Equip(k, i as u8), Rect::new(left + 0.21, y, 0.33, ROW_PITCH - 0.02), name, open, look);
-                l.buttons.last_mut().expect("just pushed").small = true;
+                let row = l.buttons.last_mut().expect("just pushed");
+                row.small = true;
+                row.previewable = true;
                 if open {
                     continue;
                 }

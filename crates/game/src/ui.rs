@@ -112,6 +112,8 @@ pub struct Button<A> {
     pub rect: Rect,
     pub text: String,
     pub enabled: bool,
+    /// Can be inspected with the stick even while locked.
+    pub previewable: bool,
     pub look: ButtonLook,
     pub accent: [f32; 3],
     /// Drawn left of the text (alone when the text is empty).
@@ -210,7 +212,7 @@ impl<A: Copy + PartialEq> Layout<A> {
         self.labels.push(Label { text: text.into(), x, y, px, align, colour, scale: 1.0 });
     }
     pub fn button(&mut self, act: A, rect: Rect, text: impl Into<String>, enabled: bool, look: ButtonLook) {
-        self.buttons.push(Button { act, rect, text: text.into(), enabled, look, accent: ACCENT, icon: None, row: false, small: false });
+        self.buttons.push(Button { act, rect, text: text.into(), enabled, previewable: false, look, accent: ACCENT, icon: None, row: false, small: false });
     }
     /// A button led by an icon.
     pub fn icon_button(&mut self, act: A, rect: Rect, icon: Icon, text: impl Into<String>, enabled: bool, look: ButtonLook) {
@@ -243,13 +245,13 @@ impl<A: Copy + PartialEq> Layout<A> {
     pub fn find(&self, act: A) -> Option<usize> {
         self.buttons.iter().position(|b| b.act == act)
     }
-    /// Focus navigation: nearest enabled button in a direction.
+    /// Focus navigation: nearest focusable button in a direction.
     pub fn neighbour(&self, from: usize, dx: f32, dy: f32) -> Option<usize> {
         let a = self.buttons.get(from)?.rect;
         self.buttons
             .iter()
             .enumerate()
-            .filter(|(i, b)| *i != from && b.enabled)
+            .filter(|(i, b)| *i != from && (b.enabled || b.previewable))
             .filter_map(|(i, b)| {
                 let (ox, oy) = (b.rect.x - a.x, b.rect.y - a.y);
                 let along = ox * dx + oy * dy;
@@ -475,13 +477,21 @@ pub fn render<A: Copy + PartialEq>(
         out.push(block(pose, Rect { hh: r.hh - e, ..r }, BUTTON_FRONT + lift, SOLID_DEPTH, face, 0.9));
         for (side, shade) in [(1.0, 1.5), (-1.0, 0.5)] {
             let lip = Rect { x: r.x, y: r.y + side * (r.hh - e * 0.5), hw: r.hw - e, hh: e * 0.5 };
-            out.push(block(pose, lip, BUTTON_FRONT + lift, SOLID_DEPTH, scale3(face, shade), 0.9));
+            // Mark the preview on the existing rim. Locked rows stay dim and flat.
+            let colour = if b.previewable && side > 0.0 && s.hovered {
+                if b.enabled { ACCENT } else { WARN }
+            } else if b.previewable && side < 0.0 && s.focused {
+                TEXT
+            } else {
+                scale3(face, shade)
+            };
+            out.push(block(pose, lip, BUTTON_FRONT + lift, SOLID_DEPTH, colour, 0.9));
         }
         let z_text = Z_TEXT + lift;
         if lit || b.look == ButtonLook::Selected {
             // Underline glow marks hover/focus and chosen chips.
             let ul = Rect::new(r.x, r.y - r.hh + 0.004, (r.hw - e) * 2.0, 0.006);
-            let c = if lit { b.accent } else { scale3(b.accent, 0.7) };
+            let c = if b.previewable && s.focused { TEXT } else if lit { b.accent } else { scale3(b.accent, 0.7) };
             out.push(rect_quad(pose, ul, z_text, DEPTH, c, 1.0));
         }
         let colour = if !b.enabled {

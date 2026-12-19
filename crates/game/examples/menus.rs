@@ -325,6 +325,8 @@ fn main() {
     s.click(Act::Back);
     s.click(Act::Rewards);
     s.shot("25-rewards", Some(Act::Equip(pulsefire_game::Key::TracerColour, 2)));
+    s.frame(MenuInput { stick: [1., 0.], ..Default::default() });
+    s.shot("25-rewards-locked", Some(Act::Equip(pulsefire_game::Key::Arena, 2)));
     // PLAYERS: two who have played, then song select with a crown to beat.
     let mut slots = [(); pulsefire_game::menu::players::PLAYERS].map(|_| Profile::default());
     slots[1].insert("glasswork", rec(Difficulty::Normal, 971_200, 9_320, Grade::S, false, 3));

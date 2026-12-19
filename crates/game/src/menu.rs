@@ -1088,7 +1088,13 @@ impl FrontEnd {
             }
         }
         self.pointer[1 - pointing] = None;
-        self.aim_reward_preview(t);
+        if self.screen == Screen::Rewards {
+            let laser = self.laser_button();
+            if laser != previous_laser {
+                self.inspect_reward(laser.or(self.focus));
+            }
+            self.tick_arena();
+        }
 
         // Consume the stick edge even when a press wins this frame. A held
         // stick must not move focus on the screen we are about to open.
@@ -1177,6 +1183,9 @@ impl FrontEnd {
             };
             if next != self.focus {
                 self.focus = next;
+                if self.screen == Screen::Rewards {
+                    self.inspect_reward(next);
+                }
                 cmds.push(Command::Feedback {
                     hand: None,
                     kind: Feedback::Hover,
@@ -1192,6 +1201,9 @@ impl FrontEnd {
 
     fn press(&mut self, target: Option<usize>, trigger: Option<usize>, cmds: &mut Vec<Command>) {
         self.cancel_holds();
+        if self.screen == Screen::Rewards {
+            self.inspect_reward(target);
+        }
         let hand = trigger.map(hand_of);
         let Some(i) = target.filter(|&i| self.layout.buttons[i].enabled) else {
             cmds.push(Command::Feedback {
@@ -2340,7 +2352,10 @@ impl FrontEnd {
         let state = |i: usize| {
             let b = &self.layout.buttons[i];
             ButtonState {
-                hovered: self.hover.contains(&Some(i)),
+                hovered: match b.act {
+                    Act::Equip(k, n) => self.reward_aim.0 == Some((k, n)),
+                    _ => self.hover.contains(&Some(i)),
+                },
                 focused: self.focus == Some(i),
                 flash: flash.filter(|(a, _)| *a == b.act).map_or(0.0, |(_, t0)| (1.0 - (self.t - t0) / FLASH_SECS) as f32),
             }
@@ -4955,6 +4970,39 @@ mod tests {
         d.frame(MenuInput { back: true, ..Default::default() });
         assert_eq!(d.fe.screen(), Screen::Title);
         assert!(d.take().contains(&Command::SaveProfile));
+    }
+
+    #[test]
+    fn stick_previews_locked_rewards_without_equipping_or_fighting_a_resting_laser() {
+        let mut d = Driver::new();
+        d.click(Act::Rewards);
+        let rays = [None, Some(d.ray_at(Act::Equip(Key::Shell, 2)))];
+        let rest = MenuInput { rays, ..Default::default() };
+        d.frame(rest);
+        assert_eq!(d.fe.reward_preview().unwrap().shell, 2);
+        d.take();
+        for stick in [[1., 0.], [0., -1.]] {
+            d.frame(MenuInput { stick, ..rest });
+            d.frame(rest);
+        }
+        let r = d.fe.reward_preview().unwrap();
+        assert_eq!((r.tracer, r.shell), (1, 0));
+        d.frame(MenuInput { confirm: true, ..rest });
+        assert_eq!(d.fe.reward_preview().unwrap(), r);
+        assert_eq!(d.fe.profile.settings.get(Key::TracerColour), 0);
+        assert!(d.take().is_empty());
+        // Stay on the same locked row across columns. Arena changes still dwell.
+        for _ in 0..2 {
+            d.frame(MenuInput { stick: [1., 0.], ..rest });
+            d.frame(rest);
+        }
+        assert_eq!(d.fe.reward_preview().unwrap().arena, None);
+        for _ in 0..40 {
+            d.frame(rest);
+        }
+        assert_eq!(d.fe.reward_preview().unwrap().arena, Some(1));
+        d.click(Act::Equip(Key::Shell, 3));
+        assert_eq!(d.fe.reward_preview().unwrap().shell, 3);
     }
 
     #[test]
