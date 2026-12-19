@@ -435,7 +435,11 @@ const UNDERTOW: Style = Style {
 // Finish on the two neighbours of the tonic, C then low A before the key change.
 fn parallax_roll(bar: u32, step: u8, lift: bool) -> (i32, f32) {
     let row = (bar % 4) as usize;
-    let root = if row == 3 { -1 } else { PARALLAX_ENGINE.chords[row] };
+    let root = if row == 3 {
+        -1
+    } else {
+        PARALLAX_ENGINE.chords[row]
+    };
     let beat = usize::from(step / 4);
     let line = if lift {
         [[7, 4, 2, 0], [4, 2, 0, 2], [7, 4, 7, 4], [7, 4, 2, 2]]
@@ -446,6 +450,24 @@ fn parallax_roll(bar: u32, step: u8, lift: bool) -> (i32, f32) {
         1 => (root, 0.78),
         2 => (root + line[row][beat], 1.0),
         _ => (root, 0.89),
+    }
+}
+
+// Frame every other bass upbeat with two bright plucks. Swap sides
+// with the straight hats each bar and duck under the snare turnaround.
+fn parallax_pluck(bar: u32, step: u64) -> f32 {
+    if bar % 8 == 7 && step >= 12 {
+        0.2
+    } else if step % 2 == 1 && step / 4 % 2 != u64::from(bar % 2) {
+        if step % 4 == 1 {
+            0.62
+        } else {
+            0.54
+        }
+    } else if step % 4 == 2 {
+        0.22
+    } else {
+        0.33
     }
 }
 
@@ -1187,6 +1209,8 @@ impl Song {
                                 glasswork_pluck(bar_in_sec, st)
                             } else if spec.id == "static-bloom" {
                                 bloom_pulse(bar_in_sec, st)
+                            } else if spec.id == "parallax-engine" {
+                                parallax_pluck(bar_in_sec, st)
                             } else if i % round == 0 {
                                 0.5
                             } else {
