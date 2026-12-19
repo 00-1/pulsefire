@@ -1485,6 +1485,11 @@ impl App {
         let hit_gain = settings.get(Key::HitVolume) as f32 / 100.0;
         for c in self.cues.drain(..) {
             match c {
+                Cue::Accent { hand, amplitude } => {
+                    if haptic_scale > 0.0 {
+                        host.cue(Cue::Accent { hand, amplitude: (amplitude * haptic_scale).min(1.0) });
+                    }
+                }
                 Cue::Haptic { hand, amplitude, ms } => {
                     if haptic_scale > 0.0 {
                         host.cue(Cue::Haptic { hand, amplitude: (amplitude * haptic_scale).min(1.0), ms });

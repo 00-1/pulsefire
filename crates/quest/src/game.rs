@@ -128,6 +128,7 @@ impl HandPose {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Cue {
     Sfx(SfxCmd),
+    Accent { hand: usize, amplitude: f32 },
     Haptic { hand: usize, amplitude: f32, ms: u32 },
 }
 
@@ -991,7 +992,7 @@ impl Play {
         if milestone || after_mult > before_mult {
             cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Milestone, pan: 0.0, gain: 0.5, variant: self.milestone_key }));
             for hand in 0..2 {
-                cues.push(Cue::Haptic { hand, amplitude: 0.6, ms: 36 });
+                cues.push(if milestone { Cue::Accent { hand, amplitude: 0.6 } } else { Cue::Haptic { hand, amplitude: 0.6, ms: 36 } });
             }
             self.combo_swell = t;
         }
@@ -3685,6 +3686,9 @@ mod tests {
         assert_eq!(p.score.combo, 25);
         assert_eq!(cues.iter().filter(|c| matches!(c, Cue::Sfx(s) if s.sfx == Sfx::Milestone)).count(), 1);
         assert!(cues.iter().any(|c| matches!(c, Cue::Sfx(s) if s.sfx == Sfx::Milestone && s.variant == SfxCmd::milestone_key("first-light"))));
+        for hand in 0..2 {
+            assert!(cues.contains(&Cue::Accent { hand, amplitude: 0.6 }));
+        }
         assert_eq!(p.combo_swell, 3.0);
         // Marks are capped so a burst can't flood the instance budget.
         for k in 0..20 {

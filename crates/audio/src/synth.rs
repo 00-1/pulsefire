@@ -677,10 +677,14 @@ impl Voice {
     }
 }
 
+/// Spacing shared with the controller accent.
+pub const MILESTONE_STEP_MS: u32 = 60;
+
 // Equal-tempered third and fifth. Sustain the fifth through the decay.
 fn milestone_pitch(root: f32, minor: f32, t: f32) -> f32 {
     let third = if minor > 0.5 { 1.1892071 } else { 1.2599211 };
-    root * if t < 0.06 { 1.0 } else if t < 0.12 { third } else { 1.4983071 }
+    let step = MILESTONE_STEP_MS as f32 / 1000.0;
+    root * if t < step { 1.0 } else if t < 2.0 * step { third } else { 1.4983071 }
 }
 
 #[cfg(test)]

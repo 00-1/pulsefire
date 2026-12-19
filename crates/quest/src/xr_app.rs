@@ -1345,6 +1345,11 @@ impl Host for XrHost<'_> {
                     a.play(cmd);
                 }
             }
+            Cue::Accent { hand, amplitude } => {
+                if !self.pcm.milestone(hand, amplitude) {
+                    self.cue(Cue::Haptic { hand, amplitude, ms: 36 });
+                }
+            }
             Cue::Haptic { hand, amplitude, ms } => {
                 if self.pcm.add(hand, amplitude, ms) {
                     return;
@@ -1725,7 +1730,7 @@ fn send_pcm(session: &xr::Session<xr::Vulkan>, hands: &Hands, pcm: &mut PcmHapti
                 let buzz = xr::HapticVibration::new()
                     .amplitude(buf[0])
                     .frequency(xr::FREQUENCY_UNSPECIFIED)
-                    .duration(xr::Duration::from_nanos((buf.len() as f64 * 1e9 / rate as f64) as i64));
+                    .duration(xr::Duration::from_nanos(i64::from(pcm.fallback_ms(h)) * 1_000_000));
                 let _ = hands.haptic.apply_feedback(session, hands.paths[h], &buzz);
                 let give_up = if result.is_err() {
                     pcm.set_rate(h, 0.0);
