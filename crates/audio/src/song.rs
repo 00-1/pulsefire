@@ -889,10 +889,22 @@ const EARLY_SHARE: [(&str, [usize; 4]); 11] = [
 
 /// Level of every drop before the last, which plays in full (-0.9 dB).
 const HELD_BACK: f32 = 0.9;
-/// Level of the verses, so that the first drop already lands above them.
-const VERSE_LEVEL: f32 = 0.8;
-/// Glasswork's bells ring on under the whole verse.
-const VERSE_LEVEL_BELLS: f32 = 0.7;
+/// Level of each song's verses, dB, so that its first drop lands 2.5 LU above
+/// them. The sim's `balance` report prints where it does and fails under 2.
+const VERSE_DB: [(&str, f32); 12] = [
+    ("glasswork", -4.8),
+    ("ember-relay", -3.1),
+    ("static-bloom", -2.7),
+    ("lantern-drift", -3.1),
+    ("copper-circuit", -2.4),
+    ("undertow", -3.4),
+    ("parallax-engine", -3.0),
+    ("moth-parade", -2.5),
+    ("salt-radio", -2.9),
+    ("second-wind", -2.7),
+    ("night-courier", -3.1),
+    ("tin-carousel", -2.2),
+];
 
 impl SongSpec {
     /// The same song with its key climbing `semis` at the last drop.
@@ -901,7 +913,8 @@ impl SongSpec {
     }
 
     fn verse_level(&self) -> f32 {
-        if self.id == "glasswork" { VERSE_LEVEL_BELLS } else { VERSE_LEVEL }
+        let db = VERSE_DB.iter().find(|(id, _)| *id == self.id).map_or(-2.0, |(_, db)| *db);
+        10f32.powf(db / 20.0)
     }
 
     /// Figures passed over before the last drop.
