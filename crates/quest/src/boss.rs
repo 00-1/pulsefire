@@ -30,6 +30,14 @@ const FALL_SECS: f32 = 0.9;
 const PLATE_G: f32 = 12.0;
 const PLATE_OUT: f32 = 3.0;
 const PLATE_SPIN: f32 = 7.0;
+/// The hit that brings it half way to bursting staggers it: it rears back,
+/// top away from the player, by `REEL_RAD` at once, and settles over
+/// `REEL_SECS`. The player sees the fight is going their way. It turns on
+/// its own centre, where its targets come from, so they still leave it there.
+const REEL_SECS: f32 = 0.7;
+const REEL_RAD: f32 = 0.3;
+/// Both hands feel the stagger, between a hit and the burst (1.0).
+pub(crate) const STAGGER_BUZZ: f32 = 0.7;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Boss {
@@ -41,6 +49,8 @@ pub struct Boss {
     need: u32,
     hits: u32,
     flash: f64,
+    /// Display-clock seconds of the half-way stagger.
+    reeled: Option<f64>,
     /// Display-clock seconds each plate was knocked off.
     fell: [Option<f64>; PLATES as usize],
     /// Display-clock seconds it was killed, or got away.
@@ -53,6 +63,8 @@ pub struct Boss {
 pub enum Blow {
     None,
     Hit,
+    /// The hit that brings it half way: it reels.
+    Staggered,
     Killed,
 }
 
@@ -60,7 +72,7 @@ impl Boss {
     /// For the `targets` (no mines) judged in frames `from..to`; None if there
     /// are too few to make a fight.
     pub fn new(from: i64, to: i64, targets: u32) -> Option<Boss> {
-        (targets >= 6).then(|| Boss { from, to, left: targets, need: (targets as f32 * TO_KILL).ceil() as u32, hits: 0, flash: -1.0, fell: [None; PLATES as usize], killed: None, escaped: None })
+        (targets >= 6).then(|| Boss { from, to, left: targets, need: (targets as f32 * TO_KILL).ceil() as u32, hits: 0, flash: -1.0, reeled: None, fell: [None; PLATES as usize], killed: None, escaped: None })
     }
 
     /// Song frame where the rise begins, independent of the display and
@@ -93,6 +105,10 @@ impl Boss {
                 self.escaped = Some(t);
                 Blow::None
             }
+            _ if hit && self.reeled.is_none() && 2 * self.hits >= self.need => {
+                self.reeled = Some(t);
+                Blow::Staggered
+            }
             _ if hit => Blow::Hit,
             _ => Blow::None,
         }
@@ -112,6 +128,17 @@ impl Boss {
     /// Plates still on it.
     fn plates(&self) -> u32 {
         (self.armour() * PLATES as f32).ceil() as u32
+    }
+
+    /// How far it reels at display time `t`, 0..=1: all at once, then
+    /// settling with an ease so it does not snap back.
+    fn reel(&self, t: f64) -> f32 {
+        let Some(t0) = self.reeled else { return 0.0 };
+        let s = (t - t0) as f32 / REEL_SECS;
+        if !(0.0..1.0).contains(&s) {
+            return 0.0;
+        }
+        (1.0 - s) * (1.0 - s)
     }
 
     /// How far it is up at song frame `frame`, 0..=1.
@@ -161,12 +188,14 @@ impl Boss {
             let ease = 1.0 - (1.0 - up) * (1.0 - up);
             ([CENTRE[0], CENTRE[1] - 18.0 * (1.0 - ease), CENTRE[2]], 1.0)
         };
+        // Reduce Motion keeps it still: the flash and the pulse still say it.
+        let reel = if view.reduce_motion { 0.0 } else { self.reel(t) };
         let flash = if view.reduce_motion { 0.0 } else { (1.0 - (t - self.flash) / FLASH_SECS).clamp(0.0, 1.0) as f32 };
         let [body, trim] = Self::colours(view).map(|rgb| rgb.map(|c| c * light));
         let beat = (!view.reduce_motion).then_some(beat / 2.0);
         enemies::draw(scene, Self::species(view), &Stance {
             pos,
-            face: QUAT_ID,
+            face: if reel > 0.0 { math::quat_axis_angle([1.0, 0.0, 0.0], -REEL_RAD * reel) } else { QUAT_ID },
             size: SIZE * live,
             body: body.map(|v| v + (1.0 - v) * 0.6 * flash),
             trim,
@@ -337,5 +366,41 @@ mod tests {
         assert_eq!(draw(&dead, 1500, 2.5), (0, 0));
         let [body, trim] = Boss::colours(&view);
         assert_ne!(body, trim);
+    }
+
+    #[test]
+    fn the_hit_that_brings_it_half_way_makes_it_reel_back_and_settle() {
+        let body = |b: &Boss, t: f64, view: &View| {
+            let mut s = Scene::default();
+            b.scene(1500, RATE, t, 4.0, view, 1.0, &mut s);
+            let body = *enemies::bodies(&s).next().unwrap();
+            (body, s.lists[MeshId::Cube as usize].clone())
+        };
+        let view = View::default();
+        // Ten targets, six hits to burst it: the third is half way.
+        let mut b = Boss::new(1000, 2000, 10).unwrap();
+        let (still, _) = body(&b, 1.0, &view);
+        assert_eq!(b.decided(1500, false, 1.0), Blow::None, "a miss never staggers it");
+        let blows: Vec<Blow> = (0..6).map(|_| b.decided(1500, true, 2.0)).collect();
+        assert_eq!(blows, [Blow::Hit, Blow::Hit, Blow::Staggered, Blow::Hit, Blow::Hit, Blow::Hit], "once only");
+        let mut b = Boss::new(1000, 2000, 10).unwrap();
+        for _ in 0..3 {
+            b.decided(1500, true, 2.0);
+        }
+        // At once it rears back, top away from the player, on its own centre.
+        let lean = |m: &crate::game::Instance| math::quat_rotate(m.rot, [0.0, 1.0, 0.0])[2];
+        let (reeled, _) = body(&b, 2.0, &view);
+        assert_eq!(reeled.pos, still.pos, "targets still leave it from its centre");
+        assert!(lean(&reeled) < lean(&still) - 0.2, "leans away: {}", lean(&reeled));
+        // Half way through it is part way back, and then wholly upright.
+        let (mid, _) = body(&b, 2.0 + f64::from(REEL_SECS) / 2.0, &view);
+        assert!(lean(&mid) > lean(&reeled) && lean(&mid) < lean(&still));
+        let (after, _) = body(&b, 2.0 + f64::from(REEL_SECS), &view);
+        assert_eq!((after.pos, after.rot), (still.pos, still.rot));
+        // Reduce Motion keeps it in place.
+        let calm = View { reduce_motion: true, ..View::default() };
+        let (rm, _) = body(&b, 2.0, &calm);
+        assert_eq!(rm.pos[..3], CENTRE);
+        assert_eq!(rm.rot, QUAT_ID);
     }
 }

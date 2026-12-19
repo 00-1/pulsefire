@@ -844,6 +844,7 @@ impl Play {
             return;
         }
         let dead = blow == Blow::Killed;
+        let reels = blow == Blow::Staggered;
         let [body, trim] = Boss::colours(&self.view);
         let giant = Giant {
             pos: boss::CENTRE,
@@ -853,7 +854,7 @@ impl Play {
             made: Made { cells: enemies::cells(Boss::species(&self.view)), trim },
             speed: if dead { 16.0 } else { 8.0 },
             secs: if dead { 1.8 } else { 0.8 },
-            count: if dead { 96 } else { 4 },
+            count: if dead { 96 } else if reels { 24 } else { 4 },
             seed: o.note_id.unwrap_or(0).wrapping_mul(17),
         };
         if !self.view.reduce_motion {
@@ -867,6 +868,10 @@ impl Play {
             cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Milestone, pan: 0.0, gain: 0.8, variant: self.milestone_key }));
             for hand in 0..2 {
                 cues.push(Cue::Haptic { hand, amplitude: 1.0, ms: 90 });
+            }
+        } else if reels {
+            for hand in 0..2 {
+                cues.push(Cue::Haptic { hand, amplitude: boss::STAGGER_BUZZ, ms: 60 });
             }
         }
     }

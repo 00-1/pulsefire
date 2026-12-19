@@ -191,4 +191,15 @@ mod tests {
         assert_eq!(p.section_accuracy()[1], SectionAcc { acc_bp: 8_333, judged: 6 });
         assert!(p.boss.unwrap().killed.is_some());
     }
+
+    #[test]
+    fn the_hit_that_brings_the_boss_half_way_staggers_it_with_a_pulse_in_both_hands() {
+        let mut p = play("tap 1920 1 R d2\ntap 2160 2 L b2\ntap 2400 3 R f2\ntap 2640 4 L b2\ntap 2880 5 R d2\ntap 3120 6 L b2");
+        p.set_boss([96_000, 192_000]);
+        // Six targets, four hits to burst it: the second is half way.
+        let reels = |cues: &[Cue]| (0..2).filter(|&h| cues.iter().any(|c| matches!(c, Cue::Haptic { hand, amplitude, ms: 60 } if *hand == h && *amplitude == crate::boss::STAGGER_BUZZ))).count();
+        let felt: Vec<usize> = (0..6).map(|i| reels(&hit(&mut p, i, 0))).collect();
+        assert_eq!(felt, [0, 2, 0, 0, 0, 0]);
+        assert!(p.boss.unwrap().killed.is_some());
+    }
 }
