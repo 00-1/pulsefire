@@ -107,8 +107,8 @@ pub enum ClockUpdate {
 /// slew limit, so drift (ppm-level clock mismatch) is followed while output
 /// never jumps by more than `max_slew_ns` per update. Samples whose frame
 /// has not advanced are ignored; isolated samples far from the model are
-/// rejected. Only `reset_after` advancing samples consistent with the same
-/// step re-seed the model. Copy and allocation-free.
+/// rejected. A reset requires either `reset_after` coherent outliers or
+/// six tightly clustered presentation samples showing a smaller step. Copy and allocation-free.
 #[derive(Clone, Copy, Debug)]
 pub struct ClockFilter {
     epoch: u32,
@@ -124,6 +124,9 @@ pub struct ClockFilter {
     last_outlier_frame: i64,
     /// First residual in the current sequence of outliers.
     step_ns: i64,
+    /// Disable for callback arrival times, which can move with scheduling.
+    pub track_small_steps: bool,
+    run: StepRun,
     pub gain: f64,
     pub max_slew_ns: f64,
     /// |residual| above this is an outlier.
@@ -136,6 +139,35 @@ pub struct ClockFilter {
     pub stale: u32,
     /// Largest |residual| of an accepted sample since the last reset, ns.
     pub max_residual_ns: i64,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct StepRun {
+    count: u8,
+    first: f64,
+    mean: f64,
+}
+
+impl StepRun {
+    fn observe(&mut self, residual: f64, correction: f64) -> Option<f64> {
+        if residual.abs() <= 2_000_000.0 {
+            self.count = 0;
+            return None;
+        }
+        // Compare against the fixed nominal timeline. The filter itself
+        // can move 750 us during these six samples. Same sign alone would
+        // also admit runs of burst jitter on shared streams.
+        let phase = residual + correction;
+        if self.count == 0 || (phase - self.first).abs() > 300_000.0 {
+            self.first = phase;
+            self.mean = phase;
+            self.count = 1;
+            return None;
+        }
+        self.count += 1;
+        self.mean += (phase - self.mean) / f64::from(self.count);
+        (self.count == 6).then_some(self.mean - phase)
+    }
 }
 
 impl Default for ClockFilter {
@@ -152,6 +184,8 @@ impl Default for ClockFilter {
             outliers: 0,
             last_outlier_frame: 0,
             step_ns: 0,
+            track_small_steps: true,
+            run: StepRun::default(),
             gain: 0.04,
             max_slew_ns: 150_000.0,
             // Above the 0..4 ms burst jitter in the shared-mode simulation,
@@ -184,6 +218,7 @@ impl ClockFilter {
             last_ns: ns,
             outliers: 0,
             last_outlier_frame: 0,
+            run: StepRun::default(),
             resets: self.resets + 1,
             max_residual_ns: 0,
             ..*self
@@ -210,6 +245,7 @@ impl ClockFilter {
                 self.stale += 1;
                 return ClockUpdate::Stale;
             }
+            self.run = StepRun::default();
             self.last_outlier_frame = frame;
             // Opposite spikes, or steps of very different sizes, are not
             // evidence for one jump. Compare with the first to bound drift.
@@ -224,6 +260,14 @@ impl ClockFilter {
             }
             self.rejected += 1;
             return ClockUpdate::Outlier { residual_ns };
+        }
+        if self.track_small_steps {
+            if let Some(delta) = self.run.observe(residual, self.corr_ns) {
+                self.seed(epoch, rate, frame, ns);
+                // Keep the actual sample for freshness, centre the anchor on the run.
+                self.corr_ns = delta;
+                return ClockUpdate::Reset;
+            }
         }
         self.outliers = 0;
         self.last_frame = frame;
@@ -433,6 +477,42 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn coherent_steps_beat_slew_without_following_the_last_sample() {
+        for step in [-5_000_000, 3_000_000, 5_000_000] {
+            let mut fl = ClockFilter::default();
+            let mut slow = ClockFilter { track_small_steps: false, ..fl };
+            for clock in [&mut fl, &mut slow] {
+                clock.update(1, RATE, 0, T0);
+                for i in 1..=6 {
+                    let f = i * 480;
+                    let ns = true_ns(f, 0.0) + step + (2 * (i % 2) - 1) * 100_000;
+                    clock.update(1, RATE, f, ns);
+                    assert_eq!(clock.sample_age_ns(ns), Some(0));
+                    assert_eq!(clock.update(1, RATE, f, ns), ClockUpdate::Stale);
+                    if i < 6 {
+                        assert_eq!(clock.resets, 1);
+                    }
+                }
+            }
+            assert_eq!(fl.resets, 2);
+            assert_eq!(err_ns(&fl, 2880, 0.0), step);
+            assert!((err_ns(&slow, 2880, 0.0) - step).abs() > 2_000_000);
+        }
+    }
+
+    #[test]
+    fn same_sign_jitter_and_interrupted_runs_do_not_reset() {
+        let mut fl = ClockFilter::default();
+        fl.update(1, RATE, 0, T0);
+        for (i, ms) in [4, 5, 4, 5, 4, 5, 5, 5, 5, 5, 12, 5, 5, 5, 5, 5].into_iter().enumerate() {
+            let f = (i as i64 + 1) * 480;
+            fl.update(1, RATE, f, true_ns(f, 0.0) + ms * 1_000_000);
+        }
+        assert_eq!(fl.resets, 1);
+        assert_eq!(fl.rejected, 1);
     }
 
     #[test]

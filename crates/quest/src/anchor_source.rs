@@ -143,6 +143,7 @@ impl AnchorSource {
         // Callback start times also include scheduling jitter. Keep their
         // wider tolerance independent of presentation timestamps.
         let mut cb = ClockFilter::default();
+        cb.track_small_steps = false;
         cb.outlier_ns = 12_000_000;
         AnchorSource {
             epoch,
@@ -337,6 +338,22 @@ mod tests {
         assert_eq!(pick.presented, 8160);
         assert_eq!(pick.anchor.song_frame(bad.ns), 7200);
         assert_eq!(src.switches, 0);
+    }
+
+    #[test]
+    fn small_presentation_shift_corrects_shots_without_stalling_play() {
+        let mut src = AnchorSource::new(1, RATE, 96, 192);
+        for i in 0..=6 {
+            let now = 1_000_000_000 + i * 10_000_000;
+            let ts = Stamp { frame: 4800 + i * 480, ns: now - if i == 0 { 5_000_000 } else { 0 } };
+            let pick = src.update(now, Some(ts), Some(ts)).unwrap();
+            assert_eq!(pick.source, Source::Timestamp);
+            if i == 6 {
+                assert_eq!(pick.presented, ts.frame);
+                assert_eq!(pick.anchor.song_frame(now - 5_000_000), ts.frame - 240);
+            }
+        }
+        assert_eq!(src.cb.resets, 1);
     }
 
     #[test]
