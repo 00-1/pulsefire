@@ -16,7 +16,7 @@ use openxr_sys as sys;
 use sys::SessionState;
 
 use crate::math;
-use crate::state::{now, state};
+use crate::state::{now, state, State};
 
 pub fn listen() {
     static ONCE: Once = Once::new();
@@ -51,6 +51,19 @@ fn floats<const N: usize>(w: &[&str]) -> Option<[f32; N]> {
     v.try_into().ok()
 }
 
+fn frames(s: &State) -> u64 {
+    s.counts.get("frames").copied().unwrap_or(0)
+}
+
+pub(super) fn pulse_pending(s: &State, path: &str, first: u64) -> bool {
+    if path.ends_with("/trigger/value") {
+        // A 60 ms shot can fit between two syncs on the software GPU.
+        // Match the value and change time so an earlier pull cannot count.
+        return s.synced.get(path) != s.inputs.get(path);
+    }
+    path.ends_with("/click") && frames(s) < first + 2
+}
+
 pub fn command(w: &[&str]) -> Option<String> {
     let mut s = state();
     match w {
@@ -60,19 +73,15 @@ pub fn command(w: &[&str]) -> Option<String> {
         ["pulse", path, ms] => {
             let ms = ms.parse().ok()?;
             s.set(path, 1.0);
-            let frames = |s: &crate::state::State| s.counts.get("frames").copied().unwrap_or(0);
             let first = frames(&s);
             drop(s);
             std::thread::sleep(Duration::from_millis(ms));
-            // A button is read once a frame, and a software GPU can take
-            // longer than the press to draw one.
-            if path.ends_with("/click") {
-                for _ in 0..300 {
-                    if frames(&state()) >= first + 2 {
-                        break;
-                    }
-                    std::thread::sleep(Duration::from_millis(10));
+            // Bound the wait even if the app stops polling.
+            for _ in 0..300 {
+                if !pulse_pending(&state(), path, first) {
+                    break;
                 }
+                std::thread::sleep(Duration::from_millis(10));
             }
             state().set(path, 0.0);
         }

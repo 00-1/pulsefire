@@ -48,11 +48,27 @@ fn the_openxr_crate_takes_it_for_a_runtime() {
         };
         assert!(!pull().0);
         let t = now();
-        assert_eq!(control::command(&["set", "/user/hand/left/input/trigger/value", "1"]).unwrap(), "ok");
+        let trigger = "/user/hand/left/input/trigger/value";
+        assert_eq!(control::command(&["set", trigger, "1"]).unwrap(), "ok");
+        assert!(control::pulse_pending(&state(), trigger, 0));
         let (down, changed, at) = pull();
         assert!(down && changed && (t..now()).contains(&at));
+        assert!(!control::pulse_pending(&state(), trigger, 0));
         assert_eq!(pull(), (true, false, at));
         assert!(control::command(&["stats"]).unwrap().contains("\"pulls\": 1"));
+        // A second pulse before the next sync must not reuse the first
+        // down sample. Without a sampled release it is still just one edge.
+        control::command(&["set", trigger, "0"]).unwrap();
+        control::command(&["set", trigger, "1"]).unwrap();
+        assert!(control::pulse_pending(&state(), trigger, 0));
+        assert!(pull().0);
+        assert!(!control::pulse_pending(&state(), trigger, 0));
+        assert!(control::command(&["stats"]).unwrap().contains("\"pulls\": 1"));
+        control::command(&["set", trigger, "0"]).unwrap();
+        assert!(!pull().0);
+        control::command(&["set", trigger, "1"]).unwrap();
+        assert!(pull().0);
+        assert!(control::command(&["stats"]).unwrap().contains("\"pulls\": 2"));
         assert!(control::command(&["jump"]).is_none());
     }
 }
