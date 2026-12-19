@@ -601,6 +601,8 @@ Shot clicks and judgement sounds go straight to the bounded one-shot queue. The 
 | Run failed | A detuned buzz sinking two octaves, 400 ms, over a 1.5 s sweep of the music to 150 Hz | 120 ms / 0.80, both hands | Targets dissolve |
 | Song cleared (last note judged, run alive) | Combo arpeggio: once for CLEAR, twice for FULL COMBO, three times for ALL PERFECT | 40 ms / 0.70 per arpeggio | `finale.rs`: the word above the HUD, light columns, a ring per arpeggio and 64 voxels during the 2 s tail. Reduce motion keeps only the word and steady columns. Not in the tutorial, section practice or calibration |
 
+**Setbacks on PCM controllers.** A broken beam falls from 180 to 90 Hz in the holding hand. Losing a long streak gives two descending knocks in both hands (15 ms at 200 Hz, 15 ms silent, then 15 ms at 100 Hz at 70% strength). Failure slides from 240 to 60 Hz with the sound. A mine keeps its steady 90 Hz carrier. Vibration fallback uses the single pulses in the table.
+
 **Boss entrance.** Pausing, seeking or failing releases the growl over 1 ms. If the mixer already reached the entrance, rewinding for the resume count-in skips it, including in ENDLESS. Each fresh section practice pass gets its own entrance.
 
 **Worth at the hit** (`game/popups.rs`). One label above the grade word: the combo on a milestone, else `X2` / `X4` / `X8` on a new multiplier, else the points (`+400`) once the multiplier is ×2 or more. Pips and held ticks show no points. A label or word that would cover a target ends at once, each on its own.

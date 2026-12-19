@@ -17,10 +17,18 @@ pub const MAX_SAMPLES: usize = 1024;
 // Keep single cues capped as before. Allow the full 132 ms accent at 8 kHz.
 const BUFFER: usize = 1056;
 
-/// Carrier frequency for a cue of `ms`: short cues are a high tick, hit
+// These durations also select the PCM contour. Reserve them for setbacks.
+pub const BREAK_MS: u32 = 35;
+pub const LOSS_MS: u32 = 45;
+pub const FAIL_MS: u32 = 120;
+
+/// Initial carrier frequency for a cue of `ms`: short cues are a high tick, hit
 /// thumps sit in the middle, long ones (mine) are a low thud.
 pub fn carrier_hz(ms: u32) -> f32 {
     match ms {
+        BREAK_MS => 180.0,
+        LOSS_MS => 200.0,
+        FAIL_MS => 240.0,
         // Keep compressed impacts distinct from the 10 ms trigger click.
         11 | 25 => 210.0,
         9 => 170.0,
@@ -54,12 +62,33 @@ pub fn sample(amplitude: f32, ms: u32, rate: f32, i: usize) -> f32 {
     if rate <= 0.0 || i >= n {
         return 0.0;
     }
+    // Split the lost streak into two falling knocks with a silent third
+    // between. Work in the actual buffer so even capped pulses taper.
+    let (i, n, amplitude, hz) = if ms == LOSS_MS && n >= 3 {
+        let third = n / 3;
+        if i < third {
+            (i, third, amplitude, carrier_hz(ms))
+        } else if i >= n - third {
+            (i - (n - third), third, amplitude * 0.7, 100.0)
+        } else {
+            return 0.0;
+        }
+    } else {
+        (i, n, amplitude, carrier_hz(ms))
+    };
     let t = i as f32 / rate;
     let dur = n as f32 / rate;
-    // Long cues ring longer relative to their length.
     let tau = if ms > 30 { dur / 2.0 } else { dur / 3.0 };
-    let f = carrier_hz(ms).min(rate / 4.0);
-    let taper = ((n - i) as f32 / (0.2 * n as f32)).min(1.0);
+    // Integrate a linear pitch slide using its mean frequency so far.
+    // Follow the sound down one octave on a break and two on failure.
+    let start = hz.min(rate / 4.0);
+    let f = match ms {
+        BREAK_MS => start * (1.0 - 0.25 * t / dur),
+        FAIL_MS => start * (1.0 - 0.375 * t / dur),
+        _ => start,
+    };
+    let end = if matches!(ms, BREAK_MS | LOSS_MS | FAIL_MS) && n > 1 { n - 1 } else { n };
+    let taper = ((end - i) as f32 / (0.2 * n as f32)).min(1.0);
     amplitude * (-t / tau).exp() * taper * (core::f32::consts::TAU * f * t).cos()
 }
 
@@ -297,6 +326,32 @@ mod tests {
         p.hold(0, 0.35, 96, 0);
         assert!(p.pending(0).is_none());
         assert_eq!(p.vibration(0), Some((0.35, 8)));
+    }
+
+    #[test]
+    fn setbacks_fall_in_pitch_without_extending_vibration() {
+        let crossings = |b: &[f32]| b.windows(2).filter(|w| w[0].is_sign_positive() != w[1].is_sign_positive()).count();
+        let mut p = PcmHaptics::default();
+        for rate in [1000.0, 2000.0, 8000.0] {
+            for ms in [BREAK_MS, LOSS_MS, FAIL_MS] {
+                p.set_rate(0, rate);
+                p.add(0, 0.4, ms);
+                assert_eq!(p.vibration(0), Some((0.4, ms)));
+                let (b, _) = p.pending(0).unwrap();
+                assert_eq!(b.len(), len(ms, rate));
+                assert_eq!(b[0], 0.4);
+                assert!(b.last().unwrap().abs() < 0.01);
+                if ms == LOSS_MS {
+                    let k = b.len() / 3;
+                    assert!(b[k..2 * k].iter().all(|&v| v == 0.0));
+                    assert_eq!(b[2 * k], 0.28);
+                    assert!(crossings(&b[..k]) > crossings(&b[2 * k..]));
+                } else {
+                    let (first, last) = b.split_at(b.len() / 2);
+                    assert!(crossings(first) > crossings(last), "{rate} Hz, {ms} ms");
+                }
+            }
+        }
     }
 
     #[test]

@@ -1085,7 +1085,7 @@ impl Play {
                 self.fail_t = Some(t);
                 cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Fail, pan: 0.0, gain: 0.7, variant: 0 }));
                 for hand in 0..2 {
-                    cues.push(Cue::Haptic { hand, amplitude: 0.8, ms: 120 });
+                    cues.push(Cue::Haptic { hand, amplitude: 0.8, ms: crate::haptics::FAIL_MS });
                 }
             }
             if matches!(o.judgement, Judgement::Perfect | Judgement::Great | Judgement::Good)
@@ -1103,7 +1103,7 @@ impl Play {
                 // Worth a jolt; the sound is the miss itself, louder.
                 cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Miss, pan: 0.0, gain: 0.5, variant: 0 }));
                 for hand in 0..2 {
-                    cues.push(Cue::Haptic { hand, amplitude: 0.6, ms: 45 });
+                    cues.push(Cue::Haptic { hand, amplitude: 0.6, ms: crate::haptics::LOSS_MS });
                 }
             }
             if let Some(press) = press.filter(|_| o.judgement == Judgement::Stray) {
@@ -1334,7 +1334,7 @@ impl Play {
                 let variant = Sfx::tuned_variant(pitch.unwrap_or(81), variant);
                 cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Miss, pan, gain: 0.35, variant }));
                 if let Some(h) = o.hand {
-                    cues.push(Cue::Haptic { hand: h as usize, amplitude: 0.4, ms: 35 });
+                    cues.push(Cue::Haptic { hand: h as usize, amplitude: 0.4, ms: crate::haptics::BREAK_MS });
                 }
                 let size = self.judge.radius * 0.85;
                 self.push_fx(Fx { kind: FxKind::Ghost { size }, pos: a(o.pos), t0: t, colour: [0.35, 0.35, 0.4] });
