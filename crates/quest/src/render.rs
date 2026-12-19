@@ -214,7 +214,7 @@ impl Renderer {
             )
             .map_err(ve("pipeline layout"))?;
         for pass in [Pass::Opaque, Pass::Sky, Pass::Glow, Pass::Ground] {
-            r.pipelines[pass as usize] = make_pipeline(device, r.render_pass, r.layout, pass, None)?;
+            r.pipelines[pass as usize] = make_pipeline(device, r.render_pass, r.layout, pass, false)?;
         }
 
         let vbytes = std::mem::size_of_val(vertices.as_slice());
@@ -232,16 +232,14 @@ impl Renderer {
         Ok(r)
     }
 
-    /// Swap the screenshot harness between the shipping shaders and the same
-    /// pair with DITHER specialised to false. Build the reference only once.
+    /// Swap between the shipping shaders and their pre-Bayer versions.
+    /// Build the reference pipelines only on the first screenshot comparison.
     #[cfg(feature = "desktop")]
     pub fn swap_dither_reference(&mut self) -> Res<()> {
-        let entries = [vk::SpecializationMapEntry { constant_id: 0, offset: 0, size: 4 }];
-        let off = vk::SpecializationInfo::default().map_entries(&entries).data(&[0; 4]);
         let passes = [Pass::Opaque, Pass::Glow];
         for (other, pass) in self.dither_reference.iter_mut().zip(passes) {
             if *other == vk::Pipeline::null() {
-                *other = unsafe { make_pipeline(&self.device, self.render_pass, self.layout, pass, Some(&off))? };
+                *other = unsafe { make_pipeline(&self.device, self.render_pass, self.layout, pass, true)? };
             }
         }
         for (other, pass) in self.dither_reference.iter_mut().zip(passes) {
@@ -661,15 +659,16 @@ macro_rules! shader {
     };
 }
 
-unsafe fn make_pipeline(
-    d: &ash::Device, render_pass: vk::RenderPass, layout: vk::PipelineLayout, pass: Pass,
-    fragment_spec: Option<&vk::SpecializationInfo<'_>>,
-) -> Res<vk::Pipeline> {
-    let (vert, frag) = match pass {
-        Pass::Opaque => (shader!("scene.vert"), shader!("scene.frag")),
-        Pass::Sky => (shader!("sky.vert"), shader!("sky.frag")),
-        Pass::Glow => (shader!("glow.vert"), shader!("glow.frag")),
-        Pass::Ground => (shader!("terrain.vert"), shader!("terrain.frag")),
+unsafe fn make_pipeline(d: &ash::Device, render_pass: vk::RenderPass, layout: vk::PipelineLayout, pass: Pass, reference: bool) -> Res<vk::Pipeline> {
+    let (vert, frag) = match (pass, reference) {
+        #[cfg(feature = "desktop")]
+        (Pass::Opaque, true) => (shader!("before-scene.vert"), shader!("before-scene.frag")),
+        #[cfg(feature = "desktop")]
+        (Pass::Glow, true) => (shader!("glow.vert"), shader!("before-glow.frag")),
+        (Pass::Opaque, _) => (shader!("scene.vert"), shader!("scene.frag")),
+        (Pass::Sky, _) => (shader!("sky.vert"), shader!("sky.frag")),
+        (Pass::Glow, _) => (shader!("glow.vert"), shader!("glow.frag")),
+        (Pass::Ground, _) => (shader!("terrain.vert"), shader!("terrain.frag")),
     };
     let vs = d.create_shader_module(&vk::ShaderModuleCreateInfo::default().code(&vert), None).map_err(ve("vs"))?;
     let fs = match d.create_shader_module(&vk::ShaderModuleCreateInfo::default().code(&frag), None) {
@@ -679,13 +678,9 @@ unsafe fn make_pipeline(
             return Err(ve("fs")(e));
         }
     };
-    let mut fragment = vk::PipelineShaderStageCreateInfo::default().stage(vk::ShaderStageFlags::FRAGMENT).module(fs).name(c"main");
-    if let Some(spec) = fragment_spec {
-        fragment = fragment.specialization_info(spec);
-    }
     let stages = [
         vk::PipelineShaderStageCreateInfo::default().stage(vk::ShaderStageFlags::VERTEX).module(vs).name(c"main"),
-        fragment,
+        vk::PipelineShaderStageCreateInfo::default().stage(vk::ShaderStageFlags::FRAGMENT).module(fs).name(c"main"),
     ];
     let bindings = [
         vk::VertexInputBindingDescription { binding: 0, stride: std::mem::size_of::<Vertex>() as u32, input_rate: vk::VertexInputRate::VERTEX },
