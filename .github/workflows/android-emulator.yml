@@ -5,6 +5,7 @@ name: Android emulator
 # what this can and cannot show.
 on:
   push:
+    branches-ignore: ['try/**'] # tools/try.sh's
     paths:
       - crates/**
       - "!crates/sim/**"

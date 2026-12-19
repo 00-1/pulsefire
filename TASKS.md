@@ -1,6 +1,6 @@
 # Tasks
 
-Claim a task by moving it to "In progress" with your name and the time, then push. Questions for the headset go to [docs/headset-checks.md](docs/headset-checks.md), older finished tasks to [docs/tasks-done.md](docs/tasks-done.md).
+Claim a task by moving it to "In progress" with your name and the time, then push. `tools/claim.py "what. Files: ..."` does it in one step and first shows claims you have not seen or that hold the same files. Heavy tests: `tools/try.sh 'cargo test ...'` runs them on GitHub, not on the shared PC. Questions for the headset go to [docs/headset-checks.md](docs/headset-checks.md), older finished tasks to [docs/tasks-done.md](docs/tasks-done.md).
 
 **Owner: start with [docs/OWNER_HEADSET_PASS.md](docs/OWNER_HEADSET_PASS.md).** Nothing has run on a headset yet, so one session there decides more than any other task here.
 

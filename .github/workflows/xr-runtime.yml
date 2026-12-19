@@ -4,6 +4,7 @@ name: XR runtime
 # OpenXR and Vulkan validation layers. See tools/xr_desktop.sh.
 on:
   push:
+    branches-ignore: ['try/**'] # tools/try.sh's
     paths: ["assets/charts/**/*.pfc", "crates/**", "!crates/sim/**", "tools/xr_desktop.sh", "tools/monado_90hz.sh", ".github/workflows/xr-runtime.yml"]
   pull_request:
   workflow_dispatch:

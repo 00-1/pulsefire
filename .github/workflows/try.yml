@@ -1,0 +1,41 @@
+# One command on one branch, started by tools/try.sh.
+name: Try
+run-name: "Try: ${{ inputs.cmd }}"
+on:
+  workflow_dispatch:
+    inputs:
+      cmd:
+        description: Command, run by bash at the top of the repo
+        required: true
+permissions:
+  contents: read
+jobs:
+  # Named as in android.yml, whose build cache on main this reads (the job's
+  # name is part of the key). Release builds read the bot gate's.
+  quest-host-tests:
+    name: try
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with: { components: clippy }
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates/quest
+          shared-key: ${{ contains(inputs.cmd, '--release') && 'bot-gate' || '' }}
+          save-if: false
+      - name: Software GPU
+        if: contains(inputs.cmd, 'screenshot')
+        run: sudo apt-get update -q && sudo apt-get install -y -q mesa-vulkan-drivers libvulkan1 glslc
+      - name: Run
+        env:
+          CMD: ${{ inputs.cmd }}
+        run: bash -euo pipefail -c "$CMD"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: out
+          path: out
+          if-no-files-found: ignore
+          retention-days: 3
