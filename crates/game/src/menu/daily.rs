@@ -173,6 +173,8 @@ impl FrontEnd {
         self.speed_pct = 100;
         self.section = 0;
         self.difficulty = daily_level(&self.profile, &self.songs[song], modifier);
+        // Its own choice, not a fallback from a locked Expert.
+        self.resume_expert = false;
         self.go(Screen::SongSelect, cmds);
     }
 
@@ -286,6 +288,27 @@ mod tests {
         d.fe.profile.settings.set(Key::OneHand, 0);
         assert_eq!(d.fe.active_daily().unwrap().modifier, Modifier::OneLife);
         assert_eq!(d.fe.daily_song_finished(&original), None);
+    }
+
+    #[test]
+    fn daily_drops_an_expert_waiting_from_the_first_card() {
+        let mut d = Driver::new();
+        d.fe.profile = Profile::parse("pulsefire-profile 1\ntutorial 1\nbest ember-relay hard 0 900 7000 C 0 0 1 1\nbest ember-relay expert 0 900 7000 C 0 0 5 1\n").unwrap();
+        d.fe.set_guided(true);
+        assert!(d.fe.resume_expert && d.fe.difficulty == Difficulty::Hard, "Glasswork's Expert is locked");
+        // A day on a song without a proven level.
+        let day = (100..200).find(|&n| {
+            d.fe.set_day(n);
+            d.fe.active_daily().is_some_and(|o| o.song == "glasswork")
+        });
+        assert!(day.is_some());
+        d.frame(MenuInput::default());
+        d.click(Act::Daily);
+        assert_eq!(d.fe.difficulty, Difficulty::Easy);
+        for act in [Act::NextSong, Act::PrevSong, Act::PrevSong, Act::NextSong] {
+            d.click(act);
+            assert_eq!(d.fe.difficulty, Difficulty::Easy, "{act:?}");
+        }
     }
 
     #[test]

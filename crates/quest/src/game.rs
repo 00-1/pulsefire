@@ -609,6 +609,11 @@ pub struct Play {
     mine_hit: f64,
     /// Display-clock seconds of the last Perfect or Great enemy hit.
     hit_glow: f64,
+    /// The music's beat at that hit, kept from its first picture so that the
+    /// answer cannot change while it fades. NaN until then.
+    hit_beat: std::cell::Cell<f64>,
+    /// The chart's tempo: how far a hit is from the music's accents.
+    tempo: pulsefire_core::TempoMap,
     heat: Heat,
     /// Display-clock seconds the run failed at (health reached 0).
     fail_t: Option<f64>,
@@ -713,6 +718,8 @@ impl Play {
             combo_break: f64::MIN,
             mine_hit: f64::MIN,
             hit_glow: f64::MIN,
+            hit_beat: std::cell::Cell::new(f64::NAN),
+            tempo: chart.tempo.clone(),
             heat: Heat::default(),
             fail_t: None,
             progress_end: None,
@@ -1461,6 +1468,7 @@ impl Play {
             // Only a graded shot can retrigger the lights.
             if matches!(o.judgement, Judgement::Perfect | Judgement::Great) && t - self.hit_glow >= hit_glow::GAP {
                 self.hit_glow = t;
+                self.hit_beat.set(f64::NAN);
             }
             let count = (PARTICLES_PER_HIT as f32 * burst * (1.0 + 0.75 * heat) * if pip { 0.5 } else { 1.0 }).round() as u32;
             // The target breaks into its own colour, with the grade's in it.
@@ -1614,7 +1622,10 @@ impl Play {
         let fade = if calm { 0.0 } else { (1.0 - (t - self.mine_hit) / 0.3).clamp(0.0, 1.0) as f32 };
         let track = pulses.filter(|_| !calm).map(|p| &p.show);
         // Leave the musical pulse alone for mines, obstacles and the HUD.
-        let hit = if track.is_some() && self.fail_t.is_none() { hit_glow::level(t - self.hit_glow) } else { 0.0 };
+        let hit = match pulses {
+            Some(p) if track.is_some() && self.fail_t.is_none() => hit_glow::between(t - self.hit_glow, beat, &self.hit_beat, &self.tempo, p.accents()),
+            _ => 0.0,
+        };
         arena(scene, &self.view, if calm { 0.0 } else { beat }, None, pulse, hit, fade, track, self.heat.at(t));
 
         // Freeze decorative rotation and wobble only. Approach and tracking use the song frame.

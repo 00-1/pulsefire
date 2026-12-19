@@ -1,8 +1,13 @@
 //! A short reply from the scenery between musical accents (GAME_DESIGN §8).
 //! Use display time like the enemy's debris, including at practice speeds.
 
-/// Seconds between two replies. Fast bursts would otherwise flash the whole
-/// sky at 10 Hz: at most three in a second is the photosensitivity limit.
+use pulsefire_core::{tempo::PPQ, TempoMap};
+use std::cell::Cell;
+
+/// Seconds between two replies, and between a reply and a musical accent. Fast
+/// bursts would otherwise raise the backdrop ten times a second. With this it
+/// rises at most three times in any second, hits and music together (how
+/// bright that is on the headset's display is not measured).
 pub(super) const GAP: f64 = 0.35;
 
 /// Retrigger from the peak, never sum hits. Stop after six time constants
@@ -13,6 +18,27 @@ pub(super) fn level(age: f64) -> f32 {
     } else {
         0.0
     }
+}
+
+/// The reply `age` seconds after its hit, at `beat` of the music: none to a
+/// hit within [`GAP`] of an accent, before or after. The accent lights the
+/// scenery then.
+pub(super) fn between(age: f64, beat: f64, hit: &Cell<f64>, tempo: &TempoMap, accents: &[f64]) -> f32 {
+    let level = level(age);
+    if level > 0.0 {
+        let per_sec = tempo.bpm_at((beat.max(0.0) * f64::from(PPQ)) as u64) / 60.0;
+        // Worked out once: a frame's jitter at the edge of the gap would
+        // switch the light on and off.
+        if hit.get().is_nan() {
+            hit.set(beat - age * per_sec);
+        }
+        let (hit, gap) = (hit.get(), GAP * per_sec);
+        let next = accents.partition_point(|&a| a <= hit - gap);
+        if accents.get(next).is_some_and(|&a| a < hit + gap) {
+            return 0.0;
+        }
+    }
+    level
 }
 
 #[cfg(test)]
@@ -101,7 +127,7 @@ mod tests {
     }
 
     #[test]
-    fn a_fast_stream_flashes_at_most_three_times_a_second() {
+    fn a_fast_stream_alone_flashes_every_few_hits() {
         let mut p = shoot(0, Perfect, false);
         let o = p.outcomes()[0];
         let quiet = PulseTrack::default();
@@ -122,10 +148,45 @@ mod tests {
     }
 
     #[test]
+    fn hits_and_accents_together_raise_the_backdrop_at_most_three_times_a_second() {
+        // Accents every 1, 1.5 and 4 beats at 120 BPM, hits from every offset.
+        for every in [1.0, 1.5, 4.0] {
+            let track = PulseTrack { accents: (0..16).map(|i| f64::from(i) * every).collect(), ..Default::default() };
+            let mut lit = 0;
+            for offset in [0, 60, 120, 180, 230] {
+                for calm in [false, true] {
+                    let mut p = shoot(0, Perfect, calm);
+                    let o = p.outcomes()[0];
+                    p.hit_glow = f64::MIN;
+                    let (mut rises, mut last) = (Vec::new(), 0.0);
+                    for ms in (0..4000).step_by(10) {
+                        let age = f64::from(ms) * 0.001;
+                        if ms % 250 == offset {
+                            p.feedback(&Outcome { part: Part::Pip(1), ..o }, NOW + age, &mut Vec::new());
+                        }
+                        let mut sc = Scene::default();
+                        p.build_scene_with(52_800, NOW + age, 2.0 * age, Some(&track), true, &[HandPose::default(); 2], &mut sc);
+                        let now = lights(&sc).backdrop;
+                        if now > last {
+                            rises.push(ms);
+                        }
+                        last = now;
+                    }
+                    assert!(rises.windows(4).all(|w| w[3] - w[0] >= 1000), "every {every} + {offset}: {rises:?}");
+                    assert!(!calm || rises.is_empty());
+                    lit += rises.len();
+                }
+            }
+            // Where the music leaves room, hits still show.
+            assert_eq!(lit > 5 * (8.0 / every) as usize, every > 1.4, "every {every}: {lit}");
+        }
+    }
+
+    #[test]
     fn stronger_music_wins_independently_and_calibration_keeps_its_beat() {
         let p = shoot(0, Perfect, false);
         let mut track = PulseTrack { accents: vec![2.2], ..Default::default() };
-        assert_eq!(lights(&draw(&p, 0.0, Some(&track))), ArenaPulse { backdrop: 1.0, kick: 0.175 });
+        assert_eq!(lights(&draw(&p, 0.0, Some(&track))), ArenaPulse { backdrop: 1.0, kick: 0.0 }, "the accent's light alone");
         track.accents.clear();
         track.kicks.push(2.2);
         assert_eq!(lights(&draw(&p, 0.0, Some(&track))), ArenaPulse { backdrop: 0.35, kick: 1.0 });
