@@ -546,6 +546,8 @@ pub struct Play {
     particles: Vec<Voxel>,
     /// Display-clock seconds of the latest judged hit per hand (blaster glow).
     last_hit: [f64; 2],
+    // Last graded impact per controller, in song frames.
+    impact_frame: [i64; 2],
     /// Display-clock seconds of the latest trigger edge per hand (recoil).
     last_shot: [f64; 2],
     kicks: Vec<Kick>,
@@ -626,6 +628,7 @@ impl Play {
             tracers: Vec::with_capacity(16),
             particles: Vec::with_capacity(MAX_PARTICLES),
             last_hit: [f64::MIN; 2],
+            impact_frame: [i64::MIN; 2],
             last_shot: [f64::MIN; 2],
             kicks: Vec::with_capacity(MAX_KICKS),
             fx: Vec::with_capacity(MAX_FX),
@@ -1333,14 +1336,31 @@ impl Play {
         }
         if let (Some(h), true) = (o.hand, burst > 0.0) {
             // GAME_DESIGN §8 haptic table (scaled by the strength setting in the app).
-            let (amplitude, ms) = match o.judgement {
-                Judgement::Perfect => (0.9, 25),
-                Judgement::Great => (0.7, 20),
+            let hand = h as usize;
+            let gap = o.frame.saturating_sub(self.impact_frame[hand]);
+            // Tight runs get a shorter attack. Twins keep their shared chord
+            // and mines their warning, regardless of the preceding rhythm.
+            let rapid = twin.is_none() && gap > 0 && gap < i64::from(self.rate) * 150 / 1000;
+            let (base, ms) = match o.judgement {
+                Judgement::Perfect => (0.9, if rapid { 11 } else { 25 }),
+                Judgement::Great => (0.7, if rapid { 9 } else { 20 }),
                 Judgement::MineHit => (1.0, 80),
-                _ => (0.5, 15),
+                _ => (0.5, if rapid { 7 } else { 15 }),
             };
-            // Preserve the opening pulse and grade spacing. Perfect reaches full strength at x8.
-            let amplitude = (amplitude + 0.1 * heat) * if pip { 0.8 } else { 1.0 };
+            let mut amplitude = base + 0.1 * heat;
+            if o.judgement != Judgement::MineHit {
+                self.impact_frame[hand] = o.frame;
+                if twin.is_some() {
+                    self.impact_frame[1 - hand] = o.frame;
+                } else {
+                    // Keep even an outer-window Good perceptible over the trigger click.
+                    let error = o.error.unsigned_abs() as f32 / self.judge.windows.good.max(1) as f32;
+                    amplitude *= 1.0 - 0.25 * error.min(1.0);
+                }
+            }
+            if pip {
+                amplitude *= 0.8;
+            }
             cues.push(Cue::Haptic { hand: h as usize, amplitude, ms });
             self.last_hit[h as usize] = t;
             if twin.is_some() {
@@ -2629,6 +2649,31 @@ mod tests {
     fn play() -> Play {
         let song = Song::generate(find("first-light").unwrap());
         Play::new(&song.chart(Difficulty::Normal), RATE, [0.0, 1.6, 0.0])
+    }
+
+    #[test]
+    fn impact_tracks_each_hand_on_song_time() {
+        let mut p = play();
+        let edge = p.judge.windows.good;
+        let gap = i64::from(RATE) * 150 / 1000;
+        let mut hit = |hand, frame, error, judgement, part| {
+            let o = Outcome { note_id: None, judgement, error, hand: Some(hand), frame, target_frame: frame - error, pos: p.judge.arena.head, part };
+            let mut cues = Vec::new();
+            p.feedback(&o, 1.0, &mut cues);
+            let Cue::Haptic { amplitude, ms, .. } = *cues.last().unwrap() else { panic!() };
+            (amplitude, ms)
+        };
+        use Hand::*;
+        use Judgement::*;
+        use Part::*;
+        assert_eq!(hit(Left, 0, 0, Perfect, Note), (0.9, 25));
+        assert_eq!(hit(Right, 1, edge, Good, Note), (0.375, 15));
+        assert_eq!(hit(Left, gap - 1, 0, Perfect, Pip(1)), (0.9 * 0.8, 11));
+        assert_eq!(hit(Right, gap, -edge, Good, Note), (0.375, 7));
+        assert_eq!(hit(Left, gap, 0, MineHit, Note), (1.0, 80));
+        assert_eq!(hit(Left, gap * 2 - 1, 0, Perfect, Note), (0.9, 25));
+        let (amp, ms) = hit(Left, gap * 2, edge / 2, Great, Note);
+        assert_eq!((amp, ms), (0.7 * 0.875, 9));
     }
 
     #[test]
