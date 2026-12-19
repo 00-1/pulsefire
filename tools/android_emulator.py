@@ -276,7 +276,7 @@ def runtime_gone(log, out):
     """The same from the runtime's side, at whichever call comes next: the
     session in a menu, the instance in a song, and a loss with notice."""
     print("\n-- the runtime goes away")
-    runtime_lost(log, out, Headset(), "session", r"ERROR_SESSION_LOST", "session lost in a menu")
+    runtime_lost(log, out, Headset(), "session", r"XrSession was lost", "session lost in a menu")
     headset = open_again(log, "after a lost session")
     headset.press(f"{RIGHT}/a/click", 500)
     log.wait(r"screen SongSelect", "before a lost instance: songs", must=True)
@@ -284,7 +284,7 @@ def runtime_gone(log, out):
     headset.press(f"{RIGHT}/a/click", 500)
     log.wait(r"run start kind=song", "before a lost instance: song started", must=True)
     shoot(headset, 2)
-    runtime_lost(log, out, headset, "instance", r"ERROR_INSTANCE_LOST", "instance lost in a song")
+    runtime_lost(log, out, headset, "instance", r"XrInstance was lost", "instance lost in a song")
     need("run pause" in log.text(log.at), "instance lost in a song: run paused and saved")
     runtime_lost(log, out, open_again(log, "after a lost instance"), "soon", None, "loss announced")
     open_again(log, "after an announced loss")
