@@ -62,6 +62,8 @@ fn pip_points(j: Judgement) -> u32 {
 
 /// Points per held hold tick.
 pub const TICK_POINTS: u32 = 20;
+/// For getting past a wall or beam.
+pub const OBSTACLE_POINTS: u32 = 100;
 /// Pips and broken holds move health by this fraction of a note's delta.
 pub const MINOR_HEALTH_SCALE: f32 = 0.5;
 
@@ -115,6 +117,9 @@ pub struct ScoreState {
     pub ticks_held: u32,
     pub ticks_dropped: u32,
     pub holds_broken: u32,
+    /// Walls and beams (`obstacle`).
+    pub obstacles_hit: u32,
+    pub obstacles_passed: u32,
     /// Consecutive successful notes since the last reset (drives the multiplier).
     pub streak: u32,
     /// 0..=100. Reaching 0 fails the song unless `no_fail` (then clamped at 1).
@@ -153,6 +158,8 @@ impl ScoreState {
             ticks_held: 0,
             ticks_dropped: 0,
             holds_broken: 0,
+            obstacles_hit: 0,
+            obstacles_passed: 0,
             streak: 0,
             health: HEALTH_START,
             health_cap: HEALTH_MAX,
@@ -215,6 +222,18 @@ impl ScoreState {
                 self.holds_broken += 1;
                 (0, false, None, MINOR_HEALTH_SCALE)
             }
+            // Points at the current multiplier, but no combo: it is not a hit.
+            Part::Obstacle => {
+                if j == Judgement::MineHit {
+                    self.obstacles_hit += 1;
+                } else {
+                    self.obstacles_passed += 1;
+                    if !self.failed {
+                        self.score += u64::from(OBSTACLE_POINTS * self.multiplier());
+                    }
+                }
+                (0, false, None, 1.0)
+            }
         };
         if self.failed {
             return false;
@@ -274,7 +293,7 @@ impl ScoreState {
     }
 
     pub fn full_combo(&self) -> bool {
-        self.miss + self.mine_hit + self.holds_broken == 0 && !self.failed
+        self.miss + self.mine_hit + self.holds_broken + self.obstacles_hit == 0 && !self.failed
     }
 
     /// Every judged note Perfect.

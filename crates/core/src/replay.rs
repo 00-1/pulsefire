@@ -4,13 +4,14 @@
 //! Layout (little-endian):
 //! ```text
 //! "PFR1"            magic
-//! u16               format version (6 for lean, otherwise 5; v1 lacks the speed field, v1/v2 the pose track,
+//! u16               format version (7 with obstacles, 6 for lean or a modifier, otherwise 5; v1 lacks the speed field, v1/v2 the pose track,
 //!                   v3 the head slot in each pose sample, v1-v4 the rules field)
 //! [u8; 32]          chart hash (SHA-256 of canonical chart text)
 //! u32               sample rate (song frames per second)
 //! i32, i32          input and visual offsets, ms (informational)
 //! u32               flags: bit 0 No-Fail, bit 1 seated, bit 2 assist,
-//!                   bits 3/4 Easy lane bias left/right (`Arena::lean`)
+//!                   bits 3/4 Easy lane bias left/right (`Arena::lean`),
+//!                   bits 5-8 modifier, bits 9/10 obstacles low/full (v7+)
 //! f32 x 3           arena head position (stage space, metres)
 //! u16               note speed, percent (v2+; v1 reads as 100)
 //! u16               judgement rules version (`judge::RULES`; v5+, older files
@@ -18,7 +19,8 @@
 //! u32               record count
 //! records, 34 bytes each:
 //!   i64 frame, u8 hand (0 L, 1 R), u8 kind (0 release, 1 aim, 2 press,
-//!   3 sync: v3+, the live judge's frame at a pause; ray unused),
+//!   3 sync: v3+, the live judge's frame at a pause; ray unused,
+//!   4 head: v7+, its position in the ray origin while an obstacle passes),
 //!   f32 x 3 ray origin, f32 x 3 ray direction
 //! u32               pose sample count (v3+)
 //! pose samples, 53 bytes each (v3: 38, no head; display only, never judged):
@@ -44,10 +46,11 @@
 use crate::chart::{Chart, Hand};
 use crate::geom::{Ray, Vec3};
 use crate::judge::{Arena, Input, InputKind, Judge, Outcome, RULES, RULES_LEGACY_MAX, RULES_MIN};
+use crate::obstacle::Level;
 use crate::score::ScoreState;
 
 pub const MAGIC: &[u8; 4] = b"PFR1";
-pub const VERSION: u16 = 6;
+pub const VERSION: u16 = 7;
 pub const FLAG_NO_FAIL: u32 = 1;
 pub const FLAG_SEATED: u32 = 2;
 pub const FLAG_ASSIST: u32 = 4;
@@ -60,9 +63,13 @@ pub const FLAG_FADE: u32 = 64;
 pub const FLAG_ONE_LIFE: u32 = 128;
 /// `chart_hash` tells which hand the chart was made for.
 pub const FLAG_ONE_HAND: u32 = 256;
+/// Walls and beams (`Arena::obstacles`), at most one of the two.
+pub const FLAG_OBSTACLES_LOW: u32 = 512;
+pub const FLAG_OBSTACLES_FULL: u32 = 1024;
+const OBSTACLE_MASK: u32 = FLAG_OBSTACLES_LOW | FLAG_OBSTACLES_FULL;
 const MOD_MASK: u32 = FLAG_MIRROR | FLAG_FADE | FLAG_ONE_LIFE | FLAG_ONE_HAND;
 const LEAN_MASK: u32 = FLAG_LEAN_LEFT | FLAG_LEAN_RIGHT;
-const KNOWN_FLAGS: u32 = FLAG_NO_FAIL | FLAG_SEATED | FLAG_ASSIST | LEAN_MASK | MOD_MASK;
+const KNOWN_FLAGS: u32 = FLAG_NO_FAIL | FLAG_SEATED | FLAG_ASSIST | LEAN_MASK | MOD_MASK | OBSTACLE_MASK;
 const RECORD_BYTES: usize = 34;
 const HEADER_BYTES: usize = 4 + 2 + 32 + 4 + 4 + 4 + 4 + 12 + 2 + 2 + 4;
 const SLOT_BYTES: usize = 1 + 6 + 8;
@@ -195,6 +202,11 @@ impl ReplayHeader {
             } else {
                 None
             },
+            obstacles: match self.flags & OBSTACLE_MASK {
+                0 => Level::Off,
+                FLAG_OBSTACLES_LOW => Level::Low,
+                _ => Level::Full,
+            },
             ..Arena::default()
         }
     }
@@ -304,6 +316,11 @@ impl Replay {
         if arena.assist {
             flags |= FLAG_ASSIST;
         }
+        flags |= match arena.obstacles {
+            Level::Off => 0,
+            Level::Low => FLAG_OBSTACLES_LOW,
+            Level::Full => FLAG_OBSTACLES_FULL,
+        };
         // Lean moves targets on Easy only. Off Easy it changes nothing, so
         // it is not recorded: those files stay v5 for pre-lean readers.
         let lean = if crate::judge::lean_deg(chart.difficulty, arena.lean) != 0.0 { arena.lean } else { None };
@@ -352,7 +369,13 @@ impl Replay {
         out.extend_from_slice(MAGIC);
         // Pre-lean v5 readers silently ignore the direction (and modifiers)
         // and misjudge the run; v6 readers refuse flags they do not know.
-        let version = if h.flags & (LEAN_MASK | MOD_MASK) != 0 { VERSION } else { 5 };
+        let version = if h.flags & OBSTACLE_MASK != 0 {
+            VERSION
+        } else if h.flags & (LEAN_MASK | MOD_MASK) != 0 {
+            6
+        } else {
+            5
+        };
         out.extend_from_slice(&version.to_le_bytes());
         out.extend_from_slice(&h.chart_hash);
         out.extend_from_slice(&h.rate.to_le_bytes());
@@ -403,7 +426,8 @@ impl Replay {
             speed_pct: if v >= 2 { r.u16()? } else { 100 },
             rules: if v >= 5 { r.u16()? } else { 0 },
         };
-        if header.flags & !KNOWN_FLAGS != 0 || header.flags & LEAN_MASK == LEAN_MASK || (header.flags & MOD_MASK).count_ones() > 1 {
+        let known = if v >= 7 { KNOWN_FLAGS } else { KNOWN_FLAGS & !OBSTACLE_MASK };
+        if header.flags & !known != 0 || header.flags & OBSTACLE_MASK == OBSTACLE_MASK || header.flags & LEAN_MASK == LEAN_MASK || (header.flags & MOD_MASK).count_ones() > 1 {
             return Err(ReplayError::BadFlags(header.flags));
         }
         if !header.head.dot(header.head).is_finite() {
@@ -433,6 +457,7 @@ impl Replay {
                 1 => InputKind::Aim,
                 2 => InputKind::Press,
                 3 if v >= 3 => InputKind::Sync,
+                4 if v >= 7 => InputKind::Head,
                 _ => return Err(ReplayError::BadRecord(i)),
             };
             let ray = Ray { origin: r.vec3()?, dir: r.vec3()? };
