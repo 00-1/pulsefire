@@ -81,16 +81,54 @@ impl FrontEnd {
             news.push("+ ARENA PURE".to_string());
         }
         let mut y = -0.222;
-        for row in pack_news(&news, NEWS_ROW_CHARS, NEWS_ROWS) {
+        let rows = pack_news(&news, NEWS_ROW_CHARS, NEWS_ROWS);
+        let goal = self.next_song_locked().filter(|_| prog.songs_unlocked.is_empty() && rows.len() < NEWS_ROWS);
+        for row in rows {
             l.label(row, 0.0, y, ui::SMALL_PX, Align::Centre, ui::GOLD);
             y -= 0.0555;
         }
+        if let Some((i, stars)) = goal {
+            l.label(format!("@{stars} *  {}", self.songs[i].title.to_uppercase()), 0.0, y, ui::SMALL_PX, Align::Centre, ui::DIM);
+        }
+    }
+
+    /// The song that opens next and the stars still missing for it, after a
+    /// run that can earn some.
+    fn next_song_locked(&self) -> Option<(usize, u32)> {
+        let (r, _) = self.result.as_ref()?;
+        if self.songs[r.song].tutorial || r.speed_pct < 100 || self.estimated_run || self.tour_run.is_some() {
+            return None;
+        }
+        let total = self.profile.total_stars();
+        let (i, s) = self.songs.iter().enumerate().filter(|(_, s)| s.unlock_stars > total).min_by_key(|(_, s)| s.unlock_stars)?;
+        Some((i, s.unlock_stars - total))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::pack_news;
+    use crate::menu::tests::{assert_no_collisions, Driver};
+    use crate::progress::tests::run;
+    use pulsefire_core::chart::Difficulty;
+    use pulsefire_core::score::Grade;
+
+    #[test]
+    fn results_show_the_stars_missing_for_the_next_song() {
+        // Lantern Drift opens at 4 stars, Copper Circuit at 8.
+        let mut d = Driver::new();
+        let mut goal = |song, diff, grade| {
+            d.fe.song_finished(run(song, diff, grade, 1_000, false), &mut Vec::new());
+            d.frame(Default::default());
+            assert_no_collisions(d.fe.layout(), "results with the next song");
+            d.fe.layout().labels.iter().find(|l| l.text.starts_with('@')).map(|l| l.text.clone())
+        };
+        assert_eq!(goal(0, Difficulty::Easy, Grade::S), None, "the lessons earn no stars");
+        assert_eq!(goal(1, Difficulty::Easy, Grade::F).as_deref(), Some("@4 *  LANTERN DRIFT"));
+        assert_eq!(goal(1, Difficulty::Easy, Grade::S).as_deref(), Some("@1 *  LANTERN DRIFT"));
+        assert_eq!(goal(1, Difficulty::Normal, Grade::S), None, "just opened: that is the news");
+        assert_eq!(goal(1, Difficulty::Normal, Grade::S).as_deref(), Some("@2 *  COPPER CIRCUIT"));
+    }
 
     #[test]
     fn results_news_packs_rows_and_counts_the_overflow() {
