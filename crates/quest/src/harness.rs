@@ -164,6 +164,8 @@ fn aims_wide(from: [f32; 3], dir: [f32; 3], centre: [f32; 3], radius: f32) -> bo
 
 /// Host with an in-process deck; profile and replay saves stay in memory.
 pub struct SimHost {
+    /// Local calendar day, independent of the monotonic frame clock.
+    pub day: u32,
     pub transport: Arc<Transport>,
     pub deck: Deck,
     pub cues: usize,
@@ -178,7 +180,7 @@ impl Host for SimHost {
         Some(self.deck.mixer.controls().next_entrance())
     }
     fn day(&self) -> u32 {
-        20_805
+        self.day
     }
     fn post(&mut self, req: Request) -> u32 {
         self.transport.post(req)
@@ -262,7 +264,7 @@ impl Driver {
         app.wait_for_songs();
         Driver {
             app,
-            host: SimHost { transport, deck, cues: 0, saved_profile: None, replays: Vec::new() },
+            host: SimHost { day: 20_805, transport, deck, cues: 0, saved_profile: None, replays: Vec::new() },
             scene: Scene::default(),
             t_ns: 1_000_000_000,
             aim: [[0.0, -0.1, -1.0]; 2],
@@ -1035,5 +1037,7 @@ mod start_tests {
     }
 }
 
+#[cfg(test)]
+mod daily;
 #[cfg(test)]
 mod interruption;
