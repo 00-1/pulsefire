@@ -3029,13 +3029,10 @@ fn hud(scene: &mut Scene, s: &ScoreState, factor: u32, shown: u64, base: [f32; 3
     let edge = hud_back::Edge::start(scene);
     number(scene, shown, 7, base, 0.42 * k, white);
     let tier = popups::tier_colour(s.multiplier());
-    let combo_col = if broke > 0.0 {
-        [1.0, 0.15 + 0.6 * (1.0 - broke), 0.15 + 0.85 * (1.0 - broke), 1.0]
-    } else {
-        // From x4 on it beats with the song.
-        let level = if s.multiplier() >= 4 { 0.6 + 0.4 * pulse.max(swell) } else { 0.8 };
-        [tier[0], tier[1], tier[2], level]
-    };
+    // From x4 on it beats with the song. A break flashes red and steps back
+    // to this in flat tones (`break_tone`).
+    let level = if s.multiplier() >= 4 { 0.6 + 0.4 * pulse.max(swell) } else { 0.8 };
+    let combo_col = crate::break_tone::colour([tier[0], tier[1], tier[2], level], broke);
     number(scene, u64::from(s.combo), 4, [base[0] - 1.1 * k, base[1] - 0.95 * k, base[2]], 0.26 * k * (1.0 + 0.35 * swell), combo_col);
     // Multiplier: an x and its digit.
     let (mult, mc) = ([base[0] + 1.1 * k, base[1] - 0.95 * k, base[2]], [tier[0], tier[1], tier[2], 1.0]);
@@ -4032,6 +4029,38 @@ mod tests {
         assert_eq!(count(&s), (1, with_bar - 1), "no track");
         s.failed = true;
         assert_eq!(count(&s), (0, with_bar - 1));
+    }
+
+    /// A broken combo's 0 is red at the miss, steps back through flat mixes
+    /// once a quarter of the flash, and ends on its tier colour without a jump.
+    #[test]
+    fn a_broken_combo_steps_from_red_back_to_its_tier_colour() {
+        let s = ScoreState::new(Difficulty::Normal, false);
+        let base = [0.0, 1.0, -3.0];
+        let combo = |broke: f32| {
+            let mut sc = Scene::default();
+            hud(&mut sc, &s, s.multiplier(), s.score, base, 1.0, 0.0, [0.0; 2], broke);
+            // The combo sits left of the multiplier, a row under the score,
+            // over its dark edge (`hud_back`).
+            let row = base[1] - 0.95 * HUD_K;
+            let cols: Vec<[f32; 4]> = sc.lists[MeshId::Tile as usize].iter().filter(|i| i.pos[0] < -0.6 * HUD_K && (i.pos[1] - row).abs() < 0.4 * HUD_K && i.color[0] > 0.1).map(|i| i.color).collect();
+            assert!(!cols.is_empty() && cols.iter().all(|c| *c == cols[0]), "one colour per digit: {cols:?}");
+            cols[0]
+        };
+        let tier = popups::tier_colour(s.multiplier());
+        let rest = [tier[0], tier[1], tier[2], 0.8];
+        assert_eq!(combo(1.0), crate::break_tone::RED);
+        assert_eq!(combo(0.0), rest);
+        let mut seen: Vec<[f32; 4]> = Vec::new();
+        for i in (0..=350).rev() {
+            let c = combo(i as f32 / 350.0);
+            if seen.last() != Some(&c) {
+                seen.push(c);
+            }
+        }
+        assert_eq!(seen.len(), 5, "red, three mixes, then rest: {seen:?}");
+        assert!(seen.windows(2).all(|w| w[1][1] > w[0][1] || w[1][1] == rest[1]), "less red at every step: {seen:?}");
+        assert_eq!(*seen.last().unwrap(), rest, "lands on the tier colour");
     }
 
     #[test]
