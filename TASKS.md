@@ -121,6 +121,10 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Narrower Perfect tick (M-MASTER D3; XS, once lw1's sounds are in): lw7's version is in 6a82088 on `w7-rival` (two lines of `synth.rs` and a sim limit in `mix.rs`). Measure it against the new master before taking it.
 
 ## From cloud agents
+- [ ] docs lane: add the §7 sentence above, and add CROWN to the shell list in docs/LOOK.md if shells are listed there. ([report](docs/cloud/progression-20261219-2345.md))
+- [ ] Owner on headset: is 20 drops the right ask for CROWN (`SHELL_ENDLESS_RUNS`, `game/src/profile.rs`), and can you read the crown at the far end of the target field? ([report](docs/cloud/progression-20261219-2345.md))
+- [ ] docs lane: GAME_DESIGN §8 needs a row: "A creature in the sights of the gun that can break it rears back and shivers, straightening by its beat; the wrong hand's gun gets no reaction. Reduce Motion: none." ([report](docs/cloud/enemies1-20261219-2327.md))
+- [ ] Owner, at the headset: check that the creature cowering in your sights reads as alive and does not blur the moment of its beat. ([report](docs/cloud/enemies1-20261219-2327.md))
 - [ ] lw6 holds `tools/android_emulator.py`: this patch changes three lines in `runtime_gone` only. Harvest with a 3-way merge. ([report](docs/cloud/emulator-20261219-2345.md))
 - [ ] After the first CI run: if "session lost in a menu: left cleanly" fails, or a native crash follows `injected session loss at end frame`, the drain before the swapchain is dropped in `xr_app.rs` is the place to look (owner or lw). ([report](docs/cloud/emulator-20261219-2345.md))
 - [ ] Owner: the good bot (about 90 % accuracy on Hard) fails 8 of 12 Expert charts with health on, and the novice fails even Easy. Is that the intended health tuning for Expert and Easy (GAME_DESIGN §4 Health)? ([report](docs/cloud/sim-20261219-2350.md))
