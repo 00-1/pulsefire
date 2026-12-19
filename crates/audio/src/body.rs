@@ -105,6 +105,12 @@ impl HitBodies {
         let _ = self.slots[i].step(from, to);
     }
 
+    /// Game: where the note will sound from, as the head turns. Once it has
+    /// started it stays where it is.
+    pub fn set_pan(&self, i: usize, pan: f32) {
+        self.slots[i].pan.store(pan.to_bits(), Ordering::Relaxed);
+    }
+
     /// Game: the shot landed as a Perfect. True if its note sounds on the
     /// beat, or has; false if it went by, and the hit needs a sound now. A
     /// waiting note can still miss its frame: look again until it plays.
@@ -163,6 +169,13 @@ impl HitBodies {
         first
     }
 
+    /// Mixer: whether the note would sound if its frame came now. It is given
+    /// a voice before [`HitBodies::start`], as the game may count on the
+    /// sound from that moment.
+    pub(crate) fn wants_voice(&self, i: usize) -> bool {
+        matches!(self.slots[i].state(), State::Armed | State::Sure)
+    }
+
     /// Mixer: the note's frame has come. Returns it if it is to sound.
     pub(crate) fn start(&self, i: usize) -> Option<SfxCmd> {
         let s = &self.slots[i];
@@ -184,12 +197,6 @@ impl HitBodies {
                 Err(moved) => now = moved,
             }
         }
-    }
-
-    /// Mixer: no voice was left for the note it just started. The hit then
-    /// needs its own sound.
-    pub(crate) fn unheard(&self, i: usize) {
-        let _ = self.slots[i].step(State::Playing, State::Skipped);
     }
 
     /// Mixer, before the first [`HitBodies::due`] of a callback: frees the
@@ -369,15 +376,33 @@ mod tests {
 
     #[test]
     fn a_note_without_a_voice_counts_as_gone_by() {
-        let b = HitBodies::default();
-        let i = b.publish(0, note(), true).unwrap();
-        assert!(b.start(i).is_some());
-        b.unheard(i);
-        assert!(!b.confirm(i), "the hit sounds when judged");
-        // Cut in the same instant: still freed by the next callback.
-        let i = b.publish(0, note(), true).unwrap();
-        assert!(b.start(i).is_some() && b.cancel(i));
-        b.unheard(i);
-        assert_eq!(b.take_cancelled(), 1 << i);
+        let q = Arc::new(crate::SfxQueue::new());
+        let mut m = Mixer::new(RATE, q.clone());
+        m.load(Arc::from([]), 0);
+        m.set_playing(true);
+        // Feedback that gives up none of its voices, in all eight.
+        for _ in 0..8 {
+            q.push(SfxCmd { sfx: Sfx::Fail, ..note() });
+        }
+        run(&mut m, 480, 48);
+        let c = m.controls();
+        let i = c.bodies().publish(960, note(), true).unwrap();
+        run(&mut m, 960, 48);
+        assert_eq!(c.bodies().state(i), State::Skipped);
+        assert!(!c.bodies().confirm(i), "the hit sounds when judged");
+    }
+
+    /// The head turns between the filing and the beat.
+    #[test]
+    fn a_note_sounds_from_where_it_was_last_placed() {
+        let mut m = mixer();
+        let c = m.controls();
+        let i = c.bodies().publish(960, SfxCmd { pan: -0.8, ..note() }, true).unwrap();
+        run(&mut m, 480, 48);
+        c.bodies().set_pan(i, 0.8);
+        let mut out = vec![0.0; 2 * 4_800];
+        m.render(&mut out);
+        let loud = |ch: usize| out.iter().skip(ch).step_by(2).map(|x| x * x).sum::<f32>();
+        assert!(loud(1) > 2.0 * loud(0), "{} {}", loud(0), loud(1));
     }
 }

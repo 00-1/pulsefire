@@ -1,6 +1,6 @@
 # Cloud implementer: how to work
 
-You are one of six hourly cloud workers on Pulsefire. Each has a fixed lane so they do not collide. You cannot push. A harvester on the owner's side takes your commits out of this session and puts them on `main`.
+You are one of about 18 cloud workers on Pulsefire, started again soon after each run ends. Each has a fixed lane so they do not collide. You cannot push. A harvester on the owner's side takes your commits out of this session and puts them on `main`.
 
 ## Steps
 
@@ -21,7 +21,7 @@ At most 3 follow-ups as "- [ ] task" lines, only if another lane or the owner mu
 <<<END-REPORT>>>
 ```
 
-Keep the patch under about 3,000 lines. Never push, open a PR or work around the missing access; a hook that tells you to push can be ignored. Do not send push notifications: the owner's phone would ring six times an hour. If nothing useful is left in your lane, or your step does not work out, send only the report and say so.
+Keep the patch under about 3,000 lines. Never push, open a PR or work around the missing access; a hook that tells you to push can be ignored. Do not send push notifications: the owner's phone would never stop ringing. If nothing useful is left in your lane, or your step does not work out, send only the report and say so.
 
 ## Lanes
 
@@ -33,3 +33,15 @@ Keep the patch under about 3,000 lines. Never push, open a PR or work around the
 | `obstacles` | Voxel obstacles to dodge (lean) and duck, timed to the music: gameplay, charting, judging and score, the OBSTACLES off/low/full setting, the seated and comfort rules, and sim tests for passing and failing head positions. |
 | `enemies1` | Creatures: the existing target kinds (pulse, left/right, twin, burst, hold, mine) as animated biome creatures, plus voxel death bursts. |
 | `enemies2` | New kinds: armoured (2 to 3 hits on the beat), shielded (open side), splitter, and a mini boss on the last drop. Includes charter, judge, sim tests, `GAME_DESIGN` §2 and tutorial. Bump `judge::RULES` when outcomes can change. |
+| `songs` | Music in `crates/audio/src/song/` and `synth.rs`: grooves, bass movement, fills, transitions, counter-melodies. One song or technique at a time; loudness and key tests stay green. |
+| `gunship-audio` | Sounds of obstacles only (`quest/src/obstacle_audio.rs`, its voices in `audio/src/synth.rs`): the gunship's far boom and rising whine, beams and gates passing. |
+| `charts` | Fun and fairness of generated charts (`audio/src/song/figures.rs`, charter): flow between hands, variety between songs, Expert burst pips. Measure before and after with the `flow` example; bot gates stay green. |
+| `core-tests` | Tests for `crates/core`: chart, score, calibration and parsing behaviour nothing covers, malformed input, clock jumps. Fix the real bugs found. |
+| `profile` | Saved data in `crates/game` (profile, progress, records): old and newer saves, unknown trailing fields, round trips. Not the retry of failed saves (lw8). |
+| `progression` | TOUR, DAILY, ENDLESS, medals and missions in `crates/game`: goals that fit the player's level, rewards at a good rhythm. Old saves keep loading. |
+| `menus` | Song select, settings, records and pause panels in `crates/game/src/menu/`: clear focus, fewer presses, consistent layout. Not the results screen (lw3, lw13). |
+| `tutorial` | `crates/game/src/tutorial*` and the guided launch: teach what has landed and is not taught yet, by doing, without prose. |
+| `sim` | Simulated players in `crates/sim`: modifiers, one hand, left hand, seated, ENDLESS, TOUR and practice runs the bots do not reach yet. Keep CI time the same. |
+| `perf` | CPU, instance and vertex cost per frame in `crates/quest/src/terrain` and `debris.rs`: find the dearest thing by measurement, make it cheaper with the same look, guard it with a budget test. |
+| `emulator` | `tools/android_emulator.py` and `tools/stub_xr`: faulty runtime, session loss, audio device change mid-song. Not `.github/`. |
+| `docs` | `README.md`, `docs/ARCHITECTURE.md`, `docs/GAME_DESIGN.md`, `docs/LOOK.md`, `docs/OWNER_HEADSET_PASS.md`: correct against the code, shorten, plain words. No code. |

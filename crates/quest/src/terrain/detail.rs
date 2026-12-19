@@ -2,8 +2,8 @@
 //! tufts, stones, low mounds, and the clutter of the place (bales and crates
 //! at the fair, bollards, kerb stones, manholes, drains, cones,
 //! bins and hydrants in the streets, gorse, flints, fence lengths, creels and
-//! driftwood on the downs by the sea, aerials in the snow, toadstools and logs in the wood, vents and pipes
-//! on the engine's plates, dry scrub, cable drums and lightning rods on the
+//! driftwood on the downs by the sea, aerials in the snow, toadstools and logs in the wood, vents, pipes,
+//! rail lengths, fallen cogs, valve wheels and coal heaps on the engine's plates, dry scrub, cable drums and lightning rods on the
 //! mesas, rice shoots, sheaves, stepping stones, baskets, bamboo and stone
 //! lanterns in the paddies, daisies in the
 //! meadow, cinders and basalt stubs by the lava, glass clusters, chips, split
@@ -121,6 +121,14 @@ enum Bit {
     Fissure,
     /// A pale vein of glass across the floor, rising into a short prism.
     Vein,
+    /// A short length of track: two rails along the way on two sleepers.
+    Rail,
+    /// A cog lying flat, four teeth round a hub, sometimes a smaller one on it.
+    Cog,
+    /// A valve standing out of the plate: a flange, a stem and a handwheel.
+    Valve,
+    /// A heap of coal in two steps, a lump fallen beside it.
+    Coal,
 }
 
 /// What lies around in a biome, by weight, and the share of level columns that
@@ -141,7 +149,8 @@ fn kit(theme: usize) -> (&'static [(Bit, f32)], f32) {
         // Moth Parade: the floor of a wood at night.
         8 => (&[(Toadstool, 3.0), (Tuft, 2.0), (Log, 2.0), (Stone, 1.0)], 0.03),
         // Parallax Engine: fittings on level plates.
-        7 => (&[(Bolt, 3.0), (Vent, 2.0), (Pipe, 2.0), (Mound, 1.5), (Crate, 1.0)], 0.07),
+        // Nothing new is lit: no more light in a drop before C17.
+        7 => (&[(Bolt, 2.5), (Vent, 1.5), (Pipe, 1.5), (Rail, 1.5), (Cog, 1.5), (Mound, 1.5), (Valve, 1.0), (Coal, 1.0), (Crate, 0.8)], ENGINE_SHARE),
         // Copper Circuit: scrub and old works on the mesas.
         5 => (&[(Stone, 3.0), (Scrub, 2.5), (Mound, 1.5), (Coil, 1.0), (Rod, 1.0)], 0.06),
         // Lantern Drift: rice in the paddies, lanterns on their banks.
@@ -183,6 +192,12 @@ const PADDY_SHARE: f32 = 0.08;
 /// Share of Glasswork's level columns that get something: the canyon floor
 /// had the sparsest ground left and room in the budget (37k vertices in view).
 const CANYON_SHARE: f32 = 0.09;
+
+/// Share of Parallax Engine's level columns that get something. Its plates
+/// are level, so nearly every column could take one: a little under the old
+/// 0.07, as the railway things cost more than bolts (39.6k vertices in view
+/// before them, 42.4k after).
+const ENGINE_SHARE: f32 = 0.06;
 
 /// Night Courier's cars run in these lanes (`terrain::movers`): nothing there.
 fn in_lane(theme: usize, x: f32) -> bool {
@@ -304,6 +319,10 @@ fn put(f: &mut Faces, theme: usize, piece: usize, n: usize, bit: Bit, [x, y, z]:
         Bit::Scree => [0.26, 0.42],
         Bit::Fissure => [0.12, 0.46],
         Bit::Vein => [0.46, 0.14],
+        Bit::Rail => [0.42, 0.47],
+        Bit::Cog => [0.34, 0.34],
+        Bit::Valve => [0.24, 0.24],
+        Bit::Coal => [0.32, 0.3],
         _ => [0.45, 0.45],
     };
     let (x, z) = (x + jig(1, size[0]), z + jig(2, size[1]));
@@ -636,6 +655,39 @@ fn put(f: &mut Faces, theme: usize, piece: usize, n: usize, bit: Bit, [x, y, z]:
             f.block([x, y + 0.02, z], [0.9, 0.04, 0.1], Mat::Pale);
             f.block([x + 0.32 * s, y + h / 2.0, z], [0.14, h, 0.14], Mat::Leaf);
             f.block([x + 0.32 * s, y + h + 0.04, z], [0.08, 0.08, 0.08], Mat::Pale);
+        }
+        Bit::Rail => {
+            for s in [-1.0f32, 1.0] {
+                f.block([x, y + 0.04, z + 0.26 * s], [0.8, 0.08, 0.18], Mat::Dark);
+                f.block([x + 0.22 * s, y + 0.12, z], [0.06, 0.08, 0.92], Mat::Rock);
+            }
+        }
+        Bit::Cog => {
+            let mut cog = |w: f32, base: f32, dx: f32, dz: f32| {
+                f.block([x + dx, y + base + 0.04, z + dz], [w * 0.6, 0.08, w * 0.6], Mat::Rock);
+                f.block([x + dx, y + base + 0.04, z + dz], [w, 0.06, w * 0.2], Mat::Rock);
+                f.block([x + dx, y + base + 0.04, z + dz], [w * 0.2, 0.06, w], Mat::Rock);
+            };
+            cog(0.64, 0.0, 0.0, 0.0);
+            if r(3) < 0.4 {
+                // A smaller cog dropped on the first, off its middle.
+                cog(0.36, 0.08, 0.1, -0.08);
+            }
+        }
+        Bit::Valve => {
+            f.block([x, y + 0.03, z], [0.28, 0.06, 0.28], Mat::Dark);
+            let h = 0.3 + 0.2 * r(3);
+            f.block([x, y + h / 2.0, z], [0.1, h, 0.1], Mat::Rock);
+            // The handwheel, flat on top: two spokes crossed under a dark rim.
+            f.block([x, y + h, z], [0.44, 0.04, 0.06], Mat::Dark);
+            f.block([x, y + h, z], [0.06, 0.04, 0.44], Mat::Dark);
+            f.block([x, y + h + 0.03, z], [0.3, 0.02, 0.3], Mat::Dark);
+        }
+        Bit::Coal => {
+            let w = 0.5 + 0.12 * r(3);
+            f.block([x, y + 0.09, z], [w, 0.18, w * 0.85], Mat::Dark);
+            f.block([x - 0.04, y + 0.25, z + 0.03], [w * 0.55, 0.14, w * 0.5], Mat::Dark);
+            f.block([x + 0.26, y + 0.05, z - 0.2], [0.12, 0.1, 0.12], Mat::Dark);
         }
         Bit::Mound => unreachable!(),
     }

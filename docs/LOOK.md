@@ -106,6 +106,8 @@ Compare `kinds-undertow-mono.png` and `kinds-undertow-still.png` at ring closure
 
 Above the steel plates fly [four railway machines](../crates/quest/src/enemies/parallax.rs). The semaphore lifts its striped arm as the timing ring closes, even on offbeats. Look for the boiler’s twin pipes and the three spokes turning behind the flywheel’s face.
 
+On the left bank, where the ruined temple stood, a pithead stands: a steel headframe with a low wheel and a high wheel, an engine house and a chimney. At rest the wheels are pale rings, the low wheel's cage stands at the landing and the high wheel's near the top. In a drop the two cages have passed each other, the wheels and cages light, and every window of the engine house burns.
+
 The armoured locomotive keeps its cab level. Its two side rods run a quarter turn apart, making a full turn every two beats. The giant in the last drop takes a bar. Reduce Motion stops the rods and flywheel and holds the signal arm horizontal.
 
 Compare `kinds-parallax-engine-lift.png` 125 ms before the shot with `kinds-parallax-engine-mono.png` at the shot and `kinds-parallax-engine-still.png` with Reduce Motion. Check the cab lights above the armour and the next target through the burst in `boss-parallax-engine-dead.png`.
