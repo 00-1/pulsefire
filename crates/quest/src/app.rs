@@ -4438,6 +4438,8 @@ mod tests {
     #[test]
     fn best_run_saves_its_replay_and_watch_replay_reproduces_the_score() {
         let mut rig = Rig::new();
+        // The head stays put, so its gaze can be checked exactly.
+        rig.app.fe.profile.settings.set(Key::Obstacles, 0);
         rig.press(pulsefire_game::Act::Play);
         rig.press(pulsefire_game::Act::Start);
         assert_eq!(rig.app.screen(), Screen::Playing);
@@ -4480,8 +4482,8 @@ mod tests {
         assert!(saved.poses.windows(2).all(|w| (960..=1600).contains(&(w[1].frame - w[0].frame))));
         let xs: Vec<f32> = saved.poses.iter().map(|p| p.hands[0].expect("tracked").pos.x).collect();
         assert!(xs.iter().all(|x| (0.099..=0.301).contains(x)) && xs.iter().any(|x| *x < 0.15) && xs.iter().any(|x| *x > 0.25));
-        // The head is recorded with every sample, ducking under beams.
-        assert!(saved.poses.iter().all(|p| p.head.is_some_and(|h| (1.35..=1.601).contains(&h.pos.y) && (h.rot[1] - look[1]).abs() < 1e-3)));
+        // The head is recorded with every sample.
+        assert!(saved.poses.iter().all(|p| p.head.is_some_and(|h| (h.pos.y - 1.6).abs() < 1e-3 && (h.rot[1] - look[1]).abs() < 1e-3)));
         rig.head_rot = math::QUAT_ID; // the viewer looks straight ahead
         let gaze_at = [7.5 * 0.35f32.sin(), 1.6, -7.5 * 0.35f32.cos()];
         let mut gazes = 0;

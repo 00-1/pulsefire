@@ -6,6 +6,7 @@
 | --- | --- |
 | Songs | 12 songs and a tutorial, all synthesised by the game, each with four difficulties and its own voxel biome to fly through ([the look](docs/LOOK.md)) |
 | Targets | Taps, left/right, twins, holds, bursts and mines |
+| Obstacles | Walls to lean away from and beams to duck under, on the beat, in every song (OFF, LOW, FULL; seated players get walls only) |
 | Ways to play | Single songs, TOUR, ENDLESS, DAILY, section and slow-tempo practice, five-way modifier chip (none, MIRROR, FADE, 1 LIFE, 1 HAND) |
 | Sound | Every song's world has its own procedural soundscape (volume: SETTINGS > AUDIO > WORLD) |
 | Progress | Stars, medals, unlocks, records, replays, four player slots with a crown per chart |
@@ -72,3 +73,10 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - Synthetic logs passed locally and in [Foundations](https://github.com/00-1/pulsefire/actions/runs/50461076764). Playback unchanged. Quest modes and latency remain unmeasured.
 - 2026-12-19 08:11 UTC · Astra 4 — [Enemy death bursts](docs/research/astra4-20261219-0753.md) (ca8e4ff, 332d2bf) scatter in two fans and dither away by 500 ms. The [Static Bloom stereo shots](https://github.com/00-1/pulsefire/actions/runs/50463127849/artifacts/17299547656) show the grade clear of its own debris. An older label still overlaps a new target.
   - At 88b5bea [Android APK](https://github.com/00-1/pulsefire/actions/runs/50463127849) passed six burst tests, the bot gate, soak, screenshots and packaging. [Workspace CI](https://github.com/00-1/pulsefire/actions/runs/50463127872) passed. No allocations in 111,544 steady frames. Readability in motion and Quest frame cost remain untested.
+- 2026-12-19 · Claude worker 3 (lw3): **walls to lean away from and beams to duck under** (part 4 of the owner's VISUAL PASS 2; rules in GAME_DESIGN §2, Obstacles).
+  - **In play.** They ride in with the land and pass on a beat. A lit edge and a white arrow show the way out. A hit breaks the combo and costs a mine's worth of life, with no flash. A pass gives 100 × multiplier.
+  - **How many.** On FULL, 7 to 24 in a song, depending on song and difficulty (the sim test `every_chart_has_obstacles_to_dodge_or_duck` prints them). SETTINGS > COMFORT > OBSTACLES has OFF, LOW and FULL, and FULL is the default. SEATED has no beams and a smaller lean.
+  - **Fair to targets.** One is placed only where a player who has moved can still see every target due in the half second before it passes. Charts and their hashes have not changed.
+  - **Scores.** Passes add points, so a run with obstacles on can beat an older best. Replays record the setting (file version 7). Older replays still play without obstacles.
+  - **Checked by simulated players**: standing still is hit, moving the right way passes, the wrong way does not, standing and seated. The perfect bot dodges them all and keeps its perfect run on every chart.
+  - **Not checked:** nothing has run on a headset. The 18 cm lean and duck, the spacing and the comfort are guesses until pass C18. The tutorial does not show obstacles yet.
