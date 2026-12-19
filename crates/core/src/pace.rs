@@ -20,11 +20,21 @@ impl PaceLine {
     /// call it off the frame thread.
     pub fn of(replay: &Replay, chart: &Chart) -> Result<PaceLine, ReplayError> {
         let (_, outcomes) = replay.play_back(chart)?;
+        Ok(Self::from_outcomes(replay, chart, &outcomes))
+    }
+
+    /// Build the comparison from the same verified run as Watch Best.
+    pub fn verified(replay: &mut Replay, chart: &Chart, best: u64) -> Result<PaceLine, ReplayError> {
+        let outcomes = replay.verify_best(chart, best)?;
+        Ok(Self::from_outcomes(replay, chart, &outcomes))
+    }
+
+    fn from_outcomes(replay: &Replay, chart: &Chart, outcomes: &[Outcome]) -> PaceLine {
         let flags = replay.header.flags;
         let mut score = ScoreState::new(chart.difficulty, flags & FLAG_NO_FAIL != 0);
         score.one_life = flags & FLAG_ONE_LIFE != 0;
         let mut points = Vec::new();
-        for o in &outcomes {
+        for o in outcomes {
             let before = score.score;
             score.apply(o);
             if score.score > before {
@@ -32,7 +42,7 @@ impl PaceLine {
             }
         }
         points.sort_unstable_by_key(|p| p.0);
-        Ok(PaceLine { points, total: score.score })
+        PaceLine { points, total: score.score }
     }
 
     /// The run's final score.

@@ -305,8 +305,7 @@ fn pace_of(mut r: Replay, prep: &Prepared, diff: Difficulty, rate: u32, best: u6
     if r.header.rate != rate {
         return None;
     }
-    r.resolve_rules(&chart, best).ok()?;
-    PaceLine::of(&r, &chart).ok().map(Pace::new).filter(|p| p.best_total() == best)
+    PaceLine::verified(&mut r, &chart, best).ok().map(Pace::new)
 }
 
 /// Performance HUD panel above the left controller (GAME_DESIGN §10).
@@ -2110,14 +2109,10 @@ impl App {
                                 return Err("rate changed".into());
                             }
                             let chart = worker_prep.replay_chart(difficulty, &r.header);
-                            if r.header.rules == 0 {
-                                // Legacy rule resolution already verifies the score.
-                                r.resolve_rules(&chart, best.ok_or("missing record")?).map_err(|e| format!("{e:?}"))?;
-                            } else if let Some(best) = best {
-                                let (score, _) = r.play_back(&chart).map_err(|e| format!("{e:?}"))?;
-                                if score.score != best {
-                                    return Err("score mismatch".into());
-                                }
+                            if let Some(best) = best {
+                                r.verify_best(&chart, best).map_err(|e| format!("{e:?}"))?;
+                            } else if r.header.rules == 0 {
+                                return Err("missing record".into());
                             }
                             Ok(LoadedReplay::from(r))
                         }),

@@ -251,6 +251,7 @@ pub enum ReplayError {
     /// A v1-v4 file that plays back to the expected score under no rules
     /// this build knows.
     RulesUnresolved,
+    ScoreMismatch,
 }
 
 struct Reader<'a> {
@@ -534,22 +535,35 @@ impl Replay {
         if self.header.rules != 0 {
             return Ok(self.header.rules);
         }
-        for rules in (RULES_MIN..=RULES_LEGACY_MAX).rev() {
-            self.header.rules = rules;
-            if self.play_back(chart)?.0.score == score {
-                return Ok(rules);
+        self.verify_best(chart, score)?;
+        Ok(self.header.rules)
+    }
+
+    /// Check a saved record on a worker. Return the matching outcomes for
+    /// pace without judging twice. Only commit a legacy rule on success.
+    pub fn verify_best(&mut self, chart: &Chart, best: u64) -> Result<Vec<Outcome>, ReplayError> {
+        let recorded = self.header.rules;
+        let candidates = if recorded == 0 { RULES_MIN..=RULES_LEGACY_MAX } else { recorded..=recorded };
+        for rules in candidates.rev() {
+            let (score, outcomes) = self.play_in(chart, Arena { rules, ..self.arena() })?;
+            if score.score == best {
+                self.header.rules = rules;
+                return Ok(outcomes);
             }
         }
-        self.header.rules = 0;
-        Err(ReplayError::RulesUnresolved)
+        Err(if recorded == 0 { ReplayError::RulesUnresolved } else { ReplayError::ScoreMismatch })
     }
 
     /// Re-run the replay against `chart`. Fails if the chart differs.
     pub fn play_back(&self, chart: &Chart) -> Result<(ScoreState, Vec<Outcome>), ReplayError> {
+        self.play_in(chart, self.arena())
+    }
+
+    fn play_in(&self, chart: &Chart, arena: Arena) -> Result<(ScoreState, Vec<Outcome>), ReplayError> {
         if chart.hash() != self.header.chart_hash {
             return Err(ReplayError::ChartMismatch);
         }
-        let mut judge = Judge::new(chart, self.header.rate, self.arena());
+        let mut judge = Judge::new(chart, self.header.rate, arena);
         let mut score = ScoreState::new(chart.difficulty, self.header.flags & FLAG_NO_FAIL != 0);
         score.one_life = self.header.flags & FLAG_ONE_LIFE != 0;
         let mut out = Vec::new();
@@ -959,6 +973,37 @@ mod tests {
         let back = Replay::from_bytes(&rec.to_bytes()).unwrap();
         assert_eq!(back, rec);
         assert_eq!(back.play_back(&c).unwrap().1, rec.play_back(&c).unwrap().1);
+    }
+
+    #[test]
+    fn failed_best_checks_never_pin_a_guess_or_replace_recorded_rules() {
+        let (c, mut rec) = pip_fixture();
+        let mut old = Replay::from_bytes(&without_rules(&rec.to_bytes(), 4)).unwrap();
+        rec.header.rules = 1;
+        let (score, outcomes) = rec.play_back(&c).unwrap();
+        assert_eq!(old.resolve_rules(&chart(), score.score), Err(ReplayError::ChartMismatch));
+        assert_eq!(old.header.rules, 0);
+        assert_eq!(old.verify_best(&c, score.score).unwrap(), outcomes);
+        assert_eq!(old.header.rules, 1);
+        rec.header.rules = 2;
+        let other = rec.play_back(&c).unwrap().0.score;
+        assert_eq!(old.verify_best(&c, other), Err(ReplayError::ScoreMismatch));
+        assert_eq!(old.header.rules, 1);
+    }
+
+    #[test]
+    fn legacy_pace_matches_the_watched_run_for_each_possible_best() {
+        use crate::pace::PaceLine;
+        let (c, mut rec) = pip_fixture();
+        let bytes = without_rules(&rec.to_bytes(), 4);
+        for rules in [1, 2] {
+            rec.header.rules = rules;
+            let expected = PaceLine::of(&rec, &c).unwrap();
+            let mut old = Replay::from_bytes(&bytes).unwrap();
+            assert_eq!(PaceLine::verified(&mut old, &c, expected.total()).unwrap(), expected);
+            assert_eq!(old.header.rules, rules);
+            assert_eq!(PaceLine::verified(&mut old, &c, expected.total() + 1), Err(ReplayError::ScoreMismatch));
+        }
     }
 
     #[test]
