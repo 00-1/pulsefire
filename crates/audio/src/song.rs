@@ -13,6 +13,7 @@ use pulsefire_core::tempo::{TempoChange, TempoMap, PPQ};
 use std::collections::BTreeSet;
 
 mod bursts;
+mod runs;
 mod twins;
 pub(crate) mod figures;
 
@@ -865,6 +866,9 @@ const MUSIC_TRIM_DB: [(&str, f32); 13] = [
 
 /// Songs whose last drop has too few notes for Normal to peak there.
 const BUSY_LAST: [&str; 2] = ["glasswork", "lantern-drift"];
+/// Songs whose last drop is too still on Normal with the next figures in their
+/// order, and how many further on it starts.
+const LAST_FIGURE: [(&str, usize); 1] = [("parallax-engine", 4)];
 /// [`SongSpec::early_share`] of each song from Easy to Expert: the most that
 /// leaves the last drop 5% harder than the others by the chart rating.
 /// Measure again after changing a song or the charter:
@@ -898,6 +902,12 @@ impl SongSpec {
 
     fn verse_level(&self) -> f32 {
         if self.id == "glasswork" { VERSE_LEVEL_BELLS } else { VERSE_LEVEL }
+    }
+
+    /// Figures passed over before the last drop.
+    fn last_figure(&self, d: pulsefire_core::chart::Difficulty) -> usize {
+        let on = d == pulsefire_core::chart::Difficulty::Normal;
+        LAST_FIGURE.iter().find(|(id, _)| on && *id == self.id).map_or(0, |(_, n)| *n)
     }
 
     /// Percent of the last drop's notes and reach that the earlier drops may
@@ -1721,7 +1731,7 @@ impl Song {
         // The place of each event in its phrase: the same bar of the same
         // kind of section has the same key, so a repeated hook is thinned,
         // coloured, placed and shaped the same way every time.
-        let places: Vec<Place> = self.places();
+        let places: Vec<Place> = self.places(diff);
         let key = |tick: u64| places[(tick / BAR) as usize].key + tick % BAR;
 
         // 3. Spacing and density caps. A whole set of like-placed events is
@@ -1863,6 +1873,14 @@ impl Song {
         // the head. A pip is still an occupied tick for mine clearance.
         let shots: Vec<_> = notes.iter().map(|n| n.tick).collect();
         let mut notes = self.shape_pass(diff, seed, &rules, notes, srcs, &doubles);
+        let moment: Vec<Note> = self.moment().map_or(Vec::new(), |(m, t0)| {
+            let new = m.notes(t0, diff);
+            if !new.is_empty() {
+                moments::place(&mut notes, &new, t0);
+            }
+            new
+        });
+        self.break_up(diff, &mut notes);
 
         // 6. Mines on rests away from surrounding notes.
         let mut mines: Vec<Note> = Vec::new();
@@ -1896,13 +1914,6 @@ impl Song {
                 }
             }
         }
-        let moment: Vec<Note> = self.moment().map_or(Vec::new(), |(m, t0)| {
-            let new = m.notes(t0, diff);
-            if !new.is_empty() {
-                moments::place(&mut notes, &new, t0);
-            }
-            new
-        });
         if matches!(diff, Difficulty::Easy | Difficulty::Normal) {
             figures::introduce(&mut notes);
         }
@@ -1976,7 +1987,7 @@ impl Song {
     }
 
     /// Each bar's place in its phrase, the ending bar included.
-    fn places(&self) -> Vec<Place> {
+    fn places(&self, diff: Difficulty) -> Vec<Place> {
         let mut out: Vec<Place> = Vec::with_capacity(self.bars as usize + 1);
         let (mut start, mut phrase, mut drops) = (0, 0, 0u64);
         // Every two bars of the same kind and place in a section keep their
@@ -2008,7 +2019,7 @@ impl Song {
                 figs.push(slot);
                 figs.len() - 1
             });
-            let fig = figures::nth(self.spec.seed, i);
+            let fig = figures::nth(self.spec.seed, i + if finale { self.spec.last_figure(diff) } else { 0 });
             out.push(Place { key: (kind * 4 + u64::from(n % 4)) * BAR, phrase, bar: n % 4, answer: n / 4 % 2 == 1, finale, fig });
         }
         // Every song swaps the hands in its first drop.
