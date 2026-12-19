@@ -167,7 +167,7 @@ impl Slots {
             if !*version.wait() {
                 return None;
             }
-            let bytes = std::fs::read(path).map_err(|e| log::warn!("replay {name}: {e}")).ok()?;
+            let bytes = read_replay(&path).map_err(|e| log::warn!("replay {name}: {e}")).ok()?;
             order.current(&name, &version).then_some(bytes)
         })
     }
@@ -257,10 +257,45 @@ impl Slots {
     }
 }
 
+/// Read one bounded snapshot. A concurrent atomic replacement leaves
+/// this handle intact. Reject in-place growth instead of reading a prefix.
+fn read_replay(path: &std::path::Path) -> std::io::Result<Vec<u8>> {
+    use pulsefire_core::replay::MAX_REPLAY_BYTES;
+    use std::io::{Error, ErrorKind, Read};
+
+    let mut file = std::fs::File::open(path)?;
+    let len = file.metadata()?.len();
+    if len > MAX_REPLAY_BYTES as u64 {
+        return Err(Error::new(ErrorKind::InvalidData, "oversized replay"));
+    }
+    let mut bytes = vec![0; len as usize];
+    file.read_exact(&mut bytes)?;
+    if file.read(&mut [0])? != 0 {
+        return Err(Error::new(ErrorKind::InvalidData, "replay grew during read"));
+    }
+    Ok(bytes)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use pulsefire_game::Key;
+
+    #[test]
+    fn oversized_rival_file_is_unavailable_until_replaced() {
+        let dir = std::env::temp_dir().join(format!("pulsefire-large-{}", std::process::id()));
+        let name = "p4/replays/a-easy.pfr";
+        let path = dir.join(name);
+        profile::write_atomic(&path, b"").unwrap();
+        let limit = pulsefire_core::replay::MAX_REPLAY_BYTES as u64;
+        std::fs::File::create(&path).unwrap().set_len(limit + 1).unwrap();
+        let (slots, _) = Slots::open(dir.clone());
+        assert!(slots.replay_reader(name)().is_none());
+        assert_eq!(path.metadata().unwrap().len(), limit + 1);
+        slots.save_replay(name, Box::new(|| vec![42])).join().unwrap();
+        assert_eq!(slots.replay_reader(name)().unwrap(), [42]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn leaving_waits_for_the_last_write() {
