@@ -91,7 +91,11 @@ mod tests {
         for spec in CATALOGUE {
             let song = Song::generate(spec);
             for diff in Difficulty::ALL {
-                let chart = song.chart(diff);
+                let mut chart = song.chart(diff);
+                // A signature moment's runs are written, not steered.
+                if let Some((_, t0)) = song.moment() {
+                    chart.notes.retain(|n| !(t0..t0 + super::super::moments::SPAN).contains(&n.tick));
+                }
                 let mut answer = chart.mirrored();
                 for b in &mut answer.notes {
                     if let Shape::Burst { dir, .. } = &mut b.shape {

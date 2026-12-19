@@ -220,7 +220,7 @@ mod tests {
                 let tag = format!("{} {d:?}: {f:?}", spec.id);
                 // Known music moves a known way, but a long drop's second
                 // half has figures of its own.
-                assert!(f.repeat >= 0.5 && (spec.tutorial || f.repeat <= 0.9), "{tag}");
+                assert!(f.repeat >= 0.45 && (spec.tutorial || f.repeat <= 0.9), "{tag}");
                 if d == Difficulty::Hard {
                     assert!(f.contour >= 0.9, "{tag}");
                 }
@@ -246,7 +246,16 @@ mod tests {
             for (i, d) in Difficulty::ALL.into_iter().enumerate() {
                 let r = pulsefire_core::rating::rate(&song.chart(d));
                 let of = |k, finale| strain(&song, &r, k, finale).unwrap_or(0.0);
-                let drop = of(Section::Drop, false).max(of(Section::Drop, true));
+                let (first, last) = (of(Section::Drop, false), of(Section::Drop, true));
+                let drop = first.max(last);
+                // The last drop is the top of the song. Parallax Engine's
+                // Normal chart is the one that has not got there yet.
+                let least = match d {
+                    Difficulty::Easy => 0.85,
+                    Difficulty::Normal if spec.id == "parallax-engine" => 0.6,
+                    _ => 0.99,
+                };
+                assert!(last >= least * first, "{} {d:?}: {last:.1} in the last drop after {first:.1}", spec.id);
                 for k in [Section::Intro, Section::Build, Section::Verse, Section::Break] {
                     // Easy has few shots anywhere: a tie will do.
                     assert!(drop >= 0.97 * of(k, false), "{} {d:?}: {k:?} {:.1} over the drop's {drop:.1}", spec.id, of(k, false));

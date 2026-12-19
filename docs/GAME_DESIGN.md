@@ -207,9 +207,28 @@ The **auto-charter** is a deterministic function of (song seed, difficulty):
 | Share of the notes/sec cap | 100% | 65% | 60% | 50% |
 | Share of the angular jump, Hard and Expert | 100% | 65% | 60% | 60% |
 
-Twins also open only two columns a side outside drops. Some drops are big in sound but have few notes. If a song's drops have at most a tenth more notes per bar than its busiest verse or build, they also take events one salience lower (not on Easy). Both hands then shoot together as twins: on Expert on every beat but the downbeats, on Hard on the backbeats in the second half of each phrase. Hard does that too where its drops use less than three quarters of the cap.
+Twins also open only two columns a side outside drops. Some drops are big in sound but have few notes. If a song's drops have at most a tenth more notes per bar than its busiest verse or build, they also take events one salience lower (not on Easy). Both hands then shoot together as twins: on the backbeats in the second half of each phrase, on Expert on its third beat too, and in Expert's last drop on every beat. Hard does that too where its drops use less than three quarters of the cap.
 
 The **rating** (`core/src/rating.rs`) measures this. Each hand tires with every shot, more for a far or quick one, and recovers in between. A test on every song but the tutorial's holds the charts to it: no other section is harder than the drops (Easy may tie), each difficulty is at least 1.25 times the one below, and the hardest song is at most 2.3 times the easiest at the same difficulty. The numbers compare charts; no player has been measured.
+
+**The last drop is the top** (`EARLY_SHARE`, `audio/src/song.rs`). Earlier drops may use only part of the cap and of the hands' reach, set per song and difficulty by `cargo run --release -p pulsefire-audio --example early`. A test holds the last drop to at least the rating of the others (Easy 85%; Parallax Engine Normal is the one exception, about two thirds). A drop between the first and the last has its own thinning, colours and figures. From Normal on every drop has a long note. Normal meets a splitter at most once in four bars.
+
+**Signature moments** (`audio/src/song/moments.rs`). The two bars before the last drop are written by hand, one idea per song. The hats stop and the lead plays every shot, higher for higher targets, so the shots are the solo. Hard and Expert play all of it, Normal the notes on the beats. Easy and the tutorial keep the plain build.
+
+| Song | Moment |
+| --- | --- |
+| Glasswork | Spiral: the hands circle each other and meet |
+| Ember Relay | Hammer: two-handed blows, lower and faster |
+| Static Bloom | Petals: four runs open from the middle |
+| Lantern Drift | One long beam floats up past the other hand |
+| Copper Circuit | Crossed wires: the hands swap sides and back |
+| Undertow | A beam drags one hand down, then the swell |
+| Parallax Engine | A low run one way, a high run the other |
+| Moth Parade | Pairs flutter in and out and settle on the lamp |
+| Salt Radio | S O S: three short, three long, three short |
+| Second Wind | Two runways climb and open |
+| Night Courier | Stop time: three blows, silence, one more |
+| Tin Carousel | Horses go round, rising and falling in threes |
 
 **Choreography** (`audio/src/song/figures.rs`). Every two bars have a figure for both hands. Each song goes through all seven in an order of its own. The same two bars of a verse or drop keep their figure when they come back, answers mirror it, and the second eight bars of a long section have others. The first drop always has a crossover.
 
@@ -295,7 +314,7 @@ The chart hash (SHA-256 of the normalised text) is stored with scores and replay
 
 * Drops use the densest salience layers, and breaks thin the material to pads and lead (sustain-heavy charts).
 * Patterns come from seeded generators over hand-written rhythmic cells and chord progressions per song.
-* As built (2026-12-18, `audio/src/song.rs` `Style`): every song has its own hand-written four-bar hook, main and verse progressions and drop bass line. Every 8 bars of a verse or drop end in a snare fill, crashes mark phrases, and alternate phrases answer the hook with a run up the chord. The last drop lifts: a harmony a third below, off-beat open hats, then 16th hats and arps from its ninth bar. Earlier drops are held back 0.9 dB, and six songs climb a semitone or two at the last drop and stay there (`key_lift`); hit sounds, chimes and the multiplier's layers follow. Charts come from the unshifted notes. Pads use closed inversions. Bass and pads dip 5 dB or so under each kick, and pads, crash and lead are stereo.
+* As built (2026-12-18, `audio/src/song.rs` `Style`): every song has its own hand-written four-bar hook, main and verse progressions and drop bass line. Every 8 bars of a verse or drop end in a snare fill, crashes mark phrases, and alternate phrases answer the hook with a run up the chord. The last drop lifts: a harmony a third below, off-beat open hats, then 16th hats and arps from its ninth bar. Earlier drops are held back 0.9 dB and verses about 2 dB, so the first drop lands at least 0.5 LU above the verses and the last at least 0.7 LU above the first (the sim fails below that). Six songs climb a semitone or two at the last drop and stay there (`key_lift`); hit sounds, chimes and the multiplier's layers follow. Charts come from the unshifted notes. Pads use closed inversions. Bass and pads dip 5 dB or so under each kick, and pads, crash and lead are stereo.
 * Verses and breaks (2026-12-19): each song also has its own four-bar verse tune on its lead voice, a verse bass line and a plucked figure for breaks. The tune stays inside the hook's range and rests on the chord twice a bar. In a long verse it gains a third below from the ninth bar.
 * Intros and builds (2026-12-19): each song opens on its own one-bar figure in its lead voice, with soft kicks under the second half. A build starts on the half bars, its plucks climb the chord a tone with each quarter of its length, and the kick and bass make room for the song's own snare roll on the last beat while the lights are down. Figures on 16ths are charted on Expert only, so Hard charts ramp from intro to build to verse. Breaks rest the hands: Normal charts their figure on the half bars, Hard on the beats and syncopations.
 * Hits ring in key: a target answers with the melody note on its tick, else a tone of the bar's chord (`Song::hit_notes`), folded into MIDI 70-86.

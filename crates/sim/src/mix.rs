@@ -274,6 +274,8 @@ fn drum_peak_db(spec: &pulsefire_audio::SongSpec, song: &Song) -> f64 {
 const LEVEL_TOLERANCE_LU: f64 = 0.5;
 /// Least a song's last drop rises over its first.
 const LAST_DROP_LU: f64 = 0.7;
+/// Least a song's first drop rises over the verses.
+const FIRST_DROP_LU: f64 = 0.5;
 
 /// Appends the report; returns one message per song whose trimmed level is
 /// off target (the caller fails the run after writing the report).
@@ -284,7 +286,7 @@ pub fn append(report: &mut String) -> Vec<String> {
     let mut lifts = String::new();
     // Music-only band p90 in drops, per song.
     let mut drops = Vec::new();
-    for (spec, all, drop, drums, each) in per_song(|spec| {
+    for (spec, all, drop, drums, each, verse) in per_song(|spec| {
         let song = Song::generate(spec);
         let mut mixer = Mixer::new(RATE, Arc::new(SfxQueue::new()));
         mixer.load(Arc::from(song.compile(RATE)), 0);
@@ -294,6 +296,7 @@ pub fn append(report: &mut String) -> Vec<String> {
         let mut all = Meter::new();
         let mut drop = Meter::new();
         let mut each: Vec<Meter> = Vec::new();
+        let mut verse = Meter::new();
         let mut buf = [0.0f32; 2 * 480];
         let mut frame = 0usize;
         let mut bar = 0;
@@ -308,6 +311,9 @@ pub fn append(report: &mut String) -> Vec<String> {
                 let n = (end - frame).min(buf.len() / 2);
                 mixer.render(&mut buf[..2 * n]);
                 all.add(&buf[..2 * n]);
+                if section == Section::Verse {
+                    verse.add(&buf[..2 * n]);
+                }
                 if section == Section::Drop {
                     drop.add(&buf[..2 * n]);
                     each.last_mut().expect("this drop's meter").add(&buf[..2 * n]);
@@ -316,7 +322,7 @@ pub fn append(report: &mut String) -> Vec<String> {
             }
         }
         let drums = drum_peak_db(&spec, &song);
-        (spec, all, drop, drums, each)
+        (spec, all, drop, drums, each, verse)
     }) {
         if let [first, .., last] = &each[..] {
             let bright = |m: &Meter| {
@@ -324,7 +330,11 @@ pub fn append(report: &mut String) -> Vec<String> {
                 10.0 * (10f64.powf(b[2] / 10.0) + 10f64.powf(b[3] / 10.0)).log10()
             };
             let louder = last.integrated() - first.integrated();
-            let _ = writeln!(lifts, "| {} | +{} | {louder:+.1} | {:+.1} |", spec.title, spec.key_lift, bright(last) - bright(first));
+            let lands = if spec.tutorial { "-".into() } else { format!("{:+.1}", first.integrated() - verse.integrated()) };
+            if !spec.tutorial && first.integrated() - verse.integrated() < FIRST_DROP_LU {
+                failures.push(format!("{}: the first drop is only {lands} LU over the verses, not {FIRST_DROP_LU:+.1}", spec.id));
+            }
+            let _ = writeln!(lifts, "| {} | {lands} | +{} | {louder:+.1} | {:+.1} |", spec.title, spec.key_lift, bright(last) - bright(first));
             if !spec.tutorial && louder < LAST_DROP_LU {
                 failures.push(format!("{}: the last drop is only {louder:+.2} LU over the first, not {LAST_DROP_LU:+.1}", spec.id));
             }
@@ -348,7 +358,7 @@ pub fn append(report: &mut String) -> Vec<String> {
     let med_lufs = median(rows.iter().map(|r| r.1).collect());
     let med_bal: [f64; 4] = std::array::from_fn(|b| median(rows.iter().map(|r| r.3[b]).collect()));
 
-    report.push_str("\n## Last drop against the first\n\n| Song | Key, semitones | Loudness, LU | Share above 2 kHz, dB |\n|---|---|---|---|\n");
+    report.push_str("\n## How the drops land\n\nThe first over the verses, then the last over the first.\n\n| Song | First over verses, LU | Key, semitones | Loudness, LU | Share above 2 kHz, dB |\n|---|---|---|---|---|\n");
     report.push_str(&lifts);
     report.push_str("\n## Mix balance (music only, full music volume, per-song trim applied)\n\n");
     let _ = writeln!(report, "Integrated loudness per ITU-R BS.1770-4 (K-weighted, gated); target {MUSIC_LUFS} LUFS ± {LEVEL_TOLERANCE_LU} (CI fails outside). Bands: share of the mono signal's energy, dB. Flags: `level` off target; `band` a band more than 6 dB from the median balance; `mono` L/R correlation below 0.3.\n");
