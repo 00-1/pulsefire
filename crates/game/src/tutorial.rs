@@ -379,13 +379,19 @@ impl Tutorial {
             // a full bar to read the timing meter and line up the next shot.
             chart.notes.retain(|n| n.tick % BAR == 0);
         }
-        if self.stage() == Stage::Bursts && self.tries > 0 {
-            // Keep the subdivision challenge, but end both sweeps at
-            // the same familiar cell. Dropping a pip instead would let
-            // whole-beat shots alone pass (10/12 instead of 10/14).
+        if self.stage() == Stage::Bursts {
             for note in &mut chart.notes {
-                if let Shape::Burst { n, dir, .. } = &mut note.shape {
-                    dir.0 *= 2.0 / f32::from(*n);
+                if let Shape::Burst { n, dir, step } = &mut note.shape {
+                    // At 90 BPM half beats fall below Easy's one-hand
+                    // trigger gap. Keep all four sweeps inside their bars.
+                    if self.hand.is_some() {
+                        *step = BEAT;
+                    }
+                    // On retries end both sweeps at the familiar cell.
+                    // Keep all pips so two-hand play still needs offbeats.
+                    if self.tries > 0 {
+                        dir.0 *= 2.0 / f32::from(*n);
+                    }
                 }
             }
         }
@@ -634,6 +640,26 @@ mod tests {
                     assert_eq!(tut.finish(&score, bar as f64 * 4.0), verdict);
                 }
                 assert_eq!(tut.stage(), Stage::Colours);
+            }
+        }
+    }
+
+    #[test]
+    fn one_hand_keeps_four_burst_sweeps_even_on_retries() {
+        for hand in [Hand::Left, Hand::Right] {
+            let mut t = Tutorial::new(false).one_handed(hand);
+            while t.stage() != Stage::Bursts {
+                assert_eq!(t.finish(&perfect_score(&t.chart(1)), 0.0), Verdict::Passed);
+            }
+            for bar in [12, 17] {
+                let c = t.chart(bar);
+                c.validate().unwrap();
+                assert_eq!(perfect_score(&c).perfect, 14);
+                assert!(c.notes.iter().all(|n| n.end_tick() < (bar + 4) * BAR));
+                for pair in c.notes.chunks_exact(2) {
+                    assert_eq!(pair[0].pip_cell(2) == pair[1].pip_cell(3), bar == 17);
+                }
+                assert_eq!(t.finish(&ScoreState::new(Difficulty::Easy, true), 0.0), Verdict::Retry);
             }
         }
     }
