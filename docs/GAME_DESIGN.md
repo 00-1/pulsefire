@@ -640,6 +640,7 @@ Shot clicks and judgement sounds go straight to the bounded one-shot queue. The 
 | Hold tick | Quiet filtered pulse on 1/8 | 8 ms / 0.35 per tick | Beam brightens and the ray locks to its centre visually |
 | Hold kept to the end | The Perfect ring, quieter | 20 ms / 0.80 | 12 voxels of its colour |
 | Hold broken | The Miss sweep | 35 ms / 0.40, holding hand | Grey blocks crumble where the beam was held |
+| Burst, last mite hit | As its grade | As its grade | Instead of breaking, it frees the swarm: six fliers on a Perfect, four on a Great, two on a Good, fanning out on the line the burst ran. Each is a voxel of its colour with a glint of the grade's trailing it; they hold their height, never come at the player and are gone within 0.45 s (`quest/src/debris/swarm.rs`). Reduced motion leaves it out |
 | Twin, first half | Great a fifth above the target, −5 dB. Completion adds the target note and, on Perfect or Great, its octave | 15 ms / 0.50 | 12 voxels of its colour. The grade comes with the second half, felt in both hands |
 | Combo of 25 or more lost | The Miss sweep again, louder | 45 ms / 0.60, both hands | Combo counter drops |
 | Combo 25 / 50 / 100 / every 100 | Pitched accent arpeggio (3 notes, in key) | 3 × 12 ms / 0.6 | Combo counter swells, accent ring on the strike shell |
