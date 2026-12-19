@@ -16,6 +16,7 @@ pub(super) fn probe(cam: &mut Camera<'_>, out: &Path) {
     capture(cam, out, 2, "obstacle-materials.png");
     capture(cam, out, 4, "obstacle-materials-far.png");
     sightlines(cam, out);
+    clearance(cam, out);
 }
 
 fn capture(cam: &mut Camera<'_>, out: &Path, beats: u64, name: &str) {
@@ -67,26 +68,15 @@ fn capture(cam: &mut Camera<'_>, out: &Path, beats: u64, name: &str) {
     }
 
     cam.capture_checked(&scene, &out.join(name), |rgba| {
-        let w = EYE as usize;
         for (eye, view) in eyes().iter().enumerate() {
-            let luma = |point| {
-                let [x, y, _, clip_w] = math::transform(view, point);
-                let px = |p: f32| ((p / clip_w + 1.) * 0.5 * EYE as f32) as usize;
-                let at = ((eye * w + px(y)) * w + px(x)) * 4;
-                let [r, g, b] = [0, 1, 2].map(|i| {
-                    let v = f32::from(rgba[at + i]) / 255.;
-                    if v <= 0.04045 {
-                        v / 12.92
-                    } else {
-                        ((v + 0.055) / 1.055).powf(2.4)
-                    }
-                });
-                0.2126 * r + 0.7152 * g + 0.0722 * b
-            };
+            let luma = |point| luminance(rgba, eye, view, point);
             let mut lowest = f32::INFINITY;
             for &(id, choice, inside, border) in &tips {
                 let ratio = (luma(inside) + 0.05) / (luma(border) + 0.05);
-                assert!(ratio >= 4.5, "{id} arena {choice} eye {eye}: arrow contrast {ratio}");
+                assert!(
+                    ratio >= 4.5,
+                    "{id} arena {choice} eye {eye}: arrow contrast {ratio}"
+                );
                 lowest = lowest.min(ratio);
             }
             println!(
@@ -185,6 +175,115 @@ fn sightlines(cam: &mut Camera<'_>, out: &Path) {
                 old > 0 && new == 0,
                 "{name} eye {eye}: expected a real obstruction, then a clear aim point"
             );
+        }
+    }
+}
+
+fn luminance(rgba: &[u8], eye: usize, view: &math::Mat4, point: [f32; 3]) -> f32 {
+    let w = EYE as usize;
+    let [x, y, _, clip_w] = math::transform(view, point);
+    let px = |p: f32| ((p / clip_w + 1.) * 0.5 * EYE as f32) as usize;
+    let at = ((eye * w + px(y)) * w + px(x)) * 4;
+    let [r, g, b] = [0, 1, 2].map(|i| {
+        let v = f32::from(rgba[at + i]) / 255.;
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    });
+    0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
+/// Move both eyes with the simulated head. Draw the same frame without
+/// sights (no guns here) to isolate the added HUD tiles and shader work.
+fn clearance(cam: &mut Camera<'_>, out: &Path) {
+    use super::{HandPose, Play, Profile};
+    use pulsefire_core::Chart;
+    use Kind::*;
+
+    let chart = Chart::parse(
+        "pulsefire-chart 1\nsong t\nseed 1\ndifficulty hard\ntempo 0 120\ntap 2040 1 L c2\ntap 2400 2 R e1\n",
+    )
+    .unwrap();
+    let mut scene = Scene::default();
+    let mut plain = Scene::default();
+    for (name, kind, seated, reach, ms, tiles) in [
+        ("right", WallLeft, false, 0.50, -500, 10),
+        ("seated", WallRight, true, 0.85, -300, 10),
+        ("duck", Beam, false, 1.10, -10, 10),
+        ("pass", WallRight, true, 1.10, 90, 9),
+        ("hit", WallLeft, false, 0.90, 90, 11),
+    ] {
+        let arena = Arena {
+            head: v3(0., if seated { 1.1 } else { HEAD[1] }, 0.),
+            seated,
+            ..Arena::default()
+        };
+        let o = Obstacle::at(kind, 1920, &chart.tempo, RATE, seated);
+        let mut play = Play::with_arena(&chart, RATE, arena);
+        play.set_obstacles(vec![o]);
+        play.view = pulsefire::app::view_of(&Profile::default(), "glasswork");
+        play.view.reduce_motion = seated;
+
+        let h = arena.head + o.way_out().norm() * (reach * o.clear);
+        let shift = math::view(math::QUAT_ID, [h.x, h.y - HEAD[1], h.z]);
+        let views = eyes().map(|eye| math::mul(&eye, &shift));
+        let frame = o.frame + ms * 48;
+        let mut cues = Vec::new();
+        for f in [o.frame - 4800, o.frame, frame]
+            .into_iter()
+            .filter(|f| *f <= frame)
+        {
+            let t = f as f64 / f64::from(RATE);
+            play.head_input(f, f, Some([h.x, h.y, h.z]), t, &mut cues);
+            play.update(f, t, &mut cues);
+        }
+        let t = frame as f64 / f64::from(RATE);
+        for (show, s) in [(false, &mut plain), (true, &mut scene)] {
+            s.clear();
+            play.build_scene_with(frame, t, t * 2., None, show, &[HandPose::default(); 2], s);
+        }
+        let mesh = MeshId::Tile as usize;
+        let added = scene.lists[mesh]
+            .strip_prefix(plain.lists[mesh].as_slice())
+            .unwrap();
+        assert_eq!(
+            added.len(),
+            tiles * if kind == Beam { 2 } else { 1 },
+            "{name}"
+        );
+        let before = cam.draw_from(&plain, &views, None, |_| {});
+        let mut lowest = f32::INFINITY;
+        let path = out.join(format!("clearance-{name}.png"));
+        let after = cam.draw_from(&scene, &views, Some(&path), |rgba| {
+            for (eye, view) in views.iter().enumerate() {
+                for sign in added.chunks_exact(tiles) {
+                    // The upper left of the backing stays empty on all three glyphs.
+                    let b = &sign[0];
+                    let bg = [
+                        b.pos[0] - 0.23 * b.scale[0],
+                        b.pos[1] + 0.41 * b.scale[0],
+                        b.pos[2],
+                    ];
+                    let dark = luminance(rgba, eye, view, bg);
+                    for tile in &sign[2..] {
+                        let [x, y, z, _] = tile.pos;
+                        let contrast =
+                            (luminance(rgba, eye, view, [x, y, z]) + 0.05) / (dark + 0.05);
+                        assert!(
+                            contrast >= 3.0,
+                            "{name} eye {eye}: contrast {contrast} on {tile:?}"
+                        );
+                        lowest = lowest.min(contrast);
+                    }
+                }
+            }
+        });
+        if let (Some(a), Some(b)) = (before, after) {
+            let verts = (b[0] - a[0]) / 2;
+            let fragments = (b[1] as i64 - a[1] as i64) / 2;
+            println!("clearance-{name}: {lowest:.2}:1 minimum contrast, +{verts} vertices, {fragments:+} fragments per eye");
         }
     }
 }
