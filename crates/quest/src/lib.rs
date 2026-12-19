@@ -24,6 +24,8 @@ pub mod lifecycle;
 pub mod harness;
 pub mod math;
 pub mod mesh;
+#[cfg(any(test, target_os = "android", feature = "desktop"))]
+mod ride_cull;
 pub mod perf;
 pub mod pulse;
 pub mod reward_preview;
