@@ -83,6 +83,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] After the owner has heard the builds (pass F1; XS, any worker): set the roll (`ROLL_VEL` in `audio/src/song.rs`) and the pads' opening (`PAD_OPENS` in `audio/src/synth.rs`) by ear. Moth Parade's builds and Night Courier's last one still dip 0.7 to 1 dB in their last bar, where the band steps back.
 
 ## From cloud agents
+- [ ] Owner on headset: in a final drop, does the half-way stagger say "you're winning" without pulling your eye off the next target? Tune `REEL_RAD`, `REEL_SECS` and `STAGGER_BUZZ` in `boss.rs`. ([report](docs/cloud/enemies2-20261219-1652.md))
 - [ ] **Owner, first:** the 10-minute fun check ([OWNER_HEADSET_PASS](docs/OWNER_HEADSET_PASS.md)). Also confirm which "Slime Void" you meant: the only public match is a 2D itch.io roguelite with sample-based sound. ([plan](docs/plans/cloud-20261219-1652.md)) ([report](docs/plans/cloud-20261219-1652.md))
 - [ ] M-MASTER A (claimed: lw6 A3/A4, lw8 C2, lw4 D5): acceptance is under 2.5 sim-minutes to Glasswork in `first_session_on_the_default_button_alone` (`quest/src/harness.rs:1021`). Volleys need an edge-of-view chevron outside ±40° yaw and a slug core with ≥3:1 contrast against every drop sky. ([report](docs/plans/cloud-20261219-1652.md))
 - [ ] M-MASTER B1 (S, charter release R2): reorder `CATALOGUE` (`audio/src/song.rs:960-977`) per plan §3, with an `unlock_order_climbs` test (Hard non-decreasing ±15%, last song has the top Expert). ([report](docs/plans/cloud-20261219-1652.md))
