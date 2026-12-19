@@ -922,29 +922,52 @@ impl LoadNote {
     }
 }
 
-/// First free backup name: `<stem>.bad`, then `<stem>.bad1`, `.bad2`, ...
-/// so a second corrupt file never overwrites the first backup.
-fn backup_path(path: &Path) -> PathBuf {
-    let first = path.with_extension("bad");
-    (1..1000).map(|n| path.with_extension(format!("bad{n}"))).fold(first, |found, next| if found.exists() { next } else { found })
+/// Reserve the destination before renaming so even a full set of backups
+/// cannot cause us to replace an earlier player's data.
+fn recover(path: &Path, reason: String) -> LoadNote {
+    use std::fs;
+    let names = std::iter::once(path.with_extension("bad")).chain((1..1000).map(|n| path.with_extension(format!("bad{n}"))));
+    for bad in names {
+        match fs::File::create_new(&bad) {
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return LoadNote::Kept(format!("{reason}; reserve {} failed: {e}", bad.display())),
+        }
+        return match fs::rename(path, &bad) {
+            Ok(()) => LoadNote::Recovered(bad, reason),
+            Err(e) => {
+                let _ = fs::remove_file(&bad);
+                LoadNote::Kept(format!("{reason}; move to {} failed: {e}", bad.display()))
+            }
+        };
+    }
+    LoadNote::Kept(format!("{reason}; no free backup name"))
 }
 
 pub fn load(path: &Path) -> (Profile, LoadNote) {
-    match std::fs::read_to_string(path) {
-        Ok(text) => match Profile::parse(&text) {
-            Ok(p) => (p, LoadNote::Loaded),
-            Err(ProfileError::UnsupportedVersion(v)) => (Profile::default(), LoadNote::Kept(format!("profile version {v} is newer"))),
+    let note = match std::fs::read(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => LoadNote::Created,
+        Err(e) => LoadNote::Kept(format!("read failed: {e}")),
+        Ok(bytes) => match std::str::from_utf8(&bytes) {
+            Ok(text) => match Profile::parse(text) {
+                Ok(p) => return (p, LoadNote::Loaded),
+                Err(ProfileError::UnsupportedVersion(v)) => LoadNote::Kept(format!("unsupported profile version {v}")),
+                Err(e) => recover(path, format!("{e:?}")),
+            },
             Err(e) => {
-                let bad = backup_path(path);
-                match std::fs::rename(path, &bad) {
-                    Ok(()) => (Profile::default(), LoadNote::Recovered(bad, format!("{e:?}"))),
-                    Err(m) => (Profile::default(), LoadNote::Kept(format!("{e:?}; move to {} failed: {m}", bad.display()))),
+                // A future format may have a binary body. Only recover if
+                // the first complete, nonblank line identifies this format.
+                let prefix = std::str::from_utf8(&bytes[..e.valid_up_to()]).unwrap();
+                let header = prefix.split_inclusive('\n').find(|line| !line.trim().is_empty());
+                if header.is_some_and(|h| h.ends_with('\n') && Profile::parse(h).is_ok()) {
+                    recover(path, e.to_string())
+                } else {
+                    LoadNote::Kept(e.to_string())
                 }
             }
         },
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Profile::default(), LoadNote::Created),
-        Err(e) => (Profile::default(), LoadNote::Kept(format!("read failed: {e}"))),
-    }
+    };
+    (Profile::default(), note)
 }
 
 /// Atomic save: write `<path>.tmp`, fsync, rename over `path`.
@@ -1296,5 +1319,65 @@ mod tests {
         p.route = Some(AudioRoute::Usb);
         let saved = p.to_text();
         assert!(!saved.contains("goal") && !saved.contains("device"));
+    }
+}
+
+#[cfg(test)]
+mod recovery {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn full_backup_set_keeps_the_original_until_a_slot_opens() {
+        let dir = std::env::temp_dir().join(format!("pulsefire-full-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("profile.txt");
+        fs::write(&path, "damaged").unwrap();
+        fs::write(path.with_extension("bad"), "first").unwrap();
+        for n in 1..1000 {
+            fs::write(path.with_extension(format!("bad{n}")), "older").unwrap();
+        }
+        assert!(!load(&path).1.saves_allowed());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "damaged");
+        assert_eq!(fs::read_to_string(path.with_extension("bad999")).unwrap(), "older");
+        let gap = path.with_extension("bad42");
+        fs::remove_file(&gap).unwrap();
+        assert!(matches!(load(&path).1, LoadNote::Recovered(b, _) if b == gap));
+        assert_eq!(fs::read_to_string(gap).unwrap(), "damaged");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn byte_damage_requires_a_known_header_and_a_lossless_backup() {
+        let dir = std::env::temp_dir().join(format!("pulsefire-bytes-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("profile.txt");
+        for bytes in [b"pulsefire-profile 10\n\xff".as_slice(), b"pulsefire-profile 1\xff\n"] {
+            fs::write(&path, bytes).unwrap();
+            assert!(!load(&path).1.saves_allowed());
+            assert_eq!(fs::read(&path).unwrap(), bytes);
+        }
+
+        let old = "\r\n pulsefire-profile 1\r\ncareer 93 17\npractice x easy 4 9700 1\n";
+        let mut player = Profile::parse(old).unwrap();
+        let mut seed = 37u32;
+        for n in 0..16 {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            let mut bytes = old.as_bytes().to_vec();
+            let start = old.find("career").unwrap();
+            bytes[start + seed as usize % (old.len() - start)] = 0xff;
+            fs::write(&path, &bytes).unwrap();
+            let (fresh, note) = load(&path);
+            assert!(note.saves_allowed());
+            let LoadNote::Recovered(b, _) = note else { panic!("{note:?}") };
+            assert_eq!(fs::read(b).unwrap(), bytes);
+            assert_eq!(fresh, Profile::default());
+            player.career.add(seed.into(), n);
+            save(&path, &player).unwrap();
+            let (again, note) = load(&path);
+            assert!(matches!(note, LoadNote::Loaded));
+            assert_eq!(again, player);
+        }
+        fs::remove_dir_all(dir).unwrap();
     }
 }
