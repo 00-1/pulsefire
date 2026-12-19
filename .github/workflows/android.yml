@@ -22,7 +22,7 @@ jobs:
         run: cargo test --manifest-path crates/quest/Cargo.toml
 
   build-bot-gate:
-    # Compile once for all three runners. Cargo also builds the desktop
+    # Compile once for all runners. Cargo also builds the desktop
     # binary here, so select the test executable from Cargo's own output.
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -51,7 +51,7 @@ jobs:
   bot-gate:
     # A perfect two-handed bot plays every song and difficulty through the
     # real App; any lost point fails (judge/charter/hold/twin regressions).
-    # Three runners side by side. `rest` takes every test the others do not
+    # Group the four steady players in pairs. `rest` takes every test the others do not
     # name, so a new test always runs somewhere.
     needs: build-bot-gate
     name: bot-gate (${{ matrix.part }})
@@ -60,9 +60,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { part: human, tests: "steady_human_bot" }
+          - { part: human, tests: "steady_human --skip steady_human_bot_seed" }
+          - { part: seeds, tests: "steady_human_bot_seed" }
           - { part: sweeps, tests: "log_only" }
-          - { part: rest, tests: "--skip steady_human_bot --skip log_only" }
+          - { part: rest, tests: "--skip steady_human --skip log_only" }
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
