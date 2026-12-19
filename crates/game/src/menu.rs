@@ -163,7 +163,7 @@ pub enum Command {
     Preview(Option<usize>),
     SettingChanged(Key),
     /// `hand` None for stick/button navigation.
-    Feedback { hand: Option<Hand>, kind: Feedback },
+    Feedback { hand: Option<Hand>, kind: Feedback, source: Option<Vec3> },
     /// Calibration stream control (see `calib`).
     Calibration(CalCommand),
     /// Play the finished run's replay (host feeds its inputs through a fresh run).
@@ -1212,7 +1212,7 @@ impl FrontEnd {
             // Targets are in flight: no panel, no lasers; B/Y cancels.
             self.pointer = [None; 2];
             if input.back {
-                self.activate(Act::Back, None, cmds);
+                self.activate(Act::Back, None, None, cmds);
             }
             return;
         }
@@ -1220,7 +1220,7 @@ impl FrontEnd {
             self.pointer = [None; 2];
             if input.trigger_down.contains(&true) || input.confirm || input.back {
                 let hand = input.trigger_down.iter().position(|d| *d).map(hand_of);
-                self.activate(Act::StopReplay, hand, cmds);
+                self.activate(Act::StopReplay, hand, None, cmds);
             }
             return;
         }
@@ -1257,7 +1257,7 @@ impl FrontEnd {
                     self.hover[h] = b;
                     self.pointer[h] = Some((ray.origin, ray.origin + dir * d, b.is_some()));
                     if h == pointing && b.is_some() && b != prev && self.layout.buttons[b.unwrap()].enabled {
-                        cmds.push(Command::Feedback { hand: Some(hand_of(h)), kind: Feedback::Hover });
+                        cmds.push(Command::Feedback { hand: Some(hand_of(h)), kind: Feedback::Hover, source: self.button_source(b) });
                     }
                 }
                 _ => self.pointer[h] = Some((ray.origin, ray.origin + dir * LASER_LEN, false)),
@@ -1288,10 +1288,10 @@ impl FrontEnd {
                         if matches!(act, Act::ClearPlayer(_)) {
                             self.start_hold(act, Some(h), cmds);
                         } else {
-                            self.activate(act, Some(hand_of(h)), cmds);
+                            self.activate(act, Some(hand_of(h)), Some(i), cmds);
                         }
                     } else {
-                        cmds.push(Command::Feedback { hand: Some(hand_of(h)), kind: Feedback::Denied });
+                        cmds.push(Command::Feedback { hand: Some(hand_of(h)), kind: Feedback::Denied, source: self.button_source(Some(i)) });
                     }
                 }
             } else if let Some((act, next)) = self.repeat[h] {
@@ -1319,7 +1319,7 @@ impl FrontEnd {
             };
             if next != self.focus {
                 self.focus = next;
-                cmds.push(Command::Feedback { hand: None, kind: Feedback::Hover });
+                cmds.push(Command::Feedback { hand: None, kind: Feedback::Hover, source: self.button_source(next) });
             }
         }
         if self.screen == Screen::Records && !self.dirty {
@@ -1333,10 +1333,10 @@ impl FrontEnd {
                     if matches!(act, Act::ClearPlayer(_)) {
                         self.start_hold(act, None, cmds);
                     } else {
-                        self.activate(act, None, cmds);
+                        self.activate(act, None, Some(i), cmds);
                     }
                 }
-                _ => cmds.push(Command::Feedback { hand: None, kind: Feedback::Denied }),
+                _ => cmds.push(Command::Feedback { hand: None, kind: Feedback::Denied, source: self.button_source(self.focus) }),
             }
         }
         self.run_hold(input, cmds);
@@ -1353,7 +1353,7 @@ impl FrontEnd {
                 Screen::Title | Screen::Playing => None,
             };
             if let Some(a) = act {
-                self.activate(a, None, cmds);
+                self.activate(a, None, None, cmds);
             }
         }
     }
@@ -1382,9 +1382,16 @@ impl FrontEnd {
         primary.or_else(|| self.layout.buttons.iter().position(|b| b.enabled))
     }
 
-    fn activate(&mut self, act: Act, hand: Option<Hand>, cmds: &mut Vec<Command>) {
+    // Capture the emitting button before activation can replace the panel.
+    // Hardware shortcuts have no button, even if a laser is over one.
+    fn button_source(&self, index: Option<usize>) -> Option<Vec3> {
+        let r = self.layout.buttons.get(index?)?.rect;
+        Some(self.pose.to_world(Vec3 { x: r.x, y: r.y, z: 0.0 }))
+    }
+
+    fn activate(&mut self, act: Act, hand: Option<Hand>, index: Option<usize>, cmds: &mut Vec<Command>) {
         self.flash = Some((act, self.t));
-        cmds.push(Command::Feedback { hand, kind: Feedback::Select });
+        cmds.push(Command::Feedback { hand, kind: Feedback::Select, source: self.button_source(index) });
         self.activate_quiet(act, cmds);
     }
 
@@ -2681,8 +2688,9 @@ mod tests {
         let l = d.fe.layout();
         assert!(!l.buttons[l.find(Act::Start).unwrap()].enabled);
         // Pressing a disabled button gives denied feedback and does nothing.
+        let source = d.fe.button_source(l.find(Act::Start)).unwrap();
         d.click(Act::Start);
-        assert!(d.cmds.contains(&Command::Feedback { hand: Some(Hand::Right), kind: Feedback::Denied }));
+        assert!(d.cmds.contains(&Command::Feedback { hand: Some(Hand::Right), kind: Feedback::Denied, source: Some(source) }));
         assert_eq!(d.fe.screen(), Screen::SongSelect);
         d.click(Act::PrevSong);
         let l = d.fe.layout();
@@ -3968,7 +3976,7 @@ mod tests {
         let both = |down: [bool; 2]| MenuInput { rays: [Some(ray), Some(ray)], trigger_down: down, trigger_held: down, ..Default::default() };
         let lasers = |d: &Driver| d.fe.pointers().map(|p| p.is_some());
         let hovers = |c: &[Command]| c.iter().filter_map(|c| match c {
-            Command::Feedback { hand, kind: Feedback::Hover } => *hand,
+            Command::Feedback { hand, kind: Feedback::Hover, .. } => *hand,
             _ => None,
         }).collect::<Vec<_>>();
         d.cmds.clear();

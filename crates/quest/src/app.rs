@@ -694,6 +694,7 @@ pub struct App {
     cal_keep: Vec<Arc<[pulsefire_audio::mixer::FrameEvent]>>,
     verify: Option<VerifyRun>,
     cmds: Vec<Command>,
+    menu_rotation: crate::math::Quat,
     cues: Vec<Cue>,
     quads: Vec<Quad>,
     /// Scratch label for per-frame in-play text (replay marker, section loop
@@ -750,6 +751,7 @@ impl App {
             verify: None,
             cmds: Vec::new(),
             // Reserved: a dense frame's first cue burst must not grow it mid-song.
+            menu_rotation: crate::math::QUAT_ID,
             cues: Vec::with_capacity(128),
             quads: Vec::new(),
             play_lab: Label { text: String::with_capacity(32), x: 0.0, y: 0.0, px: 0.02, align: Align::Centre, colour: gui::TEXT, scale: 1.0 },
@@ -1147,6 +1149,7 @@ impl App {
             }
             let head = Vec3 { x: input.head[0], y: input.head[1], z: input.head[2] };
             self.fe.set_music_beat(self.preview_beat(input));
+            self.menu_rotation = input.head_rot;
             self.fe.update(input.t, head, input.yaw, &mi, &mut self.cmds);
         }
         self.run_commands(host, input.head);
@@ -1869,7 +1872,7 @@ impl App {
 
     fn replay_denied(&mut self) {
         self.fe.replay_finished(&mut self.cmds);
-        self.cmds.push(Command::Feedback { hand: None, kind: Feedback::Denied });
+        self.cmds.push(Command::Feedback { hand: None, kind: Feedback::Denied, source: None });
     }
 
     /// Waiting for a song: a slow ring of eight cubes 3 m ahead at eye
@@ -2277,7 +2280,7 @@ impl App {
             }
             Command::ClearPlayer(n) => {
                 if !host.saves_allowed(n) {
-                    self.cmds.push(Command::Feedback { hand: None, kind: Feedback::Denied });
+                    self.cmds.push(Command::Feedback { hand: None, kind: Feedback::Denied, source: None });
                     return;
                 }
                 log::info!("player {} cleared", n + 1);
@@ -2337,16 +2340,19 @@ impl App {
                     self.recentre = true;
                 }
             }
-            Command::Feedback { hand, kind } => {
+            Command::Feedback { hand, kind, source } => {
                 let (sfx, amp, ms) = match kind {
                     Feedback::Hover => (Sfx::UiMove, 0.15, 5),
                     Feedback::Select => (Sfx::UiSelect, 0.45, 15),
                     Feedback::Denied => (Sfx::Miss, 0.3, 30),
                 };
-                let pan = match hand {
-                    Some(Hand::Left) => -0.4,
-                    Some(Hand::Right) => 0.4,
-                    None => 0.0,
+                let pan = match source {
+                    Some(pos) => game::Listener::new(head, self.menu_rotation).pan(pos).clamp(-0.75, 0.75),
+                    None => match hand {
+                        Some(Hand::Left) => -0.4,
+                        Some(Hand::Right) => 0.4,
+                        None => 0.0,
+                    },
                 };
                 self.cues.push(Cue::Sfx(SfxCmd { sfx, pan, gain: 0.5, variant: 0 }));
                 if let Some(h) = hand {
@@ -3794,6 +3800,21 @@ mod tests {
         let perfect = rig.host.cues.iter().filter(|c| matches!(c, Cue::Sfx(s) if s.sfx == Sfx::HitPerfect)).count();
         assert!(rig.host.cues.iter().all(|c| !matches!(c, Cue::Sfx(s) if s.sfx == Sfx::HitPerfect && Sfx::tuned_hz(s.variant) < 400.0)), "hits ring in the song's key");
         assert!(perfect > 5, "{perfect} perfect hits");
+    }
+
+    #[test]
+    fn menu_sounds_follow_the_button_while_the_right_hand_selects() {
+        for side in [-1.0, 1.0] {
+            let mut rig = Rig::new();
+            rig.head_rot = math::quat_look([side, 0.0, 0.0]);
+            rig.host.cues.clear();
+            rig.press(pulsefire_game::Act::Settings);
+            for kind in [Sfx::UiMove, Sfx::UiSelect] {
+                assert!(rig.host.cues.iter().any(|c| matches!(c,
+                    Cue::Sfx(s) if s.sfx == kind && s.pan * side == -0.75)));
+            }
+            assert!(rig.host.cues.iter().any(|c| matches!(c, Cue::Haptic { hand: 1, ms: 15, .. })));
+        }
     }
 
     #[test]

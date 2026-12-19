@@ -104,7 +104,7 @@ impl FrontEnd {
 
     pub(super) fn start_hold(&mut self, act: Act, trigger: Option<usize>, cmds: &mut Vec<Command>) {
         self.hold = Some((act, self.t, trigger));
-        cmds.push(Command::Feedback { hand: trigger.map(hand_of), kind: Feedback::Select });
+        cmds.push(Command::Feedback { hand: trigger.map(hand_of), kind: Feedback::Select, source: self.button_source(self.focus) });
     }
 
     /// Goes through once held long enough; letting go or leaving the button
@@ -121,7 +121,7 @@ impl FrontEnd {
             self.hold = None;
             // The button goes with the slot: no stale hover or focus.
             self.focus = None;
-            self.activate(act, trigger.map(hand_of), cmds);
+            self.activate(act, trigger.map(hand_of), on, cmds);
         }
     }
 
