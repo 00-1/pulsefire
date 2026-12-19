@@ -2,6 +2,7 @@
 
 [First session](OWNER_HEADSET_PASS.md) · [Full A–F procedures](headset-reference.md). Add open questions here with the step ID and code to revisit. Remove them once answered.
 
+- [ ] **D19 · Overdrive across drops** (`EndlessCarry` in `quest/src/app.rs`). In ENDLESS, press A or X just before a drop ends. The gold rim and ×16 should go on into the next drop and run out there. Is that clear, or does it look like a second Overdrive you did not ask for?
 - [ ] **C · Swoops** (`quest/src/game/swoop.rs`). In drops, targets now curve in from one side, changing sides every bar. Does that make drops more exciting, or does it make you aim at the wrong place first? Is it still comfortable on Expert? `ARC_DEG` sets how wide, `SHARE` how long.
 - [ ] **F1 · The master** (`CLIP_KNEE` in `audio/src/mixer.rs`). Play the last drop of Parallax Engine and Tin Carousel at full volume. Are the kicks clean and punchy, or do the loudest ones crackle? Do your hits sound the same on a kick as between kicks? If peaks crackle, lower the knee to 0.7.
 - [ ] **C19 · Heartbeat under fire** (`mix_pulse` in `quest/src/haptics.rs`). Let the life fall under 20% and keep shooting on the beat. Can you still feel the heartbeat next to your shots, or do the two blur into one? If they blur, turn up HEARTBEAT in the LAB or leave the pulse out under a shot. Does a shot feel any later than it sounds?

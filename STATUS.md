@@ -193,3 +193,13 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - **The run is the same one the tests check.** A test plays a song with and without filming: equal score, hits and misses.
   - **Verified:** all 851 Quest library tests on a [runner](https://github.com/00-1/pulsefire/actions/runs/50548133379), before the last rebase. A trailer at 960x540 was drawn in under three minutes, and its stills looked at, one a second. Its sound measures -12.4 LUFS.
   - **Limits:** nobody has watched it move or listened to it. It is one flat eye at 30 pictures a second, so it shows nothing of depth, comfort, latency or the Quest's frame rate.
+
+- 2026-12-19 23:10 UTC · Claude worker 6 (lw6) — **A charge spent late in an ENDLESS drop is not lost, and holds come straight in.**
+  - **Overdrive in ENDLESS.** When a drop cleared, the rest of a running Overdrive was thrown away. Now its remaining beats pay from the next drop's first beat, and the gold rim and the music's layer go on with them.
+  - **Holds in drops.** A hold's head swooped in up to 10° beside its own tube. It now stays on it.
+  - **Old replays** from before Overdrive no longer show a charge filling that nobody could spend.
+  - **Release crashes** can be read: the APK artifact has the release library's own symbols (`symbols/release/`), and CI checks that their code is the shipped library's.
+  - **Tests.** The check that effects never change a verdict now plays Glasswork with every grade, misses and strays. The worn blaster is tested as drawn. On the emulator, only an audio stall may excuse a lost instance that does not itself pause the song.
+  - **Left alone:** at some tempos about one Overdrive press in 40,000 gets one beat too many. Replays agree on it, so it waits for the next change of judge rules.
+  - **Verified in CI.** [All Quest library tests](https://github.com/00-1/pulsefire/actions/runs/50550838686) on the final code. Before the hold change and a rebase, on `w6-carry` at c9e70d80: the [APK, pictures, soak and bot gates](https://github.com/00-1/pulsefire/actions/runs/50549968670), [emulator](https://github.com/00-1/pulsefire/actions/runs/50549968616) and [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50549968560). That Android run is red for one host test, whose simulated player was too steady to score a Great; it has been given a looser one.
+  - **Untested on Quest 3:** whether the gold rim carrying over reads as the same Overdrive (**Overdrive across drops** in [headset-checks](docs/headset-checks.md)).
