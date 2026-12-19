@@ -91,8 +91,10 @@ impl Quality {
         self.step
     }
 
-    /// One drawn frame of a running song. Returns the new step when it sheds.
-    pub fn frame(&mut self, display_ns: i64, period_ns: i64) -> Option<u8> {
+    /// One drawn frame of a running song, after one that kept the game busy
+    /// for `busy_ns` without waiting for the GPU. Returns the new step when it
+    /// sheds.
+    pub fn frame(&mut self, display_ns: i64, period_ns: i64, busy_ns: i64) -> Option<u8> {
         if period_ns != self.period_ns {
             if period_ns > self.period_ns {
                 // Longer frames: what was too much may fit now.
@@ -110,7 +112,8 @@ impl Quality {
             return None;
         }
         self.run_ns += dt;
-        self.missed += u32::from(dt * 2 > period_ns * 3);
+        // A smaller picture would not have saved a frame the game held up.
+        self.missed += u32::from(dt * 2 > period_ns * 3 && busy_ns * 10 <= period_ns * 9);
         if self.run_ns < SECOND_NS {
             return None;
         }
@@ -140,6 +143,7 @@ impl Quality {
     /// Not a running song: the next interval spans something else.
     pub fn gap(&mut self) {
         self.last_ns = None;
+        self.unsettle();
     }
 
     /// A song starts. Returns the new step when one is given back.
@@ -229,7 +233,7 @@ mod tests {
             while self.t < end {
                 let gpu = (self.cost[self.q.step() as usize] * 1e6) as i64;
                 self.t += self.period * (1 + i64::from(gpu > self.period));
-                shed.extend(self.q.frame(self.t, self.period));
+                shed.extend(self.q.frame(self.t, self.period, 2_000_000));
                 self.q.gpu(gpu);
             }
             self.q.gap();
@@ -243,9 +247,9 @@ mod tests {
         assert_eq!(rig.play(12.0), [1, 2, 3]);
         assert_eq!(rig.play(120.0), [], "it fits now");
         // One step takes two bad seconds after a second to settle.
+        assert_eq!(Rig::new([14.0; 5]).play(2.8), []);
         let mut rig = Rig::new([14.0; 5]);
-        assert_eq!(rig.play(2.8), []);
-        assert_eq!(rig.play(0.8), [1]);
+        assert_eq!(rig.play(3.6), [1]);
         assert_eq!(rig.play(60.0), [2, 3, 4], "and never past the last");
     }
 
@@ -256,13 +260,21 @@ mod tests {
         let mut t = 0;
         for i in 0..2000 {
             t += HZ90 * if i % 4 == 0 { 2 } else { 1 };
-            assert_eq!(q.frame(t, HZ90), None);
+            assert_eq!(q.frame(t, HZ90, 2_000_000), None);
             q.gpu(5_000_000);
+        }
+        // Not even a busy GPU is to blame for frames the game held up.
+        let mut q = Quality::default();
+        for i in 0..2000 {
+            let late = i % 4 == 0;
+            t += HZ90 * if late { 2 } else { 1 };
+            assert_eq!(q.frame(t, HZ90, if late { 15_000_000 } else { 2_000_000 }), None);
+            q.gpu(10_000_000);
         }
         // No GPU timer at all: nothing to go by.
         let mut q = Quality::default();
         for i in 0..2000 {
-            assert_eq!(q.frame(i * 2 * HZ90, HZ90), None);
+            assert_eq!(q.frame(i * 2 * HZ90, HZ90, 0), None);
         }
         // A full GPU that still makes every frame.
         let mut rig = Rig::new([10.8; 5]);
@@ -281,6 +293,12 @@ mod tests {
             rig.t += 10 * SECOND_NS;
         }
         assert_eq!(rig.q.step(), 0);
+        // Nor one bad second on each side of a pause.
+        let mut rig = Rig::new([14.0; 5]);
+        for _ in 0..10 {
+            assert_eq!(rig.play(2.3), []);
+            rig.t += 10 * SECOND_NS;
+        }
     }
 
     #[test]

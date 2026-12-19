@@ -85,6 +85,7 @@ struct GapPoll {
     held: [bool; 2],
     releases: [Option<i64>; 2],
     shots: std::ops::Range<usize>,
+    confirm: Option<i64>,
 }
 
 /// A start or resume whose audio never anchors (stalled stream, frozen
@@ -1385,6 +1386,7 @@ impl App {
                         held: input.held,
                         releases: input.releases,
                         shots: start..r.gap.shots.len(),
+                        confirm: input.confirm.filter(|_| r.end_t.is_none()),
                     });
                 }
                 if r.gap.last_drawn.is_some() && r.end_t.is_none() {
@@ -1400,7 +1402,8 @@ impl App {
                 // the viewer's trigger calibration. Play::watch keeps each
                 // edge's own timestamp and the recording's order.
                 let now = if r.watch.is_some() { display } else { presented - input_off };
-                let polls = pass::Polls { input, head, armed, input_off, visual_off };
+                let confirm = input.confirm.filter(|_| r.end_t.is_none());
+                let polls = pass::Polls { input, head, armed, input_off, visual_off, confirm };
                 if let Some(l) = &mut r.section {
                     // The deck wrapped back to the count-in: a fresh pass starts.
                     if now < r.last_frame - (l.loop_end - l.loop_start) / 2 {
@@ -1443,10 +1446,6 @@ impl App {
                 if let Some(w) = &mut r.watch {
                     r.play.watch(&w.inputs, &mut w.next, now, input.t, &mut self.cues);
                 } else {
-                    // At the judge's frame, after every shot up to it.
-                    if r.end_t.is_none() && input.confirm.is_some_and(|ns| ns > armed) {
-                        r.play.press_overdrive(now);
-                    }
                     polls.judge(&mut r.play, &r.gap, anc, pass::Pass::Current(r.section.as_ref()), &mut self.cues);
                     r.gap.polls.clear();
                     r.gap.shots.clear();
@@ -2829,6 +2828,7 @@ mod tests {
     mod bosses;
     mod effects;
     mod beats;
+    mod spending;
     mod splits;
     mod timing;
     mod watch_clock;
@@ -2994,6 +2994,8 @@ mod tests {
         head_rot: math::Quat,
         /// Withhold the audio anchor (simulated timestamp gap).
         no_clock: bool,
+        /// How long after its frame a picture is seen.
+        ahead_ns: i64,
         /// Hands with a usable pose (a dead controller has none).
         tracked: [bool; 2],
         inferred: [bool; 2],
@@ -3025,6 +3027,7 @@ mod tests {
                 hand_pos: [0.2, 1.3, -0.3],
                 head_rot: math::QUAT_ID,
                 no_clock: false,
+                ahead_ns: 0,
                 tracked: [true; 2],
                 inferred: [false; 2],
             }
@@ -3047,7 +3050,7 @@ mod tests {
             let input = Input {
                 t: self.t_ns as f64 / 1e9,
                 now_ns: self.t_ns,
-                display_ns: self.t_ns,
+                display_ns: self.t_ns + self.ahead_ns,
                 frame_ns: 533 * NS_PER_FRAME,
                 head: self.dodge(),
                 head_rot: self.head_rot,

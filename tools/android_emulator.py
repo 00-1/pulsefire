@@ -2,6 +2,7 @@
 """Plays the real APK on a booted Android emulator and checks what it does.
 
     tools/android_emulator.py APK OUTDIR
+    tools/android_emulator.py --release APK OUTDIR
     tools/android_emulator.py --self-test
 
 The APK is an x86_64 build that also carries `tools/stub_xr`, a scripted
@@ -9,6 +10,9 @@ OpenXR runtime. So the game's NativeActivity, JNI calls, AAudio stream, saves,
 lifecycle and Quest extensions run as shipped, on Android's own loader,
 linker and Vulkan. It cannot show speed, picture quality on a Quest, tracking,
 sound or feel: the GPU is software and the headset is a script.
+
+`--release` plays a shorter session on the APK a player would get. Run it
+after the other: it installs over the debug build and a save made there.
 
 Pictures (`*.png`), the log and `stats.json` go to OUTDIR. About two minutes.
 """
@@ -410,7 +414,69 @@ def after_stall(log, headset, start):
         resume(log, headset, "audio stall")
 
 
-def main(apk, out):
+def begin_session(log):
+    """From the launch to a title that can be aimed at."""
+    log.wait(r"runtime Pulsefire stub", "the loader opened the runtime", 20, must=True)
+    headset = Headset()
+    log.wait(r"session READY -> SYNCHRONIZED", "session begun", 30, must=True)
+    log.wait(r"-> FOCUSED", "session in focus after its first frame", 30, must=True)
+    return headset
+
+
+def play_release(apk, out, log):
+    """What only the release build can get wrong: it may not be debugged,
+    must ignore the fault switch, and has to keep a debug build's save."""
+    print("\n-- the release build over the debug one")
+    shell(f"am force-stop {PKG}")
+    write_profile()
+    need("Success" in adb("install", "-r", apk, timeout=180), "installed over the debug build")
+    need("not debuggable" in shell(f"run-as {PKG} id"), "not debuggable")
+    # The debug build loses its session in the first song with this set.
+    shell("setprop debug.pulsefire.fail session-lost", check=True)
+    log.mark()
+    start = log.at
+    launch()
+    headset = begin_session(log)
+    log.wait(r"profile /data/\S+/files/profile.txt: Loaded", "the debug build's save read")
+    log.wait(r"AAudio: rate 48000 ch 2", "AAudio stream open")
+    log.wait(r"recentred: yaw", "recentred on the player", must=True)
+    time.sleep(1)
+    headset.picture(out, "release-1-title")
+
+    print("\n-- a song")
+    headset.press(f"{RIGHT}/a/click", 500)
+    log.wait(r"screen SongSelect", "songs", must=True)
+    log.mark()
+    song = log.at
+    headset.press(f"{RIGHT}/a/click", 500)
+    log.wait(r"run start kind=song", "song started", must=True)
+    shoot(headset, 6)
+    headset.picture(out, "release-2-song")
+    pid = shell(f"pidof {PKG}")
+    need(pid in tracks(mixer(out, "audio_flinger.txt"), active_only=True), "the game's track is active")
+    after_stall(log, headset, song)
+    need("injected" not in log.text(start), "the fault switch does nothing")
+
+    print("\n-- paused, and closed by the system")
+    log.mark()
+    headset.press(f"{LEFT}/menu/click", 500)
+    log.wait(r"run pause", "menu button: run paused")
+    resume(log, headset, "menu button")
+    s = headset.stats()
+    (out / "stats.json").write_text(json.dumps(s, indent=2))
+    need(not s["misuse"], "every OpenXR call allowed by the specification")
+    log.mark()
+    if close_task(headset):
+        check_exit(log, out)
+    open_again(log, "opened again").picture(out, "release-3-again")
+    # As root: run-as is closed for this build.
+    saved = shell(f"cat /data/data/{PKG}/files/profile.txt")
+    (out / "profile.txt").write_text(saved)
+    need(re.search(r"^best ember-relay normal 0+ 900 8000 B", saved, re.M), "the save is still there")
+
+
+def main(apk, out, play):
+    """Plays `play` with the log followed and a limit on its time."""
     out.mkdir(parents=True, exist_ok=True)
     signal.signal(signal.SIGALRM, too_long)
     signal.alarm(LIMIT)
@@ -420,188 +486,200 @@ def main(apk, out):
     adb("logcat", "-c")
     log = Log(out / "logcat.txt")
     try:
-        need("Success" in adb("install", "-r", apk, timeout=180), "installed")
-        (out / "vulkan.json").write_text(shell("cmd gpu vkjson"))
-
-        print("\n-- no OpenXR runtime on the device")
-        log.mark()
-        launch()
-        log.wait(r"fatal: .*runtime", "says that there is no runtime")
-        log.wait(r"pulsefire exited", "leaves")
-        shell(f"am force-stop {PKG}")
-
-        print("\n-- launch")
-        install_runtime()
-        write_profile()
-        log.mark()
-        launch()
-        log.wait(r"runtime Pulsefire stub", "the loader opened the runtime", 20, must=True)
-        headset = Headset()
-        log.wait(r"session READY -> SYNCHRONIZED", "session begun", 30, must=True)
-        log.wait(r"-> FOCUSED", "session in focus after its first frame", 30, must=True)
-        log.wait(r"blend mode OPAQUE of", "opaque chosen over passthrough")
-        log.wait(r"profile /data/\S+/files/profile.txt: Loaded", "profile read from the app's own files")
-        log.wait(r"AAudio: rate 48000 ch 2", "AAudio stream open")
-        log.wait(r"audio route: device \d+ type \d+ -> ", "audio route found through JNI")
-        log.wait(r"display refresh rate now 90 Hz", "90 Hz asked for and given")
-        log.wait(r"thread \d+ renderer main: SUCCESS", "thread roles set")
-        log.wait(r"haptic pcm rate L 2000 R 2000 Hz", "haptic rate of the controllers")
-        log.wait(r"recentred: yaw", "recentred on the player")
-        time.sleep(1)
-        headset.picture(out, "1-title")
-
-        print("\n-- a song")
-        headset.press(f"{RIGHT}/a/click")
-        time.sleep(1.5)
-        headset.picture(out, "2-songs")
-        log.mark()
-        song = log.at
-        headset.press(f"{RIGHT}/a/click")
-        log.wait(r"run start kind=song", "song started", must=True)
-        shoot(headset, 8)
-        headset.picture(out, "3-song")
-        s = headset.stats()
-        need(s["counts"].get("pulls", 0) >= 10, f"trigger pulls read ({s['counts'].get('pulls')})")
-        need(s["counts"].get("pcm", 0) + s["counts"].get("buzzes", 0) > 0, "shots felt")
-        playing = mixer(out, "audio_flinger.txt")
-        need(shell(f"pidof {PKG}") in tracks(playing, active_only=True), "the game's track is active")
-
-        print("\n-- interruptions")
-        after_stall(log, headset, song)
-        log.mark()
-        headset.press(f"{LEFT}/menu/click")
-        log.wait(r"run pause", "menu button: run paused")
-        time.sleep(0.5)
-        headset.picture(out, "4-paused")
-        resume(log, headset, "menu button")
-
-        log.mark()
-        headset.say("menu open")
-        log.wait(r"run pause", "system menu: run paused")
-        headset.say("menu close")
-        resume(log, headset, "system menu")
-
-        log.mark()
-        headset.say("worn 0")
-        log.wait(r"run pause", "headset off: run paused")
-        headset.say("worn 1")
-        resume(log, headset, "headset off")
-
-        log.mark()
-        headset.say("head off")
-        log.wait(r"run pause", "cameras covered: run paused")
-        headset.say("head on")
-        resume(log, headset, "cameras covered")
-
-        log.mark()
-        # Only a hand that fired in the last 15 s pauses the run. The shots
-        # above are nearly that old by now. Held for longer than the software
-        # GPU takes to draw a frame, or the press falls between two of them.
-        headset.press(f"{RIGHT}/trigger/value", 700)
-        time.sleep(0.3)
-        headset.say("right off")
-        log.wait(r"run pause", "controller lost: run paused")
-        headset.say("right on")
-        resume(log, headset, "controller lost")
-
-        log.mark()
-        shell("input keyevent BACK")
-        pid = shell(f"pidof {PKG}")
-        time.sleep(1)
-        need(pid and "pulsefire exited" not in log.text(log.at), "Android's back key does not end the game")
-
-        log.mark()
-        shell("input keyevent HOME")
-        headset.say("stop")
-        log.wait(r"-> IDLE", "Home: session ended")
-        log.wait(r"run pause", "Home: run paused")
-        time.sleep(2)
-        need(shell(f"pidof {PKG}") == pid, "Home: still in memory")
-        log.wait(r"audio closed while the session is stopped", "Home: audio stream closed")
-        need(pid not in tracks(mixer(out, "audio_home.txt")), "Home: no audio track of the game's left")
-        log.mark()
-        returning = log.at  # resume() marks again before pressing A.
-        launch()
-        headset.say("ready")
-        log.wait(r"-> FOCUSED", "back from Home: in focus")
-        log.wait(headset_log.RE["reopen"], "back from Home: reopen worker finished")
-        resume(log, headset, "Home")
-        resumed = mixer(out, "audio_resumed.txt")
-        errors = return_errors(log.text(returning).splitlines(), resumed, pid)
-        need(not errors, "back from Home: " + ("; ".join(errors) or "48 kHz stereo track active after RESUME"))
-
-        log.mark()
-        headset.say("head 0.5 1.6 0.2 40 0")
-        headset.say("recentre")
-        log.wait(r"reference space LOCAL changes", "recentred by the system")
-
-        print("\n-- to the results")
-        # Nobody shoots: the life bar runs out. The arena stays put under a
-        # run and turns to the player once it is over.
-        ended = log.wait(r"run end cleared=\d", "run ended", 90)
-        m = log.wait(r"recentred: yaw (-?[\d.]+) deg", "the arena moves after the run")
-        need(m and ended and ended.start() < m.start(), "the arena stays put during the run")
-        need(m and abs(float(m[1]) - 40) < 2, "the arena faces the player again")
-        log.wait(r"profile saved", "profile saved")
-        time.sleep(2)
-        headset.picture(out, "5-results")
-        saved = shell(f"run-as {PKG} cat files/profile.txt")
-        (out / "profile.txt").write_text(saved)
-        need(re.search(r"^best glasswork normal ", saved, re.M), "the run is in the profile")
-
-        s = headset.stats()
-        (out / "stats.json").write_text(json.dumps(s, indent=2))
-        print(json.dumps(s))
-        need(not s["misuse"], "every OpenXR call allowed by the specification")
-
-        print("\n-- closed by the system, and opened again")
-        log.mark()
-        if close_task(headset):
-            check_exit(log, out)
-        log.mark()
-        launch()
-        log.wait(r"-> FOCUSED", "opened again: in focus", 60)
-        log.wait(r"profile /data/\S+/files/profile.txt: Loaded", "opened again: profile read")
-        time.sleep(1)
-        headset = Headset()
-        headset.picture(out, "6-again")
-
-        # A runtime that never ends the session must not hang the app.
-        headset.say("deaf")
-        log.mark()
-        if close_task(headset):
-            check_exit(log, out, silent=True)
-        try:
-            for fault in ("audio-open", "audio-close"):
-                audio_stall(log, out, fault)
-            session_lost(log, out)
-            runtime_gone(log, out)
-        finally:
-            shell("setprop debug.pulsefire.fail off", check=True)
-            shell(f"am force-stop {PKG}")
+        play(apk, out, log)
     except (Stop, OSError, subprocess.TimeoutExpired) as e:
         need(False, f"played to the end: {e!r}")
         dump_stacks(out / "stuck.txt", activities=True)
     finally:
         signal.alarm(0)
+        shell("setprop debug.pulsefire.fail off")
+        shell(f"am force-stop {PKG}")
         time.sleep(0.5)
         log.proc.terminate()
-        text = log.text()
-        bad = [l for l in text.splitlines() if CRASH.search(l)]
-        need(not bad, "no crash, panic, ANR or misuse in the log")
-        print("\n".join(bad[:60]))
-        print("\n-- the game's log")
-        for l in text.splitlines():
-            if re.search(r" (pulsefire|stubxr|AndroidRuntime|libc|DEBUG) *:|OpenXR-Loader: Error", l) and "spurious JVM" not in l:
-                print(l[:260])
+        report(log)
     print("\n" + (f"{len(failures)} FAILED: " + "; ".join(failures) if failures else "all passed"))
     sys.exit(bool(failures))
+
+
+def report(log):
+    text = log.text()
+    bad = [l for l in text.splitlines() if CRASH.search(l)]
+    need(not bad, "no crash, panic, ANR or misuse in the log")
+    print("\n".join(bad[:60]))
+    print("\n-- the game's log")
+    for l in text.splitlines():
+        if re.search(r" (pulsefire|stubxr|AndroidRuntime|libc|DEBUG) *:|OpenXR-Loader: Error", l) and "spurious JVM" not in l:
+            print(l[:260])
+
+
+def play_debug(apk, out, log):
+    """Everything, on the build with the fault switch."""
+    need("Success" in adb("install", "-r", apk, timeout=180), "installed")
+    (out / "vulkan.json").write_text(shell("cmd gpu vkjson"))
+
+    print("\n-- no OpenXR runtime on the device")
+    log.mark()
+    launch()
+    log.wait(r"fatal: .*runtime", "says that there is no runtime")
+    log.wait(r"pulsefire exited", "leaves")
+    shell(f"am force-stop {PKG}")
+
+    print("\n-- launch")
+    install_runtime()
+    write_profile()
+    log.mark()
+    launch()
+    headset = begin_session(log)
+    log.wait(r"blend mode OPAQUE of", "opaque chosen over passthrough")
+    log.wait(r"profile /data/\S+/files/profile.txt: Loaded", "profile read from the app's own files")
+    log.wait(r"AAudio: rate 48000 ch 2", "AAudio stream open")
+    log.wait(r"audio route: device \d+ type \d+ -> ", "audio route found through JNI")
+    log.wait(r"display refresh rate now 90 Hz", "90 Hz asked for and given")
+    log.wait(r"thread \d+ renderer main: SUCCESS", "thread roles set")
+    log.wait(r"haptic pcm rate L 2000 R 2000 Hz", "haptic rate of the controllers")
+    log.wait(r"recentred: yaw", "recentred on the player")
+    time.sleep(1)
+    headset.picture(out, "1-title")
+
+    print("\n-- a song")
+    headset.press(f"{RIGHT}/a/click")
+    time.sleep(1.5)
+    headset.picture(out, "2-songs")
+    log.mark()
+    song = log.at
+    headset.press(f"{RIGHT}/a/click")
+    log.wait(r"run start kind=song", "song started", must=True)
+    shoot(headset, 8)
+    headset.picture(out, "3-song")
+    s = headset.stats()
+    need(s["counts"].get("pulls", 0) >= 10, f"trigger pulls read ({s['counts'].get('pulls')})")
+    need(s["counts"].get("pcm", 0) + s["counts"].get("buzzes", 0) > 0, "shots felt")
+    playing = mixer(out, "audio_flinger.txt")
+    need(shell(f"pidof {PKG}") in tracks(playing, active_only=True), "the game's track is active")
+
+    print("\n-- interruptions")
+    after_stall(log, headset, song)
+    log.mark()
+    headset.press(f"{LEFT}/menu/click")
+    log.wait(r"run pause", "menu button: run paused")
+    time.sleep(0.5)
+    headset.picture(out, "4-paused")
+    resume(log, headset, "menu button")
+
+    log.mark()
+    headset.say("menu open")
+    log.wait(r"run pause", "system menu: run paused")
+    headset.say("menu close")
+    resume(log, headset, "system menu")
+
+    log.mark()
+    headset.say("worn 0")
+    log.wait(r"run pause", "headset off: run paused")
+    headset.say("worn 1")
+    resume(log, headset, "headset off")
+
+    log.mark()
+    headset.say("head off")
+    log.wait(r"run pause", "cameras covered: run paused")
+    headset.say("head on")
+    resume(log, headset, "cameras covered")
+
+    log.mark()
+    # Only a hand that fired in the last 15 s pauses the run. The shots
+    # above are nearly that old by now. Held for longer than the software
+    # GPU takes to draw a frame, or the press falls between two of them.
+    headset.press(f"{RIGHT}/trigger/value", 700)
+    time.sleep(0.3)
+    headset.say("right off")
+    log.wait(r"run pause", "controller lost: run paused")
+    headset.say("right on")
+    resume(log, headset, "controller lost")
+
+    log.mark()
+    shell("input keyevent BACK")
+    pid = shell(f"pidof {PKG}")
+    time.sleep(1)
+    need(pid and "pulsefire exited" not in log.text(log.at), "Android's back key does not end the game")
+
+    log.mark()
+    shell("input keyevent HOME")
+    headset.say("stop")
+    log.wait(r"-> IDLE", "Home: session ended")
+    log.wait(r"run pause", "Home: run paused")
+    time.sleep(2)
+    need(shell(f"pidof {PKG}") == pid, "Home: still in memory")
+    log.wait(r"audio closed while the session is stopped", "Home: audio stream closed")
+    need(pid not in tracks(mixer(out, "audio_home.txt")), "Home: no audio track of the game's left")
+    log.mark()
+    returning = log.at  # resume() marks again before pressing A.
+    launch()
+    headset.say("ready")
+    log.wait(r"-> FOCUSED", "back from Home: in focus")
+    log.wait(headset_log.RE["reopen"], "back from Home: reopen worker finished")
+    resume(log, headset, "Home")
+    resumed = mixer(out, "audio_resumed.txt")
+    errors = return_errors(log.text(returning).splitlines(), resumed, pid)
+    need(not errors, "back from Home: " + ("; ".join(errors) or "48 kHz stereo track active after RESUME"))
+
+    log.mark()
+    headset.say("head 0.5 1.6 0.2 40 0")
+    headset.say("recentre")
+    log.wait(r"reference space LOCAL changes", "recentred by the system")
+
+    print("\n-- to the results")
+    # Nobody shoots: the life bar runs out. The arena stays put under a
+    # run and turns to the player once it is over.
+    ended = log.wait(r"run end cleared=\d", "run ended", 90)
+    m = log.wait(r"recentred: yaw (-?[\d.]+) deg", "the arena moves after the run")
+    need(m and ended and ended.start() < m.start(), "the arena stays put during the run")
+    need(m and abs(float(m[1]) - 40) < 2, "the arena faces the player again")
+    log.wait(r"profile saved", "profile saved")
+    time.sleep(2)
+    headset.picture(out, "5-results")
+    saved = shell(f"run-as {PKG} cat files/profile.txt")
+    (out / "profile.txt").write_text(saved)
+    need(re.search(r"^best glasswork normal ", saved, re.M), "the run is in the profile")
+
+    s = headset.stats()
+    (out / "stats.json").write_text(json.dumps(s, indent=2))
+    print(json.dumps(s))
+    need(not s["misuse"], "every OpenXR call allowed by the specification")
+
+    print("\n-- closed by the system, and opened again")
+    log.mark()
+    if close_task(headset):
+        check_exit(log, out)
+    log.mark()
+    launch()
+    log.wait(r"-> FOCUSED", "opened again: in focus", 60)
+    log.wait(r"profile /data/\S+/files/profile.txt: Loaded", "opened again: profile read")
+    time.sleep(1)
+    headset = Headset()
+    headset.picture(out, "6-again")
+
+    # A runtime that never ends the session must not hang the app.
+    headset.say("deaf")
+    log.mark()
+    if close_task(headset):
+        check_exit(log, out, silent=True)
+    try:
+        for fault in ("audio-open", "audio-close"):
+            audio_stall(log, out, fault)
+        session_lost(log, out)
+        runtime_gone(log, out)
+    finally:
+        shell("setprop debug.pulsefire.fail off", check=True)
+        shell(f"am force-stop {PKG}")
 
 
 if __name__ == "__main__":
     if sys.argv[1:] == ["--self-test"]:
         self_test()
         sys.exit()
-    if len(sys.argv) != 3:
+    args = sys.argv[1:]
+    play = play_debug
+    if args[:1] == ["--release"]:
+        args, play = args[1:], play_release
+    if len(args) != 2:
         sys.exit(__doc__)
-    main(sys.argv[1], pathlib.Path(sys.argv[2]))
+    main(args[0], pathlib.Path(args[1]), play)
