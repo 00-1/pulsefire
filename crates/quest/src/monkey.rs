@@ -28,6 +28,14 @@ const S: usize = 90;
 const RATE: i64 = 48_000;
 const FRAME_NS: i64 = 11_111_111;
 
+/// Formats first: the line may name the monkey's own state.
+macro_rules! note {
+    ($m:expr, $($what:tt)+) => {{
+        let line = format!($($what)+);
+        $m.note(&line);
+    }};
+}
+
 struct Rng(u64);
 
 impl Rng {
@@ -172,7 +180,7 @@ impl Monkey {
         self.d.app.fe.set_players(self.last, slots);
     }
 
-    fn note(&mut self, what: impl std::fmt::Display) {
+    fn note(&mut self, what: &str) {
         let line = format!("{:9.2} s {:?}: {what}", self.d.t_ns as f64 / 1e9, self.d.screen());
         if self.log.len() == 40 {
             self.log.pop_front();
@@ -278,19 +286,19 @@ impl Monkey {
                 }
                 let i = self.rng.below(n);
                 let act = self.d.app.fe.layout().buttons[i].act;
-                self.note(format_args!("press {act:?}"));
+                note!(self, "press {act:?}");
                 self.press(h, i);
             }
             45..=54 => self.spray(),
             55..=59 => {
                 let f = Frame { back: self.rng.one_in(3), confirm: self.rng.one_in(2), menu: self.rng.one_in(3), ..Frame::default() };
-                self.note(format_args!("back {} confirm {} menu {}", f.back, f.confirm, f.menu));
+                note!(self, "back {} confirm {} menu {}", f.back, f.confirm, f.menu);
                 self.step(f);
             }
             60..=64 => {
                 let stick = [self.rng.unit(), self.rng.unit()].map(|v| v.signum());
                 let n = 1 + self.rng.below(60);
-                self.note(format_args!("stick {stick:?} for {n}"));
+                note!(self, "stick {stick:?} for {n}");
                 for _ in 0..n {
                     self.step(Frame { stick, confirm_held: stick[0] > 0.0, held: [stick[1] > 0.0; 2], ..Frame::default() });
                 }
@@ -298,7 +306,7 @@ impl Monkey {
             65..=72 => self.bot(),
             73..=77 => {
                 let n = self.rng.below(6 * S);
-                self.note(format_args!("wait {n}"));
+                note!(self, "wait {n}");
                 for _ in 0..n {
                     self.step(Frame::default());
                 }
@@ -309,7 +317,7 @@ impl Monkey {
             }
             81..=83 => {
                 let secs = self.rng.below(20) as i64;
-                self.note(format_args!("away {secs} s"));
+                note!(self, "away {secs} s");
                 self.app(|a, host| a.suspend(host));
                 self.d.t_ns += secs * 1_000_000_000;
                 self.d.host.day += u32::from(self.rng.one_in(3));
@@ -317,31 +325,31 @@ impl Monkey {
             }
             84..=86 => {
                 self.asleep[h] = !self.asleep[h];
-                self.note(format_args!("hand {h} asleep {}", self.asleep[h]));
+                note!(self, "hand {h} asleep {}", self.asleep[h]);
             }
             87..=88 => {
                 self.head_lost = !self.head_lost;
-                self.note(format_args!("head lost {}", self.head_lost));
+                note!(self, "head lost {}", self.head_lost);
             }
             89..=91 => {
                 self.no_clock = !self.no_clock;
                 self.epoch += u32::from(!self.no_clock && self.rng.one_in(2));
-                self.note(format_args!("no clock {}, epoch {}", self.no_clock, self.epoch));
+                note!(self, "no clock {}, epoch {}", self.no_clock, self.epoch);
             }
             92..=93 => {
                 let off = self.rng.one_in(2);
-                self.note(format_args!("audio off {off}"));
+                note!(self, "audio off {off}");
                 self.d.app.set_audio_off(off);
             }
             94..=95 => {
                 let route = AudioRoute::ALL.get(self.rng.below(6)).copied();
-                self.note(format_args!("route {route:?}"));
+                note!(self, "route {route:?}");
                 self.app(|a, host| a.set_audio_route(route, host));
             }
             96..=97 => {
                 self.head = [self.rng.unit(), 1.4 + 0.4 * self.rng.unit(), self.rng.unit()];
                 self.yaw = self.rng.unit() * std::f32::consts::PI;
-                self.note(format_args!("moved to {:?}, yaw {}", self.head, self.yaw));
+                note!(self, "moved to {:?}, yaw {}", self.head, self.yaw);
                 if self.d.app.can_recentre() {
                     self.d.app.recentred();
                 }
@@ -357,7 +365,7 @@ impl Monkey {
     /// Wild shots, ahead and all round, some with held triggers.
     fn spray(&mut self) {
         let n = 1 + self.rng.below(2 * S);
-        self.note(format_args!("spray {n}"));
+        note!(self, "spray {n}");
         for _ in 0..n {
             for h in 0..2 {
                 if self.rng.one_in(4) {
@@ -379,7 +387,7 @@ impl Monkey {
             return self.spray();
         }
         let n = if self.rng.one_in(3) { 200 * S } else { self.rng.below(20 * S) };
-        self.note(format_args!("bot for {n}"));
+        note!(self, "bot for {n}");
         // The bot's frames bypass `Disk`: take its save from the host.
         self.d.host.saved_profile = Some(String::new());
         for _ in 0..n {
@@ -419,7 +427,7 @@ impl Monkey {
             match best {
                 Some((_, i)) if screen != Screen::Playing => {
                     let act = self.d.app.fe.layout().buttons[i].act;
-                    self.note(format_args!("home by {act:?}"));
+                    note!(self, "home by {act:?}");
                     self.press(1, i);
                 }
                 _ => self.step(Frame { menu: true, back: screen != Screen::Playing, ..Frame::default() }),
