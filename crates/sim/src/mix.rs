@@ -429,6 +429,8 @@ pub fn append(report: &mut String) -> Vec<String> {
 
 /// How much louder the full set of layers may make a song's first drop.
 const LAYERS_MAX_LU: f64 = 2.5;
+/// How much Overdrive may add to that.
+const OVERDRIVE_MAX_LU: f64 = 1.5;
 /// Each layer on its own against the plain song: quieter cannot be told from
 /// the mix, louder covers it. A proxy: nobody has listened yet.
 const LAYER_RANGE_LU: std::ops::RangeInclusive<f64> = -19.0..=-6.0;
@@ -444,13 +446,13 @@ const LAYERS_MAX_MASK_DB: [f64; 2] = [1.5, 3.0];
 pub fn append_layers(report: &mut String) -> Vec<String> {
     let _ = writeln!(
         report,
-        "\n## Layers of the multiplier\n\nFirst 8 bars of the first drop, against the plain song, LU. Each layer alone (limits {} to {}), then the whole mix at x8 (at most {LAYERS_MAX_LU:+.1}). `Mask` is how much less a hit or warning stands out at x8 than in the table above, per band, dB (at most {LAYERS_MAX_MASK_DB:?}).\n",
+        "\n## Layers of the multiplier\n\nFirst 8 bars of the first drop, against the plain song, LU. Overdrive's layer comes on top, at most {OVERDRIVE_MAX_LU:+.1} more than x8. Each layer alone (limits {} to {}), then the whole mix at x8 (at most {LAYERS_MAX_LU:+.1}). `Mask` is how much less a hit or warning stands out at x8 than in the table above, per band, dB (at most {LAYERS_MAX_MASK_DB:?}).\n",
         LAYER_RANGE_LU.start(),
         LAYER_RANGE_LU.end()
     );
-    report.push_str("| Song | x2 layer | x4 layer | x8 layer | Mix at x8 | Mask 150-2k | Mask 2k-6k | Peak at x8, dBFS |\n|---|---|---|---|---|---|---|---|\n");
+    report.push_str("| Song | x2 layer | x4 layer | x8 layer | Mix at x8 | Mask 150-2k | Mask 2k-6k | Peak at x8, dBFS | Overdrive layer | Mix in Overdrive |\n|---|---|---|---|---|---|---|---|---|---|\n");
     let mut failures = Vec::new();
-    for (spec, alone, mix, mask, peak) in per_song(|spec| {
+    for (spec, alone, mix, mask, peak, [over, over_mix]) in per_song(|spec| {
         let song = Song::generate(spec);
         let events: Arc<[_]> = Arc::from(pulsefire_audio::heat::schedule(&song, RATE));
         let bar = song.bar_sections.iter().position(|s| *s == Section::Drop).unwrap_or(0) as u64;
@@ -482,9 +484,17 @@ pub fn append_layers(report: &mut String) -> Vec<String> {
             d
         });
         let (full, bands) = measure(&last);
-        (spec, alone, full - plain, [1, 2].map(|b| bands[b] - plain_bands[b]), peak_db(&last))
+        let mut over = render(pulsefire_audio::heat::OVERDRIVE);
+        let x8_peak = peak_db(&last);
+        let over_mix = measure(&over).0 - plain;
+        over.iter_mut().zip(&last).for_each(|(a, b)| *a -= b);
+        let over = [measure(&over).0 - plain, over_mix];
+        (spec, alone, full - plain, [1, 2].map(|b| bands[b] - plain_bands[b]), x8_peak, over)
     }) {
-        let _ = writeln!(report, "| {} | {:+.1} | {:+.1} | {:+.1} | {mix:+.2} | {:+.1} | {:+.1} | {peak:.1} |", spec.title, alone[0], alone[1], alone[2], mask[0], mask[1]);
+        let _ = writeln!(report, "| {} | {:+.1} | {:+.1} | {:+.1} | {mix:+.2} | {:+.1} | {:+.1} | {peak:.1} | {over:+.1} | {over_mix:+.2} |", spec.title, alone[0], alone[1], alone[2], mask[0], mask[1]);
+        if over_mix > mix + OVERDRIVE_MAX_LU || !LAYER_RANGE_LU.contains(&over) {
+            failures.push(format!("{}: Overdrive's layer at {over:+.1} LU, the mix at {over_mix:+.2}", spec.id));
+        }
         if mix > LAYERS_MAX_LU || mask.iter().zip(LAYERS_MAX_MASK_DB).any(|(&m, max)| m > max) || alone.iter().any(|a| !LAYER_RANGE_LU.contains(a)) {
             failures.push(format!("{}: layers at {alone:.1?} LU, together {mix:+.2}, masking {mask:.1?} dB", spec.id));
         }
@@ -518,8 +528,8 @@ pub fn layers_cost(spec: pulsefire_audio::SongSpec) -> [[f64; 2]; 2] {
     })
 }
 
-/// A song's first drop as a player hears it build: four bars each at x1, x2,
-/// x4 and x8, then the combo is lost for the last four. Interleaved stereo.
+/// A song's first drop as a player hears it build: four bars each at x2, x4,
+/// x8 and Overdrive, then the combo is lost for the last four. Interleaved stereo.
 pub fn layers_demo(spec: pulsefire_audio::SongSpec) -> Vec<f32> {
     let song = Song::generate(spec);
     let bar = song.bar_sections.iter().position(|s| *s == Section::Drop).unwrap_or(0) as u64;
@@ -530,7 +540,7 @@ pub fn layers_demo(spec: pulsefire_audio::SongSpec) -> Vec<f32> {
     mixer.set_trim(spec.music_trim());
     mixer.set_playing(true);
     let mut out = Vec::new();
-    for (part, heat) in (0u64..).zip([0, 1, 2, 3, 0]) {
+    for (part, heat) in (0u64..).zip([1, 2, 3, 4, 0]) {
         mixer.controls().set_heat(heat);
         let (from, to) = (at(bar + 4 * part), at(bar + 4 * part + 4));
         let mut pcm = vec![0.0f32; 2 * (to - from) as usize];
