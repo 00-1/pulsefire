@@ -126,6 +126,7 @@ unsafe fn build(gpu: &Gpu, info: &sys::SwapchainCreateInfo) -> Result<(Vec<vk::I
 pub unsafe extern "system" fn create(_: sys::Session, info: *const sys::SwapchainCreateInfo, out: *mut sys::Swapchain) -> R {
     let info = &*info;
     let mut s = state();
+    alive!(s);
     if info.sample_count != 1 || info.face_count != 1 {
         return R::ERROR_FEATURE_UNSUPPORTED;
     }
@@ -171,6 +172,7 @@ pub unsafe extern "system" fn images(chain: sys::Swapchain, cap: u32, count: *mu
 
 pub unsafe extern "system" fn acquire(chain: sys::Swapchain, _: *const sys::SwapchainImageAcquireInfo, out: *mut u32) -> R {
     let mut s = state();
+    alive!(s);
     let Some(c) = s.swapchains.get_mut(&chain.into_raw()) else { return R::ERROR_HANDLE_INVALID };
     if c.out.len() as u32 == IMAGES {
         s.wrong("more images acquired than there are");
@@ -184,6 +186,7 @@ pub unsafe extern "system" fn acquire(chain: sys::Swapchain, _: *const sys::Swap
 
 pub unsafe extern "system" fn wait(chain: sys::Swapchain, _: *const sys::SwapchainImageWaitInfo) -> R {
     let mut s = state();
+    alive!(s);
     let Some(c) = s.swapchains.get_mut(&chain.into_raw()) else { return R::ERROR_HANDLE_INVALID };
     match c.out.iter_mut().find(|i| !i.1) {
         Some(i) => {
@@ -199,6 +202,7 @@ pub unsafe extern "system" fn wait(chain: sys::Swapchain, _: *const sys::Swapcha
 
 pub unsafe extern "system" fn release(chain: sys::Swapchain, _: *const sys::SwapchainImageReleaseInfo) -> R {
     let mut s = state();
+    alive!(s);
     let Some(c) = s.swapchains.get_mut(&chain.into_raw()) else { return R::ERROR_HANDLE_INVALID };
     match c.out.front().copied() {
         Some((i, true)) => {

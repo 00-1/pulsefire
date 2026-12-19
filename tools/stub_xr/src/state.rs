@@ -60,6 +60,9 @@ pub struct State {
     pub exiting: bool,
     /// A runtime that never answers a request to exit.
     pub deaf: bool,
+    /// What every call but the destroying ones answers once the runtime is
+    /// gone: ERROR_SESSION_LOST or ERROR_INSTANCE_LOST.
+    pub lost: Option<sys::Result>,
     /// Kept out of sight by the script.
     pub hidden: bool,
     pub gpu: Option<Gpu>,
@@ -138,6 +141,7 @@ impl State {
             running: false,
             exiting: false,
             deaf: false,
+            lost: None,
             hidden: false,
             gpu: None,
             swapchains: HashMap::new(),

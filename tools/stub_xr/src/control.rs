@@ -110,6 +110,10 @@ pub fn command(w: &[&str]) -> Option<String> {
             s.go(SessionState::SYNCHRONIZED);
         }
         ["deaf"] => s.deaf = true,
+        // The runtime goes away: at once, between any two calls, or with notice.
+        ["lose", "session"] => s.lost = Some(sys::Result::ERROR_SESSION_LOST),
+        ["lose", "instance"] => s.lost = Some(sys::Result::ERROR_INSTANCE_LOST),
+        ["lose", "soon"] => s.go(SessionState::LOSS_PENDING),
         // Away from the display (Home, another app), and back.
         ["stop"] => s.stop(),
         ["ready"] if !s.running && s.state == SessionState::IDLE => s.go(SessionState::READY),

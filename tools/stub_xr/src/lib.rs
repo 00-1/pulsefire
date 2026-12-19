@@ -11,6 +11,16 @@
 
 #![allow(clippy::missing_safety_doc)]
 
+/// The calls of a session that is gone fail, and so do those of the instance
+/// once that is gone too. Destroying still works.
+macro_rules! alive {
+    ($s:expr) => {
+        if let Some(lost) = $s.lost {
+            return lost;
+        }
+    };
+}
+
 mod control;
 mod gpu;
 mod math;
@@ -150,6 +160,7 @@ unsafe extern "system" fn destroy_instance(_: sys::Instance) -> R {
     destroy_session(sys::Session::from_raw(0));
     let mut s = state();
     s.instance = None;
+    s.lost = None;
     s.events.clear();
     s.actions.clear();
     s.sets.clear();
@@ -168,7 +179,12 @@ unsafe extern "system" fn instance_properties(_: sys::Instance, out: *mut sys::I
 
 unsafe extern "system" fn poll_event(_: sys::Instance, out: *mut sys::EventDataBuffer) -> R {
     typed!(out, sys::EventDataBuffer);
-    match state().events.pop_front() {
+    let mut s = state();
+    // A lost session leaves the instance and its events.
+    if s.lost == Some(R::ERROR_INSTANCE_LOST) {
+        return R::ERROR_INSTANCE_LOST;
+    }
+    match s.events.pop_front() {
         Some(e) => {
             out.write(e);
             R::SUCCESS
@@ -265,6 +281,7 @@ unsafe extern "system" fn create_session(_: sys::Instance, info: *const sys::Ses
     s.gpu = Some(gpu);
     s.exiting = false;
     s.deaf = false;
+    s.lost = None;
     s.hidden = false;
     s.running = false;
     s.state = SessionState::UNKNOWN;
@@ -296,6 +313,7 @@ unsafe extern "system" fn destroy_session(_: sys::Session) -> R {
 unsafe extern "system" fn begin_session(_: sys::Session, info: *const sys::SessionBeginInfo) -> R {
     typed!(info, sys::SessionBeginInfo);
     let mut s = state();
+    alive!(s);
     if s.running {
         s.wrong("begin of a running session");
         return R::ERROR_SESSION_RUNNING;
@@ -314,6 +332,7 @@ unsafe extern "system" fn begin_session(_: sys::Session, info: *const sys::Sessi
 
 unsafe extern "system" fn end_session(_: sys::Session) -> R {
     let mut s = state();
+    alive!(s);
     if !s.running {
         s.wrong("end of a session not running");
         return R::ERROR_SESSION_NOT_RUNNING;
@@ -332,6 +351,7 @@ unsafe extern "system" fn end_session(_: sys::Session) -> R {
 
 unsafe extern "system" fn request_exit(_: sys::Session) -> R {
     let mut s = state();
+    alive!(s);
     if !s.running {
         return R::ERROR_SESSION_NOT_RUNNING;
     }
@@ -347,6 +367,7 @@ unsafe extern "system" fn request_exit(_: sys::Session) -> R {
 unsafe extern "system" fn wait_frame(_: sys::Session, _: *const sys::FrameWaitInfo, out: *mut sys::FrameState) -> R {
     typed!(out, sys::FrameState);
     let mut s = state();
+    alive!(s);
     if !s.running {
         return R::ERROR_SESSION_NOT_RUNNING;
     }
@@ -383,6 +404,7 @@ unsafe extern "system" fn wait_frame(_: sys::Session, _: *const sys::FrameWaitIn
 
 unsafe extern "system" fn begin_frame(_: sys::Session, _: *const sys::FrameBeginInfo) -> R {
     let mut s = state();
+    alive!(s);
     match s.frame {
         FrameStep::Waited => {
             s.frame = FrameStep::Begun;
@@ -398,6 +420,7 @@ unsafe extern "system" fn begin_frame(_: sys::Session, _: *const sys::FrameBegin
 unsafe extern "system" fn end_frame(_: sys::Session, info: *const sys::FrameEndInfo) -> R {
     typed!(info, sys::FrameEndInfo);
     let mut s = state();
+    alive!(s);
     if s.frame != FrameStep::Begun {
         s.wrong("end frame without a begin");
         return R::ERROR_CALL_ORDER_INVALID;
@@ -480,6 +503,7 @@ unsafe extern "system" fn locate_views(_: sys::Session, info: *const sys::ViewLo
         return R::ERROR_SIZE_INSUFFICIENT;
     }
     let mut s = state();
+    alive!(s);
     let Some((base, _)) = s.world((*info).space.into_raw()) else {
         s.wrong("views in a destroyed space");
         return R::ERROR_HANDLE_INVALID;
@@ -516,6 +540,7 @@ unsafe extern "system" fn create_reference_space(_: sys::Session, info: *const s
         _ => return R::ERROR_REFERENCE_SPACE_UNSUPPORTED,
     };
     let mut s = state();
+    alive!(s);
     let h = s.handle();
     s.spaces.insert(h, (place, (*info).pose_in_reference_space));
     s.count("spaces");
@@ -540,6 +565,7 @@ unsafe extern "system" fn create_action_space(_: sys::Session, info: *const sys:
 unsafe extern "system" fn locate_space(space: sys::Space, base: sys::Space, time: sys::Time, out: *mut sys::SpaceLocation) -> R {
     typed!(out, sys::SpaceLocation);
     let mut s = state();
+    alive!(s);
     if time.as_nanos() <= 0 {
         s.wrong("space located at no time");
         return R::ERROR_TIME_INVALID;
@@ -668,6 +694,7 @@ unsafe extern "system" fn current_profile(_: sys::Session, _: sys::Path, out: *m
 unsafe extern "system" fn sync_actions(_: sys::Session, info: *const sys::ActionsSyncInfo) -> R {
     typed!(info, sys::ActionsSyncInfo);
     let mut s = state();
+    alive!(s);
     if !s.attached {
         s.wrong("sync before the sets were attached");
         return R::ERROR_ACTIONSET_NOT_ATTACHED;
@@ -690,6 +717,9 @@ unsafe fn read(info: *const sys::ActionStateGetInfo, kind: sys::ActionType, axis
         return Err(R::ERROR_VALIDATION_FAILURE);
     }
     let mut s = state();
+    if let Some(lost) = s.lost {
+        return Err(lost);
+    }
     let (action, sub) = ((*info).action.into_raw(), (*info).subaction_path.into_raw());
     let Some(def) = s.actions.get(&action) else { return Err(R::ERROR_HANDLE_INVALID) };
     if def.kind != kind {
@@ -778,6 +808,7 @@ unsafe extern "system" fn state_pose(_: sys::Session, info: *const sys::ActionSt
 unsafe extern "system" fn apply_haptic(_: sys::Session, info: *const sys::HapticActionInfo, haptic: *const sys::HapticBaseHeader) -> R {
     typed!(info, sys::HapticActionInfo);
     let mut s = state();
+    alive!(s);
     if s.actions.get(&(*info).action.into_raw()).is_none_or(|a| a.kind != sys::ActionType::VIBRATION_OUTPUT) {
         s.wrong("buzz of an action that is no output");
         return R::ERROR_ACTION_TYPE_MISMATCH;
@@ -854,6 +885,7 @@ unsafe extern "system" fn request_refresh(_: sys::Session, hz: f32) -> R {
         return R::ERROR_DISPLAY_REFRESH_RATE_UNSUPPORTED_FB;
     }
     let mut s = state();
+    alive!(s);
     let (from, to) = (s.hz, if hz == 0.0 { RATES[0] } else { hz });
     if from != to {
         s.hz = to;
