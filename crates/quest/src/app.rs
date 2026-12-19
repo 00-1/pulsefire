@@ -10,6 +10,8 @@
 //! request generation matches the running song; drawing uses the song frame
 //! at the predicted display time, shifted by the visual offset.
 
+mod clicks;
+pub use clicks::EarlyClicks;
 mod pass;
 mod play_space;
 mod replay_load;
@@ -1231,7 +1233,7 @@ impl App {
             let head = HandPose { pos: input.head, rot: input.head_rot, valid: !input.head_lost && input.head_rot.iter().any(|c| *c != 0.0) };
             let armed = if live { *r.gap.armed_ns.get_or_insert(input.now_ns) } else { i64::MAX };
             let shots = input.shots.iter().copied().filter(|s| s.mono_ns > armed);
-            // XrHost suppresses a poll-thread click only on the frame that
+            // XrHost suppresses an early click only on the frame that
             // consumed the press. Deliver trigger feedback now, even if the
             // clock is missing. Only the trace and judgement need to wait.
             if live && r.watch.is_none() {
@@ -2449,6 +2451,7 @@ mod tests {
     use crate::math;
     use crate::transport::{Deck, Transport};
 
+    mod clicks;
     mod bosses;
     mod timing;
 

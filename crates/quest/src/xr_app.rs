@@ -630,8 +630,8 @@ unsafe fn run_vulkan(
     log::info!("sky and glow passes: {soft}");
     let poll_ms = input_poll::period_ms(&debug_property(c"debug.pulsefire.input"));
     let mut poller: Option<InputPoller> = None;
-    // Hands whose shot this frame already clicked on the poll thread.
-    let mut early = [false; 2];
+    // Hands whose shot already clicked before aim location.
+    let mut early = app::EarlyClicks::default();
     let mut xr_to_mono: Option<i64> = None;
     // XrTime of the previous xrSyncActions (edge time sanity bounds).
     let mut last_sync_xr: Option<i64> = None;
@@ -990,7 +990,6 @@ unsafe fn run_vulkan(
             hands.reset_gates();
             hands.fire = (fire, point);
         }
-        early = [false; 2];
         if let Some(error) = poller.as_ref().and_then(|p| p.state.failure.get()) {
             match error {
                 Failure::Lost(op, code) => return Err(Failure::Lost(op, *code)),
@@ -1066,6 +1065,9 @@ unsafe fn run_vulkan(
                 game.fe.set_pull([0, 1].map(|h| fire.depth(depth(h, 0), depth(h, 1))));
             }
         }
+        // Both menu buttons are known. Let an intervening callback hear
+        // either hand before even the first display or historical locate.
+        early = game.early_clicks(presses, menu, clock, |cmd| audio.as_ref().is_some_and(|a| a.play(cmd)));
         // Resolve shots in this frame's space even if historical tracking failed.
         let mut hand_poses = [HandPose::default(); 2];
         let mut aim_tracked = [false; 2];
@@ -1076,7 +1078,6 @@ unsafe fn run_vulkan(
             hand_poses[h] = pose.tilted(tilt);
             aim_tracked[h] = tracked;
             if let Some(press) = presses[h] {
-                early[h] = press.clicked;
                 let mono_ns = press.mono_ns();
                 if press.xr_to_mono.is_some() {
                     game.perf.edge_sync(mono_ns, press.seen_ns);
@@ -1344,8 +1345,8 @@ struct XrHost<'a> {
     session: &'a xr::Session<xr::Vulkan>,
     /// This frame's PCM haptics, sent by `send_pcm` after the frame.
     pcm: &'a mut PcmHaptics,
-    /// Shots the poll thread already clicked: their click is not repeated.
-    early: &'a mut [bool; 2],
+    /// Shots already clicked before pose location: their click is not repeated.
+    early: &'a mut app::EarlyClicks,
     slots: &'a Slots,
     refresh_ext: bool,
 }
@@ -1392,8 +1393,7 @@ impl Host for XrHost<'_> {
     fn cue(&mut self, cue: Cue) {
         match cue {
             Cue::Sfx(cmd) => {
-                let hand = usize::from(cmd.pan > 0.0);
-                if cmd.sfx == pulsefire_audio::synth::Sfx::Shot && std::mem::take(&mut self.early[hand]) {
+                if self.early.consumed(cmd) {
                     return;
                 }
                 if let Some(a) = self.audio {
