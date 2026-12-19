@@ -283,9 +283,12 @@ def runtime_gone(log, out):
     log.mark()
     headset.press(f"{RIGHT}/a/click", 500)
     log.wait(r"run start kind=song", "before a lost instance: song started", must=True)
+    song = log.at
     shoot(headset, 2)
     runtime_lost(log, out, headset, "instance", r"XrInstance was lost", "instance lost in a song")
-    need("run pause" in log.text(log.at), "instance lost in a song: run paused and saved")
+    # From the song's start: the emulator's audio can fail just before the
+    # loss, and the run is then paused and saved already.
+    need("run pause" in log.text(song), "instance lost in a song: run paused and saved")
     runtime_lost(log, out, open_again(log, "after a lost instance"), "soon", None, "loss announced")
     open_again(log, "after an announced loss")
 

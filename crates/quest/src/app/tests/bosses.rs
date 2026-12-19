@@ -174,6 +174,9 @@ fn the_final_drop_rearms_the_boss_on_both_practice_resets() {
         let l = run.section.as_ref().unwrap();
         assert_eq!(l.passes, pass.min(1));
         assert!(run.play.score.no_fail);
+        // Every pass knows where its targets swoop, at this tempo.
+        let end = prep.beat_frame(prep.spec.boss_bars().end as i64 * 4, RATE);
+        assert_eq!(run.play.drops().last().map(|d| d.to), Some(end), "pass {pass}");
         if pass == 1 {
             // Resume starts a new attempt, without counting the partial one.
             pause_and_resume(&mut d);
