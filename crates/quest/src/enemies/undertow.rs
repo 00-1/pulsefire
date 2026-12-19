@@ -3,12 +3,12 @@
 
 // A luminous lure above a mouthful of teeth.
 pub(super) const ANGLERFISH: &[&str] = &[
-    "...hh", "....t", "..bbb", ".bdhb", "bbddb", "bbbbb", ".tddd", ".bhbh", "...bb",
+    "...hh", "....t", "..tbb", ".tdhb", "bbddb", "bbbbb", ".tddd", ".bhbh", "...tb",
 ];
 
 // Pointed mantle and two short arms between the long hooked pair.
 pub(super) const SQUID: &[&str] = &[
-    "....b", "...bb", "..bbb", ".tbbb", "ttbbb", "..dhb", "..ddb", "..bbb", "...t.",
+    "....b", "...bb", "..bbb", ".ttbb", "ttbbb", "..dhb", "..ddb", "..bbb", "...t.",
 ];
 pub(super) const TENTACLE: &[&str] = &["....t", "bb..t", ".bbbt"];
 
@@ -21,7 +21,7 @@ pub(super) const FLIPPER: &[&str] = &["bb...", "bbbb.", ".bbtt", "...tt"];
 // Short spines all round. The eyes sit above the steel, the puckered
 // mouth behind the last plate.
 pub(super) const PUFFERFISH: &[&str] = &[
-    "..t.t", ".bhdb", ".bddb", "tbbbb", "bbbbb", ".bbtd", ".bbbb", "..t.t",
+    "..t.t", ".bhdb", ".bddb", "tbbbb", "bbbbb", ".bbtd", ".btbb", "..t.t",
 ];
 
 /// Pinch the tentacles together on the beat, then let them trail
@@ -81,6 +81,50 @@ mod tests {
                 count <= limit && quads <= budget,
                 "{species:?}: {count}/{limit} instances, {quads}/{budget} quads"
             );
+        }
+    }
+
+    #[test]
+    fn full_great_and_perfect_bursts_keep_both_colours_at_every_cell_offset() {
+        use crate::debris::{shatter, Burst, Made};
+
+        let mut scene = Scene::default();
+        let mut pieces = Vec::new();
+        let view = crate::app::view_of(&pulsefire_game::Profile::default(), "undertow");
+        let body = view.hands[0];
+        for s in [Anglerfish, Squid, SeaTurtle, Pufferfish] {
+            // Only the body supplies chips. The tentacles and flippers
+            // cannot be the only trim in a creature's picture.
+            let cells = enemies::cells(s);
+            let trim = enemies::trim(view.theme, s, body, &view.hands);
+            for seed in 0..cells.len() as u32 {
+                for count in [16, 24] {
+                    let burst = Burst {
+                        pos: [0.0, 1.6, -7.0],
+                        along: [0.0, 0.0, -1.0],
+                        radius: 0.36,
+                        body,
+                        hot: [1.0, 1.0, 1.0],
+                        made_of: Some(Made { cells, trim }),
+                        force: count as f32 / 24.0,
+                        count,
+                        seed,
+                    };
+                    pieces.clear();
+                    shatter(&mut pieces, 24, &burst, 0.0);
+                    scene.clear();
+                    for chip in &pieces {
+                        chip.draw(0.0, &mut scene);
+                    }
+                    let chips = &scene.lists[MeshId::Cube as usize];
+                    for colour in [body, trim] {
+                        assert!(
+                            chips.iter().any(|c| c.color[..3] == colour),
+                            "{s:?}, offset {seed}, {count} chips"
+                        );
+                    }
+                }
+            }
         }
     }
 
