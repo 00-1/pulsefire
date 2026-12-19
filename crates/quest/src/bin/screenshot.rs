@@ -532,7 +532,7 @@ unsafe fn run(out: &Path) {
     // first six), so that a check of one change is quick.
     let want: Vec<String> = std::env::args().skip(2).collect();
     type Set = fn(&mut Camera, &Path);
-    let sets: [(&str, Set); 14] = [
+    let sets: Vec<(&str, Set)> = vec![
         ("arena", arena_gallery),
         ("enemy", enemy_gallery),
         ("mine", mine_gallery),
