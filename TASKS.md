@@ -115,6 +115,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] After pass A4 (XS, any worker; **Fresh guns and quick launches** in [headset-checks](docs/headset-checks.md)): if `latch` p99 stays under 1 ms in songs, leave `STALE` (`quest/src/latch.rs`) alone. If it is often higher, find what the frame waits for (`launch draw` lines split it) before tuning it. If `pipelines:` is no shorter on a second launch, remove `quest/src/pipeline_cache.rs`.
 
 ## From cloud agents
+- [ ] Redo cloud patch "Enemies: a splitter's mites leave from the shoulders they rode on" (lane enemies2, any worker): it did not land (conflict: CONFLICT (content): Merge conflict in docs/GAME_DESIGN.md CONFLICT (content): Merge conflict in crates/quest/src/game/split.rs CONFLICT (content): Mer). `git fetch origin refs/cloud-failed/enemies2-CsRm5zLw && git cherry-pick ee9cf5817a..FETCH_HEAD`
 - [ ] Owner on headset: on a Hard song, look at splitters before shooting them. Can you tell which mite comes first and where each goes? Tune `FIRST_MITE` and `SECOND_MITE` in `game/split.rs`. ([report](docs/cloud/enemies2-20261219-2252.md))
 - [ ] Owner, at the headset: check that the flinch of waiting creatures in a dense drop reads as the field coming alive and never makes the next target harder to judge. ([report](docs/cloud/enemies1-20261219-2242.md))
 - [ ] Audio or lifecycle owner: guard the head passed to `game::Listener::new` and `arena_of` against non-finite values, as `app.rs` now does for the judged head. ([report](docs/cloud/obstacles-20261219-2247.md))
