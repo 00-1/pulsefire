@@ -416,6 +416,14 @@ impl Record {
     }
 }
 
+/// Only an improvement earns gold, but either change needs saving.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PracticeUpdate {
+    Unchanged,
+    ClaimedLength,
+    Improved,
+}
+
 /// Best pass of one section practice loop (GAME_DESIGN §10), full tempo
 /// only. Shown dim on song select; gives no stars, unlocks or records.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -615,6 +623,11 @@ impl Profile {
     }
     /// Merge a finished pass; true when the best accuracy or FC improved.
     pub fn record_practice(&mut self, song: &str, d: Difficulty, start_bar: u32, bars: u32, acc_bp: u32, full_combo: bool) -> bool {
+        self.finish_practice(song, d, start_bar, bars, acc_bp, full_combo) == PracticeUpdate::Improved
+    }
+
+    /// Report a legacy length claim even when the old score stands.
+    pub fn finish_practice(&mut self, song: &str, d: Difficulty, start_bar: u32, bars: u32, acc_bp: u32, full_combo: bool) -> PracticeUpdate {
         let index = self.practice_index(song, d, start_bar, bars);
         if bars != 0 && index.is_some_and(|i| self.practice[i].bars == 0) && !self.tails.is_empty() {
             if let Some(tail) = self.tails.remove(&practice_key(song, d.name(), start_bar, 0)) {
@@ -624,7 +637,7 @@ impl Profile {
         self.merge_practice(index, song, d, (start_bar, bars), acc_bp, full_combo)
     }
 
-    fn merge_practice(&mut self, index: Option<usize>, song: &str, d: Difficulty, (start_bar, bars): (u32, u32), acc_bp: u32, full_combo: bool) -> bool {
+    fn merge_practice(&mut self, index: Option<usize>, song: &str, d: Difficulty, (start_bar, bars): (u32, u32), acc_bp: u32, full_combo: bool) -> PracticeUpdate {
         let acc_bp = acc_bp.min(10_000);
         match index {
             Some(i) => {
@@ -633,14 +646,17 @@ impl Profile {
                 b.acc_bp = b.acc_bp.max(acc_bp);
                 b.full_combo |= full_combo;
                 // A legacy best (no length) belongs to this section from now on.
-                b.bars = bars;
-                self.sort_practice();
-                better
+                let claimed = b.bars != bars;
+                if claimed {
+                    b.bars = bars;
+                    self.sort_practice();
+                }
+                if better { PracticeUpdate::Improved } else if claimed { PracticeUpdate::ClaimedLength } else { PracticeUpdate::Unchanged }
             }
             None => {
                 self.practice.push(PracticeBest { song: song.to_string(), difficulty: d, start_bar, bars, acc_bp, full_combo });
                 self.sort_practice();
-                true
+                PracticeUpdate::Improved
             }
         }
     }

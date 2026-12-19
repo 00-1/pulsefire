@@ -206,3 +206,27 @@ fn watch_reaches_the_last_replay_batch_after_a_dropped_final_poll() {
     }
     assert_eq!(rig.app.screen(), Screen::SongSelect);
 }
+
+#[test]
+fn legacy_practice_claim_saves_once_without_awarding_a_best() {
+    let mut rig = Rig::new();
+    rig.press(Act::Play);
+    rig.press(Act::Section);
+    rig.press(Act::Start);
+    let r = rig.app.run.as_ref().unwrap();
+    let l = r.section.as_ref().unwrap();
+    let (id, diff, bar, bars) = (rig.app.fe.songs[r.song].id, r.diff, l.start_bar, l.bars);
+    rig.app.fe.profile.record_practice(id, diff, bar, 0, 10_000, true);
+    let before = rig.host.saves;
+    for _ in 0..(l.loop_end - l.loop_start) * 2 / 533 + 60 {
+        rig.step(&[], None, false);
+        assert!(!rig.app.run.as_ref().unwrap().section.as_ref().unwrap().last_best);
+    }
+    let l = rig.app.run.as_ref().unwrap().section.as_ref().unwrap();
+    assert_eq!(l.passes, 2);
+    assert!(l.last.is_some() && !l.last_best);
+    assert_eq!(rig.host.saves, before + 1);
+    let saved = &rig.host.saved.as_ref().unwrap().1;
+    assert_eq!(saved.practice_best(id, diff, bar, bars), Some((10_000, true)));
+    assert_eq!(saved.practice_best(id, diff, bar, bars + 1), None);
+}

@@ -1264,10 +1264,14 @@ impl App {
                             // PracticeBest has no assist, speed or clock flags.
                             let id = self.fe.songs[r.song].id;
                             let eligible = r.prep.speed_pct == 100 && !r.play.judge.arena.assist && !self.fe.estimated_run();
-                            l.last_best = eligible && self.fe.profile.record_practice(id, r.diff, l.start_bar, l.bars, acc, fc);
-                            if l.last_best {
-                                save_profile = true;
-                            }
+                            use pulsefire_game::profile::PracticeUpdate;
+                            let update = if eligible {
+                                self.fe.profile.finish_practice(id, r.diff, l.start_bar, l.bars, acc, fc)
+                            } else {
+                                PracticeUpdate::Unchanged
+                            };
+                            l.last_best = update == PracticeUpdate::Improved;
+                            save_profile |= update != PracticeUpdate::Unchanged;
                         }
                         l.passes += 1;
                         let t0 = std::time::Instant::now();
