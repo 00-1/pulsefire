@@ -8,8 +8,8 @@
 //! of a short window round the beat has passed.
 
 use crate::chart::{Chart, Difficulty};
-use crate::geom::{v3, Vec3};
-use crate::judge::{Hold, Target};
+use crate::geom::{spherical, v3, Vec3};
+use crate::judge::{Arena, Hold, Target};
 use crate::tempo::PPQ;
 
 /// OBSTACLES setting.
@@ -58,10 +58,10 @@ pub const VIEW_M: f32 = 24.0;
 /// The head may be clear from this long before the beat to this long after.
 pub const BEFORE_MS: u32 = 80;
 pub const AFTER_MS: u32 = 20;
-/// Targets due this long before an obstacle's beat or after it stay on its
-/// open side.
+/// Targets due this long before an obstacle's beat or later are in plain
+/// sight for a player who has moved, from `SEEN_MS` before they are due.
 const CLEAR_BEFORE_MS: i64 = 550;
-const CLEAR_AFTER_MS: i64 = 200;
+const SEEN_MS: i64 = 120;
 
 impl Obstacle {
     /// Whether a head at `at` (metres from its place at the start) touches it.
@@ -85,13 +85,22 @@ impl Obstacle {
             Kind::Beam => v3(0.0, -m, 0.0),
         }
     }
-    /// Whether a target at these angles can be shot past it: not behind a
-    /// wall, not above a beam (degrees).
-    fn leaves_open(&self, az: f32, el: f32) -> bool {
+    /// Whether a head that has moved out of the way sees a target at these
+    /// angles past it, `strike` metres out, with the obstacle `ahead` metres
+    /// in front: not behind the wall, not above the beam's edge.
+    fn leaves_open(&self, az: f32, el: f32, ahead: f32, strike: f32) -> bool {
+        if ahead < 0.4 {
+            return true; // gone from view
+        }
+        let (at, to) = (self.way_out(), spherical(az, el, strike, 0.0));
+        // Where the line of sight crosses the obstacle, and the target's size there.
+        let k = ahead / (-to.z).max(1.0);
+        let (x, y, size) = (at.x + (to.x - at.x) * k, at.y + (to.y - at.y) * k, 0.2 * k);
+        let edge = self.clear - EDGE_M;
         match self.kind {
-            Kind::WallLeft => az >= -2.0,
-            Kind::WallRight => az <= 2.0,
-            Kind::Beam => el <= 3.0,
+            Kind::WallLeft => x - size >= edge,
+            Kind::WallRight => x + size <= -edge,
+            Kind::Beam => y + size <= -edge,
         }
     }
 }
@@ -109,9 +118,10 @@ pub fn spacing_beats(d: Difficulty, level: Level) -> u64 {
 
 /// The run's obstacles in song order. Each comes on a beat, the downbeat if
 /// possible, where every target near it stays on its open side.
-pub(crate) fn plan(chart: &Chart, targets: &[Target], holds: &[Hold], rate: u32, seated: bool, level: Level) -> Vec<Obstacle> {
+pub(crate) fn plan(chart: &Chart, targets: &[Target], holds: &[Hold], rate: u32, arena: &Arena) -> Vec<Obstacle> {
     let mut out: Vec<Obstacle> = Vec::new();
     let (Some(first), Some(last)) = (chart.notes.first(), chart.notes.iter().map(|n| n.end_tick()).max()) else { return out };
+    let (seated, level, strike) = (arena.seated, arena.obstacles, arena.strike);
     if level == Level::Off {
         return out;
     }
@@ -125,10 +135,11 @@ pub(crate) fn plan(chart: &Chart, targets: &[Target], holds: &[Hold], rate: u32,
     while tick + 4 * beat <= last {
         let frame = chart.tempo.tick_to_frame(tick, rate);
         let speed = M_PER_BEAT * chart.tempo.bpm_at(tick) as f32 / 60.0;
-        let near = |from: i64, to: i64| to >= frame - ms(CLEAR_BEFORE_MS) && from <= frame + ms(CLEAR_AFTER_MS);
+        let early = frame - ms(CLEAR_BEFORE_MS);
         let fits = |o: &Obstacle| {
-            targets.iter().filter(|t| near(t.frame, t.frame)).all(|t| o.leaves_open(t.az, t.el))
-                && holds.iter().filter(|h| near(h.start, h.end)).all(|h| h.path.iter().all(|&(az, el)| o.leaves_open(az, el)))
+            let open = |due: i64, az, el| o.leaves_open(az, el, o.distance(due - ms(SEEN_MS), rate), strike);
+            targets.iter().filter(|t| t.frame >= early && t.frame <= frame).all(|t| open(t.frame, t.az, t.el))
+                && holds.iter().filter(|h| h.end >= early && h.start <= frame).all(|h| h.path.iter().all(|&(az, el)| open(h.start.max(early), az, el)))
         };
         // Off the downbeat only after a bar of waiting.
         let found = (tick % (4 * beat) == 0 || waited >= 4).then(|| {
@@ -199,6 +210,13 @@ impl Tracker {
     pub fn current(&self) -> Option<&Obstacle> {
         self.list.get(self.next)
     }
+    /// Where a simulated player's head is at `frame`, from its place at the
+    /// start: moving out of the way in the second before one passes.
+    pub fn dodge(&self, frame: i64, rate: u32) -> Vec3 {
+        let Some(o) = self.current() else { return Vec3::ZERO };
+        let secs = (o.frame - frame) as f32 / rate as f32;
+        o.way_out() * if secs < -0.03 { 0.0 } else { ((1.0 - secs) * 2.0).clamp(0.0, 1.0) }
+    }
     /// Whether a head sample at `frame` counts for the current obstacle.
     pub fn wants(&self, frame: i64) -> bool {
         self.current().is_some_and(|o| (o.frame - self.before..=o.frame + self.after).contains(&frame))
@@ -229,14 +247,14 @@ impl Tracker {
 mod tests {
     use super::*;
     use crate::chart::{Hand, Note, NoteKind};
-    use crate::judge::{Arena, Input, InputKind, Judge, Judgement, Outcome, Part};
+    use crate::judge::{Input, InputKind, Judge, Judgement, Outcome, Part};
     use crate::replay::{Replay, ReplayError};
     use crate::score::ScoreState;
     use crate::tempo::TempoMap;
 
     const RATE: u32 = 48_000;
 
-    /// A tap every beat for 40 bars, in column `col` and row `row`.
+    /// A tap every second beat for 40 bars, in column `col` and row `row`.
     fn chart(difficulty: Difficulty, col: u8, row: f32) -> Chart {
         Chart {
             song: "t".into(),
@@ -247,7 +265,7 @@ mod tests {
             lead: None,
             windows_ms: None,
             radius: None,
-            notes: (0..160).map(|k| Note::tap(k, u64::from(k) * 480, NoteKind::Any, col, row)).collect(),
+            notes: (0..80).map(|k| Note::tap(k, u64::from(k) * 960, NoteKind::Any, col, row)).collect(),
         }
     }
 

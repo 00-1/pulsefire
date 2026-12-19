@@ -284,7 +284,7 @@ impl SettingsGroup {
             Key::ApproachSpeed | Key::ShowMs | Key::Brightness | Key::HandColours | Key::TracerColour | Key::Arena | Key::Shell => {
                 SettingsGroup::Visual
             }
-            Key::Seated | Key::RecentreOnStart | Key::ReduceMotion | Key::FloorGrid | Key::RefreshRate | Key::PerfHud | Key::JudgeOverlay => {
+            Key::Seated | Key::Obstacles | Key::RecentreOnStart | Key::ReduceMotion | Key::FloorGrid | Key::RefreshRate | Key::PerfHud | Key::JudgeOverlay => {
                 SettingsGroup::Comfort
             }
             Key::MusicVolume | Key::SfxVolume | Key::HitVolume | Key::WorldVolume | Key::Haptics => SettingsGroup::Audio,
@@ -649,7 +649,7 @@ fn value_strip(l: &mut Layout<Act>, s: &Settings, k: Key, x: f32, y: f32) {
         // Choice 0 takes each hand's own colour.
         Key::TracerColour if v == 0 => cells(2, &hands),
         Key::TracerColour => cells(1, &|_| TRACER_COLOURS[v as usize].1),
-        Key::DominantHand | Key::FireButton | Key::RefreshRate | Key::Arena | Key::Shell => {
+        Key::DominantHand | Key::FireButton | Key::RefreshRate | Key::Arena | Key::Shell | Key::Obstacles => {
             let chosen = ((v - lo) / step) as usize;
             cells(((hi - lo) / step) as usize + 1, &|i| if i == chosen { ui::GOLD } else { OFF });
         }
@@ -2150,7 +2150,18 @@ impl FrontEnd {
             if n > 0 {
                 l.icon(icon, ix, -0.09, ui::SMALL_PX, col);
                 l.label(format!("{n}"), ix + 0.072, -0.0965, ui::SMALL_PX, Align::Left, ui::TEXT);
-                ix += 0.24;
+                ix += if n < 100 { 0.16 } else { 0.21 };
+            }
+        }
+        // Walls and beams: how many were hit, or a gold tick for none.
+        let (passed, all) = r.obstacles;
+        if all > 0 {
+            let clean = passed == all;
+            l.icon(Icon::Wall, ix, -0.09, ui::SMALL_PX, if clean { ui::GOLD } else { ui::WARN });
+            if clean {
+                l.icon(Icon::Check, ix + 0.072, -0.09, ui::SMALL_PX, ui::GOLD);
+            } else {
+                l.label(format!("{}", all - passed), ix + 0.072, -0.0965, ui::SMALL_PX, Align::Left, ui::TEXT);
             }
         }
         // Left hand above right, in the hand colours, left of the grade.
@@ -4054,6 +4065,7 @@ mod tests {
                 timing_ms: Some((-104.0, 38.0)),
                 hist: [9; progress::HIST_BINS],
                 counts: [1_180, 128, 104, 12, 12, 112],
+                obstacles: (18, 24),
                 max_combo: 1_212,
                 sections: vec![crate::progress::SectionAcc { acc_bp: 6_000, judged: 9 }; secs],
                 aim: full_aim(),

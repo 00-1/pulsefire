@@ -449,7 +449,7 @@ impl Judge {
             }
         }
         let n = targets.len();
-        let obstacles = obstacle::Tracker::new(obstacle::plan(chart, &targets, &holds, rate, arena.seated, arena.obstacles), rate);
+        let obstacles = obstacle::Tracker::new(obstacle::plan(chart, &targets, &holds, rate, &arena), rate);
         Judge {
             targets,
             state: vec![TargetState::Pending; n],
