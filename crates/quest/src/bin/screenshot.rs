@@ -1249,7 +1249,7 @@ fn debris_gallery(cam: &mut Camera, out: &Path) {
 }
 
 /// The raced run's shot and the lead on the platform's front rim, behind a
-/// flawless crown holder and ahead of an own best that stopped early, as
+/// crown holder and ahead of an own best that stopped early, as
 /// `rival-<side>.png`.
 fn rival_gallery(cam: &mut Camera, out: &Path) {
     use pulsefire_core::pace::PaceLine;
@@ -1258,13 +1258,9 @@ fn rival_gallery(cam: &mut Camera, out: &Path) {
         let mut play = Play::new(&chart, RATE, HEAD);
         play.view = pulsefire::app::view_of(&Profile::default(), song);
         let behind = name == "behind";
-        let best = if behind {
-            pulsefire_core::autoplay::replay(&chart, RATE, play.judge.arena)
-        } else {
-            let mut short = Play::new(&chart, RATE, HEAD);
-            render_frame(&mut short, 30);
-            short.replay
-        };
+        let mut best = Play::new(&chart, RATE, HEAD);
+        render_frame(&mut best, if behind { 60 } else { 30 });
+        let best = best.replay;
         play.begin_pace_load();
         play.finish_pace_load(Some((PaceLine::of(&best, &chart).expect("race"), behind.then_some([0.9, 0.5, 1.0]))));
         let mut frame = render_frame(&mut play, if behind { 30 } else { 40 });
@@ -1279,6 +1275,7 @@ fn rival_gallery(cam: &mut Camera, out: &Path) {
         let mut scene = Scene::default();
         play.build_scene(frame, t, chart.tempo.beat_at_seconds(t), &hands, &mut scene);
         assert_eq!(play.pace_delta().expect("a race") < 0, behind);
+        assert!(!behind || play.rival_shots(frame) > 0, "its shot shows");
         cam.capture(&scene, &out.join(format!("rival-{name}.png")));
     }
 }

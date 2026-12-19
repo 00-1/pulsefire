@@ -22,6 +22,8 @@ const OWN: [f32; 3] = [0.75, 0.8, 0.9];
 
 /// A lead of this share of the raced score lights one more block.
 const STEPS: [f32; 6] = [0.0, 0.004, 0.01, 0.02, 0.04, 0.08];
+/// Against the number's colour: the blocks are large and low in view.
+const RIM_DIM: f32 = 0.6;
 const BLOCK_M: f32 = 0.2;
 const BLOCK_GAP_M: f32 = 0.05;
 
@@ -45,10 +47,19 @@ fn blocks(delta: i64, total: u64) -> usize {
 }
 
 impl Play {
+    /// How many of its shots show at `frame`.
+    pub fn rival_shots(&self, frame: i64) -> usize {
+        self.pace.as_ref().map_or(0, |p| p.shots(frame, self.rival_life()).len())
+    }
+
+    fn rival_life(&self) -> i64 {
+        (SHOT_SECS * f64::from(self.rate)) as i64
+    }
+
     pub(super) fn rival_scene(&self, frame: i64, live: f32, scene: &mut Scene) {
         let Some(pace) = self.pace.as_ref().filter(|_| !self.view.reduce_motion && live > 0.0) else { return };
         let head = self.judge.arena.head;
-        let life = (SHOT_SECS * f64::from(self.rate)) as i64;
+        let life = self.rival_life();
         let colour = self.rival.unwrap_or(OWN);
         for s in pace.shots(frame, life) {
             let fade = 1.0 - (frame - s.frame) as f32 / life as f32;
@@ -64,7 +75,7 @@ impl Play {
 /// Blocks out from the middle of the front rim: to the right ahead, to the
 /// left behind. Level runs light one in the middle.
 fn rim(scene: &mut Scene, delta: i64, total: u64, beaten: bool, live: f32) {
-    let [r, g, b, level] = pace_colour(delta, beaten);
+    let [r, g, b, level] = pace_colour(delta, beaten).map(|v| v * RIM_DIM);
     let mut block = |x: f32, w: f32| scene.push(MeshId::Cube, [x, 0.012, -PLATFORM_M], [w, 0.024, 0.09], QUAT_ID, [r, g, b, level * live]);
     block(0.0, BLOCK_GAP_M);
     let side = delta.signum() as f32;
