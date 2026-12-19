@@ -149,6 +149,11 @@ impl Title {
         }
     }
 
+    /// When each hand last fired.
+    pub fn shots(&self) -> [Option<f64>; 2] {
+        self.tracers.map(|s| s.map(|s| s.t0))
+    }
+
     /// `beat`: the menu music's, if it can be heard.
     pub fn draw(&self, scene: &mut Scene, head: [f32; 3], t: f64, beat: Option<f64>, panel_y: f32, view: &View) {
         let calm = view.reduce_motion;

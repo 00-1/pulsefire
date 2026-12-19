@@ -1835,7 +1835,7 @@ impl App {
                 // Tutorial step 1 has no panel and no pointer: the blasters
                 // keep their sights so the player can aim at SHOOT.
                 let aiming = self.start_target.as_ref().is_some_and(|st| !st.done(input.t)) && self.fe.screen() == Screen::Playing;
-                game::ambient_scene(scene, input.t, beat, &input.hands, &menu_view, aiming);
+                game::menu_scene(scene, input.head, input.t, beat, &input.hands, &menu_view, aiming, self.title.shots());
                 if title::shown(self.fe.screen()) {
                     self.title.draw(scene, input.head, input.t, beat.map(|(b, _)| b), self.fe.pose().centre.y, &menu_view);
                 }
