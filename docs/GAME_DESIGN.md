@@ -9,7 +9,7 @@
 | Pillar | What it means in practice |
 | --- | --- |
 | **Every shot answered within one frame** | A trigger edge produces a sound, a haptic pulse and a light flash. The audio command is queued before the next mixer burst, and the visual appears on the next displayed frame. Feedback never waits on judgement bookkeeping. |
-| **The audio clock is the referee** | Judgement uses the trigger's `lastChangeTime` converted to song frames ([ARCHITECTURE](ARCHITECTURE.md) "Two times for one shot"). For the same captured edges and aim samples within the late-arrival allowance, frame rate and visual offsets must leave judgement unchanged. A stall can hide a complete tap between action syncs. |
+| **The audio clock is the referee** | [Two times for one shot](ARCHITECTURE.md#two-times-for-one-shot) maps button edges and tracked poses to song frames. Replaying the same ordered inputs at those frames must reproduce the score. |
 | **The music is the level** | One sequencer schedule drives the drums, the target times and the light pulses, so nothing can drift apart. |
 | **Comfortable and readable** | No artificial locomotion. Play works seated or standing. Only imminent targets are bright, and the arena stays dark. |
 | **Honest feedback** | Every judgement shows whether it was early or late and by how many milliseconds (optional). Calibration is fast and visible. |
@@ -444,19 +444,17 @@ As built, the screen folds these groups into four tabs: INPUT (offsets, hand, 1 
 
 ### Calibration flow
 
-Calibration is offered on first launch and from Settings, and takes about 60 s.
+Open CALIBRATE on the title or in SETTINGS → AUDIO. Use the FIRE and PULL settings you plan to play with.
 
-**1. Audio/input tap-along.**
+**1. AUDIO.** Tap to 24 clicks at 100 BPM. The game discards the first four. ACCEPT sets INPUT to the median tap error.
 
-* A 100 BPM click plays with no visuals except a static ring. The player pulls the trigger on each click for 24 clicks, with the first 4 discarded.
-* Input offset = median signed error. Retry if the MAD (median absolute deviation) is above 25 ms.
-* Show the histogram and the proposed value, then let the player accept or retry.
+**2. VISUAL.** Tap to 16 silent flashes 600 ms apart. The game discards the first two. ACCEPT sets VISUAL to the median flash error minus INPUT. On a new output with prior calibration, the audio step first subtracts the change in INPUT from VISUAL. SKIP keeps that estimate.
 
-**2. Visual flash alignment.**
+[RETRY](../crates/core/src/calibration.rs) repeats the current test. The review shows why a result cannot be accepted.
 
-* Audio is muted. A ring flashes every 600 ms, and the player taps on each flash for 16 flashes.
-* Visual offset = median(visual taps) − input offset: how much later a picture arrives than the sound, negative on Bluetooth. It is added to the song frame that is drawn (`calibration::drawn_frame`) and applies to rendering only (ARCHITECTURE).
-* On a new output step 1 also moves the visual offset by the change in input offset, the other way: only the sound's delay is new. Skipping the flashes then still leaves the picture on the beat.
+* TAPS needs 15 of the last 20 clicks or 10 of the last 14 flashes.
+* UNEVEN means the median absolute deviation exceeds 25 ms (audio only).
+* OFFSET means the median falls outside ±250 ms. Accepted values still clamp to the settings ranges above.
 
 **3. CHECK.** Shoot eight targets with both offsets applied. Four hits unlock AVG. SHIFT adds the mean error to INPUT once, rounded to 2 ms. Use +/− for individual 2 ms steps. AGAIN tests the new value. DONE shows both offsets.
 
