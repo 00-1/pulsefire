@@ -185,6 +185,49 @@ mod tests {
     }
 
     #[test]
+    fn the_deck_reaches_both_walls_and_joins_across_a_drop() {
+        let ends = |piece, drop, seam, wall, facing| {
+            let mut f = Faces {
+                drop,
+                ..Faces::default()
+            };
+            f.substation(piece);
+            let faces = || f.front.chunks_exact(6).chain(f.back.chunks_exact(6));
+            let mut join = Vec::new();
+            for q in faces() {
+                let [a, b] = [q[0].pos, q[2].pos];
+                if a[2] != seam && b[2] != seam {
+                    continue;
+                }
+                // Each strip runs all the way to an end wall. No caps
+                // facing each other inside the join.
+                assert_eq!(q[0].nrm[2], 0.0);
+                assert_eq!(if a[2] == seam { b[2] } else { a[2] }, wall);
+                assert!(faces().any(|end| {
+                    let [lo, hi] = [end[0].pos, end[2].pos];
+                    lo[2] == wall && end[0].nrm[2] * facing > 0.0 && (0..2).all(|i| lo[i] <= a[i] && b[i] <= hi[i])
+                }));
+                // Material and corner shading ride in the normals.
+                for i in [0, 1, 2, 5] {
+                    let [x, y, z] = q[i].pos;
+                    if z == seam {
+                        join.push(([x, y], q[i].nrm));
+                    }
+                }
+            }
+            assert_eq!(join.len(), 6); // underside, edge and rail
+            join
+        };
+        for hall in [false, true] {
+            for bridge in [false, true] {
+                let left = ends(0, hall, 0.0, HALL, -1.0);
+                let right = ends(BRIDGE, bridge, PIECE_M as f32, LANDING, 1.0);
+                assert_eq!(left, right);
+            }
+        }
+    }
+
+    #[test]
     fn both_eyes_see_the_contacts_and_the_spark_gap() {
         // Also the opening view with Reduce Motion.
         check_view(
