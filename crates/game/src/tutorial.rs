@@ -514,6 +514,10 @@ pub struct Tutorial {
     hold_drill: HoldDrill,
     stationary_twins: bool,
     isolate_dodges: bool,
+    /// The last SLUG attempt was hit: slower slugs ([`slug`]).
+    slow_slugs: bool,
+    /// The last OVERDRIVE attempt kept its charge: a bar to look first.
+    charge_kept: bool,
     /// Result of each finished stage (true = passed).
     pub results: Vec<bool>,
     flash: Option<(Verdict, f64)>,
@@ -536,6 +540,8 @@ impl Tutorial {
             hold_drill: HoldDrill::Intro,
             stationary_twins: false,
             isolate_dodges: false,
+            slow_slugs: false,
+            charge_kept: false,
             results: Vec::new(),
             flash: None,
         }
@@ -679,6 +685,12 @@ impl Tutorial {
                 }
             }
         }
+        if self.stage() == Stage::Slug && self.slow_slugs {
+            slug::retry(&mut chart, start_bar);
+        }
+        if self.stage() == Stage::Overdrive && self.charge_kept {
+            overdrive::retry(&mut chart, start_bar);
+        }
         if self.stage() == Stage::Bursts {
             for note in &mut chart.notes {
                 if let Shape::Burst { n, dir, step } = &mut note.shape {
@@ -732,8 +744,7 @@ impl Tutorial {
     pub fn obstacles(&self, start_bar: u64, rate: u32, seated: bool) -> Vec<Obstacle> {
         let tempo = TempoMap::constant(practice_spec().bpm_milli);
         if self.stage() == Stage::Slug {
-            let one = |az, beat| Obstacle::slug(az, 12, start_bar * BAR + beat * BEAT, 4 * BEAT, &tempo, rate, seated);
-            return vec![one(14, 6), one(-14, 12)];
+            return slug::obstacles(start_bar, self.slow_slugs, &tempo, rate, seated);
         }
         if self.stage() != Stage::Dodge {
             return Vec::new();
@@ -770,6 +781,12 @@ impl Tutorial {
             }
             if stage == Stage::Dodge {
                 self.isolate_dodges = score.obstacles_passed < 3;
+            }
+            if stage == Stage::Slug {
+                self.slow_slugs = score.obstacles_hit > 0;
+            }
+            if stage == Stage::Overdrive {
+                self.charge_kept = score.overdrives == 0;
             }
             self.tries += 1;
         } else {
@@ -859,6 +876,8 @@ impl Tutorial {
 
 #[path = "tutorial/overdrive.rs"]
 mod overdrive;
+#[path = "tutorial/slug.rs"]
+mod slug;
 
 #[cfg(test)]
 #[path = "tutorial/first_tests.rs"]

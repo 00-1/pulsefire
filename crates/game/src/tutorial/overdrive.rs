@@ -8,7 +8,7 @@
 use pulsefire_core::chart::{Chart, Difficulty, NoteKind};
 use pulsefire_core::score::{multiplier_for, ScoreState, CHARGE_NOTES};
 
-use super::{later_bits, Stage};
+use super::{later_bits, Stage, BAR};
 
 /// Pulses of one attempt as (beat, column, row). A bar with two shots to see
 /// the letter and press, then three bars of shots that pay double. No cell
@@ -49,6 +49,13 @@ pub(super) fn passed(s: &ScoreState) -> bool {
     s.overdrives > 0
 }
 
+/// The retry after a charge that was kept: the first bar has nothing to
+/// shoot, so the beating blocks and the floating letter are all there is
+/// to look at. The three bars after it are the same as before.
+pub(super) fn retry(chart: &mut Chart, start_bar: u64) {
+    chart.notes.retain(|n| n.tick >= (start_bar + 1) * BAR);
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::*;
@@ -82,6 +89,13 @@ mod tests {
         }
     }
 
+    /// A press of A or X at song frame `f`, as the judge gives it: to the
+    /// end of the beat and four bars more.
+    fn press_at(f: i64) -> pulsefire_core::judge::Outcome {
+        use pulsefire_core::judge::{Judgement, Outcome, Part};
+        Outcome { note_id: None, judgement: Judgement::MinePassed, error: 0, hand: Some(Hand::Left), frame: f, target_frame: f + 5 * 128_000, pos: v3(0.0, 0.0, 0.0), part: Part::Overdrive, bullseye: false }
+    }
+
     /// Plays the lesson's chart perfectly, spending the charge at `press`
     /// (a song frame) or never.
     fn play(press: Option<i64>) -> ScoreState {
@@ -91,10 +105,7 @@ mod tests {
         s.charge = CHARGE_NOTES;
         let mut outs = judge.perfect_outcomes();
         if let Some(f) = press {
-            use pulsefire_core::judge::{Judgement, Outcome, Part};
-            // As the judge gives it: to the end of the beat and four bars more.
-            let end = f + 5 * 128_000;
-            let o = Outcome { note_id: None, judgement: Judgement::MinePassed, error: 0, hand: Some(Hand::Left), frame: f, target_frame: end, pos: v3(0.0, 0.0, 0.0), part: Part::Overdrive, bullseye: false };
+            let o = press_at(f);
             let at = outs.iter().position(|x| x.frame > f).unwrap_or(outs.len());
             outs.insert(at, o);
         }
@@ -119,6 +130,43 @@ mod tests {
         let mut idle = ScoreState::new(Difficulty::Easy, true);
         idle.overdrives = 1;
         assert!(!passed(Stage::Overdrive, &idle));
+    }
+
+    #[test]
+    fn a_kept_charge_gives_a_bar_with_nothing_to_shoot_on_the_retry() {
+        let mut t = Tutorial::new(true);
+        t.stage = STAGES.iter().position(|&s| s == Stage::Overdrive).unwrap();
+        let full = t.chart(2);
+        // Every shot hit, the charge kept.
+        assert_eq!(t.finish(&play(None), 0.0), Verdict::Retry);
+        assert!(t.starts_charged(), "the retry hands over a fresh charge");
+        let quiet = t.chart(7);
+        quiet.validate().unwrap();
+        assert_eq!(quiet.notes.first().map(|n| n.tick), Some(8 * BAR), "the first bar is empty");
+        let later: Vec<_> = full.notes.iter().filter(|n| n.tick >= 3 * BAR).map(|n| (n.tick + 5 * BAR, n.col, n.row)).collect();
+        assert_eq!(quiet.notes.iter().map(|n| (n.tick, n.col, n.row)).collect::<Vec<_>>(), later, "the other bars as before");
+        // Pressed in the empty bar, every shot after it pays double.
+        let mut s = ScoreState::new(Difficulty::Easy, true);
+        s.charge = CHARGE_NOTES;
+        let judge = Judge::new(&quiet, 48_000, Arena::default());
+        let mut outs = judge.perfect_outcomes();
+        outs.insert(0, press_at(7 * 128_000 + 64_000));
+        for o in &outs {
+            s.apply(o);
+        }
+        assert!(passed(Stage::Overdrive, &s));
+        assert_eq!(t.finish(&s, 1.0), Verdict::Passed);
+    }
+
+    #[test]
+    fn a_spent_charge_with_misses_retries_the_full_lesson() {
+        let mut t = Tutorial::new(true);
+        t.stage = STAGES.iter().position(|&s| s == Stage::Overdrive).unwrap();
+        let full = t.chart(2);
+        let mut s = play(Some(2 * 128_000 + 64_000));
+        (s.perfect, s.miss) = (5, 5);
+        assert_eq!(t.finish(&s, 0.0), Verdict::Retry);
+        assert_eq!(t.chart(2).notes, full.notes);
     }
 
     #[test]
