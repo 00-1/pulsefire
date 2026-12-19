@@ -19,6 +19,7 @@ use metronome::{PREVIEW_CLICK_VEL, even};
 mod pass;
 mod play_space;
 mod replay_load;
+mod rewards;
 pub use play_space::{PlaySpace, yaw_of};
 
 use pulsefire_core::modifier::Modifier;
@@ -1495,6 +1496,9 @@ impl App {
             let song_id = self.fe.songs[r.song].id;
             log::info!("{}", runlog::end(&result));
             self.fe.song_finished(result, &mut self.cmds);
+            if let Some(cmd) = self.fe.result().filter(|(run, _)| run.cleared()).and_then(|(_, p)| rewards::chime(p, song_id)) {
+                self.cues.push(Cue::Sfx(cmd));
+            }
             // Keep the run for Watch Replay; the best run per chart goes to disk.
             self.last_run = None;
             if r.tutorial.is_none() {
@@ -5404,6 +5408,8 @@ mod tests {
             frames += 1;
         }
         assert_eq!(rig.app.screen(), Screen::Results, "song ended after {frames} frames");
+        assert_eq!(rig.host.cues.iter().filter(|c| matches!(c, Cue::Sfx(s) if s.sfx == Sfx::Reward(pulsefire_audio::synth::Reward::Unlock)
+            && s.variant == SfxCmd::milestone_key(rig.app.fe.songs[song].id))).count(), 1);
         let played = rig.app.fe.result().unwrap().0.clone();
         assert!(rig.host.replays.is_empty(), "nothing encoded in the frame the song ended");
         let mut writers = rig.host.deferred.take().unwrap();
@@ -5716,6 +5722,7 @@ mod tests {
         let w = RunResult::from_score(song, diff, played.chart_hash, &watched.expect("replay ran"), RATE);
         assert_eq!((w.score, w.acc_bp, w.counts, w.max_combo, w.grade), (played.score, played.acc_bp, played.counts, played.max_combo, played.grade));
         assert!(rig.host.cues.iter().any(|c| matches!(c, Cue::Sfx(s) if s.sfx == Sfx::Shot)), "replayed shots click");
+        assert!(!rig.host.cues.iter().any(|c| matches!(c, Cue::Sfx(s) if matches!(s.sfx, Sfx::Reward(_)))), "watching cannot earn rewards");
         assert_eq!(rig.app.fe.profile.record(id, diff).unwrap().plays, 1, "watching does not count as a play");
         assert_eq!(rig.host.replays.len(), 1);
 

@@ -99,6 +99,8 @@ pub enum Sfx {
     Milestone,
     UiMove,
     UiSelect,
+    /// Results only, in the outro preview key.
+    Reward(Reward),
     /// Calibration click; variant 1 = accented downbeat.
     Metronome,
     /// Dull clink for a shot that hit nothing (quieter and darker than a hit).
@@ -116,6 +118,36 @@ pub enum Sfx {
     Whoosh,
     /// The boss comes up out of the valley: a growl that swells and climbs.
     BossRise,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Reward {
+    Stars,
+    Medal,
+    Unlock,
+}
+
+impl Reward {
+    // One voice for the whole phrase. Each bell has its own short attack
+    // and release, so the previous pitch can ring across the next strike.
+    fn sample(self, root: f32, minor: f32, t: f32) -> f32 {
+        let third = if minor > 0.5 { 1.1892071 } else { 1.2599211 };
+        let fifth = 1.4983071;
+        let bell = |start: f32, ratio: f32| {
+            let age = t - start;
+            if !(0.0..0.18).contains(&age) {
+                return 0.0;
+            }
+            let phase = age * root * ratio;
+            let env = (age / 0.003).min(1.0) * ((0.18 - age) / 0.025).min(1.0) * decay(age, if start < 0.24 { 0.040 } else { 0.065 });
+            env * (sine(phase) + 0.24 * sine(phase * 2.0)) * 0.24
+        };
+        match self {
+            Self::Stars => bell(0.0, 1.0) + bell(0.12, fifth) + bell(0.24, 2.0),
+            Self::Medal => bell(0.0, fifth) + bell(0.08, third) + bell(0.16, fifth) + bell(0.24, 2.0),
+            Self::Unlock => bell(0.0, 1.0) + bell(0.06, third) + bell(0.12, fifth) + bell(0.18, 2.0) + bell(0.24, 2.0 * third),
+        }
+    }
 }
 
 /// Graded hits reserve two bits below the MIDI byte for the surface.
@@ -161,6 +193,7 @@ impl Sfx {
             Sfx::HitGood => 0.1,
             Sfx::MineHit => 0.15,
             Sfx::Milestone | Sfx::Recover => 0.2,
+            Sfx::Reward(_) => 0.42,
             Sfx::Fail => 0.4,
             Sfx::BossRise => 1.7,
             Sfx::UiMove | Sfx::Metronome => 0.06,
@@ -209,7 +242,7 @@ impl Sfx {
     /// these are dropped first. They also lose their voice to a feedback sound.
     /// Feedback sounds are the shot click, judgements, the calibration click and select.
     pub fn cosmetic(self) -> bool {
-        matches!(self, Sfx::Milestone | Sfx::Recover | Sfx::HoldTick | Sfx::Stray | Sfx::UiMove | Sfx::Whoosh | Sfx::BossRise)
+        matches!(self, Sfx::Reward(_) | Sfx::Milestone | Sfx::Recover | Sfx::HoldTick | Sfx::Stray | Sfx::UiMove | Sfx::Whoosh | Sfx::BossRise)
     }
 
     /// A judgement sound that a combo accent on the same tick ducks under.
@@ -753,6 +786,7 @@ impl Voice {
                 let knock = sine(adv(&mut self.ph[1], 340.0 + 640.0 * fall, dt));
                 (crunch * 0.55 * decay(t, 0.06) + knock * 0.22 * fall) * (t / 0.001).min(1.0) * v
             }
+            Patch::Sfx(Sfx::Reward(reward)) => reward.sample(self.freq, self.var, t) * v,
             Patch::Sfx(Sfx::Milestone) => {
                 let f = milestone_pitch(self.freq, self.var, t);
                 (sine(adv(&mut self.ph[0], f, dt)) * 0.7 + tri(adv(&mut self.ph[1], f * 2.0, dt)) * 0.15) * decay(t, 0.3) * v * 0.35
@@ -980,6 +1014,9 @@ mod tests {
         Patch::Sfx(Sfx::Obstacle(ObstacleCue::Duck)),
         Patch::Sfx(Sfx::Whoosh),
         Patch::Sfx(Sfx::BossRise),
+        Patch::Sfx(Sfx::Reward(Reward::Stars)),
+        Patch::Sfx(Sfx::Reward(Reward::Medal)),
+        Patch::Sfx(Sfx::Reward(Reward::Unlock)),
     ];
 
     #[test]
@@ -1141,20 +1178,21 @@ mod tests {
     #[test]
     fn sfx_tails_end_within_120_ms_and_fade_out() {
         // GAME_DESIGN §8: tails end by 120 ms; the mine crunch (150 ms) and the
-        // combo accent's 3-note arpeggio, the recovery chime, the fail and the boss are the only longer sounds.
+        // combo accent's 3-note arpeggio, the recovery chime, the fail and the boss are the only longer sounds during play.
         let rate = 48_000.0;
         for &p in ALL {
             let Patch::Sfx(sfx) = p else { continue };
             let limit = match sfx {
                 Sfx::MineHit => 0.15,
                 Sfx::Milestone | Sfx::Recover => 0.2,
+                Sfx::Reward(_) => 0.42, // results only
                 Sfx::Fail => 0.4,
                 Sfx::BossRise => 1.7, // before the fight, and under the hits
                 _ => SFX_TAIL_SECS,
             };
             assert!(sfx.length_secs() <= limit + 1e-6, "{sfx:?} {} s", sfx.length_secs());
             let mut v = Voice::default();
-            v.start(p, if matches!(sfx, Sfx::Milestone | Sfx::Recover) { 261.6 } else { 0.0 }, 1.0, 0.0, 0.0, 0.5, 1);
+            v.start(p, if matches!(sfx, Sfx::Reward(_) | Sfx::Milestone | Sfx::Recover) { 261.6 } else { 0.0 }, 1.0, 0.0, 0.0, 0.5, 1);
             let mut buf = vec![0.0f32; 2 * (1.8 * rate) as usize];
             v.render_add(&mut buf, 1.0 / rate);
             assert!(!v.active, "{sfx:?} still playing");

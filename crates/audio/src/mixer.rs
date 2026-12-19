@@ -789,7 +789,7 @@ impl Mixer {
             self.serial += 1;
             let var = (c.variant.wrapping_mul(2_654_435_761) >> 8) as f32 / (1u32 << 24) as f32;
             let freq = match c.sfx {
-                Sfx::Recover => midi_to_hz(60.0 + (c.variant & 15) as f32),
+                Sfx::Reward(_) | Sfx::Recover => midi_to_hz(60.0 + (c.variant & 15) as f32),
                 Sfx::Milestone => {
                     let root = midi_to_hz(60.0 + (c.variant & 15) as f32);
                     if c.variant & crate::SfxCmd::HIGH_OCTAVE != 0 { root * 2.0 } else { root }
@@ -801,7 +801,7 @@ impl Mixer {
             let var = match c.sfx {
                 Sfx::HoldTick => (c.variant & 255) as f32 / 255.0,
                 Sfx::Metronome => (c.variant == 1) as u8 as f32,
-                Sfx::Milestone => ((c.variant >> 8) & 1) as f32,
+                Sfx::Reward(_) | Sfx::Milestone => ((c.variant >> 8) & 1) as f32,
                 _ => var,
             };
             started = true;
@@ -810,7 +810,7 @@ impl Mixer {
                 self.sfx[slot].set_impact(c.variant);
             }
             // The mine crunch, accents and the fail keep their own §8 lengths.
-            if !matches!(c.sfx, Sfx::MineHit | Sfx::Milestone | Sfx::Recover | Sfx::Fail | Sfx::BossRise) {
+            if !matches!(c.sfx, Sfx::Reward(_) | Sfx::MineHit | Sfx::Milestone | Sfx::Recover | Sfx::Fail | Sfx::BossRise) {
                 self.sfx[slot].cap_len(self.sfx_tail);
             }
             // GAME_DESIGN §8: combo accents duck under a hit on the same tick,
@@ -1596,6 +1596,27 @@ mod tests {
             z[1] += f[0] * c;
         }
         z[0] * z[0] + z[1] * z[1]
+    }
+
+    #[test]
+    fn results_chimes_reach_the_final_strike_in_the_preview_key() {
+        use crate::synth::Reward;
+        for rate in [44_100, 48_000, 96_000] {
+            for minor in [0, 1] {
+                for reward in [Reward::Stars, Reward::Medal, Reward::Unlock] {
+                    let q = Arc::new(SfxQueue::new());
+                    let mut m = Mixer::new(rate, q.clone());
+                    q.push(sfx(Sfx::Reward(reward), 5 | minor << 8));
+                    let buf = render_all(&mut m, rate as usize / 2, 191);
+                    let last = &buf[2 * (rate as usize / 4)..];
+                    let note = if reward == Reward::Unlock { 81 - minor } else { 77 };
+                    let f = midi_to_hz(note as f32);
+                    assert!(onset_power(last, rate, f) > 100.0);
+                    assert!(onset_power(last, rate, f) > 8.0 * onset_power(last, rate, f * 0.75));
+                    assert!(buf.windows(3).all(|s| (s[2] - s[0]).abs() < 0.1));
+                }
+            }
+        }
     }
 
     #[test]

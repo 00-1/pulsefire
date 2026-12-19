@@ -99,6 +99,8 @@ fn callback_never_allocates_or_frees() {
     let queue = Arc::new(SfxQueue::new());
     let transport = Arc::new(Transport::default());
     let deck = Deck::new(Mixer::new(RATE, queue.clone()), transport.clone());
+    // Start with a full results phrase before the burst can fill the bank.
+    assert!(queue.push(SfxCmd { sfx: Sfx::Reward(pulsefire_audio::synth::Reward::Unlock), pan: 0.0, gain: 0.75, variant: 0 }));
     let stop = Arc::new(AtomicBool::new(false));
 
     let cb = std::thread::spawn({
