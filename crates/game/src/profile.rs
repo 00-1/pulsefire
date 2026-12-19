@@ -22,7 +22,7 @@ pub const PROFILE_VERSION: u32 = 1;
 const KNOWN_LINES: [&str; 15] = ["set", "untaught", "tutorial", "calibrated", "seen", "route", "offsets", "best", "practice", "medal", "mission", "tour", "daily", "drawn", "career"];
 
 /// A tunable setting, its range and step. Used by the settings screen.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Key {
     InputOffset,
     VisualOffset,
@@ -560,6 +560,12 @@ pub struct Profile {
     pub extra: Vec<String>,
     /// Appended fields keyed by row identity, independent of save order.
     pub tails: std::collections::BTreeMap<String, String>,
+    /// Settings a newer build stored beyond this build's range (a 7th
+    /// arena, a third choice where we have two): key -> the value as
+    /// stored. Written back in place of our clamped value while the setting
+    /// keeps that clamped value, so going back to the newer build finds its
+    /// choice. Not the offsets: those follow the audio route.
+    pub beyond: std::collections::BTreeMap<Key, i32>,
 }
 
 // Number of fields we write and length of the identifying prefix.
@@ -865,11 +871,16 @@ impl Profile {
         if self.career != Career::default() || self.tails.contains_key("career") {
             let _ = writeln!(s, "career {} {} {}", self.career.hits, self.career.combo, self.career.secs);
         }
-        if !self.tails.is_empty() {
+        if !self.tails.is_empty() || !self.beyond.is_empty() {
             let rows = std::mem::take(&mut s);
             for row in rows.lines() {
-                s.push_str(row);
                 let fields: Vec<_> = row.split_whitespace().collect();
+                match self.held(&fields) {
+                    Some((k, v)) => {
+                        let _ = write!(s, "set {} {v}", k.name());
+                    }
+                    None => s.push_str(row),
+                }
                 if let Some(tail) = self.tails.get(&row_key(&fields)) {
                     s.push(' ');
                     s.push_str(tail);
@@ -883,10 +894,20 @@ impl Profile {
         s
     }
 
+    /// A `set` row whose value is the clamp of a newer build's: that
+    /// setting and the newer value to write instead.
+    fn held(&self, fields: &[&str]) -> Option<(Key, i32)> {
+        let ["set", name, v] = fields else { return None };
+        let k = Key::from_name(name)?;
+        let theirs = *self.beyond.get(&k)?;
+        (v.parse() == Ok(k.snap(theirs))).then_some((k, theirs))
+    }
+
     /// Parses a profile. Forward compatible within a version: unknown line
     /// kinds, settings, route offsets and rows for unfamiliar difficulties are kept
     /// in `extra`; known kinds accept extra trailing fields (a newer build
-    /// appends, never reorders); out-of-range values are clamped and
+    /// appends, never reorders); out-of-range values are clamped (a
+    /// setting keeps its stored value for the next save: `beyond`) and
     /// off-step values snap to the nearest step. A leading byte-order mark
     /// (a desktop editor's) is skipped: it is not damage.
     pub fn parse(text: &str) -> Result<Profile, ProfileError> {
@@ -917,7 +938,13 @@ impl Profile {
                     match Key::from_name(name) {
                         // Hand-edited values snap to the screen's steps.
                         Some(k) => {
-                            p.settings.set(k, k.snap(value()?));
+                            let v = value()?;
+                            p.settings.set(k, k.snap(v));
+                            // A later row for the same key decides alone.
+                            p.beyond.remove(&k);
+                            if k.clamp_value(v) != v && !matches!(k, Key::InputOffset | Key::VisualOffset) {
+                                p.beyond.insert(k, v);
+                            }
                         }
                         // Older builds' on/off toggle: OFF carries over as 0 %.
                         None if *name == "hit_sounds" => {
@@ -1638,6 +1665,10 @@ mod tests {
 
 #[cfg(test)]
 mod eras;
+#[cfg(test)]
+mod round_trip;
+#[cfg(test)]
+mod beyond;
 
 #[cfg(test)]
 mod recovery {
