@@ -26,7 +26,15 @@ impl Play {
             }
         }
         self.heads.drain_to(now - self.judge.windows.late_grace, Hand::Left, InputKind::Head, &mut self.pending);
-        self.settle_dodge(frame, t, cues);
+        if self.dodge.closes().is_some_and(|end| frame > end) {
+            if let Some((o, hit)) = self.dodge.close() {
+                self.dodge_feedback(o, hit, t, cues);
+            }
+        }
+        let done = self.dodge.next_index() > self.judge.obstacles().next_index();
+        if let Some(sync) = self.judge.dodge_sync(now, done) {
+            self.pending.push(sync);
+        }
     }
 
     /// A pause can fall between the dodge sound and the score settling
@@ -39,12 +47,18 @@ impl Play {
         self.judge.obstacles().next_index().max(self.dodge.next_index())
     }
 
-    /// Feedback for an obstacle that has passed by song frame `frame`.
-    pub(super) fn settle_dodge(&mut self, frame: i64, t: f64, cues: &mut Vec<Cue>) {
-        if !self.dodge.closes().is_some_and(|f| frame > f) {
+    pub(super) fn judged_dodge(&mut self, outcome: &Outcome, t: f64, cues: &mut Vec<Cue>) {
+        if self.dodge.current().is_some_and(|o| o.frame == outcome.target_frame) {
+            if let Some((o, _)) = self.dodge.close() {
+                self.dodge_feedback(o, outcome.judgement == Judgement::MineHit, t, cues);
+            }
+        }
+    }
+
+    fn dodge_feedback(&mut self, o: Obstacle, hit: bool, t: f64, cues: &mut Vec<Cue>) {
+        if self.fail_t.is_some() {
             return;
         }
-        let Some((o, hit)) = self.dodge.close().filter(|_| self.fail_t.is_none()) else { return };
         let (sfx, gain, amplitude, ms) = if hit { (Sfx::MineHit, 0.45, 0.8, 60) } else { (Sfx::Whoosh, 0.6, 0.25, 10) };
         cues.push(Cue::Sfx(SfxCmd { sfx, pan: obstacles::pan(&o), gain, variant: o.frame as u32 }));
         for hand in 0..2 {

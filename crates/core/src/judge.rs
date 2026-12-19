@@ -91,7 +91,10 @@ pub const PIP_RADIUS_SCALE_EASY: f32 = 0.9;
 ///   without XR clock conversion. Recorded edges still judge as in rules 15.
 /// * 17: keep the first traversal's head samples on a pause rewind.
 ///   Recorded inputs still judge as in rules 16.
-pub const RULES: u16 = 17;
+/// * 18: a late display can hold an obstacle open for its remaining
+///   head samples. Shots and holds keep their original audio times.
+pub const RULES: u16 = 18;
+pub(crate) const DODGE_SYNC_RULES: u16 = 18;
 /// Newest rules a v1-v4 replay (no rules field) can have been recorded
 /// under: those formats predate rules 3.
 pub const RULES_LEGACY_MAX: u16 = 2;
@@ -247,6 +250,11 @@ pub enum InputKind {
     Sync = 3,
     /// Where the head is (the ray's origin) as an obstacle goes by.
     Head = 4,
+    /// Display still inside a dodge window at its scoring deadline.
+    /// Both markers use the inclusive end of that window as their key.
+    DodgeWait = 5,
+    /// All displayed head samples through that end have been delivered.
+    DodgeReady = 6,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -438,6 +446,7 @@ pub struct Judge {
     /// far (each input's frame; a Sync's `frame - late_grace`).
     replayed: i64,
     obstacles: obstacle::Tracker,
+    waiting_for_head: bool,
 }
 
 impl Judge {
@@ -552,6 +561,7 @@ impl Judge {
             settled: i64::MIN,
             replayed: i64::MIN,
             obstacles,
+            waiting_for_head: false,
         }
     }
 
@@ -560,9 +570,29 @@ impl Judge {
     /// run starts: a lesson places its own. Not kept in replays.
     pub fn set_obstacles(&mut self, list: Vec<obstacle::Obstacle>) {
         self.obstacles = obstacle::Tracker::new(list, self.rate);
+        self.waiting_for_head = false;
     }
     pub fn obstacles(&self) -> &obstacle::Tracker {
         &self.obstacles
+    }
+
+    /// Live play calls this after draining head samples through
+    /// `now - late_grace`. Normally the display has already crossed the
+    /// window by then. On a lagging display, record both transitions so
+    /// a replay never needs to infer the live offsets or display lead.
+    /// A marker sorts after the last legal head sample, and never moves
+    /// judgement past the frame an empty poll would settle.
+    pub fn dodge_sync(&self, now: i64, display_done: bool) -> Option<Input> {
+        let frame = self.obstacles.closes()?;
+        if self.arena.rules < DODGE_SYNC_RULES || now - self.windows.late_grace < frame {
+            return None;
+        }
+        let kind = match (self.waiting_for_head, display_done) {
+            (false, false) => InputKind::DodgeWait,
+            (true, true) => InputKind::DodgeReady,
+            _ => return None,
+        };
+        Some(Input { kind, ..Input::head(frame, Vec3::ZERO) })
     }
 
     pub fn rate(&self) -> u32 {
@@ -758,6 +788,11 @@ impl Judge {
                 InputKind::Aim => self.aim(e.hand, e.frame, e.ray),
                 InputKind::Sync => {}
                 InputKind::Head => self.obstacles.sample(e.frame, e.ray.origin - self.arena.head),
+                InputKind::DodgeWait | InputKind::DodgeReady => {
+                    if self.arena.rules >= DODGE_SYNC_RULES && self.obstacles.closes() == Some(e.frame) {
+                        self.waiting_for_head = e.kind == InputKind::DodgeWait;
+                    }
+                }
             }
         }
         // Without a later input, wait `late_grace` for delayed deliveries.
@@ -993,10 +1028,10 @@ impl Judge {
                 .filter_map(|&hd| self.active[hd as usize])
                 .filter_map(|h| self.hold_event(h).map(|(f, b)| (f, b, h)))
                 .min_by_key(|&(f, b, h)| (f, !b, h));
-            // Head samples arrive up to `late_grace` late, behind a press of
-            // the same batch: wait that much longer, so none is missed.
+            // Normally head samples trail by at most late_grace. A late
+            // display can defer just the obstacle, never a note or hold.
             if let Some(f) = self.obstacles.closes().map(|f| f + self.windows.late_grace) {
-                if f < limit && close.map_or(true, |c| f < c) && hold.map_or(true, |(h, _, _)| f < h) {
+                if !self.waiting_for_head && f < limit && close.map_or(true, |c| f < c) && hold.map_or(true, |(h, _, _)| f < h) {
                     self.pass_obstacle(out);
                     continue;
                 }

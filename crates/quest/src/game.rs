@@ -917,8 +917,7 @@ impl Play {
                 self.tracers.push(Tracer { from: a(ray.origin), to: a(to), t0: t, colour: self.view.tracer.unwrap_or(self.view.hands[input.hand as usize]) });
             }
             InputKind::Release => self.was_held[h] = false,
-            InputKind::Head => self.dodge.sample(input.frame, input.ray.origin - self.judge.arena.head),
-            InputKind::Aim | InputKind::Sync => {}
+            InputKind::Head | InputKind::DodgeWait | InputKind::DodgeReady | InputKind::Aim | InputKind::Sync => {}
         }
         self.pending.push(input);
     }
@@ -941,8 +940,6 @@ impl Play {
                 self.continue_update(i.frame, t, cues);
             }
         }
-        // Recorded heads come up to `late_grace` after their frame.
-        self.settle_dodge(now - self.judge.windows.late_grace, t, cues);
         if first {
             self.update(now, t, cues);
         } else {
@@ -977,6 +974,12 @@ impl Play {
         let mut milestone = None;
         for i in start..self.outcomes.len() {
             let o = self.outcomes[i];
+            // In WATCH, the viewer's clock cannot tell when all of the
+            // recorded head samples have arrived. Use the judged outcome.
+            // Live play normally answered this crossing at display time.
+            if o.part == Part::Obstacle {
+                self.judged_dodge(&o, t, cues);
+            }
             let (combo, points) = (self.score.combo, self.score.score);
             self.score_part(&o);
             if let Some(p) = &mut self.pace {
@@ -1020,7 +1023,12 @@ impl Play {
             }
         }
         if let Some(p) = &mut self.pace {
-            p.advance(now);
+            // Never compare the rival's dodge points against an
+            // undecided crossing on a lagging display.
+            let until = self.judge.obstacles().current().map_or(now, |o| {
+                now.min(o.frame + self.judge.windows.good + self.judge.windows.late_grace - 1)
+            });
+            p.advance(until);
         }
         let after_mult = self.score.multiplier();
         // One accent per update, however many thresholds were crossed.
@@ -1216,7 +1224,7 @@ impl Play {
                 self.push_fx(Fx { kind: FxKind::Ghost { size }, pos: a(o.pos), t0: t, colour: [0.35, 0.35, 0.4] });
                 return;
             }
-            // Answered as it passed (`settle_dodge`).
+            // Already answered by head_input or judged_dodge.
             (Part::Obstacle, _) => return,
             _ => {}
         }

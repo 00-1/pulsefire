@@ -411,6 +411,58 @@ mod tests {
     }
 
     #[test]
+    fn only_the_dodge_waits_for_a_late_display_and_the_replay_keeps_its_order() {
+        // One wall and a tap on the same beat. A press at +80 ms
+        // advances beyond the normal +70 ms obstacle deadline.
+        let mut c = chart(Difficulty::Normal, 3, 2.0);
+        c.notes.truncate(8);
+        let a = arena(Level::Full, false);
+        let mut j = Judge::new(&c, RATE, a);
+        let wall = *j.obstacles().current().unwrap();
+        let shot = wall.frame + 80 * 48;
+        let t = *j.targets().iter().find(|t| t.frame == wall.frame).unwrap();
+        let dir = j.position(&t, shot) - a.head;
+        let press = Input { frame: shot, hand: Hand::Right, kind: InputKind::Press, ray: crate::geom::Ray { origin: a.head, dir } };
+        let blocked = head(wall.frame - 60 * 48, &a, Vec3::ZERO);
+        let last = head(j.obstacles().closes().unwrap(), &a, wall.way_out());
+        let mut out = Vec::new();
+        let mut recording = Replay::new(&c, RATE, &a, true);
+        assert_eq!(j.dodge_sync(shot, true), None);
+        let wait = j.dodge_sync(shot, false).unwrap();
+        let batch = [blocked, wait, press];
+        j.update_inputs(&batch, shot, &mut out);
+        recording.record(&batch);
+        assert!(out.iter().any(|o| o.note_id == Some(t.id) && o.judgement == Judgement::Good));
+        assert!(out.iter().all(|o| o.part != Part::Obstacle));
+        assert_eq!(j.dodge_sync(shot, false), None);
+        j.update_inputs(&[], wall.frame + 150 * 48, &mut out);
+        assert!(out.iter().all(|o| o.part != Part::Obstacle));
+        let ready = j.dodge_sync(wall.frame + 170 * 48, true).unwrap();
+        let batch = [last, ready];
+        if let Some(sync) = j.catch_up(&batch) {
+            recording.record(&[sync]);
+        }
+        recording.record(&batch);
+        j.update_inputs(&batch, wall.frame + 170 * 48, &mut out);
+        assert_eq!(out.last().unwrap().judgement, Judgement::MinePassed);
+        j.update_inputs(&[], j.last_frame() + i64::from(RATE), &mut out);
+        let mut bytes = recording.to_bytes();
+        assert_eq!(bytes[4], 8);
+        let replay = Replay::from_bytes(&bytes).unwrap();
+        assert_eq!(replay.play_back(&c).unwrap().1, out);
+        bytes[4] = 7;
+        assert!(matches!(Replay::from_bytes(&bytes), Err(ReplayError::BadRecord(_))));
+
+        // The same legacy file must still charge the hit at the press.
+        let mut old = Judge::new(&c, RATE, Arena { rules: 17, ..a });
+        assert_eq!(old.dodge_sync(shot, false), None);
+        out.clear();
+        old.update_inputs(&[blocked, press], shot, &mut out);
+        old.update_inputs(&[last], wall.frame + 170 * 48, &mut out);
+        assert!(out.iter().any(|o| o.part == Part::Obstacle && o.judgement == Judgement::MineHit));
+    }
+
+    #[test]
     fn head_samples_do_not_hurry_notes_along() {
         let c = chart(Difficulty::Hard, 3, 2.0);
         let mut j = Judge::new(&c, RATE, arena(Level::Full, false));

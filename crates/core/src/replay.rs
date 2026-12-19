@@ -4,7 +4,7 @@
 //! Layout (little-endian):
 //! ```text
 //! "PFR1"            magic
-//! u16               format version (4 while rules remain unknown, 7 with obstacles or head inputs, 6 for lean or a modifier, otherwise 5; v1 lacks the speed field, v1/v2 the pose track,
+//! u16               format version (4 while rules remain unknown, 8 with dodge timing markers, 7 with obstacles or head inputs, 6 for lean or a modifier, otherwise 5; v1 lacks the speed field, v1/v2 the pose track,
 //!                   v3 the head slot in each pose sample, v1-v4 the rules field)
 //! [u8; 32]          chart hash (SHA-256 of canonical chart text)
 //! u32               sample rate (song frames per second)
@@ -20,7 +20,8 @@
 //! records, 34 bytes each:
 //!   i64 frame, u8 hand (0 L, 1 R), u8 kind (0 release, 1 aim, 2 press,
 //!   3 sync: v3+, the live judge's frame at a pause; ray unused,
-//!   4 head: v7+, its position in the ray origin while an obstacle passes),
+//!   4 head: v7+, its position in the ray origin while an obstacle passes,
+//!   5/6 dodge wait/ready: v8+, window end in frame, ray unused),
 //!   f32 x 3 ray origin, f32 x 3 ray direction
 //! u32               pose sample count (v3+)
 //! pose samples, 53 bytes each (v3: 38, no head; display only, never judged):
@@ -45,12 +46,12 @@
 
 use crate::chart::{Chart, Hand};
 use crate::geom::{Ray, Vec3};
-use crate::judge::{Arena, Input, InputKind, Judge, Outcome, RULES, RULES_LEGACY_MAX, RULES_MIN};
+use crate::judge::{Arena, Input, InputKind, Judge, Outcome, DODGE_SYNC_RULES, RULES, RULES_LEGACY_MAX, RULES_MIN};
 use crate::obstacle::Level;
 use crate::score::ScoreState;
 
 pub const MAGIC: &[u8; 4] = b"PFR1";
-pub const VERSION: u16 = 7;
+pub const VERSION: u16 = 8;
 pub const FLAG_NO_FAIL: u32 = 1;
 pub const FLAG_SEATED: u32 = 2;
 pub const FLAG_ASSIST: u32 = 4;
@@ -378,8 +379,10 @@ impl Replay {
         // rules. A v4 track can represent every v1-v4 input and pose.
         let version = if h.rules == 0 {
             4
-        } else if h.flags & OBSTACLE_MASK != 0 || inputs.iter().any(|e| e.kind == InputKind::Head) {
+        } else if inputs.iter().any(|e| matches!(e.kind, InputKind::DodgeWait | InputKind::DodgeReady)) {
             VERSION
+        } else if h.flags & OBSTACLE_MASK != 0 || inputs.iter().any(|e| e.kind == InputKind::Head) {
+            7
         } else if h.flags & (LEAN_MASK | MOD_MASK) != 0 {
             6
         } else {
@@ -479,6 +482,8 @@ impl Replay {
                 2 => InputKind::Press,
                 3 if v >= 3 => InputKind::Sync,
                 4 if v >= 7 => InputKind::Head,
+                5 if v >= 8 && header.rules >= DODGE_SYNC_RULES => InputKind::DodgeWait,
+                6 if v >= 8 && header.rules >= DODGE_SYNC_RULES => InputKind::DodgeReady,
                 _ => return Err(ReplayError::BadRecord(i)),
             };
             let ray = Ray { origin: r.vec3()?, dir: r.vec3()? };
