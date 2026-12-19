@@ -20,7 +20,9 @@ adb logcat -T 1 -s pulsefire > pf-session.log
    - DONE → note INPUT and VISUAL → DONE.
 3. **SETTINGS → COMFORT**. PERFORMANCE HUD on, REFRESH 90. Clear room to lean and duck. SEATED skips ducks. OBSTACLES OFF skips DODGE.
    - **INPUT**. Keep PULL on AUTO. With one controller, set DOMINANT HAND.
-4. **TUTORIAL** (one controller → **1 HAND L** or **1 HAND R**). Hit SHOOT. In DODGE, follow the white arrow. First confusing lesson?
+4. **TUTORIAL**. One controller? Choose the matching **1 HAND L** or **1 HAND R**.
+   - Hit SHOOT. In DODGE, follow the white arrow. First confusing lesson?
+   - **LEFT LOST / RIGHT LOST**? Wake that controller → warning clears → RESUME.
 5. **PLAY → Ember Relay → NORMAL**. For one controller, also cycle MOD to **1 HAND**. Low targets visible? Sound, flash and vibration together?
 6. **REFRESH 120**. Repeat A5. Any stutters? Return to 90. Check actual rates in the log.
 
