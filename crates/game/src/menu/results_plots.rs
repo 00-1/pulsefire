@@ -19,7 +19,8 @@ const AIM_M: f32 = 0.34;
 /// Column of icons and counts beside the plots.
 const COUNTS_X: f32 = 0.32;
 const COUNTS_TOP: f32 = 0.43;
-const COUNTS_PITCH: f32 = 0.11;
+/// Between rows, and with all five of them.
+const COUNTS_PITCH: [f32; 2] = [0.11, 0.095];
 
 impl FrontEnd {
     /// The section that went worst, as its practice button names it.
@@ -40,6 +41,9 @@ impl FrontEnd {
         if hits > 0 && !r.assist {
             rows.push((Icon::Target, ui::GOLD, format!("{}%", (centred * 100 + hits / 2) / hits)));
         }
+        if r.overdrives > 0 {
+            rows.push((Icon::Bolt, ui::GOLD, r.overdrives.to_string()));
+        }
         // Mines shot and stray shots, only when there were any.
         let [.., mines, strays] = r.counts;
         for (icon, n, col) in [(Icon::Mine, mines, ui::WARN), (Icon::Stray, strays, ui::DIM)] {
@@ -53,6 +57,7 @@ impl FrontEnd {
             let clean = passed == all;
             rows.push((Icon::Wall, if clean { ui::GOLD } else { ui::WARN }, if clean { String::new() } else { (all - passed).to_string() }));
         }
+        let pitch = COUNTS_PITCH[usize::from(rows.len() > 4)];
         let mut y = COUNTS_TOP;
         for (icon, colour, text) in rows {
             l.icon(icon, COUNTS_X, y, ui::BODY_PX, colour);
@@ -61,7 +66,7 @@ impl FrontEnd {
             } else {
                 l.label(text, COUNTS_X + 0.12, y - ui::BODY_PX, ui::BODY_PX, Align::Left, ui::TEXT);
             }
-            y -= COUNTS_PITCH;
+            y -= pitch;
         }
         results_histogram(l, &r.hist, Rect::new(-0.15, -0.14, 0.94, 0.20));
         if let Some((mean, sd)) = r.timing_ms {

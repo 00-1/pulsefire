@@ -648,7 +648,7 @@ Menu, focus loss and headset-off events pause play. Menu during WATCH stops the 
 **Second page** (`game/src/menu/results_plots.rs`):
 
 * an aim plot per hand, in the hand's colour: where its shots passed the target they were meant for, over a disc the size of the hit volume, with a white dot at the mean (`game/src/aim.rs`; near misses up to 1.5 radii count, hands with fewer than 8 shots show none);
-* the share of hits that were bullseyes (not with aim assist), strays, mines, and walls hit or a gold check;
+* the share of hits that were bullseyes (not with aim assist), Overdrive charges spent, strays, mines, and walls hit or a gold check;
 * the early/late histogram (−Good…+Good, 10 ms bins), mean and SD error;
 * the song as a strip of sections (as long as they are, gold from 95% accuracy, cyan from 80%, red below, dark if not reached), the weakest one underlined.
 

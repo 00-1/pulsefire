@@ -114,6 +114,8 @@ pub struct RunResult {
     pub boss: Option<bool>,
     /// Notes shot through the middle, and notes hit.
     pub bullseyes: (u32, u32),
+    /// Overdrive charges spent.
+    pub overdrives: u32,
 }
 
 /// Accuracy in one section of a run.
@@ -159,6 +161,7 @@ impl RunResult {
             aim: AimPlot::default(),
             boss: None,
             bullseyes: (s.bullseyes, s.notes_hit),
+            overdrives: s.overdrives,
         }
     }
     pub fn cleared(&self) -> bool {
@@ -472,6 +475,7 @@ pub(crate) mod tests {
             aim: AimPlot::default(),
             boss: None,
             bullseyes: (0, 0),
+            overdrives: 0,
         }
     }
 
