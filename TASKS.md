@@ -110,6 +110,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Monkey, more to reach (S, any worker, `quest/src/monkey.rs`): an audio stream that reopens with a new rate, save files that cannot be written (`Host::saves_allowed`), and `poll2`/`poll4` early clicks. After a large change to menus, pause or audio, run many seeds: `tools/try.sh 'MONKEY_SEEDS=60 cargo test --manifest-path crates/quest/Cargo.toml --lib -- --nocapture monkey'`.
 
 ## From cloud agents
+- [ ] Review owner: S3/R3 ("keep the drawn slug on its judged path") looks done by lw6. Please check and close it. ([report](docs/cloud/obstacles-20261219-2232.md))
 - [ ] M1: results count-up allocation-free: rebuild `self.layout` only when the shown stage changes (`game/src/menu.rs:2236`), draw counting numbers as `Label<ShortText>`, and cache `sections()` and the weakest label in `start_tally` (`results_front.rs`, `practice.rs:52`, `results_plots.rs:77`, `menu.rs:2015`). ([report](docs/reviews/cloud-20261219-2220.md))
 - [ ] M2: `quest/src/steady_alloc.rs:94`: check allocations on each of the first 600 frames of Results, allow only the transition frame, and assert fireworks were drawn (`star_ages` not all `None`); run on a chart where stars are earned. ([report](docs/reviews/cloud-20261219-2220.md))
 - [ ] M3: merge `w18-overdrive` (C1 Overdrive press inside its poll, plus C2/C3/C4) once its CI is green; confirm `spending.rs` covers a ≥150 ms gap, 3 on-time shots and a press on the return frame with 0 misses. ([report](docs/reviews/cloud-20261219-2220.md))
