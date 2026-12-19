@@ -90,7 +90,7 @@ pub enum ClockUpdate {
     Reset,
     /// Accepted; `residual_ns` = sample time minus the model's prediction.
     Ok { residual_ns: i64 },
-    /// Frame position has not advanced since the last accepted sample.
+    /// Repeated accepted frame or non-advancing outlier.
     Stale,
     /// Isolated outlier, ignored (a run of them causes a `Reset`).
     Outlier { residual_ns: i64 },
@@ -121,6 +121,7 @@ pub struct ClockFilter {
     last_frame: i64,
     last_ns: i64,
     outliers: u32,
+    last_outlier_frame: i64,
     pub gain: f64,
     pub max_slew_ns: f64,
     /// |residual| above this is an outlier.
@@ -147,6 +148,7 @@ impl Default for ClockFilter {
             last_frame: 0,
             last_ns: 0,
             outliers: 0,
+            last_outlier_frame: 0,
             gain: 0.04,
             max_slew_ns: 150_000.0,
             outlier_ns: 12_000_000,
@@ -176,6 +178,7 @@ impl ClockFilter {
             last_frame: frame,
             last_ns: ns,
             outliers: 0,
+            last_outlier_frame: 0,
             resets: self.resets + 1,
             max_residual_ns: 0,
             ..*self
@@ -196,6 +199,13 @@ impl ClockFilter {
         let residual = ns as f64 - self.predict_ns(frame);
         let residual_ns = residual.round() as i64;
         if residual_ns.abs() > self.outlier_ns {
+            // Polls can outpace presentation. Count each advancing position
+            // once, but still accept a corrected timestamp for the same frame.
+            if self.outliers > 0 && frame <= self.last_outlier_frame {
+                self.stale += 1;
+                return ClockUpdate::Stale;
+            }
+            self.last_outlier_frame = frame;
             self.outliers += 1;
             if self.outliers >= self.reset_after {
                 self.seed(epoch, rate, frame, ns);
@@ -385,6 +395,24 @@ mod tests {
         assert_eq!(fl.anchor(0).unwrap().epoch, 2);
         assert_eq!(fl.resets, 4);
         assert_eq!(fl.rejected, 4);
+    }
+
+    #[test]
+    fn repeated_spike_cannot_reseed_the_clock() {
+        let mut fl = ClockFilter::default();
+        fl.update(1, RATE, 4800, true_ns(4800, 0.0));
+        for _ in 0..8 {
+            fl.update(1, RATE, 9600, true_ns(9600, 0.0) + 40_000_000);
+        }
+        assert_eq!(err_ns(&fl, 9600, 0.0), 0);
+        assert_eq!((fl.resets, fl.rejected, fl.stale), (1, 1, 7));
+
+        // Three further positions confirm a real step, even with repeats.
+        for f in [10080, 10080, 10560, 10560] {
+            fl.update(1, RATE, f, true_ns(f, 0.0) + 40_000_000);
+        }
+        assert_eq!(fl.resets, 1);
+        assert_eq!(fl.update(1, RATE, 11040, true_ns(11040, 0.0) + 40_000_000), ClockUpdate::Reset);
     }
 
     #[test]
