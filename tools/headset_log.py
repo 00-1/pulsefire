@@ -347,7 +347,10 @@ def checks(log):
     never("norecentre", "E2", "AUTO RECENTRE timed out", "LOOK")
     seen("route", "B1", "audio route")
     never("routefail", "B1", "audio route lookup failed")
-    seen("pcm", "C6", "haptic PCM rate above 0 on both hands", lambda g: num(g[0]) > 0 and num(g[1]) > 0, "LOOK")
+    # Controllers report 0 until picked up, and the game asks again: the last line counts.
+    both = [num(g[0]) > 0 and num(g[1]) > 0 for g in h["pcm"]]
+    add("C6", "NOT SEEN" if not both else "PASS" if both[-1] else "LOOK",
+        "haptic PCM rate above 0 on both hands" + (f": {len(both)} seen, last {' '.join(h['pcm'][-1]).strip()}" if both else ""))
     never("buzz", "C6", "haptics fell back to buzz", "LOOK")
     if log.removals:
         add("E3", "PASS" if log.returns == log.removals else "LOOK",
@@ -617,6 +620,10 @@ def self_test():
         slow.line("run pause")
         slow.line("run resume")
     assert len(slow.run["perf"]) == 2
+    rates = Log(["I pulsefire: haptic pcm rate L 0 R 0 Hz"])
+    assert [v for b, v, t in checks(rates) if "PCM rate" in t] == ["LOOK"]
+    rates.line("I pulsefire: haptic pcm rate L 2000 R 2000 Hz")
+    assert [v for b, v, t in checks(rates) if "PCM rate" in t] == ["PASS"]
     assert top(slow.run["perf"], "gpu", 1) == 6
     tick = tick.replace("over 0", "over 1").replace("xruns 0", "xruns 2")
     stream.line(tick.replace("over 1", "over 0").replace("xruns 2", "xruns 0"))

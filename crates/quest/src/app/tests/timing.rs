@@ -88,6 +88,8 @@ fn drop_and_heartbeat_follow_presented_music_across_calibration() {
         let drop = r.prep.beat_index(r.prep.preview_frame, RATE);
         let [first, second, third, land, warning, end] =
             [-4, -3, -2, 0, 1, 2].map(|i| r.prep.beat_frame(drop + i, RATE));
+        // Pulses leave this many frames before their beat is heard.
+        let ahead = 533 + crate::haptics::AHEAD_NS * i64::from(RATE) / 1_000_000_000;
         r.gen = rig.host.post(Request {
             events: Some(r.prep.events.clone()),
             start: first - 4800,
@@ -105,7 +107,7 @@ fn drop_and_heartbeat_follow_presented_music_across_calibration() {
                 rig.step(&[], None, false);
                 continue;
             };
-            if f >= end {
+            if f >= end - ahead {
                 break;
             }
             if !paused && f >= land - 2400 {
@@ -115,8 +117,8 @@ fn drop_and_heartbeat_follow_presented_music_across_calibration() {
                 continue;
             }
             // Lose one anchor, then a longer gap beyond the 25 ms grace.
-            rig.no_clock = (first..first + 533).contains(&f) || (third..third + 1300).contains(&f);
-            let shot = (second..second + 533)
+            rig.no_clock = (first - ahead..first - ahead + 533).contains(&f) || (third - ahead..third + 1300).contains(&f);
+            let shot = (second - ahead..second - ahead + 533)
                 .contains(&f)
                 .then(|| rig.shot_at(f, f, [0.0, 0.0, -1.0]));
             if f >= warning - 3000 {
@@ -125,7 +127,7 @@ fn drop_and_heartbeat_follow_presented_music_across_calibration() {
             rig.host.cues.clear();
             rig.step(shot.as_slice(), None, false);
             for cue in &rig.host.cues {
-                if let Cue::Haptic {
+                if let Cue::Pulse {
                     hand,
                     ms: ms @ (12 | 42 | 30),
                     ..
@@ -150,7 +152,7 @@ fn drop_and_heartbeat_follow_presented_music_across_calibration() {
             let delay = if beat == first { 533 } else { 0 };
             assert_eq!((h, ms), (hand, duration));
             assert!(
-                (delay..delay + 533).contains(&(f - beat)),
+                (delay..delay + 533).contains(&(f + ahead - beat)),
                 "INPUT {offset}: {f} vs {beat}"
             );
         }
@@ -246,7 +248,7 @@ fn a_narrow_clear_releases_the_music_and_stops_the_heartbeat() {
     for _ in 0..1200 {
         rig.host.cues.clear();
         rig.step(&[], None, false);
-        let pulse = rig.host.cues.iter().any(|c| matches!(c, Cue::Haptic { ms: 30, .. }));
+        let pulse = rig.host.cues.iter().any(|c| matches!(c, Cue::Pulse { ms: 30, .. }));
         let play = &rig.app.run.as_ref().unwrap().play;
         if play.finale.is_none() {
             warned |= pulse && rig.host.lowpass < 18_000.0;

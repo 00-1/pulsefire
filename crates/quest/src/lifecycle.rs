@@ -102,15 +102,19 @@ impl ConfirmHold {
     }
 }
 
+/// Below the menu's navigation threshold (0.6), but loose enough that a worn
+/// stick resting off centre still counts as let go.
+const STICK_REST: f32 = 0.5;
+
 impl MenuGates {
-    /// An inactive XR action reports zero. Only an active reading inside
-    /// the menu's re-arm band proves this hand has released the stick.
+    /// An inactive XR action reports zero. Only an active reading below
+    /// [`STICK_REST`] proves this hand has released the stick.
     pub fn stick(&mut self, sample: Option<[f32; 2]>) -> [f32; 2] {
         let Some([x, y]) = sample.filter(|[x, y]| x.is_finite() && y.is_finite()) else {
             self.centered = false;
             return [0.0; 2];
         };
-        self.centered |= x.abs().max(y.abs()) < 0.3;
+        self.centered |= x.abs().max(y.abs()) < STICK_REST;
         if self.centered { [x, y] } else { [0.0; 2] }
     }
 
@@ -511,10 +515,10 @@ mod tests {
             right.stick(Some(idle));
             assert_eq!(left.stick(Some(push)), push);
             assert_eq!(left.stick(gap), idle);
-            assert_eq!(left.stick(Some([0.0, -0.3])), idle);
+            assert_eq!(left.stick(Some([0.0, -STICK_REST])), idle);
             assert_eq!(left.stick(Some(push)), idle);
             assert_eq!(right.stick(Some(push)), push);
-            left.stick(Some([0.25, -0.25]));
+            left.stick(Some([0.45, -0.25]));
             assert_eq!(left.stick(Some(push)), push);
             left = MenuGates::default();
             assert_eq!(left.stick(Some(push)), idle);

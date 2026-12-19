@@ -63,6 +63,9 @@ const BACK_SECS: f64 = 0.3;
 /// A run pauses itself when the audio anchor stays missing this long
 /// mid-song (shorter gaps hold trigger edges until it returns).
 pub const GAP_PAUSE_SECS: f64 = 0.3;
+/// Each change of refresh rate can blank the display, so stepping through
+/// REFRESH asks only for the value it stops on.
+const REFRESH_SETTLE_SECS: f64 = 0.5;
 /// The picture keeps moving this far into such a gap, then holds. Longer
 /// than a late timestamp or two, short enough that a wrong guess stays small.
 pub(crate) const COAST_NS: i64 = 50_000_000;
@@ -342,6 +345,8 @@ pub struct Input<'a> {
     pub t: f64,
     pub now_ns: i64,
     pub display_ns: i64,
+    /// Time to the next frame.
+    pub frame_ns: i64,
     pub head: [f32; 3],
     /// Head orientation (x, y, z, w; all zero reads as not tracked).
     pub head_rot: crate::math::Quat,
@@ -677,6 +682,8 @@ pub struct App {
     pause_needs_pose: bool,
     /// Song select wants this song's preview once it is ready.
     want_preview: Option<usize>,
+    /// When to ask the display for a changed REFRESH setting.
+    refresh_at: Option<f64>,
     /// `preview` is the title's quiet music, not one the menu asked for.
     pub(crate) title_music: bool,
     /// Tutorial step 1 target while it waits to be shot (or its hit burst).
@@ -731,6 +738,7 @@ impl App {
             panel_since_ns: Some(i64::MIN),
             pause_needs_pose: false,
             want_preview: None,
+            refresh_at: None,
             title_music: false,
             start_target: None,
             recentre: false,
@@ -936,8 +944,9 @@ impl App {
         }
     }
 
-    pub fn apply_settings(&self, host: &mut dyn Host) {
+    pub fn apply_settings(&mut self, host: &mut dyn Host) {
         self.apply_volumes(host);
+        self.refresh_at = None;
         host.refresh_rate(self.fe.profile.settings.get(Key::RefreshRate) as f32);
     }
 
@@ -1154,6 +1163,10 @@ impl App {
     pub fn frame(&mut self, input: &Input, host: &mut dyn Host, scene: &mut Scene) {
         let capture = self.input_capture();
         self.t = input.t;
+        if self.refresh_at.is_some_and(|at| input.t >= at || self.fe.screen() != Screen::Settings) {
+            self.refresh_at = None;
+            host.refresh_rate(self.fe.profile.settings.get(Key::RefreshRate) as f32);
+        }
         let seen = self.aim_seen.get_or_insert([input.t; 2]);
         for h in 0..2 {
             if input.aim_tracked[h] {
@@ -1372,7 +1385,7 @@ impl App {
                 let cutoff = if r.play.finale.is_some() {
                     r.danger.clear_song()
                 } else {
-                    let beat = r.danger.presented_beat(&r.prep, presented, self.rate);
+                    let beat = r.danger.presented_beat(&r.prep, &anc, input.now_ns, input.frame_ns + crate::haptics::AHEAD_NS);
                     r.danger.update(&r.play.score, beat, input.t, r.play.milestone_key, &mut self.cues)
                 };
                 if let Some(hz) = cutoff {
@@ -1613,7 +1626,7 @@ impl App {
         let hit_gain = settings.get(Key::HitVolume) as f32 / 100.0;
         for (index, mut c) in self.cues.drain(..).enumerate() {
             match c {
-                Cue::Hold { hand, ref mut amplitude, .. } | Cue::Accent { hand, ref mut amplitude } | Cue::Haptic { hand, ref mut amplitude, .. } => {
+                Cue::Hold { hand, ref mut amplitude, .. } | Cue::Accent { hand, ref mut amplitude } | Cue::Haptic { hand, ref mut amplitude, .. } | Cue::Pulse { hand, ref mut amplitude, .. } => {
                     if haptic_scale > 0.0 && (index < gameplay_start || motors[hand]) {
                         *amplitude = amplitude.clamp(0.0, 1.0) * haptic_scale;
                         host.cue(c);
@@ -2489,7 +2502,7 @@ impl App {
             Command::SettingChanged(k) => {
                 match k {
                     Key::MusicVolume | Key::SfxVolume => self.apply_volumes(host),
-                    Key::RefreshRate => host.refresh_rate(self.fe.profile.settings.get(k) as f32),
+                    Key::RefreshRate => self.refresh_at = Some(self.t + REFRESH_SETTLE_SECS),
                     _ => {}
                 }
                 // GAME_DESIGN §7: switching SEATED on recentres forward, so the
@@ -2838,6 +2851,7 @@ mod tests {
                 t: self.t_ns as f64 / 1e9,
                 now_ns: self.t_ns,
                 display_ns: self.t_ns,
+                frame_ns: 533 * NS_PER_FRAME,
                 head: self.dodge(),
                 head_rot: self.head_rot,
                 yaw: 0.0,
@@ -3689,7 +3703,7 @@ mod tests {
                 break;
             }
             assert_eq!(fails(&rig.host.cues), 0);
-            let beat = rig.host.cues.iter().any(|c| matches!(c, Cue::Haptic { ms: 30, .. }));
+            let beat = rig.host.cues.iter().any(|c| matches!(c, Cue::Pulse { ms: 30, .. }));
             if health >= danger::LOW {
                 assert!(!beat && rig.host.lowpass == 20_000.0, "calm at {health}");
             } else {
@@ -4286,6 +4300,11 @@ mod tests {
         assert!(rig.host.refresh.is_empty());
         rig.app.fe.profile.settings.step(Key::RefreshRate, 1);
         rig.app.command(Command::SettingChanged(Key::RefreshRate), &mut rig.host, [0.0; 3]);
+        assert!(rig.host.refresh.is_empty(), "wait for the value to settle");
+        // Not on SETTINGS (any more): the next frame applies it, once.
+        for _ in 0..3 {
+            rig.step(&[], None, false);
+        }
         assert_eq!(rig.host.refresh, [120.0]);
     }
 

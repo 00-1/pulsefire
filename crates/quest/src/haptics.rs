@@ -23,6 +23,33 @@ pub const BREAK_MS: u32 = 35;
 pub const LOSS_MS: u32 = 45;
 pub const FAIL_MS: u32 = 120;
 
+/// How far before the heard beat a pulse on the beat should be felt. Touch
+/// just ahead of sound passes as together; touch behind it is noticed first
+/// (docs/research/cloud-20261219-1311.md §2).
+const EARLY_NS: i64 = 5_000_000;
+/// Submission to motion. A guess until it is measured on a controller.
+const MOTOR_NS: i64 = 10_000_000;
+/// When to submit a pulse for a beat, before the beat is heard.
+pub const AHEAD_NS: i64 = EARLY_NS + MOTOR_NS;
+/// Longest wait inside a buffer, seconds: one frame at 72 Hz and some.
+const MAX_WAIT_SECS: f32 = 0.018;
+const PROBE_NS: i64 = 1_000_000_000;
+
+/// Controllers may report no PCM rate until they are picked up, and a hand
+/// can lose PCM to refusals. Ask again once a second while one is without.
+#[derive(Default)]
+pub struct RateProbe(i64);
+
+impl RateProbe {
+    pub fn due(&mut self, rates: [f32; 2], now_ns: i64) -> bool {
+        let due = rates.contains(&0.0) && now_ns - self.0 >= PROBE_NS;
+        if due {
+            self.0 = now_ns;
+        }
+        due
+    }
+}
+
 /// Initial carrier frequency for a cue of `ms`: short cues are a high tick, hit
 /// thumps sit in the middle, long ones (mine) are a low thud.
 pub fn carrier_hz(ms: u32) -> f32 {
@@ -34,7 +61,7 @@ pub fn carrier_hz(ms: u32) -> f32 {
         // Keep compressed impacts distinct from the 10 ms trigger click.
         11 | 25 => 210.0,
         9 => 170.0,
-        7 => 130.0,
+        7 | 15 => 130.0,
         // Multi-hit enemies, in grade order (Play::feedback).
         18 | 23 | 28 => 135.0, // plate
         24 | 29 | 34 => 105.0, // exposed core
@@ -176,6 +203,22 @@ impl PcmHaptics {
             }
         }
         true
+    }
+
+    /// A cue to start `wait_ns` from now: silence goes in front, so it lands
+    /// on time between two frames. Vibration cannot wait and plays at once,
+    /// as does a cue that shares its buffer with another.
+    pub fn add_after(&mut self, hand: usize, amplitude: f32, ms: u32, wait_ns: i64) {
+        let alone = self.buzz_ms[hand] == 0;
+        if !self.add(hand, amplitude, ms) || !alone {
+            return;
+        }
+        let secs = (wait_ns.max(0) as f32 / 1e9).min(MAX_WAIT_SECS);
+        let len = self.len[hand];
+        let wait = ((secs * self.rate[hand]).round() as usize).min(BUFFER - len);
+        self.buf[hand].copy_within(..len, wait);
+        self.buf[hand][..wait].fill(0.0);
+        self.len[hand] = len + wait;
     }
 
     /// A tick followed by a soft hum rising a fifth over the hold. Keep
@@ -320,6 +363,52 @@ impl PcmHaptics {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pulse_waits_in_silence_and_keeps_its_shape() {
+        let mut p = PcmHaptics::default();
+        for rate in [1000.0, 2000.0, 8000.0] {
+            for ms in [12, 42, HEART_MS] {
+                p.set_rate(0, rate);
+                p.set_rate(1, rate);
+                p.add(1, 0.25, ms);
+                // Longer waits than a frame are cut short, late ones start now.
+                for (wait_ns, samples) in [(-3_000_000, 0.0), (0, 0.0), (11_000_000, 0.011), (90_000_000, MAX_WAIT_SECS)] {
+                    p.add(0, 1.0, FAIL_MS);
+                    p.clear(0);
+                    p.add_after(0, 0.25, ms, wait_ns);
+                    let wait = (samples * rate).round() as usize;
+                    let (b, _) = p.pending(0).unwrap();
+                    assert!(b[..wait].iter().all(|&x| x == 0.0));
+                    assert_eq!(&b[wait..], p.pending(1).unwrap().0, "{rate} Hz, {ms} ms, {wait_ns}");
+                    assert_eq!(p.vibration(0), Some((0.25, ms)));
+                    p.clear(0);
+                }
+                p.clear(1);
+            }
+        }
+        // A shot in the same frame is never held back.
+        p.add(0, 0.3, 10);
+        p.add_after(0, 0.25, 12, 11_000_000);
+        assert!(p.pending(0).unwrap().0[0] > 0.5);
+    }
+
+    #[test]
+    fn a_hand_without_pcm_is_asked_again_once_a_second() {
+        let mut probe = RateProbe::default();
+        let s = PROBE_NS;
+        assert!(!probe.due([2000.0, 2000.0], 5 * s), "both have it");
+        assert!(probe.due([2000.0, 0.0], 5 * s));
+        assert!(!probe.due([2000.0, 0.0], 6 * s - 1));
+        assert!(probe.due([0.0, 0.0], 6 * s));
+    }
+
+    #[test]
+    fn each_grade_has_its_own_pitch() {
+        for [good, great, perfect] in [[15, 20, 25], [7, 9, 11]] {
+            assert!(carrier_hz(good) * 1.2 < carrier_hz(great) && carrier_hz(great) * 1.2 < carrier_hz(perfect));
+        }
+    }
 
     #[test]
     fn heartbeat_reuses_the_buffer_without_buzzing_through_the_gap() {

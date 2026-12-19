@@ -7,6 +7,7 @@
 use crate::game::Cue;
 use pulsefire_audio::synth::Sfx;
 use pulsefire_audio::SfxCmd;
+use pulsefire_core::clock::Anchor;
 use pulsefire_core::score::ScoreState;
 
 /// Life below which the bar turns red and the music closes in.
@@ -21,6 +22,8 @@ const EMPTY_HZ: f32 = 2_500.0;
 pub const SWEEP_MS: f32 = 200.0;
 /// Changes smaller than this part of the cutoff are not sent.
 const STEP: f32 = 0.05;
+/// A beat heard longer ago than this is not felt any more.
+const LATE_NS: i64 = 25_000_000;
 /// The heartbeat: weaker and lower than any hit.
 const BEAT_AMPLITUDE: f32 = 0.25;
 
@@ -50,11 +53,13 @@ pub struct Danger {
     cursor: i64,
     /// This poll reached a fresh attack, shared by heartbeat and drop.
     onset: bool,
+    /// When that attack is heard (monotonic).
+    at_ns: i64,
 }
 
 impl Default for Danger {
     fn default() -> Self {
-        Danger { hz: OPEN_HZ, critical: false, beat: -1, busy: [0.0; 2], cursor: -1, onset: false }
+        Danger { hz: OPEN_HZ, critical: false, beat: -1, busy: [0.0; 2], cursor: -1, onset: false, at_ns: 0 }
     }
 }
 
@@ -62,15 +67,22 @@ impl Danger {
     /// Advance once per presented beat, consuming missed attacks too. Keep
     /// the last audible beat through stalls and the rewind count-in so a
     /// heartbeat cannot fire halfway through a beat or repeat on resume.
-    pub(crate) fn presented_beat(&mut self, song: &crate::songbank::Prepared, frame: i64, rate: u32) -> i64 {
+    ///
+    /// A beat due within `ahead_ns` counts already: the pulse has to be on
+    /// its way to the controller before the beat is heard.
+    pub(crate) fn presented_beat(&mut self, song: &crate::songbank::Prepared, anchor: &Anchor, now_ns: i64, ahead_ns: i64) -> i64 {
+        let rate = anchor.rate;
+        let frame = anchor.song_frame(now_ns + ahead_ns);
         let beat = song.beat_index(frame, rate);
         if frame < 0 || beat <= self.cursor {
             return self.beat;
         }
         self.cursor = beat;
-        if frame - song.beat_frame(beat, rate) > i64::from(rate / 40) {
+        let at_ns = anchor.ns_for_song_frame(song.beat_frame(beat, rate));
+        if now_ns - at_ns > LATE_NS {
             return self.beat;
         }
+        self.at_ns = at_ns;
         beat
     }
 
@@ -102,7 +114,7 @@ impl Danger {
                 // A new one-shot replaces what the hand is playing: a hit is
                 // worth more than the heartbeat.
                 for hand in (0..2).filter(|&h| t >= self.busy[h]) {
-                    cues.push(Cue::Haptic { hand, amplitude: BEAT_AMPLITUDE, ms: crate::haptics::HEART_MS });
+                    cues.push(Cue::Pulse { hand, amplitude: BEAT_AMPLITUDE, ms: crate::haptics::HEART_MS, at_ns: self.at_ns });
                 }
             }
         } else if health >= LOW && std::mem::take(&mut self.critical) && !score.no_fail {
@@ -137,7 +149,7 @@ impl Danger {
             }
         };
         for hand in (0..2).filter(|&h| t >= self.busy[h]) {
-            cues.push(Cue::Haptic { hand, amplitude, ms });
+            cues.push(Cue::Pulse { hand, amplitude, ms, at_ns: self.at_ns });
         }
     }
 
@@ -158,6 +170,8 @@ mod tests {
     use super::*;
     use pulsefire_core::chart::Difficulty;
 
+    const ANCHOR: Anchor = Anchor { epoch: 1, frame: 1_000, ns: 7_000_000_000, origin: 400, rate: 48_000 };
+
     fn score(health: f32) -> ScoreState {
         let mut s = ScoreState::new(Difficulty::Normal, false);
         s.health = health;
@@ -165,7 +179,7 @@ mod tests {
     }
 
     fn buzzes(cues: &[Cue]) -> usize {
-        cues.iter().filter(|c| matches!(c, Cue::Haptic { amplitude, .. } if *amplitude == BEAT_AMPLITUDE)).count()
+        cues.iter().filter(|c| matches!(c, Cue::Pulse { amplitude, .. } if *amplitude == BEAT_AMPLITUDE)).count()
     }
 
     #[test]
@@ -203,7 +217,7 @@ mod tests {
         d.update(&score(15.0), 2, 1.49, 0, &mut cues);
         cues.clear();
         d.update(&score(15.0), 3, 1.50, 0, &mut cues);
-        assert!(matches!(cues[..], [Cue::Haptic { hand: 0, .. }]), "the hit plays out");
+        assert!(matches!(cues[..], [Cue::Pulse { hand: 0, .. }]), "the hit plays out");
     }
 
     #[test]
@@ -220,6 +234,32 @@ mod tests {
     }
 
     #[test]
+    fn a_beat_is_announced_once_before_it_is_heard() {
+        let song = crate::songbank::Prepared::build(pulsefire_audio::song::CATALOGUE[1], 48_000);
+        for hz in [72, 90, 120] {
+            let step = 1_000_000_000 / hz;
+            let ahead = step + crate::haptics::AHEAD_NS;
+            let mut d = Danger::default();
+            let mut sent = Vec::new();
+            for n in -hz..8 * hz {
+                let now = ANCHOR.ns_for_song_frame(0) + n * step;
+                let mut cues = Vec::new();
+                let beat = d.presented_beat(&song, &ANCHOR, now, ahead);
+                d.update(&score(15.0), beat, now as f64 / 1e9, 0, &mut cues);
+                for c in cues {
+                    let Cue::Pulse { hand: 0, at_ns, .. } = c else { continue };
+                    // Due after this frame's submission and before the next.
+                    assert!((0..=step).contains(&(at_ns - crate::haptics::AHEAD_NS - now)), "{hz} Hz");
+                    sent.push(at_ns);
+                }
+            }
+            let beats: Vec<i64> = (0..sent.len() as i64).map(|b| ANCHOR.ns_for_song_frame(song.beat_frame(b, 48_000))).collect();
+            assert!(sent.len() > 8);
+            assert_eq!(sent, beats, "every beat, each once");
+        }
+    }
+
+    #[test]
     fn drop_build_tracks_song_frames_and_yields_to_gameplay() {
         let rate = 48_000;
         let song = crate::songbank::Prepared::build(pulsefire_audio::song::CATALOGUE[1], rate);
@@ -228,19 +268,23 @@ mod tests {
         let frame = |d: &mut Danger, offset, late, health, mut cues: Vec<Cue>| {
             let now = song.beat_frame(drop + offset, rate) + late;
             let t = now as f64 / f64::from(rate);
-            let beat = d.presented_beat(&song, now, rate);
+            let now_ns = ANCHOR.ns_for_song_frame(now);
+            let beat = d.presented_beat(&song, &ANCHOR, now_ns, 0);
             d.update(&score(health), beat, t, 0, &mut cues);
             d.drop_pulse(&song, t, &mut cues);
             cues
         };
-        let both = |amplitude| [0, 1].map(|hand| Cue::Haptic { hand, amplitude, ms: 12 });
-        assert_eq!(frame(&mut d, -4, 500, 90.0, vec![]), both(0.10));
+        let both = |beat, amplitude| {
+            let at_ns = ANCHOR.ns_for_song_frame(song.beat_frame(drop + beat, rate));
+            [0, 1].map(|hand| Cue::Pulse { hand, amplitude, ms: 12, at_ns })
+        };
+        assert_eq!(frame(&mut d, -4, 500, 90.0, vec![]), both(-4, 0.10));
         assert!(frame(&mut d, -4, 800, 90.0, vec![]).is_empty());
         let hit = Cue::Haptic { hand: 1, amplitude: 0.9, ms: 25 };
-        assert_eq!(frame(&mut d, -3, 0, 90.0, vec![hit]), [hit, both(0.15)[0]]);
-        assert_eq!(frame(&mut d, -2, 0, 90.0, vec![]), both(0.20));
+        assert_eq!(frame(&mut d, -3, 0, 90.0, vec![hit]), [hit, both(-3, 0.15)[0]]);
+        assert_eq!(frame(&mut d, -2, 0, 90.0, vec![]), both(-2, 0.20));
         assert!(frame(&mut d, -1, 0, 90.0, vec![]).is_empty());
-        assert!(matches!(frame(&mut d, 0, 0, 90.0, vec![])[..], [Cue::Haptic { ms: 42, .. }, Cue::Haptic { ms: 42, .. }]));
+        assert!(matches!(frame(&mut d, 0, 0, 90.0, vec![])[..], [Cue::Pulse { ms: 42, .. }, Cue::Pulse { ms: 42, .. }]));
         assert!(frame(&mut d, -2, 0, 90.0, vec![]).is_empty(), "resume");
 
         let mut quiet = Danger::default();

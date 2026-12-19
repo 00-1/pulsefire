@@ -147,6 +147,8 @@ pub enum Cue {
     Hold { hand: usize, amplitude: f32, ms: u32, progress: u8 },
     Accent { hand: usize, amplitude: f32 },
     Haptic { hand: usize, amplitude: f32, ms: u32 },
+    /// Sent ahead of a beat that is heard at monotonic `at_ns`.
+    Pulse { hand: usize, amplitude: f32, ms: u32, at_ns: i64 },
 }
 
 pub const LEFT_COLOUR: [f32; 3] = [0.10, 0.85, 1.00];
@@ -3920,7 +3922,7 @@ mod tests {
             match c {
                 Cue::Hold { hand, amplitude, .. } | Cue::Haptic { hand, amplitude, .. } => buzz[hand] = buzz[hand].max(amplitude),
                 Cue::Sfx(s) => sounds.push((s.sfx, s.gain)),
-                Cue::Accent { .. } => {}
+                Cue::Accent { .. } | Cue::Pulse { .. } => {}
             }
         }
         (p.particles.len(), sounds, buzz)

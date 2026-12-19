@@ -649,6 +649,8 @@ unsafe fn run_vulkan(
     let mut fake = FakeClock::default();
     // Boxed once: two 4 KB buffers, filled and sent on this thread each frame.
     let mut pcm: Box<PcmHaptics> = Box::default();
+    let mut rate_probe = crate::haptics::RateProbe::default();
+    let pcm_wanted = instance.exts().fb_haptic_pcm.is_some() && !haptics_buzz_only();
     let data_dir = app.internal_data_path().unwrap_or_else(|| std::path::PathBuf::from("/data/local/tmp"));
     // Every player slot is read here, so switching needs no file access.
     let (slots, on_disk) = Slots::open(data_dir);
@@ -1091,6 +1093,7 @@ unsafe fn run_vulkan(
                 t: t_display as f64 / 1e9,
                 now_ns,
                 display_ns,
+                frame_ns: fs.predicted_display_period.as_nanos(),
                 head,
                 head_rot,
                 head_lost: lc.head_lost(),
@@ -1137,6 +1140,20 @@ unsafe fn run_vulkan(
             lock(&p.state.shared).finish_frame(capture, game.input_capture(), game.shot_live());
         }
         send_haptics(&session, &hands, &mut pcm, live);
+        if live && pcm_wanted && rate_probe.due([pcm.rate(0), pcm.rate(1)], now_ns) {
+            let mut found = false;
+            for h in 0..2 {
+                if pcm.rate(h) > 0.0 {
+                    continue;
+                }
+                let rate = pcm_sample_rate(instance, &session, &hands, h);
+                found |= rate > 0.0;
+                pcm.set_rate(h, rate);
+            }
+            if found {
+                log::info!("haptic pcm rate L {} R {} Hz", pcm.rate(0), pcm.rate(1));
+            }
+        }
 
         if !fs.should_render {
             game.perf.gap();
@@ -1358,9 +1375,23 @@ struct XrHost<'a> {
 /// Local days since 1970 from the wall clock and time zone; 0 if unknown or
 /// plainly wrong.
 fn local_day() -> u32 {
-    // SAFETY: both calls only write the locals passed to them.
+    thread_local!(static LAST: std::cell::Cell<(libc::time_t, u32)> = const { std::cell::Cell::new((0, 0)) });
+    // The menus ask every frame, and Android's localtime_r takes a lock and
+    // reads a system property. Once a second is enough.
+    // SAFETY: a null pointer is allowed; the time is returned.
+    let now = unsafe { libc::time(std::ptr::null_mut()) };
+    let (at, day) = LAST.get();
+    if at == now {
+        return day;
+    }
+    let day = day_at(now);
+    LAST.set((now, day));
+    day
+}
+
+fn day_at(now: libc::time_t) -> u32 {
+    // SAFETY: the call only writes the local passed to it.
     unsafe {
-        let now = libc::time(std::ptr::null_mut());
         let mut tm: libc::tm = std::mem::zeroed();
         if now <= 0 || libc::localtime_r(&now, &mut tm).is_null() {
             return 0;
@@ -1415,6 +1446,9 @@ impl Host for XrHost<'_> {
             }
             Cue::Haptic { hand, amplitude, ms } => {
                 self.pcm.add(hand, amplitude, ms);
+            }
+            Cue::Pulse { hand, amplitude, ms, at_ns } => {
+                self.pcm.add_after(hand, amplitude, ms, at_ns - crate::haptics::AHEAD_NS - crate::audio_out::mono_now_ns());
             }
         }
     }
@@ -1734,7 +1768,8 @@ fn pcm_sample_rate(instance: &xr::Instance, session: &xr::Session<xr::Vulkan>, h
     if r == xr::sys::Result::SUCCESS {
         out.sample_rate
     } else {
-        log::warn!("haptic pcm rate hand {hand}: {r:?}");
+        // Asked every second while a hand is without: keep it out of the log.
+        log::debug!("haptic pcm rate hand {hand}: {r:?}");
         0.0
     }
 }
