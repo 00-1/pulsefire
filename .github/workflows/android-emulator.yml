@@ -1,0 +1,56 @@
+name: Android emulator
+# The real APK code (NativeActivity, JNI, AAudio, saves) on an Android 14
+# emulator, as an x86_64 build. No headset: see tools/android_emulator.sh for
+# what this can and cannot show.
+on:
+  push:
+    paths: ["crates/**", "android/**", "tools/android_emulator.sh", ".github/workflows/android-emulator.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: emulator-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  session:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: x86_64-linux-android }
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: crates/quest, shared-key: emulator }
+      - uses: taiki-e/install-action@v2
+        with: { tool: cargo-ndk }
+      - uses: actions/setup-java@v6
+        with: { distribution: temurin, java-version: "17" }
+      - uses: gradle/actions/setup-gradle@v5
+        with: { gradle-version: "8.14.3" }
+      - name: Build the APK for x86_64
+        env: { PULSEFIRE_ABI: x86_64 }
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME" ANDROID_NDK_VERSION="$(basename "$ANDROID_NDK_LATEST_HOME")"
+          (cd crates/quest && cargo ndk -t x86_64 --platform 32 -o ../../android/app/src/main/jniLibs build --release --features fault-injection)
+          gradle -p android --no-daemon assembleDebug
+      - name: Allow KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: Run it
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: default
+          arch: x86_64
+          cores: 4
+          ram-size: 4096M
+          disable-animations: true
+          emulator-options: -no-window -no-snapshot -no-boot-anim -gpu swiftshader_indirect -camera-back none -camera-front none
+          script: tools/android_emulator.sh android/app/build/outputs/apk/debug/app-debug.apk emulator-out
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: emulator-session
+          path: emulator-out
+          retention-days: 14
