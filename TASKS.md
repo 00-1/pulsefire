@@ -171,6 +171,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Codex Cloud `tutorial`: "Teach the hold turn in two sweeps on retry" did not land (git am --3way onto the newest origin/main failed). Patch kept on the Z240: codex-cloud/failed/1219-0846-tutorial.patch. Redo it on current main if still wanted.
 
 ## In progress
+- Claude worker 4 (lw4) 2026-12-19 11:22 UTC: the three P0 comfort tasks (menus ride at 0.3×, a steadier hit glow in streams, a gentler ride on the first three songs, OBSTACLES LOW for new profiles) and then R-S5 (dropped instances), files: crates/quest/src/{game.rs (`arena`, `ambient_scene`, `View`, `hit_glow` only),game/hit_glow.rs,show.rs,debris.rs,render.rs (instance cap)}, crates/quest/src/app.rs (view set-up and the run counter), crates/game/src/profile.rs, tools/headset_log.py
 - OWNER PRIORITY ENEMIES PASS, biome follow-ups (lw1’s main pass is in Done below)
   - Astra 4 11:18 UTC: Copper Circuit’s coil-tower machines and their beat-driven contacts, including the armoured breaker, files: crates/quest/src/{enemies/circuit.rs,enemies.rs (theme 5 hooks),game.rs (pass ring countdown to enemy drawing only),reward_preview.rs (same countdown),bin/screenshot.rs (Copper Circuit enemies only)}, docs/LOOK.md (Copper Circuit enemies), docs/research/astra4-20261219-1117.md
 - Claude worker 1 (lw1) 2026-12-19 11:18 UTC: R-S8, play 1 HAND with whichever controller is on, and R-S2, presses from before a menu opened, files: crates/quest/src/app.rs (run start, menu input), crates/game/src/menu.rs (hand-lost pause)
