@@ -2328,6 +2328,30 @@ pub fn shell_scene(scene: &mut Scene, shell: u8, species: Species, st: &Stance, 
             let turn = math::quat_axis_angle([0.0, 1.0, 0.0], t * std::f32::consts::PI * 0.25 + id);
             scene.push(MeshId::Spike, [p[0], p[1] + size * 1.45, p[2]], [size * 0.32, size * 0.5, size * 0.32], turn, c);
         }
+        // ORBIT: two moons on one tilted path, always across from each other.
+        4 => {
+            let (sin, cos) = (t * std::f32::consts::PI * 0.25 + id).sin_cos();
+            for (k, s) in [(1.0, 0.3), (-1.0, 0.2)] {
+                let at = math::quat_rotate(st.face, [1.45 * size * cos * k, 0.75 * size * cos * k, 1.45 * size * sin * k]);
+                scene.push(MeshId::Cube, [p[0] + at[0], p[1] + at[1], p[2] + at[2]], [size * s; 3], st.face, c);
+            }
+        }
+        // TOTEM: three blocks stacked over its head, each turning against
+        // the one below.
+        5 => {
+            for (k, (y, s)) in [(1.2, 0.42), (1.53, 0.3), (1.77, 0.2)].into_iter().enumerate() {
+                let way = if k % 2 == 0 { 1.0 } else { -1.0 };
+                let turn = math::quat_axis_angle([0.0, 1.0, 0.0], way * t * std::f32::consts::PI * 0.25 + id);
+                scene.push(MeshId::Cube, [p[0], p[1] + size * y, p[2]], [size * s; 3], turn, c);
+            }
+        }
+        // ATOM: two thin rings tumbling through each other.
+        6 => {
+            let a = t * std::f32::consts::PI * 0.25 + id * 0.7;
+            for (axis, a) in [([1.0, 0.2, 0.0], a), ([0.2, 1.0, 0.0], a + std::f32::consts::FRAC_PI_2)] {
+                scene.push(MeshId::Ring, p, [size * 1.45; 3], math::quat_axis_angle(axis, a), c);
+            }
+        }
         _ => {}
     }
 }
@@ -3559,6 +3583,12 @@ mod tests {
         let diamond = draw(&p);
         assert_eq!(total(&diamond, MeshId::Spike), total(&plain, MeshId::Spike) + enemies, "DIAMOND: a crystal");
         assert!([&halo, &prism, &diamond].iter().all(|s| here(s) == 1), "the enemy stays");
+        for (shell, mesh, n) in [(4, MeshId::Cube, 2), (5, MeshId::Cube, 3), (6, MeshId::Ring, 2)] {
+            p.view.shell = shell;
+            let sc = draw(&p);
+            assert_eq!(total(&sc, mesh), total(&plain, mesh) + n * enemies, "shell {shell}");
+            assert_eq!(here(&sc), 1, "the enemy stays");
+        }
         assert_eq!(p.judge.radius, play().judge.radius, "hit volume unchanged");
     }
 

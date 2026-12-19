@@ -73,7 +73,7 @@ mod tests {
     use super::*;
     use crate::menu::tests::{assert_no_collisions, Driver};
     use crate::menu::MenuInput;
-    use crate::profile::ARENA_MISSIONS;
+    use crate::profile::{ARENA_MISSIONS, SHELL_MISSIONS};
     use crate::progress::{tests::run, ChartStats};
     use pulsefire_core::chart::Difficulty;
     use pulsefire_core::score::Grade;
@@ -120,5 +120,30 @@ mod tests {
         }
         assert!(crate::progress::arena_unlocked(&d.fe.profile, ARENA_MISSIONS[0].0));
         assert!(!crate::progress::arena_unlocked(&d.fe.profile, ARENA_MISSIONS[1].0));
+    }
+
+    #[test]
+    fn missions_open_something_every_24_and_the_last_one_takes_them_all() {
+        let mut steps: Vec<u32> = ARENA_MISSIONS.iter().chain(&SHELL_MISSIONS).map(|m| m.1).collect();
+        steps.sort_unstable();
+        assert_eq!(steps, [24, 48, 72, 96, 120, 144]);
+        let charts = pulsefire_audio::song::CATALOGUE.iter().filter(|s| !s.tutorial).count() * 4;
+        assert_eq!(steps[5] as usize, charts * crate::missions::PER_CHART, "every mission of every chart");
+
+        let mut d = Driver::new();
+        let stats = [ChartStats { notes: 200, hits: 200, mines: 0, nps: 2.0, level: 3 }; 4];
+        d.fe.set_chart_stats(1, stats, stats);
+        for i in 0..SHELL_MISSIONS[0].1 - 1 {
+            d.fe.profile.add_missions(&format!("x{i}"), Difficulty::Easy, 1);
+        }
+        let shell = SHELL_MISSIONS[0].0;
+        assert!(!crate::progress::shell_unlocked(&d.fe.profile, shell));
+        d.fe.song_finished(RunResult { max_combo: 120, counts: [149, 20, 0, 1, 0, 2], ..run(1, Difficulty::Normal, Grade::B, 1_000, false) }, &mut Vec::new());
+        d.frame(MenuInput::default());
+        let prog = &d.fe.result().unwrap().1;
+        assert_eq!((prog.shells_unlocked.contains(&shell), prog.arenas_unlocked.len()), (true, 0));
+        assert!(crate::progress::shell_unlocked(&d.fe.profile, shell));
+        assert!(d.fe.layout().labels.iter().any(|l| l.text.contains("+ SHELL ORBIT")));
+        assert_no_collisions(d.fe.layout(), "a shell on results");
     }
 }

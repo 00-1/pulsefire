@@ -3,7 +3,7 @@
 //! what they ask for.
 
 use super::*;
-use crate::profile::{ARENA_MISSIONS, ARENA_PURE, SHELL_ENDLESS, SHELL_ENDLESS_DROPS, TRACER_MEDAL, TRACER_MEDAL_COUNT, TRACER_STREAK_DAYS};
+use crate::profile::{ARENA_MISSIONS, ARENA_PURE, SHELL_ENDLESS, SHELL_ENDLESS_DROPS, SHELL_MISSIONS, TRACER_MEDAL, TRACER_MEDAL_COUNT, TRACER_STREAK_DAYS};
 
 const W: f32 = 1.7;
 const COL_W: f32 = 0.54;
@@ -56,7 +56,11 @@ impl FrontEnd {
                 .iter()
                 .enumerate()
                 .map(|(i, &(name, n))| {
-                    let need = if i == SHELL_ENDLESS { (Some(Icon::Endless), SHELL_ENDLESS_DROPS.to_string()) } else { stars(n) };
+                    let need = match SHELL_MISSIONS.iter().find(|s| s.0 == i) {
+                        Some((_, n)) => (Some(Icon::Spark), n.to_string()),
+                        None if i == SHELL_ENDLESS => (Some(Icon::Endless), SHELL_ENDLESS_DROPS.to_string()),
+                        None => stars(n),
+                    };
                     (name, None, progress::shell_unlocked(p, i), need)
                 })
                 .collect(),
@@ -139,6 +143,8 @@ impl FrontEnd {
         for (c, (k, name)) in [(Key::TracerColour, "TRACER"), (Key::Shell, "SHELL"), (Key::Arena, "ARENA")].into_iter().enumerate() {
             // SHELL has no colours in front: that room goes behind it.
             let left = -0.81 + COL_W * c as f32 - if k == Key::Shell { 0.03 } else { 0.0 };
+            // Its longest name is shorter, and ATOM asks for three digits.
+            let bw = if k == Key::Shell { 0.30 } else { 0.33 };
             l.label(name, left + 0.045, 0.375, ui::SMALL_PX, Align::Left, ui::DIM);
             for (i, (name, colour, open, (icon, text))) in self.reward_rows(k).into_iter().enumerate() {
                 let y = ROW_Y - ROW_PITCH * i as f32;
@@ -148,14 +154,14 @@ impl FrontEnd {
                 }
                 let on = open && p.settings.get(k) == i as i32;
                 let look = if on { ButtonLook::Selected } else { ButtonLook::Normal };
-                l.button(Act::Equip(k, i as u8), Rect::new(left + 0.21, y, 0.33, ROW_PITCH - 0.02), name, open, look);
+                l.button(Act::Equip(k, i as u8), Rect::new(left + 0.045 + bw / 2.0, y, bw, ROW_PITCH - 0.02), name, open, look);
                 let row = l.buttons.last_mut().expect("just pushed");
                 row.small = true;
                 row.previewable = true;
                 if open {
                     continue;
                 }
-                let mut x = left + 0.388;
+                let mut x = left + 0.058 + bw;
                 if let Some(icon) = icon {
                     l.icon(icon, x, y + side / 2.0, ui::SMALL_PX, ui::WARN);
                     x += side + 0.012;
