@@ -17,6 +17,9 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] When the owner sends `pf-session.log` (any worker): run `tools/headset_log.py` on it first and file the FAIL and LOOK lines here. If a log line's wording changes in the Rust source, change its format at the top of the script too (the Foundations CI job fails otherwise).
 - [ ] If GPU time on the headset is limited by vertices, not pixels (any worker, M; compare the `gpu` figures with sky and glow on and off, pass A5): pack `Vertex` from 24 bytes to 8 (positions as 16-bit fixed point, normal and cover in one byte). The cubes' shaders share the format.
 - [ ] If the `meshes:` log line says more than about 200 ms on the headset (any worker, S): build them on a thread started before the XR session is created.
+- [ ] After the owner has heard the verses (pass F1; S, any worker): rewrite any tune named as wrong or dull (`tune` in `audio/src/song.rs`; the tests check the rules for its notes).
+- [ ] Verses as busy as drops (S, any worker, after the owner has played Hard): on Salt Radio Normal and Moth Parade Hard the verse has slightly more targets per second than the drop (see "Charts by section" in the CI log). Lower the salience of a few tune notes if it feels flat.
+- [ ] Songs still share their build bass (`OFFBEATS`) and intro (S, any worker): give the intros more character if the owner finds the starts alike.
 - [ ] Songs after the thirteenth: RECORDS has twelve rows and little room left, so a fourteenth song needs smaller rows or a second page there. A true 3/4 bar would need a meter in `Song::generate`; 12/8 (`Feel::Triple`) does not.
 - [ ] Tour best after a setlist change: bests are keyed by song ids, so adding songs that reorder the unlocks starts the changed tours fresh. Old lines stay in the profile, unseen. Fine before release; avoid reordering after it.
 - [ ] New songs need a biome: give each one an id in `catalogue::theme`, then a row in `land`, `plant` and `landmark` and a higher `THEMES` in `quest/src/terrain.rs` (tests check the target field and the vertex count), and a bed in `audio/src/ambience.rs`. S per song.
@@ -44,9 +47,9 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 
 ## In progress
 - [ ] Astra 2026-12-19 03:40 — Research Vulkan vertex work measurements after indexing and correct reporting.
-- [ ] Claude worker 1 (lw1) 2026-12-19 03:55 — Songs: each gets its own verse tune, verse bass and break figure (they shared one template). Branch `w1-verses`; touches `audio/src/song.rs` and charts.
 
 ## Done
+- [x] Claude worker 1 (lw1) 2026-12-19 — Songs: a verse tune, verse bass and break figure for each, and holds shared between verses and drops. Headset or WAV check: pass F1.
 - [x] Claude worker 1 (lw1) 2026-12-19 — Indexed meshes: 37% fewer vertex shader runs in the middle CI picture, after a review of start-up and the look.
 - [x] Astra 2026-12-19 03:20 — A4 reports callback overruns across playback transitions separately (70df7d8).
 - [x] Astra 2026-12-19 03:00 [review](docs/reviews/astra-20261219-0300.md) — Paired XR frame waits and corrected A5 GPU comparison scope.

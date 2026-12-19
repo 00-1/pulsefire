@@ -164,7 +164,7 @@ The **auto-charter** is a deterministic function of (song seed, difficulty):
    * hands take turns, and every other phrase answers the one before as its mirror image
    * lead → rows and columns following the melody's pitch contour, also where a drum shares the tick
    * kick → lower rows, snare → near the centre, bass → wide columns
-5. Turn sustained pad or lead notes ≥ 1 beat long into holds (the free hand plays on alone), and brisk runs that are not the tune into bursts inside one bar.
+5. Turn sustained pad or lead notes ≥ 1 beat long into holds (the free hand plays on alone), and brisk runs that are not the tune into bursts inside one bar. The chart's holds are shared out by section length, so verses cannot use up the drops' holds (`Song::hold_budget`).
 6. Place mines on rests at least a quarter beat from every shot, including individual burst pips.
 
 The result must be identical on every platform: integer maths and a seeded PCG RNG only. Fixture tests compare the generated chart text exactly.
@@ -229,6 +229,7 @@ The chart hash (SHA-256 of the normalised text) is stored with scores and replay
 * Drops use the densest salience layers, and breaks thin the material to pads and lead (sustain-heavy charts).
 * Patterns come from seeded generators over hand-written rhythmic cells and chord progressions per song.
 * As built (2026-12-18, `audio/src/song.rs` `Style`): every song has its own hand-written four-bar hook, main and verse progressions and drop bass line. Every 8 bars of a verse or drop end in a snare fill, crashes mark phrases, and alternate phrases answer the hook with a run up the chord. The last drop lifts: a harmony a third below, off-beat open hats, then 16th hats and arps from its ninth bar. Pads use closed inversions. Bass and pads dip 5 dB or so under each kick, and pads, crash and lead are stereo.
+* Verses and breaks (2026-12-19): each song also has its own four-bar verse tune on its lead voice, a verse bass line and a plucked figure for breaks. The tune stays inside the hook's range and rests on the chord twice a bar. In a long verse it gains a third below from the ninth bar.
 * Hits ring in key: a target answers with the melody note on its tick, else a tone of the bar's chord (`Song::hit_notes`), folded into MIDI 70-86.
 * The seed fixes every note, so the WAV render and the chart fixtures are reproducible.
 
