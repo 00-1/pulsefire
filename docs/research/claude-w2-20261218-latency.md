@@ -15,7 +15,7 @@ Extension support comes from the Khronos OpenXR-Inventory entry for Quest 3 (run
 | Keep audio from clicking after underruns (Oboe LatencyTuner) | Missing: buffer fixed at 2 bursts | **Added (9011601):** grow one burst per xrun cluster, max 4 bursts; `grows N` in the audio state line. |
 | XR_FB_haptic_pcm for sharp hit transients | Missing: amplitude/duration only | Task added (M). Feel, not latency. |
 | `/interaction_profiles/meta/touch_controller_plus` bindings | Missing: oculus/touch_controller + khr/simple | Task added (S). Correctness only. |
-| Native "late latch" (re-locate poses just before submit) | Not done | Not worth it yet: single-threaded loop, little work between sync and submit. Revisit only if `perfmeta` app mtp is well above the predicted display interval. |
+| Native "late latch" (re-locate poses just before submit) | Done on 19 Dec, only past 1 ms (`quest/src/latch.rs`) | Single-threaded loop, little work between sync and submit: 0.1 ms in CI at 90 Hz. It helps when the GPU makes the frame wait. Look again if `perfmeta` app mtp is well above the predicted display interval. |
 | Space warp / frame synthesis | Not used | Keep off for gameplay. |
 
 ## 1. Phase Sync

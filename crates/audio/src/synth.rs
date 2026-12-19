@@ -4,6 +4,7 @@
 use crate::kit::{self, Kit};
 use crate::rng::Noise;
 use core::f32::consts::{FRAC_PI_4, TAU};
+use pulsefire_core::knobs::{self, Knob};
 
 /// Music instruments driven by the sequencer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -305,7 +306,6 @@ pub(crate) fn opening(var: f32, k: f32) -> f32 {
 const PAD_SAWS: [(f32, f32); 5] = [(1.0, 0.0), (1.0026, 0.6), (0.9974, -0.6), (0.9945, 1.0), (1.0055, -1.0)];
 /// Its filter breathes by this share, this many times a second.
 const PAD_BREATH: (f32, f32) = (0.2, 0.13);
-const PAD_LEVEL: f32 = 0.062;
 /// Level of the stereo difference: wide, but whole when folded to mono.
 const PAD_WIDTH: f32 = 1.0;
 /// The same for the noise of snares and claps, whose middle is 0.71.
@@ -812,7 +812,7 @@ impl Voice {
                 let y = onepole(&mut self.lp2, y, fc, dt);
                 let d = onepole(&mut self.side_lp, wide, fc, dt);
                 let d = onepole(&mut self.side_lp2, d, fc, dt);
-                let env = ar(t, 0.35, self.gate, 0.6) * v * PAD_LEVEL;
+                let env = ar(t, 0.35, self.gate, 0.6) * v * knobs::get(Knob::Pads);
                 self.side = d * env * PAD_WIDTH;
                 y * env
             }

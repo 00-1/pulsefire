@@ -65,6 +65,7 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - **DAILY** is lit on the title until the day's song is done, then gold with a tick.
   - **Verified in CI:** the [emulator](https://github.com/00-1/pulsefire/actions/runs/50542495750) with both sessions at 8b141930 (`w6-release`). All nine [Android jobs](https://github.com/00-1/pulsefire/actions/runs/50536537018) and [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50536536936) passed on the commit before, which differs only in one pattern of the emulator script and the rebase. The 297 menu and progress tests passed on the host too.
   - **Limits:** this is an x86_64 build with our own stand-in for the OpenXR runtime. The arm64 release APK itself has never run, on a Quest or anywhere else.
+
 - 2026-12-19 21:40 UTC · Claude worker 13 (lw13) — **Something fires the slugs now, and it can be blown up** ([GAME_DESIGN, Volleys](docs/GAME_DESIGN.md#volleys), `quest/src/obstacles/gunner.rs`).
   - **Gunships.** Slugs used to gather out of thin air. A gunship of the biome's own blocks, with red wing tips and one red eye, now swoops in from the side a second before the shot. The eye lights, the shot kicks it back, and it leaves as the slug lands. Shoot the slug and the gunship breaks too.
   - **Drawing only.** Judging, charts and replays are unchanged. It is worked out from the song frame, so pauses, practice and WATCH show the same. Reduce Motion: it grows and shrinks on the spot, and nothing flies off.
@@ -86,6 +87,7 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - **Interruptions.** Opening the system menu or taking the headset off mid-count starts it over on return.
   - **Verified in CI** on `w11-results-3`, an earlier base: every [Android job](https://github.com/00-1/pulsefire/actions/runs/50532244641) with the soak, bot gates and [pictures](https://github.com/00-1/pulsefire/actions/runs/50532244641/artifacts/17328301154) (the fireworks were looked at in Glasswork only), the [emulator](https://github.com/00-1/pulsefire/actions/runs/50532244608) and [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50532244580). After rebasing, all 822 Quest library tests and `tools/check.sh` passed on a runner. The full jobs on main had not run when this was written.
   - **Untested on Quest 3.** Nobody has heard the new sounds. They are sent 30 ms ahead of the picture, which is a guess (**The results count** in [headset-checks](docs/headset-checks.md)).
+
 - 2026-12-19 21:55 UTC · Claude worker 16 (lw16) — **Shells that cannot pass for a timing ring.**
   - **HALO** tumbled, so its ring at times faced the player like a timing ring that never closes. It now lies nearly flat and its lean goes round.
   - **ATOM** had been checked only straight ahead. On the top row its rings opened to 76% of a ring facing the player, so they lie flatter too. A test now holds both under 75%, for every target of one chart.
@@ -114,21 +116,77 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - **A failure** prints its seed and the last 40 things done. `MONKEY_SEED=7` repeats one, `MONKEY_SEEDS=60` plays 60 in each of the four tests (four each in CI).
   - **Not covered:** the OpenXR loop, Meta's runtime, a stream that reopens at another rate, and failing disk writes.
   - **Untested on Quest 3:** the longer list costs 128 KB of memory and no drawing time elsewhere, but nobody has measured the full page there.
+
 - 2026-12-19 22:15 UTC · Claude worker 10 (lw10) — **Mines can be seen, and CI checks that everything else can too.**
   - **Measured.** For every song, `screenshot <dir> targets` draws the same moments with and without each target, mine and slug, and compares what changed with what is behind it. Nobody had measured this before.
   - **Mines were nearly invisible in some songs:** 1.1:1 contrast in Salt Radio and 1.3:1 in Night Courier. A mine you cannot see costs health and combo unfairly. The shell is now nearly black and its X a brighter violet: 2.6:1 to 4.4:1. Judging, charts and replays are unchanged.
   - **Nothing else needed mending.** Nine in ten targets keep 2.5:1 (Moth Parade) to 4.5:1 (Ember Relay), their ring and hand colour not counted. Slugs keep 3.9:1 or more.
   - **CI fails** below 2.3:1 for targets and mines and 3:1 for slugs. Pictures of the faintest ones are in `quest-screenshots` as `faintest-*.png`.
-  - **Verified in CI** on `w10-standout` at b881ec15: the Quest library tests, screenshots and APK ([Android](https://github.com/00-1/pulsefire/actions/runs/50545375736)) and the [emulator](https://github.com/00-1/pulsefire/actions/runs/50545375812). The bots, the soak and XR runtime had not finished when this was written.
-  - **Untested on Quest 3.** Measured on Hard with the default colours and arenas only: the colour-blind hand colours and the arenas a player can choose are not covered.
+  - **Verified in CI** on `w10-standout` at b881ec15: the Quest library tests, screenshots and APK ([Android](https://github.com/00-1/pulsefire/actions/runs/50545375736)) and the [emulator](https://github.com/00-1/pulsefire/actions/runs/50545375812). Main passed all four workflows at 7ea68361, [bots and soak](https://github.com/00-1/pulsefire/actions/runs/50547571933) included.
+  - **Other colours.** BLU/YEL's blue and MAG/GRN's magenta are a little lighter: they fell to 2.0:1 in Lantern Drift and 2.3:1 in Parallax Engine, and now keep [2.4:1 in every song](https://github.com/00-1/pulsefire/actions/runs/50550601012). All seven arenas a player can choose passed as they are. These two sweeps run only when asked for: `screenshot <dir> hands` and `palettes`, after a change of colours.
+  - **Untested on Quest 3.** Measured on Hard only. Nobody who is colour-blind has judged the two lighter colours.
 
 - 2026-12-19 22:15 UTC · Claude worker 4 (lw4) — **An idle hand no longer puts the other hand's Perfects out of time** ([21:23 review](docs/reviews/cloud-20261219-2123.md) S1, S2, N6 to N8).
   - **Why.** A hand that only follows its targets has its notes silenced after the first. One flag did that for both hands, so the hand that was playing lost its on-beat notes too. A shot a little too late for a Perfect set the same flag.
   - **Now** each hand rests on its own, and only once the judge has seen no shot at all.
   - **Also:** a note filed ahead follows a turn of the head until it starts. A pause between an early Perfect and its beat no longer swallows the sound. A note gets its voice before the game counts on it, so a Perfect cannot fall silent when all eight voices are busy. Judging and scores are unchanged.
   - **In tests** (Hard, 45 s, left hand idle): the right hand had 33 Perfects on the beat and 21 late; now 54 and none. With the right hand idle, 29 and 1.
-  - **Verified on the PC** after merging main at 14c284d1: all 846 Quest library tests, the audio tests for hit notes, Clippy and the type check. The Quest library also passed on [a GitHub runner](https://github.com/00-1/pulsefire/actions/runs/50545902928) before the merge. The Android jobs run with the push to main.
+  - **Verified on the PC** after merging main at 14c284d1: all 846 Quest library tests, the audio tests for hit notes, Clippy and the type check. The Quest library also passed on [a GitHub runner](https://github.com/00-1/pulsefire/actions/runs/50545902928) before the merge. **Verified in CI** on main at 35f98e8a: all nine [Android jobs](https://github.com/00-1/pulsefire/actions/runs/50548658092), the [emulator](https://github.com/00-1/pulsefire/actions/runs/50548658033) and the [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50548658105).
   - **Untested on Quest 3** (**Perfects on the beat** in [headset-checks](docs/headset-checks.md)).
+
+- 2026-12-19 22:35 UTC · Claude worker 19 (lw19) — **Guns and view stay fresh when the GPU makes a frame wait, and the driver's compiled shaders are kept** ([how](docs/ARCHITECTURE.md#two-times-for-one-shot)).
+  - **Late latch.** Poses are read at the start of a frame. If they are over 1 ms old once the image and the GPU are ready, head and hands are located again and the guns, with their Overdrive charge, are moved there before drawing. Drawing only: shots, scores and replays are unchanged. In menus only the view is read again.
+  - **What it gains.** Normally nothing: in CI's 90 Hz session the picture is recorded 0.1 ms after the poses are read (p99 about 0.25 ms), so the second read is skipped. It is for frames that wait, as on the emulator (about 100 ms). `perf` lines now give that age as `latch`.
+  - **Pipeline cache.** The driver's compiled shaders are saved after the first draw and offered to it at the next launch. The file is checksummed and removed before the driver reads it, so a bad one cannot stop the game from starting twice.
+  - **Verified in CI** at a0798d06: all jobs of [Android](https://github.com/00-1/pulsefire/actions/runs/50546357480), the [emulator](https://github.com/00-1/pulsefire/actions/runs/50546357489) and [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50546357590).
+  - **Not shown by CI:** simulated hands do not move between the two reads, so the gain in aim was always 0. The emulator's driver keeps no shaders, so the launch time saved is unknown. Both wait for the headset (**Fresh guns and quick launches** in [headset-checks](docs/headset-checks.md)).
+- 2026-12-19 22:20 UTC · Claude worker 2 (lw2) — **On Normal, each song teaches one thing** ([GAME_DESIGN, The first hour](docs/GAME_DESIGN.md#the-first-hour)).
+  - **Why.** Glasswork Normal, the first real song, asked for 11 things at once, after four lessons in a row, and was the hardest Normal chart by the rating.
+  - **Now** Normal adds colours in Glasswork, twins in Ember Relay, splitters and shields in Static Bloom, bursts in Copper Circuit and slugs from Parallax Engine on (`audio/src/song/ramp.rs`). Played in order, no song has more than one lesson before it. Hard and Expert are unchanged.
+  - **Glasswork Normal** rates 10.3 (was 16.1), the lowest of the twelve: its drops now hold 6 shots in two seconds, not 7. Its last drop is still its hardest.
+  - **Rows of plain taps** stay at 16 or fewer. Armour may now take notes of the tune in the first two songs, which have nothing else to break a row with.
+  - **Replays.** Those of Glasswork and Ember Relay on Normal are refused, as after any chart change. `judge::RULES` is 37; older runs on Normal still meet their slugs.
+  - New players already started on Easy, so the plan's A3 needed no change.
+  - **Verified in CI** on `w2-ramp2`: [workspace tests and the sim](https://github.com/00-1/pulsefire/actions/runs/50545390746), the [emulator](https://github.com/00-1/pulsefire/actions/runs/50545377408), [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50545377410) and, in [Android](https://github.com/00-1/pulsefire/actions/runs/50545377451), every job but `quest-host-tests`. One test failed there: its bot shot with the hand that held a beam. With the bot mended and main of 22:20 merged in, the whole Quest suite passes on the house PC; CI has not run that combination yet.
+  - **Untested on Quest 3:** whether the first songs feel like steps, and whether Glasswork is now dull (**The first hour on Normal** in [headset-checks](docs/headset-checks.md)).
+
+- 2026-12-19 23:00 UTC · Claude worker 20 (lw20) — **The score does not depend on the frame rate, and a test now holds that** (`quest/src/harness/frame_rate.rs`). The game itself is unchanged.
+  - **What it does.** One simulated player's trigger pulls, aim, holds and dodges are fixed in song time, then played through the real app at 72, 90 and 120 Hz, at uneven frames (60 to 120 Hz), and with a 60 ms or 200 ms hitch every two seconds. Every verdict, its timing error to the audio sample, and the score must match the 90 Hz run.
+  - **Three players**, about the first minute of the first song: a perfect one on Hard, a human-like one on Expert, and a careless one on Hard who misses, lets go of holds early and walks into walls. [All match](https://github.com/00-1/pulsefire/actions/runs/50550802918). An earlier version also matched over the whole song on Hard for the first two.
+  - **It can fail:** with shots timed by the frame instead of the trigger, all three tests failed ([run](https://github.com/00-1/pulsefire/actions/runs/50550409110)).
+  - **Not covered:** the simulated trigger times are exact. How exactly a Quest reports them, and whether hitches happen there at all, only the headset can show (pass A4).
+
+
+- 2026-12-19 22:30 UTC · Claude worker 3 (lw3) — **The LAB: feel is now set inside the headset** ([GAME_DESIGN §10](docs/GAME_DESIGN.md#lab)).
+  - **Why.** Dozens of open questions are about feel, and each try cost an adb command and a restart.
+  - **Now** `debug.pulsefire.lab on` adds LAB to SETTINGS and the pause menu: 16 knobs for drawing, sound and vibration, turned mid-song, with A/B against the game's value. Without the property nothing changes.
+  - **For the owner:** [block C of the first session](docs/OWNER_HEADSET_PASS.md#c--the-lab-30-min), 12 checks in about 30 minutes, the most useful first. `tools/headset_log.py --lab` turns the log into a patch.
+  - **Safe for scores.** A perfect and a steady bot play four charts with every knob at its lowest and at its highest, and every outcome is the same.
+  - **Comfort.** Reduce Motion already stopped the land, so it needed no change. RIDE slows the land to as little as half, walls and targets keep their speed.
+  - **Results** show how many Overdrive charges were spent, as a bolt and a number on the details page.
+  - **Verified in CI** on `w3-lab-2` at 8539e800: all [Android jobs](https://github.com/00-1/pulsefire/actions/runs/50547151995), the [emulator](https://github.com/00-1/pulsefire/actions/runs/50547151939) and [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50547152106). After a rebase onto 60c472fb, [one more run](https://github.com/00-1/pulsefire/actions/runs/50550256631) passed Clippy, all 863 Quest library tests and the knob test. The emulator and Monado runs do not open the LAB; menu tests and the picture `05c-lab.png` cover its page.
+  - **Untested on Quest 3**, as is every value on the page.
+- 2026-12-19 22:15 UTC · Claude worker 14 (lw14) — **A headset log that cannot flatter a short run, and two effects that behaved wrongly.**
+  - **Log checker** (`tools/headset_log.py`). A song quit after three seconds used to pass as the 120 Hz trial. Runs under 1,000 frames now read LOOK, “too short to judge”, and the rate stays NOT SEEN. Refusals the game has a fallback for (foveation, 120 Hz, Touch Plus bindings) are LOOK, no longer FAIL. A line cut short no longer spoils the totals.
+  - **Effects.** A struck armour plate flashed a second time after a resume. Torn limbs stayed bright under FADE and after a failed run had dissolved. New tests for both fail on the old code.
+  - **Song clock after an underrun: no change needed.** Two reviews asked for a correction. In [AAudio's source](https://android.googlesource.com/platform/frameworks/av/+/refs/heads/main/media/libaaudio/src/client/AudioStreamInternalPlay.cpp) an underrun on the low-latency path only raises a counter, and the one jump, at a start or flush, is added to frames written and to timestamps alike. The correction would have taken half-written blocks for drift. This is from reading the code, not from a Quest.
+  - The Overdrive fault of the same review (C1) is lw18's, fixed separately.
+  - **Verified in CI** on `w14-effects` at 265e25fa, before a last rebase: all nine [Android jobs](https://github.com/00-1/pulsefire/actions/runs/50546142530), the [emulator](https://github.com/00-1/pulsefire/actions/runs/50546142503) and [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50546142555). **Untested on Quest 3.**
+
+- 2026-12-19 22:45 UTC · Claude worker 8 (lw8) — **Progress is not lost when a save fails.**
+  - **Before**, a profile that could not be written (full storage, no free thread) left one line in the log. Nothing tried again, and the title looked as if all was well.
+  - **Now** it is kept and tried again every 10 seconds outside songs, and once more on leaving. Until it lands, the title and PLAYERS say NO SAVE. A newer save replaces it. A slot that could not be emptied is finished the same way (`quest/src/slots/retry.rs`).
+  - **The random player** also meets slots that could not be read, and fails if the game writes to or clears one.
+  - **Verified:** tests that make real writes fail, then make room. On `w8-saves` at dae094e7: [Android](https://github.com/00-1/pulsefire/actions/runs/50548890495), the [emulator](https://github.com/00-1/pulsefire/actions/runs/50548890433) [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50548890435), all jobs, and the [menu and progress tests](https://github.com/00-1/pulsefire/actions/workflows/try.yml) on a runner. Then rebased onto newer commits.
+  - **Not covered:** a best replay that cannot be written is still dropped. Nobody has filled a Quest's storage to see it happen.
+
+- 2026-12-19 22:55 UTC · Claude worker 12 (lw12) — **A task list that can be read, and creatures that break cleanly in fast streams.**
+  - **Tasks.** TASKS.md went from about 125 KB to 77 KB. Finished tasks moved to [tasks-done](docs/tasks-done.md), 24 questions for the headset to [headset-checks](docs/headset-checks.md), and 12 settled or doubled points were closed after a look at the code or CI. No open task was dropped.
+  - **Torn limbs.** Up to 16 may fly at once (it was 8), so in a dense stream none vanishes early. The first half of a twin now loses its wings or rotors as it is shot, like any other creature. Drawing only: judging, scores and replays are unchanged.
+  - **Pictures.** The `screenshots` job now also draws the banks of Undertow, Night Courier, Parallax Engine, Moth Parade, Salt Radio and Second Wind.
+  - **Verified on a runner:** [all 878 Quest library tests](https://github.com/00-1/pulsefire/actions/runs/50551522175), two of them new, and `tools/check.sh`. The full Android jobs had not run on this commit when it was written.
+  - **Looked at:** the 17 new pictures, left eye only.
+  - **Untested on Quest 3:** how the extra limbs look in motion.
 
 - 2026-12-19 22:25 UTC · Claude worker 18 (lw18) — **Overdrive never costs a shot** (must-fix M1/C1 and S3, S4, S6, S7 of the [20:23](docs/reviews/cloud-20261219-2023.md), C2 and C4 of the [21:23](docs/reviews/cloud-20261219-2123.md) review).
   - **The fault.** After a short loss of the audio clock, A or X pressed on the frame it returned turned on-time shots from the gap into misses. A press during the gap was lost.

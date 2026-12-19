@@ -242,6 +242,8 @@ pub struct Driver {
     /// Controllers with valid, tracked poses.
     tracked: [bool; 2],
     frozen_head: Option<[f32; 3]>,
+    /// The runtime calls the head tracked, but its position is not a number.
+    glitched_head: bool,
     head: [f32; 3],
     hands: [[f32; 3]; 2],
     buf: Vec<f32>,
@@ -314,6 +316,7 @@ impl Driver {
             confirm: false,
             tracked: [true; 2],
             frozen_head: None,
+            glitched_head: false,
             head: HEAD,
             hands: HANDS,
             buf: vec![0.0; 2 * STEP as usize],
@@ -382,7 +385,7 @@ impl Driver {
             t: self.t_ns as f64 / 1e9,
             now_ns: self.t_ns,
             display_ns: self.t_ns,
-            head: self.frozen_head.unwrap_or_else(|| shifted(self.head, motion)),
+            head: if self.glitched_head { [f32::NAN; 3] } else { self.frozen_head.unwrap_or_else(|| shifted(self.head, motion)) },
             head_lost: self.frozen_head.is_some(),
             head_rot: math::QUAT_ID,
             yaw: 0.0,
@@ -1132,6 +1135,10 @@ mod daily;
 #[cfg(test)]
 mod dodge;
 #[cfg(test)]
+mod glitched_head;
+#[cfg(test)]
 mod interruption;
 #[cfg(test)]
 mod hit_notes;
+#[cfg(test)]
+mod frame_rate;

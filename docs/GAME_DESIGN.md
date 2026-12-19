@@ -11,7 +11,7 @@
 | **Every shot answered within one frame** | A trigger edge produces a sound, a haptic pulse and a light flash. The audio command is queued before the next mixer burst, and the visual appears on the next displayed frame. Feedback never waits on judgement bookkeeping. |
 | **The audio clock is the referee** | [Two times for one shot](ARCHITECTURE.md#two-times-for-one-shot) maps button edges and tracked poses to song frames. Replaying the same ordered inputs at those frames must reproduce the score. |
 | **The music is the level** | One sequencer schedule drives the drums, the target times and the light pulses, so nothing can drift apart. |
-| **Comfortable and readable** | No artificial locomotion. Play works seated or standing. Only imminent targets are bright, and the arena stays dark. |
+| **Comfortable and readable** | The land glides straight towards the player at a constant speed, 3 m a beat: no turns, no acceleration, and no walking by stick. Reduce Motion stops it. Play works seated or standing. Only imminent targets are bright, and the arena stays dark. |
 | **Honest feedback** | Every judgement shows whether it was early or late and by how many milliseconds (optional). Calibration is fast and visible. |
 
 ## 2. Core loop
@@ -50,7 +50,7 @@ A thin **progress line** under the life bar fills until the last note. Tutorial,
 | **Sustain beam** | `hold` | Either or L/R | A creature with a long jointed body that runs to an end node, possibly along a path of cells | Hit the head, then keep the trigger held and the ray inside the tube (radius 0.30 m) until the end. A hold tick scores every 1/8 beat. Releasing more than 1/8 beat early, or leaving the tube for more than 150 ms, breaks the hold but does not count as a Miss. The rest of the body then falls apart in grey from the hand outwards, within 0.35 s. Time outside the tube in the hold's first 200 ms is not counted (reaction time to the cursor starting to move). |
 | **Burst** | `burst` | Either or L/R | A creature leading a row of 2–8 mites, step 1/8 or 1/16 beat | The head and each pip are separate notes with their own windows. Pip hit radii are 0.9× the head radius on Easy and Normal, 0.8× on Hard and Expert. |
 | **Armoured** | `armour` | Either or L/R | The biome's heavy species behind steel plates, one for each hit after the next | Stays at its lock point and takes 1–3 more hits, an eighth note to two beats apart. The first hit scores as a head, later hits as pips. All use the full radius. A missed beat costs that hit only. Each decided beat sheds a plate: a hit flings it out to the side of the field, tumbling, and a miss lets it slip and drop; it is gone within 0.45 s (`quest/src/game/shed.rs`). Reduce Motion and FADE shed none. A shot into the plates off the beat is still a stray, but it rings off the steel: a pale spark where it struck, the struck shield's firmer buzz, and the plates still on it flash bright for 0.16 s, so the player hears and sees "wait for its beat" (`quest/src/game/plate_ring.rs`). The last hit has no plates and gives the plain stray. |
-| **Splitter** | `split` | Either or L/R | A creature with a mite on each shoulder | The hit frees the mites: they cross to the two sides and are shot one and two steps later. A miss frees them as well. Small radius, as for pips. After an early hit, or a pause rewind to before the beat, one mite stays on the splitter's line for both until they part (`quest/src/game/split.rs`). |
+| **Splitter** | `split` | Either or L/R | A creature with a mite on each shoulder: each on the side it will fly to, the one shot first larger | The hit frees the mites: they cross to the two sides and are shot one and two steps later. A miss frees them as well. Small radius, as for pips. After an early hit, or a pause rewind to before the beat, one mite stays on the splitter's line for both until they part (`quest/src/game/split.rs`). |
 | **Shielded** | `guard` | Either or L/R | Leans out from behind a tall shield; a bright diamond is its weak spot | Only the weak spot can be hit (0.85× the radius). It sits on the note's cell and wears the ring. A shot at the shield is a stray, but it rings off the steel: a pale spark ring on the shield and a firmer buzz than other strays, under the same clink, and the shield rocks back on its foot (about 18°) and springs upright within a quarter second (`quest/src/game/deflect.rs`). A hit on the weak spot drops the shield: it falls flat over its foot towards the outside of the field and shrinks away within 0.5 s (`quest/src/game/topple.rs`); a miss does not. Reduce motion keeps it still and drops none, as does FADE. |
 | **Void mine** | `mine` | — | Nearly black faceted shell in a slow violet X, with no ring (a closed ring means shoot). One or the other stands out from any sky. It drifts 15% slower than notes | Do not shoot. A hit costs health and breaks combo. If left alone its X folds up, silently, and counts toward nothing (`quest/src/game/aftermath.rs`). |
 
@@ -68,7 +68,7 @@ Walls and beams ride in with the land and reach the player on a beat (`core/src/
 | **Beam** | The same overhead, on two posts, arrow down | Duck 0.18 m |
 
 * **Two beats before contact**, a short [sound](research/astra1-20261219-0748.md) follows the arrow towards open space. A low single pulse means lean left, a higher double pulse means lean right and a centred falling pitch means duck. Each reaches both ears and follows the SFX volume. The visual arrow works with sound off.
-* **Judged by the head** on the song clock. Being clear at any moment from 80 ms before the beat to 20 ms after is enough. An untracked head never hits one.
+* **Judged by the head** on the song clock. Being clear at any moment from 80 ms before the beat to 20 ms after is enough. An untracked head never hits one; nor does a pose the runtime reports as tracked whose numbers are not finite, which also leaves the resting place and the replay alone.
 * **Measured from where the head rests**, not from where it was at the start. Between obstacles that place follows the head slowly (63% of the way in 4 s, forward ignored). It holds still from when a wall or beam comes into view until it is decided, and the wall or beam is drawn around it. A player who drifts still needs the full lean, either way (`quest/src/game/rest.rs`). WATCH moves that place with the replay's recorded head, so walls and beams stand where the player saw them and the red edge goes out where they were clear. Files without a head track keep the place at the start.
 * **A hit** breaks the combo and costs the life of a mine; a Full Combo needs none. The colours drain for 0.3 s and a few blocks break off ahead: no flash, and the player is never moved. **A pass** gives a short whoosh, a light tick in both hands and 100 × multiplier, but no combo.
 * **The edge drawn is kinder than the one judged**: a head that looks clear is clear. Blocks shrink away between 1.1 and 0.4 m from the face.
@@ -87,11 +87,11 @@ Between walls and beams, slow **slugs** are fired at the player (`core/src/obsta
 * **Who fires it** (`quest/src/obstacles/gunner.rs`): a gunship of the biome’s own blocks with red wing tips and one red eye. It swoops in from outside a second before the shot, its eye lights as the slug gathers, the shot kicks it back, and it turns away as the slug lands. Shoot the slug and the shot goes on into the gunship, which breaks too. It has no ring and cannot be shot by itself. Reduce Motion: it grows and shrinks on the spot. Drawing only.
 * **Shoot it** at any moment of the flight (0.5 m radius, doubled by ASSIST), with either hand, **or move the head** 0.16 m in any direction across its path (0.12 m seated), judged like a wall. Both give 100 × multiplier and no combo. A hit costs what a wall costs. The [SLUG lesson](#lessons-before-a-chart) comes before the first song that has any.
 * **A target in its window always takes the shot first**, then a slug, then a mine. Bringing one down is not a stray.
-* **Flight**: the fewest whole beats that last at least 2.2 s on Normal, 1.7 s on Hard and 1.4 s on Expert. None on Easy.
+* **Flight**: the fewest whole beats that last at least 2.2 s on Normal, 1.7 s on Hard and 1.4 s on Expert. None on Easy, nor on Normal in the [first six songs](#the-first-hour).
 * **Placed** near the middle of the space between two obstacles, at least a beat after the last has passed and four before the next. It stays 9° from every target, mine and hold in view during its flight, there is a moment with no target within 0.2 s to spend the shot, and it never arrives with a twin or the end of a hold. Where nothing fits, none comes.
 * **Drawn where it is judged.** Shots meet it on the line to the head’s place at the start. For a player who has drifted, the picture bends from that line to where the head rests, nearly all of it in the near half: 30 cm of drift moves it under 4 cm in the far half.
 * **Sound**: a short low bark from its side as it is fired, a crunch when it is shot.
-* `judge::RULES` 35. Older replays meet only their walls and beams.
+* `judge::RULES` 35; the first Normal songs lost theirs in 37. Older replays meet what they met then.
 
 **Shape rules as implemented** (2026-12-18, Claude worker 4; `pulsefire_core::judge`, CI-tested, not playtested):
 
@@ -112,6 +112,8 @@ The ray starts at the controller's aim pose at the edge time ([ARCHITECTURE](ARC
 
 ## 3. Timing and judgement
 
+The frame rate changes the picture, never the score: the same pulls, aim and dodges are judged alike at 72, 90 and 120 Hz and through hitches (`quest/src/harness/frame_rate.rs`).
+
 Judgement windows are symmetric half-widths in milliseconds, measured on the audio clock after the input offset is applied:
 
 | Grade | Easy | Normal | Hard | Expert | Accuracy weight | Base score |
@@ -131,10 +133,10 @@ Why these defaults:
 
 1. Compute `t_shot = song_frame(edge) - input_offset`.
 2. Collect the eligible notes. A note is eligible if it is not consumed, its hand matches, `|t_shot - t_note| ≤ Good` and the ray intersects its hit volume at `t_shot`.
-3. Pick the note with the smallest |error|, breaking ties by lower note ID. Consume it and record the signed error (negative = early) and the grade.
+3. Pick the note with the smallest |error|, breaking ties by lower note ID, then twin half or pip number. With aim assist, a note met inside its normal hit volume comes first. Consume it and record the signed error (negative = early) and the grade.
 4. If nothing is eligible, the shot is a **stray**: it gets a shot SFX and tracer only, −1 health on Hard/Expert, and no combo effect.
 
-**Mines** are tested only if no note was eligible. A shot never both hits a note and detonates a mine.
+**Slugs, then mines,** are tested only if no note was eligible. A shot never both hits a note and detonates a mine.
 
 **Expiry.** A note expires as a Miss once `now > t_note + Good + late_grace`, where `late_grace` is 50 ms and allows for delayed sync. Edges are processed before expiry in each tick.
 
@@ -224,6 +226,20 @@ The **auto-charter** is a deterministic function of (song seed, difficulty):
 7. Aim each burst or splitter toward the next target on its starting side within two beats. For splitters, swap the shard order or tilt the pair (0.8 cells across and 0.6 up or down per shard) only for a shorter return. Keep the two-cell span and check both waiting shards against mines and incoming targets. For bursts, try eight directions at half a cell per pip. Keep the inward sweep unless a clear path shortens the return or clears an overlap at equal distance. Check every pip against heads, both twin halves and mines through one beat after the burst, leaving half a cell of space on new paths.
 
 8. On Easy and Normal, the first armoured target, hold, twin and so on comes alone: no single target within two beats of it.
+
+#### The first hour
+
+Easy teaches taps, holds, armour, walls and beams. On **Normal** each song then adds at most one thing, in setlist order (`audio/src/song/ramp.rs`):
+
+| Song | New on Normal |
+| --- | --- |
+| Glasswork | L R colours |
+| Ember Relay | twins |
+| Static Bloom | splitters and shields |
+| Copper Circuit | bursts |
+| Parallax Engine | slugs (`NORMAL_WITHOUT_SLUGS`, `core/src/obstacle/slug.rs`) |
+
+Until then those sounds are taps, or armour where a row of taps gets long. So PLAY never puts more than one lesson before a Normal song played in order. Hard and Expert have everything from the first song: whoever picks them asked for it. The other rules of this section hold as before.
 
 **The drop is the peak.** Outside drops a chart gets less (`Rules::cap`, `Rules::jump`):
 
@@ -422,7 +438,7 @@ Each chart has three goals, shown as an icon and a number (`game/src/missions.rs
 
 * A hit is a tap, a hold's head, a pip or a pair of twins. Numbers are rounded down to a ten.
 * They count on full-tempo clears without No-Fail or aim assist, with any modifier. 1 HAND has its own, smaller numbers. Each can be done in a different run, and stays done.
-* Song select shows those of the chosen difficulty, gold once done, and hides them when the settings could not earn them. Results show how far the run came, with a tick on a new one.
+* Song select shows those of the chosen difficulty, gold once done, and hides them when the settings could not earn them. Results show how far the run came, with a tick on a new one. A run that met a new mission but earned no star names, in place of the next star reward, the next arena or shell that missions open and how many are missing (lock, number, spark). A run that earned stars names the star goal as before.
 * Profile line: `mission <song> <difficulty> <bits>` (1 combo, 2 Perfects, 4 clean). Older builds keep it untouched.
 
 ### Rewards
@@ -497,6 +513,7 @@ PLAYER on the title opens four slots for people who share a headset (`game/src/m
 
 Each slot saves settings, output offsets, progress and records in `profile.txt`. The first line is `pulsefire-profile 1`. A save writes and syncs `profile.tmp`, then renames it over the old file. Best replays live separately in `replays/<song>-<diff>.pfr` (§10).
 
+* A save that fails (full storage, no free thread) is kept and tried again every 10 seconds outside songs, and once more on leaving. Until it lands, the title and PLAYERS say NO SAVE. Newer saves replace it, and clearing the slot cancels it. A best replay that cannot be written is not kept: its WATCH goes.
 * Within version 1, older builds preserve unknown lines and accept extra fields on known records.
 * Recovery backs up a damaged profile as `profile.bad` (then `profile.bad1`, etc.). For syntax errors in version 1 text, the loader syncs the backup and atomically replaces the file with the intact rows in order. An unreadable body with invalid UTF-8 under a known header still starts fresh after backup. If recovery fails or the version is unsupported, the file stays in place and saving is disabled.
 * TOUR bests follow the song list and difficulty. Section bests follow the song, difficulty, start bar and bar count.
@@ -648,7 +665,7 @@ Menu, focus loss and headset-off events pause play. Menu during WATCH stops the 
 **Second page** (`game/src/menu/results_plots.rs`):
 
 * an aim plot per hand, in the hand's colour: where its shots passed the target they were meant for, over a disc the size of the hit volume, with a white dot at the mean (`game/src/aim.rs`; near misses up to 1.5 radii count, hands with fewer than 8 shots show none);
-* the share of hits that were bullseyes (not with aim assist), strays, mines, and walls hit or a gold check;
+* the share of hits that were bullseyes (not with aim assist), Overdrive charges spent, strays, mines, and walls hit or a gold check;
 * the early/late histogram (−Good…+Good, 10 ms bins), mean and SD error;
 * the song as a strip of sections (as long as they are, gold from 95% accuracy, cyan from 80%, red below, dark if not reached), the weakest one underlined.
 
@@ -664,6 +681,7 @@ Shot clicks and judgement sounds go straight to the bounded one-shot queue. The 
 | Good | Falling sine plus filtered noise, up to 100 ms | 15 ms / 0.50 | 8 grey voxels, dim ring, "GOOD" |
 | Bullseye, on top of the hit | A quiet glint two octaves over the target's note (one over a high note), up to 100 ms | none | A small white ring in the middle for 80 ms, flaring while a Perfect hangs. Reduced motion leaves it out |
 | A winged or machine creature broken, on top of the hit | As its grade | As its grade | Its moving parts (wings, fins, rotor, tail, sails, hammers) come off whole as they were drawn, each flung out over its own side, up and away, twirling over its outer edge, falling and shrinking away within 0.45 s; a Perfect's hit-stop holds them first. Plates still to shed, guards and mites keep theirs (`quest/src/game/torn.rs`). Nothing comes at the player. Reduced motion leaves it out |
+| Creatures seen near a hit, on top of the hit | none | none | Each creature still waiting within about 17° of the hit as seen from the head (31° for a mine's blast) leans its top away from it by up to 0.38 rad, and trembles, the nearest most, gone within 0.3 s. Only its turn changes: it never leaves its judged point, keeps its size, and its glow and the beat its limbs keep are untouched, so aim and timing read as before (`quest/src/game/startle.rs`). Reduced motion leaves it out |
 | Miss (expired) | Soft low down-sweep, −10 dB, no transient | none | Target crumbles into eight grey blocks that sink 0.3 m over 200 ms, red "MISS" (not on burst pips). The creature itself, greyed, turns tail and flees up, out over its own side of the field and away, wings beating fast, shrinking away within 0.4 s; burst mites, splitter shards and an armoured one with beats still to come stay (`quest/src/game/escape.rs`). Nothing comes at the player. Reduced motion leaves it out |
 | Stray | Dull clink, −8 dB | 8 ms / 0.20 | Tracer only |
 | Mine hit | Bitcrushed noise crunch, 150 ms | 80 ms / 1.00 | Its X blows apart along the four thorns, tips fastest, the dark shell drops in chunks and four red sparks flash out (`quest/src/debris/blast.rs`); shockwave, brief arena desaturation (not on reduced-motion) |
@@ -681,7 +699,7 @@ Shot clicks and judgement sounds go straight to the bounded one-shot queue. The 
 | Run failed | A detuned buzz sinking two octaves, 400 ms, over a 1.5 s sweep of the music to 150 Hz | 120 ms / 0.80, both hands | Targets dissolve |
 | Song cleared (last note judged, run alive) | Combo arpeggio: once for CLEAR, twice for FULL COMBO, three times for ALL PERFECT | 40 ms / 0.70 per arpeggio | `finale.rs`: the word above the HUD, light columns, a ring per arpeggio and 64 voxels during the 2 s tail. Reduce motion keeps only the word and steady columns. Not in the tutorial, section practice or calibration |
 
-**Words fade in steps.** Grade words and point labels hold each shade of the hold ramp (1.0, 0.82, 0.68, 0.56) for a quarter of their 0.4 s, then go; they still shrink and rise smoothly (`mark_tone`). Hit shock rings and the combo rim do the same on their own life, at 1.0, 0.75, 0.5 and 0.25, so they still end dark; the flash inside a ring is full only for its first quarter (`shock_tone`). They still grow smoothly. What a miss leaves behind steps too: the grey joints of a dropped hold fall through four flat greys, neighbours switching at different moments so each step shows as a checker of two (`fall_tone`), and a spared mine's X dims on the shock ring's quarters.
+**Words fade in steps.** Grade words and point labels hold each shade of the hold ramp (1.0, 0.82, 0.68, 0.56) for a quarter of their 0.4 s, then go; they still shrink and rise smoothly (`mark_tone`). Hit shock rings and the combo rim do the same on their own life, at 1.0, 0.75, 0.5 and 0.25, so they still end dark; the flash inside a ring is full only for its first quarter (`shock_tone`). They still grow smoothly. What a miss leaves behind steps too: the grey joints of a dropped hold fall through four flat greys, neighbours switching at different moments so each step shows as a checker of two (`fall_tone`), and a spared mine's X dims on the shock ring's quarters. The finish moment does the same: its rings go out strip by strip in four flat shares, neighbours switching at different moments, and its word and light columns rise and fade in those steps (`finale_tone`). The results fireworks' shards go out the same way, in four flat lights from 1.0 to 0.4 while they shrink smoothly (`spark_tone`).
 
 **Heartbeat.** On PCM controllers each critical beat gives a low 85 Hz knock, then a softer 20 ms knock at 170 Hz starting 90 ms after the first. The next shot can interrupt the pair. Vibration fallback keeps the single 30 ms pulse.
 
@@ -832,6 +850,15 @@ When the GPU cannot keep up in a song, the picture gives way instead of the fram
 * A step comes back where the next song starts, if the last one was clean, never inside a song. If it was needed after all it stays away for the session, or until the display runs slower.
 * Judging, scores and replays are not touched.
 * `debug.pulsefire.quality` from `0` to `4` holds a step (`0` never lowers the picture, for measuring).
+
+### LAB
+
+Feel cannot be judged without a headset, so it is set inside one. With `debug.pulsefire.lab` on, SETTINGS and the pause menu have a LAB page: 16 knobs for drawing, sound and vibration, each with − and +, and A/B against the game's own value.
+
+* The values live in [`knobs.rs`](../crates/core/src/knobs.rs), and nowhere else. They last until the game restarts.
+* No knob may change a judgement. `quest/tests/knobs.rs` plays four charts with every knob at its lowest and its highest, and every outcome must be the same.
+* Each turn is logged with its song and beat. `tools/headset_log.py --lab pf-session.log` prints where the knobs ended and the `sed` lines that make those values the game's.
+* RIDE slows the land in songs, down to half. Walls and targets keep their speed.
 
 ### REPLAY
 

@@ -250,6 +250,40 @@ def session_lost(log, out):
     log.wait(r"-> FOCUSED", "session-lost: opened again", 60)
 
 
+def faulty_runtime(log, out):
+    """The runtime falters in a song without losing the session. A frame wait
+    a second late (a compositor hitch) must leave the game drawing; one that
+    fails is the runtime's fault, so the game saves, says so and leaves. The
+    launch that comes next (`session_lost`) shows it can be opened again."""
+    print("\n-- a faulty runtime in a song")
+    shell(f"am force-stop {PKG}")
+    headset = open_again(log, "faulty runtime")
+    headset.press(f"{RIGHT}/a/click", 500)
+    log.wait(r"screen SongSelect", "faulty runtime: songs", must=True)
+    log.mark()
+    headset.press(f"{RIGHT}/a/click", 500)
+    log.wait(r"run start kind=song", "faulty runtime: song started", must=True)
+    song = log.at
+    shoot(headset, 2)
+    pid = shell(f"pidof {PKG}")
+    headset.say("fault wait 1000")
+    log.wait(r"injected wait frame stall", "hitch: a frame wait came a second late", must=True)
+    drawn = headset.stats()["counts"].get("frames", 0)
+    time.sleep(2)
+    now = headset.stats()["counts"].get("frames", 0)
+    need(now > drawn, f"hitch: frames drawn after it ({now - drawn} in 2 s)")
+    need(shell(f"pidof {PKG}") == pid and "fatal:" not in log.text(song), "hitch: the game plays on")
+    if "run pause" in log.text(song):
+        print("note    the run paused across the hitch")
+    log.mark()
+    headset.say("fault wait fail")
+    log.wait(r"fatal: wait frame: ", "failed wait: the runtime's failure is said")
+    if not log.wait(r"pulsefire exited", "failed wait: left"):
+        dump_stacks(out / "failed-wait.stacks")
+    need("instance destroyed" in log.text(log.at), "failed wait: OpenXR instance destroyed")
+    need("run pause" in log.text(song), "failed wait: run paused and saved")
+
+
 def runtime_lost(log, out, headset, what, code, why):
     """The runtime goes away under the game. It cannot draw another frame,
     but it must stop, save and leave, not crash, hang or wait for a session
@@ -680,6 +714,7 @@ def play_debug(apk, out, log):
     try:
         for fault in ("audio-open", "audio-close"):
             audio_stall(log, out, fault)
+        faulty_runtime(log, out)
         session_lost(log, out)
         runtime_gone(log, out)
     finally:

@@ -10,8 +10,8 @@ use super::*;
 
 /// How long a torn limb stays in sight: within a hit's debris life.
 pub(super) const TORN_SECS: f32 = 0.45;
-/// Limbs in the air at once: two hands, each with a pair, twice over.
-pub(super) const MAX_TORN: usize = 8;
+/// Limbs in the air at once: a pair each from eight shots in [`TORN_SECS`].
+pub(super) const MAX_TORN: usize = 16;
 /// Thrown out over its own side, up, and away from the player (m/s).
 const OUT: f32 = 2.4;
 const UP: f32 = 1.5;
@@ -76,6 +76,17 @@ fn throw(face: Quat, side: f32, along: [f32; 3]) -> [f32; 3] {
 }
 
 impl Play {
+    /// The first half of a twin broke: its own limbs come off, not the
+    /// other half's, which the next hand has yet to shoot.
+    pub(super) fn tear_half(&mut self, o: &Outcome, t: f64) {
+        let targets = self.judge.targets();
+        let from = targets.partition_point(|g| g.frame < o.target_frame);
+        let half = targets[from..].iter().take_while(|g| g.frame == o.target_frame).find(|g| Some(g.id) == o.note_id && o.hand.is_some_and(|h| g.kind.accepts(h))).copied();
+        if let Some(tg) = half {
+            self.tear_limbs(o, &tg, 0.0, t);
+        }
+    }
+
     /// The last hit on `tg` broke it: the limbs it was drawn with come off.
     /// Plates still to shed, a guard behind its shield, mites and Reduce
     /// Motion keep theirs (they have none, or the body stays).
@@ -84,8 +95,11 @@ impl Play {
             return;
         }
         let targets = self.judge.targets();
-        let Some(i) = targets.iter().position(|g| g.id == tg.id && g.frame == tg.frame && g.sub == tg.sub) else { return };
-        let Some(TargetView { pos, size, to_hit, .. }) = self.target_view(tg, o.frame, self.live_scale(t), || Self::kick_offset(&self.kicks, i, t)) else { return };
+        // In order of time, and few share a frame.
+        let from = targets.partition_point(|g| g.frame < tg.frame);
+        let Some(i) = targets[from..].iter().position(|g| g.id == tg.id && g.frame == tg.frame && g.sub == tg.sub).map(|k| from + k) else { return };
+        let live = self.live_scale(t);
+        let Some(TargetView { pos, size, to_hit, vis, .. }) = self.target_view(tg, o.frame, live, || Self::kick_offset(&self.kicks, i, t)) else { return };
         let s = self.species(tg);
         let body = kind_colour(tg.kind, &self.view.hands);
         let st = Stance {
@@ -94,7 +108,7 @@ impl Play {
             size,
             body: scale3(body, self.view.brightness),
             trim: scale3(enemies::trim(self.view.theme, s, body, &self.view.hands), self.view.brightness),
-            glow: core_glow(to_hit),
+            glow: core_glow(to_hit) * live * vis,
             beat: Some(self.tempo.beat_at_seconds(o.frame as f64 / f64::from(self.rate))),
             id: tg.id,
         };
@@ -184,6 +198,33 @@ mod tests {
     }
 
     #[test]
+    fn limbs_are_as_faint_as_the_creature_they_left() {
+        let (theme, n) = limbed();
+        let glow = |fade: bool| {
+            let mut p = tap(theme, "f2");
+            if fade {
+                p.set_modifier(Modifier::Fade);
+            }
+            // Early, while FADE still shows some of it.
+            let tg = p.judge.targets()[0];
+            let early = Outcome { note_id: Some(tg.id), judgement: Judgement::Good, error: 0, hand: Some(Hand::Left), frame: tg.frame - p.judge.approach_frames() * 2 / 5, target_frame: tg.frame, pos: p.judge.position(&tg, tg.frame), part: Part::Note, bullseye: false };
+            p.tear_limbs(&early, &tg, 0.0, 1.0);
+            assert_eq!(p.torn.len(), n);
+            let mut s = Scene::default();
+            p.torn.iter().for_each(|l| s.add(l.mesh, l.at(1.0).unwrap()));
+            limb_instances(&s)[0].color[3]
+        };
+        assert!(glow(true) < glow(false) * 0.9, "{} {}", glow(true), glow(false));
+        // Gone with everything else once a failed run has dissolved.
+        let mut p = tap(theme, "f2");
+        shoot(&mut p, 1.0);
+        p.fail_t = Some(1.05 - DISSOLVE_SECS);
+        let mut s = Scene::default();
+        p.build_scene(p.judge.targets()[0].frame, 1.1, 0.0, &[HandPose::default(); 2], &mut s);
+        assert!(!p.torn.is_empty() && limb_instances(&s).is_empty());
+    }
+
+    #[test]
     fn torn_limbs_never_come_at_the_player_shrink_away_and_reduce_motion_keeps_them() {
         let (theme, n) = limbed();
         // High and low in the field, left and right.
@@ -237,5 +278,62 @@ mod tests {
         shoot(&mut p, 1.0);
         assert_eq!(p.torn.len(), MAX_TORN);
         assert_eq!(p.torn.iter().filter(|l| l.t0 == 1.0).count(), 2, "the newest pair in, the oldest out");
+    }
+
+    /// Faster than any chart: a shot every 60 ms. No limb may go while it is
+    /// still at its full size, and the list made with the run never grows.
+    #[test]
+    fn a_dense_stream_cuts_no_limb_short() {
+        let (theme, n) = limbed();
+        let mut notes = String::new();
+        // Every one the winged species of note 1.
+        let ids = (1..).filter(|&id| enemies::common(theme, id) == enemies::common(theme, 1));
+        for (k, id) in ids.take(16).enumerate() {
+            notes += &format!("tap {} {id} any {}\n", 960 + k * 240, ["c2", "d2"][k % 2]);
+        }
+        let mut p = Play::new(&Chart::parse(&format!("pulsefire-chart 1\nsong t\nseed 0x1\ndifficulty expert\nppq 480\ntempo 0 120.0\n{notes}")).unwrap(), RATE, HEAD);
+        p.view.theme = theme;
+        let made = p.torn.capacity();
+        let shots: Vec<Target> = p.judge.targets().to_vec();
+        assert_eq!(shots.len(), 16);
+        let mut most = 0;
+        for (k, tg) in shots.iter().enumerate() {
+            let t = 1.0 + 0.06 * k as f64;
+            p.torn.retain(|l| l.at(t).is_some());
+            let before: Vec<f64> = p.torn.iter().map(|l| l.t0).collect();
+            let hit = Outcome { note_id: Some(tg.id), judgement: Judgement::Great, error: 0, hand: Some(Hand::Left), frame: tg.frame, target_frame: tg.frame, pos: p.judge.position(tg, tg.frame), part: Part::Note, bullseye: false };
+            p.tear_limbs(&hit, tg, 0.0, t);
+            for t0 in before.iter().filter(|&&t0| t - t0 < 0.6 * f64::from(TORN_SECS)) {
+                let count = |list: &mut dyn Iterator<Item = f64>| list.filter(|x| x == t0).count();
+                assert_eq!(count(&mut p.torn.iter().map(|l| l.t0)), count(&mut before.iter().copied()), "cut short at shot {k}");
+            }
+            most = most.max(p.torn.len());
+        }
+        assert!(most > 4 * n, "only {most} in the air: the stream tests nothing");
+        assert!(made >= MAX_TORN && p.torn.capacity() == made, "grew from {made}");
+    }
+
+    #[test]
+    fn each_half_of_a_twin_loses_its_own_limbs_as_it_is_shot() {
+        let (theme, n) = limbed();
+        let mut p = Play::new(&Chart::parse("pulsefire-chart 1\nsong t\nseed 0x1\ndifficulty normal\nppq 480\ntempo 0 120.0\ntwin 960 1 - b2,e2\n").unwrap(), RATE, HEAD);
+        p.view.theme = theme;
+        let halves: Vec<Target> = p.judge.targets().to_vec();
+        assert_eq!(halves.len(), 2);
+        let mut cues = Vec::new();
+        let frame = halves[0].frame;
+        for (k, (tg, hand)) in halves.iter().zip([Hand::Left, Hand::Right]).enumerate() {
+            let t = 1.0 + 0.02 * k as f64;
+            let now = frame + 960 * k as i64;
+            let at = a(p.judge.position(tg, now));
+            let aim = [0, 1, 2].map(|i| at[i] - HEAD[i]);
+            p.shoot(now, hand, HandPose { pos: HEAD, rot: math::quat_look(aim), valid: true }, t, &mut cues);
+            p.update(now, t, &mut cues);
+            let new: Vec<_> = p.torn.iter().filter(|l| l.t0 == t).collect();
+            assert_eq!(new.len(), n, "half {k}");
+            let other = a(p.judge.position(&halves[1 - k], now));
+            let far = |from: [f32; 3], to: [f32; 4]| (0..3).map(|i| (from[i] - to[i]).powi(2)).sum::<f32>();
+            assert!(new.iter().all(|l| far(at, l.inst.pos) < far(other, l.inst.pos)), "off its own half");
+        }
     }
 }

@@ -76,6 +76,8 @@ pub enum Icon {
     Arena,
     /// Target shell.
     Gem,
+    /// Overdrive: a charge spent.
+    Bolt,
     /// A blaster from the side.
     Gun,
     Zoom,
@@ -113,7 +115,7 @@ pub enum Icon {
 
 impl Icon {
     /// Every icon (tests, review sheet).
-    pub const ALL: [Icon; 68] = [
+    pub const ALL: [Icon; 69] = [
         Icon::Play, Icon::Loop, Icon::Retry, Icon::Songs, Icon::Gear, Icon::Target, Icon::Pulse, Icon::Back, Icon::Quit,
         Icon::Skip, Icon::Check, Icon::Heart, Icon::Clock, Icon::Section, Icon::Bot, Icon::Replay, Icon::Trigger, Icon::Pull, Icon::Eye,
         Icon::Person, Icon::Speaker, Icon::Bars(1), Icon::Bars(2), Icon::Bars(3), Icon::Bars(4), Icon::Chain, Icon::Mine, Icon::Stray,
@@ -121,13 +123,14 @@ impl Icon {
         Icon::Records, Icon::Gift, Icon::OneHand, Icon::Endless, Icon::Crown, Icon::Bin,
         Icon::Press, Icon::Angle, Icon::Magnet, Icon::Speed, Icon::EarlyLate, Icon::Sun, Icon::Duo, Icon::Tracer,
         Icon::Arena, Icon::Gem, Icon::Gun, Icon::Zoom, Icon::Chair, Icon::Recentre, Icon::Calm, Icon::Grid, Icon::Display, Icon::Graph,
-        Icon::Rings, Icon::Hit, Icon::Buzz, Icon::Output, Icon::Wind, Icon::Wall, Icon::Stand, Icon::Boss, Icon::Spark,
+        Icon::Rings, Icon::Hit, Icon::Buzz, Icon::Output, Icon::Wind, Icon::Wall, Icon::Stand, Icon::Boss, Icon::Spark, Icon::Bolt,
     ];
 
     /// Rows top to bottom, `#` is ink.
     fn rows(self) -> [&'static str; SIZE as usize] {
         match self {
             Icon::Gun => [".......#.", "#########", "#########", "...######", ".....####", ".....#.##", "......###", "......###", "........."],
+            Icon::Bolt => [".....###.", "....###..", "...###...", "..######.", ".######..", "...###...", "..###....", ".###.....", ".#......."],
             Icon::Spark => ["....#....", "....#....", "...###...", "..#####..", "#########", "..#####..", "...###...", "....#....", "....#...."],
             Icon::Stand => ["...###...", "...###...", ".........", ".#######.", ".#.###.#.", ".#.###.#.", "...#.#...", "...#.#...", "..##.##.."],
             Icon::Boss => ["#.......#", "##.....##", ".#######.", ".##.#.##.", ".#######.", ".#######.", "..#.#.#..", "..#####..", "........."],

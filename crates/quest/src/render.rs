@@ -189,6 +189,22 @@ impl Renderer {
         frames_in_flight: usize,
         fdm: bool,
     ) -> Res<Renderer> {
+        Self::with_cache(instance, device, pdev, color_format, frames_in_flight, fdm, vk::PipelineCache::null())
+    }
+
+    /// [`Renderer::new`], its pipelines compiled through `cache` (may be null).
+    ///
+    /// # Safety
+    /// As for [`Renderer::new`]. `cache` must belong to `device`.
+    pub unsafe fn with_cache(
+        instance: &ash::Instance,
+        device: &ash::Device,
+        pdev: vk::PhysicalDevice,
+        color_format: vk::Format,
+        frames_in_flight: usize,
+        fdm: bool,
+        cache: vk::PipelineCache,
+    ) -> Res<Renderer> {
         let mem_props = instance.get_physical_device_memory_properties(pdev);
         // Match transient() for both eyes. Query before fixing the render pass
         // so an unsupported depth combination can fall through to the next.
@@ -285,9 +301,11 @@ impl Renderer {
                 None,
             )
             .map_err(ve("pipeline layout"))?;
+        let t0 = std::time::Instant::now();
         for pass in PASSES {
-            r.pipelines[pass as usize] = make_pipeline(device, r.render_pass, r.layout, pass, false, true)?;
+            r.pipelines[pass as usize] = make_pipeline(device, cache, r.render_pass, r.layout, pass, false, true)?;
         }
+        log::info!("pipelines: {:.1} ms", t0.elapsed().as_secs_f64() * 1e3);
 
         r.vertices = make_buffer(device, &mem_props, vbytes as u64, vk::BufferUsageFlags::VERTEX_BUFFER)?;
         std::ptr::copy_nonoverlapping(models.as_ptr() as *const u8, r.vertices.ptr, model_bytes);
@@ -313,7 +331,7 @@ impl Renderer {
     pub fn swap_dither_reference(&mut self) -> Res<()> {
         for (other, pass) in self.dither_reference.iter_mut().zip(PASSES) {
             if *other == vk::Pipeline::null() {
-                *other = unsafe { make_pipeline(&self.device, self.render_pass, self.layout, pass, true, true)? };
+                *other = unsafe { make_pipeline(&self.device, vk::PipelineCache::null(), self.render_pass, self.layout, pass, true, true)? };
             }
         }
         for (other, pass) in self.dither_reference.iter_mut().zip(PASSES) {
@@ -328,7 +346,7 @@ impl Renderer {
     pub fn swap_both_sides(&mut self) -> Res<()> {
         for (other, pass) in self.both_sides.iter_mut().zip(PASSES) {
             if *other == vk::Pipeline::null() {
-                *other = unsafe { make_pipeline(&self.device, self.render_pass, self.layout, pass, false, false)? };
+                *other = unsafe { make_pipeline(&self.device, vk::PipelineCache::null(), self.render_pass, self.layout, pass, false, false)? };
             }
         }
         for (other, pass) in self.both_sides.iter_mut().zip(PASSES) {
@@ -797,7 +815,7 @@ macro_rules! shader {
     };
 }
 
-unsafe fn make_pipeline(d: &ash::Device, render_pass: vk::RenderPass, layout: vk::PipelineLayout, pass: Pass, reference: bool, cull: bool) -> Res<vk::Pipeline> {
+unsafe fn make_pipeline(d: &ash::Device, cache: vk::PipelineCache, render_pass: vk::RenderPass, layout: vk::PipelineLayout, pass: Pass, reference: bool, cull: bool) -> Res<vk::Pipeline> {
     let (vert, frag) = match (pass, reference) {
         #[cfg(feature = "desktop")]
         (Pass::Opaque | Pass::Card, true) => (shader!("before-scene.vert"), shader!("before-scene.frag")),
@@ -890,7 +908,7 @@ unsafe fn make_pipeline(d: &ash::Device, render_pass: vk::RenderPass, layout: vk
         .layout(layout)
         .render_pass(render_pass)
         .subpass(0);
-    let p = d.create_graphics_pipelines(vk::PipelineCache::null(), &[info], None);
+    let p = d.create_graphics_pipelines(cache, &[info], None);
     d.destroy_shader_module(vs, None);
     d.destroy_shader_module(fs, None);
     // On failure the returned handles are null (nothing to destroy).

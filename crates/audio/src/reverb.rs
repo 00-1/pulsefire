@@ -2,6 +2,8 @@
 //! eight-line feedback delay network (after Jot, and Signalsmith's ADC21
 //! talk). Feedback sounds stay dry, so hits keep their edge.
 
+use pulsefire_core::knobs::{self, Knob};
+
 /// Delay lines, samples at 48 kHz: mutually prime, 23 to 48 ms.
 const LINES: [usize; 8] = [1123, 1289, 1447, 1597, 1777, 1949, 2129, 2311];
 /// Allpasses that smear a drum before it reaches the lines.
@@ -14,8 +16,6 @@ const RT60_SECS: f32 = 1.6;
 const LOW_CUT_HZ: f32 = 250.0;
 /// Each trip through a line also loses treble above this.
 const DAMP_HZ: f32 = 6_000.0;
-/// Level of the room against its sends.
-const WET: f32 = 0.35;
 /// A tail below this is silence (and never reaches slow denormals).
 const FLOOR: f32 = 1e-9;
 
@@ -81,6 +81,7 @@ impl Reverb {
 
     /// Adds the room's answer to `send` into `out` (interleaved stereo).
     pub fn process(&mut self, send: &[f32], out: &mut [f32]) {
+        let wet = knobs::get(Knob::Room);
         for (s, o) in send.chunks_exact(2).zip(out.chunks_exact_mut(2)) {
             let dry = (s[0] + s[1]) * 0.5;
             self.low += (dry - self.low) * self.low_k;
@@ -107,8 +108,8 @@ impl Reverb {
                 line.write((y - mix) * self.gain[i] + x);
             }
             // Alternate lines to each ear, with signs that keep mono level.
-            o[0] += (y[0] - y[2] + y[4] - y[6]) * WET;
-            o[1] += (y[1] - y[3] + y[5] - y[7]) * WET;
+            o[0] += (y[0] - y[2] + y[4] - y[6]) * wet;
+            o[1] += (y[1] - y[3] + y[5] - y[7]) * wet;
         }
     }
 }

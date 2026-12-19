@@ -185,6 +185,12 @@ fn main() {
     assert_eq!(s.fe.screen(), Screen::Playing);
     s.fe.pause(&mut s.cmds);
     s.shot("05-pause", Some(Act::Resume));
+    s.fe.enable_lab();
+    s.shot("05b-pause-lab", Some(Act::Lab));
+    s.click(Act::Lab);
+    s.click(Act::LabTurn(pulsefire_core::knobs::Knob::HitStop, true));
+    s.shot("05c-lab", Some(Act::LabTurn(pulsefire_core::knobs::Knob::HitStop, true)));
+    s.click(Act::Lab);
     s.click(Act::Resume);
     let r = RunResult {
         song: 1,
@@ -209,6 +215,7 @@ fn main() {
         aim: aim(),
         boss: Some(true),
         bullseyes: (118, 196),
+        overdrives: 3,
     };
     g.fe.song_finished(RunResult { song: 0, difficulty: Difficulty::Easy, ..r.clone() }, &mut Vec::new());
     g.shot("00-guide-3", None);

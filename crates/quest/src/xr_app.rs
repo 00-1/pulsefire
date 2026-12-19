@@ -103,6 +103,51 @@ impl Drop for VkDevice {
     }
 }
 
+/// The driver's compiled shaders from the last launch (`pipeline_cache`).
+struct ShaderCache<'a> {
+    device: &'a ash::Device,
+    cache: vk::PipelineCache,
+    path: Option<std::path::PathBuf>,
+}
+
+impl<'a> ShaderCache<'a> {
+    /// Without a data folder, or if the driver refuses, the cache is null and
+    /// everything is compiled.
+    unsafe fn load(device: &'a ash::Device, path: Option<std::path::PathBuf>) -> Self {
+        let kept = path.as_deref().map(crate::pipeline_cache::take).unwrap_or_default();
+        let make = |data: &[u8]| device.create_pipeline_cache(&vk::PipelineCacheCreateInfo::default().initial_data(data), None);
+        let cache = make(&kept).or_else(|_| make(&[])).unwrap_or_else(|e| {
+            log::warn!("pipeline cache: {e}");
+            vk::PipelineCache::null()
+        });
+        log::info!("pipeline cache: {} bytes from the last launch", kept.len());
+        ShaderCache { device, cache, path }
+    }
+
+    /// Writes it for the next launch, off this thread.
+    unsafe fn keep(&mut self) {
+        let Some(path) = self.path.take().filter(|_| self.cache != vk::PipelineCache::null()) else { return };
+        let data = match self.device.get_pipeline_cache_data(self.cache) {
+            Ok(data) => data,
+            Err(e) => return log::warn!("pipeline cache data: {e}"),
+        };
+        let write = move || match crate::pipeline_cache::keep(&path, &data) {
+            Ok(()) => log::info!("pipeline cache: {} bytes kept", data.len()),
+            Err(e) => log::warn!("pipeline cache not kept: {e}"),
+        };
+        if let Err(e) = std::thread::Builder::new().name("pipeline-cache".into()).spawn(write) {
+            log::warn!("pipeline cache not kept: {e}");
+        }
+    }
+}
+
+impl Drop for ShaderCache<'_> {
+    fn drop(&mut self) {
+        // Pipelines outlive the cache they were made through.
+        unsafe { self.device.destroy_pipeline_cache(self.cache, None) }
+    }
+}
+
 /// Command pool, per-slot fences and the timestamp query pool. Waits for the
 /// device to idle, then destroys them when dropped.
 struct FrameSync<'a> {
@@ -547,7 +592,8 @@ unsafe fn run_vulkan(
     // only on a fresh tracked head from this session (`RecentreGate`).
     let mut recentre = RecentreGate::default();
 
-    let mut renderer = Renderer::new(&vk_instance, &device, pdev, format, PIPELINE_DEPTH, fdm)?;
+    let mut shaders = ShaderCache::load(&device, app.internal_data_path().map(|d| d.join("pipelines.bin")));
+    let mut renderer = Renderer::with_cache(&vk_instance, &device, pdev, format, PIPELINE_DEPTH, fdm, shaders.cache)?;
 
     let mut sync = FrameSync { device: &device, pool: vk::CommandPool::null(), fences: Vec::with_capacity(PIPELINE_DEPTH), query_pool: None };
     sync.pool = device
@@ -620,6 +666,10 @@ unsafe fn run_vulkan(
     let mut was_in_song = false;
     // What the last drawn frame's own work took, without waiting for the GPU.
     let mut busy_ns = 0i64;
+    // `adb shell setprop debug.pulsefire.latch off` (then restart) draws with
+    // the poses read at the start of the frame, to compare.
+    let latching = debug_property(c"debug.pulsefire.latch") != b"off";
+    log::info!("late latch: {latching}");
     let poll_ms = input_poll::period_ms(&debug_property(c"debug.pulsefire.input"));
     let mut poller: Option<InputPoller> = None;
     // Hands whose shot already clicked before aim location.
@@ -675,6 +725,12 @@ unsafe fn run_vulkan(
         game.fe.set_saved_replay(name);
     }
     game.fe.set_guided(true);
+    // `adb shell setprop debug.pulsefire.lab on` (then restart): LAB in
+    // SETTINGS and on the pause menu turns the feel knobs.
+    if debug_property(c"debug.pulsefire.lab") == b"on" {
+        log::info!("lab on");
+        game.fe.enable_lab();
+    }
 
     #[cfg(feature = "fault-injection")]
     let fault = crate::fault::configured();
@@ -896,7 +952,7 @@ unsafe fn run_vulkan(
                 Err(Failure::Fatal(e)) if renderer.fdm => {
                     // Nothing has been submitted yet, so the renderer can be swapped.
                     log::warn!("foveated swapchain failed ({e}); rendering without foveation");
-                    let plain = Renderer::new(&vk_instance, &device, pdev, format, PIPELINE_DEPTH, false)?;
+                    let plain = Renderer::with_cache(&vk_instance, &device, pdev, format, PIPELINE_DEPTH, false, shaders.cache)?;
                     drop(std::mem::replace(&mut renderer, plain));
                     make_swapchain(instance, system, &session, &renderer, format)?
                 }
@@ -911,6 +967,8 @@ unsafe fn run_vulkan(
                 warm_up(&device, queue, cmds[frame], fences[frame], &mut renderer, frame, sc)?;
             }
             log::info!("warm-up draw in {:.1} ms", t0.elapsed().as_secs_f64() * 1e3);
+            // A driver may finish its shaders only in that first draw.
+            shaders.keep();
         }
         // In a song, where a lost session costs the most.
         #[cfg(feature = "fault-injection")]
@@ -1108,6 +1166,8 @@ unsafe fn run_vulkan(
             }
         }
 
+        let located = Instant::now();
+
         let capture = game.input_capture();
         {
             let (now_ns, display_ns) = crate::xr_clock::frame_times(now_ns, observed_ns, t_display, xr_to_mono);
@@ -1151,6 +1211,10 @@ unsafe fn run_vulkan(
                     }
                     if game.screen() == pulsefire_game::Screen::SongSelect {
                         slots.take_failed_replays(|name| game.fe.forget_saved_replay(name));
+                    }
+                    if game.screen() != pulsefire_game::Screen::Playing {
+                        slots.retry(std::time::Instant::now());
+                        game.fe.set_player_saves(slots.saving());
                     }
                     game.frame(&input, &mut host, &mut scene);
                     quality.dim(&mut scene, fs.predicted_display_period.as_nanos() as f32 / 1e9);
@@ -1248,6 +1312,31 @@ unsafe fn run_vulkan(
         let acquire = lap();
         device.wait_for_fences(&[fences[frame]], true, u64::MAX).map_err(xe("fence wait"))?;
         let fence = lap();
+        sc.handle.wait_image(xr::Duration::INFINITE).map_err(runtime("wait image"))?;
+        let wait = lap();
+        // Nothing is left to wait for: if that took long, read the poses again
+        // for the same display time and draw with those (`latch.rs`).
+        let age = located.elapsed();
+        let mut turned = 0.0f32;
+        if latching && age >= crate::latch::STALE {
+            let mut fresh = views;
+            let (flags, count) = locate_views(&session, &stage, fs.predicted_display_time, &mut fresh)?;
+            if count == VIEW_COUNT as usize && flags.contains(required) {
+                views = fresh;
+            }
+            // A menu's pointer ends on its panel: the gun stays with it.
+            let aiming = game.playing();
+            for (h, old) in hand_poses.iter().enumerate().filter(|(_, p)| aiming && p.valid) {
+                if let Some((pose, _)) = locate_hand(&hands.aim_spaces[h], &stage, fs.predicted_display_time) {
+                    let pose = pose.tilted(tilt);
+                    scene.latch(h, old, &pose);
+                    if pose.valid {
+                        turned = turned.max(crate::latch::aim_change(old, &pose));
+                    }
+                }
+            }
+        }
+        game.perf.latched(age.as_nanos() as i64, turned);
         device.reset_fences(&[fences[frame]]).map_err(xe("fence reset"))?;
         let q0 = 2 * frame as u32;
         if let (Some(qp), true) = (query_pool, queries_written[frame]) {
@@ -1281,8 +1370,6 @@ unsafe fn run_vulkan(
         device.end_command_buffer(cmd).map_err(xe("end cmd"))?;
         let record = lap();
 
-        sc.handle.wait_image(xr::Duration::INFINITE).map_err(runtime("wait image"))?;
-        let wait = lap();
         #[cfg(feature = "fault-injection")]
         fault.check(crate::fault::Step::Submit)?;
         device
@@ -1317,7 +1404,7 @@ unsafe fn run_vulkan(
                 let end = total - previous;
                 log::info!(
                     "launch draw {launch_draw} slot {frame} us total {total} prep {prep} acquire {acquire} \
-                     fence {fence} record {record} wait {wait} submit {submit} release {release} end {end}"
+                     fence {fence} wait {wait} record {record} submit {submit} release {release} end {end}"
                 );
             }
         }
@@ -1501,7 +1588,7 @@ impl Host for XrHost<'_> {
                 self.pcm.add(hand, amplitude, ms);
             }
             Cue::Pulse { hand, amplitude, ms, at_ns } => {
-                self.pcm.pulse(hand, amplitude, ms, at_ns - crate::haptics::AHEAD_NS);
+                self.pcm.pulse(hand, amplitude, ms, at_ns - crate::haptics::ahead_ns());
             }
         }
     }

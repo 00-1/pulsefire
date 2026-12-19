@@ -9,9 +9,9 @@
     tools/haptic_sync.py --self-test                   (CI)
 
 Every click comes with a 20 ms pulse at 170 Hz, sent as the pulses on the beat
-are: early enough to be felt 5 ms before the sound if `MOTOR_NS` in
-crates/quest/src/haptics.rs is right. The tool prints the gap it finds and the
-`MOTOR_NS` that would be, good to about 1.5 ms. An error in the headset's own
+are: early enough to be felt 5 ms before the sound if `MOTOR_MS` in
+crates/core/src/knobs.rs is right. The tool prints the gap it finds and the
+`MOTOR_MS` that would be, good to about 1.5 ms. An error in the headset's own
 estimate of when sound is heard counts as motor time too.
 """
 import array
@@ -36,7 +36,9 @@ REACH = 0.15
 
 def constants():
     source = (ROOT / "crates/quest/src/haptics.rs").read_text()
-    return [int(re.search(rf"const {name}: i64 = ([0-9_]+);", source)[1].replace("_", "")) / 1e6 for name in ("EARLY_NS", "MOTOR_NS")]
+    early = int(re.search(r"const EARLY_NS: i64 = ([0-9_]+);", source)[1].replace("_", "")) / 1e6
+    knobs = (ROOT / "crates/core/src/knobs.rs").read_text()
+    return early, float(re.search(r'"MOTOR_MS".* default ([0-9.]+)', knobs)[1])
 
 
 def match(x, rate, hz, tau):
@@ -101,7 +103,7 @@ def report(found, clicks):
     lines = [
         f"{clicks} clicks, {len(found)} with a pulse",
         f"pulse {abs(gap):.1f} ms {'after' if gap > 0 else 'before'} the click (wanted {early:.0f} before), spread {spread:.1f} ms",
-        f"the motor takes {took:.1f} ms: MOTOR_NS = {max(round(took), 0)}_000_000 (now {motor:.0f} ms)",
+        f"the motor takes {took:.1f} ms: MOTOR_MS = {max(round(took), 0)} (now {motor:.0f} ms)",
     ]
     if spread > 10:
         lines.append("the spread is too wide for pulses on the beat to gain much")

@@ -2,9 +2,15 @@
 
 use super::*;
 use openxr as xr;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+/// The runtime is one global state: tests that drive it take turns.
+static SERIAL: Mutex<()> = Mutex::new(());
 
 #[test]
 fn the_openxr_crate_takes_it_for_a_runtime() {
+    let _turn = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     unsafe {
         let mut get = None;
         assert_eq!(get_proc_addr(sys::Instance::NULL, c"xrGetInstanceProcAddr".as_ptr(), &mut get), R::SUCCESS);
@@ -82,6 +88,57 @@ fn the_openxr_crate_takes_it_for_a_runtime() {
         assert_eq!(state().misuse.len(), 1, "a lost runtime is not the game's fault");
         drop((fire, set, instance));
         assert_eq!(state().lost, None, "the next instance starts alive");
+    }
+}
+
+#[test]
+fn a_faulty_runtime_fails_or_delays_one_frame_wait() {
+    let _turn = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    unsafe {
+        {
+            let mut s = state();
+            (s.running, s.state, s.lost, s.frame) = (true, SessionState::FOCUSED, None, FrameStep::Idle);
+        }
+        let wait = || {
+            let mut out: sys::FrameState = std::mem::zeroed();
+            out.ty = sys::FrameState::TYPE;
+            let t0 = Instant::now();
+            let r = wait_frame(sys::Session::NULL, ptr::null(), &mut out);
+            if r == R::SUCCESS {
+                assert_eq!(begin_frame(sys::Session::NULL, ptr::null()), R::SUCCESS);
+                state().frame = FrameStep::Idle;
+            }
+            (r, t0.elapsed())
+        };
+        assert_eq!(wait().0, R::SUCCESS);
+
+        // A failure is once, and leaves the next wait to work.
+        assert_eq!(control::command(&["fault", "wait", "fail"]).unwrap(), "ok");
+        assert_eq!(wait().0, R::ERROR_RUNTIME_FAILURE);
+        assert_eq!(state().frame, FrameStep::Idle, "a failed wait starts no frame");
+        assert_eq!(wait().0, R::SUCCESS);
+
+        // A hitch returns late, counts the frames it skipped, and is once.
+        let missed = || state().counts.get("missed").copied().unwrap_or(0);
+        let before = missed();
+        assert_eq!(control::command(&["fault", "wait", "300"]).unwrap(), "ok");
+        let (r, took) = wait();
+        assert!(r == R::SUCCESS && took >= Duration::from_millis(300), "{r:?} after {took:?}");
+        assert!(missed() >= before + 15, "300 ms skips about 21 frames at 72 Hz");
+        assert!(wait().1 < Duration::from_millis(100));
+
+        // A runtime lost during a hitch says so when the wait returns.
+        control::command(&["fault", "wait", "200"]).unwrap();
+        let t = std::thread::spawn(move || wait().0);
+        std::thread::sleep(Duration::from_millis(50));
+        control::command(&["lose", "session"]).unwrap();
+        assert_eq!(t.join().unwrap(), R::ERROR_SESSION_LOST);
+
+        assert!(control::command(&["fault", "wait", "20000"]).is_none(), "longer than any hitch");
+        assert!(control::command(&["fault", "wait", "soon"]).is_none());
+        assert!(state().misuse.iter().all(|m| !m.contains("wait")), "a faulty runtime is not the game's fault");
+        let mut s = state();
+        (s.running, s.state, s.lost, s.frame, s.wait_fault) = (false, SessionState::UNKNOWN, None, FrameStep::Idle, None);
     }
 }
 

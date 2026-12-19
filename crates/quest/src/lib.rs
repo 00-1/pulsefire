@@ -20,6 +20,7 @@ pub mod enemies;
 #[cfg(any(test, all(target_os = "android", feature = "fault-injection")))]
 mod fault;
 pub mod finale;
+pub mod finale_tone;
 pub mod fireworks;
 pub mod foveation;
 pub mod game;
@@ -32,7 +33,9 @@ pub mod life_tone;
 pub mod lost_tone;
 pub mod mark_tone;
 pub mod shock_tone;
+pub mod spark_tone;
 pub mod input_poll;
+pub mod latch;
 pub mod lifecycle;
 #[cfg(any(test, feature = "desktop"))]
 pub mod harness;
@@ -59,6 +62,8 @@ pub mod tracer_tone;
 pub mod transport;
 pub mod trigger;
 mod xr_clock;
+#[cfg(any(target_os = "android", feature = "xr-desktop", test))]
+mod pipeline_cache;
 
 #[cfg(any(target_os = "android", feature = "xr-desktop"))]
 mod audio_out;

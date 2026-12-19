@@ -281,9 +281,9 @@ impl Key {
 pub const HAND_COLOURS: [(&str, [f32; 3], [f32; 3]); 4] = [
     ("DEFAULT", [0.10, 0.85, 1.00], [1.00, 0.62, 0.12]),
     // Deuteranopia/protanopia: blue vs orange-yellow.
-    ("BLU/YEL", [0.20, 0.45, 1.00], [1.00, 0.80, 0.10]),
+    ("BLU/YEL", [0.28, 0.56, 1.00], [1.00, 0.80, 0.10]),
     // Tritanopia: magenta vs green.
-    ("MAG/GRN", [1.00, 0.25, 0.85], [0.20, 0.95, 0.40]),
+    ("MAG/GRN", [1.00, 0.36, 0.90], [0.20, 0.95, 0.40]),
     ("MONO", [0.92, 0.92, 0.92], [0.92, 0.92, 0.92]),
 ];
 
@@ -886,8 +886,10 @@ impl Profile {
     /// kinds, settings, route offsets and rows for unfamiliar difficulties are kept
     /// in `extra`; known kinds accept extra trailing fields (a newer build
     /// appends, never reorders); out-of-range values are clamped and
-    /// off-step values snap to the nearest step.
+    /// off-step values snap to the nearest step. A leading byte-order mark
+    /// (a desktop editor's) is skipped: it is not damage.
     pub fn parse(text: &str) -> Result<Profile, ProfileError> {
+        let text = text.strip_prefix('\u{feff}').unwrap_or(text);
         let mut lines = text.lines().enumerate().map(|(i, l)| (i + 1, l.trim())).filter(|(_, l)| !l.is_empty());
         let (_, head) = lines.next().ok_or(ProfileError::BadHeader)?;
         let mut h = head.split_whitespace();
@@ -1515,6 +1517,48 @@ mod tests {
         std::fs::create_dir_all(&path).unwrap();
         let (_, note) = load(&path);
         assert!(!note.saves_allowed() && path.is_dir());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A profile edited on a desktop and saved "UTF-8 with BOM" (or with CRLF
+    /// line ends) is the same profile, not a bad header: loading must not
+    /// move it aside and start the player over, nor repair a damaged row
+    /// into a fresh slot. The next save writes it plain.
+    #[test]
+    fn a_byte_order_mark_is_not_a_damaged_header() {
+        let mut p = Profile::default();
+        p.tutorial_done = true;
+        p.insert("glasswork", rec(Difficulty::Hard, 3));
+        p.career = Career { hits: 40, combo: 12, secs: 90 };
+        let plain = p.to_text();
+        for text in [format!("\u{feff}{plain}"), format!("\u{feff}{}", plain.replace('\n', "\r\n")), format!("\u{feff}\n\n{plain}")] {
+            assert_eq!(Profile::parse(&text), Ok(p.clone()), "{text:?}");
+        }
+        // Only at the very start: a mark inside a row is still that row's text.
+        assert_eq!(Profile::parse(&format!("{plain}\u{feff}tutorial 1\n")).unwrap().extra, ["\u{feff}tutorial 1"]);
+        assert_eq!(Profile::parse("\u{feff}"), Err(ProfileError::BadHeader));
+        assert_eq!(Profile::parse("\u{feff}pulsefire-profile 999\n"), Err(ProfileError::UnsupportedVersion(999)));
+
+        let dir = std::env::temp_dir().join(format!("pulsefire-profile-bom-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("profile.txt");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&path, format!("\u{feff}{plain}")).unwrap();
+        let (q, note) = load(&path);
+        assert!(matches!(note, LoadNote::Loaded), "{note:?}");
+        assert_eq!(q, p);
+        assert!(!path.with_extension("bad").exists());
+        save(&path, &q).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), plain);
+        // A damaged row in a marked file is repaired in place, progress kept.
+        std::fs::write(&path, format!("\u{feff}{plain}best x\n")).unwrap();
+        let (q, note) = load(&path);
+        assert!(matches!(note, LoadNote::Recovered(..)), "{note:?}");
+        assert_eq!(q, p);
+        assert_eq!(load(&path).0, p);
+        // A newer build's marked profile is still kept and not saved over.
+        std::fs::write(&path, "\u{feff}pulsefire-profile 999\n").unwrap();
+        assert!(!load(&path).1.saves_allowed());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

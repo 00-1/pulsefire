@@ -303,7 +303,18 @@ pub enum ChartError {
     /// An `obstacle` line off the beat, past [`MAX_TICK`], or not after the
     /// one before it.
     ObstacleTick { tick: u64 },
+    /// A `lead`, `radius` or `windows` value the judge cannot use: not
+    /// positive and finite, or past [`MAX_LEAD_S`], [`MAX_RADIUS_M`] or
+    /// [`MAX_WINDOW_MS`]. Tighter limits (authored charts) are the caller's.
+    Tuning(&'static str),
 }
+
+/// Longest approach time a chart may ask for, seconds.
+pub const MAX_LEAD_S: f32 = 60.0;
+/// Largest hit radius a chart may ask for, metres.
+pub const MAX_RADIUS_M: f32 = 10.0;
+/// Widest timing window a chart may ask for, milliseconds.
+pub const MAX_WINDOW_MS: u32 = 10_000;
 
 impl ObstacleKind {
     /// Its word in an `obstacle` line: the side a wall fills, or `beam`.
@@ -537,8 +548,20 @@ impl Chart {
     }
 
     /// Invariants relied on by the judge: unique ids, non-decreasing ticks,
-    /// cells on the grid.
+    /// cells on the grid, usable lead, radius and windows.
     pub fn validate(&self) -> Result<(), ChartError> {
+        // A NaN radius can never be hit; a NaN, zero or huge lead gives no
+        // approach or saturates it to `i64::MAX` frames.
+        let usable = |v: f32, max: f32| v > 0.0 && v <= max;
+        if self.lead.is_some_and(|l| !usable(l, MAX_LEAD_S)) {
+            return Err(ChartError::Tuning("lead"));
+        }
+        if self.radius.is_some_and(|r| !usable(r, MAX_RADIUS_M)) {
+            return Err(ChartError::Tuning("radius"));
+        }
+        if self.windows_ms.is_some_and(|(p, g, o)| [p, g, o].iter().any(|&w| w == 0 || w > MAX_WINDOW_MS)) {
+            return Err(ChartError::Tuning("windows"));
+        }
         if self.notes.is_empty() {
             return Err(ChartError::NoNotes);
         }

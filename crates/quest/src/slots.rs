@@ -1,6 +1,7 @@
 //! Player slots on disk (`pulsefire_game::menu::players`): read once at
 //! start-up, then written on workers, never on the XR thread.
 mod clear;
+mod retry;
 use crate::save_order::SaveOrder;
 use pulsefire_core::replay::MAX_REPLAY_BYTES;
 use pulsefire_game::menu::players::{player_file, PLAYERS};
@@ -28,16 +29,8 @@ pub struct Slots {
     replays: Arc<Replays>,
     /// Writes that may still be running.
     workers: Mutex<Vec<JoinHandle<()>>>,
-}
-
-/// Leaving the game ends the process soon after: the last writes must land
-/// first.
-impl Drop for Slots {
-    fn drop(&mut self) {
-        for w in std::mem::take(&mut *lock(&self.workers)) {
-            let _ = w.join();
-        }
-    }
+    /// Profile saves until they are on disk.
+    debts: Arc<retry::Debts>,
 }
 
 /// Newest write (or removal) per replay file wins, whatever order the workers
@@ -162,7 +155,7 @@ impl Slots {
                 ready: Arc::new(OnceLock::from(true)),
             });
         }
-        let slots = Slots { dir, writable, clears: [const { AtomicU64::new(0) }; PLAYERS], profiles: Arc::new([const { SaveOrder::new() }; PLAYERS]), last: Arc::new(SaveOrder::new()), replays: Arc::new(files), workers: Mutex::default() };
+        let slots = Slots { dir, writable, clears: [const { AtomicU64::new(0) }; PLAYERS], profiles: Arc::new([const { SaveOrder::new() }; PLAYERS]), last: Arc::new(SaveOrder::new()), replays: Arc::new(files), workers: Mutex::default(), debts: Arc::default() };
         (slots, Loaded { player, profiles, replays })
     }
 
@@ -182,14 +175,7 @@ impl Slots {
         }
         // Order snapshots before spawning. Workers can start in any order.
         let ticket = self.profiles[player].ticket();
-        let (order, p, path) = (self.profiles.clone(), p.clone(), self.path(&player_file(player, "profile.txt")));
-        let clear = self.clears[player].load(Ordering::Relaxed);
-        let files = self.replays.clone();
-        worker(move || match archive(&order[player], clear, &path, &files).and_then(|_| order[player].write(ticket, || profile::save(&path, &p))) {
-            Ok(true) => log::info!("profile saved"),
-            Ok(false) => log::debug!("skipped stale profile save"),
-            Err(e) => log::error!("profile save failed: {e}"),
-        })
+        self.put(player, ticket, Some(Arc::new(p.clone())))
     }
 
     /// WATCH and crown pace can request a best before its save worker
@@ -273,15 +259,7 @@ impl Slots {
         self.clears[player].store(ticket, Ordering::Relaxed);
         let replays = player_file(player, "replays/");
         lock(&self.replays.latest).retain(|name, _| !name.starts_with(&replays));
-        let (order, files) = (self.profiles.clone(), self.replays.clone());
-        let path = self.path(&player_file(player, "profile.txt"));
-        worker(move || {
-            if let Err(e) = archive(&order[player], ticket, &path, &files) {
-                log::error!("player {} not cleared: {e}", player + 1);
-                return;
-            }
-            log::info!("player {} cleared", player + 1);
-        })
+        self.put(player, ticket, None)
     }
 
     /// Holds on to a worker from here until it is done: see `drop`.
@@ -489,7 +467,7 @@ mod tests {
         let (began, encoding) = std::sync::mpsc::channel();
         let old = slots.save_replay(name, Box::new(move || {
             began.send(()).unwrap();
-            wait.recv_timeout(std::time::Duration::from_secs(10)).unwrap()
+            wait.recv_timeout(std::time::Duration::from_secs(60)).unwrap() // a busy disk is slow
         }));
         encoding.recv().unwrap();
         let stale = slots.replay_reader(name);

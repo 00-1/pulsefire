@@ -32,7 +32,7 @@ use std::ptr;
 use openxr_sys as sys;
 use sys::{pfn, Handle, Result as R, SessionState};
 
-use state::{hand_of, now, state, ActionDef, FrameStep, Place};
+use state::{hand_of, now, state, ActionDef, FrameStep, Place, WaitFault};
 
 const EYE: [u32; 2] = [400, 420];
 const RATES: [f32; 4] = [72.0, 80.0, 90.0, 120.0];
@@ -282,6 +282,7 @@ unsafe extern "system" fn create_session(_: sys::Instance, info: *const sys::Ses
     s.exiting = false;
     s.deaf = false;
     s.lost = None;
+    s.wait_fault = None;
     s.hidden = false;
     s.running = false;
     s.state = SessionState::UNKNOWN;
@@ -375,6 +376,24 @@ unsafe extern "system" fn wait_frame(_: sys::Session, _: *const sys::FrameWaitIn
         // The real one would block here for ever.
         s.wrong("second wait without a begin");
         return R::ERROR_CALL_ORDER_INVALID;
+    }
+    match s.wait_fault.take() {
+        Some(WaitFault::Fail(code)) => {
+            log(&format!("injected wait frame {code:?}"));
+            return code;
+        }
+        Some(WaitFault::Stall(ms)) => {
+            log(&format!("injected wait frame stall of {ms} ms"));
+            drop(s);
+            std::thread::sleep(std::time::Duration::from_millis(ms));
+            s = state();
+            // The runtime may have gone or stopped the session meanwhile.
+            alive!(s);
+            if !s.running {
+                return R::ERROR_SESSION_NOT_RUNNING;
+            }
+        }
+        None => {}
     }
     s.frame = FrameStep::Waited;
     let period = (1e9 / f64::from(s.hz)) as i64;

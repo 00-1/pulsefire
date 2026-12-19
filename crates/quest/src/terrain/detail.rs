@@ -3,7 +3,8 @@
 //! at the fair, bollards, kerb stones, manholes, drains, cones,
 //! bins and hydrants in the streets, gorse, flints, fence lengths, creels and
 //! driftwood on the downs by the sea, aerials in the snow, toadstools and logs in the wood, vents, pipes,
-//! rail lengths, fallen cogs, valve wheels and coal heaps on the engine's plates, dry scrub, cable drums and lightning rods on the
+//! rail lengths, fallen cogs, valve wheels and coal heaps on the engine's plates, dry scrub, cable drums, lightning rods,
+//! fallen insulators, cable runs, junction boxes and copper ore on the
 //! mesas, rice shoots, sheaves, stepping stones, baskets, bamboo and stone
 //! lanterns in the paddies, daisies in the
 //! meadow, cinders and basalt stubs by the lava, glass clusters, chips, split
@@ -129,6 +130,14 @@ enum Bit {
     Valve,
     /// A heap of coal in two steps, a lump fallen beside it.
     Coal,
+    /// A string of pale insulator discs on a dark pin, standing or fallen.
+    Insulator,
+    /// A dark cable along the way, kinked up over a stone in its middle.
+    Cable,
+    /// A junction box: a dark body, ribs on its side and a pale warning plate.
+    Junction,
+    /// A lump of copper ore, green with weather along its top.
+    Ore,
 }
 
 /// What lies around in a biome, by weight, and the share of level columns that
@@ -152,7 +161,8 @@ fn kit(theme: usize) -> (&'static [(Bit, f32)], f32) {
         // Nothing new is lit: no more light in a drop before C17.
         7 => (&[(Bolt, 2.5), (Vent, 1.5), (Pipe, 1.5), (Rail, 1.5), (Cog, 1.5), (Mound, 1.5), (Valve, 1.0), (Coal, 1.0), (Crate, 0.8)], ENGINE_SHARE),
         // Copper Circuit: scrub and old works on the mesas.
-        5 => (&[(Stone, 3.0), (Scrub, 2.5), (Mound, 1.5), (Coil, 1.0), (Rod, 1.0)], 0.06),
+        // Nothing new is lit: no more light in a drop before C17.
+        5 => (&[(Stone, 2.5), (Scrub, 2.5), (Ore, 1.5), (Mound, 1.5), (Cable, 1.2), (Insulator, 1.0), (Coil, 1.0), (Junction, 0.7), (Rod, 0.8)], MESA_SHARE),
         // Lantern Drift: rice in the paddies, lanterns on their banks.
         // Nothing new is lit: no more light in a drop before C17.
         4 => (&[(Shoots, 3.5), (Sheaf, 1.5), (Steps, 1.5), (Tuft, 1.2), (Bamboo, 1.2), (Basket, 1.0), (Stone, 1.0), (Lantern, 1.0)], PADDY_SHARE),
@@ -198,6 +208,12 @@ const CANYON_SHARE: f32 = 0.09;
 /// 0.07, as the railway things cost more than bolts (39.6k vertices in view
 /// before them, 42.4k after).
 const ENGINE_SHARE: f32 = 0.06;
+
+/// Share of Copper Circuit's level columns that get something. The mesas had
+/// stones and scrub mostly, and room in the budget (41.0k vertices in view
+/// before the old works, 42.9k after). Its insulators and boxes cost more than
+/// stones: at 0.06 the biome went over the cap.
+const MESA_SHARE: f32 = 0.055;
 
 /// Night Courier's cars run in these lanes (`terrain::movers`): nothing there.
 fn in_lane(theme: usize, x: f32) -> bool {
@@ -323,6 +339,10 @@ fn put(f: &mut Faces, theme: usize, piece: usize, n: usize, bit: Bit, [x, y, z]:
         Bit::Cog => [0.34, 0.34],
         Bit::Valve => [0.24, 0.24],
         Bit::Coal => [0.32, 0.3],
+        Bit::Insulator => [0.42, 0.2],
+        Bit::Cable => [0.14, 0.47],
+        Bit::Junction => [0.26, 0.24],
+        Bit::Ore => [0.3, 0.27],
         _ => [0.45, 0.45],
     };
     let (x, z) = (x + jig(1, size[0]), z + jig(2, size[1]));
@@ -688,6 +708,46 @@ fn put(f: &mut Faces, theme: usize, piece: usize, n: usize, bit: Bit, [x, y, z]:
             f.block([x, y + 0.09, z], [w, 0.18, w * 0.85], Mat::Dark);
             f.block([x - 0.04, y + 0.25, z + 0.03], [w * 0.55, 0.14, w * 0.5], Mat::Dark);
             f.block([x + 0.26, y + 0.05, z - 0.2], [0.12, 0.1, 0.12], Mat::Dark);
+        }
+        Bit::Insulator => {
+            if r(3) < 0.5 {
+                // Still standing on its pin: three discs, narrowing upwards.
+                f.block([x, y + 0.25, z], [0.06, 0.5, 0.06], Mat::Dark);
+                for (k, w) in [0.32f32, 0.28, 0.24].into_iter().enumerate() {
+                    f.block([x, y + 0.14 + 0.14 * k as f32, z], [w, 0.06, w], Mat::Pale);
+                }
+            } else {
+                // Fallen across the way: the discs stand on edge along the pin.
+                f.block([x, y + 0.12, z], [0.8, 0.05, 0.05], Mat::Dark);
+                for k in [-1.0f32, 0.0, 1.0] {
+                    f.block([x + 0.2 * k, y + 0.13, z], [0.06, 0.26, 0.26], Mat::Pale);
+                }
+            }
+        }
+        Bit::Cable => {
+            // A run on the ground, kinked up over a stone in its middle.
+            f.block([x, y + 0.04, z], [0.08, 0.08, 0.92], Mat::Dark);
+            f.block([x, y + 0.08, z], [0.2, 0.16, 0.2], Mat::Rock);
+            f.block([x, y + 0.2, z], [0.08, 0.08, 0.3], Mat::Dark);
+        }
+        Bit::Junction => {
+            let h = 0.45 + 0.2 * r(3);
+            f.block([x, y + h / 2.0, z], [0.4, h, 0.32], Mat::Dark);
+            f.block([x, y + h + 0.03, z], [0.48, 0.06, 0.4], Mat::Rock);
+            // Ribs on one side, a plate on the side that faces the player.
+            for k in [-1.0f32, 1.0] {
+                f.block([x + 0.21, y + h / 2.0, z + 0.08 * k], [0.04, h * 0.7, 0.04], Mat::Rock);
+            }
+            f.block([x, y + h * 0.6, z + 0.17], [0.18, 0.14, 0.02], Mat::Pale);
+        }
+        Bit::Ore => {
+            let w = 0.42 + 0.14 * r(3);
+            f.block([x, y + 0.14, z], [w, 0.28, w * 0.85], Mat::Rock);
+            // Weathered copper on top, and a smaller lump knocked off.
+            f.block([x - 0.03, y + 0.3, z + 0.02], [w * 0.6, 0.05, w * 0.5], Mat::Leaf);
+            if r(4) < 0.5 {
+                f.block([x + 0.24, y + 0.07, z - 0.16], [0.14, 0.14, 0.14], Mat::Leaf);
+            }
         }
         Bit::Mound => unreachable!(),
     }

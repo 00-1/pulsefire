@@ -29,6 +29,7 @@ mod rest;
 mod scoring;
 mod shed;
 mod split;
+mod startle;
 mod topple;
 mod torn;
 pub(crate) mod swoop;
@@ -47,6 +48,7 @@ use pulsefire_audio::SfxCmd;
 use pulsefire_core::chart::{Chart, Hand, NoteKind};
 use pulsefire_core::geom::{ray_sphere, Ray, Vec3};
 use pulsefire_core::judge::{Arena, Form, HoldState, Input, InputKind, Judge, Judgement, Outcome, Part, Role, Target, TargetState};
+use pulsefire_core::knobs::{self, Knob};
 use pulsefire_core::obstacle::Tracker;
 use pulsefire_core::replay::{head_at, pose_at, HandSample, PoseSample, Replay};
 use pulsefire_core::score::ScoreState;
@@ -93,6 +95,8 @@ pub struct Scene {
     pub(crate) sightlines: obstacles::Sightlines,
     /// Instances left out since start because their list was full.
     pub over: u32,
+    /// What moves with each hand ([`Scene::in_hand`]).
+    pub(crate) held: [[Option<crate::latch::Held>; crate::latch::PARTS]; 2],
 }
 
 /// Instances reserved per mesh list up front (128 KiB each): a list that
@@ -115,6 +119,7 @@ impl Default for Scene {
             ground: Vec::with_capacity(8 + terrain::MAX_MOVERS),
             sightlines: obstacles::Sightlines::default(),
             over: 0,
+            held: Default::default(),
         }
     }
 }
@@ -123,6 +128,7 @@ impl Scene {
     pub fn clear(&mut self) {
         self.lists.iter_mut().for_each(Vec::clear);
         self.ground.clear();
+        self.held = Default::default();
     }
     pub fn push(&mut self, mesh: MeshId, pos: [f32; 3], scale: [f32; 3], rot: Quat, color: [f32; 4]) {
         self.add(mesh as usize, Instance {
@@ -214,9 +220,6 @@ const SUN_COLOUR: [f32; 3] = [1.0, 0.35, 0.6];
 const TRACER_SECS: f64 = 0.09;
 /// Soft halo along a tracer (GAME_DESIGN §8): half width and level.
 const TRACER_HALO_M: f32 = 0.028;
-/// Width of the core, and how long a hit whitens the line.
-const TRACER_CORE_M: f32 = 0.006;
-const TRACER_REWARD_SECS: f64 = 0.04;
 const TRACER_MUZZLE_M: f32 = 0.14;
 const TRACER_HALO: f32 = 0.5;
 /// Halo around a target: radius over the shell's, level at full core glow.
@@ -233,10 +236,7 @@ const GUARD_SHIELD: f32 = deflect::SHIELD_X;
 /// longest wing.
 const SIDE_MARK: f32 = 1.55;
 const MAX_PARTICLES: usize = 512;
-/// A Perfect's shards and ring hang this long before they move.
-const HIT_STOP_SECS: f32 = 0.03;
-/// The small white ring in the middle of a bullseye: size in hit radii.
-const BULLSEYE_SPARK: f32 = 0.7;
+/// The small white ring in the middle of a bullseye.
 const BULLSEYE_SECS: f32 = 0.08;
 const BULLSEYE_COLOUR: [f32; 3] = [0.8, 0.8, 0.78];
 /// GAME_DESIGN §8: Perfect 24 voxels, Great 16, Good 8 (burst 1, 2/3, 1/3).
@@ -254,7 +254,7 @@ const RING_FAINT: f32 = 0.4;
 /// approach of `approach` seconds. On slow approaches it fades in earlier, so
 /// that a beginner has something to time against for over half of the flight.
 pub fn ring_lead(approach: f32) -> f32 {
-    (0.6 * approach).clamp(RING_SECS, 1.0)
+    (knobs::get(Knob::RingLead) * approach).clamp(RING_SECS, 1.0)
 }
 
 /// Ring brightness `to_hit` seconds before the hit, for one that appears at
@@ -303,7 +303,6 @@ const MAX_KICKS: usize = 32;
 /// Blaster recoil on every trigger edge: the barrel slides back this far, and
 /// the drawn gun tips up and back. The aim, its sight and the tracer stay.
 const RECOIL_M: f32 = 0.025;
-const RECOIL_TIP_DEG: f32 = 7.0;
 const RECOIL_PUSH_M: f32 = 0.015;
 /// Star at the muzzle: about two frames, and the length of its arms.
 const STAR_SECS: f64 = 0.025;
@@ -526,7 +525,7 @@ struct Tracer {
 impl Tracer {
     /// 1 while the line rewards a hit, else 0.
     fn reward(&self, t: f64) -> f32 {
-        if self.hit.is_some_and(|h| t - h < TRACER_REWARD_SECS) { 1.0 } else { 0.0 }
+        if self.hit.is_some_and(|h| t - h < f64::from(knobs::get(Knob::TracerReward))) { 1.0 } else { 0.0 }
     }
 }
 
@@ -699,6 +698,8 @@ pub struct Play {
     torn: Vec<torn::Torn>,
     /// Missed creatures getting away (`escape.rs`).
     fleeing: Vec<escape::Fleeing>,
+    /// Hits the creatures around them flinch from (`startle.rs`).
+    startles: Vec<startle::Startle>,
     /// Holds just dropped, falling apart (`aftermath.rs`).
     dropped: Vec<aftermath::Dropped>,
     fx: Vec<Fx>,
@@ -822,6 +823,7 @@ impl Play {
             topples: Vec::with_capacity(topple::MAX_TOPPLES),
             torn: Vec::with_capacity(torn::MAX_TORN),
             fleeing: Vec::with_capacity(escape::MAX_FLEEING),
+            startles: Vec::with_capacity(startle::MAX_STARTLES),
             dropped: Vec::with_capacity(aftermath::MAX_DROPPED),
             fx: Vec::with_capacity(MAX_FX),
             combo_swell: f64::MIN,
@@ -1303,11 +1305,13 @@ impl Play {
         self.particles.retain(|p| p.live(t_now));
         self.kicks.retain(|k| t_now - k.t0 < KICK_SECS);
         self.clangs.retain(|c| t_now - c.t0 < KICK_SECS);
-        self.plate_rings.retain(|r| t_now - r.t0 < f64::from(plate_ring::RING_SECS));
+        // A resume counts in from before the strike: it must not flash twice.
+        self.plate_rings.retain(|r| (0.0..f64::from(plate_ring::RING_SECS)).contains(&(t_now - r.t0)));
         self.sheds.retain(|s| s.at(t_now).is_some());
         self.topples.retain(|s| s.at(t_now).is_some());
         self.torn.retain(|l| l.at(t_now).is_some());
         self.fleeing.retain(|f| f.at(t_now).is_some());
+        self.startles.retain(|s| s.live(t_now));
         self.dropped.retain(|d| d.live(t_now));
         self.fx.retain(|f| t_now - f.t0 < fx_secs(f.kind));
     }
@@ -1474,6 +1478,7 @@ impl Play {
                 // It breaks at once, under the full hit that comes with the pair.
                 cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::HitGreat, pan, gain: 0.4, variant: Impact::TwinFirst.variant(tuned) }));
                 self.shatter_note(o, 0.5, variant, t);
+                self.tear_half(o, t);
                 self.snap_tether(o, variant, t);
                 return;
             }
@@ -1520,7 +1525,7 @@ impl Play {
         let form = target.map_or(Form::Plain, |g| g.form);
         let p = a(o.pos);
         // A Perfect holds its breath before the pieces fly. Drawing only.
-        let hold = if o.judgement == Judgement::Perfect && !pip { HIT_STOP_SECS } else { 0.0 };
+        let hold = if o.judgement == Judgement::Perfect && !pip { knobs::get(Knob::HitStop) } else { 0.0 };
         let graded = matches!(o.judgement, Judgement::Perfect | Judgement::Great | Judgement::Good);
         if graded {
             for tr in self.tracers.iter_mut().filter(|tr| tr.hit.is_none() && (twin.is_some() || o.hand == Some(tr.hand)) && t - tr.t0 < TRACER_SECS) {
@@ -1616,7 +1621,7 @@ impl Play {
         if o.bullseye {
             // A glint on the hit, and a spark that flares while a Perfect's pieces still hang.
             cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Bullseye, pan, gain: 0.7, variant: tuned }));
-            self.push_fx(Fx { kind: FxKind::Shock { radius: self.judge.radius * BULLSEYE_SPARK, secs: BULLSEYE_SECS }, pos: twin.unwrap_or(p), t0: t, colour: BULLSEYE_COLOUR });
+            self.push_fx(Fx { kind: FxKind::Shock { radius: self.judge.radius * knobs::get(Knob::BullseyeSpark), secs: BULLSEYE_SECS }, pos: twin.unwrap_or(p), t0: t, colour: BULLSEYE_COLOUR });
         }
         if let (Some(h), true) = (o.hand, burst > 0.0) {
             // GAME_DESIGN §8 haptic table (scaled by the strength setting in the app).
@@ -1670,6 +1675,8 @@ impl Play {
                 self.hit_glow = t;
                 self.hit_window.take();
             }
+            // The creatures around it flinch, further from a mine's blast.
+            self.startle(p, if o.judgement == Judgement::MineHit { startle::MINE_REACH } else { startle::REACH }, t);
             // A mine goes off its own way: the X blows apart along its thorns.
             if o.judgement == Judgement::MineHit {
                 self.blow_mine(o, variant, t);
@@ -1864,7 +1871,7 @@ impl Play {
         if self.view.reduce_motion {
             return p;
         }
-        let near = 1.0 - (tg.arrive - frame) as f32 / self.judge.lead_frames(tg) as f32;
+        let near = 1.0 - (tg.arrive - frame) as f32 / self.judge.lead_frames(tg).max(1) as f32;
         let near = near.clamp(0.0, 1.0);
         match &self.boss {
             Some(b) if b.throws(tg.frame) => b.thrown(tg.frame, near, p),
@@ -2007,6 +2014,7 @@ impl Play {
                         beat: (!calm).then_some(beat),
                         id: tg.id,
                     };
+                    let st = startle::flinch(&self.startles, st, head, t);
                     match tg.form {
                         Form::Guard { side } => {
                             // The weak spot glows on the judged point; its owner
@@ -2028,9 +2036,8 @@ impl Play {
                         enemies::plates_lit(scene, &st, left, plate_ring::steel(&self.plate_rings, tg.id, t));
                     }
                     if tg.form == Form::Splitter {
-                        for x in [-1.0, 1.0] {
-                            let o = math::quat_rotate(st.face, [x * 0.95 * size, 0.45 * size, 0.35 * size]);
-                            enemies::draw(scene, Species::Mite, &Stance { pos: [p[0] + o[0], p[1] + o[1], p[2] + o[2]], size: size * 0.5, ..st });
+                        for (o, s) in self.shoulders(i, st.face, size) {
+                            enemies::draw(scene, Species::Mite, &Stance { pos: [p[0] + o[0], p[1] + o[1], p[2] + o[2]], size: s, ..st });
                         }
                     }
                     // Shape cue for hand-coloured targets: a notch on that side.
@@ -2094,7 +2101,9 @@ impl Play {
         }
         shed::shed_scene(&self.sheds, t, scene);
         topple::topple_scene(&self.topples, t, scene);
-        torn::torn_scene(&self.torn, t, scene);
+        if self.live_scale(t) > 0.0 {
+            torn::torn_scene(&self.torn, t, scene);
+        }
         escape::fleeing_scene(&self.fleeing, t, scene);
         self.dropped_scene(t, scene);
 
@@ -2139,11 +2148,13 @@ impl Play {
                 // The barrel runs hotter with the multiplier.
                 let charge = show::heat_for(self.score.multiplier());
                 if calm {
-                    blaster(scene, hp, h, self.view.hands[h], GunLook { charge, sight, model: self.view.blaster, ..GunLook::default() });
+                    let look = GunLook { charge, sight, model: self.view.blaster, ..GunLook::default() };
+                    scene.in_hand(h, hp, |s| blaster(s, hp, h, self.view.hands[h], look));
                     continue;
                 }
                 let flash = (1.0 - ((t - self.last_hit[h]) / 0.15) as f32).clamp(0.0, 1.0);
-                fired_blaster(scene, head, hp, h, self.view.hands[h], t - self.last_shot[h], GunLook { flash, charge, sight, model: self.view.blaster, ..GunLook::default() });
+                let look = GunLook { flash, charge, sight, model: self.view.blaster, ..GunLook::default() };
+                scene.in_hand(h, hp, |s| fired_blaster(s, head, hp, h, self.view.hands[h], t - self.last_shot[h], look));
             }
         }
 
@@ -2434,7 +2445,7 @@ pub fn menu_scene(scene: &mut Scene, head: [f32; 3], t: f64, beat: Option<(f64, 
         Some((_, Some(track))) if !reduce_motion => Some(&track.show),
         _ => None,
     };
-    let ride = if reduce_motion { 0.0 } else { t * MENU_RIDE };
+    let ride = if reduce_motion { 0.0 } else { t * f64::from(knobs::get(Knob::MenuRide)) };
     arena(scene, view, b, Some(ride), pulse, 0.0, 0.0, track, MENU_HEAT);
     // Menus: no free sights. The menu's pointer laser (one hand at a time) is
     // the only ray, so the idle hand shows no second laser and the pointing
@@ -2443,10 +2454,10 @@ pub fn menu_scene(scene: &mut Scene, head: [f32; 3], t: f64, beat: Option<(f64, 
     for (h, hp) in hands.iter().enumerate() {
         if hp.valid {
             let look = GunLook { sight, model: view.blaster, ..GunLook::default() };
-            match shots[h].filter(|_| !reduce_motion) {
-                Some(t0) => fired_blaster(scene, head, hp, h, view.hands[h], t - t0, look),
-                None => blaster(scene, hp, h, view.hands[h], look),
-            }
+            scene.in_hand(h, hp, |s| match shots[h].filter(|_| !reduce_motion) {
+                Some(t0) => fired_blaster(s, head, hp, h, view.hands[h], t - t0, look),
+                None => blaster(s, hp, h, view.hands[h], look),
+            });
         }
     }
 }
@@ -2535,7 +2546,7 @@ pub fn tracer_scene(scene: &mut Scene, head: [f32; 3], from: [f32; 3], to: [f32;
     let c = c.map(|v| v + (1.0 - v) * 0.7 * reward);
     let d = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
     let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
-    let w = TRACER_CORE_M * (1.0 - age).max(0.1);
+    let w = knobs::get(Knob::TracerCore) * (1.0 - age).max(0.1);
     // In tone steps: dim at the hand, full at the target (`tracer_tone`).
     let rot = math::quat_look(d);
     for k in 0..crate::tracer_tone::BLOCKS {
@@ -2642,9 +2653,6 @@ impl PulseTrack {
     }
 }
 
-/// Beats of the ride per second in menus: 1.26 m/s, at most 0.3 of the speed
-/// in any song.
-const MENU_RIDE: f64 = 0.42;
 /// Light beams in menus, where no multiplier lights them: the first two pairs.
 const MENU_HEAT: f32 = 1.0 / 3.0;
 
@@ -2683,7 +2691,9 @@ fn arena(scene: &mut Scene, view: &View, beat: f64, ride: Option<f64>, music: Ar
     let show = &track.map_or_else(Show::default, |t| t.at(beat));
     // Menus show the plain land: its pieces lie at no beat of the preview.
     let drops = track.filter(|_| ride.is_none());
-    let ride = ride.unwrap_or(beat);
+    // In a song the land may lag the music (the RIDE knob): comfort first.
+    let pace = if ride.is_none() { f64::from(knobs::get(Knob::Ride)) } else { 1.0 };
+    let ride = ride.unwrap_or(beat * pace);
     // Each light takes the brighter cue. Never add a hit to a downbeat.
     let kick = music.kick.max(0.5 * hit);
     let pulse = music.backdrop.max(hit);
@@ -2695,7 +2705,7 @@ fn arena(scene: &mut Scene, view: &View, beat: f64, ride: Option<f64>, music: Ar
     let c = tint(base);
     crate::platform::draw(scene, c, show.level, pulse);
     let sun = tint(view.sun);
-    show::sun(scene, sun, (show::SUN_REST * show.level + show::SUN_FLASH * pulse) * view.sky);
+    show::sun(scene, sun, (knobs::get(Knob::SunRest) * show.level + knobs::get(Knob::SunFlash) * pulse) * view.sky);
     // The song's biome, passing below; its lights flash with the kick.
     let light = show.level * (0.5 + 0.5 * view.sky);
     let lines = if view.grid { 1.0 } else { 0.0 };
@@ -2707,7 +2717,7 @@ fn arena(scene: &mut Scene, view: &View, beat: f64, ride: Option<f64>, music: Ar
             // A glint passes every voxel of water in eight beats.
             color: [(beat / 8.0).rem_euclid(1.0) as f32, view.sky * show.level, lines, 0.0],
         };
-        let piece = if drops.is_some_and(|t| t.in_drop(l.beat)) { l.for_drop() } else { l.piece };
+        let piece = if drops.is_some_and(|t| t.in_drop(l.beat / pace)) { l.for_drop() } else { l.piece };
         scene.ground.push(Ground { piece, behind: l.behind, inst });
     }
     terrain::movers(view.theme, ride, |m| {
@@ -2828,7 +2838,7 @@ struct GunLook {
 /// The gun's drawn pose `kick` into its recoil.
 fn recoiled(hp: &HandPose, kick: f32) -> HandPose {
     let back = math::quat_rotate(hp.rot, [0.0, 0.0, RECOIL_PUSH_M * kick]);
-    HandPose { pos: [hp.pos[0] + back[0], hp.pos[1] + back[1], hp.pos[2] + back[2]], ..hp.tilted(RECOIL_TIP_DEG * kick) }
+    HandPose { pos: [hp.pos[0] + back[0], hp.pos[1] + back[1], hp.pos[2] + back[2]], ..hp.tilted(knobs::get(Knob::RecoilTip) * kick) }
 }
 
 /// Two crossed arms at the muzzle of the recoiled `gun`.
@@ -5405,7 +5415,8 @@ mod tests {
         let near = |i: &Instance| (0..3).all(|c| (i.pos[c] - at[c]).abs() < 1e-5);
         let (mut levels, mut last_r) = (Vec::new(), 0.0);
         for s in 0..40 {
-            let k = s as f32 / 40.0;
+            // Between the steps: on one, the clock's rounding picks the side.
+            let k = (s as f32 + 0.5) / 40.0;
             let mut sc = Scene::default();
             let t = 1.0 + secs as f64 * f64::from(k);
             p.fx_scene(t, false, &Grades::new(&p, t, p.judge.arena.head), &mut sc);
@@ -5544,7 +5555,8 @@ mod tests {
         let (sun0, rim0) = draw(0.0, Some(&track));
         let (sun2, rim2) = draw(2.0, Some(&track));
         let (sun_mid, rim_mid) = draw(1.5, Some(&track));
-        let (rest, full) = (show::SUN_REST, show::SUN_REST + show::SUN_FLASH);
+        let rest = knobs::get(Knob::SunRest);
+        let full = rest + knobs::get(Knob::SunFlash);
         assert!((sun0 - full).abs() < 1e-5 && (rim0 - 1.0).abs() < 1e-5, "{sun0} {rim0}");
         assert!(sun2 < rest + 0.001, "no accent on beat 2: backdrop calm ({sun2})");
         assert!((rim2 - 1.0).abs() < 1e-5, "kick on beat 2: rims flash ({rim2})");

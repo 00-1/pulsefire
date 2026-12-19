@@ -4,15 +4,20 @@ shows: one row per song played, then each logcat check of
 docs/OWNER_HEADSET_PASS.md as PASS, FAIL, LOOK or NOT SEEN.
 
     tools/headset_log.py pf-session.log
+    tools/headset_log.py --lab pf-session.log
+        (the knobs turned on the LAB page, where they ended, and a patch that
+        makes those values the game's)
     tools/headset_log.py --self-test     (CI: sample log, and every line format
                                           below still exists in the Rust source)
 
 NOT SEEN means the log has no evidence either way, not that something broke.
 """
 from collections import Counter
+import math
 import pathlib
 import re
 import statistics
+import subprocess
 import sys
 
 # Line formats exactly as the Rust source writes them; each `{}` is captured.
@@ -61,6 +66,7 @@ FORMATS = {
     "display": "edge->display p50 {:.1} p99 {:.1}ms",
     "sync": "edge->sync p50 {:.1} p99 {:.1}ms",
     "cb": "cb p99 {:.2} max {:.2}ms over {}",
+    "latch": "latch p50 {:.2} p99 {:.2}ms aim p99 {:.3}deg",
     "fov": " | fov {}",
     "quality": " | quality {}",
     "shed": "quality step {step}: the GPU missed frames",
@@ -81,6 +87,7 @@ FORMATS = {
     "run": "run start kind={} song={song} diff={}",
     "hits": "hit notes on_beat={} late={} cut={}",
     "end": "run end cleared={} grade={}",
+    "lab": "lab {} {from} -> {to} song={song} beat={beat}",
 }
 
 
@@ -99,6 +106,10 @@ TAG = re.compile(r"\b[VDIWEF][/ ]pulsefire\s*(?:\(\s*\d+\))?\s*: (.*)")
 # perf.rs WINDOW plus up to two frames of GPU readback lag.
 WARM_INTERVALS = 600 + 2
 WARM_UP = 8
+# One missed interval in fewer than this is already over the 0.1% goal.
+MIN_INTERVALS = 1000
+# Refusals the game answers with a fallback: worth a look, not a fault.
+TOLERATED = re.compile(r"touch_controller_plus bindings: |foveation level |foveated swapchain failed |fragment density map failed |request \S+ Hz failed: |performance metrics enable: |perf level \S+ sustained-high: ")
 GPU_BUDGET_MS = {72: 10.5, 90: 8.5, 120: 6.5}
 
 
@@ -117,7 +128,7 @@ def grown(old, new):
 class Log:
     def __init__(self, lines):
         self.hits = {k: [] for k in FORMATS}
-        self.runs, self.launches, self.errors = [], [], []
+        self.runs, self.launches, self.errors, self.refused = [], [], [], []
         self.lines = 0
         self.run, self.live, self.warm = None, False, 0
         self.missed = self.frames = self.xruns = None
@@ -142,8 +153,8 @@ class Log:
         got = {k: m.groups() for k, r in RE.items() if (m := r.search(s))}
         for k, g in got.items():
             self.hits[k].append(g)
-        if "VK_ERROR" in s or "ERROR_" in s and not s.startswith("perf"):
-            self.errors.append(s)
+        if "ERROR_" in s and not s.startswith("perf "):
+            (self.refused if TOLERATED.search(s) else self.errors).append(s)
         # Keep recognising pre-bc67794 APKs without requiring the retired
         # format strings to occur in the current Rust source.
         if (got.keys() & {"initial_failed", "reopen_failed", "worker_failed", "worker_panic", "worker_timeout", "exhausted"}
@@ -244,6 +255,9 @@ class Log:
 
     def perf(self, got):
         f = [num(x) for x in got["frame"]]
+        # A line cut short has no usable counters. The next one covers it.
+        if not all(map(math.isfinite, f)):
+            return
         missed, frames = grown(self.missed, f[4]), grown(self.frames, f[5])
         self.missed, self.frames = f[4], f[5]
         # Frame counters advance even when the callback report is absent.
@@ -347,6 +361,8 @@ def checks(log):
     add("E4", "FAIL" if fatal else "PASS", f"fatal errors: {fatal[0][0] if fatal else 'none in the log'}")
     if log.errors:
         add("E4", "FAIL", f"{len(log.errors)} Vulkan or OpenXR error lines, first: {log.errors[0]}")
+    if log.refused:
+        add("E4", "LOOK", f"{len(log.refused)} refusals the game worked around, first: {log.refused[0]}")
     seen("meshes", "A1", "meshes built (vertices, corners, KB, ms)")
     seen("swap", "A1", "swapchain ready (ms)")
     seen("renderer", "A1", "renderer formats, fdm true = foveation available", lambda g: g[2] == "true", "LOOK")
@@ -385,11 +401,14 @@ def checks(log):
         if hz not in GPU_BUDGET_MS:
             add("A4/A5", "LOOK", f"run {i}: no budget for {hz:g} Hz")
             continue
-        seen_rates.add(hz)
         label = f"{hz:g} Hz: run {i} ({r['song']})"
         # Frame deltas are usable during warm-up. Rolling GPU windows are not.
         missed, frames = r["missed"], r["frames"]
+        if 0 < frames < MIN_INTERVALS:
+            add("A4/A5", "LOOK", f"{label} too short to judge: missed {missed:.0f} of {frames:.0f} intervals, needs {MIN_INTERVALS}")
+            continue
         if frames:
+            seen_rates.add(hz)
             share = 100 * missed / frames
             add("A4", "PASS" if share <= 0.1 else "FAIL", f"{label} missed {missed:.0f} of {frames:.0f} intervals ({share:.3f}%, goal 0.1%)")
         else:
@@ -598,7 +617,7 @@ def self_test():
             trial.line(start)
         if phase == "paused":
             trial.line("run resume")
-        for i in range(WARM_UP + 2):
+        for i in range(WARM_UP + 5):
             trial.line(tick.replace("3/900", f"3/{990 + i * 90}"))
         assert trial.run["rates"] == {90}
         results = checks(trial)
@@ -610,13 +629,26 @@ def self_test():
         else:
             assert not changes and budgets == ["A4", "A5"]
     trials = Log([])
-    for count, misses in [(2, 1), (11, 2), (31, 0)]:
+    for count, misses in [(2, 1), (13, 2), (31, 0)]:
         trials.line("run start kind=song song=glasswork diff=normal")
         for i in range(count):
             trials.line(tick.replace("20.00ms", "6.00ms").replace("3/900", f"{3 + min(i, misses)}/{900 + i * 90}"))
         trials.line("run quit")
-    for block, expected in [("A4", ["FAIL", "FAIL", "PASS"]), ("A5", ["NOT SEEN", "PASS", "PASS"])]:
+    for block, expected in [("A4/A5", ["LOOK"]), ("A4", ["FAIL", "PASS"]), ("A5", ["PASS", "PASS"])]:
         assert [v for key, v, t in checks(trials) if key == block and t.startswith("90 Hz:")] == expected
+    # A song quit at once is no 120 Hz trial, and a line cut short costs nothing.
+    short = Log([])
+    short.line(start)
+    for i in range(3):
+        short.line(tick.replace("90Hz", "120Hz").replace("3/900", f"3/{900 + i * 120}"))
+    short.line(tick.split("/900")[0] + "/")
+    short.line(tick.replace("90Hz", "120Hz").replace("3/900", "3/1260"))
+    assert (short.run["missed"], short.run["frames"]) == (0, 360), short.run
+    assert ("A4", "NOT SEEN", "a song at 120 Hz") in checks(short)
+    assert not any(v == "PASS" and t.startswith("120 Hz") for _, v, t in checks(short))
+    for line, verdict in [("touch_controller_plus bindings: ERROR_PATH_UNSUPPORTED", "LOOK"), ("request 120 Hz failed: ERROR_DISPLAY_REFRESH_RATE_UNSUPPORTED_FB", "LOOK"),
+                          ("queue submit: ERROR_DEVICE_LOST", "FAIL")]:
+        assert [v for b, v, t in checks(Log([f"W pulsefire: {line}"])) if b == "E4" and line in t] == [verdict], line
     stalled = Log([])
     stalled.line("run start kind=song song=glasswork diff=normal")
     for _ in range(WARM_UP + 1):
@@ -792,9 +824,66 @@ def self_test():
     print("headset_log.py: ok")
 
 
+KNOBS = pathlib.Path(__file__).resolve().parent.parent / "crates/core/src/knobs.rs"
+
+
+def lab(text, source):
+    """Where each LAB knob ended, and sed commands for the ones that moved.
+    A restart of the game puts every knob back, so each launch starts over,
+    and a launch without any turns leaves the last one's values standing."""
+    ends, fresh = {}, False
+    for raw in text.splitlines():
+        m = TAG.search(raw)
+        line = m.group(1).rstrip() if m else ""
+        if RE["start"].search(line):
+            fresh = True
+        elif m := re.fullmatch(r"lab (\S+) (\S+) -> (\S+) song=(\S+) beat=(\S+)", line):
+            if fresh:
+                ends, fresh = {}, False
+            name, _, to, song, beat = m.groups()
+            ends[name] = (to, song, beat, ends[name][3] + 1 if name in ends else 1)
+    out, patch = [], []
+    for name, (to, song, beat, turns) in ends.items():
+        default = re.search(rf'"{re.escape(name)}".* default ([0-9.]+),', source)
+        if not default:
+            out.append(f"{name}: not in {KNOBS.name}, another build's log?")
+            continue
+        kept = float(to) == float(default[1])
+        out.append(f"{name}: {default[1]} -> {'A, the default' if kept else to}  ({turns} turns, last in {song} at beat {beat})")
+        if not kept:
+            value = to if "." in to else to + ".0"
+            patch.append(f"""sed -i '/"{name}"/s/default [0-9.]*/default {value}/' crates/core/src/knobs.rs""")
+    return "\n".join(out + [""] + patch if patch else out) or "No LAB turns in this log."
+
+
+def self_test_lab():
+    source = KNOBS.read_text()
+    log = """I/pulsefire( 1): pulsefire 0.1.0 (abc) starting
+I/pulsefire( 1): lab HIT_STOP_SECS 0.03 -> 0.08 song=- beat=0
+I/pulsefire( 1): pulsefire 0.1.0 (abc) starting
+I/pulsefire( 1): lab RECOIL_TIP_DEG 7 -> 8 song=glasswork beat=41
+I/pulsefire( 1): lab RECOIL_TIP_DEG 8 -> 9 song=glasswork beat=41
+I/pulsefire( 1): lab ROOM_WET 0.35 -> 0.4 song=glasswork beat=41
+I/pulsefire( 1): lab ROOM_WET 0.4 -> 0.35 song=glasswork beat=77
+"""
+    got = lab(log, source)
+    assert "HIT_STOP" not in got, "values of an earlier launch are gone"
+    assert "RECOIL_TIP_DEG: 7.0 -> 9  (2 turns, last in glasswork at beat 41)" in got
+    assert "ROOM_WET: 0.35 -> A, the default" in got
+    patch = [l for l in got.splitlines() if l.startswith("sed")]
+    assert patch == ["""sed -i '/"RECOIL_TIP_DEG"/s/default [0-9.]*/default 9.0/' crates/core/src/knobs.rs"""]
+    done = subprocess.run(["sed", re.findall(r"'(.*)'", patch[0])[0]], input=source, capture_output=True, text=True, check=True).stdout
+    changed = [(a, b) for a, b in zip(source.splitlines(), done.splitlines()) if a != b]
+    assert len(changed) == 1 and "default 9.0, 0.0 to 14.0" in changed[0][1]
+    assert lab("nothing", source) == "No LAB turns in this log."
+
+
 if __name__ == "__main__":
     if sys.argv[1:] == ["--self-test"]:
         self_test()
+        self_test_lab()
+    elif len(sys.argv) == 3 and sys.argv[1] == "--lab":
+        print(lab(pathlib.Path(sys.argv[2]).read_text(errors="replace"), KNOBS.read_text()))
     elif len(sys.argv) == 2:
         print(report(pathlib.Path(sys.argv[1]).read_text(errors="replace")))
     else:

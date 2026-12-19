@@ -67,14 +67,16 @@ impl Play {
                 let o = math::quat_rotate(hp.rot, local);
                 [hp.pos[0] + o[0], hp.pos[1] + o[1], hp.pos[2] + o[2]]
             };
-            for k in 0..lit {
-                let z = 0.08 - (k as f32 + 0.5) * BLOCK_M * 1.4;
-                scene.push(MeshId::Cube, at([side * 0.034, 0.02, z]), [BLOCK_M; 3], hp.rot, [GOLD[0], GOLD[1], GOLD[2], level]);
-            }
-            if full && self.can_overdrive {
-                let p = [hp.pos[0], hp.pos[1] + LETTER_UP, hp.pos[2]];
-                text(scene, if h == 0 { "X" } else { "A" }, p, self.face_head(p), LETTER_PX, [GOLD[0], GOLD[1], GOLD[2], level]);
-            }
+            scene.in_hand(h, hp, |scene| {
+                for k in 0..lit {
+                    let z = 0.08 - (k as f32 + 0.5) * BLOCK_M * 1.4;
+                    scene.push(MeshId::Cube, at([side * 0.034, 0.02, z]), [BLOCK_M; 3], hp.rot, [GOLD[0], GOLD[1], GOLD[2], level]);
+                }
+                if full && self.can_overdrive {
+                    let p = [hp.pos[0], hp.pos[1] + LETTER_UP, hp.pos[2]];
+                    text(scene, if h == 0 { "X" } else { "A" }, p, self.face_head(p), LETTER_PX, [GOLD[0], GOLD[1], GOLD[2], level]);
+                }
+            });
         }
     }
 }
@@ -126,6 +128,27 @@ mod tests {
     }
 
     const FULL: usize = 60 + CHARGE_NOTES as usize;
+
+    #[test]
+    fn blocks_and_letters_move_with_a_latched_gun() {
+        let (mut p, mut cues) = (Play::new(&chart(140), RATE, HEAD), Vec::new());
+        hit(&mut p, 0..FULL, &mut cues);
+        assert!(p.score.charged() && p.can_overdrive);
+        let old = HandPose { pos: [0.2, 1.2, -0.3], rot: QUAT_ID, valid: true };
+        let new = HandPose { pos: [0.25, 1.1, -0.3], ..old };
+        let mut s = Scene::default();
+        // The gun itself takes the first part.
+        s.in_hand(1, &old, |_| ());
+        p.overdrive_scene(0, 0.0, &[HandPose::default(), old], &mut s);
+        let before = s.lists.clone();
+        s.latch(1, &old, &new);
+        let mut moved = 0;
+        for (b, a) in before.iter().flatten().zip(s.lists.iter().flatten()) {
+            assert!((a.pos[0] - b.pos[0] - 0.05).abs() < 1e-5 && (a.pos[1] - b.pos[1] + 0.1).abs() < 1e-5, "{b:?} {a:?}");
+            moved += 1;
+        }
+        assert!(moved > BLOCKS as usize, "blocks and a letter, not {moved}");
+    }
 
     #[test]
     fn a_charge_doubles_four_bars_and_replays_to_the_same_score() {

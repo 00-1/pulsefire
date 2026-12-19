@@ -599,10 +599,16 @@ unsafe fn run(out: &Path) {
         ("score", legible::digits),
         ("targets", targets::stand_out),
     ];
+    // Two and four minutes: only when asked for, after a change of colours.
+    type Asked = fn(&mut Camera, &Path);
+    let asked: [(&str, Asked); 2] = [("hands", targets::hands), ("palettes", targets::palettes)];
+    for (_, set) in asked.iter().filter(|(name, _)| want.iter().any(|w| w == name)) {
+        set(&mut cam, out);
+    }
     if want.iter().any(|w| w == "store") {
         store::pictures(&mut cam, out);
     }
-    assert!(want.iter().all(|w| w == "arenas" || w == "store" || sets.iter().any(|s| s.0 == w)), "unknown set in {want:?}");
+    assert!(want.iter().all(|w| w == "arenas" || w == "store" || w == "hands" || w == "palettes" || sets.iter().any(|s| s.0 == w)), "unknown set in {want:?}");
     for (i, (name, set)) in sets.iter().enumerate() {
         if want.is_empty() || want.iter().any(|w| w == name || (w == "arenas" && i < 6)) {
             set(&mut cam, out);
@@ -1000,6 +1006,12 @@ fn arena_gallery(cam: &mut Camera, out: &Path) {
             "static-bloom" => &[(32, "garden-right"), (48, "garden-left"), (56, "garden-bridge")],
             "lantern-drift" => &[(32, "paddy-pagoda"), (48, "paddy-gate"), (56, "paddy-bridge")],
             "copper-circuit" => &[(32, "copper-coils"), (48, "copper-station"), (56, "copper-span")],
+            "undertow" => &[(48, "wreck-left"), (52, "wreck-near")],
+            "night-courier" => &[(48, "clock-tower"), (56, "flats-drop"), (152, "flats-rest")],
+            "parallax-engine" => &[(48, "signal-box"), (52, "signal-near"), (56, "pit-rest"), (120, "pit-drop")],
+            "moth-parade" => &[(48, "moth-lamp"), (52, "moth-lamp-near")],
+            "salt-radio" => &[(48, "relay-left"), (52, "relay-near")],
+            "second-wind" => &[(32, "harbour-light"), (48, "harbour-jetty"), (52, "mill-rest"), (176, "mill-drop")],
             _ => &[],
         };
         for &(beat, name) in banks {

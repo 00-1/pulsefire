@@ -24,6 +24,7 @@ mod rewards;
 pub use play_space::{PlaySpace, yaw_of};
 use replay_load::Refused;
 
+use pulsefire_core::knobs::{self, Knob};
 use pulsefire_core::modifier::Modifier;
 use pulsefire_core::pace::PaceLine;
 use pulsefire_core::replay::Replay;
@@ -175,7 +176,7 @@ pub fn view_of(p: &Profile, song_id: &str) -> game::View {
 }
 
 /// `v` in song `song_id`'s arena with this (base, accent) palette.
-fn in_arena(v: game::View, palette: ([f32; 3], [f32; 3]), song_id: &str) -> game::View {
+pub fn in_arena(v: game::View, palette: ([f32; 3], [f32; 3]), song_id: &str) -> game::View {
     // MIDNIGHT is the high-contrast arena: the plain moor, a near-black sky.
     let midnight = palette == pulsefire_game::catalogue::arena_palette(3, song_id);
     game::View {
@@ -1331,7 +1332,7 @@ impl App {
         // results or an ENDLESS transition can replace it on this frame.
         let gameplay_start = self.cues.len();
         let mut motors = [true; 2];
-        let bodies = host.hit_bodies();
+        let bodies = host.hit_bodies().filter(|_| knobs::get(Knob::HitBody) > 0.5);
         let mut planned = false;
         if let Some(r) = &mut self.run {
             let clock = input.clock.filter(|(_, g)| *g == r.gen).map(|(a, _)| a);
@@ -1349,7 +1350,10 @@ impl App {
             r.play.clear_outcomes();
             // Even in Watch, listen from the viewer, never the recorded head.
             r.play.listener = game::Listener::new(input.head, input.head_rot);
-            let head = HandPose { pos: input.head, rot: input.head_rot, valid: !input.head_lost && input.head_rot.iter().any(|c| *c != 0.0) };
+            // A pose that is not a number is untracked: it would pass every
+            // later wall and spoil the replay (`harness/glitched_head.rs`).
+            let finite = input.head.iter().chain(&input.head_rot).all(|c| c.is_finite());
+            let head = HandPose { pos: input.head, rot: input.head_rot, valid: finite && !input.head_lost && input.head_rot.iter().any(|c| *c != 0.0) };
             let armed = if live { *r.gap.armed_ns.get_or_insert(input.now_ns) } else { i64::MAX };
             let shots = input.shots.iter().copied().filter(|s| s.mono_ns > armed);
             // XrHost suppresses an early click only on the frame that
@@ -1468,7 +1472,7 @@ impl App {
                 let cutoff = if r.play.finale.is_some() {
                     r.danger.clear_song()
                 } else {
-                    let beat = r.danger.presented_beat(&r.prep, &anc, input.now_ns, input.frame_ns + crate::haptics::AHEAD_NS);
+                    let beat = r.danger.presented_beat(&r.prep, &anc, input.now_ns, input.frame_ns + crate::haptics::ahead_ns());
                     r.danger.update(&r.play.score, beat, input.t, r.play.milestone_key, &mut self.cues)
                 };
                 if let Some(hz) = cutoff {
@@ -2653,6 +2657,10 @@ impl App {
                 }
             }
             Command::RetryAudio => host.retry_audio(),
+            Command::Knob { knob, from, to } => {
+                let at = self.run.as_ref().map(|r| (r.prep.spec.id, r.prep.beat_index(r.last_frame, self.rate)));
+                log::info!("{}", runlog::knob(knob, from, to, at));
+            }
             // QUIT can now reach song select while suspended. Foreground
             // will ask for the current preview when full tracking returns.
             Command::Preview(Some(_)) if self.away => {}
@@ -3182,7 +3190,13 @@ mod tests {
                     let c = r.play.judge.position(t, t.frame);
                     let o3 = [0.2, 1.3, -0.3];
                     let d = [c.x - o3[0], c.y - o3[1], c.z - o3[2]];
-                    let hand = if t.kind == pulsefire_core::chart::NoteKind::Left { 0 } else { 1 };
+                    // The other hand, for either, while the right one holds a beam.
+                    let left = match t.kind {
+                        pulsefire_core::chart::NoteKind::Left => true,
+                        pulsefire_core::chart::NoteKind::Right => false,
+                        _ => r.play.judge.active_hold(Hand::Right).is_some(),
+                    };
+                    let hand = usize::from(!left);
                     let ns = self.t_ns + 533 * NS_PER_FRAME - (song_now - t.frame) * NS_PER_FRAME;
                     shots.push(Shot { hand, pose: HandPose { pos: o3, rot: math::quat_look(d), valid: true }, mono_ns: ns });
                     aim = Some(d);

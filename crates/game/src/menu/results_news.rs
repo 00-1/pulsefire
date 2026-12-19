@@ -1,6 +1,7 @@
 //! Stars and unlocks on the results panel.
 
-use super::{modifier_look, ui, Act, Align, FrontEnd, Layout, Progress, ARENAS, BLASTERS, SHELLS, TRACER_COLOURS};
+use super::{modifier_look, ui, Act, Align, FrontEnd, Icon, Layout, Progress, ARENAS, BLASTERS, SHELLS, TRACER_COLOURS};
+use crate::profile::{ARENA_MISSIONS, SHELL_MISSIONS};
 
 /// Results unlock rows: 3 rows of up to 36 characters (about 1.4 m at
 /// SMALL_PX) fit between the timing line and the offset button.
@@ -85,14 +86,47 @@ impl FrontEnd {
         }
         let mut y = -0.155;
         let rows = pack_news(&news, NEWS_ROW_CHARS, NEWS_ROWS);
-        let goal = self.next_goal().filter(|_| prog.songs_unlocked.is_empty() && rows.len() < NEWS_ROWS);
+        let room = prog.songs_unlocked.is_empty() && rows.len() < NEWS_ROWS;
         for row in rows {
             l.label(row, 0.0, y, ui::SMALL_PX, Align::Centre, ui::GOLD);
             y -= 0.0655;
         }
-        if let Some((what, stars)) = goal {
-            l.label(format!("@{stars} *  {what}"), 0.0, y, ui::SMALL_PX, Align::Centre, ui::DIM);
+        if !room {
+            return;
         }
+        let stars = self.next_goal();
+        // Stars lead when the run earned some; a run that only met missions
+        // names what the missions open next.
+        let missions = (prog.missions != 0 && (prog.stars_gained == 0 || stars.is_none())).then(|| self.next_mission_goal()).flatten();
+        if let Some((what, n)) = missions {
+            // "@n", the missions' spark, then the reward, centred as one.
+            let px = ui::SMALL_PX;
+            let head = format!("@{n}");
+            let side = crate::icon::SIZE as f32 * px;
+            // One glyph advance either side of the icon, like the star's space.
+            let gap = crate::font::ADVANCE as f32 * px;
+            let (hw, tw) = (crate::font::text_width(&head) as f32 * px, crate::font::text_width(&what) as f32 * px);
+            let x = -(hw + gap + side + gap + tw) / 2.0;
+            l.label(head, x, y, px, Align::Left, ui::DIM);
+            l.icon(Icon::Spark, x + hw + gap, y - 3.5 * px + side / 2.0, px, ui::DIM);
+            l.label(what, x + hw + 2.0 * gap + side, y, px, Align::Left, ui::DIM);
+        } else if let Some((what, n)) = stars {
+            l.label(format!("@{n} *  {what}"), 0.0, y, ui::SMALL_PX, Align::Centre, ui::DIM);
+        }
+    }
+
+    /// The next arena or shell that missions open, and how many missions
+    /// are still missing for it. Same runs as the star goal.
+    fn next_mission_goal(&self) -> Option<(String, u32)> {
+        let (r, _) = self.result.as_ref()?;
+        if self.songs[r.song].tutorial || self.estimated_run || self.tour_run.is_some() {
+            return None;
+        }
+        let total = self.profile.total_missions();
+        let arenas = ARENA_MISSIONS.iter().map(|&(i, n)| (format!("ARENA {}", ARENAS[i].0), n));
+        let shells = SHELL_MISSIONS.iter().map(|&(i, n)| (format!("SHELL {}", SHELLS[i].0), n));
+        let (what, n) = arenas.chain(shells).filter(|g| g.1 > total).min_by_key(|g| g.1)?;
+        Some((what, n - total))
     }
 
     /// The song that opens next, or the next reward once all are open, and
@@ -165,6 +199,54 @@ mod tests {
         assert_eq!(add(&mut d, 60), (60, Some("@15 *  BLASTER CAGE".into())));
         assert_eq!(add(&mut d, 129), (129, Some("@1 *  BLASTER DRAGON".into())));
         assert_eq!(add(&mut d, 132), (132, None), "nothing left to open with stars");
+    }
+
+    #[test]
+    fn a_run_that_only_meets_missions_names_what_missions_open_next() {
+        use crate::icon::Icon;
+        use crate::menu::MenuInput;
+        use crate::profile::{ARENA_MISSIONS, SHELL_MISSIONS};
+        use crate::progress::{ChartStats, RunResult};
+        let mut d = Driver::new();
+        let stats = [ChartStats { notes: 200, hits: 200, mines: 0, nps: 2.0, level: 3 }; 4];
+        d.fe.set_chart_stats(1, stats, stats);
+        for i in 0..10 {
+            d.fe.profile.add_missions(&format!("x{i}"), Difficulty::Easy, 1);
+        }
+        // Combo 100 of 200 meets the first; 150 Perfects the second.
+        let combo = RunResult { max_combo: 120, counts: [140, 20, 0, 1, 0, 2], ..run(1, Difficulty::Normal, Grade::B, 1_000, false) };
+        let perfect = RunResult { counts: [150, 10, 0, 1, 0, 2], ..combo.clone() };
+        let goal = |d: &mut Driver, r: &RunResult| {
+            d.fe.song_finished(r.clone(), &mut Vec::new());
+            d.frame(MenuInput::default());
+            let l = d.fe.layout();
+            assert_no_collisions(l, "results with a goal");
+            let at = l.labels.iter().find(|x| x.text.starts_with('@'))?;
+            let spark = l.icons.iter().any(|m| m.icon == Icon::Spark && m.colour == at.colour);
+            let rest = l.labels.iter().find(|x| x.colour == at.colour && x.x > at.x && x.y == at.y).map(|x| x.text.clone());
+            Some(if spark { format!("{} ~ {}", at.text, rest.unwrap_or_default()) } else { at.text.clone() })
+        };
+        // The first clear earns a star as well: stars lead.
+        assert_eq!(goal(&mut d, &combo).as_deref(), Some("@3 *  LANTERN DRIFT"));
+        // Only a mission this time: 12 of 24 for REEF.
+        assert_eq!(goal(&mut d, &perfect).as_deref(), Some("@12 ~ ARENA REEF"));
+        // Nothing new: back to the stars.
+        assert_eq!(goal(&mut d, &perfect).as_deref(), Some("@3 *  LANTERN DRIFT"));
+        // REEF opens (that is the news); ORBIT is next.
+        for i in d.fe.profile.total_missions()..ARENA_MISSIONS[0].1 - 1 {
+            d.fe.profile.add_missions(&format!("y{i}"), Difficulty::Easy, 1);
+        }
+        let clean = RunResult { counts: [150, 10, 0, 1, 0, 0], ..combo.clone() };
+        assert_eq!(goal(&mut d, &clean).as_deref(), Some("@24 ~ SHELL ORBIT"));
+        assert!(d.fe.layout().labels.iter().any(|x| x.text.contains("+ ARENA REEF")));
+        // With every mission reward open, the line falls back to the stars.
+        for i in d.fe.profile.total_missions()..SHELL_MISSIONS[2].1 {
+            d.fe.profile.add_missions(&format!("z{i}"), Difficulty::Easy, 1);
+        }
+        let easy = |r: &RunResult| RunResult { difficulty: Difficulty::Easy, ..r.clone() };
+        assert!(goal(&mut d, &easy(&combo)).is_some_and(|g| g.ends_with("*  LANTERN DRIFT")));
+        assert!(goal(&mut d, &easy(&perfect)).is_some_and(|g| g.ends_with("*  LANTERN DRIFT")), "a mission met, none left to open");
+        assert_eq!(d.fe.result().unwrap().1.missions, 0b010);
     }
 
     #[test]

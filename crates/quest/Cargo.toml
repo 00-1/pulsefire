@@ -53,6 +53,11 @@ required-features = ["desktop"]
 name = "endless"
 required-features = ["desktop"]
 
+# LAB knobs never change what is judged (release + desktop).
+[[test]]
+name = "knobs"
+required-features = ["desktop"]
+
 # Frame cost of starts, restarts, drops and other changes (release + desktop).
 [[test]]
 name = "transitions"

@@ -10,7 +10,8 @@
 //! pass each other in drops (`pithead`), Undertow's wreck with its
 //! bow dragged down (`wreck`),
 //! and Night Courier's railway (`city`), clock tower stopped at midnight
-//! in drops (`clock`) and block of flats whose neon sign climbs (`flats`).
+//! in drops (`clock`), block of flats whose neon sign climbs (`flats`) and
+//! gasholder whose bell rises in drops (`gasholder`).
 //!
 //! A gate stands on a bar line, so the player passes under it on a downbeat.
 //! Nothing here enters the targets' space: gates are above [`FIELD_SKY`],
@@ -25,6 +26,7 @@ mod clock;
 mod flats;
 mod forge;
 mod garden;
+mod gasholder;
 mod glass;
 mod harbour;
 mod lamp;
@@ -80,6 +82,7 @@ enum Side {
     Wreck,
     Clock,
     Flats,
+    Gasholder,
     Tower,
     Stack,
     Temple,
@@ -114,7 +117,7 @@ fn sides(theme: usize) -> [Side; 3] {
         8 => [Lamp, Tower, Temple],
         9 => [Relay, Viaduct, Stack],
         10 => [Mill, Lighthouse, Viaduct],
-        11 => [Clock, Tower, Flats],
+        11 => [Clock, Gasholder, Flats],
         _ => [Tower, Viaduct, Tower],
     }
 }
@@ -153,6 +156,7 @@ pub(super) fn taken(theme: usize, piece: usize, x: f32, z: f32) -> bool {
         Side::Wreck => wreck::taken(x, z, side),
         Side::Clock => clock::taken(x, z, side),
         Side::Flats => flats::taken(x, z, side),
+        Side::Gasholder => gasholder::taken(x, z, side),
         _ => x * side > SIDE_X - 5.0 && (kind == Side::Viaduct || (z - SIDE_Z).abs() < 5.5),
     })
 }
@@ -314,6 +318,7 @@ impl Faces {
             Side::Wreck => self.wreck(piece, side),
             Side::Clock => self.clock(piece, side),
             Side::Flats => self.flats(piece, side),
+            Side::Gasholder => self.gasholder(piece, side),
             // A ruined keep: battlements, one corner fallen, slits of light.
             Side::Tower => {
                 let h = 11.0 + (4.0 * r(1)).round();

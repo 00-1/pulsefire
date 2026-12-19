@@ -141,3 +141,16 @@ fn song_cards_show_levels_and_results_show_the_early_late_histogram() {
     d.frame(MenuInput::default());
     assert!(d.fe.layout().fills.is_empty());
 }
+
+/// Charges spent show beside the other counts, and only if there were any.
+#[test]
+fn results_count_the_overdrives() {
+    for n in [0, 3] {
+        let mut d = Driver::new();
+        d.fe.song_finished(RunResult { overdrives: n, ..run(1, Difficulty::Normal, Grade::A, 8_888_888, false) }, &mut Vec::new());
+        d.fe.details = true;
+        let l = d.fe.results_layout();
+        assert_eq!(l.icons.iter().filter(|i| i.icon == Icon::Bolt).count(), usize::from(n > 0));
+        assert_eq!(l.labels.iter().any(|x| x.text == "3"), n > 0);
+    }
+}

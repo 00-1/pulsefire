@@ -4,7 +4,7 @@
 //! changed is compared with what it covers.
 use super::*;
 use legible::luma;
-use pulsefire::game::PulseTrack;
+use pulsefire::game::{PulseTrack, View};
 use pulsefire_core::chart::Chart;
 use pulsefire_core::judge::Arena;
 use pulsefire_core::obstacle::Level;
@@ -33,14 +33,46 @@ struct Seen {
 }
 
 pub(super) fn stand_out(cam: &mut Camera, out: &Path) {
-    let profile = Profile::default();
-    let temp = std::env::temp_dir().join("targets.png");
     let mut faint = Vec::new();
     for spec in pulsefire_audio::song::CATALOGUE {
-        let song = Song::generate(spec);
-        let pulses = PulseTrack::from_song(&song);
-        let chart = song.chart(Difficulty::Hard);
-        let view = pulsefire::app::view_of(&profile, spec.id);
+        let view = pulsefire::app::view_of(&Profile::default(), spec.id);
+        faint.extend(measure(cam, out, spec, &[("", view)]));
+    }
+    assert!(faint.is_empty(), "hard to see against its arena: {faint:?}");
+}
+
+/// The same in the hand colours for colour-blind players.
+pub(super) fn hands(cam: &mut Camera, out: &Path) {
+    use pulsefire_game::profile::HAND_COLOURS;
+    let looks = |_: &str, stock: View| HAND_COLOURS.iter().skip(1).map(|&(name, l, r)| (name, View { hands: [l, r], ..stock })).collect();
+    in_looks(cam, out, looks);
+}
+
+/// The same in every arena a player can choose.
+pub(super) fn palettes(cam: &mut Camera, out: &Path) {
+    use pulsefire::app::in_arena;
+    use pulsefire_game::{catalogue::arena_palette, profile::ARENAS};
+    let looks = |id: &str, stock: View| ARENAS.iter().enumerate().skip(1).map(|(i, &(name, _))| (name, in_arena(stock, arena_palette(i, id), id))).collect();
+    in_looks(cam, out, looks);
+}
+
+fn in_looks(cam: &mut Camera, out: &Path, looks: impl Fn(&str, View) -> Vec<(&'static str, View)>) {
+    let mut faint = Vec::new();
+    for spec in pulsefire_audio::song::CATALOGUE {
+        let stock = pulsefire::app::view_of(&Profile::default(), spec.id);
+        faint.extend(measure(cam, out, spec, &looks(spec.id, stock)));
+    }
+    assert!(faint.is_empty(), "hard to see in these colours: {faint:?}");
+}
+
+/// What is under its floor in `spec`'s song, in each of `views` by name.
+fn measure(cam: &mut Camera, out: &Path, spec: pulsefire_audio::song::SongSpec, views: &[(&str, View)]) -> Vec<String> {
+    let temp = std::env::temp_dir().join("targets.png");
+    let mut faint = Vec::new();
+    let song = Song::generate(spec);
+    let pulses = PulseTrack::from_song(&song);
+    let chart = song.chart(Difficulty::Hard);
+    for &(look_name, view) in views {
         let start = |chart: &Chart, obstacles: Level| {
             let mut play = Play::with_arena(chart, RATE, Arena { obstacles, ..Arena::default() });
             play.view = view;
@@ -121,17 +153,17 @@ pub(super) fn stand_out(cam: &mut Camera, out: &Path) {
                 v[v.len() / div]
             };
             let low = part(|s| s.ratio, 10);
-            println!("stand-out {} {name}: {} seen, contrast p10 {low:.1} median {:.1}, colour p10 {:.2} median {:.2}",
+            println!("stand-out {} {look_name} {name}: {} seen, contrast p10 {low:.1} median {:.1}, colour p10 {:.2} median {:.2}",
                 spec.id, seen.len(), part(|s| s.ratio, 2), part(|s| s.colour, 10), part(|s| s.colour, 2));
             if low < floor {
-                faint.push(format!("{} {name} {low:.1}", spec.id));
+                faint.push(format!("{} {look_name} {name} {low:.1}", spec.id));
             }
             if let Some((_, rgba)) = worst.filter(|_| low < 3.0) {
-                write_stereo_png(&out.join(format!("faintest-{name}-{}.png", spec.id)), &rgba, EYE);
+                write_stereo_png(&out.join(format!("faintest-{name}-{}{}.png", spec.id, look_name.to_lowercase().replace('/', "-"))), &rgba, EYE);
             }
         }
     }
-    assert!(faint.is_empty(), "hard to see against its arena: {faint:?}");
+    faint
 }
 
 /// The pixels that the thing of `radius` metres at `at` changes, against

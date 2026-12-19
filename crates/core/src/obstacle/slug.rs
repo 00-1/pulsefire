@@ -6,7 +6,7 @@
 use super::{Kind, Obstacle, Place};
 use crate::chart::{Difficulty, NoteKind};
 use crate::geom::{spherical, Vec3};
-use crate::judge::{Role, SLUG_RULES};
+use crate::judge::{Role, SLUG_RAMP_RULES, SLUG_RULES};
 use crate::tempo::{TempoMap, PPQ};
 
 /// Distance from which one is fired, metres.
@@ -25,6 +25,10 @@ const UNTIL_BEATS: u64 = 4;
 /// No target is due this close to at least one moment of the flight, so a
 /// hand is free to shoot.
 const FREE_MS: i64 = 200;
+
+/// Songs whose Normal chart has none: the first six of the setlist, each of
+/// which has something else to teach (GAME_DESIGN §5, The first hour).
+pub const NORMAL_WITHOUT_SLUGS: [&str; 6] = ["glasswork", "ember-relay", "static-bloom", "lantern-drift", "copper-circuit", "undertow"];
 
 /// Shortest flight, seconds. None on Easy.
 fn flight_secs(d: Difficulty) -> Option<f64> {
@@ -60,6 +64,9 @@ impl Obstacle {
 /// fits.
 pub(super) fn between(walls: Vec<Obstacle>, place: &Place, rules: u16) -> Vec<Obstacle> {
     let Some(secs) = flight_secs(place.chart.difficulty).filter(|_| rules >= SLUG_RULES) else { return walls };
+    if rules >= SLUG_RAMP_RULES && place.chart.difficulty == Difficulty::Normal && NORMAL_WITHOUT_SLUGS.contains(&place.chart.song.as_str()) {
+        return walls;
+    }
     let beat = u64::from(PPQ);
     let tempo = &place.chart.tempo;
     let beat_of = |o: &Obstacle| tempo.beat_at_seconds(o.frame as f64 / f64::from(place.rate)).round() as u64;
@@ -200,6 +207,11 @@ mod tests {
         for d in [Difficulty::Normal, Difficulty::Hard, Difficulty::Expert] {
             assert!(n(d, arena()) > 0 && n(d, Arena { obstacles: Level::Low, seated: true, ..arena() }) > 0, "{d:?}");
         }
+        // The first songs have none on Normal, but had under older rules.
+        let named = |d| Chart { song: NORMAL_WITHOUT_SLUGS[0].into(), ..chart(d) };
+        let n = |d, rules| Judge::new(&named(d), RATE, Arena { rules, ..arena() }).obstacles().list().iter().filter(|o| o.is_slug()).count();
+        assert_eq!(n(Difficulty::Normal, SLUG_RAMP_RULES), 0);
+        assert!(n(Difficulty::Normal, SLUG_RAMP_RULES - 1) > 0 && n(Difficulty::Hard, SLUG_RAMP_RULES) > 0);
         // Rules 34 keep the walls exactly as they were.
         let c = chart(Difficulty::Hard);
         let mut now = Judge::new(&c, RATE, arena()).obstacles().list().to_vec();

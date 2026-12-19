@@ -62,6 +62,8 @@ struct Disk<'a> {
     sim: &'a mut SimHost,
     slots: &'a mut [String; PLAYERS],
     last: &'a mut usize,
+    /// Slots that were not loaded: nothing of theirs may be touched.
+    kept: [bool; PLAYERS],
 }
 
 impl Host for Disk<'_> {
@@ -89,7 +91,11 @@ impl Host for Disk<'_> {
     fn day(&self) -> u32 {
         self.sim.day
     }
+    fn saves_allowed(&self, player: usize) -> bool {
+        !self.kept[player]
+    }
     fn save_profile(&mut self, player: usize, p: &Profile) {
+        assert!(!self.kept[player], "slot {player} must be left alone");
         let text = p.to_text();
         let back = Profile::parse(&text).unwrap_or_else(|e| panic!("a save that does not load: {e:?}\n{text}"));
         assert_eq!(back.to_text(), text, "a save that loads as something else");
@@ -102,6 +108,7 @@ impl Host for Disk<'_> {
         *self.last = player;
     }
     fn clear_player(&mut self, player: usize) {
+        assert!(!self.kept[player], "slot {player} must be left alone");
         self.slots[player] = String::new();
     }
     fn volumes(&mut self, m: f32, s: f32) {
@@ -139,6 +146,7 @@ struct Monkey {
     rng: Rng,
     slots: [String; PLAYERS],
     last: usize,
+    kept: [bool; PLAYERS],
     log: VecDeque<String>,
     head: [f32; 3],
     yaw: f32,
@@ -158,6 +166,7 @@ impl Monkey {
             rng: Rng(seed),
             slots,
             last: 0,
+            kept: [false; PLAYERS],
             log: VecDeque::new(),
             head: [0.0, 1.6, 0.0],
             yaw: 0.0,
@@ -178,6 +187,7 @@ impl Monkey {
         self.d.app = App::new(slots[self.last].clone(), RATE as u32);
         self.d.app.wait_for_songs();
         self.d.app.fe.set_players(self.last, slots);
+        self.d.app.fe.set_player_saves(self.kept.map(|k| !k));
         // As on the headset: an empty slot opens on the first launch.
         self.d.app.fe.set_guided(true);
     }
@@ -192,7 +202,7 @@ impl Monkey {
 
     fn app(&mut self, f: impl FnOnce(&mut App, &mut Disk)) {
         let d = &mut self.d;
-        f(&mut d.app, &mut Disk { sim: &mut d.host, slots: &mut self.slots, last: &mut self.last });
+        f(&mut d.app, &mut Disk { sim: &mut d.host, slots: &mut self.slots, last: &mut self.last, kept: self.kept });
     }
 
     fn hand(&self, h: usize) -> [f32; 3] {
@@ -239,7 +249,7 @@ impl Monkey {
         };
         let d = &mut self.d;
         d.scene.over = 0;
-        let mut disk = Disk { sim: &mut d.host, slots: &mut self.slots, last: &mut self.last };
+        let mut disk = Disk { sim: &mut d.host, slots: &mut self.slots, last: &mut self.last, kept: self.kept };
         d.app.frame(&input, &mut disk, &mut d.scene);
         // As the XR host does after a frame.
         d.app.take_recentre_cancel();
@@ -363,6 +373,11 @@ impl Monkey {
             _ => {
                 self.note("closed and opened again");
                 self.app(|a, host| a.suspend(host));
+                // Now and then a slot cannot be read this time.
+                for n in 0..PLAYERS {
+                    self.kept[n] = self.rng.one_in(6);
+                }
+                note!(self, "slots kept as they are: {:?}", self.kept);
                 self.open();
             }
         }
@@ -407,7 +422,9 @@ impl Monkey {
         if self.d.host.saved_profile.take().is_some_and(|s| !s.is_empty()) {
             let p = self.d.app.fe.profile.clone();
             let n = self.d.app.fe.player();
-            self.app(|_, host| host.save_profile(n, &p));
+            if !self.kept[n] {
+                self.app(|_, host| host.save_profile(n, &p));
+            }
         }
     }
 
