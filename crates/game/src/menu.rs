@@ -8,7 +8,6 @@
 //! for an animation.
 
 use pulsefire_core::modifier::Modifier;
-use crate::aim::{self, HandAim};
 use crate::calib::{self, CalCommand, Calibration, Step, Stimulus, VerifyResult};
 use crate::icon::{self, Icon};
 use crate::profile::{Key, Profile, Settings, ARENAS, FIRE_POINTS, HAND_COLOURS, SHELLS, TRACER_COLOURS, TRACER_STREAK, TRACER_TOUR};
@@ -26,6 +25,7 @@ mod next;
 pub mod players;
 mod records;
 mod rewards;
+mod results_plots;
 mod routes;
 mod settings_pages;
 mod timing;
@@ -462,8 +462,6 @@ const NEWS_ROWS: usize = 3;
 const RESULTS_COL_X: f32 = -0.20;
 /// Centre of the grade, the stars and FAILED: between the aim discs and the column.
 const GRADE_X: f32 = -0.416;
-/// Centre of the strip of sections.
-const STRIP_Y: f32 = -0.188;
 const NEWS_ROW_CHARS: usize = 36;
 
 /// Pack the results "new stars and unlocks" entries (GAME_DESIGN §7) into at
@@ -528,93 +526,6 @@ fn mmss(secs: u32) -> String {
 
 fn pct(bp: u32) -> String {
     format!("{}.{:02}%", bp / 100, bp % 100)
-}
-
-const HIST_EARLY: [f32; 3] = [0.25, 0.75, 1.0];
-const HIST_LATE: [f32; 3] = [1.0, 0.48, 0.16];
-
-/// Early/late histogram in `area`: one bar per 10 ms bin, early (cyan) on
-/// the left, late (orange) on the right, the centre bin white, a tick at zero
-/// and `E` / `L` beside the ends. Bars scale to the fullest bin; empty bins
-/// leave a faint stub so the axis reads.
-/// The song as a strip of sections, wide as they are long, coloured by
-/// accuracy; the weakest is underlined, the ones not reached are dark.
-fn results_sections<A: Copy + PartialEq>(l: &mut Layout<A>, secs: &[practice::PracticeSection], r: &RunResult, area: Rect) {
-    let bars: u32 = secs.iter().map(|s| s.bars).sum();
-    if bars == 0 || secs.len() != r.sections.len() {
-        return;
-    }
-    let weak = r.weakest_section();
-    for (i, (s, a)) in secs.iter().zip(&r.sections).enumerate() {
-        let w = 2.0 * area.hw * s.bars as f32 / bars as f32;
-        let x = area.x - area.hw + 2.0 * area.hw * (s.start_bar as f32 + s.bars as f32 / 2.0) / bars as f32;
-        let (c, alpha) = match a.acc_bp {
-            _ if a.judged == 0 => ([0.18, 0.18, 0.22], 1.0),
-            9_500.. => (ui::GOLD, 0.9),
-            8_000.. => (ui::ACCENT, 0.8),
-            _ => (ui::WARN, 0.9),
-        };
-        l.fill(Rect::new(x, area.y, w - 0.008, 2.0 * area.hh), c, alpha);
-        if weak == Some(i) {
-            l.fill(Rect::new(x, area.y - area.hh - 0.007, w - 0.008, 0.005), ui::TEXT, 1.0);
-        }
-    }
-}
-
-/// One hand's shots as lit cells over a dim disc the size of the targets'
-/// hit volume; the white dot is their mean.
-fn results_aim<A: Copy + PartialEq>(l: &mut Layout<A>, aim: &HandAim, colour: [f32; 3], area: Rect) {
-    let Some(mean) = aim.mean().filter(|_| aim.shots >= aim::MIN_SHOTS) else { return };
-    let max = f32::from(aim.cells.iter().flatten().copied().max().unwrap_or(1));
-    let pitch = 2.0 * area.hw / aim::CELLS as f32;
-    let at = |off: [f32; 2]| (area.x + off[0] / aim::REACH * area.hw, area.y + off[1] / aim::REACH * area.hh);
-    for (row, cells) in aim.cells.iter().enumerate() {
-        for (col, &n) in cells.iter().enumerate() {
-            let off = [aim::cell_centre(col), aim::cell_centre(row)];
-            let disc = off[0].hypot(off[1]) <= 1.1;
-            let (c, lit) = match n {
-                0 if disc => ([0.16, 0.17, 0.22], 1.0),
-                0 => continue,
-                // Square root: single shots stay visible beside a full cell.
-                _ => {
-                    let k = 0.3 + 0.7 * (f32::from(n) / max).sqrt();
-                    (colour.map(|v| v * k), k)
-                }
-            };
-            let (x, y) = at(off);
-            l.fill(Rect::new(x, y, pitch * 0.86, pitch * 0.86), c, lit);
-        }
-    }
-    let (x, y) = at(mean);
-    l.fill(Rect::new(x, y, 0.012, 0.012), [1.0, 1.0, 1.0], 1.0);
-}
-
-fn results_histogram<A: Copy + PartialEq>(l: &mut Layout<A>, hist: &[u16; progress::HIST_BINS], area: Rect) {
-    let max = hist.iter().copied().max().unwrap_or(0);
-    if max == 0 {
-        return;
-    }
-    let n = hist.len();
-    let mid = n / 2;
-    let pitch = 2.0 * area.hw / n as f32;
-    let base = area.y - area.hh;
-    for (i, &c) in hist.iter().enumerate() {
-        let x = area.x - area.hw + pitch * (i as f32 + 0.5);
-        let h = (2.0 * area.hh * f32::from(c) / f32::from(max)).max(0.004);
-        let colour = match i.cmp(&mid) {
-            std::cmp::Ordering::Less => HIST_EARLY,
-            std::cmp::Ordering::Equal => ui::TEXT,
-            std::cmp::Ordering::Greater => HIST_LATE,
-        };
-        let lit = if c == 0 { 0.25 } else { 1.0 };
-        l.fill(Rect::new(x, base + h * 0.5, pitch * 0.72, h), [colour[0] * lit, colour[1] * lit, colour[2] * lit], lit);
-    }
-    l.fill(Rect::new(area.x, base - 0.009, 0.005, 0.014), ui::TEXT, 1.0);
-    l.fill(Rect::new(area.x, base - 0.002, 2.0 * area.hw, 0.002), ui::DIM, 0.4);
-    // Letters beside the axis ends, sitting on the baseline.
-    let label_y = base + 7.0 * ui::SMALL_PX;
-    l.label("E", area.x - area.hw - 0.01, label_y, ui::SMALL_PX, Align::Right, ui::DIM);
-    l.label("L", area.x + area.hw + 0.01, label_y, ui::SMALL_PX, Align::Left, ui::DIM);
 }
 
 /// The results grade at `scale` times its resting size.
@@ -2192,18 +2103,7 @@ impl FrontEnd {
                 l.label(format!("{}", all - passed), ix + 0.072, -0.0965, ui::SMALL_PX, Align::Left, ui::TEXT);
             }
         }
-        // Left hand above right, in the hand colours, left of the grade.
-        let (_, left, right) = HAND_COLOURS[self.profile.settings.get(Key::HandColours) as usize];
-        for (h, (c, y)) in [(left, 0.375), (right, 0.17)].into_iter().enumerate() {
-            results_aim(&mut l, &r.aim.hands[h], c, Rect::new(-0.695, y, 0.18, 0.18));
-        }
-        results_histogram(&mut l, &r.hist, Rect::new(-0.49, -0.11, 0.42, 0.09));
-        if let Some((mean, sd)) = r.timing_ms {
-            // Mean and spread; the histogram's E / L ends show the direction.
-            l.label(format!("{mean:+.0} MS \u{b1}{sd:.0}"), 0.76, -0.0965, ui::SMALL_PX, Align::Right, ui::DIM);
-        }
-        results_sections(&mut l, &self.sections(r.song), r, Rect::new(0.0, STRIP_Y, 1.24, 0.028));
-        let weak = r.weakest_section().and_then(|i| self.sections(r.song).get(i).map(|s| s.label.clone()));
+        let weak = self.results_plots(&mut l, r);
         let mut y = -0.222;
         let mut news = Vec::new();
         if prog.stars_gained > 0 {
@@ -2499,7 +2399,9 @@ impl FrontEnd {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::aim;
 
+    mod results_plots;
     mod routes;
 
     #[test]
@@ -2754,36 +2656,6 @@ mod tests {
             gold(&l, b.y).first().map(|r| r.x - 0.32)
         };
         assert!(side(-10).unwrap() < 0.0 && side(10).unwrap() > 0.0 && side(0).is_none());
-    }
-
-    /// A hand with enough shots shows its plot, clear of every label.
-    #[test]
-    fn results_plot_the_aim_of_hands_that_shot() {
-        let fills = |shots: [u32; 2]| {
-            let mut d = Driver::new();
-            let mut r = run(1, Difficulty::Normal, Grade::SPlus, 8_888_888, false);
-            for (h, n) in shots.into_iter().enumerate() {
-                for _ in 0..n {
-                    r.aim.add(hand_of(h), [1.4, 1.4]);
-                }
-            }
-            d.click(Act::Play);
-            d.click(Act::Start);
-            d.fe.song_finished(r, &mut d.cmds);
-            d.frame(MenuInput::default());
-            let l = d.fe.layout();
-            let plot: Vec<_> = l.fills.iter().map(|f| rect_box(&f.0)).filter(|b| b.2 < -0.56 && b.1 > 0.05).collect();
-            for b in &plot {
-                assert!(b.0 > -l.w * 0.5 && !l.labels.iter().any(|x| overlap(*b, label_box(x))), "{b:?}");
-            }
-            plot.len()
-        };
-        let min = aim::MIN_SHOTS;
-        let one = fills([min, 0]);
-        assert!(one > 30, "{one}");
-        assert_eq!(fills([min, min]), 2 * one);
-        assert_eq!(fills([min - 1, min]), one);
-        assert_eq!(fills([0, 0]), 0);
     }
 
     /// The grade column (stars, FAILED, practice tempo) keeps at least 4
@@ -3553,48 +3425,6 @@ mod tests {
                 let b = label_box(&l.labels[0]);
                 assert!(b.0 > -l.w / 2.0 && b.2 < l.w / 2.0, "{}", l.labels[0].text);
             }
-        }
-    }
-
-    #[test]
-    fn results_offer_the_weakest_section_and_loop_it() {
-        use crate::progress::SectionAcc;
-        let mut d = Driver::new();
-        let secs = d.fe.sections(1);
-        let mut sections = vec![SectionAcc { acc_bp: 9_900, judged: 20 }; secs.len()];
-        let finish = |d: &mut Driver, sections: &[SectionAcc], m| {
-            let r = RunResult { sections: sections.to_vec(), modifier: m, speed_pct: 90, ..crate::progress::tests::run(1, Difficulty::Normal, Grade::B, 8_888_888, false) };
-            d.fe.song_finished(r, &mut Vec::new());
-            d.frame(MenuInput::default());
-        };
-        finish(&mut d, &sections, Modifier::None);
-        assert!(d.fe.layout().find(Act::Weakest).is_none(), "nothing to practise");
-        for (i, s) in secs.iter().enumerate() {
-            sections[i].acc_bp = 6_000;
-            for m in [Modifier::Mirror, Modifier::OneLife] {
-                for replay in [false, true] {
-                    finish(&mut d, &sections, m);
-                    d.fe.replay_ready = replay;
-                    let l = d.fe.results_layout();
-                    assert_no_collisions(&l, &s.label);
-                    let b = &l.buttons[l.find(Act::Weakest).expect("practice button")];
-                    assert_eq!(b.text, s.label);
-                    // The strip: one block a section, a line under the weakest.
-                    let strip: Vec<_> = l.fills.iter().filter(|f| (f.0.y - STRIP_Y).abs() < 1e-6).collect();
-                    assert_eq!(strip.len(), secs.len());
-                    assert!(strip.iter().enumerate().all(|(k, f)| (f.1 == ui::WARN) == (k == i)));
-                    assert_eq!(l.fills.iter().filter(|f| f.0.y < STRIP_Y - 0.015).count(), 1);
-                    assert!(l.buttons.iter().all(|b| b.rect.x.abs() + b.rect.hw <= l.w / 2.0));
-                    for (k, a) in l.buttons.iter().enumerate() {
-                        assert!(l.buttons[k + 1..].iter().all(|b| !overlap(rect_box(&a.rect), rect_box(&b.rect))), "buttons overlap");
-                    }
-                }
-                d.take();
-                d.click(Act::Weakest);
-                assert!(d.take().contains(&Command::StartSong { song: 1, difficulty: Difficulty::Normal, no_fail: false, speed_pct: 90, section: Some(i as u8) }));
-                assert_eq!(d.fe.run_modifier(), if m == Modifier::OneLife { Modifier::None } else { m });
-            }
-            sections[i].acc_bp = 9_900;
         }
     }
 
@@ -4591,69 +4421,6 @@ mod tests {
         assert_eq!(d.fe.selected_song(), first);
         d.click(Act::PrevSong);
         assert_eq!(d.fe.selected_song(), (first + n - 1) % n);
-    }
-
-    #[test]
-    fn song_cards_show_density_and_results_show_the_early_late_histogram() {
-        let mut d = Driver::new();
-        d.click(Act::Play);
-        let song = d.fe.selected_song();
-        assert!(!d.fe.layout().labels.iter().any(|l| l.text.ends_with("/S")), "nothing before the host has charts");
-        let st = |notes, nps| ChartStats { notes, mines: 3, nps };
-        d.fe.set_chart_stats(song, [st(180, 1.2), st(296, 1.9), st(540, 3.6), st(812, 5.4)], [st(170, 1.1); 4]);
-        d.fe.modifier = Modifier::OneHand;
-        assert!(d.fe.select_layout().labels.iter().filter(|x| x.text == "1.1/S").count() == 4, "1 HAND shows its own charts");
-        d.fe.modifier = Modifier::None;
-        d.frame(MenuInput::default());
-        let l = d.fe.layout();
-        let dens: Vec<&str> = l.labels.iter().filter(|l| l.text.ends_with("/S")).map(|l| l.text.as_str()).collect();
-        assert_eq!(dens, ["1.2/S", "1.9/S", "3.6/S", "5.4/S"]);
-        let lit: Vec<&str> = l.labels.iter().filter(|l| l.text.ends_with("/S") && l.colour == ui::TEXT).map(|l| l.text.as_str()).collect();
-        assert_eq!(lit, ["1.9/S"], "the chosen difficulty (Normal) is brighter");
-        assert_no_collisions(l, "song select");
-        // The rows from BPM down to the difficulty chips keep at least 2
-        // small glyph px between them (they touched on the 5x7 renders).
-        let min_gap = 2.0 * ui::SMALL_PX - 1e-4;
-        let bpm = label_box(l.labels.iter().find(|x| x.text.contains(" BPM")).unwrap());
-        let stars = label_box(l.labels.iter().find(|x| x.text.ends_with(" / 12")).unwrap());
-        let chips = rect_box(&l.buttons[l.find(Act::Diff(Difficulty::Easy)).unwrap()].rect);
-        assert!(bpm.1 - stars.3 >= min_gap, "BPM to stars: {}", bpm.1 - stars.3);
-        for x in l.labels.iter().filter(|x| x.text.ends_with("/S")) {
-            let b = label_box(x);
-            assert!(stars.1 - b.3 >= min_gap, "stars to {}: {}", x.text, stars.1 - b.3);
-            assert!(b.1 - chips.3 >= min_gap, "{} to the chips: {}", x.text, b.1 - chips.3);
-        }
-        d.click(Act::Diff(Difficulty::Hard));
-        assert!(d.fe.layout().labels.iter().any(|l| l.text == "3.6/S" && l.colour == ui::TEXT));
-
-        // Results: a bar per 10 ms bin, coloured early / centre / late.
-        let mut r = run(song, Difficulty::Normal, Grade::A, 50_000, false);
-        for (i, h) in r.hist.iter_mut().enumerate() {
-            *h = (i as u16 % 7) * 3;
-        }
-        r.hist[progress::HIST_BINS / 2] = 40;
-        d.fe.song_finished(r.clone(), &mut d.cmds);
-        d.frame(MenuInput::default());
-        let l = d.fe.layout();
-        assert_eq!(l.fills.len(), progress::HIST_BINS + 2, "bars + zero tick + axis");
-        let tallest = l.fills.iter().take(progress::HIST_BINS).map(|f| f.0.hh).fold(0.0, f32::max);
-        assert_eq!(l.fills[progress::HIST_BINS / 2].0.hh, tallest);
-        assert_eq!(l.fills[progress::HIST_BINS / 2].1, ui::TEXT);
-        assert_eq!((l.fills[1].1, l.fills[progress::HIST_BINS - 1].1), (HIST_EARLY, HIST_LATE), "lit bins");
-        assert!(l.fills[0].0.x < l.fills[progress::HIST_BINS - 1].0.x, "early on the left");
-        assert_no_collisions(l, "results");
-        d.fe.set_replay_available(true);
-        assert_no_collisions(d.fe.layout(), "results + replay");
-        // Failed run: FAILED label sits clear of the histogram too.
-        r.grade = Grade::F;
-        d.fe.song_finished(r.clone(), &mut d.cmds);
-        d.frame(MenuInput::default());
-        assert_no_collisions(d.fe.layout(), "failed results");
-        // No hits: no histogram.
-        r.hist = [0; progress::HIST_BINS];
-        d.fe.song_finished(r, &mut d.cmds);
-        d.frame(MenuInput::default());
-        assert!(d.fe.layout().fills.is_empty());
     }
 
     #[test]
