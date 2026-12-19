@@ -4,6 +4,7 @@
 //! tested on Linux in CI. The OpenXR/Vulkan runtime builds for Android, and with
 //! `xr-desktop` for Linux so that it can run against Monado.
 
+pub mod air_tone;
 pub mod anchor_source;
 pub mod app;
 #[cfg(any(test, target_os = "android", feature = "xr-desktop"))]

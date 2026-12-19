@@ -6,6 +6,7 @@
 //! Everything is a closed-form function of display time or of the beat, so 72,
 //! 90 and 120 Hz draw the same picture and a frame allocates nothing.
 
+use crate::air_tone;
 use crate::game::{hash01, Scene};
 use crate::math::{self, QUAT_ID};
 use crate::mesh::MeshId;
@@ -213,7 +214,8 @@ pub fn air(scene: &mut Scene, theme: u8, beat: f64, a: &Air) {
         };
         let x = side * (AIR_CLEAR + sway + across * wide);
         let p = [x, AIR_LOW + up * AIR_Y, AIR_FAR + along * (AIR_NEAR - AIR_FAR)];
-        let c = tint.map(|v| v * level * (0.6 + 0.6 * r(7)));
+        // Darker in steps with distance (air_tone), so far motes give way to the targets.
+        let c = tint.map(|v| v * level * air_tone::mote(along, k, r(7)));
         pixel(scene, p, [size, size * d.tall], c);
     }
     // Wisps: tumbling swarms, brighter at the heart, that keep up with the
@@ -229,7 +231,7 @@ pub fn air(scene: &mut Scene, theme: u8, beat: f64, a: &Air) {
         let (sin, cos) = (wrap(beat / 12.0 + f64::from(r(5))) * std::f32::consts::TAU).sin_cos();
         for (i, o) in swarm.offsets.iter().enumerate() {
             let p = [centre[0] + o[0] * cos - o[2] * sin, centre[1] + o[1], centre[2] + o[0] * sin + o[2] * cos];
-            let glint = level * (1.1 - 0.6 * i as f32 / WISP_POINTS as f32);
+            let glint = level * 1.1 * air_tone::wisp(i, WISP_POINTS as usize);
             pixel(scene, p, [0.085 * ends(along); 2], heart.map(|v| v * glint));
         }
     }
@@ -382,6 +384,29 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn far_motes_are_drawn_darker_in_steps_than_near_ones() {
+        for theme in 0..THEMES {
+            let s = air_at(theme, 37.7, 1.0);
+            let brightness = |i: &Instance| i.color[..3].iter().copied().fold(0.0, f32::max);
+            let (mut far, mut near) = (Vec::new(), Vec::new());
+            // Motes only: wisps are drawn last, WISPS * WISP_POINTS of them.
+            let motes = &pixels(&s)[..pixels(&s).len() - (WISPS * WISP_POINTS) as usize];
+            for i in motes {
+                let along = (i.pos[2] - AIR_FAR) / (AIR_NEAR - AIR_FAR);
+                if along < 0.2 { far.push(brightness(i)) } else if along > 0.8 { near.push(brightness(i)) }
+            }
+            let mean = |v: &[f32]| v.iter().sum::<f32>() / v.len() as f32;
+            assert!(!far.is_empty() && !near.is_empty(), "theme {theme}");
+            assert!(mean(&far) < 0.75 * mean(&near), "theme {theme}: far {} near {}", mean(&far), mean(&near));
+            // A few shades, not a smooth spread: four bands times two ranks.
+            let mut shades: Vec<u32> = motes.iter().map(|i| (brightness(i) * 1e4).round() as u32).collect();
+            shades.sort_unstable();
+            shades.dedup();
+            assert!(shades.len() <= 8, "theme {theme}: {} shades", shades.len());
         }
     }
 

@@ -746,7 +746,7 @@ The three danger rows (`quest/src/danger.rs`) only apply to runs that can fail: 
 * Bright values are reserved for imminent targets (inside 0.5 s of their note), tracers and hit bursts.
 * Text is at least 1.2° of x-height, with no thin lines under 2 px at Quest resolution. Hand colours are always paired with a shape cue.
 
-**Drifting air** (`quest/src/debris.rs`). Motes pass the player at the land's speed, 3 m per beat, and differ per song: embers, petals, bubbles, snow, rain and so on. Four wisps (tumbling swarms, after Scraped Again) keep up for a while. They brighten with the backdrop pulse, are greyed so none has a hand colour, and leave 2.2 m either side of the player open. A drop throws up voxel fountains beside the path, outside the target field, and again every four bars. MIDNIGHT thins the motes to 30%. Reduce motion holds them still, without fountains.
+**Drifting air** (`quest/src/debris.rs`). Motes pass the player at the land's speed, 3 m per beat, and differ per song: embers, petals, bubbles, snow, rain and so on. Four wisps (tumbling swarms, after Scraped Again) keep up for a while. They brighten with the backdrop pulse, step darker in four depth bands towards the far end where targets come from, with wisps brightest at the heart in the same steps (`quest/src/air_tone.rs`), are greyed so none has a hand colour, and leave 2.2 m either side of the player open. A drop throws up voxel fountains beside the path, outside the target field, and again every four bars. MIDNIGHT thins the motes to 30%. Reduce motion holds them still, without fountains.
 
 **Light show** (`quest/src/show.rs`). The arena follows the song's sections:
 
