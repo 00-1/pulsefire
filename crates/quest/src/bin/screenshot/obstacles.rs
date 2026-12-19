@@ -15,6 +15,7 @@ use pulsefire_game::catalogue;
 pub(super) fn probe(cam: &mut Camera<'_>, out: &Path) {
     capture(cam, out, 2, "obstacle-materials.png");
     capture(cam, out, 4, "obstacle-materials-far.png");
+    sightlines(cam, out);
 }
 
 fn capture(cam: &mut Camera<'_>, out: &Path, beats: u64, name: &str) {
@@ -94,4 +95,96 @@ fn capture(cam: &mut Camera<'_>, out: &Path, beats: u64, name: &str) {
             );
         }
     });
+}
+
+/// Compare identical frames at the warning with no obstacle, the original
+/// uncut geometry, and the real gameplay draw. Deliberately put a boss
+/// throw and an active slide behind the red edge, independent of the charter.
+fn sightlines(cam: &mut Camera<'_>, out: &Path) {
+    use super::{Hand, HandPose, Play, Profile};
+    use pulsefire_core::Chart;
+
+    let frame = i64::from(RATE);
+    for (name, kind, notes) in [
+        (
+            "throw",
+            Kind::Beam,
+            "tap 1920 1 L d1\ntap 3840 2 R c2\ntap 4320 3 L e2\ntap 4800 4 R c2\ntap 5280 5 L e2\ntap 5760 6 R c2",
+        ),
+        ("slide", Kind::WallLeft, "hold 480 1 L c2.8 dur=960 path=c2.8>e2.8"),
+    ] {
+        let chart = Chart::parse(&format!(
+            "pulsefire-chart 1\nsong t\nseed 1\ndifficulty hard\ntempo 0 120\n{notes}\n"
+        ))
+        .unwrap();
+        let arena = Arena {
+            seated: kind == Kind::WallLeft,
+            ..Arena::default()
+        };
+        let o = Obstacle::at(kind, 1920, &chart.tempo, RATE, arena.seated);
+        let mut play = Play::with_arena(&chart, RATE, arena);
+        play.view = pulsefire::app::view_of(&Profile::default(), "glasswork");
+        if arena.seated {
+            let mut cues = Vec::new();
+            for f in (frame / 2..=frame).step_by(480) {
+                let t = f as f64 / f64::from(RATE);
+                let p = play.judge.hold_cursor(&play.judge.holds()[0], f) - arena.head;
+                let pose = HandPose {
+                    pos: HEAD,
+                    rot: math::quat_look([p.x, p.y, p.z]),
+                    valid: true,
+                };
+                if f == frame / 2 {
+                    play.shoot(f, Hand::Left, pose, t, &mut cues);
+                }
+                play.hold_input(f, f, [true, false], &[pose, HandPose::default()], [None; 2]);
+                play.update(f, t, &mut cues);
+            }
+            assert_eq!(play.judge.active_hold(Hand::Left), Some(0));
+        } else {
+            play.set_boss([frame, 7 * frame]);
+        }
+        let mut scene = Scene::default();
+        let draw = |p: &Play, s: &mut Scene| p.build_scene(frame, 1.0, 2.0, &[HandPose::default(); 2], s);
+        draw(&play, &mut scene);
+        let point = if arena.seated {
+            let c = play.judge.hold_cursor(&play.judge.holds()[0], frame);
+            [c.x, c.y, c.z]
+        } else {
+            let enemy = pulsefire::enemies::bodies(&scene).find(|i| i.scale[0] < 1.).unwrap();
+            assert!(enemy.pos[1] > HEAD[1], "still leaving the boss, above its lane");
+            [enemy.pos[0], enemy.pos[1], enemy.pos[2]]
+        };
+        let mut capture = |scene: &Scene, suffix: &str| {
+            let mut samples = [[0u32; 25]; 2];
+            cam.capture_checked(scene, &out.join(format!("obstacle-{name}-{suffix}.png")), |rgba| {
+                let w = EYE as usize;
+                for (eye, view) in eyes().iter().enumerate() {
+                    let [x, y, _, clip_w] = math::transform(view, point);
+                    let px = |p: f32| ((p / clip_w + 1.) * 0.5 * EYE as f32) as usize;
+                    for (i, sample) in samples[eye].iter_mut().enumerate() {
+                        let at = ((eye * w + px(y) + i / 5 - 2) * w + px(x) + i % 5 - 2) * 4;
+                        *sample = u32::from_le_bytes(rgba[at..at + 4].try_into().unwrap());
+                    }
+                }
+            });
+            samples
+        };
+        let reference = capture(&scene, "open");
+        obstacles::scene(&mut scene, &play.view, &[o], frame, RATE, &arena, 1., 1.);
+        let before = capture(&scene, "uncut");
+        play.set_obstacles(vec![o]);
+        scene.clear();
+        draw(&play, &mut scene);
+        let after = capture(&scene, "play");
+        for eye in 0..2 {
+            let changed = |pixels: &[u32; 25]| reference[eye].iter().zip(pixels).filter(|(a, b)| a != b).count();
+            let (old, new) = (changed(&before[eye]), changed(&after[eye]));
+            println!("{name} eye {eye}: {old} of 25 centre pixels covered before, {new} in play");
+            assert!(
+                old > 0 && new == 0,
+                "{name} eye {eye}: expected a real obstruction, then a clear aim point"
+            );
+        }
+    }
 }
