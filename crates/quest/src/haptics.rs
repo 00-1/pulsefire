@@ -173,6 +173,36 @@ impl PcmHaptics {
         (self.len[hand] > 0).then(|| (&self.buf[hand][..self.len[hand]], self.rate[hand]))
     }
 
+    /// Consume one frame. Any accepted samples own the motor, even a
+    /// partial write. A vibration would immediately cancel those samples.
+    pub fn dispatch<E: core::fmt::Debug>(&mut self, hand: usize, live: bool, submit: impl FnOnce(&[f32], f32) -> (Result<(), E>, u32)) -> Option<(f32, u32)> {
+        // Snapshot before a refusal or error can reset the hand's profile.
+        let mut buzz = if live { self.vibration(hand) } else { None };
+        if let Some((buf, rate)) = self.pending(hand).filter(|_| live) {
+            let (result, consumed) = submit(buf, rate);
+            if result.is_ok() && consumed > 0 {
+                self.record_write(hand, consumed);
+                buzz = None;
+            } else {
+                let give_up = if result.is_err() {
+                    self.set_rate(hand, 0.0);
+                    true
+                } else {
+                    self.refuse(hand)
+                };
+                if give_up {
+                    // Parsed by tools/headset_log.py.
+                    let h = hand;
+                    log::warn!("haptic pcm hand {h}: {result:?}, consumed {consumed}, switching to buzz");
+                } else {
+                    log::info!("haptic pcm hand {hand}: no samples taken, buzzed once");
+                }
+            }
+        }
+        self.clear(hand);
+        buzz
+    }
+
     /// Record a successful submission before clearing the mixed buffer.
     pub fn record_write(&mut self, hand: usize, consumed: u32) {
         let requested = self.len[hand];
@@ -254,6 +284,43 @@ mod tests {
         h.set_limit(0.0);
         h.add(0, 1.0, 80);
         assert_eq!(h.vibration(0), None);
+    }
+
+    #[test]
+    fn dispatch_never_overwrites_accepted_samples_or_replays_a_dropped_frame() {
+        let mut h = PcmHaptics::default();
+        h.set_rate(0, 2000.0);
+        for n in [1, 50] {
+            h.add(0, 0.9, 25);
+            assert_eq!(h.dispatch(0, true, |buf, _| {
+                assert_eq!(buf.len(), 50);
+                (Ok::<_, ()>(()), n)
+            }), None);
+        }
+        assert_eq!(h.take_partial(0).count, 1);
+        h.add(0, 0.9, 25);
+        h.milestone(1, 0.6);
+        for hand in 0..2 {
+            for live in [false, true] {
+                assert_eq!(h.dispatch(hand, live, |_, _| -> (Result<(), ()>, u32) { panic!() }), None);
+            }
+        }
+    }
+
+    #[test]
+    fn the_last_refused_hit_still_plays_once() {
+        let mut h = PcmHaptics::default();
+        for error in [false, true] {
+            h.set_rate(0, 2000.0);
+            for _ in 0..if error { 1 } else { MAX_REFUSALS } {
+                h.add(0, 0.3, 10);
+                h.add(0, 0.7, 20);
+                assert_eq!(h.dispatch(0, true, |_, _| (if error { Err(()) } else { Ok(()) }, 0)), Some((0.7, 20)));
+            }
+            assert_eq!(h.rate(0), 0.0);
+            h.add(0, 0.2, 8);
+            assert_eq!(h.dispatch(0, true, |_, _| -> (Result<(), ()>, u32) { panic!() }), Some((0.2, 8)));
+        }
     }
 
     #[test]

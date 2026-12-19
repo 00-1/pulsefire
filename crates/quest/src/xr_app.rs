@@ -1759,33 +1759,11 @@ fn debug_property(name: &std::ffi::CStr) -> Vec<u8> {
 /// focus (`live`) the runtime plays nothing, so nothing is sent.
 fn send_haptics(session: &xr::Session<xr::Vulkan>, hands: &Hands, pcm: &mut PcmHaptics, live: bool) {
     for h in 0..2 {
-        if !live {
-            pcm.clear(h);
-            continue;
-        }
-        // Snapshot before a refusal or error can reset the hand's profile.
-        let mut vibration = pcm.vibration(h);
-        if let Some((buf, rate)) = pcm.pending(h) {
+        let vibration = pcm.dispatch(h, live, |buf, rate| {
             let mut consumed = 0u32;
             let one_shot = xr::HapticPcmVibrationFB::new().buffer(buf).sample_rate(rate).append(false).samples_consumed(&mut consumed);
-            let result = hands.haptic.apply_feedback(session, hands.paths[h], &one_shot);
-            if result.is_err() || consumed == 0 {
-                let give_up = if result.is_err() {
-                    pcm.set_rate(h, 0.0);
-                    true
-                } else {
-                    pcm.refuse(h)
-                };
-                if give_up {
-                    log::warn!("haptic pcm hand {h}: {result:?}, consumed {consumed}, switching to buzz");
-                } else {
-                    log::info!("haptic pcm hand {h}: no samples taken, buzzed once");
-                }
-            } else {
-                pcm.record_write(h, consumed);
-                vibration = None;
-            }
-        }
+            (hands.haptic.apply_feedback(session, hands.paths[h], &one_shot), consumed)
+        });
         if let Some((amplitude, ms)) = vibration {
             let buzz = xr::HapticVibration::new()
                 .amplitude(amplitude)
@@ -1793,7 +1771,6 @@ fn send_haptics(session: &xr::Session<xr::Vulkan>, hands: &Hands, pcm: &mut PcmH
                 .duration(xr::Duration::from_nanos(i64::from(ms) * 1_000_000));
             let _ = hands.haptic.apply_feedback(session, hands.paths[h], &buzz);
         }
-        pcm.clear(h);
     }
 }
 
