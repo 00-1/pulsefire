@@ -1079,7 +1079,7 @@ unsafe fn run_vulkan(
             }
         }
 
-        let input_screen = game.screen();
+        let capture = game.input_capture();
         {
             let (now_ns, display_ns) = crate::xr_clock::frame_times(now_ns, observed_ns, t_display, xr_to_mono);
             let input = Input {
@@ -1125,7 +1125,7 @@ unsafe fn run_vulkan(
             }
         }
         if let Some(p) = &poller {
-            lock(&p.state.shared).finish_frame(input_screen, game.screen(), game.shot_live());
+            lock(&p.state.shared).finish_frame(capture, game.input_capture(), game.shot_live());
         }
         send_haptics(&session, &hands, &mut pcm, live);
 

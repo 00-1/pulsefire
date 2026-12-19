@@ -173,12 +173,13 @@ impl Shared {
         self.configure(Config::default(), true, 0, 0);
     }
 
-    /// A trigger waiting behind a release belongs to the old screen.
+    /// A trigger waiting behind a release belongs to the old capture
+    /// (play, WATCH or a calibration test). Its menu may share the screen.
     /// Invalidate even a poll still inside xrSyncActions. The next frame
     /// re-enables polling with fresh gates, just as after a focus change.
     /// A clock gap only silences early clicks and keeps every timed edge.
-    pub fn finish_frame(&mut self, before: Screen, after: Screen, click: bool) {
-        if matches!(before, Screen::Playing | Screen::Replay) && before != after {
+    pub fn finish_frame(&mut self, before: Option<Screen>, after: Option<Screen>, click: bool) {
+        if before.is_some() && before != after {
             self.suspend();
         } else {
             self.cfg.click = click;
@@ -401,7 +402,7 @@ mod tests {
     fn missing_anchor_silences_early_clicks_without_losing_shots() {
         let mut s = armed();
         let epoch = s.start();
-        s.finish_frame(Screen::Playing, Screen::Playing, false);
+        s.finish_frame(Some(Screen::Playing), Some(Screen::Playing), false);
         s.apply(epoch, edge(true, 1002 * MS), 1004 * MS, 50, |_| panic!("gap"));
         assert!(!s.take().press[0].unwrap().clicked);
     }
@@ -424,11 +425,7 @@ mod tests {
 
     #[test]
     fn buffered_and_in_flight_shots_cannot_select_a_new_panel() {
-        for (before, after) in [
-            (Screen::Playing, Screen::Paused),
-            (Screen::Playing, Screen::Results),
-            (Screen::Replay, Screen::SongSelect),
-        ] {
+        for before in [Screen::Playing, Screen::Replay, Screen::Calibrate] {
             let mut s = armed();
             let p = s.start();
             for (t, down) in [(1004, true), (1008, false), (1012, true)] {
@@ -437,7 +434,7 @@ mod tests {
             let first = s.take();
             assert!(first.press[0].unwrap().clicked && first.release[0].is_some());
             // Includes an automatic pause, without a Menu button edge.
-            s.finish_frame(before, after, false);
+            s.finish_frame(Some(before), None, false);
             let menu = Config { click: false, ..cfg() };
             s.configure(menu, false, 1015 * MS, 11 * MS);
             let mut stale = edge(false, 1016 * MS);

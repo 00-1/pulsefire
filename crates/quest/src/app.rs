@@ -952,6 +952,13 @@ impl App {
         self.fe.screen()
     }
 
+    /// Where presses go while they are reserved for something other than
+    /// panel buttons. A timing test and its review share the same screen.
+    pub fn input_capture(&self) -> Option<Screen> {
+        let screen = self.screen();
+        (matches!(screen, Screen::Playing | Screen::Replay) || self.fe.calibration_running() || self.fe.verifying()).then_some(screen)
+    }
+
     /// Tools and tests: block until every song and the practice track are
     /// prepared (deterministic starts). Never call this on the XR thread.
     #[cfg(any(test, feature = "desktop"))]
@@ -1177,7 +1184,7 @@ impl App {
     }
 
     pub fn frame(&mut self, input: &Input, host: &mut dyn Host, scene: &mut Scene) {
-        let input_screen = self.fe.screen();
+        let capture = self.input_capture();
         self.t = input.t;
         if std::mem::take(&mut self.just_returned) {
             // The runtime may have skipped every frame while suspended.
@@ -1239,9 +1246,9 @@ impl App {
 
         // Menus.
         if self.fe.screen() != Screen::Playing {
-            // Menu can pause play or leave WATCH above. A concurrent
-            // shot or B/Y was made before the new buttons were visible.
-            self.menu_frame(input, input_screen == self.fe.screen());
+            // A pause, the end of WATCH or the last calibration window
+            // can expose new buttons after this poll was already taken.
+            self.menu_frame(input, capture == self.input_capture());
         }
         self.run_commands(host, input.head);
 
@@ -2563,6 +2570,7 @@ mod tests {
 
     mod clicks;
     mod bosses;
+    mod beats;
     mod timing;
 
     #[test]
