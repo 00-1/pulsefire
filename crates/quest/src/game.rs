@@ -1140,6 +1140,10 @@ impl Play {
                 let radius = self.judge.radius * scale * (1.0 + 0.4 * heat);
                 self.push_fx(Fx { kind: FxKind::Shock { radius, secs }, pos: p, t0: t, colour });
             }
+            Judgement::MineHit if self.view.reduce_motion => {
+                // Preserve a local penalty cue without shards or a shockwave.
+                self.push_fx(Fx { kind: FxKind::Mark(Judgement::MineHit), pos: p, t0: t, colour: MINE_RIM });
+            }
             Judgement::MineHit => {
                 self.mine_hit = t;
                 self.push_fx(Fx { kind: FxKind::Shock { radius: 1.6, secs: 0.3 }, pos: p, t0: t, colour: [0.5, 0.1, 0.6] });
@@ -1174,7 +1178,7 @@ impl Play {
             cues.push(Cue::Haptic { hand: h as usize, amplitude, ms });
             self.last_hit[h as usize] = t;
         }
-        if burst > 0.0 {
+        if burst > 0.0 && !self.view.reduce_motion {
             let count = (PARTICLES_PER_HIT as f32 * burst * (1.0 + 0.75 * heat) * if pip { 0.5 } else { 1.0 }).round() as u32;
             // The target breaks into its own colour, with the grade's in it.
             let kind = o.note_id.and_then(|id| self.judge.targets().iter().find(|g| g.id == id)).map(|g| g.kind);
@@ -1381,8 +1385,6 @@ impl Play {
 
         for (h, hp) in hands.iter().enumerate() {
             if hp.valid {
-                let flash = (1.0 - ((t - self.last_hit[h]) / 0.15) as f32).clamp(0.0, 1.0);
-                let recoil = RECOIL_M * spring_release((t - self.last_shot[h]) as f32);
                 // GAME_DESIGN §8 hold tick: while a hold is held, the sight locks
                 // onto the cursor at the tube's centre. Only the drawing changes;
                 // the judge reads the real aim. The free sight hides while the
@@ -1403,6 +1405,12 @@ impl Play {
                         sight = held_sight_alpha(drift);
                     }
                 }
+                if calm {
+                    blaster(scene, hp, self.view.hands[h], 0.0, 0.0, sight);
+                    continue;
+                }
+                let flash = (1.0 - ((t - self.last_hit[h]) / 0.15) as f32).clamp(0.0, 1.0);
+                let recoil = RECOIL_M * spring_release((t - self.last_shot[h]) as f32);
                 blaster(scene, hp, self.view.hands[h], flash, recoil, sight);
                 // Muzzle flash on every shot, hit or not.
                 let muzzle = (1.0 - (t - self.last_shot[h]) / MUZZLE_SECS).clamp(0.0, 1.0) as f32;
@@ -1450,7 +1458,7 @@ impl Play {
     }
 
     /// Miss ghosts, judgement marks and shock rings.
-    /// `calm` (reduce motion) drops the expanding shock rings.
+    /// `calm` (reduce motion) skips shock rings and crumbling debris.
     fn fx_scene(&self, t: f64, calm: bool, grades: &Grades, scene: &mut Scene) {
         let head = a(self.judge.arena.head);
         for f in &self.fx {
@@ -1461,10 +1469,10 @@ impl Play {
             }
             let c = f.colour;
             match f.kind {
+                FxKind::Ghost { .. } | FxKind::Shock { .. } if calm => {}
                 FxKind::Ghost { size } => {
                     debris::crumble(scene, f.pos, size, c, k);
                 }
-                FxKind::Shock { .. } if calm => {}
                 FxKind::Shock { radius, .. } => {
                     let r = radius * (0.4 + 0.6 * (1.0 - (1.0 - k) * (1.0 - k)));
                     let dim = 1.0 - k;
@@ -2604,6 +2612,37 @@ mod tests {
         let c = a(p.judge.position(&tg, frame));
         let dir = [c[0] - origin[0], c[1] - origin[1], c[2] - origin[2]];
         HandPose { pos: origin, rot: math::quat_look(dir), valid: true }
+    }
+
+    #[test]
+    fn reduced_motion_keeps_shot_feedback_without_debris_recoil_or_flash() {
+        let mut p = play();
+        p.view.reduce_motion = true;
+        let i = plain(&p, 0);
+        let frame = p.judge.targets()[i].frame;
+        let pose = aim_at(&p, i, frame);
+        let mut cues = Vec::new();
+        p.shoot(frame, Hand::Left, pose, 1.0, &mut cues);
+        p.update(frame + 10, 1.0, &mut cues);
+        assert!(p.particles.is_empty() && !p.tracers.is_empty());
+        assert!(p.fx.iter().any(|f| matches!(f.kind, FxKind::Mark(Judgement::Perfect))));
+        assert!(cues.iter().any(|c| matches!(c, Cue::Haptic { hand: 0, ms: 25, .. })));
+        let draw = |p: &Play| {
+            let mut sc = Scene::default();
+            p.build_scene(frame, 1.01, 0.0, &[pose, HandPose::default()], &mut sc);
+            sc.lists
+        };
+        let fired = draw(&p);
+        assert_eq!(p.last_hit[0], 1.0);
+        assert_eq!(p.last_shot[0], 1.0);
+        p.last_hit[0] = f64::MIN;
+        p.last_shot[0] = f64::MIN;
+        assert!(fired == draw(&p));
+
+        let mine = Outcome { note_id: None, judgement: Judgement::MineHit, error: 0, hand: Some(Hand::Left), frame, pos: p.judge.arena.head, part: Part::Note };
+        p.feedback(&mine, 1.1, &mut cues);
+        assert!(p.particles.is_empty());
+        assert!(p.fx.iter().any(|f| matches!(f.kind, FxKind::Mark(Judgement::MineHit))));
     }
 
     #[test]

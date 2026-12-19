@@ -77,11 +77,12 @@ impl Grades {
                 Judgement::Perfect => "PERFECT",
                 Judgement::Great => "GREAT",
                 Judgement::Good => "GOOD",
+                Judgement::MineHit => "MINE",
                 _ => "MISS",
             };
             // Solid tiles shrink as they dim so they never finish as black text.
             let px = 0.036 * (1.0 - 0.85 * k * k);
-            let rise = 0.35 * (1.0 - (1.0 - k) * (1.0 - k));
+            let rise = if play.view.reduce_motion { 0.0 } else { 0.35 * (1.0 - (1.0 - k) * (1.0 - k)) };
             let centre = [f.pos[0], f.pos[1] + play.judge.radius * 1.3 + rise, f.pos[2]];
             let face = play.face_head(f.pos);
             let [r, g, b] = f.colour.map(|c| c * (1.0 - k * k));
@@ -148,6 +149,19 @@ mod tests {
             assert!(word.covers(target, r));
             assert!(!word.covers(v3(sign * 1.65, 0.0, -14.0), r));
         }
+    }
+
+    #[test]
+    fn reduced_motion_keeps_mine_label_and_occlusion_at_the_same_height() {
+        let mut p = play("tap 960 1 L d2");
+        p.view.reduce_motion = true;
+        p.push_fx(Fx { kind: FxKind::Mark(Judgement::MineHit), ..mark([0.0, 1.6, -7.0]) });
+        let start = Grades::new(&p, 0.0, v(HEAD));
+        let mut later = Grades::new(&p, MARK_SECS * 0.5, v(HEAD));
+        assert_eq!(later.marks[0].word, "MINE");
+        assert_eq!(later.marks[0].centre, start.marks[0].centre);
+        later.protect(start.marks[0].centre, 0.2);
+        assert!(later.marks[0].blocked);
     }
 
     #[test]
