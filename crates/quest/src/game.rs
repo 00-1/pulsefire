@@ -1623,8 +1623,15 @@ impl Play {
                         _ => 0.0,
                     };
                     if side != 0.0 {
-                        let q = math::quat_look([p[0] - hands_mid(hands)[0], 0.0, p[2] - hands_mid(hands)[2]]);
-                        let off = math::quat_rotate(q, [side * size * SIDE_MARK, 0.0, 0.0]);
+                        // Anchor to the shell even when a controller drops out.
+                        // On the shield side clear its half-width (0.5) and
+                        // leave dark space beyond the rim in both eyes.
+                        let q = st.face;
+                        let (x, z) = match tg.form {
+                            Form::Guard { side: shield } if (shield == Hand::Left) == (side < 0.0) => (GUARD_SHIELD + 0.85, 0.35),
+                            _ => (SIDE_MARK, 0.0),
+                        };
+                        let off = math::quat_rotate(q, [side * size * x, 0.0, size * z]);
                         scene.push(
                             MeshId::Cube,
                             [p[0] + off[0], p[1] + off[1], p[2] + off[2]],
@@ -2050,15 +2057,6 @@ pub fn line(scene: &mut Scene, from: [f32; 3], to: [f32; 3], width: f32, colour:
 fn joint_rot(from: [f32; 3], to: [f32; 3], head: [f32; 3], at: [f32; 3]) -> Quat {
     let d = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
     math::quat_look(if dot3(d, d) > 1e-6 { d } else { [0, 1, 2].map(|i| at[i] - head[i]) })
-}
-
-fn hands_mid(h: &[HandPose; 2]) -> [f32; 3] {
-    match (h[0].valid, h[1].valid) {
-        (true, true) => [(h[0].pos[0] + h[1].pos[0]) / 2.0, 0.0, (h[0].pos[2] + h[1].pos[2]) / 2.0],
-        (true, false) => h[0].pos,
-        (false, true) => h[1].pos,
-        _ => [0.0; 3],
-    }
 }
 
 /// How long an arena flash takes to fade, in beats (e^-7 per beat: a
@@ -3027,6 +3025,35 @@ mod tests {
         assert!(p.score.perfect > 20);
         assert!(cues.iter().any(|c| matches!(c, Cue::Sfx(s) if s.sfx == Sfx::HitPerfect)));
         assert!(cues.iter().any(|c| matches!(c, Cue::Haptic { .. })));
+    }
+
+    #[test]
+    fn mono_guard_mark_clears_the_shield_and_stays_on_the_required_side() {
+        for (kind, sign) in [("L", -1.0), ("R", 1.0)] {
+            for shield in ["L", "R"] {
+                let src = format!("pulsefire-chart 1\nsong t\nseed 0x1\ndifficulty normal\nppq 480\ntempo 0 120.0\nguard 960 1 {kind} d2 shield={shield}\n");
+                let mut p = Play::new(&Chart::parse(&src).unwrap(), RATE, [0.0, 1.6, 0.0]);
+                p.view.hands = [[0.8; 3]; 2];
+                let tg = &p.judge.targets()[0];
+                let size = p.judge.radius * tg.radius_scale;
+                let centre = a(p.judge.position(tg, tg.frame));
+                let mut hands = [HandPose::default(); 2];
+                let mut last = None;
+                for tracked in [false, true] {
+                    hands[0].valid = tracked;
+                    hands[0].pos = [-0.7, 1.2, -0.5];
+                    let mut sc = Scene::default();
+                    p.build_scene(tg.frame, 1.0, 2.0, &hands, &mut sc);
+                    let mark = sc.lists[MeshId::Cube as usize].iter().find(|m| m.scale[..3] == [size * 0.26, size, size * 0.26]).unwrap();
+                    let inner = sign * (mark.pos[0] - centre[0]) / size - 0.13;
+                    assert!(inner > if kind == shield { GUARD_SHIELD + 0.5 } else { 1.0 });
+                    if let Some(pos) = last {
+                        assert_eq!(mark.pos, pos);
+                    }
+                    last = Some(mark.pos);
+                }
+            }
+        }
     }
 
     #[test]
