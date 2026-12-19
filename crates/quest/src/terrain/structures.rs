@@ -1,5 +1,6 @@
 //! What was built along the way: a gate over it every eight bars, towers and
-//! viaducts beside it, and ruins, bridges and loose stones in the valley.
+//! viaducts beside it, ruins, bridges and loose stones in the valley, and
+//! Night Courier's railway (`city`).
 //!
 //! A gate stands on a bar line, so the player passes under it on a downbeat.
 //! Nothing here enters the targets' space: gates are above [`FIELD_SKY`],
@@ -7,6 +8,8 @@
 //! [`FIELD_X`].
 
 use super::*;
+
+mod city;
 
 /// Targets stay below this, so a gate may cross the way above it.
 pub(super) const FIELD_SKY: f32 = 15.0;
@@ -85,6 +88,9 @@ fn side_of(theme: usize, piece: usize) -> Option<(Side, f32)> {
 
 /// Whether a structure stands at (`x`, `z`) of a piece, so that no tree does.
 pub(super) fn taken(theme: usize, piece: usize, x: f32, z: f32) -> bool {
+    if city::taken(theme, x) {
+        return true;
+    }
     if piece == GATE && x.abs() > 14.0 && (z - MID).abs() < 3.5 {
         return true;
     }
@@ -116,6 +122,9 @@ impl Faces {
         }
         if let Some((kind, side)) = side_of(theme, piece) {
             self.beside(theme, piece, kind, side);
+        }
+        if theme == city::THEME {
+            self.railway(piece);
         }
         for k in 0..4 {
             self.ruin(theme, piece, k);
