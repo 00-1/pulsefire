@@ -13,7 +13,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: film-${{ github.ref }}-${{ inputs.what }}
+  group: film-${{ github.ref }}-${{ inputs.what }}-${{ inputs.size }}
   cancel-in-progress: true
 jobs:
   film:
@@ -35,7 +35,7 @@ jobs:
         run: bash tools/film_facts.sh film | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
         if: always()
-        with: { name: film, path: film, retention-days: 90 }
+        with: { name: film, path: film, retention-days: "${{ github.event_name == 'push' && 7 || 90 }}" }
       - uses: actions/upload-artifact@v7
         if: always()
-        with: { name: film-stills, path: "film/*-sheet.jpg\nfilm/*-wave.png", retention-days: 90, if-no-files-found: ignore }
+        with: { name: film-stills, path: "film/*-sheet.jpg\nfilm/*-wave.png", retention-days: "${{ github.event_name == 'push' && 7 || 90 }}", if-no-files-found: ignore }
