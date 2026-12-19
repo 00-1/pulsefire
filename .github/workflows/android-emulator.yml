@@ -17,10 +17,15 @@ on:
       - tools/headset_log.py
       - .github/workflows/android-emulator.yml
   workflow_dispatch:
+  # Pushes to main replace each other's waiting runs, so on a busy day none may
+  # finish. This one does.
+  schedule:
+    - cron: '47 */2 * * *'
 permissions:
   contents: read
 concurrency:
-  group: emulator-${{ github.ref }}
+  # A burst of pushes must not replace the scheduled run.
+  group: emulator-${{ github.event_name }}-${{ github.ref }}
   # A newer push to a branch replaces its older run; main keeps its running one.
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 jobs:

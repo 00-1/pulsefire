@@ -441,6 +441,46 @@ impl Record {
     pub fn flagged(&self) -> bool {
         self.no_fail || self.assist
     }
+
+    /// Folds another result for the same chart into this best (a finished
+    /// run, or a duplicate `best` row in a hand-edited file); true when
+    /// `new` takes over the score. Plays are the caller's to count.
+    pub fn fold(&mut self, new: &Record) -> bool {
+        // Stars and FC are monotonic: the best of every attempt counts.
+        self.stars = self.stars.max(new.stars);
+        self.full_combo |= new.full_combo;
+        // Within either class, finishing beats failing even on fewer points.
+        // Across classes a flagged run cannot displace a plain record, and
+        // a plain failure can only improve on another failure.
+        let (cleared, old_cleared) = (new.grade != Grade::F, self.grade != Grade::F);
+        let same_class = new.flagged() == self.flagged();
+        let better = if same_class {
+            (cleared, new.score) > (old_cleared, self.score)
+        } else {
+            !new.flagged() && (cleared || (!old_cleared && new.score > self.score))
+        };
+        // Between two clears, best grade and accuracy are kept
+        // separately from best score (GAME_DESIGN §7), whichever run
+        // scored more: a higher score at a lower grade (x8 streak of
+        // Goods) must not lower the grade or re-lock Expert, and a
+        // better grade at a lower score must still raise it. The same
+        // holds between two flagged (NF or assisted) clears.
+        let keep = cleared && old_cleared && same_class;
+        if better {
+            self.chart_hash = new.chart_hash;
+            self.score = new.score;
+            self.no_fail = new.no_fail;
+            self.assist = new.assist;
+        }
+        if keep {
+            self.acc_bp = self.acc_bp.max(new.acc_bp);
+            self.grade = self.grade.max(new.grade);
+        } else if better {
+            self.acc_bp = new.acc_bp;
+            self.grade = new.grade;
+        }
+        better
+    }
 }
 
 /// Only an improvement earns gold, but either change needs saving.
@@ -933,6 +973,9 @@ impl Profile {
         }
         for (ln, l) in lines {
             let extras = p.extra.len();
+            // False for a duplicate row that changed nothing: its trailing
+            // fields must not replace those of the row that stands.
+            let mut stands = true;
             let err = || ProfileError::Syntax { line: ln };
             let f: Vec<&str> = l.split_whitespace().collect();
             let mut width = layout(f[0]).0;
@@ -963,7 +1006,12 @@ impl Profile {
                 // Damaged: as if taught. TUTORIAL has every lesson.
                 ["untaught", v, ..] => p.untaught = v.parse().unwrap_or(0),
                 ["calibrated", v, ..] => p.calibrated = *v == "1",
-                ["seen", id, ..] => p.seen_unlocks.push((*id).to_string()),
+                ["seen", id, ..] => {
+                    stands = !p.seen_unlocks.iter().any(|s| s == id);
+                    if stands {
+                        p.seen_unlocks.push((*id).to_string());
+                    }
+                }
                 // An unknown live route is dropped: the host reports the route on start.
                 ["route", r, ..] => p.route = AudioRoute::from_key(r),
                 ["offsets", r, i, v, ..] => {
@@ -972,7 +1020,8 @@ impl Profile {
                         Some(r) => {
                             let i = clamp(Key::InputOffset, i).ok_or_else(err)?;
                             let v = clamp(Key::VisualOffset, v).ok_or_else(err)?;
-                            if !p.route_offsets.iter().any(|e| e.0 == r) {
+                            stands = !p.route_offsets.iter().any(|e| e.0 == r);
+                            if stands {
                                 p.route_offsets.push((r, i, v));
                             }
                         }
@@ -1020,7 +1069,20 @@ impl Profile {
                         })
                     })()
                     .ok_or_else(err)?;
-                    p.insert(id, r);
+                    // A second row for one chart (a hand edit) folds in as
+                    // another run would: stars and FC never drop, and the
+                    // row holding the better score keeps its fields.
+                    match p.record_mut(id, r.difficulty) {
+                        Some(old) => {
+                            let plays = old.plays.max(r.plays);
+                            stands = old.fold(&r);
+                            old.plays = plays;
+                            if stands {
+                                p.tails.remove(&row_key(&f));
+                            }
+                        }
+                        None => p.insert(id, r),
+                    }
                 }
                 ["practice", id, diff, bar, acc, fc, rest @ ..] => {
                     let d = Difficulty::from_name(diff).ok_or_else(err)?;
@@ -1060,7 +1122,7 @@ impl Profile {
                     });
                 }
                 ["drawn", id, ..] => {
-                    p.drawn.insert((*id).to_string());
+                    stands = p.drawn.insert((*id).to_string());
                 }
                 ["daily", day, song, modifier, done, streak, rest @ ..] => {
                     let streak: u32 = streak.parse().map_err(|_| err())?;
@@ -1088,7 +1150,7 @@ impl Profile {
                 [kind, ..] if !KNOWN_LINES.contains(kind) => p.extra.push(l.to_string()),
                 _ => return Err(err()),
             }
-            if p.extra.len() == extras && f.len() > width {
+            if stands && p.extra.len() == extras && f.len() > width {
                 p.tails.insert(row_key(&f), f[width..].join(" "));
             }
         }
@@ -1673,6 +1735,8 @@ mod eras;
 mod round_trip;
 #[cfg(test)]
 mod beyond;
+#[cfg(test)]
+mod duplicates;
 
 #[cfg(test)]
 mod recovery {

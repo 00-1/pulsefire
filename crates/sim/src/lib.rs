@@ -4,6 +4,7 @@ use pulsefire_audio::rng::Rng;
 use pulsefire_core::chart::{Chart, Hand, NoteKind};
 use pulsefire_core::geom::{Ray, Vec3};
 use pulsefire_core::judge::{Arena, Input, InputKind, Judge, Outcome, Role};
+use pulsefire_core::modifier::Modifier;
 use pulsefire_core::replay::Replay;
 use pulsefire_core::score::ScoreState;
 
@@ -101,6 +102,28 @@ pub struct Playthrough {
     pub outcomes: Vec<Outcome>,
     /// Every input in the order it was handed to the judge.
     pub replay: Replay,
+    /// Index in `outcomes` of the one that failed the run, if one did.
+    /// The judge goes on to the end; the score ignores what follows.
+    pub failed_at: Option<usize>,
+}
+
+/// How a run is set up beyond the arena: whether it can fail, and the run
+/// modifier. MIRROR and 1 HAND change the chart itself: hand this the
+/// chart as played. ONE LIFE ends the run on the first mistake, but only
+/// with No-Fail off, as in the game.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RunRules {
+    pub no_fail: bool,
+    pub modifier: Modifier,
+}
+
+impl RunRules {
+    /// What the bot gate always played: No-Fail, no modifier.
+    pub const NO_FAIL: RunRules = RunRules { no_fail: true, modifier: Modifier::None };
+    /// A song played to be cleared: health can run out.
+    pub const FAIL_ON: RunRules = RunRules { no_fail: false, modifier: Modifier::None };
+    /// ONE LIFE, as song select starts it.
+    pub const ONE_LIFE: RunRules = RunRules { no_fail: false, modifier: Modifier::OneLife };
 }
 
 /// Play `chart` with `bot`, delivering inputs to the judge in batches at an
@@ -111,14 +134,23 @@ pub fn play(chart: &Chart, bot: Bot, rate: u32, sync_hz: u32, sync_delay_ms: u32
 
 /// [`play`] with the player's own settings.
 pub fn play_in(chart: &Chart, bot: Bot, rate: u32, sync_hz: u32, sync_delay_ms: u32, arena: Arena) -> Playthrough {
+    play_run(chart, bot, rate, sync_hz, sync_delay_ms, arena, RunRules::NO_FAIL)
+}
+
+/// [`play_in`] under `rules`: the score and the replay header are set up
+/// as the game's `set_modifier` does.
+pub fn play_run(chart: &Chart, bot: Bot, rate: u32, sync_hz: u32, sync_delay_ms: u32, arena: Arena, rules: RunRules) -> Playthrough {
     let mut judge = Judge::new(chart, rate, arena);
     let inputs = bot_inputs(&judge, bot);
     assert!(rate > 0 && sync_hz > 0);
     let mut poll = 0i64;
     let delay = i64::from(sync_delay_ms) * i64::from(rate) / 1000;
     let end = judge.last_frame() + i64::from(rate) * 2;
-    let mut score = ScoreState::new(chart.difficulty, true);
-    let mut replay = Replay::new(chart, rate, &arena, true);
+    let mut score = ScoreState::new(chart.difficulty, rules.no_fail);
+    score.one_life = rules.modifier == Modifier::OneLife;
+    let mut replay = Replay::new(chart, rate, &arena, rules.no_fail);
+    replay.header.flags |= rules.modifier.flag();
+    let mut failed_at = None;
     let mut outcomes = Vec::new();
     let mut next = 0;
     let mut now = -i64::from(rate);
@@ -133,12 +165,15 @@ pub fn play_in(chart: &Chart, bot: Bot, rate: u32, sync_hz: u32, sync_delay_ms: 
         }
         replay.record(&inputs[start..next]);
         judge.update_inputs(&inputs[start..next], now, &mut outcomes);
-        for o in &outcomes[first..] {
+        for (i, o) in outcomes.iter().enumerate().skip(first) {
             score.apply(o);
+            if score.failed && failed_at.is_none() {
+                failed_at = Some(i);
+            }
         }
         // Round each absolute poll time to avoid drift at 72 and 90 Hz.
         poll += 1;
         now = poll * i64::from(rate) / i64::from(sync_hz) - i64::from(rate);
     }
-    Playthrough { score, outcomes, replay }
+    Playthrough { score, outcomes, replay, failed_at }
 }

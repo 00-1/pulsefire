@@ -262,6 +262,13 @@ impl AudioOut {
         self.shared.disconnected.store(true, Ordering::Release);
     }
 
+    /// The output device went away (fault injection only; AAudio's error
+    /// callback does this for a real one).
+    #[cfg(feature = "fault-injection")]
+    pub fn flag_disconnected(&self) {
+        self.shared.disconnected.store(true, Ordering::Release);
+    }
+
     /// The app flagged this stream as stalled (not a device disconnect).
     pub fn stalled(&self) -> bool {
         self.shared.stalled.load(Ordering::Acquire)

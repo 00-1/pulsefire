@@ -26,6 +26,7 @@ mod overdrive;
 mod plate_ring;
 mod popups;
 mod rest;
+mod rival;
 mod scoring;
 mod shed;
 mod split;
@@ -971,14 +972,17 @@ impl Play {
         }
     }
 
-    pub(crate) fn begin_pace_load(&mut self) {
+    /// Count this run's points while a worker reads the run to race.
+    pub fn begin_pace_load(&mut self) {
         let w = self.judge.windows;
         // A shot delivered exactly at Good + grace can still count.
         self.pace = Some(Pace::loading(w.good + w.late_grace + 1));
     }
 
-    pub(crate) fn finish_pace_load(&mut self, result: Option<(PaceLine, Option<[f32; 3]>)>) {
-        if let (Some(pace), Some((line, rival))) = (&mut self.pace, result) {
+    /// The run to race, and its player's colour if it is someone else's.
+    pub fn finish_pace_load(&mut self, result: Option<(PaceLine, Option<[f32; 3]>)>) {
+        if let (Some(pace), Some((mut line, rival))) = (&mut self.pace, result) {
+            line.keep_shots_for(&self.replay.header);
             self.rival = rival;
             pace.loaded(line);
         } else {
@@ -2138,6 +2142,7 @@ impl Play {
             let reward = if self.view.reduce_motion { 0.0 } else { tr.reward(t) };
             tracer_scene(scene, head, tr.from, tr.to, age, tr.colour, reward);
         }
+        self.rival_scene(frame, live, scene);
 
         for p in &self.particles {
             p.draw(t, scene);
@@ -3029,9 +3034,9 @@ fn hud(scene: &mut Scene, s: &ScoreState, factor: u32, shown: u64, base: [f32; 3
     let edge = hud_back::Edge::start(scene);
     number(scene, shown, 7, base, 0.42 * k, white);
     let tier = popups::tier_colour(s.multiplier());
-    // From x4 on it beats with the song. A break flashes red and steps back
-    // to this in flat tones (`break_tone`).
-    let level = if s.multiplier() >= 4 { 0.6 + 0.4 * pulse.max(swell) } else { 0.8 };
+    // From x4 on it beats with the song in flat tones (`beat_tone`). A break
+    // flashes red and steps back to this in flat tones (`break_tone`).
+    let level = if s.multiplier() >= 4 { crate::beat_tone::level(pulse.max(swell)) } else { 0.8 };
     let combo_col = crate::break_tone::colour([tier[0], tier[1], tier[2], level], broke);
     number(scene, u64::from(s.combo), 4, [base[0] - 1.1 * k, base[1] - 0.95 * k, base[2]], 0.26 * k * (1.0 + 0.35 * swell), combo_col);
     // Multiplier: an x and its digit.
@@ -3103,12 +3108,7 @@ const PACE_X: f32 = 1.45;
 fn pace_readout(scene: &mut Scene, delta: i64, beaten: bool, rival: Option<[f32; 3]>, base: [f32; 3], scale: f32) {
     let k = HUD_K * scale;
     let h = 0.18 * k;
-    let col = match delta {
-        _ if beaten => [1.0, 0.8, 0.3, 0.9],
-        0 => [0.6, 0.65, 0.75, 0.7],
-        d if d > 0 => [0.35, 1.0, 0.6, 0.8],
-        _ => [1.0, 0.55, 0.3, 0.8],
-    };
+    let col = rival::pace_colour(delta, beaten);
     let x = base[0] + PACE_X * k;
     let (len, t) = (h * 0.8, h * 0.18);
     let mid = [x + len / 2.0, base[1], base[2]];
@@ -4061,6 +4061,34 @@ mod tests {
         assert_eq!(seen.len(), 5, "red, three mixes, then rest: {seen:?}");
         assert!(seen.windows(2).all(|w| w[1][1] > w[0][1] || w[1][1] == rest[1]), "less red at every step: {seen:?}");
         assert_eq!(*seen.last().unwrap(), rest, "lands on the tier colour");
+    }
+
+    /// From x4 on, the combo beats with the accent flash in four flat
+    /// lights (`beat_tone`), full on the accent and 0.6 between.
+    #[test]
+    fn a_beating_combo_steps_through_flat_lights() {
+        let mut s = ScoreState::new(Difficulty::Normal, false);
+        (s.streak, s.combo) = (40, 40);
+        assert!(s.multiplier() >= 4);
+        let base = [0.0, 1.0, -3.0];
+        let light = |pulse: f32| {
+            let mut sc = Scene::default();
+            hud(&mut sc, &s, s.multiplier(), s.score, base, 1.0, pulse, [0.0; 2], 0.0);
+            let row = base[1] - 0.95 * HUD_K;
+            let lit: Vec<f32> = sc.lists[MeshId::Tile as usize].iter().filter(|i| i.pos[0] < -0.6 * HUD_K && (i.pos[1] - row).abs() < 0.4 * HUD_K && i.color[0] > 0.1).map(|i| i.color[3]).collect();
+            assert!(!lit.is_empty() && lit.iter().all(|l| *l == lit[0]), "one light per digit: {lit:?}");
+            lit[0]
+        };
+        assert_eq!(light(1.0), 1.0);
+        assert_eq!(light(0.0), 0.6);
+        let mut seen: Vec<f32> = Vec::new();
+        for i in (0..=300).rev() {
+            let l = light(i as f32 / 300.0);
+            if seen.last() != Some(&l) {
+                seen.push(l);
+            }
+        }
+        assert_eq!(seen, crate::beat_tone::LEVELS.iter().rev().copied().collect::<Vec<_>>());
     }
 
     #[test]

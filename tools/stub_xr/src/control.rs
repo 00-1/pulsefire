@@ -110,10 +110,12 @@ pub fn command(w: &[&str]) -> Option<String> {
             s.go(SessionState::SYNCHRONIZED);
         }
         ["deaf"] => s.deaf = true,
-        // The runtime goes away: at once, between any two calls, or with notice.
+        // The runtime goes away: at once, between any two calls, with notice,
+        // or as the next drawn frame ends, after the game submitted its work.
         ["lose", "session"] => s.lost = Some(sys::Result::ERROR_SESSION_LOST),
         ["lose", "instance"] => s.lost = Some(sys::Result::ERROR_INSTANCE_LOST),
         ["lose", "soon"] => s.go(SessionState::LOSS_PENDING),
+        ["lose", "late"] => s.lose_at_end = true,
         // A faulty runtime: the next frame wait fails without losing the
         // session, or returns late as in a compositor hitch (at most 10 s).
         ["fault", "wait", "fail"] => s.wait_fault = Some(WaitFault::Fail(sys::Result::ERROR_RUNTIME_FAILURE)),

@@ -558,11 +558,16 @@ pub fn render<A: Copy + PartialEq>(
         icon_quads(pose, m, Z_TEXT, out);
     }
     for lab in &l.labels {
-        if lab.px * lab.scale >= BLOCK_TEXT_PX {
-            block_text(pose, lab, out);
-        } else {
-            text_quads(pose, lab, Z_TEXT, out);
-        }
+        label_quads(pose, lab, out);
+    }
+}
+
+/// One label as a panel shows it: large ones are built from blocks.
+pub fn label_quads<T: AsRef<str>>(pose: &PanelPose, lab: &Label<T>, out: &mut Vec<Quad>) {
+    if lab.px * lab.scale >= BLOCK_TEXT_PX {
+        block_text(pose, lab, out);
+    } else {
+        text_quads(pose, lab, Z_TEXT, out);
     }
 }
 

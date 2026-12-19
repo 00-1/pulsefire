@@ -19,6 +19,7 @@ mod runs;
 mod twins;
 mod stage;
 mod courier;
+mod wind;
 pub(crate) mod figures;
 
 pub(crate) const BEAT: u64 = PPQ as u64;
@@ -1419,6 +1420,8 @@ impl Song {
                             carousel_bass(bar_in_sec, st, lift)
                         } else if sec == Drop && spec.id == "night-courier" {
                             courier_bass(bar_in_sec, st, lift)
+                        } else if sec == Drop && spec.id == "second-wind" {
+                            wind::bass(bar_in_sec, st, lift)
                         } else if sec == Drop && spec.id == "copper-circuit" {
                             let (interval, vel) = copper_bass(bar_in_sec, st, up);
                             (degree + interval, vel)
@@ -3147,7 +3150,7 @@ mod tests {
             let (_, t0) = song.moment().expect(spec.id);
             assert_eq!(t0 + moments::SPAN, song.last_drop_tick().unwrap());
             let lead: BTreeSet<u64> = song.events.iter().filter(|e| e.instr == spec.lead).map(|e| e.tick).collect();
-            for d in [Difficulty::Normal, Difficulty::Hard, Difficulty::Expert] {
+            for d in [Difficulty::Easy, Difficulty::Normal, Difficulty::Hard, Difficulty::Expert] {
                 let c = song.chart(d);
                 let notes: Vec<&Note> = c.notes.iter().filter(|n| (t0..t0 + moments::SPAN).contains(&n.tick)).collect();
                 let tag = format!("{} {d:?}", spec.id);

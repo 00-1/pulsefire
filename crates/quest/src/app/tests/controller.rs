@@ -43,23 +43,29 @@ fn pulls_before_the_first_pause_picture_cannot_quit() {
         rig.app.frame(&input, &mut rig.host, &mut rig.scene);
         let pose = point(&rig, Act::QuitSong);
         let cut = sync.max(display);
-        for (i, edge) in [sync + lead / 2, cut, cut + 1].into_iter().enumerate() {
-            let now = sync + (i as i64 + 1) * 12 * MS;
+        // QUIT goes through once held: each pull keeps the trigger down
+        // long enough, so only a press that counts can quit.
+        let mut now = sync;
+        for edge in [sync + lead / 2, cut, cut + 1] {
             let shot = Shot {
                 hand: 1,
                 pose,
                 mono_ns: edge,
             };
-            let frame = Input {
-                t: (now + lead) as f64 / 1e9,
-                now_ns: now,
-                display_ns: now + lead,
-                hands: [HandPose::default(), pose],
-                shots: &[shot],
-                menu: false,
-                ..input
-            };
-            rig.app.frame(&frame, &mut rig.host, &mut rig.scene);
+            for k in 0..=crate::harness::hold_frames() {
+                now += 12 * MS;
+                let frame = Input {
+                    t: (now + lead) as f64 / 1e9,
+                    now_ns: now,
+                    display_ns: now + lead,
+                    hands: [HandPose::default(), pose],
+                    shots: if k == 0 { std::slice::from_ref(&shot) } else { &[] },
+                    held: [false, true],
+                    menu: false,
+                    ..input
+                };
+                rig.app.frame(&frame, &mut rig.host, &mut rig.scene);
+            }
             assert_eq!(rig.app.run.is_some(), edge <= cut, "edge {edge}, cut {cut}");
         }
         assert_eq!(rig.app.screen(), Screen::SongSelect);
@@ -187,5 +193,46 @@ fn autoplay_teaches_the_hand_and_lane_bias_of_start() {
         rig.press(Act::Start);
         check_solo(&rig, live);
         assert_eq!(rig.app.fe.profile.settings.dominant_hand(), lost);
+    }
+}
+
+/// Both controllers are on and tracked; `down` lies still while the other one
+/// moves as a hand does, for `secs`.
+fn lay_down(rig: &mut Rig, down: usize, secs: f64) {
+    let start = rig.t_ns;
+    while ((rig.t_ns - start) as f64) < secs * 1e9 {
+        let t = rig.t_ns as f64 / 1e9;
+        let mut hands = [HandPose { pos: [0.3, 0.7, -0.4], rot: math::QUAT_ID, valid: true }; 2];
+        hands[1 - down].pos[0] += 0.02 * (t * 3.0).sin() as f32;
+        // Tracking noise on the desk.
+        hands[down].pos[1] += 0.001 * (t * 40.0).sin() as f32;
+        rig.t_ns += 11 * MS;
+        rig.app.resting.track(rig.t_ns as f64 / 1e9, &hands, [true; 2]);
+    }
+    rig.app.t = rig.t_ns as f64 / 1e9;
+    rig.app.aim_seen = Some([rig.app.t; 2]);
+}
+
+#[test]
+fn one_hand_is_for_the_controller_held_not_the_one_on_the_desk() {
+    for (down, held) in [(Hand::Left, Hand::Right), (Hand::Right, Hand::Left)] {
+        let mut rig = solo_easy(down);
+        lay_down(&mut rig, down as usize, 3.0);
+        assert_eq!(rig.app.run_hand(Modifier::OneHand), down, "a short rest is not putting it down");
+        lay_down(&mut rig, down as usize, 3.0);
+        assert_eq!(rig.app.run_hand(Modifier::OneHand), held);
+        assert_eq!(rig.app.run_hand(Modifier::None), down, "two hands keep the setting");
+        // START may recentre first: every pose jumps at once.
+        rig.app.recentred();
+        let moved = HandPose { pos: [2.0, 0.7, 1.0], rot: math::quat_look([1.0, 0.0, 0.0]), valid: true };
+        rig.app.resting.track(rig.app.t, &[moved; 2], [true; 2]);
+        assert_eq!(rig.app.run_hand(Modifier::OneHand), held, "still down after a recentre");
+        // Picked up again.
+        lay_down(&mut rig, held as usize, 1.0);
+        assert_eq!(rig.app.run_hand(Modifier::OneHand), down);
+        // Both put down: the setting decides.
+        rig.app.t += 60.0;
+        rig.app.aim_seen = Some([rig.app.t; 2]);
+        assert_eq!(rig.app.run_hand(Modifier::OneHand), down);
     }
 }

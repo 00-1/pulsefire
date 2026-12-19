@@ -732,6 +732,8 @@ unsafe fn run_vulkan(
 
     #[cfg(feature = "fault-injection")]
     let fault = crate::fault::configured();
+    #[cfg(feature = "fault-injection")]
+    let mut route_change = crate::fault::RouteChange::default();
     let result: LoopResult<()> = (|| 'main: loop {
         if poll_activity(app, &mut lc) {
             let start = Instant::now();
@@ -852,6 +854,11 @@ unsafe fn run_vulkan(
             rest = Rest::Awake; // Back before the stream was closed: it plays on.
         }
         let back = rest == Rest::Asleep;
+        #[cfg(feature = "fault-injection")]
+        if let Some(a) = audio.as_ref().filter(|_| route_change.due(fault, game.playing(), Instant::now())) {
+            log::info!("injected audio-route failure: the output device went away");
+            a.flag_disconnected();
+        }
         let due = recovery.waiting() && recovery.due(Instant::now());
         if lc.running() && !reopening.busy() && (retry || back || due || audio.as_ref().is_some_and(|a| a.disconnected())) {
             let stalled = audio.as_ref().is_some_and(|a| a.stalled());
@@ -1348,8 +1355,8 @@ unsafe fn run_vulkan(
                 let ticks = (ts[1] & mask).wrapping_sub(ts[0] & mask) & mask;
                 let ns = (ticks as f64 * ts_period_ns) as i64;
                 game.perf.gpu(ns);
-                if game.playing() {
-                    quality.gpu(ns);
+                if game.playing() && quality.gpu(ns) {
+                    log::warn!("quality: gpu time 0, steps off");
                 }
             }
         }
@@ -1377,6 +1384,15 @@ unsafe fn run_vulkan(
             .queue_submit(queue, &[vk::SubmitInfo::default().command_buffers(&[cmd])], fences[frame])
             .map_err(xe("submit"))?;
         let submit = lap();
+        // Where a real runtime says so most often: the GPU still draws, and the
+        // runtime still waits for the image.
+        #[cfg(feature = "fault-injection")]
+        if game.playing() {
+            if let Err(e) = fault.check(crate::fault::Step::SessionLate) {
+                log::warn!("{e}");
+                return Err(Failure::Lost("end frame", xr::sys::Result::ERROR_SESSION_LOST));
+            }
+        }
         sc.handle.release_image().map_err(runtime("release image"))?;
         let release = lap();
 
@@ -1937,14 +1953,14 @@ fn haptics_buzz_only() -> bool {
 
 /// Off Android the "properties" are environment variables.
 #[cfg(not(target_os = "android"))]
-fn debug_property(name: &std::ffi::CStr) -> Vec<u8> {
+pub(crate) fn debug_property(name: &std::ffi::CStr) -> Vec<u8> {
     use std::os::unix::ffi::{OsStrExt, OsStringExt};
     std::env::var_os(std::ffi::OsStr::from_bytes(name.to_bytes())).map(|v| v.into_vec()).unwrap_or_default()
 }
 
 /// An Android system property's bytes (empty if unset).
 #[cfg(target_os = "android")]
-fn debug_property(name: &std::ffi::CStr) -> Vec<u8> {
+pub(crate) fn debug_property(name: &std::ffi::CStr) -> Vec<u8> {
     extern "C" {
         fn __system_property_get(name: *const libc::c_char, value: *mut libc::c_char) -> libc::c_int;
     }

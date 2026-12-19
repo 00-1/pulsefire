@@ -2,8 +2,9 @@
 //! the grade lands on a strong beat of the outro loop, the stars pop after it
 //! and the news comes last. Reduce Motion shows everything at once.
 
-use super::{Command, FrontEnd, Key};
+use super::{Act, Command, FrontEnd, Key};
 use crate::progress;
+use crate::ui::Layout;
 
 /// The grade's slam lasts this long and ends on the landing beat.
 const GRADE_SLAM_SECS: f64 = 0.25;
@@ -24,6 +25,8 @@ const SOUND_AHEAD_SECS: f64 = 0.03;
 pub(super) const SKIP_AFTER_SECS: f64 = 0.5;
 /// Frames this far apart: the headset was off or the game was stalled.
 const GAP_SECS: f64 = 0.25;
+/// Seconds per beat of any music we play. Anything else is a broken clock.
+const BEAT_SECS: std::ops::RangeInclusive<f64> = 0.2..=2.0;
 
 /// One sound of the results, in order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,11 +75,18 @@ pub(super) struct Animation {
     quarters: u8,
     /// Landing, stars and news already sounded.
     sounded: u8,
+    /// Landing time and seconds per beat for the fireworks: they burn on
+    /// when the count is skipped.
+    sky: Option<(f64, f64)>,
+    /// The panel while it counts, and whether the grade has landed on it.
+    /// Everything that changes by the frame is left out (`build_tally`), so
+    /// it is made again only when the grade lands.
+    panel: Option<(bool, Layout<Act>)>,
 }
 
 impl Default for Animation {
     fn default() -> Self {
-        Self { landing: Landing::Done, opened: 0.0, beat: None, stars: 0, cues: false, quarters: 0, sounded: 0 }
+        Self { landing: Landing::Done, opened: 0.0, beat: None, stars: 0, cues: false, quarters: 0, sounded: 0, sky: None, panel: None }
     }
 }
 
@@ -85,7 +95,7 @@ impl FrontEnd {
     /// (quarter notes from the song start, 4/4, at display time) and the
     /// seconds per beat, or None while no preview or outro loop is audible.
     pub fn set_music_beat(&mut self, beat: Option<(f64, f64)>) {
-        self.grade.beat = beat.filter(|(b, spb)| b.is_finite() && spb.is_finite() && *spb > 0.0);
+        self.grade.beat = beat.filter(|(b, spb)| b.is_finite() && BEAT_SECS.contains(spb));
     }
 
     /// Results grade size factor now: None while it waits for its beat,
@@ -104,11 +114,12 @@ impl FrontEnd {
     }
 
     /// Seconds since each earned star popped, negative while it is to come.
-    /// None without one, once the count was skipped and with Reduce Motion.
+    /// None without one, when the count was skipped before its beat was known
+    /// and with Reduce Motion.
     pub fn star_ages(&self) -> [Option<f64>; 3] {
         let g = &self.grade;
-        match g.landing {
-            Landing::Locked { land, spb, .. } if self.screen == super::Screen::Results && !self.profile.settings.flag(Key::ReduceMotion) => {
+        match g.sky {
+            Some((land, spb)) if self.screen == super::Screen::Results && !self.profile.settings.flag(Key::ReduceMotion) => {
                 [0, 1, 2].map(|i| (i < g.stars).then(|| self.t - Animation::step(land, spb, i)))
             }
             _ => [None; 3],
@@ -121,7 +132,8 @@ impl FrontEnd {
         let tutorial = self.songs[r.song].tutorial;
         let scored = !tutorial && r.speed_pct == 100 && !self.estimated_run;
         let stars = if scored && r.cleared() { progress::stars_for(r.grade, r.flagged()) } else { 0 };
-        self.grade = Animation { landing: Landing::Waiting(self.t), opened: self.t, beat: None, stars, cues: r.cleared(), quarters: u8::MAX, sounded: 0 };
+        self.grade = Animation { landing: Landing::Waiting(self.t), opened: self.t, beat: None, stars, cues: r.cleared(), quarters: u8::MAX, sounded: 0, sky: None, panel: None };
+        self.set_tally_panel(true);
     }
 
     /// Host, every frame the player is away (system menu, headset off): an
@@ -170,7 +182,23 @@ impl FrontEnd {
 
     /// Leaving the panel: nothing sounds later, and it is complete on return.
     pub(super) fn drop_tally(&mut self) {
-        self.grade.landing = Landing::Done;
+        (self.grade.landing, self.grade.sky) = (Landing::Done, None);
+    }
+
+    /// Keeps the counting panel up to date; `stale`: what it shows changed.
+    pub(super) fn set_tally_panel(&mut self, stale: bool) {
+        if self.results_settled() {
+            return;
+        }
+        let landed = self.grade.shown(self.t).landed;
+        if stale || self.grade.panel.as_ref().is_none_or(|p| p.0 != landed) {
+            self.grade.panel = Some((landed, self.results_layout_at(Some(landed))));
+        }
+    }
+
+    /// The panel to draw in place of the complete one.
+    pub(super) fn tally_panel(&self) -> Option<&Layout<Act>> {
+        self.grade.panel.as_ref().filter(|_| self.screen == super::Screen::Results && !self.results_settled()).map(|p| &p.1)
     }
 
     pub(super) fn shown(&self) -> Shown {
@@ -181,7 +209,7 @@ impl FrontEnd {
 impl Animation {
     fn restart(&mut self, now: f64) {
         self.landing = Landing::Waiting(now);
-        (self.opened, self.quarters, self.sounded) = (now, u8::MAX, 0);
+        (self.opened, self.quarters, self.sounded, self.sky) = (now, u8::MAX, 0, None);
     }
 
     fn scale(&self, now: f64) -> Option<f32> {
@@ -246,6 +274,7 @@ impl Animation {
             None => return,
         };
         self.landing = Landing::Locked { from: now, land, spb };
+        self.sky = Some((land, spb));
     }
 
     fn sound(&mut self, now: f64, cmds: &mut Vec<Command>) {

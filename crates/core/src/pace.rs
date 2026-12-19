@@ -4,15 +4,58 @@
 //! hitting a note earlier or later than last time never flickers the number.
 
 use crate::chart::Chart;
-use crate::judge::Outcome;
-use crate::replay::{Replay, ReplayError, FLAG_NO_FAIL, FLAG_ONE_LIFE};
+use crate::geom::Vec3;
+use crate::judge::{InputKind, Judgement, Outcome, Part};
+use crate::replay::{Replay, ReplayError, ReplayHeader, FLAG_LEAN_LEFT, FLAG_LEAN_RIGHT, FLAG_NO_FAIL, FLAG_ONE_LIFE, FLAG_SEATED};
 use crate::score::ScoreState;
+use std::collections::HashMap;
 
 /// The points of a finished run by target frame, ascending.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PaceLine {
     points: Vec<(i64, u64)>,
     total: u64,
+    /// The run's shots that hit, by `RivalShot::frame`.
+    shots: Vec<RivalShot>,
+    layout: Option<Layout>,
+}
+
+/// A shot of the raced run, to be drawn beside the player's own. Places are
+/// relative to the head its arena was built around.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RivalShot {
+    /// Never before the target's own beat: an early shot must not tell the
+    /// player when to fire.
+    pub frame: i64,
+    pub from: Vec3,
+    pub to: Vec3,
+}
+
+/// What decides where targets are: two runs with the same one have them in
+/// the same places.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Layout([u8; 32], u32, u32);
+
+impl Layout {
+    fn of(h: &ReplayHeader) -> Layout {
+        Layout(h.chart_hash, h.rate, h.flags & (FLAG_SEATED | FLAG_LEAN_LEFT | FLAG_LEAN_RIGHT))
+    }
+}
+
+fn shots_of(replay: &Replay, outcomes: &[Outcome]) -> Vec<RivalShot> {
+    let origins: HashMap<_, _> = replay.inputs.iter().filter(|i| i.kind == InputKind::Press).map(|i| ((i.frame, i.hand as u8), i.ray.origin)).collect();
+    let head = replay.header.head;
+    let mut shots: Vec<RivalShot> = outcomes
+        .iter()
+        .filter(|o| matches!(o.judgement, Judgement::Perfect | Judgement::Great | Judgement::Good) && o.part != Part::Obstacle)
+        .filter_map(|o| {
+            let from = *origins.get(&(o.frame, o.hand? as u8))?;
+            Some(RivalShot { frame: o.frame.max(o.target_frame), from: from - head, to: o.pos - head })
+        })
+        .collect();
+    shots.sort_by_key(|s| s.frame);
+    shots.dedup();
+    shots
 }
 
 impl PaceLine {
@@ -42,7 +85,15 @@ impl PaceLine {
             }
         }
         points.sort_unstable_by_key(|p| p.0);
-        PaceLine { points, total: score.score }
+        PaceLine { points, total: score.score, shots: shots_of(replay, outcomes), layout: Some(Layout::of(&replay.header)) }
+    }
+
+    /// Drop the shots if a run with header `h` has its targets elsewhere
+    /// (another grid, hand bias or MIRROR). The score race stays fair.
+    pub fn keep_shots_for(&mut self, h: &ReplayHeader) {
+        if self.layout != Some(Layout::of(h)) {
+            self.shots.clear();
+        }
     }
 
     /// The run's final score.
@@ -137,6 +188,14 @@ impl Pace {
         (self.started && self.best.is_some()).then(|| self.sum as i64 - self.best_sum as i64)
     }
 
+    /// The raced run's shots in the `life` frames up to `now`.
+    pub fn shots(&self, now: i64, life: i64) -> &[RivalShot] {
+        let shots = self.best.as_ref().map_or(&[][..], |b| &b.shots);
+        let end = shots.partition_point(|s| s.frame <= now);
+        let start = shots.partition_point(|s| s.frame <= now - life);
+        &shots[start.min(end)..end]
+    }
+
     /// The best run's final score is already beaten.
     pub fn beaten(&self) -> bool {
         self.best.as_ref().is_some_and(|best| self.sum > best.total)
@@ -228,6 +287,41 @@ mod tests {
             assert_eq!(pace.best_total(), 450, "a Perfect through both middles");
             assert!(!seen.is_empty() && seen.iter().all(|&delta| delta == 0), "pace flickered by {:?}", seen.iter().find(|&&d| d != 0));
         }
+    }
+
+    #[test]
+    fn rival_shots_come_with_hits_only_and_never_before_the_beat() {
+        let c = chart();
+        let early = run(&c, |i| i != 12, -900);
+        let line = PaceLine::of(&early, &c).unwrap();
+        let judge = Judge::new(&c, RATE, Arena::default());
+        let hit: Vec<_> = judge.targets().iter().enumerate().filter(|(i, _)| *i != 12).map(|(_, t)| t).collect();
+        assert_eq!(line.shots.len(), hit.len());
+        for (s, t) in line.shots.iter().zip(&hit) {
+            assert_eq!((s.frame, s.from), (t.frame, Vec3::ZERO), "shown on the beat, though fired before it");
+            let to = judge.position(t, t.frame) - Arena::default().head;
+            assert!((s.to.x - to.x).abs() + (s.to.y - to.y).abs() < 0.05, "{:?} at {to:?}", s.to);
+        }
+        // Late shots keep their own moment.
+        let late = PaceLine::of(&run(&c, |_| true, 900), &c).unwrap();
+        assert_eq!(late.shots[0].frame, judge.targets()[0].frame + 900);
+
+        let pace = Pace::new(late.clone());
+        let at = late.shots[3].frame;
+        assert_eq!(pace.shots(at - 1, 100), &[]);
+        assert_eq!(pace.shots(at, 100), &late.shots[3..4]);
+        assert_eq!(pace.shots(at + 99, 100).len(), 1);
+        assert_eq!(pace.shots(at + 100, 100), &[]);
+        assert_eq!(Pace::loading(0).shots(at, 100), &[]);
+
+        // Targets elsewhere: the shots go, the score stays.
+        let mut same = late.clone();
+        same.keep_shots_for(&early.header);
+        assert_eq!(same, late);
+        let mut seated = early.header;
+        seated.flags |= FLAG_SEATED;
+        same.keep_shots_for(&seated);
+        assert!(same.shots.is_empty() && same.total() == late.total());
     }
 
     #[test]

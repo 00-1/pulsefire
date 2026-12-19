@@ -22,6 +22,11 @@ use crate::transport::{Deck, Request, Transport};
 pub const RATE: u32 = 48_000;
 /// Audio frames per 90 Hz display frame.
 pub const STEP: i64 = 533;
+
+/// Frames a trigger stays down for an `Act::needs_hold` button to go through.
+pub fn hold_frames() -> usize {
+    (pulsefire_game::menu::HOLD_SECS * 90.0).ceil() as usize + 2
+}
 const NS_PER_FRAME: i64 = 1_000_000_000 / RATE as i64;
 /// Right blaster position (it drives the menus).
 pub const HAND: [f32; 3] = [0.2, 1.3, -0.3];
@@ -539,7 +544,16 @@ impl Driver {
         let aim = self.point(act);
         let hand = usize::from(self.tracked[1]);
         let shot = Shot { hand, pose: HandPose { pos: self.hands[hand], rot: math::quat_look(aim), valid: true }, mono_ns: self.t_ns };
+        if !act.needs_hold() {
+            self.step(&[shot], None);
+            return;
+        }
+        // QUIT and the bin go through once the trigger stays down.
+        self.held[hand] = true;
         self.step(&[shot], None);
+        self.idle(hold_frames());
+        self.held[hand] = false;
+        self.step(&[], None);
     }
 
     /// Shoot letter `i` of the name behind the title with the right hand.

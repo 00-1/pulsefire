@@ -116,6 +116,9 @@ pub fn scene(scene: &mut Scene, view: &View, list: &[Obstacle], frame: i64, rate
 pub(crate) fn edge_out(o: &Obstacle, head: Option<Vec3>) -> f32 {
     let Some(head) = head else { return 0.0 };
     let k = (o.margin(head) / OUT_M).clamp(0.0, 1.0);
+    if k.is_nan() {
+        return 0.0;
+    }
     k * k * (3.0 - 2.0 * k)
 }
 
@@ -432,6 +435,7 @@ mod tests {
                 last = k;
             }
             assert_eq!(last, 1.0);
+            assert_eq!(edge_out(&o, Some(v3(f32::NAN, f32::NAN, f32::NAN))), 0.0, "a lost pose is not clear");
         }
     }
 
