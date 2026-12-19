@@ -43,6 +43,7 @@ impl Faces {
     fn power_house(&mut self) {
         // A stepped bolt in pale relief on the end wall. Keep it
         // unlit: it fills much more of the view than a coil contact.
+        // Project the wall beyond the six-metre shelf at z = 16.
         let x = -24.0;
         for (row, (left, right)) in [
             (-1.5, -0.25),
@@ -57,22 +58,22 @@ impl Faces {
         .enumerate()
         {
             self.block(
-                [x + (left + right) * 0.5, 5.0 + row as f32 * 1.125, 15.375],
-                [right - left, 1.125, 0.25],
+                [x + (left + right) * 0.5, 5.75 + row as f32, 16.375],
+                [right - left, 1.0, 0.25],
                 Mat::Pale,
             );
         }
         // Deep cooling fins along the valley wall, then the two
         // corner strips and the cornice above the bolt.
-        for z in [8.75, 10.25, 11.75, 13.25, 14.75] {
+        for z in [9.0, 10.5, 12.0, 13.5, 15.0] {
             self.block([-20.75, 7.75, z], [1.0, 9.5, 0.625], Mat::Leaf);
         }
         for dx in [-2.875, 2.875] {
-            self.block([x + dx, 8.25, 15.5], [0.625, 9.5, 0.5], Mat::Leaf);
+            self.block([x + dx, 8.25, 16.5], [0.625, 9.5, 0.5], Mat::Leaf);
         }
-        self.block([x, 2.5, 11.75], [6.5, 21.0, 7.0], Mat::Dark);
-        self.block([x, 13.5, 11.75], [7.75, 1.0, 8.0], Mat::Leaf);
-        self.block([x, 14.625, 11.75], [6.0, 1.25, 6.0], Mat::Dark);
+        self.block([x, 2.5, 12.25], [6.5, 21.0, 8.0], Mat::Dark);
+        self.block([x, 13.5, 12.25], [7.75, 1.0, 9.0], Mat::Leaf);
+        self.block([x, 14.625, MID], [6.0, 1.25, 6.0], Mat::Dark);
         // Porcelain bushings around three terminals on the roof.
         for dx in [-2.0, 0.0, 2.0] {
             let h = if dx == 0.0 { 4.5 } else { 3.0 };
@@ -141,7 +142,7 @@ impl Faces {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::terrain::structures::{side_of, taken, Side, GATE};
+    use crate::terrain::structures::{side_of, sightlines::check_view, taken, Side, GATE};
     use crate::terrain::{grid, FIELD_X, HALF};
 
     fn circuit() -> usize {
@@ -181,5 +182,59 @@ mod tests {
             // coils. Spend some of the left bank's share on the pair.
             assert!(front <= 30 + 110 + 140 && all <= 41 + 147 + 186, "{front}/{all} quads");
         }
+    }
+
+    #[test]
+    fn both_eyes_see_the_contacts_and_the_spark_gap() {
+        // Also the opening view with Reduce Motion.
+        check_view(
+            circuit(),
+            2,
+            32.0,
+            &[
+                ([23.75, 13.5, 7.625], Some(Mat::Pale)),
+                ([23.0, 16.5, 9.75], Some(Mat::Glow)),
+                ([23.75, 16.5, MID], None),
+                ([23.0, 16.5, 14.25], Some(Mat::Glow)),
+                ([23.75, 13.5, 19.625], Some(Mat::Pale)),
+            ],
+        );
+    }
+
+    #[test]
+    fn both_eyes_see_the_bolt_and_separate_roof_terminals() {
+        check_view(
+            circuit(),
+            0,
+            48.0,
+            &[
+                ([-25.0, 5.75, 16.5], Some(Mat::Pale)),
+                ([-24.0, 8.75, 16.5], Some(Mat::Pale)),
+                ([-23.0, 11.75, 16.5], Some(Mat::Pale)),
+                ([-26.0, 17.875, 12.375], Some(Mat::Dark)),
+                ([-25.0, 17.875, MID], None),
+                ([-24.0, 19.0, 12.375], Some(Mat::Dark)),
+                ([-23.0, 17.875, MID], None),
+                ([-22.0, 17.875, 12.375], Some(Mat::Dark)),
+            ],
+        );
+    }
+
+    #[test]
+    fn the_cable_dips_over_open_bays_in_both_eyes() {
+        check_view(
+            circuit(),
+            BRIDGE,
+            56.0,
+            &[
+                ([-21.625, 13.75, 5.25], Some(Mat::Leaf)),
+                ([-21.75, 9.0, 10.0], Some(Mat::Pale)),
+                ([-22.0, 9.0, MID], None),
+                ([-21.625, 11.0, MID], Some(Mat::Leaf)),
+                ([-22.0, 13.75, MID], None),
+                ([-21.75, 9.0, 14.0], Some(Mat::Pale)),
+                ([-21.625, 13.75, 18.75], Some(Mat::Leaf)),
+            ],
+        );
     }
 }
