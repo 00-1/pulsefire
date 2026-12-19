@@ -58,7 +58,7 @@ A thin **progress line** under the life bar fills until the last note. Tutorial,
 
 ### Obstacles
 
-Walls and beams ride in with the land and reach the player on a beat (`core/src/obstacle.rs`, drawn in `quest/src/obstacles.rs`). They are not notes: each run works them out from its chart and arena, so charts and their hashes stay as they are and a replay meets the same ones.
+Walls and beams ride in with the land and reach the player on a beat (`core/src/obstacle.rs`, drawn in `quest/src/obstacles.rs`). They are not notes: each run works them out from its chart and arena, so charts and their hashes stay as they are and a replay meets the same ones. An authored chart can place its own (below).
 
 | Kind | Look | To pass |
 | --- | --- | --- |
@@ -74,6 +74,7 @@ Walls and beams ride in with the land and reach the player on a beat (`core/src/
 * During approach, [small openings in the blocks](research/astra1-20261219-0948.md) keep the centre of each enemy, mine and active hold cursor visible to both eyes, even during a boss throw. The arrow can appear elsewhere on the same obstacle to stay clear. These gaps are for aiming. The red edge still marks which way to move.
 * **How many**: at least 32, 24, 16 or 12 beats apart from Easy to Expert. SETTINGS > COMFORT > OBSTACLES: OFF, LOW (double the minimum spacing), FULL (default).
 * **Seated**: no beams, walls only, and a lean of 0.12 m. Calibration has none, the tutorial only in its DODGE lesson.
+* **Placed by hand**: a chart's `obstacle` lines (§5) replace the worked-out ones. LOW keeps every second line. Seated, a beam becomes a wall, taking turns with the wall before. The same rules for sight, twins, hold ends and the first and last bars apply. An authored file with a line that a standing player on FULL would not meet is refused (`game/src/authored.rs`).
 
 **Shape rules as implemented** (2026-12-18, Claude worker 4; `pulsefire_core::judge`, CI-tested, not playtested):
 
@@ -274,6 +275,7 @@ mine    6720   6   -     d3
 armour  7680   7   any   d2     n=2 step=240
 split   9600   8   L     c3     step=240 dir=-1,+0
 guard   11520  9   R     e2     shield=R
+obstacle 15360 wall L            # optional, see §2 Obstacles; also wall R, beam
 ```
 
 Validation rejects any file where:
@@ -281,7 +283,8 @@ Validation rejects any file where:
 * the header or version is unknown, or the song ID or seed does not match the song definition;
 * tempo is ≤ 0 or tempo changes are out of order;
 * ticks are not in non-decreasing order, or note IDs are not unique;
-* a cell is outside the grid, or a hold or burst runs past the song end.
+* a cell is outside the grid, or a hold or burst runs past the song end;
+* an `obstacle` is off the beat, out of order or less than 12 beats after the one before.
 
 The chart hash (SHA-256 of the normalised text) is stored with scores and replays.
 

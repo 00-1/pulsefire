@@ -38,7 +38,17 @@
 //! * `split`: breaks into two, shot `step` ticks apart, the first `dir` cells
 //!   away and the second as far on the other side.
 //! * `guard`: a tap with a `shield=L` or `shield=R` beside its weak spot.
+//!
+//! Optional `obstacle` lines place walls and beams by hand (GAME_DESIGN §2
+//! Obstacles); a chart with none gets them worked out from its notes:
+//! ```text
+//! obstacle 7680 wall L      # fills the left side: lean right
+//! obstacle 13440 wall R     # fills the right side: lean left
+//! obstacle 19200 beam       # overhead: duck
+//! ```
+//! Each is on a beat, in order, at least [`OBSTACLE_GAP_BEATS`] apart.
 
+use crate::obstacle::Kind as ObstacleKind;
 use crate::sha256::{hex, Sha256};
 use crate::tempo::{TempoChange, TempoError, TempoMap, PPQ};
 
@@ -55,6 +65,16 @@ pub const MIN_PIPS: u8 = 2;
 pub const MAX_PIPS: u8 = 8;
 /// Most hits after the first on an armoured target.
 pub const MAX_PLATES: u8 = 3;
+/// Least beats between two authored obstacles: the closest Expert places
+/// them, so one is always decided before the next comes into view.
+pub const OBSTACLE_GAP_BEATS: u64 = 12;
+
+/// A wall or beam placed by an `obstacle` line, passing the head on `tick`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Placed {
+    pub tick: u64,
+    pub kind: ObstacleKind,
+}
 
 /// Note shape beyond a single shell. The hand restriction lives in
 /// [`NoteKind`]; for `Twin` it is always `Any` (each half has its own hand).
@@ -272,6 +292,8 @@ pub struct Chart {
     pub windows_ms: Option<(u32, u32, u32)>,
     pub radius: Option<f32>,
     pub notes: Vec<Note>,
+    /// Authored walls and beams; empty: worked out from the notes.
+    pub obstacles: Vec<Placed>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -288,6 +310,9 @@ pub enum ChartError {
     CellRange { id: u32 },
     /// Hold duration, burst count/step or path length out of range.
     ShapeRange { id: u32 },
+    /// An `obstacle` off the beat, out of order, too close to the one
+    /// before or past [`MAX_TICK`].
+    ObstacleRange { tick: u64 },
     NoNotes,
 }
 
@@ -363,6 +388,7 @@ impl Chart {
         let (mut lead, mut windows, mut radius) = (None, None, None);
         let mut tempo = Vec::new();
         let mut notes = Vec::new();
+        let mut obstacles = Vec::new();
         for (ln, l) in lines {
             let (key, rest) = l.split_once(char::is_whitespace).unwrap_or((l, ""));
             let rest = rest.trim();
@@ -477,6 +503,16 @@ impl Chart {
                     }
                     notes.push(Note { id, tick, kind, col, row, shape });
                 }
+                "obstacle" => {
+                    let tick = num(f.next(), ln, "obstacle tick")?;
+                    let kind = match (f.next(), f.next(), f.next()) {
+                        (Some("wall"), Some("L"), None) => ObstacleKind::WallLeft,
+                        (Some("wall"), Some("R"), None) => ObstacleKind::WallRight,
+                        (Some("beam"), None, None) => ObstacleKind::Beam,
+                        _ => return Err(ChartError::Syntax { line: ln, msg: "obstacle kind" }),
+                    };
+                    obstacles.push(Placed { tick, kind });
+                }
                 _ => return Err(ChartError::Syntax { line: ln, msg: "unknown key" }),
             }
         }
@@ -491,6 +527,7 @@ impl Chart {
             windows_ms: windows,
             radius,
             notes,
+            obstacles,
         };
         chart.validate()?;
         Ok(chart)
@@ -555,6 +592,14 @@ impl Chart {
             }
             prev = n.tick;
         }
+        let beat = u64::from(PPQ);
+        let mut after = None::<u64>;
+        for o in &self.obstacles {
+            if o.tick % beat != 0 || o.tick > MAX_TICK || after.is_some_and(|t| o.tick < t + OBSTACLE_GAP_BEATS * beat) {
+                return Err(ChartError::ObstacleRange { tick: o.tick });
+            }
+            after = Some(o.tick);
+        }
         Ok(())
     }
 
@@ -616,6 +661,14 @@ impl Chart {
                     writeln!(s, "burst {tick} {id} {hand} {cell} n={pips} step={step} dir={},{}", Signed(dir.0), Signed(dir.1))
                 }
             };
+        }
+        for o in &self.obstacles {
+            let kind = match o.kind {
+                ObstacleKind::WallLeft => "wall L",
+                ObstacleKind::WallRight => "wall R",
+                ObstacleKind::Beam => "beam",
+            };
+            let _ = writeln!(s, "obstacle {} {kind}", o.tick);
         }
     }
 
@@ -691,6 +744,39 @@ mine 2400 4 - d3
             assert_eq!(Chart::parse(&c.to_text()).unwrap().notes, c.notes);
             let bad = format!("{text} {extra}");
             assert!(matches!(Chart::parse(&bad), Err(ChartError::Syntax { line: 14, .. })), "{bad}");
+        }
+    }
+
+    #[test]
+    fn obstacle_lines_round_trip_and_leave_other_hashes_alone() {
+        use crate::obstacle::Kind;
+        let plain = Chart::parse(SAMPLE).unwrap();
+        let text = format!("{SAMPLE}obstacle 7680 wall L\nobstacle 13440 wall R  # lean left\nobstacle 19200 beam\n");
+        let c = Chart::parse(&text).unwrap();
+        let want = [(7680, Kind::WallLeft), (13440, Kind::WallRight), (19200, Kind::Beam)];
+        assert_eq!(c.obstacles, want.map(|(tick, kind)| Placed { tick, kind }));
+        assert_eq!(c.notes, plain.notes);
+        let again = Chart::parse(&c.to_text()).unwrap();
+        assert_eq!((&again.obstacles, again.hash()), (&c.obstacles, c.hash()));
+        // Placing them is part of the chart: its hash changes, others do not.
+        assert_ne!(c.hash(), plain.hash());
+        assert!(!plain.to_text().contains("obstacle"));
+    }
+
+    #[test]
+    fn obstacle_lines_must_be_on_beats_in_order_and_spaced() {
+        let bad = |extra: &str| Chart::parse(&format!("{SAMPLE}{extra}")).unwrap_err();
+        for (lines, tick) in [
+            ("obstacle 7700 beam", 7700),
+            ("obstacle 9600 beam\nobstacle 7680 beam", 7680),
+            ("obstacle 7680 beam\nobstacle 12960 wall L", 12960),
+            ("obstacle 8589934080 beam", 8589934080),
+        ] {
+            assert_eq!(bad(lines), ChartError::ObstacleRange { tick }, "{lines}");
+        }
+        assert!(Chart::parse(&format!("{SAMPLE}obstacle 7680 beam\nobstacle 13440 beam")).is_ok(), "12 beats apart");
+        for line in ["obstacle 7680", "obstacle 7680 wall", "obstacle 7680 wall up", "obstacle 7680 beam L", "obstacle x beam"] {
+            assert!(matches!(bad(line), ChartError::Syntax { line: 14, .. }), "{line}");
         }
     }
 

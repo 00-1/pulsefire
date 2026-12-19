@@ -2,6 +2,7 @@
 //! full tempo without No-Fail or assist earns that modifier's medal.
 
 use crate::chart::{cell_angles, Chart, Difficulty, Hand, Note, NoteKind, Shape, COLUMNS};
+use crate::obstacle::Kind as ObstacleKind;
 use crate::replay::{FLAG_FADE, FLAG_MIRROR, FLAG_ONE_HAND, FLAG_ONE_LIFE};
 use crate::tempo::TempoMap;
 use std::collections::BTreeMap;
@@ -204,6 +205,13 @@ impl Chart {
                 Shape::Burst { dir, .. } => dir.0 = 0.0 - dir.0,
             }
         }
+        for o in &mut out.obstacles {
+            o.kind = match o.kind {
+                ObstacleKind::WallLeft => ObstacleKind::WallRight,
+                ObstacleKind::WallRight => ObstacleKind::WallLeft,
+                k => k,
+            };
+        }
         out
     }
 }
@@ -248,6 +256,7 @@ mod tests {
             lead: None,
             windows_ms: None,
             radius: None,
+            obstacles: Vec::new(),
             notes: vec![
                 note(1, 1920, NoteKind::Any, 2, Shape::Twin { col2: 4, row2: 3.0 }),
                 note(2, 2040, NoteKind::Left, 3, Shape::Tap), // a sixteenth later: too soon
@@ -288,6 +297,7 @@ mod tests {
             lead: None,
             windows_ms: None,
             radius: None,
+            obstacles: Vec::new(),
             notes: vec![
                 note(1, 480, NoteKind::Left, 0, Shape::Tap),
                 note(2, 960, NoteKind::Any, 1, Shape::Twin { col2: 4, row2: 3.0 }),

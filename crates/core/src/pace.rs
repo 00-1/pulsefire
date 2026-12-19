@@ -163,6 +163,7 @@ mod tests {
             lead: None,
             windows_ms: None,
             radius: None,
+            obstacles: Vec::new(),
             notes: (0..24).map(|i| Note::tap(i + 1, 480 * u64::from(i + 1), NoteKind::Any, 3, 2.0)).collect(),
         }
     }

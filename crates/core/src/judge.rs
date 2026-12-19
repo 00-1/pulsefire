@@ -1132,6 +1132,7 @@ mod tests {
             lead: None,
             windows_ms: None,
             radius: None,
+            obstacles: Vec::new(),
             notes: notes.iter().map(|&(id, tick, kind, col)| Note::tap(id, tick, kind, col, 2.0)).collect(),
         }
     }

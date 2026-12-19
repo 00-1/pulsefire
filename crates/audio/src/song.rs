@@ -1852,6 +1852,7 @@ impl Song {
             lead: None,
             windows_ms: None,
             radius: None,
+            obstacles: Vec::new(),
             notes,
         }
     }

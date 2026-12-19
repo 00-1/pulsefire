@@ -2,12 +2,13 @@
 //! under. They ride in with the land and pass the player on a beat. They are
 //! not notes: a run's obstacles are worked out from its chart and arena, so
 //! charts, their hashes and the notes' timing stay as they are, and a replay
-//! finds the same ones again.
+//! finds the same ones again. An authored chart may place its own instead
+//! (`obstacle` lines, [`Chart::obstacles`]).
 //!
 //! The head decides, on the song clock: a player who was clear at any moment
 //! of a short window round the beat has passed.
 
-use crate::chart::{Chart, Difficulty};
+use crate::chart::{Chart, Difficulty, Placed};
 use crate::geom::{spherical, v3, Vec3};
 use crate::judge::{Arena, Hold, Role, Target};
 use crate::tempo::{TempoMap, PPQ};
@@ -131,42 +132,32 @@ pub fn spacing_beats(d: Difficulty, level: Level) -> u64 {
 }
 
 /// The run's obstacles in song order. Each comes on a beat, the downbeat if
-/// possible, where every target near it stays on its open side.
+/// possible, where every target near it stays on its open side. A chart's
+/// own `obstacle` lines replace the worked-out ones ([`authored`]).
 pub(crate) fn plan(chart: &Chart, targets: &[Target], holds: &[Hold], rate: u32, arena: &Arena) -> Vec<Obstacle> {
     let mut out: Vec<Obstacle> = Vec::new();
     let (Some(first), Some(last)) = (chart.notes.first(), chart.notes.iter().map(|n| n.end_tick()).max()) else { return out };
-    let (seated, level, strike) = (arena.seated, arena.obstacles, arena.strike);
+    let (seated, level) = (arena.seated, arena.obstacles);
     if level == Level::Off {
         return out;
     }
     let beat = u64::from(PPQ);
-    let gap = spacing_beats(chart.difficulty, level) * beat;
-    let ms = |m: i64| m * i64::from(rate) / 1000;
+    let place = Place { chart, targets, holds, rate, strike: arena.strike, seated };
     // The first one leaves the player two bars of targets; none comes in the
     // last bar, so the run never ends with one still on its way.
-    let mut tick = (first.tick + 8 * beat).next_multiple_of(4 * beat);
+    let (from, to) = (first.tick + 8 * beat, last.saturating_sub(4 * beat));
+    if !chart.obstacles.is_empty() {
+        return authored(&chart.obstacles, &place, level, from..=to);
+    }
+    let gap = spacing_beats(chart.difficulty, level) * beat;
+    let mut tick = from.next_multiple_of(4 * beat);
     let mut waited = 0;
-    while tick + 4 * beat <= last {
-        let frame = chart.tempo.tick_to_frame(tick, rate);
-        let early = frame - ms(CLEAR_BEFORE_MS);
-        let fits = |o: &Obstacle| {
-            let open = |due: i64, az, el| o.leaves_open(az, el, o.distance(due - ms(SEEN_MS), rate), strike);
-            targets.iter().filter(|t| t.frame >= early && t.frame <= frame).all(|t| open(t.frame, t.az, t.el))
-                && holds.iter().filter(|h| h.end >= early && h.start <= frame).all(|h| h.path.iter().all(|&(az, el)| open(h.start.max(early), az, el)))
-        };
-        // Twins take both hands and the end of a hold its timing: neither
-        // shares its beat with a dodge.
-        let half = ((60.0 / chart.tempo.bpm_at(tick)) as f32 * rate as f32 / 2.0) as i64;
-        let on_beat = |f: i64| (f - frame).abs() < half;
-        let busy = targets.iter().any(|t| matches!(t.role, Role::TwinHalf { .. }) && on_beat(t.frame)) || holds.iter().any(|h| on_beat(h.end));
+    while tick <= to {
         // Off the downbeat only after a bar of waiting.
-        let found = (!busy && (tick % (4 * beat) == 0 || waited >= 4)).then(|| {
-            kinds(chart.seed as u32, out.len() as u32, out.last().map(|o| o.kind), seated)
-                .into_iter()
-                .map(|kind| Obstacle::at(kind, tick, &chart.tempo, rate, seated))
-                .find(fits)
-        });
-        if let Some(o) = found.flatten() {
+        let found = (tick % (4 * beat) == 0 || waited >= 4)
+            .then(|| place.first_fit(tick, kinds(chart.seed as u32, out.len() as u32, out.last().map(|o| o.kind), seated)))
+            .flatten();
+        if let Some(o) = found {
             out.push(o);
             tick = (tick + gap).next_multiple_of(4 * beat);
             waited = 0;
@@ -176,6 +167,61 @@ pub(crate) fn plan(chart: &Chart, targets: &[Target], holds: &[Hold], rate: u32,
         }
     }
     out
+}
+
+/// The chart's own walls and beams: every second one on LOW. Seated, a beam
+/// becomes the wall that leaves the targets in sight. One that would hide a
+/// target, shares its beat with a twin or the end of a hold, or falls in the
+/// first two bars or the last one is left out, as a worked-out one would be.
+fn authored(lines: &[Placed], place: &Place, level: Level, ticks: core::ops::RangeInclusive<u64>) -> Vec<Obstacle> {
+    let step = if level == Level::Low { 2 } else { 1 };
+    let (mut out, mut last) = (Vec::new(), None);
+    for p in lines.iter().step_by(step).filter(|p| ticks.contains(&p.tick)) {
+        let mut try_kinds = vec![p.kind];
+        if place.seated && p.kind == Kind::Beam {
+            // Take turns with the wall before, as worked-out ones do.
+            try_kinds = if last == Some(Kind::WallLeft) { vec![Kind::WallRight, Kind::WallLeft] } else { vec![Kind::WallLeft, Kind::WallRight] };
+        }
+        if let Some(o) = place.first_fit(p.tick, try_kinds) {
+            last = Some(o.kind);
+            out.push(o);
+        }
+    }
+    out
+}
+
+/// What a run's obstacles must leave alone.
+struct Place<'a> {
+    chart: &'a Chart,
+    targets: &'a [Target],
+    holds: &'a [Hold],
+    rate: u32,
+    strike: f32,
+    seated: bool,
+}
+
+impl Place<'_> {
+    /// The first of `kinds` that can pass on `tick`, if the beat is free.
+    fn first_fit(&self, tick: u64, kinds: Vec<Kind>) -> Option<Obstacle> {
+        let (chart, rate) = (self.chart, self.rate);
+        let ms = |m: i64| m * i64::from(rate) / 1000;
+        let frame = chart.tempo.tick_to_frame(tick, rate);
+        let early = frame - ms(CLEAR_BEFORE_MS);
+        let fits = |o: &Obstacle| {
+            let open = |due: i64, az, el| o.leaves_open(az, el, o.distance(due - ms(SEEN_MS), rate), self.strike);
+            self.targets.iter().filter(|t| t.frame >= early && t.frame <= frame).all(|t| open(t.frame, t.az, t.el))
+                && self.holds.iter().filter(|h| h.end >= early && h.start <= frame).all(|h| h.path.iter().all(|&(az, el)| open(h.start.max(early), az, el)))
+        };
+        // Twins take both hands and the end of a hold its timing: neither
+        // shares its beat with a dodge.
+        let half = ((60.0 / chart.tempo.bpm_at(tick)) as f32 * rate as f32 / 2.0) as i64;
+        let on_beat = |f: i64| (f - frame).abs() < half;
+        let busy = self.targets.iter().any(|t| matches!(t.role, Role::TwinHalf { .. }) && on_beat(t.frame)) || self.holds.iter().any(|h| on_beat(h.end));
+        if busy {
+            return None;
+        }
+        kinds.into_iter().map(|kind| Obstacle::at(kind, tick, &chart.tempo, rate, self.seated)).find(fits)
+    }
 }
 
 /// What to try for obstacle `n`, best first: not the last one again if
@@ -282,6 +328,7 @@ mod tests {
             lead: None,
             windows_ms: None,
             radius: None,
+            obstacles: Vec::new(),
             notes: (0..80).map(|k| Note::tap(k, u64::from(k) * 960, NoteKind::Any, col, row)).collect(),
         }
     }
@@ -560,6 +607,71 @@ mod tests {
         assert_eq!(keep(&saved.play_back(&c).unwrap().1), keep(&out));
         saved.header.rules = 18;
         assert_eq!(keep(&saved.play_back(&c).unwrap().1), [Judgement::Great, Judgement::MineHit]);
+    }
+
+    /// `chart` with hand-placed walls and beams (bar numbers from zero).
+    fn authored_chart(col: u8, row: f32, lines: &[(u64, Kind)]) -> Chart {
+        let obstacles = lines.iter().map(|&(bar, kind)| Placed { tick: bar * 4 * u64::from(PPQ), kind }).collect();
+        Chart { obstacles, ..chart(Difficulty::Hard, col, row) }
+    }
+
+    #[test]
+    fn authored_lines_replace_the_worked_out_ones() {
+        let lines = [(3, Kind::Beam), (7, Kind::WallLeft), (11, Kind::WallRight), (15, Kind::Beam), (19, Kind::WallRight)];
+        let c = authored_chart(3, 2.0, &lines);
+        let list = |a| Judge::new(&c, RATE, a).obstacles().list().iter().map(|o| (o.frame / 96_000, o.kind)).collect::<Vec<_>>();
+        assert_eq!(list(arena(Level::Full, false)), lines.map(|(bar, k)| (bar as i64, k)));
+        assert_eq!(list(arena(Level::Low, false)), [(3, Kind::Beam), (11, Kind::WallRight), (19, Kind::WallRight)]);
+        assert!(list(arena(Level::Off, false)).is_empty());
+        // Seated: each beam becomes a wall, taking turns with the one before.
+        assert_eq!(
+            list(arena(Level::Full, true)),
+            [(3, Kind::WallLeft), (7, Kind::WallLeft), (11, Kind::WallRight), (15, Kind::WallLeft), (19, Kind::WallRight)]
+        );
+        assert!(Judge::new(&c, RATE, arena(Level::Full, true)).obstacles().list().iter().all(|o| o.clear == LEAN_SEATED_M));
+    }
+
+    #[test]
+    fn authored_ones_still_keep_targets_in_sight_and_the_ends_free() {
+        // Taps low in the left column: a wall on the left would hide them.
+        let lines = [(1, Kind::Beam), (5, Kind::WallLeft), (9, Kind::WallRight), (13, Kind::Beam), (39, Kind::Beam)];
+        let c = authored_chart(0, 1.0, &lines);
+        let l = Judge::new(&c, RATE, arena(Level::Full, false)).obstacles().list().iter().map(|o| (o.frame / 96_000, o.kind)).collect::<Vec<_>>();
+        // Bar 1 is in the first two bars of targets, bar 39 in the last one.
+        assert_eq!(l, [(9, Kind::WallRight), (13, Kind::Beam)]);
+    }
+
+    #[test]
+    fn authored_ones_pass_with_the_right_move_and_hit_without_it() {
+        let c = authored_chart(3, 2.0, &[(4, Kind::WallLeft), (8, Kind::Beam), (12, Kind::WallRight)]);
+        for seated in [false, true] {
+            let a = arena(Level::Full, seated);
+            let (out, inputs) = run(&mut Judge::new(&c, RATE, a), |o| o.way_out());
+            assert!(out.len() == 3 && out.iter().all(|o| o.judgement == Judgement::MinePassed), "{seated}");
+            for wrong in [Vec3::ZERO, v3(0.0, 0.05, 0.0)] {
+                let (out, _) = run(&mut Judge::new(&c, RATE, a), |o| if o.kind == Kind::Beam { wrong } else { o.way_out() * -1.0 });
+                assert!(out.len() == 3 && out.iter().all(|o| o.judgement == Judgement::MineHit), "{seated}");
+            }
+            // 2 cm short of the lean or duck.
+            let (out, _) = run(&mut Judge::new(&c, RATE, a), |o| o.way_out() * ((o.clear - 0.02) / (o.clear + 0.06)));
+            assert!(out.iter().all(|o| o.judgement == Judgement::MineHit));
+            // A replay meets the same ones from the chart's text alone.
+            let again = Chart::parse(&c.to_text()).unwrap();
+            let mut r = Replay::new(&again, RATE, &a, true);
+            r.record(&inputs);
+            let (_, mut back) = Replay::from_bytes(&r.to_bytes()).unwrap().play_back(&again).unwrap();
+            back.retain(|o| o.part == Part::Obstacle);
+            assert_eq!(back.len(), 3);
+            assert!(back.iter().all(|o| o.judgement == Judgement::MinePassed));
+        }
+    }
+
+    #[test]
+    fn mirrored_charts_swap_their_walls() {
+        let c = authored_chart(3, 2.0, &[(4, Kind::WallLeft), (8, Kind::Beam), (12, Kind::WallRight)]);
+        let kinds = |c: &Chart| c.obstacles.iter().map(|p| p.kind).collect::<Vec<_>>();
+        assert_eq!(kinds(&c.mirrored()), [Kind::WallRight, Kind::Beam, Kind::WallLeft]);
+        assert_eq!(c.mirrored().mirrored().obstacles, c.obstacles);
     }
 
     #[test]

@@ -11,12 +11,19 @@
 //! one target to shoot, and timing windows, radius and lead (when given)
 //! inside sane bounds, and playable with two hands (the Autoplay bot,
 //! `core::autoplay`, must clear it flawlessly: no same-hand note while that
-//! hand holds, no more simultaneous targets than hands). CI fails on any refused file (`tests` below), so the
+//! hand holds, no more simultaneous targets than hands). Hand-placed
+//! `obstacle` lines must all be met by a standing player on OBSTACLES FULL:
+//! the game leaves out one that would hide a target, share a beat with a
+//! twin or the end of a hold, or come in the first two bars or the last one.
+//! CI fails on any refused file (`tests` below), so the
 //! device fallback is only a safety net.
 
 use pulsefire_audio::song::Song;
 use pulsefire_core::chart::{Chart, ChartError, Difficulty, Hand, NoteKind};
+#[cfg(test)]
+use pulsefire_core::chart::Placed;
 use pulsefire_core::judge::{Arena, Judge, Judgement};
+use pulsefire_core::obstacle::Level;
 use pulsefire_core::replay::Replay;
 
 mod files {
@@ -58,6 +65,8 @@ pub enum Reject {
     /// not score a perfect run. `id` is the first note it could not hit
     /// Perfect (None when only a stray or a mine went wrong).
     Unplayable { id: Option<u32> },
+    /// The `obstacle` line at `tick` would be left out in play.
+    ObstacleLeftOut { tick: u64 },
 }
 
 pub const WINDOW_MS: (u32, u32) = (10, 150);
@@ -99,6 +108,9 @@ pub fn check(text: &str, song: &Song, d: Difficulty) -> Result<Chart, Reject> {
             return Err(Reject::Lead(l));
         }
     }
+    if let Some(tick) = left_out(&c) {
+        return Err(Reject::ObstacleLeftOut { tick });
+    }
     if let Some(id) = unplayable(&c) {
         return Err(Reject::Unplayable { id });
     }
@@ -107,6 +119,16 @@ pub fn check(text: &str, song: &Song, d: Difficulty) -> Result<Chart, Reject> {
 
 /// Judge rate for the playability check (any rate judges the same notes).
 const CHECK_RATE: u32 = 48_000;
+
+/// The first authored obstacle a standing run on OBSTACLES FULL leaves out.
+fn left_out(c: &Chart) -> Option<u64> {
+    if c.obstacles.is_empty() {
+        return None;
+    }
+    let j = Judge::new(c, CHECK_RATE, Arena { obstacles: Level::Full, ..Arena::default() });
+    let met = j.obstacles().list();
+    c.obstacles.iter().find(|p| !met.iter().any(|o| o.kind == p.kind && o.frame == c.tempo.tick_to_frame(p.tick, CHECK_RATE))).map(|p| p.tick)
+}
 
 /// `Some(first bad note)` when the flawless bot cannot clear `c` with two
 /// hands, standing, seated or with the Easy lean to either side (the arenas
@@ -201,6 +223,25 @@ mod tests {
         let none = pick(None, &s, Difficulty::Hard);
         assert!(!none.authored && none.rejected.is_none());
         assert_eq!(none.chart.hash(), s.chart(Difficulty::Hard).hash());
+    }
+
+    #[test]
+    fn hand_placed_obstacles_must_all_be_met() {
+        let s = song();
+        let mut c = Chart::parse(&edited(&s)).unwrap();
+        // Where the game would put them itself is known to fit.
+        let j = Judge::new(&c, CHECK_RATE, Arena { obstacles: Level::Full, ..Arena::default() });
+        let beat = u64::from(pulsefire_core::tempo::PPQ);
+        let tick = |frame| (0..).map(|b| b * beat).find(|&t| c.tempo.tick_to_frame(t, CHECK_RATE) >= frame).unwrap();
+        c.obstacles = j.obstacles().list().iter().map(|o| Placed { tick: tick(o.frame), kind: o.kind }).collect();
+        assert!(c.obstacles.len() > 3);
+        let p = pick(Some(&c.to_text()), &s, Difficulty::Hard);
+        assert!(p.authored, "{:?}", p.rejected);
+        assert_eq!(p.chart.obstacles, c.obstacles);
+        // One in the first two bars of targets is left out in play, so refused.
+        let first = c.notes[0].tick.next_multiple_of(beat);
+        c.obstacles[0] = Placed { tick: first, kind: pulsefire_core::obstacle::Kind::Beam };
+        assert_eq!(check(&c.to_text(), &s, Difficulty::Hard).unwrap_err(), Reject::ObstacleLeftOut { tick: first });
     }
 
     #[test]
