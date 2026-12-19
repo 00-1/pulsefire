@@ -2,6 +2,7 @@
 //! one can see targets through, a lit edge on the open side, and an arrow
 //! that says which way to go. Drawing only.
 
+use pulsefire_core::judge::Arena;
 use pulsefire_core::obstacle::{Kind, Obstacle, EDGE_M, VIEW_M};
 
 use crate::debris::{self, Burst, Voxel};
@@ -49,9 +50,10 @@ fn arrow(scene: &mut Scene, centre: [f32; 3], [dx, dy]: [f32; 2], scale: f32) {
     }
 }
 
-/// Every obstacle in view at `frame`. `head` is the player's place at the
-/// start, `live` 1 down to 0 as a failed run dissolves, `kick` the pulse.
-pub fn scene(scene: &mut Scene, view: &View, list: &[Obstacle], frame: i64, rate: u32, head: [f32; 3], live: f32, kick: f32) {
+/// Every obstacle in view at `frame`, relative to the start of the run.
+/// `live` falls from 1 to 0 on failure. `kick` is the musical pulse.
+pub fn scene(scene: &mut Scene, view: &View, list: &[Obstacle], frame: i64, rate: u32, arena: &Arena, live: f32, kick: f32) {
+    let head = [arena.head.x, arena.head.y, arena.head.z];
     for (i, o) in list.iter().enumerate() {
         let d = o.distance(frame, rate);
         if d < FADE_M.1 || live <= 0.0 {
@@ -87,7 +89,11 @@ pub fn scene(scene: &mut Scene, view: &View, list: &[Obstacle], frame: i64, rate
                         }
                     }
                 }
-                arrow(scene, [head[0] + side * (edge - 0.5), head[1], head[2] - d], [side, 0.0], arrow_scale);
+                // Between the inner columns at the two-beat warning. The
+                // bottom two standing rows straddle -4 degrees. The inner
+                // seated rows straddle eye height and the columns are closer.
+                let (inset, y) = if arena.seated { (0.42, 0.0) } else { (0.8, -0.4) };
+                arrow(scene, [head[0] + side * (edge - inset), head[1] + y, head[2] - d], [side, 0.0], arrow_scale);
             }
             Kind::Beam => {
                 let bottom = EDGE_M - o.clear;
@@ -164,35 +170,36 @@ mod tests {
     const HEAD: [f32; 3] = [0.0, 1.6, 0.0];
     const RATE: u32 = 48_000;
 
-    fn cubes(o: Obstacle, frame: i64) -> Vec<crate::game::Instance> {
-        let mut sc = Scene::default();
-        scene(&mut sc, &View::default(), &[o], frame, RATE, HEAD, 1.0, 0.0);
-        sc.lists[MeshId::Cube as usize].clone()
+    fn cubes(sc: &mut Scene, arena: Arena, o: Obstacle, frame: i64) -> &[crate::game::Instance] {
+        sc.clear();
+        scene(sc, &View::default(), &[o], frame, RATE, &arena, 1.0, 0.0);
+        &sc.lists[MeshId::Cube as usize]
     }
 
-    fn of(kind: Kind) -> Obstacle {
-        Obstacle { kind, frame: 480_000, speed: 6.0, clear: 0.18 }
+    fn cases() -> impl Iterator<Item = (Arena, Obstacle)> {
+        use pulsefire_core::tempo::{TempoMap, PPQ};
+        use Kind::*;
+        let tempo = TempoMap::constant(120_000);
+        [(WallLeft, false), (WallRight, false), (Beam, false), (WallLeft, true), (WallRight, true)]
+            .into_iter()
+            .map(move |(kind, seated)| {
+                let o = Obstacle::at(kind, 20 * u64::from(PPQ), &tempo, RATE, seated);
+                (Arena { seated, ..Arena::default() }, o)
+            })
     }
 
     #[test]
     fn biome_blocks_leave_the_same_holes_edges_and_arrows_in_every_arena() {
         use pulsefire_audio::song::CATALOGUE;
-        use pulsefire_core::obstacle::LEAN_SEATED_M;
         use pulsefire_game::{catalogue, profile::ARENAS};
 
         let mut sc = Scene::default();
         let luma = |c: &[f32]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
-        for o in [
-            of(Kind::WallLeft),
-            of(Kind::WallRight),
-            of(Kind::Beam),
-            Obstacle { clear: LEAN_SEATED_M, ..of(Kind::WallLeft) },
-            Obstacle { clear: LEAN_SEATED_M, ..of(Kind::WallRight) },
-        ] {
+        for (arena, o) in cases() {
             // Two beats out, including a wall in the seated lesson.
             let draw = |sc: &mut Scene, view: &View| {
                 sc.clear();
-                scene(sc, view, &[o], o.frame - i64::from(RATE), RATE, HEAD, 1.0, 0.0);
+                scene(sc, view, &[o], o.frame - i64::from(RATE), RATE, &arena, 1.0, 0.0);
             };
             draw(&mut sc, &View::default());
             let blocks = sc.lists[MeshId::Cube as usize].clone();
@@ -228,8 +235,8 @@ mod tests {
     #[test]
     fn arrows_join_up_and_point_to_safety_without_covering_the_edge() {
         let mut sc = Scene::default();
-        for kind in [Kind::WallLeft, Kind::WallRight, Kind::Beam] {
-            let o = of(kind);
+        for (arena, o) in cases() {
+            let kind = o.kind;
             let towards = o.way_out().norm();
             let along = |i: &crate::game::Instance| {
                 (i.pos[0] - HEAD[0]) * towards.x + (i.pos[1] - HEAD[1]) * towards.y
@@ -237,7 +244,7 @@ mod tests {
             for metres in [21.0, 12.0, 6.0, 1.1, 0.5] {
                 sc.clear();
                 let frame = o.frame - (metres / o.speed * RATE as f32).round() as i64;
-                scene(&mut sc, &View::default(), &[o], frame, RATE, HEAD, 1.0, 0.0);
+                scene(&mut sc, &View::default(), &[o], frame, RATE, &arena, 1.0, 0.0);
                 let tiles = &sc.lists[MeshId::Tile as usize];
                 assert_eq!(tiles.len(), 10);
                 let (outline, white) = tiles.split_at(5);
@@ -260,10 +267,45 @@ mod tests {
     }
 
     #[test]
+    fn wall_arrows_miss_the_hard_grid_in_both_eyes_from_four_beats_to_two() {
+        use pulsefire_core::chart::{cell_angles, Difficulty, COLUMNS};
+        use pulsefire_core::geom::spherical;
+
+        // Project each tile, including its outline, onto the depth of each
+        // standard lock point. This checks the cue against a stationary
+        // target core, not against moving shards, particle fans or rings.
+        let mut sc = Scene::default();
+        for (arena, o) in cases().filter(|(_, o)| o.kind != Kind::Beam) {
+            for step in 0..=24 {
+                let frame = o.frame - i64::from(RATE) * (24 + step) / 24;
+                sc.clear();
+                scene(&mut sc, &View::default(), &[o], frame, RATE, &arena, 1.0, 0.0);
+                for col in 0..COLUMNS {
+                    for row in 1..=4 {
+                        let (az, el) = cell_angles(col as f32, row as f32, arena.seated);
+                        let p = spherical(az, el, arena.strike, 0.0);
+                        for eye in [-0.032, 0.032] {
+                            for tile in &sc.lists[MeshId::Tile as usize] {
+                                let k = p.z / tile.pos[2];
+                                let half = tile.scale[0] * k * 0.5;
+                                let dx = (p.x - eye - (tile.pos[0] - eye) * k).abs();
+                                let dy = (p.y - (tile.pos[1] - HEAD[1]) * k).abs();
+                                let gap = (dx - half).max(0.0).hypot((dy - half).max(0.0));
+                                assert!(gap > Difficulty::Hard.target_radius(), "{o:?} {col},{row} at {frame}: {gap} m");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn the_drawn_edge_is_inside_the_judged_one() {
-        for kind in [Kind::WallLeft, Kind::WallRight, Kind::Beam] {
-            let o = of(kind);
-            let v = cubes(o, o.frame - i64::from(RATE));
+        let mut sc = Scene::default();
+        for (arena, o) in cases() {
+            let kind = o.kind;
+            let v = cubes(&mut sc, arena, o, o.frame - i64::from(RATE));
             assert!((20..80).contains(&v.len()), "{kind:?}: {} blocks", v.len());
             let reach = |f: &dyn Fn(&crate::game::Instance) -> f32| v.iter().map(f).fold(f32::MIN, f32::max);
             // How far blocks come towards the open side from the head's place.
@@ -273,23 +315,25 @@ mod tests {
                 // Between the posts.
                 Kind::Beam => v.iter().filter(|i| i.pos[0].abs() < 1.1).map(|i| HEAD[1] - i.pos[1] + i.scale[1] / 2.0).fold(f32::MIN, f32::max),
             };
-            assert!(open <= o.clear - EDGE_M + 1e-3 && open > 0.05, "{kind:?}: {open}");
+            assert!(open <= o.clear - EDGE_M + 1e-3 && open >= o.clear - EDGE_M - 0.01, "{kind:?}: {open}");
         }
     }
 
     #[test]
     fn it_never_reaches_the_face_and_comes_into_view_small() {
-        let o = of(Kind::WallLeft);
-        for back in 0..400 {
-            let frame = o.frame - back * 480;
-            for i in cubes(o, frame) {
-                let gap = HEAD[2] - (i.pos[2] + i.scale[2] / 2.0);
-                assert!(gap > 0.15, "{gap} m from the face");
+        let mut sc = Scene::default();
+        for (arena, o) in cases() {
+            for back in 0..400 {
+                let frame = o.frame - back * 480;
+                for i in cubes(&mut sc, arena, o, frame) {
+                    let gap = HEAD[2] - (i.pos[2] + i.scale[2] / 2.0);
+                    assert!(gap > 0.15, "{gap} m from the face");
+                }
             }
+            assert!(cubes(&mut sc, arena, o, o.frame).is_empty());
+            let far = cubes(&mut sc, arena, o, o.frame - (f64::from(RATE) * 3.99) as i64);
+            assert!(!far.is_empty() && far[0].scale[0] < 0.01);
+            assert!(cubes(&mut sc, arena, o, 0).is_empty(), "not in view yet");
         }
-        assert!(cubes(o, o.frame).is_empty());
-        let far = cubes(o, o.frame - (f64::from(RATE) * 3.99) as i64);
-        assert!(!far.is_empty() && far[0].scale[0] < 0.01);
-        assert!(cubes(o, 0).is_empty(), "not in view yet");
     }
 }

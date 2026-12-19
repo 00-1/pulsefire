@@ -2,6 +2,8 @@
 use super::{eyes, math, Camera, Path, Scene, EYE, HEAD, RATE};
 use pulsefire::{game::View, mesh::MeshId, obstacles};
 use pulsefire_audio::song::CATALOGUE;
+use pulsefire_core::geom::v3;
+use pulsefire_core::judge::Arena;
 use pulsefire_core::obstacle::{Kind, Obstacle};
 use pulsefire_core::tempo::{TempoMap, PPQ};
 use pulsefire_game::catalogue;
@@ -37,10 +39,14 @@ pub(super) fn probe(cam: &mut Camera<'_>, out: &Path) {
             (1.5, Kind::Beam),
             (3.3, Kind::WallRight),
         ][i % 4];
-        let head = [x, HEAD[1] + 3.9 - (i / 4) as f32 * 2.4, HEAD[2]];
-        let o = Obstacle::at(kind, 2 * u64::from(PPQ), &tempo, RATE, kind == Kind::WallRight);
+        let arena = Arena {
+            head: v3(x, HEAD[1] + 3.9 - (i / 4) as f32 * 2.4, HEAD[2]),
+            seated: kind == Kind::WallRight,
+            ..Arena::default()
+        };
+        let o = Obstacle::at(kind, 2 * u64::from(PPQ), &tempo, RATE, arena.seated);
         let start = scene.lists[MeshId::Tile as usize].len();
-        obstacles::scene(&mut scene, &view, &[o], 0, RATE, head, 1., 1.);
+        obstacles::scene(&mut scene, &view, &[o], 0, RATE, &arena, 1., 1.);
 
         // Five outline tiles then five white ones. Sample the centre of
         // the point and halfway across its border towards the safe opening.

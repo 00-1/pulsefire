@@ -1627,7 +1627,7 @@ impl Play {
             }
         }
 
-        obstacles::scene(scene, &self.view, self.judge.obstacles().list(), frame, self.rate, head, live, pulse.kick);
+        obstacles::scene(scene, &self.view, self.judge.obstacles().list(), frame, self.rate, &self.judge.arena, live, pulse.kick);
         if live > 0.0 {
             self.hold_scene(frame, spin_time, live, grades, scene);
         }
