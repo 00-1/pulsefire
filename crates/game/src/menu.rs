@@ -58,6 +58,7 @@ pub enum Screen {
 pub enum Act {
     Play,
     Tutorial,
+    TutorialOneHand,
     Settings,
     PrevSong,
     NextSong,
@@ -1461,10 +1462,13 @@ impl FrontEnd {
     fn activate_quiet(&mut self, act: Act, cmds: &mut Vec<Command>) {
         match act {
             Act::Play => self.go(Screen::SongSelect, cmds),
-            Act::Tutorial => {
+            Act::Tutorial | Act::TutorialOneHand => {
                 self.tour_run = None;
                 if let Some(i) = self.songs.iter().position(|s| s.tutorial) {
                     self.start(i, Difficulty::Easy, true, 100, None, cmds);
+                    if act == Act::TutorialOneHand {
+                        self.current_modifier = Modifier::OneHand;
+                    }
                 }
             }
             Act::Settings => {
@@ -1804,7 +1808,16 @@ impl FrontEnd {
         let [left, right] = title_cells(row(TITLE_ROWS_Y[1]));
         l.chip(Act::Records, left, Icon::Records, "RECORDS", true, ButtonLook::Normal);
         l.chip(Act::Rewards, right, Icon::Gift, "REWARDS", true, ButtonLook::Normal);
-        let [left, right] = title_cells(row(TITLE_ROWS_Y[2]));
+        let cell = |x, w| Rect::new(x, TITLE_ROWS_Y[2], w, TITLE_ROW_H);
+        let (left, right) = (cell(-0.42, 0.48), cell(0.42, 0.48));
+        l.chip(
+            Act::TutorialOneHand,
+            cell(0.0, 0.33),
+            Icon::OneHand,
+            "1 HAND",
+            has_tut,
+            ButtonLook::Normal,
+        );
         if self.calibration_enabled {
             l.chip(Act::Tutorial, left, Icon::Target, tut, has_tut, offer(self.profile.calibrated));
             // Uncalibrated players (or a new audio output) see the entry highlighted.
@@ -1964,8 +1977,24 @@ impl FrontEnd {
             self.crown_mark(&mut l);
         }
         let (icon, name) = modifier_look(self.modifier);
-        let look = if self.modifier == Modifier::None { ButtonLook::Normal } else { ButtonLook::Selected };
-        l.chip(Act::Mods, Rect::new(0.10, BOTTOM_ROW_Y, 0.38, 0.07), icon, name, unlocked && !s.tutorial, look);
+        let look = if self.modifier == Modifier::None {
+            ButtonLook::Normal
+        } else {
+            ButtonLook::Selected
+        };
+        let mods = Rect::new(0.10, BOTTOM_ROW_Y, 0.38, 0.07);
+        if s.tutorial {
+            l.chip(
+                Act::TutorialOneHand,
+                mods,
+                Icon::OneHand,
+                "1 HAND",
+                unlocked,
+                ButtonLook::Normal,
+            );
+        } else {
+            l.chip(Act::Mods, mods, icon, name, unlocked, look);
+        }
         if self.best_replay_saved() {
             l.chip(Act::WatchBest, Rect::new(0.545, BOTTOM_ROW_Y, 0.47, 0.07), Icon::Replay, "REPLAY", true, ButtonLook::Normal);
         }

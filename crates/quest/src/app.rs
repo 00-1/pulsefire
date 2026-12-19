@@ -1319,6 +1319,7 @@ impl App {
                         } else {
                             let arena = r.play.judge.arena;
                             r.play = lesson(tut, start_bar, self.rate, arena);
+                            r.play.set_modifier(self.fe.run_modifier());
                             if !r.play.pending_obstacles().is_empty() {
                                 let warnings = obstacle_audio::warnings(&r.prep, &r.play);
                                 host.revise_warnings(r.gen, r.count_in.schedule_with(&r.prep.events, warnings));
@@ -1954,6 +1955,11 @@ impl App {
                 let (prep, mut play, tut) = if is_tutorial {
                     let prep = ready.clone();
                     let t = Tutorial::new(self.fe.profile.settings.obstacles() != Level::Off);
+                    let t = if modifier == Modifier::OneHand {
+                        t.one_handed(hand)
+                    } else {
+                        t
+                    };
                     // The lessons are placed by hand: no Easy lane bias, and
                     // obstacles only in their own lesson.
                     let play = lesson(&t, TUTORIAL_FIRST_BAR, self.rate, Arena { lean: None, obstacles: Level::Off, ..arena_of(&self.fe.profile, head) });
@@ -2654,7 +2660,15 @@ mod tests {
             let c = self.app.start_target().expect("tutorial step 1 target waiting");
             let o = self.hand_pos;
             let aim = [c[0] - o[0], c[1] - o[1], c[2] - o[2]];
-            let shot = Shot { hand: 1, pose: HandPose { pos: o, rot: math::quat_look(aim), valid: true }, mono_ns: self.t_ns };
+            let shot = Shot {
+                hand: usize::from(self.tracked[1]),
+                pose: HandPose {
+                    pos: o,
+                    rot: math::quat_look(aim),
+                    valid: true,
+                },
+                mono_ns: self.t_ns,
+            };
             self.step(&[shot], Some(aim), false);
             assert!(self.app.start_target().is_none(), "step 1 target hit");
             // Until the lessons start (the target is dropped then), or the
@@ -2728,6 +2742,38 @@ mod tests {
                 }
             }
             (shots, aim)
+        }
+    }
+
+    #[test]
+    fn one_hand_tutorial_with_only_the_dominant_controller() {
+        use tutorial::Stage::*;
+        for h in 0..2 {
+            let mut rig = Rig::new();
+            rig.tracked[1 - h] = false;
+            rig.app.fe.profile.settings.set(Key::DominantHand, h as i32);
+            rig.app.fe.profile.settings.set(Key::Seated, 1);
+            rig.press(pulsefire_game::Act::TutorialOneHand);
+            rig.shoot_start_target();
+            let mut seen = Vec::new();
+            for _ in 0..90 * 240 {
+                let Some(r) = &rig.app.run else { break };
+                let t = r.tutorial.as_ref().unwrap();
+                assert_eq!(r.play.modifier(), Modifier::OneHand);
+                assert_eq!(t.try_no(), 1);
+                if seen.last() != Some(&t.stage()) {
+                    seen.push(t.stage());
+                }
+                let (shots, aim) = rig.bot();
+                assert!(shots.iter().all(|s| s.hand == h));
+                rig.step(&shots, aim, false);
+            }
+            assert_eq!(seen, [Pulse, Holds, Bursts, Tough, Mines, Dodge, Mix]);
+            assert_eq!(rig.app.screen(), Screen::Results);
+            assert!(rig.app.fe.profile.tutorial_done);
+            let (r, progress) = rig.app.fe.result().unwrap();
+            assert_eq!(r.counts[3], 0);
+            assert_eq!(progress.medal, None);
         }
     }
 

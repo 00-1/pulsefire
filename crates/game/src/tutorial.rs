@@ -323,6 +323,7 @@ pub enum Verdict {
 pub struct Tutorial {
     /// This player's lessons, in order.
     stages: Vec<Stage>,
+    hand: Option<Hand>,
     stage: usize,
     tries: u8,
     /// Result of each finished stage (true = passed).
@@ -333,8 +334,27 @@ pub struct Tutorial {
 impl Tutorial {
     /// `dodge`: with the obstacles lesson (OBSTACLES is not off).
     pub fn new(dodge: bool) -> Tutorial {
-        let stages = STAGES.into_iter().filter(|&s| dodge || s != Stage::Dodge).collect();
-        Tutorial { stages, stage: 0, tries: 0, results: Vec::new(), flash: None }
+        let stages = STAGES
+            .into_iter()
+            .filter(|&s| dodge || s != Stage::Dodge)
+            .collect();
+        Tutorial {
+            stages,
+            hand: None,
+            stage: 0,
+            tries: 0,
+            results: Vec::new(),
+            flash: None,
+        }
+    }
+
+    /// The regular 1 HAND transform replaces twins with taps and assigns
+    /// every shot to one hand. Neither two-controller drill applies.
+    pub fn one_handed(mut self, hand: Hand) -> Self {
+        self.stages
+            .retain(|s| !matches!(s, Stage::Colours | Stage::Twins));
+        self.hand = Some(hand);
+        self
     }
 
     pub fn stage(&self) -> Stage {
@@ -369,7 +389,10 @@ impl Tutorial {
                 }
             }
         }
-        chart
+        match self.hand {
+            Some(h) => chart.one_handed(h),
+            None => chart,
+        }
     }
 
     /// Obstacles of the attempt starting at `start_bar`, none but in the
