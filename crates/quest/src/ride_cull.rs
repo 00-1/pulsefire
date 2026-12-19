@@ -6,6 +6,7 @@ use crate::{
     terrain::Piece,
 };
 
+#[derive(Clone, Copy)]
 pub struct Bounds {
     lo: [f32; 3],
     hi: [f32; 3],
@@ -45,14 +46,29 @@ fn measure(vertices: &[Vertex]) -> Bounds {
 const BLOCK: usize = 96;
 pub const EXTRA: usize = 16;
 
-pub fn blocks(mesh: &MeshSet) -> Vec<Vec<Bounds>> {
+// Terrain emits six consecutive corners per quad. Only probe the
+// ends of surviving blocks, keeping depth ties in submission order.
+const FACE: usize = 6;
+pub struct Block {
+    bounds: Bounds,
+    faces: [Bounds; BLOCK / FACE],
+}
+
+pub fn blocks(mesh: &MeshSet) -> Vec<Vec<Block>> {
     mesh.ground
         .iter()
         .take(2 * crate::terrain::THEMES * crate::terrain::PIECES)
         .map(|p| {
             mesh.vertices[p.first as usize..(p.first + p.all) as usize]
                 .chunks(BLOCK)
-                .map(measure)
+                .map(|v| {
+                    let bounds = measure(v);
+                    let mut faces = [bounds; BLOCK / FACE];
+                    for (slot, quad) in faces.iter_mut().zip(v.chunks(FACE)) {
+                        *slot = measure(quad);
+                    }
+                    Block { bounds, faces }
+                })
                 .collect()
         })
         .collect()
@@ -93,7 +109,7 @@ impl Stereo {
         at: u32,
         g: &Ground,
         p: Piece,
-        blocks: Option<&[Bounds]>,
+        blocks: Option<&[Block]>,
     ) -> bool {
         let count = if g.behind { p.all } else { p.ahead };
         let start = draws.len();
@@ -103,22 +119,29 @@ impl Stereo {
                 if offset >= count {
                     break;
                 }
-                if !self.intersects(b, g) {
+                if !self.intersects(&b.bounds, g) {
                     continue;
                 }
-                let first = p.first + offset;
-                let n = (BLOCK as u32).min(count - offset);
+                let len = BLOCK.min((count - offset) as usize).div_ceil(FACE);
+                let faces = &b.faces[..len];
+                let Some(lo) = faces.iter().position(|f| self.intersects(f, g)) else {
+                    continue;
+                };
+                let hi = faces.iter().rposition(|f| self.intersects(f, g)).unwrap();
+                let first = p.first + offset + (lo * FACE) as u32;
+                let end = p.first + (offset + ((hi + 1) * FACE) as u32).min(count);
                 if draws.len() > start {
                     let prev = draws.last_mut().unwrap();
-                    if prev.first + prev.count == first || *extra == 0 {
-                        prev.count = first + n - prev.first;
+                    // A shorter gap doesn't warrant a separate Vulkan draw.
+                    if prev.first + prev.count + (BLOCK as u32) > first || *extra == 0 {
+                        prev.count = end - prev.first;
                         continue;
                     }
                     *extra -= 1;
                 }
                 draws.push(Draw {
                     first,
-                    count: n,
+                    count: end - first,
                     at,
                     instances: 1,
                 });
@@ -224,10 +247,9 @@ mod tests {
             }
         }
         let [land, movers] = counts;
-        // Save at least a tenth beyond whole-piece culling, averaging
-        // at most 15 land draws per frame across the full ride.
-        assert!(total * 10 <= land[1] * 9, "{total} of {}", land[1]);
-        assert!(calls <= THEMES * 128 * 15, "{calls}");
+        // With edge trimming: 77% submitted, 12.4 draws (formerly 87%, 12.9).
+        assert!(total * 100 <= land[1] * 80, "{total} of {}", land[1]);
+        assert!(calls <= THEMES * 128 * 14, "{calls}");
         assert!(land[1] * 100 <= land[0] * 90, "{land:?}");
         assert!(movers[1] * 100 <= movers[0] * 75, "{movers:?}");
     }
@@ -238,10 +260,14 @@ mod tests {
         let blocks: Vec<_> = (0..7)
             .map(|i| {
                 let v = [if i % 2 == 0 { 0. } else { 10. }, 0., -1.];
-                Bounds {
+                let bounds = Bounds {
                     lo: v,
                     hi: v,
                     radius: 10.,
+                };
+                Block {
+                    bounds,
+                    faces: [bounds; BLOCK / FACE],
                 }
             })
             .collect();

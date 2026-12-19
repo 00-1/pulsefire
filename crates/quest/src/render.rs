@@ -120,7 +120,7 @@ pub struct Renderer {
     ranges: [(u32, u32); MESH_COUNT],
     ground: Vec<Piece>,
     bounds: Vec<crate::ride_cull::Bounds>,
-    blocks: Vec<Vec<crate::ride_cull::Bounds>>,
+    blocks: Vec<Vec<crate::ride_cull::Block>>,
     ride_draws: Vec<crate::ride_cull::Draw>,
     instances: Vec<Buffer>,
     pub last_instances: usize,
