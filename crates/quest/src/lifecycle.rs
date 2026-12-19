@@ -61,6 +61,21 @@ enum HeadTracking {
 #[derive(Default)]
 pub struct MenuGates([crate::trigger::Trigger; 3]);
 
+/// A frozen frame or poller must not run down a menu hold timer.
+/// Allow several missed frames even at 72 Hz, well below the 400 ms
+/// repeat delay and the 1.5 s needed to erase a player.
+#[derive(Default)]
+pub struct HoldWatch(Option<i64>);
+
+impl HoldWatch {
+    pub fn interrupted(&mut self, now: i64, sync: i64) -> bool {
+        const LIMIT: i64 = 100_000_000;
+        let previous = self.0.replace(sync);
+        now.saturating_sub(sync) > LIMIT
+            || previous.is_some_and(|last| sync.saturating_sub(last) > LIMIT)
+    }
+}
+
 /// A/X share one menu action. Only a fresh press can start a slot
 /// deletion, and only that same hand can keep its timer running.
 #[derive(Default)]
@@ -376,6 +391,18 @@ mod tests {
     use crate::trigger::{Sample, Trigger};
     use pulsefire_core::chart::Hand;
     use pulsefire_game::{Act, Profile, Screen};
+
+    #[test]
+    fn menu_holds_need_recent_input_and_regular_frames() {
+        const MS: i64 = 1_000_000;
+        let mut watch = HoldWatch::default();
+        assert!(!watch.interrupted(0, MS)); // poll finished after frame began
+        assert!(!watch.interrupted(40 * MS, MS));
+        assert!(watch.interrupted(110 * MS, MS)); // stalled poll
+        assert!(watch.interrupted(120 * MS, 119 * MS));
+        assert!(!watch.interrupted(130 * MS, 130 * MS));
+        assert!(watch.interrupted(2000 * MS, 2000 * MS)); // stalled frame
+    }
 
     /// A started app: READY, SYNCHRONIZED, VISIBLE, FOCUSED and resumed.
     fn started() -> Lifecycle {

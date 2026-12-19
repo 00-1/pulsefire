@@ -616,6 +616,7 @@ unsafe fn run_vulkan(
     // Android activity + XR session state: pauses, foregrounding, input gating.
     let mut lc = Lifecycle::default();
     let mut quit_by: Option<Instant> = None;
+    let mut hold_watch = crate::lifecycle::HoldWatch::default();
     let mut frame = 0usize;
     #[cfg(not(target_os = "android"))]
     let mut previous_draw = None;
@@ -778,6 +779,7 @@ unsafe fn run_vulkan(
                     }
                 }
                 xr::Event::InteractionProfileChanged(_) => {
+                    game.fe.cancel_holds();
                     // The PCM rate belongs to the controller now bound (0: none, or no PCM).
                     // `adb shell setprop debug.pulsefire.haptics buzz` (then restart) keeps the
                     // amplitude/duration buzz for an A/B on the headset.
@@ -989,6 +991,7 @@ unsafe fn run_vulkan(
         let gate_reset = lc.take_gate_reset();
         if gate_reset {
             last_sync_xr = None;
+            game.fe.cancel_holds();
             hands.reset_gates();
         }
         let fire = FireMode::from_setting(game.fe.profile.settings.get(Key::FireButton));
@@ -996,6 +999,7 @@ unsafe fn run_vulkan(
         let point = (percent > 0).then_some(percent as f32 / 100.0);
         if (fire, point) != hands.fire {
             // A button held across the switch must be released first.
+            game.fe.cancel_holds();
             hands.reset_gates();
             hands.fire = (fire, point);
         }
@@ -1006,6 +1010,7 @@ unsafe fn run_vulkan(
                 Failure::Fatal(e) => log::error!("input poll stopped: {e}"),
             }
             poller = None;
+            game.fe.cancel_holds();
             hands.reset_gates();
             last_sync_xr = None;
         }
@@ -1027,6 +1032,9 @@ unsafe fn run_vulkan(
                     }
                 }
                 releases[h] = got.release[h].map(|r| r + off);
+            }
+            if hold_watch.interrupted(now_ns, got.synced_ns) || got.lost_hold {
+                game.fe.cancel_holds();
             }
             held = got.held;
             confirm_held = got.confirm_held;
@@ -1068,6 +1076,9 @@ unsafe fn run_vulkan(
                         stick = [v.current_state.x, v.current_state.y];
                     }
                 }
+            }
+            if hold_watch.interrupted(now_ns, synced_ns) {
+                game.fe.cancel_holds();
             }
             confirm_held = hands.confirm_hold.held();
             last_sync_xr = sync_xr;

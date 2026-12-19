@@ -82,6 +82,9 @@ pub struct FrameInput {
     pub release: [Option<i64>; 2],
     pub held: [bool; 2],
     pub confirm_held: bool,
+    pub synced_ns: i64,
+    /// A trigger disappeared while down, possibly between frames.
+    pub lost_hold: bool,
     pub confirm: bool,
     pub back: bool,
     pub menu: bool,
@@ -166,6 +169,7 @@ impl Shared {
         if epoch != self.epoch || !self.cfg.live {
             return;
         }
+        self.buttons.synced_ns = synced_ns;
         let phase = (self.period_ns > 0).then(|| {
             let p = (synced_ns - self.frame_ns).rem_euclid(self.period_ns);
             let bin = ((p * PHASES as i64) / self.period_ns) as usize;
@@ -177,6 +181,7 @@ impl Shared {
         for (h, r) in raw.iter().enumerate() {
             let hand = &mut self.hands[h];
             let sample = self.cfg.fire.sample(r.trigger, r.grip, hand.gate.down());
+            self.buttons.lost_hold |= sample.is_none() && hand.gate.down();
             if hand.rejected_until_up && sample.is_some_and(|s| !s.down) {
                 hand.rejected_until_up = false;
             }
@@ -229,7 +234,7 @@ impl Shared {
     pub fn take(&mut self) -> FrameInput {
         let mut out = self.buttons;
         out.confirm_held = self.confirm.held();
-        self.buttons = FrameInput { stick: out.stick, ..FrameInput::default() };
+        self.buttons = FrameInput { synced_ns: out.synced_ns, stick: out.stick, ..FrameInput::default() };
         for (h, hand) in self.hands.iter_mut().enumerate() {
             if let Some(&Event::Press(p)) = hand.events.front() {
                 hand.events.pop_front();
@@ -409,6 +414,20 @@ mod tests {
         let (_, e) = s.start();
         s.apply(e, edge(true, 1009 * MS), 1010 * MS, 50, |_| panic!("not live"));
         assert_eq!(s.take(), FrameInput::default());
+    }
+
+    #[test]
+    fn trigger_disappearing_between_frames_breaks_menu_holds() {
+        let mut s = armed();
+        let (_, e) = s.start();
+        s.apply(e, edge(true, 1001 * MS), 1002 * MS, 10, |_| true);
+        assert!(!s.take().lost_hold);
+        s.apply(e, [Raw::default(); 2], 1003 * MS, 10, |_| false);
+        s.apply(e, edge(true, 1004 * MS), 1005 * MS, 10, |_| panic!("held"));
+        assert!(s.take().lost_hold);
+        let next = s.take();
+        assert!(!next.lost_hold);
+        assert_eq!(next.synced_ns, 1005 * MS);
     }
 
     #[test]
