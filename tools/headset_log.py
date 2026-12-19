@@ -53,6 +53,7 @@ FORMATS = {
     "exhausted": "audio recovery exhausted; continuing silent",
     "source": "audio clock source {:?} -> {:?}",
     "gap": "audio anchor missing for over {GAP_PAUSE_SECS} s mid-song",
+    "stall": "no picture for over {} ms mid-song",
     "wrap": "section wrap {}: play rebuilt in {} us",
     "pace": "best pace: {} in {:.1} ms",
     "unplayable": "replay {} not playable: {:?}",
@@ -465,6 +466,7 @@ def checks(log):
         add("B3", "PASS" if split <= 2 else "LOOK", f"audio clock split max {split:.2f} ms (goal 2 ms)")
     never("source", "B3", "audio clock source switches", "LOOK")
     never("gap", "B3", "songs paused by a lost audio clock")
+    never("stall", "A4", "songs paused by a stalled picture")
     # The mode line can precede a failed validation or request_start.
     # Keep failed opens visible even if a later retry succeeded.
     if log.audio_failures:
