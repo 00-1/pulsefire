@@ -115,6 +115,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] After pass A4 (XS, any worker; **Fresh guns and quick launches** in [headset-checks](docs/headset-checks.md)): if `latch` p99 stays under 1 ms in songs, leave `STALE` (`quest/src/latch.rs`) alone. If it is often higher, find what the frame waits for (`launch draw` lines split it) before tuning it. If `pipelines:` is no shorter on a second launch, remove `quest/src/pipeline_cache.rs`.
 
 ## From cloud agents
+- [ ] core-tests or a local worker: update the `//!` rules list at the top of `crates/core/src/judge.rs`. Its tie-break should end with the twin half or pip number and include the aim-assist tier, and slugs come before mines. ([report](docs/cloud/docs-20261219-2255.md))
 - [ ] lw6 holds `tools/android_emulator.py` (stalls): this patch only adds a new function and one call in `play_debug`'s `try:` list. Harvest with a 3-way merge. ([report](docs/cloud/emulator-20261219-2253.md))
 - [ ] After the first CI run: if a failed `xrWaitFrame` should be retried rather than ending the game, that is a game change in `xr_app.rs`/`xr_exit.rs` (owner's call). ([report](docs/cloud/emulator-20261219-2253.md))
 - [ ] Redo cloud patch "Menus: a held thumbstick and a held A/X repeat" (lane menus, any worker): it did not land (conflict: CONFLICT (content): Merge conflict in crates/game/src/menu.rs Patch failed at 0001 Menus: a held thumbstick and a held A/X repeat error: Failed to mer). `git fetch origin refs/cloud-failed/menus-Eg7ouQtJ && git cherry-pick 6e8aa9c404..FETCH_HEAD`
