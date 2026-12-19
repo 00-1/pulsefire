@@ -72,9 +72,56 @@ impl Recovery {
     }
 }
 
+/// How long one reopen may keep the buttons waiting. AAudio can block while a
+/// route changes: after `LIMIT` the game goes on without sound, and a stream
+/// that still turns up is taken then.
+#[derive(Default)]
+pub(crate) struct Patience {
+    since: Option<Instant>,
+    over: bool,
+}
+
+impl Patience {
+    const LIMIT: Duration = Duration::from_secs(3);
+
+    pub fn started(&mut self, now: Instant) {
+        *self = Patience { since: Some(now), over: false };
+    }
+
+    pub fn finished(&mut self) {
+        *self = Patience::default();
+    }
+
+    /// True once, when the wait is over.
+    pub fn ran_out(&mut self, now: Instant) -> bool {
+        let over = self.since.is_some_and(|t| now.duration_since(t) >= Self::LIMIT);
+        over && !std::mem::replace(&mut self.over, true)
+    }
+
+    pub fn holds_input(&self) -> bool {
+        self.since.is_some() && !self.over
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_hung_reopen_gives_the_buttons_back_once() {
+        let t = Instant::now();
+        let mut p = Patience::default();
+        assert!(!p.ran_out(t + Duration::from_secs(60)) && !p.holds_input(), "idle");
+        p.started(t);
+        assert!(p.holds_input() && !p.ran_out(t + Duration::from_millis(2_900)));
+        let late = t + Duration::from_secs(3);
+        assert!(p.ran_out(late) && !p.ran_out(late), "said once");
+        assert!(!p.holds_input());
+        p.started(late);
+        assert!(p.holds_input(), "a retry starts afresh");
+        p.finished();
+        assert!(!p.holds_input());
+    }
 
     #[test]
     fn a_silent_stream_regains_its_budget_without_inventing_song_time() {

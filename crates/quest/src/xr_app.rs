@@ -626,6 +626,7 @@ unsafe fn run_vulkan(
     let mut audio = AudioOut::open(&routes).map_err(|e| log::error!("initial audio open failed: {e}")).ok();
     // A stream reopen in flight on a worker (close + open block for tens of ms).
     let mut reopening = ReopenWorker::new();
+    let mut patience = crate::audio_recovery::Patience::default();
     let mut retry_audio = false;
     let mut recovery = crate::audio_recovery::Recovery::default();
     if audio.is_none() {
@@ -813,9 +814,12 @@ unsafe fn run_vulkan(
             if let Err(e) = spawned {
                 log::error!("audio reopen worker: {e}");
                 game.set_audio_off(true);
+            } else {
+                patience.started(Instant::now());
             }
         }
         if let Some(result) = reopening.poll() {
+            patience.finished();
             match result {
                 Ok(None) if recovery.failed(Instant::now()) => {}
                 Ok(fresh) => {
@@ -836,7 +840,11 @@ unsafe fn run_vulkan(
                 }
             }
         }
-        lc.audio_pending(reopening.busy() || recovery.waiting());
+        if patience.ran_out(Instant::now()) {
+            log::error!("audio reopen hung; continuing silent");
+            game.set_audio_off(true);
+        }
+        lc.audio_pending(patience.holds_input() || recovery.waiting());
         if lc.take_pause() {
             if let Some(p) = &poller {
                 lock(&p.state.shared).suspend();
