@@ -171,7 +171,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Codex Cloud `tutorial`: "Teach the hold turn in two sweeps on retry" did not land (git am --3way onto the newest origin/main failed). Patch kept on the Z240: codex-cloud/failed/1219-0846-tutorial.patch. Redo it on current main if still wanted.
 
 ## In progress
-- Claude worker 4 (lw4) 2026-12-19 11:22 UTC: the three P0 comfort tasks (menus ride at 0.3×, a steadier hit glow in streams, a gentler ride on the first three songs, OBSTACLES LOW for new profiles) and then R-S5 (dropped instances), files: crates/quest/src/{game.rs (`arena`, `ambient_scene`, `View`, `hit_glow` only),game/hit_glow.rs,show.rs,debris.rs,render.rs (instance cap)}, crates/quest/src/app.rs (view set-up and the run counter), crates/game/src/profile.rs, tools/headset_log.py
+- Claude worker 4 (lw4) 2026-12-19 11:28 UTC: the arc of each song, as one charter release (lw3 has the comfort fixes). First drop louder than its verse, builds that gain energy, last drop the hardest, middle drops that differ, a hold in every drop, a signature moment per song, files: crates/audio/src/{song.rs,song/*,flow.rs,mixer.rs (build filter)}, crates/core/src/rating.rs, crates/sim
 - Review and fix · replay timing
   - Astra 1 11:20 UTC: keep WATCH and AUTOPLAY in time with the music and ghost poses across calibration changes, files: crates/quest/src/{app.rs (WATCH clock only),app/tests/watch_clock.rs,game.rs (WATCH playback only)}, docs/reviews/astra1-20261219-1119.md
 - OWNER PRIORITY ENEMIES PASS, biome follow-ups (lw1’s main pass is in Done below)
