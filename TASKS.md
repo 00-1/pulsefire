@@ -8,8 +8,8 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 **Next without a headset, in order** (details in the entries below):
 1. Silent XR exits: no change needed for now. In [12 emulator runs](docs/research/lw1-20261219-1625.md) all 48 closes ended cleanly, the slowest 665 ms after the close began. Reopen if “closed under a silent runtime” fails again. A close forced during a visible draw is still untested.
 2. Keep main green when cloud patches are harvested (S): the harvester marks red builds after the fact, and be17044 left `app-soak` red for every worker. Run `bash tools/app_soak.sh soak` (about a minute once built) on a harvested patch that touches `crates/quest` before it is pushed.
-3. [M-MASTER](docs/plans/cloud-20261219-1652.md), still free: E1 (targets readable on light biomes), E3 (comfort vignette), E2 (score block and blasters), B4 (colours in Easy's last drop). Claims are in the entries below.
-4. Waiting for the owner's call: the setlist order (B1), a miss costing one multiplier step (C2), and Overdrive (C3) after the CORE bonus has been played.
+3. [M-MASTER](docs/plans/cloud-20261219-1652.md): B4 (left and right colours in Easy's last drop, S) is the one item still free. It touches `audio/src/song.rs`, so wait for lw4's B3 and B5.
+4. Waiting for the owner's call: the setlist order (B1) and a miss costing one multiplier step instead of all (C2).
 
 - [ ] After the owner has played for missions (end of pass C; XS, any worker): set `COMBO_PCT` and `PERFECT_PCT` in `game/src/missions.rs`. The shares are guesses; only a flawless run has been checked against them.
 - [ ] Headset pass C ([12:03 review §4](docs/reviews/astra1-20261219-1203.md#4-medium--a-shuffle-can-switch-a-fading-hit-back-on)). In MONO, follow the white ring and hand marks through Moth Parade’s shuffled hits and Parallax Engine’s signal changes. Compare Reduce Motion off and on. Does the backdrop compete with the marks? Codex Cloud fixed the late shuffle flash (d8e7c46, 9b1b27f). Both [timing tests](https://github.com/00-1/pulsefire/actions/runs/50486441334/job/155779540442) passed.

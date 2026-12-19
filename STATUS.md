@@ -131,5 +131,5 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - **Title** ([pictures](docs/pictures/menus.jpg)). PLAY and up to five more buttons, plus TUTORIAL and CALIBRATE only while they are still to do. REWARDS is now the gift in RECORDS. The plan asked for five in all; DAILY stayed out because its streak is a reason to come back.
   - **Calibration** shows an offset as an icon and a number.
   - **Tests.** A/X or B/Y pressed just before a song, the clicks, CHECK or WATCH ends presses nothing on the next panel. All four cases fail with the guard switched off.
-  - VERIFIED_LINE
+  - **Verified in CI.** RECORDS, NEXT and the panel tests: all [Android jobs](https://github.com/00-1/pulsefire/actions/runs/50515731653) and the [emulator](https://github.com/00-1/pulsefire/actions/runs/50515731508) at fea817c. The title, on a branch before a last rebase: [host tests, APK, soak and screenshots](https://github.com/00-1/pulsefire/actions/runs/50518138723) and the [emulator](https://github.com/00-1/pulsefire/actions/runs/50518138702). The chart bot gates of that run had not finished when this was written; no chart changed.
   - **Untested on Quest 3:** whether players find REWARDS inside RECORDS, and whether the goals tempt anyone to replay.
