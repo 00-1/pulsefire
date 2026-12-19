@@ -1199,7 +1199,9 @@ unsafe fn run_vulkan(
             log::warn!("quality step {step}: the GPU missed frames");
         }
         game.perf.quality = quality.step();
-        renderer.percent = if in_song { quality.percent() } else { 100 };
+        // Menus keep their size, for their text.
+        let full = !in_song && game.screen() != pulsefire_game::Screen::Replay;
+        renderer.percent = if full { 100 } else { quality.percent() };
 
         let sc = swapchain.as_mut().unwrap();
         if renderer.fdm {
