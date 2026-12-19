@@ -10,6 +10,7 @@
 //! request generation matches the running song; drawing uses the song frame
 //! at the predicted display time, shifted by the visual offset.
 
+mod pass;
 mod play_space;
 pub use play_space::{PlaySpace, yaw_of};
 
@@ -1241,29 +1242,13 @@ impl App {
             }
             if let (Some(anc), None, true) = (clock, r.paused_frame, self.fe.screen() == screen) {
                 let now = anc.song_frame(input.now_ns) - input_off;
+                let polls = pass::Polls { input, head, armed, input_off, visual_off };
                 if let Some(l) = &mut r.section {
                     // The deck wrapped back to the count-in: a fresh pass starts.
                     if now < r.last_frame - (l.loop_end - l.loop_start) / 2 {
-                        // Edges presented before the wrap (stream material
-                        // below loop_start on the new origin) belong to the
-                        // pass that just ended: judge them there, at their
-                        // old-pass frame, before its result is taken.
-                        if r.watch.is_none() {
-                            let span = l.loop_end - l.loop_start;
-                            let mut last = None;
-                            for s in r.gap.shots.iter().chain(input.shots).filter(|s| s.mono_ns > armed) {
-                                let raw = anc.song_frame(s.mono_ns);
-                                if raw < l.loop_start {
-                                    let f = raw + span - input_off;
-                                    let hand = if s.hand == 0 { Hand::Left } else { Hand::Right };
-                                    r.play.queue_shot(f, hand, s.pose, input.t);
-                                    last = last.max(Some(f));
-                                }
-                            }
-                            if let Some(f) = last {
-                                r.play.update(f.max(r.last_frame), input.t, &mut self.cues);
-                            }
-                        }
+                        // A clock gap can cover the last judgement. Finish
+                        // the outgoing pass before saving its practice best.
+                        polls.judge(&mut r.play, &r.gap, anc, pass::Pass::Ending(l), &mut self.cues);
                         let sc = &r.play.score;
                         if sc.perfect + sc.great + sc.good + sc.miss > 0 {
                             let (acc, fc) = (sc.accuracy_bp(), sc.full_combo());
@@ -1295,46 +1280,9 @@ impl App {
                 if let Some(w) = &mut r.watch {
                     r.play.watch(&w.inputs, &mut w.next, now, input.t, &mut self.cues);
                 } else {
-                    // Process each poll separately. A press changes last_press and
-                    // would clamp an earlier release past the new hold head.
-                    // Deck::mark sets origin = begin - loop_start. Reject old
-                    // polls and edges before calibration, even after a clock gap.
-                    // (On the wrap frame, pre-wrap edges were already judged in
-                    // the finished pass above.)
-                    let pass = r.section.as_ref().map(|l| {
-                        anc.ns_for_song_frame(l.loop_start)..anc.ns_for_song_frame(l.loop_end)
-                    });
-                    let in_pass = |ns: &i64| pass.as_ref().map_or(true, |span| span.contains(ns));
-                    let corrected = |ns| anc.song_frame(ns) - input_off;
-                    let mut first = true;
-                    // Hands are located at the predicted display time, where the
-                    // hold cursor is drawn: aim samples are judged at that frame.
-                    let mut poll = |ns, display_ns, held, hands: &[HandPose; 2], releases: [Option<i64>; 2], edges: &[Shot], head: &HandPose| {
-                        if !in_pass(&ns) {
-                            return;
-                        }
-                        for s in edges.iter().filter(|s| s.mono_ns > armed && in_pass(&s.mono_ns)) {
-                            let hand = if s.hand == 0 { Hand::Left } else { Hand::Right };
-                            r.play.queue_shot(corrected(s.mono_ns), hand, s.pose, input.t);
-                        }
-                        let frame = corrected(ns);
-                        let aim_frame = drawn_frame(anc.song_frame(display_ns), visual_off);
-                        r.play.hold_input(frame, aim_frame, held, hands, releases.map(|edge| edge.filter(in_pass).map(corrected)));
-                        // The only clear sample in a dodge can fall inside a gap.
-                        r.play.head_input(frame, aim_frame, head.valid.then_some(head.pos), input.t, &mut self.cues);
-                        if first {
-                            r.play.update(frame, input.t, &mut self.cues);
-                            first = false;
-                        } else {
-                            r.play.continue_update(frame, input.t, &mut self.cues);
-                        }
-                        r.play.record_pose(aim_frame, hands, head);
-                    };
-                    for p in r.gap.polls.drain(..) {
-                        poll(p.ns, p.display_ns, p.held, &p.hands, p.releases, &r.gap.shots[p.shots], &p.head);
-                    }
+                    polls.judge(&mut r.play, &r.gap, anc, pass::Pass::Current(r.section.as_ref()), &mut self.cues);
+                    r.gap.polls.clear();
                     r.gap.shots.clear();
-                    poll(input.now_ns, input.display_ns, input.held, &input.hands, input.releases, input.shots, &head);
                 }
                 let beat = r.prep.beat_index(now, self.rate);
                 if let Some(hz) = r.danger.update(&r.play.score, beat, input.t, r.play.milestone_key, &mut self.cues) {
@@ -4524,6 +4472,61 @@ mod tests {
         assert!(!matches!(rig.app.fe.profile.record(id, Difficulty::Normal), Some(rec) if rec.plays > 0), "no record from section practice");
         assert_eq!(rig.app.fe.profile.total_stars(), before.total_stars());
         assert!(rig.host.replays.is_empty(), "no replay saved from section practice");
+    }
+
+    #[test]
+    fn a_section_wrap_settles_the_last_miss_and_buffered_release_before_saving() {
+        use pulsefire_game::Act;
+        for (notes, hold, expected) in [
+            ("tap 1439 1 R d2\ntap 1800 2 R d2", false, (5_000, false)),
+            ("hold 1439 1 R d2 dur=480", true, (3_333, false)),
+        ] {
+            let mut rig = Rig::new();
+            rig.app.fe.profile.settings.set(Key::InputOffset, 250);
+            rig.app.fe.profile.settings.set(Key::VisualOffset, -250);
+            rig.press(Act::Play);
+            rig.press(Act::Section);
+            rig.press(Act::Start);
+            // A fast bar and a beat of tail. The first shot is perfect.
+            // The second tap is missed, or the hold released just before
+            // its first tick. Both decisions fall in the clock gap.
+            let run = rig.app.run.as_mut().unwrap();
+            let section = run.section.as_mut().unwrap();
+            section.chart = pulsefire_core::chart::Chart::parse(&format!(
+                "pulsefire-chart 1\nsong t\nseed 0x1\ndifficulty normal\nppq 480\ntempo 0 174.0\n{notes}"
+            )).unwrap();
+            let end = section.chart.tempo.tick_to_frame(2400, RATE);
+            section.loop_end = end;
+            run.play = Play::with_arena(&section.chart, RATE, run.play.judge.arena);
+            let (gen, song, diff) = (run.gen, run.song, run.diff);
+            let (bar, bars) = (section.start_bar, section.bars);
+            let old = Anchor { epoch: 1, frame: end, ns: rig.t_ns + 1_000_000_000, rate: RATE, origin: 0 };
+            let new = Anchor { origin: end - section.loop_start, ..old };
+            let target = run.play.judge.targets()[0];
+            let pos = run.play.judge.position(&target, target.frame);
+            let pose = HandPose { pos: [0.0, 1.6, 0.0], rot: math::quat_look([pos.x, pos.y - 1.6, pos.z]), valid: true };
+            let shot = Shot { hand: 1, pose, mono_ns: old.ns_for_song_frame(target.frame + 250 * 48) };
+            for ms in (-500..=10).step_by(10) {
+                let ns = old.ns + ms * 1_000_000;
+                let fired = (ns - 10_000_000..ns).contains(&shot.mono_ns);
+                let input = Input {
+                    t: ns as f64 / 1e9, now_ns: ns, display_ns: ns,
+                    clock: (!(-280..10).contains(&ms)).then_some((if ms < 0 { old } else { new }, gen)),
+                    head: [0.0, 1.6, 0.0], head_rot: math::QUAT_ID,
+                    hands: [pose; 2], aim_tracked: [true; 2],
+                    held: [false, fired || (hold && ns > shot.mono_ns && ms < -280)],
+                    releases: [None, (hold && ms == -280).then_some(ns)],
+                    shots: if fired { std::slice::from_ref(&shot) } else { &[] },
+                    ..Default::default()
+                };
+                rig.app.frame(&input, &mut rig.host, &mut rig.scene);
+            }
+            let r = rig.app.run.as_ref().unwrap();
+            assert_eq!(r.section.as_ref().unwrap().last, Some(expected), "{notes}");
+            let id = rig.app.fe.songs[song].id;
+            assert_eq!(rig.app.fe.profile.practice_best(id, diff, bar, bars), Some(expected));
+            assert_eq!((r.play.score.score, r.play.score.stray, r.play.score.miss), (0, 0, 0));
+        }
     }
 
     /// A shot heard just before a section loop wraps is judged in the pass

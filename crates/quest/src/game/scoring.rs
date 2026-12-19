@@ -4,6 +4,17 @@ use pulsefire_core::score::Accuracy;
 use pulsefire_game::progress::SectionAcc;
 
 impl Play {
+    /// A practice pass cannot receive further input after the wrap.
+    /// Drain actual queued poses and releases before expiring anything
+    /// still pending, including when the final polls had no presses.
+    pub(crate) fn finish_section(&mut self, end: i64, releases: [Option<i64>; 2], t: f64, cues: &mut Vec<super::Cue>) {
+        let w = self.judge.windows;
+        let settle = end + w.good + 2 * w.late_grace + 1;
+        self.hold_input(settle, settle, self.was_held, &[super::HandPose::default(); 2], releases);
+        self.head_input(settle, settle, None, t, cues);
+        self.continue_update(settle, t, cues);
+    }
+
     /// Keep accuracy apart for the sections that end at song frames `ends`.
     pub fn set_sections(&mut self, ends: impl Iterator<Item = i64>) {
         self.sections = ends.map(|end| (end, Accuracy::default())).collect();
