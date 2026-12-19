@@ -141,6 +141,15 @@ def launch():
     need("Status: ok" in r, "activity started")
 
 
+def close_task():
+    """As if swiped away: the activity is destroyed."""
+    tasks = [l for l in shell("dumpsys activity activities").splitlines() if "Task{" in l and PKG in l]
+    task = re.search(r"#(\d+)", tasks[0]) if tasks else None
+    if need(task, "the game's task found"):
+        shell(f"am stack remove {task[1]}")
+    return task
+
+
 def install_runtime():
     """A runtime manifest where the loader looks for one that ships with the
     device. A bare file name is found among the app's own libraries."""
@@ -312,10 +321,8 @@ def main(apk, out):
         need(not s["misuse"], "every OpenXR call allowed by the specification")
 
         print("\n-- closed by the system, and opened again")
-        task = re.search(r"#(\d+)", next((l for l in shell("dumpsys activity activities").splitlines() if "Task{" in l and PKG in l), ""))
         log.mark()
-        if need(task, "the game's task"):
-            shell(f"am stack remove {task[1]}")
+        if close_task():
             log.wait(r"pulsefire exited", "closed: left cleanly")
             need("instance destroyed" in log.text(log.at), "closed: OpenXR instance destroyed")
         log.mark()
@@ -323,7 +330,14 @@ def main(apk, out):
         log.wait(r"-> FOCUSED", "opened again: in focus", 60)
         log.wait(r"profile /data/\S+/files/profile.txt: Loaded", "opened again: profile read")
         time.sleep(1)
-        Headset().picture(out, "6-again")
+        headset = Headset()
+        headset.picture(out, "6-again")
+
+        # A runtime that never ends the session must not hang the app.
+        headset.say("deaf")
+        log.mark()
+        if close_task():
+            log.wait(r"pulsefire exited", "closed under a silent runtime: left all the same")
         shell(f"am force-stop {PKG}")
     except (Stop, OSError, subprocess.TimeoutExpired) as e:
         need(False, f"played to the end: {e!r}")

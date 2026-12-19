@@ -264,6 +264,7 @@ unsafe extern "system" fn create_session(_: sys::Instance, info: *const sys::Ses
     s.session = Some(h);
     s.gpu = Some(gpu);
     s.exiting = false;
+    s.deaf = false;
     s.running = false;
     s.state = SessionState::UNKNOWN;
     s.go(SessionState::IDLE);
@@ -333,8 +334,10 @@ unsafe extern "system" fn request_exit(_: sys::Session) -> R {
     if !s.running {
         return R::ERROR_SESSION_NOT_RUNNING;
     }
-    s.exiting = true;
-    s.stop();
+    if !s.deaf {
+        s.exiting = true;
+        s.stop();
+    }
     R::SUCCESS
 }
 

@@ -80,6 +80,7 @@ pub fn command(w: &[&str]) -> Option<String> {
         // The system menu over the game, and away again.
         ["menu", "open"] if s.state == SessionState::FOCUSED => s.go(SessionState::VISIBLE),
         ["menu", "close"] if s.state == SessionState::VISIBLE => s.go(SessionState::FOCUSED),
+        ["deaf"] => s.deaf = true,
         // Away from the display (Home, another app), and back.
         ["stop"] => s.stop(),
         ["ready"] if !s.running && s.state == SessionState::IDLE => s.go(SessionState::READY),

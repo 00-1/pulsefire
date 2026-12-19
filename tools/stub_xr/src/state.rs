@@ -58,6 +58,8 @@ pub struct State {
     pub state: SessionState,
     pub running: bool,
     pub exiting: bool,
+    /// A runtime that never answers a request to exit.
+    pub deaf: bool,
     pub gpu: Option<Gpu>,
     pub swapchains: HashMap<u64, Swapchain>,
     pub spaces: HashMap<u64, (Place, Posef)>,
@@ -133,6 +135,7 @@ impl State {
             state: SessionState::UNKNOWN,
             running: false,
             exiting: false,
+            deaf: false,
             gpu: None,
             swapchains: HashMap::new(),
             spaces: HashMap::new(),

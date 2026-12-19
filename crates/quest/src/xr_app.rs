@@ -137,6 +137,10 @@ impl Drop for DrainQueue<'_> {
 /// Stall reopens (no anchor in between) before giving up on audio.
 const MAX_STALL_REOPENS: u32 = 2;
 
+/// Android waits in `onDestroy` until we are gone, and calls it a hang after
+/// some seconds: how long the runtime gets to end the session before that.
+const QUIT_WAIT: Duration = Duration::from_secs(2);
+
 /// The audio stream across a stopped session.
 #[derive(Clone, Copy, PartialEq)]
 enum Rest {
@@ -611,6 +615,7 @@ unsafe fn run_vulkan(
     let mut events = xr::EventDataBuffer::new();
     // Android activity + XR session state: pauses, foregrounding, input gating.
     let mut lc = Lifecycle::default();
+    let mut quit_by: Option<Instant> = None;
     let mut frame = 0usize;
     #[cfg(not(target_os = "android"))]
     let mut previous_draw = None;
@@ -692,10 +697,14 @@ unsafe fn run_vulkan(
         }
         if lc.take_exit_request() {
             match session.request_exit() {
-                Ok(()) => {}
+                Ok(()) => quit_by = Some(Instant::now() + QUIT_WAIT),
                 Err(xr::sys::Result::ERROR_SESSION_NOT_RUNNING) => break 'main,
                 Err(e) => return Err(format!("request_exit: {e}")),
             }
+        }
+        if quit_by.is_some_and(|t| Instant::now() > t) {
+            log::warn!("no end of the session {} s after asking for it: leaving", QUIT_WAIT.as_secs());
+            break 'main;
         }
 
         while let Some(event) = instance.poll_event(&mut events).map_err(xe("poll event"))? {
