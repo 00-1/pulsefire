@@ -1358,8 +1358,8 @@ unsafe fn run_vulkan(
                 let ticks = (ts[1] & mask).wrapping_sub(ts[0] & mask) & mask;
                 let ns = (ticks as f64 * ts_period_ns) as i64;
                 game.perf.gpu(ns);
-                if game.playing() {
-                    quality.gpu(ns);
+                if game.playing() && quality.gpu(ns) {
+                    log::warn!("quality: gpu time 0, steps off");
                 }
             }
         }
@@ -1387,6 +1387,15 @@ unsafe fn run_vulkan(
             .queue_submit(queue, &[vk::SubmitInfo::default().command_buffers(&[cmd])], fences[frame])
             .map_err(xe("submit"))?;
         let submit = lap();
+        // Where a real runtime says so most often: the GPU still draws, and the
+        // runtime still waits for the image.
+        #[cfg(feature = "fault-injection")]
+        if game.playing() {
+            if let Err(e) = fault.check(crate::fault::Step::SessionLate) {
+                log::warn!("{e}");
+                return Err(Failure::Lost("end frame", xr::sys::Result::ERROR_SESSION_LOST));
+            }
+        }
         sc.handle.release_image().map_err(runtime("release image"))?;
         let release = lap();
 
@@ -1947,14 +1956,14 @@ fn haptics_buzz_only() -> bool {
 
 /// Off Android the "properties" are environment variables.
 #[cfg(not(target_os = "android"))]
-fn debug_property(name: &std::ffi::CStr) -> Vec<u8> {
+pub(crate) fn debug_property(name: &std::ffi::CStr) -> Vec<u8> {
     use std::os::unix::ffi::{OsStrExt, OsStringExt};
     std::env::var_os(std::ffi::OsStr::from_bytes(name.to_bytes())).map(|v| v.into_vec()).unwrap_or_default()
 }
 
 /// An Android system property's bytes (empty if unset).
 #[cfg(target_os = "android")]
-fn debug_property(name: &std::ffi::CStr) -> Vec<u8> {
+pub(crate) fn debug_property(name: &std::ffi::CStr) -> Vec<u8> {
     extern "C" {
         fn __system_property_get(name: *const libc::c_char, value: *mut libc::c_char) -> libc::c_int;
     }

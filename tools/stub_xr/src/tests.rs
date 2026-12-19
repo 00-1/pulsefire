@@ -151,3 +151,63 @@ fn a_space_is_found_from_another() {
     let back = math::compose(math::inverse(turned), turned);
     assert!((back.orientation.w - 1.0).abs() < 1e-5 && back.position.x.abs() < 1e-5);
 }
+
+#[test]
+fn a_session_lost_late_goes_as_a_drawn_frame_ends() {
+    let _turn = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    unsafe {
+        let (space, chain) = (9_001, 9_002);
+        let misuse = state().misuse.len();
+        {
+            let mut s = state();
+            (s.running, s.state, s.lost, s.frame, s.display) = (true, SessionState::FOCUSED, None, FrameStep::Idle, 0);
+            s.spaces.insert(space, (Place::Stage, sys::Posef::IDENTITY));
+            let out = Default::default();
+            s.swapchains.insert(chain, state::Swapchain { images: vec![], memory: vec![], size: EYE, next: 0, out, last: Some(0) });
+        }
+        let rect = sys::Rect2Di { offset: sys::Offset2Di { x: 0, y: 0 }, extent: sys::Extent2Di { width: 400, height: 420 } };
+        let view = |eye| sys::CompositionLayerProjectionView {
+            ty: sys::CompositionLayerProjectionView::TYPE,
+            next: ptr::null(),
+            pose: sys::Posef::IDENTITY,
+            fov: sys::Fovf { angle_left: -0.8, angle_right: 0.8, angle_up: 0.8, angle_down: -0.8 },
+            sub_image: sys::SwapchainSubImage { swapchain: sys::Swapchain::from_raw(chain), image_rect: rect, image_array_index: eye },
+        };
+        let views = [view(0), view(1)];
+        let layer = sys::CompositionLayerProjection {
+            ty: sys::CompositionLayerProjection::TYPE,
+            next: ptr::null(),
+            layer_flags: sys::CompositionLayerFlags::EMPTY,
+            space: sys::Space::from_raw(space),
+            view_count: 2,
+            views: views.as_ptr(),
+        };
+        let layers = [ptr::from_ref(&layer).cast::<sys::CompositionLayerBaseHeader>()];
+        let end = |drawn: bool| {
+            state().frame = FrameStep::Begun;
+            let info = sys::FrameEndInfo {
+                ty: sys::FrameEndInfo::TYPE,
+                next: ptr::null(),
+                display_time: sys::Time::from_nanos(0),
+                environment_blend_mode: sys::EnvironmentBlendMode::OPAQUE,
+                layer_count: u32::from(drawn),
+                layers: layers.as_ptr(),
+            };
+            end_frame(sys::Session::NULL, &info)
+        };
+        assert_eq!(end(true), R::SUCCESS);
+        assert_eq!(control::command(&["lose", "late"]).unwrap(), "ok");
+        assert_eq!(state().lost, None, "nothing is lost until a frame ends");
+        // A frame with nothing drawn, as while hidden, submitted no work.
+        assert_eq!(end(false), R::SUCCESS);
+        assert_eq!(end(true), R::ERROR_SESSION_LOST);
+        // Gone for good, and once: the calls after it fail as for any loss.
+        assert_eq!(begin_frame(sys::Session::NULL, ptr::null()), R::ERROR_SESSION_LOST);
+        assert!(!state().lose_at_end);
+        assert_eq!(state().misuse.len(), misuse, "{:?}", state().misuse);
+        let mut s = state();
+        s.spaces.remove(&space);
+        s.swapchains.remove(&chain);
+        (s.running, s.state, s.lost, s.frame) = (false, SessionState::UNKNOWN, None, FrameStep::Idle);
+    }
+}

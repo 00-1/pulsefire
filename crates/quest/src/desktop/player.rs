@@ -630,6 +630,13 @@ impl Player {
     }
 
     /// Title to song, the menu button, the system taking focus, and out.
+    /// Into a song, and no further: the session is lost there.
+    pub fn start_song(&mut self) -> Result<(), String> {
+        self.press(Screen::Title, Act::Play)?;
+        self.press(Screen::SongSelect, Act::Start)?;
+        self.reach(Screen::Playing).map(|_| ())
+    }
+
     pub fn session(&mut self, diff: Difficulty) -> Result<Report, String> {
         self.change_players()?;
         self.press(Screen::Title, Act::Play)?;

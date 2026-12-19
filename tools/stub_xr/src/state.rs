@@ -74,6 +74,10 @@ pub struct State {
     pub lost: Option<sys::Result>,
     /// The next frame wait fails or comes late, once.
     pub wait_fault: Option<WaitFault>,
+    /// The session is lost at the next end of a drawn frame: after the game
+    /// has submitted its GPU work and released the image, where a real
+    /// runtime most often reports it.
+    pub lose_at_end: bool,
     /// Kept out of sight by the script.
     pub hidden: bool,
     pub gpu: Option<Gpu>,
@@ -154,6 +158,7 @@ impl State {
             deaf: false,
             lost: None,
             wait_fault: None,
+            lose_at_end: false,
             hidden: false,
             gpu: None,
             swapchains: HashMap::new(),

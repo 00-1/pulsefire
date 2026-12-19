@@ -9,6 +9,8 @@ pub(crate) enum Step {
     AudioClose,
     Session,
     AudioRoute,
+    /// With a picture submitted and not yet handed to the runtime.
+    SessionLate,
 }
 
 pub(crate) struct Fault(AtomicU8);
@@ -22,6 +24,7 @@ impl Fault {
             b"audio-close" => Step::AudioClose as u8,
             b"session-lost" => Step::Session as u8,
             b"audio-route" => Step::AudioRoute as u8,
+            b"session-late" => Step::SessionLate as u8,
             _ => 0,
         }))
     }
@@ -41,7 +44,7 @@ impl Fault {
     }
 
     // Outlast the emulator's exit check. Never sleep in a data callback.
-    #[cfg(all(target_os = "android", feature = "fault-injection"))]
+    #[cfg(all(any(target_os = "android", feature = "xr-desktop"), feature = "fault-injection"))]
     pub(crate) fn stall(&self, step: Step) {
         if self.take(step) {
             log::info!("injected {} stall begins", step.name());
@@ -60,6 +63,7 @@ impl Step {
             Self::AudioClose => "audio-close",
             Self::Session => "session-lost",
             Self::AudioRoute => "audio-route",
+            Self::SessionLate => "session-late",
         }
     }
 }
@@ -89,21 +93,10 @@ impl RouteChange {
     }
 }
 
-#[cfg(all(target_os = "android", feature = "fault-injection"))]
+#[cfg(all(any(target_os = "android", feature = "xr-desktop"), feature = "fault-injection"))]
 pub(crate) fn configured() -> &'static Fault {
-    use std::sync::OnceLock;
-    static FAULT: OnceLock<Fault> = OnceLock::new();
-    FAULT.get_or_init(|| {
-        extern "C" {
-            fn __system_property_get(name: *const libc::c_char, value: *mut libc::c_char) -> libc::c_int;
-        }
-        // Bionic writes at most PROP_VALUE_MAX (92) bytes including the NUL.
-        let mut value = [0u8; 92];
-        let len = unsafe {
-            __system_property_get(c"debug.pulsefire.fail".as_ptr(), value.as_mut_ptr().cast())
-        };
-        Fault::parse(&value[..len as usize])
-    })
+    static FAULT: std::sync::OnceLock<Fault> = std::sync::OnceLock::new();
+    FAULT.get_or_init(|| Fault::parse(&crate::xr_app::debug_property(c"debug.pulsefire.fail")))
 }
 
 #[cfg(test)]
@@ -126,8 +119,9 @@ mod tests {
             ("submit", Submit, Swapchain),
             ("audio-open", AudioOpen, AudioClose),
             ("audio-close", AudioClose, AudioOpen),
-            ("session-lost", Session, Submit),
             ("audio-route", AudioRoute, AudioOpen),
+            ("session-lost", Session, SessionLate),
+            ("session-late", SessionLate, Session),
         ] {
             let fault = Fault::parse(name.as_bytes());
             fault.check(other).unwrap();

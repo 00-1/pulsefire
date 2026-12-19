@@ -170,6 +170,8 @@
 - [ ] **Fresh guns and quick launches (with pass A4).** In the log's `perf` lines, how large are the two `latch` times in songs? Under 1 ms means the pictures already use fresh poses and nothing more is needed. If p99 is higher, do the guns follow your hands better with it than after `setprop debug.pulsefire.latch off` and a restart? Then compare `pipelines: … ms` on the first launch after installing with the second launch: it should be shorter. Code: `quest/src/latch.rs`, `quest/src/pipeline_cache.rs`.
 - [ ] **The first hour on Normal (with pass A1 and C).** Play Glasswork, Ember Relay, Static Bloom, Lantern Drift and Copper Circuit on Normal in that order. At most one lesson should come before each: L R, twins, splitters and shields, none, bursts. Is Glasswork now a gentle first Normal song, or dull? Did any song feel like a jump? Steps and Glasswork's cap: top of `audio/src/song/ramp.rs`.
 
+- [ ] **Splitters in fast songs** (end of pass C): play Copper Circuit on Hard and Moth Parade on Expert. Some splitters now free their two a beat apart, for one hand, while the other hand has taps between. Is it clear which hand does what, and is it fun or too much at once?
+
 ## From cloud reports, 19 Dec
 
 Small questions, each about one new thing seen in play. Moved here from TASKS.md.

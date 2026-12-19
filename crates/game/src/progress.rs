@@ -4,7 +4,7 @@
 use crate::aim::AimPlot;
 use pulsefire_core::modifier::Modifier;
 use pulsefire_core::rating::rate;
-use crate::profile::{Key, Profile, Record, ARENAS, ARENA_MISSIONS, ARENA_PURE, BLASTERS, SHELLS, SHELL_ENDLESS, SHELL_ENDLESS_DROPS, SHELL_MISSIONS, TRACER_COLOURS, TRACER_MEDAL, TRACER_MEDAL_COUNT, TRACER_STREAKS, TRACER_TOUR};
+use crate::profile::{Key, Profile, Record, ARENAS, ARENA_MISSIONS, ARENA_PURE, BLASTERS, SHELLS, SHELL_ENDLESS_RUNS, SHELL_MISSIONS, TRACER_COLOURS, TRACER_MEDAL, TRACER_MEDAL_COUNT, TRACER_STREAKS, TRACER_TOUR};
 use pulsefire_core::chart::{Chart, Difficulty, NoteKind, Shape};
 use pulsefire_core::score::{Grade, ScoreState};
 
@@ -239,8 +239,8 @@ pub fn tracer_unlocked(p: &Profile, i: usize) -> bool {
 }
 
 pub fn shell_unlocked(p: &Profile, i: usize) -> bool {
-    if i == SHELL_ENDLESS {
-        return p.endless_drops() >= SHELL_ENDLESS_DROPS;
+    if let Some(&(_, drops)) = SHELL_ENDLESS_RUNS.iter().find(|s| s.0 == i) {
+        return p.endless_drops() >= drops;
     }
     if let Some((_, n)) = SHELL_MISSIONS.iter().find(|s| s.0 == i) {
         return p.total_missions() >= *n;
@@ -349,51 +349,17 @@ pub fn record_result(p: &mut Profile, songs: &[SongInfo], r: &RunResult) -> Prog
         stars,
         assist: r.assist,
     };
-    let mut new_best = false;
     let score_diff = p.record(song.id, r.difficulty).filter(|o| o.score > 0).map(|o| i128::from(r.score) - i128::from(o.score));
-    match p.record_mut(song.id, r.difficulty) {
+    let new_best = match p.record_mut(song.id, r.difficulty) {
         None => {
-            new_best = r.score > 0 || r.cleared();
             p.insert(song.id, fresh);
+            r.score > 0 || r.cleared()
         }
         Some(old) => {
             old.plays = old.plays.saturating_add(1);
-            // Stars and FC are monotonic: the best of every attempt counts.
-            old.stars = old.stars.max(stars);
-            old.full_combo |= r.full_combo && !r.flagged();
-            // Within either class, finishing beats failing even on fewer points.
-            // Across classes a flagged run cannot displace a plain record, and
-            // a plain failure can only improve on another failure.
-            let same_class = r.flagged() == old.flagged();
-            let old_cleared = old.grade != Grade::F;
-            let better = if same_class {
-                (r.cleared(), r.score) > (old_cleared, old.score)
-            } else {
-                !r.flagged() && (r.cleared() || (!old_cleared && r.score > old.score))
-            };
-            // Between two clears, best grade and accuracy are kept
-            // separately from best score (GAME_DESIGN §7), whichever run
-            // scored more: a higher score at a lower grade (x8 streak of
-            // Goods) must not lower the grade or re-lock Expert, and a
-            // better grade at a lower score must still raise it. The same
-            // holds between two flagged (NF or assisted) clears.
-            let keep = r.cleared() && old_cleared && same_class;
-            if better {
-                new_best = true;
-                old.chart_hash = r.chart_hash;
-                old.score = r.score;
-                old.no_fail = r.no_fail;
-                old.assist = r.assist;
-            }
-            if keep {
-                old.acc_bp = old.acc_bp.max(r.acc_bp);
-                old.grade = old.grade.max(r.grade);
-            } else if better {
-                old.acc_bp = r.acc_bp;
-                old.grade = r.grade;
-            }
+            old.fold(&fresh)
         }
-    }
+    };
     let medal = (p.add_medals(song.id, r.difficulty, r.medal_bits()) != 0).then_some(r.modifier);
     let after = p.total_stars();
     let songs_unlocked: Vec<usize> =

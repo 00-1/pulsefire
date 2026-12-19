@@ -141,6 +141,8 @@ struct Pulse {
     /// When it should start (monotonic). Once sent, when it did.
     at_ns: i64,
     sent: bool,
+    /// It went out before, and only its silence was taken.
+    again: bool,
 }
 
 /// Per-hand PCM rates and this frame's mixed one-shots.
@@ -230,7 +232,7 @@ impl PcmHaptics {
     /// lands on time between two frames whatever the frame still has to do.
     /// Vibration cannot wait and plays at once.
     pub fn pulse(&mut self, hand: usize, amplitude: f32, ms: u32, at_ns: i64) {
-        self.pulse[hand] = Some(Pulse { amplitude, ms, at_ns, sent: false });
+        self.pulse[hand] = Some(Pulse { amplitude, ms, at_ns, sent: false, again: false });
     }
 
     /// Put the hand's pulse into this frame's buffer: a new one after its
@@ -240,6 +242,11 @@ impl PcmHaptics {
         let Some(mut p) = self.pulse[hand] else { return };
         let rate = self.rate[hand];
         if !p.sent {
+            // The frame stalled meanwhile: a knock off its beat is worse than none.
+            if p.again && now_ns - p.at_ns > ahead_ns() {
+                self.pulse[hand] = None;
+                return;
+            }
             if self.holding[hand] {
                 self.clear(hand);
             }
@@ -247,6 +254,11 @@ impl PcmHaptics {
             self.peak[hand] = self.peak[hand].max(p.amplitude.min(self.limit));
             self.buzz_ms[hand] = self.buzz_ms[hand].max(p.ms);
             p.at_ns = p.at_ns.clamp(now_ns, now_ns + MAX_WAIT_NS);
+            if rate > 0.0 {
+                // As `mix` does: one that would not fit waits less.
+                let room = BUFFER.saturating_sub(len(p.ms, rate)) as f64 / f64::from(rate);
+                p.at_ns = p.at_ns.min(now_ns + (room * 1e9) as i64);
+            }
             p.sent = true;
             self.pulse[hand] = (rate > 0.0).then_some(p);
             if rate <= 0.0 {
@@ -378,6 +390,7 @@ impl PcmHaptics {
                 if let Some(p) = self.pulse[hand].as_mut().filter(|p| p.sent) {
                     let wait = ((p.at_ns - now_ns) as f32 / 1e9 * rate).round();
                     p.sent = wait < consumed as f32;
+                    p.again = !p.sent;
                 }
             } else {
                 // Buzzed instead, or not at all: nothing is left to play on.
@@ -596,6 +609,56 @@ mod tests {
         assert_eq!(send(0, 20), Some(20));
         assert_eq!(send(8_000_000, 5), Some(4), "still on its beat");
         assert_eq!(send(16_000_000, 999), None, "once its knock began it is not repeated");
+    }
+
+    #[test]
+    fn a_pulse_sent_again_is_not_played_long_after_its_beat() {
+        // Its beat is heard `ahead_ns` after it is due.
+        for (stall, knocks) in [(10_000_000 + ahead_ns(), true), (200_000_000, false)] {
+            let mut p = PcmHaptics::default();
+            p.set_rate(0, 2000.0);
+            p.pulse(0, 0.5, 20, 10_000_000);
+            p.dispatch(0, true, 0, |_, _| (Ok::<_, ()>(()), 5));
+            let b = sent(&mut p, stall);
+            assert_eq!(b.iter().any(|&x| x != 0.0), knocks, "{stall}");
+            assert_eq!(p.pulse[0].is_some(), knocks);
+        }
+    }
+
+    #[test]
+    fn a_pulse_moved_to_fit_the_buffer_knocks_once() {
+        let mut p = PcmHaptics::default();
+        p.set_rate(0, 8000.0);
+        p.pulse(0, 0.5, FAIL_MS, MAX_WAIT_NS);
+        let start = BUFFER - len(FAIL_MS, 8000.0);
+        let mut first = None;
+        p.dispatch(0, true, 0, |b, _| {
+            first = b.iter().position(|&x| x != 0.0);
+            (Ok::<_, ()>(()), start as u32 + 24)
+        });
+        assert_eq!(first, Some(start));
+        assert!(sent(&mut p, 11_000_000).is_empty(), "it has begun");
+    }
+
+    #[test]
+    fn a_shot_in_a_resent_pulse_keeps_both_and_a_refusal_buzzes_once() {
+        let mut p = PcmHaptics::default();
+        p.set_rate(0, 2000.0);
+        p.pulse(0, 0.25, 20, 15_000_000);
+        p.dispatch(0, true, 0, |_, _| (Ok::<_, ()>(()), 5));
+        // The shot's click goes out at once, the pulse still on its beat.
+        p.add(0, 0.5, 10);
+        let b = sent(&mut p, 5_000_000);
+        assert_eq!((b[0], b[20]), (0.5, 0.25));
+        // Another shot while it plays carries what is left of it.
+        p.add(0, 0.5, 10);
+        let b = sent(&mut p, 20_000_000);
+        assert_eq!(b.len(), len(20, 2000.0) - 10);
+
+        p.pulse(0, 0.25, 20, 115_000_000);
+        p.dispatch(0, true, 100_000_000, |_, _| (Ok::<_, ()>(()), 5));
+        assert_eq!(p.dispatch(0, true, 105_000_000, |_, _| (Ok::<_, ()>(()), 0)), Some((0.25, 20)));
+        assert!(sent(&mut p, 110_000_000).is_empty());
     }
 
     #[test]

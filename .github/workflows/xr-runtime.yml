@@ -51,7 +51,7 @@ jobs:
         with: { workspaces: crates/quest, shared-key: xr-runtime, save-if: "${{ github.ref == 'refs/heads/main' }}" }
       - name: Build
         id: host
-        run: cargo build --manifest-path crates/quest/Cargo.toml --features xr-desktop --bin xr_desktop
+        run: cargo build --manifest-path crates/quest/Cargo.toml --features xr-desktop,fault-injection --bin xr_desktop
       - name: Monado version
         if: endsWith(matrix.input, '90hz')
         id: monado
@@ -103,6 +103,18 @@ jobs:
           path: |
             xr-desktop-poll4/*.log
             xr-desktop-poll4/openxr-validation.txt
+          retention-days: 14
+      - name: Lose the session with a picture on the GPU
+        timeout-minutes: 2
+        if: "!cancelled() && matrix.input == '90hz' && steps.host.outcome == 'success'"
+        run: tools/xr_desktop.sh crates/quest/target/debug/xr_desktop lost
+      - uses: actions/upload-artifact@v7
+        if: always() && matrix.input == '90hz'
+        with:
+          name: xr-session-lost
+          path: |
+            xr-desktop-lost/*.log
+            xr-desktop-lost/openxr-validation.txt
           retention-days: 14
       # The XR host, the renderer and the audio output: left out of the plain
       # host build, so `Android APK` does not lint them. Last, so that a lint

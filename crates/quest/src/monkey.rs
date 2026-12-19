@@ -292,6 +292,21 @@ impl Monkey {
         self.step(f);
     }
 
+    /// A press that keeps the trigger down, as QUIT on pause needs.
+    fn hold(&mut self, h: usize, i: usize) {
+        self.aim_at(h, i);
+        self.step(Frame::default());
+        let mut f = Frame::default();
+        f.shots[h] = true;
+        f.held[h] = true;
+        self.step(f);
+        for _ in 0..crate::harness::hold_frames() {
+            let mut f = Frame::default();
+            f.held[h] = true;
+            self.step(f);
+        }
+    }
+
     fn act(&mut self) {
         let h = self.rng.below(2);
         match self.rng.below(100) {
@@ -451,7 +466,11 @@ impl Monkey {
                 Some((_, i)) if screen != Screen::Playing => {
                     let act = self.d.app.fe.layout().buttons[i].act;
                     note!(self, "home by {act:?}");
-                    self.press(1, i);
+                    if act.needs_hold() {
+                        self.hold(1, i);
+                    } else {
+                        self.press(1, i);
+                    }
                 }
                 _ => self.step(Frame { menu: true, back: screen != Screen::Playing, ..Frame::default() }),
             }

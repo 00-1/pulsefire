@@ -97,6 +97,37 @@ fn plays_without_allocating(mut d: crate::harness::Driver, song: &str, act: &[pu
     assert!(bad.is_empty(), "{song}: {} of {frames} frames allocated: {:?}", bad.len(), &bad[..bad.len().min(8)]);
 }
 
+/// The results count up, the stars pop and fireworks go off: the panel is made
+/// when it opens and again when the grade lands, and no other frame allocates.
+#[test]
+fn the_results_count_allocates_only_where_the_panel_changes() {
+    use pulsefire_game::{Act, Screen};
+
+    let mut d = crate::harness::Driver::new(pulsefire_game::Profile { tutorial_done: true, calibrated: true, ..Default::default() });
+    d.alloc_probe = Some(|| CALLS.with(Cell::get));
+    d.idle(30);
+    d.press(Act::Play);
+    d.press(Act::Start);
+    for _ in 0..90 * 400 {
+        d.bot_step();
+        if d.screen() == Screen::Results {
+            break;
+        }
+    }
+    assert_eq!(d.screen(), Screen::Results);
+    let (mut bad, mut counted, mut burst) = (Vec::new(), 0, 0);
+    for i in 0..600 {
+        d.idle(1);
+        counted += usize::from(!d.app.fe.results_settled());
+        burst += usize::from(d.app.fe.star_ages()[2].is_some_and(|a| (0.0..1.0).contains(&a)));
+        if d.frame_allocs > 0 {
+            bad.push((i, d.frame_allocs));
+        }
+    }
+    assert!(counted > 60 && burst > 60, "{counted} frames counted, {burst} with the last firework");
+    assert!(bad.len() <= 3 && bad.iter().all(|b| b.0 < 200), "{bad:?}");
+}
+
 #[test]
 fn steady_play_never_allocates_on_the_frame_thread() {
     let d = crate::harness::Driver::new(pulsefire_game::Profile { tutorial_done: true, calibrated: true, ..Default::default() });

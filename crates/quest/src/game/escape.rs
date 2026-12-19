@@ -55,10 +55,9 @@ impl Fleeing {
         let u = (age / TURN_SECS).min(1.0);
         let turn = self.side * std::f32::consts::PI * u * u * (3.0 - 2.0 * u);
         let face = math::quat_mul(self.from.face, math::quat_axis_angle([0.0, 1.0, 0.0], turn));
-        // Shrinks a little as it goes, then away over the last 40%.
+        // Shrinks from the start: it must not hide the next target.
         let k = age / FLEE_SECS;
-        let away = ((k - 0.6) / 0.4).max(0.0);
-        let size = self.from.size * (1.0 - 0.25 * k) * (1.0 - away * away);
+        let size = self.from.size * (1.0 - k) * (1.0 - 0.4 * k);
         Some(Stance { pos, face, size, glow: self.from.glow * (1.0 - k), beat: Some(self.beat + f64::from(age) * FLAP), ..self.from })
     }
 }
@@ -85,8 +84,8 @@ pub(super) fn grey(c: [f32; 3]) -> [f32; 3] {
 
 impl Play {
     /// A whole note `o` expired unshot: each creature of it still there
-    /// flees: not pips, plates still to come, mines, under Reduce Motion
-    /// or in a failed run's dissolve.
+    /// flees: not pips, plates still to come, mines or under Reduce Motion.
+    /// The miss that ends a run is the last to flee (`judged` stops there).
     pub(super) fn flee(&mut self, o: &Outcome, t: f64) {
         let Some(id) = o.note_id else { return };
         if self.view.reduce_motion {
@@ -94,15 +93,20 @@ impl Play {
         }
         let beat = self.tempo.beat_at_seconds(o.frame as f64 / f64::from(self.rate));
         let head = a(self.judge.arena.head);
-        for i in 0..self.judge.targets().len() {
+        // In order of their frames, so this is the chord alone.
+        let first = self.judge.targets().partition_point(|tg| tg.frame < o.target_frame);
+        for i in first..self.judge.targets().len() {
             let tg = self.judge.targets()[i];
+            if tg.frame > o.target_frame {
+                break;
+            }
             // An armoured one's later beats are pips too: it flees on its last.
             let creature = tg.kind != NoteKind::Mine
                 && match tg.form {
                     Form::Armour { left } => left == 0,
                     _ => !matches!(tg.role, Role::Pip(_)),
                 };
-            if tg.id != id || tg.frame != o.target_frame || !creature || self.judge.state(i) != TargetState::Done(Judgement::Miss) {
+            if tg.id != id || !creature || self.judge.state(i) != TargetState::Done(Judgement::Miss) {
                 continue;
             }
             let Some(TargetView { pos, size, .. }) = self.target_view(&tg, o.frame, self.live_scale(t), || Self::kick_offset(&self.kicks, i, t)) else { continue };
@@ -230,6 +234,28 @@ mod tests {
             assert!(f.at(1.0 + f64::from(FLEE_SECS)).is_none());
             assert!(FLEE_SECS <= crate::debris::MAX_SECS);
         }
+    }
+
+    /// The one above it is due 125 ms later, as the first gets away.
+    #[test]
+    fn a_fleeing_creature_leaves_the_next_target_in_sight() {
+        let mut p = chart("tap 960 1 any c2\ntap 1080 2 any c3\n");
+        let (first, next) = (p.judge.targets()[0], p.judge.targets()[1]);
+        let (mut cues, mut fled, mut f) = (Vec::new(), None, first.frame);
+        let secs = |f: i64| f as f64 / f64::from(RATE);
+        let seen = |q: [f32; 3]| math::normalize([0, 1, 2].map(|k| q[k] - HEAD[k]));
+        while f <= next.frame + i64::from(RATE) / 10 {
+            p.update(f, secs(f), &mut cues);
+            if let Some(st) = p.fleeing.first().and_then(|x| x.at(secs(f))) {
+                let fled = *fled.get_or_insert(f);
+                let live = p.judge.position(&next, f);
+                let far = (0..3).map(|k| (st.pos[k] - HEAD[k]).powi(2)).sum::<f32>().sqrt();
+                let apart = dot3(seen(st.pos), seen([live.x, live.y, live.z])).min(1.0).acos();
+                assert!(apart > (0.5 * st.size / far).atan(), "over its middle {:.3} s after the miss", secs(f - fled));
+            }
+            f += 480;
+        }
+        assert!(fled.is_some_and(|f| f < next.frame + i64::from(RATE) / 20), "both were in sight together");
     }
 
     #[test]

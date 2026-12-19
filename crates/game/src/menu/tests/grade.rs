@@ -92,8 +92,22 @@ fn every_stage_is_tidy_and_the_buttons_stay_put() {
     let t0 = d.t;
     while !d.fe.results_settled() {
         step(&mut d, t0, 4.0);
-        let l = d.fe.results_layout_at(d.fe.shown());
+        let Some(l) = d.fe.tally_panel() else { break };
+        let mut l = l.clone();
         assert_eq!(l.buttons, d.fe.layout().buttons);
+        let (r, _) = d.fe.result.as_ref().unwrap();
+        for n in crate::menu::results_front::numbers(r, d.fe.shown().count) {
+            l.label(n.text.as_ref(), n.x, n.y, n.px, n.align, n.colour);
+        }
+        if d.fe.shown().landed {
+            for s in d.fe.star_row(r, d.fe.shown()).into_iter().flatten() {
+                l.label(s.text, s.x, s.y, s.px, s.align, s.colour);
+            }
+        }
+        // What has landed is as it stays.
+        if d.fe.shown().stars == [Some(1.0); 3] {
+            assert!(l.labels.iter().all(|a| d.fe.layout().labels.contains(a)), "{:?}", l.labels);
+        }
         // A popping star may brush its neighbour for a moment.
         if d.fe.shown().stars.iter().flatten().all(|&s| s == 1.0) {
             assert_no_collisions(&l, "part of the results");
@@ -126,6 +140,41 @@ fn a_pull_past_the_buttons_shows_the_rest_and_a_button_works_at_once() {
     finish_song(&mut d);
     d.click(Act::Retry);
     assert_eq!(d.fe.screen(), Screen::Playing);
+}
+
+/// The first star has popped when the player opens the second page.
+#[test]
+fn fireworks_burn_on_after_a_skip_but_not_after_leaving() {
+    let mut d = Driver::new();
+    finish_song(&mut d);
+    let t0 = d.t;
+    while !d.fe.star_ages()[0].is_some_and(|a| a > 0.1) {
+        step(&mut d, t0, 4.0);
+    }
+    let before = d.fe.star_ages();
+    d.click(Act::Details);
+    assert!(d.fe.results_settled());
+    for (a, b) in before.iter().zip(d.fe.star_ages()) {
+        assert!(b.unwrap() > a.unwrap() && b.unwrap() < a.unwrap() + 0.2, "{before:?}");
+    }
+    d.frame(MenuInput { back: true, ..Default::default() });
+    d.frame(MenuInput { back: true, ..Default::default() });
+    assert_eq!((d.fe.screen(), d.fe.star_ages()), (Screen::SongSelect, [None; 3]));
+}
+
+/// A beat no music has would stretch the count to minutes or make it crawl.
+#[test]
+fn a_broken_clock_counts_as_none() {
+    for spb in [0.0, 0.001, 20.0, f64::NAN, f64::INFINITY] {
+        let mut d = Driver::new();
+        finish_song(&mut d);
+        let t0 = d.t;
+        while !d.fe.results_settled() {
+            d.fe.set_music_beat(Some((4.0, spb)));
+            d.frame(MenuInput::default());
+            assert!(d.t - t0 < 4.0, "{spb}");
+        }
+    }
 }
 
 #[test]

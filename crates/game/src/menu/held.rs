@@ -14,6 +14,18 @@ fn direction([sx, sy]: [f32; 2]) -> (f32, f32) {
     if sx.abs() > sy.abs() { (sx.signum(), 0.0) } else { (0.0, sy.signum()) }
 }
 
+/// How long a button that ends something is held before it goes through.
+pub const HOLD_SECS: f64 = 1.5;
+
+impl Act {
+    /// Goes through only once held for `HOLD_SECS` (trigger or A/X): the
+    /// bin under a player slot, and QUIT on pause, which ends the run.
+    /// A stray pull while reaching for RESUME cannot throw a run away.
+    pub fn needs_hold(self) -> bool {
+        matches!(self, Act::ClearPlayer(_) | Act::QuitSong)
+    }
+}
+
 /// A - or + that a held trigger or A/X keeps pressing.
 pub(super) fn steps(act: Act) -> bool {
     matches!(act, Act::Dec(_) | Act::Inc(_) | Act::LabTurn(..))
@@ -67,5 +79,38 @@ impl FrontEnd {
             self.confirm_repeat = Some((act, next + REPEAT_EVERY));
             self.activate_quiet(act, cmds);
         }
+    }
+
+    pub(super) fn start_hold(&mut self, act: Act, trigger: Option<usize>, cmds: &mut Vec<Command>) {
+        self.hold = Some((act, self.t, trigger));
+        cmds.push(Command::Feedback { hand: trigger.map(hand_of), kind: Feedback::Select, source: self.button_source(self.focus) });
+    }
+
+    /// Goes through once held long enough; letting go or leaving the button
+    /// drops it.
+    pub(super) fn run_hold(&mut self, input: &MenuInput, cmds: &mut Vec<Command>) {
+        let Some((act, since, trigger)) = self.hold else { return };
+        let (down, on) = match trigger {
+            Some(h) => (input.trigger_held[h], self.hover[h]),
+            None => (input.confirm_held, self.focus),
+        };
+        if !down || on.and_then(|i| self.layout.buttons.get(i)).map(|b| b.act) != Some(act) {
+            self.hold = None;
+        } else if self.t - since >= HOLD_SECS {
+            self.hold = None;
+            // The button goes with the slot or the panel: no stale focus.
+            self.focus = None;
+            self.activate(act, trigger.map(hand_of), on, cmds);
+        }
+    }
+
+    /// The held button fills from the left.
+    pub(super) fn build_hold(&self, out: &mut Vec<Quad>) {
+        let Some((act, since, _)) = self.hold else { return };
+        let Some(b) = self.layout.buttons.iter().find(|b| b.act == act) else { return };
+        let k = ((self.t - since) / HOLD_SECS).clamp(0.0, 1.0) as f32;
+        let left = b.rect.x - b.rect.hw;
+        let p = self.pose.to_world(pulsefire_core::geom::v3(left + b.rect.hw * k, b.rect.y, 0.011 + crate::ui::HOVER_LIFT));
+        out.push(Quad { pos: [p.x, p.y, p.z], size: [b.rect.hw * 2.0 * k, b.rect.hh * 2.0, 0.004], rot: self.pose.quat(), colour: [ui::WARN[0], ui::WARN[1], ui::WARN[2], 0.9] });
     }
 }

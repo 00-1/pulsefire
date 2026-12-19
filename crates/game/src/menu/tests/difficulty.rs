@@ -148,6 +148,6 @@ fn lesson_after_endless() -> Driver {
 fn quitting_a_lesson_rechecks_endless_expert() {
     let mut d = lesson_after_endless();
     d.fe.pause(&mut d.cmds);
-    d.click(Act::QuitSong);
+    d.hold(Act::QuitSong);
     start(d, 1, Hard);
 }

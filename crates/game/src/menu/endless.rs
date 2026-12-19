@@ -4,7 +4,7 @@
 //! starting difficulty (drops cleared, then score) is kept like a tour's.
 
 use super::*;
-use crate::profile::{TourBest, ENDLESS_KEY, ENDLESS_ONE_HAND_KEY, SHELL_ENDLESS};
+use crate::profile::{TourBest, ENDLESS_KEY, ENDLESS_ONE_HAND_KEY, SHELL_ENDLESS_RUNS};
 use pulsefire_core::score::ScoreState;
 
 /// Drops on one step of the ramp: each difficulty up to Expert. After a step
@@ -79,7 +79,8 @@ pub struct EndlessRun {
     pub score: u64,
     pub max_combo: u32,
     pub new_best: bool,
-    /// It reached the drops that open the DIAMOND shell.
+    /// It opened a shell (DIAMOND, CROWN): the deepest one its drops reach
+    /// ([`EndlessRun::shell`]).
     pub new_shell: bool,
     /// Failed or quit.
     pub over: bool,
@@ -90,6 +91,11 @@ pub struct EndlessRun {
 }
 
 impl EndlessRun {
+    /// The deepest ENDLESS shell this run's drops reach, if any.
+    pub fn shell(&self) -> Option<usize> {
+        SHELL_ENDLESS_RUNS.iter().rev().find(|s| self.cleared >= s.1).map(|s| s.0)
+    }
+
     /// The drop being played.
     pub fn stage(&self) -> Stage {
         let (difficulty, modifier, life) = ramp(self.start, self.cleared);
@@ -185,9 +191,10 @@ impl FrontEnd {
         run.hits = hits;
         let best = TourBest { songs: endless_key(run.one_hand).into(), difficulty: run.start, cleared: run.cleared, score: run.score, assist };
         if run.cleared > 0 && !self.estimated_run {
-            let had = progress::shell_unlocked(&self.profile, SHELL_ENDLESS);
+            let open = |p: &Profile| SHELL_ENDLESS_RUNS.iter().filter(|s| progress::shell_unlocked(p, s.0)).count();
+            let had = open(&self.profile);
             run.new_best |= self.profile.record_tour(best);
-            run.new_shell |= !had && progress::shell_unlocked(&self.profile, SHELL_ENDLESS);
+            run.new_shell |= open(&self.profile) > had;
         }
     }
 
@@ -264,8 +271,8 @@ impl FrontEnd {
                 l.label(format!("{}{best}", r.score), 0.0, 0.006, ui::BODY_PX, Align::Centre, ui::GOLD);
                 l.icon(Icon::Chain, -0.08, -0.0765, ui::SMALL_PX, ui::DIM);
                 l.label(r.max_combo.to_string(), 0.0, -0.083, ui::SMALL_PX, Align::Left, ui::DIM);
-                if r.new_shell {
-                    l.label(format!("+ SHELL {}", SHELLS[SHELL_ENDLESS].0), 0.76, -0.083, ui::SMALL_PX, Align::Right, ui::GOLD);
+                if let Some(shell) = r.shell().filter(|_| r.new_shell) {
+                    l.label(format!("+ SHELL {}", SHELLS[shell].0), 0.76, -0.083, ui::SMALL_PX, Align::Right, ui::GOLD);
                 }
             }
             None => l.icon(Icon::Endless, -4.5 * 0.022, 0.15, 0.022, ui::ACCENT),
