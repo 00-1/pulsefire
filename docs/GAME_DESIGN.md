@@ -133,10 +133,10 @@ Why these defaults:
 
 1. Compute `t_shot = song_frame(edge) - input_offset`.
 2. Collect the eligible notes. A note is eligible if it is not consumed, its hand matches, `|t_shot - t_note| ≤ Good` and the ray intersects its hit volume at `t_shot`.
-3. Pick the note with the smallest |error|, breaking ties by lower note ID. Consume it and record the signed error (negative = early) and the grade.
+3. Pick the note with the smallest |error|, breaking ties by lower note ID, then twin half or pip number. With aim assist, a note met inside its normal hit volume comes first. Consume it and record the signed error (negative = early) and the grade.
 4. If nothing is eligible, the shot is a **stray**: it gets a shot SFX and tracer only, −1 health on Hard/Expert, and no combo effect.
 
-**Mines** are tested only if no note was eligible. A shot never both hits a note and detonates a mine.
+**Slugs, then mines,** are tested only if no note was eligible. A shot never both hits a note and detonates a mine.
 
 **Expiry.** A note expires as a Miss once `now > t_note + Good + late_grace`, where `late_grace` is 50 ms and allows for delayed sync. Edges are processed before expiry in each tick.
 
