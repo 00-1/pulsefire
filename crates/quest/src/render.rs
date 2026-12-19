@@ -112,6 +112,8 @@ pub struct Renderer {
     pub fdm: bool,
     layout: vk::PipelineLayout,
     pipelines: [vk::Pipeline; 4],
+    #[cfg(feature = "desktop")]
+    dither_reference: [vk::Pipeline; 2],
     vertices: Buffer,
     /// One per corner: a range of corners is the same range of indices.
     indices: Buffer,
@@ -190,6 +192,8 @@ impl Renderer {
             fdm,
             layout: vk::PipelineLayout::null(),
             pipelines: [vk::Pipeline::null(); 4],
+            #[cfg(feature = "desktop")]
+            dither_reference: [vk::Pipeline::null(); 2],
             vertices: Buffer::NULL,
             indices: Buffer::NULL,
             ranges: meshes.ranges,
@@ -210,7 +214,7 @@ impl Renderer {
             )
             .map_err(ve("pipeline layout"))?;
         for pass in [Pass::Opaque, Pass::Sky, Pass::Glow, Pass::Ground] {
-            r.pipelines[pass as usize] = make_pipeline(device, r.render_pass, r.layout, pass)?;
+            r.pipelines[pass as usize] = make_pipeline(device, r.render_pass, r.layout, pass, None)?;
         }
 
         let vbytes = std::mem::size_of_val(vertices.as_slice());
@@ -226,6 +230,24 @@ impl Renderer {
             r.instances.push(make_buffer(device, &mem_props, ibytes, vk::BufferUsageFlags::VERTEX_BUFFER)?);
         }
         Ok(r)
+    }
+
+    /// Swap the screenshot harness between the shipping shaders and the same
+    /// pair with DITHER specialised to false. Build the reference only once.
+    #[cfg(feature = "desktop")]
+    pub fn swap_dither_reference(&mut self) -> Res<()> {
+        let entries = [vk::SpecializationMapEntry { constant_id: 0, offset: 0, size: 4 }];
+        let off = vk::SpecializationInfo::default().map_entries(&entries).data(&[0; 4]);
+        let passes = [Pass::Opaque, Pass::Glow];
+        for (other, pass) in self.dither_reference.iter_mut().zip(passes) {
+            if *other == vk::Pipeline::null() {
+                *other = unsafe { make_pipeline(&self.device, self.render_pass, self.layout, pass, Some(&off))? };
+            }
+        }
+        for (other, pass) in self.dither_reference.iter_mut().zip(passes) {
+            std::mem::swap(other, &mut self.pipelines[pass as usize]);
+        }
+        Ok(())
     }
 
     /// Create attachments and framebuffers for the swapchain's images.
@@ -473,6 +495,10 @@ impl Drop for Renderer {
             for p in self.pipelines {
                 d.destroy_pipeline(p, None);
             }
+            #[cfg(feature = "desktop")]
+            for p in self.dither_reference {
+                d.destroy_pipeline(p, None);
+            }
             d.destroy_pipeline_layout(self.layout, None);
             d.destroy_render_pass(self.render_pass, None);
         }
@@ -635,7 +661,10 @@ macro_rules! shader {
     };
 }
 
-unsafe fn make_pipeline(d: &ash::Device, render_pass: vk::RenderPass, layout: vk::PipelineLayout, pass: Pass) -> Res<vk::Pipeline> {
+unsafe fn make_pipeline(
+    d: &ash::Device, render_pass: vk::RenderPass, layout: vk::PipelineLayout, pass: Pass,
+    fragment_spec: Option<&vk::SpecializationInfo<'_>>,
+) -> Res<vk::Pipeline> {
     let (vert, frag) = match pass {
         Pass::Opaque => (shader!("scene.vert"), shader!("scene.frag")),
         Pass::Sky => (shader!("sky.vert"), shader!("sky.frag")),
@@ -650,9 +679,13 @@ unsafe fn make_pipeline(d: &ash::Device, render_pass: vk::RenderPass, layout: vk
             return Err(ve("fs")(e));
         }
     };
+    let mut fragment = vk::PipelineShaderStageCreateInfo::default().stage(vk::ShaderStageFlags::FRAGMENT).module(fs).name(c"main");
+    if let Some(spec) = fragment_spec {
+        fragment = fragment.specialization_info(spec);
+    }
     let stages = [
         vk::PipelineShaderStageCreateInfo::default().stage(vk::ShaderStageFlags::VERTEX).module(vs).name(c"main"),
-        vk::PipelineShaderStageCreateInfo::default().stage(vk::ShaderStageFlags::FRAGMENT).module(fs).name(c"main"),
+        fragment,
     ];
     let bindings = [
         vk::VertexInputBindingDescription { binding: 0, stride: std::mem::size_of::<Vertex>() as u32, input_rate: vk::VertexInputRate::VERTEX },

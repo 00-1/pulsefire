@@ -5,6 +5,9 @@
 //! writes side-by-side stereo PNGs. Usage: `screenshot <out-dir> [arenas]`
 //! (`arenas`: only the per-song arena gallery, a few seconds).
 
+#[path = "screenshot/dither.rs"]
+mod dither;
+
 use std::path::{Path, PathBuf};
 
 use ash::vk;
@@ -460,6 +463,7 @@ unsafe fn run(out: &Path) {
         gameplay(&mut cam, out);
         expert_peaks(&mut cam, out);
         stereo_probe(&mut cam, out);
+        dither::probe(&mut cam, out);
         app_screens(&mut cam, out);
     }
     let work = std::mem::take(&mut cam.work);
@@ -750,6 +754,9 @@ fn expert_peaks(cam: &mut Camera, out: &Path) {
             println!("Expert {id}: {} projected glow pixels at step {}, Vulkan screens shaded (instances / corners / glow / indexed) {:.3?}, vertex invocations (k) {:.3?}",
                 glow.value, glow.frame, samples.map(|w| w.screens), samples.map(|w| w.kverts));
         }
+        if id == "tin-carousel" {
+            dither::compare(cam, &instances.scene, out, "peak-tin-carousel");
+        }
     }
 }
 
@@ -784,6 +791,9 @@ fn arena_gallery(cam: &mut Camera, out: &Path) {
         play.build_scene_with(frame, t, beat, Some(&pulses), true, &hands, &mut scene);
         let n = cam.capture(&scene, &out.join(format!("arena-{}.png", spec.id)));
         println!("arena {}: instances {n}", spec.id);
+        if spec.id == "tin-carousel" {
+            dither::compare(cam, &scene, out, "arena-tin-carousel");
+        }
     }
 }
 
