@@ -351,7 +351,7 @@ mod tests {
 
     fn schedule(n: i64, every: i64) -> Arc<[FrameEvent]> {
         (0..n)
-            .map(|i| FrameEvent { frame: i * every, patch: Patch::Instr(Instr::Kick), freq: 50.0, vel: 0.8, gate: 0.01, pan: 0.0, var: 0.0 })
+            .map(|i| FrameEvent { frame: i * every, patch: Patch::Instr(Instr::Kick), freq: 50.0, vel: 0.8, gate: 0.01, pan: 0.0, var: 0.0, layer: 0 })
             .collect::<Vec<_>>()
             .into()
     }
@@ -423,7 +423,7 @@ mod tests {
         let (mut d, t) = deck();
         // One long pad note at frame 0; the loop wraps to -200, so the
         // first 200 frames after each wrap have no new note.
-        let pad: Arc<[FrameEvent]> = vec![FrameEvent { frame: 0, patch: Patch::Instr(Instr::Pad), freq: 220.0, vel: 0.8, gate: 2.0, pan: 0.0, var: 0.0 }].into();
+        let pad: Arc<[FrameEvent]> = vec![FrameEvent { frame: 0, patch: Patch::Instr(Instr::Pad), freq: 220.0, vel: 0.8, gate: 2.0, pan: 0.0, var: 0.0, layer: 0 }].into();
         t.post(Request { events: Some(pad), start: -200, playing: true, loop_end: Some(24_000), loop_fade: 0, delay_secs: None, music_trim: None });
         // 0.5 s: past the pad's 0.35 s attack; the buffer ends exactly at the wrap.
         let mut buf = vec![0.0f32; 2 * 24_200];
@@ -442,7 +442,7 @@ mod tests {
         let (mut d, t) = deck();
         let rms = |b: &[f32]| (b.iter().map(|s| s * s).sum::<f32>() / b.len().max(1) as f32).sqrt();
         // A held pad from frame 0; the loop runs -200..24_000 and fades over its last 4800 frames.
-        let pad: Arc<[FrameEvent]> = vec![FrameEvent { frame: 0, patch: Patch::Instr(Instr::Pad), freq: 220.0, vel: 0.8, gate: 2.0, pan: 0.0, var: 0.0 }].into();
+        let pad: Arc<[FrameEvent]> = vec![FrameEvent { frame: 0, patch: Patch::Instr(Instr::Pad), freq: 220.0, vel: 0.8, gate: 2.0, pan: 0.0, var: 0.0, layer: 0 }].into();
         let request = Request { events: Some(pad), start: -200, playing: true, loop_end: Some(24_000), loop_fade: 4800, delay_secs: Some(0.3), music_trim: None };
         // The pad changes level as it plays. Compare each window with the
         // same frames from an otherwise identical render without the fade.
@@ -496,7 +496,7 @@ mod tests {
 
     #[test]
     fn stop_fades_the_music_over_100_ms_then_parks() {
-        let pad: Arc<[FrameEvent]> = vec![FrameEvent { frame: 0, patch: Patch::Instr(Instr::Pad), freq: 220.0, vel: 0.8, gate: 4.0, pan: 0.0, var: 0.0 }].into();
+        let pad: Arc<[FrameEvent]> = vec![FrameEvent { frame: 0, patch: Patch::Instr(Instr::Pad), freq: 220.0, vel: 0.8, gate: 4.0, pan: 0.0, var: 0.0, layer: 0 }].into();
         let rms = |b: &[f32]| (b.iter().map(|s| s * s).sum::<f32>() / b.len().max(1) as f32).sqrt();
         let play = Request { events: Some(pad), playing: true, ..Default::default() };
         let stop = |start| Request { start, ..Default::default() };

@@ -38,6 +38,11 @@ jobs:
           retention-days: 14
       - uses: actions/upload-artifact@v7
         with:
+          name: multiplier-layers
+          path: sim-out/layers
+          retention-days: 14
+      - uses: actions/upload-artifact@v7
+        with:
           name: sim-out
           path: sim-out
           retention-days: 14

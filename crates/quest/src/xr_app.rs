@@ -1383,6 +1383,11 @@ impl Host for XrHost<'_> {
             a.controls().set_ambience(bed, level);
         }
     }
+    fn heat(&mut self, heat: u8) {
+        if let Some(a) = self.audio {
+            a.controls().set_heat(heat);
+        }
+    }
     fn refresh_rate(&mut self, hz: f32) {
         if self.refresh_ext {
             set_refresh_rate(self.session, hz);

@@ -206,6 +206,9 @@ pub trait Host {
     /// The sound of the world around the player: a bed by
     /// `catalogue::theme`, level 0..=1. Called every frame.
     fn ambience(&mut self, _bed: u8, _level: f32) {}
+    /// How many of the song's layers play (`pulsefire_audio::heat`). Called
+    /// every frame.
+    fn heat(&mut self, _heat: u8) {}
     /// Request a display refresh rate (the host picks the nearest supported
     /// rate at or below it).
     fn refresh_rate(&mut self, _hz: f32) {}
@@ -382,6 +385,7 @@ fn with_metronome(prep: &Prepared, rate: u32) -> Vec<pulsefire_audio::mixer::Fra
             gate: 0.0,
             pan: 0.0,
             var: if k % 4 == 0 { 1.0 } else { 0.0 },
+            layer: 0,
         });
     }
     out.extend(it);
@@ -1408,6 +1412,8 @@ impl App {
         }
 
         let (bed, level) = self.soundscape();
+        // The multiplier builds the music up; menus and loops hear it plain.
+        host.heat(self.run.as_ref().map_or(0, |r| pulsefire_audio::heat::for_multiplier(r.play.score.multiplier())));
         host.ambience(bed, level * settings.get(Key::WorldVolume) as f32 / 100.0);
 
         // Feedback, scaled by settings.
@@ -2391,6 +2397,8 @@ mod tests {
         read_gate: Option<Arc<std::sync::Mutex<()>>>,
         /// Latest `ambience` call.
         ambience: (u8, f32),
+        /// Latest `heat` call.
+        heat: u8,
         /// `audio_stalled` calls.
         stalls: usize,
         /// `retry_audio` calls.
@@ -2423,6 +2431,9 @@ mod tests {
         fn lowpass(&mut self, _hz: f32, _ms: f32) {}
         fn ambience(&mut self, bed: u8, level: f32) {
             self.ambience = (bed, level);
+        }
+        fn heat(&mut self, heat: u8) {
+            self.heat = heat;
         }
         fn audio_stalled(&mut self) {
             self.stalls += 1;
@@ -2487,7 +2498,7 @@ mod tests {
             let deck = Deck::new(Mixer::new(RATE, Arc::new(SfxQueue::new())), transport.clone());
             Rig {
                 app: App::new(Profile::default(), RATE),
-                host: TestHost { transport, deck, cues: Vec::new(), read_only: false, saves: 0, saved: None, player: None, cleared: Vec::new(), volume: 0.0, replays: Vec::new(), deferred: None, read_gate: None, ambience: (0, 0.0), stalls: 0, retries: 0 },
+                host: TestHost { transport, deck, cues: Vec::new(), read_only: false, saves: 0, saved: None, player: None, cleared: Vec::new(), volume: 0.0, replays: Vec::new(), deferred: None, read_gate: None, ambience: (0, 0.0), heat: 0, stalls: 0, retries: 0 },
                 scene: Scene::default(),
                 t_ns: 1_000_000_000,
                 buf: vec![0.0; 2 * 533],
@@ -2823,6 +2834,26 @@ mod tests {
         rig.press(Act::CalDone);
         assert_eq!(rig.app.screen(), Screen::Title);
         assert!(rig.host.saves > saves);
+    }
+
+    #[test]
+    fn the_multiplier_builds_the_music_up_and_a_miss_strips_it() {
+        let mut rig = Rig::new();
+        rig.start_tutorial();
+        rig.step(&[], None, false);
+        assert_eq!(rig.host.heat, 0, "a run starts plain");
+        rig.app.run.as_mut().unwrap().play.score.streak = 30;
+        rig.step(&[], None, false);
+        assert_eq!(rig.host.heat, 2, "x4");
+        rig.app.run.as_mut().unwrap().play.score.streak = 0;
+        rig.step(&[], None, false);
+        assert_eq!(rig.host.heat, 0);
+        rig.app.run.as_mut().unwrap().play.score.streak = 60;
+        rig.step(&[], None, false);
+        assert_eq!(rig.host.heat, 3);
+        rig.app.run = None;
+        rig.step(&[], None, false);
+        assert_eq!(rig.host.heat, 0, "menus play the plain song");
     }
 
     #[test]

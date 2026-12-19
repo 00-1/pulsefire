@@ -172,7 +172,7 @@ mod tests {
 
     /// One second of kick, bass and pad; `on` sets the stage per block (by its first frame).
     fn play(on: impl Fn(usize) -> bool) -> Vec<f32> {
-        let ev = |frame, i, freq, gate| FrameEvent { frame, patch: Patch::Instr(i), freq, vel: 0.8, gate, pan: 0.0, var: 0.5 };
+        let ev = |frame, i, freq, gate| FrameEvent { frame, patch: Patch::Instr(i), freq, vel: 0.8, gate, pan: 0.0, var: 0.5, layer: 0 };
         let mut events = vec![ev(0, Instr::Pad, 220.0, 0.9), ev(0, Instr::Bass, 55.0, 0.9)];
         events.extend((0..4).map(|k| ev(k * 12_000 + 100, Instr::Kick, 0.0, 0.1)));
         events.sort_by_key(|e| e.frame);

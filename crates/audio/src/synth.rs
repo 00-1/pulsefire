@@ -176,6 +176,8 @@ pub struct Voice {
     pub active: bool,
     /// Monotonic start order, for stealing the oldest voice.
     pub serial: u64,
+    /// The song layer it belongs to (`heat`), 0 for the song itself.
+    pub layer: u8,
     t: f32,
     /// Gate length (seconds) for sustained instruments.
     gate: f32,
@@ -210,6 +212,7 @@ impl Default for Voice {
             patch: Patch::Sfx(Sfx::Shot),
             active: false,
             serial: 0,
+            layer: 0,
             t: 0.0,
             gate: 0.0,
             len: 0.0,
@@ -328,6 +331,7 @@ impl Voice {
             patch,
             active: true,
             serial,
+            layer: 0,
             t: 0.0,
             gate,
             len,

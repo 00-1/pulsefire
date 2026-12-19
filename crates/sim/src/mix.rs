@@ -391,6 +391,86 @@ pub fn append(report: &mut String) -> Vec<String> {
     failures
 }
 
+/// How much louder the full set of layers may make a song's first drop.
+const LAYERS_MAX_LU: f64 = 2.5;
+/// Each layer on its own against the plain song: quieter cannot be told from
+/// the mix, louder covers it. A proxy: nobody has listened yet.
+const LAYER_RANGE_LU: std::ops::RangeInclusive<f64> = -18.0..=-6.0;
+
+/// What the multiplier's layers (`pulsefire_audio::heat`) add over the first
+/// 8 bars of the first drop. Returns a message per song outside the limits.
+pub fn append_layers(report: &mut String) -> Vec<String> {
+    let _ = writeln!(
+        report,
+        "\n## Layers of the multiplier\n\nFirst 8 bars of the first drop, against the plain song, LU. Each layer alone (limits {} to {}), then the whole mix at x8 (at most {LAYERS_MAX_LU:+.1}).\n",
+        LAYER_RANGE_LU.start(),
+        LAYER_RANGE_LU.end()
+    );
+    report.push_str("| Song | x2 layer | x4 layer | x8 layer | Mix at x8 | Peak at x8, dBFS |\n|---|---|---|---|---|---|\n");
+    let mut failures = Vec::new();
+    for (spec, alone, mix, peak) in per_song(|spec| {
+        let song = Song::generate(spec);
+        let events: Arc<[_]> = Arc::from(pulsefire_audio::heat::schedule(&song, RATE));
+        let bar = song.bar_sections.iter().position(|s| *s == Section::Drop).unwrap_or(0) as u64;
+        let at = |b: u64| song.tempo.tick_to_frame(b * 4 * PPQ as u64, RATE);
+        let lufs = |pcm: &[f32]| {
+            let mut m = Meter::new();
+            m.add(pcm);
+            m.integrated()
+        };
+        let render = |heat: u8| {
+            let mut mixer = Mixer::new(RATE, Arc::new(SfxQueue::new()));
+            mixer.load(events.clone(), at(bar));
+            mixer.set_delay(song.delay_secs());
+            mixer.set_trim(spec.music_trim());
+            mixer.controls().set_heat(heat);
+            mixer.set_playing(true);
+            let mut pcm = vec![0.0f32; 2 * (at(bar + 8) - at(bar)) as usize];
+            pcm.chunks_mut(2 * 480).for_each(|b| mixer.render(b));
+            pcm
+        };
+        let mut last = render(0);
+        let plain = lufs(&last);
+        let alone = [1, 2, 3].map(|heat| {
+            let next = render(heat);
+            // What this layer changed (with the little the limiter took).
+            last.iter_mut().zip(&next).for_each(|(a, b)| *a = b - *a);
+            let d = lufs(&last) - plain;
+            last = next;
+            d
+        });
+        (spec, alone, lufs(&last) - plain, peak_db(&last))
+    }) {
+        let _ = writeln!(report, "| {} | {:+.1} | {:+.1} | {:+.1} | {mix:+.2} | {peak:.1} |", spec.title, alone[0], alone[1], alone[2]);
+        if mix > LAYERS_MAX_LU || alone.iter().any(|a| !LAYER_RANGE_LU.contains(a)) {
+            failures.push(format!("{}: layers at {alone:.1?} LU, together {mix:+.2}", spec.id));
+        }
+    }
+    failures
+}
+
+/// A song's first drop as a player hears it build: four bars each at x1, x2,
+/// x4 and x8, then the combo is lost for the last four. Interleaved stereo.
+pub fn layers_demo(spec: pulsefire_audio::SongSpec) -> Vec<f32> {
+    let song = Song::generate(spec);
+    let bar = song.bar_sections.iter().position(|s| *s == Section::Drop).unwrap_or(0) as u64;
+    let at = |b: u64| song.tempo.tick_to_frame(b * 4 * PPQ as u64, RATE);
+    let mut mixer = Mixer::new(RATE, Arc::new(SfxQueue::new()));
+    mixer.load(Arc::from(pulsefire_audio::heat::schedule(&song, RATE)), at(bar));
+    mixer.set_delay(song.delay_secs());
+    mixer.set_trim(spec.music_trim());
+    mixer.set_playing(true);
+    let mut out = Vec::new();
+    for (part, heat) in (0u64..).zip([0, 1, 2, 3, 0]) {
+        mixer.controls().set_heat(heat);
+        let (from, to) = (at(bar + 4 * part), at(bar + 4 * part + 4));
+        let mut pcm = vec![0.0f32; 2 * (to - from) as usize];
+        pcm.chunks_mut(2 * 480).for_each(|b| mixer.render(b));
+        out.extend(pcm);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
