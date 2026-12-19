@@ -104,6 +104,22 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Ownership check at launch (S, once the owner has a Meta app id): Platform SDK entitlement within 10 s; a clear message if it fails, and sideloaded builds must go on working.
 
 ## From cloud agents
+- [ ] M1: queue the Overdrive press inside the last live poll at its button time (`app.rs:1443` → `app/pass.rs`), keep presses made during a gap; add test T1 ([report](docs/reviews/cloud-20261219-2023.md)) ([report](docs/reviews/cloud-20261219-2023.md))
+- [ ] S1: `soft_clip` returns 0 for NaN (`audio/src/mixer.rs:1209`); add T6 ([report](docs/reviews/cloud-20261219-2023.md))
+- [ ] S2: pan the Overdrive Pulse layer centrally or alternate it (`audio/src/heat.rs:78`); add the Overdrive heat to `sim/src/width.rs` (T7) ([report](docs/reviews/cloud-20261219-2023.md))
+- [ ] S4: let `ScoreState::apply` decide an uncharged spend; drop `charged()` from `press_overdrive` (`game/overdrive.rs:25`); add T2 ([report](docs/reviews/cloud-20261219-2023.md))
+- [ ] S5: exact integer beat maths for the Overdrive window end (`core/src/judge.rs:875`); add T3 ([report](docs/reviews/cloud-20261219-2023.md))
+- [ ] S6: governor: do not count CPU-caused misses (pass `cpu_ns` into `Quality::frame`); add T5 ([report](docs/reviews/cloud-20261219-2023.md))
+- [ ] S7: `Quality::gap()` also calls `unsettle()` (`quality.rs:141`) ([report](docs/reviews/cloud-20261219-2023.md))
+- [ ] S8/S9: headset checks: compare GPU timestamps against OVR Metrics App GPU Time; GPU time at governor steps 2 and 4 with foveation on; validation layers with a cropped render area ([report](docs/reviews/cloud-20261219-2023.md))
+- [ ] S10: restore the effects-vs-judge test's pinned song and mixed-grade assertion (`app/tests/effects.rs`) (T8) ([report](docs/reviews/cloud-20261219-2023.md))
+- [ ] S11: emulator: the instance-loss check needs a pause after the loss mark unless a stall was seen; at most one tolerated stall per session (`tools/android_emulator.py:286,405`) ([report](docs/reviews/cloud-20261219-2023.md))
+- [ ] S12: keep the unstripped release `.so` in `symbols/release/` (`android.yml`) ([report](docs/reviews/cloud-20261219-2023.md))
+- [ ] S13: owner decision: compare records across rules 35 and 36 (Overdrive), and state it in STATUS.md ([report](docs/reviews/cloud-20261219-2023.md))
+- [ ] S14: ENDLESS: carry a running Overdrive across a drop clear, or block spending in the last 16 beats (`app.rs:2343`) ([report](docs/reviews/cloud-20261219-2023.md))
+- [ ] T4: tests: kind 7 refused under rules 35 or v9; WATCH of an old replay shows no spendable charge ([report](docs/reviews/cloud-20261219-2023.md))
+- [ ] Nits N1-N10 (mark_tone comment and test, charge fill gated on rules, `max_score_for` doc, period tolerance, pause panel size, title/panel ray, hold-head swoop, unravel fallback, Android Clippy without fault-injection, release key before store submission) ([report](docs/reviews/cloud-20261219-2023.md))
+- [ ] Harvester: stop writing "CI red after a harvested cloud patch" lines unless the failing job's logs implicate the patch (the 19:31, 19:35 and 19:56 lines did not) ([report](docs/reviews/cloud-20261219-2023.md))
 - [ ] Owner on headset (Lantern Drift): do the pale sheaves on the banks next to the field pull the eye from targets? If they do, lower the `Sheaf` weight or `PADDY_SHARE` in `terrain/detail.rs`. ([report](docs/cloud/biomes-20261219-2012.md))
 - [ ] Owner on headset: in a Hard song, shoot a few shielded enemies through the weak spot. Does the falling shield say "beaten" without hiding the next target? Tune `TOPPLE_SECS` and `FALL_SHARE` in `topple.rs` by feel. ([report](docs/cloud/enemies2-20261219-1952.md))
 - [ ] **Director rule (all workers, pass 5):** feature freeze. Add no new note shapes, obstacle kinds or scoring rules until the owner's headset session. Polish, presentation and fixes are fine. In-flight swoops (lw9) should land on Hard and Expert only for now. ([plan](docs/plans/cloud-20261219-1946.md)) ([report](docs/plans/cloud-20261219-1946.md))
