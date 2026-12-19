@@ -1793,7 +1793,7 @@ impl Play {
         if live > 0.0 {
             self.hold_scene(frame, spin_time, live, grades, scene);
         }
-        obstacles::scene_from(scene, &self.view, self.judge.obstacles().list(), self.first_pending(), frame, self.rate, &self.dodge_arena(), live, pulse.kick);
+        obstacles::scene_from(scene, &self.view, self.judge.obstacles().list(), self.first_pending(), frame, self.rate, &self.dodge_arena(), self.rest.head(), live, pulse.kick);
 
         for tr in &self.tracers {
             let age = ((t - tr.t0) / TRACER_SECS) as f32;

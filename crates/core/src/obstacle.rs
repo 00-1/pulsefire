@@ -86,6 +86,15 @@ impl Obstacle {
             Kind::Beam => at.y > -self.clear,
         }
     }
+    /// Metres a head at `at` is past the judged edge on the open side:
+    /// below zero exactly while it touches (`blocks`).
+    pub fn margin(&self, at: Vec3) -> f32 {
+        match self.kind {
+            Kind::WallLeft => at.x - self.clear,
+            Kind::WallRight => -at.x - self.clear,
+            Kind::Beam => -at.y - self.clear,
+        }
+    }
     /// Metres in front of the head at song frame `frame` (negative: behind).
     pub fn distance(&self, frame: i64, rate: u32) -> f32 {
         (self.frame - frame) as f32 / rate as f32 * self.speed

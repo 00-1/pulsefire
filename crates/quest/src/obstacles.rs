@@ -1,8 +1,10 @@
 //! Walls and beams (`pulsefire_core::obstacle`) as voxels: a broken lattice
-//! one can see targets through, a lit edge on the open side, and an arrow
-//! that says which way to go. Drawing only.
+//! one can see targets through, a lit edge on the open side that goes out
+//! once the head is clear, and an arrow that says which way to go. Drawing
+//! only.
 
 use pulsefire_core::judge::Arena;
+use pulsefire_core::geom::Vec3;
 use pulsefire_core::obstacle::{Kind, Obstacle, EDGE_M, VIEW_M};
 
 use crate::debris::{self, Burst, Voxel};
@@ -27,6 +29,12 @@ const BEAM: (i32, i32) = (6, 3);
 const EDGE: [f32; 3] = [1.0, 0.16, 0.20];
 const ARROW: [f32; 4] = [1.0, 0.92, 0.85, 0.8];
 const INK: [f32; 4] = [0.01, 0.01, 0.02, 0.0];
+/// The lit edge of the next one goes out over this many metres past the
+/// judged edge, so it only dims for a head that is clear, and head jitter
+/// at the line shades it instead of making it flicker.
+const OUT_M: f32 = 0.02;
+/// Light of the lattice blocks, and of an edge that has gone out.
+const BODY_LIGHT: f32 = 0.25;
 /// It is gone before it fills the view: blocks shrink away between these
 /// distances from the face.
 const FADE_M: (f32, f32) = (1.1, 0.4);
@@ -98,12 +106,23 @@ fn arrow(scene: &mut Scene, slots: [[f32; 3]; 3], [dx, dy]: [f32; 2], distance: 
 /// `live` falls from 1 to 0 on failure. `kick` is the musical pulse.
 pub fn scene(scene: &mut Scene, view: &View, list: &[Obstacle], frame: i64, rate: u32, arena: &Arena, live: f32, kick: f32) {
     scene.sightlines.begin([0.0; 3], false);
-    scene_from(scene, view, list, 0, frame, rate, arena, live, kick);
+    scene_from(scene, view, list, 0, frame, rate, arena, None, live, kick);
+}
+
+/// How far the lit edge has gone out, 0 to 1, for a head at `head` from
+/// where it rests: 0 while it touches, 1 once clear by `OUT_M`.
+pub(crate) fn edge_out(o: &Obstacle, head: Option<Vec3>) -> f32 {
+    let Some(head) = head else { return 0.0 };
+    let k = (o.margin(head) / OUT_M).clamp(0.0, 1.0);
+    k * k * (3.0 - 2.0 * k)
 }
 
 // Keep the original index for the block pattern. In DODGE a second
-// obstacle can already be visible when the first one is settled.
-pub(crate) fn scene_from(scene: &mut Scene, view: &View, list: &[Obstacle], first: usize, frame: i64, rate: u32, arena: &Arena, live: f32, kick: f32) {
+// obstacle can already be visible when the first one is settled. `head` is
+// the tracked head from where it rests (`game::rest`), None in WATCH: the
+// edge of the first one goes out while it is clear.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn scene_from(scene: &mut Scene, view: &View, list: &[Obstacle], first: usize, frame: i64, rate: u32, arena: &Arena, head_at: Option<Vec3>, live: f32, kick: f32) {
     let head = [arena.head.x, arena.head.y, arena.head.z];
     for (i, o) in list.iter().enumerate().skip(first) {
         let d = o.distance(frame, rate);
@@ -124,7 +143,10 @@ pub(crate) fn scene_from(scene: &mut Scene, view: &View, list: &[Obstacle], firs
                 scene.push(MeshId::Cube, pos, [side; 3], QUAT_ID, [c[0], c[1], c[2], light]);
             }
         };
-        let edge_light = 0.35 + 0.35 * near + 0.2 * kick;
+        let out = if i == first { edge_out(o, head_at) } else { 0.0 };
+        let lit = 0.35 + 0.35 * near + 0.2 * kick;
+        let edge_light = lit * (1.0 - out) + BODY_LIGHT * out;
+        let edge_colour = [0, 1, 2].map(|k| EDGE[k] * (1.0 - out) + blocks.body[k] * out);
         let cell = |a: i32, b: i32| hash01((i as u32 * 97 + 13).wrapping_add((a * 31 + b * 7 + 300) as u32));
         match o.kind {
             Kind::WallLeft | Kind::WallRight => {
@@ -135,10 +157,10 @@ pub(crate) fn scene_from(scene: &mut Scene, view: &View, list: &[Obstacle], firs
                     for row in 0..WALL.1 {
                         let (x, y) = (edge - (col as f32 + 0.5) * BLOCK, WALL_TOP - (row as f32 + 0.5) * BLOCK);
                         if col == 0 {
-                            put(side * x, y, 0.0, BLOCK * 0.94, EDGE, edge_light);
+                            put(side * x, y, 0.0, BLOCK * 0.94, edge_colour, edge_light);
                         } else if (col + row) % 2 == 0 && (col < 4 || cell(col, row) > 0.4) {
                             let c = blocks.at(col, row, cell(col, row));
-                            put(side * x, y, 0.1 * (cell(row, col) - 0.5), BLOCK * 0.94, c, 0.25);
+                            put(side * x, y, 0.1 * (cell(row, col) - 0.5), BLOCK * 0.94, c, BODY_LIGHT);
                         }
                     }
                 }
@@ -156,10 +178,10 @@ pub(crate) fn scene_from(scene: &mut Scene, view: &View, list: &[Obstacle], firs
                     for row in 0..BEAM.1 {
                         let (x, y) = ((col as f32 + 0.5) * BLOCK, bottom + (row as f32 + 0.5) * BLOCK);
                         if row == 0 {
-                            put(x, y, 0.0, BLOCK * 0.94, EDGE, edge_light);
+                            put(x, y, 0.0, BLOCK * 0.94, edge_colour, edge_light);
                         } else if (col + row).rem_euclid(2) == 0 {
                             let c = blocks.at(col, BEAM.1 - 1 - row, cell(col, row));
-                            put(x, y, 0.1 * (cell(row, col) - 0.5), BLOCK * 0.94, c, 0.25);
+                            put(x, y, 0.1 * (cell(row, col) - 0.5), BLOCK * 0.94, c, BODY_LIGHT);
                         }
                     }
                 }
@@ -167,7 +189,7 @@ pub(crate) fn scene_from(scene: &mut Scene, view: &View, list: &[Obstacle], firs
                 for k in 1..8 {
                     for col in [-BEAM.0, BEAM.0] {
                         let c = blocks.at(col, BEAM.1 - 1 + k, cell(col, k));
-                        put(col as f32 * BLOCK, bottom - (k as f32 - 0.5) * BLOCK, 0.0, BLOCK * 0.94, c, 0.25);
+                        put(col as f32 * BLOCK, bottom - (k as f32 - 0.5) * BLOCK, 0.0, BLOCK * 0.94, c, BODY_LIGHT);
                     }
                 }
                 let slots = [0.0, -0.85, 0.85].map(|x| [head[0] + x, head[1] + bottom + 2.0 * BLOCK, head[2] - d]);
@@ -353,6 +375,55 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    /// Two of `o` drawn two beats out with the head at `at`: the lit edge
+    /// blocks, and all blocks.
+    fn edges(sc: &mut Scene, arena: Arena, o: Obstacle, at: Option<Vec3>) -> (usize, Vec<crate::game::Instance>) {
+        sc.clear();
+        sc.sightlines.begin([0.0; 3], false);
+        scene_from(sc, &View::default(), &[o, o], 0, o.frame - i64::from(RATE), RATE, &arena, at, 1.0, 0.0);
+        let v = sc.lists[MeshId::Cube as usize].clone();
+        (v.iter().filter(|i| i.color[..3] == EDGE && i.color[3] > BODY_LIGHT).count(), v)
+    }
+
+    #[test]
+    fn the_edge_goes_out_only_while_the_head_is_clear() {
+        use pulsefire_core::geom::v3;
+        let mut sc = Scene::default();
+        let body = Blocks::new(&View::default()).body;
+        for (arena, o) in cases() {
+            let kind = o.kind;
+            // Untracked (WATCH) and standing still: both lit.
+            let (both, all) = edges(&mut sc, arena, o, None);
+            assert!(both > 0 && both % 2 == 0);
+            assert_eq!(edges(&mut sc, arena, o, Some(Vec3::ZERO)).0, both);
+            // Clear: only the first one's edge goes out, into its lattice,
+            // and only colours change.
+            let (lit, clear) = edges(&mut sc, arena, o, Some(o.way_out()));
+            assert_eq!(2 * lit, both, "{kind:?}");
+            assert_eq!(clear.len(), all.len());
+            let mut out = 0;
+            for (a, b) in all.iter().zip(&clear) {
+                assert_eq!((a.pos, a.scale), (b.pos, b.scale));
+                if a.color != b.color {
+                    assert_eq!(b.color, [body[0], body[1], body[2], BODY_LIGHT], "{kind:?}");
+                    out += 1;
+                }
+            }
+            assert_eq!(out, lit);
+            // Across the judged line, 1 mm apart, with some movement along it.
+            let way = o.way_out().norm();
+            let mut last = 0.0;
+            for mm in -60..=60 {
+                let at = way * (o.clear + mm as f32 * 0.001) + v3(way.y, way.x, 0.3) * 0.05;
+                let k = edge_out(&o, Some(at));
+                assert!(if o.blocks(at) { k == 0.0 } else { k > 0.0 || mm == 0 }, "{kind:?} at {mm} mm: {k}");
+                assert!(k >= last && k - last < 0.12, "{kind:?} smooth at {mm} mm: {last} to {k}");
+                last = k;
+            }
+            assert_eq!(last, 1.0);
         }
     }
 

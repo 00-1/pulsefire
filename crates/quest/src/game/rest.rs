@@ -20,6 +20,8 @@ pub(crate) struct Rest {
     /// From the arena's head origin, metres. Forward is ignored.
     offset: Vec3,
     last_t: Option<f64>,
+    /// The tracked head relative to the arena's head origin.
+    rel: Option<Vec3>,
 }
 
 impl Rest {
@@ -27,10 +29,17 @@ impl Rest {
         self.offset
     }
 
+    /// The head as the judge measures it, from its resting place, after
+    /// the last `follow`; None while untracked.
+    pub(crate) fn head(&self) -> Option<Vec3> {
+        self.rel.map(|r| r - self.offset)
+    }
+
     /// One frame: `rel` is the tracked head relative to the arena's head
     /// origin (None while untracked), `t` seconds, `hold` while an obstacle
     /// is in view or undecided.
     pub(crate) fn follow(&mut self, rel: Option<Vec3>, t: f64, hold: bool) {
+        self.rel = rel;
         let Some(rel) = rel else {
             self.last_t = None;
             return;
@@ -80,6 +89,18 @@ mod tests {
         let before = r.offset();
         run(&mut r, v3(-0.3, -0.3, 0.0), 20.0, 5.0, true);
         assert_eq!(r.offset(), before);
+    }
+
+    #[test]
+    fn the_head_is_measured_from_the_resting_place() {
+        let mut r = Rest::default();
+        assert_eq!(r.head(), None);
+        run(&mut r, v3(0.1, 0.0, 0.0), 0.0, 20.0, false);
+        r.follow(Some(v3(0.3, -0.1, 0.2)), 20.1, true);
+        let h = r.head().unwrap();
+        assert!((h.x - (0.3 - r.offset().x)).abs() < 1e-6 && (h.y + 0.1 - r.offset().y).abs() < 1e-6, "{h:?}");
+        r.follow(None, 20.2, true);
+        assert_eq!(r.head(), None, "untracked");
     }
 
     #[test]

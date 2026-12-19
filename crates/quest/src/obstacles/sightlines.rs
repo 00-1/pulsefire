@@ -204,7 +204,7 @@ mod tests {
         for (kind, seated) in [(WallLeft, false), (WallRight, false), (Beam, false), (WallLeft, true), (WallRight, true)] {
             let arena = Arena { seated, ..Arena::default() };
             let o = Obstacle::at(kind, 960, &tempo, RATE, seated);
-            let draw = |sc: &mut Scene| scene_from(sc, &View::default(), &[o], 0, 0, RATE, &arena, 1.0, 0.0);
+            let draw = |sc: &mut Scene| scene_from(sc, &View::default(), &[o], 0, 0, RATE, &arena, None, 1.0, 0.0);
             sc.clear();
             sc.sightlines.begin([0.; 3], false);
             draw(&mut sc);
@@ -250,7 +250,7 @@ mod tests {
             // Three beats out, a nearer slide spans all three starting positions.
             sc.sightlines.trail([k as f32 * 0.15, 1.85, -7.0], 0.12);
         }
-        scene_from(&mut sc, &View::default(), &[o], 0, 0, RATE, &arena, 1.0, 0.0);
+        scene_from(&mut sc, &View::default(), &[o], 0, 0, RATE, &arena, None, 1.0, 0.0);
         let tiles = &sc.lists[MeshId::Tile as usize];
         assert_eq!(tiles.len(), 10);
         assert_eq!((tiles[7].color, tiles[7].scale[0]), (ARROW, 0.12));
@@ -310,7 +310,7 @@ mod tests {
                             // and enemies. Cast to each actual drawn centre.
                             lattice.clear();
                             std::mem::swap(&mut lattice.sightlines, &mut sc.sightlines);
-                            scene_from(&mut lattice, &play.view, &list, index, f, RATE, &arena, 1., 0.);
+                            scene_from(&mut lattice, &play.view, &list, index, f, RATE, &arena, None, 1., 0.);
                             for aim in lattice.sightlines.aims.iter().filter(|a| !a.trail) {
                                 let to = [v.x + aim.x, v.y + aim.y, v.z - aim.depth];
                                 for dx in [-0.036, 0.036] {

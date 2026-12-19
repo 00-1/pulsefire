@@ -209,14 +209,19 @@ mod tests {
         let (chart, mut play, wall) = run();
         let mut cues = Vec::new();
         let start = wall.frame - 25 * i64::from(RATE);
+        let mut shown_clear = false;
         for i in 0..(26 * 90) {
             let f = start + i * i64::from(RATE) / 90;
             let secs = (wall.frame - f) as f32 / RATE as f32;
             let out = if secs < 1.0 && secs > -0.03 { lean } else { Vec3::ZERO };
+            let judged = play.dodge.wants(f);
             play.head_input(f, f, Some(a(play.judge.arena.head + drift + out)), f as f64 / f64::from(RATE), &mut cues);
+            // The lit edge, drawn from the same head, goes out in the window.
+            shown_clear |= judged && obstacles::edge_out(&wall, play.rest.head()) > 0.0;
             play.update(f, f as f64 / f64::from(RATE), &mut cues);
         }
         let passed = dodge_sounds(&cues) == [Sfx::Whoosh];
+        assert_eq!(shown_clear, passed, "the edge goes out exactly for a pass");
         let saved = Replay::from_bytes(&play.replay.to_bytes()).unwrap();
         let (back, _) = saved.play_back(&chart).unwrap();
         assert_eq!((back.obstacles_passed, back.obstacles_hit), if passed { (1, 0) } else { (0, 1) }, "replay agrees");
