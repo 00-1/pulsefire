@@ -1674,7 +1674,7 @@ impl Play {
                     if hold.state == (HoldState::Active { hand, released: false }) {
                         let cursor = self.judge.hold_cursor(hold, frame);
                         let c = self.view.hands[h];
-                        line(scene, barrel_tip(hp), a(cursor), SIGHT_LOCK_W, [c[0], c[1], c[2], 0.6 * live * hold_beam_bright(hold, frame, self.rate)]);
+                        line(scene, barrel_tip(hp), a(cursor), SIGHT_LOCK_W, [c[0], c[1], c[2], 0.6 * live * self.hold_light(hold, frame)]);
                         let drift = ray_point_dist(v(hp.pos), v(hp.forward()), cursor) / self.judge.tube_hit_radius();
                         sight = held_sight_alpha(drift);
                     }
@@ -1867,6 +1867,12 @@ impl Play {
         }
     }
 
+    // Keep both the path and the locked sight at their resting brightness.
+    // The cursor still tracks the chart and drift still reveals the free sight.
+    fn hold_light(&self, h: &pulsefire_core::judge::Hold, frame: i64) -> f32 {
+        if self.view.reduce_motion { HOLD_REST } else { hold_beam_bright(h, frame, self.rate) }
+    }
+
     fn hold_scene(&self, frame: i64, t: f64, live: f32, grades: &mut Grades, scene: &mut Scene) {
         const STEPS: usize = 12;
         let approach = self.judge.approach_frames();
@@ -1879,7 +1885,7 @@ impl Play {
                 }
                 HoldState::Active { hand, .. } => {
                     let u = (frame - h.start) as f32 / (h.end - h.start).max(1) as f32;
-                    (u.clamp(0.0, 1.0), hold_beam_bright(h, frame, self.rate), scale3(self.view.hands[hand as usize], self.view.brightness))
+                    (u.clamp(0.0, 1.0), self.hold_light(h, frame), scale3(self.view.hands[hand as usize], self.view.brightness))
                 }
                 _ => continue,
             };
@@ -2213,6 +2219,8 @@ pub(crate) fn text(scene: &mut Scene, word: &str, centre: [f32; 3], rot: Quat, p
     });
 }
 
+const HOLD_REST: f32 = 0.7;
+
 /// Brightness of a held hold's beam (GAME_DESIGN §8): 0.7 at rest, flashing
 /// to 1.0 on the head and each judged tick and fading over about 80 ms.
 fn hold_beam_bright(h: &pulsefire_core::judge::Hold, frame: i64, rate: u32) -> f32 {
@@ -2230,7 +2238,7 @@ fn hold_beam_bright(h: &pulsefire_core::judge::Hold, frame: i64, rate: u32) -> f
         }
     }
     let age = ((frame - last).max(0) as f32) / rate as f32;
-    0.7 + 0.3 * (-age * 25.0).exp()
+    HOLD_REST + 0.3 * (-age * 25.0).exp()
 }
 
 /// Width of the sight drawn locked onto a held hold's cursor (metres).
@@ -3919,6 +3927,35 @@ mod tests {
             assert!(a >= last, "monotonic");
             last = a;
         }
+    }
+
+    #[test]
+    fn reduced_motion_tracks_the_hold_without_tick_flashes() {
+        let mut p = Play::new(&Chart::parse(HOLD_CHART).unwrap(), RATE, [0.0, 1.6, 0.0]);
+        p.view.reduce_motion = true;
+        let h = &p.judge.holds()[0];
+        let (head, tick) = (h.start, h.ticks[0]);
+        let pos = a(p.judge.arena.head);
+        let aim = |c: Vec3| HandPose { pos, rot: math::quat_look(a(c - v(pos))), valid: true };
+        let mut cues = Vec::new();
+        p.shoot(head, Hand::Right, aim(p.judge.hold_cursor(h, head)), 0.0, &mut cues);
+        p.update(head, 0.0, &mut cues);
+        let mut scene = Scene::default();
+        let mut locks = Vec::new();
+        for f in [head, tick - 1, tick] {
+            scene.clear();
+            let cursor = p.judge.hold_cursor(&p.judge.holds()[0], f);
+            let hands = [HandPose::default(), aim(cursor)];
+            p.build_scene(f, f as f64 / RATE as f64, 0.0, &hands, &mut scene);
+            let cubes = &scene.lists[MeshId::Cube as usize];
+            let lock = cubes.iter().find(|c| c.scale[0] == SIGHT_LOCK_W).unwrap();
+            assert_eq!(lock.color[3], 0.6 * HOLD_REST);
+            locks.push(lock.pos);
+            let mut path = cubes.iter().filter(|c| c.scale[0] == 0.05 && c.scale[1] == 0.05 && c.color[..3] == p.view.hands[1]);
+            assert_eq!(path.clone().count(), 12);
+            assert!(path.all(|c| c.color[3] == HOLD_REST));
+        }
+        assert_ne!(locks[0], locks[2]);
     }
 
     #[test]
