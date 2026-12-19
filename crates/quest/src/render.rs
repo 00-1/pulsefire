@@ -23,6 +23,18 @@ use crate::terrain::Piece;
 pub const VIEW_COUNT: u32 = 2;
 pub const SAMPLES: vk::SampleCountFlags = vk::SampleCountFlags::TYPE_4;
 pub const MAX_INSTANCES: usize = 8192;
+
+/// Where each mesh's instances go in the buffer as (first, count), how many
+/// fit in all, and how many do not.
+fn fit(lens: [usize; MESH_COUNT]) -> ([(u32, u32); MESH_COUNT], usize, usize) {
+    let mut n = 0;
+    let offsets = lens.map(|len| {
+        let at = n;
+        n += len.min(MAX_INSTANCES - n);
+        (at as u32, (n - at) as u32)
+    });
+    (offsets, n, lens.iter().sum::<usize>() - n)
+}
 /// Fragment density map format (XR_FB_foveation_vulkan images are RG8).
 pub const FDM_FORMAT: vk::Format = vk::Format::R8G8_UNORM;
 
@@ -128,6 +140,8 @@ pub struct Renderer {
     pub last_instances: usize,
     /// Ride pieces left out of that frame: neither eye could see them.
     pub last_culled: usize,
+    /// Instances left out since start because the buffer was full.
+    pub dropped: u32,
     /// Draw the sky and glow passes (off: GPU cost comparison on Quest).
     pub soft: bool,
 }
@@ -223,6 +237,7 @@ impl Renderer {
             instances: Vec::with_capacity(frames_in_flight),
             last_instances: 0,
             last_culled: 0,
+            dropped: 0,
             soft: true,
         };
         r.render_pass = make_render_pass(device, color_format, depth_format, fdm)?;
@@ -418,13 +433,9 @@ impl Renderer {
         // Upload instances, grouped per mesh.
         let buf = &self.instances[slot];
         let dst = buf.ptr as *mut Instance;
-        let mut offsets = [(0u32, 0u32); MESH_COUNT];
-        let mut n = 0usize;
-        for (m, list) in scene.lists.iter().enumerate() {
-            let take = list.len().min(MAX_INSTANCES - n);
-            std::ptr::copy_nonoverlapping(list.as_ptr(), dst.add(n), take);
-            offsets[m] = (n as u32, take as u32);
-            n += take;
+        let (offsets, mut n, mut dropped) = fit(scene.lists.each_ref().map(|l| l.len()));
+        for (list, (at, take)) in scene.lists.iter().zip(offsets) {
+            std::ptr::copy_nonoverlapping(list.as_ptr(), dst.add(at as usize), take as usize);
         }
         // The ride's pieces follow the meshes.
         let mut extra = crate::ride_cull::EXTRA;
@@ -432,9 +443,12 @@ impl Renderer {
         self.last_culled = 0;
         if self.soft && !scene.ground.is_empty() {
             let stereo = crate::ride_cull::Stereo::new(view_proj);
-            for g in scene.ground.iter().take(MAX_INSTANCES - n) {
+            for g in &scene.ground {
                 let i = usize::from(g.piece);
-                if stereo.visible(&self.bounds, g)
+                let seen = stereo.visible(&self.bounds, g);
+                if seen && n == MAX_INSTANCES {
+                    dropped += 1;
+                } else if seen
                     && stereo.append(&mut self.ride_draws, &mut extra, n as u32, g, self.ground[i], self.blocks.get(i))
                 {
                     dst.add(n).write(g.inst);
@@ -445,6 +459,7 @@ impl Renderer {
             }
         }
         self.last_instances = n;
+        self.dropped = self.dropped.saturating_add(dropped as u32);
         debug_assert!(n as u64 * 64 <= buf.size);
 
         let clears = [
@@ -796,6 +811,20 @@ fn spirv(bytes: &[u8]) -> Vec<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn instances_past_the_cap_are_counted() {
+        let mut lens = [0; MESH_COUNT];
+        lens[0] = 10;
+        lens[2] = MAX_INSTANCES - 10;
+        let (at, n, dropped) = fit(lens);
+        assert_eq!((at[0], at[2], n, dropped), ((0, 10), (10, MAX_INSTANCES as u32 - 10), MAX_INSTANCES, 0));
+        // One cube too many, then a whole list with no room left.
+        lens[2] += 1;
+        lens[3] = 5;
+        let (at, n, dropped) = fit(lens);
+        assert_eq!((at[2], at[3], n, dropped), ((10, MAX_INSTANCES as u32 - 10), (MAX_INSTANCES as u32, 0), MAX_INSTANCES, 6));
+    }
 
     #[test]
     fn the_warm_up_draws_with_every_pipeline() {

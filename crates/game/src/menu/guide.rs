@@ -25,6 +25,7 @@ impl FrontEnd {
             return;
         }
         self.difficulty = self.usual_difficulty();
+        self.open_difficulty();
         if self.screen == Screen::Title && !players::in_use(&self.profile) && self.songs.iter().any(|s| s.tutorial) {
             self.screen = Screen::Welcome;
             self.anchor = true;
@@ -42,6 +43,13 @@ impl FrontEnd {
     fn usual_difficulty(&self) -> Difficulty {
         let plays = |d| self.profile.records.iter().filter(|(_, r)| r.difficulty == d).map(|(_, r)| u64::from(r.plays)).sum::<u64>();
         Difficulty::ALL.into_iter().filter(|&d| plays(d) > 0).max_by_key(|&d| plays(d)).unwrap_or(Difficulty::Easy)
+    }
+
+    /// Hard where the selected song's Expert is still locked.
+    pub(super) fn open_difficulty(&mut self) {
+        if !self.songs[self.song].tutorial {
+            self.browse_expert(|fe| progress::difficulty_unlocked(&fe.profile, &fe.songs[fe.song], Difficulty::Expert));
+        }
     }
 
     /// The calibration on screen is the guide's one step.
@@ -300,6 +308,35 @@ mod tests {
             d.fe.profile = Profile::parse(&format!("pulsefire-profile 1\n{bests}")).unwrap();
             d.fe.set_guided(true);
             assert_eq!(d.fe.difficulty, want, "{bests}");
+        }
+    }
+
+    #[test]
+    fn a_returning_player_can_start_the_first_song_offered() {
+        // Expert played most, on another song: Glasswork's may be locked.
+        let save = |more: &str| {
+            let mut p = Profile::parse(&format!("pulsefire-profile 1\nbest ember-relay hard 1 1 8000 B 0 0 1 2\nbest ember-relay expert 1 1 8000 B 0 0 5 2\n{more}")).unwrap();
+            p.tutorial_done = true;
+            p
+        };
+        for (more, want) in [("", Difficulty::Hard), ("best glasswork hard 1 1 8000 B 0 0 1 2\n", Difficulty::Expert)] {
+            let mut launch = Driver::new();
+            launch.fe.profile = save(more);
+            launch.fe.set_guided(true);
+            let mut slot = Driver::new();
+            let mut slots: [Profile; players::PLAYERS] = Default::default();
+            slots[1] = save(more);
+            slot.fe.set_players(0, slots);
+            slot.fe.set_guided(true);
+            slot.fe.switch_player(1, &mut Vec::new());
+            for (mut d, how) in [(launch, "launch"), (slot, "slot")] {
+                d.frame(MenuInput::default());
+                assert_eq!(d.fe.difficulty, want, "{how}");
+                d.click(Act::Play);
+                d.take();
+                d.click(Act::Start);
+                assert!(d.take().iter().any(|c| matches!(c, Command::StartSong { song: 1, difficulty, .. } if *difficulty == want)), "{how}");
+            }
         }
     }
 

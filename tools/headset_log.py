@@ -63,6 +63,7 @@ FORMATS = {
     "cb": "cb p99 {:.2} max {:.2}ms over {}",
     "fov": " | fov {}",
     "clamp": "edge clamp {}",
+    "cut": " | scene cut {}",
     "transition": "perf notification {:?}/{:?}: {:?} -> {:?}",
     "notif": "notif cpu {} gpu {}",
     "resize": "audio xruns {}: buffer {} -> {} frames (asked {}, grow {})",
@@ -397,6 +398,7 @@ def checks(log):
     for point, ms, at in h["lead"][-1:]:
         add("A4", "LOOK", f"PULL: a {point}% fire point is {ms} ms ahead of the runtime's (at {at}% or less)")
     never("clamp", "A4", "trigger times outside the sync interval", "LOOK")
+    never("cut", "A5", "the scene overflowed MAX_INSTANCES and lost parts", "FAIL")
     over = sum(r["over"] for r in log.runs)
     if any(r["callbacks"] for r in log.runs):
         add("A4", "FAIL" if over else "PASS", f"audio callbacks over budget while playing: {over:.0f}")
