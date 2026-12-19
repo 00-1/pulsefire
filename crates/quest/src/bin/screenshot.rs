@@ -717,6 +717,11 @@ fn expert_peaks(cam: &mut Camera, out: &Path) {
                 }).sum::<usize>();
             // Use the display step for deduplication even if audio stood still.
             instances.observe(n, step, &d.scene);
+            // The former peak had PERFECT across both cyan and amber.
+            // Keep this comparison even when fewer text tiles move the peak.
+            if id == "static-bloom" && step == 11_729 {
+                cam.capture(&d.scene, &out.join("grades-static-bloom.png"));
+            }
             let distinct = d.scene.lists.iter().zip(&unique)
                 .map(|(list, &count)| list.len() * count).sum::<usize>()
                 + d.scene.ground.iter().map(|g| terrain[usize::from(g.piece)][usize::from(g.behind)]).sum::<usize>();
