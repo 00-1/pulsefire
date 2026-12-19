@@ -743,6 +743,8 @@ pub struct App {
     away: bool,
     /// The first frame back supplies the new predicted display time.
     just_returned: bool,
+    /// The pause panel may first appear on a valid but untracked view.
+    pause_needs_pose: bool,
     /// Song select wants this song's preview once it is ready.
     want_preview: Option<usize>,
     /// Tutorial step 1 target while it waits to be shot (or its hit burst).
@@ -793,6 +795,7 @@ impl App {
             pending: None,
             away: false,
             just_returned: false,
+            pause_needs_pose: false,
             want_preview: None,
             start_target: None,
             recentre: false,
@@ -1072,6 +1075,7 @@ impl App {
             return;
         }
         self.fe.pause(&mut self.cmds);
+        self.pause_needs_pose = true;
         log::info!("run pause");
         if let Some(r) = self.run.as_ref().filter(|r| r.endless.is_some()) {
             self.fe.endless_paused(&r.play.score, &mut self.cmds);
@@ -1132,6 +1136,30 @@ impl App {
         }
     }
 
+    fn menu_frame(&mut self, input: &Input, accept_input: bool) {
+        // A brief dropout need not cause a suspend/foreground pair.
+        // Place a newly opened panel on the first usable view once,
+        // without moving the arena or following later head motion.
+        if !input.head_lost && std::mem::take(&mut self.pause_needs_pose) {
+            self.fe.reanchor();
+        }
+        let mut mi = MenuInput::default().with_hands(&input.hands);
+        if accept_input && !input.head_lost {
+            mi.trigger_held = input.held;
+            mi.stick = input.stick;
+            mi.confirm = input.confirm;
+            mi.confirm_held = input.confirm_held;
+            mi.back = input.back;
+            for s in input.shots {
+                mi.trigger_down[s.hand] = true;
+            }
+        }
+        let head = Vec3 { x: input.head[0], y: input.head[1], z: input.head[2] };
+        self.fe.set_music_beat(self.preview_beat(input));
+        self.menu_rotation = input.head_rot;
+        self.fe.update(input.t, head, input.yaw, &mi, &mut self.cmds);
+    }
+
     pub fn frame(&mut self, input: &Input, host: &mut dyn Host, scene: &mut Scene) {
         let input_screen = self.fe.screen();
         self.t = input.t;
@@ -1188,24 +1216,9 @@ impl App {
 
         // Menus.
         if self.fe.screen() != Screen::Playing {
-            // Menu can pause play or leave WATCH above. Draw the new
-            // panel and pointers now, but a concurrent shot or B/Y was
-            // made before the player could see its buttons.
-            let mut mi = MenuInput::default().with_hands(&input.hands);
-            if input_screen == self.fe.screen() && !input.head_lost {
-                mi.trigger_held = input.held;
-                mi.stick = input.stick;
-                mi.confirm = input.confirm;
-                mi.confirm_held = input.confirm_held;
-                mi.back = input.back;
-                for s in input.shots {
-                    mi.trigger_down[s.hand] = true;
-                }
-            }
-            let head = Vec3 { x: input.head[0], y: input.head[1], z: input.head[2] };
-            self.fe.set_music_beat(self.preview_beat(input));
-            self.menu_rotation = input.head_rot;
-            self.fe.update(input.t, head, input.yaw, &mi, &mut self.cmds);
+            // Menu can pause play or leave WATCH above. A concurrent
+            // shot or B/Y was made before the new buttons were visible.
+            self.menu_frame(input, input_screen == self.fe.screen());
         }
         self.run_commands(host, input.head);
 
@@ -1441,6 +1454,13 @@ impl App {
             if self.fe.screen() == Screen::Paused {
                 self.fe.set_hand_lost(Some(hand));
             }
+        }
+        // These interruptions happen after the normal menu update.
+        // Show the reason on the first paused frame instead of rendering
+        // the layout left over from song select or a previous pause.
+        if (stalled || gap_pause || hand_lost.is_some()) && self.fe.screen() == Screen::Paused {
+            self.menu_frame(input, false);
+            self.run_commands(host, input.head);
         }
         if watch_done {
             log::info!("run quit");
@@ -3481,8 +3501,22 @@ mod tests {
         rig.step(&[], None, false);
         assert!(rig.app.run.is_none() && !rig.app.take_recentre(), "asked once");
         rig.app.recentred();
+        // The host can lose tracking between creating the new space
+        // and locating the first view in it. Wait for a real origin.
+        let guessed = Input {
+            t: rig.t_ns as f64 / 1e9,
+            now_ns: rig.t_ns,
+            display_ns: rig.t_ns,
+            head: [0.4, 1.4, 0.2],
+            head_rot: math::QUAT_ID,
+            head_lost: true,
+            ..Default::default()
+        };
+        rig.app.frame(&guessed, &mut rig.host, &mut rig.scene);
+        assert!(rig.app.run.is_none(), "no arena on a guessed pose");
         rig.step(&[], None, false);
         let r = rig.app.run.as_ref().expect("started after the recentre");
+        assert_eq!(r.play.judge.arena.head, Vec3 { x: 0.0, y: 1.6, z: 0.0 });
         assert_eq!(r.play.judge.arena.lean, Some(Hand::Left));
         assert_eq!(rig.app.start_facing, StartFacing::Idle);
         rig.app.pause(&mut rig.host);
@@ -3686,6 +3720,38 @@ mod tests {
             assert_eq!(events, obstacle_audio::warnings(&r.prep, &r.play).collect::<Vec<_>>());
             assert!(alerts(&r.prep.events).is_empty());
         }
+    }
+
+    #[test]
+    fn a_pause_during_brief_loss_faces_the_first_tracked_pose_once() {
+        use pulsefire_game::Act;
+        let mut rig = Rig::new();
+        rig.press(Act::Play);
+        rig.press(Act::Start);
+        let arena = rig.app.running().unwrap().0.judge.arena.head;
+        let mut view = |k: i64, x, yaw, lost| {
+            let ns = rig.t_ns + k * 11_000_000i64;
+            let input = Input {
+                t: ns as f64 / 1e9,
+                now_ns: ns,
+                display_ns: ns,
+                head: [x, 1.6, 0.0],
+                head_rot: math::quat_axis_angle([0.0, 1.0, 0.0], yaw),
+                yaw,
+                head_lost: lost,
+                menu: k == 1,
+                ..Default::default()
+            };
+            rig.app.frame(&input, &mut rig.host, &mut rig.scene);
+            assert_eq!(rig.app.screen(), Screen::Paused);
+            assert_eq!(rig.app.running().unwrap().0.judge.arena.head, arena);
+            rig.app.fe.pose()
+        };
+        view(1, -0.15, 0.3, true);
+        view(2, -0.15, 0.3, true);
+        let back = view(3, 0.2, 0.0, false);
+        assert_eq!((back.centre.x, back.yaw), (0.2, 0.0));
+        assert_eq!(view(4, 0.1, 0.1, false), back, "keep the panel still");
     }
 
     #[test]
@@ -4195,7 +4261,12 @@ mod tests {
             rig.shoot_start_target();
             for _ in 0..120 {
                 rig.step(&[], None, false);
+                if rig.app.screen() == Screen::Paused {
+                    break;
+                }
             }
+            let message = if dominant == 0 { "LEFT LOST" } else { "RIGHT LOST" };
+            assert!(rig.app.fe.layout().labels.iter().any(|l| l.text == message), "first paused frame");
             let hand = if dominant == 0 { Hand::Left } else { Hand::Right };
             assert_eq!((rig.app.screen(), rig.app.fe.hand_lost()), (Screen::Paused, Some(hand)));
             rig.press(Act::Resume);
