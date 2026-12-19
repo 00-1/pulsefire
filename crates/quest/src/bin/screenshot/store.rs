@@ -240,7 +240,9 @@ pub fn pictures(cam: &mut Camera, out: &Path) {
     shoot(cam, &scene, size, &lens, &out.join("logo.png"), true);
 
     let all = std::env::var_os("STORE_ALL").is_some();
-    for spec in CATALOGUE.iter().filter(|s| s.sections.iter().any(|s| s.0 == Section::Drop)) {
+    let songs = pulsefire_game::catalogue::songs();
+    // The tutorial has no difficulties to choose from.
+    for spec in CATALOGUE.iter().filter(|s| songs.iter().any(|i| i.id == s.id && !i.tutorial)) {
         let pick = |boss| all || SHOTS.contains(&(spec.id, boss));
         if pick(false) || pick(true) {
             play_through(cam, out, spec.id, [pick(false), pick(true)]);
