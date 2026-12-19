@@ -18,6 +18,40 @@ pub(super) const SPARK: [f32; 3] = [0.55, 0.6, 0.72];
 /// A struck shield is felt between a stray (0.20) and a hit.
 pub(super) const CLANG_HAPTIC: (f32, u32) = (0.38, 14);
 
+/// How far a struck shield tips back, and the most that quick strikes on
+/// one shield add up to. It springs back as a grazed shell does.
+pub(super) const SWING_RAD: f32 = 0.32;
+const SWING_CAP_RAD: f32 = 0.5;
+/// Strikes kept at once: two hands at the busiest shielded run.
+pub(super) const MAX_CLANGS: usize = 8;
+
+/// A shot that struck target `target`'s shield at display time `t0`.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Clang {
+    pub target: usize,
+    pub t0: f64,
+}
+
+/// How far target `i`'s shield leans back at display time `t`.
+pub(super) fn swing(clangs: &[Clang], i: usize, t: f64) -> f32 {
+    let lean: f32 = clangs.iter().filter(|c| c.target == i).map(|c| SWING_RAD * spring_release((t - c.t0) as f32)).sum();
+    lean.clamp(-SWING_CAP_RAD, SWING_CAP_RAD)
+}
+
+/// The shield standing at `c`, facing `face`, tipped back `lean` radians
+/// about the foot of its slab: the top moves away from the player. Gives
+/// the new centre and orientation. Drawing and the strike test share it.
+pub(super) fn tipped(c: [f32; 3], face: Quat, size: f32, lean: f32) -> ([f32; 3], Quat) {
+    if lean == 0.0 {
+        return (c, face);
+    }
+    let half = enemies::SHIELD_BLOCKS[0].1[1] * 0.5 * size;
+    let q = math::quat_mul(face, math::quat_axis_angle([1.0, 0.0, 0.0], -lean));
+    let down = math::quat_rotate(face, [0.0, -half, 0.0]);
+    let up = math::quat_rotate(q, [0.0, half, 0.0]);
+    ([c[0] + down[0] + up[0], c[1] + down[1] + up[1], c[2] + down[2] + up[2]], q)
+}
+
 /// Centre of the shield on `side` of a target drawn at `p`, facing `face`.
 pub(super) fn centre(p: [f32; 3], face: Quat, size: f32, side: Hand) -> [f32; 3] {
     let x = if side == Hand::Left { -SHIELD_X } else { SHIELD_X };
@@ -58,10 +92,12 @@ fn struck(ray: Ray, c: [f32; 3], face: Quat, size: f32) -> Option<f32> {
 
 impl Play {
     /// Frontmost shield crossed by this press, at its corrected song frame.
-    fn shield_struck(&self, press: &Input, later: &[Outcome], t: f64) -> Option<([f32; 3], f32)> {
+    fn shield_struck(&self, press: &Input, later: &[Outcome], t: f64) -> Option<([f32; 3], f32, usize)> {
         // A graze queues a kick before judgement. Test the steel where it
         // was before this display frame's shots pushed the shell away.
+        // Strikes in this same frame have not tipped it yet either.
         let prior = &self.kicks[..self.kicks.partition_point(|k| k.t0 < t)];
+        let rocked = &self.clangs[..self.clangs.partition_point(|c| c.t0 < t)];
         let live = self.live_scale(t);
         let ray = press.ray;
         // The whole poll has already been judged. The other hand may
@@ -72,7 +108,7 @@ impl Play {
             let earliest = press.frame - self.judge.windows.good;
             visible.start = self.judge.targets()[..visible.start].partition_point(|tg| tg.frame < earliest);
         }
-        let (depth, size) = visible
+        let (depth, size, i) = visible
             .filter_map(|i| {
                 let tg = self.judge.targets()[i];
                 let Form::Guard { side } = tg.form else { return None };
@@ -82,21 +118,32 @@ impl Play {
                     return None;
                 }
                 let TargetView { pos, size, .. } = self.target_view(&tg, press.frame, live, || Self::kick_offset(prior, i, t))?;
-                let face = self.face_head(pos);
-                let c = centre(pos, face, size, side);
-                struck(ray, c, face, size).map(|depth| (depth, size))
+                let (c, face) = self.shield_pose(pos, size, side, rocked, i, t);
+                struck(ray, c, face, size).map(|depth| (depth, size, i))
             })
             .min_by(|a, b| a.0.total_cmp(&b.0))?;
         // Lift the ring slightly above the surface to avoid depth fighting.
-        Some((a(ray.origin + ray.dir * depth - ray.dir.norm() * (0.01 * size)), size))
+        Some((a(ray.origin + ray.dir * depth - ray.dir.norm() * (0.01 * size)), size, i))
+    }
+
+    /// Where target `i`'s shield stands, drawn at `pos`, with `clangs`
+    /// rocking it at display time `t`. Reduce motion keeps it still.
+    pub(super) fn shield_pose(&self, pos: [f32; 3], size: f32, side: Hand, clangs: &[Clang], i: usize, t: f64) -> ([f32; 3], Quat) {
+        let face = self.face_head(pos);
+        let lean = if self.view.reduce_motion { 0.0 } else { swing(clangs, i, t) };
+        tipped(centre(pos, face, size, side), face, size, lean)
     }
 
     /// The clink still plays on every stray, including a shield strike.
     pub(super) fn stray_feedback(&mut self, press: &Input, outcome: usize, t: f64, cues: &mut Vec<Cue>) {
         let pan = if press.hand == Hand::Left { -0.5 } else { 0.5 };
         cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Stray, pan, gain: 0.5, variant: 0 }));
-        let (amplitude, ms) = if let Some((pos, size)) = self.shield_struck(press, &self.outcomes[outcome + 1..], t) {
+        let (amplitude, ms) = if let Some((pos, size, target)) = self.shield_struck(press, &self.outcomes[outcome + 1..], t) {
             self.push_fx(Fx { kind: FxKind::Shock { radius: size * SPARK_SCALE, secs: SPARK_SECS }, pos, t0: t, colour: SPARK });
+            if self.clangs.len() >= MAX_CLANGS {
+                self.clangs.remove(0);
+            }
+            self.clangs.push(Clang { target, t0: t });
             CLANG_HAPTIC
         } else {
             (0.20, 8)
@@ -337,5 +384,71 @@ mod tests {
             struck(Ray { origin: v(HEAD), dir: v(at) + v(e) - v(HEAD) }, c, face, size)
         };
         assert!(past(0.9).is_some() && past(1.1).is_none());
+    }
+
+    #[test]
+    fn tipping_keeps_the_foot_and_leans_the_top_away_from_the_player() {
+        let p = guard("R");
+        let tg = p.judge.targets()[0];
+        let at = a(p.judge.position(&tg, tg.frame));
+        let size = p.judge.radius * tg.radius_scale;
+        let face = p.face_head(at);
+        let c = centre(at, face, size, Hand::Right);
+        assert_eq!(tipped(c, face, size, 0.0), (c, face));
+        let point = |(c, q): ([f32; 3], Quat), y: f32| v(c) + v(math::quat_rotate(q, [0.0, y * size, 0.0]));
+        let to_head = |x: Vec3| (x - v(HEAD)).len();
+        let still = (c, face);
+        let rocked = tipped(c, face, size, SWING_RAD);
+        assert!((point(rocked, -1.0) - point(still, -1.0)).len() < 1e-5, "the foot stays");
+        let back = to_head(point(rocked, 1.0)) - to_head(point(still, 1.0));
+        assert!(back > 0.5 * SWING_RAD * size, "the top leans away: {back}");
+    }
+
+    #[test]
+    fn a_struck_shield_rocks_back_and_settles() {
+        for calm in [false, true] {
+            let mut p = guard("R");
+            p.view.reduce_motion = calm;
+            let tg = p.judge.targets()[0];
+            let frame = tg.frame - p.judge.approach_frames() / 4;
+            let home = plate(&p, frame);
+            p.queue_shot(frame, Hand::Right, aim(HEAD, position(&home)), 10.0);
+            p.update(frame, 10.0, &mut Vec::new());
+            assert_eq!(p.clangs.len(), 1);
+            assert_eq!(p.clangs[0].target, 0);
+            let lean = |p: &Play, t: f64| {
+                let mut scene = Scene::default();
+                p.build_scene(frame, t, 0.0, &[HandPose::default(); 2], &mut scene);
+                let steel = scene.lists[MeshId::Cube as usize]
+                    .iter()
+                    .find(|g| g.color[3] == 0.55 && (g.scale[0] - 0.45 * g.scale[1]).abs() < 1e-5 && (g.scale[2] - 0.11 * g.scale[1]).abs() < 1e-5)
+                    .copied()
+                    .expect("drawn guard");
+                // The slab's up axis, against the upright one.
+                let up = v(math::quat_rotate(steel.rot, [0.0, 1.0, 0.0]));
+                up.dot(v(math::quat_rotate(home.rot, [0.0, 1.0, 0.0]))).clamp(-1.0, 1.0).acos()
+            };
+            let first = lean(&p, 10.0);
+            if calm {
+                assert!(first < 1e-4, "reduce motion keeps the shield still");
+            } else {
+                assert!((first - SWING_RAD).abs() < 0.02, "tips at once: {first}");
+            }
+            // The spring brings it home well before the strike is forgotten.
+            assert!(lean(&p, 10.0 + KICK_SECS - 0.01) < 0.03);
+            p.update(frame, 10.0 + KICK_SECS + 0.01, &mut Vec::new());
+            assert!(p.clangs.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_shot_past_the_shield_leaves_it_still() {
+        let mut p = guard("R");
+        shoot_at(&mut p, -SHIELD_X);
+        assert!(p.clangs.is_empty());
+        let mut p = guard("R");
+        shoot_at(&mut p, SHIELD_X);
+        assert_eq!(p.clangs.len(), 1);
+        assert!(swing(&p.clangs, 0, 10.0) > 0.0 && swing(&p.clangs, 1, 10.0) == 0.0);
     }
 }

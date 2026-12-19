@@ -582,6 +582,8 @@ pub struct Play {
     /// Display-clock seconds of the latest trigger edge per hand (recoil).
     last_shot: [f64; 2],
     kicks: Vec<Kick>,
+    /// Shields struck lately, rocking back (`deflect.rs`).
+    clangs: Vec<deflect::Clang>,
     fx: Vec<Fx>,
     /// Display-clock seconds of the latest combo milestone / combo break.
     combo_swell: f64,
@@ -666,6 +668,7 @@ impl Play {
             impact_frame: [i64::MIN; 2],
             last_shot: [f64::MIN; 2],
             kicks: Vec::with_capacity(MAX_KICKS),
+            clangs: Vec::with_capacity(deflect::MAX_CLANGS),
             fx: Vec::with_capacity(MAX_FX),
             combo_swell: f64::MIN,
             combo_ring: None,
@@ -1113,6 +1116,7 @@ impl Play {
         self.tracers.retain(|tr| t_now - tr.t0 < TRACER_SECS);
         self.particles.retain(|p| p.live(t_now));
         self.kicks.retain(|k| t_now - k.t0 < KICK_SECS);
+        self.clangs.retain(|c| t_now - c.t0 < KICK_SECS);
         self.fx.retain(|f| t_now - f.t0 < fx_secs(f.kind));
     }
 
@@ -1652,7 +1656,8 @@ impl Play {
                                 [p[0] + o[0], p[1] + o[1], p[2] + o[2]]
                             };
                             enemies::draw(scene, s, &Stance { pos: at(sign * GUARD_BODY, -0.5), ..st });
-                            enemies::shield(scene, &st, deflect::centre(p, st.face, size, side));
+                            let (steel, face) = self.shield_pose(p, size, side, &self.clangs, i, t);
+                            enemies::shield(scene, &Stance { face, ..st }, steel);
                             let spot = math::quat_mul(st.face, math::quat_axis_angle([0.0, 0.0, 1.0], std::f32::consts::FRAC_PI_4));
                             scene.push(MeshId::Cube, at(0.0, 0.3), [size * 0.62, size * 0.62, size * 0.3], spot, [c[0], c[1], c[2], (glow_k + 0.25).min(1.0)]);
                         }
