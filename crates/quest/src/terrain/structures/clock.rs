@@ -8,7 +8,7 @@
 //! All of it stands beyond [`FIELD_X`].
 
 use super::super::*;
-use super::{FIELD_SKY, SIDE_X, SIDE_Z};
+use super::{SIDE_X, SIDE_Z};
 
 /// Night Courier.
 const THEME: usize = super::city::THEME;
@@ -144,7 +144,7 @@ impl Faces {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use super::super::{side_of, Side};
+    use super::super::{side_of, Side, FIELD_SKY};
 
     fn only(drop: bool, piece: usize, side: f32) -> Faces {
         let mut f = Faces { drop, ..Faces::default() };
