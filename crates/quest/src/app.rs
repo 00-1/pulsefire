@@ -372,7 +372,7 @@ struct Running {
     prep: Arc<Prepared>,
     play: Play,
     gen: u32,
-    /// Last judgement poll (INPUT subtracted). Replays and holds use it.
+    /// Last judgement poll. Live uses INPUT, WATCH follows the ghost poses.
     last_frame: i64,
     /// Last music frame at the poll, without either calibration offset.
     presented: i64,
@@ -1244,7 +1244,12 @@ impl App {
             }
             if let (Some(anc), None, true) = (clock, r.paused_frame, self.fe.screen() == screen) {
                 let presented = anc.song_frame(input.now_ns);
-                let now = presented - input_off;
+                let display = drawn_frame(anc.song_frame(input.display_ns), visual_off);
+                // Recorded edges already have corrected song frames. Reveal
+                // them with the ghost hands and targets, independently of
+                // the viewer's trigger calibration. Play::watch keeps each
+                // edge's own timestamp and the recording's order.
+                let now = if r.watch.is_some() { display } else { presented - input_off };
                 let polls = pass::Polls { input, head, armed, input_off, visual_off };
                 if let Some(l) = &mut r.section {
                     // The deck wrapped back to the count-in: a fresh pass starts.
@@ -1276,7 +1281,6 @@ impl App {
                 if let Some(since) = r.gap.since.take() {
                     log::info!("audio anchor back after {:.0} ms, {} held edges", (input.t - since) * 1000.0, r.gap.shots.len());
                 }
-                let display = drawn_frame(anc.song_frame(input.display_ns), visual_off);
                 r.gap.last_drawn = Some(display);
                 r.gap.last_display_ns = input.display_ns;
                 if self.fe.audio_fault() == AudioFault::Lost {
@@ -2488,6 +2492,7 @@ mod tests {
     mod bosses;
     mod beats;
     mod timing;
+    mod watch_clock;
 
     #[test]
     fn tutorial_overlay_is_pulled_above_the_floor_keeping_its_angles() {
