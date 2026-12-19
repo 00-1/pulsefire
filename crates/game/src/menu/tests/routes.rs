@@ -181,3 +181,13 @@ fn damaged_guesses_do_not_claim_a_new_output_or_survive_calibration() {
         assert!(!fe.profile.to_text().lines().any(|l| l.starts_with("guess")), "{row}");
     }
 }
+
+#[test]
+fn guess_extensions_stay_with_the_output_that_wrote_them() {
+    let mut p = Profile::parse("pulsefire-profile 1\nguess 0 0 bt-data").unwrap();
+    p.route = Some(AudioRoute::Bluetooth);
+    p.route_offsets.push((AudioRoute::BuiltIn, 0, 0));
+    let mut fe = FrontEnd::new(p, songs());
+    fe.set_audio_route(Some(AudioRoute::Usb), &mut Vec::new());
+    assert!(!fe.profile.to_text().contains("bt-data"));
+}
