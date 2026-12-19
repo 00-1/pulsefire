@@ -122,7 +122,10 @@ pub const PIP_RADIUS_SCALE_EASY: f32 = 0.9;
 /// * 32: hold shots when a suspect stamp is revised within the same step,
 ///   and relearn the callback delay after a confirmed presentation shift.
 ///   Recorded song frames still judge as in rules 31.
-pub const RULES: u16 = 32;
+/// * 33: slugs to shoot or dodge between obstacles (`obstacle::slug`).
+///   Older runs meet only their walls and beams.
+pub const RULES: u16 = 33;
+pub(crate) const SLUG_RULES: u16 = 33;
 pub(crate) const DODGE_SYNC_RULES: u16 = 18;
 /// Newest rules a v1-v4 replay (no rules field) can have been recorded
 /// under: those formats predate rules 3.
@@ -233,7 +236,8 @@ pub enum Part {
     Tick(u16),
     /// A hold broke (released early or left the tube). Judgement is Miss.
     Break,
-    /// A wall or beam (`obstacle`): MineHit = hit, MinePassed = passed.
+    /// A wall, beam or slug (`obstacle`): MineHit = hit, MinePassed =
+    /// passed. A slug that was shot down names the hand.
     Obstacle,
 }
 
@@ -1021,6 +1025,14 @@ impl Judge {
                 },
             }
             return;
+        }
+        // Only a shot that met no target can bring down a slug. While the
+        // display is late, its answer belongs to the head samples.
+        if !self.waiting_for_head {
+            if let Some((o, pos)) = self.obstacles.shoot(s.frame, s.ray, self.arena.head, self.assist_scale(), self.rate) {
+                out.push(Outcome { note_id: None, judgement: Judgement::MinePassed, error: 0, hand: Some(s.hand), frame: s.frame, target_frame: o.frame, pos, part: Part::Obstacle });
+                return;
+            }
         }
         if let Some((_, i)) = mine {
             let t = self.targets[i];

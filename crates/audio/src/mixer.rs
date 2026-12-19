@@ -297,7 +297,7 @@ impl FrameEvent {
         let pan = match cue {
             ObstacleCue::Left => -0.6,
             ObstacleCue::Right => 0.6,
-            ObstacleCue::Duck => 0.0,
+            ObstacleCue::Duck | ObstacleCue::Slug => 0.0,
         };
         Self { frame, patch: Patch::Sfx(Sfx::Obstacle(cue)), freq: 0.0, vel: 0.9, gate: 0.0, pan, var: 0.0, layer: 0 }
     }
@@ -1341,7 +1341,7 @@ mod tests {
     #[test]
     fn obstacle_cues_point_to_the_opening_and_remain_distinct_in_mono() {
         use ObstacleCue::*;
-        for cue in [Left, Right, Duck] {
+        for cue in [Left, Right, Duck, Slug] {
             let mut m = Mixer::new(48_000, Arc::new(SfxQueue::new()));
             m.set_delay(0.75 * 60.0 / 174.0); // Shortest tail in the catalogue.
             m.load(Arc::from([FrameEvent::obstacle(0, cue)]), 0);
@@ -1352,7 +1352,7 @@ mod tests {
             let range = match cue {
                 Left => 8.0..12.0,
                 Right => 0.08..0.13,
-                Duck => 0.99..1.01,
+                Duck | Slug => 0.99..1.01,
             };
             assert!(range.contains(&ratio), "{cue:?} L/R energy ratio {ratio}");
             let mono: Vec<_> = out.chunks_exact(2).map(|f| (f[0] + f[1]) * 0.5).collect();
@@ -1362,6 +1362,11 @@ mod tests {
                 Left => assert!((12..=15).contains(&early) && late > early),
                 Right => assert!((26..=29).contains(&early) && late > early),
                 Duck => assert!(early > late * 3 / 2),
+                // Far below the chirps, all the way down.
+                Slug => {
+                    assert!(early < 12 && late < early, "{early} {late}");
+                    continue;
+                }
             }
             let level = |ms: usize| mono[(ms - 3) * 48..(ms + 3) * 48].iter().map(|s| s * s).sum::<f32>();
             let weaker = level(22).min(level(64));

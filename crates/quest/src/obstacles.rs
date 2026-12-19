@@ -13,6 +13,7 @@ use crate::math::QUAT_ID;
 use crate::mesh::MeshId;
 
 mod materials;
+pub(crate) mod slug;
 mod sightlines;
 use materials::Blocks;
 pub(crate) use sightlines::Sightlines;
@@ -125,6 +126,9 @@ pub(crate) fn edge_out(o: &Obstacle, head: Option<Vec3>) -> f32 {
 pub(crate) fn scene_from(scene: &mut Scene, view: &View, list: &[Obstacle], first: usize, frame: i64, rate: u32, arena: &Arena, head_at: Option<Vec3>, live: f32, kick: f32) {
     let head = [arena.head.x, arena.head.y, arena.head.z];
     for (i, o) in list.iter().enumerate().skip(first) {
+        if matches!(o.kind, Kind::Slug { .. }) {
+            continue; // `slug::scene`
+        }
         let d = o.distance(frame, rate);
         if d < FADE_M.1 || live <= 0.0 {
             continue;
@@ -195,6 +199,7 @@ pub(crate) fn scene_from(scene: &mut Scene, view: &View, list: &[Obstacle], firs
                 let slots = [0.0, -0.85, 0.85].map(|x| [head[0] + x, head[1] + bottom + 2.0 * BLOCK, head[2] - d]);
                 arrow(scene, slots, [0.0, -1.0], d, grow);
             }
+            Kind::Slug { .. } => {}
         }
     }
 }
@@ -205,6 +210,7 @@ pub fn pan(o: &Obstacle) -> f32 {
         Kind::WallLeft => -0.6,
         Kind::WallRight => 0.6,
         Kind::Beam => 0.0,
+        Kind::Slug { az, .. } => f32::from(az) / 40.0,
     }
 }
 
@@ -214,6 +220,7 @@ fn side(o: &Obstacle) -> (f32, f32) {
         Kind::WallLeft => (-0.6, 0.0),
         Kind::WallRight => (0.6, 0.0),
         Kind::Beam => (0.0, 0.45),
+        Kind::Slug { az, el } => (f32::from(az) / 45.0, f32::from(el) / 45.0),
     }
 }
 
@@ -441,6 +448,7 @@ mod tests {
                 Kind::WallRight => reach(&|i| -i.pos[0] + i.scale[0] / 2.0),
                 // Between the posts.
                 Kind::Beam => v.iter().filter(|i| i.pos[0].abs() < 1.1).map(|i| HEAD[1] - i.pos[1] + i.scale[1] / 2.0).fold(f32::MIN, f32::max),
+                Kind::Slug { .. } => unreachable!(),
             };
             assert!(open <= o.clear - EDGE_M + 1e-3 && open >= o.clear - EDGE_M - 0.01, "{kind:?}: {open}");
         }

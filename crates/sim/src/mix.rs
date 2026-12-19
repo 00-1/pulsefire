@@ -395,7 +395,7 @@ pub fn append(report: &mut String) -> Vec<String> {
     });
     // Measure the actual scheduled stereo signal. The band meter folds it
     // to mono, while the peak check still sees the louder ear.
-    let warnings = [("lean left", ObstacleCue::Left), ("lean right", ObstacleCue::Right), ("duck", ObstacleCue::Duck)];
+    let warnings = [("lean left", ObstacleCue::Left), ("lean right", ObstacleCue::Right), ("duck", ObstacleCue::Duck), ("slug", ObstacleCue::Slug)];
     let warnings = warnings.into_iter().map(|(name, cue)| {
         let event = FrameEvent::obstacle(0, cue);
         let mut mixer = Mixer::new(RATE, Arc::new(SfxQueue::new()));

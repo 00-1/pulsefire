@@ -76,6 +76,18 @@ Walls and beams ride in with the land and reach the player on a beat (`core/src/
 * **How many**: at least 32, 24, 16 or 12 beats apart from Easy to Expert. SETTINGS > COMFORT > OBSTACLES: OFF, LOW (double the minimum spacing, the default), FULL.
 * **Seated**: no beams, walls only, and a lean of 0.12 m. Calibration has none, the tutorial only in its DODGE lesson.
 
+### Volleys
+
+Between walls and beams, slow **slugs** are fired at the player (`core/src/obstacle/slug.rs`, drawn in `quest/src/obstacles/slug.rs`). They are obstacles too: worked out from the chart, not part of it, following OBSTACLES (OFF has none), and met again by a replay.
+
+* **Look**: a white core in a turning red shell with a short tail. It gathers for half a second 18 m out, then flies straight at the head and arrives on a beat. No ring: there is no beat to shoot it on.
+* **Shoot it** at any moment of the flight (0.5 m radius, doubled by ASSIST), with either hand, **or move the head** 0.16 m in any direction across its path (0.12 m seated), judged like a wall. Both give 100 × multiplier and no combo. A hit costs what a wall costs.
+* **A target in its window always takes the shot first**, then a slug, then a mine. Bringing one down is not a stray.
+* **Flight**: the fewest whole beats that last at least 2.2 s on Normal, 1.7 s on Hard and 1.4 s on Expert. None on Easy.
+* **Placed** near the middle of the space between two obstacles, at least a beat after the last has passed and four before the next. It stays 9° from every target, mine and hold in view during its flight, there is a moment with no target within 0.2 s to spend the shot, and it never arrives with a twin or the end of a hold. Where nothing fits, none comes.
+* **Sound**: a short low bark from its side as it is fired, a crunch when it is shot.
+* `judge::RULES` 33. Older replays meet only their walls and beams.
+
 **Shape rules as implemented** (2026-12-18, Claude worker 4; `pulsefire_core::judge`, CI-tested, not playtested):
 
 * "1/8" for hold ticks, release slack and burst steps means an **eighth note** (240 ticks at PPQ 480); bursts may also step in sixteenths (120 ticks).
