@@ -108,3 +108,46 @@ fn browsing_uses_the_last_choice_across_locks_and_the_tutorial() {
         }
     }
 }
+
+#[test]
+fn records_back_keeps_expert_but_selecting_a_chart_replaces_it() {
+    for choose in [false, true] {
+        let mut d = returning();
+        d.click(Act::Play);
+        d.click(Act::NextSong);
+        assert_eq!(d.fe.difficulty, Expert);
+        d.click(Act::PrevSong);
+        assert_eq!(d.fe.difficulty, Hard);
+        d.click(Act::Records);
+        // Explicit Hard and temporary Hard look identical until the next song.
+        d.click(if choose { Act::Record(1, Hard) } else { Act::Back });
+        d.click(Act::NextSong);
+        start(d, 2, if choose { Hard } else { Expert });
+    }
+}
+
+#[test]
+fn songs_after_a_lesson_rechecks_endless_expert() {
+    let mut d = lesson_after_endless();
+    d.fe.song_finished(run(0, Easy, Grade::B, 500, false), &mut Vec::new());
+    d.click(Act::ToSongSelect);
+    start(d, 1, Hard);
+}
+
+fn lesson_after_endless() -> Driver {
+    let mut d = returning();
+    d.click(Act::Tour);
+    d.click(Act::NextTour);
+    d.click(Act::Diff(Expert));
+    d.click(Act::Back);
+    d.click(Act::Tutorial);
+    d
+}
+
+#[test]
+fn quitting_a_lesson_rechecks_endless_expert() {
+    let mut d = lesson_after_endless();
+    d.fe.pause(&mut d.cmds);
+    d.click(Act::QuitSong);
+    start(d, 1, Hard);
+}

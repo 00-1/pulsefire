@@ -699,8 +699,13 @@ impl FrontEnd {
         let was = self.screen;
         let streaming = self.calibration_running() || self.verifying();
         self.screen = s;
-        if matches!(was, Screen::SongSelect | Screen::Tour) {
+        // BACK from RECORDS resumes browsing. Picking a chart clears the fallback in open_chart.
+        if was == Screen::Tour || (was == Screen::SongSelect && s != Screen::Records) {
             self.resume_expert = false;
+        }
+        // ENDLESS can leave Expert selected on a locked song, even via a lesson.
+        if s == Screen::SongSelect {
+            self.open_difficulty();
         }
         self.anchor = true;
         self.dirty = true;
@@ -1185,11 +1190,7 @@ impl FrontEnd {
 
     fn activate_quiet(&mut self, act: Act, cmds: &mut Vec<Command>) {
         match act {
-            Act::Play => {
-                // ENDLESS allows Expert with just one Hard clear anywhere.
-                self.open_difficulty();
-                self.go(Screen::SongSelect, cmds);
-            }
+            Act::Play | Act::ToSongSelect => self.go(Screen::SongSelect, cmds),
             Act::Posture(seated) => self.choose_posture(seated, cmds),
             Act::Tutorial | Act::TutorialOneHand => {
                 self.tour_run = None;
@@ -1324,7 +1325,6 @@ impl FrontEnd {
                 self.end_tour();
                 self.go(to, cmds);
             }
-            Act::ToSongSelect => self.go(Screen::SongSelect, cmds),
             Act::ApplyOffset => {
                 if let Some(hint) = self.result_offset().filter(|_| self.offset_advice == OffsetAdvice::Ready) {
                     let v = self.profile.settings.get(Key::InputOffset) + hint;
