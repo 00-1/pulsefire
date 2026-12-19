@@ -31,3 +31,9 @@ Both repositories are the owner's. Nothing was copied: the crates use `wgpu`, an
 - **Targets stay brightest.** Lights in the land are greyed and dimmer than a target. Nothing round or ringed.
 - **Comfort.** The player stands on a platform that never moves: a fixed thing in view. The land passes at a steady 3 m per beat. Reduce motion stops it.
 - **The beat is on the ground.** A row of blocks is lit every beat and a brighter one every bar (SETTINGS > BEAT LINES).
+
+## Glasswork
+
+The canyon’s glass spires and still water carry through to [four voxel rays](../crates/quest/src/enemies/glass_rays.rs). Look for the skate’s forked tail, the stingray’s dark mask and the manta’s open horns. The crowned ray wears armour and returns as the last drop’s boss.
+
+The manta sweeps its fins down on each beat. The crowned ray takes two beats per stroke and the giant takes four. The fins fold back into the distance on the way up, behind the timing ring and inside the hand marks. Reduce Motion holds them spread. Check the shapes in the stereo gallery’s `enemies.png`, `kinds-glasswork-mono.png` and `boss-glasswork-fight.png`.
