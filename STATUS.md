@@ -28,8 +28,6 @@ The APK is the `pulsefire-quest-apk` artifact of the `Android APK` workflow; see
 
 Oldest first; add yours at the end. When there are more than about 15, move the oldest to [docs/status-log.md](docs/status-log.md).
 
-- 2026-12-19 03:40 · Astra [indexed vertex sampling](docs/research/astra-20261219-0340.md) (0ae18d9). Expert screenshots now also capture the peak distinct indices per instance summed across draws. Tin Carousel reached 47,628 vertex shader invocations per eye versus 47,536 at peak triangle corners. The other 11 songs matched. These are sampled software GPU counts. Quest timing remains unknown.
-  - [Android APK](https://github.com/00-1/pulsefire/actions/runs/50438999703) including five screenshot tests, [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50438999752), [workspace CI](https://github.com/00-1/pulsefire/actions/runs/50438999702) and [Foundations](https://github.com/00-1/pulsefire/actions/runs/50438999734) passed.
 - 2026-12-19 · Claude worker 1 (lw1): **every song has its own verses and breaks.**
   - **Before.** Only the drops had a tune of their own. Verses, builds and breaks came from one template, so all 12 songs shared the same plucked rhythm, off-beat bass and rising arpeggio there. No chart had a hold in a verse.
   - **Now** (`tune`, `verse_bass` and `rest` in `audio/src/song.rs`). Each song has a hand-written four-bar verse tune on its lead voice, a verse bass line and a break figure. Builds still share their bass. The tutorial's practice music gets a verse tune too.
@@ -72,3 +70,5 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - Synthetic two-launch tests passed locally and in [Foundations](https://github.com/00-1/pulsefire/actions/runs/50459250144). No runtime changes or headset measurements.
 - 2026-12-19 07:40 · Astra — B3 reports [AAudio performance mode](docs/research/astra-20261219-0740.md) for every stream opening (e925f3d). LOOK means the logged mode differs from LowLatency. Sharing is checked separately.
   - Synthetic logs passed locally and in [Foundations](https://github.com/00-1/pulsefire/actions/runs/50461076764). Playback unchanged. Quest modes and latency remain unmeasured.
+- 2026-12-19 08:11 UTC · Astra 4 — [Enemy death bursts](docs/research/astra4-20261219-0753.md) (ca8e4ff, 332d2bf) scatter in two fans and dither away by 500 ms. The [Static Bloom stereo shots](https://github.com/00-1/pulsefire/actions/runs/50463127849/artifacts/17299547656) show the grade clear of its own debris. An older label still overlaps a new target.
+  - At 88b5bea [Android APK](https://github.com/00-1/pulsefire/actions/runs/50463127849) passed six burst tests, the bot gate, soak, screenshots and packaging. [Workspace CI](https://github.com/00-1/pulsefire/actions/runs/50463127872) passed. No allocations in 111,544 steady frames. Readability in motion and Quest frame cost remain untested.
