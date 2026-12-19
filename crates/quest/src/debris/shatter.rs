@@ -78,14 +78,15 @@ pub struct Burst {
 //   3  6  1
 const RIM: [(f32, f32, u32); 8] = [
     (-1.0, 1.0, 0), (1.0, -1.0, 1),
-    (1.0, 0.0, 4), (-1.0, 0.0, 5),
-    (1.0, 1.0, 2), (-1.0, -1.0, 3),
+    (-1.0, 0.0, 5), (1.0, 0.0, 4),
+    (-1.0, -1.0, 3), (1.0, 1.0, 2),
     (0.0, -1.0, 6), (0.0, 1.0, 7),
 ];
 
 /// Break a body into `count` voxels of its own grid, at most `cap` in `out`.
 pub fn shatter(out: &mut Vec<Voxel>, cap: usize, b: &Burst, t: f64) {
-    let pitch = b.radius * 0.55;
+    let pitch = b.radius * 0.5;
+    let mirror = if b.seed & 1 == 0 { 1.0 } else { -1.0 };
     let right = math::normalize(math::cross(b.along, [0.0, 1.0, 0.0]));
     let up = math::cross(right, b.along);
     for k in 0..b.count {
@@ -95,7 +96,6 @@ pub fn shatter(out: &mut Vec<Voxel>, cap: usize, b: &Burst, t: f64) {
         let layer = k / 8 % 3;
         let z = [0.0, -1.0, 1.0][layer as usize];
         let (x, y, rank) = RIM[(k % 8) as usize];
-        let x = if b.seed & 1 == 0 { x } else { -x };
         let order = if layer == 0 { rank } else { 7 - rank };
         let threshold = ((order * 3 + layer) as f32 + 0.5) / 24.0;
         let r = |salt: u32| hash01(b.seed.wrapping_mul(97).wrapping_add(k * 7919) ^ salt);
@@ -103,18 +103,18 @@ pub fn shatter(out: &mut Vec<Voxel>, cap: usize, b: &Burst, t: f64) {
         // Even the top and bottom cells peel off sideways. Small, hot
         // chips lead the two fans. Keep the upward kick below the grade.
         let hot = k % 3 == 0;
-        let side = if x != 0.0 { x } else if (b.seed ^ layer) & 1 == 0 { y } else { -y };
-        let kick = if hot { 4.0 } else { 2.0 };
+        let side = mirror * if x != 0.0 { x } else { y };
+        let (kick, size) = if hot { (4.0, 0.50) } else { (2.0, 0.75) };
         let across = side * (2.5 + b.force * (kick + 2.0 * r(0x11)));
-        let lift = (y * 1.8 + 3.0 * (r(0x55) - 0.5)).min(2.1);
+        let lift = (y * 1.8 + 3.0 * (r(0x55) - 0.5)).min(1.85);
         let away = 2.5 + 2.0 * r(0xAA);
         out.push(Voxel {
-            pos: [0, 1, 2].map(|i| b.pos[i] + pitch * (x * right[i] + y * up[i] + z * b.along[i])),
+            pos: [0, 1, 2].map(|i| b.pos[i] + pitch * (mirror * x * right[i] + y * up[i] + z * b.along[i])),
             vel: [0, 1, 2].map(|i| across * right[i] + lift * up[i] + away * b.along[i]),
             t0: t,
             secs: 0.3 + (MAX_SECS - 0.3) * threshold,
             threshold,
-            size: pitch * ((if hot { 0.50 } else { 0.75 }) + 0.2 * r(0x99)),
+            size: pitch * (size + 0.2 * r(0x99)),
             colour: if hot { b.hot } else { b.body },
         });
     }
@@ -165,16 +165,20 @@ mod tests {
                     let dir = spherical(az, el, 1.0, 0.0);
                     let right = dir.cross(v3(0.0, 1.0, 0.0)).norm();
                     let vec = |p: [f32; 3]| v3(p[0], p[1], p[2]);
-                    for (count, force) in [(24, 1.0), (16, 2.0 / 3.0), (8, 1.0 / 3.0), (12, 1.0), (4, 1.0 / 3.0)] {
+                    for (count, force) in [(24, 1.0), (16, 2.0 / 3.0), (8, 1.0 / 3.0), (12, 1.0), (8, 2.0 / 3.0), (4, 1.0 / 3.0)] {
                         // The largest body and smallest kick give the least clearance.
                         let radius = Difficulty::Easy.target_radius() * 0.85;
                         let b = Burst { along: [dir.x, dir.y, dir.z], radius, force, seed: col * 4 + row, ..hit(count) };
                         voxels.clear();
                         shatter(&mut voxels, 24, &b, 0.0);
                         let mut left = 0;
+                        let mut spark_balance = 0i32;
                         for v in &voxels {
                             let side = (vec(v.at(0.12)) - vec(b.pos)).dot(right);
                             left += u32::from(side < 0.0);
+                            if v.colour == b.hot {
+                                spark_balance += if side < 0.0 { -1 } else { 1 };
+                            }
                             // Include the cube's full projected half-width, even before shrink.
                             let half = 0.5 * v.size * (right.x.abs() + right.z.abs());
                             assert!(side.abs() - half > 0.1, "{az} {el} {count}: {side} ± {half}");
@@ -183,7 +187,45 @@ mod tests {
                             }
                         }
                         assert_eq!(left, count / 2, "both fans");
+                        assert!(spark_balance.abs() <= 1, "grade colour shared between fans");
                     }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn top_row_expert_burst_stays_below_the_grade() {
+        // Tightest gap, looking up and out to a corner. At this angle even
+        // the depth of a cube contributes to its apparent height.
+        let (az, el) = cell_angles(6.0, 4.0, false);
+        let dir = spherical(az, el, 1.0, 0.0);
+        let strike = dir * pulsefire_core::judge::Arena::default().strike;
+        let right = dir.cross(v3(0.0, 1.0, 0.0)).norm();
+        let radius = Difficulty::Expert.target_radius();
+        let mut s = Scene::default();
+        for seed in [0, 31, 88 * 31] {
+            let b = Burst {
+                pos: [strike.x, strike.y, strike.z],
+                along: [dir.x, dir.y, dir.z],
+                radius: radius * 0.85,
+                seed,
+                ..hit(24)
+            };
+            let mut v = Vec::new();
+            shatter(&mut v, 24, &b, 0.0);
+            for i in 0..40 {
+                let t = f64::from(i) * 0.01;
+                s.clear();
+                v.iter().for_each(|x| x.draw(t, &mut s));
+                // Play::fx_scene draws seven rows of tiles on a rising baseline.
+                // Plane from the head through the bottom edge of those tiles.
+                let k = t as f32 / 0.4;
+                let bottom = radius * 1.3 + 0.35 * k * (2.0 - k) - 3.5 * 0.036 * (1.0 - 0.85 * k * k);
+                let n = right.cross(strike + v3(0.0, bottom, 0.0));
+                for c in cubes(&s) {
+                    let half = 0.5 * c.scale[0] * (n.x.abs() + n.y.abs() + n.z.abs());
+                    assert!(v3(c.pos[0], c.pos[1], c.pos[2]).dot(n) + half < 0.0, "seed {seed} at {t}s");
                 }
             }
         }
