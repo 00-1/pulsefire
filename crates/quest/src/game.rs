@@ -996,7 +996,11 @@ impl Play {
         }
         self.replay.record(&self.pending);
         self.judge.update_inputs(&self.pending, now, &mut self.outcomes);
-        self.pending.clear();
+        // Judge::resolve emits one note, half or pip with a hand for
+        // every press, in batch order. Keep the rays until feedback has
+        // consumed them, even for two presses on the same song frame.
+        let mut batch = std::mem::take(&mut self.pending);
+        let mut presses = batch.iter().filter(|e| e.kind == InputKind::Press);
         let before_mult = self.score.multiplier();
         let mut milestone = None;
         for i in start..self.outcomes.len() {
@@ -1037,9 +1041,20 @@ impl Play {
                     cues.push(Cue::Haptic { hand, amplitude: 0.6, ms: 45 });
                 }
             }
+            if o.hand.is_some() && matches!(o.part, Part::Note | Part::TwinHalf | Part::Pip(_)) {
+                let press = presses.next().expect("one press per shot outcome");
+                debug_assert_eq!((press.frame, Some(press.hand)), (o.frame, o.hand));
+                if o.judgement == Judgement::Stray {
+                    self.stray_feedback(press, t, cues);
+                    continue;
+                }
+            }
             self.feedback(&o, t, cues);
             self.boss_feels(&o, t, cues);
         }
+        debug_assert!(presses.next().is_none());
+        batch.clear();
+        self.pending = batch;
         if self.finale.is_none() && self.progress_end.is_some() && !self.score.failed && self.judge.finished() {
             self.finale = Some(Finale::new(Finish::of(&self.score), t));
         }
@@ -1216,21 +1231,6 @@ impl Play {
                 cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::HoldTick, pan, gain: 0.5, variant: tuned }));
                 if let Some(h) = o.hand {
                     cues.push(Cue::Haptic { hand: h as usize, amplitude: 0.35, ms: 8 });
-                }
-                return;
-            }
-            // A shot that hit nothing: a dull clink and a weaker buzz than a
-            // hit. On a shield it also sparks and buzzes harder (`deflect`).
-            (_, Judgement::Stray) => {
-                let pan = match o.hand {
-                    Some(Hand::Left) => -0.5,
-                    Some(Hand::Right) => 0.5,
-                    None => pan,
-                };
-                cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Stray, pan, gain: 0.5, variant }));
-                let (amplitude, ms) = self.clang(o, t);
-                if let Some(h) = o.hand {
-                    cues.push(Cue::Haptic { hand: h as usize, amplitude, ms });
                 }
                 return;
             }
