@@ -722,6 +722,10 @@ pub struct App {
     aim_seen: Option<[f64; 2]>,
     /// Which controllers lie still, as on a desk.
     resting: resting::Resting,
+    /// The last head position that was a number. A run started on a frame
+    /// whose head is not one is placed here, so its arena centre, walls and
+    /// replay stay finite (`harness/glitched_head.rs`).
+    placed_head: [f32; 3],
     /// No panel yet after gameplay, WATCH or a timing test. Its first
     /// update sets the earliest display time for a new menu pull.
     panel_since_ns: Option<i64>,
@@ -788,6 +792,7 @@ impl App {
             just_returned: false,
             aim_seen: None,
             resting: Default::default(),
+            placed_head: [0.0, 1.6, 0.0],
             panel_since_ns: Some(i64::MIN),
             pause_needs_pose: false,
             want_preview: None,
@@ -1267,8 +1272,13 @@ impl App {
             self.fe.set_day(host.day());
         }
         // A deferred start must not place the arena on a guessed pose
-        // just because its worker finished during the dropout.
-        if !input.head_lost {
+        // just because its worker finished during the dropout, nor on one
+        // that is not a number.
+        let head_finite = input.head.iter().all(|c| c.is_finite());
+        if head_finite {
+            self.placed_head = input.head;
+        }
+        if !input.head_lost && head_finite {
             self.start_target_frame(input);
             self.start_when_ready(host, input.head);
             self.poll_replay_load(host, input.head);
@@ -1321,7 +1331,7 @@ impl App {
             // can expose new buttons after this poll was already taken.
             self.menu_frame(input, capture == self.input_capture());
         }
-        self.run_commands(host, input.head);
+        self.run_commands(host, self.placed_head);
 
         // Gameplay.
         let settings = self.fe.profile.settings.clone();
@@ -1371,7 +1381,7 @@ impl App {
             r.play.listener = game::Listener::new(input.head, input.head_rot);
             // A pose that is not a number is untracked: it would pass every
             // later wall and spoil the replay (`harness/glitched_head.rs`).
-            let finite = input.head.iter().chain(&input.head_rot).all(|c| c.is_finite());
+            let finite = head_finite && input.head_rot.iter().all(|c| c.is_finite());
             let head = HandPose { pos: input.head, rot: input.head_rot, valid: finite && !input.head_lost && input.head_rot.iter().any(|c| *c != 0.0) };
             let armed = if live { *r.gap.armed_ns.get_or_insert(input.now_ns) } else { i64::MAX };
             let shots = input.shots.iter().copied().filter(|s| s.mono_ns > armed);
@@ -1622,7 +1632,7 @@ impl App {
         // the layout left over from song select or a previous pause.
         if (stalled || gap_pause || hand_lost.is_some()) && self.fe.screen() == Screen::Paused {
             self.menu_frame(input, false);
-            self.run_commands(host, input.head);
+            self.run_commands(host, self.placed_head);
         }
         // A pause on this very frame goes first: the song starts after it.
         if warm && self.fe.screen() == Screen::Playing {
@@ -1630,7 +1640,7 @@ impl App {
                 log::info!("run quit");
                 self.cmds.push(start);
             }
-            self.run_commands(host, input.head);
+            self.run_commands(host, self.placed_head);
         }
         if watch_done {
             log::info!("run quit");
@@ -1638,7 +1648,7 @@ impl App {
             host.post(Request { events: None, start: 0, playing: false, loop_end: None, loop_fade: 0, delay_secs: None, music_trim: None });
             host.lowpass(20_000.0, 300.0);
             self.fe.replay_finished(&mut self.cmds);
-            self.run_commands(host, input.head);
+            self.run_commands(host, self.placed_head);
         }
         // A pause on this very frame (a lost controller) goes first: RESUME
         // replays the last beats and the drop clears again.
@@ -1657,14 +1667,14 @@ impl App {
                 let overdrive_beats = r.endless.as_ref().map_or(0, |e| (beat(score.overdrive.end) - beat(e.cut)).max(0));
                 self.endless_carry = Some(EndlessCarry { score, arena: Some(r.play.judge.arena), hand_loss: r.hand_loss, hand: r.hand, overdrive_beats });
             }
-            self.run_commands(host, input.head);
+            self.run_commands(host, self.placed_head);
         }
         if let Some(r) = self.run.take_if(|_| drop_failed) {
             log::info!("run quit");
             host.post(Request { events: None, start: 0, playing: false, loop_end: None, loop_fade: 0, delay_secs: None, music_trim: None });
             host.lowpass(20_000.0, 300.0);
             self.fe.endless_failed(&r.play.score, &mut self.cmds);
-            self.run_commands(host, input.head);
+            self.run_commands(host, self.placed_head);
         }
         if let Some(result) = finished {
             let r = self.run.take().expect("finished run");
@@ -1692,7 +1702,7 @@ impl App {
                 self.last_run = Some(LastRun { song: r.song, diff: r.diff, prep: r.prep, replay, auto: false, new_best });
             }
             self.fe.set_replay_available(self.last_run.is_some());
-            self.run_commands(host, input.head);
+            self.run_commands(host, self.placed_head);
         }
 
         // Calibration step 3: judged like a song, with both offsets applied.
@@ -1735,7 +1745,7 @@ impl App {
         if let Some(r) = verified {
             self.verify = None;
             self.fe.verify_finished(r, &mut self.cmds);
-            self.run_commands(host, input.head);
+            self.run_commands(host, self.placed_head);
         }
 
         let (bed, level) = self.soundscape();
