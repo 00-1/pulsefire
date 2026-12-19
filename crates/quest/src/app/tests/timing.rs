@@ -230,3 +230,36 @@ fn legacy_practice_claim_saves_once_without_awarding_a_best() {
     assert_eq!(saved.practice_best(id, diff, bar, bars), Some((10_000, true)));
     assert_eq!(saved.practice_best(id, diff, bar, bars + 1), None);
 }
+
+#[test]
+fn a_narrow_clear_releases_the_music_and_stops_the_heartbeat() {
+    let mut rig = Rig::new();
+    rig.press(Act::Play);
+    rig.press(Act::Start);
+    let r = rig.app.run.as_mut().unwrap();
+    r.play = Play::new(&moving_hold_chart(), RATE, [0.0, 1.6, 0.0]);
+    r.play.progress_end = Some(5 * i64::from(RATE));
+    r.play.set_no_fail(false);
+    r.play.score.health = 19.0;
+    let mut warned = false;
+    let mut tail = 0;
+    for _ in 0..1200 {
+        rig.host.cues.clear();
+        rig.step(&[], None, false);
+        let pulse = rig.host.cues.iter().any(|c| matches!(c, Cue::Haptic { ms: 30, .. }));
+        let play = &rig.app.run.as_ref().unwrap().play;
+        if play.finale.is_none() {
+            warned |= pulse && rig.host.lowpass < 18_000.0;
+        } else {
+            assert!(play.score.health < danger::CRITICAL);
+            assert_eq!(rig.host.lowpass, 20_000.0);
+            assert!(!pulse);
+            tail += 1;
+            if tail == 120 {
+                break;
+            }
+        }
+    }
+    assert!(warned);
+    assert_eq!(tail, 120);
+}

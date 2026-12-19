@@ -141,6 +141,12 @@ impl Danger {
         }
     }
 
+    /// Let the victory tail ring out even on a last sliver of life.
+    /// Only sweep once and leave the recovery chime to live play.
+    pub(crate) fn clear_song(&mut self) -> Option<f32> {
+        (std::mem::replace(&mut self.hz, OPEN_HZ) != OPEN_HZ).then_some(OPEN_HZ)
+    }
+
     /// The music filter was reset behind our back (a new audio stream).
     pub fn reopened(&mut self) {
         self.hz = OPEN_HZ;

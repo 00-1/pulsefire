@@ -1365,8 +1365,13 @@ impl App {
                 }
                 // Trigger calibration moves judgement only. The music cursor already
                 // suppresses beats heard before a pause, even inside the count-in.
-                let beat = r.danger.presented_beat(&r.prep, presented, self.rate);
-                if let Some(hz) = r.danger.update(&r.play.score, beat, input.t, r.play.milestone_key, &mut self.cues) {
+                let cutoff = if r.play.finale.is_some() {
+                    r.danger.clear_song()
+                } else {
+                    let beat = r.danger.presented_beat(&r.prep, presented, self.rate);
+                    r.danger.update(&r.play.score, beat, input.t, r.play.milestone_key, &mut self.cues)
+                };
+                if let Some(hz) = cutoff {
                     host.lowpass(hz, danger::SWEEP_MS);
                 }
                 if r.tutorial.is_none() && r.section.is_none() && r.endless.is_none() && r.watch.is_none()
