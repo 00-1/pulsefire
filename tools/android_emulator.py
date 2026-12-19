@@ -356,8 +356,10 @@ def main(apk, out):
 
         log.mark()
         # Only a hand that fired in the last 15 s pauses the run. The shots
-        # above are nearly that old by now.
-        shoot(headset, 1)
+        # above are nearly that old by now. Held for longer than the software
+        # GPU takes to draw a frame, or the press falls between two of them.
+        headset.press(f"{RIGHT}/trigger/value", 700)
+        time.sleep(0.3)
         headset.say("right off")
         log.wait(r"run pause", "controller lost: run paused")
         headset.say("right on")

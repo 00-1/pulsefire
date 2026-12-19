@@ -864,7 +864,8 @@ impl Play {
     /// Once the edge has a song frame, trace and judge it without repeating
     /// the click, haptic or muzzle flash.
     pub(crate) fn queue_shot(&mut self, frame: i64, hand: Hand, pose: HandPose, t: f64) {
-        if frame < self.regrip_until[hand as usize] {
+        // Without a tracked origin there is no ray to judge, draw or record.
+        if !pose.valid || frame < self.regrip_until[hand as usize] {
             return;
         }
         let ray = Ray { origin: v(pose.pos), dir: v(pose.forward()) };

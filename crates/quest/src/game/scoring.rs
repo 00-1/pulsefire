@@ -66,6 +66,27 @@ mod tests {
     }
 
     #[test]
+    fn a_shot_without_a_tracked_origin_is_felt_but_never_judged() {
+        let mut p = play("tap 960 1 R d2\ntap 1440 2 R d2\n");
+        hit(&mut p, 0, 0);
+        assert_eq!((p.score.perfect, p.score.combo), (1, 1));
+        // Between the two targets, where any ray would be a stray.
+        let frame = p.judge.targets()[1].frame - 12_000;
+        let t = frame as f64 / f64::from(RATE);
+        let mut cues = Vec::new();
+        p.shoot(frame, Hand::Right, HandPose { rot: math::QUAT_ID, ..HandPose::default() }, t, &mut cues);
+        assert!(cues.iter().any(|c| matches!(c, Cue::Haptic { hand: 1, .. })) && cues.iter().any(|c| matches!(c, Cue::Sfx(_))));
+        // The trigger stays down, then comes up.
+        for (at, held) in [(frame, true), (frame + 960, true), (frame + 1_920, false)] {
+            p.hold_input(at, at, [false, held], &[HandPose::default(); 2], [None; 2]);
+            p.update(at, t, &mut cues);
+        }
+        assert_eq!((p.score.stray, p.score.combo), (0, 1));
+        hit(&mut p, 1, 0);
+        assert_eq!((p.score.perfect, p.score.combo), (2, 2));
+    }
+
+    #[test]
     fn failed_watch_reports_the_same_prefix_even_when_one_poll_drains_the_song() {
         use pulsefire_core::{modifier::Modifier, replay::Replay};
         let notes = "tap 480 1 R b2\ntap 960 2 R d2\ntap 1440 3 R f2\ntap 1920 4 R b2";
