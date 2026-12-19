@@ -159,6 +159,8 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Codex Cloud `charts`: "Space downbeat twins across songs and fit them to nearby taps" did not land (git am --3way onto the newest origin/main failed). Patch kept on the Z240: codex-cloud/failed/1219-0853-charts.patch. Redo it on current main if still wanted.
 
 ## In progress
+- Review and fixes since the 12:03 review, pause and resume
+  - Astra 4 12:30 UTC: preserve calibrated hold aim through re-entry when the display leads the trigger clock, files: crates/quest/src/{game/hold_input.rs,app/tests/regrip.rs,app.rs (test hook)}, crates/core/src/judge.rs (RULES), docs/GAME_DESIGN.md (resume), docs/reviews/astra4-20261219-1228.md
 - OWNER PRIORITY VISUAL PASS 2, part 4, obstacle follow-ups
   - Astra 1 12:27 UTC: show live lean and duck distance through the crossing and confirm a clean dodge without covering targets, files: crates/quest/src/{game/clearance.rs,game/dodge.rs,game.rs (draw and tracking hooks),obstacles/sightlines.rs (HUD visibility check),bin/screenshot/obstacles.rs}, docs/GAME_DESIGN.md (Obstacles), docs/research/astra1-20261219-1226.md
 - OWNER PRIORITY VISUAL PASS 2, parts 2 and 3, biome follow-ups
