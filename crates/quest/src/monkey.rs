@@ -255,7 +255,7 @@ impl Monkey {
     fn aim_at(&mut self, h: usize, i: usize) {
         let fe = &self.d.app.fe;
         let Some(b) = fe.layout().buttons.get(i) else { return };
-        let w = fe.pose().to_world(pulsefire_game::ui::Vec3 { x: b.rect.x, y: b.rect.y, z: 0.0 });
+        let w = fe.pose().to_world(pulsefire_core::geom::Vec3 { x: b.rect.x, y: b.rect.y, z: 0.0 });
         let p = self.hand(h);
         self.d.aim[h] = [w.x - p[0], w.y - p[1], w.z - p[2]];
     }
