@@ -117,7 +117,22 @@ type Check = fn(&pulsefire_game::RunResult, &Run) -> bool;
 /// opens Expert) with the given bot and run modifier; returns the failures and the setlist's
 /// misses per difficulty.
 fn play_all(style: BotStyle, tag: &str, modifier: Modifier, check: Check) -> (Vec<String>, [Breakdown; 4]) {
+    // BOT_SONG=static-bloom plays one song, to look into a failure.
+    let only = std::env::var("BOT_SONG").ok();
+    let (failures, totals, _) = play(style, tag, modifier, false, |_, id| only.as_deref().map_or(true, |o| o == id), check);
+    (failures, totals)
+}
+
+/// `play_all` for the songs that `pick` (place in the setlist, id) names. With
+/// `sound` on the real mixer. Without it nothing is heard: the synth is most
+/// of a simulated frame's cost, and `a_silent_mixer_changes_no_verdict` shows
+/// that shots are judged the same. Also returns a line per chart on how it went.
+fn play(style: BotStyle, tag: &str, modifier: Modifier, sound: bool, pick: impl Fn(usize, &str) -> bool, check: Check) -> (Vec<String>, [Breakdown; 4], Vec<String>) {
     let mut d = Driver::new(open_profile());
+    if !sound {
+        d.silence();
+    }
+    let mut lines = Vec::new();
     // Per difficulty: charts, lowest accuracy, most misses (incl. mine hits)
     // and strays in one chart, broken holds.
     let mut spread = [(0usize, 10_000u32, 0u32, 0u32, 0usize); 4];
@@ -141,10 +156,9 @@ fn play_all(style: BotStyle, tag: &str, modifier: Modifier, check: Check) -> (Ve
 
     let mut failures = Vec::new();
     let mut charts = 0;
-    // BOT_SONG=static-bloom plays one song, to look into a failure.
-    let only = std::env::var("BOT_SONG").ok();
-    assert!(only.as_deref().map_or(true, |o| songs.iter().any(|s| s.1 == o)), "BOT_SONG={only:?} is not in {songs:?}");
-    for &(idx, id) in songs.iter().filter(|s| only.as_deref().map_or(true, |o| o == s.1)) {
+    let picked: Vec<_> = songs.iter().enumerate().filter(|(n, s)| pick(*n, s.1)).map(|(_, s)| *s).collect();
+    assert!(!picked.is_empty(), "no such song (BOT_SONG?) in {songs:?}");
+    for &(idx, id) in &picked {
         d.style = style.for_song(id);
         let mut guard = 0;
         while d.app.fe.selected_song() != idx {
@@ -212,6 +226,7 @@ fn play_all(style: BotStyle, tag: &str, modifier: Modifier, check: Check) -> (Ve
                 }
             };
             println!("{line}");
+            lines.push(line);
             // Past these the renderer drops effects, or a list reallocates on
             // the frame thread. Half the buffer is left for a worse player.
             if d.peak.0 > MAX_INSTANCES / 2 || d.peak.1 > 100 {
@@ -228,7 +243,7 @@ fn play_all(style: BotStyle, tag: &str, modifier: Modifier, check: Check) -> (Ve
         let (n, acc, miss, stray, breaks) = spread[diff as usize];
         println!("{tag} {diff:?}: {n} charts, lowest acc {}.{:02} %, most misses {miss}, most strays {stray}, broken holds {breaks}, setlist {}, bullseyes {:?}", acc / 100, acc % 100, totals[diff as usize], bullseyes[diff as usize]);
     }
-    (failures, totals)
+    (failures, totals, lines)
 }
 
 /// The fastest hold cursor on the strike shell (m/s) and how far behind it
@@ -252,12 +267,42 @@ fn fastest_hold(j: &pulsefire_core::judge::Judge) -> String {
     }
 }
 
+/// Same frames, verdicts, timing and drawn instances with and without sound,
+/// for a player whose errors reach every grade.
+#[test]
+fn a_silent_mixer_changes_no_verdict() {
+    let style = BotStyle { jitter_ms: 30.0, jitter_max_ms: 90.0, aim_deg: 1.5, ..BotStyle::human(0x51_1e) };
+    let run = |sound| play(style, "sound check", Modifier::None, sound, |_, id| id == "parallax-engine", |_, _| true).2;
+    let (sounding, silent) = std::thread::scope(|s| {
+        let sounding = s.spawn(|| run(true));
+        let silent = run(false);
+        (sounding.join().unwrap(), silent)
+    });
+    assert_eq!(sounding.len(), 4);
+    assert_eq!(sounding, silent);
+}
+
+/// On the real mixer. One player per thread, each with its share of the songs.
 #[test]
 fn perfect_bot_gets_a_perfect_run_on_every_chart() {
-    let (failures, _) = play_all(BotStyle::default(), "perfect", Modifier::None, |r, run| {
-        // Every song is long enough to fill a charge and spend it.
-        run.overdrives > 0 && r.counts[0] > 0 && r.counts[1..].iter().all(|&c| c == 0) && r.full_combo && r.acc_bp == 10_000 && r.bullseyes.0 == r.bullseyes.1
+    const PLAYERS: usize = 4;
+    let only = std::env::var("BOT_SONG").ok();
+    let share = |k: usize| {
+        let mine = |n: usize, id: &str| only.as_deref().map_or(n % PLAYERS == k, |o| o == id);
+        play(BotStyle::default(), "perfect", Modifier::None, true, mine, |r, run| {
+            // Every song is long enough to fill a charge and spend it.
+            run.overdrives > 0 && r.counts[0] > 0 && r.counts[1..].iter().all(|&c| c == 0) && r.full_combo && r.acc_bp == 10_000 && r.bullseyes.0 == r.bullseyes.1
+        })
+    };
+    let players = if only.is_some() { 1 } else { PLAYERS };
+    let parts: Vec<_> = std::thread::scope(|s| {
+        let parts: Vec<_> = (0..players).map(|k| { let share = &share; s.spawn(move || share(k)) }).collect();
+        parts.into_iter().map(|p| p.join().unwrap()).collect()
     });
+    let charts: usize = parts.iter().map(|p| p.2.len()).sum();
+    let songs = pulsefire_game::catalogue::songs().iter().filter(|s| !s.tutorial).count();
+    assert!(only.is_some() || charts == 4 * songs, "{charts} charts played of {songs} songs");
+    let failures: Vec<String> = parts.into_iter().flat_map(|p| p.0).collect();
     assert!(failures.is_empty(), "imperfect runs:\n{}", failures.join("\n"));
 }
 

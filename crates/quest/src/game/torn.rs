@@ -66,6 +66,15 @@ pub(super) fn torn_scene(torn: &[Torn], t: f64, scene: &mut Scene) {
     }
 }
 
+/// Where a guard's owner is drawn: leaning out from behind its shield, as
+/// `build_scene` places it. Any other creature stands on its point `p`.
+fn guard_body(form: Form, p: [f32; 3], face: Quat, size: f32) -> [f32; 3] {
+    let Form::Guard { side } = form else { return p };
+    let sign = if side == Hand::Left { -1.0 } else { 1.0 };
+    let o = math::quat_rotate(face, [sign * GUARD_BODY * size, 0.0, -0.5 * size]);
+    [p[0] + o[0], p[1] + o[1], p[2] + o[2]]
+}
+
 /// Velocity of a limb on `side` of a creature facing `face`, seen along `along`.
 fn throw(face: Quat, side: f32, along: [f32; 3]) -> [f32; 3] {
     let out = math::quat_rotate(face, [side * OUT, 0.0, 0.0]);
@@ -88,10 +97,11 @@ impl Play {
     }
 
     /// The last hit on `tg` broke it: the limbs it was drawn with come off.
-    /// Plates still to shed, a guard behind its shield, mites and Reduce
-    /// Motion keep theirs (they have none, or the body stays).
+    /// A beaten guard's owner sheds them from where it leaned out from
+    /// behind its shield, as the shield topples. Plates still to shed, mites and
+    /// Reduce Motion keep theirs (they have none, or the body stays).
     pub(super) fn tear_limbs(&mut self, o: &Outcome, tg: &Target, hold: f32, t: f64) {
-        if self.view.reduce_motion || matches!(tg.role, Role::Pip(_)) || !matches!(tg.form, Form::Plain | Form::Splitter | Form::Armour { left: 0 }) {
+        if self.view.reduce_motion || matches!(tg.role, Role::Pip(_)) || !matches!(tg.form, Form::Plain | Form::Splitter | Form::Armour { left: 0 } | Form::Guard { .. }) {
             return;
         }
         let targets = self.judge.targets();
@@ -102,9 +112,10 @@ impl Play {
         let Some(TargetView { pos, size, to_hit, vis, .. }) = self.target_view(tg, o.frame, live, || Self::kick_offset(&self.kicks, i, t)) else { return };
         let s = self.species(tg);
         let body = kind_colour(tg.kind, &self.view.hands);
+        let face = self.face_head(pos);
         let st = Stance {
-            pos,
-            face: self.face_head(pos),
+            pos: guard_body(tg.form, pos, face, size),
+            face,
             size,
             body: scale3(body, self.view.brightness),
             trim: scale3(enemies::trim(self.view.theme, s, body, &self.view.hands), self.view.brightness),
@@ -112,7 +123,7 @@ impl Play {
             beat: Some(self.tempo.beat_at_seconds(o.frame as f64 / f64::from(self.rate))),
             id: tg.id,
         };
-        let along = self.away(pos);
+        let along = self.away(st.pos);
         for l in enemies::limbs(s, &st, Some(to_hit)).into_iter().flatten() {
             if self.torn.len() >= MAX_TORN {
                 self.torn.remove(0);
@@ -195,6 +206,58 @@ mod tests {
         }
         // The two of a pair twirl opposite ways.
         assert!(p.torn[0].spin * p.torn[1].spin < 0.0);
+    }
+
+    #[test]
+    fn a_beaten_guards_owner_sheds_its_limbs_from_behind_its_shield() {
+        let guard = |theme: u8, cell: &str, shield: &str| {
+            let src = format!("pulsefire-chart 1\nsong t\nseed 0x1\ndifficulty normal\nppq 480\ntempo 0 120.0\nguard 960 1 any {cell} shield={shield}\n");
+            let mut p = Play::new(&Chart::parse(&src).unwrap(), RATE, HEAD);
+            p.view.theme = theme;
+            p
+        };
+        let drawn = |p: &Play| {
+            let frame = p.judge.targets()[0].frame;
+            let mut s = Scene::default();
+            p.build_scene(frame, 2.0, p.tempo.beat_at_seconds(frame as f64 / f64::from(RATE)), &[HandPose::default(); 2], &mut s);
+            limb_instances(&s)
+        };
+        let theme = (0..13u8).find(|&th| !drawn(&guard(th, "f2", "R")).is_empty()).expect("a biome whose guard has limbs");
+        for (cell, shield) in [("f2", "R"), ("f2", "L"), ("b2", "L"), ("c3", "R")] {
+            let mut p = guard(theme, cell, shield);
+            let before = drawn(&p);
+            let tg = p.judge.targets()[0];
+            let spot = a(p.judge.position(&tg, tg.frame));
+            shoot(&mut p, 2.0);
+            assert_eq!((p.score.perfect, p.topples.len()), (1, 1), "{cell} {shield}: beaten, its shield falls");
+            assert_eq!(p.torn.len(), before.len(), "{cell} {shield}: every limb comes off");
+            // Each starts where it was drawn, on the owner leaning out from
+            // behind its shield: to the shield's side of the weak spot, and
+            // further from the player.
+            let right = math::quat_rotate(p.face_head(spot), [1.0, 0.0, 0.0]);
+            let side = if shield == "R" { 1.0 } else { -1.0 };
+            let along = p.away(spot);
+            let mut mid = [0.0f32; 3];
+            for (l, d) in p.torn.iter().zip(&before) {
+                let now = l.at(2.0).expect("there at the hit");
+                assert!((0..3).all(|k| (now.pos[k] - d.pos[k]).abs() < KICK_M + 0.02), "{cell} {shield}: {:?} {:?}", now.pos, d.pos);
+                (0..3).for_each(|k| mid[k] += (now.pos[k] - spot[k]) / p.torn.len() as f32);
+                // And never comes at the player.
+                let far = |t: f64| dot3([0, 1, 2].map(|k| l.at(t).unwrap().pos[k] - HEAD[k]), l.along);
+                assert!(far(2.3) >= far(2.0) - 1e-4, "{cell} {shield}");
+            }
+            assert!(dot3(mid, right) * side > 0.0, "{cell} {shield}: on the shield's side, {mid:?}");
+            assert!(dot3(mid, along) > 0.0, "{cell} {shield}: behind the weak spot, {mid:?}");
+        }
+        // A miss leaves the owner to flee whole; Reduce Motion tears nothing.
+        let mut miss = guard(theme, "f2", "R");
+        let tg = miss.judge.targets()[0];
+        miss.update(tg.frame + miss.judge.windows.good + miss.judge.windows.late_grace + 1, 2.0, &mut Vec::new());
+        assert_eq!((miss.score.miss, miss.torn.len()), (1, 0));
+        let mut calm = guard(theme, "f2", "R");
+        calm.view.reduce_motion = true;
+        shoot(&mut calm, 2.0);
+        assert!(calm.torn.is_empty());
     }
 
     #[test]

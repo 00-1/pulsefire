@@ -4,7 +4,7 @@
 use crate::aim::AimPlot;
 use pulsefire_core::modifier::Modifier;
 use pulsefire_core::rating::rate;
-use crate::profile::{Key, Profile, Record, ARENAS, ARENA_MISSIONS, ARENA_PURE, BLASTERS, SHELLS, SHELL_ENDLESS, SHELL_ENDLESS_DROPS, SHELL_MISSIONS, TRACER_COLOURS, TRACER_MEDAL, TRACER_MEDAL_COUNT, TRACER_STREAK, TRACER_STREAK_DAYS, TRACER_TOUR};
+use crate::profile::{Key, Profile, Record, ARENAS, ARENA_MISSIONS, ARENA_PURE, BLASTERS, SHELLS, SHELL_ENDLESS, SHELL_ENDLESS_DROPS, SHELL_MISSIONS, TRACER_COLOURS, TRACER_MEDAL, TRACER_MEDAL_COUNT, TRACER_STREAKS, TRACER_TOUR};
 use pulsefire_core::chart::{Chart, Difficulty, NoteKind, Shape};
 use pulsefire_core::score::{Grade, ScoreState};
 
@@ -232,8 +232,8 @@ pub fn tracer_unlocked(p: &Profile, i: usize) -> bool {
     if i == TRACER_TOUR {
         return p.tour_cleared();
     }
-    if i == TRACER_STREAK {
-        return p.daily.as_ref().is_some_and(|d| d.best >= TRACER_STREAK_DAYS);
+    if let Some(&(_, days)) = TRACER_STREAKS.iter().find(|s| s.0 == i) {
+        return p.daily.as_ref().is_some_and(|d| d.best >= days);
     }
     TRACER_COLOURS.get(i).is_some_and(|t| p.total_stars() >= t.2)
 }

@@ -19,15 +19,22 @@ pub struct Anchor {
 
 impl Anchor {
     /// Song frame presented at monotonic time `event_ns` (rounded down).
+    /// Past either end of `i64` it saturates: a garbage stamp maps to the
+    /// far past or future, never wraps round to the other side.
     pub fn song_frame(&self, event_ns: i64) -> i64 {
-        song_frame(self.frame, self.ns, event_ns, self.rate, self.origin) as i64
+        saturate(song_frame(self.frame, self.ns, event_ns, self.rate, self.origin))
     }
 
-    /// First integer monotonic ns in frame `f`. Ceiling inverts the forward floor.
+    /// First integer monotonic ns in frame `f`. Ceiling inverts the forward
+    /// floor. Saturates like [`Self::song_frame`].
     pub fn ns_for_song_frame(&self, f: i64) -> i64 {
         let stream = i128::from(f) + i128::from(self.origin) - i128::from(self.frame);
-        (i128::from(self.ns) - (-stream * 1_000_000_000).div_euclid(i128::from(self.rate))) as i64
+        saturate(i128::from(self.ns) - (-stream * 1_000_000_000).div_euclid(i128::from(self.rate)))
     }
+}
+
+fn saturate(v: i128) -> i64 {
+    v.clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64
 }
 
 pub fn song_frame(anchor_frame: i64, anchor_ns: i64, event_ns: i64, rate: u32, origin: i64) -> i128 {
@@ -67,10 +74,11 @@ impl AnchorMonitor {
                 AnchorUpdate::Discontinuity { residual: 0 }
             }
             Some(prev) => {
-                let predicted = song_frame(prev.frame, prev.ns, a.ns, prev.rate, 0) as i64;
-                let residual = a.frame - predicted;
-                self.max_residual = self.max_residual.max(residual.abs());
-                if residual.abs() > tolerance {
+                // A garbage frame or time can be any distance away.
+                let predicted = song_frame(prev.frame, prev.ns, a.ns, prev.rate, 0);
+                let residual = saturate(i128::from(a.frame) - predicted);
+                self.max_residual = self.max_residual.max(residual.saturating_abs());
+                if residual.saturating_abs() > tolerance {
                     AnchorUpdate::Discontinuity { residual }
                 } else {
                     AnchorUpdate::Ok { residual }
@@ -224,7 +232,7 @@ impl Default for ClockFilter {
 
 impl ClockFilter {
     fn predict_ns(&self, frame: i64) -> f64 {
-        let df = (frame - self.base_frame) as f64;
+        let df = (i128::from(frame) - i128::from(self.base_frame)) as f64;
         self.base_ns as f64 + self.corr_ns + df * 1e9 / f64::from(self.rate)
     }
 
@@ -345,7 +353,7 @@ impl ClockFilter {
         self.seeded.then(|| Anchor {
             epoch: self.epoch,
             frame: self.base_frame,
-            ns: self.base_ns + self.corr_ns.round() as i64,
+            ns: self.base_ns.saturating_add(self.corr_ns.round() as i64),
             origin,
             rate: self.rate,
         })

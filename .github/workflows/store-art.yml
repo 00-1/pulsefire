@@ -3,6 +3,7 @@ name: Store art
 # its own sources change, or by hand, also to draw every song to choose from.
 on:
   push:
+    branches-ignore: ['try/**'] # tools/try.sh's
     paths: [crates/quest/src/bin/screenshot/store.rs, crates/quest/src/title.rs, tools/store_art.py, tools/make_icon.py, .github/workflows/store-art.yml]
   workflow_dispatch:
     inputs:
@@ -20,7 +21,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-        with: { workspaces: crates/quest }
+        with: { workspaces: crates/quest, save-if: "${{ github.ref == 'refs/heads/main' }}" }
       - run: sudo apt-get update -q && sudo apt-get install -y -q mesa-vulkan-drivers libvulkan1 glslc python3-pip && pip install --break-system-packages -q pillow
       - name: Draw
         working-directory: crates/quest

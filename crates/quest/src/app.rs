@@ -20,6 +20,7 @@ use metronome::{PREVIEW_CLICK_VEL, even};
 mod pass;
 mod play_space;
 mod replay_load;
+mod resting;
 mod rewards;
 pub use play_space::{PlaySpace, yaw_of};
 use replay_load::Refused;
@@ -206,6 +207,10 @@ fn lesson_modifier(t: &Tutorial, m: Modifier) -> Modifier {
 fn lesson(t: &Tutorial, start_bar: u64, rate: u32, arena: Arena) -> Play {
     let mut play = Play::with_arena(&t.chart(start_bar), rate, arena);
     play.set_obstacles(t.obstacles(start_bar, rate, arena.seated));
+    if t.starts_charged() {
+        // The OVERDRIVE lesson: the blocks beat and the letter floats from the start.
+        play.score.charge = pulsefire_core::score::CHARGE_NOTES;
+    }
     play
 }
 
@@ -555,6 +560,8 @@ struct EndlessCarry {
     hand_loss: HandLoss,
     /// 1 HAND stays with the hand that started it.
     hand: Hand,
+    /// Beats of Overdrive the drop ended before. The next one pays them out.
+    overdrive_beats: i64,
 }
 
 /// Missing audio anchors during a live run. Trigger edges carry their own
@@ -671,6 +678,10 @@ pub struct App {
     rate: u32,
     run: Option<Running>,
     endless_carry: Option<EndlessCarry>,
+    /// The song and difficulty that last had lessons before them. Until
+    /// another chart starts they ask for none again (also after RESTART), so
+    /// one left for later (OVERDRIVE) waits for another song.
+    warmed_up: Option<(usize, Difficulty)>,
     /// The host holds back a recentre until no run is on.
     recentre_waits: bool,
     last_run: Option<LastRun>,
@@ -710,6 +721,8 @@ pub struct App {
     just_returned: bool,
     /// Last active tracking, with startup grace and confirmed losses cleared.
     aim_seen: Option<[f64; 2]>,
+    /// Which controllers lie still, as on a desk.
+    resting: resting::Resting,
     /// No panel yet after gameplay, WATCH or a timing test. Its first
     /// update sets the earliest display time for a new menu pull.
     panel_since_ns: Option<i64>,
@@ -750,6 +763,7 @@ impl App {
             rate,
             run: None,
             endless_carry: None,
+            warmed_up: None,
             recentre_waits: false,
             last_run: None,
             haptic_sync: Default::default(),
@@ -774,6 +788,7 @@ impl App {
             away: false,
             just_returned: false,
             aim_seen: None,
+            resting: Default::default(),
             panel_since_ns: Some(i64::MIN),
             pause_needs_pose: false,
             want_preview: None,
@@ -828,6 +843,7 @@ impl App {
     /// Host: the play space moved (recentre, or a runtime recentre event).
     /// Menus re-place in front of the head; a waiting step 1 target too.
     pub fn recentred(&mut self) {
+        self.resting.moved_space();
         if matches!(self.start_facing, StartFacing::Asked(_)) {
             self.start_facing = StartFacing::Done;
         }
@@ -1133,14 +1149,17 @@ impl App {
     }
 
     /// START and AUTO use the same chart hand and Easy lane bias.
-    /// Only a solo chart follows the remaining controller.
+    /// Only a solo chart follows the controller that is there and held.
     fn run_hand(&self, modifier: Modifier) -> Hand {
         let hand = self.fe.profile.settings.dominant_hand();
         if modifier != Modifier::OneHand {
             return hand;
         }
         let other = if hand == Hand::Left { Hand::Right } else { Hand::Left };
-        let away = |h: Hand| self.aim_seen.map_or(0.0, |seen| self.t - seen[h as usize]);
+        let away = |h: Hand| {
+            let unseen = self.aim_seen.map_or(0.0, |seen| self.t - seen[h as usize]);
+            unseen.max(self.resting.secs(h as usize, self.t))
+        };
         if away(hand) > HAND_AWAY_SECS && away(other) < HAND_AWAY_SECS / 2.0 {
             other
         } else {
@@ -1235,6 +1254,7 @@ impl App {
                 seen[h] = input.t;
             }
         }
+        self.resting.track(input.t, &input.hands, input.aim_tracked);
         if std::mem::take(&mut self.just_returned) {
             // The runtime may have skipped every frame while suspended.
             if let Some(end) = self.run.as_mut().and_then(|r| r.end_t.as_mut()) {
@@ -1631,7 +1651,10 @@ impl App {
                     self.cues.push(Cue::Haptic { hand, amplitude: 0.5, ms: 40 });
                 }
                 self.fe.endless_cleared(&score, &mut self.cmds);
-                self.endless_carry = Some(EndlessCarry { score, arena: Some(r.play.judge.arena), hand_loss: r.hand_loss, hand: r.hand });
+                // Both ends are on beats. The tail beat has no targets.
+                let beat = |frame| r.prep.beat_index(frame, self.rate);
+                let overdrive_beats = r.endless.as_ref().map_or(0, |e| (beat(score.overdrive.end) - beat(e.cut)).max(0));
+                self.endless_carry = Some(EndlessCarry { score, arena: Some(r.play.judge.arena), hand_loss: r.hand_loss, hand: r.hand, overdrive_beats });
             }
             self.run_commands(host, input.head);
         }
@@ -1736,7 +1759,7 @@ impl App {
                         host.cue(c);
                     }
                 }
-                Cue::Sfx(mut cmd) if matches!(cmd.sfx, Sfx::HitPerfect | Sfx::HitGreat | Sfx::HitGood | Sfx::Bullseye | Sfx::Milestone | Sfx::HoldTick) => {
+                Cue::Sfx(mut cmd) if matches!(cmd.sfx, Sfx::HitPerfect | Sfx::HitGreat | Sfx::HitGood | Sfx::Bullseye | Sfx::Split | Sfx::SlugPop | Sfx::Charge(_) | Sfx::Milestone | Sfx::HoldTick) => {
                     if hit_gain > 0.0 {
                         cmd.gain *= hit_gain;
                         host.cue(Cue::Sfx(cmd));
@@ -2081,7 +2104,9 @@ impl App {
         let res = match load.rx.try_recv() {
             Ok(r) => r,
             Err(std::sync::mpsc::TryRecvError::Empty) => return,
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => Err(Refused::Retry("worker ended".into())),
+            // The worker always answers unless it panicked, and the same file
+            // would only make it panic again.
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => Err(Refused::Stale("worker panicked".into())),
         };
         let load = self.replay_load.take().expect("load in flight");
         if self.fe.screen() != Screen::Replay {
@@ -2264,7 +2289,10 @@ impl App {
                     }
                 }
                 self.start_facing = StartFacing::Idle;
-                if !is_tutorial && section.is_none() && self.endless_carry.is_none() && self.fe.profile.untaught != 0 {
+                if self.warmed_up != Some((song, difficulty)) {
+                    self.warmed_up = None;
+                }
+                if !is_tutorial && section.is_none() && self.endless_carry.is_none() && self.fe.profile.untaught != 0 && self.warmed_up.is_none() {
                     let modifier = self.fe.run_modifier();
                     let hand = self.run_hand(modifier);
                     let solo = (modifier == Modifier::OneHand).then_some(hand);
@@ -2289,6 +2317,7 @@ impl App {
                         };
                         // RESTART during the lessons goes to the song.
                         self.fe.taught(t.teaches());
+                        self.warmed_up = Some((song, difficulty));
                         self.start_warm_up(t, prep, hand, song, difficulty, host, head);
                         return;
                     }
@@ -2353,8 +2382,17 @@ impl App {
                 if let Some(c) = carry {
                     play.score = c.score;
                     play.score.difficulty = difficulty;
-                    // Its frames belong to the drop that is over.
-                    play.score.overdrive = 0..0;
+                    // Its frames belong to the drop that is over: what was
+                    // left runs on from this one's first beat. It starts
+                    // where a whole one would, so the rim keeps its scale.
+                    play.score.overdrive = match &endless {
+                        Some((_, l)) if c.overdrive_beats > 0 => {
+                            let end = i64::from(l.start_bar) * 4 + c.overdrive_beats;
+                            let start = end - pulsefire_core::judge::OVERDRIVE_BEATS as i64;
+                            prep.beat_frame(start, self.rate)..prep.beat_frame(end, self.rate)
+                        }
+                        _ => 0..0,
+                    };
                     hand_loss = c.hand_loss;
                 }
                 if let (Some((drop, l)), Some(run)) = (&endless, self.fe.endless_run()) {
@@ -2842,8 +2880,11 @@ mod tests {
     mod panels;
     mod regrip;
     mod lessons;
+    mod overdrive_lesson;
     mod bosses;
     mod effects;
+    mod blaster;
+    mod endless_overdrive;
     mod beats;
     mod spending;
     mod splits;
@@ -3016,6 +3057,8 @@ mod tests {
         /// Hands with a usable pose (a dead controller has none).
         tracked: [bool; 2],
         inferred: [bool; 2],
+        /// Press A when a lesson hands over a full charge.
+        spends: bool,
     }
 
     impl Rig {
@@ -3047,6 +3090,7 @@ mod tests {
                 ahead_ns: 0,
                 tracked: [true; 2],
                 inferred: [false; 2],
+                spends: true,
             }
         }
 
@@ -3064,6 +3108,8 @@ mod tests {
             });
             let dir = aim.unwrap_or([0.0, 0.0, -1.0]);
             let hand = HandPose { pos: self.hand_pos, rot: math::quat_look(dir), valid: true };
+            let confirm = confirm
+                || self.spends && self.app.run.as_ref().is_some_and(|r| r.tutorial.is_some() && r.play.score.charged());
             let input = Input {
                 t: self.t_ns as f64 / 1e9,
                 now_ns: self.t_ns,
@@ -3230,7 +3276,7 @@ mod tests {
                 assert!(shots.iter().all(|s| s.hand == h));
                 rig.step(&shots, aim, false);
             }
-            assert_eq!(seen, [Pulse, Holds, Bursts, Tough, Mines, Dodge, Slug, Mix]);
+            assert_eq!(seen, [Pulse, Holds, Bursts, Tough, Mines, Dodge, Slug, Overdrive, Mix]);
             assert_eq!(rig.app.screen(), Screen::Results);
             assert!(rig.app.fe.profile.tutorial_done);
             let (r, progress) = rig.app.fe.result().unwrap();

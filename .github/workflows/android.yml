@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-        with: { workspaces: crates/quest }
+        with: { workspaces: crates/quest, save-if: "${{ github.ref == 'refs/heads/main' }}" }
       - name: Unit tests (pure modules, Linux)
         run: cargo test --manifest-path crates/quest/Cargo.toml
       # Only lints that point at faults: style hints come and go with each Rust release.
@@ -28,61 +28,20 @@ jobs:
           rustup component add clippy
           cargo clippy --manifest-path crates/quest/Cargo.toml --lib --tests -- -D warnings -A clippy::style -A clippy::complexity
 
-  build-bot-gate:
-    # Compile once for all runners. Cargo also builds the desktop
-    # binary here, so select the test executable from Cargo's own output.
+  bot-gate:
+    # A perfect two-handed bot plays every song and difficulty through the
+    # real App; any lost point fails (judge/charter/hold/twin regressions).
+    # Steady, slow and one-handed players follow. One runner for all of them:
+    # its cores play them side by side, and runners are what CI waits for.
+    timeout-minutes: 25
     runs-on: ubuntu-latest
-    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-        with: { workspaces: crates/quest, shared-key: bot-gate }
-      - name: Build release bot tests
-        shell: bash
-        run: |
-          cargo test --release --features desktop --manifest-path crates/quest/Cargo.toml \
-            --test bot_gate --no-run --message-format=json-render-diagnostics |
-            jq -er 'select(.reason == "compiler-artifact" and .target.name == "bot_gate"
-                           and .target.kind == ["test"] and .executable != null)
-                    | .executable' > test-path
-          cp "$(cat test-path)" bot_gate
-      - uses: actions/upload-artifact@v7
-        with:
-          name: bot-gate-linux
-          path: bot_gate
-          if-no-files-found: error
-          overwrite: true
-          retention-days: 7
-
-  bot-gate:
-    # A perfect two-handed bot plays every song and difficulty through the
-    # real App; any lost point fails (judge/charter/hold/twin regressions).
-    # Group the four steady players in pairs. `rest` takes every test the others do not
-    # name, so a new test always runs somewhere.
-    needs: build-bot-gate
-    name: bot-gate (${{ matrix.part }})
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { part: human, tests: "steady_human --skip steady_human_bot_seed" }
-          - { part: seeds, tests: "steady_human_bot_seed" }
-          - { part: sweeps, tests: "log_only" }
-          - { part: rest, tests: "--skip steady_human --skip log_only" }
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
-        with:
-          name: bot-gate-linux
-          path: ${{ runner.temp }}
-      - name: Perfect-bot gate (every chart, real App, release)
-        working-directory: crates/quest
-        run: |
-          chmod +x "$RUNNER_TEMP/bot_gate"
-          "$RUNNER_TEMP/bot_gate" --nocapture ${{ matrix.tests }}
+        with: { workspaces: crates/quest, shared-key: bot-gate, save-if: "${{ github.ref == 'refs/heads/main' }}" }
+      - name: Every chart, every simulated player (real App, release)
+        run: cargo test --release --features desktop --manifest-path crates/quest/Cargo.toml --test bot_gate -- --nocapture
 
   app-soak:
     timeout-minutes: 45
@@ -92,7 +51,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-        with: { workspaces: crates/quest }
+        with: { workspaces: crates/quest, save-if: "${{ github.ref == 'refs/heads/main' }}" }
       - name: Tour from song to song (real App, release)
         run: bash tools/app_soak.sh tour
       - name: LAB knobs never change a judgement (real App, release)
@@ -120,7 +79,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-        with: { workspaces: crates/quest }
+        with: { workspaces: crates/quest, save-if: "${{ github.ref == 'refs/heads/main' }}" }
       - name: Install lavapipe and glslc
         run: sudo apt-get update -q && sudo apt-get install -y -q mesa-vulkan-drivers libvulkan1 glslc
       - name: Test peak frame retention
@@ -174,7 +133,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with: { targets: aarch64-linux-android, components: clippy }
       - uses: Swatinem/rust-cache@v2
-        with: { workspaces: crates/quest }
+        with: { workspaces: crates/quest, save-if: "${{ github.ref == 'refs/heads/main' }}" }
       - uses: taiki-e/install-action@v2
         with: { tool: cargo-ndk }
       - uses: actions/setup-java@v6
@@ -253,6 +212,8 @@ jobs:
         run: |
           cargo ndk -t arm64-v8a --platform 32 -o ../../android/app/src/main/jniLibs build --release
           SO=../../android/app/src/main/jniLibs/arm64-v8a/libpulsefire.so
+          # Another binary than the debug APK's: its crashes need its own symbols.
+          mkdir -p ../../symbols/release && cp "$SO" ../../symbols/release/libpulsefire.so
           "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin/llvm-strip --strip-debug "$SO"
       - name: Assemble release APK
         timeout-minutes: 15
@@ -291,6 +252,13 @@ jobs:
           if grep -q 'debug\.pulsefire\.fail' release.so; then
             echo "Fault injection is in the release library"; exit 1
           fi
+          # The symbols kept are this library's, and they name functions.
+          NM=$(ls "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin/llvm-nm)
+          code() { "${NM%nm}objcopy" -O binary --only-section=.text "$1" "$2" && test -s "$2"; }
+          code release.so shipped.text
+          code symbols/release/libpulsefire.so kept.text
+          cmp shipped.text kept.text
+          "$NM" symbols/release/libpulsefire.so | grep -c pulsefire
           cp "$APK" pulsefire-release.apk
           ls -la pulsefire-*.apk
       - uses: actions/upload-artifact@v7
@@ -301,6 +269,7 @@ jobs:
             pulsefire-release.apk
             manifest.txt
             symbols/libpulsefire.so
+            symbols/release/libpulsefire.so
           retention-days: 30
       # The code only Android compiles (AAudio, JNI, the activity). After the
       # upload: a lint does not cost the APK.

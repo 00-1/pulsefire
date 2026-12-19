@@ -1,7 +1,7 @@
 //! Match the immediate dodge cue to the head samples sent to the judge.
 
 use super::*;
-use pulsefire_core::obstacle::Obstacle;
+use pulsefire_core::obstacle::{Kind, Obstacle};
 
 impl Play {
     /// A lesson's own obstacles, before its first frame.
@@ -79,7 +79,7 @@ impl Play {
             tr.hit = Some(t);
         }
         // Unpitched: it is on no beat, so it must not sound like a note.
-        cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::MineHit, pan: self.listener.pan(o.pos), gain: 0.3, variant: o.frame as u32 }));
+        cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::SlugPop, pan: self.listener.pan(o.pos), gain: 0.7, variant: o.frame as u32 }));
         cues.push(Cue::Haptic { hand: hand as usize, amplitude: 0.5, ms: 18 });
         let pos = a(o.pos);
         self.push_fx(Fx { kind: FxKind::Shock { radius: 0.7, secs: 0.18 }, pos, t0: t, colour: [0.4, 0.2, 0.16] });
@@ -98,8 +98,10 @@ impl Play {
         if self.fail_t.is_some() {
             return;
         }
-        let (sfx, gain, amplitude, ms) = if hit { (Sfx::MineHit, 0.45, 0.8, 60) } else { (Sfx::Whoosh, 0.6, 0.25, 10) };
-        cues.push(Cue::Sfx(SfxCmd { sfx, pan: obstacles::pan(&o), gain, variant: o.frame as u32 }));
+        let (sfx, gain, amplitude, ms) = if hit { (Sfx::MineHit, 0.45, 0.8, 60) } else { (Sfx::Whoosh, 0.6, 0.4, 18) };
+        // A beam ducked under goes over and behind, buzzing as it leaves.
+        let variant = if hit { o.frame as u32 } else { Sfx::whoosh_variant(o.kind == Kind::Beam, o.frame as u32) };
+        cues.push(Cue::Sfx(SfxCmd { sfx, pan: obstacles::pan(&o), gain, variant }));
         for hand in 0..2 {
             cues.push(Cue::Haptic { hand, amplitude, ms });
         }
@@ -146,6 +148,27 @@ mod tests {
             Cue::Sfx(s) if matches!(s.sfx, Sfx::MineHit | Sfx::Whoosh) => Some(s.sfx),
             _ => None,
         }).collect()
+    }
+
+    #[test]
+    fn a_ducked_beam_whooshes_overhead_and_a_wall_at_the_side() {
+        for kind in [Kind::WallLeft, Kind::WallRight, Kind::Beam] {
+            let (_, mut play, first) = run();
+            let o = Obstacle { kind, ..first };
+            let beam = kind == Kind::Beam;
+            play.set_obstacles(vec![o]);
+            let mut cues = Vec::new();
+            for shown in (-600..=600).step_by(10) {
+                poll(&mut play, o, shown, shown, shown == 20, &mut cues);
+            }
+            let heard: Vec<_> = cues.iter().filter_map(|c| match c {
+                Cue::Sfx(s) if s.sfx == Sfx::Whoosh => Some(s),
+                _ => None,
+            }).collect();
+            let [w] = heard[..] else { panic!("one whoosh expected for {kind:?}: {heard:?}") };
+            assert_eq!(Sfx::whoosh_hz(w.variant) > 0.0, beam);
+            assert_eq!(w.pan, obstacles::pan(&o));
+        }
     }
 
     fn check(play: &Play, chart: &Chart, cues: &[Cue], passed: bool) {

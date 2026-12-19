@@ -138,6 +138,15 @@ mod tests {
             d.click(Act::LabAb(k));
             assert_eq!(knobs::get(k), want);
         }
+        // A held A/X on a focused + keeps turning, as a held trigger does.
+        d.fe.focus = d.fe.layout().find(Act::LabTurn(k, true));
+        d.frame(MenuInput { confirm: true, confirm_held: true, ..Default::default() });
+        for _ in 0..45 {
+            d.frame(MenuInput { confirm_held: true, ..Default::default() });
+        }
+        d.frame(MenuInput::default());
+        assert!(knobs::get(k) > tuned, "the hold repeats");
+        knobs::set(k, s.default);
         let back = MenuInput { back: true, ..Default::default() };
         d.frame(back);
         assert_eq!(d.fe.screen(), Screen::Settings, "B/Y closes LAB first");

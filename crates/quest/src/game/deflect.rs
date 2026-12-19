@@ -134,28 +134,29 @@ impl Play {
         tipped(centre(pos, face, size, side), face, size, lean)
     }
 
-    /// The clink still plays on every stray, including a shield strike. A
-    /// stray that misses every shield may ring off an armoured enemy's
-    /// plates (`plate_ring.rs`), or else off the boss's armour.
+    /// A stray clinks, dull. One that metal turned away clangs instead: a
+    /// shield, or an armoured enemy's plates (`plate_ring.rs`). Past those it
+    /// may still ring off the boss's armour.
     pub(super) fn stray_feedback(&mut self, press: &Input, outcome: usize, t: f64, cues: &mut Vec<Cue>) {
         let pan = if press.hand == Hand::Left { -0.5 } else { 0.5 };
-        cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Stray, pan, gain: 0.5, variant: 0 }));
-        let (amplitude, ms) = if let Some((pos, size, target)) = self.shield_struck(press, &self.outcomes[outcome + 1..], t) {
+        let (sfx, amplitude, ms) = if let Some((pos, size, target)) = self.shield_struck(press, &self.outcomes[outcome + 1..], t) {
             self.push_fx(Fx { kind: FxKind::Shock { radius: size * SPARK_SCALE, secs: SPARK_SECS }, pos, t0: t, colour: SPARK });
             if self.clangs.len() >= MAX_CLANGS {
                 self.clangs.remove(0);
             }
             self.clangs.push(Clang { target, t0: t });
-            CLANG_HAPTIC
-        } else if let Some(buzz) = self.ring_plates(press, outcome, t) {
-            buzz
+            let (amplitude, ms) = CLANG_HAPTIC;
+            (Sfx::Clang, amplitude, ms)
+        } else if let Some((amplitude, ms)) = self.ring_plates(press, outcome, t) {
+            (Sfx::Clang, amplitude, ms)
         } else {
             // A stray into the boss rings off its armour (`Boss::stray`).
             if let Some(b) = &mut self.boss {
                 b.stray(press.ray, press.frame, self.rate, t);
             }
-            (0.20, 8)
+            (Sfx::Stray, 0.20, 8)
         };
+        cues.push(Cue::Sfx(SfxCmd { sfx, pan, gain: 0.5, variant: 0 }));
         cues.push(Cue::Haptic { hand: press.hand as usize, amplitude, ms });
     }
 }
@@ -365,7 +366,7 @@ mod tests {
             let (j, cues, sparks) = shoot_at(&mut guard(shield), sign * SHIELD_X);
             assert_eq!((j, sparks), (Judgement::Stray, 1), "shield {shield}");
             assert_eq!(buzz(&cues), Some(CLANG_HAPTIC.0));
-            assert!(cues.iter().any(|c| matches!(c, Cue::Sfx(s) if s.sfx == Sfx::Stray)), "still the stray clink");
+            assert!(cues.iter().any(|c| matches!(c, Cue::Sfx(s) if s.sfx == Sfx::Clang)), "the shield rings");
         }
     }
 

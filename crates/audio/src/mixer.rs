@@ -5,8 +5,9 @@ use crate::body::HitBodies;
 use crate::heat::LAYERS;
 use crate::queue::{SfxCmd, SfxQueue};
 use crate::reverb::Reverb;
+use crate::space::{self, Space};
 use crate::speaker::SpeakerStage;
-use crate::synth::{midi_to_hz, Instr, ObstacleCue, Patch, Sfx, Voice, SFX_TAIL_SECS};
+use crate::synth::{midi_to_hz, Charge, Instr, ObstacleCue, Patch, Sfx, Voice, SFX_TAIL_SECS};
 use pulsefire_core::knobs::{self, Knob};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering};
 use std::sync::Arc;
@@ -24,6 +25,10 @@ pub struct MixerControls {
     ambience: AtomicU32,
     /// Highest song layer that may sound (`heat`).
     heat: AtomicU8,
+    /// Whether effects are placed by `space` instead of their pan.
+    placed: AtomicBool,
+    /// The way the head faces, in radians to the right.
+    facing: AtomicU32,
     bodies: HitBodies,
 }
 
@@ -45,6 +50,8 @@ impl Default for MixerControls {
             speaker: AtomicBool::new(false),
             ambience: AtomicU32::new(0),
             heat: AtomicU8::new(0),
+            placed: AtomicBool::new(false),
+            facing: AtomicU32::new(0),
             bodies: HitBodies::default(),
         }
     }
@@ -125,6 +132,21 @@ impl MixerControls {
     }
     pub fn heat(&self) -> u8 {
         self.heat.load(Ordering::Relaxed)
+    }
+    /// Place effects around the head (`space`) instead of panning them.
+    /// Counts from the next sound.
+    pub fn set_placed(&self, on: bool) {
+        self.placed.store(on, Ordering::Relaxed);
+    }
+    pub fn placed(&self) -> bool {
+        self.placed.load(Ordering::Relaxed)
+    }
+    /// The way the head faces, in radians to the right of any fixed line.
+    /// Placed sounds stay where they are as it turns.
+    pub fn set_facing(&self, angle: f32) {
+        if angle.is_finite() {
+            self.facing.store(angle.to_bits(), Ordering::Relaxed);
+        }
     }
     /// Hit notes waiting for their beat.
     pub fn bodies(&self) -> &HitBodies {
@@ -345,7 +367,7 @@ impl SfxRelease {
         Self { samples: vec![0.0; n].into_boxed_slice(), read: n }
     }
 
-    fn add(&mut self, voice: &mut Voice, dt: f32, gain: f32) {
+    fn add(&mut self, voice: &mut Voice, space: &mut Space, dt: f32, gain: f32, facing: f32) {
         if voice.age() == 0.0 {
             return; // Replaced in the same pickup, never heard.
         }
@@ -358,7 +380,7 @@ impl SfxRelease {
         let step = 1.0 / (n / 2 - 1) as f32;
         for (i, frame) in self.samples.chunks_exact_mut(2).enumerate() {
             let mut pair = [0.0; 2];
-            voice.render_add(&mut pair, dt);
+            space.render_add(voice, &mut pair, dt, facing);
             // Smoothstep has zero slope at both ends.
             let x = i as f32 * step;
             let g = gain * (1.0 - x * x * (3.0 - 2.0 * x));
@@ -396,6 +418,10 @@ pub struct Mixer {
     stream: i64,
     music: Box<[Voice]>,
     sfx: Box<[Voice]>,
+    /// Where each of those stands.
+    spaces: Box<[Space]>,
+    /// The controls' `facing`, read once per callback.
+    facing: f32,
     release: SfxRelease,
     sfx_hp: Biquad2,
     drain_frames: usize,
@@ -434,6 +460,8 @@ pub struct Mixer {
     sfx_tail: f32,
     pub sfx_gain: f32,
     pub stats: MixerStats,
+    /// Keeps time and makes no sound (simulated players in tests).
+    silent: bool,
 }
 
 /// Stereo 2nd-order Butterworth high- or low-pass (RBJ biquad, transposed
@@ -567,6 +595,8 @@ impl Mixer {
             stream: 0,
             music: vec![Voice::default(); MUSIC_VOICES].into_boxed_slice(),
             sfx: vec![Voice::default(); SFX_VOICES].into_boxed_slice(),
+            spaces: vec![Space::default(); SFX_VOICES].into_boxed_slice(),
+            facing: 0.0,
             release: SfxRelease::new(rate),
             sfx_hp: Biquad2::highpass(SFX_HIGHPASS_HZ, rate),
             drain_frames: 0,
@@ -595,7 +625,15 @@ impl Mixer {
             sfx_tail: SFX_TAIL_SECS,
             sfx_gain: 0.9,
             stats: MixerStats::default(),
+            silent: false,
         }
+    }
+
+    /// For tests that judge play and not sound: the song clock, the schedule
+    /// and boss entrances go on as ever, but nothing is synthesised, which is
+    /// most of a simulated frame's cost. On-beat hits need a sounding mixer.
+    pub fn set_silent(&mut self, silent: bool) {
+        self.silent = silent;
     }
 
     pub fn rate(&self) -> u32 {
@@ -705,8 +743,8 @@ impl Mixer {
 
     /// A long growl belongs to its fight. Let the other feedback ring out.
     fn stop_boss_rise(&mut self) {
-        for v in self.sfx.iter_mut().filter(|v| v.active && v.patch == Patch::Sfx(Sfx::BossRise)) {
-            self.release.add(v, self.dt, 1.0);
+        for v in self.sfx.iter_mut().filter(|v| v.active && matches!(v.patch, Patch::Sfx(s) if s.is_growl())) {
+            self.release.add(v, &mut Space::default(), self.dt, 1.0, 0.0);
             v.active = false;
         }
     }
@@ -733,6 +771,11 @@ impl Mixer {
         self.stream - self.frame
     }
     pub fn song_done(&self) -> bool {
+        if self.silent {
+            // No voice tells when the last note has rung out.
+            let end = self.events.last().map_or(0, |e| e.gate_end(self.rate) + 2 * i64::from(self.rate));
+            return self.frame >= end;
+        }
         self.next >= self.events.len() && self.music.iter().all(|v| !v.active)
     }
 
@@ -785,6 +828,7 @@ impl Mixer {
     /// Movement warnings can also replace the oldest ordinary feedback.
     fn sfx_slot(&mut self, sfx: Sfx) -> Option<usize> {
         if let Some(i) = self.sfx.iter().position(|v| !v.active) {
+            self.spaces[i].clear();
             return Some(i);
         }
         self.stats.sfx_dropped_voices += 1;
@@ -799,7 +843,8 @@ impl Mixer {
             Patch::Sfx(_) if warning => Some((1, voice.serial, i)),
             _ => None,
         }).min().map(|(_, _, i)| i)?;
-        self.release.add(&mut self.sfx[slot], self.dt, 1.0);
+        self.release.add(&mut self.sfx[slot], &mut self.spaces[slot], self.dt, 1.0, self.facing);
+        self.spaces[slot].clear();
         Some(slot)
     }
 
@@ -828,39 +873,48 @@ impl Mixer {
         let var = (c.variant.wrapping_mul(2_654_435_761) >> 8) as f32 / (1u32 << 24) as f32;
         let freq = match c.sfx {
             Sfx::Reward(_) | Sfx::Recover => midi_to_hz(60.0 + (c.variant & 15) as f32),
+            Sfx::Charge(what) => midi_to_hz(if what == Charge::Spent { 72.0 } else { 60.0 } + (c.variant & 15) as f32),
             Sfx::Milestone => {
                 let root = midi_to_hz(60.0 + (c.variant & 15) as f32);
                 if c.variant & crate::SfxCmd::HIGH_OCTAVE != 0 { root * 2.0 } else { root }
             },
             Sfx::Shot => Sfx::shot_pitch(c.variant),
-            Sfx::HitPerfect | Sfx::HitGreat | Sfx::HitGood | Sfx::Bullseye | Sfx::HoldTick | Sfx::Miss => Sfx::tuned_hz(c.variant),
+            Sfx::Whoosh => Sfx::whoosh_hz(c.variant),
+            Sfx::HitPerfect | Sfx::HitGreat | Sfx::HitGood | Sfx::Bullseye | Sfx::Split | Sfx::HoldTick | Sfx::Miss => Sfx::tuned_hz(c.variant),
             _ => 0.0,
         };
         let var = match c.sfx {
             Sfx::HoldTick => (c.variant & 255) as f32 / 255.0,
+            Sfx::Clang => (c.variant == Sfx::BIG_CLANG) as u8 as f32,
             Sfx::Metronome => (c.variant == 1) as u8 as f32,
             Sfx::Reward(_) | Sfx::Milestone => ((c.variant >> 8) & 1) as f32,
             _ => var,
         };
-        self.sfx[slot].start(Patch::Sfx(c.sfx), freq, c.gain * self.sfx_gain, 0.0, c.pan, var, self.serial);
+        let pan = if self.controls.placed() && space::placed(c.sfx) {
+            self.spaces[slot].place(c.pan, self.facing);
+            0.0
+        } else {
+            c.pan
+        };
+        self.sfx[slot].start(Patch::Sfx(c.sfx), freq, c.gain * self.sfx_gain, 0.0, pan, var, self.serial);
         if matches!(c.sfx, Sfx::HitPerfect | Sfx::HitGreat | Sfx::HitGood) {
             self.sfx[slot].set_impact(c.variant);
         }
         // The mine crunch, accents and the fail keep their own §8 lengths.
-        if !matches!(c.sfx, Sfx::Reward(_) | Sfx::MineHit | Sfx::Milestone | Sfx::Recover | Sfx::Fail | Sfx::BossRise) {
+        if !matches!(c.sfx, Sfx::Reward(_) | Sfx::MineHit | Sfx::Milestone | Sfx::Recover | Sfx::Fail | Sfx::BossRise | Sfx::BossSink | Sfx::Charge(_)) {
             self.sfx[slot].cap_len(self.sfx_tail);
         }
         // GAME_DESIGN §8: combo accents duck under a hit on the same tick,
         // in whichever order the two arrive.
-        let accent = |v: &Voice| v.active && v.patch == Patch::Sfx(Sfx::Milestone) && v.age() < DUCK_WINDOW_SECS;
+        let accent = |v: &Voice| v.active && matches!(v.patch, Patch::Sfx(a) if a.is_accent()) && v.age() < DUCK_WINDOW_SECS;
         let hit = |v: &Voice| v.active && matches!(v.patch, Patch::Sfx(h) if h.is_hit()) && v.age() < DUCK_WINDOW_SECS;
-        if c.sfx.is_hit() || (c.sfx == Sfx::Milestone && self.sfx.iter().any(hit)) {
+        if c.sfx.is_hit() || (c.sfx.is_accent() && self.sfx.iter().any(hit)) {
             for v in self.sfx.iter_mut().filter(|v| accent(&**v)) {
                 // Fade just the removed fraction. An accent starting
                 // on this sample already attacks at its ducked level.
                 if !v.ducked && v.age() > 0.0 {
                     let mut old = *v;
-                    self.release.add(&mut old, self.dt, 1.0 - DUCK_GAIN);
+                    self.release.add(&mut old, &mut Space::default(), self.dt, 1.0 - DUCK_GAIN, 0.0);
                 }
                 v.duck(DUCK_GAIN);
             }
@@ -904,12 +958,34 @@ impl Mixer {
     /// Render interleaved stereo into `out` (len = 2 * frames). Real-time
     /// safe: no allocation, locking or I/O.
     pub fn render(&mut self, out: &mut [f32]) {
+        if self.silent {
+            return self.keep_time(out);
+        }
         self.render_block(out, |_| {});
+    }
+
+    /// `render` for a silent mixer.
+    fn keep_time(&mut self, out: &mut [f32]) {
+        out.fill(0.0);
+        while self.queue.pop().is_some() {}
+        let frames = (out.len() / 2) as i64;
+        if self.playing {
+            self.frame += frames;
+            while let Some(&e) = self.events.get(self.next).filter(|e| e.frame < self.frame) {
+                let muted = self.fade.is_some_and(|(from, _)| e.frame >= from) || self.controls.warnings_muted();
+                if e.scheduled_sfx() == Some(Sfx::BossRise) && !muted {
+                    self.controls.entrances.fetch_add(1, Ordering::Relaxed);
+                }
+                self.next += 1;
+            }
+        }
+        self.stream += frames;
     }
 
     // Tests can publish at a deterministic point without racing the mixer.
     pub(crate) fn render_block(&mut self, out: &mut [f32], mut before_pickup: impl FnMut(usize)) {
         out.fill(0.0);
+        self.facing = MixerControls::get(&self.controls.facing);
         // Keep the original pickup for queue headroom and voice seed order.
         let mut remaining = crate::queue::CAPACITY;
         self.drain_sfx(&mut remaining);
@@ -1070,7 +1146,7 @@ impl Mixer {
         };
         for i in 0..self.sfx.len() {
             if self.sfx[i].active && self.sfx[i].body.is_some_and(|b| cut & 1 << b != 0) {
-                self.release.add(&mut self.sfx[i], self.dt, 1.0);
+                self.release.add(&mut self.sfx[i], &mut self.spaces[i], self.dt, 1.0, self.facing);
                 self.sfx[i].active = false;
             }
         }
@@ -1151,8 +1227,8 @@ impl Mixer {
             // Render SFX into scratch so the settings volume can ramp.
             let scratch = &mut self.send[..samples];
             scratch.fill(0.0);
-            for v in self.sfx.iter_mut() {
-                v.render_add(scratch, self.dt);
+            for (v, s) in self.sfx.iter_mut().zip(self.spaces.iter_mut()) {
+                s.render_add(v, scratch, self.dt, self.facing);
             }
             self.release.mix(scratch);
             self.sfx_hp.process(scratch);

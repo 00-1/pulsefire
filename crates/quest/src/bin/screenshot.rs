@@ -4,10 +4,13 @@
 //! Vulkan 1.1 device with multiview — in CI that is Mesa's lavapipe — and
 //! writes side-by-side stereo PNGs. Usage: `screenshot <out-dir> [arenas]`
 //! (`arenas`: only the per-song arena gallery, a few seconds; `store`: the
-//! pictures for the store page, only when asked for).
+//! pictures for the store page, and `film`: moving pictures with sound, both
+//! only when asked for).
 
 #[path = "screenshot/dither.rs"]
 mod dither;
+#[path = "screenshot/film.rs"]
+mod film;
 #[path = "screenshot/legible.rs"]
 mod legible;
 #[path = "screenshot/store.rs"]
@@ -598,6 +601,7 @@ unsafe fn run(out: &Path) {
         ("aftermath", aftermath_gallery),
         ("score", legible::digits),
         ("targets", targets::stand_out),
+        ("rival", rival_gallery),
     ];
     // Two and four minutes: only when asked for, after a change of colours.
     type Asked = fn(&mut Camera, &Path);
@@ -608,7 +612,10 @@ unsafe fn run(out: &Path) {
     if want.iter().any(|w| w == "store") {
         store::pictures(&mut cam, out);
     }
-    assert!(want.iter().all(|w| w == "arenas" || w == "store" || w == "hands" || w == "palettes" || sets.iter().any(|s| s.0 == w)), "unknown set in {want:?}");
+    if want.iter().any(|w| w == "film") {
+        film::draw(&mut cam, out);
+    }
+    assert!(want.iter().all(|w| w == "arenas" || w == "store" || w == "film" || w == "hands" || w == "palettes" || sets.iter().any(|s| s.0 == w)), "unknown set in {want:?}");
     for (i, (name, set)) in sets.iter().enumerate() {
         if want.is_empty() || want.iter().any(|w| w == name || (w == "arenas" && i < 6)) {
             set(&mut cam, out);
@@ -818,7 +825,10 @@ fn every_song_open() -> Profile {
 
 /// The app, with song `id` chosen and started from the menus.
 fn start_song(profile: Profile, id: &str, difficulty: Difficulty) -> Driver {
-    let mut d = Driver::new(profile);
+    start_in(Driver::new(profile), id, difficulty)
+}
+
+fn start_in(mut d: Driver, id: &str, difficulty: Difficulty) -> Driver {
     d.idle(5);
     d.press(Act::Play);
     for _ in 0..d.app.fe.songs.len() {
@@ -1404,6 +1414,38 @@ fn debris_gallery(cam: &mut Camera, out: &Path) {
     }
 }
 
+/// The raced run's shot and the lead on the platform's front rim, behind a
+/// crown holder and ahead of an own best that stopped early, as
+/// `rival-<side>.png`.
+fn rival_gallery(cam: &mut Camera, out: &Path) {
+    use pulsefire_core::pace::PaceLine;
+    for (name, song) in [("behind", "glasswork"), ("ahead", "ember-relay")] {
+        let chart = Song::generate(find(song).expect(song)).chart(Difficulty::Normal);
+        let mut play = Play::new(&chart, RATE, HEAD);
+        play.view = pulsefire::app::view_of(&Profile::default(), song);
+        let behind = name == "behind";
+        let mut best = Play::new(&chart, RATE, HEAD);
+        render_frame(&mut best, if behind { 60 } else { 30 });
+        let best = best.replay;
+        play.begin_pace_load();
+        play.finish_pace_load(Some((PaceLine::of(&best, &chart).expect("race"), behind.then_some([0.9, 0.5, 1.0]))));
+        let mut frame = render_frame(&mut play, if behind { 30 } else { 40 });
+        if behind {
+            // Let three go by; the rival hits the last of them.
+            let next = play.judge.targets().iter().filter(|t| t.frame > frame && t.kind != NoteKind::Mine).nth(2).expect("targets left").frame;
+            frame = next + i64::from(RATE) * 40 / 1000;
+            play.update(frame, frame as f64 / f64::from(RATE), &mut Vec::new());
+        }
+        let t = frame as f64 / f64::from(RATE);
+        let hands = hands_for(&play, frame);
+        let mut scene = Scene::default();
+        play.build_scene(frame, t, chart.tempo.beat_at_seconds(t), &hands, &mut scene);
+        assert_eq!(play.pace_delta().expect("a race") < 0, behind);
+        assert!(!behind || play.rival_shots(frame) > 0, "its shot shows");
+        cam.capture(&scene, &out.join(format!("rival-{name}.png")));
+    }
+}
+
 /// The light show through one song on a full multiplier: the end of a build,
 /// the dark beat, the drop opening, mid-drop and the break, as
 /// `show-<moment>.png`.
@@ -1446,7 +1488,7 @@ fn overdrive_gallery(cam: &mut Camera, out: &Path) {
     for name in ["full", "on"] {
         if name == "on" {
             frame += i64::from(RATE) / 10;
-            assert!(play.press_overdrive(frame));
+            assert!(play.press_overdrive(frame, &mut Vec::new()));
         }
         let t = frame as f64 / f64::from(RATE);
         play.update(frame, t, &mut Vec::new());

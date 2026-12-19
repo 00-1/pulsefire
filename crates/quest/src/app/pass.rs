@@ -65,14 +65,14 @@ impl Polls<'_> {
             // a press at this frame would settle the shots of earlier polls
             // that are still to come, and miss their targets.
             let spend = confirm.filter(|ns| *ns > self.armed && in_pass(ns)).map(corrected);
-            let press = |play: &mut Play| spend.is_some_and(|at| play.press_overdrive(at.max(play.judge.settled()).min(frame)));
+            let press = |play: &mut Play, cues: &mut Vec<Cue>| spend.is_some_and(|at| play.press_overdrive(at.max(play.judge.settled()).min(frame), cues));
             let charged = play.score.charged();
             if charged {
-                press(play);
+                press(play, cues);
             }
             play.continue_update(frame, input.t, cues);
             // One of these shots may have filled the charge.
-            if !charged && press(play) {
+            if !charged && press(play, cues) {
                 play.continue_update(frame, input.t, cues);
             }
             play.record_pose(aim_frame, hands, head);

@@ -12,7 +12,7 @@ use crate::calib::{self, CalCommand, Calibration, Step, Stimulus};
 use crate::icon::{self, Icon};
 pub use grade::Tally;
 use grade::Shown;
-use crate::profile::{Key, Profile, ARENAS, ARENA_MISSIONS, BLASTERS, HAND_COLOURS, SHELLS, SHELL_MISSIONS, TRACER_COLOURS, TRACER_STREAK, TRACER_TOUR};
+use crate::profile::{Key, Profile, ARENAS, ARENA_MISSIONS, BLASTERS, HAND_COLOURS, SHELLS, SHELL_MISSIONS, TRACER_COLOURS, TRACER_STREAKS, TRACER_TOUR};
 use crate::progress::{self, ChartStats, Progress, RunResult, SongInfo};
 use crate::ui::{self, Align, ButtonLook, ButtonState, Label, Layout, PanelPose, Quad, Rect};
 use crate::{missions, practice};
@@ -27,6 +27,7 @@ pub mod daily;
 pub mod endless;
 mod grade;
 mod guide;
+mod held;
 mod lab;
 mod mission_rows;
 mod next;
@@ -385,11 +386,15 @@ pub struct FrontEnd {
     focus: Option<usize>,
     record_focus: Option<usize>,
     stick_armed: bool,
+    /// When a held stick next moves focus (`held.rs`).
+    stick_repeat: Option<f64>,
     flash: Option<(Act, f64)>,
     /// REWARDS: the row pointed at and since when, and the arena shown.
     reward_aim: (Option<(Key, u8)>, f64),
     arena_look: Option<u8>,
     repeat: [Option<(Act, f64)>; 2],
+    /// A held A/X repeating a focused - or + (`held.rs`).
+    confirm_repeat: Option<(Act, f64)>,
     /// A button being held to confirm: since when and by which trigger
     /// (None = A/X).
     hold: Option<(Act, f64, Option<usize>)>,
@@ -602,10 +607,12 @@ impl FrontEnd {
             focus: None,
             record_focus: None,
             stick_armed: true,
+            stick_repeat: None,
             flash: None,
             reward_aim: (None, 0.0),
             arena_look: None,
             repeat: [None; 2],
+            confirm_repeat: None,
             hold: None,
             result: None,
             grade: grade::Animation::default(),
@@ -772,8 +779,7 @@ impl FrontEnd {
         self.record_focus = None;
         self.reward_aim = (None, self.t);
         self.arena_look = None;
-        self.repeat = [None; 2];
-        self.hold = None;
+        self.cancel_holds();
         if was == Screen::Calibrate && s != Screen::Calibrate && streaming {
             cmds.push(Command::Calibration(CalCommand::Stop));
         }
@@ -793,6 +799,8 @@ impl FrontEnd {
     pub fn cancel_holds(&mut self) {
         self.hold = None;
         self.repeat = [None; 2];
+        self.confirm_repeat = None;
+        self.stick_repeat = None;
     }
 
     /// Section chosen on song select for the selected song (None = whole song).
@@ -858,12 +866,14 @@ impl FrontEnd {
         if !had_tour && self.profile.tour_cleared() {
             prog.tracers_unlocked.push(TRACER_TOUR);
         }
-        let had_streak = progress::tracer_unlocked(&self.profile, TRACER_STREAK);
+        let had_streak = TRACER_STREAKS.map(|(i, _)| progress::tracer_unlocked(&self.profile, i));
         if !self.estimated_run {
             prog.daily = self.daily_song_finished(&r);
         }
-        if !had_streak && progress::tracer_unlocked(&self.profile, TRACER_STREAK) {
-            prog.tracers_unlocked.push(TRACER_STREAK);
+        for ((i, _), had) in TRACER_STREAKS.into_iter().zip(had_streak) {
+            if !had && progress::tracer_unlocked(&self.profile, i) {
+                prog.tracers_unlocked.push(i);
+            }
         }
         self.result = Some((r, prog));
         self.details = false;
@@ -964,14 +974,7 @@ impl FrontEnd {
 
         // Consume the stick edge even when a press wins this frame. A held
         // stick must not move focus on the screen we are about to open.
-        let [sx, sy] = input.stick;
-        let mag = sx.abs().max(sy.abs());
-        let navigate = mag > 0.6 && self.stick_armed;
-        if mag < 0.3 {
-            self.stick_armed = true;
-        } else if navigate {
-            self.stick_armed = false;
-        }
+        let navigate = self.stick_step(input);
 
         // Resolve one press against the visible panel. Back wins, then a
         // trigger on a button (visible laser first), then A/X. Never use
@@ -1007,12 +1010,8 @@ impl FrontEnd {
         }
 
         self.repeat_settings(input, cmds);
-        if navigate {
-            let (dx, dy) = if sx.abs() > sy.abs() {
-                (sx.signum(), 0.0)
-            } else {
-                (0.0, sy.signum())
-            };
+        self.repeat_confirm(input, cmds);
+        if let Some((dx, dy)) = navigate {
             let next = match self.focus {
                 None => self.default_focus(),
                 Some(f) => self.layout.neighbour(f, dx, dy).or(Some(f)),
@@ -1066,8 +1065,10 @@ impl FrontEnd {
             self.start_hold(act, trigger, cmds);
             return;
         }
-        if let (Some(h), Act::Dec(_) | Act::Inc(_) | Act::LabTurn(..)) = (trigger, act) {
-            self.repeat[h] = Some((act, self.t + REPEAT_DELAY));
+        match trigger {
+            Some(h) if held::steps(act) => self.repeat[h] = Some((act, self.t + REPEAT_DELAY)),
+            Some(_) => {}
+            None => self.arm_confirm_repeat(act),
         }
         self.activate(act, hand, Some(i), cmds);
     }
@@ -2328,6 +2329,7 @@ impl FrontEnd {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::profile::TRACER_STREAK;
     use crate::aim;
     use crate::calib::VerifyResult;
 
@@ -2335,6 +2337,7 @@ mod tests {
     mod calm;
     mod difficulty;
     mod grade;
+    mod held;
     mod practice_reset;
     mod presses;
     mod replay;
@@ -4673,6 +4676,39 @@ mod tests {
         d.fe.set_day(20_020);
         let x = d.fe.profile.daily.clone().unwrap();
         assert_eq!((x.streak, x.best), (0, 7));
+        assert!(progress::tracer_unlocked(&d.fe.profile, TRACER_STREAK));
+    }
+
+    #[test]
+    fn thirty_daily_days_unlock_a_second_tracer_after_cobalt() {
+        let long = TRACER_STREAKS[1];
+        assert_eq!((TRACER_COLOURS[long.0].0, long.1), ("LIME", 30));
+        let mut d = tour_driver();
+        let mut won = Vec::new();
+        for day in 20_000..20_000 + long.1 {
+            d.fe.set_day(day);
+            let pick = d.fe.profile.daily.clone().unwrap();
+            let song = d.fe.songs.iter().position(|s| s.id == pick.song).unwrap();
+            let r = RunResult { modifier: pick.modifier, ..run(song, Difficulty::Easy, Grade::B, 8_000, false) };
+            d.fe.song_finished(r, &mut d.cmds);
+            let news = &d.fe.result().unwrap().1.tracers_unlocked;
+            won.push((news.contains(&TRACER_STREAK), news.contains(&long.0)));
+            if news.contains(&long.0) {
+                assert!(d.fe.results_layout().labels.iter().any(|l| l.text.contains("+ TRACER LIME")), "the news names it");
+                assert_no_collisions(&d.fe.results_layout(), "results with LIME");
+            }
+        }
+        let firsts: Vec<_> = won.iter().enumerate().filter(|w| w.1 .0 || w.1 .1).map(|(n, w)| (n + 1, *w)).collect();
+        assert_eq!(firsts, [(7, (true, false)), (30, (false, true))]);
+        // A missed day keeps it, and REWARDS shows it open.
+        d.fe.set_day(20_100);
+        assert_eq!(d.fe.profile.daily.as_ref().map(|x| (x.streak, x.best)), Some((0, 30)));
+        assert!(progress::tracer_unlocked(&d.fe.profile, long.0));
+        assert!(d.fe.reward_rows(Key::TracerColour)[long.0].2);
+        // Below thirty it stays locked and asks for the days in a row.
+        d.fe.profile.daily.as_mut().unwrap().best = 29;
+        let row = &d.fe.reward_rows(Key::TracerColour)[long.0];
+        assert_eq!((row.0, row.2, row.3.0, row.3 .1.as_str()), ("LIME", false, Some(Icon::Daily), "X30"));
         assert!(progress::tracer_unlocked(&d.fe.profile, TRACER_STREAK));
     }
 

@@ -188,10 +188,59 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - **Looked at:** the 17 new pictures, left eye only.
   - **Untested on Quest 3:** how the extra limbs look in motion.
 
+- 2026-12-19 23:05 UTC · Claude worker 9 (lw9) — **The game can be watched and heard without a headset** ([how](docs/store/README.md#film)).
+  - **Film.** The new **Film** workflow draws a simulated player's run as a video with sound: the real app, the headset's renderer and the game's whole mix, effects and world included. By default it makes a trailer of 59 seconds: the title, six worlds, two bosses and a results count. It can also draw any stretch of any song, for a worker who wants to see or hear a change in motion.
+  - **The run is the same one the tests check.** A test plays a song with and without filming: equal score, hits and misses.
+  - **Verified:** all 851 Quest library tests on a [runner](https://github.com/00-1/pulsefire/actions/runs/50548133379), before the last rebase. The [1080p trailer](https://github.com/00-1/pulsefire/actions/runs/50552159358) (`film` artifact, 132 MB) was drawn on main in seven and a half minutes, and its stills looked at, one a second. Its sound measures -14.9 LUFS and peaks at -1.1 dBFS.
+  - **Limits:** nobody has watched it move or listened to it. It is one flat eye at 30 pictures a second, so it shows nothing of depth, comfort, latency or the Quest's frame rate.
+
+- 2026-12-19 23:10 UTC · Claude worker 6 (lw6) — **A charge spent late in an ENDLESS drop is not lost, and holds come straight in.**
+  - **Overdrive in ENDLESS.** When a drop cleared, the rest of a running Overdrive was thrown away. Now its remaining beats pay from the next drop's first beat, and the gold rim and the music's layer go on with them.
+  - **Holds in drops.** A hold's head swooped in up to 10° beside its own tube. It now stays on it.
+  - **Old replays** from before Overdrive no longer show a charge filling that nobody could spend.
+  - **Release crashes** can be read: the APK artifact has the release library's own symbols (`symbols/release/`), and CI checks that their code is the shipped library's.
+  - **Tests.** The check that effects never change a verdict now plays Glasswork with every grade, misses and strays. The worn blaster is tested as drawn. On the emulator, only an audio stall may excuse a lost instance that does not itself pause the song.
+  - **Left alone:** at some tempos about one Overdrive press in 40,000 gets one beat too many. Replays agree on it, so it waits for the next change of judge rules.
+  - **Verified in CI.** [All Quest library tests](https://github.com/00-1/pulsefire/actions/runs/50550838686) on the final code. Before the hold change and a rebase, on `w6-carry` at c9e70d80: the [APK, pictures, soak and bot gates](https://github.com/00-1/pulsefire/actions/runs/50549968670), [emulator](https://github.com/00-1/pulsefire/actions/runs/50549968616) and [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50549968560). That Android run is red for one host test, whose simulated player was too steady to score a Great; it has been given a looser one.
+  - **Untested on Quest 3:** whether the gold rim carrying over reads as the same Overdrive (**Overdrive across drops** in [headset-checks](docs/headset-checks.md)).
+- 2026-12-19 22:35 UTC · Claude worker 7 (lw7) — **In headphones, hits sound out where the targets are** ([design](docs/GAME_DESIGN.md), Effects in space).
+  - **Why.** Effects were panned: at 35° one ear was 16 dB quieter at every pitch, at the side it was silent. In headphones that sticks to an ear. A sound also kept its first pan while the head turned.
+  - **Now** the mixer models the head for shots, hits, hold ticks, misses, strays and mines. The far ear is darker and up to 0.66 ms later, and a sound stays put through a turn. The near ear gets it with no delay, a sound straight ahead is unchanged, and the side is as loud as the front. Warnings, rewards and menus keep the pan.
+  - **Headphones only.** With the built-in speakers the player's own head does this already, so they keep the pan. `debug.pulsefire.space` (`head` or `pan`) forces either.
+  - **Cost.** With all eight effect voices busy, 1.1% of one core on the house PC. Not measured on a Quest.
+  - **Verified.** The delays and the top-end difference match the published model, and the callback allocates nothing. Keeping the loudness level costs part of the difference in the middle of the range: 8.5 dB instead of 11.4 at 4 kHz and 35°. After the last rebase all 867 Quest library tests and the callback test passed [on a runner](https://github.com/00-1/pulsefire/actions/runs/50550584346), 143 audio tests and `tools/check.sh` on the host. Main's full jobs had not run when this was written.
+  - **Untested on Quest 3.** Nobody has listened to it (**Space** in [headset-checks](docs/headset-checks.md)). It cannot tell front from back, or up from down.
+
+- 2026-12-19 23:15 UTC · Claude worker 17 (lw17) — **CI asks for four fewer runners per push, and checks the same.** Nothing in the game changed, except that Reduce Motion no longer works out a boss lunge it never shows.
+  - **Why.** Runs waited 7 to 10 minutes for a runner. An Android run needed nine, five of them for the bot gate.
+  - **Bot gate.** One job of [2:15 with its build](https://github.com/00-1/pulsefire/actions/runs/50551088234); before, five jobs took about 10 runner minutes. 85% of a simulated frame was the synth. `Mixer::set_silent` (`Driver::silence`) keeps the song clock without sound. The perfect bot still plays every chart on the real mixer. Accuracy, misses and broken holds of all other players are the same before and after the last step, and a new test compares one song with and without sound, chart by chart.
+  - **Caches.** Only main saves Rust builds now. Each branch used to save about 750 MB into a store that holds 10 GB, which pushes out what others need. `tools/try.sh` no longer starts Store art.
+  - **Still slow:** `first-90hz` in XR runtime (8 minutes) plays a first launch in real time, so it cannot go faster without checking less.
+  - **Verified in CI** at 54f5d6f4: all [Android jobs](https://github.com/00-1/pulsefire/actions/runs/50551088234), the [emulator](https://github.com/00-1/pulsefire/actions/runs/50551088192) and [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50551088327). The silent ENDLESS ramp, added after that, passed in a run of its own.
+
+- 2026-12-19 22:10 UTC · Claude worker 1 (lw1) — **Every event has its own sound, and a miss is felt** (M-FIRST-HOUR B, [GAME_DESIGN §8](docs/GAME_DESIGN.md#8-feel-and-juice)).
+  - **No more borrowed sounds.** A slug shot down played the mine's penalty crunch; it pops now. Shields and armour plates clang, a splitter comes apart in stereo, the boss clangs when it reels and growls downwards when it gets away. Overdrive has its own notes for full, spent and over, and a soft tick when there is nothing to spend.
+  - **Misses.** A target that goes by gives a dull thud in the hand it was for. Losing a long streak plays one louder miss instead of two on top of each other.
+  - **Hits** brighten at x2, x4 and x8 without getting louder. A passed wall is felt more than a trigger click.
+  - **Sim.** It now fails if any cue but the Perfect and the slug's warning peaks less than 6 dB under the quietest song's drums.
+  - **CI** can be started by hand for a branch, so the sim can run before a merge.
+  - **Verified in CI** on `w1-cues-3`, as merged: [Android](https://github.com/00-1/pulsefire/actions/runs/50545938636), [emulator](https://github.com/00-1/pulsefire/actions/runs/50545938607), [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50545938724), and [CI with the sim](https://github.com/00-1/pulsefire/actions/runs/50545939314).
+  - **Results.** A new best that brings no new stars has a chime.
+  - **Left out:** the plan's glint for a passed wall. A gold tick beside the score already shows it.
+  - **Untested by ear or on Quest 3** (**New sounds** in [headset-checks](docs/headset-checks.md)).
+
+- 2026-12-19 23:15 UTC · Claude worker 5 (lw5) — **The run you race is there in the world, and 1 HAND plays with the hand that holds the controller.**
+  - **Raced run** ([GAME_DESIGN, Best pace](docs/GAME_DESIGN.md), `quest/src/game/rival.rs`; built by lw7, brought onto main here). The hits of your best run, or of the crown's holder, show as faint lines, never before the beat. Blocks on the front rim of the platform show the lead. Off with REDUCE MOTION. Judging does not change.
+  - **1 HAND.** With both controllers on and the dominant one lying on a desk, every shot of the other was ignored without a word. A controller that has not moved for four seconds while the other has now counts as put down (`app/resting.rs`). The setting stays.
+  - **Small fixes** (N4 to N7 of the 16:15 review): a replay whose worker panicked is not tried again, no session begins after a destroy, no sliver blocks on the progress line, and a lost head pose no longer counts as clear of a wall.
+  - **House PC.** It had stalled: `/tmp` is held in memory and 2.6 GB of it were pictures. They are on disk now, under `~/.cache/lw7-tmp` and `~/.cache/lw7-from-tmp`, and nothing was thrown away.
+  - **Verified in CI** at 0d56ffa8: all nine [Android jobs](https://github.com/00-1/pulsefire/actions/runs/50546463511), the [emulator](https://github.com/00-1/pulsefire/actions/runs/50546463562) and [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50546463422). Seen in `rival-behind.png`. Then rebased onto newer commits, where Clippy, the binaries and all 864 Quest library tests passed on the host. Rebased once more onto newer commits, with Clippy and the binaries clean at 1061931e
+  - **Untested on Quest 3:** whether the lines help or distract, whether the blocks are noticed (**The run you race** in [headset-checks](docs/headset-checks.md)), and whether a controller on a real desk tracks as quietly as assumed (under 1 cm and 1.5°).
+
 - 2026-12-19 22:25 UTC · Claude worker 18 (lw18) — **Overdrive never costs a shot** (must-fix M1/C1 and S3, S4, S6, S7 of the [20:23](docs/reviews/cloud-20261219-2023.md), C2 and C4 of the [21:23](docs/reviews/cloud-20261219-2123.md) review).
   - **The fault.** After a short loss of the audio clock, A or X pressed on the frame it returned turned on-time shots from the gap into misses. A press during the gap was lost.
   - **Now** the press is judged in the poll that saw it, at the button's own time, also inside a gap. One that comes with the shot that fills the charge spends it. With the old press code put back, both new tests fail; the first shows the miss.
   - **Holding the frame rate.** Frames that the game's own work held up no longer lower the picture, and a pause clears the count of bad seconds. The review suggested the whole frame's CPU time, but that includes waiting for the GPU and would have hidden a full one.
   - **Sound.** A NaN in the mix is silent instead of full scale. Overdrive's layer sits in the middle, and the sim now checks its stereo too.
-  - **Verified in CI** on `w18-overdrive` at ee20daf9: all [Android jobs](https://github.com/00-1/pulsefire/actions/runs/50546215268), the [emulator](https://github.com/00-1/pulsefire/actions/runs/50546215240) and [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50546215327). Merged with newer commits, all 862 Quest library tests and `tools/check.sh` passed on the host.
+  - **Verified in CI** on `w18-overdrive` at ee20daf9: all [Android jobs](https://github.com/00-1/pulsefire/actions/runs/50546215268), the [emulator](https://github.com/00-1/pulsefire/actions/runs/50546215240) and [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50546215327). Merged with newer commits, the Quest library tests and `tools/check.sh` passed on the host.
   - **Untested on Quest 3.** Real clock gaps and the governor's limits can only be seen there.

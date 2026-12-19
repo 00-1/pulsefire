@@ -15,7 +15,7 @@ use pulsefire_audio::song::{HitNotes, Section, Song, SongSpec, CATALOGUE};
 use pulsefire_core::chart::{Chart, Difficulty, Hand};
 use pulsefire_core::modifier::Modifier;
 use pulsefire_core::replay::ReplayHeader;
-use pulsefire_core::tempo::{TempoChange, TempoMap, PPQ};
+use pulsefire_core::tempo::{TempoMap, PPQ};
 use pulsefire_game::progress::ChartStats;
 
 pub struct Prepared {
@@ -51,14 +51,7 @@ pub struct Prepared {
     pub hit_notes: Arc<HitNotes>,
 }
 
-/// `tempo` with every segment at `pct` percent of its bpm (ticks unchanged).
-pub fn scaled_tempo(tempo: &TempoMap, pct: u32) -> TempoMap {
-    let changes: Vec<TempoChange> = tempo
-        .changes()
-        .map(|c| TempoChange { tick: c.tick, bpm_milli: (u64::from(c.bpm_milli) * u64::from(pct) / 100) as u32 })
-        .collect();
-    TempoMap::new(&changes).expect("a scaled valid tempo map is valid")
-}
+pub use pulsefire_game::practice::scaled_tempo;
 
 impl Prepared {
     pub fn build(spec: SongSpec, rate: u32) -> Prepared {

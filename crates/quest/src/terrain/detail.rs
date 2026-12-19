@@ -7,7 +7,8 @@
 //! fallen insulators, cable runs, junction boxes and copper ore on the
 //! mesas, rice shoots, sheaves, stepping stones, baskets, bamboo and stone
 //! lanterns in the paddies, daisies in the
-//! meadow, cinders and basalt stubs by the lava, glass clusters, chips, split
+//! meadow, cinders, basalt stubs, iron ingots, lengths of chain, tipped
+//! crucibles and ash heaps by the lava, glass clusters, chips, split
 //! geodes, broken panes, scree, cracks and glass veins on the canyon floor, shells, urchins, anemones and sand
 //! ripples on the sea bed, heather and fallen dressed stones on the moor).
 //! Each is under a metre, stays inside its column of ground and keeps clear of
@@ -138,6 +139,15 @@ enum Bit {
     Junction,
     /// A lump of copper ore, green with weather along its top.
     Ore,
+    /// Two iron ingots along the way, a third laid across them.
+    Ingot,
+    /// A length of iron chain along the way, its links flat and upright in turn.
+    Chain,
+    /// An iron crucible tipped on its side, its dark mouth to the player,
+    /// sometimes a dark spill of cooled slag before it.
+    Crucible,
+    /// A low heap of pale ash in two steps.
+    Ash,
 }
 
 /// What lies around in a biome, by weight, and the share of level columns that
@@ -169,7 +179,8 @@ fn kit(theme: usize) -> (&'static [(Bit, f32)], f32) {
         // Static Bloom: a meadow, light, as its garden already fills the view.
         3 => (&[(Daisy, 3.0), (Mound, 1.5), (Stone, 1.0)], 0.03),
         // Ember Relay: cooled slag and broken columns on the black rock.
-        2 => (&[(Stub, 3.0), (Cinder, 2.0), (Stone, 2.0), (Mound, 1.0)], 0.09),
+        // Nothing new is lit: no more light in a drop before C17.
+        2 => (&[(Stub, 3.0), (Cinder, 2.0), (Stone, 1.5), (Ingot, 1.2), (Ash, 1.2), (Chain, 1.0), (Mound, 1.0), (Crucible, 0.8)], FORGE_SHARE),
         // Glasswork: glass grown and broken on the canyon's rock floor.
         // Nothing new is lit: no more light in a drop before C17.
         1 => (&[(Cluster, 3.0), (Chips, 2.0), (Stone, 1.5), (Scree, 1.5), (Mound, 1.5), (Shard, 1.2), (Fissure, 1.2), (Pane, 1.0), (Vein, 1.0), (Geode, 0.7)], CANYON_SHARE),
@@ -214,6 +225,12 @@ const ENGINE_SHARE: f32 = 0.06;
 /// before the old works, 42.9k after). Its insulators and boxes cost more than
 /// stones: at 0.06 the biome went over the cap.
 const MESA_SHARE: f32 = 0.055;
+
+/// Share of Ember Relay's level columns that get something. The black rock
+/// had stubs, cinders and stones only, and room in the budget (41.5k vertices
+/// in view before the forge's leavings, 43.9k after: under Tin Carousel's
+/// 44.9k, so the most any biome draws does not rise).
+const FORGE_SHARE: f32 = 0.1;
 
 /// Night Courier's cars run in these lanes (`terrain::movers`): nothing there.
 fn in_lane(theme: usize, x: f32) -> bool {
@@ -343,6 +360,10 @@ fn put(f: &mut Faces, theme: usize, piece: usize, n: usize, bit: Bit, [x, y, z]:
         Bit::Cable => [0.14, 0.47],
         Bit::Junction => [0.26, 0.24],
         Bit::Ore => [0.3, 0.27],
+        Bit::Ingot => [0.26, 0.31],
+        Bit::Chain => [0.1, 0.45],
+        Bit::Crucible => [0.22, 0.44],
+        Bit::Ash => [0.3, 0.26],
         _ => [0.45, 0.45],
     };
     let (x, z) = (x + jig(1, size[0]), z + jig(2, size[1]));
@@ -748,6 +769,36 @@ fn put(f: &mut Faces, theme: usize, piece: usize, n: usize, bit: Bit, [x, y, z]:
             if r(4) < 0.5 {
                 f.block([x + 0.24, y + 0.07, z - 0.16], [0.14, 0.14, 0.14], Mat::Leaf);
             }
+        }
+        Bit::Ingot => {
+            for s in [-1.0f32, 1.0] {
+                f.block([x + 0.1 * s, y + 0.06, z], [0.16, 0.12, 0.6], Mat::Leaf);
+            }
+            f.block([x, y + 0.18, z + 0.1 * (r(3) - 0.5)], [0.5, 0.12, 0.16], Mat::Leaf);
+        }
+        Bit::Chain => {
+            // Four links, flat and upright in turn, a little off a straight line.
+            for k in 0..4 {
+                let dz = 0.22 * (k as f32 - 1.5);
+                let dx = 0.04 * (r(3 + k) - 0.5);
+                let size = if k % 2 == 0 { [0.16, 0.04, 0.24] } else { [0.04, 0.16, 0.24] };
+                f.block([x + dx, y + size[1] / 2.0, z + dz], size, Mat::Leaf);
+            }
+        }
+        Bit::Crucible => {
+            // On its side, its mouth to the player, so the dark inside shows.
+            f.block([x, y + 0.18, z - 0.02], [0.4, 0.36, 0.42], Mat::Leaf);
+            f.block([x, y + 0.18, z + 0.2], [0.3, 0.26, 0.04], Mat::Dark);
+            if r(3) < 0.5 {
+                // What ran out of it, cooled flat on the rock.
+                f.block([x + 0.04, y + 0.015, z + 0.33], [0.3, 0.03, 0.2], Mat::Dark);
+            }
+        }
+        Bit::Ash => {
+            // Low, so the pale heap stays under the eye's line to the field.
+            let w = 0.44 + 0.14 * r(3);
+            f.block([x, y + 0.06, z], [w, 0.12, w * 0.85], Mat::Pale);
+            f.block([x + 0.04, y + 0.16, z - 0.03], [w * 0.5, 0.08, w * 0.45], Mat::Pale);
         }
         Bit::Mound => unreachable!(),
     }

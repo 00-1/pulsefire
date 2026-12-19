@@ -86,7 +86,7 @@ impl TapSession {
 
     /// Song frames of every stimulus (schedule clicks or flashes on these).
     pub fn stimuli(&self) -> impl Iterator<Item = i64> + '_ {
-        (0..self.count as i64).map(move |i| self.first + i * self.period)
+        (0..self.count as i64).map(move |i| self.first.saturating_add(i * self.period))
     }
 
     pub fn period_frames(&self) -> i64 {
@@ -96,24 +96,33 @@ impl TapSession {
     /// Record a tap (trigger edge) at song frame `frame`. Returns the
     /// stimulus index it was assigned to, if any. Only the first tap per
     /// stimulus counts; taps more than half a period away are ignored.
+    ///
+    /// Worked out in `i128`: the clock saturates a garbage stamp to either
+    /// end of `i64`, and such a tap must simply not count. A rate too low
+    /// for a whole frame per stimulus (period 0) counts nothing.
     pub fn tap(&mut self, frame: i64) -> Option<usize> {
-        let rel = frame - self.first;
-        let idx = (rel + self.period / 2).div_euclid(self.period);
-        if idx < 0 || idx as usize >= self.count {
+        let period = i128::from(self.period);
+        if period <= 0 {
             return None;
         }
-        let idx = idx as usize;
-        let err = rel - idx as i64 * self.period;
-        if err.abs() * 2 >= self.period || self.taps[idx].is_some() {
+        let rel = i128::from(frame) - i128::from(self.first);
+        let idx = (rel + period / 2).div_euclid(period);
+        if idx < 0 || idx >= self.count as i128 {
             return None;
         }
-        self.taps[idx] = Some(err);
-        Some(idx)
+        let err = rel - idx * period;
+        if err.abs() * 2 >= period || self.taps[idx as usize].is_some() {
+            return None;
+        }
+        // |err| < period / 2, so it fits.
+        self.taps[idx as usize] = Some(err as i64);
+        Some(idx as usize)
     }
 
     /// True once the last stimulus's tap window has passed.
     pub fn finished(&self, now: i64) -> bool {
-        now > self.first + (self.count as i64 - 1) * self.period + self.period / 2
+        let period = i128::from(self.period);
+        i128::from(now) > i128::from(self.first) + (self.count as i128 - 1) * period + period / 2
     }
 
     pub fn result(&self) -> Result<TapResult, TapError> {

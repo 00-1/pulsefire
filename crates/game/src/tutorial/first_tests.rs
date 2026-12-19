@@ -36,8 +36,9 @@ fn the_first_lessons_keep_to_what_easy_charts_use() {
 
 #[test]
 fn every_later_lesson_is_called_for_by_its_own_notes() {
-    // Slugs come from the run's obstacles, not its notes.
-    for s in LATER.into_iter().filter(|&s| s != Stage::Slug) {
+    // Slugs come from the run's obstacles, not its notes, and OVERDRIVE from
+    // a chart long enough to fill a charge (`overdrive.rs`).
+    for s in LATER.into_iter().filter(|&s| !matches!(s, Stage::Slug | Stage::Overdrive)) {
         assert_ne!(needs(&stage_chart(s, 4)) & later_bits([s]), 0, "{s:?}");
     }
     assert!(STAGES.iter().all(|s| FIRST.contains(s) || LATER.contains(s)));
@@ -78,7 +79,8 @@ fn each_normal_song_brings_at_most_one_lesson() {
         let chart = Song::generate(spec).chart(Difficulty::Normal);
         let arena = Arena { obstacles: obstacle::Level::Full, ..Arena::default() };
         let slugs = Judge::new(&chart, 48_000, arena).obstacles().list().iter().any(|o| o.is_slug());
-        let new = (needs(&chart) | if slugs { later_bits([Stage::Slug]) } else { 0 }) & left;
+        let wanted = (needs(&chart) | if slugs { later_bits([Stage::Slug]) } else { 0 }) & left;
+        let new = Tutorial::warm_up(wanted, None).map_or(0, |t| t.teaches());
         assert!(new.count_ones() <= 1, "{}: {new:#b}", spec.id);
         left &= !new;
     }

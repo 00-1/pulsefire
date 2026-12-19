@@ -48,7 +48,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with: { components: clippy }
       - uses: Swatinem/rust-cache@v2
-        with: { workspaces: crates/quest, shared-key: xr-runtime }
+        with: { workspaces: crates/quest, shared-key: xr-runtime, save-if: "${{ github.ref == 'refs/heads/main' }}" }
       - name: Build
         id: host
         run: cargo build --manifest-path crates/quest/Cargo.toml --features xr-desktop --bin xr_desktop

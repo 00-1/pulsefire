@@ -1,8 +1,10 @@
 //! A shielded enemy that is shot through its weak spot drops its shield
 //! (GAME_DESIGN §2). Before, the shield vanished with its owner. Now it
 //! topples over its foot towards the outside of the field and shrinks
-//! away, so the player sees the guard beaten as well as the hit. Feedback
-//! only: the judge and the score do not change.
+//! away, so the player sees the guard beaten as well as the hit. A guard
+//! that gets away (a miss) leaves its shield behind instead: greyed, it
+//! stays upright and drops straight down out of the field while its owner
+//! flees. Feedback only: the judge and the score do not change.
 
 use super::*;
 
@@ -12,6 +14,8 @@ pub(super) const TOPPLE_SECS: f32 = 0.5;
 const FALL_SHARE: f32 = 0.6;
 /// Shields falling at once: two hands at the busiest shielded run.
 pub(super) const MAX_TOPPLES: usize = 8;
+/// A left-behind shield falls as anything let go of does (m/s²).
+const DROP_G: f32 = 9.8;
 
 /// A shield let go of at display time `t0`.
 #[derive(Clone, Copy, Debug)]
@@ -24,6 +28,9 @@ pub(super) struct Topple {
     /// +1 falls to the player's right, −1 to the left: away from the
     /// middle of the field, so it never crosses targets still to come.
     out: f32,
+    /// Beaten (a hit): it topples outwards. Otherwise its owner got away
+    /// and it drops straight down.
+    beaten: bool,
     t0: f64,
 }
 
@@ -46,10 +53,16 @@ impl Topple {
         if !(0.0..1.0).contains(&u) {
             return None;
         }
-        // Falls faster and faster until it lies flat, as a slab does.
-        let fall = (u / FALL_SHARE).min(1.0);
-        let lean = std::f32::consts::FRAC_PI_2 * fall * fall;
-        let (pos, face) = toppled(self.pos, self.face, self.size, self.out, lean);
+        let (pos, face) = if self.beaten {
+            // Falls faster and faster until it lies flat, as a slab does.
+            let fall = (u / FALL_SHARE).min(1.0);
+            toppled(self.pos, self.face, self.size, self.out, std::f32::consts::FRAC_PI_2 * fall * fall)
+        } else {
+            // Upright and let go of: it drops, under no one's hand.
+            let age = (t - self.t0) as f32;
+            let [x, y, z] = self.pos;
+            ([x, y - 0.5 * DROP_G * age * age, z], self.face)
+        };
         let k = ((u - FALL_SHARE) / (1.0 - FALL_SHARE)).max(0.0);
         Some((pos, face, 1.0 - k * k))
     }
@@ -65,11 +78,17 @@ pub(super) fn topple_scene(topples: &[Topple], t: f64, scene: &mut Scene) {
 }
 
 impl Play {
-    /// A shielded target was hit: its shield, standing where it was drawn,
-    /// starts to fall. Misses leave it to vanish with its owner. Hidden
-    /// targets (FADE) and Reduce Motion drop none.
+    /// A shielded target was decided: its shield, standing where it was
+    /// drawn, starts to fall. A hit topples it outwards; a miss leaves it
+    /// behind, greyed, to drop. Hidden targets (FADE) and Reduce Motion
+    /// drop none.
     pub(super) fn topple_shield(&mut self, o: &Outcome, t: f64) {
-        if self.view.reduce_motion || o.part != Part::Note || !matches!(o.judgement, Judgement::Perfect | Judgement::Great | Judgement::Good) {
+        let beaten = match o.judgement {
+            Judgement::Perfect | Judgement::Great | Judgement::Good => true,
+            Judgement::Miss => false,
+            _ => return,
+        };
+        if self.view.reduce_motion || o.part != Part::Note {
             return;
         }
         let targets = self.judge.targets();
@@ -87,11 +106,12 @@ impl Play {
             _ => -1.0,
         };
         let s = self.species(&tg);
-        let trim = scale3(enemies::trim(self.view.theme, s, kind_colour(tg.kind, &self.view.hands), &self.view.hands), self.view.brightness);
+        let trim = enemies::trim(self.view.theme, s, kind_colour(tg.kind, &self.view.hands), &self.view.hands);
+        let trim = scale3(if beaten { trim } else { escape::grey(trim) }, self.view.brightness);
         if self.topples.len() >= MAX_TOPPLES {
             self.topples.remove(0);
         }
-        self.topples.push(Topple { pos: c, face, size, trim, out, t0: t });
+        self.topples.push(Topple { pos: c, face, size, trim, out, beaten, t0: t });
     }
 }
 
@@ -133,7 +153,7 @@ mod tests {
     }
 
     #[test]
-    fn a_hit_drops_the_shield_where_it_stood_and_a_miss_does_not() {
+    fn a_hit_drops_the_shield_where_it_stood() {
         let mut p = guard("f2", "R");
         let due = p.judge.targets()[0].frame;
         let standing = slabs(&p, due, 10.0);
@@ -145,9 +165,45 @@ mod tests {
         let at = |g: &Instance| v([g.pos[0], g.pos[1], g.pos[2]]);
         let d = at(&falling[0]) - at(&standing[0]);
         assert!(d.len() <= KICK_M + 1e-3, "it starts where it stood: {d:?}");
-        let mut miss = guard("f2", "R");
-        decide(&mut miss, false, 10.0);
-        assert_eq!((miss.score.miss, miss.topples.len()), (1, 0));
+        assert!(p.topples[0].beaten);
+    }
+
+    #[test]
+    fn a_guard_that_gets_away_leaves_its_shield_to_drop_greyed() {
+        for (cell, shield) in [("f2", "R"), ("b2", "L")] {
+            let mut p = guard(cell, shield);
+            let tg = p.judge.targets()[0];
+            let last = tg.frame + p.judge.windows.good + p.judge.windows.late_grace;
+            let standing = slabs(&p, last, 10.0);
+            assert_eq!(standing.len(), 1);
+            decide(&mut p, false, 10.0);
+            assert_eq!((p.score.miss, p.topples.len(), p.fleeing.len()), (1, 1, 1), "{cell}: the owner flees, the shield stays");
+            let s = p.topples[0];
+            assert!(!s.beaten);
+            // Its rims are greyed like its fleeing owner, not the live trim.
+            let live = enemies::trim(p.view.theme, p.species(&tg), kind_colour(tg.kind, &p.view.hands), &p.view.hands);
+            assert_eq!(s.trim, scale3(escape::grey(live), p.view.brightness));
+            let left = slabs(&p, last + 1, 10.0);
+            assert_eq!(left.len(), 1, "{cell}: drawn where it stood");
+            let at = |g: &Instance| v([g.pos[0], g.pos[1], g.pos[2]]);
+            assert!((at(&left[0]) - at(&standing[0])).len() <= KICK_M + 1e-3);
+            // It drops straight down, faster and faster, and stays upright.
+            let secs = f64::from(TOPPLE_SECS);
+            let (p0, q0, k0) = s.at(10.0).unwrap();
+            let (p1, q1, _) = s.at(10.0 + secs * 0.3).unwrap();
+            let (p2, q2, k2) = s.at(10.0 + secs * 0.6).unwrap();
+            assert_eq!((q0, q1, q2, k0, k2), (s.face, s.face, s.face, 1.0, 1.0));
+            assert!(p1[0] == p0[0] && p1[2] == p0[2] && p2[0] == p0[0] && p2[2] == p0[2], "{cell}: straight down");
+            assert!(p0[1] - p1[1] > 0.0 && p1[1] - p2[1] > 2.0 * (p0[1] - p1[1]), "{cell}: it speeds up");
+            // Half its height down as it starts to shrink, a whole height
+            // down near the end, and gone at the end.
+            let height = enemies::SHIELD_BLOCKS[0].1[1] * s.size;
+            assert!(p0[1] - p2[1] > 0.5 * height, "{cell}: {} m", p0[1] - p2[1]);
+            let (p3, _, late) = s.at(10.0 + secs * 0.9).unwrap();
+            assert!(p0[1] - p3[1] > height, "{cell}: {} m", p0[1] - p3[1]);
+            assert!(late < 0.9 && late > 0.0);
+            assert!(s.at(10.0 + secs).is_none());
+        }
     }
 
     #[test]
@@ -184,6 +240,15 @@ mod tests {
         let mut calm = guard("f2", "R");
         calm.view.reduce_motion = true;
         decide(&mut calm, true, 10.0);
+        let mut calm_miss = guard("f2", "R");
+        calm_miss.view.reduce_motion = true;
+        decide(&mut calm_miss, false, 10.0);
+        let mut fade_miss = guard("f2", "R");
+        fade_miss.set_modifier(Modifier::Fade);
+        decide(&mut fade_miss, false, 10.0);
+        for p in [&calm_miss, &fade_miss] {
+            assert_eq!((p.score.miss, p.topples.len()), (1, 0));
+        }
         let mut fade = guard("f2", "R");
         fade.set_modifier(Modifier::Fade);
         decide(&mut fade, true, 10.0);

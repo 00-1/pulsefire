@@ -17,6 +17,9 @@ pub const BLOCKS: usize = 16;
 /// Share of a block left dark after it, so the blocks read apart.
 pub const GAP: f32 = 0.12;
 
+/// A block first shows once it is this share of its cell wide.
+pub const MIN_SHARE: f32 = 0.15;
+
 /// The fill's blocks for `done` (0..=1) of the song, on a line `width` long:
 /// `(left, right, colour)` from the line's left end, in play order. `colour`
 /// is the fill colour; its tone is applied to red, green and blue. Drawn every
@@ -30,7 +33,8 @@ pub fn blocks(done: f32, width: f32, colour: [f32; 4]) -> impl Iterator<Item = (
         let left = i as f32 * cell;
         let full = left + cell * (1.0 - GAP);
         let right = if i + 1 < lit || done >= 1.0 { full } else { front.min(full) };
-        (right > left).then(|| (left, right, life_tone::tint(colour, i, lit, BLOCKS)))
+        // A sliver thinner than a pixel would flicker at the start of a block.
+        (right - left > MIN_SHARE * cell).then(|| (left, right, life_tone::tint(colour, i, lit, BLOCKS)))
     })
 }
 
@@ -66,10 +70,13 @@ mod tests {
         for n in 1..200 {
             let done = n as f32 / 200.0;
             let b = blocks(done, 2.0, FILL);
-            let last = b.last().unwrap();
+            let Some(last) = b.last() else {
+                assert!(done * BLOCKS as f32 <= MIN_SHARE, "{done}: nothing lit");
+                continue;
+            };
             assert!(last.1 <= done * 2.0 + 1e-5, "{done}: {last:?}");
-            // Never more than one gap short of it.
-            assert!(last.1 >= done * 2.0 - 2.0 / BLOCKS as f32 * GAP - 1e-5, "{done}: {last:?}");
+            // Never more than one gap and a sliver short of it.
+            assert!(last.1 >= done * 2.0 - 2.0 / BLOCKS as f32 * (GAP + MIN_SHARE) - 1e-5, "{done}: {last:?}");
             assert!(b[0].0.abs() < 1e-6, "starts at the left end");
         }
     }
