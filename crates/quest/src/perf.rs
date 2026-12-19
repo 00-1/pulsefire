@@ -186,8 +186,9 @@ pub struct Snapshot {
     pub lead: Pct,
     /// Trigger to start of its showing frame, clamped at zero (ms).
     pub frame_wait: Pct,
-    /// How much later than the first the drawn poses were read (ms), and how
-    /// far that turned the faster hand's aim (degrees). See `latch.rs`.
+    /// Age of the frame's poses when its picture was recorded (ms), and how
+    /// far reading them again turned the faster hand's aim (degrees, 0 if
+    /// they were fresh enough). See `latch.rs`.
     pub latch: Pct,
     pub latch_aim: Pct,
     /// Frames over 1.5x the display period, since start.
@@ -344,8 +345,8 @@ impl Perf {
         self.err_n += 1;
     }
 
-    /// The poses were read again `ns` after the first time, just before the
-    /// picture was recorded, and the aim moved by `deg`.
+    /// The picture is recorded `ns` after the frame's poses were read;
+    /// reading them again moved the aim by `deg`.
     pub fn latched(&mut self, ns: i64, deg: f32) {
         self.latch.push(ns as f32 / 1e6);
         self.latch_aim.push(deg);

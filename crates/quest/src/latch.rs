@@ -1,14 +1,19 @@
-//! Late latching. The poses a frame is built from are read as it starts. By
-//! the time its picture is recorded the game, the image and the GPU's fence
-//! have all been waited for, and the runtime can predict the same display
-//! time from newer tracking. So `xr_app` asks once more just before it
-//! records: the eyes take the new answer, and each blaster already in the
-//! scene is moved to it here. Drawing only. Shots keep the pose of their
-//! trigger edge and the judge never sees this one.
+//! Late latching. The poses a frame is built from are read as it starts.
+//! Usually its picture is recorded a fraction of a millisecond later (0.1 ms
+//! in CI's 90 Hz session). But when the frame had to wait for the image or the
+//! GPU, they are old by then, and the runtime can predict the same display
+//! time from newer tracking. Past [`STALE`], `xr_app` asks once more just
+//! before it records: the eyes take the new answer, and each blaster already
+//! in the scene is moved to it here. Drawing only. Shots keep the pose of
+//! their trigger edge and the judge never sees this one.
 
 use crate::game::{HandPose, Scene};
 use crate::math::{quat_conj, quat_mul, quat_rotate};
 use crate::mesh::MESH_COUNT;
+
+/// Poses older than this are read again. Below it three more calls into the
+/// runtime cost about what they gain.
+pub const STALE: std::time::Duration = std::time::Duration::from_millis(1);
 
 /// What was drawn rigidly with a hand this frame, and the pose it was drawn at.
 #[derive(Clone, Copy, Debug)]
