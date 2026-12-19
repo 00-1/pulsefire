@@ -4,7 +4,7 @@
 //! greedy-merged faces, flat shading in a few steps and one short colour ramp
 //! per place. Each song has its own biome (`catalogue::theme`), meshed once at
 //! start into [`PIECES`] pieces that repeat along the way; a frame only moves
-//! four to six of them, so the ride costs no CPU time and one draw per piece.
+//! four to six of them. The renderer can skip hidden ranges within a piece.
 //!
 //! Every piece has a second version for a song's drops: the same ground, with
 //! lit plants and an avenue of lights, one pair a bar ([`Laid::for_drop`]).
