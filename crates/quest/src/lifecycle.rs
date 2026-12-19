@@ -44,6 +44,17 @@ pub enum FrameCall {
     Frame { foreground: bool },
 }
 
+/// Some runtimes supply valid views without ever setting the TRACKED
+/// bits. Once we have seen both bits we can distinguish a tracking loss
+/// from that case, even across a session stop and restart.
+#[derive(Debug, Default, PartialEq, Eq)]
+enum HeadTracking {
+    #[default]
+    Unknown,
+    Tracked,
+    Lost,
+}
+
 #[derive(Debug, Default)]
 pub struct Lifecycle {
     /// The XR session is begun (between READY and STOPPING).
@@ -57,13 +68,13 @@ pub struct Lifecycle {
     exit_requested: bool,
     /// The game is suspended (paused, preview stopped) until foregrounded.
     suspended: bool,
-    /// A pause is due (Android pause, focus loss, session stop, audio loss);
-    /// taken once per loop iteration by [`Lifecycle::take_pause`].
+    /// A pause is due after draining events or locating the head.
     pending_pause: bool,
     /// Trigger gates must be reset before the next input sync.
     reset_gates: bool,
     /// The headset is off the head (XR_EXT_user_presence, proximity sensor).
     absent: bool,
+    tracking: HeadTracking,
 }
 
 impl Lifecycle {
@@ -150,6 +161,24 @@ impl Lifecycle {
         self.reset_gates = true;
     }
 
+    /// May this frame supply input and a recentre pose? A frozen head is
+    /// still usable for drawing the pause menu, but not for judging a lean
+    /// or accepting RESUME. Invalid views already suspend in `frame`.
+    pub fn view_input(&mut self, renderable: bool, tracked: bool) -> bool {
+        if !renderable {
+            return false;
+        }
+        if tracked {
+            self.reset_gates |= self.tracking == HeadTracking::Lost;
+            self.tracking = HeadTracking::Tracked;
+        } else if self.tracking == HeadTracking::Tracked {
+            self.tracking = HeadTracking::Lost;
+            self.reset_gates = true;
+            self.pending_pause |= !self.suspended;
+        }
+        self.input_live()
+    }
+
     /// A pause is due: suspend the game now (also when the session is not
     /// running, so audio stops at once). The gates reset with it.
     pub fn take_pause(&mut self) -> bool {
@@ -168,7 +197,7 @@ impl Lifecycle {
 
     /// Sync actions and read triggers/buttons this frame?
     pub fn input_live(&self) -> bool {
-        self.focused && self.resumed && !self.quit && !self.absent
+        self.focused && self.resumed && !self.quit && !self.absent && self.tracking != HeadTracking::Lost
     }
 
     /// After the frame wait and view location: suspend, skip or run the game.
@@ -190,8 +219,8 @@ impl Lifecycle {
 }
 
 /// Views that are valid but never reported tracked count as tracked after
-/// this long (a runtime that leaves the TRACKED bits clear must still
-/// recentre; a real tracking loss rarely lasts this long).
+/// this long. After tracking has worked, Lifecycle excludes untracked
+/// views from the gate for the whole interruption.
 pub const UNTRACKED_FALLBACK_NS: i64 = 5_000_000_000;
 
 /// When the Quest loop may re-anchor the play space on the head, and on
@@ -250,20 +279,19 @@ impl RecentreGate {
         self.after = self.after.max(change_ns);
     }
 
-    /// `xrEndSession`: poses from this session must not seed a recentre in
-    /// the next one.
-    pub fn session_ended(&mut self) {
+    /// A pause can start and end in one event drain, without an intervening
+    /// view. Keep any request but discard the pre-interruption pose.
+    pub fn interrupted(&mut self) {
         self.head = None;
         self.untracked_since = None;
     }
 
-    /// This frame's `xrLocateViews`: `pose` is the head (position, yaw) when
-    /// both views have valid position and orientation, `tracked` when both
+    /// This frame's `xrLocateViews`: `pose` is the head (position, yaw) for
+    /// live, valid, renderable views, `tracked` when both position and orientation
     /// are also tracked, `display_ns` the frame's predicted display time.
     pub fn views(&mut self, pose: Option<([f32; 3], f32)>, tracked: bool, display_ns: i64) {
         let Some((pos, yaw)) = pose else {
-            self.head = None;
-            self.untracked_since = None;
+            self.interrupted();
             return;
         };
         let usable = if tracked {
@@ -383,6 +411,26 @@ mod tests {
     }
 
     #[test]
+    fn only_a_loss_of_established_tracking_suspends() {
+        let mut lc = started();
+        assert!(lc.view_input(true, false), "runtime without TRACKED bits");
+        assert!(!lc.view_input(false, true), "hidden frame");
+        assert!(lc.view_input(true, false));
+        assert!(!lc.take_pause());
+        assert!(lc.view_input(true, true));
+        lc.take_gate_reset();
+        assert!(!lc.view_input(true, false));
+        assert!(lc.take_gate_reset() && lc.take_pause());
+        assert_eq!(lc.frame(true, true), FrameCall::Frame { foreground: false });
+        assert!(!lc.view_input(true, false));
+        assert!(!lc.take_pause(), "pause just once");
+        lc.take_gate_reset();
+        assert!(lc.view_input(true, true));
+        assert!(lc.take_gate_reset());
+        assert_eq!(lc.frame(true, true), FrameCall::Frame { foreground: true });
+    }
+
+    #[test]
     fn headset_off_pauses_once_and_kills_input_until_it_is_back_on() {
         let mut lc = started();
         lc.take_gate_reset();
@@ -486,7 +534,7 @@ mod tests {
         assert_eq!(g.due(false), None);
         // The player takes the headset off: STOPPING ends the session.
         assert_eq!(lc.session(XrState::Stopping), SessionAction::End);
-        g.session_ended();
+        g.interrupted();
         // The run ended meanwhile (pause/quit): recentring is allowed, but
         // the only head pose is from the stopped session.
         assert_eq!(g.due(true), None, "no pose from the stopped session");
@@ -548,6 +596,32 @@ mod tests {
     }
 
     #[test]
+    fn recentre_survives_doff_and_long_loss_without_using_a_desk_pose() {
+        let mut lc = started();
+        let mut g = RecentreGate::default();
+        let old = ([0.0, 1.6, 0.0], 0.0);
+        let new = ([0.2, 1.5, 0.4], 1.57);
+        g.views(lc.view_input(true, true).then_some(old), true, 0);
+        g.done();
+        g.views(Some(old), true, 10 * MS);
+        lc.user_presence(false);
+        g.request();
+        assert!(lc.take_pause());
+        g.interrupted();
+        assert_eq!(g.due(true), None, "no pre-pause head");
+        g.views(lc.view_input(true, true).then_some(old), true, 20 * MS);
+        assert_eq!(g.due(true), None, "tracked on a desk");
+        lc.user_presence(true);
+        for t in [30 * MS, 6_000 * MS] {
+            g.views(lc.view_input(true, false).then_some(old), false, t);
+            assert_eq!(g.due(true), None, "no time limit on real tracking loss");
+        }
+        g.views(lc.view_input(true, true).then_some(new), true, 6_011 * MS);
+        assert_eq!(g.due(false), None, "fixed arena");
+        assert_eq!(g.due(true), Some(new));
+    }
+
+    #[test]
     fn a_failed_recentre_gives_up_until_the_next_request() {
         let mut g = RecentreGate::default();
         g.views(Some(([0.0, 1.6, 0.0], 0.0)), true, 0);
@@ -592,6 +666,10 @@ mod tests {
 
         /// One loop iteration as `xr_app::run` does it.
         fn frame(&mut self, views_ok: bool, should_render: bool) {
+            self.frame_with_tracking(views_ok, should_render, true);
+        }
+
+        fn frame_with_tracking(&mut self, views_ok: bool, should_render: bool, tracked: bool) {
             if self.lc.take_pause() {
                 self.d.app.suspend(&mut self.d.host);
             }
@@ -599,12 +677,13 @@ mod tests {
                 self.d.tick_audio();
                 return;
             }
+            let live = self.lc.view_input(views_ok && should_render, tracked);
             if self.lc.take_gate_reset() {
                 self.gates = Default::default();
             }
             let mut shots = Vec::new();
             let mut held = [false; 2];
-            if self.lc.input_live() {
+            if live {
                 for h in 0..2 {
                     held[h] = self.down[h];
                     let e = self.gates[h].sync_edges(Some(Sample { down: self.down[h], changed: self.changed[h], last_change_time: self.changed_at[h] }));
@@ -616,6 +695,9 @@ mod tests {
                 }
             }
             self.fired += shots.len();
+            if self.lc.take_pause() {
+                self.d.app.suspend(&mut self.d.host);
+            }
             match self.lc.frame(views_ok, should_render) {
                 FrameCall::Suspend => {
                     self.d.app.suspend(&mut self.d.host);
@@ -624,6 +706,7 @@ mod tests {
                 FrameCall::Skip => self.d.tick_audio(),
                 FrameCall::Frame { foreground } => {
                     if foreground {
+                        self.d.app.fe.reanchor();
                         self.d.app.foreground(&mut self.d.host);
                     }
                     self.d.held = held;
@@ -685,6 +768,32 @@ mod tests {
         assert_eq!(s.d.screen(), Screen::Paused);
         s.set_trigger(1, false);
         s.frame(true, true);
+        s.click(Act::Resume);
+        assert_eq!(s.d.screen(), Screen::Playing);
+    }
+
+    #[test]
+    fn untracked_head_freezes_the_song_before_a_shot_and_needs_a_fresh_resume() {
+        let mut s = Sim::new();
+        s.click(Act::Play);
+        s.click(Act::Start);
+        s.d.bot_until(90 * 3, |_| false);
+        let at = s.d.app.running().unwrap().2;
+        let fired = s.fired;
+        s.set_trigger(1, true);
+        s.frame_with_tracking(true, true, false);
+        assert_eq!(s.d.screen(), Screen::Paused);
+        s.d.point(Act::Resume);
+        s.set_trigger(1, false);
+        s.frame_with_tracking(true, true, false);
+        s.set_trigger(1, true);
+        s.frame_with_tracking(true, true, false);
+        s.frames(5);
+        assert_eq!(s.fired, fired, "no press on loss, while lost or on recovery");
+        assert_eq!(s.d.screen(), Screen::Paused);
+        assert_eq!(s.d.app.running().unwrap().2, at);
+        s.set_trigger(1, false);
+        s.frames(1);
         s.click(Act::Resume);
         assert_eq!(s.d.screen(), Screen::Playing);
     }

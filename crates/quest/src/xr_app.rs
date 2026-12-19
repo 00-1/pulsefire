@@ -720,8 +720,10 @@ unsafe fn run_vulkan(
                             // Join any in-flight action read before ending the session.
                             drop(poller.take());
                             session.end().map_err(xe("session end"))?;
-                            // A pending recentre must wait for views from the next session.
-                            recentre.session_ended();
+                            // Returning to a menu may involve a new standing position.
+                            if game.can_recentre() {
+                                recentre.request();
+                            }
                             game.perf.gap();
                         }
                         SessionAction::Exit => break 'main,
@@ -745,6 +747,9 @@ unsafe fn run_vulkan(
                 xr::Event::UserPresenceChangedEXT(e) => {
                     log::info!("user present: {}", e.is_user_present());
                     lc.user_presence(e.is_user_present());
+                    if !e.is_user_present() && game.can_recentre() {
+                        recentre.request();
+                    }
                 }
                 xr::Event::InteractionProfileChanged(_) => {
                     // The PCM rate belongs to the controller now bound (0: none, or no PCM).
@@ -820,6 +825,7 @@ unsafe fn run_vulkan(
             }
         }
         if lc.take_pause() {
+            recentre.interrupted();
             let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, hands: &hands, pcm: &mut pcm, early: &mut early, slots: &slots, refresh_ext: avail.fb_display_refresh_rate };
             game.suspend(&mut host);
         }
@@ -870,7 +876,7 @@ unsafe fn run_vulkan(
         // The head is last frame's: it must have been located after the root
         // changed, or the old-root pose is applied on top of the new root.
         game.set_recentre_waits(recentre.wanted());
-        if let Some((head, yaw)) = recentre.due(game.can_recentre()) {
+        if let Some((head, yaw)) = recentre.due(game.can_recentre() && lc.input_live() && fs.should_render) {
             // Between frames only: this frame's views, hands and layer all use the new space.
             match session.create_reference_space(root, posef(&play_space.recentred(head, yaw))) {
                 Ok(space) => {
@@ -899,6 +905,23 @@ unsafe fn run_vulkan(
         if clock.is_some() && audio.is_some() {
             stall_reopens = 0;
         }
+
+        // Resolve head tracking before either input path can deliver a shot
+        // or press RESUME. Keep drawing valid views through tracking loss.
+        // Fixed storage: `Session::locate_views` builds two Vecs and calls the runtime twice per frame.
+        let (flags, view_count) = locate_views(&session, &stage, fs.predicted_display_time, &mut views)?;
+        let required = xr::ViewStateFlags::ORIENTATION_VALID | xr::ViewStateFlags::POSITION_VALID;
+        let views_ok = view_count == VIEW_COUNT as usize && flags.contains(required);
+        if views_ok {
+            let (a, b) = (views[0].pose.position, views[1].pose.position);
+            head = [(a.x + b.x) / 2.0, (a.y + b.y) / 2.0, (a.z + b.z) / 2.0];
+            let o = views[0].pose.orientation;
+            yaw = app::yaw_of([o.x, o.y, o.z, o.w]);
+            head_rot = [o.x, o.y, o.z, o.w];
+        }
+        let tracked = flags.contains(xr::ViewStateFlags::ORIENTATION_TRACKED | xr::ViewStateFlags::POSITION_TRACKED);
+        let live = lc.view_input(views_ok && fs.should_render, tracked);
+        recentre.views(live.then_some((head, yaw)), tracked, t_display);
 
         // Input: trigger edges with the aim pose at the edge time, buttons, stick.
         shots.clear();
@@ -930,7 +953,7 @@ unsafe fn run_vulkan(
         }
         if let Some(p) = &poller {
             *lock(&p.state.queue) = audio.as_ref().map(|a| a.queue());
-            let cfg = input_poll::Config { live: lc.input_live(), fire, point, click: game.shot_live(), xr_to_mono };
+            let cfg = input_poll::Config { live, fire, point, click: game.shot_live(), xr_to_mono };
             let mut shared = lock(&p.state.shared);
             shared.configure(cfg, gate_reset, now_ns, fs.predicted_display_period.as_nanos());
             let got = shared.take();
@@ -950,7 +973,7 @@ unsafe fn run_vulkan(
             held = got.held;
             (confirm, back, menu, stick) = (got.confirm, got.back, got.menu, got.stick);
             game.perf.clamped += got.clamped;
-        } else if lc.input_live() {
+        } else if live {
             session.sync_actions(&[(&hands.set).into()]).map_err(xe("sync actions"))?;
             let synced_ns = audio_out::mono_now_ns();
             let sync_xr = xr_to_mono.map(|o| synced_ns - o);
@@ -992,7 +1015,7 @@ unsafe fn run_vulkan(
             // No sync this frame: the next one starts a fresh interval.
             last_sync_xr = None;
         }
-        if lc.input_live() {
+        if live {
             // State of the last sync, whichever thread made it.
             let down = |h: usize| hands.confirm.state(&session, hands.paths[h]).is_ok_and(|s| s.is_active && s.current_state);
             confirm_held = down(0) || down(1);
@@ -1020,21 +1043,6 @@ unsafe fn run_vulkan(
             }
         }
 
-        // Views first: head pose drives menu placement and the arena centre.
-        // Fixed storage: `Session::locate_views` builds two Vecs and calls the runtime twice per frame.
-        let (flags, view_count) = locate_views(&session, &stage, fs.predicted_display_time, &mut views)?;
-        let required = xr::ViewStateFlags::ORIENTATION_VALID | xr::ViewStateFlags::POSITION_VALID;
-        let views_ok = view_count == VIEW_COUNT as usize && flags.contains(required);
-        if views_ok {
-            let (a, b) = (views[0].pose.position, views[1].pose.position);
-            head = [(a.x + b.x) / 2.0, (a.y + b.y) / 2.0, (a.z + b.z) / 2.0];
-            let o = views[0].pose.orientation;
-            yaw = app::yaw_of([o.x, o.y, o.z, o.w]);
-            head_rot = [o.x, o.y, o.z, o.w];
-        }
-        let tracked = flags.contains(xr::ViewStateFlags::ORIENTATION_TRACKED | xr::ViewStateFlags::POSITION_TRACKED);
-        recentre.views(views_ok.then_some((head, yaw)), tracked, t_display);
-
         {
             let input = Input {
                 t: t_display as f64 / 1e9,
@@ -1056,11 +1064,19 @@ unsafe fn run_vulkan(
                 clock,
             };
             let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, hands: &hands, pcm: &mut pcm, early: &mut early, slots: &slots, refresh_ext: avail.fb_display_refresh_rate };
+            // A valid but newly untracked view can request a pause after
+            // the event drain. Freeze the run before this frame's judgement.
+            if lc.take_pause() {
+                game.suspend(&mut host);
+            }
             match lc.frame(views_ok, fs.should_render) {
                 FrameCall::Suspend => game.suspend(&mut host),
                 FrameCall::Skip => {}
                 FrameCall::Frame { foreground } => {
                     if foreground {
+                        // Re-place even a pause panel drawn while the headset
+                        // was off, without moving the arena under a live run.
+                        game.fe.reanchor();
                         game.foreground(&mut host);
                     }
                     game.frame(&input, &mut host, &mut scene);
@@ -1072,7 +1088,7 @@ unsafe fn run_vulkan(
         if let Some(p) = &poller {
             lock(&p.state.shared).set_click(game.shot_live());
         }
-        send_pcm(&session, &hands, &mut pcm, lc.input_live());
+        send_pcm(&session, &hands, &mut pcm, live);
 
         if !fs.should_render {
             game.perf.gap();
