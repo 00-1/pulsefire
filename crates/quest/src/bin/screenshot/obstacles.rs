@@ -1,10 +1,10 @@
-//! Stereo contrast of the movement cue at the two-beat warning.
+//! Stereo contrast of the movement cue at four beats and at the two-beat warning.
 use super::{eyes, math, Camera, Path, Scene, EYE, HEAD, RATE};
 use pulsefire::{game::View, mesh::MeshId, obstacles};
 use pulsefire_audio::song::CATALOGUE;
 use pulsefire_core::geom::v3;
 use pulsefire_core::judge::Arena;
-use pulsefire_core::obstacle::{Kind, Obstacle};
+use pulsefire_core::obstacle::{Kind, Obstacle, M_PER_BEAT};
 use pulsefire_core::tempo::{TempoMap, PPQ};
 use pulsefire_game::catalogue;
 
@@ -13,10 +13,16 @@ use pulsefire_game::catalogue;
 /// Left walls are standing, right walls seated. Use a fixed tempo and no
 /// other gameplay so that neither shots nor a chart edit can move the test.
 pub(super) fn probe(cam: &mut Camera<'_>, out: &Path) {
+    capture(cam, out, 2, "obstacle-materials.png");
+    capture(cam, out, 4, "obstacle-materials-far.png");
+}
+
+fn capture(cam: &mut Camera<'_>, out: &Path, beats: u64, name: &str) {
+    let distance = beats as f32 * M_PER_BEAT;
     let mut scene = Scene::default();
     scene.push(
         MeshId::Tile,
-        [0., HEAD[1] + 3.5, -6.5],
+        [0., HEAD[1] + 3.5, -distance - 0.5],
         [14., 7., 1.],
         math::QUAT_ID,
         [0.55, 0.55, 0.55, 1.],
@@ -44,7 +50,7 @@ pub(super) fn probe(cam: &mut Camera<'_>, out: &Path) {
             seated: kind == Kind::WallRight,
             ..Arena::default()
         };
-        let o = Obstacle::at(kind, 2 * u64::from(PPQ), &tempo, RATE, arena.seated);
+        let o = Obstacle::at(kind, beats * u64::from(PPQ), &tempo, RATE, arena.seated);
         let start = scene.lists[MeshId::Tile as usize].len();
         obstacles::scene(&mut scene, &view, &[o], 0, RATE, &arena, 1., 1.);
 
@@ -59,7 +65,7 @@ pub(super) fn probe(cam: &mut Camera<'_>, out: &Path) {
         tips.push((id, choice, inside, border));
     }
 
-    cam.capture_checked(&scene, &out.join("obstacle-materials.png"), |rgba| {
+    cam.capture_checked(&scene, &out.join(name), |rgba| {
         let w = EYE as usize;
         for (eye, view) in eyes().iter().enumerate() {
             let luma = |point| {
@@ -83,7 +89,7 @@ pub(super) fn probe(cam: &mut Camera<'_>, out: &Path) {
                 lowest = lowest.min(ratio);
             }
             println!(
-                "eye {eye}: {} obstacle arrows at 6 m, minimum tip contrast {lowest:.2}:1",
+                "eye {eye}: {} obstacle arrows at {distance} m, minimum tip contrast {lowest:.2}:1",
                 tips.len()
             );
         }

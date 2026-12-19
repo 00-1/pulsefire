@@ -934,7 +934,7 @@ fn mine_gallery(cam: &mut Camera, out: &Path) {
 mod obstacle_samples;
 
 /// Walls and beams coming up in four worlds, as `obstacle-<song>-<kind>-<cm>.png`:
-/// the first of each kind, far off and close by.
+/// the first of each kind, far off, at the warning distance and close by.
 fn obstacle_gallery(cam: &mut Camera, out: &Path) {
     use pulsefire_core::obstacle::Level;
     obstacle_samples::probe(cam, out);
@@ -949,7 +949,7 @@ fn obstacle_gallery(cam: &mut Camera, out: &Path) {
                 continue;
             }
             seen.push(o.kind);
-            for metres in [12.0f32, 3.5] {
+            for metres in [12.0f32, 6.0, 3.5] {
                 let mut play = Play::with_arena(&chart, RATE, arena);
                 play.view = pulsefire::app::view_of(&Profile::default(), id);
                 let frame = o.frame - (metres / o.speed * RATE as f32) as i64;
