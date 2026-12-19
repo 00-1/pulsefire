@@ -55,6 +55,17 @@ enum HeadTracking {
     Lost,
 }
 
+// XR_EXT_user_presence is independent of focus. xrBeginSession queues
+// a fresh reading on supporting systems, but there is no query to repair
+// a missing change event during a running session.
+#[derive(Debug, Default, PartialEq, Eq)]
+enum Presence {
+    #[default]
+    PresentOrUnsupported,
+    Absent,
+    AwaitingView,
+}
+
 /// One hand's confirm, back and menu actions. Both confirm and back can
 /// resume a paused song. Like a trigger, each must be seen up after a
 /// break in input before a reported change to down counts as a press.
@@ -122,8 +133,7 @@ pub struct Lifecycle {
     pending_pause: bool,
     /// Trigger gates must be reset before the next input sync.
     reset_gates: bool,
-    /// The headset is off the head (XR_EXT_user_presence, proximity sensor).
-    absent: bool,
+    presence: Presence,
     tracking: HeadTracking,
 }
 
@@ -188,8 +198,14 @@ impl Lifecycle {
         }
     }
 
-    /// XR events were dropped: a trigger edge may be lost, re-arm the gates.
+    /// Either direction of a presence change (or a whole interruption)
+    /// could have gone missing. Pause before accepting any more input.
+    /// A later sensor event in this same drain still wins.
     pub fn events_lost(&mut self) {
+        self.pending_pause |= !self.suspended;
+        if self.presence == Presence::Absent {
+            self.presence = Presence::AwaitingView;
+        }
         self.reset_gates = true;
     }
 
@@ -204,10 +220,10 @@ impl Lifecycle {
     /// Putting it back on foregrounds the game (a run stays on its pause
     /// screen; song select restarts its preview).
     pub fn user_presence(&mut self, present: bool) {
-        if !present && !self.absent {
+        if !present && self.presence != Presence::Absent {
             self.pending_pause = true;
         }
-        self.absent = !present;
+        self.presence = if present { Presence::PresentOrUnsupported } else { Presence::Absent };
         self.reset_gates = true;
     }
 
@@ -225,6 +241,12 @@ impl Lifecycle {
             self.tracking = HeadTracking::Lost;
             self.reset_gates = true;
             self.pending_pause |= !self.suspended;
+        }
+        // After queue overflow fall back to the same checks as a system
+        // without a sensor, but only on a fresh usable foreground view.
+        if self.presence == Presence::AwaitingView && self.can_interact() {
+            self.presence = Presence::PresentOrUnsupported;
+            self.reset_gates = true;
         }
         self.input_live()
     }
@@ -247,7 +269,11 @@ impl Lifecycle {
 
     /// Sync actions and read triggers/buttons this frame?
     pub fn input_live(&self) -> bool {
-        self.focused && self.resumed && !self.quit && !self.absent && self.tracking != HeadTracking::Lost
+        self.presence == Presence::PresentOrUnsupported && self.can_interact()
+    }
+
+    fn can_interact(&self) -> bool {
+        self.running && self.focused && self.resumed && !self.quit && self.tracking != HeadTracking::Lost
     }
 
     /// After the frame wait and view location: suspend, skip or run the game.
@@ -949,6 +975,54 @@ mod tests {
         assert_eq!(s.d.screen(), Screen::Paused, "putting the headset on never resumes play by itself");
         s.click(Act::Resume);
         assert_eq!(s.d.screen(), Screen::Playing);
+    }
+
+    #[test]
+    fn lost_don_event_recovers_without_resuming_on_a_held_trigger() {
+        let mut s = Sim::new();
+        s.click(Act::Play);
+        s.click(Act::Start);
+        s.d.bot_until(90 * 3, |_| false);
+        s.lc.user_presence(false);
+        s.frames(2);
+        s.d.point(Act::Resume);
+        s.set_trigger(1, true);
+        s.lc.session(XrState::Visible);
+        s.lc.session(XrState::Focused);
+        s.frames(2);
+        assert!(!s.lc.input_live(), "focus alone cannot override the sensor");
+
+        s.lc.events_lost();
+        s.frames(3);
+        assert!(s.lc.input_live());
+        assert_eq!(s.d.screen(), Screen::Paused);
+        s.set_trigger(1, false);
+        s.frames(2);
+        s.click(Act::Resume);
+        assert_eq!(s.d.screen(), Screen::Playing);
+    }
+
+    #[test]
+    fn overflow_waits_for_live_views_and_respects_a_new_absence() {
+        let mut lc = started();
+        assert!(lc.view_input(true, true));
+        lc.events_lost();
+        assert!(lc.take_pause());
+        assert_eq!(lc.frame(true, true), FrameCall::Frame { foreground: true });
+        lc.user_presence(false);
+        lc.events_lost();
+        assert!(lc.take_pause());
+        assert!(!lc.input_live());
+        assert!(!lc.view_input(false, true));
+        assert!(!lc.view_input(true, false));
+        lc.pause(false);
+        assert!(!lc.view_input(true, true));
+        lc.resume();
+        assert!(!lc.input_live());
+        lc.user_presence(false);
+        assert!(!lc.view_input(true, true));
+        lc.user_presence(true);
+        assert!(lc.view_input(true, true));
     }
 
     #[test]
