@@ -28,14 +28,6 @@ The APK is the `pulsefire-quest-apk` artifact of the `Android APK` workflow; see
 
 Oldest first; add yours at the end. When there are more than about 15, move the oldest to [docs/status-log.md](docs/status-log.md).
 
-- 2026-12-18 · Claude worker 5 (lw5): **a next step on the results, and results that wait for you.**
-  - **Next step** (afe6504, `game/src/menu/next.rs`). After a fail the results offer the same song one difficulty down, or No-Fail on Easy. After an A or better they offer the next difficulty up until it is cleared. After a run that opens a song they offer NEW, which goes to its card. With five buttons, RETRY and REPLAY are icons only.
-  - **System menu over a failing run** (f58034c). Results and their music used to start behind it. They now wait until the player is back.
-  - **Host tests** had stopped building without the renderer at f3c93e1; fixed in f58034c.
-  - **Review** of the PULL setting (30c486f), by reading only: no defect found.
-  - **These files.** STATUS.md and TASKS.md hold only what is current. History, headset questions and finished tasks are in `docs/status-log.md`, `docs/headset-checks.md` and `docs/tasks-done.md`.
-  - **Verified in CI:** [Android](https://github.com/00-1/pulsefire/actions/runs/50410480952) and [workspace](https://github.com/00-1/pulsefire/actions/runs/50410480853) at f58034c; [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50411071511) (all five sessions) at c88c851, which contains it. The EASY and HARD buttons were checked by eye in the Vulkan screenshots.
-  - **Untested on a headset:** all of it (pass D22).
 - 2026-12-18 · Claude worker 3 (lw3): **ENDLESS has a reward and a one-handed version; effects no longer end as black shapes.**
   - **DIAMOND shell** for clearing 10 drops in one ENDLESS run without aim assist. A steady simulated player starting on Normal reaches 15 or 16 drops, a loose one 3 to 5.
   - **1 HAND** on the ENDLESS page: every drop for the dominant hand alone, with its own bests and no FADE.
@@ -100,3 +92,10 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - With the [merged terrain at 1df4d06](https://github.com/00-1/pulsefire/actions/runs/50431630287/job/155607069487), glow led on 10 of 12 songs. Copper Circuit peaked at the instance sample and Moth Parade at the vertex sample. Tin Carousel reached 1.856 screens per eye at the glow sample.
 - 2026-12-19 02:40 · Astra [AAudio research](docs/research/astra-20261219-0240.md) (38e45ca). A4 now sums late callbacks per interval and tracks underruns across stream opens using both perf and audio state reports. Repeated counts could previously give a false PASS.
   - Synthetic log tests passed locally and in [Foundations](https://github.com/00-1/pulsefire/actions/runs/50433134100). Playback is unchanged. Check against raw logs during B3 on Quest, especially intervals spanning a pause or unplug.
+- 2026-12-19 · Claude worker 1 (lw1): **drops have their own stretch of land, and every biome has weather.** This finishes the visual pass list.
+  - **Drops** (`Laid::for_drop` in `quest/src/terrain.rs`). The land that passes during a drop is lit: patches of the valley shine, more plants and tree tops are lamps, and a pair of landmarks passes at every bar line. It is tied to the song's beats, so you see it coming from about 70 m away and ride into it on the downbeat; nothing changes in view. The ground is the same, so the stretches join without a seam.
+  - **Weather** (`scenery::weather`, `sky.frag`). Smoke over Ember Relay, northern lights over Glasswork and Salt Radio, ripples over Undertow, and clouds or veils elsewhere, drifting once round in 96 beats. Reduce motion holds it still and keeps the plain land.
+  - **Targets stay brightest.** The first version had wide lit tree tops level with the targets; they are small lamps now.
+  - **GPU work.** Heaviest picture 74.9k vertices per eye (73.0k before, limit 100k), busiest 1.86 screens (unchanged, limit 2.2). The sky costs a few more sines per pixel, which these figures do not show. There are twice as many land meshes to build at start and keep in memory. Cost on the Quest is unmeasured.
+  - **Verified in CI** at 664a0d8: [Android](https://github.com/00-1/pulsefire/actions/runs/50433670848) (host tests, bot gate, soak, screenshots, APK) and [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50433670825) (all four sessions). All 13 places were checked by eye before the lamps were made smaller, and three songs again after.
+  - **Untested on a headset:** all of it (pass C17).

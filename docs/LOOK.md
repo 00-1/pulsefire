@@ -11,6 +11,8 @@ What Pulsefire takes from [brickmap](https://github.com/00-1/brickmap) and the g
 | Colour ramps, one mood per place (`palettes.rs`) | Six tones worked out in `terrain.vert` from the arena's two colours | ARENA choices recolour a whole biome for free |
 | Tone steps and dither | Half-metre blocks in four tones, fixed to the world | Screen-fixed dither would differ between the eyes and shimmer |
 | Crystals, lava and water that give light | Cover `Glow` flashes with the kick; `Flow` has glints that run with the beat | No extra lights or passes |
+| Biomes that change as you travel | Every piece has a lit version for drops, placed by the beats it passes on | You see a drop coming and ride into it on the downbeat; nothing ever changes in view |
+| Skies | Clouds in two flat tones, or curtains of light (`sky.frag`) | Worked out per pixel from a few sines: no texture, no pass, and none near the horizon where the land fades into plain sky |
 | Fog and "melt" at the far end | The land fades into the sky's own colour from 44 m | No visible edge, no discarded pixels |
 | Cube particles, wisps | `debris.rs` | |
 | Point-cloud grass and trees | Not taken: trees are a few blocks | Thousands of small discs cost too many vertices, and shimmer in a headset |
