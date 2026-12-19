@@ -831,7 +831,7 @@ unsafe fn run_vulkan(
                     // silent clock after its input gate already lifted.
                     lc.audio_lost();
                     audio = fresh;
-                    let mut host = XrHost { retry_audio: &mut retry_audio, audio: audio.as_ref(), fake: &mut fake, session: &session, pcm: &mut pcm, early: &mut early, slots: &slots, refresh_ext: avail.fb_display_refresh_rate };
+                    let mut host = XrHost { retry_audio: &mut retry_audio, audio: audio.as_ref(), fake: &mut fake, session: &session, pcm: &mut pcm, early: &mut early, slots: &slots, refresh_ext: avail.fb_display_refresh_rate, motors: None };
                     game.apply_volumes(&mut host);
                     // Headphones plugged or Bluetooth connected: swap to that route's offsets.
                     game.set_audio_route(audio.as_ref().and_then(|a| a.route), &mut host);
@@ -854,7 +854,7 @@ unsafe fn run_vulkan(
                 lock(&p.state.shared).suspend();
             }
             recentre.interrupted();
-            let mut host = XrHost { retry_audio: &mut retry_audio, audio: audio.as_ref(), fake: &mut fake, session: &session, pcm: &mut pcm, early: &mut early, slots: &slots, refresh_ext: avail.fb_display_refresh_rate };
+            let mut host = XrHost { retry_audio: &mut retry_audio, audio: audio.as_ref(), fake: &mut fake, session: &session, pcm: &mut pcm, early: &mut early, slots: &slots, refresh_ext: avail.fb_display_refresh_rate, motors: None };
             game.suspend(&mut host);
         }
         if !lc.running() {
@@ -1111,7 +1111,7 @@ unsafe fn run_vulkan(
                 menu,
                 clock,
             };
-            let mut host = XrHost { retry_audio: &mut retry_audio, audio: audio.as_ref(), fake: &mut fake, session: &session, pcm: &mut pcm, early: &mut early, slots: &slots, refresh_ext: avail.fb_display_refresh_rate };
+            let mut host = XrHost { retry_audio: &mut retry_audio, audio: audio.as_ref(), fake: &mut fake, session: &session, pcm: &mut pcm, early: &mut early, slots: &slots, refresh_ext: avail.fb_display_refresh_rate, motors: Some((&hands, live)) };
             // A valid but newly untracked view can request a pause after
             // the event drain. Freeze the run before this frame's judgement.
             if lc.take_pause() {
@@ -1139,6 +1139,7 @@ unsafe fn run_vulkan(
         if let Some(p) = &poller {
             lock(&p.state.shared).finish_frame(capture, game.input_capture(), game.shot_live());
         }
+        // Sent already if the frame ran. Otherwise drop what is waiting.
         send_haptics(&session, &hands, &mut pcm, live);
         if live && pcm_wanted && rate_probe.due([pcm.rate(0), pcm.rate(1)], now_ns) {
             let mut found = false;
@@ -1343,7 +1344,7 @@ unsafe fn run_vulkan(
     // No more input clicks once suspend posts the final stop. xrEndSession
     // belongs to STOPPING only, never to a lost session.
     drop(poller.take());
-    let mut host = XrHost { retry_audio: &mut retry_audio, audio: audio.as_ref(), fake: &mut fake, session: &session, pcm: &mut pcm, early: &mut early, slots: &slots, refresh_ext: false };
+    let mut host = XrHost { retry_audio: &mut retry_audio, audio: audio.as_ref(), fake: &mut fake, session: &session, pcm: &mut pcm, early: &mut early, slots: &slots, refresh_ext: false, motors: None };
 
     // Everything drops in reverse order of creation, here and on every
     // early return: the queue drains, then the swapchain and its targets,
@@ -1364,12 +1365,14 @@ struct XrHost<'a> {
     audio: Option<&'a AudioOut>,
     fake: &'a mut FakeClock,
     session: &'a xr::Session<xr::Vulkan>,
-    /// This frame's PCM haptics, sent by `send_pcm` after the frame.
+    /// This frame's PCM haptics.
     pcm: &'a mut PcmHaptics,
     /// Shots already clicked before pose location: their click is not repeated.
     early: &'a mut app::EarlyClicks,
     slots: &'a Slots,
     refresh_ext: bool,
+    /// Where haptics go during `App::frame`, and whether the runtime plays any.
+    motors: Option<(&'a Hands, bool)>,
 }
 
 /// Local days since 1970 from the wall clock and time zone; 0 if unknown or
@@ -1429,6 +1432,11 @@ impl Host for XrHost<'_> {
     }
     fn haptic_limit(&mut self, peak: f32) {
         self.pcm.set_limit(peak);
+    }
+    fn cues_done(&mut self) {
+        if let Some((hands, live)) = self.motors {
+            send_haptics(self.session, hands, self.pcm, live);
+        }
     }
     fn cue(&mut self, cue: Cue) {
         match cue {
