@@ -301,7 +301,7 @@ impl SfxRelease {
         Self { samples: vec![0.0; n].into_boxed_slice(), read: n }
     }
 
-    fn add(&mut self, mut voice: Voice, dt: f32, gain: f32) {
+    fn add(&mut self, voice: &mut Voice, dt: f32, gain: f32) {
         if voice.age() == 0.0 {
             return; // Replaced in the same pickup, never heard.
         }
@@ -726,7 +726,7 @@ impl Mixer {
             Patch::Sfx(_) if warning => Some((1, voice.serial, i)),
             _ => None,
         }).min().map(|(_, _, i)| i)?;
-        self.release.add(self.sfx[slot], self.dt, 1.0);
+        self.release.add(&mut self.sfx[slot], self.dt, 1.0);
         Some(slot)
     }
 
@@ -766,6 +766,12 @@ impl Mixer {
             let hit = |v: &Voice| v.active && matches!(v.patch, Patch::Sfx(h) if h.is_hit()) && v.age() < DUCK_WINDOW_SECS;
             if c.sfx.is_hit() || (c.sfx == Sfx::Milestone && self.sfx.iter().any(hit)) {
                 for v in self.sfx.iter_mut().filter(|v| accent(&**v)) {
+                    // Fade just the removed fraction. An accent starting
+                    // on this sample already attacks at its ducked level.
+                    if !v.ducked && v.age() > 0.0 {
+                        let mut old = *v;
+                        self.release.add(&mut old, self.dt, 1.0 - DUCK_GAIN);
+                    }
                     v.duck(DUCK_GAIN);
                 }
             }
@@ -1766,6 +1772,27 @@ mod tests {
             m.render(&mut buf);
         }
         assert_eq!(m.stats.sfx_dropped_voices, 0);
+    }
+
+    #[test]
+    fn ducking_a_live_accent_preserves_the_waveform_and_does_not_stack() {
+        let play = |hits| {
+            let q = Arc::new(SfxQueue::new());
+            let mut m = Mixer::new(48_000, q.clone());
+            q.push(sfx(Sfx::Milestone, 0));
+            render_all(&mut m, 211, 64);
+            for _ in 0..hits {
+                q.push(SfxCmd { gain: 0.0, ..sfx(Sfx::HitGreat, 0) });
+            }
+            render_all(&mut m, 1024, 17)
+        };
+        let full = play(0);
+        let ducked = play(1);
+        assert_eq!(ducked, play(2));
+        assert!(full[0].abs() > 1e-4);
+        assert!((ducked[0] - full[0]).abs() < 1e-6);
+        let peak = |x: &[f32]| x[1500..].iter().copied().fold(0.0f32, f32::max);
+        assert!((peak(&ducked) / peak(&full) - DUCK_GAIN).abs() < 0.01);
     }
 
     #[test]

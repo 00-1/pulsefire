@@ -223,7 +223,7 @@ pub struct Voice {
     side_lp: f32,
     var: f32,
     /// Already ducked under a hit (GAME_DESIGN §8); ducking never stacks.
-    ducked: bool,
+    pub(crate) ducked: bool,
     /// Glide start frequency (mono instruments).
     glide_from: f32,
     /// Sends to the echo and to the room.
