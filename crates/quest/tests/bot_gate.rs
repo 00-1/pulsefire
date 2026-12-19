@@ -10,7 +10,9 @@
 //! Three log-only passes (a slow reactor, two later hold onsets) print margins
 //! without gating.
 
+use pulsefire::game::SCENE_RESERVE;
 use pulsefire::harness::{BotStyle, Driver};
+use pulsefire::render::MAX_INSTANCES;
 use pulsefire_core::chart::Difficulty;
 use pulsefire_core::judge::{Judgement, Part};
 use pulsefire_core::modifier::Modifier;
@@ -154,6 +156,7 @@ fn play_all(style: BotStyle, tag: &str, modifier: Modifier, check: Check) -> (Ve
             d.strays.clear();
             d.breaks.clear();
             d.wide.clear();
+            d.peak = (0, 0);
             let secs = d.app.fe.songs[idx].secs as usize;
             d.bot_step();
             let fastest = d.app.running().map(|(p, _, _)| fastest_hold(&p.judge));
@@ -188,8 +191,8 @@ fn play_all(style: BotStyle, tag: &str, modifier: Modifier, check: Check) -> (Ve
                     let sp = &mut spread[diff as usize];
                     *sp = (sp.0 + 1, sp.1.min(r.acc_bp), sp.2.max(r.counts[3] + r.counts[4]), sp.3.max(r.counts[5]), sp.4 + d.breaks.len());
                     let line = format!(
-                        "{tag} {id} {diff:?}: {frames} frames, counts {:?} (P/G/G/M/mine/stray), {chart}, max combo {}, fc {}, acc {}, timing {:?}, {}",
-                        r.counts, r.max_combo, r.full_combo, r.acc_bp, r.timing_ms, fastest.unwrap_or_default()
+                        "{tag} {id} {diff:?}: {frames} frames, counts {:?} (P/G/G/M/mine/stray), {chart}, max combo {}, fc {}, acc {}, timing {:?}, {}, peak instances {:?}",
+                        r.counts, r.max_combo, r.full_combo, r.acc_bp, r.timing_ms, fastest.unwrap_or_default(), d.peak
                     );
                     if r.difficulty != diff || !check(r, &run) {
                         failures.push(format!("{line} (played {:?}); unfair misses {:?}; strays {:?}; breaks {:?}", r.difficulty, run.unfair, d.strays, d.breaks));
@@ -203,6 +206,11 @@ fn play_all(style: BotStyle, tag: &str, modifier: Modifier, check: Check) -> (Ve
                 }
             };
             println!("{line}");
+            // Past these the renderer drops effects, or a list reallocates on
+            // the frame thread. Half the buffer is left for a worse player.
+            if d.peak.0 > MAX_INSTANCES / 2 || d.peak.1 > SCENE_RESERVE {
+                failures.push(format!("{tag} {id} {diff:?}: {:?} instances (all, longest list)", d.peak));
+            }
             if d.screen() == Screen::Results {
                 d.press(Act::ToSongSelect);
             }

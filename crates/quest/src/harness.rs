@@ -214,6 +214,8 @@ pub struct Driver {
     pub app: App,
     pub host: SimHost,
     pub scene: Scene,
+    /// Most instances in one frame, and in one mesh list, since last reset.
+    pub peak: (usize, usize),
     /// Display clock, CLOCK_MONOTONIC-like nanoseconds.
     pub t_ns: i64,
     /// Per-hand aim directions used for the last frame.
@@ -282,6 +284,7 @@ impl Driver {
             app,
             host: SimHost { day: 20_805, transport, deck, cues: 0, saved_profile: None, replays: Vec::new() },
             scene: Scene::default(),
+            peak: (0, 0),
             t_ns: 1_000_000_000,
             aim: [[0.0, -0.1, -1.0]; 2],
             held: [false; 2],
@@ -375,6 +378,8 @@ impl Driver {
             h(false);
         }
         self.frame_allocs = self.alloc_probe.map_or(0, |p| p() - a0);
+        let longest = self.scene.lists.iter().map(Vec::len).max().unwrap_or(0);
+        self.peak = (self.peak.0.max(self.scene.len()), self.peak.1.max(longest));
     }
 
     // Model a player with correctly calibrated equipment. Trigger edges
