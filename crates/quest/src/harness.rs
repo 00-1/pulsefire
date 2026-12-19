@@ -346,13 +346,19 @@ impl Driver {
         self.frame_allocs = self.alloc_probe.map_or(0, |p| p() - a0);
     }
 
+    // Model a player with correctly calibrated equipment. Trigger edges
+    // arrive late by INPUT. Continuous poses follow the displayed world.
+    fn offset_frames(&self, key: pulsefire_game::Key) -> i64 {
+        i64::from(self.app.fe.profile.settings.get(key)) * i64::from(RATE) / 1000
+    }
+
     /// Where the player's head is: leaning or ducking as an obstacle comes
     /// near, else at rest.
     fn head(&self) -> [f32; 3] {
         let Some((play, gen, _)) = self.app.running().filter(|_| self.dodges) else { return self.head };
         let Some(o) = self.host.transport.origin_at(self.host.deck.mixer.stream_frame() - 1).filter(|o| o.gen == gen) else { return self.head };
         let now = self.host.deck.mixer.stream_frame() - o.origin;
-        let w = play.judge.obstacles().dodge(now, RATE);
+        let w = play.judge.obstacles().dodge(now + self.offset_frames(pulsefire_game::Key::VisualOffset), RATE);
         [self.head[0] + w.x, self.head[1] + w.y, self.head[2] + w.z]
     }
 
@@ -425,7 +431,8 @@ impl Driver {
         if let Some((play, gen, _)) = self.app.running() {
             let presented = self.host.deck.mixer.stream_frame() + STEP;
             if let Some(o) = self.host.transport.origin_at(presented - 1).filter(|o| o.gen == gen) {
-                let now = presented - o.origin;
+                let display = presented - o.origin + self.offset_frames(pulsefire_game::Key::VisualOffset);
+                let now = presented - o.origin - self.offset_frames(pulsefire_game::Key::InputOffset);
                 let j = &play.judge;
                 let st = self.style;
                 // A new run, a fresh play (section loop) or a rewind: shoot again.
@@ -466,7 +473,7 @@ impl Driver {
                         self.held[h] = true;
                         if aim[h].is_none() {
                             let hold = &j.holds()[i];
-                            let c = j.hold_cursor(hold, hold.start + st.hold_follow(now - hold.start));
+                            let c = j.hold_cursor(hold, hold.start + st.hold_follow(display - hold.start));
                             let o = self.hands[h];
                             aim[h] = Some(st.biased([c.x - o[0], c.y - o[1], c.z - o[2]]));
                         }
@@ -710,6 +717,17 @@ mod tests {
             profile.settings.set(Key::Seated, 1);
             profile.settings.set(Key::DominantHand, 0);
             profile.settings.set(Key::ApproachSpeed, 120);
+            // Exercise both calibration limits and a picture leading
+            // the trigger clock without adding another full-song sweep.
+            let (input, visual) = match m {
+                Modifier::Mirror => (-150, 150),
+                Modifier::Fade => (250, -250),
+                Modifier::OneLife => (0, 0),
+                Modifier::OneHand => (120, -80),
+                _ => unreachable!(),
+            };
+            profile.settings.set(Key::InputOffset, input);
+            profile.settings.set(Key::VisualOffset, visual);
             let mut d = Driver::new(profile);
             d.seat_player(m == Modifier::OneHand);
             d.idle(5);
@@ -768,6 +786,7 @@ mod tests {
             assert_eq!(*name, pulsefire_game::profile::replay_file(id, r.difficulty));
             let replay = Replay::from_bytes(bytes).unwrap();
             assert_eq!(Modifier::from_flags(replay.header.flags), m);
+            assert_eq!((replay.header.input_offset_ms, replay.header.visual_offset_ms), (input, visual));
             assert_eq!(replay.arena().head, arena.head);
             assert!(replay.arena().seated && replay.arena().speed_pct == arena.speed_pct);
             // Ghost blasters must follow the seated hands, including the absent right controller.
@@ -783,7 +802,11 @@ mod tests {
             }
             let prep = Prepared::build(CATALOGUE[song], RATE);
             let chart = prep.replay_chart(r.difficulty, &replay.header);
-            let (score, _) = replay.play_back(&chart).unwrap();
+            let (score, outcomes) = replay.play_back(&chart).unwrap();
+            // A Perfect still allows several milliseconds of clock drift.
+            for o in outcomes {
+                assert_eq!(o.error, 0, "{m:?} {o:?}");
+            }
             assert_eq!((score.score, score.max_combo, score.perfect), (r.score, r.max_combo, r.counts[0]), "{m:?}");
             assert!(score.ticks_held > 0 && score.ticks_dropped == 0 && score.holds_broken == 0, "{m:?}");
             assert_eq!(score.one_life, m == Modifier::OneLife);
