@@ -1210,6 +1210,11 @@ impl App {
         }
 
         // A lost controller is named until it is back or the run goes on.
+        if self.fe.screen() == Screen::Paused {
+            if let Some(r) = &mut self.run {
+                r.hand_loss.paused(input.aim_tracked);
+            }
+        }
         if self.fe.hand_lost().is_some_and(|h| input.aim_tracked[h as usize] || self.fe.screen() != Screen::Paused) {
             self.fe.set_hand_lost(None);
         }
@@ -4274,6 +4279,39 @@ mod tests {
                 rig.step(&[], None, false);
             }
             assert_eq!(rig.app.screen(), Screen::Playing);
+        }
+    }
+
+    #[test]
+    fn one_hand_recovery_in_the_pause_menu_protects_the_next_count_in() {
+        use pulsefire_game::Act;
+        for (h, hand) in [(0, Hand::Left), (1, Hand::Right)] {
+            let mut rig = Rig::new();
+            rig.app.fe.profile.settings.set(Key::DominantHand, h as i32);
+            rig.tracked[h] = false;
+            rig.press(Act::TutorialOneHand);
+            rig.shoot_start_target();
+            for _ in 0..120 {
+                rig.step(&[], None, false);
+            }
+            assert_eq!(rig.app.fe.hand_lost(), Some(hand));
+            rig.tracked[h] = true;
+            for _ in 0..180 {
+                rig.step(&[], None, false);
+            }
+            assert_eq!((rig.app.screen(), rig.app.fe.hand_lost()), (Screen::Paused, None));
+            // The other controller resumes. A frozen pose isn't tracking.
+            rig.tracked[h] = false;
+            rig.inferred[h] = true;
+            rig.press(Act::Resume);
+            for _ in 0..60 {
+                rig.step(&[], None, false);
+            }
+            assert_eq!(rig.app.screen(), Screen::Playing);
+            for _ in 0..60 {
+                rig.step(&[], None, false);
+            }
+            assert_eq!((rig.app.screen(), rig.app.fe.hand_lost()), (Screen::Paused, Some(hand)));
         }
     }
 

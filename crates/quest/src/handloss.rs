@@ -18,12 +18,12 @@ pub struct HandLoss {
     active: [f64; 2],
     last: f64,
     /// The controller a 1 HAND chart needs even after a long rest.
-    required: Option<usize>,
+    required: [bool; 2],
 }
 
 impl Default for HandLoss {
     fn default() -> Self {
-        HandLoss { seen: [f64::NEG_INFINITY; 2], active: [f64::NEG_INFINITY; 2], last: f64::NEG_INFINITY, required: None }
+        HandLoss { seen: [f64::NEG_INFINITY; 2], active: [f64::NEG_INFINITY; 2], last: f64::NEG_INFINITY, required: [false; 2] }
     }
 }
 
@@ -32,9 +32,22 @@ impl HandLoss {
     /// so one that is not there at all pauses the run too, instead of
     /// every shot of the other hand missing for no visible reason.
     pub fn require(&mut self, h: usize, t: f64) {
-        if self.required.replace(h) != Some(h) {
+        if !self.required[h] {
+            self.required = [h == 0, h == 1];
             self.seen[h] = t;
             self.active[h] = t;
+        }
+    }
+
+    /// The required controller may wake up and go missing again while
+    /// the menu is open. Use the frozen play time: update shifts both
+    /// timestamps by the pause duration on resume.
+    pub fn paused(&mut self, tracked: [bool; 2]) {
+        for (h, tracked) in tracked.into_iter().enumerate() {
+            if self.required[h] && tracked {
+                self.seen[h] = self.last;
+                self.active[h] = self.last;
+            }
         }
     }
 
@@ -52,7 +65,7 @@ impl HandLoss {
         for h in 0..2 {
             if tracked[h] {
                 self.seen[h] = t;
-                if fired[h] || self.required == Some(h) {
+                if fired[h] || self.required[h] {
                     self.active[h] = t;
                 }
             } else if t - self.seen[h] > LOST_SECS && self.seen[h] - self.active[h] < IN_USE_SECS {

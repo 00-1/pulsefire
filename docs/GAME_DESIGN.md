@@ -485,7 +485,7 @@ Teach each step through demonstration, highlighting, stage icons and progress pi
 
 ### Pause and resume
 
-Pause is triggered by the menu button, `XR_SESSION_STATE` leaving FOCUSED, a proximity sensor off-head event, or a controller in use dropping out: no pose for 1 s from a hand that fired in the 15 s before (`quest/src/handloss.rs`). The pause panel names the hand until it is back; RESUME plays on without it. A hand that is not shooting never pauses, so one controller may sleep; in a 1 HAND run only the dominant one counts.
+The menu button, `XR_SESSION_STATE` leaving FOCUSED and a proximity sensor off-head event pause play. So does losing aim tracking for 1 s on a controller in use (`quest/src/handloss.rs`). Normally a hand counts as in use if it fired in the 15 s before tracking stopped. In 1 HAND only the dominant controller counts, even before the first shot or after a long rest. The pause panel names the missing hand until it returns. RESUME plays on through the same outage. Once tracking returns, even in the pause menu, losing the required controller again can pause play.
 
 **On pause:**
 
