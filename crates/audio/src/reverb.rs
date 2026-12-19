@@ -18,6 +18,8 @@ const LOW_CUT_HZ: f32 = 250.0;
 const DAMP_HZ: f32 = 6_000.0;
 /// A tail below this is silence (and never reaches slow denormals).
 const FLOOR: f32 = 1e-9;
+/// A new level is reached within about 30 ms.
+const GLIDE: f32 = 0.002;
 
 struct Line {
     buf: Box<[f32]>,
@@ -52,6 +54,8 @@ pub(crate) struct Reverb {
     damp_k: f32,
     low: f32,
     low_k: f32,
+    /// The room's level as heard now.
+    wet: f32,
 }
 
 impl Reverb {
@@ -68,6 +72,7 @@ impl Reverb {
             damp_k: k(DAMP_HZ),
             low: 0.0,
             low_k: k(LOW_CUT_HZ),
+            wet: knobs::get(Knob::Room),
         }
     }
 
@@ -81,8 +86,11 @@ impl Reverb {
 
     /// Adds the room's answer to `send` into `out` (interleaved stereo).
     pub fn process(&mut self, send: &[f32], out: &mut [f32]) {
-        let wet = knobs::get(Knob::Room);
+        let room = knobs::get(Knob::Room);
         for (s, o) in send.chunks_exact(2).zip(out.chunks_exact_mut(2)) {
+            // Turned in the LAB mid-song, it glides instead of clicking.
+            self.wet += (room - self.wet) * GLIDE;
+            let wet = self.wet;
             let dry = (s[0] + s[1]) * 0.5;
             self.low += (dry - self.low) * self.low_k;
             let mut x = self.predelay.read();
