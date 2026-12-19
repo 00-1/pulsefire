@@ -163,6 +163,7 @@
 - [ ] **Under the system menu (1 min, with pass A1).** In a song, press the Meta button. The song should pause, the arena stay drawn behind the menu and the guns vanish. Close the menu: the guns should be back at once, on the pause panel. Code: `hands_shown` in `quest/src/lifecycle.rs`.
 - [ ] **The name on the title (with A1).** Do you try to shoot PULSEFIRE without being told? Are the letters a comfortable look up, and do the hops feel on the beat? Is a shot ever fired when you meant to press a button? Constants at the top of `quest/src/title.rs`.
 - [ ] **Armour across two beats (with pass C).** Copper Circuit on Hard: an armoured target takes two hits a beat apart while the other hand shoots something between them. Clear at once, or does the second hit get forgotten? `astride` in `audio/src/song/runs.rs`.
+- [ ] **Fresh guns and quick launches (with pass A4).** In the log's `perf` lines, how large are the two `latch` times in songs? Under 1 ms means the pictures already use fresh poses and nothing more is needed. If p99 is higher, do the guns follow your hands better with it than after `setprop debug.pulsefire.latch off` and a restart? Then compare `pipelines: … ms` on the first launch after installing with the second launch: it should be shorter. Code: `quest/src/latch.rs`, `quest/src/pipeline_cache.rs`.
 
 ## From cloud reports, 19 Dec
 

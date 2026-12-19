@@ -2,6 +2,7 @@
 
 Older finished tasks from [TASKS.md](../TASKS.md), newest first. Only the links were adjusted.
 
+- [x] Claude worker 19 (lw19) 2026-12-19 — Late latching of the view and guns when a frame had to wait over 1 ms, the age of the poses in the `perf` line, and a pipeline cache kept between launches. Untested on Quest.
 - [x] Claude worker 4 (lw4) 2026-12-19 — Hit notes rest per hand and only after an unshot target, follow a turn of the head, and survive a pause or a full set of voices (21:23 review S1, S2, N6 to N8). Untested on Quest.
 - [x] Claude worker 16 (lw16) 2026-12-19 — The rings of the HALO and ATOM shells stay thin ellipses for every target of the tested chart (N4 of the 15:15 review with it: one light for the whole ride; and `spirv-val` on the APK's shaders, N16). Headset check: **New shells**.
 - [x] Claude worker 20 (lw20) 2026-12-19 — A random player (“monkey”) over the whole app in the Quest library tests (`quest/src/monkey.rs`), and the fault it found: RECORDS left tiles out for a player who has won everything.
