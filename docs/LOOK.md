@@ -62,6 +62,10 @@ Shoot the armour off the sunflower to see its smile. Four of its eight petals ca
 
 In the stereo gallery, check the hand marks in `kinds-static-bloom-mono.png` and compare `boss-static-bloom-fight.png` with `boss-static-bloom-dead.png` for the final burst.
 
+## Night Courier
+
+The city at night has [its own street life](../crates/quest/src/enemies/courier.rs). An alley cat sits up in a collar of trim and swishes its tail every two beats. A pigeon beats grey wings on each beat. A traffic signal looks out from under its cap, its lamps lit down the middle. The armoured one is the night tram: eyes behind the windscreen, low headlamps, and a pantograph that snaps up to the wire on each beat and sinks back. On the giant in the last drop it touches every second beat. All moving parts sit behind the bodies, so nothing crosses the ring or reaches the hand marks. Reduce Motion holds the tail and wings still and leaves the pantograph down. Each one keeps the draw budget of the species it replaced. Check `enemies.png`, `kinds-night-courier-mono.png` and `boss-night-courier-fight.png`.
+
 ## Tin Carousel
 
 The fairground holds [four wind-up toys](../crates/quest/src/enemies/tin.rs). The tin bird turns the key in its back half a turn per beat. A carousel horse faces you, its pole through the forelock, and a drum has its sticks over the rim. The armoured carousel has a canopy over a drum, with a horse on a pole at each side, behind the ring. The horses top out every second beat, and once a bar on the giant in the last drop. Reduce Motion holds the key still and the horses level. Each toy keeps the draw budget of the species it replaced. Check `enemies.png`, `kinds-tin-carousel-mono.png` and `boss-tin-carousel-fight.png`.

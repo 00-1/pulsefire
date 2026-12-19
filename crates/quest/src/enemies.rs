@@ -13,6 +13,7 @@ use crate::mesh::{MeshId, Vertex, BASE_MESHES};
 use std::f32::consts::{PI, TAU};
 
 mod bloom;
+mod courier;
 mod forge;
 mod glass_rays;
 mod tin;
@@ -71,9 +72,13 @@ pub enum Species {
     Bumblebee,
     Dandelion,
     Sunflower,
+    Cat,
+    Pigeon,
+    Signal,
+    Tram,
 }
 
-pub const SPECIES: usize = 29;
+pub const SPECIES: usize = 33;
 pub const ALL: [Species; SPECIES] = {
     use Species::*;
     [
@@ -82,6 +87,7 @@ pub const ALL: [Species; SPECIES] = {
         Crucible, Stamper, Bellows, Furnace,
         Windup, Pony, Drum, Carousel,
         Tulip, Bumblebee, Dandelion, Sunflower,
+        Cat, Pigeon, Signal, Tram,
     ]
 };
 
@@ -116,6 +122,10 @@ const BODIES: [&[&str]; SPECIES] = [
     bloom::BUMBLEBEE,
     bloom::DANDELION,
     bloom::SUNFLOWER,
+    courier::CAT,
+    courier::PIGEON,
+    courier::SIGNAL,
+    courier::TRAM,
 ];
 
 /// A moving part: a flat picture whose left column is the joint. A `whole`
@@ -141,7 +151,10 @@ const RIDERS: usize = 12;
 const PETAL: usize = 13;
 const BEE_WING: usize = 14;
 const COROLLA: usize = 15;
-const PARTS: [Part; 16] = [
+const TAIL: usize = 16;
+const PINION: usize = 17;
+const PANTOGRAPH: usize = 18;
+const PARTS: [Part; 19] = [
     Part { rows: &[".tt.", "tttt", "tbtt", "tttt", "ttt.", ".tt.", ".t.."], whole: false },
     Part { rows: &["..b.b", "..bbb", "bbbb.", "...b."], whole: false },
     Part { rows: &["..t", "ttt", "tst", "ttt", "..t"], whole: false },
@@ -158,6 +171,9 @@ const PARTS: [Part; 16] = [
     Part { rows: bloom::PETAL, whole: false },
     Part { rows: bloom::BEE_WING, whole: false },
     Part { rows: bloom::COROLLA, whole: true },
+    Part { rows: courier::TAIL, whole: false },
+    Part { rows: courier::PINION, whole: false },
+    Part { rows: courier::PANTOGRAPH, whole: true },
 ];
 
 pub const ENEMY_MESHES: usize = SPECIES + PARTS.len();
@@ -187,6 +203,8 @@ enum Move {
     Unfold,
     /// Eight petals open together behind a sunflower's face.
     Bloom,
+    /// Snap up on the beat and sink back, touches a beat.
+    Reach(f64),
 }
 
 struct Limb {
@@ -221,7 +239,11 @@ fn limb(s: Species) -> Option<Limb> {
         Species::Tulip => pair(PETAL, 1.6, -0.5, -1.25, Move::Unfold),
         Species::Bumblebee => pair(BEE_WING, 2.35, 1.55, -1.25, Move::Flap(0.6, 2.0)),
         Species::Sunflower => one(COROLLA, 0.0, -1.25, Move::Bloom),
-        Species::Jelly | Species::Lantern | Species::Watcher | Species::Hopper | Species::Mite | Species::Skate | Species::Stingray | Species::Crucible | Species::Pony | Species::Drum | Species::Dandelion => None,
+        // One tail, at the cat's right haunch and behind it.
+        Species::Cat => Some(Limb { part: TAIL, at: [3.5, -3.0, -1.0], pair: false, how: Move::Flap(0.35, 0.5) }),
+        Species::Pigeon => pair(PINION, 2.6, -0.5, -1.0, Move::Flap(0.5, 1.0)),
+        Species::Tram => one(PANTOGRAPH, 5.0, -2.0, Move::Reach(1.0)),
+        Species::Jelly | Species::Lantern | Species::Watcher | Species::Hopper | Species::Mite | Species::Skate | Species::Stingray | Species::Crucible | Species::Pony | Species::Drum | Species::Dandelion | Species::Signal => None,
     }
 }
 
@@ -240,7 +262,7 @@ const BIOMES: [[Species; 4]; 13] = {
         [Moth, Hopper, Sprout, Beetle],
         [Crab, Owl, Watcher, Drone],
         [Owl, Sprout, Fish, Hopper],
-        [Drone, Owl, Lantern, Gearbot],
+        [Cat, Pigeon, Signal, Tram],
         [Windup, Pony, Drum, Carousel],
     ]
 };
@@ -367,6 +389,10 @@ pub fn draw(scene: &mut Scene, s: Species, st: &Stance) {
             }
             Move::Bob(rate) => {
                 joint[1] += tin::bob(st.beat, rate);
+                math::QUAT_ID
+            }
+            Move::Reach(rate) => {
+                joint[1] += courier::reach(st.beat, rate);
                 math::QUAT_ID
             }
             Move::Unfold => hinge(1.05 - 0.90 * bloom::opening(st.beat, 1.0)),
