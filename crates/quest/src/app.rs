@@ -672,6 +672,8 @@ struct LastRun {
     replay: LoadedReplay,
     /// An autoplay run (watched, never a player's run).
     auto: bool,
+    /// Poll-time practice is watchable, but even a tied score cannot set pace.
+    estimated: bool,
 }
 
 pub struct App {
@@ -1252,10 +1254,10 @@ impl App {
                         if sc.perfect + sc.great + sc.good + sc.miss > 0 {
                             let (acc, fc) = (sc.accuracy_bp(), sc.full_combo());
                             l.last = Some((acc, fc));
-                            // Practice best: full tempo passes without aim assist only
-                            // (dim on song select, no stars; PracticeBest has no flag).
+                            // PracticeBest has no assist, speed or clock flags.
                             let id = self.fe.songs[r.song].id;
-                            l.last_best = r.prep.speed_pct == 100 && !r.play.judge.arena.assist && self.fe.profile.record_practice(id, r.diff, l.start_bar, l.bars, acc, fc);
+                            let eligible = r.prep.speed_pct == 100 && !r.play.judge.arena.assist && !self.fe.estimated_run();
+                            l.last_best = eligible && self.fe.profile.record_practice(id, r.diff, l.start_bar, l.bars, acc, fc);
                             if l.last_best {
                                 save_profile = true;
                             }
@@ -1436,7 +1438,7 @@ impl App {
                     host.save_replay(&name, Box::new(move || pulsefire_core::replay::Replay::encode(&header, &inputs, &poses)));
                     self.fe.set_saved_replay(&name);
                 }
-                self.last_run = Some(LastRun { song: r.song, diff: r.diff, prep: r.prep, replay, auto: false });
+                self.last_run = Some(LastRun { song: r.song, diff: r.diff, prep: r.prep, replay, auto: false, estimated: self.fe.estimated_run() });
             }
             self.fe.set_replay_available(self.last_run.is_some());
             self.run_commands(host, input.head);
@@ -1754,7 +1756,7 @@ impl App {
         if rival.is_none() && best.is_none() {
             return;
         }
-        let last = self.last_run.as_ref().filter(|l| !l.auto && l.song == song && l.diff == diff);
+        let last = self.last_run.as_ref().filter(|l| !l.auto && !l.estimated && l.song == song && l.diff == diff);
         let last = last.map(|l| (l.replay.header.clone(), l.replay.inputs.clone()));
         let read = host.replay_reader(&self.fe.replay_file(id, diff));
         let (prep, rate) = (prep.clone(), self.rate);
@@ -1809,7 +1811,7 @@ impl App {
         match res {
             // The charter is deterministic; a different hash means the chart changed since.
             Ok(r) if r.header.chart_hash == load.prep.replay_chart(load.diff, &r.header).hash() && r.header.rate == self.rate => {
-                self.last_run = Some(LastRun { song: load.song, diff: load.diff, prep: load.prep, replay: r, auto: load.auto });
+                self.last_run = Some(LastRun { song: load.song, diff: load.diff, prep: load.prep, replay: r, auto: load.auto, estimated: false });
                 self.command(Command::WatchReplay, host, head);
             }
             other => {
@@ -2018,7 +2020,7 @@ impl App {
                 host.lowpass(20_000.0, 100.0);
                 self.preview = None;
                 self.pace_load = None;
-                if tut.is_none() && section.is_none() && endless.is_none() && speed_pct == 100 {
+                if tut.is_none() && section.is_none() && endless.is_none() && speed_pct == 100 && !self.fe.estimated_run() {
                     let crown = !no_fail && self.fe.profile.settings.get(Key::Assist) == 0;
                     self.load_pace(song, difficulty, crown, &prep, host);
                 }
@@ -2407,6 +2409,8 @@ mod tests {
     use super::*;
     use crate::math;
     use crate::transport::{Deck, Transport};
+
+    mod timing;
 
     #[test]
     fn tutorial_overlay_is_pulled_above_the_floor_keeping_its_angles() {
