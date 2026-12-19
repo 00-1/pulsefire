@@ -128,6 +128,7 @@ mod tests {
             ("song.rs", include_str!("../../audio/src/song.rs")),
             ("figures.rs", include_str!("../../audio/src/song/figures.rs")),
             ("moments.rs", include_str!("../../audio/src/song/moments.rs")),
+            ("mines.rs", include_str!("../../audio/src/song/mines.rs")),
             ("bursts.rs", include_str!("../../audio/src/song/bursts.rs")),
             ("twins.rs", include_str!("../../audio/src/song/twins.rs")),
             ("runs.rs", include_str!("../../audio/src/song/runs.rs")),
