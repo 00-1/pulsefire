@@ -21,6 +21,7 @@ mod listener;
 mod popups;
 mod rest;
 mod scoring;
+mod shed;
 
 pub(crate) use listener::Listener;
 
@@ -600,6 +601,8 @@ pub struct Play {
     kicks: Vec<Kick>,
     /// Shields struck lately, rocking back (`deflect.rs`).
     clangs: Vec<deflect::Clang>,
+    /// Armour plates coming off their enemies (`shed.rs`).
+    sheds: Vec<shed::Shed>,
     fx: Vec<Fx>,
     /// Display-clock seconds of the latest combo milestone / combo break.
     combo_swell: f64,
@@ -712,6 +715,7 @@ impl Play {
             ghost_hands: false,
             kicks: Vec::with_capacity(MAX_KICKS),
             clangs: Vec::with_capacity(deflect::MAX_CLANGS),
+            sheds: Vec::with_capacity(shed::MAX_SHEDS),
             fx: Vec::with_capacity(MAX_FX),
             combo_swell: f64::MIN,
             mult_swell: f64::MIN,
@@ -1165,6 +1169,7 @@ impl Play {
         self.particles.retain(|p| p.live(t_now));
         self.kicks.retain(|k| t_now - k.t0 < KICK_SECS);
         self.clangs.retain(|c| t_now - c.t0 < KICK_SECS);
+        self.sheds.retain(|s| s.at(t_now).is_some());
         self.fx.retain(|f| t_now - f.t0 < fx_secs(f.kind));
     }
 
@@ -1349,6 +1354,7 @@ impl Play {
             (Part::Obstacle, _) => return,
             _ => {}
         }
+        self.shed_plate(o, t);
         // Use the tier earned on this shot, before the arena lights ease up.
         let heat = match o.judgement {
             Judgement::Perfect | Judgement::Great | Judgement::Good => show::heat_for(self.score.multiplier()),
@@ -1803,6 +1809,7 @@ impl Play {
         for p in &self.particles {
             p.draw(t, scene);
         }
+        shed::shed_scene(&self.sheds, t, scene);
 
         self.fx_scene(t, calm, grades, scene);
         if let Some(f) = &self.finale {
