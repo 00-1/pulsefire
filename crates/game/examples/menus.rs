@@ -198,6 +198,7 @@ fn main() {
         modifier: pulsefire_core::modifier::Modifier::Fade,
         sections: sections(&[9_900, 9_700, 8_900, 9_800, 9_600, 9_900, 9_750, 9_400, 9_900], s.fe.sections(1).len()),
         aim: aim(),
+        boss: Some(true),
     };
     g.fe.song_finished(RunResult { song: 0, difficulty: Difficulty::Easy, ..r.clone() }, &mut Vec::new());
     g.shot("00-guide-3", None);

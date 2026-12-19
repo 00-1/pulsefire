@@ -1930,7 +1930,14 @@ impl FrontEnd {
         if prog.new_best {
             badges.push("NEW BEST!");
         }
-        l.label(badges.join("  "), x, 0.135, ui::SMALL_PX, Align::Left, ui::GOLD);
+        let badges = badges.join("  ");
+        // The boss after the badges: a gold head if it burst, a dim one if
+        // it got away, none if the run never decided it.
+        if let Some(burst) = r.boss {
+            let bx = if badges.is_empty() { x } else { x + crate::font::text_width(&badges) as f32 * ui::SMALL_PX + 0.04 };
+            l.icon(Icon::Boss, bx, 0.1415, ui::SMALL_PX, if burst { ui::GOLD } else { ui::DIM });
+        }
+        l.label(badges, x, 0.135, ui::SMALL_PX, Align::Left, ui::GOLD);
         // Points against the earlier best, at the score's right.
         if let Some(d) = prog.score_diff.filter(|&d| d != 0) {
             // Smaller beside a seven-digit score.
@@ -3755,6 +3762,7 @@ mod tests {
                 hist: [9; progress::HIST_BINS],
                 counts: [1_180, 128, 104, 12, 12, 112],
                 obstacles: (18, 24),
+                boss: Some(true),
                 max_combo: 1_212,
                 sections: vec![crate::progress::SectionAcc { acc_bp: 6_000, judged: 9 }; secs],
                 aim: full_aim(),
@@ -3767,6 +3775,25 @@ mod tests {
                 assert_no_collisions(d.fe.layout(), "full results");
             }
         }
+    }
+
+    #[test]
+    fn results_show_how_the_boss_fight_ended() {
+        let mut d = Driver::new();
+        let mut boss = |boss, perfect_run| {
+            let r = RunResult { boss, perfect_run, counts: [10, 5, 2, 1, 12, 140], obstacles: (2, 4), ..run(1, Difficulty::Hard, Grade::A, 9_000, false) };
+            d.fe.song_finished(r, &mut Vec::new());
+            d.frame(MenuInput::default());
+            assert_no_collisions(d.fe.layout(), "boss on the results");
+            let l = d.fe.layout();
+            let badge = l.labels.iter().find(|b| b.y == 0.135).unwrap();
+            let heads: Vec<_> = l.icons.iter().filter(|m| m.icon == Icon::Boss).collect();
+            assert!(heads.iter().all(|m| m.x >= badge.x + crate::font::text_width(&badge.text) as f32 * badge.px), "after the badges");
+            heads.iter().map(|m| m.colour).collect::<Vec<_>>()
+        };
+        assert_eq!(boss(Some(true), true), [ui::GOLD], "burst: gold, after PERFECT RUN and NEW BEST!");
+        assert_eq!(boss(Some(false), false), [ui::DIM], "got away: dim");
+        assert_eq!(boss(None, false), [[0.0; 3]; 0], "no fight, nothing drawn");
     }
 
     fn clear(score: u64) -> crate::profile::Record {

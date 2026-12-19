@@ -98,6 +98,12 @@ impl Boss {
         }
     }
 
+    /// How the fight ended: `Some(true)` if it burst, `Some(false)` if it
+    /// got away, None while it is still undecided.
+    pub fn outcome(&self) -> Option<bool> {
+        self.killed.map(|_| true).or(self.escaped.map(|_| false))
+    }
+
     /// Armour left, 1 to 0.
     pub fn armour(&self) -> f32 {
         1.0 - (self.hits as f32 / self.need as f32).min(1.0)
@@ -211,13 +217,16 @@ mod tests {
     #[test]
     fn enough_hits_kill_it_on_its_last_note_and_too_few_let_it_go() {
         let (b, blows) = fight(12, 8);
+        assert_eq!(b.outcome(), Some(true));
         assert_eq!((blows.iter().filter(|b| **b == Blow::Killed).count(), blows.last()), (1, Some(&Blow::Killed)));
         assert!(b.killed == Some(2.0) && b.armour() == 0.0);
         let (b, blows) = fight(11, 9);
         assert!(!blows.contains(&Blow::Killed) && b.killed.is_none() && b.armour() > 0.0);
+        assert_eq!(b.outcome(), Some(false));
         assert!(b.risen(2000, RATE, 2.0) == 1.0 && b.risen(2000, RATE, 2.1 + f64::from(RISE_SECS)) == 0.0, "it sinks away");
         assert!(Boss::new(0, 10, 3).is_none());
         let mut b = Boss::new(1000, 2000, 9).unwrap();
+        assert_eq!(b.outcome(), None, "undecided");
         assert_eq!((b.decided(999, true, 0.0), b.decided(2000, true, 0.0), b.decided(1000, true, 0.0)), (Blow::None, Blow::None, Blow::Hit), "its own notes only");
     }
 
