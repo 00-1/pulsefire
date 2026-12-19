@@ -60,8 +60,9 @@ fn main() {
     let _ = writeln!(report, "| song | bpm | length | difficulty | notes | perfect bot | good bot | novice bot |");
     let _ = writeln!(report, "|---|---|---|---|---|---|---|---|");
     let mut flow = String::from(pulsefire_audio::flow::HEADER);
-    for (rows, flows) in per_song(|spec| {
-        let (mut report, mut flow) = (String::new(), String::new());
+    let mut sections = String::from(pulsefire_audio::flow::SECTION_HEADER);
+    for (rows, flows, by_section) in per_song(|spec| {
+        let (mut report, mut flow, mut sections) = (String::new(), String::new(), String::new());
         let song = Song::generate(spec);
         for d in Difficulty::ALL {
             // The chart the game plays: an authored override when one fits.
@@ -71,6 +72,7 @@ fn main() {
             let mark = if picked.authored { " (authored)" } else { "" };
             std::fs::write(out.join("charts").join(format!("{}-{}.pfc", spec.id, d.name())), chart.to_text()).expect("write chart");
             flow.push_str(&pulsefire_audio::flow::row(&song, &chart));
+            sections.push_str(&pulsefire_audio::flow::section_row(&song, &chart));
             let res: Vec<String> = [Bot::PERFECT, Bot::GOOD, Bot::NOVICE]
                 .iter()
                 .map(|&b| {
@@ -89,13 +91,15 @@ fn main() {
                 res.join(" | ")
             );
         }
-        (report, flow)
+        (report, flow, sections)
     }) {
         report.push_str(&rows);
         flow.push_str(&flows);
+        sections.push_str(&by_section);
     }
 
     report.push_str(&flow);
+    report.push_str(&sections);
 
     // Offline render of the first 40 s of three songs, with mixer timing.
     let _ = writeln!(report, "\n## Mixer render timing (block = 192 frames = 4 ms at 48 kHz)\n");
