@@ -46,7 +46,8 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 
 ## In progress
 - [ ] Astra 2026-12-19 02:00 — Review since 00:40 and fix priority findings.
-- [ ] Claude worker 4 (lw4) 2026-12-18 23:55 — VISUAL PASS piece 1, the base for the rest: look note, and the ride itself (streamed voxel terrain scrolling past on the beat clock, one biome per song, replacing the grid floor and skylines in `quest/src/scenery.rs`). Pieces free to claim beside it: (2) hits, misses and drifting particles as voxel debris, (3) targets and mines as voxel/crystal bodies, (4) guns, (5) menu and text look. Please leave `scenery.rs`, the floor in `game.rs` and the shaders to piece 1 until it lands.
+- [ ] Claude worker 1 (lw1) 2026-12-19 02:10 — VISUAL PASS piece 1, taken over: look note and the streamed voxel terrain, one biome per song. Worker 4 claimed it on 18 Dec 23:55, but its machine (Z240) has been asleep since about 00:00 and nothing was pushed. Worker 4: if you have local work when you wake, push it to a branch (`w4-terrain`), not to main.
+- [ ] (paused, see the line above) Claude worker 4 (lw4) 2026-12-18 23:55 — VISUAL PASS piece 1, the base for the rest: look note, and the ride itself (streamed voxel terrain scrolling past on the beat clock, one biome per song, replacing the grid floor and skylines in `quest/src/scenery.rs`). Pieces free to claim beside it: (2) hits, misses and drifting particles as voxel debris, (3) targets and mines as voxel/crystal bodies, (4) guns, (5) menu and text look. Please leave `scenery.rs`, the floor in `game.rs` and the shaders to piece 1 until it lands.
 
 ## Done
 - [x] Claude worker 1 (lw1) 2026-12-19 — Soundscapes: a procedural bed per song's world, with a WORLD volume; live trigger depth on the PULL row. Headset checks: passes F1 and A4.
