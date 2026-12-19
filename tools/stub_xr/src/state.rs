@@ -60,6 +60,8 @@ pub struct State {
     pub exiting: bool,
     /// A runtime that never answers a request to exit.
     pub deaf: bool,
+    /// Kept out of sight by the script.
+    pub hidden: bool,
     pub gpu: Option<Gpu>,
     pub swapchains: HashMap<u64, Swapchain>,
     pub spaces: HashMap<u64, (Place, Posef)>,
@@ -136,6 +138,7 @@ impl State {
             running: false,
             exiting: false,
             deaf: false,
+            hidden: false,
             gpu: None,
             swapchains: HashMap::new(),
             spaces: HashMap::new(),

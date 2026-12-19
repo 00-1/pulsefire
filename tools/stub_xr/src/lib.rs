@@ -265,6 +265,7 @@ unsafe extern "system" fn create_session(_: sys::Instance, info: *const sys::Ses
     s.gpu = Some(gpu);
     s.exiting = false;
     s.deaf = false;
+    s.hidden = false;
     s.running = false;
     s.state = SessionState::UNKNOWN;
     s.go(SessionState::IDLE);
@@ -461,7 +462,7 @@ unsafe extern "system" fn end_frame(_: sys::Session, info: *const sys::FrameEndI
         }
     }
     // Shown after its first frame, as the Quest does.
-    if s.state == SessionState::SYNCHRONIZED && !s.exiting {
+    if s.state == SessionState::SYNCHRONIZED && !s.exiting && !s.hidden {
         s.go(SessionState::VISIBLE);
         s.go(SessionState::FOCUSED);
     }

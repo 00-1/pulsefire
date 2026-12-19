@@ -141,8 +141,11 @@ def launch():
     need("Status: ok" in r, "activity started")
 
 
-def close_task():
-    """As if swiped away: the activity is destroyed."""
+def close_task(headset):
+    """As if closed from the system menu: out of sight, then destroyed. Android
+    gives a closed app a second and hands it one event per frame, so the
+    software GPU must not be drawing."""
+    headset.say("hide")
     tasks = [l for l in shell("dumpsys activity activities").splitlines() if "Task{" in l and PKG in l]
     task = re.search(r"#(\d+)", tasks[0]) if tasks else None
     if need(task, "the game's task found"):
@@ -322,7 +325,7 @@ def main(apk, out):
 
         print("\n-- closed by the system, and opened again")
         log.mark()
-        if close_task():
+        if close_task(headset):
             log.wait(r"pulsefire exited", "closed: left cleanly")
             need("instance destroyed" in log.text(log.at), "closed: OpenXR instance destroyed")
         log.mark()
@@ -336,7 +339,7 @@ def main(apk, out):
         # A runtime that never ends the session must not hang the app.
         headset.say("deaf")
         log.mark()
-        if close_task():
+        if close_task(headset):
             log.wait(r"pulsefire exited", "closed under a silent runtime: left all the same")
         shell(f"am force-stop {PKG}")
     except (Stop, OSError, subprocess.TimeoutExpired) as e:

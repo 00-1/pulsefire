@@ -204,6 +204,7 @@ Closes: menus pass, settings tabs, carousel, results/song select pass, AUTO, cha
 3. **Lifecycle**, during a song.
    - Press Home and return. Open the system menu with the trigger held, then close it. Take the headset off for 10 s and put it back on.
    - Each time the game should be on the pause menu, never auto-resumed, with no shot fired.
+   - After Home, logcat should show `audio closed while the session is stopped`, and on return `audio back with the session: reopening on a worker`. How long is the sound away after RESUME, if at all?
    - Headset off (2608815): logcat should show `user presence events: true` at start and `user present: false` within a second of lifting the headset; the song should pause at once (not after the sleep timer), and the song select preview should stop. Back on: `user present: true`, still paused. If no `user present` line ever appears, the runtime does not send the event (a Quest 3S bug is reported on Meta's feedback portal) and only the session-state pause applies.
    - **Controller loss.** Mid-song, pull the battery from a controller you are shooting with: within about a second the song should pause and show `LEFT LOST` or `RIGHT LOST` (logcat `controller lost mid-song`). Put the battery back: the words go, and RESUME plays on. It must never pause while both controllers work, for example with a hand behind your back.
    - Press menu during the 4-3-2-1 at the start of a song, then RESUME (ece6d2b): the four clicks should replay and lead straight into the music, with no silent beats.
