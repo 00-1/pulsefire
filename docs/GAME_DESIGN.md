@@ -561,13 +561,14 @@ Choose **1 HAND** beside TUTORIAL or on the First Light card to practise with [o
 6. **TOUGH** — dashed ghost shots repeat on the first armoured enemy, follow the first splitter across both shards and point at the first shielded enemy’s diamond. Try the next of each alone.
 7. **MINE** — the first mine of each attempt takes a ghost shot and shows a red X. Avoid every mine.
 8. **DODGE** — a wall each way, then a beam (another wall seated). Skipped with OBSTACLES off.
-9. **MIX** — scored, always passes. After the second sweep, shoot twice in place on the armour, then cross between the shards one row higher. After three failed HOLD attempts, MIX builds back up from a stationary hold to a vertical move and then a diagonal. After three failed TWIN attempts, every pair uses the same two spots.
+9. **SLUG** — two red slugs, one from each side, with nothing else to shoot meanwhile. Ghost shots reach for the first until it is shot. Stepping aside passes too. Skipped with OBSTACLES off.
+10. **MIX** — scored, always passes. After the second sweep, shoot twice in place on the armour, then cross between the shards one row higher. After three failed HOLD attempts, MIX builds back up from a stationary hold to a vertical move and then a diagonal. After three failed TWIN attempts, every pair uses the same two spots.
 
 #### Lessons before a chart
 
-The first launch leaves L R, TWIN, BURST, MINE and the splitters and shields of TOUGH for later (`FIRST` and `LATER` in `game/src/tutorial.rs`; what a player still has to see is `Profile::untaught`). PLAY on a chart that needs some of them plays those lessons first, one try each, and then starts the song. A player who skips the first lessons, or leaves them, gets these too. Each comes once. RESTART goes straight to the song. Section practice and ENDLESS never add lessons. The First Light card always has all nine and counts as having seen them. So does skipping the first lessons, and so do profiles from before this.
+The first launch leaves L R, TWIN, BURST, MINE, SLUG and the splitters and shields of TOUGH for later (`FIRST` and `LATER` in `game/src/tutorial.rs`; what a player still has to see is `Profile::untaught`). PLAY on a chart that needs some of them plays those lessons first, one try each, and then starts the song. A player who skips the first lessons, or leaves them, gets these too. Each comes once. RESTART goes straight to the song. Section practice and ENDLESS never add lessons. The First Light card always has all ten and counts as having seen them. So does skipping the first lessons, and so do profiles from before this.
 
-Most lessons need 75% hits. MINE and DODGE also require avoiding every hazard. HOLD needs two of three heads and 60% of the ticks. After three failed attempts the next lesson starts anyway.
+Most lessons need 75% hits. MINE, DODGE and SLUG also require avoiding every hazard. HOLD needs two of three heads and 60% of the ticks. After three failed attempts the next lesson starts anyway.
 
 Teach each step through demonstration, highlighting, stage icons and progress pips. Keep text to short labels and numbers. Completing the tutorial unlocks nothing that is otherwise gated, but it is offered once.
 

@@ -931,6 +931,32 @@ mod tests {
     }
 
     #[test]
+    fn no_room_and_too_many_targets_drop_instances_but_count_them() {
+        let mut lens = [3; MESH_COUNT];
+        let (at, n, dropped) = fit(lens, 0);
+        assert!(at.iter().all(|&(first, len)| (first, len) == (0, 0)));
+        assert_eq!((n, dropped), (0, 3 * MESH_COUNT));
+        // Nothing but things that never give way: the last lists lose.
+        lens = std::array::from_fn(|m| if giving_way(m) == 0 { MAX_INSTANCES / 4 } else { 0 });
+        let (at, n, dropped) = fit(lens, MAX_INSTANCES);
+        assert_eq!((n, n + dropped), (MAX_INSTANCES, lens.iter().sum()));
+        let short: Vec<usize> = (0..MESH_COUNT).filter(|&m| (at[m].1 as usize) < lens[m]).collect();
+        let kept = (0..MESH_COUNT).filter(|&m| at[m].1 > 0).max().unwrap();
+        assert!(short.iter().all(|&m| m >= kept), "{short:?} {kept}");
+    }
+
+    #[test]
+    fn a_full_list_stays_its_size_and_counts_the_rest() {
+        let mut s = crate::game::Scene::default();
+        let cube = MeshId::Cube as usize;
+        let room = s.lists[cube].capacity();
+        for _ in 0..room + 3 {
+            s.push(MeshId::Cube, [0.0; 3], [1.0; 3], crate::math::QUAT_ID, [1.0; 4]);
+        }
+        assert_eq!((s.lists[cube].len(), s.lists[cube].capacity(), s.over), (room, room, 3));
+    }
+
+    #[test]
     fn the_warm_up_draws_with_every_pipeline() {
         let scene = warm_scene();
         for pass in PASSES.into_iter().filter(|&p| p != Pass::Ground) {

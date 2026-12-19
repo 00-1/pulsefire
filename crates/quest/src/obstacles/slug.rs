@@ -19,8 +19,9 @@ const TAIL: usize = 4;
 
 /// Every slug charging or in flight at `frame`. `head` is the judge's place
 /// for the head, which shots are judged from; `rest` is how far from there
-/// it rests now. The path bends by that much on the way in, so it leaves
-/// from where the judge has it and arrives at the player.
+/// it rests now. The path bends by that much, nearly all of it at the end:
+/// in the far half, where most are shot, it is where the judge has it, and
+/// it still arrives at the player.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn scene(scene: &mut Scene, list: &[Obstacle], frame: i64, rate: u32, head: Vec3, rest: Vec3, live: f32, calm: bool) {
     for o in list {
@@ -36,7 +37,7 @@ pub(crate) fn scene(scene: &mut Scene, list: &[Obstacle], frame: i64, rate: u32,
         let dir = spherical(f32::from(az), f32::from(el), 1.0, 0.0).norm();
         let at = |d: f32| {
             let d = d.min(SLUG_M);
-            head + dir * d + rest * (1.0 - d / SLUG_M)
+            head + dir * d + rest * (1.0 - d / SLUG_M).powi(3)
         };
         // Larger far away, so it is seen leaving. Gone before it fills the view.
         let grow = (1.0 - wait.max(0.0) / CHARGE_SECS) * ((d - FADE_M.1) / (FADE_M.0 - FADE_M.1)).min(1.0) * live * (1.0 + 0.8 * (d / SLUG_M).min(1.0));
@@ -80,7 +81,7 @@ mod tests {
     use pulsefire_core::chart::{Difficulty, Hand};
     use pulsefire_core::geom::Ray;
     use pulsefire_core::judge::{Arena, Input, InputKind};
-    use pulsefire_core::obstacle::Level;
+    use pulsefire_core::obstacle::{Level, SLUG_RADIUS_M};
 
     const RATE: u32 = 48_000;
 
@@ -113,7 +114,17 @@ mod tests {
             // For a player who has drifted it bends in, less the further out.
             let bent = drawn(&[o], frame, rest)[0].pos[0] - core[0];
             let left = o.distance(frame, RATE) / SLUG_M;
-            assert!((bent - 0.2 * (1.0 - left)).abs() < 1e-3);
+            assert!((bent - 0.2 * (1.0 - left).powi(3)).abs() < 1e-3);
+        }
+        // A shot at what is seen counts, for a head 30 cm from its place at
+        // the start, whenever one can count at all.
+        let far = Vec3 { x: 0.3, y: 0.0, z: 0.0 };
+        for frame in (o.fired(RATE)..=o.frame - 4_000).step_by(480) {
+            let seen = drawn(&[o], frame, far)[0].pos;
+            let judged = head + o.slug_at(frame, RATE).unwrap();
+            let off = (Vec3 { x: seen[0], y: seen[1], z: seen[2] } - judged).len();
+            let most = if o.distance(frame, RATE) > SLUG_M / 2.0 { 0.04 } else { 0.3 };
+            assert!(off < most && most < SLUG_RADIUS_M, "{off} at {frame}");
         }
         // Nothing big in the face, nothing after it has passed.
         let face = drawn(&[o], o.frame - (0.45 / o.speed * RATE as f32) as i64, Vec3::ZERO);

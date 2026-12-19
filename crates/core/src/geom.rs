@@ -140,6 +140,7 @@ mod tests {
             ("judge.rs", include_str!("judge.rs")),
             ("obstacle.rs", include_str!("obstacle.rs")),
             ("slug.rs", include_str!("obstacle/slug.rs")),
+            ("score.rs", include_str!("score.rs")),
         ] {
             for (n, line) in source.split("mod tests {").next().unwrap().lines().enumerate() {
                 // Decibels are loudness, which is no part of a chart.

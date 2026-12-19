@@ -36,7 +36,8 @@ fn the_first_lessons_keep_to_what_easy_charts_use() {
 
 #[test]
 fn every_later_lesson_is_called_for_by_its_own_notes() {
-    for s in LATER {
+    // Slugs come from the run's obstacles, not its notes.
+    for s in LATER.into_iter().filter(|&s| s != Stage::Slug) {
         assert_ne!(needs(&stage_chart(s, 4)) & later_bits([s]), 0, "{s:?}");
     }
     assert!(STAGES.iter().all(|s| FIRST.contains(s) || LATER.contains(s)));
