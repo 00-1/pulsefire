@@ -515,6 +515,28 @@ pub fn draw(scene: &mut Scene, s: Species, st: &Stance) {
 /// A target has the ring's countdown in song seconds. The giant and
 /// the gallery have only the musical beat.
 pub(crate) fn draw_timed(scene: &mut Scene, s: Species, st: &Stance, to_hit: Option<f32>) {
+    let (rot, width, height) = body_pose(s, st);
+    scene.add(BASE_MESHES + s as usize, instance(st, st.pos, [st.size * width, st.size * height, st.size], rot));
+    for l in limbs(s, st, to_hit).into_iter().flatten() {
+        scene.add(l.mesh, l.inst);
+    }
+}
+
+/// One limb as drawn: its mesh list, its instance, and the side of the body
+/// it hangs on (1 right, -1 left, seen from the player).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct LimbPose {
+    pub mesh: usize,
+    pub inst: Instance,
+    pub side: f32,
+}
+
+fn instance(st: &Stance, p: [f32; 3], scale: [f32; 3], rot: Quat) -> Instance {
+    Instance { pos: [p[0], p[1], p[2], pack(st.trim)], scale: [scale[0], scale[1], scale[2], 0.0], rot, color: [st.body[0], st.body[1], st.body[2], st.glow] }
+}
+
+/// The body's turn and its squash across and up, from the beat.
+fn body_pose(s: Species, st: &Stance) -> (Quat, f32, f32) {
     let phase = f64::from(st.id % 8) / 8.0;
     // Leans from side to side and crouches on the beat. The body stays on the
     // judged point.
@@ -540,17 +562,16 @@ pub(crate) fn draw_timed(scene: &mut Scene, s: Species, st: &Stance, to_hit: Opt
         };
         (lean, 1.0 + squash, 1.0 - squash)
     });
-    let rot = math::quat_mul(st.face, math::quat_axis_angle([0.0, 0.0, 1.0], lean));
-    let push = |scene: &mut Scene, mesh: usize, p: [f32; 3], scale: [f32; 3], rot: Quat| {
-        scene.add(BASE_MESHES + mesh, Instance {
-            pos: [p[0], p[1], p[2], pack(st.trim)],
-            scale: [scale[0], scale[1], scale[2], 0.0],
-            rot,
-            color: [st.body[0], st.body[1], st.body[2], st.glow],
-        });
-    };
-    push(scene, s as usize, st.pos, [st.size * width, st.size * height, st.size], rot);
-    let Some(mut l) = limb(s) else { return };
+    (math::quat_mul(st.face, math::quat_axis_angle([0.0, 0.0, 1.0], lean)), width, height)
+}
+
+/// The moving parts of `s` standing as `st`, as [`draw_timed`] draws them:
+/// none, one, or a pair.
+pub(crate) fn limbs(s: Species, st: &Stance, to_hit: Option<f32>) -> [Option<LimbPose>; 2] {
+    let mut out = [None; 2];
+    let Some(mut l) = limb(s) else { return out };
+    let phase = f64::from(st.id % 8) / 8.0;
+    let (rot, _, _) = body_pose(s, st);
     // The Atlas has no timing ring on the giant or in the gallery.
     // Spread its wings from the shoulders to show the full hooks.
     if s == Species::AtlasMoth && to_hit.is_none() {
@@ -558,7 +579,7 @@ pub(crate) fn draw_timed(scene: &mut Scene, s: Species, st: &Stance, to_hit: Opt
     }
     let about_y = |a| math::quat_axis_angle([0.0, 1.0, 0.0], a);
     let about_z = |a| math::quat_axis_angle([0.0, 0.0, 1.0], a);
-    for side in [1.0f32, -1.0].into_iter().take(if l.pair { 2 } else { 1 }) {
+    for (slot, side) in [1.0f32, -1.0].into_iter().take(if l.pair { 2 } else { 1 }).enumerate() {
         let mut joint = l.at;
         let mut scale = [st.size; 3];
         // Turned about, the same part is the other side's.
@@ -616,8 +637,12 @@ pub(crate) fn draw_timed(scene: &mut Scene, s: Species, st: &Stance, to_hit: Opt
         };
         let j = joint.map(|v| v * EDGE * st.size);
         let o = math::quat_rotate(rot, [side * j[0], j[1], j[2]]);
-        push(scene, SPECIES + l.part, [st.pos[0] + o[0], st.pos[1] + o[1], st.pos[2] + o[2]], scale, math::quat_mul(rot, own));
+        let at = [st.pos[0] + o[0], st.pos[1] + o[1], st.pos[2] + o[2]];
+        // A single limb hangs on the side its joint is on.
+        let side = if l.pair || joint[0] == 0.0 { side } else { joint[0].signum() };
+        out[slot] = Some(LimbPose { mesh: BASE_MESHES + SPECIES + l.part, inst: instance(st, at, scale, math::quat_mul(rot, own)), side });
     }
+    out
 }
 
 /// Steel of plates and shields: no target and no biome is this grey.

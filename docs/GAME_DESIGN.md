@@ -649,6 +649,7 @@ Shot clicks and judgement sounds go straight to the bounded one-shot queue. The 
 | Great | Target note plus a falling sine, up to 120 ms | 20 ms / 0.70 | 16 voxels, ring. No word (with reduced motion, "GREAT") |
 | Good | Falling sine plus filtered noise, up to 100 ms | 15 ms / 0.50 | 8 grey voxels, dim ring, "GOOD" |
 | Bullseye, on top of the hit | A quiet glint two octaves over the target's note (one over a high note), up to 100 ms | none | A small white ring in the middle for 80 ms, flaring while a Perfect hangs. Reduced motion leaves it out |
+| A winged or machine creature broken, on top of the hit | As its grade | As its grade | Its moving parts (wings, fins, rotor, tail, sails, hammers) come off whole as they were drawn, each flung out over its own side, up and away, twirling over its outer edge, falling and shrinking away within 0.45 s; a Perfect's hit-stop holds them first. Plates still to shed, guards and mites keep theirs (`quest/src/game/torn.rs`). Nothing comes at the player. Reduced motion leaves it out |
 | Miss (expired) | Soft low down-sweep, −10 dB, no transient | none | Target crumbles into eight grey blocks that sink 0.3 m over 200 ms, red "MISS" (not on burst pips) |
 | Stray | Dull clink, −8 dB | 8 ms / 0.20 | Tracer only |
 | Mine hit | Bitcrushed noise crunch, 150 ms | 80 ms / 1.00 | Its X blows apart along the four thorns, tips fastest, the dark shell drops in chunks and four red sparks flash out (`quest/src/debris/blast.rs`); shockwave, brief arena desaturation (not on reduced-motion) |

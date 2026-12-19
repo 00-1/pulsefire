@@ -28,6 +28,7 @@ mod scoring;
 mod shed;
 mod split;
 mod topple;
+mod torn;
 pub(crate) mod swoop;
 
 pub(crate) use listener::Listener;
@@ -686,6 +687,8 @@ pub struct Play {
     sheds: Vec<shed::Shed>,
     /// Shields of beaten guards falling over (`topple.rs`).
     topples: Vec<topple::Topple>,
+    /// Limbs of shot creatures in the air (`torn.rs`).
+    torn: Vec<torn::Torn>,
     /// Holds just dropped, falling apart (`aftermath.rs`).
     dropped: Vec<aftermath::Dropped>,
     fx: Vec<Fx>,
@@ -806,6 +809,7 @@ impl Play {
             clangs: Vec::with_capacity(deflect::MAX_CLANGS),
             sheds: Vec::with_capacity(shed::MAX_SHEDS),
             topples: Vec::with_capacity(topple::MAX_TOPPLES),
+            torn: Vec::with_capacity(torn::MAX_TORN),
             dropped: Vec::with_capacity(aftermath::MAX_DROPPED),
             fx: Vec::with_capacity(MAX_FX),
             combo_swell: f64::MIN,
@@ -1289,6 +1293,7 @@ impl Play {
         self.clangs.retain(|c| t_now - c.t0 < KICK_SECS);
         self.sheds.retain(|s| s.at(t_now).is_some());
         self.topples.retain(|s| s.at(t_now).is_some());
+        self.torn.retain(|l| l.at(t_now).is_some());
         self.dropped.retain(|d| d.live(t_now));
         self.fx.retain(|f| t_now - f.t0 < fx_secs(f.kind));
     }
@@ -1653,6 +1658,10 @@ impl Play {
             if o.judgement == Judgement::MineHit {
                 self.blow_mine(o, variant, t);
                 return;
+            }
+            // Wings, rotors, tails and sails come off whole.
+            if let Some(tg) = &target {
+                self.tear_limbs(o, tg, hold, t);
             }
             let count = (PARTICLES_PER_HIT as f32 * burst * (1.0 + 0.75 * heat) * if core { 0.75 } else if pip { 0.5 } else { 1.0 }).round() as u32;
             // Both fans get the same number.
@@ -2068,6 +2077,7 @@ impl Play {
         }
         shed::shed_scene(&self.sheds, t, scene);
         topple::topple_scene(&self.topples, t, scene);
+        torn::torn_scene(&self.torn, t, scene);
         self.dropped_scene(t, scene);
 
         self.fx_scene(t, calm, grades, scene);
