@@ -90,6 +90,7 @@ const GROUP: usize = 8;
 
 #[cfg(test)]
 thread_local! {
+    static PLANE_TESTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static BLOCK_TESTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -147,6 +148,8 @@ pub struct Draw {
     pub at: u32,
     pub instances: u32,
 }
+
+const ALL_PLANES: u32 = 0b11111;
 
 pub struct Stereo([[[f32; 4]; 5]; 2]);
 
@@ -209,7 +212,8 @@ impl Stereo {
                 if base >= count {
                     break;
                 }
-                if self.inside(bounds, g) {
+                let group_mask = self.edge_mask(bounds, g, ALL_PLANES);
+                if group_mask == 0 {
                     emit(
                         p.first + base,
                         p.first + count.min(base + (GROUP * BLOCK) as u32),
@@ -231,9 +235,12 @@ impl Stereo {
                     }
                     let len = BLOCK.min((count - offset) as usize).div_ceil(FACE);
                     let faces = &b.faces[..len];
-                    let visible = |f: &Face| {
-                        f.lo[0] > f.hi[0] || self.intersects(&f.unpack(b.bounds.radius), g)
-                    };
+                    let mask = self.edge_mask(&b.bounds, g, group_mask);
+                    if mask == 0 {
+                        emit(p.first + offset, p.first + count.min(offset + BLOCK as u32));
+                        continue;
+                    }
+                    let visible = |f: &Face| self.face_visible(f, &b.bounds, g, mask);
                     let Some(lo) = faces.iter().position(visible) else {
                         continue;
                     };
@@ -262,16 +269,52 @@ impl Stereo {
         true
     }
 
-    // A single eye containing the entire group guarantees all its
-    // blocks and outward-rounded faces survive. Only try the first eye.
-    fn inside(&self, b: &Bounds, g: &Ground) -> bool {
+    // Children inherit only the left-eye planes that might reject them.
+    // This also holds for the packed faces: packing
+    // rounds outwards, so even the packed support reaches at least the
+    // block minimum. Zero accepts the whole range, including partial blocks.
+    fn edge_mask(&self, b: &Bounds, g: &Ground, mut parent: u32) -> u32 {
         if g.inst.color[3] != 0. {
-            return false;
+            return ALL_PLANES;
         }
-        self.0[0].iter().all(|p| {
+        let mut mask = 0;
+        while parent != 0 {
+            let j = parent.trailing_zeros() as usize;
+            parent &= parent - 1;
+            let p = self.0[0][j];
+            #[cfg(test)]
+            PLANE_TESTS.set(PLANE_TESTS.get() + 1);
             let min = |i: usize| p[i] * (g.inst.pos[i] + if p[i] < 0. { b.hi[i] } else { b.lo[i] });
-            min(0) + min(1) + min(2) + p[3] >= 0.
-        })
+            mask |= u32::from(min(0) + min(1) + min(2) + p[3] < 0.) << j;
+        }
+        mask
+    }
+
+    fn face_visible(&self, f: &Face, b: &Bounds, g: &Ground, mut mask: u32) -> bool {
+        if f.lo[0] > f.hi[0] {
+            return true;
+        }
+        if g.inst.color[3] != 0. {
+            return self.intersects(&f.unpack(b.radius), g);
+        }
+        let rejects = |p: &[f32; 4]| {
+            #[cfg(test)]
+            PLANE_TESTS.set(PLANE_TESTS.get() + 1);
+            let max = |i: usize| {
+                p[i] * (g.inst.pos[i] + 0.5 * f32::from(if p[i] < 0. { f.lo[i] } else { f.hi[i] }))
+            };
+            max(0) + max(1) + max(2) + p[3] < -0.01
+        };
+        while mask != 0 {
+            let edge = mask.trailing_zeros() as usize;
+            if rejects(&self.0[0][edge]) {
+                // Try the matching edge first. Asymmetric frusta can
+                // still reject on different planes near a corner.
+                return !rejects(&self.0[1][edge]) && !self.0[1].iter().any(rejects);
+            }
+            mask &= mask - 1;
+        }
+        true
     }
 
     fn intersects(&self, b: &Bounds, g: &Ground) -> bool {
@@ -288,6 +331,8 @@ impl Stereo {
         // Leave slack for GPU transform rounding at the edge.
         self.0.iter().any(|planes| {
             !planes.iter().any(|p| {
+                #[cfg(test)]
+                PLANE_TESTS.set(PLANE_TESTS.get() + 1);
                 let support = |i: usize| p[i] * if p[i] < 0. { lo[i] } else { hi[i] };
                 support(0) + support(1) + support(2) + p[3] < -0.01
             })
@@ -320,6 +365,7 @@ mod tests {
             })
             .sum();
         assert!(bytes <= 1_500_000, "{bytes} bytes of ride blocks");
+        PLANE_TESTS.set(0);
         BLOCK_TESTS.set(0);
         let mut total = 0u64;
         let mut calls = 0;
@@ -366,6 +412,9 @@ mod tests {
             }
         }
         let [land, movers] = counts;
+        // Count all levels, including the cost of building plane masks.
+        let planes = PLANE_TESTS.get();
+        assert!(planes <= THEMES * 128 * 3500, "{planes} plane tests");
         let tested = BLOCK_TESTS.get();
         // 143 per view, down from at least 304 before grouping.
         assert!(
@@ -414,6 +463,23 @@ mod tests {
                         inst: Instance::default(),
                     };
                     g.inst.pos[2] = z;
+                    // Compare inherited masks with the original full stereo
+                    // test, even for faces the two end scans never visit.
+                    for (group, chunk) in part.groups.iter().zip(part.blocks.chunks(GROUP)) {
+                        let parent = stereo.edge_mask(group, &g, ALL_PLANES);
+                        for b in chunk {
+                            let mask = stereo.edge_mask(&b.bounds, &g, parent);
+                            for f in &b.faces {
+                                let full = f.lo[0] > f.hi[0]
+                                    || stereo.intersects(&f.unpack(b.bounds.radius), &g);
+                                assert_eq!(
+                                    stereo.face_visible(f, &b.bounds, &g, mask),
+                                    full,
+                                    "piece {i}, yaw {yaw}, z {z}"
+                                );
+                            }
+                        }
+                    }
                     fast.clear();
                     flat.clear();
                     for (draws, tree) in [(&mut fast, part), (&mut flat, &reference)] {
