@@ -4,12 +4,6 @@
 use super::*;
 use crate::profile::Daily;
 
-/// The run counts for `daily`: its song and modifier, cleared at full tempo
-/// without No-Fail or aim assist.
-fn completes(daily: &Daily, song_id: &str, r: &RunResult) -> bool {
-    r.cleared() && !r.flagged() && r.speed_pct == 100 && song_id == daily.song && r.modifier == daily.modifier
-}
-
 /// SplitMix64 finaliser: neighbouring days give unrelated picks.
 fn mix(day: u32) -> u64 {
     let mut z = u64::from(day).wrapping_mul(0x9E37_79B9_7F4A_7C15);
@@ -125,9 +119,14 @@ impl FrontEnd {
         self.profile.daily.as_ref().filter(|d| self.host_day != Some(0) && d.unknown_modifier.is_none())
     }
 
+    // Adapt the challenge without rerolling the saved pick or its streak.
+    fn challenge(&self, d: &Daily) -> Modifier {
+        if self.profile.settings.flag(Key::OneHand) { Modifier::OneHand } else { d.modifier }
+    }
+
     /// Open song select on the day's song with its modifier chosen.
     pub(super) fn open_daily(&mut self, cmds: &mut Vec<Command>) {
-        let Some((song, modifier)) = self.active_daily().and_then(|d| Some((self.songs.iter().position(|s| s.id == d.song)?, d.modifier))) else { return };
+        let Some((song, modifier)) = self.active_daily().and_then(|d| Some((self.songs.iter().position(|s| s.id == d.song)?, self.challenge(d)))) else { return };
         self.song = song;
         self.modifier = modifier;
         self.no_fail = false;
@@ -140,7 +139,10 @@ impl FrontEnd {
     /// The streak after a run that completed the day, else None.
     pub(super) fn daily_song_finished(&mut self, r: &RunResult) -> Option<u32> {
         let id = self.songs[r.song].id;
-        self.active_daily().filter(|d| !d.done && completes(d, id, r))?;
+        let d = self.active_daily()?;
+        if d.done || id != d.song || r.modifier != self.challenge(d) || !r.cleared() || r.flagged() || r.speed_pct != 100 {
+            return None;
+        }
         let d = self.profile.daily.as_mut()?;
         d.done = true;
         d.streak = d.streak.saturating_add(1);
@@ -171,7 +173,7 @@ impl FrontEnd {
     /// the chosen settings would complete the day, gold once it is done.
     pub(super) fn daily_mark(&self, l: &mut Layout<Act>) {
         let Some(d) = self.active_daily().filter(|d| d.song == self.songs[self.song].id) else { return };
-        let counts = self.modifier == d.modifier && !self.no_fail && self.speed_pct == 100 && self.section == 0 && !self.profile.settings.flag(Key::Assist);
+        let counts = self.modifier == self.challenge(d) && !self.no_fail && self.speed_pct == 100 && self.section == 0 && !self.profile.settings.flag(Key::Assist);
         let c = match (d.done, counts) {
             (true, _) => ui::GOLD,
             (false, true) => ui::ACCENT,
@@ -185,6 +187,27 @@ impl FrontEnd {
 mod tests {
     use super::super::tests::Driver;
     use super::*;
+
+    #[test]
+    fn one_hand_daily_keeps_the_draw_and_credits_only_one_clear() {
+        let mut d = Driver::new();
+        d.fe.set_day(20000);
+        d.fe.profile.daily.as_mut().unwrap().modifier = Modifier::OneLife;
+        d.click(Act::Settings);
+        d.click(Act::Toggle(Key::OneHand));
+        d.click(Act::Back);
+        d.click(Act::Daily);
+        d.click(Act::Start);
+        assert_eq!(d.fe.run_modifier(), Modifier::OneHand);
+        let r = RunResult { modifier: Modifier::OneHand, ..crate::progress::tests::run(d.fe.song, Difficulty::Easy, Grade::B, 900, false) };
+        let original = RunResult { modifier: Modifier::OneLife, ..r.clone() };
+        assert_eq!(d.fe.daily_song_finished(&original), None);
+        assert_eq!(d.fe.daily_song_finished(&RunResult { assist: true, ..r.clone() }), None);
+        assert_eq!(d.fe.daily_song_finished(&r), Some(1));
+        d.fe.profile.settings.set(Key::OneHand, 0);
+        assert_eq!(d.fe.active_daily().unwrap().modifier, Modifier::OneLife);
+        assert_eq!(d.fe.daily_song_finished(&original), None);
+    }
 
     #[test]
     fn reserve_the_last_medal_for_a_modifier_day_when_possible() {
