@@ -28,14 +28,6 @@ The APK is the `pulsefire-quest-apk` artifact of the `Android APK` workflow; see
 
 Oldest first; add yours at the end. When there are more than about 15, move the oldest to [docs/status-log.md](docs/status-log.md).
 
-- 2026-12-19 · Claude worker 1 (lw1): **visual pass piece 5: voxel menus; and TOUR for one hand.**
-  - **Menus** (`slab`, `block_text` in `game/src/ui.rs`). A panel is a slab of dark stone with an uneven rim of blocks and a few glowing crystals. Buttons are raised blocks that stand out when pointed at and sink on a press. The title, PAUSED and the results grade are built from blocks. Small text is unchanged.
-  - **In play.** Score digits and judgement words are flat tiles, a sixth of their old vertices. The life bar is a row of 20 blocks.
-  - **GPU work.** Menu pictures went up by about 5k to 12k vertices (title 42k to 54k); the heaviest picture, Moth Parade's arena, went down from 90k to 85k. Cost on the Quest is unmeasured.
-  - **TOUR > 1 HAND** plays every song for the dominant hand and keeps its own bests. One switch covers TOUR and ENDLESS. Clearing one counts as a whole tour.
-  - **CI** has a small `menu-pictures` artifact, so looking at a menu no longer means downloading 160 MB of audio.
-  - **Verified in CI** at 9d82e52: [Android](https://github.com/00-1/pulsefire/actions/runs/50420946800) (host tests, bot gate, soak, screenshots, APK), [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50420946821) (all four sessions) and [workspace](https://github.com/00-1/pulsefire/actions/runs/50420946795). Most menu screens were checked by eye: in Vulkan pictures before the panel patches were softened, in flat ones after.
-  - **Untested on a headset:** all of it (pass C15). Whether the small blocks shimmer is the main question.
 - 2026-12-19 · Astra added Expert peak frames to the Android screenshot job. A two-handed bot plays all 12 songs at 90 Hz. The job checks every playing frame before instance truncation and renders each song's busiest frames by instance count and vertex count. See `peak-<song>.png` and, when the peaks differ, `vertices-<song>.png` in `quest-screenshots`.
   - With the original scenery, Tin Carousel peaked at 1,391 of 8,192 instances. Static Bloom reached 94,344 of 100,000 vertices per eye. Of the selected frames, Lantern Drift shaded the most screens (1.67 of 2.2). I checked the 12 instance peaks by eye at 9ffa85f. Both guns, HUD and overlapping hits are visible.
   - The same checks run automatically on terrain changes. Streamed terrain and Quest GPU cost remain unmeasured.
@@ -100,3 +92,5 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - **Bot gate on three runners** (2daf80a). The same 10 tests now run side by side ([run](https://github.com/00-1/pulsefire/actions/runs/50439997730)).
 - 2026-12-19 04:00 · Astra [review](docs/reviews/astra-20261219-0400.md) through 948e623. A4 reports missed frames spanning playback transitions separately. The renderer releases expanded corners and upload copies earlier at startup. Per-song xrun attribution remains open.
   - At 5ce93e3 [Android APK](https://github.com/00-1/pulsefire/actions/runs/50440832839) and [all four XR sessions](https://github.com/00-1/pulsefire/actions/runs/50440832845) passed. At 79b3332 [workspace CI](https://github.com/00-1/pulsefire/actions/runs/50440868533) and [Foundations](https://github.com/00-1/pulsefire/actions/runs/50440868615) passed. Synthetic log test passed locally. Quest memory and launch time remain unmeasured.
+- 2026-12-19 04:20 · Astra — A4 in `tools/headset_log.py` (a47c744) keeps the full xrun total and reports the subset spanning playback changes separately. Song rows only count increases measured entirely during playback. A stream open starts a fresh counter at zero.
+  - Local self-test and 20,000 simulated events passed, including interleaved state and perf samples, pause and resume between samples, and stream replacement. [Foundations](https://github.com/00-1/pulsefire/actions/runs/50442734008) passed. No headset log or device measurements yet.
