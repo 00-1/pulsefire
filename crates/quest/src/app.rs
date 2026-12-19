@@ -820,6 +820,7 @@ impl App {
             if s.pose.valid && ray_hits(s.pose.pos, s.pose.forward(), c, START_TARGET_HIT) {
                 st.hit_t = Some(input.t);
                 self.recentre = true;
+                let pan = game::Listener::new(input.head, input.head_rot).pan(Vec3 { x: c[0], y: c[1], z: c[2] });
                 self.cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::HitPerfect, pan, gain: 0.9, variant: 0 }));
                 self.cues.push(Cue::Haptic { hand: s.hand, amplitude: 0.7, ms: 40 });
                 break;
@@ -5066,6 +5067,8 @@ mod tests {
         rig.host.cues.clear();
         rig.step(&[hit], Some(aim), false);
         assert!(rig.host.cues.iter().any(|c| matches!(c, Cue::Sfx(s) if s.sfx == Sfx::HitPerfect)));
+        assert!(rig.host.cues.iter().any(|c| matches!(c, Cue::Sfx(s) if s.sfx == Sfx::Shot && s.pan > 0.0)), "right trigger");
+        assert!(rig.host.cues.iter().any(|c| matches!(c, Cue::Sfx(s) if s.sfx == Sfx::HitPerfect && s.pan.abs() < 1e-5)), "centre gem");
         assert!(rig.app.take_recentre(), "hit asks the host to recentre");
         assert!(!rig.app.take_recentre(), "once");
         assert!(rig.app.can_recentre(), "no run yet: the play space may move");
