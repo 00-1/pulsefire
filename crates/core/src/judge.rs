@@ -509,6 +509,11 @@ impl Judge {
     }
 
     /// The run's walls and beams, and which one is next.
+    /// Replace the planned obstacles with `list` (in song order) before the
+    /// run starts: a lesson places its own. Not kept in replays.
+    pub fn set_obstacles(&mut self, list: Vec<obstacle::Obstacle>) {
+        self.obstacles = obstacle::Tracker::new(list, self.rate);
+    }
     pub fn obstacles(&self) -> &obstacle::Tracker {
         &self.obstacles
     }

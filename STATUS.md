@@ -75,7 +75,6 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - **Scores.** Passes add points, so a run with obstacles on can beat an older best. Replays record the setting (file version 7). Older replays still play without obstacles.
   - **Verified in CI** on the branch `w3-obstacles-3`: [Android](https://github.com/00-1/pulsefire/actions/runs/50464208389), all jobs (host tests, every bot gate, soak, screenshots, APK).
   - **Checked by simulated players**: standing still is hit, moving the right way passes, the wrong way does not, standing and seated. The perfect bot dodges them all and keeps its perfect run on every chart.
-  - **Known bug:** a dodge made during a short audio-clock gap can count as a hit ([finding 8](docs/reviews/astra2-20261219-0818.md); Astra 2 has it).
-  - **Not checked:** nothing has run on a headset. The 18 cm lean and duck, the spacing and the comfort are guesses until pass C18. The tutorial does not show obstacles yet.
+  - **Not checked:** nothing has run on a headset. The 18 cm lean and duck, the spacing and the comfort are guesses until pass C18. The tutorial's DODGE lesson (wall, wall, beam) has no warning sounds yet.
 
 - **CI red on main** ([Android APK](https://github.com/00-1/pulsefire/actions/runs/50466108738)) after cloud patch(es) edd9fdae "Busier ground for the last three songs: tufts, stones, mounds and clutter", c6b73f20 "Armoured targets: 2-3 hits on the beat (Hard/Expert, tutorial lesson)", cbcbce81 "Tin Carousel: swing ships beside the ride, turning on the bar". Cause found: the ride culling in 806658a broke a screenshot check, not these patches; fixed in e553d65 (Android run still to confirm).

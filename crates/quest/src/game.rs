@@ -901,6 +901,12 @@ impl Play {
         }
     }
 
+    /// A lesson's own obstacles, before its first frame.
+    pub fn set_obstacles(&mut self, list: Vec<pulsefire_core::obstacle::Obstacle>) {
+        self.judge.set_obstacles(list);
+        self.dodge = self.judge.obstacles().clone();
+    }
+
     /// Where the head is at song frame `frame` (as drawn), polled at `now`;
     /// None while it is not tracked. Call before `update` each frame.
     pub fn head_input(&mut self, now: i64, frame: i64, head: Option<[f32; 3]>, t: f64, cues: &mut Vec<Cue>) {
