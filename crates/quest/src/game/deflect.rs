@@ -238,6 +238,27 @@ mod tests {
     }
 
     #[test]
+    fn reduced_motion_moves_the_boss_guard_buzz_with_the_plate() {
+        let mut p = guard("L");
+        let due = p.judge.targets()[0].frame;
+        let frame = due - p.judge.approach_frames() * 4 / 5;
+        let lane = position(&plate(&p, frame));
+        p.boss = Boss::new(due, due + 1, 6);
+        let thrown = position(&plate(&p, frame));
+        p.view.reduce_motion = true;
+        assert_eq!(position(&plate(&p, frame)), lane);
+        let mut cues = Vec::new();
+        for at in [thrown, lane] {
+            p.queue_shot(frame, Hand::Left, aim([-0.3, 1.3, -0.4], at), 10.0);
+        }
+        p.update(frame, 10.0, &mut cues);
+        assert_eq!(p.score.stray, 2);
+        assert_eq!(p.clangs.len(), 1);
+        assert!((v(p.fx[0].pos) - lane).len() < p.judge.radius);
+        assert!(cues.contains(&Cue::Haptic { hand: 0, amplitude: CLANG_HAPTIC.0, ms: CLANG_HAPTIC.1 }));
+    }
+
+    #[test]
     fn boss_throw_and_fade_move_the_shield_and_scale_its_spark() {
         for fade in [false, true] {
             let mut p = guard("L");

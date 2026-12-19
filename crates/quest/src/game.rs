@@ -1556,6 +1556,11 @@ impl Play {
     /// A boss throws its targets. Twin tethers also follow this path.
     fn seen_at(&self, tg: &Target, frame: i64) -> [f32; 3] {
         let p = a(self.judge.position(tg, frame));
+        // Keep the whole approach on the chart path in Reduce Motion,
+        // including the other end of a twin and the shield strike test.
+        if self.view.reduce_motion {
+            return p;
+        }
         let near = 1.0 - (tg.arrive - frame) as f32 / self.judge.lead_frames(tg) as f32;
         self.boss.as_ref().map_or(p, |b| b.thrown(tg.frame, near.clamp(0.0, 1.0), p))
     }
@@ -3755,6 +3760,33 @@ mod tests {
     }
 
     const TWIN_CHART: &str = "pulsefire-chart 1\nsong t\nseed 0x1\ndifficulty normal\nppq 480\ntempo 0 120.0\ntwin 960 1 - b2,f2\ntap 3840 2 any d2\n";
+
+    #[test]
+    fn reduced_motion_keeps_boss_twins_apart_from_spawn() {
+        let chart = Chart::parse(TWIN_CHART).unwrap();
+        for seated in [false, true] {
+            let mut p = Play::with_arena(&chart, RATE, Arena { seated, ..Arena::default() });
+            let tg = p.judge.targets()[0];
+            p.boss = Boss::new(tg.frame, tg.frame + 1, 6);
+            let lead = p.judge.lead_frames(&tg);
+            let spawn = tg.arrive - lead;
+            assert_eq!(p.seen_at(&tg, spawn), boss::CENTRE);
+            p.view.reduce_motion = true;
+            for f in [spawn, spawn + lead / 5, tg.frame] {
+                let pair = &p.judge.targets()[..2];
+                for target in pair {
+                    assert_eq!(p.seen_at(target, f), a(p.judge.position(target, f)));
+                }
+                let mid = (p.judge.position(&pair[0], f) + p.judge.position(&pair[1], f)) * 0.5;
+                let mut scene = Scene::default();
+                p.build_scene(f, 0.0, 0.0, &[HandPose::default(); 2], &mut scene);
+                assert!(scene.lists[MeshId::Cube as usize].iter().any(|link| {
+                    let [x, y, z, _] = link.pos;
+                    (v([x, y, z]) - mid).len() < 1e-4 && link.scale[2] > 0.0
+                }), "tether spans both lanes at {f}");
+            }
+        }
+    }
 
     #[test]
     fn twin_impacts() {
