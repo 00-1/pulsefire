@@ -81,7 +81,7 @@ mod tests {
     use pulsefire_core::chart::{Chart, Difficulty, NoteKind};
 
     const RATE: u32 = 48_000;
-    const CHART: &str = "pulsefire-chart 1\nsong t\nseed 0x1\ndifficulty normal\nppq 480\ntempo 0 120.0\ntap 1920 1 any d2\ntap 3840 2 any d2\ntap 4800 3 mine d3\ntwin 5760 4 - c2,e2\ntap 7680 5 any d2\n";
+    const CHART: &str = "pulsefire-chart 1\nsong t\nseed 0x1\ndifficulty normal\nppq 480\ntempo 0 120.0\ntap 1920 1 any d2\ntap 3840 2 any d2\nmine 4800 3 - d3\ntwin 5760 4 - c2,e2\ntap 7680 5 any d2\n";
 
     fn play() -> Play {
         let mut p = Play::new(&Chart::parse(CHART).unwrap(), RATE, [0.3, 1.6, -0.2]);
