@@ -24,10 +24,10 @@ Start with the [first session](OWNER_HEADSET_PASS.md). Use these steps separatel
 
 Decides: whether 120 Hz becomes the default, whether the frame thread or the audio clock needs work, and whether the hit-sound timing jitter fix is worth doing.
 
-1. **Cold start.** Launch facing away from your room's usual forward. The title should face you. Note anything wrong with orientation, scale, colours or audio pitch.
+1. **Cold start.** Launch facing away from your room's usual forward. The title (STAND / SIT on a first launch) should face you. Note anything wrong with orientation, scale, colours or audio pitch.
    Check both eyes render and capture `renderer: colour … depth … msaa 4x` here and during the foveation A/B in step 5.
    Logcat: `swapchain ready in N ms`, `thread N app main: SUCCESS`, `thread N renderer main: SUCCESS`, `foveation on` (or `foveation:` with a fallback), `audio route: device N type T -> builtin`, `recentred: yaw`.
-2. **CALIBRATE** from the title, on the built-in speakers. Does the intro demo read without words: a square lit on the beat, then a trigger pip just after? Note the AVG and HITS it shows.
+2. **CALIBRATE** from the title (the first launch's guide has only its clicks), on the built-in speakers. Does the intro demo read without words: a square lit on the beat, then a trigger pip just after? Note the AVG and HITS it shows.
 3. **TUTORIAL**, all stages. Notes:
    - Step 1: are both faint laser sights visible while the big SHOOT target waits, and are they enough to aim with?
    - Is the stage pacing right, and do the 75% / 60% pass rules feel fair?
