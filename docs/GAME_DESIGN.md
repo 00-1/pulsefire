@@ -621,6 +621,8 @@ Everything is also logged once per second to logcat as one line.
 
 **Replay (`.pfr`).** [File layout](../crates/core/src/replay.rs). Replay feeds ordered presses, releases, aim and pause syncs back to the judge at corrected song frames. Never apply offsets twice. With obstacles, v7 also stores their level and head positions during crossings. The separate pose track draws ghost hands and gaze only.
 
+A dodge uses the head poses from the first time each part of its window appeared. RESUME keeps those poses and skips walls and beams that already sounded. If the trigger clock reaches an obstacle’s scoring deadline while its window is still on screen, only that decision waits. The shot still gets its grade immediately. Runs that need this wait use v8, with a pair of timing markers keyed to the last legal head frame. WATCH plays the cue from the judged crossing, even if the viewer’s offsets differ. See the [dodge timing review](reviews/astra4-20261219-0942.md).
+
 Bump `judge::RULES` for any change that can alter outcomes. Reject incompatible rules or a changed chart. For v1–4, which lack a rules field, use the newest supported rules that reproduce the saved best score or refuse playback.
 
 **Debug modes**:
