@@ -139,6 +139,7 @@ fn the_ramp_lets_a_steady_player_reach_expert_and_then_ends() {
             }
         }
         let mut d = Driver::new(profile);
+        d.silence();
         // The moment of the press picks the songs.
         d.idle(10 + seed as usize);
         d.press(Act::Tour);
