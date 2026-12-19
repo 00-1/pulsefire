@@ -52,6 +52,8 @@ mod slots;
 pub mod render;
 #[cfg(any(target_os = "android", feature = "xr-desktop"))]
 pub mod xr_app;
+#[cfg(any(test, target_os = "android", feature = "xr-desktop"))]
+mod xr_exit;
 
 #[cfg(target_os = "android")]
 #[no_mangle]

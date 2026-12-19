@@ -78,6 +78,9 @@ openxr = { version = "0.23", default-features = false, features = ["loaded"] }
 openxr = { version = "0.23", default-features = false, features = ["loaded"], optional = true }
 libc = { version = "0.2", optional = true }
 
+[dev-dependencies]
+openxr = { version = "0.23", default-features = false, features = ["loaded"] }
+
 # The host tests play whole songs: 15 s instead of 90 s on 8 cores, with
 # debug assertions and overflow checks still on.
 [profile.test]

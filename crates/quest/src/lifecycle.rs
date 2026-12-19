@@ -759,6 +759,41 @@ mod tests {
     }
 
     #[test]
+    fn runtime_loss_mid_song_suspends_before_clean_exit() {
+        use crate::xr_exit::{finish, runtime};
+        use openxr::sys::Result as Code;
+
+        for code in [Code::ERROR_SESSION_LOST, Code::ERROR_INSTANCE_LOST] {
+            let mut s = Sim::new();
+            s.click(Act::Play);
+            s.click(Act::Start);
+            s.d.bot_until(90 * 3, |_| false);
+            assert_eq!(s.d.screen(), Screen::Playing);
+            assert!(s.preview_playing());
+            let wait = Err(code).map_err(runtime("wait frame"));
+            finish(wait, &mut s.d.app, &mut s.d.host).unwrap();
+            s.d.tick_audio();
+            assert_eq!(s.d.screen(), Screen::Paused);
+            assert!(!s.preview_playing());
+        }
+    }
+
+    #[test]
+    fn terminal_events_stop_preview_even_in_the_same_drain_as_android_pause() {
+        for state in [XrState::Exiting, XrState::LossPending] {
+            let mut s = Sim::new();
+            s.click(Act::Play);
+            s.frames(5);
+            assert!(s.preview_playing());
+            s.lc.pause(true);
+            assert_eq!(s.lc.session(state), SessionAction::Exit);
+            crate::xr_exit::finish(Ok(()), &mut s.d.app, &mut s.d.host).unwrap();
+            s.d.tick_audio();
+            assert!(!s.preview_playing());
+        }
+    }
+
+    #[test]
     fn overlay_mid_song_pauses_and_a_held_trigger_cannot_press_resume() {
         let mut s = Sim::new();
         s.click(Act::Play);
