@@ -28,7 +28,7 @@ use pulsefire_audio::SfxCmd;
 use pulsefire_core::chart::{Chart, Hand, NoteKind};
 use pulsefire_core::geom::{ray_sphere, Ray, Vec3};
 use pulsefire_core::judge::{Arena, HoldState, Input, InputKind, Judge, Judgement, Outcome, Part, Role, Target, TargetState};
-use pulsefire_core::obstacle::Tracker;
+use pulsefire_core::obstacle::{Obstacle, Tracker};
 use pulsefire_core::replay::{head_at, pose_at, HandSample, PoseSample, Replay};
 use pulsefire_core::score::ScoreState;
 use pulsefire_game::aim::AimPlot;
@@ -906,6 +906,16 @@ impl Play {
         }
         self.heads.drain_to(now - self.judge.windows.late_grace, Hand::Left, InputKind::Head, &mut self.pending);
         self.settle_dodge(frame, t, cues);
+    }
+
+    /// A pause can fall between the dodge sound and the score settling
+    /// after late inputs. Only repeat a warning if both are still pending.
+    pub(crate) fn pending_obstacles(&self) -> &[Obstacle] {
+        let scored = self.judge.obstacles();
+        let (Some(score), Some(feedback)) = (scored.current(), self.dodge.current()) else { return &[] };
+        let first = score.frame.max(feedback.frame);
+        let list = scored.list();
+        &list[list.partition_point(|o| o.frame < first)..]
     }
 
     /// Feedback for an obstacle that has passed by song frame `frame`.

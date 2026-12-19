@@ -1987,7 +1987,7 @@ impl App {
                 let start = count_in.start();
                 let loop_fade = section.as_ref().map_or(0, |l| l.fade);
                 let endless = endless.map(|e| e.0);
-                let warnings = obstacle_audio::warnings(&prep, &play.judge);
+                let warnings = obstacle_audio::warnings(&prep, &play);
                 let gen = host.post(match &endless {
                     Some(e) => e.request(&prep, &count_in, self.rate, warnings),
                     None => Request { events: Some(count_in.schedule_with(&prep.events, warnings)), start, playing: true, loop_end, loop_fade, delay_secs: Some(prep.delay_secs), music_trim: Some(prep.music_trim) },
@@ -2038,7 +2038,7 @@ impl App {
                             r.play.set_modifier(modifier);
                             r.play.tune(&r.prep.hit_notes);
                             r.play.set_no_fail(true);
-                            let warnings = obstacle_audio::warnings(&r.prep, &r.play.judge);
+                            let warnings = obstacle_audio::warnings(&r.prep, &r.play);
                             r.gen = host.post(Request { events: Some(r.count_in.schedule_with(&r.prep.events, warnings)), start: l.loop_start, playing: true, loop_end: Some(l.loop_end), loop_fade: l.fade, delay_secs: Some(r.prep.delay_secs), music_trim: Some(r.prep.music_trim) });
                             r.last_frame = l.loop_start;
                         } else {
@@ -2053,7 +2053,7 @@ impl App {
                             let first = r.prep.beat_index(from, self.rate) - COUNT_IN_BEATS;
                             r.count_in = CountIn::new(&r.prep, first, COUNT_IN_BEATS as usize, self.rate);
                             let start = r.count_in.start();
-                            let warnings = obstacle_audio::warnings(&r.prep, &r.play.judge);
+                            let warnings = obstacle_audio::warnings(&r.prep, &r.play);
                             r.gen = host.post(match &r.endless {
                                 Some(e) => e.request(&r.prep, &r.count_in, self.rate, warnings),
                                 None => Request { events: Some(r.count_in.schedule_with(&r.prep.events, warnings)), start, playing: true, loop_end: None, loop_fade: 0, delay_secs: Some(r.prep.delay_secs), music_trim: Some(r.prep.music_trim) },
@@ -3451,7 +3451,7 @@ mod tests {
             let r = rig.app.run.as_ref().unwrap();
             let events = alerts(rig.host.deck.mixer.events());
             assert_eq!(events.is_empty(), level == 0);
-            assert_eq!(events, obstacle_audio::warnings(&r.prep, &r.play.judge).collect::<Vec<_>>());
+            assert_eq!(events, obstacle_audio::warnings(&r.prep, &r.play).collect::<Vec<_>>());
             assert!(alerts(&r.prep.events).is_empty());
         }
     }

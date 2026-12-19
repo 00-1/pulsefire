@@ -1,9 +1,9 @@
 //! Movement cues for live play. Menus and spectators use the original music.
 
+use crate::game::Play;
 use crate::songbank::Prepared;
 use pulsefire_audio::mixer::FrameEvent;
 use pulsefire_audio::synth::ObstacleCue;
-use pulsefire_core::judge::Judge;
 use pulsefire_core::obstacle::Kind;
 
 /// Obstacles arrive on whole beats. Look up both beats in the tempo map
@@ -14,16 +14,10 @@ fn warning_frame(song: &Prepared, rate: u32, contact: i64) -> i64 {
 
 /// The judge already accounts for the difficulty, section, seated mode
 /// and Obstacles setting. A resume rewinds the music by four beats, so
-/// repeat warnings for upcoming obstacles but skip ones already judged.
-pub(crate) fn warnings<'a>(song: &'a Prepared, judge: &'a Judge) -> impl Iterator<Item = FrameEvent> + 'a {
-    let track = judge.obstacles();
-    let list = track.list();
-    let remaining = match track.current() {
-        Some(next) => &list[list.partition_point(|o| o.frame < next.frame)..],
-        None => &[],
-    };
-    let rate = judge.rate();
-    remaining.iter().map(move |o| {
+/// repeat warnings for upcoming obstacles but skip ones already passed.
+pub(crate) fn warnings<'a>(song: &'a Prepared, play: &'a Play) -> impl Iterator<Item = FrameEvent> + 'a {
+    let rate = play.judge.rate();
+    play.pending_obstacles().iter().map(move |o| {
         // The wall's name is the blocked side. Cue the arrow.
         let cue = match o.kind {
             Kind::WallLeft => ObstacleCue::Right,
@@ -66,9 +60,9 @@ mod tests {
         for seated in [false, true] {
             for obstacles in [Level::Off, Level::Low, Level::Full] {
                 let arena = Arena { seated, obstacles, ..Arena::default() };
-                let mut judge = Judge::new(song.chart(Difficulty::Normal), rate, arena);
-                let cues: Vec<_> = warnings(&song, &judge).collect();
-                let list = judge.obstacles().list();
+                let mut play = Play::with_arena(song.chart(Difficulty::Normal), rate, arena);
+                let cues: Vec<_> = warnings(&song, &play).collect();
+                let list = play.judge.obstacles().list();
                 assert_eq!(cues.len(), list.len());
                 assert_eq!(cues.is_empty(), obstacles == Level::Off);
                 for (o, e) in list.iter().zip(&cues) {
@@ -83,11 +77,32 @@ mod tests {
                     assert!(!o.blocks(step) && o.blocks(step * -1.0));
                 }
                 if let Some(first) = list.first() {
-                    judge.update_inputs(&[], first.frame + i64::from(rate), &mut Vec::new());
-                    assert_eq!(warnings(&song, &judge).collect::<Vec<_>>(), cues[1..]);
+                    play.judge.update_inputs(&[], first.frame + i64::from(rate), &mut Vec::new());
+                    assert_eq!(warnings(&song, &play).collect::<Vec<_>>(), cues[1..]);
                 }
             }
         }
         assert!(seen.into_iter().all(|s| s), "exercise both walls and a beam");
+    }
+
+    #[test]
+    fn resuming_after_the_whoosh_skips_that_wall_even_before_the_score_settles() {
+        use crate::game::Cue;
+        let song = Prepared::build(find("glasswork").unwrap(), 48_000);
+        let arena = Arena { obstacles: Level::Full, seated: true, ..Arena::default() };
+        let mut play = Play::with_arena(song.chart(Difficulty::Normal), 48_000, arena);
+        play.set_no_fail(true);
+        let original = warnings(&song, &play).collect::<Vec<_>>();
+        let wall = play.pending_obstacles()[0];
+        let clear = play.judge.arena.head + wall.way_out();
+        let after = play.judge.obstacles().closes().unwrap() + 1;
+        let mut cues = Vec::new();
+        play.head_input(wall.frame, wall.frame, Some([clear.x, clear.y, clear.z]), 0.0, &mut cues);
+        assert_eq!(warnings(&song, &play).collect::<Vec<_>>(), original);
+        play.head_input(after, after, None, 0.03, &mut cues);
+        play.update(after, 0.03, &mut cues);
+        assert!(cues.iter().any(|c| matches!(c, Cue::Sfx(s) if s.sfx == Sfx::Whoosh)));
+        assert_eq!(play.judge.obstacles().current(), Some(&wall));
+        assert_eq!(warnings(&song, &play).collect::<Vec<_>>(), original[1..]);
     }
 }
