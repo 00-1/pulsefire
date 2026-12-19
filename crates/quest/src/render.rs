@@ -401,9 +401,12 @@ impl Renderer {
             if m == MeshId::Sky as usize && self.soft && ground.1 > 0 {
                 d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, self.pipelines[Pass::Ground as usize]);
                 bound = Some(Pass::Ground);
-                for (k, g) in scene.ground[..ground.1].iter().enumerate() {
-                    let Some(p) = self.ground.get(usize::from(g.piece)) else { continue };
-                    d.cmd_draw(cmd, if g.behind { p.all } else { p.ahead }, 1, p.first, (ground.0 + k) as u32);
+                let mut at = ground.0 as u32;
+                for same in scene.ground[..ground.1].chunk_by(|a, b| (a.piece, a.behind) == (b.piece, b.behind)) {
+                    if let Some(p) = self.ground.get(usize::from(same[0].piece)) {
+                        d.cmd_draw(cmd, if same[0].behind { p.all } else { p.ahead }, same.len() as u32, p.first, at);
+                    }
+                    at += same.len() as u32;
                 }
             }
             if count == 0 {

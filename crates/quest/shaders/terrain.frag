@@ -2,7 +2,6 @@
 
 layout(location = 0) in vec3 v_dir;
 layout(location = 1) in vec3 v_cell;
-layout(location = 2) flat in vec3 v_nrm;
 layout(location = 3) flat in vec3 v_body;
 layout(location = 4) flat in vec3 v_lit;
 layout(location = 5) flat in vec4 v_sky;

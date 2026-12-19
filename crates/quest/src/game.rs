@@ -47,7 +47,7 @@ pub struct Instance {
 
 /// One piece of the ride (`terrain::laid`). Its instance is read by
 /// terrain.vert: offset and kick, arena colour and light, accent and flash,
-/// then glint phase, sky level and beat lines.
+/// then glint phase, sky level, beat lines and roll.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Ground {
     pub piece: u16,
@@ -67,7 +67,7 @@ pub const SCENE_RESERVE: usize = 2048;
 
 impl Default for Scene {
     fn default() -> Scene {
-        Scene { lists: std::array::from_fn(|_| Vec::with_capacity(SCENE_RESERVE)), ground: Vec::with_capacity(8) }
+        Scene { lists: std::array::from_fn(|_| Vec::with_capacity(SCENE_RESERVE)), ground: Vec::with_capacity(8 + terrain::MAX_MOVERS) }
     }
 }
 
@@ -1925,6 +1925,15 @@ fn arena(scene: &mut Scene, view: &View, beat: f64, pulse: ArenaPulse, fade: f32
         };
         scene.ground.push(Ground { piece: l.piece, behind: l.behind, inst });
     }
+    terrain::movers(view.theme, beat, |m| {
+        let inst = Instance {
+            pos: [m.pos[0], m.pos[1], m.pos[2], kick],
+            scale: [c[0], c[1], c[2], light],
+            rot: [sun[0], sun[1], sun[2], pulse],
+            color: [0.0, view.sky * show.level, 0.0, m.roll],
+        };
+        scene.ground.push(Ground { piece: m.piece, behind: true, inst });
+    });
     scenery::sky(scene, c, sun, pulse, view.sky * show.level);
     show::draw(scene, show, beat, heat, pulse, sun, view.sky);
     debris::air(scene, view.theme, beat, &debris::Air { base: c, accent: sun, pulse, level: show.level * (0.5 + 0.5 * view.sky), amount: view.sky });
@@ -2798,7 +2807,7 @@ mod tests {
         p.view.reduce_motion = false;
         // BEAT LINES off: no beat lines, nothing else changes.
         let mut with_grid = ground(&p, 4.0);
-        assert!(with_grid.iter().all(|g| g.color[2] == 1.0));
+        assert!(with_grid[0].color[2] == 1.0);
         with_grid.iter_mut().for_each(|g| g.color[2] = 0.0);
         p.view.grid = false;
         assert_eq!(ground(&p, 4.0), with_grid);

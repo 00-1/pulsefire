@@ -178,6 +178,34 @@ fn column(theme: usize, l: &Land, x: i32, z: i32) -> (i32, Mat) {
     (h, cover)
 }
 
+/// How many small and tall things stand on each piece.
+fn count(theme: usize) -> (i32, i32) {
+    match theme {
+        8 => (40, 34),
+        3 => (54, 18),
+        7 => (18, 20),
+        11 => (24, 16),
+        _ => (30, 22),
+    }
+}
+
+fn spot_rnd(theme: usize, piece: usize, k: i32, salt: i32) -> f32 {
+    rnd(k + 64 * piece as i32, salt, 1000 + theme as i32)
+}
+
+/// Where thing `k` of a piece stands, and on which side; None in water.
+/// Small ones are in the valley, tall ones spread over both sides.
+fn spot(theme: usize, piece: usize, k: i32) -> Option<([f32; 3], f32)> {
+    let r = |salt: i32| spot_rnd(theme, piece, k, salt);
+    let side = if k % 2 == 0 { -1.0 } else { 1.0 };
+    let x: f32 = if k >= count(theme).0 { side * (FIELD_X + 4.0 + 8.5 * r(1)) } else { side * 15.0 * r(1) };
+    // Whole voxels inside the piece, with room for a crown.
+    let x = x.floor() + 0.5;
+    let z = 2.5 + (r(2) * (PIECE_M - 5) as f32).floor();
+    let (h, m) = column(theme, &land(theme), (x + HALF as f32) as i32, piece as i32 * PIECE_M + z as i32);
+    (m != Mat::Flow).then_some(([x, FLOOR + h as f32, z], side))
+}
+
 type Quad = [[f32; 3]; 4];
 
 /// Faces of one piece, those seen from ahead of them kept apart.
@@ -185,6 +213,8 @@ type Quad = [[f32; 3]; 4];
 struct Faces {
     front: Vec<Vertex>,
     back: Vec<Vertex>,
+    /// Keep every side of a block: it will turn.
+    whole: bool,
 }
 
 impl Faces {
@@ -213,18 +243,18 @@ impl Faces {
     /// A block: the sides somebody on the platform can see.
     fn block(&mut self, c: [f32; 3], size: [f32; 3], m: Mat) {
         let [x, y, z] = [0, 1, 2].map(|k| [c[k] - size[k] / 2.0, c[k] + size[k] / 2.0]);
-        if y[1] < TOP_SEEN {
+        if self.whole || y[1] < TOP_SEEN {
             self.level(x, y[1], z, 1.0, m);
         }
-        if y[0] > 1.0 {
+        if self.whole || y[0] > 1.0 {
             self.level(x, y[0], z, -1.0, m);
         }
         self.across(x, y, z[1], 1.0, m);
         self.across(x, y, z[0], -1.0, m);
-        if x[0] > -3.0 {
+        if self.whole || x[0] > -3.0 {
             self.along(x[0], y, z, -1.0, m);
         }
-        if x[1] < 3.0 {
+        if self.whole || x[1] < 3.0 {
             self.along(x[1], y, z, 1.0, m);
         }
     }
@@ -323,29 +353,10 @@ impl Faces {
 
     /// What stands on it.
     fn props(&mut self, theme: usize, piece: usize) {
-        let l = land(theme);
-        let (small, tall) = match theme {
-            8 => (40, 34),
-            3 => (54, 18),
-            7 => (18, 20),
-            11 => (24, 16),
-            _ => (30, 22),
-        };
-        for k in 0..small + tall {
-            let r = |salt: i32| rnd(k + 64 * piece as i32, salt, 1000 + theme as i32);
-            let big = k >= small;
-            // Small ones in the valley, tall ones spread over both sides.
-            let side = if k % 2 == 0 { -1.0 } else { 1.0 };
-            let x = if big { side * (FIELD_X + 4.0 + 8.5 * r(1)) } else { side * 15.0 * r(1) };
-            // Whole voxels inside the piece, with room for a crown.
-            let x = x.floor() + 0.5;
-            let z = 2.5 + (r(2) * (PIECE_M - 5) as f32).floor();
-            let (h, m) = column(theme, &l, (x + HALF as f32) as i32, piece as i32 * PIECE_M + z as i32);
-            if m == Mat::Flow {
-                continue;
-            }
-            let at = [x, FLOOR + h as f32, z];
-            if big {
+        for k in 0..count(theme).0 + count(theme).1 {
+            let Some((at, side)) = spot(theme, piece, k) else { continue };
+            let r = |salt: i32| spot_rnd(theme, piece, k, salt);
+            if k >= count(theme).0 {
                 self.landmark(theme, at, side, k, &r);
             } else {
                 self.plant(theme, at, &r);
@@ -422,7 +433,7 @@ impl Faces {
                 self.block([x, y + h, z + 0.1], [w, w, 0.6], Mat::Glow);
             }
             // Paper lanterns on poles, and pines.
-            4 if k % 2 == 0 => {
+            4 if k % 4 < 2 => {
                 let h = 3.0 + 4.0 * r(3);
                 self.block([x, y + h / 2.0, z], [0.2, h, 0.2], Mat::Dark);
                 self.block([x, y + h - 0.2, z], [1.0, 1.5, 1.0], Mat::Glow);
@@ -475,16 +486,10 @@ impl Faces {
                 }
             }
             // Windmills.
-            10 if k % 2 == 0 => {
+            10 if k % 4 < 2 => {
                 let h = 6.0 + 3.0 * r(3);
                 self.block([x, y + h / 2.0, z], [0.5, h, 0.5], Mat::Pale);
-                // Four sails, each with its cloth on the same hand: a pinwheel.
-                for (dx, dy) in [(1.0f32, 0.0f32), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0)] {
-                    let (w, tall) = (0.2 + 2.4 * dx.abs(), 0.2 + 2.4 * dy.abs());
-                    self.block([x + 1.4 * dx, y + h + 1.4 * dy, z + 0.4], [w, tall, 0.12], Mat::Dark);
-                    let (w, tall) = (0.8 + 1.0 * dx.abs(), 0.8 + 1.0 * dy.abs());
-                    self.block([x + 1.7 * dx - 0.45 * dy, y + h + 1.7 * dy + 0.45 * dx, z + 0.45], [w, tall, 0.1], Mat::Leaf);
-                }
+                // Its sails turn: see `movers`.
                 self.block([x, y + h, z + 0.5], [0.7, 0.7, 0.3], Mat::Glow);
             }
             // Houses with lit floors.
@@ -502,7 +507,16 @@ impl Faces {
                     }
                 }
             }
-            // Striped tents and a big wheel's posts.
+            // The legs of a big wheel, which turns: see `movers`.
+            12 if k % WHEEL_EVERY == 0 => {
+                for (dx, dz) in [(-1.2, -0.9), (1.2, -0.9), (-1.2, 0.9), (1.2, 0.9)] {
+                    for j in 0..3 {
+                        let u = 1.0 - j as f32 / 3.0;
+                        self.block([x + dx * u, y + WHEEL_UP * (j as f32 + 0.5) / 3.0, z + dz], [0.4, WHEEL_UP / 3.0, 0.3], Mat::Dark);
+                    }
+                }
+            }
+            // Striped tents.
             12 => {
                 let w = 4.0 + (2.0 * r(3)).round();
                 self.block([x, y + 1.2, z], [w, 2.4, w.min(4.0)], Mat::Pale);
@@ -533,22 +547,163 @@ impl Faces {
     }
 }
 
-/// Append every biome to `out`; the ranges go by `theme * PIECES + piece`.
+/// Meshes that move, after the biomes' pieces.
+const SAILS: u16 = (THEMES * PIECES) as u16;
+const WHEEL: u16 = SAILS + 1;
+const MOTH: u16 = SAILS + 2;
+const CAR: u16 = SAILS + 3;
+const LANTERN: u16 = SAILS + 4;
+const FISH: u16 = SAILS + 5;
+const MOVING: u16 = 6;
+
+/// A big wheel instead of every so many-th tent, and its hub's height.
+const WHEEL_EVERY: i32 = 7;
+const WHEEL_UP: f32 = 5.0;
+
+fn moving(mesh: u16) -> Faces {
+    let mut f = Faces { whole: true, ..Faces::default() };
+    match mesh {
+        // Four sails, each with its cloth on the same hand.
+        SAILS => {
+            for (dx, dy) in [(1.0f32, 0.0f32), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0)] {
+                f.block([1.4 * dx, 1.4 * dy, 0.0], [0.2 + 2.4 * dx.abs(), 0.2 + 2.4 * dy.abs(), 0.12], Mat::Dark);
+                f.block([1.7 * dx - 0.45 * dy, 1.7 * dy + 0.45 * dx, 0.05], [0.8 + dx.abs(), 0.8 + dy.abs(), 0.1], Mat::Pale);
+            }
+        }
+        WHEEL => {
+            f.block([0.0; 3], [7.0, 0.2, 0.2], Mat::Dark);
+            f.block([0.0; 3], [0.2, 7.0, 0.2], Mat::Dark);
+            f.block([0.0; 3], [0.9, 0.9, 0.5], Mat::Glow);
+            for j in 0..12 {
+                let (sin, cos) = (j as f32 / 12.0 * std::f32::consts::TAU).sin_cos();
+                f.block([3.4 * cos, 3.4 * sin, 0.0], [0.7, 0.7, 0.6], if j % 3 == 0 { Mat::Glow } else { Mat::Pale });
+            }
+        }
+        MOTH => f.block([0.0; 3], [0.34, 0.1, 0.2], Mat::Pale),
+        CAR => {
+            f.block([0.0; 3], [0.8, 0.4, 1.8], Mat::Dark);
+            f.block([0.0, 0.0, 0.95], [0.7, 0.16, 0.1], Mat::Glow);
+            f.block([0.0, 0.0, -2.0], [0.16, 0.1, 2.2], Mat::Glow);
+        }
+        LANTERN => {
+            f.block([0.0; 3], [0.7, 0.9, 0.7], Mat::Glow);
+            f.block([0.0, 0.5, 0.0], [0.8, 0.12, 0.8], Mat::Dark);
+        }
+        _ => {
+            f.block([0.0; 3], [0.25, 0.5, 1.1], Mat::Leaf);
+            f.block([0.0, 0.0, -0.75], [0.1, 0.6, 0.4], Mat::Glow);
+        }
+    }
+    f
+}
+
+/// Append every biome to `out`; the ranges go by `theme * PIECES + piece`,
+/// then come the meshes that move.
 pub fn build(out: &mut Vec<Vertex>) -> Vec<Piece> {
-    let mut pieces = Vec::with_capacity(THEMES * PIECES);
+    let mut pieces = Vec::with_capacity(THEMES * PIECES + usize::from(MOVING));
+    let mut add = |mut f: Faces| {
+        let first = out.len() as u32;
+        let (ahead, back) = (f.front.len() as u32, f.back.len() as u32);
+        out.append(&mut f.front);
+        out.append(&mut f.back);
+        pieces.push(Piece { first, ahead, all: ahead + back });
+    };
     for theme in 0..THEMES {
         for piece in 0..PIECES {
             let mut f = Faces::default();
             f.ground(theme, piece);
             f.props(theme, piece);
-            let first = out.len() as u32;
-            let (ahead, back) = (f.front.len() as u32, f.back.len() as u32);
-            out.append(&mut f.front);
-            out.append(&mut f.back);
-            pieces.push(Piece { first, ahead, all: ahead + back });
+            add(f);
         }
     }
+    (SAILS..SAILS + MOVING).for_each(|m| add(moving(m)));
     pieces
+}
+
+/// Something that moves by itself.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Mover {
+    pub piece: u16,
+    pub pos: [f32; 3],
+    /// Turn about the way's axis, radians.
+    pub roll: f32,
+}
+
+/// Most movers in one frame.
+pub const MAX_MOVERS: usize = 96;
+
+/// Hubs and lamps by piece, worked out once: where a mover has its place.
+fn hubs(theme: usize) -> &'static [(usize, [f32; 3], i32)] {
+    static ALL: std::sync::OnceLock<[Vec<(usize, [f32; 3], i32)>; THEMES]> = std::sync::OnceLock::new();
+    &ALL.get_or_init(|| {
+        std::array::from_fn(|theme| {
+            let mut v = Vec::new();
+            for piece in 0..PIECES {
+                for k in count(theme).0..count(theme).0 + count(theme).1 {
+                    let h = spot_rnd(theme, piece, k, 3);
+                    // Heights as in `landmark`.
+                    let up = match theme {
+                        10 if k % 4 < 2 => 6.0 + 3.0 * h,
+                        12 if k % WHEEL_EVERY == 0 => WHEEL_UP,
+                        8 if k % 5 == 0 => 6.0 + 2.0 * h,
+                        _ => continue,
+                    };
+                    if let Some(([x, y, z], _)) = spot(theme, piece, k) {
+                        v.push((piece, [x, y + up, z], k));
+                    }
+                }
+            }
+            v
+        })
+    })[theme]
+}
+
+/// Everything that moves by itself in view at `beat`. One mesh per biome, so
+/// that they take one draw.
+pub fn movers(theme: u8, beat: f64, mut put: impl FnMut(Mover)) {
+    let theme = usize::from(theme).min(THEMES - 1);
+    let wrap = |x: f64| x.rem_euclid(1.0) as f32;
+    let turn = |every: f64, phase: f32| wrap(beat / every + f64::from(phase)) * std::f32::consts::TAU;
+    let mut left = MAX_MOVERS;
+    let mut put = |piece: u16, pos: [f32; 3], roll: f32| {
+        if left > 0 {
+            left -= 1;
+            put(Mover { piece, pos, roll });
+        }
+    };
+    for l in laid(theme as u8, beat) {
+        for &(_, [x, y, z], k) in hubs(theme).iter().filter(|h| h.0 == usize::from(l.piece) % PIECES) {
+            let (z, r) = (z + l.z, rnd(k, l.piece.into(), 77));
+            match theme {
+                10 => put(SAILS, [x, y, z + 0.42], turn(16.0, r)),
+                12 => put(WHEEL, [x, y, z], turn(48.0, r)),
+                _ => {
+                    for j in 0..2 {
+                        let way = if j == 0 { 1.0 } else { -1.0 };
+                        let (sin, cos) = (way * turn(6.0 + f64::from(j), r + 0.4 * j as f32)).sin_cos();
+                        let bob = 0.35 * turn(2.0, r).sin();
+                        // Two wing beats a beat.
+                        put(MOTH, [x + 1.3 * cos, y + bob + 0.3 * way, z + 1.3 * sin], 0.6 * turn(0.5, r).sin());
+                    }
+                }
+            }
+        }
+    }
+    let length = f64::from(AHEAD + BEHIND);
+    let along = |r: f32, speed: f64| BEHIND - length as f32 * (1.0 - wrap(f64::from(r) + beat * speed / length));
+    for k in 0..18 {
+        let r = |salt: i32| rnd(k, salt, 500 + theme as i32);
+        let side = if k % 2 == 0 { -1.0 } else { 1.0 };
+        match theme {
+            // Up over the hills, slowly, with the land.
+            4 => put(LANTERN, [side * (19.0 + 10.0 * r(1)), FLOOR + 40.0 * wrap(beat / 96.0 + f64::from(r(2))), along(r(3), RIDE_M_PER_BEAT)], 0.12 * turn(8.0, r(4)).sin()),
+            // Streets: towards the player on the left, overtaken on the right.
+            11 => put(CAR, [side * (5.0 + 3.0 * (k % 3) as f32), -5.9, along(r(3), if side < 0.0 { 5.5 } else { 1.0 })], 0.0),
+            // Shoals beside the way.
+            6 => put(FISH, [side * (18.0 + 8.0 * r(1)), -2.0 + 9.0 * r(2) + 0.5 * turn(8.0, r(4)).sin(), along(r(3), 4.5 + f64::from(r(5)))], 0.25 * turn(2.0, r(4)).sin()),
+            _ => {}
+        }
+    }
 }
 
 /// One piece of the way in a frame: which, whether it needs the faces that
@@ -602,8 +757,8 @@ mod tests {
             assert!(low > FIELD_TOP, "seated {seated}: {low}");
             assert!(24.0 * (az.abs() + 6.0).to_radians().sin() < FIELD_X);
         }
-        let (v, _) = built();
-        for p in &v {
+        let (v, pieces) = built();
+        for p in &v[..pieces[usize::from(SAILS)].first as usize] {
             assert!(p.pos[1] <= FIELD_TOP + 1e-3 || p.pos[0].abs() >= FIELD_X - 1e-3, "{:?}", p.pos);
             assert!(p.pos.iter().chain(&p.nrm).all(|c| c.is_finite()));
         }
@@ -612,7 +767,7 @@ mod tests {
     #[test]
     fn biomes_fit_the_vertex_budget_and_differ() {
         let (v, p) = built();
-        assert_eq!(p.len(), THEMES * PIECES);
+        assert_eq!(p.len(), THEMES * PIECES + usize::from(MOVING));
         let mut seen = Vec::new();
         for theme in 0..THEMES {
             let most = (0..64).map(|i| {
@@ -628,6 +783,36 @@ mod tests {
             seen.push(s);
         }
         println!("{} vertices, {} MB", v.len(), v.len() * 24 >> 20);
+    }
+
+    #[test]
+    fn what_moves_stays_out_of_the_field_and_moves_smoothly() {
+        let (v, p) = built();
+        let mut themes = 0;
+        for theme in 0..THEMES as u8 {
+            let at = |beat: f64| {
+                let mut m = Vec::new();
+                movers(theme, beat, |x| m.push(x));
+                m
+            };
+            themes += u32::from(!at(0.0).is_empty());
+            for i in 0..400 {
+                let beat = f64::from(i) * 0.37;
+                let now = at(beat);
+                assert!(now.len() <= MAX_MOVERS && now.windows(2).all(|w| w[0].piece == w[1].piece), "one mesh, one draw");
+                let next = at(beat + 0.01);
+                for m in &now {
+                    let q = p[usize::from(m.piece)];
+                    let mesh = &v[q.first as usize..(q.first + q.all) as usize];
+                    let (wide, high) = mesh.iter().fold((0.0f32, 0.0f32), |a, v| (a.0.max(v.pos[0].hypot(v.pos[1])), a.1.max(v.pos[1])));
+                    assert!(m.pos[0].abs() - wide >= FIELD_X - 0.1 || m.pos[1] + high <= FIELD_TOP, "theme {theme}: {m:?}");
+                    let step = next.iter().map(|n| (0..3).map(|k| (n.pos[k] - m.pos[k]).powi(2)).sum::<f32>()).fold(f32::MAX, f32::min);
+                    let ends = m.pos[2] > BEHIND - 0.2 || m.pos[2] < 0.2 - AHEAD || m.pos[1] > 31.0;
+                    assert!(ends || step.sqrt() < 0.25, "theme {theme} beat {beat}: {m:?} jumped {}", step.sqrt());
+                }
+            }
+        }
+        assert_eq!(themes, 6);
     }
 
     #[test]

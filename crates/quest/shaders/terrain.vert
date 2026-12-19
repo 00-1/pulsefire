@@ -10,25 +10,28 @@ layout(location = 1) in vec3 a_nrm;   // axis * (1 + cover)
 layout(location = 2) in vec4 i_pos;   // offset, kick 0..1
 layout(location = 3) in vec4 i_base;  // arena rgb, light level
 layout(location = 4) in vec4 i_sun;   // accent rgb, accent flash 0..1
-layout(location = 5) in vec4 i_misc;  // glint phase, sky level, beat lines, -
+layout(location = 5) in vec4 i_misc;  // glint phase, sky level, beat lines, roll
 
 layout(location = 0) out vec3 v_dir;
 layout(location = 1) out vec3 v_cell;
-layout(location = 2) flat out vec3 v_nrm;
 layout(location = 3) flat out vec3 v_body;
 layout(location = 4) flat out vec3 v_lit;
 layout(location = 5) flat out vec4 v_sky;   // haze rgb, cover
 layout(location = 6) flat out vec4 v_beat;  // beat line rgb, glint phase
 
 void main() {
-    vec3 world = a_pos + i_pos.xyz;
+    // Pieces of land have no roll; sails and wheels do.
+    float s = sin(i_misc.w);
+    float co = cos(i_misc.w);
+    mat2 roll = mat2(co, s, -s, co);
+    vec3 world = vec3(roll * a_pos.xy, a_pos.z) + i_pos.xyz;
     v_dir = world - vec3(0.0, 1.6, 0.0);
     float len = abs(a_nrm.x) + abs(a_nrm.y) + abs(a_nrm.z);
     int cover = int(len + 0.5) - 1;
     vec3 n = a_nrm / len;
     // Just inside the voxel, so that a face never falls between two cells.
     v_cell = a_pos - n * 0.1;
-    v_nrm = n;
+    n.xy = roll * n.xy;
 
     // One short ramp per place: shadows lean to blue, light to the accent.
     vec3 base = i_base.rgb;
@@ -43,7 +46,7 @@ void main() {
         base * vec3(0.10, 0.11, 0.17),
         mix(base, soft, 0.40) * 0.50);
     // The sky is ahead, so faces towards the player are the dark ones.
-    float face = n.y > 0.5 ? 1.0 : (abs(n.x) > 0.5 ? 0.62 : 0.42);
+    float face = max(n.y, 0.0) + 0.3 * max(-n.y, 0.0) + 0.62 * abs(n.x) + 0.42 * abs(n.z);
     // Deep places are darker.
     float depth = mix(0.62, 1.0, smoothstep(-9.0, 2.0, world.y));
     v_body = cover < 6 ? ramp[min(cover, 5)] * (face * depth * i_base.a) : base * 0.16 * i_base.a;
