@@ -2,6 +2,8 @@
 
 [First session](OWNER_HEADSET_PASS.md) · [Full A–F procedures](headset-reference.md). Add open questions here with the step ID and code to revisit. Remove them once answered.
 
+- [ ] Owner listening (sound pass, pass F1): is the room behind the music right, too wet or not noticeable? Do the hats sound like metal or like hiss? Does the low end thinning out before a drop build tension, or sound like a fault? CI `sim-out` has full WAVs. The knobs are in `audio/src/reverb.rs`, `synth.rs` (`metal`) and `mixer.rs` (`RISE_CUT_HZ`).
+- [ ] Owner on headset (last drops and Easy): does the last drop of a song feel new but fair? Are Easy drops still easy?
 - [ ] **C18 · Dodge by ear.** On built-in speakers, can you tell left, right and down two beats before contact? Try again during a busy drop. Note the song, difficulty and any cue you confused or missed. Check cue direction against the arrow (`quest/src/obstacle_audio.rs`).
 - [ ] Owner listening and play (multiplier layers, pass F1): do you notice the music fill out at x2, x4 and x8, and thin out when the combo breaks? Or does it cover your hit sounds? The CI artifact `multiplier-layers` has each song's first drop: four bars each at x1, x2, x4, x8, then lost. Levels are the velocities in `audio/src/heat.rs`.
 - [ ] Owner on headset (soundscapes, pass F1): do the beds sound like places, and at the right level? Nobody has listened to them. Levels and sounds are `TABLE` in `audio/src/ambience.rs`, when they play is `App::soundscape` in `quest/src/app.rs`. SETTINGS > AUDIO > WORLD turns them down or off.
