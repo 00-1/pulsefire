@@ -11,9 +11,10 @@ use crate::scenery::beam;
 
 /// How long one of its shots shows.
 const SHOT_SECS: f64 = 0.16;
-/// Soft and dim: well under the player's own tracer, halo and targets.
-const SHOT_LEVEL: f32 = 0.22;
-const SHOT_HALF_M: f32 = 0.022;
+/// Soft, and under the level of the player's own halo: at 0.22 it could not be
+/// seen at all in the pictures.
+const SHOT_LEVEL: f32 = 0.42;
+const SHOT_HALF_M: f32 = 0.028;
 /// The part of the way to the target that is drawn: clear of the player's
 /// hands and the score, and short of the target itself.
 const SHOT_SPAN: [f32; 2] = [0.5, 0.91];
