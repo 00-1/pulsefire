@@ -36,7 +36,7 @@ Both repositories are the owner's. Nothing was copied: the crates use `wgpu`, an
 
 The moor opens with [two tall abbey arches](../crates/quest/src/terrain/structures/abbey.rs) on the right. Four bars later the left bank comes into view. One arch still stands and the other lies in pieces on the grass. Pale steps trace the openings against the dark stone.
 
-The abbey has no lamps. The same unlit stonework appears in practice and in MIDNIGHT, which uses the moor for every song. Reduce Motion holds the opening view. In the stereo gallery, look for the pair in `normal-approach.png` and the broken wall in `expert-late.png`.
+The abbey has no lamps. The same unlit stonework appears in practice and in MIDNIGHT, which uses the moor for every song. Reduce Motion holds the opening view. Compare `abbey-right.png` and `abbey-left.png` in the stereo gallery, four bars apart in the first drop.
 
 ## Glasswork
 
