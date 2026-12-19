@@ -120,7 +120,7 @@ pub struct Renderer {
     ranges: [(u32, u32); MESH_COUNT],
     ground: Vec<Piece>,
     bounds: Vec<crate::ride_cull::Bounds>,
-    blocks: Vec<Vec<crate::ride_cull::Block>>,
+    blocks: Vec<crate::ride_cull::Partition>,
     ride_draws: Vec<crate::ride_cull::Draw>,
     instances: Vec<Buffer>,
     pub last_instances: usize,
@@ -420,7 +420,7 @@ impl Renderer {
             for g in scene.ground.iter().take(MAX_INSTANCES - n) {
                 let i = usize::from(g.piece);
                 if stereo.visible(&self.bounds, g)
-                    && stereo.append(&mut self.ride_draws, &mut extra, n as u32, g, self.ground[i], self.blocks.get(i).map(Vec::as_slice))
+                    && stereo.append(&mut self.ride_draws, &mut extra, n as u32, g, self.ground[i], self.blocks.get(i))
                 {
                     dst.add(n).write(g.inst);
                     n += 1;

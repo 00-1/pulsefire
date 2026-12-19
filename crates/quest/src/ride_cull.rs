@@ -6,6 +6,7 @@ use crate::{
     terrain::Piece,
 };
 
+#[cfg_attr(test, derive(Clone))]
 pub struct Bounds {
     lo: [f32; 3],
     hi: [f32; 3],
@@ -79,31 +80,51 @@ impl Face {
     }
 }
 
-pub struct Block {
+// Eight adjacent blocks usually share a side of the frustum. Keep
+// their bounds separate so a rejected group never touches face data.
+const GROUP: usize = 8;
+
+#[cfg(test)]
+thread_local! {
+    static BLOCK_TESTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+pub struct Partition {
+    groups: Vec<Bounds>,
+    blocks: Vec<Block>,
+}
+
+#[cfg_attr(test, derive(Clone))]
+struct Block {
     bounds: Bounds,
     faces: [Face; BLOCK / FACE],
 }
 
-pub fn blocks(mesh: &MeshSet) -> Vec<Vec<Block>> {
+pub fn blocks(mesh: &MeshSet) -> Vec<Partition> {
     mesh.ground
         .iter()
         .take(2 * crate::terrain::THEMES * crate::terrain::PIECES)
         .map(|p| {
-            mesh.vertices[p.first as usize..(p.first + p.all) as usize]
-                .chunks(BLOCK)
-                .map(|v| {
-                    let bounds = measure(v);
-                    let mut faces = [Face::pack(&bounds); BLOCK / FACE];
-                    for (slot, quad) in faces.iter_mut().zip(v.chunks(FACE)) {
-                        *slot = Face::pack(&measure(quad));
-                    }
-                    Block { bounds, faces }
-                })
-                .collect()
+            let vertices = &mesh.vertices[p.first as usize..(p.first + p.all) as usize];
+            Partition {
+                groups: vertices.chunks(GROUP * BLOCK).map(measure).collect(),
+                blocks: vertices
+                    .chunks(BLOCK)
+                    .map(|v| {
+                        let bounds = measure(v);
+                        let mut faces = [Face::pack(&bounds); BLOCK / FACE];
+                        for (slot, quad) in faces.iter_mut().zip(v.chunks(FACE)) {
+                            *slot = Face::pack(&measure(quad));
+                        }
+                        Block { bounds, faces }
+                    })
+                    .collect(),
+            }
         })
         .collect()
 }
 
+#[cfg_attr(test, derive(Debug, PartialEq))]
 pub struct Draw {
     pub first: u32,
     pub count: u32,
@@ -139,35 +160,18 @@ impl Stereo {
         at: u32,
         g: &Ground,
         p: Piece,
-        blocks: Option<&[Block]>,
+        blocks: Option<&Partition>,
     ) -> bool {
         let count = if g.behind { p.all } else { p.ahead };
         let start = draws.len();
         if let Some(blocks) = blocks {
-            for (i, b) in blocks.iter().enumerate() {
-                let offset = (i * BLOCK) as u32;
-                if offset >= count {
-                    break;
-                }
-                if !self.intersects(&b.bounds, g) {
-                    continue;
-                }
-                let len = BLOCK.min((count - offset) as usize).div_ceil(FACE);
-                let faces = &b.faces[..len];
-                let visible =
-                    |f: &Face| f.lo[0] > f.hi[0] || self.intersects(&f.unpack(b.bounds.radius), g);
-                let Some(lo) = faces.iter().position(visible) else {
-                    continue;
-                };
-                let hi = faces.iter().rposition(visible).unwrap();
-                let first = p.first + offset + (lo * FACE) as u32;
-                let end = p.first + (offset + ((hi + 1) * FACE) as u32).min(count);
+            let mut emit = |first, end| {
                 if draws.len() > start {
                     let prev = draws.last_mut().unwrap();
                     // A shorter gap doesn't warrant a separate Vulkan draw.
                     if prev.first + prev.count + (BLOCK as u32) > first || *extra == 0 {
                         prev.count = end - prev.first;
-                        continue;
+                        return;
                     }
                     *extra -= 1;
                 }
@@ -177,6 +181,50 @@ impl Stereo {
                     at,
                     instances: 1,
                 });
+            };
+            for (group, (bounds, chunk)) in blocks
+                .groups
+                .iter()
+                .zip(blocks.blocks.chunks(GROUP))
+                .enumerate()
+            {
+                let base = (group * GROUP * BLOCK) as u32;
+                if base >= count {
+                    break;
+                }
+                if self.inside(bounds, g) {
+                    emit(
+                        p.first + base,
+                        p.first + count.min(base + (GROUP * BLOCK) as u32),
+                    );
+                    continue;
+                }
+                if !self.intersects(bounds, g) {
+                    continue;
+                }
+                for (i, b) in chunk.iter().enumerate() {
+                    let offset = base + (i * BLOCK) as u32;
+                    if offset >= count {
+                        break;
+                    }
+                    #[cfg(test)]
+                    BLOCK_TESTS.set(BLOCK_TESTS.get() + 1);
+                    if !self.intersects(&b.bounds, g) {
+                        continue;
+                    }
+                    let len = BLOCK.min((count - offset) as usize).div_ceil(FACE);
+                    let faces = &b.faces[..len];
+                    let visible = |f: &Face| {
+                        f.lo[0] > f.hi[0] || self.intersects(&f.unpack(b.bounds.radius), g)
+                    };
+                    let Some(lo) = faces.iter().position(visible) else {
+                        continue;
+                    };
+                    let hi = faces.iter().rposition(visible).unwrap();
+                    let first = p.first + offset + (lo * FACE) as u32;
+                    let end = p.first + (offset + ((hi + 1) * FACE) as u32).min(count);
+                    emit(first, end);
+                }
             }
             return draws.len() > start;
         }
@@ -194,6 +242,18 @@ impl Stereo {
             instances: 1,
         });
         true
+    }
+
+    // A single eye containing the entire group guarantees all its
+    // blocks and outward-rounded faces survive. Only try the first eye.
+    fn inside(&self, b: &Bounds, g: &Ground) -> bool {
+        if g.inst.color[3] != 0. {
+            return false;
+        }
+        self.0[0].iter().all(|p| {
+            let min = |i: usize| p[i] * (g.inst.pos[i] + if p[i] < 0. { b.hi[i] } else { b.lo[i] });
+            min(0) + min(1) + min(2) + p[3] >= 0.
+        })
     }
 
     fn intersects(&self, b: &Bounds, g: &Ground) -> bool {
@@ -236,9 +296,13 @@ mod tests {
         let blocks = blocks(&mesh);
         let bytes: usize = blocks
             .iter()
-            .map(|v| std::mem::size_of_val(v.as_slice()))
+            .map(|v| {
+                std::mem::size_of_val(v.blocks.as_slice())
+                    + std::mem::size_of_val(v.groups.as_slice())
+            })
             .sum();
         assert!(bytes <= 1_500_000, "{bytes} bytes of ride blocks");
+        BLOCK_TESTS.set(0);
         let mut total = 0u64;
         let mut calls = 0;
         let mut draws = Vec::new();
@@ -270,7 +334,7 @@ mod tests {
                                     0,
                                     &g,
                                     p,
-                                    blocks.get(piece as usize).map(Vec::as_slice),
+                                    blocks.get(piece as usize),
                                 );
                             }
                         }
@@ -284,11 +348,64 @@ mod tests {
             }
         }
         let [land, movers] = counts;
+        let tested = BLOCK_TESTS.get();
+        // 143 per view, down from at least 304 before grouping.
+        assert!(
+            tested <= THEMES * 128 * 165,
+            "{tested} detailed block tests"
+        );
         // With edge trimming: 77% submitted, 12.4 draws (formerly 87%, 12.9).
         assert!(total * 100 <= land[1] * 80, "{total} of {}", land[1]);
         assert!(calls <= THEMES * 128 * 14, "{calls}");
         assert!(land[1] * 100 <= land[0] * 90, "{land:?}");
         assert!(movers[1] * 100 <= movers[0] * 75, "{movers:?}");
+    }
+
+    #[test]
+    fn groups_preserve_the_flat_stereo_draw_list() {
+        let mesh = MeshSet::build();
+        let partitions = blocks(&mesh);
+        let mut fast = Vec::new();
+        let mut flat = Vec::new();
+        for (i, part) in partitions.iter().enumerate() {
+            // A straddling parent always descends into the old block scan.
+            let reference = Partition {
+                blocks: part.blocks.clone(),
+                groups: vec![
+                    Bounds {
+                        lo: [-1000.; 3],
+                        hi: [1000.; 3],
+                        radius: 2000.
+                    };
+                    part.groups.len()
+                ],
+            };
+            for yaw in [0., -0.9, 0.55, 2.8] {
+                let q = quat_axis_angle([0., 1., 0.], yaw);
+                let stereo = Stereo::new(&[-1., 1.].map(|side| {
+                    let shift = side * 0.09;
+                    mul(
+                        &projection(-0.82 + shift, 0.82 + shift, 0.77, -0.87),
+                        &view(q, [0.4 + side * 0.032, 1.25, 0.1]),
+                    )
+                }));
+                for z in [-72., -48., -27., -13., 0., 12.] {
+                    let mut g = Ground {
+                        piece: i as u16,
+                        behind: z > -27.,
+                        inst: Instance::default(),
+                    };
+                    g.inst.pos[2] = z;
+                    fast.clear();
+                    flat.clear();
+                    for (draws, tree) in [(&mut fast, part), (&mut flat, &reference)] {
+                        let mut extra = EXTRA;
+                        stereo.append(draws, &mut extra, 3, &g, mesh.ground[i], Some(tree));
+                    }
+                    assert_eq!(fast, flat, "piece {i}, yaw {yaw}, z {z}");
+                }
+            }
+        }
     }
 
     #[test]
@@ -316,6 +433,10 @@ mod tests {
             },
             faces,
         };
+        let partition = Partition {
+            groups: vec![Bounds { ..block.bounds }],
+            blocks: vec![block],
+        };
         let mut g = Ground {
             piece: 0,
             behind: false,
@@ -330,14 +451,7 @@ mod tests {
         for (behind, count) in [(false, 24), (true, 36)] {
             g.behind = behind;
             let mut draws = Vec::new();
-            assert!(Stereo::new(&eyes).append(
-                &mut draws,
-                &mut extra,
-                0,
-                &g,
-                p,
-                Some(std::slice::from_ref(&block))
-            ));
+            assert!(Stereo::new(&eyes).append(&mut draws, &mut extra, 0, &g, p, Some(&partition)));
             assert_eq!(draws.len(), 1);
             assert_eq!((draws[0].first, draws[0].count), (18, count));
         }
@@ -372,6 +486,14 @@ mod tests {
             all: 6 * b + 12,
         };
         let mut draws = Vec::new();
+        let blocks = Partition {
+            groups: vec![Bounds {
+                lo: [0., 0., -1.],
+                hi: [10., 0., -1.],
+                radius: 10.,
+            }],
+            blocks,
+        };
         let mut extra = 1;
         assert!(stereo.append(&mut draws, &mut extra, 7, &g, p, Some(&blocks)));
         let ranges = |ds: &[Draw]| {
