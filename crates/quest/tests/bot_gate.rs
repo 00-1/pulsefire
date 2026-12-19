@@ -119,7 +119,6 @@ fn play_all(style: BotStyle, tag: &str, modifier: Modifier, check: Check) -> (Ve
     // and strays in one chart, broken holds.
     let mut spread = [(0usize, 10_000u32, 0u32, 0u32, 0usize); 4];
     let mut totals = [Breakdown::default(); 4];
-    d.style = style;
     d.idle(5);
     assert_eq!(d.screen(), Screen::Title);
     d.press(Act::Play);
@@ -135,6 +134,7 @@ fn play_all(style: BotStyle, tag: &str, modifier: Modifier, check: Check) -> (Ve
     let mut failures = Vec::new();
     let mut charts = 0;
     for &(idx, id) in &songs {
+        d.style = style.for_song(id);
         let mut guard = 0;
         while d.app.fe.selected_song() != idx {
             d.press(Act::NextSong);
@@ -244,11 +244,8 @@ fn perfect_bot_gets_a_perfect_run_on_every_chart() {
 /// Easy: full combo. Normal: no missed note in any chart, no miss on a shot
 /// aimed inside its target (`Run::unfair`), and >= 99.5 % of the setlist's
 /// notes and pips hit. The player's own wide shots on burst pips (0.38 m at
-/// 7 m) are not held against a chart: aim rolls are keyed by note id, so one
-/// bad roll lands in every song that has a pip there, whatever its layout
-/// (0x5eed: #142 pip 2 and #217 pip 1 make 5 of its 7 misses). Hard >= 97 % and Expert >= 90 %: their pips (0.29 /
-/// 0.24 m) are aim-limited by design. Floors from three seeds measured in
-/// CI on 18 Dec (lowest: Normal 99.67 %, Hard 97.92 %, Expert 91.06 %).
+/// 7 m) count towards the aggregate limit. Hard >= 97 % and Expert >= 90 %
+/// per chart. Their pips (0.29 / 0.24 m) are aim-limited by design.
 /// Catches charts only a perfect player can clear: holds too fast to
 /// track, twins or bursts too tight. Three players (seeds), parallel tests.
 fn steady_human(seed: u64, modifier: Modifier) {

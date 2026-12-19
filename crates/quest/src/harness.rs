@@ -31,7 +31,7 @@ pub const HEAD: [f32; 3] = [0.0, 1.6, 0.0];
 
 /// How the bot plays. The default is a perfect player: every shot on its
 /// note's frame at the target's centre, holds tracked exactly. The noisy
-/// fields are deterministic per note (hash of `seed`, note id and sub).
+/// fields are deterministic per note (hash of `seed`, song key, note id and sub).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct BotStyle {
     /// Shot timing error: standard deviation and clamp, ms (+ = late).
@@ -51,6 +51,7 @@ pub struct BotStyle {
     pub bias_deg: f32,
     pub bias_ms: f32,
     pub seed: u64,
+    pub song_key: u64,
 }
 
 impl BotStyle {
@@ -59,7 +60,17 @@ impl BotStyle {
     /// onset reaction, and per-player habits (0.4 degree aim bias and 5 ms
     /// timing bias, standard deviations) drawn from `seed`.
     pub fn human(seed: u64) -> BotStyle {
-        BotStyle { jitter_ms: 12.0, jitter_max_ms: 30.0, aim_deg: 0.8, hold_lag_ms: 30.0, hold_onset_ms: 150.0, bias_deg: 0.4, bias_ms: 5.0, seed }
+        BotStyle { jitter_ms: 12.0, jitter_max_ms: 30.0, aim_deg: 0.8, hold_lag_ms: 30.0, hold_onset_ms: 150.0, bias_deg: 0.4, bias_ms: 5.0, seed, song_key: 0 }
+    }
+
+    /// Stable across catalogue reordering. Only shot noise varies by song.
+    pub fn for_song(self, id: &str) -> Self {
+        let song_key = id.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3));
+        Self { song_key, ..self }
+    }
+
+    fn shot_noise(self, id: u32, sub: u8, salt: u64) -> (f32, f32) {
+        Self { seed: self.seed ^ self.song_key, ..self }.normals(id, sub, salt)
     }
 
     /// This player's constant (yaw, pitch) aim offset, degrees, and timing
@@ -104,7 +115,7 @@ impl BotStyle {
         if self.jitter_ms == 0.0 && self.bias_ms == 0.0 {
             return 0;
         }
-        let ms = (self.normals(id, sub, 1).0 * self.jitter_ms).clamp(-self.jitter_max_ms, self.jitter_max_ms) + self.bias().2;
+        let ms = (self.shot_noise(id, sub, 1).0 * self.jitter_ms).clamp(-self.jitter_max_ms, self.jitter_max_ms) + self.bias().2;
         (ms * RATE as f32 / 1000.0).round() as i64
     }
 
@@ -113,7 +124,7 @@ impl BotStyle {
         if self.aim_deg == 0.0 && self.bias_deg == 0.0 {
             return d;
         }
-        let (a, b) = self.normals(id, sub, 2);
+        let (a, b) = self.shot_noise(id, sub, 2);
         let (by, bp, _) = self.bias();
         turn(d, a * self.aim_deg + by, b * self.aim_deg + bp)
     }
@@ -453,6 +464,17 @@ mod tests {
         assert!(!aims_wide(from, at(3.0), centre, 0.38));
         assert!(aims_wide(from, at(3.2), centre, 0.38));
         assert!(aims_wide(from, [0.0, 0.0, 1.0], centre, 0.38), "behind the player");
+    }
+
+    #[test]
+    fn shot_errors_follow_the_song_and_habits_follow_the_player() {
+        let a = BotStyle::human(0x5eed).for_song("glasswork");
+        let b = a.for_song("undertow");
+        let errors = |s: BotStyle| (s.jitter(142, 2), s.aim([0.0, 0.0, -1.0], 142, 2));
+        assert_eq!(errors(a), errors(b.for_song("glasswork")));
+        assert_ne!(errors(a).0, errors(b).0);
+        assert_ne!(errors(a).1, errors(b).1);
+        assert_eq!(a.bias(), b.bias());
     }
 
     #[test]
