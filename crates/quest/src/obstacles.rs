@@ -20,13 +20,31 @@ const BEAM: (i32, i32) = (6, 3);
 /// No hand colour, no mine: danger red, also told by its shape and arrow.
 const BODY: [f32; 3] = [0.42, 0.05, 0.09];
 const EDGE: [f32; 3] = [1.0, 0.16, 0.20];
-const ARROW: [f32; 3] = [1.0, 0.92, 0.85];
+const ARROW: [f32; 4] = [1.0, 0.92, 0.85, 0.8];
+const INK: [f32; 4] = [0.01, 0.01, 0.02, 0.0];
 /// It is gone before it fills the view: blocks shrink away between these
 /// distances from the face.
 const FADE_M: (f32, f32) = (1.1, 0.4);
 
-/// Arrow pointing right, in blocks of half size: a chevron.
+/// Arrow pointing right, rotated to point through the opening.
 const CHEVRON: [(f32, f32); 5] = [(-1.0, 2.0), (0.0, 1.0), (1.0, 0.0), (0.0, -1.0), (-1.0, -2.0)];
+
+/// Overlap the steps so the arrow stays connected at distance. Outline the
+/// strokes only: the middle stays open. Two layers of tiles cost 40 vertices
+/// per eye, down from 120 for the five cubes. Draw all the ink first.
+fn arrow(scene: &mut Scene, centre: [f32; 3], [dx, dy]: [f32; 2], scale: f32) {
+    for (colour, size, z) in [(INK, 0.16, 0.16), (ARROW, 0.12, 0.165)] {
+        for (x, y) in CHEVRON {
+            let pitch = 0.085 * scale;
+            let pos = [
+                centre[0] + (dx * x - dy * y) * pitch,
+                centre[1] + (dy * x + dx * y) * pitch,
+                centre[2] + z,
+            ];
+            scene.push(MeshId::Tile, pos, [size * scale, size * scale, 1.0], QUAT_ID, colour);
+        }
+    }
+}
 
 /// Every obstacle in view at `frame`. `head` is the player's place at the
 /// start, `live` 1 down to 0 as a failed run dissolves, `kick` the pulse.
@@ -46,6 +64,8 @@ pub fn scene(scene: &mut Scene, list: &[Obstacle], frame: i64, rate: u32, head: 
             scene.push(MeshId::Cube, [head[0] + x, head[1] + y, head[2] - d + z], [size * grow; 3], QUAT_ID, [c[0], c[1], c[2], light]);
         };
         let edge_light = 0.35 + 0.35 * near + 0.2 * kick;
+        // Help the distant cue, limited by the 40 cm above the beam's red row.
+        let arrow_scale = grow * (d / 15.0).clamp(1.0, 1.2);
         let cell = |a: i32, b: i32| hash01((i as u32 * 97 + 13).wrapping_add((a * 31 + b * 7 + 300) as u32));
         match o.kind {
             Kind::WallLeft | Kind::WallRight => {
@@ -63,9 +83,7 @@ pub fn scene(scene: &mut Scene, list: &[Obstacle], frame: i64, rate: u32, head: 
                         }
                     }
                 }
-                for (cx, cy) in CHEVRON {
-                    put(side * (edge - 0.5 + cx * 0.1), cy * 0.1, 0.16, 0.1, ARROW, 0.8);
-                }
+                arrow(scene, [head[0] + side * (edge - 0.5), head[1], head[2] - d], [side, 0.0], arrow_scale);
             }
             Kind::Beam => {
                 let bottom = EDGE_M - o.clear;
@@ -86,9 +104,7 @@ pub fn scene(scene: &mut Scene, list: &[Obstacle], frame: i64, rate: u32, head: 
                         put(s * BEAM.0 as f32 * BLOCK, bottom - (k as f32 - 0.5) * BLOCK, 0.0, BLOCK * 0.94, BODY, 0.25);
                     }
                 }
-                for (cx, cy) in CHEVRON {
-                    put(cy * 0.1, bottom + 0.3 - cx * 0.1, 0.16, 0.1, ARROW, 0.8);
-                }
+                arrow(scene, [head[0], head[1] + bottom + 2.0 * BLOCK, head[2] - d], [0.0, -1.0], arrow_scale);
             }
         }
     }
@@ -151,6 +167,40 @@ mod tests {
 
     fn of(kind: Kind) -> Obstacle {
         Obstacle { kind, frame: 480_000, speed: 6.0, clear: 0.18 }
+    }
+
+    #[test]
+    fn arrows_join_up_and_point_to_safety_without_covering_the_edge() {
+        let mut sc = Scene::default();
+        for kind in [Kind::WallLeft, Kind::WallRight, Kind::Beam] {
+            let o = of(kind);
+            let towards = o.way_out().norm();
+            let along = |i: &crate::game::Instance| {
+                (i.pos[0] - HEAD[0]) * towards.x + (i.pos[1] - HEAD[1]) * towards.y
+            };
+            for metres in [21.0, 12.0, 6.0, 1.1, 0.5] {
+                sc.clear();
+                let frame = o.frame - (metres / o.speed * RATE as f32).round() as i64;
+                scene(&mut sc, &[o], frame, RATE, HEAD, 1.0, 0.0);
+                let tiles = &sc.lists[MeshId::Tile as usize];
+                assert_eq!(tiles.len(), 10);
+                let (outline, white) = tiles.split_at(5);
+                for (back, front) in outline.iter().zip(white) {
+                    assert_eq!((back.color, front.color), (INK, ARROW));
+                    assert_eq!(back.pos[..2], front.pos[..2]);
+                    assert!(back.scale[0] > front.scale[0] && back.pos[2] < front.pos[2]);
+                    assert!(HEAD[2] - front.pos[2] > 0.15);
+                    let reach = along(back) + back.scale[0] * 0.5;
+                    assert!(reach <= o.clear - EDGE_M - BLOCK, "{kind:?} at {metres} m");
+                }
+                assert!(along(&white[2]) > along(&white[0]) && along(&white[2]) > along(&white[4]));
+                for pair in white.windows(2) {
+                    for axis in 0..2 {
+                        assert!((pair[0].pos[axis] - pair[1].pos[axis]).abs() < pair[0].scale[axis]);
+                    }
+                }
+            }
+        }
     }
 
     #[test]
