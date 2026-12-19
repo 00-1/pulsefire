@@ -282,9 +282,8 @@ fn main() {
     }
     let song = s.fe.selected_song();
     let drop = s.fe.sections(song).iter().position(|x| x.label == "DROP 1").expect("a DROP 1");
-    for _ in 0..=drop {
-        s.click(Act::Section);
-    }
+    s.click(Act::Section);
+    s.click(Act::JumpSection(drop));
     s.click(Act::Tempo);
     for _ in 0..3 {
         s.click(Act::Mods);

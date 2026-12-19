@@ -60,3 +60,45 @@ fn one_life_relights_when_full_restores_the_song() {
     d.click(Act::Start);
     assert_eq!(d.fe.run_modifier(), Modifier::OneLife);
 }
+
+#[test]
+fn jump_previews_and_loops_the_last_section_at_the_chosen_speed() {
+    let mut d = Driver::new();
+    for act in [Act::Play, Act::Tempo, Act::Section] {
+        d.click(act);
+    }
+    let song = d.fe.song;
+    let last = d.fe.sections(song).len() - 1;
+    d.take();
+    d.click(Act::JumpSection(last));
+    assert_eq!(d.take(), vec![Command::Preview(Some(song))]);
+    assert_eq!(d.fe.section, last + 1);
+    d.click(Act::Start);
+    assert!(d.take().contains(&Command::StartSong { song, difficulty: Difficulty::Normal, no_fail: false, speed_pct: 90, section: Some(last as u8) }));
+}
+
+#[test]
+fn every_practice_grid_fits_and_marks_the_chosen_section() {
+    let mut fe = FrontEnd::new(Profile::default(), crate::catalogue::songs());
+    for song in 0..fe.songs.len() {
+        fe.song = song;
+        fe.songs[song].unlock_stars = 0;
+        let secs = fe.sections(song);
+        for selected in 0..=secs.len() {
+            fe.section = selected;
+            let l = fe.select_layout();
+            assert_no_collisions(&l, fe.songs[song].title);
+            for i in 0..secs.len() {
+                let cell = l.find(Act::JumpSection(i));
+                assert_eq!(cell.is_some(), selected != 0);
+                if let Some(j) = cell {
+                    let b = &l.buttons[j];
+                    assert_eq!(b.look == ButtonLook::Selected, selected == i + 1);
+                    let px = b.content().text.1;
+                    assert!(px >= ui::SMALL_PX && b.rect.hh >= 0.035);
+                    assert!(crate::font::text_width(&b.text) as f32 * px + 0.012 <= b.rect.hw * 2.0);
+                }
+            }
+        }
+    }
+}

@@ -84,6 +84,8 @@ pub enum Act {
     ResetPractice,
     /// Song select: cycle section practice (whole song -> each section).
     Section,
+    /// Jump within the practice grid (zero based).
+    JumpSection(usize),
     Start,
     Back,
     Resume,
@@ -1252,9 +1254,11 @@ impl FrontEnd {
                 }
                 self.dirty = true;
             }
-            Act::Section => {
-                let n = self.sections(self.song).len();
-                self.section = if n == 0 { 0 } else { (self.section + 1) % (n + 1) };
+            Act::Section | Act::JumpSection(_) => {
+                self.section = match act {
+                    Act::JumpSection(i) => i + 1,
+                    _ => (self.section + 1) % (self.sections(self.song).len() + 1),
+                };
                 self.dirty = true;
                 // The preview follows: the chosen section, or the drop again.
                 cmds.push(Command::Preview(self.preview()));
@@ -1599,17 +1603,15 @@ impl FrontEnd {
         }
     }
 
-    fn select_layout(&self) -> Layout<Act> {
-        let mut l = Layout::new(1.6, 1.0);
+    fn select_header(&self, l: &mut Layout<Act>, unlocked: bool, secs: &[practice::PracticeSection]) {
         let p = &self.profile;
         let s = &self.songs[self.song];
-        let unlocked = progress::song_unlocked(p, s);
         let position = format!("{}/{}", self.song + 1, self.songs.len());
         l.chip(Act::Records, Rect::new(0.0, 0.445, 0.32, 0.08), Icon::Records, position, true, ButtonLook::Normal);
         if self.estimated_input {
             l.label("PRACTICE", -0.76, 0.47, ui::SMALL_PX, Align::Left, ui::WARN);
         } else {
-            self.daily_mark(&mut l);
+            self.daily_mark(l);
         }
         l.label(format!("* {}", p.total_stars()), 0.76, 0.47, ui::SMALL_PX, Align::Right, ui::GOLD);
         // Carousel: the neighbouring songs as narrow cards either side, each
@@ -1638,6 +1640,20 @@ impl FrontEnd {
         l.fill(Rect::new(0.0, 0.385, 1.1, 0.012), accent, 1.0);
         let title_col = if unlocked { [1.0, 1.0, 1.0] } else { ui::DIM };
         l.label(s.title.to_uppercase(), 0.0, 0.34, ui::HEAD_PX * 1.1, Align::Centre, title_col);
+        // In loop mode trade whole-song details for direct jumps. Keep the
+        // arrows, difficulty and transport in place while auditioning.
+        if unlocked && self.section > 0 && !secs.is_empty() && secs.len() <= 10 {
+            let cols = secs.len().div_ceil(2);
+            for (i, section) in secs.iter().enumerate() {
+                let x = (i % cols) as f32 - (cols - 1) as f32 / 2.0;
+                let y = 0.19 - 0.09 * (i / cols) as f32;
+                let look = if self.section == i + 1 { ButtonLook::Selected } else { ButtonLook::Normal };
+                let rect = Rect::new(x * 0.256, y, 0.242, 0.075);
+                l.button(Act::JumpSection(i), rect, section.label.replace(' ', ""), true, look);
+                l.buttons.last_mut().unwrap().small = true;
+            }
+            return;
+        }
         // Centre the chip and details together, leaving room for the tutorial tag.
         let tag = if s.tutorial { "  TUTORIAL" } else { "" };
         let bpm = if s.top_bpm > s.bpm { format!("{:.0}-{:.0}", s.bpm, s.top_bpm) } else { format!("{:.0}", s.bpm) };
@@ -1670,6 +1686,15 @@ impl FrontEnd {
             let need = s.unlock_stars - p.total_stars();
             l.label(format!("@  {need} *"), 0.0, STARS_ROW_Y, ui::BODY_PX, Align::Centre, ui::WARN);
         }
+    }
+
+    fn select_layout(&self) -> Layout<Act> {
+        let mut l = Layout::new(1.6, 1.0);
+        let p = &self.profile;
+        let s = &self.songs[self.song];
+        let unlocked = progress::song_unlocked(p, s);
+        let secs = self.sections(self.song);
+        self.select_header(&mut l, unlocked, &secs);
         for (i, d) in Difficulty::ALL.into_iter().enumerate().filter(|_| !s.tutorial) {
             let x = -0.5625 + 0.375 * i as f32;
             let open = unlocked && progress::difficulty_unlocked(p, s, d);
@@ -1703,7 +1728,6 @@ impl FrontEnd {
         };
         l.chip(Act::Tempo, Rect::new(-0.245, PRACTICE_ROW_Y, 0.29, 0.1), Icon::Clock, tempo, unlocked && !s.tutorial, tempo_look);
         // Section practice chip: SECTION for the whole song, else the looped section lit.
-        let secs = self.sections(self.song);
         let (sec, sec_look) = match self.section.checked_sub(1).and_then(|i| secs.get(i)) {
             Some(x) => (x.label.clone(), ButtonLook::Selected),
             None => ("SECTION".to_string(), ButtonLook::Normal),
