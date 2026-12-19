@@ -1452,7 +1452,11 @@ impl App {
                         host.lowpass(pulsefire_audio::mixer::FAIL_SWEEP_HZ, 1500.0);
                     } else if let Some(d) = &r.endless {
                         drop_cleared = r.play.finished() && now > d.end;
-                    } else if r.play.finished() && now > r.last_note + (TAIL_SECS * f64::from(self.rate)) as i64 {
+                    } else if r.play.finished() && now > r.last_note + (TAIL_SECS * f64::from(self.rate)) as i64
+                        // A dropped final poll can record shots beyond the normal tail.
+                        // A rewind can put them before the last record in file order.
+                        && r.watch.as_ref().is_none_or(|w| w.next == w.inputs.len())
+                    {
                         r.end_t = Some(input.t);
                     }
                 }

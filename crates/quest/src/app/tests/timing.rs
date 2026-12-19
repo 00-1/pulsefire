@@ -156,3 +156,51 @@ fn drop_and_heartbeat_follow_presented_music_across_calibration() {
         }
     }
 }
+
+#[test]
+fn watch_reaches_the_last_replay_batch_after_a_dropped_final_poll() {
+    use pulsefire_core::{
+        judge::{InputKind, Judge},
+        replay::FLAG_NO_FAIL,
+    };
+
+    let (mut rig, name, mut replay) = rig_with_saved_replay();
+    replay.header.flags |= FLAG_NO_FAIL;
+    let prep = rig.app.bank.get(rig.app.fe.selected_song()).unwrap();
+    let chart = prep.chart(Difficulty::Normal);
+    let last = Judge::new(chart, RATE, replay.arena()).last_frame();
+    let tail = last + (TAIL_SECS * f64::from(RATE)) as i64;
+    // A late final poll delivered a shot after the normal results cut.
+    // Its release leaves a poll in which to inspect the watched score.
+    replay.record_pause(tail + 1600);
+    replay.inputs[0].kind = InputKind::Press;
+    replay.record_pause(tail + 3600);
+    replay.inputs[1].kind = InputKind::Release;
+    // The final timestamp alone cannot tell us when WATCH is done.
+    replay.record_pause(tail - 1000);
+    let (expected, _) = replay.play_back(chart).unwrap();
+    assert_eq!(expected.stray, 1);
+    rig.host.replays.push((name, replay.to_bytes()));
+    rig.press(Act::WatchBest);
+    for _ in 0..2000 {
+        if rig.app.run.is_some() {
+            break;
+        }
+        rig.step(&[], None, false);
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    for _ in 0..90 * 240 {
+        let run = rig.app.run.as_ref().expect("WATCH ended before the shot");
+        if run.last_frame >= tail + 1600 {
+            assert_eq!(run.play.score.stray, expected.stray);
+            assert_eq!(run.play.score.health, expected.health);
+            assert_eq!(run.play.score.score, expected.score);
+            break;
+        }
+        rig.step(&[], None, false);
+    }
+    for _ in 0..5 {
+        rig.step(&[], None, false);
+    }
+    assert_eq!(rig.app.screen(), Screen::SongSelect);
+}
