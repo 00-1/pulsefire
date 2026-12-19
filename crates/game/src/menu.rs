@@ -1257,7 +1257,11 @@ impl FrontEnd {
 
     fn activate_quiet(&mut self, act: Act, cmds: &mut Vec<Command>) {
         match act {
-            Act::Play => self.go(Screen::SongSelect, cmds),
+            Act::Play => {
+                // ENDLESS allows Expert with just one Hard clear anywhere.
+                self.open_difficulty();
+                self.go(Screen::SongSelect, cmds);
+            }
             Act::Posture(seated) => self.choose_posture(seated, cmds),
             Act::Tutorial | Act::TutorialOneHand => {
                 self.tour_run = None;
