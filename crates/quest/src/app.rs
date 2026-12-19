@@ -194,6 +194,9 @@ pub fn arena_of(p: &Profile, head: [f32; 3]) -> Arena {
 pub trait Host {
     /// Post a transport request; returns its generation.
     fn post(&mut self, req: Request) -> u32;
+    /// Cues are already scaled. Hosts mixing several pulses must also
+    /// bound the sum to this peak for the frame.
+    fn haptic_limit(&mut self, _peak: f32) {}
     fn cue(&mut self, cue: Cue);
     /// Local days since 1970, for DAILY (0 = unknown).
     fn day(&self) -> u32 {
@@ -1504,17 +1507,14 @@ impl App {
 
         // Feedback, scaled by settings.
         let haptic_scale = settings.get(Key::Haptics) as f32 / 100.0;
+        host.haptic_limit(haptic_scale);
         let hit_gain = settings.get(Key::HitVolume) as f32 / 100.0;
-        for (index, c) in self.cues.drain(..).enumerate() {
+        for (index, mut c) in self.cues.drain(..).enumerate() {
             match c {
-                Cue::Accent { hand, amplitude } => {
-                    if haptic_scale > 0.0 {
-                        host.cue(Cue::Accent { hand, amplitude: (amplitude * haptic_scale).min(1.0) });
-                    }
-                }
-                Cue::Haptic { hand, amplitude, ms } => {
+                Cue::Accent { hand, ref mut amplitude } | Cue::Haptic { hand, ref mut amplitude, .. } => {
                     if haptic_scale > 0.0 && (index < gameplay_start || motors[hand]) {
-                        host.cue(Cue::Haptic { hand, amplitude: amplitude.clamp(0.0, 1.0) * haptic_scale, ms });
+                        *amplitude = amplitude.clamp(0.0, 1.0) * haptic_scale;
+                        host.cue(c);
                     }
                 }
                 Cue::Sfx(mut cmd) if matches!(cmd.sfx, Sfx::HitPerfect | Sfx::HitGreat | Sfx::HitGood | Sfx::Milestone | Sfx::HoldTick) => {
@@ -2443,6 +2443,7 @@ mod tests {
     struct TestHost {
         transport: Arc<Transport>,
         deck: Deck,
+        haptic_limit: f32,
         cues: Vec<Cue>,
         read_only: bool,
         saves: usize,
@@ -2471,6 +2472,9 @@ mod tests {
     impl Host for TestHost {
         fn post(&mut self, req: Request) -> u32 {
             self.transport.post(req)
+        }
+        fn haptic_limit(&mut self, peak: f32) {
+            self.haptic_limit = peak;
         }
         fn cue(&mut self, cue: Cue) {
             self.cues.push(cue);
@@ -2567,7 +2571,7 @@ mod tests {
             let deck = Deck::new(Mixer::new(RATE, Arc::new(SfxQueue::new())), transport.clone());
             Rig {
                 app: App::new(Profile::default(), RATE),
-                host: TestHost { transport, deck, cues: Vec::new(), read_only: false, saves: 0, saved: None, player: None, cleared: Vec::new(), volume: 0.0, refresh: Vec::new(), replays: Vec::new(), deferred: None, read_gate: None, ambience: (0, 0.0), heat: 0, stalls: 0, retries: 0 },
+                host: TestHost { transport, deck, haptic_limit: 0.0, cues: Vec::new(), read_only: false, saves: 0, saved: None, player: None, cleared: Vec::new(), volume: 0.0, refresh: Vec::new(), replays: Vec::new(), deferred: None, read_gate: None, ambience: (0, 0.0), heat: 0, stalls: 0, retries: 0 },
                 scene: Scene::default(),
                 t_ns: 1_000_000_000,
                 buf: vec![0.0; 2 * 533],
@@ -3820,6 +3824,7 @@ mod tests {
                 rig.host.cues.clear();
                 let shots = [0, 1].map(|hand| Shot { hand, pose, mono_ns: rig.t_ns });
                 rig.step(&shots, None, false);
+                assert_eq!(rig.host.haptic_limit, strength as f32 / 100.0);
                 for hand in 0..2 {
                     let pulse = rig.host.cues.iter().find_map(|cue| match *cue {
                         Cue::Haptic { hand: h, amplitude, ms: 10 } if h == hand => Some(amplitude),
@@ -4610,7 +4615,7 @@ mod tests {
             frames += 1;
         }
         assert!(rig.host.cues.iter().any(|c| matches!(c, Cue::Haptic { hand: 0, .. })));
-        assert!(!rig.host.cues.iter().any(|c| matches!(c, Cue::Haptic { hand: 1, .. })));
+        assert!(!rig.host.cues.iter().any(|c| matches!(c, Cue::Haptic { hand: 1, .. } | Cue::Accent { hand: 1, .. })));
         let (played, progress) = rig.app.fe.result().unwrap().clone();
         assert!(played.cleared() && played.full_combo, "{played:?}");
         assert_eq!(progress.medal, Some(Modifier::OneHand));
@@ -4632,7 +4637,7 @@ mod tests {
             watched = rig.app.run.as_ref().map(|r| r.play.score.score).or(watched);
         }
         assert_eq!(watched, Some(played.score));
-        assert!(!rig.host.cues.iter().any(|c| matches!(c, Cue::Haptic { .. })));
+        assert!(!rig.host.cues.iter().any(|c| matches!(c, Cue::Haptic { .. } | Cue::Accent { .. })));
     }
 
     #[test]
