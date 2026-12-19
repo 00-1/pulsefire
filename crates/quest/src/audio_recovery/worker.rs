@@ -15,6 +15,7 @@ struct Opening<T> {
 
 pub(crate) struct ReopenWorker<T> {
     active: Option<Opening<T>>,
+    patience: super::Patience,
     // Allow one manual replacement of a stuck call. Repeated presses must
     // never accumulate an unbounded number of blocked threads and streams.
     retired: Option<JoinHandle<()>>,
@@ -22,14 +23,30 @@ pub(crate) struct ReopenWorker<T> {
 
 impl<T: Send + 'static> ReopenWorker<T> {
     pub fn new() -> Self {
-        Self { active: None, retired: None }
+        Self { active: None, retired: None, patience: Default::default() }
     }
 
     pub fn busy(&self) -> bool {
         self.active.is_some()
     }
 
+    pub fn holds_input(&self) -> bool {
+        self.patience.holds_input()
+    }
+
+    pub fn ran_out(&mut self, now: Instant) -> bool {
+        self.patience.ran_out(now)
+    }
+
+    pub fn initial(&mut self, open: impl FnOnce() -> T + Send + 'static) -> std::io::Result<()> {
+        self.spawn(None::<fn()>, open)
+    }
+
     pub fn start(&mut self, close: impl FnOnce() + Send + 'static, open: impl FnOnce() -> T + Send + 'static) -> std::io::Result<()> {
+        self.spawn(Some(close), open)
+    }
+
+    fn spawn(&mut self, close: Option<impl FnOnce() + Send + 'static>, open: impl FnOnce() -> T + Send + 'static) -> std::io::Result<()> {
         debug_assert!(!self.busy());
         let owner = Arc::new(());
         let wanted = Arc::downgrade(&owner);
@@ -37,14 +54,20 @@ impl<T: Send + 'static> ReopenWorker<T> {
         let (tx, result) = sync_channel(0);
         let thread = Builder::new().name("audio-reopen".into()).spawn(move || {
             let start = Instant::now();
-            close();
+            let reopening = close.is_some();
+            if let Some(close) = close {
+                close();
+            }
             if wanted.strong_count() == 0 {
                 return;
             }
             let stream = open();
-            log::info!("audio reopen took {:.1} ms", start.elapsed().as_secs_f64() * 1e3);
+            if reopening {
+                log::info!("audio reopen took {:.1} ms", start.elapsed().as_secs_f64() * 1e3);
+            }
             let _ = tx.send(stream);
         })?;
+        self.patience.started(Instant::now());
         self.active = Some(Opening { result, owner, thread });
         Ok(())
     }
@@ -55,6 +78,7 @@ impl<T: Send + 'static> ReopenWorker<T> {
             return false;
         }
         if let Some(old) = self.active.take() {
+            self.patience.finished();
             drop(old.owner);
             self.retired = Some(old.thread);
         }
@@ -68,6 +92,7 @@ impl<T: Send + 'static> ReopenWorker<T> {
         if matches!(result, Err(TryRecvError::Empty)) {
             return None;
         }
+        self.patience.finished();
         self.active = None;
         Some(result)
     }
@@ -87,6 +112,28 @@ mod tests {
         fn drop(&mut self) {
             self.0.send(thread::current().id()).unwrap();
         }
+    }
+
+    #[test]
+    fn a_blocked_first_open_releases_input_and_can_still_deliver_audio() {
+        let (release, gate) = channel();
+        let mut worker = ReopenWorker::new();
+        worker.initial(move || gate.recv_timeout(LIMIT).unwrap()).unwrap();
+        assert!(worker.holds_input() && worker.poll().is_none());
+        let late = Instant::now() + Duration::from_secs(3);
+        assert!(worker.ran_out(late) && !worker.holds_input());
+        assert!(worker.busy() && !worker.ran_out(late));
+        release.send(48_000).unwrap();
+        let start = Instant::now();
+        loop {
+            if let Some(result) = worker.poll() {
+                assert_eq!(result.unwrap(), 48_000);
+                break;
+            }
+            assert!(start.elapsed() < LIMIT);
+            thread::yield_now();
+        }
+        assert!(!worker.busy() && !worker.holds_input());
     }
 
     #[test]

@@ -623,13 +623,17 @@ unsafe fn run_vulkan(
 
     // Audio drives the clock; without it the game runs on a display-clock stand-in.
     let routes = crate::audio_route::Routes::capture();
-    let mut audio = AudioOut::open(&routes).map_err(|e| log::error!("initial audio open failed: {e}")).ok();
-    // A stream reopen in flight on a worker (close + open block for tens of ms).
+    let mut audio: Option<AudioOut> = None;
     let mut reopening = ReopenWorker::new();
-    let mut patience = crate::audio_recovery::Patience::default();
     let mut retry_audio = false;
     let mut recovery = crate::audio_recovery::Recovery::default();
-    if audio.is_none() {
+    // Even the first driver call can hang. Keep polling Android and XR
+    // while it runs, with the same input deadline as a device change.
+    let initial = routes.clone();
+    if let Err(e) = reopening.initial(move || {
+        AudioOut::open(&initial).map_err(|e| log::error!("initial audio open failed: {e}")).ok()
+    }) {
+        log::error!("audio reopen worker: {e}");
         recovery.failed(Instant::now());
     }
     // While the session is stopped (Home, headset asleep) the stream is
@@ -648,12 +652,6 @@ unsafe fn run_vulkan(
     // Song select offers REPLAY for these.
     for name in &on_disk.replays {
         game.fe.set_saved_replay(name);
-    }
-    {
-        let mut host = XrHost { retry_audio: &mut retry_audio, audio: audio.as_ref(), fake: &mut fake, session: &session, pcm: &mut pcm, early: &mut early, slots: &slots, refresh_ext: avail.fb_display_refresh_rate };
-        game.apply_volumes(&mut host);
-        game.set_audio_route(audio.as_ref().and_then(|a| a.route), &mut host);
-        game.set_audio_off(audio.is_none());
     }
     game.fe.set_guided(true);
 
@@ -815,12 +813,9 @@ unsafe fn run_vulkan(
             if let Err(e) = spawned {
                 log::error!("audio reopen worker: {e}");
                 game.set_audio_off(true);
-            } else {
-                patience.started(Instant::now());
             }
         }
         if let Some(result) = reopening.poll() {
-            patience.finished();
             match result {
                 Ok(None) if recovery.failed(Instant::now()) => {}
                 Ok(fresh) => {
@@ -841,11 +836,11 @@ unsafe fn run_vulkan(
                 }
             }
         }
-        if patience.ran_out(Instant::now()) {
+        if reopening.ran_out(Instant::now()) {
             log::error!("audio reopen hung; continuing silent");
             game.set_audio_off(true);
         }
-        lc.audio_pending(patience.holds_input() || recovery.waiting());
+        lc.audio_pending(reopening.holds_input() || recovery.waiting());
         if lc.take_pause() {
             if let Some(p) = &poller {
                 lock(&p.state.shared).suspend();
