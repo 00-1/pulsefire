@@ -1,6 +1,6 @@
 //! The step offered on the results (GAME_DESIGN §7 Results): down a
-//! difficulty after a fail, up one after a good clear, or the song a run
-//! has just opened. One button, one press, no words about it.
+//! difficulty after a fail, up one after a good clear, a new song,
+//! or a missing medal. One button, one press, no words about it.
 
 use super::*;
 
@@ -14,6 +14,8 @@ pub(super) enum NextStep {
     NoFail,
     /// Song select on a song this run unlocked.
     NewSong(usize),
+    /// Chase a missing medal on this chart.
+    Medal(Modifier),
 }
 
 impl NextStep {
@@ -22,6 +24,10 @@ impl NextStep {
             NextStep::Level(d) => (Icon::Bars(level(d) as u8 + 1), diff_label(d).into()),
             NextStep::Tempo(p) => (Icon::Clock, speed_label(p)),
             NextStep::NoFail => (Icon::Heart, "NO-FAIL".into()),
+            NextStep::Medal(m) => {
+                let (icon, name) = modifier_look(m);
+                (icon, name.into())
+            }
             NextStep::NewSong(_) => (Icon::Gift, "NEW".into()),
         }
     }
@@ -69,24 +75,44 @@ impl FrontEnd {
         }
         // Stars are shared across modifiers. Only a medal proves that
         // the harder chart was cleared with this particular modifier.
-        let up = *Difficulty::ALL.get(at + 1)?;
-        let ready = r.grade >= Grade::A && !r.no_fail;
-        let fresh = match r.modifier {
-            Modifier::None => self.profile.record(s.id, up).is_none_or(|b| b.stars == 0),
-            m => !r.assist && self.profile.medals(s.id, up) & m.medal_bit() == 0,
-        };
-        (ready && fresh && progress::difficulty_unlocked(&self.profile, s, up)).then_some(NextStep::Level(up))
+        if r.grade < Grade::A || r.no_fail {
+            return None;
+        }
+        if let Some(&up) = Difficulty::ALL.get(at + 1) {
+            let fresh = match r.modifier {
+                Modifier::None => self.profile.record(s.id, up).is_none_or(|b| b.stars == 0),
+                m => !r.assist && self.profile.medals(s.id, up) & m.medal_bit() == 0,
+            };
+            if fresh && progress::difficulty_unlocked(&self.profile, s, up) {
+                return Some(NextStep::Level(up));
+            }
+        }
+        // Stay on familiar ground for a first try at a new challenge.
+        // Never suggest changing how many hands the player uses.
+        if r.assist || r.grade < Grade::S || r.modifier == Modifier::OneHand {
+            return None;
+        }
+        let won = self.profile.medals(s.id, r.difficulty);
+        [Modifier::Mirror, Modifier::Fade, Modifier::OneLife]
+            .into_iter()
+            .find(|&m| won & m.medal_bit() == 0 && (m != Modifier::OneLife || r.full_combo))
+            .map(NextStep::Medal)
     }
 
     pub(super) fn take_next_step(&mut self, cmds: &mut Vec<Command>) {
         let Some(step) = self.next_step() else { return };
         let Some((r, _)) = &self.result else { return };
-        let (song, modifier) = (r.song, r.modifier);
-        let (d, no_fail, speed) = match step {
+        let song = r.song;
+        let (d, no_fail, speed, modifier) = match step {
             NextStep::NewSong(i) => return self.open_chart(i, self.difficulty_for(i), cmds),
-            NextStep::Level(d) => (d, false, r.speed_pct),
-            NextStep::Tempo(p) => (r.difficulty, r.no_fail, p),
-            NextStep::NoFail => (r.difficulty, true, r.speed_pct),
+            NextStep::Medal(m) => {
+                self.modifier = m;
+                self.no_fail = false;
+                (r.difficulty, false, 100, m)
+            }
+            NextStep::Level(d) => (d, false, r.speed_pct, r.modifier),
+            NextStep::Tempo(p) => (r.difficulty, r.no_fail, p, r.modifier),
+            NextStep::NoFail => (r.difficulty, true, r.speed_pct, r.modifier),
         };
         // Song select follows, so SONGS comes back to the chart just played.
         (self.song, self.difficulty, self.section, self.speed_pct) = (song, d, 0, speed);
@@ -115,6 +141,43 @@ mod tests {
         assert_eq!(d.fe.layout().find(Act::NextStep).is_some(), d.fe.next_step().is_some());
         assert_no_collisions(d.fe.layout(), "results with a next step");
         d.fe.next_step()
+    }
+
+    #[test]
+    fn an_old_clear_leads_to_a_medal_ladder_on_the_same_chart() {
+        let mut d = Driver::new();
+        let id = d.fe.songs[1].id;
+        d.fe.profile =
+            Profile::parse(&format!("pulsefire-profile 1\nbest {id} easy 0 900 9700 S 0 0 1 3\nbest {id} normal 0 900 8000 B 0 0 1 1\nmedal {id} normal 15\n"))
+                .unwrap();
+        let difficulty = Difficulty::Easy;
+        let clear = |modifier, full_combo| RunResult { modifier, full_combo, ..run(1, difficulty, Grade::S, 1000, false) };
+        for r in [
+            RunResult { assist: true, ..clear(Modifier::None, true) },
+            RunResult { no_fail: true, ..clear(Modifier::None, true) },
+            clear(Modifier::OneHand, true),
+        ] {
+            assert_eq!(finish(&mut d, r), None);
+        }
+        let mut current = Modifier::None;
+        for target in [Modifier::Mirror, Modifier::Fade, Modifier::OneLife] {
+            if target == Modifier::OneLife {
+                assert_eq!(finish(&mut d, clear(current, false)), None);
+            }
+            let sections = vec![progress::SectionAcc { acc_bp: 9000, judged: 20 }; d.fe.sections(1).len()];
+            assert_eq!(finish(&mut d, RunResult { sections, ..clear(current, true) }), Some(NextStep::Medal(target)));
+            d.fe.set_replay_available(true);
+            d.frame(MenuInput::default());
+            assert_no_collisions(d.fe.layout(), "medal and replay");
+            d.click(Act::NextStep);
+            assert!(d.take().contains(&Command::StartSong { song: 1, difficulty, no_fail: false, speed_pct: 100, section: None }));
+            assert_eq!((d.fe.run_modifier(), d.fe.chosen_modifier()), (target, target));
+            current = target;
+        }
+        assert_eq!(finish(&mut d, clear(current, true)), None);
+        let saved = Profile::parse(&d.fe.profile.to_text()).unwrap();
+        assert_eq!(saved.medals(id, difficulty), 15);
+        assert_eq!(saved.record(id, Difficulty::Normal).unwrap().score, 900);
     }
 
     #[test]
