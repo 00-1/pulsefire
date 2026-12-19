@@ -130,10 +130,16 @@ impl Boss {
         if up <= 0.0 || live <= 0.0 {
             return;
         }
-        let ease = 1.0 - (1.0 - up) * (1.0 - up);
-        let pos = [CENTRE[0], CENTRE[1] - 18.0 * (1.0 - ease), CENTRE[2]];
+        // In Reduce Motion, light a stationary silhouette over the growl
+        // and dim it on escape. The armour must stay attached throughout.
+        let (pos, light) = if view.reduce_motion {
+            (CENTRE, up * up * (3.0 - 2.0 * up))
+        } else {
+            let ease = 1.0 - (1.0 - up) * (1.0 - up);
+            ([CENTRE[0], CENTRE[1] - 18.0 * (1.0 - ease), CENTRE[2]], 1.0)
+        };
         let flash = if view.reduce_motion { 0.0 } else { (1.0 - (t - self.flash) / FLASH_SECS).clamp(0.0, 1.0) as f32 };
-        let [body, trim] = Self::colours(view);
+        let [body, trim] = Self::colours(view).map(|rgb| rgb.map(|c| c * light));
         let beat = (!view.reduce_motion).then_some(beat / 2.0);
         enemies::draw(scene, Self::species(view), &Stance {
             pos,
@@ -212,6 +218,37 @@ mod tests {
         let bottom = ((CENTRE[1] - SIZE - 1.6) / -CENTRE[2]).atan().to_degrees();
         assert!(bottom > low - 2.0, "{bottom}");
         assert!(-CENTRE[2] - SIZE * 0.4 > 24.0, "behind the spawn shell");
+    }
+
+    #[test]
+    fn reduced_motion_lights_the_boss_in_place_and_keeps_damage_visible() {
+        let view = View { reduce_motion: true, ..View::default() };
+        let draw = |b: &Boss, frame, t| {
+            let mut scene = Scene::default();
+            b.scene(frame, RATE, t, t * 2.0, &view, 1.0, &mut scene);
+            let body = *enemies::bodies(&scene).next().unwrap();
+            (body, scene.lists[MeshId::Cube as usize].clone())
+        };
+        let mut b = Boss::new(0, 1000, 10).unwrap();
+        let (full, plates) = draw(&b, 0, 0.0);
+        assert_eq!(full.pos[..3], CENTRE);
+        let half = (RISE_SECS * RATE as f32 / 2.0) as i64;
+        let (rising, early) = draw(&b, -half, -0.9);
+        assert_eq!(rising.pos[..3], CENTRE);
+        assert_eq!(rising.color[0], full.color[0] * 0.5);
+        assert_eq!(early.len(), plates.len());
+        for (a, b) in early.iter().zip(&plates) {
+            assert_eq!((a.pos, a.rot), (b.pos, b.rot));
+            assert_eq!(a.color[0], b.color[0] * 0.5);
+        }
+        b.decided(0, true, 0.1);
+        let (hit, remaining) = draw(&b, 500, 0.1);
+        assert_eq!(hit.color, full.color);
+        assert_eq!(remaining.len(), plates.len() - 1);
+        let (escaped, _) = fight(1, 9);
+        let (leaving, _) = draw(&escaped, 2000, 2.9);
+        assert_eq!(leaving.pos[..3], CENTRE);
+        assert_eq!(leaving.color, rising.color);
     }
 
     #[test]
