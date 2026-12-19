@@ -118,6 +118,8 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] New effect sounds that happen at a spot in the arena (whoever adds one): add them to `placed` in `audio/src/space.rs`, or they keep the plain pan in headphones.
 
 ## From cloud agents
+- [ ] Harvester/owner: the TASKS line "core-tests or a local worker: update the `//!` rules list at the top of `crates/core/src/judge.rs`" is done by this patch. Remove it. ([report](docs/cloud/core-tests-20261219-2316.md))
+- [ ] quest (owner's call): drop trigger edges whose song frame came back capped at `i64::MIN` or `i64::MAX` before judging, so one bad stamp can't end a run as all misses. ([report](docs/cloud/core-tests-20261219-2316.md))
 - [ ] docs lane: GAME_DESIGN §2, Shielded row. Replace "; a miss does not." with "; a miss leaves it behind, greyed, to drop straight down while its owner flees." (I followed the implementer rule and did not edit the file myself.) ([report](docs/cloud/enemies2-20261219-2316.md))
 - [ ] Owner on headset: let a shielded enemy pass unshot on a Hard song. Does the dropping grey shield read as "it got away" without pulling your eye off the next target? Tune `DROP_G` in `topple.rs`. ([report](docs/cloud/enemies2-20261219-2316.md))
 - [ ] docs lane: in GAME_DESIGN §8, the "A winged or machine creature broken" row: replace "Plates still to shed, guards and mites keep theirs" with "A beaten guard's owner sheds them from behind its shield as the shield topples. Plates still to shed and mites keep theirs". ([report](docs/cloud/enemies1-20261219-2307.md))
