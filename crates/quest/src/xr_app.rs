@@ -1253,16 +1253,16 @@ unsafe fn run_vulkan(
         let fence = lap();
         sc.handle.wait_image(xr::Duration::INFINITE).map_err(runtime("wait image"))?;
         let wait = lap();
-        // Nothing is left to wait for: read the poses again for the same
-        // display time and draw with those (`latch.rs`).
-        if latching {
-            let since = located.elapsed();
+        // Nothing is left to wait for: if that took long, read the poses again
+        // for the same display time and draw with those (`latch.rs`).
+        let age = located.elapsed();
+        let mut turned = 0.0f32;
+        if latching && age >= crate::latch::STALE {
             let mut fresh = views;
             let (flags, count) = locate_views(&session, &stage, fs.predicted_display_time, &mut fresh)?;
             if count == VIEW_COUNT as usize && flags.contains(required) {
                 views = fresh;
             }
-            let mut turned = 0.0f32;
             for (h, old) in hand_poses.iter().enumerate().filter(|(_, p)| p.valid) {
                 if let Some((pose, _)) = locate_hand(&hands.aim_spaces[h], &stage, fs.predicted_display_time) {
                     let pose = pose.tilted(tilt);
@@ -1272,8 +1272,8 @@ unsafe fn run_vulkan(
                     }
                 }
             }
-            game.perf.latched(since.as_nanos() as i64, turned);
         }
+        game.perf.latched(age.as_nanos() as i64, turned);
         device.reset_fences(&[fences[frame]]).map_err(xe("fence reset"))?;
         let q0 = 2 * frame as u32;
         if let (Some(qp), true) = (query_pool, queries_written[frame]) {
