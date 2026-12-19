@@ -26,6 +26,7 @@ pub mod math;
 pub mod mesh;
 #[cfg(any(test, target_os = "android", feature = "desktop"))]
 mod ride_cull;
+mod obstacle_audio;
 pub mod obstacles;
 pub mod perf;
 pub mod pulse;

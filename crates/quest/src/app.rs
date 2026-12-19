@@ -29,7 +29,7 @@ use pulsefire_game::{AudioFault, Command, Feedback, FrontEnd, Key, MenuInput, Pr
 use crate::handloss::HandLoss;
 use crate::game::{self, Cue, HandPose, Play, Scene};
 use crate::mesh::MeshId;
-use crate::{reward_preview, runlog};
+use crate::{obstacle_audio, reward_preview, runlog};
 use crate::songbank::{self, Prepared, SongBank};
 use crate::perf::{Perf, ERR_TICKS};
 use crate::transport::Request;
@@ -520,10 +520,10 @@ struct EndlessDrop {
 }
 
 impl EndlessDrop {
-    fn request(&self, prep: &Prepared, count_in: &CountIn, rate: u32) -> Request {
+    fn request(&self, prep: &Prepared, count_in: &CountIn, rate: u32, warnings: impl Iterator<Item = FrameEvent>) -> Request {
         let events = &prep.events[..prep.events.partition_point(|e| e.frame < self.cut)];
         Request {
-            events: Some(count_in.schedule(events)),
+            events: Some(count_in.schedule_with(events, warnings)),
             start: count_in.start(),
             playing: true,
             // Never reached (the next drop is posted first). With a loop
@@ -1969,9 +1969,10 @@ impl App {
                 let start = count_in.start();
                 let loop_fade = section.as_ref().map_or(0, |l| l.fade);
                 let endless = endless.map(|e| e.0);
+                let warnings = obstacle_audio::warnings(&prep, &play.judge);
                 let gen = host.post(match &endless {
-                    Some(e) => e.request(&prep, &count_in, self.rate),
-                    None => Request { events: Some(count_in.schedule(&prep.events)), start, playing: true, loop_end, loop_fade, delay_secs: Some(prep.delay_secs), music_trim: Some(prep.music_trim) },
+                    Some(e) => e.request(&prep, &count_in, self.rate, warnings),
+                    None => Request { events: Some(count_in.schedule_with(&prep.events, warnings)), start, playing: true, loop_end, loop_fade, delay_secs: Some(prep.delay_secs), music_trim: Some(prep.music_trim) },
                 });
                 host.lowpass(20_000.0, 100.0);
                 self.preview = None;
@@ -2019,7 +2020,8 @@ impl App {
                             r.play.set_modifier(modifier);
                             r.play.tune(&r.prep.hit_notes);
                             r.play.set_no_fail(true);
-                            r.gen = host.post(Request { events: Some(r.count_in.schedule(&r.prep.events)), start: l.loop_start, playing: true, loop_end: Some(l.loop_end), loop_fade: l.fade, delay_secs: Some(r.prep.delay_secs), music_trim: Some(r.prep.music_trim) });
+                            let warnings = obstacle_audio::warnings(&r.prep, &r.play.judge);
+                            r.gen = host.post(Request { events: Some(r.count_in.schedule_with(&r.prep.events, warnings)), start: l.loop_start, playing: true, loop_end: Some(l.loop_end), loop_fade: l.fade, delay_secs: Some(r.prep.delay_secs), music_trim: Some(r.prep.music_trim) });
                             r.last_frame = l.loop_start;
                         } else {
                             // Rewind into a count-in so the player re-enters on the beat:
@@ -2033,9 +2035,10 @@ impl App {
                             let first = r.prep.beat_index(from, self.rate) - COUNT_IN_BEATS;
                             r.count_in = CountIn::new(&r.prep, first, COUNT_IN_BEATS as usize, self.rate);
                             let start = r.count_in.start();
+                            let warnings = obstacle_audio::warnings(&r.prep, &r.play.judge);
                             r.gen = host.post(match &r.endless {
-                                Some(e) => e.request(&r.prep, &r.count_in, self.rate),
-                                None => Request { events: Some(r.count_in.schedule(&r.prep.events)), start, playing: true, loop_end: None, loop_fade: 0, delay_secs: Some(r.prep.delay_secs), music_trim: Some(r.prep.music_trim) },
+                                Some(e) => e.request(&r.prep, &r.count_in, self.rate, warnings),
+                                None => Request { events: Some(r.count_in.schedule_with(&r.prep.events, warnings)), start, playing: true, loop_end: None, loop_fade: 0, delay_secs: Some(r.prep.delay_secs), music_trim: Some(r.prep.music_trim) },
                             });
                             r.last_frame = start;
                         }
@@ -3445,6 +3448,28 @@ mod tests {
         assert_eq!(r.count_in, even(-COUNT_IN_BEATS * beat, beat, COUNT_IN_BEATS as usize));
         assert_eq!(r.count_in.at(-1), Some(COUNT_IN_BEATS as f64 - 1.0 / beat as f64));
         assert_eq!(r.count_in.at(0), None);
+    }
+
+    #[test]
+    fn live_music_gets_the_runs_warnings_without_changing_the_preview() {
+        use pulsefire_audio::synth::Patch;
+        let mut rig = Rig::new();
+        let song = pulsefire_audio::song::CATALOGUE.iter().position(|s| s.id == "glasswork").unwrap();
+        let alerts = |events: &[FrameEvent]| {
+            events.iter().copied().filter(|e| matches!(e.patch, Patch::Sfx(Sfx::Obstacle(_)))).collect::<Vec<_>>()
+        };
+        rig.app.fe.profile.settings.set(Key::RecentreOnStart, 0);
+        for level in [2, 1, 0] {
+            rig.app.fe.profile.settings.set(Key::Obstacles, level);
+            let start = Command::StartSong { song, difficulty: Difficulty::Normal, no_fail: true, speed_pct: 100, section: None };
+            rig.app.command(start, &mut rig.host, [0.0, 1.6, 0.0]);
+            rig.host.deck.render(&mut rig.buf);
+            let r = rig.app.run.as_ref().unwrap();
+            let events = alerts(rig.host.deck.mixer.events());
+            assert_eq!(events.is_empty(), level == 0);
+            assert_eq!(events, obstacle_audio::warnings(&r.prep, &r.play.judge).collect::<Vec<_>>());
+            assert!(alerts(&r.prep.events).is_empty());
+        }
     }
 
     #[test]
