@@ -452,7 +452,7 @@ pub struct Daily {
     pub song: String,
     pub modifier: Modifier,
     /// Preserve a newer build's pick without offering it as an ordinary clear.
-    pub unknown_modifier: Option<u8>,
+    pub unknown_modifier: Option<u32>,
     pub done: bool,
     /// Days completed in a row (`day` included once `done`).
     pub streak: u32,
@@ -797,7 +797,7 @@ impl Profile {
             let _ = writeln!(s, "tour {} {} {} {} {}", t.songs, t.difficulty.name(), t.cleared, t.score, u8::from(t.assist));
         }
         if let Some(d) = &self.daily {
-            let _ = writeln!(s, "daily {} {} {} {} {} {}", d.day, d.song, d.unknown_modifier.unwrap_or_else(|| d.modifier.medal_bit()), u8::from(d.done), d.streak, d.best);
+            let _ = writeln!(s, "daily {} {} {} {} {} {}", d.day, d.song, d.unknown_modifier.unwrap_or_else(|| u32::from(d.modifier.medal_bit())), u8::from(d.done), d.streak, d.best);
         }
         for id in &self.drawn {
             let _ = writeln!(s, "drawn {id}");
@@ -943,7 +943,14 @@ impl Profile {
                 }
                 ["medal", id, diff, bits, ..] => {
                     let d = Difficulty::from_name(diff).ok_or_else(err)?;
-                    p.add_medals(id, d, bits.parse().map_err(|_| err())?);
+                    let bits: u32 = bits.parse().map_err(|_| err())?;
+                    // Newer builds' medals stay on their own row beside ours.
+                    match u8::try_from(bits) {
+                        Ok(bits) => {
+                            p.add_medals(id, d, bits);
+                        }
+                        Err(_) => p.extra.push(l.to_string()),
+                    }
                 }
                 ["tour", songs, diff, cleared, score, assist, ..] => {
                     p.record_tour(TourBest {
@@ -960,8 +967,10 @@ impl Profile {
                 ["daily", day, song, modifier, done, streak, rest @ ..] => {
                     let streak: u32 = streak.parse().map_err(|_| err())?;
                     let best = rest.first().map_or(Ok(streak), |b| b.parse()).map_err(|_| err())?;
-                    let bit: u8 = modifier.parse().map_err(|_| err())?;
-                    let known = Modifier::ALL.into_iter().find(|m| m.medal_bit() == bit);
+                    // Wider than today's bits: a newer modifier must not
+                    // make the whole slot look corrupt.
+                    let bit: u32 = modifier.parse().map_err(|_| err())?;
+                    let known = Modifier::ALL.into_iter().find(|m| u32::from(m.medal_bit()) == bit);
                     p.daily = Some(Daily {
                         day: day.parse().map_err(|_| err())?,
                         song: (*song).to_string(),
@@ -1327,6 +1336,29 @@ mod tests {
     /// A profile written by a newer build of the same version: its new line
     /// kinds, settings and routes survive a load and save here, and known
     /// kinds that gained trailing fields still load.
+    #[test]
+    fn newer_medals_and_modifiers_do_not_cost_the_profile() {
+        let text = "pulsefire-profile 1\ncalibrated 1\nmedal glasswork hard 2\nmedal glasswork hard 258\ndaily 20806 glasswork 512 1 7 9\n";
+        let p = Profile::parse(text).unwrap();
+        assert!(p.calibrated);
+        assert_eq!(p.medals("glasswork", Difficulty::Hard), 2);
+        assert_eq!(p.daily.as_ref().map(|d| (d.unknown_modifier, d.streak, d.best)), Some((Some(512), 7, 9)));
+        let saved = p.to_text();
+        for row in ["medal glasswork hard 2\n", "medal glasswork hard 258\n", "daily 20806 glasswork 512 1 7 9\n"] {
+            assert_eq!(saved.matches(row).count(), 1, "{row}{saved}");
+        }
+        assert_eq!(Profile::parse(&saved).unwrap().to_text(), saved);
+        assert!(Profile::parse("pulsefire-profile 1\nmedal glasswork hard x\n").is_err());
+    }
+
+    #[test]
+    fn a_damaged_guess_leaves_an_earlier_one_alone() {
+        for bad in ["guess x", "guess 20", "guess 20 99999", "guess"] {
+            let p = Profile::parse(&format!("pulsefire-profile 1\nguess 20 5\n{bad}\n")).unwrap();
+            assert_eq!(p.route_guess, Some((20, 5)), "{bad}");
+        }
+    }
+
     #[test]
     fn newer_build_lines_survive_a_round_trip() {
         let newer = "pulsefire-profile 1\n\

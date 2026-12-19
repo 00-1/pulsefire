@@ -4,6 +4,15 @@
 use super::*;
 use crate::profile::Daily;
 
+/// 2026-12-13, before any build with DAILY was released.
+const FIRST_DAY: u32 = 20_800;
+
+/// A headset whose clock was reset reports a date from years ago. Call it
+/// unknown (0): DAILY waits for the real date and the streak stays.
+pub fn plausible_day(day: u32) -> u32 {
+    if day < FIRST_DAY { 0 } else { day }
+}
+
 /// SplitMix64 finaliser: neighbouring days give unrelated picks.
 fn mix(day: u32) -> u64 {
     let mut z = u64::from(day).wrapping_mul(0x9E37_79B9_7F4A_7C15);
@@ -463,6 +472,13 @@ mod tests {
         p.add_medals(song.id, Difficulty::Easy, Modifier::Fade.medal_bit());
         for (i, m) in Modifier::ALL.into_iter().enumerate() {
             assert_eq!(daily_modifier(p, song, i), m);
+        }
+    }
+
+    #[test]
+    fn a_reset_clock_is_no_date() {
+        for (day, want) in [(0, 0), (19_000, 0), (20_799, 0), (20_800, 20_800), (30_000, 30_000)] {
+            assert_eq!(plausible_day(day), want);
         }
     }
 

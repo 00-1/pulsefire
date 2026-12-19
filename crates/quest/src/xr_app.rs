@@ -1340,7 +1340,8 @@ struct XrHost<'a> {
     refresh_ext: bool,
 }
 
-/// Local days since 1970 from the wall clock and time zone; 0 if unknown.
+/// Local days since 1970 from the wall clock and time zone; 0 if unknown or
+/// plainly wrong.
 fn local_day() -> u32 {
     // SAFETY: both calls only write the locals passed to them.
     unsafe {
@@ -1349,7 +1350,8 @@ fn local_day() -> u32 {
         if now <= 0 || libc::localtime_r(&now, &mut tm).is_null() {
             return 0;
         }
-        u32::try_from((i64::from(now) + i64::from(tm.tm_gmtoff)).div_euclid(86_400)).unwrap_or(0)
+        let day = u32::try_from((i64::from(now) + i64::from(tm.tm_gmtoff)).div_euclid(86_400)).unwrap_or(0);
+        pulsefire_game::menu::daily::plausible_day(day)
     }
 }
 
