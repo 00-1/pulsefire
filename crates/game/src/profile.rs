@@ -524,6 +524,10 @@ fn layout(kind: &str) -> (usize, usize) {
     }
 }
 
+fn practice_key(song: &str, diff: &str, start: u32, bars: u32) -> String {
+    format!("practice {song} {diff} {start} {bars}")
+}
+
 fn row_key(f: &[&str]) -> String {
     // Numeric keys may have leading zeroes in a hand-edited file.
     let number = |s: &str| s.parse::<u32>().expect("validated profile number");
@@ -531,7 +535,7 @@ fn row_key(f: &[&str]) -> String {
         return format!("daily {} {song} {}", number(day), number(bit));
     }
     if let ["practice", song, diff, start, _, _, bars, ..] = f {
-        return format!("practice {song} {diff} {} {}", number(start), number(bars));
+        return practice_key(song, diff, number(start), number(bars));
     }
     f[..layout(f[0]).1].join(" ")
 }
@@ -592,8 +596,18 @@ impl Profile {
     }
     /// Merge a finished pass; true when the best accuracy or FC improved.
     pub fn record_practice(&mut self, song: &str, d: Difficulty, start_bar: u32, bars: u32, acc_bp: u32, full_combo: bool) -> bool {
+        let index = self.practice_index(song, d, start_bar, bars);
+        if bars != 0 && index.is_some_and(|i| self.practice[i].bars == 0) && !self.tails.is_empty() {
+            if let Some(tail) = self.tails.remove(&practice_key(song, d.name(), start_bar, 0)) {
+                self.tails.insert(practice_key(song, d.name(), start_bar, bars), tail);
+            }
+        }
+        self.merge_practice(index, song, d, (start_bar, bars), acc_bp, full_combo)
+    }
+
+    fn merge_practice(&mut self, index: Option<usize>, song: &str, d: Difficulty, (start_bar, bars): (u32, u32), acc_bp: u32, full_combo: bool) -> bool {
         let acc_bp = acc_bp.min(10_000);
-        match self.practice_index(song, d, start_bar, bars) {
+        match index {
             Some(i) => {
                 let b = &mut self.practice[i];
                 let better = acc_bp > b.acc_bp || (full_combo && !b.full_combo);
@@ -860,7 +874,10 @@ impl Profile {
                         Some(b) => b.parse().map_err(|_| err())?,
                         None => 0,
                     };
-                    p.record_practice(id, d, bar, bars, acc, *fc == "1");
+                    // Only a played pass can claim a lengthless best. Loading
+                    // a different stored length must never claim it by row order.
+                    let index = p.practice.iter().position(|b| b.song == *id && b.difficulty == d && b.start_bar == bar && b.bars == bars);
+                    p.merge_practice(index, id, d, (bar, bars), acc, *fc == "1");
                 }
                 ["medal", id, diff, bits, ..] => {
                     let d = Difficulty::from_name(diff).ok_or_else(err)?;
@@ -1348,6 +1365,16 @@ mod tests {
         assert_eq!(q.extra, rows);
         assert_eq!(q, p);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn legacy_practice_does_not_replace_an_exact_best_on_reload() {
+        let mut p = Profile::parse("pulsefire-profile 1\npractice z hard 4 8000 0 8 exact\npractice z hard 4 9900 1 0 old").unwrap();
+        let q = Profile::parse(&p.to_text()).unwrap();
+        assert_eq!(q.practice_best("z", Difficulty::Hard, 4, 8), Some((8000, false)));
+        assert_eq!(q, p);
+        p.record_practice("z", Difficulty::Hard, 4, 12, 9000, false);
+        assert!(p.to_text().contains("practice z hard 4 9900 1 12 old"));
     }
 }
 
