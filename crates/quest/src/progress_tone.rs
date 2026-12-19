@@ -17,6 +17,9 @@ pub const BLOCKS: usize = 16;
 /// Share of a block left dark after it, so the blocks read apart.
 pub const GAP: f32 = 0.12;
 
+/// A block first shows once it is this share of its cell wide.
+pub const MIN_SHARE: f32 = 0.15;
+
 /// The fill's blocks for `done` (0..=1) of the song, on a line `width` long:
 /// `(left, right, colour)` from the line's left end, in play order. `colour`
 /// is the fill colour; its tone is applied to red, green and blue. Drawn every
@@ -30,7 +33,8 @@ pub fn blocks(done: f32, width: f32, colour: [f32; 4]) -> impl Iterator<Item = (
         let left = i as f32 * cell;
         let full = left + cell * (1.0 - GAP);
         let right = if i + 1 < lit || done >= 1.0 { full } else { front.min(full) };
-        (right > left).then(|| (left, right, life_tone::tint(colour, i, lit, BLOCKS)))
+        // A sliver thinner than a pixel would flicker at the start of a block.
+        (right - left > MIN_SHARE * cell).then(|| (left, right, life_tone::tint(colour, i, lit, BLOCKS)))
     })
 }
 

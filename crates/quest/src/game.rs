@@ -21,6 +21,7 @@ mod hold_input;
 mod listener;
 mod popups;
 mod rest;
+mod rival;
 mod scoring;
 mod shed;
 mod split;
@@ -900,7 +901,8 @@ impl Play {
     }
 
     pub(crate) fn finish_pace_load(&mut self, result: Option<(PaceLine, Option<[f32; 3]>)>) {
-        if let (Some(pace), Some((line, rival))) = (&mut self.pace, result) {
+        if let (Some(pace), Some((mut line, rival))) = (&mut self.pace, result) {
+            line.keep_shots_for(&self.replay.header);
             self.rival = rival;
             pace.loaded(line);
         } else {
@@ -1950,6 +1952,7 @@ impl Play {
             let reward = if self.view.reduce_motion { 0.0 } else { tr.reward(t) };
             tracer_scene(scene, head, tr.from, tr.to, age, tr.colour, reward);
         }
+        self.rival_scene(frame, live, scene);
 
         for p in &self.particles {
             p.draw(t, scene);
@@ -2867,12 +2870,7 @@ const PACE_X: f32 = 1.45;
 fn pace_readout(scene: &mut Scene, delta: i64, beaten: bool, rival: Option<[f32; 3]>, base: [f32; 3], scale: f32) {
     let k = HUD_K * scale;
     let h = 0.18 * k;
-    let col = match delta {
-        _ if beaten => [1.0, 0.8, 0.3, 0.9],
-        0 => [0.6, 0.65, 0.75, 0.7],
-        d if d > 0 => [0.35, 1.0, 0.6, 0.8],
-        _ => [1.0, 0.55, 0.3, 0.8],
-    };
+    let col = rival::pace_colour(delta, beaten);
     let x = base[0] + PACE_X * k;
     let (len, t) = (h * 0.8, h * 0.18);
     let mid = [x + len / 2.0, base[1], base[2]];

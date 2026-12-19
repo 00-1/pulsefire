@@ -409,6 +409,9 @@ pub fn append(report: &mut String) -> Vec<String> {
         // GAME_DESIGN §8: the SFX bus peaks at least 6 dB below the drum bus.
         let (quiet_drums, drum_peak) = drops.iter().map(|d| (d.0, d.2)).min_by(|a, b| a.1.total_cmp(&b.1)).unwrap();
         let under = peak - drum_peak;
+        if under > SFX_PEAK_MAX_DB {
+            failures.push(format!("{name}: peaks {under:+.1} dB vs the drums of {quiet_drums}, at most {SFX_PEAK_MAX_DB:+.1}"));
+        }
         // Margin per band against the loudest song's drop in that band.
         let per_song: Vec<(&str, [f64; 4])> = drops.iter().map(|(t, d, _)| (*t, std::array::from_fn(|b| fb[b] - d[b]))).collect();
         let worst_band: [f64; 4] = std::array::from_fn(|b| per_song.iter().map(|s| s.1[b]).fold(f64::INFINITY, f64::min));
@@ -426,6 +429,11 @@ pub fn append(report: &mut String) -> Vec<String> {
     }
     failures
 }
+
+/// No sound may peak closer to the quietest drums than this. The aim of §8 is
+/// -6, but limiting a Perfect hit to that left it standing out less than a
+/// Great (measured 19 Dec), so this only keeps it from creeping up.
+const SFX_PEAK_MAX_DB: f64 = -3.5;
 
 /// How much louder the full set of layers may make a song's first drop.
 const LAYERS_MAX_LU: f64 = 2.5;

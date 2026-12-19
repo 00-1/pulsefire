@@ -185,6 +185,8 @@ impl Lifecycle {
 
     pub fn session(&mut self, state: XrState) -> SessionAction {
         match state {
+            // Destroyed while the session was still starting: the loop leaves.
+            XrState::Ready if self.quit => SessionAction::None,
             XrState::Ready => {
                 self.running = true;
                 SessionAction::Begin
@@ -590,6 +592,15 @@ mod tests {
         assert!(!lc.take_pause());
         assert_eq!(lc.frame(true, true), FrameCall::Frame { foreground: true });
         assert_eq!(lc.frame(true, true), FrameCall::Frame { foreground: false });
+    }
+
+    #[test]
+    fn a_session_that_gets_ready_after_a_destroy_is_not_begun() {
+        let mut lc = Lifecycle::default();
+        lc.pause(true);
+        assert!(lc.take_exit_request());
+        assert_eq!(lc.session(XrState::Ready), SessionAction::None);
+        assert!(!lc.running());
     }
 
     #[test]

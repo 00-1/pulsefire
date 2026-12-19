@@ -827,8 +827,8 @@ impl Voice {
                 // the octave and the twelfth by turns, and this must not
                 // fill in the one left out.
                 let ratio = if matches!(self.impact, Impact::PipOdd | Impact::PipEven) { 2.76 } else { 3.0 };
-                let b = sine(adv(&mut self.ph[1], f0 * ratio, dt)) * decay(t, 0.07) * 0.6;
-                let n = self.noise.next() * decay(t, 0.004) * 0.5;
+                let b = sine(adv(&mut self.ph[1], f0 * ratio, dt)) * decay(t, 0.04) * 0.6;
+                let n = self.noise.next() * decay(t, 0.004) * 0.3;
                 self.strike((a + b + n) * v * 0.45, t, dt)
             }
             Patch::Sfx(Sfx::Bullseye) => {
