@@ -1135,3 +1135,5 @@ mod dodge;
 mod interruption;
 #[cfg(test)]
 mod hit_notes;
+#[cfg(test)]
+mod frame_rate;
