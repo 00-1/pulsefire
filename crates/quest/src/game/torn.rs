@@ -85,7 +85,8 @@ impl Play {
         }
         let targets = self.judge.targets();
         let Some(i) = targets.iter().position(|g| g.id == tg.id && g.frame == tg.frame && g.sub == tg.sub) else { return };
-        let Some(TargetView { pos, size, to_hit, .. }) = self.target_view(tg, o.frame, self.live_scale(t), || Self::kick_offset(&self.kicks, i, t)) else { return };
+        let live = self.live_scale(t);
+        let Some(TargetView { pos, size, to_hit, vis, .. }) = self.target_view(tg, o.frame, live, || Self::kick_offset(&self.kicks, i, t)) else { return };
         let s = self.species(tg);
         let body = kind_colour(tg.kind, &self.view.hands);
         let st = Stance {
@@ -94,7 +95,7 @@ impl Play {
             size,
             body: scale3(body, self.view.brightness),
             trim: scale3(enemies::trim(self.view.theme, s, body, &self.view.hands), self.view.brightness),
-            glow: core_glow(to_hit),
+            glow: core_glow(to_hit) * live * vis,
             beat: Some(self.tempo.beat_at_seconds(o.frame as f64 / f64::from(self.rate))),
             id: tg.id,
         };
@@ -181,6 +182,33 @@ mod tests {
         }
         // The two of a pair twirl opposite ways.
         assert!(p.torn[0].spin * p.torn[1].spin < 0.0);
+    }
+
+    #[test]
+    fn limbs_are_as_faint_as_the_creature_they_left() {
+        let (theme, n) = limbed();
+        let glow = |fade: bool| {
+            let mut p = tap(theme, "f2");
+            if fade {
+                p.set_modifier(Modifier::Fade);
+            }
+            // Early, while FADE still shows some of it.
+            let tg = p.judge.targets()[0];
+            let early = Outcome { note_id: Some(tg.id), judgement: Judgement::Good, error: 0, hand: Some(Hand::Left), frame: tg.frame - p.judge.approach_frames() * 2 / 5, target_frame: tg.frame, pos: p.judge.position(&tg, tg.frame), part: Part::Note, bullseye: false };
+            p.tear_limbs(&early, &tg, 0.0, 1.0);
+            assert_eq!(p.torn.len(), n);
+            let mut s = Scene::default();
+            p.torn.iter().for_each(|l| s.add(l.mesh, l.at(1.0).unwrap()));
+            limb_instances(&s)[0].color[3]
+        };
+        assert!(glow(true) < glow(false) * 0.9, "{} {}", glow(true), glow(false));
+        // Gone with everything else once a failed run has dissolved.
+        let mut p = tap(theme, "f2");
+        shoot(&mut p, 1.0);
+        p.fail_t = Some(1.05 - DISSOLVE_SECS);
+        let mut s = Scene::default();
+        p.build_scene(p.judge.targets()[0].frame, 1.1, 0.0, &[HandPose::default(); 2], &mut s);
+        assert!(!p.torn.is_empty() && limb_instances(&s).is_empty());
     }
 
     #[test]

@@ -1301,7 +1301,8 @@ impl Play {
         self.particles.retain(|p| p.live(t_now));
         self.kicks.retain(|k| t_now - k.t0 < KICK_SECS);
         self.clangs.retain(|c| t_now - c.t0 < KICK_SECS);
-        self.plate_rings.retain(|r| t_now - r.t0 < f64::from(plate_ring::RING_SECS));
+        // A resume counts in from before the strike: it must not flash twice.
+        self.plate_rings.retain(|r| (0.0..f64::from(plate_ring::RING_SECS)).contains(&(t_now - r.t0)));
         self.sheds.retain(|s| s.at(t_now).is_some());
         self.topples.retain(|s| s.at(t_now).is_some());
         self.torn.retain(|l| l.at(t_now).is_some());
@@ -2092,8 +2093,14 @@ impl Play {
         }
         shed::shed_scene(&self.sheds, t, scene);
         topple::topple_scene(&self.topples, t, scene);
+<<<<<<< ours
         torn::torn_scene(&self.torn, t, scene);
         escape::fleeing_scene(&self.fleeing, t, scene);
+=======
+        if self.live_scale(t) > 0.0 {
+            torn::torn_scene(&self.torn, t, scene);
+        }
+>>>>>>> theirs
         self.dropped_scene(t, scene);
 
         self.fx_scene(t, calm, grades, scene);
