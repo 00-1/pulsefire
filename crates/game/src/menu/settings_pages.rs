@@ -60,6 +60,37 @@ mod tests {
     use crate::progress::tests::{run, songs};
 
     #[test]
+    fn one_hand_defaults_follow_the_player_and_allow_session_overrides() {
+        use crate::{menu::Modifier, Profile};
+        let mut d = Driver::new();
+        d.click(Act::Settings);
+        d.click(Act::Dec(Key::DominantHand));
+        d.click(Act::Toggle(Key::OneHand));
+        d.click(Act::Back);
+        assert_eq!(d.fe.modifier, Modifier::OneHand);
+        assert!(d.fe.one_hand_runs);
+        let focus = d.fe.default_focus().unwrap();
+        assert_eq!(d.fe.layout().buttons[focus].act, Act::TutorialOneHand);
+
+        d.click(Act::Play);
+        d.click(Act::Mods);
+        assert_eq!(d.fe.modifier, Modifier::None);
+        let saved = Profile::parse(&d.fe.profile.to_text()).unwrap();
+        d.fe = FrontEnd::new(saved, songs());
+        assert_eq!(d.fe.tutorial_hand(), "1 HAND L");
+        assert!(d.fe.one_hand_runs);
+        d.click(Act::Play);
+        d.click(Act::Start);
+        assert_eq!(d.fe.run_modifier(), Modifier::OneHand);
+
+        d.fe = FrontEnd::new(d.fe.profile.clone(), songs());
+        d.click(Act::Settings);
+        d.click(Act::Toggle(Key::OneHand));
+        assert!(!d.fe.one_hand_runs);
+        assert_eq!(d.fe.modifier, Modifier::None);
+    }
+
+    #[test]
     fn settings_pages_hold_every_row_without_collisions_and_skip_locked_arenas() {
         let mut d = Driver::new();
         d.click(Act::Settings);

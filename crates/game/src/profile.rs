@@ -32,6 +32,7 @@ pub enum Key {
     ApproachSpeed,
     Brightness,
     DominantHand,
+    OneHand,
     Seated,
     ShowMs,
     ReduceMotion,
@@ -89,7 +90,7 @@ impl Key {
         value.clamp(lo, hi)
     }
 
-    pub const ALL: [Key; 27] = [
+    pub const ALL: [Key; 28] = [
         Key::InputOffset,
         Key::VisualOffset,
         Key::Haptics,
@@ -101,6 +102,7 @@ impl Key {
         Key::Brightness,
         Key::ShowMs,
         Key::DominantHand,
+        Key::OneHand,
         Key::FireButton,
         Key::FirePoint,
         Key::AimAngle,
@@ -128,6 +130,7 @@ impl Key {
             Key::ApproachSpeed => "approach_pct",
             Key::Brightness => "brightness_pct",
             Key::DominantHand => "dominant_hand",
+            Key::OneHand => "one_hand",
             Key::Seated => "seated",
             Key::ShowMs => "show_ms",
             Key::ReduceMotion => "reduce_motion",
@@ -159,6 +162,7 @@ impl Key {
             Key::ApproachSpeed => "NOTE SPEED",
             Key::Brightness => "BRIGHTNESS",
             Key::DominantHand => "DOMINANT HAND",
+            Key::OneHand => "1 HAND",
             Key::Seated => "SEATED",
             Key::ShowMs => "EARLY/LATE",
             Key::ReduceMotion => "REDUCE MOTION",
@@ -190,7 +194,8 @@ impl Key {
             Key::SfxVolume => Icon::Speaker,
             Key::ApproachSpeed => Icon::Speed,
             Key::Brightness => Icon::Sun,
-            Key::DominantHand => Icon::OneHand,
+            Key::DominantHand => Icon::Mirror,
+            Key::OneHand => Icon::OneHand,
             Key::Seated => Icon::Chair,
             Key::ShowMs => Icon::EarlyLate,
             Key::ReduceMotion => Icon::Calm,
@@ -224,7 +229,7 @@ impl Key {
             Key::ApproachSpeed => (80, 130, 5, 100),
             Key::Brightness => (70, 130, 10, 100),
             Key::DominantHand => (0, 1, 1, 1),
-            Key::Seated | Key::ReduceMotion | Key::PerfHud | Key::Assist | Key::RecentreOnStart | Key::JudgeOverlay => (0, 1, 1, 0),
+            Key::OneHand | Key::Seated | Key::ReduceMotion | Key::PerfHud | Key::Assist | Key::RecentreOnStart | Key::JudgeOverlay => (0, 1, 1, 0),
             Key::ShowMs => (0, 1, 1, 1),
             Key::TracerColour => (0, TRACER_COLOURS.len() as i32 - 1, 1, 0),
             // 90 Hz default; 120 Hz trades GPU headroom for ~2.8 ms less frame latency.

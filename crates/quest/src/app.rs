@@ -111,10 +111,11 @@ enum StartFacing {
 /// Settings rows the Quest host applies, in row order within each tab
 /// (`menu::SettingsGroup`: INPUT, VISUAL, COMFORT, AUDIO; at most
 /// `menu::SETTINGS_ROWS` each).
-pub const VISIBLE_SETTINGS: [Key; 27] = [
+pub const VISIBLE_SETTINGS: [Key; 28] = [
     Key::InputOffset,
     Key::VisualOffset,
     Key::DominantHand,
+    Key::OneHand,
     Key::FireButton,
     Key::FirePoint,
     Key::AimAngle,

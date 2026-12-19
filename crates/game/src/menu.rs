@@ -285,7 +285,7 @@ impl SettingsGroup {
 
     pub fn of(k: Key) -> SettingsGroup {
         match k {
-            Key::InputOffset | Key::VisualOffset | Key::DominantHand | Key::FireButton | Key::FirePoint | Key::AimAngle | Key::Assist => SettingsGroup::Input,
+            Key::InputOffset | Key::VisualOffset | Key::DominantHand | Key::OneHand | Key::FireButton | Key::FirePoint | Key::AimAngle | Key::Assist => SettingsGroup::Input,
             Key::ApproachSpeed | Key::ShowMs | Key::Brightness | Key::HandColours | Key::TracerColour | Key::Arena | Key::Shell => {
                 SettingsGroup::Visual
             }
@@ -557,6 +557,7 @@ impl FrontEnd {
         let song = songs.iter().position(|s| !s.tutorial && progress::song_unlocked(&profile, s)).unwrap_or(0);
         let n_songs = songs.len();
         profile.route_guess = routes::initial_guess(&profile);
+        let one_hand = profile.settings.flag(Key::OneHand);
         FrontEnd {
             profile,
             songs,
@@ -567,7 +568,7 @@ impl FrontEnd {
             record_filter: Modifier::None,
             show_crowns: false,
             records_from_select: false,
-            modifier: Modifier::None,
+            modifier: if one_hand { Modifier::OneHand } else { Modifier::None },
             current_modifier: Modifier::None,
             speed_pct: 100,
             current: None,
@@ -580,7 +581,7 @@ impl FrontEnd {
             tour: 0,
             tour_run: None,
             endless: None,
-            one_hand_runs: false,
+            one_hand_runs: one_hand,
             play_secs: 0.0,
             pose: PanelPose { centre: Vec3::ZERO, yaw: 0.0 },
             anchor: true,
@@ -1148,7 +1149,7 @@ impl FrontEnd {
         // CALIBRATE first when both are offered (NEW AUDIO before the
         // tutorial is done): the tutorial judges against the offsets.
         if self.screen == Screen::Title {
-            for act in [Act::Calibrate, Act::Tutorial] {
+            for act in [Act::Calibrate, Act::Tutorial, Act::TutorialOneHand] {
                 let offered = self.layout.buttons.iter().position(|b| b.enabled && b.look == ButtonLook::Selected && b.act == act);
                 if offered.is_some() {
                     return offered;
@@ -1263,6 +1264,14 @@ impl FrontEnd {
             self.profile.settings.step(k, dir);
         }
         if self.profile.settings.get(k) != before {
+            if k == Key::OneHand {
+                self.one_hand_runs = self.profile.settings.flag(k);
+                if self.one_hand_runs {
+                    self.modifier = Modifier::OneHand;
+                } else if self.modifier == Modifier::OneHand {
+                    self.modifier = Modifier::None;
+                }
+            }
             self.settings_dirty = true;
             self.dirty = true;
             cmds.push(Command::SettingChanged(k));
@@ -1639,9 +1648,10 @@ impl FrontEnd {
         l.chip(Act::Rewards, right, Icon::Gift, "REWARDS", true, ButtonLook::Normal);
         let cell = |x, w| Rect::new(x, TITLE_ROWS_Y[2], w, TITLE_ROW_H);
         let (left, right) = (cell(-0.45, 0.47), cell(0.45, 0.47));
-        l.chip(Act::TutorialOneHand, cell(0.0, 0.40), Icon::OneHand, self.tutorial_hand(), has_tut, ButtonLook::Normal);
+        let solo = self.profile.settings.flag(Key::OneHand);
+        l.chip(Act::TutorialOneHand, cell(0.0, 0.40), Icon::OneHand, self.tutorial_hand(), has_tut, offer(solo && (!self.calibration_enabled || self.profile.calibrated)));
         if self.calibration_enabled {
-            l.chip(Act::Tutorial, left, Icon::Target, tut, has_tut, offer(self.profile.calibrated));
+            l.chip(Act::Tutorial, left, Icon::Target, tut, has_tut, offer(!solo && self.profile.calibrated));
             // Uncalibrated players (or a new audio output) see the entry highlighted.
             let look = self.calibration_look();
             l.chip(Act::Calibrate, right, Icon::Pulse, "CALIBRATE", true, look);
@@ -1653,7 +1663,7 @@ impl FrontEnd {
             }
             l.chip(Act::Settings, settings, Icon::Gear, "SETTINGS", true, ButtonLook::Normal);
         } else {
-            l.chip(Act::Tutorial, left, Icon::Target, tut, has_tut, offer(true));
+            l.chip(Act::Tutorial, left, Icon::Target, tut, has_tut, offer(!solo));
             l.chip(Act::Settings, right, Icon::Gear, "SETTINGS", true, ButtonLook::Normal);
             if !self.slots.is_empty() {
                 self.player_title(&mut l, row(TITLE_ROWS_Y[3]));

@@ -438,7 +438,7 @@ Each slot saves settings, output offsets, progress and records in `profile.txt`.
 | Audio | Music, SFX, hit-sound and world (soundscape) volumes; 0 is off |
 | Display | Refresh rate 90 / 120 Hz (offered only if the runtime advertises it); performance HUD on/off |
 
-As built, the screen folds these groups into four tabs: INPUT (offsets, hand, fire, pull, aim angle, aim assist), VISUAL (approach speed, ms numbers, brightness, colour sets, arena, shell), COMFORT (seated, recentre, motion, floor grid, refresh rate, performance HUD) and AUDIO (volumes, haptics). Each tab holds at most 8 rows. A row is led by its icon with a label of at most two words. PULL shows the left hand above the right. Each bar tracks the trigger, the grip (trigger if grip is inactive), or the deeper of the two for BOTH. The selected manual threshold is gold. AUTO leaves all four marks dim because the runtime chooses the threshold. A thin strip under each other stepped value shows its level from the neutral point, which choice is on, or the colours themselves.
+As built, the screen folds these groups into four tabs: INPUT (offsets, hand, 1 HAND, fire, pull, aim angle, aim assist), VISUAL (approach speed, ms numbers, brightness, colour sets, arena, shell), COMFORT (seated, recentre, motion, floor grid, refresh rate, performance HUD) and AUDIO (volumes, haptics). Each tab holds at most 8 rows. A row is led by its icon with a label of at most two words. PULL shows the left hand above the right. Each bar tracks the trigger, the grip (trigger if grip is inactive), or the deeper of the two for BOTH. The selected manual threshold is gold. AUTO leaves all four marks dim because the runtime chooses the threshold. A thin strip under each other stepped value shows its level from the neutral point, which choice is on, or the colours themselves.
 
 ### Calibration flow
 
@@ -463,6 +463,8 @@ The first output uses the current offsets. NEW AUDIO flags an unfamiliar output 
 ### Tutorial flow
 
 First Light starts with a **SHOOT** target.
+
+SETTINGS > INPUT > 1 HAND defaults songs, TOUR and ENDLESS to the dominant hand and highlights the one-hand lesson when offered. Each player keeps this preference. The modifier and tour controls still allow temporary changes.
 
 Choose **1 HAND** beside TUTORIAL or on the First Light card to practise with the dominant hand. This skips hand colours and twins, keeps all four burst drills at one shot per beat and converts the mixed run like a 1 HAND song. Either tutorial counts as complete. Neither earns medals.
 
