@@ -20,6 +20,7 @@ mod glass_rays;
 mod paddy;
 mod tin;
 mod undertow;
+mod wind;
 
 /// What a voxel is made of. Carried to `scene.vert` as the length of its
 /// normal; 1 is every other mesh's plain colour.
@@ -91,9 +92,13 @@ pub enum Species {
     Squid,
     SeaTurtle,
     Pufferfish,
+    Gull,
+    Kite,
+    Mill,
+    Lighthouse,
 }
 
-pub const SPECIES: usize = 45;
+pub const SPECIES: usize = 49;
 pub const ALL: [Species; SPECIES] = {
     use Species::*;
     [
@@ -106,6 +111,7 @@ pub const ALL: [Species; SPECIES] = {
         Tadpole, Dragonfly, Boatman, Bullfrog,
         Coil, Dynamo, Relay, Breaker,
         Anglerfish, Squid, SeaTurtle, Pufferfish,
+        Gull, Kite, Mill, Lighthouse,
     ]
 };
 
@@ -156,6 +162,10 @@ const BODIES: [&[&str]; SPECIES] = [
     undertow::SQUID,
     undertow::SEA_TURTLE,
     undertow::PUFFERFISH,
+    wind::GULL,
+    wind::KITE,
+    wind::MILL,
+    wind::LIGHTHOUSE,
 ];
 
 /// A moving part: a flat picture whose left column is the joint. A `whole`
@@ -192,7 +202,10 @@ const ARM: usize = 23;
 const BLADE: usize = 24;
 const TENTACLE: usize = 25;
 const FLIPPER: usize = 26;
-const PARTS: [Part; 27] = [
+const GULL_WING: usize = 27;
+const KITE_TAIL: usize = 28;
+const SAIL_CROSS: usize = 29;
+const PARTS: [Part; 30] = [
     Part { rows: &[".tt.", "tttt", "tbtt", "tttt", "ttt.", ".tt.", ".t.."], whole: false },
     Part { rows: &["..b.b", "..bbb", "bbbb.", "...b."], whole: false },
     Part { rows: &["..t", "ttt", "tst", "ttt", "..t"], whole: false },
@@ -220,6 +233,9 @@ const PARTS: [Part; 27] = [
     Part { rows: circuit::BLADE, whole: false },
     Part { rows: undertow::TENTACLE, whole: false },
     Part { rows: undertow::FLIPPER, whole: false },
+    Part { rows: wind::GULL_WING, whole: false },
+    Part { rows: wind::KITE_TAIL, whole: false },
+    Part { rows: wind::SAILS, whole: true },
 ];
 
 pub const ENEMY_MESHES: usize = SPECIES + PARTS.len();
@@ -307,6 +323,12 @@ fn limb(s: Species) -> Option<Limb> {
         Species::Anglerfish | Species::Pufferfish => None,
         Species::Squid => pair(TENTACLE, 1.45, -2.05, -1.25, Move::Jet),
         Species::SeaTurtle => pair(FLIPPER, 1.8, -0.6, -1.25, Move::Glide(0.5)),
+        // Soaring: one slow beat of the wings a bar's half.
+        Species::Gull => pair(GULL_WING, 2.2, 0.0, -1.0, Move::Flap(0.4, 0.5)),
+        // One tail, streaming out to the right from the kite's foot.
+        Species::Kite => Some(Limb { part: KITE_TAIL, at: [0.0, -3.5, -1.25], pair: false, how: Move::Flap(0.25, 0.5) }),
+        Species::Mill => one(SAIL_CROSS, 2.0, -1.25, Move::Wheel(0.125)),
+        Species::Lighthouse => None,
     }
 }
 
@@ -324,7 +346,7 @@ const BIOMES: [[Species; 4]; 13] = {
         [Drone, Watcher, Gearbot, Beetle],
         [Moth, Hopper, Sprout, Beetle],
         [Crab, Owl, Watcher, Drone],
-        [Owl, Sprout, Fish, Hopper],
+        [Gull, Kite, Mill, Lighthouse],
         [Cat, Pigeon, Signal, Tram],
         [Windup, Pony, Drum, Carousel],
     ]

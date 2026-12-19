@@ -915,6 +915,7 @@ fn enemy_gallery(cam: &mut Camera, out: &Path) {
             Species::Tadpole | Species::Dragonfly | Species::Boatman | Species::Bullfrog => pulsefire_game::catalogue::theme("lantern-drift"),
             Species::Coil | Species::Dynamo | Species::Relay | Species::Breaker => pulsefire_game::catalogue::theme("copper-circuit"),
             Species::Anglerfish | Species::Squid | Species::SeaTurtle | Species::Pufferfish => pulsefire_game::catalogue::theme("undertow"),
+            Species::Gull | Species::Kite | Species::Mill | Species::Lighthouse => pulsefire_game::catalogue::theme("second-wind"),
             _ => k as u8,
         };
         enemies::draw(&mut scene, s, &Stance {
@@ -945,6 +946,7 @@ fn enemy_gallery(cam: &mut Camera, out: &Path) {
     let tin = pulsefire::app::view_of(&mono, "tin-carousel");
     let meadow = pulsefire::app::view_of(&mono, "static-bloom");
     let city = pulsefire::app::view_of(&mono, "night-courier");
+    let inlet = pulsefire::app::view_of(&mono, "second-wind");
     let paddy = pulsefire::app::view_of(&mono, "lantern-drift");
     let circuit = pulsefire::app::view_of(&mono, "copper-circuit");
     let undertow = pulsefire::app::view_of(&mono, "undertow");
@@ -954,7 +956,7 @@ fn enemy_gallery(cam: &mut Camera, out: &Path) {
         ("before", 0.85, 0, standard), ("broken", 1.13, 6, standard),
         ("glasswork-mono", 0.85, 0, rays), ("ember-relay-mono", 0.85, 0, forge),
         ("tin-carousel-mono", 0.85, 0, tin), ("static-bloom-mono", 0.85, 0, meadow),
-        ("night-courier-mono", 0.85, 0, city),
+        ("night-courier-mono", 0.85, 0, city), ("second-wind-mono", 0.85, 0, inlet),
         ("lantern-drift-mono", 0.85, 0, paddy), ("lantern-drift-still", 1.0, 0, still),
         ("copper-circuit-mono", 0.85, 0, circuit), ("copper-circuit-closed", 1.0, 0, circuit),
         ("copper-circuit-still", 1.0, 0, pulsefire::game::View { reduce_motion: true, ..circuit }),
@@ -1008,7 +1010,7 @@ fn enemy_gallery(cam: &mut Camera, out: &Path) {
         ("moth-parade", "fight", -4000), ("night-courier", "fight", -4000), ("ember-relay", "fight", -6000),
         ("ember-relay", "dead", 180), ("moth-parade", "dead", 400),
         ("glasswork", "fight", -4000), ("glasswork", "dead", 240),
-        ("tin-carousel", "fight", -4000),
+        ("tin-carousel", "fight", -4000), ("second-wind", "fight", -4000),
         ("static-bloom", "fight", -4000), ("static-bloom", "dead", 180),
         ("lantern-drift", "fight", -4000), ("lantern-drift", "dead", 180),
         ("copper-circuit", "fight", -4000), ("copper-circuit", "dead", 180),

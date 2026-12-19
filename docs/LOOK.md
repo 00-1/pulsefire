@@ -98,6 +98,10 @@ The armoured pufferfish swells every two beats. Its eyes peek over the steel and
 
 Compare `kinds-undertow-mono.png` and `kinds-undertow-still.png` at ring closure in the stereo gallery. Look for the giant behind the targets in `boss-undertow-fight.png` and its burst in `boss-undertow-dead.png`.
 
+## Second Wind
+
+The inlet between the windmill downs has [its own sea air](../crates/quest/src/enemies/wind.rs). A gull faces you with a beak of trim and beats its long wings once every two beats, soaring rather than flapping. A diamond kite has its spars in trim and a tail with a bow that streams out to one side and waves. A little post mill looks out from under its roof, its four sails turning an eighth of a turn a beat behind it. The armoured one is the lighthouse on the point: the eyes sit in the lantern room either side of the burning lamp, above a gallery of trim and the tower, so its plates never cover them. It is also the giant in the last drop. All moving parts sit behind the bodies, so nothing crosses the ring or reaches the hand marks. Reduce Motion holds the wings, tail and sails still. Each one keeps the draw budget of the species it replaced. Check `enemies.png`, `kinds-second-wind-mono.png` and `boss-second-wind-fight.png`.
+
 ## Night Courier
 
 The city at night has [its own street life](../crates/quest/src/enemies/courier.rs). An alley cat sits up in a collar of trim and swishes its tail every two beats. A pigeon beats grey wings on each beat. A traffic signal looks out from under its cap, its lamps lit down the middle. The armoured one is the night tram: eyes behind the windscreen, low headlamps, and a pantograph that snaps up to the wire on each beat and sinks back. On the giant in the last drop it touches every second beat. All moving parts sit behind the bodies, so nothing crosses the ring or reaches the hand marks. Reduce Motion holds the tail and wings still and leaves the pantograph down. Each one keeps the draw budget of the species it replaced. Check `enemies.png`, `kinds-night-courier-mono.png` and `boss-night-courier-fight.png`.
