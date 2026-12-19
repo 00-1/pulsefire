@@ -30,6 +30,7 @@ FORMATS = {
     "eye": "eye resolution {}x{} scale {scale}%",
     "poll": "input: polling every {period_ms} ms (debug.pulsefire.input)",
     "lead": "fire point {:.0}%: {:.1} ms before the runtime's, which is at {:.0}% or less",
+    "refresh_change": "display refresh changed {} -> {} Hz",
     "refresh": "display refresh rate now {hz} Hz",
     "recentred": "recentred: yaw {:.1} deg at ({:.2}, {:.2})",
     "norecentre": "recentre on start: no recentre after {START_RECENTRE_WAIT_SECS} s",
@@ -149,7 +150,7 @@ class Log:
         if "run" in got:
             self.close("restarted")
             words = dict(w.split("=", 1) for w in s.split() if "=" in w)
-            self.run = {**words, **here, "rates": set(), "perf": [], "missed": 0, "frames": 0, "xruns": 0, "over": 0, "callbacks": 0, "end": "log ends", "launch": len(self.launches)}
+            self.run = {**words, **here, "rates": set(), "switches": [], "perf": [], "missed": 0, "frames": 0, "xruns": 0, "over": 0, "callbacks": 0, "end": "log ends", "launch": len(self.launches)}
             self.runs.append(self.run)
             self.live, self.warm = True, WARM_UP
         if "pause" in got:
@@ -162,6 +163,11 @@ class Log:
             if self.run:
                 self.run.update(w.split("=", 1) for w in s.split() if "=" in w)
             self.close("cleared" if got["end"][0] == "1" else "failed")
+        # Display events can capture a round trip between two perf samples.
+        if "refresh_change" in got and self.run and self.live:
+            before, after = got["refresh_change"]
+            if before != after:
+                self.run["switches"].append(f"{before} -> {after} Hz")
         if "frame" in got:
             self.perf(got)
         # Both reports sample the same cumulative AAudio stream counter.
@@ -296,6 +302,10 @@ def checks(log):
 
     seen_rates = set()
     for i, r in enumerate(log.runs, 1):
+        if r["switches"]:
+            changes = ", ".join(r["switches"])
+            add("A4/A5", "LOOK", f"run {i} ({r['song']}): display refresh changed {changes}, excluded from frame and GPU budgets")
+            continue
         if len(r["rates"]) > 1:
             add("A4/A5", "LOOK", f"run {i} ({r['song']}): mixed {rate_label(r)} Hz, excluded from frame and GPU budgets")
             continue
@@ -480,6 +490,31 @@ def self_test():
         results = checks(mixed)
         assert any(v == "LOOK" and "mixed 90/120 Hz" in t for _, v, t in results)
         assert not any(t.startswith(("90 Hz:", "120 Hz:")) for _, _, t in results)
+    for phase in ("menu", "paused", "live"):
+        trial = Log([])
+        start = "run start kind=song song=glasswork diff=normal"
+        if phase != "menu":
+            trial.line(start)
+            trial.line(tick)
+        if phase == "paused":
+            trial.line("run pause")
+        trial.line("display refresh changed 90 -> 120 Hz")
+        trial.line("display refresh changed 120 -> 90 Hz")
+        if phase == "menu":
+            trial.line(start)
+        if phase == "paused":
+            trial.line("run resume")
+        for i in range(WARM_UP + 2):
+            trial.line(tick.replace("3/900", f"3/{990 + i * 90}"))
+        assert trial.run["rates"] == {90}
+        results = checks(trial)
+        changes = [t for k, v, t in results if k == "A4/A5" and v == "LOOK"]
+        budgets = [k for k, _, t in results if t.startswith("90 Hz:")]
+        if phase == "live":
+            assert len(changes) == 1 and "90 -> 120 Hz, 120 -> 90 Hz" in changes[0]
+            assert not budgets
+        else:
+            assert not changes and budgets == ["A4", "A5"]
     trials = Log([])
     for count, misses in [(2, 1), (11, 2), (31, 0)]:
         trials.line("run start kind=song song=glasswork diff=normal")
