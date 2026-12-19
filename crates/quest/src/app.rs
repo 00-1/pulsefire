@@ -1564,7 +1564,7 @@ impl App {
             }
         }
         if !planned {
-            self.hits.clear(bodies.as_ref().map(|b| b.bodies()));
+            self.hits.clear(bodies.as_ref().map(|b| b.bodies()), &mut self.cues);
         }
         if save_profile {
             self.save_profile(host);

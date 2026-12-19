@@ -817,6 +817,12 @@ impl Mixer {
     /// if it was dropped.
     fn start_sfx(&mut self, c: SfxCmd) -> Option<usize> {
         let slot = self.sfx_slot(c.sfx)?;
+        self.start_sfx_in(slot, c);
+        Some(slot)
+    }
+
+    /// The same in a voice from [`Self::sfx_slot`].
+    fn start_sfx_in(&mut self, slot: usize, c: SfxCmd) {
         self.serial += 1;
         let var = (c.variant.wrapping_mul(2_654_435_761) >> 8) as f32 / (1u32 << 24) as f32;
         let freq = match c.sfx {
@@ -858,7 +864,6 @@ impl Mixer {
                 v.duck(DUCK_GAIN);
             }
         }
-        Some(slot)
     }
 
     /// Opens the layers `heat` has reached, and starts the fade of those it
@@ -1083,18 +1088,21 @@ impl Mixer {
             if let Some((frame, i)) = body.filter(|b| warning.is_none_or(|w| b.0 < w.frame)) {
                 done = at(frame);
                 finish_to(self, done);
-                if muted(self, frame) {
+                // The slot's last note may still ring. It is on its own now.
+                for v in self.sfx.iter_mut().filter(|v| v.body == Some(i as u8)) {
+                    v.body = None;
+                }
+                let voice = if muted(self, frame) || !controls.bodies.wants_voice(i) { None } else { self.sfx_slot(Sfx::HitPerfect) };
+                let Some(voice) = voice else {
                     controls.bodies.skip(i);
-                } else if let Some(c) = controls.bodies.start(i) {
-                    if let Some(voice) = self.start_sfx(c) {
-                        // The slot's last note may still ring. It is on its own now.
-                        for v in self.sfx.iter_mut().filter(|v| v.body == Some(i as u8)) {
-                            v.body = None;
-                        }
-                        self.sfx[voice].body = Some(i as u8);
-                    } else {
-                        controls.bodies.unheard(i);
-                    }
+                    continue;
+                };
+                if let Some(c) = controls.bodies.start(i) {
+                    self.start_sfx_in(voice, c);
+                    self.sfx[voice].body = Some(i as u8);
+                } else {
+                    // Given up this very moment. The voice was made free for it.
+                    self.sfx[voice].active = false;
                 }
                 continue;
             }
