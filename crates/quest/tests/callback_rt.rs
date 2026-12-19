@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use pulsefire::songbank::Prepared;
 use pulsefire::transport::{Deck, Request, Transport};
 use pulsefire_audio::mixer::FrameEvent;
-use pulsefire_audio::song::{click_track, CATALOGUE};
+use pulsefire_audio::song::{click_track, find, CATALOGUE};
 use pulsefire_audio::synth::Sfx;
 use pulsefire_core::knobs::{self, Knob};
 use pulsefire_audio::{Mixer, SfxCmd, SfxQueue};
@@ -100,7 +100,7 @@ fn sfx_flood(q: &SfxQueue, n: u32) {
 fn callback_never_allocates_or_frees() {
     let a = Arc::new(Prepared::build(CATALOGUE[1], RATE));
     let b = Arc::new(Prepared::build(CATALOGUE[2], RATE));
-    let own = ["night-courier", "tin-carousel"].map(|id| Prepared::build(CATALOGUE.iter().find(|s| s.id == id).unwrap(), RATE));
+    let own = ["night-courier", "tin-carousel"].map(|id| Prepared::build(find(id).unwrap(), RATE));
     let queue = Arc::new(SfxQueue::new());
     let transport = Arc::new(Transport::default());
     let mixer = Mixer::new(RATE, queue.clone());
