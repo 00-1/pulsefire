@@ -3,7 +3,10 @@
 
 use super::{Note, BAR};
 
-pub(super) fn spread(notes: &[Note], pairs: &[usize], candidates: &mut Vec<usize>, limit: usize) {
+pub(super) fn spread(notes: &[Note], pairs: &[usize], openings: &[usize], candidates: &mut Vec<usize>, limit: usize) {
+    // The drops' opening twins are part of it and keep their distance.
+    candidates.retain(|&i| openings.iter().all(|&o| notes[o].tick.abs_diff(notes[i].tick) >= 4 * BAR));
+    let limit = limit.saturating_sub(openings.len());
     if candidates.len() <= limit {
         return;
     }
@@ -18,6 +21,7 @@ pub(super) fn spread(notes: &[Note], pairs: &[usize], candidates: &mut Vec<usize
             .max_by_key(|&(_, &j)| {
                 let gap = chosen
                     .iter()
+                    .chain(openings)
                     .map(|&k| notes[k].tick.abs_diff(notes[j].tick))
                     .min()
                     .unwrap();
