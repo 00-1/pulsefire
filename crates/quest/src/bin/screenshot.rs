@@ -511,6 +511,125 @@ impl Peak {
     }
 }
 
+/// Clip a triangle before dividing by w, including beams crossing the near
+/// plane. Reverse Z has no far plane. Each plane adds at most one corner.
+fn screen_area(tri: [[f32; 4]; 3]) -> f32 {
+    let mut poly = [[0.0; 4]; 8];
+    poly[..3].copy_from_slice(&tri);
+    let mut n = 3;
+    for plane in 0..5 {
+        let distance = |[x, y, z, w]: [f32; 4]| match plane {
+            0 => w - z,
+            1 => w + x,
+            2 => w - x,
+            3 => w + y,
+            _ => w - y,
+        };
+        let mut prev = poly[n - 1];
+        let mut a = distance(prev);
+        if a >= 0.0 && poly[..n - 1].iter().all(|&p| distance(p) >= 0.0) {
+            continue;
+        }
+        let input = poly;
+        let count = n;
+        n = 0;
+        for &p in &input[..count] {
+            let b = distance(p);
+            if (a < 0.0) != (b < 0.0) {
+                let t = a / (a - b);
+                poly[n] = std::array::from_fn(|i| prev[i] + t * (p[i] - prev[i]));
+                n += 1;
+            }
+            if b >= 0.0 {
+                poly[n] = p;
+                n += 1;
+            }
+            prev = p;
+            a = b;
+        }
+        if n < 3 {
+            return 0.0;
+        }
+    }
+    let project = |[x, y, _, w]: [f32; 4]| [x / w, y / w];
+    let mut prev = project(poly[n - 1]);
+    let mut twice_area = 0.0;
+    for &p in &poly[..n] {
+        let next = project(p);
+        twice_area += prev[0] * next[1] - prev[1] * next[0];
+        prev = next;
+    }
+    twice_area.abs() / 8.0 // NDC screen is 2 by 2
+}
+
+/// Mirror glow.vert on the actual mesh triangles. Count overlapping layers
+/// separately. Depth rejection and rasterisation granularity remain GPU work.
+fn glow_pixels(scene: &Scene, meshes: &pulsefire::mesh::MeshSet, views: &[math::Mat4; 2]) -> usize {
+    let mut area = 0.0_f64;
+    for (m, list) in scene.lists.iter().enumerate().filter(|(m, _)| pulsefire::mesh::is_glow(*m)) {
+        let (first, count) = meshes.ranges[m];
+        let vertices = &meshes.vertices[first as usize..(first + count) as usize];
+        for inst in list {
+            for tri in vertices.chunks_exact(3) {
+                let world = [0, 1, 2].map(|j: usize| {
+                    let scaled = std::array::from_fn(|i| tri[j].pos[i] * inst.scale[i]);
+                    let rotated = math::quat_rotate(inst.rot, scaled);
+                    std::array::from_fn(|i| rotated[i] + inst.pos[i])
+                });
+                for view in views {
+                    area += f64::from(screen_area(world.map(|p| math::transform(view, p))));
+                }
+            }
+        }
+    }
+    (area * f64::from(EYE * EYE) / 2.0).round() as usize
+}
+
+fn capture_indices(steps: [i64; 3]) -> [usize; 3] {
+    steps.map(|step| steps.iter().position(|&s| s == step).unwrap())
+}
+
+#[test]
+fn coincident_peaks_reuse_the_first_capture() {
+    assert_eq!(capture_indices([7, 7, 7]), [0, 0, 0]);
+    assert_eq!(capture_indices([7, 8, 8]), [0, 1, 1]);
+    assert_eq!(capture_indices([7, 8, 7]), [0, 1, 0]);
+    assert_eq!(capture_indices([7, 7, 9]), [0, 0, 2]);
+    assert_eq!(capture_indices([7, 8, 9]), [0, 1, 2]);
+}
+
+#[test]
+fn clips_to_viewport_and_near_plane_before_projection() {
+    let a = [-1., -1., 0.5, 1.];
+    let b = [1., -1., 0.5, 1.];
+    assert_eq!(screen_area([a, b, [-1., 1., 0.5, 1.]]), 0.5);
+    assert_eq!(screen_area([a, b, [-1., 3., 0.5, 1.]]), 0.75);
+    assert_eq!(screen_area([a, b, [0., 0., 0.5, 0.]]), 0.0);
+    assert_eq!(screen_area([a, b, [0., 0.5, 0.5, 0.]]), 0.25);
+}
+
+#[test]
+fn glow_area_tracks_distance_overlap_and_visibility() {
+    use pulsefire::mesh::{MeshId, MeshSet};
+    let meshes = MeshSet::build();
+    let mut scene = Scene::default();
+    let pixels = |scene: &Scene| glow_pixels(scene, &meshes, &eyes());
+    let add = |scene: &mut Scene, mesh, x, z| {
+        scene.push(mesh, [x, HEAD[1], z], [0.1; 3], math::QUAT_ID, [1.0; 4]);
+    };
+    add(&mut scene, MeshId::Cube, 0., -1.);
+    add(&mut scene, MeshId::Glow, 10., -1.);
+    add(&mut scene, MeshId::Glow, 0., 1.);
+    assert_eq!(pixels(&scene), 0);
+    add(&mut scene, MeshId::Glow, 0., -2.);
+    let far = pixels(&scene);
+    assert!(far > 0);
+    add(&mut scene, MeshId::Glow, 0., -1.);
+    assert!(pixels(&scene).abs_diff(5 * far) <= 3);
+    add(&mut scene, MeshId::Shock, 0., -1.);
+    assert!(pixels(&scene) > 5 * far + 3);
+}
+
 /// Scan whole Expert runs so drops, stacked hit effects and the finale all
 /// compete. Only send the high-water marks to the software GPU.
 fn expert_peaks(cam: &mut Camera, out: &Path) {
@@ -518,6 +637,7 @@ fn expert_peaks(cam: &mut Camera, out: &Path) {
     use pulsefire_core::score::Grade;
     use pulsefire_game::profile::Record;
 
+    let views = eyes();
     let meshes = pulsefire::mesh::MeshSet::build();
     let mut profile = Profile { tutorial_done: true, calibrated: true, ..Profile::default() };
     let songs = pulsefire_game::catalogue::songs();
@@ -545,6 +665,7 @@ fn expert_peaks(cam: &mut Camera, out: &Path) {
         d.press(Act::Start);
         let mut instances = Peak::default();
         let mut vertices = Peak::default();
+        let mut glow = Peak::default();
         for step in 0..90 * 400 {
             d.bot_step();
             if d.screen() == Screen::Results {
@@ -559,6 +680,7 @@ fn expert_peaks(cam: &mut Camera, out: &Path) {
             // Use the display step for deduplication even if audio stood still.
             instances.observe(n, step, &d.scene);
             vertices.observe(v, step, &d.scene);
+            glow.observe(glow_pixels(&d.scene, &meshes, &views), step, &d.scene);
         }
         assert_eq!(d.screen(), Screen::Results, "{id}");
         // Failure also reaches Results, skipping later drops and the finale.
@@ -569,10 +691,26 @@ fn expert_peaks(cam: &mut Camera, out: &Path) {
         assert!(instances.value > 0 && vertices.value > 0);
         println!("Expert {id}: {}/{} instances at step {}, {} vertices at step {}",
             instances.value, MAX_INSTANCES, instances.frame, vertices.value, vertices.frame);
-        let drawn = cam.capture(&instances.scene, &out.join(format!("peak-{id}.png")));
-        assert_eq!(drawn, instances.value);
-        if vertices.frame != instances.frame {
-            cam.capture(&vertices.scene, &out.join(format!("vertices-{id}.png")));
+        assert!(glow.value > 0);
+        let peaks = [&instances, &vertices, &glow];
+        let indices = capture_indices(peaks.map(|p| p.frame));
+        let mut screens = [0.0; 3];
+        let start = cam.work.len();
+        for (i, prefix) in ["peak", "vertices", "glow"].iter().enumerate() {
+            if indices[i] == i {
+                let scene = &peaks[i].scene;
+                let drawn = cam.capture(scene, &out.join(format!("{prefix}-{id}.png")));
+                assert_eq!(drawn, scene.len());
+                if let Some((_, work)) = cam.work[start..].last() {
+                    screens[i] = work.screens;
+                }
+            } else {
+                screens[i] = screens[indices[i]];
+            }
+        }
+        if cam.work.len() > start {
+            println!("Expert {id}: {} projected glow pixels at step {}, Vulkan screens shaded (instances / vertices / glow) {:.3} / {:.3} / {:.3}",
+                glow.value, glow.frame, screens[0], screens[1], screens[2]);
         }
     }
 }
