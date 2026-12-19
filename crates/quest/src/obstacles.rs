@@ -58,13 +58,13 @@ fn arrow(scene: &mut Scene, centre: [f32; 3], [dx, dy]: [f32; 2], distance: f32,
 /// Every obstacle in view at `frame`, relative to the start of the run.
 /// `live` falls from 1 to 0 on failure. `kick` is the musical pulse.
 pub fn scene(scene: &mut Scene, view: &View, list: &[Obstacle], frame: i64, rate: u32, arena: &Arena, live: f32, kick: f32) {
-    let head = [arena.head.x, arena.head.y, arena.head.z];
     scene_from(scene, view, list, 0, frame, rate, arena, live, kick);
 }
 
 // Keep the original index for the block pattern. In DODGE a second
 // obstacle can already be visible when the first one is settled.
 pub(crate) fn scene_from(scene: &mut Scene, view: &View, list: &[Obstacle], first: usize, frame: i64, rate: u32, arena: &Arena, live: f32, kick: f32) {
+    let head = [arena.head.x, arena.head.y, arena.head.z];
     for (i, o) in list.iter().enumerate().skip(first) {
         let d = o.distance(frame, rate);
         if d < FADE_M.1 || live <= 0.0 {
