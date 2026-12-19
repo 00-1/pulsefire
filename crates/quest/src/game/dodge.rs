@@ -70,6 +70,26 @@ impl Play {
         }
     }
 
+    /// A slug shot down: the live tracker lets go of it too, and it bursts.
+    pub(super) fn slug_shot(&mut self, o: &Outcome, t: f64, cues: &mut Vec<Cue>) {
+        if self.dodge.current().is_some_and(|w| w.frame == o.target_frame) {
+            self.dodge.close();
+            self.clearance = Default::default();
+        }
+        let hand = o.hand.unwrap_or(Hand::Right);
+        for tr in self.tracers.iter_mut().filter(|tr| tr.hit.is_none() && tr.hand == hand && t - tr.t0 < TRACER_SECS) {
+            tr.hit = Some(t);
+        }
+        // Unpitched: it is on no beat, so it must not sound like a note.
+        cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::MineHit, pan: self.listener.pan(o.pos), gain: 0.3, variant: o.frame as u32 }));
+        cues.push(Cue::Haptic { hand: hand as usize, amplitude: 0.5, ms: 18 });
+        let pos = a(o.pos);
+        self.push_fx(Fx { kind: FxKind::Shock { radius: 0.7, secs: 0.18 }, pos, t0: t, colour: [0.4, 0.2, 0.16] });
+        if !self.view.reduce_motion {
+            obstacles::slug::burst(pos, self.judge.arena.head, o.frame as u32, &mut self.particles, MAX_PARTICLES, t);
+        }
+    }
+
     fn dodge_feedback(&mut self, o: Obstacle, hit: bool, t: f64, cues: &mut Vec<Cue>) {
         if self.fail_t.is_some() {
             return;

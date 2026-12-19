@@ -621,7 +621,7 @@ pub struct Play {
     rest: rest::Rest,
     outcomes: Vec<Outcome>,
     tracers: Vec<Tracer>,
-    particles: Vec<Voxel>,
+    pub(crate) particles: Vec<Voxel>,
     /// Display-clock seconds of the latest judged hit per hand (blaster glow).
     last_hit: [f64; 2],
     // Last graded impact per controller, in song frames.
@@ -1113,7 +1113,7 @@ impl Play {
         let mut played = start;
         for i in start..self.outcomes.len() {
             let o = self.outcomes[i];
-            let press = (o.hand.is_some() && matches!(o.part, Part::Note | Part::TwinHalf | Part::Pip(_))).then(|| {
+            let press = (o.hand.is_some() && matches!(o.part, Part::Note | Part::TwinHalf | Part::Pip(_) | Part::Obstacle)).then(|| {
                 let press = presses.next().expect("one press per shot outcome");
                 debug_assert_eq!((press.frame, Some(press.hand)), (o.frame, o.hand));
                 press
@@ -1127,7 +1127,9 @@ impl Play {
             // In WATCH, the viewer's clock cannot tell when all of the
             // recorded head samples have arrived. Use the judged outcome.
             // Live play normally answered this crossing at display time.
-            if o.part == Part::Obstacle {
+            if o.part == Part::Obstacle && o.hand.is_some() {
+                self.slug_shot(&o, t, cues);
+            } else if o.part == Part::Obstacle {
                 self.judged_dodge(&o, t, cues);
             }
             let (combo, mult, points) = (self.score.combo, self.score.multiplier(), self.score.score);
@@ -1401,7 +1403,7 @@ impl Play {
                 self.drop_rest(o, t);
                 return;
             }
-            // Already answered by head_input or judged_dodge.
+            // Already answered by head_input, judged_dodge or slug_shot.
             (Part::Obstacle, _) => return,
             _ => {}
         }
@@ -1903,6 +1905,8 @@ impl Play {
             self.hold_scene(frame, spin_time, live, grades, scene);
         }
         obstacles::scene_from(scene, &self.view, self.judge.obstacles().list(), self.first_pending(), frame, self.rate, &self.dodge_arena(), self.rest.head(), live, pulse.kick);
+        let from = self.first_pending();
+        obstacles::slug::scene(scene, &self.judge.obstacles().list()[from..], frame, self.rate, self.judge.arena.head, self.rest.offset(), live, self.view.reduce_motion);
 
         for tr in &self.tracers {
             let age = ((t - tr.t0) / TRACER_SECS) as f32;

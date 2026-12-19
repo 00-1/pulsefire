@@ -28,7 +28,9 @@ fn chart(col: u8, row: f32, obstacles: &[(u64, Kind)]) -> Chart {
 }
 
 fn played(c: &Chart, level: Level, seated: bool) -> Vec<Obstacle> {
-    Judge::new(c, RATE, Arena { obstacles: level, seated, ..Arena::default() }).obstacles().list().to_vec()
+    let mut list = Judge::new(c, RATE, Arena { obstacles: level, seated, ..Arena::default() }).obstacles().list().to_vec();
+    list.retain(|o| !o.is_slug()); // those come between a chart's own
+    list
 }
 
 fn frame(tick: u64) -> i64 {
@@ -38,7 +40,8 @@ fn frame(tick: u64) -> i64 {
 
 /// Plays every obstacle with the head at `at(obstacle)`, 90 times a second.
 fn run(c: &Chart, at: impl Fn(&Obstacle) -> Vec3) -> (Vec<Outcome>, Vec<Input>, Arena) {
-    let a = Arena { obstacles: Level::Full, ..Arena::default() };
+    // Rules 33: the last without slugs.
+    let a = Arena { obstacles: Level::Full, rules: 33, ..Arena::default() };
     let mut j = Judge::new(c, RATE, a);
     let mut inputs = Vec::new();
     for o in j.obstacles().list() {

@@ -77,6 +77,8 @@ pub enum ObstacleCue {
     Left,
     Right,
     Duck,
+    /// A slug is fired at the player.
+    Slug,
 }
 
 /// Gameplay / UI feedback one-shots.
@@ -210,6 +212,7 @@ impl Sfx {
             Sfx::UiMove | Sfx::Metronome => 0.06,
             Sfx::UiSelect => SFX_TAIL_SECS,
             Sfx::HoldTick => 0.05,
+            Sfx::Obstacle(ObstacleCue::Slug) => SFX_TAIL_SECS,
             Sfx::Obstacle(_) => 0.09,
         }
     }
@@ -924,6 +927,15 @@ impl Voice {
                 let swell = (x / 0.75).min(1.0).powi(2) * ((1.0 - x) / 0.2).min(1.0);
                 dark * flutter * swell * v * 0.8
             }
+            Patch::Sfx(Sfx::Obstacle(ObstacleCue::Slug)) => {
+                // A hollow bark that falls an octave and a half: lower and
+                // longer than the arrows' chirps, and no note of the music.
+                let x = (t / self.len).min(1.0);
+                let p = adv(&mut self.ph[0], 170.0 + 330.0 * (-7.0 * x).exp(), dt);
+                let wobble = sine(adv(&mut self.ph[1], 31.0, dt));
+                let body = sine(p + 0.35 * sine(2.0 * p) * (1.0 - x));
+                body * (1.0 + 0.3 * wobble) * (t / 0.004).min(1.0) * (1.0 - x).powi(2) * v * 0.34
+            }
             Patch::Sfx(Sfx::Obstacle(cue)) => {
                 // Pitch and pulse count survive mono. Scale the whole gesture
                 // to the tail cap so even the fastest song gets both pulses.
@@ -931,7 +943,7 @@ impl Voice {
                 let (hz, phase) = match cue {
                     ObstacleCue::Left => (520.0 + 180.0 * x, x),
                     ObstacleCue::Right => (1040.0 + 360.0 * x, (2.0 * x).fract()),
-                    ObstacleCue::Duck => (1480.0 - 1040.0 * x, x),
+                    ObstacleCue::Duck | ObstacleCue::Slug => (1480.0 - 1040.0 * x, x),
                 };
                 let envelope = 4.0 * phase * (1.0 - phase);
                 let p = adv(&mut self.ph[0], hz, dt);
@@ -1087,6 +1099,7 @@ mod tests {
         Patch::Sfx(Sfx::Obstacle(ObstacleCue::Left)),
         Patch::Sfx(Sfx::Obstacle(ObstacleCue::Right)),
         Patch::Sfx(Sfx::Obstacle(ObstacleCue::Duck)),
+        Patch::Sfx(Sfx::Obstacle(ObstacleCue::Slug)),
         Patch::Sfx(Sfx::Whoosh),
         Patch::Sfx(Sfx::BossRise),
         Patch::Sfx(Sfx::Reward(Reward::Stars)),

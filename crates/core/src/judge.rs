@@ -124,11 +124,15 @@ pub const PIP_RADIUS_SCALE_EASY: f32 = 0.9;
 ///   Recorded song frames still judge as in rules 31.
 /// * 33: a shot through the middle of a target pays extra. Older runs
 ///   replay without it.
-pub const RULES: u16 = 33;
+/// * 34: slugs to shoot or dodge between obstacles (`obstacle::slug`).
+///   Older runs meet only their walls and beams.
+pub const RULES: u16 = 34;
 /// Oldest rules that pay for a bullseye.
 const BULLSEYE_RULES: u16 = 33;
 /// A ray this close to a target's centre is a bullseye, in hit radii.
 pub const BULLSEYE: f32 = 0.4;
+/// Oldest rules with slugs.
+pub(crate) const SLUG_RULES: u16 = 34;
 pub(crate) const DODGE_SYNC_RULES: u16 = 18;
 /// Newest rules a v1-v4 replay (no rules field) can have been recorded
 /// under: those formats predate rules 3.
@@ -239,7 +243,8 @@ pub enum Part {
     Tick(u16),
     /// A hold broke (released early or left the tube). Judgement is Miss.
     Break,
-    /// A wall or beam (`obstacle`): MineHit = hit, MinePassed = passed.
+    /// A wall, beam or slug (`obstacle`): MineHit = hit, MinePassed =
+    /// passed. A slug that was shot down names the hand.
     Obstacle,
 }
 
@@ -1037,6 +1042,14 @@ impl Judge {
                 },
             }
             return;
+        }
+        // Only a shot that met no target can bring down a slug. While the
+        // display is late, its answer belongs to the head samples.
+        if !self.waiting_for_head {
+            if let Some((o, pos)) = self.obstacles.shoot(s.frame, s.ray, self.arena.head, self.assist_scale(), self.rate) {
+                out.push(Outcome { note_id: None, judgement: Judgement::MinePassed, error: 0, hand: Some(s.hand), frame: s.frame, target_frame: o.frame, pos, part: Part::Obstacle, bullseye: false });
+                return;
+            }
         }
         if let Some((_, i)) = mine {
             let t = self.targets[i];

@@ -7,9 +7,9 @@
 
 use pulsefire_audio::song::{Song, CATALOGUE};
 use pulsefire_core::autoplay;
-use pulsefire_core::chart::{Chart, Difficulty};
-use pulsefire_core::geom::Vec3;
-use pulsefire_core::judge::{Arena, Form, Input, Judge, Judgement, Outcome, Part};
+use pulsefire_core::chart::{Chart, Difficulty, Hand, NoteKind};
+use pulsefire_core::geom::{v3, Ray, Vec3};
+use pulsefire_core::judge::{Arena, Form, Input, InputKind, Judge, Judgement, Outcome, Part};
 use pulsefire_core::obstacle::{spacing_beats, Kind, Level, Obstacle, EDGE_M, LEAN_SEATED_M};
 use pulsefire_core::tempo::PPQ;
 
@@ -99,7 +99,8 @@ fn every_chart_gets_obstacles_on_the_beat_and_spaced_out() {
             let mut count = [0; 2];
             for (k, level) in [Level::Low, Level::Full].into_iter().enumerate() {
                 let j = Judge::new(&c, RATE, Arena { obstacles: level, seated, ..Arena::default() });
-                let list = j.obstacles().list();
+                let mut list = j.obstacles().list().to_vec();
+                list.retain(|o| !o.is_slug());
                 count[k] = list.len();
                 // Ticks of each beat, to find them again from their frames.
                 let ticks: Vec<u64> = list
@@ -154,7 +155,8 @@ fn short_early_or_wrong_way_dodges_hit_every_obstacle() {
             let cases: [(&str, Path, f32, f32); 3] = [("two centimetres short", lean, -0.02, 1.0), ("back too soon", back_too_soon, 0.06, 1.0), ("the wrong way", lean, 0.06, -1.0)];
             for (what, path, spare, sign) in cases {
                 let out = play(&mut Judge::new(&c, RATE, arena), heads(&j, path, |o| o.clear + spare, sign));
-                assert_eq!(dodges(&out), vec![Judgement::MineHit; n], "{name} seated {seated}: {what}");
+                let want: Vec<_> = j.obstacles().list().iter().map(|o| if o.is_slug() && sign < 0.0 { Judgement::MinePassed } else { Judgement::MineHit }).collect();
+                assert_eq!((dodges(&out), want.len()), (want, n), "{name} seated {seated}: {what}");
             }
             // Standing still, head tracked.
             let still = play(&mut Judge::new(&c, RATE, arena), heads(&j, lean, |_| 0.0, 1.0));
@@ -169,10 +171,10 @@ fn a_seated_lean_is_not_enough_standing() {
     let c = Song::generate(*spec).chart(Difficulty::Hard);
     let standing = Arena { obstacles: Level::Full, ..Arena::default() };
     let j = Judge::new(&c, RATE, standing);
-    let walls = j.obstacles().list().iter().filter(|o| o.kind != Kind::Beam).count();
+    let walls = j.obstacles().list().iter().filter(|o| o.kind != Kind::Beam && !o.is_slug()).count();
     assert!(walls > 0);
     let out = play(&mut Judge::new(&c, RATE, standing), heads(&j, lean, |_| LEAN_SEATED_M + 0.03, 1.0));
-    let hit = j.obstacles().list().iter().zip(dodges(&out)).filter(|(o, d)| o.kind != Kind::Beam && *d == Judgement::MineHit).count();
+    let hit = j.obstacles().list().iter().zip(dodges(&out)).filter(|(o, d)| o.kind != Kind::Beam && !o.is_slug() && *d == Judgement::MineHit).count();
     assert_eq!(hit, walls, "{}", spec.id);
 }
 
@@ -191,6 +193,7 @@ fn in_sight(o: &Obstacle, to: Vec3, ahead: f32) -> bool {
         Kind::WallLeft => x - size >= edge,
         Kind::WallRight => x + size <= -edge,
         Kind::Beam => y + size <= -edge,
+        Kind::Slug { .. } => unreachable!("`slugs_keep_clear_of_targets`"),
     }
 }
 
@@ -207,7 +210,7 @@ fn targets_shards_and_hold_cursors_stay_in_sight_where_they_really_are() {
         for seated in [false, true] {
             let j = Judge::new(&c, RATE, Arena { obstacles: Level::Full, seated, ..Arena::default() });
             let head = j.arena.head;
-            for o in j.obstacles().list() {
+            for o in j.obstacles().list().iter().filter(|o| !o.is_slug()) {
                 let early = o.frame - ms(550);
                 let check = |what: &str, frames: std::ops::RangeInclusive<i64>, at: &dyn Fn(i64) -> Vec3| {
                     for f in frames.step_by(ms(5) as usize) {
@@ -236,4 +239,54 @@ fn the_lean_paths_are_what_they_say() {
     assert_eq!((lean(1.2), lean(0.25), lean(-0.1), lean(-0.5)), (0.0, 1.0, 1.0, 0.0));
     assert!(back_too_soon(0.4) == 1.0 && back_too_soon(0.1) == 0.0 && back_too_soon(0.0) == 0.0);
     assert!(last_moment(0.1) < 1.0 && last_moment(0.03) == 1.0 && last_moment(-0.02) == 1.0);
+}
+
+/// Slugs come on every difficulty but Easy, between walls, away from every
+/// target in view, and one shot in a quiet moment of the flight brings each
+/// down without costing a note or a combo.
+#[test]
+fn slugs_keep_clear_of_targets_and_one_spare_shot_stops_each() {
+    let ms = |m: i64| m * i64::from(RATE) / 1000;
+    for (name, c) in charts() {
+        for (level, seated) in [(Level::Low, false), (Level::Full, false), (Level::Full, true)] {
+            let arena = Arena { obstacles: level, seated, ..Arena::default() };
+            let j = Judge::new(&c, RATE, arena);
+            let list = j.obstacles().list();
+            let slugs: Vec<&Obstacle> = list.iter().filter(|o| o.is_slug()).collect();
+            println!("{name} {level:?} seated {seated}: {} slugs of {}", slugs.len(), list.len());
+            if c.difficulty == Difficulty::Easy {
+                assert!(slugs.is_empty(), "{name}");
+                continue;
+            }
+            assert!(!slugs.is_empty(), "{name} {level:?} seated {seated}: none");
+            assert!(!list.windows(2).any(|w| w[0].is_slug() && w[1].is_slug()), "{name}: two in a row");
+            let mut inputs = autoplay::inputs(&j);
+            for o in &slugs {
+                let i = list.iter().position(|w| w == *o).unwrap();
+                let fired = o.fired(RATE);
+                assert!(fired > list[i - 1].frame, "{name}: fired before the last one has passed");
+                assert!(o.frame - fired >= ms(1390), "{name}: too fast to answer");
+                for t in j.targets().iter().filter(|t| t.frame >= fired && t.frame <= o.frame + ms(300)) {
+                    let at = o.slug_at(o.frame - ms(100), RATE).unwrap().norm();
+                    let apart = at.dot(t.bearing).clamp(-1.0, 1.0).acos().to_degrees();
+                    assert!(apart > 8.9, "{name}: {apart} degrees from target {}", t.id);
+                }
+                // A hand that holds nothing, at a moment with no target due.
+                let shot = (fired + ms(250)..o.frame - ms(150)).step_by(ms(10) as usize).find_map(|f| {
+                    let due = j.targets().iter().any(|t| t.kind != NoteKind::Mine && (t.frame - f).abs() < ms(195));
+                    let free = |h: Hand| !inputs.iter().any(|e| e.hand == h && e.kind == InputKind::Aim && (e.frame - f).abs() < ms(200));
+                    (!due).then(|| [Hand::Right, Hand::Left].into_iter().find(|&h| free(h)).map(|h| (f, h))).flatten()
+                });
+                let (frame, hand) = shot.unwrap_or_else(|| panic!("{name} {level:?} seated {seated}: no spare shot at {}", o.frame));
+                // From the hip, not from the head.
+                let origin = arena.head + v3(if hand == Hand::Left { -0.2 } else { 0.2 }, -0.4, -0.3);
+                let dir = arena.head + o.slug_at(frame, RATE).unwrap() - origin;
+                inputs.push(Input { frame, hand, kind: InputKind::Press, ray: Ray { origin, dir } });
+            }
+            let out = play(&mut Judge::new(&c, RATE, arena), inputs);
+            let shot = out.iter().filter(|o| o.part == Part::Obstacle && o.hand.is_some()).count();
+            assert_eq!(shot, slugs.len(), "{name} {level:?} seated {seated}");
+            assert!(!out.iter().any(|o| matches!(o.judgement, Judgement::Miss | Judgement::Stray | Judgement::MineHit)), "{name} {level:?} seated {seated}");
+        }
+    }
 }
