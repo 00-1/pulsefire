@@ -433,6 +433,8 @@ pub struct Daily {
     pub day: u32,
     pub song: String,
     pub modifier: Modifier,
+    /// Preserve a newer build's pick without offering it as an ordinary clear.
+    pub unknown_modifier: Option<u8>,
     pub done: bool,
     /// Days completed in a row (`day` included once `done`).
     pub streak: u32,
@@ -769,7 +771,7 @@ impl Profile {
             let _ = writeln!(s, "tour {} {} {} {} {}", t.songs, t.difficulty.name(), t.cleared, t.score, u8::from(t.assist));
         }
         if let Some(d) = &self.daily {
-            let _ = writeln!(s, "daily {} {} {} {} {} {}", d.day, d.song, d.modifier.medal_bit(), u8::from(d.done), d.streak, d.best);
+            let _ = writeln!(s, "daily {} {} {} {} {} {}", d.day, d.song, d.unknown_modifier.unwrap_or_else(|| d.modifier.medal_bit()), u8::from(d.done), d.streak, d.best);
         }
         for id in &self.drawn {
             let _ = writeln!(s, "drawn {id}");
@@ -925,10 +927,12 @@ impl Profile {
                     let streak: u32 = streak.parse().map_err(|_| err())?;
                     let best = rest.first().map_or(Ok(streak), |b| b.parse()).map_err(|_| err())?;
                     let bit: u8 = modifier.parse().map_err(|_| err())?;
+                    let known = Modifier::ALL.into_iter().find(|m| m.medal_bit() == bit);
                     p.daily = Some(Daily {
                         day: day.parse().map_err(|_| err())?,
                         song: (*song).to_string(),
-                        modifier: Modifier::ALL.into_iter().find(|m| m.medal_bit() == bit).unwrap_or_default(),
+                        modifier: known.unwrap_or_default(),
+                        unknown_modifier: known.is_none().then_some(bit),
                         done: *done == "1",
                         streak,
                         best: streak.max(best),
@@ -1159,7 +1163,7 @@ mod tests {
     fn daily_round_trips() {
         let mut p = Profile::default();
         for modifier in Modifier::ALL {
-            p.daily = Some(Daily { day: 20_805, song: "glasswork".into(), modifier, done: modifier == Modifier::Fade, streak: 7, best: 9 });
+            p.daily = Some(Daily { day: 20_805, song: "glasswork".into(), modifier, unknown_modifier: None, done: modifier == Modifier::Fade, streak: 7, best: 9 });
             assert_eq!(Profile::parse(&p.to_text()).unwrap(), p);
         }
         // Written before the best streak was stored.

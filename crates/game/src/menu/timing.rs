@@ -75,6 +75,7 @@ mod tests {
             day: 1,
             song: id.into(),
             modifier: Modifier::Mirror,
+            unknown_modifier: None,
             done: false,
             streak: 0,
             best: 0,
