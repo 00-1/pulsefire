@@ -99,6 +99,9 @@ impl FrontEnd {
         } else {
             open.retain(|s| !drawn.contains(s.id));
         }
+        // A retired offer must not regain its extension fields when the
+        // same song joins a later rotation in this session.
+        self.profile.tails.retain(|key, _| key.strip_prefix("drawn ").is_none_or(|id| drawn.contains(id)));
         // Save unfinished songs for modifier days when the rotation allows.
         let draw = (h >> 32) as usize;
         let medal_day = Modifier::ALL[draw % Modifier::ALL.len()] != Modifier::None;
@@ -295,6 +298,17 @@ mod tests {
                 last.clone_from(&pick.song);
             }
         }
+    }
+
+    #[test]
+    fn drawn_fields_belong_only_to_their_rotation() {
+        let mut d = Driver::new();
+        d.fe.profile = Profile::parse("pulsefire-profile 1\ndaily 100 glasswork 0 1 4\ndrawn ember-relay old_offer\n").unwrap();
+        d.fe.set_day(101);
+        assert!(d.fe.profile.drawn.is_empty());
+        d.fe.set_day(102);
+        assert!(d.fe.profile.drawn.contains("ember-relay"));
+        assert!(!d.fe.profile.to_text().contains("old_offer"));
     }
 
     #[test]
