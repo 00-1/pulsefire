@@ -120,6 +120,10 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Narrower Perfect tick (M-MASTER D3; XS, once lw1's sounds are in): lw7's version is in 6a82088 on `w7-rival` (two lines of `synth.rs` and a sim limit in `mix.rs`). Measure it against the new master before taking it.
 
 ## From cloud agents
+- [ ] Owner on headset: duck a beam. Do the two side thumps read as a gate, and are they too loud in a drop? The level is `POST_GAIN` (0.4) in `quest/src/game/dodge.rs`. ([report](docs/cloud/gunship-audio-20261219-2316.md))
+- [ ] docs lane: GAME_DESIGN §8 / Obstacles: "A ducked beam's two posts pass with a short thump hard left and right, under the beam's whoosh." ([report](docs/cloud/gunship-audio-20261219-2316.md))
+- [ ] lw11: in `sim/src/mix.rs` FEEDBACK, add a "beam post" row with `Sfx::post_variant(1)` at gain 0.4 beside the gunship rows. ([report](docs/cloud/gunship-audio-20261219-2316.md))
+- [ ] Audio or lifecycle owner: the `arena_of` half of the 22:47 follow-up is done by this patch. The `Listener` half was already guarded on main (`game/listener.rs` NaN test). Remove that line. ([report](docs/cloud/obstacles-20261219-2316.md))
 - [ ] Owner: two structures runs built the same thing within the hour, probably because the last run's patch wasn't on `main` yet when this run fetched. Next runs should check the newest `docs/cloud/structures-*` report or `git log origin/main` just before choosing. ([report](docs/cloud/structures-20261219-2322.md))
 - [ ] Owner on headset (Ember Relay): does the pale pumice near the field catch the eye like a target? If it does, lower the `Pumice` weight or `LAVA_SHARE` in `terrain/detail.rs`. ([report](docs/cloud/biomes-20261219-2312.md))
 - [ ] Redo cloud patch "Pumice, lava ropes, ingots and fumaroles on Ember Relay's ground" (lane biomes, any worker): it did not land (conflict: CONFLICT (content): Merge conflict in crates/quest/src/terrain/detail.rs Patch failed at 0001 Biomes: pumice, lava ropes, pig-iron ingots and fumarole). `git fetch origin refs/cloud-failed/biomes-u1RrctB7 && git cherry-pick e5260a6d0c..FETCH_HEAD`
