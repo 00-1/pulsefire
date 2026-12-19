@@ -1626,11 +1626,17 @@ impl FrontEnd {
         // PLAY over a two-column grid; a row with one entry spans both.
         let row = |y: f32| Rect::new(0.0, y, TITLE_GRID_W, TITLE_ROW_H);
         l.icon_button(Act::Play, Rect::new(0.0, 0.11, TITLE_GRID_W, 0.12), Icon::Play, "PLAY", true, ButtonLook::Primary);
-        self.daily_title(&mut l, row(TITLE_ROWS_Y[0]));
-        let [left, right] = title_cells(row(TITLE_ROWS_Y[1]));
-        l.chip(Act::Records, left, Icon::Records, "RECORDS", true, ButtonLook::Normal);
-        l.chip(Act::Rewards, right, Icon::Gift, "REWARDS", true, ButtonLook::Normal);
-        let cell = |x, w| Rect::new(x, TITLE_ROWS_Y[2], w, TITLE_ROW_H);
+        // A new player has nothing in the first two rows yet.
+        let [setup, last] = if self.early() {
+            [TITLE_ROWS_Y[1], TITLE_ROWS_Y[2]]
+        } else {
+            self.daily_title(&mut l, row(TITLE_ROWS_Y[0]));
+            let [left, right] = title_cells(row(TITLE_ROWS_Y[1]));
+            l.chip(Act::Records, left, Icon::Records, "RECORDS", true, ButtonLook::Normal);
+            l.chip(Act::Rewards, right, Icon::Gift, "REWARDS", true, ButtonLook::Normal);
+            [TITLE_ROWS_Y[2], TITLE_ROWS_Y[3]]
+        };
+        let cell = |x, w| Rect::new(x, setup, w, TITLE_ROW_H);
         let (left, right) = (cell(-0.45, 0.47), cell(0.45, 0.47));
         let solo = self.profile.settings.flag(Key::OneHand);
         l.chip(Act::TutorialOneHand, cell(0.0, 0.40), Icon::OneHand, self.tutorial_hand(), has_tut, offer(solo && (!self.calibration_enabled || self.profile.calibrated)));
@@ -1639,7 +1645,7 @@ impl FrontEnd {
             // Uncalibrated players (or a new audio output) see the entry highlighted.
             let look = self.calibration_look();
             l.chip(Act::Calibrate, right, Icon::Pulse, "CALIBRATE", !self.audio_off(), look);
-            let mut settings = row(TITLE_ROWS_Y[3]);
+            let mut settings = row(last);
             if !self.slots.is_empty() {
                 let [left, right] = title_cells(settings);
                 self.player_title(&mut l, right);
@@ -1650,7 +1656,7 @@ impl FrontEnd {
             l.chip(Act::Tutorial, left, Icon::Target, tut, has_tut, offer(!solo));
             l.chip(Act::Settings, right, Icon::Gear, "SETTINGS", true, ButtonLook::Normal);
             if !self.slots.is_empty() {
-                self.player_title(&mut l, row(TITLE_ROWS_Y[3]));
+                self.player_title(&mut l, row(last));
             }
         }
         l.label(format!("* {}", self.profile.total_stars()), -0.66, TITLE_FOOT_Y, ui::BODY_PX, Align::Left, ui::GOLD);
