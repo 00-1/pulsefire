@@ -1,7 +1,7 @@
 name: CI
 on:
   push:
-    branches: [main]
+    branches: [main, w2-ramp]
     # Quest is a separate workspace tested by Android APK and XR runtime.
     # Keep shared crates, embedded charts and unknown inputs in scope.
     paths-ignore: ["*.md", "docs/**", "tools/**", "android/**", "crates/quest/**"]
