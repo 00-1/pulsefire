@@ -157,6 +157,75 @@ mod tests {
         }
     }
 
+    #[test]
+    fn boss_throw_and_fade_move_the_shield_and_scale_its_spark() {
+        for fade in [false, true] {
+            let mut p = guard("L");
+            let tg = p.judge.targets()[0];
+            let lead = p.judge.approach_frames();
+            // Halfway out of the boss, or halfway through the FADE ramp.
+            let frame = tg.frame - lead * if fade { 44 } else { 80 } / 100;
+            let ordinary = plate(&p, frame);
+            if fade {
+                p.set_modifier(Modifier::Fade);
+            } else {
+                p.boss = Boss::new(tg.frame, tg.frame + 1, 6);
+            }
+            let actual = plate(&p, frame);
+            let size = actual.scale[1] * 0.5;
+            let scale = if fade { 0.5 } else { 1.0 };
+            assert!((size - p.judge.radius * tg.radius_scale * scale).abs() < 1e-5);
+            let hand = [-0.3, 1.3, -0.4];
+            // Same hand and frame. The old location must give a plain miss.
+            p.queue_shot(frame, Hand::Left, aim(hand, position(&ordinary)), 10.0);
+            p.queue_shot(frame, Hand::Left, aim(hand, position(&actual)), 10.0);
+            let mut cues = Vec::new();
+            p.update(frame, 10.0, &mut cues);
+            let pulses: Vec<_> = cues
+                .iter()
+                .filter_map(|c| match c {
+                    Cue::Haptic { amplitude, ms, .. } => Some((*amplitude, *ms)),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(pulses, [(0.20, 8), CLANG_HAPTIC], "FADE {fade}");
+            assert_eq!((p.score.stray, p.fx.len()), (2, 1));
+            let spark = p.fx[0];
+            let FxKind::Shock { radius, .. } = spark.kind else { panic!("expected a spark") };
+            assert!((radius - size * SPARK_SCALE).abs() < 1e-5);
+            assert!((v(spark.pos) - position(&actual)).len() < 0.25 * size);
+        }
+    }
+
+    #[test]
+    fn a_graze_sees_the_previous_kick_and_never_its_own() {
+        for calm in [false, true] {
+            let mut p = guard("R");
+            p.view.reduce_motion = calm;
+            p.set_modifier(Modifier::Fade);
+            let frame = p.judge.targets()[0].frame - p.judge.approach_frames() * 44 / 100;
+            let home = plate(&p, frame);
+            p.kicks.push(Kick { target: 0, dir: [-1.0, 0.0, 0.0], t0: 9.995 });
+            let steel = plate(&p, frame);
+            assert_eq!(steel.pos == home.pos, calm);
+            // Aim 2 cm inside each edge. Ignoring the previous kick misses
+            // the inner one. Applying the new kicks misses the outer one.
+            let x = steel.scale[0] * 0.5 - 0.02;
+            for side in [-x, x] {
+                let at = position(&steel) + v(math::quat_rotate(steel.rot, [side, 0.0, 0.0]));
+                p.queue_shot(frame, Hand::Left, aim(HEAD, at), 10.0);
+            }
+            assert_eq!(p.kicks.len(), 3);
+            let mut cues = Vec::new();
+            p.update(frame, 10.0, &mut cues);
+            assert_eq!(cues.iter().filter(|c| **c == Cue::Haptic { hand: 0, amplitude: CLANG_HAPTIC.0, ms: CLANG_HAPTIC.1 }).count(), 2);
+            let mut scene = Scene::default();
+            p.build_scene(frame, 10.0, 0.0, &[HandPose::default(); 2], &mut scene);
+            let sparks = &scene.lists[MeshId::Shock as usize];
+            assert_eq!(sparks.iter().any(|s| s.color[..3] == SPARK), !calm);
+        }
+    }
+
     /// Shoot from the head at `x` target sizes to the side of the weak
     /// spot, on its beat. Returns the judgement, the cues and the sparks.
     fn shoot_at(p: &mut Play, x: f32) -> (Judgement, Vec<Cue>, usize) {
