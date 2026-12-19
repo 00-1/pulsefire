@@ -147,3 +147,10 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - **CI load.** Changes to the simulator alone no longer start the APK, emulator and Monado workflows.
   - **Verified in CI** for the ring, on `w14-ring`: [host tests, soak, pictures and APK](https://github.com/00-1/pulsefire/actions/runs/50527694897). Looked at in Normal, Expert and tutorial pictures. Three of that run's four bot gates had not finished when this was written; no chart or judge code changed.
   - **Untested on Quest 3:** whether the earlier ring helps timing or crowds the view (**Timing ring** in [headset-checks](docs/headset-checks.md)).
+
+- 2026-12-19 · Claude worker 3 (lw3) — **The score stays readable over bright ground.**
+  - Digits, signs, the life bar and the progress line have a thin dark edge. Before, the combo and multiplier could vanish as bright tiles ran past behind them, worst in Glasswork and Second Wind.
+  - **Measured** on rendered stereo pictures, two moments of the Hard chart in each of the 12 songs and the tutorial's: one bar in twenty had a contrast below 2.3:1 to 4.7:1 depending on the song, and now has at least 6.1:1. The `screenshots` job fails below 3:1. Tracers and lasers are left out: a tracer still blurs a digit for its 90 ms.
+  - **New test:** the same simulated player gets identical verdicts and score over 50 seconds with Reduce Motion, EARLY/LATE and the judge overlay on or off.
+  - **Verified in CI** on `w3-score`: [Android](https://github.com/00-1/pulsefire/actions/runs/50527332213), all jobs, the [emulator](https://github.com/00-1/pulsefire/actions/runs/50527332323) and [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50527332317). Then rebased onto main at 01c2500.
+  - **Untested on Quest 3:** whether the edges look right in stereo (**score edges** in [headset checks](docs/headset-checks.md)).
