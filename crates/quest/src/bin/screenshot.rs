@@ -962,8 +962,17 @@ fn obstacle_gallery(cam: &mut Camera, out: &Path) {
 /// A hit breaking up and a miss crumbling, as `debris-<what>.png`.
 fn debris_gallery(cam: &mut Camera, out: &Path) {
     let song = Song::generate(find("static-bloom").expect("static-bloom"));
+    let pulses = pulsefire::game::PulseTrack::from_song(&song);
     let chart = song.chart(Difficulty::Normal);
-    for (name, shots, ms) in [("hit-40", 12, 0), ("hit-120", 12, 80), ("hit-250", 12, 210), ("miss", 0, 60)] {
+    // Keep the twelfth shot for comparisons. Also catch a hit between
+    // accents, where both the sky and the land would otherwise be dim.
+    let probe = Play::new(&chart, RATE, HEAD);
+    let quiet = probe.judge.targets().iter().filter(|g| g.kind != NoteKind::Mine).position(|g| {
+        let beat = chart.tempo.beat_at_seconds(g.frame as f64 / f64::from(RATE) + 0.040);
+        let music = pulses.at(beat);
+        matches!(g.role, pulsefire_core::judge::Role::Note) && music.backdrop < 0.05 && music.kick < 0.05
+    }).expect("Static Bloom tap between accents") + 1;
+    for (name, shots, ms) in [("hit-40", 12, 0), ("hit-120", 12, 80), ("hit-250", 12, 210), ("miss", 0, 60), ("quiet-40", quiet, 0)] {
         let mut play = Play::new(&chart, RATE, HEAD);
         play.view = pulsefire::app::view_of(&Profile::default(), "static-bloom");
         let mut frame = render_frame(&mut play, shots);
@@ -976,7 +985,12 @@ fn debris_gallery(cam: &mut Camera, out: &Path) {
         play.update(frame, t, &mut Vec::new());
         let hands = hands_for(&play, frame);
         let mut scene = Scene::default();
-        play.build_scene(frame, t, chart.tempo.beat_at_seconds(t), &hands, &mut scene);
+        let beat = chart.tempo.beat_at_seconds(t);
+        play.build_scene_with(frame, t, beat, Some(&pulses), true, &hands, &mut scene);
+        if name == "quiet-40" {
+            let g = scene.ground[0].inst;
+            println!("Static Bloom hit {shots} at beat {beat:.3}: music {:?}, scenery backdrop {:.3} kick {:.3}", pulses.at(beat), g.rot[3], g.pos[3]);
+        }
         cam.capture(&scene, &out.join(format!("debris-{name}.png")));
     }
 }
