@@ -419,6 +419,17 @@ fn undertow_bass(bar: u32, step: u8) -> (i32, f32) {
     (line[i], vel)
 }
 
+// Pick out every third pluck in alternating octaves. Trade fifths
+// for thirds one sixteenth earlier, then land on the root around
+// the bass pickup. Duck the answer under the last lead run.
+fn undertow_pluck(bar: u32, step: u64) -> f32 {
+    match (bar % 2, step) {
+        (_, 8..) if bar % 8 == 7 => 0.24,
+        (0, 2 | 5 | 8 | 11 | 14) | (1, 1 | 4 | 7 | 12 | 15) => 0.56,
+        _ => 0.28,
+    }
+}
+
 const UNDERTOW: Style = Style {
     // i VI iv v, few notes over a broken beat.
     chords: [0, 5, 3, 4],
@@ -1263,6 +1274,8 @@ impl Song {
                                 parallax_pluck(bar_in_sec, st)
                             } else if spec.id == "moth-parade" {
                                 parade_pulse(bar_in_sec, st)
+                            } else if spec.id == "undertow" {
+                                undertow_pluck(bar_in_sec, st)
                             } else if i % round == 0 {
                                 0.5
                             } else {
