@@ -111,7 +111,7 @@ impl Faces {
 mod tests {
     use super::*;
     use crate::terrain::structures::{side_of, taken, Side, GATE};
-    use crate::terrain::{column, land, FIELD_X, HALF};
+    use crate::terrain::{column, grid, laid, land, FIELD_X, HALF, PIECES};
 
     const EMBER: usize = 2;
 
@@ -154,7 +154,9 @@ mod tests {
             let f = bank(piece, drop);
             let mut strips = Vec::new();
             for q in f.front.chunks_exact(6).chain(f.back.chunks_exact(6)) {
-                let corners: Vec<_> = [0, 1, 2, 5].into_iter().map(|i| &q[i])
+                let corners: Vec<_> = [0, 1, 2, 5]
+                    .into_iter()
+                    .map(|i| &q[i])
                     .filter(|v| v.pos[2] == edge)
                     .map(|v| ([v.pos[0], v.pos[1]], v.nrm))
                     .collect();
@@ -169,6 +171,60 @@ mod tests {
         for left in [false, true] {
             for right in [false, true] {
                 assert_eq!(seam(0, left, 0.0), seam(BRIDGE, right, PIECE_M as f32));
+            }
+        }
+    }
+
+    // Check a sightline against the same approach faces as the renderer.
+    // The ray reaches the specified surface at t = 1, in piece coordinates.
+    fn visible(f: &Faces, eye: [f32; 3], point: [f32; 3], mat: Mat) -> bool {
+        let d = [0, 1, 2].map(|i| point[i] - eye[i]);
+        let mut found = false;
+        for q in f.front.chunks_exact(6) {
+            let [a, b] = [q[0].pos, q[2].pos];
+            let axis = q[0].nrm.iter().position(|&n| n != 0.0).unwrap();
+            let t = (a[axis] - eye[axis]) / d[axis];
+            if !(0.0..=1.0001).contains(&t)
+                || !(0..3)
+                    .filter(|&i| i != axis)
+                    .all(|i| (a[i].min(b[i])..=a[i].max(b[i])).contains(&(eye[i] + t * d[i])))
+            {
+                continue;
+            }
+            if t < 0.9999 {
+                return false;
+            }
+            found |= q[0].nrm[axis].abs().floor() == 1.0 + mat as u8 as f32;
+        }
+        found
+    }
+
+    #[test]
+    fn fireboxes_and_fall_show_between_the_columns_in_both_eyes() {
+        // The gallery views, including the stopped ride at beat zero.
+        for (piece, beat) in [(2, 0.0), (0, 16.0), (BRIDGE, 24.0)] {
+            let bank = laid(EMBER as u8, beat).find(|p| p.piece as usize == EMBER * PIECES + piece).unwrap();
+            for drop in [false, true] {
+                let mut f = Faces { drop, ..Faces::default() };
+                f.ground(EMBER, &grid(EMBER, piece));
+                f.props(EMBER, piece);
+                for eye in [-0.032, 0.032] {
+                    for y in [1.1, 1.6] {
+                        let sees = |p, mat| visible(&f, [eye, y, -bank.z], p, mat);
+                        match piece {
+                            2 => {
+                                assert!(sees([21.45, 4.5, 6.75], Mat::Glow));
+                                assert!(sees([21.45, 2.5, 17.75], Mat::Glow));
+                            }
+                            0 => assert!(sees([-21.45, 5.5, 12.75], Mat::Glow)),
+                            _ => {
+                                for height in [-3.0, 0.5, 4.5] {
+                                    assert!(sees([-19.5, height, MID], Mat::Flow));
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
