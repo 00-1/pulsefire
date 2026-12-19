@@ -1180,6 +1180,11 @@ impl Play {
             }
             _ => {}
         }
+        // Use the tier earned on this shot, before the arena lights ease up.
+        let heat = match o.judgement {
+            Judgement::Perfect | Judgement::Great | Judgement::Good => show::heat_for(self.score.multiplier()),
+            _ => 0.0,
+        };
         let pip = matches!(o.part, Part::Pip(_));
         let p = a(o.pos);
         match o.judgement {
@@ -1201,7 +1206,7 @@ impl Play {
                     Judgement::Great => (2.0, 0.18, [0.26, 0.28, 0.3]),
                     _ => (1.6, 0.15, [0.12, 0.12, 0.14]),
                 };
-                let radius = self.judge.radius * scale;
+                let radius = self.judge.radius * scale * (1.0 + 0.4 * heat);
                 self.push_fx(Fx { kind: FxKind::Shock { radius, secs }, pos: p, t0: t, colour });
             }
             Judgement::MineHit => {
@@ -1233,12 +1238,13 @@ impl Play {
                 Judgement::MineHit => (1.0, 80),
                 _ => (0.5, 15),
             };
-            let amplitude = if pip { amplitude * 0.8 } else { amplitude };
+            // Preserve the opening pulse and grade spacing. Perfect reaches full strength at x8.
+            let amplitude = (amplitude + 0.1 * heat) * if pip { 0.8 } else { 1.0 };
             cues.push(Cue::Haptic { hand: h as usize, amplitude, ms });
             self.last_hit[h as usize] = t;
         }
         if burst > 0.0 {
-            let count = (PARTICLES_PER_HIT as f32 * burst * if pip { 0.5 } else { 1.0 }).round() as u32;
+            let count = (PARTICLES_PER_HIT as f32 * burst * (1.0 + 0.75 * heat) * if pip { 0.5 } else { 1.0 }).round() as u32;
             // The target breaks into its own colour, with the grade's in it.
             let kind = o.note_id.and_then(|id| self.judge.targets().iter().find(|g| g.id == id)).map(|g| g.kind);
             let body = match (o.judgement, kind) {
@@ -2397,6 +2403,25 @@ mod tests {
     fn play() -> Play {
         let song = Song::generate(find("first-light").unwrap());
         Play::new(&song.chart(Difficulty::Normal), RATE, [0.0, 1.6, 0.0])
+    }
+
+    #[test]
+    fn perfect_impact_builds_with_each_multiplier_tier() {
+        let mut p = play();
+        let pos = Vec3 { x: 0.0, y: 1.6, z: -7.0 };
+        let o = Outcome { note_id: Some(3), judgement: Judgement::Perfect, error: 0, hand: Some(Hand::Right), frame: 0, pos, part: Part::Note };
+        let mut previous = (0.0, 0.0);
+        for (streak, shards) in [(0, 24), (10, 30), (30, 36), (60, 42)] {
+            p.score.streak = streak;
+            p.particles.clear();
+            let mut cues = Vec::new();
+            p.feedback(&o, 1.0, &mut cues);
+            assert_eq!(p.particles.len(), shards);
+            let FxKind::Shock { radius, .. } = p.fx.last().unwrap().kind else { panic!("missing ring") };
+            let Cue::Haptic { amplitude, ms: 25, .. } = cues.last().unwrap() else { panic!("missing pulse") };
+            assert!(radius > previous.0 && *amplitude > previous.1 && *amplitude <= 1.0);
+            previous = (radius, *amplitude);
+        }
     }
 
     #[test]
