@@ -31,6 +31,7 @@ pub mod lost_tone;
 pub mod mark_tone;
 pub mod shock_tone;
 pub mod input_poll;
+pub mod latch;
 pub mod lifecycle;
 #[cfg(any(test, feature = "desktop"))]
 pub mod harness;

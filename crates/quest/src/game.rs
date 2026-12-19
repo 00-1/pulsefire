@@ -92,6 +92,8 @@ pub struct Scene {
     pub(crate) sightlines: obstacles::Sightlines,
     /// Instances left out since start because their list was full.
     pub over: u32,
+    /// What moves with each hand ([`Scene::in_hand`]).
+    pub(crate) held: [Option<crate::latch::Held>; 2],
 }
 
 /// Instances reserved per mesh list up front (128 KiB each): a list that
@@ -113,6 +115,7 @@ impl Default for Scene {
             ground: Vec::with_capacity(8 + terrain::MAX_MOVERS),
             sightlines: obstacles::Sightlines::default(),
             over: 0,
+            held: [None; 2],
         }
     }
 }
@@ -121,6 +124,7 @@ impl Scene {
     pub fn clear(&mut self) {
         self.lists.iter_mut().for_each(Vec::clear);
         self.ground.clear();
+        self.held = [None; 2];
     }
     pub fn push(&mut self, mesh: MeshId, pos: [f32; 3], scale: [f32; 3], rot: Quat, color: [f32; 4]) {
         self.add(mesh as usize, Instance {
@@ -2127,11 +2131,13 @@ impl Play {
                 // The barrel runs hotter with the multiplier.
                 let charge = show::heat_for(self.score.multiplier());
                 if calm {
-                    blaster(scene, hp, h, self.view.hands[h], GunLook { charge, sight, model: self.view.blaster, ..GunLook::default() });
+                    let look = GunLook { charge, sight, model: self.view.blaster, ..GunLook::default() };
+                    scene.in_hand(h, hp, |s| blaster(s, hp, h, self.view.hands[h], look));
                     continue;
                 }
                 let flash = (1.0 - ((t - self.last_hit[h]) / 0.15) as f32).clamp(0.0, 1.0);
-                fired_blaster(scene, head, hp, h, self.view.hands[h], t - self.last_shot[h], GunLook { flash, charge, sight, model: self.view.blaster, ..GunLook::default() });
+                let look = GunLook { flash, charge, sight, model: self.view.blaster, ..GunLook::default() };
+                scene.in_hand(h, hp, |s| fired_blaster(s, head, hp, h, self.view.hands[h], t - self.last_shot[h], look));
             }
         }
 
@@ -2431,10 +2437,10 @@ pub fn menu_scene(scene: &mut Scene, head: [f32; 3], t: f64, beat: Option<(f64, 
     for (h, hp) in hands.iter().enumerate() {
         if hp.valid {
             let look = GunLook { sight, model: view.blaster, ..GunLook::default() };
-            match shots[h].filter(|_| !reduce_motion) {
-                Some(t0) => fired_blaster(scene, head, hp, h, view.hands[h], t - t0, look),
-                None => blaster(scene, hp, h, view.hands[h], look),
-            }
+            scene.in_hand(h, hp, |s| match shots[h].filter(|_| !reduce_motion) {
+                Some(t0) => fired_blaster(s, head, hp, h, view.hands[h], t - t0, look),
+                None => blaster(s, hp, h, view.hands[h], look),
+            });
         }
     }
 }
