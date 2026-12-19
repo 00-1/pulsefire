@@ -1169,25 +1169,30 @@ fn aftermath_gallery(cam: &mut Camera, out: &Path) {
 }
 
 /// A mine about to land, in the two purple arenas (nearest its rim's colour),
-/// a blue and a warm one, as `mine-<song>.png`.
+/// a blue and a warm one, as `mine-<song>.png`, and the first gate as `gate-<song>.png`.
 fn mine_gallery(cam: &mut Camera, out: &Path) {
     for id in ["undertow", "night-courier", "glasswork", "copper-circuit"] {
         let song = Song::generate(find(id).expect("song"));
         let chart = song.chart(Difficulty::Hard);
-        let mut play = Play::new(&chart, RATE, HEAD);
-        play.view = pulsefire::app::view_of(&Profile::default(), id);
-        let mine = play.judge.targets().iter().find(|t| t.kind == NoteKind::Mine).expect("a Hard chart has mines").frame;
-        let frame = mine - i64::from(RATE) / 10;
-        let hit = play.judge.targets().iter().filter(|t| t.kind != NoteKind::Mine && t.frame < frame).count();
-        if hit > 0 {
-            render_frame(&mut play, hit);
+        let targets = Play::new(&chart, RATE, HEAD).judge.targets().to_vec();
+        let mine = targets.iter().position(|t| t.kind == NoteKind::Mine).expect("a Hard chart has mines");
+        // Two mines at once are a gate: shown as the target in it is due.
+        let gate = targets.windows(2).position(|w| w[0].frame == w[1].frame && w.iter().all(|t| t.kind == NoteKind::Mine)).expect("a Hard chart has gates");
+        let held = targets[..gate].iter().rfind(|t| t.kind != NoteKind::Mine).expect("a target in the gate");
+        for (name, frame) in [("mine", targets[mine].frame - i64::from(RATE) / 10), ("gate", held.frame - i64::from(RATE) / 20)] {
+            let mut play = Play::new(&chart, RATE, HEAD);
+            play.view = pulsefire::app::view_of(&Profile::default(), id);
+            let hit = targets.iter().filter(|t| t.kind != NoteKind::Mine && t.frame < frame).count();
+            if hit > 0 {
+                render_frame(&mut play, hit);
+            }
+            let t = frame as f64 / f64::from(RATE);
+            play.update(frame, t, &mut Vec::new());
+            let hands = hands_for(&play, frame);
+            let mut scene = Scene::default();
+            play.build_scene_with(frame, t, chart.tempo.beat_at_seconds(t), None, true, &hands, &mut scene);
+            cam.capture(&scene, &out.join(format!("{name}-{id}.png")));
         }
-        let t = frame as f64 / f64::from(RATE);
-        play.update(frame, t, &mut Vec::new());
-        let hands = hands_for(&play, frame);
-        let mut scene = Scene::default();
-        play.build_scene_with(frame, t, chart.tempo.beat_at_seconds(t), None, true, &hands, &mut scene);
-        cam.capture(&scene, &out.join(format!("mine-{id}.png")));
     }
 }
 
