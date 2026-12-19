@@ -14,6 +14,7 @@ use pulsefire_core::tempo::{TempoChange, TempoMap, PPQ};
 use std::collections::BTreeSet;
 
 mod bursts;
+mod ramp;
 mod runs;
 mod twins;
 mod stage;
@@ -1683,7 +1684,8 @@ impl Song {
     /// [`Song::chart`] with `early` percent of the cap and of the hands'
     /// reach in the drops before the last.
     pub fn chart_with(&self, diff: Difficulty, early: usize) -> Chart {
-        let rules = Rules::for_difficulty(diff);
+        let mut rules = Rules::for_difficulty(diff);
+        ramp::of(self.spec.id, diff).ease(&mut rules);
         let finale = self.finale_bars();
         let first = |tick: u64, sec: Section| sec == Drop && !finale.is_empty() && !finale.contains(&((tick / BAR) as usize));
         let cap = |e: &SeqEvent| {
@@ -1869,7 +1871,8 @@ impl Song {
         let shots: Vec<_> = notes.iter().map(|n| n.tick).collect();
         let mut notes = self.shape_pass(diff, seed, &rules, notes, srcs, &doubles);
         let moment: Vec<Note> = self.moment().map_or(Vec::new(), |(m, t0)| {
-            let new = m.notes(t0, diff);
+            let mut new = m.notes(t0, diff);
+            ramp::of(self.spec.id, diff).plain(&mut new);
             if !new.is_empty() {
                 moments::place(&mut notes, &new, t0);
             }
@@ -2021,7 +2024,8 @@ impl Song {
     /// head until half a beat after its end, holds never overlap, and
     /// bursts and twins stay clear of hold windows.
     fn shape_pass(&self, diff: Difficulty, seed: u64, rules: &Rules, mut notes: Vec<Note>, mut srcs: Vec<Src>, doubles: &BTreeSet<u64>) -> Vec<Note> {
-        let sr = ShapeRules::for_difficulty(diff);
+        let mut sr = ShapeRules::for_difficulty(diff);
+        ramp::of(self.spec.id, diff).limit(&mut sr);
         // Holds.
         let mut holds: Vec<(u64, u64)> = Vec::new();
         let budget = self.hold_budget(sr.max_holds);

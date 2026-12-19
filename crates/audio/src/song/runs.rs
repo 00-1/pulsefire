@@ -2,7 +2,7 @@
 //! asked for nothing but taps for a while, one becomes an armoured, splitting
 //! or shielded target. The shots stay on the sounds they were on.
 
-use super::{hash3, moments, Song, ARMOUR_STEP_SECS, BAR, BEAT, HALF_BEAT, RUN_SECS, SPLIT_STEP_SECS};
+use super::{hash3, moments, ramp, Song, ARMOUR_STEP_SECS, BAR, BEAT, HALF_BEAT, RUN_SECS, SPLIT_STEP_SECS};
 use pulsefire_core::chart::{Difficulty, Hand, Note, NoteKind, Shape};
 use std::cmp::Reverse;
 
@@ -128,9 +128,11 @@ impl Song {
     /// with the kind the chart has fewest of so far.
     pub(super) fn break_up(&self, d: Difficulty, notes: &mut Vec<Note>) {
         let Some(most) = most(d) else { return };
+        let ramp = ramp::of(self.spec.id, d);
         let solo = self.moment().map(|(_, t0)| t0);
         let lead = self.lead_notes();
-        let tune = |t: u64| lead.contains_key(&t);
+        // With armour alone to offer, the tune may take it too.
+        let tune = |t: u64| ramp.tough && lead.contains_key(&t);
         let mut from = 0;
         while let Some(row) = rows(notes, solo).into_iter().find(|r| r.len() > most && r[0] >= from) {
             let beams: Vec<(u64, u64)> = notes.iter().filter(|n| matches!(n.shape, Shape::Hold { .. })).map(|n| (n.tick, n.end_tick())).collect();
@@ -138,14 +140,20 @@ impl Song {
             let count = |s: &Shape| notes.iter().filter(|n| std::mem::discriminant(&n.shape) == std::mem::discriminant(s)).count();
             // Moments are written by hand, and nothing reaches into them.
             let own = |t: u64, end: u64| solo.map_or(true, |t0| end + HALF_BEAT <= t0 || t >= t0 + moments::SPAN);
-            let best = row[most / 3..=most]
-                .iter()
-                .flat_map(|&i| self.others(d, notes, i, &beam, &tune).into_iter().map(move |(s, more)| (i, s, more)))
-                .filter(|&(i, _, more)| own(notes[i].tick, notes[i + more].tick))
+            let fits = |at: &[usize]| {
+                at.iter()
+                    .flat_map(|&i| self.others(d, notes, i, &beam, &tune).into_iter().map(move |(s, more)| (i, s, more)))
+                    .filter(|&(i, s, more)| ramp.allows(&s) && own(notes[i].tick, notes[i + more].tick))
+                    .collect::<Vec<_>>()
+            };
+            let best = fits(&row[most / 3..=most])
+                .into_iter()
                 .min_by_key(|&(i, s, _)| {
                     let t = notes[i].tick;
                     (count(&s), t % BEAT != 0, Reverse(i), matches!(s, Shape::Guard { .. }))
-                });
+                })
+                // Late is better than never.
+                .or_else(|| fits(&row[most + 1..]).into_iter().next());
             let Some((i, shape, more)) = best else {
                 // Nothing fits here: leave these and look further on.
                 from = row[0] + 1;

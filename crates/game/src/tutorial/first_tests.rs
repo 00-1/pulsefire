@@ -65,3 +65,22 @@ fn lessons_still_to_come_survive_a_save() {
     // Players from before the short tutorial have seen every lesson.
     assert_eq!(Profile::parse("pulsefire-profile 1\ntutorial 1\n").unwrap().untaught, 0);
 }
+
+/// A player going through the setlist on Normal is taught one thing at a
+/// time, slugs last (GAME_DESIGN §5, The first hour).
+#[test]
+fn each_normal_song_brings_at_most_one_lesson() {
+    use pulsefire_core::{judge::{Arena, Judge}, obstacle};
+    let songs: Vec<_> = CATALOGUE.into_iter().filter(|s| !s.tutorial).collect();
+    assert_eq!(songs[..obstacle::NORMAL_WITHOUT_SLUGS.len()].iter().map(|s| s.id).collect::<Vec<_>>(), obstacle::NORMAL_WITHOUT_SLUGS);
+    let mut left = later_bits(LATER);
+    for spec in songs {
+        let chart = Song::generate(spec).chart(Difficulty::Normal);
+        let arena = Arena { obstacles: obstacle::Level::Full, ..Arena::default() };
+        let slugs = Judge::new(&chart, 48_000, arena).obstacles().list().iter().any(|o| o.is_slug());
+        let new = (needs(&chart) | if slugs { later_bits([Stage::Slug]) } else { 0 }) & left;
+        assert!(new.count_ones() <= 1, "{}: {new:#b}", spec.id);
+        left &= !new;
+    }
+    assert_eq!(left, later_bits([Stage::Mines]), "only mines wait for Hard");
+}

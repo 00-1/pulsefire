@@ -50,6 +50,9 @@ mod tests {
         for spec in CATALOGUE {
             let song = Song::generate(spec);
             for d in [Difficulty::Normal, Difficulty::Hard, Difficulty::Expert] {
+                if !crate::song::ramp::of(spec.id, d).twins {
+                    continue; // not taught yet
+                }
                 let chart = song.chart(d);
                 let beats: Vec<_> = chart
                     .notes

@@ -22,9 +22,8 @@ fn a_chart_with_something_new_teaches_it_once_and_then_starts() {
     let mut rig = rig();
     rig.press(Act::Start);
     let song = rig.app.fe.selected_song();
-    let slug = later_bits([Stage::Slug]);
-    let new = needs(rig.app.bank.get(song).unwrap().chart(Difficulty::Normal)) | slug;
-    assert_ne!(new, slug, "Normal asks for more than the first lessons");
+    let new = needs(rig.app.bank.get(song).unwrap().chart(Difficulty::Normal));
+    assert_eq!(new, later_bits([Stage::Colours]), "the first Normal song has one thing to teach");
     let mut seen = Vec::new();
     for _ in 0..90 * 120 {
         let Some(s) = in_lesson(&rig) else { break };
@@ -65,6 +64,8 @@ fn the_slug_lesson_comes_only_when_slugs_do() {
         let mut rig = rig();
         rig.app.fe.profile.settings.set(pulsefire_game::Key::Obstacles, level as i32);
         assert_eq!(rig.app.fe.profile.settings.obstacles(), level);
+        // The first Normal songs have none.
+        rig.press(Act::Diff(Difficulty::Hard));
         rig.app.fe.profile.untaught = later_bits([Stage::Slug]);
         rig.press(Act::Start);
         assert_eq!(in_lesson(&rig), some.then_some(Stage::Slug), "{level:?}");

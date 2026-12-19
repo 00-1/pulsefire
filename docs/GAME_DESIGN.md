@@ -87,11 +87,11 @@ Between walls and beams, slow **slugs** are fired at the player (`core/src/obsta
 * **Who fires it** (`quest/src/obstacles/gunner.rs`): a gunship of the biome’s own blocks with red wing tips and one red eye. It swoops in from outside a second before the shot, its eye lights as the slug gathers, the shot kicks it back, and it turns away as the slug lands. Shoot the slug and the shot goes on into the gunship, which breaks too. It has no ring and cannot be shot by itself. Reduce Motion: it grows and shrinks on the spot. Drawing only.
 * **Shoot it** at any moment of the flight (0.5 m radius, doubled by ASSIST), with either hand, **or move the head** 0.16 m in any direction across its path (0.12 m seated), judged like a wall. Both give 100 × multiplier and no combo. A hit costs what a wall costs. The [SLUG lesson](#lessons-before-a-chart) comes before the first song that has any.
 * **A target in its window always takes the shot first**, then a slug, then a mine. Bringing one down is not a stray.
-* **Flight**: the fewest whole beats that last at least 2.2 s on Normal, 1.7 s on Hard and 1.4 s on Expert. None on Easy.
+* **Flight**: the fewest whole beats that last at least 2.2 s on Normal, 1.7 s on Hard and 1.4 s on Expert. None on Easy, nor on Normal in the [first six songs](#the-first-hour).
 * **Placed** near the middle of the space between two obstacles, at least a beat after the last has passed and four before the next. It stays 9° from every target, mine and hold in view during its flight, there is a moment with no target within 0.2 s to spend the shot, and it never arrives with a twin or the end of a hold. Where nothing fits, none comes.
 * **Drawn where it is judged.** Shots meet it on the line to the head’s place at the start. For a player who has drifted, the picture bends from that line to where the head rests, nearly all of it in the near half: 30 cm of drift moves it under 4 cm in the far half.
 * **Sound**: a short low bark from its side as it is fired, a crunch when it is shot.
-* `judge::RULES` 35. Older replays meet only their walls and beams.
+* `judge::RULES` 35; the first Normal songs lost theirs in 37. Older replays meet what they met then.
 
 **Shape rules as implemented** (2026-12-18, Claude worker 4; `pulsefire_core::judge`, CI-tested, not playtested):
 
@@ -224,6 +224,20 @@ The **auto-charter** is a deterministic function of (song seed, difficulty):
 7. Aim each burst or splitter toward the next target on its starting side within two beats. For splitters, swap the shard order or tilt the pair (0.8 cells across and 0.6 up or down per shard) only for a shorter return. Keep the two-cell span and check both waiting shards against mines and incoming targets. For bursts, try eight directions at half a cell per pip. Keep the inward sweep unless a clear path shortens the return or clears an overlap at equal distance. Check every pip against heads, both twin halves and mines through one beat after the burst, leaving half a cell of space on new paths.
 
 8. On Easy and Normal, the first armoured target, hold, twin and so on comes alone: no single target within two beats of it.
+
+#### The first hour
+
+Easy teaches taps, holds, armour, walls and beams. On **Normal** each song then adds at most one thing, in setlist order (`audio/src/song/ramp.rs`):
+
+| Song | New on Normal |
+| --- | --- |
+| Glasswork | L R colours |
+| Ember Relay | twins |
+| Static Bloom | splitters and shields |
+| Copper Circuit | bursts |
+| Parallax Engine | slugs (`NORMAL_WITHOUT_SLUGS`, `core/src/obstacle/slug.rs`) |
+
+Until then those sounds are taps, or armour where a row of taps gets long. So PLAY never puts more than one lesson before a Normal song played in order. Hard and Expert have everything from the first song: whoever picks them asked for it. The other rules of this section hold as before.
 
 **The drop is the peak.** Outside drops a chart gets less (`Rules::cap`, `Rules::jump`):
 
