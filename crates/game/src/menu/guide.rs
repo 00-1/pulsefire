@@ -32,6 +32,12 @@ impl FrontEnd {
         }
     }
 
+    /// No song cleared yet: the title leaves out TOUR, DAILY, RECORDS and
+    /// REWARDS until one is.
+    pub(super) fn early(&self) -> bool {
+        self.guided && self.profile.tours.is_empty() && !self.profile.records.iter().any(|(_, r)| r.grade != Grade::F)
+    }
+
     /// The difficulty played most, the harder of two equals. Easy at first.
     fn usual_difficulty(&self) -> Difficulty {
         let plays = |d| self.profile.records.iter().filter(|(_, r)| r.difficulty == d).map(|(_, r)| u64::from(r.plays)).sum::<u64>();
@@ -228,6 +234,28 @@ mod tests {
             }
             d.click(Act::Posture(false));
             assert!(started(&d.take(), 0));
+        }
+    }
+
+    #[test]
+    fn the_title_grows_after_a_first_clear() {
+        let extras = [Act::Tour, Act::Records, Act::Rewards];
+        let mut d = guided();
+        d.fe.set_players(0, Default::default());
+        d.fe.set_day(20_805);
+        d.click(Act::Back);
+        d.frame(MenuInput::default());
+        assert_no_collisions(d.fe.layout(), "a new player's title");
+        assert!(extras.iter().all(|&a| d.fe.layout().find(a).is_none()));
+        for a in [Act::Play, Act::Tutorial, Act::TutorialOneHand, Act::Calibrate, Act::Settings, Act::Players] {
+            assert!(d.fe.layout().find(a).is_some(), "{a:?}");
+        }
+        for (grade, there) in [(Grade::F, false), (Grade::C, true)] {
+            d.fe.song_finished(run(1, Difficulty::Easy, grade, 100, false), &mut Vec::new());
+            d.click(Act::ToSongSelect);
+            d.click(Act::Back);
+            d.frame(MenuInput::default());
+            assert!(extras.iter().all(|&a| d.fe.layout().find(a).is_some() == there), "{grade:?}");
         }
     }
 

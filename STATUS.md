@@ -114,6 +114,7 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - **The way in:** STAND or SIT, the clicks of the calibration, the tutorial, then PLAY starts Glasswork on Easy. Each step shows as an icon. Unused player slots get the same. The full three-step CALIBRATE is still on the title.
   - **The way on:** results after a plain clear used to offer nothing below an A. Now NEXT opens a song not played yet, then Easy offers Normal. 1 HAND stays 1 HAND.
   - **Song select** opens on the difficulty played most, Easy at first. It was always Normal.
+  - **Title:** TOUR, DAILY, RECORDS and REWARDS appear after a first clear.
   - **Bluetooth on a first launch:** the clicks alone cannot measure the picture's delay, so past 60 ms the picture is held back by the same amount. That is an estimate. CALIBRATE measures it.
   - **Checked:** a simulated player goes from STAND to the results of the first song through the panels alone (`a_guided_first_launch_reaches_the_results_of_a_first_song`). On the branch at 8ba2ed5 the [Android emulator](https://github.com/00-1/pulsefire/actions/runs/50477896403) and [Monado](https://github.com/00-1/pulsefire/actions/runs/50477896316) passed, and six of seven [Android jobs](https://github.com/00-1/pulsefire/actions/runs/50477896319). The seventh, a bot sweep, failed the same way on main at d272782. ce614bd on main changed that check.
   - **Untested on Quest.** Nobody new to the game has tried it: whether the panels explain themselves is step A1 of the headset session.
