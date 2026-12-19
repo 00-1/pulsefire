@@ -20,7 +20,6 @@
 //! hold  3840 4 R   e3 dur=960 path=e3>f3>f2
 //! burst 5760 5 any c2 n=4 step=120 dir=+1,0
 //! mine  6720 6 -   d3
-//! armor 7680 7 any c3 hits=3 step=480
 //! ```
 //! Lock-point cells: columns `a`-`g` = -36..+36 degrees yaw in 12 degree
 //! steps, rows `1`-`4` = -10..+26 degrees pitch in 12 degree steps;
@@ -34,9 +33,6 @@
 //! * `burst`: a head plus `n` (2..=8) pips, `step` ticks apart (eighths or
 //!   sixteenths), each offset by `dir` cells (column, row; fractions allowed)
 //!   from the previous one.
-//! * `armor`: an armoured target that takes `hits` (2..=3) shots on the
-//!   beat at one lock point, `step` ticks apart (an eighth to a quarter
-//!   note). Each later hit knocks off a plate (GAME_DESIGN §2).
 
 use crate::sha256::{hex, Sha256};
 use crate::tempo::{TempoChange, TempoError, TempoMap, PPQ};
@@ -52,9 +48,6 @@ pub const HOLD_TICK: u64 = PPQ as u64 / 2;
 /// Pip count limits for bursts.
 pub const MIN_PIPS: u8 = 2;
 pub const MAX_PIPS: u8 = 8;
-/// Hit count limits for armoured targets.
-pub const MIN_HITS: u8 = 2;
-pub const MAX_HITS: u8 = 3;
 
 /// Note shape beyond a single shell. The hand restriction lives in
 /// [`NoteKind`]; for `Twin` it is always `Any` (each half has its own hand).
@@ -67,9 +60,6 @@ pub enum Shape {
     Hold { dur: u64, path: [(f32, f32); MAX_PATH], len: u8 },
     /// `n` pips after the head, `step` ticks apart, moving `dir` cells each.
     Burst { n: u8, step: u64, dir: (f32, f32) },
-    /// `hits` shots at the note's own cell, `step` ticks apart: the head,
-    /// then `hits - 1` plates.
-    Armor { hits: u8, step: u64 },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -230,7 +220,6 @@ impl Note {
             Shape::Tap | Shape::Twin { .. } => self.tick,
             Shape::Hold { dur, .. } => self.tick.saturating_add(dur),
             Shape::Burst { n, step, .. } => self.tick.saturating_add(u64::from(n) * step),
-            Shape::Armor { hits, step } => self.tick.saturating_add(u64::from(hits.saturating_sub(1)) * step),
         }
     }
     /// Cell (column, row) of burst pip `k` (0 = head).
@@ -267,7 +256,7 @@ pub enum ChartError {
     Unordered { id: u32 },
     TickRange { id: u32 },
     CellRange { id: u32 },
-    /// Hold duration, burst or armour count/step or path length out of range.
+    /// Hold duration, burst count/step or path length out of range.
     ShapeRange { id: u32 },
     NoNotes,
 }
@@ -374,15 +363,15 @@ impl Chart {
                     windows = Some((num(f.next(), ln, "windows")?, num(f.next(), ln, "windows")?, num(f.next(), ln, "windows")?))
                 }
                 "radius" => radius = Some(num::<f32>(Some(rest), ln, "radius")?),
-                "tap" | "mine" | "twin" | "hold" | "burst" | "armor" => {
+                "tap" | "mine" | "twin" | "hold" | "burst" => {
                     let syn = |msg| ChartError::Syntax { line: ln, msg };
                     let tick = num(f.next(), ln, "note tick")?;
                     let id = num(f.next(), ln, "note id")?;
                     let hand = f.next().ok_or(syn("note hand"))?;
                     let kind = match (key, hand) {
-                        ("tap" | "hold" | "burst" | "armor", "any") => NoteKind::Any,
-                        ("tap" | "hold" | "burst" | "armor", "L") => NoteKind::Left,
-                        ("tap" | "hold" | "burst" | "armor", "R") => NoteKind::Right,
+                        ("tap" | "hold" | "burst", "any") => NoteKind::Any,
+                        ("tap" | "hold" | "burst", "L") => NoteKind::Left,
+                        ("tap" | "hold" | "burst", "R") => NoteKind::Right,
                         ("mine", "-") => NoteKind::Mine,
                         ("twin", "-") => NoteKind::Any,
                         _ => return Err(syn("note hand")),
@@ -431,11 +420,6 @@ impl Chart {
                                 .and_then(|(a, b)| Some((parse_signed(a)?, parse_signed(b)?)))
                                 .ok_or(syn("burst dir"))?;
                             Shape::Burst { n, step, dir }
-                        }
-                        "armor" => {
-                            let hits = take_arg(&mut args, "hits").and_then(|v| v.parse().ok()).ok_or(syn("armor hits"))?;
-                            let step = take_arg(&mut args, "step").and_then(|v| v.parse().ok()).ok_or(syn("armor step"))?;
-                            Shape::Armor { hits, step }
                         }
                         _ => Shape::Tap,
                     };
@@ -512,11 +496,6 @@ impl Chart {
                         return Err(ChartError::CellRange { id: n.id });
                     }
                 }
-                Shape::Armor { hits, step } => {
-                    if n.kind == NoteKind::Mine || !(MIN_HITS..=MAX_HITS).contains(&hits) || step < PPQ as u64 / 2 || step > PPQ as u64 || n.end_tick() > MAX_TICK {
-                        return Err(ChartError::ShapeRange { id: n.id });
-                    }
-                }
             }
             prev = n.tick;
         }
@@ -577,7 +556,6 @@ impl Chart {
                 Shape::Burst { n: pips, step, dir } => {
                     writeln!(s, "burst {tick} {id} {hand} {cell} n={pips} step={step} dir={},{}", Signed(dir.0), Signed(dir.1))
                 }
-                Shape::Armor { hits, step } => writeln!(s, "armor {tick} {id} {hand} {cell} hits={hits} step={step}"),
             };
         }
     }
@@ -676,7 +654,7 @@ mine 2400 4 - d3
     #[test]
     fn shapes_parse_validate_and_round_trip() {
         let text = format!(
-            "{SAMPLE}twin 2880 5 - b2,f2\nhold 3840 6 R e3 dur=960 path=e3>f3>f2\nhold 4800 7 any d1 dur=480\nburst 5760 8 any c2 n=4 step=120 dir=+1,-0.25\narmor 7680 9 L c3 hits=3 step=480\n"
+            "{SAMPLE}twin 2880 5 - b2,f2\nhold 3840 6 R e3 dur=960 path=e3>f3>f2\nhold 4800 7 any d1 dur=480\nburst 5760 8 any c2 n=4 step=120 dir=+1,-0.25\n"
         );
         let c = Chart::parse(&text).unwrap();
         assert_eq!(c.notes[4].shape, Shape::Twin { col2: 5, row2: 2.0 });
@@ -692,16 +670,13 @@ mine 2400 4 - d3
         assert_eq!(c.notes[7].shape, Shape::Burst { n: 4, step: 120, dir: (1.0, -0.25) });
         assert_eq!(c.notes[7].pip_cell(4), (6.0, 1.0));
         assert_eq!(c.notes[7].end_tick(), 6240);
-        assert_eq!(c.notes[8].shape, Shape::Armor { hits: 3, step: 480 });
-        assert_eq!((c.notes[8].kind, c.notes[8].end_tick()), (NoteKind::Left, 8640));
-        assert_eq!(c.last_tick(), 8640);
+        assert_eq!(c.last_tick(), 6240);
         let again = Chart::parse(&c.to_text()).unwrap();
         assert_eq!(again.notes, c.notes);
         assert_eq!(again.hash(), c.hash());
         assert!(c.to_text().contains("hold 3840 6 R e3 dur=960 path=e3>f3>f2\n"), "{}", c.to_text());
         assert!(c.to_text().contains("burst 5760 8 any c2 n=4 step=120 dir=+1,-0.25\n"), "{}", c.to_text());
         assert!(c.to_text().contains("twin 2880 5 - b2,f2\n"));
-        assert!(c.to_text().contains("armor 7680 9 L c3 hits=3 step=480\n"), "{}", c.to_text());
         // The streamed hash is the hash of the canonical text.
         assert_eq!(c.hash(), crate::sha256::sha256(c.to_text().as_bytes()));
         for (v, t) in [(120_000, "120.0"), (116_500, "116.5"), (100_050, "100.05"), (1, "0.001"), (99_999, "99.999")] {
@@ -757,14 +732,6 @@ mine 2400 4 - d3
         assert_eq!(Chart::parse(&off).unwrap_err(), ChartError::CellRange { id: 9 });
         let pips = format!("{SAMPLE}burst 2880 9 any a2 n=9 step=120 dir=+0.5,0\n");
         assert_eq!(Chart::parse(&pips).unwrap_err(), ChartError::ShapeRange { id: 9 });
-        for bad in ["hits=1 step=480", "hits=4 step=480", "hits=2 step=120", "hits=2 step=960"] {
-            let armor = format!("{SAMPLE}armor 2880 9 any c2 {bad}\n");
-            assert_eq!(Chart::parse(&armor).unwrap_err(), ChartError::ShapeRange { id: 9 }, "{bad}");
-        }
-        let armor_hand = format!("{SAMPLE}armor 2880 9 - c2 hits=2 step=480\n");
-        assert!(matches!(Chart::parse(&armor_hand).unwrap_err(), ChartError::Syntax { msg: "note hand", .. }));
-        let armor_nohits = format!("{SAMPLE}armor 2880 9 any c2 step=480\n");
-        assert!(matches!(Chart::parse(&armor_nohits).unwrap_err(), ChartError::Syntax { msg: "armor hits", .. }));
         let args = format!("{SAMPLE}tap 2880 9 any a2 dur=5\n");
         assert!(matches!(Chart::parse(&args).unwrap_err(), ChartError::Syntax { .. }));
         let ppq = SAMPLE.replace("ppq 480", "ppq 96");
