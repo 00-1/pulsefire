@@ -61,6 +61,7 @@ FORMATS = {
     "display": "edge->display p50 {:.1} p99 {:.1}ms",
     "sync": "edge->sync p50 {:.1} p99 {:.1}ms",
     "cb": "cb p99 {:.2} max {:.2}ms over {}",
+    "latch": "latch p50 {:.2} p99 {:.2}ms aim p99 {:.3}deg",
     "fov": " | fov {}",
     "quality": " | quality {}",
     "shed": "quality step {step}: the GPU missed frames",

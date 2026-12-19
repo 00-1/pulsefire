@@ -618,6 +618,10 @@ unsafe fn run_vulkan(
     // lowers the picture to hold the frame rate; 1 to 4 hold that step.
     let mut quality = Quality::from_property(&debug_property(c"debug.pulsefire.quality"));
     let mut was_in_song = false;
+    // `adb shell setprop debug.pulsefire.latch off` (then restart) draws with
+    // the poses read at the start of the frame, to compare.
+    let latching = debug_property(c"debug.pulsefire.latch") != b"off";
+    log::info!("late latch: {latching}");
     let poll_ms = input_poll::period_ms(&debug_property(c"debug.pulsefire.input"));
     let mut poller: Option<InputPoller> = None;
     // Hands whose shot already clicked before aim location.
@@ -1106,6 +1110,8 @@ unsafe fn run_vulkan(
             }
         }
 
+        let located = Instant::now();
+
         let capture = game.input_capture();
         {
             let (now_ns, display_ns) = crate::xr_clock::frame_times(now_ns, observed_ns, t_display, xr_to_mono);
@@ -1245,6 +1251,29 @@ unsafe fn run_vulkan(
         let acquire = lap();
         device.wait_for_fences(&[fences[frame]], true, u64::MAX).map_err(xe("fence wait"))?;
         let fence = lap();
+        sc.handle.wait_image(xr::Duration::INFINITE).map_err(runtime("wait image"))?;
+        let wait = lap();
+        // Nothing is left to wait for: read the poses again for the same
+        // display time and draw with those (`latch.rs`).
+        if latching {
+            let since = located.elapsed();
+            let mut fresh = views;
+            let (flags, count) = locate_views(&session, &stage, fs.predicted_display_time, &mut fresh)?;
+            if count == VIEW_COUNT as usize && flags.contains(required) {
+                views = fresh;
+            }
+            let mut turned = 0.0f32;
+            for (h, old) in hand_poses.iter().enumerate().filter(|(_, p)| p.valid) {
+                if let Some((pose, _)) = locate_hand(&hands.aim_spaces[h], &stage, fs.predicted_display_time) {
+                    let pose = pose.tilted(tilt);
+                    scene.latch(h, old, &pose);
+                    if pose.valid {
+                        turned = turned.max(crate::latch::aim_change(old, &pose));
+                    }
+                }
+            }
+            game.perf.latched(since.as_nanos() as i64, turned);
+        }
         device.reset_fences(&[fences[frame]]).map_err(xe("fence reset"))?;
         let q0 = 2 * frame as u32;
         if let (Some(qp), true) = (query_pool, queries_written[frame]) {
@@ -1278,8 +1307,6 @@ unsafe fn run_vulkan(
         device.end_command_buffer(cmd).map_err(xe("end cmd"))?;
         let record = lap();
 
-        sc.handle.wait_image(xr::Duration::INFINITE).map_err(runtime("wait image"))?;
-        let wait = lap();
         #[cfg(feature = "fault-injection")]
         fault.check(crate::fault::Step::Submit)?;
         device
@@ -1314,7 +1341,7 @@ unsafe fn run_vulkan(
                 let end = total - previous;
                 log::info!(
                     "launch draw {launch_draw} slot {frame} us total {total} prep {prep} acquire {acquire} \
-                     fence {fence} record {record} wait {wait} submit {submit} release {release} end {end}"
+                     fence {fence} wait {wait} record {record} submit {submit} release {release} end {end}"
                 );
             }
         }
