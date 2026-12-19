@@ -80,6 +80,14 @@ fn main() {
     let out = std::path::PathBuf::from(std::env::args().nth(1).unwrap_or_else(|| "target/menus".into()));
     std::fs::create_dir_all(&out).expect("out dir");
     let songs = catalogue::songs();
+    // A first launch: posture, clicks, and the results of the lessons.
+    let mut g = Shots { fe: FrontEnd::new(Profile::default(), catalogue::songs()), t: 0.0, cmds: Vec::new(), out: out.clone() };
+    g.fe.set_calibration_enabled(true, 48_000);
+    g.fe.set_guided(true);
+    g.shot("00-guide-1", Some(Act::Posture(false)));
+    g.click(Act::Posture(false));
+    g.shot("00-guide-2", None);
+    g.click(Act::CalSkip);
     // A mid-progress profile: a few stars, some records.
     let mut profile = Profile::default();
     let rec = |d, score, acc_bp, grade, fc, stars| Record {
@@ -186,6 +194,8 @@ fn main() {
         sections: sections(&[9_900, 9_700, 8_900, 9_800, 9_600, 9_900, 9_750, 9_400, 9_900], s.fe.sections(1).len()),
         aim: aim(),
     };
+    g.fe.song_finished(RunResult { song: 0, difficulty: Difficulty::Easy, ..r.clone() }, &mut Vec::new());
+    g.shot("00-guide-3", None);
     s.fe.song_finished(r, &mut s.cmds);
     s.shot("06-results", Some(Act::ToSongSelect));
     let mut fail = RunResult { grade: Grade::F, full_combo: false, score: 12_300, acc_bp: 5_120, timing_ms: Some((-4.0, 38.0)), hist: histogram(&late_errors(72, -4.0, 38.0), 48_000), ..s.fe.result().unwrap().0.clone() };

@@ -21,7 +21,7 @@ pub fn player_file(n: usize, name: &str) -> String {
 pub const CLEAR_HOLD_SECS: f64 = 1.5;
 
 /// Somebody has played on this profile.
-fn in_use(p: &Profile) -> bool {
+pub(super) fn in_use(p: &Profile) -> bool {
     p.tutorial_done || p.calibrated || !p.records.is_empty() || !p.tours.is_empty() || p.career.secs > 0
 }
 
@@ -77,7 +77,7 @@ impl FrontEnd {
         player_file(self.player, &crate::profile::replay_file(song_id, d))
     }
 
-    /// Host: hand over to slot `n`, on the title, as after a fresh start.
+    /// Host: hand over to slot `n`, as after a fresh start.
     /// The host saves the old player's profile first.
     pub fn switch_player(&mut self, n: usize, cmds: &mut Vec<Command>) {
         if n == self.player || n >= self.slots.len() {
@@ -88,8 +88,8 @@ impl FrontEnd {
         self.hand_over(n, next, cmds);
     }
 
-    /// Host: empty slot `n`. The running player starts over on the title, as
-    /// on a first launch. The host deletes the files.
+    /// Host: empty slot `n`. The running player starts over, as on a
+    /// first launch. The host deletes the files.
     pub fn clear_player(&mut self, n: usize, cmds: &mut Vec<Command>) {
         if n >= self.slots.len() {
             return;
@@ -115,6 +115,7 @@ impl FrontEnd {
         fe.calibration_enabled = self.calibration_enabled;
         fe.estimated_input = self.estimated_input;
         fe.rate = self.rate;
+        fe.guided = self.guided;
         fe.audio_fault = self.audio_fault;
         fe.hand_lost = self.hand_lost;
         fe.host_route = self.host_route;
@@ -126,6 +127,7 @@ impl FrontEnd {
         *self = fe;
         // This player's offsets for the output in use now.
         self.set_audio_route(self.host_route, cmds);
+        self.begin_guide();
     }
 
     fn slot(&self, n: usize) -> &Profile {

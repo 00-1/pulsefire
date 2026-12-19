@@ -1,6 +1,6 @@
 //! The step offered on the results (GAME_DESIGN §7 Results): down a
-//! difficulty after a fail, up one after a good clear, a new song,
-//! or a missing medal. One button, one press, no words about it.
+//! difficulty after a fail, up one after a good clear, a new song, a
+//! missing medal, or a song not played yet. One button, one press, no words about it.
 
 use super::*;
 
@@ -14,6 +14,10 @@ pub(super) enum NextStep {
     NoFail,
     /// Song select on a song this run unlocked.
     NewSong(usize),
+    /// From the lessons into a first song, on Easy.
+    First(usize),
+    /// Song select on an open song not played yet.
+    Song(usize),
     /// Chase a missing medal on this chart.
     Medal(Modifier),
 }
@@ -29,6 +33,8 @@ impl NextStep {
                 (icon, name.into())
             }
             NextStep::NewSong(_) => (Icon::Gift, "NEW".into()),
+            NextStep::First(_) => (Icon::Play, "PLAY".into()),
+            NextStep::Song(_) => (Icon::Skip, "NEXT".into()),
         }
     }
 }
@@ -42,8 +48,11 @@ impl FrontEnd {
     pub(super) fn next_step(&self) -> Option<NextStep> {
         let (r, prog) = self.result.as_ref()?;
         let s = &self.songs[r.song];
-        if s.tutorial || self.tour_run.is_some() {
+        if self.tour_run.is_some() {
             return None;
+        }
+        if s.tutorial {
+            return self.profile.records.is_empty().then(|| self.unplayed(r.song).map(NextStep::First)).flatten();
         }
         let at = level(r.difficulty);
         let speed = PRACTICE_SPEEDS.iter().position(|&p| p == r.speed_pct)?;
@@ -73,11 +82,27 @@ impl FrontEnd {
         if let Some(&i) = prog.songs_unlocked.first() {
             return Some(NextStep::NewSong(i));
         }
-        // Stars are shared across modifiers. Only a medal proves that
-        // the harder chart was cleared with this particular modifier.
+        if let Some(step) = self.climb(r, at) {
+            return Some(step);
+        }
+        // Nothing left to climb for now: another song while one is unheard,
+        // then a first try at Normal, where the next stars are. A modifier
+        // run ends here, since the new song would be a different game.
+        if r.modifier != Modifier::None {
+            return None;
+        }
+        let normal = r.difficulty == Difficulty::Easy && !r.no_fail && self.profile.record(s.id, Difficulty::Normal).is_none();
+        self.unplayed(r.song).map(NextStep::Song).or(normal.then_some(NextStep::Level(Difficulty::Normal)))
+    }
+
+    /// The same song after a good clear: a level up, or a missing medal.
+    fn climb(&self, r: &RunResult, at: usize) -> Option<NextStep> {
         if r.grade < Grade::A || r.no_fail {
             return None;
         }
+        let s = &self.songs[r.song];
+        // Stars are shared across modifiers. Only a medal proves that
+        // the harder chart was cleared with this particular modifier.
         if let Some(&up) = Difficulty::ALL.get(at + 1) {
             let fresh = match r.modifier {
                 Modifier::None => self.profile.record(s.id, up).is_none_or(|b| b.stars == 0),
@@ -105,6 +130,18 @@ impl FrontEnd {
         let song = r.song;
         let (d, no_fail, speed, modifier) = match step {
             NextStep::NewSong(i) => return self.open_chart(i, self.difficulty_for(i), cmds),
+            NextStep::Song(i) => {
+                self.difficulty = r.difficulty;
+                return self.open_chart(i, self.difficulty_for(i), cmds);
+            }
+            NextStep::First(i) => {
+                // Same hands as in the lessons.
+                let modifier = if r.modifier == Modifier::OneHand { Modifier::OneHand } else { Modifier::None };
+                (self.song, self.difficulty, self.section, self.speed_pct, self.modifier) = (i, Difficulty::Easy, 0, 100, modifier);
+                self.start(i, Difficulty::Easy, false, 100, None, cmds);
+                self.current_modifier = modifier;
+                return;
+            }
             NextStep::Medal(m) => {
                 self.modifier = m;
                 self.no_fail = false;
@@ -120,6 +157,15 @@ impl FrontEnd {
         self.current_modifier = modifier;
         // The arena stays where it was, as on RETRY.
         self.start_retry = true;
+    }
+
+    /// The next open song after `from` without a record on any difficulty.
+    fn unplayed(&self, from: usize) -> Option<usize> {
+        let n = self.songs.len();
+        (1..n).map(|k| (from + k) % n).find(|&i| {
+            let s = &self.songs[i];
+            !s.tutorial && progress::song_unlocked(&self.profile, s) && Difficulty::ALL.into_iter().all(|d| self.profile.record(s.id, d).is_none())
+        })
     }
 
     /// The chosen difficulty, or Hard where that is a locked Expert.
@@ -152,12 +198,12 @@ mod tests {
                 .unwrap();
         let difficulty = Difficulty::Easy;
         let clear = |modifier, full_combo| RunResult { modifier, full_combo, ..run(1, difficulty, Grade::S, 1000, false) };
-        for r in [
-            RunResult { assist: true, ..clear(Modifier::None, true) },
-            RunResult { no_fail: true, ..clear(Modifier::None, true) },
-            clear(Modifier::OneHand, true),
+        for (r, want) in [
+            (RunResult { assist: true, ..clear(Modifier::None, true) }, Some(NextStep::Song(2))),
+            (RunResult { no_fail: true, ..clear(Modifier::None, true) }, Some(NextStep::Song(2))),
+            (clear(Modifier::OneHand, true), None),
         ] {
-            assert_eq!(finish(&mut d, r), None);
+            assert_eq!(finish(&mut d, r), want);
         }
         let mut current = Modifier::None;
         for target in [Modifier::Mirror, Modifier::Fade, Modifier::OneLife] {
@@ -301,11 +347,31 @@ mod tests {
             assert!(!opens(&d), "{} songs, one unlocked", songs.len());
             step
         };
-        assert_eq!(go(Difficulty::Easy, Grade::B, false), None);
-        assert_eq!(go(Difficulty::Easy, Grade::S, true), None);
+        // A plain pass, or No-Fail: on to a song not heard yet.
+        assert_eq!(go(Difficulty::Easy, Grade::B, false), Some(NextStep::Song(2)));
+        assert_eq!(go(Difficulty::Easy, Grade::S, true), Some(NextStep::Song(2)));
         assert_eq!(go(Difficulty::Easy, Grade::A, false), Some(NextStep::Level(Difficulty::Normal)));
         assert_eq!(go(Difficulty::Normal, Grade::F, false), Some(NextStep::Level(Difficulty::Easy)));
         assert_eq!(go(Difficulty::Easy, Grade::A, false), Some(NextStep::Level(Difficulty::Normal)), "a fail is not a clear");
+    }
+
+    #[test]
+    fn a_plain_pass_leads_through_every_open_song_then_to_normal() {
+        let mut d = Driver::new();
+        d.fe.profile.tutorial_done = true;
+        let pass = |song, difficulty| run(song, difficulty, Grade::C, 1_000, false);
+        assert_eq!(finish(&mut d, pass(1, Difficulty::Easy)), Some(NextStep::Song(2)));
+        d.click(Act::NextStep);
+        assert_eq!((d.fe.screen(), d.fe.song, d.fe.difficulty), (Screen::SongSelect, 2, Difficulty::Easy));
+        assert!(d.take().contains(&Command::Preview(Some(2))), "heard before it is started");
+        // Every open song has been played: a first try at Normal.
+        assert_eq!(finish(&mut d, pass(2, Difficulty::Easy)), Some(NextStep::Level(Difficulty::Normal)));
+        assert_eq!(finish(&mut d, pass(2, Difficulty::Normal)), None);
+        // A locked Expert on the next song falls back to Hard.
+        d.fe.profile.records.retain(|r| r.0 != d.fe.songs[2].id);
+        assert_eq!(finish(&mut d, pass(1, Difficulty::Expert)), Some(NextStep::Song(2)));
+        d.click(Act::NextStep);
+        assert_eq!((d.fe.song, d.fe.difficulty), (2, Difficulty::Hard));
     }
 
     #[test]
@@ -315,7 +381,7 @@ mod tests {
         // Older save with a clear but no assist field or medals.
         d.fe.profile = Profile::parse(&format!("pulsefire-profile 1\nbest {id} normal 0 900 8000 B 0 0 1 1\n")).unwrap();
         let easy = |modifier, assist| RunResult { modifier, assist, ..run(1, Difficulty::Easy, Grade::A, 1000, false) };
-        assert_eq!(finish(&mut d, easy(Modifier::None, false)), None);
+        assert_eq!(finish(&mut d, easy(Modifier::None, false)), Some(NextStep::Song(2)));
         d.fe.profile.add_medals(id, Difficulty::Normal, Modifier::Mirror.medal_bit());
         assert_eq!(finish(&mut d, easy(Modifier::OneHand, true)), None);
         assert_eq!(finish(&mut d, easy(Modifier::OneHand, false)), Some(NextStep::Level(Difficulty::Normal)));

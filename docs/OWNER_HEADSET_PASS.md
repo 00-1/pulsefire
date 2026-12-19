@@ -13,16 +13,17 @@ adb logcat -T 1 -s pulsefire > pf-session.log
 
 ## A · Play twice
 
-1. **Launch** facing away from your usual forward. Title facing you? Both eyes and sound working? Pick an unused PLAYER slot.
+1. Clear room to lean and duck. **Launch** facing away from your usual forward. The first panel (STAND / SIT) should face you. Both eyes and sound working? If the title opens instead, pick an unused PLAYER slot.
+   - Follow the panels: STAND or SIT → tap the clicks → ACCEPT → lessons (hit SHOOT; in DODGE follow the white arrow) → PLAY. Did you ever not know what to do? First confusing lesson? Was the first song too easy or too hard?
+   - Then SONGS → B → title.
 2. **CALIBRATE**. Tap each click → ACCEPT. Tap each flash → ACCEPT.
    - **CHECK → START**. Shoot eight. Under four hits? Try AGAIN.
    - Note AVG and HITS. After SHIFT, test AGAIN.
    - DONE → note INPUT and VISUAL → DONE.
-3. **SETTINGS → COMFORT**. PERFORMANCE HUD on, REFRESH 90. Clear room to lean and duck. SEATED skips ducks. OBSTACLES OFF skips DODGE.
+3. **SETTINGS → COMFORT**. PERFORMANCE HUD on, REFRESH 90. SEATED skips ducks. OBSTACLES OFF skips DODGE.
    - **INPUT**. Keep PULL on AUTO. With one controller, set DOMINANT HAND.
-4. **TUTORIAL**. One controller? Choose the matching **1 HAND L** or **1 HAND R**.
-   - Hit SHOOT. In DODGE, follow the white arrow. First confusing lesson?
-   - **LEFT LOST / RIGHT LOST**? Wake that controller → warning clears → RESUME.
+4. One controller only: **1 HAND L** or **1 HAND R** on the title.
+   - **LEFT LOST / RIGHT LOST** at any time? Wake that controller → warning clears → RESUME.
 5. **PLAY → Ember Relay → NORMAL**. For one controller, also cycle MOD to **1 HAND**. Low targets visible? Sound, flash and vibration together?
 6. **REFRESH 120**. Repeat A5. Any stutters? Return to 90. Check actual rates in the log.
 

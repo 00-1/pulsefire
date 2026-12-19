@@ -524,6 +524,15 @@ impl Player {
     pub fn first_session(&mut self, input_ms: i64, flash_ms: i64) -> Result<FirstReport, String> {
         let mut r = FirstReport::default();
         self.tilt = 0.0;
+        // The guide: into its timing step and back, then on to the title for
+        // the full calibration and the settings.
+        self.press(Screen::Welcome, Act::Posture(false))?;
+        self.press(Screen::Calibrate, Act::CalStart)?;
+        self.wait(500)?;
+        self.packet.hands[1].buttons[2][0] = 1;
+        self.wait(150)?;
+        self.packet.hands[1].buttons[2][0] = 0;
+        self.press(Screen::Welcome, Act::Back)?;
         self.press(Screen::Title, Act::Calibrate)?;
         self.press(Screen::Calibrate, Act::CalStart)?;
         self.tap_along(input_ms * MS)?;
@@ -599,6 +608,10 @@ impl Player {
             if step > 0 {
                 self.press(Screen::Title, Act::Players)?;
                 self.press(Screen::Players, Act::Player(slot as u8))?;
+            }
+            if slot == 1 {
+                // Nobody has played there: the guide, left at once.
+                self.press(Screen::Welcome, Act::Back)?;
             }
             let seen = self.reach(Screen::Title)?.profile;
             let tilt = if slot == 0 { AIM_ANGLE_DEG } else { 0.0 };
