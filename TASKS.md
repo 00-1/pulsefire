@@ -120,6 +120,9 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Narrower Perfect tick (M-MASTER D3; XS, once lw1's sounds are in): lw7's version is in 6a82088 on `w7-rival` (two lines of `synth.rs` and a sim limit in `mix.rs`). Measure it against the new master before taking it.
 
 ## From cloud agents
+- [ ] lw6 holds `tools/android_emulator.py`: this patch changes three lines in `runtime_gone` only. Harvest with a 3-way merge. ([report](docs/cloud/emulator-20261219-2345.md))
+- [ ] After the first CI run: if "session lost in a menu: left cleanly" fails, or a native crash follows `injected session loss at end frame`, the drain before the swapchain is dropped in `xr_app.rs` is the place to look (owner or lw). ([report](docs/cloud/emulator-20261219-2345.md))
+- [ ] Owner: the good bot (about 90 % accuracy on Hard) fails 8 of 12 Expert charts with health on, and the novice fails even Easy. Is that the intended health tuning for Expert and Easy (GAME_DESIGN §4 Health)? ([report](docs/cloud/sim-20261219-2350.md))
 - [ ] docs lane: GAME_DESIGN "Pause and resume", On pause: "QUIT goes through once held for 1.5 s (trigger or A/X; the button fills up), like the bin on PLAYERS. With the headset off it is one pull." ([report](docs/cloud/menus-20261219-2316.md))
 - [ ] TASKS: close M-FEEL D3. Also close the old "Redo cloud patch … Menus: a held thumbstick" line: that work landed as 296a226. ([report](docs/cloud/menus-20261219-2316.md))
 - [ ] Owner, on headset: play an Easy song up to its last drop. Do the two bars before it read as the song's figure, and is a second hit one beat before the drop fair on Easy? ([report](docs/cloud/charts-20261219-2316.md))
