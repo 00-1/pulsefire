@@ -866,11 +866,14 @@ fn peak_keeps_first_maximum_even_after_scene_reuse() {
 /// Edge pixels may differ, where both sides of a thin block share a sample.
 fn culling_shows_nothing(cam: &mut Camera, scene: &Scene, name: &str) {
     let mut all = Vec::new();
+    // Pixels are read back only for a picture; nobody needs to keep these.
+    let path = std::env::temp_dir().join("culling.png");
     cam.renderer.swap_both_sides().expect("cull off");
-    let before = cam.draw(scene, None, |pixels| all.extend_from_slice(pixels));
+    let before = cam.draw(scene, Some(&path), |pixels| all.extend_from_slice(pixels));
     cam.renderer.swap_both_sides().expect("cull on");
     let mut differ = 0;
-    let after = cam.draw(scene, None, |pixels| {
+    let after = cam.draw(scene, Some(&path), |pixels| {
+        assert!(!pixels.is_empty());
         assert_eq!(all.len(), pixels.len());
         differ = all.chunks_exact(4).zip(pixels.chunks_exact(4)).filter(|(a, b)| (0..3).any(|k| a[k].abs_diff(b[k]) > 12)).count();
     });
