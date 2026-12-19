@@ -310,6 +310,8 @@ pub struct FrontEnd {
     screen: Screen,
     song: usize,
     difficulty: Difficulty,
+    /// Hard is temporary while browsing past an Expert lock.
+    resume_expert: bool,
     no_fail: bool,
     /// RECORDS only. None shows grades.
     record_filter: Modifier,
@@ -574,6 +576,7 @@ impl FrontEnd {
             screen: Screen::Title,
             song,
             difficulty: Difficulty::Normal,
+            resume_expert: false,
             no_fail: false,
             record_filter: Modifier::None,
             show_crowns: false,
@@ -795,6 +798,9 @@ impl FrontEnd {
         let was = self.screen;
         let streaming = self.calibration_running() || self.verifying();
         self.screen = s;
+        if matches!(was, Screen::SongSelect | Screen::Tour) {
+            self.resume_expert = false;
+        }
         self.anchor = true;
         self.dirty = true;
         self.hover = [None; 2];
@@ -1273,6 +1279,14 @@ impl FrontEnd {
         }
     }
 
+    /// Check locks only for Expert, including a temporary fallback on the previous page.
+    fn browse_expert(&mut self, available: impl FnOnce(&Self) -> bool) {
+        if self.difficulty == Difficulty::Expert || self.resume_expert {
+            self.resume_expert = !available(self);
+            self.difficulty = if self.resume_expert { Difficulty::Hard } else { Difficulty::Expert };
+        }
+    }
+
     fn activate_quiet(&mut self, act: Act, cmds: &mut Vec<Command>) {
         match act {
             Act::Play => self.go(Screen::SongSelect, cmds),
@@ -1304,14 +1318,14 @@ impl FrontEnd {
                 self.song = if act == Act::NextSong { (self.song + 1) % n } else { (self.song + n - 1) % n };
                 // Sections differ per song: back to the whole song.
                 self.section = 0;
-                let s = &self.songs[self.song];
-                if !s.tutorial && !progress::difficulty_unlocked(&self.profile, s, self.difficulty) {
-                    self.difficulty = Difficulty::Hard;
+                if !self.songs[self.song].tutorial {
+                    self.browse_expert(|fe| progress::difficulty_unlocked(&fe.profile, &fe.songs[fe.song], Difficulty::Expert));
                 }
                 self.dirty = true;
                 cmds.push(Command::Preview(self.preview()));
             }
             Act::Diff(d) => {
+                self.resume_expert = false;
                 self.difficulty = d;
                 self.dirty = true;
             }
@@ -2439,6 +2453,24 @@ mod tests {
         assert!(!l.buttons[l.find(Act::ApplyOffset).unwrap()].enabled, "applied once");
         d.click(Act::Retry);
         assert!(d.take().contains(&Command::StartSong { song: 2, difficulty: Difficulty::Hard, no_fail: false, speed_pct: 100, section: None }));
+    }
+
+    #[test]
+    fn browsing_past_a_lock_keeps_expert_until_a_chip_is_chosen() {
+        let mut d = Driver::new();
+        progress::record_result(&mut d.fe.profile, &songs(), &run(1, Difficulty::Hard, Grade::S, 10, false));
+        d.click(Act::Play);
+        for choice in [Difficulty::Hard, Difficulty::Easy] {
+            d.click(Act::Diff(Difficulty::Expert));
+            d.click(Act::NextSong);
+            assert_eq!(d.fe.difficulty, Difficulty::Hard);
+            d.click(Act::PrevSong);
+            assert_eq!(d.fe.difficulty, Difficulty::Expert);
+            d.click(Act::NextSong);
+            d.click(Act::Diff(choice));
+            d.click(Act::PrevSong);
+            assert_eq!(d.fe.difficulty, choice);
+        }
     }
 
     #[test]
