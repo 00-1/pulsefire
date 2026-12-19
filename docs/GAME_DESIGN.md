@@ -149,6 +149,8 @@ Why these defaults:
 * **Bullseye:** a shot that passes within 40% of the hit radius from the target's centre pays half the hit's points again (450/300/150). Heads and complete Twins only, and a Twin needs both halves. Accuracy, grade, combo and health ignore it. Aim assist gives it up. Replays from before rules 33 score without it.
 * **Combo** grows with every such hit or held tick. Only heads and complete Twins advance the multiplier. After 10, 30 and 60 of these, the next hit pays ×2, ×4 and ×8 respectively.
 * **Reset** on a miss (including a pip), broken hold, mine hit or obstacle collision. Combo returns to zero and the multiplier to ×1. Dropped ticks after a break or missed head do not reset it again.
+* **Overdrive:** 32 heads or complete Twins hit at ×8 fill a charge. A reset empties a part-filled one, but a full one waits until it is spent. **A or X** spends it: targets pay double (×16) from the press to the end of that beat and for four bars more. Nothing fills meanwhile. It works in every mode but the lessons, with either hand, so it needs no second controller. Accuracy, grade, combo and health ignore it. The press is recorded at the judge's frame (`InputKind::Overdrive`, replay v10, rules 36), so replays, WATCH and best pace score it exactly. It settles no earlier than any other frame would, so a shot still on its way from the other hand counts.
+  * **Seen and felt** (`quest/src/game/overdrive.rs`): gold blocks fill along each gun. When full, they beat with the song, a fifth rises, and the button's letter (X left, A right) floats over each gun. Spent, a gold edge round the platform and the blocks run out with the time left, and the HUD shows ×16. Reduce Motion keeps the gold steady.
 * **Accuracy** averages heads, Twins (once), pips, splitter shards, extra armour hits, scheduled ticks and mines hit. Perfect or held earns 100%, Great 70%, Good 35%, everything else in that list zero. Ignore strays, avoided mines and all obstacle outcomes.
 * **Full Combo** requires a clear without a reset. **Perfect Run** also requires at least one Perfect and no Great or Good. A collision can leave accuracy at 100% and still cost S+. On results the wall icon shows collisions, or a gold check if you dodged them all.
 
@@ -711,7 +713,7 @@ The three danger rows (`quest/src/danger.rs`) only apply to runs that can fail: 
 
 * Layers are extra events beside the song's schedule. Charts, judging, loudness trims and the song underneath are the same at any multiplier, and menus play the plain song.
 * Each layer sits 6 to 19 LU under the plain song and all three add at most 2.5 LU. Where hits and obstacle warnings stand out (150 Hz to 2 kHz) the music rises by at most 1.5 dB. The sim report measures all of it and fails outside. They only use voices the song leaves free.
-* Every song's first drop climbing from x1 to x8 and losing it is in the `multiplier-layers` artifact of the CI workflow.
+* Every song's first drop climbing from x2 to x8 and Overdrive, then losing it all, is in the `multiplier-layers` artifact of the CI workflow.
 
 **Perfects ring on the beat** (`audio/src/body.rs`, `quest/src/game/hit_body.rs`). A sound started when a shot is judged reaches the ear late by the frame, the audio buffer and the headset's own delay.
 

@@ -539,6 +539,7 @@ unsafe fn run(out: &Path) {
         ("obstacle", obstacle_gallery),
         ("show", show_gallery),
         ("debris", debris_gallery),
+        ("overdrive", overdrive_gallery),
         ("gameplay", gameplay),
         ("peaks", expert_peaks),
         ("stereo", stereo_probe),
@@ -1300,6 +1301,31 @@ fn show_gallery(cam: &mut Camera, out: &Path) {
         play.build_scene_with(end, secs, beat, Some(&pulses), true, &hands, &mut scene);
         let n = cam.capture(&scene, &out.join(format!("show-{name}.png")));
         println!("show {name}: instances {n}");
+    }
+}
+
+/// A full Overdrive charge, then the same moment with it spent, as
+/// `overdrive-<what>.png`. On Glasswork, the palest land behind the guns.
+fn overdrive_gallery(cam: &mut Camera, out: &Path) {
+    let song = Song::generate(find("glasswork").expect("glasswork"));
+    let pulses = pulsefire::game::PulseTrack::from_song(&song);
+    let chart = song.chart(Difficulty::Hard);
+    let mut play = Play::new(&chart, RATE, HEAD);
+    play.view = pulsefire::app::view_of(&Profile::default(), "glasswork");
+    let mut frame = render_frame(&mut play, 40);
+    // These shots let go of the holds: give the streak and charge directly.
+    play.score.streak = 100;
+    play.score.charge = pulsefire_core::score::CHARGE_NOTES;
+    for name in ["full", "on"] {
+        if name == "on" {
+            frame += i64::from(RATE) / 10;
+            assert!(play.press_overdrive(frame));
+        }
+        let t = frame as f64 / f64::from(RATE);
+        play.update(frame, t, &mut Vec::new());
+        let mut scene = Scene::default();
+        play.build_scene_with(frame, t, chart.tempo.beat_at_seconds(t), Some(&pulses), true, &hands_for(&play, frame), &mut scene);
+        cam.capture(&scene, &out.join(format!("overdrive-{name}.png")));
     }
 }
 

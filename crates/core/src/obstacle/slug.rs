@@ -139,7 +139,7 @@ mod tests {
     use super::*;
     use crate::chart::{Chart, Hand, Note};
     use crate::geom::{v3, Ray};
-    use crate::judge::{Arena, Input, InputKind, Judge, Judgement, Outcome, Part, RULES};
+    use crate::judge::{Arena, Input, InputKind, Judge, Judgement, Outcome, Part};
     use crate::obstacle::Level;
     use crate::replay::Replay;
     use crate::tempo::TempoMap;
@@ -192,7 +192,7 @@ mod tests {
     fn none_on_easy_or_under_older_rules_or_with_obstacles_off() {
         let n = |d, a| Judge::new(&chart(d), RATE, a).obstacles().list().iter().filter(|o| o.is_slug()).count();
         assert_eq!(n(Difficulty::Easy, arena()), 0);
-        assert_eq!(n(Difficulty::Hard, Arena { rules: RULES - 1, ..arena() }), 0);
+        assert_eq!(n(Difficulty::Hard, Arena { rules: SLUG_RULES - 1, ..arena() }), 0);
         assert_eq!(n(Difficulty::Hard, Arena { obstacles: Level::Off, ..arena() }), 0);
         for d in [Difficulty::Normal, Difficulty::Hard, Difficulty::Expert] {
             assert!(n(d, arena()) > 0 && n(d, Arena { obstacles: Level::Low, seated: true, ..arena() }) > 0, "{d:?}");

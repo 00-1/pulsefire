@@ -21,6 +21,7 @@ mod hit_glow;
 pub mod hud_back;
 mod hold_input;
 mod listener;
+mod overdrive;
 mod popups;
 mod rest;
 mod scoring;
@@ -668,6 +669,8 @@ pub struct Play {
     impact_frame: [i64; 2],
     /// Display-clock seconds of the latest trigger edge per hand (recoil).
     last_shot: [f64; 2],
+    /// Live play: A or X can spend a charge (`overdrive.rs`).
+    can_overdrive: bool,
     /// Legacy replays show the viewer's controllers instead of ghost hands.
     ghost_hands: bool,
     kicks: Vec<Kick>,
@@ -756,6 +759,7 @@ impl Play {
         let replay = Replay { header, inputs: Vec::new(), poses: Vec::new() };
         let mut p = Self::build(chart, header.rate, header.arena(), replay);
         p.ghost_hands = ghost_hands;
+        p.can_overdrive = false;
         p.set_modifier(Modifier::from_flags(header.flags));
         p.set_no_fail(header.flags & pulsefire_core::replay::FLAG_NO_FAIL != 0);
         p
@@ -786,6 +790,7 @@ impl Play {
             last_hit: [f64::MIN; 2],
             impact_frame: [i64::MIN; 2],
             last_shot: [f64::MIN; 2],
+            can_overdrive: true,
             ghost_hands: false,
             kicks: Vec::with_capacity(MAX_KICKS),
             clangs: Vec::with_capacity(deflect::MAX_CLANGS),
@@ -1091,7 +1096,7 @@ impl Play {
                 self.trace_shot(input.frame, input.hand, ray, t);
             }
             InputKind::Release => self.was_held[h] = false,
-            InputKind::Head | InputKind::DodgeWait | InputKind::DodgeReady | InputKind::Aim | InputKind::Sync => {}
+            InputKind::Head | InputKind::DodgeWait | InputKind::DodgeReady | InputKind::Aim | InputKind::Sync | InputKind::Overdrive => {}
         }
         self.pending.push(input);
     }
@@ -1173,7 +1178,17 @@ impl Play {
                 self.judged_dodge(&o, t, cues);
             }
             let (combo, mult, points) = (self.score.combo, self.score.multiplier(), self.score.score);
+            let (charged, spent) = (self.score.charged(), self.score.overdrives);
             self.score_part(&o);
+            if o.part == Part::Overdrive {
+                if self.score.overdrives > spent {
+                    self.overdrive_feels(false, cues);
+                }
+                continue;
+            }
+            if self.score.charged() && !charged {
+                self.overdrive_feels(true, cues);
+            }
             if let Some(p) = &mut self.pace {
                 p.scored(&o, self.score.score - points);
             }
@@ -1444,7 +1459,7 @@ impl Play {
                 return;
             }
             // Already answered by head_input, judged_dodge or slug_shot.
-            (Part::Obstacle, _) => return,
+            (Part::Obstacle | Part::Overdrive, _) => return,
             _ => {}
         }
         self.shed_plate(o, t);
@@ -2079,6 +2094,8 @@ impl Play {
             }
         }
 
+        self.overdrive_scene(frame, beat, hands, scene);
+
         // One fine outer rim beyond the grade shock. No second flash.
         let age = (t - self.combo_swell) / SWELL_SECS;
         if let Some(pos) = self.combo_ring.filter(|_| !calm && (0.0..1.0).contains(&age) && live > 0.0) {
@@ -2090,7 +2107,7 @@ impl Play {
         let shown = if calm { self.score.score } else { self.roll.shown(self.score.score, t) };
         let broke = (1.0 - ((t - self.combo_break) / SWELL_SECS) as f32).clamp(0.0, 1.0);
         let (base, k) = (self.hud_base(), self.hud_scale());
-        hud(scene, &self.score, shown, base, k, pulse.backdrop, [swell(self.combo_swell), swell(self.mult_swell)], broke);
+        hud(scene, &self.score, self.score.factor_at(frame), shown, base, k, pulse.backdrop, [swell(self.combo_swell), swell(self.mult_swell)], broke);
         if let Some(g) = guide {
             g.draw(scene, base, k);
         }
@@ -2882,10 +2899,11 @@ pub fn hud_base(arena: &Arena, radius: f32) -> [f32; 3] {
 const LIFE_BLOCKS: usize = 20;
 
 /// Seven-segment digits: score above, combo + multiplier below.
-/// `shown` is the score to draw while it rolls up. `swell` (1 -> 0) enlarges
+/// `factor` is the multiplier with Overdrive's. `shown` is the score to draw while it rolls up. `swell` (1 -> 0) enlarges
 /// the combo after a milestone and the multiplier after a step; `broke` (1 -> 0)
 /// flashes it red after a combo break. `base` is [`hud_base`], `scale` [`hud_scale`].
-fn hud(scene: &mut Scene, s: &ScoreState, shown: u64, base: [f32; 3], scale: f32, pulse: f32, [swell, step]: [f32; 2], broke: f32) {
+#[allow(clippy::too_many_arguments)]
+fn hud(scene: &mut Scene, s: &ScoreState, factor: u32, shown: u64, base: [f32; 3], scale: f32, pulse: f32, [swell, step]: [f32; 2], broke: f32) {
     // Below the target field, readable with a glance down.
     let k = HUD_K * scale;
     let white = [0.85, 0.9, 1.0, 0.9];
@@ -2902,7 +2920,9 @@ fn hud(scene: &mut Scene, s: &ScoreState, shown: u64, base: [f32; 3], scale: f32
     number(scene, u64::from(s.combo), 4, [base[0] - 1.1 * k, base[1] - 0.95 * k, base[2]], 0.26 * k * (1.0 + 0.35 * swell), combo_col);
     // Multiplier: an x and its digit.
     let (mult, mc) = ([base[0] + 1.1 * k, base[1] - 0.95 * k, base[2]], [tier[0], tier[1], tier[2], 1.0]);
-    number(scene, u64::from(s.multiplier()), 1, mult, 0.26 * k * (1.0 + 0.35 * step), mc);
+    // Two digits in Overdrive: the first stays clear of the x.
+    let (digits, shift) = if factor > 9 { (2, 0.16 * k) } else { (1, 0.0) };
+    number(scene, u64::from(factor), digits, [mult[0] + shift, mult[1], mult[2]], 0.26 * k * (1.0 + 0.35 * step), mc);
     for a in [0.785, -0.785] {
         let rot = math::quat_axis_angle([0.0, 0.0, 1.0], a);
         scene.push(MeshId::Cube, [mult[0] - 0.36 * k, mult[1] - 0.12 * k, mult[2]], [0.27 * k, 0.04 * k, 0.04 * k], rot, mc);
@@ -3837,7 +3857,7 @@ mod tests {
     fn one_life_shows_a_gem_until_it_is_spent_instead_of_the_bar() {
         let count = |s: &ScoreState| {
             let mut sc = Scene::default();
-            hud(&mut sc, s, s.score, [0.0, 1.0, -3.0], 1.0, 0.0, [0.0; 2], 0.0);
+            hud(&mut sc, s, s.multiplier(), s.score, [0.0, 1.0, -3.0], 1.0, 0.0, [0.0; 2], 0.0);
             (sc.lists[MeshId::Gem as usize].len(), sc.lists[MeshId::Cube as usize].len())
         };
         let mut s = ScoreState::new(Difficulty::Normal, false);
@@ -3854,7 +3874,7 @@ mod tests {
             let mut s = ScoreState::new(Difficulty::Normal, false);
             (s.health_cap, s.health) = (cap, health);
             let mut sc = Scene::default();
-            hud(&mut sc, &s, s.score, [0.0, 1.0, -3.0], 1.0, 0.0, [0.0; 2], 0.0);
+            hud(&mut sc, &s, s.multiplier(), s.score, [0.0, 1.0, -3.0], 1.0, 0.0, [0.0; 2], 0.0);
             // The lost cells are the only dark red cubes.
             sc.lists[MeshId::Cube as usize].iter().filter(|i| i.color[0] > 2.0 * i.color[1] && i.color[1] < 0.1).map(|i| (i.pos[0] - i.scale[0] / 2.0, i.color)).collect::<Vec<_>>()
         };
@@ -3973,7 +3993,7 @@ mod tests {
                 let r = d.target_radius();
                 let (base, k) = (hud_base(&arena, r), hud_scale(&arena, r));
                 let mut scene = Scene::default();
-                hud(&mut scene, &s, s.score, base, k, 1.0, [1.0; 2], 0.0);
+                hud(&mut scene, &s, 16, s.score, base, k, 1.0, [1.0; 2], 0.0);
                 error_readout(&mut scene, -88.0, base, k, 1.0);
                 progress_line(&mut scene, 1.0, base, k);
                 pace_readout(&mut scene, -8_888_888, false, Some([1.0; 3]), base, k);
