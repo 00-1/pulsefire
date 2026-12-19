@@ -2194,11 +2194,7 @@ impl App {
                     let r = match read() {
                         Some(b) => replay_load::decode(&b, &worker_prep, rate).and_then(|mut r| {
                             let chart = worker_prep.replay_chart(difficulty, &r.header);
-                            if let Some(best) = best {
-                                r.verify_best(&chart, best).map_err(|e| format!("{e:?}"))?;
-                            } else if r.header.rules == 0 {
-                                return Err("missing record".into());
-                            }
+                            r.verify_saved(&chart, best).map_err(|e| format!("{e:?}"))?;
                             Ok(LoadedReplay::from(r))
                         }),
                         None => Err("not readable".into()),
@@ -5642,7 +5638,6 @@ mod tests {
         let mut v4 = v5[..rules_at].to_vec();
         v4[4..6].copy_from_slice(&4u16.to_le_bytes());
         v4.extend_from_slice(&v5[rules_at + 2..]);
-        rig.host.replays.push((name.clone(), v4));
         let watch = |rig: &mut Rig| {
             rig.app.last_run = None;
             rig.press(Act::WatchBest);
@@ -5667,6 +5662,20 @@ mod tests {
             stars: 0,
             assist: false,
         };
+        // Even without a profile record, never start a watch with an
+        // impossible wait. The same file cannot supply a zero-point pace.
+        let mut damaged = replay.clone();
+        damaged.record_pause(0);
+        damaged.inputs[0].kind = pulsefire_core::judge::InputKind::DodgeWait;
+        let bytes = damaged.to_bytes();
+        rig.host.replays.push((name.clone(), bytes.clone()));
+        let prep = rig.app.bank.get(song).unwrap();
+        assert!(best_pace(None, Box::new(move || Some(bytes)), &prep, Difficulty::Normal, RATE, 0).is_none());
+        watch(&mut rig);
+        assert_eq!(rig.app.screen(), Screen::SongSelect);
+        assert!(rig.app.run.is_none() && rig.app.last_run.is_none());
+
+        rig.host.replays.push((name.clone(), v4));
         // No record to check against: refused.
         watch(&mut rig);
         assert_eq!(rig.app.screen(), Screen::SongSelect, "unresolvable v4 replay refused");
