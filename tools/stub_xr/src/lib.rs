@@ -892,6 +892,12 @@ unsafe extern "system" fn set_metrics(_: sys::Session, info: *const sys::Perform
     R::SUCCESS
 }
 
+unsafe extern "system" fn get_metrics(_: sys::Session, out: *mut sys::PerformanceMetricsStateMETA) -> R {
+    typed!(out, sys::PerformanceMetricsStateMETA);
+    (*out).enabled = sys::TRUE;
+    R::SUCCESS
+}
+
 unsafe extern "system" fn query_metric(_: sys::Session, path: sys::Path, out: *mut sys::PerformanceMetricsCounterMETA) -> R {
     typed!(out, sys::PerformanceMetricsCounterMETA);
     use sys::{PerformanceMetricsCounterFlagsMETA as F, PerformanceMetricsCounterUnitMETA as U};
@@ -1017,6 +1023,7 @@ unsafe extern "system" fn get_proc_addr(instance: sys::Instance, name: *const c_
         "xrPerfSettingsSetPerformanceLevelEXT" PerfSettingsSetPerformanceLevelEXT set_performance_level, "XR_EXT_performance_settings";
         "xrEnumeratePerformanceMetricsCounterPathsMETA" EnumeratePerformanceMetricsCounterPathsMETA metric_paths, "XR_META_performance_metrics";
         "xrSetPerformanceMetricsStateMETA" SetPerformanceMetricsStateMETA set_metrics, "XR_META_performance_metrics";
+        "xrGetPerformanceMetricsStateMETA" GetPerformanceMetricsStateMETA get_metrics, "XR_META_performance_metrics";
         "xrQueryPerformanceMetricsCounterMETA" QueryPerformanceMetricsCounterMETA query_metric, "XR_META_performance_metrics";
     };
     if (*out).is_some() { R::SUCCESS } else { R::ERROR_FUNCTION_UNSUPPORTED }

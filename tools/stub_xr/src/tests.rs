@@ -12,9 +12,8 @@ fn the_openxr_crate_takes_it_for_a_runtime() {
         let avail = entry.enumerate_extensions().unwrap();
         assert!(avail.khr_vulkan_enable2 && avail.fb_haptic_pcm && avail.ext_user_presence && avail.meta_touch_controller_plus);
         assert!(!avail.fb_foveation);
-        let mut exts = xr::ExtensionSet::default();
-        exts.khr_vulkan_enable2 = true;
-        exts.khr_convert_timespec_time = true;
+        // All it offers, as the game does: every function of theirs is looked up.
+        let exts = avail;
         let app = xr::ApplicationInfo { application_name: "t", application_version: 1, engine_name: "t", engine_version: 1, api_version: xr::Version::new(1, 0, 0) };
         let instance = entry.create_instance(&app, &exts, &[], &()).unwrap();
         assert_eq!(instance.properties().unwrap().runtime_name, "Pulsefire stub");
