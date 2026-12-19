@@ -850,19 +850,19 @@ pub const MUSIC_LUFS: f64 = -15.0;
 /// a song drifts more than 0.5 LU from the target. Re-measure after changing
 /// a generator or voice: the sim prints the trim each song needs.
 const MUSIC_TRIM_DB: [(&str, f32); 13] = [
-    ("first-light", -1.1),
+    ("first-light", -1.5),
     ("glasswork", -1.5),
-    ("ember-relay", -1.2),
-    ("static-bloom", -1.3),
-    ("lantern-drift", -0.8),
-    ("copper-circuit", -1.3),
-    ("undertow", -1.5),
-    ("parallax-engine", -1.4),
-    ("moth-parade", -1.8),
-    ("salt-radio", -2.0),
-    ("second-wind", -1.5),
-    ("night-courier", -2.3),
-    ("tin-carousel", -2.6),
+    ("ember-relay", -1.8),
+    ("static-bloom", -1.6),
+    ("lantern-drift", -0.6),
+    ("copper-circuit", -1.6),
+    ("undertow", -1.4),
+    ("parallax-engine", -1.9),
+    ("moth-parade", -2.1),
+    ("salt-radio", -1.8),
+    ("second-wind", -1.8),
+    ("night-courier", -2.5),
+    ("tin-carousel", -3.2),
 ];
 
 /// Songs whose last drop has too few notes for Normal to peak there.

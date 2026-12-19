@@ -1194,11 +1194,22 @@ fn ramp_gain(buf: &mut [f32], cur: &mut f32, target: f32, base: f32) {
     }
 }
 
-/// Smooth limiter (rational tanh approximation), unity slope at zero.
+/// Under this the master leaves the mix exactly as it is. The songs alone are
+/// over it for well under 0.06% of their samples, so neither music nor hits are
+/// bent by each other, and no look-ahead (which would delay both) is needed.
+const CLIP_KNEE: f32 = 0.8;
+
+/// Keeps peaks under full scale: straight up to [`CLIP_KNEE`], then a rational
+/// tanh that leaves the line without a corner (slope and curvature match).
 #[inline]
 pub fn soft_clip(x: f32) -> f32 {
-    let x = x.clamp(-3.0, 3.0);
-    x * (27.0 + x * x) / (27.0 + 9.0 * x * x)
+    let over = x.abs() - CLIP_KNEE;
+    if over <= 0.0 {
+        return x;
+    }
+    let room = 1.0 - CLIP_KNEE;
+    let u = (over / room).min(3.0);
+    (CLIP_KNEE + room * u * (27.0 + u * u) / (27.0 + 9.0 * u * u)).copysign(x)
 }
 
 #[cfg(test)]
@@ -2363,6 +2374,46 @@ mod tests {
         assert!(max_step < 0.05, "{max_step}");
     }
 
+    /// A hit shot on the drums of the fullest drop comes out as it does in
+    /// silence. The master used to bend every sample, so each kick took some
+    /// of the hit on it and left distortion in its place. Only the drop's
+    /// loudest beats may still reach the ceiling.
+    #[test]
+    fn the_drums_leave_a_hit_on_them_alone() {
+        const BEATS: usize = 16;
+        let spec = crate::song::CATALOGUE.iter().find(|s| s.id == "parallax-engine").unwrap();
+        let song = crate::song::Song::generate(*spec);
+        let events: Arc<[FrameEvent]> = Arc::from(song.compile(48_000));
+        let drop = song.last_drop_tick().unwrap();
+        let at = |beat: usize| song.tempo.tick_to_frame(drop + beat as u64 * u64::from(pulsefire_core::tempo::PPQ), 48_000);
+        // The drop's first beats with a Perfect on each. Either side is muted,
+        // never left out: every voice started seeds the noise of the next.
+        let play = |music: bool, hits: bool| {
+            let queue = Arc::new(SfxQueue::new());
+            let mut m = Mixer::new(48_000, queue.clone());
+            m.load(events.clone(), at(0));
+            m.set_trim(if music { spec.music_trim() } else { 0.0 });
+            m.set_playing(true);
+            (0..BEATS).map(|beat| {
+                let gain = if hits { 0.7 } else { 0.0 };
+                queue.push(SfxCmd { sfx: Sfx::HitPerfect, pan: 0.0, gain, variant: 7 });
+                let mut out = vec![0.0f32; 2 * (at(beat + 1) - at(beat)) as usize];
+                m.render(&mut out);
+                out
+            }).collect::<Vec<_>>()
+        };
+        let (alone, drums, both) = (play(false, true), play(true, false), play(true, true));
+        let power = |x: f32| f64::from(x) * f64::from(x);
+        let mut error: Vec<f64> = (0..BEATS).map(|b| {
+            let hit: f64 = alone[b].iter().map(|x| power(*x)).sum();
+            let lost: f64 = alone[b].iter().zip(&drums[b]).zip(&both[b]).map(|((a, d), b)| power(b - d - a)).sum();
+            assert!(hit > 1.0, "{hit}");
+            10.0 * (lost / hit).max(1e-12).log10()
+        }).collect();
+        error.sort_by(f64::total_cmp);
+        assert!(error[BEATS / 2] < -35.0 && error[BEATS - 1] < -28.0, "what the drums change of a hit, dB under it: {error:.0?}");
+    }
+
     #[test]
     fn soft_clip_is_bounded_monotonic() {
         let mut prev = -2.0;
@@ -2371,5 +2422,9 @@ mod tests {
             assert!(y >= prev && y.abs() <= 1.0001);
             prev = y;
         }
+        // Exact at normal levels, and no step where it starts to bend.
+        assert_eq!(soft_clip(-0.7999), -0.7999);
+        assert!((soft_clip(0.81) - 0.81).abs() < 1e-4);
+        assert!(soft_clip(f32::INFINITY) <= 1.0001);
     }
 }
