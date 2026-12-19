@@ -86,9 +86,9 @@ impl FrontEnd {
             return Some(step);
         }
         // Nothing left to climb for now: another song while one is unheard,
-        // then a first try at Normal, where the next stars are. A modifier
-        // run ends here, since the new song would be a different game.
-        if r.modifier != Modifier::None {
+        // then a first try at Normal, where the next stars are. Same hands;
+        // other modifiers end here, being a step up of their own.
+        if !matches!(r.modifier, Modifier::None | Modifier::OneHand) {
             return None;
         }
         let normal = r.difficulty == Difficulty::Easy && !r.no_fail && self.profile.record(s.id, Difficulty::Normal).is_none();
@@ -131,7 +131,7 @@ impl FrontEnd {
         let (d, no_fail, speed, modifier) = match step {
             NextStep::NewSong(i) => return self.open_chart(i, self.difficulty_for(i), cmds),
             NextStep::Song(i) => {
-                self.difficulty = r.difficulty;
+                (self.difficulty, self.modifier) = (r.difficulty, r.modifier);
                 return self.open_chart(i, self.difficulty_for(i), cmds);
             }
             NextStep::First(i) => {
@@ -201,7 +201,7 @@ mod tests {
         for (r, want) in [
             (RunResult { assist: true, ..clear(Modifier::None, true) }, Some(NextStep::Song(2))),
             (RunResult { no_fail: true, ..clear(Modifier::None, true) }, Some(NextStep::Song(2))),
-            (clear(Modifier::OneHand, true), None),
+            (clear(Modifier::OneHand, true), Some(NextStep::Song(2))),
         ] {
             assert_eq!(finish(&mut d, r), want);
         }
@@ -383,13 +383,15 @@ mod tests {
         let easy = |modifier, assist| RunResult { modifier, assist, ..run(1, Difficulty::Easy, Grade::A, 1000, false) };
         assert_eq!(finish(&mut d, easy(Modifier::None, false)), Some(NextStep::Song(2)));
         d.fe.profile.add_medals(id, Difficulty::Normal, Modifier::Mirror.medal_bit());
-        assert_eq!(finish(&mut d, easy(Modifier::OneHand, true)), None);
+        assert_eq!(finish(&mut d, easy(Modifier::OneHand, true)), Some(NextStep::Song(2)));
         assert_eq!(finish(&mut d, easy(Modifier::OneHand, false)), Some(NextStep::Level(Difficulty::Normal)));
         d.click(Act::NextStep);
         assert_eq!(d.fe.run_modifier(), Modifier::OneHand);
         finish(&mut d, RunResult { modifier: Modifier::OneHand, ..run(1, Difficulty::Normal, Grade::C, 800, false) });
         d.fe.profile = Profile::parse(&d.fe.profile.to_text()).unwrap();
-        assert_eq!(finish(&mut d, easy(Modifier::OneHand, false)), None);
+        assert_eq!(finish(&mut d, easy(Modifier::OneHand, false)), Some(NextStep::Song(2)));
+        d.click(Act::NextStep);
+        assert_eq!((d.fe.screen(), d.fe.chosen_modifier()), (Screen::SongSelect, Modifier::OneHand), "still one hand");
     }
 
     #[test]
