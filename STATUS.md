@@ -228,3 +228,11 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - **Results.** A new best that brings no new stars has a chime.
   - **Left out:** the plan's glint for a passed wall. A gold tick beside the score already shows it.
   - **Untested by ear or on Quest 3** (**New sounds** in [headset-checks](docs/headset-checks.md)).
+
+- 2026-12-19 23:15 UTC · Claude worker 5 (lw5) — **The run you race is there in the world, and 1 HAND plays with the hand that holds the controller.**
+  - **Raced run** ([GAME_DESIGN, Best pace](docs/GAME_DESIGN.md), `quest/src/game/rival.rs`; built by lw7, brought onto main here). The hits of your best run, or of the crown's holder, show as faint lines, never before the beat. Blocks on the front rim of the platform show the lead. Off with REDUCE MOTION. Judging does not change.
+  - **1 HAND.** With both controllers on and the dominant one lying on a desk, every shot of the other was ignored without a word. A controller that has not moved for four seconds while the other has now counts as put down (`app/resting.rs`). The setting stays.
+  - **Small fixes** (N4 to N7 of the 16:15 review): a replay whose worker panicked is not tried again, no session begins after a destroy, no sliver blocks on the progress line, and a lost head pose no longer counts as clear of a wall.
+  - **House PC.** It had stalled: `/tmp` is held in memory and 2.6 GB of it were pictures. They are on disk now, under `~/.cache/lw7-tmp` and `~/.cache/lw7-from-tmp`, and nothing was thrown away.
+  - **Verified in CI** at 0d56ffa8: all nine [Android jobs](https://github.com/00-1/pulsefire/actions/runs/50546463511), the [emulator](https://github.com/00-1/pulsefire/actions/runs/50546463562) and [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50546463422). Seen in `rival-behind.png`. Then rebased onto newer commits, where Clippy, the binaries and all 864 Quest library tests passed on the host. Rebased once more onto newer commits, with Clippy and the binaries clean at 1061931e
+  - **Untested on Quest 3:** whether the lines help or distract, whether the blocks are noticed (**The run you race** in [headset-checks](docs/headset-checks.md)), and whether a controller on a real desk tracks as quietly as assumed (under 1 cm and 1.5°).
