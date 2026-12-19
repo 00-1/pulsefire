@@ -2,7 +2,7 @@
 //! The land below them is `terrain`.
 
 use crate::game::{hash01, Scene};
-use crate::math::{self, QUAT_ID};
+use crate::math;
 use crate::mesh::MeshId;
 
 /// Lights of the show stay at least this far from the player, metres.

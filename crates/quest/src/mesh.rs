@@ -1,6 +1,7 @@
 //! Procedural low-poly meshes (flat-shaded, CPU-generated once at start).
 //! All meshes share one vertex buffer; `MeshId` indexes draw ranges.
 
+use crate::enemies;
 use crate::terrain::{self, Piece};
 
 #[repr(C)]
@@ -35,7 +36,9 @@ pub enum MeshId {
     Tile = 8,
 }
 
-pub const MESH_COUNT: usize = 9;
+/// Meshes named by [`MeshId`]; the enemies' follow (`enemies::meshes`).
+pub const BASE_MESHES: usize = 9;
+pub const MESH_COUNT: usize = BASE_MESHES + enemies::ENEMY_MESHES;
 
 /// Corners of the [`MeshId::Glow`] disc; the falloff ends inside its edges.
 const GLOW_SIDES: usize = 12;
@@ -96,6 +99,10 @@ impl MeshSet {
                 vertices.push(Vertex { pos: p, nrm });
             }
             ranges[id as usize] = (first, vertices.len() as u32 - first);
+        }
+        for (k, mesh) in enemies::meshes().iter().enumerate() {
+            ranges[BASE_MESHES + k] = (vertices.len() as u32, mesh.len() as u32);
+            vertices.extend_from_slice(mesh);
         }
         let ground = terrain::build(&mut vertices);
         MeshSet { vertices, ranges, ground }

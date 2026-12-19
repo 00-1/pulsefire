@@ -248,6 +248,12 @@ impl From<Shot> for Input {
     }
 }
 
+/// Hit radius of a shielded target's weak spot, over the difficulty's.
+pub const GUARD_RADIUS_SCALE: f32 = 0.85;
+/// Share of its beat a shard takes to cross to its place: it has stopped
+/// before its window opens.
+const SHARD_FLIGHT: f32 = 0.55;
+
 /// Role of a target within its chart note.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
@@ -255,6 +261,20 @@ pub enum Role {
     TwinHalf { partner: usize },
     Pip(u8),
     HoldHead { hold: usize },
+}
+
+/// What sort of enemy a target belongs to. The timing rules are the role's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Form {
+    Plain,
+    /// One hit of an armoured one; `left` more follow it.
+    Armour { left: u8 },
+    /// Breaks into two [`Form::Shard`]s.
+    Splitter,
+    /// `first` is the one to shoot first.
+    Shard { first: bool },
+    /// The weak spot of a shielded one, its shield on `side`.
+    Guard { side: Hand },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -270,6 +290,12 @@ pub struct Target {
     pub az: f32,
     pub el: f32,
     pub role: Role,
+    pub form: Form,
+    /// When it reaches the strike shell: its own frame, or its note's for
+    /// later hits on an armoured one and for shards.
+    pub arrive: i64,
+    /// Bearing it arrives on. A shard then crosses to its own.
+    pub from: Vec3,
     /// Hit radius relative to the judge's radius.
     pub radius_scale: f32,
 }
@@ -402,7 +428,9 @@ impl Judge {
         };
         let mk = |id, sub, tick, kind, (col, row): (f32, f32), role, radius_scale| {
             let (az, el) = angles(col, row);
-            Target { id, sub, frame: frame(tick), kind, bearing: spherical(az, el, 1.0, 0.0).norm(), az, el, role, radius_scale }
+            let bearing = spherical(az, el, 1.0, 0.0).norm();
+            let frame = frame(tick);
+            Target { id, sub, frame, kind, bearing, az, el, role, form: Form::Plain, arrive: frame, from: bearing, radius_scale }
         };
         let mut targets: Vec<Target> = Vec::with_capacity(chart.notes.len());
         let mut holds = Vec::new();
@@ -410,6 +438,25 @@ impl Judge {
             let cell = (f32::from(n.col), n.row);
             match n.shape {
                 Shape::Tap => targets.push(mk(n.id, 0, n.tick, n.kind, cell, Role::Note, 1.0)),
+                Shape::Guard { side } => {
+                    targets.push(Target { form: Form::Guard { side }, ..mk(n.id, 0, n.tick, n.kind, cell, Role::Note, GUARD_RADIUS_SCALE) });
+                }
+                Shape::Armour { n: more, step } => {
+                    let arrive = frame(n.tick);
+                    for k in 0..=more {
+                        let role = if k == 0 { Role::Note } else { Role::Pip(k) };
+                        let hit = mk(n.id, k, n.tick + u64::from(k) * step, n.kind, cell, role, 1.0);
+                        targets.push(Target { form: Form::Armour { left: more - k }, arrive, ..hit });
+                    }
+                }
+                Shape::Split { step, .. } => {
+                    let head = Target { form: Form::Splitter, ..mk(n.id, 0, n.tick, n.kind, cell, Role::Note, 1.0) };
+                    targets.push(head);
+                    for k in 1..=2 {
+                        let shard = mk(n.id, k, n.tick + u64::from(k) * step, n.kind, n.pip_cell(k), Role::Pip(k), pip_radius_scale(d, arena.rules));
+                        targets.push(Target { form: Form::Shard { first: k == 1 }, arrive: head.frame, from: head.bearing, ..shard });
+                    }
+                }
                 Shape::Twin { col2, row2 } => {
                     // Partners are fixed up after sorting.
                     targets.push(mk(n.id, 0, n.tick, NoteKind::Left, cell, Role::TwinHalf { partner: 0 }, 1.0));
@@ -556,12 +603,17 @@ impl Judge {
 
     /// Target centre at song frame `frame`: travels in a straight radial
     /// line from the spawn shell, reaching its lock point on the strike shell
-    /// exactly at note time, then holds there.
+    /// exactly at note time, then holds there. A shard comes in with its
+    /// splitter and crosses to its own place after that one's beat.
     pub fn position(&self, t: &Target, frame: i64) -> Vec3 {
         let a = &self.arena;
-        let ahead = ((t.frame - frame) as f32 / self.lead_frames(t).max(1) as f32).max(0.0); // 1 at spawn, 0 at note time
+        if t.arrive < t.frame && t.from != t.bearing && frame > t.arrive {
+            let k = 1.0 - ((frame - t.arrive) as f32 / (SHARD_FLIGHT * (t.frame - t.arrive) as f32)).min(1.0);
+            return a.head + (t.bearing + (t.from - t.bearing) * (k * k)).norm() * a.strike;
+        }
+        let ahead = ((t.arrive - frame) as f32 / self.lead_frames(t).max(1) as f32).max(0.0); // 1 at spawn, 0 at note time
         let dist = a.strike + (a.spawn - a.strike) * ahead;
-        a.head + t.bearing * dist
+        a.head + t.from * dist
     }
 
     /// Point on a hold's path at fraction `u` (0 = head, 1 = end), on the strike shell.
@@ -1262,6 +1314,64 @@ mod tests {
 
     fn twin() -> Chart {
         shaped(vec![Note { shape: Shape::Twin { col2: 5, row2: 2.0 }, ..Note::tap(7, 480, NoteKind::Any, 1, 2.0) }])
+    }
+
+    #[test]
+    fn armour_stays_put_and_takes_every_hit_on_its_beat() {
+        let c = shaped(vec![Note { shape: Shape::Armour { n: 2, step: 240 }, ..Note::tap(1, 960, NoteKind::Any, 2, 2.0) }]);
+        let mut j = Judge::new(&c, RATE, Arena::default());
+        let t: Vec<Target> = j.targets().to_vec();
+        assert_eq!(t.iter().map(|t| t.form).collect::<Vec<_>>(), [2, 1, 0].map(|left| Form::Armour { left }));
+        for f in [t[0].frame - 9000, t[0].frame, t[1].frame, t[2].frame] {
+            assert!(t.iter().all(|x| j.position(x, f) == j.position(&t[0], f)), "one enemy");
+        }
+        let mut out = Vec::new();
+        // The same aim three times, the second 10 ms late.
+        for (i, late) in [(0, 0), (1, 480), (2, 0)] {
+            let s = Shot { frame: t[i].frame + late, ..aim(&j, i, t[i].frame, Hand::Left) };
+            j.update(&[s], s.frame, &mut out);
+        }
+        assert_eq!(out.iter().map(|o| (o.part, o.judgement, o.error)).collect::<Vec<_>>(), [(Part::Note, Judgement::Perfect, 0), (Part::Pip(1), Judgement::Perfect, 480), (Part::Pip(2), Judgement::Perfect, 0)]);
+        assert!(j.finished());
+    }
+
+    #[test]
+    fn a_splitters_two_part_after_its_beat_and_wait_in_place() {
+        let c = shaped(vec![Note { shape: Shape::Split { step: 240, dir: (1.0, 0.0) }, ..Note::tap(1, 960, NoteKind::Any, 3, 2.0) }]);
+        let j = Judge::new(&c, RATE, Arena::default());
+        let [head, a, b] = [0, 1, 2].map(|i| j.targets()[i]);
+        assert_eq!((head.form, a.form, b.form), (Form::Splitter, Form::Shard { first: true }, Form::Shard { first: false }));
+        for f in [head.frame - 20_000, head.frame] {
+            assert_eq!((j.position(&a, f), j.position(&b, f)), (j.position(&head, f), j.position(&head, f)), "together until the beat");
+        }
+        let (x, y) = (j.position(&a, a.frame), j.position(&b, b.frame));
+        assert!(x.x > 1.0 && y.x < -1.0, "{x:?} {y:?}");
+        for t in [a, b] {
+            let open = t.frame - j.windows.good;
+            assert!((j.position(&t, open) - j.position(&t, t.frame)).len() < 1e-4, "still before its window opens");
+            let mut last = j.position(&t, head.frame);
+            for f in (head.frame..t.frame).step_by(533) {
+                let p = j.position(&t, f);
+                assert!((p - last).len() < 0.35 && ((p - j.arena.head).len() - j.arena.strike).abs() < 1e-3, "no jump, and on the strike shell");
+                last = p;
+            }
+        }
+    }
+
+    #[test]
+    fn a_shield_leaves_a_smaller_spot_on_the_cell() {
+        let c = shaped(vec![Note { shape: Shape::Guard { side: Hand::Right }, ..Note::tap(1, 960, NoteKind::Any, 3, 2.0) }]);
+        let run = |off: f32| {
+            let mut j = Judge::new(&c, RATE, Arena::default());
+            let t = j.targets()[0];
+            let mut s = aim(&j, 0, t.frame, Hand::Left);
+            let at = j.position(&t, t.frame) + Vec3 { x: off * j.radius, y: 0.0, z: 0.0 };
+            s.ray.dir = at - s.ray.origin;
+            let mut out = Vec::new();
+            j.update(&[s], t.frame, &mut out);
+            out[0].judgement
+        };
+        assert_eq!((run(0.0), run(-0.8), run(0.95)), (Judgement::Perfect, Judgement::Perfect, Judgement::Stray));
     }
 
     #[test]
