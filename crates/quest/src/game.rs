@@ -1700,12 +1700,12 @@ impl Play {
                     }
                 }
                 if calm {
-                    blaster(scene, hp, self.view.hands[h], 0.0, 0.0, sight);
+                    blaster(scene, hp, h, self.view.hands[h], 0.0, 0.0, sight);
                     continue;
                 }
                 let flash = (1.0 - ((t - self.last_hit[h]) / 0.15) as f32).clamp(0.0, 1.0);
                 let recoil = RECOIL_M * spring_release((t - self.last_shot[h]) as f32);
-                blaster(scene, hp, self.view.hands[h], flash, recoil, sight);
+                blaster(scene, hp, h, self.view.hands[h], flash, recoil, sight);
                 // Muzzle flash on every shot, hit or not.
                 let muzzle = (1.0 - (t - self.last_shot[h]) / MUZZLE_SECS).clamp(0.0, 1.0) as f32;
                 if t >= self.last_shot[h] {
@@ -1976,7 +1976,7 @@ pub fn ambient_scene(scene: &mut Scene, t: f64, beat: Option<(f64, Option<&Pulse
     let sight = if sights { SIGHT_ALPHA } else { 0.0 };
     for (h, hp) in hands.iter().enumerate() {
         if hp.valid {
-            blaster(scene, hp, view.hands[h], 0.0, 0.0, sight);
+            blaster(scene, hp, h, view.hands[h], 0.0, 0.0, sight);
         }
     }
 }
@@ -2281,9 +2281,9 @@ fn barrel_tip(hp: &HandPose) -> [f32; 3] {
 
 /// The gun's voxels: side view, muzzle on the left. `c` the glowing barrel,
 /// `d` dark metal, `w` body three voxels wide, `s` the same with a strip in
-/// the hand colour on both sides.
+/// the hand colour on both sides. The rear sight `m` matches the target side mark.
 const GUN: [&[u8; 15]; 8] = [
-    b"         d   d ",
+    b"         d   m ",
     b"  ddddddwwwwww ",
     b"cccccccccwwwwww",
     b" dddddddwsssssw",
@@ -2302,13 +2302,13 @@ const GUN_BARREL: usize = 9;
 #[cfg(test)]
 pub fn gun_voxels() -> usize {
     let mut sc = Scene::default();
-    blaster(&mut sc, &HandPose { pos: [0.0; 3], rot: QUAT_ID, valid: true }, LEFT_COLOUR, 0.0, 0.0, 0.0);
+    blaster(&mut sc, &HandPose { pos: [0.0; 3], rot: QUAT_ID, valid: true }, 0, LEFT_COLOUR, 0.0, 0.0, 0.0);
     sc.len()
 }
 
 /// `recoil` slides the barrel back along the aim (metres) after a shot.
 /// `sight` is the laser sight's opacity (0 draws none).
-fn blaster(scene: &mut Scene, hp: &HandPose, c: [f32; 3], flash: f32, recoil: f32, sight: f32) {
+fn blaster(scene: &mut Scene, hp: &HandPose, hand: usize, c: [f32; 3], flash: f32, recoil: f32, sight: f32) {
     let at = |local: [f32; 3]| {
         let o = math::quat_rotate(hp.rot, local);
         [hp.pos[0] + o[0], hp.pos[1] + o[1], hp.pos[2] + o[2]]
@@ -2329,6 +2329,8 @@ fn blaster(scene: &mut Scene, hp: &HandPose, c: [f32; 3], flash: f32, recoil: f3
                     let lit = flash * GUN_BARREL as f32 > col as f32;
                     voxel(0, z + recoil, c, if lit { 1.0 } else { 0.45 + 0.15 * (col % 2) as f32 });
                 }
+                // A fixed outer post, visible from behind even in MONO.
+                b'm' => voxel(if hand == 0 { -1 } else { 1 }, z, c, 1.0),
                 b'd' => voxel(0, z, metal([0.09, 0.10, 0.14], 0), 0.05),
                 _ => {
                     for x in [-1, 1] {
@@ -3866,10 +3868,35 @@ mod tests {
     }
 
     #[test]
+    fn mono_rear_sights_match_the_target_side_in_menus_and_play() {
+        let mut p = play();
+        let colour = [0.73; 3];
+        p.view.hands = [colour; 2];
+        for h in 0..2 {
+            let mut hands = [HandPose::default(); 2];
+            hands[h] = HandPose { pos: [0.0; 3], rot: QUAT_ID, valid: true };
+            for menu in [true, false] {
+                let mut sc = Scene::default();
+                if menu {
+                    ambient_scene(&mut sc, 0.0, None, &hands, &p.view, false);
+                } else {
+                    p.build_scene(0, 0.0, 0.0, &hands, &mut sc);
+                }
+                let mut posts = sc.lists[MeshId::Cube as usize].iter().filter(|m| {
+                    m.color[..3] == colour && m.pos[1] == 2.0 * GUN_VOXEL && m.scale[..3] == [GUN_VOXEL; 3]
+                });
+                let post = posts.next().unwrap();
+                assert_eq!(post.pos[0], [-GUN_VOXEL, GUN_VOXEL][h]);
+                assert!(post.pos[2] > 0.0 && posts.next().is_none());
+            }
+        }
+    }
+
+    #[test]
     fn the_gun_ends_at_its_muzzle_and_stays_small() {
         let hand = HandPose { pos: [0.0; 3], rot: QUAT_ID, valid: true };
         let mut sc = Scene::default();
-        blaster(&mut sc, &hand, LEFT_COLOUR, 0.0, 0.0, 0.0);
+        blaster(&mut sc, &hand, 0, LEFT_COLOUR, 0.0, 0.0, 0.0);
         let cubes = &sc.lists[MeshId::Cube as usize];
         assert!((80..120).contains(&cubes.len()), "{} voxels", cubes.len());
         let front = cubes.iter().map(|c| c.pos[2] - c.scale[2] * 0.5).fold(f32::MAX, f32::min);
