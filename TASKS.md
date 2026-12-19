@@ -58,6 +58,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Calibration on Bluetooth (S, after the owner's pass B3): past 250 ms the step refuses the result. Widen `MAX_OFFSET_MS` and `Key::range` together if real headphones need it (the aim queue in `quest/src/game.rs` then has to grow).
 
 ## From cloud agents
+- [ ] Owner or lw1: land `w1-enemies-5` (it replaces `-3`) on main. The `enemies1` and `enemies2` cloud lanes can only stand by until it lands. ([report](docs/cloud/enemies2-20261219-0852.md))
 - [ ] Owner or lw1: land `w1-enemies-3` on main so the `enemies1` and `enemies2` cloud lanes have something to build on. Until then both lanes can only stand by. ([report](docs/cloud/enemies1-20261219-0842.md))
 - [ ] Owner or harvester: harvest this patch or Astra 1's N1 fix, not both. ([report](docs/cloud/obstacles-20261219-0845.md))
 - [ ] lw3: land `w3-obstacles-3` so the cloud `obstacles` lane has a base to build on. ([report](docs/cloud/obstacles-20261219-0845.md))
