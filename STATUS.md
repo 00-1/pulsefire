@@ -165,3 +165,5 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - Replays of the charts that changed are refused, as after any chart change.
   - **Verified** together with volleys on the branch `w4-merge` (9e828af): all nine [Android jobs](https://github.com/00-1/pulsefire/actions/runs/50522018991), the [emulator](https://github.com/00-1/pulsefire/actions/runs/50522019042) and [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50522019021). After a last rebase onto the richer pads and the portable charter maths, the audio tests and the whole sim pass locally; the runs on main were not finished when this was written.
   - **Untested by ear or on Quest 3:** whether the new targets break the stream well, and whether verses are now too quiet (last entry in [headset-checks](docs/headset-checks.md)).
+
+- **CI red on main** ([CI](https://github.com/00-1/pulsefire/actions/runs/50523871574)) after cloud patch(es) 0e305bdf "Biomes: manholes, drains, cones, bins and hydrants on Night Courier's streets". Not proven to be the cause; not reverted.
