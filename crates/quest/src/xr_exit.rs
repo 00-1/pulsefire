@@ -95,7 +95,13 @@ pub fn shutdown(
             return Ok(());
         }
         match poll().map_err(runtime("poll event"))? {
-            None => sleep((GRACE - age).min(Duration::from_millis(2))),
+            None => {
+                // Polling itself can use the remainder of the deadline.
+                let left = GRACE.saturating_sub(elapsed());
+                if !left.is_zero() {
+                    sleep(left.min(Duration::from_millis(2)));
+                }
+            }
             Some(State::STOPPING) => {
                 if let Some(stop) = end.take() {
                     stop().map_err(runtime("session end"))?;
