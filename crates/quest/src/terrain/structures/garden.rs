@@ -3,6 +3,11 @@
 
 use super::{Faces, Mat, BRIDGE, FLOOR, MID, PIECE_M};
 
+enum Wall {
+    Along,
+    Across,
+}
+
 impl Faces {
     pub(super) fn garden(&mut self, piece: usize, side: f32) {
         match piece {
@@ -13,7 +18,7 @@ impl Faces {
             }
             BRIDGE => {
                 self.flowerbeds();
-                self.trellis(side, 3.5);
+                self.trellis(side, 5.0);
                 self.hedge([20.75, PIECE_M as f32]);
             }
             _ => unreachable!("the overhead gate has its own bank"),
@@ -23,17 +28,24 @@ impl Faces {
     // A meadow flower turned to face the ride. The petals are longer
     // along the bank to read as a cross on the oblique approach. Stagger
     // the two layers so they never share a face over the centre.
-    fn blossom(&mut self, [x, y, z]: [f32; 3], petal: f32) {
-        let at = |inset| [x - x.signum() * inset, y, z];
+    fn blossom(&mut self, wall: Wall, [x, y, z]: [f32; 3], petal: f32) {
+        let mut layer = |offset, depth, width, height, mat| match wall {
+            Wall::Along => self.block([x - x.signum() * offset, y, z], [depth, height, width], mat),
+            Wall::Across => self.block([x, y, z + offset], [width, height, depth], mat),
+        };
         let seed = 0.625 * petal;
-        self.block(at(0.875), [0.25, seed, seed], Mat::Glow);
-        self.block(at(0.375), [0.75, petal, 4.0 * petal], Mat::Pale);
-        self.block(at(0.25), [0.5, 3.0 * petal, 1.5 * petal], Mat::Pale);
+        let span = match wall {
+            Wall::Along => 4.0,
+            Wall::Across => 3.0,
+        };
+        layer(0.875, 0.25, seed, seed, Mat::Glow);
+        layer(0.375, 0.75, span * petal, petal, Mat::Pale);
+        layer(0.25, 0.5, span * petal * 0.375, 3.0 * petal, Mat::Pale);
     }
 
     fn trellis(&mut self, side: f32, spring: f32) {
         let x = side * 22.5;
-        self.blossom([side * 21.5, spring + 4.5, MID], 1.5);
+        self.blossom(Wall::Along, [side * 21.5, spring + 4.5, MID], 1.5);
         for end in [1.0, -1.0] {
             let z = MID + end * 8.0;
             // A pair of tendrils of unequal lengths under each shoulder.
@@ -50,9 +62,10 @@ impl Faces {
     }
 
     fn garden_tower(&mut self) {
-        // A flower on the masonry, with two runners below the balcony.
-        self.blossom([-21.5, 5.0, 10.5], 1.25);
-        for (z, len) in [(13.25, 5.0), (7.75, 3.0)] {
+        // Face the flower down the ride. On the inner wall it lined up
+        // with the left hand mark of the twins on beat 48.
+        self.blossom(Wall::Across, [-24.25, 5.25, 13.0], 1.25);
+        for (z, len) in [(13.25, 5.0), (12.0, 3.25), (9.0, 1.5), (7.75, 3.0)] {
             self.block([-21.0, 7.5 - len / 2.0, z], [0.75, len, 0.75], Mat::Leaf);
         }
         // Four columns leave sky under a stepped canopy.
@@ -72,7 +85,7 @@ impl Faces {
         tier(17.5, 1.25, 2.0, Mat::Pale);
 
         // The near wall steps down into the meadow.
-        self.blossom([-21.0, 2.25, 16.0], 1.0);
+        self.blossom(Wall::Along, [-21.0, 2.25, 16.0], 1.0);
         for (z, length, top) in [(21.0, 4.0, -1.5), (16.0, 6.0, 2.0)] {
             self.block([-22.0, (FLOOR + top) / 2.0, z], [1.5, top - FLOOR, length], Mat::Dark);
             self.block([-22.0, top + 0.5, z], [2.0, 1.0, length], Mat::Leaf);
@@ -93,7 +106,7 @@ impl Faces {
         for end in [1.0, -1.0] {
             let z = MID + end * 6.5;
             let top = end * 1.5;
-            self.blossom([-19.75, top - 1.25, z], 1.0);
+            self.blossom(Wall::Along, [-19.75, top - 0.75, z], 1.0);
             for (dz, len) in [(0.0, 1.75), (-2.5, 2.25)] {
                 self.block([-20.125, top - len / 2.0, z + end * dz], [0.75, len, 0.75], Mat::Leaf);
             }
@@ -198,27 +211,41 @@ mod tests {
                 let mut f = Faces { drop, ..Faces::default() };
                 f.ground(theme, &grid(theme, piece));
                 f.props(theme, piece);
-                // Only the flower centres glow on these banks. Measure the
-                // surrounding petals relative to the centre of each seed.
+                // Use the square faces of the seeds, skipping their thin
+                // edges. The petals must show on all four sides of each.
                 let seeds: Vec<_> = f
                     .front
                     .chunks_exact(6)
-                    .filter(|q| q[0].pos[0] * hole[0].signum() > FIELD_X && q[0].nrm[0].abs() == 1.0 + Mat::Glow as u8 as f32)
+                    .filter(|q| {
+                        let [a, b] = [q[0].pos, q[2].pos];
+                        a[0] * hole[0].signum() > FIELD_X
+                            && q[0].nrm.iter().any(|v| v.abs() == 1.0 + Mat::Glow as u8 as f32)
+                            && b[1] - a[1] == (b[0] - a[0]).abs() + (b[2] - a[2]).abs()
+                    })
                     .collect();
                 assert_eq!(seeds.len(), blooms, "piece {piece}");
-                for x in [-0.032, 0.032] {
+                for eye in [-0.032, 0.032] {
                     for y in [1.1, 1.6] {
-                        let see = |p| cover(&f, [x, y, -bank.z], p);
+                        let see = |p| cover(&f, [eye, y, -bank.z], p);
                         assert_eq!(see(hole), None, "piece {piece} at {hole:?}");
                         for q in &seeds {
                             let [a, b] = [q[0].pos, q[2].pos];
                             let [x, y, z] = [0, 1, 2].map(|i| (a[i] + b[i]) * 0.5);
-                            let size = b[1] - a[1];
+                            let petal = (b[1] - a[1]) / 0.625;
                             assert_eq!(see([x, y, z]), Some(Mat::Glow as u8));
+                            if piece == 0 {
+                                // The left hand mark at beat 48 reaches a
+                                // horizontal tangent of about 0.55.
+                                assert!((eye - x) / (-bank.z - z) > 0.60);
+                            }
                             for sign in [-1.0, 1.0] {
-                                let up = [x + x.signum() * 0.5, y + sign * 1.6 * size, z];
-                                let out = [x + x.signum() * 0.25, y, z + sign * 2.4 * size];
-                                for point in [up, out] {
+                                let d = sign * petal;
+                                let points = if q[0].nrm[2] > 0.0 {
+                                    [[x, y + d, z - 0.5], [x + d, y, z - 0.25]]
+                                } else {
+                                    [[x + x.signum() * 0.5, y + d, z], [x + x.signum() * 0.25, y, z + 1.5 * d]]
+                                };
+                                for point in points {
                                     assert_eq!(see(point), Some(Mat::Pale as u8), "piece {piece} at {point:?}");
                                 }
                             }
