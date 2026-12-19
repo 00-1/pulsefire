@@ -886,11 +886,16 @@ impl App {
         }
     }
 
-    /// Apply persisted settings to the audio side (call once after start).
     pub fn apply_settings(&self, host: &mut dyn Host) {
+        self.apply_volumes(host);
+        host.refresh_rate(self.fe.profile.settings.get(Key::RefreshRate) as f32);
+    }
+
+    /// Apply after each audio open. READY handles the display preference
+    /// independently, so route changes leave runtime refresh decisions alone.
+    pub fn apply_volumes(&self, host: &mut dyn Host) {
         let s = &self.fe.profile.settings;
         host.volumes(s.get(Key::MusicVolume) as f32 / 100.0, s.get(Key::SfxVolume) as f32 / 100.0);
-        host.refresh_rate(s.get(Key::RefreshRate) as f32);
     }
 
     fn ms_frames(&self, ms: i32) -> i64 {
@@ -2189,8 +2194,10 @@ impl App {
                 self.preview = None;
             }
             Command::SettingChanged(k) => {
-                if matches!(k, Key::MusicVolume | Key::SfxVolume | Key::RefreshRate) {
-                    self.apply_settings(host);
+                match k {
+                    Key::MusicVolume | Key::SfxVolume => self.apply_volumes(host),
+                    Key::RefreshRate => host.refresh_rate(self.fe.profile.settings.get(k) as f32),
+                    _ => {}
                 }
                 // GAME_DESIGN §7: switching SEATED on recentres forward, so the
                 // compressed grid faces where the player now sits. This is never
@@ -2389,6 +2396,7 @@ mod tests {
         player: Option<usize>,
         cleared: Vec<usize>,
         volume: f32,
+        refresh: Vec<f32>,
         replays: Vec<(String, Vec<u8>)>,
         /// When set, replay writers are kept here un-run (a save worker
         /// that has not started yet) instead of encoded at once.
@@ -2418,6 +2426,9 @@ mod tests {
         fn save_profile(&mut self, player: usize, p: &Profile) {
             self.saves += 1;
             self.saved = Some((player, p.clone()));
+        }
+        fn refresh_rate(&mut self, hz: f32) {
+            self.refresh.push(hz);
         }
         fn volumes(&mut self, m: f32, _s: f32) {
             self.volume = m;
@@ -2498,7 +2509,7 @@ mod tests {
             let deck = Deck::new(Mixer::new(RATE, Arc::new(SfxQueue::new())), transport.clone());
             Rig {
                 app: App::new(Profile::default(), RATE),
-                host: TestHost { transport, deck, cues: Vec::new(), read_only: false, saves: 0, saved: None, player: None, cleared: Vec::new(), volume: 0.0, replays: Vec::new(), deferred: None, read_gate: None, ambience: (0, 0.0), heat: 0, stalls: 0, retries: 0 },
+                host: TestHost { transport, deck, cues: Vec::new(), read_only: false, saves: 0, saved: None, player: None, cleared: Vec::new(), volume: 0.0, refresh: Vec::new(), replays: Vec::new(), deferred: None, read_gate: None, ambience: (0, 0.0), heat: 0, stalls: 0, retries: 0 },
                 scene: Scene::default(),
                 t_ns: 1_000_000_000,
                 buf: vec![0.0; 2 * 533],
@@ -3420,6 +3431,20 @@ mod tests {
             rig.step(&shots, aim, false);
         }
         assert_eq!(rig.app.run.as_ref().unwrap().play.score.miss, misses_before, "no notes lost across pause");
+    }
+
+    #[test]
+    fn audio_changes_leave_the_runtime_refresh_rate_alone() {
+        let mut rig = Rig::new();
+        rig.app.apply_volumes(&mut rig.host);
+        assert!(rig.host.volume > 0.0);
+        for k in [Key::MusicVolume, Key::SfxVolume] {
+            rig.app.command(Command::SettingChanged(k), &mut rig.host, [0.0; 3]);
+        }
+        assert!(rig.host.refresh.is_empty());
+        rig.app.fe.profile.settings.step(Key::RefreshRate, 1);
+        rig.app.command(Command::SettingChanged(Key::RefreshRate), &mut rig.host, [0.0; 3]);
+        assert_eq!(rig.host.refresh, [120.0]);
     }
 
     #[test]
