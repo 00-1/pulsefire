@@ -11,6 +11,7 @@ on:
       - assets/charts/**/*.pfc
       - tools/stub_xr/**
       - tools/android_emulator.py
+      - tools/assemble_apk.sh
       - tools/headset_log.py
       - .github/workflows/android-emulator.yml
   workflow_dispatch:
@@ -46,7 +47,7 @@ jobs:
           (cd crates/quest && cargo ndk -t x86_64 --platform 32 -o ../../android/app/src/main/jniLibs build --release --features fault-injection)
           # Only this job's APK carries the stub runtime.
           (cd tools/stub_xr && cargo ndk -t x86_64 --platform 32 -o ../../android/app/src/main/jniLibs build --release)
-          gradle -p android --no-daemon assembleDebug
+          bash tools/assemble_apk.sh
       - name: Allow KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
