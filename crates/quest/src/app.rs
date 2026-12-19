@@ -932,9 +932,7 @@ impl App {
     /// prepared (deterministic starts). Never call this on the XR thread.
     #[cfg(any(test, feature = "desktop"))]
     pub fn wait_for_songs(&mut self) {
-        for i in 0..=songbank::PRACTICE {
-            self.bank.wait(i);
-        }
+        self.bank.fill(self.rate);
     }
 
     /// The running (or watched) play with its request generation and last
@@ -2997,9 +2995,7 @@ mod tests {
         /// A rig whose song bank has every song ready (deterministic starts).
         fn new() -> Rig {
             let mut rig = Rig::cold();
-            for i in 0..=songbank::PRACTICE {
-                rig.app.bank.wait(i);
-            }
+            rig.app.wait_for_songs();
             rig
         }
 
