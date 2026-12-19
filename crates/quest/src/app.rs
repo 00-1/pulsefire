@@ -1557,7 +1557,7 @@ impl App {
                 reward_preview::draw(scene, input.head, input.t, r, &menu_view);
             }
             self.quads.clear();
-            self.fe.build(&mut self.quads);
+            self.fe.build_in(&pulsefire_game::ui::Rim::of(menu_view.arena, menu_view.sun), &mut self.quads);
             for q in &self.quads {
                 game::flat(scene, q);
             }

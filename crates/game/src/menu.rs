@@ -2391,6 +2391,11 @@ impl FrontEnd {
 
     /// Appends the current menu's boxes (nothing while playing).
     pub fn build(&self, out: &mut Vec<Quad>) {
+        self.build_in(&ui::Rim::default(), out);
+    }
+
+    /// As [`build`](Self::build), the panel's rim made of `rim`.
+    pub fn build_in(&self, rim: &ui::Rim, out: &mut Vec<Quad>) {
         if matches!(self.screen, Screen::Playing | Screen::Replay) || self.verifying() {
             return;
         }
@@ -2403,7 +2408,7 @@ impl FrontEnd {
                 flash: flash.filter(|(a, _)| *a == b.act).map_or(0.0, |(_, t0)| (1.0 - (self.t - t0) / FLASH_SECS) as f32),
             }
         };
-        ui::render(&self.pose, &self.layout, state, out);
+        ui::render(&self.pose, &self.layout, rim, state, out);
         self.build_hold(out);
         if let (Screen::Calibrate, Some(c)) = (self.screen, &self.cal) {
             if let Step::Intro(stim) = &c.step {
