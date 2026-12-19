@@ -3,7 +3,8 @@
 //! First Light's abbey, Glasswork's crystal towers, Ember Relay's forge,
 //! Static Bloom's garden, Lantern Drift's pagoda and covered bridge (`paddies`),
 //! Copper Circuit's coil towers, power station and cable bridge (`substation`),
-//! Second Wind's lighthouse and jetty (`harbour`), Salt Radio's relay mast
+//! Second Wind's lighthouse and jetty (`harbour`) and tower mill whose sails
+//! open in drops (`mill`), Salt Radio's relay mast
 //! (`relay`), Moth Parade's great lamp with its moths (`lamp`), Parallax
 //! Engine's signal box and bracket signal (`signal`), Undertow's wreck with its
 //! bow dragged down (`wreck`),
@@ -25,6 +26,7 @@ mod garden;
 mod glass;
 mod harbour;
 mod lamp;
+mod mill;
 mod paddies;
 mod relay;
 mod signal;
@@ -68,6 +70,7 @@ enum Side {
     Substation,
     Lighthouse,
     Lamp,
+    Mill,
     Relay,
     Signal,
     Wreck,
@@ -105,7 +108,7 @@ fn sides(theme: usize) -> [Side; 3] {
         7 => [Signal, Tower, Temple],
         8 => [Lamp, Tower, Temple],
         9 => [Relay, Viaduct, Stack],
-        10 => [Stack, Lighthouse, Viaduct],
+        10 => [Mill, Lighthouse, Viaduct],
         11 => [Clock, Tower, Temple],
         _ => [Tower, Viaduct, Tower],
     }
@@ -139,6 +142,7 @@ pub(super) fn taken(theme: usize, piece: usize, x: f32, z: f32) -> bool {
         Side::Substation => x * side >= substation::BANK,
         Side::Relay => relay::taken(x, z, side),
         Side::Lamp => lamp::taken(x, z, side),
+        Side::Mill => mill::taken(x, z, side),
         Side::Signal => signal::taken(x, z, side),
         Side::Wreck => wreck::taken(x, z, side),
         Side::Clock => clock::taken(x, z, side),
@@ -297,6 +301,7 @@ impl Faces {
             Side::Lighthouse => self.lighthouse(piece, side),
             Side::Relay => self.relay(piece, side),
             Side::Lamp => self.lamp(piece, side),
+            Side::Mill => self.mill(piece, side),
             Side::Signal => self.signal(piece, side),
             Side::Wreck => self.wreck(piece, side),
             Side::Clock => self.clock(piece, side),
