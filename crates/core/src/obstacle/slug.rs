@@ -5,9 +5,9 @@
 
 use super::{Kind, Obstacle, Place};
 use crate::chart::{Difficulty, NoteKind};
-use crate::geom::{spherical, Vec3};
+use crate::geom::{sin_cos, spherical, Vec3};
 use crate::judge::{Role, SLUG_RULES};
-use crate::tempo::PPQ;
+use crate::tempo::{TempoMap, PPQ};
 
 /// Distance from which one is fired, metres.
 pub const SLUG_M: f32 = 18.0;
@@ -36,6 +36,12 @@ fn flight_secs(d: Difficulty) -> Option<f64> {
 }
 
 impl Obstacle {
+    /// One from `(az, el)` degrees that arrives on `tick` after `flight` ticks.
+    pub fn slug(az: i8, el: i8, tick: u64, flight: u64, tempo: &TempoMap, rate: u32, seated: bool) -> Obstacle {
+        let mut o = Obstacle::at(Kind::Slug { az, el }, tick, tempo, rate, seated);
+        o.speed = SLUG_M / ((o.frame - tempo.tick_to_frame(tick - flight, rate)) as f32 / rate as f32);
+        o
+    }
     /// Where a slug is at `frame`, from the head it flies at. None before it
     /// is fired, once it has arrived, and for walls and beams.
     pub fn slug_at(&self, frame: i64, rate: u32) -> Option<Vec3> {
@@ -117,16 +123,14 @@ impl Place<'_> {
                 })
             }))
             .collect();
-        let apart = APART_DEG.to_radians().cos();
+        let apart = sin_cos(APART_DEG).1;
         let seed = (self.chart.seed as u32 ^ n.wrapping_mul(0x9E37_79B9)).wrapping_mul(0x85EB_CA6B) >> 16;
         let spots = BEARINGS.len() * ELEVATIONS.len();
         let kind = (0..spots).map(|k| (k + seed as usize) % spots).map(|k| (BEARINGS[k % BEARINGS.len()], ELEVATIONS[k / BEARINGS.len()])).find(|&(az, el)| {
             let dir = spherical(f32::from(az), f32::from(el), 1.0, 0.0).norm();
             near.iter().all(|p| p.dot(dir) < apart)
         })?;
-        let mut o = Obstacle::at(Kind::Slug { az: kind.0, el: kind.1 }, tick, tempo, self.rate, self.seated);
-        o.speed = SLUG_M / ((frame - fired) as f32 / self.rate as f32);
-        Some(o)
+        Some(Obstacle::slug(kind.0, kind.1, tick, flight, tempo, self.rate, self.seated))
     }
 }
 
@@ -142,7 +146,6 @@ mod tests {
     use crate::judge::{Arena, Input, InputKind, Judge, Judgement, Outcome, Part, RULES};
     use crate::obstacle::Level;
     use crate::replay::Replay;
-    use crate::tempo::TempoMap;
 
     const RATE: u32 = 48_000;
 

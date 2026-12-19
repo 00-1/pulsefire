@@ -83,8 +83,27 @@ impl Play {
     }
 
     fn ghost_ray(&self, frame: i64, tg: &Target, hand: usize, hp: &HandPose, progress: f32, scene: &mut Scene) {
+        self.ghost_line(self.seen_at(tg, frame), hand, hp, progress, scene);
+    }
+
+    /// `Demo::SlugShot`: ghost shots reach out for the first slug, one after
+    /// another, until a real one brings it down.
+    pub(super) fn slug_demo_scene(&self, frame: i64, hands: &[HandPose; 2], scene: &mut Scene) {
+        let obstacles = self.judge.obstacles();
+        let Some(o) = obstacles.list().first().filter(|o| o.is_slug() && obstacles.next_index() == 0) else { return };
+        // Not in the player's face.
+        if o.distance(frame, self.rate) < 3.0 {
+            return;
+        }
+        let Some(at) = o.slug_at(frame, self.rate) else { return };
+        let solo = matches!(self.judge.targets().first(), Some(t) if t.kind == NoteKind::Left);
+        let hand = usize::from(!solo && (hands[1].valid || !hands[0].valid));
+        let age = (frame - o.fired(self.rate)) as f32 / self.rate as f32;
+        self.ghost_line(a(self.judge.arena.head + at), hand, &hands[hand], (age / FLIGHT_SECS).fract(), scene);
+    }
+
+    fn ghost_line(&self, to: [f32; 3], hand: usize, hp: &HandPose, progress: f32, scene: &mut Scene) {
         let from = self.muzzle(hand, hp);
-        let to = self.seen_at(tg, frame);
         let d = [0, 1, 2].map(|k| to[k] - from[k]);
         let len = dot3(d, d).sqrt().max(1e-3);
         let reach = len * progress;
@@ -215,6 +234,41 @@ mod tests {
         // Once an attempt, however many mines follow.
         p.update(first(&p) + 96_000, 3.0, &mut cues);
         assert_eq!(shots(&cues), 1);
+    }
+
+    #[test]
+    fn ghosts_reach_for_the_first_slug_until_it_is_down() {
+        use pulsefire_core::geom::Ray;
+        use pulsefire_core::judge::{Input, InputKind};
+        use pulsefire_game::tutorial::{later_bits, Tutorial};
+
+        let t = Tutorial::warm_up(later_bits([Stage::Slug]), None).unwrap();
+        let start = || {
+            let mut p = Play::new(&t.chart(4), 48_000, [0.0, 1.6, 0.0]);
+            p.set_obstacles(t.obstacles(4, 48_000, false));
+            p.view.demo = t.stage().demo();
+            p
+        };
+        let slugs = t.obstacles(4, 48_000, false);
+        let count = |p: &Play, frame: i64| dashes(&draw(p, frame), p.view.hands[1]).len();
+        let mut p = start();
+        let fired = slugs[0].fired(48_000);
+        p.update(fired - 480, 1.0, &mut Vec::new());
+        assert_eq!(count(&p, fired - 480), 0);
+        let (near, far) = (count(&p, fired + 9_600), count(&p, fired + 38_400));
+        assert!(0 < near && near < far, "{near} {far}");
+        // It is on the slug: a shot along it counts, and ends the demonstration.
+        let frame = fired + 38_400;
+        let from = p.muzzle(1, &HandPose::default());
+        let end = *dashes(&draw(&p, frame), p.view.hands[1]).last().unwrap();
+        let v = |p: &[f32]| Vec3 { x: p[0], y: p[1], z: p[2] };
+        let ray = Ray { origin: v(&from), dir: v(&end) - v(&from) };
+        let passed = p.score.obstacles_passed;
+        p.feed(Input { frame, hand: Hand::Right, kind: InputKind::Press, ray }, 1.0, &mut Vec::new());
+        p.update(frame, 1.0, &mut Vec::new());
+        assert_eq!(p.score.obstacles_passed, passed + 1);
+        assert_eq!(count(&p, frame), 0);
+        assert_eq!(count(&p, slugs[1].fired(48_000) + 38_400), 0, "the second one is the player's");
     }
 
     #[test]

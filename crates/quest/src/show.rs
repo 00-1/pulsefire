@@ -202,6 +202,9 @@ pub(crate) const SUN_FLASH: f32 = 0.08;
 /// The beat sun: a low sun cut into bars of light. It stands behind the middle
 /// lanes, so it has no outline that could pass for a timing ring.
 pub fn sun(scene: &mut Scene, colour: [f32; 3], level: f32) {
+    if level <= 0.002 {
+        return;
+    }
     let r = 0.8 * SUN_R;
     for (y, half) in SUN_BARS {
         let w = r * (1.0 - y * y).sqrt();
