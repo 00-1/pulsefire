@@ -1422,13 +1422,13 @@ impl Host for XrHost<'_> {
         self.slots.writable(player)
     }
     fn player_changed(&mut self, player: usize) {
-        self.slots.keep(Some(self.slots.save_player(player)));
+        self.slots.keep(self.slots.save_player(player));
     }
     fn save_profile(&mut self, player: usize, p: &Profile) {
         self.slots.keep(self.slots.save(player, p));
     }
     fn save_replay(&mut self, name: &str, encode: crate::app::ReplayWriter) {
-        self.slots.keep(Some(self.slots.save_replay(name, encode)));
+        self.slots.keep(self.slots.save_replay(name, encode));
     }
     fn clear_player(&mut self, player: usize) {
         self.slots.keep(self.slots.clear(player));

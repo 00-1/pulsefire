@@ -51,12 +51,20 @@ pub(super) fn resume(path: &Path) -> io::Result<bool> {
         match fs::File::open(path) {
             Ok(file) => {
                 use io::BufRead;
-                let header = io::BufReader::new(file).lines()
-                    .find(|line| !line.as_ref().is_ok_and(|s| s.trim().is_empty()))
-                    .transpose()?
-                    .ok_or_else(|| io::Error::other("missing profile header"))?;
-                pulsefire_game::Profile::parse(&header)
-                    .map_err(|_| io::Error::other("unknown profile header"))?;
+                use pulsefire_game::profile::{ProfileError, PROFILE_VERSION};
+                let mut file = io::BufReader::new(file);
+                let mut line = Vec::new();
+                while file.read_until(b'\n', &mut line)? != 0 && line.trim_ascii().is_empty() {
+                    line.clear();
+                }
+                // A damaged or older header was still cleared on purpose, and
+                // its bytes are archived. Waiting would hide the slot for good.
+                match pulsefire_game::Profile::parse(&String::from_utf8_lossy(&line)) {
+                    Err(ProfileError::UnsupportedVersion(v)) if v > PROFILE_VERSION => {
+                        return Err(io::Error::other("newer profile format"));
+                    }
+                    _ => {}
+                }
             }
             Err(e) if e.kind() == ErrorKind::NotFound => {}
             Err(e) => return Err(e),
@@ -105,7 +113,7 @@ mod tests {
         let stale = order.ticket();
         slots.clear(0).unwrap().join().unwrap();
         assert!(!order.write(stale, || panic!("stale profile")).unwrap());
-        slots.save_replay("replays/b.pfr", Box::new(|| vec![1])).join().unwrap();
+        slots.save_replay("replays/b.pfr", Box::new(|| vec![1])).unwrap().join().unwrap();
         assert!(!dir.join("replays/b.pfr").exists());
         let (blocked, loaded) = Slots::open(dir.clone());
         assert!(!blocked.writable(0) && loaded.replays.is_empty());
@@ -132,6 +140,20 @@ mod tests {
         assert!(pending(&path).unwrap());
         assert!(loaded.replays.is_empty() && slots.replay_reader(name)().is_none());
         assert!(dir.join(name).exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn interrupted_clear_finishes_over_a_damaged_or_older_header() {
+        let dir = std::env::temp_dir().join(format!("pf-header-{}", std::process::id()));
+        let path = dir.join("profile.txt");
+        for bytes in [&b""[..], b"\n \n", b"junk\n", b"\xff\xfe\n", b"pulsefire-profile\n", b"pulsefire-profile 0\n"] {
+            profile::write_atomic(&path, bytes).unwrap();
+            profile::write_atomic(&path.with_extension("clearing"), INTENT).unwrap();
+            assert!(resume(&path).unwrap(), "{bytes:?}");
+            assert!(!path.exists() && !pending(&path).unwrap());
+            assert_eq!(fs::read(path.with_extension("cleared")).unwrap(), bytes);
+        }
         fs::remove_dir_all(dir).unwrap();
     }
 

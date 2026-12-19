@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
-use std::thread::{spawn, JoinHandle};
+use std::thread::JoinHandle;
 
 /// Number (from 1) of the slot last used.
 const PLAYER_FILE: &str = "player.txt";
@@ -185,11 +185,11 @@ impl Slots {
         let (order, p, path) = (self.profiles.clone(), p.clone(), self.path(&player_file(player, "profile.txt")));
         let clear = self.clears[player].load(Ordering::Relaxed);
         let files = self.replays.clone();
-        Some(spawn(move || match archive(&order[player], clear, &path, &files).and_then(|_| order[player].write(ticket, || profile::save(&path, &p))) {
+        worker(move || match archive(&order[player], clear, &path, &files).and_then(|_| order[player].write(ticket, || profile::save(&path, &p))) {
             Ok(true) => log::info!("profile saved"),
             Ok(false) => log::debug!("skipped stale profile save"),
             Err(e) => log::error!("profile save failed: {e}"),
-        }))
+        })
     }
 
     /// WATCH and crown pace can request a best before its save worker
@@ -224,7 +224,7 @@ impl Slots {
 
     /// Write a best-run replay. It is encoded on the worker, not on the XR
     /// thread in the frame the song ended.
-    pub fn save_replay(&self, name: &str, encode: crate::app::ReplayWriter) -> JoinHandle<()> {
+    pub fn save_replay(&self, name: &str, encode: crate::app::ReplayWriter) -> Option<JoinHandle<()>> {
         let pending = Pending(Arc::default(), self.replays.clone());
         lock(&self.replays.latest).insert(name.to_string(), Version { ready: pending.0.clone() });
         let player = (1..PLAYERS).find(|&n| name.starts_with(&player_file(n, "replays/"))).unwrap_or(0);
@@ -232,7 +232,7 @@ impl Slots {
         let profiles = self.profiles.clone();
         let profile_path = self.path(&player_file(player, "profile.txt"));
         let (order, name, path) = (self.replays.clone(), name.to_string(), self.path(name));
-        spawn(move || {
+        worker(move || {
             if !order.current(&name, &pending.0) {
                 return;
             }
@@ -275,13 +275,13 @@ impl Slots {
         lock(&self.replays.latest).retain(|name, _| !name.starts_with(&replays));
         let (order, files) = (self.profiles.clone(), self.replays.clone());
         let path = self.path(&player_file(player, "profile.txt"));
-        Some(spawn(move || {
+        worker(move || {
             if let Err(e) = archive(&order[player], ticket, &path, &files) {
                 log::error!("player {} not cleared: {e}", player + 1);
                 return;
             }
             log::info!("player {} cleared", player + 1);
-        }))
+        })
     }
 
     /// Holds on to a worker from here until it is done: see `drop`.
@@ -292,16 +292,22 @@ impl Slots {
     }
 
     /// Start with `player` next time.
-    pub fn save_player(&self, player: usize) -> JoinHandle<()> {
+    pub fn save_player(&self, player: usize) -> Option<JoinHandle<()>> {
         let ticket = self.last.ticket();
         let (order, path) = (self.last.clone(), self.path(PLAYER_FILE));
-        spawn(move || {
+        worker(move || {
             let text = format!("{}\n", player + 1);
             if let Err(e) = order.write(ticket, || profile::write_atomic(&path, text.as_bytes())) {
                 log::error!("player save failed: {e}");
             }
         })
     }
+}
+
+/// Start a save worker. A full system refuses new threads; losing one save
+/// then beats ending the song.
+fn worker(work: impl FnOnce() + Send + 'static) -> Option<JoinHandle<()>> {
+    std::thread::Builder::new().name("save".into()).spawn(work).map_err(|e| log::error!("save worker: {e}")).ok()
 }
 
 /// Read one bounded snapshot. A concurrent atomic replacement leaves
@@ -338,6 +344,7 @@ fn read_replay(path: &std::path::Path) -> std::io::Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::thread::spawn;
     use pulsefire_game::Key;
 
     #[test]
@@ -388,7 +395,7 @@ mod tests {
         std::fs::create_dir(path.with_file_name("folder.pfr")).unwrap();
         std::os::unix::fs::symlink(&other, path.with_file_name("link.pfr")).unwrap();
         assert_eq!(Slots::open(dir.clone()).1.replays, ["replays/a-easy.pfr"]);
-        slots.save_replay(name, Box::new(|| vec![3])).join().unwrap();
+        slots.save_replay(name, Box::new(|| vec![3])).unwrap().join().unwrap();
         assert_eq!(slots.replay_reader(name)().unwrap(), [3]);
         assert_eq!(std::fs::read(other).unwrap(), b"first");
         std::fs::remove_dir_all(dir).unwrap();
@@ -407,12 +414,12 @@ mod tests {
         assert_eq!(read_replay(&path).unwrap_err().kind(), std::io::ErrorKind::InvalidData);
         assert!(slots.replay_reader(name)().is_none());
         assert_eq!(path.metadata().unwrap().len(), limit + 1);
-        slots.save_replay(name, Box::new(|| vec![42])).join().unwrap();
+        slots.save_replay(name, Box::new(|| vec![42])).unwrap().join().unwrap();
         assert_eq!(slots.replay_reader(name)().unwrap(), [42]);
-        slots.save_replay(name, Box::new(|| vec![0; MAX_REPLAY_BYTES + 1])).join().unwrap();
+        slots.save_replay(name, Box::new(|| vec![0; MAX_REPLAY_BYTES + 1])).unwrap().join().unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), [42]);
         assert!(slots.replay_reader(name)().is_none());
-        slots.save_replay(name, Box::new(|| vec![43])).join().unwrap();
+        slots.save_replay(name, Box::new(|| vec![43])).unwrap().join().unwrap();
         slots.take_failed_replays(|_| panic!("late failure hid the replacement"));
         assert_eq!(slots.replay_reader(name)().unwrap(), [43]);
         std::fs::remove_dir_all(dir).unwrap();
@@ -424,10 +431,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("replays")).unwrap();
         let (slots, _) = Slots::open(dir.clone());
-        slots.keep(Some(slots.save_replay("replays/a-easy.pfr", Box::new(|| {
+        slots.keep(slots.save_replay("replays/a-easy.pfr", Box::new(|| {
             std::thread::sleep(std::time::Duration::from_millis(100));
             b"late".to_vec()
-        }))));
+        })));
         slots.keep(None);
         drop(slots);
         assert_eq!(std::fs::read(dir.join("replays/a-easy.pfr")).unwrap(), b"late");
@@ -451,7 +458,7 @@ mod tests {
         let watch = spawn(slots.replay_reader(name));
         let pace = spawn(slots.replay_reader(name));
         go.send(b"new".to_vec()).unwrap();
-        save.join().unwrap();
+        save.unwrap().join().unwrap();
         assert_eq!(watch.join().unwrap().unwrap(), b"new");
         assert_eq!(pace.join().unwrap().unwrap(), b"new");
         assert!(stale().is_none());
@@ -460,7 +467,7 @@ mod tests {
         // Fail before rename, leaving the previous replay on disk.
         let tmp = dir.join(name).with_extension("tmp");
         std::fs::create_dir(&tmp).unwrap();
-        slots.save_replay(name, Box::new(|| vec![1])).join().unwrap();
+        slots.save_replay(name, Box::new(|| vec![1])).unwrap().join().unwrap();
         assert_eq!(std::fs::read(dir.join(name)).unwrap(), b"new");
         assert!(slots.replay_reader(name)().is_none());
         assert!(replaced().is_none());
@@ -490,9 +497,9 @@ mod tests {
         slots.clear(0).unwrap().join().unwrap();
         assert!(!dir.join(name).exists() && slots.replay_reader(name)().is_none());
         assert!(waiting.join().unwrap().is_none());
-        slots.save_replay(name, Box::new(|| vec![2])).join().unwrap();
+        slots.save_replay(name, Box::new(|| vec![2])).unwrap().join().unwrap();
         go.send(vec![1]).unwrap();
-        old.join().unwrap();
+        old.unwrap().join().unwrap();
         assert!(stale().is_none());
         assert_eq!(slots.replay_reader(name)().unwrap(), [2]);
         std::fs::remove_dir_all(dir).unwrap();
@@ -542,7 +549,7 @@ mod tests {
         // A best on the emptied slot, before the clear has run.
         let fresh = slots.save_replay("replays/a-easy.pfr", Box::new(|| b"new".to_vec()));
         go.send(()).unwrap();
-        [slow, queued, saving, clear, fresh].into_iter().for_each(|w| w.join().unwrap());
+        [slow, queued, Some(saving), Some(clear), fresh].into_iter().for_each(|w| w.unwrap().join().unwrap());
         assert!(slots.clear(3).is_none(), "a newer build's profile is kept");
 
         let (_, on_disk) = Slots::open(dir.clone());
@@ -571,7 +578,7 @@ mod tests {
         let mut second = Profile::default();
         second.settings.set(Key::MusicVolume, 30);
         // Saves of different slots at once: both land.
-        let saves = [slots.save(1, &second), slots.save(0, &old), Some(slots.save_player(1))];
+        let saves = [slots.save(1, &second), slots.save(0, &old), slots.save_player(1)];
         saves.into_iter().for_each(|s| s.expect("saved").join().unwrap());
         assert!(slots.save(3, &second).is_none());
         profile::write_atomic(&slots.path("p2/replays/glasswork-easy.pfr"), b"2").unwrap();

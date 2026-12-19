@@ -28,11 +28,11 @@ const RAMP_OFFSET: u64 = (MAX_INSTANCES * std::mem::size_of::<Instance>()) as u6
 
 /// Where each mesh's instances go in the buffer as (first, count), how many
 /// fit in all, and how many do not.
-fn fit(lens: [usize; MESH_COUNT]) -> ([(u32, u32); MESH_COUNT], usize, usize) {
+fn fit(lens: [usize; MESH_COUNT], cap: usize) -> ([(u32, u32); MESH_COUNT], usize, usize) {
     let mut n = 0;
     let offsets = lens.map(|len| {
         let at = n;
-        n += len.min(MAX_INSTANCES - n);
+        n += len.min(cap - n);
         (at as u32, (n - at) as u32)
     });
     (offsets, n, lens.iter().sum::<usize>() - n)
@@ -440,7 +440,11 @@ impl Renderer {
         // Upload instances, grouped per mesh.
         let buf = &self.instances[slot];
         let dst = buf.ptr as *mut Instance;
-        let (offsets, mut n, mut dropped) = fit(scene.lists.each_ref().map(|l| l.len()));
+        let (offsets, mut n, mut dropped) = {
+            // Over the cap, lose some effects rather than the ground.
+            let ride = if self.soft { scene.ground.len().min(MAX_INSTANCES) } else { 0 };
+            fit(scene.lists.each_ref().map(|l| l.len()), MAX_INSTANCES - ride)
+        };
         for (list, (at, take)) in scene.lists.iter().zip(offsets) {
             std::ptr::copy_nonoverlapping(list.as_ptr(), dst.add(at as usize), take as usize);
         }
@@ -842,13 +846,16 @@ mod tests {
         let mut lens = [0; MESH_COUNT];
         lens[0] = 10;
         lens[2] = MAX_INSTANCES - 10;
-        let (at, n, dropped) = fit(lens);
+        let (at, n, dropped) = fit(lens, MAX_INSTANCES);
         assert_eq!((at[0], at[2], n, dropped), ((0, 10), (10, MAX_INSTANCES as u32 - 10), MAX_INSTANCES, 0));
         // One cube too many, then a whole list with no room left.
         lens[2] += 1;
         lens[3] = 5;
-        let (at, n, dropped) = fit(lens);
+        let (at, n, dropped) = fit(lens, MAX_INSTANCES);
         assert_eq!((at[2], at[3], n, dropped), ((10, MAX_INSTANCES as u32 - 10), (MAX_INSTANCES as u32, 0), MAX_INSTANCES, 6));
+        // Room kept for the ride comes out of the last lists.
+        let (at, n, dropped) = fit(lens, MAX_INSTANCES - 100);
+        assert_eq!((at[0], at[2].1, n, dropped), ((0, 10), MAX_INSTANCES as u32 - 110, MAX_INSTANCES - 100, 106));
     }
 
     #[test]

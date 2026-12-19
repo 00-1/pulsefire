@@ -269,7 +269,11 @@ impl AnchorSource {
         }
         if self.using_cb || shifted || self.good_run != 0 {
             if !ts_ok {
-                self.good_run = 0;
+                // One failed poll says nothing about the render lead. Only a
+                // bad stamp, or a return from callbacks, starts over.
+                if self.using_cb || ts.is_some() || self.ts.suspect() {
+                    self.good_run = 0;
+                }
             } else if fresh_sample {
                 self.recovery[self.good_run as usize] = if cb_ok && advanced {
                     ts.zip(cb).and_then(|(t, c)| self.recovery_delay(t, c))
@@ -790,6 +794,26 @@ mod tests {
             }
             assert_eq!(sim.src.last_jump_ns, Some(0));
         }
+    }
+
+    #[test]
+    fn one_failed_poll_keeps_the_pairs_learned_after_a_shift() {
+        let mut sim = Sim::new(96);
+        for _ in 0..10 {
+            let cb = sim.run();
+            sim.src.update(sim.t, Some(sim.true_ts()), Some(cb));
+        }
+        // Four polls confirm a 6 ms shift and pair the first; the fifth
+        // fails; the next two complete the three pairs.
+        for i in 1..=7 {
+            let cb = sim.run();
+            let mut ts = sim.true_ts();
+            ts.frame -= 288;
+            ts.ns += if i % 2 == 1 { 100_000 } else { -100_000 } * i64::from(i <= 4);
+            sim.src.update(sim.t, (i != 5).then_some(ts), Some(cb));
+        }
+        assert!((sim.src.latency_ns() - (LAT_NS + 6_000_000) as f64).abs() < 300_000.0, "{}", sim.src.latency_ns());
+        assert_eq!(sim.src.switches, 0);
     }
 
     #[test]
