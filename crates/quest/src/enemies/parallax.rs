@@ -96,6 +96,38 @@ mod tests {
     }
 
     #[test]
+    fn every_hard_drop_has_all_three_machines_on_unshielded_taps() {
+        use pulsefire_audio::song::{find, Section, Song};
+        use pulsefire_core::chart::{Difficulty, NoteKind, Shape};
+        use pulsefire_core::tempo::PPQ;
+
+        let spec = find("parallax-engine").unwrap();
+        let theme = pulsefire_game::catalogue::theme(spec.id);
+        let chart = Song::generate(spec).chart(Difficulty::Hard);
+        let mut start = 0;
+        let mut drops = 0;
+        for &(section, bars) in spec.sections {
+            let end = start + u64::from(bars) * 4 * u64::from(PPQ);
+            if section == Section::Drop {
+                drops += 1;
+                for s in [Semaphore, Boiler, Flywheel] {
+                    assert!(
+                        chart.notes.iter().any(|n| {
+                            (start..end).contains(&n.tick)
+                                && n.shape == Shape::Tap
+                                && n.kind != NoteKind::Mine
+                                && enemies::common(theme, n.id) == s
+                        }),
+                        "{s:?} absent from drop {drops}"
+                    );
+                }
+            }
+            start = end;
+        }
+        assert!(drops > 0);
+    }
+
+    #[test]
     fn signal_follows_the_ring_even_between_beats_and_flywheel_turns_once_in_eight() {
         let mut scene = Scene::default();
         let mut axis = |s, part: usize, beat, secs| {
