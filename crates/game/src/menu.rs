@@ -3461,6 +3461,8 @@ mod tests {
             assert!(detail.icons.iter().any(|m| m.icon == icon));
         }
         assert_eq!(detail.buttons, totals.buttons);
+        assert!(detail.labels.iter().any(|m| m.text == d.fe.songs[song].title.to_uppercase() && m.colour == ui::ACCENT));
+        assert!(detail.icons.iter().any(|m| m.icon == Icon::Bars(2) && m.colour == ui::ACCENT));
         d.frame(MenuInput { rays, ..Default::default() });
         assert_eq!(d.fe.layout(), &detail);
         d.frame(MenuInput { rays: [None, Some(normal)], ..Default::default() });

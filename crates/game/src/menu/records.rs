@@ -8,6 +8,7 @@ const TOP: f32 = 0.385;
 const HEIGHT: f32 = 0.74;
 /// The fewest rows the area is split into (a short list keeps its shape).
 const MIN_ROWS: usize = 10;
+const TITLE_X: f32 = -0.72;
 const CELL_X: f32 = 0.0;
 const CELL_PITCH: f32 = 0.175;
 
@@ -77,7 +78,7 @@ impl FrontEnd {
             let text_y = y + 3.5 * ui::SMALL_PX;
             let open = progress::song_unlocked(p, s);
             l.fill(Rect::new(-0.75, y, 0.025, pitch - 0.02), if open { s.accent } else { [0.2, 0.2, 0.25] }, 1.0);
-            l.label(s.title.to_uppercase(), -0.72, text_y, ui::SMALL_PX, Align::Left, if open { ui::TEXT } else { ui::DIM });
+            l.label(s.title.to_uppercase(), TITLE_X, text_y, ui::SMALL_PX, Align::Left, if open { ui::TEXT } else { ui::DIM });
             let (text, col) = if open {
                 (format!("*{}", p.song_stars(s.id)), ui::GOLD)
             } else {
@@ -131,10 +132,25 @@ impl FrontEnd {
 }
 
 fn footer(l: &mut Layout<Act>, p: &Profile, focus: Option<usize>, songs: &[SongInfo]) {
-    let best = focus.and_then(|i| match l.buttons.get(i)?.act {
+    let cell = focus.and_then(|i| l.buttons.get(i));
+    let best = cell.filter(|b| b.enabled).and_then(|b| match b.act {
         Act::Record(song, d) => p.record(songs[song].id, d).filter(|r| r.plays > 0),
         _ => None,
     });
+    // Two hands and stick focus can light different cells. Trace the
+    // footer back to just one row and column, even for a gold FC cell.
+    let target = cell.filter(|_| best.is_some()).map(|b| b.rect);
+    for title in l.labels.iter_mut().filter(|m| m.x == TITLE_X) {
+        if target.is_some_and(|r| (title.y - 3.5 * ui::SMALL_PX - r.y).abs() < r.hh) {
+            title.colour = ui::ACCENT;
+        } else if title.colour == ui::ACCENT {
+            title.colour = ui::TEXT;
+        }
+    }
+    for bars in &mut l.icons {
+        let active = target.is_some_and(|r| (bars.x - r.x).abs() < r.hw);
+        bars.colour = if active { ui::ACCENT } else { ui::DIM };
+    }
     if let Some(r) = best {
         let px = ui::SMALL_PX;
         let y = -0.445 + 3.5 * px;
