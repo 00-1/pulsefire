@@ -1235,7 +1235,7 @@ impl Play {
     fn feedback(&mut self, o: &Outcome, t: f64, cues: &mut Vec<Cue>) {
         let pan = self.listener.pan(o.pos);
         let variant = o.note_id.unwrap_or(0);
-        let tuned = self.hit_notes.as_ref().and_then(|n| n.at(o.target_frame)).map_or(variant, |n| Sfx::tuned_variant(n, variant));
+        let tuned = self.hit_notes.as_ref().and_then(|n| n.at(o.target_frame)).map_or(Sfx::hit_seed(variant), |n| Sfx::tuned_variant(n, variant));
         match (o.part, o.judgement) {
             // Held tick: a light haptic pulse only (GAME_DESIGN §8).
             (Part::Tick(_), Judgement::Perfect) => {
@@ -1356,7 +1356,8 @@ impl Play {
             };
             let variant = match sfx {
                 Sfx::HitPerfect | Sfx::HitGreat => impact.variant(tuned),
-                Sfx::HitGood => impact.variant(variant),
+                Sfx::HitGood if impact == Impact::Plain => Sfx::hit_seed(variant),
+                Sfx::HitGood => impact.variant(tuned),
                 _ => variant,
             };
             cues.push(Cue::Sfx(SfxCmd { sfx, pan, gain, variant }));

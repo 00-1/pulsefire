@@ -795,7 +795,7 @@ impl Mixer {
                     if c.variant & crate::SfxCmd::HIGH_OCTAVE != 0 { root * 2.0 } else { root }
                 },
                 Sfx::Shot => Sfx::shot_pitch(c.variant),
-                Sfx::HitPerfect | Sfx::HitGreat | Sfx::HoldTick => Sfx::tuned_hz(c.variant),
+                Sfx::HitPerfect | Sfx::HitGreat | Sfx::HitGood | Sfx::HoldTick => Sfx::tuned_hz(c.variant),
                 _ => 0.0,
             };
             let var = match c.sfx {
@@ -1574,6 +1574,17 @@ mod tests {
 
     fn sfx(sfx: Sfx, variant: u32) -> SfxCmd {
         SfxCmd { sfx, pan: 0.0, gain: 1.0, variant }
+    }
+
+    #[test]
+    fn a_large_id_cannot_change_the_surface_or_tune_an_untuned_hit() {
+        use crate::synth::Impact;
+        let seed = Sfx::hit_seed(u32::MAX);
+        assert_eq!(Impact::from_variant(seed), Impact::Plain);
+        assert_eq!(Sfx::tuned_hz(seed), 0.0);
+        let note = Sfx::tuned_variant(81, u32::MAX);
+        assert_eq!(Impact::from_variant(note), Impact::Plain);
+        assert_eq!(Sfx::tuned_hz(Impact::Core.variant(note)), 880.0);
     }
 
     #[test]

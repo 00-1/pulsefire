@@ -175,10 +175,15 @@ impl Sfx {
         ((frame as u32) << 1) | (hand as u32 & 1)
     }
 
+    /// Leave the pitch byte and impact bits free even for large note IDs.
+    pub fn hit_seed(id: u32) -> u32 {
+        id & 0x3F_FFFF
+    }
+
     /// Variant of a hit sound tuned to MIDI `note` (GAME_DESIGN §8: hits ring
     /// in the song's key); `id` seeds the timbre as usual.
     pub fn tuned_variant(note: u8, id: u32) -> u32 {
-        TUNED | u32::from(note & 0x7F) << 24 | (id & 0xFF_FFFF)
+        TUNED | u32::from(note & 0x7F) << 24 | Self::hit_seed(id)
     }
 
     /// Pitch in Hz carried by a [`Sfx::tuned_variant`], else 0 (untuned).
@@ -463,7 +468,7 @@ impl Voice {
     }
 
     // Trade part of the grade for a resonance in the same voice. Good
-    // keeps its untuned sweep and uses a fixed reference for the ring.
+    // keeps its downward sweep under the pitched ring.
     fn strike(&mut self, grade: f32, t: f32, dt: f32) -> f32 {
         let root = if self.freq > 0.0 { self.freq } else { 880.0 };
         let (hz, tau) = match self.impact {
