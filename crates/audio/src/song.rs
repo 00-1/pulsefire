@@ -16,6 +16,7 @@ use std::collections::BTreeSet;
 mod bursts;
 mod runs;
 mod twins;
+mod stage;
 pub(crate) mod figures;
 
 pub(crate) const BEAT: u64 = PPQ as u64;
@@ -1571,31 +1572,12 @@ impl Song {
             let (from, to) = builds.iter().find(|(from, to)| (*from..*to).contains(&tick))?;
             Some((tick - from) as f32 / (to - from).saturating_sub(BAR).max(1) as f32)
         };
+        let mut stage = stage::Stage::default();
         let mut out: Vec<FrameEvent> = self.events
             .iter()
-            .enumerate()
-            .map(|(i, e)| {
-                let pan = match e.instr {
-                    Instr::Kick | Instr::Bass | Instr::Reese | Instr::Riser | Instr::SubDrop => 0.0,
-                    Instr::Snare => 0.05,
-                    Instr::Clap => 0.1,
-                    Instr::Hat | Instr::OpenHat => 0.3,
-                    Instr::Crash => -0.2,
-                    Instr::Lead | Instr::Bell | Instr::Pulse => -0.12,
-                    Instr::Pad => {
-                        // Root left, third in the middle, fifth right.
-                        let chord = self.bar_chords.get((e.tick / BAR) as usize);
-                        let voice = chord.and_then(|c| c.iter().position(|n| n % 12 == e.note % 12));
-                        voice.map_or(0.0, |i| i as f32 * 0.4 - 0.4)
-                    }
-                    Instr::Pluck => {
-                        if i % 2 == 0 {
-                            -0.35
-                        } else {
-                            0.35
-                        }
-                    }
-                };
+            .map(|e| {
+                let chord = self.bar_chords.get((e.tick / BAR) as usize);
+                let pan = stage.pan(e.instr, chord.and_then(|c| c.iter().position(|n| n % 12 == e.note % 12)));
                 let start = self.tempo.tick_to_seconds(e.tick);
                 let gate = (self.tempo.tick_to_seconds(e.tick + e.len) - start) as f32;
                 FrameEvent {
@@ -1630,7 +1612,7 @@ impl Song {
             freq: kit,
             vel,
             gate: 0.05,
-            pan: 0.05,
+            pan: 0.0,
             var: 0.5,
             layer: 0,
         }));

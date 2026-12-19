@@ -35,7 +35,7 @@ impl Biquad {
     }
 
     /// RBJ cookbook low-pass, Q = 1/sqrt(2).
-    fn lowpass(hz: f64) -> Self {
+    pub(crate) fn lowpass(hz: f64) -> Self {
         let w = 2.0 * PI * hz / f64::from(RATE);
         let alpha = w.sin() / (2.0 * std::f64::consts::FRAC_1_SQRT_2);
         let c = w.cos();

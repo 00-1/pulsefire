@@ -284,6 +284,8 @@ const PAD_BREATH: (f32, f32) = (0.2, 0.13);
 const PAD_LEVEL: f32 = 0.062;
 /// Level of the stereo difference: wide, but whole when folded to mono.
 const PAD_WIDTH: f32 = 1.0;
+/// The same for the noise of snares and claps, whose middle is 0.71.
+const DRUM_WIDTH: f32 = 0.28;
 
 pub(crate) fn pad_hz(var: f32) -> f32 {
     if var < 1.0 {
@@ -669,7 +671,14 @@ impl Voice {
                 let n = self.noise.next();
                 let low = onepole(&mut self.lp, n, k.snare_band[0], dt);
                 let band = onepole(&mut self.lp2, n - low, k.snare_band[1], dt);
-                (tone + band * 1.3 * decay(t, k.snare_decay)) * v * 0.6 * k.gain[1]
+                // The wires rattle on both sides, the drum in the middle.
+                let n = self.noise.next();
+                let low = onepole(&mut self.side_lp, n, k.snare_band[0], dt);
+                let apart = onepole(&mut self.side_lp2, n - low, k.snare_band[1], dt);
+                let wires = 1.3 * decay(t, k.snare_decay);
+                let level = v * 0.6 * k.gain[1];
+                self.side = apart * wires * level * DRUM_WIDTH;
+                (tone + band * wires) * level
             }
             Patch::Instr(Instr::Hat) | Patch::Instr(Instr::OpenHat) => {
                 // Ringing squares and noise, keeping only the top.
@@ -723,6 +732,11 @@ impl Voice {
                 let n = self.noise.next();
                 let low = onepole(&mut self.lp, n, 700.0, dt);
                 let band = onepole(&mut self.lp2, n - low, 2600.0, dt);
+                // A room full of hands, not one pair.
+                let n = self.noise.next();
+                let low = onepole(&mut self.side_lp, n, 700.0, dt);
+                let apart = onepole(&mut self.side_lp2, n - low, 2600.0, dt);
+                self.side = apart * env * v * 1.1 * DRUM_WIDTH;
                 band * env * v * 1.1
             }
             Patch::Instr(Instr::Riser) => {
@@ -1051,6 +1065,29 @@ fn milestone_pitch(root: f32, minor: f32, t: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn snares_and_claps_spread_round_a_steady_middle() {
+        for instr in [Instr::Snare, Instr::Clap] {
+            for kit in [0.0, 7.0] {
+                let [mut mid, mut side, mut lean] = [0.0f32; 3];
+                for var in 0..20 {
+                    let mut v = Voice::default();
+                    v.start(Patch::Instr(instr), kit, 0.8, 0.1, 0.0, var as f32 / 20.0, 1);
+                    let mut out = vec![0.0f32; 2 * 24_000];
+                    v.render_add(&mut out, 1.0 / 48_000.0);
+                    for s in out.chunks(2) {
+                        mid += (s[0] + s[1]).powi(2);
+                        side += (s[0] - s[1]).powi(2);
+                        lean += s[0].powi(2) - s[1].powi(2);
+                    }
+                }
+                let wide = side / mid;
+                assert!((0.03..0.3).contains(&wide), "{instr:?} in kit {kit}: {wide}");
+                assert!(lean.abs() / (mid + side) < 0.05, "{instr:?} in kit {kit} leans {lean}");
+            }
+        }
+    }
+
     /// Wide, centred, whole in one ear or folded to mono, and no buzz or
     /// beat that swallows the chord.
     #[test]
