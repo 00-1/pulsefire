@@ -23,7 +23,7 @@ use crate::app::{self, App, Host, Input, PlaySpace, Shot};
 use crate::audio_out::{self, AudioOut};
 use crate::game::{Cue, HandPose, Scene};
 use crate::math;
-use crate::xr_exit::{self, runtime, Failure, LoopResult};
+use crate::xr_exit::{self, runtime, xr_ok, Failure, LoopResult};
 use crate::render::{warm_scene, Renderer, Targets};
 use crate::transport::Request;
 use crate::transport::FakeClock;
@@ -841,14 +841,14 @@ unsafe fn run_vulkan(
             fault.check(crate::fault::Step::Swapchain)?;
             swapchain = Some(match make_swapchain(instance, system, &session, &renderer, format) {
                 Ok(sc) => sc,
-                Err(e) if renderer.fdm => {
+                Err(Failure::Fatal(e)) if renderer.fdm => {
                     // Nothing has been submitted yet, so the renderer can be swapped.
                     log::warn!("foveated swapchain failed ({e}); rendering without foveation");
                     let plain = Renderer::new(&vk_instance, &device, pdev, format, PIPELINE_DEPTH, false)?;
                     drop(std::mem::replace(&mut renderer, plain));
                     make_swapchain(instance, system, &session, &renderer, format)?
                 }
-                Err(e) => return Err(e.into()),
+                Err(e) => return Err(e),
             });
             log::info!("swapchain ready in {:.1} ms", t0.elapsed().as_secs_f64() * 1e3);
             // The driver's first-use work happens here too, in a draw that is
@@ -1113,7 +1113,8 @@ unsafe fn run_vulkan(
                         log::info!("foveation level {want:?}");
                         game.perf.fov_level = want.raw() as u8;
                     }
-                    Err(e) => log::warn!("foveation level {want:?}: {e}"),
+                    Err(lost @ Failure::Lost(..)) => return Err(lost),
+                    Err(Failure::Fatal(e)) => log::warn!("foveation level {want:?}: {e}"),
                 }
             }
         }
@@ -1138,7 +1139,7 @@ unsafe fn run_vulkan(
             delta
         };
         let prep = lap();
-        let image = sc.handle.acquire_image().map_err(xe("acquire image"))? as usize;
+        let image = sc.handle.acquire_image().map_err(runtime("acquire image"))? as usize;
         let acquire = lap();
         device.wait_for_fences(&[fences[frame]], true, u64::MAX).map_err(xe("fence wait"))?;
         let fence = lap();
@@ -1171,7 +1172,7 @@ unsafe fn run_vulkan(
         device.end_command_buffer(cmd).map_err(xe("end cmd"))?;
         let record = lap();
 
-        sc.handle.wait_image(xr::Duration::INFINITE).map_err(xe("wait image"))?;
+        sc.handle.wait_image(xr::Duration::INFINITE).map_err(runtime("wait image"))?;
         let wait = lap();
         #[cfg(feature = "fault-injection")]
         fault.check(crate::fault::Step::Submit)?;
@@ -1179,7 +1180,7 @@ unsafe fn run_vulkan(
             .queue_submit(queue, &[vk::SubmitInfo::default().command_buffers(&[cmd])], fences[frame])
             .map_err(xe("submit"))?;
         let submit = lap();
-        sc.handle.release_image().map_err(xe("release image"))?;
+        sc.handle.release_image().map_err(runtime("release image"))?;
         let release = lap();
 
         let rect = xr::Rect2Di {
@@ -1819,12 +1820,12 @@ unsafe fn make_swapchain(
     session: &xr::Session<xr::Vulkan>,
     renderer: &Renderer,
     format: vk::Format,
-) -> Res<Swapchain> {
+) -> LoopResult<Swapchain> {
     let views = instance
         .enumerate_view_configuration_views(system, VIEW_TYPE)
-        .map_err(xe("view config views"))?;
+        .map_err(runtime("view config views"))?;
     if views.len() != VIEW_COUNT as usize {
-        return Err(format!("expected 2 views, got {}", views.len()));
+        return Err(format!("expected 2 views, got {}", views.len()).into());
     }
     // `adb shell setprop debug.pulsefire.scale 123` (then restart) renders
     // Quest 3's panel resolution; its recommendation is lower.
@@ -1852,10 +1853,10 @@ unsafe fn make_swapchain(
             array_size: VIEW_COUNT,
             mip_count: 1,
         })
-        .map_err(xe("create swapchain"))?;
+        .map_err(runtime("create swapchain"))?;
     let images: Vec<vk::Image> = handle
         .enumerate_images()
-        .map_err(xe("swapchain images"))?
+        .map_err(runtime("swapchain images"))?
         .into_iter()
         .map(vk::Image::from_raw)
         .collect();
@@ -1876,9 +1877,9 @@ unsafe fn warm_up(
     renderer: &mut Renderer,
     slot: usize,
     sc: &mut Swapchain,
-) -> Res<()> {
-    let image = sc.handle.acquire_image().map_err(xe("warm-up acquire"))? as usize;
-    sc.handle.wait_image(xr::Duration::INFINITE).map_err(xe("warm-up wait"))?;
+) -> LoopResult<()> {
+    let image = sc.handle.acquire_image().map_err(runtime("warm-up acquire"))? as usize;
+    sc.handle.wait_image(xr::Duration::INFINITE).map_err(runtime("warm-up wait"))?;
     device
         .begin_command_buffer(cmd, &vk::CommandBufferBeginInfo::default().flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT))
         .map_err(xe("warm-up begin"))?;
@@ -1888,16 +1889,9 @@ unsafe fn warm_up(
     device.end_command_buffer(cmd).map_err(xe("warm-up end"))?;
     device.reset_fences(&[fence]).map_err(xe("warm-up fence reset"))?;
     device.queue_submit(queue, &[vk::SubmitInfo::default().command_buffers(&[cmd])], fence).map_err(xe("warm-up submit"))?;
-    sc.handle.release_image().map_err(xe("warm-up release"))?;
-    device.wait_for_fences(&[fence], true, u64::MAX).map_err(xe("warm-up fence"))
-}
-
-fn xr_ok(what: &'static str, r: xr::sys::Result) -> Res<()> {
-    if r == xr::sys::Result::SUCCESS {
-        Ok(())
-    } else {
-        Err(format!("{what}: {r}"))
-    }
+    sc.handle.release_image().map_err(runtime("warm-up release"))?;
+    device.wait_for_fences(&[fence], true, u64::MAX).map_err(xe("warm-up fence"))?;
+    Ok(())
 }
 
 /// Swapchain created with `XrSwapchainCreateInfoFoveationFB`
@@ -1909,7 +1903,7 @@ unsafe fn make_foveated_swapchain(
     session: &xr::Session<xr::Vulkan>,
     format: vk::Format,
     resolution: vk::Extent2D,
-) -> Res<(xr::Swapchain<xr::Vulkan>, Vec<vk::Image>, Vec<vk::Image>)> {
+) -> LoopResult<(xr::Swapchain<xr::Vulkan>, Vec<vk::Image>, Vec<vk::Image>)> {
     use xr::sys::{self, Handle as _};
     let fp = instance.fp();
     let mut fov = sys::SwapchainCreateInfoFoveationFB {
@@ -1964,7 +1958,7 @@ unsafe fn make_foveated_swapchain(
         log::info!("density map {}x{} for {} images", m.width, m.height, count);
     }
     if maps.iter().any(|m| m.image == 0) {
-        return Err("runtime returned no density map image".into());
+        return Err("runtime returned no density map image".to_owned().into());
     }
     Ok((
         handle,
@@ -1975,21 +1969,21 @@ unsafe fn make_foveated_swapchain(
 
 /// Apply a fixed foveation level to the swapchain (XR_FB_foveation). The
 /// profile can be destroyed once applied.
-fn set_foveation(session: &xr::Session<xr::Vulkan>, sc: &xr::Swapchain<xr::Vulkan>, level: foveation::Level) -> Res<()> {
+fn set_foveation(session: &xr::Session<xr::Vulkan>, sc: &xr::Swapchain<xr::Vulkan>, level: foveation::Level) -> LoopResult<()> {
     use xr::sys;
     let ext = session
         .instance()
         .exts()
         .fb_swapchain_update_state
         .as_ref()
-        .ok_or("XR_FB_swapchain_update_state not loaded")?;
+        .ok_or_else(|| "XR_FB_swapchain_update_state not loaded".to_owned())?;
     let profile = session
         .create_foveation_profile(Some(xr::FoveationLevelProfile {
             level: sys::FoveationLevelFB::from_raw(level.raw()),
             vertical_offset: 0.0,
             dynamic: sys::FoveationDynamicFB::DISABLED,
         }))
-        .map_err(xe("foveation profile"))?;
+        .map_err(runtime("foveation profile"))?;
     let state = sys::SwapchainStateFoveationFB {
         ty: sys::SwapchainStateFoveationFB::TYPE,
         next: std::ptr::null_mut(),
