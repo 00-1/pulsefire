@@ -198,8 +198,11 @@ pub struct Air {
     pub accent: [f32; 3],
     /// Backdrop pulse, 0..=1 (0 with reduce motion).
     pub pulse: f32,
-    /// 0..=1: also thins the motes out (MIDNIGHT).
+    /// Brightness; follows the light show.
     pub level: f32,
+    /// Share of the motes shown, 0..=1 (MIDNIGHT has fewer). Steady through
+    /// a song: motes would pop if it followed the light.
+    pub amount: f32,
 }
 
 /// `x` wrapped into 0..1, computed in f64 so a long song does not jitter.
@@ -224,7 +227,7 @@ pub fn air(scene: &mut Scene, theme: u8, beat: f64, a: &Air) {
     let tint = mix(d.accent);
     let level = a.level * (0.45 + 0.25 * a.pulse);
     let length = f64::from(AIR_NEAR - AIR_FAR);
-    for k in 0..(d.count as f32 * a.level.min(1.0)) as u32 {
+    for k in 0..(d.count as f32 * a.amount) as u32 {
         let r = |salt: u32| hash01(k.wrapping_mul(7919).wrapping_add(salt * 131 + 17));
         let along = wrap(f64::from(r(1)) + beat * RIDE_M_PER_BEAT / length);
         let up = wrap(f64::from(r(2)) + beat * f64::from(d.rise * (0.7 + 0.6 * r(3)) / AIR_Y));
@@ -245,7 +248,7 @@ pub fn air(scene: &mut Scene, theme: u8, beat: f64, a: &Air) {
     // Wisps: tumbling swarms, brighter at the heart, that keep up with the
     // player for a while.
     let heart = mix(0.6);
-    for w in 0..(WISPS as f32 * a.level.min(1.0)).ceil() as u32 {
+    for w in 0..(WISPS as f32 * a.amount).ceil() as u32 {
         let r = |salt: u32| hash01(w.wrapping_mul(6151).wrapping_add(salt * 193 + 5));
         let along = wrap((f64::from(w) + f64::from(r(1))) / f64::from(WISPS) + 0.4 * beat * RIDE_M_PER_BEAT / length);
         let side = if w % 2 == 0 { -1.0 } else { 1.0 };
@@ -320,9 +323,9 @@ mod tests {
         &s.lists[MeshId::Cube as usize]
     }
 
-    fn air_at(theme: u8, beat: f64, level: f32) -> Scene {
+    fn air_at(theme: u8, beat: f64, amount: f32) -> Scene {
         let mut s = Scene::default();
-        air(&mut s, theme, beat, &Air { base: [0.2, 0.3, 0.65], accent: [1.0, 0.35, 0.6], pulse: 1.0, level });
+        air(&mut s, theme, beat, &Air { base: [0.2, 0.3, 0.65], accent: [1.0, 0.35, 0.6], pulse: 1.0, level: 1.0, amount });
         s
     }
 
@@ -383,7 +386,7 @@ mod tests {
             for choice in 0..4 {
                 let (base, accent) = catalogue::arena_palette(choice, id);
                 let mut s = Scene::default();
-                air(&mut s, catalogue::theme(id), 7.3, &Air { base, accent, pulse: 1.0, level: 1.3 });
+                air(&mut s, catalogue::theme(id), 7.3, &Air { base, accent, pulse: 1.0, level: 1.3, amount: 1.0 });
                 for i in cubes(&s) {
                     let c = &i.color[..3];
                     let top = c.iter().copied().fold(0.0, f32::max);

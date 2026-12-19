@@ -1893,7 +1893,7 @@ fn arena(scene: &mut Scene, view: &View, beat: f64, pulse: ArenaPulse, fade: f32
     scenery::skyline(scene, view.theme, &scenery::Tone { body: pillar, rim, accent: sun, beat: beat as f32, kick });
     scenery::sky(scene, c, sun, pulse, view.sky * show.level);
     show::draw(scene, show, beat, heat, pulse, sun, view.sky);
-    debris::air(scene, view.theme, beat, &debris::Air { base: c, accent: sun, pulse, level: view.sky * show.level });
+    debris::air(scene, view.theme, beat, &debris::Air { base: c, accent: sun, pulse, level: show.level * (0.5 + 0.5 * view.sky), amount: view.sky });
     debris::fountains(scene, show, sun, view.sky);
 }
 
