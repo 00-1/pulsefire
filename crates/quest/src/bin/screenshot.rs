@@ -224,6 +224,18 @@ fn lesson_demos(cam: &mut Camera, out: &Path) {
         play.build_scene(frame, 1.05, 0.5, &hands, &mut scene);
         cam.capture(&scene, &out.join(format!("{name}.png")));
     }
+    // The MINE lesson's closing gate, half a beat before its target, without
+    // the misses of the unplayed bars before it.
+    let mut chart = stage_chart(Stage::Mines, 4);
+    let last = chart.notes.last().unwrap().tick;
+    chart.notes.retain(|n| n.tick + u64::from(pulsefire_core::tempo::PPQ) >= last);
+    let mut play = Play::new(&chart, RATE, [0.0, 1.6, 0.0]);
+    let gate = play.judge.targets().iter().rev().find(|t| t.kind == NoteKind::Mine).unwrap().frame;
+    let frame = gate - (0.67 * f64::from(RATE)) as i64;
+    play.update(frame, 1.0, &mut Vec::new());
+    let mut scene = Scene::default();
+    play.build_scene(frame, 1.0, 0.5, &hands, &mut scene);
+    cam.capture(&scene, &out.join("demo-gate.png"));
     // Ghost shots reaching for the first slug, half way in.
     let t = Tutorial::warm_up(later_bits([Stage::Slug]), None).unwrap();
     let mut play = Play::new(&t.chart(4), RATE, [0.0, 1.6, 0.0]);

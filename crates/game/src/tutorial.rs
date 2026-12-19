@@ -341,6 +341,7 @@ fn attempt_notes(stage: Stage, start_bar: u64, drill: HoldDrill, one_hand: bool)
                 let (col, row) = cells[beat % cells.len()];
                 d.tap(beat as f32, kind, col, row);
             }
+            gate(&mut d);
         }
         Stage::Dodge => {
             // Easy shots between the obstacles ([`Tutorial::obstacles`]):
@@ -405,6 +406,20 @@ fn attempt_notes(stage: Stage, start_bar: u64, drill: HoldDrill, one_hand: bool)
         }
     }
     d.notes
+}
+
+/// Beat of the MINE lesson's gate: the target on it, its mines half a beat on.
+const GATE_BEAT: f32 = 15.0;
+
+/// The last beat of the MINE lesson: a gate as Hard and Expert drops have
+/// them (`audio/src/song/mines.rs`), a target with a mine on each side
+/// just behind it, so one shot in the middle and no second. Aslant: the
+/// cells beside and above it held targets a beat or two before.
+fn gate(d: &mut Draft) {
+    d.tap(GATE_BEAT, NoteKind::Any, 3, 2.0);
+    for (col, row) in [(2, 3.0), (4, 1.0)] {
+        d.tap(GATE_BEAT + 0.5, NoteKind::Mine, col, row);
+    }
 }
 
 /// Four armoured targets a bar apart, each asking for one more shot.
@@ -654,10 +669,11 @@ impl Tutorial {
         }
         if self.stage() == Stage::Mines && self.tries > 0 {
             // Leave every shot in place. Isolate one mine per bar,
-            // walking it a beat earlier each time around the diamond.
+            // walking it a beat earlier each time around the diamond. The
+            // gate stays: it is the one place mines and a shot share a beat.
             chart.notes.retain(|n| {
                 let beat = (n.tick - start_bar * BAR) / BEAT;
-                n.kind != NoteKind::Mine || [3, 6, 9, 12].contains(&beat)
+                n.kind != NoteKind::Mine || [3, 6, 9, 12, GATE_BEAT as u64].contains(&beat)
             });
         }
         if self.stage() == Stage::Tough && self.tries > 0 {
@@ -991,17 +1007,52 @@ mod tests {
         let chart = stage_chart(Stage::Mines, 2);
         let safe = |n: &Note| n.kind != NoteKind::Mine;
         let clean = play_mines(&chart, false, Hand::Right, safe);
-        assert_eq!((clean.perfect, clean.mine_passed), (8, 7));
+        assert_eq!((clean.perfect, clean.mine_passed), (9, 9));
         assert!(passed(Stage::Mines, &clean));
 
         let all = play_mines(&chart, false, Hand::Right, |_| true);
-        assert_eq!((all.perfect, all.mine_hit), (8, 7));
+        assert_eq!((all.perfect, all.mine_hit), (9, 9));
         assert!(!passed(Stage::Mines, &all));
         for phase in [0, 1] {
             // Even a player who avoids all mines needs to break cadence.
             let rigid = play_mines(&chart, false, Hand::Right, |n| safe(n) && n.tick / BEAT % 2 == phase);
             assert!(!passed(Stage::Mines, &rigid));
         }
+    }
+
+    #[test]
+    fn the_mine_lesson_ends_on_a_gate_to_shoot_once_through() {
+        let bar = 3;
+        let at = |beat: f32| bar * BAR + (beat * BEAT as f32) as u64;
+        for hand in [None, Some(Hand::Left), Some(Hand::Right)] {
+            let chart = stage_chart(Stage::Mines, bar);
+            let chart = match hand {
+                Some(h) => chart.one_handed(h),
+                None => chart,
+            };
+            let gate: Vec<&Note> = chart.notes.iter().filter(|n| n.tick == at(GATE_BEAT + 0.5)).collect();
+            let target = chart.notes.iter().find(|n| n.tick == at(GATE_BEAT)).unwrap();
+            assert!(target.kind != NoteKind::Mine && gate.len() == 2 && gate.iter().all(|m| m.kind == NoteKind::Mine));
+            // The target is in the middle, as in a song's gate, and a shot
+            // on it is clear of both mines (MINE_CELLS is 0.75).
+            let mid = |i: fn(&Note) -> f32| (i(gate[0]) + i(gate[1])) / 2.0;
+            assert_eq!((mid(|n| f32::from(n.col)), mid(|n| n.row)), (f32::from(target.col), target.row), "{hand:?}");
+            for m in &gate {
+                let (dc, dr) = (f32::from(m.col) - f32::from(target.col), m.row - target.row);
+                assert!(dc * dc + dr * dr >= 1.0, "{hand:?} {m:?}");
+            }
+            // Nothing else stands on a gate cell in the two bars before.
+            for m in &gate {
+                let near = chart.notes.iter().find(|n| n.id != m.id && n.tick + 2 * BAR > m.tick && (n.col, n.row) == (m.col, m.row));
+                assert!(near.is_none(), "{hand:?} {m:?} {near:?}");
+            }
+        }
+        // One shot through passes; a second into either side fails.
+        let chart = stage_chart(Stage::Mines, bar);
+        assert!(passed(Stage::Mines, &play_mines(&chart, false, Hand::Right, |n| n.kind != NoteKind::Mine)));
+        let late = play_mines(&chart, false, Hand::Right, |n| n.kind != NoteKind::Mine || n.tick == at(GATE_BEAT + 0.5) && n.col == 4);
+        assert_eq!(late.mine_hit, 1);
+        assert!(!passed(Stage::Mines, &late));
     }
 
     #[test]
@@ -1016,15 +1067,15 @@ mod tests {
                 };
                 let first = tut.chart(1);
                 let reckless = play_mines(&first, seated, hand, |_| true);
-                assert_eq!((reckless.perfect, reckless.mine_hit), (8, 7));
+                assert_eq!((reckless.perfect, reckless.mine_hit), (9, 9));
                 assert_eq!(tut.finish(&reckless, 12.0), Verdict::Retry);
 
-                for (bar, hits, verdict) in [(6, 5, Verdict::Retry), (11, 6, Verdict::Passed)] {
+                for (bar, hits, verdict) in [(6, 6, Verdict::Retry), (11, 7, Verdict::Passed)] {
                     let retry = tut.chart(bar);
                     assert_eq!(taps(&retry), taps(&stage_chart(Stage::Mines, bar).one_handed(hand)));
                     let mines: Vec<_> = retry.notes.iter().filter(|n| n.kind == NoteKind::Mine)
                         .map(|n| (n.tick - bar * BAR) / BEAT).collect();
-                    assert_eq!(mines, [3, 6, 9, 12]);
+                    assert_eq!(mines, [3, 6, 9, 12, 15, 15]);
                     let mut remaining = hits;
                     let score = play_mines(&retry, seated, hand, |n| {
                         if n.kind == NoteKind::Mine || remaining == 0 {
@@ -1033,7 +1084,7 @@ mod tests {
                         remaining -= 1;
                         true
                     });
-                    assert_eq!((score.perfect, score.mine_passed), (hits, 4));
+                    assert_eq!((score.perfect, score.mine_passed), (hits, 6));
                     assert_eq!(tut.finish(&score, bar as f64 * 3.0), verdict);
                 }
                 assert_eq!(tut.stage(), Stage::Dodge);
