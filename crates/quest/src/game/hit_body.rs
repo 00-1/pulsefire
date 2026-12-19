@@ -12,11 +12,14 @@ use pulsefire_audio::body::{HitBodies, State, SLOTS};
 use pulsefire_audio::synth::Impact;
 use pulsefire_audio::{synth::Sfx, SfxCmd};
 use pulsefire_core::chart::{Hand, NoteKind};
-use pulsefire_core::judge::{Form, Input, InputKind, Judgement, Part, Role, TargetState};
+use pulsefire_core::judge::{Form, Input, InputKind, Judgement, Part, Role, Target, TargetState};
 
 /// How long before its beat a note is filed. It must cover the way from the
 /// mixer to the ear, Bluetooth and INPUT OFFSET included.
 const LEAD_SECS: f64 = 0.35;
+
+/// The bits of a hit cue's variant that carry its note id.
+const SEED: u32 = 0x1F_FFFF;
 
 /// One target's note.
 #[derive(Clone, Copy, Debug)]
@@ -104,20 +107,26 @@ impl HitPlanner {
         if play.score.failed {
             return;
         }
-        for o in play.outcomes.iter().filter(|o| matches!(o.part, Part::Note | Part::Pip(_))) {
+        for o in play.outcomes.iter().filter(|o| matches!(o.part, Part::Note | Part::TwinHalf | Part::Pip(_))) {
             let perfect = o.judgement == Judgement::Perfect;
+            if o.part == Part::TwinHalf && perfect {
+                // The chord of the pair may sound already. Its first half
+                // then needs no sound of its own.
+                let sounds = |f: &Filed| Some(f.id) == o.note_id && f.at == o.target_frame && bodies.state(f.slot) == State::Playing;
+                if self.filed.iter().any(sounds) {
+                    take(cues, from, Sfx::HitGreat, o.note_id);
+                }
+                continue;
+            }
             let Some(k) = self.filed.iter().position(|f| Some(f.id) == o.note_id && f.at == o.target_frame && !f.sure) else {
-                let scheduled = play.judge.targets().iter().any(|t| Some(t.id) == o.note_id && t.frame == o.target_frame && eligible(t.kind, t.role));
+                let scheduled = o.part != Part::TwinHalf && o.note_id.is_some();
                 self.tally.late += u32::from(perfect && scheduled);
                 continue;
             };
             let f = &mut self.filed[k];
             if perfect && bodies.confirm(f.slot) {
                 f.sure = true;
-                let same = |c: &Cue| matches!(c, Cue::Sfx(s) if s.sfx == Sfx::HitPerfect && s.variant == f.cmd.variant);
-                if let Some(i) = cues[from..].iter().position(same) {
-                    cues.remove(from + i);
-                }
+                take(cues, from, Sfx::HitPerfect, o.note_id);
             } else {
                 self.tally.late += u32::from(perfect);
                 self.tally.cut += u32::from(bodies.cancel(f.slot));
@@ -152,7 +161,7 @@ impl HitPlanner {
         let lead = (LEAD_SECS * f64::from(play.rate)) as i64;
         self.next = self.next.max(play.judge.visible_range(now).start);
         while let Some(t) = play.judge.targets().get(self.next).filter(|t| t.frame <= now + lead) {
-            if frame.gain > 0.0 && t.frame > now && play.judge.state(self.next) == TargetState::Pending && eligible(t.kind, t.role) {
+            if frame.gain > 0.0 && t.frame > now && play.judge.state(self.next) == TargetState::Pending && t.kind != NoteKind::Mine && !second_half(t) {
                 let cmd = play.perfect_note(self.next);
                 let aimed = play.aimed(t.id, t.frame, frame);
                 let Some(slot) = bodies.publish(t.frame, SfxCmd { gain: cmd.gain * frame.gain, ..cmd }, aimed) else { break };
@@ -163,9 +172,17 @@ impl HitPlanner {
     }
 }
 
-/// Mines are silent when all goes well, and a twin's note waits for both hands.
-fn eligible(kind: NoteKind, role: Role) -> bool {
-    kind != NoteKind::Mine && !matches!(role, Role::TwinHalf { .. })
+/// A twin rings once, filed with its first half.
+fn second_half(t: &Target) -> bool {
+    matches!(t.role, Role::TwinHalf { .. }) && t.sub > 0
+}
+
+/// Takes note `id`'s cue `sfx` out of `cues[from..]`.
+fn take(cues: &mut Vec<Cue>, from: usize, sfx: Sfx, id: Option<u32>) {
+    let same = |c: &Cue| matches!(c, Cue::Sfx(s) if s.sfx == sfx && id.is_some_and(|id| s.variant & SEED == id & SEED));
+    if let Some(i) = cues[from..].iter().position(same) {
+        cues.remove(from + i);
+    }
 }
 
 impl Play {
@@ -174,6 +191,7 @@ impl Play {
         let t = &self.judge.targets()[i];
         let tuned = self.hit_notes.as_ref().and_then(|n| n.at(t.frame)).map_or(Sfx::hit_seed(t.id), |n| Sfx::tuned_variant(n, t.id));
         let impact = match (t.form, t.role) {
+            (_, Role::TwinHalf { .. }) => Impact::TwinPair,
             (Form::Armour { left: 0 }, _) => Impact::Core,
             (Form::Armour { .. }, _) => Impact::Plate,
             (Form::Shard { .. }, _) => Impact::Shard,
@@ -189,27 +207,32 @@ impl Play {
         }
     }
 
-    /// Whether a hand that may shoot the target of note `id` at song frame
-    /// `at` points where it will be.
+    /// Whether hands that may shoot note `id`'s target at song frame `at`
+    /// (both halves of a twin) point where it will be.
     fn aimed(&self, id: u32, at: i64, frame: &Frame) -> bool {
         let targets = self.judge.targets();
         let first = targets.partition_point(|t| t.frame < at);
-        let Some(t) = targets[first..].iter().take_while(|t| t.frame == at).find(|t| t.id == id) else { return false };
+        let due = targets[first..].iter().enumerate().take_while(|(_, t)| t.frame == at).filter(|(_, t)| t.id == id);
+        // A half already shot needs no hand on it any more.
+        due.filter(|(i, _)| self.judge.state(first + i) == TargetState::Pending).all(|(_, t)| self.aimed_at(t, frame))
+    }
+
+    fn aimed_at(&self, t: &Target, frame: &Frame) -> bool {
         let r = self.judge.hit_radius(t);
         let (hands, only) = match frame.aim {
             Aim::Hands(hands, only) => (hands, only),
             Aim::Recorded(inputs) => {
                 let window = self.judge.windows.perfect;
-                return inputs.iter().take_while(|i| i.frame <= at + window).any(|i| {
-                    i.kind == InputKind::Press && i.frame >= at - window && t.kind.accepts(i.hand)
+                return inputs.iter().take_while(|i| i.frame <= t.frame + window).any(|i| {
+                    i.kind == InputKind::Press && i.frame >= t.frame - window && t.kind.accepts(i.hand)
                         && super::ray_sphere(i.ray, self.judge.position(t, i.frame), r).is_some()
                 });
             }
         };
-        let c = self.judge.position(t, at);
+        let c = self.judge.position(t, t.frame);
         [Hand::Left, Hand::Right].into_iter().any(|hand| {
             let pose = &hands[hand as usize];
-            let busy = self.judge.active_hold(hand).is_some_and(|h| self.judge.holds()[h].end > at);
+            let busy = self.judge.active_hold(hand).is_some_and(|h| self.judge.holds()[h].end > t.frame);
             pose.valid && !busy && t.kind.accepts(hand) && only.is_none_or(|h| h == hand) && {
                 let ray = super::Ray { origin: super::v(pose.pos), dir: super::v(pose.forward()) };
                 super::ray_sphere(ray, c, r).is_some()
