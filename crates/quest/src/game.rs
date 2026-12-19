@@ -2060,6 +2060,7 @@ impl Play {
                         beat: (!calm).then_some(beat),
                         id: tg.id,
                     };
+                    let seat = st.face;
                     let st = startle::flinch(&self.startles, st, head, t);
                     match tg.form {
                         Form::Guard { side } => {
@@ -2083,7 +2084,8 @@ impl Play {
                     }
                     // On its beat the riders leave: from then on they draw themselves.
                     if tg.form == Form::Splitter && frame < tg.frame {
-                        for (o, s) in self.shoulders(i, st.face, size) {
+                        // Seated by the face they leave by, flinch or not.
+                        for (o, s) in self.shoulders(i, seat, size) {
                             enemies::draw(scene, Species::Mite, &Stance { pos: [p[0] + o[0], p[1] + o[1], p[2] + o[2]], size: s, ..st });
                         }
                     }
