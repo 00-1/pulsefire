@@ -50,6 +50,14 @@ Over the lava river fly [four forge machines](../crates/quest/src/enemies/forge.
 
 Two stacks mark the armoured furnace. Watch the plates come off to reveal its firebox. Both ends of its press strike together every two beats, slowing to once a bar on the giant in the last drop. Reduce Motion holds the hammers level and the bellows open. The crucible and furnace use crimson trim where it stands clear of both hand colours.
 
+## Static Bloom
+
+Among the meadow’s giant flowers, a [tulip, bumblebee and dandelion seed](../crates/quest/src/enemies/bloom.rs) fly towards you. The tulip opens on each beat. The bee beats its wings twice as fast. The seed hangs from a tuft of white down.
+
+Shoot the armour off the sunflower to see its smile. Four of its eight petals carry the hand colour past the plates. The flower opens every two beats, slowing to once a bar on the giant in the last drop. Reduce Motion holds both flowers open and the wings still.
+
+In the stereo gallery, check the hand marks in `kinds-static-bloom-mono.png` and compare `boss-static-bloom-fight.png` with `boss-static-bloom-dead.png` for the final burst.
+
 ## Tin Carousel
 
 The fairground holds [four wind-up toys](../crates/quest/src/enemies/tin.rs). The tin bird turns the key in its back half a turn per beat. A carousel horse faces you, its pole through the forelock, and a drum has its sticks over the rim. The armoured carousel has a canopy over a drum, with a horse on a pole at each side, behind the ring. The horses top out every second beat, and once a bar on the giant in the last drop. Reduce Motion holds the key still and the horses level. Each toy keeps the draw budget of the species it replaced. Check `enemies.png`, `kinds-tin-carousel-mono.png` and `boss-tin-carousel-fight.png`.
