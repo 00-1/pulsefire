@@ -328,21 +328,15 @@ pub fn record_result(p: &mut Profile, songs: &[SongInfo], r: &RunResult) -> Prog
             // Stars and FC are monotonic: the best of every attempt counts.
             old.stars = old.stars.max(stars);
             old.full_combo |= r.full_combo && !r.flagged();
-            // A clear without No-Fail outranks failed and NF runs whatever
-            // their score (a failed run keeps the points it scored before
-            // failing: it must not replace a clear, its grade or its
-            // replay, nor re-lock Expert). Otherwise the higher score wins,
-            // but an NF run never replaces a record played without it.
-            let real = |cleared: bool, nf: bool| cleared && !nf;
-            // Assisted runs rank as NF runs do.
-            let (new_real, old_real) = (real(r.cleared(), r.flagged()), real(old.grade != Grade::F, old.flagged()));
-            let better = match (new_real, old_real) {
-                (true, false) => true,
-                (false, true) => false,
-                // Neither is a plain clear: a failed run still never
-                // replaces a clear (an assisted or NF clear, a plain fail
-                // that scored more before failing), nor its replay.
-                _ => r.score > old.score && (!r.flagged() || old.flagged()) && (r.cleared() || old.grade == Grade::F),
+            // Within either class, finishing beats failing even on fewer points.
+            // Across classes a flagged run cannot displace a plain record, and
+            // a plain failure can only improve on another failure.
+            let same_class = r.flagged() == old.flagged();
+            let old_cleared = old.grade != Grade::F;
+            let better = if same_class {
+                (r.cleared(), r.score) > (old_cleared, old.score)
+            } else {
+                !r.flagged() && (r.cleared() || (!old_cleared && r.score > old.score))
             };
             // Between two clears, best grade and accuracy are kept
             // separately from best score (GAME_DESIGN §7), whichever run
@@ -350,7 +344,7 @@ pub fn record_result(p: &mut Profile, songs: &[SongInfo], r: &RunResult) -> Prog
             // Goods) must not lower the grade or re-lock Expert, and a
             // better grade at a lower score must still raise it. The same
             // holds between two flagged (NF or assisted) clears.
-            let keep = r.cleared() && old.grade != Grade::F && new_real == old_real;
+            let keep = r.cleared() && old_cleared && same_class;
             if better {
                 new_best = true;
                 old.chart_hash = r.chart_hash;
@@ -596,6 +590,33 @@ pub(crate) mod tests {
         assert!(c.expert_unlocked);
         assert_eq!(c.tracers_unlocked, vec![1]);
         assert_eq!(p.seen_unlocks, vec!["lantern-drift".to_string()]);
+    }
+
+    #[test]
+    fn flagged_bests_follow_the_winning_replay_across_reloads() {
+        let songs = songs();
+        let d = Difficulty::Hard;
+        for score in [99, 100, 101] {
+            for (nf, aa) in [(false, true), (true, false), (true, true)] {
+                let mut p = Profile::default();
+                let mut fail = run(2, d, Grade::F, 100, false);
+                fail.assist = true;
+                record_result(&mut p, &songs, &fail);
+                let mut clear = run(2, d, Grade::B, score, nf);
+                clear.assist = aa;
+                clear.chart_hash = 2;
+                // A later, higher-scoring failure cannot take back the replay.
+                fail.score = 200;
+                for (attempt, wins) in [(&clear, true), (&fail, false)] {
+                    p = Profile::parse(&p.to_text()).unwrap();
+                    assert_eq!(record_result(&mut p, &songs, attempt).new_best, wins);
+                    let b = p.record(songs[2].id, d).unwrap();
+                    assert_eq!((b.score, b.chart_hash, b.grade), (score, 2, Grade::B));
+                    assert_eq!((b.no_fail, b.assist, b.stars), (nf, aa, 1));
+                    assert!(!difficulty_unlocked(&p, &songs[2], Difficulty::Expert));
+                }
+            }
+        }
     }
 
     #[test]
