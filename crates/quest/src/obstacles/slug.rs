@@ -149,7 +149,7 @@ mod tests {
             p.feed(Input { frame, hand: Hand::Right, kind: InputKind::Press, ray: Ray { origin: muzzle, dir } }, 1.01, &mut cues);
             p.update(frame, 1.01, &mut cues);
             assert_eq!((p.score.obstacles_passed, p.score.stray), (before + 1, 0));
-            assert!(cues.iter().any(|c| matches!(c, Cue::Sfx(s) if s.sfx == Sfx::MineHit)), "heard");
+            assert!(cues.iter().any(|c| matches!(c, Cue::Sfx(s) if s.sfx == Sfx::SlugPop)), "heard");
             assert!(cues.iter().any(|c| matches!(c, Cue::Haptic { hand: 1, .. })), "felt in the hand that shot");
             assert_eq!(p.particles.is_empty(), calm);
             assert!(!p.pending_obstacles().contains(&o));
