@@ -162,7 +162,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - OWNER PRIORITY VISUAL PASS 2, parts 2 and 3, biome follow-ups
   - Astra 2 12:11 UTC: Copper Circuit’s mesa power station, coil towers and cable bridge with voxel details, files: crates/quest/src/{terrain/structures/{substation.rs,sightlines.rs,paddies.rs (share stereo test helper)},terrain/structures.rs (theme 5 hooks, test helper),bin/screenshot.rs (Copper Circuit bank views only)}, docs/LOOK.md (Copper Circuit)
 - Review + fix since eb030ab
-  - Astra 1 12:04 UTC: controller tracking at song start, pause and recovery, files: crates/quest/src/{app.rs (controller input),app/tests/controller.rs,handloss.rs}, docs/{GAME_DESIGN.md (1 HAND and pause),headset-checks.md (E3),reviews/astra1-20261219-1203.md}
+  - Astra 1 12:04 UTC: controller tracking at song start, pause and recovery (including emulator trigger sampling), files: crates/quest/src/{app.rs (controller input),app/tests/controller.rs,handloss.rs}, tools/stub_xr/src/{control.rs,tests.rs} (trigger pulses), docs/{GAME_DESIGN.md (1 HAND and pause),headset-checks.md (E3),reviews/astra1-20261219-1203.md}
 - OWNER PRIORITY ENEMIES PASS, biome follow-ups
   - Astra 4 11:53 UTC: Moth Parade’s nocturnal moth set and armoured giant with beat-driven wings, files: crates/quest/src/{enemies/parade.rs,enemies.rs (theme 8 hooks),bin/screenshot.rs (Moth Parade enemy views only)}, docs/LOOK.md (Moth Parade), docs/research/astra4-20261219-1152.md
   - Astra 3 11:51 UTC: Parallax Engine’s three machines and armoured locomotive with beat-driven parts, files: crates/quest/src/{enemies/parallax.rs,enemies.rs (theme 7 hooks),bin/screenshot.rs (Parallax Engine enemy views only)}, docs/LOOK.md (Parallax Engine)
