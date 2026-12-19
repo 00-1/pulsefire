@@ -521,14 +521,14 @@ fn pct(bp: u32) -> String {
 }
 
 /// The results grade at `scale` times its resting size.
-fn grade_label(grade: Grade, scale: f32) -> Label {
+fn grade_label(grade: Grade, scale: f32) -> Label<&'static str> {
     let colour = match grade {
         Grade::F => ui::WARN,
         Grade::S | Grade::SPlus => ui::GOLD,
         _ => ui::ACCENT,
     };
     let px = 0.032 * scale;
-    Label { text: grade.label().into(), x: GRADE_X, y: 0.20 + px * 3.5, px, align: Align::Centre, colour, scale: 1.0 }
+    Label { text: grade.label(), x: GRADE_X, y: 0.20 + px * 3.5, px, align: Align::Centre, colour, scale: 1.0 }
 }
 
 /// Icon pixel size in a SETTINGS row.
@@ -2340,7 +2340,9 @@ impl FrontEnd {
                     out.push(Quad { pos: [p.x, p.y, p.z], size: [0.2, 0.2, 0.004], rot: self.pose.quat(), colour: [colour[0], colour[1], colour[2], 1.0] });
                 }
                 let (i, n) = c.progress().unwrap_or((0, sess.stimuli().count()));
-                let text = if i == 0 { "GET READY".to_string() } else { format!("{i} / {n}   TAPS {}", c.taps) };
+                use std::fmt::Write as _;
+                let mut text = ui::ShortText::default();
+                let _ = if i == 0 { write!(text, "GET READY") } else { write!(text, "{i} / {n}   TAPS {}", c.taps) };
                 let lab = Label { text, x: 0.0, y: -0.15, px: ui::BODY_PX, align: Align::Centre, colour: ui::TEXT, scale: 1.0 };
                 ui::text_quads(&self.pose, &lab, 0.016, out);
             }
@@ -3739,8 +3741,8 @@ mod tests {
     }
 
     /// Panel-space box (x0, y0, x1, y1) of a label.
-    fn label_box(lab: &Label) -> (f32, f32, f32, f32) {
-        let w = crate::font::text_width(&lab.text) as f32 * lab.px;
+    fn label_box<T: AsRef<str>>(lab: &Label<T>) -> (f32, f32, f32, f32) {
+        let w = crate::font::text_width(lab.text.as_ref()) as f32 * lab.px;
         let x0 = match lab.align {
             Align::Left => lab.x,
             Align::Centre => lab.x - w / 2.0,

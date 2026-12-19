@@ -38,6 +38,17 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static GLOBAL: Counting = Counting;
 
+/// A panel that nobody touches, for a second: nothing to allocate for.
+fn still_screen(d: &mut crate::harness::Driver) {
+    d.alloc_probe = Some(|| CALLS.with(Cell::get));
+    let mut counts = [0; 90];
+    for n in &mut counts {
+        d.idle(1);
+        *n = d.frame_allocs;
+    }
+    assert!(counts.iter().all(|&n| n == 0), "{:?}: {counts:?}", d.screen());
+}
+
 /// Bot frames of one whole song, with a pause in the middle: no frame of
 /// play may allocate or free but those that start, stop or resume it. Nor may
 /// the pause screen once it stands: the run is still drawn behind it.
@@ -74,17 +85,14 @@ fn plays_without_allocating(mut d: crate::harness::Driver, song: &str, act: &[pu
     check(d.app.running().expect("a run").0);
     d.app.pause(&mut d.host);
     d.idle(20);
-    let paused: Vec<_> = (0..90)
-        .map(|_| {
-            d.idle(1);
-            d.frame_allocs
-        })
-        .collect();
     assert_eq!(d.screen(), Screen::Paused);
-    assert!(paused.iter().all(|&n| n == 0), "{song} paused: {paused:?}");
+    still_screen(&mut d);
     d.press(Act::Resume);
     play(&mut d, 2 * half + 90 * 30);
     assert_eq!(d.screen(), Screen::Results, "{song} to the end");
+    // Once the score has counted up.
+    d.idle(600);
+    still_screen(&mut d);
     assert!(frames > 2 * half * 9 / 10, "{frames} frames of {}", 2 * half);
     assert!(bad.is_empty(), "{song}: {} of {frames} frames allocated: {:?}", bad.len(), &bad[..bad.len().min(8)]);
 }
@@ -97,6 +105,31 @@ fn steady_play_never_allocates_on_the_frame_thread() {
     let before = CALLS.with(Cell::get);
     drop(std::hint::black_box(Vec::<u8>::with_capacity(64)));
     assert_eq!(CALLS.with(Cell::get), before + 2);
+}
+
+/// Menus draw every frame too, and the calibration clicks measure timing.
+#[test]
+fn still_menus_never_allocate_on_the_frame_thread() {
+    use pulsefire_game::{Act, Screen};
+
+    let mut d = crate::harness::Driver::new(pulsefire_game::Profile { tutorial_done: true, calibrated: true, ..Default::default() });
+    d.idle(90);
+    still_screen(&mut d);
+    for (act, screen) in [(Act::Settings, Screen::Settings), (Act::Play, Screen::SongSelect)] {
+        d.press(act);
+        assert_eq!(d.screen(), screen);
+        // The preview of the song in view is prepared on a worker.
+        d.idle(300);
+        still_screen(&mut d);
+        d.press(Act::Back);
+        assert_eq!(d.screen(), Screen::Title);
+    }
+    d.press(Act::Calibrate);
+    d.press(Act::CalStart);
+    d.idle(90);
+    assert!(d.app.fe.calibration_running());
+    still_screen(&mut d);
+    assert!(d.app.fe.calibration_running(), "still counting");
 }
 
 /// A player who misses, with every song and Parallax Engine's Expert open.

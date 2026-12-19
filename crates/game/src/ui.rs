@@ -86,8 +86,10 @@ pub enum Align {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct Label {
-    pub text: String,
+pub struct Label<T = String> {
+    /// A layout owns its text; one made for a single frame borrows it, as
+    /// drawing must not allocate.
+    pub text: T,
     /// Anchor point (top edge of the text), panel space.
     pub x: f32,
     pub y: f32,
@@ -391,19 +393,45 @@ fn slab(pose: &PanelPose, w: f32, h: f32, rim: &Rim, out: &mut Vec<Quad>) {
     }
 }
 
+/// Short text that changes while it is shown, on the stack. What does not fit
+/// is left out.
+#[derive(Default)]
+pub struct ShortText {
+    buf: [u8; 32],
+    len: usize,
+}
+
+impl std::fmt::Write for ShortText {
+    fn write_str(&mut self, s: &str) -> std::fmt::Result {
+        for c in s.chars() {
+            let end = self.len + c.len_utf8();
+            let Some(room) = self.buf.get_mut(self.len..end) else { return Err(std::fmt::Error) };
+            c.encode_utf8(room);
+            self.len = end;
+        }
+        Ok(())
+    }
+}
+
+impl AsRef<str> for ShortText {
+    fn as_ref(&self) -> &str {
+        std::str::from_utf8(&self.buf[..self.len]).unwrap_or_default()
+    }
+}
+
 /// Text at least this big (pixel size, metres) is built from blocks.
 const BLOCK_TEXT_PX: f32 = 0.018;
 
 /// Large text: a block per pixel, lit from above, each a little different.
-pub fn block_text(pose: &PanelPose, l: &Label, out: &mut Vec<Quad>) {
+pub fn block_text<T: AsRef<str>>(pose: &PanelPose, l: &Label<T>, out: &mut Vec<Quad>) {
     let px = l.px * l.scale;
-    let w = font::text_width(&l.text) as f32 * px;
+    let w = font::text_width(l.text.as_ref()) as f32 * px;
     let x0 = match l.align {
         Align::Left => l.x,
         Align::Centre => l.x - w * 0.5,
         Align::Right => l.x - w,
     };
-    font::for_each_run(&l.text, |x, y, len| {
+    font::for_each_run(l.text.as_ref(), |x, y, len| {
         for x in x as i32..(x + len) as i32 {
             let y = y as i32;
             let r = Rect::new(x0 + (x as f32 + 0.5) * px, l.y - (y as f32 + 0.5) * px, px, px);
@@ -414,9 +442,9 @@ pub fn block_text(pose: &PanelPose, l: &Label, out: &mut Vec<Quad>) {
     });
 }
 
-pub fn text_quads(pose: &PanelPose, l: &Label, z: f32, out: &mut Vec<Quad>) {
+pub fn text_quads<T: AsRef<str>>(pose: &PanelPose, l: &Label<T>, z: f32, out: &mut Vec<Quad>) {
     let px = l.px * l.scale;
-    let w = font::text_width(&l.text) as f32 * px;
+    let w = font::text_width(l.text.as_ref()) as f32 * px;
     let x0 = match l.align {
         Align::Left => l.x,
         Align::Centre => l.x - w * 0.5,
@@ -424,7 +452,7 @@ pub fn text_quads(pose: &PanelPose, l: &Label, z: f32, out: &mut Vec<Quad>) {
     };
     let q = pose.quat();
     let c = [l.colour[0], l.colour[1], l.colour[2], 1.0];
-    font::for_each_run(&l.text, |x, y, len| {
+    font::for_each_run(l.text.as_ref(), |x, y, len| {
         let cx = x0 + (x as f32 + len as f32 * 0.5) * px;
         let cy = l.y - (y as f32 + 0.5) * px;
         let p = pose.to_world(v3(cx, cy, z));
@@ -516,7 +544,7 @@ pub fn render<A: Copy + PartialEq>(
         }
         let (x, px) = c.text;
         let label = Label {
-            text: b.text.clone(),
+            text: b.text.as_str(),
             x,
             y: b.rect.y + font::HEIGHT as f32 * px * 0.5,
             px,
@@ -541,6 +569,16 @@ pub fn render<A: Copy + PartialEq>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn short_text_keeps_what_fits() {
+        use std::fmt::Write as _;
+        let mut t = ShortText::default();
+        write!(t, "{} / {}   TAPS {}", 24, 24, 24).unwrap();
+        assert_eq!(t.as_ref(), "24 / 24   TAPS 24");
+        assert!(write!(t, "{}é", "x".repeat(14)).is_err(), "two bytes do not fit in one");
+        assert_eq!(t.as_ref().len(), 31);
+    }
 
     #[test]
     fn ray_hits_panel_in_front_at_the_expected_point() {
