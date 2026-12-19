@@ -334,6 +334,7 @@ fn section_wraps_cost_no_more_than_a_steady_frame() {
     d.press(Act::Play);
     assert_eq!(d.screen(), Screen::SongSelect);
     let mut failures = Vec::new();
+    let mut retried = false;
     for &(idx, id) in &songs {
         let spec = pulsefire_audio::song::find(id).expect("catalogue song");
         let prep = Prepared::build(spec, RATE);
@@ -379,16 +380,39 @@ fn section_wraps_cost_no_more_than_a_steady_frame() {
             let play = d.app.running().unwrap().0;
             assert_eq!(play.judge.obstacles().list(), expected, "{id} {}", sec.label);
             assert!(play.score.no_fail && play.score.score == 0);
+            assert_eq!((play.score.obstacles_hit, play.score.obstacles_passed), (0, 0));
+            assert_eq!(play.judge.obstacles().current(), expected.first());
         };
         check(&d);
+        let best = |d: &Driver| d.app.fe.profile.practice_best(id, Difficulty::Expert, sec.start_bar, sec.bars);
+        // Once per catalogue, stand still through a hit and retry from
+        // pause. A partial attempt must not become a practice best.
+        if !retried && !expected.is_empty() {
+            d.dodges = false;
+            d.bot_until(S * 90, |d| d.app.running().unwrap().0.score.obstacles_hit > 0);
+            assert_eq!(d.app.running().unwrap().0.score.obstacles_hit, 1);
+            d.app.pause(&mut d.host);
+            d.dodges = true;
+            d.press(Act::Resume);
+            check(&d);
+            assert_eq!(best(&d), None);
+            retried = true;
+        }
         let (mut steady, mut wraps) = (Vec::new(), Vec::new());
         let mut last = d.app.running().map(|r| r.2).unwrap_or(0);
         // Until two wraps (at most two minutes).
         for _ in 0..S * 120 {
+            // The wrap replaces Play, so sample the outgoing pass first.
+            let sc = &d.app.running().unwrap().0.score;
+            let passed = sc.obstacles_passed;
+            let clean = sc.perfect_run() && sc.stray == 0 && sc.ticks_dropped == 0;
             d.bot_step();
             let Some((_, _, now)) = d.app.running() else { break };
             if now < last - i64::from(RATE) {
                 wraps.push(d.frame_ns);
+                assert_eq!(passed as usize, expected.len(), "{id} pass {}", wraps.len());
+                assert!(clean, "{id} pass {}", wraps.len());
+                assert_eq!(best(&d), Some((10_000, true)), "{id}");
                 check(&d);
             } else {
                 steady.push(d.frame_ns);
@@ -428,6 +452,7 @@ fn section_wraps_cost_no_more_than_a_steady_frame() {
             d.press(Act::Section);
         }
     }
+    assert!(retried, "no obstacle to retry");
     assert!(failures.is_empty(), "section wraps:\n{}", failures.join("\n"));
 }
 
