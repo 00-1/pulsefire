@@ -10,7 +10,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 2. Keep main green when cloud patches are harvested (S): the harvester marks red builds after the fact, and be17044 left `app-soak` red for every worker. Run `bash tools/app_soak.sh soak` (about a minute once built) on a harvested patch that touches `crates/quest` before it is pushed.
 3. [M-MASTER](docs/plans/cloud-20261219-1652.md): everything is done or claimed except what waits for the owner (next line).
 4. Waiting for the owner's call: the setlist order (B1), colours in Easy's last drop (B4), and a miss costing one multiplier step instead of all (C2).
-5. Free now, S each: the panel tests from the [17:21 review](docs/reviews/cloud-20261219-1721.md); Clippy for the Android target in the APK job.
+5. Free now, S each: the panel tests from the [17:21 review](docs/reviews/cloud-20261219-1721.md). (Clippy for the Android target is claimed by lw13.)
 
 - [ ] After the owner has played for bullseyes and looked at the sun (end of pass C; S, any worker): set `BULLSEYE` in `core/src/judge.rs` (bump `RULES`), and `SUN_REST` and `SUN_FLASH` in `quest/src/show.rs`.
 - [ ] After the owner has ridden in SIT without Reduce Motion (S, any worker): if the turns feel uneasy, darken the edges of the view during them (M-MASTER E3).
