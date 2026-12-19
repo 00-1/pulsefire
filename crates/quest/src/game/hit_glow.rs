@@ -2,7 +2,7 @@
 //! Use display time like the enemy's debris, including at practice speeds.
 
 use pulsefire_core::{tempo::PPQ, TempoMap};
-use std::cell::Cell;
+use std::cell::OnceCell;
 
 /// Seconds between two replies, and between a reply and a musical accent. Fast
 /// bursts would otherwise raise the backdrop ten times a second. With this it
@@ -23,18 +23,22 @@ pub(super) fn level(age: f64) -> f32 {
 /// The reply `age` seconds after its hit, at `beat` of the music: none to a
 /// hit within [`GAP`] of an accent, before or after. The accent lights the
 /// scenery then.
-pub(super) fn between(age: f64, beat: f64, hit: &Cell<f64>, tempo: &TempoMap, accents: &[f64]) -> f32 {
+pub(super) fn between(age: f64, beat: f64, window: &OnceCell<(f64, f64)>, tempo: &TempoMap, accents: &[f64]) -> f32 {
     let level = level(age);
     if level > 0.0 {
-        let per_sec = tempo.bpm_at((beat.max(0.0) * f64::from(PPQ)) as u64) / 60.0;
-        // Worked out once: a frame's jitter at the edge of the gap would
-        // switch the light on and off.
-        if hit.get().is_nan() {
-            hit.set(beat - age * per_sec);
-        }
-        let (hit, gap) = (hit.get(), GAP * per_sec);
-        let next = accents.partition_point(|&a| a <= hit - gap);
-        if accents.get(next).is_some_and(|&a| a < hit + gap) {
+        // A shuffle can change tempo inside either half of the gap, or
+        // even between the hit and its first picture. Subtract age in
+        // seconds, preserving the fractional tick of the display clock.
+        let &(lo, hi) = window.get_or_init(|| {
+            let ticks = beat * f64::from(PPQ);
+            let tick = ticks as u64;
+            let now = tempo.tick_to_seconds(tick)
+                + (ticks - tick as f64) * 60.0 / (tempo.bpm_at(tick) * f64::from(PPQ));
+            let hit = now - age;
+            (tempo.beat_at_seconds(hit - GAP), tempo.beat_at_seconds(hit + GAP))
+        });
+        let next = accents.partition_point(|&a| a <= lo);
+        if accents.get(next).is_some_and(|&a| a < hi) {
             return 0.0;
         }
     }
@@ -81,6 +85,36 @@ mod tests {
         let kick = sc.ground[0].inst.pos[3];
         assert!(sc.ground.iter().all(|g| g.inst.rot[3] == backdrop && g.inst.pos[3] == kick));
         ArenaPulse { backdrop, kick }
+    }
+
+    #[test]
+    fn shuffle_cannot_relight_a_hit_or_hide_a_safe_reply() {
+        use pulsefire_core::tempo::{TempoChange, TempoMap};
+        let track = PulseTrack { accents: vec![0.0, 2.0], ..Default::default() };
+        for speed in pulsefire_game::menu::PRACTICE_SPEEDS {
+            let tempo = TempoMap::new(&[
+                TempoChange { tick: 0, bpm_milli: 1680 * speed },
+                TempoChange { tick: 480, bpm_milli: 840 * speed },
+            ]).unwrap();
+            // Hit in the fast beat, then cross into the slow beat. Include
+            // a first picture delayed across the change and both gap edges.
+            let end = tempo.tick_to_seconds(960);
+            for start in [0.0, 0.2] {
+                for hit in [end / 6.0, GAP - 0.001, GAP + 0.001, end - GAP - 0.001, end - GAP + 0.001] {
+                    let mut p = shoot(0, Perfect, false);
+                    p.tempo = tempo.clone();
+                    for i in 0..30 {
+                        let age = start + f64::from(i) / 100.0;
+                        let beat = p.tempo.beat_at_seconds(hit + age);
+                        let mut sc = Scene::default();
+                        p.build_scene_with(52_800, NOW + age, beat, Some(&track), true, &[HandPose::default(); 2], &mut sc);
+                        let reply = if hit.min(end - hit) >= GAP { super::level(age) } else { 0.0 };
+                        let expected = track.at(beat).backdrop.max(reply);
+                        assert!((lights(&sc).backdrop - expected).abs() < 1e-5, "{speed}% hit {hit} age {age}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]
