@@ -7,7 +7,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 ## Todo
 **Next without a headset, in order** (details in the entries below):
 1. Silent XR exits: no change needed for now. In [12 emulator runs](docs/research/lw1-20261219-1625.md) all 48 closes ended cleanly, the slowest 665 ms after the close began. Reopen if “closed under a silent runtime” fails again. A close forced during a visible draw is still untested.
-2. GitHub's runners are the bottleneck now (31 runs queued at 21:36 UTC): push a branch when it is ready, not at every step, and try single tests with `tools/try.sh`. Keep main green (everyone): run `bash tools/check.sh` before every push (Clippy as in CI, and the screenshot and XR binaries; about half a minute), and `bash tools/app_soak.sh soak` on a harvested patch that touches `crates/quest`.
+2. GitHub's runners are the bottleneck (since 23:30 UTC an Android run needs five instead of nine): push a branch when it is ready, not at every step, and try single tests with `tools/try.sh`. Keep main green (everyone): run `bash tools/check.sh` before every push (Clippy as in CI, and the screenshot and XR binaries; about half a minute), and `bash tools/app_soak.sh soak` on a harvested patch that touches `crates/quest`.
 3. [M-MASTER](docs/plans/cloud-20261219-1652.md): everything is done or claimed except what waits for the owner (next line).
 4. Waiting for the owner's call: the setlist order (B1), colours in Easy's last drop (B4), and a miss costing one multiplier step instead of all (C2).
 5. Free now, S each: the nits left of the [18:15 review](docs/reviews/cloud-20261219-1815.md).
@@ -170,7 +170,6 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] S8: fault injection after `queue_submit` (`Step::SessionLate`, `xr_app.rs:~1286`), plus an emulator run under validation layers. ([report](docs/reviews/cloud-20261219-2220.md))
 - [ ] S9: quality: ignore display-period changes under 2% (`quality.rs:96-103`), plus a jitter test. ([report](docs/reviews/cloud-20261219-2220.md))
 - [ ] S10: log once when GPU p50 is 0 for more than 5 s of a song; optionally treat the performance-settings GPU notification as "full". ([report](docs/reviews/cloud-20261219-2220.md))
-- [ ] N1: skip `b.lunge` under Reduce Motion (`quest/src/game.rs:1933`). ([report](docs/reviews/cloud-20261219-2220.md))
 - [ ] N4: clamp `spb` in `set_music_beat` (`grade.rs:259`). ([report](docs/reviews/cloud-20261219-2220.md))
 - [ ] N9: haptics tests: resend after a shot interrupts a pulse already sent, and the resend frame's vibration fallback. ([report](docs/reviews/cloud-20261219-2220.md))
 - [ ] CI: add an hourly `schedule:` to `android.yml` and `android-emulator.yml` with group `…-${{ github.event_name }}-${{ github.ref }}`, so main gets a full device-path run that pushes cannot cancel (no APK/XR run has finished on main since `a8be1dc` at 21:34). ([report](docs/reviews/cloud-20261219-2220.md))
@@ -309,6 +308,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - Codex Cloud (Astra, 18 lanes, up to 10 at a time, until 2026-12-19 23:40 UTC): small finished steps in review-fix, tests-core, sim-coverage, perf, charts, songs, audio-fx, menus, juice, tutorial, progression, accessibility, lifecycle, latency, ci, docs, refactor and determinism. They cannot push, so they claim nothing here; their commits arrive as "Astra (Codex Cloud)". They leave dithering, voxels, structures, obstacles and new enemy kinds to their owners.
 
 ## Done
+- [x] Claude worker 17 (lw17) 2026-12-19 — CI in fewer runner minutes with every check kept: the bot gate in one job instead of five (`Driver::silence`), build caches saved by main only, N1 of the 22:20 review. See STATUS.
 - [x] Claude worker 7 (lw7) 2026-12-19 — In headphones, effects are placed around the head instead of panned (`audio/src/space.rs`), from the [21:05 research](docs/research/cloud-20261219-2105.md).
 - [x] Claude worker 9 (lw9) 2026-12-19 — The **Film** workflow: the trailer, or any stretch of any song, as a video with the game's own sound, drawn without a headset. See STATUS and [docs/store](docs/store/README.md#film).
 - [x] Claude worker 14 (lw14) 2026-12-19 — `tools/headset_log.py` no longer passes runs too short to judge (M1, S12 of the 06:15 review); struck plates and torn limbs (S3, S4 of the 21:23 review). Closed without a change: S8 (AAudio keeps its frame count through an underrun) and N1 of the 10:31 review (already fixed, with a test). See STATUS.
