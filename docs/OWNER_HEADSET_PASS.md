@@ -229,6 +229,7 @@ Closes: recentre (four lines), recentre on start (two lines plus the restart lin
    - Note any mix, level or timbre problems in any song. (The CI `sim-out` artifact has WAVs for listening off-headset.)
    - Listen through several preview repeats for clicks or a cut-off echo at the wrap.
    - The five new songs need 26 to 62 stars in a normal profile. Until then, listen to the full-length `.wav` files in the CI `sim-out` artifact. Does Moth Parade swing, does Second Wind's jump from 105 to 140 BPM feel exciting or jarring, and is Night Courier (174 BPM) readable? Does Tin Carousel sound like a merry-go-round in threes, and do its triplets feel natural to shoot?
+   - **Soundscapes.** Wait on the title, flip through song select, pause a song, and listen in an intro and a break. Can you hear each song's world (wind, fire, rain, sea and so on) without it bothering you? Is any of them annoying, too loud, or just noise? Does it get in the way of the first notes after a break?
 2. **Hits against the music.**
    - In a drop, do hits get lost (then raise them) or poke out (then lower Perfect 2 dB)?
    - Does the low Miss sweep read as a miss?

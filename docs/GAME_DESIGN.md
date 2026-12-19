@@ -366,10 +366,10 @@ The best replay per chart is saved as `replays/<song>-<diff>.pfr`, a compact bin
 | Haptics | Strength 0–100% (default 70); off |
 | Comfort | Seated mode (lowers and compresses grid, recentres forward); arena motion reduce (disables background pulse scaling); floor grid on/off; recentre on start (off by default; when on, a song start from song select re-faces the arena where the player looks, waiting at most 0.3 s for the runtime) |
 | Accessibility | Colourblind palette: Default (cyan/amber), Deuteranopia/Protanopia (blue/orange-yellow), Tritanopia (magenta/green), Mono + shape only; aim assist (run flagged) |
-| Audio | Music, SFX and hit-sound volumes; hit sounds on/off |
+| Audio | Music, SFX, hit-sound and world (soundscape) volumes; 0 is off |
 | Display | Refresh rate 90 / 120 Hz (offered only if the runtime advertises it); performance HUD on/off |
 
-As built, the screen folds these groups into four tabs: INPUT (offsets, hand, fire, pull, aim angle, aim assist), VISUAL (approach speed, ms numbers, brightness, colour sets, arena, shell), COMFORT (seated, recentre, motion, floor grid, refresh rate, performance HUD) and AUDIO (volumes, haptics). Each tab holds at most 8 rows. A row is led by its icon with a label of at most two words. A thin strip under each stepped value shows its level from the neutral point, which choice is on, or the colours themselves.
+As built, the screen folds these groups into four tabs: INPUT (offsets, hand, fire, pull, aim angle, aim assist), VISUAL (approach speed, ms numbers, brightness, colour sets, arena, shell), COMFORT (seated, recentre, motion, floor grid, refresh rate, performance HUD) and AUDIO (volumes, haptics). Each tab holds at most 8 rows. A row is led by its icon with a label of at most two words. PULL's strip shows each trigger's depth live against its fire point. A thin strip under each other stepped value shows its level from the neutral point, which choice is on, or the colours themselves.
 
 ### Calibration flow
 
@@ -483,6 +483,13 @@ All feedback is launched from the shot or judgement event in the same tick. SFX 
 * last 90 ms with a linear fade, with at most 16 live.
 
 **Debris** (`quest/src/debris.rs`) follows brickmap's emissive cube particles: unlit cubes square to the world that fade in steps and shrink to nothing. A body breaks along its own 3×3×3 grid and the pieces leave with the shot, away from the player. At most 512 live, for 300–500 ms.
+
+**Soundscapes** (`audio/src/ambience.rs`). Every song's world has its own procedural sound bed: dawn wind and birds, glass chimes, a fire, a meadow, a night pond, a machine hall, under water, a storm, a lamp-lit street, snow wind, the sea, rain, tin chimes. One synth plays them all from a table.
+
+* 80% in menus without music and in the pause, 35% under menu music, none in calibration or while the player is away.
+* In a song it follows the light show: up to 50% in intros, breaks and the dark beat before a drop, none in verses and drops.
+* SETTINGS > AUDIO > WORLD sets its level (0 is off), under the MUSIC volume. Every change fades over 0.8 s, and a change of world passes through silence.
+* Levels are in the sim report; the WAVs are the `soundscapes` artifact of the CI workflow.
 
 **Feedback never masks the beat:**
 

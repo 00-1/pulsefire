@@ -47,6 +47,8 @@ pub enum Key {
     /// Gain of hit/hold-tick/milestone sounds (%); 0 is OFF. Replaces the
     /// older HIT SOUNDS toggle (`hit_sounds 0` loads as 0 %).
     HitVolume,
+    /// The sound of the song's world (`audio::ambience`), under the music volume.
+    WorldVolume,
     /// Draw the arena floor grid (GAME_DESIGN §7 Comfort).
     FloorGrid,
     /// Aim assist (GAME_DESIGN §2/§7 Accessibility): doubled note hit
@@ -76,13 +78,14 @@ pub const FIRE_BUTTONS: [&str; 3] = ["TRIGGER", "GRIP", "BOTH"];
 pub const FIRE_POINTS: [i32; 5] = [0, 20, 35, 50, 70];
 
 impl Key {
-    pub const ALL: [Key; 25] = [
+    pub const ALL: [Key; 26] = [
         Key::InputOffset,
         Key::VisualOffset,
         Key::Haptics,
         Key::MusicVolume,
         Key::SfxVolume,
         Key::HitVolume,
+        Key::WorldVolume,
         Key::ApproachSpeed,
         Key::Brightness,
         Key::ShowMs,
@@ -123,6 +126,7 @@ impl Key {
             Key::Arena => "arena",
             Key::Shell => "shell",
             Key::HitVolume => "hit_pct",
+            Key::WorldVolume => "world_pct",
             Key::FloorGrid => "floor_grid",
             Key::Assist => "aim_assist",
             Key::RecentreOnStart => "recentre_on_start",
@@ -152,6 +156,7 @@ impl Key {
             Key::Arena => "ARENA",
             Key::Shell => "SHELL",
             Key::HitVolume => "HITS",
+            Key::WorldVolume => "WORLD",
             Key::FloorGrid => "FLOOR GRID",
             Key::Assist => "AIM ASSIST",
             Key::RecentreOnStart => "AUTO RECENTRE",
@@ -182,6 +187,7 @@ impl Key {
             Key::Arena => Icon::Arena,
             Key::Shell => Icon::Gem,
             Key::HitVolume => Icon::Hit,
+            Key::WorldVolume => Icon::Wind,
             Key::FloorGrid => Icon::Grid,
             Key::Assist => Icon::Magnet,
             Key::RecentreOnStart => Icon::Recentre,
@@ -211,7 +217,7 @@ impl Key {
             Key::HandColours => (0, HAND_COLOURS.len() as i32 - 1, 1, 0),
             Key::Arena => (0, ARENAS.len() as i32 - 1, 1, 0),
             Key::Shell => (0, SHELLS.len() as i32 - 1, 1, 0),
-            Key::HitVolume => (0, 100, 10, 100),
+            Key::HitVolume | Key::WorldVolume => (0, 100, 10, 100),
             Key::FloorGrid => (0, 1, 1, 1),
             Key::AimAngle => (-30, 30, 1, 0),
             Key::FirePoint => (0, FIRE_POINTS.len() as i32 - 1, 1, 0),
@@ -338,8 +344,8 @@ impl Settings {
             Key::InputOffset | Key::VisualOffset => format!("{v:+} MS"),
             Key::AimAngle if v == 0 => "0".into(),
             Key::AimAngle => format!("{v:+}"),
-            Key::HitVolume if v == 0 => "OFF".into(),
-            Key::Haptics | Key::MusicVolume | Key::SfxVolume | Key::HitVolume | Key::Brightness => format!("{v}%"),
+            Key::HitVolume | Key::WorldVolume if v == 0 => "OFF".into(),
+            Key::Haptics | Key::MusicVolume | Key::SfxVolume | Key::HitVolume | Key::WorldVolume | Key::Brightness => format!("{v}%"),
             Key::ApproachSpeed => format!("X{}.{:02}", v / 100, v % 100),
             Key::DominantHand => (if v == 0 { "LEFT" } else { "RIGHT" }).into(),
             Key::TracerColour => TRACER_COLOURS[v as usize].0.into(),

@@ -96,7 +96,7 @@ enum StartFacing {
 /// Settings rows the Quest host applies, in row order within each tab
 /// (`menu::SettingsGroup`: INPUT, VISUAL, COMFORT, AUDIO; at most
 /// `menu::SETTINGS_ROWS` each).
-pub const VISIBLE_SETTINGS: [Key; 25] = [
+pub const VISIBLE_SETTINGS: [Key; 26] = [
     Key::InputOffset,
     Key::VisualOffset,
     Key::DominantHand,
@@ -121,6 +121,7 @@ pub const VISIBLE_SETTINGS: [Key; 25] = [
     Key::MusicVolume,
     Key::SfxVolume,
     Key::HitVolume,
+    Key::WorldVolume,
     Key::Haptics,
 ];
 
@@ -1404,7 +1405,7 @@ impl App {
         }
 
         let (bed, level) = self.soundscape();
-        host.ambience(bed, level);
+        host.ambience(bed, level * settings.get(Key::WorldVolume) as f32 / 100.0);
 
         // Feedback, scaled by settings.
         let haptic_scale = settings.get(Key::Haptics) as f32 / 100.0;

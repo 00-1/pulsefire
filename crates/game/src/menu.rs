@@ -287,7 +287,7 @@ impl SettingsGroup {
             Key::Seated | Key::RecentreOnStart | Key::ReduceMotion | Key::FloorGrid | Key::RefreshRate | Key::PerfHud | Key::JudgeOverlay => {
                 SettingsGroup::Comfort
             }
-            Key::MusicVolume | Key::SfxVolume | Key::HitVolume | Key::Haptics => SettingsGroup::Audio,
+            Key::MusicVolume | Key::SfxVolume | Key::HitVolume | Key::WorldVolume | Key::Haptics => SettingsGroup::Audio,
         }
     }
 }
