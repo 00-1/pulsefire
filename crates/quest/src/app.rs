@@ -491,6 +491,14 @@ impl CountIn {
     }
 }
 
+/// Whole songs and section practice share the same boss beats, including
+/// at practice tempo. Play counts only targets in the chart being played,
+/// so a section outside the last drop has no fight.
+fn song_boss(prep: &Prepared, rate: u32) -> [i64; 2] {
+    let bars = prep.spec.boss_bars();
+    [bars.start, bars.end].map(|b| prep.beat_frame(b as i64 * 4, rate))
+}
+
 /// Section practice (GAME_DESIGN §10). The deck loops the music from
 /// `loop_start` (count-in bars before the section) to `loop_end` (one beat
 /// after it); each time the song clock jumps back a fresh pass of the
@@ -523,6 +531,7 @@ impl SectionLoop {
         play.view = previous.view;
         play.set_modifier(previous.modifier());
         play.tune(&prep.hit_notes);
+        play.set_boss(song_boss(prep, rate));
         play.set_no_fail(true);
         play
     }
@@ -2005,9 +2014,18 @@ impl App {
                     play.score.difficulty = difficulty;
                     hand_loss = c.hand_loss;
                 }
-                if let (Some(_), Some(run)) = (&endless, self.fe.endless_run()) {
+                if let (Some((drop, l)), Some(run)) = (&endless, self.fe.endless_run()) {
+                    use pulsefire_game::menu::endless::STEP;
                     play.score.health_cap = run.stage().life as f32;
                     play.score.health = play.score.health.min(play.score.health_cap);
+                    // Close each step of the ramp with a fight, even if
+                    // this is the song's first drop. Exclude the tail beat.
+                    if run.cleared % STEP == STEP - 1 {
+                        let bar = l.start_bar + l.bars.saturating_sub(8);
+                        play.set_boss([prep.beat_frame(i64::from(bar) * 4, self.rate), drop.cut]);
+                    }
+                } else if tut.is_none() {
+                    play.set_boss(song_boss(&prep, self.rate));
                 }
                 play.set_no_fail(no_fail || tut.is_some() || section.is_some());
                 play.set_modifier(modifier);
@@ -2021,8 +2039,6 @@ impl App {
                 if play.progress_end.is_some() {
                     let secs = pulsefire_game::practice::sections(prep.spec.id);
                     play.set_sections(secs.iter().map(|s| prep.beat_frame(i64::from(s.start_bar + s.bars) * 4, self.rate)));
-                    let bars = prep.spec.boss_bars();
-                    play.set_boss([bars.start, bars.end].map(|b| prep.beat_frame(b as i64 * 4, self.rate)));
                 }
                 let (count_in, loop_end) = match section.as_ref().or(endless.as_ref().map(|e| &e.1)) {
                     // The deck loops the clicks with the music: every pass counts in.
@@ -2430,6 +2446,7 @@ mod tests {
     use crate::math;
     use crate::transport::{Deck, Transport};
 
+    mod bosses;
     mod timing;
 
     #[test]
