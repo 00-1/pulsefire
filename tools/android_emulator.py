@@ -14,6 +14,7 @@ Pictures (`*.png`), the log and `stats.json` go to OUTDIR. About two minutes.
 import json
 import pathlib
 import re
+import signal
 import socket
 import struct
 import subprocess
@@ -24,10 +25,19 @@ import zlib
 PKG = "uk.home.pulsefire"
 ACTIVITY = f"{PKG}/android.app.NativeActivity"
 PORT = 4300
+LIMIT = 240
 LEFT, RIGHT = "/user/hand/left/input", "/user/hand/right/input"
 CRASH = re.compile(r" F DEBUG| F libc|FATAL EXCEPTION|ANR in " + re.escape(PKG) + r"|pulsefire: .*panic:|MISUSE")
 
 failures = []
+
+
+class Stop(Exception):
+    """The rest of the session cannot be played."""
+
+
+def too_long(*_):
+    raise Stop(f"not done after {LIMIT} s")
 
 
 def need(ok, what):
@@ -64,13 +74,15 @@ class Log:
         """`wait` looks from here on."""
         self.at = self.path.stat().st_size
 
-    def wait(self, pattern, what, secs=20):
-        """The first match since the mark, or None and a failure."""
+    def wait(self, pattern, what, secs=10, must=False):
+        """The first match since the mark, or None and a failure. Without a
+        `must` there is no point in going on."""
         end = time.time() + secs
         while True:
             m = re.search(pattern, self.text(self.at))
             if m or time.time() > end:
-                need(m, what)
+                if not need(m, what) and must:
+                    raise Stop(what)
                 return m
             time.sleep(0.1)
 
@@ -87,7 +99,7 @@ class Headset:
             except OSError:
                 pass
             time.sleep(0.1)
-        sys.exit("no line to the stub runtime")
+        raise Stop("no line to the stub runtime")
 
     def say(self, cmd):
         self.s.sendall((cmd + "\n").encode())
@@ -171,6 +183,8 @@ def resume(log, headset, why):
 
 def main(apk, out):
     out.mkdir(parents=True, exist_ok=True)
+    signal.signal(signal.SIGALRM, too_long)
+    signal.alarm(LIMIT)
     adb("root")
     time.sleep(1)
     adb("wait-for-device")
@@ -192,10 +206,10 @@ def main(apk, out):
         write_profile()
         log.mark()
         launch()
-        log.wait(r"runtime Pulsefire stub", "the loader opened the runtime", 30)
+        log.wait(r"runtime Pulsefire stub", "the loader opened the runtime", 20, must=True)
         headset = Headset()
-        log.wait(r"session Ready -> |session READY -> ", "session begun", 60)
-        log.wait(r"-> FOCUSED", "session in focus after its first frame", 60)
+        log.wait(r"session READY -> SYNCHRONIZED", "session begun", 30, must=True)
+        log.wait(r"-> FOCUSED", "session in focus after its first frame", 30, must=True)
         log.wait(r"blend mode OPAQUE of", "opaque chosen over passthrough")
         log.wait(r"profile /data/\S+/files/profile.txt: Loaded", "profile read from the app's own files")
         log.wait(r"AAudio: rate 48000 ch 2", "AAudio stream open")
@@ -213,7 +227,7 @@ def main(apk, out):
         headset.picture(out, "2-songs")
         log.mark()
         headset.press(f"{RIGHT}/a/click")
-        log.wait(r"run start kind=song", "song started")
+        log.wait(r"run start kind=song", "song started", must=True)
         shoot(headset, 8)
         headset.picture(out, "3-song")
         s = headset.stats()
@@ -311,7 +325,11 @@ def main(apk, out):
         time.sleep(1)
         Headset().picture(out, "6-again")
         shell(f"am force-stop {PKG}")
+    except (Stop, OSError, subprocess.TimeoutExpired) as e:
+        need(False, f"played to the end: {e!r}")
+        (out / "stuck.txt").write_text(adb("shell", f"dumpsys activity activities; pidof {PKG} && debuggerd -b $(pidof {PKG})", timeout=20))
     finally:
+        signal.alarm(0)
         time.sleep(0.5)
         log.proc.terminate()
         text = log.text()
