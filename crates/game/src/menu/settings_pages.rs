@@ -60,6 +60,67 @@ mod tests {
     use crate::progress::tests::{run, songs};
 
     #[test]
+    fn large_menu_moves_the_pointer_plane_and_survives_reload() {
+        use crate::{menu::MenuInput, Profile};
+        use pulsefire_core::geom::{v3, Ray};
+
+        let mut d = Driver::new();
+        d.click(Act::Settings);
+        let normal = d.fe.pose().centre;
+        d.click(Act::Toggle(Key::LargeMenu));
+        assert!((d.fe.pose().centre.z - normal.z * 0.8).abs() < 1e-5);
+        d.click(Act::Back);
+        let saved = Profile::parse(&d.fe.profile.to_text()).unwrap();
+        d.fe = FrontEnd::new(saved, songs());
+
+        // Seated, turned away from world forward, only a left ray.
+        let head = v3(0.4, 1.0, 0.3);
+        let mut cmds = Vec::new();
+        d.fe.update(0.0, head, 1.3, &MenuInput::default(), &mut cmds);
+        let pose = d.fe.pose();
+        assert!(((pose.centre - head).len() - 1.84_f32.hypot(0.2)).abs() < 1e-5);
+        let l = d.fe.layout();
+        let r = l.buttons[l.find(Act::Play).unwrap()].rect;
+        let target = pose.to_world(v3(r.x, r.y, 0.0));
+        let origin = head + v3(-0.2, -0.3, 0.0);
+        let ray = Ray { origin, dir: target - origin };
+        let mut input = MenuInput { rays: [Some(ray), None], ..Default::default() };
+        d.fe.update(0.1, head, 1.3, &input, &mut cmds);
+        let (_, end, over) = d.fe.pointers()[0].unwrap();
+        assert!(over && (end - target).len() < 1e-5);
+        input.trigger_down[0] = true;
+        d.fe.update(0.2, head, 1.3, &input, &mut cmds);
+        assert_eq!(d.fe.screen(), Screen::SongSelect);
+    }
+
+    #[test]
+    fn large_pause_keeps_even_the_stone_rim_above_the_score() {
+        use crate::menu::MenuInput;
+        let mut d = Driver::new();
+        d.click(Act::Settings);
+        let normal = d.fe.pose();
+        for enabled in [true, false, true] {
+            d.click(Act::Toggle(Key::LargeMenu));
+            assert_eq!(d.fe.pose() != normal, enabled);
+        }
+        d.click(Act::Back);
+        d.click(Act::Play);
+        d.click(Act::Start);
+        d.fe.pause(&mut Vec::new());
+        d.frame(MenuInput::default());
+        let mut boxes = Vec::new();
+        d.fe.build(&mut boxes);
+        assert!(!boxes.is_empty());
+        for q in boxes {
+            let bottom = q.pos[1] - q.size[1] * 0.5;
+            let near = -q.pos[2] - q.size[2] * 0.5;
+            assert!((1.6 - bottom).atan2(near).to_degrees() < 14.0);
+        }
+        d.click(Act::Resume);
+        assert_eq!(d.fe.screen(), Screen::Playing);
+    }
+
+    #[test]
     fn one_hand_defaults_follow_the_player_and_allow_session_overrides() {
         use crate::{menu::Modifier, Profile};
         let mut d = Driver::new();

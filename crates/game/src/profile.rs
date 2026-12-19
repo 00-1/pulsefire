@@ -73,6 +73,7 @@ pub enum Key {
     JudgeOverlay,
     /// Walls and beams to dodge, index into [`OBSTACLES`].
     Obstacles,
+    LargeMenu,
 }
 
 /// OBSTACLES choices, in setting order.
@@ -90,7 +91,7 @@ impl Key {
         value.clamp(lo, hi)
     }
 
-    pub const ALL: [Key; 28] = [
+    pub const ALL: [Key; 29] = [
         Key::InputOffset,
         Key::VisualOffset,
         Key::Haptics,
@@ -119,6 +120,7 @@ impl Key {
         Key::Arena,
         Key::Shell,
         Key::Obstacles,
+        Key::LargeMenu,
     ];
     pub fn name(self) -> &'static str {
         match self {
@@ -150,6 +152,7 @@ impl Key {
             Key::AimAngle => "aim_angle_deg",
             Key::JudgeOverlay => "judge_overlay",
             Key::Obstacles => "obstacles",
+            Key::LargeMenu => "large_menu",
         }
     }
     pub fn label(self) -> &'static str {
@@ -182,6 +185,7 @@ impl Key {
             Key::AimAngle => "AIM ANGLE",
             Key::JudgeOverlay => "JUDGE OVERLAY",
             Key::Obstacles => "OBSTACLES",
+            Key::LargeMenu => "LARGE MENU",
         }
     }
     /// Leads the row in SETTINGS; no two rows share one.
@@ -215,6 +219,7 @@ impl Key {
             Key::AimAngle => Icon::Angle,
             Key::JudgeOverlay => Icon::Rings,
             Key::Obstacles => Icon::Wall,
+            Key::LargeMenu => Icon::Zoom,
         }
     }
     /// (min, max, step, default). Booleans are 0/1; the hand is 0 left, 1 right.
@@ -229,7 +234,7 @@ impl Key {
             Key::ApproachSpeed => (80, 130, 5, 100),
             Key::Brightness => (70, 130, 10, 100),
             Key::DominantHand => (0, 1, 1, 1),
-            Key::OneHand | Key::Seated | Key::ReduceMotion | Key::PerfHud | Key::Assist | Key::RecentreOnStart | Key::JudgeOverlay => (0, 1, 1, 0),
+            Key::LargeMenu | Key::OneHand | Key::Seated | Key::ReduceMotion | Key::PerfHud | Key::Assist | Key::RecentreOnStart | Key::JudgeOverlay => (0, 1, 1, 0),
             Key::ShowMs => (0, 1, 1, 1),
             Key::TracerColour => (0, TRACER_COLOURS.len() as i32 - 1, 1, 0),
             // 90 Hz default; 120 Hz trades GPU headroom for ~2.8 ms less frame latency.

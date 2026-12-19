@@ -293,7 +293,7 @@ impl SettingsGroup {
     pub fn of(k: Key) -> SettingsGroup {
         match k {
             Key::InputOffset | Key::VisualOffset | Key::DominantHand | Key::OneHand | Key::FireButton | Key::FirePoint | Key::AimAngle | Key::Assist => SettingsGroup::Input,
-            Key::ApproachSpeed | Key::ShowMs | Key::Brightness | Key::HandColours | Key::TracerColour | Key::Arena | Key::Shell => {
+            Key::ApproachSpeed | Key::LargeMenu | Key::ShowMs | Key::Brightness | Key::HandColours | Key::TracerColour | Key::Arena | Key::Shell => {
                 SettingsGroup::Visual
             }
             Key::Seated | Key::Obstacles | Key::RecentreOnStart | Key::ReduceMotion | Key::FloorGrid | Key::RefreshRate | Key::PerfHud | Key::JudgeOverlay => {
@@ -935,8 +935,17 @@ impl FrontEnd {
         }
         let dyaw = (yaw - self.pose.yaw + core::f32::consts::PI).rem_euclid(core::f32::consts::TAU) - core::f32::consts::PI;
         if self.anchor || dyaw.abs() > FOLLOW_YAW {
-            let drop = if self.screen == Screen::Paused { PAUSE_DROP } else { PANEL_DROP };
-            self.pose = PanelPose::in_front(head, yaw, PANEL_DIST, drop);
+            // Move the shared drawing and pointing plane. Keep the usual
+            // centre angle, except on pause where the lower rim must stay
+            // above the score even with the larger panel.
+            let large = self.profile.settings.flag(Key::LargeMenu);
+            let scale = if large { 0.8 } else { 1.0 };
+            let drop = match (self.screen, large) {
+                (Screen::Paused, true) => 0.0,
+                (Screen::Paused, false) => PAUSE_DROP,
+                _ => PANEL_DROP * scale,
+            };
+            self.pose = PanelPose::in_front(head, yaw, PANEL_DIST * scale, drop);
             self.anchor = false;
         }
         let had_focus = self.focus.is_some();
@@ -1245,6 +1254,9 @@ impl FrontEnd {
             self.profile.settings.step(k, dir);
         }
         if self.profile.settings.get(k) != before {
+            if k == Key::LargeMenu {
+                self.anchor = true;
+            }
             if k == Key::OneHand {
                 self.one_hand_runs = self.profile.settings.flag(k);
                 if self.one_hand_runs {
