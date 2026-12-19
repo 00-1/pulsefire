@@ -12,8 +12,12 @@
 //! A bigger buffer adds about one burst of output latency (1-4 ms on an
 //! exclusive stream). Judgement and drawing follow the AAudio presentation
 //! timestamps, so they stay aligned; only the callback-clock fallback needs
-//! its latency estimate moved (`AnchorSource::buffer_grew`). The buffer is
-//! never shrunk: a session that underran once is likely to again.
+//! its latency estimate moved (`AnchorSource::buffer_changed`).
+//!
+//! One stall must not cost the whole session, so [`BufferTuner::relax`] gives
+//! a burst back where new music starts, once the stream has run clean for
+//! [`CLEAN_NS`]. If the smaller buffer underruns, the device needs the bigger
+//! one, and it stays.
 //!
 //! Device-free and copyable, so it is unit tested on Linux; the AAudio side
 //! is in `audio_out`.
@@ -24,6 +28,10 @@ pub const SETTLE_NS: i64 = 500_000_000;
 pub const COOLDOWN_NS: i64 = 500_000_000;
 /// Largest buffer the tuner asks for, in bursts.
 pub const MAX_BURSTS: i32 = 4;
+/// Smallest buffer, as the stream opens.
+pub const MIN_BURSTS: i32 = 2;
+/// Time without an xrun before a burst is given back.
+pub const CLEAN_NS: i64 = 180_000_000_000;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct BufferTuner {
@@ -32,6 +40,12 @@ pub struct BufferTuner {
     /// Xrun count already accounted for.
     seen: i32,
     last_grow_ns: Option<i64>,
+    /// Latest xrun after start-up, whether it grew the buffer or not.
+    last_xrun_ns: i64,
+    /// A burst was given back.
+    relaxed: bool,
+    /// It was needed after all: give none back again.
+    keep: bool,
     /// Grows since the stream opened.
     pub grows: u32,
 }
@@ -51,6 +65,8 @@ impl BufferTuner {
             self.seen = xruns;
             return None;
         }
+        self.last_xrun_ns = now_ns;
+        self.keep |= self.relaxed;
         if self.last_grow_ns.is_some_and(|t| now_ns - t < COOLDOWN_NS) {
             // The same cluster: absorb it without another burst.
             self.seen = xruns;
@@ -67,6 +83,20 @@ impl BufferTuner {
         }
         self.last_grow_ns = Some(now_ns);
         self.grows += 1;
+        Some(want)
+    }
+
+    /// New music starts: the buffer size to go back to, if the stream has
+    /// earned it.
+    pub fn relax(&mut self, now_ns: i64, buffer: i32, burst: i32) -> Option<i32> {
+        let want = (buffer - burst).max(MIN_BURSTS * burst);
+        let clean = self.last_grow_ns.is_some() && now_ns - self.last_xrun_ns >= CLEAN_NS;
+        if self.keep || !clean || burst <= 0 || want >= buffer {
+            return None;
+        }
+        // The next burst has to be earned again.
+        self.last_xrun_ns = now_ns;
+        self.relaxed = true;
         Some(want)
     }
 }
@@ -116,6 +146,25 @@ mod tests {
         let mut t = BufferTuner::default();
         t.check(0, 0, 192, 96, 0);
         assert_eq!(t.check(1_000 * MS, 1, 192, 96, 0), Some(288));
+    }
+
+    #[test]
+    fn a_clean_stretch_earns_a_burst_back_until_it_is_missed() {
+        let mut t = BufferTuner::default();
+        t.check(0, 0, 192, 96, 3072);
+        assert_eq!(t.relax(CLEAN_NS, 192, 96), None, "never grew");
+        assert_eq!(t.check(1_000 * MS, 1, 192, 96, 3072), Some(288));
+        assert_eq!(t.check(2_000 * MS, 2, 288, 96, 3072), Some(384));
+        assert_eq!(t.relax(CLEAN_NS, 384, 96), None, "too soon");
+        let at = 2_000 * MS + CLEAN_NS;
+        assert_eq!(t.relax(at, 384, 96), Some(288));
+        assert_eq!(t.relax(at + MS, 288, 96), None, "one at a time");
+        assert_eq!(t.relax(at + CLEAN_NS, 288, 96), Some(192));
+        assert_eq!(t.relax(at + 2 * CLEAN_NS, 192, 96), None, "as small as it opened");
+        // The smaller buffer underruns: grow, and stay there.
+        let again = at + 2 * CLEAN_NS + MS;
+        assert_eq!(t.check(again, 3, 192, 96, 3072), Some(288));
+        assert_eq!(t.relax(again + 2 * CLEAN_NS, 288, 96), None);
     }
 
     #[test]
