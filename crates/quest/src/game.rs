@@ -2465,7 +2465,7 @@ fn arena(scene: &mut Scene, view: &View, beat: f64, ride: Option<f64>, music: Ar
     let c = tint(base);
     crate::platform::draw(scene, c, show.level, pulse);
     let sun = tint(view.sun);
-    show::sun(scene, sun, (0.06 * show.level + 0.12 * pulse) * view.sky);
+    show::sun(scene, sun, (show::SUN_REST * show.level + show::SUN_FLASH * pulse) * view.sky);
     // The song's biome, passing below; its lights flash with the kick.
     let light = show.level * (0.5 + 0.5 * view.sky);
     let lines = if view.grid { 1.0 } else { 0.0 };
@@ -4970,9 +4970,9 @@ mod tests {
         assert!((arena.head.z - p[2] - arena.strike) > 0.1 && (p[0] - arena.head.x).abs() < 1e-6);
     }
 
-    /// Beat-sun brightness (first ring) and the kick the biome's lights get.
+    /// Beat-sun brightness (its first bar) and the kick the biome's lights get.
     fn arena_levels(sc: &Scene) -> (f32, f32) {
-        let sun = sc.lists[MeshId::Ring as usize].iter().find(|x| (x.pos[1] - 16.0).abs() < 1e-3).unwrap().color[3];
+        let sun = sc.lists[MeshId::Beam as usize].iter().find(|x| x.pos[2] == -48.0).unwrap().color[3];
         assert!(sc.ground.iter().all(|g| g.inst.pos[3] == sc.ground[0].inst.pos[3]));
         (sun, sc.ground[0].inst.pos[3])
     }
@@ -5049,18 +5049,19 @@ mod tests {
         let (sun0, rim0) = draw(0.0, Some(&track));
         let (sun2, rim2) = draw(2.0, Some(&track));
         let (sun_mid, rim_mid) = draw(1.5, Some(&track));
-        assert!((sun0 - 1.0).abs() < 1e-5 && (rim0 - 1.0).abs() < 1e-5, "{sun0} {rim0}");
-        assert!(sun2 < 0.26, "no accent on beat 2: backdrop calm ({sun2})");
+        let (rest, full) = (show::SUN_REST, show::SUN_REST + show::SUN_FLASH);
+        assert!((sun0 - full).abs() < 1e-5 && (rim0 - 1.0).abs() < 1e-5, "{sun0} {rim0}");
+        assert!(sun2 < rest + 0.001, "no accent on beat 2: backdrop calm ({sun2})");
         assert!((rim2 - 1.0).abs() < 1e-5, "kick on beat 2: rims flash ({rim2})");
-        assert!(sun_mid < 0.26 && rim_mid < 0.04);
+        assert!(sun_mid < rest + 0.001 && rim_mid < 0.04);
         // No track (calibration, idle menus): every beat flashes both.
         let (sun, rim) = draw(2.0, None);
-        assert!((sun - 1.0).abs() < 1e-5 && (rim - 1.0).abs() < 1e-5);
+        assert!((sun - full).abs() < 1e-5 && (rim - 1.0).abs() < 1e-5);
         // Reduce motion: no flashes at all.
         let mut calm = view;
         calm.reduce_motion = true;
         let mut sc = Scene::default();
         ambient_scene(&mut sc, 0.0, Some((0.0, Some(&track))), &none, &calm, false);
-        assert_eq!(arena_levels(&sc), (0.25, 0.0));
+        assert_eq!(arena_levels(&sc), (rest, 0.0));
     }
 }
