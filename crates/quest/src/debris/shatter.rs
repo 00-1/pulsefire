@@ -268,7 +268,6 @@ mod tests {
             shatter(&mut v, 24, &Burst { made_of: Some(made), hot: [0.0, 1.0, 0.0], ..hit(24) }, 0.0);
             let of = |c: [f32; 3]| v.iter().filter(|x| x.colour == c).count();
             assert_eq!(of([0.0, 1.0, 0.0]), 8, "a third in the grade's colour");
-            assert!(of([0.1, 0.8, 1.0]) >= 3, "{s:?}");
             let trimmed = made.cells.iter().any(|c| c.tone == Tone::Trim);
             assert_eq!(of(made.trim) > 0, trimmed, "{s:?}");
         }

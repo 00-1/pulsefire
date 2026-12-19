@@ -1982,8 +1982,9 @@ impl App {
             other => {
                 let why = other.err().unwrap_or_else(|| Refused::Stale("chart changed".into()));
                 log::warn!("replay {} not playable: {:?}", load.name, why);
-                // Stop offering it. The score stays, and the next best to be
-                // saved brings REPLAY back.
+                // Stop offering it for this session (the file is kept, so the
+                // next launch offers it once more). The score stays, and the
+                // next best to be saved brings REPLAY back.
                 if matches!(why, Refused::Stale(_)) && !load.auto {
                     self.fe.forget_saved_replay(&load.name);
                 }
@@ -6236,26 +6237,31 @@ mod tests {
         assert!(Arc::ptr_eq(&w.poses, &lr.replay.poses) && Arc::ptr_eq(&w.inputs, &lr.replay.inputs));
         assert_eq!(rig.app.screen(), Screen::Replay);
         rig.app.pause(&mut rig.host);
-        // A replay of an older chart is refused once it arrives.
-        let mut stale = replay.clone();
-        stale.header.chart_hash[0] ^= 1;
-        rig.host.replays.push((name.clone(), stale.to_bytes()));
-        rig.app.last_run = None;
-        rig.press(Act::WatchBest);
-        for _ in 0..2000 {
-            if rig.app.screen() != Screen::Replay {
-                break;
+        // A replay of an older chart, or of another output rate, is refused
+        // once it arrives.
+        let mut older = replay.clone();
+        older.header.chart_hash[0] ^= 1;
+        let mut slower = replay.clone();
+        slower.header.rate = 44_100;
+        for stale in [older, slower] {
+            rig.host.replays.push((name.clone(), stale.to_bytes()));
+            rig.app.last_run = None;
+            rig.press(Act::WatchBest);
+            for _ in 0..2000 {
+                if rig.app.screen() != Screen::Replay {
+                    break;
+                }
+                rig.step(&[], None, false);
+                std::thread::sleep(std::time::Duration::from_millis(1));
             }
+            assert_eq!(rig.app.screen(), Screen::SongSelect);
+            assert!(rig.app.run.is_none() && rig.app.last_run.is_none());
+            // It is not offered again until another best replaces it.
+            assert!(rig.app.fe.layout().find(Act::WatchBest).is_none());
+            rig.app.fe.set_saved_replay(&name);
             rig.step(&[], None, false);
-            std::thread::sleep(std::time::Duration::from_millis(1));
+            assert!(rig.app.fe.layout().find(Act::WatchBest).is_some());
         }
-        assert_eq!(rig.app.screen(), Screen::SongSelect);
-        assert!(rig.app.run.is_none() && rig.app.last_run.is_none());
-        // It is not offered again until another best replaces it.
-        assert!(rig.app.fe.layout().find(Act::WatchBest).is_none());
-        rig.app.fe.set_saved_replay(&name);
-        rig.step(&[], None, false);
-        assert!(rig.app.fe.layout().find(Act::WatchBest).is_some());
 
         // A v4 file (no rules field) of the same run: watched only once its
         // rules resolve against the saved best's score.

@@ -748,10 +748,10 @@ mod tests {
         let raw = |back, confirm| [Raw { back, ..Raw::default() }, Raw { confirm, ..Raw::default() }];
         s.apply(e, raw(None, None), 1000 * MS, 10, |_| false);
         s.apply(e, raw(Some(502 * MS), None), 1004 * MS, 10, |_| false);
-        // An unset time becomes the sync that saw the press.
+        // An unset time becomes the sync before the one that saw the press.
         s.apply(e, raw(Some(506 * MS), Some(0)), 1008 * MS, 10, |_| false);
         let f = s.take();
-        assert_eq!((f.back, f.confirm), (Some(1006 * MS), Some(1008 * MS)));
+        assert_eq!((f.back, f.confirm), (Some(1006 * MS), Some(1004 * MS)));
         let f = s.take();
         assert_eq!((f.back, f.confirm), (None, None));
     }
