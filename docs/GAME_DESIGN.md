@@ -428,7 +428,7 @@ Each chart has three goals, shown as an icon and a number (`game/src/missions.rs
 
 REWARDS, the gift beside the stars in RECORDS, shows every tracer colour, shell, arena and blaster in four columns (`game/src/menu/rewards.rs`). Open ones are buttons that put them on (the same settings as SETTINGS > VISUAL, where blasters are left out). Locked ones show what they ask for: stars, medals, a whole tour, DAILY days in a row, or a full combo. The counts so far are along the top. Beside the panel a target in the pointed-at shell is shot over and over with the pointed-at tracer, locked or not, starting over at each new row (`quest/src/reward_preview.rs`); resting the pointer on an arena for 0.35 s shows the world in it.
 
-**Blasters** (`quest/src/blaster.rs`): PULSE, then DRUM, RAIL, CAGE, FANG and DRAGON at 12, 35, 75, 100 and 130 of the setlist's 144 stars; nothing else opens after 60. Pointing at one puts it in both hands, locked or not. They are drawing only. A test keeps the barrel, the muzzle and the rear post the same on all six, so they aim and answer a shot alike.
+**Blasters** (`quest/src/blaster.rs`): PULSE, then DRUM, RAIL, CAGE, FANG and DRAGON at 12, 35, 75, 100 and 130 of the setlist's 144 stars; nothing else opens after 60. Pointing at one puts it in both hands, locked or not. They are drawing only. A test keeps the barrel, the muzzle and the rear post the same on all six, so they aim and answer a shot alike. Once every song is open, results name the next reward and the stars still missing for it.
 
 ### Records
 

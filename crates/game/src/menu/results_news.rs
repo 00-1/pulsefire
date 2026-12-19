@@ -85,26 +85,32 @@ impl FrontEnd {
         }
         let mut y = -0.222;
         let rows = pack_news(&news, NEWS_ROW_CHARS, NEWS_ROWS);
-        let goal = self.next_song_locked().filter(|_| prog.songs_unlocked.is_empty() && rows.len() < NEWS_ROWS);
+        let goal = self.next_goal().filter(|_| prog.songs_unlocked.is_empty() && rows.len() < NEWS_ROWS);
         for row in rows {
             l.label(row, 0.0, y, ui::SMALL_PX, Align::Centre, ui::GOLD);
             y -= 0.0555;
         }
-        if let Some((i, stars)) = goal {
-            l.label(format!("@{stars} *  {}", self.songs[i].title.to_uppercase()), 0.0, y, ui::SMALL_PX, Align::Centre, ui::DIM);
+        if let Some((what, stars)) = goal {
+            l.label(format!("@{stars} *  {what}"), 0.0, y, ui::SMALL_PX, Align::Centre, ui::DIM);
         }
     }
 
-    /// The song that opens next and the stars still missing for it, after a
-    /// run that can earn some.
-    fn next_song_locked(&self) -> Option<(usize, u32)> {
+    /// The song that opens next, or the next reward once all are open, and
+    /// the stars still missing for it. Only after a run that can earn some.
+    fn next_goal(&self) -> Option<(String, u32)> {
         let (r, _) = self.result.as_ref()?;
         if self.songs[r.song].tutorial || r.speed_pct < 100 || self.estimated_run || self.tour_run.is_some() {
             return None;
         }
         let total = self.profile.total_stars();
-        let (i, s) = self.songs.iter().enumerate().filter(|(_, s)| s.unlock_stars > total).min_by_key(|(_, s)| s.unlock_stars)?;
-        Some((i, s.unlock_stars - total))
+        let next = |goals: &mut dyn Iterator<Item = (String, u32)>| goals.filter(|g| g.1 > total && g.1 < u32::MAX).min_by_key(|g| g.1);
+        let named = |kind: &'static str| move |(name, stars): (&str, u32)| (format!("{kind} {name}"), stars);
+        let (what, stars) = next(&mut self.songs.iter().map(|s| (s.title.to_uppercase(), s.unlock_stars))).or_else(|| {
+            let tracers = TRACER_COLOURS.iter().map(|t| (t.0, t.2)).map(named("TRACER"));
+            let shells = SHELLS.into_iter().map(named("SHELL"));
+            next(&mut tracers.chain(shells).chain(ARENAS.into_iter().map(named("ARENA"))).chain(BLASTERS.into_iter().map(named("BLASTER"))))
+        })?;
+        Some((what, stars - total))
     }
 }
 
@@ -131,6 +137,34 @@ mod tests {
         assert_eq!(goal(1, Difficulty::Easy, Grade::S).as_deref(), Some("@1 *  LANTERN DRIFT"));
         assert_eq!(goal(1, Difficulty::Normal, Grade::S), None, "just opened: that is the news");
         assert_eq!(goal(1, Difficulty::Normal, Grade::S).as_deref(), Some("@2 *  COPPER CIRCUIT"));
+    }
+
+    #[test]
+    fn with_every_song_open_results_name_the_next_reward() {
+        let mut d = Driver::new();
+        let top = d.fe.songs.iter().map(|s| s.unlock_stars).max().unwrap();
+        // Three stars a chart, on songs of no list.
+        let add = |d: &mut Driver, upto: u32| {
+            d.fe.song_finished(run(1, Difficulty::Easy, Grade::S, 1_000, false), &mut Vec::new());
+            let mut r = d.fe.profile.records[0].1;
+            for i in 0.. {
+                if d.fe.profile.total_stars() + 3 > upto {
+                    break;
+                }
+                r.difficulty = Difficulty::ALL[i % 4];
+                d.fe.profile.insert(&format!("x{}", i / 4), r);
+            }
+            d.fe.song_finished(run(1, Difficulty::Easy, Grade::S, 1_000, false), &mut Vec::new());
+            d.frame(Default::default());
+            assert_no_collisions(d.fe.layout(), "results with the next reward");
+            let goal = d.fe.layout().labels.iter().find(|l| l.text.starts_with('@')).map(|l| l.text.clone());
+            (d.fe.profile.total_stars(), goal)
+        };
+        assert!(top < 30);
+        assert_eq!(add(&mut d, 30), (30, Some("@5 *  BLASTER RAIL".into())));
+        assert_eq!(add(&mut d, 60), (60, Some("@15 *  BLASTER CAGE".into())));
+        assert_eq!(add(&mut d, 129), (129, Some("@1 *  BLASTER DRAGON".into())));
+        assert_eq!(add(&mut d, 132), (132, None), "nothing left to open with stars");
     }
 
     #[test]
