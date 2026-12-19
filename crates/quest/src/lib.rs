@@ -58,6 +58,8 @@ pub mod desktop;
 mod save_order;
 #[cfg(any(target_os = "android", feature = "xr-desktop", test))]
 mod slots;
+#[cfg(test)]
+mod steady_alloc;
 #[cfg(any(target_os = "android", feature = "desktop"))]
 pub mod render;
 #[cfg(any(target_os = "android", feature = "xr-desktop"))]
