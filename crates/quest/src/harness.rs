@@ -239,6 +239,12 @@ pub struct Driver {
     pub held: [bool; 2],
     /// A/X goes down on the next frame.
     pub confirm: bool,
+    /// B/Y goes down on the next frame.
+    pub back: bool,
+    /// The menu button goes down on the next frame.
+    pub menu: bool,
+    /// Where the thumbstick is.
+    pub stick: [f32; 2],
     /// Controllers with valid, tracked poses.
     tracked: [bool; 2],
     frozen_head: Option<[f32; 3]>,
@@ -310,6 +316,9 @@ impl Driver {
             aim: [[0.0, -0.1, -1.0]; 2],
             held: [false; 2],
             confirm: false,
+            back: false,
+            menu: false,
+            stick: [0.0; 2],
             tracked: [true; 2],
             frozen_head: None,
             head: HEAD,
@@ -388,6 +397,9 @@ impl Driver {
             shots,
             held: self.held,
             confirm: std::mem::take(&mut self.confirm).then_some(self.t_ns),
+            back: std::mem::take(&mut self.back).then_some(self.t_ns),
+            menu: std::mem::take(&mut self.menu),
+            stick: self.stick,
             clock: if self.missing_anchors > 0 {
                 self.missing_anchors -= 1;
                 None
@@ -1129,3 +1141,5 @@ mod dodge;
 mod interruption;
 #[cfg(test)]
 mod hit_notes;
+#[cfg(test)]
+mod wander;

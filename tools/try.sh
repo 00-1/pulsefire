@@ -11,6 +11,9 @@
 # run waits its turn.
 # Files the command leaves in out/ come back as the artifact "out".
 set -euo pipefail
+# Bash reads a script as it runs it. Inside braces it is read whole first, so
+# that a new version may arrive meanwhile.
+{
 cmd=${1:?usage: tools/try.sh COMMAND}
 cd "$(git rev-parse --show-toplevel)"
 
@@ -53,3 +56,4 @@ over=1
 # The command's own lines, without job, step and time.
 gh run view "$id" --log | awk -F'\t' '$2 == "Run"' | cut -f3- | sed -E 's/^\S+Z //' | tail -n "${LINES_SHOWN:-80}"
 exit $status
+}
