@@ -195,9 +195,7 @@ fn cover(cam: &mut Camera, out: &Path, id: &str, c: &Cover, size: [u32; 2], name
 
 /// Frames of one song played on Hard: in its first drop and before its boss,
 /// just after a shot, so that the tracer is in the air.
-fn play_through(cam: &mut Camera, out: &Path, id: &str, want: [bool; 2]) {
-    const SIZE: [u32; 2] = [2560, 1440];
-    let lens = Lens::new(SIZE, 0.72, -5.0);
+fn play_through(id: &str, want: [bool; 2]) -> [Option<Scene>; 2] {
     let mut d = start_song(every_song_open(), id, Difficulty::Hard);
     let spec = find(id).expect("song");
     let tempo = Song::generate(spec).chart(Difficulty::Hard).tempo;
@@ -225,10 +223,7 @@ fn play_through(cam: &mut Camera, out: &Path, id: &str, want: [bool; 2]) {
             best[k] = (s.len(), Some(s));
         }
     }
-    for (k, name) in ["drop", "boss"].iter().enumerate().filter(|(k, _)| want[*k]) {
-        let scene = best[k].1.as_ref().unwrap_or_else(|| panic!("{id}: no {name} frame"));
-        shoot(cam, scene, SIZE, &lens, &out.join(format!("shot-{id}-{name}.png")), false);
-    }
+    best.map(|b| b.1)
 }
 
 /// The page's pictures; STORE_ALL=1 adds every song's, to choose from.
@@ -247,13 +242,29 @@ pub fn pictures(cam: &mut Camera, out: &Path) {
     let all = std::env::var_os("STORE_ALL").is_some();
     let songs = pulsefire_game::catalogue::songs();
     // The tutorial has no difficulties to choose from.
-    for spec in CATALOGUE.iter().filter(|s| songs.iter().any(|i| i.id == s.id && !i.tutorial)) {
-        let pick = |boss| all || SHOTS.contains(&(spec.id, boss));
-        if pick(false) || pick(true) {
-            play_through(cam, out, spec.id, [pick(false), pick(true)]);
-        }
-        if all {
-            cover(cam, out, spec.id, &COVERS[1], [1280, 720], &format!("try-{}", spec.id));
+    let plays: Vec<_> = CATALOGUE
+        .iter()
+        .filter(|s| songs.iter().any(|i| i.id == s.id && !i.tutorial))
+        .map(|s| (s.id, [false, true].map(|boss| all || SHOTS.contains(&(s.id, boss)))))
+        .filter(|(_, want)| want.contains(&true))
+        .collect();
+    const SIZE: [u32; 2] = [2560, 1440];
+    let lens = Lens::new(SIZE, 0.72, -5.0);
+    // Playing takes the time: a few songs at once, drawn one by one.
+    let threads = std::thread::available_parallelism().map_or(2, |n| n.get());
+    for some in plays.chunks(threads) {
+        let scenes: Vec<_> = std::thread::scope(|s| {
+            let runs: Vec<_> = some.iter().map(|&(id, want)| s.spawn(move || play_through(id, want))).collect();
+            runs.into_iter().map(|r| r.join().expect("a run")).collect()
+        });
+        for (&(id, want), scenes) in some.iter().zip(&scenes) {
+            for (k, name) in ["drop", "boss"].iter().enumerate().filter(|(k, _)| want[*k]) {
+                let scene = scenes[k].as_ref().unwrap_or_else(|| panic!("{id}: no {name} frame"));
+                shoot(cam, scene, SIZE, &lens, &out.join(format!("shot-{id}-{name}.png")), false);
+            }
+            if all {
+                cover(cam, out, id, &COVERS[1], [1280, 720], &format!("try-{id}"));
+            }
         }
     }
 }
