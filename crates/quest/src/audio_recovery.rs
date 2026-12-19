@@ -1,5 +1,7 @@
 //! One budget across open errors, disconnects and unanchored starts.
 //! Poll on the XR thread so backoff never holds up shutdown.
+pub(crate) mod worker;
+
 use crate::anchor_source::Pick;
 use crate::transport::Transport;
 use pulsefire_core::clock::Anchor;

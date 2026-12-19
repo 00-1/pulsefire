@@ -21,6 +21,7 @@ use openxr as xr;
 
 use crate::app::{self, App, Host, Input, PlaySpace, Shot};
 use crate::audio_out::{self, AudioOut};
+use crate::audio_recovery::worker::ReopenWorker;
 use crate::game::{Cue, HandPose, Scene};
 use crate::math;
 use crate::xr_exit::{self, runtime, xr_ok, Failure, LoopResult};
@@ -143,22 +144,6 @@ enum Rest {
     Due,
     /// Closed; open a new one when the session is back.
     Asleep,
-}
-
-/// Set by `Host::retry_audio` (RETRY while audio is off); the frame loop
-/// reopens the stream on the reopen worker.
-static RETRY_AUDIO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-// Keep ownership of an opening stream until it can be handed to the XR loop.
-#[derive(Default)]
-struct ReopenWorker(Option<std::thread::JoinHandle<Option<AudioOut>>>);
-
-impl Drop for ReopenWorker {
-    fn drop(&mut self) {
-        if let Some(worker) = self.0.take() {
-            let _ = worker.join();
-        }
-    }
 }
 
 struct Hands {
@@ -640,7 +625,8 @@ unsafe fn run_vulkan(
     let routes = crate::audio_route::Routes::capture();
     let mut audio = AudioOut::open(&routes).map_err(|e| log::error!("initial audio open failed: {e}")).ok();
     // A stream reopen in flight on a worker (close + open block for tens of ms).
-    let mut reopening = ReopenWorker::default();
+    let mut reopening = ReopenWorker::new();
+    let mut retry_audio = false;
     let mut recovery = crate::audio_recovery::Recovery::default();
     if audio.is_none() {
         recovery.failed(Instant::now());
@@ -663,7 +649,7 @@ unsafe fn run_vulkan(
         game.fe.set_saved_replay(name);
     }
     {
-        let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, pcm: &mut pcm, early: &mut early, slots: &slots, refresh_ext: avail.fb_display_refresh_rate };
+        let mut host = XrHost { retry_audio: &mut retry_audio, audio: audio.as_ref(), fake: &mut fake, session: &session, pcm: &mut pcm, early: &mut early, slots: &slots, refresh_ext: avail.fb_display_refresh_rate };
         game.apply_volumes(&mut host);
         game.set_audio_route(audio.as_ref().and_then(|a| a.route), &mut host);
         game.set_audio_off(audio.is_none());
@@ -780,13 +766,18 @@ unsafe fn run_vulkan(
             }
         }
         // RETRY with audio off: open a fresh stream (a new recovery budget).
-        let retry = lc.running() && reopening.0.is_none() && audio.is_none() && RETRY_AUDIO.swap(false, std::sync::atomic::Ordering::Relaxed);
+        let retry = lc.running() && std::mem::take(&mut retry_audio) && audio.is_none();
+        if retry && reopening.busy() && !reopening.retire() {
+            // Both the old call and its replacement are still blocked.
+            // Keep RETRY usable instead of waiting forever on AUDIO ...
+            game.set_audio_off(true);
+        }
         if lc.running() && rest == Rest::Due {
             rest = Rest::Awake; // Back before the stream was closed: it plays on.
         }
         let back = rest == Rest::Asleep;
         let due = recovery.waiting() && recovery.due(Instant::now());
-        if lc.running() && reopening.0.is_none() && (retry || back || due || audio.as_ref().is_some_and(|a| a.disconnected())) {
+        if lc.running() && !reopening.busy() && (retry || back || due || audio.as_ref().is_some_and(|a| a.disconnected())) {
             let stalled = audio.as_ref().is_some_and(|a| a.stalled());
             let give_up = !recovery.begin(retry || back);
             if back {
@@ -807,31 +798,32 @@ unsafe fn run_vulkan(
             let old = audio.take();
             let closing = closing.take();
             let routes = routes.clone();
-            let spawned = std::thread::Builder::new().name("audio-reopen".into()).spawn(move || {
-                let t0 = std::time::Instant::now();
-                drop(old);
-                // An exclusive stream still open would leave only a shared one.
-                if let Some(c) = closing {
-                    let _ = c.join();
-                }
-                let fresh = if give_up { None } else { AudioOut::open(&routes).map_err(|e| log::error!("audio reopen failed: {e}")).ok() };
-                log::info!("audio reopen took {:.1} ms", t0.elapsed().as_secs_f64() * 1e3);
-                fresh
-            });
-            match spawned {
-                Ok(worker) => reopening.0 = Some(worker),
-                Err(e) => {
-                    log::error!("audio reopen worker: {e}");
-                    game.set_audio_off(true);
-                }
+            let spawned = reopening.start(
+                move || {
+                    drop(old);
+                    // An exclusive stream still open would leave only a shared one.
+                    if let Some(c) = closing {
+                        let _ = c.join();
+                    }
+                },
+                move || {
+                    if give_up { None } else { AudioOut::open(&routes).map_err(|e| log::error!("audio reopen failed: {e}")).ok() }
+                },
+            );
+            if let Err(e) = spawned {
+                log::error!("audio reopen worker: {e}");
+                game.set_audio_off(true);
             }
         }
-        if reopening.0.as_ref().is_some_and(|worker| worker.is_finished()) {
-            match reopening.0.take().unwrap().join() {
+        if let Some(result) = reopening.poll() {
+            match result {
                 Ok(None) if recovery.failed(Instant::now()) => {}
                 Ok(fresh) => {
+                    // Also reset previews when a late open replaces the
+                    // silent clock after its input gate already lifted.
+                    lc.audio_lost();
                     audio = fresh;
-                    let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, pcm: &mut pcm, early: &mut early, slots: &slots, refresh_ext: avail.fb_display_refresh_rate };
+                    let mut host = XrHost { retry_audio: &mut retry_audio, audio: audio.as_ref(), fake: &mut fake, session: &session, pcm: &mut pcm, early: &mut early, slots: &slots, refresh_ext: avail.fb_display_refresh_rate };
                     game.apply_volumes(&mut host);
                     // Headphones plugged or Bluetooth connected: swap to that route's offsets.
                     game.set_audio_route(audio.as_ref().and_then(|a| a.route), &mut host);
@@ -844,18 +836,18 @@ unsafe fn run_vulkan(
                 }
             }
         }
-        lc.audio_pending(reopening.0.is_some() || recovery.waiting());
+        lc.audio_pending(reopening.busy() || recovery.waiting());
         if lc.take_pause() {
             if let Some(p) = &poller {
                 lock(&p.state.shared).suspend();
             }
             recentre.interrupted();
-            let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, pcm: &mut pcm, early: &mut early, slots: &slots, refresh_ext: avail.fb_display_refresh_rate };
+            let mut host = XrHost { retry_audio: &mut retry_audio, audio: audio.as_ref(), fake: &mut fake, session: &session, pcm: &mut pcm, early: &mut early, slots: &slots, refresh_ext: avail.fb_display_refresh_rate };
             game.suspend(&mut host);
         }
         if !lc.running() {
             // Not while a stream is being opened: that one is closed next.
-            if rest == Rest::Due && reopening.0.is_none() {
+            if rest == Rest::Due && !reopening.busy() {
                 rest = Rest::Awake;
                 if let Some(old) = audio.take() {
                     rest = Rest::Asleep;
@@ -1109,7 +1101,7 @@ unsafe fn run_vulkan(
                 menu,
                 clock,
             };
-            let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, pcm: &mut pcm, early: &mut early, slots: &slots, refresh_ext: avail.fb_display_refresh_rate };
+            let mut host = XrHost { retry_audio: &mut retry_audio, audio: audio.as_ref(), fake: &mut fake, session: &session, pcm: &mut pcm, early: &mut early, slots: &slots, refresh_ext: avail.fb_display_refresh_rate };
             // A valid but newly untracked view can request a pause after
             // the event drain. Freeze the run before this frame's judgement.
             if lc.take_pause() {
@@ -1323,7 +1315,7 @@ unsafe fn run_vulkan(
     // No more input clicks once suspend posts the final stop. xrEndSession
     // belongs to STOPPING only, never to a lost session.
     drop(poller.take());
-    let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, pcm: &mut pcm, early: &mut early, slots: &slots, refresh_ext: false };
+    let mut host = XrHost { retry_audio: &mut retry_audio, audio: audio.as_ref(), fake: &mut fake, session: &session, pcm: &mut pcm, early: &mut early, slots: &slots, refresh_ext: false };
 
     // Everything drops in reverse order of creation, here and on every
     // early return: the queue drains, then the swapchain and its targets,
@@ -1334,6 +1326,7 @@ unsafe fn run_vulkan(
 
 /// The game's view of the device: audio transport, haptics, profile storage.
 struct XrHost<'a> {
+    retry_audio: &'a mut bool,
     audio: Option<&'a AudioOut>,
     fake: &'a mut FakeClock,
     session: &'a xr::Session<xr::Vulkan>,
@@ -1366,7 +1359,7 @@ impl Host for XrHost<'_> {
         local_day()
     }
     fn retry_audio(&mut self) {
-        RETRY_AUDIO.store(true, std::sync::atomic::Ordering::Relaxed);
+        *self.retry_audio = true;
     }
     fn audio_stalled(&mut self) {
         if let Some(a) = self.audio {
