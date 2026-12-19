@@ -78,7 +78,9 @@ fn an_endless_run_carries_its_life_from_drop_to_drop_until_it_is_empty() {
 #[test]
 fn an_endless_run_for_one_hand_chains_drops_too() {
     use pulsefire_core::modifier::Modifier;
+    use pulsefire_game::profile::ENDLESS_ONE_HAND_KEY;
     let mut d = Driver::new(Profile::default());
+    d.host.saved_profile = Some(String::new());
     d.idle(10);
     d.press(Act::Tour);
     d.press(Act::PrevTour);
@@ -95,7 +97,32 @@ fn an_endless_run_for_one_hand_chains_drops_too() {
     let score = &d.app.running().unwrap().0.score;
     assert_eq!((cleared(&d), score.miss, score.mine_hit), (4, 0, 0));
     let best = &d.app.fe.profile.tours;
-    assert_eq!((best.len(), best[0].songs.as_str(), best[0].cleared), (1, pulsefire_game::profile::ENDLESS_ONE_HAND_KEY, 4));
+    assert_eq!((best.len(), best[0].songs.as_str(), best[0].cleared), (1, ENDLESS_ONE_HAND_KEY, 4));
+
+    // Bank part of the fifth drop on the starting difficulty, even
+    // though play has already stepped up to Normal.
+    let banked = best[0].score;
+    d.bot_until(S * 12, |d| d.app.running().unwrap().0.score.score > banked);
+    let score = &d.app.running().unwrap().0.score;
+    assert!(score.score > banked);
+    let points = score.score;
+    let hits = u64::from(score.perfect + score.great + score.good);
+    let combo = score.max_combo;
+    d.app.pause(&mut d.host);
+    d.idle(S);
+    assert_eq!(d.screen(), Screen::Paused);
+    let saved = Profile::parse(d.host.saved_profile.as_deref().unwrap()).unwrap();
+    let best = saved.tour_best(ENDLESS_ONE_HAND_KEY, Difficulty::Easy).unwrap();
+    assert_eq!((best.cleared, best.score), (4, points));
+    assert_eq!((saved.career.hits, saved.career.combo), (hits, combo));
+    d.press(Act::QuitSong);
+    d.idle(S);
+    assert_eq!(d.screen(), Screen::Tour);
+    let run = d.app.fe.endless_run().unwrap();
+    assert!(run.over && run.one_hand);
+    assert_eq!((run.cleared, run.score), (4, points));
+    assert_eq!(d.app.fe.profile.career.hits, hits);
+    assert!(d.host.replays.is_empty() && saved.records.is_empty() && saved.medals.is_empty());
 }
 
 /// Where the ramp stops two simulated players starting on Normal with the
