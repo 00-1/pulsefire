@@ -246,16 +246,22 @@ Until then those sounds are taps, or armour where a row of taps gets long. So PL
 
 **The drop is the peak.** Outside drops a chart gets less (`Rules::cap`, `Rules::jump`):
 
-| | Drop | Verse, build | Intro, outro | Break |
-| --- | --- | --- | --- | --- |
-| Share of the notes/sec cap | 100% | 65% | 60% | 50% |
-| Share of the angular jump, Hard and Expert | 100% | 65% | 60% | 60% |
+| | Drop | Build | Verse | Intro, outro | Break |
+| --- | --- | --- | --- | --- | --- |
+| Share of the notes/sec cap | 100% | 50% rising to 100% | 65% | 60% | 30% |
+| Share of the angular jump, Hard and Expert | 100% | 65% | 65% | 60% | 60% |
+
+**Every first build leads into a drop**, never into a verse. Its hands close in over its last two bars (the Converge figure), and the drop opens on a twin with both arms wide, from the song where Normal learns twins.
+
+**Rests** (`Song::breathe`). A phrase ends in two or three beats without a shot, at least 0.9 s: every four bars on Easy and Normal, every eight on Hard and Expert, and at the end of each section but a build. The phrase's last note stays, and the fill plays on alone. A break opens with a whole empty bar. A test allows no more than 20 s without a rest of more than a beat on Easy and Normal, and 35 s on Hard and Expert. The tutorial's song has no such rests.
+
+**No snaps** (`Song::no_snaps`). No hand has to turn faster than 90, 120, 180 or 240 degrees a second (Easy to Expert) from one target to its next, counted from where a burst or a hold leaves it. A target out of reach moves nearer, and a plain one that cannot goes. Moments are left as written.
 
 Twins also open only two columns a side outside drops. Some drops are big in sound but have few notes. If a song's drops have at most a tenth more notes per bar than its busiest verse or build, they also take events one salience lower (not on Easy). Both hands then shoot together as twins: on the backbeats in the second half of each phrase, on Expert on its third beat too, and in Expert's last drop on every beat. Hard does that too where its drops use less than three quarters of the cap.
 
 The **rating** (`core/src/rating.rs`) measures this. Each hand tires with every shot, more for a far or quick one, and recovers in between. A test on every song but the tutorial's holds the charts to it: no other section is harder than the drops (Easy may tie), each difficulty is at least 1.25 times the one below, and the hardest song is at most 2.3 times the easiest at the same difficulty. The numbers compare charts; no player has been measured.
 
-**The last drop is the top** (`EARLY_SHARE`, `audio/src/song.rs`). Earlier drops may use only part of the cap and of the hands' reach, set per song and difficulty by `cargo run --release -p pulsefire-audio --example early`. A test holds the last drop to at least the rating of the others (Easy 85%). Parallax Engine starts its last drop on another figure on Normal (`LAST_FIGURE`), because the next one in its order hardly moved. A drop between the first and the last has its own thinning, colours and figures. From Normal on every drop has a long note. Normal meets a splitter at most once in four bars.
+**The last drop is the top** (`EARLY_SHARE`, `audio/src/song.rs`). Earlier drops may use only part of the cap and of the hands' reach, set per song and difficulty by `cargo run --release -p pulsefire-audio --example early`. A test holds the last drop to at least the rating of the others (Easy 85%). Four songs start their last drop on another figure (`LAST_FIGURE`), because the next one in their order hardly moved. A drop between the first and the last has its own thinning, colours and figures. From Normal on every drop has a long note. Normal meets a splitter at most once in four bars.
 
 **Signature moments** (`audio/src/song/moments.rs`). The two bars before the last drop are written by hand, one idea per song. The hats stop and the lead plays every shot, higher for higher targets, so the shots are the solo. Hard and Expert play all of it, Normal the notes on the beats. Easy and the tutorial keep the plain build.
 
@@ -274,20 +280,25 @@ The **rating** (`core/src/rating.rs`) measures this. Each hand tires with every 
 | Night Courier | Stop time: three blows, only the riser, one more |
 | Tin Carousel | Horses go round, rising and falling in threes |
 
-**Choreography** (`audio/src/song/figures.rs`). Every two bars have a figure for both hands. Each song goes through all seven in an order of its own. The same two bars of a verse or drop keep their figure when they come back, answers mirror it, and the second eight bars of a long section have others. The first drop always has a crossover.
+**Choreography** (`audio/src/song/figures.rs`). Every two bars have a figure for both hands. Each song has a deck of its own (`DANCES`): four to six figures, some more often than others, how wide and how high it plays, and which shapes it likes. Ember Relay chases, Copper Circuit visits corners, Tin Carousel turns the wheel. The same two bars of a verse or drop keep their figure when they come back, answers mirror it, and the second eight bars of a long section have others. The first drop always has a crossover.
 
 | Figure | Both hands |
 | --- | --- |
 | Fan | rise and open, then close |
 | Sweep | travel together from one side to the other |
-| Wheel | one goes over the other, as on a steering wheel |
-| Seesaw | change between high and low every two beats |
+| Unison | swing out to one side together, then to the other (a Square on Easy) |
+| Chase | cross like a sweep, one hand after the other (a Sweep on Easy) |
+| Converge | close in from wide and low: the end of a build |
+| Wheel | one goes over the other, as on a steering wheel, rolling a little to the side |
+| Seesaw | change between high and low every two beats, leaning to the high side |
 | Ladder | climb from wide to narrow |
 | Square | visit four corners |
 | Cross | swap sides for two beats, twice. Hard and Expert only (a Fan below), always in hand colours, never over a hold |
 
 * **Long notes** bend up to 2, 3 or 4 times from Normal to Expert, on their hand's side and within the speed limit in every part. Every beam starts gently (at most 20 degrees a second, 16 on Expert) or waits first, so a hand that needs a quarter of a second to react stays inside. A chart with fewer than 2, 3, 4 or 4 (Easy to Expert) gets more where the music holds a note under busier instruments. The other hand keeps the shots it has time for.
 * **Twins** on Hard and Expert often have one hand up to a row higher.
+* **Past the middle**, a target always has its hand's colour. On Easy and Normal each hand stays on its own side.
+* **Checked for every song but the tutorial's:** from Normal on at most 35% of shots stand straight across the middle from the one before (it was 40 to 64%), and songs use the grid differently (mean likeness of any two at most 0.8; it was 0.87).
 * **Checked for every chart:** no hand is thrown over 48 degrees and back within a second, no half row has more than half the targets, and the middle of the action swings at least 12 degrees. `cargo run --release -p pulsefire-audio --example flow` prints the figures.
 
 The result must be identical on every platform, or a replay is refused: a seeded PCG RNG, integers, and floats only through `+ - * /` and square roots, which IEEE 754 fixes to the bit. A test keeps `hypot`, `sin`, `powf` and the like, which each platform's maths library rounds its own way, out of the charter, the judge and the obstacle and slug planners. Where those need angles, `geom::sin_cos_deg` works them out from sums and products alone. CI (`Compare with x86-64`) also plays every chart with two bots in three arenas on x86-64 and on arm64 with another maths library, and fails if a chart, obstacle, judged shot, replay or score differs by one bit.
@@ -358,15 +369,15 @@ The chart hash (SHA-256 of the normalised text) is stored with scores and replay
 
 **Song structure template** (bars at 4/4; each song varies it):
 
-| Section | Intro | Build | Verse | Drop 1 | Break | Build 2 | Drop 2 | Outro |
+| Section | Intro | Verse | Build | Drop 1 | Break | Build 2 | Drop 2 | Outro |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Bars | 8 | 8 | 16 | 16 | 8 | 4 | 16 | 8 |
+| Bars | 8 | 16 | 8 | 16 | 8 | 4 | 16 | 8 |
 
 * Drops use the densest salience layers, and breaks thin the material to pads and lead (sustain-heavy charts).
 * Patterns come from seeded generators over hand-written rhythmic cells and chord progressions per song.
 * As built (2026-12-18, `audio/src/song.rs` `Style`): every song has its own hand-written four-bar hook, main and verse progressions and drop bass line. Every 8 bars of a verse or drop end in a snare fill, crashes mark phrases, and alternate phrases answer the hook with a run up the chord. The last drop lifts: a harmony a third below, off-beat open hats, then 16th hats and arps from its ninth bar. Earlier drops are held back 0.9 dB and verses 2 to 5 dB, per song (`VERSE_LEVEL`), so the first drop lands at least 2 LU above the verses and the last at least 0.7 LU above the first (the sim fails below that). Six songs climb a semitone or two at the last drop and stay there (`key_lift`); hit sounds, chimes and the multiplier's layers follow. Charts come from the unshifted notes. Pads use closed inversions. Bass and pads dip 5 dB or so under each kick, and pads, crash and lead are stereo.
 * Verses and breaks (2026-12-19): each song also has its own four-bar verse tune on its lead voice, a verse bass line and a plucked figure for breaks. The tune stays inside the hook's range and rests on the chord twice a bar. In a long verse it gains a third below from the ninth bar.
-* Intros and builds (2026-12-19): each song opens on its own one-bar figure in its lead voice, with soft kicks under the second half. A build starts on the half bars, its plucks climb the chord a tone with each quarter of its length, and the kick and bass make room for the song's own snare roll on the last beat while the lights are down. Figures on 16ths are charted on Expert only, so Hard charts ramp from intro to build to verse. Breaks rest the hands: Normal charts their figure on the half bars, Hard on the beats and syncopations.
+* Intros and builds (2026-12-19): each song opens on its own one-bar figure in its lead voice, with soft kicks under the second half. A build starts on the half bars, its plucks climb the chord a tone with each quarter of its length, and the kick and bass make room for the song's own snare roll on the last beat while the lights are down. Figures on 16ths are charted on Expert only, so Hard charts ramp from intro to verse to build. Breaks rest the hands: Normal charts their figure on the half bars, Hard on the beats and syncopations.
 * Rolls under builds (2026-12-19): from the middle of a build a quiet snare plays eighths, then sixteenths, then thirty-seconds on the last beat (shuffled and 12/8 songs stay on their own grid), while the pads' filter opens from 600 Hz to 4 kHz. Only the mixer plays it (`Song::build_rolls`), so charts and replays do not change. The tutorial has none.
 * Stereo (2026-12-19, `audio/src/song/stage.rs`): kick, bass, snare and the tune stand in the middle; hats and plucks change sides hit by hit; pads, and the noise of snares and claps, spread to both. `pulsefire-sim width` fails a song that leans more than 0.8 dB to one ear in any band, lets its bass leave the middle, or is narrow above 150 Hz.
 * Effects in space (2026-12-19, `audio/src/space.rs`): in headphones, shots, hits, hold ticks, misses, strays and mines come from where they happen. The far ear hears them darker and up to 0.66 ms later, and they stay put while the head turns. They are as loud at the side as ahead, and the near ear gets them with no delay. Movement warnings (which lean towards the way out), rewards and menus keep a plain pan, as does everything on the built-in speakers. `debug.pulsefire.space` = `head` or `pan` forces one.
