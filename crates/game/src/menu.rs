@@ -3826,6 +3826,7 @@ mod tests {
                 sections: vec![crate::progress::SectionAcc { acc_bp: 6_000, judged: 9 }; secs],
                 aim: full_aim(),
                 bullseyes: (1_180, 1_180),
+                overdrives: 14,
                 ..run(i, Difficulty::Expert, Grade::SPlus, 1_234_560, false)
             };
             d.fe.song_finished(r, &mut d.cmds);

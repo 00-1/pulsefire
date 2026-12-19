@@ -215,6 +215,7 @@ fn main() {
         aim: aim(),
         boss: Some(true),
         bullseyes: (118, 196),
+        overdrives: 3,
     };
     g.fe.song_finished(RunResult { song: 0, difficulty: Difficulty::Easy, ..r.clone() }, &mut Vec::new());
     g.shot("00-guide-3", None);
