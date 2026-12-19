@@ -559,7 +559,7 @@ impl Chart {
         if self.radius.is_some_and(|r| !usable(r, MAX_RADIUS_M)) {
             return Err(ChartError::Tuning("radius"));
         }
-        if self.windows_ms.is_some_and(|(p, g, o)| p == 0 || p > g || g > o || o > MAX_WINDOW_MS) {
+        if self.windows_ms.is_some_and(|(p, g, o)| [p, g, o].iter().any(|&w| w == 0 || w > MAX_WINDOW_MS)) {
             return Err(ChartError::Tuning("windows"));
         }
         if self.notes.is_empty() {

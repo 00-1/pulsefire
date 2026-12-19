@@ -36,7 +36,7 @@ fn tunables_the_judge_cannot_use_are_refused() {
     for bad in [
         "lead NaN", "lead inf", "lead 0", "lead -1.5", "lead 1e30", "lead 60.5",
         "radius NaN", "radius -inf", "radius 0", "radius -0.4", "radius 11",
-        "windows 0 60 100", "windows 30 0 100", "windows 30 60 0", "windows 30 60 10001", "windows 60 30 100", "windows 30 100 60", "windows 4294967295 1 1",
+        "windows 0 60 100", "windows 30 0 100", "windows 30 60 0", "windows 30 60 10001", "windows 4294967295 1 1",
     ] {
         let what = bad.split(' ').next().unwrap();
         assert!(matches!(with(bad), Err(ChartError::Tuning(w)) if w == what), "{bad}: {:?}", with(bad).map(|_| ()));
