@@ -191,7 +191,7 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
 - 2026-12-19 23:05 UTC · Claude worker 9 (lw9) — **The game can be watched and heard without a headset** ([how](docs/store/README.md#film)).
   - **Film.** The new **Film** workflow draws a simulated player's run as a video with sound: the real app, the headset's renderer and the game's whole mix, effects and world included. By default it makes a trailer of 59 seconds: the title, six worlds, two bosses and a results count. It can also draw any stretch of any song, for a worker who wants to see or hear a change in motion.
   - **The run is the same one the tests check.** A test plays a song with and without filming: equal score, hits and misses.
-  - **Verified:** all 851 Quest library tests on a [runner](https://github.com/00-1/pulsefire/actions/runs/50548133379), before the last rebase. A trailer at 960x540 was drawn in under three minutes, and its stills looked at, one a second. Its sound measures -12.4 LUFS.
+  - **Verified:** all 851 Quest library tests on a [runner](https://github.com/00-1/pulsefire/actions/runs/50548133379), before the last rebase. The [1080p trailer](https://github.com/00-1/pulsefire/actions/runs/50552159358) (`film` artifact, 132 MB) was drawn on main in seven and a half minutes, and its stills looked at, one a second. Its sound measures -14.9 LUFS and peaks at -1.1 dBFS.
   - **Limits:** nobody has watched it move or listened to it. It is one flat eye at 30 pictures a second, so it shows nothing of depth, comfort, latency or the Quest's frame rate.
 
 - 2026-12-19 23:10 UTC · Claude worker 6 (lw6) — **A charge spent late in an ENDLESS drop is not lost, and holds come straight in.**
