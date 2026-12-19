@@ -1,7 +1,8 @@
 //! Small things on the ground, so a biome's floor is not one flat colour:
 //! tufts, stones, low mounds, and the clutter of the place (bales and crates
 //! at the fair, bollards and kerb stones in the streets, driftwood by the
-//! sea). Each is under a metre, stays inside its column of ground and keeps
+//! sea, aerials in the snow, toadstools and logs in the wood, vents and pipes
+//! on the engine's plates). Each is under a metre, stays inside its column of ground and keeps
 //! clear of what already stands there.
 //!
 //! Biomes get their set from the last song of the catalogue backwards; the
@@ -28,6 +29,22 @@ enum Bit {
     Kerb,
     /// A plank washed up on the shore.
     Drift,
+    /// A snow drift in two steps.
+    Bank,
+    /// Two splinters of ice.
+    Shard,
+    /// A small aerial with a cross bar and a lamp.
+    Aerial,
+    /// One or two toadstools, some of them lit.
+    Toadstool,
+    /// A fallen log, across the way or along it.
+    Log,
+    /// A grate in the plate with a lit slot.
+    Vent,
+    /// A short pipe along the way with a collar.
+    Pipe,
+    /// Two bolt heads.
+    Bolt,
 }
 
 /// What lies around in a biome, by weight, and the share of level columns that
@@ -41,6 +58,12 @@ fn kit(theme: usize) -> (&'static [(Bit, f32)], f32) {
         11 => (&[(Kerb, 4.0), (Bollard, 1.5), (Crate, 1.5), (Stone, 1.0)], 0.08),
         // Second Wind: downs above the inlet.
         10 => (&[(Tuft, 5.0), (Stone, 2.0), (Mound, 2.0), (Drift, 1.0)], 0.06),
+        // Salt Radio: snow over the frozen river, the station's aerials.
+        9 => (&[(Bank, 4.0), (Shard, 2.0), (Stone, 1.5), (Aerial, 1.0)], 0.04),
+        // Moth Parade: the floor of a wood at night.
+        8 => (&[(Toadstool, 3.0), (Tuft, 2.0), (Log, 2.0), (Stone, 1.0)], 0.03),
+        // Parallax Engine: fittings on level plates.
+        7 => (&[(Bolt, 3.0), (Vent, 2.0), (Pipe, 2.0), (Mound, 1.5), (Crate, 1.0)], 0.07),
         _ => (&[], 0.0),
     }
 }
@@ -134,6 +157,11 @@ fn put(f: &mut Faces, theme: usize, piece: usize, n: usize, bit: Bit, [x, y, z]:
         Bit::Bale | Bit::Kerb => [0.32, 0.45],
         Bit::Crate => [0.35, 0.35],
         Bit::Bollard => [0.13, 0.13],
+        Bit::Shard | Bit::Bolt => [0.3, 0.3],
+        Bit::Aerial => [0.25, 0.1],
+        Bit::Toadstool => [0.35, 0.35],
+        Bit::Vent => [0.4, 0.4],
+        Bit::Pipe => [0.16, 0.48],
         _ => [0.45, 0.45],
     };
     let (x, z) = (x + jig(1, size[0]), z + jig(2, size[1]));
@@ -168,6 +196,46 @@ fn put(f: &mut Faces, theme: usize, piece: usize, n: usize, bit: Bit, [x, y, z]:
         }
         Bit::Kerb => f.block([x, y + 0.1, z], [0.3, 0.2, 0.9], Mat::Rock),
         Bit::Drift => f.block([x, y + 0.08, z], [0.9, 0.16, 0.22], Mat::Dark),
+        Bit::Bank => {
+            f.block([x, y + 0.11, z], [0.9, 0.22, 0.6], Mat::Pale);
+            f.block([x + 0.1, y + 0.3, z - 0.05], [0.55, 0.16, 0.35], Mat::Pale);
+        }
+        Bit::Shard => {
+            let h = 0.5 + 0.4 * r(3);
+            f.block([x - 0.06, y + h / 2.0, z], [0.18, h, 0.18], Mat::Leaf);
+            f.block([x + 0.16, y + 0.18, z - 0.12], [0.14, 0.36, 0.14], Mat::Leaf);
+        }
+        Bit::Aerial => {
+            f.block([x, y + 0.45, z], [0.1, 0.9, 0.1], Mat::Dark);
+            f.block([x, y + 0.72, z], [0.5, 0.06, 0.06], Mat::Dark);
+            f.block([x, y + 0.95, z], [0.14, 0.1, 0.14], if f.drop || r(3) < 0.3 { Mat::Glow } else { Mat::Rock });
+        }
+        Bit::Toadstool => {
+            let cap = if f.drop || r(3) < 0.25 { Mat::Glow } else { Mat::Leaf };
+            f.block([x - 0.08, y + 0.15, z], [0.12, 0.3, 0.12], Mat::Pale);
+            f.block([x - 0.08, y + 0.36, z], [0.42, 0.12, 0.42], cap);
+            if r(4) < 0.5 {
+                f.block([x + 0.2, y + 0.08, z + 0.2], [0.08, 0.16, 0.08], Mat::Pale);
+                f.block([x + 0.2, y + 0.2, z + 0.2], [0.22, 0.08, 0.22], cap);
+            }
+        }
+        Bit::Log => {
+            let size = if r(3) < 0.5 { [0.9, 0.3, 0.32] } else { [0.32, 0.3, 0.9] };
+            f.block([x, y + 0.15, z], size, Mat::Dark);
+        }
+        Bit::Vent => {
+            f.block([x, y + 0.05, z], [0.8, 0.1, 0.8], Mat::Dark);
+            f.block([x, y + 0.12, z], [0.56, 0.04, 0.14], if f.drop || r(3) < 0.4 { Mat::Glow } else { Mat::Rock });
+        }
+        Bit::Pipe => {
+            f.block([x, y + 0.14, z], [0.24, 0.24, 0.96], Mat::Rock);
+            f.block([x, y + 0.16, z + 0.2 * (r(3) - 0.5)], [0.32, 0.32, 0.12], Mat::Dark);
+        }
+        Bit::Bolt => {
+            for s in [-1.0f32, 1.0] {
+                f.block([x + 0.2 * s, y + 0.06, z - 0.12 * s], [0.16, 0.12, 0.16], Mat::Rock);
+            }
+        }
         Bit::Mound => unreachable!(),
     }
 }
@@ -187,9 +255,10 @@ mod tests {
     #[test]
     fn the_last_songs_have_busy_ground_and_the_rest_none_yet() {
         for theme in 0..THEMES {
+            assert_eq!(covers(theme), theme >= 7, "theme {theme}");
             for piece in 0..PIECES {
                 let n = bits(theme, piece, &grid(theme, piece)).len();
-                if theme >= 10 {
+                if covers(theme) {
                     assert!((15..=80).contains(&n), "theme {theme} piece {piece}: {n} bits");
                 } else {
                     assert_eq!(n, 0);
@@ -200,7 +269,7 @@ mod tests {
 
     #[test]
     fn bits_sit_on_dry_ground_clear_of_props_and_lanes() {
-        for theme in 10..THEMES {
+        for theme in (0..THEMES).filter(|&t| covers(t)) {
             let mut kinds = Vec::new();
             for piece in 0..PIECES {
                 let g = grid(theme, piece);
@@ -222,12 +291,14 @@ mod tests {
                 }
             }
             assert!(kinds.len() >= 3, "theme {theme}: only {kinds:?}");
+            // Every kind of the biome's set turns up somewhere along the way.
+            assert!(kit(theme).0.iter().all(|k| kinds.contains(&k.0)), "theme {theme}: only {kinds:?}");
         }
     }
 
     #[test]
     fn bits_are_small_and_stay_under_the_targets() {
-        for theme in 10..THEMES {
+        for theme in (0..THEMES).filter(|&t| covers(t)) {
             for piece in 0..PIECES {
                 let g = grid(theme, piece);
                 for drop in [false, true] {
