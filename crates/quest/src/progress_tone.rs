@@ -19,20 +19,19 @@ pub const GAP: f32 = 0.12;
 
 /// The fill's blocks for `done` (0..=1) of the song, on a line `width` long:
 /// `(left, right, colour)` from the line's left end, in play order. `colour`
-/// is the fill colour; its tone is applied to red, green and blue.
-pub fn blocks(done: f32, width: f32, colour: [f32; 4]) -> Vec<(f32, f32, [f32; 4])> {
+/// is the fill colour; its tone is applied to red, green and blue. Drawn every
+/// frame, so an iterator: a list would allocate.
+pub fn blocks(done: f32, width: f32, colour: [f32; 4]) -> impl Iterator<Item = (f32, f32, [f32; 4])> {
     let done = if done.is_nan() { 0.0 } else { done.clamp(0.0, 1.0) };
     let cell = width / BLOCKS as f32;
     let front = done * width;
     let lit = life_tone::lit(done, BLOCKS);
-    (0..lit)
-        .filter_map(|i| {
-            let left = i as f32 * cell;
-            let full = left + cell * (1.0 - GAP);
-            let right = if i + 1 < lit || done >= 1.0 { full } else { front.min(full) };
-            (right > left).then(|| (left, right, life_tone::tint(colour, i, lit, BLOCKS)))
-        })
-        .collect()
+    (0..lit).filter_map(move |i| {
+        let left = i as f32 * cell;
+        let full = left + cell * (1.0 - GAP);
+        let right = if i + 1 < lit || done >= 1.0 { full } else { front.min(full) };
+        (right > left).then(|| (left, right, life_tone::tint(colour, i, lit, BLOCKS)))
+    })
 }
 
 #[cfg(test)]
@@ -42,6 +41,10 @@ mod tests {
 
     const FILL: [f32; 4] = [0.75, 0.82, 0.95, 0.6];
     const TRACK: [f32; 4] = [0.2, 0.24, 0.34, 0.3];
+
+    fn blocks(done: f32, width: f32, colour: [f32; 4]) -> Vec<(f32, f32, [f32; 4])> {
+        super::blocks(done, width, colour).collect()
+    }
 
     fn light(c: [f32; 4]) -> f32 {
         c[0] + c[1] + c[2]
