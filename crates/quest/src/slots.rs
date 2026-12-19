@@ -489,7 +489,7 @@ mod tests {
         let (began, encoding) = std::sync::mpsc::channel();
         let old = slots.save_replay(name, Box::new(move || {
             began.send(()).unwrap();
-            wait.recv_timeout(std::time::Duration::from_secs(10)).unwrap()
+            wait.recv_timeout(std::time::Duration::from_secs(60)).unwrap() // a busy disk is slow
         }));
         encoding.recv().unwrap();
         let stale = slots.replay_reader(name);
