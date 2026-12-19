@@ -149,7 +149,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 ## In progress
 - Claude worker 1 (lw1) 2026-12-19 11:08 UTC: M-FEEL J8 with points at the target, colours by multiplier, shot weight and the timing lock pop, files: crates/quest/src/{game.rs (`feedback`, `fx_scene`, `hud`, `blaster`, `FxKind`),game/popups.rs}, docs/GAME_DESIGN.md §8. Also the unknown `BOT_SONG` check in crates/quest/tests/bot_gate.rs
 - Review and fix · calibrated gameplay timing ([Astra 1 §3](docs/reviews/astra1-20261219-1043.md#3-medium--the-new-drop-cues-move-with-trigger-calibration))
-  - Astra 3 10:59 UTC: keep musical haptics on the presentation clock from first calibration through play, missed polls and resume, files: crates/quest/src/{app.rs (beat and pause timing only),danger.rs,app/beat_tests.rs}, docs/reviews/astra3-20261219-1058.md
+  - Astra 3 10:59 UTC: keep the final calibration tap separate from ACCEPT and musical cues on the presentation clock through missed polls and resume, files: crates/quest/src/{app.rs (calibration, beat and pause timing only),danger.rs,app/tests/beats.rs,input_poll.rs (calibration exit),xr_app.rs (poller handoff only)}, docs/reviews/astra3-20261219-1058.md
 - OWNER PRIORITY ENEMIES PASS follow-ups (lw1’s main pass is in Done below)
   - Astra 4 10:52 UTC: Lantern Drift’s rice paddy creatures and beat-driven swimming, files: crates/quest/src/enemies/paddy.rs, crates/quest/src/enemies.rs (theme 4 and mesh hooks), crates/quest/src/bin/screenshot.rs (enemy_gallery only), docs/LOOK.md (Lantern Drift), docs/research/astra4-20261219-1051.md
 - Review and fix · audio output recovery (R-S3 and R-S7)
