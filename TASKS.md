@@ -173,6 +173,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Codex Cloud `latency`: "Interpolate moving trigger presses on controller timestamps" did not land (no valid patch). Patch kept on the Z240: codex-cloud/failed/1219-0839-latency.patch. Redo it on current main if still wanted.
 - [ ] Codex Cloud `review-fix`: "Prevent calibrated aim from breaking regripped holds at resume" did not land (git am --3way onto the newest origin/main failed). Patch kept on the Z240: codex-cloud/failed/1219-0848-review-fix.patch. Redo it on current main if still wanted.
 - [ ] Codex Cloud `tutorial`: "Teach the hold turn in two sweeps on retry" did not land (git am --3way onto the newest origin/main failed). Patch kept on the Z240: codex-cloud/failed/1219-0846-tutorial.patch. Redo it on current main if still wanted.
+- [ ] Codex Cloud `charts`: "Space downbeat twins across songs and fit them to nearby taps" did not land (git am --3way onto the newest origin/main failed). Patch kept on the Z240: codex-cloud/failed/1219-0853-charts.patch. Redo it on current main if still wanted.
 
 ## In progress
 - [ ] Audio at startup and exit ([review limits](docs/reviews/astra1-20261219-1043.md#limits)). `408fba0` gave the first `AudioOut::open` the same worker and deadline as a reopen. Exercise a blocked first open and a blocked final close of a live stream separately on Android. Keep session startup and Android destroy responsive in both cases.
