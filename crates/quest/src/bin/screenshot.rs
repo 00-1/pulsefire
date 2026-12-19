@@ -887,6 +887,7 @@ fn arena_gallery(cam: &mut Camera, out: &Path) {
             "ember-relay" => &[(32, "forge-right"), (48, "forge-left"), (56, "forge-bridge")],
             "static-bloom" => &[(32, "garden-right"), (48, "garden-left"), (56, "garden-bridge")],
             "lantern-drift" => &[(32, "paddy-pagoda"), (48, "paddy-gate"), (56, "paddy-bridge")],
+            "copper-circuit" => &[(32, "copper-coils"), (48, "copper-station"), (56, "copper-span")],
             _ => &[],
         };
         for &(beat, name) in banks {
