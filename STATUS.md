@@ -7,7 +7,7 @@
 | Songs | 12 songs and a tutorial, all synthesised by the game, each with four difficulties and its own voxel biome to fly through ([the look](docs/LOOK.md)) |
 | Targets | Voxel creatures per song. Taps, left/right, twins, holds, bursts, armoured, splitting and shielded targets, and mines. A boss in the final drop, including section practice, and every third ENDLESS drop. |
 | Obstacles | Walls and beams use each biome’s blocks. Follow the white arrow past the red edge to lean or duck. Blocks shrink to keep aim points visible. Sound cues play two beats ahead. Choose OFF, LOW or FULL. Seated players get walls only. |
-| Volleys | From Normal up, slow red slugs fly at the player between walls: shoot them down or step aside. Part of OBSTACLES. |
+| Volleys | From Normal up, a gunship swoops in between walls and fires a slow red slug: shoot it down, and the gunship goes with it, or step aside. Part of OBSTACLES. |
 | Ways to play | Single songs, TOUR, ENDLESS, DAILY, section and slow-tempo practice, five-way modifier chip (none, MIRROR, FADE, 1 LIFE, 1 HAND) |
 | Sound | Every song's world has its own procedural soundscape (volume: SETTINGS > AUDIO > WORLD); the music gains a layer at x2, x4, x8 and in Overdrive |
 | Scoring | Timing grades, combo to x8, a bullseye bonus for shots through the middle of a target, and Overdrive: hits at x8 fill a charge, A or X spends it on four bars of double points |
@@ -182,3 +182,10 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - **DAILY** is lit on the title until the day's song is done, then gold with a tick.
   - **Verified in CI:** the [emulator](https://github.com/00-1/pulsefire/actions/runs/50542495750) with both sessions at 8b141930 (`w6-release`). All nine [Android jobs](https://github.com/00-1/pulsefire/actions/runs/50536537018) and [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50536536936) passed on the commit before, which differs only in one pattern of the emulator script and the rebase. The 297 menu and progress tests passed on the host too.
   - **Limits:** this is an x86_64 build with our own stand-in for the OpenXR runtime. The arm64 release APK itself has never run, on a Quest or anywhere else.
+
+- 2026-12-19 21:40 UTC · Claude worker 13 (lw13) — **Something fires the slugs now, and it can be blown up** ([GAME_DESIGN, Volleys](docs/GAME_DESIGN.md#volleys), `quest/src/obstacles/gunner.rs`).
+  - **Gunships.** Slugs used to gather out of thin air. A gunship of the biome's own blocks, with red wing tips and one red eye, now swoops in from the side a second before the shot. The eye lights, the shot kicks it back, and it leaves as the slug lands. Shoot the slug and the gunship breaks too.
+  - **Drawing only.** Judging, charts and replays are unchanged. It is worked out from the song frame, so pauses, practice and WATCH show the same. Reduce Motion: it grows and shrinks on the spot, and nothing flies off.
+  - **Panel tests** (17:21 review). A trigger pull from before a panel is seen must press nothing on it, as was already tested for A/X and B/Y, with pictures seen two frames after they are worked out. Taking out either guard in `app.rs` now fails the test.
+  - **Verified in CI:** on `w13-gunner-2` at 7a38fdfa, before the last rebase: Quest library tests, soak, APK and pictures in the [Android jobs](https://github.com/00-1/pulsefire/actions/runs/50542341468), and the [emulator](https://github.com/00-1/pulsefire/actions/runs/50542341497). Looked at in four worlds (`gunner-*.png`). Two of its four bot gate parts and [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50542341391) had not finished when this was written; all of them passed at 429d64a5, before the gunship's size and light were changed.
+  - **Untested on Quest 3:** whether it is noticed, and whether players shoot at it instead of its slug (**Volleys** in [headset-checks](docs/headset-checks.md)). It has no sound of its own yet.
