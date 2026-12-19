@@ -873,7 +873,11 @@ fn peak_keeps_first_maximum_even_after_scene_reuse() {
 /// Skipping the faces turned away must not be seen: no hole where a mesh
 /// winds the wrong way, or where a block lacks the side that hid its inside.
 /// Edge pixels may differ, where both sides of a thin block share a sample.
-fn culling_shows_nothing(cam: &mut Camera, scene: &Scene, name: &str) {
+/// Rings are left out: their two faces lie in one plane, so with nothing
+/// culled the far one, lit from behind, is drawn over the near one.
+fn culling_shows_nothing(cam: &mut Camera, scene: &mut Scene, name: &str) {
+    const RING: usize = pulsefire::mesh::MeshId::Ring as usize;
+    let rings = std::mem::take(&mut scene.lists[RING]);
     let mut all = Vec::new();
     // Pixels are read back only for a picture; nobody needs to keep these.
     let path = std::env::temp_dir().join("culling.png");
@@ -886,6 +890,7 @@ fn culling_shows_nothing(cam: &mut Camera, scene: &Scene, name: &str) {
         assert_eq!(all.len(), pixels.len());
         differ = all.chunks_exact(4).zip(pixels.chunks_exact(4)).filter(|(a, b)| (0..3).any(|k| a[k].abs_diff(b[k]) > 12)).count();
     });
+    scene.lists[RING] = rings;
     println!("{name} culled: {differ} of {} pixels differ, invocations {before:?} to {after:?}", all.len() / 4);
     assert!(differ * 2_000 < all.len() / 4, "{name}: culling changes {differ} pixels");
 }
@@ -908,7 +913,7 @@ fn arena_gallery(cam: &mut Camera, out: &Path) {
         play.build_scene_with(frame, t, beat, Some(&pulses), true, &hands, &mut scene);
         let n = cam.capture(&scene, &out.join(format!("arena-{}.png", spec.id)));
         println!("arena {}: instances {n}", spec.id);
-        culling_shows_nothing(cam, &scene, spec.id);
+        culling_shows_nothing(cam, &mut scene, spec.id);
         if spec.id == "tin-carousel" {
             dither::compare(cam, &scene, out, "arena-tin-carousel");
         }
