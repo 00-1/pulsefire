@@ -377,6 +377,24 @@ const LANTERN_DRIFT: Style = Style {
     climb: &[(0, 0, 4), (6, 1, 4), (12, 2, 4)],
     roll: &[8, 12, 14],
 };
+// Thumb on the root, a muted third into the octave pop, then a reply
+// that changes with the bells. Gm C Gm F. Walk down under the rising
+// eighth-bar run and let the snare take the last beat.
+fn copper_bass(bar: u32, step: u8, up: i32) -> (i32, f32) {
+    let i = (bar % 4) as usize;
+    match step {
+        0 => (up, 1.0),
+        3 => (up, 0.75),
+        4 => (up, 0.98),
+        7 => (up, 0.8),
+        10 => (if i < 2 { 0 } else { 4 }, 0.95),
+        11 if bar % 8 == 7 => (2, 0.8),
+        11 => ([7, 0, 2, 0][i], 0.93),
+        _ if bar % 8 == 7 => (0, 0.7),
+        _ => ([2, 2, 4, -5][i], 0.88),
+    }
+}
+
 const COPPER_CIRCUIT: Style = Style {
     // Dorian i IV vamp: stabs around the beat, octave pops.
     chords: [0, 3, 0, 6],
@@ -387,7 +405,7 @@ const COPPER_CIRCUIT: Style = Style {
         &[(0, 4, 1), (3, 2, 1), (6, 4, 2), (8, 6, 2), (10, 4, 1), (11, 2, 1), (14, 0, 2)],
         &[(0, 6, 1), (3, 3, 1), (6, 1, 2), (8, 3, 2), (10, 1, 1), (12, 6, 4)],
     ]),
-    bass: &[(0, 0, 2), (3, 0, 1), (4, 7, 1), (7, 0, 1), (10, 0, 1), (11, 7, 1), (14, -1, 2)],
+    bass: &[(0, 0, 2), (3, 2, 1), (4, 7, 1), (7, 4, 1), (10, 0, 1), (11, 7, 1), (14, 2, 2)],
     // Cool and spare, with a flick of 16ths.
     tune: Hook([
         &[(0, 4, 2), (6, 4, 1), (7, 3, 1), (8, 2, 4)],
@@ -1307,6 +1325,9 @@ impl Song {
                             undertow_bass(bar_in_sec, st)
                         } else if sec == Drop && spec.id == "salt-radio" {
                             radio_bass(bar_in_sec, st)
+                        } else if sec == Drop && spec.id == "copper-circuit" {
+                            let (interval, vel) = copper_bass(bar_in_sec, st, up);
+                            (degree + interval, vel)
                         } else if bar_in_sec % 4 == 3 && st >= 14 {
                             // Lean into the next chord at the phrase end.
                             (next_degree + 1, 0.9)
