@@ -1,6 +1,7 @@
 //! Small things on the ground, so a biome's floor is not one flat colour:
 //! tufts, stones, low mounds, and the clutter of the place (bales and crates
-//! at the fair, bollards and kerb stones in the streets, driftwood by the
+//! at the fair, bollards, kerb stones, manholes, drains, cones,
+//! bins and hydrants in the streets, driftwood by the
 //! sea, aerials in the snow, toadstools and logs in the wood, vents and pipes
 //! on the engine's plates, dry scrub, cable drums and lightning rods on the
 //! mesas, rice shoots and stone lanterns in the paddies, daisies in the
@@ -82,6 +83,17 @@ enum Bit {
     /// A squared stone fallen from the abbey, half sunk, sometimes with a
     /// smaller one beside it.
     Ashlar,
+    /// A manhole cover in its frame, crossed by two ribs.
+    Manhole,
+    /// A drain grate by the kerb, three slots across it.
+    Drain,
+    /// A traffic cone in three steps with a band, sometimes a second one
+    /// knocked over beside it.
+    Cone,
+    /// A wheelie bin, its lid sometimes left open.
+    Bin,
+    /// A hydrant: a foot, a barrel with two nozzles and a cap.
+    Hydrant,
 }
 
 /// What lies around in a biome, by weight, and the share of level columns that
@@ -92,7 +104,8 @@ fn kit(theme: usize) -> (&'static [(Bit, f32)], f32) {
         // Tin Carousel: a trodden fairground field.
         12 => (&[(Tuft, 5.0), (Bale, 1.5), (Crate, 1.5), (Mound, 1.5), (Stone, 0.5)], 0.02),
         // Night Courier: pavements between the lanes.
-        11 => (&[(Kerb, 4.0), (Bollard, 1.5), (Crate, 1.5), (Stone, 1.0)], 0.08),
+        // Unlit but for the old bollards: no more light in a drop before C17.
+        11 => (&[(Kerb, 3.0), (Manhole, 1.5), (Cone, 1.5), (Drain, 1.2), (Bollard, 1.2), (Bin, 1.2), (Hydrant, 0.8), (Crate, 1.0), (Stone, 0.6)], STREET_SHARE),
         // Second Wind: downs above the inlet.
         10 => (&[(Tuft, 5.0), (Stone, 2.0), (Mound, 2.0), (Drift, 1.0)], 0.06),
         // Salt Radio: snow over the frozen river, the station's aerials.
@@ -122,6 +135,10 @@ fn kit(theme: usize) -> (&'static [(Bit, f32)], f32) {
 /// Share of Undertow's level columns that get something: the sea bed is near
 /// its vertex budget, so its set is light.
 const SEA_SHARE: f32 = 0.035;
+
+/// Share of Night Courier's level columns that get something. Its streets
+/// were the sparsest ground of all (23k vertices in view), so they take more.
+const STREET_SHARE: f32 = 0.13;
 
 /// Night Courier's cars run in these lanes (`terrain::movers`): nothing there.
 fn in_lane(theme: usize, x: f32) -> bool {
@@ -226,6 +243,11 @@ fn put(f: &mut Faces, theme: usize, piece: usize, n: usize, bit: Bit, [x, y, z]:
         Bit::Ripple => [0.45, 0.3],
         Bit::Heather => [0.3, 0.27],
         Bit::Ashlar => [0.38, 0.3],
+        Bit::Manhole => [0.36, 0.36],
+        Bit::Drain => [0.32, 0.2],
+        Bit::Cone => [0.42, 0.3],
+        Bit::Bin => [0.3, 0.3],
+        Bit::Hydrant => [0.2, 0.2],
         _ => [0.45, 0.45],
     };
     let (x, z) = (x + jig(1, size[0]), z + jig(2, size[1]));
@@ -410,6 +432,47 @@ fn put(f: &mut Faces, theme: usize, piece: usize, n: usize, bit: Bit, [x, y, z]:
             if r(4) < 0.4 {
                 f.block([x + 0.26, y + 0.09, z - 0.18], [0.2, 0.18, 0.2], Mat::Rock);
             }
+        }
+        Bit::Manhole => {
+            // Proud of the paving by a few centimetres, so the rim catches light.
+            f.block([x, y + 0.02, z], [0.72, 0.04, 0.72], Mat::Rock);
+            f.block([x, y + 0.03, z], [0.58, 0.04, 0.58], Mat::Dark);
+            f.block([x, y + 0.05, z], [0.5, 0.02, 0.06], Mat::Rock);
+            f.block([x, y + 0.05, z], [0.06, 0.02, 0.5], Mat::Rock);
+        }
+        Bit::Drain => {
+            f.block([x, y + 0.02, z], [0.64, 0.04, 0.4], Mat::Rock);
+            for k in [-1.0f32, 0.0, 1.0] {
+                f.block([x + 0.18 * k, y + 0.03, z], [0.08, 0.04, 0.3], Mat::Dark);
+            }
+        }
+        Bit::Cone => {
+            f.block([x, y + 0.03, z], [0.42, 0.06, 0.42], Mat::Dark);
+            for (k, (w, h)) in [(0.3f32, 0.22f32), (0.22, 0.18), (0.13, 0.16)].into_iter().enumerate() {
+                let base = [0.06, 0.28, 0.46][k];
+                f.block([x, y + base + h / 2.0, z], [w, h, w], if k == 1 { Mat::Dark } else { Mat::Pale });
+            }
+            if r(3) < 0.35 {
+                // One knocked over, lying along the kerb.
+                f.block([x + 0.3, y + 0.06, z], [0.12, 0.12, 0.44], Mat::Pale);
+            }
+        }
+        Bit::Bin => {
+            f.block([x, y + 0.38, z], [0.5, 0.76, 0.5], Mat::Dark);
+            if r(3) < 0.3 {
+                // Left open: the lid stands up at the back.
+                f.block([x, y + 1.0, z - 0.27], [0.56, 0.48, 0.05], Mat::Rock);
+            } else {
+                f.block([x, y + 0.79, z - 0.02], [0.56, 0.06, 0.58], Mat::Rock);
+            }
+            f.block([x, y + 0.08, z - 0.24], [0.56, 0.16, 0.06], Mat::Rock);
+        }
+        Bit::Hydrant => {
+            f.block([x, y + 0.04, z], [0.3, 0.08, 0.3], Mat::Rock);
+            f.block([x, y + 0.3, z], [0.2, 0.44, 0.2], Mat::Pale);
+            f.block([x, y + 0.36, z], [0.38, 0.08, 0.08], Mat::Pale);
+            f.block([x, y + 0.56, z], [0.26, 0.08, 0.26], Mat::Rock);
+            f.block([x, y + 0.64, z], [0.1, 0.08, 0.1], Mat::Rock);
         }
         Bit::Mound => unreachable!(),
     }
