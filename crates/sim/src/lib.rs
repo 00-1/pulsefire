@@ -43,6 +43,11 @@ pub fn bot_inputs(judge: &Judge, bot: Bot) -> Vec<Input> {
     let rate = judge.rate();
     let rate_f = rate as f32;
     let mut r = Rng::new(bot.seed);
+    // Hold aim draws its own noise: a hold's sample count follows its length
+    // in frames, so sharing `r` would give every later note other draws when
+    // the tempo or rate changes, and runs that differ only there could not
+    // be compared note for note.
+    let mut aim_r = Rng::new(bot.seed ^ 0x9e37_79b9_7f4a_7c15);
     let mut inputs = Vec::new();
     let mut alt = Hand::Left;
     // Frame until which each hand is busy holding.
@@ -77,7 +82,7 @@ pub fn bot_inputs(judge: &Judge, bot: Bot) -> Vec<Input> {
             let step = i64::from(rate) / AIM_HZ;
             let mut f = frame + step;
             while f < h.end {
-                let p = judge.hold_cursor(h, f) + Vec3 { x: gauss(&mut r) * bot.aim_sigma * 0.5, y: gauss(&mut r) * bot.aim_sigma * 0.5, z: 0.0 };
+                let p = judge.hold_cursor(h, f) + Vec3 { x: gauss(&mut aim_r) * bot.aim_sigma * 0.5, y: gauss(&mut aim_r) * bot.aim_sigma * 0.5, z: 0.0 };
                 inputs.push(Input { frame: f, hand, kind: InputKind::Aim, ray: Ray { origin, dir: p - origin } });
                 f += step;
             }
