@@ -10,7 +10,7 @@
 use crate::chart::{Chart, Difficulty};
 use crate::geom::{spherical, v3, Vec3};
 use crate::judge::{Arena, Hold, Role, Target};
-use crate::tempo::PPQ;
+use crate::tempo::{TempoMap, PPQ};
 
 /// OBSTACLES setting.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -64,6 +64,19 @@ const CLEAR_BEFORE_MS: i64 = 550;
 const SEEN_MS: i64 = 120;
 
 impl Obstacle {
+    /// One that passes on `tick`, at the pace of the land there.
+    pub fn at(kind: Kind, tick: u64, tempo: &TempoMap, rate: u32, seated: bool) -> Obstacle {
+        Obstacle {
+            kind,
+            frame: tempo.tick_to_frame(tick, rate),
+            speed: M_PER_BEAT * tempo.bpm_at(tick) as f32 / 60.0,
+            clear: match (kind, seated) {
+                (Kind::Beam, _) => DUCK_M,
+                (_, true) => LEAN_SEATED_M,
+                _ => LEAN_M,
+            },
+        }
+    }
     /// Whether a head at `at` (metres from its place at the start) touches it.
     pub fn blocks(&self, at: Vec3) -> bool {
         match self.kind {
@@ -134,7 +147,6 @@ pub(crate) fn plan(chart: &Chart, targets: &[Target], holds: &[Hold], rate: u32,
     let mut waited = 0;
     while tick + 4 * beat <= last {
         let frame = chart.tempo.tick_to_frame(tick, rate);
-        let speed = M_PER_BEAT * chart.tempo.bpm_at(tick) as f32 / 60.0;
         let early = frame - ms(CLEAR_BEFORE_MS);
         let fits = |o: &Obstacle| {
             let open = |due: i64, az, el| o.leaves_open(az, el, o.distance(due - ms(SEEN_MS), rate), strike);
@@ -150,16 +162,7 @@ pub(crate) fn plan(chart: &Chart, targets: &[Target], holds: &[Hold], rate: u32,
         let found = (!busy && (tick % (4 * beat) == 0 || waited >= 4)).then(|| {
             kinds(chart.seed as u32, out.len() as u32, out.last().map(|o| o.kind), seated)
                 .into_iter()
-                .map(|kind| Obstacle {
-                    kind,
-                    frame,
-                    speed,
-                    clear: match (kind, seated) {
-                        (Kind::Beam, _) => DUCK_M,
-                        (_, true) => LEAN_SEATED_M,
-                        _ => LEAN_M,
-                    },
-                })
+                .map(|kind| Obstacle::at(kind, tick, &chart.tempo, rate, seated))
                 .find(fits)
         });
         if let Some(o) = found.flatten() {
@@ -255,7 +258,6 @@ mod tests {
     use crate::judge::{Input, InputKind, Judge, Judgement, Outcome, Part};
     use crate::replay::{Replay, ReplayError};
     use crate::score::ScoreState;
-    use crate::tempo::TempoMap;
 
     const RATE: u32 = 48_000;
 

@@ -65,7 +65,7 @@ Walls and beams ride in with the land and reach the player on a beat (`core/src/
 * **The edge drawn is kinder than the one judged**: a head that looks clear is clear. Blocks shrink away between 1.1 and 0.4 m from the face.
 * **Targets stay in sight**: a player who has moved has a clear line to every target and hold due in the last 0.55 s before it passes, from 0.12 s before each is due. None shares its beat with a twin or the end of a hold. A place with no such kind is left empty. Nothing comes in the first two bars or the last one.
 * **How many**: at least 32, 24, 16 or 12 beats apart from Easy to Expert. SETTINGS > COMFORT > OBSTACLES: OFF, LOW (half as many), FULL (default).
-* **Seated**: no beams, walls only, and a lean of 0.12 m. The tutorial and calibration have none.
+* **Seated**: no beams, walls only, and a lean of 0.12 m. Calibration has none, the tutorial only in its DODGE lesson.
 
 **Shape rules as implemented** (2026-12-18, Claude worker 4; `pulsefire_core::judge`, CI-tested, not playtested):
 
@@ -425,7 +425,8 @@ The tutorial is played to "First Light", with up to three attempts per lesson be
 6. Bursts.
 7. Armoured targets (two hits, then three).
 8. Mines.
-9. A 30 s mixed run that is scored but cannot fail.
+9. Obstacles: a wall each way, then a beam (a third wall when seated). Left out with OBSTACLES off.
+10. A 30 s mixed run that is scored but cannot fail.
 
 Teach each step through demonstration, highlighting, stage icons and progress pips. Keep text to short labels and numbers. Completing the tutorial unlocks nothing that is otherwise gated, but it is offered once.
 

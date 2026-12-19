@@ -177,6 +177,13 @@ pub fn tutorial_view(mut v: game::View, stage: tutorial::Stage) -> game::View {
     v
 }
 
+/// The tutorial's next attempt, from `start_bar`.
+fn lesson(t: &Tutorial, start_bar: u64, rate: u32, arena: Arena) -> Play {
+    let mut play = Play::with_arena(&t.chart(start_bar), rate, arena);
+    play.set_obstacles(t.obstacles(start_bar, rate, arena.seated));
+    play
+}
+
 /// Arena for a new run: the player's head, seated grid, note speed and
 /// aim assist.
 pub fn arena_of(p: &Profile, head: [f32; 3]) -> Arena {
@@ -1349,7 +1356,7 @@ impl App {
                             r.end_t = Some(input.t + tutorial::FLASH_SECS);
                         } else {
                             let arena = r.play.judge.arena;
-                            r.play = Play::with_arena(&tut.chart(start_bar), self.rate, arena);
+                            r.play = lesson(tut, start_bar, self.rate, arena);
                             r.play.view = tutorial_view(view_of(&self.fe.profile, r.prep.spec.id), tut.stage());
                             r.play.tune(&r.prep.hit_notes);
                             r.play.set_no_fail(true);
@@ -1972,9 +1979,10 @@ impl App {
                 };
                 let (prep, mut play, tut) = if is_tutorial {
                     let prep = ready.clone();
-                    let t = Tutorial::new();
-                    // The lessons' demos are placed by hand: no Easy lane bias.
-                    let play = Play::with_arena(&t.chart(TUTORIAL_FIRST_BAR), self.rate, Arena { lean: None, obstacles: Level::Off, ..arena_of(&self.fe.profile, head) });
+                    let t = Tutorial::new(self.fe.profile.settings.obstacles() != Level::Off);
+                    // The lessons are placed by hand: no Easy lane bias, and
+                    // obstacles only in their own lesson.
+                    let play = lesson(&t, TUTORIAL_FIRST_BAR, self.rate, Arena { lean: None, obstacles: Level::Off, ..arena_of(&self.fe.profile, head) });
                     (prep, play, Some(t))
                 } else {
                     let prep = ready.clone();
@@ -2425,7 +2433,7 @@ mod tests {
     #[test]
     fn tutorial_overlay_is_pulled_above_the_floor_keeping_its_angles() {
         let head = Vec3 { x: 0.0, y: 1.6, z: 0.0 };
-        let t = Tutorial::new();
+        let t = Tutorial::new(true);
         // Below the standing HUD's life bar (about 23 deg down).
         let mut q = Vec::new();
         t.overlay(head, 0.0, 0.40, 0.0, [[0.0, 1.0, 1.0], [1.0, 0.7, 0.2]], &mut q);
@@ -2785,6 +2793,30 @@ mod tests {
         let (r, _) = rig.app.fe.result().unwrap();
         assert!(r.counts[0] > 10 && r.counts[3] == 0, "perfect play on the audio clock: {:?}", r.counts);
         assert!(rig.host.cues.iter().any(|c| matches!(c, Cue::Sfx(s) if s.sfx == Sfx::HitPerfect)));
+    }
+
+    #[test]
+    fn the_dodge_lesson_follows_seated_and_the_obstacles_setting() {
+        use pulsefire_core::obstacle::Kind;
+        for (seated, level, want) in [(1, 2, vec![Kind::WallLeft, Kind::WallRight, Kind::WallLeft]), (0, 0, vec![])] {
+            let mut rig = Rig::new();
+            rig.app.fe.profile.settings.set(Key::Seated, seated);
+            rig.app.fe.profile.settings.set(Key::Obstacles, level);
+            rig.start_tutorial();
+            let (mut met, mut last) = (Vec::new(), None);
+            for _ in 0..90 * 400 {
+                let (shots, aim) = rig.bot();
+                rig.step(&shots, aim, false);
+                let Some(r) = rig.app.run.as_ref() else { break };
+                let t = r.tutorial.as_ref().unwrap();
+                assert!(t.results.iter().all(|&ok| ok), "a player who dodges passes: {:?}", t.results);
+                if last.replace(t.stage_index()) != Some(t.stage_index()) {
+                    met.extend(r.play.judge.obstacles().list().iter().map(|o| o.kind));
+                }
+            }
+            assert_eq!(rig.app.screen(), Screen::Results);
+            assert_eq!(met, want, "seated {seated}, OBSTACLES {level}");
+        }
     }
 
     #[test]
@@ -3671,7 +3703,7 @@ mod tests {
         // Tracer colour 1 is locked at 0 stars: hand colours stay.
         rig.app.fe.profile.settings.set(Key::TracerColour, 1);
         rig.press(Act::Back);
-        let base = Play::new(&Tutorial::new().chart(TUTORIAL_FIRST_BAR), RATE, [0.0, 1.6, 0.0]).judge.approach_frames();
+        let base = Play::new(&Tutorial::new(true).chart(TUTORIAL_FIRST_BAR), RATE, [0.0, 1.6, 0.0]).judge.approach_frames();
         rig.start_tutorial();
         rig.step(&[], None, false); // Let Deck consume the song request before checking its delay.
         let r = rig.app.run.as_ref().unwrap();

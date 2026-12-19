@@ -523,6 +523,7 @@ pub struct Play {
     last_press: [i64; 2],
     // A hold carried through pause resumes judging its hand at this song frame.
     regrip_until: [i64; 2],
+    awaiting_regrip: [bool; 2],
     /// Aim samples of held triggers waiting `late_grace` (see `hold_input`).
     aims: [AimQueue; 2],
     /// Head samples as an obstacle passes, waiting like `aims`.
@@ -603,6 +604,7 @@ impl Play {
             was_held: [false; 2],
             last_press: [i64::MIN; 2],
             regrip_until: [i64::MIN; 2],
+            awaiting_regrip: [false; 2],
             aims: [AimQueue::default(); 2],
             heads: AimQueue::default(),
             dodge: Tracker::default(),
@@ -902,6 +904,12 @@ impl Play {
         } else {
             self.continue_update(now, t, cues);
         }
+    }
+
+    /// A lesson's own obstacles, before its first frame.
+    pub fn set_obstacles(&mut self, list: Vec<pulsefire_core::obstacle::Obstacle>) {
+        self.judge.set_obstacles(list);
+        self.dodge = self.judge.obstacles().clone();
     }
 
     /// Where the head is at song frame `frame` (as drawn), polled at `now`;
@@ -3438,6 +3446,70 @@ mod tests {
             }
             assert_eq!(next, saved.inputs.len());
             assert_eq!(format!("{:?}", q.score), format!("{:?}", p.score), "watch step {step}");
+        }
+    }
+
+    #[test]
+    fn pause_at_release_boundary_survives_dropped_watch_frames() {
+        let chart = Chart::parse(HOLD_CHART).unwrap();
+        let mut cues = Vec::new();
+        // Pause relative to the last required tick, delay until the
+        // trigger is seen up, and whether we saw it down at re-entry.
+        for (offset, lag, regrip, edge) in [
+            (-1, 0, false, None),
+            (-1, 12_000, false, None),
+            (0, 0, false, None),
+            (0, 12_000, false, None),
+            (0, 400, true, None),
+            (-1000, 2000, true, Some(1500)),
+        ] {
+            let mut p = Play::new(&chart, RATE, [0.0, 1.6, 0.0]);
+            let hold = &p.judge.holds()[0];
+            let (start, cut) = (hold.start, hold.release_ok + offset);
+            let release = cut + edge.unwrap_or(0);
+            let early = release < hold.release_ok;
+            let look = |c: Vec3| HandPose {
+                pos: [0.0, 1.6, 0.0],
+                rot: math::quat_look([c.x, c.y - 1.6, c.z]),
+                valid: true,
+            };
+            p.shoot(start, Hand::Right, look(p.judge.hold_cursor(hold, start)), 0.0, &mut cues);
+            p.update(start, 0.0, &mut cues);
+            // Buffer aim on both sides of the cut. Only the first belongs
+            // to the hold, even after song time reaches the second again.
+            for shown in [cut - 1, cut + 500] {
+                let hp = look(p.judge.hold_cursor(&p.judge.holds()[0], shown));
+                p.hold_input(cut, shown, [false, true], &[HandPose::default(), hp], [None; 2]);
+            }
+            p.update(cut, 0.0, &mut cues);
+            p.replay.record_pause(cut);
+            p.resume_holds(cut);
+            let polls = [0, cut - 1].into_iter().chain(regrip.then_some(cut)).chain([cut + lag, 210_000]);
+            for now in polls {
+                let held = [false, regrip && now == cut];
+                let stamp = edge.filter(|_| now == cut + lag).map(|_| release);
+                p.hold_input(now, now, held, &[HandPose::default(); 2], [None, stamp]);
+                p.update(now, 0.0, &mut cues);
+            }
+            assert_eq!(p.score.holds_broken, u32::from(early));
+            let file = Replay::from_bytes(&p.replay.to_bytes()).unwrap();
+            let releases = file.inputs.iter().filter(|i| i.kind == InputKind::Release).map(|i| i.frame);
+            assert!(releases.eq([release]));
+            let aims = file.inputs.iter().filter(|i| i.kind == InputKind::Aim).map(|i| i.frame);
+            assert!(aims.eq([cut - 1]));
+            let (score, outcomes) = file.play_back(&chart).unwrap();
+            assert_eq!(score.score, p.score.score);
+            for step in [400, 533, 667, 12_000] {
+                let mut watch = Play::with_arena(&chart, RATE, file.arena());
+                let mut next = 0;
+                let mut seen = Vec::new();
+                for now in (0..=220_000).step_by(step) {
+                    watch.watch(&file.inputs, &mut next, now, 0.0, &mut cues);
+                    seen.extend_from_slice(watch.outcomes());
+                }
+                assert_eq!(seen, outcomes, "step {step}");
+                assert_eq!(watch.score.score, p.score.score);
+            }
         }
     }
 
