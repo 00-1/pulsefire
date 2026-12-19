@@ -45,3 +45,18 @@ fn full_only_restarts_the_preview_for_a_section() {
         assert_eq!(d.take(), if act == Act::Section { vec![Command::Preview(Some(d.fe.song))] } else { vec![] });
     }
 }
+
+#[test]
+fn one_life_relights_when_full_restores_the_song() {
+    let mut d = Driver::new();
+    for act in [Act::Play, Act::Section, Act::Mods, Act::Mods, Act::Mods] {
+        d.click(act);
+    }
+    let look = |l: &Layout<Act>| l.buttons[l.find(Act::Mods).unwrap()].look;
+    assert_eq!(d.fe.chosen_modifier(), Modifier::OneLife);
+    assert_eq!(look(d.fe.layout()), ButtonLook::Normal);
+    d.click(Act::ResetPractice);
+    assert_eq!(look(d.fe.layout()), ButtonLook::Selected);
+    d.click(Act::Start);
+    assert_eq!(d.fe.run_modifier(), Modifier::OneLife);
+}

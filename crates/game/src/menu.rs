@@ -1341,9 +1341,7 @@ impl FrontEnd {
                     self.tour_run = None;
                     let section = self.section.checked_sub(1).map(|i| i as u8);
                     self.start(self.song, self.difficulty, self.no_fail, self.speed_pct, section, cmds);
-                    // Section practice is No-Fail: 1 LIFE would only be a label.
-                    let idle = self.songs[self.song].tutorial || (section.is_some() && self.modifier == Modifier::OneLife);
-                    self.current_modifier = if idle { Modifier::None } else { self.modifier };
+                    self.current_modifier = self.select_modifier();
                 }
             }
             Act::Back if self.screen == Screen::Records && self.records_from_select => self.go(Screen::SongSelect, cmds),
@@ -1661,6 +1659,16 @@ impl FrontEnd {
         l
     }
 
+    // Section loops cannot fail. Keep the choice for the whole song,
+    // but only light the modifier that PLAY or LOOP will actually use.
+    fn select_modifier(&self) -> Modifier {
+        if self.songs[self.song].tutorial || (self.section != 0 && self.modifier == Modifier::OneLife) {
+            Modifier::None
+        } else {
+            self.modifier
+        }
+    }
+
     fn select_layout(&self) -> Layout<Act> {
         let mut l = Layout::new(1.6, 1.0);
         let p = &self.profile;
@@ -1799,7 +1807,7 @@ impl FrontEnd {
             l.chip(Act::TutorialOneHand, mods, Icon::OneHand, self.tutorial_hand(), unlocked, ButtonLook::Normal);
         } else {
             let (icon, name) = modifier_look(self.modifier);
-            let look = if self.modifier == Modifier::None { ButtonLook::Normal } else { ButtonLook::Selected };
+            let look = if self.select_modifier() == Modifier::None { ButtonLook::Normal } else { ButtonLook::Selected };
             l.chip(Act::Mods, mods, icon, name, unlocked, look);
         }
         if self.best_replay_saved() {
