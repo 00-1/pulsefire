@@ -1018,7 +1018,7 @@ mod tests {
         wait_for_track(&mut d);
         assert_eq!((d.app.fe.songs[d.app.fe.selected_song()].id, d.app.fe.chosen_difficulty()), ("glasswork", Difficulty::Easy));
         let minutes = (d.t_ns - began) as f64 / 60e9;
-        assert!(minutes < 5.0, "{minutes:.1} minutes before the first song");
+        assert!(minutes < 3.0, "{minutes:.1} minutes before the first song");
         d.bot_until(5 * 60 * S, |d| d.screen() == Screen::Results);
         let record = d.app.fe.profile.record("glasswork", Difficulty::Easy).expect("the first clear is saved");
         assert!(record.stars > 0);

@@ -328,6 +328,8 @@ pub struct FrontEnd {
     modifier: Modifier,
     /// Modifier of the run in progress.
     current_modifier: Modifier,
+    /// The tutorial in progress is the first launch's short one.
+    first_lessons: bool,
     /// Practice tempo for the next start (100 = full speed).
     speed_pct: u32,
     /// The run in progress (for Restart / Retry).
@@ -540,6 +542,7 @@ impl FrontEnd {
             records_from_select: false,
             modifier: if one_hand { Modifier::OneHand } else { Modifier::None },
             current_modifier: Modifier::None,
+            first_lessons: false,
             speed_pct: 100,
             current: None,
             current_speed: 100,
@@ -779,6 +782,8 @@ impl FrontEnd {
             // (GAME_DESIGN §7). Reaching the end completes the tutorial,
             // also when lessons were skipped after three tries.
             self.profile.tutorial_done = true;
+            // The short one leaves the rest for when a chart needs it.
+            self.profile.untaught = if self.first_lessons { crate::tutorial::later_bits(crate::tutorial::LATER) } else { 0 };
             Progress::default()
         } else if r.speed_pct != 100 || self.estimated_run {
             // Practice tempo or estimated input times.
@@ -1182,6 +1187,7 @@ impl FrontEnd {
             Act::Play | Act::ToSongSelect => self.go(Screen::SongSelect, cmds),
             Act::Posture(seated) => self.choose_posture(seated, cmds),
             Act::Tutorial | Act::TutorialOneHand => {
+                self.first_lessons = false;
                 self.tour_run = None;
                 if let Some(i) = self.songs.iter().position(|s| s.tutorial) {
                     self.start(i, Difficulty::Easy, true, 100, None, cmds);
@@ -1254,6 +1260,8 @@ impl FrontEnd {
                 cmds.push(Command::Preview(self.preview()));
             }
             Act::Start => {
+                // The tutorial's own card has every lesson.
+                self.first_lessons = false;
                 let s = &self.songs[self.song];
                 if progress::song_unlocked(&self.profile, s) && (s.tutorial || progress::difficulty_unlocked(&self.profile, s, self.difficulty)) {
                     self.tour_run = None;

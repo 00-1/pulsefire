@@ -117,6 +117,23 @@ impl FrontEnd {
         let solo = self.profile.settings.flag(Key::OneHand);
         self.activate_quiet(if solo { Act::TutorialOneHand } else { Act::Tutorial }, cmds);
         self.cal = None;
+        self.first_lessons = true;
+    }
+
+    /// Host: the tutorial starting now is the first launch's short one.
+    pub fn first_lessons(&self) -> bool {
+        self.first_lessons
+    }
+
+    /// Host: the lessons before a song are over. Its start, once more.
+    pub fn start_again(&self) -> Option<Command> {
+        let (song, difficulty, no_fail) = self.current?;
+        Some(Command::StartSong { song, difficulty, no_fail, speed_pct: self.current_speed, section: self.current_section })
+    }
+
+    /// Host: these lessons (`tutorial::later_bits`) are being played.
+    pub fn taught(&mut self, bits: u8) {
+        self.profile.untaught &= !bits;
     }
 
     /// The steps as icons: done in green, the current one gold.
@@ -146,9 +163,13 @@ impl FrontEnd {
         let settings = &self.profile.settings;
         let solo = settings.flag(Key::OneHand);
         let look = if solo { ButtonLook::Selected } else { ButtonLook::Normal };
-        l.chip(Act::Toggle(Key::OneHand), Rect::new(-0.21, 0.21, 0.39, 0.09), Icon::OneHand, if solo { "1 HAND" } else { "2 HANDS" }, true, look);
+        l.chip(Act::Toggle(Key::OneHand), Rect::new(-0.42, 0.21, 0.39, 0.09), Icon::OneHand, if solo { "1 HAND" } else { "2 HANDS" }, true, look);
         let hand = Key::DominantHand;
-        l.chip(Act::Toggle(hand), Rect::new(0.21, 0.21, 0.39, 0.09), hand.icon(), settings.display(hand), true, ButtonLook::Normal);
+        l.chip(Act::Toggle(hand), Rect::new(0.0, 0.21, 0.39, 0.09), hand.icon(), settings.display(hand), true, ButtonLook::Normal);
+        // REDUCE MOTION, before the first ride rather than after it.
+        let calm = Key::ReduceMotion;
+        let look = if settings.flag(calm) { ButtonLook::Selected } else { ButtonLook::Normal };
+        l.chip(Act::Toggle(calm), Rect::new(0.42, 0.21, 0.39, 0.09), calm.icon(), "CALM", true, look);
         l.icon_button(Act::Back, Rect::new(0.0, -0.275, 0.36, 0.08), Icon::Skip, "SKIP", true, ButtonLook::Normal);
         if matches!(self.audio_fault, AudioFault::Off | AudioFault::Retrying) {
             let ready = self.audio_fault == AudioFault::Off;
@@ -248,6 +269,8 @@ mod tests {
         d.click(Act::Toggle(Key::OneHand));
         d.click(Act::Toggle(Key::DominantHand));
         assert_no_collisions(d.fe.layout(), "left only");
+        d.click(Act::Toggle(Key::ReduceMotion));
+        assert_no_collisions(d.fe.layout(), "left only, calm");
         d.take();
         d.click(Act::Back);
         assert!(d.take().contains(&Command::SaveProfile));
@@ -257,6 +280,7 @@ mod tests {
         d.click(Act::Posture(false));
         assert_eq!(d.fe.profile.settings.dominant_hand(), Hand::Left);
         assert_eq!(d.fe.run_modifier(), Modifier::OneHand);
+        assert!(d.fe.profile.settings.flag(Key::ReduceMotion));
     }
 
     #[test]

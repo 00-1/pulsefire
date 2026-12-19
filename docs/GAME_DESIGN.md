@@ -489,9 +489,9 @@ As built, the screen folds these groups into four tabs: INPUT (offsets, hand, 1 
 
 A profile nobody has played on opens a guide instead of the title (`game/src/menu/guide.rs`). Four icons along the bottom show the steps.
 
-1. **STAND** or **SIT** sets SEATED. Before choosing, set the dominant hand and optionally turn on **1 HAND** for the lessons and first song. These are the same preferences as SETTINGS > INPUT.
+1. **STAND** or **SIT** sets SEATED. Before choosing, set the dominant hand and optionally turn on **1 HAND** for the lessons and first song. These are the same preferences as SETTINGS > INPUT. **CALM** is REDUCE MOTION, offered before the first ride.
 2. **Clicks** (about 16 s). Skip straight to lessons without calibration support, exact input timing or working audio. ACCEPT sets INPUT from the taps. If its magnitude exceeds 60 ms, set VISUAL to −INPUT, otherwise zero. This estimate lasts until the player measures VISUAL.
-3. **The tutorial.**
+3. **The first lessons**: PULSE, HOLD, TOUGH (armour only), DODGE and a short MIX, all that Easy charts use. The [other lessons](#lessons-before-a-chart) come later.
 4. **PLAY** on its results starts Glasswork on Easy. After a launch, song select opens on the difficulty played most (Easy at first).
 
 TOUR, DAILY, RECORDS and REWARDS join the title after a first clear. SKIP leads on from the clicks, and from STAND / SIT to the title. B/Y in the clicks goes back. An unused or emptied player slot opens the guide too. TUTORIAL and CALIBRATE stay on the title only while they are still to do (or the audio output is new). After that the lessons are the First Light card in song select, and CALIBRATE, with all three steps, is in SETTINGS > AUDIO. Song select shows only the song, its difficulties and PLAY until the player has three stars or has tried that song; then NO-FAIL, TEMPO, SECTION, MOD and AUTO join.
@@ -538,6 +538,10 @@ Choose **1 HAND** beside TUTORIAL or on the First Light card to practise with [o
 7. **MINE** — the first mine of each attempt takes a ghost shot and shows a red X. Avoid every mine.
 8. **DODGE** — a wall each way, then a beam (another wall seated). Skipped with OBSTACLES off.
 9. **MIX** — scored, always passes. After the second sweep, shoot twice in place on the armour, then cross between the shards one row higher. After three failed HOLD attempts, MIX builds back up from a stationary hold to a vertical move and then a diagonal. After three failed TWIN attempts, every pair uses the same two spots.
+
+#### Lessons before a chart
+
+The first launch leaves L R, TWIN, BURST, MINE and the splitters and shields of TOUGH for later (`FIRST` and `LATER` in `game/src/tutorial.rs`; what a player still has to see is `Profile::untaught`). PLAY on a chart that needs some of them plays those lessons first, one try each, and then starts the song. Each comes once. RESTART goes straight to the song. Section practice and ENDLESS never add lessons. The First Light card always has all nine and counts as having seen them. So does skipping the first lessons, and so do profiles from before this.
 
 Most lessons need 75% hits. MINE and DODGE also require avoiding every hazard. HOLD needs two of three heads and 60% of the ticks. After three failed attempts the next lesson starts anyway.
 

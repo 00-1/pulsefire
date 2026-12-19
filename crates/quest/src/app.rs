@@ -191,6 +191,11 @@ pub fn tutorial_view(mut v: game::View, stage: tutorial::Stage) -> game::View {
     v
 }
 
+/// A song's modifier stays out of the lessons before it, except the hand.
+fn lesson_modifier(t: &Tutorial, m: Modifier) -> Modifier {
+    if t.is_warm_up() && m != Modifier::OneHand { Modifier::None } else { m }
+}
+
 /// The tutorial's next attempt, from `start_bar`.
 fn lesson(t: &Tutorial, start_bar: u64, rate: u32, arena: Arena) -> Play {
     let mut play = Play::with_arena(&t.chart(start_bar), rate, arena);
@@ -706,7 +711,7 @@ impl App {
         let mut fe = fe;
         fe.set_calibration_enabled(true, rate);
         fe.set_visible_settings(&VISIBLE_SETTINGS);
-        let bank = SongBank::spawn(rate, fe.selected_song(), !fe.profile.tutorial_done);
+        let bank = SongBank::spawn(rate, fe.selected_song(), !fe.profile.tutorial_done || fe.profile.untaught != 0);
         App {
             fe,
             bank,
@@ -1252,6 +1257,7 @@ impl App {
         let visual_off = self.ms_frames(settings.get(Key::VisualOffset));
         let mut finished = None;
         let mut watch_done = false;
+        let mut warm = false;
         let mut drop_cleared = false;
         let mut drop_failed = false;
         let mut gap_pause = false;
@@ -1427,7 +1433,7 @@ impl App {
                         } else {
                             let arena = r.play.judge.arena;
                             r.play = lesson(tut, start_bar, self.rate, arena);
-                            r.play.set_modifier(self.fe.run_modifier());
+                            r.play.set_modifier(lesson_modifier(tut, self.fe.run_modifier()));
                             if !r.play.pending_obstacles().is_empty() {
                                 let warnings = obstacle_audio::warnings(&r.prep, &r.play);
                                 host.revise_warnings(r.gen, r.count_in.schedule_with(&r.prep.events, warnings));
@@ -1461,6 +1467,8 @@ impl App {
             }
             if r.end_t.is_some_and(|e| input.t >= e) && r.watch.is_some() {
                 watch_done = true;
+            } else if r.end_t.is_some_and(|e| input.t >= e) && r.tutorial.as_ref().is_some_and(Tutorial::is_warm_up) {
+                warm = true;
             } else if r.end_t.is_some_and(|e| input.t >= e) && r.endless.is_some() {
                 drop_failed = true;
             } else if r.end_t.is_some_and(|e| input.t >= e) {
@@ -1509,6 +1517,14 @@ impl App {
         // the layout left over from song select or a previous pause.
         if (stalled || gap_pause || hand_lost.is_some()) && self.fe.screen() == Screen::Paused {
             self.menu_frame(input, false);
+            self.run_commands(host, input.head);
+        }
+        // A pause on this very frame goes first: the song starts after it.
+        if warm && self.fe.screen() == Screen::Playing {
+            if let Some(start) = self.fe.start_again() {
+                log::info!("run quit");
+                self.cmds.push(start);
+            }
             self.run_commands(host, input.head);
         }
         if watch_done {
@@ -2029,6 +2045,52 @@ impl App {
         }
     }
 
+    /// Lessons `song`'s chart needs, over the practice track. The song
+    /// itself starts when they end.
+    #[allow(clippy::too_many_arguments)]
+    fn start_warm_up(&mut self, t: Tutorial, prep: Arc<Prepared>, hand: Hand, song: usize, diff: Difficulty, host: &mut dyn Host, head: [f32; 3]) {
+        self.perf.reset_judgements();
+        let arena = Arena { lean: None, obstacles: Level::Off, ..arena_of(&self.fe.profile, head) };
+        let mut play = lesson(&t, TUTORIAL_FIRST_BAR, self.rate, arena);
+        play.set_no_fail(true);
+        play.set_modifier(lesson_modifier(&t, self.fe.run_modifier()));
+        play.view = tutorial_view(view_of(&self.fe.profile, prep.spec.id), t.stage());
+        play.tune(&prep.hit_notes);
+        let last_note = play.judge.last_frame();
+        let count_in = CountIn::opening(&prep, self.rate);
+        let start = count_in.start();
+        let warnings = obstacle_audio::warnings(&prep, &play);
+        let gen = host.post(Request { events: Some(count_in.schedule_with(&prep.events, warnings)), start, playing: true, loop_end: None, loop_fade: 0, delay_secs: Some(prep.delay_secs), music_trim: Some(prep.music_trim) });
+        host.lowpass(20_000.0, 100.0);
+        self.preview = None;
+        self.pace_load = None;
+        log::info!("{}", runlog::start(runlog::Kind::Tutorial, prep.spec.id, diff, 100, play.modifier(), &self.fe.profile));
+        self.run = Some(Running {
+            hand,
+            song,
+            diff,
+            prep,
+            play,
+            gen,
+            last_frame: start,
+            presented: start,
+            drawn: start,
+            paused_frame: None,
+            entrance: None,
+            resume_from: i64::MIN,
+            end_t: None,
+            last_note,
+            count_in,
+            tutorial: Some(t),
+            watch: None,
+            gap: Gap::for_play(),
+            hand_loss: HandLoss::default(),
+            danger: Danger::default(),
+            section: None,
+            endless: None,
+        });
+    }
+
     fn command(&mut self, c: Command, host: &mut dyn Host, head: [f32; 3]) {
         match c {
             Command::StartSong { song, difficulty, no_fail, speed_pct, section } => {
@@ -2104,6 +2166,26 @@ impl App {
                     }
                 }
                 self.start_facing = StartFacing::Idle;
+                if !is_tutorial && section.is_none() && self.endless_carry.is_none() && self.fe.profile.untaught != 0 {
+                    let modifier = self.fe.run_modifier();
+                    let hand = self.run_hand(modifier);
+                    let solo = (modifier == Modifier::OneHand).then_some(hand);
+                    let needs = tutorial::needs(&ready.run_chart(difficulty, modifier, hand));
+                    if let Some(t) = Tutorial::warm_up(needs & self.fe.profile.untaught, solo) {
+                        let Some(prep) = self.bank.get_at(songbank::PRACTICE, 100) else {
+                            self.bank.request(songbank::PRACTICE, 100);
+                            self.run = None;
+                            // Faced already: do not ask for it again while waiting.
+                            self.start_facing = StartFacing::Done;
+                            self.pending = Some(Command::StartSong { song, difficulty, no_fail, speed_pct, section });
+                            return;
+                        };
+                        // RESTART during the lessons goes to the song.
+                        self.fe.taught(t.teaches());
+                        self.start_warm_up(t, prep, hand, song, difficulty, host, head);
+                        return;
+                    }
+                }
                 // Retry, restart and tour starts can bypass both menus.
                 // Bind DAILY to the new run after loading and recentring.
                 if !self.away && !is_tutorial && section.is_none() && speed_pct == 100 {
@@ -2135,7 +2217,8 @@ impl App {
                 };
                 let (prep, mut play, tut) = if is_tutorial {
                     let prep = ready.clone();
-                    let t = Tutorial::new(self.fe.profile.settings.obstacles() != Level::Off);
+                    let dodge = self.fe.profile.settings.obstacles() != Level::Off;
+                    let t = if self.fe.first_lessons() { Tutorial::first(dodge) } else { Tutorial::new(dodge) };
                     let t = if modifier == Modifier::OneHand {
                         t.one_handed(hand)
                     } else {
@@ -2633,6 +2716,7 @@ mod tests {
     mod clicks;
     mod controller;
     mod regrip;
+    mod lessons;
     mod bosses;
     mod beats;
     mod splits;

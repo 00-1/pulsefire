@@ -19,7 +19,7 @@ pub const PROFILE_VERSION: u32 = 1;
 
 /// Line kinds this build reads. Others (from newer builds) are kept
 /// verbatim in [`Profile::extra`] and written back on save.
-const KNOWN_LINES: [&str; 14] = ["set", "tutorial", "calibrated", "seen", "route", "offsets", "best", "practice", "medal", "mission", "tour", "daily", "drawn", "career"];
+const KNOWN_LINES: [&str; 15] = ["set", "untaught", "tutorial", "calibrated", "seen", "route", "offsets", "best", "practice", "medal", "mission", "tour", "daily", "drawn", "career"];
 
 /// A tunable setting, its range and step. Used by the settings screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -503,6 +503,10 @@ pub struct Profile {
     /// Song id -> records, kept sorted for a stable file.
     pub records: Vec<(String, Record)>,
     pub tutorial_done: bool,
+    /// Lessons the short first tutorial left for later
+    /// (`tutorial::later_bits`): each is played before the first chart
+    /// that needs it.
+    pub untaught: u8,
     /// Both calibration steps accepted at least once.
     pub calibrated: bool,
     /// Song ids whose unlock was already announced.
@@ -787,6 +791,9 @@ impl Profile {
             let _ = writeln!(s, "set {} {}", k.name(), self.settings.get(k));
         }
         let _ = writeln!(s, "tutorial {}", u8::from(self.tutorial_done));
+        if self.untaught != 0 {
+            let _ = writeln!(s, "untaught {}", self.untaught);
+        }
         let _ = writeln!(s, "calibrated {}", u8::from(self.calibrated));
         for id in &self.seen_unlocks {
             let _ = writeln!(s, "seen {id}");
@@ -901,6 +908,8 @@ impl Profile {
                     }
                 }
                 ["tutorial", v, ..] => p.tutorial_done = *v == "1",
+                // Damaged: as if taught. TUTORIAL has every lesson.
+                ["untaught", v, ..] => p.untaught = v.parse().unwrap_or(0),
                 ["calibrated", v, ..] => p.calibrated = *v == "1",
                 ["seen", id, ..] => p.seen_unlocks.push((*id).to_string()),
                 // An unknown live route is dropped: the host reports the route on start.

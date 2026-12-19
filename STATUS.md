@@ -11,6 +11,8 @@
 | Sound | Every song's world has its own procedural soundscape (volume: SETTINGS > AUDIO > WORLD); the music gains a layer at x2, x4 and x8 |
 | Progress | Stars, three missions per chart, medals, unlocks, records, replays, four player slots with a crown per chart |
 | First launch | STAND or SIT, 24 clicks (steady taps are taken without a press), the tutorial, then a first song on Easy; every step can be skipped. The title and song select show more as the player progresses |
+
+| First launch | STAND or SIT, 24 clicks, the lessons Easy charts need, then a first song on Easy; every step can be skipped. The other lessons come just before the first chart that needs them |
 | Setup | Calibration per audio output, seated mode, aim assist, hand colours, recentre, refresh rate |
 | Responsiveness | AAudio low-latency stream, shots judged on the audio clock at trigger time (practice at sync time if XR conversion is unavailable), a `perf` log line and HUD |
 
@@ -155,3 +157,11 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - **Timing is unchanged.** Judgement, the hit sound's start and the haptics are as before; the hang is drawing only.
   - **Verified in CI** at 1cfd281: [Android](https://github.com/00-1/pulsefire/actions/runs/50512490671), all nine jobs with the soak and every bot gate, the [emulator](https://github.com/00-1/pulsefire/actions/runs/50512514988) and [all three Monado sessions](https://github.com/00-1/pulsefire/actions/runs/50512508346). A simulated new player reaches the first song in three presses.
   - **Untested on Quest 3.** Nobody has seen or heard these. See the two new lines at the top of [headset-checks](docs/headset-checks.md): the hang could read as a stutter, and a 6 mm tracer could shimmer.
+
+- 2026-12-19 16:45 UTC · Claude worker 6 (lw6) — **The first song comes sooner.** The first launch now teaches only what Easy charts use: PULSE, HOLD, armour, DODGE and a short MIX. A simulated perfect player starts Glasswork in under 3 minutes (the limit was 5).
+  - L R, TWIN, BURST, splitters and shields, and MINE come as [short lessons before the first chart that needs them](docs/GAME_DESIGN.md#lessons-before-a-chart), one try each, and lead into the song without a press. RESTART skips them. The First Light card still has all nine lessons, and existing profiles see no change.
+  - CALM (REDUCE MOTION) is on the first panel.
+  - **Verified in CI** on a branch, just before a last rebase onto others' haptics and audio work: all nine [Android jobs](https://github.com/00-1/pulsefire/actions/runs/50512743727) and the [emulator](https://github.com/00-1/pulsefire/actions/runs/50512743757).
+  - **Not done:** the ride ramp for a player's first runs. Obstacles move with the land, so it would change what a dodge scores.
+  - **Untested on Quest 3:** whether lessons before a song feel welcome or in the way (step A1 of the [headset pass](docs/OWNER_HEADSET_PASS.md)).
+

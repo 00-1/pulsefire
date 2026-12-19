@@ -69,6 +69,35 @@ pub enum Demo {
 
 pub const STAGES: [Stage; 9] = [Stage::Pulse, Stage::Colours, Stage::Holds, Stage::Twins, Stage::Bursts, Stage::Tough, Stage::Mines, Stage::Dodge, Stage::Mix];
 
+/// The first launch teaches what Easy charts use. [`LATER`] comes just
+/// before the first chart that needs it.
+/// Its TOUGH has armour only; splitters and shields come later.
+pub const FIRST: [Stage; 5] = [Stage::Pulse, Stage::Holds, Stage::Tough, Stage::Dodge, Stage::Mix];
+/// In the order they are taught.
+pub const LATER: [Stage; 5] = [Stage::Colours, Stage::Twins, Stage::Bursts, Stage::Tough, Stage::Mines];
+
+/// A set of [`LATER`] stages as `Profile::untaught` keeps it: bit n is
+/// `LATER[n]`. Saved, so only ever append to `LATER`.
+pub fn later_bits(stages: impl IntoIterator<Item = Stage>) -> u8 {
+    stages.into_iter().filter_map(|s| LATER.iter().position(|&l| l == s)).fold(0, |m, i| m | 1 << i)
+}
+
+/// The [`LATER`] stages `chart` takes for granted.
+pub fn needs(chart: &Chart) -> u8 {
+    later_bits(chart.notes.iter().flat_map(|n| {
+        let hand = matches!(n.kind, NoteKind::Left | NoteKind::Right).then_some(Stage::Colours);
+        let kind = match (n.kind, n.shape) {
+            (NoteKind::Mine, _) => Some(Stage::Mines),
+            (_, Shape::Twin { .. }) => Some(Stage::Twins),
+            (_, Shape::Burst { .. }) => Some(Stage::Bursts),
+            // Armour is in the first lessons.
+            (_, Shape::Split { .. } | Shape::Guard { .. }) => Some(Stage::Tough),
+            _ => None,
+        };
+        [hand, kind].into_iter().flatten()
+    }))
+}
+
 impl Stage {
     pub fn label(self) -> &'static str {
         match self {
@@ -336,6 +365,40 @@ fn attempt_notes(stage: Stage, start_bar: u64, drill: HoldDrill, one_hand: bool)
     d.notes
 }
 
+/// Four armoured targets a bar apart, each asking for one more shot.
+fn first_armour(start_bar: u64) -> Vec<Note> {
+    let mut d = Draft { notes: Vec::with_capacity(4), t0: start_bar * BAR };
+    for (b, c, r) in [(0.0, 3, 2.0), (4.0, 2, 2.5), (8.0, 4, 2.5), (12.0, 3, 3.0)] {
+        d.shaped(b, c, r, Shape::Armour { n: 1, step: BEAT });
+    }
+    d.notes
+}
+
+/// Six of the eight shots: single shots alone are not enough.
+fn armour_passed(s: &ScoreState) -> bool {
+    s.perfect + s.great + s.good >= 6
+}
+
+/// The first launch's mixed run: eight bars of pulses, holds and one
+/// armoured target, reaching both ways.
+fn first_mix(start_bar: u64) -> Vec<Note> {
+    use NoteKind::Any;
+    let mut d = Draft { notes: Vec::with_capacity(16), t0: start_bar * BAR };
+    for (b, c, r) in [(0.0, 3, 2.0), (2.0, 2, 2.0), (4.0, 4, 2.0), (6.0, 3, 3.0)] {
+        d.tap(b, Any, c, r);
+    }
+    d.hold(8.0, Any, 3.0, &[(2.0, 2.0), (4.0, 2.0)]);
+    for (b, c, r) in [(12.0, 4, 3.0), (14.0, 2, 3.0), (16.0, 3, 2.0), (17.0, 4, 2.0), (18.0, 2, 2.0), (20.0, 4, 2.5)] {
+        d.tap(b, Any, c, r);
+    }
+    d.shaped(22.0, 3, 3.0, Shape::Armour { n: 1, step: BEAT });
+    d.hold(24.0, Any, 3.0, &[(4.0, 2.0), (3.0, 3.0), (2.0, 2.0)]);
+    for (b, c, r) in [(28.0, 2, 3.0), (30.0, 3, 2.0), (31.0, 4, 3.0)] {
+        d.tap(b, Any, c, r);
+    }
+    d.notes
+}
+
 /// A playable chart for one attempt (Easy windows, radius and approach).
 pub fn stage_chart(stage: Stage, start_bar: u64) -> Chart {
     attempt_chart(stage, start_bar, HoldDrill::Intro, false)
@@ -396,6 +459,10 @@ pub enum Verdict {
 pub struct Tutorial {
     /// This player's lessons, in order.
     stages: Vec<Stage>,
+    /// Only [`FIRST`]: the mixed run keeps to what they taught.
+    first: bool,
+    /// Lessons on the way into a song: one try each, no mixed run.
+    warm_up: bool,
     hand: Option<Hand>,
     stage: usize,
     tries: u8,
@@ -416,6 +483,8 @@ impl Tutorial {
             .collect();
         Tutorial {
             stages,
+            first: false,
+            warm_up: false,
             hand: None,
             stage: 0,
             tries: 0,
@@ -425,6 +494,37 @@ impl Tutorial {
             results: Vec::new(),
             flash: None,
         }
+    }
+
+    /// The first launch: only what Easy charts use.
+    pub fn first(dodge: bool) -> Tutorial {
+        let mut t = Tutorial::new(dodge);
+        t.stages.retain(|s| FIRST.contains(s));
+        t.first = true;
+        t
+    }
+
+    /// The [`LATER`] stages in `bits`, once each, before a song. None if
+    /// nothing is left to teach (1 HAND has no colours or twins).
+    pub fn warm_up(bits: u8, solo: Option<Hand>) -> Option<Tutorial> {
+        let mut t = Tutorial::new(true);
+        t.stages = LATER.into_iter().filter(|&s| bits & later_bits([s]) != 0).collect();
+        t.warm_up = true;
+        let t = match solo {
+            Some(h) => t.one_handed(h),
+            None => t,
+        };
+        (!t.stages.is_empty()).then_some(t)
+    }
+
+    /// Leads into a song instead of to results.
+    pub fn is_warm_up(&self) -> bool {
+        self.warm_up
+    }
+
+    /// Stages of this run as [`later_bits`].
+    pub fn teaches(&self) -> u8 {
+        later_bits(self.stages.iter().copied())
     }
 
     /// The regular 1 HAND transform replaces twins with taps and assigns
@@ -453,6 +553,11 @@ impl Tutorial {
     /// Chart for the current stage's next attempt starting at `start_bar`.
     pub fn chart(&self, start_bar: u64) -> Chart {
         let mut chart = attempt_chart(self.stage(), start_bar, self.hold_drill, self.hand.is_some());
+        match self.stage() {
+            Stage::Tough if self.first => chart.notes = first_armour(start_bar),
+            Stage::Mix if self.first => chart.notes = first_mix(start_bar),
+            _ => {}
+        }
         if self.stage() == Stage::Pulse && self.tries > 0 {
             // Keep the familiar downbeats, but give a struggling player
             // a full bar to read the timing meter and line up the next shot.
@@ -590,9 +695,9 @@ impl Tutorial {
         let stage = self.stage();
         let v = if stage == Stage::Mix {
             Verdict::Done
-        } else if passed(stage, score) {
+        } else if if self.first && stage == Stage::Tough { armour_passed(score) } else { passed(stage, score) } {
             Verdict::Passed
-        } else if self.tries + 1 >= MAX_TRIES {
+        } else if self.warm_up || self.tries + 1 >= MAX_TRIES {
             Verdict::MovedOn
         } else {
             Verdict::Retry
@@ -614,7 +719,8 @@ impl Tutorial {
             self.tries = 0;
         }
         self.flash = Some((v, t));
-        v
+        // A warm-up has no mixed run to end on.
+        if self.done() { Verdict::Done } else { v }
     }
 
     /// Stage label, progress pips and the verdict flash on a panel below
@@ -691,6 +797,10 @@ impl Tutorial {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "tutorial/first_tests.rs"]
+mod first_tests;
 
 #[cfg(test)]
 mod tests {
