@@ -155,8 +155,8 @@ impl Draft {
         let n = Note { shape, ..Note::tap(self.id(), self.at(beat), kind, cells[0].0 as u8, cells[0].1) };
         self.notes.push(n);
     }
-    fn burst(&mut self, beat: f32, col: u8, row: f32, n: u8, dir: (f32, f32)) {
-        let shape = Shape::Burst { n, step: BEAT / 2, dir };
+    fn burst(&mut self, beat: f32, col: u8, row: f32, n: u8, step: u64, dir: (f32, f32)) {
+        let shape = Shape::Burst { n, step, dir };
         let note = Note { shape, ..Note::tap(self.id(), self.at(beat), NoteKind::Any, col, row) };
         self.notes.push(note);
     }
@@ -203,10 +203,12 @@ pub fn stage_notes(stage: Stage, start_bar: u64) -> Vec<Note> {
             }
         }
         Stage::Bursts => {
-            d.burst(0.0, 1, 2.0, 3, (1.0, 0.0));
-            d.burst(4.0, 5, 3.0, 3, (-1.0, 0.0));
-            d.burst(8.0, 3, 1.0, 3, (0.0, 0.5));
-            d.burst(12.0, 4, 2.0, 4, (-1.0, 0.25));
+            // Trace three cells on the beat, then retrace at song speed
+            // with one extra pip. Mirror the exercise after two bars.
+            for (beat, col, dx) in [(0.0, 2, 1.0), (8.0, 4, -1.0)] {
+                d.burst(beat, col, 2.0, 2, BEAT, (dx, 0.0));
+                d.burst(beat + 4.0, col, 2.0, 3, BEAT / 2, (dx, 0.0));
+            }
         }
         Stage::Armour => {
             // Two hits, then three: the plates count the shots still owed.
@@ -233,7 +235,7 @@ pub fn stage_notes(stage: Stage, start_bar: u64) -> Vec<Note> {
             d.tap(6.0, Any, 3, 3.0);
             d.tap(7.0, M, 3, 2.0);
             d.hold(8.0, Any, 3.0, &[(2.0, 2.0), (4.0, 2.0)]);
-            d.burst(12.0, 1, 2.0, 3, (1.0, 0.0));
+            d.burst(12.0, 1, 2.0, 3, BEAT / 2, (1.0, 0.0));
             d.tap(14.0, L, 1, 3.0);
             d.tap(15.0, R, 5, 3.0);
             d.twin(16.0, (1, 2.0), (5, 2.0));
@@ -243,7 +245,7 @@ pub fn stage_notes(stage: Stage, start_bar: u64) -> Vec<Note> {
             d.tap(21.0, R, 4, 2.5);
             d.twin(22.0, (2, 3.0), (4, 3.0));
             d.hold(24.0, R, 3.0, &[(5.0, 2.0), (4.0, 3.0)]);
-            d.burst(28.0, 5, 2.0, 3, (-1.0, 0.0));
+            d.burst(28.0, 5, 2.0, 3, BEAT / 2, (-1.0, 0.0));
             d.armour(30.0, 3, 2.0, 2);
             d.tap(32.0, L, 2, 2.0);
             d.tap(33.0, R, 4, 2.0);
@@ -253,7 +255,7 @@ pub fn stage_notes(stage: Stage, start_bar: u64) -> Vec<Note> {
             d.tap(37.0, M, 3, 2.0);
             d.tap(38.0, Any, 3, 3.0);
             d.hold(40.0, L, 3.0, &[(1.0, 2.0), (2.0, 3.0)]);
-            d.burst(44.0, 3, 1.0, 4, (0.0, 0.5));
+            d.burst(44.0, 3, 1.0, 4, BEAT / 2, (0.0, 0.5));
             d.twin(47.0, (1, 3.0), (5, 3.0));
         }
     }
@@ -339,6 +341,16 @@ impl Tutorial {
             // Keep the familiar downbeats, but give a struggling player
             // a full bar to read the timing meter and line up the next shot.
             chart.notes.retain(|n| n.tick % BAR == 0);
+        }
+        if self.stage() == Stage::Bursts && self.tries > 0 {
+            // Keep the subdivision challenge, but end both sweeps at
+            // the same familiar cell. Dropping a pip instead would let
+            // whole-beat shots alone pass (10/12 instead of 10/14).
+            for note in &mut chart.notes {
+                if let Shape::Burst { n, dir, .. } = &mut note.shape {
+                    dir.0 *= 2.0 / f32::from(*n);
+                }
+            }
         }
         chart
     }
@@ -564,6 +576,48 @@ mod tests {
                     assert_eq!(tut.finish(&score, bar as f64 * 4.0), verdict);
                 }
                 assert_eq!(tut.stage(), Stage::Colours);
+            }
+        }
+    }
+
+    #[test]
+    fn bursts_need_offbeats_even_on_the_shorter_sweep() {
+        use pulsefire_core::{chart::Hand, geom::Ray, judge::Shot};
+
+        for seated in [false, true] {
+            for hand in [Hand::Left, Hand::Right] {
+                let mut tut = Tutorial::new();
+                while tut.stage() != Stage::Bursts {
+                    assert_eq!(tut.finish(&perfect_score(&tut.chart(1)), 0.0), Verdict::Passed);
+                }
+                for (bar, offbeats) in [(21, false), (26, false), (31, true)] {
+                    let chart = tut.chart(bar);
+                    chart.validate().unwrap();
+                    for pair in chart.notes.chunks_exact(2) {
+                        let end = pair[1].pip_cell(3);
+                        assert_eq!(end == pair[0].pip_cell(2), bar != 21);
+                    }
+                    let arena = Arena { seated, ..Arena::default() };
+                    let mut judge = Judge::new(&chart, 48_000, arena);
+                    let x = if hand == Hand::Left { -0.2 } else { 0.2 };
+                    let origin = arena.head + v3(x, -0.3, -0.3);
+                    let mut shots = Vec::new();
+                    let beat = chart.tempo.tick_to_frame(BEAT, 48_000);
+                    for t in judge.targets() {
+                        if offbeats || t.frame % beat == 0 {
+                            let dir = judge.position(t, t.frame) - origin;
+                            shots.push(Shot { frame: t.frame, hand, ray: Ray { origin, dir } });
+                        }
+                    }
+                    let mut out = Vec::new();
+                    judge.update(&shots, judge.last_frame() + 48_000, &mut out);
+                    let mut score = ScoreState::new(chart.difficulty, true);
+                    for o in &out {
+                        score.apply(o);
+                    }
+                    assert_eq!(score.perfect, if offbeats { 14 } else { 10 });
+                    assert_eq!(tut.finish(&score, bar as f64), if offbeats { Verdict::Passed } else { Verdict::Retry });
+                }
             }
         }
     }

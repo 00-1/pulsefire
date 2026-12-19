@@ -52,11 +52,16 @@ impl FrontEnd {
         v
     }
 
-    /// Song select on this chart, as a plain whole-song run.
+    /// Song select on this chart, keeping practice settings only in the grade view.
     pub(super) fn open_record(&mut self, song: usize, d: Difficulty, cmds: &mut Vec<Command>) {
         self.song = song;
         self.difficulty = d;
         self.section = 0;
+        if self.record_filter != Modifier::None {
+            self.modifier = self.record_filter;
+            self.no_fail = false;
+            self.speed_pct = 100;
+        }
         self.go(Screen::SongSelect, cmds);
     }
 
@@ -64,8 +69,13 @@ impl FrontEnd {
         let mut l = Layout::new(1.6, 1.0);
         let p = &self.profile;
         let rows = self.record_rows();
-        l.label("RECORDS", -0.76, 0.47, ui::BODY_PX, Align::Left, ui::TEXT);
-        l.label(format!("* {}", p.total_stars()), 0.76, 0.47, ui::SMALL_PX, Align::Right, ui::GOLD);
+        let bit = self.record_filter.medal_bit();
+        let mut earned = 0;
+        if bit != 0 && p.settings.flag(Key::Assist) {
+            l.label("AA", 0.76, 0.47, ui::SMALL_PX, Align::Right, ui::WARN);
+        } else {
+            l.label(format!("* {}", p.total_stars()), 0.76, 0.47, ui::SMALL_PX, Align::Right, ui::GOLD);
+        }
         let cell_x = |i: usize| CELL_X + CELL_PITCH * i as f32;
         for i in 0..4 {
             let half = crate::icon::SIZE as f32 * ui::SMALL_PX / 2.0;
@@ -79,29 +89,45 @@ impl FrontEnd {
             let open = progress::song_unlocked(p, s);
             l.fill(Rect::new(-0.75, y, 0.025, pitch - 0.02), if open { s.accent } else { [0.2, 0.2, 0.25] }, 1.0);
             l.label(s.title.to_uppercase(), TITLE_X, text_y, ui::SMALL_PX, Align::Left, if open { ui::TEXT } else { ui::DIM });
-            let (text, col) = if open {
-                (format!("*{}", p.song_stars(s.id)), ui::GOLD)
-            } else {
-                (format!("@{}", s.unlock_stars.saturating_sub(p.total_stars())), ui::WARN)
-            };
-            l.label(text, 0.76, text_y, ui::SMALL_PX, Align::Right, col);
+            let before = earned;
             for (i, d) in Difficulty::ALL.into_iter().enumerate() {
                 let open = open && progress::difficulty_unlocked(p, s, d);
-                let best = p.record(s.id, d).filter(|r| r.plays > 0);
-                let text = match best {
-                    Some(r) => r.grade.label(),
-                    None if open => "-",
-                    None => "@",
+                let empty = if open { "-" } else { "@" };
+                let (text, gold) = if bit == 0 {
+                    let best = p.record(s.id, d).filter(|r| r.plays > 0);
+                    (best.map_or(empty, |r| r.grade.label()), best.is_some_and(|r| r.full_combo))
+                } else if p.medals(s.id, d) & bit != 0 {
+                    earned += 1;
+                    ("✓", true)
+                } else {
+                    (empty, false)
                 };
-                // A full combo is lit gold.
-                let fc = best.is_some_and(|r| r.full_combo);
-                let look = if fc { ButtonLook::Selected } else { ButtonLook::Normal };
+                let look = if gold { ButtonLook::Selected } else { ButtonLook::Normal };
                 l.button(Act::Record(si, d), Rect::new(cell_x(i), y, CELL_PITCH - 0.01, pitch - 0.008), text, open, look);
-                if let Some(b) = l.buttons.last_mut().filter(|_| fc) {
+                if let Some(b) = l.buttons.last_mut().filter(|_| gold) {
                     b.accent = ui::GOLD;
                 }
             }
+            let (text, col) = if !open {
+                (format!("@{}", s.unlock_stars.saturating_sub(p.total_stars())), ui::WARN)
+            } else if bit == 0 {
+                (format!("*{}", p.song_stars(s.id)), ui::GOLD)
+            } else {
+                let count = earned - before;
+                let max = Difficulty::ALL.len();
+                (format!("{count}/{max}"), if count == max { ui::GOLD } else { ui::DIM })
+            };
+            l.label(text, 0.76, text_y, ui::SMALL_PX, Align::Right, col);
         }
+        if bit == 0 {
+            l.label("RECORDS", -0.76, 0.47, ui::BODY_PX, Align::Left, ui::TEXT);
+        } else {
+            let total = rows.len() * Difficulty::ALL.len();
+            l.label(format!("{earned}/{total}"), -0.76, 0.47, ui::BODY_PX, Align::Left, ui::GOLD);
+        }
+        let (icon, name) = modifier_look(self.record_filter);
+        let look = if bit == 0 { ButtonLook::Normal } else { ButtonLook::Selected };
+        l.chip(Act::RecordFilter, Rect::new(-0.22, 0.44, 0.35, 0.085), icon, name, true, look);
         l.icon_button(Act::Back, Rect::new(-0.62, -0.445, 0.26, 0.08), Icon::Back, "BACK", true, ButtonLook::Normal);
         footer(&mut l, p, self.record_focus, &self.songs);
         l
@@ -183,6 +209,34 @@ fn footer(l: &mut Layout<Act>, p: &Profile, focus: Option<usize>, songs: &[SongI
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn browse_saved_medals_and_start_a_missing_one() {
+        use super::super::tests::{assert_no_collisions, Driver};
+        let mut d = Driver::new();
+        d.fe.profile = Profile::parse("pulsefire-profile 1\nmedal glasswork hard 5\nmedal retired easy 15\n").unwrap();
+        d.fe.no_fail = true;
+        d.fe.speed_pct = 75;
+        d.click(Act::Records);
+        for m in Modifier::MEDALS {
+            d.click(Act::RecordFilter);
+            let l = d.fe.layout();
+            assert_no_collisions(l, "medals");
+            let cell = |i, diff| &l.buttons[l.find(Act::Record(i, diff)).unwrap()];
+            assert!(l.buttons[l.find(Act::RecordFilter).unwrap()].content().icon.is_some());
+            let won = matches!(m, Modifier::Mirror | Modifier::OneLife);
+            assert_eq!(cell(1, Difficulty::Hard).text, if won { "✓" } else { "-" });
+            assert!(l.labels.iter().any(|x| x.text == if won { "1/16" } else { "0/16" }));
+            assert!(!cell(1, Difficulty::Expert).enabled && !cell(3, Difficulty::Easy).enabled);
+        }
+        d.click(Act::RecordFilter);
+        assert_eq!((d.fe.record_filter, d.fe.modifier, d.fe.no_fail, d.fe.speed_pct), (Modifier::None, Modifier::None, true, 75));
+        d.click(Act::RecordFilter);
+        d.click(Act::Record(1, Difficulty::Normal));
+        assert_eq!((d.fe.no_fail, d.fe.speed_pct), (false, 100));
+        d.click(Act::Start);
+        assert_eq!(d.fe.run_modifier(), Modifier::Mirror);
+    }
 
     #[test]
     fn totals_stay_short() {

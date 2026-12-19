@@ -107,6 +107,7 @@ pub enum Act {
     Tour,
     /// Title: open the records grid.
     Records,
+    RecordFilter,
     /// Records: song select on this chart.
     Record(usize, Difficulty),
     /// Title: open the rewards screen.
@@ -299,6 +300,8 @@ pub struct FrontEnd {
     song: usize,
     difficulty: Difficulty,
     no_fail: bool,
+    /// RECORDS only. None shows grades.
+    record_filter: Modifier,
     /// Modifier for the next start.
     modifier: Modifier,
     /// Modifier of the run in progress.
@@ -706,6 +709,7 @@ impl FrontEnd {
             song,
             difficulty: Difficulty::Normal,
             no_fail: false,
+            record_filter: Modifier::None,
             modifier: Modifier::None,
             current_modifier: Modifier::None,
             speed_pct: 100,
@@ -1741,7 +1745,14 @@ impl FrontEnd {
                 self.select_tour(self.tour);
                 self.go(Screen::Tour, cmds);
             }
-            Act::Records => self.go(Screen::Records, cmds),
+            Act::Records => {
+                self.record_filter = Modifier::None;
+                self.go(Screen::Records, cmds);
+            }
+            Act::RecordFilter => {
+                self.record_filter = self.record_filter.next();
+                self.dirty = true;
+            }
             Act::Rewards => {
                 self.settings_dirty = false;
                 self.go(Screen::Rewards, cmds)
@@ -3470,6 +3481,13 @@ mod tests {
         assert_eq!(d.fe.layout(), &totals);
         d.frame(MenuInput { rays: [Some(normal), None], ..Default::default() });
         assert_eq!(d.fe.layout(), &detail);
+        d.click(Act::RecordFilter);
+        d.frame(MenuInput { rays: [None, Some(normal)], ..Default::default() });
+        let medals = d.fe.layout();
+        assert_no_collisions(medals, "medal grid with chart best");
+        assert!(medals.labels.iter().any(|m| m.text == "0/16"));
+        assert!(medals.labels.iter().any(|m| m.text == "123456789"));
+        assert!(medals.labels.iter().any(|m| m.text == d.fe.songs[song].title.to_uppercase() && m.colour == ui::ACCENT));
         assert_eq!(d.fe.screen(), Screen::Records);
     }
 

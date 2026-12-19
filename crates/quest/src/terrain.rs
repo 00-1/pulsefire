@@ -582,6 +582,8 @@ impl Faces {
                     }
                 }
             }
+            // A swing ship's frame; the boat is a mover.
+            12 if swing::ship(theme, k, x) => self.ship_frame([x, y, z]),
             // Striped tents.
             12 => {
                 let w = 4.0 + (2.0 * r(3)).round();
@@ -615,6 +617,8 @@ impl Faces {
     }
 }
 
+mod swing;
+
 /// Meshes that move, after the biomes' pieces.
 const SAILS: u16 = 2 * DROP;
 const WHEEL: u16 = SAILS + 1;
@@ -622,7 +626,8 @@ const MOTH: u16 = SAILS + 2;
 const CAR: u16 = SAILS + 3;
 const LANTERN: u16 = SAILS + 4;
 const FISH: u16 = SAILS + 5;
-const MOVING: u16 = 6;
+const SHIP: u16 = SAILS + 6;
+const MOVING: u16 = 7;
 
 /// A big wheel instead of every so many-th tent, and its hub's height.
 const WHEEL_EVERY: i32 = 7;
@@ -657,6 +662,7 @@ fn moving(mesh: u16) -> Faces {
             f.block([0.0; 3], [0.7, 0.9, 0.7], Mat::Glow);
             f.block([0.0, 0.5, 0.0], [0.8, 0.12, 0.8], Mat::Dark);
         }
+        SHIP => swing::ship_mesh(&mut f),
         _ => {
             f.block([0.0; 3], [0.25, 0.5, 1.1], Mat::Leaf);
             f.block([0.0, 0.0, -0.75], [0.1, 0.6, 0.4], Mat::Glow);
@@ -716,17 +722,17 @@ fn hubs(theme: usize) -> &'static [(usize, [f32; 3], i32)] {
             let mut v = Vec::new();
             for piece in 0..PIECES {
                 for k in count(theme).0..count(theme).0 + count(theme).1 {
+                    let Some(([x, y, z], _)) = spot(theme, piece, k) else { continue };
                     let h = spot_rnd(theme, piece, k, 3);
                     // Heights as in `landmark`.
                     let up = match theme {
                         10 if k % 4 < 2 => 6.0 + 3.0 * h,
                         12 if k % WHEEL_EVERY == 0 => WHEEL_UP,
+                        12 if swing::ship(theme, k, x) => swing::SHIP_UP,
                         8 if k % 5 == 0 => 6.0 + 2.0 * h,
                         _ => continue,
                     };
-                    if let Some(([x, y, z], _)) = spot(theme, piece, k) {
-                        v.push((piece, [x, y + up, z], k));
-                    }
+                    v.push((piece, [x, y + up, z], k));
                 }
             }
             v
@@ -735,7 +741,8 @@ fn hubs(theme: usize) -> &'static [(usize, [f32; 3], i32)] {
 }
 
 /// Everything that moves by itself in view at `beat`. One mesh per biome, so
-/// that they take one draw.
+/// that they take one draw; Tin Carousel has two, its wheels and then its
+/// ships, so two.
 pub fn movers(theme: u8, beat: f64, mut put: impl FnMut(Mover)) {
     let theme = usize::from(theme).min(THEMES - 1);
     let wrap = |x: f64| x.rem_euclid(1.0) as f32;
@@ -747,19 +754,24 @@ pub fn movers(theme: u8, beat: f64, mut put: impl FnMut(Mover)) {
             put(Mover { piece, pos, roll });
         }
     };
-    for l in laid(theme as u8, beat) {
-        for &(_, [x, y, z], k) in hubs(theme).iter().filter(|h| h.0 == usize::from(l.piece) % PIECES) {
-            let (z, r) = (z + l.z, rnd(k, l.piece.into(), 77));
-            match theme {
-                10 => put(SAILS, [x, y, z + 0.42], turn(16.0, r)),
-                12 => put(WHEEL, [x, y, z], turn(48.0, r)),
-                _ => {
-                    for j in 0..2 {
-                        let way = if j == 0 { 1.0 } else { -1.0 };
-                        let (sin, cos) = (way * turn(6.0 + f64::from(j), r + 0.4 * j as f32)).sin_cos();
-                        let bob = 0.35 * turn(2.0, r).sin();
-                        // Two wing beats a beat.
-                        put(MOTH, [x + 1.3 * cos, y + bob + 0.3 * way, z + 1.3 * sin], 0.6 * turn(0.5, r).sin());
+    // Each kind of mover in a pass of its own, so that each is one draw.
+    for pass in 0..1 + usize::from(theme == 12) {
+        for l in laid(theme as u8, beat) {
+            for &(_, [x, y, z], k) in hubs(theme).iter().filter(|h| h.0 == usize::from(l.piece) % PIECES) {
+                let (z, r) = (z + l.z, rnd(k, l.piece.into(), 77));
+                match theme {
+                    10 => put(SAILS, [x, y, z + 0.42], turn(16.0, r)),
+                    12 if (k % WHEEL_EVERY == 0) != (pass == 0) => {}
+                    12 if k % WHEEL_EVERY == 0 => put(WHEEL, [x, y, z], turn(48.0, r)),
+                    12 => put(SHIP, [x, y, z], swing::swing(beat, k)),
+                    _ => {
+                        for j in 0..2 {
+                            let way = if j == 0 { 1.0 } else { -1.0 };
+                            let (sin, cos) = (way * turn(6.0 + f64::from(j), r + 0.4 * j as f32)).sin_cos();
+                            let bob = 0.35 * turn(2.0, r).sin();
+                            // Two wing beats a beat.
+                            put(MOTH, [x + 1.3 * cos, y + bob + 0.3 * way, z + 1.3 * sin], 0.6 * turn(0.5, r).sin());
+                        }
                     }
                 }
             }
@@ -891,7 +903,8 @@ mod tests {
             for i in 0..400 {
                 let beat = f64::from(i) * 0.37;
                 let now = at(beat);
-                assert!(now.len() <= MAX_MOVERS && now.windows(2).all(|w| w[0].piece == w[1].piece), "one mesh, one draw");
+                let draws = 1 + now.windows(2).filter(|w| w[0].piece != w[1].piece).count();
+                assert!(now.len() <= MAX_MOVERS && draws <= 1 + usize::from(theme == 12), "one draw a mesh: {draws}");
                 let next = at(beat + 0.01);
                 for m in &now {
                     let q = p[usize::from(m.piece)];
