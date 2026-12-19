@@ -34,6 +34,8 @@ A thin **progress line** under the life bar fills until the last note. Tutorial,
 
 **Best pace.** On a full-speed run of a whole song with a saved best replay, the points ahead of or behind that best at the same place in the song show right of the score (green +, orange −, gold once the best score is beaten). Both runs count a target only once it can no longer change, so the number never flickers with early or late hits. Results show the final difference. When another player holds the chart's crown (see Players) and the run could take it, their run is raced instead, underlined in their colour.
 
+The raced run also shows in the world (`quest/src/game/rival.rs`). Its hits are faint lines in the crown holder's colour, or pale for the player's own best. They start a fifth of the way out and stop short of the target. An early shot waits for the beat, so it never tells the player when to fire. They are left out when that run had its targets elsewhere (seated, hand bias, MIRROR). Blocks on the front rim of the platform show the lead: to the right ahead, to the left behind, up to six at 8% of the raced score, in the colours of the number. REDUCE MOTION leaves both out.
+
 **Approach.** Targets travel at constant speed along a straight radial line. Approach time (spawn lead) depends on difficulty: Easy 1.80 s, Normal 1.50 s, Hard 1.25 s, Expert 1.05 s. Lead is defined in seconds, not beats, so readability stays constant across BPMs. The player may scale it by ×0.8–1.3 in settings. Scores at non-default speed still count.
 
 **Swoops** (`quest/src/game/swoop.rs`). In drops the targets wheel in from 10° to the side: one bar's from the left, the next bar's from the right. The halves of a twin start closer together and open. A hold's head stays on its tube. All are on their own line after 40% of the approach, at least 0.48 s before their beat. This is drawing only: judging, charts and replays do not change. Mines always come straight. So does everything in FADE (it is played from memory), the tutorial and Reduce Motion. The boss throws its own targets.
@@ -786,7 +788,7 @@ The three danger rows (`quest/src/danger.rs`) only apply to runs that can fail: 
 
 **Feedback never masks the beat:**
 
-* SFX are high-passed at 250 Hz (the kick and bass own the low end), and the SFX bus peaks at least 6 dB below the drum bus.
+* SFX are high-passed at 250 Hz (the kick and bass own the low end), and the SFX bus should peak at least 6 dB below the drum bus. A Perfect peaks 3.7 dB below the quietest drums (Lantern Drift): limited to −6 it stood out less than a Great. The sim fails above −3.5.
 * Small speakers lose the kick's fundamental. An opt-in stage (`audio/src/speaker.rs`) adds its harmonics 2 to 4, does the same for the bass, and trims the music below 80 Hz. Whether it becomes the default on the built-in speakers is decided on the headset (pass F2).
 * Ordinary feedback tails last at most 120 ms or one sixteenth note, whichever is shorter. Mines, combo accents, recovery, failure and the boss entrance keep their own lengths.
 * At most 8 SFX voices play at once. When full, cosmetic voices are dropped (and counted) before hit voices. If all eight are busy with feedback, a dodge or duck warning takes the oldest voice it can use. A new sound cannot replace a warning already playing.

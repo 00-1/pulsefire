@@ -2096,7 +2096,9 @@ impl App {
         let res = match load.rx.try_recv() {
             Ok(r) => r,
             Err(std::sync::mpsc::TryRecvError::Empty) => return,
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => Err(Refused::Retry("worker ended".into())),
+            // The worker always answers unless it panicked, and the same file
+            // would only make it panic again.
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => Err(Refused::Stale("worker panicked".into())),
         };
         let load = self.replay_load.take().expect("load in flight");
         if self.fe.screen() != Screen::Replay {
