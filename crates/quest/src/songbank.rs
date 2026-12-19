@@ -274,8 +274,29 @@ impl SongBank {
                 self.practice.remove(0);
             }
             self.practice.push(Arc::new(p));
-        } else if let Some(s) = self.songs.get_mut(i) {
+        } else if let Some(s @ None) = self.songs.get_mut(i) {
             *s = Some(Arc::new(p));
+        }
+    }
+
+    /// Every song at once, from one copy that all the apps of a test process
+    /// share: preparing them takes seconds and always comes out the same.
+    /// What the worker has in hand is dropped when it arrives.
+    #[cfg(any(test, feature = "desktop"))]
+    pub fn fill(&mut self, rate: u32) {
+        use std::sync::OnceLock;
+        static SHARED: Mutex<Vec<(u32, Arc<[OnceLock<Arc<Prepared>>]>)>> = Mutex::new(Vec::new());
+        self.queue.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        let shared = {
+            let mut all = SHARED.lock().unwrap_or_else(|e| e.into_inner());
+            let at = all.iter().position(|s| s.0 == rate).unwrap_or_else(|| {
+                all.push((rate, self.songs.iter().map(|_| OnceLock::new()).collect()));
+                all.len() - 1
+            });
+            all[at].1.clone()
+        };
+        for (i, (own, shared)) in self.songs.iter_mut().zip(shared.iter()).enumerate() {
+            own.get_or_insert_with(|| shared.get_or_init(|| Arc::new(Prepared::build(spec_at(i), rate))).clone());
         }
     }
 
@@ -387,6 +408,22 @@ mod tests {
         assert_eq!(p.end_frame, p.tempo.tick_to_frame(pulsefire_game::tutorial::practice_bars() * pulsefire_game::tutorial::BAR + pulsefire_game::tutorial::BAR, 48_000));
         bank.poll();
         assert_eq!(bank.ready(), CATALOGUE.len() + 1);
+    }
+
+    /// Most app tests play the shared songs, so they must be the worker's.
+    #[test]
+    fn shared_songs_are_the_ones_the_worker_prepares() {
+        let mut worker = SongBank::spawn(48_000, 0, false);
+        let [mut a, mut b] = [0, 5].map(|first| SongBank::manual(first, false).0);
+        a.fill(48_000);
+        b.fill(48_000);
+        assert!(a.queued().is_empty());
+        for i in 0..=PRACTICE {
+            let (w, s) = (worker.wait(i), a.get(i).unwrap());
+            assert!(Arc::ptr_eq(&s, &b.get(i).unwrap()));
+            assert_eq!((w.spec.id, w.hashes, w.end_frame, w.calm), (s.spec.id, s.hashes, s.end_frame, s.calm));
+            assert_eq!(w.events, s.events);
+        }
     }
 
     #[test]
