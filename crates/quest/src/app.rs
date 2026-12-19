@@ -12,6 +12,7 @@
 
 mod clicks;
 pub use clicks::EarlyClicks;
+mod haptic_sync;
 mod metronome;
 use metronome::{COUNT_IN_BEATS, CountIn, with_metronome};
 #[cfg(test)]
@@ -659,6 +660,8 @@ pub struct App {
     last_run: Option<LastRun>,
     /// WatchBest waiting for its file (dropped to cancel).
     replay_load: Option<ReplayLoad>,
+    /// A pulse on every calibration click, to time the motors.
+    pub haptic_sync: haptic_sync::HapticSync,
     /// The best run's pace for the run in progress, on its way from a worker.
     pace_load: Option<std::sync::mpsc::Receiver<Option<(PaceLine, Option<usize>)>>>,
     preview: Option<(u32, Arc<Prepared>)>,
@@ -731,6 +734,7 @@ impl App {
             endless_carry: None,
             recentre_waits: false,
             last_run: None,
+            haptic_sync: Default::default(),
             pace_load: None,
             replay_load: None,
             preview: None,
@@ -1233,6 +1237,10 @@ impl App {
                         self.cues.push(Cue::Haptic { hand: s.hand, amplitude: 0.3, ms: 10 });
                     }
                 }
+            }
+            if let (Some(a), true, true) = (anc, tapping, self.haptic_sync.on) {
+                let clicks = self.fe.calibration_stimuli();
+                self.haptic_sync.frame(&clicks, self.cal_gen.unwrap_or(0), &a, input.now_ns, input.frame_ns, &mut self.cues);
             }
             // Settle the last window only after delivering any delayed tap.
             self.fe.calibration_frame(now, display, &mut self.cmds);

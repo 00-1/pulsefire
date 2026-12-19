@@ -86,6 +86,24 @@ fn one_hand_col(col: f32) -> f32 {
     mid + ((col - mid) * ONE_HAND_WIDTH).round()
 }
 
+/// `n` in the lanes 1 HAND plays it in, all else as it was.
+pub fn one_hand_lanes(n: &Note) -> Note {
+    let mut n = *n;
+    n.col = one_hand_col(f32::from(n.col)) as u8;
+    match &mut n.shape {
+        Shape::Tap | Shape::Armour { .. } | Shape::Guard { .. } => {}
+        Shape::Split { dir, .. } => dir.0 *= ONE_HAND_WIDTH,
+        Shape::Twin { col2, .. } => *col2 = one_hand_col(f32::from(*col2)) as u8,
+        Shape::Hold { path, len, .. } => {
+            for p in &mut path[..usize::from(*len)] {
+                p.0 = one_hand_col(p.0);
+            }
+        }
+        Shape::Burst { dir, .. } => dir.0 *= ONE_HAND_WIDTH,
+    }
+    n
+}
+
 /// Where the hand is after a note's last part.
 fn end_cell(n: &Note) -> (f32, f32) {
     match n.shape {
@@ -122,23 +140,7 @@ impl Chart {
     pub fn one_handed(&self, hand: Hand) -> Chart {
         let kind = if hand == Hand::Left { NoteKind::Left } else { NoteKind::Right };
         let (quickest, speed) = one_hand_limits(self.difficulty);
-        let narrow = |n: &Note| {
-            let mut n = *n;
-            n.col = one_hand_col(f32::from(n.col)) as u8;
-            match &mut n.shape {
-                Shape::Tap | Shape::Armour { .. } | Shape::Guard { .. } => {}
-                Shape::Split { dir, .. } => dir.0 *= ONE_HAND_WIDTH,
-                Shape::Twin { col2, .. } => *col2 = one_hand_col(f32::from(*col2)) as u8,
-                Shape::Hold { path, len, .. } => {
-                    for p in &mut path[..usize::from(*len)] {
-                        p.0 = one_hand_col(p.0);
-                    }
-                }
-                Shape::Burst { dir, .. } => dir.0 *= ONE_HAND_WIDTH,
-            }
-            n
-        };
-        let (mines, mut shots): (Vec<Note>, Vec<Note>) = self.notes.iter().map(narrow).partition(|n| n.kind == NoteKind::Mine);
+        let (mines, mut shots): (Vec<Note>, Vec<Note>) = self.notes.iter().map(one_hand_lanes).partition(|n| n.kind == NoteKind::Mine);
         for n in &mut shots {
             n.kind = kind;
             match n.shape {

@@ -1608,6 +1608,12 @@ impl Play {
                 (Judgement::Good, _) | (_, None) => colour,
                 (_, Some(k)) => kind_colour(k, &self.view.hands),
             };
+            // The last mite of a burst breaking scatters the swarm it closed.
+            if let Some(tg) = target.filter(|g| pip && g.form == Form::Plain) {
+                if self.scatter_swarm(&tg, p, [body, colour], burst, variant, t) {
+                    return;
+                }
+            }
             let radius = self.judge.radius * if pip { 0.8 } else { 1.0 };
             let made_of = target.map(|g| {
                 let s = self.species(&g);
@@ -1658,6 +1664,33 @@ impl Play {
         let size = self.judge.radius * targets[i].radius_scale;
         let chain = debris::Chain { from, to, size, along: self.away(hit), colour: ANY_COLOUR, seed: variant.wrapping_mul(31) ^ 11 };
         debris::snap(&mut self.particles, MAX_PARTICLES, &chain, t);
+    }
+
+    /// When `tg` is the last mite of a burst, its swarm scatters on the line
+    /// the burst ran, fliers in `body` with glints of the grade's colour.
+    /// False for any other pip.
+    fn scatter_swarm(&mut self, tg: &Target, pos: [f32; 3], [body, glint]: [[f32; 3]; 2], force: f32, variant: u32, t: f64) -> bool {
+        let Role::Pip(k) = tg.role else { return false };
+        let targets = self.judge.targets();
+        let part = |sub: u8| targets.iter().find(|g| g.id == tg.id && g.sub == sub);
+        if k == u8::MAX || part(k + 1).is_some() {
+            return false;
+        }
+        let Some(before) = part(k - 1) else { return false };
+        // Lock point to lock point: the line the burst was running.
+        let (from, to) = (a(self.judge.position(before, before.frame)), a(self.judge.position(tg, tg.frame)));
+        let swarm = debris::Swarm {
+            pos,
+            run: math::normalize([to[0] - from[0], to[1] - from[1], to[2] - from[2]]),
+            along: self.away(pos),
+            size: self.judge.radius * tg.radius_scale,
+            body,
+            glint,
+            fliers: debris::fliers(force),
+            seed: variant.wrapping_mul(31) ^ 17,
+        };
+        debris::scatter(&mut self.particles, MAX_PARTICLES, &swarm, t);
+        true
     }
 
     /// The mine shot in `o` goes off: its thorns, shell and a red flash.
@@ -4140,6 +4173,64 @@ mod tests {
                 }
             }
             assert!(thrown.iter().filter(|c| c.color[..3] == rim[..]).count() >= 12, "the thorns break up");
+        }
+    }
+
+    #[test]
+    fn the_last_mite_of_a_burst_scatters_its_swarm_on_the_runs_line() {
+        let src = "pulsefire-chart 1\nsong t\nseed 0x1\ndifficulty hard\nppq 480\ntempo 0 120.0\nburst 960 1 any c2 n=2 step=240 dir=+1,0\n";
+        let chart = Chart::parse(src).unwrap();
+        for calm in [false, true] {
+            let mut p = Play::new(&chart, RATE, [0.0, 1.6, 0.0]);
+            p.view.reduce_motion = calm;
+            let lock = |p: &Play, i: usize| {
+                let tg = p.judge.targets()[i];
+                a(p.judge.position(&tg, tg.frame))
+            };
+            let (from, to) = (lock(&p, 1), lock(&p, 2));
+            let run = math::normalize([to[0] - from[0], to[1] - from[1], to[2] - from[2]]);
+            // Each shot's own pieces: older ones are pruned as they go.
+            let mut thrown = Vec::new();
+            for i in 0..3 {
+                let frame = p.judge.targets()[i].frame;
+                let t = frame as f64 / RATE as f64;
+                p.particles.clear();
+                let mut cues = Vec::new();
+                p.shoot(frame, Hand::Left, aim_at(&p, i, frame), t, &mut cues);
+                p.update(frame + 1, t, &mut cues);
+                thrown.push((p.particles.clone(), t));
+            }
+            if calm {
+                assert!(thrown.iter().all(|(v, _)| v.is_empty()));
+                continue;
+            }
+            // How far each piece goes on along the run in its first 0.12 s.
+            let onward = |v: &[Voxel], t: f64| -> Vec<f32> {
+                v.iter()
+                    .map(|x| {
+                        let (mut s0, mut s1) = (Scene::default(), Scene::default());
+                        x.draw(t + 0.02, &mut s0);
+                        x.draw(t + 0.14, &mut s1);
+                        let (x0, x1) = (s0.lists[MeshId::Cube as usize][0].pos, s1.lists[MeshId::Cube as usize][0].pos);
+                        (0..3).map(|i| (x1[i] - x0[i]) * run[i]).sum()
+                    })
+                    .collect()
+            };
+            // The first mite breaks as any hit does, to both sides.
+            let (first, t1) = &thrown[1];
+            assert!(onward(first, *t1).iter().any(|&d| d < 0.0), "a plain pip breaks both ways");
+            // A Perfect last mite frees the whole swarm, every flier on with the run.
+            let (last, t2) = &thrown[2];
+            assert_eq!(last.len(), debris::SWARM_VOXELS);
+            for (k, d) in onward(last, *t2).into_iter().enumerate() {
+                assert!(d > 0.0, "flier voxel {k} goes on with the run: {d}");
+            }
+            let mut drawn = Scene::default();
+            last.iter().for_each(|x| x.draw(*t2, &mut drawn));
+            for c in &drawn.lists[MeshId::Cube as usize] {
+                let gap = (0..3).map(|k| (c.pos[k] - to[k]).powi(2)).sum::<f32>().sqrt();
+                assert!(gap < p.judge.radius, "starts at the mite: {gap}");
+            }
         }
     }
 
