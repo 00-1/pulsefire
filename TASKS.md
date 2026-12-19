@@ -87,6 +87,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] After the owner has heard the builds (pass F1; XS, any worker): set the roll (`ROLL_VEL` in `audio/src/song.rs`) and the pads' opening (`PAD_OPENS` in `audio/src/synth.rs`) by ear. Moth Parade's builds and Night Courier's last one still dip 0.7 to 1 dB in their last bar, where the band steps back.
 
 ## From cloud agents
+- [ ] Review owner: R2 in TASKS "From cloud agents" can be closed once this lands. The other open item there, `quest` R3, is still open. ([report](docs/cloud/obstacles-20261219-1832.md))
 - [ ] Owner or Astra 2, once the `screenshot.rs` claims close: add `"undertow" => &[(48, "wreck-left"), (52, "wreck-near")]` to the bank shots in `quest/src/bin/screenshot.rs`. ([report](docs/cloud/structures-20261219-1822.md))
 - [ ] Owner on headset (Night Courier): do the pale cones and hydrants by the field pull the eye from targets? If they do, lower `STREET_SHARE` or the `Cone` and `Hydrant` weights in `kit` (`terrain/detail.rs`). ([report](docs/cloud/biomes-20261219-1812.md))
 - [ ] **R2 (do first, determinism):** `core/src/obstacle.rs:109` uses `geom::length` instead of `hypot`. Precompute the slug bearings in `obstacle/slug.rs:116-124` and `obstacle.rs:134` as consts. Extend the `geom.rs` guard test with `f32::`, `f64::`, `libm::` and `spherical(`, and add `song/hats.rs`, `obstacle.rs` and `obstacle/slug.rs` to its files. Add a known-answer test for `length`. ([report](docs/reviews/cloud-20261219-1815.md)) ([report](docs/reviews/cloud-20261219-1815.md))
