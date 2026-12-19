@@ -140,14 +140,17 @@ jobs:
           fi
           echo "PULSEFIRE_KEYSTORE=$KS" >> "$GITHUB_ENV"
       - name: Assemble APK
+        timeout-minutes: 15
         env:
           PULSEFIRE_VERSION_CODE: ${{ github.run_number }}
         run: |
-          for i in 1 2 3; do
+          # Back off on Maven rate limits. Let the last failure propagate.
+          for delay in 30 60; do
             gradle -p android --no-daemon assembleDebug && exit 0
-            echo "Gradle attempt $i failed; retrying"; sleep $((i * 30))
+            echo "::warning::Gradle failed, retrying in ${delay}s"
+            sleep "$delay"
           done
-          exit 1
+          gradle -p android --no-daemon assembleDebug
       - name: Inspect APK
         run: |
           APK=android/app/build/outputs/apk/debug/app-debug.apk

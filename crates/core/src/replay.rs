@@ -268,8 +268,14 @@ impl<'a> Reader<'a> {
     fn i32(&mut self) -> Result<i32, ReplayError> {
         Ok(i32::from_le_bytes(self.arr()?))
     }
-    fn i64(&mut self) -> Result<i64, ReplayError> {
-        Ok(i64::from_le_bytes(self.arr()?))
+    // Leave room for signed differences between samples and for the
+    // judge's grace window at a pause. Negative count-in frames are valid.
+    fn frame(&mut self, error: ReplayError) -> Result<i64, ReplayError> {
+        let frame = i64::from_le_bytes(self.arr()?);
+        if frame.unsigned_abs() > i64::MAX as u64 / 4 {
+            return Err(error);
+        }
+        Ok(frame)
     }
     fn f32(&mut self) -> Result<f32, ReplayError> {
         Ok(f32::from_le_bytes(self.arr()?))
@@ -412,7 +418,7 @@ impl Replay {
         }
         let mut inputs = Vec::with_capacity(n);
         for i in 0..n {
-            let frame = r.i64()?;
+            let frame = r.frame(ReplayError::BadRecord(i))?;
             let hand = match r.u8()? {
                 0 => Hand::Left,
                 1 => Hand::Right,
@@ -437,7 +443,7 @@ impl Replay {
             }
             poses.reserve_exact(m);
             for i in 0..m {
-                let frame = r.i64()?;
+                let frame = r.frame(ReplayError::BadPose(i))?;
                 let mut slots = [None; 3];
                 for h in &mut slots[..n_slots] {
                     let valid = r.u8()?;
@@ -553,6 +559,20 @@ mod tests {
         let mut other = c.clone();
         other.notes.pop();
         assert_eq!(r.play_back(&other).unwrap_err(), ReplayError::ChartMismatch);
+    }
+
+    #[test]
+    fn reject_overflowing_timestamps_before_playback() {
+        for frame in [i64::MIN, i64::MAX] {
+            let mut r = Replay::new(&chart(), 48_000, &Arena::default(), false);
+            r.record_pause(-480);
+            r.record_pause(frame);
+            assert_eq!(Replay::from_bytes(&r.to_bytes()).unwrap_err(), ReplayError::BadRecord(1));
+
+            r.inputs.pop();
+            r.record_pose(frame, [None; 2], None, 1);
+            assert_eq!(Replay::from_bytes(&r.to_bytes()).unwrap_err(), ReplayError::BadPose(0));
+        }
     }
 
     #[test]

@@ -126,9 +126,17 @@ pub struct Air {
     pub amount: f32,
 }
 
+#[cfg(test)]
+thread_local! {
+    static WRAPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// `x` wrapped into 0..1, computed in f64 so a long song does not jitter.
 fn wrap(x: f64) -> f32 {
-    x.rem_euclid(1.0) as f32
+    #[cfg(test)]
+    WRAPS.set(WRAPS.get() + 1);
+    // Unit period: avoid a general floating-point remainder per axis.
+    (x - x.floor()) as f32
 }
 
 /// Grown from nothing at both ends of a 0..1 path, so nothing pops.
@@ -155,13 +163,19 @@ pub fn air(scene: &mut Scene, theme: u8, beat: f64, a: &Air) {
         // Each keeps to its side of the lane the player looks along.
         let side = if k % 2 == 0 { -1.0 } else { 1.0 };
         let wide = AIR_X - AIR_CLEAR - d.sway;
-        let across = wrap(f64::from(r(4)) + beat * f64::from(side * d.wind / wide));
-        let phase = wrap(beat / 8.0 + f64::from(r(5))) * std::f32::consts::TAU;
-        let x = side * (AIR_CLEAR + d.sway * (1.0 + phase.sin()) + across * wide);
+        // hash01 already gives a unit coordinate on a still axis.
+        let across = if d.wind == 0.0 { r(4) } else {
+            wrap(f64::from(r(4)) + beat * f64::from(side * d.wind / wide))
+        };
         let size = d.size * (0.6 + 0.8 * r(6)) * ends(along) * ends(up) * ends(across);
         if size < 0.002 {
             continue;
         }
+        let sway = if d.sway == 0.0 { 0.0 } else {
+            let phase = wrap(beat / 8.0 + f64::from(r(5))) * std::f32::consts::TAU;
+            d.sway * (1.0 + phase.sin())
+        };
+        let x = side * (AIR_CLEAR + sway + across * wide);
         let p = [x, AIR_LOW + up * AIR_Y, AIR_FAR + along * (AIR_NEAR - AIR_FAR)];
         let c = tint.map(|v| v * level * (0.6 + 0.6 * r(7)));
         pixel(scene, p, [size, size * d.tall], c);
@@ -245,6 +259,29 @@ mod tests {
         let mut s = Scene::default();
         air(&mut s, theme, beat, &Air { base: [0.2, 0.3, 0.65], accent: [1.0, 0.35, 0.6], pulse: 1.0, level: 1.0, amount });
         s
+    }
+
+    #[test]
+    fn air_wrap_budget() {
+        for theme in 0..THEMES {
+            WRAPS.set(0);
+            let s = air_at(theme, 911.3, 1.0);
+            assert!(!pixels(&s).is_empty());
+            // Rain needs only depth and height. Other themes can also
+            // have wind and sway. Four wisps each wrap three phases.
+            let limit = if theme == 11 { 336 } else { 672 };
+            assert!(WRAPS.get() <= limit + 12, "theme {theme}: {} wraps", WRAPS.get());
+        }
+    }
+
+    #[test]
+    fn unit_wrap_matches_remainder() {
+        for n in [-4096., -1., 0., 1., 4096.] {
+            for delta in [-1e-10, 0., 1e-10, 0.37] {
+                let x = n + delta;
+                assert_eq!(wrap(x), x.rem_euclid(1.0) as f32);
+            }
+        }
     }
 
     #[test]

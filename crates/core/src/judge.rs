@@ -62,7 +62,9 @@ pub const PIP_RADIUS_SCALE_EASY: f32 = 0.9;
 ///   it ahead of targets it only reaches through the assisted volume (before,
 ///   timing alone ranked them, so a late shot dead on one note could take an
 ///   adjacent note 1/16 later). Without assist outcomes equal rules 2.
-pub const RULES: u16 = 3;
+/// * 4: repeated audio timestamp spikes no longer reset live shot timing.
+///   Recorded shot frames still judge as in rules 3.
+pub const RULES: u16 = 4;
 /// Newest rules a v1-v4 replay (no rules field) can have been recorded
 /// under: those formats predate rules 3.
 pub const RULES_LEGACY_MAX: u16 = 2;
