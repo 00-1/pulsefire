@@ -156,9 +156,16 @@ impl FrontEnd {
     }
 
     fn endless_stage(&mut self, cmds: &mut Vec<Command>) {
-        let Some((stage, n)) = self.endless.as_ref().map(|r| (r.stage(), r.cleared)) else { return };
+        let Some(run) = &self.endless else { return };
+        let stage = run.stage();
+        let n = run.cleared;
+        // Shuffle changes a song's slot each lap. Start each song on a
+        // seeded drop and advance once per visit, regardless of its slot.
+        let lap = n as usize / run.pool.len();
+        let start = mix(run.seed ^ stage.song as u64);
         let drops: Vec<u8> = self.drops(stage.song).collect();
-        let Some(&section) = drops.get(n as usize % drops.len().max(1)) else { return };
+        let first = (start % drops.len() as u64) as usize;
+        let section = drops[(first + lap) % drops.len()];
         self.song = stage.song;
         self.section = 0;
         self.start(stage.song, stage.difficulty, false, 100, Some(section), cmds);

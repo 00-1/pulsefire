@@ -171,3 +171,104 @@ fn the_ramp_lets_a_steady_player_reach_expert_and_then_ends() {
         assert!(sum(&loose) < sum(&steady), "a looser player ends sooner");
     });
 }
+
+
+#[test]
+fn seated_left_only_endless_rotates_drops_until_one_miss_ends_it() {
+    use pulsefire::harness::RATE;
+    use pulsefire_core::{chart::Hand, modifier::Modifier, score::ScoreState};
+    use pulsefire_game::profile::{ENDLESS_ONE_HAND_KEY, SHELL_ENDLESS};
+    use pulsefire_game::{progress, Key};
+
+    let mut p = Profile::default();
+    p.settings.set(Key::Seated, 1);
+    p.settings.set(Key::DominantHand, 0);
+    let mut d = Driver::new(p);
+    d.seat_player(true);
+    d.host.saved_profile = Some(String::new());
+    d.idle(10);
+    d.press(Act::Tour);
+    d.press(Act::PrevTour);
+    d.press(Act::Diff(Difficulty::Hard));
+    d.press(Act::OneHandRuns);
+    d.press(Act::StartTour);
+
+    // Identify the drop from the chart actually loaded, independently of
+    // the menu's shuffle. Each visit must advance that song's own cycle.
+    let mut previous = vec![None; d.app.fe.songs.len()];
+    let mut expected = ScoreState::new(Difficulty::Hard, false);
+    let mut paused = false;
+    for n in 0..=13 {
+        let run = d.app.fe.endless_run().unwrap();
+        assert_eq!(run.cleared, n);
+        let i = d.app.fe.selected_song();
+        let id = d.app.fe.songs[i].id;
+        let tempo = pulsefire_audio::song::find(id).unwrap().tempo_map();
+        let drops: Vec<_> = d.app.fe.sections(i).into_iter().filter(|s| s.label.starts_with("DROP")).collect();
+        let play = d.app.running().unwrap().0;
+        let first = play.judge.targets()[0].frame;
+        let index = drops.iter().position(|s| (tempo.tick_to_frame(s.start_tick(), RATE)..tempo.tick_to_frame(s.end_tick(), RATE)).contains(&first)).unwrap();
+        if let Some(last) = previous[i].replace(index) {
+            assert_eq!(index, (last + 1) % drops.len(), "{id} after {n} drops");
+        }
+        let sc = &play.score;
+        assert_eq!(play.modifier(), Modifier::OneHand);
+        assert_eq!(sc.difficulty, if n < 3 { Difficulty::Hard } else { Difficulty::Expert });
+        let cap = [100, 100, 100, 100, 100, 100, 88, 76, 64, 52, 40, 28, 16, 10][n as usize] as f32;
+        assert_eq!((sc.health_cap, sc.health), (cap, expected.health.min(cap)));
+        assert_eq!((sc.score, sc.combo, sc.multiplier()), (expected.score, expected.combo, expected.multiplier()));
+        if n > 0 {
+            assert!(sc.perfect_run());
+            let profile = Profile::parse(d.host.saved_profile.as_deref().unwrap()).unwrap();
+            assert_eq!(progress::shell_unlocked(&profile, SHELL_ENDLESS), n >= 10);
+            assert_eq!(run.new_shell, n >= 10);
+            let best = profile.tour_best(ENDLESS_ONE_HAND_KEY, Difficulty::Hard).unwrap();
+            assert_eq!((best.cleared, best.score), (n, expected.score));
+            assert_eq!(profile.career.hits, u64::from(expected.perfect));
+        }
+        if n == 13 {
+            break;
+        }
+        expected = sc.clone();
+        for outcome in play.judge.perfect_outcomes() {
+            expected.apply(&outcome);
+        }
+        // Bank a partial drop while the cap is shrinking. Resuming the
+        // beam must neither break combo nor count its head twice.
+        if !paused && cap < 100.0 && !play.judge.holds().is_empty() {
+            let hold = &play.judge.holds()[0];
+            let mid = (hold.start + hold.release_ok) / 2;
+            d.bot_until(S * 90, |d| d.app.running().unwrap().2 >= mid);
+            let play = d.app.running().unwrap().0;
+            assert!(play.judge.active_hold(Hand::Left).is_some());
+            let points = play.score.score;
+            d.app.pause(&mut d.host);
+            d.held = [false; 2];
+            d.idle(S);
+            assert_eq!(d.screen(), Screen::Paused);
+            let saved = Profile::parse(d.host.saved_profile.as_deref().unwrap()).unwrap();
+            let best = saved.tour_best(ENDLESS_ONE_HAND_KEY, Difficulty::Hard).unwrap();
+            assert_eq!((best.cleared, best.score), (n, points));
+            d.press(Act::Resume);
+            paused = true;
+        }
+        d.bot_until(S * 90, |d| d.screen() != Screen::Playing || d.app.fe.endless_run().unwrap().cleared > n);
+        assert_eq!(d.screen(), Screen::Playing);
+    }
+    assert!(paused);
+    // At the floor, stop shooting and inspect the fatal frame before
+    // the fail sweep hands control back to the TOUR page.
+    for _ in 0..S * 10 {
+        if d.app.running().unwrap().0.score.failed {
+            break;
+        }
+        d.idle(1);
+    }
+    let sc = &d.app.running().unwrap().0.score;
+    assert_eq!((sc.failed, sc.miss, sc.health), (true, 1, 0.0));
+    d.idle(S * 3);
+    assert_eq!(d.screen(), Screen::Tour);
+    let run = d.app.fe.endless_run().unwrap();
+    assert!(run.over && run.one_hand && run.new_shell);
+    assert_eq!(run.cleared, 13);
+}
