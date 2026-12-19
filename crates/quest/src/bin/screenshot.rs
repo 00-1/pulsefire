@@ -927,6 +927,32 @@ fn enemy_gallery(cam: &mut Camera, out: &Path) {
         cam.capture(&scene, &out.join(format!("kinds-{name}.png")));
     }
 
+    // The same stray, 40 ms after the right controller fired. Only the
+    // visible guard should ring. The next note stays in view in both.
+    let guard = pulsefire_core::Chart::parse(
+        "pulsefire-chart 1\nsong t\nseed 1\ndifficulty hard\ntempo 0 120\n\
+         guard 960 1 R d2 shield=R\ntap 1920 2 L c3\n",
+    ).expect("shield comparison");
+    for (modifier, name) in [(Modifier::None, "strike"), (Modifier::Fade, "fade")] {
+        let mut play = Play::new(&guard, RATE, HEAD);
+        play.view = standard;
+        play.set_modifier(modifier);
+        let tg = play.judge.targets()[0];
+        let c = play.judge.position(&tg, tg.frame);
+        let pos = hand_origin(Hand::Right);
+        let rot = math::quat_look([c.x + 1.15 * play.judge.radius * tg.radius_scale - pos[0], c.y - pos[1], c.z - pos[2]]);
+        let right = HandPose { pos, rot, valid: true };
+        let mut cues = Vec::new();
+        play.shoot(tg.frame, Hand::Right, right, 1.0, &mut cues);
+        play.update(tg.frame, 1.0, &mut cues);
+        assert_eq!(play.score.stray, 1);
+        let frame = tg.frame + i64::from(RATE) * 40 / 1000;
+        let mut scene = Scene::default();
+        play.build_scene(frame, 1.04, 2.08, &[aim(&play, 1, frame, Hand::Left), right], &mut scene);
+        assert_eq!(scene.lists[pulsefire::mesh::MeshId::Shock as usize].len(), usize::from(modifier == Modifier::None));
+        cam.capture(&scene, &out.join(format!("shield-{name}.png")));
+    }
+
     // The boss in the middle of its fight and just after its end.
     for (id, name, ms) in [
         ("moth-parade", "fight", -4000), ("night-courier", "fight", -4000), ("ember-relay", "fight", -6000),

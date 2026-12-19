@@ -433,6 +433,8 @@ pub struct Daily {
     pub day: u32,
     pub song: String,
     pub modifier: Modifier,
+    /// Preserve a newer build's pick without offering it as an ordinary clear.
+    pub unknown_modifier: Option<u8>,
     pub done: bool,
     /// Days completed in a row (`day` included once `done`).
     pub streak: u32,
@@ -769,7 +771,7 @@ impl Profile {
             let _ = writeln!(s, "tour {} {} {} {} {}", t.songs, t.difficulty.name(), t.cleared, t.score, u8::from(t.assist));
         }
         if let Some(d) = &self.daily {
-            let _ = writeln!(s, "daily {} {} {} {} {} {}", d.day, d.song, d.modifier.medal_bit(), u8::from(d.done), d.streak, d.best);
+            let _ = writeln!(s, "daily {} {} {} {} {} {}", d.day, d.song, d.unknown_modifier.unwrap_or_else(|| d.modifier.medal_bit()), u8::from(d.done), d.streak, d.best);
         }
         for id in &self.drawn {
             let _ = writeln!(s, "drawn {id}");
@@ -925,10 +927,12 @@ impl Profile {
                     let streak: u32 = streak.parse().map_err(|_| err())?;
                     let best = rest.first().map_or(Ok(streak), |b| b.parse()).map_err(|_| err())?;
                     let bit: u8 = modifier.parse().map_err(|_| err())?;
+                    let known = Modifier::ALL.into_iter().find(|m| m.medal_bit() == bit);
                     p.daily = Some(Daily {
                         day: day.parse().map_err(|_| err())?,
                         song: (*song).to_string(),
-                        modifier: Modifier::ALL.into_iter().find(|m| m.medal_bit() == bit).unwrap_or_default(),
+                        modifier: known.unwrap_or_default(),
+                        unknown_modifier: known.is_none().then_some(bit),
                         done: *done == "1",
                         streak,
                         best: streak.max(best),
@@ -1033,12 +1037,14 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         std::fs::create_dir_all(dir)?;
     }
     let tmp = path.with_extension("tmp");
-    {
-        let mut f = std::fs::File::create(&tmp)?;
-        f.write_all(bytes)?;
-        f.sync_all()?;
-    }
-    std::fs::rename(&tmp, path)
+    let mut f = std::fs::File::create(&tmp)?;
+    let written = f.write_all(bytes).and_then(|()| f.sync_all());
+    drop(f);
+    written.and_then(|()| std::fs::rename(&tmp, path)).inspect_err(|_| {
+        // A partial replay can take the last free blocks needed by a
+        // profile save. Only unlink after create succeeded.
+        let _ = std::fs::remove_file(&tmp);
+    })
 }
 
 /// File name of the best-run replay for a chart, relative to the data dir.
@@ -1157,7 +1163,7 @@ mod tests {
     fn daily_round_trips() {
         let mut p = Profile::default();
         for modifier in Modifier::ALL {
-            p.daily = Some(Daily { day: 20_805, song: "glasswork".into(), modifier, done: modifier == Modifier::Fade, streak: 7, best: 9 });
+            p.daily = Some(Daily { day: 20_805, song: "glasswork".into(), modifier, unknown_modifier: None, done: modifier == Modifier::Fade, streak: 7, best: 9 });
             assert_eq!(Profile::parse(&p.to_text()).unwrap(), p);
         }
         // Written before the best streak was stored.
@@ -1292,6 +1298,17 @@ mod tests {
         for line in ["set music_pct loud", "set hit_sounds off", "offsets wired auto 0"] {
             assert_eq!(Profile::parse(&format!("pulsefire-profile 1\n{line}")), Err(ProfileError::Syntax { line: 2 }));
         }
+    }
+
+    #[test]
+    fn failed_commit_releases_staging_space() {
+        let path = std::env::temp_dir().join(format!("pulsefire-rename-{}", std::process::id()));
+        std::fs::create_dir_all(&path).unwrap();
+        // A directory blocks the final rename after a successful sync.
+        assert!(write_atomic(&path, b"replay").is_err());
+        assert!(path.is_dir());
+        assert!(!path.with_extension("tmp").exists());
+        std::fs::remove_dir(path).unwrap();
     }
 
     #[test]

@@ -15,19 +15,25 @@ float bayer(vec2 cell) {
     return bayer2(floor(a * 0.5)) * 0.25 + bayer2(a) + 0.03125;
 }
 
-// Thresholds on a surface at `p`, whose dots are one unit apart close by and
-// double in size as often as needed to stay `px` pixels wide.
-float surface_dots(vec2 p, float px) {
-    float lod = max(log2(max(length(dFdx(p)), length(dFdy(p))) * px), 0.0);
-    float size = exp2(floor(lod));
-    return mix(bayer(p / size), bayer(p / (size * 2.0)), fract(lod));
+// About a third of a degree at the centre of a sky face.
+const float DOTS_PER_RADIAN = 170.0;
+
+// One dot spans d/170 metres face-on, or d*d/(170 h) along a receding
+// surface, where h is the perpendicular distance to its plane. Both eyes
+// use the same footprint, even when a fragment covers several pixels.
+float surface_dots(vec2 metres, float dist2, float inv_h) {
+    const float CELLS_PER_M = 16.0;
+    float cells = dist2 * inv_h * (CELLS_PER_M / DOTS_PER_RADIAN);
+    float lod = log2(max(cells, 1.0));
+    vec2 p = metres * (CELLS_PER_M * exp2(-floor(lod)));
+    return mix(bayer(p), bayer(p * 0.5), fract(lod));
 }
 
-// Thresholds on the sky, dots a third of a degree wide.
+// Thresholds on the sky.
 float sky_dots(vec3 d) {
     vec3 a = abs(d);
     vec2 p = a.z >= max(a.x, a.y) ? d.xy / a.z : a.x >= a.y ? d.zy / a.x : d.xz / a.y;
-    return bayer(p * 170.0 + 512.0);
+    return bayer(p * DOTS_PER_RADIAN + 512.0);
 }
 
 // Few levels of light, the hue kept, with a band of plain colour between the

@@ -18,7 +18,7 @@ const TO_KILL: f32 = 0.6;
 /// long if it lives.
 const RISE_SECS: f32 = 1.8;
 /// Level of its growl on the way up (`Sfx::BossRise`).
-pub const RISE_GAIN: f32 = 0.6;
+const RISE_GAIN: f32 = 0.6;
 const PLATES: u32 = 8;
 /// A target leaves the boss and is on its own line after this much of its
 /// approach, long before it can be hit.
@@ -38,8 +38,6 @@ pub struct Boss {
     /// Display-clock seconds it was killed, or got away.
     pub killed: Option<f64>,
     escaped: Option<f64>,
-    /// Its growl has played: once a run, also after a pause rewinds.
-    announced: bool,
 }
 
 /// What a decided target did to the boss.
@@ -54,14 +52,14 @@ impl Boss {
     /// For the `targets` (no mines) judged in frames `from..to`; None if there
     /// are too few to make a fight.
     pub fn new(from: i64, to: i64, targets: u32) -> Option<Boss> {
-        (targets >= 6).then(|| Boss { from, to, left: targets, need: (targets as f32 * TO_KILL).ceil() as u32, hits: 0, flash: -1.0, killed: None, escaped: None, announced: false })
+        (targets >= 6).then(|| Boss { from, to, left: targets, need: (targets as f32 * TO_KILL).ceil() as u32, hits: 0, flash: -1.0, killed: None, escaped: None })
     }
 
-    /// True once, when it starts to rise by song frame `now`. A run that
-    /// begins or resumes inside the fight has missed it.
-    pub fn announce(&mut self, now: i64, rate: u32) -> bool {
-        let rising = (self.from - (RISE_SECS * rate as f32) as i64..self.from).contains(&now);
-        rising && !std::mem::replace(&mut self.announced, true)
+    /// Song frame where the rise begins, independent of the display and
+    /// trigger offsets. The mixer can start the voice between XR frames.
+    pub fn entrance(&self, rate: u32) -> pulsefire_audio::mixer::FrameEvent {
+        let frame = self.from - (RISE_SECS * rate as f32).round() as i64;
+        pulsefire_audio::mixer::FrameEvent::boss_rise(frame, RISE_GAIN)
     }
 
     /// The target due at `due` was hit or missed at display time `t`.
@@ -186,15 +184,15 @@ mod tests {
     }
 
     #[test]
-    fn it_growls_once_as_it_rises_and_is_quiet_again_for_its_first_target() {
-        let from = 10 * i64::from(RATE);
-        let mut b = Boss::new(from, from + 1000, 10).unwrap();
-        let lead = (RISE_SECS * RATE as f32) as i64;
-        let at: Vec<i64> = (0..from + 500).step_by(533).filter(|&f| b.announce(f, RATE)).collect();
-        assert!(matches!(at[..], [f] if (from - lead..from - lead + 533).contains(&f)), "{at:?}");
-        assert!(!b.announce(from - lead + 1, RATE), "not again after a rewind");
-        assert!(!Boss::new(from, from + 1000, 10).unwrap().announce(from + 1, RATE), "too late");
-        assert!(pulsefire_audio::synth::Sfx::BossRise.length_secs() < RISE_SECS);
+    fn the_growl_leaves_a_tenth_of_a_second_before_the_fight() {
+        use pulsefire_audio::synth::{Patch, Sfx};
+        for rate in [44_100, RATE] {
+            let b = Boss::new(0, 1000, 10).unwrap();
+            let cue = b.entrance(rate);
+            assert_eq!(cue.patch, Patch::Sfx(Sfx::BossRise));
+            let len = (Sfx::BossRise.length_secs() * rate as f32).round() as i64;
+            assert_eq!(b.from - cue.frame - len, i64::from(rate / 10));
+        }
     }
 
     #[test]

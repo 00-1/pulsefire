@@ -174,6 +174,9 @@ pub struct SimHost {
 }
 
 impl Host for SimHost {
+    fn next_entrance(&self) -> Option<pulsefire_audio::mixer::BossEntrance> {
+        Some(self.deck.mixer.controls().next_entrance())
+    }
     fn day(&self) -> u32 {
         20_805
     }

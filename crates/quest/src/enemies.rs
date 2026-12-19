@@ -404,19 +404,23 @@ pub fn plates(scene: &mut Scene, st: &Stance, left: u8) {
     }
 }
 
+/// Local centres and full extents in shell radii. The steel plate comes
+/// first, then its two rims and central stud. Deflections use these boxes.
+pub(crate) const SHIELD_BLOCKS: [([f32; 3], [f32; 3]); 4] = [
+    ([0.0; 3], [0.9, 2.0, 0.22]),
+    ([0.0, -0.9, 0.06], [1.0, 0.2, 0.26]),
+    ([0.0, 0.9, 0.06], [1.0, 0.2, 0.26]),
+    ([0.0, 0.0, 0.14], [0.3, 0.3, 0.1]),
+];
+
 /// A shield at `at`: taller than its owner, rimmed in the trim.
 pub fn shield(scene: &mut Scene, st: &Stance, at: [f32; 3]) {
-    let s = st.size;
-    let front = |x: f32, y: f32, z: f32| {
-        let o = math::quat_rotate(st.face, [x * s, y * s, z * s]);
-        [at[0] + o[0], at[1] + o[1], at[2] + o[2]]
-    };
-    let mut slab = |x: f32, y: f32, z: f32, size: [f32; 3], c: [f32; 3], glow: f32| scene.push(MeshId::Cube, front(x, y, z), size.map(|v| v * s), st.face, [c[0], c[1], c[2], glow]);
-    slab(0.0, 0.0, 0.0, [0.9, 2.0, 0.22], STEEL, 0.55);
-    for y in [-0.9, 0.9] {
-        slab(0.0, y, 0.06, [1.0, 0.2, 0.26], st.trim, 0.7);
+    for (i, (offset, size)) in SHIELD_BLOCKS.into_iter().enumerate() {
+        let o = math::quat_rotate(st.face, offset.map(|v| v * st.size));
+        let pos = [at[0] + o[0], at[1] + o[1], at[2] + o[2]];
+        let (c, glow) = if i == 0 { (STEEL, 0.55) } else { (st.trim, 0.7) };
+        scene.push(MeshId::Cube, pos, size.map(|v| v * st.size), st.face, [c[0], c[1], c[2], glow]);
     }
-    slab(0.0, 0.0, 0.14, [0.3, 0.3, 0.1], st.trim, 0.7);
 }
 
 /// Where a voxel of a body sits, as a share of its size, and what it is.

@@ -9,6 +9,7 @@ layout(location = 3) flat in vec3 v_body;
 layout(location = 4) flat in vec3 v_lit;
 layout(location = 5) flat in vec4 v_sky;
 layout(location = 6) flat in vec4 v_beat;
+layout(location = 7) flat in float v_inv_h;
 layout(location = 0) out vec4 o_col;
 
 float hash(vec3 c) {
@@ -40,11 +41,11 @@ float grain(int cover) {
 }
 
 void main() {
-    float dist = length(v_dir);
+    float dist2 = dot(v_dir, v_dir);
+    float dist = sqrt(dist2);
     vec3 dir = v_dir / dist;
     int cover = int(v_sky.w + 0.5);
-    // Dots a sixteenth of a metre apart, never under 2.5 pixels.
-    float dots = surface_dots(v_tex.xy * 16.0 + 4096.0, 2.5);
+    float dots = surface_dots(v_tex.xy, dist2, v_inv_h);
     float clear = exp(-dist * 0.022);
 
     // Light in fifths, dithered: the grain, darker towards the foot of a wall.

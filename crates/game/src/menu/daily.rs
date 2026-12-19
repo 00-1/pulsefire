@@ -75,7 +75,7 @@ impl FrontEnd {
         // A flight west keeps the newer day. Replace an unavailable song
         // without letting the same date count twice or losing yesterday's clear.
         let same = old.filter(|d| matches!(d.day.checked_sub(day), Some(0 | 1)));
-        if same.is_some_and(|d| self.songs.iter().any(|s| s.id == d.song && eligible(s))) {
+        if same.is_some_and(|d| d.unknown_modifier.is_some() || self.songs.iter().any(|s| s.id == d.song && eligible(s))) {
             return;
         }
         let day = same.map_or(day, |d| d.day);
@@ -113,13 +113,16 @@ impl FrontEnd {
         let yesterday = old.filter(|d| d.done && d.day != 0 && d.day == day - 1);
         let streak = same.or(yesterday).map_or(0, |d| d.streak);
         let best = old.map_or(0, |d| d.best);
-        self.profile.daily = Some(Daily { day, song: open[i].id.to_string(), modifier, done, streak, best });
+        // A fresh pick retires the previous row even if a later clock
+        // rollback happens to draw the same song and modifier again.
+        self.profile.tails.retain(|key, _| !key.starts_with("daily "));
+        self.profile.daily = Some(Daily { day, song: open[i].id.to_string(), modifier, unknown_modifier: None, done, streak, best });
         self.dirty = true;
     }
 
     // Keep the saved streak intact while the host cannot date a clear.
     fn active_daily(&self) -> Option<&Daily> {
-        self.profile.daily.as_ref().filter(|_| self.host_day != Some(0))
+        self.profile.daily.as_ref().filter(|d| self.host_day != Some(0) && d.unknown_modifier.is_none())
     }
 
     /// Open song select on the day's song with its modifier chosen.
@@ -236,6 +239,49 @@ mod tests {
                 last.clone_from(&pick.song);
             }
         }
+    }
+
+    #[test]
+    fn retired_daily_fields_do_not_return_after_clock_rollback() {
+        let mut d = Driver::new();
+        d.fe.set_day(100);
+        let text = d.fe.profile.to_text().lines().find(|l| l.starts_with("daily ")).unwrap().to_owned();
+        d.fe.profile = Profile::parse(&format!("pulsefire-profile 1\n{text} old_goal")).unwrap();
+        d.fe.set_day(102);
+        assert_eq!(Profile::parse(&d.fe.profile.to_text()).unwrap(), d.fe.profile);
+        d.fe.set_day(100);
+        assert!(d.fe.profile.to_text().lines().any(|l| l == text));
+        assert!(!d.fe.profile.to_text().contains("old_goal"));
+    }
+
+    #[test]
+    fn future_daily_cannot_be_completed_by_a_plain_clear() {
+        let mut d = Driver::new();
+        let row = format!("daily 20000 {} 16 0 6 6 future", d.fe.songs[1].id);
+        d.fe.profile = Profile::parse(&format!("pulsefire-profile 1\n{row}")).unwrap();
+        d.fe.set_day(20000);
+        d.frame(MenuInput::default());
+        let plain = crate::progress::tests::run(1, Difficulty::Easy, Grade::B, 900, false);
+        assert_eq!(d.fe.daily_song_finished(&plain), None);
+        assert!(d.fe.layout().find(Act::Daily).is_none());
+        d.fe.open_daily(&mut Vec::new());
+        assert_eq!(d.fe.screen(), Screen::Title);
+        assert!(d.fe.profile.to_text().lines().any(|l| l == row));
+    }
+
+    #[test]
+    fn future_daily_survives_a_missing_song_and_carries_yesterdays_streak() {
+        let mut d = Driver::new();
+        let row = "daily 20000 missing 16 1 6 9 future";
+        d.fe.profile = Profile::parse(&format!("pulsefire-profile 1\n{row}")).unwrap();
+        for day in [0, 19999, 20000] {
+            d.fe.set_day(day);
+            assert!(d.fe.profile.to_text().lines().any(|l| l == row));
+        }
+        d.fe.set_day(20001);
+        let pick = d.fe.active_daily().unwrap();
+        assert_eq!((pick.day, pick.done, pick.streak, pick.best), (20001, false, 6, 9));
+        assert!(!d.fe.profile.to_text().contains("future"));
     }
 
     #[test]

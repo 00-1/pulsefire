@@ -97,6 +97,17 @@ fn archive(order: &SaveOrder, ticket: u64, path: &Path) -> std::io::Result<bool>
     })
 }
 
+// Android may kill the process without running Drop. Only reclaim our
+// own staging names, before any save worker can be using them. Even a
+// complete temp file may belong to a best superseded by a slot clear.
+fn staged_replay(name: &str) -> bool {
+    use pulsefire_core::chart::Difficulty;
+    let Some(stem) = name.strip_suffix(".tmp") else { return false };
+    pulsefire_audio::song::CATALOGUE.iter().any(|song| {
+        Difficulty::ALL.into_iter().any(|d| Path::new(&profile::replay_file(song.id, d)).file_stem() == Some(stem.as_ref()))
+    })
+}
+
 impl Slots {
     pub fn open(dir: PathBuf) -> (Slots, Loaded) {
         let mut writable = [true; PLAYERS];
@@ -113,10 +124,15 @@ impl Slots {
         let last = std::fs::read_to_string(dir.join(PLAYER_FILE)).ok().and_then(|s| s.trim().parse::<usize>().ok());
         let player = last.filter(|n| (1..=PLAYERS).contains(n)).map_or(0, |n| n - 1);
         let mut replays = Vec::new();
-        for sub in (0..PLAYERS).map(|n| player_file(n, "replays")) {
+        for (n, &allowed) in writable.iter().enumerate() {
+            let sub = player_file(n, "replays");
             for e in std::fs::read_dir(dir.join(&sub)).into_iter().flatten().flatten() {
-                if let Some(f) = e.file_name().to_str().filter(|f| f.ends_with(".pfr")) {
+                let file = e.file_name();
+                let Some(f) = file.to_str() else { continue };
+                if f.ends_with(".pfr") {
                     replays.push(format!("{sub}/{f}"));
+                } else if allowed && staged_replay(f) && e.file_type().is_ok_and(|t| t.is_file()) {
+                    let _ = std::fs::remove_file(e.path());
                 }
             }
         }
@@ -280,6 +296,27 @@ fn read_replay(path: &std::path::Path) -> std::io::Result<Vec<u8>> {
 mod tests {
     use super::*;
     use pulsefire_game::Key;
+
+    #[test]
+    fn restart_reclaims_interrupted_bests_only_in_writable_slots() {
+        let dir = std::env::temp_dir().join(format!("pulsefire-interrupted-{}", std::process::id()));
+        let name = "p2/replays/glasswork-easy.pfr";
+        profile::write_atomic(&dir.join(name), b"best").unwrap();
+        profile::write_atomic(&dir.join("p4/profile.txt"), b"pulsefire-profile 99\n").unwrap();
+        let keep = ["p2/replays/other-easy.tmp", "p4/replays/glasswork-easy.tmp"];
+        let discard = ["p2/replays/glasswork-easy.tmp", "replays/first-light-hard.tmp"];
+        for file in keep.into_iter().chain(discard) {
+            let path = dir.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"partial").unwrap();
+        }
+        let (slots, loaded) = Slots::open(dir.clone());
+        assert_eq!(loaded.replays, [name]);
+        assert_eq!(slots.replay_reader(name)().unwrap(), b"best");
+        assert!(keep.iter().all(|f| dir.join(f).exists()));
+        assert!(discard.iter().all(|f| !dir.join(f).exists()));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn oversized_rival_file_is_unavailable_until_replaced() {

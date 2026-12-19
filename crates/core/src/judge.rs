@@ -95,7 +95,11 @@ pub const PIP_RADIUS_SCALE_EASY: f32 = 0.9;
 ///   head samples. Shots and holds keep their original audio times.
 /// * 19: settle a deferred dodge at Ready if a previous input already
 ///   crossed its deadline, before taking any more backdated edges.
-pub const RULES: u16 = 19;
+/// * 20: guard live shot timing against presentation position regressions.
+///   Recorded song frames still judge as in rules 19.
+/// * 21: corroborate brief presentation gaps with advancing callbacks.
+///   Recorded song frames still judge as in rules 20.
+pub const RULES: u16 = 21;
 pub(crate) const DODGE_SYNC_RULES: u16 = 18;
 /// Newest rules a v1-v4 replay (no rules field) can have been recorded
 /// under: those formats predate rules 3.

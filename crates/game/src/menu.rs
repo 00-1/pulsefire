@@ -2043,7 +2043,7 @@ impl FrontEnd {
         if let Some(d) = prog.score_diff.filter(|&d| d != 0) {
             // Smaller beside a seven-digit score.
             let px = if r.score < 1_000_000 { ui::SMALL_PX } else { 0.0055 };
-            l.label(format!("{d:+}"), 0.76, 0.40, px, Align::Right, if d > 0 { ui::GOLD } else { ui::DIM });
+            l.label(records::difference(d), 0.76, 0.40, px, Align::Right, if d > 0 { ui::GOLD } else { ui::DIM });
         }
         let [pf, gr, gd, ms, mh, st] = r.counts;
         // One column per judgement: short heading, count under it.
@@ -3398,6 +3398,22 @@ mod tests {
                 assert!(b.0 > -l.w / 2.0 && b.2 < l.w / 2.0, "{}", l.labels[0].text);
             }
         }
+    }
+
+    #[test]
+    fn oversized_saved_totals_fit_records_and_results() {
+        let mut d = Driver::new();
+        d.fe.profile = Profile::parse(concat!(
+            "pulsefire-profile 1\n",
+            "career 18446744073709551615 4294967295 18446744073709551615\n",
+            "best glasswork normal 1 18446744073709551615 9000 A 0 0 1 2\n",
+        )).unwrap();
+        d.click(Act::Records);
+        assert_no_collisions(d.fe.layout(), "lifetime totals");
+        d.fe.song_finished(run(1, Difficulty::Normal, Grade::A, 8_888_888, false), &mut Vec::new());
+        let l = d.fe.results_layout();
+        assert_no_collisions(&l, "saved difference");
+        assert!(l.labels.iter().any(|x| x.text == "-18E18"));
     }
 
     #[test]

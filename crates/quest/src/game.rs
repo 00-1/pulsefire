@@ -380,6 +380,16 @@ struct Kick {
     t0: f64,
 }
 
+/// The shell as seen at a song frame. Shield feedback uses the same
+/// position and size as the renderer, even when the hit volume differs.
+struct TargetView {
+    pos: [f32; 3],
+    size: f32,
+    to_hit: f32,
+    near: f32,
+    vis: f32,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum FxKind {
     /// A missed target crumbles into grey voxels that sink 0.3 m over 200 ms.
@@ -589,6 +599,8 @@ pub struct Play {
     /// The raced run is another player's: their colour.
     rival: Option<[f32; 3]>,
     pub(crate) milestone_key: u32,
+    /// The same before the last drop's key change.
+    milestone_key_home: u32,
     pub(crate) listener: Listener,
     /// The song's hit pitches; None (calibration, tests) plays them untuned.
     hit_notes: Option<Arc<HitNotes>>,
@@ -659,6 +671,7 @@ impl Play {
             pace: None,
             rival: None,
             milestone_key: SfxCmd::milestone_key(&chart.song),
+            milestone_key_home: SfxCmd::milestone_key(&chart.song),
             listener: Listener::new(a(arena.head), QUAT_ID),
             hit_notes: None,
             demo_fired: 0,
@@ -717,6 +730,10 @@ impl Play {
         let hers = self.judge.targets().iter().filter(|g| g.kind != NoteKind::Mine && (from..to).contains(&g.frame));
         let n = hers.filter(|g| !matches!(g.role, Role::TwinHalf { .. }) || g.sub == 0).count();
         self.boss = Boss::new(from, to, n as u32);
+    }
+
+    pub(crate) fn boss_entrance(&self) -> Option<pulsefire_audio::mixer::FrameEvent> {
+        self.boss.map(|b| b.entrance(self.rate))
     }
 
     /// The boss takes a blow: voxels fly off it, and all of it at the end.
@@ -967,8 +984,8 @@ impl Play {
 
     /// Settle another buffered poll, retaining earlier outcomes for this display frame.
     pub fn continue_update(&mut self, now: i64, t: f64, cues: &mut Vec<Cue>) {
-        if self.fail_t.is_none() && self.boss.as_mut().is_some_and(|b| b.announce(now, self.rate)) {
-            cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::BossRise, pan: 0.0, gain: boss::RISE_GAIN, variant: 0 }));
+        if let Some(notes) = &self.hit_notes {
+            self.milestone_key = notes.key_at(self.milestone_key_home, now);
         }
         let start = self.outcomes.len();
         // Record each batch in the order the judge takes it, after a Sync
@@ -980,7 +997,11 @@ impl Play {
         }
         self.replay.record(&self.pending);
         self.judge.update_inputs(&self.pending, now, &mut self.outcomes);
-        self.pending.clear();
+        // Judge::resolve emits one note, half or pip with a hand for
+        // every press, in batch order. Keep the rays until feedback has
+        // consumed them, even for two presses on the same song frame.
+        let mut batch = std::mem::take(&mut self.pending);
+        let mut presses = batch.iter().filter(|e| e.kind == InputKind::Press);
         let before_mult = self.score.multiplier();
         let mut milestone = None;
         for i in start..self.outcomes.len() {
@@ -1021,9 +1042,20 @@ impl Play {
                     cues.push(Cue::Haptic { hand, amplitude: 0.6, ms: 45 });
                 }
             }
+            if o.hand.is_some() && matches!(o.part, Part::Note | Part::TwinHalf | Part::Pip(_)) {
+                let press = presses.next().expect("one press per shot outcome");
+                debug_assert_eq!((press.frame, Some(press.hand)), (o.frame, o.hand));
+                if o.judgement == Judgement::Stray {
+                    self.stray_feedback(press, t, cues);
+                    continue;
+                }
+            }
             self.feedback(&o, t, cues);
             self.boss_feels(&o, t, cues);
         }
+        debug_assert!(presses.next().is_none());
+        batch.clear();
+        self.pending = batch;
         if self.finale.is_none() && self.progress_end.is_some() && !self.score.failed && self.judge.finished() {
             self.finale = Some(Finale::new(Finish::of(&self.score), t));
         }
@@ -1163,8 +1195,12 @@ impl Play {
     /// Visual offset of target `i`'s shell at display time `t` (sum of its
     /// spring kicks, capped at `KICK_CAP_M`). Drawing only: never judged.
     pub fn shell_offset(&self, i: usize, t: f64) -> [f32; 3] {
+        Self::kick_offset(&self.kicks, i, t)
+    }
+
+    fn kick_offset(kicks: &[Kick], i: usize, t: f64) -> [f32; 3] {
         let mut o = [0.0f32; 3];
-        for k in self.kicks.iter().filter(|k| k.target == i) {
+        for k in kicks.iter().filter(|k| k.target == i) {
             let x = KICK_M * spring_release((t - k.t0) as f32);
             o = [o[0] + k.dir[0] * x, o[1] + k.dir[1] * x, o[2] + k.dir[2] * x];
         }
@@ -1196,21 +1232,6 @@ impl Play {
                 cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::HoldTick, pan, gain: 0.5, variant: tuned }));
                 if let Some(h) = o.hand {
                     cues.push(Cue::Haptic { hand: h as usize, amplitude: 0.35, ms: 8 });
-                }
-                return;
-            }
-            // A shot that hit nothing: a dull clink and a weaker buzz than a
-            // hit. On a shield it also sparks and buzzes harder (`deflect`).
-            (_, Judgement::Stray) => {
-                let pan = match o.hand {
-                    Some(Hand::Left) => -0.5,
-                    Some(Hand::Right) => 0.5,
-                    None => pan,
-                };
-                cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Stray, pan, gain: 0.5, variant }));
-                let (amplitude, ms) = self.clang(o, t);
-                if let Some(h) = o.hand {
-                    cues.push(Cue::Haptic { hand: h as usize, amplitude, ms });
                 }
                 return;
             }
@@ -1452,6 +1473,30 @@ impl Play {
         math::quat_mul(face, math::quat_axis_angle([0.0, 1.0, 0.0], std::f32::consts::PI))
     }
 
+    /// A boss throws its targets. Twin tethers also follow this path.
+    fn seen_at(&self, tg: &Target, frame: i64) -> [f32; 3] {
+        let p = a(self.judge.position(tg, frame));
+        let near = 1.0 - (tg.arrive - frame) as f32 / self.judge.lead_frames(tg) as f32;
+        self.boss.as_ref().map_or(p, |b| b.thrown(tg.frame, near.clamp(0.0, 1.0), p))
+    }
+
+    fn target_view(&self, tg: &Target, frame: i64, live: f32, kick: impl FnOnce() -> [f32; 3]) -> Option<TargetView> {
+        let rate = self.rate as f32;
+        let to_hit = (tg.frame - frame) as f32 / rate;
+        let near = (1.0 - to_hit / (self.judge.approach_frames() as f32 / rate)).clamp(0.0, 1.0);
+        // FADE shrinks the shell, ring and glow together. Mines stay visible.
+        let vis = if self.modifier == Modifier::Fade && tg.kind != NoteKind::Mine { fade_visibility(near) } else { 1.0 };
+        if live <= 0.0 || vis <= 0.01 {
+            return None;
+        }
+        let size = self.judge.radius * tg.radius_scale * (live * vis);
+        let mut pos = self.seen_at(tg, frame);
+        if !self.view.reduce_motion {
+            pos = a(v(pos) + v(kick()));
+        }
+        Some(TargetView { pos, size, to_hit, near, vis })
+    }
+
     /// Fill `scene` for song frame `frame` (at the predicted display time),
     /// display-clock seconds `t`, musical `beat` (for pulses) and hand poses.
     pub fn build_scene(&self, frame: i64, t: f64, beat: f64, hands: &[HandPose; 2], scene: &mut Scene) {
@@ -1490,24 +1535,15 @@ impl Play {
         // Freeze decorative rotation and wobble only. Approach and tracking use the song frame.
         let spin_time = if calm { 0.0 } else { t };
         // Targets, back to front is unnecessary (opaque + depth test).
-        let rate = self.rate as f32;
-        let r = self.judge.radius;
         let live = self.live_scale(t);
         let head = a(self.judge.arena.head);
         if let Some(b) = &self.boss {
             b.scene(frame, self.rate, t, beat, &self.view, live, scene);
         }
-        let approach = self.judge.approach_frames() as f32 / rate;
         // Both eyes share the lattice. Use the viewer's current position,
         // including in WATCH, while the obstacle stays on its original path.
         let in_view = self.pending_obstacles().first().is_some_and(|o| o.distance(frame, self.rate) <= pulsefire_core::obstacle::VIEW_M);
         scene.sightlines.begin(viewer, in_view);
-        // As drawn: a boss's targets come out of it.
-        let seen_at = |g: &Target| {
-            let p = a(self.judge.position(g, frame));
-            let near = 1.0 - (g.arrive - frame) as f32 / self.judge.lead_frames(g) as f32;
-            self.boss.as_ref().map_or(p, |b| b.thrown(g.frame, near.clamp(0.0, 1.0), p))
-        };
         for i in self.judge.visible_range(frame) {
             if live <= 0.0 {
                 break;
@@ -1521,18 +1557,9 @@ impl Play {
             if matches!(tg.form, Form::Armour { .. }) && self.before(i).is_some() || matches!(tg.form, Form::Shard { .. }) && self.splitter_whole(i, frame) {
                 continue;
             }
-            let p = seen_at(&tg);
-            // Reduce motion: no shell wobble (the judged position is the same either way).
-            let k = if calm { [0.0; 3] } else { self.shell_offset(i, t) };
-            let p = [p[0] + k[0], p[1] + k[1], p[2] + k[2]];
-            let to_hit = (tg.frame - frame) as f32 / rate; // seconds until hit time
-            let near = (1.0 - to_hit / approach).clamp(0.0, 1.0);
-            // FADE: the shell, its ring and its glow shrink away before the
-            // beat. Mines stay: what must not be shot is never hidden.
-            let vis = if self.modifier == Modifier::Fade && tg.kind != NoteKind::Mine { fade_visibility(near) } else { 1.0 };
-            if vis <= 0.01 {
+            let Some(TargetView { pos: p, size, to_hit, near, vis }) = self.target_view(&tg, frame, live, || self.shell_offset(i, t)) else {
                 continue;
-            }
+            };
             let live = live * vis;
             let mut c = scale3(kind_colour(tg.kind, &self.view.hands), self.view.brightness);
             if let Some(d) = self.demo_shot.filter(|d| d.target == i && t >= d.t0 && t - d.t0 < DEMO_SHOT_SECS) {
@@ -1542,14 +1569,13 @@ impl Play {
                 }
             }
             let glow_k = core_glow(to_hit) * live;
-            let size = r * tg.radius_scale * live;
             // Protect the aim point, including a guard's exposed spot or
             // a mine's centre. The closing ring can span several lanes.
             scene.sightlines.protect(p, size * 0.6);
             // Twin: a faint bar joins the two halves.
             if let Role::TwinHalf { partner } = tg.role {
                 if partner > i && self.judge.state(partner) == TargetState::Pending {
-                    let q = seen_at(&self.judge.targets()[partner]);
+                    let q = self.seen_at(&self.judge.targets()[partner], frame);
                     tether(scene, p, q, size, if calm { 0.0 } else { beat }, (0.35 + 0.5 * near) * vis);
                 }
             }
@@ -1589,13 +1615,13 @@ impl Play {
                         Form::Guard { side } => {
                             // The weak spot glows on the judged point; its owner
                             // leans out from behind the shield.
-                            let side = if side == Hand::Left { -1.0 } else { 1.0 };
+                            let sign = if side == Hand::Left { -1.0 } else { 1.0 };
                             let at = |x: f32, z: f32| {
                                 let o = math::quat_rotate(st.face, [x * size, 0.0, z * size]);
                                 [p[0] + o[0], p[1] + o[1], p[2] + o[2]]
                             };
-                            enemies::draw(scene, s, &Stance { pos: at(side * GUARD_BODY, -0.5), ..st });
-                            enemies::shield(scene, &st, at(side * GUARD_SHIELD, deflect::SHIELD_Z));
+                            enemies::draw(scene, s, &Stance { pos: at(sign * GUARD_BODY, -0.5), ..st });
+                            enemies::shield(scene, &st, deflect::centre(p, st.face, size, side));
                             let spot = math::quat_mul(st.face, math::quat_axis_angle([0.0, 0.0, 1.0], std::f32::consts::FRAC_PI_4));
                             scene.push(MeshId::Cube, at(0.0, 0.3), [size * 0.62, size * 0.62, size * 0.3], spot, [c[0], c[1], c[2], (glow_k + 0.25).min(1.0)]);
                         }
@@ -4033,6 +4059,20 @@ mod tests {
         // Aim out of the tube (heading for a break): no anticipated flash.
         h.out_since = Some(next - 100);
         assert!(hold_beam_bright(&h, next, RATE) < 0.75);
+    }
+
+    #[test]
+    fn chimes_climb_with_the_last_drops_key_and_come_back_on_a_rewind() {
+        let song = pulsefire_audio::song::Song::generate(pulsefire_audio::song::find("static-bloom").unwrap());
+        let mut p = Play::new(&song.chart(Difficulty::Easy), 48_000, [0.0, 1.6, 0.0]);
+        p.tune(&Arc::new(song.hit_notes(48_000)));
+        let drop = song.tempo.tick_to_frame(song.last_drop_tick().unwrap(), 48_000);
+        let home = SfxCmd::milestone_key("static-bloom");
+        let mut cues = Vec::new();
+        for (frame, key) in [(0, home), (drop - 1, home), (drop, home + 2), (drop - 1, home)] {
+            p.continue_update(frame, 0.0, &mut cues);
+            assert_eq!(p.milestone_key, key, "frame {frame}");
+        }
     }
 
     #[test]

@@ -335,7 +335,9 @@ pub fn passed(stage: Stage, s: &ScoreState) -> bool {
         // without letting a player skip any of those skills entirely.
         Stage::Tough => hits >= 12,
         Stage::Mines => s.mine_hit == 0 && ratio(hits, judged),
-        Stage::Dodge => s.obstacles_hit == 0 && s.obstacles_passed > 0 && ratio(hits, judged),
+        // Allow one missed shot on both the five-shot run and the
+        // three-shot movement drill. Always require all three crossings.
+        Stage::Dodge => s.obstacles_hit == 0 && s.obstacles_passed == 3 && hits >= 2 && s.miss <= 1,
         _ => ratio(hits, judged),
     }
 }
@@ -360,6 +362,7 @@ pub struct Tutorial {
     stage: usize,
     tries: u8,
     hold_drill: HoldDrill,
+    isolate_dodges: bool,
     /// Result of each finished stage (true = passed).
     pub results: Vec<bool>,
     flash: Option<(Verdict, f64)>,
@@ -378,6 +381,7 @@ impl Tutorial {
             stage: 0,
             tries: 0,
             hold_drill: HoldDrill::Intro,
+            isolate_dodges: false,
             results: Vec::new(),
             flash: None,
         }
@@ -431,6 +435,19 @@ impl Tutorial {
                     Shape::Armour { .. } => (note.col, note.row) = (3, 3.0),
                     Shape::Split { dir, .. } => dir.0 = -1.0,
                     _ => {}
+                }
+            }
+        }
+        if self.stage() == Stage::Dodge && self.tries > 0 {
+            // Keep the opening pulse and the return shot after the last
+            // crossing. After a collision, leave the whole sequence free
+            // for movement. Otherwise practise returning to the same aim
+            // point between crossings without chasing it across the grid.
+            if self.isolate_dodges {
+                chart.notes.retain(|n| n.col == 3);
+            } else {
+                for note in &mut chart.notes {
+                    note.col = 3;
                 }
             }
         }
@@ -489,6 +506,9 @@ impl Tutorial {
         if v == Verdict::Retry {
             if stage == Stage::Holds {
                 self.hold_drill = if score.ticks_held == 0 { HoldDrill::Sustain } else { HoldDrill::Turn };
+            }
+            if stage == Stage::Dodge {
+                self.isolate_dodges = score.obstacles_passed < 3;
             }
             self.tries += 1;
         } else {
@@ -1009,6 +1029,8 @@ mod tests {
         let mut s = perfect_score(&t.chart(4));
         s.obstacles_passed = 3;
         assert!(passed(Stage::Dodge, &s));
+        s.obstacles_passed = 2;
+        assert!(!passed(Stage::Dodge, &s));
         (s.obstacles_passed, s.obstacles_hit) = (2, 1);
         assert!(!passed(Stage::Dodge, &s));
         // OBSTACLES off: no such lesson, and the tutorial still ends.
@@ -1020,6 +1042,87 @@ mod tests {
         }
         assert_eq!(seen.len(), STAGES.len() - 1);
         assert!(!seen.contains(&Stage::Dodge) && seen.last() == Some(&Stage::Mix));
+    }
+
+    #[test]
+    fn dodge_retries_follow_the_last_failure() {
+        use pulsefire_core::{
+            geom::Ray,
+            judge::{Input, Shot},
+        };
+
+        for seated in [false, true] {
+            for mode in [None, Some(Hand::Left), Some(Hand::Right)] {
+                let mut tut = Tutorial::new(true);
+                if let Some(h) = mode {
+                    tut = tut.one_handed(h);
+                }
+                tut.stage = tut.stages.iter().position(|&s| s == Stage::Dodge).unwrap();
+                let play = |t: &Tutorial, bar, collide: bool, misses: usize| {
+                    let chart = t.chart(bar);
+                    chart.validate().unwrap();
+                    let arena = Arena {
+                        seated,
+                        ..Arena::default()
+                    };
+                    let mut judge = Judge::new(&chart, 48_000, arena);
+                    judge.set_obstacles(t.obstacles(bar, 48_000, seated));
+                    let mut inputs = Vec::new();
+                    for (i, o) in judge.obstacles().list().iter().enumerate() {
+                        let at = if collide && i == 2 {
+                            arena.head
+                        } else {
+                            arena.head + o.way_out()
+                        };
+                        inputs.push(Input::head(o.frame, at));
+                    }
+                    for (i, target) in judge.targets().iter().enumerate().skip(misses) {
+                        let hand =
+                            mode.unwrap_or(if i % 2 == 0 { Hand::Left } else { Hand::Right });
+                        let origin = arena.head
+                            + v3(if hand == Hand::Left { -0.2 } else { 0.2 }, -0.3, -0.3);
+                        let dir = judge.position(target, target.frame) - origin;
+                        inputs.push(
+                            Shot {
+                                frame: target.frame,
+                                hand,
+                                ray: Ray { origin, dir },
+                            }
+                            .into(),
+                        );
+                    }
+                    let mut out = Vec::new();
+                    judge.update_inputs(&inputs, judge.last_frame() + 48_000, &mut out);
+                    let mut score = ScoreState::new(chart.difficulty, true);
+                    for o in &out {
+                        score.apply(o);
+                    }
+                    assert_eq!(score.miss as usize, misses);
+                    assert_eq!(score.obstacles_hit, u32::from(collide));
+                    score
+                };
+
+                let collision = play(&tut, 32, true, 0);
+                assert_eq!(tut.finish(&collision, 0.0), Verdict::Retry);
+                let beats = |bar, t: &Tutorial| {
+                    t.chart(bar)
+                        .notes
+                        .iter()
+                        .map(|n| (n.tick - bar * BAR) / BEAT)
+                        .collect::<Vec<_>>()
+                };
+                assert_eq!(beats(38, &tut), [0, 2, 14]);
+                assert!(passed(Stage::Dodge, &play(&tut, 38, false, 1)));
+                let aim = play(&tut, 38, false, 2);
+                assert_eq!(tut.finish(&aim, 1.0), Verdict::Retry);
+                assert_eq!(beats(44, &tut), [0, 2, 6, 10, 14]);
+                assert!(tut.chart(44).notes.iter().all(|n| n.col == 3));
+                assert!(!passed(Stage::Dodge, &play(&tut, 44, false, 2)));
+                let clear = play(&tut, 44, false, 1);
+                assert_eq!(tut.finish(&clear, 2.0), Verdict::Passed);
+                assert_eq!(tut.stage(), Stage::Mix);
+            }
+        }
     }
 
     #[test]

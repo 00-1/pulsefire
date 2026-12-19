@@ -5,45 +5,48 @@ use super::{Faces, Mat, FLOOR};
 
 impl Faces {
     pub(super) fn crystals(&mut self, piece: usize, side: f32) {
-        // Distance from the ride, position along the bank, height of the
-        // point and steps to reach it. Short splinters grow on the inside.
-        let mut prism = |x, z, top, steps| self.prism(side, x, z, top, steps);
+        // Draw inwards-facing ledges and short splinters before the
+        // taller shafts they hide. Within a row, start at the near end.
         let z = match piece {
+            2 => 13.0,
+            0 => 12.0,
+            _ => 15.0,
+        };
+        self.block([side * 18.5, -5.5, z + 1.5], [1.0, 5.0, 2.5], Mat::Turf);
+        self.block([side * 19.5, -4.5, z], [1.5, 7.0, 5.5], Mat::Rock);
+
+        // Distance from the ride, position along the bank, height of the
+        // point and steps to reach it.
+        let mut prism = |x, z, top, steps| self.prism(side, x, z, top, steps);
+        match piece {
             2 => {
-                prism(24.25, 6.0, 19.5, 3);
-                prism(25.25, 17.5, 16.5, 3);
-                prism(25.25, 11.75, 11.5, 2);
-                prism(20.5, 20.5, 8.0, 2);
-                prism(25.75, 2.0, 13.0, 1);
-                prism(20.0, 7.0, 7.0, 1);
-                prism(20.5, 10.0, 4.5, 1);
-                prism(21.5, 13.5, 9.0, 1);
-                prism(20.25, 16.0, 6.0, 1);
-                13.0
+                prism(21.5, 20.5, 6.0, 2);
+                prism(21.0, 16.0, 4.5, 1);
+                prism(22.0, 13.5, 7.0, 1);
+                prism(21.5, 10.0, 4.0, 1);
+                prism(21.0, 7.0, 6.0, 1);
+                prism(25.5, 17.5, 16.5, 3);
+                prism(25.5, 11.5, 10.0, 2);
+                prism(24.5, 6.0, 19.5, 3);
+                prism(26.0, 2.0, 12.0, 1);
             }
             0 => {
-                prism(24.75, 11.0, 22.0, 4);
-                prism(24.0, 4.75, 11.0, 2);
-                prism(25.0, 18.5, 14.5, 2);
-                prism(20.0, 10.0, 8.0, 1);
-                prism(21.0, 16.0, 5.5, 1);
-                12.0
+                prism(21.5, 16.0, 4.5, 1);
+                prism(21.0, 10.0, 6.0, 1);
+                prism(25.0, 18.5, 13.0, 2);
+                prism(25.0, 11.0, 22.0, 4);
+                prism(24.0, 4.5, 10.5, 2);
             }
             _ => {
-                prism(23.0, 3.0, 5.25, 1);
-                prism(23.0, 6.25, 8.0, 2);
+                prism(21.5, 16.5, 5.5, 1);
+                prism(21.0, 13.0, 4.0, 1);
+                prism(25.5, 20.0, 16.25, 3);
+                prism(24.5, 15.0, 13.5, 2);
                 prism(23.5, 10.5, 10.75, 2);
-                prism(24.25, 15.0, 13.5, 2);
-                prism(25.25, 20.25, 16.25, 3);
-                prism(20.0, 13.0, 5.0, 1);
-                prism(20.5, 16.25, 6.5, 1);
-                15.0
+                prism(23.0, 6.5, 8.0, 2);
+                prism(23.0, 3.0, 5.25, 1);
             }
-        };
-
-        // The seam continues in two low ledges at the foot of the cliff.
-        self.block([side * 19.0, -4.0, z], [1.5, 8.0, 5.5], Mat::Rock);
-        self.block([side * 18.0, -5.0, z + 1.5], [1.0, 6.0, 2.5], Mat::Turf);
+        }
     }
 
     fn prism(&mut self, side: f32, x: f32, z: f32, top: f32, steps: usize) {
@@ -51,7 +54,7 @@ impl Faces {
         // each tier makes a vertical highlight visible on the approach.
         // The retreating tiers have no exposed undersides. All shoulders
         // are above eye level, so only the upright faces can be seen.
-        const UNIT: f32 = 0.75;
+        const UNIT: f32 = 0.5;
         let span = |a: f32, b: f32| if side > 0.0 { [a, b] } else { [-b, -a] };
         let mut foot = FLOOR;
         for i in (0..=steps).rev() {
@@ -61,8 +64,10 @@ impl Faces {
             let y = [foot, top - 1.25 * i as f32];
             let cut = if i == 0 { 0.0 } else { UNIT };
             self.along(side * inner, y, [far, near - cut], -side, Mat::Leaf);
-            self.across(span(inner + cut, outer), y, near, 1.0, Mat::Turf);
-            self.across(span(inner, outer), y, far, -1.0, Mat::Turf);
+            // Paler facets on the cut point than on the blue shaft.
+            let end = if i == steps { Mat::Turf } else { Mat::Pale };
+            self.across(span(inner + cut, outer), y, near, 1.0, end);
+            self.across(span(inner, outer), y, far, -1.0, end);
             if cut > 0.0 {
                 self.across(span(inner, inner + cut), y, near - cut, 1.0, Mat::Leaf);
                 self.along(side * (inner + cut), y, [near - cut, near], -side, Mat::Pale);

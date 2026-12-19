@@ -275,7 +275,7 @@ pub struct Progress {
     pub new_best: bool,
     /// Score against the best one before this run; None on a first run
     /// or when nothing was scored before.
-    pub score_diff: Option<i64>,
+    pub score_diff: Option<i128>,
     pub stars_gained: u32,
     /// Indices of songs that became playable.
     pub songs_unlocked: Vec<usize>,
@@ -317,7 +317,7 @@ pub fn record_result(p: &mut Profile, songs: &[SongInfo], r: &RunResult) -> Prog
         assist: r.assist,
     };
     let mut new_best = false;
-    let score_diff = p.record(song.id, r.difficulty).filter(|o| o.score > 0).map(|o| r.score as i64 - o.score as i64);
+    let score_diff = p.record(song.id, r.difficulty).filter(|o| o.score > 0).map(|o| i128::from(r.score) - i128::from(o.score));
     match p.record_mut(song.id, r.difficulty) {
         None => {
             new_best = r.score > 0 || r.cleared();
@@ -448,6 +448,32 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn legacy_bests_compare_exactly_across_the_signed_boundary() {
+        let songs = songs();
+        let d = Difficulty::Hard;
+        let mut seed = 17u64;
+        let mut next = || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+            seed
+        };
+        for (old, score) in [(1 << 63, 1), (u64::MAX, 0), (1, u64::MAX), (0, 0)]
+            .into_iter()
+            .chain((0..128).map(|_| (next(), next())))
+        {
+            // v1 before the assist field. A damaged counter must not wrap.
+            let text = format!("pulsefire-profile 1\nbest glasswork hard 7 {old} 9612 S 1 0 4294967295 3\n");
+            let mut p = Profile::parse(&text).unwrap();
+            let result = record_result(&mut p, &songs, &run(1, d, Grade::S, score, false));
+            assert_eq!(result.score_diff, (old > 0).then_some(i128::from(score) - i128::from(old)));
+            assert_eq!(result.new_best, score > old);
+            let saved = Profile::parse(&p.to_text()).unwrap();
+            let best = saved.record("glasswork", d).unwrap();
+            assert_eq!((best.score, best.plays), (score.max(old), u32::MAX));
+            assert_eq!(best.chart_hash, if score > old { 1 } else { 7 });
+        }
+    }
+
+    #[test]
     fn exact_accuracy_reaches_results_records_stars_and_expert() {
         use pulsefire_core::geom::Vec3;
         use pulsefire_core::judge::{Judgement, Outcome, Part};
@@ -513,6 +539,32 @@ pub(crate) mod tests {
         assert_eq!(p.medals("glasswork", Difficulty::Hard), 0);
         assert_eq!(record_result(&mut p, &songs, &run(1, Difficulty::Hard, Grade::S, 9_000, false)).medal, None, "no modifier");
         assert_eq!(p.record("glasswork", Difficulty::Normal).unwrap().stars, 3, "modifier runs earn stars as usual");
+    }
+
+    /// The shipped setlist has no dead end: plain clears on Easy and Normal
+    /// of what is open always open more, and one song too few does not.
+    #[test]
+    fn plain_clears_on_two_difficulties_open_every_song() {
+        let songs = crate::catalogue::songs();
+        let mut p = Profile::default();
+        let mut opened = Vec::new();
+        loop {
+            let next = (0..songs.len()).find(|&i| {
+                !songs[i].tutorial && song_unlocked(&p, &songs[i]) && p.record(songs[i].id, Difficulty::Normal).is_none()
+            });
+            let Some(i) = next else { break };
+            for d in [Difficulty::Easy, Difficulty::Normal] {
+                let out = record_result(&mut p, &songs, &run(i, d, Grade::B, 1_000, false));
+                assert_eq!(out.stars_gained, 1);
+                opened.extend(out.songs_unlocked);
+            }
+        }
+        let shut: Vec<&str> = songs.iter().filter(|s| !song_unlocked(&p, s)).map(|s| s.id).collect();
+        assert!(shut.is_empty(), "stuck at {} stars without {shut:?}", p.total_stars());
+        // Each song arrives as its own event, in setlist order.
+        assert!(opened.windows(2).all(|w| w[0] < w[1]), "{opened:?}");
+        // One plain clear of each song is not enough for the last ones.
+        assert!(songs.iter().filter(|s| !s.tutorial).count() < songs.iter().map(|s| s.unlock_stars as usize).max().unwrap());
     }
 
     #[test]

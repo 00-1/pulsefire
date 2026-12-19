@@ -283,6 +283,11 @@ impl ClockFilter {
         self.outliers != 0
     }
 
+    /// Position of the newest accepted sample, independent of the anchor base.
+    pub fn sample_frame(&self) -> Option<i64> {
+        self.seeded.then_some(self.last_frame)
+    }
+
     /// Age of the last accepted presentation sample. The anchor itself
     /// stays based at the seed frame to preserve exact rounding.
     pub fn sample_age_ns(&self, now_ns: i64) -> Option<i64> {

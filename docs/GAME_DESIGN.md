@@ -293,7 +293,7 @@ The chart hash (SHA-256 of the normalised text) is stored with scores and replay
 
 * Drops use the densest salience layers, and breaks thin the material to pads and lead (sustain-heavy charts).
 * Patterns come from seeded generators over hand-written rhythmic cells and chord progressions per song.
-* As built (2026-12-18, `audio/src/song.rs` `Style`): every song has its own hand-written four-bar hook, main and verse progressions and drop bass line. Every 8 bars of a verse or drop end in a snare fill, crashes mark phrases, and alternate phrases answer the hook with a run up the chord. The last drop lifts: a harmony a third below, off-beat open hats, then 16th hats and arps from its ninth bar. Pads use closed inversions. Bass and pads dip 5 dB or so under each kick, and pads, crash and lead are stereo.
+* As built (2026-12-18, `audio/src/song.rs` `Style`): every song has its own hand-written four-bar hook, main and verse progressions and drop bass line. Every 8 bars of a verse or drop end in a snare fill, crashes mark phrases, and alternate phrases answer the hook with a run up the chord. The last drop lifts: a harmony a third below, off-beat open hats, then 16th hats and arps from its ninth bar. Earlier drops are held back 0.9 dB, and six songs climb a semitone or two at the last drop and stay there (`key_lift`); hit sounds, chimes and the multiplier's layers follow. Charts come from the unshifted notes. Pads use closed inversions. Bass and pads dip 5 dB or so under each kick, and pads, crash and lead are stereo.
 * Verses and breaks (2026-12-19): each song also has its own four-bar verse tune on its lead voice, a verse bass line and a plucked figure for breaks. The tune stays inside the hook's range and rests on the chord twice a bar. In a long verse it gains a third below from the ninth bar.
 * Intros and builds (2026-12-19): each song opens on its own one-bar figure in its lead voice, with soft kicks under the second half. A build starts on the half bars, its plucks climb the chord a tone with each quarter of its length, and the kick and bass make room for the song's own snare roll on the last beat while the lights are down. Figures on 16ths are charted on Expert only, so Hard charts ramp from intro to build to verse. Breaks rest the hands: Normal charts their figure on the half bars, Hard on the beats and syncopations.
 * Hits ring in key: a target answers with the melody note on its tick, else a tone of the bar's chord (`Song::hit_notes`), folded into MIDI 70-86.
@@ -307,15 +307,15 @@ The chart hash (SHA-256 of the normalised text) is stored with scores and replay
 | 1 | **Glasswork** | 100 | D minor, calm and crystalline | FM bell lead, plucks, airy pad | Ink blue / ice teal | Always |
 | 2 | **Ember Relay** | 112 | A minor, driving | Saw bass, pulse lead, open hats | Charcoal / ember orange | Always |
 | 3 | **Static Bloom** | 120 | F major, bright | Square lead arps, claps, chorus pad | Plum / pink-gold | Always |
-| 4 | **Lantern Drift** | 96 (half-time feel) | E♭ major, dreamy | Long holds, slow pad swells, sub bass | Midnight green / lantern yellow | 4 stars |
-| 5 | **Copper Circuit** | 132 | G Dorian, funky | Slap-ish plucked bass, FM stabs, 16th hats | Rust / copper | 8 stars |
-| 6 | **Undertow** | 145 | C♯ minor, dark | Detuned reese bass, sparse lead, broken beat | Abyss violet / cyan | 13 stars |
-| 7 | **Parallax Engine** | 160 | B Phrygian, intense finale | Everything: arps, double-time hats, risers | Black / white with red pulse | 19 stars |
-| 8 | **Moth Parade** | 112 (triplet shuffle) | B♭ Mixolydian, strolling | Pulse lead, claps, walking bass, no 16ths | Olive / lime | 26 stars |
-| 9 | **Salt Radio** | 104 | E minor, sultry | Plucked lead on a 3+3+2 off-beat snare | Slate / periwinkle | 34 stars |
-| 10 | **Second Wind** | 105, then 140 | D major, soaring | Lead and arps; the last drop shifts up a gear | Sea blue / mint | 42 stars |
-| 11 | **Night Courier** | 174 | F♯ minor, urgent | Long bell notes over a two-step break and reese | Plum / magenta | 52 stars |
-| 12 | **Tin Carousel** | 124 (12/8) | G♯ Dorian, giddy | Bell lead and arps in triplets over an oom-pah-pah bass | Cranberry / peach | 62 stars |
+| 4 | **Lantern Drift** | 96 (half-time feel) | E♭ major, dreamy | Long holds, slow pad swells, sub bass | Midnight green / lantern yellow | 3 stars |
+| 5 | **Copper Circuit** | 132 | G Dorian, funky | Slap-ish plucked bass, FM stabs, 16th hats | Rust / copper | 6 stars |
+| 6 | **Undertow** | 145 | C♯ minor, dark | Detuned reese bass, sparse lead, broken beat | Abyss violet / cyan | 9 stars |
+| 7 | **Parallax Engine** | 160 | B Phrygian, intense finale | Everything: arps, double-time hats, risers | Black / white with red pulse | 12 stars |
+| 8 | **Moth Parade** | 112 (triplet shuffle) | B♭ Mixolydian, strolling | Pulse lead, claps, walking bass, no 16ths | Olive / lime | 14 stars |
+| 9 | **Salt Radio** | 104 | E minor, sultry | Plucked lead on a 3+3+2 off-beat snare | Slate / periwinkle | 16 stars |
+| 10 | **Second Wind** | 105, then 140 | D major, soaring | Lead and arps; the last drop shifts up a gear | Sea blue / mint | 18 stars |
+| 11 | **Night Courier** | 174 | F♯ minor, urgent | Long bell notes over a two-step break and reese | Plum / magenta | 20 stars |
+| 12 | **Tin Carousel** | 124 (12/8) | G♯ Dorian, giddy | Bell lead and arps in triplets over an oom-pah-pah bass | Cranberry / peach | 22 stars |
 
 * Shuffle lives in the tempo map (`Feel::Shuffle`): each beat's first eighth is twice as long as its second. Ticks, charts and beat positions are those of a straight song.
 * Tin Carousel is 12/8 by the same means (`Feel::Triple`): on the shuffle's tempo map, 16th steps 0, 1 and 2 of a beat are its three even thirds, and step 3 is never used. A bar is still four beats, so menus, count-ins, sections and holds need nothing special.
@@ -331,7 +331,7 @@ The chart hash (SHA-256 of the normalised text) is stored with scores and replay
 ### Progression and unlocks
 
 * **Stars** are earned per song and difficulty: 1 for a clear, 2 for an A, 3 for an S or S+. They are cumulative and only the best result counts.
-* Each song therefore offers 12 stars across 4 difficulties. Stars unlock songs (table above).
+* Each song therefore offers 12 stars across 4 difficulties. Stars unlock songs (table above). A clear on two difficulties of every open song always opens the next one, so nobody needs an A, or Hard, to see the whole setlist.
 * **Cosmetic unlocks** at total-star milestones:
   * tracer colours (5, 10, 20), ROSE for 10 modifier medals, MINT for clearing a whole tour without aim assist, and COBALT for 7 DAILY days in a row
   * shell styles (15, 25), and DIAMOND for 10 drops cleared in one ENDLESS run without aim assist

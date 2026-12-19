@@ -17,14 +17,31 @@ fn crown_face(n: usize) -> [f32; 3] {
     players::PLAYER_COLOURS[n].map(|c| c * 0.35)
 }
 
-/// `7`, `12.3K`, `4.56M`: five characters up to a thousand million.
+// Keep two leading digits when even millions overflow the five-cell field.
+fn large(n: u64) -> String {
+    let exponent = n.ilog10() - 1;
+    format!("{}E{exponent}", n / 10u64.pow(exponent))
+}
+
+/// Seven digits plus sign fit beside a seven-digit result.
+pub(super) fn difference(d: i128) -> String {
+    if d.unsigned_abs() <= 9_999_999 {
+        return format!("{d:+}");
+    }
+    // A difference between two u64 scores always fits in magnitude.
+    let sign = if d < 0 { '-' } else { '+' };
+    format!("{sign}{}", short(d.unsigned_abs() as u64))
+}
+
+/// `7`, `12.3K`, `4.56M`: at most five characters.
 fn short(n: u64) -> String {
     match n {
         0..=9_999 => n.to_string(),
         10_000..=99_999 => format!("{}.{}K", n / 1000, n % 1000 / 100),
         100_000..=999_999 => format!("{}K", n / 1000),
         1_000_000..=9_999_999 => format!("{}.{:02}M", n / 1_000_000, n % 1_000_000 / 10_000),
-        _ => format!("{}M", n / 1_000_000),
+        10_000_000..=9_999_999_999 => format!("{}M", n / 1_000_000),
+        _ => large(n),
     }
 }
 
@@ -32,7 +49,8 @@ fn short(n: u64) -> String {
 fn hours(secs: u64) -> String {
     match secs / 3600 {
         h @ 0..=99 => format!("{h}:{:02}", secs / 60 % 60),
-        h => format!("{h}H"),
+        h @ 100..=9_999 => format!("{h}H"),
+        _ => "9999+".into(),
     }
 }
 
@@ -196,7 +214,7 @@ struct Comparison {
 }
 
 fn points(score: u64) -> String {
-    if score < 1_000_000_000 { score.to_string() } else { short(score.min(999_999_999_999)) }
+    if score < 1_000_000_000 { score.to_string() } else { short(score) }
 }
 
 fn footer(l: &mut Layout<Act>, p: &Profile, focus: Option<usize>, songs: &[SongInfo], race: Option<Comparison>) {
@@ -289,6 +307,20 @@ mod tests {
         assert_eq!((d.fe.no_fail, d.fe.speed_pct), (false, 100));
         d.click(Act::Start);
         assert_eq!(d.fe.run_modifier(), Modifier::Mirror);
+    }
+
+    #[test]
+    fn career_retains_partial_seconds_across_clock_jumps_and_saturates() {
+        let mut fe = FrontEnd::new(Profile::default(), crate::progress::tests::songs());
+        fe.profile.career.secs = u64::MAX - 1;
+        for dt in [0.125, 0.25, -1.0, 3600.0, f64::NAN, f64::INFINITY] {
+            fe.count_play_time(dt);
+        }
+        for frame in 1..=15 {
+            fe.count_play_time(0.125);
+            let saved = Profile::parse(&fe.profile.to_text()).unwrap();
+            assert_eq!(saved.career.secs, if frame < 7 { u64::MAX - 1 } else { u64::MAX });
+        }
     }
 
     #[test]

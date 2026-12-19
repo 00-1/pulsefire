@@ -2,7 +2,67 @@
 //! drawn behind the targets without exposing private fight state to tests.
 use super::*;
 use crate::{boss, enemies, harness::Driver};
+use pulsefire_audio::synth::Patch;
 use pulsefire_game::Act;
+
+fn entrances(mixer: &Mixer) -> Vec<i64> {
+    mixer.events().iter().filter(|e| e.patch == Patch::Sfx(Sfx::BossRise)).map(|e| e.frame).collect()
+}
+
+#[test]
+fn entrance_survives_missing_polls_and_is_not_replayed_on_rewind() {
+    for (offset, recover) in [(-250, true), (250, true), (250, false)] {
+        let mut rig = Rig::new();
+        rig.app.fe.profile.settings.set(Key::InputOffset, offset);
+        rig.app.fe.profile.settings.set(Key::VisualOffset, -offset);
+        rig.app.fe.profile.settings.set(Key::Obstacles, 0);
+        rig.press(Act::Play);
+        rig.press(Act::NoFail);
+        rig.press(Act::Start);
+        rig.step(&[], None, false);
+        let r = rig.app.run.as_mut().unwrap();
+        let at = song_boss(&r.prep, RATE)[0] - 86_400;
+        assert_eq!(entrances(&rig.host.deck.mixer), [at]);
+        assert!(!r.prep.events.iter().any(|e| e.patch == Patch::Sfx(Sfx::BossRise)));
+        // Seek this real schedule close to the entrance. Stop reporting
+        // anchors for 18 polls (~200 ms) with the cue halfway through.
+        let step = crate::harness::STEP;
+        r.gen = rig.host.post(Request { start: at - 10 * step, playing: true, ..Default::default() });
+        rig.step(&[], None, false);
+        rig.host.cues.clear();
+        rig.no_clock = true;
+        for i in 1..=18 {
+            rig.step(&[], None, false);
+            // The callback ending exactly at the cue has not played it.
+            assert_eq!(rig.app.run.as_ref().unwrap().entrance.as_ref().unwrap().reached(), i > 9);
+        }
+        if recover {
+            rig.no_clock = false;
+            rig.step(&[], None, false);
+        }
+        rig.app.pause(&mut rig.host);
+        rig.no_clock = false;
+        rig.press(Act::Resume);
+        rig.step(&[], None, false);
+        assert!(rig.host.deck.mixer.frame() < at);
+        assert!(entrances(&rig.host.deck.mixer).is_empty(), "offset {offset}, recovered {recover}");
+        assert!(!rig.host.cues.iter().any(|c| matches!(c, Cue::Sfx(cmd) if cmd.sfx == Sfx::BossRise)));
+    }
+}
+
+#[test]
+fn pausing_before_the_rise_keeps_the_future_cue() {
+    let mut rig = Rig::new();
+    rig.press(Act::Play);
+    rig.press(Act::Start);
+    rig.step(&[], None, false);
+    let original = entrances(&rig.host.deck.mixer);
+    assert_eq!(original.len(), 1);
+    rig.app.pause(&mut rig.host);
+    rig.press(Act::Resume);
+    rig.step(&[], None, false);
+    assert_eq!(entrances(&rig.host.deck.mixer), original);
+}
 
 fn giant(scene: &Scene) -> bool {
     enemies::bodies(scene).any(|b| b.scale[2] == boss::SIZE && b.pos[..3] == boss::CENTRE)
@@ -32,6 +92,7 @@ fn every_third_endless_drop_has_a_fight_on_its_own_last_eight_bars() {
         let cut = run.endless.as_ref().unwrap().cut;
         let beat = run.prep.beat_index(cut, RATE) - 8 * 4;
         let from = run.prep.beat_frame(beat, RATE);
+        let cue = d.host.deck.mixer.controls().next_entrance();
         // The chart's own points at the carried multiplier, including dodges.
         let mut expected = run.play.score.clone();
         for o in run.play.judge.perfect_outcomes() {
@@ -49,6 +110,7 @@ fn every_third_endless_drop_has_a_fight_on_its_own_last_eight_bars() {
         let (play, _, tail) = d.app.running().unwrap();
         assert!(play.finished() && play.score.perfect_run());
         assert!(!giant(&d.scene), "drop {drop}: defeated before the change");
+        assert_eq!(cue.reached(), matches!(drop, 3 | 6), "drop {drop}");
         if matches!(drop, 3 | 6) {
             let first = appeared.expect("boss rises on the last drop of the step");
             assert!((first - from).abs() < crate::harness::STEP, "drop {drop}: {first} vs {from}");
@@ -57,6 +119,7 @@ fn every_third_endless_drop_has_a_fight_on_its_own_last_eight_bars() {
         }
         if drop == 3 {
             pause_and_resume(&mut d);
+            assert!(entrances(&d.host.deck.mixer).is_empty());
             assert!(d.app.running().unwrap().2 < tail, "rewound into the fight");
         }
         d.bot_until(90 * 15, |d| {
@@ -91,7 +154,10 @@ fn the_final_drop_rearms_the_boss_on_both_practice_resets() {
     d.idle(2);
     let from = prep.beat_frame(prep.spec.boss_bars().start as i64 * 4, RATE);
     for pass in 0..3 {
+        let cue = d.host.deck.mixer.controls().next_entrance();
         d.bot_until(90 * 100, |d| giant(&d.scene));
+        assert_eq!(entrances(&d.host.deck.mixer), [from - 86_400]);
+        assert!(cue.reached(), "pass {pass}");
         let run = d.app.run.as_ref().unwrap();
         assert!(giant(&d.scene), "pass {pass}");
         assert!((run.last_frame - from).abs() < crate::harness::STEP);

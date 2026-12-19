@@ -19,6 +19,7 @@ layout(location = 3) flat out vec3 v_body;
 layout(location = 4) flat out vec3 v_lit;
 layout(location = 5) flat out vec4 v_sky;   // haze rgb, cover
 layout(location = 6) flat out vec4 v_beat;  // beat line rgb, glint phase
+layout(location = 7) flat out float v_inv_h;
 
 void main() {
     // Pieces of land have no roll; sails and wheels do.
@@ -36,6 +37,9 @@ void main() {
     v_cell = a_pos - n * 0.1;
     v_tex = vec3(abs(n.y) > 0.5 ? a_pos.xz : abs(n.x) > 0.5 ? a_pos.zy : a_pos.xy, shade);
     n.xy = roll * n.xy;
+    // Distance to this plane from the shared fog origin is constant across
+    // a merged face. Guard faces that pass through the origin as they roll.
+    v_inv_h = 1.0 / max(abs(dot(n, v_dir)), 0.01);
 
     // One short ramp per place: shadows lean to blue, light to the accent.
     // The darkest places are lifted, and all of them a little more colourful
