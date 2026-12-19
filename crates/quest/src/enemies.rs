@@ -12,6 +12,7 @@ use crate::math::{self, Quat};
 use crate::mesh::{MeshId, Vertex, BASE_MESHES};
 use std::f32::consts::{PI, TAU};
 
+mod bloom;
 mod forge;
 mod glass_rays;
 mod tin;
@@ -66,9 +67,13 @@ pub enum Species {
     Pony,
     Drum,
     Carousel,
+    Tulip,
+    Bumblebee,
+    Dandelion,
+    Sunflower,
 }
 
-pub const SPECIES: usize = 25;
+pub const SPECIES: usize = 29;
 pub const ALL: [Species; SPECIES] = {
     use Species::*;
     [
@@ -76,6 +81,7 @@ pub const ALL: [Species; SPECIES] = {
         Skate, Stingray, Manta, CrownRay,
         Crucible, Stamper, Bellows, Furnace,
         Windup, Pony, Drum, Carousel,
+        Tulip, Bumblebee, Dandelion, Sunflower,
     ]
 };
 
@@ -106,6 +112,10 @@ const BODIES: [&[&str]; SPECIES] = [
     tin::PONY,
     tin::DRUM,
     tin::CAROUSEL,
+    bloom::TULIP,
+    bloom::BUMBLEBEE,
+    bloom::DANDELION,
+    bloom::SUNFLOWER,
 ];
 
 /// A moving part: a flat picture whose left column is the joint. A `whole`
@@ -128,7 +138,10 @@ const FOLDS: usize = 9;
 const PRESS: usize = 10;
 const KEY: usize = 11;
 const RIDERS: usize = 12;
-const PARTS: [Part; 13] = [
+const PETAL: usize = 13;
+const BEE_WING: usize = 14;
+const COROLLA: usize = 15;
+const PARTS: [Part; 16] = [
     Part { rows: &[".tt.", "tttt", "tbtt", "tttt", "ttt.", ".tt.", ".t.."], whole: false },
     Part { rows: &["..b.b", "..bbb", "bbbb.", "...b."], whole: false },
     Part { rows: &["..t", "ttt", "tst", "ttt", "..t"], whole: false },
@@ -142,6 +155,9 @@ const PARTS: [Part; 13] = [
     Part { rows: forge::PRESS, whole: true },
     Part { rows: tin::KEY, whole: true },
     Part { rows: tin::RIDERS, whole: true },
+    Part { rows: bloom::PETAL, whole: false },
+    Part { rows: bloom::BEE_WING, whole: false },
+    Part { rows: bloom::COROLLA, whole: true },
 ];
 
 pub const ENEMY_MESHES: usize = SPECIES + PARTS.len();
@@ -167,6 +183,10 @@ enum Move {
     Pump,
     /// Ride a pole up and down, rides a beat.
     Bob(f64),
+    /// Two petals hinged at the base of a cup.
+    Unfold,
+    /// Eight petals open together behind a sunflower's face.
+    Bloom,
 }
 
 struct Limb {
@@ -198,7 +218,10 @@ fn limb(s: Species) -> Option<Limb> {
         // Far enough back that the turning bows stay behind the ring.
         Species::Windup => one(KEY, 5.5, -3.0, Move::Whirl(0.5)),
         Species::Carousel => one(RIDERS, 0.0, -1.25, Move::Bob(0.5)),
-        Species::Jelly | Species::Lantern | Species::Watcher | Species::Hopper | Species::Mite | Species::Skate | Species::Stingray | Species::Crucible | Species::Pony | Species::Drum => None,
+        Species::Tulip => pair(PETAL, 1.6, -0.5, -1.25, Move::Unfold),
+        Species::Bumblebee => pair(BEE_WING, 2.35, 1.55, -1.25, Move::Flap(0.6, 2.0)),
+        Species::Sunflower => one(COROLLA, 0.0, -1.25, Move::Bloom),
+        Species::Jelly | Species::Lantern | Species::Watcher | Species::Hopper | Species::Mite | Species::Skate | Species::Stingray | Species::Crucible | Species::Pony | Species::Drum | Species::Dandelion => None,
     }
 }
 
@@ -209,7 +232,7 @@ const BIOMES: [[Species; 4]; 13] = {
         [Owl, Jelly, Moth, Beetle],
         [Stingray, Skate, Manta, CrownRay],
         [Crucible, Stamper, Bellows, Furnace],
-        [Sprout, Moth, Hopper, Beetle],
+        [Tulip, Bumblebee, Dandelion, Sunflower],
         [Lantern, Moth, Fish, Hopper],
         [Drone, Gearbot, Beetle, Crab],
         [Jelly, Fish, Crab, Watcher],
@@ -327,12 +350,10 @@ pub fn draw(scene: &mut Scene, s: Species, st: &Stance) {
     for side in [1.0f32, -1.0].into_iter().take(if l.pair { 2 } else { 1 }) {
         let mut joint = l.at;
         let mut scale = [st.size; 3];
+        // Turned about, the same part is the other side's.
+        let hinge = |a| math::quat_mul(about_z(side * a), about_y(if side > 0.0 { 0.0 } else { PI }));
         let own = match l.how {
-            Move::Flap(amp, rate) => {
-                let a = amp * st.beat.map_or(0.3, |b| turn(b * f64::from(rate) + phase).cos());
-                // Turned about, the same part is the other side's.
-                math::quat_mul(about_z(side * a), about_y(if side > 0.0 { 0.0 } else { PI }))
-            }
+            Move::Flap(amp, rate) => hinge(amp * st.beat.map_or(0.3, |b| turn(b * f64::from(rate) + phase).cos())),
             Move::Glide(rate) => glass_rays::glide(st.beat, rate, side),
             Move::Whirl(rate) => about_y(st.beat.map_or(0.0, |b| turn(b * f64::from(rate) + phase))),
             Move::Wheel(rate) => about_z(st.beat.map_or(0.0, |b| turn(b * f64::from(rate) + phase))),
@@ -347,6 +368,13 @@ pub fn draw(scene: &mut Scene, s: Species, st: &Stance) {
             Move::Bob(rate) => {
                 joint[1] += tin::bob(st.beat, rate);
                 math::QUAT_ID
+            }
+            Move::Unfold => hinge(1.05 - 0.90 * bloom::opening(st.beat, 1.0)),
+            Move::Bloom => {
+                let open = bloom::opening(st.beat, 0.5);
+                scale[0] *= 0.76 + 0.24 * open;
+                scale[1] = scale[0];
+                about_z(0.22 * (1.0 - open))
             }
         };
         let j = joint.map(|v| v * EDGE * st.size);
