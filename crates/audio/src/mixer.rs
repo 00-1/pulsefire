@@ -9,10 +9,11 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
 use std::sync::Arc;
 
 /// Lock-free controls written by gameplay/UI threads and read by the mixer
-/// once per callback. All values are f32 stored as bits.
+/// once per callback. Floating point values are stored as bits.
 pub struct MixerControls {
     music_gain: AtomicU32,
     sfx_gain: AtomicU32,
+    warnings_muted: AtomicBool,
     cutoff_hz: AtomicU32,
     sweep_ms: AtomicU32,
     speaker: AtomicBool,
@@ -26,8 +27,7 @@ const AMBIENCE_FULL: f32 = 0xFF_FFFF as f32;
 
 /// Cutoff at or above which the music low-pass is bypassed.
 pub const LOWPASS_OPEN_HZ: f32 = 18_000.0;
-/// The host asks for this sweep when a run ends in failure. Other
-/// low-pass effects during play must leave movement warnings audible.
+/// Music low-pass target when a run ends in failure.
 pub const FAIL_SWEEP_HZ: f32 = 150.0;
 
 impl Default for MixerControls {
@@ -35,6 +35,7 @@ impl Default for MixerControls {
         MixerControls {
             music_gain: AtomicU32::new(1.0f32.to_bits()),
             sfx_gain: AtomicU32::new(1.0f32.to_bits()),
+            warnings_muted: AtomicBool::new(false),
             cutoff_hz: AtomicU32::new(20_000.0f32.to_bits()),
             sweep_ms: AtomicU32::new(0f32.to_bits()),
             speaker: AtomicBool::new(false),
@@ -52,6 +53,14 @@ impl MixerControls {
     /// Settings volume for feedback sounds, 0..=1.
     pub fn set_sfx_volume(&self, v: f32) {
         self.sfx_gain.store(v.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
+    }
+    /// Suppress pending movement cues while a failed run plays out.
+    /// Loading or seeking a song restores them.
+    pub fn mute_warnings(&self, muted: bool) {
+        self.warnings_muted.store(muted, Ordering::Release);
+    }
+    pub fn warnings_muted(&self) -> bool {
+        self.warnings_muted.load(Ordering::Acquire)
     }
     /// Sweep the music low-pass to `hz` over `ms` (exponential). Use e.g.
     /// `(150.0, 1500.0)` for the fail sweep, `(900.0, 200.0)` for a menu
@@ -427,6 +436,7 @@ impl Mixer {
     /// Cut to song frame `frame`: voices and echo stop at once, with a few
     /// milliseconds of decay from the last level so the cut does not click.
     pub fn seek(&mut self, frame: i64) {
+        self.controls.mute_warnings(false);
         self.declick = self.last;
         (self.duck, self.duck_target) = (0.0, 0.0);
         // The declick tail replaces the low-pass ringing out on its own.
@@ -751,9 +761,8 @@ impl Mixer {
             for i in first..self.next {
                 let e = self.events[i];
                 let Patch::Sfx(sfx @ Sfx::Obstacle(_)) = e.patch else { continue };
-                // A stop/section fade or the fail low-pass sweep can play
-                // past a pending warning. No more movement is required.
-                if self.fade.is_some_and(|(from, _)| e.frame >= from) || self.filter.target == FAIL_SWEEP_HZ {
+                // The deck can still be playing after movement has ended.
+                if self.fade.is_some_and(|(from, _)| e.frame >= from) || self.controls.warnings_muted() {
                     continue;
                 }
                 let at = 2 * (e.frame - first_frame).max(0) as usize;
@@ -969,10 +978,10 @@ mod tests {
         m.load(Arc::from([FrameEvent::obstacle(192, ObstacleCue::Right)]), 0);
         m.set_playing(true);
         m.render(&mut [0.0; 384]);
-        m.controls().set_music_lowpass(FAIL_SWEEP_HZ, 1500.0);
+        m.controls().mute_warnings(true);
         assert!(render_all(&mut m, 4800, 192).iter().all(|&s| s == 0.0));
-        m.controls().set_music_lowpass(1400.0, 100.0);
         m.seek(0);
+        m.controls().set_music_lowpass(FAIL_SWEEP_HZ, 1500.0);
         assert_eq!(onset(&render_all(&mut m, 4800, 192)), 193);
     }
 

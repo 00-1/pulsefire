@@ -1387,6 +1387,11 @@ impl Host for XrHost<'_> {
             a.controls().set_music_lowpass(hz, ms);
         }
     }
+    fn mute_warnings(&mut self) {
+        if let Some(a) = self.audio {
+            a.controls().mute_warnings(true);
+        }
+    }
     fn ambience(&mut self, bed: u8, level: f32) {
         if let Some(a) = self.audio {
             a.controls().set_ambience(bed, level);

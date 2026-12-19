@@ -207,6 +207,8 @@ pub trait Host {
     fn clear_player(&mut self, _player: usize) {}
     fn volumes(&mut self, music: f32, sfx: f32);
     fn lowpass(&mut self, hz: f32, ms: f32);
+    /// End movement prompts while the music continues after a failure.
+    fn mute_warnings(&mut self);
     /// The sound of the world around the player: a bed by
     /// `catalogue::theme`, level 0..=1. Called every frame.
     fn ambience(&mut self, _bed: u8, _level: f32) {}
@@ -1325,6 +1327,7 @@ impl App {
                 } else if r.end_t.is_none() && r.section.is_none() {
                     if r.play.score.failed {
                         r.end_t = Some(input.t + FAIL_SECS);
+                        host.mute_warnings();
                         host.lowpass(pulsefire_audio::mixer::FAIL_SWEEP_HZ, 1500.0);
                     } else if let Some(d) = &r.endless {
                         drop_cleared = r.play.finished() && now > d.end;
@@ -2499,6 +2502,9 @@ mod tests {
             self.cleared.push(player);
         }
         fn lowpass(&mut self, _hz: f32, _ms: f32) {}
+        fn mute_warnings(&mut self) {
+            self.deck.mixer.controls().mute_warnings(true);
+        }
         fn ambience(&mut self, bed: u8, level: f32) {
             self.ambience = (bed, level);
         }
@@ -3163,6 +3169,7 @@ mod tests {
             assert!(n < 90 * 300, "never failed");
         }
         assert!(rig.app.run.as_ref().unwrap().play.score.failed);
+        assert!(rig.host.deck.mixer.controls().warnings_muted());
         rig.app.pause(&mut rig.host);
         assert_eq!(rig.app.screen(), Screen::Playing, "no PAUSED over the fail sweep");
         assert!(rig.app.run.as_ref().unwrap().paused_frame.is_none());

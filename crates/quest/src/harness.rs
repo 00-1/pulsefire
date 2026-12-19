@@ -183,6 +183,9 @@ impl Host for SimHost {
     fn save_profile(&mut self, _player: usize, _p: &Profile) {}
     fn volumes(&mut self, _m: f32, _s: f32) {}
     fn lowpass(&mut self, _hz: f32, _ms: f32) {}
+    fn mute_warnings(&mut self) {
+        self.deck.mixer.controls().mute_warnings(true);
+    }
     fn save_replay(&mut self, name: &str, encode: crate::app::ReplayWriter) {
         self.replays.push((name.to_string(), encode()));
     }
