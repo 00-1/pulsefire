@@ -21,24 +21,25 @@ impl Play {
         let hold = self.pending_obstacles().first().is_some_and(|o| o.distance(frame, self.rate) <= VIEW_M);
         self.rest.follow(head.map(|h| v(h) - self.judge.arena.head), t, hold);
         let head = head.map(|h| v(h) - self.rest.offset());
-        let at = head.map(|h| h - self.judge.arena.head);
-        self.clearance.track(self.dodge.current(), &self.tempo, self.rate, frame, at);
         // A rewind can reach the same window while its original poses
         // are still queued. Do not overwrite the only clear pose, or
         // give a second chance to dodge an already answered wall.
         if frame > self.head_through && self.dodge.wants(frame) {
             self.head_through = frame;
-            if let (Some(h), Some(at)) = (head, at) {
-                self.dodge.sample(frame, at);
-                self.clearance.sampled = true;
+            if let Some(h) = head {
+                self.dodge.sample(frame, h - self.judge.arena.head);
                 self.heads.push(frame, Input::head(frame, h).ray);
             }
         }
         self.heads.drain_to(now - self.judge.windows.late_grace, Hand::Left, InputKind::Head, &mut self.pending);
         if self.dodge.closes().is_some_and(|end| frame > end) {
+            let tracked = self.dodge.tracked_clear().is_some();
             if let Some((o, hit)) = self.dodge.close() {
+                self.clearance.finish(o, hit, tracked, t);
                 self.dodge_feedback(o, hit, t, cues);
             }
+        } else {
+            self.clearance.track(&self.dodge, &self.tempo, self.rate, frame, head.map(|h| h - self.judge.arena.head));
         }
         let done = self.dodge.next_index() > self.judge.obstacles().next_index();
         if let Some(sync) = self.judge.dodge_sync(now, done) {
@@ -70,7 +71,6 @@ impl Play {
     }
 
     fn dodge_feedback(&mut self, o: Obstacle, hit: bool, t: f64, cues: &mut Vec<Cue>) {
-        self.clearance.finish(o, hit, t);
         if self.fail_t.is_some() {
             return;
         }

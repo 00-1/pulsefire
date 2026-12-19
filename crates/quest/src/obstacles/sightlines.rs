@@ -144,6 +144,25 @@ mod tests {
     }
 
     #[test]
+    fn the_guide_yields_even_if_only_one_eye_would_lose_the_aim_point() {
+        let mut lines = Sightlines::default();
+        let panel = [0., 0., -3.];
+        for side in [-1., 1.] {
+            lines.begin([0.; 3], true);
+            // At halfway the disc's inside edge is 13.5 cm from the
+            // centre ray, but 11.9 cm from the opposite eye's ray.
+            lines.protect([side * 0.29, 0., -6.], 0.02);
+            assert!(!lines.guide_fits(panel, 0.12));
+            assert!(lines.guide_fits(panel, 0.08));
+        }
+        lines.begin([0.; 3], true);
+        lines.trail([0., 0., -9.], 0.1);
+        assert!(!lines.guide_fits(panel, 0.12));
+        lines.begin([0.; 3], true);
+        assert!(lines.guide_fits(panel, 0.12));
+    }
+
+    #[test]
     fn a_lean_moves_the_opening_and_the_next_frame_starts_clean() {
         let mut lines = Sightlines::default();
         let size = |s: &Sightlines, x| s.block([x, 1.6, -2.], 0.18);

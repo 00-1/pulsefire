@@ -2,7 +2,7 @@
 //! A short arrow beside the score stays visible through the head window.
 
 use super::{MeshId, Scene, Vec3, QUAT_ID};
-use pulsefire_core::obstacle::{Kind, Obstacle};
+use pulsefire_core::obstacle::{Kind, Obstacle, Tracker};
 use pulsefire_core::tempo::{TempoMap, PPQ};
 
 const RESULT_SECS: f64 = 0.35;
@@ -26,15 +26,13 @@ pub(super) struct Clearance {
     // Cache the chart lookup once per obstacle, including practice loops.
     warning: Option<(i64, i64)>,
     pose: Option<(i64, Guide)>,
-    /// Only a sample accepted by the live tracker can earn a verdict.
-    pub(super) sampled: bool,
     result: Option<(i64, f64, Guide)>,
 }
 
 impl Clearance {
-    pub(super) fn track(&mut self, next: Option<&Obstacle>, tempo: &TempoMap, rate: u32, frame: i64, at: Option<Vec3>) {
+    pub(super) fn track(&mut self, tracker: &Tracker, tempo: &TempoMap, rate: u32, frame: i64, at: Option<Vec3>) {
         self.pose = None;
-        let (Some(o), Some(at)) = (next, at) else { return };
+        let (Some(o), Some(at)) = (tracker.current(), at) else { return };
         // Contact is on a whole beat. Count back on the tempo map as
         // obstacle_audio does, even across a tempo change or a shuffle.
         let start = match self.warning {
@@ -49,24 +47,22 @@ impl Clearance {
         if frame < start {
             return;
         }
-        // Reuse the actual inclusive edge for the final block. Project
-        // onto the open side only. Overshooting earns no extra lights.
-        let lit = if o.blocks(at) {
-            let along = at.dot(o.way_out().norm());
-            (3.0 * along / o.clear).min(2.0) as u8
-        } else {
+        // Once a pose counts, keep all three blocks lit through the
+        // crossing even if the head returns or a pause rewinds the beat.
+        let lit = if tracker.tracked_clear() == Some(true) || !o.blocks(at) {
             3
+        } else {
+            let along = at.dot(o.way_out().norm());
+            (3.0 * along / o.clear).clamp(0.0, 2.0) as u8
         };
         self.pose = Some((frame, Guide { kind: o.kind, face: Face::Arrow(lit) }));
     }
 
-    pub(super) fn finish(&mut self, o: Obstacle, hit: bool, t: f64) {
+    pub(super) fn finish(&mut self, o: Obstacle, hit: bool, tracked: bool, t: f64) {
         self.pose = None;
-        // WATCH has no live head. A gap spanning the entire crossing
-        // also counts as a pass but tells us nothing about the movement.
-        self.result =
-            self.sampled.then_some((o.frame, t, Guide { kind: o.kind, face: if hit { Face::Hit } else { Face::Pass } }));
-        self.sampled = false;
+        // An untracked crossing is forgiven but teaches no movement.
+        let face = if hit { Face::Hit } else { Face::Pass };
+        self.result = tracked.then_some((o.frame, t, Guide { kind: o.kind, face }));
     }
 
     pub(super) fn guide(&self, frame: i64, t: f64) -> Option<Guide> {
@@ -148,7 +144,11 @@ impl Guide {
 mod tests {
     use super::*;
     use crate::game::{a, Arena, Chart, HandPose, Play};
+    use crate::{obstacle_audio, songbank::Prepared};
+    use pulsefire_audio::song::find;
+    use pulsefire_core::chart::Difficulty;
     use pulsefire_core::geom::v3;
+    use pulsefire_core::obstacle::Level;
 
     const RATE: u32 = 48_000;
 
@@ -162,12 +162,73 @@ mod tests {
     }
 
     fn sample(p: &mut Play, f: i64, delta: Option<Vec3>) -> Option<Face> {
-        let t = f as f64 / f64::from(RATE);
+        let t = f as f64 / f64::from(p.judge.rate());
         let mut cues = Vec::new();
         let head = p.judge.arena.head;
         p.head_input(f, f, delta.map(|d| a(head + d)), t, &mut cues);
         p.update(f, t, &mut cues);
         p.clearance.guide(f, t).map(|g| g.face)
+    }
+
+    #[test]
+    fn the_first_arrow_frame_matches_the_sound_in_a_shuffle_and_across_a_tempo_change() {
+        let rate = 44_100;
+        for (id, speed) in [("second-wind", 75), ("moth-parade", 100)] {
+            let song = Prepared::build_at(find(id).unwrap(), rate, speed);
+            let chart = song.chart(Difficulty::Normal);
+            for obstacles in [Level::Off, Level::Low, Level::Full] {
+                let mut p = Play::with_arena(chart, rate, Arena { obstacles, ..Arena::default() });
+                p.set_no_fail(true);
+                if obstacles == Level::Off {
+                    assert!(obstacle_audio::warnings(&song, &p).next().is_none());
+                    assert_eq!(sample(&mut p, song.beat_frame(159, rate), Some(Vec3::ZERO)), None);
+                    continue;
+                }
+                if id == "second-wind" {
+                    // Warning on beat 159, new BPM on beat 160, contact on 161.
+                    p.set_obstacles(vec![Obstacle::at(Kind::Beam, 161 * u64::from(PPQ), &song.tempo, rate, false)]);
+                }
+                let warnings: Vec<_> = obstacle_audio::warnings(&song, &p).map(|e| e.frame).collect();
+                assert!(!warnings.is_empty());
+                for start in warnings {
+                    let o = p.pending_obstacles()[0];
+                    assert_eq!(sample(&mut p, start - 1, Some(Vec3::ZERO)), None);
+                    assert_eq!(sample(&mut p, start, Some(Vec3::ZERO)), Some(Face::Arrow(0)));
+                    assert_eq!(sample(&mut p, o.frame, Some(o.way_out())), Some(Face::Arrow(3)));
+                    assert_eq!(sample(&mut p, o.frame + 5000, Some(Vec3::ZERO)), Some(Face::Pass));
+                }
+                assert!(p.pending_obstacles().is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn a_drifted_rest_and_pause_rewind_keep_the_first_tracked_answer() {
+        let (mut p, o) = crossing(Kind::WallLeft, false);
+        let drift = o.way_out();
+        let rest = p.judge.arena.head + drift;
+        // Drift for 20 s, stopping before the obstacle comes into view.
+        let mut cues = Vec::new();
+        for i in 0..=200 {
+            let f = o.frame - (250 - i) * 4800;
+            p.head_input(f, f, Some(a(rest)), f as f64 / f64::from(RATE), &mut cues);
+        }
+        assert_eq!(sample(&mut p, o.frame - 4800, Some(drift)), Some(Face::Arrow(0)));
+        assert_eq!(sample(&mut p, o.frame, Some(drift * 2.0)), Some(Face::Arrow(3)));
+        assert!(p.clearance.guide(o.frame + 533, 4.01).is_none(), "no stale pose during a clock gap");
+        p.replay.record_pause(o.frame);
+        // Resume with the display 100 ms behind the trigger. The new
+        // pose at the beat cannot replace the old one.
+        let mut poll = |frame, t| {
+            p.head_input(frame + 4800, frame, Some(a(rest)), t, &mut cues);
+            p.update(frame + 4800, t, &mut cues);
+            p.clearance.guide(frame, t).map(|g| g.face)
+        };
+        assert_eq!(poll(o.frame - 96000, 5.0), None);
+        assert_eq!(poll(o.frame, 7.0), Some(Face::Arrow(3)));
+        assert_eq!(poll(o.frame + 1200, 7.025), Some(Face::Pass));
+        assert_eq!(poll(o.frame - 96000, 7.05), None);
+        assert_eq!(p.score.obstacles_passed, 1);
     }
 
     #[test]

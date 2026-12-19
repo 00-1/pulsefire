@@ -241,6 +241,11 @@ impl Tracker {
             self.clear |= !self.list[self.next].blocks(at);
         }
     }
+    /// Has a tracked pose cleared this crossing? None until the first
+    /// sample in the window. Once clear, returning early cannot undo it.
+    pub fn tracked_clear(&self) -> Option<bool> {
+        self.seen.then_some(self.clear)
+    }
     /// Last frame that can still change the current obstacle.
     pub fn closes(&self) -> Option<i64> {
         self.current().map(|o| o.frame + self.after)
@@ -353,6 +358,21 @@ mod tests {
             let (out, _) = run(&mut j, |o| o.way_out() * -1.0);
             assert!(out.iter().all(|o| o.judgement == Judgement::MineHit));
         }
+    }
+
+    #[test]
+    fn tracked_clearance_persists_only_for_the_current_window() {
+        let beam = Obstacle { kind: Kind::Beam, frame: 48_000, speed: 6.0, clear: DUCK_M };
+        let mut t = Tracker::new(vec![beam, Obstacle { frame: 144_000, ..beam }], RATE);
+        t.sample(0, beam.way_out());
+        assert_eq!(t.tracked_clear(), None);
+        t.sample(47_000, Vec3::ZERO);
+        assert_eq!(t.tracked_clear(), Some(false));
+        t.sample(48_000, beam.way_out());
+        t.sample(48_500, Vec3::ZERO);
+        assert_eq!(t.tracked_clear(), Some(true));
+        assert_eq!(t.close(), Some((beam, false)));
+        assert_eq!(t.tracked_clear(), None);
     }
 
     #[test]
