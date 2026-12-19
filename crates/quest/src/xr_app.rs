@@ -227,10 +227,7 @@ impl InputPoller {
                     let actions = [&confirm, &back, &menu];
                     [r.confirm, r.back, r.menu] = menu_gates[h].sync(actions.map(|a| button_sample(a, &session, paths[h]).ok().flatten()));
                     r.confirm_down = menu_gates[h].confirm_down();
-                    r.stick = match stick.state(&session, paths[h]) {
-                        Ok(v) if v.is_active => [v.current_state.x, v.current_state.y],
-                        _ => [0.0; 2],
-                    };
+                    r.stick = menu_gates[h].stick(stick_sample(&stick, &session, paths[h]));
                 }
                 Ok(synced_ns)
             };
@@ -291,6 +288,11 @@ impl Drop for InputPoller {
 /// A poisoned lock still holds usable state (release builds abort on panic).
 fn lock<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn stick_sample(a: &xr::Action<xr::Vector2f>, session: &xr::Session<xr::Vulkan>, path: xr::Path) -> Option<[f32; 2]> {
+    let v = a.state(session, path).ok()?;
+    v.is_active.then_some([v.current_state.x, v.current_state.y])
 }
 
 /// One hand's button after the last sync (None: inactive).
@@ -1034,10 +1036,9 @@ unsafe fn run_vulkan(
                 confirm |= pressed[0];
                 back |= pressed[1];
                 menu |= pressed[2];
-                if let Ok(v) = hands.stick.state(&session, hands.paths[h]) {
-                    if v.is_active && v.current_state.x.hypot(v.current_state.y) > stick[0].hypot(stick[1]) {
-                        stick = [v.current_state.x, v.current_state.y];
-                    }
+                let [x, y] = hands.menu_gates[h].stick(stick_sample(&hands.stick, &session, hands.paths[h]));
+                if x.hypot(y) > stick[0].hypot(stick[1]) {
+                    stick = [x, y];
                 }
             }
             if hold_watch.interrupted(now_ns, synced_ns) {
@@ -1121,7 +1122,7 @@ unsafe fn run_vulkan(
                     }
                     game.frame(&input, &mut host, &mut scene);
                     #[cfg(not(target_os = "android"))]
-                    app.publish(crate::desktop::player::Observed::of(&game, clock, &play_space));
+                    app.publish(crate::desktop::player::Observed::of(&game, clock, &play_space, stick));
                 }
             }
         }

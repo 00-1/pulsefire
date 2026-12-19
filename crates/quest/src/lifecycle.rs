@@ -63,7 +63,10 @@ enum Presence {
 /// resume a paused song. Like a trigger, each must be seen up after a
 /// break in input before a reported change to down counts as a press.
 #[derive(Default)]
-pub struct MenuGates([crate::trigger::Trigger; 3]);
+pub struct MenuGates {
+    buttons: [crate::trigger::Trigger; 3],
+    centered: bool,
+}
 
 /// A frozen frame or poller must not run down a menu hold timer.
 /// Allow several missed frames even at 72 Hz, well below the 400 ms
@@ -100,12 +103,23 @@ impl ConfirmHold {
 }
 
 impl MenuGates {
+    /// An inactive XR action reports zero. Only an active reading inside
+    /// the menu's re-arm band proves this hand has released the stick.
+    pub fn stick(&mut self, sample: Option<[f32; 2]>) -> [f32; 2] {
+        let Some([x, y]) = sample.filter(|[x, y]| x.is_finite() && y.is_finite()) else {
+            self.centered = false;
+            return [0.0; 2];
+        };
+        self.centered |= x.abs().max(y.abs()) < 0.3;
+        if self.centered { [x, y] } else { [0.0; 2] }
+    }
+
     pub fn confirm_down(&self) -> bool {
-        self.0[0].down()
+        self.buttons[0].down()
     }
 
     pub fn sync(&mut self, samples: [Option<crate::trigger::Sample>; 3]) -> [bool; 3] {
-        std::array::from_fn(|i| self.0[i].sync(samples[i]).is_some())
+        std::array::from_fn(|i| self.buttons[i].sync(samples[i]).is_some())
     }
 }
 
@@ -476,6 +490,26 @@ mod tests {
         }
         assert!(!lc.take_pause(), "start-up is not an interruption");
         lc
+    }
+
+    #[test]
+    fn each_stick_needs_a_live_center_after_an_interruption() {
+        let [mut left, mut right] = [MenuGates::default(), MenuGates::default()];
+        let push = [0.8, -0.4];
+        let idle = [0.0; 2];
+        for gap in [None, Some([f32::NAN, 0.0])] {
+            left.stick(Some(idle));
+            right.stick(Some(idle));
+            assert_eq!(left.stick(Some(push)), push);
+            assert_eq!(left.stick(gap), idle);
+            assert_eq!(left.stick(Some([0.0, -0.3])), idle);
+            assert_eq!(left.stick(Some(push)), idle);
+            assert_eq!(right.stick(Some(push)), push);
+            left.stick(Some([0.25, -0.25]));
+            assert_eq!(left.stick(Some(push)), push);
+            left = MenuGates::default();
+            assert_eq!(left.stick(Some(push)), idle);
+        }
     }
 
     #[test]

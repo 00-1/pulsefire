@@ -78,6 +78,7 @@ struct Mark {
 /// What a player perceives in one frame, with positions in root space.
 #[derive(Clone, Default)]
 pub struct Observed {
+    navigation: [f32; 2],
     screen: Option<Screen>,
     // Slot, tutorial completion and wrist correction on the title screen.
     profile: (usize, bool, i32),
@@ -149,9 +150,9 @@ impl EdgeTimes {
 }
 
 impl Observed {
-    pub fn of(app: &App, clock: Option<(Anchor, u32)>, space: &PlaySpace) -> Observed {
+    pub fn of(app: &App, clock: Option<(Anchor, u32)>, space: &PlaySpace, navigation: [f32; 2]) -> Observed {
         let root = |p: Vec3| space.to_root([p.x, p.y, p.z]);
-        let mut o = Observed { screen: Some(app.screen()), clock: clock.map(|c| c.0), space: (space.pos, space.yaw), ..Default::default() };
+        let mut o = Observed { navigation, screen: Some(app.screen()), clock: clock.map(|c| c.0), space: (space.pos, space.yaw), ..Default::default() };
         let fe = &app.fe;
         let p = &app.perf.snap;
         o.pace = Pace { frames: p.frames, missed: p.missed, frame_ms: p.frame.p50, edge_ms: p.edge.p50, sync_ms: p.sync.p50, lead_ms: p.lead.p50, frame_wait_ms: p.frame_wait.p50, seq: p.seq, ..Default::default() };
@@ -650,7 +651,14 @@ impl Player {
         self.app.post(MainEvent::Pause);
         self.reach(Screen::Paused)?;
         self.wait(400)?;
+        self.packet.hands[1].stick = [0.0, -1.0];
+        self.wait(150)?;
         self.app.post(MainEvent::Resume {});
+        self.wait(300)?;
+        if self.app.seen().navigation.iter().any(|v| v.abs() > 0.6) {
+            return Err("held stick navigated on return from Home".into());
+        }
+        self.packet.hands[1].stick = [0.0; 2];
         self.press(Screen::Paused, Act::Resume)?;
         self.play(5.0)?;
 
