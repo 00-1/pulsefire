@@ -18,6 +18,7 @@ use pulsefire::transport::{Deck, Request, Transport};
 use pulsefire_audio::mixer::FrameEvent;
 use pulsefire_audio::song::{click_track, CATALOGUE};
 use pulsefire_audio::synth::Sfx;
+use pulsefire_core::knobs::{self, Knob};
 use pulsefire_audio::{Mixer, SfxCmd, SfxQueue};
 
 struct Counting;
@@ -86,9 +87,12 @@ fn play(events: &Arc<[FrameEvent]>, start: i64, loop_end: Option<i64>) -> Reques
 }
 
 fn sfx_flood(q: &SfxQueue, n: u32) {
-    const KINDS: [Sfx; 7] = [Sfx::Shot, Sfx::HitPerfect, Sfx::HitGreat, Sfx::HitGood, Sfx::Milestone, Sfx::Stray, Sfx::HoldTick];
+    const KINDS: [Sfx; 9] = [Sfx::Whoosh, Sfx::Shot, Sfx::HitPerfect, Sfx::HitGreat, Sfx::HitGood, Sfx::Milestone, Sfx::Stray, Sfx::Whoosh, Sfx::HoldTick];
     for i in 0..n {
-        q.push(SfxCmd { sfx: KINDS[i as usize % KINDS.len()], pan: (i % 9) as f32 / 4.0 - 1.0, gain: 0.8, variant: i });
+        let k = i as usize % KINDS.len();
+        // One whoosh for a wall, one for a beam overhead.
+        let variant = if KINDS[k] == Sfx::Whoosh { Sfx::whoosh_variant(k == 0, i) } else { i };
+        q.push(SfxCmd { sfx: KINDS[k], pan: (i % 9) as f32 / 4.0 - 1.0, gain: 0.8, variant });
     }
 }
 
@@ -96,6 +100,7 @@ fn sfx_flood(q: &SfxQueue, n: u32) {
 fn callback_never_allocates_or_frees() {
     let a = Arc::new(Prepared::build(CATALOGUE[1], RATE));
     let b = Arc::new(Prepared::build(CATALOGUE[2], RATE));
+    let own = ["night-courier", "tin-carousel"].map(|id| Prepared::build(CATALOGUE.iter().find(|s| s.id == id).unwrap(), RATE));
     let queue = Arc::new(SfxQueue::new());
     let transport = Arc::new(Transport::default());
     let mixer = Mixer::new(RATE, queue.clone());
@@ -177,6 +182,23 @@ fn callback_never_allocates_or_frees() {
     let g = transport.post(play(&b.events, b.preview_frame, Some(b.preview_end)));
     wait_applied(&transport, g);
     sfx_flood(&queue, 64);
+    // The songs with instruments of their own, and the LAB's sound knobs
+    // turned through their whole range meanwhile.
+    for song in &own {
+        let g = transport.post(play(&song.events, song.preview_frame, None));
+        wait_applied(&transport, g);
+        for i in 0..=20 {
+            for k in [Knob::Room, Knob::Pads, Knob::RiseCut] {
+                let s = k.spec();
+                knobs::set(k, s.lo + (s.hi - s.lo) * i as f32 / 20.0);
+            }
+            sfx_flood(&queue, 9);
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        for k in [Knob::Room, Knob::Pads, Knob::RiseCut] {
+            knobs::set(k, k.spec().default);
+        }
+    }
     std::thread::sleep(Duration::from_millis(400));
 
     stop.store(true, Ordering::Release);

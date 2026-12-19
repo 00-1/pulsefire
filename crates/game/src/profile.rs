@@ -1274,7 +1274,13 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         // A partial replay can take the last free blocks needed by a
         // profile save. Only unlink after create succeeded.
         let _ = std::fs::remove_file(&tmp);
-    })
+    })?;
+    // The new name itself can still be in memory only. The file is whole
+    // either way, so a folder that cannot be synced is no failure.
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::File::open(dir).and_then(|d| d.sync_all());
+    }
+    Ok(())
 }
 
 /// File name of the best-run replay for a chart, relative to the data dir.
