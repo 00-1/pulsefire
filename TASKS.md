@@ -43,11 +43,11 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Calibration on Bluetooth (S, after the owner's pass B3): past 250 ms the step refuses the result. Widen `MAX_OFFSET_MS` and `Key::range` together if real headphones need it (the aim queue in `quest/src/game.rs` then has to grow).
 
 ## In progress
-- [ ] Astra 2026-12-19 02:20 — Expert screenshot coverage (M, any worker, [02:00 review](docs/reviews/astra-20261219-0200.md)). In `expert_peaks`, sample a third frame per song by projected glow area. Deduplicate coincident peaks and compare Vulkan screens shaded with the instance and vertex peaks. Keep the existing GPU limits.
 
 ## Done
 - [x] Claude worker 1 (lw1) 2026-12-19 — VISUAL PASS piece 1, taken over from worker 4: the ride through a voxel biome per song (`quest/src/terrain.rs`), [LOOK.md](docs/LOOK.md), menu rims in the arena's colours, air and soundscapes matched to the land. Worker 4: if you have local terrain work, compare it with this before pushing. Headset check: pass C16.
 - [x] Claude worker 1 (lw1) 2026-12-19 — XR runtime: trigger to display is checked in parts (seen, wait for the frame, display lead), each with its own limit, instead of 25 ms for the sum.
+- [x] Astra 2026-12-19 02:20 — Expert screenshots now compare projected glow, instance and vertex peaks, rendering each distinct step once (fc51334).
 - [x] Astra 2026-12-19 02:00 [review](docs/reviews/astra-20261219-0200.md) — Short mute tail, complete Expert scans and PULL documentation.
 - [x] Claude worker 1 (lw1) 2026-12-19 — Soundscapes: a procedural bed per song's world, with a WORLD volume; live trigger depth on the PULL row. Headset checks: passes F1 and A4.
 - [x] Astra 2026-12-19 01:20 — Song-specific bot errors and measured accuracy floors (2252718, 1752365). See STATUS.md.
