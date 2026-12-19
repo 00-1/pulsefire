@@ -119,7 +119,7 @@ impl Grades {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::game::{a, Chart, HandPose, MeshId, Modifier, PulseTrack, TargetState};
+    use crate::game::{a, Chart, Hand, HandPose, MeshId, Modifier, PulseTrack, TargetState};
     use crate::math::QUAT_ID;
 
     const HEAD: [f32; 3] = [0.0, 1.6, 0.0];
@@ -161,6 +161,44 @@ mod tests {
         lean.protect(target, 0.2);
         assert!(!centre.marks[0].blocked);
         assert!(lean.marks[0].blocked);
+    }
+
+    #[test]
+    fn the_hold_cursor_catches_the_rising_word_after_a_clear_hit() {
+        let mut p = play("hold 960 1 L b2 dur=480 path=b2>b3");
+        let tg = p.judge.targets()[0];
+        let dir = p.judge.position(&tg, tg.frame) - v(HEAD);
+        let pose = HandPose { pos: HEAD, rot: math::quat_look(a(dir)), valid: true };
+        let mut cues = Vec::new();
+        p.shoot(tg.frame, Hand::Left, pose, 0.0, &mut cues);
+        p.update(tg.frame, 0.0, &mut cues);
+        assert_eq!(p.score.perfect, 1);
+        assert_eq!(p.judge.active_hold(Hand::Left), Some(0));
+        let mut scene = Scene::default();
+        let mut draw = |ms: i64| {
+            scene.clear();
+            let t = ms as f64 * 0.001;
+            p.build_tracked_scene(tg.frame + 48 * ms, t, t * 2.0, &PulseTrack::default(), true, &[pose; 2], HEAD, &mut scene);
+            p.fx.iter().any(|f| matches!(f.kind, FxKind::Mark(_)))
+        };
+        assert!(draw(0), "a clear Perfect still shows");
+        assert!(!draw(250), "the cursor is crossing the grade");
+        assert!(!draw(390), "the word stays gone when the cursor moves past");
+        assert_eq!(p.judge.active_hold(Hand::Left), Some(0));
+    }
+
+    #[test]
+    fn fade_keeps_the_mine_clear_even_without_a_timing_ring() {
+        let mut p = play("mine 960 1 - g4");
+        p.set_modifier(Modifier::Fade);
+        p.view.reduce_motion = true;
+        let mine = p.judge.targets()[0];
+        let mut hit = a(p.judge.position(&mine, mine.frame));
+        hit[1] -= p.judge.radius * 1.3;
+        p.push_fx(mark(hit));
+        p.build_tracked_scene(mine.frame, 0.0, 0.0, &PulseTrack::default(), true, &[HandPose::default(); 2], HEAD, &mut Scene::default());
+        assert!(p.fx.is_empty());
+        assert_eq!(p.judge.state(0), TargetState::Pending);
     }
 
     #[test]
