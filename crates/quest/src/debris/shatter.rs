@@ -54,6 +54,11 @@ impl Voxel {
         Voxel { pos, vel, t0, hold: 0.0, secs, size, threshold, dims, colour }
     }
 
+    /// The same voxel hanging still, a little larger, for `hold` seconds of its life first.
+    pub(super) fn waiting(self, hold: f32) -> Voxel {
+        Voxel { hold, ..self }
+    }
+
     pub fn draw(&self, t: f64, scene: &mut Scene) {
         let age = (t - self.t0).max(0.0) as f32;
         let k = age / self.secs;

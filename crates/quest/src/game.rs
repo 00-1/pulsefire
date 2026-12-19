@@ -1421,7 +1421,7 @@ impl Play {
                     if let Some(h) = o.hand {
                         cues.push(Cue::Haptic { hand: h as usize, amplitude: 0.8, ms: 20 });
                     }
-                    self.shatter_note(o, 0.5, variant, t);
+                    self.unravel_hold(o, variant, t);
                     return;
                 }
                 let variant = Sfx::hold_tick(tuned, k, count);
@@ -1669,7 +1669,7 @@ impl Play {
     }
 
     /// Breaks the target of `o` into its own colour at `force` (0..=1), with
-    /// no grade in it: a twin's first half, the end of a hold.
+    /// no grade in it: a twin's first half.
     fn shatter_note(&mut self, o: &Outcome, force: f32, variant: u32, t: f64) {
         if self.view.reduce_motion {
             return;
@@ -1685,6 +1685,19 @@ impl Play {
         let count = (PARTICLES_PER_HIT as f32 * force).round() as u32;
         let b = Burst { pos, along: self.away(pos), radius: self.judge.radius * 0.85, body, hot: body, made_of: None, force, hold: 0.0, count, seed: variant.wrapping_mul(31) ^ 7 };
         debris::shatter(&mut self.particles, MAX_PARTICLES, &b, t);
+    }
+
+    /// The hold `o` finished comes apart down the end of the path it traced,
+    /// in the holding hand's colour.
+    fn unravel_hold(&mut self, o: &Outcome, variant: u32, t: f64) {
+        if self.view.reduce_motion {
+            return;
+        }
+        let Some(h) = self.judge.holds().iter().find(|h| Some(h.id) == o.note_id) else { return };
+        let joints = std::array::from_fn(|k| a(self.judge.hold_point(h, debris::joint_u(k))));
+        let colour = o.hand.map_or(ANY_COLOUR, |h| self.view.hands[h as usize]);
+        let beam = debris::Beam { joints, along: self.away(joints[0]), radius: self.judge.radius, colour, seed: variant.wrapping_mul(31) ^ 19 };
+        debris::unravel(&mut self.particles, MAX_PARTICLES, &beam, t);
     }
 
     /// The chain of the twin whose first half `o` broke snaps at that end.
@@ -4433,12 +4446,44 @@ mod tests {
         assert_eq!((shards, buzz), (0, [0.0, 0.35]));
         assert_eq!(sounds, [(Sfx::HoldTick, 0.5)]);
         let (shards, sounds, buzz) = felt(HOLD_CHART, Part::Tick(4), Judgement::Perfect);
-        assert_eq!((shards, buzz), (12, [0.0, 0.8]));
+        assert_eq!((shards, buzz), (debris::BEAM_VOXELS, [0.0, 0.8]));
         assert_eq!(sounds, [(Sfx::HitPerfect, 0.5)]);
         let (_, sounds, buzz) = felt(HOLD_CHART, Part::Break, Judgement::Miss);
         assert_eq!((sounds, buzz), (vec![(Sfx::Miss, 0.35)], [0.0, 0.4]));
         // Ticks dropped after it say nothing.
         assert_eq!(felt(HOLD_CHART, Part::Tick(4), Judgement::Miss), (0, vec![], [0.0; 2]));
+    }
+
+    #[test]
+    fn a_held_beam_unzips_from_its_end_along_the_path_it_traced() {
+        for calm in [false, true] {
+            let mut p = Play::new(&Chart::parse(HOLD_CHART).unwrap(), RATE, [0.0, 1.6, 0.0]);
+            p.view.reduce_motion = calm;
+            let h = p.judge.holds()[0].clone();
+            let frame = *h.ticks.last().unwrap();
+            let k = h.ticks.len() as u16;
+            let o = Outcome { note_id: Some(h.id), judgement: Judgement::Perfect, error: 0, hand: Some(Hand::Right), frame, target_frame: frame, pos: p.judge.hold_cursor(&h, frame), part: Part::Tick(k), bullseye: false };
+            p.feedback(&o, 1.0, &mut Vec::new());
+            if calm {
+                assert!(p.particles.is_empty(), "Reduce Motion throws nothing");
+                continue;
+            }
+            assert_eq!(p.particles.len(), debris::BEAM_VOXELS);
+            // Drawn at the break, every piece is on the end of the beam's path.
+            let mut scene = Scene::default();
+            for v in &p.particles {
+                v.draw(1.0, &mut scene);
+            }
+            let cubes = &scene.lists[MeshId::Cube as usize];
+            assert_eq!(cubes.len(), debris::BEAM_VOXELS);
+            let path: Vec<[f32; 3]> = (0..debris::BEAM_JOINTS).map(|j| a(p.judge.hold_point(&h, debris::joint_u(j)))).collect();
+            for c in cubes {
+                assert!(path.iter().any(|q| (0..3).all(|i| (c.pos[i] - q[i]).abs() < 1e-4)), "{:?} off the path", c.pos);
+            }
+            // In the holding hand's colour, its end bits paler.
+            let hand = p.view.hands[1];
+            assert!(cubes.iter().filter(|c| c.color[..3] == hand[..]).count() >= 1);
+        }
     }
 
     #[test]

@@ -20,6 +20,8 @@ mod blast;
 pub use blast::{blast, Mine, VOXELS as MINE_VOXELS};
 mod swarm;
 pub use swarm::{fliers, scatter, Swarm, VOXELS as SWARM_VOXELS};
+mod unravel;
+pub use unravel::{joint_u, unravel, Beam, JOINTS as BEAM_JOINTS, VOXELS as BEAM_VOXELS};
 
 /// Colours fade in this many steps instead of smoothly (brickmap's palette look).
 const STEPS: f32 = 4.0;
