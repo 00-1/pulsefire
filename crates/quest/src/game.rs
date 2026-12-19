@@ -2304,6 +2304,9 @@ pub fn ambient_scene(scene: &mut Scene, t: f64, beat: Option<(f64, Option<&Pulse
     }
 }
 
+/// How far ATOM's rings lean from lying flat.
+const ATOM_TILT: f32 = 0.42;
+
 /// An enemy wearing shell style `shell` (`profile::SHELLS`).
 pub fn shell_scene(scene: &mut Scene, shell: u8, species: Species, st: &Stance, to_hit: f32) {
     enemies::draw_timed(scene, species, st, Some(to_hit));
@@ -2346,11 +2349,13 @@ pub fn shell_scene(scene: &mut Scene, shell: u8, species: Species, st: &Stance, 
                 scene.push(MeshId::Cube, [p[0], p[1] + size * y, p[2]], [size * s; 3], turn, c);
             }
         }
-        // ATOM: two thin rings tumbling through each other.
+        // ATOM: two thin rings crossing, like tilted orbits. They never turn
+        // their face to the player, who could take one for the timing ring.
         6 => {
-            let a = t * std::f32::consts::PI * 0.25 + id * 0.7;
-            for (axis, a) in [([1.0, 0.2, 0.0], a), ([0.2, 1.0, 0.0], a + std::f32::consts::FRAC_PI_2)] {
-                scene.push(MeshId::Ring, p, [size * 1.45; 3], math::quat_axis_angle(axis, a), c);
+            for (k, way) in [1.0f32, -1.0].into_iter().enumerate() {
+                let turn = math::quat_axis_angle([0.0, 1.0, 0.0], way * t * std::f32::consts::PI * 0.25 + id + k as f32 * std::f32::consts::FRAC_PI_2);
+                let lie = math::quat_axis_angle([1.0, 0.0, 0.0], std::f32::consts::FRAC_PI_2 - ATOM_TILT);
+                scene.push(MeshId::Ring, p, [size * 1.45; 3], math::quat_mul(turn, lie), c);
             }
         }
         _ => {}
@@ -3589,6 +3594,15 @@ mod tests {
             let sc = draw(&p);
             assert_eq!(total(&sc, mesh), total(&plain, mesh) + n * enemies, "shell {shell}");
             assert_eq!(here(&sc), 1, "the enemy stays");
+        }
+        // ATOM's rings stay edge-on: a ring facing the player means "shoot as it closes".
+        for b in 0..64 {
+            let mut sc = Scene::default();
+            let st = Stance { pos: [0.0, 1.6, -7.0], face: QUAT_ID, size: 0.2, body: [1.0; 3], trim: [1.0; 3], glow: 1.0, beat: Some(f64::from(b) * 0.37), id: 3 };
+            shell_scene(&mut sc, 6, enemies::common(0, 0), &st, 5.0);
+            for r in &sc.lists[MeshId::Ring as usize] {
+                assert!(math::quat_rotate(r.rot, [0.0, 0.0, 1.0])[2].abs() < 0.45);
+            }
         }
         assert_eq!(p.judge.radius, play().judge.radius, "hit volume unchanged");
     }
