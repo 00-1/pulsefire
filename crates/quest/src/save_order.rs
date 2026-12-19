@@ -18,9 +18,22 @@ impl SaveOrder {
     }
 
     pub fn write(&self, ticket: u64, save: impl FnOnce() -> std::io::Result<()>) -> std::io::Result<bool> {
+        self.commit(ticket, false, save)
+    }
+
+    /// Once a clear starts, even a partial failure must bar older workers.
+    /// The clear itself stays retryable by a later save.
+    pub fn clear(&self, ticket: u64, save: impl FnOnce() -> std::io::Result<()>) -> std::io::Result<bool> {
+        self.commit(ticket, true, save)
+    }
+
+    fn commit(&self, ticket: u64, clear: bool, save: impl FnOnce() -> std::io::Result<()>) -> std::io::Result<bool> {
         let mut completed = self.completed.lock().unwrap_or_else(|e| e.into_inner());
         if ticket <= *completed {
             return Ok(false);
+        }
+        if clear {
+            *completed = ticket - 1;
         }
         save()?;
         *completed = ticket;

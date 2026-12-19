@@ -1,11 +1,12 @@
 //! Player slots on disk (`pulsefire_game::menu::players`): read once at
 //! start-up, then written on workers, never on the XR thread.
+mod clear;
 use crate::save_order::SaveOrder;
 use pulsefire_game::menu::players::{player_file, PLAYERS};
 use pulsefire_game::{profile, Profile};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::thread::{spawn, JoinHandle};
 
@@ -55,9 +56,6 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 struct Version {
     ready: Arc<OnceLock<bool>>,
-    // Shared by replacements until a clear removes the entry. A late clear
-    // must keep even the first post-clear save if its replacement fails.
-    written: Arc<AtomicBool>,
 }
 
 /// Wake readers even if the worker exits early or unwinds.
@@ -73,10 +71,6 @@ impl Replays {
     fn current(&self, name: &str, version: &Arc<OnceLock<bool>>) -> bool {
         lock(&self.latest).get(name).is_some_and(|v| Arc::ptr_eq(&v.ready, version))
     }
-
-    fn saved(&self, name: &str) -> bool {
-        lock(&self.latest).get(name).is_some_and(|v| v.written.load(Ordering::Relaxed))
-    }
 }
 
 /// What was on disk.
@@ -90,10 +84,11 @@ pub struct Loaded {
 // Ticket zero and already completed clears are skipped by SaveOrder.
 // Completing the clear separately also blocks stale saves if the new
 // profile write fails after the rename.
-fn archive(order: &SaveOrder, ticket: u64, path: &Path) -> std::io::Result<bool> {
-    order.write(ticket, || match std::fs::rename(path, path.with_extension("cleared")) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
-        _ => Ok(()),
+fn archive(order: &SaveOrder, ticket: u64, path: &Path, files: &Replays) -> std::io::Result<bool> {
+    order.clear(ticket, || {
+        // Wait out a pre-clear writer already past its identity check.
+        let _w = lock(&files.writing);
+        clear::finish(path)
     })
 }
 
@@ -111,6 +106,7 @@ fn staged_replay(name: &str) -> bool {
 impl Slots {
     pub fn open(dir: PathBuf) -> (Slots, Loaded) {
         let mut writable = [true; PLAYERS];
+        let mut hidden = [false; PLAYERS];
         let profiles = std::array::from_fn(|n| {
             let path = dir.join(player_file(n, "profile.txt"));
             let (p, note) = profile::load(&path);
@@ -118,13 +114,24 @@ impl Slots {
             writable[n] = note.saves_allowed();
             if !writable[n] {
                 log::warn!("profile kept as is; progress this session will not be saved");
+                return p;
             }
-            p
+            match clear::resume(&path) {
+                Ok(false) => p,
+                Ok(true) => Profile::default(),
+                Err(e) => {
+                    log::error!("player {} clear pending: {e}", n + 1);
+                    hidden[n] = true;
+                    writable[n] = false;
+                    Profile::default()
+                }
+            }
         });
         let last = std::fs::read_to_string(dir.join(PLAYER_FILE)).ok().and_then(|s| s.trim().parse::<usize>().ok());
         let player = last.filter(|n| (1..=PLAYERS).contains(n)).map_or(0, |n| n - 1);
         let mut replays = Vec::new();
         for (n, &allowed) in writable.iter().enumerate() {
+            if hidden[n] { continue; }
             let sub = player_file(n, "replays");
             for e in std::fs::read_dir(dir.join(&sub)).into_iter().flatten().flatten() {
                 let file = e.file_name();
@@ -140,7 +147,6 @@ impl Slots {
         for name in &replays {
             lock(&files.latest).insert(name.clone(), Version {
                 ready: Arc::new(OnceLock::from(true)),
-                written: Arc::new(AtomicBool::new(true)),
             });
         }
         let slots = Slots { dir, writable, clears: [const { AtomicU64::new(0) }; PLAYERS], profiles: Arc::new([const { SaveOrder::new() }; PLAYERS]), last: Arc::new(SaveOrder::new()), replays: Arc::new(files), workers: Mutex::default() };
@@ -165,7 +171,8 @@ impl Slots {
         let ticket = self.profiles[player].ticket();
         let (order, p, path) = (self.profiles.clone(), p.clone(), self.path(&player_file(player, "profile.txt")));
         let clear = self.clears[player].load(Ordering::Relaxed);
-        Some(spawn(move || match archive(&order[player], clear, &path).and_then(|_| order[player].write(ticket, || profile::save(&path, &p))) {
+        let files = self.replays.clone();
+        Some(spawn(move || match archive(&order[player], clear, &path, &files).and_then(|_| order[player].write(ticket, || profile::save(&path, &p))) {
             Ok(true) => log::info!("profile saved"),
             Ok(false) => log::debug!("skipped stale profile save"),
             Err(e) => log::error!("profile save failed: {e}"),
@@ -192,12 +199,11 @@ impl Slots {
     /// thread in the frame the song ended.
     pub fn save_replay(&self, name: &str, encode: crate::app::ReplayWriter) -> JoinHandle<()> {
         let pending = Pending(Arc::default());
-        let written = {
-            let mut files = lock(&self.replays.latest);
-            let written = files.get(name).map(|v| v.written.clone()).unwrap_or_default();
-            files.insert(name.to_string(), Version { ready: pending.0.clone(), written: written.clone() });
-            written
-        };
+        lock(&self.replays.latest).insert(name.to_string(), Version { ready: pending.0.clone() });
+        let player = (1..PLAYERS).find(|&n| name.starts_with(&player_file(n, "replays/"))).unwrap_or(0);
+        let clear = self.clears[player].load(Ordering::Relaxed);
+        let profiles = self.profiles.clone();
+        let profile_path = self.path(&player_file(player, "profile.txt"));
         let (order, name, path) = (self.replays.clone(), name.to_string(), self.path(name));
         spawn(move || {
             if !order.current(&name, &pending.0) {
@@ -206,13 +212,16 @@ impl Slots {
             let t0 = std::time::Instant::now();
             let bytes = encode();
             log::debug!("replay encoded: {name} in {:.2} ms", t0.elapsed().as_secs_f64() * 1e3);
+            if let Err(e) = archive(&profiles[player], clear, &profile_path, &order) {
+                log::error!("replay {name} waiting for clear: {e}");
+                return;
+            }
             let _w = lock(&order.writing);
             if !order.current(&name, &pending.0) {
                 return;
             }
             match profile::write_atomic(&path, &bytes) {
                 Ok(()) => {
-                    written.store(true, Ordering::Relaxed);
                     let _ = pending.0.set(true);
                     log::info!("replay saved: {name} ({} bytes)", bytes.len());
                 }
@@ -233,21 +242,11 @@ impl Slots {
         let replays = player_file(player, "replays/");
         lock(&self.replays.latest).retain(|name, _| !name.starts_with(&replays));
         let (order, files) = (self.profiles.clone(), self.replays.clone());
-        let (path, dir) = (self.path(&player_file(player, "profile.txt")), self.path(&replays));
+        let path = self.path(&player_file(player, "profile.txt"));
         Some(spawn(move || {
-            if let Err(e) = archive(&order[player], ticket, &path) {
+            if let Err(e) = archive(&order[player], ticket, &path, &files) {
                 log::error!("player {} not cleared: {e}", player + 1);
                 return;
-            }
-            let _w = lock(&files.writing);
-            for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
-                // A new best played since the clear is kept.
-                let name = format!("{replays}{}", e.file_name().to_string_lossy());
-                if name.ends_with(".pfr") && !files.saved(&name) {
-                    if let Err(e) = std::fs::remove_file(e.path()) {
-                        log::error!("replay {name} not removed: {e}");
-                    }
-                }
             }
             log::info!("player {} cleared", player + 1);
         }))
@@ -359,6 +358,9 @@ mod tests {
         let stale = slots.replay_reader(name);
         assert_eq!(slots.replay_reader(name)().unwrap(), b"old");
 
+        // Defer the clear worker until both replacement attempts finish.
+        let ticket = slots.profiles[1].ticket();
+        slots.clears[1].store(ticket, Ordering::Relaxed);
         let (go, wait) = std::sync::mpsc::channel();
         let save = slots.save_replay(name, Box::new(move || wait.recv().unwrap()));
         let watch = spawn(slots.replay_reader(name));
@@ -369,13 +371,16 @@ mod tests {
         assert_eq!(pace.join().unwrap().unwrap(), b"new");
         assert!(stale().is_none());
 
+        let replaced = slots.replay_reader(name);
         // Fail before rename, leaving the previous replay on disk.
         let tmp = dir.join(name).with_extension("tmp");
         std::fs::create_dir(&tmp).unwrap();
         slots.save_replay(name, Box::new(|| vec![1])).join().unwrap();
         assert_eq!(std::fs::read(dir.join(name)).unwrap(), b"new");
         assert!(slots.replay_reader(name)().is_none());
-        assert!(slots.replays.saved(name), "a delayed clear must keep the successful save");
+        assert!(replaced().is_none());
+        assert!(!archive(&slots.profiles[1], ticket, &dir.join("p2/profile.txt"), &slots.replays).unwrap());
+        assert_eq!(std::fs::read(dir.join(name)).unwrap(), b"new", "a delayed clear must keep the successful save");
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -393,7 +398,7 @@ mod tests {
         encoding.recv().unwrap();
         let stale = slots.replay_reader(name);
         slots.clear(0).unwrap().join().unwrap();
-        assert!(!slots.replays.saved(name));
+        assert!(!dir.join(name).exists() && slots.replay_reader(name)().is_none());
         slots.save_replay(name, Box::new(|| vec![2])).join().unwrap();
         go.send(vec![1]).unwrap();
         old.join().unwrap();
@@ -413,7 +418,7 @@ mod tests {
         let ticket = slots.profiles[0].ticket();
         slots.clears[0].store(ticket, Ordering::Relaxed);
         slots.save(0, &Profile::default()).unwrap().join().unwrap();
-        assert!(!archive(&slots.profiles[0], ticket, &path).unwrap());
+        assert!(!archive(&slots.profiles[0], ticket, &path, &slots.replays).unwrap());
         assert!(path.exists());
         assert_eq!(profile::load(&path).0, Profile::default());
         assert_eq!(profile::load(&path.with_extension("cleared")).0, old);
