@@ -93,6 +93,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] After pass A4 shows GPU and CPU time in menus (XS, any worker): ask for lower clocks (SUSTAINED_LOW, `set_perf_levels` in `quest/src/xr_app.rs`) in menus and on pause. Not before: menus draw the moving land too, and slower clocks could cost them frames.
 
 ## From cloud agents
+- [ ] Owner on headset (Second Wind): do the dark fence lengths near the field read as obstacles to dodge? If they do, lower the `Fence` weight in `kit` (`terrain/detail.rs`) or keep fences out of `FIELD_X`. ([report](docs/cloud/biomes-20261219-1912.md))
 - [ ] Owner on headset: in a final drop, fire off the beat into the boss. Do the shaking, brighter plates say "only its targets hurt it" without pulling your eye off the next target? Tune `SHIVER_M`, `SHIVER_SECS` and `SHIVER_REACH` in `boss.rs`. ([report](docs/cloud/enemies2-20261219-1852.md))
 - [ ] Review owner: R2 in TASKS "From cloud agents" can be closed once this lands. The other open item there, `quest` R3, is still open. ([report](docs/cloud/obstacles-20261219-1832.md))
 - [ ] Owner or Astra 2, once the `screenshot.rs` claims close: add `"undertow" => &[(48, "wreck-left"), (52, "wreck-near")]` to the bank shots in `quest/src/bin/screenshot.rs`. ([report](docs/cloud/structures-20261219-1822.md))
