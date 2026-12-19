@@ -1,0 +1,264 @@
+//! A hit splits the shell to either side of the aim ray. The original cell
+//! determines when a chunk dims and vanishes, identically for both eyes.
+
+use super::{cube, STEPS};
+use crate::game::{hash01, Scene};
+use crate::math;
+
+const GRAVITY: f32 = 9.8;
+/// Air drag (1/s): a burst opens fast, then hangs and falls.
+const DRAG: f32 = 4.0;
+/// Longest life of a voxel from a shot.
+pub const MAX_SECS: f32 = 0.5;
+
+/// One voxel thrown by a hit.
+#[derive(Clone, Copy, Debug)]
+pub struct Voxel {
+    pos: [f32; 3],
+    vel: [f32; 3],
+    t0: f64,
+    secs: f32,
+    size: f32,
+    threshold: f32,
+    colour: [f32; 3],
+}
+
+impl Voxel {
+    pub fn live(&self, t: f64) -> bool {
+        t - self.t0 < f64::from(self.secs)
+    }
+
+    /// Centre `age` seconds after the hit.
+    fn at(&self, age: f32) -> [f32; 3] {
+        // Closed-form linear drag on all axes, including the fall.
+        let glide = (1.0 - (-DRAG * age).exp()) / DRAG;
+        [
+            self.pos[0] + self.vel[0] * glide,
+            self.pos[1] + self.vel[1] * glide - (GRAVITY / DRAG) * (age - glide),
+            self.pos[2] + self.vel[2] * glide,
+        ]
+    }
+
+    pub fn draw(&self, t: f64, scene: &mut Scene) {
+        let age = (t - self.t0).max(0.0) as f32;
+        let k = age / self.secs;
+        if k >= 1.0 {
+            return;
+        }
+        // Hold the first 40 ms, then dither between adjacent tones. The
+        // last tone dissolves one shrinking cube at a time (see secs).
+        let tones = STEPS * (1.0 - 3.0 * (age - 0.04));
+        let level = (tones + self.threshold).floor().clamp(1.0, STEPS) / STEPS;
+        cube(scene, self.at(age), self.size * (1.0 - k * k), self.colour, level);
+    }
+}
+
+/// What broke, and how hard.
+#[derive(Clone, Copy, Debug)]
+pub struct Burst {
+    pub pos: [f32; 3],
+    /// Unit direction of the shot: the debris leaves with it, away from the player.
+    pub along: [f32; 3],
+    /// Radius of the body that broke.
+    pub radius: f32,
+    /// Two voxels in three take the body's colour, the rest the hot one.
+    pub body: [f32; 3],
+    pub hot: [f32; 3],
+    /// 0..=1.
+    pub force: f32,
+    pub count: u32,
+    pub seed: u32,
+}
+
+// Perimeter of a 3x3 slice across the shot. Opposite pairs keep the
+// smallest pip (four pieces) balanced. The third column is a dither rank.
+// At half coverage alternate cells survive, reversed on adjacent slices.
+//   0  7  2
+//   5  .  4
+//   3  6  1
+const RIM: [(f32, f32, u32); 8] = [
+    (-1.0, 1.0, 0), (1.0, -1.0, 1),
+    (1.0, 0.0, 4), (-1.0, 0.0, 5),
+    (1.0, 1.0, 2), (-1.0, -1.0, 3),
+    (0.0, -1.0, 6), (0.0, 1.0, 7),
+];
+
+/// Break a body into `count` voxels of its own grid, at most `cap` in `out`.
+pub fn shatter(out: &mut Vec<Voxel>, cap: usize, b: &Burst, t: f64) {
+    let pitch = b.radius * 0.55;
+    let right = math::normalize(math::cross(b.along, [0.0, 1.0, 0.0]));
+    let up = math::cross(right, b.along);
+    for k in 0..b.count {
+        if out.len() >= cap {
+            break;
+        }
+        let layer = k / 8 % 3;
+        let z = [0.0, -1.0, 1.0][layer as usize];
+        let (x, y, rank) = RIM[(k % 8) as usize];
+        let x = if b.seed & 1 == 0 { x } else { -x };
+        let order = if layer == 0 { rank } else { 7 - rank };
+        let threshold = ((order * 3 + layer) as f32 + 0.5) / 24.0;
+        let r = |salt: u32| hash01(b.seed.wrapping_mul(97).wrapping_add(k * 7919) ^ salt);
+
+        // Even the top and bottom cells peel off sideways. Small, hot
+        // chips lead the two fans. Keep the upward kick below the grade.
+        let hot = k % 3 == 0;
+        let side = if x != 0.0 { x } else if (b.seed ^ layer) & 1 == 0 { y } else { -y };
+        let kick = if hot { 4.0 } else { 2.0 };
+        let across = side * (2.5 + b.force * (kick + 2.0 * r(0x11)));
+        let lift = (y * 1.8 + 3.0 * (r(0x55) - 0.5)).min(2.1);
+        let away = 2.5 + 2.0 * r(0xAA);
+        out.push(Voxel {
+            pos: [0, 1, 2].map(|i| b.pos[i] + pitch * (x * right[i] + y * up[i] + z * b.along[i])),
+            vel: [0, 1, 2].map(|i| across * right[i] + lift * up[i] + away * b.along[i]),
+            t0: t,
+            secs: 0.3 + (MAX_SECS - 0.3) * threshold,
+            threshold,
+            size: pitch * ((if hot { 0.50 } else { 0.75 }) + 0.2 * r(0x99)),
+            colour: if hot { b.hot } else { b.body },
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::game::Instance;
+    use crate::mesh::MeshId;
+    use pulsefire_core::chart::{cell_angles, Difficulty};
+    use pulsefire_core::geom::{spherical, v3};
+
+    fn hit(count: u32) -> Burst {
+        Burst { pos: [0.0, 1.6, -7.0], along: [0.0, 0.0, -1.0], radius: 0.25, body: [0.1, 0.8, 1.0], hot: [1.0; 3], force: 1.0, count, seed: 5 }
+    }
+
+    fn burst(count: u32) -> Vec<Voxel> {
+        let mut v = Vec::new();
+        shatter(&mut v, 512, &hit(count), 2.0);
+        v
+    }
+
+    fn cubes(s: &Scene) -> &[Instance] {
+        &s.lists[MeshId::Cube as usize]
+    }
+
+    #[test]
+    fn a_body_breaks_along_its_own_grid() {
+        let v = burst(24);
+        assert_eq!(v.len(), 24);
+        for (i, a) in v.iter().enumerate() {
+            assert!(v[..i].iter().all(|b| b.pos != a.pos), "each voxel from a cell of its own");
+            assert!((0..3).all(|k| (a.pos[k] - [0.0, 1.6, -7.0][k]).abs() < 0.25), "inside the body");
+        }
+        let mut full = v[..10].to_vec();
+        shatter(&mut full, 12, &hit(24), 0.0);
+        assert_eq!(full.len(), 12, "capped");
+    }
+
+    #[test]
+    fn each_grade_clears_the_aim_line_across_the_chart() {
+        let mut voxels = Vec::with_capacity(24);
+        for seated in [false, true] {
+            for col in 0..7 {
+                for row in 1..=4 {
+                    let (az, el) = cell_angles(col as f32, row as f32, seated);
+                    let dir = spherical(az, el, 1.0, 0.0);
+                    let right = dir.cross(v3(0.0, 1.0, 0.0)).norm();
+                    let vec = |p: [f32; 3]| v3(p[0], p[1], p[2]);
+                    for (count, force) in [(24, 1.0), (16, 2.0 / 3.0), (8, 1.0 / 3.0), (12, 1.0), (4, 1.0 / 3.0)] {
+                        // The largest body and smallest kick give the least clearance.
+                        let radius = Difficulty::Easy.target_radius() * 0.85;
+                        let b = Burst { along: [dir.x, dir.y, dir.z], radius, force, seed: col * 4 + row, ..hit(count) };
+                        voxels.clear();
+                        shatter(&mut voxels, 24, &b, 0.0);
+                        let mut left = 0;
+                        for v in &voxels {
+                            let side = (vec(v.at(0.12)) - vec(b.pos)).dot(right);
+                            left += u32::from(side < 0.0);
+                            // Include the cube's full projected half-width, even before shrink.
+                            let half = 0.5 * v.size * (right.x.abs() + right.z.abs());
+                            assert!(side.abs() - half > 0.1, "{az} {el} {count}: {side} ± {half}");
+                            for age in [0.04, 0.12, 0.25, v.secs] {
+                                assert!((vec(v.at(age)) - vec(v.pos)).dot(dir) > 0.0, "toward the head");
+                            }
+                        }
+                        assert_eq!(left, count / 2, "both fans");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn dither_staggers_adjacent_cells_then_drops_half_the_cubes() {
+        let v = burst(24);
+        let mut s = Scene::default();
+        for x in &v {
+            x.draw(2.165, &mut s);
+        }
+        // At 165 ms the desired intensity is halfway between tones 2 and 3.
+        // Both colours have a full blue channel.
+        let levels: Vec<_> = cubes(&s).iter().map(|i| i.color[2]).collect();
+        assert_eq!(levels.iter().filter(|&&l| l == 0.5).count(), 12);
+        assert_eq!(levels.iter().filter(|&&l| l == 0.75).count(), 12);
+        for (i, a) in v.iter().enumerate() {
+            for (j, b) in v[..i].iter().enumerate() {
+                let distance: f32 = (0..3).map(|k| (a.pos[k] - b.pos[k]).abs()).sum();
+                if distance < hit(24).radius * 0.6 {
+                    assert_ne!(levels[i], levels[j], "face neighbours {i} and {j}");
+                }
+            }
+        }
+        for (t, remaining) in [(2.3, 24), (2.35, 18), (2.4, 12), (2.45, 6), (2.5, 0)] {
+            s.clear();
+            v.iter().for_each(|x| x.draw(t, &mut s));
+            assert_eq!(s.len(), remaining);
+            assert_eq!(v.iter().filter(|x| x.live(t)).count(), remaining);
+        }
+    }
+
+    #[test]
+    fn fade_is_monotone_and_uses_elapsed_time_only() {
+        let v = burst(24);
+        let mut s = Scene::default();
+        let mut reference = None;
+        for hz in [72, 90, 120] {
+            let mut previous = [1.0; 24];
+            let mut samples = Vec::new();
+            for frame in 0..=hz / 2 {
+                let t = 2.0 + f64::from(frame) / f64::from(hz);
+                s.clear();
+                for (x, last) in v.iter().zip(&mut previous) {
+                    let before = cubes(&s).len();
+                    x.draw(t, &mut s);
+                    let level = cubes(&s).get(before).map_or(0.0, |c| c.color[2]);
+                    assert!(level <= *last && (level > 0.0) == x.live(t));
+                    *last = level;
+                }
+                if frame % (hz / 6) == 0 {
+                    samples.push(cubes(&s).to_vec());
+                }
+            }
+            assert_eq!(previous, [0.0; 24]);
+            assert_eq!(reference.get_or_insert_with(|| samples.clone()), &samples);
+        }
+    }
+
+    #[test]
+    fn debris_opens_never_reaches_the_player_and_is_gone_in_time() {
+        let v = burst(24);
+        let spread = |t: f64| {
+            let mut s = Scene::default();
+            v.iter().for_each(|x| x.draw(t, &mut s));
+            let c = cubes(&s);
+            (c.len(), c.iter().map(|i| i.pos[0].abs()).fold(0.0, f32::max), c.iter().map(|i| i.pos[2]).fold(f32::MIN, f32::max), c.iter().map(|i| i.scale[0]).fold(0.0, f32::max))
+        };
+        assert!(spread(2.1).1 > spread(2.0).1 + 0.15);
+        for i in 0..60 {
+            assert!(spread(2.0 + f64::from(i) * 0.01).2 < -5.0, "stays by the target");
+        }
+        assert!(spread(2.0 + 0.97 * f64::from(MAX_SECS)).3 < 0.03, "shrinks out");
+        assert_eq!(spread(2.0 + f64::from(MAX_SECS)).0, 0);
+        assert!(v.iter().all(|x| x.live(2.0) && !x.live(2.0 + f64::from(MAX_SECS))));
+    }
+}
