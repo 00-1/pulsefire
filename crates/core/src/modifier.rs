@@ -2,6 +2,7 @@
 //! full tempo without No-Fail or assist earns that modifier's medal.
 
 use crate::chart::{cell_angles, Chart, Difficulty, Hand, Note, NoteKind, Shape, COLUMNS};
+use crate::geom::length;
 use crate::obstacle::Kind as ObstacleKind;
 use crate::replay::{FLAG_FADE, FLAG_MIRROR, FLAG_ONE_HAND, FLAG_ONE_LIFE};
 use crate::tempo::TempoMap;
@@ -103,7 +104,7 @@ pub fn one_hand_reaches(a: &Note, b: &Note, tempo: &TempoMap, d: Difficulty) -> 
     let secs = tempo.tick_to_seconds(b.tick) - tempo.tick_to_seconds(a.end_tick());
     let (from, to) = (end_cell(a), (f32::from(b.col), b.row));
     let (from, to) = (cell_angles(from.0, from.1, false), cell_angles(to.0, to.1, false));
-    let degrees = f64::from((from.0 - to.0).hypot(from.1 - to.1));
+    let degrees = f64::from(length(from.0 - to.0, from.1 - to.1));
     // A millisecond of slack, so rounding never splits equal rhythms.
     secs + 0.001 >= gap.max(degrees / speed)
 }
@@ -150,7 +151,7 @@ impl Chart {
                 Shape::Burst { step, .. } | Shape::Armour { step, .. } | Shape::Split { step, .. } => {
                     let secs = self.tempo.tick_to_seconds(n.tick + step) - self.tempo.tick_to_seconds(n.tick);
                     // Between a splitter's two the hand crosses the whole way.
-                    let across = if let Shape::Split { dir, .. } = n.shape { f64::from(24.0 * dir.0.hypot(dir.1)) / speed } else { 0.0 };
+                    let across = if let Shape::Split { dir, .. } = n.shape { f64::from(24.0 * length(dir.0, dir.1)) / speed } else { 0.0 };
                     if secs + 0.001 < quickest.max(across) {
                         n.shape = Shape::Tap;
                     }

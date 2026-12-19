@@ -88,8 +88,40 @@ pub fn spherical(az_deg: f32, el_deg: f32, dist: f32, eye_height: f32) -> Vec3 {
     v3(dist * el.cos() * az.sin(), eye_height + dist * el.sin(), -dist * el.cos() * az.cos())
 }
 
+/// Length of (x, y) for anything that decides a chart. `f32::hypot` comes from
+/// the platform's own maths library and may round its last bit differently on
+/// a headset than on a desktop; sums, products and square roots may not.
+pub fn length(x: f32, y: f32) -> f32 {
+    (x * x + y * y).sqrt()
+}
+
 #[cfg(test)]
 mod tests {
+    /// A chart that differed between devices would refuse its own replays.
+    #[test]
+    fn chart_rules_use_no_platform_maths() {
+        for (name, source) in [
+            ("song.rs", include_str!("../../audio/src/song.rs")),
+            ("figures.rs", include_str!("../../audio/src/song/figures.rs")),
+            ("moments.rs", include_str!("../../audio/src/song/moments.rs")),
+            ("bursts.rs", include_str!("../../audio/src/song/bursts.rs")),
+            ("twins.rs", include_str!("../../audio/src/song/twins.rs")),
+            ("modifier.rs", include_str!("modifier.rs")),
+            ("chart.rs", include_str!("chart.rs")),
+            ("tempo.rs", include_str!("tempo.rs")),
+        ] {
+            for (n, line) in source.split("mod tests {").next().unwrap().lines().enumerate() {
+                // The music's level is no part of a chart.
+                if line.contains("self.music_trim_db() / 20.0") {
+                    continue;
+                }
+                for call in [".hypot(", ".sin(", ".cos(", ".tan(", ".sin_cos(", ".atan2(", ".acos(", ".exp(", ".ln(", ".log2(", ".log10(", ".powf(", ".powi(", ".cbrt("] {
+                    assert!(!line.contains(call), "{name}:{}: {call}", n + 1);
+                }
+            }
+        }
+    }
+
     use super::*;
 
     #[test]

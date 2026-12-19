@@ -2537,7 +2537,7 @@ pub struct ShapeRules {
 
 /// Degrees between two standing-grid cells (12 per column and per row).
 pub fn cell_sweep_deg(a: (f32, f32), b: (f32, f32)) -> f32 {
-    12.0 * ((b.0 - a.0).hypot(b.1 - a.1))
+    12.0 * pulsefire_core::geom::length(b.0 - a.0, b.1 - a.1)
 }
 
 impl ShapeRules {
