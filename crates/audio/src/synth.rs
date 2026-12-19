@@ -105,6 +105,7 @@ const TUNED: u32 = 1 << 31;
 pub const SFX_TAIL_SECS: f32 = 0.12;
 /// Every SFX fades out linearly over its last 30 ms (no click at the cut).
 pub const SFX_FADE_SECS: f32 = 0.03;
+const INSTR_FADE_SECS: f32 = 0.004;
 
 impl Sfx {
     /// Total length in seconds, fade included. All sounds that can play
@@ -611,6 +612,12 @@ impl Voice {
         match self.patch {
             // GAME_DESIGN §8 tail trim: fade to zero at the voice's end.
             Patch::Sfx(_) => s * ((self.len - t) / SFX_FADE_SECS).clamp(0.0, 1.0),
+            // Fade both mid and side before panning and the delay send.
+            Patch::Instr(_) if self.len - t < INSTR_FADE_SECS => {
+                let gain = (self.len - t) / INSTR_FADE_SECS;
+                self.side *= gain;
+                s * gain
+            }
             Patch::Instr(_) => s,
         }
     }
@@ -624,9 +631,10 @@ impl Voice {
             let s = self.sample(dt);
             fr[0] += s * self.gl + self.side;
             fr[1] += s * self.gr - self.side;
-        }
-        if self.t >= self.len {
-            self.active = false;
+            if self.t >= self.len {
+                self.active = false;
+                break;
+            }
         }
     }
 
@@ -646,9 +654,10 @@ impl Voice {
             fr[1] += r;
             sf[0] += l * k;
             sf[1] += r * k;
-        }
-        if self.t >= self.len {
-            self.active = false;
+            if self.t >= self.len {
+                self.active = false;
+                break;
+            }
         }
     }
 
@@ -665,6 +674,34 @@ fn milestone_pitch(root: f32, minor: f32, t: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn instrument_tails_end_smoothly_inside_a_block() {
+        for hz in [44100, 48000] {
+            for instr in [Instr::Kick, Instr::Lead, Instr::Snare] {
+                let render = |block| {
+                    let mut v = Voice::default();
+                    v.start(Patch::Instr(instr), 220.0, 1.0, 0.1, 0.0, 0.0, 1);
+                    let mut dry = vec![0.0; hz * 2];
+                    let mut wet = dry.clone();
+                    for (a, b) in dry.chunks_mut(block).zip(wet.chunks_mut(block)) {
+                        v.render_add_send(a, b, 1.0 / hz as f32);
+                    }
+                    assert!(!v.active);
+                    (dry, wet)
+                };
+                let (dry, wet) = render(hz * 2);
+                let (single, send) = render(2);
+                assert!(dry == single && wet == send);
+                if instr == Instr::Kick {
+                    let end = hz * 6 / 10;
+                    let tail = &dry[2 * (end - hz / 100)..];
+                    assert!(tail.iter().any(|x| x.abs() > 0.01));
+                    assert!(tail.windows(3).all(|w| (w[2] - w[0]).abs() < 0.001));
+                }
+            }
+        }
+    }
+
     #[test]
     fn milestone_follows_each_song_triad() {
         for s in crate::song::CATALOGUE.iter() {
