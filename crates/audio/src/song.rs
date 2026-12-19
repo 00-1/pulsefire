@@ -700,6 +700,31 @@ const SECOND_WIND: Style = Style {
     climb: &[(0, 0, 2), (2, 1, 2), (4, 2, 2), (8, 0, 2), (10, 1, 2), (12, 2, 2)],
     roll: &[4, 6, 8, 10, 12, 13, 14, 15],
 };
+// i IV VII III, each a fourth above the last. Oom on each beat's first
+// third, pah on its last; the fourth beat walks up (or down) by steps
+// into the next chord. The eighth bar steps plainly home to start the
+// next phrase, and the lift throws the second pah up an octave.
+fn carousel_bass(bar: u32, step: u8, lift: bool) -> (i32, f32) {
+    let (root, walk) = match bar % 4 {
+        0 => (0, [0, 1, 2]),
+        1 => (3, [3, 4, 5]),
+        2 => (6, [5, 4, 3]),
+        _ if bar % 8 == 7 => (2, [3, 2, 1]),
+        _ => (2, [4, 3, 1]),
+    };
+    let pah = if lift { 7 } else { 4 };
+    match step {
+        0 => (root, 1.0),
+        8 => (root, 0.9),
+        4 => (root + 2, 0.75),
+        6 => (root + pah, 0.7),
+        12 => (walk[0], 0.85),
+        13 => (walk[1], 0.72),
+        14 => (walk[2], 0.8),
+        _ => (root + 4, 0.7),
+    }
+}
+
 const TIN_CAROUSEL: Style = Style {
     // Dorian i IV VII III over an oom-pah-pah, in thirds (`Feel::Triple`).
     chords: [0, 3, 6, 2],
@@ -1364,6 +1389,8 @@ impl Song {
                             undertow_bass(bar_in_sec, st)
                         } else if sec == Drop && spec.id == "salt-radio" {
                             radio_bass(bar_in_sec, st)
+                        } else if sec == Drop && spec.id == "tin-carousel" {
+                            carousel_bass(bar_in_sec, st, lift)
                         } else if sec == Drop && spec.id == "copper-circuit" {
                             let (interval, vel) = copper_bass(bar_in_sec, st, up);
                             (degree + interval, vel)
@@ -2657,6 +2684,35 @@ mod tests {
         }
         assert!(mines > 0);
         assert!(middle[0] == 0 && middle[2] > 12 && middle[3] > middle[2], "middle thirds: {middle:?}");
+    }
+
+    #[test]
+    fn the_carousel_bass_walks_by_steps_into_every_chord_of_its_drops() {
+        let spec = find("tin-carousel").unwrap();
+        let song = Song::generate(spec);
+        let degree = |n: u8| (0..21).find(|&d| spec.scale.note(spec.root, d) == n).expect("bass note in key");
+        let bass = |b: usize| -> Vec<(u64, i32)> {
+            let bar = b as u64 * BAR..(b as u64 + 1) * BAR;
+            song.events.iter().filter(|e| e.instr == spec.bass && bar.contains(&e.tick)).map(|e| ((e.tick - bar.start) / S16, degree(e.note))).collect()
+        };
+        let (mut walks, mut octaves) = (0, 0);
+        for b in 0..song.bars as usize - 1 {
+            if song.bar_sections[b] != Drop || song.bar_sections[b + 1] != Drop {
+                continue;
+            }
+            let (this, next) = (bass(b), bass(b + 1));
+            // Oom on the bar's chord root, a walk of steps into the next one.
+            let root = song.bar_chords[b][0];
+            assert_eq!(this[0], (0, degree(root)), "bar {b}");
+            let tail: Vec<i32> = this.iter().filter(|n| n.0 >= 12).map(|n| n.1).chain([next[0].1]).collect();
+            assert_eq!(tail.len(), 4, "bar {b}: {this:?}");
+            assert!(tail.windows(2).all(|w| (w[1] - w[0]).abs() <= 2), "bar {b} leaps: {tail:?}");
+            walks += 1;
+            octaves += usize::from(this.iter().any(|n| n.0 == 6 && n.1 == this[0].1 + 7));
+        }
+        assert_eq!(walks, 30, "two drops of sixteen bars");
+        // Only the lift's second pah leaps an octave.
+        assert!((10..=16).contains(&octaves), "{octaves} octave pahs");
     }
 
     #[test]
