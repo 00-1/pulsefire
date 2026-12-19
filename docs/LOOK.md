@@ -86,6 +86,14 @@ The plunger, arms and blades [close with the ring](research/astra4-20261219-1117
 
 Compare `kinds-copper-circuit-mono.png` 150 ms early with `kinds-copper-circuit-closed.png` at the shot and `kinds-copper-circuit-still.png` at the same instant with Reduce Motion. Look for the breaker in `boss-copper-circuit-fight.png` and its burst in `boss-copper-circuit-dead.png`.
 
+## Undertow
+
+Above the sea bed, the [anglerfish](../crates/quest/src/enemies/undertow.rs) carries a bright lure over a row of teeth. The squid draws its two hooked tentacles together on each beat. The sea turtle takes two beats per stroke, folding its flippers back as it lifts them.
+
+The armoured pufferfish swells every two beats. Its eyes peek over the steel and the last plate hides its puckered mouth. The giant in the final drop takes a whole bar to puff up and settle. Reduce Motion holds the pufferfish still and leaves the tentacles and flippers spread.
+
+Compare `kinds-undertow-mono.png` and `kinds-undertow-still.png` at ring closure in the stereo gallery. Look for the giant behind the targets in `boss-undertow-fight.png` and its burst in `boss-undertow-dead.png`.
+
 ## Night Courier
 
 The city at night has [its own street life](../crates/quest/src/enemies/courier.rs). An alley cat sits up in a collar of trim and swishes its tail every two beats. A pigeon beats grey wings on each beat. A traffic signal looks out from under its cap, its lamps lit down the middle. The armoured one is the night tram: eyes behind the windscreen, low headlamps, and a pantograph that snaps up to the wire on each beat and sinks back. On the giant in the last drop it touches every second beat. All moving parts sit behind the bodies, so nothing crosses the ring or reaches the hand marks. Reduce Motion holds the tail and wings still and leaves the pantograph down. Each one keeps the draw budget of the species it replaced. Check `enemies.png`, `kinds-night-courier-mono.png` and `boss-night-courier-fight.png`.
