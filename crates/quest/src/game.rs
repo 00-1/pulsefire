@@ -1478,6 +1478,7 @@ impl Play {
                 // It breaks at once, under the full hit that comes with the pair.
                 cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::HitGreat, pan, gain: 0.4, variant: Impact::TwinFirst.variant(tuned) }));
                 self.shatter_note(o, 0.5, variant, t);
+                self.tear_half(o, t);
                 self.snap_tether(o, variant, t);
                 return;
             }
