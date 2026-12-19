@@ -353,7 +353,14 @@ impl Chart {
                     }
                 }
                 "tempo" => tempo.push(TempoChange {
-                    tick: num(f.next(), ln, "tempo tick")?,
+                    tick: {
+                        let tick = num(f.next(), ln, "tempo tick")?;
+                        // Bound segment lengths before exact tempo arithmetic.
+                        if tick > MAX_TICK {
+                            return Err(ChartError::Syntax { line: ln, msg: "tempo tick" });
+                        }
+                        tick
+                    },
                     bpm_milli: f.next().and_then(parse_milli).ok_or(ChartError::Syntax { line: ln, msg: "tempo bpm" })?,
                 }),
                 "meter" => {
@@ -486,7 +493,7 @@ impl Chart {
                     }
                 }
                 Shape::Hold { dur, path, len } => {
-                    if dur == 0 || len == 0 || usize::from(len) > MAX_PATH || n.tick + dur > MAX_TICK {
+                    if dur == 0 || len == 0 || usize::from(len) > MAX_PATH || n.end_tick() > MAX_TICK {
                         return Err(ChartError::ShapeRange { id: n.id });
                     }
                     if path[..usize::from(len)].iter().any(|&(c, r)| !on_grid(c, r)) {
@@ -609,6 +616,29 @@ tap 960 2 R f1   # simultaneous
 tap 1440 3 any d2.5
 mine 2400 4 - d3
 ";
+
+    #[test]
+    fn hold_end_matches_wide_arithmetic() {
+        let mut seed = 17u32;
+        for _ in 0..64 {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            let tick = u64::from(seed).max(2400);
+            let room = MAX_TICK - tick;
+            for dur in [1, room, room + 1, u64::MAX - tick + 1, u64::MAX] {
+                let text = format!("{SAMPLE}hold {tick} 5 L b2 dur={dur} path=b2>c2.5");
+                let end = u128::from(tick) + u128::from(dur);
+                if end > u128::from(MAX_TICK) {
+                    assert_eq!(Chart::parse(&text).unwrap_err(), ChartError::ShapeRange { id: 5 });
+                } else {
+                    let c = Chart::parse(&text).unwrap();
+                    assert_eq!(c.last_tick(), end as u64);
+                    let copy = Chart::parse(&c.to_text()).unwrap();
+                    assert_eq!(copy.notes, c.notes);
+                    assert_eq!(copy.hash(), c.hash());
+                }
+            }
+        }
+    }
 
     #[test]
     fn parse_and_round_trip() {
