@@ -272,11 +272,26 @@ def open_again(log, why):
     return Headset()
 
 
+def daily_saved():
+    """False only for a profile that is there without a DAILY."""
+    text = shell(f"run-as {PKG} cat files/profile.txt", check=True)
+    if not need(text.startswith("pulsefire-profile"), "profile on disk readable"):
+        raise Stop("no profile on disk")
+    return re.search(r"^daily ", text, re.M) is not None
+
+
 def runtime_gone(log, out):
     """The same from the runtime's side, at whichever call comes next: the
     session in a menu, the instance in a song, and a loss with notice."""
     print("\n-- the runtime goes away")
-    runtime_lost(log, out, Headset(), "session", r"XrSession was lost", "session lost in a menu")
+    # With a save still owed: the title draws today's DAILY into the profile,
+    # and only leaving the game writes it.
+    shell(f"am force-stop {PKG}")
+    shell(f"run-as {PKG} sed -i /^daily/d files/profile.txt", check=True)
+    headset = open_again(log, "with a save owed")
+    need(not daily_saved(), "before a lost session: the new DAILY is not on disk")
+    runtime_lost(log, out, headset, "session", r"XrSession was lost", "session lost in a menu")
+    need(daily_saved(), "session lost in a menu: the owed save was written")
     headset = open_again(log, "after a lost session")
     headset.press(f"{RIGHT}/a/click", 500)
     log.wait(r"screen SongSelect", "before a lost instance: songs", must=True)
