@@ -622,7 +622,7 @@ Menu, focus loss and headset-off events pause play. Menu during WATCH stops the 
 **LEFT LOST / RIGHT LOST** appears when a controller in use loses aim tracking for about a second (`quest/src/handloss.rs`).
 
 * In two-hand play a controller counts for 15 seconds after firing. A pull without tracking starts the same one-second grace period. Repeated pulls during the outage cannot extend it.
-* In 1 HAND the dominant controller has priority. If it has been missing for over two seconds and the other hand has tracked within the last second, the other hand plays. Once the warning appears, RESTART can make the switch immediately. The setting stays the same.
+* In 1 HAND the dominant controller has priority. If it has been missing for over two seconds and the other hand has tracked within the last second, the other hand plays. A dominant controller that has not moved for four seconds while the other one has counts as put down too ([`resting.rs`](../crates/quest/src/app/resting.rs)). Once the warning appears, RESTART can make the switch immediately. The setting stays the same.
 * Only the hand chosen for a solo run can pause it, even before its first shot or after a long rest. ENDLESS keeps that hand through every drop.
 * Recovery clears the warning and leaves play paused. RESUME keeps the hand assignments and lets you play through the same outage. After tracking returns, a new loss can pause a solo run immediately after the grace period. In two-hand play that hand must fire again first.
 

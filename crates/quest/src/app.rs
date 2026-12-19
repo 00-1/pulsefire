@@ -20,6 +20,7 @@ use metronome::{PREVIEW_CLICK_VEL, even};
 mod pass;
 mod play_space;
 mod replay_load;
+mod resting;
 mod rewards;
 pub use play_space::{PlaySpace, yaw_of};
 use replay_load::Refused;
@@ -719,6 +720,8 @@ pub struct App {
     just_returned: bool,
     /// Last active tracking, with startup grace and confirmed losses cleared.
     aim_seen: Option<[f64; 2]>,
+    /// Which controllers lie still, as on a desk.
+    resting: resting::Resting,
     /// No panel yet after gameplay, WATCH or a timing test. Its first
     /// update sets the earliest display time for a new menu pull.
     panel_since_ns: Option<i64>,
@@ -784,6 +787,7 @@ impl App {
             away: false,
             just_returned: false,
             aim_seen: None,
+            resting: Default::default(),
             panel_since_ns: Some(i64::MIN),
             pause_needs_pose: false,
             want_preview: None,
@@ -838,6 +842,7 @@ impl App {
     /// Host: the play space moved (recentre, or a runtime recentre event).
     /// Menus re-place in front of the head; a waiting step 1 target too.
     pub fn recentred(&mut self) {
+        self.resting.moved_space();
         if matches!(self.start_facing, StartFacing::Asked(_)) {
             self.start_facing = StartFacing::Done;
         }
@@ -1143,14 +1148,17 @@ impl App {
     }
 
     /// START and AUTO use the same chart hand and Easy lane bias.
-    /// Only a solo chart follows the remaining controller.
+    /// Only a solo chart follows the controller that is there and held.
     fn run_hand(&self, modifier: Modifier) -> Hand {
         let hand = self.fe.profile.settings.dominant_hand();
         if modifier != Modifier::OneHand {
             return hand;
         }
         let other = if hand == Hand::Left { Hand::Right } else { Hand::Left };
-        let away = |h: Hand| self.aim_seen.map_or(0.0, |seen| self.t - seen[h as usize]);
+        let away = |h: Hand| {
+            let unseen = self.aim_seen.map_or(0.0, |seen| self.t - seen[h as usize]);
+            unseen.max(self.resting.secs(h as usize, self.t))
+        };
         if away(hand) > HAND_AWAY_SECS && away(other) < HAND_AWAY_SECS / 2.0 {
             other
         } else {
@@ -1245,6 +1253,7 @@ impl App {
                 seen[h] = input.t;
             }
         }
+        self.resting.track(input.t, &input.hands, input.aim_tracked);
         if std::mem::take(&mut self.just_returned) {
             // The runtime may have skipped every frame while suspended.
             if let Some(end) = self.run.as_mut().and_then(|r| r.end_t.as_mut()) {
