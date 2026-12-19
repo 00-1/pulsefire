@@ -2092,14 +2092,10 @@ impl Play {
         }
         shed::shed_scene(&self.sheds, t, scene);
         topple::topple_scene(&self.topples, t, scene);
-<<<<<<< ours
-        torn::torn_scene(&self.torn, t, scene);
-        escape::fleeing_scene(&self.fleeing, t, scene);
-=======
         if self.live_scale(t) > 0.0 {
             torn::torn_scene(&self.torn, t, scene);
         }
->>>>>>> theirs
+        escape::fleeing_scene(&self.fleeing, t, scene);
         self.dropped_scene(t, scene);
 
         self.fx_scene(t, calm, grades, scene);
