@@ -18,6 +18,7 @@ mod fingerprint;
 mod mix;
 mod speaker;
 mod qa;
+mod width;
 
 const RATE: u32 = 48_000;
 
@@ -91,6 +92,13 @@ fn main() {
     if std::env::args().nth(1).as_deref() == Some("audible") {
         let mut report = String::new();
         let failures = audible::append(&mut report);
+        println!("{report}\n{}", failures.join("\n"));
+        return;
+    }
+    // Only the stereo picture, for placing instruments.
+    if std::env::args().nth(1).as_deref() == Some("width") {
+        let mut report = String::new();
+        let failures = width::append(&mut report);
         println!("{report}\n{}", failures.join("\n"));
         return;
     }
@@ -219,6 +227,7 @@ fn main() {
     let mut level_failures = mix::append(&mut report);
     level_failures.extend(mix::append_layers(&mut report));
     level_failures.extend(audible::append(&mut report));
+    level_failures.extend(width::append(&mut report));
     speaker::append(&mut report);
     ambience::append(&mut report, &out);
     std::fs::write(out.join("report.md"), &report).expect("report");

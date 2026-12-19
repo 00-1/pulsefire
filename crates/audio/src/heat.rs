@@ -45,6 +45,8 @@ fn notes(song: &Song) -> Vec<LayerNote> {
     let (arp, arp_vel) = if spec.lead == Instr::Bell { (Instr::Pulse, 0.65) } else { (Instr::Bell, 0.33) };
     let up = spec.lead_root() - spec.root;
 
+    // The added hats change sides every other place they can have.
+    let side = |tick: u64, every: u64| if tick / every / 2 % 2 == 0 { 0.45 } else { -0.45 };
     let mut out = Vec::new();
     let mut push = |layer, tick, instr, note, vel, len, pan| out.push(LayerNote { layer, tick, instr, note, vel, len, pan });
     let hot = |s: Section| matches!(s, Section::Verse | Section::Drop);
@@ -53,19 +55,20 @@ fn notes(song: &Song) -> Vec<LayerNote> {
         for st in (0..BAR / S16).filter(|&st| spec.feel.has_step(st)) {
             let tick = t0 + st * S16;
             if !hats.contains(&tick) {
-                push(1, tick, Instr::Hat, 0, 0.72, S16, -0.35);
+                push(1, tick, Instr::Hat, 0, 0.72, S16, side(tick, S16));
             }
             if st % 4 == 2 && !open_hats.contains(&tick) {
-                push(1, tick, Instr::OpenHat, 0, 0.6, S16, -0.35);
+                push(1, tick, Instr::OpenHat, 0, 0.6, S16, side(tick, BEAT));
             }
         }
         // Down the chord from its octave, two notes to a beat.
         let c = song.bar_chords[b];
         for i in 0..BAR / (BEAT / 2) {
             let n = [c[0] + 12, c[2], c[1], c[2]][i as usize % 4] + up;
-            // The off-beats lead: hits and drums own the beats.
+            // The off-beats lead: hits and drums own the beats. They change
+            // sides each bar, or the song would lean to theirs.
             let vel = if i % 2 == 0 { 0.75 * arp_vel } else { arp_vel };
-            push(2, t0 + i * BEAT / 2, arp, n, vel, BEAT / 4, if i % 2 == 0 { 0.5 } else { -0.5 });
+            push(2, t0 + i * BEAT / 2, arp, n, vel, BEAT / 4, if (i + b as u64) % 2 == 0 { 0.5 } else { -0.5 });
         }
         // Overdrive: two short and a long on every beat, root and fifth.
         let triple = spec.feel == crate::song::Feel::Triple;
@@ -79,10 +82,10 @@ fn notes(song: &Song) -> Vec<LayerNote> {
         }
     }
     for e in song.events.iter().filter(|e| hot(e.section) && e.instr == spec.snare && e.salience == 2) {
-        push(1, e.tick, clap, 0, clap_vel, S16, -0.1);
+        push(1, e.tick, clap, 0, clap_vel, S16, 0.0);
     }
     for e in song.lead_notes().into_values().filter(|e| hot(e.section) && e.vel > TUNE_VEL) {
-        push(3, e.tick, e.instr, e.note - 12, e.vel * 0.55, e.len, 0.12);
+        push(3, e.tick, e.instr, e.note - 12, e.vel * 0.55, e.len, 0.0);
     }
     let climb = song.last_drop_tick().unwrap_or(u64::MAX);
     for n in out.iter_mut().filter(|n| n.tick >= climb && n.note != 0) {
