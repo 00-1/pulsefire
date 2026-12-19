@@ -183,4 +183,117 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn mono_practice_keeps_the_same_hits_and_only_the_moving_fight_sheds_voxels() {
+        use crate::boss;
+        use crate::game::{HandPose, Instance, Play};
+        use crate::harness::{HANDS, HEAD, RATE};
+        use pulsefire_core::chart::{Hand, NoteKind};
+        use pulsefire_core::judge::{Judgement, TargetState};
+        use pulsefire_core::Chart;
+        use pulsefire_game::{Key, Profile};
+
+        // Each common species on a different row, then two plates and the core.
+        let chart = Chart::parse(
+            "pulsefire-chart 1\nsong lantern-drift\nseed 1\ndifficulty hard\ntempo 0 96\n\
+             tap 1920 1 L d4\ntap 2400 2 R f2\ntap 2880 3 L b1\narmour 3360 4 R d3 n=2 step=480\n",
+        )
+        .unwrap();
+        let run = |calm: bool| {
+            let mut profile = Profile::default();
+            profile.settings.set(Key::HandColours, 3);
+            profile.settings.set(Key::ReduceMotion, i32::from(calm));
+            let mut play = Play::new(&chart, RATE, HEAD);
+            play.view = crate::app::view_of(&profile, "lantern-drift-practice");
+            play.set_boss([1920, 4800].map(|tick| chart.tempo.tick_to_frame(tick, RATE)));
+            let mut scene = Scene::default();
+            let mut cues = Vec::new();
+            let cast = [Dragonfly, Boatman, Tadpole, Bullfrog, Bullfrog, Bullfrog];
+            let frogs = BASE_MESHES + Bullfrog as usize;
+            for (i, species) in cast.into_iter().enumerate() {
+                let tg = play.judge.targets()[i];
+                let t = tg.frame as f64 / f64::from(RATE);
+                let p = play.judge.position(&tg, tg.frame);
+                let at = |m: &Instance| m.pos[..3] == [p.x, p.y, p.z];
+                let draw = |play: &Play, scene: &mut Scene| {
+                    scene.clear();
+                    play.build_scene(
+                        tg.frame,
+                        t,
+                        chart.tempo.beat_at_seconds(t),
+                        &[HandPose::default(); 2],
+                        scene,
+                    );
+                };
+                draw(&play, &mut scene);
+                assert!(scene.lists[MeshId::Ring as usize].iter().any(at));
+                let body = scene.lists[BASE_MESHES + species as usize]
+                    .iter()
+                    .find(|m| at(m))
+                    .unwrap();
+                let giant = scene.lists[frogs]
+                    .iter()
+                    .find(|m| m.pos[..3] == boss::CENTRE)
+                    .unwrap();
+                // First shot is on beat four. The boss takes a whole bar
+                // for the same breath that takes the armoured target two beats.
+                let width = if calm {
+                    1.0
+                } else {
+                    [1.07, 1.0, 0.93, 1.0][i % 4]
+                };
+                assert!((giant.scale[0] / boss::SIZE - width).abs() < 1e-5);
+                if species == Bullfrog {
+                    let width = if calm {
+                        1.0
+                    } else if i % 2 == 0 {
+                        1.07
+                    } else {
+                        0.93
+                    };
+                    assert!((body.scale[0] / body.scale[2] - width).abs() < 1e-5);
+                }
+                let hand = if tg.kind == NoteKind::Right {
+                    Hand::Right
+                } else {
+                    Hand::Left
+                };
+                let pos = HANDS[hand as usize];
+                let rot = math::quat_look([p.x - pos[0], p.y - pos[1], p.z - pos[2]]);
+                play.shoot(
+                    tg.frame,
+                    hand,
+                    HandPose {
+                        pos,
+                        rot,
+                        valid: true,
+                    },
+                    t,
+                    &mut cues,
+                );
+                play.update(tg.frame, t, &mut cues);
+                assert_eq!(play.judge.state(i), TargetState::Done(Judgement::Perfect));
+                draw(&play, &mut scene);
+                if tg.sub == 0 {
+                    let colour = play.view.hands[hand as usize];
+                    let trim = enemies::trim(play.view.theme, species, colour, &play.view.hands);
+                    let centre = [p.x, p.y, p.z];
+                    for tint in [colour, trim] {
+                        let chip = scene.lists[MeshId::Cube as usize].iter().any(|m| {
+                            // The next plate's rivets are also hand-coloured,
+                            // but only 0.16 radii across.
+                            m.color[..3] == tint
+                                && m.scale[0] > 0.2 * play.judge.radius
+                                && (0..3).all(|j| (m.pos[j] - centre[j]).abs() < play.judge.radius)
+                        });
+                        assert_eq!(chip, !calm, "{species:?} burst {tint:?}");
+                    }
+                }
+            }
+            assert!(scene.lists[frogs].is_empty());
+            (play.score.score, play.outcomes().to_vec())
+        };
+        assert_eq!(run(false), run(true));
+    }
 }
