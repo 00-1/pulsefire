@@ -427,6 +427,18 @@ impl Mixer {
         self.seek(start_frame);
     }
 
+    /// Replace future warnings on the same song. Keep the transport, voices
+    /// and echo intact. As for `load`, the caller keeps the old Arc alive.
+    pub fn revise_warnings(&mut self, events: Arc<[FrameEvent]>) {
+        // At the callback boundary the music notes may already have been
+        // started. Warnings at that frame always wait for its first sample.
+        let armed = self.events[..self.next].last().is_some_and(|e| e.frame == self.frame);
+        self.next = events.partition_point(|e| {
+            e.frame < self.frame || (armed && e.frame == self.frame && !matches!(e.patch, Patch::Sfx(Sfx::Obstacle(_))))
+        });
+        self.events = events;
+    }
+
     /// The loaded schedule (whoever replaces it must keep this alive if the
     /// replacement happens on the audio thread).
     pub fn events(&self) -> &Arc<[FrameEvent]> {
@@ -974,6 +986,26 @@ mod tests {
         }
         assert!(render(192, true, None).iter().all(|&s| s == 0.0));
         assert!(render(192, false, Some((900, 7000))).iter().all(|&s| s == 0.0));
+    }
+
+    #[test]
+    fn adding_lesson_warnings_does_not_restart_notes_at_a_callback_boundary() {
+        let render = |revise| {
+            let mut m = Mixer::new(48_000, Arc::new(SfxQueue::new()));
+            let lesson: Arc<[FrameEvent]> = Arc::from([
+                kick(0), kick(192), FrameEvent::obstacle(192, ObstacleCue::Right),
+                FrameEvent::obstacle(5900, ObstacleCue::Duck), kick(7300),
+            ]);
+            let plain: Arc<[FrameEvent]> = Arc::from([kick(0), kick(192), kick(7300)]);
+            m.load(if revise { plain } else { lesson.clone() }, 0);
+            m.set_playing(true);
+            m.render(&mut [0.0; 384]);
+            if revise {
+                m.revise_warnings(lesson);
+            }
+            render_all(&mut m, 9000, 192)
+        };
+        assert_eq!(render(true), render(false));
     }
 
     #[test]

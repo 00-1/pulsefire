@@ -177,6 +177,9 @@ impl Host for SimHost {
     fn post(&mut self, req: Request) -> u32 {
         self.transport.post(req)
     }
+    fn revise_warnings(&mut self, gen: u32, events: Arc<[pulsefire_audio::mixer::FrameEvent]>) {
+        self.transport.revise_warnings(gen, events);
+    }
     fn cue(&mut self, _cue: Cue) {
         self.cues += 1;
     }

@@ -202,6 +202,8 @@ pub fn arena_of(p: &Profile, head: [f32; 3]) -> Arena {
 pub trait Host {
     /// Post a transport request; returns its generation.
     fn post(&mut self, req: Request) -> u32;
+    /// Update a lesson on the running practice track without a seek.
+    fn revise_warnings(&mut self, gen: u32, events: Arc<[FrameEvent]>);
     /// Cues are already scaled. Hosts mixing several pulses must also
     /// bound the sum to this peak for the frame.
     fn haptic_limit(&mut self, _peak: f32) {}
@@ -1357,6 +1359,10 @@ impl App {
                         } else {
                             let arena = r.play.judge.arena;
                             r.play = lesson(tut, start_bar, self.rate, arena);
+                            if !r.play.pending_obstacles().is_empty() {
+                                let warnings = obstacle_audio::warnings(&r.prep, &r.play);
+                                host.revise_warnings(r.gen, r.count_in.schedule_with(&r.prep.events, warnings));
+                            }
                             r.play.view = tutorial_view(view_of(&self.fe.profile, r.prep.spec.id), tut.stage());
                             r.play.tune(&r.prep.hit_notes);
                             r.play.set_no_fail(true);
@@ -2497,6 +2503,9 @@ mod tests {
         fn post(&mut self, req: Request) -> u32 {
             self.transport.post(req)
         }
+        fn revise_warnings(&mut self, gen: u32, events: Arc<[FrameEvent]>) {
+            self.transport.revise_warnings(gen, events);
+        }
         fn haptic_limit(&mut self, peak: f32) {
             self.haptic_limit = peak;
         }
@@ -2797,6 +2806,7 @@ mod tests {
 
     #[test]
     fn the_dodge_lesson_follows_seated_and_the_obstacles_setting() {
+        use pulsefire_audio::synth::Patch;
         use pulsefire_core::obstacle::Kind;
         for (seated, level, want) in [(1, 2, vec![Kind::WallLeft, Kind::WallRight, Kind::WallLeft]), (0, 0, vec![])] {
             let mut rig = Rig::new();
@@ -2804,18 +2814,30 @@ mod tests {
             rig.app.fe.profile.settings.set(Key::Obstacles, level);
             rig.start_tutorial();
             let (mut met, mut last) = (Vec::new(), None);
+            let mut check_schedule = false;
+            let mut warned = 0;
             for _ in 0..90 * 400 {
                 let (shots, aim) = rig.bot();
                 rig.step(&shots, aim, false);
                 let Some(r) = rig.app.run.as_ref() else { break };
                 let t = r.tutorial.as_ref().unwrap();
                 assert!(t.results.iter().all(|&ok| ok), "a player who dodges passes: {:?}", t.results);
+                if check_schedule {
+                    // Allow one deck callback to pick up the new lesson.
+                    let alerts: Vec<_> = rig.host.deck.mixer.events().iter().copied()
+                        .filter(|e| matches!(e.patch, Patch::Sfx(Sfx::Obstacle(_)))).collect();
+                    assert_eq!(alerts, obstacle_audio::warnings(&r.prep, &r.play).collect::<Vec<_>>());
+                    warned += alerts.len();
+                    check_schedule = false;
+                }
                 if last.replace(t.stage_index()) != Some(t.stage_index()) {
                     met.extend(r.play.judge.obstacles().list().iter().map(|o| o.kind));
+                    check_schedule = !r.play.pending_obstacles().is_empty();
                 }
             }
             assert_eq!(rig.app.screen(), Screen::Results);
             assert_eq!(met, want, "seated {seated}, OBSTACLES {level}");
+            assert_eq!(warned, want.len());
         }
     }
 

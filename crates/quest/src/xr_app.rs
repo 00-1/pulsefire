@@ -1384,6 +1384,11 @@ impl Host for XrHost<'_> {
             None => self.fake.post(&req, audio_out::mono_now_ns(), audio_out::RATE),
         }
     }
+    fn revise_warnings(&mut self, gen: u32, events: std::sync::Arc<[pulsefire_audio::mixer::FrameEvent]>) {
+        if let Some(a) = self.audio {
+            a.revise_warnings(gen, events);
+        }
+    }
     fn haptic_limit(&mut self, peak: f32) {
         self.pcm.set_limit(peak);
     }

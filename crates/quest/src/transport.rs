@@ -54,6 +54,7 @@ pub struct Request {
 struct Slot {
     gen: u32,
     req: Request,
+    revised: bool,
     /// Schedules the mixer may still hold (replaced requests, the mixer's
     /// initial schedule). Freed on the game thread once only this list
     /// holds them.
@@ -131,6 +132,7 @@ impl Transport {
     pub fn post(&self, req: Request) -> u32 {
         let mut s = self.slot.lock().unwrap_or_else(|e| e.into_inner());
         s.gen = s.gen.wrapping_add(1);
+        s.revised = false;
         let old = std::mem::replace(&mut s.req, req);
         if let Some(ev) = old.events {
             // Bank schedules are posted again and again: keep one handle each.
@@ -147,6 +149,19 @@ impl Transport {
         drop(s);
         drop(free);
         gen
+    }
+
+    /// An attempt in the tutorial is chosen while its backing track plays.
+    /// Swap only its future warnings. A pause or a new track wins the race.
+    pub fn revise_warnings(&self, gen: u32, events: Arc<[FrameEvent]>) {
+        let mut s = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+        if s.gen == gen && s.req.playing {
+            if let Some(current) = &mut s.req.events {
+                let old = std::mem::replace(current, events);
+                s.keep.push(old);
+                s.revised = true;
+            }
+        }
     }
 
     /// Game thread: hold `events` until the mixer stops using them (the
@@ -210,7 +225,8 @@ impl Deck {
     /// transport keeps every schedule the mixer may drop alive).
     pub fn render(&mut self, out: &mut [f32]) {
         let mut stop = None;
-        if let Ok(slot) = self.transport.slot.try_lock() {
+        if let Ok(mut slot) = self.transport.slot.try_lock() {
+            let revised = std::mem::take(&mut slot.revised);
             if slot.gen != self.gen {
                 self.gen = slot.gen;
                 let req = &slot.req;
@@ -242,6 +258,10 @@ impl Deck {
                     self.mark();
                 }
                 self.transport.applied.store(self.gen, Ordering::Release);
+            } else if revised {
+                if let Some(events) = &slot.req.events {
+                    self.mixer.revise_warnings(events.clone());
+                }
             }
         }
         if let Some(start) = stop {
@@ -375,6 +395,32 @@ mod tests {
         assert_eq!(o, Origin { begin: 256, origin: 1256, gen: g });
         assert!(t.origin_at(100).is_none());
         assert!(buf.iter().all(|s| s.is_finite()));
+    }
+
+    #[test]
+    fn lesson_warnings_keep_the_origin_and_cannot_cross_to_another_song() {
+        use pulsefire_audio::synth::ObstacleCue;
+        let (mut d, t) = deck();
+        let play = || Request { events: Some(schedule(3, 4800)), playing: true, ..Request::default() };
+        let gen = t.post(play());
+        d.render(&mut [0.0; 384]);
+        let before = t.origin_at(191);
+        let old = Arc::downgrade(d.mixer.events());
+        let mut lesson = d.mixer.events().to_vec();
+        lesson.insert(1, FrameEvent::obstacle(960, ObstacleCue::Left));
+        let lesson: Arc<[FrameEvent]> = lesson.into();
+        t.revise_warnings(gen, lesson.clone());
+        d.render(&mut [0.0; 384]);
+        assert_eq!(d.mixer.frame(), 384);
+        assert_eq!(t.origin_at(383), before);
+        assert!(Arc::ptr_eq(d.mixer.events(), &lesson));
+        assert!(old.upgrade().is_some(), "the callback did not free the old schedule");
+        let next = t.post(play());
+        assert!(old.upgrade().is_none(), "the game thread released the old schedule");
+        t.revise_warnings(gen, lesson);
+        d.render(&mut [0.0; 384]);
+        assert_eq!(t.applied(), next);
+        assert_eq!(d.mixer.events().len(), 3);
     }
 
     #[test]
