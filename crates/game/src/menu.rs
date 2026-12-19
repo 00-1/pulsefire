@@ -26,6 +26,7 @@ mod next;
 pub mod players;
 mod records;
 mod rewards;
+mod results_news;
 mod results_plots;
 mod routes;
 mod settings_pages;
@@ -444,53 +445,10 @@ const PRACTICE_ROW_Y: f32 = -0.295;
 const BOTTOM_ROW_Y: f32 = -0.455;
 const SECTION_BEST_Y: f32 = PRACTICE_ROW_Y - 0.05 - 2.0 * ui::SMALL_PX;
 
-/// Results unlock rows: 3 rows of up to 36 characters (about 1.4 m at
-/// SMALL_PX) fit between the timing line and the offset button.
-const NEWS_ROWS: usize = 3;
 /// Left edge of the results stats column; the grade column sits left of it.
 const RESULTS_COL_X: f32 = -0.20;
 /// Centre of the grade, the stars and FAILED: between the aim discs and the column.
 const GRADE_X: f32 = -0.416;
-const NEWS_ROW_CHARS: usize = 36;
-
-/// Pack the results "new stars and unlocks" entries (GAME_DESIGN §7) into at
-/// most `rows` rows of `max_chars`, in order, two spaces apart. Anything left
-/// over is counted as `+N` at the end of the last row, never dropped silently.
-fn pack_news(news: &[String], max_chars: usize, rows: usize) -> Vec<String> {
-    let width = |row: &[&str]| row.iter().map(|s| s.len()).sum::<usize>() + 2 * row.len().saturating_sub(1);
-    let mut out: Vec<Vec<&str>> = Vec::new();
-    let mut shown = 0;
-    for n in news {
-        let fits = out.last().is_some_and(|row| width(row.as_slice()) + 2 + n.len() <= max_chars);
-        if fits {
-            out.last_mut().expect("a row").push(n.as_str());
-        } else if out.len() < rows {
-            out.push(vec![n.as_str()]);
-        } else {
-            break;
-        }
-        shown += 1;
-    }
-    let mut more = String::new();
-    if shown < news.len() {
-        let Some(last) = out.last_mut() else { return Vec::new() };
-        loop {
-            more = format!("+{}", news.len() - shown);
-            if last.len() <= 1 || width(last.as_slice()) + 2 + more.len() <= max_chars {
-                break;
-            }
-            last.pop();
-            shown -= 1;
-        }
-    }
-    let mut rows: Vec<String> = out.iter().map(|r| r.join("  ")).collect();
-    if !more.is_empty() {
-        let last = rows.last_mut().expect("a row");
-        last.push_str("  ");
-        last.push_str(&more);
-    }
-    rows
-}
 
 fn hand_of(i: usize) -> Hand {
     if i == 0 {
@@ -2073,42 +2031,7 @@ impl FrontEnd {
             }
         }
         let weak = self.results_plots(&mut l, r);
-        let mut y = -0.222;
-        let mut news = Vec::new();
-        if prog.stars_gained > 0 {
-            news.push(format!("+{} *  TOTAL {}", prog.stars_gained, self.profile.total_stars()));
-        }
-        if prog.crown {
-            news.push("+ CROWN".to_string());
-        }
-        if let Some(m) = prog.medal {
-            news.push(format!("+ MEDAL {}", modifier_look(m).1));
-        }
-        if let Some(n) = prog.daily {
-            news.push(format!("+ DAILY X{n}"));
-        }
-        for &i in &prog.songs_unlocked {
-            news.push(format!("+ {}", self.songs[i].title.to_uppercase()));
-        }
-        if prog.expert_unlocked {
-            news.push("+ EXPERT".to_string());
-        }
-        for &i in &prog.tracers_unlocked {
-            news.push(format!("+ TRACER {}", TRACER_COLOURS[i].0));
-        }
-        for &i in &prog.shells_unlocked {
-            news.push(format!("+ SHELL {}", SHELLS[i].0));
-        }
-        for &i in &prog.arenas_unlocked {
-            news.push(format!("+ ARENA {}", ARENAS[i].0));
-        }
-        if prog.pure_unlocked {
-            news.push("+ ARENA PURE".to_string());
-        }
-        for row in pack_news(&news, NEWS_ROW_CHARS, NEWS_ROWS) {
-            l.label(row, 0.0, y, ui::SMALL_PX, Align::Centre, ui::GOLD);
-            y -= 0.0555;
-        }
+        self.results_news(&mut l, prog);
         if let Some(h) = r.offset_hint().filter(|_| !self.estimated_run) {
             let text = if self.offset_applied {
                 format!("OFFSET {:+} MS  OK", self.profile.settings.get(Key::InputOffset))
@@ -2377,27 +2300,6 @@ mod tests {
     mod results_plots;
     mod routes;
 
-    #[test]
-    fn results_news_packs_rows_and_counts_the_overflow() {
-        let news: Vec<String> = ["+2 *  TOTAL 14", "+ PARALLAX ENGINE", "+ EXPERT", "+ TRACER VIOLET", "+ SHELL PRISM", "+ ARENA MIDNIGHT", "+ ARENA PURE"]
-            .iter()
-            .map(|s| s.to_string())
-            .collect();
-        // Few entries: packed in order, nothing hidden.
-        assert_eq!(pack_news(&news[..3], 36, 3), vec!["+2 *  TOTAL 14  + PARALLAX ENGINE", "+ EXPERT"]);
-        // Everything: 3 rows within the width; the rest is counted, in order.
-        let rows = pack_news(&news, 36, 3);
-        assert!(rows.len() <= 3 && rows.iter().all(|r| r.len() <= 36), "{rows:?}");
-        let last = rows.last().unwrap();
-        let shown = rows.iter().map(|r| r.matches("+ ").count() + r.matches(" *").count()).sum::<usize>();
-        let more: usize = last.rsplit("  +").next().unwrap().parse().unwrap_or(0);
-        assert!(more > 0, "{rows:?}");
-        assert_eq!(shown + more, news.len(), "{rows:?}");
-        // A narrow panel still says how many are hidden.
-        let rows = pack_news(&news, 18, 1);
-        assert_eq!(rows, vec!["+2 *  TOTAL 14  +6".to_string()]);
-        assert!(pack_news(&[], 36, 3).is_empty());
-    }
     use crate::progress::tests::{run, songs};
     use pulsefire_core::geom::v3;
     use pulsefire_core::score::Grade;
