@@ -1920,7 +1920,7 @@ impl Play {
         let near = 1.0 - (tg.arrive - frame) as f32 / self.judge.lead_frames(tg).max(1) as f32;
         let near = near.clamp(0.0, 1.0);
         match &self.boss {
-            Some(b) if b.throws(tg.frame) => b.thrown(tg.frame, near, p),
+            Some(b) if b.throws(tg.frame) => b.thrown(tg.frame, frame, self.rate, near, p),
             _ => self.swooped(tg, near, p),
         }
     }
@@ -4425,9 +4425,10 @@ mod tests {
         for seated in [false, true] {
             let mut p = Play::with_arena(&chart, RATE, Arena { seated, ..Arena::default() });
             let tg = p.judge.targets()[0];
-            p.boss = Boss::new(tg.frame, tg.frame + 1, 6);
             let lead = p.judge.lead_frames(&tg);
             let spawn = tg.arrive - lead;
+            // Up before its first target leaves it.
+            p.boss = Boss::new(spawn, tg.frame + 1, 6);
             assert_eq!(p.seen_at(&tg, spawn), boss::CENTRE);
             p.view.reduce_motion = true;
             for f in [spawn, spawn + lead / 5, tg.frame] {

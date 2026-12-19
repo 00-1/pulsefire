@@ -19,6 +19,8 @@ const TO_KILL: f32 = 0.6;
 /// Rises out of the valley this long before its first note, and sinks back as
 /// long if it lives.
 const RISE_SECS: f32 = 1.8;
+/// How far below [`CENTRE`] it starts its rise, in metres.
+const SUNK: f32 = 18.0;
 /// Level of its growl on the way up (`Sfx::BossRise`).
 const RISE_GAIN: f32 = 0.6;
 const PLATES: u32 = 8;
@@ -205,9 +207,22 @@ impl Boss {
         if self.killed.is_some() {
             return 0.0;
         }
-        let up = 1.0 + (frame - self.from) as f32 / rate as f32 / RISE_SECS;
+        let up = self.rise(frame, rate);
         let down = self.escaped.map_or(1.0, |e| 1.0 - (t - e) as f32 / RISE_SECS);
         up.min(down).clamp(0.0, 1.0)
+    }
+
+    /// How far its rise has come at song frame `frame`, 0..=1, whatever
+    /// the fight did.
+    fn rise(&self, frame: i64, rate: u32) -> f32 {
+        (1.0 + (frame - self.from) as f32 / rate as f32 / RISE_SECS).clamp(0.0, 1.0)
+    }
+
+    /// Where its centre is when it is `up` (0..=1) out of the valley: it
+    /// comes up fast and eases to a stop at [`CENTRE`].
+    fn centre(up: f32) -> [f32; 3] {
+        let ease = 1.0 - (1.0 - up) * (1.0 - up);
+        [CENTRE[0], CENTRE[1] - SUNK * (1.0 - ease), CENTRE[2]]
     }
 
     /// How far it lunges at song frame `frame`, 0..=1, for the targets
@@ -236,15 +251,20 @@ impl Boss {
         self.killed.is_none() && (self.from..self.to).contains(&due)
     }
 
-    /// Where a target due at `due` is drawn, `near` 0..=1 of its approach,
-    /// when the judge has it at `p`: it comes out of the boss.
-    pub fn thrown(&self, due: i64, near: f32, p: [f32; 3]) -> [f32; 3] {
+    /// Where a target due at `due` is drawn at song frame `frame`, `near`
+    /// 0..=1 of its approach, when the judge has it at `p`: it comes out of
+    /// the boss's centre where it is drawn then. The first targets of a
+    /// fight leave while it is still rising (it starts [`RISE_SECS`] before
+    /// its first beat, longer than any approach), so they come up with it
+    /// out of the valley rather than out of the air above it.
+    pub fn thrown(&self, due: i64, frame: i64, rate: u32, near: f32, p: [f32; 3]) -> [f32; 3] {
         if !self.throws(due) || near >= THROWN {
             return p;
         }
+        let from = Self::centre(self.rise(frame, rate));
         let k = 1.0 - near / THROWN;
         let k = k * k * (3.0 - 2.0 * k);
-        [0, 1, 2].map(|i| p[i] + (CENTRE[i] - p[i]) * k)
+        [0, 1, 2].map(|i| p[i] + (from[i] - p[i]) * k)
     }
 
     pub fn species(view: &View) -> Species {
@@ -272,8 +292,7 @@ impl Boss {
         let (pos, light) = if view.reduce_motion {
             (CENTRE, up * up * (3.0 - 2.0 * up))
         } else {
-            let ease = 1.0 - (1.0 - up) * (1.0 - up);
-            ([CENTRE[0], CENTRE[1] - 18.0 * (1.0 - ease), CENTRE[2]], 1.0)
+            (Self::centre(up), 1.0)
         };
         // Reduce Motion keeps it still: the flash, the pulse and the dimming
         // still say it.
@@ -380,11 +399,51 @@ mod tests {
     fn targets_leave_it_smoothly_and_are_on_their_line_in_good_time() {
         let b = Boss::new(0, 1000, 10).unwrap();
         let p = [3.0, 2.0, -15.0];
-        assert_eq!(b.thrown(500, 0.0, p), CENTRE);
-        assert_eq!((b.thrown(500, THROWN, p), b.thrown(500, 1.0, p), b.thrown(1000, 0.0, p)), (p, p, p));
+        assert_eq!(b.thrown(500, 0, RATE, 0.0, p), CENTRE);
+        assert_eq!((b.thrown(500, 0, RATE, THROWN, p), b.thrown(500, 0, RATE, 1.0, p), b.thrown(1000, 0, RATE, 0.0, p)), (p, p, p));
         // The shortest approach, Expert at the fastest setting: the window is
         // open for the last 80 ms only.
         assert!((1.0 - THROWN) * 1.05 / 1.3 > 0.4);
+    }
+
+    #[test]
+    fn its_first_targets_leave_its_body_while_it_is_still_rising() {
+        use pulsefire_core::chart::Difficulty;
+        let from = 10 * RATE as i64;
+        let b = Boss::new(from, from + 8 * RATE as i64, 10).unwrap();
+        let body = |frame| {
+            let mut scene = Scene::default();
+            b.scene(frame, RATE, 0.0, 0.0, &View::default(), 1.0, 0.0, &mut scene);
+            let at = enemies::bodies(&scene).next().map(|m| [m.pos[0], m.pos[1], m.pos[2]]);
+            at
+        };
+        let p = [3.0, 2.0, -15.0];
+        for d in Difficulty::ALL {
+            // The fight's first note spawns while it rises, at any tempo the
+            // practice allows (slower means a longer lead).
+            for speed in [0.5, 1.0, 1.3] {
+                let lead = (d.approach_secs() / speed * RATE as f32) as i64;
+                let spawn = from - lead;
+                for frame in [spawn, spawn + lead / 8, spawn + lead / 4] {
+                    let near = (frame - spawn) as f32 / lead as f32;
+                    let out = b.thrown(from, frame, RATE, near, p);
+                    let k = 1.0 - near / THROWN;
+                    let k = k * k * (3.0 - 2.0 * k);
+                    // On the line from the body drawn this frame to its own.
+                    let at = body(frame).map(|c| [0, 1, 2].map(|i| p[i] + (c[i] - p[i]) * k));
+                    let at = at.unwrap_or_else(|| [0, 1, 2].map(|i| p[i] + (Boss::centre(0.0)[i] - p[i]) * k));
+                    assert!((0..3).all(|i| (out[i] - at[i]).abs() < 1e-3), "{d:?} x{speed} at {frame}: {out:?} vs {at:?}");
+                }
+            }
+        }
+        // At Hard's first throw it is still well down: the old start at its
+        // full height was metres above its head.
+        let spawn = from - (Difficulty::Hard.approach_secs() * RATE as f32) as i64;
+        let start = b.thrown(from, spawn, RATE, 0.0, p);
+        assert!(CENTRE[1] - start[1] > SIZE, "{start:?}");
+        assert_eq!(body(spawn).map(|c| c[1]), Some(start[1]));
+        // Once up it throws from its centre.
+        assert_eq!(b.thrown(from + 1, from, RATE, 0.0, p), CENTRE);
     }
 
     #[test]
