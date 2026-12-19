@@ -932,6 +932,7 @@ fn enemy_gallery(cam: &mut Camera, out: &Path) {
             Species::Semaphore | Species::Boiler | Species::Flywheel | Species::Locomotive => pulsefire_game::catalogue::theme("parallax-engine"),
             Species::LunaMoth | Species::HawkMoth | Species::PlumeMoth | Species::AtlasMoth => pulsefire_game::catalogue::theme("moth-parade"),
             Species::SnowHare | Species::Ptarmigan | Species::ArcticFox | Species::Radio => pulsefire_game::catalogue::theme("salt-radio"),
+            Species::Gull | Species::Puffin | Species::Kite | Species::Windmill => pulsefire_game::catalogue::theme("second-wind"),
             _ => k as u8,
         };
         enemies::draw(&mut scene, s, &Stance {
@@ -968,6 +969,7 @@ fn enemy_gallery(cam: &mut Camera, out: &Path) {
     let railway = pulsefire::app::view_of(&mono, "parallax-engine");
     let parade = pulsefire::app::view_of(&mono, "moth-parade");
     let salt = pulsefire::app::view_of(&mono, "salt-radio");
+    let inlet = pulsefire::app::view_of(&mono, "second-wind");
     let mut still = paddy;
     still.reduce_motion = true;
     for (name, secs, hits, view) in [
@@ -988,6 +990,7 @@ fn enemy_gallery(cam: &mut Camera, out: &Path) {
         ("salt-radio-snare", 0.75, 0, salt),
         ("salt-radio-mono", 1.0, 0, salt),
         ("salt-radio-still", 1.0, 0, pulsefire::game::View { reduce_motion: true, ..salt }),
+        ("second-wind-mono", 0.85, 0, inlet),
     ] {
         let mut play = Play::new(&chart, RATE, HEAD);
         play.view = view;
@@ -1047,6 +1050,7 @@ fn enemy_gallery(cam: &mut Camera, out: &Path) {
         ("undertow", "fight", -4000), ("undertow", "dead", 180),
         ("parallax-engine", "fight", -4000), ("parallax-engine", "dead", 180),
         ("salt-radio", "fight", -4000), ("salt-radio", "dead", 180),
+        ("second-wind", "fight", -4000),
     ] {
         let spec = find(id).expect("song");
         let song = Song::generate(spec);

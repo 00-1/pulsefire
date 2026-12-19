@@ -118,6 +118,10 @@ The luna, plume and Atlas [follow the shuffle](research/astra4-20261219-1152.md)
 
 Compare `kinds-moth-parade-mono.png` at the shot with `kinds-moth-parade-still.png` in Reduce Motion. Look for the giant behind the twins in `boss-moth-parade-fight.png` and the next target in `boss-moth-parade-dead.png`.
 
+## Second Wind
+
+The inlet between the windmill downs has [its own four](../crates/quest/src/enemies/wind.rs). A herring gull with a bill of trim soars on long grey wings, one stroke every two beats. A puffin with a dark cap and a striped bill whirs its stubby wings twice a beat. A diamond kite with its spars in trim hangs on its line and sways. The armoured one is a tower mill: eyes under its cap, a dark door that the plates uncover, and four sails behind it that turn from an X to a cross on every beat. When the last drop shifts up a gear the sails speed up with it; the giant takes two beats per eighth turn. All moving parts sit behind the bodies, so nothing crosses the ring or reaches the hand marks. Reduce Motion holds the wings level and the sails still. Each common one keeps the draw budget of the creature it replaced; the mill's sails cost one instance more than the hopper, and the kite, with no limbs, pays for it. Check `enemies.png`, `kinds-second-wind-mono.png` and `boss-second-wind-fight.png`.
+
 ## Night Courier
 
 The city at night has [its own street life](../crates/quest/src/enemies/courier.rs). An alley cat sits up in a collar of trim and swishes its tail every two beats. A pigeon beats grey wings on each beat. A traffic signal looks out from under its cap, its lamps lit down the middle. The armoured one is the night tram: eyes behind the windscreen, low headlamps, and a pantograph that snaps up to the wire on each beat and sinks back. On the giant in the last drop it touches every second beat. All moving parts sit behind the bodies, so nothing crosses the ring or reaches the hand marks. Reduce Motion holds the tail and wings still and leaves the pantograph down. Each one keeps the draw budget of the species it replaced. Check `enemies.png`, `kinds-night-courier-mono.png` and `boss-night-courier-fight.png`.
