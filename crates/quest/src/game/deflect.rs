@@ -23,7 +23,7 @@ pub(super) const SPARK: [f32; 3] = [0.55, 0.6, 0.72];
 pub(super) const CLANG_HAPTIC: (f32, u32) = (0.38, 14);
 
 /// Centre of the shield on `side` of a target drawn at `p`, facing `face`.
-fn centre(p: [f32; 3], face: Quat, size: f32, side: Hand) -> [f32; 3] {
+pub(super) fn centre(p: [f32; 3], face: Quat, size: f32, side: Hand) -> [f32; 3] {
     let x = if side == Hand::Left { -SHIELD_X } else { SHIELD_X };
     let o = math::quat_rotate(face, [x * size, 0.0, SHIELD_Z * size]);
     [p[0] + o[0], p[1] + o[1], p[2] + o[2]]
@@ -52,24 +52,27 @@ fn struck(head: [f32; 3], at: [f32; 3], p: [f32; 3], face: Quat, size: f32, side
 impl Play {
     /// The shield a stray `o` struck, if any: of a waiting shielded target
     /// in view at the shot's frame. Returns its centre and the target's size.
-    pub(super) fn shield_struck(&self, o: &Outcome) -> Option<([f32; 3], f32)> {
+    fn shield_struck(&self, o: &Outcome, t: f64) -> Option<([f32; 3], f32)> {
         let head = a(self.judge.arena.head);
         let at = a(o.pos);
+        // A graze queues a kick before judgement. Test the steel where it
+        // was before this display frame's shots pushed the shell away.
+        let prior = &self.kicks[..self.kicks.partition_point(|k| k.t0 < t)];
+        let live = self.live_scale(t);
         self.judge.visible_range(o.frame).find_map(|i| {
             let tg = self.judge.targets()[i];
             let Form::Guard { side } = tg.form else { return None };
-            if self.judge.state(i) != TargetState::Pending || o.frame < tg.frame - self.judge.lead_frames(&tg) {
+            if self.judge.state(i) != TargetState::Pending {
                 return None;
             }
-            let p = a(self.judge.position(&tg, o.frame));
-            let size = self.judge.radius * tg.radius_scale;
+            let TargetView { pos: p, size, .. } = self.target_view(&tg, o.frame, live, || Self::kick_offset(prior, i, t))?;
             struck(head, at, p, self.face_head(p), size, side).map(|c| (c, size))
         })
     }
 
     /// Spark ring on a struck shield. Returns the haptic for the shot.
     pub(super) fn clang(&mut self, o: &Outcome, t: f64) -> (f32, u32) {
-        let Some((c, size)) = self.shield_struck(o) else { return (0.20, 8) };
+        let Some((c, size)) = self.shield_struck(o, t) else { return (0.20, 8) };
         self.push_fx(Fx { kind: FxKind::Shock { radius: size * SPARK_SCALE, secs: SPARK_SECS }, pos: c, t0: t, colour: SPARK });
         CLANG_HAPTIC
     }
@@ -118,6 +121,20 @@ mod tests {
             assert_eq!((j, sparks), (Judgement::Stray, 1), "shield {shield}");
             assert_eq!(buzz(&cues), Some(CLANG_HAPTIC.0));
             assert!(cues.iter().any(|c| matches!(c, Cue::Sfx(s) if s.sfx == Sfx::Stray)), "still the stray clink");
+        }
+    }
+
+    #[test]
+    fn hidden_guards_give_only_the_plain_stray_cues() {
+        for fade in [true, false] {
+            let mut p = guard("R");
+            if fade {
+                p.set_modifier(Modifier::Fade);
+            } else {
+                p.fail_t = Some(10.0 - DISSOLVE_SECS - 0.1);
+            }
+            let (j, cues, sparks) = shoot_at(&mut p, SHIELD_X);
+            assert_eq!((j, sparks, buzz(&cues)), (Judgement::Stray, 0, Some(0.20)));
         }
     }
 
