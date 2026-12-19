@@ -3,12 +3,12 @@
 
 // A pot with a wide lip and sparks leaping out of it.
 pub(super) const CRUCIBLE: &[&str] = &[
-    "....h", "..h.t", "ttttt", "bbbbb", ".bddd", ".bdhh", ".bbbb", "..bbb",
+    "....h", "..h.t", "ttttt", "bbbbb", ".bddd", ".bdhh", ".bbbb", "..ttt",
 ];
 
 // A capped chimney between two independently driven hammers.
 pub(super) const STAMPER: &[&str] = &[
-    "..ttt", "...bb", "..bbb", ".bbbb", ".bdhb", ".bddb", ".bbbb", "..bss", "..t..",
+    "..ttt", "...bb", "..bbb", ".bbbb", ".bdhb", ".bddb", ".bbbb", "..ttt", "..t..",
 ];
 pub(super) const HAMMER: &[&str] = &[".tt.", ".tt.", "bbb.", "..s.", ".ttt", ".hhh"];
 
@@ -23,7 +23,7 @@ pub(super) const FOLDS: &[&str] = &[
 // Twin stacks and a barred firebox revealed as the plates break off.
 // Both hot ends of the press ride on the same crossbar.
 pub(super) const FURNACE: &[&str] = &[
-    "..h..", "..t..", ".bbbb", ".bdhb", ".bddb", ".bbbb", ".btht", ".btht", "..bbb",
+    "..h..", "..t..", ".bbbb", ".bdhb", ".bddb", ".bbbb", ".btht", ".btht", "..ttt",
 ];
 pub(super) const PRESS: &[&str] = &["tt.....", "tt.....", "tbbbbbb", "tt.....", "hh....."];
 
