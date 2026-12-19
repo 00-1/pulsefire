@@ -54,6 +54,7 @@ const BACK_SECS: f64 = 0.3;
 pub const GAP_PAUSE_SECS: f64 = 0.3;
 // More than 300 ms at 120 Hz. Bound storage even before the first anchor.
 const MAX_GAP_POLLS: usize = 64;
+const MAX_GAP_SHOTS: usize = 2 * MAX_GAP_POLLS;
 
 struct HoldPoll {
     ns: i64,
@@ -569,7 +570,7 @@ impl Gap {
         // Reserve at run start. Both XR input modes supply at most one
         // press per hand per poll. A watch never queues live inputs.
         Self {
-            shots: Vec::with_capacity(2 * MAX_GAP_POLLS),
+            shots: Vec::with_capacity(MAX_GAP_SHOTS),
             polls: Vec::with_capacity(MAX_GAP_POLLS),
             ..Self::default()
         }
@@ -621,6 +622,7 @@ struct VerifyRun {
     gen: u32,
     period: i64,
     last_frame: i64,
+    last_drawn: i64,
     last_note: i64,
     /// False on the frame START was pressed: that trigger is not a shot.
     live: bool,
@@ -652,6 +654,8 @@ pub struct App {
     pace_load: Option<std::sync::mpsc::Receiver<Option<(Pace, Option<usize>)>>>,
     preview: Option<(u32, Arc<Prepared>)>,
     cal_gen: Option<u32>,
+    /// Taps and check shots waiting for the current step's audio clock.
+    cal_shots: Vec<Shot>,
     cal_keep: Vec<Arc<[pulsefire_audio::mixer::FrameEvent]>>,
     verify: Option<VerifyRun>,
     cmds: Vec<Command>,
@@ -706,6 +710,7 @@ impl App {
             replay_load: None,
             preview: None,
             cal_gen: None,
+            cal_shots: Vec::with_capacity(MAX_GAP_SHOTS),
             cal_keep: Vec::new(),
             verify: None,
             cmds: Vec::new(),
@@ -1065,17 +1070,25 @@ impl App {
 
         // Calibration: clock frames every frame, taps without input offset.
         if self.fe.screen() == Screen::Calibrate {
+            // Capture before menu commands so START cannot tap or shoot.
+            // Keep the original edge time and pose across a brief gap.
+            let tapping = self.fe.calibration_running();
+            if tapping || self.verify.as_ref().is_some_and(|v| v.live) {
+                let room = MAX_GAP_SHOTS - self.cal_shots.len();
+                self.cal_shots.extend(input.shots.iter().take(room).copied());
+            }
             let anc = input.clock.filter(|(_, g)| Some(*g) == self.cal_gen).map(|(a, _)| a);
             let now = anc.map(|a| a.song_frame(input.now_ns));
             let display = anc.map(|a| a.song_frame(input.display_ns));
-            self.fe.calibration_frame(now, display, &mut self.cmds);
-            if let (Some(a), true) = (anc, self.fe.calibration_running()) {
-                for s in input.shots {
+            if let (Some(a), true) = (anc, tapping) {
+                for s in self.cal_shots.drain(..) {
                     if self.fe.calibration_tap(a.song_frame(s.mono_ns)) {
                         self.cues.push(Cue::Haptic { hand: s.hand, amplitude: 0.3, ms: 10 });
                     }
                 }
             }
+            // Settle the last window only after delivering any delayed tap.
+            self.fe.calibration_frame(now, display, &mut self.cmds);
         }
 
         // A lost controller is named until it is back or the run goes on.
@@ -1411,7 +1424,8 @@ impl App {
             if let Some(anc) = input.clock.filter(|(_, g)| *g == v.gen).map(|(a, _)| a) {
                 let now = anc.song_frame(input.now_ns) - input_off;
                 v.last_frame = now;
-                for s in input.shots.iter().filter(|_| v.live) {
+                v.last_drawn = drawn_frame(anc.song_frame(input.display_ns), visual_off);
+                for s in self.cal_shots.drain(..) {
                     let hand = if s.hand == 0 { Hand::Left } else { Hand::Right };
                     v.play.shoot(anc.song_frame(s.mono_ns) - input_off, hand, s.pose, input.t, &mut self.cues);
                 }
@@ -1559,10 +1573,7 @@ impl App {
             }
             None if self.verify.is_some() => {
                 let v = self.verify.as_ref().expect("verify run");
-                let frame = match input.clock.filter(|(_, g)| *g == v.gen) {
-                    Some((anc, _)) => drawn_frame(anc.song_frame(input.display_ns), visual_off),
-                    None => v.last_frame,
-                };
+                let frame = v.last_drawn;
                 v.play.build_scene(frame, input.t, frame as f64 / v.period as f64, &input.hands, scene);
             }
             None => {
@@ -2241,6 +2252,7 @@ impl App {
                 }
             }
             Command::Calibration(CalCommand::Start { stimulus, first, period, count }) => {
+                self.cal_shots.clear();
                 // Song frame 0 = first rendered sample. Flash steps need only the clock.
                 let events: Arc<[pulsefire_audio::mixer::FrameEvent]> = match stimulus {
                     Stimulus::Click => pulsefire_audio::song::click_track(first, period, count, 4).into(),
@@ -2253,6 +2265,7 @@ impl App {
                 host.lowpass(20_000.0, 50.0);
             }
             Command::Calibration(CalCommand::Verify { period, count }) => {
+                self.cal_shots.clear();
                 let chart = pulsefire_core::calibration::verify_chart();
                 // Straight-ahead targets: no Easy lane bias in the timing check.
                 let mut play = Play::with_arena(&chart, self.rate, Arena { lean: None, ..arena_of(&self.fe.profile, head) });
@@ -2268,9 +2281,10 @@ impl App {
                 let gen = host.post(Request { events: Some(events), start, playing: true, loop_end: None, loop_fade: 0, delay_secs: None, music_trim: None });
                 host.lowpass(20_000.0, 50.0);
                 let last_note = play.judge.last_frame();
-                self.verify = Some(VerifyRun { play, gen, period, last_frame: start, last_note, live: false, result: VerifyResult::default() });
+                self.verify = Some(VerifyRun { play, gen, period, last_frame: start, last_drawn: start, last_note, live: false, result: VerifyResult::default() });
             }
             Command::Calibration(CalCommand::Stop) => {
+                self.cal_shots.clear();
                 self.verify = None;
                 self.cal_gen = None;
                 host.post(Request { events: None, start: 0, playing: false, loop_end: None, loop_fade: 0, delay_secs: None, music_trim: None });
@@ -2798,6 +2812,15 @@ mod tests {
 
     #[test]
     fn calibration_check_judges_eight_targets_with_the_new_offsets() {
+        drive_calibration_check(false);
+    }
+
+    #[test]
+    fn calibration_keeps_taps_and_check_shots_during_clock_gaps() {
+        drive_calibration_check(true);
+    }
+
+    fn drive_calibration_check(gaps: bool) {
         use pulsefire_game::Act;
         let mut rig = Rig::new();
         rig.press(Act::Calibrate);
@@ -2817,6 +2840,9 @@ mod tests {
                     }
                 }
             }
+            // Withhold the anchor on every tap. Using delivery time instead
+            // of the trigger time would shift the result by a frame.
+            rig.no_clock = gaps && !shots.is_empty();
             rig.step(&shots, None, false);
         }
         rig.press(Act::CalAccept);
@@ -2845,6 +2871,7 @@ mod tests {
                     }
                 }
             }
+            rig.no_clock = gaps && !shots.is_empty();
             rig.step(&shots, None, false);
             drew_targets |= rig.app.verify.is_some() && gems(&rig) > menu_gems;
         }
@@ -2936,7 +2963,12 @@ mod tests {
         rig.press(Act::Calibrate);
         rig.press(Act::CalStart);
         assert!(rig.app.fe.calibration_running());
+        rig.no_clock = true;
+        let tap = rig.shot_at(0, 0, [0.0, 0.0, -1.0]);
+        rig.step(&[tap], None, false);
+        assert_eq!(rig.app.cal_shots.len(), 1);
         rig.app.suspend(&mut rig.host);
+        assert!(rig.app.cal_shots.is_empty());
         rig.step(&[], None, false);
         assert_eq!(rig.app.screen(), Screen::Title);
         assert!(rig.app.cal_gen.is_none());
