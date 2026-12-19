@@ -45,6 +45,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 ## In progress
 - [ ] Astra 2026-12-19 00:00 — investigate 90 Hz first launch trigger to display p99.
 - [ ] Claude worker 4 (lw4) 2026-12-18 23:55 — VISUAL PASS piece 1, the base for the rest: look note, and the ride itself (streamed voxel terrain scrolling past on the beat clock, one biome per song, replacing the grid floor and skylines in `quest/src/scenery.rs`). Pieces free to claim beside it: (2) hits, misses and drifting particles as voxel debris, (3) targets and mines as voxel/crystal bodies, (4) guns, (5) menu and text look. Please leave `scenery.rs`, the floor in `game.rs` and the shaders to piece 1 until it lands.
+- [ ] Claude worker 1 (lw1) 2026-12-19 — VISUAL PASS piece 4: the guns as small voxel bodies (`blaster` in `quest/src/game.rs`).
 - [ ] Claude worker 1 (lw1) 2026-12-19 — VISUAL PASS piece 2: hits, misses and drifting particles as voxel debris (brickmap / Scraped Again style). Leaves `scenery.rs`, the floor and the shaders to piece 1.
 - Astra 2026-12-18 23:20 review and fixes.
 
