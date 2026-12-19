@@ -230,7 +230,7 @@ def show(x, digits=1):
 def latest_taps(rows, key):
     # Keep both ranks from one rolling window. Empty display windows log zeros.
     pair = rows[-1].get(key) if rows else None
-    return "/".join(show(x) for x in pair) if pair and pair != (0, 0) else "-"
+    return "/".join(show(x) for x in pair) if pair and (key == "sync" or pair != (0, 0)) else "-"
 
 
 def run_table(log):
@@ -293,8 +293,12 @@ def checks(log):
                 add("A4", "NOT SEEN", f"a song at {hz} Hz")
             continue
         missed, frames = sum(r["missed"] for r in runs), sum(r["frames"] for r in runs)
-        share = 100 * missed / max(frames, 1)
-        add("A4", "PASS" if share <= 0.1 else "FAIL", f"{hz} Hz: {missed:.0f} of {frames:.0f} frames missed ({share:.2f}%, goal 0.1%) in {len(runs)} runs")
+        measured = sum(r["frames"] > 0 for r in runs)
+        if measured < len(runs):
+            add("A4", "NOT SEEN", f"{hz} Hz: no frame counter advance in {len(runs) - measured} runs")
+        if frames:
+            share = 100 * missed / frames
+            add("A4", "PASS" if share <= 0.1 else "FAIL", f"{hz} Hz: {missed:.0f} of {frames:.0f} frames missed ({share:.2f}%, goal 0.1%) in {measured} runs")
         gpu = max((g for r in runs if (g := top(r["perf"], "gpu", 1)) is not None), default=None)
         budget = {72: 10.5, 90: 8.5, 120: 6.5}[hz]
         if gpu is None or gpu == 0:
@@ -420,12 +424,19 @@ def self_test():
     table = run_table(Log("6.3 p99 22.1ms".join(late).splitlines()))
     assert "6.3/22.1" in table and "41.0/49.0" in table
     assert latest_taps([], "sync") == latest_taps([{"display": (0, 0)}], "display") == "-"
+    assert latest_taps([{"sync": (0, 0)}], "sync") == "0.0/0.0"
     got = {(v, t.split(":")[0]) for _, v, t in checks(log)}
     for want in [("PASS", "panics"), ("PASS", "90 Hz"), ("FAIL", "120 Hz"), ("LOOK", "audio xruns"), ("NOT SEEN", "SECTION loop"), ("PASS", "thread priorities")]:
         assert want in got, (want, got)
     stream = Log([])
     stream.line("run start kind=song song=glasswork diff=normal")
     tick = next(line.split("pulsefire: ")[1] for line in sample().splitlines() if "perf 90Hz" in line)
+    stalled = Log([])
+    stalled.line("run start kind=song song=glasswork diff=normal")
+    for _ in range(WARM_UP + 1):
+        stalled.line(tick)
+    assert [v for block, v, t in checks(stalled) if block == "A4" and t.startswith("90 Hz:")] == ["NOT SEEN"]
+    assert any(block == "A5" and t.startswith("90 Hz:") for block, _, t in checks(stalled))
     tick = tick.replace("over 0", "over 1").replace("xruns 0", "xruns 2")
     stream.line(tick.replace("over 1", "over 0").replace("xruns 2", "xruns 0"))
     opened = "AAudio: rate 48000 ch 2 fmt PCM_Float sharing Exclusive perf LowLatency burst 96 buffer 192/768"
