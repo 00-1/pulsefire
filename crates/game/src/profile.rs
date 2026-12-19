@@ -832,6 +832,7 @@ impl Profile {
             let extras = p.extra.len();
             let err = || ProfileError::Syntax { line: ln };
             let f: Vec<&str> = l.split_whitespace().collect();
+            let mut width = layout(f[0]).0;
             match f.as_slice() {
                 ["set", name, v, ..] => {
                     let value = || v.parse::<i32>().map_err(|_| err());
@@ -886,6 +887,11 @@ impl Profile {
                 | ["practice" | "tour", _, diff, _, _, _, ..]
                 | ["medal", _, diff, _, ..] if Difficulty::from_name(diff).is_none() => p.extra.push(l.to_string()),
                 ["best", id, diff, hash, score, acc, grade, fc, nf, plays, stars, rest @ ..] => {
+                    // A pre-assist row can already have extensions. Only
+                    // consume a boolean here, preserving the entire suffix.
+                    if !matches!(rest.first(), Some(&"0" | &"1")) {
+                        width -= 1;
+                    }
                     let r = (|| {
                         Some(Record {
                             difficulty: Difficulty::from_name(diff)?,
@@ -957,7 +963,6 @@ impl Profile {
                 [kind, ..] if !KNOWN_LINES.contains(kind) => p.extra.push(l.to_string()),
                 _ => return Err(err()),
             }
-            let width = layout(f[0]).0;
             if p.extra.len() == extras && f.len() > width {
                 p.tails.insert(row_key(&f), f[width..].join(" "));
             }
@@ -1297,6 +1302,7 @@ mod tests {
         assert_eq!(p.extra, ["set future_knob 5", "ghost-trail glasswork 3 7", "offsets laser 1 2"]);
         // Saved here, loaded again: the same profile, unknown lines once each.
         let text = p.to_text();
+        assert!(text.contains("S 1 0 4 3 0 newfield 7\n"), "{text}");
         assert!(text.ends_with("set future_knob 5\nghost-trail glasswork 3 7\noffsets laser 1 2\n"), "{text}");
         let q = Profile::parse(&text).unwrap();
         assert_eq!(q, p);
