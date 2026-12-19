@@ -1,0 +1,68 @@
+name: Paired grade cost
+on:
+  push:
+    branches: [astra3-grade-cost]
+permissions:
+  contents: read
+jobs:
+  paired-soak:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: 4cac04633d4f1d307a05617e1ff2116cfb96e449
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Compile the release soak at the grade change and its parent
+        shell: bash
+        run: |
+          export TMPDIR="$RUNNER_TEMP"
+          git diff --stat HEAD^ HEAD
+          for build in before after; do
+            rev=HEAD
+            if [[ $build == before ]]; then rev=HEAD^; fi
+            git rev-parse "$rev"
+            mkdir "$TMPDIR/$build"
+            git archive "$rev" | tar -x -C "$TMPDIR/$build"
+            (
+              cd "$TMPDIR/$build/crates/quest"
+              # Keep the frame times in ns instead of rounding down to whole us.
+              sed -i '/Frames::pct(\&f.ns,\|f.ns.iter().max()/s@ / 1000@@g; s/frame us p50/frame ns p50/' tests/soak.rs
+              grep 'f.ns,\|frame ns p50' tests/soak.rs
+              cargo test --release --features desktop --test soak --no-run --message-format=json-render-diagnostics |
+                jq -r 'select(.target.name == "soak" and .executable != null) | .executable' > "$TMPDIR/$build.exe"
+              test -x "$(cat "$TMPDIR/$build.exe")"
+            )
+          done
+      - name: Six alternating pairs of five cycles
+        shell: bash
+        run: |
+          export TMPDIR="$RUNNER_TEMP"
+          for pair in {1..6}; do
+            order=(before after)
+            if (( pair % 2 == 0 )); then order=(after before); fi
+            for build in "${order[@]}"; do
+              echo "Pair $pair $build"
+              (cd "$TMPDIR/$build/crates/quest" && "$(cat "$TMPDIR/$build.exe")" --nocapture) 2>&1 | tee "$TMPDIR/$build-$pair.log"
+            done
+          done
+          python3 - <<'PY'
+          import os, pathlib, re, statistics
+          path = pathlib.Path(os.environ["TMPDIR"])
+          samples = {}
+          for build in ("before", "after"):
+              pairs = []
+              for pair in range(1, 7):
+                  log = (path / f"{build}-{pair}.log").read_text()
+                  times = re.findall(r"frame ns p50 (\d+) p99 (\d+)", log)
+                  assert len(times) == 5
+                  pairs.append([[int(a), int(b)] for a,b in times])
+              samples[build] = pairs
+          for i, percentile in enumerate(("p50", "p99")):
+              cols = {k:[row[i] for pair in pairs for row in pair] for k,pairs in samples.items()}
+              print(percentile, "ns, median of 30 cycles", {k:statistics.median(v) for k,v in cols.items()})
+              diff = [a-b for a,b in zip(cols["after"], cols["before"])]
+              print("median paired change (ns)", statistics.median(diff), "per pair", [statistics.median(diff[i:i+5]) for i in range(0,30,5)])
+          PY
