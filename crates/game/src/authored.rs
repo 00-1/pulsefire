@@ -11,12 +11,16 @@
 //! one target to shoot, and timing windows, radius and lead (when given)
 //! inside sane bounds, and playable with two hands (the Autoplay bot,
 //! `core::autoplay`, must clear it flawlessly: no same-hand note while that
-//! hand holds, no more simultaneous targets than hands). CI fails on any refused file (`tests` below), so the
+//! hand holds, no more simultaneous targets than hands), and every authored
+//! `obstacle` line kept by a standing run on FULL (`core::obstacle`: one
+//! that would hide a target, share a twin's beat or come in the first two
+//! bars or the last one is left out). CI fails on any refused file (`tests` below), so the
 //! device fallback is only a safety net.
 
 use pulsefire_audio::song::Song;
 use pulsefire_core::chart::{Chart, ChartError, Difficulty, Hand, NoteKind};
 use pulsefire_core::judge::{Arena, Judge, Judgement};
+use pulsefire_core::obstacle::Level;
 use pulsefire_core::replay::Replay;
 
 mod files {
@@ -58,6 +62,10 @@ pub enum Reject {
     /// not score a perfect run. `id` is the first note it could not hit
     /// Perfect (None when only a stray or a mine went wrong).
     Unplayable { id: Option<u32> },
+    /// The authored obstacle on `tick` would be left out of a standing run
+    /// on FULL: it hides a target, shares a twin's beat or the end of a hold,
+    /// or comes in the first two bars or the last one.
+    Obstacle { tick: u64 },
 }
 
 pub const WINDOW_MS: (u32, u32) = (10, 150);
@@ -102,7 +110,17 @@ pub fn check(text: &str, song: &Song, d: Difficulty) -> Result<Chart, Reject> {
     if let Some(id) = unplayable(&c) {
         return Err(Reject::Unplayable { id });
     }
+    if let Some(tick) = lost_obstacle(&c) {
+        return Err(Reject::Obstacle { tick });
+    }
     Ok(c)
+}
+
+/// The first authored obstacle a standing run on FULL leaves out.
+fn lost_obstacle(c: &Chart) -> Option<u64> {
+    let j = Judge::new(c, CHECK_RATE, Arena { obstacles: Level::Full, ..Arena::default() });
+    let kept: Vec<i64> = j.obstacles().list().iter().map(|o| o.frame).collect();
+    c.obstacles.iter().map(|p| p.tick).find(|&t| !kept.contains(&c.tempo.tick_to_frame(t, CHECK_RATE)))
 }
 
 /// Judge rate for the playability check (any rate judges the same notes).
@@ -255,5 +273,39 @@ mod tests {
         assert!(tuned.authored, "{:?}", tuned.rejected);
         assert_eq!(tuned.chart.windows_ms, Some((30, 60, 100)));
         assert_ne!(tuned.chart.hash(), auto);
+    }
+
+    #[test]
+    fn authored_obstacles_must_all_be_kept() {
+        use pulsefire_core::obstacle::{Kind, Placed};
+        let s = song();
+        let mut c = pulsefire_core::chart::Chart::parse(&edited(&s)).unwrap();
+        // Find beats where a standing run keeps a hand-placed wall or beam.
+        let beat = u64::from(pulsefire_core::tempo::PPQ);
+        let kept = |c: &pulsefire_core::chart::Chart| Judge::new(c, CHECK_RATE, Arena { obstacles: Level::Full, ..Arena::default() }).obstacles().list().len();
+        let mut fits = Vec::new();
+        for b in (16..).step_by(8).take_while(|b| b * beat + 4 * beat < c.last_tick()) {
+            for kind in [Kind::Beam, Kind::WallLeft, Kind::WallRight] {
+                let mut one = c.clone();
+                one.obstacles = vec![Placed { tick: b * beat, kind }];
+                if kept(&one) == 1 {
+                    fits.push(one.obstacles[0]);
+                    break;
+                }
+            }
+            if fits.len() == 3 {
+                break;
+            }
+        }
+        assert_eq!(fits.len(), 3, "{fits:?}");
+        c.obstacles = fits.clone();
+        let p = pick(Some(&c.to_text()), &s, Difficulty::Hard);
+        assert!(p.authored, "{:?}", p.rejected);
+        assert_eq!(p.chart.obstacles, fits);
+        // One in the first bar is never met: refused.
+        c.obstacles.insert(0, Placed { tick: c.notes[0].tick.next_multiple_of(beat), kind: Kind::Beam });
+        let p = pick(Some(&c.to_text()), &s, Difficulty::Hard);
+        assert_eq!(p.rejected, Some(Reject::Obstacle { tick: c.obstacles[0].tick }));
+        assert!(!p.authored && p.chart.obstacles.is_empty());
     }
 }

@@ -161,7 +161,7 @@ mod tests {
         notes.push(Note { shape: Shape::Twin { col2: 4, row2: 1.0 }, ..Note::tap(42, 480 * 26, NoteKind::Any, 1, 2.0) });
         notes.push(Note { shape: Shape::Burst { n: 3, step: 120, dir: (1.0, 0.0) }, ..Note::tap(43, 480 * 28, NoteKind::Any, 2, 2.0) });
         notes.sort_by_key(|n| n.tick);
-        Chart { song: "t".into(), title: "t".into(), difficulty: d, seed: 1, tempo: TempoMap::constant(120_000), lead: None, windows_ms: None, radius: None, notes }
+        Chart { song: "t".into(), title: "t".into(), difficulty: d, seed: 1, tempo: TempoMap::constant(120_000), lead: None, windows_ms: None, radius: None, notes, obstacles: Vec::new() }
     }
 
     #[test]

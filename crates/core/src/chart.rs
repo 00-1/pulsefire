@@ -38,7 +38,11 @@
 //! * `split`: breaks into two, shot `step` ticks apart, the first `dir` cells
 //!   away and the second as far on the other side.
 //! * `guard`: a tap with a `shield=L` or `shield=R` beside its weak spot.
+//! * `obstacle <tick> wall-left|wall-right|beam`: places walls and beams by
+//!   hand, on beats, in order ([`crate::obstacle`]). A chart with none has
+//!   them worked out from its notes.
 
+use crate::obstacle::{Kind, Placed};
 use crate::sha256::{hex, Sha256};
 use crate::tempo::{TempoChange, TempoError, TempoMap, PPQ};
 
@@ -272,6 +276,8 @@ pub struct Chart {
     pub windows_ms: Option<(u32, u32, u32)>,
     pub radius: Option<f32>,
     pub notes: Vec<Note>,
+    /// Authored obstacles in song order; empty: planned from the notes.
+    pub obstacles: Vec<Placed>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -289,6 +295,8 @@ pub enum ChartError {
     /// Hold duration, burst count/step or path length out of range.
     ShapeRange { id: u32 },
     NoNotes,
+    /// An authored obstacle off the beat, out of range or not after the one before.
+    ObstacleTick(u64),
 }
 
 fn num<T: core::str::FromStr>(s: Option<&str>, line: usize, msg: &'static str) -> Result<T, ChartError> {
@@ -363,6 +371,7 @@ impl Chart {
         let (mut lead, mut windows, mut radius) = (None, None, None);
         let mut tempo = Vec::new();
         let mut notes = Vec::new();
+        let mut obstacles = Vec::new();
         for (ln, l) in lines {
             let (key, rest) = l.split_once(char::is_whitespace).unwrap_or((l, ""));
             let rest = rest.trim();
@@ -477,6 +486,14 @@ impl Chart {
                     }
                     notes.push(Note { id, tick, kind, col, row, shape });
                 }
+                "obstacle" => {
+                    let tick = num(f.next(), ln, "obstacle tick")?;
+                    let kind = f.next().and_then(Kind::from_name).ok_or(ChartError::Syntax { line: ln, msg: "obstacle kind" })?;
+                    if f.next().is_some() {
+                        return Err(ChartError::Syntax { line: ln, msg: "unexpected obstacle arguments" });
+                    }
+                    obstacles.push(Placed { tick, kind });
+                }
                 _ => return Err(ChartError::Syntax { line: ln, msg: "unknown key" }),
             }
         }
@@ -491,13 +508,14 @@ impl Chart {
             windows_ms: windows,
             radius,
             notes,
+            obstacles,
         };
         chart.validate()?;
         Ok(chart)
     }
 
     /// Invariants relied on by the judge: unique ids, non-decreasing ticks,
-    /// cells on the grid.
+    /// cells on the grid, authored obstacles on rising beats.
     pub fn validate(&self) -> Result<(), ChartError> {
         if self.notes.is_empty() {
             return Err(ChartError::NoNotes);
@@ -554,6 +572,13 @@ impl Chart {
                 }
             }
             prev = n.tick;
+        }
+        let mut prev = None;
+        for o in &self.obstacles {
+            if o.tick % u64::from(PPQ) != 0 || o.tick > MAX_TICK || prev.is_some_and(|p| o.tick <= p) {
+                return Err(ChartError::ObstacleTick(o.tick));
+            }
+            prev = Some(o.tick);
         }
         Ok(())
     }
@@ -616,6 +641,9 @@ impl Chart {
                     writeln!(s, "burst {tick} {id} {hand} {cell} n={pips} step={step} dir={},{}", Signed(dir.0), Signed(dir.1))
                 }
             };
+        }
+        for o in &self.obstacles {
+            let _ = writeln!(s, "obstacle {} {}", o.tick, o.kind.name());
         }
     }
 

@@ -281,6 +281,7 @@ pub fn verify_chart() -> Chart {
         windows_ms: None,
         radius: None,
         notes,
+        obstacles: Vec::new(),
     }
 }
 

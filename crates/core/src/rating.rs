@@ -150,6 +150,7 @@ mod tests {
             windows_ms: None,
             radius: None,
             notes,
+            obstacles: Vec::new(),
         }
     }
 

@@ -74,6 +74,7 @@ Walls and beams ride in with the land and reach the player on a beat (`core/src/
 * During approach, [small openings in the blocks](research/astra1-20261219-0948.md) keep the centre of each enemy, mine and active hold cursor visible to both eyes, even during a boss throw. The arrow can appear elsewhere on the same obstacle to stay clear. These gaps are for aiming. The red edge still marks which way to move.
 * **How many**: at least 32, 24, 16 or 12 beats apart from Easy to Expert. SETTINGS > COMFORT > OBSTACLES: OFF, LOW (double the minimum spacing), FULL (default).
 * **Seated**: no beams, walls only, and a lean of 0.12 m. Calibration has none, the tutorial only in its DODGE lesson.
+* **Placed by hand**: an authored chart may list them as `obstacle <tick> wall-left|wall-right|beam` lines (on beats, in order). Then it gets those instead of planned ones, and they change its hash. LOW keeps every other one. Seated, a beam becomes a wall that leaves the targets in sight. The rules above still hold: CI refuses an authored chart where a standing run on FULL would leave one out (`game/src/authored.rs`). MIRROR swaps the walls.
 
 **Shape rules as implemented** (2026-12-18, Claude worker 4; `pulsefire_core::judge`, CI-tested, not playtested):
 
@@ -274,6 +275,7 @@ mine    6720   6   -     d3
 armour  7680   7   any   d2     n=2 step=240
 split   9600   8   L     c3     step=240 dir=-1,+0
 guard   11520  9   R     e2     shield=R
+obstacle 7680 wall-left        # optional, after the notes: wall-left|wall-right|beam on a beat
 ```
 
 Validation rejects any file where:
@@ -282,6 +284,7 @@ Validation rejects any file where:
 * tempo is ≤ 0 or tempo changes are out of order;
 * ticks are not in non-decreasing order, or note IDs are not unique;
 * a cell is outside the grid, or a hold or burst runs past the song end.
+* an `obstacle` line is off the beat or not after the one before.
 
 The chart hash (SHA-256 of the normalised text) is stored with scores and replays.
 
