@@ -70,6 +70,9 @@ const OBSTACLE_MASK: u32 = FLAG_OBSTACLES_LOW | FLAG_OBSTACLES_FULL;
 const MOD_MASK: u32 = FLAG_MIRROR | FLAG_FADE | FLAG_ONE_LIFE | FLAG_ONE_HAND;
 const LEAN_MASK: u32 = FLAG_LEAN_LEFT | FLAG_LEAN_RIGHT;
 const KNOWN_FLAGS: u32 = FLAG_NO_FAIL | FLAG_SEATED | FLAG_ASSIST | LEAN_MASK | MOD_MASK | OBSTACLE_MASK;
+/// Per-file load budget. Even 10 minutes at 600 inputs/s and 50 poses/s
+/// takes under 14 MiB. WATCH and pace may each hold raw and decoded tracks.
+pub const MAX_REPLAY_BYTES: usize = 16 * 1024 * 1024;
 const RECORD_BYTES: usize = 34;
 const HEADER_BYTES: usize = 4 + 2 + 32 + 4 + 4 + 4 + 4 + 12 + 2 + 2 + 4;
 const SLOT_BYTES: usize = 1 + 6 + 8;
@@ -237,6 +240,7 @@ pub struct Replay {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ReplayError {
+    TooLarge,
     BadMagic,
     UnsupportedVersion(u16),
     Truncated,
@@ -415,6 +419,9 @@ impl Replay {
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Replay, ReplayError> {
+        if bytes.len() > MAX_REPLAY_BYTES {
+            return Err(ReplayError::TooLarge);
+        }
         let mut r = Reader { b: bytes };
         if r.take(4)? != MAGIC {
             return Err(ReplayError::BadMagic);
@@ -448,9 +455,16 @@ impl Replay {
         }
         let n = r.u32()? as usize;
         let need = n.checked_mul(RECORD_BYTES).ok_or(ReplayError::Truncated)?;
-        if (v < 3 && r.b.len() != need) || r.b.len() < need {
+        // Check both tracks before reserving either. A damaged input
+        // count can otherwise consume the pose track as plausible inputs.
+        let records = r.take(need)?;
+        let m = if v >= 3 { r.u32()? as usize } else { 0 };
+        let (size, n_slots) = if v >= 4 { (POSE_BYTES, 3) } else { (POSE_BYTES_V3, 2) };
+        if r.b.len() != m.checked_mul(size).ok_or(ReplayError::Truncated)? {
             return Err(ReplayError::Truncated);
         }
+        let mut poses_reader = r;
+        let mut r = Reader { b: records };
         let mut inputs = Vec::with_capacity(n);
         for i in 0..n {
             let frame = r.frame(ReplayError::BadRecord(i))?;
@@ -480,11 +494,7 @@ impl Replay {
         }
         let mut poses = Vec::new();
         if v >= 3 {
-            let m = r.u32()? as usize;
-            let (size, n_slots) = if v >= 4 { (POSE_BYTES, 3) } else { (POSE_BYTES_V3, 2) };
-            if r.b.len() != m.checked_mul(size).ok_or(ReplayError::Truncated)? {
-                return Err(ReplayError::Truncated);
-            }
+            let r = &mut poses_reader;
             poses.reserve_exact(m);
             for i in 0..m {
                 let frame = r.frame(ReplayError::BadPose(i))?;
@@ -624,6 +634,25 @@ mod tests {
         let mut other = c.clone();
         other.notes.pop();
         assert_eq!(r.play_back(&other).unwrap_err(), ReplayError::ChartMismatch);
+    }
+
+    #[test]
+    fn check_the_whole_layout_before_decoding_records() {
+        let mut r = Replay::new(&chart(), 48_000, &Arena::default(), false);
+        r.record_pause(42);
+        r.record_pose(42, [None; 2], Some(hand(0.0, 0.5)), 1);
+        let mut b = r.to_bytes();
+        for end in 0..b.len() {
+            assert_eq!(Replay::from_bytes(&b[..end]), Err(ReplayError::Truncated));
+        }
+        b[HEADER_BYTES + 8] = 2; // invalid hand, reached only with a complete layout
+        for at in [HEADER_BYTES - 4, HEADER_BYTES + RECORD_BYTES] {
+            b[at..at + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+            assert_eq!(Replay::from_bytes(&b), Err(ReplayError::Truncated));
+            b[at..at + 4].copy_from_slice(&1u32.to_le_bytes());
+        }
+        assert_eq!(Replay::from_bytes(&b), Err(ReplayError::BadRecord(0)));
+        assert_eq!(Replay::from_bytes(&vec![0; MAX_REPLAY_BYTES + 1]), Err(ReplayError::TooLarge));
     }
 
     #[test]
