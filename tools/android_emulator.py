@@ -156,6 +156,31 @@ def close_task(headset):
     return task
 
 
+def dump_stacks(path, activities=False):
+    """Capture live threads before relaunch or force-stop destroys the evidence."""
+    print(f"Collecting native stacks in {path.name}", flush=True)
+    cmd = (f'pid=$(pidof -s {PKG}) && echo "pid $pid" && debuggerd -b "$pid"'
+           ' || echo "Process gone or debuggerd failed"')
+    if activities:
+        cmd += "; dumpsys activity activities"
+    try:
+        # Stream directly so even a wedged debuggerd leaves partial stacks.
+        with path.open("wb") as output:
+            subprocess.run(["adb", "shell", cmd], stdout=output, stderr=subprocess.STDOUT,
+                           check=True, timeout=15)
+    except (OSError, subprocess.SubprocessError) as e:
+        print(f"Stack capture incomplete: {e}")
+
+
+def check_exit(log, out, silent=False):
+    what = "closed under a silent runtime: left all the same" if silent else "closed: left cleanly"
+    exited = log.wait(r"pulsefire exited", what)
+    if not silent:
+        need("instance destroyed" in log.text(log.at), "closed: OpenXR instance destroyed")
+    if not exited:
+        dump_stacks(out / ("silent-close.stacks" if silent else "close.stacks"))
+
+
 def install_runtime():
     """A runtime manifest where the loader looks for one that ships with the
     device. A bare file name is found among the app's own libraries."""
@@ -211,6 +236,20 @@ def self_test():
     failure = "audio reopen failed: AAudio start: Error"
     lines = [opened, tag + failure, took, opened, took, tag + "run resume"]
     assert return_errors(lines, active, "123") == [failure]
+    from unittest.mock import Mock, patch
+
+    log = Mock(at=0)
+    log.text.return_value = "instance destroyed"
+    out = pathlib.Path("out")
+    with patch(__name__ + ".dump_stacks") as dump, patch(__name__ + ".need") as check:
+        check_exit(log, out)
+        check.assert_called_once_with(True, "closed: OpenXR instance destroyed")
+        dump.assert_not_called()
+        log.wait.return_value = None
+        check_exit(log, out)
+        dump.assert_called_once_with(out / "close.stacks")
+        check_exit(log, out, silent=True)
+        dump.assert_called_with(out / "silent-close.stacks")
     print("android_emulator.py: ok")
 
 
@@ -371,8 +410,7 @@ def main(apk, out):
         print("\n-- closed by the system, and opened again")
         log.mark()
         if close_task(headset):
-            log.wait(r"pulsefire exited", "closed: left cleanly")
-            need("instance destroyed" in log.text(log.at), "closed: OpenXR instance destroyed")
+            check_exit(log, out)
         log.mark()
         launch()
         log.wait(r"-> FOCUSED", "opened again: in focus", 60)
@@ -385,11 +423,11 @@ def main(apk, out):
         headset.say("deaf")
         log.mark()
         if close_task(headset):
-            log.wait(r"pulsefire exited", "closed under a silent runtime: left all the same")
+            check_exit(log, out, silent=True)
         shell(f"am force-stop {PKG}")
     except (Stop, OSError, subprocess.TimeoutExpired) as e:
         need(False, f"played to the end: {e!r}")
-        (out / "stuck.txt").write_text(adb("shell", f"dumpsys activity activities; pidof {PKG} && debuggerd -b $(pidof {PKG})", timeout=20))
+        dump_stacks(out / "stuck.txt", activities=True)
     finally:
         signal.alarm(0)
         time.sleep(0.5)
