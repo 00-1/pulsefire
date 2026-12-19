@@ -10,6 +10,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 2. Keep main green when cloud patches are harvested (S): the harvester marks red builds after the fact, and be17044 left `app-soak` red for every worker. Run `bash tools/app_soak.sh soak` (about a minute once built) on a harvested patch that touches `crates/quest` before it is pushed.
 3. [M-MASTER](docs/plans/cloud-20261219-1652.md): B2 (Moth Parade to 118 BPM, Salt Radio to 92, S), then B4 (left and right colours in Easy's last drop, S) are free. Both touch `audio/src/song.rs`, so wait for lw4's B3 and B5.
 4. Waiting for the owner's call: the setlist order (B1) and a miss costing one multiplier step instead of all (C2).
+5. Free now, S each: the [haptic sync measurement mode](docs/research/cloud-20261219-1311.md#5-measuring-the-haptic-latency-l-without-equipment-s-code--owner-5-min), which turns the 10 ms guess for the motor (`MOTOR_NS`) into a number; the panel tests and “judging is identical with hit effects on and off” from the [17:21 review](docs/reviews/cloud-20261219-1721.md); Clippy for the Android target in the APK job.
 
 - [ ] After the owner has played for bullseyes and looked at the sun (end of pass C; S, any worker): set `BULLSEYE` in `core/src/judge.rs` (bump `RULES`), and `SUN_REST` and `SUN_FLASH` in `quest/src/show.rs`.
 - [ ] After the owner has ridden in SIT without Reduce Motion (S, any worker): if the turns feel uneasy, darken the edges of the view during them (M-MASTER E3).
