@@ -1,6 +1,6 @@
 //! What a target leaves behind when nobody shot it (GAME_DESIGN §2): the rest
-//! of a dropped hold falls apart along its path, and a mine rightly left
-//! alone closes on itself in one soft glint. Feedback only: the judge and the
+//! of a dropped hold falls apart along its path, and the X of a mine rightly
+//! left alone folds up. No ring there: a closing ring means shoot. Feedback only: the judge and the
 //! score do not change, and Reduce Motion shows neither.
 
 use super::*;
@@ -15,9 +15,7 @@ const JOINTS: usize = 6;
 pub(super) const MAX_DROPPED: usize = 2;
 /// The grey of a missed target.
 const GREY: [f32; 3] = [0.35, 0.35, 0.4];
-/// A mine's purple, paled: never a hand's colour nor the white of a hit.
-pub(super) const GLINT: [f32; 3] = [0.34, 0.26, 0.44];
-pub(super) const GLINT_SECS: f32 = 0.22;
+pub(super) const FOLD_SECS: f32 = 0.22;
 
 /// A hold that broke at display time `t0` with the path from `from` still to go.
 #[derive(Clone, Copy, Debug)]
@@ -69,10 +67,15 @@ impl Play {
     }
 }
 
-/// Radius of a spared mine's ring over the target's, `k` 0 to 1 through its
-/// life. It closes, where the rings of a hit open.
-pub(super) fn glint_scale(k: f32) -> f32 {
-    1.1 - 0.9 * k * (2.0 - k)
+/// The thorns of a spared mine, `k` 0 to 1 through the fold: they draw in to
+/// the middle and dim, never brighter than the mine was (bright = shoot).
+pub(super) fn fold_scene(scene: &mut Scene, p: [f32; 3], face: Quat, size: f32, c: [f32; 3], k: f32) {
+    let reach = size * MINE_THORN * 2.0 * (1.0 - k * k);
+    let w = size * MINE_THORN_W * (1.0 - 0.5 * k);
+    for turn in [std::f32::consts::FRAC_PI_4, -std::f32::consts::FRAC_PI_4] {
+        let q = math::quat_mul(face, math::quat_axis_angle([0.0, 0.0, 1.0], turn));
+        scene.push(MeshId::Cube, p, [reach, w, w], q, [c[0], c[1], c[2], 0.35 * (1.0 - k)]);
+    }
 }
 
 #[cfg(test)]
@@ -122,15 +125,23 @@ mod tests {
     }
 
     #[test]
-    fn a_spared_mine_closes_silently_and_a_passed_wall_shows_nothing() {
+    fn a_spared_mine_folds_up_silently_and_a_passed_wall_shows_nothing() {
         let mut p = chart("mine 960 1 - d3");
         let mut cues = Vec::new();
         let o = outcome(&p, Part::Note, Judgement::MinePassed, p.judge.targets()[0].frame);
         p.feedback(&o, 0.0, &mut cues);
         assert!(cues.is_empty(), "nothing to hear or feel: it counts for nothing");
-        assert_eq!(p.fx.iter().filter(|f| matches!(f.kind, FxKind::Glint { .. })).count(), 1);
-        assert!((0..10).all(|k| glint_scale((k + 1) as f32 / 10.0) < glint_scale(k as f32 / 10.0)));
-        assert!(glint_scale(1.0) > 0.0);
+        assert_eq!(p.fx.iter().filter(|f| matches!(f.kind, FxKind::Fold { .. })).count(), 1);
+        let drawn = |k: f32| {
+            let mut s = Scene::default();
+            fold_scene(&mut s, [0.0; 3], QUAT_ID, 0.3, MINE_RIM, k);
+            assert_eq!(s.len(), 2, "an X and nothing round");
+            s.lists[MeshId::Cube as usize][0]
+        };
+        for k in 0..10 {
+            let (a, b) = (drawn(k as f32 / 10.0), drawn((k + 1) as f32 / 10.0));
+            assert!(b.scale[0] < a.scale[0] && b.color[3] < a.color[3] && a.color[3] <= 0.35);
+        }
         let mut wall = chart("mine 960 1 - d3");
         wall.feedback(&Outcome { part: Part::Obstacle, note_id: None, ..o }, 0.0, &mut cues);
         assert!(wall.fx.is_empty());
