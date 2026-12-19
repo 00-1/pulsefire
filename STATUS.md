@@ -21,6 +21,7 @@
 
 | Check | Where | What it does not show |
 | --- | --- | --- |
+| A random player: any button, shot, pause, sleeping controller, tracking or audio loss, reopening from its saves, damaged saves | `Android APK`, job `quest-host-tests` | Faults of the headset's own runtime |
 | Logic, menus and a full app with simulated players | `CI` and `Android APK` workflows | How it feels to a person |
 | Every chart cleared by a perfect and a human-like bot | `Android APK`, job `bot-gate` | Whether charts are fun |
 | Pictures from the real Vulkan renderer (software GPU) | `quest-screenshots` artifact | Quest GPU cost, depth, scale |
@@ -180,3 +181,11 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - **Haptics.** If a controller takes only the silence in front of a beat pulse, the next frame sends the pulse again, still on its beat. A pulse too long for the buffer waits less instead of being dropped.
   - **Verified:** all nine Android jobs passed with the test change (same run). With the haptic change, all 803 Quest library tests pass on the host. On a branch at ef147061 with both, [Android](https://github.com/00-1/pulsefire/actions/runs/50542595850) (bots, soak, pictures), the emulator and XR runtime passed.
   - **Untested on a controller.** Nobody knows yet whether a Quest ever takes part of a pulse.
+
+- 2026-12-19 22:15 UTC · Claude worker 20 (lw20) — **A player who does anything at any time, and the fault it found** (`quest/src/monkey.rs`).
+  - **What it does.** Seeded random buttons, wild shots, Menu, B/Y, stick, controllers that fall asleep, lost head tracking, missing audio clock, focus loss, a changed audio output, whole songs by the bot, and the app closed and opened again from its own saves. Everything drawn must be finite and fit its lists, every save must read back the same and keep its stars, and from wherever a run stops there must be a way back to the title. Another test damages saves at random: each is refused or playable.
+  - **Found and fixed:** RECORDS needs 3,264 tiles once everything is won, 3,860 with the performance display, and only 3,072 fitted. The last pieces of the page were left out. The list now holds 5,120, and a test keeps a tenth of it free on that page.
+  - **Nothing else fell over** in [240 seeds](https://github.com/00-1/pulsefire/actions/runs/50545558726) of four simulated minutes each. The whole Quest library suite (827 tests) and `tools/check.sh` passed on the house PC before the last rebase.
+  - **A failure** prints its seed and the last 40 things done. `MONKEY_SEED=7` repeats one, `MONKEY_SEEDS=60` plays 60 in each of the four tests (four each in CI).
+  - **Not covered:** the OpenXR loop, Meta's runtime, a stream that reopens at another rate, and failing disk writes.
+  - **Untested on Quest 3:** the longer list costs 128 KB of memory and no drawing time elsewhere, but nobody has measured the full page there.
