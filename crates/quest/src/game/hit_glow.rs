@@ -180,7 +180,7 @@ mod tests {
             for (a, b) in list.iter().zip(&plain.lists[m]) {
                 if a != b {
                     let rim = m == MeshId::Cube as usize && a.pos[1] < 0.0;
-                    let sun = m == MeshId::Ring as usize && a.pos[2] == -48.0;
+                    let sun = m == MeshId::Beam as usize && a.pos[2] == -48.0;
                     assert!(rim || sun, "unexpected change to mesh {m} at {:?}", a.pos);
                     assert!(a.color[3] > b.color[3]);
                 }

@@ -726,6 +726,7 @@ The three danger rows (`quest/src/danger.rs`) only apply to runs that can fail: 
 
 **Light show** (`quest/src/show.rs`). The arena follows the song's sections:
 
+* The beat sun is cut into seven bars of light that flare on the accents. It stands behind the middle lanes, so it has no outline that could pass for a timing ring.
 * Breaks and outros dim the sky, beat sun and land.
 * In the four bars before a drop, rings close onto the beat sun every bar, then every half bar, then every beat. The last beat goes dark.
 * A drop opens with a wave across the valley and light beams in the song's accent colour. The multiplier lights them: one pair at x1, up to four at x8. Losing the combo puts them out. The last drop is brighter.

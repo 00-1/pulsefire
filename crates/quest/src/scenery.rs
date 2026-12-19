@@ -47,7 +47,7 @@ pub fn beam(scene: &mut Scene, eye: [f32; 3], from: [f32; 3], to: [f32; 3], half
     scene.push(MeshId::Beam, mid, [half_width, 1.0, len], rot, rgba(colour, level));
 }
 
-/// Direction of the beat sun from a standing head (rings at 0, 16, -48).
+/// Direction of the beat sun from a standing head (`show::sun`).
 const SUN_DIR: [f32; 3] = [0.0, 0.287_35, -0.957_83];
 const STARS: usize = 110;
 
