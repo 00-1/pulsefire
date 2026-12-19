@@ -1,0 +1,367 @@
+#!/usr/bin/env python3
+"""Plays the real APK on a booted Android emulator and checks what it does.
+
+    tools/android_emulator.py APK OUTDIR
+
+The APK is an x86_64 build that also carries `tools/stub_xr`, a scripted
+OpenXR runtime. So the game's NativeActivity, JNI calls, AAudio stream, saves,
+lifecycle and Quest extensions run as shipped, on Android's own loader,
+linker and Vulkan. It cannot show speed, picture quality on a Quest, tracking,
+sound or feel: the GPU is software and the headset is a script.
+
+Pictures (`*.png`), the log and `stats.json` go to OUTDIR. About two minutes.
+"""
+import json
+import pathlib
+import re
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import time
+import zlib
+
+PKG = "uk.home.pulsefire"
+ACTIVITY = f"{PKG}/android.app.NativeActivity"
+PORT = 4300
+LIMIT = 300
+LEFT, RIGHT = "/user/hand/left/input", "/user/hand/right/input"
+CRASH = re.compile(r" F DEBUG| F libc|FATAL EXCEPTION|ANR in " + re.escape(PKG) + r"|pulsefire: .*panic:|MISUSE")
+
+failures = []
+
+
+class Stop(Exception):
+    """The rest of the session cannot be played."""
+
+
+def too_long(*_):
+    raise Stop(f"not done after {LIMIT} s")
+
+
+def need(ok, what):
+    print(("ok      " if ok else "FAILED  ") + what, flush=True)
+    if not ok:
+        failures.append(what)
+    return ok
+
+
+def adb(*args, timeout=60, check=False):
+    r = subprocess.run(["adb", *args], capture_output=True, text=True, timeout=timeout, errors="replace")
+    if check and r.returncode:
+        sys.exit(f"adb {' '.join(args)}: {r.stdout}{r.stderr}")
+    return (r.stdout + r.stderr).strip()
+
+
+def shell(cmd, **kw):
+    return adb("shell", cmd, **kw)
+
+
+class Log:
+    """The device's log, followed into a file from the host: the device's own
+    buffer drops lines in a busy start."""
+
+    def __init__(self, path):
+        self.path = path
+        self.at = 0
+        self.proc = subprocess.Popen(["adb", "logcat", "-v", "threadtime"], stdout=open(path, "wb"))
+
+    def text(self, start=0):
+        return self.path.read_bytes()[start:].decode(errors="replace")
+
+    def mark(self):
+        """`wait` looks from here on."""
+        self.at = self.path.stat().st_size
+
+    def wait(self, pattern, what, secs=10, must=False):
+        """The first match since the mark, or None and a failure. Without a
+        `must` there is no point in going on."""
+        end = time.time() + secs
+        while True:
+            m = re.search(pattern, self.text(self.at))
+            if m or time.time() > end:
+                if not need(m, what) and must:
+                    raise Stop(what)
+                return m
+            time.sleep(0.1)
+
+
+class Headset:
+    def __init__(self):
+        adb("forward", f"tcp:{PORT}", "localabstract:pulsefire.xr", check=True)
+        for _ in range(100):
+            try:
+                self.s = socket.create_connection(("127.0.0.1", PORT), timeout=10)
+                self.lines = self.s.makefile("r")
+                if self.say("stats"):
+                    return
+            except OSError:
+                pass
+            time.sleep(0.1)
+        raise Stop("no line to the stub runtime")
+
+    def say(self, cmd):
+        self.s.sendall((cmd + "\n").encode())
+        r = self.lines.readline().strip()
+        if r.startswith("error"):
+            need(False, f"headset: {r}")
+        return r
+
+    def press(self, path, ms=150):
+        self.say(f"pulse {path} {ms}")
+
+    def stats(self):
+        return json.loads(self.say("stats"))
+
+    def picture(self, out, name):
+        file = f"/data/data/{PKG}/files/{name}.ppm"
+        if self.say(f"shot {file}") != "ok":
+            return
+        adb("pull", file, str(out / f"{name}.ppm"))
+        shell(f"rm -f {file}")
+        ppm = out / f"{name}.ppm"
+        if not need(ppm.exists(), f"picture {name}"):
+            return
+        _, size, _, rgb = ppm.read_bytes().split(b"\n", 3)
+        w, h = map(int, size.split())
+        ppm.unlink()
+        need(len(set(rgb[::97])) > 20, f"picture {name} shows something")
+
+        def chunk(kind, data):
+            return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+        rows = b"".join(b"\0" + rgb[y * w * 3:(y + 1) * w * 3] for y in range(h))
+        (out / f"{name}.png").write_bytes(
+            b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+
+
+def launch():
+    r = shell(f"am start -W -n {ACTIVITY}")
+    need("Status: ok" in r, "activity started")
+
+
+def close_task(headset):
+    """As if closed from the system menu: out of sight, then destroyed. Android
+    gives a closed app a second and hands it one event per frame, so the
+    software GPU must not be drawing."""
+    headset.say("hide")
+    tasks = [l for l in shell("dumpsys activity activities").splitlines() if "Task{" in l and PKG in l]
+    task = re.search(r"#(\d+)", tasks[0]) if tasks else None
+    if need(task, "the game's task found"):
+        shell(f"am stack remove {task[1]}")
+    return task
+
+
+def install_runtime():
+    """A runtime manifest where the loader looks for one that ships with the
+    device. A bare file name is found among the app's own libraries."""
+    manifest = '{"file_format_version": "1.0.0", "runtime": {"name": "stub", "library_path": "libstubxr.so"}}'
+    print(shell(
+        "ls -d /product /odm /oem /vendor /system; mount -t tmpfs tmpfs /oem && chmod 755 /oem && mkdir -p /oem/etc/openxr/1 && "
+        f"echo '{manifest}' | tee /oem/etc/openxr/1/active_runtime.x86_64.json /oem/etc/openxr/1/active_runtime.json && "
+        "chcon -R u:object_r:system_file:s0 /oem; ls -laRZ /oem"))
+
+
+def write_profile():
+    """A player past the first launch, so that A on the title means PLAY."""
+    shell(f"run-as {PKG} sh -c 'mkdir -p files && printf \"pulsefire-profile 1\\nset recentre_on_start 1\\ntutorial 1\\ncalibrated 1\\n\" > files/profile.txt'")
+
+
+def tracks():
+    """Processes with a track in Android's audio mixer, playing or not."""
+    return re.findall(r"^\s+(?:\S\s+)?\d+\s+(?:yes|no)\s+(\d+)\s", shell("dumpsys media.audio_flinger"), re.M)
+
+
+def shoot(headset, secs):
+    """Both triggers in turn, at nothing in particular."""
+    end = time.time() + secs
+    hands = (LEFT, RIGHT)
+    n = 0
+    while time.time() < end:
+        headset.press(f"{hands[n % 2]}/trigger/value", 60)
+        time.sleep(0.15)
+        n += 1
+
+
+def resume(log, headset, why):
+    """RESUME is the pause screen's first button."""
+    time.sleep(0.5)
+    log.mark()
+    headset.press(f"{RIGHT}/a/click")
+    log.wait(r"run resume", f"{why}: run resumed")
+    time.sleep(3)
+
+
+def main(apk, out):
+    out.mkdir(parents=True, exist_ok=True)
+    signal.signal(signal.SIGALRM, too_long)
+    signal.alarm(LIMIT)
+    adb("root")
+    time.sleep(1)
+    adb("wait-for-device")
+    adb("logcat", "-c")
+    log = Log(out / "logcat.txt")
+    try:
+        need("Success" in adb("install", "-r", apk, timeout=180), "installed")
+        (out / "vulkan.json").write_text(shell("cmd gpu vkjson"))
+
+        print("\n-- no OpenXR runtime on the device")
+        log.mark()
+        launch()
+        log.wait(r"fatal: .*runtime", "says that there is no runtime")
+        log.wait(r"pulsefire exited", "leaves")
+        shell(f"am force-stop {PKG}")
+
+        print("\n-- launch")
+        install_runtime()
+        write_profile()
+        log.mark()
+        launch()
+        log.wait(r"runtime Pulsefire stub", "the loader opened the runtime", 20, must=True)
+        headset = Headset()
+        log.wait(r"session READY -> SYNCHRONIZED", "session begun", 30, must=True)
+        log.wait(r"-> FOCUSED", "session in focus after its first frame", 30, must=True)
+        log.wait(r"blend mode OPAQUE of", "opaque chosen over passthrough")
+        log.wait(r"profile /data/\S+/files/profile.txt: Loaded", "profile read from the app's own files")
+        log.wait(r"AAudio: rate 48000 ch 2", "AAudio stream open")
+        log.wait(r"audio route: device \d+ type \d+ -> ", "audio route found through JNI")
+        log.wait(r"display refresh rate now 90 Hz", "90 Hz asked for and given")
+        log.wait(r"thread \d+ renderer main: SUCCESS", "thread roles set")
+        log.wait(r"haptic pcm rate L 2000 R 2000 Hz", "haptic rate of the controllers")
+        log.wait(r"recentred: yaw", "recentred on the player")
+        time.sleep(1)
+        headset.picture(out, "1-title")
+
+        print("\n-- a song")
+        headset.press(f"{RIGHT}/a/click")
+        time.sleep(1.5)
+        headset.picture(out, "2-songs")
+        log.mark()
+        headset.press(f"{RIGHT}/a/click")
+        log.wait(r"run start kind=song", "song started", must=True)
+        shoot(headset, 8)
+        headset.picture(out, "3-song")
+        s = headset.stats()
+        need(s["counts"].get("pulls", 0) >= 10, f"trigger pulls read ({s['counts'].get('pulls')})")
+        need(s["counts"].get("pcm", 0) + s["counts"].get("buzzes", 0) > 0, "shots felt")
+        need(shell(f"pidof {PKG}") in tracks(), "the game's track is in the audio mixer")
+        (out / "audio_flinger.txt").write_text(shell("dumpsys media.audio_flinger"))
+
+        print("\n-- interruptions")
+        log.mark()
+        headset.press(f"{LEFT}/menu/click")
+        log.wait(r"run pause", "menu button: run paused")
+        time.sleep(0.5)
+        headset.picture(out, "4-paused")
+        resume(log, headset, "menu button")
+
+        log.mark()
+        headset.say("menu open")
+        log.wait(r"run pause", "system menu: run paused")
+        headset.say("menu close")
+        resume(log, headset, "system menu")
+
+        log.mark()
+        headset.say("worn 0")
+        log.wait(r"run pause", "headset off: run paused")
+        headset.say("worn 1")
+        resume(log, headset, "headset off")
+
+        log.mark()
+        headset.say("head off")
+        log.wait(r"run pause", "cameras covered: run paused")
+        headset.say("head on")
+        resume(log, headset, "cameras covered")
+
+        log.mark()
+        headset.say("right off")
+        log.wait(r"run pause", "controller lost: run paused")
+        headset.say("right on")
+        resume(log, headset, "controller lost")
+
+        log.mark()
+        shell("input keyevent BACK")
+        pid = shell(f"pidof {PKG}")
+        time.sleep(1)
+        need(pid and "pulsefire exited" not in log.text(log.at), "Android's back key does not end the game")
+
+        log.mark()
+        shell("input keyevent HOME")
+        headset.say("stop")
+        log.wait(r"-> IDLE", "Home: session ended")
+        log.wait(r"run pause", "Home: run paused")
+        time.sleep(2)
+        need(shell(f"pidof {PKG}") == pid, "Home: still in memory")
+        log.wait(r"audio closed while the session is stopped", "Home: audio stream closed")
+        need(pid not in tracks(), "Home: no audio track of the game's left")
+        log.mark()
+        launch()
+        headset.say("ready")
+        log.wait(r"-> FOCUSED", "back from Home: in focus")
+        log.wait(r"audio reopen took", "back from Home: audio stream open")
+        resume(log, headset, "Home")
+
+        log.mark()
+        headset.say("head 0.5 1.6 0.2 40 0")
+        headset.say("recentre")
+        m = log.wait(r"recentred: yaw (-?[\d.]+) deg", "recentred by the system")
+        need(m and abs(float(m[1]) - 40) < 2, "the arena faces the player again")
+
+        print("\n-- to the results")
+        # Nobody shoots: the life bar runs out.
+        log.wait(r"run end cleared=\d", "run ended", 90)
+        log.wait(r"profile saved", "profile saved")
+        time.sleep(2)
+        headset.picture(out, "5-results")
+        saved = shell(f"run-as {PKG} cat files/profile.txt")
+        (out / "profile.txt").write_text(saved)
+        need(re.search(r"^best \S+ normal ", saved, re.M), "the run is in the profile")
+
+        s = headset.stats()
+        (out / "stats.json").write_text(json.dumps(s, indent=2))
+        print(json.dumps(s))
+        need(not s["misuse"], "every OpenXR call allowed by the specification")
+
+        print("\n-- closed by the system, and opened again")
+        log.mark()
+        if close_task(headset):
+            log.wait(r"pulsefire exited", "closed: left cleanly")
+            need("instance destroyed" in log.text(log.at), "closed: OpenXR instance destroyed")
+        log.mark()
+        launch()
+        log.wait(r"-> FOCUSED", "opened again: in focus", 60)
+        log.wait(r"profile /data/\S+/files/profile.txt: Loaded", "opened again: profile read")
+        time.sleep(1)
+        headset = Headset()
+        headset.picture(out, "6-again")
+
+        # A runtime that never ends the session must not hang the app.
+        headset.say("deaf")
+        log.mark()
+        if close_task(headset):
+            log.wait(r"pulsefire exited", "closed under a silent runtime: left all the same")
+        shell(f"am force-stop {PKG}")
+    except (Stop, OSError, subprocess.TimeoutExpired) as e:
+        need(False, f"played to the end: {e!r}")
+        (out / "stuck.txt").write_text(adb("shell", f"dumpsys activity activities; pidof {PKG} && debuggerd -b $(pidof {PKG})", timeout=20))
+    finally:
+        signal.alarm(0)
+        time.sleep(0.5)
+        log.proc.terminate()
+        text = log.text()
+        bad = [l for l in text.splitlines() if CRASH.search(l)]
+        need(not bad, "no crash, panic, ANR or misuse in the log")
+        print("\n".join(bad[:60]))
+        print("\n-- the game's log")
+        for l in text.splitlines():
+            if re.search(r" (pulsefire|stubxr|AndroidRuntime|libc|DEBUG) *:|OpenXR-Loader: Error", l) and "spurious JVM" not in l:
+                print(l[:260])
+    print("\n" + (f"{len(failures)} FAILED: " + "; ".join(failures) if failures else "all passed"))
+    sys.exit(bool(failures))
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 3:
+        sys.exit(__doc__)
+    main(sys.argv[1], pathlib.Path(sys.argv[2]))

@@ -23,7 +23,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Triggers read once per frame (the default) and every 4 ms.
+        # Share one install and build for 90hz, frame and poll4. Keep
+        # the long first launches on their own runners.
         # `first`: a first launch, calibration to a whole song's results.
         # `90hz`, `first-90hz`: `frame` and `first` at the Quest's rate.
         # Run the long 20 Hz validation session daily. PRs and manual
@@ -31,8 +32,8 @@ jobs:
         input: >-
           ${{ fromJSON(
             github.event_name == 'schedule' && '["first"]' ||
-            github.event_name == 'push' && '["frame","poll4","90hz","first-90hz"]' ||
-            '["frame","poll4","first","90hz","first-90hz"]'
+            github.event_name == 'push' && '["first-90hz","90hz"]' ||
+            '["first-90hz","first","90hz"]'
           ) }}
     steps:
       - name: Install Monado, validation layers, lavapipe
@@ -45,6 +46,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with: { workspaces: crates/quest, shared-key: xr-runtime }
+      - name: Build
+        id: host
+        run: cargo build --manifest-path crates/quest/Cargo.toml --features xr-desktop --bin xr_desktop
       - name: Monado version
         if: endsWith(matrix.input, '90hz')
         id: monado
@@ -58,9 +62,8 @@ jobs:
       - name: Build Monado at 90 Hz
         if: endsWith(matrix.input, '90hz') && steps.service.outputs.cache-hit != 'true'
         run: tools/monado_90hz.sh "$PWD/monado-90hz/monado-service"
-      - name: Build
-        run: cargo build --manifest-path crates/quest/Cargo.toml --features xr-desktop --bin xr_desktop
-      - name: Play a session
+      - name: Play ${{ matrix.input }}
+        timeout-minutes: ${{ startsWith(matrix.input, 'first') && 11 || 3 }}
         run: |
           case "${{ matrix.input }}" in *90hz) export MONADO_SERVICE="$PWD/monado-90hz/monado-service" ;; esac
           tools/xr_desktop.sh crates/quest/target/debug/xr_desktop ${{ matrix.input }}
@@ -71,4 +74,30 @@ jobs:
           path: |
             xr-desktop-*/*.log
             xr-desktop-*/openxr-validation.txt
+          retention-days: 14
+      # Each script starts a fresh service with its own config and saves.
+      # Run both stock modes even if patched Monado or a prior session failed.
+      - name: Play frame
+        timeout-minutes: 3
+        if: "!cancelled() && matrix.input == '90hz' && steps.host.outcome == 'success'"
+        run: tools/xr_desktop.sh crates/quest/target/debug/xr_desktop frame
+      - uses: actions/upload-artifact@v7
+        if: always() && matrix.input == '90hz'
+        with:
+          name: xr-session-frame
+          path: |
+            xr-desktop-frame/*.log
+            xr-desktop-frame/openxr-validation.txt
+          retention-days: 14
+      - name: Play poll4
+        timeout-minutes: 3
+        if: "!cancelled() && matrix.input == '90hz' && steps.host.outcome == 'success'"
+        run: tools/xr_desktop.sh crates/quest/target/debug/xr_desktop poll4
+      - uses: actions/upload-artifact@v7
+        if: always() && matrix.input == '90hz'
+        with:
+          name: xr-session-poll4
+          path: |
+            xr-desktop-poll4/*.log
+            xr-desktop-poll4/openxr-validation.txt
           retention-days: 14

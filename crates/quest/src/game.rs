@@ -28,7 +28,7 @@ use pulsefire_audio::SfxCmd;
 use pulsefire_core::chart::{Chart, Hand, NoteKind};
 use pulsefire_core::geom::{ray_sphere, Ray, Vec3};
 use pulsefire_core::judge::{Arena, HoldState, Input, InputKind, Judge, Judgement, Outcome, Part, Role, Target, TargetState};
-use pulsefire_core::obstacle::Tracker;
+use pulsefire_core::obstacle::{Obstacle, Tracker};
 use pulsefire_core::replay::{head_at, pose_at, HandSample, PoseSample, Replay};
 use pulsefire_core::score::ScoreState;
 use pulsefire_game::aim::AimPlot;
@@ -387,6 +387,9 @@ fn fx_secs(k: FxKind) -> f64 {
     }
 }
 
+/// A combo of at least this is felt when it is lost (the first milestone).
+const COMBO_LOSS: u32 = 25;
+
 /// Combo counts that earn an accent (GAME_DESIGN §8: 25, 50, 100, every 100).
 pub fn combo_milestone(before: u32, after: u32) -> bool {
     after > before && ([25, 50].iter().any(|&m| before < m && after >= m) || after / 100 > before / 100)
@@ -518,6 +521,9 @@ pub struct Play {
     /// Trigger held per hand at the previous `hold_input` (release detection).
     was_held: [bool; 2],
     last_press: [i64; 2],
+    // A hold carried through pause resumes judging its hand at this song frame.
+    regrip_until: [i64; 2],
+    awaiting_regrip: [bool; 2],
     /// Aim samples of held triggers waiting `late_grace` (see `hold_input`).
     aims: [AimQueue; 2],
     /// Head samples as an obstacle passes, waiting like `aims`.
@@ -597,6 +603,8 @@ impl Play {
             pending: Vec::with_capacity(8),
             was_held: [false; 2],
             last_press: [i64::MIN; 2],
+            regrip_until: [i64::MIN; 2],
+            awaiting_regrip: [false; 2],
             aims: [AimQueue::default(); 2],
             heads: AimQueue::default(),
             dodge: Tracker::default(),
@@ -739,6 +747,9 @@ impl Play {
     /// Once the edge has a song frame, trace and judge it without repeating
     /// the click, haptic or muzzle flash.
     pub(crate) fn queue_shot(&mut self, frame: i64, hand: Hand, pose: HandPose, t: f64) {
+        if frame < self.regrip_until[hand as usize] {
+            return;
+        }
         let dir = pose.forward();
         let ray = Ray { origin: v(pose.pos), dir: v(dir) };
         self.pending.push(Input { frame, hand, kind: InputKind::Press, ray });
@@ -895,6 +906,12 @@ impl Play {
         }
     }
 
+    /// A lesson's own obstacles, before its first frame.
+    pub fn set_obstacles(&mut self, list: Vec<pulsefire_core::obstacle::Obstacle>) {
+        self.judge.set_obstacles(list);
+        self.dodge = self.judge.obstacles().clone();
+    }
+
     /// Where the head is at song frame `frame` (as drawn), polled at `now`;
     /// None while it is not tracked. Call before `update` each frame.
     pub fn head_input(&mut self, now: i64, frame: i64, head: Option<[f32; 3]>, t: f64, cues: &mut Vec<Cue>) {
@@ -908,6 +925,16 @@ impl Play {
         self.settle_dodge(frame, t, cues);
     }
 
+    /// A pause can fall between the dodge sound and the score settling
+    /// after late inputs. Only repeat a warning if both are still pending.
+    pub(crate) fn pending_obstacles(&self) -> &[Obstacle] {
+        let scored = self.judge.obstacles();
+        let (Some(score), Some(feedback)) = (scored.current(), self.dodge.current()) else { return &[] };
+        let first = score.frame.max(feedback.frame);
+        let list = scored.list();
+        &list[list.partition_point(|o| o.frame < first)..]
+    }
+
     /// Feedback for an obstacle that has passed by song frame `frame`.
     fn settle_dodge(&mut self, frame: i64, t: f64, cues: &mut Vec<Cue>) {
         if !self.dodge.closes().is_some_and(|f| frame > f) {
@@ -919,7 +946,10 @@ impl Play {
         for hand in 0..2 {
             cues.push(Cue::Haptic { hand, amplitude, ms });
         }
-        if hit {
+        if hit && self.view.reduce_motion {
+            // As for a mine: a still mark, out among the targets.
+            self.push_fx(Fx { kind: FxKind::Mark(Judgement::MineHit), pos: obstacles::mark(&o, a(self.judge.arena.head), self.judge.arena.strike), t0: t, colour: MINE_RIM });
+        } else if hit {
             // The colours drain for a moment, as after a mine.
             self.mine_hit = t;
             obstacles::crash(&o, a(self.judge.arena.head), &mut self.particles, MAX_PARTICLES, t);
@@ -962,6 +992,10 @@ impl Play {
             }
             if self.score.failed && self.fail_t.is_none() {
                 self.fail_t = Some(t);
+                cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Fail, pan: 0.0, gain: 0.7, variant: 0 }));
+                for hand in 0..2 {
+                    cues.push(Cue::Haptic { hand, amplitude: 0.8, ms: 120 });
+                }
             }
             if matches!(o.judgement, Judgement::Perfect | Judgement::Great | Judgement::Good)
                 && matches!(o.part, Part::Note | Part::TwinHalf | Part::Pip(_))
@@ -973,6 +1007,13 @@ impl Play {
             }
             if combo >= 10 && self.score.combo == 0 {
                 self.combo_break = t;
+            }
+            if combo >= COMBO_LOSS && self.score.combo == 0 && !self.score.failed {
+                // Worth a jolt; the sound is the miss itself, louder.
+                cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Miss, pan: 0.0, gain: 0.5, variant: 0 }));
+                for hand in 0..2 {
+                    cues.push(Cue::Haptic { hand, amplitude: 0.6, ms: 45 });
+                }
             }
             self.feedback(&o, t, cues);
         }
@@ -1131,6 +1172,16 @@ impl Play {
         match (o.part, o.judgement) {
             // Held tick: a light haptic pulse only (GAME_DESIGN §8).
             (Part::Tick(_), Judgement::Perfect) => {
+                let hold = self.judge.holds().iter().find(|h| Some(h.id) == o.note_id);
+                if hold.is_some_and(|h| matches!(o.part, Part::Tick(k) if usize::from(k) == h.ticks.len())) {
+                    // Held to the end: it rings and breaks like a hit.
+                    cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::HitPerfect, pan, gain: 0.5, variant: tuned }));
+                    if let Some(h) = o.hand {
+                        cues.push(Cue::Haptic { hand: h as usize, amplitude: 0.8, ms: 20 });
+                    }
+                    self.shatter_note(o, 0.5, variant, t);
+                    return;
+                }
                 cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::HoldTick, pan, gain: 0.5, variant: tuned }));
                 if let Some(h) = o.hand {
                     cues.push(Cue::Haptic { hand: h as usize, amplitude: 0.35, ms: 8 });
@@ -1158,10 +1209,19 @@ impl Play {
                     cues.push(Cue::Haptic { hand: h as usize, amplitude: 0.5, ms: 15 });
                     self.last_hit[h as usize] = t;
                 }
+                // It breaks at once, under the full hit that comes with the pair.
+                cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::HitGreat, pan, gain: 0.4, variant: tuned }));
+                self.shatter_note(o, 0.5, variant, t);
                 return;
             }
+            // The beam slips away: a thud, and grey blocks where it was held.
             (Part::Break, _) => {
-                cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Miss, pan, gain: 0.3, variant }));
+                cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Miss, pan, gain: 0.35, variant }));
+                if let Some(h) = o.hand {
+                    cues.push(Cue::Haptic { hand: h as usize, amplitude: 0.4, ms: 35 });
+                }
+                let size = self.judge.radius * 0.85;
+                self.push_fx(Fx { kind: FxKind::Ghost { size }, pos: a(o.pos), t0: t, colour: [0.35, 0.35, 0.4] });
                 return;
             }
             // Answered as it passed (`settle_dodge`).
@@ -1234,6 +1294,11 @@ impl Play {
             let amplitude = (amplitude + 0.1 * heat) * if pip { 0.8 } else { 1.0 };
             cues.push(Cue::Haptic { hand: h as usize, amplitude, ms });
             self.last_hit[h as usize] = t;
+            // A completed twin is felt in both hands.
+            let twin = o.part == Part::Note && o.note_id.is_some_and(|id| self.judge.targets().iter().any(|g| g.id == id && matches!(g.role, Role::TwinHalf { .. })));
+            if twin {
+                cues.push(Cue::Haptic { hand: 1 - h as usize, amplitude, ms });
+            }
         }
         if burst > 0.0 && !self.view.reduce_motion {
             let count = (PARTICLES_PER_HIT as f32 * burst * (1.0 + 0.75 * heat) * if pip { 0.5 } else { 1.0 }).round() as u32;
@@ -1248,6 +1313,22 @@ impl Play {
             let b = Burst { pos: p, along: self.away(p), radius, body, hot: colour, force: burst, count, seed: variant.wrapping_mul(31) };
             debris::shatter(&mut self.particles, MAX_PARTICLES, &b, t);
         }
+    }
+
+    /// Breaks the target of `o` into its own colour at `force` (0..=1), with
+    /// no grade in it: a twin's first half, the end of a hold.
+    fn shatter_note(&mut self, o: &Outcome, force: f32, variant: u32, t: f64) {
+        let pos = a(o.pos);
+        // Which half of a twin it was is known by the hand that hit it.
+        let kind = self.judge.targets().iter().find(|g| Some(g.id) == o.note_id).map(|g| g.kind);
+        let body = match (kind, o.hand) {
+            (Some(NoteKind::Left | NoteKind::Right), Some(h)) => self.view.hands[h as usize],
+            (Some(k), _) => kind_colour(k, &self.view.hands),
+            (None, _) => ANY_COLOUR,
+        };
+        let count = (PARTICLES_PER_HIT as f32 * force).round() as u32;
+        let b = Burst { pos, along: self.away(pos), radius: self.judge.radius * 0.85, body, hot: body, force, count, seed: variant.wrapping_mul(31) ^ 7 };
+        debris::shatter(&mut self.particles, MAX_PARTICLES, &b, t);
     }
 
     /// Unit direction from the head through `p`: debris flies this way.
@@ -2206,7 +2287,7 @@ fn hud(scene: &mut Scene, s: &ScoreState, base: [f32; 3], scale: f32, pulse: f32
     // Life bar.
     let w = 3.6 * k;
     let life = (s.health / pulsefire_core::score::HEALTH_MAX).clamp(0.0, 1.0);
-    let lc = if life < 0.25 { [1.0, 0.2, 0.2, 1.0] } else { [0.3, 1.0, 0.6, 0.8] };
+    let lc = if s.health < crate::danger::LOW { [1.0, 0.2, 0.2, 1.0] } else { [0.3, 1.0, 0.6, 0.8] };
     scene.push(MeshId::Cube, [base[0], base[1] - 1.45 * k, base[2]], [w + 0.06 * scale, 0.1 * scale, 0.02 * scale], QUAT_ID, [0.1, 0.12, 0.2, 0.2]);
     // A row of blocks; the last one lit shrinks with what is left of it.
     let cell = w / LIFE_BLOCKS as f32;
@@ -2352,6 +2433,27 @@ mod tests {
     use pulsefire_core::chart::Difficulty;
 
     const RATE: u32 = 48_000;
+
+    #[test]
+    fn a_hit_obstacle_throws_blocks_unless_motion_is_reduced() {
+        use pulsefire_core::obstacle::Level;
+        let chart = Song::generate(find("ember-relay").unwrap()).chart(Difficulty::Hard);
+        for calm in [false, true] {
+            let mut p = Play::with_arena(&chart, RATE, Arena { obstacles: Level::Full, ..Arena::default() });
+            p.view.reduce_motion = calm;
+            let o = p.judge.obstacles().list()[0];
+            let mut cues = Vec::new();
+            // Stands still in its way, then one frame after it has passed.
+            for frame in [o.frame, o.frame + i64::from(RATE) / 10] {
+                p.head_input(frame, frame, Some([0.0, 1.6, 0.0]), 5.0, &mut cues);
+            }
+            // Heard and felt either way.
+            assert!(cues.iter().any(|c| matches!(c, Cue::Sfx(s) if s.sfx == Sfx::MineHit)));
+            assert_eq!(cues.iter().filter(|c| matches!(c, Cue::Haptic { .. })).count(), 2);
+            let marks = p.fx.iter().filter(|f| matches!(f.kind, FxKind::Mark(Judgement::MineHit))).count();
+            assert_eq!((p.particles.is_empty(), marks), (calm, usize::from(calm)), "reduce motion {calm}");
+        }
+    }
 
     #[test]
     fn gaze_point_lies_on_the_shell_along_the_head_forward() {
@@ -3210,6 +3312,91 @@ mod tests {
         (p, scene)
     }
 
+    /// The outcome of hitting `part` of the first note of `chart`, and what it gives off.
+    fn felt(chart: &str, part: Part, judgement: Judgement) -> (usize, Vec<(Sfx, f32)>, [f32; 2]) {
+        let mut p = Play::new(&Chart::parse(chart).unwrap(), RATE, [0.0, 1.6, 0.0]);
+        let tg = p.judge.targets()[0];
+        let o = Outcome { note_id: Some(tg.id), judgement, error: 0, hand: Some(Hand::Right), frame: tg.frame, pos: p.judge.position(&tg, tg.frame), part };
+        let mut cues = Vec::new();
+        p.feedback(&o, 1.0, &mut cues);
+        let mut buzz = [0.0f32; 2];
+        let mut sounds = Vec::new();
+        for c in cues {
+            match c {
+                Cue::Haptic { hand, amplitude, .. } => buzz[hand] = buzz[hand].max(amplitude),
+                Cue::Sfx(s) => sounds.push((s.sfx, s.gain)),
+                Cue::Accent { .. } => {}
+            }
+        }
+        (p.particles.len(), sounds, buzz)
+    }
+
+    const TWIN_CHART: &str = "pulsefire-chart 1\nsong t\nseed 0x1\ndifficulty normal\nppq 480\ntempo 0 120.0\ntwin 960 1 - b2,f2\ntap 3840 2 any d2\n";
+
+    #[test]
+    fn a_twin_breaks_half_by_half_and_is_felt_in_both_hands() {
+        let (shards, sounds, buzz) = felt(TWIN_CHART, Part::TwinHalf, Judgement::Perfect);
+        assert_eq!((shards, buzz), (12, [0.0, 0.5]));
+        assert_eq!(sounds, [(Sfx::HitGreat, 0.4)]);
+        let (shards, sounds, buzz) = felt(TWIN_CHART, Part::Note, Judgement::Perfect);
+        assert_eq!((shards, buzz), (24, [0.9, 0.9]));
+        assert_eq!(sounds, [(Sfx::HitPerfect, 0.7)]);
+        assert_eq!(felt(HOLD_CHART, Part::Note, Judgement::Perfect).2, [0.0, 0.9], "one hand for the rest");
+    }
+
+    #[test]
+    fn a_hold_pays_off_at_its_end_and_thuds_when_it_breaks() {
+        let (shards, sounds, buzz) = felt(HOLD_CHART, Part::Tick(3), Judgement::Perfect);
+        assert_eq!((shards, buzz), (0, [0.0, 0.35]));
+        assert_eq!(sounds, [(Sfx::HoldTick, 0.5)]);
+        let (shards, sounds, buzz) = felt(HOLD_CHART, Part::Tick(4), Judgement::Perfect);
+        assert_eq!((shards, buzz), (12, [0.0, 0.8]));
+        assert_eq!(sounds, [(Sfx::HitPerfect, 0.5)]);
+        let (_, sounds, buzz) = felt(HOLD_CHART, Part::Break, Judgement::Miss);
+        assert_eq!((sounds, buzz), (vec![(Sfx::Miss, 0.35)], [0.0, 0.4]));
+        // Ticks dropped after it say nothing.
+        assert_eq!(felt(HOLD_CHART, Part::Tick(4), Judgement::Miss), (0, vec![], [0.0; 2]));
+    }
+
+    #[test]
+    fn losing_a_long_combo_is_felt_in_both_hands() {
+        for (combo, want) in [(24, 0), (25, 2)] {
+            let mut p = Play::new(&Chart::parse(HOLD_CHART).unwrap(), RATE, [0.0, 1.6, 0.0]);
+            p.score.combo = combo;
+            let mut cues = Vec::new();
+            // Nobody shoots: the hold's head goes by.
+            for f in (0..80_000).step_by(533) {
+                p.update(f, f as f64 / RATE as f64, &mut cues);
+                if p.score.combo == 0 {
+                    break;
+                }
+            }
+            assert_eq!(p.score.combo, 0);
+            assert_eq!(cues.iter().filter(|c| matches!(c, Cue::Haptic { .. })).count(), want, "combo {combo}");
+        }
+    }
+
+    #[test]
+    fn missing_regrip_breaks_at_reentry_and_the_other_hand_stays_live() {
+        let chart = Chart::parse(HOLD_CHART).unwrap();
+        let mut p = Play::new(&chart, RATE, [0.0, 1.6, 0.0]);
+        let mut cues = Vec::new();
+        let head = p.judge.targets()[0].frame;
+        let c = a(p.judge.position(&p.judge.targets()[0], head));
+        let pose = HandPose { pos: [0.0, 1.6, 0.0], rot: math::quat_look([c[0], c[1] - 1.6, c[2]]), valid: true };
+        p.shoot(head, Hand::Right, pose, 0.0, &mut cues);
+        let from = head + 6000;
+        p.update(from, 0.0, &mut cues);
+        p.resume_holds(from);
+        p.shoot(head, Hand::Left, pose, 0.0, &mut cues);
+        for f in [head, from - 1, from] {
+            p.hold_input(f, f, [false; 2], &[pose; 2], [None; 2]);
+            p.update(f, 0.0, &mut cues);
+            assert_eq!(p.score.holds_broken, u32::from(f == from));
+            assert_eq!(p.score.stray, 1);
+        }
+    }
+
     /// A release edge delivered after judgement already settled past it
     /// (the runtime reported it 100 ms late, after a later hold tick): live
     /// play credits the tick, then breaks the hold at the edge. The replay
@@ -3259,6 +3446,70 @@ mod tests {
             }
             assert_eq!(next, saved.inputs.len());
             assert_eq!(format!("{:?}", q.score), format!("{:?}", p.score), "watch step {step}");
+        }
+    }
+
+    #[test]
+    fn pause_at_release_boundary_survives_dropped_watch_frames() {
+        let chart = Chart::parse(HOLD_CHART).unwrap();
+        let mut cues = Vec::new();
+        // Pause relative to the last required tick, delay until the
+        // trigger is seen up, and whether we saw it down at re-entry.
+        for (offset, lag, regrip, edge) in [
+            (-1, 0, false, None),
+            (-1, 12_000, false, None),
+            (0, 0, false, None),
+            (0, 12_000, false, None),
+            (0, 400, true, None),
+            (-1000, 2000, true, Some(1500)),
+        ] {
+            let mut p = Play::new(&chart, RATE, [0.0, 1.6, 0.0]);
+            let hold = &p.judge.holds()[0];
+            let (start, cut) = (hold.start, hold.release_ok + offset);
+            let release = cut + edge.unwrap_or(0);
+            let early = release < hold.release_ok;
+            let look = |c: Vec3| HandPose {
+                pos: [0.0, 1.6, 0.0],
+                rot: math::quat_look([c.x, c.y - 1.6, c.z]),
+                valid: true,
+            };
+            p.shoot(start, Hand::Right, look(p.judge.hold_cursor(hold, start)), 0.0, &mut cues);
+            p.update(start, 0.0, &mut cues);
+            // Buffer aim on both sides of the cut. Only the first belongs
+            // to the hold, even after song time reaches the second again.
+            for shown in [cut - 1, cut + 500] {
+                let hp = look(p.judge.hold_cursor(&p.judge.holds()[0], shown));
+                p.hold_input(cut, shown, [false, true], &[HandPose::default(), hp], [None; 2]);
+            }
+            p.update(cut, 0.0, &mut cues);
+            p.replay.record_pause(cut);
+            p.resume_holds(cut);
+            let polls = [0, cut - 1].into_iter().chain(regrip.then_some(cut)).chain([cut + lag, 210_000]);
+            for now in polls {
+                let held = [false, regrip && now == cut];
+                let stamp = edge.filter(|_| now == cut + lag).map(|_| release);
+                p.hold_input(now, now, held, &[HandPose::default(); 2], [None, stamp]);
+                p.update(now, 0.0, &mut cues);
+            }
+            assert_eq!(p.score.holds_broken, u32::from(early));
+            let file = Replay::from_bytes(&p.replay.to_bytes()).unwrap();
+            let releases = file.inputs.iter().filter(|i| i.kind == InputKind::Release).map(|i| i.frame);
+            assert!(releases.eq([release]));
+            let aims = file.inputs.iter().filter(|i| i.kind == InputKind::Aim).map(|i| i.frame);
+            assert!(aims.eq([cut - 1]));
+            let (score, outcomes) = file.play_back(&chart).unwrap();
+            assert_eq!(score.score, p.score.score);
+            for step in [400, 533, 667, 12_000] {
+                let mut watch = Play::with_arena(&chart, RATE, file.arena());
+                let mut next = 0;
+                let mut seen = Vec::new();
+                for now in (0..=220_000).step_by(step) {
+                    watch.watch(&file.inputs, &mut next, now, 0.0, &mut cues);
+                    seen.extend_from_slice(watch.outcomes());
+                }
+                assert_eq!(seen, outcomes, "step {step}");
+                assert_eq!(watch.score.score, p.score.score);
+            }
         }
     }
 

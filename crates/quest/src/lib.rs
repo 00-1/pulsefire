@@ -10,6 +10,7 @@ pub mod armour;
 pub mod audio_route;
 pub mod beat;
 pub mod buffer_tuner;
+pub mod danger;
 pub mod debris;
 #[cfg(any(test, all(target_os = "android", feature = "fault-injection")))]
 mod fault;

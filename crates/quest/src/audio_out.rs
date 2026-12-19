@@ -167,6 +167,10 @@ impl AudioOut {
         self.transport.post(req)
     }
 
+    pub fn revise_warnings(&self, gen: u32, events: Arc<[pulsefire_audio::mixer::FrameEvent]>) {
+        self.transport.revise_warnings(gen, events);
+    }
+
     pub fn controls(&self) -> &MixerControls {
         &self.controls
     }

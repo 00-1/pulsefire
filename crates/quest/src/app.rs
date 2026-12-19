@@ -29,6 +29,7 @@ use pulsefire_game::calib::{CalCommand, Stimulus, VerifyResult};
 use pulsefire_game::tutorial::{self, Tutorial, Verdict};
 use pulsefire_game::{AudioFault, Command, Feedback, FrontEnd, Key, MenuInput, Profile, Quad, RunResult, Screen};
 
+use crate::danger::{self, Danger};
 use crate::handloss::HandLoss;
 use crate::game::{self, Cue, HandPose, Play, Scene};
 use crate::mesh::MeshId;
@@ -176,6 +177,13 @@ pub fn tutorial_view(mut v: game::View, stage: tutorial::Stage) -> game::View {
     v
 }
 
+/// The tutorial's next attempt, from `start_bar`.
+fn lesson(t: &Tutorial, start_bar: u64, rate: u32, arena: Arena) -> Play {
+    let mut play = Play::with_arena(&t.chart(start_bar), rate, arena);
+    play.set_obstacles(t.obstacles(start_bar, rate, arena.seated));
+    play
+}
+
 /// Arena for a new run: the player's head, seated grid, note speed and
 /// aim assist.
 pub fn arena_of(p: &Profile, head: [f32; 3]) -> Arena {
@@ -194,6 +202,11 @@ pub fn arena_of(p: &Profile, head: [f32; 3]) -> Arena {
 pub trait Host {
     /// Post a transport request; returns its generation.
     fn post(&mut self, req: Request) -> u32;
+    /// Update a lesson on the running practice track without a seek.
+    fn revise_warnings(&mut self, gen: u32, events: Arc<[FrameEvent]>);
+    /// Cues are already scaled. Hosts mixing several pulses must also
+    /// bound the sum to this peak for the frame.
+    fn haptic_limit(&mut self, _peak: f32) {}
     fn cue(&mut self, cue: Cue);
     /// Local days since 1970, for DAILY (0 = unknown).
     fn day(&self) -> u32 {
@@ -362,6 +375,7 @@ struct Running {
     section: Option<SectionLoop>,
     endless: Option<EndlessDrop>,
     hand_loss: HandLoss,
+    danger: Danger,
     /// The count-in being played (song start, resume, section loop):
     /// metronome clicks in the schedule and the closing ring on screen.
     count_in: CountIn,
@@ -495,6 +509,18 @@ struct SectionLoop {
 }
 
 impl SectionLoop {
+    // Both a wrap and a resume reset judgement and feedback, even for
+    // obstacles already passed. Keep the plan used by the audio cues.
+    fn fresh_pass(&self, previous: &Play, prep: &Prepared, rate: u32) -> Play {
+        let mut play = Play::with_arena(&self.chart, rate, previous.judge.arena);
+        play.set_obstacles(previous.judge.obstacles().list().to_vec());
+        play.view = previous.view;
+        play.set_modifier(previous.modifier());
+        play.tune(&prep.hit_notes);
+        play.set_no_fail(true);
+        play
+    }
+
     /// Loop bounds for section `s` of `prep`: enough whole bars of count-in
     /// (at least one) for the section's first targets to fly in from their
     /// spawn point, and one beat of tail so the last note is judged before
@@ -944,6 +970,8 @@ impl App {
         self.fe.cancel_holds();
         self.pause(host);
         self.fe.interrupt_calibration(&mut self.cmds);
+        // The player may quit from the system menu.
+        self.fe.flush_settings(&mut self.cmds);
         self.run_commands(host, [0.0, 1.6, 0.0]);
         self.preview = None;
         self.want_preview = None;
@@ -954,6 +982,10 @@ impl App {
 
     /// Host: the audio output after every stream open (offsets are per route).
     pub fn set_audio_route(&mut self, route: Option<pulsefire_core::calibration::AudioRoute>, host: &mut dyn Host) {
+        // A new stream plays unfiltered.
+        if let Some(r) = &mut self.run {
+            r.danger.reopened();
+        }
         self.fe.set_audio_route(route, &mut self.cmds);
         self.run_commands(host, [0.0, 1.6, 0.0]);
     }
@@ -1138,10 +1170,21 @@ impl App {
         let mut hand_lost = None;
         let mut stalled = false;
         let mut save_profile = false;
+        // Keep menu feedback on the pointing hand. Snapshot the run before
+        // results or an ENDLESS transition can replace it on this frame.
+        let gameplay_start = self.cues.len();
+        let mut motors = [true; 2];
         if let Some(r) = &mut self.run {
             let clock = input.clock.filter(|(_, g)| *g == r.gen).map(|(a, _)| a);
             let screen = if r.watch.is_some() { Screen::Replay } else { Screen::Playing };
             let live = r.paused_frame.is_none() && self.fe.screen() == screen;
+            if live {
+                if r.watch.is_some() {
+                    motors = [false; 2];
+                } else if r.play.modifier() == Modifier::OneHand {
+                    motors[1 - settings.dominant_hand() as usize] = false;
+                }
+            }
             // Pauses and missing anchors skip judgement. Observers still
             // read this frame and must not count the last hit again.
             r.play.clear_outcomes();
@@ -1230,12 +1273,7 @@ impl App {
                         }
                         l.passes += 1;
                         let t0 = std::time::Instant::now();
-                        let (arena, view, modifier) = (r.play.judge.arena, r.play.view, r.play.modifier());
-                        r.play = Play::with_arena(&l.chart, self.rate, arena);
-                        r.play.view = view;
-                        r.play.set_modifier(modifier);
-                        r.play.tune(&r.prep.hit_notes);
-                        r.play.set_no_fail(true);
+                        r.play = l.fresh_pass(&r.play, &r.prep, self.rate);
                         // On-device wrap cost (Play rebuilt and the old pass dropped, XR thread).
                         log::info!("section wrap {}: play rebuilt in {} us", l.passes, t0.elapsed().as_micros());
                     }
@@ -1293,6 +1331,10 @@ impl App {
                     r.gap.shots.clear();
                     poll(input.now_ns, input.display_ns, input.held, &input.hands, input.releases, input.shots, &head);
                 }
+                let beat = r.prep.beat_index(now, self.rate);
+                if let Some(hz) = r.danger.update(&r.play.score, beat, input.t, r.play.milestone_key, &mut self.cues) {
+                    host.lowpass(hz, danger::SWEEP_MS);
+                }
                 for o in r.play.outcomes().iter().filter(|_| r.watch.is_none()) {
                     let hit = matches!(o.judgement, Judgement::Perfect | Judgement::Great | Judgement::Good);
                     if hit && matches!(o.part, Part::Note | Part::TwinHalf | Part::Pip(_)) {
@@ -1323,7 +1365,11 @@ impl App {
                             r.end_t = Some(input.t + tutorial::FLASH_SECS);
                         } else {
                             let arena = r.play.judge.arena;
-                            r.play = Play::with_arena(&tut.chart(start_bar), self.rate, arena);
+                            r.play = lesson(tut, start_bar, self.rate, arena);
+                            if !r.play.pending_obstacles().is_empty() {
+                                let warnings = obstacle_audio::warnings(&r.prep, &r.play);
+                                host.revise_warnings(r.gen, r.count_in.schedule_with(&r.prep.events, warnings));
+                            }
                             r.play.view = tutorial_view(view_of(&self.fe.profile, r.prep.spec.id), tut.stage());
                             r.play.tune(&r.prep.hit_notes);
                             r.play.set_no_fail(true);
@@ -1446,14 +1492,22 @@ impl App {
         // Calibration step 3: judged like a song, with both offsets applied.
         let mut verified = None;
         if let Some(v) = &mut self.verify {
-            if let Some(anc) = input.clock.filter(|(_, g)| *g == v.gen).map(|(a, _)| a) {
+            let clock = input.clock.filter(|(_, g)| *g == v.gen).map(|(a, _)| a);
+            // CHECK should feel like a song even if the grade has to wait.
+            if v.live {
+                for s in input.shots {
+                    let seed = clock.map_or(s.mono_ns, |a| a.song_frame(s.mono_ns) - input_off);
+                    v.play.trigger_feedback(s.hand, seed, input.t, &mut self.cues);
+                }
+            }
+            if let Some(anc) = clock {
                 let now = anc.song_frame(input.now_ns) - input_off;
                 v.play.listener = game::Listener::new(input.head, input.head_rot);
                 v.last_frame = now;
                 v.last_drawn = drawn_frame(anc.song_frame(input.display_ns), visual_off);
                 for s in self.cal_shots.drain(..) {
                     let hand = if s.hand == 0 { Hand::Left } else { Hand::Right };
-                    v.play.shoot(anc.song_frame(s.mono_ns) - input_off, hand, s.pose, input.t, &mut self.cues);
+                    v.play.queue_shot(anc.song_frame(s.mono_ns) - input_off, hand, s.pose, input.t);
                 }
                 v.live = true;
                 v.play.update(now, input.t, &mut self.cues);
@@ -1485,17 +1539,14 @@ impl App {
 
         // Feedback, scaled by settings.
         let haptic_scale = settings.get(Key::Haptics) as f32 / 100.0;
+        host.haptic_limit(haptic_scale);
         let hit_gain = settings.get(Key::HitVolume) as f32 / 100.0;
-        for c in self.cues.drain(..) {
+        for (index, mut c) in self.cues.drain(..).enumerate() {
             match c {
-                Cue::Accent { hand, amplitude } => {
-                    if haptic_scale > 0.0 {
-                        host.cue(Cue::Accent { hand, amplitude: (amplitude * haptic_scale).min(1.0) });
-                    }
-                }
-                Cue::Haptic { hand, amplitude, ms } => {
-                    if haptic_scale > 0.0 {
-                        host.cue(Cue::Haptic { hand, amplitude: (amplitude * haptic_scale).min(1.0), ms });
+                Cue::Accent { hand, ref mut amplitude } | Cue::Haptic { hand, ref mut amplitude, .. } => {
+                    if haptic_scale > 0.0 && (index < gameplay_start || motors[hand]) {
+                        *amplitude = amplitude.clamp(0.0, 1.0) * haptic_scale;
+                        host.cue(c);
                     }
                 }
                 Cue::Sfx(mut cmd) if matches!(cmd.sfx, Sfx::HitPerfect | Sfx::HitGreat | Sfx::HitGood | Sfx::Milestone | Sfx::HoldTick) => {
@@ -1935,19 +1986,31 @@ impl App {
                 // before the judge is built: ENDLESS starts a drop in mid-run.
                 let chart = ready.run_chart(difficulty, modifier, hand);
                 let practice = section.filter(|_| !is_tutorial).and_then(|i| pulsefire_game::practice::sections(ready.spec.id).get(usize::from(i)).cloned());
+                // Cutting the chart restarts obstacle spacing and direction.
+                // Rehearse the actual song, including a dodge on beat one.
+                // ENDLESS is its own challenge and keeps its drop-local plan.
+                let plan = practice.as_ref().filter(|_| !self.fe.endless_active() && arena.obstacles != Level::Off).map(|s| {
+                    let span = chart.tempo.tick_to_frame(s.start_tick(), self.rate)..chart.tempo.tick_to_frame(s.end_tick(), self.rate);
+                    let song = pulsefire_core::judge::Judge::new(&chart, self.rate, arena);
+                    song.obstacles().list().iter().copied().filter(|o| span.contains(&o.frame)).collect()
+                });
                 let chart = match &practice {
                     Some(s) => std::borrow::Cow::Owned(pulsefire_game::practice::section_chart(&chart, s)),
                     None => chart,
                 };
                 let (prep, mut play, tut) = if is_tutorial {
                     let prep = ready.clone();
-                    let t = Tutorial::new();
-                    // The lessons' demos are placed by hand: no Easy lane bias.
-                    let play = Play::with_arena(&t.chart(TUTORIAL_FIRST_BAR), self.rate, Arena { lean: None, obstacles: Level::Off, ..arena_of(&self.fe.profile, head) });
+                    let t = Tutorial::new(self.fe.profile.settings.obstacles() != Level::Off);
+                    // The lessons are placed by hand: no Easy lane bias, and
+                    // obstacles only in their own lesson.
+                    let play = lesson(&t, TUTORIAL_FIRST_BAR, self.rate, Arena { lean: None, obstacles: Level::Off, ..arena_of(&self.fe.profile, head) });
                     (prep, play, Some(t))
                 } else {
                     let prep = ready.clone();
-                    let play = Play::with_arena(&chart, self.rate, arena);
+                    let mut play = Play::with_arena(&chart, self.rate, arena);
+                    if let Some(list) = plan {
+                        play.set_obstacles(list);
+                    }
                     (prep, play, None)
                 };
                 let section = practice.map(|s| SectionLoop::new(&prep, &chart, &s, play.judge.approach_frames(), self.rate));
@@ -1987,7 +2050,7 @@ impl App {
                 let start = count_in.start();
                 let loop_fade = section.as_ref().map_or(0, |l| l.fade);
                 let endless = endless.map(|e| e.0);
-                let warnings = obstacle_audio::warnings(&prep, &play.judge);
+                let warnings = obstacle_audio::warnings(&prep, &play);
                 let gen = host.post(match &endless {
                     Some(e) => e.request(&prep, &count_in, self.rate, warnings),
                     None => Request { events: Some(count_in.schedule_with(&prep.events, warnings)), start, playing: true, loop_end, loop_fade, delay_secs: Some(prep.delay_secs), music_trim: Some(prep.music_trim) },
@@ -2022,6 +2085,7 @@ impl App {
                     watch: None,
                     gap: Gap::for_play(),
                     hand_loss,
+                    danger: Danger::default(),
                     section,
                     endless,
                 });
@@ -2032,13 +2096,8 @@ impl App {
                         log::info!("run resume");
                         if let Some(l) = &r.section {
                             // Section practice: the pass starts over from its count-in.
-                            let (arena, view, modifier) = (r.play.judge.arena, r.play.view, r.play.modifier());
-                            r.play = Play::with_arena(&l.chart, self.rate, arena);
-                            r.play.view = view;
-                            r.play.set_modifier(modifier);
-                            r.play.tune(&r.prep.hit_notes);
-                            r.play.set_no_fail(true);
-                            let warnings = obstacle_audio::warnings(&r.prep, &r.play.judge);
+                            r.play = l.fresh_pass(&r.play, &r.prep, self.rate);
+                            let warnings = obstacle_audio::warnings(&r.prep, &r.play);
                             r.gen = host.post(Request { events: Some(r.count_in.schedule_with(&r.prep.events, warnings)), start: l.loop_start, playing: true, loop_end: Some(l.loop_end), loop_fade: l.fade, delay_secs: Some(r.prep.delay_secs), music_trim: Some(r.prep.music_trim) });
                             r.last_frame = l.loop_start;
                         } else {
@@ -2050,10 +2109,11 @@ impl App {
                             // beats earlier followed by silent beats.
                             let from = p.max(r.resume_from).max(0);
                             r.resume_from = from;
+                            r.play.resume_holds(from);
                             let first = r.prep.beat_index(from, self.rate) - COUNT_IN_BEATS;
                             r.count_in = CountIn::new(&r.prep, first, COUNT_IN_BEATS as usize, self.rate);
                             let start = r.count_in.start();
-                            let warnings = obstacle_audio::warnings(&r.prep, &r.play.judge);
+                            let warnings = obstacle_audio::warnings(&r.prep, &r.play);
                             r.gen = host.post(match &r.endless {
                                 Some(e) => e.request(&r.prep, &r.count_in, self.rate, warnings),
                                 None => Request { events: Some(r.count_in.schedule_with(&r.prep.events, warnings)), start, playing: true, loop_end: None, loop_fade: 0, delay_secs: Some(r.prep.delay_secs), music_trim: Some(r.prep.music_trim) },
@@ -2181,7 +2241,8 @@ impl App {
                         count_in,
                         watch: Some(Watch { inputs: lr.replay.inputs.clone(), next: 0, poses: lr.replay.poses.clone(), auto: lr.auto }),
                         gap: Gap::default(),
-                    hand_loss: HandLoss::default(),
+                        hand_loss: HandLoss::default(),
+                        danger: Danger::default(),
                     });
                 }
             }
@@ -2391,7 +2452,7 @@ mod tests {
     #[test]
     fn tutorial_overlay_is_pulled_above_the_floor_keeping_its_angles() {
         let head = Vec3 { x: 0.0, y: 1.6, z: 0.0 };
-        let t = Tutorial::new();
+        let t = Tutorial::new(true);
         // Below the standing HUD's life bar (about 23 deg down).
         let mut q = Vec::new();
         t.overlay(head, 0.0, 0.40, 0.0, [[0.0, 1.0, 1.0], [1.0, 0.7, 0.2]], &mut q);
@@ -2423,6 +2484,7 @@ mod tests {
     struct TestHost {
         transport: Arc<Transport>,
         deck: Deck,
+        haptic_limit: f32,
         cues: Vec<Cue>,
         read_only: bool,
         saves: usize,
@@ -2442,6 +2504,8 @@ mod tests {
         ambience: (u8, f32),
         /// Latest `heat` call.
         heat: u8,
+        /// Latest `lowpass` cutoff.
+        lowpass: f32,
         /// `audio_stalled` calls.
         stalls: usize,
         /// `retry_audio` calls.
@@ -2451,6 +2515,12 @@ mod tests {
     impl Host for TestHost {
         fn post(&mut self, req: Request) -> u32 {
             self.transport.post(req)
+        }
+        fn revise_warnings(&mut self, gen: u32, events: Arc<[FrameEvent]>) {
+            self.transport.revise_warnings(gen, events);
+        }
+        fn haptic_limit(&mut self, peak: f32) {
+            self.haptic_limit = peak;
         }
         fn cue(&mut self, cue: Cue) {
             self.cues.push(cue);
@@ -2474,7 +2544,9 @@ mod tests {
         fn clear_player(&mut self, player: usize) {
             self.cleared.push(player);
         }
-        fn lowpass(&mut self, _hz: f32, _ms: f32) {}
+        fn lowpass(&mut self, hz: f32, _ms: f32) {
+            self.lowpass = hz;
+        }
         fn mute_warnings(&mut self) {
             self.deck.mixer.controls().mute_warnings(true);
         }
@@ -2547,7 +2619,7 @@ mod tests {
             let deck = Deck::new(Mixer::new(RATE, Arc::new(SfxQueue::new())), transport.clone());
             Rig {
                 app: App::new(Profile::default(), RATE),
-                host: TestHost { transport, deck, cues: Vec::new(), read_only: false, saves: 0, saved: None, player: None, cleared: Vec::new(), volume: 0.0, refresh: Vec::new(), replays: Vec::new(), deferred: None, read_gate: None, ambience: (0, 0.0), heat: 0, stalls: 0, retries: 0 },
+                host: TestHost { transport, deck, haptic_limit: 0.0, cues: Vec::new(), read_only: false, saves: 0, saved: None, player: None, cleared: Vec::new(), volume: 0.0, refresh: Vec::new(), replays: Vec::new(), deferred: None, read_gate: None, ambience: (0, 0.0), heat: 0, lowpass: 20_000.0, stalls: 0, retries: 0 },
                 scene: Scene::default(),
                 t_ns: 1_000_000_000,
                 buf: vec![0.0; 2 * 533],
@@ -2746,6 +2818,43 @@ mod tests {
     }
 
     #[test]
+    fn the_dodge_lesson_follows_seated_and_the_obstacles_setting() {
+        use pulsefire_audio::synth::Patch;
+        use pulsefire_core::obstacle::Kind;
+        for (seated, level, want) in [(1, 2, vec![Kind::WallLeft, Kind::WallRight, Kind::WallLeft]), (0, 0, vec![])] {
+            let mut rig = Rig::new();
+            rig.app.fe.profile.settings.set(Key::Seated, seated);
+            rig.app.fe.profile.settings.set(Key::Obstacles, level);
+            rig.start_tutorial();
+            let (mut met, mut last) = (Vec::new(), None);
+            let mut check_schedule = false;
+            let mut warned = 0;
+            for _ in 0..90 * 400 {
+                let (shots, aim) = rig.bot();
+                rig.step(&shots, aim, false);
+                let Some(r) = rig.app.run.as_ref() else { break };
+                let t = r.tutorial.as_ref().unwrap();
+                assert!(t.results.iter().all(|&ok| ok), "a player who dodges passes: {:?}", t.results);
+                if check_schedule {
+                    // Allow one deck callback to pick up the new lesson.
+                    let alerts: Vec<_> = rig.host.deck.mixer.events().iter().copied()
+                        .filter(|e| matches!(e.patch, Patch::Sfx(Sfx::Obstacle(_)))).collect();
+                    assert_eq!(alerts, obstacle_audio::warnings(&r.prep, &r.play).collect::<Vec<_>>());
+                    warned += alerts.len();
+                    check_schedule = false;
+                }
+                if last.replace(t.stage_index()) != Some(t.stage_index()) {
+                    met.extend(r.play.judge.obstacles().list().iter().map(|o| o.kind));
+                    check_schedule = !r.play.pending_obstacles().is_empty();
+                }
+            }
+            assert_eq!(rig.app.screen(), Screen::Results);
+            assert_eq!(met, want, "seated {seated}, OBSTACLES {level}");
+            assert_eq!(warned, want.len());
+        }
+    }
+
+    #[test]
     fn starts_wait_for_the_song_bank_without_blocking_the_frame() {
         use pulsefire_game::Act;
         let mut rig = Rig::cold();
@@ -2823,6 +2932,23 @@ mod tests {
     }
 
     #[test]
+    fn settings_are_saved_when_the_app_goes_away() {
+        use pulsefire_game::{Act, Key};
+        let mut rig = Rig::new();
+        rig.press(Act::Settings);
+        let was = rig.app.fe.profile.settings.get(Key::FireButton);
+        rig.press(Act::Inc(Key::FireButton));
+        let saves = rig.host.saves;
+        // Meta button, then Quit: nobody backs out of SETTINGS.
+        rig.app.suspend(&mut rig.host);
+        assert_eq!(rig.host.saves, saves + 1);
+        let saved = rig.host.saved.as_ref().expect("saved").1.settings.get(Key::FireButton);
+        assert!(saved != was && saved == rig.app.fe.profile.settings.get(Key::FireButton));
+        rig.app.suspend(&mut rig.host);
+        assert_eq!(rig.host.saves, saves + 1, "nothing new to save");
+    }
+
+    #[test]
     fn calibration_check_judges_eight_targets_with_the_new_offsets() {
         drive_calibration_check(false);
     }
@@ -2884,7 +3010,10 @@ mod tests {
                 }
             }
             rig.no_clock = gaps && !shots.is_empty();
+            rig.host.cues.clear();
             rig.step(&shots, None, false);
+            let clicks = rig.host.cues.iter().filter(|c| matches!(c, Cue::Sfx(s) if s.sfx == Sfx::Shot)).count();
+            assert_eq!(clicks, shots.len(), "one CHECK click in the press frame only");
             drew_targets |= rig.app.verify.is_some() && gems(&rig) > menu_gems;
         }
         assert!(drew_targets);
@@ -3127,6 +3256,45 @@ mod tests {
         }
         assert!(rig.app.run.is_some(), "lessons started");
         assert!(!rig.app.take_recentre_cancel(), "nothing to drop");
+    }
+
+    #[test]
+    fn a_failing_run_is_heard_and_felt_before_it_ends() {
+        use pulsefire_game::Act;
+        let mut rig = Rig::new();
+        rig.press(Act::Play);
+        rig.press(Act::Start);
+        let mut low = 20_000.0f32;
+        let mut beats = 0;
+        let fails = |cues: &[Cue]| cues.iter().filter(|c| matches!(c, Cue::Sfx(s) if s.sfx == Sfx::Fail)).count();
+        for n in 0.. {
+            assert!(n < 90 * 300, "never failed");
+            rig.host.cues.clear();
+            rig.step(&[], None, false);
+            let Some(r) = rig.app.run.as_ref() else { continue };
+            let health = r.play.score.health;
+            if r.play.score.failed {
+                break;
+            }
+            assert_eq!(fails(&rig.host.cues), 0);
+            let beat = rig.host.cues.iter().any(|c| matches!(c, Cue::Haptic { ms: 30, .. }));
+            if health >= danger::LOW {
+                assert!(!beat && rig.host.lowpass == 20_000.0, "calm at {health}");
+            } else {
+                assert!(rig.host.lowpass <= 18_000.0, "{health}: {}", rig.host.lowpass);
+                low = low.min(rig.host.lowpass);
+            }
+            beats += usize::from(beat);
+        }
+        assert!(low < 5_000.0, "the music closed in to {low}");
+        assert!(beats >= 2, "{beats} heartbeats");
+        assert_eq!(fails(&rig.host.cues), 1);
+        assert_eq!(rig.host.lowpass, 150.0, "then the fail sweep");
+        for _ in 0..(90.0 * (FAIL_SECS + 0.5)) as usize {
+            rig.step(&[], None, false);
+            assert!(rig.app.screen() == Screen::Results || rig.host.lowpass == 150.0);
+        }
+        assert!(rig.host.lowpass > 1_000.0, "the results loop is heard again");
     }
 
     #[test]
@@ -3451,7 +3619,7 @@ mod tests {
             let r = rig.app.run.as_ref().unwrap();
             let events = alerts(rig.host.deck.mixer.events());
             assert_eq!(events.is_empty(), level == 0);
-            assert_eq!(events, obstacle_audio::warnings(&r.prep, &r.play.judge).collect::<Vec<_>>());
+            assert_eq!(events, obstacle_audio::warnings(&r.prep, &r.play).collect::<Vec<_>>());
             assert!(alerts(&r.prep.events).is_empty());
         }
     }
@@ -3570,7 +3738,7 @@ mod tests {
         // Tracer colour 1 is locked at 0 stars: hand colours stay.
         rig.app.fe.profile.settings.set(Key::TracerColour, 1);
         rig.press(Act::Back);
-        let base = Play::new(&Tutorial::new().chart(TUTORIAL_FIRST_BAR), RATE, [0.0, 1.6, 0.0]).judge.approach_frames();
+        let base = Play::new(&Tutorial::new(true).chart(TUTORIAL_FIRST_BAR), RATE, [0.0, 1.6, 0.0]).judge.approach_frames();
         rig.start_tutorial();
         rig.step(&[], None, false); // Let Deck consume the song request before checking its delay.
         let r = rig.app.run.as_ref().unwrap();
@@ -3779,6 +3947,35 @@ mod tests {
             rig.step(&[], None, false);
         }
         assert_eq!(rig.app.screen(), Screen::Playing);
+    }
+
+    #[test]
+    fn simultaneous_triggers_respect_hand_and_strength() {
+        for dominant in [0, 1] {
+            let mut rig = Rig::new();
+            rig.app.fe.profile.settings.set(Key::DominantHand, dominant);
+            rig.start_tutorial();
+            rig.step(&[], None, false);
+            let pose = HandPose { pos: rig.hand_pos, rot: math::QUAT_ID, valid: true };
+            for (one, strength) in [(false, 70), (true, 20), (true, 0)] {
+                if one {
+                    rig.app.run.as_mut().unwrap().play.set_modifier(Modifier::OneHand);
+                }
+                rig.app.fe.profile.settings.set(Key::Haptics, strength);
+                rig.host.cues.clear();
+                let shots = [0, 1].map(|hand| Shot { hand, pose, mono_ns: rig.t_ns });
+                rig.step(&shots, None, false);
+                assert_eq!(rig.host.haptic_limit, strength as f32 / 100.0);
+                for hand in 0..2 {
+                    let pulse = rig.host.cues.iter().find_map(|cue| match *cue {
+                        Cue::Haptic { hand: h, amplitude, ms: 10 } if h == hand => Some(amplitude),
+                        _ => None,
+                    });
+                    let active = strength > 0 && (!one || hand == dominant as usize);
+                    assert_eq!(pulse, active.then_some(0.3 * (strength as f32 / 100.0)));
+                }
+            }
+        }
     }
 
     /// In a 1 HAND run only the dominant controller pauses when lost, even
@@ -4551,12 +4748,15 @@ mod tests {
         rig.press(Act::Start);
         let kinds = |rig: &Rig| rig.app.run.as_ref().unwrap().play.judge.targets().iter().map(|t| t.kind).collect::<Vec<_>>();
         assert!(kinds(&rig).iter().all(|&k| matches!(k, NoteKind::Left | NoteKind::Mine)));
+        rig.host.cues.clear();
         let mut frames = 0;
         while rig.app.run.is_some() && frames < 90 * 240 {
             let (shots, aim) = rig.bot();
             rig.step(&shots, aim, false);
             frames += 1;
         }
+        assert!(rig.host.cues.iter().any(|c| matches!(c, Cue::Haptic { hand: 0, .. })));
+        assert!(!rig.host.cues.iter().any(|c| matches!(c, Cue::Haptic { hand: 1, .. } | Cue::Accent { hand: 1, .. })));
         let (played, progress) = rig.app.fe.result().unwrap().clone();
         assert!(played.cleared() && played.full_combo, "{played:?}");
         assert_eq!(progress.medal, Some(Modifier::OneHand));
@@ -4564,6 +4764,7 @@ mod tests {
         rig.press(Act::ToSongSelect);
         rig.app.fe.profile.settings.set(Key::DominantHand, 1);
         rig.press(Act::WatchBest);
+        rig.host.cues.clear();
         let mut watched = None;
         frames = 0;
         while rig.app.screen() == Screen::Replay && frames < 90 * 240 {
@@ -4577,6 +4778,7 @@ mod tests {
             watched = rig.app.run.as_ref().map(|r| r.play.score.score).or(watched);
         }
         assert_eq!(watched, Some(played.score));
+        assert!(!rig.host.cues.iter().any(|c| matches!(c, Cue::Haptic { .. } | Cue::Accent { .. })));
     }
 
     #[test]
@@ -4677,16 +4879,19 @@ mod tests {
     #[test]
     fn best_run_saves_its_replay_and_watch_replay_reproduces_the_score() {
         let mut rig = Rig::new();
-        // The head stays put, so its gaze can be checked exactly.
+        // Keep the head position fixed so the recorded gaze can be checked.
         rig.app.fe.profile.settings.set(Key::Obstacles, 0);
         rig.press(pulsefire_game::Act::Play);
+        // START precedes the first audio anchor. Give that buffered pose a
+        // distinct rotation to catch replacing it with the next live pose.
+        let start_look = math::quat_axis_angle([0.0, 1.0, 0.0], 0.18);
+        rig.head_rot = start_look;
         rig.press(pulsefire_game::Act::Start);
+        let look = math::quat_axis_angle([0.0, 1.0, 0.0], -0.35);
+        rig.head_rot = look;
         assert_eq!(rig.app.screen(), Screen::Playing);
         let (song, diff) = { let r = rig.app.run.as_ref().unwrap(); (r.song, r.diff) };
         // An imperfect player: every fifth frame with a due note is missed.
-        // The player looks 20 degrees right of ahead throughout.
-        let look = math::quat_axis_angle([0.0, 1.0, 0.0], -0.35);
-        rig.head_rot = look;
         let mut frames = 0;
         let mut due = 0;
         while rig.app.run.is_some() && frames < 90 * 240 {
@@ -4721,8 +4926,10 @@ mod tests {
         assert!(saved.poses.windows(2).all(|w| (960..=1600).contains(&(w[1].frame - w[0].frame))));
         let xs: Vec<f32> = saved.poses.iter().map(|p| p.hands[0].expect("tracked").pos.x).collect();
         assert!(xs.iter().all(|x| (0.099..=0.301).contains(x)) && xs.iter().any(|x| *x < 0.15) && xs.iter().any(|x| *x > 0.25));
-        // The head is recorded with every sample.
-        assert!(saved.poses.iter().all(|p| p.head.is_some_and(|h| (h.pos.y - 1.6).abs() < 1e-3 && (h.rot[1] - look[1]).abs() < 1e-3)));
+        // The head is recorded with every sample. The first is from the START
+        // press, held until the clock came, before the player looked right.
+        assert!(saved.poses[0].head.is_some_and(|h| (h.pos.y - 1.6).abs() < 1e-3 && (h.rot[1] - start_look[1]).abs() < 1e-3));
+        assert!(saved.poses[1..].iter().all(|p| p.head.is_some_and(|h| (h.pos.y - 1.6).abs() < 1e-3 && (h.rot[1] - look[1]).abs() < 1e-3)));
         rig.head_rot = math::QUAT_ID; // the viewer looks straight ahead
         let gaze_at = [7.5 * 0.35f32.sin(), 1.6, -7.5 * 0.35f32.cos()];
         let mut gazes = 0;

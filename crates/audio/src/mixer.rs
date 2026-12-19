@@ -481,6 +481,18 @@ impl Mixer {
         self.seek(start_frame);
     }
 
+    /// Replace future warnings on the same song. Keep the transport, voices
+    /// and echo intact. As for `load`, the caller keeps the old Arc alive.
+    pub fn revise_warnings(&mut self, events: Arc<[FrameEvent]>) {
+        // At the callback boundary the music notes may already have been
+        // started. Warnings at that frame always wait for its first sample.
+        let armed = self.events[..self.next].last().is_some_and(|e| e.frame == self.frame);
+        self.next = events.partition_point(|e| {
+            e.frame < self.frame || (armed && e.frame == self.frame && !matches!(e.patch, Patch::Sfx(Sfx::Obstacle(_))))
+        });
+        self.events = events;
+    }
+
     /// The loaded schedule (whoever replaces it must keep this alive if the
     /// replacement happens on the audio thread).
     pub fn events(&self) -> &Arc<[FrameEvent]> {
@@ -626,6 +638,7 @@ impl Mixer {
             self.serial += 1;
             let var = (c.variant.wrapping_mul(2_654_435_761) >> 8) as f32 / (1u32 << 24) as f32;
             let freq = match c.sfx {
+                Sfx::Recover => midi_to_hz(60.0 + (c.variant & 15) as f32),
                 Sfx::Milestone => {
                     let root = midi_to_hz(60.0 + (c.variant & 15) as f32);
                     if c.variant & crate::SfxCmd::HIGH_OCTAVE != 0 { root * 2.0 } else { root }
@@ -640,8 +653,8 @@ impl Mixer {
                 _ => var,
             };
             self.sfx[slot].start(Patch::Sfx(c.sfx), freq, c.gain * self.sfx_gain, 0.0, c.pan, var, self.serial);
-            // The mine crunch and combo accent keep their own §8 lengths.
-            if !matches!(c.sfx, Sfx::MineHit | Sfx::Milestone) {
+            // The mine crunch, accents and the fail keep their own §8 lengths.
+            if !matches!(c.sfx, Sfx::MineHit | Sfx::Milestone | Sfx::Recover | Sfx::Fail) {
                 self.sfx[slot].cap_len(self.sfx_tail);
             }
             // GAME_DESIGN §8: combo accents duck under a hit on the same tick,
@@ -1057,6 +1070,26 @@ mod tests {
     }
 
     #[test]
+    fn adding_lesson_warnings_does_not_restart_notes_at_a_callback_boundary() {
+        let render = |revise| {
+            let mut m = Mixer::new(48_000, Arc::new(SfxQueue::new()));
+            let lesson: Arc<[FrameEvent]> = Arc::from([
+                kick(0), kick(192), FrameEvent::obstacle(192, ObstacleCue::Right),
+                FrameEvent::obstacle(5900, ObstacleCue::Duck), kick(7300),
+            ]);
+            let plain: Arc<[FrameEvent]> = Arc::from([kick(0), kick(192), kick(7300)]);
+            m.load(if revise { plain } else { lesson.clone() }, 0);
+            m.set_playing(true);
+            m.render(&mut [0.0; 384]);
+            if revise {
+                m.revise_warnings(lesson);
+            }
+            render_all(&mut m, 9000, 192)
+        };
+        assert_eq!(render(true), render(false));
+    }
+
+    #[test]
     fn fail_at_the_warning_boundary_cancels_the_cue_but_muffled_play_does_not() {
         let mut m = Mixer::new(48_000, Arc::new(SfxQueue::new()));
         m.load(Arc::from([FrameEvent::obstacle(192, ObstacleCue::Right)]), 0);
@@ -1250,6 +1283,19 @@ mod tests {
         }
         m.render(&mut buf);
         assert!(m.sfx.iter().all(|v| v.active && v.patch == Patch::Sfx(Sfx::Shot)));
+        assert_eq!(m.stats.sfx_dropped_voices, 1);
+    }
+
+    #[test]
+    fn a_ninth_warning_cannot_cut_off_an_earlier_one() {
+        // Deliberately denser than a chart. Every occupied voice is protected.
+        let mut m = Mixer::new(48_000, Arc::new(SfxQueue::new()));
+        let mut cues: Vec<_> = (0..SFX_VOICES as i64).map(|i| FrameEvent::obstacle(i, ObstacleCue::Right)).collect();
+        cues.push(FrameEvent::obstacle(SFX_VOICES as i64, ObstacleCue::Left));
+        m.load(Arc::from(cues), 0);
+        m.set_playing(true);
+        m.render(&mut [0.0; 128]);
+        assert!(m.sfx.iter().all(|v| v.active && v.patch == Patch::Sfx(Sfx::Obstacle(ObstacleCue::Right))));
         assert_eq!(m.stats.sfx_dropped_voices, 1);
     }
 

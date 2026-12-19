@@ -14,6 +14,7 @@
 use pulsefire_audio::song::{Section, SongSpec, CATALOGUE};
 use pulsefire_core::chart::{Chart, Difficulty, NoteKind, Shape, MAX_PATH};
 use pulsefire_core::geom::{v3, Vec3};
+use pulsefire_core::obstacle::{Kind, Obstacle};
 use pulsefire_core::score::ScoreState;
 use pulsefire_core::tempo::PPQ;
 use pulsefire_core::{Note, TempoMap};
@@ -39,6 +40,8 @@ pub enum Stage {
     /// Armoured targets: one lock point shot on two or three beats.
     Armour,
     Mines,
+    /// Walls to lean from and a beam to duck. Left out with OBSTACLES off.
+    Dodge,
     /// Scored mixed run, cannot fail.
     Mix,
 }
@@ -55,7 +58,7 @@ pub enum Demo {
     HoldPath,
 }
 
-pub const STAGES: [Stage; 8] = [Stage::Pulse, Stage::Colours, Stage::Holds, Stage::Twins, Stage::Bursts, Stage::Armour, Stage::Mines, Stage::Mix];
+pub const STAGES: [Stage; 9] = [Stage::Pulse, Stage::Colours, Stage::Holds, Stage::Twins, Stage::Bursts, Stage::Armour, Stage::Mines, Stage::Dodge, Stage::Mix];
 
 impl Stage {
     pub fn label(self) -> &'static str {
@@ -67,6 +70,7 @@ impl Stage {
             Stage::Bursts => "BURST",
             Stage::Armour => "ARMOR",
             Stage::Mines => "MINE",
+            Stage::Dodge => "DODGE",
             Stage::Mix => "MIX",
         }
     }
@@ -90,7 +94,7 @@ impl Stage {
 }
 
 // Practice track: First Light's sound, long enough for the worst case
-// (seven stages x three tries plus the mixed run, with gaps).
+// (eight stages x three tries plus the mixed run, with gaps).
 const PRACTICE: &[(Section, u32)] = &[
     (Section::Intro, 2),
     (Section::Build, 2),
@@ -114,10 +118,12 @@ const PRACTICE: &[(Section, u32)] = &[
     (Section::Drop, 8),
     (Section::Verse, 4),
     (Section::Drop, 8),
+    (Section::Verse, 8),
+    (Section::Drop, 8),
     (Section::Outro, 4),
 ];
 
-/// The tutorial's music: First Light's voices and tempo, 144 bars long.
+/// The tutorial's music: First Light's voices and tempo, 160 bars long.
 pub fn practice_spec() -> SongSpec {
     let tut = CATALOGUE.iter().find(|s| s.tutorial).copied().unwrap_or(CATALOGUE[0]);
     SongSpec { id: "first-light-practice", sections: PRACTICE, ..tut }
@@ -227,6 +233,13 @@ pub fn stage_notes(stage: Stage, start_bar: u64) -> Vec<Note> {
                 }
             }
         }
+        Stage::Dodge => {
+            // Easy shots between the obstacles ([`Tutorial::obstacles`]):
+            // two beats to move, two to come back.
+            for (b, c) in [(0.0, 3), (2.0, 3), (6.0, 2), (10.0, 4), (14.0, 3)] {
+                d.tap(b, Any, c, 2.0);
+            }
+        }
         Stage::Mix => {
             d.tap(0.0, Any, 3, 2.0);
             d.tap(2.0, L, 2, 2.0);
@@ -290,6 +303,7 @@ pub fn passed(stage: Stage, s: &ScoreState) -> bool {
             judged > 0 && hits * 3 >= judged * 2 && ticks > 0 && s.ticks_held * 5 >= ticks * 3
         }
         Stage::Mines => s.mine_hit == 0 && ratio(hits, judged),
+        Stage::Dodge => s.obstacles_hit == 0 && s.obstacles_passed > 0 && ratio(hits, judged),
         _ => ratio(hits, judged),
     }
 }
@@ -306,8 +320,10 @@ pub enum Verdict {
     Done,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct Tutorial {
+    /// This player's lessons, in order.
+    stages: Vec<Stage>,
     stage: usize,
     tries: u8,
     /// Result of each finished stage (true = passed).
@@ -316,12 +332,14 @@ pub struct Tutorial {
 }
 
 impl Tutorial {
-    pub fn new() -> Tutorial {
-        Tutorial::default()
+    /// `dodge`: with the obstacles lesson (OBSTACLES is not off).
+    pub fn new(dodge: bool) -> Tutorial {
+        let stages = STAGES.into_iter().filter(|&s| dodge || s != Stage::Dodge).collect();
+        Tutorial { stages, stage: 0, tries: 0, results: Vec::new(), flash: None }
     }
 
     pub fn stage(&self) -> Stage {
-        STAGES[self.stage.min(STAGES.len() - 1)]
+        self.stages[self.stage.min(self.stages.len() - 1)]
     }
     pub fn stage_index(&self) -> usize {
         self.stage
@@ -331,7 +349,7 @@ impl Tutorial {
         self.tries + 1
     }
     pub fn done(&self) -> bool {
-        self.stage >= STAGES.len()
+        self.stage >= self.stages.len()
     }
 
     /// Chart for the current stage's next attempt starting at `start_bar`.
@@ -353,6 +371,21 @@ impl Tutorial {
             }
         }
         chart
+    }
+
+    /// Obstacles of the attempt starting at `start_bar`, none but in the
+    /// DODGE lesson: a wall each way, then a beam (seated: a wall again).
+    pub fn obstacles(&self, start_bar: u64, rate: u32, seated: bool) -> Vec<Obstacle> {
+        if self.stage() != Stage::Dodge {
+            return Vec::new();
+        }
+        let tempo = TempoMap::constant(practice_spec().bpm_milli);
+        let last = if seated { Kind::WallLeft } else { Kind::Beam };
+        [Kind::WallLeft, Kind::WallRight, last]
+            .into_iter()
+            .zip(1..)
+            .map(|(kind, bar)| Obstacle::at(kind, (start_bar + bar) * BAR, &tempo, rate, seated))
+            .collect()
     }
 
     /// The attempt is over (all its notes judged). `t` is the effects clock.
@@ -429,7 +462,7 @@ impl Tutorial {
             }
         }
         // Progress pips: passed green, moved-on white, current pulsing, rest dim.
-        let n = STAGES.len();
+        let n = self.stages.len();
         let pitch = 0.32;
         // Clear of the label's foot (-0.22), also while the flash is enlarged.
         const PIPS_Y: f32 = -0.44;
@@ -515,7 +548,9 @@ mod tests {
     fn perfect_play_passes_every_stage_and_doing_nothing_passes_none() {
         for st in STAGES {
             let c = stage_chart(st, 2);
-            assert!(passed(st, &perfect_score(&c)), "{st:?} perfect");
+            let mut s = perfect_score(&c);
+            s.obstacles_passed = if st == Stage::Dodge { 3 } else { 0 };
+            assert!(passed(st, &s), "{st:?} perfect");
             if st != Stage::Mix {
                 // Nothing shot: every note (and hold tick) missed.
                 let mut judge = Judge::new(&c, 48_000, Arena::default());
@@ -545,7 +580,7 @@ mod tests {
 
         for seated in [false, true] {
             for hand in [Hand::Left, Hand::Right] {
-                let mut tut = Tutorial::new();
+                let mut tut = Tutorial::new(true);
                 for (bar, hits, verdict) in [(1, 5, Verdict::Retry), (6, 2, Verdict::Retry), (11, 3, Verdict::Passed)] {
                     let chart = tut.chart(bar);
                     let ticks: Vec<_> = chart.notes.iter().map(|n| n.tick).collect();
@@ -586,7 +621,7 @@ mod tests {
 
         for seated in [false, true] {
             for hand in [Hand::Left, Hand::Right] {
-                let mut tut = Tutorial::new();
+                let mut tut = Tutorial::new(true);
                 while tut.stage() != Stage::Bursts {
                     assert_eq!(tut.finish(&perfect_score(&tut.chart(1)), 0.0), Verdict::Passed);
                 }
@@ -625,7 +660,7 @@ mod tests {
     #[test]
     fn retries_then_moves_on_and_ends_after_the_mix() {
         let idle = ScoreState::new(Difficulty::Easy, true);
-        let mut t = Tutorial::new();
+        let mut t = Tutorial::new(true);
         assert_eq!(t.stage(), Stage::Pulse);
         assert_eq!(t.finish(&idle, 0.0), Verdict::Retry);
         assert_eq!(t.try_no(), 2);
@@ -633,14 +668,45 @@ mod tests {
         assert_eq!(t.finish(&idle, 2.0), Verdict::MovedOn);
         assert_eq!((t.stage(), t.try_no()), (Stage::Colours, 1));
         for st in &STAGES[1..STAGES.len() - 1] {
-            let s = perfect_score(&stage_chart(*st, 0));
+            let mut s = perfect_score(&stage_chart(*st, 0));
+            s.obstacles_passed = 3;
             assert_eq!(t.finish(&s, 3.0), Verdict::Passed, "{st:?}");
         }
         assert_eq!(t.stage(), Stage::Mix);
         assert!(!t.done());
         assert_eq!(t.finish(&idle, 4.0), Verdict::Done);
         assert!(t.done());
-        assert_eq!(t.results, vec![false, true, true, true, true, true, true, true]);
+        assert_eq!(t.results, vec![false, true, true, true, true, true, true, true, true]);
+    }
+
+    #[test]
+    fn dodge_lesson_has_a_wall_each_way_then_a_beam_and_needs_all_three() {
+        let mut t = Tutorial::new(true);
+        assert!(t.obstacles(4, 48_000, false).is_empty(), "only in its lesson");
+        t.stage = STAGES.iter().position(|&s| s == Stage::Dodge).unwrap();
+        let kinds = |seated| t.obstacles(4, 48_000, seated).iter().map(|o| o.kind).collect::<Vec<_>>();
+        assert_eq!(kinds(false), [Kind::WallLeft, Kind::WallRight, Kind::Beam]);
+        assert_eq!(kinds(true), [Kind::WallLeft, Kind::WallRight, Kind::WallLeft]);
+        // Each on a downbeat, two beats from any shot.
+        let shots: Vec<i64> = Judge::new(&t.chart(4), 48_000, Arena::default()).targets().iter().map(|t| t.frame).collect();
+        for o in t.obstacles(4, 48_000, false) {
+            assert_eq!(o.frame % 128_000, 0);
+            assert!(shots.iter().all(|f| (f - o.frame).abs() >= 64_000));
+        }
+        let mut s = perfect_score(&t.chart(4));
+        s.obstacles_passed = 3;
+        assert!(passed(Stage::Dodge, &s));
+        (s.obstacles_passed, s.obstacles_hit) = (2, 1);
+        assert!(!passed(Stage::Dodge, &s));
+        // OBSTACLES off: no such lesson, and the tutorial still ends.
+        let mut off = Tutorial::new(false);
+        let mut seen = Vec::new();
+        while !off.done() {
+            seen.push(off.stage());
+            off.finish(&perfect_score(&off.chart(1)), 0.0);
+        }
+        assert_eq!(seen.len(), STAGES.len() - 1);
+        assert!(!seen.contains(&Stage::Dodge) && seen.last() == Some(&Stage::Mix));
     }
 
     #[test]
@@ -657,7 +723,7 @@ mod tests {
 
     #[test]
     fn colours_lesson_draws_l_and_r_in_the_chosen_hand_colours() {
-        let mut t = Tutorial::new();
+        let mut t = Tutorial::new(true);
         t.stage = STAGES.iter().position(|&s| s == Stage::Colours).expect("colours stage");
         let (mag, grn) = ([1.00, 0.25, 0.85], [0.20, 0.95, 0.40]);
         let mut q = Vec::new();
@@ -669,7 +735,7 @@ mod tests {
 
     #[test]
     fn overlay_draws_label_pips_and_flash() {
-        let mut t = Tutorial::new();
+        let mut t = Tutorial::new(true);
         let head = v3(0.0, 1.6, 0.0);
         let mut q = Vec::new();
         t.overlay(head, 0.0, 0.29, 0.0, HANDS, &mut q);
@@ -682,7 +748,7 @@ mod tests {
             foot - pips.iter().map(|q| q.pos[1] + q.size[1] / 2.0).fold(f32::NEG_INFINITY, f32::max)
         };
         assert!(gap(&q) > 0.08, "label to pips {:.3} m", gap(&q));
-        let mut passed = Tutorial::new();
+        let mut passed = Tutorial::new(true);
         passed.flash = Some((Verdict::Passed, 5.0));
         q.clear();
         passed.overlay(head, 0.0, 0.29, 5.0, HANDS, &mut q);

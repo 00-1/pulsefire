@@ -104,6 +104,11 @@ pub enum Sfx {
     Stray,
     /// Quiet filtered pulse on each held hold tick.
     HoldTick,
+    /// The run has failed: a detuned buzz that sinks away (400 ms).
+    Fail,
+    /// Back out of danger: a rising fifth in the song's key (variant as
+    /// [`Sfx::Milestone`]).
+    Recover,
     /// A rounded whistle before the obstacle reaches the player.
     Obstacle(ObstacleCue),
     /// Air rushing by: a wall or beam passed cleanly.
@@ -123,16 +128,18 @@ const INSTR_FADE_SECS: f32 = 0.004;
 
 impl Sfx {
     /// Total length in seconds, fade included. All sounds that can play
-    /// during a song end by [`SFX_TAIL_SECS`] except two the GDD §8 table
-    /// times itself: the mine crunch (150 ms) and the combo accent, a
-    /// 3-note arpeggio at 60 ms steps that is ducked under hits.
+    /// during a song end by [`SFX_TAIL_SECS`] except those the GDD §8 table
+    /// times itself: the mine crunch (150 ms), the combo accent, a 3-note
+    /// arpeggio at 60 ms steps that is ducked under hits, the recovery chime
+    /// (200 ms), and the fail, after which there is nothing left to mask.
     pub fn length_secs(self) -> f32 {
         match self {
             Sfx::Shot => 0.08,
             Sfx::HitPerfect | Sfx::HitGreat | Sfx::Stray | Sfx::Miss | Sfx::Whoosh => SFX_TAIL_SECS,
             Sfx::HitGood => 0.1,
             Sfx::MineHit => 0.15,
-            Sfx::Milestone => 0.2,
+            Sfx::Milestone | Sfx::Recover => 0.2,
+            Sfx::Fail => 0.4,
             Sfx::UiMove | Sfx::Metronome => 0.06,
             Sfx::UiSelect => SFX_TAIL_SECS,
             Sfx::HoldTick => 0.05,
@@ -166,7 +173,7 @@ impl Sfx {
     /// these are dropped first. They also lose their voice to a feedback sound.
     /// Feedback sounds are the shot click, judgements, the calibration click and select.
     pub fn cosmetic(self) -> bool {
-        matches!(self, Sfx::Milestone | Sfx::HoldTick | Sfx::Stray | Sfx::UiMove | Sfx::Whoosh)
+        matches!(self, Sfx::Milestone | Sfx::Recover | Sfx::HoldTick | Sfx::Stray | Sfx::UiMove | Sfx::Whoosh)
     }
 
     /// A judgement sound that a combo accent on the same tick ducks under.
@@ -656,6 +663,17 @@ impl Voice {
                 let f = milestone_pitch(self.freq, self.var, t);
                 (sine(adv(&mut self.ph[0], f, dt)) * 0.7 + tri(adv(&mut self.ph[1], f * 2.0, dt)) * 0.15) * decay(t, 0.3) * v * 0.35
             }
+            Patch::Sfx(Sfx::Fail) => {
+                // Two octaves down from A4, a shade over a quarter tone apart.
+                let f = 440.0 * (-2.0 * (t / self.len).min(1.0)).exp2();
+                let sq = |p: f32| if p < 0.5 { 1.0 } else { -1.0 };
+                let raw = sq(adv(&mut self.ph[0], f, dt)) + sq(adv(&mut self.ph[1], f * 1.03, dt));
+                onepole(&mut self.lp, raw * 0.5, 1600.0, dt) * (t / 0.004).min(1.0) * decay(t, 0.25) * v * 0.4
+            }
+            Patch::Sfx(Sfx::Recover) => {
+                let f = self.freq * if t < 0.07 { 1.0 } else { 1.4983071 };
+                (sine(adv(&mut self.ph[0], f, dt)) * 0.7 + tri(adv(&mut self.ph[1], f * 2.0, dt)) * 0.15) * decay(t, 0.2) * v * 0.3
+            }
             Patch::Sfx(Sfx::UiMove) => sine(adv(&mut self.ph[0], 1200.0, dt)) * decay(t, 0.015) * v * 0.25,
             Patch::Sfx(Sfx::UiSelect) => {
                 let f = 800.0 + 800.0 * (1.0 - decay(t, 0.03));
@@ -844,6 +862,8 @@ mod tests {
         Patch::Sfx(Sfx::Metronome),
         Patch::Sfx(Sfx::Stray),
         Patch::Sfx(Sfx::HoldTick),
+        Patch::Sfx(Sfx::Fail),
+        Patch::Sfx(Sfx::Recover),
         Patch::Sfx(Sfx::Obstacle(ObstacleCue::Left)),
         Patch::Sfx(Sfx::Obstacle(ObstacleCue::Right)),
         Patch::Sfx(Sfx::Obstacle(ObstacleCue::Duck)),
@@ -1009,19 +1029,20 @@ mod tests {
     #[test]
     fn sfx_tails_end_within_120_ms_and_fade_out() {
         // GAME_DESIGN §8: tails end by 120 ms; the mine crunch (150 ms) and the
-        // combo accent's 3-note arpeggio are the only longer feedback sounds.
+        // combo accent's 3-note arpeggio, the recovery chime and the fail are the only longer feedback sounds.
         let rate = 48_000.0;
         for &p in ALL {
             let Patch::Sfx(sfx) = p else { continue };
             let limit = match sfx {
                 Sfx::MineHit => 0.15,
-                Sfx::Milestone => 0.2,
+                Sfx::Milestone | Sfx::Recover => 0.2,
+                Sfx::Fail => 0.4,
                 _ => SFX_TAIL_SECS,
             };
             assert!(sfx.length_secs() <= limit + 1e-6, "{sfx:?} {} s", sfx.length_secs());
             let mut v = Voice::default();
-            v.start(p, if sfx == Sfx::Milestone { 261.6 } else { 0.0 }, 1.0, 0.0, 0.0, 0.5, 1);
-            let mut buf = vec![0.0f32; 2 * (0.25 * rate) as usize];
+            v.start(p, if matches!(sfx, Sfx::Milestone | Sfx::Recover) { 261.6 } else { 0.0 }, 1.0, 0.0, 0.0, 0.5, 1);
+            let mut buf = vec![0.0f32; 2 * (0.45 * rate) as usize];
             v.render_add(&mut buf, 1.0 / rate);
             assert!(!v.active, "{sfx:?} still playing");
             let end = (sfx.length_secs() * rate) as usize;

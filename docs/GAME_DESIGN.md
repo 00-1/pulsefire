@@ -59,12 +59,13 @@ Walls and beams ride in with the land and reach the player on a beat (`core/src/
 | **Wall** | A broken lattice of dark red blocks over one half of the view, bright edge and white arrow towards the open side | Lean 0.18 m to the open side |
 | **Beam** | The same overhead, on two posts, arrow down | Duck 0.18 m |
 
+* **Two beats before contact**, a short [sound](research/astra1-20261219-0748.md) follows the arrow towards open space. A low single pulse means lean left, a higher double pulse means lean right and a centred falling pitch means duck. Each reaches both ears and follows the SFX volume. The visual arrow works with sound off.
 * **Judged by the head** on the song clock. Being clear at any moment from 80 ms before the beat to 20 ms after is enough. An untracked head never hits one.
 * **A hit** breaks the combo and costs the life of a mine; a Full Combo needs none. The colours drain for 0.3 s and a few blocks break off ahead: no flash, and the player is never moved. **A pass** gives a short whoosh, a light tick in both hands and 100 × multiplier, but no combo.
 * **The edge drawn is kinder than the one judged**: a head that looks clear is clear. Blocks shrink away between 1.1 and 0.4 m from the face.
 * **Targets stay in sight**: a player who has moved has a clear line to every target and hold due in the last 0.55 s before it passes, from 0.12 s before each is due. None shares its beat with a twin or the end of a hold. A place with no such kind is left empty. Nothing comes in the first two bars or the last one.
 * **How many**: at least 32, 24, 16 or 12 beats apart from Easy to Expert. SETTINGS > COMFORT > OBSTACLES: OFF, LOW (half as many), FULL (default).
-* **Seated**: no beams, walls only, and a lean of 0.12 m. The tutorial and calibration have none.
+* **Seated**: no beams, walls only, and a lean of 0.12 m. Calibration has none, the tutorial only in its DODGE lesson.
 
 **Shape rules as implemented** (2026-12-18, Claude worker 4; `pulsefire_core::judge`, CI-tested, not playtested):
 
@@ -428,7 +429,8 @@ The tutorial is played to "First Light", with up to three attempts per lesson be
 6. Bursts.
 7. Armoured targets (two hits, then three).
 8. Mines.
-9. A 30 s mixed run that is scored but cannot fail.
+9. Obstacles: a wall each way, then a beam (a third wall when seated). Left out with OBSTACLES off.
+10. A 30 s mixed run that is scored but cannot fail.
 
 Teach each step through demonstration, highlighting, stage icons and progress pips. Keep text to short labels and numbers. Completing the tutorial unlocks nothing that is otherwise gated, but it is offered once.
 
@@ -490,8 +492,17 @@ All feedback is launched from the shot or judgement event in the same tick. SFX 
 | Stray | Dull clink, −8 dB | 8 ms / 0.20 | Tracer only |
 | Mine hit | Bitcrushed noise crunch, 150 ms | 80 ms / 1.00 | Purple voxels and shockwave, brief arena desaturation (not on reduced-motion) |
 | Hold tick | Quiet filtered pulse on 1/8 | 8 ms / 0.35 per tick | Beam brightens and the ray locks to its centre visually |
+| Hold kept to the end | The Perfect ring, quieter | 20 ms / 0.80 | 12 voxels of its colour |
+| Hold broken | The Miss sweep | 35 ms / 0.40, holding hand | Grey blocks crumble where the beam was held |
+| Twin, first half | The Great sound, −5 dB | 15 ms / 0.50 | 12 voxels of its colour. The grade comes with the second half, felt in both hands |
+| Combo of 25 or more lost | The Miss sweep again, louder | 45 ms / 0.60, both hands | Combo counter drops |
 | Combo 25 / 50 / 100 / every 100 | Pitched accent arpeggio (3 notes, in key) | 3 × 12 ms / 0.6 | Combo counter swells, accent ring on the strike shell |
+| Life under 25% | The music closes in: a low-pass from 18 kHz down to 2.5 kHz with the life left. Feedback and obstacle cues stay clear | Under 20%, a heartbeat on every beat, both hands: 30 ms / 0.25, left out where a hit is still being felt | The life bar turns red |
+| Life back over 25% (after being under 20%) | A rising fifth in the song's key, 200 ms | none | The life bar turns green |
+| Run failed | A detuned buzz sinking two octaves, 400 ms, over a 1.5 s sweep of the music to 150 Hz | 120 ms / 0.80, both hands | Targets dissolve |
 | Song cleared (last note judged, run alive) | Combo arpeggio: once for CLEAR, twice for FULL COMBO, three times for ALL PERFECT | 40 ms / 0.70 per arpeggio | `finale.rs`: the word above the HUD, light columns, a ring per arpeggio and 64 voxels during the 2 s tail. Reduce motion keeps only the word and steady columns. Not in the tutorial, section practice or calibration |
+
+The three danger rows (`quest/src/danger.rs`) only apply to runs that can fail: not NO FAIL, the tutorial, section practice or calibration.
 
 **Shell spring.** This is the original response from the [Slime Void section](research/00-foundations.md) of the foundations research:
 
@@ -528,7 +539,7 @@ All feedback is launched from the shot or judgement event in the same tick. SFX 
 * SFX are high-passed at 250 Hz (the kick and bass own the low end), and the SFX bus peaks at least 6 dB below the drum bus.
 * Small speakers lose the kick's fundamental. An opt-in stage (`audio/src/speaker.rs`) adds its harmonics 2 to 4, does the same for the bass, and trims the music below 80 Hz. Whether it becomes the default on the built-in speakers is decided on the headset (pass F2).
 * Tails are trimmed to 120 ms, or to the next 16th if that is sooner.
-* At most 8 SFX voices play at once. When full, cosmetic voices are dropped (and counted) before hit voices.
+* At most 8 SFX voices play at once. When full, cosmetic voices are dropped (and counted) before hit voices. If all eight are busy with feedback, a dodge or duck warning takes the oldest voice it can use. A new sound cannot replace a warning already playing.
 * No feedback flash exceeds 40% of the brightness of an imminent target.
 * Combo accents are ducked under a hit on the same tick.
 * The arena backdrop pulses only on salience-3 beats.

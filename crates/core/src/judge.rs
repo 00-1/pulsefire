@@ -75,7 +75,13 @@ pub const PIP_RADIUS_SCALE_EASY: f32 = 0.9;
 ///   changed charts. Identical charts still judge as in rules 5.
 /// * 7: hold live inputs while confirming a presentation timestamp step.
 ///   Recorded shot frames still judge as in rules 6.
-pub const RULES: u16 = 7;
+/// * 8: allow regripping active holds during the resume count-in.
+///   Recorded inputs still judge as in rules 7.
+/// * 9: a missed regrip releases at re-entry regardless of poll delay.
+///   Recorded inputs still judge as in rules 8.
+/// * 10: section practice uses the full song's dodges. Whole songs
+///   and their replays still judge as in rules 9.
+pub const RULES: u16 = 10;
 /// Newest rules a v1-v4 replay (no rules field) can have been recorded
 /// under: those formats predate rules 3.
 pub const RULES_LEGACY_MAX: u16 = 2;
@@ -507,6 +513,11 @@ impl Judge {
     }
 
     /// The run's walls and beams, and which one is next.
+    /// Replace the planned obstacles with `list` (in song order) before the
+    /// run starts: a lesson places its own. Not kept in replays.
+    pub fn set_obstacles(&mut self, list: Vec<obstacle::Obstacle>) {
+        self.obstacles = obstacle::Tracker::new(list, self.rate);
+    }
     pub fn obstacles(&self) -> &obstacle::Tracker {
         &self.obstacles
     }

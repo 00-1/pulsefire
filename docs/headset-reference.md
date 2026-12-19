@@ -144,6 +144,12 @@ Decides: the open tuning calls (Expert pip radius, TUBE_RADIUS 0.30 m, HOLD_ONSE
    - Can you keep shooting while you dodge, and does one ever hide a target you need?
    - Is it comfortable as it passes? It should break up about 1 m ahead and never fill your view.
    - Hit one on purpose: is it clear what it cost, without being harsh?
+19. **Nearly failing.** NO FAIL off, any song on Normal: hit a few targets, then stop shooting.
+   - Does the music closing in tell you that you are about to fail, without looking at the life bar? Is it too much, or too late?
+   - Is the heartbeat in both hands plain, or lost between hits? Does it ever feel like a hit?
+   - At the fail: is the sinking buzz with the long rumble fair, or harsh?
+   - Fail nearly, then recover: is the rising chime clear?
+   - Twins, holds: does a twin's first half breaking at once still make you hit the second? Does the end of a hold feel finished?
 
 Closes: voxel look, light show, run modifiers, chart patterns, judge overlay, Expert pips, Hard holds/HOLD_ONSET, fast hold tracking, offset +80/refresh 120, assist (both lines), HUD depth, HUD height, worker 3 §8 pass, juice pass, target glow and mines, arena pulse, count-in, fail fade, Easy lane bias.
 
@@ -213,6 +219,7 @@ Closes: menus pass, settings tabs, carousel, results/song select pass, AUTO, cha
 3. **Lifecycle**, during a song.
    - Press Home and return. Open the system menu with the trigger held, then close it. Take the headset off for 10 s and put it back on.
    - Each time the game should be on the pause menu, never auto-resumed, with no shot fired.
+   - After Home, logcat should show `audio closed while the session is stopped`, and on return `audio back with the session: reopening on a worker`. How long is the sound away after RESUME, if at all?
    - Headset off (2608815): logcat should show `user presence events: true` at start and `user present: false` within a second of lifting the headset; the song should pause at once (not after the sleep timer), and the song select preview should stop. Back on: `user present: true`, still paused. If no `user present` line ever appears, the runtime does not send the event (a Quest 3S bug is reported on Meta's feedback portal) and only the session-state pause applies.
    - **Controller loss.** Mid-song, pull the battery from a controller you are shooting with: within about a second the song should pause and show `LEFT LOST` or `RIGHT LOST` (logcat `controller lost mid-song`). Put the battery back: the words go, and RESUME plays on. It must never pause while both controllers work, for example with a hand behind your back.
    - Press menu during the 4-3-2-1 at the start of a song, then RESUME (ece6d2b): the four clicks should replay and lead straight into the music, with no silent beats.

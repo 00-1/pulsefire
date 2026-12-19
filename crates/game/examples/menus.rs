@@ -272,6 +272,9 @@ fn main() {
     s.click(Act::Start);
     s.fe.pause(&mut s.cmds);
     s.shot("18-pause-section", Some(Act::Resume));
+    s.fe.set_audio_route(Some(pulsefire_core::calibration::AudioRoute::BuiltIn), &mut s.cmds);
+    s.shot("18-pause-practice", Some(Act::FullSong));
+    s.fe.set_audio_route(Some(pulsefire_core::calibration::AudioRoute::Usb), &mut s.cmds);
     // TOUR: the first tour opened, then its totals after a fail on song 3.
     s.click(Act::QuitSong);
     s.click(Act::Back);
