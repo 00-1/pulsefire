@@ -2851,10 +2851,85 @@ mod tests {
         }
     }
 
+    /// Whether two hands can take every shot, each half of a twin with its own
+    /// hand, coloured shots with theirs and the rest with whichever can: no
+    /// hand turns more than `max_deg` or fires twice within `min_secs`.
+    /// Otherwise the first shot neither hand gets to.
+    fn two_hands_reach(notes: &[Note], tempo: &TempoMap, max_deg: f32, min_secs: f64) -> Result<(), Note> {
+        // (hand, first tick, first cell, last tick, last cell, note)
+        let mut shots = Vec::new();
+        for n in notes {
+            let hand = match n.kind {
+                NoteKind::Left => Some(0),
+                NoteKind::Right => Some(1),
+                _ => None,
+            };
+            let at = n.pip_cell(0);
+            match n.shape {
+                Shape::Twin { col2, row2 } => {
+                    let right = (f32::from(col2), row2);
+                    shots.push((Some(0), n.tick, at, n.tick, at, *n));
+                    shots.push((Some(1), n.tick, right, n.tick, right, *n));
+                }
+                Shape::Hold { path, len, .. } => shots.push((hand, n.tick, at, n.end_tick(), path[usize::from(len) - 1], *n)),
+                _ => {
+                    let (more, step) = n.pips();
+                    for k in 0..=more {
+                        let (t, cell) = (n.tick + u64::from(k) * step, n.pip_cell(k));
+                        shots.push((hand, t, cell, t, cell, *n));
+                    }
+                }
+            }
+        }
+        shots.sort_by_key(|s| s.1);
+        // Every pair of last shots the hands can have had so far.
+        let mut states: BTreeSet<[Option<usize>; 2]> = BTreeSet::from([[None; 2]]);
+        for (i, shot) in shots.iter().enumerate() {
+            let mut next = BTreeSet::new();
+            for state in &states {
+                for h in [0, 1].into_iter().filter(|&h| shot.0.map_or(true, |own| own == h)) {
+                    let reach = state[h].map_or(true, |j| {
+                        let last = &shots[j];
+                        let secs = tempo.tick_to_seconds(shot.1) - tempo.tick_to_seconds(last.3);
+                        secs >= min_secs && cell_sweep_deg(last.4, shot.2) <= max_deg
+                    });
+                    if reach {
+                        let mut s = *state;
+                        s[h] = Some(i);
+                        next.insert(s);
+                    }
+                }
+            }
+            if next.is_empty() {
+                return Err(shot.5);
+            }
+            states = next;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_reach_check_gives_twins_and_neutral_shots_to_real_hands() {
+        let tempo = TempoMap::constant(120_000);
+        let tap = |tick, kind, col| Note::tap(0, tick, kind, col, 2.0);
+        let twin = |tick, a, b| Note { shape: Shape::Twin { col2: b, row2: 2.0 }, ..tap(tick, NoteKind::Any, a) };
+        let ok = |notes: &[Note]| two_hands_reach(notes, &tempo, 36.0, 0.26).is_ok();
+        assert!(ok(&[twin(0, 1, 5), twin(BEAT, 2, 4)]));
+        assert!(!ok(&[twin(0, 0, 5), twin(BEAT, 4, 5)]), "the left half turns too far");
+        assert!(!ok(&[twin(0, 1, 2), twin(BEAT, 1, 6)]), "the right half turns too far");
+        assert!(!ok(&[twin(0, 1, 5), twin(BEAT / 2 - 10, 1, 5)]), "too soon for both");
+        // Neutral shots alternate where one hand could not take them all.
+        let run = |n: u64| (0..n).map(|k| tap(k * BEAT / 4, NoteKind::Any, 3)).collect::<Vec<_>>();
+        assert!(!ok(&run(3)), "three 16ths are too many for two hands");
+        assert!(ok(&[tap(0, NoteKind::Any, 3), tap(BEAT / 4, NoteKind::Any, 3), tap(BEAT * 3 / 4, NoteKind::Any, 3)]));
+        assert!(!ok(&[tap(0, NoteKind::Left, 3), tap(BEAT / 4, NoteKind::Left, 3)]));
+    }
+
     /// Two bars of its own for every song, with the lead on every shot and the
     /// hands given the time other charts give them.
     #[test]
     fn every_song_has_its_own_moment_before_the_last_drop() {
+        let mut late = Vec::new();
         let mut seen: Vec<Vec<(u64, u8, i32)>> = Vec::new();
         assert!(Song::generate(CATALOGUE[0]).moment().is_none(), "the tutorial's song keeps to its lessons");
         for spec in CATALOGUE.into_iter().filter(|s| !s.tutorial) {
@@ -2877,14 +2952,17 @@ mod tests {
                     }
                     assert!(n.end_tick() + BEAT / 2 <= t0 + moments::SPAN, "{tag}: {n:?} runs into the drop");
                 }
-                // Between two shots of one hand, no further than it reaches in a drop.
-                for kind in [NoteKind::Left, NoteKind::Right] {
-                    let one: Vec<&&Note> = notes.iter().filter(|n| n.kind == kind && !matches!(n.shape, Shape::Hold { .. })).collect();
-                    for w in one.windows(2) {
-                        let deg = cell_sweep_deg(w[0].pip_cell(0), w[1].pip_cell(0));
-                        assert!(deg <= Rules::for_difficulty(d).max_jump, "{tag}: {deg} degrees to {:?}", w[1]);
-                        assert!(song.tempo.tick_to_seconds(w[1].tick) - song.tempo.tick_to_seconds(w[0].tick) >= 0.26, "{tag}: too fast for one hand at {:?}", w[1]);
-                    }
+                // Through to the first shot of the drop itself (the rest of it
+                // follows the drop's own rules).
+                let drop = c.notes.iter().filter(|n| n.tick >= t0 + moments::SPAN && n.kind != NoteKind::Mine);
+                let opening = drop.clone().map(|n| n.tick).min();
+                let opening = drop.filter(|n| Some(n.tick) == opening).map(|n| match n.shape {
+                    Shape::Twin { .. } => *n,
+                    _ => Note { shape: Shape::Tap, ..*n },
+                });
+                let with_drop: Vec<Note> = notes.iter().map(|n| **n).chain(opening).collect();
+                if let Err(stuck) = two_hands_reach(&with_drop, &song.tempo, Rules::for_difficulty(d).max_jump, 0.26) {
+                    late.push(format!("{tag}: no hand gets to {stuck:?}"));
                 }
                 if d == Difficulty::Hard {
                     let figure = notes.iter().map(|n| (n.tick - t0, n.col, (n.row * 2.0) as i32)).collect();
@@ -2893,6 +2971,7 @@ mod tests {
                 }
             }
         }
+        assert!(late.is_empty(), "{late:#?}");
     }
 
     #[test]

@@ -83,7 +83,7 @@ const PARALLAX_ENGINE: Moment = solo(&[run(0, (1, 1.0), 5, 2, (0.5, 0.0)), r(12,
 /// Moths: pairs flutter in and out, then settle on the lamp.
 const MOTH_PARADE: Moment = solo(&[l(0, 1, 2.5), r(4, 5, 3.0), l(8, 2, 3.5), r(10, 4, 3.5), l(12, 1, 1.5), r(14, 5, 1.5), l(16, 2, 3.0), r(18, 4, 3.0), l(20, 1, 2.0), r(22, 5, 2.0), l(24, 3, 3.0), r(26, 3, 2.0)]);
 /// S O S: three short, three long, three short.
-const SALT_RADIO: Moment = solo(&[l(0, 2, 3.5), r(2, 3, 3.5), l(4, 4, 3.5), both(8, (2, 1.5), (4, 1.5)), both(12, (1, 1.5), (5, 1.5)), both(16, (0, 1.5), (6, 1.5)), r(22, 4, 3.5), l(24, 3, 3.5), r(26, 2, 3.5)]);
+const SALT_RADIO: Moment = solo(&[l(0, 2, 3.5), r(2, 3, 3.5), l(4, 4, 3.5), both(8, (1, 1.5), (5, 1.5)), both(12, (2, 1.5), (4, 1.5)), both(16, (1, 1.5), (5, 1.5)), r(22, 4, 3.5), l(24, 3, 3.5), r(26, 2, 3.5)]);
 /// Two runways climb and open, the second from the other hand.
 const SECOND_WIND: Moment = solo(&[l(0, 2, 1.0), r(2, 4, 1.5), l(4, 2, 2.0), r(6, 4, 2.5), l(8, 1, 3.0), r(10, 5, 3.5), l(12, 0, 4.0), r(16, 4, 1.0), l(18, 2, 1.5), r(20, 4, 2.0), l(22, 2, 2.5), r(24, 5, 3.0), l(26, 1, 3.5), r(28, 6, 4.0)]);
 /// Stop time: three blows, only the riser, and one more.
@@ -94,7 +94,7 @@ const TIN_CAROUSEL: Moment = solo(&[
     run(0, (0, 2.0), 2, 1, (0.0, 0.5)),
     l(4, 1, 3.5),
     l(8, 3, 4.0),
-    r(12, 5, 3.5),
+    r(12, 4, 3.5),
     run(16, (6, 2.0), 2, 1, (0.0, -0.5)),
     r(20, 5, 1.0),
     run(24, (3, 2.0), 2, 1, (0.0, -0.5)),
