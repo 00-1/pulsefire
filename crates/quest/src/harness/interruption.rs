@@ -176,7 +176,9 @@ fn a_regrip_survives_a_clock_gap_across_the_original_cut() {
 /// time during the gap.
 #[test]
 fn an_overdrive_press_around_a_clock_gap_costs_no_hits() {
-    const GAP: usize = 14;
+    // Just short of a pause, so that the first shots are older than the late
+    // window when the clock is back: settling before judging them is a miss.
+    const GAP: usize = 25;
     let play = |press: Option<usize>| {
         let mut d = Driver::new(Profile { tutorial_done: true, calibrated: true, ..Profile::default() });
         d.spends = false;
@@ -207,7 +209,7 @@ fn an_overdrive_press_around_a_clock_gap_costs_no_hits() {
         let (p, _, at) = d.app.running().unwrap();
         if let Some(ns) = pressed {
             let frame = at - (d.t_ns - ns) / NS_PER_FRAME;
-            assert_eq!(p.score.overdrives, 1);
+            assert_eq!(p.score.overdrives, 1, "pressed {press:?} frames into the gap");
             assert!((p.score.overdrive.start - frame).abs() <= 2, "{:?}, pressed at {frame}", p.score.overdrive);
         }
         assert!(p.score.perfect > before, "shots in the gap count");
