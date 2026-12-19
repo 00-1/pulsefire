@@ -7,7 +7,7 @@
 //! player lose points fails here. A second pass plays with a steady but
 //! imperfect human bot and must still full-combo. Release build only (a full setlist on the
 //! lock-step deck): `cargo test --release --features desktop --test bot_gate`.
-//! Two log-only passes (a slow reactor, a later hold onset) print margins
+//! Three log-only passes (a slow reactor, two later hold onsets) print margins
 //! without gating.
 
 use pulsefire::harness::{BotStyle, Driver};
@@ -475,12 +475,20 @@ fn slow_reactor_log_only() {
 /// (250 and 300 ms against the judge's 200 ms `HOLD_ONSET_MS`): how many
 /// holds break once the reaction outlasts the onset window plus
 /// `TUBE_GRACE_MS`. Tells whether 200 ms has slack or sits at the edge.
+fn hold_onset_sweep(onset: f32) {
+    let style = BotStyle { hold_onset_ms: onset, ..BotStyle::human(0x5eed) };
+    let tag = format!("onset {onset:.0}ms");
+    let (failures, _) = play_all(style, &tag, Modifier::None, |_, run| run.breaks == 0);
+    println!("{tag}: {} charts with a broken hold (log only)", failures.len());
+}
+
+// Independent tests let the sweeps runner play all three setlists in parallel.
 #[test]
-fn hold_onset_sweep_log_only() {
-    for onset in [250.0, 300.0] {
-        let style = BotStyle { hold_onset_ms: onset, ..BotStyle::human(0x5eed) };
-        let tag = format!("onset {onset:.0}ms");
-        let (failures, _) = play_all(style, &tag, Modifier::None, |_, run| run.breaks == 0);
-        println!("{tag}: {} charts with a broken hold (log only)", failures.len());
-    }
+fn hold_onset_sweep_log_only_250ms() {
+    hold_onset_sweep(250.0);
+}
+
+#[test]
+fn hold_onset_sweep_log_only_300ms() {
+    hold_onset_sweep(300.0);
 }
