@@ -2195,9 +2195,14 @@ fn tether(scene: &mut Scene, p: [f32; 3], q: [f32; 3], size: f32, beat: f64, lev
 pub fn tracer_scene(scene: &mut Scene, head: [f32; 3], from: [f32; 3], to: [f32; 3], age: f32, c: [f32; 3]) {
     let d = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
     let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
-    let mid = [from[0] + d[0] * 0.5, from[1] + d[1] * 0.5, from[2] + d[2] * 0.5];
     let w = 0.012 * (1.0 - age).max(0.1);
-    scene.push(MeshId::Cube, mid, [w, w, len], math::quat_look(d), [c[0], c[1], c[2], 1.0]);
+    // In tone steps: dim at the hand, full at the target (`tracer_tone`).
+    let rot = math::quat_look(d);
+    for k in 0..crate::tracer_tone::BLOCKS {
+        let (at, l) = crate::tracer_tone::block(from, to, k);
+        let s = crate::tracer_tone::shade(k, age);
+        scene.push(MeshId::Cube, at, [w, w, l], rot, [c[0] * s, c[1] * s, c[2] * s, 1.0]);
+    }
     // From the muzzle, not the hand behind it.
     let k = (TRACER_MUZZLE_M / len.max(TRACER_MUZZLE_M)).min(1.0);
     let muzzle = [from[0] + d[0] * k, from[1] + d[1] * k, from[2] + d[2] * k];
