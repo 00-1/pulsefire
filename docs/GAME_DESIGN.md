@@ -502,6 +502,7 @@ All feedback is launched from the shot or judgement event in the same tick. SFX 
 * Glow comes from additive camera-facing halo quads, not bloom. As built: targets (growing with the core), tracers, hit flashes, muzzle flashes and scenery; depth-tested, no depth write. Mines have none.
 * The sky is a gradient in the song's palette (horizon haze, a halo behind the beat sun, a dim mirror image below the horizon) with about 110 stars, shaded only where nothing covers it. The backdrop pulse brightens the halo.
 * Every song has its own skyline (`quest/src/scenery.rs`), at least 10 m away and flashing with the kick: First Light monoliths, Glasswork crystals, Ember Relay pylons and embers, Static Bloom flowers, Lantern Drift hills and lanterns, Copper Circuit coils, Undertow ribs, Parallax Engine slabs, Moth Parade street lamps and moths, Salt Radio masts, Second Wind turbines that turn with the beat, Night Courier a lit city, Tin Carousel merry-go-rounds. The MIDNIGHT arena keeps plain monoliths and a near-black sky. Reduce motion holds scenery still and removes flashes.
+* The guns are built from 11.5 mm voxels in three tones of one metal (`GUN` in `quest/src/game.rs` is their side view). The barrel glows in the hand colour; a hit lights all of it and the light runs out at the muzzle.
 * Bright values are reserved for imminent targets (inside 0.5 s of their note), tracers and hit bursts.
 * Text is at least 1.2° of x-height, with no thin lines under 2 px at Quest resolution. Hand colours are always paired with a shape cue.
 

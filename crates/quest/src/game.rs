@@ -48,10 +48,10 @@ pub struct Scene {
     pub lists: [Vec<Instance>; MESH_COUNT],
 }
 
-/// Instances reserved per mesh list up front (64 KiB each): a list that
+/// Instances reserved per mesh list up front (128 KiB each): a list that
 /// first reaches a new high-water mark mid-song (particle bursts, a dense
 /// passage) would otherwise reallocate on the frame thread.
-pub const SCENE_RESERVE: usize = 1024;
+pub const SCENE_RESERVE: usize = 2048;
 
 impl Default for Scene {
     fn default() -> Scene {
@@ -1957,6 +1957,28 @@ fn barrel_tip(hp: &HandPose) -> [f32; 3] {
     [hp.pos[0] + o[0], hp.pos[1] + o[1], hp.pos[2] + o[2]]
 }
 
+/// The gun's voxels: side view, muzzle on the left. `c` the glowing barrel,
+/// `d` dark metal, `w` body three voxels wide, `s` the same with a strip in
+/// the hand colour on both sides.
+const GUN: [&[u8; 20]; 11] = [
+    b"            d     d ",
+    b"  dddddddddwwwwwwww ",
+    b"ccccccccccccwwwwwwww",
+    b" ddddddddddwssssssww",
+    b"   d   d  wwwwwwwww ",
+    b"            d  www  ",
+    b"            d  www  ",
+    b"            dddwww  ",
+    b"               wwww ",
+    b"                www ",
+    b"                www ",
+];
+/// Voxel edge, metres: the barrel's front face is [`barrel_tip`].
+const GUN_VOXEL: f32 = 0.0115;
+/// The row on the aim line, and the barrel's length in voxels.
+const GUN_AXIS: usize = 2;
+const GUN_BARREL: usize = 12;
+
 /// `recoil` slides the barrel back along the aim (metres) after a shot.
 /// `sight` is the laser sight's opacity (0 draws none).
 fn blaster(scene: &mut Scene, hp: &HandPose, c: [f32; 3], flash: f32, recoil: f32, sight: f32) {
@@ -1964,21 +1986,39 @@ fn blaster(scene: &mut Scene, hp: &HandPose, c: [f32; 3], flash: f32, recoil: f3
         let o = math::quat_rotate(hp.rot, local);
         [hp.pos[0] + o[0], hp.pos[1] + o[1], hp.pos[2] + o[2]]
     };
-    let mut part = |p: [f32; 3], size: [f32; 3], rot: Quat, c: [f32; 3], e: f32| scene.push(MeshId::Cube, at(p), size, rot, [c[0], c[1], c[2], e]);
-    let (body, dark) = ([0.2, 0.22, 0.28], [0.09, 0.10, 0.14]);
-    // Receiver, raked grip and guard.
-    part([0.0, -0.015, 0.03], [0.035, 0.05, 0.14], hp.rot, body, 0.05);
-    let rake = math::quat_mul(hp.rot, math::quat_axis_angle([1.0, 0.0, 0.0], -0.35));
-    part([0.0, -0.075, 0.075], [0.028, 0.09, 0.036], rake, dark, 0.05);
-    part([0.0, -0.052, 0.015], [0.008, 0.006, 0.07], hp.rot, dark, 0.05);
-    // Sliding barrel between two fixed rails.
-    part([0.0, 0.0, -0.07 + recoil], [0.018, 0.018, 0.12], hp.rot, c, 0.5 + 0.5 * flash);
-    part([0.0, 0.012, -0.065], [0.006, 0.012, 0.11], hp.rot, dark, 0.05);
-    part([0.0, -0.017, -0.065], [0.022, 0.012, 0.11], hp.rot, dark, 0.05);
-    part([0.0, 0.018, 0.035], [0.016, 0.02, 0.09], hp.rot, dark, 0.05);
-    // Side strips in the hand colour flash with a hit.
-    for x in [-0.0185, 0.0185] {
-        part([x, -0.008, 0.03], [0.002, 0.007, 0.11], hp.rot, c, 0.35 + 0.65 * flash);
+    let wide = |row: usize, col: usize| GUN.get(row).is_some_and(|r| matches!(r[col], b'w' | b's'));
+    for (row, cells) in GUN.iter().enumerate() {
+        for (col, &cell) in cells.iter().enumerate().filter(|(_, v)| **v != b' ') {
+            let y = (GUN_AXIS as f32 - row as f32) * GUN_VOXEL;
+            let z = -0.13 + (col as f32 + 0.5) * GUN_VOXEL;
+            let mut voxel = |x: i32, z: f32, c: [f32; 3], e: f32| {
+                scene.push(MeshId::Cube, at([x as f32 * GUN_VOXEL, y, z]), [GUN_VOXEL; 3], hp.rot, [c[0], c[1], c[2], e]);
+            };
+            // Three tones of one metal, fixed per voxel.
+            let metal = |base: [f32; 3], x: i32| scale3(base, 0.75 + 0.25 * (hash01((row * 60 + col * 3) as u32 + (x + 1) as u32) * 3.0).floor());
+            match cell {
+                b'c' => {
+                    // A hit lights the whole barrel; the light runs out at the muzzle.
+                    let lit = flash * GUN_BARREL as f32 > col as f32;
+                    voxel(0, z + recoil, c, if lit { 1.0 } else { 0.45 + 0.15 * (col % 2) as f32 });
+                }
+                b'd' => voxel(0, z, metal([0.09, 0.10, 0.14], 0), 0.05),
+                _ => {
+                    for x in [-1, 1] {
+                        if cell == b's' {
+                            voxel(x, z, c, 0.35 + 0.65 * flash);
+                        } else {
+                            voxel(x, z, metal([0.2, 0.22, 0.28], x), 0.05);
+                        }
+                    }
+                    // The middle one, unless its neighbours hide it.
+                    let hidden = row > 0 && wide(row - 1, col) && wide(row + 1, col) && col > 0 && wide(row, col - 1) && col + 1 < cells.len() && wide(row, col + 1);
+                    if !hidden {
+                        voxel(0, z, metal([0.2, 0.22, 0.28], 0), 0.05);
+                    }
+                }
+            }
+        }
     }
     // Faint laser sight; length keeps it out of the face at close range.
     if sight > 0.0 {
@@ -3109,6 +3149,21 @@ mod tests {
         // A tap on the head (released next frame) also breaks it.
         let (p, _) = run_hold(48_000 + 533);
         assert_eq!(p.score.holds_broken, 1);
+    }
+
+    #[test]
+    fn the_gun_ends_at_its_muzzle_and_stays_small() {
+        let hand = HandPose { pos: [0.0; 3], rot: QUAT_ID, valid: true };
+        let mut sc = Scene::default();
+        blaster(&mut sc, &hand, LEFT_COLOUR, 0.0, 0.0, 0.0);
+        let cubes = &sc.lists[MeshId::Cube as usize];
+        assert!((120..200).contains(&cubes.len()), "{} voxels", cubes.len());
+        let front = cubes.iter().map(|c| c.pos[2] - c.scale[2] * 0.5).fold(f32::MAX, f32::min);
+        assert!((front - barrel_tip(&hand)[2]).abs() < 1e-4, "{front}");
+        let barrel: Vec<_> = cubes.iter().filter(|c| c.pos[0] == 0.0 && c.color[..3] == LEFT_COLOUR).collect();
+        assert_eq!(barrel.len(), GUN_BARREL);
+        assert!(barrel.iter().all(|c| c.pos[1] == 0.0), "on the aim line");
+        assert!(cubes.iter().all(|c| c.pos[1] < 0.03), "nothing up in the line of sight");
     }
 
     #[test]
