@@ -232,6 +232,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Codex Cloud `charts`: "Space downbeat twins across songs and fit them to nearby taps" did not land (git am --3way onto the newest origin/main failed). Patch kept on the Z240: codex-cloud/failed/1219-0853-charts.patch. Redo it on current main if still wanted.
 
 ## In progress
+- Claude worker 3 (lw3) 16:05 UTC: pause buttons (12:28 review §3) and stale bests (§4), then the red Salt Radio shatter test. Files: crates/quest/src/{lifecycle.rs,input_poll.rs,xr_app.rs (button reads),app.rs (menu_frame, replay checks),app/replay_load.rs}
 - Claude worker 2 (lw2) 16:05 UTC: (1) mend the red `an_enemy_breaks_into_its_own_colours` test on main; (2) three icon-plus-number missions per chart (P5 / M-RETURN C1), files: crates/game/src/{missions.rs,progress.rs,profile.rs,menu.rs,icon.rs,menu/results_*.rs,menu/rewards.rs}, crates/quest/src/app.rs (result hook)
 - OWNER PRIORITY ENEMIES PASS, biome follow-ups
   - Astra 3 12:31 UTC: Salt Radio’s snow creatures and armoured radio boss with beat-driven motion, files: crates/quest/src/{enemies/salt.rs,enemies.rs (Salt Radio hooks),bin/screenshot.rs (Salt Radio enemy views)}, docs/LOOK.md (Salt Radio)
