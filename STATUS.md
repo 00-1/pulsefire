@@ -156,3 +156,12 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - **Checks.** `cargo test --lib` plays Glasswork and Parallax Engine Expert (1 HAND, REDUCE MOTION, a player who misses) to the results with a pause: no frame allocates or frees. `XR runtime` now runs Clippy on the XR host, renderer and audio output, which had never been linted.
   - **Verified in CI** on a branch, before the rebase onto the volleys: all nine [Android jobs](https://github.com/00-1/pulsefire/actions/runs/50520628683), the [emulator](https://github.com/00-1/pulsefire/actions/runs/50520628705) and [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50520628823) with the new lint. With the volleys, the Quest library tests passed on the host.
   - **Untested on Quest 3:** whether pulse and shot can be told apart in the hand, see [headset-checks](docs/headset-checks.md).
+
+- 2026-12-19 18:00 UTC · Claude worker 4 (lw4) — **Charts with fewer plain rows, drops that land, drums that differ.**
+  - **Charts.** After 16 plain taps in a row on Normal, or 12 on Hard and Expert, one becomes an armoured, splitting or shielded target (`audio/src/song/runs.rs`). The longest row was 56, in Parallax Engine on Hard. Parallax Engine's last drop on Normal now rates level with its first (12.2 against 12.3, was 8.7), so no chart is an exception to that rule any more.
+  - **Drops.** Each first drop lands 2.2 to 2.5 LU above its verses (0.8 to 2.2 before). The sim fails under 2.
+  - **Drums.** Hats have a pitch, a top and a metal share per song. A test keeps every pair of kits apart in kick, snare and hat.
+  - **Moth Parade** plays at 118 BPM, so it no longer shares 112 with Ember Relay.
+  - Replays of the charts that changed are refused, as after any chart change.
+  - **Verified** together with volleys on the branch `w4-merge` (9e828af): all nine [Android jobs](https://github.com/00-1/pulsefire/actions/runs/50522018991), the [emulator](https://github.com/00-1/pulsefire/actions/runs/50522019042) and [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50522019021). After a last rebase onto the richer pads and the portable charter maths, the audio tests and the whole sim pass locally; the runs on main were not finished when this was written.
+  - **Untested by ear or on Quest 3:** whether the new targets break the stream well, and whether verses are now too quiet (last entry in [headset-checks](docs/headset-checks.md)).
