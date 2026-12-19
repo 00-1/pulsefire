@@ -1,10 +1,6 @@
-# Owner headset pass: one sitting
+# Headset reference
 
-Nothing in Pulsefire has run on a Quest yet. See [headset checks](headset-checks.md) for the individual questions. This page puts them in one ordered session, so a single sideload covers all of them. The order follows what each check decides: first the things that block release or responsiveness, then feel, then polish.
-
-The blocks are independent. If time runs out, stop after any block and send what you have. Block A on its own is already the most useful report.
-
-Written 2026-12-18 18:00 against main at 8ed8c33. Each block names the TASKS.md lines it closes, so those lines can be ticked off or updated from your notes.
+Start with the [first session](OWNER_HEADSET_PASS.md). Use these steps separately as time allows. Keep the IDs for [open questions](headset-checks.md) and log reports.
 
 ## 0. Setup (5 min)
 
@@ -19,12 +15,12 @@ Written 2026-12-18 18:00 against main at 8ed8c33. Each block names the TASKS.md 
    Note whether the library tile shows the icon (a white gem in a cyan/amber ring), and whether the same picture shows on black while the app loads.
 2. Start one log capture for the whole session and leave it running:
    ```
-   adb logcat -c && adb logcat -s pulsefire > pf-session.log
+   adb logcat -T 1 -s pulsefire > pf-session.log
    ```
    Everything below that says "logcat" means this file. Send the whole file at the end; it is small. `tools/headset_log.py pf-session.log` (any Python 3, no packages) summarises it: one row per song you played, with refresh, GPU and latency, then every logcat check below as PASS, FAIL, LOOK or NOT SEEN. The lines that matter are `perf ...` (once a second, always on), `audio state ...` (every few seconds), `recentred`, `session state`, `audio route`, `fatal:`.
 3. Note which audio outputs you have: built-in speakers, USB-C headphones, Bluetooth headphones. Block B uses each one you have.
 
-## A. First launch and responsiveness (15 min). Most important.
+## A. First launch and responsiveness
 
 Decides: whether 120 Hz becomes the default, whether the frame thread or the audio clock needs work, and whether the hit-sound timing jitter fix is worth doing.
 
@@ -37,7 +33,7 @@ Decides: whether 120 Hz becomes the default, whether the frame thread or the aud
    - Is the stage pacing right, and do the 75% / 60% pass rules feel fair?
    - Wrong-hand demo: is the ghost shot 0.45 s before the hit readable, or too late to notice?
    - Is the hold bead clear against its tube?
-4. **SETTINGS > PERFORMANCE HUD ON.** Play one Normal song at the default 90 Hz. Then set REFRESH 120 and play the same song again.
+4. **SETTINGS > COMFORT > PERFORMANCE HUD ON.** Play one Normal song at the default 90 Hz. Then set REFRESH 120 and play the same song again.
    - Include `requesting display refresh`, `display refresh rate now` and any later `display refresh changed` lines. Use the latest reported rate for each song. The HUD Hz predicts app cadence and can differ from the display rate.
    - Send both songs' `perf` lines (frame/cpu/gpu p50/p99, missed, edge->display, `edge->sync`, `cb p99/max/over`).
    - Did 120 feel smoother or more responsive? Did anything stutter?
@@ -188,7 +184,7 @@ Closes: menus pass, settings tabs, carousel, results/song select pass, AUTO, cha
 17. **1 HAND** (song select, MOD chip). Set DOMINANT HAND, choose 1 HAND and put the other controller down. Play Normal, then Hard. Is every target comfortably reachable, and is it still fun, or too sparse or too fast? Does a song play through with the second controller asleep?
 18. **REWARDS** (title, right). Is it clear without words what each locked row asks for? Point at locked rows: does the target beside the panel show the shell and tracer well, and is the arena change on pointing pleasant or startling? Put on another tracer, shell and arena, play a song, and check that they changed. Are the rows (0.33 x 0.07 m) easy to point at? Title > RECORDS should show the time played beside the clock.
 19. **ENDLESS** (title > TOUR > `<`, the last page). Drops of your unlocked songs back to back on one life bar, harder every three. Start on Normal and play until it ends. Does each change of song feel like a clean cut on the beat or a jolt (arena and music change at once)? Is the count-in long enough to find the first target? Are three drops per step right? Any hitch at a change? Turn 30 degrees and long-press Meta in mid-drop: the next drop should face you, with the score kept. Send the `perf` lines around `endless drop cleared`.
-20. **PLAYERS** (title, bottom right). Pick the second card: the game should start as if new, with its own CALIBRATE and TUTORIAL. Clear a chart as both players: song select shows a crown with the score to beat at the top left. Quit the app and open it again: the last player is still chosen, and the first player's progress is intact. Are a number and a colour enough to tell players apart? Does the arena face whoever has just put the headset on? Then play a chart whose crown the other player holds: the points beside the score race their run, underlined in their colour. Last, hold the bin under the second card until it fills: that slot is empty again and the first is untouched. Is 1.5 s long enough not to happen by accident?
+20. **PLAYERS** (title, bottom right). Pick an unused card for this disposable player: the game should start as if new, with its own CALIBRATE and TUTORIAL. Clear a chart as both players: song select shows a crown with the score to beat at the top left. Quit the app and open it again: the last player is still chosen, and the first player's progress is intact. Are a number and a colour enough to tell players apart? Does the arena face whoever has just put the headset on? Then play a chart whose crown the other player holds: the points beside the score race their run, underlined in their colour. Last, hold the bin under that disposable card until it fills: that slot is empty again and the first is untouched. Is 1.5 s long enough not to happen by accident?
 21. **SETTINGS.** Step through the four tabs. Does each icon fit its row, and can you see the thin strip under each value (level, choice or colours)? Name any icon that misleads.
 22. **Next step on the results.** Fail a Hard song on purpose: a NORMAL button should start the same song at once. Earn an A at full speed with No-Fail off. If the next difficulty is unlocked and uncleared, expect its button unless you unlocked a new song. After a run that opens a song, NEW goes to its card. Is it the step you would have wanted, and are the word-less RETRY and REPLAY icons clear when all five buttons show?
 
