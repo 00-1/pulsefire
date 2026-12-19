@@ -58,7 +58,7 @@ A thin **progress line** under the life bar fills until the last note. Tutorial,
 
 ### Obstacles
 
-Walls and beams ride in with the land and reach the player on a beat (`core/src/obstacle.rs`, drawn in `quest/src/obstacles.rs`). They are not notes: each run works them out from its chart and arena, so charts and their hashes stay as they are and a replay meets the same ones. An authored chart may place its own with `obstacle` lines (§5); they replace the worked-out ones and keep the same rules: two bars in, never in the last bar, the difficulty's spacing (twice it at LOW, which keeps about every second one), not on a twin or a hold's end, never hiding a target. Seated players get a wall that fits in place of a beam.
+Walls and beams ride in with the land and reach the player on a beat (`core/src/obstacle.rs`, drawn in `quest/src/obstacles.rs`). They are not notes: each run works them out from its chart and arena, so charts and their hashes stay as they are and a replay meets the same ones. An authored chart may place its own with `obstacle` lines (§5); they replace the worked-out ones and keep the same rules: two bars in, never in the last bar, the difficulty's spacing (twice it at LOW, which keeps about every second one), not on a twin or a hold's end, never hiding a target. Seated players get a wall that fits in place of a beam. The game refuses a file if any line would be left out at FULL, standing or seated, with two hands or with 1 HAND on either side (`game/src/authored.rs`).
 
 | Kind | Look | To pass |
 | --- | --- | --- |
