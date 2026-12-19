@@ -523,7 +523,7 @@ unsafe fn run(out: &Path) {
     // first six), so that a check of one change is quick.
     let want: Vec<String> = std::env::args().skip(2).collect();
     type Set = fn(&mut Camera, &Path);
-    let sets: [(&str, Set); 12] = [
+    let sets: [(&str, Set); 13] = [
         ("arena", arena_gallery),
         ("enemy", enemy_gallery),
         ("mine", mine_gallery),
@@ -536,6 +536,7 @@ unsafe fn run(out: &Path) {
         ("dither", dither::probe),
         ("app", app_screens),
         ("lesson", lesson_demos),
+        ("aftermath", aftermath_gallery),
     ];
     assert!(want.iter().all(|w| w == "arenas" || sets.iter().any(|s| s.0 == w)), "unknown set in {want:?}");
     for (i, (name, set)) in sets.into_iter().enumerate() {
@@ -1106,6 +1107,37 @@ fn railway_aim_points(play: &Play, frame: i64, rgba: &[u8]) {
         }
     }
     assert_eq!(guards, 2);
+}
+
+/// What is left of a hold let go right after its head, and a mine nobody
+/// shot, as `aftermath-<what>-<ms after>.png` with the next target in view.
+fn aftermath_gallery(cam: &mut Camera, out: &Path) {
+    const CHART: &str = "pulsefire-chart 1\nsong t\nseed 0x1\ndifficulty hard\nppq 480\ntempo 0 120.0\n\
+        hold 960 1 R b2 dur=1920 path=b2>f3\ntap 1440 2 L e2\nmine 1920 3 - c3\ntap 2400 4 L d2\n";
+    let chart = pulsefire_core::Chart::parse(CHART).expect("gallery chart");
+    let ms = |n: i64| n * i64::from(RATE) / 1000;
+    for (what, after) in [("hold", 60), ("hold", 180), ("mine", 50), ("mine", 140)] {
+        let mut play = Play::new(&chart, RATE, HEAD);
+        play.view = pulsefire::app::view_of(&Profile::default(), "glasswork");
+        let start = play.judge.targets()[0].frame;
+        let mine = play.judge.targets().iter().find(|t| t.kind == NoteKind::Mine).expect("a mine").frame;
+        let pose = aim(&play, 0, start, Hand::Right);
+        let mut cues = Vec::new();
+        play.shoot(start, Hand::Right, pose, start as f64 / f64::from(RATE), &mut cues);
+        // Let go one poll later; a mine passes when its window closes.
+        let from = if what == "hold" { start + ms(10) } else { mine + play.judge.windows.good + play.judge.windows.late_grace };
+        let end = from + ms(after);
+        let mut frame = start;
+        while frame < end {
+            frame = (frame + ms(10)).min(end);
+            play.hold_input(frame, frame, [false; 2], &[pose; 2], [None; 2]);
+            play.update(frame, frame as f64 / f64::from(RATE), &mut cues);
+        }
+        let mut scene = Scene::default();
+        let t = end as f64 / f64::from(RATE);
+        play.build_scene_with(end, t, chart.tempo.beat_at_seconds(t), None, true, &hands_for(&play, end), &mut scene);
+        cam.capture(&scene, &out.join(format!("aftermath-{what}-{after}.png")));
+    }
 }
 
 /// A mine about to land, in the two purple arenas (nearest its rim's colour),

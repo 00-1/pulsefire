@@ -330,7 +330,8 @@ fn put(f: &mut Faces, theme: usize, piece: usize, n: usize, bit: Bit, [x, y, z]:
         Bit::Cluster => {
             // Each prism a little shorter, leaning out from the first.
             let h = 0.6 + 0.35 * r(3);
-            let tip = if f.drop || r(4) < 0.2 { Mat::Glow } else { Mat::Pale };
+            // As few lit in a drop as in a verse: many would crowd the score.
+            let tip = if r(4) < 0.2 { Mat::Glow } else { Mat::Pale };
             f.block([x, y + h / 2.0, z], [0.2, h, 0.2], Mat::Leaf);
             f.block([x, y + h + 0.06, z], [0.12, 0.12, 0.12], tip);
             for (k, (dx, dz)) in [(0.2f32, 0.08f32), (-0.16, -0.14)].into_iter().enumerate() {
@@ -348,7 +349,7 @@ fn put(f: &mut Faces, theme: usize, piece: usize, n: usize, bit: Bit, [x, y, z]:
             for s in [-1.0f32, 1.0] {
                 f.block([x + 0.16 * s, y + 0.18, z], [0.24, 0.36, 0.48], Mat::Dark);
             }
-            f.block([x, y + 0.14, z], [0.08, 0.28, 0.3], if f.drop || r(3) < 0.5 { Mat::Glow } else { Mat::Leaf });
+            f.block([x, y + 0.14, z], [0.08, 0.28, 0.3], if r(3) < 0.5 { Mat::Glow } else { Mat::Leaf });
         }
         Bit::Mound => unreachable!(),
     }

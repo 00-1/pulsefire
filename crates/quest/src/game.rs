@@ -415,8 +415,8 @@ enum FxKind {
     Gain(popups::Gain),
     /// Expanding flat ring (Perfect flash, mine shockwave).
     Shock { radius: f32, secs: f32 },
-    /// A mine left alone: a dim ring that closes.
-    Glint { radius: f32 },
+    /// A mine left alone: its X folds up where it stood.
+    Fold { size: f32 },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -432,7 +432,7 @@ fn fx_secs(k: FxKind) -> f64 {
         FxKind::Ghost { .. } => GHOST_SECS,
         FxKind::Mark(_) | FxKind::Gain(_) => MARK_SECS,
         FxKind::Shock { secs, .. } => secs as f64,
-        FxKind::Glint { .. } => f64::from(aftermath::GLINT_SECS),
+        FxKind::Fold { .. } => f64::from(aftermath::FOLD_SECS),
     }
 }
 
@@ -1415,8 +1415,8 @@ impl Play {
                 self.push_fx(Fx { kind: FxKind::Shock { radius, secs }, pos: twin.unwrap_or(p), t0: t, colour });
             }
             Judgement::MinePassed => {
-                let radius = self.judge.radius;
-                self.push_fx(Fx { kind: FxKind::Glint { radius }, pos: p, t0: t, colour: aftermath::GLINT });
+                let size = self.judge.radius * 0.85;
+                self.push_fx(Fx { kind: FxKind::Fold { size }, pos: p, t0: t, colour: scale3(MINE_RIM, self.view.brightness) });
             }
             Judgement::MineHit if self.view.reduce_motion => {
                 // Preserve a local penalty cue without shards or a shockwave.
@@ -1944,7 +1944,7 @@ impl Play {
             }
             let c = f.colour;
             match f.kind {
-                FxKind::Ghost { .. } | FxKind::Shock { .. } | FxKind::Glint { .. } if calm => {}
+                FxKind::Ghost { .. } | FxKind::Shock { .. } | FxKind::Fold { .. } if calm => {}
                 FxKind::Ghost { size } => {
                     debris::crumble(scene, f.pos, size, c, k);
                 }
@@ -1955,10 +1955,7 @@ impl Play {
                     // Flash inside the ring, gone well before it.
                     glow(scene, head, f.pos, radius, c, dim * dim * dim, false);
                 }
-                FxKind::Glint { radius } => {
-                    let r = radius * aftermath::glint_scale(k);
-                    scene.push(MeshId::Shock, f.pos, [r, r, 1.0], self.face_head(f.pos), [c[0], c[1], c[2], 1.0 - k * k]);
-                }
+                FxKind::Fold { size } => aftermath::fold_scene(scene, f.pos, self.face_head(f.pos), size, c, k),
                 FxKind::Mark(_) | FxKind::Gain(_) => {} // Prepared together before the target loop.
             }
         }
