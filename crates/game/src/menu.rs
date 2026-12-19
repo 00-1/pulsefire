@@ -4506,6 +4506,59 @@ mod tests {
     }
 
     #[test]
+    fn twenty_endless_drops_open_the_crown_after_the_diamond() {
+        use crate::profile::{SHELL_ENDLESS, SHELL_ENDLESS_RUNS};
+        use pulsefire_core::score::ScoreState;
+        let (crown, crown_drops) = SHELL_ENDLESS_RUNS[1];
+        assert_eq!((SHELLS[crown].0, crown_drops), ("CROWN", 20));
+        let mut d = tour_driver();
+        d.fe.songs = crate::catalogue::songs();
+        d.click(Act::Back);
+        d.click(Act::Tour);
+        d.click(Act::PrevTour);
+        let mut score = ScoreState::new(Difficulty::Normal, false);
+        let mut run = |d: &mut Driver, drops: u32| {
+            d.click(Act::StartTour);
+            for n in 1..=drops {
+                score.score = u64::from(n) * 100;
+                d.fe.endless_cleared(&score, &mut d.cmds);
+            }
+            d.fe.endless_failed(&score, &mut d.cmds);
+            d.frame(MenuInput::default());
+        };
+        let news = |d: &Driver| d.fe.layout().labels.iter().filter(|l| l.text.starts_with("+ SHELL")).map(|l| l.text.clone()).collect::<Vec<_>>();
+        let open = |d: &Driver| (progress::shell_unlocked(&d.fe.profile, SHELL_ENDLESS), progress::shell_unlocked(&d.fe.profile, crown));
+        // One run straight past both: the deepest is named, both are open.
+        run(&mut d, crown_drops + 1);
+        assert_eq!((open(&d), news(&d)), ((true, true), vec!["+ SHELL CROWN".to_string()]));
+        assert_no_collisions(d.fe.layout(), "endless with a new crown");
+        run(&mut d, crown_drops);
+        assert!(news(&d).is_empty(), "told once");
+        // From DIAMOND alone, a run that falls one short opens nothing new.
+        let mut d = tour_driver();
+        d.fe.songs = crate::catalogue::songs();
+        d.click(Act::Back);
+        d.click(Act::Tour);
+        d.click(Act::PrevTour);
+        run(&mut d, 12);
+        assert_eq!((open(&d), news(&d)), ((true, false), vec!["+ SHELL DIAMOND".to_string()]));
+        run(&mut d, crown_drops - 1);
+        assert_eq!((open(&d), news(&d)), ((true, false), vec![]));
+        // REWARDS asks for the drops while it is locked.
+        d.click(Act::Back);
+        d.click(Act::Records);
+        d.click(Act::Rewards);
+        assert_eq!(d.fe.screen(), Screen::Rewards);
+        let row = d.fe.layout().buttons.iter().find(|b| b.act == Act::Equip(Key::Shell, crown as u8)).map(|b| (b.text.clone(), b.enabled));
+        assert_eq!(row, Some(("CROWN".to_string(), false)));
+        assert!(d.fe.layout().labels.iter().any(|l| l.text == crown_drops.to_string()));
+        // Saved and read back, the longest run still holds it.
+        d.fe.profile.record_tour(crate::profile::TourBest { songs: crate::profile::ENDLESS_KEY.into(), difficulty: Difficulty::Hard, cleared: crown_drops, score: 1, assist: false });
+        let back = Profile::parse(&d.fe.profile.to_text()).unwrap();
+        assert!(progress::shell_unlocked(&back, crown));
+    }
+
+    #[test]
     fn a_tour_for_one_hand_stays_so_and_keeps_its_own_best() {
         let mut d = tour_driver();
         let play = |d: &mut Driver, score: u64| {
@@ -4743,7 +4796,7 @@ mod tests {
         // Below thirty it stays locked and asks for the days in a row.
         d.fe.profile.daily.as_mut().unwrap().best = 29;
         let row = &d.fe.reward_rows(Key::TracerColour)[long.0];
-        assert_eq!((row.0, row.2, row.3.0, row.3 .1.as_str()), ("LIME", false, Some(Icon::Daily), "X30"));
+        assert_eq!((row.0, row.2, row.3.0, row.3 .1.as_str()), ("LIME", false, Some(Icon::Daily), "30"));
         assert!(progress::tracer_unlocked(&d.fe.profile, TRACER_STREAK));
     }
 
@@ -4792,7 +4845,7 @@ mod tests {
             d.fe.profile.add_missions(&format!("m{i}"), Difficulty::Easy, 1);
         }
         d.fe.profile.record_tour(crate::profile::TourBest { songs: "a".into(), difficulty: Difficulty::Easy, cleared: 1, score: 1, assist: false });
-        d.fe.profile.record_tour(crate::profile::TourBest { songs: crate::profile::ENDLESS_KEY.into(), difficulty: Difficulty::Easy, cleared: 10, score: 1, assist: false });
+        d.fe.profile.record_tour(crate::profile::TourBest { songs: crate::profile::ENDLESS_KEY.into(), difficulty: Difficulty::Easy, cleared: 20, score: 1, assist: false });
         d.fe.set_day(20_000);
         d.fe.profile.daily.as_mut().unwrap().best = 999;
         d.click(Act::Rewards);

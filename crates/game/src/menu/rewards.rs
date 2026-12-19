@@ -3,7 +3,7 @@
 //! what they ask for.
 
 use super::*;
-use crate::profile::{ARENA_MISSIONS, ARENA_PURE, SHELL_ENDLESS, SHELL_ENDLESS_DROPS, SHELL_MISSIONS, TRACER_MEDAL, TRACER_MEDAL_COUNT, TRACER_STREAKS};
+use crate::profile::{ARENA_MISSIONS, ARENA_PURE, SHELL_ENDLESS_RUNS, SHELL_MISSIONS, TRACER_MEDAL, TRACER_MEDAL_COUNT, TRACER_STREAKS};
 
 const W: f32 = 2.16;
 /// Per column: its setting, name, left edge and the width of its buttons,
@@ -49,7 +49,7 @@ impl FrontEnd {
                 .map(|(i, &(name, colour, n))| {
                     let streak = TRACER_STREAKS.iter().find(|s| s.0 == i);
                     let need = match (i, streak) {
-                        (_, Some(&(_, days))) => (Some(Icon::Daily), format!("X{days}")),
+                        (_, Some(&(_, days))) => (Some(Icon::Daily), days.to_string()),
                         (TRACER_MEDAL, _) => (Some(Icon::Medal), TRACER_MEDAL_COUNT.to_string()),
                         (TRACER_TOUR, _) => (Some(Icon::Tour), String::new()),
                         _ => stars(n),
@@ -61,10 +61,11 @@ impl FrontEnd {
                 .iter()
                 .enumerate()
                 .map(|(i, &(name, n))| {
-                    let need = match SHELL_MISSIONS.iter().find(|s| s.0 == i) {
-                        Some((_, n)) => (Some(Icon::Spark), n.to_string()),
-                        None if i == SHELL_ENDLESS => (Some(Icon::Endless), SHELL_ENDLESS_DROPS.to_string()),
-                        None => stars(n),
+                    let endless = SHELL_ENDLESS_RUNS.iter().find(|s| s.0 == i);
+                    let need = match (SHELL_MISSIONS.iter().find(|s| s.0 == i), endless) {
+                        (Some((_, n)), _) => (Some(Icon::Spark), n.to_string()),
+                        (_, Some((_, drops))) => (Some(Icon::Endless), drops.to_string()),
+                        _ => stars(n),
                     };
                     (name, None, progress::shell_unlocked(p, i), need)
                 })

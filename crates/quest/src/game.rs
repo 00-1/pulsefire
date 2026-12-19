@@ -2526,6 +2526,9 @@ fn lying_ring(scene: &mut Scene, p: [f32; 3], size: f32, yaw: f32, tilt: f32, c:
     scene.push(MeshId::Ring, p, [size * 1.45; 3], math::quat_mul(turn, lie), c);
 }
 
+/// Points on the CROWN shell.
+const CROWN_POINTS: usize = 5;
+
 /// An enemy wearing shell style `shell` (`profile::SHELLS`).
 pub fn shell_scene(scene: &mut Scene, shell: u8, species: Species, st: &Stance, to_hit: f32) {
     enemies::draw_timed(scene, species, st, Some(to_hit));
@@ -2570,6 +2573,16 @@ pub fn shell_scene(scene: &mut Scene, shell: u8, species: Species, st: &Stance, 
             for (k, way) in [1.0f32, -1.0].into_iter().enumerate() {
                 let yaw = way * t * std::f32::consts::PI * 0.25 + id + k as f32 * std::f32::consts::FRAC_PI_2;
                 lying_ring(scene, p, size, yaw, ATOM_TILT, c);
+            }
+        }
+        // CROWN: five short spikes standing in a ring over its head, the
+        // ring turning slowly.
+        7 => {
+            let spin = t * std::f32::consts::PI * 0.125 + id;
+            for k in 0..CROWN_POINTS {
+                let (sin, cos) = (spin + k as f32 * std::f32::consts::TAU / CROWN_POINTS as f32).sin_cos();
+                let at = [p[0] + 0.5 * size * cos, p[1] + 1.3 * size, p[2] + 0.5 * size * sin];
+                scene.push(MeshId::Spike, at, [size * 0.13, size * 0.3, size * 0.13], QUAT_ID, c);
             }
         }
         _ => {}
@@ -3795,7 +3808,7 @@ mod tests {
         let diamond = draw(&p);
         assert_eq!(total(&diamond, MeshId::Spike), total(&plain, MeshId::Spike) + enemies, "DIAMOND: a crystal");
         assert!([&halo, &prism, &diamond].iter().all(|s| here(s) == 1), "the enemy stays");
-        for (shell, mesh, n) in [(4, MeshId::Cube, 2), (5, MeshId::Cube, 3), (6, MeshId::Ring, 2)] {
+        for (shell, mesh, n) in [(4, MeshId::Cube, 2), (5, MeshId::Cube, 3), (6, MeshId::Ring, 2), (7, MeshId::Spike, CROWN_POINTS)] {
             p.view.shell = shell;
             let sc = draw(&p);
             assert_eq!(total(&sc, mesh), total(&plain, mesh) + n * enemies, "shell {shell}");
