@@ -13,6 +13,8 @@ use crate::show::Show;
 
 mod shatter;
 pub use shatter::{embers, fall_apart, shatter, Burst, Giant, Made, Voxel, MAX_SECS};
+mod snap;
+pub use snap::{link, snap, Chain, LINKS};
 
 /// Colours fade in this many steps instead of smoothly (brickmap's palette look).
 const STEPS: f32 = 4.0;

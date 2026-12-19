@@ -47,6 +47,13 @@ impl Voxel {
         ]
     }
 
+    /// A voxel of another breakage in `debris` that lives `secs` and loses
+    /// `dims` of its brightness per second, stepping down at `threshold`.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn thrown(pos: [f32; 3], vel: [f32; 3], t0: f64, secs: f32, threshold: f32, dims: f32, size: f32, colour: [f32; 3]) -> Voxel {
+        Voxel { pos, vel, t0, hold: 0.0, secs, size, threshold, dims, colour }
+    }
+
     pub fn draw(&self, t: f64, scene: &mut Scene) {
         let age = (t - self.t0).max(0.0) as f32;
         let k = age / self.secs;

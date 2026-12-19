@@ -197,7 +197,6 @@ const GUARD_SHIELD: f32 = deflect::SHIELD_X;
 /// Centre of a left or right target's side mark, over its size: past the
 /// longest wing.
 const SIDE_MARK: f32 = 1.55;
-const TETHER_LINKS: usize = 9;
 const MAX_PARTICLES: usize = 512;
 /// A Perfect's shards and ring hang this long before they move.
 const HIT_STOP_SECS: f32 = 0.03;
@@ -1369,6 +1368,7 @@ impl Play {
                 // It breaks at once, under the full hit that comes with the pair.
                 cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::HitGreat, pan, gain: 0.4, variant: Impact::TwinFirst.variant(tuned) }));
                 self.shatter_note(o, 0.5, variant, t);
+                self.snap_tether(o, variant, t);
                 return;
             }
             // The beam slips away: a thud, and grey blocks where it was held.
@@ -1592,6 +1592,29 @@ impl Play {
         let count = (PARTICLES_PER_HIT as f32 * force).round() as u32;
         let b = Burst { pos, along: self.away(pos), radius: self.judge.radius * 0.85, body, hot: body, made_of: None, force, hold: 0.0, count, seed: variant.wrapping_mul(31) ^ 7 };
         debris::shatter(&mut self.particles, MAX_PARTICLES, &b, t);
+    }
+
+    /// The chain of the twin whose first half `o` broke snaps at that end.
+    fn snap_tether(&mut self, o: &Outcome, variant: u32, t: f64) {
+        if self.view.reduce_motion {
+            return;
+        }
+        let targets = self.judge.targets();
+        let Some((i, j)) = targets.iter().enumerate().find_map(|(i, g)| match g.role {
+            Role::TwinHalf { partner } if Some(g.id) == o.note_id && partner > i => Some((i, partner)),
+            _ => None,
+        }) else {
+            return;
+        };
+        let (mut from, mut to) = (self.seen_at(&targets[i], o.frame), self.seen_at(&targets[j], o.frame));
+        let hit = a(o.pos);
+        let gap = |p: [f32; 3]| (0..3).map(|k| (p[k] - hit[k]).powi(2)).sum::<f32>();
+        if gap(to) < gap(from) {
+            std::mem::swap(&mut from, &mut to);
+        }
+        let size = self.judge.radius * targets[i].radius_scale;
+        let chain = debris::Chain { from, to, size, along: self.away(hit), colour: ANY_COLOUR, seed: variant.wrapping_mul(31) ^ 11 };
+        debris::snap(&mut self.particles, MAX_PARTICLES, &chain, t);
     }
 
     /// Unit direction from the head through `p`: debris flies this way.
@@ -2243,20 +2266,15 @@ pub fn shell_scene(scene: &mut Scene, shell: u8, species: Species, st: &Stance, 
 
 /// The chain between the two halves of a Twin: links that light up in turn.
 fn tether(scene: &mut Scene, p: [f32; 3], q: [f32; 3], size: f32, beat: f64, level: f32) {
-    let d = [q[0] - p[0], q[1] - p[1], q[2] - p[2]];
-    let len = dot3(d, d).sqrt();
-    let clear = (1.6 * size / len.max(1e-3)).min(0.5);
-    let rot = math::quat_look(d);
+    let rot = math::quat_look([q[0] - p[0], q[1] - p[1], q[2] - p[2]]);
     let lit = (beat * 2.0).rem_euclid(1.0) as f32;
-    for k in 0..TETHER_LINKS {
-        let u = (k as f32 + 0.5) / TETHER_LINKS as f32;
-        let at = clear + (1.0 - 2.0 * clear) * u;
+    for k in 0..debris::LINKS {
+        let u = (k as f32 + 0.5) / debris::LINKS as f32;
         // Outwards from the middle to both at once.
         let wave = (1.0 - 5.0 * ((2.0 * u - 1.0).abs() - lit).abs()).max(0.0);
-        let w = size * if k % 2 == 0 { 0.2 } else { 0.11 };
-        let long = len * (1.0 - 2.0 * clear) / TETHER_LINKS as f32;
+        let (at, w, long) = debris::link(p, q, size, k);
         let c = scale3(ANY_COLOUR, 0.75 + 0.25 * wave);
-        scene.push(MeshId::Cube, [0, 1, 2].map(|i| p[i] + d[i] * at), [w, w, long * 0.9], rot, [c[0], c[1], c[2], (level + 0.5 * wave).min(1.0)]);
+        scene.push(MeshId::Cube, at, [w, w, long], rot, [c[0], c[1], c[2], (level + 0.5 * wave).min(1.0)]);
     }
 }
 
@@ -3958,6 +3976,25 @@ mod tests {
     }
 
     #[test]
+    fn a_twins_chain_snaps_where_it_was_drawn() {
+        let chart = Chart::parse(TWIN_CHART).unwrap();
+        let mut p = Play::new(&chart, RATE, [0.0, 1.6, 0.0]);
+        let frame = 48000;
+        let t = frame as f64 / RATE as f64;
+        let mut scene = Scene::default();
+        p.build_scene(frame, t, 0.0, &[HandPose::default(); 2], &mut scene);
+        let drawn: Vec<[f32; 3]> = scene.lists[MeshId::Cube as usize].iter().map(|i| [i.pos[0], i.pos[1], i.pos[2]]).collect();
+        let mut cues = Vec::new();
+        p.shoot(frame, Hand::Left, aim_at(&p, 0, frame), t, &mut cues);
+        p.update(frame + 1, t, &mut cues);
+        let mut after = Scene::default();
+        p.particles.iter().for_each(|x| x.draw(t, &mut after));
+        let thrown = &after.lists[MeshId::Cube as usize];
+        let links = drawn.iter().filter(|d| thrown.iter().any(|c| (0..3).all(|k| (c.pos[k] - d[k]).abs() < 1e-3))).count();
+        assert_eq!(links, debris::LINKS);
+    }
+
+    #[test]
     fn twin_impacts() {
         let chart = Chart::parse(TWIN_CHART).unwrap();
         for (first, calm, gap) in [(Hand::Left, false, 960), (Hand::Right, false, 960), (Hand::Left, true, 960), (Hand::Right, false, 3360)] {
@@ -3977,7 +4014,8 @@ mod tests {
             };
             fire(&mut p, first, 48000, &mut cues);
             assert_eq!(impact(&cues), Some(Impact::TwinFirst));
-            assert_eq!((p.particles.len(), p.score.combo), (if calm { 0 } else { 12 }, 0));
+            // Half a hit's shards, and the chain's links.
+            assert_eq!((p.particles.len(), p.score.combo), (if calm { 0 } else { 12 + debris::LINKS }, 0));
             assert!(cues.iter().any(|c| matches!(c, Cue::Sfx(s) if s.sfx == Sfx::HitGreat && s.gain == 0.4)));
             cues.clear();
             fire(&mut p, if first == Hand::Left { Hand::Right } else { Hand::Left }, 48000 + gap, &mut cues);
@@ -3990,7 +4028,7 @@ mod tests {
                 continue;
             }
             assert_eq!(impact(&cues), Some(Impact::TwinPair));
-            assert_eq!((p.particles.len(), p.score.combo), (if calm { 0 } else { 36 }, 1));
+            assert_eq!((p.particles.len(), p.score.combo), (if calm { 0 } else { 36 + debris::LINKS }, 1));
             for hand in 0..2 {
                 assert!(cues.contains(&Cue::Haptic { hand, amplitude: 0.9, ms: 25 }));
             }
@@ -4003,7 +4041,7 @@ mod tests {
     #[test]
     fn a_twin_breaks_half_by_half_and_is_felt_in_both_hands() {
         let (shards, sounds, buzz) = felt(TWIN_CHART, Part::TwinHalf, Judgement::Perfect);
-        assert_eq!((shards, buzz), (12, [0.0, 0.5]));
+        assert_eq!((shards, buzz), (12 + debris::LINKS, [0.0, 0.5]), "half a hit and the snapped chain");
         assert_eq!(sounds, [(Sfx::HitGreat, 0.4)]);
         let (shards, sounds, buzz) = felt(TWIN_CHART, Part::Note, Judgement::Perfect);
         assert_eq!((shards, buzz), (24, [0.9, 0.9]));
