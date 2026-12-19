@@ -184,7 +184,7 @@ The **auto-charter** is a deterministic function of (song seed, difficulty):
 
 1. Take events at or above the salience threshold.
 2. Merge events with the same tick.
-3. Enforce spacing and density caps on whole sets of like-placed events (same kind of section, same bar of the four-bar phrase, same offset): higher salience first, then the stronger beat.
+3. Enforce spacing and density caps on whole sets of like-placed events (same kind of section, same bar of the four-bar phrase, same offset): higher salience first, then the stronger beat. The last of several drops counts as its own kind of section, so it gets its own thinning, colours and shapes, and its lanes turn inside out (the tutorial's song repeats instead). In drops Easy also takes the tune's beats, and the drums' every other bar.
 4. Assign hands and lanes a phrase at a time, so the same music gives the same pattern:
    * hands take turns, and every other phrase answers the one before as its mirror image
    * lead → rows and columns following the melody's pitch contour, also where a drum shares the tick
@@ -249,6 +249,10 @@ The chart hash (SHA-256 of the normalised text) is stored with scores and replay
 | FX | Noise riser, reverse swell, sub drop on section changes |
 
 **Budget**: 24 song voices plus 8 SFX voices, with a master limiter and a stereo delay send. Everything is rendered at the stream's actual rate.
+
+**Room** (`audio/src/reverb.rs`): one shared reverb, RT60 1.6 s, fed by each instrument's own amount and cut below 250 Hz. Kick, bass and all feedback sounds stay dry.
+
+**Low cut** (`LowCut`, `audio/src/mixer.rs`): the music is high-passed at 30 Hz. Under a riser the cut climbs to 320 Hz over two bars and opens on the drop.
 
 **Song structure template** (bars at 4/4; each song varies it):
 

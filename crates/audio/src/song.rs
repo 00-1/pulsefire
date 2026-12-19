@@ -597,19 +597,19 @@ pub const MUSIC_LUFS: f64 = -15.0;
 /// a song drifts more than 0.5 LU from the target. Re-measure after changing
 /// a generator or voice: the sim prints the trim each song needs.
 const MUSIC_TRIM_DB: [(&str, f32); 13] = [
-    ("first-light", -0.2),
-    ("glasswork", -1.7),
-    ("ember-relay", -1.3),
-    ("static-bloom", -1.6),
+    ("first-light", -1.1),
+    ("glasswork", -2.1),
+    ("ember-relay", -1.5),
+    ("static-bloom", -1.7),
     ("lantern-drift", -1.3),
     ("copper-circuit", -1.5),
     ("undertow", -2.1),
     ("parallax-engine", -2.0),
-    ("moth-parade", -1.9),
-    ("salt-radio", -2.1),
-    ("second-wind", -1.5),
-    ("night-courier", -2.7),
-    ("tin-carousel", -2.8),
+    ("moth-parade", -2.4),
+    ("salt-radio", -2.6),
+    ("second-wind", -1.9),
+    ("night-courier", -2.9),
+    ("tin-carousel", -3.0),
 ];
 
 impl SongSpec {
@@ -1147,11 +1147,10 @@ impl Song {
                     Instr::Crash => -0.2,
                     Instr::Lead | Instr::Bell | Instr::Pulse => -0.12,
                     Instr::Pad => {
-                        if e.note % 2 == 0 {
-                            -0.4
-                        } else {
-                            0.4
-                        }
+                        // Root left, third in the middle, fifth right.
+                        let chord = self.bar_chords.get((e.tick / BAR) as usize);
+                        let voice = chord.and_then(|c| c.iter().position(|n| n % 12 == e.note % 12));
+                        voice.map_or(0.0, |i| i as f32 * 0.4 - 0.4)
                     }
                     Instr::Pluck => {
                         if i % 2 == 0 {
@@ -1199,7 +1198,12 @@ impl Song {
         // 1-2. Events at or above the threshold, one per tick (highest
         // salience, then instrument priority).
         let mut by_tick: Vec<&SeqEvent> = Vec::new();
-        for e in self.events.iter().filter(|e| e.salience >= rules.salience && e.tick < self.end_tick() && chartable(e.instr)) {
+        // In drops Easy also takes the tune's beats, and every other bar the
+        // drums', or they feel like verses.
+        let extra = |e: &SeqEvent| e.instr == self.spec.lead || (e.tick / BAR) % 2 == 1;
+        let easy_drop = |e: &SeqEvent| diff == Difficulty::Easy && e.section == Section::Drop && e.salience >= 1 && e.tick % BEAT == 0 && extra(e);
+        let heard = |e: &SeqEvent| e.salience >= rules.salience || easy_drop(e);
+        for e in self.events.iter().filter(|e| heard(e) && e.tick < self.end_tick() && chartable(e.instr)) {
             match by_tick.last_mut() {
                 Some(last) if last.tick == e.tick => {
                     if (e.salience, instr_priority(e.instr)) > (last.salience, instr_priority(last.instr)) {
@@ -1310,6 +1314,18 @@ impl Song {
                 Instr::Pad => (1 + (place.bar % 2) as i32, 2.0 + 0.5 * (place.bar / 2 % 2) as f32),
                 _ => (1 + (r % 3) as i32, 3.0),
             };
+            // The last drop turns the figures inside out: the tune closes in
+            // as it climbs, a little lower, and the drums walk up a fan, then
+            // down it.
+            let (out, row) = match ev.instr {
+                _ if !place.finale => (out, row),
+                i if tune(i) => (4 - out, row - 0.5),
+                _ => {
+                    let beat = (tick % BAR / BEAT) as i32;
+                    let step = if place.bar % 2 == 0 { beat } else { 3 - beat };
+                    (3 - step * 2 / 3, 1.0 + 0.5 * step as f32)
+                }
+            };
             let row = if diff == Difficulty::Easy { row.clamp(1.5, 3.0) } else { row.min(4.0) };
             let sign = if hand == 0 { -1 } else { 1 };
             let (mut col, mut row) = ((3 + sign * out) as f32, row);
@@ -1400,10 +1416,21 @@ impl Song {
         }
     }
 
+    /// Bars of the last of several drops, which is charted on its own (none
+    /// in the tutorial's song, where hearing it again helps).
+    pub(crate) fn finale_bars(&self) -> std::ops::Range<usize> {
+        let drops: Vec<std::ops::Range<usize>> = (0..self.bar_sections.len())
+            .filter(|&b| self.bar_sections[b] == Section::Drop && (b == 0 || self.bar_sections[b - 1] != Section::Drop))
+            .map(|b| b..b + self.bar_sections[b..].iter().take_while(|&&s| s == Section::Drop).count())
+            .collect();
+        drops.last().filter(|_| drops.len() > 1 && !self.spec.tutorial).cloned().unwrap_or(0..0)
+    }
+
     /// Each bar's place in its phrase, the ending bar included.
     fn places(&self) -> Vec<Place> {
         let mut out: Vec<Place> = Vec::with_capacity(self.bars as usize + 1);
         let (mut start, mut phrase) = (0, 0);
+        let finale_bars = self.finale_bars();
         for (b, &sec) in self.bar_sections.iter().enumerate() {
             if b > 0 && self.bar_sections[b - 1] != sec {
                 start = b;
@@ -1412,9 +1439,11 @@ impl Song {
             if b > 0 && n % 4 == 0 {
                 phrase += 1;
             }
-            out.push(Place { key: (sec as u64 * 4 + u64::from(n % 4)) * BAR, phrase, bar: n % 4, answer: n / 4 % 2 == 1 });
+            let finale = finale_bars.contains(&b);
+            let kind = if finale { FINALE_KEY } else { sec as u64 };
+            out.push(Place { key: (kind * 4 + u64::from(n % 4)) * BAR, phrase, bar: n % 4, answer: n / 4 % 2 == 1, finale });
         }
-        out.push(Place { key: 64 * BAR, phrase: phrase + 1, bar: 0, answer: false });
+        out.push(Place { key: 64 * BAR, phrase: phrase + 1, bar: 0, answer: false, finale: false });
         out
     }
 
@@ -1683,6 +1712,9 @@ const ARMOUR_STEP_SECS: (f64, f64) = (0.26, 1.15);
 /// Time for a splitter's two to part, seconds.
 const SPLIT_STEP_SECS: (f64, f64) = (0.26, 0.60);
 
+/// Stands for the last drop among the section kinds in [`Place::key`].
+const FINALE_KEY: u64 = 8;
+
 /// Where a bar sits in its section's four-bar phrases.
 #[derive(Clone, Copy, Debug)]
 struct Place {
@@ -1695,6 +1727,8 @@ struct Place {
     bar: u32,
     /// Every other phrase of a section answers the one before.
     answer: bool,
+    /// In the last of the song's drops.
+    finale: bool,
 }
 
 /// What a charted note came from.
@@ -2086,6 +2120,52 @@ mod tests {
         let b = Song::generate(CATALOGUE[2]);
         assert_eq!(a.events, b.events);
         assert_eq!(a.chart(Difficulty::Expert).to_text(), b.chart(Difficulty::Expert).to_text());
+    }
+
+    /// Notes of the drop starting at bar `b`, from its start, with the place,
+    /// colour and shape a player would recognise (mirrored counts as the same).
+    fn drop_figures(song: &Song, c: &Chart, b: usize) -> Vec<(u64, i32, i32, u8)> {
+        let end = (b..song.bar_sections.len()).find(|&x| song.bar_sections[x] != Section::Drop).unwrap_or(song.bar_sections.len());
+        let t0 = b as u64 * BAR;
+        let shape = |s: &Shape| match s {
+            Shape::Tap => 0,
+            Shape::Hold { .. } => 1,
+            Shape::Burst { .. } => 2,
+            _ => 3,
+        };
+        let real = c.notes.iter().filter(|n| n.kind != NoteKind::Mine && (t0..end as u64 * BAR).contains(&n.tick));
+        real.map(|n| (n.tick - t0, (i32::from(n.col) - 3).abs(), (n.row * 2.0) as i32, shape(&n.shape))).collect()
+    }
+
+    #[test]
+    fn the_last_drop_is_not_the_first_again_and_easy_drops_lift() {
+        let mut misses = Vec::new();
+        for spec in CATALOGUE {
+            let song = Song::generate(spec);
+            let first = song.bar_sections.iter().position(|&s| s == Section::Drop).unwrap();
+            for d in Difficulty::ALL {
+                let c = song.chart(d);
+                if !song.finale_bars().is_empty() {
+                    let (a, b) = (drop_figures(&song, &c, first), drop_figures(&song, &c, song.finale_bars().start));
+                    let same = b.iter().filter(|n| a.contains(n)).count() as f32 / b.len() as f32;
+                    println!("{} {d:?}: {:.0}% of the last drop as in the first, {} and {} notes", spec.id, same * 100.0, a.len(), b.len());
+                    if same > 0.6 {
+                        misses.push(format!("{} {d:?} repeats {same}", spec.id));
+                    }
+                }
+                if d == Difficulty::Easy && song.bar_sections.contains(&Section::Verse) {
+                    let rate = |s: Section| {
+                        let bars = song.bar_sections.iter().filter(|&&x| x == s).count();
+                        c.notes.iter().filter(|n| song.bar_sections.get((n.tick / BAR) as usize) == Some(&s)).count() as f32 / bars as f32
+                    };
+                    println!("{}: per bar, verse {:.2}, drop {:.2}", spec.id, rate(Section::Verse), rate(Section::Drop));
+                    if rate(Section::Drop) < 1.2 * rate(Section::Verse) {
+                        misses.push(format!("{} Easy drop is flat", spec.id));
+                    }
+                }
+            }
+        }
+        assert!(misses.is_empty(), "{misses:#?}");
     }
 
     #[test]

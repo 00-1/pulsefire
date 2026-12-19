@@ -195,8 +195,10 @@ mod tests {
         let both = play(|f| (9_600..28_800).contains(&f));
         assert!(off[..2 * 9_600] == both[..2 * 9_600], "identical before");
         // The crossfade is over well within 200 ms. Only the order in which
-        // voices are summed differed meanwhile, and nothing of that lasts.
-        assert!(off[2 * 38_400..] == both[2 * 38_400..], "identical after");
+        // voices are summed differed meanwhile. The music's high-pass
+        // remembers that rounding for a while, far below hearing.
+        let left = off.iter().zip(&both).skip(2 * 38_400).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+        assert!(left < 1e-5, "differs after by {left}");
         let jump = |x: &[f32]| x.windows(3).map(|w| (w[2] - w[0]).abs()).fold(0.0, f32::max);
         assert!(jump(&both) <= 1.1 * jump(&off).max(jump(&on)), "{} {} {}", jump(&both), jump(&off), jump(&on));
         assert!(on.iter().all(|x| x.is_finite() && x.abs() <= 1.0));

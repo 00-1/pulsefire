@@ -3,6 +3,7 @@
 use crate::ambience::Ambience;
 use crate::heat::LAYERS;
 use crate::queue::SfxQueue;
+use crate::reverb::Reverb;
 use crate::speaker::SpeakerStage;
 use crate::synth::{midi_to_hz, Instr, ObstacleCue, Patch, Sfx, Voice, SFX_TAIL_SECS};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
@@ -139,6 +140,53 @@ impl MasterFilter {
     }
 }
 
+/// High-pass on the music. It rests at [`LOW_CUT_HZ`], under anything the
+/// headset or headphones play but in the way of the limiter. Under a riser it
+/// climbs, thinning the build out until the drop brings the low end back.
+struct LowCut {
+    /// Song frames of the riser it follows.
+    rise: (i64, i64),
+    fc: f32,
+    st: [[f32; 2]; 2],
+}
+
+/// Rest and top of the music's high-pass.
+const LOW_CUT_HZ: f32 = 30.0;
+const RISE_CUT_HZ: f32 = 320.0;
+/// How fast it opens on the drop: quick enough for the kick to land whole.
+const LOW_CUT_GLIDE_SECS: f32 = 0.001;
+
+impl LowCut {
+    fn reset(&mut self) {
+        *self = LowCut { rise: (0, 0), fc: LOW_CUT_HZ, st: [[0.0; 2]; 2] };
+    }
+
+    /// `first` is the song frame of the first sample in `buf`.
+    fn process(&mut self, buf: &mut [f32], first: i64, dt: f32) {
+        let glide = 1.0 - (-dt / LOW_CUT_GLIDE_SECS).exp();
+        let (from, to) = self.rise;
+        for (frame, fr) in (first..).zip(buf.chunks_exact_mut(2)) {
+            let target = if frame > from && frame < to {
+                let k = (frame - from) as f32 / (to - from) as f32;
+                LOW_CUT_HZ + (RISE_CUT_HZ - LOW_CUT_HZ) * k * k
+            } else {
+                LOW_CUT_HZ
+            };
+            self.fc += (target - self.fc) * glide;
+            // Trapezoidal state-variable filter, Butterworth; tan(x) = x here.
+            let g = core::f32::consts::PI * self.fc * dt;
+            let a1 = 1.0 / (1.0 + g * (g + core::f32::consts::SQRT_2));
+            for (x, st) in fr.iter_mut().zip(&mut self.st) {
+                let v3 = *x - st[1];
+                let v1 = a1 * (st[0] + g * v3);
+                let v2 = st[1] + g * v1;
+                *st = [2.0 * v1 - st[0], 2.0 * v2 - st[1]];
+                *x -= core::f32::consts::SQRT_2 * v1 + v2;
+            }
+        }
+    }
+}
+
 pub const MUSIC_VOICES: usize = 32;
 /// GAME_DESIGN §8: at most 8 SFX voices at once (tails end within 120 ms,
 /// so 8 covers a shot and a hit per hand on every 16th with room to spare).
@@ -227,8 +275,9 @@ pub struct Mixer {
     layer_serial: u64,
     queue: Arc<SfxQueue>,
     send: Box<[f32]>,
-    /// One song layer and its echo send, before its gain.
-    layer_bus: [Box<[f32]>; 2],
+    room_send: Box<[f32]>,
+    /// One song layer and its echo and room sends, before its gain.
+    layer_bus: [Box<[f32]>; 3],
     /// Gain of each layer: 1 while its heat is reached, else fading to 0.
     layer_gain: [f32; LAYERS],
     /// Scratch for the voices that dip under the kick.
@@ -242,6 +291,8 @@ pub struct Mixer {
     duck: f32,
     duck_target: f32,
     delay: Delay,
+    reverb: Reverb,
+    low_cut: LowCut,
     controls: Arc<MixerControls>,
     filter: MasterFilter,
     gains: [f32; 2],
@@ -376,6 +427,7 @@ impl Mixer {
             layer_serial: 0,
             queue,
             send: vec![0.0; 2 * MAX_CHUNK].into_boxed_slice(),
+            room_send: vec![0.0; 2 * MAX_CHUNK].into_boxed_slice(),
             layer_bus: std::array::from_fn(|_| vec![0.0; 2 * MAX_CHUNK].into_boxed_slice()),
             layer_gain: [0.0; LAYERS],
             duck_bus: vec![0.0; 2 * MAX_CHUNK].into_boxed_slice(),
@@ -386,6 +438,8 @@ impl Mixer {
             duck: 0.0,
             duck_target: 0.0,
             delay: Delay::new(rate),
+            reverb: Reverb::new(rate),
+            low_cut: LowCut { rise: (0, 0), fc: LOW_CUT_HZ, st: [[0.0; 2]; 2] },
             controls: Arc::new(MixerControls::default()),
             filter: MasterFilter { cur: 20_000.0, target: 20_000.0, step: 1.0, st: [[0.0; 2]; 2] },
             gains: [1.0, 1.0],
@@ -460,6 +514,8 @@ impl Mixer {
             v.active = false;
         }
         self.delay.clear();
+        self.reverb.clear();
+        self.low_cut.reset();
     }
 
     /// Move the cursor like a DAW loop: sounding voices and the echo ring on
@@ -530,6 +586,9 @@ impl Mixer {
         if let Patch::Instr(i) = e.patch {
             if i == Instr::Kick {
                 self.duck_target = self.duck_target.max(KICK_DUCK * e.vel);
+            }
+            if i == Instr::Riser {
+                self.low_cut.rise = (e.frame, e.frame + (e.gate * self.rate as f32) as i64);
             }
             if i.mono() {
                 if let Some(v) = self.music.iter_mut().find(|v| v.active && v.patch_is(e.patch)) {
@@ -679,6 +738,8 @@ impl Mixer {
                     let seg = &mut out[(2 * pos) as usize..(2 * (pos + n)) as usize];
                     let send = &mut self.send[..2 * n as usize];
                     send.fill(0.0);
+                    let room = &mut self.room_send[..2 * n as usize];
+                    room.fill(0.0);
                     let bus = &mut self.duck_bus[..2 * n as usize];
                     bus.fill(0.0);
                     let (kick, bass) = (&mut self.kick_bus[..2 * n as usize], &mut self.bass_bus[..2 * n as usize]);
@@ -693,27 +754,27 @@ impl Mixer {
                             Patch::Instr(i) if i.ducks() => &mut *bus,
                             _ => &mut *seg,
                         };
-                        v.render_add_send(to, send, self.dt);
+                        v.render_add_sends(to, send, room, self.dt);
                     }
                     for (i, gain) in self.layer_gain.iter_mut().enumerate() {
                         let mut voices = self.music.iter_mut().filter(|v| v.active && usize::from(v.layer) == i + 1).peekable();
                         if voices.peek().is_none() {
                             continue;
                         }
-                        let [dry, wet] = &mut self.layer_bus;
-                        let (dry, wet) = (&mut dry[..2 * n as usize], &mut wet[..2 * n as usize]);
+                        let [dry, wet, far] = self.layer_bus.each_mut().map(|b| &mut b[..2 * n as usize]);
                         dry.fill(0.0);
                         wet.fill(0.0);
+                        far.fill(0.0);
                         let k = if *gain == 1.0 { 1.0 } else { (-self.dt / LAYER_FADE_SECS).exp() };
                         let end = *gain * k.powi(n as i32);
                         for v in voices {
-                            v.render_add_send(dry, wet, self.dt);
+                            v.render_add_sends(dry, wet, far, self.dt);
                             v.active &= end > LAYER_SILENT;
                         }
-                        let (mut gd, mut gs) = (*gain, *gain);
-                        add_fading(seg, dry, &mut gd, k);
-                        add_fading(send, wet, &mut gs, k);
-                        *gain = gd;
+                        for (to, from) in [(&mut *send, &*wet), (&mut *room, &*far)] {
+                            add_fading(to, from, &mut gain.clone(), k);
+                        }
+                        add_fading(seg, dry, gain, k);
                     }
                     // 3 ms down, then back up; per sample, so any block size renders the same.
                     let (down, up) = (1.0 - (-self.dt / 0.003).exp(), (-self.dt / KICK_DUCK_SECS).exp());
@@ -731,11 +792,13 @@ impl Mixer {
                         }
                     }
                     self.delay.process(send, seg);
+                    self.reverb.process(room, seg);
                     if split_low {
                         for ((o, k), b) in seg.chunks_exact_mut(2).zip(kick.chunks_exact(2)).zip(bass.chunks_exact(2)) {
                             self.speaker.run(o, k, b);
                         }
                     }
+                    self.low_cut.process(seg, self.frame, self.dt);
                     if let Some((from, to)) = self.fade {
                         fade_music(seg, self.frame, from, to);
                     }
@@ -895,6 +958,24 @@ mod tests {
     use super::*;
     use crate::queue::SfxCmd;
     use crate::synth::Instr;
+
+    /// Level of a steady 60 Hz tone through the music's low cut, with a riser
+    /// over song frames 48 000 to 96 000.
+    #[test]
+    fn a_riser_thins_the_low_end_out_until_its_drop() {
+        let mut c = LowCut { rise: (48_000, 96_000), fc: LOW_CUT_HZ, st: [[0.0; 2]; 2] };
+        let mut buf: Vec<f32> = (0..3 * 48_000).flat_map(|i| [(i as f32 * 60.0 / 48_000.0 * core::f32::consts::TAU).sin(); 2]).collect();
+        for (i, b) in buf.chunks_mut(2 * 480).enumerate() {
+            c.process(b, i as i64 * 480, 1.0 / 48_000.0);
+        }
+        let peak = |from: usize| buf[2 * from..2 * (from + 1_600)].iter().fold(0.0f32, |m, x| m.max(x.abs()));
+        assert!(peak(40_000) > 0.9, "cuts the bass at rest: {}", peak(40_000));
+        assert!(peak(94_000) < 0.1, "no thinner before the drop: {}", peak(94_000));
+        assert!(peak(96_500) > 0.9, "the drop stays thin: {}", peak(96_500));
+        // The way back does not click: no step beyond what the tone can do.
+        let step = |r: core::ops::Range<usize>| r.map(|i| (buf[2 * i + 2] - buf[2 * i]).abs()).fold(0.0f32, f32::max);
+        assert!(step(95_900..96_300) < 0.05, "{}", step(95_900..96_300));
+    }
 
     fn kick(frame: i64) -> FrameEvent {
         FrameEvent { frame, patch: Patch::Instr(Instr::Kick), freq: 0.0, vel: 1.0, gate: 0.1, pan: 0.0, var: 0.5, layer: 0 }

@@ -62,10 +62,12 @@ pub fn measure(song: &Song, chart: &Chart) -> Flow {
         };
         bars[bar_of(n.tick)].push((n.tick % BAR, i32::from(n.col), (n.row * 2.0) as i32, hand));
     }
-    let mut heard: HashMap<&Vec<(u64, u8, u8)>, Vec<usize>> = HashMap::new();
+    // The last drop is charted on its own, so it repeats only itself.
+    let finale = song.finale_bars();
+    let mut heard: HashMap<(bool, &Vec<(u64, u8, u8)>), Vec<usize>> = HashMap::new();
     let (mut same, mut again) = (0, 0);
     for b in 0..bars.len() {
-        let earlier = heard.entry(&music[b]).or_default();
+        let earlier = heard.entry((finale.contains(&b), &music[b])).or_default();
         if !earlier.is_empty() {
             again += bars[b].len();
             same += earlier.iter().map(|&a| matches(&bars[b], &bars[a], false).max(matches(&bars[b], &bars[a], true))).max().unwrap_or(0);
