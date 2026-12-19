@@ -229,4 +229,99 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn the_giant_inflates_once_a_bar_and_motion_never_changes_the_shots() {
+        use crate::boss;
+        use crate::game::{HandPose, Instance, Play};
+        use crate::harness::{HANDS, HEAD, RATE};
+        use crate::mesh::RING_INNER;
+        use pulsefire_core::chart::{Hand, NoteKind};
+        use pulsefire_core::judge::{Judgement, TargetState};
+        use pulsefire_core::Chart;
+        use pulsefire_game::{Key, Profile};
+
+        // One of each common species, then two plates and the core.
+        let chart = Chart::parse(
+            "pulsefire-chart 1\nsong undertow\nseed 1\ndifficulty hard\ntempo 0 145\n\
+             tap 1920 1 L d4\ntap 2400 2 R f2\ntap 2880 3 L b1\narmour 3360 4 R d3 n=2 step=480\n",
+        )
+        .unwrap();
+        let run = |calm: bool| {
+            let mut profile = Profile::default();
+            profile.settings.set(Key::HandColours, 3); // MONO
+            profile.settings.set(Key::ReduceMotion, i32::from(calm));
+            let mut play = Play::new(&chart, RATE, HEAD);
+            play.view = crate::app::view_of(&profile, "undertow-practice");
+            play.set_boss([1920, 4800].map(|tick| chart.tempo.tick_to_frame(tick, RATE)));
+            let mut scene = Scene::default();
+            let mut cues = Vec::new();
+            let cast = [
+                Squid, SeaTurtle, Anglerfish, Pufferfish, Pufferfish, Pufferfish,
+            ];
+            for (i, species) in cast.into_iter().enumerate() {
+                let tg = play.judge.targets()[i];
+                let t = tg.frame as f64 / f64::from(RATE);
+                let p = play.judge.position(&tg, tg.frame);
+                let draw = |play: &Play, scene: &mut Scene| {
+                    scene.clear();
+                    play.build_scene(
+                        tg.frame,
+                        t,
+                        chart.tempo.beat_at_seconds(t),
+                        &[HandPose::default(); 2],
+                        scene,
+                    );
+                };
+                draw(&play, &mut scene);
+                let at = |m: &&Instance| m.pos[..3] == [p.x, p.y, p.z];
+                let ring = scene.lists[MeshId::Ring as usize].iter().find(at).unwrap();
+                let body = scene.lists[BASE_MESHES + species as usize]
+                    .iter()
+                    .find(at)
+                    .unwrap();
+                let radius = play.judge.radius * tg.radius_scale;
+                assert!((ring.scale[0] * RING_INNER - radius).abs() < 1e-5);
+                let puffs = &scene.lists[BASE_MESHES + Pufferfish as usize];
+                let giant = puffs.iter().find(|m| m.pos[..3] == boss::CENTRE).unwrap();
+                let check = |m: &Instance, size: f32, width: f32| {
+                    let expected = size * if calm { 1.0 } else { width };
+                    assert!((m.scale[0] - expected).abs() < 1e-4);
+                    assert_eq!(m.scale[0], m.scale[1]);
+                    assert_eq!(m.scale[2], size);
+                };
+                check(giant, boss::SIZE, [1.02, 0.95, 0.88, 0.95][i % 4]);
+                if species == Pufferfish {
+                    check(body, radius, [1.02, 0.88][i % 2]);
+                }
+
+                let hand = if tg.kind == NoteKind::Right {
+                    Hand::Right
+                } else {
+                    Hand::Left
+                };
+                let pos = HANDS[hand as usize];
+                let rot = math::quat_look([p.x - pos[0], p.y - pos[1], p.z - pos[2]]);
+                play.shoot(
+                    tg.frame,
+                    hand,
+                    HandPose {
+                        pos,
+                        rot,
+                        valid: true,
+                    },
+                    t,
+                    &mut cues,
+                );
+                play.update(tg.frame, t, &mut cues);
+                assert_eq!(play.judge.state(i), TargetState::Done(Judgement::Perfect));
+                if i + 1 == cast.len() {
+                    draw(&play, &mut scene);
+                    assert!(scene.lists[BASE_MESHES + Pufferfish as usize].is_empty());
+                }
+            }
+            (play.score.score, play.outcomes().to_vec())
+        };
+        assert_eq!(run(false), run(true));
+    }
 }
