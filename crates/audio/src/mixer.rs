@@ -1,8 +1,9 @@
 //! Real-time mixer: scheduled music + immediate feedback one-shots.
 
 use crate::ambience::Ambience;
+use crate::body::HitBodies;
 use crate::heat::LAYERS;
-use crate::queue::SfxQueue;
+use crate::queue::{SfxCmd, SfxQueue};
 use crate::reverb::Reverb;
 use crate::speaker::SpeakerStage;
 use crate::synth::{midi_to_hz, Instr, ObstacleCue, Patch, Sfx, Voice, SFX_TAIL_SECS};
@@ -22,6 +23,7 @@ pub struct MixerControls {
     ambience: AtomicU32,
     /// Highest song layer that may sound (`heat`).
     heat: AtomicU8,
+    bodies: HitBodies,
 }
 
 const AMBIENCE_FULL: f32 = 0xFF_FFFF as f32;
@@ -42,6 +44,7 @@ impl Default for MixerControls {
             speaker: AtomicBool::new(false),
             ambience: AtomicU32::new(0),
             heat: AtomicU8::new(0),
+            bodies: HitBodies::default(),
         }
     }
 }
@@ -121,6 +124,10 @@ impl MixerControls {
     }
     pub fn heat(&self) -> u8 {
         self.heat.load(Ordering::Relaxed)
+    }
+    /// Hit notes waiting for their beat.
+    pub fn bodies(&self) -> &HitBodies {
+        &self.bodies
     }
     fn ambience(&self) -> (usize, f32) {
         let v = self.ambience.load(Ordering::Relaxed);
@@ -801,51 +808,57 @@ impl Mixer {
         while *remaining > 0 {
             let Some(c) = self.queue.pop() else { break };
             *remaining -= 1;
-            let Some(slot) = self.sfx_slot(c.sfx) else { continue };
-            self.serial += 1;
-            let var = (c.variant.wrapping_mul(2_654_435_761) >> 8) as f32 / (1u32 << 24) as f32;
-            let freq = match c.sfx {
-                Sfx::Reward(_) | Sfx::Recover => midi_to_hz(60.0 + (c.variant & 15) as f32),
-                Sfx::Milestone => {
-                    let root = midi_to_hz(60.0 + (c.variant & 15) as f32);
-                    if c.variant & crate::SfxCmd::HIGH_OCTAVE != 0 { root * 2.0 } else { root }
-                },
-                Sfx::Shot => Sfx::shot_pitch(c.variant),
-                Sfx::HitPerfect | Sfx::HitGreat | Sfx::HitGood | Sfx::Bullseye | Sfx::HoldTick | Sfx::Miss => Sfx::tuned_hz(c.variant),
-                _ => 0.0,
-            };
-            let var = match c.sfx {
-                Sfx::HoldTick => (c.variant & 255) as f32 / 255.0,
-                Sfx::Metronome => (c.variant == 1) as u8 as f32,
-                Sfx::Reward(_) | Sfx::Milestone => ((c.variant >> 8) & 1) as f32,
-                _ => var,
-            };
-            started = true;
-            self.sfx[slot].start(Patch::Sfx(c.sfx), freq, c.gain * self.sfx_gain, 0.0, c.pan, var, self.serial);
-            if matches!(c.sfx, Sfx::HitPerfect | Sfx::HitGreat | Sfx::HitGood) {
-                self.sfx[slot].set_impact(c.variant);
-            }
-            // The mine crunch, accents and the fail keep their own §8 lengths.
-            if !matches!(c.sfx, Sfx::Reward(_) | Sfx::MineHit | Sfx::Milestone | Sfx::Recover | Sfx::Fail | Sfx::BossRise) {
-                self.sfx[slot].cap_len(self.sfx_tail);
-            }
-            // GAME_DESIGN §8: combo accents duck under a hit on the same tick,
-            // in whichever order the two arrive.
-            let accent = |v: &Voice| v.active && v.patch == Patch::Sfx(Sfx::Milestone) && v.age() < DUCK_WINDOW_SECS;
-            let hit = |v: &Voice| v.active && matches!(v.patch, Patch::Sfx(h) if h.is_hit()) && v.age() < DUCK_WINDOW_SECS;
-            if c.sfx.is_hit() || (c.sfx == Sfx::Milestone && self.sfx.iter().any(hit)) {
-                for v in self.sfx.iter_mut().filter(|v| accent(&**v)) {
-                    // Fade just the removed fraction. An accent starting
-                    // on this sample already attacks at its ducked level.
-                    if !v.ducked && v.age() > 0.0 {
-                        let mut old = *v;
-                        self.release.add(&mut old, self.dt, 1.0 - DUCK_GAIN);
-                    }
-                    v.duck(DUCK_GAIN);
-                }
-            }
+            started |= self.start_sfx(c).is_some();
         }
         started
+    }
+
+    /// Start a feedback sound on the next sample. Returns its voice, or None
+    /// if it was dropped.
+    fn start_sfx(&mut self, c: SfxCmd) -> Option<usize> {
+        let slot = self.sfx_slot(c.sfx)?;
+        self.serial += 1;
+        let var = (c.variant.wrapping_mul(2_654_435_761) >> 8) as f32 / (1u32 << 24) as f32;
+        let freq = match c.sfx {
+            Sfx::Reward(_) | Sfx::Recover => midi_to_hz(60.0 + (c.variant & 15) as f32),
+            Sfx::Milestone => {
+                let root = midi_to_hz(60.0 + (c.variant & 15) as f32);
+                if c.variant & crate::SfxCmd::HIGH_OCTAVE != 0 { root * 2.0 } else { root }
+            },
+            Sfx::Shot => Sfx::shot_pitch(c.variant),
+            Sfx::HitPerfect | Sfx::HitGreat | Sfx::HitGood | Sfx::Bullseye | Sfx::HoldTick | Sfx::Miss => Sfx::tuned_hz(c.variant),
+            _ => 0.0,
+        };
+        let var = match c.sfx {
+            Sfx::HoldTick => (c.variant & 255) as f32 / 255.0,
+            Sfx::Metronome => (c.variant == 1) as u8 as f32,
+            Sfx::Reward(_) | Sfx::Milestone => ((c.variant >> 8) & 1) as f32,
+            _ => var,
+        };
+        self.sfx[slot].start(Patch::Sfx(c.sfx), freq, c.gain * self.sfx_gain, 0.0, c.pan, var, self.serial);
+        if matches!(c.sfx, Sfx::HitPerfect | Sfx::HitGreat | Sfx::HitGood) {
+            self.sfx[slot].set_impact(c.variant);
+        }
+        // The mine crunch, accents and the fail keep their own §8 lengths.
+        if !matches!(c.sfx, Sfx::Reward(_) | Sfx::MineHit | Sfx::Milestone | Sfx::Recover | Sfx::Fail | Sfx::BossRise) {
+            self.sfx[slot].cap_len(self.sfx_tail);
+        }
+        // GAME_DESIGN §8: combo accents duck under a hit on the same tick,
+        // in whichever order the two arrive.
+        let accent = |v: &Voice| v.active && v.patch == Patch::Sfx(Sfx::Milestone) && v.age() < DUCK_WINDOW_SECS;
+        let hit = |v: &Voice| v.active && matches!(v.patch, Patch::Sfx(h) if h.is_hit()) && v.age() < DUCK_WINDOW_SECS;
+        if c.sfx.is_hit() || (c.sfx == Sfx::Milestone && self.sfx.iter().any(hit)) {
+            for v in self.sfx.iter_mut().filter(|v| accent(&**v)) {
+                // Fade just the removed fraction. An accent starting
+                // on this sample already attacks at its ducked level.
+                if !v.ducked && v.age() > 0.0 {
+                    let mut old = *v;
+                    self.release.add(&mut old, self.dt, 1.0 - DUCK_GAIN);
+                }
+                v.duck(DUCK_GAIN);
+            }
+        }
+        Some(slot)
     }
 
     /// Opens the layers `heat` has reached, and starts the fade of those it
@@ -1020,6 +1033,9 @@ impl Mixer {
         // high-pass and voice limits. Keep pickups aligned to the callback
         // even when a warning splits a chunk. Finish clipping each chunk
         // before polling again so arrivals during limiting also get in.
+        let controls = self.controls.clone();
+        let cut = controls.bodies.take_cancelled();
+        let mut done = 0;
         let mut start = 0;
         let mut finish_to = |m: &mut Self, end: usize| {
             // Scan once per warning interval. Once idle, only a new
@@ -1046,26 +1062,55 @@ impl Mixer {
                 }
             }
         };
-        if let Some(first) = warnings {
-            for i in first..self.next {
-                let e = self.events[i];
-                let Some(sfx) = e.scheduled_sfx() else { continue };
-                // The deck can still be playing after movement has ended.
-                if self.fade.is_some_and(|(from, _)| e.frame >= from) || self.controls.warnings_muted() {
-                    continue;
-                }
-                let at = 2 * (e.frame - first_frame).max(0) as usize;
-                finish_to(self, at);
-                if sfx == Sfx::BossRise {
-                    self.controls.entrances.fetch_add(1, Ordering::Relaxed);
-                }
-                if let Some(slot) = self.sfx_slot(sfx) {
-                    // These deterministic cues need no random seed. Leave
-                    // the serial used for instrument timbres unchanged.
-                    self.sfx[slot].start(e.patch, e.freq, e.vel * self.sfx_gain, e.gate, e.pan, e.var, self.serial);
-                    if sfx != Sfx::BossRise {
-                        self.sfx[slot].cap_len(self.sfx_tail);
+        for i in 0..self.sfx.len() {
+            if self.sfx[i].active && self.sfx[i].body.is_some_and(|b| cut & 1 << b != 0) {
+                self.release.add(&mut self.sfx[i], self.dt, 1.0);
+                self.sfx[i].active = false;
+            }
+        }
+        // The deck can still be playing after movement has ended.
+        let muted = |m: &Self, frame: i64| m.fade.is_some_and(|(from, _)| frame >= from) || m.controls.warnings_muted();
+        let mut next = warnings.unwrap_or(self.next);
+        loop {
+            while next < self.next && self.events[next].scheduled_sfx().is_none() {
+                next += 1;
+            }
+            let warning = (next < self.next).then(|| self.events[next]);
+            let end = if self.playing { first_frame + frames } else { first_frame };
+            // Read again at every stop, so a hand that just left its target counts.
+            let body = controls.bodies.due(first_frame + (done / 2) as i64, end);
+            let at = |frame: i64| 2 * (frame - first_frame).max(0) as usize;
+            if let Some((frame, i)) = body.filter(|b| warning.is_none_or(|w| b.0 < w.frame)) {
+                done = at(frame);
+                finish_to(self, done);
+                if muted(self, frame) {
+                    controls.bodies.skip(i);
+                } else if let Some(voice) = controls.bodies.start(i).and_then(|c| self.start_sfx(c)) {
+                    // The slot's last note may still ring. It is on its own now.
+                    for v in self.sfx.iter_mut().filter(|v| v.body == Some(i as u8)) {
+                        v.body = None;
                     }
+                    self.sfx[voice].body = Some(i as u8);
+                }
+                continue;
+            }
+            let Some(e) = warning else { break };
+            next += 1;
+            let Some(sfx) = e.scheduled_sfx() else { continue };
+            if muted(self, e.frame) {
+                continue;
+            }
+            done = at(e.frame);
+            finish_to(self, done);
+            if sfx == Sfx::BossRise {
+                self.controls.entrances.fetch_add(1, Ordering::Relaxed);
+            }
+            if let Some(slot) = self.sfx_slot(sfx) {
+                // These deterministic cues need no random seed. Leave
+                // the serial used for instrument timbres unchanged.
+                self.sfx[slot].start(e.patch, e.freq, e.vel * self.sfx_gain, e.gate, e.pan, e.var, self.serial);
+                if sfx != Sfx::BossRise {
+                    self.sfx[slot].cap_len(self.sfx_tail);
                 }
             }
         }

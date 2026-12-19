@@ -10,6 +10,7 @@
 //!   feedback one-shots; overflow is dropped and counted.
 
 pub mod ambience;
+pub mod body;
 pub mod flow;
 pub mod heat;
 pub mod kit;

@@ -310,6 +310,8 @@ pub struct Voice {
     pub serial: u64,
     /// The song layer it belongs to (`heat`), 0 for the song itself.
     pub layer: u8,
+    /// The slot of a hit note that started on its beat (`body`).
+    pub(crate) body: Option<u8>,
     impact: Impact,
     t: f32,
     riser_resume: f32,
@@ -357,6 +359,7 @@ impl Default for Voice {
             active: false,
             serial: 0,
             layer: 0,
+            body: None,
             impact: Impact::Plain,
             t: 0.0,
             riser_resume: -1.0,
@@ -510,6 +513,7 @@ impl Voice {
             active: true,
             serial,
             layer: 0,
+            body: None,
             impact: Impact::Plain,
             t: 0.0,
             riser_resume: -1.0,
