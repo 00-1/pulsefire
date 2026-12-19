@@ -123,9 +123,13 @@ fn play_all(style: BotStyle, tag: &str, modifier: Modifier, check: Check) -> (Ve
     assert_eq!(d.screen(), Screen::Title);
     d.press(Act::Play);
     assert_eq!(d.screen(), Screen::SongSelect);
-    while d.app.fe.chosen_modifier() != modifier {
+    for _ in Modifier::ALL {
+        if d.app.fe.chosen_modifier() == modifier {
+            break;
+        }
         d.press(Act::Mods);
     }
+    assert_eq!(d.app.fe.chosen_modifier(), modifier, "{tag}: modifier unreachable on {:?}", d.screen());
 
     let songs: Vec<(usize, &'static str)> =
         d.app.fe.songs.iter().enumerate().filter(|(_, s)| !s.tutorial).map(|(i, s)| (i, s.id)).collect();
@@ -448,9 +452,13 @@ fn section_wraps_cost_no_more_than_a_steady_frame() {
         d.press(Act::QuitSong);
         assert_eq!(d.screen(), Screen::SongSelect, "back to song select after {id}");
         // Back to the whole song for the next one.
-        while d.app.fe.selected_section().is_some() {
+        for _ in &secs {
+            if d.app.fe.selected_section().is_none() {
+                break;
+            }
             d.press(Act::Section);
         }
+        assert!(d.app.fe.selected_section().is_none(), "{id}: stuck in practice after cycling all sections");
     }
     assert!(retried, "no obstacle to retry");
     assert!(failures.is_empty(), "section wraps:\n{}", failures.join("\n"));

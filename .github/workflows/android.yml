@@ -27,6 +27,7 @@ jobs:
     # Three runners side by side. `rest` takes every test the others do not
     # name, so a new test always runs somewhere.
     name: bot-gate (${{ matrix.part }})
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
