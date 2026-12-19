@@ -121,11 +121,11 @@ fn main() {
                 .collect();
             let _ = writeln!(
                 report,
-                "| {} | {} | {:.0}s | {} | {} | {} |",
+                "| {} | {} | {:.0}s | {}{mark} | {} | {} |",
                 spec.title,
                 spec.bpm_milli / 1000,
                 song.duration_secs(),
-                format!("{}{mark}", d.name()),
+                d.name(),
                 chart.notes.len(),
                 res.join(" | ")
             );

@@ -24,6 +24,18 @@ jobs:
       - name: Test workspace
         run: cargo test --workspace
 
+  lint:
+    name: Clippy
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with: { components: clippy }
+      - uses: Swatinem/rust-cache@v2
+      # Only lints that point at faults: style hints come and go with each Rust release.
+      - run: cargo clippy --workspace --all-targets -- -D warnings -A clippy::style -A clippy::complexity
+
   simulation:
     name: Simulation and menu screenshots
     runs-on: ubuntu-latest

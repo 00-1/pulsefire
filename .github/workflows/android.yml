@@ -20,6 +20,11 @@ jobs:
         with: { workspaces: crates/quest }
       - name: Unit tests (pure modules, Linux)
         run: cargo test --manifest-path crates/quest/Cargo.toml
+      # Only lints that point at faults: style hints come and go with each Rust release.
+      - name: Clippy
+        run: |
+          rustup component add clippy
+          cargo clippy --manifest-path crates/quest/Cargo.toml --lib --tests -- -D warnings -A clippy::style -A clippy::complexity
 
   build-bot-gate:
     # Compile once for all runners. Cargo also builds the desktop

@@ -2022,8 +2022,7 @@ impl App {
         let mut guard = 0;
         while !self.cmds.is_empty() && guard < 8 {
             guard += 1;
-            let cmds: Vec<Command> = self.cmds.drain(..).collect();
-            for c in cmds {
+            for c in std::mem::take(&mut self.cmds) {
                 self.command(c, host, head);
             }
         }
