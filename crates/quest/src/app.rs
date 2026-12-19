@@ -45,6 +45,7 @@ use crate::handloss::HandLoss;
 use crate::game::hit_body::{self, Aim, HitPlanner};
 use crate::game::{self, swoop, Cue, HandPose, Play, Scene};
 use crate::mesh::MeshId;
+use crate::title::{self, Title};
 use crate::{obstacle_audio, reward_preview, runlog};
 use crate::songbank::{self, Prepared, SongBank};
 use crate::perf::{Perf, ERR_TICKS};
@@ -717,6 +718,8 @@ pub struct App {
     refresh_at: Option<f64>,
     /// `preview` is the title's quiet music, not one the menu asked for.
     pub(crate) title_music: bool,
+    /// The name over the first panels, and the shots fired at it.
+    title: Title,
     /// Tutorial step 1 target while it waits to be shot (or its hit burst).
     start_target: Option<StartTarget>,
     /// The host should re-face the arena (see `take_recentre`).
@@ -773,6 +776,7 @@ impl App {
             want_preview: None,
             refresh_at: None,
             title_music: false,
+            title: Title::default(),
             start_target: None,
             recentre: false,
             recentre_cancel: false,
@@ -1183,7 +1187,25 @@ impl App {
         let head = Vec3 { x: input.head[0], y: input.head[1], z: input.head[2] };
         self.fe.set_music_beat(self.preview_beat(input));
         self.menu_rotation = input.head_rot;
+        let before = self.fe.screen();
         self.fe.update(input.t, head, input.yaw, &mi, &mut self.cmds);
+        // A pull past the first panels is a shot. One that opened another
+        // screen, or met the panel, is not.
+        if accept_input && !input.head_lost && title::shown(before) && self.fe.screen() == before {
+            let (pose, layout) = (self.fe.pose(), self.fe.layout());
+            let on_panel = |h: usize| {
+                let met = mi.rays[h].and_then(|r| pose.hit(r));
+                met.is_some_and(|(x, y, _)| x.abs() <= layout.w * 0.5 && y.abs() <= layout.h * 0.5)
+            };
+            let aim = title::Aim {
+                listener: game::Listener::new(input.head, input.head_rot),
+                panel_y: pose.centre.y,
+                song: self.fe.songs[self.fe.selected_song()].id,
+            };
+            for s in presses.clone().filter(|s| s.pose.valid && mi.rays[s.hand].is_some() && !on_panel(s.hand)) {
+                self.title.fire(s.hand, &s.pose, input.t, &aim, &mut self.cues);
+            }
+        }
         if accept_input && quit_only {
             for shot in presses {
                 if input.aim_tracked[shot.hand] {
@@ -1826,6 +1848,9 @@ impl App {
                 // keep their sights so the player can aim at SHOOT.
                 let aiming = self.start_target.as_ref().is_some_and(|st| !st.done(input.t)) && self.fe.screen() == Screen::Playing;
                 game::ambient_scene(scene, input.t, beat, &input.hands, &menu_view, aiming);
+                if title::shown(self.fe.screen()) {
+                    self.title.draw(scene, input.head, input.t, beat.map(|(b, _)| b), self.fe.pose().centre.y, &menu_view);
+                }
                 let mut quads = std::mem::take(&mut self.quads);
                 if aiming {
                     self.draw_start_target(input, &menu_view, scene, &mut quads);
@@ -4568,6 +4593,34 @@ mod tests {
         let perfect = rig.host.cues.iter().filter(|c| matches!(c, Cue::Sfx(s) if s.sfx == Sfx::HitPerfect)).count();
         assert!(rig.host.cues.iter().all(|c| !matches!(c, Cue::Sfx(s) if s.sfx == Sfx::HitPerfect && Sfx::tuned_hz(s.variant) < 400.0)), "hits ring in the song's key");
         assert!(perfect > 5, "{perfect} perfect hits");
+    }
+
+    #[test]
+    fn a_pull_past_the_title_panel_shoots_the_name() {
+        let mut rig = Rig::new();
+        rig.step(&[], None, false);
+        assert_eq!(rig.app.screen(), Screen::Title);
+        let count = |rig: &Rig, sfx: Sfx| rig.host.cues.iter().filter(|c| matches!(c, Cue::Sfx(s) if s.sfx == sfx)).count();
+        let pull = |rig: &mut Rig, w: [f32; 3]| {
+            rig.host.cues.clear();
+            let aim = [0, 1, 2].map(|i| w[i] - rig.hand_pos[i]);
+            rig.step(&[], Some(aim), false);
+            let pose = HandPose { pos: rig.hand_pos, rot: math::quat_look(aim), valid: true };
+            rig.step(&[Shot { hand: 1, pose, mono_ns: rig.t_ns + 1 }], Some(aim), false);
+        };
+        let pose = rig.app.fe.pose();
+        pull(&mut rig, title::letter(pose.centre.y, 4));
+        assert_eq!((count(&rig, Sfx::Shot), count(&rig, Sfx::HitPerfect)), (1, 1));
+        // Between the buttons and the rim: the panel stops it.
+        let c = pose.to_world(Vec3 { x: 0.66, y: 0.3, z: 0.0 });
+        pull(&mut rig, [c.x, c.y, c.z]);
+        assert_eq!((count(&rig, Sfx::Shot), rig.app.screen()), (0, Screen::Title));
+        // A button press is not a shot, nor is a pull on other screens.
+        rig.host.cues.clear();
+        rig.press(pulsefire_game::Act::Settings);
+        assert_eq!((count(&rig, Sfx::Shot), rig.app.screen()), (0, Screen::Settings));
+        pull(&mut rig, title::letter(pose.centre.y, 4));
+        assert_eq!(count(&rig, Sfx::Shot), 0);
     }
 
     #[test]

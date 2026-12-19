@@ -468,6 +468,15 @@ impl Driver {
         self.step(&[shot], None);
     }
 
+    /// Shoot letter `i` of the name behind the title with the right hand.
+    pub fn shoot_letter(&mut self, i: usize) {
+        let w = crate::title::letter(self.app.fe.pose().centre.y, i);
+        let aim = [0, 1, 2].map(|k| w[k] - self.hands[1][k]);
+        self.step(&[], Some(aim));
+        let shot = Shot { hand: 1, pose: HandPose { pos: self.hands[1], rot: math::quat_look(aim), valid: true }, mono_ns: self.t_ns };
+        self.step(&[shot], Some(aim));
+    }
+
     /// Tutorial step 1: shoot the big target ahead, then wait out its burst
     /// (the lessons start right after).
     pub fn shoot_start_target(&mut self) {
