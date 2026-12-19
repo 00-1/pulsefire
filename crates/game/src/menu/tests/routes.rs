@@ -210,3 +210,97 @@ fn guess_extensions_stay_with_the_output_that_wrote_them() {
     fe.set_audio_route(Some(AudioRoute::Usb), &mut Vec::new());
     assert!(!fe.profile.to_text().contains("bt-data"));
 }
+
+fn finish_late(d: &mut Driver) {
+    let r = run(1, Difficulty::Normal, Grade::S, 9_000, false);
+    assert_eq!(r.offset_hint(), Some(15));
+    d.fe.song_finished(r, &mut d.cmds);
+    d.frame(Default::default());
+    assert_eq!(d.fe.profile.total_stars(), 3);
+}
+
+fn no_offset(d: &mut Driver, expected: i32) {
+    d.frame(Default::default());
+    assert!(d.fe.layout().find(Act::ApplyOffset).is_none());
+    d.take();
+    // Even an action from the previous layout must leave this output alone.
+    d.fe.activate_quiet(Act::ApplyOffset, &mut d.cmds);
+    assert_eq!(d.fe.profile.settings.get(Key::InputOffset), expected);
+    assert!(d.take().is_empty());
+}
+
+#[test]
+fn silent_hits_cannot_calibrate_a_late_stream() {
+    let mut d = Driver::new();
+    d.fe.set_audio_fault(AudioFault::Off);
+    d.click(Act::Play);
+    d.click(Act::Start);
+    finish_late(&mut d);
+    no_offset(&mut d, 0);
+    d.fe.set_audio_route(Some(AudioRoute::BuiltIn), &mut d.cmds);
+    d.fe.set_audio_fault(AudioFault::None);
+    no_offset(&mut d, 0);
+
+    d.click(Act::Retry);
+    finish_late(&mut d);
+    d.click(Act::ApplyOffset);
+    assert_eq!(d.fe.profile.settings.get(Key::InputOffset), 15);
+    d.fe.activate_quiet(Act::ApplyOffset, &mut d.cmds);
+    assert_eq!(d.fe.profile.settings.get(Key::InputOffset), 15);
+}
+
+#[test]
+fn a_route_change_retires_the_suggestion_even_during_watch() {
+    for when in [Screen::Paused, Screen::Results, Screen::Replay] {
+        let mut d = Driver::new();
+        d.fe.set_audio_route(Some(AudioRoute::BuiltIn), &mut d.cmds);
+        d.fe.profile.route_offsets.push((AudioRoute::Bluetooth, 140, -130));
+        d.click(Act::Play);
+        d.click(Act::Start);
+        if when == Screen::Paused {
+            d.fe.pause(&mut d.cmds);
+        } else {
+            finish_late(&mut d);
+            assert!(d.fe.layout().find(Act::ApplyOffset).is_some());
+            if when == Screen::Replay {
+                d.fe.set_replay_available(true);
+                d.click(Act::WatchReplay);
+            }
+        }
+        assert_eq!(d.fe.screen(), when);
+        d.fe.set_audio_route(Some(AudioRoute::Bluetooth), &mut d.cmds);
+        if when == Screen::Paused {
+            d.click(Act::Resume);
+            finish_late(&mut d);
+        } else if when == Screen::Replay {
+            d.fe.replay_finished(&mut d.cmds);
+        }
+        no_offset(&mut d, 140);
+        d.fe.set_audio_route(Some(AudioRoute::BuiltIn), &mut d.cmds);
+        no_offset(&mut d, 0);
+    }
+}
+
+#[test]
+fn only_a_confirmed_return_to_the_same_output_keeps_the_hint() {
+    for route in [Some(AudioRoute::BuiltIn), None] {
+        let mut d = Driver::new();
+        d.fe.set_audio_route(Some(AudioRoute::BuiltIn), &mut d.cmds);
+        d.click(Act::Play);
+        d.click(Act::Start);
+        d.fe.pause(&mut d.cmds);
+        d.fe.set_audio_route(route, &mut d.cmds);
+        d.click(Act::Resume);
+        finish_late(&mut d);
+        if route.is_some() {
+            d.click(Act::ApplyOffset);
+            assert_eq!(d.fe.profile.settings.get(Key::InputOffset), 15);
+        } else {
+            no_offset(&mut d, 0);
+            d.click(Act::Retry);
+            finish_late(&mut d);
+            no_offset(&mut d, 0);
+            assert_eq!(d.fe.profile.route, Some(AudioRoute::BuiltIn));
+        }
+    }
+}

@@ -34,6 +34,7 @@ mod routes;
 mod settings_pages;
 mod settings_strip;
 mod timing;
+use timing::OffsetAdvice;
 pub use routes::route_label;
 pub use rewards::RewardPreview;
 pub mod tour;
@@ -368,7 +369,7 @@ pub struct FrontEnd {
     hold: Option<(Act, f64, Option<usize>)>,
     result: Option<(RunResult, Progress)>,
     grade: grade::Animation,
-    offset_applied: bool,
+    offset_advice: OffsetAdvice,
     settings_dirty: bool,
     /// Settings rows shown (the host lists the ones it implements).
     visible_keys: Vec<Key>,
@@ -554,7 +555,7 @@ impl FrontEnd {
             hold: None,
             result: None,
             grade: grade::Animation::default(),
-            offset_applied: false,
+            offset_advice: OffsetAdvice::Ready,
             settings_dirty: false,
             visible_keys: Key::ALL.to_vec(),
             pull: [0.0; 2],
@@ -641,6 +642,9 @@ impl FrontEnd {
     pub fn set_audio_fault(&mut self, f: AudioFault) {
         if self.audio_fault != f {
             self.audio_fault = f;
+            if self.audio_off() {
+                self.discard_offset_advice();
+            }
             self.dirty = true;
         }
     }
@@ -862,7 +866,6 @@ impl FrontEnd {
         }
         self.result = Some((r, prog));
         self.grade.restart(self.t);
-        self.offset_applied = false;
         self.replay_ready = false;
         cmds.push(Command::SaveProfile);
         self.go(Screen::Results, cmds);
@@ -1389,10 +1392,10 @@ impl FrontEnd {
             }
             Act::ToSongSelect => self.go(Screen::SongSelect, cmds),
             Act::ApplyOffset => {
-                if let Some(hint) = self.result.as_ref().filter(|_| !self.estimated_run).and_then(|(r, _)| r.offset_hint()) {
+                if let Some(hint) = self.result_offset().filter(|_| self.offset_advice == OffsetAdvice::Ready) {
                     let v = self.profile.settings.get(Key::InputOffset) + hint;
                     self.profile.settings.set(Key::InputOffset, v);
-                    self.offset_applied = true;
+                    self.offset_advice = OffsetAdvice::Applied;
                     self.dirty = true;
                     cmds.push(Command::SettingChanged(Key::InputOffset));
                     cmds.push(Command::SaveProfile);
@@ -2040,13 +2043,14 @@ impl FrontEnd {
         }
         let weak = self.results_plots(&mut l, r);
         self.results_news(&mut l, prog);
-        if let Some(h) = r.offset_hint().filter(|_| !self.estimated_run) {
-            let text = if self.offset_applied {
+        if let Some(h) = self.result_offset() {
+            let applied = self.offset_advice == OffsetAdvice::Applied;
+            let text = if applied {
                 format!("OFFSET {:+} MS  OK", self.profile.settings.get(Key::InputOffset))
             } else {
                 format!("OFFSET {h:+} MS")
             };
-            l.icon_button(Act::ApplyOffset, Rect::new(0.0, -0.42, 1.24, 0.06), Icon::Pulse, text, !self.offset_applied, ButtonLook::Normal);
+            l.icon_button(Act::ApplyOffset, Rect::new(0.0, -0.42, 1.24, 0.06), Icon::Pulse, text, !applied, ButtonLook::Normal);
         }
         if self.tour_run.is_some() {
             self.tour_results_buttons(&mut l);
