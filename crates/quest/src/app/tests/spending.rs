@@ -25,25 +25,29 @@ fn finish(mut d: Driver) -> (pulsefire_core::score::ScoreState, pulsefire_core::
 
 #[test]
 fn a_press_as_the_clock_returns_leaves_the_shots_of_the_gap_alone() {
-    const GAP: i64 = 20;
     for during in [false, true] {
         let mut d = charged();
+        // Long enough to close the window of a target two to five frames in,
+        // and short enough to play on.
+        let w = d.app.running().unwrap().0.judge.windows;
+        let gap = (w.good + w.late_grace) / STEP + 7;
+        assert!(gap < (GAP_PAUSE_SECS * 90.0) as i64);
         // A target early in the gap, whose window has closed by its end,
         // and no hold: the bot cannot see one it has just begun.
         let due = |d: &Driver| {
             let (play, _, frame) = d.app.running().unwrap();
-            let span = frame + 2 * STEP..frame + (GAP + 2) * STEP;
-            let early = frame + 2 * STEP..frame + 8 * STEP;
+            let span = frame + 2 * STEP..frame + (gap + 2) * STEP;
+            let early = frame + 2 * STEP..frame + 5 * STEP;
             let held = play.judge.holds().iter().any(|h| h.start < span.end + STEP && h.end > frame);
             !held && play.judge.targets().iter().filter(|t| early.contains(&t.frame) && t.role == Role::Note).count() > 0
         };
         assert!(d.bot_until(90 * 60, due) < 90 * 60, "a target to lose the clock at");
         let before = d.app.running().unwrap().0.score.clone();
         assert!(before.charged() && before.miss == 0);
-        d.missing_anchors = GAP as usize;
-        for k in 0..=GAP {
+        d.missing_anchors = gap as usize;
+        for k in 0..=gap {
             // As the clock returns, or while it is away.
-            d.confirm = k == if during { GAP / 2 } else { GAP };
+            d.confirm = k == if during { gap / 2 } else { gap };
             d.bot_step();
         }
         let after = d.app.running().unwrap().0.score.clone();
