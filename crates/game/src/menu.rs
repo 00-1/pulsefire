@@ -27,6 +27,7 @@ pub mod players;
 mod records;
 mod rewards;
 mod routes;
+mod timing;
 pub use routes::route_label;
 pub use rewards::RewardPreview;
 pub mod tour;
@@ -317,6 +318,9 @@ pub struct FrontEnd {
     current: Option<(usize, Difficulty, bool)>,
     /// Tempo of the run in progress.
     current_speed: u32,
+    /// XR conversion is unavailable now, or was unavailable during this run.
+    estimated_input: bool,
+    estimated_run: bool,
     /// Section practice for the next start: 0 = whole song, n = section n - 1.
     section: usize,
     /// Section looped by the run in progress.
@@ -704,6 +708,8 @@ impl FrontEnd {
             speed_pct: 100,
             current: None,
             current_speed: 100,
+            estimated_input: false,
+            estimated_run: false,
             section: 0,
             current_section: None,
             start_retry: false,
@@ -1067,8 +1073,8 @@ impl FrontEnd {
             // also when lessons were skipped after three tries.
             self.profile.tutorial_done = true;
             Progress::default()
-        } else if r.speed_pct != 100 {
-            // Practice tempo: a different (easier) run of the chart.
+        } else if r.speed_pct != 100 || self.estimated_run {
+            // Practice tempo or estimated input times.
             Progress::default()
         } else {
             let id = self.songs[r.song].id;
@@ -1082,7 +1088,7 @@ impl FrontEnd {
         if !self.songs[r.song].tutorial {
             let hits = r.counts[..3].iter().map(|&n| u64::from(n)).sum();
             // The longest combo, like records, is for plain full-tempo runs.
-            let combo = if r.flagged() || r.speed_pct != 100 { 0 } else { r.max_combo };
+            let combo = if self.estimated_run || r.flagged() || r.speed_pct != 100 { 0 } else { r.max_combo };
             self.profile.career.add(hits, combo);
         }
         let had_tour = self.profile.tour_cleared();
@@ -1091,7 +1097,9 @@ impl FrontEnd {
             prog.tracers_unlocked.push(TRACER_TOUR);
         }
         let had_streak = progress::tracer_unlocked(&self.profile, TRACER_STREAK);
-        prog.daily = self.daily_song_finished(&r);
+        if !self.estimated_run {
+            prog.daily = self.daily_song_finished(&r);
+        }
         if !had_streak && progress::tracer_unlocked(&self.profile, TRACER_STREAK) {
             prog.tracers_unlocked.push(TRACER_STREAK);
         }
@@ -1398,6 +1406,7 @@ impl FrontEnd {
         let tut = self.songs[song].tutorial;
         let speed_pct = if tut { 100 } else { speed_pct };
         let section = section.filter(|&i| !tut && usize::from(i) < self.sections(song).len());
+        self.start_timing();
         self.current = Some((song, d, no_fail));
         self.current_speed = speed_pct;
         self.current_section = section;
@@ -1586,7 +1595,7 @@ impl FrontEnd {
             }
             Act::ToSongSelect => self.go(Screen::SongSelect, cmds),
             Act::ApplyOffset => {
-                if let Some(hint) = self.result.as_ref().and_then(|(r, _)| r.offset_hint()) {
+                if let Some(hint) = self.result.as_ref().filter(|_| !self.estimated_run).and_then(|(r, _)| r.offset_hint()) {
                     let v = self.profile.settings.get(Key::InputOffset) + hint;
                     self.profile.settings.set(Key::InputOffset, v);
                     self.offset_applied = true;
@@ -1848,6 +1857,8 @@ impl FrontEnd {
             // Silent display clock: say so and offer to reopen the output.
             let ready = self.audio_fault == AudioFault::Off;
             l.chip(Act::RetryAudio, Rect::new(0.0, TITLE_FOOT_Y - 0.03, 0.42, 0.07), Icon::Speaker, "NO AUDIO", ready, ButtonLook::Selected);
+        } else if self.estimated_input {
+            l.label("PRACTICE", 0.0, TITLE_FOOT_Y - 0.007, ui::SMALL_PX, Align::Centre, ui::WARN);
         } else if self.route_prompt() {
             // Why CALIBRATE is lit.
             l.label("NEW AUDIO", 0.0, TITLE_FOOT_Y - 0.007, ui::SMALL_PX, Align::Centre, ui::WARN);
@@ -1861,7 +1872,11 @@ impl FrontEnd {
         let s = &self.songs[self.song];
         let unlocked = progress::song_unlocked(p, s);
         l.label(format!("{} / {}", self.song + 1, self.songs.len()), 0.0, 0.47, ui::SMALL_PX, Align::Centre, ui::DIM);
-        self.daily_mark(&mut l);
+        if self.estimated_input {
+            l.label("PRACTICE", -0.76, 0.47, ui::SMALL_PX, Align::Left, ui::WARN);
+        } else {
+            self.daily_mark(&mut l);
+        }
         l.label(format!("* {}", p.total_stars()), 0.76, 0.47, ui::SMALL_PX, Align::Right, ui::GOLD);
         // Carousel: the neighbouring songs as narrow cards either side, each
         // with its accent swatch over the arrow and its stars (or a lock with
@@ -2134,7 +2149,9 @@ impl FrontEnd {
         let head = if s.tutorial { s.title.to_uppercase() } else { format!("{}{} - {}{flags}{sp}", self.tour_tag(r.song), s.title.to_uppercase(), diff_label(r.difficulty)) };
         l.label(head, 0.0, 0.53, ui::SMALL_PX, Align::Centre, ui::DIM);
         // The grade letter itself is drawn animated in `build`.
-        if r.speed_pct != 100 {
+        if self.estimated_run {
+            l.label("PRACTICE", GRADE_X, 0.04, ui::SMALL_PX, Align::Centre, ui::WARN);
+        } else if r.speed_pct != 100 {
             // Practice earns no stars: show the tempo where they would be.
             l.label(speed_label(r.speed_pct), GRADE_X, 0.04, ui::HEAD_PX, Align::Centre, ui::GOLD);
         } else if s.tutorial {
@@ -2247,7 +2264,7 @@ impl FrontEnd {
             l.label(row, 0.0, y, ui::SMALL_PX, Align::Centre, ui::GOLD);
             y -= 0.0555;
         }
-        if let Some(h) = r.offset_hint() {
+        if let Some(h) = r.offset_hint().filter(|_| !self.estimated_run) {
             let text = if self.offset_applied {
                 format!("OFFSET {:+} MS  OK", self.profile.settings.get(Key::InputOffset))
             } else {

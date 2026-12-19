@@ -954,6 +954,7 @@ unsafe fn run_vulkan(
         if offset_at.elapsed() >= Duration::from_secs(1) {
             offset_at = Instant::now();
             xr_to_mono = xr_mono_offset(instance).or(xr_to_mono);
+            game.fe.set_xr_clock_available(xr_to_mono.is_some());
         }
         let now_ns = audio_out::mono_now_ns();
         let clock = match &audio {

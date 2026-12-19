@@ -87,6 +87,7 @@ impl FrontEnd {
         fe.chart_stats = std::mem::take(&mut self.chart_stats);
         fe.visible_keys = std::mem::take(&mut self.visible_keys);
         fe.calibration_enabled = self.calibration_enabled;
+        fe.estimated_input = self.estimated_input;
         fe.rate = self.rate;
         fe.audio_fault = self.audio_fault;
         fe.hand_lost = self.hand_lost;

@@ -174,10 +174,10 @@ impl FrontEnd {
         run.score = score.score;
         run.max_combo = score.max_combo;
         let hits = score.perfect + score.great + score.good;
-        self.profile.career.add(u64::from(hits.saturating_sub(run.hits)), if assist { 0 } else { run.max_combo });
+        self.profile.career.add(u64::from(hits.saturating_sub(run.hits)), if assist || self.estimated_run { 0 } else { run.max_combo });
         run.hits = hits;
         let best = TourBest { songs: endless_key(run.one_hand).into(), difficulty: run.start, cleared: run.cleared, score: run.score, assist };
-        if run.cleared > 0 {
+        if run.cleared > 0 && !self.estimated_run {
             let had = progress::shell_unlocked(&self.profile, SHELL_ENDLESS);
             run.new_best |= self.profile.record_tour(best);
             run.new_shell |= !had && progress::shell_unlocked(&self.profile, SHELL_ENDLESS);
@@ -237,6 +237,7 @@ impl FrontEnd {
         let pool = self.endless_pool();
         let run = self.endless.as_ref().filter(|r| (r.start, r.one_hand) == (self.difficulty, self.one_hand_runs));
         l.label(format!("{pages} / {pages}"), 0.0, 0.47, ui::SMALL_PX, Align::Centre, ui::DIM);
+        self.tour_timing(&mut l, run.is_some());
         l.label(format!("* {}", p.total_stars()), 0.76, 0.47, ui::SMALL_PX, Align::Right, ui::GOLD);
         l.label("ENDLESS", 0.0, 0.40, ui::HEAD_PX * 1.1, Align::Centre, [1.0, 1.0, 1.0]);
         for (act, x, arrow) in [(Act::PrevTour, -0.72, "<"), (Act::NextTour, 0.72, ">")] {

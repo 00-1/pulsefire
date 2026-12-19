@@ -130,7 +130,7 @@ impl FrontEnd {
         run.over = !r.cleared() || run.played.len() == run.songs.len();
         let (difficulty, one_hand, cleared, score) = (run.difficulty, run.one_hand, run.cleared(), run.score());
         let best = TourBest { songs: self.tour_key(self.tour, one_hand), difficulty, cleared, score, assist: r.assist };
-        let better = cleared > 0 && self.profile.record_tour(best);
+        let better = !self.estimated_run && cleared > 0 && self.profile.record_tour(best);
         if let Some(run) = &mut self.tour_run {
             run.new_best |= better;
         }
@@ -153,6 +153,7 @@ impl FrontEnd {
         let list = &all[self.tour];
         let run = self.tour_run.as_ref().filter(|r| (r.tour, r.difficulty, r.one_hand) == (self.tour, self.difficulty, self.one_hand_runs));
         l.label(format!("{} / {}", self.tour + 1, all.len() + 1), 0.0, 0.47, ui::SMALL_PX, Align::Centre, ui::DIM);
+        self.tour_timing(&mut l, run.is_some());
         l.label(format!("* {}", p.total_stars()), 0.76, 0.47, ui::SMALL_PX, Align::Right, ui::GOLD);
         l.label(format!("TOUR {}", self.tour + 1), 0.0, 0.40, ui::HEAD_PX * 1.1, Align::Centre, [1.0, 1.0, 1.0]);
         for (act, x, arrow) in [(Act::PrevTour, -0.72, "<"), (Act::NextTour, 0.72, ">")] {
