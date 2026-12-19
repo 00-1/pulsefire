@@ -9,6 +9,8 @@ use pulsefire_core::modifier::Modifier;
 const STAR_OFF: [f32; 3] = [0.18, 0.18, 0.22];
 /// Top of the stars' row.
 const STARS_Y: f32 = 0.04;
+/// Centre of the strip that shows how far a failed run came.
+pub(super) const FAIL_STRIP_Y: f32 = -0.30;
 
 impl FrontEnd {
     /// Song, difficulty, flags and tempo, over both pages.
@@ -45,6 +47,9 @@ impl FrontEnd {
         l.label(format!("{}", part(r.max_combo.into())), 0.50, 0.254, ui::BODY_PX, Align::Left, ui::TEXT);
         if shown.landed {
             self.results_badges(l, r, prog);
+            if !r.cleared() {
+                self.results_strip(l, r, FAIL_STRIP_Y);
+            }
         }
         let [pf, gr, gd, ms, ..] = r.counts;
         // One column per judgement: short heading, count under it.

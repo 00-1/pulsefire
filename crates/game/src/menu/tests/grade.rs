@@ -234,3 +234,24 @@ fn calm_results_are_complete_before_the_clock_and_stay_still() {
     }
     assert_eq!(tallies(&d.cmds), [Tally::Grade, Tally::News]);
 }
+
+#[test]
+fn a_failed_run_shows_how_far_it_came() {
+    use crate::progress::SectionAcc;
+    let mut d = Driver::new();
+    let n = d.fe.sections(1).len();
+    let mut sections = vec![SectionAcc::default(); n];
+    sections[0] = SectionAcc { acc_bp: 9_900, judged: 20 };
+    sections[1] = SectionAcc { acc_bp: 4_000, judged: 20 };
+    let mut strip = |grade| {
+        d.fe.song_finished(RunResult { sections: sections.clone(), ..run(1, Difficulty::Normal, grade, 9_000, false) }, &mut Vec::new());
+        d.frame(MenuInput::default());
+        let l = d.fe.layout();
+        assert_no_collisions(l, "failed");
+        l.fills.iter().filter(|f| (f.0.y - crate::menu::results_front::FAIL_STRIP_Y).abs() < 1e-6).map(|f| f.1).collect::<Vec<_>>()
+    };
+    let lit = strip(Grade::F);
+    assert_eq!((lit.len(), lit[0], lit[1]), (n, ui::GOLD, ui::WARN));
+    assert!(lit[2..].iter().all(|&c| c != ui::GOLD && c != ui::WARN), "not reached");
+    assert!(strip(Grade::A).is_empty());
+}
