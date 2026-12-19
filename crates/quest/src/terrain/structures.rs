@@ -6,7 +6,8 @@
 //! Second Wind's lighthouse and jetty (`harbour`) and tower mill whose sails
 //! open in drops (`mill`), Salt Radio's relay mast
 //! (`relay`), Moth Parade's great lamp with its moths (`lamp`), Parallax
-//! Engine's signal box and bracket signal (`signal`), Undertow's wreck with its
+//! Engine's signal box and bracket signal (`signal`) and pithead whose cages
+//! pass each other in drops (`pithead`), Undertow's wreck with its
 //! bow dragged down (`wreck`),
 //! and Night Courier's railway (`city`), clock tower stopped at midnight
 //! in drops (`clock`) and block of flats whose neon sign climbs (`flats`).
@@ -29,6 +30,7 @@ mod harbour;
 mod lamp;
 mod mill;
 mod paddies;
+mod pithead;
 mod relay;
 mod signal;
 #[cfg(test)]
@@ -74,6 +76,7 @@ enum Side {
     Mill,
     Relay,
     Signal,
+    Pithead,
     Wreck,
     Clock,
     Flats,
@@ -107,7 +110,7 @@ fn sides(theme: usize) -> [Side; 3] {
         4 => [Paddies; 3],
         5 => [Substation; 3],
         6 => [Wreck, Stack, Tower],
-        7 => [Signal, Tower, Temple],
+        7 => [Signal, Tower, Pithead],
         8 => [Lamp, Tower, Temple],
         9 => [Relay, Viaduct, Stack],
         10 => [Mill, Lighthouse, Viaduct],
@@ -146,6 +149,7 @@ pub(super) fn taken(theme: usize, piece: usize, x: f32, z: f32) -> bool {
         Side::Lamp => lamp::taken(x, z, side),
         Side::Mill => mill::taken(x, z, side),
         Side::Signal => signal::taken(x, z, side),
+        Side::Pithead => pithead::taken(x, z, side),
         Side::Wreck => wreck::taken(x, z, side),
         Side::Clock => clock::taken(x, z, side),
         Side::Flats => flats::taken(x, z, side),
@@ -306,6 +310,7 @@ impl Faces {
             Side::Lamp => self.lamp(piece, side),
             Side::Mill => self.mill(piece, side),
             Side::Signal => self.signal(piece, side),
+            Side::Pithead => self.pithead(piece, side),
             Side::Wreck => self.wreck(piece, side),
             Side::Clock => self.clock(piece, side),
             Side::Flats => self.flats(piece, side),
