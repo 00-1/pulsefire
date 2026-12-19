@@ -1377,16 +1377,16 @@ impl App {
                     r.gap.polls.clear();
                     r.gap.shots.clear();
                 }
-                // Trigger calibration moves judgement only. The drop cursor already
+                // Trigger calibration moves judgement only. The music cursor already
                 // suppresses beats heard before a pause, even inside the count-in.
-                let beat = r.prep.beat_index(presented, self.rate);
+                let beat = r.danger.presented_beat(&r.prep, presented, self.rate);
                 if let Some(hz) = r.danger.update(&r.play.score, beat, input.t, r.play.milestone_key, &mut self.cues) {
                     host.lowpass(hz, danger::SWEEP_MS);
                 }
                 if r.tutorial.is_none() && r.section.is_none() && r.endless.is_none() && r.watch.is_none()
                     && !r.play.score.failed && !r.play.finished()
                 {
-                    r.danger.drop_pulse(&r.prep, presented, self.rate, input.t, &mut self.cues);
+                    r.danger.drop_pulse(&r.prep, input.t, &mut self.cues);
                 }
                 for o in r.play.outcomes().iter().filter(|_| r.watch.is_none()) {
                     let hit = matches!(o.judgement, Judgement::Perfect | Judgement::Great | Judgement::Good);

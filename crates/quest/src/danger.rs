@@ -47,16 +47,34 @@ pub struct Danger {
     beat: i64,
     /// Until when (display-clock seconds) each hand still feels another cue.
     busy: [f64; 2],
-    drop_cursor: i64,
+    /// Furthest beat presented, including attacks too late to play.
+    cursor: i64,
+    /// This poll reached a fresh attack, shared by heartbeat and drop.
+    onset: bool,
 }
 
 impl Default for Danger {
     fn default() -> Self {
-        Danger { hz: OPEN_HZ, critical: false, beat: i64::MIN, busy: [0.0; 2], drop_cursor: -1 }
+        Danger { hz: OPEN_HZ, critical: false, beat: -1, busy: [0.0; 2], cursor: -1, onset: false }
     }
 }
 
 impl Danger {
+    /// Advance once per presented beat, consuming missed attacks too. Keep
+    /// the last audible beat through stalls and the rewind count-in so a
+    /// heartbeat cannot fire halfway through a beat or repeat on resume.
+    pub(crate) fn presented_beat(&mut self, song: &crate::songbank::Prepared, frame: i64, rate: u32) -> i64 {
+        let beat = song.beat_index(frame, rate);
+        if frame < 0 || beat <= self.cursor {
+            return self.beat;
+        }
+        self.cursor = beat;
+        if frame - song.beat_frame(beat, rate) > i64::from(rate / 40) {
+            return self.beat;
+        }
+        beat
+    }
+
     /// `beat` is the beat sounding now and `t` the display clock; `cues`
     /// holds this frame's other feedback. `key` is the song's chord
     /// (`SfxCmd::milestone_key`). Returns a new music cutoff to sweep to.
@@ -77,11 +95,11 @@ impl Danger {
             return None;
         }
         let health = if score.no_fail { SAFE } else { score.health };
-        let new_beat = beat != self.beat;
+        self.onset = beat != self.beat;
         self.beat = beat;
         if health < CRITICAL {
             self.critical = true;
-            if new_beat {
+            if self.onset {
                 // A new one-shot replaces what the hand is playing: a hit is
                 // worth more than the heartbeat.
                 for hand in (0..2).filter(|&h| t >= self.busy[h]) {
@@ -100,17 +118,11 @@ impl Danger {
     }
 
     /// After update, give idle hands the last bar of the lighting build.
-    /// Consume even suppressed beats so a rewind or recovery cannot replay them.
-    pub(crate) fn drop_pulse(&mut self, song: &crate::songbank::Prepared, now: i64, rate: u32, t: f64, cues: &mut Vec<Cue>) {
+    pub(crate) fn drop_pulse(&self, song: &crate::songbank::Prepared, t: f64, cues: &mut Vec<Cue>) {
+        if !self.onset || self.hz != OPEN_HZ {
+            return;
+        }
         let beat = self.beat;
-        if now < 0 || beat <= self.drop_cursor {
-            return;
-        }
-        self.drop_cursor = beat;
-        // Stay out of danger and discard attacks over 25 ms late after stalls.
-        if self.hz != OPEN_HZ || now - song.beat_frame(beat, rate) > i64::from(rate / 40) {
-            return;
-        }
         let show = &song.pulses.show;
         let opening = show.at(beat as f64);
         let (amplitude, ms) = if opening.drop == Some(0.0) {
@@ -211,8 +223,9 @@ mod tests {
         let frame = |d: &mut Danger, offset, late, health, mut cues: Vec<Cue>| {
             let now = song.beat_frame(drop + offset, rate) + late;
             let t = now as f64 / f64::from(rate);
-            d.update(&score(health), song.beat_index(now, rate), t, 0, &mut cues);
-            d.drop_pulse(&song, now, rate, t, &mut cues);
+            let beat = d.presented_beat(&song, now, rate);
+            d.update(&score(health), beat, t, 0, &mut cues);
+            d.drop_pulse(&song, t, &mut cues);
             cues
         };
         let both = |amplitude| [0, 1].map(|hand| Cue::Haptic { hand, amplitude, ms: 12 });
@@ -230,6 +243,14 @@ mod tests {
         assert!(frame(&mut quiet, -3, 0, 22.0, vec![]).is_empty(), "low life");
         let warning = frame(&mut quiet, -2, 0, 15.0, vec![]);
         assert_eq!((warning.len(), buzzes(&warning)), (2, 2));
+
+        // A missed heartbeat cannot be resurrected by an anchor correction
+        // or by playing back across the pause point. The next beat is live.
+        assert!(frame(&mut quiet, -1, 1_201, 15.0, vec![]).is_empty());
+        assert!(frame(&mut quiet, -1, 1_100, 15.0, vec![]).is_empty());
+        assert!(frame(&mut quiet, -2, 0, 15.0, vec![]).is_empty());
+        assert!(frame(&mut quiet, -1, 0, 15.0, vec![]).is_empty());
+        assert_eq!(buzzes(&frame(&mut quiet, 0, 1_200, 15.0, vec![])), 2);
     }
 
     #[test]
