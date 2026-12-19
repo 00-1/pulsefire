@@ -769,7 +769,7 @@ impl Profile {
     }
 
     /// Parses a profile. Forward compatible within a version: unknown line
-    /// kinds, unknown setting names and offsets for unknown routes are kept
+    /// kinds, settings, route offsets and rows for unfamiliar difficulties are kept
     /// in `extra`; known kinds accept extra trailing fields (a newer build
     /// appends, never reorders); out-of-range values are clamped and
     /// off-step values snap to the nearest step.
@@ -828,6 +828,11 @@ impl Profile {
                         None => p.extra.push(l.to_string()),
                     }
                 }
+                // A new difficulty has its own independent records. Keep them
+                // out of totals without treating the entire slot as corrupt.
+                ["best", _, diff, _, _, _, _, _, _, _, _, ..]
+                | ["practice" | "tour", _, diff, _, _, _, ..]
+                | ["medal", _, diff, _, ..] if Difficulty::from_name(diff).is_none() => p.extra.push(l.to_string()),
                 ["best", id, diff, hash, score, acc, grade, fc, nf, plays, stars, rest @ ..] => {
                     let r = (|| {
                         Some(Record {
@@ -1319,6 +1324,30 @@ mod tests {
         p.route = Some(AudioRoute::Usb);
         let saved = p.to_text();
         assert!(!saved.contains("goal") && !saved.contains("device"));
+    }
+
+    #[test]
+    fn unfamiliar_difficulties_do_not_reset_the_slot() {
+        let rows = [
+            "best z master 0000000000000001 42 9000 S 0 0 1 2 0 tag",
+            "practice z master 4 9000 0 8 long",
+            "medal z master 1 gold",
+            "tour z master 1 42 0 badge",
+        ];
+        let dir = std::env::temp_dir().join(format!("pulsefire-difficulty-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("profile.txt");
+        std::fs::write(&path, format!("pulsefire-profile 1\ntutorial 1\n{}\n", rows.join("\n"))).unwrap();
+        let (mut p, note) = load(&path);
+        assert!(matches!(note, LoadNote::Loaded), "{note:?}");
+        assert!(p.tutorial_done);
+        assert_eq!((p.total_stars(), p.total_medals(), p.tour_cleared()), (0, 0, false));
+        p.insert("z", rec(Difficulty::Hard, 3));
+        save(&path, &p).unwrap();
+        let (q, _) = load(&path);
+        assert_eq!(q.extra, rows);
+        assert_eq!(q, p);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 
