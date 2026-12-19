@@ -86,6 +86,11 @@ fn luminance(pixels: &[u8], eye: usize, at: [f32; 3]) -> Option<f32> {
     let (x, y) = (px(x), px(y));
     let i = (eye * size * size + y * size + x) * 4;
     let rgb = (w > 0.0 && x < size && y < size).then(|| &pixels[i..i + 3])?;
+    Some(luma(rgb))
+}
+
+/// Relative luminance of an sRGB pixel.
+pub(super) fn luma(rgb: &[u8]) -> f32 {
     let linear = |c: u8| (f32::from(c) / 255.0).powf(2.2);
-    Some(0.2126 * linear(rgb[0]) + 0.7152 * linear(rgb[1]) + 0.0722 * linear(rgb[2]))
+    0.2126 * linear(rgb[0]) + 0.7152 * linear(rgb[1]) + 0.0722 * linear(rgb[2])
 }

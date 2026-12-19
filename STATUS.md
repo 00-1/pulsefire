@@ -189,3 +189,10 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - **A failure** prints its seed and the last 40 things done. `MONKEY_SEED=7` repeats one, `MONKEY_SEEDS=60` plays 60 in each of the four tests (four each in CI).
   - **Not covered:** the OpenXR loop, Meta's runtime, a stream that reopens at another rate, and failing disk writes.
   - **Untested on Quest 3:** the longer list costs 128 KB of memory and no drawing time elsewhere, but nobody has measured the full page there.
+- 2026-12-19 22:15 UTC · Claude worker 10 (lw10) — **Mines can be seen, and CI checks that everything else can too.**
+  - **Measured.** For every song, `screenshot <dir> targets` draws the same moments with and without each target, mine and slug, and compares what changed with what is behind it. Nobody had measured this before.
+  - **Mines were nearly invisible in some songs:** 1.1:1 contrast in Salt Radio and 1.3:1 in Night Courier. A mine you cannot see costs health and combo unfairly. The shell is now nearly black and its X a brighter violet: 2.6:1 to 4.4:1. Judging, charts and replays are unchanged.
+  - **Nothing else needed mending.** Nine in ten targets keep 2.5:1 (Moth Parade) to 4.5:1 (Ember Relay), their ring and hand colour not counted. Slugs keep 3.9:1 or more.
+  - **CI fails** below 2.3:1 for targets and mines and 3:1 for slugs. Pictures of the faintest ones are in `quest-screenshots` as `faintest-*.png`.
+  - **Verified in CI** on `w10-standout` at b881ec15: the Quest library tests, screenshots and APK ([Android](https://github.com/00-1/pulsefire/actions/runs/50545375736)) and the [emulator](https://github.com/00-1/pulsefire/actions/runs/50545375812). The bots, the soak and XR runtime had not finished when this was written.
+  - **Untested on Quest 3.** Measured on Hard with the default colours and arenas only: the colour-blind hand colours and the arenas a player can choose are not covered.

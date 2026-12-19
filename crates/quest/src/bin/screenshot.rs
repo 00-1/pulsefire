@@ -12,6 +12,8 @@ mod dither;
 mod legible;
 #[path = "screenshot/store.rs"]
 mod store;
+#[path = "screenshot/targets.rs"]
+mod targets;
 
 use std::path::{Path, PathBuf};
 
@@ -595,6 +597,7 @@ unsafe fn run(out: &Path) {
         ("lesson", lesson_demos),
         ("aftermath", aftermath_gallery),
         ("score", legible::digits),
+        ("targets", targets::stand_out),
     ];
     if want.iter().any(|w| w == "store") {
         store::pictures(&mut cam, out);
