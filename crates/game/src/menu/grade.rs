@@ -20,6 +20,11 @@ const STAR_POP: (f32, f64) = (2.0, 0.15);
 /// A guess until it is measured on a headset.
 const SOUND_AHEAD_SECS: f64 = 0.03;
 
+/// A last shot at the song must not skip the count.
+pub(super) const SKIP_AFTER_SECS: f64 = 0.5;
+/// Frames this far apart: the headset was off or the game was stalled.
+const GAP_SECS: f64 = 0.25;
+
 /// One sound of the results, in order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tally {
@@ -57,6 +62,8 @@ enum Landing {
 
 pub(super) struct Animation {
     landing: Landing,
+    /// When the count could first be seen.
+    opened: f64,
     beat: Option<(f64, f64)>,
     stars: u8,
     /// A failed run counts and lands in silence: its fail sound has played.
@@ -69,7 +76,7 @@ pub(super) struct Animation {
 
 impl Default for Animation {
     fn default() -> Self {
-        Self { landing: Landing::Done, beat: None, stars: 0, cues: false, quarters: 0, sounded: 0 }
+        Self { landing: Landing::Done, opened: 0.0, beat: None, stars: 0, cues: false, quarters: 0, sounded: 0 }
     }
 }
 
@@ -102,10 +109,28 @@ impl FrontEnd {
         let tutorial = self.songs[r.song].tutorial;
         let scored = !tutorial && r.speed_pct == 100 && !self.estimated_run;
         let stars = if scored && r.cleared() { progress::stars_for(r.grade, r.flagged()) } else { 0 };
-        self.grade = Animation { landing: Landing::Waiting(self.t), beat: None, stars, cues: r.cleared(), quarters: u8::MAX, sounded: 0 };
+        self.grade = Animation { landing: Landing::Waiting(self.t), opened: self.t, beat: None, stars, cues: r.cleared(), quarters: u8::MAX, sounded: 0 };
     }
 
-    pub(super) fn run_tally(&mut self, cmds: &mut Vec<Command>) {
+    /// Host, every frame the player is away (system menu, headset off): an
+    /// unfinished count starts over when they are back to see it.
+    pub fn hold_results(&mut self) {
+        if !self.results_settled() {
+            self.grade.restart(self.t);
+        }
+    }
+
+    /// A pull past the buttons may show the rest.
+    pub(super) fn can_skip_tally(&self) -> bool {
+        !self.results_settled() && self.t - self.grade.opened >= SKIP_AFTER_SECS
+    }
+
+    /// `dt`: seconds since the last frame.
+    pub(super) fn run_tally(&mut self, dt: f64, cmds: &mut Vec<Command>) {
+        // As of the last frame: nothing that came due in a gap was seen.
+        if dt > GAP_SECS && self.grade.shown(self.t - dt) != Shown::ALL {
+            self.grade.restart(self.t);
+        }
         if self.profile.settings.flag(Key::ReduceMotion) {
             return self.finish_tally(cmds);
         }
@@ -142,6 +167,11 @@ impl FrontEnd {
 }
 
 impl Animation {
+    fn restart(&mut self, now: f64) {
+        self.landing = Landing::Waiting(now);
+        (self.opened, self.quarters, self.sounded) = (now, u8::MAX, 0);
+    }
+
     fn scale(&self, now: f64) -> Option<f32> {
         let land = match self.landing {
             Landing::Waiting(_) => return None,
