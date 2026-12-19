@@ -130,7 +130,7 @@ mod tests {
     #[test]
     fn every_song_stays_in_the_field_and_moves_smoothly() {
         for spec in CATALOGUE.iter().filter(|s| !s.tutorial) {
-            let chart = Song::generate(spec).chart(Difficulty::Expert);
+            let chart = Song::generate(*spec).chart(Difficulty::Expert);
             for seated in [false, true] {
                 let mut p = Play::with_arena(&chart, RATE, pulsefire_core::judge::Arena { seated, ..Default::default() });
                 let last = p.judge.last_frame() + 1;
