@@ -2150,6 +2150,11 @@ mod tests {
                             let secs = song.tempo.tick_to_seconds(n.tick + dur) - song.tempo.tick_to_seconds(n.tick);
                             let sweep: f32 = path[..usize::from(len)].windows(2).map(|w| cell_sweep_deg(w[0], w[1])).sum();
                             assert!(f64::from(sweep) <= f64::from(sr.max_hold_dps) * secs + 1e-3, "{} {d:?}: hold {} sweeps {sweep} deg in {secs} s", spec.id, n.id);
+                            if len > 1 {
+                                let first = f64::from(cell_sweep_deg(path[0], path[1]));
+                                let limit = f64::from(figures::first_dps(d, sr.max_hold_dps));
+                                assert!(first <= limit * secs / f64::from(len - 1) + 1e-3, "{} {d:?}: hold {} starts with a jerk", spec.id, n.id);
+                            }
                             assert!(dur >= BEAT && dur % HOLD_TICK == 0);
                             holds.push((n.tick, n.tick + dur, n.kind));
                         }
