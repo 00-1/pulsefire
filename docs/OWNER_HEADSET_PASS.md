@@ -131,6 +131,9 @@ Decides: the open tuning calls (Expert pip radius, TUBE_RADIUS 0.30 m, HOLD_ONSE
    - Do far blocks shimmer or crawl when you move your head?
    - Can you feel the tempo from the lit rows on the ground? (SETTINGS > BEAT LINES turns them off.)
    - Does the platform's edge feel safe, and does it line up with your real floor?
+   - **Dots.** Land, sky and fog are shaded with a pattern of dots, fixed to the world. Do they sit still and look the same to both eyes, or do they crawl or sparkle when you move your head? Are they too coarse, or too fine to see? (Sizes: `surface_dots` and `sky_dots` in `quest/shaders/dither.glsl`.)
+   - **Gates.** Every eight bars you pass under a gate, on a downbeat. Exciting, or do you want to duck? Too often? (`FIELD_SKY` in `quest/src/terrain/structures.rs` is its height.)
+   - Do the towers, ruins and loose stones make any target harder to pick out?
 17. **Drops and weather.** Play Ember Relay, then Moth Parade on Normal, then look at Salt Radio in SONG SELECT.
    - You can see a drop's lit land coming for about 70 m. Does riding into it on the downbeat feel good, or does seeing it early spoil the surprise?
    - Do its lights ever hide a target, above all the lit tree tops at the sides?
