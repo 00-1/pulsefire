@@ -4,7 +4,8 @@
 //! bins and hydrants in the streets, gorse, flints, fence lengths, creels and
 //! driftwood on the downs by the sea, aerials in the snow, toadstools and logs in the wood, vents and pipes
 //! on the engine's plates, dry scrub, cable drums and lightning rods on the
-//! mesas, rice shoots and stone lanterns in the paddies, daisies in the
+//! mesas, rice shoots, sheaves, stepping stones, baskets, bamboo and stone
+//! lanterns in the paddies, daisies in the
 //! meadow, cinders and basalt stubs by the lava, glass clusters, chips and
 //! split geodes on the canyon floor, shells, urchins, anemones and sand
 //! ripples on the sea bed, heather and fallen dressed stones on the moor).
@@ -102,6 +103,15 @@ enum Bit {
     Fence,
     /// A lobster creel set down on the grass, two hoops over its base.
     Creel,
+    /// A sheaf of cut rice stood up to dry: a pale bundle tied with a dark
+    /// band, its ears splayed on top, sometimes a second one leant on it.
+    Sheaf,
+    /// Two or three flat stepping stones in a row along the way.
+    Steps,
+    /// A woven basket: a dark base, a pale rim, sometimes a lid set beside it.
+    Basket,
+    /// Two or three bamboo canes with dark joints and a leaf at the top.
+    Bamboo,
 }
 
 /// What lies around in a biome, by weight, and the share of level columns that
@@ -126,7 +136,8 @@ fn kit(theme: usize) -> (&'static [(Bit, f32)], f32) {
         // Copper Circuit: scrub and old works on the mesas.
         5 => (&[(Stone, 3.0), (Scrub, 2.5), (Mound, 1.5), (Coil, 1.0), (Rod, 1.0)], 0.06),
         // Lantern Drift: rice in the paddies, lanterns on their banks.
-        4 => (&[(Shoots, 4.0), (Tuft, 1.5), (Stone, 1.5), (Lantern, 1.0)], 0.07),
+        // Nothing new is lit: no more light in a drop before C17.
+        4 => (&[(Shoots, 3.5), (Sheaf, 1.5), (Steps, 1.5), (Tuft, 1.2), (Bamboo, 1.2), (Basket, 1.0), (Stone, 1.0), (Lantern, 1.0)], PADDY_SHARE),
         // Static Bloom: a meadow, light, as its garden already fills the view.
         3 => (&[(Daisy, 3.0), (Mound, 1.5), (Stone, 1.0)], 0.03),
         // Ember Relay: cooled slag and broken columns on the black rock.
@@ -153,6 +164,11 @@ const STREET_SHARE: f32 = 0.13;
 /// Share of Second Wind's level columns that get something: the downs had
 /// tufts and stones only and room in the budget (37k vertices in view).
 const DOWNS_SHARE: f32 = 0.09;
+
+/// Share of Lantern Drift's level columns that get something: the paddies
+/// had shoots, tufts and stones mostly, and room in the budget (37.6k vertices
+/// in view).
+const PADDY_SHARE: f32 = 0.08;
 
 /// Night Courier's cars run in these lanes (`terrain::movers`): nothing there.
 fn in_lane(theme: usize, x: f32) -> bool {
@@ -266,6 +282,10 @@ fn put(f: &mut Faces, theme: usize, piece: usize, n: usize, bit: Bit, [x, y, z]:
         Bit::Flint => [0.3, 0.25],
         Bit::Fence => [0.45, 0.06],
         Bit::Creel => [0.3, 0.22],
+        Bit::Sheaf => [0.32, 0.3],
+        Bit::Steps => [0.2, 0.42],
+        Bit::Basket => [0.26, 0.4],
+        Bit::Bamboo => [0.3, 0.22],
         _ => [0.45, 0.45],
     };
     let (x, z) = (x + jig(1, size[0]), z + jig(2, size[1]));
@@ -525,6 +545,46 @@ fn put(f: &mut Faces, theme: usize, piece: usize, n: usize, bit: Bit, [x, y, z]:
                 f.block([x + 0.17 * s, y + 0.24, z], [0.05, 0.24, 0.4], Mat::Rock);
             }
             f.block([x, y + 0.37, z], [0.4, 0.04, 0.05], Mat::Rock);
+        }
+        Bit::Sheaf => {
+            // Tied a third of the way up; the ears splay wider than the stalks.
+            f.block([x, y + 0.3, z], [0.24, 0.6, 0.24], Mat::Pale);
+            f.block([x, y + 0.24, z], [0.28, 0.06, 0.28], Mat::Dark);
+            f.block([x, y + 0.66, z], [0.36, 0.12, 0.36], Mat::Pale);
+            if r(3) < 0.4 {
+                // A second sheaf leant against the first, lower and to the side.
+                f.block([x + 0.2, y + 0.22, z - 0.12], [0.18, 0.44, 0.18], Mat::Pale);
+                f.block([x + 0.2, y + 0.18, z - 0.12], [0.22, 0.05, 0.22], Mat::Dark);
+            }
+        }
+        Bit::Steps => {
+            let n = if r(3) < 0.5 { 2 } else { 3 };
+            for k in 0..n {
+                let dz = 0.3 * (k as f32 - (n - 1) as f32 / 2.0);
+                let w = 0.26 + 0.1 * r(4 + k);
+                f.block([x + 0.06 * (r(7 + k) - 0.5), y + 0.04, z + dz], [w, 0.08, 0.2], Mat::Rock);
+            }
+        }
+        Bit::Basket => {
+            f.block([x, y + 0.14, z], [0.4, 0.28, 0.4], Mat::Dark);
+            f.block([x, y + 0.3, z], [0.48, 0.05, 0.48], Mat::Pale);
+            if r(3) < 0.35 {
+                // The lid, set down on the ground beside it.
+                f.block([x + 0.04, y + 0.02, z + 0.3], [0.4, 0.04, 0.16], Mat::Pale);
+            }
+        }
+        Bit::Bamboo => {
+            let n = if r(3) < 0.5 { 2 } else { 3 };
+            for (k, (dx, dz)) in [(-0.1f32, 0.04f32), (0.1, -0.08), (0.02, 0.14)].into_iter().take(n).enumerate() {
+                // Under a metre: the room the field leaves on its banks.
+                let h = 0.6 + 0.35 * r(4 + k as i32);
+                f.block([x + dx, y + h / 2.0, z + dz], [0.08, h, 0.08], Mat::Leaf);
+                f.block([x + dx, y + h * 0.45, z + dz], [0.1, 0.04, 0.1], Mat::Dark);
+                if k == 0 {
+                    // One leaf off the top, sideways.
+                    f.block([x + dx - 0.1, y + h - 0.06, z + dz], [0.2, 0.03, 0.08], Mat::Leaf);
+                }
+            }
         }
         Bit::Mound => unreachable!(),
     }
