@@ -1170,6 +1170,9 @@ impl App {
         }
         let head = Vec3 { x: input.head[0], y: input.head[1], z: input.head[2] };
         self.fe.set_music_beat(self.preview_beat(input));
+        if self.away {
+            self.fe.hold_results();
+        }
         self.menu_rotation = input.head_rot;
         self.fe.update(input.t, head, input.yaw, &mi, &mut self.cmds);
         if accept_input && quit_only {

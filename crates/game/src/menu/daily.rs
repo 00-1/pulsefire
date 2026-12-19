@@ -187,7 +187,8 @@ impl FrontEnd {
         Some(d.streak)
     }
 
-    /// Title: DAILY beside TOUR, with the streak (gold with a tick once done).
+    /// Title: DAILY beside TOUR, with the streak. Lit until it is done, then
+    /// gold with a tick.
     pub(super) fn daily_title(&self, l: &mut Layout<Act>, row: Rect) {
         let Some(d) = self.active_daily() else {
             l.chip(Act::Tour, row, Icon::Tour, "TOUR", true, ButtonLook::Normal);
@@ -200,7 +201,8 @@ impl FrontEnd {
             (false, 0) => "DAILY".into(),
             (false, n) => format!("DAILY X{n}"),
         };
-        l.chip(Act::Daily, right, Icon::Daily, text, true, ButtonLook::Normal);
+        let look = if d.done { ButtonLook::Normal } else { ButtonLook::Selected };
+        l.chip(Act::Daily, right, Icon::Daily, text, true, look);
         if d.done {
             l.buttons.last_mut().expect("just pushed").accent = ui::GOLD;
         }
@@ -244,6 +246,23 @@ mod tests {
         d.frame(MenuInput::default());
         d.click(Act::Daily);
         assert_eq!((d.fe.modifier, d.fe.difficulty), (Modifier::Fade, Difficulty::Normal));
+    }
+
+    #[test]
+    fn the_title_lights_daily_until_it_is_done() {
+        let mut d = Driver::new();
+        (d.fe.profile.tutorial_done, d.fe.profile.calibrated) = (true, true);
+        d.fe.set_day(100);
+        let mut look = |done| {
+            d.fe.profile.daily.as_mut().unwrap().done = done;
+            d.fe.dirty = true;
+            d.frame(MenuInput::default());
+            let l = d.fe.layout();
+            // A/X still starts with PLAY.
+            assert_eq!(l.buttons[d.fe.default_focus().unwrap()].act, Act::Play);
+            l.buttons[l.find(Act::Daily).unwrap()].look
+        };
+        assert_eq!([false, true].map(&mut look), [ButtonLook::Selected, ButtonLook::Normal]);
     }
 
     #[test]
