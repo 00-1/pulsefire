@@ -210,9 +210,12 @@ impl Song {
                 let beams: Vec<(u64, u64)> = notes.iter().filter(|n| matches!(n.shape, Shape::Hold { .. })).map(|n| (n.tick, n.end_tick())).collect();
                 let beam = |t: u64| beams.iter().any(|&(a, e)| t + HALF_BEAT >= a && t <= e + HALF_BEAT);
                 let apart = |t: u64| notes.iter().filter(|n| kind(&n.shape)).map(|n| n.tick.abs_diff(t) / BAR).min().unwrap_or(u64::MAX).min(8);
+                // What is shot between a splitter's three stays a plain tap.
+                let split: Vec<(u64, u64)> = notes.iter().filter(|n| is_split(&n.shape)).map(|n| (n.tick, n.end_tick())).collect();
+                let alone = |t: u64, end: u64| !split.iter().any(|&(a, e)| t <= e && end >= a);
                 let best = (0..notes.len())
                     .flat_map(|i| self.others(d, notes, i, &beam, &tune).into_iter().map(move |(s, more)| (i, s, more)))
-                    .filter(|&(i, s, more)| kind(&s) && own(notes[i].tick, notes[i + more].tick) && apart(notes[i].tick) >= 2)
+                    .filter(|&(i, s, more)| kind(&s) && own(notes[i].tick, notes[i + more].tick) && alone(notes[i].tick, notes[i + more].tick) && apart(notes[i].tick) >= 2)
                     .max_by_key(|&(i, _, _)| {
                         let t = notes[i].tick;
                         (apart(t), t % BEAT == 0, hash3(self.spec.seed, t, 15))
@@ -225,7 +228,7 @@ impl Song {
                 let between = (0..notes.len())
                     .flat_map(|i| [astride(self, notes, i, &beam).map(|s| (i, s, 3)), split_astride(self, notes, i, &beam).map(|(s, span)| (i, s, span))])
                     .flatten()
-                    .filter(|&(i, s, span)| kind(&s) && own(notes[i].tick, notes[i + span - 1].tick) && apart(notes[i].tick) >= 2)
+                    .filter(|&(i, s, span)| kind(&s) && own(notes[i].tick, notes[i + span - 1].tick) && alone(notes[i].tick, notes[i + span - 1].tick) && apart(notes[i].tick) >= 2)
                     .max_by_key(|&(i, _, _)| (apart(notes[i].tick), notes[i].tick % BEAT == 0, hash3(self.spec.seed, notes[i].tick, 15)));
                 let Some((i, shape, span)) = between else { break };
                 let t = notes[i].tick;
@@ -280,6 +283,7 @@ mod tests {
                     let between: Vec<_> = real.iter().filter(|n| n.tick > s.tick && n.tick <= s.end_tick()).collect();
                     astride += usize::from(!between.is_empty());
                     for n in between {
+                        assert!(n.shape == Shape::Tap, "{} {d:?}: {n:?} asks too much inside {s:?}", spec.id);
                         assert!((n.tick - s.tick) % BEAT == HALF_BEAT, "{} {d:?}: {n:?} on a shot of {s:?}", spec.id);
                         for k in 0..=2 {
                             let (col, _) = s.pip_cell(k);
