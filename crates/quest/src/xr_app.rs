@@ -617,7 +617,6 @@ unsafe fn run_vulkan(
     // `adb shell setprop debug.pulsefire.quality 0` (then restart) never
     // lowers the picture to hold the frame rate; 1 to 4 hold that step.
     let mut quality = Quality::from_property(&debug_property(c"debug.pulsefire.quality"));
-    game.perf.quality = quality.step();
     let mut was_in_song = false;
     let poll_ms = input_poll::period_ms(&debug_property(c"debug.pulsefire.input"));
     let mut poller: Option<InputPoller> = None;
