@@ -1267,7 +1267,8 @@ impl Play {
     fn feedback(&mut self, o: &Outcome, t: f64, cues: &mut Vec<Cue>) {
         let pan = self.listener.pan(o.pos);
         let variant = o.note_id.unwrap_or(0);
-        let tuned = self.hit_notes.as_ref().and_then(|n| n.at(o.target_frame)).map_or(Sfx::hit_seed(variant), |n| Sfx::tuned_variant(n, variant));
+        let pitch = self.hit_notes.as_ref().and_then(|n| n.at(o.target_frame));
+        let tuned = pitch.map_or(Sfx::hit_seed(variant), |n| Sfx::tuned_variant(n, variant));
         match (o.part, o.judgement) {
             // Held tick: quiet pulse and light haptic (GAME_DESIGN §8).
             (Part::Tick(k), Judgement::Perfect) => {
@@ -1304,6 +1305,9 @@ impl Play {
             }
             // The beam slips away: a thud, and grey blocks where it was held.
             (Part::Break, _) => {
+                // A pitched miss drops out of the beam's note. Without a
+                // song use the same A5 as an untuned hold tick.
+                let variant = Sfx::tuned_variant(pitch.unwrap_or(81), variant);
                 cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Miss, pan, gain: 0.35, variant }));
                 if let Some(h) = o.hand {
                     cues.push(Cue::Haptic { hand: h as usize, amplitude: 0.4, ms: 35 });
@@ -1390,6 +1394,7 @@ impl Play {
             };
             let variant = match sfx {
                 Sfx::HitPerfect | Sfx::HitGreat => impact.variant(tuned),
+                Sfx::Miss => Sfx::hit_seed(variant),
                 Sfx::HitGood if impact == Impact::Plain => Sfx::hit_seed(variant),
                 Sfx::HitGood => impact.variant(tuned),
                 _ => variant,
@@ -3768,6 +3773,27 @@ mod tests {
         assert_eq!((shards, buzz), (24, [0.9, 0.9]));
         assert_eq!(sounds, [(Sfx::HitPerfect, 0.7)]);
         assert_eq!(felt(HOLD_CHART, Part::Note, Judgement::Perfect).2, [0.0, 0.9], "one hand for the rest");
+    }
+
+    #[test]
+    fn only_the_broken_beam_gets_a_pitched_miss() {
+        let mut p = Play::new(&Chart::parse(HOLD_CHART).unwrap(), RATE, [0.0, 1.6, 0.0]);
+        let tg = p.judge.targets()[0];
+        let song = pulsefire_audio::song::Song::generate(pulsefire_audio::song::find("static-bloom").unwrap());
+        let notes = Arc::new(song.hit_notes(RATE));
+        let pitch = notes.at(tg.frame).unwrap();
+        p.tune(&notes);
+        let mut sound = |part, judgement, id| {
+            let o = Outcome { note_id: Some(id), judgement, error: 0, hand: Some(Hand::Right), frame: tg.frame, target_frame: tg.frame, pos: p.judge.position(&tg, tg.frame), part };
+            let mut cues = Vec::new();
+            p.feedback(&o, 1.0, &mut cues);
+            cues.into_iter().find_map(|c| if let Cue::Sfx(s) = c { Some(s.variant) } else { None }).unwrap()
+        };
+        let tuned = Sfx::tuned_variant(pitch, tg.id);
+        assert_eq!(sound(Part::Tick(1), Judgement::Perfect, tg.id), Sfx::hold_tick(tuned, 1, 4));
+        assert_eq!(sound(Part::Tick(3), Judgement::Perfect, tg.id), Sfx::hold_tick(tuned, 3, 4));
+        assert_eq!(sound(Part::Break, Judgement::Miss, tg.id), tuned);
+        assert_eq!(Sfx::tuned_hz(sound(Part::Note, Judgement::Miss, u32::MAX)), 0.0);
     }
 
     #[test]

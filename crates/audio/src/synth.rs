@@ -91,6 +91,7 @@ pub enum Sfx {
     /// Falling sine plus filtered noise for Good (played 4 dB down).
     HitGood,
     /// Soft 300 -> 150 Hz down-sweep, no transient, for an expired note.
+    /// A tuned variant adds the falling ring of a broken hold.
     Miss,
     /// Bitcrushed noise for shooting a mine (150 ms).
     MineHit,
@@ -726,7 +727,17 @@ impl Voice {
                 let f = 150.0 + 150.0 * decay(t, 0.05);
                 let x = tri(adv(&mut self.ph[0], f, dt));
                 let soft = onepole(&mut self.lp, x, 900.0, dt);
-                soft * (t / 0.005).min(1.0) * decay(t, 0.06) * v * 0.6
+                // A broken beam also loses its ringing pitch over one
+                // octave. Keep the soft attack and the ordinary miss tail.
+                let thud = soft * decay(t, 0.06) * 0.6;
+                let sound = if self.freq > 0.0 {
+                    let fall = decay(t, 0.025);
+                    let hz = self.freq * (0.5 + 0.5 * fall);
+                    thud * 0.85 + sine(adv(&mut self.ph[2], hz, dt)) * fall * 0.22
+                } else {
+                    thud
+                };
+                sound * (t / 0.005).min(1.0) * v
             }
             Patch::Sfx(Sfx::MineHit) => {
                 // A three-bit sample-and-hold slows from 8 to 2 kHz as

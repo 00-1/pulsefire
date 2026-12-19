@@ -795,7 +795,7 @@ impl Mixer {
                     if c.variant & crate::SfxCmd::HIGH_OCTAVE != 0 { root * 2.0 } else { root }
                 },
                 Sfx::Shot => Sfx::shot_pitch(c.variant),
-                Sfx::HitPerfect | Sfx::HitGreat | Sfx::HitGood | Sfx::HoldTick => Sfx::tuned_hz(c.variant),
+                Sfx::HitPerfect | Sfx::HitGreat | Sfx::HitGood | Sfx::HoldTick | Sfx::Miss => Sfx::tuned_hz(c.variant),
                 _ => 0.0,
             };
             let var = match c.sfx {
@@ -1653,6 +1653,33 @@ mod tests {
             assert!(power(&shard, 3520.0) > 10.0 * power(&plain, 3520.0));
             assert!(energy(&shard, 55) < 1e-6 && energy(&plate, 55) > 0.01);
             assert!(energy(&plate, 80) < 1e-6 && energy(&core, 80) > 0.01);
+        }
+    }
+
+    #[test]
+    fn broken_beam_falls_over_the_miss_and_fades_with_it() {
+        for rate in [44_100, 48_000, 96_000] {
+            let play = |variant, block| {
+                let q = Arc::new(SfxQueue::new());
+                let mut m = Mixer::new(rate, q.clone());
+                q.push(SfxCmd { gain: 0.35, ..sfx(Sfx::Miss, variant) });
+                render_all(&mut m, rate as usize / 6, block)
+            };
+            let miss = play(0, 192);
+            let energy = |x: &[f32]| x.iter().map(|s| s * s).sum::<f32>();
+            for note in [70, 81, 86] {
+                let v = Sfx::tuned_variant(note, 1);
+                let beam = play(v, 192);
+                assert!(beam.iter().zip(play(v, 127)).all(|(a, b)| (a - b).abs() < 1e-7));
+                assert!(beam[0] == 0.0 && energy(&beam[rate as usize / 4..]) < 1e-6);
+                assert!(energy(&beam) < 2.0 * energy(&miss));
+                // Remove the thud and count cycles in two 20 ms windows.
+                let ring: Vec<_> = beam.iter().zip(&miss).step_by(2).map(|(a, b)| a - 0.85 * b).collect();
+                let cycles = |i| ring[i..i + rate as usize / 50].windows(2).filter(|w| w[0] <= 0.0 && w[1] > 0.0).count() as f32;
+                let expected = Sfx::tuned_hz(v) * 0.02;
+                assert!((cycles(1) - 0.84 * expected).abs() < 1.2);
+                assert!((cycles(rate as usize / 20) - 0.55 * expected).abs() < 1.2);
+            }
         }
     }
 
