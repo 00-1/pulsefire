@@ -335,6 +335,23 @@ mod tests {
         assert!(covered.into_iter().all(|x| x));
     }
 
+    /// What the culled passes draw winds the way it faces, the land included.
+    #[test]
+    fn solid_meshes_wind_outwards() {
+        let m = MeshSet::build();
+        let soft = |i: usize| is_glow(i) || i == MeshId::Sky as usize;
+        let ranges = m.ranges.iter().enumerate().filter(|(i, _)| !soft(*i)).map(|(_, r)| *r);
+        let land = m.ground.iter().map(|p| (p.first, p.all));
+        for (first, n) in ranges.chain(land) {
+            for t in m.vertices[first as usize..(first + n) as usize].chunks_exact(3) {
+                let f = face_normal([t[0].pos, t[1].pos, t[2].pos]);
+                for v in t {
+                    assert!((0..3).map(|k| f[k] * v.nrm[k]).sum::<f32>() > 0.0, "{t:?}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn meshes_have_outward_normals_and_ranges() {
         let m = MeshSet::build();

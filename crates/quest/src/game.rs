@@ -124,6 +124,8 @@ impl Scene {
     /// A full list leaves the rest out: growing it would copy it on the
     /// frame thread.
     pub fn add(&mut self, list: usize, i: Instance) {
+        // A mirrored mesh would show its inside (`render::Pass::cull`).
+        debug_assert!(!(i.scale[..3].iter().product::<f32>() < 0.0), "mesh {list} turned inside out: {:?}", i.scale);
         let l = &mut self.lists[list];
         if l.len() == l.capacity() {
             self.over = self.over.saturating_add(1);
