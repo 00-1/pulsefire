@@ -118,6 +118,8 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] New effect sounds that happen at a spot in the arena (whoever adds one): add them to `placed` in `audio/src/space.rs`, or they keep the plain pan in headphones.
 
 ## From cloud agents
+- [ ] lw6 holds `tools/android_emulator.py`: this patch adds one function, one call in `play_debug`'s `try:` list and a new `LIMIT`. Harvest with a 3-way merge. ([report](docs/cloud/emulator-20261219-2307.md))
+- [ ] After the first CI run: if the emulator's audio never re-anchors after the reopen (a run paused by an "audio never anchored" stall), look at that log before changing anything in the game. ([report](docs/cloud/emulator-20261219-2307.md))
 - [ ] docs lane: add the two §7 sentences above to GAME_DESIGN "Lesson order", items 9 and 10. ([report](docs/cloud/tutorial-20261219-2316.md))
 - [ ] docs lane: put the two GAME_DESIGN.md lines above into Cosmetic unlocks and Daily. ([report](docs/cloud/progression-20261219-2335.md))
 - [ ] Harvester/owner: the TASKS line "core-tests or a local worker: update the `//!` rules list at the top of `crates/core/src/judge.rs`" is done by this patch. Remove it. ([report](docs/cloud/core-tests-20261219-2316.md))
