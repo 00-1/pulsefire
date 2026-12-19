@@ -321,7 +321,7 @@ Song select's MOD chip cycles one optional twist for the next run:
 
 * Each modifier has one **medal** per song and difficulty, earned by a full-tempo clear without No-Fail or aim assist. Song select shows the chosen difficulty's medals beside the stars (gold when earned). The title shows the total opposite the stars once there is one.
 * Scores, stars and replays of modifier runs count as usual. Records keep the plain chart's hash; the replay header flags the modifier, and a MIRROR replay holds the mirrored chart's hash, and a 1 HAND replay that of the chart for its hand.
-* RETRY and RESTART keep the modifier. The tutorial never takes one. AUTO shows MIRROR, FADE and 1 HAND.
+* RETRY and RESTART keep the modifier. The tutorial ignores song modifiers and has its own 1 HAND launch. AUTO shows MIRROR, FADE and 1 HAND.
 * Profile line: `medal <song> <difficulty> <bits>` (1 MIRROR, 2 FADE, 4 1 LIFE, 8 1 HAND). Older builds keep it untouched.
 
 ### Rewards
@@ -432,6 +432,8 @@ Offsets are stored per audio route (built-in vs headphone or Bluetooth), and the
 ### Tutorial flow
 
 The tutorial is played to "First Light", with up to three attempts per lesson before moving on.
+
+Choose **1 HAND** beside TUTORIAL or on the First Light card to practise with the dominant hand. This skips hand colours and twins, keeps all four burst drills at one shot per beat and converts the mixed run like a 1 HAND song. Either tutorial counts as complete. Neither earns medals.
 
 1. Pointer and recentre.
 2. Pulse targets, one per bar, with the early/late meter on.

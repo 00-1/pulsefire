@@ -323,6 +323,7 @@ pub enum Verdict {
 pub struct Tutorial {
     /// This player's lessons, in order.
     stages: Vec<Stage>,
+    hand: Option<Hand>,
     stage: usize,
     tries: u8,
     /// Result of each finished stage (true = passed).
@@ -333,8 +334,27 @@ pub struct Tutorial {
 impl Tutorial {
     /// `dodge`: with the obstacles lesson (OBSTACLES is not off).
     pub fn new(dodge: bool) -> Tutorial {
-        let stages = STAGES.into_iter().filter(|&s| dodge || s != Stage::Dodge).collect();
-        Tutorial { stages, stage: 0, tries: 0, results: Vec::new(), flash: None }
+        let stages = STAGES
+            .into_iter()
+            .filter(|&s| dodge || s != Stage::Dodge)
+            .collect();
+        Tutorial {
+            stages,
+            hand: None,
+            stage: 0,
+            tries: 0,
+            results: Vec::new(),
+            flash: None,
+        }
+    }
+
+    /// The regular 1 HAND transform replaces twins with taps and assigns
+    /// every shot to one hand. Neither two-controller drill applies.
+    pub fn one_handed(mut self, hand: Hand) -> Self {
+        self.stages
+            .retain(|s| !matches!(s, Stage::Colours | Stage::Twins));
+        self.hand = Some(hand);
+        self
     }
 
     pub fn stage(&self) -> Stage {
@@ -359,17 +379,26 @@ impl Tutorial {
             // a full bar to read the timing meter and line up the next shot.
             chart.notes.retain(|n| n.tick % BAR == 0);
         }
-        if self.stage() == Stage::Bursts && self.tries > 0 {
-            // Keep the subdivision challenge, but end both sweeps at
-            // the same familiar cell. Dropping a pip instead would let
-            // whole-beat shots alone pass (10/12 instead of 10/14).
+        if self.stage() == Stage::Bursts {
             for note in &mut chart.notes {
-                if let Shape::Burst { n, dir, .. } = &mut note.shape {
-                    dir.0 *= 2.0 / f32::from(*n);
+                if let Shape::Burst { n, dir, step } = &mut note.shape {
+                    // At 90 BPM half beats fall below Easy's one-hand
+                    // trigger gap. Keep all four sweeps inside their bars.
+                    if self.hand.is_some() {
+                        *step = BEAT;
+                    }
+                    // On retries end both sweeps at the familiar cell.
+                    // Keep all pips so two-hand play still needs offbeats.
+                    if self.tries > 0 {
+                        dir.0 *= 2.0 / f32::from(*n);
+                    }
                 }
             }
         }
-        chart
+        match self.hand {
+            Some(h) => chart.one_handed(h),
+            None => chart,
+        }
     }
 
     /// Obstacles of the attempt starting at `start_bar`, none but in the
@@ -611,6 +640,26 @@ mod tests {
                     assert_eq!(tut.finish(&score, bar as f64 * 4.0), verdict);
                 }
                 assert_eq!(tut.stage(), Stage::Colours);
+            }
+        }
+    }
+
+    #[test]
+    fn one_hand_keeps_four_burst_sweeps_even_on_retries() {
+        for hand in [Hand::Left, Hand::Right] {
+            let mut t = Tutorial::new(false).one_handed(hand);
+            while t.stage() != Stage::Bursts {
+                assert_eq!(t.finish(&perfect_score(&t.chart(1)), 0.0), Verdict::Passed);
+            }
+            for bar in [12, 17] {
+                let c = t.chart(bar);
+                c.validate().unwrap();
+                assert_eq!(perfect_score(&c).perfect, 14);
+                assert!(c.notes.iter().all(|n| n.end_tick() < (bar + 4) * BAR));
+                for pair in c.notes.chunks_exact(2) {
+                    assert_eq!(pair[0].pip_cell(2) == pair[1].pip_cell(3), bar == 17);
+                }
+                assert_eq!(t.finish(&ScoreState::new(Difficulty::Easy, true), 0.0), Verdict::Retry);
             }
         }
     }

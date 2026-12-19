@@ -1269,7 +1269,21 @@ impl Play {
             Judgement::Perfect | Judgement::Great | Judgement::Good => show::heat_for(self.score.multiplier()),
             _ => 0.0,
         };
+        // Both halves share an id. A successful Note closes the pair even
+        // when the two presses were resolved in separate batches.
         let pip = matches!(o.part, Part::Pip(_));
+        let target = o.hand.zip(o.note_id).and_then(|(hand, id)| {
+            self.judge.targets().iter().find(|g| g.id == id && pip == matches!(g.role, Role::Pip(_)) && g.kind.accepts(hand)).copied()
+        });
+        let twin = target.and_then(|g| {
+            let Role::TwinHalf { partner } = g.role else { return None };
+            if o.judgement == Judgement::Miss {
+                return None;
+            }
+            let other = &self.judge.targets()[partner];
+            Some(a((self.judge.position(&g, o.frame) + self.judge.position(other, o.frame)) * 0.5))
+        });
+        let kind = target.map(|g| g.kind);
         let p = a(o.pos);
         match o.judgement {
             Judgement::Miss => {
@@ -1291,7 +1305,7 @@ impl Play {
                     _ => (1.6, 0.15, [0.12, 0.12, 0.14]),
                 };
                 let radius = self.judge.radius * scale * (1.0 + 0.4 * heat);
-                self.push_fx(Fx { kind: FxKind::Shock { radius, secs }, pos: p, t0: t, colour });
+                self.push_fx(Fx { kind: FxKind::Shock { radius, secs }, pos: twin.unwrap_or(p), t0: t, colour });
             }
             Judgement::MineHit if self.view.reduce_motion => {
                 // Preserve a local penalty cue without shards or a shockwave.
@@ -1330,10 +1344,10 @@ impl Play {
             let amplitude = (amplitude + 0.1 * heat) * if pip { 0.8 } else { 1.0 };
             cues.push(Cue::Haptic { hand: h as usize, amplitude, ms });
             self.last_hit[h as usize] = t;
-            // A completed twin is felt in both hands.
-            let twin = o.part == Part::Note && o.note_id.is_some_and(|id| self.judge.targets().iter().any(|g| g.id == id && matches!(g.role, Role::TwinHalf { .. })));
-            if twin {
-                cues.push(Cue::Haptic { hand: 1 - h as usize, amplitude, ms });
+            if twin.is_some() {
+                let other = 1 - h as usize;
+                cues.push(Cue::Haptic { hand: other, amplitude, ms });
+                self.last_hit[other] = t;
             }
         }
         if burst > 0.0 && !self.view.reduce_motion {
@@ -1344,8 +1358,6 @@ impl Play {
             }
             let count = (PARTICLES_PER_HIT as f32 * burst * (1.0 + 0.75 * heat) * if pip { 0.5 } else { 1.0 }).round() as u32;
             // The target breaks into its own colour, with the grade's in it.
-            let target = o.note_id.and_then(|id| self.judge.targets().iter().find(|g| g.id == id && pip == matches!(g.role, Role::Pip(_)))).copied();
-            let kind = target.map(|g| g.kind);
             let body = match (o.judgement, kind) {
                 (Judgement::MineHit, _) => MINE_RIM,
                 (Judgement::Good, _) | (_, None) => colour,
@@ -1364,6 +1376,9 @@ impl Play {
     /// Breaks the target of `o` into its own colour at `force` (0..=1), with
     /// no grade in it: a twin's first half, the end of a hold.
     fn shatter_note(&mut self, o: &Outcome, force: f32, variant: u32, t: f64) {
+        if self.view.reduce_motion {
+            return;
+        }
         let pos = a(o.pos);
         // Which half of a twin it was is known by the hand that hit it.
         let kind = self.judge.targets().iter().find(|g| Some(g.id) == o.note_id).map(|g| g.kind);
@@ -3497,6 +3512,40 @@ mod tests {
     }
 
     const TWIN_CHART: &str = "pulsefire-chart 1\nsong t\nseed 0x1\ndifficulty normal\nppq 480\ntempo 0 120.0\ntwin 960 1 - b2,f2\ntap 3840 2 any d2\n";
+
+    #[test]
+    fn twin_impacts() {
+        let chart = Chart::parse(TWIN_CHART).unwrap();
+        for (first, calm, gap) in [(Hand::Left, false, 960), (Hand::Right, false, 960), (Hand::Left, true, 960), (Hand::Right, false, 3360)] {
+            let mut p = Play::new(&chart, RATE, [0.0, 1.6, 0.0]);
+            let mut cues = Vec::new();
+            p.view.reduce_motion = calm;
+            let fire = |p: &mut Play, hand: Hand, frame, cues: &mut Vec<Cue>| {
+                let t = frame as f64 / RATE as f64;
+                p.shoot(frame, hand, aim_at(p, hand as usize, frame), t, cues);
+                p.update(frame + 1, t, cues);
+            };
+            fire(&mut p, first, 48000, &mut cues);
+            assert_eq!((p.particles.len(), p.score.combo), (if calm { 0 } else { 12 }, 0));
+            assert!(cues.iter().any(|c| matches!(c, Cue::Sfx(s) if s.sfx == Sfx::HitGreat && s.gain == 0.4)));
+            cues.clear();
+            fire(&mut p, if first == Hand::Left { Hand::Right } else { Hand::Left }, 48000 + gap, &mut cues);
+            if gap == 3360 {
+                // Both shots inside the window, but 70 ms apart.
+                assert_eq!(p.score.miss, 1);
+                assert!(!cues.iter().any(|c| matches!(c, Cue::Haptic { hand, .. } if *hand == first as usize)));
+                assert!(!p.fx.iter().any(|fx| matches!(fx.kind, FxKind::Shock { .. })));
+                continue;
+            }
+            assert_eq!((p.particles.len(), p.score.combo), (if calm { 0 } else { 36 }, 1));
+            for hand in 0..2 {
+                assert!(cues.contains(&Cue::Haptic { hand, amplitude: 0.9, ms: 25 }));
+            }
+            assert_eq!(p.last_hit[0], p.last_hit[1]);
+            let ring = p.fx.iter().find(|fx| matches!(fx.kind, FxKind::Shock { .. })).unwrap();
+            assert!(ring.pos[0].abs() < 0.001);
+        }
+    }
 
     #[test]
     fn a_twin_breaks_half_by_half_and_is_felt_in_both_hands() {
