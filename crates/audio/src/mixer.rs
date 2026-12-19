@@ -653,7 +653,8 @@ impl Mixer {
         }).min().map(|(_, _, i)| i)
     }
 
-    fn drain_sfx(&mut self, remaining: &mut usize) {
+    fn drain_sfx(&mut self, remaining: &mut usize) -> bool {
+        let mut started = false;
         // Concurrent refills cannot extend callback work indefinitely.
         while *remaining > 0 {
             let Some(c) = self.queue.pop() else { break };
@@ -676,6 +677,7 @@ impl Mixer {
                 Sfx::Milestone => ((c.variant >> 8) & 1) as f32,
                 _ => var,
             };
+            started = true;
             self.sfx[slot].start(Patch::Sfx(c.sfx), freq, c.gain * self.sfx_gain, 0.0, c.pan, var, self.serial);
             // The mine crunch, accents and the fail keep their own §8 lengths.
             if !matches!(c.sfx, Sfx::MineHit | Sfx::Milestone | Sfx::Recover | Sfx::Fail) {
@@ -691,6 +693,7 @@ impl Mixer {
                 }
             }
         }
+        started
     }
 
     /// Opens the layers `heat` has reached, and starts the fade of those it
@@ -863,21 +866,28 @@ impl Mixer {
         // before polling again so arrivals during limiting also get in.
         let mut start = 0;
         let mut finish_to = |m: &mut Self, end: usize| {
-            let mut active = false;
+            // Scan once per warning interval. Once idle, only a new
+            // command can wake this bus before the next warning.
+            let mut active = m.sfx.iter().any(|v| v.active);
+            let mut first = true;
             while start < end {
                 let step = 2 * PICKUP_FRAMES;
-                if start != 0 && start % step == 0 {
-                    before_pickup(start / 2);
-                    m.drain_sfx(&mut remaining);
-                }
                 let next = end.min(start + step - start % step);
                 let chunk = &mut out[start..next];
-                active |= m.sfx.iter().any(|v| v.active);
-                m.render_sfx(chunk, sfx_target, active);
+                if first || active || m.drain_frames > 0 {
+                    m.render_sfx(chunk, sfx_target, active);
+                    first = false;
+                }
                 for s in chunk {
                     *s = soft_clip(*s);
                 }
                 start = next;
+                // As at frame zero, admit live commands before a warning
+                // on the same sample, never at the end of the callback.
+                if start < 2 * frames as usize && start % step == 0 {
+                    before_pickup(start / 2);
+                    active |= m.drain_sfx(&mut remaining);
+                }
             }
         };
         if let Some(first) = warnings {
@@ -1354,6 +1364,34 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn late_hit_after_idle_and_split_warnings_matches_separate_callbacks() {
+        let run = |split| {
+            let q = Arc::new(SfxQueue::new());
+            let mut m = Mixer::new(48_000, q.clone());
+            m.load(Arc::from([FrameEvent::obstacle(103, ObstacleCue::Left), FrameEvent::obstacle(144, ObstacleCue::Duck)]), 0);
+            m.set_playing(true);
+            let mut out = [0.0; 512];
+            let publish = |at| {
+                if at == 96 || at == 144 {
+                    assert!(q.push(sfx(Sfx::HitPerfect, at as u32)));
+                }
+            };
+            if split {
+                for (i, chunk) in out.chunks_mut(96).enumerate() {
+                    publish(i * 48);
+                    m.render(chunk);
+                }
+            } else {
+                m.render_block(&mut out, publish);
+            }
+            out
+        };
+        let reference = run(true);
+        assert!((96..103).contains(&onset(&reference)));
+        assert_eq!(run(false), reference);
     }
 
     #[test]
