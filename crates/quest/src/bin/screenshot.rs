@@ -820,20 +820,26 @@ fn arena_gallery(cam: &mut Camera, out: &Path) {
 /// Every species near enough to judge its drawing, just before its beat:
 /// free, left and right, as `enemies.png`.
 fn enemy_gallery(cam: &mut Camera, out: &Path) {
-    use pulsefire::enemies::{self, Stance};
+    use pulsefire::enemies::{self, Species, Stance};
     let hands = [pulsefire::game::LEFT_COLOUR, pulsefire::game::RIGHT_COLOUR];
     let mut scene = Scene::default();
     let rows = enemies::ALL.len().div_ceil(5);
     for (k, s) in enemies::ALL.into_iter().enumerate() {
-        let (col, row) = ((k % 5) as f32 - 2.0, (k / 5) as f32);
+        let row = k / 5;
+        let width = (enemies::ALL.len() - row * 5).min(5);
+        let col = (k % 5) as f32 - (width - 1) as f32 * 0.5;
         let body = [[0.85, 0.75, 1.00], hands[0], hands[1]][k % 3];
+        let theme = match s {
+            Species::Skate | Species::Stingray | Species::Manta | Species::CrownRay => pulsefire_game::catalogue::theme("glasswork"),
+            _ => k as u8,
+        };
         enemies::draw(&mut scene, s, &Stance {
-            pos: [0.76 * col, HEAD[1] + 0.65 * ((rows - 1) as f32 * 0.5 - row), -2.4],
+            pos: [0.76 * col, HEAD[1] + 0.65 * ((rows - 1) as f32 * 0.5 - row as f32), -2.4],
             face: math::quat_axis_angle([0.0, 1.0, 0.0], -0.2 * col),
             size: 0.28,
             body,
-            trim: enemies::trim(k as u8, s, body, &hands),
-            glow: [0.3, 0.6, 1.0][(k / 5).min(2)],
+            trim: enemies::trim(theme, s, body, &hands),
+            glow: [0.3, 0.6, 1.0][row.min(2)],
             beat: Some(4.25),
             id: k as u32,
         });
@@ -869,7 +875,11 @@ fn enemy_gallery(cam: &mut Camera, out: &Path) {
     }
 
     // The boss in the middle of its fight and just after its end.
-    for (id, name, ms) in [("moth-parade", "fight", -4000), ("night-courier", "fight", -4000), ("ember-relay", "fight", -6000), ("ember-relay", "dead", 180), ("moth-parade", "dead", 400), ("glasswork", "fight", -4000)] {
+    for (id, name, ms) in [
+        ("moth-parade", "fight", -4000), ("night-courier", "fight", -4000), ("ember-relay", "fight", -6000),
+        ("ember-relay", "dead", 180), ("moth-parade", "dead", 400),
+        ("glasswork", "fight", -4000), ("glasswork", "dead", 240),
+    ] {
         let spec = find(id).expect("song");
         let song = Song::generate(spec);
         let chart = song.chart(Difficulty::Hard);
