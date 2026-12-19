@@ -176,5 +176,3 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - **Lost session.** `fault.rs` can lose the OpenXR session in mid-song. The emulator checks that the song is paused and saved, the instance destroyed and the game able to open again. lw2 builds on this.
   - **Verified in CI:** Overdrive on `w1-overdrive-3`: [Android APK](https://github.com/00-1/pulsefire/actions/runs/50524087703) with the bot gate, [emulator](https://github.com/00-1/pulsefire/actions/runs/50524087680), [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50524087777) and [Foundations](https://github.com/00-1/pulsefire/actions/runs/50524087756). It was then rebased onto newer commits.
   - **Untested on Quest:** whether the letters are understood without words, whether pressing spoils the aim, and whether four bars feels right (**Overdrive** in [headset checks](docs/headset-checks.md)).
-
-- **CI red on main** ([Android APK](https://github.com/00-1/pulsefire/actions/runs/50528722994)) after cloud patch(es) b37fd232 "Drifting air in depth tone steps, darker where targets come from". Not proven to be the cause; not reverted.
