@@ -690,8 +690,8 @@ impl Voice {
             Patch::Sfx(Sfx::Fail) => {
                 // Two octaves down from A4, a shade over a quarter tone apart.
                 let f = 440.0 * (-2.0 * (t / self.len).min(1.0)).exp2();
-                let sq = |p: f32| if p < 0.5 { 1.0 } else { -1.0 };
-                let raw = sq(adv(&mut self.ph[0], f, dt)) + sq(adv(&mut self.ph[1], f * 1.03, dt));
+                let square = |ph: &mut f32, hz| pulse(adv(ph, hz, dt), 0.5, hz * dt);
+                let raw = square(&mut self.ph[0], f) + square(&mut self.ph[1], f * 1.03);
                 onepole(&mut self.lp, raw * 0.5, 1600.0, dt) * (t / 0.004).min(1.0) * decay(t, 0.25) * v * 0.4
             }
             Patch::Sfx(Sfx::Recover) => {
