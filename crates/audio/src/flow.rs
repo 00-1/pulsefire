@@ -3,6 +3,7 @@
 //! autoplay hands take them; twins and mines are left out, and a burst is
 //! its head.
 
+use crate::song::figures;
 use crate::song::{Section, Song};
 use pulsefire_core::chart::{Chart, Note, NoteKind, Shape};
 use pulsefire_core::tempo::PPQ;
@@ -130,13 +131,13 @@ pub fn measure(song: &Song, chart: &Chart) -> Flow {
 }
 
 /// Title and head of the sim report's flow table, for [`row`]s.
-pub const HEADER: &str = "\n## Chart flow\n\nRepeat: notes placed as in an earlier bar of the same music, or mirrored. Contour: melody steps the targets follow. Jacks: one hand twice in a row within 300 ms, per 100 notes. Speed: p95 travel of one hand.\n\n| song | difficulty | notes | per s | repeat | contour | jacks | speed deg/s | left |\n|---|---|---:|---:|---:|---:|---:|---:|---:|\n";
+pub const HEADER: &str = "\n## Chart flow\n\nRepeat: notes placed as in an earlier bar of the same music, or mirrored. Contour: melody steps the targets follow. Jacks: one hand twice in a row within 300 ms, per 100 notes. Speed: p95 travel of one hand. Crossed: hand-coloured targets on the other hand's side. Turn: how far the middle of the action swings, 10th to 90th percentile. Row: targets in the fullest half row. Jerks: a hand thrown over 48 degrees and back within a second.\n\n| song | difficulty | notes | per s | repeat | contour | jacks | speed deg/s | left | crossed | turn deg | row | jerks |\n|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n";
 
 /// One chart's line of the flow table.
 pub fn row(song: &Song, c: &Chart) -> String {
-    let f = measure(song, c);
+    let (f, m) = (measure(song, c), figures::moves(&c.notes, &c.tempo));
     format!(
-        "| {} | {} | {} | {:.1} | {:.0}% | {:.0}% | {:.1} | {:.0} | {:.0}% |\n",
+        "| {} | {} | {} | {:.1} | {:.0}% | {:.0}% | {:.1} | {:.0} | {:.0}% | {} | {:.0} | {:.0}% | {} |\n",
         c.song,
         c.difficulty.name(),
         c.notes.len(),
@@ -145,7 +146,11 @@ pub fn row(song: &Song, c: &Chart) -> String {
         f.contour * 100.0,
         f.jacks,
         f.speed,
-        f.left * 100.0
+        f.left * 100.0,
+        m.crossed,
+        m.turn,
+        m.row * 100.0,
+        m.jerks
     )
 }
 
@@ -188,9 +193,10 @@ mod tests {
             for d in Difficulty::ALL {
                 let f = measure(&song, &song.chart(d));
                 let tag = format!("{} {d:?}: {f:?}", spec.id);
-                assert!(f.repeat >= 0.7, "{tag}");
+                // Known music moves a known way, but a long drop's second
+                // half has figures of its own.
+                assert!(f.repeat >= 0.5 && (spec.tutorial || f.repeat <= 0.9), "{tag}");
                 if d == Difficulty::Hard {
-                    assert!(f.repeat >= 0.8, "{tag}");
                     assert!(f.contour >= 0.9, "{tag}");
                 }
                 assert!((0.4..=0.6).contains(&f.left), "{tag}");

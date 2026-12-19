@@ -184,15 +184,33 @@ The **auto-charter** is a deterministic function of (song seed, difficulty):
 
 1. Take events at or above the salience threshold.
 2. Merge events with the same tick.
-3. Enforce spacing and density caps on whole sets of like-placed events (same kind of section, same bar of the four-bar phrase, same offset): higher salience first, then the stronger beat. The last of several drops counts as its own kind of section, so it gets its own thinning, colours and shapes, and its lanes turn inside out (the tutorial's song repeats instead). In drops Easy also takes the tune's beats, and the drums' every other bar.
+3. Enforce spacing and density caps on whole sets of like-placed events (same kind of section, same bar of the four-bar phrase, same offset): higher salience first, then the stronger beat. The last of several drops counts as its own kind of section, so it gets its own thinning, colours, shapes and figures (the tutorial's song repeats instead). In drops Easy also takes the tune's beats, and the drums' every other bar.
 4. Assign hands and lanes a phrase at a time, so the same music gives the same pattern:
    * hands take turns, and every other phrase answers the one before as its mirror image
-   * lead → rows and columns following the melody's pitch contour, also where a drum shares the tick
-   * kick → lower rows, snare → near the centre, bass → wide columns
+   * the columns come from the phrase's figure (Choreography, below)
+   * the tune's rows follow its pitch, also where a drum shares the tick; kicks, bass and snares keep their own height, moved by the figure
 5. Turn sustained pad or lead notes ≥ 1 beat long into holds (the free hand plays on alone), and brisk runs that are not the tune into bursts inside one bar. The chart's holds are shared out by section length, so verses cannot use up the drops' holds (`Song::hold_budget`).
    Then fold evenly spaced taps, at least 0.26 s apart, into armoured targets and splitters (same shots, same sounds), and put a shield on some single taps. On Easy an armoured target gets its second hit from the next beat instead.
 6. Place mines on rests at least a quarter beat from every shot, including individual burst pips.
 7. Aim each burst toward the next target on its starting side within two beats. Try eight directions at half a cell per pip. Keep the inward sweep unless a clear path shortens the return or clears an overlap at equal distance. Check every pip against heads, both twin halves and mines through one beat after the burst, leaving half a cell of space on new paths.
+
+8. On Easy and Normal, the first armoured target, hold, twin and so on comes alone: no single target within two beats of it.
+
+**Choreography** (`audio/src/song/figures.rs`). Every two bars have a figure for both hands. Each song goes through all seven in an order of its own. The same two bars of a verse or drop keep their figure when they come back, answers mirror it, and the second eight bars of a long section have others. The first drop always has a crossover.
+
+| Figure | Both hands |
+| --- | --- |
+| Fan | rise and open, then close |
+| Sweep | travel together from one side to the other |
+| Wheel | one goes over the other, as on a steering wheel |
+| Seesaw | change between high and low every two beats |
+| Ladder | climb from wide to narrow |
+| Square | visit four corners |
+| Cross | swap sides for two beats, twice. Hard and Expert only (a Fan below), always in hand colours, never over a hold |
+
+* **Long notes** bend up to 2, 3 or 4 times from Normal to Expert, on their hand's side and within the speed limit in every part. A chart with fewer than 2, 3, 4 or 4 (Easy to Expert) gets more where the music holds a note under busier instruments. The other hand keeps the shots it has time for.
+* **Twins** on Hard and Expert often have one hand up to a row higher.
+* **Checked for every chart:** no hand is thrown over 48 degrees and back within a second, no half row has more than half the targets, and the middle of the action swings at least 12 degrees. `cargo run --release -p pulsefire-audio --example flow` prints the figures.
 
 The result must be identical on every platform: integer maths and a seeded PCG RNG only. Fixture tests compare the generated chart text exactly.
 
