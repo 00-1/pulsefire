@@ -27,7 +27,7 @@ const LIFT: f32 = 2.2;
 const BLOCK: f32 = 0.34;
 const BEHIND_M: f32 = 1.2;
 /// Seconds before the shot that it comes into view, and that it is in place.
-const IN_SECS: (f32, f32) = (1.3, 0.55);
+pub(crate) const IN_SECS: (f32, f32) = (1.3, 0.55);
 /// Seconds it takes to leave: gone as its slug arrives.
 const OUT_SECS: f32 = 0.5;
 /// Where it comes from and leaves to: metres outwards and up.
