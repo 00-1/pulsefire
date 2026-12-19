@@ -82,7 +82,7 @@ mod tests {
                 a
             };
             assert_eq!(directions(None), [1.0, 0.0, 0.0]);
-            let beat_secs = 60.0 / 112.0;
+            let beat_secs = tempo.tick_to_seconds(u64::from(pulsefire_core::tempo::PPQ));
             for n in [0.0, 17.0, 127.0] {
                 let [low, middle, high, next] = [0.0, 0.5, 2.0 / 3.0, 1.0]
                     .map(|t| directions(Some(tempo.beat_at_seconds((n + t) * beat_secs))));
