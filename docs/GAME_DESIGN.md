@@ -47,7 +47,6 @@ A thin **progress line** under the life bar fills until the last note. Tutorial,
 | **Twin** | `twin` | Both | Two hand-coloured shells joined by a faint bar | Both hands must hit within 60 ms of each other *and* each inside the window. Judged as one note at the worse of the two grades. |
 | **Sustain beam** | `hold` | Either or L/R | Head shell plus a glowing tube that runs to an end node, possibly along a path of cells | Hit the head, then keep the trigger held and the ray inside the tube (radius 0.30 m) until the end. A hold tick scores every 1/8 beat. Releasing more than 1/8 beat early, or leaving the tube for more than 150 ms, breaks the hold but does not count as a Miss. Time outside the tube in the hold's first 200 ms is not counted (reaction time to the cursor starting to move). |
 | **Burst** | `burst` | Either or L/R | Head plus 2–8 small linked pips along a direction, step 1/8 or 1/16 beat | The head and each pip are separate notes with their own windows. Pip hit radii are 0.9× the head radius on Easy and Normal, 0.8× on Hard and Expert. |
-| **Armoured** | `armor` | Either or L/R | A shell with one dark plate (its hand colour, darker) above it for each further hit owed, the second plate below; plates bob on the beat | 2–3 shots at one lock point, `step` 1/8 to one beat apart. The plates fly in with the body and it waits at its lock point; each hit knocks a plate off and the timing ring closes again on the next beat. The head scores as a note, each later hit as a pip (combo and points, not streak) with its own window and the full hit radius. Charted on Hard and Expert only (up to 3 hits); the tutorial teaches them. |
 | **Void mine** | `mine` | — | Dark faceted shell in a slow purple X, with no ring (a closed ring means shoot). It drifts 15% slower than notes | Do not shoot. A hit costs health and breaks combo. If left alone it dissolves silently and counts toward nothing. |
 
 **Shape rules as implemented** (2026-12-18, Claude worker 4; `pulsefire_core::judge`, CI-tested, not playtested):
@@ -57,7 +56,7 @@ A thin **progress line** under the life bar fills until the last note. Tutorial,
 * Hold tube radius is max(0.30 m, the difficulty hit radius), so Easy's tube is never narrower than its targets. The ray must follow a cursor moving along the path at constant speed from head time to end time.
 * A broken hold resets combo and multiplier, ends the Full Combo and costs half a Miss of health; its remaining ticks count 0 accuracy. Pips cost or earn half a note's health.
 * The multiplier streak counts taps, heads and Twins; pips and held ticks add combo and points (at the current multiplier) but not streak.
-* Auto-charter: holds come from pads and leads of at least one beat; the holding hand gets no coloured notes until half a beat after the end, and the free hand gets notes at least a quarter beat apart. Bursts come from evenly spaced runs. Armoured targets come from runs of 2–3 kick, snare or clap notes 1/8 or one beat apart, shared out over the song like holds (at most 6 on Hard, 8 on Expert); no mine sits on an armoured target's cell while it waits. Twins sit on bar downbeats with both hands free. Easy: up to 4 straight holds and nothing else.
+* Auto-charter: holds come from pads and leads of at least one beat; the holding hand gets no coloured notes until half a beat after the end, and the free hand gets notes at least a quarter beat apart. Bursts come from evenly spaced runs. Twins sit on bar downbeats with both hands free. Easy: up to 4 straight holds and nothing else.
 
 **Hit volumes.** A hit volume is a sphere at the target's position evaluated at the corrected shot time. Its radius is larger than the visual shell, and aim is pass/fail (it does not grade):
 
@@ -193,7 +192,6 @@ twin    2880   3   -     b2,f2
 hold    3840   4   R     e3     dur=960 path=e3>f3>f2
 burst   5760   5   any   c2     n=4 step=120 dir=+1,0
 mine    6720   6   -     d3
-armor   7680   7   any   c3     hits=3 step=480
 ```
 
 Validation rejects any file where:
@@ -201,7 +199,7 @@ Validation rejects any file where:
 * the header or version is unknown, or the song ID or seed does not match the song definition;
 * tempo is ≤ 0 or tempo changes are out of order;
 * ticks are not in non-decreasing order, or note IDs are not unique;
-* a cell is outside the grid, or a hold, burst or armoured target runs past the song end, or an armoured target has other than 2–3 hits or a step outside 240–480 ticks.
+* a cell is outside the grid, or a hold or burst runs past the song end.
 
 The chart hash (SHA-256 of the normalised text) is stored with scores and replays.
 
@@ -406,9 +404,8 @@ The tutorial is played to "First Light", with up to three attempts per lesson be
 4. Holds.
 5. Twins.
 6. Bursts.
-7. Armoured targets (two hits, then three).
-8. Mines.
-9. A 30 s mixed run that is scored but cannot fail.
+7. Mines.
+8. A 30 s mixed run that is scored but cannot fail.
 
 Teach each step through demonstration, highlighting, stage icons and progress pips. Keep text to short labels and numbers. Completing the tutorial unlocks nothing that is otherwise gated, but it is offered once.
 

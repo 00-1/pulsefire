@@ -457,7 +457,6 @@ unsafe fn run(out: &Path) {
     let mut cam = Camera { gpu: &gpu, renderer: &mut renderer, targets: &targets, image, extent, blank: None, work: Vec::new() };
     arena_gallery(&mut cam, out);
     mine_gallery(&mut cam, out);
-    armour_gallery(&mut cam, out);
     show_gallery(&mut cam, out);
     debris_gallery(&mut cam, out);
     if std::env::args().nth(2).as_deref() != Some("arenas") {
@@ -819,38 +818,6 @@ fn mine_gallery(cam: &mut Camera, out: &Path) {
         play.build_scene_with(frame, t, chart.tempo.beat_at_seconds(t), None, true, &hands, &mut scene);
         cam.capture(&scene, &out.join(format!("mine-{id}.png")));
     }
-}
-
-/// An armoured target closing on its first hit (two plates), then on its
-/// second after the first landed (one plate), as `armour-<plates>.png`.
-fn armour_gallery(cam: &mut Camera, out: &Path) {
-    let id = "glasswork";
-    let song = Song::generate(find(id).expect("song"));
-    let chart = song.chart(Difficulty::Hard);
-    let targets = play_targets(&chart);
-    let head = targets.iter().position(|t| t.armour == 3 && t.sub == 0).expect("a Hard chart has three-hit armour");
-    for plates in [2usize, 1] {
-        let mut play = Play::new(&chart, RATE, HEAD);
-        play.view = pulsefire::app::view_of(&Profile::default(), id);
-        let next = head + 2 - plates;
-        let frame = targets[next].frame - i64::from(RATE) / 8;
-        // Everything before it shot on the beat (the head too for one plate).
-        let hit = targets[..next].iter().filter(|t| t.kind != NoteKind::Mine).count();
-        if hit > 0 {
-            render_frame(&mut play, hit);
-        }
-        let t = frame as f64 / f64::from(RATE);
-        play.update(frame, t, &mut Vec::new());
-        assert_eq!(play.judge.plates_left(next) as usize, plates, "armour picture setup");
-        let hands = hands_for(&play, frame);
-        let mut scene = Scene::default();
-        play.build_scene_with(frame, t, chart.tempo.beat_at_seconds(t), None, true, &hands, &mut scene);
-        cam.capture(&scene, &out.join(format!("armour-{plates}.png")));
-    }
-}
-
-fn play_targets(chart: &pulsefire_core::Chart) -> Vec<pulsefire_core::judge::Target> {
-    Play::new(chart, RATE, HEAD).judge.targets().to_vec()
 }
 
 /// A hit breaking up and a miss crumbling, as `debris-<what>.png`.
