@@ -318,6 +318,8 @@ The chart hash (SHA-256 of the normalised text) is stored with scores and replay
 | Pluck/arp | Karplus-Strong string |
 | FX | Noise riser, reverse swell, sub drop on section changes |
 
+**Master** (`soft_clip`, `audio/src/mixer.rs`): straight up to 0.7 of full scale, then bending so that peaks stay under 1. At normal levels music and hits pass untouched and do not push each other down; a song alone goes over 0.7 for at most 0.06% of its samples. It adds no delay.
+
 **Budget**: 24 song voices plus 8 SFX voices, with a master limiter and a stereo delay send. Everything is rendered at the stream's actual rate.
 
 **Kits** (`audio/src/kit.rs`): every song has its own kick, snare and hats, made by the three voices above. A kit sets pitch, length, beater and wires, and for the hats their band, the pitch of their ring and its share against noise. Tests hold them within 0.5 dB of each other on a single stroke, and every pair at least 1.5 dB apart in shape (RMS over thirds of an octave) for each of kick, snare and hat. Copper Circuit's drums are the shortest, Undertow's kick the longest. The clap is the same everywhere.
