@@ -277,6 +277,7 @@ pub const MAX_DELAY_SECS: f32 = 2.0;
 pub struct FrameEvent {
     pub frame: i64,
     pub patch: Patch,
+    /// Hz, or the number of a drum's `kit`.
     pub freq: f32,
     pub vel: f32,
     pub gate: f32,

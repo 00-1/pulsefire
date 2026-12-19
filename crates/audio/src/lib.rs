@@ -12,6 +12,7 @@
 pub mod ambience;
 pub mod flow;
 pub mod heat;
+pub mod kit;
 pub mod mixer;
 pub mod queue;
 mod reverb;

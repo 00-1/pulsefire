@@ -305,6 +305,8 @@ The chart hash (SHA-256 of the normalised text) is stored with scores and replay
 
 **Budget**: 24 song voices plus 8 SFX voices, with a master limiter and a stereo delay send. Everything is rendered at the stream's actual rate.
 
+**Kits** (`audio/src/kit.rs`): every song has its own kick, snare and hats, made by the three voices above. A kit sets pitch, length, beater, wires and how much top the hats keep. A test holds them within 0.5 dB of each other on a single stroke. Copper Circuit's drums are the shortest, Undertow's kick the longest. The clap is the same everywhere.
+
 **Room** (`audio/src/reverb.rs`): one shared reverb, RT60 1.6 s, fed by each instrument's own amount and cut below 250 Hz. Kick, bass and all feedback sounds stay dry.
 
 **Low cut** (`LowCut`, `audio/src/mixer.rs`): the music is high-passed at 30 Hz. Under a riser the cut climbs to 320 Hz over two bars and opens on the drop.

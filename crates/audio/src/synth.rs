@@ -1,6 +1,7 @@
 //! Procedural instruments and feedback sounds. Every sound is synthesised;
 //! nothing is sampled. Voices are plain `Copy` structs living in fixed pools.
 
+use crate::kit::{self, Kit};
 use crate::rng::Noise;
 use core::f32::consts::{FRAC_PI_4, TAU};
 
@@ -284,6 +285,8 @@ pub struct Voice {
     /// Total length after which the voice frees itself.
     len: f32,
     freq: f32,
+    /// Shapes the drums.
+    kit: &'static Kit,
     vel: f32,
     pub(crate) gl: f32,
     pub(crate) gr: f32,
@@ -324,6 +327,7 @@ impl Default for Voice {
             gate: 0.0,
             len: 0.0,
             freq: 0.0,
+            kit: kit::of(0.0),
             vel: 0.0,
             gl: 0.0,
             gr: 0.0,
@@ -435,12 +439,17 @@ fn ar(t: f32, attack: f32, gate: f32, release: f32) -> f32 {
 }
 
 impl Voice {
-    /// Start a voice. `freq` is ignored by unpitched patches. `var` in 0..1
+    /// Start a voice. Drums read `freq` as the number of a [`kit`], other
+    /// unpitched patches ignore it. `var` in 0..1
     /// varies timbre only.
     pub fn start(&mut self, patch: Patch, freq: f32, vel: f32, gate: f32, pan: f32, var: f32, serial: u64) {
+        let kit = match patch {
+            Patch::Instr(i) if kit::is_drum(i) => kit::of(freq),
+            _ => kit::of(0.0),
+        };
         let len = match patch {
-            Patch::Instr(Instr::Kick) => 0.6,
-            Patch::Instr(Instr::Snare) => 0.4,
+            Patch::Instr(Instr::Kick) => (kit.kick_decay * 3.2).max(0.6),
+            Patch::Instr(Instr::Snare) => (kit.snare_decay * 3.6).max(0.4),
             Patch::Instr(Instr::Hat) => 0.12,
             Patch::Instr(Instr::OpenHat) => 0.5,
             Patch::Instr(Instr::Bass) => gate + 0.06,
@@ -468,6 +477,7 @@ impl Voice {
             gate,
             len,
             freq,
+            kit,
             vel,
             gl: a.cos(),
             gr: a.sin(),
@@ -601,29 +611,31 @@ impl Voice {
         let v = self.vel;
         let s = match self.patch {
             Patch::Instr(Instr::Kick) => {
-                let f = 45.0 + 115.0 * decay(t, 0.035);
-                let body = sine(adv(&mut self.ph[0], f, dt)) * decay(t, 0.19);
-                let click = self.noise.next() * decay(t, 0.002) * 0.35;
-                (body + click) * v * 0.9
+                let k = self.kit;
+                let f = k.kick_hz[0] + k.kick_hz[1] * decay(t, k.kick_fall);
+                let body = sine(adv(&mut self.ph[0], f, dt)) * decay(t, k.kick_decay);
+                let click = self.noise.next() * decay(t, 0.002) * k.kick_click;
+                (body + click) * v * 0.9 * k.gain[0]
             }
             Patch::Instr(Instr::Snare) => {
-                let tone = sine(adv(&mut self.ph[0], 185.0, dt)) * decay(t, 0.05) * 0.5;
+                let k = self.kit;
+                let tone = sine(adv(&mut self.ph[0], k.snare_hz, dt)) * decay(t, 0.05) * k.snare_tone;
                 let n = self.noise.next();
-                let low = onepole(&mut self.lp, n, 1200.0, dt);
-                let band = onepole(&mut self.lp2, n - low, 7000.0, dt);
-                (tone + band * 1.3 * decay(t, 0.11)) * v * 0.6
+                let low = onepole(&mut self.lp, n, k.snare_band[0], dt);
+                let band = onepole(&mut self.lp2, n - low, k.snare_band[1], dt);
+                (tone + band * 1.3 * decay(t, k.snare_decay)) * v * 0.6 * k.gain[1]
             }
             Patch::Instr(Instr::Hat) | Patch::Instr(Instr::OpenHat) => {
-                // Ringing squares and noise, keeping what lies above 6.5 kHz.
+                // Ringing squares and noise, keeping only the top.
                 // `var` gives each stroke its own length.
                 let open = matches!(self.patch, Patch::Instr(Instr::OpenHat));
                 let x = self.noise.next() * 0.6 + metal(t, self.var) * 0.9;
-                let a = 1.0 - (-TAU * 6500.0 * dt).exp();
+                let a = 1.0 - (-TAU * self.kit.hat_hz * dt).exp();
                 self.lp += (x - self.lp) * a;
                 let y = x - self.lp;
                 self.lp2 += (y - self.lp2) * a;
                 let tau = if open { 0.14 } else { 0.022 + 0.012 * self.var };
-                (y - self.lp2) * decay(t, tau) * v * 0.5
+                (y - self.lp2) * decay(t, tau * self.kit.hat_len) * v * 0.5 * self.kit.gain[2]
             }
             Patch::Instr(Instr::Bass) => {
                 let f = self.current_freq();

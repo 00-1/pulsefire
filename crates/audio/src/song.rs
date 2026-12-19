@@ -1537,6 +1537,7 @@ impl Song {
     pub fn compile(&self, rate: u32) -> Vec<FrameEvent> {
         let mut rng = Rng::new(self.spec.seed ^ 0xA5A5);
         let climb = self.last_drop_tick().unwrap_or(u64::MAX);
+        let kit = crate::kit::number(self.spec.id) as f32;
         self.events
             .iter()
             .enumerate()
@@ -1567,7 +1568,11 @@ impl Song {
                 FrameEvent {
                     frame: self.tempo.tick_to_frame(e.tick, rate),
                     patch: Patch::Instr(e.instr),
-                    freq: midi_to_hz(f32::from(e.note + if e.tick >= climb && e.note != 0 { self.spec.key_lift } else { 0 })),
+                    freq: if crate::kit::is_drum(e.instr) {
+                        kit
+                    } else {
+                        midi_to_hz(f32::from(e.note + if e.tick >= climb && e.note != 0 { self.spec.key_lift } else { 0 }))
+                    },
                     vel: match e.section {
                         Drop if e.tick < climb && !self.spec.tutorial => e.vel * HELD_BACK,
                         Verse => e.vel * self.spec.verse_level(),
