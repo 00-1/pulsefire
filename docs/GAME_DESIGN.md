@@ -399,21 +399,19 @@ PLAYER on the title opens four slots for people who share a headset (`game/src/m
 
 * Each slot has its own profile (progress, settings, calibration, DAILY, records) and best replays. An unused slot shows `+` and starts as a first launch does. Personal settings reserve a numbered slot even before the first play. A profile kept on disk but unavailable to this build shows `NO SAVE` on the title and in place of the bin. Play there lasts for the session.
 * All slots are read at start-up, so a switch is instant. It saves the old player, applies the new one's settings and asks for a recentre. The last player is remembered.
-* The **crown** of a chart goes to the highest score cleared without No-Fail or aim assist, once two players have used the headset (the lower slot shows on a tie). Song select shows its holder and score at the top left; beating another player's shows `+ CROWN` on the results. PLAYERS counts each player's stars, crowns and medals.
+* **Crowns** appear once two slots are in use. Each difficulty has its own winners. Lower slot number wins an exact tie.
+  * RECORDS counts charts. Highest clear score wins without No-Fail or aim assist. Song select shows the leader and score. Taking the lead from another player earns `+ CROWN`.
+  * PLAYER also counts each current TOUR and ENDLESS, separately for one and two hands. Clear at least one song or drop without assist. Rank by songs (TOUR) or drops (ENDLESS) cleared, then score. Even a partial run can lead.
 * The **bin** under a used slot empties it after being held for 1.5 s (trigger or A/X; the button fills up). Progress, settings, calibration and replays go, also any save still under way. The running player starts over on the title. The last profile cleared in each slot stays as `profile.cleared` until the next clear; nothing in the game reads it.
 * Files: player 1 keeps `profile.txt` and `replays/`; the others use `p2/` to `p4/` with the same names inside. `player.txt` holds the last player's number.
 
 ### Saving
 
-`profile.json` lives in the app's internal storage. It is versioned with a `schema` field and written atomically (write to a temp file, fsync, rename), only on the results screen and on settings exit. It holds:
+Each slot saves settings, output offsets, progress and records in `profile.txt`. The first line is `pulsefire-profile 1`. A save writes and syncs `profile.tmp`, then renames it over the old file. Best replays live separately in `replays/<song>-<diff>.pfr` (§10).
 
-* settings and calibration offsets;
-* per (song, difficulty, chart hash): best score, best accuracy, best grade, FC flag, NF flag, play count and stars;
-* tour bests, keyed by (song ids, difficulty), so a changed setlist starts fresh;
-* unlock flags and total stars;
-* tutorial completion.
-
-The best replay per chart is saved as `replays/<song>-<diff>.pfr`, a compact binary of shot edges (§10). A corrupted profile is renamed `.bad` and a fresh one is created, with a log warning. As built: line-based text (`pulsefire-profile 1`). Within a version a newer build only appends: an older build keeps unknown lines (new kinds, settings, audio routes) verbatim and writes them back, and reads known kinds that gained trailing fields. A newer version number is left untouched and not saved over. Section practice bests are keyed by (song, difficulty, start bar, bar count).
+* Within version 1, older builds preserve unknown lines and accept extra fields on known records.
+* Recovery moves a damaged profile to `profile.bad` (then `profile.bad1`, etc.) before starting fresh. If recovery fails or the version is unsupported, the file stays in place and saving is disabled.
+* TOUR bests follow the song list and difficulty. Section bests follow the song, difficulty, start bar and bar count.
 
 ### Settings
 
@@ -445,9 +443,9 @@ Calibration is offered on first launch and from Settings, and takes about 60 s.
 * Visual offset = median(visual taps) − input offset: how much later a picture arrives than the sound, negative on Bluetooth. It is added to the song frame that is drawn (`calibration::drawn_frame`) and applies to rendering only (ARCHITECTURE).
 * On a new output step 1 also moves the visual offset by the change in input offset, the other way: only the sound's delay is new. Skipping the flashes then still leaves the picture on the beat.
 
-**3. Verify.** Play 8 Pulse targets with both offsets applied and show the mean error. Allow fine adjustment with the thumbstick in 2 ms steps.
+**3. CHECK.** Shoot eight targets with both offsets applied. Four hits unlock AVG. SHIFT adds the mean error to INPUT once, rounded to 2 ms. Use +/− for individual 2 ms steps. AGAIN tests the new value. DONE shows both offsets.
 
-Offsets are stored per audio route (built-in vs headphone or Bluetooth), and the player is prompted to recalibrate when the route changes.
+The first output uses the current offsets. NEW AUDIO flags an unfamiliar output after that. Returning to a saved output restores its offsets automatically.
 
 ### Tutorial flow
 
@@ -540,6 +538,10 @@ All feedback is launched from the shot or judgement event in the same tick. SFX 
 | The boss rises, 1.8 s before its first target | A low growl that swells and climbs a fifth, gone before the target is out | none | It comes up out of the valley |
 | Run failed | A detuned buzz sinking two octaves, 400 ms, over a 1.5 s sweep of the music to 150 Hz | 120 ms / 0.80, both hands | Targets dissolve |
 | Song cleared (last note judged, run alive) | Combo arpeggio: once for CLEAR, twice for FULL COMBO, three times for ALL PERFECT | 40 ms / 0.70 per arpeggio | `finale.rs`: the word above the HUD, light columns, a ring per arpeggio and 64 voxels during the 2 s tail. Reduce motion keeps only the word and steady columns. Not in the tutorial, section practice or calibration |
+
+**Graded hits.** The table gives base pulses. Amplitude rises in equal steps from base at ×1 to base + 0.10 at ×8. Early and late hits then lose up to 25% at the Good limit. Burst pips keep 80% of that strength. HAPTICS scales the result.
+
+A second hit on the same hand less than 150 ms later lasts only 11 ms (Perfect), 9 ms (Great) or 7 ms (Good). A completed twin pulses both hands for the full duration and strength of its grade and resets both timers. Mines always keep their warning pulse.
 
 The three danger rows (`quest/src/danger.rs`) only apply to runs that can fail: not NO FAIL, the tutorial, section practice or calibration.
 
