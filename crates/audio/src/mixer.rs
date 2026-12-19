@@ -690,7 +690,7 @@ impl Mixer {
             started = true;
             self.sfx[slot].start(Patch::Sfx(c.sfx), freq, c.gain * self.sfx_gain, 0.0, c.pan, var, self.serial);
             // The mine crunch, accents and the fail keep their own §8 lengths.
-            if !matches!(c.sfx, Sfx::MineHit | Sfx::Milestone | Sfx::Recover | Sfx::Fail) {
+            if !matches!(c.sfx, Sfx::MineHit | Sfx::Milestone | Sfx::Recover | Sfx::Fail | Sfx::BossRise) {
                 self.sfx[slot].cap_len(self.sfx_tail);
             }
             // GAME_DESIGN §8: combo accents duck under a hit on the same tick,
@@ -1028,6 +1028,34 @@ mod tests {
         // The way back does not click: no step beyond what the tone can do.
         let step = |r: core::ops::Range<usize>| r.map(|i| (buf[2 * i + 2] - buf[2 * i]).abs()).fold(0.0f32, f32::max);
         assert!(step(95_900..96_300) < 0.05, "{}", step(95_900..96_300));
+    }
+
+    /// The boss's growl plays over verse targets: heard, but well under a hit
+    /// where hits are told apart.
+    #[test]
+    fn the_boss_rises_under_the_hits() {
+        let level = |sfx, gain| {
+            let q = Arc::new(SfxQueue::new());
+            q.push(SfxCmd { sfx, pan: 0.0, gain, variant: 7 });
+            let mut buf = vec![0.0f32; 2 * 96_000];
+            Mixer::new(48_000, q).render(&mut buf);
+            // Loudest 20 ms of everything, and above about 700 Hz (two poles).
+            let mut lp = [0.0f32; 2];
+            let k = core::f32::consts::TAU * 700.0 / 48_000.0;
+            let high: Vec<f32> = buf.chunks(2).map(|c| {
+                lp[0] += (c[0] - lp[0]) * k;
+                let x = c[0] - lp[0];
+                lp[1] += (x - lp[1]) * k;
+                x - lp[1]
+            }).collect();
+            let rms = |x: &[f32]| x.chunks(960).map(|b| (b.iter().map(|v| v * v).sum::<f32>() / 960.0).sqrt()).fold(0.0, f32::max);
+            let all: Vec<f32> = buf.chunks(2).map(|c| c[0]).collect();
+            [rms(&all), rms(&high)].map(|v| 20.0 * v.max(1e-9).log10())
+        };
+        let (rise, hit) = (level(Sfx::BossRise, 0.6), level(Sfx::HitPerfect, 0.7));
+        eprintln!("rise {rise:.1?} dB, hit {hit:.1?} dB (all, over 700 Hz)");
+        assert!(rise[1] < hit[1] - 12.0, "masks hits: {rise:.1?} against {hit:.1?}");
+        assert!(rise[0] > hit[0] - 14.0, "too faint: {rise:.1?} against {hit:.1?}");
     }
 
     #[test]

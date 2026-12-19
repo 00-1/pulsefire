@@ -964,6 +964,9 @@ impl Play {
 
     /// Settle another buffered poll, retaining earlier outcomes for this display frame.
     pub fn continue_update(&mut self, now: i64, t: f64, cues: &mut Vec<Cue>) {
+        if self.fail_t.is_none() && self.boss.as_mut().is_some_and(|b| b.announce(now, self.rate)) {
+            cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::BossRise, pan: 0.0, gain: boss::RISE_GAIN, variant: 0 }));
+        }
         let start = self.outcomes.len();
         // Record each batch in the order the judge takes it, after a Sync
         // when it holds an input older than judgement has settled to, so

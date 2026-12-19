@@ -518,6 +518,7 @@ All feedback is launched from the shot or judgement event in the same tick. SFX 
 | Combo 25 / 50 / 100 / every 100 | Pitched accent arpeggio (3 notes, in key) | 3 × 12 ms / 0.6 | Combo counter swells, accent ring on the strike shell |
 | Life under 25% | The music closes in: a low-pass from 18 kHz down to 2.5 kHz with the life left. Feedback and obstacle cues stay clear | Under 20%, a heartbeat on every beat, both hands: 30 ms / 0.25, left out where a hit is still being felt | The life bar turns red |
 | Life back over 25% (after being under 20%) | A rising fifth in the song's key, 200 ms | none | The life bar turns green |
+| The boss rises, 1.8 s before its first target | A low growl that swells and climbs a fifth, gone before the target is out | none | It comes up out of the valley |
 | Run failed | A detuned buzz sinking two octaves, 400 ms, over a 1.5 s sweep of the music to 150 Hz | 120 ms / 0.80, both hands | Targets dissolve |
 | Song cleared (last note judged, run alive) | Combo arpeggio: once for CLEAR, twice for FULL COMBO, three times for ALL PERFECT | 40 ms / 0.70 per arpeggio | `finale.rs`: the word above the HUD, light columns, a ring per arpeggio and 64 voxels during the 2 s tail. Reduce motion keeps only the word and steady columns. Not in the tutorial, section practice or calibration |
 

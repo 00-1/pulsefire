@@ -113,6 +113,8 @@ pub enum Sfx {
     Obstacle(ObstacleCue),
     /// Air rushing by: a wall or beam passed cleanly.
     Whoosh,
+    /// The boss comes up out of the valley: a growl that swells and climbs.
+    BossRise,
 }
 
 /// Marks an [`Sfx`] variant that carries a note ([`Sfx::tuned_variant`]).
@@ -140,6 +142,7 @@ impl Sfx {
             Sfx::MineHit => 0.15,
             Sfx::Milestone | Sfx::Recover => 0.2,
             Sfx::Fail => 0.4,
+            Sfx::BossRise => 1.7,
             Sfx::UiMove | Sfx::Metronome => 0.06,
             Sfx::UiSelect => SFX_TAIL_SECS,
             Sfx::HoldTick => 0.05,
@@ -173,7 +176,7 @@ impl Sfx {
     /// these are dropped first. They also lose their voice to a feedback sound.
     /// Feedback sounds are the shot click, judgements, the calibration click and select.
     pub fn cosmetic(self) -> bool {
-        matches!(self, Sfx::Milestone | Sfx::Recover | Sfx::HoldTick | Sfx::Stray | Sfx::UiMove | Sfx::Whoosh)
+        matches!(self, Sfx::Milestone | Sfx::Recover | Sfx::HoldTick | Sfx::Stray | Sfx::UiMove | Sfx::Whoosh | Sfx::BossRise)
     }
 
     /// A judgement sound that a combo accent on the same tick ducks under.
@@ -717,6 +720,20 @@ impl Voice {
                 let low = onepole(&mut self.ph[0], top, 420.0, dt);
                 (top - low) * (t / 0.025).min(1.0) * (1.0 - x) * v * 0.6
             }
+            Patch::Sfx(Sfx::BossRise) => {
+                // Two saws a few cents apart climb a fifth, under a low-pass
+                // that stays below the hits. A slow flutter makes it an animal.
+                let x = (t / self.len).min(1.0);
+                let f = 110.0 * (0.585 * x * x).exp2();
+                let saw = |p: f32| 2.0 * p - 1.0;
+                let raw = saw(adv(&mut self.ph[0], f, dt)) + saw(adv(&mut self.ph[1], f * 1.012, dt));
+                let dark = onepole(&mut self.lp, raw * 0.5, 260.0 + 240.0 * x, dt);
+                let dark = onepole(&mut self.lp2, dark, 600.0, dt);
+                let flutter = 0.8 + 0.2 * sine(adv(&mut self.ph[2], 13.0 + 6.0 * x, dt));
+                // Swells for most of it and is gone before the first target.
+                let swell = (x / 0.75).min(1.0).powi(2) * ((1.0 - x) / 0.2).min(1.0);
+                dark * flutter * swell * v * 0.8
+            }
             Patch::Sfx(Sfx::Obstacle(cue)) => {
                 // Pitch and pulse count survive mono. Scale the whole gesture
                 // to the tail cap so even the fastest song gets both pulses.
@@ -880,6 +897,7 @@ mod tests {
         Patch::Sfx(Sfx::Obstacle(ObstacleCue::Right)),
         Patch::Sfx(Sfx::Obstacle(ObstacleCue::Duck)),
         Patch::Sfx(Sfx::Whoosh),
+        Patch::Sfx(Sfx::BossRise),
     ];
 
     #[test]
@@ -1041,7 +1059,7 @@ mod tests {
     #[test]
     fn sfx_tails_end_within_120_ms_and_fade_out() {
         // GAME_DESIGN §8: tails end by 120 ms; the mine crunch (150 ms) and the
-        // combo accent's 3-note arpeggio, the recovery chime and the fail are the only longer feedback sounds.
+        // combo accent's 3-note arpeggio, the recovery chime, the fail and the boss are the only longer sounds.
         let rate = 48_000.0;
         for &p in ALL {
             let Patch::Sfx(sfx) = p else { continue };
@@ -1049,12 +1067,13 @@ mod tests {
                 Sfx::MineHit => 0.15,
                 Sfx::Milestone | Sfx::Recover => 0.2,
                 Sfx::Fail => 0.4,
+                Sfx::BossRise => 1.7, // before the fight, and under the hits
                 _ => SFX_TAIL_SECS,
             };
             assert!(sfx.length_secs() <= limit + 1e-6, "{sfx:?} {} s", sfx.length_secs());
             let mut v = Voice::default();
             v.start(p, if matches!(sfx, Sfx::Milestone | Sfx::Recover) { 261.6 } else { 0.0 }, 1.0, 0.0, 0.0, 0.5, 1);
-            let mut buf = vec![0.0f32; 2 * (0.45 * rate) as usize];
+            let mut buf = vec![0.0f32; 2 * (1.8 * rate) as usize];
             v.render_add(&mut buf, 1.0 / rate);
             assert!(!v.active, "{sfx:?} still playing");
             let end = (sfx.length_secs() * rate) as usize;
