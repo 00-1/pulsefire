@@ -9,7 +9,7 @@
 | Obstacles | Walls and beams use each biome’s blocks. Follow the white arrow past the red edge to lean or duck. Blocks shrink to keep aim points visible. Sound cues play two beats ahead. Choose OFF, LOW or FULL. Seated players get walls only. |
 | Ways to play | Single songs, TOUR, ENDLESS, DAILY, section and slow-tempo practice, five-way modifier chip (none, MIRROR, FADE, 1 LIFE, 1 HAND) |
 | Sound | Every song's world has its own procedural soundscape (volume: SETTINGS > AUDIO > WORLD); the music gains a layer at x2, x4 and x8 |
-| Progress | Stars, medals, unlocks, records, replays, four player slots with a crown per chart |
+| Progress | Stars, three missions per chart, medals, unlocks, records, replays, four player slots with a crown per chart |
 | First launch | STAND or SIT, 24 clicks, the tutorial, then a first song on Easy; every step can be skipped |
 | Setup | Calibration per audio output, seated mode, aim assist, hand colours, recentre, refresh rate |
 | Responsiveness | AAudio low-latency stream, shots judged on the audio clock at trigger time (practice at sync time if XR conversion is unavailable), a `perf` log line and HUD |
@@ -133,3 +133,8 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - **New cues:** the rest of a dropped hold falls apart from the hand outwards; a mine left alone folds up its X, silently (never a ring: that means shoot).
   - **Verified in CI:** at b831f61 eight of nine [Android jobs](https://github.com/00-1/pulsefire/actions/runs/50510864919) and the [emulator](https://github.com/00-1/pulsefire/actions/runs/50510864953) passed; only the soak failed, on the progress line. At 594c769, with that fixed, [Foundations](https://github.com/00-1/pulsefire/actions/runs/50511517262) and the [emulator](https://github.com/00-1/pulsefire/actions/runs/50511517255) passed, and on the host the soak found zero allocations in 111,463 steady frames. The [Android](https://github.com/00-1/pulsefire/actions/runs/50511517271) and [XR](https://github.com/00-1/pulsefire/actions/runs/50511517276) runs there had not finished when this was written.
   - **Untested on Quest 3.** Press B/Y just after Menu in a song: it should stay paused. Do plates, the falling hold and the mine's fold explain themselves, or distract?
+
+- 2026-12-19 16:45 UTC · Claude worker 2 — [Missions](docs/GAME_DESIGN.md#missions) (042c122): each chart asks for a combo, a number of Perfects, and no strays or no mines. Song select and results show them as icons and numbers. 24, 72 and 120 of the 144 open the arenas REEF, ORCHID and VOID.
+  - A test checks that a flawless run meets all three on every chart, with two hands and with either one. How many a real player gets is a guess.
+  - At 042c122 [workspace CI](https://github.com/00-1/pulsefire/actions/runs/50511004667) passed, and so did every [Android job](https://github.com/00-1/pulsefire/actions/runs/50511004680) except the soak. That was the song progress line from be17044 allocating on every frame, which 594c769 by worker 3 mends. The [soak](https://github.com/00-1/pulsefire/actions/runs/50511673616) passes again at b8352b5.
+  - **Untested on Quest 3.** The song select and results panels are 8 and 15 cm taller. Check that nothing sits too high or low (Missions in [headset-checks](docs/headset-checks.md)).
