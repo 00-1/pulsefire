@@ -788,7 +788,7 @@ The three danger rows (`quest/src/danger.rs`) only apply to runs that can fail: 
 
 **Feedback never masks the beat:**
 
-* SFX are high-passed at 250 Hz (the kick and bass own the low end), and the SFX bus should peak at least 6 dB below the drum bus. A Perfect peaks 3.7 dB below the quietest drums (Lantern Drift): limited to −6 it stood out less than a Great. The sim fails above −3.5.
+* SFX are high-passed at 250 Hz (the kick and bass own the low end), and the SFX bus peaks at least 6 dB below the drum bus.
 * Small speakers lose the kick's fundamental. An opt-in stage (`audio/src/speaker.rs`) adds its harmonics 2 to 4, does the same for the bass, and trims the music below 80 Hz. Whether it becomes the default on the built-in speakers is decided on the headset (pass F2).
 * Ordinary feedback tails last at most 120 ms or one sixteenth note, whichever is shorter. Mines, combo accents, recovery, failure and the boss entrance keep their own lengths.
 * At most 8 SFX voices play at once. When full, cosmetic voices are dropped (and counted) before hit voices. If all eight are busy with feedback, a dodge or duck warning takes the oldest voice it can use. A new sound cannot replace a warning already playing.
