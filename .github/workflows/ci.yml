@@ -37,8 +37,10 @@ jobs:
       - name: Menu screenshots
         run: cargo run --release -p pulsefire-game --example menus -- sim-out/menus
       - name: Job summary
+        # The mixer writes its report before failing a level check.
+        if: success() || (failure() && hashFiles('sim-out/report.md') != '')
         run: tee -a "$GITHUB_STEP_SUMMARY" < sim-out/report.md
-      # On their own: sim-out is 160 MB of audio.
+      # Keep smaller downloads alongside the full audio bundle.
       - uses: actions/upload-artifact@v7
         with:
           name: menu-pictures
@@ -55,7 +57,9 @@ jobs:
           path: sim-out/layers
           retention-days: 14
       - uses: actions/upload-artifact@v7
+        if: success() || (failure() && hashFiles('sim-out/report.md') != '')
         with:
           name: sim-out
           path: sim-out
+          if-no-files-found: error
           retention-days: 14
