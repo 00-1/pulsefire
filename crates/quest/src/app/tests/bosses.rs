@@ -8,6 +8,16 @@ fn giant(scene: &Scene) -> bool {
     enemies::bodies(scene).any(|b| b.scale[2] == boss::SIZE && b.pos[..3] == boss::CENTRE)
 }
 
+fn pause_and_resume(d: &mut Driver) {
+    d.app.pause(&mut d.host);
+    d.held = [false; 2];
+    d.idle(5);
+    assert_eq!(d.screen(), Screen::Paused);
+    d.press(Act::Resume);
+    d.idle(2);
+    assert_eq!(d.screen(), Screen::Playing);
+}
+
 #[test]
 fn every_third_endless_drop_has_a_fight_on_its_own_last_eight_bars() {
     let mut d = Driver::new(Profile::default());
@@ -22,30 +32,44 @@ fn every_third_endless_drop_has_a_fight_on_its_own_last_eight_bars() {
         let cut = run.endless.as_ref().unwrap().cut;
         let beat = run.prep.beat_index(cut, RATE) - 8 * 4;
         let from = run.prep.beat_frame(beat, RATE);
+        // The chart's own points at the carried multiplier, including dodges.
+        let mut expected = run.play.score.clone();
+        for o in run.play.judge.perfect_outcomes() {
+            expected.apply(&o);
+        }
         let mut appeared = None;
-        let mut defeated = false;
         d.bot_until(90 * 90, |d| {
-            if cleared(d) == drop {
-                return true;
-            }
             let (play, _, frame) = d.app.running().unwrap();
             if giant(&d.scene) {
                 appeared.get_or_insert(frame);
-            } else if appeared.is_some() && play.finished() {
-                defeated = true;
             }
-            false
+            play.finished() || cleared(d) == drop
         });
-        assert_eq!(cleared(&d), drop);
+        assert_eq!(cleared(&d), drop - 1);
+        let (play, _, tail) = d.app.running().unwrap();
+        assert!(play.finished() && play.score.perfect_run());
+        assert!(!giant(&d.scene), "drop {drop}: defeated before the change");
         if matches!(drop, 3 | 6) {
             let first = appeared.expect("boss rises on the last drop of the step");
             assert!((first - from).abs() < crate::harness::STEP, "drop {drop}: {first} vs {from}");
-            assert!(defeated, "drop {drop}: defeated before the change");
         } else {
             assert_eq!(appeared, None, "drop {drop}");
         }
+        if drop == 3 {
+            pause_and_resume(&mut d);
+            assert!(d.app.running().unwrap().2 < tail, "rewound into the fight");
+        }
+        d.bot_until(90 * 15, |d| {
+            assert!(!giant(&d.scene), "no second boss during the count-in or tail");
+            cleared(d) == drop
+        });
+        assert_eq!(cleared(&d), drop);
         let score = &d.app.running().unwrap().0.score;
-        assert_eq!((score.miss, score.mine_hit, score.stray), (0, 0, 0));
+        assert_eq!(
+            (score.score, score.combo, score.stray),
+            (expected.score, expected.combo, 0),
+            "drop {drop}"
+        );
     }
 }
 
@@ -76,11 +100,7 @@ fn the_final_drop_rearms_the_boss_on_both_practice_resets() {
         assert!(run.play.score.no_fail);
         if pass == 1 {
             // Resume starts a new attempt, without counting the partial one.
-            d.app.pause(&mut d.host);
-            d.held = [false; 2];
-            d.idle(5);
-            d.press(Act::Resume);
-            d.idle(2);
+            pause_and_resume(&mut d);
             assert!(!giant(&d.scene));
         } else {
             d.bot_until(90 * 60, |d| d.app.running().unwrap().0.finished());
