@@ -106,6 +106,8 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Ownership check at launch (S, once the owner has a Meta app id): Platform SDK entitlement within 10 s; a clear message if it fails, and sideloaded builds must go on working.
 
 ## From cloud agents
+- [ ] Owner on headset: in a final drop, watch the boss as it throws. Does each lunge say "it threw this" without pulling the eye off the target? Tune `LUNGE_RAD` and `LUNGE_SECS` in `boss.rs`. ([report](docs/cloud/enemies2-20261219-2152.md))
+- [ ] Owner, at the headset: check that missed creatures fleeing in a dense drop never hide the next target. ([report](docs/cloud/enemies1-20261219-2142.md))
 - [ ] Review owner: S6, N1 and N2 of the 21:23 review can be closed once this lands. ([report](docs/cloud/obstacles-20261219-2132.md))
 - [ ] Owner or Astra 2, once the `screenshot.rs` claims close: add `"night-courier" => &[(56, "flats-drop"), (152, "flats-rest")]` to the bank shots in `quest/src/bin/screenshot.rs`. ([report](docs/cloud/structures-20261219-2122.md))
 - [ ] Owner on headset (Glasswork): do the upright panes near the field read as walls to dodge? If they do, lower the `Pane` weight in `kit` or keep panes out of `FIELD_X` (`terrain/detail.rs`). ([report](docs/cloud/biomes-20261219-2112.md))
