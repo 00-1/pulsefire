@@ -1103,7 +1103,9 @@ impl App {
             self.fe.reanchor();
         }
         let mut mi = MenuInput::default().with_hands(&input.hands);
-        if input.quit_only {
+        let quit_only = input.quit_only && input.head_lost && self.away;
+        self.fe.set_quit_only(quit_only);
+        if quit_only {
             for (ray, tracked) in mi.rays.iter_mut().zip(input.aim_tracked) {
                 if !tracked {
                     *ray = None;
@@ -1124,7 +1126,7 @@ impl App {
         self.fe.set_music_beat(self.preview_beat(input));
         self.menu_rotation = input.head_rot;
         self.fe.update(input.t, head, input.yaw, &mi, &mut self.cmds);
-        if accept_input && input.head_lost && input.quit_only && self.away {
+        if accept_input && quit_only {
             for shot in input.shots {
                 if input.aim_tracked[shot.hand] {
                     self.fe.quit_if_pointed(shot.hand, &mut self.cmds);
@@ -2460,6 +2462,8 @@ impl App {
                     self.recentre = true;
                 }
             }
+            // Pointers can still cross buttons behind a system overlay.
+            Command::Feedback { .. } if self.away => {}
             Command::Feedback { hand, kind, source } => {
                 let (sfx, amp, ms) = match kind {
                     Feedback::Hover => (Sfx::UiMove, 0.15, 5),
@@ -3951,12 +3955,14 @@ mod tests {
         rig.press(Act::Start);
         rig.app.suspend(&mut rig.host);
         let mut input = Input { head_lost: true, head: [0.0, 1.6, 0.0], ..Default::default() };
+        rig.host.cues.clear();
         for (act, enabled, tracked) in [
             (None, false, false),
             (Some(Act::QuitSong), false, true),
             (Some(Act::Resume), true, true),
             (Some(Act::Restart), true, true),
             (Some(Act::QuitSong), true, false),
+            (None, false, false),
             (Some(Act::QuitSong), true, true),
         ] {
             assert_eq!(rig.app.screen(), Screen::Paused);
@@ -3969,11 +3975,17 @@ mod tests {
                 let b = fe.layout().buttons[fe.layout().find(act).unwrap()].rect;
                 let p = fe.pose().to_world(Vec3 { x: b.x, y: b.y, z: 0.0 });
                 let [x, y, z] = rig.hand_pos;
-                input.hands[1] = HandPose { pos: rig.hand_pos, rot: math::quat_look([p.x-x, p.y-y, p.z-z]), valid: true };
+                input.hands[1] = HandPose { pos: rig.hand_pos, rot: math::quat_look([p.x - x, p.y - y, p.z - z]), valid: true };
             }
             let shot = Shot { hand: 1, pose: input.hands[1], mono_ns: rig.t_ns };
             let frame = Input { shots: &[shot], back: true, confirm: true, ..input };
             rig.app.frame(&frame, &mut rig.host, &mut rig.scene);
+            assert!(rig.host.cues.is_empty());
+            if rig.app.screen() == Screen::Paused {
+                let layout = rig.app.fe.layout();
+                assert_eq!(layout.buttons[layout.find(Act::Resume).unwrap()].enabled, !enabled);
+                assert!(layout.buttons[layout.find(Act::QuitSong).unwrap()].enabled);
+            }
         }
         assert_eq!(rig.app.screen(), Screen::SongSelect);
         assert!(rig.app.away && rig.app.run.is_none());

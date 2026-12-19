@@ -404,6 +404,7 @@ pub struct FrontEnd {
     audio_fault: AudioFault,
     /// The controller whose loss paused the run, until it is back.
     hand_lost: Option<Hand>,
+    quit_only: bool,
     rate: u32,
     t: f64,
 }
@@ -574,6 +575,7 @@ impl FrontEnd {
             cal_return: Screen::Title,
             audio_fault: AudioFault::None,
             hand_lost: None,
+            quit_only: false,
             rate: 48_000,
             t: 0.0,
         }
@@ -649,6 +651,14 @@ impl FrontEnd {
         if self.hand_lost != h {
             self.hand_lost = h;
             self.dirty = true;
+        }
+    }
+
+    /// Keep button positions stable while only QUIT is available.
+    pub fn set_quit_only(&mut self, enabled: bool) {
+        if self.quit_only != enabled {
+            self.quit_only = enabled;
+            self.dirty |= self.screen == Screen::Paused;
         }
     }
 
@@ -1052,7 +1062,7 @@ impl FrontEnd {
     /// Only after updating the pointers with ordinary controls blocked.
     /// Use the current panel (an audio prompt can move QUIT), never focus.
     pub fn quit_if_pointed(&mut self, hand: usize, cmds: &mut Vec<Command>) {
-        if self.screen == Screen::Paused && self.pointer[hand].is_some() {
+        if self.quit_only && self.screen == Screen::Paused && self.pointer[hand].is_some() {
             let quit = self.hover[hand].filter(|&i| self.layout.buttons[i].act == Act::QuitSong);
             if quit.is_some() {
                 self.press(quit, Some(hand), cmds);
@@ -1931,6 +1941,11 @@ impl FrontEnd {
             }
             if self.current_section.is_some() {
                 l.row_button(Act::FullSong, Rect::new(0.38, -0.24, 0.62, 0.1), Icon::Songs, "FULL X1.00", true, ButtonLook::Normal);
+            }
+        }
+        if self.quit_only {
+            for button in &mut l.buttons {
+                button.enabled &= button.act == Act::QuitSong;
             }
         }
         l
