@@ -22,6 +22,7 @@ pub mod hud_back;
 mod hold_input;
 mod listener;
 mod overdrive;
+mod plate_ring;
 mod popups;
 mod rest;
 mod scoring;
@@ -683,6 +684,8 @@ pub struct Play {
     kicks: Vec<Kick>,
     /// Shields struck lately, rocking back (`deflect.rs`).
     clangs: Vec<deflect::Clang>,
+    /// Armour plates lit by off-beat shots (`plate_ring.rs`).
+    plate_rings: Vec<plate_ring::Ring>,
     /// Armour plates coming off their enemies (`shed.rs`).
     sheds: Vec<shed::Shed>,
     /// Shields of beaten guards falling over (`topple.rs`).
@@ -807,6 +810,7 @@ impl Play {
             ghost_hands: false,
             kicks: Vec::with_capacity(MAX_KICKS),
             clangs: Vec::with_capacity(deflect::MAX_CLANGS),
+            plate_rings: Vec::with_capacity(plate_ring::MAX_RINGS),
             sheds: Vec::with_capacity(shed::MAX_SHEDS),
             topples: Vec::with_capacity(topple::MAX_TOPPLES),
             torn: Vec::with_capacity(torn::MAX_TORN),
@@ -1291,6 +1295,7 @@ impl Play {
         self.particles.retain(|p| p.live(t_now));
         self.kicks.retain(|k| t_now - k.t0 < KICK_SECS);
         self.clangs.retain(|c| t_now - c.t0 < KICK_SECS);
+        self.plate_rings.retain(|r| t_now - r.t0 < f64::from(plate_ring::RING_SECS));
         self.sheds.retain(|s| s.at(t_now).is_some());
         self.topples.retain(|s| s.at(t_now).is_some());
         self.torn.retain(|l| l.at(t_now).is_some());
@@ -2009,7 +2014,7 @@ impl Play {
                         _ => shell_scene(scene, self.view.shell, s, &st, to_hit),
                     }
                     if let Form::Armour { left } = tg.form {
-                        enemies::plates(scene, &st, left);
+                        enemies::plates_lit(scene, &st, left, plate_ring::steel(&self.plate_rings, tg.id, t));
                     }
                     if tg.form == Form::Splitter {
                         for x in [-1.0, 1.0] {

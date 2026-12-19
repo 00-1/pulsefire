@@ -651,9 +651,15 @@ pub(crate) const STEEL: [f32; 3] = [0.42, 0.46, 0.56];
 /// The plates still on an armoured one, one for each hit after the next.
 /// They cover it from below, so its eyes are always free.
 pub fn plates(scene: &mut Scene, st: &Stance, left: u8) {
+    plates_lit(scene, st, left, 0.55);
+}
+
+/// [`plates`] with their steel at glow `steel`: an off-beat shot makes
+/// them flash (`game/plate_ring.rs`).
+pub fn plates_lit(scene: &mut Scene, st: &Stance, left: u8, steel: f32) {
     for k in 0..left {
         let o = math::quat_rotate(st.face, plate_offset(k).map(|v| v * st.size));
-        plate(scene, [st.pos[0] + o[0], st.pos[1] + o[1], st.pos[2] + o[2]], st.face, st.size, st.body, st.glow.max(0.5), 0.55);
+        plate(scene, [st.pos[0] + o[0], st.pos[1] + o[1], st.pos[2] + o[2]], st.face, st.size, st.body, st.glow.max(0.5), steel);
     }
 }
 
