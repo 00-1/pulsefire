@@ -16,7 +16,7 @@ pub(super) enum NextStep {
     NewSong(usize),
     /// From the lessons into a first song, on Easy.
     First(usize),
-    /// Song select on an open song not played yet.
+    /// Another open song with a first play, stars or a medal in reach.
     Song(usize),
     /// Chase a missing medal on this chart.
     Medal(Modifier),
@@ -85,22 +85,21 @@ impl FrontEnd {
         if let Some(step) = self.climb(r, at) {
             return Some(step);
         }
-        // Nothing left to climb for now: another song while one is unheard,
-        // then a first try at Normal, where the next stars are. Same hands;
-        // other modifiers end here, being a step up of their own.
-        if !matches!(r.modifier, Modifier::None | Modifier::OneHand) {
-            return None;
+        // Keep discovery ahead of stars for both hand modes. Other
+        // modifiers only travel to familiar charts with a medal in reach.
+        if matches!(r.modifier, Modifier::None | Modifier::OneHand) {
+            if let Some(i) = self.unplayed(r.song) {
+                return Some(NextStep::Song(i));
+            }
+            if r.difficulty == Difficulty::Easy && !r.no_fail && self.profile.record(s.id, Difficulty::Normal).is_none() {
+                return Some(NextStep::Level(Difficulty::Normal));
+            }
         }
-        let normal = r.difficulty == Difficulty::Easy && !r.no_fail && self.profile.record(s.id, Difficulty::Normal).is_none();
-        self.unplayed(r.song)
-            .map(NextStep::Song)
-            .or(normal.then_some(NextStep::Level(Difficulty::Normal)))
-            .or_else(|| self.star_chase(r).map(NextStep::Song))
+        self.reward_chase(r).map(NextStep::Song)
     }
 
-    /// Once every open song has been heard, look for another chart on
-    /// this difficulty where repeating the last grade would earn stars.
-    fn star_chase(&self, r: &RunResult) -> Option<usize> {
+    /// Another chart on this difficulty where repeating the clear earns stars or a medal.
+    fn reward_chase(&self, r: &RunResult) -> Option<usize> {
         if self.estimated_run {
             return None;
         }
@@ -110,6 +109,11 @@ impl FrontEnd {
         let stars = progress::stars_for(r.grade, r.flagged());
         // A strong ranked clear can stretch one LV. Keep safety settings
         // and lighter clears on familiar ground.
+        let chase_stars = matches!(r.modifier, Modifier::None | Modifier::OneHand);
+        let medal = r.medal_bits();
+        if !chase_stars && medal == 0 {
+            return None;
+        }
         let ceiling = here.saturating_add(u8::from(stars >= 2));
         let total = self.profile.total_stars();
         let n = self.songs.len();
@@ -121,10 +125,28 @@ impl FrontEnd {
                     return None;
                 }
                 let lv = rating(i)?;
-                let (won, plays) = self.profile.record(s.id, d).map_or((0, 0), |b| (b.stars, b.plays));
+                let record = self.profile.record(s.id, d);
+                let (won, plays) = record.map_or((0, 0), |b| (b.stars, b.plays));
                 // Prefer the largest gain, then the closest challenge. Rotate
                 // ties through less played charts in setlist order.
-                (lv <= ceiling && won < stars).then_some(((won, lv.abs_diff(here), plays), i))
+                let rank = if chase_stars && lv <= ceiling && won < stars {
+                    won
+                } else {
+                    // Medal-only targets stay at or below this LV on proven
+                    // charts. For sudden death require an existing FC too.
+                    let best = record?;
+                    if medal == 0
+                        || lv > here
+                        || best.flagged()
+                        || best.grade == Grade::F
+                        || (r.modifier == Modifier::OneLife && !best.full_combo)
+                        || self.profile.medals(s.id, d) & medal != 0
+                    {
+                        return None;
+                    }
+                    3 // after every possible star gain
+                };
+                Some(((rank, lv.abs_diff(here), plays), i))
             })
             .min_by_key(|&(rank, _)| rank)
             .map(|(_, i)| i)
@@ -439,7 +461,7 @@ mod tests {
         for i in 0..5 {
             rate_song(&mut d, i, 4, 4);
         }
-        let chase = |d: &Driver, grade, assist| d.fe.star_chase(&RunResult { assist, ..run(1, Difficulty::Expert, grade, 1000, false) });
+        let chase = |d: &Driver, grade, assist| d.fe.reward_chase(&RunResult { assist, ..run(1, Difficulty::Expert, grade, 1000, false) });
         let save = |d: &mut Driver, i, diff, grade| {
             progress::record_result(&mut d.fe.profile, &d.fe.songs, &run(i, diff, grade, 1000, false));
         };
@@ -455,6 +477,31 @@ mod tests {
         rate_song(&mut d, 2, 6, 6);
         assert_eq!(chase(&d, Grade::A, false), Some(3));
         assert_eq!(chase(&d, Grade::S, true), None);
+    }
+
+    #[test]
+    fn next_carries_a_medal_chase_between_proven_charts() {
+        for modifier in [Modifier::Mirror, Modifier::Fade, Modifier::OneLife, Modifier::OneHand] {
+            let mut d = Driver::new();
+            let pass = |song| RunResult { modifier, ..run(song, Difficulty::Normal, Grade::B, 1000, false) };
+            let id = d.fe.songs[2].id;
+            d.fe.profile = Profile::parse(&format!("pulsefire-profile 1\nbest {id} normal 0 900 8000 B 0 0 1 1\n")).unwrap();
+            rate_song(&mut d, 1, 4, 4);
+            rate_song(&mut d, 2, 5, 5);
+            assert_eq!(finish(&mut d, pass(1)), None);
+            rate_song(&mut d, 2, 4, 4);
+            if modifier == Modifier::OneLife {
+                assert_eq!(finish(&mut d, pass(1)), None);
+                progress::record_result(&mut d.fe.profile, &d.fe.songs, &RunResult { full_combo: true, ..run(2, Difficulty::Normal, Grade::B, 900, false) });
+            }
+            assert_eq!(finish(&mut d, RunResult { assist: true, ..pass(1) }), None);
+            assert_eq!(finish(&mut d, pass(1)), Some(NextStep::Song(2)));
+            d.click(Act::NextStep);
+            assert_eq!((d.fe.song, d.fe.difficulty, d.fe.chosen_modifier()), (2, Difficulty::Normal, modifier));
+            assert_eq!(finish(&mut d, pass(2)), None);
+            d.fe.profile = Profile::parse(&d.fe.profile.to_text()).unwrap();
+            assert_eq!(finish(&mut d, pass(1)), None);
+        }
     }
 
     #[test]
