@@ -28,9 +28,12 @@ pub enum MeshId {
     /// Additive soft ring in the XY plane, outer radius 1, seen from both
     /// sides. For rings that fade: a solid [`MeshId::Ring`] only dims to black.
     Shock = 7,
+    /// Unit square in the XY plane facing +Z: a pixel, where a cube's other
+    /// five sides would not be seen (a sixth of the vertices).
+    Tile = 8,
 }
 
-pub const MESH_COUNT: usize = 8;
+pub const MESH_COUNT: usize = 9;
 
 /// Corners of the [`MeshId::Glow`] disc; the falloff ends inside its edges.
 const GLOW_SIDES: usize = 12;
@@ -61,9 +64,10 @@ impl MeshSet {
         let mut ranges = [(0, 0); MESH_COUNT];
         for (id, tris) in [
             (MeshId::Cube, cube()),
-            (MeshId::Gem, voxels(0.37, |[x, y, z]| x * x + y * y + z * z <= 6)),
+            (MeshId::Gem, voxels(4, 0.46, |[x, y, z]| x * x + y * y + z * z <= 11)),
             (MeshId::Ring, ring(32, RING_INNER)),
-            (MeshId::Spike, voxels(0.4, |[x, y, z]| x.abs() + y.abs() + z.abs() <= 2)),
+            (MeshId::Spike, voxels(5, 0.4, |[x, y, z]| x.abs() + y.abs() + z.abs() <= 4)),
+            (MeshId::Tile, quad([-0.5, -0.5, 0.0], [0.5, -0.5, 0.0], [0.5, 0.5, 0.0], [-0.5, 0.5, 0.0]).to_vec()),
         ] {
             let first = vertices.len() as u32;
             for t in tris {
@@ -121,23 +125,24 @@ fn cube() -> Vec<Tri> {
     v
 }
 
-/// The visible faces of the cells of a 5x5x5 grid that `inside` (-2..=2 per
-/// axis) accepts, `edge` the side of a cell.
-fn voxels(edge: f32, inside: impl Fn([i32; 3]) -> bool) -> Vec<Tri> {
-    let solid = |c: [i32; 3]| c.iter().all(|v| v.abs() <= 2) && inside(c);
+/// The visible faces of the cells of an n x n x n grid that `inside` accepts,
+/// `edge` the side of a cell. `inside` gets a cell's centre in half cells, so
+/// an even grid has odd coordinates.
+fn voxels(n: i32, edge: f32, inside: impl Fn([i32; 3]) -> bool) -> Vec<Tri> {
+    let solid = |c: [i32; 3]| c.iter().all(|v| v.abs() < n) && inside(c);
     let faces = cube();
     let mut out = Vec::new();
-    for i in 0..125 {
-        let c = [i % 5 - 2, i / 5 % 5 - 2, i / 25 - 2];
+    for i in 0..n * n * n {
+        let c = [i % n, i / n % n, i / (n * n)].map(|v| 2 * v + 1 - n);
         if !solid(c) {
             continue;
         }
         // cube() lists its sides as +X -X +Y -Y +Z -Z, two triangles each.
         for (side, pair) in faces.chunks(2).enumerate() {
             let mut next = c;
-            next[side / 2] += if side % 2 == 0 { 1 } else { -1 };
+            next[side / 2] += if side % 2 == 0 { 2 } else { -2 };
             if !solid(next) {
-                out.extend(pair.iter().map(|t| t.map(|p| [0, 1, 2].map(|k| (p[k] + c[k] as f32) * edge))));
+                out.extend(pair.iter().map(|t| t.map(|p| [0, 1, 2].map(|k| (p[k] + 0.5 * c[k] as f32) * edge))));
             }
         }
     }
@@ -213,7 +218,7 @@ mod tests {
     fn meshes_have_outward_normals_and_ranges() {
         let m = MeshSet::build();
         assert_eq!(m.ranges[MeshId::Cube as usize].1, 36);
-        assert_eq!(m.ranges[MeshId::Gem as usize].1, 6 * 21 * 6, "21 cells seen from each side");
+        assert_eq!(m.ranges[MeshId::Gem as usize].1, 6 * 12 * 6, "12 cells seen from each side");
         assert_eq!(m.ranges[MeshId::Spike as usize].1, 6 * 13 * 6);
         let total: u32 = m.ranges.iter().map(|r| r.1).sum();
         assert_eq!(total as usize, m.vertices.len());

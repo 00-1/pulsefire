@@ -1,7 +1,7 @@
 //! Voxel debris and drifting particles (GAME_DESIGN §8, §9), after brickmap's
 //! emissive cube particles and Scraped Again's wisps: unlit cubes square to
 //! the world, colours that fade in steps, a shape that breaks along its own
-//! voxel grid. Drawing only.
+//! voxel grid. What only drifts by is a square pixel turned to the player. Drawing only.
 //!
 //! Everything is a closed-form function of display time or of the beat, so 72,
 //! 90 and 120 Hz draw the same picture and a frame allocates nothing.
@@ -66,6 +66,12 @@ fn stepped(level: f32) -> f32 {
 /// An unlit voxel square to the world.
 fn cube(scene: &mut Scene, p: [f32; 3], size: f32, c: [f32; 3], level: f32) {
     scene.push(MeshId::Cube, p, [size; 3], QUAT_ID, [c[0] * level, c[1] * level, c[2] * level, 1.0]);
+}
+
+/// An unlit square upright at `p`, facing the player's place.
+fn pixel(scene: &mut Scene, p: [f32; 3], size: [f32; 2], c: [f32; 3]) {
+    let rot = math::quat_axis_angle([0.0, 1.0, 0.0], (-p[0]).atan2(-p[2]));
+    scene.push(MeshId::Tile, p, [size[0], size[1], 1.0], rot, [c[0], c[1], c[2], 1.0]);
 }
 
 /// Cell `i` of a body, -1..=1 per axis.
@@ -245,7 +251,7 @@ pub fn air(scene: &mut Scene, theme: u8, beat: f64, a: &Air) {
         }
         let p = [x, 0.1 + up * AIR_Y, AIR_FAR + along * (AIR_NEAR - AIR_FAR)];
         let c = tint.map(|v| v * level * (0.6 + 0.6 * r(7)));
-        scene.push(MeshId::Cube, p, [size, size * d.tall, size], QUAT_ID, [c[0], c[1], c[2], 1.0]);
+        pixel(scene, p, [size, size * d.tall], c);
     }
     // Wisps: tumbling swarms, brighter at the heart, that keep up with the
     // player for a while.
@@ -263,7 +269,7 @@ pub fn air(scene: &mut Scene, theme: u8, beat: f64, a: &Air) {
             let o = math::normalize([q(1), q(2), q(3) + 0.01]).map(|v| v * out);
             let p = [centre[0] + o[0] * cos - o[2] * sin, centre[1] + o[1], centre[2] + o[0] * sin + o[2] * cos];
             let glint = level * (1.1 - 0.6 * i as f32 / WISP_POINTS as f32);
-            cube(scene, p, 0.085 * ends(along), heart, glint);
+            pixel(scene, p, [0.085 * ends(along); 2], heart.map(|v| v * glint));
         }
     }
 }
@@ -271,7 +277,7 @@ pub fn air(scene: &mut Scene, theme: u8, beat: f64, a: &Air) {
 /// Fountains beside the path, (x, z) to the right; mirrored to the left. All
 /// outside the target field.
 const FOUNTAINS: [(f32, f32); 3] = [(11.0, -9.0), (15.0, -14.0), (19.0, -19.0)];
-const FOUNTAIN_VOXELS: u32 = 14;
+const FOUNTAIN_VOXELS: u32 = 10;
 /// Beats a fountain lasts, and between one round and the next in a drop.
 const FOUNTAIN_BEATS: f32 = 3.0;
 const FOUNTAIN_EVERY: f32 = 16.0;
@@ -325,6 +331,10 @@ mod tests {
         &s.lists[MeshId::Cube as usize]
     }
 
+    fn pixels(s: &Scene) -> &[Instance] {
+        &s.lists[MeshId::Tile as usize]
+    }
+
     fn air_at(theme: u8, beat: f64, amount: f32) -> Scene {
         let mut s = Scene::default();
         air(&mut s, theme, beat, &Air { base: [0.2, 0.3, 0.65], accent: [1.0, 0.35, 0.6], pulse: 1.0, level: 1.0, amount });
@@ -367,13 +377,13 @@ mod tests {
         for theme in 0..THEMES {
             for beat in [0.0, 3.7, 911.3] {
                 let (a, b) = (air_at(theme, beat, 1.0), air_at(theme, beat + 0.01, 1.0));
-                assert!(cubes(&a).len() > 60 && a.len() <= 230, "theme {theme}: {}", a.len());
-                for i in cubes(&a) {
+                assert!(pixels(&a).len() > 60 && a.len() <= 230, "theme {theme}: {}", a.len());
+                for i in pixels(&a) {
                     assert!(i.pos[0].abs() + i.scale[0] >= AIR_CLEAR, "theme {theme}: {:?}", i.pos);
                     assert!(i.pos.iter().chain(&i.scale).chain(&i.color).all(|v| v.is_finite()));
                     // Near its size at an end a mote may come or go; a full one has a neighbour.
                     if i.scale[0] > 0.04 {
-                        let moved = cubes(&b).iter().map(|j| (0..3).map(|k| (i.pos[k] - j.pos[k]).powi(2)).sum::<f32>()).fold(f32::MAX, f32::min);
+                        let moved = pixels(&b).iter().map(|j| (0..3).map(|k| (i.pos[k] - j.pos[k]).powi(2)).sum::<f32>()).fold(f32::MAX, f32::min);
                         assert!(moved.sqrt() < 0.12, "theme {theme} beat {beat}: jumped {}", moved.sqrt());
                     }
                 }
@@ -389,7 +399,7 @@ mod tests {
                 let (base, accent) = catalogue::arena_palette(choice, id);
                 let mut s = Scene::default();
                 air(&mut s, catalogue::theme(id), 7.3, &Air { base, accent, pulse: 1.0, level: 1.3, amount: 1.0 });
-                for i in cubes(&s) {
+                for i in pixels(&s) {
                     let c = &i.color[..3];
                     let top = c.iter().copied().fold(0.0, f32::max);
                     assert!(top < 0.95, "{id} {choice}: {c:?}");
@@ -413,7 +423,7 @@ mod tests {
         };
         assert!(draw(None).is_empty());
         assert!(draw(Some(10.0)).is_empty(), "between rounds");
-        assert!(draw(Some(1.0)).len() > 60 && draw(Some(17.0)).len() > 60);
+        assert!(draw(Some(1.0)).len() > 40 && draw(Some(17.0)).len() > 40);
         for i in 0..64 {
             for c in cubes(&draw(Some(i as f32 * 0.05))) {
                 let a = c.pos[0].atan2(-c.pos[2]).abs().to_degrees();

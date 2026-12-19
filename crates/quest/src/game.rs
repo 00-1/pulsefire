@@ -1960,24 +1960,21 @@ fn barrel_tip(hp: &HandPose) -> [f32; 3] {
 /// The gun's voxels: side view, muzzle on the left. `c` the glowing barrel,
 /// `d` dark metal, `w` body three voxels wide, `s` the same with a strip in
 /// the hand colour on both sides.
-const GUN: [&[u8; 20]; 11] = [
-    b"            d     d ",
-    b"  dddddddddwwwwwwww ",
-    b"ccccccccccccwwwwwwww",
-    b" ddddddddddwssssssww",
-    b"   d   d  wwwwwwwww ",
-    b"            d  www  ",
-    b"            d  www  ",
-    b"            dddwww  ",
-    b"               wwww ",
-    b"                www ",
-    b"                www ",
+const GUN: [&[u8; 15]; 8] = [
+    b"         d   d ",
+    b"  ddddddwwwwww ",
+    b"cccccccccwwwwww",
+    b" dddddddwsssssw",
+    b"         wwwww ",
+    b"         d ww  ",
+    b"         ddww  ",
+    b"           www ",
 ];
 /// Voxel edge, metres: the barrel's front face is [`barrel_tip`].
-pub const GUN_VOXEL: f32 = 0.0115;
+pub const GUN_VOXEL: f32 = 0.0155;
 /// The row on the aim line, and the barrel's length in voxels.
 const GUN_AXIS: usize = 2;
-const GUN_BARREL: usize = 12;
+const GUN_BARREL: usize = 9;
 
 /// Cubes in one drawn gun.
 #[cfg(test)]
@@ -3165,13 +3162,13 @@ mod tests {
         let mut sc = Scene::default();
         blaster(&mut sc, &hand, LEFT_COLOUR, 0.0, 0.0, 0.0);
         let cubes = &sc.lists[MeshId::Cube as usize];
-        assert!((120..200).contains(&cubes.len()), "{} voxels", cubes.len());
+        assert!((80..120).contains(&cubes.len()), "{} voxels", cubes.len());
         let front = cubes.iter().map(|c| c.pos[2] - c.scale[2] * 0.5).fold(f32::MAX, f32::min);
         assert!((front - barrel_tip(&hand)[2]).abs() < 1e-4, "{front}");
         let barrel: Vec<_> = cubes.iter().filter(|c| c.pos[0] == 0.0 && c.color[..3] == LEFT_COLOUR).collect();
         assert_eq!(barrel.len(), GUN_BARREL);
         assert!(barrel.iter().all(|c| c.pos[1] == 0.0), "on the aim line");
-        assert!(cubes.iter().all(|c| c.pos[1] < 0.03), "nothing up in the line of sight");
+        assert!(cubes.iter().all(|c| c.pos[1] <= 2.0 * GUN_VOXEL), "nothing up in the line of sight");
     }
 
     #[test]
