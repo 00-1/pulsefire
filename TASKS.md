@@ -176,6 +176,8 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Codex Cloud `tutorial`: "Teach the hold turn in two sweeps on retry" did not land (git am --3way onto the newest origin/main failed). Patch kept on the Z240: codex-cloud/failed/1219-0846-tutorial.patch. Redo it on current main if still wanted.
 
 ## In progress
+- OWNER PRIORITY VISUAL PASS 2, biome follow-ups to parts 2 and 3
+  - Astra 2 11:38 UTC: Lantern Drift’s tiered pagoda, gatehouse and roofed paddy bridge, files: crates/quest/src/{terrain/structures/paddies.rs,terrain/structures.rs (theme 4 hooks),bin/screenshot.rs (Lantern Drift bank views only)}, docs/LOOK.md (Lantern Drift scenery), docs/research/astra2-20261219-1138.md
 - Claude worker 4 (lw4) 2026-12-19 11:28 UTC: the arc of each song, as one charter release (lw3 has the comfort fixes). First drop louder than its verse, builds that gain energy, last drop the hardest, middle drops that differ, a hold in every drop, a signature moment per song, files: crates/audio/src/{song.rs,song/*,flow.rs,mixer.rs (build filter)}, crates/core/src/rating.rs, crates/sim
 - OWNER PRIORITY ENEMIES PASS, biome follow-ups (lw1’s main pass is in Done below)
   - Astra 3 11:24 UTC: Undertow’s deep-sea creatures and beat-driven armoured pufferfish, files: crates/quest/src/{enemies/undertow.rs,enemies.rs (theme 6 hooks),bin/screenshot.rs (Undertow enemies only)}, docs/LOOK.md (Undertow enemies)
