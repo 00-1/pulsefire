@@ -186,10 +186,12 @@ pub const LEFT_COLOUR: [f32; 3] = [0.10, 0.85, 1.00];
 pub const RIGHT_COLOUR: [f32; 3] = [1.00, 0.62, 0.12];
 const ANY_COLOUR: [f32; 3] = [0.85, 0.75, 1.00];
 const MINE_COLOUR: [f32; 3] = [1.00, 0.12, 0.18];
-/// Mine shell (dark, faceted) and its slow purple thorns (GAME_DESIGN §2).
-const MINE_SHELL: [f32; 3] = [0.32, 0.24, 0.40];
+/// Mine shell (nearly black, faceted) and its slow violet thorns
+/// (GAME_DESIGN §2). On a bright sky the shell shows, on a dark one the
+/// thorns: `screenshot targets` measures both in every song.
+const MINE_SHELL: [f32; 3] = [0.05, 0.03, 0.07];
 const MINE_SHELL_GLOW: f32 = 0.25;
-const MINE_RIM: [f32; 3] = [0.60, 0.18, 1.00];
+const MINE_RIM: [f32; 3] = [0.72, 0.34, 1.00];
 /// Reach of the four diagonal thorns, and their thickness, over the shell's
 /// size. An X, never a ring: a ring closed on a shell is a target's "now"
 /// (CI screenshots), and colour alone does not tell them apart.
@@ -198,11 +200,11 @@ const MINE_THORN_W: f32 = 0.26;
 /// The thorns breathe at this rate, off any beat (mines are never shot on one).
 const MINE_RIM_HZ: f64 = 0.4;
 
-/// Mine thorn emissive at display time `t`: 0.35..0.65, phase per target id;
+/// Mine thorn emissive at display time `t`: 0.65..0.85, phase per target id;
 /// always under a target's 100% core.
 fn mine_rim_glow(t: f64, id: u32) -> f32 {
     let ph = (t * MINE_RIM_HZ * std::f64::consts::TAU + f64::from(id)).sin() as f32;
-    0.5 + 0.15 * ph
+    0.75 + 0.1 * ph
 }
 const ARENA_COLOUR: [f32; 3] = [0.20, 0.30, 0.65];
 const SUN_COLOUR: [f32; 3] = [1.0, 0.35, 0.6];
@@ -3503,7 +3505,7 @@ mod tests {
             assert_eq!(bars.len(), 2, "the two bars of the X");
             for c in bars {
                 assert_eq!(c[..3], MINE_RIM);
-                assert!(c[3] >= 0.35 - 1e-6 && c[3] <= 0.65 + 1e-6 && c[3] < core_glow(0.0));
+                assert!(c[3] >= 0.65 - 1e-6 && c[3] <= 0.85 + 1e-6 && c[3] < core_glow(0.0));
             }
         }
         // Slow: under 0.1 change in emissive per 90 Hz frame.

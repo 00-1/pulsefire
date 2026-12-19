@@ -35,15 +35,18 @@ pub(super) fn stand_out(cam: &mut Camera, out: &Path) {
         let pulses = PulseTrack::from_song(&song);
         let chart = song.chart(Difficulty::Hard);
         let view = pulsefire::app::view_of(&profile, spec.id);
-        let mut draw = |chart: &Chart, obstacles: Level, frame: i64| {
+        let start = |chart: &Chart, obstacles: Level| {
             let mut play = Play::with_arena(chart, RATE, Arena { obstacles, ..Arena::default() });
             play.view = view;
+            play
+        };
+        let mut draw = |play: &Play, frame: i64| {
             let t = frame as f64 / f64::from(RATE);
             let mut scene = Scene::default();
             play.build_scene_with(frame, t, chart.tempo.beat_at_seconds(t), Some(&pulses), false, &[HandPose::default(); 2], &mut scene);
             let mut rgba = Vec::new();
             cam.draw(&scene, Some(&temp), |p| rgba.extend_from_slice(p));
-            (play, rgba)
+            rgba
         };
         // Only what comes after the moment, so that nothing counts as missed.
         let after = |tick: u64| {
@@ -61,8 +64,9 @@ pub(super) fn stand_out(cam: &mut Camera, out: &Path) {
         for percent in MOMENTS {
             let tick = chart.notes[chart.notes.len() * percent / 100].tick;
             let frame = chart.tempo.tick_to_frame(tick, RATE);
-            let (play, with) = draw(&after(tick), Level::Off, frame);
-            let (_, without) = draw(&after(u64::MAX), Level::Off, frame);
+            let play = start(&after(tick), Level::Off);
+            let with = draw(&play, frame);
+            let without = draw(&start(&after(u64::MAX), Level::Off), frame);
             for i in play.judge.visible_range(frame) {
                 let tg = play.judge.targets()[i];
                 let left = (tg.frame - frame) as f32 / RATE as f32;
@@ -71,20 +75,28 @@ pub(super) fn stand_out(cam: &mut Camera, out: &Path) {
                 }
                 let kind = usize::from(tg.kind == NoteKind::Mine);
                 for eye in 0..2 {
-                    let Some(s) = look(&with, &without, eye, play.seen_at(&tg, frame), play.judge.radius * tg.radius_scale) else { continue };
+                    // A mine is its thorns as much as its shell.
+                    let reach = play.judge.radius * tg.radius_scale * [1.0, 1.5][kind];
+                    let Some(s) = look(&with, &without, eye, play.seen_at(&tg, frame), reach) else { continue };
                     keep(&mut worst[kind], &s, &with, eye);
                     seen[kind].push(s);
                 }
             }
         }
         // Slugs half way in, against the same moment without them.
-        let slugs: Vec<_> = Play::with_arena(&chart, RATE, Arena { obstacles: Level::Full, ..Arena::default() })
+        let slugs: Vec<_> = start(&chart, Level::Full)
             .judge.obstacles().list().iter().filter(|o| o.is_slug()).copied().collect();
         for o in slugs.iter().step_by(slugs.len().div_ceil(6).max(1)) {
             let frame = (o.frame + o.fired(RATE)) / 2;
             let Some(at) = o.slug_at(frame, RATE) else { continue };
-            let (_, with) = draw(&chart, Level::Full, frame);
-            let (_, without) = draw(&chart, Level::Off, frame);
+            // The notes before it have been shot, so they do not cover it.
+            let [with, without] = [Level::Full, Level::Off].map(|obstacles| {
+                let mut play = start(&chart, obstacles);
+                let shots = play.judge.targets().iter().filter(|t| t.kind != NoteKind::Mine && t.frame < frame).count();
+                render_frame(&mut play, shots);
+                play.update(frame, frame as f64 / f64::from(RATE), &mut Vec::new());
+                draw(&play, frame)
+            });
             let at = [HEAD[0] + at.x, HEAD[1] + at.y, HEAD[2] + at.z];
             for eye in 0..2 {
                 if let Some(s) = look(&with, &without, eye, at, 0.25) {
