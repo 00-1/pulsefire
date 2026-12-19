@@ -36,6 +36,10 @@ fn daily_level(p: &Profile, song: &SongInfo, m: Modifier) -> Difficulty {
     Difficulty::Easy
 }
 
+fn missing_medals<'a>(p: &'a Profile, song: &'a SongInfo) -> impl Iterator<Item = Modifier> + Clone + 'a {
+    Modifier::MEDALS.into_iter().filter(move |&m| p.medals(song.id, daily_level(p, song, m)) & m.medal_bit() == 0)
+}
+
 /// Keep plain days. On modifier days draw evenly from medals still
 /// missing at the suggested levels, reverting to all once complete.
 fn daily_modifier(p: &Profile, song: &SongInfo, draw: usize) -> Modifier {
@@ -43,7 +47,7 @@ fn daily_modifier(p: &Profile, song: &SongInfo, draw: usize) -> Modifier {
     if original == Modifier::None {
         return original;
     }
-    let mut missing = Modifier::MEDALS.into_iter().filter(|&m| p.medals(song.id, daily_level(p, song, m)) & m.medal_bit() == 0);
+    let mut missing = missing_medals(p, song);
     let count = missing.clone().count();
     if count == Modifier::MEDALS.len() || count == 0 {
         return original;
@@ -96,8 +100,15 @@ impl FrontEnd {
         } else {
             open.retain(|s| !drawn.contains(s.id));
         }
+        // Save unfinished songs for modifier days when the rotation allows.
+        let draw = (h >> 32) as usize;
+        let medal_day = Modifier::ALL[draw % Modifier::ALL.len()] != Modifier::None;
+        let fits = |s: &&SongInfo| missing_medals(&self.profile, s).next().is_some() == medal_day;
+        if open.iter().any(fits) {
+            open.retain(fits);
+        }
         let i = (h % open.len() as u64) as usize;
-        let modifier = daily_modifier(&self.profile, open[i], (h >> 32) as usize);
+        let modifier = daily_modifier(&self.profile, open[i], draw);
         let done = same.is_some_and(|d| d.done);
         let yesterday = old.filter(|d| d.done && d.day != 0 && d.day == day - 1);
         let streak = same.or(yesterday).map_or(0, |d| d.streak);
@@ -171,6 +182,23 @@ impl FrontEnd {
 mod tests {
     use super::super::tests::Driver;
     use super::*;
+
+    #[test]
+    fn reserve_the_last_medal_for_a_modifier_day_when_possible() {
+        for day in 100..130 {
+            let mut d = Driver::new();
+            let p = &mut d.fe.profile;
+            p.add_medals("glasswork", Difficulty::Easy, 15);
+            p.add_medals("ember-relay", Difficulty::Easy, 13); // missing FADE
+            d.fe.set_day(day);
+            let pick = d.fe.profile.daily.as_ref().unwrap();
+            let plain = Modifier::ALL[(mix(day) >> 32) as usize % Modifier::ALL.len()] == Modifier::None;
+            let expected = if plain { ("glasswork", Modifier::None) } else { ("ember-relay", Modifier::Fade) };
+            assert_eq!((pick.song.as_str(), pick.modifier), expected);
+            d.fe.set_day(day + 1);
+            assert_ne!(d.fe.profile.daily.as_ref().unwrap().song, expected.0);
+        }
+    }
 
     #[test]
     fn a_new_unlock_joins_the_rotation_without_changing_today() {
