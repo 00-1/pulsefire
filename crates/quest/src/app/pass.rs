@@ -34,6 +34,9 @@ impl Polls<'_> {
         let in_pass = |ns: &i64| span.as_ref().map_or(true, |s| s.contains(ns));
         let corrected = |ns| anchor.song_frame(ns) - self.input_off;
         let input = self.input;
+        if self.confirm.is_some() {
+            play.press_overdrive(corrected(input.now_ns));
+        }
         let mut tail_releases = [None; 2];
         // A later press would clamp an earlier release past the next hold
         // head. Keep each poll separate, in delivery order.
@@ -78,9 +81,9 @@ impl Polls<'_> {
             play.record_pose(aim_frame, hands, head);
         };
         for p in &gap.polls {
-            poll(p.ns, p.display_ns, p.held, &p.hands, p.releases, &gap.shots[p.shots.clone()], &p.head, p.confirm);
+            poll(p.ns, p.display_ns, p.held, &p.hands, p.releases, &gap.shots[p.shots.clone()], &p.head, None);
         }
-        poll(input.now_ns, input.display_ns, input.held, &input.hands, input.releases, input.shots, &self.head, self.confirm);
+        poll(input.now_ns, input.display_ns, input.held, &input.hands, input.releases, input.shots, &self.head, None);
         if let Pass::Ending(l) = pass {
             play.finish_section(l.loop_end, tail_releases, input.t, cues);
         }
