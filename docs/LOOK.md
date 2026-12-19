@@ -18,6 +18,7 @@ What Pulsefire takes from [brickmap](https://github.com/00-1/brickmap) and the g
 | Skies | Clouds in two flat tones, or curtains of light (`sky.frag`) | Worked out per pixel from a few sines: no texture, no pass, and none near the horizon where the land fades into plain sky |
 | Fog and "melt" at the far end | The land fades into the sky's own colour from 44 m | No visible edge, no discarded pixels |
 | Cube particles, wisps | `debris.rs` | |
+| Voxel creatures | `enemies.rs`: 13 species drawn as small pixel pictures and puffed up into voxels, three common ones and a heavy one per biome; `boss.rs` | One body and at most two moving limbs each. Two flat colours: the hand colour on the body, a trim chosen per biome to stand apart from both hands |
 | Point-cloud grass and trees | Not taken: trees are a few blocks | Thousands of small discs cost too many vertices, and shimmer in a headset |
 | Bloom and full-screen palette pass | Not taken | A full-screen pass is expensive on the Quest's tiled GPU |
 

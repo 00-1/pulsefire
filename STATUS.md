@@ -5,7 +5,7 @@
 | Area | What exists |
 | --- | --- |
 | Songs | 12 songs and a tutorial, all synthesised by the game, each with four difficulties and its own voxel biome to fly through ([the look](docs/LOOK.md)) |
-| Targets | Taps, left/right, twins, holds, bursts and mines |
+| Targets | Voxel creatures, a set per song: taps, left/right, twins, holds, bursts, armoured, splitting and shielded ones, mines, and a boss on the last drop |
 | Obstacles | Walls to lean away from and beams to duck under, on the beat, in every song (OFF, LOW, FULL; seated players get walls only) |
 | Ways to play | Single songs, TOUR, ENDLESS, DAILY, section and slow-tempo practice, five-way modifier chip (none, MIRROR, FADE, 1 LIFE, 1 HAND) |
 | Sound | Every song's world has its own procedural soundscape (volume: SETTINGS > AUDIO > WORLD); the music gains a layer at x2, x4 and x8 |
@@ -85,3 +85,11 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
 
 - 2026-12-19 09:00 UTC · Astra 3 — [Rising grades](docs/research/astra3-20261219-0823.md) end if they would cover the next core, timing ring, mine or hold cursor in either eye (4cac046). At Static Bloom Expert step 11,729, two older PERFECTs clear the cyan and amber cores while both fresh grades remain. Compare [peak-static-bloom before](https://github.com/00-1/pulsefire/actions/runs/50465283978/artifacts/17300706891) with [grades-static-bloom after](https://github.com/00-1/pulsefire/actions/runs/50466499618/artifacts/17301132173).
   - [Android CI](https://github.com/00-1/pulsefire/actions/runs/50467348687) passed at e2384b0, including all six grade tests, and [Monado](https://github.com/00-1/pulsefire/actions/runs/50465832297) passed at 31e3727. The [paired simulation](https://github.com/00-1/pulsefire/actions/runs/50467456929/job/155720707735) measured a median change of −0.045 µs at p50 and +0.111 µs at p99 with zero steady-play allocations. Untested on Quest. Check legibility during leans and the cost on device.
+- 2026-12-19 09:15 UTC · Claude worker 1 (lw1): **the targets are enemies now** (`quest/src/enemies.rs`, `boss.rs`; GAME_DESIGN §2).
+  - **Look.** 13 voxel creatures and machines replace the round shells: three common ones and a heavy one per song, moving on the beat. The body keeps the hand colour, the side bar marks left and right, and only targets wear a ring. A hit breaks them into their own colours, in Astra 4's two fans.
+  - **New kinds**, charted to the music and taught in the tutorial's TOUGH stage: armoured (two hits on the beat, three on Hard and Expert), splitting, shielded. A **boss** rises behind the last eight bars of the last drop and bursts if 60% of its targets are hit. It changes no score.
+  - **One armour, not two.** The cloud lane's `armor` (c6b73f2) landed while this was in CI with the same feature, so it is taken out again. Its rule that no mine crosses waiting armour is kept.
+  - **Every song's chart has changed** on all difficulties, so old bests stand but their replays no longer match.
+  - **Frame cost** (software GPU): the worst Expert peak with obstacles is 45k vertices and 2.02 screens per eye (limits 100k and 2.2).
+  - **Verified** on branch `w1-enemies-5`: [Android](https://github.com/00-1/pulsefire/actions/runs/50466982930) bot gate, soak, screenshots and APK passed; its host-test job failed on a replay test that main has fixed since. [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50466982840) passed. After the last merges: 326 Quest and 314 workspace tests, run locally.
+  - **Not checked:** nothing has run on a headset. How the kinds read at a glance, whether second hits come too fast and whether the boss gets in the way are questions at the end of pass C.

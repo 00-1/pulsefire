@@ -150,6 +150,12 @@ Decides: the open tuning calls (Expert pip radius, TUBE_RADIUS 0.30 m, HOLD_ONSE
    - At the fail: is the sinking buzz with the long rumble fair, or harsh?
    - Fail nearly, then recover: is the rising chime clear?
    - Twins, holds: does a twin's first half breaking at once still make you hit the second? Does the end of a hold feel finished?
+20. **Enemies.** Play the tutorial's TOUGH stage, then a Hard song to its last drop.
+   - Can you tell left, right and either-hand targets apart at a glance now that they are creatures? Name any species or song that is hard to read.
+   - Armoured ones take two or three hits on the beat: do you see how many are left? Does a second hit come too soon for one hand?
+   - Splitters break into smaller ones beside them: do you see in time where those go?
+   - Shielded ones are hit from the open side: is the weak spot clear, and big enough?
+   - The boss on the last drop: does it feel like a fight, or get in the way? Targets fly out of it: do you lose sight of any? Is the kill (60% of its targets) satisfying?
 
 Closes: voxel look, light show, run modifiers, chart patterns, judge overlay, Expert pips, Hard holds/HOLD_ONSET, fast hold tracking, offset +80/refresh 120, assist (both lines), HUD depth, HUD height, worker 3 §8 pass, juice pass, target glow and mines, arena pulse, count-in, fail fade, Easy lane bias.
 
