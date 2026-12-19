@@ -18,6 +18,7 @@ mod ramp;
 mod runs;
 mod twins;
 mod stage;
+mod courier;
 pub(crate) mod figures;
 
 pub(crate) const BEAT: u64 = PPQ as u64;
@@ -1480,6 +1481,8 @@ impl Song {
                                 radio_pulse(bar_in_sec, st)
                             } else if spec.id == "copper-circuit" {
                                 copper_pluck(bar_in_sec, st)
+                            } else if spec.id == "night-courier" {
+                                courier::pulse(bar_in_sec, st)
                             } else if i % round == 0 {
                                 0.5
                             } else {
