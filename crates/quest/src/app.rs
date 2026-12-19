@@ -58,6 +58,9 @@ const BACK_SECS: f64 = 0.3;
 /// A run pauses itself when the audio anchor stays missing this long
 /// mid-song (shorter gaps hold trigger edges until it returns).
 pub const GAP_PAUSE_SECS: f64 = 0.3;
+/// The picture keeps moving this far into such a gap, then holds. Longer
+/// than a late timestamp or two, short enough that a wrong guess stays small.
+pub(crate) const COAST_NS: i64 = 50_000_000;
 // More than 300 ms at 120 Hz. Bound storage even before the first anchor.
 const MAX_GAP_POLLS: usize = 64;
 const MAX_GAP_SHOTS: usize = 2 * MAX_GAP_POLLS;
@@ -333,6 +336,9 @@ pub struct Input<'a> {
     pub head: [f32; 3],
     /// Head orientation (x, y, z, w; all zero reads as not tracked).
     pub head_rot: crate::math::Quat,
+    /// The head pose is frozen by a tracking dropout: draw with it, but
+    /// judge no dodge on it.
+    pub head_lost: bool,
     pub yaw: f32,
     /// Aim poses at the predicted display time.
     pub hands: [HandPose; 2],
@@ -589,9 +595,11 @@ struct Gap {
     polls: Vec<GapPoll>,
     /// Display time the anchor went missing; None while anchored.
     since: Option<f64>,
-    /// Last visual song frame since start or resume. A gap holds this
-    /// picture, including display lead and VISUAL, independently of INPUT.
+    /// Last visual song frame since start or resume, including display
+    /// lead and VISUAL, independently of INPUT.
     last_drawn: Option<i64>,
+    /// Display time `last_drawn` was drawn for.
+    last_display_ns: i64,
     /// `now_ns` of the run's first live frame since it started or resumed.
     /// Edges stamped at or before it are the menu press (PLAY, RETRY,
     /// RESUME...) that started the run: never judged, not even as strays.
@@ -609,6 +617,14 @@ impl Gap {
             polls: Vec::with_capacity(MAX_GAP_POLLS),
             ..Self::default()
         }
+    }
+
+    /// The song frame to draw at `display_ns`. One late audio timestamp
+    /// withholds the anchor for a frame or two: the picture runs on at the
+    /// song's own speed for `COAST_NS`, then holds. Judgement waits either way.
+    fn drawn(&self, display_ns: i64, rate: u32) -> Option<i64> {
+        let on = display_ns.saturating_sub(self.last_display_ns).clamp(0, COAST_NS);
+        self.last_drawn.map(|f| f + on * i64::from(rate) / 1_000_000_000)
     }
 
     fn reset(&mut self) {
@@ -1197,7 +1213,7 @@ impl App {
             r.play.clear_outcomes();
             // Even in Watch, listen from the viewer, never the recorded head.
             r.play.listener = game::Listener::new(input.head, input.head_rot);
-            let head = HandPose { pos: input.head, rot: input.head_rot, valid: input.head_rot.iter().any(|c| *c != 0.0) };
+            let head = HandPose { pos: input.head, rot: input.head_rot, valid: !input.head_lost && input.head_rot.iter().any(|c| *c != 0.0) };
             let armed = if live { *r.gap.armed_ns.get_or_insert(input.now_ns) } else { i64::MAX };
             let shots = input.shots.iter().copied().filter(|s| s.mono_ns > armed);
             // XrHost suppresses a poll-thread click only on the frame that
@@ -1214,6 +1230,9 @@ impl App {
                 let one = r.play.modifier() == Modifier::OneHand;
                 let dominant = settings.dominant_hand() as usize;
                 let fired = [0, 1].map(|h| (!one || h == dominant) && shots.clone().any(|s| s.hand == h));
+                if one {
+                    r.hand_loss.require(dominant, input.t);
+                }
                 hand_lost = r.hand_loss.update(input.t, input.aim_tracked, fired);
             }
             if live && clock.is_none() && r.gap.last_drawn.is_none() && r.end_t.is_none() {
@@ -1275,6 +1294,7 @@ impl App {
                 }
                 let display = drawn_frame(anc.song_frame(input.display_ns), visual_off);
                 r.gap.last_drawn = Some(display);
+                r.gap.last_display_ns = input.display_ns;
                 if self.fe.audio_fault() == AudioFault::Lost {
                     self.fe.set_audio_fault(AudioFault::None);
                 }
@@ -1518,7 +1538,7 @@ impl App {
         scene.clear();
         match &mut self.run {
             Some(r) => {
-                let frame = r.paused_frame.or(r.gap.last_drawn).unwrap_or(r.last_frame);
+                let frame = r.paused_frame.or_else(|| r.gap.drawn(input.display_ns, self.rate)).unwrap_or(r.last_frame);
                 let beat = r.prep.tempo.beat_at_seconds(frame as f64 / f64::from(self.rate));
                 // Watching: the recorded hands (ghost blasters) when the replay has them.
                 let ghost = r.watch.as_ref().and_then(|w| game::ghost_hands(&w.poses, frame, self.rate));
@@ -4073,6 +4093,30 @@ mod tests {
         }
     }
 
+    /// Only the other controller is on: every shot would miss its colour, so
+    /// the run names the missing hand. RESUME then plays on without asking again.
+    #[test]
+    fn a_one_hand_run_without_its_controller_says_so_once() {
+        use pulsefire_game::Act;
+        for dominant in [0, 1] {
+            let mut rig = Rig::new();
+            rig.app.fe.profile.settings.set(Key::DominantHand, dominant);
+            rig.tracked[dominant as usize] = false;
+            rig.press(Act::TutorialOneHand);
+            rig.shoot_start_target();
+            for _ in 0..120 {
+                rig.step(&[], None, false);
+            }
+            let hand = if dominant == 0 { Hand::Left } else { Hand::Right };
+            assert_eq!((rig.app.screen(), rig.app.fe.hand_lost()), (Screen::Paused, Some(hand)));
+            rig.press(Act::Resume);
+            for _ in 0..180 {
+                rig.step(&[], None, false);
+            }
+            assert_eq!(rig.app.screen(), Screen::Playing);
+        }
+    }
+
     /// A start whose audio never anchors (stalled stream) asks the host to
     /// reopen the stream once and pauses; resuming on a working stream
     /// plays on, and a slow first anchor (1 s) is not a stall.
@@ -4244,7 +4288,7 @@ mod tests {
     }
 
     #[test]
-    fn a_clock_gap_holds_the_visible_ring_at_its_calibrated_size() {
+    fn a_clock_gap_coasts_the_visible_ring_then_holds_it() {
         let mut rig = Rig::new();
         rig.app.fe.profile.settings.set(Key::InputOffset, 80);
         rig.app.fe.profile.settings.set(Key::VisualOffset, -40);
@@ -4262,12 +4306,23 @@ mod tests {
         assert_eq!(run.gap.last_drawn, Some(run.last_frame + 40 * i64::from(RATE) / 1000));
         assert!(run.gap.shots.capacity() >= 2 * MAX_GAP_POLLS);
         assert!(run.gap.polls.capacity() >= MAX_GAP_POLLS);
-        let before = radius(&rig);
+        let (mut before, start) = (radius(&rig), run.gap.last_drawn.unwrap());
         rig.no_clock = true;
+        for k in 1..=4 {
+            rig.step(&[], None, false);
+            let drawn = rig.app.run.as_ref().unwrap().gap.drawn(rig.t_ns, RATE).unwrap();
+            assert!((drawn - start - k * 533).abs() <= 1, "frame {k}: at the song's own speed");
+            assert!(radius(&rig) < before, "frame {k} moves");
+            before = radius(&rig);
+        }
+        // Past the limit the picture holds, and nothing was judged.
+        rig.step(&[], None, false);
+        before = radius(&rig);
         for _ in 0..3 {
             rig.step(&[], None, false);
             assert_eq!(radius(&rig), before);
         }
+        assert_eq!(rig.app.run.as_ref().unwrap().gap.last_drawn, Some(start));
         rig.no_clock = false;
         rig.step(&[], None, false);
         assert!(radius(&rig) < before);

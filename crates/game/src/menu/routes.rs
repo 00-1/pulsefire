@@ -20,7 +20,9 @@ fn live_offsets(profile: &Profile) -> (i32, i32) {
 // Keep NEW AUDIO across a relaunch only when another route is known.
 pub(super) fn initial_guess(profile: &Profile) -> Option<(i32, i32)> {
     let route = profile.route?;
-    (profile.route_offsets(route).is_none() && !profile.route_offsets.is_empty()).then(|| live_offsets(profile))
+    let new = profile.route_offsets(route).is_none() && !profile.route_offsets.is_empty();
+    // Files from before the guess was saved: the live offsets are all there is.
+    new.then(|| profile.route_guess.unwrap_or_else(|| live_offsets(profile)))
 }
 
 impl FrontEnd {
@@ -43,20 +45,20 @@ impl FrontEnd {
             self.settings_dirty = false; // saved below with the new route
         }
         let live = live_offsets(&self.profile);
-        if self.route_guess != Some(live) {
+        if self.profile.route_guess != Some(live) {
             self.profile.store_route_offsets();
         }
         self.profile.route = Some(new);
         match self.profile.route_offsets(new) {
             Some((i, v)) => {
-                self.route_guess = None;
+                self.profile.route_guess = None;
                 self.profile.settings.set(Key::InputOffset, i);
                 self.profile.settings.set(Key::VisualOffset, v);
                 cmds.push(Command::SettingChanged(Key::InputOffset));
                 cmds.push(Command::SettingChanged(Key::VisualOffset));
             }
             None => {
-                self.route_guess = (!first).then_some(live);
+                self.profile.route_guess = (!first).then_some(live);
             }
         }
         cmds.push(Command::SaveProfile);
@@ -65,17 +67,17 @@ impl FrontEnd {
 
     /// The current audio output has no calibrated offsets yet.
     pub fn route_prompt(&self) -> bool {
-        self.route_guess.is_some() && self.calibration_enabled
+        self.profile.route_guess.is_some() && self.calibration_enabled
     }
 
     pub(super) fn calibration_look(&self) -> ButtonLook {
-        if self.profile.calibrated && self.route_guess.is_none() { ButtonLook::Normal } else { ButtonLook::Selected }
+        if self.profile.calibrated && self.profile.route_guess.is_none() { ButtonLook::Normal } else { ButtonLook::Selected }
     }
 
     /// The offsets now belong to the current audio route.
     pub(super) fn calibration_done(&mut self) {
         self.profile.store_route_offsets();
-        self.route_guess = None;
+        self.profile.route_guess = None;
         self.settings_dirty = true;
         self.dirty = true;
     }

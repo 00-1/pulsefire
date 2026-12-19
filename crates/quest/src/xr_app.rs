@@ -964,7 +964,7 @@ unsafe fn run_vulkan(
             head_rot = [o.x, o.y, o.z, o.w];
         }
         let tracked = flags.contains(xr::ViewStateFlags::ORIENTATION_TRACKED | xr::ViewStateFlags::POSITION_TRACKED);
-        let live = lc.view_input(views_ok && fs.should_render, tracked);
+        let live = lc.view_input(views_ok && fs.should_render, tracked, t_display);
         recentre.views(live.then_some((head, yaw)), tracked, t_display);
 
         // Input: trigger edges with the aim pose at the edge time, buttons, stick.
@@ -1100,6 +1100,7 @@ unsafe fn run_vulkan(
                 display_ns,
                 head,
                 head_rot,
+                head_lost: lc.head_lost(),
                 yaw,
                 hands: hand_poses,
                 aim_tracked,

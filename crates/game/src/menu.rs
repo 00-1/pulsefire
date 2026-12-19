@@ -395,9 +395,6 @@ pub struct FrontEnd {
     replay_return: Screen,
     /// Screen calibration returns to (song select when started from pause).
     cal_return: Screen,
-    /// Offsets an uncalibrated route inherited on entry (a guess). Leaving
-    /// it with these unchanged must not record them as its own.
-    route_guess: Option<(i32, i32)>,
     audio_fault: AudioFault,
     /// The controller whose loss paused the run, until it is back.
     hand_lost: Option<Hand>,
@@ -604,12 +601,12 @@ fn pull_strip(l: &mut Layout<Act>, s: &Settings, pull: [f32; 2], x: f32, y: f32)
 }
 
 impl FrontEnd {
-    pub fn new(profile: Profile, songs: Vec<SongInfo>) -> FrontEnd {
+    pub fn new(mut profile: Profile, songs: Vec<SongInfo>) -> FrontEnd {
         assert!(!songs.is_empty(), "front end needs at least one song");
         // Start on the first non-tutorial song the player can play.
         let song = songs.iter().position(|s| !s.tutorial && progress::song_unlocked(&profile, s)).unwrap_or(0);
         let n_songs = songs.len();
-        let route_guess = routes::initial_guess(&profile);
+        profile.route_guess = routes::initial_guess(&profile);
         FrontEnd {
             profile,
             songs,
@@ -669,7 +666,6 @@ impl FrontEnd {
             chart_stats: vec![None; n_songs],
             replay_return: Screen::Results,
             cal_return: Screen::Title,
-            route_guess,
             audio_fault: AudioFault::None,
             hand_lost: None,
             rate: 48_000,
@@ -1553,7 +1549,7 @@ impl FrontEnd {
                         let input = self.profile.settings.set(Key::InputOffset, median.round() as i32);
                         // A new output changes only how late the sound is: until
                         // the flash step measures it, the picture moves as much.
-                        if self.route_guess.is_some() && self.profile.calibrated {
+                        if self.profile.route_guess.is_some() && self.profile.calibrated {
                             let v = self.profile.settings.get(Key::VisualOffset) + was - input;
                             self.profile.settings.set(Key::VisualOffset, v);
                             cmds.push(Command::SettingChanged(Key::VisualOffset));
@@ -1930,7 +1926,7 @@ impl FrontEnd {
         // row names the output whose offsets it sets; it returns here.
         if self.calibration_enabled && groups.get(self.settings_page).copied().unwrap_or(SettingsGroup::Audio) == SettingsGroup::Audio {
             let y = top - pitch * rows as f32;
-            let (text, col) = if self.route_guess.is_some() { ("NEW AUDIO", ui::WARN) } else { (self.profile.route.map_or("AUDIO", route_label), ui::TEXT) };
+            let (text, col) = if self.profile.route_guess.is_some() { ("NEW AUDIO", ui::WARN) } else { (self.profile.route.map_or("AUDIO", route_label), ui::TEXT) };
             l.icon(Icon::Output, -0.70, y + 0.5 * icon::SIZE as f32 * ROW_ICON_PX, ROW_ICON_PX, ui::ACCENT);
             l.label(text, -0.60, y + 0.023, ui::SMALL_PX, Align::Left, col);
             let look = self.calibration_look();
@@ -2195,7 +2191,7 @@ impl FrontEnd {
         let s = &self.profile.settings;
         // Which output these offsets belong to (top right).
         if let Some(route) = self.profile.route {
-            l.label(route_label(route), 0.66, -0.41, ui::SMALL_PX, Align::Right, if self.route_guess.is_some() { ui::WARN } else { ui::DIM });
+            l.label(route_label(route), 0.66, -0.41, ui::SMALL_PX, Align::Right, if self.profile.route_guess.is_some() { ui::WARN } else { ui::DIM });
         }
         // Intros show the step as a demonstration (see `build`): a square
         // lit on the beat, then a trigger blink. Words: one label each.

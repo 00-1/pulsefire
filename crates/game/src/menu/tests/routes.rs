@@ -124,3 +124,31 @@ fn uncalibrated_route_keeps_its_prompt_when_left_and_relaunched() {
     fe.set_calibration_enabled(true, 48_000);
     assert!(!fe.route_prompt());
 }
+
+/// ACCEPT on the click step, Back on the flash step, then a relaunch: the
+/// accepted offset is the new output's own, not the guess it started from.
+#[test]
+fn offsets_accepted_before_a_relaunch_belong_to_the_new_output() {
+    let mut d = Driver::new();
+    d.fe.set_calibration_enabled(true, 48_000);
+    d.fe.profile.settings.set(Key::InputOffset, 20);
+    d.fe.profile.settings.set(Key::VisualOffset, 5);
+    d.fe.set_audio_route(Some(AudioRoute::BuiltIn), &mut d.cmds);
+    d.fe.set_audio_route(Some(AudioRoute::Bluetooth), &mut d.cmds);
+    d.click(Act::Calibrate);
+    d.click(Act::CalStart);
+    run_step(&mut d, 200, 2);
+    d.click(Act::CalAccept);
+    d.frame(MenuInput { back: true, ..Default::default() });
+    let mut fe = FrontEnd::new(Profile::parse(&d.fe.profile.to_text()).unwrap(), songs());
+    fe.set_calibration_enabled(true, 48_000);
+    assert!(fe.route_prompt(), "the flash step is still to do");
+    fe.set_audio_route(Some(AudioRoute::BuiltIn), &mut Vec::new());
+    assert_eq!(fe.profile.route_offsets(AudioRoute::Bluetooth), Some((200, 5)));
+    assert_eq!(fe.profile.settings.get(Key::InputOffset), 20);
+    // Nothing accepted: still only a guess after a relaunch.
+    fe.set_audio_route(Some(AudioRoute::Usb), &mut Vec::new());
+    let mut fe = FrontEnd::new(Profile::parse(&fe.profile.to_text()).unwrap(), songs());
+    fe.set_audio_route(Some(AudioRoute::BuiltIn), &mut Vec::new());
+    assert_eq!(fe.profile.route_offsets(AudioRoute::Usb), None);
+}

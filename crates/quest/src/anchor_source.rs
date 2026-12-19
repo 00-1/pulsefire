@@ -442,6 +442,27 @@ mod tests {
         }
     }
 
+    /// Timestamps up to 10 ms late lose the anchor on some frames. Every
+    /// such gap must be short enough for the app to draw through it.
+    #[test]
+    fn late_timestamps_leave_only_gaps_the_picture_coasts_over() {
+        let mut sim = Sim::new(BURST as i32);
+        let (mut seed, mut gap, mut longest, mut missing) = (1u32, 0, 0, 0);
+        for _ in 0..4000 {
+            let cb = sim.run();
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let late = i64::from(seed >> 8) % 10_000_000;
+            let ts = sim.true_ts();
+            let got = sim.src.update(sim.t, Some(Stamp { ns: ts.ns + late, ..ts }), Some(cb));
+            gap = if got.is_none() { gap + 1 } else { 0 };
+            missing += u32::from(got.is_none());
+            longest = longest.max(gap);
+        }
+        eprintln!("{missing} of 4000 frames without an anchor, at most {longest} in a row");
+        assert!(missing > 0, "the case this is about");
+        assert!(longest * 11_111_111 <= crate::app::COAST_NS, "{longest} frames in a row");
+    }
+
     #[test]
     fn stamp_cell_round_trips() {
         let c = StampCell::default();

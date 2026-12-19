@@ -488,6 +488,10 @@ pub struct Profile {
     /// Stored (input, visual) offsets in ms for the other routes. The entry
     /// for `route` itself may be stale: the live settings win.
     pub route_offsets: Vec<(AudioRoute, i32, i32)>,
+    /// `route` has no offsets of its own yet (NEW AUDIO): the (input,
+    /// visual) offsets it inherited. Leaving the route with these unchanged
+    /// must not record them as its own; live ones that differ were set for it.
+    pub route_guess: Option<(i32, i32)>,
     /// Section practice bests, kept sorted for a stable file.
     pub practice: Vec<PracticeBest>,
     /// Modifier medals: (song id, difficulty, `Modifier::medal_bit` set).
@@ -731,6 +735,9 @@ impl Profile {
         for (r, i, v) in &self.route_offsets {
             let _ = writeln!(s, "offsets {} {i} {v}", r.key());
         }
+        if let Some((i, v)) = self.route_guess {
+            let _ = writeln!(s, "guess {i} {v}");
+        }
         for (id, r) in &self.records {
             let _ = writeln!(
                 s,
@@ -842,6 +849,8 @@ impl Profile {
                         None => p.extra.push(l.to_string()),
                     }
                 }
+                // Damaged: menu::routes falls back to the live offsets.
+                ["guess", i, v, ..] => p.route_guess = i.parse().ok().zip(v.parse().ok()),
                 // A new difficulty has its own independent records. Keep them
                 // out of totals without treating the entire slot as corrupt.
                 ["best", _, diff, _, _, _, _, _, _, _, _, ..]

@@ -52,8 +52,15 @@ enum HeadTracking {
     #[default]
     Unknown,
     Tracked,
+    /// Untracked since this display time, for less than `HEAD_GRACE_NS`.
+    Brief(i64),
     Lost,
 }
+
+/// A run plays on through a head tracking dropout shorter than this. The
+/// head counts as unknown meanwhile (`Lifecycle::head_lost`), so a frozen
+/// pose never decides a dodge.
+pub const HEAD_GRACE_NS: i64 = 150_000_000;
 
 // XR_EXT_user_presence is independent of focus. xrBeginSession queues
 // a fresh reading on supporting systems, but there is no query to repair
@@ -230,17 +237,31 @@ impl Lifecycle {
     /// May this frame supply input and a recentre pose? A frozen head is
     /// still usable for drawing the pause menu, but not for judging a lean
     /// or accepting RESUME. Invalid views already suspend in `frame`.
-    pub fn view_input(&mut self, renderable: bool, tracked: bool) -> bool {
+    /// `display_ns` times a dropout: a running game gets `HEAD_GRACE_NS`
+    /// before it pauses, a suspended one loses its input at once.
+    pub fn view_input(&mut self, renderable: bool, tracked: bool, display_ns: i64) -> bool {
         if !renderable {
             return false;
         }
         if tracked {
             self.reset_gates |= self.tracking == HeadTracking::Lost;
             self.tracking = HeadTracking::Tracked;
-        } else if self.tracking == HeadTracking::Tracked {
-            self.tracking = HeadTracking::Lost;
-            self.reset_gates = true;
-            self.pending_pause |= !self.suspended;
+        } else {
+            let since = match self.tracking {
+                HeadTracking::Tracked => Some(display_ns),
+                HeadTracking::Brief(since) => Some(since),
+                HeadTracking::Unknown | HeadTracking::Lost => None,
+            };
+            if let Some(since) = since {
+                let playing = !self.suspended && !self.pending_pause;
+                if playing && display_ns.saturating_sub(since) < HEAD_GRACE_NS {
+                    self.tracking = HeadTracking::Brief(since);
+                } else {
+                    self.tracking = HeadTracking::Lost;
+                    self.reset_gates = true;
+                    self.pending_pause |= !self.suspended;
+                }
+            }
         }
         // After queue overflow fall back to the same checks as a system
         // without a sensor, but only on a fresh usable foreground view.
@@ -249,6 +270,12 @@ impl Lifecycle {
             self.reset_gates = true;
         }
         self.input_live()
+    }
+
+    /// The latest head pose is frozen or guessed: it may aim the camera but
+    /// not decide a dodge. False on runtimes that never report tracking.
+    pub fn head_lost(&self) -> bool {
+        matches!(self.tracking, HeadTracking::Brief(_) | HeadTracking::Lost)
     }
 
     /// A pause is due: suspend the game now (also when the session is not
@@ -499,21 +526,30 @@ mod tests {
     }
 
     #[test]
-    fn only_a_loss_of_established_tracking_suspends() {
+    fn only_a_lasting_loss_of_established_tracking_suspends() {
+        const MS: i64 = 1_000_000;
         let mut lc = started();
-        assert!(lc.view_input(true, false), "runtime without TRACKED bits");
-        assert!(!lc.view_input(false, true), "hidden frame");
-        assert!(lc.view_input(true, false));
+        assert!(lc.view_input(true, false, 0), "runtime without TRACKED bits");
+        assert!(!lc.view_input(false, true, 0), "hidden frame");
+        assert!(lc.view_input(true, false, 0));
         assert!(!lc.take_pause());
-        assert!(lc.view_input(true, true));
+        assert!(lc.view_input(true, true, 0));
         lc.take_gate_reset();
-        assert!(!lc.view_input(true, false));
+        // Dropouts under the limit play on without the head, however many.
+        for start in [0, 200 * MS] {
+            assert!(lc.view_input(true, true, start) && !lc.head_lost());
+            for t in [1, 80, 150] {
+                assert!(lc.view_input(true, false, start + t * MS) && lc.head_lost());
+            }
+            assert!(!lc.take_gate_reset() && !lc.take_pause(), "held triggers stay held");
+        }
+        assert!(!lc.view_input(true, false, 351 * MS));
         assert!(lc.take_gate_reset() && lc.take_pause());
         assert_eq!(lc.frame(true, true), FrameCall::Frame { foreground: false });
-        assert!(!lc.view_input(true, false));
+        assert!(!lc.view_input(true, false, 0));
         assert!(!lc.take_pause(), "pause just once");
         lc.take_gate_reset();
-        assert!(lc.view_input(true, true));
+        assert!(lc.view_input(true, true, 0));
         assert!(lc.take_gate_reset());
         assert_eq!(lc.frame(true, true), FrameCall::Frame { foreground: true });
     }
@@ -689,7 +725,7 @@ mod tests {
         let mut g = RecentreGate::default();
         let old = ([0.0, 1.6, 0.0], 0.0);
         let new = ([0.2, 1.5, 0.4], 1.57);
-        g.views(lc.view_input(true, true).then_some(old), true, 0);
+        g.views(lc.view_input(true, true, 0).then_some(old), true, 0);
         g.done();
         g.views(Some(old), true, 10 * MS);
         lc.user_presence(false);
@@ -697,14 +733,14 @@ mod tests {
         assert!(lc.take_pause());
         g.interrupted();
         assert_eq!(g.due(true), None, "no pre-pause head");
-        g.views(lc.view_input(true, true).then_some(old), true, 20 * MS);
+        g.views(lc.view_input(true, true, 0).then_some(old), true, 20 * MS);
         assert_eq!(g.due(true), None, "tracked on a desk");
         lc.user_presence(true);
         for t in [30 * MS, 6_000 * MS] {
-            g.views(lc.view_input(true, false).then_some(old), false, t);
+            g.views(lc.view_input(true, false, 0).then_some(old), false, t);
             assert_eq!(g.due(true), None, "no time limit on real tracking loss");
         }
-        g.views(lc.view_input(true, true).then_some(new), true, 6_011 * MS);
+        g.views(lc.view_input(true, true, 0).then_some(new), true, 6_011 * MS);
         assert_eq!(g.due(false), None, "fixed arena");
         assert_eq!(g.due(true), Some(new));
     }
@@ -765,7 +801,7 @@ mod tests {
                 self.d.tick_audio();
                 return;
             }
-            let live = self.lc.view_input(views_ok && should_render, tracked);
+            let live = self.lc.view_input(views_ok && should_render, tracked, self.d.t_ns);
             if self.lc.take_gate_reset() {
                 self.gates = Default::default();
             }
@@ -896,16 +932,19 @@ mod tests {
     }
 
     #[test]
-    fn untracked_head_freezes_the_song_before_a_shot_and_needs_a_fresh_resume() {
+    fn lasting_head_loss_freezes_the_song_and_needs_a_fresh_resume() {
         let mut s = Sim::new();
         s.click(Act::Play);
         s.click(Act::Start);
         s.d.bot_until(90 * 3, |_| false);
-        let at = s.d.app.running().unwrap().2;
         let fired = s.fired;
+        while s.d.screen() == Screen::Playing && s.lc.input_live() {
+            s.frame_with_tracking(true, true, false);
+        }
+        assert_eq!(s.d.screen(), Screen::Paused, "before anything else is judged");
+        let at = s.d.app.running().unwrap().2;
         s.set_trigger(1, true);
         s.frame_with_tracking(true, true, false);
-        assert_eq!(s.d.screen(), Screen::Paused);
         s.d.point(Act::Resume);
         s.set_trigger(1, false);
         s.frame_with_tracking(true, true, false);
@@ -927,7 +966,14 @@ mod tests {
         s.click(Act::Play);
         s.click(Act::Start);
         s.d.bot_until(90 * 3, |_| false);
-        s.frame_with_tracking(true, true, false);
+        for _ in 0..5 {
+            s.frame_with_tracking(true, true, false);
+        }
+        s.frames(1);
+        assert_eq!(s.d.screen(), Screen::Playing, "a flicker plays on");
+        for _ in 0..16 {
+            s.frame_with_tracking(true, true, false);
+        }
         s.frames(1);
         assert_eq!(s.d.screen(), Screen::Paused);
 
@@ -1005,7 +1051,7 @@ mod tests {
     #[test]
     fn overflow_waits_for_live_views_and_respects_a_new_absence() {
         let mut lc = started();
-        assert!(lc.view_input(true, true));
+        assert!(lc.view_input(true, true, 0));
         lc.events_lost();
         assert!(lc.take_pause());
         assert_eq!(lc.frame(true, true), FrameCall::Frame { foreground: true });
@@ -1013,16 +1059,16 @@ mod tests {
         lc.events_lost();
         assert!(lc.take_pause());
         assert!(!lc.input_live());
-        assert!(!lc.view_input(false, true));
-        assert!(!lc.view_input(true, false));
+        assert!(!lc.view_input(false, true, 0));
+        assert!(!lc.view_input(true, false, 0));
         lc.pause(false);
-        assert!(!lc.view_input(true, true));
+        assert!(!lc.view_input(true, true, 0));
         lc.resume();
         assert!(!lc.input_live());
         lc.user_presence(false);
-        assert!(!lc.view_input(true, true));
+        assert!(!lc.view_input(true, true, 0));
         lc.user_presence(true);
-        assert!(lc.view_input(true, true));
+        assert!(lc.view_input(true, true, 0));
     }
 
     #[test]

@@ -17,15 +17,27 @@ pub struct HandLoss {
     seen: [f64; 2],
     fired: [f64; 2],
     last: f64,
+    /// The hand a 1 HAND run needs has been counted as in use.
+    required: bool,
 }
 
 impl Default for HandLoss {
     fn default() -> Self {
-        HandLoss { seen: [f64::NEG_INFINITY; 2], fired: [f64::NEG_INFINITY; 2], last: f64::NEG_INFINITY }
+        HandLoss { seen: [f64::NEG_INFINITY; 2], fired: [f64::NEG_INFINITY; 2], last: f64::NEG_INFINITY, required: false }
     }
 }
 
 impl HandLoss {
+    /// A 1 HAND run needs hand `h`: count it as in use from the first call,
+    /// so one that is not there at all pauses the run too, instead of
+    /// every shot of the other hand missing for no visible reason.
+    pub fn require(&mut self, h: usize, t: f64) {
+        if !std::mem::replace(&mut self.required, true) {
+            self.seen[h] = t;
+            self.fired[h] = t;
+        }
+    }
+
     /// One frame of live play at display time `t`. Returns a hand once when
     /// it is lost; it can be lost again only after firing again.
     pub fn update(&mut self, t: f64, tracked: [bool; 2], fired: [bool; 2]) -> Option<usize> {
@@ -71,6 +83,18 @@ mod tests {
         assert_eq!(run(&mut l, t + 0.1, 60.0, [false, true], [false, true]), None, "said once");
         assert_eq!(run(&mut l, 60.0, 61.0, [true; 2], [true; 2]), None);
         assert_eq!(run(&mut l, 61.0, 63.0, [false, true], [false; 2]).map(|x| x.0), Some(0), "back in use: lost again");
+    }
+
+    #[test]
+    fn a_required_hand_that_never_shows_up_is_lost_once() {
+        let mut l = HandLoss::default();
+        let mut lost = Vec::new();
+        for i in 0..900 {
+            let t = 5.0 + f64::from(i) / 90.0;
+            l.require(1, t);
+            lost.extend(l.update(t, [true, false], [false; 2]).map(|h| (h, t)));
+        }
+        assert!(matches!(lost[..], [(1, t)] if (5.98..6.05).contains(&t)), "{lost:?}");
     }
 
     #[test]

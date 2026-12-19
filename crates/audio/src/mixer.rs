@@ -46,14 +46,19 @@ impl Default for MixerControls {
     }
 }
 
+/// A level as 0..=1; NaN is silence.
+fn unit(v: f32) -> f32 {
+    if v.is_nan() { 0.0 } else { v.clamp(0.0, 1.0) }
+}
+
 impl MixerControls {
     /// Settings volume for music, 0..=1 (smoothed by the mixer).
     pub fn set_music_volume(&self, v: f32) {
-        self.music_gain.store(v.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
+        self.music_gain.store(unit(v).to_bits(), Ordering::Relaxed);
     }
     /// Settings volume for feedback sounds, 0..=1.
     pub fn set_sfx_volume(&self, v: f32) {
-        self.sfx_gain.store(v.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
+        self.sfx_gain.store(unit(v).to_bits(), Ordering::Relaxed);
     }
     /// Suppress pending movement cues while a failed run plays out.
     /// Loading or seeking a song restores them.
@@ -67,8 +72,13 @@ impl MixerControls {
     /// `(150.0, 1500.0)` for the fail sweep, `(900.0, 200.0)` for a menu
     /// preview, and `open(300.0)` to restore.
     pub fn set_music_lowpass(&self, hz: f32, ms: f32) {
+        // A NaN would stay in the filter's memory for the rest of the session.
+        if hz.is_nan() {
+            return;
+        }
+        // The cut-off is published last: whoever sees it sees its sweep time.
         self.sweep_ms.store(ms.max(0.0).to_bits(), Ordering::Relaxed);
-        self.cutoff_hz.store(hz.clamp(40.0, 20_000.0).to_bits(), Ordering::Relaxed);
+        self.cutoff_hz.store(hz.clamp(40.0, 20_000.0).to_bits(), Ordering::Release);
     }
     pub fn open(&self, ms: f32) {
         self.set_music_lowpass(20_000.0, ms);
@@ -80,7 +90,7 @@ impl MixerControls {
     /// The sound of the world around the player (`ambience`): bed and level
     /// 0..=1. Follows the music volume; the mixer fades every change.
     pub fn set_ambience(&self, bed: u8, level: f32) {
-        let level = (level.clamp(0.0, 1.0) * AMBIENCE_FULL) as u32;
+        let level = (unit(level) * AMBIENCE_FULL) as u32;
         self.ambience.store(u32::from(bed) << 24 | level, Ordering::Relaxed);
     }
     /// How many of the song's layers play, 0..=`heat::LAYERS`. A new layer
@@ -743,7 +753,9 @@ impl Mixer {
         let mut remaining = crate::queue::CAPACITY;
         self.drain_sfx(&mut remaining);
         let c = &self.controls;
-        self.filter.retarget(MixerControls::get(&c.cutoff_hz), MixerControls::get(&c.sweep_ms), self.rate);
+        // Cut-off first (Acquire): its sweep time was stored before it.
+        let hz = f32::from_bits(c.cutoff_hz.load(Ordering::Acquire));
+        self.filter.retarget(hz, MixerControls::get(&c.sweep_ms), self.rate);
         let (music_target, sfx_target) = (MixerControls::get(&c.music_gain), MixerControls::get(&c.sfx_gain));
         let heat = c.heat();
         self.speaker.set(c.speaker());
@@ -1016,6 +1028,27 @@ mod tests {
         // The way back does not click: no step beyond what the tone can do.
         let step = |r: core::ops::Range<usize>| r.map(|i| (buf[2 * i + 2] - buf[2 * i]).abs()).fold(0.0f32, f32::max);
         assert!(step(95_900..96_300) < 0.05, "{}", step(95_900..96_300));
+    }
+
+    #[test]
+    fn nan_settings_never_reach_the_output() {
+        let mut m = Mixer::new(48_000, Arc::new(SfxQueue::new()));
+        m.load(Arc::from([kick(0), kick(12_000)]), 0);
+        m.set_playing(true);
+        let c = m.controls();
+        c.set_music_volume(f32::NAN);
+        c.set_sfx_volume(f32::NAN);
+        c.set_ambience(1, f32::NAN);
+        c.set_music_lowpass(f32::NAN, f32::NAN);
+        c.set_music_lowpass(900.0, f32::NAN);
+        let mut buf = vec![0.0f32; 9_600];
+        m.render(&mut buf);
+        assert!(buf.iter().all(|x| x.is_finite()));
+        c.set_music_volume(1.0);
+        c.open(0.0);
+        m.render(&mut buf);
+        m.render(&mut buf);
+        assert!(buf.iter().all(|x| x.is_finite()) && buf.iter().any(|x| x.abs() > 0.01));
     }
 
     #[test]
