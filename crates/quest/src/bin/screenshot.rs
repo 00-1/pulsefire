@@ -873,6 +873,7 @@ fn enemy_gallery(cam: &mut Camera, out: &Path) {
             Species::Skate | Species::Stingray | Species::Manta | Species::CrownRay => pulsefire_game::catalogue::theme("glasswork"),
             Species::Crucible | Species::Stamper | Species::Bellows | Species::Furnace => pulsefire_game::catalogue::theme("ember-relay"),
             Species::Windup | Species::Pony | Species::Drum | Species::Carousel => pulsefire_game::catalogue::theme("tin-carousel"),
+            Species::Tulip | Species::Bumblebee | Species::Dandelion | Species::Sunflower => pulsefire_game::catalogue::theme("static-bloom"),
             _ => k as u8,
         };
         enemies::draw(&mut scene, s, &Stance {
@@ -901,10 +902,11 @@ fn enemy_gallery(cam: &mut Camera, out: &Path) {
     let rays = pulsefire::app::view_of(&mono, "glasswork");
     let forge = pulsefire::app::view_of(&mono, "ember-relay");
     let tin = pulsefire::app::view_of(&mono, "tin-carousel");
+    let meadow = pulsefire::app::view_of(&mono, "static-bloom");
     for (name, secs, hits, view) in [
         ("before", 0.85, 0, standard), ("broken", 1.13, 6, standard),
         ("glasswork-mono", 0.85, 0, rays), ("ember-relay-mono", 0.85, 0, forge),
-        ("tin-carousel-mono", 0.85, 0, tin),
+        ("tin-carousel-mono", 0.85, 0, tin), ("static-bloom-mono", 0.85, 0, meadow),
     ] {
         let mut play = Play::new(&chart, RATE, HEAD);
         play.view = view;
@@ -928,6 +930,7 @@ fn enemy_gallery(cam: &mut Camera, out: &Path) {
         ("ember-relay", "dead", 180), ("moth-parade", "dead", 400),
         ("glasswork", "fight", -4000), ("glasswork", "dead", 240),
         ("tin-carousel", "fight", -4000),
+        ("static-bloom", "fight", -4000), ("static-bloom", "dead", 180),
     ] {
         let spec = find(id).expect("song");
         let song = Song::generate(spec);
