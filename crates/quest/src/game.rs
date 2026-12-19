@@ -2694,9 +2694,10 @@ fn progress_line(scene: &mut Scene, done: f32, base: [f32; 3], scale: f32) {
     let done = done.clamp(0.0, 1.0);
     let y = base[1] - (1.45 * HUD_K + PROGRESS_DROP) * scale;
     scene.push(MeshId::Cube, [base[0], y, base[2]], [w, 0.018 * scale, 0.01 * scale], QUAT_ID, [0.2, 0.24, 0.34, 0.3]);
-    if done > 0.0 {
-        let x = base[0] - w * (1.0 - done) / 2.0;
-        scene.push(MeshId::Cube, [x, y, base[2] + 0.01 * scale], [w * done, 0.018 * scale, 0.01 * scale], QUAT_ID, [0.75, 0.82, 0.95, 0.6]);
+    // The fill: a block per sixteenth, brightest at "now" (`progress_tone`).
+    for (l, r, c) in crate::progress_tone::blocks(done, w, [0.75, 0.82, 0.95, 0.6]) {
+        let x = base[0] - w / 2.0 + (l + r) / 2.0;
+        scene.push(MeshId::Cube, [x, y, base[2] + 0.01 * scale], [r - l, 0.018 * scale, 0.01 * scale], QUAT_ID, c);
     }
 }
 
@@ -3730,9 +3731,14 @@ mod tests {
         // Count-in: the track only.
         assert_eq!(at(-0.1).len(), 1);
         let (half, full) = (at(0.5), at(1.7));
-        let (track, fill) = (half[0], half[1]);
-        assert!((fill.0 - track.0).abs() < 1e-5 && fill.1.abs() < 1e-5, "{half:?}");
-        assert!((full[1].0 - full[0].0).abs() < 1e-5 && (full[1].1 - full[0].1).abs() < 1e-5, "{full:?}");
+        let track = half[0];
+        // Half way: the blocks start at the track's left end and stop short of the middle.
+        assert_eq!(half.len(), 1 + crate::progress_tone::BLOCKS / 2, "{half:?}");
+        assert!((half[1].0 - track.0).abs() < 1e-5 && half.last().unwrap().1 < 1e-5, "{half:?}");
+        // Done: blocks across the whole track, the last one ending a gap short of its right end.
+        assert_eq!(full.len(), 1 + crate::progress_tone::BLOCKS);
+        assert!((full[1].0 - full[0].0).abs() < 1e-5 && full.last().unwrap().1 <= full[0].1 + 1e-5, "{full:?}");
+        assert!(full[0].1 - full.last().unwrap().1 < 0.05, "{full:?}");
     }
 
     #[test]

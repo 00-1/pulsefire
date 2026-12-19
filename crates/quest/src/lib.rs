@@ -36,6 +36,7 @@ mod obstacle_audio;
 pub mod obstacles;
 pub mod perf;
 pub mod platform;
+pub mod progress_tone;
 pub mod pulse;
 pub mod reward_preview;
 pub mod runlog;
