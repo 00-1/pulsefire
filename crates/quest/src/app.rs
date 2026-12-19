@@ -910,7 +910,7 @@ impl App {
         let r = s * (1.45 + 0.15 * breath);
         scene.push(MeshId::Ring, c, [r, r, r], rot, [white[0], white[1], white[2], 0.35 + 0.3 * breath]);
         let pose = PanelPose { centre: Vec3 { x: c[0], y: c[1] + 0.7, z: c[2] }, yaw };
-        let lab = Label { text: "SHOOT".into(), x: 0.0, y: 0.0, px: 0.03, align: Align::Centre, colour: white, scale: 1.0 };
+        let lab = Label { text: "SHOOT", x: 0.0, y: 0.0, px: 0.03, align: Align::Centre, colour: white, scale: 1.0 };
         quads.clear();
         gui::text_quads(&pose, &lab, 0.0, quads);
         for q in quads.iter() {
