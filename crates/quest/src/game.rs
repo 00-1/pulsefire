@@ -93,7 +93,7 @@ pub struct Scene {
     /// Instances left out since start because their list was full.
     pub over: u32,
     /// What moves with each hand ([`Scene::in_hand`]).
-    pub(crate) held: [Option<crate::latch::Held>; 2],
+    pub(crate) held: [[Option<crate::latch::Held>; crate::latch::PARTS]; 2],
 }
 
 /// Instances reserved per mesh list up front (128 KiB each): a list that
@@ -115,7 +115,7 @@ impl Default for Scene {
             ground: Vec::with_capacity(8 + terrain::MAX_MOVERS),
             sightlines: obstacles::Sightlines::default(),
             over: 0,
-            held: [None; 2],
+            held: Default::default(),
         }
     }
 }
@@ -124,7 +124,7 @@ impl Scene {
     pub fn clear(&mut self) {
         self.lists.iter_mut().for_each(Vec::clear);
         self.ground.clear();
-        self.held = [None; 2];
+        self.held = Default::default();
     }
     pub fn push(&mut self, mesh: MeshId, pos: [f32; 3], scale: [f32; 3], rot: Quat, color: [f32; 4]) {
         self.add(mesh as usize, Instance {

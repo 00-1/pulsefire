@@ -15,6 +15,9 @@ use crate::mesh::MESH_COUNT;
 /// runtime cost about what they gain.
 pub const STALE: std::time::Duration = std::time::Duration::from_millis(1);
 
+/// Times a frame draws something in one hand: the gun, then its charge.
+pub const PARTS: usize = 2;
+
 /// What was drawn rigidly with a hand this frame, and the pose it was drawn at.
 #[derive(Clone, Copy, Debug)]
 pub struct Held {
@@ -29,25 +32,30 @@ impl Scene {
         let lens = |s: &Scene| s.lists.each_ref().map(Vec::len);
         let from = lens(self);
         draw(self);
-        self.held[hand] = Some(Held { pose: *pose, from, to: lens(self) });
+        let held = Held { pose: *pose, from, to: lens(self) };
+        match self.held[hand].iter_mut().find(|h| h.is_none()) {
+            Some(free) => *free = Some(held),
+            None => debug_assert!(false, "more than {PARTS} parts in hand {hand}"),
+        }
     }
 
     /// Moves what `hand` holds from `old`, the pose this frame was built
     /// from, to `new`. A scene built from any other pose (a replay's hands, a
     /// frame that was not redrawn) stays as it is, and nothing moves twice.
     pub fn latch(&mut self, hand: usize, old: &HandPose, new: &HandPose) {
-        let Some(held) = self.held[hand].take() else { return };
-        if !new.valid || (held.pose.pos, held.pose.rot) != (old.pos, old.rot) {
-            return;
-        }
         let turn = quat_mul(new.rot, quat_conj(old.rot));
-        for (list, (from, to)) in self.lists.iter_mut().zip(held.from.into_iter().zip(held.to)) {
-            for i in &mut list[from..to] {
-                let o = quat_rotate(turn, [i.pos[0] - old.pos[0], i.pos[1] - old.pos[1], i.pos[2] - old.pos[2]]);
-                for k in 0..3 {
-                    i.pos[k] = new.pos[k] + o[k];
+        for held in std::mem::take(&mut self.held[hand]).into_iter().flatten() {
+            if !new.valid || (held.pose.pos, held.pose.rot) != (old.pos, old.rot) {
+                continue;
+            }
+            for (list, (from, to)) in self.lists.iter_mut().zip(held.from.into_iter().zip(held.to)) {
+                for i in &mut list[from..to] {
+                    let o = quat_rotate(turn, [i.pos[0] - old.pos[0], i.pos[1] - old.pos[1], i.pos[2] - old.pos[2]]);
+                    for k in 0..3 {
+                        i.pos[k] = new.pos[k] + o[k];
+                    }
+                    i.rot = quat_mul(turn, i.rot);
                 }
-                i.rot = quat_mul(turn, i.rot);
             }
         }
     }
