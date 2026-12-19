@@ -21,7 +21,7 @@
 | Logic, menus and a full app with simulated players | `CI` and `Android APK` workflows | How it feels to a person |
 | Every chart cleared by a perfect and a human-like bot | `Android APK`, job `bot-gate` | Whether charts are fun |
 | Pictures from the real Vulkan renderer (software GPU) | `quest-screenshots` artifact | Quest GPU cost, depth, scale |
-| The APK itself on an Android 14 emulator with a scripted OpenXR runtime: launch, a song, pauses, Home and back, results, quit and reopen | `Android emulator` | Meta's runtime, speed (it draws a few frames a second), sound, tracking |
+| The APK on an Android 14 emulator with scripted OpenXR exercises launch, a song, pauses, Home and back, results, quit, reopen and blocked audio startup and shutdown | `Android emulator` | Meta's runtime, speed (it draws a few frames a second), sound, tracking |
 | The real OpenXR loop on Monado at 20 and 90 Hz | `XR runtime` | Quest runtime behaviour and timing |
 | Loudness and balance of the rendered songs | `sim-out` artifact | Whether they sound good: nobody has listened |
 
@@ -110,3 +110,7 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - **New test.** A bot that presses only A goes from the first launch to a cleared Glasswork; its first song starts after 3.2 simulated minutes.
   - **Emulator session.** Its "controller lost" step failed twice today: a 60 ms trigger pull could fall between two of the software GPU's 155 ms frames. The pull is now longer.
   - **Not checked:** nothing here has run on a headset (step A1 and the first line of [headset checks](docs/headset-checks.md)).
+
+- 2026-12-19 12:01 UTC · Astra 1 — [Audio recovery and shutdown review](docs/reviews/astra1-20261219-1140.md). A silent run or output change retires the OFFSET button on Results, even through WATCH. A fresh run with sound can suggest a correction again. Scores and stars are unchanged. Android now closes the last live stream on a worker after suspending the game.
+  - At 6b550a6 on main, [workspace CI](https://github.com/00-1/pulsefire/actions/runs/50484020554), [all nine Android jobs](https://github.com/00-1/pulsefire/actions/runs/50484020551) including 568 Quest library tests, and [both Monado sessions](https://github.com/00-1/pulsefire/actions/runs/50484020523) passed. The [Android emulator at 5ff236e](https://github.com/00-1/pulsefire/actions/runs/50484365523) reached Song Select during a 30 s open stall. Destroy to clean exit took 34 ms with open blocked, 74 ms with close blocked and 167 ms with silent XR alone. The 20 ms budget covers polling. Android can still deliver Destroy too late.
+  - **Untested on Quest 3.** In pass B switch outputs on pause and Results and check the saved offsets. Routes distinguish output types only. In pass E close during a song and relaunch to check audio and saves.
