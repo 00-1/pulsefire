@@ -1668,7 +1668,7 @@ impl Play {
                 let k = (to_hit / RING_SECS).max(0.0);
                 let rs = ring_scale(size, to_hit);
                 grades.protect(p, rs);
-                scene.push(MeshId::Ring, p, [rs, rs, 1.0], self.face_head(p), [c[0], c[1], c[2], (0.4 + 0.6 * (1.0 - k)) * vis]);
+                scene.push(MeshId::Ring, p, [rs, rs, 1.0], self.face_head(p), [c[0], c[1], c[2], (0.4 + 0.6 * (1.0 - k)) * live]);
             } else if tg.kind != NoteKind::Mine {
                 grades.protect(p, size);
             }
