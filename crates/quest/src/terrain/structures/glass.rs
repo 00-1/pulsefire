@@ -8,7 +8,7 @@ impl Faces {
         // Distance from the ride, position along the bank, height of the
         // point and steps to reach it. Short splinters grow on the inside.
         let mut prism = |x, z, top, steps| self.prism(side, x, z, top, steps);
-        match piece {
+        let z = match piece {
             2 => {
                 prism(24.25, 6.0, 19.5, 3);
                 prism(25.25, 17.5, 16.5, 3);
@@ -19,6 +19,7 @@ impl Faces {
                 prism(20.5, 10.0, 4.5, 1);
                 prism(21.5, 13.5, 9.0, 1);
                 prism(20.25, 16.0, 6.0, 1);
+                13.0
             }
             0 => {
                 prism(24.75, 11.0, 22.0, 4);
@@ -26,6 +27,7 @@ impl Faces {
                 prism(25.0, 18.5, 14.5, 2);
                 prism(20.0, 10.0, 8.0, 1);
                 prism(21.0, 16.0, 5.5, 1);
+                12.0
             }
             _ => {
                 prism(23.0, 3.0, 5.25, 1);
@@ -35,15 +37,11 @@ impl Faces {
                 prism(25.25, 20.25, 16.25, 3);
                 prism(20.0, 13.0, 5.0, 1);
                 prism(20.5, 16.25, 6.5, 1);
+                15.0
             }
-        }
+        };
 
         // The seam continues in two low ledges at the foot of the cliff.
-        let z = match piece {
-            2 => 13.0,
-            0 => 12.0,
-            _ => 15.0,
-        };
         self.block([side * 19.0, -4.0, z], [1.5, 8.0, 5.5], Mat::Rock);
         self.block([side * 18.0, -5.0, z + 1.5], [1.0, 6.0, 2.5], Mat::Turf);
     }
@@ -78,7 +76,7 @@ impl Faces {
 mod tests {
     use super::*;
     use crate::terrain::structures::{side_of, taken, Side};
-    use crate::terrain::{column, land, FIELD_X, HALF, PIECE_M, TOP_SEEN};
+    use crate::terrain::{column, laid, land, FIELD_X, HALF, PIECES, PIECE_M, TOP_SEEN};
 
     const GLASS: usize = 1;
 
@@ -114,6 +112,57 @@ mod tests {
                 } else if y > 0.0 {
                     // No missing upward faces on the taper.
                     assert!(y > TOP_SEEN);
+                }
+            }
+        }
+    }
+
+    // Project the top edge of each upright quad and sample the highest
+    // one at horizontal tangent x. All these faces are ahead of the eye.
+    fn skyline(f: &Faces, z: f32, eye: f32, height: f32, x: f32) -> f32 {
+        let mut high = 0.0_f32;
+        for q in f.front.chunks_exact(6).filter(|q| q[0].nrm[1] == 0.0) {
+            let [l, r] = [0, 2].map(|i| {
+                let depth = -z - q[i].pos[2];
+                [(q[i].pos[0] - eye) / depth, (q[2].pos[1] - height) / depth]
+            });
+            let t = (x - l[0]) / (r[0] - l[0]);
+            if (0.0..=1.0).contains(&t) {
+                high = high.max(l[1] + t * (r[1] - l[1]));
+            }
+        }
+        high
+    }
+
+    #[test]
+    fn both_eyes_read_the_split_crown_single_peak_and_climbing_seam() {
+        // Horizontal tangents on either side of each peak or notch.
+        // At the gallery beats the same piece is also in view as at
+        // beats 0 (the stopped ride), 16 and 24.
+        for (piece, beat, bearings) in [
+            (2, 0.0, [0.58, 0.70, 0.83]),
+            (0, 16.0, [-0.56, -0.67, -0.82]),
+            (3, 24.0, [-0.54, -0.68, -0.86]),
+        ] {
+            let bank = laid(GLASS as u8, beat)
+                .find(|p| p.piece as usize == GLASS * PIECES + piece)
+                .unwrap();
+            for drop in [false, true] {
+                let mut f = Faces {
+                    drop,
+                    ..Faces::default()
+                };
+                f.props(GLASS, piece);
+                for eye in [-0.032, 0.032] {
+                    for height in [1.1, 1.6] {
+                        let [a, b, c] = bearings.map(|x| skyline(&f, bank.z, eye, height, x));
+                        // 0.05 vertically is about 22 pixels per eye.
+                        match piece {
+                            2 => assert!(a.min(c) > b + 0.05 && b > 0.0),
+                            0 => assert!(b > a.max(c) + 0.05),
+                            _ => assert!(a > 0.0 && b > a + 0.05 && c > b + 0.05),
+                        }
+                    }
                 }
             }
         }
