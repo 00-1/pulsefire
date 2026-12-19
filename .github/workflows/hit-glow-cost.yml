@@ -1,0 +1,99 @@
+name: Paired hit glow cost
+on:
+  push:
+    branches: [astra3-hit-glow-cost]
+permissions:
+  contents: read
+jobs:
+  paired-soak:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: 0fd3ad64b978f5e006a6c2bed6d053025f8b9bfa
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install the software Vulkan driver and shader compiler
+        run: sudo apt-get update -q && sudo apt-get install -y -q mesa-vulkan-drivers libvulkan1 glslc
+      - name: Compile the release soak at the hit lighting change and its parent
+        shell: bash
+        run: |
+          export TMPDIR="$RUNNER_TEMP"
+          git diff --stat HEAD^ HEAD
+          for build in before after; do
+            rev=HEAD
+            if [[ $build == before ]]; then rev=HEAD^; fi
+            git rev-parse "$rev"
+            mkdir "$TMPDIR/$build"
+            git archive "$rev" | tar -x -C "$TMPDIR/$build"
+            (
+              cd "$TMPDIR/$build/crates/quest"
+              # Keep the frame times in ns instead of rounding down to whole us.
+              sed -i '/Frames::pct(\&f.ns,\|f.ns.iter().max()/s@ / 1000@@g; s/frame us p50/frame ns p50/' tests/soak.rs
+              grep 'f.ns,\|frame ns p50' tests/soak.rs
+              # Report the pipeline counters before the gallery rounds them.
+              sed -i '/self.work.push((name, work))/i\            println!("pipeline {name} {work:?} {a:?} {b:?}");' src/bin/screenshot.rs
+              cargo test --release --features desktop --test soak --no-run --message-format=json-render-diagnostics |
+                jq -r 'select(.target.name == "soak" and .executable != null) | .executable' > "$TMPDIR/$build.exe"
+              test -x "$(cat "$TMPDIR/$build.exe")"
+            )
+          done
+      - name: Six alternating pairs of five cycles
+        shell: bash
+        run: |
+          export TMPDIR="$RUNNER_TEMP"
+          for pair in {1..6}; do
+            order=(before after)
+            if (( pair % 2 == 0 )); then order=(after before); fi
+            for build in "${order[@]}"; do
+              echo "Pair $pair $build"
+              (cd "$TMPDIR/$build/crates/quest" && "$(cat "$TMPDIR/$build.exe")" --nocapture) 2>&1 | tee "$TMPDIR/$build-$pair.log"
+            done
+          done
+          python3 - <<'PY'
+          import os, pathlib, re, statistics
+          path = pathlib.Path(os.environ["TMPDIR"])
+          samples = {}
+          for build in ("before", "after"):
+              pairs = []
+              for pair in range(1, 7):
+                  log = (path / f"{build}-{pair}.log").read_text()
+                  times = re.findall(r"frame ns p50 (\d+) p99 (\d+)", log)
+                  assert len(times) == 5
+                  pairs.append([[int(a), int(b)] for a,b in times])
+              samples[build] = pairs
+          for i, percentile in enumerate(("p50", "p99")):
+              cols = {k:[row[i] for pair in pairs for row in pair] for k,pairs in samples.items()}
+              print(percentile, "ns, median of 30 cycles", {k:statistics.median(v) for k,v in cols.items()})
+              diff = [a-b for a,b in zip(cols["after"], cols["before"])]
+              print("median paired change (ns)", statistics.median(diff), "per pair", [statistics.median(diff[i:i+5]) for i in range(0,30,5)])
+          PY
+      - name: Compare stereo bursts, arenas and the Static Bloom Expert peaks
+        shell: bash
+        env:
+          REQUIRE_GPU_STATS: '1'
+          PEAKS: '2/12'
+        run: |
+          export TMPDIR="$RUNNER_TEMP"
+          for build in before after; do
+            (
+              cd "$TMPDIR/$build/crates/quest"
+              cargo run --release --features desktop --bin screenshot -- "$GITHUB_WORKSPACE/screens/$build" arena debris peaks
+            ) | tee "$TMPDIR/$build-draw.log"
+            grep '^pipeline ' "$TMPDIR/$build-draw.log" > "$TMPDIR/$build-work"
+            test -s "screens/$build/peak-static-bloom.png"
+          done
+          diff -u "$TMPDIR/before-work" "$TMPDIR/after-work"
+          if cmp -s screens/{before,after}/debris-quiet-40.png; then
+            echo 'Expected to see light between accents'
+            exit 1
+          fi
+          cmp screens/{before,after}/debris-miss.png
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: hit-glow-pairs
+          path: screens/
+          retention-days: 30
