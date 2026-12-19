@@ -87,12 +87,12 @@ pub struct Scene {
 /// first reaches a new high-water mark mid-song (particle bursts, a dense
 /// passage) would otherwise reallocate on the frame thread.
 pub const SCENE_RESERVE: usize = 2048;
-/// The plain cubes carry the HUD, debris and guns: 2,067 in the busiest
-/// chart the gate's bots play. `bot_gate` checks every list.
-const CUBE_RESERVE: usize = 3072;
+/// Tiles carry the debris, digits and words: up to 2,067 in the charts the
+/// gate's bots play. `bot_gate` checks every list.
+const TILE_RESERVE: usize = 3072;
 
 pub fn reserve(list: usize) -> usize {
-    if list == MeshId::Cube as usize { CUBE_RESERVE } else { SCENE_RESERVE }
+    if list == MeshId::Tile as usize { TILE_RESERVE } else { SCENE_RESERVE }
 }
 
 impl Default for Scene {
