@@ -39,27 +39,30 @@ impl FrontEnd {
         if s.tutorial || self.tour_run.is_some() {
             return None;
         }
-        // Stay on the same chart while learning its rhythm. At the
-        // slowest tempo a failure still gets the usual easier option.
-        if r.speed_pct < 100 {
-            let i = PRACTICE_SPEEDS.iter().position(|&p| p == r.speed_pct)?;
-            if r.grade >= Grade::A {
-                return i.checked_sub(1).map(|j| NextStep::Tempo(PRACTICE_SPEEDS[j]));
+        let at = level(r.difficulty);
+        let speed = PRACTICE_SPEEDS.iter().position(|&p| p == r.speed_pct)?;
+        if !r.cleared() {
+            if r.modifier == Modifier::OneLife {
+                return None;
             }
-            if !r.cleared() && r.modifier != Modifier::OneLife {
-                if let Some(&p) = PRACTICE_SPEEDS.get(i + 1) {
+            let down = at.checked_sub(1).map(|i| Difficulty::ALL[i]);
+            // Keep the first fallback. Break repeated trips between levels.
+            // Two stars require an unflagged A. For modifiers check the
+            // actual medal, since stars are shared across modifiers.
+            let mastered = down.is_some_and(|d| match r.modifier {
+                Modifier::None => self.profile.record(s.id, d).is_some_and(|b| b.stars >= 2),
+                m => self.profile.medals(s.id, d) & m.medal_bit() != 0,
+            });
+            let stuck = self.profile.record(s.id, r.difficulty).is_some_and(|b| b.plays > 1 && b.stars == 0);
+            if r.speed_pct < 100 || (mastered && stuck) {
+                if let Some(&p) = PRACTICE_SPEEDS.get(speed + 1) {
                     return Some(NextStep::Tempo(p));
                 }
             }
+            return Some(down.map_or(NextStep::NoFail, NextStep::Level));
         }
-        let at = level(r.difficulty);
-        if !r.cleared() {
-            // 1 LIFE is meant to end early: RETRY is the answer to that.
-            return match at.checked_sub(1) {
-                _ if r.modifier == Modifier::OneLife => None,
-                Some(i) => Some(NextStep::Level(Difficulty::ALL[i])),
-                None => Some(NextStep::NoFail),
-            };
+        if speed > 0 {
+            return (r.grade >= Grade::A).then(|| NextStep::Tempo(PRACTICE_SPEEDS[speed - 1]));
         }
         if let Some(&i) = prog.songs_unlocked.first() {
             return Some(NextStep::NewSong(i));
@@ -67,7 +70,7 @@ impl FrontEnd {
         // Stars are shared across modifiers. Only a medal proves that
         // the harder chart was cleared with this particular modifier.
         let up = *Difficulty::ALL.get(at + 1)?;
-        let ready = r.grade >= Grade::A && !r.no_fail && r.speed_pct == 100;
+        let ready = r.grade >= Grade::A && !r.no_fail;
         let fresh = match r.modifier {
             Modifier::None => self.profile.record(s.id, up).is_none_or(|b| b.stars == 0),
             m => !r.assist && self.profile.medals(s.id, up) & m.medal_bit() == 0,
@@ -151,6 +154,24 @@ mod tests {
         d.click(Act::Retry);
         assert!(d.take().contains(&start));
         assert_eq!(d.fe.run_modifier(), Modifier::Mirror);
+    }
+
+    #[test]
+    fn a_failed_promotion_keeps_the_harder_chart_until_the_slowest_speed() {
+        let mut d = Driver::new();
+        let id = d.fe.songs[1].id;
+        let easy = Difficulty::Easy;
+        let fail = |speed_pct, modifier| RunResult { speed_pct, modifier, ..run(1, Difficulty::Normal, Grade::F, 10, false) };
+        d.fe.profile = Profile::parse(&format!("pulsefire-profile 1\nbest {id} easy 0 900 9000 A 0 0 1 2\n")).unwrap();
+        assert_eq!(finish(&mut d, fail(100, Modifier::None)), Some(NextStep::Level(easy)));
+        assert_eq!(finish(&mut d, fail(100, Modifier::Mirror)), Some(NextStep::Level(easy)));
+        d.fe.profile.add_medals(id, easy, Modifier::Mirror.medal_bit());
+        assert_eq!(finish(&mut d, fail(100, Modifier::Mirror)), Some(NextStep::Tempo(90)));
+        assert_eq!(finish(&mut d, fail(100, Modifier::None)), Some(NextStep::Tempo(90)));
+        d.click(Act::NextStep);
+        assert!(d.take().contains(&Command::StartSong { song: 1, difficulty: Difficulty::Normal, no_fail: false, speed_pct: 90, section: None }));
+        assert_eq!(finish(&mut d, fail(90, Modifier::None)), Some(NextStep::Tempo(75)));
+        assert_eq!(finish(&mut d, fail(75, Modifier::None)), Some(NextStep::Level(easy)));
     }
 
     #[test]
