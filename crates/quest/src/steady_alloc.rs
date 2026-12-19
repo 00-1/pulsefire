@@ -114,6 +114,8 @@ fn a_busy_expert_song_never_allocates_on_the_frame_thread() {
         assist: false,
     };
     p.records.extend((0..4).map(|i| (format!("zz-{i}"), star.clone())));
+    // Expert opens with a clear on Hard.
+    p.records.push(("parallax-engine".into(), Record { difficulty: Difficulty::Hard, grade: pulsefire_core::score::Grade::C, stars: 0, ..star }));
     p.settings.set(Key::ReduceMotion, 1);
     let mut d = crate::harness::Driver::new(p);
     d.style = crate::harness::BotStyle::human(0x5eed);
