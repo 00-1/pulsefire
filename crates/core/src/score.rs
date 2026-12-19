@@ -390,7 +390,7 @@ mod tests {
     use crate::geom::Vec3;
 
     fn o(j: Judgement, error: i64) -> Outcome {
-        Outcome { note_id: Some(0), judgement: j, error, hand: None, frame: 0, pos: Vec3::ZERO, part: Part::Note }
+        Outcome { note_id: Some(0), judgement: j, error, hand: None, frame: 0, target_frame: -error, pos: Vec3::ZERO, part: Part::Note }
     }
 
     fn p(part: Part, j: Judgement) -> Outcome {

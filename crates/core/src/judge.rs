@@ -201,14 +201,19 @@ pub enum Part {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Outcome {
-    /// None for `Stray`.
+    /// None for strays and obstacles.
     pub note_id: Option<u32>,
     pub judgement: Judgement,
-    /// shot frame - note frame (positive = late). 0 for expiries/strays.
+    /// Signed timing error of the graded shot (positive = late). A
+    /// completed Twin uses its worse half. Zero for expiries and strays.
     pub error: i64,
     pub hand: Option<Hand>,
     /// Song frame at which the outcome happened.
     pub frame: i64,
+    /// Scheduled frame of the scored part. Use this for pace, section,
+    /// boss and pitch. A Twin can resolve on the other hand's shot and
+    /// an expiry resolves at window close. Breaks and strays use `frame`.
+    pub target_frame: i64,
     /// Where it happened (target position, or along the ray for strays).
     pub pos: Vec3,
     pub part: Part,
@@ -665,16 +670,16 @@ impl Judge {
                 _ => Part::Note,
             };
             let pos = self.position(t, t.frame);
-            v.push(Outcome { note_id: Some(t.id), judgement: Judgement::Perfect, error: 0, hand: None, frame: t.frame, pos, part });
+            v.push(Outcome { note_id: Some(t.id), judgement: Judgement::Perfect, error: 0, hand: None, frame: t.frame, target_frame: t.frame, pos, part });
         }
         for h in &self.holds {
             for (k, &f) in h.ticks.iter().enumerate() {
                 let pos = self.hold_cursor(h, f);
-                v.push(Outcome { note_id: Some(h.id), judgement: Judgement::Perfect, error: 0, hand: None, frame: f, pos, part: Part::Tick(k as u16 + 1) });
+                v.push(Outcome { note_id: Some(h.id), judgement: Judgement::Perfect, error: 0, hand: None, frame: f, target_frame: f, pos, part: Part::Tick(k as u16 + 1) });
             }
         }
         for o in self.obstacles.list() {
-            v.push(Outcome { note_id: None, judgement: Judgement::MinePassed, error: 0, hand: None, frame: o.frame, pos: self.arena.head, part: Part::Obstacle });
+            v.push(Outcome { note_id: None, judgement: Judgement::MinePassed, error: 0, hand: None, frame: o.frame, target_frame: o.frame, pos: self.arena.head, part: Part::Obstacle });
         }
         v.sort_by_key(|o| o.frame);
         v
@@ -794,6 +799,7 @@ impl Judge {
             error: 0,
             hand,
             frame,
+            target_frame: frame,
             pos: self.hold_cursor(hold, frame),
             part: Part::Tick(k as u16 + 1),
         }
@@ -813,6 +819,7 @@ impl Judge {
                 error: 0,
                 hand,
                 frame,
+                target_frame: frame,
                 pos: self.hold_cursor(hold, frame),
                 part: Part::Break,
             });
@@ -915,7 +922,7 @@ impl Judge {
             self.state[i] = TargetState::Done(j);
             self.hit[i] = (s.frame, err);
             let pos = self.position(&t, s.frame);
-            let o = Outcome { note_id: Some(t.id), judgement: j, error: err, hand: Some(s.hand), frame: s.frame, pos, part: Part::Note };
+            let o = Outcome { note_id: Some(t.id), judgement: j, error: err, hand: Some(s.hand), frame: s.frame, target_frame: t.frame, pos, part: Part::Note };
             match t.role {
                 Role::Note => out.push(o),
                 Role::Pip(k) => out.push(Outcome { part: Part::Pip(k), ..o }),
@@ -947,6 +954,7 @@ impl Judge {
                 error: s.frame - t.frame,
                 hand: Some(s.hand),
                 frame: s.frame,
+                target_frame: t.frame,
                 pos: self.position(&t, s.frame),
                 part: Part::Note,
             });
@@ -958,6 +966,7 @@ impl Judge {
             error: 0,
             hand: Some(s.hand),
             frame: s.frame,
+            target_frame: s.frame,
             pos: s.ray.origin + s.ray.dir.norm() * self.arena.strike,
             part: Part::Note,
         });
@@ -1003,7 +1012,7 @@ impl Judge {
     fn pass_obstacle(&mut self, out: &mut Vec<Outcome>) {
         let Some((o, hit)) = self.obstacles.close() else { return };
         let judgement = if hit { Judgement::MineHit } else { Judgement::MinePassed };
-        out.push(Outcome { note_id: None, judgement, error: 0, hand: None, frame: o.frame, pos: self.arena.head, part: Part::Obstacle });
+        out.push(Outcome { note_id: None, judgement, error: 0, hand: None, frame: o.frame, target_frame: o.frame, pos: self.arena.head, part: Part::Obstacle });
     }
 
     /// The first pending target's window closed at `closed`.
@@ -1012,7 +1021,7 @@ impl Judge {
         let t = self.targets[i];
         let j = if t.kind == NoteKind::Mine { Judgement::MinePassed } else { Judgement::Miss };
         self.state[i] = TargetState::Done(j);
-        let o = Outcome { note_id: Some(t.id), judgement: j, error: 0, hand: None, frame: closed, pos: self.position(&t, closed), part: Part::Note };
+        let o = Outcome { note_id: Some(t.id), judgement: j, error: 0, hand: None, frame: closed, target_frame: t.frame, pos: self.position(&t, closed), part: Part::Note };
         match t.role {
             Role::Note => out.push(o),
             Role::Pip(k) => out.push(Outcome { part: Part::Pip(k), ..o }),

@@ -1,5 +1,5 @@
 //! Credit each part on its chart beat, independently of when it resolved.
-use super::{Outcome, Part, Play};
+use super::{Outcome, Play};
 use pulsefire_core::score::Accuracy;
 use pulsefire_game::progress::SectionAcc;
 
@@ -24,44 +24,20 @@ impl Play {
         self.sections.iter().map(|&(_, a)| SectionAcc { acc_bp: a.basis_points(), judged: a.judged() }).collect()
     }
 
-    /// Expiries carry the closing frame and zero error. A Twin carries
-    /// the second shot's frame but either half's error, or zero on a
-    /// gap miss. Both halves have the same due frame. Later plates and
-    /// shards share an id with the head but have their own sub-index.
-    fn due_frame(&self, o: &Outcome) -> i64 {
-        let sub = match o.part {
-            Part::Note => 0,
-            Part::Pip(k) => k,
-            _ => return o.frame, // Hold ticks already have their scheduled frame.
-        };
-        let Some(id) = o.note_id else { return o.frame };
-        let targets = self.judge.targets();
-        let w = self.judge.windows.good;
-        let start = targets.partition_point(|g| g.frame < o.frame - w);
-        targets[start..]
-            .iter()
-            .take_while(|g| g.frame <= o.frame + w)
-            .find(|g| g.id == id && g.sub == sub)
-            .map_or(o.frame - o.error, |g| g.frame)
-    }
-
-    /// Returns the frame to use for the boss's count too. Include the
-    /// failing event in both totals and ignore everything after it.
-    pub(super) fn score_part(&mut self, o: &Outcome) -> i64 {
-        let due = if self.sections.is_empty() && self.boss.is_none() { o.frame } else { self.due_frame(o) };
+    /// Include the failing event, then freeze section marks with the score.
+    pub(super) fn score_part(&mut self, o: &Outcome) {
         if !self.score.failed && !self.sections.is_empty() {
-            let i = self.sections.partition_point(|s| s.0 <= due).min(self.sections.len() - 1);
+            let i = self.sections.partition_point(|s| s.0 <= o.target_frame).min(self.sections.len() - 1);
             self.sections[i].1.record(o);
         }
         self.score.apply(o);
-        due
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::game::HandPose;
+    use crate::game::{Cue, HandPose};
     use crate::math;
     use pulsefire_core::chart::{Chart, Hand, NoteKind};
     use pulsefire_game::progress::RunResult;
@@ -76,7 +52,7 @@ mod tests {
         p
     }
 
-    fn hit(p: &mut Play, index: usize, ms: i64) {
+    fn hit(p: &mut Play, index: usize, ms: i64) -> Vec<Cue> {
         let target = p.judge.targets()[index];
         let hand = if target.kind == NoteKind::Left { Hand::Left } else { Hand::Right };
         let frame = target.frame + ms * 48;
@@ -84,7 +60,9 @@ mod tests {
         let pose = HandPose { pos: [0.0, 1.6, 0.0], rot: math::quat_look([pos.x, pos.y - 1.6, pos.z]), valid: true };
         let t = frame as f64 / f64::from(RATE);
         p.queue_shot(frame, hand, pose, t);
-        p.update(frame, t, &mut Vec::new());
+        let mut cues = Vec::new();
+        p.update(frame, t, &mut cues);
+        cues
     }
 
     #[test]
@@ -110,6 +88,32 @@ mod tests {
         hit(&mut p, 1, 10);
         assert_eq!(p.score.hit_errors(), [-30 * 48]);
         assert_eq!(p.section_accuracy(), [SectionAcc { acc_bp: 10_000, judged: 1 }, SectionAcc::default()]);
+    }
+
+    #[test]
+    fn both_halves_of_a_twin_play_the_melody_on_its_beat() {
+        use pulsefire_audio::song::{Section, SeqEvent, Song, CATALOGUE};
+        use pulsefire_audio::synth::{Instr, Sfx};
+        use pulsefire_core::tempo::TempoMap;
+        use std::sync::Arc;
+
+        let song = Song {
+            spec: CATALOGUE[0],
+            tempo: TempoMap::constant(120_000),
+            events: vec![SeqEvent { tick: 480, instr: Instr::Lead, note: 81, vel: 1.0, len: 120, section: Section::Verse, salience: 3 }],
+            bars: 1,
+            bar_sections: vec![Section::Verse],
+            bar_chords: vec![[48, 52, 55]],
+        };
+        let notes = Arc::new(song.hit_notes(RATE));
+        assert_eq!(notes.at(24_000), Some(81));
+        assert_ne!(notes.at(24_000 + 40 * 48), Some(81));
+        let mut p = play("twin 480 1 - b2,f2");
+        p.tune(&notes);
+        for (i, ms, sfx) in [(0, -30, Sfx::HitGreat), (1, 10, Sfx::HitPerfect)] {
+            let cues = hit(&mut p, i, ms);
+            assert!(cues.iter().any(|c| matches!(c, Cue::Sfx(cmd) if cmd.sfx == sfx && cmd.variant == Sfx::tuned_variant(81, 1))));
+        }
     }
 
     #[test]

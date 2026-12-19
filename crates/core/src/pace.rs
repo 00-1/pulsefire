@@ -38,7 +38,7 @@ impl PaceLine {
             let before = score.score;
             score.apply(o);
             if score.score > before {
-                points.push((target_frame(o), score.score - before));
+                points.push((o.target_frame, score.score - before));
             }
         }
         points.sort_unstable_by_key(|p| p.0);
@@ -49,11 +49,6 @@ impl PaceLine {
     pub fn total(&self) -> u64 {
         self.total
     }
-}
-
-/// Song frame of the target an outcome belongs to.
-fn target_frame(o: &Outcome) -> i64 {
-    o.frame - o.error
 }
 
 /// A run in progress measured against a [`PaceLine`]. Allocation-free in
@@ -93,7 +88,7 @@ impl Pace {
     /// This run scored `points` with outcome `o`.
     pub fn scored(&mut self, o: &Outcome, points: u64) {
         if points > 0 {
-            self.pending.push((target_frame(o), points));
+            self.pending.push((o.target_frame, points));
         }
     }
 
@@ -197,6 +192,23 @@ mod tests {
     }
 
     #[test]
+    fn twin_points_settle_on_the_beat_even_when_the_first_half_is_worse() {
+        let c = Chart::parse("pulsefire-chart 1\nsong t\nseed 0x1\ndifficulty normal\nppq 480\ntempo 0 120.0\ntwin 480 1 - b2,f2").unwrap();
+        let mut together = run(&c, |_| true, 0);
+        together.inputs.sort_by_key(|e| e.frame);
+        let mut apart = together.clone();
+        for e in &mut apart.inputs {
+            e.frame += if e.hand == crate::chart::Hand::Left { -30 * 48 } else { 10 * 48 };
+        }
+        apart.inputs.sort_by_key(|e| e.frame);
+        for (live, best) in [(&apart, &together), (&together, &apart)] {
+            let (seen, pace) = race(&c, live, best);
+            assert_eq!(pace.best_total(), 300);
+            assert!(!seen.is_empty() && seen.iter().all(|&delta| delta == 0), "pace flickered by {:?}", seen.iter().find(|&&d| d != 0));
+        }
+    }
+
+    #[test]
     fn a_miss_falls_behind_and_the_end_matches_both_scores() {
         let c = chart();
         let (full, holed) = (run(&c, |_| true, 0), run(&c, |i| i != 12, 0));
@@ -216,7 +228,7 @@ mod tests {
         let best = PaceLine::of(&run(&c, |i| i != 3, 0), &c).unwrap();
         let mut pace = Pace::new(best.clone()).join(10_000, 5_000);
         assert_eq!(pace.delta(), None, "nothing to show before the first target");
-        let hit = Outcome { note_id: Some(9), judgement: Judgement::Perfect, error: 100, hand: None, frame: 200_100, pos: Vec3::ZERO, part: Part::Note };
+        let hit = Outcome { note_id: Some(9), judgement: Judgement::Perfect, error: 100, hand: None, frame: 200_100, target_frame: 200_000, pos: Vec3::ZERO, part: Part::Note };
         pace.scored(&hit, 300);
         pace.advance(200_000);
         assert!(pace.delta().unwrap() > 0);

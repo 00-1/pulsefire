@@ -459,7 +459,7 @@ pub(crate) mod tests {
             let mut score = ScoreState::new(Difficulty::Hard, false);
             for i in 0..perfect + great {
                 let judgement = if i < perfect { Judgement::Perfect } else { Judgement::Great };
-                score.apply(&Outcome { note_id: Some(i), judgement, error: 0, hand: None, frame: 0, pos: Vec3::ZERO, part: Part::Note });
+                score.apply(&Outcome { note_id: Some(i), judgement, error: 0, hand: None, frame: 0, target_frame: 0, pos: Vec3::ZERO, part: Part::Note });
             }
             let r = RunResult::from_score(1, Difficulty::Hard, 1, &score, 48_000);
             assert_eq!((r.acc_bp, r.grade), (bp, grade));
@@ -744,6 +744,7 @@ pub(crate) mod tests {
             error: error_ms * 48,
             hand: None,
             frame: i64::from(id) * 24_000,
+            target_frame: i64::from(id) * 24_000 - error_ms * 48,
             pos: v3(0.0, 0.0, 0.0),
             part,
         };

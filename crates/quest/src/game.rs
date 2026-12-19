@@ -705,12 +705,12 @@ impl Play {
     }
 
     /// The boss takes a blow: voxels fly off it, and all of it at the end.
-    fn boss_feels(&mut self, o: &Outcome, due: i64, t: f64, cues: &mut Vec<Cue>) {
+    fn boss_feels(&mut self, o: &Outcome, t: f64, cues: &mut Vec<Cue>) {
         if !matches!(o.part, Part::Note | Part::Pip(_)) || matches!(o.judgement, Judgement::Stray | Judgement::MineHit | Judgement::MinePassed) {
             return;
         }
         let Some(b) = &mut self.boss else { return };
-        let blow = b.decided(due, o.judgement != Judgement::Miss, t);
+        let blow = b.decided(o.target_frame, o.judgement != Judgement::Miss, t);
         if blow == Blow::None {
             return;
         }
@@ -1021,7 +1021,7 @@ impl Play {
         for i in start..self.outcomes.len() {
             let o = self.outcomes[i];
             let (combo, points) = (self.score.combo, self.score.score);
-            let due = self.score_part(&o);
+            self.score_part(&o);
             if let Some(p) = &mut self.pace {
                 p.scored(&o, self.score.score - points);
             }
@@ -1051,7 +1051,7 @@ impl Play {
                 }
             }
             self.feedback(&o, t, cues);
-            self.boss_feels(&o, due, t, cues);
+            self.boss_feels(&o, t, cues);
         }
         if self.finale.is_none() && self.progress_end.is_some() && !self.score.failed && self.judge.finished() {
             self.finale = Some(Finale::new(Finish::of(&self.score), t));
@@ -1203,8 +1203,7 @@ impl Play {
     fn feedback(&mut self, o: &Outcome, t: f64, cues: &mut Vec<Cue>) {
         let pan = self.listener.pan(o.pos);
         let variant = o.note_id.unwrap_or(0);
-        // The note due when this target was (`error` = shot - note frame).
-        let tuned = self.hit_notes.as_ref().and_then(|n| n.at(o.frame - o.error)).map_or(variant, |n| Sfx::tuned_variant(n, variant));
+        let tuned = self.hit_notes.as_ref().and_then(|n| n.at(o.target_frame)).map_or(variant, |n| Sfx::tuned_variant(n, variant));
         match (o.part, o.judgement) {
             // Held tick: a light haptic pulse only (GAME_DESIGN §8).
             (Part::Tick(_), Judgement::Perfect) => {
@@ -2658,7 +2657,7 @@ mod tests {
     fn perfect_impact_builds_with_each_multiplier_tier() {
         let mut p = play();
         let pos = Vec3 { x: 0.0, y: 1.6, z: -7.0 };
-        let o = Outcome { note_id: Some(3), judgement: Judgement::Perfect, error: 0, hand: Some(Hand::Right), frame: 0, pos, part: Part::Note };
+        let o = Outcome { note_id: Some(3), judgement: Judgement::Perfect, error: 0, hand: Some(Hand::Right), frame: 0, target_frame: 0, pos, part: Part::Note };
         let mut previous = (0.0, 0.0);
         for (streak, shards) in [(0, 24), (10, 30), (30, 36), (60, 42)] {
             p.score.streak = streak;
@@ -2681,7 +2680,7 @@ mod tests {
             let mut p = play();
             let mut cues = Vec::new();
             let pos = Vec3 { x: 0.0, y: 1.6, z: -7.0 };
-            let o = Outcome { note_id: Some(3), judgement, error: 0, hand: Some(Hand::Right), frame: 0, pos, part: Part::Note };
+            let o = Outcome { note_id: Some(3), judgement, error: 0, hand: Some(Hand::Right), frame: 0, target_frame: 0, pos, part: Part::Note };
             p.feedback(&o, 1.0, &mut cues);
             assert_eq!(p.particles.len(), shards, "{judgement:?}");
             let ring = p.fx.iter().find_map(|x| match x.kind {
@@ -2977,7 +2976,7 @@ mod tests {
         p.last_shot[0] = f64::MIN;
         assert!(fired == draw(&p));
 
-        let mine = Outcome { note_id: None, judgement: Judgement::MineHit, error: 0, hand: Some(Hand::Left), frame, pos: p.judge.arena.head, part: Part::Note };
+        let mine = Outcome { note_id: None, judgement: Judgement::MineHit, error: 0, hand: Some(Hand::Left), frame, target_frame: frame, pos: p.judge.arena.head, part: Part::Note };
         p.feedback(&mine, 1.1, &mut cues);
         assert!(p.particles.is_empty());
         assert!(p.fx.iter().any(|f| matches!(f.kind, FxKind::Mark(Judgement::MineHit))));
@@ -3496,7 +3495,7 @@ mod tests {
     fn felt(chart: &str, part: Part, judgement: Judgement) -> (usize, Vec<(Sfx, f32)>, [f32; 2]) {
         let mut p = Play::new(&Chart::parse(chart).unwrap(), RATE, [0.0, 1.6, 0.0]);
         let tg = p.judge.targets()[0];
-        let o = Outcome { note_id: Some(tg.id), judgement, error: 0, hand: Some(Hand::Right), frame: tg.frame, pos: p.judge.position(&tg, tg.frame), part };
+        let o = Outcome { note_id: Some(tg.id), judgement, error: 0, hand: Some(Hand::Right), frame: tg.frame, target_frame: tg.frame, pos: p.judge.position(&tg, tg.frame), part };
         let mut cues = Vec::new();
         p.feedback(&o, 1.0, &mut cues);
         let mut buzz = [0.0f32; 2];
