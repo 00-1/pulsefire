@@ -1,7 +1,7 @@
 name: Android APK
 on:
   push:
-    paths: ["assets/charts/**/*.pfc", "crates/**", "android/**", ".github/workflows/android.yml", "Cargo.*"]
+    paths: ["assets/charts/**/*.pfc", "crates/**", "android/**", "tools/app_soak.sh", ".github/workflows/android.yml", "Cargo.*"]
   pull_request:
   workflow_dispatch:
 permissions:
@@ -45,6 +45,7 @@ jobs:
         run: cargo test --release --features desktop --manifest-path crates/quest/Cargo.toml --test bot_gate -- --nocapture ${{ matrix.tests }}
 
   app-soak:
+    timeout-minutes: 45
     # Beside the gate, not after it: neither needs the other's result.
     runs-on: ubuntu-latest
     steps:
@@ -53,20 +54,20 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with: { workspaces: crates/quest }
       - name: Tour from song to song (real App, release)
-        run: cargo test --release --features desktop --manifest-path crates/quest/Cargo.toml --test tour -- --nocapture
+        run: bash tools/app_soak.sh tour
       - name: Endless from drop to drop (real App, release)
         if: success() || failure()
-        run: cargo test --release --features desktop --manifest-path crates/quest/Cargo.toml --test endless -- --nocapture
+        run: bash tools/app_soak.sh endless
       - name: Frame cost of starts, restarts, drops and results (real App, release)
         if: success() || failure()
-        run: cargo test --release --features desktop --manifest-path crates/quest/Cargo.toml --test transitions -- --nocapture
+        run: bash tools/app_soak.sh transitions
       - name: Session soak (20 min simulated, heap growth, allocations per frame)
         if: success() || failure()
-        run: cargo test --release --features desktop --manifest-path crates/quest/Cargo.toml --test soak -- --nocapture
+        run: bash tools/app_soak.sh soak
       - name: Allocation sites in App::frame (log only)
         if: success() || failure()
         env: { PULSEFIRE_ALLOC_SITES: "1" }
-        run: cargo test --release --features desktop --manifest-path crates/quest/Cargo.toml --test soak -- --nocapture
+        run: bash tools/app_soak.sh soak
 
   screenshots:
     timeout-minutes: 25
