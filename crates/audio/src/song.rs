@@ -601,6 +601,18 @@ fn radio_bass(bar: u32, step: u8) -> (i32, f32) {
     (line[i], vel)
 }
 
+// In the last four bars echo both bass calls a sixteenth late.
+// The arp alternates octaves on the third, then on the root.
+// Leave the sustained D and the final hook ending room to ring.
+fn radio_pulse(bar: u32, step: u64) -> f32 {
+    match (bar % 4, step) {
+        (1 | 3, 8..) => 0.25,
+        (_, 1 | 4 | 9 | 12) => 0.52,
+        (_, 7 | 15) => 0.6,
+        _ => 0.28,
+    }
+}
+
 const SALT_RADIO: Style = Style {
     // i VII VI VII, the tune on the drums' 3+3+2.
     chords: [0, 6, 5, 6],
@@ -1350,6 +1362,8 @@ impl Song {
                                 parade_pulse(bar_in_sec, st)
                             } else if spec.id == "undertow" {
                                 undertow_pluck(bar_in_sec, st)
+                            } else if spec.id == "salt-radio" {
+                                radio_pulse(bar_in_sec, st)
                             } else if i % round == 0 {
                                 0.5
                             } else {
