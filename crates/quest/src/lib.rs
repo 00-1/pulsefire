@@ -22,6 +22,7 @@ pub mod foveation;
 pub mod game;
 pub mod handloss;
 pub mod haptics;
+pub mod count_tone;
 pub mod hold_tone;
 pub mod life_tone;
 pub mod input_poll;

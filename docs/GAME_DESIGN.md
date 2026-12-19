@@ -583,7 +583,7 @@ Menu, focus loss and headset-off events pause play. Menu during WATCH stops the 
 **On resume:**
 
 * Rewind to the start of the beat paused in minus 4 beats (a pause inside a resume count-in rewinds to the same place again).
-* Those 4 beats replay the music as the count-in, with metronome clicks (first accented) and a ring straight ahead that closes onto the beat play resumes, beats left (4-3-2-1) in its centre. Section practice restarts the pass with its full count-in.
+* Those 4 beats replay the music as the count-in, with metronome clicks (first accented) and a ring straight ahead that closes onto the beat play resumes, beats left (4-3-2-1) in its centre. In tone steps (`count_tone`): the ring gets one tone brighter on each click and is at full brightness on the last beat; the digits are full on the click and drop one tone each quarter beat. Reduce Motion keeps both at full brightness. Section practice restarts the pass with its full count-in.
 * Notes already judged stay judged. Unjudged notes in the rewind window become live again.
 * For a hold interrupted by pause, squeeze again during the count-in and follow the bead. The trigger must be down when the input clock reaches the pause point. Aim follows the bead from that point on the display clock, even when it gets there first. Letting go during the count-in or pausing again discards the new attempt.
 * Triggers must be released before they can fire.

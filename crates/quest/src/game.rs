@@ -326,11 +326,11 @@ pub fn count_in_scene(scene: &mut Scene, arena: &Arena, beats: f64, total: u32, 
     let k = if calm { 1.0 } else { (beats / f64::from(total)) as f32 };
     let (r0, r1) = COUNT_IN_RING_M;
     let r = r0 + (r1 - r0) * k;
-    let lit = 0.45 + 0.55 * k;
+    // Ring one tone brighter per click, digits a tone down per quarter beat.
+    let lit = crate::count_tone::ring(beats, total, calm);
     scene.push(MeshId::Ring, centre, [r, r, 1.0], QUAT_ID, [c[0] * lit, c[1] * lit, c[2] * lit, 1.0]);
     let left = total - beats.floor() as u32;
-    let flash = if calm { 1.0 } else { (1.0 - beats.fract() as f32).powi(2) };
-    let lit = 0.55 + 0.45 * flash;
+    let lit = crate::count_tone::digits(beats, calm);
     number(scene, u64::from(left), if left >= 10 { 2 } else { 1 }, centre, 0.3, [c[0] * lit, c[1] * lit, c[2] * lit, 1.0]);
 }
 
