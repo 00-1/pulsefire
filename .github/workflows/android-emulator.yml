@@ -51,7 +51,8 @@ jobs:
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
-      - name: Run it
+      - name: Play the emulator session
+        id: play
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
@@ -61,7 +62,29 @@ jobs:
           ram-size: 4096M
           disable-animations: true
           emulator-options: -no-window -no-snapshot -no-boot-anim -gpu swiftshader_indirect -camera-back none -camera-front none
-          script: timeout -k 5 390 tools/android_emulator.py android/app/build/outputs/apk/debug/app-debug.apk emulator-out
+          # The runner uses sh. Preserve timeout and test failures through tee.
+          script: >-
+            bash -o pipefail -c 'mkdir -p emulator-out &&
+            timeout -k 5 390 python3 -u tools/android_emulator.py
+            android/app/build/outputs/apk/debug/app-debug.apk emulator-out
+            2>&1 | tee emulator-out/session.txt'
+      - name: Show failed checks and last progress
+        if: failure() && steps.play.outcome == 'failure'
+        run: |
+          report=emulator-out/session.txt
+          {
+            echo '### Android emulator failure'
+            if [[ -s "$report" ]]; then
+              # Keep early failures visible even after the game log dump.
+              awk '/^FAILED  / { print "    " substr($0,1,300) }' "$report"
+              echo
+              echo 'Last session output before the game log (full transcript in emulator-session)'
+              echo
+              sed '/^-- the game.s log$/,$d' "$report" | tail -12 | cut -c1-300 | sed 's/^/    /'
+            else
+              echo 'No session output. Check emulator boot and runner setup.'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
