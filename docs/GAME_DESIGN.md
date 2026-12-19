@@ -28,7 +28,7 @@ The **arena** is a fixed space. The player stands at the origin, and a calibrate
 
 Fractional cells are allowed in charts (`c2.5`).
 
-**Score HUD.** Score, combo, multiplier and life bar sit straight ahead at 5 m, below the grid: the score's top edge is 1.5° under the shell edge of a row-1 target (about −15° to −24° standing, 4° lower seated), so no lock point is ever behind a digit. HUD-relative labels (REPLAY, LOOP, the tutorial overlay) follow it.
+**Score HUD.** Score, combo, multiplier and life sit below the grid. The HUD moves closer to clear the floor while keeping its angular size (about 3.2 m away standing at 1.6 m eye height, 2 m seated at 1.2 m). REPLAY, LOOP and tutorial labels follow it.
 
 A thin **progress line** under the life bar fills until the last note. Tutorial, section loops and calibration have none, and the judge overlay's strip replaces it.
 
@@ -47,7 +47,7 @@ A thin **progress line** under the life bar fills until the last note. Tutorial,
 | **Twin** | `twin` | Both | Two hand-coloured creatures on a chain whose links light up in turn | Both hands must hit within 60 ms of each other *and* each inside the window. Judged as one note at the worse of the two grades. |
 | **Sustain beam** | `hold` | Either or L/R | A creature with a long jointed body that runs to an end node, possibly along a path of cells | Hit the head, then keep the trigger held and the ray inside the tube (radius 0.30 m) until the end. A hold tick scores every 1/8 beat. Releasing more than 1/8 beat early, or leaving the tube for more than 150 ms, breaks the hold but does not count as a Miss. Time outside the tube in the hold's first 200 ms is not counted (reaction time to the cursor starting to move). |
 | **Burst** | `burst` | Either or L/R | A creature leading a row of 2–8 mites, step 1/8 or 1/16 beat | The head and each pip are separate notes with their own windows. Pip hit radii are 0.9× the head radius on Easy and Normal, 0.8× on Hard and Expert. |
-| **Armoured** | `armour` | Either or L/R | The biome's heavy species behind steel plates, one for each hit after the next | Stays at its lock point and takes 1–3 more hits, an eighth note to two beats apart. Every hit is judged like a burst pip, at the full hit radius. A missed beat costs that hit only. |
+| **Armoured** | `armour` | Either or L/R | The biome's heavy species behind steel plates, one for each hit after the next | Stays at its lock point and takes 1–3 more hits, an eighth note to two beats apart. The first hit scores as a head, later hits as pips. All use the full radius. A missed beat costs that hit only. |
 | **Splitter** | `split` | Either or L/R | A creature with a mite on each shoulder | The hit frees the mites: they cross to the two sides and are shot one and two steps later. A miss frees them as well. Small radius, as for pips. |
 | **Shielded** | `guard` | Either or L/R | Leans out from behind a tall shield; a bright diamond is its weak spot | Only the weak spot can be hit (0.85× the radius). It sits on the note's cell and wears the ring. A shot at the shield is a stray. |
 | **Void mine** | `mine` | — | Dark faceted shell in a slow purple X, with no ring (a closed ring means shoot). It drifts 15% slower than notes | Do not shoot. A hit costs health and breaks combo. If left alone it dissolves silently and counts toward nothing. |
@@ -70,7 +70,7 @@ Walls and beams ride in with the land and reach the player on a beat (`core/src/
 * **A hit** breaks the combo and costs the life of a mine; a Full Combo needs none. The colours drain for 0.3 s and a few blocks break off ahead: no flash, and the player is never moved. **A pass** gives a short whoosh, a light tick in both hands and 100 × multiplier, but no combo.
 * **The edge drawn is kinder than the one judged**: a head that looks clear is clear. Blocks shrink away between 1.1 and 0.4 m from the face.
 * **Targets stay in sight**: a player who has moved has a clear line to every target and hold due in the last 0.55 s before it passes, from 0.12 s before each is due. None shares its beat with a twin or the end of a hold. A place with no such kind is left empty. Nothing comes in the first two bars or the last one.
-* **How many**: at least 32, 24, 16 or 12 beats apart from Easy to Expert. SETTINGS > COMFORT > OBSTACLES: OFF, LOW (half as many), FULL (default).
+* **How many**: at least 32, 24, 16 or 12 beats apart from Easy to Expert. SETTINGS > COMFORT > OBSTACLES: OFF, LOW (double the minimum spacing), FULL (default).
 * **Seated**: no beams, walls only, and a lean of 0.12 m. Calibration has none, the tutorial only in its DODGE lesson.
 
 **Shape rules as implemented** (2026-12-18, Claude worker 4; `pulsefire_core::judge`, CI-tested, not playtested):
@@ -129,13 +129,11 @@ Why these defaults:
 
 ## 4. Scoring, health and grades
 
-* **Note score** = base score × multiplier.
-  * Hold ticks are worth 20 each and burst pips 100/70/35 for the three hit grades.
-  * Neither ticks nor pips affect the multiplier tier, but both count for combo.
-* **Combo** counts consecutive non-Miss notes. Miss, mine hit and broken hold all reset it to 0.
-* **Multiplier** counts consecutive successful heads and Twins since the last combo reset, excluding ticks and pips. It is ×1 at 0–9, ×2 at 10–29, ×4 at 30–59 and ×8 at 60+. A reset drops it to ×1.
-* **Accuracy %** = 100 × Σ accuracy weight / number of judged events (heads, pips, Twins and scheduled hold ticks). Hold ticks add 1.0 when held and 0 when dropped. A Twin counts as one note.
-* **Full Combo (FC)**: no Miss, no mine hit, no broken hold. **Perfect Run**: every note Perfect.
+* **Points** use the multiplier before the hit. Heads and complete Twins use the table in §3. Burst pips, splitter shards and extra armour hits pay 100/70/35 for Perfect/Great/Good. Each held tick pays 20.
+* **Combo** grows with every such hit or held tick. Only heads and complete Twins advance the multiplier. After 10, 30 and 60 of these, the next hit pays ×2, ×4 and ×8 respectively.
+* **Reset** on a miss (including a pip), broken hold, mine hit or obstacle collision. Combo returns to zero and the multiplier to ×1. Dropped ticks after a break or missed head do not reset it again.
+* **Accuracy** averages heads, Twins (once), pips, splitter shards, extra armour hits, scheduled ticks and mines hit. Perfect or held earns 100%, Great 70%, Good 35%, everything else in that list zero. Ignore strays, avoided mines and all obstacle outcomes.
+* **Full Combo** requires a clear without a reset. **Perfect Run** also requires at least one Perfect and no Great or Good. A collision can leave accuracy at 100% and still cost S+. On results the wall icon shows collisions, or a gold check if you dodged them all.
 
 ### Grades
 
@@ -151,8 +149,10 @@ Health runs from 0 to 100 and starts at 60.
 | --- | --- | --- | --- | --- |
 | Perfect / Great / Good | +2 / +1.5 / +0.5 | +2 / +1.5 / +0.5 | +1.5 / +1 / +0.3 | +1 / +0.7 / 0 |
 | Miss | −4 | −6 | −8 | −10 |
-| Mine hit | −6 | −10 | −12 | −15 |
+| Mine hit or collision | −6 | −10 | −12 | −15 |
 | Stray shot | 0 | 0 | −1 | −1 |
+
+Pips, splitter shards and extra armour hits apply half the listed note change. A broken hold costs half a Miss. Ticks never change health.
 
 **Fail.** At 0 health the music low-pass sweeps down over 1.5 s, the targets dissolve and the results screen shows F.
 
@@ -312,7 +312,7 @@ Song select's MOD chip cycles one optional twist for the next run:
 | --- | --- |
 | MIRROR | Left and right swapped: lanes, hand colours, hold paths, bursts. |
 | FADE | Notes shrink away between 40% and 72% of their approach, so the last 0.3-0.5 s are played from memory and the music. Hold tubes and mines stay visible, and the judge overlay is off. |
-| 1 LIFE | The first miss, mine or broken hold fails the run. Strays do not. Choosing it turns NO-FAIL off, and the other way round. The HUD shows one gem in place of the life bar. |
+| 1 LIFE | Any combo reset fails the run. Strays do not. Choosing it turns NO-FAIL off, and the other way round. The HUD shows one gem in place of the life bar. |
 | 1 HAND | The whole chart for the DOMINANT HAND alone; the other hand's shots are strays. Lanes move in to the middle five columns, a twin is its shell on that side, a burst too quick for one trigger is its head, and notes the hand cannot reach in time are dropped, the ones off the beat first. Limits per difficulty (shortest gap, fastest swing) are in `one_hand_limits`, `core/src/modifier.rs`. |
 
 * Each modifier has one **medal** per song and difficulty, earned by a full-tempo clear without No-Fail or aim assist. Song select shows the chosen difficulty's medals beside the stars (gold when earned). The title shows the total opposite the stars once there is one.
@@ -606,7 +606,9 @@ The three danger rows (`quest/src/danger.rs`) only apply to runs that can fail: 
 
 Everything is also logged once per second to logcat as one line.
 
-**Replay (`.pfr`)** contains a header (format version, chart hash, sample rate, input and visual offsets, settings flags) followed by ordered shot records (song frame, hand, aim-ray origin and direction as f32, trigger edge type). Replaying feeds the same records through core and must reproduce the score bit-for-bit. CI tests this. Version 3 appends a display-only pose track (both hands every 20 ms, 1 mm / 1/32767 quantised, about 1.9 KB per second) so watching draws ghost blasters and laser sights; it never reaches the judge. Version 5 records the judgement rules version (`judge::RULES`, bumped by any judge change that can turn the same inputs into different outcomes); playback and watching judge under the recorded rules, and files under rules the build no longer reproduces (`judge::RULES_MIN`) are refused like a changed chart. v1-v4 files carry no rules: before watching, the host replays them under each known rule set and keeps the newest that reproduces the saved best's score, else refuses the replay.
+**Replay (`.pfr`).** [File layout](../crates/core/src/replay.rs). Replay feeds ordered presses, releases, aim and pause syncs back to the judge at corrected song frames. Never apply offsets twice. With obstacles, v7 also stores their level and head positions during crossings. The separate pose track draws ghost hands and gaze only.
+
+Bump `judge::RULES` for any change that can alter outcomes. Reject incompatible rules or a changed chart. For v1–4, which lack a rules field, use the newest supported rules that reproduce the saved best score or refuse playback.
 
 **Debug modes**:
 

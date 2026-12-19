@@ -1,18 +1,13 @@
-# Pulsefire native architecture proposal
+# Pulsefire native architecture
 
-The first playable slice is one original click track, one stationary target, a tracked shot and an early/late readout. It should answer whether the same trigger edge scores identically when a rendered frame is delayed. [Research and stack choices](research/00-foundations.md) explain the starting point.
+See the [crate map](../README.md#code) and [stack choices](research/00-foundations.md). The Quest crate owns rendering and device I/O. Its desktop feature also builds the renderer, so even headless tests with that feature need `glslc` or `glslangValidator`.
 
-## Boundaries
+## From a dodge to the score
 
-| Proposed Rust component | Owns | Consumes or produces |
-| --- | --- | --- |
-| core | Tempo map, validated charts, ray tests, judgement, combo and replay | Immutable song events and timestamped shots in, ordered outcomes out |
-| audio | Sequencer, bounded synth voices and mixer | Prepared events and feedback commands in, interleaved PCM out |
-| render | Vulkan pipelines, instanced geometry, per-eye uniforms | Scene snapshot, views and borrowed image targets |
-| quest | Android lifecycle, OpenXR, controller actions, AAudio and clock mapping | Adapts devices to the three libraries |
-| desktop | Fake clock, scripted inputs, offline audio and flat camera | Same core and mixer, optional Vulkan capture |
-
-Keep Android and OpenXR dependencies out of core and audio. Start with modules where useful. On load, validate song ID, seed, chart version, tempo changes, unique note IDs and ordered ticks. Compile absolute ticks into sample frames at the negotiated rate using rational tempo segments. Round once per event to prevent cumulative drift. A replay records chart hash, rate, offsets and ordered shot frames with aim rays and hand IDs.
+1. `core/src/obstacle.rs` places walls and beams from the chart and arena settings. The chart hash stays the same across obstacle levels.
+2. For live play, `quest/src/obstacle_audio.rs` schedules a warning two beats early using the tempo map. A left wall cues **right**, towards the opening.
+3. In `quest/src/game.rs`, one tracker gives feedback as the obstacle passes. The judge uses the same head samples after the grace period for late input. One clear sample suffices. With no samples the tracker reports no collision.
+4. `core/src/score.rs` handles `Part::Obstacle` separately. A collision uses the mine penalty but leaves the accuracy denominator alone. [Replay records](../crates/core/src/replay.rs) preserve the samples used for judging.
 
 ## Two times for one shot
 
