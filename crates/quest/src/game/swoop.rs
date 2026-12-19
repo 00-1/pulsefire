@@ -1,7 +1,7 @@
 //! In a drop the targets wheel in (GAME_DESIGN §2): one bar's from the left,
-//! the next bar's from the right, and the halves of a twin open outwards. Each is
-//! on its own line after [`SHARE`] of its approach, long before it can be
-//! hit. Drawing only: the judge knows nothing of it.
+//! the next bar's from the right, and the halves of a twin open outwards.
+//! Each is on its own line after [`SHARE`] of its approach, long before it can
+//! be hit. Drawing only: the judge knows nothing of it.
 
 use super::Play;
 use pulsefire_core::chart::cell_angles;
@@ -54,6 +54,11 @@ impl Play {
         self.drops = drops.collect();
     }
 
+    #[cfg(test)]
+    pub(crate) fn drops(&self) -> &[Drop] {
+        &self.drops
+    }
+
     /// Where a target is drawn at `near` of its approach when the judge has
     /// it at `p`. FADE is played from memory, so its targets come straight.
     pub(super) fn swooped(&self, tg: &Target, near: f32, p: [f32; 3]) -> [f32; 3] {
@@ -80,6 +85,7 @@ mod tests {
     use pulsefire_audio::song::{Song, CATALOGUE};
     use pulsefire_core::chart::{Chart, Difficulty, Hand, NoteKind};
     use pulsefire_core::geom::Ray;
+    use pulsefire_core::judge::InputKind;
 
     const RATE: u32 = 48_000;
     const CHART: &str = "pulsefire-chart 1\nsong t\nseed 0x1\ndifficulty normal\nppq 480\ntempo 0 120.0\ntap 1920 1 any d2\ntap 3840 2 any d2\nmine 4800 3 - d3\ntwin 5760 4 - c2,e2\ntap 7680 5 any d2\n";
@@ -176,10 +182,52 @@ mod tests {
             let f = tg.arrive - p.judge.lead_frames(&tg) * 9 / 10;
             let at = if seen { v(p.seen_at(&tg, f)) } else { p.judge.position(&tg, f) };
             let origin = p.judge.arena.head;
-            p.trace_shot(f, Hand::Right, Ray { origin, dir: at - origin }, 1.0);
+            p.trace_shot(f, Hand::Right, Ray { origin, dir: (at - origin).norm() }, 1.0);
             p.shell_offset(0, 1.0).iter().any(|x| *x != 0.0)
         };
         assert!(shoot(true));
         assert!(!shoot(false));
+    }
+
+    #[test]
+    fn a_run_is_judged_the_same_with_swoops_and_effects_on_or_off() {
+        let chart = Song::generate(*CATALOGUE.iter().find(|s| s.id == "glasswork").unwrap()).chart(Difficulty::Hard);
+        let run = |show: bool| {
+            let mut replay = pulsefire_core::autoplay::replay(&chart, RATE, pulsefire_core::judge::Arena::default());
+            // Not a flawless run: some shots go 3 m wide and some come late.
+            for (k, i) in replay.inputs.iter_mut().enumerate().filter(|(_, i)| i.kind == InputKind::Press) {
+                match k % 7 {
+                    0 => i.ray.dir.x += 3.0,
+                    3 => i.frame += 2_000,
+                    _ => {}
+                }
+            }
+            replay.inputs.sort_by_key(|i| i.frame);
+            let mut p = Play::for_watch(&chart, replay.header, false);
+            p.view.reduce_motion = !show;
+            let end = p.judge.last_frame() + i64::from(RATE);
+            if show {
+                p.set_drops([Drop { from: 0, to: end, bars: 64 }].into_iter());
+            }
+            let (mut next, mut cues, mut scene) = (0, Vec::new(), Scene::default());
+            let mut f = -i64::from(RATE);
+            while f < end {
+                let t = f as f64 / f64::from(RATE);
+                p.watch(&replay.inputs, &mut next, f, t, &mut cues);
+                p.update(f, t, &mut cues);
+                if f % 9 == 0 {
+                    scene.clear();
+                    p.build_scene(f, t, t * 2.0, &[HandPose::default(); 2], &mut scene);
+                }
+                cues.clear();
+                f += i64::from(RATE) / 90;
+            }
+            let s = &p.score;
+            let states: Vec<_> = (0..p.judge.targets().len()).map(|i| format!("{:?}", p.judge.state(i))).collect();
+            ((s.score, s.max_combo, s.health.to_bits()), [s.perfect, s.great + s.good, s.miss], s.stray, states)
+        };
+        let (shown, plain) = (run(true), run(false));
+        assert!(shown.1.iter().all(|n| *n > 0), "Perfects, other hits and misses: {:?}", shown.1);
+        assert_eq!(shown, plain);
     }
 }
