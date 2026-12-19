@@ -47,6 +47,15 @@ fn a_chart_with_something_new_teaches_it_once_and_then_starts() {
     assert!(rig.app.run.is_some());
 }
 
+/// Skipping the first launch does not skip the lesson before a first mine.
+#[test]
+fn a_player_who_skipped_the_tutorial_is_taught_before_a_harder_chart() {
+    let mut rig = rig();
+    rig.app.fe.profile.tutorial_done = false;
+    rig.press(Act::Start);
+    assert!(in_lesson(&rig).is_some());
+}
+
 #[test]
 fn restart_skips_the_lessons_and_easy_has_none() {
     let mut rig = rig();

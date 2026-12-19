@@ -17,7 +17,7 @@ pub fn glow(scene: &mut Scene, eye: [f32; 3], p: [f32; 3], radius: f32, colour: 
     if level <= 0.0 || radius <= 0.0 {
         return;
     }
-    scene.lists[MeshId::Glow as usize].push(disc(eye, p, radius, rgba(colour, level), far));
+    scene.add(MeshId::Glow as usize, disc(eye, p, radius, rgba(colour, level), far));
 }
 
 fn disc(eye: [f32; 3], p: [f32; 3], radius: f32, color: [f32; 4], far: bool) -> Instance {
@@ -99,7 +99,7 @@ pub fn sky(scene: &mut Scene, base: [f32; 3], sun: [f32; 3], pulse: f32, level: 
     for &star in STAR_FIELD.iter() {
         let light = star.color[3] * level;
         if light > 0.0 {
-            scene.lists[MeshId::Glow as usize].push(Instance { color: rgba(tint, light), ..star });
+            scene.add(MeshId::Glow as usize, Instance { color: rgba(tint, light), ..star });
         }
     }
 }
