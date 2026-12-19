@@ -1574,6 +1574,36 @@ mod tests {
     }
 
     #[test]
+    fn mine_crunch_cuts_through_without_drowning_the_grade() {
+        for rate in [44_100, 48_000, 96_000] {
+            let play = |effect, variant, block| {
+                let q = Arc::new(SfxQueue::new());
+                let mut m = Mixer::new(rate, q.clone());
+                let gain = if effect == Sfx::Miss { 0.35 } else { 0.7 };
+                q.push(SfxCmd { gain, ..sfx(effect, variant) });
+                render_all(&mut m, rate as usize / 5, block)
+            };
+            let energy = |x: &[f32]| x.iter().map(|s| s * s).sum::<f32>();
+            let perfect = energy(&play(Sfx::HitPerfect, 0, 192));
+            let miss = energy(&play(Sfx::Miss, 0, 192));
+            for seed in 0..8 {
+                let mine = play(Sfx::MineHit, seed, 192);
+                let alt = play(Sfx::MineHit, seed, 257);
+                let n = rate as usize / 10; // 50 ms stereo
+                // Only the high-pass drain after the voice ends may vary.
+                assert!(mine[..3 * n] == alt[..3 * n]);
+                assert!(mine.iter().zip(alt).all(|(a, b)| (a - b).abs() < 1e-7));
+                assert_eq!(mine[0], 0.0);
+                let e = energy(&mine);
+                assert!(e > 3.0 * miss && e < 0.5 * perfect, "{rate} Hz, seed {seed}, energy {e}");
+                assert!(energy(&mine[..n]) > 3.0 * energy(&mine[n..2 * n]));
+                assert!(energy(&mine[2 * n..3 * n]) > 0.001 * e);
+                assert!(energy(&mine[3 * n..]) < 1e-5 * e);
+            }
+        }
+    }
+
+    #[test]
     fn feedback_during_music_saves_one_block() {
         for n in [96, 192, 257, 480] {
             for cue in [Sfx::Shot, Sfx::HitPerfect] {

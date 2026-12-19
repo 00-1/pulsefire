@@ -92,7 +92,7 @@ pub enum Sfx {
     HitGood,
     /// Soft 300 -> 150 Hz down-sweep, no transient, for an expired note.
     Miss,
-    /// Harsh buzz for shooting a decoy (150 ms).
+    /// Bitcrushed noise for shooting a mine (150 ms).
     MineHit,
     /// Rising accent on combo milestones (variant = step).
     Milestone,
@@ -670,9 +670,18 @@ impl Voice {
                 soft * (t / 0.005).min(1.0) * decay(t, 0.06) * v * 0.6
             }
             Patch::Sfx(Sfx::MineHit) => {
-                let sq = |p: f32| if p < 0.5 { 1.0 } else { -1.0 };
-                let raw = sq(adv(&mut self.ph[0], 98.0, dt)) + sq(adv(&mut self.ph[1], 103.5, dt));
-                onepole(&mut self.lp, raw * 0.5, 1800.0, dt) * decay(t, 0.16) * v * 0.4
+                // A three-bit sample-and-hold slows from 8 to 2 kHz as
+                // the fragments settle. Reuse the seeded variant as its latch.
+                let fall = decay(t, 0.035);
+                let prev = self.ph[0];
+                if adv(&mut self.ph[0], 2000.0 + 6000.0 * fall, dt) < prev || t == 0.0 {
+                    self.var = (self.noise.next() * 4.0).floor().clamp(-4.0, 3.0) * 0.25 + 0.125;
+                }
+                let grit = onepole(&mut self.lp, self.var, 3200.0, dt);
+                let crunch = grit - onepole(&mut self.lp2, grit, 450.0, dt);
+                // Keep the impact above the bus high-pass even on small speakers.
+                let knock = sine(adv(&mut self.ph[1], 340.0 + 640.0 * fall, dt));
+                (crunch * 0.55 * decay(t, 0.06) + knock * 0.22 * fall) * (t / 0.001).min(1.0) * v
             }
             Patch::Sfx(Sfx::Milestone) => {
                 let f = milestone_pitch(self.freq, self.var, t);
