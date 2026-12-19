@@ -266,7 +266,7 @@ def open_again(log, why):
     log.mark()
     launch()
     log.wait(r"-> FOCUSED", f"{why}: in focus", 60, must=True)
-    log.wait(r"profile /data/\S+/files/profile.txt: Loaded", f"{why}: profile read")
+    log.wait(r"profile /data/\S+/files/profile.txt: Loaded", f"{why}: profile read", must=True)
     log.wait(r"recentred: yaw", f"{why}: recentred")
     time.sleep(1)
     return Headset()

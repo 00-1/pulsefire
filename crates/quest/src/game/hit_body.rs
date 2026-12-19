@@ -57,6 +57,9 @@ pub struct HitPlanner {
     /// The audio stream and request the notes were filed for.
     key: (u32, u32),
     last: i64,
+    /// The last note ended unshot: the hand only rests on its targets. No
+    /// more notes for it until it shoots something.
+    resting: bool,
     pub tally: Tally,
 }
 
@@ -91,6 +94,7 @@ impl HitPlanner {
             }
         }
         self.next = 0;
+        self.resting = false;
     }
 
     /// Settle the notes of this frame's outcomes, taking the cue of each
@@ -111,6 +115,7 @@ impl HitPlanner {
         }
         for o in play.outcomes.iter().filter(|o| matches!(o.part, Part::Note | Part::TwinHalf | Part::Pip(_))) {
             let perfect = o.judgement == Judgement::Perfect;
+            self.resting &= o.hand.is_none();
             if o.part == Part::TwinHalf && perfect {
                 // The chord of the pair may sound already. Its first half
                 // then needs no sound of its own.
@@ -135,7 +140,7 @@ impl HitPlanner {
                 self.filed.swap_remove(k);
             }
         }
-        let tally = &mut self.tally;
+        let (tally, resting) = (&mut self.tally, &mut self.resting);
         self.filed.retain(|f| {
             if f.sure {
                 match bodies.state(f.slot) {
@@ -154,10 +159,12 @@ impl HitPlanner {
                 return false;
             }
             if now > f.at + play.judge.windows.perfect {
-                tally.cut += u32::from(bodies.cancel(f.slot));
+                let cut = bodies.cancel(f.slot);
+                tally.cut += u32::from(cut);
+                *resting |= cut;
                 return false;
             }
-            bodies.arm(f.slot, play.aimed(f.id, f.at, frame));
+            bodies.arm(f.slot, !*resting && play.aimed(f.id, f.at, frame));
             true
         });
         let lead = (LEAD_SECS * f64::from(play.rate)) as i64;
@@ -165,7 +172,7 @@ impl HitPlanner {
         while let Some(t) = play.judge.targets().get(self.next).filter(|t| t.frame <= now + lead) {
             if frame.gain > 0.0 && t.frame > now && play.judge.state(self.next) == TargetState::Pending && t.kind != NoteKind::Mine && !second_half(t) {
                 let cmd = play.perfect_note(self.next);
-                let aimed = play.aimed(t.id, t.frame, frame);
+                let aimed = !self.resting && play.aimed(t.id, t.frame, frame);
                 let Some(slot) = bodies.publish(t.frame, SfxCmd { gain: cmd.gain * frame.gain, ..cmd }, aimed) else { break };
                 self.filed.push(Filed { slot, id: t.id, at: t.frame, cmd, sure: false });
             }
@@ -257,7 +264,7 @@ mod tests {
         let mut at = |now, filed| {
             let frame = Frame { key: (1, 1), now, aim: Aim::Hands(&hands, None), gain: 1.0 };
             hits.update(&bodies, &play, &frame, &mut cues, 0);
-            assert_eq!(bodies.state(0).waiting(), filed, "at {now}");
+            assert_eq!((0..SLOTS).any(|i| bodies.state(i).waiting()), filed, "at {now}");
         };
         // The beat is at frame 48 000, filed 16 800 ahead.
         at(30_000, false);

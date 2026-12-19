@@ -902,7 +902,7 @@ impl Mixer {
     }
 
     // Tests can publish at a deterministic point without racing the mixer.
-    fn render_block(&mut self, out: &mut [f32], mut before_pickup: impl FnMut(usize)) {
+    pub(crate) fn render_block(&mut self, out: &mut [f32], mut before_pickup: impl FnMut(usize)) {
         out.fill(0.0);
         // Keep the original pickup for queue headroom and voice seed order.
         let mut remaining = crate::queue::CAPACITY;
@@ -1085,12 +1085,16 @@ impl Mixer {
                 finish_to(self, done);
                 if muted(self, frame) {
                     controls.bodies.skip(i);
-                } else if let Some(voice) = controls.bodies.start(i).and_then(|c| self.start_sfx(c)) {
-                    // The slot's last note may still ring. It is on its own now.
-                    for v in self.sfx.iter_mut().filter(|v| v.body == Some(i as u8)) {
-                        v.body = None;
+                } else if let Some(c) = controls.bodies.start(i) {
+                    if let Some(voice) = self.start_sfx(c) {
+                        // The slot's last note may still ring. It is on its own now.
+                        for v in self.sfx.iter_mut().filter(|v| v.body == Some(i as u8)) {
+                            v.body = None;
+                        }
+                        self.sfx[voice].body = Some(i as u8);
+                    } else {
+                        controls.bodies.unheard(i);
                     }
-                    self.sfx[voice].body = Some(i as u8);
                 }
                 continue;
             }

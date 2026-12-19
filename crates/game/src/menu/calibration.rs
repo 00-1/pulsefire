@@ -2,6 +2,7 @@
 
 use super::{Act, CalCommand, Command, FrontEnd, Screen, Step};
 use crate::calib::VerifyResult;
+use pulsefire_core::calibration::Stimulus;
 
 impl FrontEnd {
     fn calibration_step(&self) -> Option<&Step> {
@@ -50,6 +51,16 @@ impl FrontEnd {
             Some(Step::Running(s)) => s.stimuli().collect(),
             _ => Vec::new(),
         }
+    }
+
+    /// Song frames of the running step's clicks. The flashes are silent, and
+    /// a pulse on them would give their beat away.
+    pub fn calibration_clicks(&self) -> impl Iterator<Item = i64> + '_ {
+        let session = match self.calibration_step() {
+            Some(Step::Running(s)) if s.stimulus == Stimulus::Click => Some(s),
+            _ => None,
+        };
+        session.into_iter().flat_map(|s| s.stimuli())
     }
 
     /// Host, every frame on the calibration screen: song frame at the audio

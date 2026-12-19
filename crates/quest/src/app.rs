@@ -1057,6 +1057,7 @@ impl App {
             return;
         }
         if self.fe.screen() != Screen::Playing {
+            log::info!("run not paused: {:?}", self.fe.screen());
             return;
         }
         // The run is ending (fail sweep or the tutorial's closing flash,
@@ -1064,6 +1065,7 @@ impl App {
         // would show PAUSED over still-playing music and then be replaced
         // by Results, or let QUIT drop a finished attempt.
         if self.run.as_ref().is_some_and(|r| r.end_t.is_some()) {
+            log::info!("run not paused: it is ending");
             return;
         }
         self.fe.pause(&mut self.cmds);
@@ -1274,8 +1276,7 @@ impl App {
                 }
             }
             if let (Some(a), true, true) = (anc, tapping, self.haptic_sync.on) {
-                let clicks = self.fe.calibration_stimuli();
-                self.haptic_sync.frame(&clicks, self.cal_gen.unwrap_or(0), &a, input.now_ns, input.frame_ns, &mut self.cues);
+                self.haptic_sync.frame(self.fe.calibration_clicks(), self.cal_gen.unwrap_or(0), &a, input.now_ns, input.frame_ns, &mut self.cues);
             }
             // Settle the last window only after delivering any delayed tap.
             self.fe.calibration_frame(now, display, &mut self.cmds);
@@ -1716,7 +1717,9 @@ impl App {
         host.ambience(bed, level * settings.get(Key::WorldVolume) as f32 / 100.0);
 
         // Feedback, scaled by settings.
-        let haptic_scale = settings.get(Key::Haptics) as f32 / 100.0;
+        // The motors are timed at full strength, whatever the player likes.
+        let timing_motors = self.haptic_sync.on && self.fe.screen() == Screen::Calibrate;
+        let haptic_scale = if timing_motors { 1.0 } else { settings.get(Key::Haptics) as f32 / 100.0 };
         host.haptic_limit(haptic_scale);
         let hit_gain = settings.get(Key::HitVolume) as f32 / 100.0;
         for (index, mut c) in self.cues.drain(..).enumerate() {

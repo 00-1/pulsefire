@@ -34,12 +34,16 @@ pub enum State {
     Skipped,
     /// To be cut while it sounds; the mixer then frees it.
     Cancelled,
+    /// Dropped before it started. The mixer may be about to start it, so only
+    /// the mixer frees it: another note filed here in the same callback would
+    /// ring on this one's frame.
+    Dropped,
 }
 
 impl State {
     fn from_bits(v: u32) -> State {
         use State::*;
-        [Free, Armed, Off, Sure, Playing, Skipped, Cancelled].get(v as usize).copied().unwrap_or(Free)
+        [Free, Armed, Off, Sure, Playing, Skipped, Cancelled, Dropped].get(v as usize).copied().unwrap_or(Free)
     }
     /// Still waiting for its frame.
     pub fn waiting(self) -> bool {
@@ -117,13 +121,18 @@ impl HitBodies {
         matches!(now, State::Sure | State::Playing)
     }
 
-    /// Game: no Perfect after all. Frees a note that has not started, and
-    /// has the mixer cut one that sounds. True if it sounds.
+    /// Game: no Perfect after all. The mixer frees a note that has not
+    /// started, and cuts one that sounds. True if it sounds.
     pub fn cancel(&self, i: usize) -> bool {
         let s = &self.slots[i];
         loop {
             let now = s.state();
-            let to = if now == State::Playing { State::Cancelled } else { State::Free };
+            let to = match now {
+                State::Playing => State::Cancelled,
+                State::Armed | State::Off | State::Sure => State::Dropped,
+                State::Skipped => State::Free,
+                State::Free | State::Cancelled | State::Dropped => return false,
+            };
             if s.step(now, to).is_ok() {
                 return now == State::Playing;
             }
@@ -177,13 +186,21 @@ impl HitBodies {
         }
     }
 
-    /// Mixer: frees the slots to cut, as a bit set.
+    /// Mixer: no voice was left for the note it just started. The hit then
+    /// needs its own sound.
+    pub(crate) fn unheard(&self, i: usize) {
+        let _ = self.slots[i].step(State::Playing, State::Skipped);
+    }
+
+    /// Mixer, before the first [`HitBodies::due`] of a callback: frees the
+    /// slots the game gave up. Those to cut come back as a bit set.
     pub(crate) fn take_cancelled(&self) -> u32 {
         let mut cut = 0;
         for (i, s) in self.slots.iter().enumerate() {
             if s.step(State::Cancelled, State::Free).is_ok() {
                 cut |= 1 << i;
             }
+            let _ = s.step(State::Dropped, State::Free);
         }
         cut
     }
@@ -319,6 +336,48 @@ mod tests {
         }
         assert_eq!(b.publish(99, note(), true), None);
         b.cancel(3);
+        assert_eq!(b.publish(99, note(), true), None, "the mixer has not let go of it");
+        assert_eq!(b.take_cancelled(), 0);
         assert_eq!(b.publish(99, note(), true), Some(3));
+    }
+
+    /// The game gives a note up and files another while the mixer is on its
+    /// way to it. The new one must wait for its own frame.
+    #[test]
+    fn a_slot_given_up_under_the_mixer_is_not_filed_again_at_once() {
+        let mut m = mixer();
+        let c = m.controls();
+        let first = c.bodies().publish(1_000, note(), true).unwrap();
+        let mut second = None;
+        let mut out = vec![0.0; 2 * 1_920];
+        // 960 is the last stop before the note: `due` has chosen it by now.
+        m.render_block(&mut out, |frame| {
+            if frame == 960 {
+                assert!(!c.bodies().cancel(first));
+                second = c.bodies().publish(5_000, note(), true);
+            }
+        });
+        let second = second.expect("the stop was reached");
+        assert!(out.iter().all(|x| *x == 0.0), "rang on the other note's frame");
+        assert_eq!(c.bodies().state(second), State::Armed);
+        let rest = run(&mut m, 4_800, 192);
+        let start = 5_000 - 1_920;
+        assert!(rest[..start].iter().all(|x| *x == 0.0));
+        assert!(rest[start..start + 20].iter().any(|x| *x != 0.0));
+        assert_eq!(c.bodies().state(first), State::Free);
+    }
+
+    #[test]
+    fn a_note_without_a_voice_counts_as_gone_by() {
+        let b = HitBodies::default();
+        let i = b.publish(0, note(), true).unwrap();
+        assert!(b.start(i).is_some());
+        b.unheard(i);
+        assert!(!b.confirm(i), "the hit sounds when judged");
+        // Cut in the same instant: still freed by the next callback.
+        let i = b.publish(0, note(), true).unwrap();
+        assert!(b.start(i).is_some() && b.cancel(i));
+        b.unheard(i);
+        assert_eq!(b.take_cancelled(), 1 << i);
     }
 }

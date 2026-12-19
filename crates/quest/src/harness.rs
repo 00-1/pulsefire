@@ -260,6 +260,8 @@ pub struct Driver {
     pub dodges: bool,
     /// The bot spends Overdrive as soon as a charge is full.
     pub spends: bool,
+    /// The bot pulls the trigger. Without, its hands only follow the targets.
+    pub fires: bool,
     /// How the bot plays (perfect by default).
     pub style: BotStyle,
     /// Targets the bot already shot at in the current play (gen, last frame).
@@ -320,6 +322,7 @@ impl Driver {
             missing_anchors: 0,
             dodges: true,
             spends: true,
+            fires: true,
             style: BotStyle::default(),
             fired: Vec::new(),
             fired_run: (u32::MAX, i64::MIN),
@@ -520,7 +523,7 @@ impl Driver {
                 let mut busy = [Hand::Left, Hand::Right].map(|h| j.active_hold(h).is_some());
                 for (i, t) in j.targets().iter().enumerate() {
                     let fire = t.frame + st.jitter(t.id, t.sub);
-                    if fire <= now && fire > now - STEP && !self.fired[i] && j.state(i) == TargetState::Pending && t.kind != NoteKind::Mine {
+                    if self.fires && fire <= now && fire > now - STEP && !self.fired[i] && j.state(i) == TargetState::Pending && t.kind != NoteKind::Mine {
                         self.fired[i] = true;
                         let c = j.position(t, fire);
                         // Pulse (Any) notes go to a free hand, right first.

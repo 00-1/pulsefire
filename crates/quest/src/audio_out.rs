@@ -244,7 +244,7 @@ impl AudioOut {
     fn relax_buffer(&self) {
         let mut tuner = self.tuner.get();
         let old = self.stream.buffer_size_in_frames();
-        if let Some(want) = tuner.relax(mono_now_ns(), old, self.stream.frames_per_burst()) {
+        if let Some(want) = tuner.relax(self.stream.x_run_count(), old, self.stream.frames_per_burst()) {
             let _ = self.stream.set_buffer_size_in_frames(want);
             let got = self.stream.buffer_size_in_frames();
             let mut clock = self.clock.get();

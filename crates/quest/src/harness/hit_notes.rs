@@ -72,6 +72,29 @@ fn switched_off_every_perfect_sounds_when_judged() {
     assert!(d.host.perfects >= d.app.running().unwrap().0.score.perfect as usize);
 }
 
+/// A hand that only follows its targets is not about to hit them. One note
+/// gives it away, then they pass in silence until it shoots again.
+#[test]
+fn a_hand_that_rests_on_its_targets_rings_one_note_at_most() {
+    let mut d = start(Difficulty::Easy, BotStyle { aim_ahead_ms: 80.0, ..BotStyle::default() }, 30);
+    d.bot_until(90 * 40, |d| d.app.hits.tally.on_beat >= 5);
+    assert!(d.app.hits.tally.on_beat >= 5);
+    d.fires = false;
+    let cut = d.app.hits.tally.cut;
+    let missed = |d: &Driver| d.app.running().map_or(0, |r| r.0.score.miss);
+    let before = missed(&d);
+    d.bot_until(90 * 20, |d| missed(d) >= before + 6);
+    assert_eq!(missed(&d), before + 6, "the run goes on");
+    assert_eq!(d.app.hits.tally.cut, cut + 1);
+    // The first hit sounds as it is judged, the rest on the beat again.
+    d.fires = true;
+    let before = d.app.hits.tally;
+    d.bot_until(90 * 20, |d| d.app.hits.tally.on_beat >= before.on_beat + 5);
+    let after = d.app.hits.tally;
+    assert_eq!(after.on_beat, before.on_beat + 5);
+    assert!(after.late <= before.late + 2 && after.cut == before.cut, "{before:?} {after:?}");
+}
+
 #[test]
 fn a_pause_takes_the_notes_to_come_back() {
     let mut d = start(Difficulty::Easy, human(120.0, 1), 30);

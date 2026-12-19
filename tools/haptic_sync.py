@@ -11,7 +11,8 @@
 Every click comes with a 20 ms pulse at 170 Hz, sent as the pulses on the beat
 are: early enough to be felt 5 ms before the sound if `MOTOR_NS` in
 crates/quest/src/haptics.rs is right. The tool prints the gap it finds and the
-`MOTOR_NS` that would be, good to about 1.5 ms.
+`MOTOR_NS` that would be, good to about 1.5 ms. An error in the headset's own
+estimate of when sound is heard counts as motor time too.
 """
 import array
 import cmath
@@ -88,7 +89,10 @@ def read(path):
 def report(found, clicks):
     early, motor = constants()
     if len(found) < 8:
-        return f"{clicks} clicks, {len(found)} with a pulse: too few to judge. Controller on a hard table, phone closer to it?", None
+        return (
+            f"{clicks} clicks, {len(found)} with a pulse: too few to judge. Controller on a hard table, phone closer to it? "
+            "Only a controller that takes PCM gets pulses: logcat must say 'haptic sync: pulses left true right true' (pick it up once)."
+        ), None
     mid = statistics.median(found)
     # One bumped table should not count as jitter.
     kept = [g for g in found if abs(g - mid) < 40]

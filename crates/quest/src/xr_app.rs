@@ -1162,6 +1162,7 @@ unsafe fn run_vulkan(
         }
         // Sent already if the frame ran. Otherwise drop what is waiting.
         send_haptics(&session, &hands, &mut pcm, live);
+        game.haptic_sync.rates([pcm.rate(0), pcm.rate(1)]);
         if live && pcm_wanted && rate_probe.due([pcm.rate(0), pcm.rate(1)], now_ns) {
             let mut found = false;
             for h in 0..2 {

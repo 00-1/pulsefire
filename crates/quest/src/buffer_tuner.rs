@@ -30,8 +30,11 @@ pub const COOLDOWN_NS: i64 = 500_000_000;
 pub const MAX_BURSTS: i32 = 4;
 /// Smallest buffer, as the stream opens.
 pub const MIN_BURSTS: i32 = 2;
-/// Time without an xrun before a burst is given back.
+/// Running time without an xrun before a burst is given back.
 pub const CLEAN_NS: i64 = 180_000_000_000;
+/// Longest step between two checks that counts as running: the stream stops
+/// while the headset is off, and a stopped stream cannot underrun.
+pub const MAX_STEP_NS: i64 = 100_000_000;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct BufferTuner {
@@ -40,8 +43,9 @@ pub struct BufferTuner {
     /// Xrun count already accounted for.
     seen: i32,
     last_grow_ns: Option<i64>,
-    /// Latest xrun after start-up, whether it grew the buffer or not.
-    last_xrun_ns: i64,
+    last_check_ns: Option<i64>,
+    /// Running time since the latest xrun or the last burst given back.
+    clean_ns: i64,
     /// A burst was given back.
     relaxed: bool,
     /// It was needed after all: give none back again.
@@ -56,6 +60,10 @@ impl BufferTuner {
     /// if the buffer should grow now.
     pub fn check(&mut self, now_ns: i64, xruns: i32, buffer: i32, burst: i32, capacity: i32) -> Option<i32> {
         let start = *self.start_ns.get_or_insert(now_ns);
+        let step = self.last_check_ns.replace(now_ns).map_or(0, |t| now_ns - t);
+        if (0..=MAX_STEP_NS).contains(&step) {
+            self.clean_ns += step;
+        }
         if now_ns - start < SETTLE_NS {
             self.seen = xruns;
             return None;
@@ -65,7 +73,7 @@ impl BufferTuner {
             self.seen = xruns;
             return None;
         }
-        self.last_xrun_ns = now_ns;
+        self.clean_ns = 0;
         self.keep |= self.relaxed;
         if self.last_grow_ns.is_some_and(|t| now_ns - t < COOLDOWN_NS) {
             // The same cluster: absorb it without another burst.
@@ -87,15 +95,15 @@ impl BufferTuner {
     }
 
     /// New music starts: the buffer size to go back to, if the stream has
-    /// earned it.
-    pub fn relax(&mut self, now_ns: i64, buffer: i32, burst: i32) -> Option<i32> {
+    /// earned it. An xrun [`BufferTuner::check`] has not met yet refuses it.
+    pub fn relax(&mut self, xruns: i32, buffer: i32, burst: i32) -> Option<i32> {
         let want = (buffer - burst).max(MIN_BURSTS * burst);
-        let clean = self.last_grow_ns.is_some() && now_ns - self.last_xrun_ns >= CLEAN_NS;
+        let clean = self.last_grow_ns.is_some() && xruns <= self.seen && self.clean_ns >= CLEAN_NS;
         if self.keep || !clean || burst <= 0 || want >= buffer {
             return None;
         }
         // The next burst has to be earned again.
-        self.last_xrun_ns = now_ns;
+        self.clean_ns = 0;
         self.relaxed = true;
         Some(want)
     }
@@ -148,23 +156,51 @@ mod tests {
         assert_eq!(t.check(1_000 * MS, 1, 192, 96, 0), Some(288));
     }
 
+    /// Runs the stream for `ns` without an xrun, checked every 10 ms.
+    fn run(t: &mut BufferTuner, now: &mut i64, ns: i64, xruns: i32, buffer: i32) {
+        let end = *now + ns;
+        while *now < end {
+            *now += 10 * MS;
+            assert_eq!(t.check(*now, xruns, buffer, 96, 3072), None);
+        }
+    }
+
     #[test]
     fn a_clean_stretch_earns_a_burst_back_until_it_is_missed() {
-        let mut t = BufferTuner::default();
-        t.check(0, 0, 192, 96, 3072);
-        assert_eq!(t.relax(CLEAN_NS, 192, 96), None, "never grew");
-        assert_eq!(t.check(1_000 * MS, 1, 192, 96, 3072), Some(288));
-        assert_eq!(t.check(2_000 * MS, 2, 288, 96, 3072), Some(384));
-        assert_eq!(t.relax(CLEAN_NS, 384, 96), None, "too soon");
-        let at = 2_000 * MS + CLEAN_NS;
-        assert_eq!(t.relax(at, 384, 96), Some(288));
-        assert_eq!(t.relax(at + MS, 288, 96), None, "one at a time");
-        assert_eq!(t.relax(at + CLEAN_NS, 288, 96), Some(192));
-        assert_eq!(t.relax(at + 2 * CLEAN_NS, 192, 96), None, "as small as it opened");
+        let (mut t, mut now) = (BufferTuner::default(), 0);
+        run(&mut t, &mut now, CLEAN_NS + 1_000 * MS, 0, 192);
+        assert_eq!(t.relax(0, 192, 96), None, "never grew");
+        assert_eq!(t.check(now + 10 * MS, 1, 192, 96, 3072), Some(288));
+        assert_eq!(t.check(now + 1_000 * MS, 2, 288, 96, 3072), Some(384));
+        now += 1_000 * MS;
+        run(&mut t, &mut now, CLEAN_NS - 20 * MS, 2, 384);
+        assert_eq!(t.relax(2, 384, 96), None, "too soon");
+        run(&mut t, &mut now, 20 * MS, 2, 384);
+        assert_eq!(t.relax(2, 384, 96), Some(288));
+        assert_eq!(t.relax(2, 288, 96), None, "one at a time");
+        run(&mut t, &mut now, CLEAN_NS, 2, 288);
+        assert_eq!(t.relax(2, 288, 96), Some(192));
+        run(&mut t, &mut now, CLEAN_NS, 2, 192);
+        assert_eq!(t.relax(2, 192, 96), None, "as small as it opened");
         // The smaller buffer underruns: grow, and stay there.
-        let again = at + 2 * CLEAN_NS + MS;
-        assert_eq!(t.check(again, 3, 192, 96, 3072), Some(288));
-        assert_eq!(t.relax(again + 2 * CLEAN_NS, 288, 96), None);
+        assert_eq!(t.check(now + 10 * MS, 3, 192, 96, 3072), Some(288));
+        now += 10 * MS;
+        run(&mut t, &mut now, 2 * CLEAN_NS, 3, 288);
+        assert_eq!(t.relax(3, 288, 96), None);
+    }
+
+    #[test]
+    fn only_running_time_counts_and_a_new_xrun_is_seen_first() {
+        let (mut t, mut now) = (BufferTuner::default(), 0);
+        run(&mut t, &mut now, 1_000 * MS, 0, 192);
+        assert_eq!(t.check(now + 10 * MS, 1, 192, 96, 3072), Some(288));
+        // The headset lies on a table for far longer than it takes.
+        now += 10 * CLEAN_NS;
+        run(&mut t, &mut now, 1_000 * MS, 1, 288);
+        assert_eq!(t.relax(1, 288, 96), None, "a stopped stream proves nothing");
+        run(&mut t, &mut now, CLEAN_NS, 1, 288);
+        assert_eq!(t.relax(2, 288, 96), None, "it has just underrun");
+        assert_eq!(t.check(now + 10 * MS, 2, 288, 96, 3072), Some(384));
     }
 
     #[test]
