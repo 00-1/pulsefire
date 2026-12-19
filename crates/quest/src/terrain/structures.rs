@@ -1,7 +1,8 @@
 //! What was built along the way: a gate over it every eight bars, towers and
 //! viaducts beside it, ruins, bridges and loose stones in the valley,
 //! First Light's abbey, Glasswork's crystal towers, Ember Relay's forge,
-//! Static Bloom's garden, Second Wind's lighthouse and jetty (`harbour`),
+//! Static Bloom's garden, Lantern Drift's pagoda and covered bridge (`paddies`),
+//! Second Wind's lighthouse and jetty (`harbour`),
 //! and Night Courier's railway (`city`).
 //!
 //! A gate stands on a bar line, so the player passes under it on a downbeat.
@@ -17,6 +18,7 @@ mod forge;
 mod garden;
 mod glass;
 mod harbour;
+mod paddies;
 
 /// Targets stay below this, so a gate may cross the way above it.
 pub(super) const FIELD_SKY: f32 = 15.0;
@@ -47,6 +49,7 @@ enum Side {
     Crystal,
     Forge,
     Garden,
+    Paddies,
     Lighthouse,
     Tower,
     Stack,
@@ -75,7 +78,7 @@ fn sides(theme: usize) -> [Side; 3] {
         1 => [Crystal; 3],
         2 => [Forge; 3],
         3 => [Garden; 3],
-        4 => [Temple, Tower, Viaduct],
+        4 => [Paddies; 3],
         5 => [Stack, Viaduct, Tower],
         6 => [Temple, Stack, Tower],
         7 => [Viaduct, Tower, Temple],
@@ -110,7 +113,7 @@ pub(super) fn taken(theme: usize, piece: usize, x: f32, z: f32) -> bool {
         return true;
     }
     side_of(theme, piece).is_some_and(|(kind, side)| match kind {
-        Side::Abbey | Side::Crystal | Side::Forge | Side::Garden => x * side >= FIELD_X,
+        Side::Abbey | Side::Crystal | Side::Forge | Side::Garden | Side::Paddies => x * side >= FIELD_X,
         _ => x * side > SIDE_X - 5.0 && (kind == Side::Viaduct || (z - SIDE_Z).abs() < 5.5),
     })
 }
@@ -255,6 +258,7 @@ impl Faces {
             Side::Crystal => self.crystals(piece, side),
             Side::Forge => self.forge(piece, side),
             Side::Garden => self.garden(piece, side),
+            Side::Paddies => self.paddies(piece),
             Side::Lighthouse => self.lighthouse(piece, side),
             // A ruined keep: battlements, one corner fallen, slits of light.
             Side::Tower => {

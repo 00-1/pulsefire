@@ -1,0 +1,168 @@
+//! Lantern Drift. Swept eaves mark three different silhouettes above the
+//! paddies. The paper is unlit so the moving lanterns keep the kick.
+
+use super::{Faces, Mat, BRIDGE, FLOOR, MID};
+
+impl Faces {
+    pub(super) fn paddies(&mut self, piece: usize) {
+        match piece {
+            2 => self.pagoda(),
+            0 => self.gatehouse(),
+            BRIDGE => self.covered_bridge(),
+            _ => unreachable!("the torii has its own banks"),
+        }
+    }
+
+    // A rectangular course resting on a wider one. Its bottom is hidden
+    // and its top above the platform's sightline, even on the low bridge.
+    fn course(&mut self, [x, z]: [f32; 2], [w, d]: [f32; 2], y: [f32; 2], mat: Mat) {
+        let xs = [x - w / 2.0, x + w / 2.0];
+        let zs = [z - d / 2.0, z + d / 2.0];
+        self.along(x - x.signum() * w / 2.0, y, zs, -x.signum(), mat);
+        self.across(xs, y, zs[1], 1.0, mat);
+        self.across(xs, y, zs[0], -1.0, mat);
+    }
+
+    // Lift all four corners. The ends of the silhouette change places
+    // as we pass, and the middle of each edge stays low between them.
+    fn eaves(&mut self, [x, y, z]: [f32; 3], w: f32, d: f32) {
+        self.block([x, y + 0.5, z], [w, 1.0, d], Mat::Dark);
+        for dx in [-1.0, 1.0] {
+            for dz in [1.0, -1.0] {
+                let corner = [x + dx * (w - 1.25) / 2.0, z + dz * (d - 1.25) / 2.0];
+                self.course(corner, [1.25; 2], [y + 1.0, y + 1.875], Mat::Leaf);
+            }
+        }
+        self.course([x, z], [w - 2.5, d - 2.5], [y + 1.0, y + 2.0], Mat::Turf);
+    }
+
+    fn pagoda(&mut self) {
+        let (x, z) = (24.0, 10.0);
+        // Stone terraces climb to the lowest pair of paper screens.
+        for (cx, top, w, d) in [
+            (18.875, -4.5, 1.25, 5.0),
+            (20.125, -2.25, 1.25, 6.5),
+            (24.0, 0.5, 6.5, 8.5),
+        ] {
+            self.block([cx, (FLOOR + top) / 2.0, z], [w, top - FLOOR, d], Mat::Rock);
+        }
+        for (base, roof, width) in [(0.5, 5.0, 10.0), (7.0, 10.25, 8.5), (12.25, 15.5, 7.0)] {
+            let half = (width - 4.0) / 2.0;
+            let y = [base + 0.375, roof - 0.375];
+            for sign in [-1.0, 1.0] {
+                let panel = |c| [c + sign * half * 0.45 - half * 0.3, c + sign * half * 0.45 + half * 0.3];
+                self.along(x - half - 0.0625, y, panel(z), -1.0, Mat::Pale);
+                for end in [1.0, -1.0] {
+                    self.across(panel(x), y, z + end * (half + 0.0625), end, Mat::Pale);
+                }
+            }
+            self.course([x, z], [2.0 * half; 2], [base, roof], Mat::Dark);
+            self.eaves([x, roof, z], width, width);
+        }
+        self.course([x, z], [2.75; 2], [17.5, 18.75], Mat::Dark);
+        self.course([x, z], [1.5; 2], [18.75, 19.5], Mat::Leaf);
+        self.course([x, z], [0.75; 2], [19.5, 22.0], Mat::Pale);
+    }
+
+    fn paper_lantern(&mut self, [x, y, z]: [f32; 3]) {
+        self.block([x, y - 0.875, z], [1.0, 1.75, 1.25], Mat::Leaf);
+        self.block([x, y - 2.0, z], [0.75, 0.5, 1.0], Mat::Dark);
+    }
+
+    fn gatehouse(&mut self) {
+        // Leave a ten-metre opening through the three-metre-deep side
+        // chambers. Seen obliquely the near jamb hides much of that gap.
+        let x = -23.5;
+        for i in 0..5 {
+            let step = i as f32;
+            let top = 0.5 - 1.25 * step;
+            self.block(
+                [x + 1.875 + step * 0.75, (FLOOR + top) / 2.0, MID],
+                [0.75, top - FLOOR, 8.0 - 0.75 * step],
+                Mat::Rock,
+            );
+        }
+        self.block([x, -3.75, MID], [3.0, 8.5, 18.0], Mat::Rock);
+        for end in [1.0, -1.0] {
+            let z = MID + 7.0 * end;
+            self.paper_lantern([-20.875, 8.0, z]);
+            // Timber uprights frame a pair of recessed screens.
+            for dz in [-1.625, 0.0, 1.625] {
+                self.block([-21.875, 4.0, z + dz], [0.5, 7.0, 0.5], Mat::Dark);
+            }
+            for y in [2.0, 5.0] {
+                self.block([-21.9375, y, z], [0.375, 0.5, 3.5], Mat::Dark);
+            }
+            self.block([x, 4.0, z], [3.0, 7.0, 4.0], Mat::Pale);
+            self.block([x, 7.75, z - end], [3.75, 0.5, 6.0], Mat::Leaf);
+        }
+        self.eaves([x, 8.0, MID], 7.0, 21.0);
+        self.course([x, MID], [3.0, 16.0], [10.0, 11.25], Mat::Dark);
+        self.course([x, MID], [1.5, 14.0], [11.25, 12.25], Mat::Leaf);
+    }
+
+    fn covered_bridge(&mut self) {
+        let x = -21.5;
+        // Four trestles continue through the deck to support the roof.
+        // Looking across the bank, the lantern hangs in the widest bay.
+        self.paper_lantern([x, 8.25, MID]);
+        self.block([x + 1.125, 4.25, MID], [0.5, 0.5, 18.0], Mat::Leaf);
+        for z in [20.5, 16.5, 7.5, 3.5] {
+            self.block([x, (FLOOR + 8.25) / 2.0, z], [1.875, 8.25 - FLOOR, 1.0], Mat::Dark);
+        }
+        self.block([x, 2.875, MID], [2.75, 0.75, 19.0], Mat::Pale);
+        self.block([x, 8.75, MID], [4.5, 1.0, 21.0], Mat::Dark);
+        self.course([x, MID], [3.0, 10.0], [9.25, 10.5], Mat::Turf);
+        self.course([x, MID], [1.75, 6.0], [10.5, 11.75], Mat::Leaf);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::terrain::structures::{side_of, taken, Side, GATE};
+    use crate::terrain::{column, land, FIELD_X, HALF, PIECE_M};
+
+    fn drift() -> usize {
+        usize::from(pulsefire_game::catalogue::theme("lantern-drift"))
+    }
+
+    #[test]
+    fn the_roofs_and_their_footings_stay_on_the_bank_within_the_old_mesh_budget() {
+        let theme = drift();
+        assert!(side_of(theme, GATE).is_none());
+        // Quads on approach and in total for the old keep, temple and
+        // viaduct, including the five, seven and zero pines and lamps.
+        for (piece, side, front, all) in [(2, 1.0, 83, 110), (0, -1.0, 107, 143), (BRIDGE, -1.0, 30, 41)] {
+            assert!(matches!(side_of(theme, piece), Some((Side::Paddies, s)) if s == side));
+            for drop in [false, true] {
+                let mut f = Faces {
+                    drop,
+                    ..Faces::default()
+                };
+                f.beside(theme, piece, Side::Paddies, side);
+                let ahead = f.front.len() / 6;
+                let total = ahead + f.back.len() / 6;
+                assert!(ahead <= front && total <= all, "piece {piece}: {ahead}/{total}");
+                let mut grounded = false;
+                for v in f.front.iter().chain(&f.back) {
+                    let [x, y, z] = v.pos;
+                    assert!(x * side > FIELD_X && x.abs() < HALF as f32);
+                    assert!((0.0..PIECE_M as f32).contains(&z) && taken(theme, piece, x, z));
+                    assert!(v.nrm.iter().all(|n| n.abs() < 1.0 + Mat::Glow as u8 as f32));
+                    if y == FLOOR {
+                        let (h, mat) = column(
+                            theme,
+                            &land(theme),
+                            (x + HALF as f32) as i32,
+                            piece as i32 * PIECE_M + z as i32,
+                        );
+                        assert!(h >= 0 && mat != Mat::Flow);
+                        grounded = true;
+                    }
+                }
+                assert!(grounded);
+            }
+        }
+    }
+}
