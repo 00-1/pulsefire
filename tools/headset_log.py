@@ -62,6 +62,8 @@ FORMATS = {
     "sync": "edge->sync p50 {:.1} p99 {:.1}ms",
     "cb": "cb p99 {:.2} max {:.2}ms over {}",
     "fov": " | fov {}",
+    "quality": " | quality {}",
+    "shed": "quality step {step}: the GPU missed frames",
     "clamp": "edge clamp {}",
     "cut": " | scene cut {}",
     "transition": "perf notification {:?}/{:?}: {:?} -> {:?}",
@@ -412,6 +414,7 @@ def checks(log):
     for point, ms, at in h["lead"][-1:]:
         add("A4", "LOOK", f"PULL: a {point}% fire point is {ms} ms ahead of the runtime's (at {at}% or less)")
     never("clamp", "A4", "trigger times outside the sync interval", "LOOK")
+    never("shed", "A5", "the picture was lowered to hold the frame rate (step 1 weather, 2 foveation, 3 and 4 eye size)", "LOOK")
     never("cut", "A5", "the scene overflowed MAX_INSTANCES and lost parts", "FAIL")
     over = sum(r["over"] for r in log.runs)
     if any(r["callbacks"] for r in log.runs):

@@ -1,0 +1,229 @@
+//! Overdrive: hits at x8 fill a charge, A or X spends it for four bars of
+//! double points. The judge and the score decide it (`Part::Overdrive`);
+//! here is the press, what is felt and what is drawn: blocks on each gun
+//! that fill up, the button's letter once they are full, and a gold rim
+//! round the platform that runs out with the time left.
+
+use super::*;
+use crate::platform::PLATFORM_M;
+use pulsefire_core::score::CHARGE_NOTES;
+
+/// Blocks in a full charge, along the outer side of each gun.
+const BLOCKS: u32 = 6;
+const BLOCK_M: f32 = 0.011;
+/// Gold, like the x4 tier: neither hand's colour nor a danger's.
+const GOLD: [f32; 3] = [1.0, 0.78, 0.25];
+/// Glyph pixel of the button's letter, and its height above the gun, metres.
+const LETTER_PX: f32 = 0.005;
+const LETTER_UP: f32 = 0.085;
+
+impl Play {
+    /// A or X went down at the live judge's frame `now`. False when there is
+    /// nothing to spend, or while a resume counts back in.
+    pub fn press_overdrive(&mut self, now: i64) -> bool {
+        let queued = self.pending.iter().any(|e| e.kind == InputKind::Overdrive);
+        if !self.can_overdrive || queued || self.score.failed || !self.score.charged() || now < self.judge.settled() {
+            return false;
+        }
+        let ray = Ray { origin: Vec3::ZERO, dir: Vec3 { x: 0.0, y: 0.0, z: -1.0 } };
+        self.pending.push(Input { frame: now, hand: Hand::Left, kind: InputKind::Overdrive, ray });
+        true
+    }
+
+    /// The charge is being spent at song frame `frame`.
+    pub fn overdriven(&self, frame: i64) -> bool {
+        !self.score.failed && self.score.overdrive.contains(&frame)
+    }
+
+    /// The charge has just filled up (`full`) or been spent.
+    pub(super) fn overdrive_feels(&mut self, full: bool, cues: &mut Vec<Cue>) {
+        let (sfx, gain, high) = if full { (Sfx::Recover, 0.45, 0) } else { (Sfx::Milestone, 0.8, SfxCmd::HIGH_OCTAVE) };
+        cues.push(Cue::Sfx(SfxCmd { sfx, pan: 0.0, gain, variant: self.milestone_key | high }));
+        for hand in 0..2 {
+            cues.push(if full { Cue::Accent { hand, amplitude: 0.5 } } else { Cue::Haptic { hand, amplitude: 0.9, ms: 60 } });
+        }
+    }
+
+    pub(super) fn overdrive_scene(&self, frame: i64, beat: f64, hands: &[HandPose; 2], scene: &mut Scene) {
+        if self.score.failed {
+            return;
+        }
+        let span = &self.score.overdrive;
+        let left = if span.contains(&frame) { (span.end - frame) as f32 / (span.end - span.start) as f32 } else { 0.0 };
+        if left > 0.0 {
+            rim(scene, left);
+        }
+        // Spent blocks go out with the time left.
+        let full = self.score.charged();
+        let lit = if left > 0.0 { (left * BLOCKS as f32).ceil() as u32 } else { self.score.charge * BLOCKS / CHARGE_NOTES };
+        if lit == 0 {
+            return;
+        }
+        // Full, it beats with the song.
+        let level = if full && !self.view.reduce_motion { 1.0 - 0.45 * beat.rem_euclid(1.0) as f32 } else { 0.9 };
+        for (h, hp) in hands.iter().enumerate().filter(|(_, hp)| hp.valid) {
+            let side = if h == 0 { -1.0 } else { 1.0 };
+            let at = |local: [f32; 3]| {
+                let o = math::quat_rotate(hp.rot, local);
+                [hp.pos[0] + o[0], hp.pos[1] + o[1], hp.pos[2] + o[2]]
+            };
+            for k in 0..lit {
+                let z = 0.08 - (k as f32 + 0.5) * BLOCK_M * 1.4;
+                scene.push(MeshId::Cube, at([side * 0.034, 0.02, z]), [BLOCK_M; 3], hp.rot, [GOLD[0], GOLD[1], GOLD[2], level]);
+            }
+            if full && self.can_overdrive {
+                let p = [hp.pos[0], hp.pos[1] + LETTER_UP, hp.pos[2]];
+                text(scene, if h == 0 { "X" } else { "A" }, p, self.face_head(p), LETTER_PX, [GOLD[0], GOLD[1], GOLD[2], level]);
+            }
+        }
+    }
+}
+
+/// A gold edge just outside the platform's own, each side shrinking to its
+/// middle as `left` goes from 1 to 0.
+fn rim(scene: &mut Scene, left: f32) {
+    let (p, w) = (PLATFORM_M + 0.06, 0.05);
+    let len = 2.0 * p * left;
+    for (at, size) in [([0.0, -p], [len, w]), ([0.0, p], [len, w]), ([-p, 0.0], [w, len]), ([p, 0.0], [w, len])] {
+        scene.push(MeshId::Cube, [at[0], -0.02, at[1]], [size[0], 0.05, size[1]], QUAT_ID, [GOLD[0], GOLD[1], GOLD[2], 0.9]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pulsefire_core::judge::OVERDRIVE_BEATS;
+    use pulsefire_core::pace::PaceLine;
+
+    const RATE: u32 = 48_000;
+    const BEAT: i64 = 24_000;
+    const HEAD: [f32; 3] = [0.0, 1.6, 0.0];
+
+    fn chart(n: u32) -> Chart {
+        let mut notes = String::from("pulsefire-chart 1\nsong t\nseed 0x1\ndifficulty normal\nppq 480\ntempo 0 120.0\n");
+        for i in 1..=n {
+            notes += &format!("tap {} {i} any d2\n", 480 * i);
+        }
+        Chart::parse(&notes).unwrap()
+    }
+
+    /// Hits targets `range` on time.
+    fn hit(p: &mut Play, range: std::ops::Range<usize>, cues: &mut Vec<Cue>) {
+        for i in range {
+            let tg = p.judge.targets()[i];
+            let pose = HandPose { pos: HEAD, rot: math::quat_look(a(p.judge.position(&tg, tg.frame) - v(HEAD))), valid: true };
+            let t = tg.frame as f64 / f64::from(RATE);
+            p.shoot(tg.frame, Hand::Right, pose, t, cues);
+            p.update(tg.frame, t, cues);
+        }
+    }
+
+    fn gold(p: &Play, frame: i64) -> usize {
+        let mut s = Scene::default();
+        let hand = HandPose { pos: [0.2, 1.2, -0.3], rot: QUAT_ID, valid: true };
+        p.overdrive_scene(frame, 0.0, &[hand; 2], &mut s);
+        s.len()
+    }
+
+    const FULL: usize = 60 + CHARGE_NOTES as usize;
+
+    #[test]
+    fn a_charge_doubles_four_bars_and_replays_to_the_same_score() {
+        let chart = chart(140);
+        let (mut p, mut cues) = (Play::new(&chart, RATE, HEAD), Vec::new());
+        hit(&mut p, 0..FULL - 1, &mut cues);
+        assert!(!p.press_overdrive(BEAT * FULL as i64), "not full yet");
+        hit(&mut p, FULL - 1..FULL, &mut cues);
+        assert!(p.score.charged());
+        let now = p.judge.targets()[FULL - 1].frame + 1_000;
+        assert!(p.press_overdrive(now) && !p.press_overdrive(now), "one press, one charge");
+        let full = gold(&p, now);
+        p.update(now, 0.0, &mut cues);
+        assert!(p.overdriven(now) && !p.score.charged());
+        assert_eq!(p.score.overdrive.end, BEAT * (FULL as i64 + 1 + OVERDRIVE_BEATS as i64), "ends on a beat");
+        assert!(gold(&p, now) > 0 && full > 0);
+
+        let before = p.score.score;
+        hit(&mut p, FULL..FULL + 1, &mut cues);
+        assert_eq!(p.score.score - before, 450 * 16);
+        assert_eq!(p.score.charge, 0, "nothing fills while it runs");
+        hit(&mut p, FULL + 1..140, &mut cues);
+        let after = 140 - FULL as u32 - OVERDRIVE_BEATS as u32;
+        assert_eq!(p.score.charge, after.min(CHARGE_NOTES));
+        assert!(!p.overdriven(p.score.overdrive.end));
+        p.update(p.judge.last_frame() + 48_000, 99.0, &mut cues);
+
+        let bytes = Replay::encode(&p.replay.header, &p.replay.inputs, &p.replay.poses);
+        let replay = Replay::from_bytes(&bytes).unwrap();
+        assert_eq!(replay, p.replay);
+        let (score, _) = replay.play_back(&chart).unwrap();
+        assert_eq!((score.score, score.overdrives), (p.score.score, 1));
+        assert_eq!(PaceLine::of(&replay, &chart).unwrap().total(), p.score.score);
+        // The copy for older readers keeps the press too.
+        assert_eq!(Replay::from_bytes(&p.replay.to_bytes()).unwrap().inputs, p.replay.inputs);
+
+        // Watched at another frame rate, it is spent at the same place.
+        let mut w = Play::for_watch(&chart, replay.header.clone(), true);
+        let (mut next, mut frame) = (0, 0);
+        while next < replay.inputs.len() || frame < p.judge.last_frame() + 48_000 {
+            frame += 667;
+            w.watch(&replay.inputs, &mut next, frame, frame as f64 / f64::from(RATE), &mut cues);
+        }
+        assert_eq!((w.score.score, w.score.overdrives), (p.score.score, 1));
+    }
+
+    #[test]
+    fn a_press_leaves_the_late_window_of_the_other_hand_open() {
+        let chart = chart(100);
+        let score = |press: bool| {
+            let (mut p, mut cues) = (Play::new(&chart, RATE, HEAD), Vec::new());
+            hit(&mut p, 0..FULL, &mut cues);
+            let tg = p.judge.targets()[FULL];
+            let late = tg.frame + p.judge.windows.good;
+            // The shot is made in time but delivered after the press.
+            if press {
+                assert!(p.press_overdrive(late + 500));
+            }
+            p.update(late + 500, 0.0, &mut cues);
+            let pose = HandPose { pos: HEAD, rot: math::quat_look(a(p.judge.position(&tg, tg.frame) - v(HEAD))), valid: true };
+            p.shoot(late, Hand::Right, pose, 0.0, &mut cues);
+            p.update(late + 1_000, 0.0, &mut cues);
+            (p.score.good, p.score.miss)
+        };
+        assert_eq!(score(true), score(false));
+        assert_eq!(score(true), (1, 0));
+    }
+
+    #[test]
+    fn a_full_charge_survives_a_miss_and_a_part_one_does_not() {
+        let chart = chart(140);
+        for (hits, kept) in [(FULL - 4, 0), (FULL, CHARGE_NOTES)] {
+            let (mut p, mut cues) = (Play::new(&chart, RATE, HEAD), Vec::new());
+            hit(&mut p, 0..hits, &mut cues);
+            assert!(p.score.charge > 0);
+            p.update(p.judge.targets()[hits].frame + 24_000 - 1_000, 0.0, &mut cues);
+            assert_eq!((p.score.miss, p.score.multiplier(), p.score.charge), (1, 1, kept));
+        }
+    }
+
+    #[test]
+    fn it_is_told_once_when_full_and_once_when_spent() {
+        let (mut p, mut cues) = (Play::new(&chart(140), RATE, HEAD), Vec::new());
+        hit(&mut p, 0..FULL, &mut cues);
+        let count = |cues: &[Cue], sfx| cues.iter().filter(|c| matches!(c, Cue::Sfx(s) if s.sfx == sfx)).count();
+        assert_eq!(count(&cues, Sfx::Recover), 1);
+        cues.clear();
+        let now = p.judge.targets()[FULL - 1].frame + 1_000;
+        p.press_overdrive(now);
+        p.update(now, 0.0, &mut cues);
+        assert_eq!((cues.len(), count(&cues, Sfx::Milestone)), (3, 1));
+        // A watcher is never asked to press.
+        let letters = |can| {
+            let mut q = Play::new(&chart(140), RATE, HEAD);
+            hit(&mut q, 0..FULL, &mut Vec::new());
+            q.can_overdrive = can;
+            gold(&q, 0)
+        };
+        assert!(letters(false) > 0 && letters(true) > letters(false));
+    }
+}

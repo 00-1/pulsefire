@@ -1416,6 +1416,10 @@ impl App {
                 if let Some(w) = &mut r.watch {
                     r.play.watch(&w.inputs, &mut w.next, now, input.t, &mut self.cues);
                 } else {
+                    // At the judge's frame, after every shot up to it.
+                    if r.end_t.is_none() && input.confirm.is_some_and(|ns| ns > armed) {
+                        r.play.press_overdrive(now);
+                    }
                     polls.judge(&mut r.play, &r.gap, anc, pass::Pass::Current(r.section.as_ref()), &mut self.cues);
                     r.gap.polls.clear();
                     r.gap.shots.clear();
@@ -1682,7 +1686,10 @@ impl App {
 
         let (bed, level) = self.soundscape();
         // The multiplier builds the music up; menus and loops hear it plain.
-        host.heat(self.run.as_ref().map_or(0, |r| pulsefire_audio::heat::for_multiplier(r.play.score.multiplier())));
+        // Overdrive adds its own layer for as long as it lasts.
+        host.heat(self.run.as_ref().map_or(0, |r| {
+            if r.play.overdriven(r.last_frame) { pulsefire_audio::heat::OVERDRIVE } else { pulsefire_audio::heat::for_multiplier(r.play.score.multiplier()) }
+        }));
         host.ambience(bed, level * settings.get(Key::WorldVolume) as f32 / 100.0);
 
         // Feedback, scaled by settings.
@@ -2298,6 +2305,8 @@ impl App {
                 if let Some(c) = carry {
                     play.score = c.score;
                     play.score.difficulty = difficulty;
+                    // Its frames belong to the drop that is over.
+                    play.score.overdrive = 0..0;
                     hand_loss = c.hand_loss;
                 }
                 if let (Some((drop, l)), Some(run)) = (&endless, self.fe.endless_run()) {

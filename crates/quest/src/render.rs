@@ -171,6 +171,8 @@ pub struct Renderer {
     pub dropped: u32,
     /// Draw the sky and glow passes (off: GPU cost comparison on Quest).
     pub soft: bool,
+    /// Percent of the targets' sides to draw (`quality::eye_rect`).
+    pub percent: u32,
 }
 
 impl Renderer {
@@ -270,6 +272,7 @@ impl Renderer {
             last_culled: 0,
             dropped: 0,
             soft: true,
+            percent: 100,
         };
         r.render_pass = make_render_pass(device, color_format, depth_format, fdm)?;
         r.layout = device
@@ -526,22 +529,23 @@ impl Renderer {
             vk::ClearValue { depth_stencil: vk::ClearDepthStencilValue { depth: 0.0, stencil: 0 } },
             vk::ClearValue { color: vk::ClearColorValue { float32: clear } },
         ];
+        let [x, y, width, height] = crate::quality::eye_rect(targets.extent.width, targets.extent.height, self.percent);
+        let area = vk::Rect2D { offset: vk::Offset2D { x: x as i32, y: y as i32 }, extent: vk::Extent2D { width, height } };
         d.cmd_begin_render_pass(
             cmd,
             &vk::RenderPassBeginInfo::default()
                 .render_pass(self.render_pass)
                 .framebuffer(targets.per_image[image].fb)
-                .render_area(vk::Rect2D { offset: vk::Offset2D::default(), extent: targets.extent })
+                .render_area(area)
                 .clear_values(&clears),
             vk::SubpassContents::INLINE,
         );
-        let e = targets.extent;
         d.cmd_set_viewport(
             cmd,
             0,
-            &[vk::Viewport { x: 0.0, y: 0.0, width: e.width as f32, height: e.height as f32, min_depth: 0.0, max_depth: 1.0 }],
+            &[vk::Viewport { x: x as f32, y: y as f32, width: width as f32, height: height as f32, min_depth: 0.0, max_depth: 1.0 }],
         );
-        d.cmd_set_scissor(cmd, 0, &[vk::Rect2D { offset: vk::Offset2D::default(), extent: e }]);
+        d.cmd_set_scissor(cmd, 0, &[area]);
         let pc: &[u8] = std::slice::from_raw_parts(view_proj.as_ptr() as *const u8, 128);
         d.cmd_push_constants(cmd, self.layout, vk::ShaderStageFlags::VERTEX, 0, pc);
         d.cmd_bind_vertex_buffers(cmd, 0, &[self.vertices.buf, buf.buf, buf.buf], &[0, 0, RAMP_OFFSET]);

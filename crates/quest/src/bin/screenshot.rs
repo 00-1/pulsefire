@@ -539,6 +539,7 @@ unsafe fn run(out: &Path) {
         ("obstacle", obstacle_gallery),
         ("show", show_gallery),
         ("debris", debris_gallery),
+        ("overdrive", overdrive_gallery),
         ("gameplay", gameplay),
         ("peaks", expert_peaks),
         ("stereo", stereo_probe),
@@ -872,7 +873,12 @@ fn peak_keeps_first_maximum_even_after_scene_reuse() {
 /// Skipping the faces turned away must not be seen: no hole where a mesh
 /// winds the wrong way, or where a block lacks the side that hid its inside.
 /// Edge pixels may differ, where both sides of a thin block share a sample.
-fn culling_shows_nothing(cam: &mut Camera, scene: &Scene, name: &str) {
+/// Rings stay out of it: their two faces lie in one plane, so without culling
+/// the face turned away, lit from behind, is drawn over the other. They have
+/// a face either way, so culling cannot leave a hole in one.
+fn culling_shows_nothing(cam: &mut Camera, scene: &mut Scene, name: &str) {
+    const RING: usize = pulsefire::mesh::MeshId::Ring as usize;
+    let rings = std::mem::take(&mut scene.lists[RING]);
     let mut all = Vec::new();
     // Pixels are read back only for a picture; nobody needs to keep these.
     let path = std::env::temp_dir().join("culling.png");
@@ -886,6 +892,7 @@ fn culling_shows_nothing(cam: &mut Camera, scene: &Scene, name: &str) {
         differ = all.chunks_exact(4).zip(pixels.chunks_exact(4)).filter(|(a, b)| (0..3).any(|k| a[k].abs_diff(b[k]) > 12)).count();
     });
     println!("{name} culled: {differ} of {} pixels differ, invocations {before:?} to {after:?}", all.len() / 4);
+    scene.lists[RING] = rings;
     assert!(differ * 2_000 < all.len() / 4, "{name}: culling changes {differ} pixels");
 }
 
@@ -907,7 +914,7 @@ fn arena_gallery(cam: &mut Camera, out: &Path) {
         play.build_scene_with(frame, t, beat, Some(&pulses), true, &hands, &mut scene);
         let n = cam.capture(&scene, &out.join(format!("arena-{}.png", spec.id)));
         println!("arena {}: instances {n}", spec.id);
-        culling_shows_nothing(cam, &scene, spec.id);
+        culling_shows_nothing(cam, &mut scene, spec.id);
         if spec.id == "tin-carousel" {
             dither::compare(cam, &scene, out, "arena-tin-carousel");
         }
@@ -1300,6 +1307,31 @@ fn show_gallery(cam: &mut Camera, out: &Path) {
         play.build_scene_with(end, secs, beat, Some(&pulses), true, &hands, &mut scene);
         let n = cam.capture(&scene, &out.join(format!("show-{name}.png")));
         println!("show {name}: instances {n}");
+    }
+}
+
+/// A full Overdrive charge, then the same moment with it spent, as
+/// `overdrive-<what>.png`. On Glasswork, the palest land behind the guns.
+fn overdrive_gallery(cam: &mut Camera, out: &Path) {
+    let song = Song::generate(find("glasswork").expect("glasswork"));
+    let pulses = pulsefire::game::PulseTrack::from_song(&song);
+    let chart = song.chart(Difficulty::Hard);
+    let mut play = Play::new(&chart, RATE, HEAD);
+    play.view = pulsefire::app::view_of(&Profile::default(), "glasswork");
+    let mut frame = render_frame(&mut play, 40);
+    // These shots let go of the holds: give the streak and charge directly.
+    play.score.streak = 100;
+    play.score.charge = pulsefire_core::score::CHARGE_NOTES;
+    for name in ["full", "on"] {
+        if name == "on" {
+            frame += i64::from(RATE) / 10;
+            assert!(play.press_overdrive(frame));
+        }
+        let t = frame as f64 / f64::from(RATE);
+        play.update(frame, t, &mut Vec::new());
+        let mut scene = Scene::default();
+        play.build_scene_with(frame, t, chart.tempo.beat_at_seconds(t), Some(&pulses), true, &hands_for(&play, frame), &mut scene);
+        cam.capture(&scene, &out.join(format!("overdrive-{name}.png")));
     }
 }
 

@@ -1,8 +1,8 @@
 //! Small things on the ground, so a biome's floor is not one flat colour:
 //! tufts, stones, low mounds, and the clutter of the place (bales and crates
 //! at the fair, bollards, kerb stones, manholes, drains, cones,
-//! bins and hydrants in the streets, driftwood by the
-//! sea, aerials in the snow, toadstools and logs in the wood, vents and pipes
+//! bins and hydrants in the streets, gorse, flints, fence lengths, creels and
+//! driftwood on the downs by the sea, aerials in the snow, toadstools and logs in the wood, vents and pipes
 //! on the engine's plates, dry scrub, cable drums and lightning rods on the
 //! mesas, rice shoots and stone lanterns in the paddies, daisies in the
 //! meadow, cinders and basalt stubs by the lava, glass clusters, chips and
@@ -94,6 +94,14 @@ enum Bit {
     Bin,
     /// A hydrant: a foot, a barrel with two nozzles and a cap.
     Hydrant,
+    /// A gorse bush in two steps, a few with pale flecks of flower on top.
+    Gorse,
+    /// Two or three dark flint nodules turned up in the chalk.
+    Flint,
+    /// A length of post-and-rail fence across the way, a post at each end.
+    Fence,
+    /// A lobster creel set down on the grass, two hoops over its base.
+    Creel,
 }
 
 /// What lies around in a biome, by weight, and the share of level columns that
@@ -107,7 +115,8 @@ fn kit(theme: usize) -> (&'static [(Bit, f32)], f32) {
         // Unlit but for the old bollards: no more light in a drop before C17.
         11 => (&[(Kerb, 3.0), (Manhole, 1.5), (Cone, 1.5), (Drain, 1.2), (Bollard, 1.2), (Bin, 1.2), (Hydrant, 0.8), (Crate, 1.0), (Stone, 0.6)], STREET_SHARE),
         // Second Wind: downs above the inlet.
-        10 => (&[(Tuft, 5.0), (Stone, 2.0), (Mound, 2.0), (Drift, 1.0)], 0.06),
+        // Dark things on the pale chalk; nothing lit, as before C17.
+        10 => (&[(Tuft, 3.0), (Gorse, 2.0), (Flint, 2.0), (Stone, 1.5), (Mound, 1.5), (Fence, 1.0), (Drift, 1.0), (Creel, 0.8)], DOWNS_SHARE),
         // Salt Radio: snow over the frozen river, the station's aerials.
         9 => (&[(Bank, 4.0), (Shard, 2.0), (Stone, 1.5), (Aerial, 1.0)], 0.04),
         // Moth Parade: the floor of a wood at night.
@@ -139,6 +148,10 @@ const SEA_SHARE: f32 = 0.035;
 /// Share of Night Courier's level columns that get something. Its streets
 /// were the sparsest ground of all (23k vertices in view), so they take more.
 const STREET_SHARE: f32 = 0.13;
+
+/// Share of Second Wind's level columns that get something: the downs had
+/// tufts and stones only and room in the budget (37k vertices in view).
+const DOWNS_SHARE: f32 = 0.09;
 
 /// Night Courier's cars run in these lanes (`terrain::movers`): nothing there.
 fn in_lane(theme: usize, x: f32) -> bool {
@@ -248,6 +261,10 @@ fn put(f: &mut Faces, theme: usize, piece: usize, n: usize, bit: Bit, [x, y, z]:
         Bit::Cone => [0.42, 0.3],
         Bit::Bin => [0.3, 0.3],
         Bit::Hydrant => [0.2, 0.2],
+        Bit::Gorse => [0.3, 0.27],
+        Bit::Flint => [0.3, 0.25],
+        Bit::Fence => [0.45, 0.06],
+        Bit::Creel => [0.3, 0.22],
         _ => [0.45, 0.45],
     };
     let (x, z) = (x + jig(1, size[0]), z + jig(2, size[1]));
@@ -473,6 +490,40 @@ fn put(f: &mut Faces, theme: usize, piece: usize, n: usize, bit: Bit, [x, y, z]:
             f.block([x, y + 0.36, z], [0.38, 0.08, 0.08], Mat::Pale);
             f.block([x, y + 0.56, z], [0.26, 0.08, 0.26], Mat::Rock);
             f.block([x, y + 0.64, z], [0.1, 0.08, 0.1], Mat::Rock);
+        }
+        Bit::Gorse => {
+            let w = 0.44 + 0.14 * r(3);
+            f.block([x, y + 0.17, z], [w, 0.34, w * 0.9], Mat::Leaf);
+            f.block([x + 0.04, y + 0.42, z - 0.03], [w * 0.6, 0.16, w * 0.55], Mat::Leaf);
+            if r(4) < 0.3 {
+                f.block([x + 0.04, y + 0.52, z - 0.03], [w * 0.3, 0.04, w * 0.3], Mat::Pale);
+            }
+        }
+        Bit::Flint => {
+            for (k, (dx, dz)) in [(-0.14f32, 0.06f32), (0.12, -0.1), (0.18, 0.16)].into_iter().enumerate() {
+                if k == 2 && r(3) < 0.5 {
+                    break;
+                }
+                let s = 0.14 + 0.08 * r(4 + k as i32);
+                f.block([x + dx, y + s * 0.35, z + dz], [s, s * 0.7, s * 0.8], Mat::Dark);
+            }
+        }
+        Bit::Fence => {
+            for s in [-1.0f32, 1.0] {
+                f.block([x + 0.4 * s, y + 0.36, z], [0.1, 0.72, 0.1], Mat::Dark);
+            }
+            f.block([x, y + 0.58, z], [0.9, 0.07, 0.05], Mat::Dark);
+            // Some have lost their lower rail.
+            if r(3) < 0.6 {
+                f.block([x, y + 0.3, z], [0.9, 0.07, 0.05], Mat::Dark);
+            }
+        }
+        Bit::Creel => {
+            f.block([x, y + 0.06, z], [0.56, 0.12, 0.4], Mat::Dark);
+            for s in [-1.0f32, 1.0] {
+                f.block([x + 0.17 * s, y + 0.24, z], [0.05, 0.24, 0.4], Mat::Rock);
+            }
+            f.block([x, y + 0.37, z], [0.4, 0.04, 0.05], Mat::Rock);
         }
         Bit::Mound => unreachable!(),
     }

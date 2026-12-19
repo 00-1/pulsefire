@@ -186,6 +186,8 @@ fn seated_left_only_endless_rotates_drops_until_one_miss_ends_it() {
     let mut d = Driver::new(p);
     d.seat_player(true);
     d.host.saved_profile = Some(String::new());
+    // The scores below are the charts', without Overdrive.
+    d.spends = false;
     d.idle(10);
     d.press(Act::Tour);
     d.press(Act::PrevTour);

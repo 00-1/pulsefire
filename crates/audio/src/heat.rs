@@ -1,5 +1,6 @@
 //! Layers the multiplier adds to a song (GAME_DESIGN §8): x2 fuller drums,
-//! x4 an arpeggio, x8 the tune doubled an octave down under a high pad.
+//! x4 an arpeggio, x8 the tune doubled an octave down under a high pad, and
+//! Overdrive a galloping pulse on the chord.
 //!
 //! They are extra events beside the song's own schedule, so charts and the
 //! plain mix never depend on them. The mixer starts an event only while the
@@ -12,11 +13,13 @@ use crate::synth::{midi_to_hz, Instr, Patch};
 use std::collections::BTreeSet;
 
 /// Layers there are; heat runs from 0 (plain song) to this.
-pub const LAYERS: usize = 3;
+pub const LAYERS: usize = 4;
+/// The heat of Overdrive: every layer.
+pub const OVERDRIVE: u8 = LAYERS as u8;
 
 /// The heat of a multiplier of 1, 2, 4 or 8.
 pub fn for_multiplier(multiplier: u32) -> u8 {
-    multiplier.max(1).ilog2().min(LAYERS as u32) as u8
+    multiplier.max(1).ilog2().min(3) as u8
 }
 
 /// Quietest velocity a tune note has; arps on the same voice are below it.
@@ -63,6 +66,13 @@ fn notes(song: &Song) -> Vec<LayerNote> {
             // The off-beats lead: hits and drums own the beats.
             let vel = if i % 2 == 0 { 0.75 * arp_vel } else { arp_vel };
             push(2, t0 + i * BEAT / 2, arp, n, vel, BEAT / 4, if i % 2 == 0 { 0.5 } else { -0.5 });
+        }
+        // Overdrive: two short and a long on every beat, root and fifth.
+        let triple = spec.feel == crate::song::Feel::Triple;
+        for (i, st) in (0..BAR / S16).filter(|&st| spec.feel.has_step(st) && (triple || st % 4 != 1)).enumerate() {
+            // The root, with the fifth on every third note.
+            let n = c[if i % 3 == 2 { 2 } else { 0 }] + up;
+            push(4, t0 + st * S16, Instr::Pulse, n, 0.42, S16, 0.25);
         }
         for (i, n) in c.into_iter().enumerate() {
             push(3, t0, Instr::Pad, n + up.min(24) + 12, 0.45, BAR, [-0.6, 0.0, 0.6][i]);

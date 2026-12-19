@@ -41,6 +41,7 @@ pub mod perf;
 pub mod platform;
 pub mod progress_tone;
 pub mod pulse;
+pub mod quality;
 pub mod reward_preview;
 pub mod runlog;
 pub mod scenery;

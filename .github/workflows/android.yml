@@ -168,7 +168,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
-        with: { targets: aarch64-linux-android }
+        with: { targets: aarch64-linux-android, components: clippy }
       - uses: Swatinem/rust-cache@v2
         with: { workspaces: crates/quest }
       - uses: taiki-e/install-action@v2
@@ -250,3 +250,8 @@ jobs:
             manifest.txt
             symbols/libpulsefire.so
           retention-days: 30
+      # The code only Android compiles (AAudio, JNI, the activity). After the
+      # upload: a lint does not cost the APK.
+      - name: Clippy (Android target)
+        working-directory: crates/quest
+        run: cargo ndk -t arm64-v8a --platform 32 clippy --release --features fault-injection --lib -- -D warnings -A clippy::style -A clippy::complexity

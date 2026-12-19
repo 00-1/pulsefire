@@ -151,6 +151,8 @@ Why these defaults:
 * **Bullseye:** a shot that passes within 40% of the hit radius from the target's centre pays half the hit's points again (450/300/150). Heads and complete Twins only, and a Twin needs both halves. Accuracy, grade, combo and health ignore it. Aim assist gives it up. Replays from before rules 33 score without it.
 * **Combo** grows with every such hit or held tick. Only heads and complete Twins advance the multiplier. After 10, 30 and 60 of these, the next hit pays ×2, ×4 and ×8 respectively.
 * **Reset** on a miss (including a pip), broken hold, mine hit or obstacle collision. Combo returns to zero and the multiplier to ×1. Dropped ticks after a break or missed head do not reset it again.
+* **Overdrive:** 32 heads or complete Twins hit at ×8 fill a charge. A reset empties a part-filled one, but a full one waits until it is spent. **A or X** spends it: targets pay double (×16) from the press to the end of that beat and for four bars more. Nothing fills meanwhile. It works in every mode but the lessons, with either hand, so it needs no second controller. Accuracy, grade, combo and health ignore it. The press is recorded at the judge's frame (`InputKind::Overdrive`, replay v10, rules 36), so replays, WATCH and best pace score it exactly. It settles no earlier than any other frame would, so a shot still on its way from the other hand counts.
+  * **Seen and felt** (`quest/src/game/overdrive.rs`): gold blocks fill along each gun. When full, they beat with the song, a fifth rises, and the button's letter (X left, A right) floats over each gun. Spent, a gold edge round the platform and the blocks run out with the time left, and the HUD shows ×16. Reduce Motion keeps the gold steady.
 * **Accuracy** averages heads, Twins (once), pips, splitter shards, extra armour hits, scheduled ticks and mines hit. Perfect or held earns 100%, Great 70%, Good 35%, everything else in that list zero. Ignore strays, avoided mines and all obstacle outcomes.
 * **Full Combo** requires a clear without a reset. **Perfect Run** also requires at least one Perfect and no Great or Good. A collision can leave accuracy at 100% and still cost S+. On results the wall icon shows collisions, or a gold check if you dodged them all.
 
@@ -322,6 +324,8 @@ The chart hash (SHA-256 of the normalised text) is stored with scores and replay
 | Pad | 4 detuned saws, slow attack, gentle chorus, low-passed (as built: 5 saws within 10 cents, spread left to right, through a two-pole filter that breathes slowly) |
 | Pluck/arp | Karplus-Strong string |
 | FX | Noise riser, reverse swell, sub drop on section changes |
+
+**Master** (`soft_clip`, `audio/src/mixer.rs`): straight up to 0.8 of full scale, then bending so that peaks stay under 1. At normal levels music and hits pass untouched and do not push each other down; a song alone goes over it for well under 0.06% of its samples. It adds no delay. The sim also checks that hits, the shot click and the dodge cues stay audible at every eighth of every drop at x8 (`sim/src/audible.rs`).
 
 **Budget**: 24 song voices plus 8 SFX voices, with a master limiter and a stereo delay send. Everything is rendered at the stream's actual rate.
 
@@ -713,7 +717,7 @@ The three danger rows (`quest/src/danger.rs`) only apply to runs that can fail: 
 
 * Layers are extra events beside the song's schedule. Charts, judging, loudness trims and the song underneath are the same at any multiplier, and menus play the plain song.
 * Each layer sits 6 to 19 LU under the plain song and all three add at most 2.5 LU. Where hits and obstacle warnings stand out (150 Hz to 2 kHz) the music rises by at most 1.5 dB. The sim report measures all of it and fails outside. They only use voices the song leaves free.
-* Every song's first drop climbing from x1 to x8 and losing it is in the `multiplier-layers` artifact of the CI workflow.
+* Every song's first drop climbing from x2 to x8 and Overdrive, then losing it all, is in the `multiplier-layers` artifact of the CI workflow.
 
 **Perfects ring on the beat** (`audio/src/body.rs`, `quest/src/game/hit_body.rs`). A sound started when a shot is judged reaches the ear late by the frame, the audio buffer and the headset's own delay.
 
@@ -786,6 +790,23 @@ The three danger rows (`quest/src/danger.rs`) only apply to runs that can fail: 
 * thermal or performance level if available.
 
 Everything is also logged once per second to logcat as one line.
+
+### Holding the frame rate
+
+When the GPU cannot keep up in a song, the picture gives way instead of the frames ([`quality.rs`](../crates/quest/src/quality.rs)). Two seconds out of three with at least three missed frames and a GPU filling 85% of the frame lower the picture by one step:
+
+| Step | What goes |
+| --- | --- |
+| 1 | The sky's weather fades out |
+| 2 | Stronger foveation |
+| 3 | Eye resolution 90% a side |
+| 4 | Eye resolution 80% a side (64% of the pixels) |
+
+* Missed frames without a full GPU change nothing, because a smaller picture would not help.
+* Menus always draw at full size, for their text.
+* A step comes back where the next song starts, if the last one was clean, never inside a song. If it was needed after all it stays away for the session, or until the display runs slower.
+* Judging, scores and replays are not touched.
+* `debug.pulsefire.quality` from `0` to `4` holds a step (`0` never lowers the picture, for measuring).
 
 ### REPLAY
 

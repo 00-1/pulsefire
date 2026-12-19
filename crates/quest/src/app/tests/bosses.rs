@@ -89,6 +89,8 @@ fn pause_and_resume(d: &mut Driver) {
 #[test]
 fn every_third_endless_drop_has_a_fight_on_its_own_last_eight_bars() {
     let mut d = Driver::new(Profile::default());
+    // The score below is the chart's, without Overdrive.
+    d.spends = false;
     d.press(Act::Tour);
     d.press(Act::PrevTour);
     d.press(Act::Diff(Difficulty::Easy));

@@ -13,6 +13,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 mod ambience;
+mod audible;
 mod fingerprint;
 mod mix;
 mod speaker;
@@ -84,6 +85,13 @@ fn main() {
         let failures = mix::append_layers(&mut report);
         let cost = if only_song().is_none() { mixer_cost() } else { String::new() };
         println!("{report}\n{cost}\n{}", failures.join("\n"));
+        return;
+    }
+    // Only how well the cues are heard at x8.
+    if std::env::args().nth(1).as_deref() == Some("audible") {
+        let mut report = String::new();
+        let failures = audible::append(&mut report);
+        println!("{report}\n{}", failures.join("\n"));
         return;
     }
     // Only loudness and balance, for setting the trims.
@@ -210,6 +218,7 @@ fn main() {
     qa::append(&mut report);
     let mut level_failures = mix::append(&mut report);
     level_failures.extend(mix::append_layers(&mut report));
+    level_failures.extend(audible::append(&mut report));
     speaker::append(&mut report);
     ambience::append(&mut report, &out);
     std::fs::write(out.join("report.md"), &report).expect("report");

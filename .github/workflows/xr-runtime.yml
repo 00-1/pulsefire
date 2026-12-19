@@ -50,11 +50,6 @@ jobs:
       - name: Build
         id: host
         run: cargo build --manifest-path crates/quest/Cargo.toml --features xr-desktop --bin xr_desktop
-      # The XR host, the renderer and the audio output: left out of the plain
-      # host build, so `Android APK` does not lint them.
-      - name: Clippy
-        if: matrix.input == '90hz'
-        run: cargo clippy --manifest-path crates/quest/Cargo.toml --features xr-desktop --lib --bins -- -D warnings -A clippy::style -A clippy::complexity
       - name: Monado version
         if: endsWith(matrix.input, '90hz')
         id: monado
@@ -107,3 +102,9 @@ jobs:
             xr-desktop-poll4/*.log
             xr-desktop-poll4/openxr-validation.txt
           retention-days: 14
+      # The XR host, the renderer and the audio output: left out of the plain
+      # host build, so `Android APK` does not lint them. Last, so that a lint
+      # never hides how the sessions went.
+      - name: Clippy
+        if: "!cancelled() && matrix.input == '90hz' && steps.host.outcome == 'success'"
+        run: cargo clippy --manifest-path crates/quest/Cargo.toml --features xr-desktop --lib --bins -- -D warnings -A clippy::style -A clippy::complexity
