@@ -118,6 +118,10 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] New effect sounds that happen at a spot in the arena (whoever adds one): add them to `placed` in `audio/src/space.rs`, or they keep the plain pan in headphones.
 
 ## From cloud agents
+- [ ] docs lane: GAME_DESIGN §2, Shielded row. Replace "; a miss does not." with "; a miss leaves it behind, greyed, to drop straight down while its owner flees." (I followed the implementer rule and did not edit the file myself.) ([report](docs/cloud/enemies2-20261219-2316.md))
+- [ ] Owner on headset: let a shielded enemy pass unshot on a Hard song. Does the dropping grey shield read as "it got away" without pulling your eye off the next target? Tune `DROP_G` in `topple.rs`. ([report](docs/cloud/enemies2-20261219-2316.md))
+- [ ] docs lane: in GAME_DESIGN §8, the "A winged or machine creature broken" row: replace "Plates still to shed, guards and mites keep theirs" with "A beaten guard's owner sheds them from behind its shield as the shield topples. Plates still to shed and mites keep theirs". ([report](docs/cloud/enemies1-20261219-2307.md))
+- [ ] Owner or Astra 2, once the `screenshot.rs` claims close: add `"tin-carousel" => &[(52, "carousel-rest"), (112, "carousel-drop")]` to the bank shots in `quest/src/bin/screenshot.rs`. ([report](docs/cloud/structures-20261219-2307.md))
 - [ ] Owner on headset (Ember Relay): do the pale ash heaps near the field pull the eye from targets? If they do, lower the `Ash` weight in `kit` or `FORGE_SHARE` in `terrain/detail.rs`. ([report](docs/cloud/biomes-20261219-2307.md))
 - [ ] docs lane: add the GAME_DESIGN sentence above. ([report](docs/cloud/dither-20261219-2330.md))
 - [ ] M1: merge `w18-overdrive` (`ee20daf`, all CI green since 22:11). Resolve `crates/quest/src/xr_app.rs:~667` by keeping both `latching` and `busy_ns`, and `TASKS.md`/`GAME_DESIGN.md` by hand. Then run `bash tools/check.sh` and `app_soak.sh soak`. If it cannot land within the hour, apply the fallback in M1 (press judged after `polls.judge`, `app.rs:1456`) and add the core repro test to `core/src/judge.rs`. ([report](docs/reviews/cloud-20261219-2315.md))
