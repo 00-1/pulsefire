@@ -2140,28 +2140,6 @@ impl Heat {
     }
 }
 
-/// Half the side of the platform, metres.
-const PLATFORM_M: f32 = 1.8;
-
-/// What the player stands on: a stone slab that stays still while the world
-/// passes, with a lit rim (a fixed thing in view makes a ride easier on the
-/// stomach).
-fn platform(scene: &mut Scene, c: [f32; 3], level: f32, pulse: f32) {
-    let g = level.min(1.0) * (0.30 + 0.45 * pulse);
-    let p = PLATFORM_M;
-    for (at, size) in [([0.0, -p], [2.0 * p, 0.07]), ([0.0, p], [2.0 * p, 0.07]), ([-p, 0.0], [0.07, 2.0 * p]), ([p, 0.0], [0.07, 2.0 * p])] {
-        scene.push(MeshId::Cube, [at[0], -0.035, at[1]], [size[0], 0.07, size[1]], QUAT_ID, [c[0], c[1], c[2], g]);
-    }
-    // Nine blocks of the arena's stone, thicker in the middle.
-    for k in 0..9u32 {
-        let (x, z) = ((k % 3) as f32 - 1.0, (k / 3) as f32 - 1.0);
-        let side = 2.0 * p / 3.0;
-        let deep = if k == 4 { 1.1 } else { 0.35 + 0.35 * hash01(k * 7 + 1) };
-        let grey = 0.10 + 0.05 * hash01(k * 13 + 5);
-        scene.push(MeshId::Cube, [x * side, -0.04 - deep / 2.0, z * side], [side - 0.02, deep, side - 0.02], QUAT_ID, [grey * 0.7 + 0.12 * c[0], grey * 0.7 + 0.12 * c[1], grey * 0.8 + 0.12 * c[2], 0.0]);
-    }
-}
-
 /// `heat` 0..=1 lights the show's beams (the multiplier in play). Without a
 /// `track` the light is steady and the land the plain one.
 fn arena(scene: &mut Scene, view: &View, beat: f64, music: ArenaPulse, hit: f32, fade: f32, track: Option<&ShowTrack>, heat: f32) {
@@ -2175,7 +2153,7 @@ fn arena(scene: &mut Scene, view: &View, beat: f64, music: ArenaPulse, hit: f32,
     };
     let base = view.arena;
     let c = tint(base);
-    platform(scene, c, show.level, pulse);
+    crate::platform::draw(scene, c, show.level, pulse);
     // Beat sun: concentric rings on the horizon that flare on every beat.
     let sun = tint(view.sun);
     for (k, rad) in [11.0f32, 8.5, 6.0].into_iter().enumerate() {
