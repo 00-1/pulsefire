@@ -93,6 +93,13 @@ fn main() {
     g.fe.set_guided(true);
     g.click(Act::Posture(false));
     g.click(Act::CalSkip);
+    // Past the guide, before a first song: the short title and song select.
+    let mut n = Shots { fe: FrontEnd::new(Profile { tutorial_done: true, calibrated: true, ..Profile::default() }, catalogue::songs()), t: 0.0, cmds: Vec::new(), out: out.clone() };
+    n.fe.set_calibration_enabled(true, 48_000);
+    n.fe.set_guided(true);
+    n.shot("00-title-ready", Some(Act::Play));
+    n.click(Act::Play);
+    n.shot("00-select-new", Some(Act::Start));
     // A mid-progress profile: a few stars, some records.
     let mut profile = Profile::default();
     let rec = |d, score, acc_bp, grade, fc, stars| Record {
