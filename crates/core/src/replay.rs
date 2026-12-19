@@ -305,9 +305,7 @@ impl<'a> Reader<'a> {
 }
 
 fn put_vec3(out: &mut Vec<u8>, v: Vec3) {
-    for c in [v.x, v.y, v.z] {
-        out.extend_from_slice(&c.to_le_bytes());
-    }
+    out.extend_from_slice([v.x, v.y, v.z].map(f32::to_le_bytes).as_flattened());
 }
 
 impl Replay {
@@ -402,8 +400,7 @@ impl Replay {
         out.extend_from_slice(&(inputs.len() as u32).to_le_bytes());
         for e in inputs {
             out.extend_from_slice(&e.frame.to_le_bytes());
-            out.push(e.hand as u8);
-            out.push(e.kind as u8);
+            out.extend_from_slice(&[e.hand as u8, e.kind as u8]);
             put_vec3(&mut out, e.ray.origin);
             put_vec3(&mut out, e.ray.dir);
         }
@@ -411,11 +408,9 @@ impl Replay {
         for s in poses {
             out.extend_from_slice(&s.frame.to_le_bytes());
             for h in s.slots() {
-                let (p, r) = h.map(HandSample::encode).unwrap_or(([0; 3], [0, 0, 0, 32767]));
+                let ([x, y, z], [i, j, k, w]) = h.map(HandSample::encode).unwrap_or(([0; 3], [0, 0, 0, 32767]));
                 out.push(h.is_some() as u8);
-                for c in p.iter().chain(r.iter()) {
-                    out.extend_from_slice(&c.to_le_bytes());
-                }
+                out.extend_from_slice([x, y, z, i, j, k, w].map(i16::to_le_bytes).as_flattened());
             }
         }
         out
