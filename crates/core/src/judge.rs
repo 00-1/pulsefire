@@ -113,7 +113,9 @@ pub const PIP_RADIUS_SCALE_EASY: f32 = 0.9;
 ///   Recorded song frames still judge as in rules 26.
 /// * 28: generated splitter exits follow the next shot. Recorded rays
 ///   still judge as in rules 27 on charts with matching hashes.
-pub const RULES: u16 = 28;
+/// * 29: hold shots across presentation jumps straddling the clock cutoff.
+///   Recorded song frames still judge as in rules 28.
+pub const RULES: u16 = 29;
 pub(crate) const DODGE_SYNC_RULES: u16 = 18;
 /// Newest rules a v1-v4 replay (no rules field) can have been recorded
 /// under: those formats predate rules 3.

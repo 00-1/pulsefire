@@ -122,6 +122,7 @@ pub struct ClockFilter {
     last_ns: i64,
     outliers: u32,
     last_outlier_frame: i64,
+    last_outlier_ns: i64,
     /// First residual in the current sequence of outliers.
     step_ns: i64,
     // Residuals relative to the first, so even a large jump cancels exactly.
@@ -147,6 +148,7 @@ pub struct ClockFilter {
 
 /// Samples a run needs once one of them is within 2 ms.
 const NEAR_RUN: u8 = 10;
+const CLUSTER_NS: i64 = 300_000;
 
 #[derive(Clone, Copy, Debug, Default)]
 struct StepRun {
@@ -172,7 +174,7 @@ impl StepRun {
         // can move 750 us during these six samples. Same sign alone would
         // also admit runs of burst jitter on shared streams.
         let phase = residual + correction;
-        if self.count == 0 || (phase - self.first).abs() > 300_000.0 {
+        if self.count == 0 || (phase - self.first).abs() > CLUSTER_NS as f64 {
             self.first = phase;
             self.mean = phase;
             self.count = u8::from(!near);
@@ -201,6 +203,7 @@ impl Default for ClockFilter {
             last_ns: 0,
             outliers: 0,
             last_outlier_frame: 0,
+            last_outlier_ns: 0,
             step_ns: 0,
             step_sum: 0.0,
             step_min: 0.0,
@@ -259,7 +262,15 @@ impl ClockFilter {
         }
         let residual = ns as f64 - self.predict_ns(frame);
         let residual_ns = residual.round() as i64;
-        if residual_ns.unsigned_abs() > self.outlier_ns as u64 {
+        // Once a presentation jump is suspect, a tightly clustered
+        // continuation just inside the cutoff must not release held shots.
+        // Count only advancing frames. A repeat stays stale, but a revised
+        // in-range time at the same position can still clear suspicion.
+        let continuation = self.track_small_steps
+            && self.outliers != 0
+            && residual_ns.abs_diff(self.step_ns) <= CLUSTER_NS as u64
+            && (frame != self.last_outlier_frame || ns == self.last_outlier_ns);
+        if residual_ns.unsigned_abs() > self.outlier_ns as u64 || continuation {
             // Polls can outpace presentation. Count each advancing position
             // once, but still accept a corrected timestamp for the same frame.
             if self.outliers > 0 && frame <= self.last_outlier_frame {
@@ -268,6 +279,7 @@ impl ClockFilter {
             }
             self.run = StepRun::default();
             self.last_outlier_frame = frame;
+            self.last_outlier_ns = ns;
             // Opposite spikes, or steps of very different sizes, are not
             // evidence for one jump. Compare with the first to bound drift.
             if self.outliers == 0 || residual_ns.abs_diff(self.step_ns) > self.outlier_ns as u64 {
@@ -618,6 +630,40 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn presentation_jump_can_straddle_the_rejection_boundary() {
+        for sign in [-1, 1] {
+            let mut fl = ClockFilter::default();
+            fl.update(1, RATE, 0, T0);
+            for i in 1..=4 {
+                let f = 480 * i;
+                let ns = true_ns(f, 0.0) + sign * if i % 2 == 1 { 6_100_000 } else { 5_900_000 };
+                let u = fl.update(1, RATE, f, ns);
+                if i < 4 {
+                    assert!(matches!(u, ClockUpdate::Outlier { .. }), "{i}: {u:?}");
+                    assert_eq!(fl.update(1, RATE, f, ns), ClockUpdate::Stale);
+                    assert!(fl.suspect());
+                } else {
+                    assert_eq!(u, ClockUpdate::Reset);
+                    assert_eq!(err_ns(&fl, 480, 0.0), sign * 6_000_000);
+                    assert_eq!(fl.sample_age_ns(ns), Some(0));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_nearby_stamp_must_advance_and_belong_to_the_same_presentation_step() {
+        for (track, frame, offset) in [(false, 960, 5_900_000), (true, 480, 5_900_000), (true, 960, 5_700_000), (true, 960, -5_900_000)] {
+            let mut fl = ClockFilter { track_small_steps: track, ..ClockFilter::default() };
+            fl.update(1, RATE, 0, T0);
+            fl.update(1, RATE, 480, true_ns(480, 0.0) + 6_100_000);
+            let u = fl.update(1, RATE, frame, true_ns(frame, 0.0) + offset);
+            assert!(matches!(u, ClockUpdate::Ok { .. }));
+            assert!(!fl.suspect());
         }
     }
 
