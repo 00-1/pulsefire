@@ -675,20 +675,7 @@ unsafe fn run_vulkan(
     #[cfg(feature = "fault-injection")]
     let fault = crate::fault::configured();
     let result: LoopResult<()> = (|| 'main: loop {
-        // Android lifecycle: never block while the XR session is running.
-        let timeout = if lc.running() { Some(Duration::ZERO) } else { Some(Duration::from_millis(100)) };
-        let mut android_input = false;
-        app.poll_events(timeout, |ev| {
-            match ev {
-                PollEvent::Main(MainEvent::Resume { .. }) => lc.resume(),
-                PollEvent::Main(MainEvent::Pause | MainEvent::Destroy) => {
-                    lc.pause(matches!(ev, PollEvent::Main(MainEvent::Destroy)));
-                }
-                PollEvent::Main(MainEvent::InputAvailable) => android_input = true,
-                _ => {}
-            }
-        });
-        if lc.take_exit_request() {
+        if poll_activity(app, &mut lc) {
             let start = Instant::now();
             log::info!("Android Destroy: stopping input");
             drop(poller.take());
@@ -704,9 +691,6 @@ unsafe fn run_vulkan(
                 })),
                 || session.end().map(|_| ()),
             );
-        }
-        if android_input {
-            drain_android_input(app);
         }
 
         while let Some(event) = instance.poll_event(&mut events).map_err(runtime("poll event"))? {
@@ -1819,6 +1803,40 @@ fn send_pcm(session: &xr::Session<xr::Vulkan>, hands: &Hands, pcm: &mut PcmHapti
         }
         pcm.clear(h);
     }
+}
+
+/// NativeActivity consumes one looper command per poll, sometimes without
+/// a callback (InputQueueChanged). Drain a lifecycle burst before waiting
+/// for another XR frame, but bound the work under continuous input.
+fn poll_activity(app: &AndroidApp, lc: &mut Lifecycle) -> bool {
+    let mut timeout = if lc.running() { Duration::ZERO } else { Duration::from_millis(100) };
+    for _ in 0..16 {
+        let mut idle = false;
+        let mut input = false;
+        app.poll_events(Some(timeout), |ev| match ev {
+            PollEvent::Main(MainEvent::Resume { .. }) => lc.resume(),
+            PollEvent::Main(MainEvent::Pause) => lc.pause(false),
+            PollEvent::Main(MainEvent::Destroy) => lc.pause(true),
+            PollEvent::Main(MainEvent::InputAvailable) => input = true,
+            #[cfg(target_os = "android")]
+            PollEvent::Timeout => idle = true,
+            #[cfg(target_os = "android")]
+            _ => {}
+            #[cfg(not(target_os = "android"))]
+            PollEvent::Wake => idle = true,
+        });
+        if lc.take_exit_request() {
+            return true;
+        }
+        if idle {
+            break;
+        }
+        if input {
+            drain_android_input(app);
+        }
+        timeout = Duration::ZERO;
+    }
+    false
 }
 
 /// Answer every waiting Android input event. The game reads controllers
