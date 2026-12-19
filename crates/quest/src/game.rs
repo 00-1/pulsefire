@@ -2649,9 +2649,16 @@ fn hud(scene: &mut Scene, s: &ScoreState, shown: u64, base: [f32; 3], scale: f32
     let w = 3.6 * k;
     let life = (s.health / pulsefire_core::score::HEALTH_MAX).clamp(0.0, 1.0);
     let lc = if s.health < crate::danger::LOW { [1.0, 0.2, 0.2, 1.0] } else { [0.3, 1.0, 0.6, 0.8] };
-    scene.push(MeshId::Cube, [base[0], base[1] - 1.45 * k, base[2]], [w + 0.06 * scale, 0.1 * scale, 0.02 * scale], QUAT_ID, [0.1, 0.12, 0.2, 0.2]);
     // A row of blocks; the last one lit shrinks with what is left of it.
     let cell = w / LIFE_BLOCKS as f32;
+    // Lost blocks keep a socket in dithered tone steps (`hud_tone`), in
+    // place of one plate behind the bar: never more instances than before.
+    let edge = ((life * LIFE_BLOCKS as f32) as usize).min(LIFE_BLOCKS);
+    for i in edge..LIFE_BLOCKS {
+        let x = base[0] - w / 2.0 + cell * (i as f32 + 0.5);
+        let c = crate::hud_tone::socket(i, edge, LIFE_BLOCKS, lc);
+        scene.push(MeshId::Tile, [x, base[1] - 1.45 * k, base[2] + 0.015 * scale], [cell * 0.86, 0.07 * scale, 1.0], QUAT_ID, c);
+    }
     for i in 0..LIFE_BLOCKS {
         let part = (life * LIFE_BLOCKS as f32 - i as f32).min(1.0);
         if part <= 0.0 {
@@ -3515,9 +3522,44 @@ mod tests {
         let mut s = ScoreState::new(Difficulty::Normal, false);
         let (_, with_bar) = count(&s);
         s.one_life = true;
-        assert_eq!(count(&s), (1, with_bar - 1), "no track");
+        // The bar is tiles only (blocks and `hud_tone` sockets): the cubes match.
+        assert_eq!(count(&s), (1, with_bar), "no track");
         s.failed = true;
-        assert_eq!(count(&s), (0, with_bar - 1));
+        assert_eq!(count(&s), (0, with_bar));
+    }
+
+    #[test]
+    fn lost_life_blocks_keep_dim_sockets_and_the_bar_never_draws_more_than_before() {
+        // Tiles of the bar alone: the HUD's digits stay the same at every health.
+        let mut s = ScoreState::new(Difficulty::Normal, false);
+        let tiles = |s: &ScoreState| {
+            let mut sc = Scene::default();
+            hud(&mut sc, s, s.score, [0.0, 1.0, -3.0], 1.0, 0.0, [0.0; 2], 0.0);
+            sc.lists[MeshId::Tile as usize].clone()
+        };
+        s.health = pulsefire_core::score::HEALTH_MAX;
+        let digits = tiles(&s).len() - LIFE_BLOCKS;
+        for n in 0..=40 {
+            s.health = pulsefire_core::score::HEALTH_MAX * n as f32 / 40.0;
+            let bar = &tiles(&s)[digits..];
+            let partial = n % 2 == 1;
+            // Before: one plate plus the lit blocks, at most LIFE_BLOCKS + 1.
+            assert_eq!(bar.len(), LIFE_BLOCKS + usize::from(partial), "health {}", s.health);
+            let lost = LIFE_BLOCKS - n / 2;
+            let sockets: Vec<_> = bar.iter().filter(|t| t.color[3] < 0.5).collect();
+            assert_eq!(sockets.len(), lost, "one socket per lost or partial block");
+            for t in &sockets {
+                assert!(crate::hud_tone::LIGHTS.contains(&t.color[3]), "only ramp lights");
+            }
+            if lost >= 3 {
+                let (near, far) = (sockets[0].color[3], sockets[lost - 1].color[3]);
+                assert!(near > far, "lighter at the edge of the bar than at its far end");
+                assert!(sockets.windows(2).all(|w| w[0].pos[0] < w[1].pos[0]), "left to right");
+            }
+            // The lit blocks sit in front of their sockets.
+            let lit_z = bar.iter().filter(|t| t.color[3] >= 0.5).map(|t| t.pos[2]).fold(f32::MIN, f32::max);
+            assert!(sockets.iter().all(|t| t.pos[2] < lit_z) || n == 0);
+        }
     }
 
     #[test]
