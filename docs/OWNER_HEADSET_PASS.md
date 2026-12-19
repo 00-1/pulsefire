@@ -53,24 +53,19 @@ Decides: whether 120 Hz becomes the default, whether the frame thread or the aud
 
 Closes: Quest device check, Quest profiling, thread settings, perf 90/120, `cb` check, foveation A/B, tutorial step 1, tutorial follow-ups, hit sound onset jitter (data).
 
-## B. Audio routes, clock and calibration (10 min)
+## B. Audio and calibration
 
-Decides: the audio clock tuning (`ClockFilter::gain`, LAT_GAIN, the timestamp age cutoff) and per-route offsets.
+Keep logging. Calibrate speakers (A2) and play one full song. The first output on a fresh profile gets no NEW AUDIO prompt.
 
-For each output you have (speaker, then USB-C, then Bluetooth):
-1. Connect it on the title screen. A new route should log `audio route: ...` and the title should show NEW AUDIO the first time.
-2. **CALIBRATE > CHECK.** Note AVG and HITS. For at least one output, use SETTINGS > AUDIO > CALIBRATE instead of the title: the row should name the output (or say NEW AUDIO, highlighted), and BACK or DONE should return to the AUDIO tab, not the title.
-3. Play one song all the way through. **On Bluetooth, look at the closing rings:** they should close on the beat you hear, not before it. The calibration finish should show a large INPUT (often +150 to +250) and a VISUAL of about the same size below zero. Until 18 Dec the visual offset worked backwards, so calibrating made this worse.
-4. **NEW AUDIO stays until calibrated** (c64fa28): connect an output you have not calibrated, do not calibrate, switch away and back, then quit and relaunch on it. NEW AUDIO should show each time.
+Try USB-C, then Bluetooth if available. Start each test on speakers.
 
-Then, on headphones, mid-song:
-5. **Unplug the headphones.** The song should pause. A new output shows NEW AUDIO, its name and CALIBRATE beside the pause menu. Plug them back in: a known output resumes with its own offsets.
-6. **Unplug, then press Home immediately and reopen.** Logcat: `audio reopen took N ms`.
-7. If you have a USB-C DAC, unplug and replug it repeatedly mid-song. The pause screen should say AUDIO LOST, then NO AUDIO, and RETRY should bring sound back (logcat `audio retry`). Does RETRY ever fail?
-
-Logcat (I can read these from the file, no need to copy): per route, the `audio state` fields `src / switches / ts age max / cb lat / jump max / split max / clock resid max / resets / rejected / stale`, plus any `Timestamp -> Callback`, `audio stream stalled`, `audio never anchors`, `audio anchor back after`, `audio anchor missing` lines.
-
-Closes: audio route detection, audio recovery, audio clock, ClockFilter residuals, xruns/written-rendered capture, unplug/plug mid-song, audio faults, the calibration intro demo, CALIBRATE in Settings.
+1. **Before calibrating headphones**, connect them mid-song. Expect a pause. A new output should show NEW AUDIO, its name and CALIBRATE. **CALIBRATE ends the run.** Choose QUIT, then BACK to the title.
+   - Before changing offsets, switch to speakers and back. Relaunch on headphones. Does NEW AUDIO appear both times?
+2. **SETTINGS > AUDIO > CALIBRATE.** Check the output name or NEW AUDIO. At CHECK, note AVG and HITS before adjusting. At CALIBRATED, record INPUT and VISUAL. DONE should return to AUDIO.
+3. **Play a full song per output.** On Bluetooth, do rings close on the beat you hear? Expect positive INPUT and usually negative VISUAL. Report any rejected calibration (limit ±250 ms).
+4. **Start another song.** Disconnect headphones, then reconnect. Expect a pause. Known outputs should restore their offsets without NEW AUDIO. Press RESUME.
+5. **Disconnect again**, press Home immediately and reopen. Does sound return?
+6. **USB-C DAC only.** Unplug and reconnect repeatedly during play. If recovery fails, look for AUDIO LOST then NO AUDIO. Does RETRY restore sound?
 
 ## C. Play feel and the judge (15 min)
 

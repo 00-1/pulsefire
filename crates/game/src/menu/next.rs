@@ -48,11 +48,14 @@ impl FrontEnd {
         if let Some(&i) = prog.songs_unlocked.first() {
             return Some(NextStep::NewSong(i));
         }
-        // Up: after an A at full tempo that could have failed, until the
-        // harder chart has been cleared.
+        // Stars are shared across modifiers. Only a medal proves that
+        // the harder chart was cleared with this particular modifier.
         let up = *Difficulty::ALL.get(at + 1)?;
         let ready = r.grade >= Grade::A && !r.no_fail && r.speed_pct == 100;
-        let fresh = self.profile.record(s.id, up).is_none_or(|b| b.stars == 0);
+        let fresh = match r.modifier {
+            Modifier::None => self.profile.record(s.id, up).is_none_or(|b| b.stars == 0),
+            m => !r.assist && self.profile.medals(s.id, up) & m.medal_bit() == 0,
+        };
         (ready && fresh && progress::difficulty_unlocked(&self.profile, s, up)).then_some(NextStep::Level(up))
     }
 
@@ -126,6 +129,24 @@ mod tests {
         assert_eq!(go(Difficulty::Easy, Grade::A, false), Some(NextStep::Level(Difficulty::Normal)));
         assert_eq!(go(Difficulty::Normal, Grade::F, false), Some(NextStep::Level(Difficulty::Easy)));
         assert_eq!(go(Difficulty::Easy, Grade::A, false), Some(NextStep::Level(Difficulty::Normal)), "a fail is not a clear");
+    }
+
+    #[test]
+    fn a_modifier_climbs_until_its_own_medal_is_won() {
+        let mut d = Driver::new();
+        let id = d.fe.songs[1].id;
+        // Older save with a clear but no assist field or medals.
+        d.fe.profile = Profile::parse(&format!("pulsefire-profile 1\nbest {id} normal 0 900 8000 B 0 0 1 1\n")).unwrap();
+        let easy = |modifier, assist| RunResult { modifier, assist, ..run(1, Difficulty::Easy, Grade::A, 1000, false) };
+        assert_eq!(finish(&mut d, easy(Modifier::None, false)), None);
+        d.fe.profile.add_medals(id, Difficulty::Normal, Modifier::Mirror.medal_bit());
+        assert_eq!(finish(&mut d, easy(Modifier::OneHand, true)), None);
+        assert_eq!(finish(&mut d, easy(Modifier::OneHand, false)), Some(NextStep::Level(Difficulty::Normal)));
+        d.click(Act::NextStep);
+        assert_eq!(d.fe.run_modifier(), Modifier::OneHand);
+        finish(&mut d, RunResult { modifier: Modifier::OneHand, ..run(1, Difficulty::Normal, Grade::C, 800, false) });
+        d.fe.profile = Profile::parse(&d.fe.profile.to_text()).unwrap();
+        assert_eq!(finish(&mut d, easy(Modifier::OneHand, false)), None);
     }
 
     #[test]
