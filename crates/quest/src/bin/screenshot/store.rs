@@ -15,6 +15,8 @@ use pulsefire_audio::song::{Section, CATALOGUE};
 use pulsefire_game::font;
 
 const CLEAR_NOTHING: [f32; 4] = [0.0; 4];
+/// Behind the letters.
+const EDGE: [f32; 4] = [0.004, 0.008, 0.030, 1.0];
 /// The songs on the page, one world each, and whether the boss is up.
 const SHOTS: [(&str, bool); 5] = [("glasswork", false), ("ember-relay", true), ("static-bloom", false), ("night-courier", false), ("undertow", true)];
 /// The covers' world.
@@ -40,7 +42,7 @@ const TWO: &[&str] = &["PULSE", "FIRE"];
 const COVERS: [Cover; 5] = [
     Cover { name: "hero", size: [3000, 900], lines: ONE, tan: 0.42, wide: 0.50, title_y: 0.40, beast_y: -0.28, beast_m: 17.0 },
     Cover { name: "cover-landscape", size: [2560, 1440], lines: ONE, tan: 0.62, wide: 0.78, title_y: 0.52, beast_y: -0.08, beast_m: 12.0 },
-    Cover { name: "cover-square", size: [1440, 1440], lines: TWO, tan: 0.75, wide: 0.74, title_y: 0.48, beast_y: -0.22, beast_m: 10.0 },
+    Cover { name: "cover-square", size: [1440, 1440], lines: TWO, tan: 0.75, wide: 0.74, title_y: 0.48, beast_y: -0.16, beast_m: 10.0 },
     Cover { name: "cover-portrait", size: [1008, 1440], lines: TWO, tan: 0.85, wide: 0.80, title_y: 0.50, beast_y: -0.14, beast_m: 10.0 },
     Cover { name: "mini-landscape", size: [1080, 360], lines: ONE, tan: 0.42, wide: 0.66, title_y: 0.36, beast_y: -0.36, beast_m: 17.0 },
 ];
@@ -128,7 +130,9 @@ fn word(scene: &mut Scene, lines: &[&str], mid: [f32; 3], px: f32, hands: &[[f32
                 let c = hands[usize::from(nth + x / font::ADVANCE >= 5)];
                 let tone = (1.0 - 0.06 * y as f32) * (0.88 + 0.06 * (noise(x * 8 + y + 977 * l as u32) * 3.0).floor());
                 let at = [mid[0] + (x as f32 + 0.5 - wide * 0.5) * px, mid[1] + (tall * 0.5 - 0.5 - y as f32 - step * l as f32) * px, mid[2]];
-                scene.push(MeshId::Cube, at, [px * 0.96, px * 0.96, px * 2.1], QUAT_ID, [c[0] * tone, c[1] * tone, c[2] * tone, 1.0]);
+                scene.push(MeshId::Cube, at, [px * 0.96, px * 0.96, px * 0.5], QUAT_ID, [c[0] * tone, c[1] * tone, c[2] * tone, 1.0]);
+                // A dark edge, so that it reads on any ground.
+                scene.push(MeshId::Cube, [at[0], at[1], at[2] - px * 0.45], [px * 1.5, px * 1.5, px * 0.3], QUAT_ID, EDGE);
             }
         });
         nth += line.len() as u32;
@@ -164,7 +168,8 @@ fn cover(cam: &mut Camera, out: &Path, id: &str, c: &Cover, size: [u32; 2], name
     let (beat, secs, pulses) = last_drop(id);
     let beat = beat + 0.06;
     let mut scene = Scene::default();
-    let hits = [lens.at(-0.50, -0.10, 6.0), lens.at(0.50, 0.04, 6.0)];
+    let low = if c.lines.len() > 1 { 0.18 } else { 0.0 };
+    let hits = [lens.at(-0.50, -0.10 - low, 6.0), lens.at(0.50, 0.04 - low, 6.0)];
     let guns = [0, 1].map(|h| {
         let side = h as f32 * 2.0 - 1.0;
         let pos = lens.at(side * 0.42, -0.86, 0.62);
@@ -177,7 +182,7 @@ fn cover(cam: &mut Camera, out: &Path, id: &str, c: &Cover, size: [u32; 2], name
         enemies::draw(scene, s, &Stance { pos, face, size, body, trim: enemies::trim(view.theme, s, body, &view.hands), glow, beat: Some(beat), id });
     };
     let grand = enemies::trim(view.theme, species, [0.85, 0.75, 1.0], &view.hands);
-    enemy(&mut scene, species, lens.at(0.0, c.beast_y, c.beast_m), c.beast_m * 0.14, grand, 0.8, 0);
+    enemy(&mut scene, species, lens.at(0.0, c.beast_y, c.beast_m), c.beast_m * 0.18, grand, 0.8, 0);
     for h in 0..2 {
         burst(&mut scene, hits[h], 0.42, view.hands[h], h as u32 + 3);
         game::tracer_scene(&mut scene, HEAD, guns[h].pos, hits[h], 0.1, view.hands[h], 0.6);
