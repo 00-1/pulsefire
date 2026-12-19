@@ -2440,7 +2440,7 @@ pub fn menu_scene(scene: &mut Scene, head: [f32; 3], t: f64, beat: Option<(f64, 
 }
 
 /// How far ATOM's rings lean from lying flat.
-const ATOM_TILT: f32 = 0.42;
+const ATOM_TILT: f32 = 0.36;
 /// How far HALO's ring leans, rolling round like a spun coin.
 const HALO_TILT: f32 = 0.3;
 
