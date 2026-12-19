@@ -131,42 +131,32 @@ pub fn spacing_beats(d: Difficulty, level: Level) -> u64 {
 }
 
 /// The run's obstacles in song order. Each comes on a beat, the downbeat if
-/// possible, where every target near it stays on its open side.
+/// possible, where every target near it stays on its open side. A chart
+/// that places its own gets those instead ([`authored`]).
 pub(crate) fn plan(chart: &Chart, targets: &[Target], holds: &[Hold], rate: u32, arena: &Arena) -> Vec<Obstacle> {
     let mut out: Vec<Obstacle> = Vec::new();
     let (Some(first), Some(last)) = (chart.notes.first(), chart.notes.iter().map(|n| n.end_tick()).max()) else { return out };
-    let (seated, level, strike) = (arena.seated, arena.obstacles, arena.strike);
+    let (seated, level) = (arena.seated, arena.obstacles);
     if level == Level::Off {
         return out;
     }
     let beat = u64::from(PPQ);
     let gap = spacing_beats(chart.difficulty, level) * beat;
-    let ms = |m: i64| m * i64::from(rate) / 1000;
+    let place = Place { chart, targets, holds, rate, strike: arena.strike, seated };
     // The first one leaves the player two bars of targets; none comes in the
     // last bar, so the run never ends with one still on its way.
-    let mut tick = (first.tick + 8 * beat).next_multiple_of(4 * beat);
+    let (from, to) = (first.tick + 8 * beat, last.saturating_sub(4 * beat));
+    if !chart.obstacles.is_empty() {
+        return authored(chart, &place, from..=to, gap);
+    }
+    let mut tick = from.next_multiple_of(4 * beat);
     let mut waited = 0;
-    while tick + 4 * beat <= last {
-        let frame = chart.tempo.tick_to_frame(tick, rate);
-        let early = frame - ms(CLEAR_BEFORE_MS);
-        let fits = |o: &Obstacle| {
-            let open = |due: i64, az, el| o.leaves_open(az, el, o.distance(due - ms(SEEN_MS), rate), strike);
-            targets.iter().filter(|t| t.frame >= early && t.frame <= frame).all(|t| open(t.frame, t.az, t.el))
-                && holds.iter().filter(|h| h.end >= early && h.start <= frame).all(|h| h.path.iter().all(|&(az, el)| open(h.start.max(early), az, el)))
-        };
-        // Twins take both hands and the end of a hold its timing: neither
-        // shares its beat with a dodge.
-        let half = ((60.0 / chart.tempo.bpm_at(tick)) as f32 * rate as f32 / 2.0) as i64;
-        let on_beat = |f: i64| (f - frame).abs() < half;
-        let busy = targets.iter().any(|t| matches!(t.role, Role::TwinHalf { .. }) && on_beat(t.frame)) || holds.iter().any(|h| on_beat(h.end));
+    while tick <= to {
         // Off the downbeat only after a bar of waiting.
-        let found = (!busy && (tick % (4 * beat) == 0 || waited >= 4)).then(|| {
-            kinds(chart.seed as u32, out.len() as u32, out.last().map(|o| o.kind), seated)
-                .into_iter()
-                .map(|kind| Obstacle::at(kind, tick, &chart.tempo, rate, seated))
-                .find(fits)
-        });
-        if let Some(o) = found.flatten() {
+        let found = (tick % (4 * beat) == 0 || waited >= 4)
+            .then(|| place.at(tick, kinds(chart.seed as u32, out.len() as u32, out.last().map(|o| o.kind), seated)))
+            .flatten();
+        if let Some(o) = found {
             out.push(o);
             tick = (tick + gap).next_multiple_of(4 * beat);
             waited = 0;
@@ -176,6 +166,62 @@ pub(crate) fn plan(chart: &Chart, targets: &[Target], holds: &[Hold], rate: u32,
         }
     }
     out
+}
+
+/// A chart's own obstacles (`obstacle` lines), kept by the same rules as
+/// worked-out ones: inside `span`, at least `gap` after the last one kept
+/// (so OBSTACLES LOW keeps about every second one), and never hiding a
+/// target. A seated player gets a wall that fits in place of a beam.
+fn authored(chart: &Chart, place: &Place, span: std::ops::RangeInclusive<u64>, gap: u64) -> Vec<Obstacle> {
+    let mut out: Vec<Obstacle> = Vec::new();
+    let mut kept: Option<u64> = None;
+    for &(tick, kind) in chart.obstacles.iter().filter(|(t, _)| span.contains(t)) {
+        if kept.is_some_and(|k| tick < k + gap) {
+            continue;
+        }
+        let try_kinds = match (kind, place.seated) {
+            (Kind::Beam, true) => kinds(chart.seed as u32, out.len() as u32, out.last().map(|o| o.kind), true),
+            _ => vec![kind],
+        };
+        if let Some(o) = place.at(tick, try_kinds) {
+            out.push(o);
+            kept = Some(tick);
+        }
+    }
+    out
+}
+
+/// What decides whether an obstacle fits on a beat.
+struct Place<'a> {
+    chart: &'a Chart,
+    targets: &'a [Target],
+    holds: &'a [Hold],
+    rate: u32,
+    strike: f32,
+    seated: bool,
+}
+
+impl Place<'_> {
+    /// The first of `kinds` that can pass on `tick`, if any.
+    fn at(&self, tick: u64, kinds: Vec<Kind>) -> Option<Obstacle> {
+        let (chart, rate) = (self.chart, self.rate);
+        let frame = chart.tempo.tick_to_frame(tick, rate);
+        let ms = |m: i64| m * i64::from(rate) / 1000;
+        // Twins take both hands and the end of a hold its timing: neither
+        // shares its beat with a dodge.
+        let half = ((60.0 / chart.tempo.bpm_at(tick)) as f32 * rate as f32 / 2.0) as i64;
+        let on_beat = |f: i64| (f - frame).abs() < half;
+        if self.targets.iter().any(|t| matches!(t.role, Role::TwinHalf { .. }) && on_beat(t.frame)) || self.holds.iter().any(|h| on_beat(h.end)) {
+            return None;
+        }
+        let early = frame - ms(CLEAR_BEFORE_MS);
+        let fits = |o: &Obstacle| {
+            let open = |due: i64, az, el| o.leaves_open(az, el, o.distance(due - ms(SEEN_MS), rate), self.strike);
+            self.targets.iter().filter(|t| t.frame >= early && t.frame <= frame).all(|t| open(t.frame, t.az, t.el))
+                && self.holds.iter().filter(|h| h.end >= early && h.start <= frame).all(|h| h.path.iter().all(|&(az, el)| open(h.start.max(early), az, el)))
+        };
+        kinds.into_iter().map(|kind| Obstacle::at(kind, tick, &chart.tempo, rate, self.seated)).find(fits)
+    }
 }
 
 /// What to try for obstacle `n`, best first: not the last one again if
@@ -283,6 +329,7 @@ mod tests {
             windows_ms: None,
             radius: None,
             notes: (0..80).map(|k| Note::tap(k, u64::from(k) * 960, NoteKind::Any, col, row)).collect(),
+            obstacles: Vec::new(),
         }
     }
 

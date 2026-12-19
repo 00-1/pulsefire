@@ -38,7 +38,15 @@
 //! * `split`: breaks into two, shot `step` ticks apart, the first `dir` cells
 //!   away and the second as far on the other side.
 //! * `guard`: a tap with a `shield=L` or `shield=R` beside its weak spot.
+//!
+//! Obstacles (GAME_DESIGN §2) are worked out from the notes unless the chart
+//! places its own: `obstacle <tick> left|right|beam`, one per line, on a beat
+//! and in order. `left` and `right` name the side the wall fills (lean the
+//! other way), `beam` is overhead (duck). Seated players get a wall instead
+//! of a beam, and OBSTACLES LOW keeps about every second one
+//! ([`crate::obstacle`]).
 
+use crate::obstacle::Kind as ObstacleKind;
 use crate::sha256::{hex, Sha256};
 use crate::tempo::{TempoChange, TempoError, TempoMap, PPQ};
 
@@ -272,6 +280,9 @@ pub struct Chart {
     pub windows_ms: Option<(u32, u32, u32)>,
     pub radius: Option<f32>,
     pub notes: Vec<Note>,
+    /// Hand-placed obstacles: (tick it passes the player on, kind), in tick
+    /// order. Empty: they are worked out from the notes.
+    pub obstacles: Vec<(u64, ObstacleKind)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -289,6 +300,23 @@ pub enum ChartError {
     /// Hold duration, burst count/step or path length out of range.
     ShapeRange { id: u32 },
     NoNotes,
+    /// An `obstacle` line off the beat, past [`MAX_TICK`], or not after the
+    /// one before it.
+    ObstacleTick { tick: u64 },
+}
+
+impl ObstacleKind {
+    /// Its word in an `obstacle` line: the side a wall fills, or `beam`.
+    pub fn word(self) -> &'static str {
+        match self {
+            ObstacleKind::WallLeft => "left",
+            ObstacleKind::WallRight => "right",
+            ObstacleKind::Beam => "beam",
+        }
+    }
+    pub fn from_word(s: &str) -> Option<ObstacleKind> {
+        [ObstacleKind::WallLeft, ObstacleKind::WallRight, ObstacleKind::Beam].into_iter().find(|k| k.word() == s)
+    }
 }
 
 fn num<T: core::str::FromStr>(s: Option<&str>, line: usize, msg: &'static str) -> Result<T, ChartError> {
@@ -363,6 +391,7 @@ impl Chart {
         let (mut lead, mut windows, mut radius) = (None, None, None);
         let mut tempo = Vec::new();
         let mut notes = Vec::new();
+        let mut obstacles = Vec::new();
         for (ln, l) in lines {
             let (key, rest) = l.split_once(char::is_whitespace).unwrap_or((l, ""));
             let rest = rest.trim();
@@ -398,6 +427,14 @@ impl Chart {
                     windows = Some((num(f.next(), ln, "windows")?, num(f.next(), ln, "windows")?, num(f.next(), ln, "windows")?))
                 }
                 "radius" => radius = Some(num::<f32>(Some(rest), ln, "radius")?),
+                "obstacle" => {
+                    let tick = num(f.next(), ln, "obstacle tick")?;
+                    let kind = f.next().and_then(ObstacleKind::from_word).ok_or(ChartError::Syntax { line: ln, msg: "obstacle kind" })?;
+                    if f.next().is_some() {
+                        return Err(ChartError::Syntax { line: ln, msg: "unexpected obstacle arguments" });
+                    }
+                    obstacles.push((tick, kind));
+                }
                 "tap" | "mine" | "twin" | "hold" | "burst" | "armour" | "split" | "guard" => {
                     let syn = |msg| ChartError::Syntax { line: ln, msg };
                     let tick = num(f.next(), ln, "note tick")?;
@@ -491,6 +528,7 @@ impl Chart {
             windows_ms: windows,
             radius,
             notes,
+            obstacles,
         };
         chart.validate()?;
         Ok(chart)
@@ -555,6 +593,13 @@ impl Chart {
             }
             prev = n.tick;
         }
+        let mut after = None;
+        for &(tick, _) in &self.obstacles {
+            if tick % u64::from(PPQ) != 0 || tick > MAX_TICK || after.is_some_and(|a| tick <= a) {
+                return Err(ChartError::ObstacleTick { tick });
+            }
+            after = Some(tick);
+        }
         Ok(())
     }
 
@@ -616,6 +661,11 @@ impl Chart {
                     writeln!(s, "burst {tick} {id} {hand} {cell} n={pips} step={step} dir={},{}", Signed(dir.0), Signed(dir.1))
                 }
             };
+        }
+        // Only charts that place their own write any, so every other
+        // chart's text and hash are as before.
+        for &(tick, kind) in &self.obstacles {
+            let _ = writeln!(s, "obstacle {tick} {}", kind.word());
         }
     }
 

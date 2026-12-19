@@ -353,6 +353,7 @@ fn attempt_chart(stage: Stage, start_bar: u64, drill: HoldDrill, one_hand: bool)
         windows_ms: None,
         radius: None,
         notes: attempt_notes(stage, start_bar, drill, one_hand),
+        obstacles: Vec::new(),
     }
 }
 

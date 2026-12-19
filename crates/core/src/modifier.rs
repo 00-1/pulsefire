@@ -2,6 +2,7 @@
 //! full tempo without No-Fail or assist earns that modifier's medal.
 
 use crate::chart::{cell_angles, Chart, Difficulty, Hand, Note, NoteKind, Shape, COLUMNS};
+use crate::obstacle::Kind as ObstacleKind;
 use crate::replay::{FLAG_FADE, FLAG_MIRROR, FLAG_ONE_HAND, FLAG_ONE_LIFE};
 use crate::tempo::TempoMap;
 use std::collections::BTreeMap;
@@ -204,6 +205,13 @@ impl Chart {
                 Shape::Burst { dir, .. } => dir.0 = 0.0 - dir.0,
             }
         }
+        for (_, kind) in &mut out.obstacles {
+            *kind = match *kind {
+                ObstacleKind::WallLeft => ObstacleKind::WallRight,
+                ObstacleKind::WallRight => ObstacleKind::WallLeft,
+                k => k,
+            };
+        }
         out
     }
 }
@@ -259,6 +267,7 @@ mod tests {
                 note(8, 4320, NoteKind::Mine, 0, Shape::Tap),
                 note(9, 4800, NoteKind::Any, 4, Shape::Burst { n: 2, step: 240, dir: (0.0, 0.5) }),
             ],
+            obstacles: Vec::new(),
         };
         for (hand, kind, twin) in [(Hand::Left, NoteKind::Left, (2, 2.0)), (Hand::Right, NoteKind::Right, (4, 3.0))] {
             let o = c.one_handed(hand);
@@ -295,6 +304,7 @@ mod tests {
                 note(4, 2400, NoteKind::Any, 2, Shape::Burst { n: 3, step: 120, dir: (1.0, 0.5) }),
                 note(5, 3840, NoteKind::Mine, 3, Shape::Tap),
             ],
+            obstacles: Vec::new(),
         };
         c.validate().unwrap();
         let m = c.mirrored();

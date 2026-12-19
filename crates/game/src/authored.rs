@@ -11,12 +11,16 @@
 //! one target to shoot, and timing windows, radius and lead (when given)
 //! inside sane bounds, and playable with two hands (the Autoplay bot,
 //! `core::autoplay`, must clear it flawlessly: no same-hand note while that
-//! hand holds, no more simultaneous targets than hands). CI fails on any refused file (`tests` below), so the
+//! hand holds, no more simultaneous targets than hands), and every
+//! `obstacle` line kept at OBSTACLES FULL, standing and seated (on a beat
+//! clear of twins and hold ends, spaced as `obstacle::spacing_beats` asks,
+//! not in the first two bars or the last, never hiding a target). CI fails on any refused file (`tests` below), so the
 //! device fallback is only a safety net.
 
 use pulsefire_audio::song::Song;
 use pulsefire_core::chart::{Chart, ChartError, Difficulty, Hand, NoteKind};
 use pulsefire_core::judge::{Arena, Judge, Judgement};
+use pulsefire_core::obstacle::Level;
 use pulsefire_core::replay::Replay;
 
 mod files {
@@ -58,6 +62,10 @@ pub enum Reject {
     /// not score a perfect run. `id` is the first note it could not hit
     /// Perfect (None when only a stray or a mine went wrong).
     Unplayable { id: Option<u32> },
+    /// The `obstacle` line at `tick` would not be played: too early or late,
+    /// too close to the one before, on a twin or a hold's end, or hiding a
+    /// target (standing, or as the wall a seated player gets for a beam).
+    Obstacle { tick: u64 },
 }
 
 pub const WINDOW_MS: (u32, u32) = (10, 150);
@@ -102,7 +110,24 @@ pub fn check(text: &str, song: &Song, d: Difficulty) -> Result<Chart, Reject> {
     if let Some(id) = unplayable(&c) {
         return Err(Reject::Unplayable { id });
     }
+    if let Some(tick) = dropped_obstacle(&c) {
+        return Err(Reject::Obstacle { tick });
+    }
     Ok(c)
+}
+
+/// The first `obstacle` line the game would leave out at OBSTACLES FULL,
+/// standing or seated: an authored chart plays every one it places.
+fn dropped_obstacle(c: &Chart) -> Option<u64> {
+    for seated in [false, true] {
+        let arena = Arena { seated, obstacles: Level::Full, ..Arena::default() };
+        let j = Judge::new(c, CHECK_RATE, arena);
+        let played = j.obstacles().list();
+        if let Some(&(tick, _)) = c.obstacles.iter().find(|(t, _)| !played.iter().any(|o| o.frame == c.tempo.tick_to_frame(*t, CHECK_RATE))) {
+            return Some(tick);
+        }
+    }
+    None
 }
 
 /// Judge rate for the playability check (any rate judges the same notes).
@@ -157,6 +182,7 @@ fn pick(text: Option<&str>, song: &Song, d: Difficulty) -> Picked {
 mod tests {
     use super::*;
     use pulsefire_audio::song::CATALOGUE;
+    use pulsefire_core::obstacle::Kind as ObstacleKind;
 
     fn song() -> Song {
         Song::generate(CATALOGUE[1])
@@ -201,6 +227,37 @@ mod tests {
         let none = pick(None, &s, Difficulty::Hard);
         assert!(!none.authored && none.rejected.is_none());
         assert_eq!(none.chart.hash(), s.chart(Difficulty::Hard).hash());
+    }
+
+    #[test]
+    fn placed_obstacles_play_only_when_every_one_would_be_met() {
+        let s = song();
+        let auto = s.chart(Difficulty::Hard);
+        // Beats the game would choose itself, with the same kind standing
+        // and seated: they fit both ways.
+        let plan = |seated| {
+            let a = Arena { seated, obstacles: Level::Full, ..Arena::default() };
+            Judge::new(&auto, CHECK_RATE, a).obstacles().list().iter().map(|o| (o.frame, o.kind)).collect::<Vec<_>>()
+        };
+        let seated = plan(true);
+        let tick_of = |frame| (0..=s.end_tick()).step_by(480).find(|&t| auto.tempo.tick_to_frame(t, CHECK_RATE) == frame).unwrap();
+        let both: Vec<(u64, ObstacleKind)> = plan(false).into_iter().filter(|o| seated.contains(o)).map(|(f, k)| (tick_of(f), k)).collect();
+        assert!(!both.is_empty(), "{both:?}");
+        let mut c = auto.clone();
+        c.obstacles = both.clone();
+        let p = pick(Some(&c.to_text()), &s, Difficulty::Hard);
+        assert!(p.authored, "{:?}", p.rejected);
+        assert_eq!(p.chart.obstacles, both);
+        // One in the first bar, and one a beat after another: refused,
+        // naming the line, and the auto chart plays.
+        for extra in [(0, ObstacleKind::Beam), (both[0].0 + 480, ObstacleKind::WallLeft)] {
+            let mut bad = c.clone();
+            bad.obstacles.push(extra);
+            bad.obstacles.sort_by_key(|o| o.0);
+            let p = pick(Some(&bad.to_text()), &s, Difficulty::Hard);
+            assert_eq!(p.rejected, Some(Reject::Obstacle { tick: extra.0 }));
+            assert!(p.chart.obstacles.is_empty() && p.chart.hash() == auto.hash());
+        }
     }
 
     #[test]

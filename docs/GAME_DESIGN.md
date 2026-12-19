@@ -58,7 +58,7 @@ A thin **progress line** under the life bar fills until the last note. Tutorial,
 
 ### Obstacles
 
-Walls and beams ride in with the land and reach the player on a beat (`core/src/obstacle.rs`, drawn in `quest/src/obstacles.rs`). They are not notes: each run works them out from its chart and arena, so charts and their hashes stay as they are and a replay meets the same ones.
+Walls and beams ride in with the land and reach the player on a beat (`core/src/obstacle.rs`, drawn in `quest/src/obstacles.rs`). They are not notes: each run works them out from its chart and arena, so charts and their hashes stay as they are and a replay meets the same ones. An authored chart may place its own with `obstacle` lines (§5); they replace the worked-out ones and keep the same rules: two bars in, never in the last bar, the difficulty's spacing (twice it at LOW, which keeps about every second one), not on a twin or a hold's end, never hiding a target. Seated players get a wall that fits in place of a beam.
 
 | Kind | Look | To pass |
 | --- | --- | --- |
@@ -274,6 +274,7 @@ mine    6720   6   -     d3
 armour  7680   7   any   d2     n=2 step=240
 split   9600   8   L     c3     step=240 dir=-1,+0
 guard   11520  9   R     e2     shield=R
+obstacle 15360 left      # optional, on a beat, in order: the side a wall fills (left, right) or beam
 ```
 
 Validation rejects any file where:
@@ -281,7 +282,8 @@ Validation rejects any file where:
 * the header or version is unknown, or the song ID or seed does not match the song definition;
 * tempo is ≤ 0 or tempo changes are out of order;
 * ticks are not in non-decreasing order, or note IDs are not unique;
-* a cell is outside the grid, or a hold or burst runs past the song end.
+* a cell is outside the grid, or a hold or burst runs past the song end;
+* an `obstacle` line is off the beat or out of order, or the game would leave it out at OBSTACLES FULL, standing or seated (`game/src/authored.rs`).
 
 The chart hash (SHA-256 of the normalised text) is stored with scores and replays.
 
