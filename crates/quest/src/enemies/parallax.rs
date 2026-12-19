@@ -1,11 +1,12 @@
 //! Parallax Engine's railway. The signal clears as the ring closes.
 //! The locomotive's coupling rods run a quarter turn apart.
 
-// A peaked cap, a pair of lamps and a striped arm on a single pivot.
+// One lamp in a dark housing. Keep the sides and the arm's pivot
+// shaded so a guard's white aim diamond stands out on either side.
 pub(super) const SEMAPHORE: &[&str] = &[
-    "..tt", ".bbb", "bdhb", "bddb", ".bbb", "..tt", "..bb", ".ttt",
+    "..tt", ".bbb", ".tsb", ".sdd", ".sdh", ".sdd", ".tsb", ".bbb", "..tt",
 ];
-pub(super) const FLAG: &[&str] = &["bttst", "bttst"];
+pub(super) const FLAG: &[&str] = &["sttst", "sttst"];
 
 // A little boiler with twin exhaust pipes and a fire behind a grate.
 pub(super) const BOILER: &[&str] = &[
