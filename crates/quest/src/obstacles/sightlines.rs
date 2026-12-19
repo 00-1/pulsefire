@@ -110,6 +110,14 @@ impl Sightlines {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::game::{Instance, Scene, View};
+    use crate::mesh::MeshId;
+    use crate::obstacles::{scene_from, ARROW, EDGE};
+    use pulsefire_core::judge::Arena;
+    use pulsefire_core::obstacle::{Kind, Obstacle};
+    use pulsefire_core::tempo::TempoMap;
+
+    const RATE: u32 = 48_000;
 
     #[test]
     fn a_block_covering_just_one_eye_shrinks_for_both() {
@@ -137,15 +145,6 @@ mod tests {
         lines.protect([0., 1.6, -10.], 0.2);
         assert_eq!(size(&lines, 0.192), 0.18);
     }
-
-    use crate::game::{Instance, Scene, View};
-    use crate::mesh::MeshId;
-    use crate::obstacles::{scene_from, ARROW, EDGE};
-    use pulsefire_core::judge::Arena;
-    use pulsefire_core::obstacle::{Kind, Obstacle};
-    use pulsefire_core::tempo::TempoMap;
-
-    const RATE: u32 = 48_000;
 
     // Independent segment/box test, including the front and back of a
     // voxel. Tile meshes are flat even though the instance has Z scale 1.
@@ -210,5 +209,78 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn catalogue_warnings_keep_an_arrow_and_a_clear_aim_in_both_eyes() {
+        use crate::game::{HandPose, Play, PulseTrack};
+        use pulsefire_audio::song::{Song, CATALOGUE};
+        use pulsefire_core::{chart::Difficulty, obstacle::Level, tempo::PPQ};
+
+        let mut sc = Scene::default();
+        let mut lattice = Scene::default();
+        let mut outcomes = Vec::new();
+        let pulses = PulseTrack::default();
+        let mut checked = 0;
+        let mut small = 0;
+        let mut worst = (1.0, String::new());
+        for spec in CATALOGUE {
+            let song = Song::generate(spec);
+            for difficulty in Difficulty::ALL {
+                let chart = song.chart(difficulty);
+                let bars = spec.boss_bars();
+                let boss = [bars.start, bars.end].map(|b| chart.tempo.tick_to_frame(b * 4 * u64::from(PPQ), RATE));
+                for (seated, obstacles) in [(false, Level::Full), (true, Level::Full), (false, Level::Low), (true, Level::Low)] {
+                    let arena = Arena { seated, obstacles, ..Arena::default() };
+                    let mut play = Play::with_arena(&chart, RATE, arena);
+                    play.set_boss(boss);
+                    let list = play.judge.obstacles().list().to_vec();
+                    for (index, o) in list.iter().enumerate() {
+                        // Leave all nearby targets on screen, including mines.
+                        // Start the lean on the warning, reaching clearance by 3 m.
+                        for metres in [12., 9., 7., 6., 5., 4., 3., 2.] {
+                            let f = o.frame - (metres / o.speed * RATE as f32).round() as i64;
+                            let t = f as f64 / f64::from(RATE);
+                            outcomes.clear();
+                            play.judge.update_inputs(&[], f, &mut outcomes);
+                            let v = arena.head + o.way_out() * ((6.0 - metres) / 3.0).clamp(0., 1.);
+                            let viewer = [v.x, v.y, v.z];
+                            sc.clear();
+                            play.build_tracked_scene(f, t, chart.tempo.beat_at_seconds(t), &pulses, true, &[HandPose::default(); 2], viewer, &mut sc);
+                            assert_eq!(sc.sightlines.viewer, viewer);
+                            assert!(sc.sightlines.active);
+                            assert_eq!(sc.sightlines.aims.capacity(), 64);
+                            let largest = sc.lists[MeshId::Tile as usize].iter().filter(|i| i.color == ARROW)
+                                .map(|i| i.scale[0] / 0.12).fold(0.0, f32::max);
+                            if largest < 0.75 {
+                                small += 1;
+                                if largest < worst.0 {
+                                    worst = (largest, format!("{} {difficulty:?} seated={seated} {obstacles:?} {index} {o:?} at {metres} m", spec.id));
+                                }
+                            }
+
+                            // Isolate the obstacle meshes from the HUD, guns
+                            // and enemies. Cast to each actual drawn centre.
+                            lattice.clear();
+                            std::mem::swap(&mut lattice.sightlines, &mut sc.sightlines);
+                            scene_from(&mut lattice, &play.view, &list, index, f, RATE, &arena, 1., 0.);
+                            for aim in lattice.sightlines.aims.iter().filter(|a| !a.trail) {
+                                let to = [v.x + aim.x, v.y + aim.y, v.z - aim.depth];
+                                for dx in [-0.036, 0.036] {
+                                    let eye = [v.x + dx, v.y, v.z];
+                                    for mesh in [MeshId::Cube, MeshId::Tile] {
+                                        assert!(!lattice.lists[mesh as usize].iter().any(|i| intersects(i, mesh == MeshId::Tile, eye, to)),
+                                            "{} {difficulty:?} {o:?} at {metres} m covers {to:?} from {eye:?}", spec.id);
+                                    }
+                                    checked += 1;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(checked > 10_000);
+        assert_eq!(small, 0, "{checked} clear sightlines, smallest arrow {worst:?}");
     }
 }
