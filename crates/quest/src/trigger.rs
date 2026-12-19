@@ -151,7 +151,9 @@ pub struct Analog {
 /// its newest reading.
 #[derive(Default)]
 struct Pull {
-    down: bool,
+    // None until the first active reading. A pull can be active even
+    // without the XR clock mapping needed for interpolation.
+    down: Option<bool>,
     /// Last sync (XrTime) and the value it read.
     last: Option<(i64, Analog)>,
     /// Last distinct reading increased, retained across duplicate polls.
@@ -159,12 +161,16 @@ struct Pull {
 }
 
 impl Pull {
-    fn sync(&mut self, a: Analog, sync: i64, point: f32) -> Sample {
-        let release = point * RELEASE_AT;
-        let down = if self.down { a.value > release } else { a.value >= point };
+    fn observe(&mut self, a: Analog, point: f32) -> Sample {
+        let down = if self.down == Some(true) { a.value > point * RELEASE_AT } else { a.value >= point };
         // A returning action may already be held. The digital fallback
         // or the other button in BOTH may have kept the gate armed.
-        let changed = self.last.is_some() && down != self.down;
+        let changed = self.down.replace(down).is_some_and(|was| down != was);
+        Sample { down, changed, last_change_time: a.last_change_time }
+    }
+
+    fn sync(&mut self, a: Analog, sync: i64, point: f32) -> Sample {
+        let Sample { down, changed, .. } = self.observe(a, point);
         let (t, corrected) = sane_time(a.last_change_time, self.last.map(|l| l.0), sync);
         // On a moving pull the previous value predates the poll that saw it.
         // Even both readings can predate that poll. Only trust a short,
@@ -174,12 +180,12 @@ impl Pull {
         if let Some((prev, last)) = self.last {
             let at = last.last_change_time;
             let advancing = !corrected && sync >= prev && t > at;
-            if changed && last.value != a.value {
+            if changed && !corrected && last.value != a.value {
                 let moving = down && self.rising && advancing && t.saturating_sub(at) <= MAX_SPREAD_NS
                     && !sane_time(at, Some(prev), sync).1;
                 let start = if moving { at } else { prev };
                 if t > start {
-                    let level = if down { point } else { release };
+                    let level = if down { point } else { point * RELEASE_AT };
                     let after = ((a.value - level) / (a.value - last.value)).clamp(0.0, 1.0);
                     time -= ((t - start).min(MAX_SPREAD_NS) as f64 * f64::from(after)) as i64;
                 }
@@ -190,7 +196,6 @@ impl Pull {
                 advancing && !down && a.value > last.value
             };
         }
-        self.down = down;
         self.last = Some((sync, a));
         Sample { down, changed, last_change_time: time }
     }
@@ -265,7 +270,16 @@ impl FireReader {
                 if i == 0 {
                     self.lead.interrupt();
                 }
-                self.pulls[i] = Pull::default();
+                let pull = &mut self.pulls[i];
+                if let (Some(a), Some(p)) = (analog[i], point) {
+                    // No XR time conversion. Keep the threshold, hysteresis
+                    // and raw pose time. The host judges at this poll.
+                    pull.last = None;
+                    pull.rising = false;
+                    out[i] = Some(pull.observe(a, p));
+                } else {
+                    *pull = Pull::default();
+                }
                 continue;
             };
             let p = point.unwrap_or(SHADOW_POINT);
@@ -537,6 +551,34 @@ mod tests {
             let edge = p.sync(analog(0.5, 1008), 1010 * MS, 0.375);
             assert_eq!(edge.last_change_time, 1006 * MS);
         }
+    }
+
+    #[test]
+    fn undated_pull_edges_stay_at_the_observation_time() {
+        for stamp in [0, 900, 1030] {
+            let mut p = Pull::default();
+            p.sync(analog(0.0, 1000), 1000 * MS, 0.2);
+            let press = p.sync(analog(1.0, stamp), 1010 * MS, 0.2);
+            let release = p.sync(analog(0.0, stamp), 1020 * MS, 0.2);
+            assert!(press.down && press.changed && !release.down && release.changed);
+            assert_eq!((press.last_change_time, release.last_change_time), (1010 * MS, 1020 * MS));
+        }
+    }
+
+    #[test]
+    fn pull_without_conversion_keeps_the_fire_point_across_clock_recovery() {
+        let (mut reader, mut gate) = (FireReader::default(), Trigger::default());
+        let mut read = |value, at, sync| {
+            let a = Some(analog(value, at));
+            let (b, line) = reader.read(Some(0.2), [Some(UP); 2], [None, a], sync);
+            assert!(line.is_none());
+            gate.sync_edges(FireMode::Grip.sample(b[0], b[1], gate.down()))
+        };
+        assert_eq!(read(0.5, 990, None), Edges::default(), "held on return");
+        assert_eq!(read(0.0, 994, None).release, Some(994 * MS));
+        assert_eq!(read(0.25, 998, None).press, Some(998 * MS));
+        assert_eq!(read(0.15, 1002, None), Edges::default(), "above release");
+        assert_eq!(read(0.1, 1006, Some(1007 * MS)).release, Some(1006 * MS));
     }
 
     #[test]
