@@ -115,7 +115,9 @@ pub const PIP_RADIUS_SCALE_EASY: f32 = 0.9;
 ///   still judge as in rules 27 on charts with matching hashes.
 /// * 29: hold shots across presentation jumps straddling the clock cutoff.
 ///   Recorded song frames still judge as in rules 28.
-pub const RULES: u16 = 29;
+/// * 30: preserve earlier buffered hold aim on a backward audio correction.
+///   Recorded aim still judges as in rules 29.
+pub const RULES: u16 = 30;
 pub(crate) const DODGE_SYNC_RULES: u16 = 18;
 /// Newest rules a v1-v4 replay (no rules field) can have been recorded
 /// under: those formats predate rules 3.

@@ -28,9 +28,10 @@ impl Default for AimQueue {
 
 impl AimQueue {
     pub(super) fn push(&mut self, frame: i64, ray: Ray) {
-        // Song time ran backwards (pause rewind): older samples are stale.
+        // After a clock correction the first remapped poll can overlap
+        // queued predictions. Earlier, still-undelivered aim stays valid.
         if self.len > 0 && frame < self.buf[self.len - 1].0 {
-            self.len = 0;
+            self.len = self.buf[..self.len].partition_point(|&(f, _)| f < frame);
         }
         if self.len == AIM_QUEUE {
             // Full: replace the newest sample. Dropping the oldest would drop
@@ -131,6 +132,47 @@ impl Play {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn backward_correction_keeps_the_start_and_end_of_an_excursion() {
+        use pulsefire_core::chart::Chart;
+        let chart = Chart::parse(
+            "pulsefire-chart 1\nsong t\nseed 1\ndifficulty normal\nppq 480\ntempo 0 120\nhold 960 1 R d2 dur=960 path=d2>f2\n",
+        ).unwrap();
+        for recover in [true, false] {
+            let mut p = Play::new(&chart, 48_000, [0.0, 1.6, 0.0]);
+            let mut cues = Vec::new();
+            let start = p.judge.holds()[0].start;
+            let look = |v: Vec3| HandPose {
+                pos: [0.0, 1.6, 0.0],
+                rot: crate::math::quat_look([v.x, v.y - 1.6, v.z]),
+                valid: true,
+            };
+            let head = look(p.judge.hold_cursor(&p.judge.holds()[0], start));
+            p.shoot(start, Hand::Right, head, 0.0, &mut cues);
+            p.update(start, 0.0, &mut cues);
+            // Display leads by 200 ms. When the clock moves back 30 ms,
+            // aim through +320 ms has reached the judge. The return at
+            // +390 (or the slip at +350) must survive in the queue.
+            for (poll, ms) in (210..=570).step_by(10).chain((550..=1300).step_by(10)).enumerate() {
+                let shown = start + ms * 48;
+                let now = shown - 200 * 48;
+                let outside = if recover { (300..390).contains(&ms) } else { (350..550).contains(&ms) };
+                let pose = if outside {
+                    look(Vec3 { x: 7.0, y: 1.6, z: 0.0 })
+                } else {
+                    look(p.judge.hold_cursor(&p.judge.holds()[0], shown))
+                };
+                p.hold_input(now, shown, [false, true], &[HandPose::default(), pose], [None; 2]);
+                p.update(now, poll as f64 / 100.0, &mut cues);
+            }
+            let (back, _) = p.replay.play_back(&chart).unwrap();
+            assert_eq!(p.score.holds_broken, u32::from(!recover));
+            assert_eq!((back.holds_broken, back.score), (p.score.holds_broken, p.score.score));
+            let aims = p.replay.inputs.iter().filter(|e| e.kind == InputKind::Aim);
+            assert_eq!(aims.filter(|e| e.frame == start + 550 * 48).count(), 1);
+        }
+    }
 
     #[test]
     fn aim_queue_keeps_draining_when_the_offsets_exceed_its_span() {
