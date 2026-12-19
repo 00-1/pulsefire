@@ -154,7 +154,7 @@ fn last_drop(id: &str) -> (f64, f64, PulseTrack) {
     let song = Song::generate(spec);
     let n = spec.sections.iter().rposition(|s| s.0 == Section::Drop).expect("a drop");
     let beat = spec.sections[..n].iter().map(|s| f64::from(s.1) * 4.0).sum();
-    (beat, song.chart(Difficulty::Hard).tempo.seconds_at_beat(beat), PulseTrack::from_song(&song))
+    (beat, song.chart(Difficulty::Hard).tempo.tick_to_seconds((beat * f64::from(pulsefire_core::tempo::PPQ)) as u64), PulseTrack::from_song(&song))
 }
 
 /// Land, guns, beast, two targets bursting under fire, and the name.
