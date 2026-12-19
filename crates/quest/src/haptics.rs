@@ -21,6 +21,10 @@ const BUFFER: usize = 1056;
 /// thumps sit in the middle, long ones (mine) are a low thud.
 pub fn carrier_hz(ms: u32) -> f32 {
     match ms {
+        // Keep compressed impacts distinct from the 10 ms trigger click.
+        11 | 25 => 210.0,
+        9 => 170.0,
+        7 => 130.0,
         0..=12 => 250.0,
         13..=30 => 170.0,
         _ => 90.0,
@@ -266,6 +270,24 @@ mod tests {
         }
         assert_eq!(len(10, 0.0), 0);
         assert_eq!(len(10_000, 8000.0), MAX_SAMPLES);
+    }
+
+    #[test]
+    fn rapid_grades_remain_distinct_under_the_trigger_click() {
+        let mut pcm = PcmHaptics::default();
+        pcm.set_rate(0, 2000.0);
+        pcm.set_limit(0.7);
+        let mut energy = 0.0;
+        for (ms, amp) in [(7, 0.5), (9, 0.7), (11, 0.9)] {
+            pcm.clear(0);
+            assert!(pcm.add(0, 0.21, 10));
+            assert!(pcm.add(0, 0.7 * amp, ms));
+            let (buf, _) = pcm.pending(0).unwrap();
+            assert!(buf.len() < 24 && buf.iter().all(|s| s.abs() <= 0.7));
+            let next = buf.iter().map(|s| s * s).sum::<f32>();
+            assert!(next > energy);
+            energy = next;
+        }
     }
 
     #[test]
