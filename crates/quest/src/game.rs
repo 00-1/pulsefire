@@ -459,8 +459,15 @@ fn dot3(a: [f32; 3], b: [f32; 3]) -> f32 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static HASH_CALLS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
 /// Cheap deterministic hash -> [0, 1).
 pub(crate) fn hash01(mut x: u32) -> f32 {
+    #[cfg(test)]
+    HASH_CALLS.set(HASH_CALLS.get() + 1);
     x ^= x >> 16;
     x = x.wrapping_mul(0x7feb_352d);
     x ^= x >> 15;

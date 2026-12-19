@@ -28,7 +28,13 @@ fn cube(scene: &mut Scene, p: [f32; 3], size: f32, c: [f32; 3], level: f32) {
 
 /// An unlit square upright at `p`, facing the player's place.
 fn pixel(scene: &mut Scene, p: [f32; 3], size: [f32; 2], c: [f32; 3]) {
-    let rot = math::quat_axis_angle([0.0, 1.0, 0.0], (-p[0]).atan2(-p[2]));
+    // The bisector of +Z and the horizontal eye direction gives
+    // sin/cos of half the yaw. Air stays outside AIR_CLEAR, even
+    // behind the eye, so these vectors can never be opposite.
+    let [x, _, z] = p;
+    let w = (x * x + z * z).sqrt() - z;
+    let inv = 1.0 / (x * x + w * w).sqrt();
+    let rot = [0.0, -x * inv, 0.0, w * inv];
     scene.push(MeshId::Tile, p, [size[0], size[1], 1.0], rot, [c[0], c[1], c[2], 1.0]);
 }
 
@@ -112,6 +118,29 @@ pub const AIR_CLEAR: f32 = 2.2;
 const WISPS: u32 = 4;
 const WISP_POINTS: u32 = 14;
 
+// The same motes in every biome, with different motion and colour.
+// Build the random coordinates and the wisps' local geometry just once.
+const MAX_MOTES: usize = 168;
+static MOTES: std::sync::LazyLock<[[f32; 7]; MAX_MOTES]> = std::sync::LazyLock::new(|| {
+    std::array::from_fn(|k| std::array::from_fn(|j| hash01(k as u32 * 7919 + (j as u32 + 1) * 131 + 17)))
+});
+
+struct Wisp {
+    seed: [f32; 5],
+    offsets: [[f32; 3]; WISP_POINTS as usize],
+}
+
+static SWARMS: std::sync::LazyLock<[Wisp; WISPS as usize]> = std::sync::LazyLock::new(|| {
+    std::array::from_fn(|w| Wisp {
+        seed: std::array::from_fn(|j| hash01(w as u32 * 6151 + (j as u32 + 1) * 193 + 5)),
+        offsets: std::array::from_fn(|i| {
+            let q = |salt: u32| hash01((w as u32 * 64 + i as u32) * 4447 + salt * 71) * 2.0 - 1.0;
+            let out = 0.25 + 0.65 * i as f32 / WISP_POINTS as f32;
+            math::normalize([q(1), q(2), q(3) + 0.01]).map(|v| v * out)
+        }),
+    })
+});
+
 /// Colours and level of the drifting air.
 #[derive(Clone, Copy, Debug)]
 pub struct Air {
@@ -156,8 +185,9 @@ pub fn air(scene: &mut Scene, theme: u8, beat: f64, a: &Air) {
     let tint = mix(d.accent);
     let level = a.level * (0.45 + 0.25 * a.pulse);
     let length = f64::from(AIR_NEAR - AIR_FAR);
-    for k in 0..(d.count as f32 * a.amount) as u32 {
-        let r = |salt: u32| hash01(k.wrapping_mul(7919).wrapping_add(salt * 131 + 17));
+    let count = (d.count as f32 * a.amount) as usize;
+    for (k, seed) in MOTES.iter().take(count).enumerate() {
+        let r = |salt: usize| seed[salt - 1];
         let along = wrap(f64::from(r(1)) + beat * RIDE_M_PER_BEAT / length);
         let up = wrap(f64::from(r(2)) + beat * f64::from(d.rise * (0.7 + 0.6 * r(3)) / AIR_Y));
         // Each keeps to its side of the lane the player looks along.
@@ -183,17 +213,15 @@ pub fn air(scene: &mut Scene, theme: u8, beat: f64, a: &Air) {
     // Wisps: tumbling swarms, brighter at the heart, that keep up with the
     // player for a while.
     let heart = mix(0.6);
-    for w in 0..(WISPS as f32 * a.amount).ceil() as u32 {
-        let r = |salt: u32| hash01(w.wrapping_mul(6151).wrapping_add(salt * 193 + 5));
-        let along = wrap((f64::from(w) + f64::from(r(1))) / f64::from(WISPS) + 0.4 * beat * RIDE_M_PER_BEAT / length);
+    let count = (WISPS as f32 * a.amount).ceil() as usize;
+    for (w, swarm) in SWARMS.iter().take(count).enumerate() {
+        let r = |salt: usize| swarm.seed[salt - 1];
+        let along = wrap((w as f64 + f64::from(r(1))) / f64::from(WISPS) + 0.4 * beat * RIDE_M_PER_BEAT / length);
         let side = if w % 2 == 0 { -1.0 } else { 1.0 };
         let bob = (wrap(beat / 16.0 + f64::from(r(2))) * std::f32::consts::TAU).sin();
         let centre = [side * (6.0 + 3.0 * r(3)), 2.2 + 1.8 * r(4) + 0.4 * bob, AIR_FAR + along * (AIR_NEAR - AIR_FAR)];
         let (sin, cos) = (wrap(beat / 12.0 + f64::from(r(5))) * std::f32::consts::TAU).sin_cos();
-        for i in 0..WISP_POINTS {
-            let q = |salt: u32| hash01((w * 64 + i).wrapping_mul(4447).wrapping_add(salt * 71)) * 2.0 - 1.0;
-            let out = 0.25 + 0.65 * i as f32 / WISP_POINTS as f32;
-            let o = math::normalize([q(1), q(2), q(3) + 0.01]).map(|v| v * out);
+        for (i, o) in swarm.offsets.iter().enumerate() {
             let p = [centre[0] + o[0] * cos - o[2] * sin, centre[1] + o[1], centre[2] + o[0] * sin + o[2] * cos];
             let glint = level * (1.1 - 0.6 * i as f32 / WISP_POINTS as f32);
             pixel(scene, p, [0.085 * ends(along); 2], heart.map(|v| v * glint));
@@ -259,6 +287,32 @@ mod tests {
         let mut s = Scene::default();
         air(&mut s, theme, beat, &Air { base: [0.2, 0.3, 0.65], accent: [1.0, 0.35, 0.6], pulse: 1.0, level: 1.0, amount });
         s
+    }
+
+    #[test]
+    fn air_faces_the_eye_through_the_whole_ride() {
+        for theme in 0..THEMES {
+            for beat in [0., 1.25, 12.5, 911.3] {
+                for i in pixels(&air_at(theme, beat, 1.)) {
+                    let [x, _, z, _] = i.pos;
+                    let old = math::quat_axis_angle([0., 1., 0.], (-x).atan2(-z));
+                    for (a, b) in i.rot.into_iter().zip(old) {
+                        assert!((a - b).abs() < 1e-6, "{x} {z}: {a} vs {b}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn air_seed_budget() {
+        air_at(9, 0., 1.);
+        for theme in 0..THEMES {
+            assert!(drift(theme).count as usize <= MAX_MOTES);
+            crate::game::HASH_CALLS.set(0);
+            air_at(theme, 17., 1.);
+            assert_eq!(crate::game::HASH_CALLS.get(), 0);
+        }
     }
 
     #[test]
