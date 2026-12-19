@@ -18,6 +18,7 @@ mod courier;
 mod forge;
 mod glass_rays;
 mod paddy;
+mod parade;
 mod parallax;
 mod tin;
 mod undertow;
@@ -96,9 +97,13 @@ pub enum Species {
     Boiler,
     Flywheel,
     Locomotive,
+    LunaMoth,
+    HawkMoth,
+    PlumeMoth,
+    AtlasMoth,
 }
 
-pub const SPECIES: usize = 49;
+pub const SPECIES: usize = 53;
 pub const ALL: [Species; SPECIES] = {
     use Species::*;
     [
@@ -112,6 +117,7 @@ pub const ALL: [Species; SPECIES] = {
         Coil, Dynamo, Relay, Breaker,
         Anglerfish, Squid, SeaTurtle, Pufferfish,
         Semaphore, Boiler, Flywheel, Locomotive,
+        LunaMoth, HawkMoth, PlumeMoth, AtlasMoth,
     ]
 };
 
@@ -166,6 +172,10 @@ const BODIES: [&[&str]; SPECIES] = [
     parallax::BOILER,
     parallax::FLYWHEEL,
     parallax::LOCOMOTIVE,
+    parade::LUNA,
+    parade::HAWK,
+    parade::PLUME,
+    parade::ATLAS,
 ];
 
 /// A moving part: a flat picture whose left column is the joint. A `whole`
@@ -205,7 +215,10 @@ const FLIPPER: usize = 26;
 const FLAG: usize = 27;
 const SPOKES: usize = 28;
 const ROD: usize = 29;
-const PARTS: [Part; 30] = [
+const LUNA_WING: usize = 30;
+const PLUME_WING: usize = 31;
+const ATLAS_WING: usize = 32;
+const PARTS: [Part; 33] = [
     Part { rows: &[".tt.", "tttt", "tbtt", "tttt", "ttt.", ".tt.", ".t.."], whole: false },
     Part { rows: &["..b.b", "..bbb", "bbbb.", "...b."], whole: false },
     Part { rows: &["..t", "ttt", "tst", "ttt", "..t"], whole: false },
@@ -236,6 +249,9 @@ const PARTS: [Part; 30] = [
     Part { rows: parallax::FLAG, whole: false },
     Part { rows: parallax::SPOKES, whole: true },
     Part { rows: parallax::ROD, whole: false },
+    Part { rows: parade::TAILS, whole: false },
+    Part { rows: parade::FRINGE, whole: false },
+    Part { rows: parade::HOOK, whole: false },
 ];
 
 pub const ENEMY_MESHES: usize = SPECIES + PARTS.len();
@@ -278,6 +294,8 @@ enum Move {
     SignalClear,
     /// Follow the locomotive's crankpins.
     Couple,
+    /// Lift and sweep together through the long eighth of a shuffle.
+    Flutter(f32),
 }
 
 struct Limb {
@@ -331,6 +349,10 @@ fn limb(s: Species) -> Option<Limb> {
         Species::Boiler => None,
         Species::Flywheel => one(SPOKES, 0.0, -1.25, Move::Wheel(0.125)),
         Species::Locomotive => pair(ROD, 2.6, -0.5, -1.25, Move::Couple),
+        Species::LunaMoth => pair(LUNA_WING, 0.3, 0.05, -0.85, Move::Flutter(0.28)),
+        Species::HawkMoth => None,
+        Species::PlumeMoth => pair(PLUME_WING, 0.7, 0.75, -0.8, Move::Flutter(0.43)),
+        Species::AtlasMoth => pair(ATLAS_WING, 0.35, 0.2, -0.85, Move::Flutter(0.28)),
     }
 }
 
@@ -346,7 +368,7 @@ const BIOMES: [[Species; 4]; 13] = {
         [Coil, Dynamo, Relay, Breaker],
         [Anglerfish, Squid, SeaTurtle, Pufferfish],
         [Semaphore, Boiler, Flywheel, Locomotive],
-        [Moth, Hopper, Sprout, Beetle],
+        [LunaMoth, HawkMoth, PlumeMoth, AtlasMoth],
         [Crab, Owl, Watcher, Drone],
         [Owl, Sprout, Fish, Hopper],
         [Cat, Pigeon, Signal, Tram],
@@ -463,6 +485,8 @@ pub(crate) fn draw_timed(scene: &mut Scene, s: Species, st: &Stance, to_hit: Opt
             // Rigid housings keep their stops aligned with the moving parts.
             Species::Coil | Species::Dynamo | Species::Relay | Species::Breaker => 0.0,
             Species::Semaphore | Species::Boiler | Species::Flywheel => 0.0,
+            // Keep the wing roots steady through the turnaround.
+            Species::LunaMoth | Species::PlumeMoth | Species::AtlasMoth => 0.0,
             _ => 0.09 * (-5.0 * b.rem_euclid(1.0) as f32).exp(),
         };
         (lean, 1.0 + squash, 1.0 - squash)
@@ -524,6 +548,7 @@ pub(crate) fn draw_timed(scene: &mut Scene, s: Species, st: &Stance, to_hit: Opt
             }
             Move::Switch => hinge(0.76 * circuit::gap(st.beat, to_hit)),
             Move::Jet => hinge(undertow::jet(st.beat)),
+            Move::Flutter(amp) => parade::wing(st.beat, amp, side),
             Move::SignalClear => about_z(parallax::signal(st.beat, to_hit)),
             Move::Couple => {
                 let [x, y] = parallax::crank(st.beat, side);
