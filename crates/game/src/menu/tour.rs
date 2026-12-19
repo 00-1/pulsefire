@@ -13,14 +13,24 @@ const TOUR_SONGS: usize = 4;
 pub fn tours(songs: &[SongInfo]) -> Vec<Vec<usize>> {
     let mut order: Vec<usize> = (0..songs.len()).filter(|&i| !songs[i].tutorial).collect();
     order.sort_by_key(|&i| songs[i].unlock_stars);
-    let mut out: Vec<Vec<usize>> = order.chunks(TOUR_SONGS).map(<[usize]>::to_vec).collect();
-    if out.len() > 1 && out.last().is_some_and(|t| t.len() == 1) {
-        let last = out.pop().unwrap_or_default();
-        if let Some(t) = out.last_mut() {
-            t.extend(last);
-        }
-    }
-    out
+    let count = tour_count(order.len());
+    (0..count)
+        .map(|i| {
+            let end = if i + 1 == count { order.len() } else { (i + 1) * TOUR_SONGS };
+            order[i * TOUR_SONGS..end].to_vec()
+        })
+        .collect()
+}
+
+// Fold a lone last song into its predecessor. Page navigation needs only
+// this count, without sorting or allocating the setlists.
+fn tour_count(n: usize) -> usize {
+    let merge = n > TOUR_SONGS && n % TOUR_SONGS == 1;
+    n.div_ceil(TOUR_SONGS) - usize::from(merge)
+}
+
+pub(super) fn count(songs: &[SongInfo]) -> usize {
+    tour_count(songs.iter().filter(|s| !s.tutorial).count())
 }
 
 /// Use the actual setlist for both display and persistence. A changed
@@ -105,7 +115,7 @@ impl FrontEnd {
     pub(super) fn step_tour(&mut self, dir: usize, cmds: &mut Vec<Command>) {
         self.tour_run = None;
         self.endless = None;
-        let n = tours(&self.songs).len() + 1;
+        let n = count(&self.songs) + 1;
         self.select_tour((self.tour + dir) % n);
         cmds.push(Command::Preview(self.preview()));
     }

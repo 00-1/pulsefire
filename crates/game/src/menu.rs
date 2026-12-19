@@ -1649,7 +1649,7 @@ impl FrontEnd {
             Act::Equip(k, i) => self.equip(k, i, cmds),
             Act::Record(song, d) => self.open_record(song, d, cmds),
             Act::Daily => self.open_daily(cmds),
-            Act::PrevTour => self.step_tour(tour::tours(&self.songs).len(), cmds),
+            Act::PrevTour => self.step_tour(tour::count(&self.songs), cmds),
             Act::NextTour => self.step_tour(1, cmds),
             Act::OneHandRuns => {
                 self.one_hand_runs ^= true;
@@ -4521,6 +4521,7 @@ mod tests {
             v.extend((0..n).map(|i| SongInfo { unlock_stars: i as u32, ..base }));
             tour::tours(&v).iter().map(Vec::len).collect()
         };
+        assert_eq!((of(0), of(1), of(9), of(10)), (vec![], vec![1], vec![4, 5], vec![4, 4, 2]));
         assert_eq!((of(3), of(4), of(5), of(7), of(11)), (vec![3], vec![4], vec![5], vec![4, 3], vec![4, 4, 3]));
         let mut v = songs();
         v.swap(1, 4);
