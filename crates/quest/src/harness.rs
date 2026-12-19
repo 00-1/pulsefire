@@ -521,6 +521,8 @@ mod tests {
             let song = d.app.fe.selected_song();
             d.press(Act::Start);
             let arena = d.app.running().unwrap().0.judge.arena;
+            let walls = d.app.running().unwrap().0.judge.obstacles().list().len() as u32;
+            assert!(walls > 0, "{m:?}");
             assert!(arena.seated && arena.head.y == 1.2 && arena.speed_pct == 120);
             // Release the trigger in the pause menu, then reacquire the
             // same hold during the rewind. Even 1 LIFE should survive.
@@ -581,6 +583,9 @@ mod tests {
             assert_eq!((score.score, score.max_combo, score.perfect), (r.score, r.max_combo, r.counts[0]), "{m:?}");
             assert!(score.ticks_held > 0 && score.ticks_dropped == 0 && score.holds_broken == 0, "{m:?}");
             assert_eq!(score.one_life, m == Modifier::OneLife);
+            assert_eq!(r.obstacles, (walls, walls));
+            assert_eq!((score.obstacles_passed, score.obstacles_hit), (walls, 0));
+            assert!(replay.poses.iter().any(|p| p.head.unwrap().pos.x.abs() > 0.01));
         }
     }
 
