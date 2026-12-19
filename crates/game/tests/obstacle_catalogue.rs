@@ -1,0 +1,184 @@
+//! Walls and beams on every song of the catalogue (GAME_DESIGN §2,
+//! Obstacles), judged from simulated head paths shaped like a person's:
+//! a lean that eases out and back, short of the edge, back too soon, in at
+//! the last moment, or the wrong way. The core tests use made-up charts.
+//! These use the real ones, so a charter or tempo change that leaves a song
+//! without obstacles, crowds them, or lets a dodge cost a shot fails here.
+
+use pulsefire_audio::song::{Song, CATALOGUE};
+use pulsefire_core::autoplay;
+use pulsefire_core::chart::{Chart, Difficulty};
+use pulsefire_core::judge::{Arena, Input, Judge, Judgement, Outcome, Part};
+use pulsefire_core::obstacle::{spacing_beats, Kind, Level, Obstacle, LEAN_SEATED_M};
+use pulsefire_core::tempo::PPQ;
+
+const RATE: u32 = 48_000;
+/// Head samples per second (the headset's display rate).
+const HZ: i64 = 90;
+
+/// How far along the way out the head is, 0 to 1, at `secs` before the
+/// obstacle's beat (negative: after it).
+type Path = fn(f32) -> f32;
+
+fn ease(x: f32) -> f32 {
+    let x = x.clamp(0.0, 1.0);
+    x * x * (3.0 - 2.0 * x)
+}
+
+/// Eases out from 1 s before, is there 0.25 s before, stays to 0.1 s after,
+/// then eases back over 0.3 s.
+fn lean(s: f32) -> f32 {
+    ease((1.0 - s) / 0.75).min(ease((s + 0.4) / 0.3))
+}
+
+/// Out in good time, but back in the middle 0.1 s before the beat, just
+/// before the judged window opens.
+fn back_too_soon(s: f32) -> f32 {
+    ease((1.0 - s) / 0.5).min(ease((s - 0.1) / 0.3))
+}
+
+/// Starts late and is only out 30 ms before the beat, inside the window.
+fn last_moment(s: f32) -> f32 {
+    ease((0.6 - s) / 0.57).min(ease((s + 0.4) / 0.3))
+}
+
+/// Head samples for every obstacle: `reach` metres along its way out at the
+/// top of `path`, `sign` -1 for the wrong way.
+fn heads(j: &Judge, path: Path, reach: impl Fn(&Obstacle) -> f32, sign: f32) -> Vec<Input> {
+    let step = i64::from(RATE) / HZ;
+    let mut out = Vec::new();
+    for o in j.obstacles().list() {
+        let dir = o.way_out().norm() * sign;
+        let first = o.frame - i64::from(RATE) * 6 / 5;
+        let mut f = first - first.rem_euclid(step);
+        while f <= o.frame + i64::from(RATE) / 2 {
+            let s = (o.frame - f) as f32 / RATE as f32;
+            out.push(Input::head(f, j.arena.head + dir * (reach(o) * path(s))));
+            f += step;
+        }
+    }
+    out
+}
+
+/// Judges `inputs` one frame at a time, as the replayer does, to the end.
+fn play(j: &mut Judge, mut inputs: Vec<Input>) -> Vec<Outcome> {
+    Judge::sort_batch(&mut inputs);
+    let mut out = Vec::new();
+    for batch in inputs.chunk_by(|a, b| a.frame == b.frame) {
+        j.update_inputs(batch, batch[0].frame, &mut out);
+    }
+    let end = j.last_frame().max(j.obstacles().list().last().map_or(0, |o| o.frame)) + i64::from(RATE);
+    j.update_inputs(&[], end, &mut out);
+    out
+}
+
+fn dodges(out: &[Outcome]) -> Vec<Judgement> {
+    out.iter().filter(|o| o.part == Part::Obstacle).map(|o| o.judgement).collect()
+}
+
+/// Every chart of the catalogue, with its song's name for messages.
+fn charts() -> Vec<(String, Chart)> {
+    CATALOGUE
+        .iter()
+        .flat_map(|spec| {
+            let song = Song::generate(*spec);
+            Difficulty::ALL.into_iter().map(move |d| (format!("{} {d:?}", spec.id), song.chart(d)))
+        })
+        .collect()
+}
+
+#[test]
+fn every_chart_gets_obstacles_on_the_beat_and_spaced_out() {
+    let beat = u64::from(PPQ);
+    for (name, c) in charts() {
+        let first = c.tempo.tick_to_frame(c.notes[0].tick + 8 * beat, RATE);
+        let end = c.notes.iter().map(|n| n.end_tick()).max().unwrap();
+        let last = c.tempo.tick_to_frame(end - 4 * beat, RATE);
+        for seated in [false, true] {
+            let mut count = [0; 2];
+            for (k, level) in [Level::Low, Level::Full].into_iter().enumerate() {
+                let j = Judge::new(&c, RATE, Arena { obstacles: level, seated, ..Arena::default() });
+                let list = j.obstacles().list();
+                count[k] = list.len();
+                // Ticks of each beat, to find them again from their frames.
+                let ticks: Vec<u64> = list
+                    .iter()
+                    .map(|o| (0..=end / beat).map(|b| b * beat).find(|&t| c.tempo.tick_to_frame(t, RATE) == o.frame).unwrap_or_else(|| panic!("{name}: off the beat at {}", o.frame)))
+                    .collect();
+                let gap = spacing_beats(c.difficulty, level) * beat;
+                assert!(ticks.windows(2).all(|w| w[1] - w[0] >= gap), "{name} {level:?} seated {seated}: {ticks:?}");
+                assert!(list.iter().all(|o| o.frame >= first && o.frame <= last), "{name}: in the first two bars or the last one");
+                if seated {
+                    assert!(list.iter().all(|o| o.kind != Kind::Beam && o.clear == LEAN_SEATED_M), "{name}: seated players lean");
+                }
+            }
+            // Fewer on LOW, and never none: a song with a long empty
+            // stretch still has room for a few.
+            assert!(count[0] >= 2 && count[0] < count[1] && count[1] >= 4, "{name} seated {seated}: {count:?}");
+        }
+    }
+}
+
+#[test]
+fn a_person_shaped_dodge_passes_every_obstacle_and_costs_no_shot() {
+    for (name, c) in charts() {
+        for seated in [false, true] {
+            let arena = Arena { obstacles: Level::Full, seated, ..Arena::default() };
+            let fresh = || Judge::new(&c, RATE, arena);
+            let j = fresh();
+            let n = j.obstacles().list().len();
+            let mut inputs = autoplay::inputs(&j);
+            let shots = inputs.len();
+            inputs.extend(heads(&j, lean, |o| o.clear + 0.03, 1.0));
+            assert!(inputs.len() > shots, "{name}: no head samples");
+            let out = play(&mut fresh(), inputs);
+            assert_eq!(dodges(&out), vec![Judgement::MinePassed; n], "{name} seated {seated}");
+            let lost: Vec<_> = out.iter().filter(|o| o.part != Part::Obstacle && matches!(o.judgement, Judgement::Miss | Judgement::MineHit)).collect();
+            assert!(lost.is_empty(), "{name} seated {seated}: a dodge cost {lost:?}");
+            // In at the last moment, still inside the window.
+            let out = play(&mut fresh(), heads(&j, last_moment, |o| o.clear + 0.03, 1.0));
+            assert_eq!(dodges(&out), vec![Judgement::MinePassed; n], "{name} seated {seated}: last moment");
+        }
+    }
+}
+
+#[test]
+fn short_early_or_wrong_way_dodges_hit_every_obstacle() {
+    // Every song once, its hardest chart: the paths do not depend on notes.
+    for (name, c) in charts().into_iter().filter(|(_, c)| c.difficulty == Difficulty::Expert) {
+        for seated in [false, true] {
+            let arena = Arena { obstacles: Level::Full, seated, ..Arena::default() };
+            let j = Judge::new(&c, RATE, arena);
+            let n = j.obstacles().list().len();
+            let cases: [(&str, Path, f32, f32); 3] = [("two centimetres short", lean, -0.02, 1.0), ("back too soon", back_too_soon, 0.06, 1.0), ("the wrong way", lean, 0.06, -1.0)];
+            for (what, path, spare, sign) in cases {
+                let out = play(&mut Judge::new(&c, RATE, arena), heads(&j, path, |o| o.clear + spare, sign));
+                assert_eq!(dodges(&out), vec![Judgement::MineHit; n], "{name} seated {seated}: {what}");
+            }
+            // Standing still, head tracked.
+            let still = play(&mut Judge::new(&c, RATE, arena), heads(&j, lean, |_| 0.0, 1.0));
+            assert_eq!(dodges(&still), vec![Judgement::MineHit; n], "{name} seated {seated}: still");
+        }
+    }
+}
+
+#[test]
+fn a_seated_lean_is_not_enough_standing() {
+    let spec = CATALOGUE.last().unwrap();
+    let c = Song::generate(*spec).chart(Difficulty::Hard);
+    let standing = Arena { obstacles: Level::Full, ..Arena::default() };
+    let j = Judge::new(&c, RATE, standing);
+    let walls = j.obstacles().list().iter().filter(|o| o.kind != Kind::Beam).count();
+    assert!(walls > 0);
+    let out = play(&mut Judge::new(&c, RATE, standing), heads(&j, lean, |_| LEAN_SEATED_M + 0.03, 1.0));
+    let hit = j.obstacles().list().iter().zip(dodges(&out)).filter(|(o, d)| o.kind != Kind::Beam && *d == Judgement::MineHit).count();
+    assert_eq!(hit, walls, "{}", spec.id);
+}
+
+#[test]
+fn the_lean_paths_are_what_they_say() {
+    // Out and back in the middle, as the cases above rely on.
+    assert_eq!((lean(1.2), lean(0.25), lean(-0.1), lean(-0.5)), (0.0, 1.0, 1.0, 0.0));
+    assert!(back_too_soon(0.4) == 1.0 && back_too_soon(0.1) == 0.0 && back_too_soon(0.0) == 0.0);
+    assert!(last_moment(0.1) < 1.0 && last_moment(0.03) == 1.0 && last_moment(-0.02) == 1.0);
+}
