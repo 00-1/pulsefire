@@ -12,6 +12,7 @@
 //!   (XR_FB_foveation_vulkan) as a 4th attachment referenced only through
 //!   `VkRenderPassFragmentDensityMapCreateInfoEXT`. Off for lavapipe.
 
+mod palette;
 use ash::vk;
 
 use crate::game::{Ground, Instance, Scene};
@@ -23,6 +24,7 @@ use crate::terrain::Piece;
 pub const VIEW_COUNT: u32 = 2;
 pub const SAMPLES: vk::SampleCountFlags = vk::SampleCountFlags::TYPE_4;
 pub const MAX_INSTANCES: usize = 8192;
+const RAMP_OFFSET: u64 = (MAX_INSTANCES * std::mem::size_of::<Instance>()) as u64;
 
 /// Where each mesh's instances go in the buffer as (first, count), how many
 /// fit in all, and how many do not.
@@ -266,7 +268,7 @@ impl Renderer {
         r.indices = make_buffer(device, &mem_props, xbytes as u64, vk::BufferUsageFlags::INDEX_BUFFER)?;
         std::ptr::copy_nonoverlapping(indices.as_ptr() as *const u8, r.indices.ptr, xbytes);
         drop(indices);
-        let ibytes = (MAX_INSTANCES * std::mem::size_of::<Instance>()) as u64;
+        let ibytes = RAMP_OFFSET + std::mem::size_of::<palette::Ramp>() as u64;
         for _ in 0..frames_in_flight {
             r.instances.push(make_buffer(device, &mem_props, ibytes, vk::BufferUsageFlags::VERTEX_BUFFER)?);
         }
@@ -458,9 +460,16 @@ impl Renderer {
                 }
             }
         }
+        if !self.ride_draws.is_empty() {
+            // Land and movers share arena and sun RGB. Only the remaining
+            // parameters (including roll and beat lines) vary by piece.
+            let first = &scene.ground[0].inst;
+            debug_assert!(scene.ground.iter().all(|g| g.inst.scale[..3] == first.scale[..3] && g.inst.rot[..3] == first.rot[..3]));
+            dst.add(MAX_INSTANCES).cast::<palette::Ramp>().write(palette::ramp(first));
+        }
         self.last_instances = n;
         self.dropped = self.dropped.saturating_add(dropped as u32);
-        debug_assert!(n as u64 * 64 <= buf.size);
+        debug_assert!(n <= MAX_INSTANCES && RAMP_OFFSET + std::mem::size_of::<palette::Ramp>() as u64 <= buf.size);
 
         let clears = [
             vk::ClearValue { color: vk::ClearColorValue { float32: clear } },
@@ -485,7 +494,7 @@ impl Renderer {
         d.cmd_set_scissor(cmd, 0, &[vk::Rect2D { offset: vk::Offset2D::default(), extent: e }]);
         let pc: &[u8] = std::slice::from_raw_parts(view_proj.as_ptr() as *const u8, 128);
         d.cmd_push_constants(cmd, self.layout, vk::ShaderStageFlags::VERTEX, 0, pc);
-        d.cmd_bind_vertex_buffers(cmd, 0, &[self.vertices.buf, buf.buf], &[0, 0]);
+        d.cmd_bind_vertex_buffers(cmd, 0, &[self.vertices.buf, buf.buf, buf.buf], &[0, 0, RAMP_OFFSET]);
         d.cmd_bind_index_buffer(cmd, self.indices.buf, 0, vk::IndexType::UINT16);
         // Everything solid, the land, the sky, then what adds light: one bind each.
         let mut bound = None;
@@ -741,13 +750,16 @@ unsafe fn make_pipeline(d: &ash::Device, render_pass: vk::RenderPass, layout: vk
     ];
     let ground = pass == Pass::Ground;
     let stride = if ground { std::mem::size_of::<Land>() } else { std::mem::size_of::<Vertex>() };
+    let shared = ground && !reference;
     let bindings = [
         vk::VertexInputBindingDescription { binding: 0, stride: stride as u32, input_rate: vk::VertexInputRate::VERTEX },
         vk::VertexInputBindingDescription { binding: 1, stride: std::mem::size_of::<Instance>() as u32, input_rate: vk::VertexInputRate::INSTANCE },
+        // Zero stride broadcasts the same palette at every firstInstance.
+        vk::VertexInputBindingDescription { binding: 2, stride: 0, input_rate: vk::VertexInputRate::INSTANCE },
     ];
     let f3 = vk::Format::R32G32B32_SFLOAT;
     let f4 = vk::Format::R32G32B32A32_SFLOAT;
-    let attrs = [
+    let mut attrs = vec![
         vk::VertexInputAttributeDescription { location: 0, binding: 0, format: f3, offset: 0 },
         vk::VertexInputAttributeDescription { location: 1, binding: 0, format: if ground { vk::Format::R32_UINT } else { f3 }, offset: 12 },
         vk::VertexInputAttributeDescription { location: 2, binding: 1, format: f4, offset: 0 },
@@ -755,8 +767,11 @@ unsafe fn make_pipeline(d: &ash::Device, render_pass: vk::RenderPass, layout: vk
         vk::VertexInputAttributeDescription { location: 4, binding: 1, format: f4, offset: 32 },
         vk::VertexInputAttributeDescription { location: 5, binding: 1, format: f4, offset: 48 },
     ];
+    if shared {
+        attrs.extend((0..6).map(|i| vk::VertexInputAttributeDescription { location: 6 + i, binding: 2, format: f4, offset: 16 * i }));
+    }
     let vi = vk::PipelineVertexInputStateCreateInfo::default()
-        .vertex_binding_descriptions(&bindings)
+        .vertex_binding_descriptions(&bindings[..2 + usize::from(shared)])
         .vertex_attribute_descriptions(&attrs);
     let ia = vk::PipelineInputAssemblyStateCreateInfo::default().topology(vk::PrimitiveTopology::TRIANGLE_LIST);
     let vp = vk::PipelineViewportStateCreateInfo::default().viewport_count(1).scissor_count(1);
