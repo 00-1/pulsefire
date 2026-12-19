@@ -1091,6 +1091,7 @@ unsafe fn run_vulkan(
         let tilt = game.fe.profile.settings.get(Key::AimAngle) as f32;
         for h in 0..2 {
             let (pose, flags) = locate_hand(&hands.aim_spaces[h], &stage, fs.predicted_display_time).unwrap_or_default();
+            let pose = HandPose { valid: pose.valid && lc.hands_shown(), ..pose };
             hand_poses[h] = pose.tilted(tilt);
             aim_tracked[h] = pose.valid && flags.contains(xr::SpaceLocationFlags::ORIENTATION_TRACKED);
             if let Some(press) = presses[h] {
