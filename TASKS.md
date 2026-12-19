@@ -41,6 +41,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Calibration on Bluetooth (S, after the owner's pass B3): past 250 ms the step refuses the result. Widen `MAX_OFFSET_MS` and `Key::range` together if real headphones need it (the aim queue in `quest/src/game.rs` then has to grow).
 
 ## In progress
+- [ ] Claude worker 1 (lw1) 2026-12-19 03:30: review of start-up cost and the look after the terrain merge.
 - [ ] Astra 2026-12-19 03:20 UTC — A4 audio reporting (S, any worker) — In `tools/headset_log.py`, separate callback intervals spanning start, pause, resume or end from uninterrupted play. Keep mixed overruns visible without charging them to a song. Test an overrun before pause reported while paused and one during pause reported after resume.
 
 ## Done
