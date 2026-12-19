@@ -113,6 +113,9 @@ impl FrontEnd {
         let yesterday = old.filter(|d| d.done && d.day != 0 && d.day == day - 1);
         let streak = same.or(yesterday).map_or(0, |d| d.streak);
         let best = old.map_or(0, |d| d.best);
+        // A fresh pick retires the previous row even if a later clock
+        // rollback happens to draw the same song and modifier again.
+        self.profile.tails.retain(|key, _| !key.starts_with("daily "));
         self.profile.daily = Some(Daily { day, song: open[i].id.to_string(), modifier, unknown_modifier: None, done, streak, best });
         self.dirty = true;
     }
@@ -236,6 +239,19 @@ mod tests {
                 last.clone_from(&pick.song);
             }
         }
+    }
+
+    #[test]
+    fn retired_daily_fields_do_not_return_after_clock_rollback() {
+        let mut d = Driver::new();
+        d.fe.set_day(100);
+        let text = d.fe.profile.to_text().lines().find(|l| l.starts_with("daily ")).unwrap().to_owned();
+        d.fe.profile = Profile::parse(&format!("pulsefire-profile 1\n{text} old_goal")).unwrap();
+        d.fe.set_day(102);
+        assert_eq!(Profile::parse(&d.fe.profile.to_text()).unwrap(), d.fe.profile);
+        d.fe.set_day(100);
+        assert!(d.fe.profile.to_text().lines().any(|l| l == text));
+        assert!(!d.fe.profile.to_text().contains("old_goal"));
     }
 
     #[test]
