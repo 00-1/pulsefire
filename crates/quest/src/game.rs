@@ -3087,15 +3087,19 @@ mod tests {
         let (back, _) = p.replay.play_back(&chart).unwrap();
         assert_eq!(format!("{back:?}"), format!("{:?}", p.score), "play_back");
 
-        let mut q = Play::new(&chart, RATE, [0.0, 1.6, 0.0]);
-        let mut next = 0;
-        let mut f = head - 48_000;
-        while f < 200_000 {
-            q.watch(&p.replay.inputs, &mut next, f, 0.0, &mut cues);
-            f += 533;
+        let saved = Replay::from_bytes(&p.replay.to_bytes()).unwrap();
+        // 90, 120 and 72 Hz, then a stall across the late release.
+        for step in [533, 400, 667, 9600] {
+            let mut q = Play::with_arena(&chart, RATE, saved.arena());
+            let mut next = 0;
+            let mut f = head - 48_000;
+            while f <= 210_000 {
+                q.watch(&saved.inputs, &mut next, f, 0.0, &mut cues);
+                f += step;
+            }
+            assert_eq!(next, saved.inputs.len());
+            assert_eq!(format!("{:?}", q.score), format!("{:?}", p.score), "watch step {step}");
         }
-        assert_eq!(next, p.replay.inputs.len());
-        assert_eq!(format!("{:?}", q.score), format!("{:?}", p.score), "watch");
     }
 
     /// A fast hold (4 columns = 48 degrees in half a second) tracked exactly

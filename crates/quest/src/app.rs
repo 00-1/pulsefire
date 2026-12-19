@@ -2042,23 +2042,30 @@ impl App {
                 // watch when it arrives (the loading ring shows meanwhile).
                 let name = self.fe.replay_file(self.fe.songs[song].id, difficulty);
                 let read = host.replay_reader(&name);
-                // A v1-v4 file does not record its judgement rules: settle
-                // them against the saved best's score (`Replay::resolve_rules`).
+                // The profile and file save separately. Even a current
+                // file for this chart may still hold the previous best.
+                let rate = self.rate;
                 let best = self.fe.profile.record(self.fe.songs[song].id, difficulty).map(|r| r.score);
                 let worker_prep = prep.clone();
                 let (tx, rx) = std::sync::mpsc::sync_channel(1);
                 let spawned = std::thread::Builder::new().name("replay-load".into()).spawn(move || {
                     let r = match read() {
-                        Some(b) => pulsefire_core::replay::Replay::from_bytes(&b)
-                            .and_then(|mut r| {
-                                if r.header.rules == 0 {
-                                    let rules = r.resolve_rules(worker_prep.chart(difficulty), best.ok_or(pulsefire_core::replay::ReplayError::RulesUnresolved)?)?;
-                                    log::info!("replay rules resolved: v4 file judged under rules {rules}");
+                        Some(b) => Replay::from_bytes(&b).map_err(|e| format!("{e:?}")).and_then(|mut r| {
+                            if r.header.rate != rate {
+                                return Err("rate changed".into());
+                            }
+                            let chart = worker_prep.replay_chart(difficulty, &r.header);
+                            if r.header.rules == 0 {
+                                // Legacy rule resolution already verifies the score.
+                                r.resolve_rules(&chart, best.ok_or("missing record")?).map_err(|e| format!("{e:?}"))?;
+                            } else if let Some(best) = best {
+                                let (score, _) = r.play_back(&chart).map_err(|e| format!("{e:?}"))?;
+                                if score.score != best {
+                                    return Err("score mismatch".into());
                                 }
-                                Ok(r)
-                            })
-                            .map(LoadedReplay::from)
-                            .map_err(|e| format!("{e:?}")),
+                            }
+                            Ok(LoadedReplay::from(r))
+                        }),
                         None => Err("not readable".into()),
                     };
                     let _ = tx.send(r);
@@ -4859,7 +4866,7 @@ mod tests {
         let mut v4 = v5[..rules_at].to_vec();
         v4[4..6].copy_from_slice(&4u16.to_le_bytes());
         v4.extend_from_slice(&v5[rules_at + 2..]);
-        rig.host.replays.push((name, v4));
+        rig.host.replays.push((name.clone(), v4));
         let watch = |rig: &mut Rig| {
             rig.app.last_run = None;
             rig.press(Act::WatchBest);
@@ -4899,6 +4906,17 @@ mod tests {
         let lr = rig.app.last_run.as_ref().expect("v4 replay loaded");
         assert_eq!(lr.replay.header.rules, pulsefire_core::judge::RULES_LEGACY_MAX);
         assert_eq!(rig.app.run.as_ref().expect("watching").play.judge.arena.rules, pulsefire_core::judge::RULES_LEGACY_MAX);
+
+        // Same chart, explicit rules, stale file after a new best.
+        rig.app.pause(&mut rig.host);
+        rig.host.replays.push((name, v5));
+        rig.app.fe.profile.insert(id, record(1234));
+        watch(&mut rig);
+        assert_eq!(rig.app.screen(), Screen::SongSelect);
+        assert!(rig.app.run.is_none() && rig.app.last_run.is_none());
+        rig.app.fe.profile.insert(id, record(0));
+        watch(&mut rig);
+        assert_eq!(rig.app.run.as_ref().expect("matching best").play.judge.arena.rules, pulsefire_core::judge::RULES);
     }
 
     #[test]
