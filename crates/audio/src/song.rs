@@ -1415,10 +1415,13 @@ impl Song {
                     .unwrap_or(t0 + BEAT / 2);
                 if clearance(tick) >= BEAT / 4 && !mines.iter().any(|n| n.tick.abs_diff(tick) < BAR) {
                     let h = hash3(seed, tick, 5);
-                    let mine = Note::tap(0, tick, NoteKind::Mine, 1 + (h % 5) as u8, 2.0 + (h / 5 % 3) as f32 * 0.5);
-                    if !notes.iter().any(|n| in_the_way(&mine, n)) {
-                        mines.push(mine);
-                    }
+                    // The first of the fifteen middle cells, from a random
+                    // one on, that no shot passes close to.
+                    let free = (0..15u64).map(|k| (h + 7 * k) % 15).find_map(|c| {
+                        let mine = Note::tap(0, tick, NoteKind::Mine, 1 + (c % 5) as u8, 2.0 + (c / 5) as f32 * 0.5);
+                        (!notes.iter().any(|n| in_the_way(&mine, n) || grazed(&mine, n, &self.tempo))).then_some(mine)
+                    });
+                    mines.extend(free);
                 }
             }
         }
@@ -1821,6 +1824,30 @@ fn in_the_way(mine: &Note, n: &Note) -> bool {
         })
 }
 
+/// Nearer than this to a shot's cell, a slightly wide shot hits the mine.
+const MINE_CELLS: f32 = 0.75;
+const MINE_SECS: f64 = 0.5;
+
+/// True if one of `n`'s shots, or its beam, is due close to `mine` in both
+/// place and time.
+fn grazed(mine: &Note, n: &Note, tempo: &TempoMap) -> bool {
+    let at = tempo.tick_to_seconds(mine.tick);
+    let near = |t: u64| (tempo.tick_to_seconds(t) - at).abs() < MINE_SECS;
+    let close = |(col, row): (f32, f32)| {
+        let (x, y) = (col - f32::from(mine.col), row - mine.row);
+        x * x + y * y < MINE_CELLS * MINE_CELLS
+    };
+    let (more, step) = n.pips();
+    if (0..=more).any(|k| near(n.tick + u64::from(k) * step) && close(n.pip_cell(k))) {
+        return true;
+    }
+    match n.shape {
+        Shape::Twin { col2, row2 } => near(n.tick) && close((f32::from(col2), row2)),
+        Shape::Hold { path, len, .. } => (near(n.tick) || near(n.end_tick()) || (n.tick..n.end_tick()).contains(&mine.tick)) && path[..usize::from(len)].iter().any(|&p| close(p)),
+        _ => false,
+    }
+}
+
 /// Pips further apart than this are separate shots, not a burst, seconds.
 const BURST_STEP_SECS: f64 = 0.3;
 
@@ -2105,6 +2132,9 @@ mod tests {
                 let sr = ShapeRules::for_difficulty(d);
                 let c = song.chart(d);
                 for m in c.notes.iter().filter(|n| n.kind == NoteKind::Mine) {
+                    if let Some(n) = c.notes.iter().find(|n| n.kind != NoteKind::Mine && grazed(m, n, &c.tempo)) {
+                        panic!("{} {d:?}: a wide shot at {n:?} hits mine {m:?}", spec.id);
+                    }
                     if let Some(n) = c.notes.iter().find(|n| in_the_way(m, n)) {
                         panic!("{} {d:?}: mine {} in the way of {}", spec.id, m.id, n.id);
                     }

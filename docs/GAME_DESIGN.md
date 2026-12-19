@@ -191,7 +191,7 @@ The **auto-charter** is a deterministic function of (song seed, difficulty):
    * the tune's rows follow its pitch, also where a drum shares the tick; kicks, bass and snares keep their own height, moved by the figure
 5. Turn sustained pad or lead notes ≥ 1 beat long into holds (the free hand plays on alone), and brisk runs that are not the tune into bursts inside one bar. The chart's holds are shared out by section length, so verses cannot use up the drops' holds (`Song::hold_budget`).
    Then fold evenly spaced taps, at least 0.26 s apart, into armoured targets and splitters (same shots, same sounds), and put a shield on some single taps. On Easy an armoured target gets its second hit from the next beat instead.
-6. Place mines on rests at least a quarter beat from every shot, including individual burst pips.
+6. Place mines on rests at least a quarter beat from every shot, including individual burst pips, and three quarters of a cell (9°) from any shot or hold due within half a second, so that a slightly wide shot never sets one off.
 7. Aim each burst toward the next target on its starting side within two beats. Try eight directions at half a cell per pip. Keep the inward sweep unless a clear path shortens the return or clears an overlap at equal distance. Check every pip against heads, both twin halves and mines through one beat after the burst, leaving half a cell of space on new paths.
 
 8. On Easy and Normal, the first armoured target, hold, twin and so on comes alone: no single target within two beats of it.
