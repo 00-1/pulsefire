@@ -618,6 +618,8 @@ unsafe fn run_vulkan(
     // lowers the picture to hold the frame rate; 1 to 4 hold that step.
     let mut quality = Quality::from_property(&debug_property(c"debug.pulsefire.quality"));
     let mut was_in_song = false;
+    // What the last drawn frame's own work took, without waiting for the GPU.
+    let mut busy_ns = 0i64;
     let poll_ms = input_poll::period_ms(&debug_property(c"debug.pulsefire.input"));
     let mut poller: Option<InputPoller> = None;
     // Hands whose shot already clicked before aim location.
@@ -1196,7 +1198,7 @@ unsafe fn run_vulkan(
         was_in_song = in_song;
         if !game.playing() {
             quality.gap();
-        } else if let Some(step) = quality.frame(t_display, fs.predicted_display_period.as_nanos()) {
+        } else if let Some(step) = quality.frame(t_display, fs.predicted_display_period.as_nanos(), busy_ns) {
             log::warn!("quality step {step}: the GPU missed frames");
         }
         game.perf.quality = quality.step();
@@ -1241,6 +1243,7 @@ unsafe fn run_vulkan(
             delta
         };
         let prep = lap();
+        busy_ns = cpu_t0.elapsed().as_nanos() as i64;
         let image = sc.handle.acquire_image().map_err(runtime("acquire image"))? as usize;
         let acquire = lap();
         device.wait_for_fences(&[fences[frame]], true, u64::MAX).map_err(xe("fence wait"))?;

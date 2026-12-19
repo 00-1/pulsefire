@@ -1207,6 +1207,9 @@ const CLIP_KNEE: f32 = 0.8;
 /// tanh that leaves the line without a corner (slope and curvature match).
 #[inline]
 pub fn soft_clip(x: f32) -> f32 {
+    if x.is_nan() {
+        return 0.0; // a fault is better silent than at full scale
+    }
     let over = x.abs() - CLIP_KNEE;
     if over <= 0.0 {
         return x;
@@ -2416,6 +2419,12 @@ mod tests {
         }).collect();
         error.sort_by(f64::total_cmp);
         assert!(error[BEATS / 2] < -35.0 && error[BEATS - 1] < -28.0, "what the drums change of a hit, dB under it: {error:.0?}");
+    }
+
+    #[test]
+    fn soft_clip_silences_nan_and_bounds_infinity() {
+        assert_eq!(soft_clip(f32::NAN), 0.0);
+        assert!([f32::INFINITY, f32::NEG_INFINITY].map(soft_clip).iter().all(|x| x.abs() <= 1.0));
     }
 
     #[test]
