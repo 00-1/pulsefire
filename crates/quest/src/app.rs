@@ -5879,6 +5879,20 @@ mod tests {
             stars: 0,
             assist: false,
         };
+        // A one-frame shift of the ghost track is structurally valid and
+        // scores exactly the same. Neither worker should accept the damage.
+        let mut bytes = Replay::encode(&replay.header, &replay.inputs, &replay.poses);
+        let prep = rig.app.bank.get(song).unwrap();
+        let good = bytes.clone();
+        assert!(best_pace(None, Box::new(move || Some(good)), &prep, Difficulty::Normal, RATE, 0).is_some());
+        let pose = bytes.len() - 4 - 53;
+        bytes[pose] ^= 1;
+        rig.host.replays.push((name.clone(), bytes.clone()));
+        assert!(best_pace(None, Box::new(move || Some(bytes)), &prep, Difficulty::Normal, RATE, 0).is_none());
+        watch(&mut rig);
+        assert_eq!(rig.app.screen(), Screen::SongSelect);
+        assert!(rig.app.run.is_none() && rig.app.last_run.is_none());
+
         // Even without a profile record, never start a watch with an
         // impossible wait. The same file cannot supply a zero-point pace.
         let mut damaged = replay.clone();
