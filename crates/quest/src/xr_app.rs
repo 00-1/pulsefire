@@ -1199,9 +1199,9 @@ unsafe fn run_vulkan(
                 if let (Some(edge), Some(sync), Some(prev)) = (edge, sync, last) {
                     if period > 0 && period < 15_000_000 && t_display - edge >= 30_000_000 {
                         log::info!(
-                            "slow press {:?} us to_sync {} sync_to_display {} display_gap {} period {} cpu {}",
+                            "slow press {:?} us to_sync {} sync_to_display {} frame_lead {} display_gap {} period {} cpu {}",
                             game.screen(), (sync - edge) / 1000, (t_display - sync) / 1000,
-                            (t_display - prev) / 1000, period / 1000, cpu.as_micros()
+                            (t_display + off - now_ns) / 1000, (t_display - prev) / 1000, period / 1000, cpu.as_micros()
                         );
                     }
                 }
