@@ -64,6 +64,9 @@ mod tests {
                     spec.id
                 );
                 if d != Difficulty::Expert {
+                    // A signature moment's twins are written, not dealt out.
+                    let written = song.moment().map_or(0..0, |(_, t0)| t0 / BAR..(t0 + super::super::moments::SPAN) / BAR);
+                    let beats: Vec<_> = beats.into_iter().filter(|b| !written.contains(b)).collect();
                     assert!(
                         beats.windows(2).all(|w| w[1] - w[0] >= 4),
                         "{} {d:?}: {beats:?}",
