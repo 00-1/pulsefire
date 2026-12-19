@@ -109,6 +109,7 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - **Log.** `scene cut N` in the `perf` line counts instances dropped because the buffer was full. `headset_log.py` reports it as a FAIL.
   - **New test.** A bot that presses only A goes from the first launch to a cleared Glasswork; its first song starts after 3.2 simulated minutes.
   - **Emulator session.** Its "controller lost" step failed twice today: a 60 ms trigger pull could fall between two of the software GPU's 155 ms frames. The pull is now longer.
+  - **Verified in CI** at e468432: [Android](https://github.com/00-1/pulsefire/actions/runs/50484392375), all nine jobs, [emulator](https://github.com/00-1/pulsefire/actions/runs/50484392400), [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50484392498) and [workspace](https://github.com/00-1/pulsefire/actions/runs/50484394742).
   - **Not checked:** nothing here has run on a headset (step A1 and the first line of [headset checks](docs/headset-checks.md)).
 
 - 2026-12-19 12:01 UTC · Astra 1 — [Audio recovery and shutdown review](docs/reviews/astra1-20261219-1140.md). A silent run or output change retires the OFFSET button on Results, even through WATCH. A fresh run with sound can suggest a correction again. Scores and stars are unchanged. Android now closes the last live stream on a worker after suspending the game.
