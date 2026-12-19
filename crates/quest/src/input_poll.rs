@@ -302,6 +302,41 @@ mod tests {
     }
 
     #[test]
+    fn delayed_both_uses_first_crossing_for_aim_and_clicks_once_on_receipt() {
+        use crate::trigger::{Analog, FireReader};
+
+        let mut s = Shared::default();
+        let cfg = Config { fire: FireMode::Both, point: Some(0.25), xr_to_mono: Some(30 * MS), ..cfg() };
+        s.configure(cfg, false, 1030 * MS, 8 * MS);
+        let (_, epoch) = s.start();
+        let mut reader = FireReader::default();
+        let mut clicks = 0;
+        // Trigger crosses at 1004, grip at 1005. Their final readings
+        // arrive together in reverse timestamp order, after a repeat.
+        for (now, value, stamps) in [
+            (1000, 0.0, [990, 990]),
+            (1006, 0.125, [1000, 1003]),
+            (1008, 0.125, [1000, 1003]),
+            (1010, 0.375, [1008, 1007]),
+            (1012, 0.375, [1008, 1007]),
+        ] {
+            let analog = stamps.map(|t| Some(Analog { value, last_change_time: t * MS }));
+            let ([trigger, grip], _) = reader.read(cfg.point, [None; 2], analog, Some(now * MS));
+            let raw = Raw { trigger, grip, ..Raw::default() };
+            s.apply(epoch, [raw, Raw::default()], (now + 30) * MS, 50, |hand| {
+                assert_eq!((hand, now), (0, 1010));
+                clicks += 1;
+                true
+            });
+        }
+        let input = s.take();
+        let press = input.press[0].unwrap();
+        assert_eq!((press.edge, press.seen_ns), (1004 * MS, 1040 * MS));
+        assert_eq!((clicks, press.clicked, input.clamped), (1, true, 0));
+        assert!(s.take().press[0].is_none());
+    }
+
+    #[test]
     fn pause_silences_in_flight_press_without_losing_menu_input() {
         let mut s = armed();
         let (_, epoch) = s.start();
