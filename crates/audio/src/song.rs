@@ -1495,7 +1495,10 @@ impl Song {
                     2
                 }
             };
-            notes[i].kind = kind;
+            // Keep the free-hand layout even when either hand may start the hold.
+            if rules.coloured > 0.0 {
+                notes[i].kind = kind;
+            }
             notes[i].shape = Shape::Hold { dur, path, len };
             holds.push((tick, end));
         }
@@ -1847,6 +1850,9 @@ mod tests {
                 let sr = ShapeRules::for_difficulty(d);
                 let c = song.chart(d);
                 let mut holds = Vec::new();
+                if d == Difficulty::Easy {
+                    assert!(c.notes.iter().all(|n| n.kind == NoteKind::Any), "{}: Easy requires a specific hand", spec.id);
+                }
                 for n in &c.notes {
                     match n.shape {
                         Shape::Hold { dur, path, len } => {

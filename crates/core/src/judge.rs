@@ -66,7 +66,9 @@ pub const PIP_RADIUS_SCALE_EASY: f32 = 0.9;
 ///   Recorded shot frames still judge as in rules 3.
 /// * 5: require three fresh timestamps after a rejected sample before
 ///   leaving the callback clock. Recorded shot frames judge as in rules 4.
-pub const RULES: u16 = 5;
+/// * 6: generated Easy holds accept either hand. Chart hashes guard
+///   changed charts. Identical charts still judge as in rules 5.
+pub const RULES: u16 = 6;
 /// Newest rules a v1-v4 replay (no rules field) can have been recorded
 /// under: those formats predate rules 3.
 pub const RULES_LEGACY_MAX: u16 = 2;
