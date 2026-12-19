@@ -144,11 +144,21 @@ def launch():
     need("Status: ok" in r, "activity started")
 
 
-def close_task(headset):
-    """As if closed from the system menu: out of sight, then destroyed. Android
-    gives a closed app a second and hands it one event per frame, so the
-    software GPU must not be drawing."""
+def close_task(headset, *, wait_hidden=False):
+    """As if closed from the system menu. Normally race the last draw.
+    For the isolated driver stalls first confirm a hidden frame has ended."""
     headset.say("hide")
+    if wait_hidden:
+        # One xrWaitFrame may already have decided to render before hide.
+        # The second xrEndFrame must be for a wait that saw the hidden state.
+        frames = headset.stats()["counts"]["frames"]
+        until = time.monotonic() + 5
+        while time.monotonic() < until:
+            if headset.stats()["counts"]["frames"] >= frames + 2:
+                break
+            time.sleep(0.05)
+        else:
+            raise Stop("no completed hidden frame before task removal")
     tasks = [l for l in shell("dumpsys activity activities").splitlines() if "Task{" in l and PKG in l]
     task = re.search(r"#(\d+)", tasks[0]) if tasks else None
     if need(task, "the game's task found"):
@@ -175,10 +185,40 @@ def dump_stacks(path, activities=False):
 def check_exit(log, out, silent=False):
     what = "closed under a silent runtime: left all the same" if silent else "closed: left cleanly"
     exited = log.wait(r"pulsefire exited", what)
-    if not silent:
-        need("instance destroyed" in log.text(log.at), "closed: OpenXR instance destroyed")
+    need("instance destroyed" in log.text(log.at), "closed: OpenXR instance destroyed")
     if not exited:
         dump_stacks(out / ("silent-close.stacks" if silent else "close.stacks"))
+
+
+def audio_stall(log, out, fault):
+    """Hold one driver call past Destroy. Each fault is armed once per process."""
+    print(f"\n-- blocked {fault}")
+    shell(f"am force-stop {PKG}")
+    shell(f"setprop debug.pulsefire.fail {fault}", check=True)
+    log.mark()
+    start = log.at
+    launch()
+    log.wait(r"-> FOCUSED", f"{fault}: session reached focus", 30, must=True)
+    headset = Headset()
+    if fault == "audio-open":
+        log.wait("audio reopen hung", "first open: input deadline reached", must=True)
+        log.wait("recentred: yaw", "first open: player can aim again", must=True)
+        headset.press(f"{RIGHT}/a/click", 500)
+        log.wait("screen SongSelect", "first open: PLAY worked without sound", must=True)
+    else:
+        log.wait("audio route: device", "final close: live stream opened", must=True)
+        log.wait("recentred: yaw", "final close: player can aim", must=True)
+        pid = shell(f"pidof {PKG}")
+        need(pid in tracks(mixer(out, "audio_exit.txt"), active_only=True), "final close: active game track")
+    headset.say("deaf")
+    log.mark()
+    if close_task(headset, wait_hidden=True):
+        check_exit(log, out, silent=True)
+        lines = log.text(start)
+        need(f"injected {fault} stall begins" in lines and f"injected {fault} stall ends" not in lines,
+             f"{fault}: driver call still blocked at exit")
+        need("XR exit timeout" in log.text(log.at), f"{fault}: silent XR runtime exercised")
+    shell(f"am force-stop {PKG}")
 
 
 def install_runtime():
@@ -427,7 +467,12 @@ def main(apk, out):
         log.mark()
         if close_task(headset):
             check_exit(log, out, silent=True)
-        shell(f"am force-stop {PKG}")
+        try:
+            for fault in ("audio-open", "audio-close"):
+                audio_stall(log, out, fault)
+        finally:
+            shell("setprop debug.pulsefire.fail off", check=True)
+            shell(f"am force-stop {PKG}")
     except (Stop, OSError, subprocess.TimeoutExpired) as e:
         need(False, f"played to the end: {e!r}")
         dump_stacks(out / "stuck.txt", activities=True)
