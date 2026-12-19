@@ -73,6 +73,7 @@ pub struct PcmHaptics {
     rate: [f32; 2],
     buf: [[f32; BUFFER]; 2],
     len: [usize; 2],
+    peak: [f32; 2],
     buzz_ms: [u32; 2],
     partial: [PartialWrites; 2],
     /// One-shots refused in a row.
@@ -81,7 +82,7 @@ pub struct PcmHaptics {
 
 impl Default for PcmHaptics {
     fn default() -> Self {
-        PcmHaptics { limit: 1.0, rate: [0.0; 2], buf: [[0.0; BUFFER]; 2], len: [0; 2], buzz_ms: [0; 2], partial: Default::default(), refused: [0; 2] }
+        PcmHaptics { limit: 1.0, rate: [0.0; 2], buf: [[0.0; BUFFER]; 2], len: [0; 2], peak: [0.0; 2], buzz_ms: [0; 2], partial: Default::default(), refused: [0; 2] }
     }
 }
 
@@ -89,8 +90,7 @@ impl PcmHaptics {
     /// The runtime's PCM rate for a hand (0: no PCM, use vibration).
     pub fn set_rate(&mut self, hand: usize, rate: f32) {
         self.rate[hand] = if rate.is_finite() && rate > 0.0 { rate } else { 0.0 };
-        self.len[hand] = 0;
-        self.buzz_ms[hand] = 0;
+        self.clear(hand);
         self.refused[hand] = 0;
     }
 
@@ -98,20 +98,22 @@ impl PcmHaptics {
         self.rate[hand]
     }
 
-    /// Set before adding this frame's scaled cues. Also bounds the first
-    /// sample used as the vibration amplitude if PCM submission fails.
+    /// Bounds both PCM and vibration. Set before adding this frame's scaled cues.
     pub fn set_limit(&mut self, peak: f32) {
         self.limit = peak.clamp(0.0, 1.0);
     }
 
-    /// Mixes a cue into the hand's pending one-shot. False if the hand has
-    /// no PCM (the caller buzzes as before).
+    /// Always prepare a vibration, even when PCM is available but might
+    /// be refused. Returns true if we also mixed PCM samples.
     pub fn add(&mut self, hand: usize, amplitude: f32, ms: u32) -> bool {
         let rate = self.rate[hand];
+        // Preserve grade differences under the trigger click. Summing
+        // amplitudes would saturate both Great and Perfect for the entire buzz.
+        self.peak[hand] = self.peak[hand].max(amplitude.min(self.limit));
+        self.buzz_ms[hand] = self.buzz_ms[hand].max(ms);
         if rate <= 0.0 {
             return false;
         }
-        self.buzz_ms[hand] = self.buzz_ms[hand].max(ms);
         let n = len(ms, rate);
         let buf = &mut self.buf[hand];
         for (i, s) in buf[..n].iter_mut().enumerate() {
@@ -131,7 +133,7 @@ impl PcmHaptics {
         let rate = self.rate[hand];
         let step = (rate * MILESTONE_STEP_MS as f32 / 1000.0).round() as usize;
         let n = len(12, rate);
-        if step < n || step > (BUFFER - n) / 2 {
+        if rate == 0.0 || step < n || step > (BUFFER - n) / 2 {
             // Unusual rate: keep the original thump instead of clipping a tap.
             return self.add(hand, amplitude, 36);
         }
@@ -153,6 +155,12 @@ impl PcmHaptics {
             }
         }
         true
+    }
+
+    /// One vibration per hand and frame, only sent if PCM didn't play.
+    pub fn vibration(&self, hand: usize) -> Option<(f32, u32)> {
+        let peak = self.peak[hand];
+        (peak > 0.0 && self.buzz_ms[hand] > 0).then(|| (peak, self.fallback_ms(hand)))
     }
 
     /// If PCM is refused, never turn the gaps into continuous vibration.
@@ -198,12 +206,55 @@ impl PcmHaptics {
     pub fn clear(&mut self, hand: usize) {
         self.len[hand] = 0;
         self.buzz_ms[hand] = 0;
+        self.peak[hand] = 0.0;
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vibration_keeps_the_grade_under_a_click_and_a_late_stray() {
+        for rate in [0.0, 2000.0] {
+            let mut h = PcmHaptics::default();
+            h.set_rate(0, rate);
+            h.set_limit(0.7);
+            for (amp, ms) in [(0.5, 15), (0.7, 20), (0.9, 25), (1.0, 80)] {
+                for reverse in [false, true] {
+                    let mut cues = [(0.3, 10), (amp, ms), (0.2, 8)];
+                    if reverse {
+                        cues.reverse();
+                    }
+                    for (a, duration) in cues {
+                        h.add(0, a * 0.7, duration);
+                    }
+                    assert_eq!(h.vibration(0), Some((amp * 0.7, ms)));
+                    h.clear(0);
+                    assert_eq!(h.vibration(0), None);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn vibration_preserves_both_hands_of_an_accent_across_profile_changes() {
+        let mut h = PcmHaptics::default();
+        h.set_rate(1, 2000.0);
+        h.set_limit(0.7);
+        h.add(0, 0.9, 25);
+        assert!(!h.milestone(0, 0.6));
+        assert!(h.milestone(1, 0.6));
+        assert_eq!(h.vibration(0), Some((0.7, 36)));
+        assert_eq!(h.vibration(1), Some((0.6, 36)));
+        h.set_rate(1, 0.0);
+        assert_eq!(h.vibration(1), None);
+        assert_eq!(h.vibration(0), Some((0.7, 36)));
+        h.clear(0);
+        h.set_limit(0.0);
+        h.add(0, 1.0, 80);
+        assert_eq!(h.vibration(0), None);
+    }
 
     #[test]
     fn accent_gaps_are_silent_even_after_a_mine() {

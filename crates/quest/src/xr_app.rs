@@ -666,7 +666,7 @@ unsafe fn run_vulkan(
         game.fe.set_saved_replay(name);
     }
     {
-        let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, hands: &hands, pcm: &mut pcm, early: &mut early, slots: &slots, refresh_ext: avail.fb_display_refresh_rate };
+        let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, pcm: &mut pcm, early: &mut early, slots: &slots, refresh_ext: avail.fb_display_refresh_rate };
         game.apply_volumes(&mut host);
         game.set_audio_route(audio.as_ref().and_then(|a| a.route), &mut host);
         game.set_audio_off(audio.is_none());
@@ -836,7 +836,7 @@ unsafe fn run_vulkan(
                     // The new stream starts silent with a fresh epoch: suspend
                     // again so a run resumes (and previews restart) on it.
                     lc.audio_lost();
-                    let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, hands: &hands, pcm: &mut pcm, early: &mut early, slots: &slots, refresh_ext: avail.fb_display_refresh_rate };
+                    let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, pcm: &mut pcm, early: &mut early, slots: &slots, refresh_ext: avail.fb_display_refresh_rate };
                     game.apply_volumes(&mut host);
                     // Headphones plugged or Bluetooth connected: swap to that route's offsets.
                     game.set_audio_route(audio.as_ref().and_then(|a| a.route), &mut host);
@@ -854,7 +854,7 @@ unsafe fn run_vulkan(
                 lock(&p.state.shared).suspend();
             }
             recentre.interrupted();
-            let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, hands: &hands, pcm: &mut pcm, early: &mut early, slots: &slots, refresh_ext: avail.fb_display_refresh_rate };
+            let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, pcm: &mut pcm, early: &mut early, slots: &slots, refresh_ext: avail.fb_display_refresh_rate };
             game.suspend(&mut host);
         }
         if !lc.running() {
@@ -1114,7 +1114,7 @@ unsafe fn run_vulkan(
                 menu,
                 clock,
             };
-            let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, hands: &hands, pcm: &mut pcm, early: &mut early, slots: &slots, refresh_ext: avail.fb_display_refresh_rate };
+            let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, pcm: &mut pcm, early: &mut early, slots: &slots, refresh_ext: avail.fb_display_refresh_rate };
             // A valid but newly untracked view can request a pause after
             // the event drain. Freeze the run before this frame's judgement.
             if lc.take_pause() {
@@ -1139,7 +1139,7 @@ unsafe fn run_vulkan(
         if let Some(p) = &poller {
             lock(&p.state.shared).set_click(game.shot_live());
         }
-        send_pcm(&session, &hands, &mut pcm, live);
+        send_haptics(&session, &hands, &mut pcm, live);
 
         if !fs.should_render {
             game.perf.gap();
@@ -1328,7 +1328,7 @@ unsafe fn run_vulkan(
     // No more input clicks once suspend posts the final stop. xrEndSession
     // belongs to STOPPING only, never to a lost session.
     drop(poller.take());
-    let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, hands: &hands, pcm: &mut pcm, early: &mut early, slots: &slots, refresh_ext: false };
+    let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, pcm: &mut pcm, early: &mut early, slots: &slots, refresh_ext: false };
 
     // Everything drops in reverse order of creation, here and on every
     // early return: the queue drains, then the swapchain and its targets,
@@ -1342,7 +1342,6 @@ struct XrHost<'a> {
     audio: Option<&'a AudioOut>,
     fake: &'a mut FakeClock,
     session: &'a xr::Session<xr::Vulkan>,
-    hands: &'a Hands,
     /// This frame's PCM haptics, sent by `send_pcm` after the frame.
     pcm: &'a mut PcmHaptics,
     /// Shots the poll thread already clicked: their click is not repeated.
@@ -1402,19 +1401,10 @@ impl Host for XrHost<'_> {
                 }
             }
             Cue::Accent { hand, amplitude } => {
-                if !self.pcm.milestone(hand, amplitude) {
-                    self.cue(Cue::Haptic { hand, amplitude, ms: 36 });
-                }
+                self.pcm.milestone(hand, amplitude);
             }
             Cue::Haptic { hand, amplitude, ms } => {
-                if self.pcm.add(hand, amplitude, ms) {
-                    return;
-                }
-                let buzz = xr::HapticVibration::new()
-                    .amplitude(amplitude)
-                    .frequency(xr::FREQUENCY_UNSPECIFIED)
-                    .duration(xr::Duration::from_nanos(i64::from(ms) * 1_000_000));
-                let _ = self.hands.haptic.apply_feedback(self.session, self.hands.paths[hand], &buzz);
+                self.pcm.add(hand, amplitude, ms);
             }
         }
     }
@@ -1764,29 +1754,22 @@ fn debug_property(name: &std::ffi::CStr) -> Vec<u8> {
     value[..len.clamp(0, 91) as usize].to_vec()
 }
 
-/// Sends each hand's mixed PCM one-shot for this frame (replacing what is
+/// Sends each hand's mixed one-shot for this frame (replacing what is
 /// still playing, like a vibration does), then clears it. Without input
 /// focus (`live`) the runtime plays nothing, so nothing is sent.
-fn send_pcm(session: &xr::Session<xr::Vulkan>, hands: &Hands, pcm: &mut PcmHaptics, live: bool) {
+fn send_haptics(session: &xr::Session<xr::Vulkan>, hands: &Hands, pcm: &mut PcmHaptics, live: bool) {
     for h in 0..2 {
         if !live {
             pcm.clear(h);
             continue;
         }
+        // Snapshot before a refusal or error can reset the hand's profile.
+        let mut vibration = pcm.vibration(h);
         if let Some((buf, rate)) = pcm.pending(h) {
             let mut consumed = 0u32;
             let one_shot = xr::HapticPcmVibrationFB::new().buffer(buf).sample_rate(rate).append(false).samples_consumed(&mut consumed);
             let result = hands.haptic.apply_feedback(session, hands.paths[h], &one_shot);
             if result.is_err() || consumed == 0 {
-                // All carriers start at their peak: approximate the mixed cue
-                // with a vibration. An error, or refusals in a row, keep the
-                // hand on vibration until a profile change. (Focus lost since
-                // the last event poll is `Ok` with nothing consumed.)
-                let buzz = xr::HapticVibration::new()
-                    .amplitude(buf[0])
-                    .frequency(xr::FREQUENCY_UNSPECIFIED)
-                    .duration(xr::Duration::from_nanos(i64::from(pcm.fallback_ms(h)) * 1_000_000));
-                let _ = hands.haptic.apply_feedback(session, hands.paths[h], &buzz);
                 let give_up = if result.is_err() {
                     pcm.set_rate(h, 0.0);
                     true
@@ -1800,7 +1783,15 @@ fn send_pcm(session: &xr::Session<xr::Vulkan>, hands: &Hands, pcm: &mut PcmHapti
                 }
             } else {
                 pcm.record_write(h, consumed);
+                vibration = None;
             }
+        }
+        if let Some((amplitude, ms)) = vibration {
+            let buzz = xr::HapticVibration::new()
+                .amplitude(amplitude)
+                .frequency(xr::FREQUENCY_UNSPECIFIED)
+                .duration(xr::Duration::from_nanos(i64::from(ms) * 1_000_000));
+            let _ = hands.haptic.apply_feedback(session, hands.paths[h], &buzz);
         }
         pcm.clear(h);
     }
