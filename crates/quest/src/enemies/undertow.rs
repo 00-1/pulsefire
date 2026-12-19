@@ -39,10 +39,10 @@ pub(super) fn inflate(beat: f64) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use crate::enemies::{self, Species::*, Stance};
+    use crate::enemies::{self, Species::*, Stance, Tone};
     use crate::game::Scene;
     use crate::math;
-    use crate::mesh::BASE_MESHES;
+    use crate::mesh::{MeshId, BASE_MESHES};
 
     fn stance(beat: Option<f64>) -> Stance {
         Stance {
@@ -81,6 +81,108 @@ mod tests {
                 count <= limit && quads <= budget,
                 "{species:?}: {count}/{limit} instances, {quads}/{budget} quads"
             );
+        }
+    }
+
+    #[test]
+    fn tentacles_close_each_beat_and_flippers_sweep_back_every_other_beat() {
+        let mut scene = Scene::default();
+        let mut stroke = |species, beat| {
+            scene.clear();
+            enemies::draw(&mut scene, species, &stance(beat));
+            let body = scene.lists[BASE_MESHES + species as usize][0];
+            let part = enemies::limb(species).unwrap().part;
+            let pair = &scene.lists[BASE_MESHES + enemies::SPECIES + part];
+            assert_eq!(pair.len(), 2);
+            // Compare the two outstretched axes without the whole body's lean.
+            let [a, b] = [0, 1].map(|i| {
+                let rot = math::quat_mul(math::quat_conj(body.rot), pair[i].rot);
+                math::quat_rotate(rot, [1.0, 0.0, 0.0])
+            });
+            assert!((a[0] + b[0]).abs() + (a[1] - b[1]).abs() + (a[2] - b[2]).abs() < 1e-5);
+            a
+        };
+        for b in [-2.0, 0.0, 1024.0] {
+            for beat in [b, b + 1.0] {
+                assert!(stroke(Squid, Some(beat))[1] < -0.9);
+                assert!(stroke(Squid, Some(beat + 0.5))[0] > 0.98);
+            }
+            assert!(stroke(SeaTurtle, Some(b))[1] < -0.45);
+            assert!(stroke(SeaTurtle, Some(b + 0.5))[2] < -0.6);
+            assert!(stroke(SeaTurtle, Some(b + 1.0))[1] > 0.45);
+        }
+        for s in [Squid, SeaTurtle] {
+            assert!(stroke(s, None)[0] > 0.98);
+        }
+    }
+
+    #[test]
+    fn both_eyes_can_see_the_closed_ring_hand_marks_and_pufferfish_eyes() {
+        use pulsefire_core::chart::{cell_angles, Difficulty};
+        use pulsefire_core::judge::Arena;
+
+        let meshes = enemies::meshes();
+        let mut scene = Scene::default();
+        enemies::plates(&mut scene, &stance(None), 2);
+        let plate = scene.lists[MeshId::Cube as usize][0];
+        // The ring faces us in yaw only. Project onto its plane in units
+        // of the largest shell radius, from the lowest and highest rows.
+        let radius = Difficulty::Easy.target_radius();
+        let distance = Arena::default().strike;
+        let views = [
+            cell_angles(3.0, 1.0, true).1,
+            0.0,
+            cell_angles(3.0, 4.0, false).1,
+        ]
+        .map(|pitch| {
+            let (s, c) = pitch.to_radians().sin_cos();
+            let (rise, depth) = (distance * s, distance * c);
+            let top = plate.pos[1] + plate.scale[1] * 0.5;
+            let [back, front] = [-0.5, 0.5].map(|k| {
+                let z = plate.pos[2] + k * plate.scale[2];
+                (top * depth + z * rise) / (depth - z * radius)
+            });
+            (rise, depth, back.max(front))
+        });
+        for s in [Anglerfish, Squid, SeaTurtle, Pufferfish] {
+            // Sample all four beats of the lean. A quarter-cycle offset
+            // also checks peak lean with the pufferfish fully expanded.
+            for (id, beat) in [0, 2]
+                .into_iter()
+                .flat_map(|id| (0..128).map(move |k| (id, Some(f64::from(k) / 32.0))))
+                .chain([(0, None)])
+            {
+                scene.clear();
+                enemies::draw(&mut scene, s, &Stance { id, ..stance(beat) });
+                let mut pupils = [false; 2];
+                for (list, mesh) in scene.lists[BASE_MESHES..].iter().zip(&meshes) {
+                    for item in list {
+                        for v in mesh {
+                            let local = [0, 1, 2].map(|i| item.scale[i] * v.pos[i]);
+                            let p = math::quat_rotate(item.rot, local);
+                            let [x, y, z] = [0, 1, 2].map(|i| p[i] + item.pos[i]);
+                            for (rise, depth, top) in views {
+                                let d = depth - z * radius;
+                                let py = (y * depth + z * rise) / d;
+                                // The farther of the two projected x positions.
+                                let px = (x.abs() * depth + 0.032 * z.abs()) / d;
+                                assert!(px < 1.40, "{s:?} reaches hand mark at {beat:?}");
+                                assert!(
+                                    z < 0.0 || px.hypot(py) < 0.98,
+                                    "{s:?} cuts ring at {beat:?}"
+                                );
+                                if s == Pufferfish && v.nrm[2] == Tone::Hot as i32 as f32 {
+                                    assert!(py > top + 0.02, "eye behind armour at {beat:?}");
+                                    pupils[usize::from(x > 0.0)] = true;
+                                }
+                            }
+                        }
+                    }
+                }
+                if s == Pufferfish {
+                    assert_eq!(pupils, [true; 2]);
+                }
+            }
         }
     }
 }
