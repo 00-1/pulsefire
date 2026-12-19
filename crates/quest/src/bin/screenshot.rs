@@ -1000,6 +1000,12 @@ fn arena_gallery(cam: &mut Camera, out: &Path) {
             "static-bloom" => &[(32, "garden-right"), (48, "garden-left"), (56, "garden-bridge")],
             "lantern-drift" => &[(32, "paddy-pagoda"), (48, "paddy-gate"), (56, "paddy-bridge")],
             "copper-circuit" => &[(32, "copper-coils"), (48, "copper-station"), (56, "copper-span")],
+            "undertow" => &[(48, "wreck-left"), (52, "wreck-near")],
+            "night-courier" => &[(48, "clock-tower"), (56, "flats-drop"), (152, "flats-rest")],
+            "parallax-engine" => &[(48, "signal-box"), (52, "signal-near"), (56, "pit-rest"), (120, "pit-drop")],
+            "moth-parade" => &[(48, "moth-lamp"), (52, "moth-lamp-near")],
+            "salt-radio" => &[(48, "relay-left"), (52, "relay-near")],
+            "second-wind" => &[(32, "harbour-light"), (48, "harbour-jetty"), (52, "mill-rest"), (176, "mill-drop")],
             _ => &[],
         };
         for &(beat, name) in banks {
