@@ -50,8 +50,12 @@ jobs:
           # Only this job's APK carries the stub runtime.
           (cd tools/stub_xr && cargo ndk -t x86_64 --platform 32 -o ../../android/app/src/main/jniLibs build --release)
           bash tools/assemble_apk.sh
+          # Keep the symbols of each build: the next one overwrites the library.
+          mkdir -p symbols
+          cp crates/quest/target/x86_64-linux-android/release/libpulsefire.so symbols/debug.so
           # The build a player would get, without the fault switch.
           (cd crates/quest && cargo ndk -t x86_64 --platform 32 -o ../../android/app/src/main/jniLibs build --release)
+          cp crates/quest/target/x86_64-linux-android/release/libpulsefire.so symbols/release.so
           bash tools/assemble_apk.sh release
       - name: Allow KVM
         run: |
@@ -101,9 +105,10 @@ jobs:
         run: |
           # debuggerd prints library-relative PCs. Use this build's unstripped
           # library while it is still on the runner. Keep the raw dumps too.
-          lib=crates/quest/target/x86_64-linux-android/release/libpulsefire.so
           for dump in emulator-out/{,release/}*.stacks emulator-out/{,release/}stuck.txt; do
             [[ -s "$dump" ]] || continue
+            lib=symbols/debug.so
+            [[ "$dump" == */release/* ]] && lib=symbols/release.so
             awk '$1 ~ /^#[0-9]+$/ && $2 == "pc" && $3 ~ /^[[:xdigit:]]+$/ &&
                  $4 ~ /[!\/]libpulsefire\.so$/ {print $3}' "$dump" |
               addr2line -e "$lib" -a -f -C -i -p > "$dump.lines"

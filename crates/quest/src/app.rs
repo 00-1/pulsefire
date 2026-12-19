@@ -2994,6 +2994,8 @@ mod tests {
         head_rot: math::Quat,
         /// Withhold the audio anchor (simulated timestamp gap).
         no_clock: bool,
+        /// How long after its frame a picture is seen.
+        ahead_ns: i64,
         /// Hands with a usable pose (a dead controller has none).
         tracked: [bool; 2],
         inferred: [bool; 2],
@@ -3025,6 +3027,7 @@ mod tests {
                 hand_pos: [0.2, 1.3, -0.3],
                 head_rot: math::QUAT_ID,
                 no_clock: false,
+                ahead_ns: 0,
                 tracked: [true; 2],
                 inferred: [false; 2],
             }
@@ -3047,7 +3050,7 @@ mod tests {
             let input = Input {
                 t: self.t_ns as f64 / 1e9,
                 now_ns: self.t_ns,
-                display_ns: self.t_ns,
+                display_ns: self.t_ns + self.ahead_ns,
                 frame_ns: 533 * NS_PER_FRAME,
                 head: self.dodge(),
                 head_rot: self.head_rot,

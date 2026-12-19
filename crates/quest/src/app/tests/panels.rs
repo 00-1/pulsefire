@@ -1,4 +1,4 @@
-//! A/X and B/Y made while a song, a timing test or WATCH was still on screen
+//! A/X, B/Y and trigger pulls made while a song, a timing test or WATCH was still on screen
 //! must not press the panel that follows it. Pauses are in `controller`.
 use super::*;
 use pulsefire_game::Act;
@@ -57,6 +57,7 @@ fn reach(ends: Ends) -> Rig {
         }
     };
     assert!(rig.app.input_capture().is_some(), "{ends:?} runs");
+    rig.ahead_ns = AHEAD_NS;
     for _ in 0..90 * 240 {
         rig.step(&[], None, false);
         if rig.app.input_capture().is_none() {
@@ -72,16 +73,36 @@ fn shown(rig: &Rig) -> (Screen, Option<Screen>, bool) {
     (rig.app.screen(), rig.app.input_capture(), done)
 }
 
-/// One frame with an A/X or B/Y edge at `edge`.
-fn button(rig: &mut Rig, back: bool, edge: i64) {
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum By {
+    Back,
+    Confirm,
+    Trigger,
+}
+
+/// The picture is seen this long after its frame is worked out.
+const AHEAD_NS: i64 = 2 * 533 * NS_PER_FRAME;
+
+/// One frame with a press at `edge`, a trigger pull at the panel's main button.
+fn button(rig: &mut Rig, by: By, edge: i64) {
     rig.t_ns += 533 * NS_PER_FRAME;
+    let fe = &rig.app.fe;
+    let main = fe.layout().buttons.iter().find(|b| b.enabled && b.look == pulsefire_game::ui::ButtonLook::Primary);
+    let aim = main.or(fe.layout().buttons.first()).map(|b| fe.pose().to_world(Vec3 { x: b.rect.x, y: b.rect.y, z: 0.0 }));
+    let o = [0.2, 1.3, -0.3];
+    let dir = aim.map_or([0.0, 0.0, -1.0], |w| [w.x - o[0], w.y - o[1], w.z - o[2]]);
+    let pose = HandPose { pos: o, rot: math::quat_look(dir), valid: true };
+    let shot = [Shot { hand: 1, pose, mono_ns: edge }];
     let input = Input {
         t: rig.t_ns as f64 / 1e9,
         now_ns: rig.t_ns,
-        display_ns: rig.t_ns,
+        display_ns: rig.t_ns + rig.ahead_ns,
         head: [0.0, 1.6, 0.0],
-        back: back.then_some(edge),
-        confirm: (!back).then_some(edge),
+        hands: [HandPose { valid: false, ..pose }, pose],
+        aim_tracked: [false, true],
+        back: (by == By::Back).then_some(edge),
+        confirm: (by == By::Confirm).then_some(edge),
+        shots: if by == By::Trigger { &shot } else { &[] },
         ..Default::default()
     };
     rig.app.frame(&input, &mut rig.host, &mut rig.scene);
@@ -89,22 +110,27 @@ fn button(rig: &mut Rig, back: bool, edge: i64) {
 }
 
 #[test]
-fn a_button_from_before_a_panel_presses_nothing_on_it() {
+fn a_press_from_before_a_panel_presses_nothing_on_it() {
     std::thread::scope(|s| {
         for ends in [Ends::Song, Ends::Taps, Ends::Check, Ends::Watch] {
             s.spawn(move || {
-                for back in [true, false] {
+                for by in [By::Back, By::Confirm, By::Trigger] {
                     let mut rig = reach(ends);
                     let panel = shown(&rig);
                     // Reported a frame late: made during the last picture.
                     let last = rig.t_ns;
-                    button(&mut rig, back, last - 3_000_000);
-                    assert_eq!(shown(&rig), panel, "{ends:?}, back {back}: a late press");
-                    button(&mut rig, back, last);
-                    assert_eq!(shown(&rig), panel, "{ends:?}, back {back}: at the last picture");
+                    button(&mut rig, by, last - 3_000_000);
+                    assert_eq!(shown(&rig), panel, "{ends:?}, {by:?}: a late press");
+                    // The panel is drawn, but nobody has seen it yet.
+                    let seen = last + AHEAD_NS;
+                    for edge in [last, last + 1, seen] {
+                        button(&mut rig, by, edge);
+                        assert_eq!(shown(&rig), panel, "{ends:?}, {by:?}: {} ns before it is seen", seen - edge);
+                    }
                     let now = rig.t_ns + 1;
-                    button(&mut rig, back, now);
-                    assert_ne!(shown(&rig), panel, "{ends:?}, back {back}: a fresh press");
+                    assert!(now > seen);
+                    button(&mut rig, by, now);
+                    assert_ne!(shown(&rig), panel, "{ends:?}, {by:?}: a fresh press");
                 }
             });
         }

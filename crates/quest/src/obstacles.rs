@@ -12,6 +12,7 @@ use crate::game::{hash01, Scene, View};
 use crate::math::QUAT_ID;
 use crate::mesh::MeshId;
 
+pub(crate) mod gunner;
 mod materials;
 pub(crate) mod slug;
 mod sightlines;
