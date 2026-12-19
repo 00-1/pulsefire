@@ -186,6 +186,10 @@ pub struct Snapshot {
     pub lead: Pct,
     /// Trigger to start of its showing frame, clamped at zero (ms).
     pub frame_wait: Pct,
+    /// How much later than the first the drawn poses were read (ms), and how
+    /// far that turned the faster hand's aim (degrees). See `latch.rs`.
+    pub latch: Pct,
+    pub latch_aim: Pct,
     /// Frames over 1.5x the display period, since start.
     pub missed: u32,
     pub frames: u32,
@@ -219,6 +223,8 @@ pub struct Perf {
     sync: Window,
     lead: Window,
     frame_wait: Window,
+    latch: Window,
+    latch_aim: Window,
     scratch: Box<[f32; WINDOW]>,
     last_display: Option<i64>,
     period_ns: i64,
@@ -252,6 +258,8 @@ impl Default for Perf {
             sync: Window::default(),
             lead: Window::default(),
             frame_wait: Window::default(),
+            latch: Window::default(),
+            latch_aim: Window::default(),
             scratch: Box::new([0.0; WINDOW]),
             last_display: None,
             period_ns: 0,
@@ -336,6 +344,13 @@ impl Perf {
         self.err_n += 1;
     }
 
+    /// The poses were read again `ns` after the first time, just before the
+    /// picture was recorded, and the aim moved by `deg`.
+    pub fn latched(&mut self, ns: i64, deg: f32) {
+        self.latch.push(ns as f32 / 1e6);
+        self.latch_aim.push(deg);
+    }
+
     /// Forget judgement errors (new run).
     pub fn reset_judgements(&mut self) {
         self.err_len = 0;
@@ -365,6 +380,8 @@ impl Perf {
             sync: self.sync.percentiles(&mut self.scratch),
             lead: self.lead.percentiles(&mut self.scratch),
             frame_wait: self.frame_wait.percentiles(&mut self.scratch),
+            latch: self.latch.percentiles(&mut self.scratch),
+            latch_aim: self.latch_aim.percentiles(&mut self.scratch),
             missed: self.missed,
             frames: self.frames,
             audio,
@@ -423,6 +440,9 @@ impl Snapshot {
         }
         if self.sync.max > 0.0 {
             s.push_str(&format!(" | edge->sync p50 {:.1} p99 {:.1}ms", self.sync.p50, self.sync.p99));
+        }
+        if self.latch.max > 0.0 {
+            s.push_str(&format!(" | latch p50 {:.2} p99 {:.2}ms aim p99 {:.3}deg", self.latch.p50, self.latch.p99, self.latch_aim.p99));
         }
         s.push_str(&format!(" | fov {}", self.fov_level));
         if self.quality > 0 {
@@ -615,6 +635,7 @@ mod tests {
         perf.notify(true, 25);
         perf.gpu(6_400_000);
         perf.judgement(-7.0);
+        perf.latched(2_500_000, 0.125);
         let audio = AudioFacts {
             rate: 48_000,
             burst: 96,
@@ -635,6 +656,7 @@ mod tests {
         assert!(line.contains("excl") && line.contains("err mean -7.0"), "{line}");
         assert!(line.contains("cb p99 0.15 max 0.40ms over 0"), "{line}");
         assert!(line.contains("edge->sync p50 4.0") && line.contains("fov 2"), "{line}");
+        assert!(line.contains("latch p50 2.50 p99 2.50ms aim p99 0.125deg"), "{line}");
         assert!(line.contains("notif cpu 0 gpu 25"), "{line}");
         assert!(s.hud_rows()[2].starts_with("TAP>APP 4 EYE 25/25"), "{:?}", s.hud_rows());
         assert!(s.hud_rows()[4].ends_with("SFX DROP 7"));
