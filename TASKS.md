@@ -45,6 +45,26 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Calibration on Bluetooth (S, after the owner's pass B3): past 250 ms the step refuses the result. Widen `MAX_OFFSET_MS` and `Key::range` together if real headphones need it (the aim queue in `quest/src/game.rs` then has to grow).
 
 ## From cloud agents
+- [ ] **Fun check (owner, 10 min, before block A).**
+- [ ] **Pause log tooling (workers).** No new A4 or latency log-tooling tasks until a real `pf-session.log` arrives. Spend the time on M-FUN.
+- [ ] **Twin first half (S).**
+- [ ] **Danger and fail cues (M)** (`quest/src/app.rs:~1262`, `quest/src/game.rs:981`).
+- [ ] **Hold break feedback (S)** (`game.rs:1176`, `~:1650`, `quest/src/haptics.rs`).
+- [ ] **Points at the target (S)** (`game.rs:1196`, `fx_scene`). `FxKind::Points` at ×2 and above. Show the combo number at the strike shell on milestones and tier-ups.
+- [ ] **Colour by multiplier (S)** (`game.rs:2167`). Colour combo, barrel and tracer halo by `s.multiplier()`, not by `combo >= 32`.
+- [ ] **Ring alpha fix (XS)** (`game.rs:~1394`). Multiply the approach ring alpha by `live` during the fail dissolve.
+- [ ] **Easy holds stay uncoloured (XS)** (`audio/src/song.rs:1494`). Keep them `NoteKind::Any`, gated on `rules.coloured > 0.0`. Test: no coloured notes in any Easy chart.
+- [ ] **Drop 2 is not drop 1 (M).**
+- [ ] **Target-type coverage (M).**
+- [ ] **Mines that matter (S)** (`song.rs:1336-1360`).
+- [ ] **Choreography motif pass (L)**, after `shape_pass`.
+- [ ] **Approach arc in drops (M)** (GDD §2). A chart arg plus the visual path. Judging is unchanged.
+- [ ] **Chart overlays (M).** `assets/charts/<song>/<diff>.overlay.pfc` replaces auto notes within its tick ranges (`game/build.rs`, chart loader). Add one fixture test.
+- [ ] **Set pieces as overlays (M).** For Ember Relay, Parallax Engine and Second Wind on Hard: a ring of 8, a spiral burst and a twin gate at the first drop and in the build into drop 2. Bot-gate must stay green.
+- [ ] **Haptic patterns by grade (M)** (`quest/src/haptics.rs:19`, `:93`).
+- [ ] **Shot weight (S)** (`game.rs:2047`).
+- [ ] **Timing cue (S)** (`game.rs:166-180`). `ring_secs = min(1.0, 0.6*approach)` with an ease-in, and a lock pop of ×1.15 for 40 ms.
+- [ ] **Reverb send (M).** Port brickmap's `Fdn` (`crates/scraped-again/src/audio.rs` ~125-171) into `audio/src/mixer.rs`, preallocated. Feed only Perfect, milestones and the finale. CPU budget: under +0.1% of real time.
 - [ ] M1 (S, any worker): `tools/headset_log.py:308-316`. Add `MIN_INTERVALS = 1000`. A shorter run gives LOOK "too short to judge" and does not count toward `seen_rates`. Update the `(2, 1)` self-test case (cloud review 06:15).
 - [ ] CI (S, lw1): the `Android emulator` job on w1-emulator fails with no `starting` and no `fatal:` lines. Check that the APK has `lib/x86_64/`, dump `logcat -b all`, log at error level first in `android_main`, and test whether the VR-only manifest makes the stock emulator finish the activity (cloud review 06:15).
 - [ ] S1 (S): flush dirty settings in `App::suspend` with `FrontEnd::flush_settings`, plus an app-rig test (`game/src/menu.rs:1462`, `quest/src/app.rs:893`).
