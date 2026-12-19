@@ -210,6 +210,10 @@ impl AnchorSource {
     }
 
     fn pick(&mut self, now_ns: i64, ts: Option<Stamp>, cb: Option<Stamp>) -> Option<Pick> {
+        // One stream per picker. Seeking changes the song origin, never
+        // the stream position. Don't let an old position reseed ClockFilter
+        // or count towards a return from callbacks. A reopen gets a new picker.
+        let ts = ts.filter(|s| self.ts.sample_frame().is_none_or(|f| s.frame >= f));
         let mut fresh_sample = false;
         if let Some(s) = ts.filter(|s| s.frame > 0) {
             let u = self.ts.update(self.epoch, self.rate, s.frame, s.ns);
@@ -414,6 +418,28 @@ mod tests {
 
     fn song_frame(p: &Pick, ns: i64) -> i64 {
         p.anchor.song_frame(ns)
+    }
+
+    #[test]
+    fn a_regression_cannot_rebase_a_shot_or_count_towards_recovery() {
+        let mut sim = Sim::new(96);
+        for i in 0..40 {
+            let cb = sim.run();
+            let mut ts = sim.true_ts();
+            if i == 8 || i == 35 {
+                // A current time paired with a position 40 ms behind.
+                ts.frame -= 1920;
+            }
+            let pick = sim.src.update(sim.t, (!(10..33).contains(&i)).then_some(ts), Some(cb));
+            if i == 9 {
+                let shot = sim.t - 11_111_111;
+                assert_eq!(pick.unwrap().anchor.song_frame(shot), sim.truth_at(shot));
+            }
+            if i >= 33 {
+                assert_eq!(pick.unwrap().source, if i < 38 { Source::Callback } else { Source::Timestamp });
+            }
+        }
+        assert_eq!(sim.src.ts.resets, 1);
     }
 
     #[test]
