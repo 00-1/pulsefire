@@ -480,7 +480,7 @@ unsafe extern "system" fn locate_views(_: sys::Session, info: *const sys::ViewLo
         s.wrong("views in a destroyed space");
         return R::ERROR_HANDLE_INVALID;
     };
-    let head = math::compose(math::inverse(base), s.head);
+    let (head, tracked) = (math::compose(math::inverse(base), s.head), s.tracked);
     drop(s);
     for (i, side) in [-0.032f32, 0.032].into_iter().enumerate() {
         let v = views.add(i);
@@ -490,10 +490,10 @@ unsafe extern "system" fn locate_views(_: sys::Session, info: *const sys::ViewLo
         let (left, right) = if i == 0 { (-0.94, 0.70) } else { (-0.70, 0.94) };
         (*v).fov = sys::Fovf { angle_left: left, angle_right: right, angle_up: 0.73, angle_down: -0.96 };
     }
-    (*out).view_state_flags = sys::ViewStateFlags::ORIENTATION_VALID
-        | sys::ViewStateFlags::POSITION_VALID
-        | sys::ViewStateFlags::ORIENTATION_TRACKED
-        | sys::ViewStateFlags::POSITION_TRACKED;
+    (*out).view_state_flags = sys::ViewStateFlags::ORIENTATION_VALID | sys::ViewStateFlags::POSITION_VALID;
+    if tracked {
+        (*out).view_state_flags |= sys::ViewStateFlags::ORIENTATION_TRACKED | sys::ViewStateFlags::POSITION_TRACKED;
+    }
     R::SUCCESS
 }
 

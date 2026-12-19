@@ -64,7 +64,9 @@ pub fn command(w: &[&str]) -> Option<String> {
             std::thread::sleep(Duration::from_millis(ms));
             state().set(path, 0.0);
         }
-        // x y z yaw pitch
+        // x y z yaw pitch, or cameras covered
+        ["head", "off"] => s.tracked = false,
+        ["head", "on"] => s.tracked = true,
         ["head", rest @ ..] => {
             let [x, y, z, yaw, pitch] = floats(rest)?;
             s.head = math::pose([x, y, z], yaw, pitch);

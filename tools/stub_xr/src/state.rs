@@ -78,6 +78,8 @@ pub struct State {
     pub before: HashMap<String, (f32, i64)>,
     pub active: [bool; 2],
     pub head: Posef,
+    /// The cameras see the room; without it the last pose stays, untracked.
+    pub tracked: bool,
     pub hands: [Posef; 2],
     pub local: Posef,
 
@@ -147,6 +149,7 @@ impl State {
             before: HashMap::new(),
             active: [true; 2],
             head: math::pose([0.0, 1.6, 0.0], 0.0, 0.0),
+            tracked: true,
             hands: [math::pose([-0.2, 1.3, -0.3], 0.0, 0.0), math::pose([0.2, 1.3, -0.3], 0.0, 0.0)],
             local: math::pose([0.0, 1.6, 0.0], 0.0, 0.0),
             shot: None,

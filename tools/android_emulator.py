@@ -237,6 +237,12 @@ def main(apk, out):
         resume(log, headset, "headset off")
 
         log.mark()
+        headset.say("head off")
+        log.wait(r"run pause", "cameras covered: run paused")
+        headset.say("head on")
+        resume(log, headset, "cameras covered")
+
+        log.mark()
         headset.say("right off")
         log.wait(r"run pause", "controller lost: run paused")
         headset.say("right on")
