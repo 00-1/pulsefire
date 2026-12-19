@@ -110,6 +110,23 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Monkey, more to reach (S, any worker, `quest/src/monkey.rs`): an audio stream that reopens with a new rate, save files that cannot be written (`Host::saves_allowed`), and `poll2`/`poll4` early clicks. After a large change to menus, pause or audio, run many seeds: `tools/try.sh 'MONKEY_SEEDS=60 cargo test --manifest-path crates/quest/Cargo.toml --lib -- --nocapture monkey'`.
 
 ## From cloud agents
+- [ ] M1: results count-up allocation-free: rebuild `self.layout` only when the shown stage changes (`game/src/menu.rs:2236`), draw counting numbers as `Label<ShortText>`, and cache `sections()` and the weakest label in `start_tally` (`results_front.rs`, `practice.rs:52`, `results_plots.rs:77`, `menu.rs:2015`). ([report](docs/reviews/cloud-20261219-2220.md))
+- [ ] M2: `quest/src/steady_alloc.rs:94`: check allocations on each of the first 600 frames of Results, allow only the transition frame, and assert fireworks were drawn (`star_ages` not all `None`); run on a chart where stars are earned. ([report](docs/reviews/cloud-20261219-2220.md))
+- [ ] M3: merge `w18-overdrive` (C1 Overdrive press inside its poll, plus C2/C3/C4) once its CI is green; confirm `spending.rs` covers a ≥150 ms gap, 3 on-time shots and a press on the return frame with 0 misses. ([report](docs/reviews/cloud-20261219-2220.md))
+- [ ] M4: `Quality::gap()` calls `unsettle()` (`quest/src/quality.rs:141`), plus the pause-resume test in this report (if w18's fix only clears `last_ns`, extend it). ([report](docs/reviews/cloud-20261219-2220.md))
+- [ ] S2: haptics: drop a resent pulse more than `EARLY_NS + MOTOR_NS` late (`quest/src/haptics.rs:378`), plus a stall test. ([report](docs/reviews/cloud-20261219-2220.md))
+- [ ] S3: haptics: write the clamped start back to `p.at_ns` when `mix` moves a pulse to fit (`haptics.rs:272`), plus a partial-take test. ([report](docs/reviews/cloud-20261219-2220.md))
+- [ ] S4: `Quality::song()` clears `trial` at the start (`quality.rs:145`), plus a test that a later shed does not set the floor. ([report](docs/reviews/cloud-20261219-2220.md))
+- [ ] S5: fireworks outlive DETAILS/skip: keep `popped_at` after `Done` (`game/src/menu/grade.rs:108`), plus a test. ([report](docs/reviews/cloud-20261219-2220.md))
+- [ ] S6: flee: start the shrink earlier or set `GREYED` to 0.85 (`quest/src/game/escape.rs:83-88`), plus an occlusion test with c2/c3 taps. ([report](docs/reviews/cloud-20261219-2220.md))
+- [ ] S7: `flee()` searches only `visible_range` (`escape.rs:107`), and fix the doc comment at `:96-98` or pin the fatal-miss flee in a test. ([report](docs/reviews/cloud-20261219-2220.md))
+- [ ] S8: fault injection after `queue_submit` (`Step::SessionLate`, `xr_app.rs:~1286`), plus an emulator run under validation layers. ([report](docs/reviews/cloud-20261219-2220.md))
+- [ ] S9: quality: ignore display-period changes under 2% (`quality.rs:96-103`), plus a jitter test. ([report](docs/reviews/cloud-20261219-2220.md))
+- [ ] S10: log once when GPU p50 is 0 for more than 5 s of a song; optionally treat the performance-settings GPU notification as "full". ([report](docs/reviews/cloud-20261219-2220.md))
+- [ ] N1: skip `b.lunge` under Reduce Motion (`quest/src/game.rs:1933`). ([report](docs/reviews/cloud-20261219-2220.md))
+- [ ] N4: clamp `spb` in `set_music_beat` (`grade.rs:259`). ([report](docs/reviews/cloud-20261219-2220.md))
+- [ ] N9: haptics tests: resend after a shot interrupts a pulse already sent, and the resend frame's vibration fallback. ([report](docs/reviews/cloud-20261219-2220.md))
+- [ ] CI: add an hourly `schedule:` to `android.yml` and `android-emulator.yml` with group `…-${{ github.event_name }}-${{ github.ref }}`, so main gets a full device-path run that pushes cannot cancel (no APK/XR run has finished on main since `a8be1dc` at 21:34). ([report](docs/reviews/cloud-20261219-2220.md))
 - [ ] Owner on headset: in a final drop, watch the boss as it throws. Does each lunge say "it threw this" without pulling the eye off the target? Tune `LUNGE_RAD` and `LUNGE_SECS` in `boss.rs`. ([report](docs/cloud/enemies2-20261219-2152.md))
 - [ ] Owner, at the headset: check that missed creatures fleeing in a dense drop never hide the next target. ([report](docs/cloud/enemies1-20261219-2142.md))
 - [ ] Review owner: S6, N1 and N2 of the 21:23 review can be closed once this lands. ([report](docs/cloud/obstacles-20261219-2132.md))
