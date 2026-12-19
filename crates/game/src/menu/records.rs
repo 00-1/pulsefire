@@ -57,7 +57,7 @@ impl FrontEnd {
         self.song = song;
         self.difficulty = d;
         self.section = 0;
-        if self.record_filter != Modifier::None {
+        if self.show_crowns || self.record_filter != Modifier::None {
             self.modifier = self.record_filter;
             self.no_fail = false;
             self.speed_pct = 100;
@@ -71,7 +71,7 @@ impl FrontEnd {
         let rows = self.record_rows();
         let bit = self.record_filter.medal_bit();
         let mut earned = 0;
-        if bit != 0 && p.settings.flag(Key::Assist) {
+        if (self.show_crowns || bit != 0) && p.settings.flag(Key::Assist) {
             l.label("AA", 0.76, 0.47, ui::SMALL_PX, Align::Right, ui::WARN);
         } else {
             l.label(format!("* {}", p.total_stars()), 0.76, 0.47, ui::SMALL_PX, Align::Right, ui::GOLD);
@@ -93,24 +93,31 @@ impl FrontEnd {
             for (i, d) in Difficulty::ALL.into_iter().enumerate() {
                 let open = open && progress::difficulty_unlocked(p, s, d);
                 let empty = if open { "-" } else { "@" };
-                let (text, gold) = if bit == 0 {
+                let (text, accent) = if self.show_crowns {
+                    let leader = self.crown(s.id, d).map(|(n, _)| n);
+                    earned += usize::from(leader == Some(self.player));
+                    match leader {
+                        Some(n) if open => ((n + 1).to_string(), Some(players::PLAYER_COLOURS[n])),
+                        _ => (empty.into(), None),
+                    }
+                } else if bit == 0 {
                     let best = p.record(s.id, d).filter(|r| r.plays > 0);
-                    (best.map_or(empty, |r| r.grade.label()), best.is_some_and(|r| r.full_combo))
+                    (best.map_or(empty, |r| r.grade.label()).into(), best.is_some_and(|r| r.full_combo).then_some(ui::GOLD))
                 } else if p.medals(s.id, d) & bit != 0 {
                     earned += 1;
-                    ("✓", true)
+                    ("✓".into(), Some(ui::GOLD))
                 } else {
-                    (empty, false)
+                    (empty.into(), None)
                 };
-                let look = if gold { ButtonLook::Selected } else { ButtonLook::Normal };
+                let look = if accent.is_some() { ButtonLook::Selected } else { ButtonLook::Normal };
                 l.button(Act::Record(si, d), Rect::new(cell_x(i), y, CELL_PITCH - 0.01, pitch - 0.008), text, open, look);
-                if let Some(b) = l.buttons.last_mut().filter(|_| gold) {
-                    b.accent = ui::GOLD;
+                if let Some(colour) = accent {
+                    l.buttons.last_mut().unwrap().accent = colour;
                 }
             }
             let (text, col) = if !open {
                 (format!("@{}", s.unlock_stars.saturating_sub(p.total_stars())), ui::WARN)
-            } else if bit == 0 {
+            } else if bit == 0 && !self.show_crowns {
                 (format!("*{}", p.song_stars(s.id)), ui::GOLD)
             } else {
                 let count = earned - before;
@@ -119,7 +126,11 @@ impl FrontEnd {
             };
             l.label(text, 0.76, text_y, ui::SMALL_PX, Align::Right, col);
         }
-        if bit == 0 {
+        if bit == 0 && self.shared_headset() {
+            let look = if self.show_crowns { ButtonLook::Selected } else { ButtonLook::Normal };
+            l.chip(Act::Crowns, Rect::new(-0.585, 0.44, 0.35, 0.085), Icon::Crown, "CROWNS", true, look);
+            l.buttons.last_mut().unwrap().accent = players::PLAYER_COLOURS[self.player];
+        } else if bit == 0 {
             l.label("RECORDS", -0.76, 0.47, ui::BODY_PX, Align::Left, ui::TEXT);
         } else {
             let total = rows.len() * Difficulty::ALL.len();

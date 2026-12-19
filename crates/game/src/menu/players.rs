@@ -143,11 +143,15 @@ impl FrontEnd {
         Some(Rival { player: n, score, replay: player_file(n, &crate::profile::replay_file(song_id, d)) })
     }
 
+    pub(super) fn shared_headset(&self) -> bool {
+        (0..self.slots.len()).filter(|&n| in_use(self.slot(n))).count() >= 2
+    }
+
     /// Who leads a chart: the slot with the highest score cleared without
     /// No-Fail or aim assist (the lower slot on a tie). None until two
     /// players have used the headset.
     pub(super) fn crown(&self, song_id: &str, d: Difficulty) -> Option<(usize, u64)> {
-        if (0..self.slots.len()).filter(|&n| in_use(self.slot(n))).count() < 2 {
+        if !self.shared_headset() {
             return None;
         }
         let clear = |n: usize| self.slot(n).record(song_id, d).filter(|r| r.plays > 0 && r.grade != Grade::F && !r.no_fail && !r.assist);

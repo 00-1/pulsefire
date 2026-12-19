@@ -114,6 +114,7 @@ pub enum Act {
     /// Title: open the records grid.
     Records,
     RecordFilter,
+    Crowns,
     /// Records: song select on this chart.
     Record(usize, Difficulty),
     /// Title: open the rewards screen.
@@ -308,6 +309,7 @@ pub struct FrontEnd {
     no_fail: bool,
     /// RECORDS only. None shows grades.
     record_filter: Modifier,
+    show_crowns: bool,
     /// Modifier for the next start.
     modifier: Modifier,
     /// Modifier of the run in progress.
@@ -703,6 +705,7 @@ impl FrontEnd {
             difficulty: Difficulty::Normal,
             no_fail: false,
             record_filter: Modifier::None,
+            show_crowns: false,
             modifier: Modifier::None,
             current_modifier: Modifier::None,
             speed_pct: 100,
@@ -1747,10 +1750,16 @@ impl FrontEnd {
                 self.go(Screen::Tour, cmds);
             }
             Act::Records => {
+                self.show_crowns = false;
                 self.record_filter = Modifier::None;
                 self.go(Screen::Records, cmds);
             }
+            Act::Crowns => {
+                self.show_crowns = !self.show_crowns;
+                self.dirty = true;
+            }
             Act::RecordFilter => {
+                self.show_crowns = false;
                 self.record_filter = self.record_filter.next();
                 self.dirty = true;
             }
@@ -4401,6 +4410,31 @@ mod tests {
         d.fe.clear_player(0, &mut d.cmds);
         assert_eq!((d.fe.screen(), d.fe.player(), d.fe.profile.tutorial_done), (Screen::Title, 0, false));
         assert!(d.fe.saved_replays.is_empty());
+    }
+
+    #[test]
+    fn browse_crowns_and_challenge_a_rival() {
+        let mut d = four_players();
+        d.fe.speed_pct = 75;
+        d.fe.no_fail = true;
+        d.fe.modifier = Modifier::Fade;
+        d.click(Act::Records);
+        d.click(Act::Crowns);
+        let song = d.fe.songs.iter().position(|s| s.id == "glasswork").unwrap();
+        let chart = Act::Record(song, Difficulty::Normal);
+        let l = d.fe.layout();
+        assert_no_collisions(l, "crowns");
+        let cell = |a| &l.buttons[l.find(a).unwrap()];
+        assert_eq!(cell(chart).text, "2");
+        assert_eq!(cell(chart).accent, players::PLAYER_COLOURS[1]);
+        assert_eq!(cell(Act::Record(song, Difficulty::Easy)).text, "-");
+        assert!(!cell(Act::Record(song, Difficulty::Expert)).enabled);
+        d.click(Act::Crowns);
+        assert!(!d.fe.show_crowns);
+        d.click(Act::Crowns);
+        d.click(chart);
+        assert_eq!((d.fe.speed_pct, d.fe.no_fail, d.fe.modifier), (100, false, Modifier::None));
+        assert!(d.fe.layout().labels.iter().any(|l| l.text == "2  5000"));
     }
 
     #[test]
