@@ -507,6 +507,76 @@ impl Driver {
 mod tests {
     use super::*;
 
+    // Slow tracks are built on demand. Advance through the loading ring
+    // without charging worker scheduling time to the simulated song.
+    fn wait_for_track(d: &mut Driver) {
+        let start = std::time::Instant::now();
+        while d.app.running().is_none() {
+            assert_eq!(d.screen(), Screen::Playing);
+            assert!(start.elapsed().as_secs() < 60, "practice build never arrived");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            d.step(&[], None);
+        }
+    }
+
+    fn left_only_hard() -> Driver {
+        use pulsefire_core::{chart::Difficulty, modifier::Modifier};
+        use pulsefire_game::Key;
+
+        let mut profile = Profile { tutorial_done: true, calibrated: true, ..Profile::default() };
+        profile.settings.set(Key::DominantHand, 0);
+        let mut d = Driver::new(profile);
+        d.tracked = [true, false];
+        d.idle(5);
+        d.press(Act::Play);
+        d.press(Act::Diff(Difficulty::Hard));
+        for _ in Modifier::ALL {
+            if d.app.fe.chosen_modifier() == Modifier::OneHand {
+                break;
+            }
+            d.press(Act::Mods);
+        }
+        assert_eq!(d.app.fe.chosen_modifier(), Modifier::OneHand);
+        d
+    }
+
+    #[test]
+    fn left_only_practice_climbs_to_a_ranked_song_and_keeps_its_tempo() {
+        use pulsefire_core::{chart::Difficulty, modifier::Modifier};
+
+        let mut d = left_only_hard();
+        let song = d.app.fe.selected_song();
+        let id = d.app.fe.songs[song].id;
+        let secs = d.app.fe.songs[song].secs as usize;
+        d.press(Act::Tempo);
+        d.press(Act::Tempo);
+        d.press(Act::Start);
+        let last_note = |d: &Driver| d.app.running().unwrap().0.judge.targets().last().unwrap().frame;
+        let mut end = i64::MAX;
+        for speed in [75, 90, 100] {
+            wait_for_track(&mut d);
+            assert!(last_note(&d) < end, "chart did not accelerate at {speed}%");
+            end = last_note(&d);
+            d.bot_until(90 * (secs * 100 / speed as usize + 15), |d| d.screen() == Screen::Results);
+            assert_eq!(d.screen(), Screen::Results);
+            let (r, progress) = d.app.fe.result().unwrap();
+            assert_eq!((r.song, r.difficulty, r.modifier, r.speed_pct), (song, Difficulty::Hard, Modifier::OneHand, speed));
+            assert!(r.perfect_run && r.obstacles.0 > 0 && r.obstacles.0 == r.obstacles.1, "{r:?}");
+            if speed < 100 {
+                assert!(progress.medal.is_none() && d.host.replays.is_empty());
+                assert!(d.app.fe.profile.record(id, r.difficulty).is_none());
+                d.press(Act::NextStep);
+            } else {
+                assert_eq!(progress.medal, Some(Modifier::OneHand));
+                assert_eq!(d.host.replays.len(), 1);
+            }
+        }
+        d.press(Act::ToSongSelect);
+        d.press(Act::Start);
+        wait_for_track(&mut d);
+        assert_eq!(last_note(&d), end, "SONGS returned to slow practice");
+    }
+
     #[test]
     fn seated_modifiers_round_trip() {
         use crate::songbank::Prepared;
@@ -605,23 +675,7 @@ mod tests {
 
     #[test]
     fn left_hand_hold_loses_tracking_and_recovers_from_auto_pause() {
-        use pulsefire_core::{chart::Difficulty, modifier::Modifier};
-        use pulsefire_game::Key;
-
-        let mut profile = Profile { tutorial_done: true, calibrated: true, ..Profile::default() };
-        profile.settings.set(Key::DominantHand, 0);
-        let mut d = Driver::new(profile);
-        d.tracked = [true, false];
-        d.idle(5);
-        d.press(Act::Play);
-        d.press(Act::Diff(Difficulty::Hard));
-        for _ in Modifier::ALL {
-            if d.app.fe.chosen_modifier() == Modifier::OneHand {
-                break;
-            }
-            d.press(Act::Mods);
-        }
-        assert_eq!(d.app.fe.chosen_modifier(), Modifier::OneHand);
+        let mut d = left_only_hard();
         d.press(Act::Start);
         let holding = |d: &Driver| d.app.running().is_some_and(|(p, _, _)| p.judge.active_hold(Hand::Left).is_some());
         d.bot_until(90 * 60, holding);
