@@ -247,13 +247,14 @@ fn attempt_notes(stage: Stage, start_bar: u64, drill: HoldDrill) -> Vec<Note> {
             d.shaped(15.0, 2, 2.0, Shape::Guard { side: Hand::Right });
         }
         Stage::Mines => {
-            let taps = [(3, 2.0), (2, 2.5), (4, 2.5), (3, 3.0), (2, 2.0), (4, 2.0), (3, 2.5), (3, 2.0)];
-            let mines = [(3, 3.0), (3, 2.0), (2, 3.0), (4, 2.0), (3, 2.5), (2, 2.0), (4, 3.0)];
-            for (k, &(c, r)) in taps.iter().enumerate() {
-                d.tap(2.0 * k as f32, Any, c, r);
-                if let Some(&(mc, mr)) = mines.get(k) {
-                    d.tap(2.0 * k as f32 + 1.0, M, mc, mr);
-                }
+            // Repeat the same diamond each bar, changing which corners
+            // are safe. Start on the familiar pulse, then play pairs
+            // before, around and after the mines.
+            let cells = [(2, 2.0), (3, 3.0), (4, 2.0), (3, 1.0)];
+            let rhythm = [Any, M, Any, M, Any, Any, M, M, Any, M, M, Any, M, Any, Any];
+            for (beat, kind) in rhythm.into_iter().enumerate() {
+                let (col, row) = cells[beat % cells.len()];
+                d.tap(beat as f32, kind, col, row);
             }
         }
         Stage::Dodge => {
@@ -570,6 +571,47 @@ impl Tutorial {
 mod tests {
     use super::*;
     use pulsefire_core::judge::{Arena, Judge};
+
+    fn play_mines(chart: &Chart, seated: bool, hand: Hand, fire: impl Fn(&Note) -> bool) -> ScoreState {
+        use pulsefire_core::{geom::Ray, judge::Shot};
+
+        chart.validate().unwrap();
+        let arena = Arena { seated, ..Arena::default() };
+        let mut judge = Judge::new(chart, 48_000, arena);
+        let origin = arena.head + v3(if hand == Hand::Left { -0.2 } else { 0.2 }, -0.3, -0.3);
+        let mut shots = Vec::new();
+        for (note, t) in chart.notes.iter().zip(judge.targets()) {
+            if fire(note) {
+                let dir = judge.position(t, t.frame) - origin;
+                shots.push(Shot { frame: t.frame, hand, ray: Ray { origin, dir } });
+            }
+        }
+        let mut out = Vec::new();
+        judge.update(&shots, judge.last_frame() + 48_000, &mut out);
+        let mut score = ScoreState::new(chart.difficulty, true);
+        for o in &out {
+            score.apply(o);
+        }
+        score
+    }
+
+    #[test]
+    fn mines_need_target_recognition_even_with_perfect_timing() {
+        let chart = stage_chart(Stage::Mines, 2);
+        let safe = |n: &Note| n.kind != NoteKind::Mine;
+        let clean = play_mines(&chart, false, Hand::Right, safe);
+        assert_eq!((clean.perfect, clean.mine_passed), (8, 7));
+        assert!(passed(Stage::Mines, &clean));
+
+        let all = play_mines(&chart, false, Hand::Right, |_| true);
+        assert_eq!((all.perfect, all.mine_hit), (8, 7));
+        assert!(!passed(Stage::Mines, &all));
+        for phase in [0, 1] {
+            // Even a player who avoids all mines needs to break cadence.
+            let rigid = play_mines(&chart, false, Hand::Right, |n| safe(n) && n.tick / BEAT % 2 == phase);
+            assert!(!passed(Stage::Mines, &rigid));
+        }
+    }
 
     fn perfect_score(c: &Chart) -> ScoreState {
         let j = Judge::new(c, 48_000, Arena::default());
