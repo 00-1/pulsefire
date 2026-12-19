@@ -207,6 +207,8 @@ pub struct Driver {
     pub held: [bool; 2],
     /// Controllers with valid, tracked poses.
     tracked: [bool; 2],
+    head: [f32; 3],
+    hands: [[f32; 3]; 2],
     buf: Vec<f32>,
     /// Bot shots judged Stray, with the targets around them (diagnostics).
     pub strays: Vec<String>,
@@ -248,6 +250,8 @@ impl Driver {
             aim: [[0.0, -0.1, -1.0]; 2],
             held: [false; 2],
             tracked: [true; 2],
+            head: HEAD,
+            hands: HANDS,
             buf: vec![0.0; 2 * STEP as usize],
             strays: Vec::new(),
             breaks: Vec::new(),
@@ -289,7 +293,7 @@ impl Driver {
                 self.aim[h] = a;
             }
         }
-        let hands = [0, 1].map(|h| HandPose { pos: HANDS[h], rot: math::quat_look(self.aim[h]), valid: tracked[h] });
+        let hands = [0, 1].map(|h| HandPose { pos: self.hands[h], rot: math::quat_look(self.aim[h]), valid: tracked[h] });
         let input = Input {
             t: self.t_ns as f64 / 1e9,
             now_ns: self.t_ns,
@@ -320,11 +324,11 @@ impl Driver {
     /// Where the player's head is: leaning or ducking as an obstacle comes
     /// near, else at rest.
     fn head(&self) -> [f32; 3] {
-        let Some((play, gen, _)) = self.app.running().filter(|_| self.dodges) else { return HEAD };
-        let Some(o) = self.host.transport.origin_at(self.host.deck.mixer.stream_frame() - 1).filter(|o| o.gen == gen) else { return HEAD };
+        let Some((play, gen, _)) = self.app.running().filter(|_| self.dodges) else { return self.head };
+        let Some(o) = self.host.transport.origin_at(self.host.deck.mixer.stream_frame() - 1).filter(|o| o.gen == gen) else { return self.head };
         let now = self.host.deck.mixer.stream_frame() - o.origin;
         let w = play.judge.obstacles().dodge(now, RATE);
-        [HEAD[0] + w.x, HEAD[1] + w.y, HEAD[2] + w.z]
+        [self.head[0] + w.x, self.head[1] + w.y, self.head[2] + w.z]
     }
 
     /// One display frame of audio and time with no app frame (the game is
@@ -353,7 +357,7 @@ impl Driver {
             .unwrap_or_else(|| panic!("no {act:?} on {:?}", fe.screen()));
         let w = fe.pose().to_world(Vec3 { x: b.rect.x, y: b.rect.y, z: 0.0 });
         let h = usize::from(self.tracked[1]);
-        let [x, y, z] = HANDS[h];
+        let [x, y, z] = self.hands[h];
         let aim = [w.x - x, w.y - y, w.z - z];
         let mut aims = [None; 2];
         aims[h] = Some(aim);
@@ -365,7 +369,7 @@ impl Driver {
     pub fn press(&mut self, act: Act) {
         let aim = self.point(act);
         let hand = usize::from(self.tracked[1]);
-        let shot = Shot { hand, pose: HandPose { pos: HANDS[hand], rot: math::quat_look(aim), valid: true }, mono_ns: self.t_ns };
+        let shot = Shot { hand, pose: HandPose { pos: self.hands[hand], rot: math::quat_look(aim), valid: true }, mono_ns: self.t_ns };
         self.step(&[shot], None);
     }
 
@@ -374,9 +378,13 @@ impl Driver {
     pub fn shoot_start_target(&mut self) {
         self.step(&[], None); // placed in front of the head
         let Some(c) = self.app.start_target() else { return };
-        let aim = [c[0] - HAND[0], c[1] - HAND[1], c[2] - HAND[2]];
-        let shot = Shot { hand: 1, pose: HandPose { pos: HAND, rot: math::quat_look(aim), valid: true }, mono_ns: self.t_ns };
-        self.step(&[shot], Some(aim));
+        let hand = usize::from(self.tracked[1]);
+        let [x, y, z] = self.hands[hand];
+        let aim = [c[0] - x, c[1] - y, c[2] - z];
+        let shot = Shot { hand, pose: HandPose { pos: self.hands[hand], rot: math::quat_look(aim), valid: true }, mono_ns: self.t_ns };
+        let mut aims = [None; 2];
+        aims[hand] = Some(aim);
+        self.step_hands(&[shot], aims);
         self.idle(50);
     }
 
@@ -417,7 +425,7 @@ impl Driver {
                         };
                         why.push(format!("hand{hand} <- #{} {:?} {:?} @{} (busy {busy:?})", t.id, t.kind, t.role, t.frame));
                         busy[hand] = true;
-                        let o = HANDS[hand];
+                        let o = self.hands[hand];
                         let d = st.aim([c.x - o[0], c.y - o[1], c.z - o[2]], t.id, t.sub);
                         if aims_wide(o, d, [c.x, c.y, c.z], j.hit_radius(t)) {
                             wide.push((t.id, t.sub));
@@ -434,7 +442,7 @@ impl Driver {
                         if aim[h].is_none() {
                             let hold = &j.holds()[i];
                             let c = j.hold_cursor(hold, hold.start + st.hold_follow(now - hold.start));
-                            let o = HANDS[h];
+                            let o = self.hands[h];
                             aim[h] = Some(st.biased([c.x - o[0], c.y - o[1], c.z - o[2]]));
                         }
                     }
@@ -479,6 +487,73 @@ impl Driver {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn seated_modifiers_round_trip() {
+        use crate::songbank::Prepared;
+        use pulsefire_audio::song::CATALOGUE;
+        use pulsefire_core::{chart::Difficulty, modifier::Modifier, replay::Replay};
+        use pulsefire_game::Key;
+
+        // A fresh best for each modifier, so every run goes through the file codec.
+        for m in Modifier::MEDALS {
+            let mut profile = Profile { tutorial_done: true, calibrated: true, ..Profile::default() };
+            profile.settings.set(Key::Seated, 1);
+            profile.settings.set(Key::DominantHand, 0);
+            profile.settings.set(Key::ApproachSpeed, 120);
+            let mut d = Driver::new(profile);
+            // Lower the physical rig independently of the grid compression.
+            d.head[1] = 1.2;
+            for hand in &mut d.hands {
+                hand[1] = 0.9;
+            }
+            d.tracked[1] = m != Modifier::OneHand;
+            d.idle(5);
+            d.press(Act::Play);
+            d.press(Act::Diff(Difficulty::Hard));
+            for _ in Modifier::ALL {
+                if d.app.fe.chosen_modifier() == m {
+                    break;
+                }
+                d.press(Act::Mods);
+            }
+            assert_eq!(d.app.fe.chosen_modifier(), m);
+            let song = d.app.fe.selected_song();
+            d.press(Act::Start);
+            let arena = d.app.running().unwrap().0.judge.arena;
+            assert!(arena.seated && arena.head.y == 1.2 && arena.speed_pct == 120);
+            d.bot_until(90 * (d.app.fe.songs[song].secs as usize + 15), |d| d.screen() == Screen::Results);
+            assert_eq!(d.screen(), Screen::Results, "{m:?}");
+            let (r, progress) = d.app.fe.result().unwrap();
+            assert_eq!((r.song, r.difficulty, r.modifier, progress.medal), (song, Difficulty::Hard, m, Some(m)));
+            assert!(r.perfect_run && r.counts[0] > 0, "{r:?}");
+
+            let id = d.app.fe.songs[song].id;
+            assert_eq!(d.app.fe.profile.medals(id, r.difficulty), m.medal_bit());
+            let [(name, bytes)] = d.host.replays.as_slice() else { panic!("expected one {m:?} best") };
+            assert_eq!(*name, pulsefire_game::profile::replay_file(id, r.difficulty));
+            let replay = Replay::from_bytes(bytes).unwrap();
+            assert_eq!(Modifier::from_flags(replay.header.flags), m);
+            assert_eq!(replay.arena().head, arena.head);
+            assert!(replay.arena().seated && replay.arena().speed_pct == arena.speed_pct);
+            // Ghost blasters must follow the seated hands, including the absent right controller.
+            assert!(!replay.poses.is_empty());
+            for pose in &replay.poses {
+                assert!((pose.head.unwrap().pos.y - d.head[1]).abs() < 0.001);
+                assert_eq!(pose.hands.map(|h| h.is_some()), d.tracked);
+                for (sample, hand) in pose.hands.iter().zip(d.hands) {
+                    if let Some(h) = sample {
+                        assert!((h.pos.y - hand[1]).abs() < 0.001);
+                    }
+                }
+            }
+            let prep = Prepared::build(CATALOGUE[song], RATE);
+            let chart = prep.replay_chart(r.difficulty, &replay.header);
+            let (score, _) = replay.play_back(&chart).unwrap();
+            assert_eq!((score.score, score.max_combo, score.perfect), (r.score, r.max_combo, r.counts[0]), "{m:?}");
+            assert_eq!(score.one_life, m == Modifier::OneLife);
+        }
+    }
 
     #[test]
     fn left_hand_hold_loses_tracking_and_recovers_from_auto_pause() {
