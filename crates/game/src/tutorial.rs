@@ -36,6 +36,8 @@ pub enum Stage {
     Holds,
     Twins,
     Bursts,
+    /// Armoured targets: one lock point shot on two or three beats.
+    Armour,
     Mines,
     /// Scored mixed run, cannot fail.
     Mix,
@@ -53,7 +55,7 @@ pub enum Demo {
     HoldPath,
 }
 
-pub const STAGES: [Stage; 7] = [Stage::Pulse, Stage::Colours, Stage::Holds, Stage::Twins, Stage::Bursts, Stage::Mines, Stage::Mix];
+pub const STAGES: [Stage; 8] = [Stage::Pulse, Stage::Colours, Stage::Holds, Stage::Twins, Stage::Bursts, Stage::Armour, Stage::Mines, Stage::Mix];
 
 impl Stage {
     pub fn label(self) -> &'static str {
@@ -63,6 +65,7 @@ impl Stage {
             Stage::Holds => "HOLD",
             Stage::Twins => "TWIN",
             Stage::Bursts => "BURST",
+            Stage::Armour => "ARMOR",
             Stage::Mines => "MINE",
             Stage::Mix => "MIX",
         }
@@ -87,7 +90,7 @@ impl Stage {
 }
 
 // Practice track: First Light's sound, long enough for the worst case
-// (six stages x three tries plus the mixed run, with gaps).
+// (seven stages x three tries plus the mixed run, with gaps).
 const PRACTICE: &[(Section, u32)] = &[
     (Section::Intro, 2),
     (Section::Build, 2),
@@ -109,10 +112,12 @@ const PRACTICE: &[(Section, u32)] = &[
     (Section::Break, 4),
     (Section::Drop, 8),
     (Section::Drop, 8),
+    (Section::Verse, 4),
+    (Section::Drop, 8),
     (Section::Outro, 4),
 ];
 
-/// The tutorial's music: First Light's voices and tempo, 132 bars long.
+/// The tutorial's music: First Light's voices and tempo, 144 bars long.
 pub fn practice_spec() -> SongSpec {
     let tut = CATALOGUE.iter().find(|s| s.tutorial).copied().unwrap_or(CATALOGUE[0]);
     SongSpec { id: "first-light-practice", sections: PRACTICE, ..tut }
@@ -152,6 +157,11 @@ impl Draft {
     }
     fn burst(&mut self, beat: f32, col: u8, row: f32, n: u8, dir: (f32, f32)) {
         let shape = Shape::Burst { n, step: BEAT / 2, dir };
+        let note = Note { shape, ..Note::tap(self.id(), self.at(beat), NoteKind::Any, col, row) };
+        self.notes.push(note);
+    }
+    fn armour(&mut self, beat: f32, col: u8, row: f32, hits: u8) {
+        let shape = Shape::Armor { hits, step: BEAT };
         let note = Note { shape, ..Note::tap(self.id(), self.at(beat), NoteKind::Any, col, row) };
         self.notes.push(note);
     }
@@ -198,6 +208,13 @@ pub fn stage_notes(stage: Stage, start_bar: u64) -> Vec<Note> {
             d.burst(8.0, 3, 1.0, 3, (0.0, 0.5));
             d.burst(12.0, 4, 2.0, 4, (-1.0, 0.25));
         }
+        Stage::Armour => {
+            // Two hits, then three: the plates count the shots still owed.
+            d.armour(0.0, 3, 2.0, 2);
+            d.armour(4.0, 2, 2.5, 2);
+            d.armour(8.0, 4, 2.5, 3);
+            d.armour(12.0, 3, 3.0, 3);
+        }
         Stage::Mines => {
             let taps = [(3, 2.0), (2, 2.5), (4, 2.5), (3, 3.0), (2, 2.0), (4, 2.0), (3, 2.5), (3, 2.0)];
             let mines = [(3, 3.0), (3, 2.0), (2, 3.0), (4, 2.0), (3, 2.5), (2, 2.0), (4, 3.0)];
@@ -227,7 +244,7 @@ pub fn stage_notes(stage: Stage, start_bar: u64) -> Vec<Note> {
             d.twin(22.0, (2, 3.0), (4, 3.0));
             d.hold(24.0, R, 3.0, &[(5.0, 2.0), (4.0, 3.0)]);
             d.burst(28.0, 5, 2.0, 3, (-1.0, 0.0));
-            d.tap(30.0, Any, 3, 2.0);
+            d.armour(30.0, 3, 2.0, 2);
             d.tap(32.0, L, 2, 2.0);
             d.tap(33.0, R, 4, 2.0);
             d.tap(34.0, L, 1, 2.5);
@@ -467,9 +484,11 @@ mod tests {
         assert!(kinds(Stage::Holds).iter().all(|n| matches!(n.shape, Shape::Hold { .. })));
         assert!(kinds(Stage::Twins).iter().all(|n| matches!(n.shape, Shape::Twin { .. })));
         assert!(kinds(Stage::Bursts).iter().all(|n| matches!(n.shape, Shape::Burst { .. })));
+        assert!(kinds(Stage::Armour).iter().all(|n| matches!(n.shape, Shape::Armor { .. })));
         assert!(kinds(Stage::Mines).iter().any(|n| n.kind == NoteKind::Mine));
         let mix = kinds(Stage::Mix);
-        let wants: [fn(&Note) -> bool; 4] = [
+        let wants: [fn(&Note) -> bool; 5] = [
+            |n| matches!(n.shape, Shape::Armor { .. }),
             |n| matches!(n.shape, Shape::Hold { .. }),
             |n| matches!(n.shape, Shape::Twin { .. }),
             |n| matches!(n.shape, Shape::Burst { .. }),
@@ -559,7 +578,7 @@ mod tests {
         assert_eq!(t.finish(&idle, 1.0), Verdict::Retry);
         assert_eq!(t.finish(&idle, 2.0), Verdict::MovedOn);
         assert_eq!((t.stage(), t.try_no()), (Stage::Colours, 1));
-        for st in &STAGES[1..6] {
+        for st in &STAGES[1..STAGES.len() - 1] {
             let s = perfect_score(&stage_chart(*st, 0));
             assert_eq!(t.finish(&s, 3.0), Verdict::Passed, "{st:?}");
         }
@@ -567,7 +586,7 @@ mod tests {
         assert!(!t.done());
         assert_eq!(t.finish(&idle, 4.0), Verdict::Done);
         assert!(t.done());
-        assert_eq!(t.results, vec![false, true, true, true, true, true, true]);
+        assert_eq!(t.results, vec![false, true, true, true, true, true, true, true]);
     }
 
     #[test]

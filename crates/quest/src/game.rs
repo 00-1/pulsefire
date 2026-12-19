@@ -27,6 +27,7 @@ use pulsefire_game::progress::SectionAcc;
 use pulsefire_game::tutorial::Demo;
 
 use crate::debris::{self, Burst, Voxel};
+use crate::armour;
 use crate::finale::{Finale, Finish};
 use crate::math::{self, Quat, QUAT_ID};
 use crate::mesh::{MeshId, MESH_COUNT, RING_INNER};
@@ -1312,10 +1313,11 @@ impl Play {
             if live <= 0.0 {
                 break;
             }
-            if self.judge.state(i) != TargetState::Pending {
+            // An armour plate is drawn on its body, not as its own shell.
+            let tg = self.judge.targets()[i];
+            if self.judge.state(i) != TargetState::Pending || !self.judge.is_front(i) || !self.judge.in_range(&tg, frame) {
                 continue;
             }
-            let tg = self.judge.targets()[i];
             let p = a(self.judge.position(&tg, frame));
             // Reduce motion: no shell wobble (the judged position is the same either way).
             let k = if calm { [0.0; 3] } else { self.shell_offset(i, t) };
@@ -1367,6 +1369,10 @@ impl Play {
                 }
                 _ => {
                     shell_scene(scene, self.view.shell, p, size, t as f32, tg.id as f32, [c[0], c[1], c[2], glow_k]);
+                    let plates = self.judge.plates_left(i);
+                    if plates > 0 {
+                        armour::armour_scene(scene, p, size, self.face_head(p), plates, if calm { 0.0 } else { beat as f32 }, c);
+                    }
                     // Shape cue for hand-coloured targets: a notch on that side.
                     let side = match tg.kind {
                         NoteKind::Left => -1.0,
@@ -1570,7 +1576,7 @@ impl Play {
             scene.push(MeshId::Ring, p, [r, r, 1.0], face, c);
         };
         for i in j.visible_range(frame) {
-            if j.state(i) != TargetState::Pending {
+            if j.state(i) != TargetState::Pending || !j.is_front(i) {
                 continue;
             }
             let tg = j.targets()[i];

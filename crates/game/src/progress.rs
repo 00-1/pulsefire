@@ -38,7 +38,7 @@ pub fn hist_bin(ms: f64) -> usize {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ChartStats {
     /// Shots the chart asks for: taps and hold heads 1, twins 2, bursts
-    /// 1 + pips. Mines are not counted.
+    /// 1 + pips, armour its hits. Mines are not counted.
     pub notes: u32,
     pub mines: u32,
     /// Shootable notes per second between the first and last note.
@@ -55,6 +55,7 @@ impl ChartStats {
                 let (shots, end) = match n.shape {
                     Shape::Twin { .. } => (2, n.tick),
                     Shape::Burst { n: pips, step, .. } => (1 + u32::from(pips), n.tick + u64::from(pips) * step),
+                    Shape::Armor { hits, .. } => (u32::from(hits), n.end_tick()),
                     Shape::Tap | Shape::Hold { .. } => (1, n.tick),
                 };
                 notes += shots;
