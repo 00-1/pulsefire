@@ -59,6 +59,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] After the owner has met the enemies (end of pass C; S, any worker): set how often armoured, splitting and shielded ones appear (`ShapeRules` in `audio/src/song.rs`), redraw any species that reads badly (`BODIES` in `quest/src/enemies.rs`, pixel pictures) and the boss's share of hits (`TO_KILL` in `quest/src/boss.rs`).
 
 ## From cloud agents
+- [ ] Obstacles lane or owner: fix the `head` scope error in `crates/quest/src/obstacles.rs` (from 70e51fa). Main's quest crate does not build until then. ([report](docs/cloud/enemies1-20261219-0942.md))
 - [ ] Owner, after pass C18: do drops with almost no obstacles on Hard and Expert feel right? If not, a short wall shown only between bursts is one option. ([report](docs/cloud/obstacles-20261219-0932.md))
 - [ ] Owner or lw1: `debris::shatter::tests::an_enemy_breaks_into_its_own_colours` fails on main at d40671b for Stamper (Ember Relay enemies). ([report](docs/cloud/structures-20261219-0922.md))
 - [ ] S6: take the terrain dot-size level from distance instead of `dFdx`/`dFdy` (`dither.glsl:22-24`, `terrain.frag:47`); check in the screenshot probe that both eyes give the same tone ([report](docs/reviews/cloud-20261219-0921.md))
