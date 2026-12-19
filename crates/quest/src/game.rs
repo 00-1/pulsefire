@@ -61,6 +61,7 @@ use crate::math::{self, Quat, QUAT_ID};
 use crate::mesh::{MeshId, MESH_COUNT, RING_INNER};
 use crate::obstacles;
 use crate::scenery::{self, beam, glow};
+use crate::shock_tone;
 use crate::show::{self, Show, ShowTrack};
 use crate::terrain;
 
@@ -2141,7 +2142,8 @@ impl Play {
         if let Some(pos) = self.combo_ring.filter(|_| !calm && (0.0..1.0).contains(&age) && live > 0.0) {
             let fade = 1.0 - age as f32;
             let r = self.judge.radius * (4.5 - 2.5 * fade * fade);
-            scene.push(MeshId::Shock, pos, [r, r, 1.0], self.face_head(pos), [0.34, 0.23, 0.06, fade * live]);
+            let tone = shock_tone::level(age as f32);
+            scene.push(MeshId::Shock, pos, [r, r, 1.0], self.face_head(pos), [0.34, 0.23, 0.06, tone * live]);
         }
         let swell = |t0: f64| if calm { 0.0 } else { (-((t - t0).max(0.0) / SWELL_SECS * 3.0) as f32).exp() };
         let shown = if calm { self.score.score } else { self.roll.shown(self.score.score, t) };
@@ -2210,10 +2212,10 @@ impl Play {
                 }
                 FxKind::Shock { radius, .. } => {
                     let r = radius * (0.4 + 0.6 * (1.0 - (1.0 - k) * (1.0 - k)));
-                    let dim = 1.0 - k;
-                    scene.push(MeshId::Shock, f.pos, [r, r, 1.0], self.face_head(f.pos), [c[0], c[1], c[2], dim]);
+                    // Brightness in tone steps, size smooth (`shock_tone`).
+                    scene.push(MeshId::Shock, f.pos, [r, r, 1.0], self.face_head(f.pos), [c[0], c[1], c[2], shock_tone::level(k)]);
                     // Flash inside the ring, gone well before it.
-                    glow(scene, head, f.pos, radius, c, dim * dim * dim, false);
+                    glow(scene, head, f.pos, radius, c, shock_tone::flash(k), false);
                 }
                 FxKind::Fold { size } => aftermath::fold_scene(scene, f.pos, self.face_head(f.pos), size, c, k),
                 FxKind::Mark(_) | FxKind::Gain(_) => {} // Prepared together before the target loop.
@@ -5326,6 +5328,39 @@ mod tests {
         assert_eq!(rings(0.05, true), 0);
         assert_eq!(rings(0.25, false), 1);
         assert_eq!(rings(0.36, false), 0);
+    }
+
+    #[test]
+    fn shock_rings_and_their_flash_fade_in_tone_steps_while_they_grow_smoothly() {
+        let mut p = play();
+        p.fx.clear();
+        let at = [0.3, 1.9, -9.0];
+        let secs = 0.4;
+        p.push_fx(Fx { kind: FxKind::Shock { radius: 0.5, secs }, pos: at, t0: 1.0, colour: [0.8, 0.6, 0.2] });
+        let near = |i: &Instance| (0..3).all(|c| (i.pos[c] - at[c]).abs() < 1e-5);
+        let (mut levels, mut last_r) = (Vec::new(), 0.0);
+        for s in 0..40 {
+            let k = s as f32 / 40.0;
+            let mut sc = Scene::default();
+            let t = 1.0 + secs as f64 * f64::from(k);
+            p.fx_scene(t, false, &Grades::new(&p, t, p.judge.arena.head), &mut sc);
+            let ring = sc.lists[MeshId::Shock as usize].iter().find(|i| near(i)).expect("ring drawn");
+            assert!(ring.scale[0] > last_r, "{s}: the ring grows every frame");
+            last_r = ring.scale[0];
+            assert_eq!(ring.color[3], shock_tone::level(k), "{s}");
+            let flash = sc.lists[MeshId::Glow as usize].iter().find(|i| near(i)).map_or(0.0, |i| i.color[3]);
+            assert_eq!(flash, shock_tone::flash(k), "{s}");
+            if levels.last() != Some(&ring.color[3]) {
+                levels.push(ring.color[3]);
+            }
+        }
+        assert_eq!(levels, shock_tone::LEVELS, "each level once, in order");
+        // Gone at the end, and Reduce Motion still draws none.
+        for (t, calm) in [(1.0 + secs as f64, false), (1.1, true)] {
+            let mut sc = Scene::default();
+            p.fx_scene(t, calm, &Grades::new(&p, t, p.judge.arena.head), &mut sc);
+            assert!(!sc.lists[MeshId::Shock as usize].iter().any(|i| near(i)), "{t} {calm}");
+        }
     }
 
     #[test]

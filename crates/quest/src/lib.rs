@@ -29,6 +29,7 @@ pub mod hold_tone;
 pub mod life_tone;
 pub mod lost_tone;
 pub mod mark_tone;
+pub mod shock_tone;
 pub mod input_poll;
 pub mod lifecycle;
 #[cfg(any(test, feature = "desktop"))]
