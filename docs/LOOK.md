@@ -60,6 +60,10 @@ Two stacks mark the armoured furnace. Watch the plates come off to reveal its fi
 
 ## Static Bloom
 
+The [walled garden](../crates/quest/src/terrain/structures/garden.rs) starts with a tall flowering arch on the right. Four bars later the left bank has a tower with sky between its columns. Follow the hedge to a lower arch at the bridge. Vines trail over the flowerbeds on either side.
+
+The flower on the tower faces you on approach. The other five face across the valley, with longer sideways petals to show all four at an angle. Only their small centres catch the kick. Compare `garden-right.png`, `garden-left.png` and `garden-bridge.png` at beats 32, 48 and 56 in the stereo gallery. Reduce Motion holds the opening stretch.
+
 Among the meadow’s giant flowers, a [tulip, bumblebee and dandelion seed](../crates/quest/src/enemies/bloom.rs) fly towards you. The tulip opens on each beat. The bee beats its wings twice as fast. The seed hangs from a tuft of white down.
 
 Shoot the armour off the sunflower to see its smile. Four of its eight petals carry the hand colour past the plates. The flower opens every two beats, slowing to once a bar on the giant in the last drop. Reduce Motion holds both flowers open and the wings still.
