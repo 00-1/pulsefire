@@ -1,5 +1,5 @@
 //! Exercise the actual scene and glow fragment shaders on the stereo rig.
-use super::{Camera, Path, Scene, EYE, HEAD};
+use super::{eyes, math, Camera, Path, Scene, EYE, HEAD};
 use pulsefire::{math::QUAT_ID, mesh::MeshId};
 use std::time::Instant;
 
@@ -62,37 +62,50 @@ pub(super) fn probe(cam: &mut Camera<'_>, out: &Path) {
 
 fn check_eye(eye: usize, plain: &[u8], pixels: &[u8]) {
     let w = EYE as usize;
-    // Blue at the centres of the two strips. At 24 sqrt-light steps the
-    // fractional parts are 0.322 and 0.731, rounding up 5 and 12 of 16.
-    for (row, high) in [(w / 5, 5), (w * 7 / 20, 12)] {
+    // Sample the same points on each surface despite asymmetric frusta and
+    // parallax. A screen-fixed pattern would miss these cell centres.
+    let view = eyes()[eye];
+    let sample = |x: f32, y: f32, z: f32| {
+        let [cx, cy, _, cw] = math::transform(&view, [x, HEAD[1] + y, -z]);
+        let pixel = |p: f32| ((p / cw + 1.0) * 0.5 * EYE as f32) as usize;
+        (pixel(cy) * w + pixel(cx)) * 4
+    };
+    // At 24 sqrt-light steps the fractional parts of the two faces' light
+    // are 0.322 and 0.731, rounding up 5 and 12 of the 16 blue samples.
+    for (z, slope, high) in [(2., 0.55, 5), (24., 0.20, 12)] {
         let mut levels = [0; 16];
-        for y in row..row + 4 {
-            for x in w / 2..w / 2 + 4 {
-                levels[BAYER[y % 4][x % 4]] = pixels[(y * w + x) * 4 + 2];
+        for (y, row) in BAYER.iter().enumerate() {
+            for (x, &rank) in row.iter().enumerate() {
+                let u = (x as f32 + 0.5) / 8.0;
+                let v = (y as f32 + 0.5) / 8.0;
+                levels[rank] = pixels[sample(u * z, (slope + v * 0.25) * z, z) + 2];
             }
         }
         let mid = 16 - high;
-        assert!(levels[0] + 4 < levels[15], "eye {eye} row {row}: {levels:?}");
+        assert!(levels[0] + 4 < levels[15], "eye {eye} at {z} m: {levels:?}");
         assert!(levels[..mid].iter().all(|&v| v == levels[0]) && levels[mid..].iter().all(|&v| v == levels[15]),
-            "eye {eye} row {row}: {levels:?}");
+            "eye {eye} at {z} m: {levels:?}");
         let mean = levels.map(i32::from).iter().sum::<i32>() / 16;
-        assert!((mean - i32::from(plain[(row * w + w / 2) * 4 + 2])).abs() <= 2);
+        assert!((mean - i32::from(plain[sample(0., slope * z, z) + 2])).abs() <= 2);
     }
 
-    // The lower half contains only the halo. Compare its red falloff to
-    // the smooth draw at the two ends of the Bayer scale.
+    // Compare the halo's red falloff to the smooth draw at each Bayer rank.
     let mut error = [0; 16];
     let mut count = [0; 16];
-    for i in w * w / 2..w * w {
-        let a = plain[4 * i];
-        let b = pixels[4 * i];
-        if (64..=192).contains(&a) {
-            let rank = BAYER[(i / w) % 4][i % 4];
-            error[rank] += i32::from(b) - i32::from(a);
-            count[rank] += 1;
+    for y in 0..48 {
+        for x in 0..48 {
+            let point = |cell: usize| (cell as f32 - 23.5) * 0.8 / 24.0;
+            let i = sample(point(x), point(y) - 1., 2.);
+            let a = plain[i];
+            let b = pixels[i];
+            if (64..=192).contains(&a) {
+                let rank = BAYER[y % 4][x % 4];
+                error[rank] += i32::from(b) - i32::from(a);
+                count[rank] += 1;
+            }
         }
     }
-    assert!(count.iter().all(|&n| n > 100), "eye {eye}: missing halo");
+    assert!(count.iter().all(|&n| n > 20), "eye {eye}: missing halo");
     assert!(error[0] < -3 * count[0] && error[15] > 3 * count[15], "eye {eye}: {error:?}");
     assert!(error.iter().sum::<i32>().abs() < count.iter().sum::<i32>(), "eye {eye}: halo brightness shifted");
 }
