@@ -1450,8 +1450,7 @@ impl Host for XrHost<'_> {
         self.slots.keep(self.slots.clear(player));
     }
     fn replay_reader(&mut self, name: &str) -> crate::app::ReplayReader {
-        let (name, path) = (name.to_string(), self.slots.path(name));
-        Box::new(move || std::fs::read(&path).map_err(|e| log::warn!("replay {name}: {e}")).ok())
+        self.slots.replay_reader(name)
     }
     fn volumes(&mut self, music: f32, sfx: f32) {
         if let Some(a) = self.audio {

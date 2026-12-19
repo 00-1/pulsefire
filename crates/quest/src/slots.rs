@@ -3,9 +3,10 @@
 use crate::save_order::SaveOrder;
 use pulsefire_game::menu::players::{player_file, PLAYERS};
 use pulsefire_game::{profile, Profile};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::thread::{spawn, JoinHandle};
 
 /// Number (from 1) of the slot last used.
@@ -41,9 +42,9 @@ impl Drop for Slots {
 /// run in.
 #[derive(Default)]
 struct Replays {
-    /// Tickets handed out, and the newest per file. Only held briefly: the XR
-    /// thread takes it.
-    latest: Mutex<(u64, Vec<(String, u64)>)>,
+    /// One identity per version. Absent after clear, pending while encoding,
+    /// then true only if this version reached disk.
+    latest: Mutex<HashMap<String, Arc<OnceLock<bool>>>>,
     /// Spans each write, so a stale worker cannot land after a newer one.
     writing: Mutex<()>,
 }
@@ -52,31 +53,22 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Wake readers even if the worker exits early or unwinds.
+struct Pending(Arc<OnceLock<bool>>);
+
+impl Drop for Pending {
+    fn drop(&mut self) {
+        let _ = self.0.set(false);
+    }
+}
+
 impl Replays {
-    fn ticket(&self, name: &str) -> u64 {
-        let (issued, files) = &mut *lock(&self.latest);
-        *issued += 1;
-        match files.iter_mut().find(|(n, _)| n == name) {
-            Some(e) => e.1 = *issued,
-            None => files.push((name.to_string(), *issued)),
-        }
-        *issued
+    fn current(&self, name: &str, version: &Arc<OnceLock<bool>>) -> bool {
+        lock(&self.latest).get(name).is_some_and(|v| Arc::ptr_eq(v, version))
     }
 
-    /// Supersedes every write asked for so far below `dir`; returns its ticket.
-    fn drop_pending(&self, dir: &str) -> u64 {
-        let (issued, files) = &mut *lock(&self.latest);
-        *issued += 1;
-        files.iter_mut().filter(|(n, _)| n.starts_with(dir)).for_each(|e| e.1 = *issued);
-        *issued
-    }
-
-    fn newer(&self, name: &str, ticket: u64) -> bool {
-        lock(&self.latest).1.iter().any(|(n, t)| n == name && *t > ticket)
-    }
-
-    fn current(&self, name: &str, ticket: u64) -> bool {
-        lock(&self.latest).1.iter().any(|(n, t)| n == name && *t == ticket)
+    fn saved(&self, name: &str) -> bool {
+        lock(&self.latest).get(name).is_some_and(|v| v.get() == Some(&true))
     }
 }
 
@@ -121,7 +113,9 @@ impl Slots {
                 }
             }
         }
-        let slots = Slots { dir, writable, clears: [const { AtomicU64::new(0) }; PLAYERS], profiles: Arc::new([const { SaveOrder::new() }; PLAYERS]), last: Arc::new(SaveOrder::new()), replays: Arc::default(), workers: Mutex::default() };
+        let files = Replays::default();
+        lock(&files.latest).extend(replays.iter().map(|name| (name.clone(), Arc::new(OnceLock::from(true)))));
+        let slots = Slots { dir, writable, clears: [const { AtomicU64::new(0) }; PLAYERS], profiles: Arc::new([const { SaveOrder::new() }; PLAYERS]), last: Arc::new(SaveOrder::new()), replays: Arc::new(files), workers: Mutex::default() };
         (slots, Loaded { player, profiles, replays })
     }
 
@@ -150,21 +144,41 @@ impl Slots {
         }))
     }
 
+    /// WATCH and crown pace can request a best before its save worker
+    /// even starts. Capture its identity now, wait only on the load worker,
+    /// and discard bytes if a clear or another best overtook the read.
+    pub fn replay_reader(&self, name: &str) -> crate::app::ReplayReader {
+        let version = lock(&self.replays.latest).get(name).cloned();
+        let (order, name, path) = (self.replays.clone(), name.to_string(), self.path(name));
+        Box::new(move || {
+            let version = version?;
+            if !*version.wait() {
+                return None;
+            }
+            let bytes = std::fs::read(path).map_err(|e| log::warn!("replay {name}: {e}")).ok()?;
+            order.current(&name, &version).then_some(bytes)
+        })
+    }
+
     /// Write a best-run replay. It is encoded on the worker, not on the XR
     /// thread in the frame the song ended.
     pub fn save_replay(&self, name: &str, encode: crate::app::ReplayWriter) -> JoinHandle<()> {
-        let ticket = self.replays.ticket(name);
+        let pending = Pending(Arc::default());
+        lock(&self.replays.latest).insert(name.to_string(), pending.0.clone());
         let (order, name, path) = (self.replays.clone(), name.to_string(), self.path(name));
         spawn(move || {
             let _w = lock(&order.writing);
-            if !order.current(&name, ticket) {
+            if !order.current(&name, &pending.0) {
                 return;
             }
             let t0 = std::time::Instant::now();
             let bytes = encode();
             log::debug!("replay encoded: {name} in {:.2} ms", t0.elapsed().as_secs_f64() * 1e3);
             match profile::write_atomic(&path, &bytes) {
-                Ok(()) => log::info!("replay saved: {name} ({} bytes)", bytes.len()),
+                Ok(()) => {
+                    let _ = pending.0.set(true);
+                    log::info!("replay saved: {name} ({} bytes)", bytes.len());
+                }
                 Err(e) => log::error!("replay save failed: {name}: {e}"),
             }
         })
@@ -180,7 +194,7 @@ impl Slots {
         let ticket = self.profiles[player].ticket();
         self.clears[player].store(ticket, Ordering::Relaxed);
         let replays = player_file(player, "replays/");
-        let dropped = self.replays.drop_pending(&replays);
+        lock(&self.replays.latest).retain(|name, _| !name.starts_with(&replays));
         let (order, files) = (self.profiles.clone(), self.replays.clone());
         let (path, dir) = (self.path(&player_file(player, "profile.txt")), self.path(&replays));
         Some(spawn(move || {
@@ -192,7 +206,7 @@ impl Slots {
             for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
                 // A new best played since the clear is kept.
                 let name = format!("{replays}{}", e.file_name().to_string_lossy());
-                if name.ends_with(".pfr") && !files.newer(&name, dropped) {
+                if name.ends_with(".pfr") && !files.saved(&name) {
                     if let Err(e) = std::fs::remove_file(e.path()) {
                         log::error!("replay {name} not removed: {e}");
                     }
@@ -241,6 +255,34 @@ mod tests {
         drop(slots);
         assert_eq!(std::fs::read(dir.join("replays/a-easy.pfr")).unwrap(), b"late");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn watch_and_pace_follow_the_requested_best_across_worker_reordering() {
+        let dir = std::env::temp_dir().join(format!("pulsefire-watch-{}", std::process::id()));
+        let name = "p2/replays/a-easy.pfr";
+        profile::write_atomic(&dir.join(name), b"old").unwrap();
+        let (slots, _) = Slots::open(dir.clone());
+        let stale = slots.replay_reader(name);
+        assert_eq!(slots.replay_reader(name)().unwrap(), b"old");
+
+        let (go, wait) = std::sync::mpsc::channel();
+        let save = slots.save_replay(name, Box::new(move || wait.recv().unwrap()));
+        let watch = spawn(slots.replay_reader(name));
+        let pace = spawn(slots.replay_reader(name));
+        go.send(b"new".to_vec()).unwrap();
+        save.join().unwrap();
+        assert_eq!(watch.join().unwrap().unwrap(), b"new");
+        assert_eq!(pace.join().unwrap().unwrap(), b"new");
+        assert!(stale().is_none());
+
+        // Fail before rename, leaving the previous replay on disk.
+        let tmp = dir.join(name).with_extension("tmp");
+        std::fs::create_dir(&tmp).unwrap();
+        slots.save_replay(name, Box::new(|| vec![1])).join().unwrap();
+        assert_eq!(std::fs::read(dir.join(name)).unwrap(), b"new");
+        assert!(slots.replay_reader(name)().is_none());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
