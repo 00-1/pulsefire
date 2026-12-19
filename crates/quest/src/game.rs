@@ -14,6 +14,7 @@ mod aftermath;
 mod clearance;
 mod deflect;
 mod dodge;
+mod escape;
 mod grade;
 mod demo;
 pub(crate) mod hit_body;
@@ -693,6 +694,8 @@ pub struct Play {
     topples: Vec<topple::Topple>,
     /// Limbs of shot creatures in the air (`torn.rs`).
     torn: Vec<torn::Torn>,
+    /// Missed creatures getting away (`escape.rs`).
+    fleeing: Vec<escape::Fleeing>,
     /// Holds just dropped, falling apart (`aftermath.rs`).
     dropped: Vec<aftermath::Dropped>,
     fx: Vec<Fx>,
@@ -815,6 +818,7 @@ impl Play {
             sheds: Vec::with_capacity(shed::MAX_SHEDS),
             topples: Vec::with_capacity(topple::MAX_TOPPLES),
             torn: Vec::with_capacity(torn::MAX_TORN),
+            fleeing: Vec::with_capacity(escape::MAX_FLEEING),
             dropped: Vec::with_capacity(aftermath::MAX_DROPPED),
             fx: Vec::with_capacity(MAX_FX),
             combo_swell: f64::MIN,
@@ -1300,6 +1304,7 @@ impl Play {
         self.sheds.retain(|s| s.at(t_now).is_some());
         self.topples.retain(|s| s.at(t_now).is_some());
         self.torn.retain(|l| l.at(t_now).is_some());
+        self.fleeing.retain(|f| f.at(t_now).is_some());
         self.dropped.retain(|d| d.live(t_now));
         self.fx.retain(|f| t_now - f.t0 < fx_secs(f.kind));
     }
@@ -1530,6 +1535,8 @@ impl Play {
             Judgement::Miss => {
                 let size = self.judge.radius * 0.85 * if pip { 0.6 } else { 1.0 };
                 self.push_fx(Fx { kind: FxKind::Ghost { size }, pos: p, t0: t, colour: [0.35, 0.35, 0.4] });
+                // The creature itself gets away.
+                self.flee(o, t);
                 // A missed burst says it once, at its head.
                 if !pip {
                     self.push_fx(Fx { kind: FxKind::Mark(Judgement::Miss), pos: p, t0: t, colour: [1.0, 0.2, 0.2] });
@@ -1923,7 +1930,7 @@ impl Play {
         let live = self.live_scale(t);
         let head = a(self.judge.arena.head);
         if let Some(b) = &self.boss {
-            b.scene(frame, self.rate, t, beat, &self.view, live, scene);
+            b.scene(frame, self.rate, t, beat, &self.view, live, b.lunge(&self.judge, frame, self.rate), scene);
         }
         // Both eyes share the lattice. Use the viewer's current position,
         // including in WATCH, while the obstacle stays on its original path.
@@ -2085,6 +2092,7 @@ impl Play {
         shed::shed_scene(&self.sheds, t, scene);
         topple::topple_scene(&self.topples, t, scene);
         torn::torn_scene(&self.torn, t, scene);
+        escape::fleeing_scene(&self.fleeing, t, scene);
         self.dropped_scene(t, scene);
 
         self.fx_scene(t, calm, grades, scene);

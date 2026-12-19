@@ -1,0 +1,269 @@
+//! A creature nobody shot gets away (GAME_DESIGN §8). Before, a missed
+//! target only crumbled into grey blocks where it had been. Now the creature
+//! itself, greyed, turns tail and flees: up, out over its own side of the
+//! field and away from the player, wings or rotor going fast,
+//! shrinking away within [`FLEE_SECS`]. The grey blocks and the red MISS stay
+//! where it was. Burst mites, splitter shards, an armoured one with plates still to come
+//! and mines do not flee; nothing comes at the player. Drawing only: the judge
+//! and the score do not change, and Reduce Motion leaves it out.
+
+use super::*;
+
+/// How long a fleeing creature stays in sight.
+pub(super) const FLEE_SECS: f32 = 0.4;
+/// Fleeing at once: both halves of a twin, twice over.
+pub(super) const MAX_FLEEING: usize = 4;
+/// It has turned its back after this long.
+const TURN_SECS: f32 = 0.12;
+/// Starting speed (m/s): out over its side, up, and away from the player.
+const OUT: f32 = 1.1;
+const UP: f32 = 1.3;
+const AWAY: f32 = 1.6;
+/// It speeds up as it goes: the way gone after `age` is `age + DASH * age²`.
+const DASH: f32 = 2.0;
+/// Its wings beat this many of the song's beats a second while it flees.
+const FLAP: f64 = 5.0;
+/// How much of its colour turns to the grey of a missed target.
+const GREYED: f32 = 0.7;
+const GREY: [f32; 3] = [0.35, 0.35, 0.4];
+
+/// One creature that got away at display time `t0`.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Fleeing {
+    species: Species,
+    /// As it stood when it got away, already greyed.
+    from: Stance,
+    vel: [f32; 3],
+    /// 1 when it flees to its right (seen from the player), -1 to its left.
+    side: f32,
+    /// The song's beat when it got away.
+    beat: f64,
+    t0: f64,
+}
+
+impl Fleeing {
+    /// How it stands at display time `t`, `None` once it has gone.
+    pub(super) fn at(&self, t: f64) -> Option<Stance> {
+        let age = (t - self.t0) as f32;
+        if !(0.0..FLEE_SECS).contains(&age) {
+            return None;
+        }
+        let gone = age + DASH * age * age;
+        let p = self.from.pos;
+        let pos = [0, 1, 2].map(|k| p[k] + self.vel[k] * gone);
+        // Turns its back towards the side it flees to.
+        let u = (age / TURN_SECS).min(1.0);
+        let turn = self.side * std::f32::consts::PI * u * u * (3.0 - 2.0 * u);
+        let face = math::quat_mul(self.from.face, math::quat_axis_angle([0.0, 1.0, 0.0], turn));
+        // Shrinks a little as it goes, then away over the last 40%.
+        let k = age / FLEE_SECS;
+        let away = ((k - 0.6) / 0.4).max(0.0);
+        let size = self.from.size * (1.0 - 0.25 * k) * (1.0 - away * away);
+        Some(Stance { pos, face, size, glow: self.from.glow * (1.0 - k), beat: Some(self.beat + f64::from(age) * FLAP), ..self.from })
+    }
+}
+
+pub(super) fn fleeing_scene(fleeing: &[Fleeing], t: f64, scene: &mut Scene) {
+    for f in fleeing {
+        if let Some(st) = f.at(t) {
+            enemies::draw(scene, f.species, &st);
+        }
+    }
+}
+
+/// Starting velocity of a creature fleeing to `side` of `right`, seen along `along`.
+fn dash(right: [f32; 3], side: f32, along: [f32; 3]) -> [f32; 3] {
+    let vel = [side * OUT * right[0] + AWAY * along[0], side * OUT * right[1] + UP + AWAY * along[1], side * OUT * right[2] + AWAY * along[2]];
+    // Below the eye, climbing would bring it nearer: add speed away.
+    let add = (AWAY - dot3(vel, along)).max(0.0);
+    [0, 1, 2].map(|k| vel[k] + add * along[k])
+}
+
+fn grey(c: [f32; 3]) -> [f32; 3] {
+    [0, 1, 2].map(|k| c[k] + (GREY[k] - c[k]) * GREYED)
+}
+
+impl Play {
+    /// A whole note `o` expired unshot: each creature of it still there
+    /// flees: not pips, plates still to come, mines, under Reduce Motion
+    /// or in a failed run's dissolve.
+    pub(super) fn flee(&mut self, o: &Outcome, t: f64) {
+        let Some(id) = o.note_id else { return };
+        if self.view.reduce_motion {
+            return;
+        }
+        let beat = self.tempo.beat_at_seconds(o.frame as f64 / f64::from(self.rate));
+        let head = a(self.judge.arena.head);
+        for i in 0..self.judge.targets().len() {
+            let tg = self.judge.targets()[i];
+            // An armoured one's later beats are pips too: it flees on its last.
+            let creature = tg.kind != NoteKind::Mine
+                && match tg.form {
+                    Form::Armour { left } => left == 0,
+                    _ => !matches!(tg.role, Role::Pip(_)),
+                };
+            if tg.id != id || tg.frame != o.target_frame || !creature || self.judge.state(i) != TargetState::Done(Judgement::Miss) {
+                continue;
+            }
+            let Some(TargetView { pos, size, .. }) = self.target_view(&tg, o.frame, self.live_scale(t), || Self::kick_offset(&self.kicks, i, t)) else { continue };
+            let face = self.face_head(pos);
+            // A guard's owner stands beside its weak spot.
+            let pos = match tg.form {
+                Form::Guard { side } => {
+                    let sign = if side == Hand::Left { -1.0 } else { 1.0 };
+                    let o = math::quat_rotate(face, [sign * GUARD_BODY * size, 0.0, -0.5 * size]);
+                    [pos[0] + o[0], pos[1] + o[1], pos[2] + o[2]]
+                }
+                _ => pos,
+            };
+            let s = self.species(&tg);
+            let body = kind_colour(tg.kind, &self.view.hands);
+            let trim = enemies::trim(self.view.theme, s, body, &self.view.hands);
+            let from = Stance {
+                pos,
+                face,
+                size,
+                body: scale3(grey(body), self.view.brightness),
+                trim: scale3(grey(trim), self.view.brightness),
+                glow: 0.2,
+                beat: Some(beat),
+                id: tg.id,
+            };
+            // Out to the side of the field it stood on (the field lies along -Z).
+            let right = math::quat_rotate(face, [1.0, 0.0, 0.0]);
+            let off = pos[0] - head[0];
+            let side = if off.abs() > 0.05 { off.signum() } else if tg.id % 2 == 0 { 1.0 } else { -1.0 };
+            if self.fleeing.len() >= MAX_FLEEING {
+                self.fleeing.remove(0);
+            }
+            self.fleeing.push(Fleeing { species: s, from, vel: dash(right, side, self.away(pos)), side, beat, t0: t });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mesh::BASE_MESHES;
+
+    const RATE: u32 = 48_000;
+    const HEAD: [f32; 3] = [0.0, 1.6, 0.0];
+
+    fn chart(notes: &str) -> Play {
+        let src = format!("pulsefire-chart 1\nsong t\nseed 0x1\ndifficulty normal\nppq 480\ntempo 0 120.0\n{notes}");
+        Play::new(&Chart::parse(&src).unwrap(), RATE, HEAD)
+    }
+
+    /// Let every target expire, from display time `t`.
+    fn expire(p: &mut Play, t: f64) {
+        let mut cues = Vec::new();
+        let last = p.judge.targets().iter().map(|g| g.frame).max().unwrap();
+        let mut f = p.judge.targets()[0].frame;
+        while f < last + i64::from(RATE) {
+            f += 480;
+            p.update(f, t, &mut cues);
+        }
+    }
+
+    fn bodies(scene: &Scene) -> Vec<Instance> {
+        scene.lists[BASE_MESHES..BASE_MESHES + enemies::SPECIES].iter().flatten().copied().collect()
+    }
+
+    #[test]
+    fn a_missed_creature_turns_tail_and_flees_out_over_its_side_greyed() {
+        for (cell, out) in [("a2", -1.0), ("f2", 1.0)] {
+            let mut p = chart(&format!("tap 960 1 any {cell}\n"));
+            let tg = p.judge.targets()[0];
+            expire(&mut p, 2.0);
+            assert_eq!(p.fleeing.len(), 1, "{cell}");
+            let f = p.fleeing[0];
+            assert_eq!(f.species, p.species(&tg));
+            assert_eq!(f.side, out, "{cell}: flees over the side it stood on");
+            // It stands where it was drawn, its back turned once it has turned.
+            let start = f.at(2.0).unwrap();
+            assert!((0..3).all(|k| (start.pos[k] - f.from.pos[k]).abs() < 1e-6));
+            let along = math::normalize([0, 1, 2].map(|k| f.from.pos[k] - HEAD[k]));
+            let turned = f.at(2.0 + f64::from(TURN_SECS)).unwrap();
+            let fwd = math::quat_rotate(turned.face, [0.0, 0.0, 1.0]);
+            assert!(dot3(fwd, along) > 0.99, "{cell}: its back to the player");
+            // Up, out and away.
+            let later = f.at(2.3).unwrap();
+            let moved = [0, 1, 2].map(|k| later.pos[k] - start.pos[k]);
+            let right = math::quat_rotate(f.from.face, [1.0, 0.0, 0.0]);
+            assert!(moved[1] > 0.3 && out * dot3(moved, right) > 0.3 && dot3(moved, along) > 0.4, "{cell}: {moved:?}");
+            // Greyed: no channel far from the grey of a miss.
+            let body = kind_colour(tg.kind, &p.view.hands);
+            for k in 0..3 {
+                assert!((f.from.body[k] - GREY[k]).abs() <= (body[k] - GREY[k]).abs() * (1.0 - GREYED) + 1e-5);
+            }
+            // The grey blocks and the MISS word stay.
+            assert!(p.fx.iter().any(|x| matches!(x.kind, FxKind::Ghost { .. })));
+            assert!(p.fx.iter().any(|x| x.kind == FxKind::Mark(Judgement::Miss)));
+            // Drawn, then gone and cleared.
+            let mut s = Scene::default();
+            fleeing_scene(&p.fleeing, 2.2, &mut s);
+            assert_eq!(bodies(&s).len(), 1);
+            let mut s = Scene::default();
+            fleeing_scene(&p.fleeing, 2.0 + f64::from(FLEE_SECS), &mut s);
+            assert!(bodies(&s).is_empty());
+            p.update(tg.frame + i64::from(RATE) * 2, 2.0 + f64::from(FLEE_SECS), &mut Vec::new());
+            assert!(p.fleeing.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_fleeing_creature_never_comes_at_the_player_and_shrinks_away() {
+        for cell in ["a1", "f1", "a3", "f3", "c2", "d3"] {
+            let mut p = chart(&format!("tap 960 1 any {cell}\n"));
+            expire(&mut p, 1.0);
+            let f = p.fleeing[0];
+            let mut last = f32::MIN;
+            let mut size = f32::MAX;
+            for i in 0..40 {
+                let st = f.at(1.0 + f64::from(i) * 0.01).expect("still there");
+                let far = (0..3).map(|k| (st.pos[k] - HEAD[k]).powi(2)).sum::<f32>().sqrt();
+                assert!(far >= last - 1e-5, "{cell}: nearer at {i}");
+                assert!(st.size <= size, "{cell}: grows at {i}");
+                (last, size) = (far, st.size);
+            }
+            assert!(size < 0.1 * f.from.size, "{cell}: all but gone");
+            assert!(f.at(1.0 + f64::from(FLEE_SECS)).is_none());
+            assert!(FLEE_SECS <= crate::debris::MAX_SECS);
+        }
+    }
+
+    #[test]
+    fn both_twin_halves_flee_but_mites_mines_plates_to_come_and_reduce_motion_do_not() {
+        let mut twin = chart("twin 960 1 - b2,e2\n");
+        expire(&mut twin, 1.0);
+        assert_eq!(twin.fleeing.len(), 2, "both halves");
+        assert!(twin.fleeing[0].side * twin.fleeing[1].side < 0.0, "each over its own side");
+
+        let mut burst = chart("burst 960 1 any c2 n=3 step=120 dir=+1,0\n");
+        expire(&mut burst, 1.0);
+        assert_eq!(burst.fleeing.len(), 1, "its head flees, its mites stay grey blocks");
+        assert_eq!(burst.fleeing[0].species, burst.species(&burst.judge.targets()[0]));
+
+        let mut mine = chart("mine 960 1 - c2\n");
+        expire(&mut mine, 1.0);
+        assert!(mine.fleeing.is_empty());
+
+        let mut calm = chart("tap 960 1 any c2\n");
+        calm.view.reduce_motion = true;
+        expire(&mut calm, 1.0);
+        assert!(calm.fleeing.is_empty());
+
+        // An armoured one missed on a plate stays for the next.
+        let mut tough = chart("armour 960 1 any c2 n=3 step=480\n");
+        assert!(tough.judge.targets().len() >= 2);
+        expire(&mut tough, 1.0);
+        assert_eq!(tough.fleeing.len(), 1, "only once its last beat is missed");
+
+        // At most MAX_FLEEING in the air: three twins, the oldest go first.
+        let mut many = chart("twin 960 1 - b2,e2\ntwin 1440 2 - b2,e2\ntwin 1920 3 - b2,e2\n");
+        expire(&mut many, 1.0);
+        assert_eq!(many.fleeing.len(), MAX_FLEEING);
+        assert_eq!(many.fleeing.iter().filter(|x| x.from.id == 1).count(), 0, "the first twin gave way");
+        assert_eq!(many.fleeing.iter().filter(|x| x.from.id == 3).count(), 2);
+    }
+}
