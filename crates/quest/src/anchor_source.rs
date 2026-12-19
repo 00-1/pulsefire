@@ -230,9 +230,12 @@ impl AnchorSource {
         // callback fallback stays available and the return streak restarts.
         let ts_ok = !self.ts.suspect() && ts.is_some_and(|s| s.frame > 0) && ts_age.is_some_and(|a| a <= self.max_age_ns);
         let mut advanced = false;
+        let mut fresh_callback = false;
         let cb_ok = match cb {
             Some(c) if now_ns.saturating_sub(c.ns) <= self.max_age_ns => {
-                advanced = matches!(self.cb.update(self.epoch, self.rate, c.frame, c.ns), ClockUpdate::Ok { .. });
+                let update = self.cb.update(self.epoch, self.rate, c.frame, c.ns);
+                advanced = matches!(update, ClockUpdate::Ok { .. });
+                fresh_callback = advanced || update == ClockUpdate::Reset;
                 // A recent anchor can predate a callback discontinuity.
                 // Hold shots until correction or confirmation, including
                 // when the fallback deadline expires during the jump.
@@ -244,7 +247,9 @@ impl AnchorSource {
         // while the callback clock is in use would step the song clock with
         // no source switch (unmeasured). Frozen, the error shows up once, as
         // the jump on the switch back.
-        if ts_ok && cb_ok && fresh_sample && !self.using_cb {
+        // A repeated callback may still anchor playback, but pairing
+        // it again can undo a buffer increase before the next render.
+        if ts_ok && cb_ok && fresh_sample && fresh_callback && !self.using_cb {
             self.learn();
         }
         if ts_ok && cb_ok {
@@ -708,6 +713,25 @@ mod tests {
             assert!((frames - 1) as f64 * 1000.0 / 90.0 <= SWITCH_NS as f64 / 1e6 + 12.0, "{frames} frames");
             assert_eq!(sim.src.latency_ns().round() as i64, Sim::ns_per(2 * BURST));
         }
+    }
+
+    #[test]
+    fn repeated_callback_cannot_erode_buffer_growth() {
+        let mut sim = Sim::new(BURST as i32);
+        let cb = sim.run();
+        sim.src.update(sim.t, Some(sim.true_ts()), Some(cb));
+        sim.src.buffer_grew(192);
+        let grown = sim.src.latency_ns();
+        // Two more presentation samples from the already queued 23 ms.
+        // Neither contains information about the newly enlarged buffer.
+        for _ in 0..2 {
+            sim.run();
+            sim.src.update(sim.t, Some(sim.true_ts()), Some(cb));
+        }
+        assert_eq!(sim.src.latency_ns(), grown);
+        let next = sim.run();
+        sim.src.update(sim.t, Some(sim.true_ts()), Some(next));
+        assert!(sim.src.latency_ns() < grown, "resume smoothing on fresh pairs");
     }
 
     #[test]
