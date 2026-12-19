@@ -103,6 +103,18 @@ impl FrontEnd {
         self.profile.settings.flag(Key::ReduceMotion) || self.grade.shown(self.t) == Shown::ALL
     }
 
+    /// Seconds since each earned star popped, negative while it is to come.
+    /// None without one, once the count was skipped and with Reduce Motion.
+    pub fn star_ages(&self) -> [Option<f64>; 3] {
+        let g = &self.grade;
+        match g.landing {
+            Landing::Locked { land, spb, .. } if self.screen == super::Screen::Results && !self.profile.settings.flag(Key::ReduceMotion) => {
+                [0, 1, 2].map(|i| (i < g.stars).then(|| self.t - Animation::step(land, spb, i)))
+            }
+            _ => [None; 3],
+        }
+    }
+
     /// Start over for the result just stored.
     pub(super) fn start_tally(&mut self) {
         let Some((r, _)) = &self.result else { return };
