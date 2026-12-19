@@ -1236,14 +1236,16 @@ impl FrontEnd {
             self.pose = PanelPose::in_front(head, yaw, PANEL_DIST, drop);
             self.anchor = false;
         }
+        let had_focus = self.focus.is_some();
         if self.dirty {
-            self.layout = self.build_layout();
+            // A new daily, audio prompt or replay can insert buttons before
+            // the one in focus. Keep the action, never its old slot.
+            let layout = self.build_layout();
+            let remap = |i: usize| layout.find(self.layout.buttons[i].act);
+            self.focus = self.focus.and_then(remap);
+            self.hover = self.hover.map(|i| i.and_then(remap));
+            self.layout = layout;
             self.dirty = false;
-            if let Some(f) = self.focus {
-                if f >= self.layout.buttons.len() {
-                    self.focus = None;
-                }
-            }
         }
 
         // Pointers and hover. Both hands hover (either trigger can select),
@@ -1331,7 +1333,9 @@ impl FrontEnd {
             }
         }
         if input.confirm {
-            self.press(self.focus.or_else(|| self.default_focus()), None, cmds);
+            // A disappearing RETRY must not turn a confirm into RESUME.
+            let target = if had_focus { self.focus } else { self.default_focus() };
+            self.press(target, None, cmds);
             self.run_hold(input, cmds);
             return;
         }
@@ -3532,8 +3536,36 @@ mod tests {
     }
 
     #[test]
+    fn confirm_keeps_the_visible_action_when_the_title_changes() {
+        let mut d = Driver::new();
+        d.fe.focus = d.fe.layout().find(Act::Settings);
+        d.fe.set_calibration_enabled(true, 48_000);
+        d.frame(MenuInput { confirm: true, stick: [0.0, 1.0], ..Default::default() });
+        assert_eq!(d.fe.screen(), Screen::Settings);
+        d.frame(MenuInput { stick: [0.0, 1.0], ..Default::default() });
+        assert_eq!(d.fe.focus, None, "the held stick must not navigate the new panel");
+    }
+
+    #[test]
+    fn losing_focus_does_not_confirm_the_default_in_the_same_frame() {
+        let mut d = Driver::new();
+        d.fe.set_audio_fault(AudioFault::Off);
+        d.frame(MenuInput::default());
+        d.fe.focus = d.fe.layout().find(Act::RetryAudio);
+        d.fe.set_audio_fault(AudioFault::None);
+        d.frame(MenuInput { confirm: true, ..Default::default() });
+        assert_eq!(d.fe.screen(), Screen::Title);
+        assert_eq!(d.fe.focus, None);
+        assert_eq!(d.cmds.last(), Some(&Command::Feedback { hand: None, kind: Feedback::Denied, source: None }));
+        d.frame(MenuInput::default());
+        d.frame(MenuInput { confirm: true, ..Default::default() });
+        assert_eq!(d.fe.screen(), Screen::Playing);
+    }
+
+    #[test]
     fn simultaneous_presses_commit_only_the_visible_choice() {
         let mut d = Driver::new();
+        let source = d.fe.button_source(d.fe.layout().find(Act::Play)).unwrap();
         let rays = [Some(d.ray_at(Act::Tutorial)), Some(d.ray_at(Act::Play))];
         d.frame(MenuInput {
             rays,
@@ -3542,6 +3574,8 @@ mod tests {
             ..Default::default()
         });
         assert_eq!(d.fe.screen(), Screen::SongSelect);
+        let cues: Vec<_> = d.cmds.iter().filter(|c| matches!(c, Command::Feedback { .. })).collect();
+        assert_eq!(cues, [&Command::Feedback { hand: Some(Hand::Right), kind: Feedback::Select, source: Some(source) }]);
         assert!(matches!(d.take().as_slice(), [Command::Preview(Some(_))]));
         d.frame(MenuInput::default());
         let mods = Some(d.ray_at(Act::Mods));
