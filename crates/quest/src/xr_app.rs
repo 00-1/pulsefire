@@ -31,6 +31,7 @@ use crate::transport::FakeClock;
 use pulsefire_game::Profile;
 use crate::trigger::{Analog, FireMode, FireReader, Sample, Trigger};
 use crate::perf::AudioFacts;
+use crate::quality::{eye_rect, Quality};
 use crate::foveation;
 use crate::haptics::PcmHaptics;
 use crate::input_poll;
@@ -613,6 +614,11 @@ unsafe fn run_vulkan(
     // sky and glow passes, to read their GPU cost from the `perf` line.
     let soft = debug_property(c"debug.pulsefire.glow") != b"off";
     log::info!("sky and glow passes: {soft}");
+    // `adb shell setprop debug.pulsefire.quality 0` (then restart) never
+    // lowers the picture to hold the frame rate; 1 to 4 hold that step.
+    let mut quality = Quality::from_property(&debug_property(c"debug.pulsefire.quality"));
+    game.perf.quality = quality.step();
+    let mut was_in_song = false;
     let poll_ms = input_poll::period_ms(&debug_property(c"debug.pulsefire.input"));
     let mut poller: Option<InputPoller> = None;
     // Hands whose shot already clicked before aim location.
@@ -1145,6 +1151,7 @@ unsafe fn run_vulkan(
                         slots.take_failed_replays(|name| game.fe.forget_saved_replay(name));
                     }
                     game.frame(&input, &mut host, &mut scene);
+                    quality.dim(&mut scene, fs.predicted_display_period.as_nanos() as f32 / 1e9);
                     #[cfg(not(target_os = "android"))]
                     app.publish(crate::desktop::player::Observed::of(&game, clock, &play_space, stick));
                 }
@@ -1178,9 +1185,25 @@ unsafe fn run_vulkan(
             continue;
         }
 
+        // Before this frame is drawn: a song's first frame has its step.
+        let in_song = matches!(game.screen(), pulsefire_game::Screen::Playing | pulsefire_game::Screen::Paused);
+        if in_song && !was_in_song {
+            if let Some(step) = quality.song() {
+                log::info!("quality step {step}: one given back");
+            }
+        }
+        was_in_song = in_song;
+        if !game.playing() {
+            quality.gap();
+        } else if let Some(step) = quality.frame(t_display, fs.predicted_display_period.as_nanos()) {
+            log::warn!("quality step {step}: the GPU missed frames");
+        }
+        game.perf.quality = quality.step();
+        renderer.percent = if in_song { quality.percent() } else { 100 };
+
         let sc = swapchain.as_mut().unwrap();
         if renderer.fdm {
-            let want = foveation::level_for(game.screen());
+            let want = foveation::level_for(game.screen(), quality.strong_foveation());
             if sc.fov_level != Some(want) {
                 // Record the attempt either way: a failing runtime is not retried every frame.
                 sc.fov_level = Some(want);
@@ -1227,7 +1250,11 @@ unsafe fn run_vulkan(
             if device.get_query_pool_results(qp, q0, &mut ts, vk::QueryResultFlags::TYPE_64).is_ok() {
                 let mask = if ts_bits >= 64 { u64::MAX } else { (1u64 << ts_bits) - 1 };
                 let ticks = (ts[1] & mask).wrapping_sub(ts[0] & mask) & mask;
-                game.perf.gpu((ticks as f64 * ts_period_ns) as i64);
+                let ns = (ticks as f64 * ts_period_ns) as i64;
+                game.perf.gpu(ns);
+                if game.playing() {
+                    quality.gpu(ns);
+                }
             }
         }
         let cmd = cmds[frame];
@@ -1259,10 +1286,8 @@ unsafe fn run_vulkan(
         sc.handle.release_image().map_err(runtime("release image"))?;
         let release = lap();
 
-        let rect = xr::Rect2Di {
-            offset: xr::Offset2Di { x: 0, y: 0 },
-            extent: xr::Extent2Di { width: sc.resolution.width as _, height: sc.resolution.height as _ },
-        };
+        let [x, y, width, height] = eye_rect(sc.resolution.width, sc.resolution.height, renderer.percent).map(|v| v as i32);
+        let rect = xr::Rect2Di { offset: xr::Offset2Di { x, y }, extent: xr::Extent2Di { width, height } };
         frame_stream
             .end(
                 fs.predicted_display_time,

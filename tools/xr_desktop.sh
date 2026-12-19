@@ -84,21 +84,23 @@ sed "s|\"library_path\": \"[^\"]*\"|\"library_path\": \"$LIB/libopenxr_monado.so
     "$PREFIX/share/openxr/1/openxr_monado.json" > "$OUT/runtime.json"
 mkdir "$OUT/layers"
 sed "s|/usr/|$PREFIX/|" "$PREFIX"/share/openxr/1/api_layers/explicit.d/*.json > "$OUT/layers/core_validation.json"
-# The polling run also covers a scaled eye buffer (a smaller one: no GPU here).
+# The polling run also covers a scaled eye buffer (a smaller one: no GPU here)
+# and the smallest picture a slow GPU gets (quality.rs).
 XR_LAYER=XR_APILAYER_LUNARG_core_validation
 VK_LAYER=${XR_VK_LAYER-VK_LAYER_KHRONOS_validation}
-GLOW=
+GLOW= QUALITY=
 case $MODE in
     frame) INPUT= SCALE= ARG= LIMIT=110 ;;
     first) INPUT=poll4 SCALE=50 ARG=first LIMIT=540 ;;
     first-90hz) INPUT=poll4 SCALE=50 ARG=first-90hz LIMIT=540 GLOW=off XR_LAYER= VK_LAYER= ;;
     90hz) INPUT= SCALE=50 ARG=90hz LIMIT=110 GLOW=off XR_LAYER= VK_LAYER= ;;
-    *) INPUT=$MODE SCALE=90 ARG= LIMIT=110 ;;
+    *) INPUT=$MODE SCALE=90 ARG= LIMIT=110 QUALITY=4 ;;
 esac
 timeout -k 5 $LIMIT env \
     "debug.pulsefire.input=$INPUT" \
     "debug.pulsefire.scale=$SCALE" \
     "debug.pulsefire.glow=$GLOW" \
+    "debug.pulsefire.quality=$QUALITY" \
     XR_RUNTIME_JSON="$OUT/runtime.json" \
     XR_API_LAYER_PATH="$OUT/layers" \
     XR_ENABLE_API_LAYERS=$XR_LAYER \
@@ -131,6 +133,9 @@ if [ -n "$XR_LAYER" ]; then
     if ! grep -aq 'Insert instance layer "VK_LAYER_KHRONOS_validation"' "$OUT/app.log"; then
         fail "the Vulkan validation layer was not loaded"
     fi
+fi
+if [ -n "$QUALITY" ] && ! grep -aq "perf .*| quality $QUALITY" "$OUT/app.log"; then
+    fail "the perf lines do not show quality $QUALITY"
 fi
 if [ "$INPUT" = poll4 ]; then
     if ! grep -aFq 'input: polling every 4 ms' "$OUT/app.log" ||

@@ -785,6 +785,23 @@ The three danger rows (`quest/src/danger.rs`) only apply to runs that can fail: 
 
 Everything is also logged once per second to logcat as one line.
 
+### Holding the frame rate
+
+When the GPU cannot keep up in a song, the picture gives way instead of the frames ([`quality.rs`](../crates/quest/src/quality.rs)). Two seconds out of three with at least three missed frames and a GPU filling 85% of the frame lower the picture by one step:
+
+| Step | What goes |
+| --- | --- |
+| 1 | The sky's weather fades out |
+| 2 | Stronger foveation |
+| 3 | Eye resolution 90% a side |
+| 4 | Eye resolution 80% a side (64% of the pixels) |
+
+* Missed frames without a full GPU change nothing, because a smaller picture would not help.
+* Menus always draw at full size, for their text.
+* A step comes back where the next song starts, if the last one was clean, never inside a song. If it was needed after all it stays away for the session, or until the display runs slower.
+* Judging, scores and replays are not touched.
+* `debug.pulsefire.quality` from `0` to `4` holds a step (`0` never lowers the picture, for measuring).
+
 ### REPLAY
 
 * **Results** shows the run you just played, even if you missed your best.
