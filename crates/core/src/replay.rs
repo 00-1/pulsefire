@@ -77,6 +77,12 @@ const KNOWN_FLAGS: u32 = FLAG_NO_FAIL | FLAG_SEATED | FLAG_ASSIST | LEAN_MASK | 
 /// takes under 14 MiB. WATCH and pace may each hold raw and decoded tracks.
 pub const MAX_REPLAY_BYTES: usize = 16 * 1024 * 1024;
 const RECORD_BYTES: usize = 34;
+/// Largest song frame, either sign, a file may hold. It leaves room for
+/// signed differences between samples and for the judge's grace window at
+/// a pause. Negative count-in frames are valid. Recording keeps to it, so a
+/// run that met a wild (capped) clock stamp still saves a readable file.
+pub const MAX_FRAME: i64 = i64::MAX / 4;
+
 const HEADER_BYTES: usize = 4 + 2 + 32 + 4 + 4 + 4 + 4 + 12 + 2 + 2 + 4;
 const SLOT_BYTES: usize = 1 + 6 + 8;
 const POSE_BYTES: usize = 8 + 3 * SLOT_BYTES;
@@ -150,7 +156,8 @@ impl PoseSample {
 
 /// Hands at `frame` from a pose track sorted by frame: interpolated between
 /// the neighbouring samples, the nearer one when a hand is missing from one
-/// side or the samples are far apart, `None` well outside the track.
+/// side or the samples are far apart, `None` well outside the track (also
+/// at a wild display frame).
 pub fn pose_at(track: &[PoseSample], frame: i64, rate: u32) -> [Option<HandSample>; 2] {
     let s = slots_at(track, frame, rate);
     [s[0], s[1]]
@@ -167,8 +174,8 @@ fn slots_at(track: &[PoseSample], frame: i64, rate: u32) -> [Option<HandSample>;
     let i = track.partition_point(|s| s.frame <= frame);
     match (i.checked_sub(1).map(|j| track[j]), track.get(i).copied()) {
         (None, None) => [None; 3],
-        (Some(a), None) => if frame - a.frame <= gap { a.slots() } else { [None; 3] },
-        (None, Some(b)) => if b.frame - frame <= gap { b.slots() } else { [None; 3] },
+        (Some(a), None) => if frame.saturating_sub(a.frame) <= gap { a.slots() } else { [None; 3] },
+        (None, Some(b)) => if b.frame.saturating_sub(frame) <= gap { b.slots() } else { [None; 3] },
         (Some(a), Some(b)) => {
             let span = b.frame - a.frame;
             let t = if span > 0 { (frame - a.frame) as f32 / span as f32 } else { 1.0 };
@@ -290,11 +297,9 @@ impl<'a> Reader<'a> {
     fn i32(&mut self) -> Result<i32, ReplayError> {
         Ok(i32::from_le_bytes(self.arr()?))
     }
-    // Leave room for signed differences between samples and for the
-    // judge's grace window at a pause. Negative count-in frames are valid.
     fn frame(&mut self, error: ReplayError) -> Result<i64, ReplayError> {
         let frame = i64::from_le_bytes(self.arr()?);
-        if frame.unsigned_abs() > i64::MAX as u64 / 4 {
+        if frame.unsigned_abs() > MAX_FRAME as u64 {
             return Err(error);
         }
         Ok(frame)
@@ -363,17 +368,21 @@ impl Replay {
     /// before the pause are kept (watches play straight through, and the
     /// judged shots in that window are the pre-pause ones), so recording
     /// resumes once the frame passes the last sample again.
+    /// A sample at a frame no file can hold (a wild clock stamp) is dropped:
+    /// poses are only drawn.
     pub fn record_pose(&mut self, frame: i64, hands: [Option<HandSample>; 2], head: Option<HandSample>, interval: i64) {
-        if self.poses.last().is_some_and(|l| frame - l.frame < interval) {
+        if frame.unsigned_abs() > MAX_FRAME as u64 || self.poses.last().is_some_and(|l| frame - l.frame < interval) {
             return;
         }
         let q = |h: Option<HandSample>| h.map(HandSample::quantised);
         self.poses.push(PoseSample { frame, hands: hands.map(q), head: q(head) });
     }
 
-    /// Append inputs as they are handed to the judge.
+    /// Append inputs as they are handed to the judge. A frame past
+    /// [`MAX_FRAME`] (a wild clock stamp) is kept at that limit: so far
+    /// before or after the song, the judge treats both alike.
     pub fn record(&mut self, inputs: &[Input]) {
-        self.inputs.extend_from_slice(inputs);
+        self.inputs.extend(inputs.iter().map(|&e| Input { frame: e.frame.clamp(-MAX_FRAME, MAX_FRAME), ..e }));
     }
 
     pub fn arena(&self) -> Arena {
@@ -575,7 +584,7 @@ impl Replay {
     /// settles the judge to `frame` before feeding them, as live play did.
     pub fn record_pause(&mut self, frame: i64) {
         let ray = Ray { origin: Vec3 { x: 0.0, y: 0.0, z: 0.0 }, dir: Vec3 { x: 0.0, y: 0.0, z: -1.0 } };
-        self.inputs.push(Input { frame, hand: Hand::Left, kind: InputKind::Sync, ray });
+        self.record(&[Input { frame, hand: Hand::Left, kind: InputKind::Sync, ray }]);
     }
 
     /// Settle unknown rules (a v1-v4 file) to the newest ones under which the
@@ -781,14 +790,18 @@ mod tests {
 
     #[test]
     fn reject_overflowing_timestamps_before_playback() {
-        for frame in [i64::MIN, i64::MAX] {
+        for frame in [i64::MIN, -MAX_FRAME - 1, MAX_FRAME + 1, i64::MAX] {
             let mut r = Replay::new(&chart(), 48_000, &Arena::default(), false);
             r.record_pause(-480);
             r.record_pause(frame);
+            assert_eq!(r.inputs[1].frame, frame.clamp(-MAX_FRAME, MAX_FRAME), "recording keeps to the readable range");
+            r.inputs[1].frame = frame;
             assert_eq!(Replay::from_bytes(&r.to_bytes()).unwrap_err(), ReplayError::BadRecord(1));
 
             r.inputs.pop();
             r.record_pose(frame, [None; 2], None, 1);
+            assert!(r.poses.is_empty(), "a pose no file can hold is not recorded");
+            r.poses.push(PoseSample { frame, hands: [None; 2], head: None });
             assert_eq!(Replay::from_bytes(&r.to_bytes()).unwrap_err(), ReplayError::BadPose(0));
         }
     }

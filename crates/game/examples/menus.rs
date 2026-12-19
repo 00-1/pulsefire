@@ -4,7 +4,7 @@
 use pulsefire_core::chart::{Difficulty, Hand};
 use pulsefire_core::geom::{v3, Ray, Vec3};
 use pulsefire_core::score::Grade;
-use pulsefire_game::menu::{Act, Command, FrontEnd, MenuInput, Screen};
+use pulsefire_game::menu::{Act, Command, FrontEnd, MenuInput, Screen, HOLD_SECS};
 use pulsefire_game::profile::{Profile, Record};
 use pulsefire_game::progress::{histogram, ChartStats, RunResult};
 use pulsefire_game::{catalogue, snapshot};
@@ -35,7 +35,14 @@ impl Shots {
         let mut i = self.aim(act);
         self.frame(i);
         i.trigger_down = [false, true];
+        i.trigger_held = [false, true];
         self.frame(i);
+        if act.needs_hold() {
+            i.trigger_down = [false, false];
+            for _ in 0..=(HOLD_SECS * 90.0).ceil() as u32 {
+                self.frame(i);
+            }
+        }
     }
     fn shot(&mut self, name: &str, hover: Option<Act>) {
         let input = match hover {

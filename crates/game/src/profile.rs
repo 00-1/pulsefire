@@ -326,10 +326,10 @@ pub const ARENA_MISSIONS: [(usize, u32); 3] = [(5, 24), (6, 72), (7, 120)];
 
 /// Target shell styles (GAME_DESIGN §7 cosmetic unlocks): name and total
 /// stars needed. Drawing only: hit volumes never change.
-/// DIAMOND is earned in ENDLESS ([`SHELL_ENDLESS`]), the ones after it with
-/// missions ([`SHELL_MISSIONS`]).
-pub const SHELLS: [(&str, u32); 7] =
-    [("PLAIN", 0), ("HALO", 15), ("PRISM", 25), ("DIAMOND", u32::MAX), ("ORBIT", u32::MAX), ("TOTEM", u32::MAX), ("ATOM", u32::MAX)];
+/// DIAMOND and CROWN are earned in ENDLESS ([`SHELL_ENDLESS_RUNS`]), the
+/// ones between with missions ([`SHELL_MISSIONS`]).
+pub const SHELLS: [(&str, u32); 8] =
+    [("PLAIN", 0), ("HALO", 15), ("PRISM", 25), ("DIAMOND", u32::MAX), ("ORBIT", u32::MAX), ("TOTEM", u32::MAX), ("ATOM", u32::MAX), ("CROWN", u32::MAX)];
 /// Shells earned with missions, between and after the arenas
 /// ([`ARENA_MISSIONS`]): ATOM takes every mission there is.
 pub const SHELL_MISSIONS: [(usize, u32); 3] = [(4, 48), (5, 96), (6, 144)];
@@ -337,6 +337,10 @@ pub const SHELL_MISSIONS: [(usize, u32); 3] = [(4, 48), (5, 96), (6, 144)];
 /// ENDLESS run unlocks, whatever it started on.
 pub const SHELL_ENDLESS: usize = 3;
 pub const SHELL_ENDLESS_DROPS: u32 = 10;
+/// Shells that drops cleared in one ENDLESS run open: index and drops, in
+/// order. CROWN asks for more than a steady player's 15 or 16 from Normal,
+/// so a long run keeps paying off after DIAMOND.
+pub const SHELL_ENDLESS_RUNS: [(usize, u32); 2] = [(SHELL_ENDLESS, SHELL_ENDLESS_DROPS), (7, 20)];
 
 /// Gun models (GAME_DESIGN §7 cosmetic unlocks): name and total stars
 /// needed. Most open past the last arena: the setlist holds 144 stars. The
