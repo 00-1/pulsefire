@@ -20,7 +20,7 @@ pub(super) const FOX: &[&str] = &[
 // Two lit tuning knobs above the steel. The plates come away to
 // uncover the speaker grille.
 pub(super) const RADIO: &[&str] = &[
-    ".....", ".bhdb", ".bddb", "tbbbb", "tbttt", ".bsds", ".bttt", "..b..",
+    ".....", ".bhdb", ".bddb", "tbbbb", "bbttt", ".bsds", ".bttt", "..b..",
 ];
 pub(super) const AERIAL: &[&str] = &["ssst"];
 
