@@ -1349,7 +1349,10 @@ impl App {
             r.play.clear_outcomes();
             // Even in Watch, listen from the viewer, never the recorded head.
             r.play.listener = game::Listener::new(input.head, input.head_rot);
-            let head = HandPose { pos: input.head, rot: input.head_rot, valid: !input.head_lost && input.head_rot.iter().any(|c| *c != 0.0) };
+            // A pose that is not a number is untracked: it would pass every
+            // later wall and spoil the replay (`harness/glitched_head.rs`).
+            let finite = input.head.iter().chain(&input.head_rot).all(|c| c.is_finite());
+            let head = HandPose { pos: input.head, rot: input.head_rot, valid: finite && !input.head_lost && input.head_rot.iter().any(|c| *c != 0.0) };
             let armed = if live { *r.gap.armed_ns.get_or_insert(input.now_ns) } else { i64::MAX };
             let shots = input.shots.iter().copied().filter(|s| s.mono_ns > armed);
             // XrHost suppresses an early click only on the frame that
