@@ -40,11 +40,11 @@ FORMATS = {
     "route": "audio route: device {device_id} type {t} -> {}",
     "routefail": "audio route lookup failed: {e}",
     "reopen": "audio reopen took {:.1} ms",
-    "disabled": "audio disabled: {e}",
+    "initial_failed": "initial audio open failed: {e}",
     "reopen_failed": "audio reopen failed: {e}",
     "worker_failed": "audio reopen worker: {e}",
     "worker_panic": "audio reopen worker panicked",
-    "never": "audio never anchors after {MAX_STALL_REOPENS} reopens",
+    "exhausted": "audio recovery exhausted; continuing silent",
     "source": "audio clock source {:?} -> {:?}",
     "gap": "audio anchor missing for over {GAP_PAUSE_SECS} s mid-song",
     "wrap": "section wrap {}: play rebuilt in {} us",
@@ -138,7 +138,10 @@ class Log:
             self.hits[k].append(g)
         if "VK_ERROR" in s or "ERROR_" in s and not s.startswith("perf"):
             self.errors.append(s)
-        if got.keys() & {"disabled", "reopen_failed", "worker_failed", "worker_panic", "never"}:
+        # Keep recognising pre-bc67794 APKs without requiring the retired
+        # format strings to occur in the current Rust source.
+        if (got.keys() & {"initial_failed", "reopen_failed", "worker_failed", "worker_panic", "exhausted"}
+                or s.startswith(("audio disabled:", "audio never anchors after "))):
             self.audio_failures.append(s)
         # A launch can start with a positive event. Only credit a return
         # after a removal in the same launch, ignoring repeated states.
@@ -424,12 +427,12 @@ def checks(log):
     never("source", "B3", "audio clock source switches", "LOOK")
     never("gap", "B3", "songs paused by a lost audio clock")
     # The mode line can precede a failed validation or request_start.
-    # Include all paths that leave the app on its silent display clock.
+    # Keep failed opens visible even if a later retry succeeded.
     if log.audio_failures:
         for failure, count in Counter(log.audio_failures).items():
             add("B7", "FAIL", f"{failure} (x{count})")
     else:
-        add("B7", "PASS", "audio given up: none in the log")
+        add("B7", "PASS", "no audio open or recovery failures in the log")
     # A warning can clear between samples. Each subdomain changes independently.
     for (domain, sub, before, after), count in Counter(h["transition"]).items():
         add("A4", "LOOK", f"OpenXR {domain}/{sub}: {before} -> {after} (x{count})")
@@ -640,7 +643,8 @@ def self_test():
     modes.line(state(0))
     assert ("B3", "LOOK", "sharing at audio open 2: Shared (requested Exclusive first)") in checks(modes)
     assert ("B3", "PASS", "exclusive audio state samples: 1 of 1") in checks(modes)
-    for failure in ["audio disabled: AAudio start: Error", "audio reopen failed: AAudio open: Error",
+    for failure in ["initial audio open failed: AAudio start: Error", "audio recovery exhausted; continuing silent",
+                    "audio disabled: AAudio start: Error", "audio reopen failed: AAudio open: Error",
                     "audio reopen worker: no resources", "audio reopen worker panicked",
                     "audio never anchors after 2 reopens: continuing on the display clock, silent"]:
         silent = Log([f"I/pulsefire: {opened}", f"E/pulsefire: {failure}"])
