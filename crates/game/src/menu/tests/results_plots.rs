@@ -74,22 +74,22 @@ fn results_offer_the_weakest_section_and_loop_it() {
 }
 
 #[test]
-fn song_cards_show_density_and_results_show_the_early_late_histogram() {
+fn song_cards_show_levels_and_results_show_the_early_late_histogram() {
     let mut d = Driver::new();
     d.click(Act::Play);
     let song = d.fe.selected_song();
-    assert!(!d.fe.layout().labels.iter().any(|l| l.text.ends_with("/S")), "nothing before the host has charts");
-    let st = |notes, nps| ChartStats { notes, mines: 3, nps };
-    d.fe.set_chart_stats(song, [st(180, 1.2), st(296, 1.9), st(540, 3.6), st(812, 5.4)], [st(170, 1.1); 4]);
+    assert!(!d.fe.layout().labels.iter().any(|l| l.text.starts_with("LV ")), "nothing before the host has charts");
+    let st = |notes, level| ChartStats { notes, mines: 3, nps: 2.0, level };
+    d.fe.set_chart_stats(song, [st(180, 2), st(296, 4), st(540, 6), st(812, 9)], [st(170, 1); 4]);
     d.fe.modifier = Modifier::OneHand;
-    assert!(d.fe.select_layout().labels.iter().filter(|x| x.text == "1.1/S").count() == 4, "1 HAND shows its own charts");
+    assert!(d.fe.select_layout().labels.iter().filter(|x| x.text == "LV 1").count() == 4, "1 HAND shows its own charts");
     d.fe.modifier = Modifier::None;
     d.frame(MenuInput::default());
     let l = d.fe.layout();
-    let dens: Vec<&str> = l.labels.iter().filter(|l| l.text.ends_with("/S")).map(|l| l.text.as_str()).collect();
-    assert_eq!(dens, ["1.2/S", "1.9/S", "3.6/S", "5.4/S"]);
-    let lit: Vec<&str> = l.labels.iter().filter(|l| l.text.ends_with("/S") && l.colour == ui::TEXT).map(|l| l.text.as_str()).collect();
-    assert_eq!(lit, ["1.9/S"], "the chosen difficulty (Normal) is brighter");
+    let levels: Vec<&str> = l.labels.iter().filter(|l| l.text.starts_with("LV ")).map(|l| l.text.as_str()).collect();
+    assert_eq!(levels, ["LV 2", "LV 4", "LV 6", "LV 9"]);
+    let lit: Vec<&str> = l.labels.iter().filter(|l| l.text.starts_with("LV ") && l.colour == ui::TEXT).map(|l| l.text.as_str()).collect();
+    assert_eq!(lit, ["LV 4"], "the chosen difficulty (Normal) is brighter");
     assert_no_collisions(l, "song select");
     // The rows from BPM down to the difficulty chips keep at least 2
     // small glyph px between them (they touched on the 5x7 renders).
@@ -98,13 +98,13 @@ fn song_cards_show_density_and_results_show_the_early_late_histogram() {
     let stars = label_box(l.labels.iter().find(|x| x.text.ends_with(" / 12")).unwrap());
     let chips = rect_box(&l.buttons[l.find(Act::Diff(Difficulty::Easy)).unwrap()].rect);
     assert!(bpm.1 - stars.3 >= min_gap, "BPM to stars: {}", bpm.1 - stars.3);
-    for x in l.labels.iter().filter(|x| x.text.ends_with("/S")) {
+    for x in l.labels.iter().filter(|x| x.text.starts_with("LV ")) {
         let b = label_box(x);
         assert!(stars.1 - b.3 >= min_gap, "stars to {}: {}", x.text, stars.1 - b.3);
         assert!(b.1 - chips.3 >= min_gap, "{} to the chips: {}", x.text, b.1 - chips.3);
     }
     d.click(Act::Diff(Difficulty::Hard));
-    assert!(d.fe.layout().labels.iter().any(|l| l.text == "3.6/S" && l.colour == ui::TEXT));
+    assert!(d.fe.layout().labels.iter().any(|l| l.text == "LV 6" && l.colour == ui::TEXT));
 
     // Results: a bar per 10 ms bin, coloured early / centre / late.
     let mut r = run(song, Difficulty::Normal, Grade::A, 50_000, false);

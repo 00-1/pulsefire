@@ -491,7 +491,7 @@ Teach each step through demonstration, highlighting, stage icons and progress pi
 * **Song select**:
   * a horizontal carousel of song cards showing title, BPM, length, palette swatch, lock state and star count;
   * the focused song previews its Drop 1, low-passed, looping 8 bars;
-  * difficulty chips show best grade, accuracy and FC badge;
+  * difficulty chips show the chart's level (`LV 2` to `LV 10` in today's songs, from the rating in §5), best grade, accuracy and FC badge;
   * No-Fail, practice tempo, section practice and one run modifier (above);
   * **Play** starts a 1-bar count-in.
 

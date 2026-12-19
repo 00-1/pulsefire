@@ -416,7 +416,7 @@ fn title_cells(row: Rect) -> [Rect; 2] {
     [-off, off].map(|x| Rect::new(row.x + x, row.y, w, 2.0 * row.hh))
 }
 
-/// Song select: top edges of the song's stars row and the notes/s row above
+/// Song select: top edges of the song's stars row and the level row above
 /// the difficulty chips (chip tops at -0.015).
 const STARS_ROW_Y: f32 = 0.12;
 /// Left edge of the medals on the stars row, and a medal not yet earned.
@@ -433,7 +433,7 @@ fn modifier_look(m: Modifier) -> (Icon, &'static str) {
         Modifier::OneHand => (Icon::OneHand, "1 HAND"),
     }
 }
-const NPS_ROW_Y: f32 = 0.045;
+const LEVEL_ROW_Y: f32 = 0.045;
 
 /// Song select: centres of the practice row (NO-FAIL, TEMPO, SECTION, PLAY)
 /// and the bottom row (BACK, AUTO, modifier, REPLAY). The section best sits
@@ -1756,7 +1756,7 @@ impl FrontEnd {
         l.label(details, (chip + gap) / 2.0, 0.20, ui::BODY_PX, Align::Centre, ui::DIM);
         // Rows between BPM and the difficulty chips (label y is the top edge):
         // at least 2 glyph px apart (headset readability; screenshots showed
-        // notes/s sitting 0.4 px above the chips).
+        // this row sitting 0.4 px above the chips).
         if s.tutorial {
             // Its own No-Fail lessons: no stars, difficulties or NO-FAIL.
         } else if unlocked {
@@ -1765,7 +1765,7 @@ impl FrontEnd {
             let medals = p.medals(s.id, self.difficulty);
             for (i, m) in Modifier::MEDALS.into_iter().enumerate() {
                 let c = if medals & m.medal_bit() != 0 { ui::GOLD } else { MEDAL_OFF };
-                // A little smaller than body text: clear of the notes/s below.
+                // A little smaller than body text: clear of the levels below.
                 let px = 0.007;
                 let y = STARS_ROW_Y - 3.5 * ui::BODY_PX + crate::icon::SIZE as f32 * px / 2.0;
                 l.icon(modifier_look(m).0, MEDALS_X + 0.11 * i as f32, y, px, c);
@@ -1780,9 +1780,9 @@ impl FrontEnd {
             let look = if d == self.difficulty { ButtonLook::Selected } else { ButtonLook::Normal };
             l.chip(Act::Diff(d), Rect::new(x, -0.06, 0.355, 0.09), Icon::Bars(i as u8 + 1), diff_label(d), open, look);
             if let Some(st) = self.chart_stats(self.song).map(|a| a[d as usize]) {
-                // Notes per second above the chip, brighter for the chosen one.
+                // How hard it is above the chip, brighter for the chosen one.
                 let col = if d == self.difficulty { ui::TEXT } else { ui::DIM };
-                l.label(format!("{:.1}/S", st.nps), x, NPS_ROW_Y, ui::SMALL_PX, Align::Centre, col);
+                l.label(format!("LV {}", st.level), x, LEVEL_ROW_Y, ui::SMALL_PX, Align::Centre, col);
             }
             match p.record(s.id, d) {
                 Some(r) if r.plays > 0 => {
@@ -3951,7 +3951,7 @@ mod tests {
             }
         }
         for (i, s) in songs.iter().enumerate() {
-            let stats = [ChartStats { notes: 900, mines: 9, nps: 10.4 }; 4];
+            let stats = [ChartStats { notes: 900, mines: 9, nps: 10.4, level: 10 }; 4];
             d.fe.set_chart_stats(i, stats, stats);
             d.fe.screen = Screen::SongSelect;
             d.fe.song = i;

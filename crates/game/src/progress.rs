@@ -3,6 +3,7 @@
 
 use crate::aim::AimPlot;
 use pulsefire_core::modifier::Modifier;
+use pulsefire_core::rating::rate;
 use crate::profile::{Key, Profile, Record, ARENAS, ARENA_PURE, SHELLS, SHELL_ENDLESS, SHELL_ENDLESS_DROPS, TRACER_COLOURS, TRACER_MEDAL, TRACER_MEDAL_COUNT, TRACER_STREAK, TRACER_STREAK_DAYS, TRACER_TOUR};
 use pulsefire_core::chart::{Chart, Difficulty, NoteKind, Shape};
 use pulsefire_core::score::{Grade, ScoreState};
@@ -43,6 +44,8 @@ pub struct ChartStats {
     pub mines: u32,
     /// Shootable notes per second between the first and last note.
     pub nps: f32,
+    /// How hard it is, 1 to 10 or a little over (`rating::Rating::level`).
+    pub level: u8,
 }
 
 impl ChartStats {
@@ -63,12 +66,12 @@ impl ChartStats {
             }
         }
         if notes == 0 {
-            return ChartStats { notes, mines, nps: 0.0 };
+            return ChartStats { notes, mines, nps: 0.0, level: 0 };
         }
         let span = chart.tempo.tick_to_seconds(last) - chart.tempo.tick_to_seconds(first);
         // At least one second so a handful of notes does not read as a wall.
         let nps = f64::from(notes) / span.max(1.0);
-        ChartStats { notes, mines, nps: nps as f32 }
+        ChartStats { notes, mines, nps: nps as f32, level: rate(chart).level() }
     }
 }
 
@@ -766,7 +769,7 @@ pub(crate) mod tests {
         use pulsefire_audio::song::{Song, CATALOGUE};
         for spec in CATALOGUE.iter().filter(|s| !s.tutorial).take(2) {
             let song = Song::generate(*spec);
-            let mut last = 0.0;
+            let (mut last, mut level) = (0.0, 0);
             for d in Difficulty::ALL {
                 let c = song.chart(d);
                 let st = ChartStats::of(&c);
@@ -776,6 +779,8 @@ pub(crate) mod tests {
                 assert!(st.nps > 0.3 && st.nps < 12.0, "{} {d:?}: {}", spec.id, st.nps);
                 assert!(st.nps >= last, "{} {d:?}: density {} after {last}", spec.id, st.nps);
                 last = st.nps;
+                assert!((1..=10).contains(&st.level) && st.level > level, "{} {d:?}: level {} after {level}", spec.id, st.level);
+                level = st.level;
             }
         }
     }

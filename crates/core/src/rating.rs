@@ -30,6 +30,12 @@ pub struct Rating {
 }
 
 impl Rating {
+    /// For the song card: 1 to 10 over today's songs, in steps that feel
+    /// about even (effort grows with the square).
+    pub fn level(&self) -> u8 {
+        (1.2 * self.total.max(0.0).sqrt()).round().clamp(1.0, 99.0) as u8
+    }
+
     /// The hard part of some of the windows: the mean of their top fifth.
     pub fn strain(&self, within: impl Fn(f64) -> bool) -> f64 {
         let mut v: Vec<f64> = (0..self.windows.len()).filter(|&k| within((k as f64 + 0.5) * WINDOW_SECS)).map(|k| self.windows[k]).collect();
