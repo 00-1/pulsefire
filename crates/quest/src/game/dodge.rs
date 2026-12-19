@@ -1,7 +1,7 @@
 //! Match the immediate dodge cue to the head samples sent to the judge.
 
 use super::*;
-use pulsefire_core::obstacle::{Obstacle, VIEW_M};
+use pulsefire_core::obstacle::Obstacle;
 
 impl Play {
     /// A lesson's own obstacles, before its first frame.
@@ -16,9 +16,7 @@ impl Play {
     /// Where the head is at song frame `frame` (as drawn), polled at `now`;
     /// None while it is not tracked. Call before `update` each frame.
     pub fn head_input(&mut self, now: i64, frame: i64, head: Option<[f32; 3]>, t: f64, cues: &mut Vec<Cue>) {
-        // The resting place holds from when the next wall or beam comes into
-        // view until it is decided (`rest`).
-        let hold = self.pending_obstacles().first().is_some_and(|o| o.distance(frame, self.rate) <= VIEW_M);
+        let hold = self.rest_holds(frame);
         self.rest.follow(head.map(|h| v(h) - self.judge.arena.head), t, hold);
         let head = head.map(|h| v(h) - self.rest.offset());
         // A rewind can reach the same window while its original poses

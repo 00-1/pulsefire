@@ -1755,6 +1755,9 @@ impl App {
                 let beat = r.prep.tempo.beat_at_seconds(frame as f64 / f64::from(self.rate));
                 // Watching: the recorded hands (ghost blasters) when the replay has them.
                 let ghost = r.watch.as_ref().and_then(|w| game::ghost_hands(&w.poses, frame, self.rate));
+                if let (Some(w), None) = (&r.watch, r.paused_frame) {
+                    r.play.watch_head(frame, &w.poses);
+                }
                 r.play.build_tracked_scene(frame, input.t, beat, &r.prep.pulses, r.paused_frame.is_none(), ghost.as_ref().unwrap_or(&input.hands), input.head, scene);
                 if let (None, Some(b)) = (r.paused_frame, r.count_in.at(frame)) {
                     game::count_in_scene(scene, &r.play.judge.arena, b, r.count_in.beats as u32, r.play.view.reduce_motion);
