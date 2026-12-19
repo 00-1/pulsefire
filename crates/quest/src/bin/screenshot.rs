@@ -179,6 +179,10 @@ fn app_screens(cam: &mut Camera, out: &Path) {
     const S: usize = 90; // display frames per second
     endless_boss(cam, out);
     let mut d = Driver::new(Profile::default());
+    d.app.fe.set_guided(true);
+    d.idle(S / 2);
+    cam.app(&d, out, "app-welcome", Screen::Welcome);
+    d.press(Act::Back);
     d.idle(S / 2);
     cam.app(&d, out, "app-title", Screen::Title);
 

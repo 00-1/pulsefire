@@ -5549,6 +5549,8 @@ mod tests {
             frames += 1;
         }
         assert_eq!(rig.app.screen(), Screen::Results, "song ended after {frames} frames");
+        // `press` aims from here; the sway would miss a narrow button.
+        rig.hand_pos = [0.2, 1.3, -0.3];
         let played = rig.app.fe.result().unwrap().0.clone();
         assert!(played.counts[0] > 20 && played.counts[3] > 3, "mixed run: {:?}", played.counts);
 
