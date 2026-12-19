@@ -499,6 +499,20 @@ const PARALLAX_ENGINE: Style = Style {
     roll: &[0, 2, 4, 6, 8, 10, 12, 13, 14, 15],
 };
 
+// Walk to each new root by a scale step on the short side of the swing.
+// Every eighth bar, come down against the lead's rising turnaround.
+fn parade_walk(bar: u32, step: u8) -> (i32, f32) {
+    let line = match bar % 8 {
+        0 | 4 => [0, 2, 4, 7, 5],
+        1 | 5 => [6, 3, 1, 3, 4],
+        2 | 6 => [3, 5, 7, 3, 1],
+        3 => [0, 2, 4, 2, 1],
+        _ => [0, 4, 2, 0, -1],
+    };
+    let i = if step == 14 { 4 } else { usize::from(step / 4) };
+    (line[i], [0.98, 0.82, 0.94, 0.83, 1.0][i])
+}
+
 const MOTH_PARADE: Style = Style {
     // Mixolydian I bVII IV I over a walking bass. Shuffled: even steps only.
     chords: [0, 6, 3, 0],
@@ -1160,6 +1174,8 @@ impl Song {
                             (degree + interval, vel)
                         } else if sec == Drop && spec.id == "parallax-engine" {
                             parallax_roll(bar_in_sec, st, lift)
+                        } else if sec == Drop && spec.id == "moth-parade" {
+                            parade_walk(bar_in_sec, st)
                         } else if bar_in_sec % 4 == 3 && st >= 14 {
                             // Lean into the next chord at the phrase end.
                             (next_degree + 1, 0.9)
