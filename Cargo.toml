@@ -13,3 +13,8 @@ publish = false
 [profile.release]
 debug = false
 lto = "thin"
+
+# The tests synthesise whole songs: unoptimised the audio suite takes minutes.
+# Debug assertions and overflow checks stay on.
+[profile.dev]
+opt-level = 1
