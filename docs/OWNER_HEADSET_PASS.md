@@ -124,6 +124,11 @@ Decides: the open tuning calls (Expert pip radius, TUBE_RADIUS 0.30 m, HOLD_ONSE
    - Do the drifting motes, rain and swarms make it feel like moving? Any discomfort, or anything that looks like a target?
    - Do the block guns look right up close, or do their edges shimmer?
    - Are targets still plainly round, and mines plainly not?
+15. **Menus and TOUR for one hand.** Look through the title, SETTINGS and a song's results.
+   - Does the stone rim look solid, or do its small blocks shimmer when you move your head?
+   - Is the small text as easy to read as it should be on the patched background?
+   - Do buttons visibly rise under the pointer and sink on the press?
+   - TITLE > TOUR > 1 HAND, then play the first two songs. Does the other hand stay out of it?
 
 Closes: voxel look, light show, run modifiers, chart patterns, judge overlay, Expert pips, Hard holds/HOLD_ONSET, fast hold tracking, offset +80/refresh 120, assist (both lines), HUD depth, HUD height, worker 3 §8 pass, juice pass, target glow and mines, arena pulse, count-in, fail fade, Easy lane bias.
 
