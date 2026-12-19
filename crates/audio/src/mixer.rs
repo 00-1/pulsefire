@@ -115,9 +115,11 @@ impl MixerControls {
 
 /// Music-bus low-pass with an exponential cutoff glide.
 struct MasterFilter {
-    cur: f32,
+    cur: f64,
     target: f32,
-    step: f32,
+    step: f64,
+    remaining: u32,
+    wet: f32,
     st: [[f32; 2]; 2],
 }
 
@@ -127,25 +129,41 @@ impl MasterFilter {
             return;
         }
         self.target = target;
-        let frames = (ms * rate as f32 / 1000.0).max(1.0);
-        self.step = (target / self.cur).powf(1.0 / frames);
+        if self.wet == 0.0 && target >= LOWPASS_OPEN_HZ {
+            self.cur = f64::from(target);
+            self.remaining = 0;
+            return;
+        }
+        // Count samples explicitly. Even a small retarget whose multiplier
+        // rounds to unity in f32 must arrive on time.
+        self.remaining = ((ms * rate as f32 / 1000.0).round() as u32).max(1);
+        self.step = (f64::from(target) / self.cur).powf(1.0 / f64::from(self.remaining));
     }
 
     #[inline]
     fn process(&mut self, buf: &mut [f32], dt: f32) {
-        if self.cur >= LOWPASS_OPEN_HZ && self.target >= LOWPASS_OPEN_HZ {
-            self.cur = self.target;
-            self.st = [[0.0; 2]; 2];
-            return;
-        }
+        // Blend over 3 ms so switching to a cold filter or removing its
+        // phase shift never steps the signal at a callback boundary.
+        let delta = dt / 0.003;
         for fr in buf.chunks_exact_mut(2) {
-            if self.cur != self.target {
-                let next = self.cur * self.step;
-                self.cur = if (self.step < 1.0 && next <= self.target) || (self.step > 1.0 && next >= self.target) { self.target } else { next };
+            if self.remaining > 0 {
+                self.remaining -= 1;
+                self.cur = if self.remaining == 0 { f64::from(self.target) } else { self.cur * self.step };
             }
-            let fc = self.cur.min(LOWPASS_OPEN_HZ);
-            fr[0] = crate::synth::svf_lp(&mut self.st[0], fr[0], fc, 0.707, dt);
-            fr[1] = crate::synth::svf_lp(&mut self.st[1], fr[1], fc, 0.707, dt);
+            let fc = self.cur as f32;
+            if self.remaining == 0 && self.target >= LOWPASS_OPEN_HZ {
+                self.wet = (self.wet - delta).max(0.0);
+                if self.wet == 0.0 {
+                    self.st = [[0.0; 2]; 2];
+                    return;
+                }
+            } else {
+                self.wet = (self.wet + delta).min(1.0);
+            }
+            for (x, st) in fr.iter_mut().zip(&mut self.st) {
+                let filtered = crate::synth::svf_lp(st, *x, fc.min(LOWPASS_OPEN_HZ), 0.707, dt);
+                *x += self.wet * (filtered - *x);
+            }
         }
     }
 }
@@ -463,7 +481,7 @@ impl Mixer {
             reverb: Reverb::new(rate),
             low_cut: LowCut { rise: (0, 0), fc: LOW_CUT_HZ, st: [[0.0; 2]; 2] },
             controls: Arc::new(MixerControls::default()),
-            filter: MasterFilter { cur: 20_000.0, target: 20_000.0, step: 1.0, st: [[0.0; 2]; 2] },
+            filter: MasterFilter { cur: 20_000.0, target: 20_000.0, step: 1.0, remaining: 0, wet: 0.0, st: [[0.0; 2]; 2] },
             gains: [1.0, 1.0],
             music_gain: 0.8,
             trim: 1.0,
@@ -1694,6 +1712,43 @@ mod tests {
         }
         assert_eq!(late, alone, "a hit 40 ms after the accent is another tick");
         assert_eq!(shot, alone, "a shot click does not duck the accent");
+    }
+
+    #[test]
+    fn filter_bypass_is_smooth_and_independent_of_callback_size() {
+        let render = |block: usize| {
+            let mut f = Mixer::new(48_000, Arc::new(SfxQueue::new())).filter;
+            let mut out = Vec::new();
+            // Interrupt both fades, then let a full recovery finish.
+            for (hz, ms, frames) in [(900.0, 0.0, 72), (20_000.0, 1.0, 96), (150.0, 10.0, 512), (20_000.0, 5.0, 600)] {
+                f.retarget(hz, ms, 48_000);
+                let start = out.len();
+                for i in start / 2..start / 2 + frames {
+                    out.extend([1.0, (i as f32 * 1.7).sin()]);
+                }
+                for chunk in out[start..].chunks_mut(2 * block) {
+                    f.process(chunk, 1.0 / 48_000.0);
+                }
+            }
+            assert_eq!(f.wet, 0.0);
+            assert_eq!(f.st, [[0.0; 2]; 2]);
+            assert!(out[0] > 0.99);
+            assert!(out.windows(3).step_by(2).all(|w| (w[2] - w[0]).abs() < 0.05));
+            out
+        };
+        assert_eq!(render(1), render(257));
+    }
+
+    #[test]
+    fn small_cutoff_updates_land_on_time() {
+        let mut f = Mixer::new(48_000, Arc::new(SfxQueue::new())).filter;
+        f.retarget(1400.0, 0.0, 48_000);
+        f.process(&mut [0.0; 2], 1.0 / 48_000.0);
+        f.retarget(1400.1, 200.0, 48_000);
+        f.process(&mut [0.0; 9599 * 2], 1.0 / 48_000.0);
+        assert!(f.cur < f64::from(f.target));
+        f.process(&mut [0.0; 2], 1.0 / 48_000.0);
+        assert_eq!(f.cur, f64::from(f.target));
     }
 
     #[test]
