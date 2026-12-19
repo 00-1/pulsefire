@@ -210,20 +210,27 @@ impl FrontEnd {
 
     fn crowns(&self) -> [u32; PLAYERS] {
         let mut out = [0; PLAYERS];
+        if !self.shared_headset() {
+            return out;
+        }
         for s in self.songs.iter().filter(|s| !s.tutorial) {
             for (n, _) in Difficulty::ALL.into_iter().filter_map(|d| self.crown(s.id, d)) {
                 out[n] += 1;
             }
         }
         // Count only playable setlists, never retired keys in old saves.
-        let count = tour::tours(&self.songs).len();
-        for hand in [false, true] {
-            let keys = (0..count).map(|i| self.tour_key(i, hand));
-            for key in keys.chain(std::iter::once(endless::endless_key(hand).to_owned())) {
-                for (n, _, _) in Difficulty::ALL.into_iter().filter_map(|d| self.run_crown(&key, d)) {
-                    out[n] += 1;
-                }
+        let mut count = |key: &str| {
+            for (n, _, _) in Difficulty::ALL.into_iter().filter_map(|d| self.run_crown(key, d)) {
+                out[n] += 1;
             }
+        };
+        for list in tour::tours(&self.songs) {
+            let key = tour::tour_key(&self.songs, &list, true);
+            count(&key);
+            count(&key[crate::profile::TOUR_ONE_HAND_PREFIX.len()..]);
+        }
+        for hand in [false, true] {
+            count(endless::endless_key(hand));
         }
         out
     }
@@ -294,7 +301,7 @@ fn run_crowns_follow_live_bests_and_current_setlists() {
     fe.set_players(0, slots.clone());
     assert_eq!(fe.crowns(), [0; PLAYERS]);
 
-    let key = fe.tour_key(0, false);
+    let key = tour::tour_key(&fe.songs, &tour::tours(&fe.songs)[0], false);
     slots[1] = saved(&format!("tour {key} hard 3 12345678 0\ntour endless hard 4 900 0\ntour old,list hard 4 300 0"));
     slots[2] = saved("tour endless hard 5 101 0");
     slots[3] = saved("tour endless hard 6 200 1");
@@ -311,4 +318,10 @@ fn run_crowns_follow_live_bests_and_current_setlists() {
     fe.set_xr_clock_available(true);
     fe.one_hand_runs = true;
     assert!(!fe.endless_layout().labels.iter().any(|l| l.text == "1  5  101"));
+
+    // Both hand modes count independently, even away from the selected page.
+    let last = tour::tours(&fe.songs).pop().unwrap();
+    let ids = last.iter().map(|&i| fe.songs[i].id).collect::<Vec<_>>().join(",");
+    fe.profile = saved(&format!("tour {ids} easy 2 10 0\ntour 1hand:{ids} easy 1 5 0\ntour endless-1hand hard 2 10 0"));
+    assert_eq!(fe.crowns(), [3, 1, 1, 0]);
 }
