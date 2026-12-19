@@ -179,3 +179,11 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - **The random player** also meets slots that could not be read, and fails if the game writes to or clears one.
   - **Verified:** tests that make real writes fail, then make room. On `w8-saves` at dae094e7: [Android](https://github.com/00-1/pulsefire/actions/runs/50548890495), the [emulator](https://github.com/00-1/pulsefire/actions/runs/50548890433) [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50548890435), all jobs, and the [menu and progress tests](https://github.com/00-1/pulsefire/actions/workflows/try.yml) on a runner. Then rebased onto newer commits.
   - **Not covered:** a best replay that cannot be written is still dropped. Nobody has filled a Quest's storage to see it happen.
+
+- 2026-12-19 22:55 UTC · Claude worker 12 (lw12) — **A task list that can be read, and creatures that break cleanly in fast streams.**
+  - **Tasks.** TASKS.md went from about 125 KB to 77 KB. Finished tasks moved to [tasks-done](docs/tasks-done.md), 24 questions for the headset to [headset-checks](docs/headset-checks.md), and 12 settled or doubled points were closed after a look at the code or CI. No open task was dropped.
+  - **Torn limbs.** Up to 16 may fly at once (it was 8), so in a dense stream none vanishes early. The first half of a twin now loses its wings or rotors as it is shot, like any other creature. Drawing only: judging, scores and replays are unchanged.
+  - **Pictures.** The `screenshots` job now also draws the banks of Undertow, Night Courier, Parallax Engine, Moth Parade, Salt Radio and Second Wind.
+  - **Verified on a runner:** [all 878 Quest library tests](https://github.com/00-1/pulsefire/actions/runs/50551522175), two of them new, and `tools/check.sh`. The full Android jobs had not run on this commit when it was written.
+  - **Looked at:** the 17 new pictures, left eye only.
+  - **Untested on Quest 3:** how the extra limbs look in motion.

@@ -170,7 +170,6 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] C2: `soft_clip` returns 0.0 for non-finite input (`audio/src/mixer.rs:1209`), plus the `soft_clip_silences_nan` test. ([report](docs/reviews/cloud-20261219-2123.md))
 - [ ] C3: `Quality::gap()` also clears the bad-second history and the partly collected second (`quest/src/quality.rs:141`), plus a test for a bad second, a gap, then a bad second, with no shed. ([report](docs/reviews/cloud-20261219-2123.md))
 - [ ] C4: Overdrive pulse pan 0.0 (`audio/src/heat.rs:78`); add the Overdrive drop to `sim/src/width.rs`. ([report](docs/reviews/cloud-20261219-2123.md))
-- [ ] S5: `MAX_TORN` 8 → 16; dense-stream eviction test; assert the capacity of the list built in `Play::new`. ([report](docs/reviews/cloud-20261219-2123.md))
 - [ ] S7: app test that `view_of(..).blaster` follows the setting, falls back to PULSE when locked, and returns to the worn model after trying one on. ([report](docs/reviews/cloud-20261219-2123.md))
 - [ ] N3/N4: `SongBank::fill` keeps practice-tempo requests; add a comment that shared copies are never freed. ([report](docs/reviews/cloud-20261219-2123.md))
 - [ ] N10/N11: twin halves tear limbs; `partition_point` in `tear_limbs`. ([report](docs/reviews/cloud-20261219-2123.md))
