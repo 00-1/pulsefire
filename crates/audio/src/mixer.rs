@@ -7,6 +7,7 @@ use crate::queue::{SfxCmd, SfxQueue};
 use crate::reverb::Reverb;
 use crate::speaker::SpeakerStage;
 use crate::synth::{midi_to_hz, Instr, ObstacleCue, Patch, Sfx, Voice, SFX_TAIL_SECS};
+use pulsefire_core::knobs::{self, Knob};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering};
 use std::sync::Arc;
 
@@ -206,9 +207,8 @@ struct LowCut {
     st: [[f32; 2]; 2],
 }
 
-/// Rest and top of the music's high-pass.
+/// The music's high-pass at rest (its top is the `RiseCut` knob).
 const LOW_CUT_HZ: f32 = 30.0;
-const RISE_CUT_HZ: f32 = 320.0;
 /// How fast it opens on the drop: quick enough for the kick to land whole.
 const LOW_CUT_GLIDE_SECS: f32 = 0.001;
 
@@ -225,10 +225,11 @@ impl LowCut {
     fn process(&mut self, buf: &mut [f32], first: i64, dt: f32) {
         let glide = 1.0 - (-dt / LOW_CUT_GLIDE_SECS).exp();
         let (from, to) = self.rise;
+        let top = knobs::get(Knob::RiseCut);
         for (frame, fr) in (first..).zip(buf.chunks_exact_mut(2)) {
             let target = if frame > from && frame < to {
                 let k = (frame - from) as f32 / (to - from) as f32;
-                LOW_CUT_HZ + (RISE_CUT_HZ - LOW_CUT_HZ) * k * k
+                LOW_CUT_HZ + (top - LOW_CUT_HZ) * k * k
             } else {
                 LOW_CUT_HZ
             };

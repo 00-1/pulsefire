@@ -95,6 +95,8 @@ jobs:
         with: { workspaces: crates/quest }
       - name: Tour from song to song (real App, release)
         run: bash tools/app_soak.sh tour
+      - name: LAB knobs never change a judgement (real App, release)
+        run: bash tools/app_soak.sh knobs
       - name: Endless from drop to drop (real App, release)
         if: success() || failure()
         run: bash tools/app_soak.sh endless

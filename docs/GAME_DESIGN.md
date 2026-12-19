@@ -11,7 +11,7 @@
 | **Every shot answered within one frame** | A trigger edge produces a sound, a haptic pulse and a light flash. The audio command is queued before the next mixer burst, and the visual appears on the next displayed frame. Feedback never waits on judgement bookkeeping. |
 | **The audio clock is the referee** | [Two times for one shot](ARCHITECTURE.md#two-times-for-one-shot) maps button edges and tracked poses to song frames. Replaying the same ordered inputs at those frames must reproduce the score. |
 | **The music is the level** | One sequencer schedule drives the drums, the target times and the light pulses, so nothing can drift apart. |
-| **Comfortable and readable** | No artificial locomotion. Play works seated or standing. Only imminent targets are bright, and the arena stays dark. |
+| **Comfortable and readable** | The land glides straight towards the player at a constant speed, 3 m a beat: no turns, no acceleration, and no walking by stick. Reduce Motion stops it. Play works seated or standing. Only imminent targets are bright, and the arena stays dark. |
 | **Honest feedback** | Every judgement shows whether it was early or late and by how many milliseconds (optional). Calibration is fast and visible. |
 
 ## 2. Core loop
@@ -848,6 +848,15 @@ When the GPU cannot keep up in a song, the picture gives way instead of the fram
 * A step comes back where the next song starts, if the last one was clean, never inside a song. If it was needed after all it stays away for the session, or until the display runs slower.
 * Judging, scores and replays are not touched.
 * `debug.pulsefire.quality` from `0` to `4` holds a step (`0` never lowers the picture, for measuring).
+
+### LAB
+
+Feel cannot be judged without a headset, so it is set inside one. With `debug.pulsefire.lab` on, SETTINGS and the pause menu have a LAB page: 16 knobs for drawing, sound and vibration, each with − and +, and A/B against the game's own value.
+
+* The values live in [`knobs.rs`](../crates/core/src/knobs.rs), and nowhere else. They last until the game restarts.
+* No knob may change a judgement. `quest/tests/knobs.rs` plays four charts with every knob at its lowest and its highest, and every outcome must be the same.
+* Each turn is logged with its song and beat. `tools/headset_log.py --lab pf-session.log` prints where the knobs ended and the `sed` lines that make those values the game's.
+* RIDE slows the land in songs, down to half. Walls and targets keep their speed.
 
 ### REPLAY
 

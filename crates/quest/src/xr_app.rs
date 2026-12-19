@@ -723,6 +723,12 @@ unsafe fn run_vulkan(
         game.fe.set_saved_replay(name);
     }
     game.fe.set_guided(true);
+    // `adb shell setprop debug.pulsefire.lab on` (then restart): LAB in
+    // SETTINGS and on the pause menu turns the feel knobs.
+    if debug_property(c"debug.pulsefire.lab") == b"on" {
+        log::info!("lab on");
+        game.fe.enable_lab();
+    }
 
     #[cfg(feature = "fault-injection")]
     let fault = crate::fault::configured();
@@ -1575,7 +1581,7 @@ impl Host for XrHost<'_> {
                 self.pcm.add(hand, amplitude, ms);
             }
             Cue::Pulse { hand, amplitude, ms, at_ns } => {
-                self.pcm.pulse(hand, amplitude, ms, at_ns - crate::haptics::AHEAD_NS);
+                self.pcm.pulse(hand, amplitude, ms, at_ns - crate::haptics::ahead_ns());
             }
         }
     }

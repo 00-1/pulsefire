@@ -4,6 +4,9 @@ shows: one row per song played, then each logcat check of
 docs/OWNER_HEADSET_PASS.md as PASS, FAIL, LOOK or NOT SEEN.
 
     tools/headset_log.py pf-session.log
+    tools/headset_log.py --lab pf-session.log
+        (the knobs turned on the LAB page, where they ended, and a patch that
+        makes those values the game's)
     tools/headset_log.py --self-test     (CI: sample log, and every line format
                                           below still exists in the Rust source)
 
@@ -13,6 +16,7 @@ from collections import Counter
 import pathlib
 import re
 import statistics
+import subprocess
 import sys
 
 # Line formats exactly as the Rust source writes them; each `{}` is captured.
@@ -82,6 +86,7 @@ FORMATS = {
     "run": "run start kind={} song={song} diff={}",
     "hits": "hit notes on_beat={} late={} cut={}",
     "end": "run end cleared={} grade={}",
+    "lab": "lab {} {from} -> {to} song={song} beat={beat}",
 }
 
 
@@ -793,9 +798,66 @@ def self_test():
     print("headset_log.py: ok")
 
 
+KNOBS = pathlib.Path(__file__).resolve().parent.parent / "crates/core/src/knobs.rs"
+
+
+def lab(text, source):
+    """Where each LAB knob ended, and sed commands for the ones that moved.
+    A restart of the game puts every knob back, so each launch starts over,
+    and a launch without any turns leaves the last one's values standing."""
+    ends, fresh = {}, False
+    for raw in text.splitlines():
+        m = TAG.search(raw)
+        line = m.group(1).rstrip() if m else ""
+        if RE["start"].search(line):
+            fresh = True
+        elif m := re.fullmatch(r"lab (\S+) (\S+) -> (\S+) song=(\S+) beat=(\S+)", line):
+            if fresh:
+                ends, fresh = {}, False
+            name, _, to, song, beat = m.groups()
+            ends[name] = (to, song, beat, ends[name][3] + 1 if name in ends else 1)
+    out, patch = [], []
+    for name, (to, song, beat, turns) in ends.items():
+        default = re.search(rf'"{re.escape(name)}".* default ([0-9.]+),', source)
+        if not default:
+            out.append(f"{name}: not in {KNOBS.name}, another build's log?")
+            continue
+        kept = float(to) == float(default[1])
+        out.append(f"{name}: {default[1]} -> {'A, the default' if kept else to}  ({turns} turns, last in {song} at beat {beat})")
+        if not kept:
+            value = to if "." in to else to + ".0"
+            patch.append(f"""sed -i '/"{name}"/s/default [0-9.]*/default {value}/' crates/core/src/knobs.rs""")
+    return "\n".join(out + [""] + patch if patch else out) or "No LAB turns in this log."
+
+
+def self_test_lab():
+    source = KNOBS.read_text()
+    log = """I/pulsefire( 1): pulsefire 0.1.0 (abc) starting
+I/pulsefire( 1): lab HIT_STOP_SECS 0.03 -> 0.08 song=- beat=0
+I/pulsefire( 1): pulsefire 0.1.0 (abc) starting
+I/pulsefire( 1): lab RECOIL_TIP_DEG 7 -> 8 song=glasswork beat=41
+I/pulsefire( 1): lab RECOIL_TIP_DEG 8 -> 9 song=glasswork beat=41
+I/pulsefire( 1): lab ROOM_WET 0.35 -> 0.4 song=glasswork beat=41
+I/pulsefire( 1): lab ROOM_WET 0.4 -> 0.35 song=glasswork beat=77
+"""
+    got = lab(log, source)
+    assert "HIT_STOP" not in got, "values of an earlier launch are gone"
+    assert "RECOIL_TIP_DEG: 7.0 -> 9  (2 turns, last in glasswork at beat 41)" in got
+    assert "ROOM_WET: 0.35 -> A, the default" in got
+    patch = [l for l in got.splitlines() if l.startswith("sed")]
+    assert patch == ["""sed -i '/"RECOIL_TIP_DEG"/s/default [0-9.]*/default 9.0/' crates/core/src/knobs.rs"""]
+    done = subprocess.run(["sed", re.findall(r"'(.*)'", patch[0])[0]], input=source, capture_output=True, text=True, check=True).stdout
+    changed = [(a, b) for a, b in zip(source.splitlines(), done.splitlines()) if a != b]
+    assert len(changed) == 1 and "default 9.0, 0.0 to 14.0" in changed[0][1]
+    assert lab("nothing", source) == "No LAB turns in this log."
+
+
 if __name__ == "__main__":
     if sys.argv[1:] == ["--self-test"]:
         self_test()
+        self_test_lab()
+    elif len(sys.argv) == 3 and sys.argv[1] == "--lab":
+        print(lab(pathlib.Path(sys.argv[2]).read_text(errors="replace"), KNOBS.read_text()))
     elif len(sys.argv) == 2:
         print(report(pathlib.Path(sys.argv[1]).read_text(errors="replace")))
     else:

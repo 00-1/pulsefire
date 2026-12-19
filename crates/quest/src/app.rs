@@ -24,6 +24,7 @@ mod rewards;
 pub use play_space::{PlaySpace, yaw_of};
 use replay_load::Refused;
 
+use pulsefire_core::knobs::{self, Knob};
 use pulsefire_core::modifier::Modifier;
 use pulsefire_core::pace::PaceLine;
 use pulsefire_core::replay::Replay;
@@ -1330,7 +1331,7 @@ impl App {
         // results or an ENDLESS transition can replace it on this frame.
         let gameplay_start = self.cues.len();
         let mut motors = [true; 2];
-        let bodies = host.hit_bodies();
+        let bodies = host.hit_bodies().filter(|_| knobs::get(Knob::HitBody) > 0.5);
         let mut planned = false;
         if let Some(r) = &mut self.run {
             let clock = input.clock.filter(|(_, g)| *g == r.gen).map(|(a, _)| a);
@@ -1469,7 +1470,7 @@ impl App {
                 let cutoff = if r.play.finale.is_some() {
                     r.danger.clear_song()
                 } else {
-                    let beat = r.danger.presented_beat(&r.prep, &anc, input.now_ns, input.frame_ns + crate::haptics::AHEAD_NS);
+                    let beat = r.danger.presented_beat(&r.prep, &anc, input.now_ns, input.frame_ns + crate::haptics::ahead_ns());
                     r.danger.update(&r.play.score, beat, input.t, r.play.milestone_key, &mut self.cues)
                 };
                 if let Some(hz) = cutoff {
@@ -2654,6 +2655,10 @@ impl App {
                 }
             }
             Command::RetryAudio => host.retry_audio(),
+            Command::Knob { knob, from, to } => {
+                let at = self.run.as_ref().map(|r| (r.prep.spec.id, r.prep.beat_index(r.last_frame, self.rate)));
+                log::info!("{}", runlog::knob(knob, from, to, at));
+            }
             // QUIT can now reach song select while suspended. Foreground
             // will ask for the current preview when full tracking returns.
             Command::Preview(Some(_)) if self.away => {}

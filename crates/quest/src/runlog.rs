@@ -3,6 +3,7 @@
 //! `tools/headset_log.py` reads them.
 
 use pulsefire_core::chart::Difficulty;
+use pulsefire_core::knobs::Knob;
 use pulsefire_core::modifier::Modifier;
 use pulsefire_game::profile::{Key, Profile};
 use pulsefire_game::progress::RunResult;
@@ -55,6 +56,13 @@ pub fn start(kind: Kind, song: &str, diff: Difficulty, speed_pct: u32, modifier:
         s.get(Key::VisualOffset),
         s.get(Key::AimAngle),
     )
+}
+
+/// LAB turned a knob, at this song and beat if one is paused.
+/// `tools/headset_log.py --lab` reads the last line of each knob.
+pub fn knob(k: Knob, from: f32, to: f32, at: Option<(&str, i64)>) -> String {
+    let (song, beat) = at.unwrap_or(("-", 0));
+    format!("lab {} {from} -> {to} song={song} beat={beat}", k.spec().name)
 }
 
 pub fn end(r: &RunResult) -> String {

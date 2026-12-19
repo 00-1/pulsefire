@@ -8,6 +8,7 @@ use crate::game::Cue;
 use pulsefire_audio::synth::Sfx;
 use pulsefire_audio::SfxCmd;
 use pulsefire_core::clock::Anchor;
+use pulsefire_core::knobs::{self, Knob};
 use pulsefire_core::score::ScoreState;
 
 /// Life below which the bar turns red and the music closes in.
@@ -24,8 +25,6 @@ pub const SWEEP_MS: f32 = 200.0;
 const STEP: f32 = 0.05;
 /// A beat heard longer ago than this is not felt any more.
 const LATE_NS: i64 = 25_000_000;
-/// The heartbeat: weaker and lower than any hit.
-const BEAT_AMPLITUDE: f32 = 0.25;
 
 /// Music cutoff for `health` (0..=100).
 fn cutoff(health: f32) -> f32 {
@@ -114,7 +113,7 @@ impl Danger {
                 // A new one-shot replaces what the hand is playing: a hit is
                 // worth more than the heartbeat.
                 for hand in (0..2).filter(|&h| t >= self.busy[h]) {
-                    cues.push(Cue::Pulse { hand, amplitude: BEAT_AMPLITUDE, ms: crate::haptics::HEART_MS, at_ns: self.at_ns });
+                    cues.push(Cue::Pulse { hand, amplitude: knobs::get(Knob::HeartBeat), ms: crate::haptics::HEART_MS, at_ns: self.at_ns });
                 }
             }
         } else if health >= LOW && std::mem::take(&mut self.critical) && !score.no_fail {
@@ -179,7 +178,7 @@ mod tests {
     }
 
     fn buzzes(cues: &[Cue]) -> usize {
-        cues.iter().filter(|c| matches!(c, Cue::Pulse { amplitude, .. } if *amplitude == BEAT_AMPLITUDE)).count()
+        cues.iter().filter(|c| matches!(c, Cue::Pulse { amplitude, .. } if *amplitude == knobs::get(Knob::HeartBeat))).count()
     }
 
     #[test]
@@ -238,7 +237,7 @@ mod tests {
         let song = crate::songbank::Prepared::build(pulsefire_audio::song::CATALOGUE[1], 48_000);
         for hz in [72, 90, 120] {
             let step = 1_000_000_000 / hz;
-            let ahead = step + crate::haptics::AHEAD_NS;
+            let ahead = step + crate::haptics::ahead_ns();
             let mut d = Danger::default();
             let mut sent = Vec::new();
             for n in -hz..8 * hz {
@@ -249,7 +248,7 @@ mod tests {
                 for c in cues {
                     let Cue::Pulse { hand: 0, at_ns, .. } = c else { continue };
                     // Due after this frame's submission and before the next.
-                    assert!((0..=step).contains(&(at_ns - crate::haptics::AHEAD_NS - now)), "{hz} Hz");
+                    assert!((0..=step).contains(&(at_ns - crate::haptics::ahead_ns() - now)), "{hz} Hz");
                     sent.push(at_ns);
                 }
             }

@@ -185,6 +185,12 @@ fn main() {
     assert_eq!(s.fe.screen(), Screen::Playing);
     s.fe.pause(&mut s.cmds);
     s.shot("05-pause", Some(Act::Resume));
+    s.fe.enable_lab();
+    s.shot("05b-pause-lab", Some(Act::Lab));
+    s.click(Act::Lab);
+    s.click(Act::LabTurn(pulsefire_core::knobs::Knob::HitStop, true));
+    s.shot("05c-lab", Some(Act::LabTurn(pulsefire_core::knobs::Knob::HitStop, true)));
+    s.click(Act::Lab);
     s.click(Act::Resume);
     let r = RunResult {
         song: 1,
