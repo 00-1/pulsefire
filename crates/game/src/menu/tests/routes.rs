@@ -1,0 +1,126 @@
+use super::*;
+
+#[test]
+fn offsets_follow_the_audio_route() {
+    let mut d = Driver::new();
+    d.fe.set_calibration_enabled(true, 48_000);
+    d.fe.profile.settings.set(Key::InputOffset, 20);
+    d.fe.profile.settings.set(Key::VisualOffset, 5);
+    // The first route ever reported adopts the existing offsets, no prompt.
+    d.fe.set_audio_route(Some(AudioRoute::BuiltIn), &mut d.cmds);
+    assert_eq!(d.fe.profile.route, Some(AudioRoute::BuiltIn));
+    assert!(!d.fe.route_prompt());
+    // Unknown output: offsets kept as a guess, CALIBRATE flagged on title and song select.
+    d.cmds.clear();
+    d.fe.set_audio_route(Some(AudioRoute::Bluetooth), &mut d.cmds);
+    assert!(d.fe.route_prompt());
+    assert!(d.cmds.contains(&Command::SaveProfile));
+    assert_eq!(d.fe.profile.route_offsets(AudioRoute::BuiltIn), Some((20, 5)));
+    assert_eq!(d.fe.profile.settings.get(Key::InputOffset), 20);
+    d.frame(MenuInput::default());
+    assert!(d.fe.layout().labels.iter().any(|l| l.text == "NEW AUDIO"));
+    d.click(Act::Play);
+    assert!(d.fe.layout().labels.iter().any(|l| l.text == "NEW AUDIO"));
+    d.click(Act::Back);
+    // Unknown routes change nothing.
+    d.fe.set_audio_route(None, &mut d.cmds);
+    assert_eq!(d.fe.profile.route, Some(AudioRoute::Bluetooth));
+    // Calibrating stores the new route's offsets and clears the prompt.
+    d.click(Act::Calibrate);
+    d.click(Act::CalStart);
+    run_step(&mut d, 120, 3);
+    d.click(Act::CalAccept);
+    d.click(Act::CalSkip);
+    d.click(Act::CalSkip);
+    assert!(!d.fe.route_prompt());
+    assert_eq!(d.fe.profile.route_offsets(AudioRoute::Bluetooth), Some((120, 5)));
+    // Back on the speakers: their own offsets return, and the Bluetooth ones survive a save.
+    d.cmds.clear();
+    d.fe.set_audio_route(Some(AudioRoute::BuiltIn), &mut d.cmds);
+    assert_eq!((d.fe.profile.settings.get(Key::InputOffset), d.fe.profile.settings.get(Key::VisualOffset)), (20, 5));
+    assert!(d.cmds.contains(&Command::SettingChanged(Key::InputOffset)));
+    let p = Profile::parse(&d.fe.profile.to_text()).unwrap();
+    assert_eq!(p.route, Some(AudioRoute::BuiltIn));
+    assert_eq!(p.route_offsets(AudioRoute::Bluetooth), Some((120, 5)));
+    d.fe.set_audio_route(Some(AudioRoute::Bluetooth), &mut d.cmds);
+    assert_eq!(d.fe.profile.settings.get(Key::InputOffset), 120);
+    assert!(!d.fe.route_prompt());
+    // B/Y out of the check (step 3) keeps steps 1-2 for the new output, as SKIP does.
+    d.click(Act::CalDone);
+    d.fe.set_audio_route(Some(AudioRoute::Usb), &mut d.cmds);
+    assert!(d.fe.route_prompt());
+    d.click(Act::Calibrate);
+    d.click(Act::CalStart);
+    run_step(&mut d, 60, 3);
+    d.click(Act::CalAccept);
+    d.click(Act::CalSkip);
+    d.frame(MenuInput { back: true, ..Default::default() });
+    assert_eq!(d.fe.screen(), Screen::Title);
+    assert!(!d.fe.route_prompt(), "NEW AUDIO clears");
+    assert_eq!(d.fe.profile.route_offsets(AudioRoute::Usb).map(|o| o.0), Some(60));
+}
+
+#[test]
+fn a_new_output_moves_the_picture_with_the_sound_when_the_flash_step_is_skipped() {
+    for calibrated in [true, false] {
+        let mut d = Driver::new();
+        d.fe.set_calibration_enabled(true, 48_000);
+        d.fe.profile.calibrated = calibrated;
+        d.fe.profile.settings.set(Key::InputOffset, 20);
+        d.fe.profile.settings.set(Key::VisualOffset, 5);
+        d.fe.set_audio_route(Some(AudioRoute::BuiltIn), &mut d.cmds);
+        d.fe.set_audio_route(Some(AudioRoute::Bluetooth), &mut d.cmds);
+        // Sound 180 ms later than on the speakers.
+        d.click(Act::Calibrate);
+        d.click(Act::CalStart);
+        run_step(&mut d, 200, 2);
+        let texts: Vec<&str> = d.fe.layout().labels.iter().map(|l| l.text.as_str()).collect();
+        assert!(["+140", "+200", "+260"].iter().all(|t| texts.contains(t)), "{texts:?}");
+        assert_no_collisions(d.fe.layout(), "late output review");
+        d.click(Act::CalAccept);
+        d.click(Act::CalSkip);
+        d.click(Act::CalSkip);
+        let want = if calibrated { (200, -175) } else { (200, 5) };
+        assert_eq!(d.fe.profile.route_offsets(AudioRoute::Bluetooth), Some(want));
+        // Calibrating the same output again is not a new delay.
+        d.click(Act::CalDone);
+        d.click(Act::Calibrate);
+        d.click(Act::CalStart);
+        run_step(&mut d, 210, 2);
+        d.click(Act::CalAccept);
+        assert_eq!(d.fe.profile.settings.get(Key::VisualOffset), want.1);
+    }
+}
+
+#[test]
+fn uncalibrated_route_keeps_its_prompt_when_left_and_relaunched() {
+    let mut d = Driver::new();
+    d.fe.set_calibration_enabled(true, 48_000);
+    d.fe.profile.settings.set(Key::InputOffset, 20);
+    d.fe.profile.settings.set(Key::VisualOffset, 5);
+    d.fe.set_audio_route(Some(AudioRoute::BuiltIn), &mut d.cmds);
+    d.fe.set_audio_route(Some(AudioRoute::Bluetooth), &mut d.cmds);
+    assert!(d.fe.route_prompt());
+    // Away and back without calibrating: the speaker's offsets were only a guess.
+    d.fe.set_audio_route(Some(AudioRoute::BuiltIn), &mut d.cmds);
+    assert_eq!(d.fe.profile.route_offsets(AudioRoute::Bluetooth), None);
+    d.fe.set_audio_route(Some(AudioRoute::Bluetooth), &mut d.cmds);
+    assert!(d.fe.route_prompt(), "NEW AUDIO again");
+    // Relaunch on the uncalibrated output: the prompt survives.
+    let p = Profile::parse(&d.fe.profile.to_text()).unwrap();
+    let mut fe = FrontEnd::new(p, songs());
+    fe.set_calibration_enabled(true, 48_000);
+    assert!(fe.route_prompt());
+    // A hand-set offset on the new output is kept when leaving it.
+    fe.profile.settings.set(Key::InputOffset, 90);
+    let mut cmds = Vec::new();
+    fe.set_audio_route(Some(AudioRoute::BuiltIn), &mut cmds);
+    assert_eq!(fe.profile.route_offsets(AudioRoute::Bluetooth), Some((90, 5)));
+    assert_eq!(fe.profile.settings.get(Key::InputOffset), 20);
+    // A fresh profile on its first output never prompts at launch.
+    let mut fresh = Profile::default();
+    fresh.route = Some(AudioRoute::BuiltIn);
+    let mut fe = FrontEnd::new(fresh, songs());
+    fe.set_calibration_enabled(true, 48_000);
+    assert!(!fe.route_prompt());
+}

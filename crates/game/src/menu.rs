@@ -26,6 +26,8 @@ mod next;
 pub mod players;
 mod records;
 mod rewards;
+mod routes;
+pub use routes::route_label;
 pub use rewards::RewardPreview;
 pub mod tour;
 pub use tour::TourRun;
@@ -384,8 +386,6 @@ pub struct FrontEnd {
     replay_return: Screen,
     /// Screen calibration returns to (song select when started from pause).
     cal_return: Screen,
-    /// The audio output changed to one with no stored offsets.
-    route_prompt: bool,
     /// Offsets an uncalibrated route inherited on entry (a guess). Leaving
     /// it with these unchanged must not record them as its own.
     route_guess: Option<(i32, i32)>,
@@ -394,17 +394,6 @@ pub struct FrontEnd {
     hand_lost: Option<Hand>,
     rate: u32,
     t: f64,
-}
-
-/// Short name of an audio output for menus.
-pub fn route_label(r: AudioRoute) -> &'static str {
-    match r {
-        AudioRoute::BuiltIn => "SPEAKER",
-        AudioRoute::Wired => "WIRED",
-        AudioRoute::Bluetooth => "BT",
-        AudioRoute::Usb => "USB",
-        AudioRoute::Other => "AUDIO",
-    }
 }
 
 /// Calibration intro demo: square centre and its frame (x, y, w, h).
@@ -700,10 +689,7 @@ impl FrontEnd {
         // Start on the first non-tutorial song the player can play.
         let song = songs.iter().position(|s| !s.tutorial && progress::song_unlocked(&profile, s)).unwrap_or(0);
         let n_songs = songs.len();
-        // An output switched to but never calibrated keeps its NEW AUDIO
-        // prompt across a relaunch (only when some other route is known).
-        let route_prompt = profile.route.is_some_and(|r| profile.route_offsets(r).is_none()) && !profile.route_offsets.is_empty();
-        let route_guess = route_prompt.then(|| (profile.settings.get(Key::InputOffset), profile.settings.get(Key::VisualOffset)));
+        let route_guess = routes::initial_guess(&profile);
         FrontEnd {
             profile,
             songs,
@@ -759,7 +745,6 @@ impl FrontEnd {
             chart_stats: vec![None; n_songs],
             replay_return: Screen::Results,
             cal_return: Screen::Title,
-            route_prompt,
             route_guess,
             audio_fault: AudioFault::None,
             hand_lost: None,
@@ -898,47 +883,6 @@ impl FrontEnd {
         }
     }
 
-    /// Host: the audio output in use (after every stream open). Offsets are
-    /// kept per route: leaving a route stores its live offsets, entering a
-    /// known route restores its own, and entering an unknown one keeps the
-    /// current values and flags CALIBRATE. The first route ever reported
-    /// adopts the existing offsets. `None` (unknown) changes nothing.
-    pub fn set_audio_route(&mut self, route: Option<AudioRoute>, cmds: &mut Vec<Command>) {
-        let Some(new) = route else { return };
-        self.host_route = route;
-        if self.profile.route == Some(new) {
-            return;
-        }
-        let first = self.profile.route.is_none();
-        // A review (including CHECK) measures the old output. Leave as on
-        // Back before restoring offsets, keeping only already accepted edits.
-        if !first && self.screen == Screen::Calibrate && self.cal.as_ref().is_some_and(|c| !matches!(c.step, Step::Done)) {
-            self.leave_calibration(cmds);
-            self.settings_dirty = false; // saved below with the new route
-        }
-        let live = (self.profile.settings.get(Key::InputOffset), self.profile.settings.get(Key::VisualOffset));
-        if !(self.route_prompt && self.route_guess == Some(live)) {
-            self.profile.store_route_offsets();
-        }
-        self.profile.route = Some(new);
-        self.route_guess = None;
-        match self.profile.route_offsets(new) {
-            Some((i, v)) => {
-                self.route_prompt = false;
-                self.profile.settings.set(Key::InputOffset, i);
-                self.profile.settings.set(Key::VisualOffset, v);
-                cmds.push(Command::SettingChanged(Key::InputOffset));
-                cmds.push(Command::SettingChanged(Key::VisualOffset));
-            }
-            None => {
-                self.route_prompt = !first;
-                self.route_guess = self.route_prompt.then_some(live);
-            }
-        }
-        cmds.push(Command::SaveProfile);
-        self.dirty = true;
-    }
-
     /// Host: the audio clock's state (see `AudioFault`). `Retrying` is set
     /// by the front end only; the host reports `None`, `Lost` or `Off`.
     pub fn set_audio_fault(&mut self, f: AudioFault) {
@@ -963,11 +907,6 @@ impl FrontEnd {
 
     pub fn audio_fault(&self) -> AudioFault {
         self.audio_fault
-    }
-
-    /// The current audio output has no calibrated offsets yet.
-    pub fn route_prompt(&self) -> bool {
-        self.route_prompt && self.calibration_enabled
     }
 
     /// True while the host runs calibration step 3 (draw gameplay, judge
@@ -1453,15 +1392,6 @@ impl FrontEnd {
         self.cal = None;
     }
 
-    /// The offsets now belong to the current audio route.
-    fn calibration_done(&mut self) {
-        self.profile.store_route_offsets();
-        self.route_prompt = false;
-        self.route_guess = None;
-        self.settings_dirty = true;
-        self.dirty = true;
-    }
-
     fn start(&mut self, song: usize, d: Difficulty, no_fail: bool, speed_pct: u32, section: Option<u8>, cmds: &mut Vec<Command>) {
         // The tutorial always runs at full tempo (its lessons are timed).
         let tut = self.songs[song].tutorial;
@@ -1736,7 +1666,7 @@ impl FrontEnd {
                         let input = self.profile.settings.set(Key::InputOffset, median.round() as i32);
                         // A new output changes only how late the sound is: until
                         // the flash step measures it, the picture moves as much.
-                        if self.route_prompt && self.profile.calibrated {
+                        if self.route_guess.is_some() && self.profile.calibrated {
                             let v = self.profile.settings.get(Key::VisualOffset) + was - input;
                             self.profile.settings.set(Key::VisualOffset, v);
                             cmds.push(Command::SettingChanged(Key::VisualOffset));
@@ -1878,7 +1808,7 @@ impl FrontEnd {
         if self.calibration_enabled {
             l.chip(Act::Tutorial, left, Icon::Target, tut, has_tut, offer(self.profile.calibrated));
             // Uncalibrated players (or a new audio output) see the entry highlighted.
-            let look = if self.profile.calibrated && !self.route_prompt { ButtonLook::Normal } else { ButtonLook::Selected };
+            let look = self.calibration_look();
             l.chip(Act::Calibrate, right, Icon::Pulse, "CALIBRATE", true, look);
             let mut settings = row(TITLE_ROWS_Y[3]);
             if !self.slots.is_empty() {
@@ -1905,7 +1835,7 @@ impl FrontEnd {
             // Silent display clock: say so and offer to reopen the output.
             let ready = self.audio_fault == AudioFault::Off;
             l.chip(Act::RetryAudio, Rect::new(0.0, TITLE_FOOT_Y - 0.03, 0.42, 0.07), Icon::Speaker, "NO AUDIO", ready, ButtonLook::Selected);
-        } else if self.calibration_enabled && self.route_prompt {
+        } else if self.route_prompt() {
             // Why CALIBRATE is lit.
             l.label("NEW AUDIO", 0.0, TITLE_FOOT_Y - 0.007, ui::SMALL_PX, Align::Centre, ui::WARN);
         }
@@ -2087,10 +2017,10 @@ impl FrontEnd {
         // row names the output whose offsets it sets; it returns here.
         if self.calibration_enabled && groups.get(self.settings_page).copied().unwrap_or(SettingsGroup::Audio) == SettingsGroup::Audio {
             let y = top - pitch * rows as f32;
-            let (text, col) = if self.route_prompt { ("NEW AUDIO", ui::WARN) } else { (self.profile.route.map_or("AUDIO", route_label), ui::TEXT) };
+            let (text, col) = if self.route_guess.is_some() { ("NEW AUDIO", ui::WARN) } else { (self.profile.route.map_or("AUDIO", route_label), ui::TEXT) };
             l.icon(Icon::Output, -0.70, y + 0.5 * icon::SIZE as f32 * ROW_ICON_PX, ROW_ICON_PX, ui::ACCENT);
             l.label(text, -0.60, y + 0.023, ui::SMALL_PX, Align::Left, col);
-            let look = if self.profile.calibrated && !self.route_prompt { ButtonLook::Normal } else { ButtonLook::Selected };
+            let look = self.calibration_look();
             l.icon_button(Act::Calibrate, Rect::new(0.32, y, 0.60, 0.075), Icon::Pulse, "CALIBRATE", true, look);
         }
         l.icon_button(Act::Back, Rect::new(0.0, -0.53, 0.6, 0.08), Icon::Back, "BACK", true, ButtonLook::Primary);
@@ -2354,7 +2284,7 @@ impl FrontEnd {
         let s = &self.profile.settings;
         // Which output these offsets belong to (top right).
         if let Some(route) = self.profile.route {
-            l.label(route_label(route), 0.66, -0.41, ui::SMALL_PX, Align::Right, if self.route_prompt { ui::WARN } else { ui::DIM });
+            l.label(route_label(route), 0.66, -0.41, ui::SMALL_PX, Align::Right, if self.route_guess.is_some() { ui::WARN } else { ui::DIM });
         }
         // Intros show the step as a demonstration (see `build`): a square
         // lit on the beat, then a trigger blink. Words: one label each.
@@ -2558,6 +2488,8 @@ impl FrontEnd {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    mod routes;
 
     #[test]
     fn results_news_packs_rows_and_counts_the_overflow() {
@@ -3189,131 +3121,6 @@ mod tests {
             };
             assert_eq!(p.route_offsets(Bluetooth), expected);
         }
-    }
-
-    #[test]
-    fn offsets_follow_the_audio_route() {
-        let mut d = Driver::new();
-        d.fe.set_calibration_enabled(true, 48_000);
-        d.fe.profile.settings.set(Key::InputOffset, 20);
-        d.fe.profile.settings.set(Key::VisualOffset, 5);
-        // The first route ever reported adopts the existing offsets, no prompt.
-        d.fe.set_audio_route(Some(AudioRoute::BuiltIn), &mut d.cmds);
-        assert_eq!(d.fe.profile.route, Some(AudioRoute::BuiltIn));
-        assert!(!d.fe.route_prompt());
-        // Unknown output: offsets kept as a guess, CALIBRATE flagged on title and song select.
-        d.cmds.clear();
-        d.fe.set_audio_route(Some(AudioRoute::Bluetooth), &mut d.cmds);
-        assert!(d.fe.route_prompt());
-        assert!(d.cmds.contains(&Command::SaveProfile));
-        assert_eq!(d.fe.profile.route_offsets(AudioRoute::BuiltIn), Some((20, 5)));
-        assert_eq!(d.fe.profile.settings.get(Key::InputOffset), 20);
-        d.frame(MenuInput::default());
-        assert!(d.fe.layout().labels.iter().any(|l| l.text == "NEW AUDIO"));
-        d.click(Act::Play);
-        assert!(d.fe.layout().labels.iter().any(|l| l.text == "NEW AUDIO"));
-        d.click(Act::Back);
-        // Unknown routes change nothing.
-        d.fe.set_audio_route(None, &mut d.cmds);
-        assert_eq!(d.fe.profile.route, Some(AudioRoute::Bluetooth));
-        // Calibrating stores the new route's offsets and clears the prompt.
-        d.click(Act::Calibrate);
-        d.click(Act::CalStart);
-        run_step(&mut d, 120, 3);
-        d.click(Act::CalAccept);
-        d.click(Act::CalSkip);
-        d.click(Act::CalSkip);
-        assert!(!d.fe.route_prompt());
-        assert_eq!(d.fe.profile.route_offsets(AudioRoute::Bluetooth), Some((120, 5)));
-        // Back on the speakers: their own offsets return, and the Bluetooth ones survive a save.
-        d.cmds.clear();
-        d.fe.set_audio_route(Some(AudioRoute::BuiltIn), &mut d.cmds);
-        assert_eq!((d.fe.profile.settings.get(Key::InputOffset), d.fe.profile.settings.get(Key::VisualOffset)), (20, 5));
-        assert!(d.cmds.contains(&Command::SettingChanged(Key::InputOffset)));
-        let p = Profile::parse(&d.fe.profile.to_text()).unwrap();
-        assert_eq!(p.route, Some(AudioRoute::BuiltIn));
-        assert_eq!(p.route_offsets(AudioRoute::Bluetooth), Some((120, 5)));
-        d.fe.set_audio_route(Some(AudioRoute::Bluetooth), &mut d.cmds);
-        assert_eq!(d.fe.profile.settings.get(Key::InputOffset), 120);
-        assert!(!d.fe.route_prompt());
-        // B/Y out of the check (step 3) keeps steps 1-2 for the new output, as SKIP does.
-        d.click(Act::CalDone);
-        d.fe.set_audio_route(Some(AudioRoute::Usb), &mut d.cmds);
-        assert!(d.fe.route_prompt());
-        d.click(Act::Calibrate);
-        d.click(Act::CalStart);
-        run_step(&mut d, 60, 3);
-        d.click(Act::CalAccept);
-        d.click(Act::CalSkip);
-        d.frame(MenuInput { back: true, ..Default::default() });
-        assert_eq!(d.fe.screen(), Screen::Title);
-        assert!(!d.fe.route_prompt(), "NEW AUDIO clears");
-        assert_eq!(d.fe.profile.route_offsets(AudioRoute::Usb).map(|o| o.0), Some(60));
-    }
-
-    #[test]
-    fn a_new_output_moves_the_picture_with_the_sound_when_the_flash_step_is_skipped() {
-        for calibrated in [true, false] {
-            let mut d = Driver::new();
-            d.fe.set_calibration_enabled(true, 48_000);
-            d.fe.profile.calibrated = calibrated;
-            d.fe.profile.settings.set(Key::InputOffset, 20);
-            d.fe.profile.settings.set(Key::VisualOffset, 5);
-            d.fe.set_audio_route(Some(AudioRoute::BuiltIn), &mut d.cmds);
-            d.fe.set_audio_route(Some(AudioRoute::Bluetooth), &mut d.cmds);
-            // Sound 180 ms later than on the speakers.
-            d.click(Act::Calibrate);
-            d.click(Act::CalStart);
-            run_step(&mut d, 200, 2);
-            let texts: Vec<&str> = d.fe.layout().labels.iter().map(|l| l.text.as_str()).collect();
-            assert!(["+140", "+200", "+260"].iter().all(|t| texts.contains(t)), "{texts:?}");
-            assert_no_collisions(d.fe.layout(), "late output review");
-            d.click(Act::CalAccept);
-            d.click(Act::CalSkip);
-            d.click(Act::CalSkip);
-            let want = if calibrated { (200, -175) } else { (200, 5) };
-            assert_eq!(d.fe.profile.route_offsets(AudioRoute::Bluetooth), Some(want));
-            // Calibrating the same output again is not a new delay.
-            d.click(Act::CalDone);
-            d.click(Act::Calibrate);
-            d.click(Act::CalStart);
-            run_step(&mut d, 210, 2);
-            d.click(Act::CalAccept);
-            assert_eq!(d.fe.profile.settings.get(Key::VisualOffset), want.1);
-        }
-    }
-
-    #[test]
-    fn uncalibrated_route_keeps_its_prompt_when_left_and_relaunched() {
-        let mut d = Driver::new();
-        d.fe.set_calibration_enabled(true, 48_000);
-        d.fe.profile.settings.set(Key::InputOffset, 20);
-        d.fe.profile.settings.set(Key::VisualOffset, 5);
-        d.fe.set_audio_route(Some(AudioRoute::BuiltIn), &mut d.cmds);
-        d.fe.set_audio_route(Some(AudioRoute::Bluetooth), &mut d.cmds);
-        assert!(d.fe.route_prompt());
-        // Away and back without calibrating: the speaker's offsets were only a guess.
-        d.fe.set_audio_route(Some(AudioRoute::BuiltIn), &mut d.cmds);
-        assert_eq!(d.fe.profile.route_offsets(AudioRoute::Bluetooth), None);
-        d.fe.set_audio_route(Some(AudioRoute::Bluetooth), &mut d.cmds);
-        assert!(d.fe.route_prompt(), "NEW AUDIO again");
-        // Relaunch on the uncalibrated output: the prompt survives.
-        let p = Profile::parse(&d.fe.profile.to_text()).unwrap();
-        let mut fe = FrontEnd::new(p, songs());
-        fe.set_calibration_enabled(true, 48_000);
-        assert!(fe.route_prompt());
-        // A hand-set offset on the new output is kept when leaving it.
-        fe.profile.settings.set(Key::InputOffset, 90);
-        let mut cmds = Vec::new();
-        fe.set_audio_route(Some(AudioRoute::BuiltIn), &mut cmds);
-        assert_eq!(fe.profile.route_offsets(AudioRoute::Bluetooth), Some((90, 5)));
-        assert_eq!(fe.profile.settings.get(Key::InputOffset), 20);
-        // A fresh profile on its first output never prompts at launch.
-        let mut fresh = Profile::default();
-        fresh.route = Some(AudioRoute::BuiltIn);
-        let mut fe = FrontEnd::new(fresh, songs());
-        fe.set_calibration_enabled(true, 48_000);
-        assert!(!fe.route_prompt());
     }
 
     #[test]
