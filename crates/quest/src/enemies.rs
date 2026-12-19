@@ -23,6 +23,7 @@ mod parallax;
 mod salt;
 mod tin;
 mod undertow;
+mod wind;
 
 /// What a voxel is made of. Carried to `scene.vert` as the length of its
 /// normal; 1 is every other mesh's plain colour.
@@ -106,9 +107,13 @@ pub enum Species {
     Ptarmigan,
     ArcticFox,
     Radio,
+    Gull,
+    Kite,
+    Puffin,
+    Windmill,
 }
 
-pub const SPECIES: usize = 57;
+pub const SPECIES: usize = 61;
 pub const ALL: [Species; SPECIES] = {
     use Species::*;
     [
@@ -124,6 +129,7 @@ pub const ALL: [Species; SPECIES] = {
         Semaphore, Boiler, Flywheel, Locomotive,
         LunaMoth, HawkMoth, PlumeMoth, AtlasMoth,
         SnowHare, Ptarmigan, ArcticFox, Radio,
+        Gull, Kite, Puffin, Windmill,
     ]
 };
 
@@ -186,6 +192,10 @@ const BODIES: [&[&str]; SPECIES] = [
     salt::PTARMIGAN,
     salt::FOX,
     salt::RADIO,
+    wind::GULL,
+    wind::KITE,
+    wind::PUFFIN,
+    wind::WINDMILL,
 ];
 
 /// A moving part: a flat picture whose left column is the joint. A `whole`
@@ -231,7 +241,10 @@ const ATLAS_WING: usize = 32;
 const EAR: usize = 33;
 const GROUSE_WING: usize = 34;
 const AERIAL: usize = 35;
-const PARTS: [Part; 36] = [
+const GULL_WING: usize = 36;
+const PUFFIN_WING: usize = 37;
+pub(crate) const SAIL_CROSS: usize = 38;
+const PARTS: [Part; 39] = [
     Part { rows: &[".tt.", "tttt", "tbtt", "tttt", "ttt.", ".tt.", ".t.."], whole: false },
     Part { rows: &["..b.b", "..bbb", "bbbb.", "...b."], whole: false },
     Part { rows: &["..t", "ttt", "tst", "ttt", "..t"], whole: false },
@@ -268,6 +281,9 @@ const PARTS: [Part; 36] = [
     Part { rows: salt::EAR, whole: false },
     Part { rows: salt::WING, whole: false },
     Part { rows: salt::AERIAL, whole: false },
+    Part { rows: wind::GULL_WING, whole: false },
+    Part { rows: wind::PUFFIN_WING, whole: false },
+    Part { rows: wind::SAILS, whole: true },
 ];
 
 pub const ENEMY_MESHES: usize = SPECIES + PARTS.len();
@@ -315,6 +331,8 @@ enum Move {
     /// The ears and aerial follow Salt Radio's 3+3+2.
     Listen,
     Tune,
+    /// Pushed round on each beat, turns a beat, and coasting between.
+    Gust(f64),
 }
 
 struct Limb {
@@ -376,6 +394,12 @@ fn limb(s: Species) -> Option<Limb> {
         Species::Ptarmigan => pair(GROUSE_WING, 1.3, 0.0, -0.8, Move::Glide(1.0)),
         Species::ArcticFox => None,
         Species::Radio => one(AERIAL, 0.9, -0.8, Move::Tune),
+        Species::Gull => pair(GULL_WING, 2.2, 0.0, -1.0, Move::Flap(0.4, 0.5)),
+        Species::Kite => None,
+        Species::Puffin => pair(PUFFIN_WING, 2.4, -1.5, -1.0, Move::Flap(0.5, 2.0)),
+        // The hub sits behind the eyes, low enough that the top sail stays
+        // inside the target's reach.
+        Species::Windmill => one(SAIL_CROSS, 1.0, -1.25, Move::Gust(0.125)),
     }
 }
 
@@ -393,7 +417,7 @@ const BIOMES: [[Species; 4]; 13] = {
         [Semaphore, Boiler, Flywheel, Locomotive],
         [LunaMoth, HawkMoth, PlumeMoth, AtlasMoth],
         [SnowHare, Ptarmigan, ArcticFox, Radio],
-        [Owl, Sprout, Fish, Hopper],
+        [Gull, Kite, Puffin, Windmill],
         [Cat, Pigeon, Signal, Tram],
         [Windup, Pony, Drum, Carousel],
     ]
@@ -579,6 +603,7 @@ pub(crate) fn draw_timed(scene: &mut Scene, s: Species, st: &Stance, to_hit: Opt
             Move::Jet => hinge(undertow::jet(st.beat)),
             Move::Flutter(amp) => parade::wing(st.beat, amp, side),
             Move::Listen => hinge(1.10 - 0.32 * side * salt::sway(st.beat)),
+            Move::Gust(rate) => about_z(wind::gust(st.beat, rate)),
             Move::Tune => about_z(PI * 0.5 - 0.68 * salt::sway(st.beat)),
             Move::SignalClear => about_z(parallax::signal(st.beat, to_hit)),
             Move::Couple => {
