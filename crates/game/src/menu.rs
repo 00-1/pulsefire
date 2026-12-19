@@ -2031,7 +2031,7 @@ impl FrontEnd {
 
     fn pause_layout(&self) -> Layout<Act> {
         let mut l = Layout::new(1.2, 0.8);
-        l.label("PAUSED", 0.0, 0.34, ui::HEAD_PX * 1.4, Align::Centre, ui::ACCENT);
+        l.label("PAUSED", 0.0, 0.375, ui::HEAD_PX * 1.4, Align::Centre, ui::ACCENT);
         if let Some((s, d, nf)) = self.current {
             let mut sp = if self.current_speed != 100 { format!(" {}", speed_label(self.current_speed)) } else { String::new() };
             if let Some(x) = self.current_section.and_then(|i| self.sections(s).get(usize::from(i)).cloned()) {
@@ -2045,7 +2045,14 @@ impl FrontEnd {
                 sp.clear();
             }
             let t = format!("{}{}{} - {}{}{sp}", self.endless_tag(), self.tour_tag(s), self.songs[s].title.to_uppercase(), diff_label(d), if nf { " NF" } else { "" });
-            l.label(t, 0.0, 0.19, ui::SMALL_PX, Align::Centre, ui::DIM);
+            // Keep long practice settings readable at the normal text size.
+            let wide = crate::font::text_width(&t) as f32 * ui::SMALL_PX > l.w - 0.04;
+            if let Some((song, settings)) = t.rsplit_once(" - ").filter(|_| wide) {
+                l.label(song, 0.0, 0.235, ui::SMALL_PX, Align::Centre, ui::DIM);
+                l.label(settings, 0.0, 0.175, ui::SMALL_PX, Align::Centre, ui::DIM);
+            } else {
+                l.label(t, 0.0, 0.19, ui::SMALL_PX, Align::Centre, ui::DIM);
+            }
         }
         // With a new-audio prompt or an audio fault the menu column moves
         // left of centre.
@@ -3692,6 +3699,21 @@ mod tests {
         d.frame(MenuInput::default());
         assert_eq!(best(&d).unwrap().0, "100.00% FC");
         assert_no_collisions(d.fe.layout(), "song select + practice best");
+    }
+
+    #[test]
+    fn pause_fits_every_section_with_tempo_modifier_and_no_fail() {
+        let mut fe = FrontEnd::new(Profile::default(), crate::catalogue::songs());
+        for song in 0..fe.songs.len() {
+            for (i, section) in fe.sections(song).iter().enumerate() {
+                fe.start(song, Difficulty::Expert, true, 75, Some(i as u8), &mut Vec::new());
+                fe.current_modifier = Modifier::OneHand;
+                let layout = fe.pause_layout();
+                assert_no_collisions(&layout, fe.songs[song].title);
+                let suffix = format!("EXPERT NF 1 HAND X0.75 {}", section.label);
+                assert!(layout.labels.iter().any(|t| t.text.ends_with(&suffix)));
+            }
+        }
     }
 
     #[test]
