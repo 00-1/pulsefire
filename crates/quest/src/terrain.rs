@@ -125,7 +125,7 @@ fn land(theme: usize) -> Land {
         // Glasswork: a steep canyon of blue glass over still water.
         1 => Land { slope: 1.8, step: 2, stream: 5.0, floor: Mat::Rock, side: Mat::Deep, hills: 5.0, ..d },
         // Ember Relay: black rock with a lava river.
-        2 => Land { rough: 2.6, bumps: 0.03, slope: 1.3, stream: 3.0, floor: Mat::Deep, side: Mat::Rock, ..d },
+        2 => Land { rough: 2.6, bumps: 0.03, slope: 1.3, stream: 4.5, floor: Mat::Rock, side: Mat::Rock, ..d },
         // Static Bloom: a meadow.
         3 => Land { bumps: 0.02, slope: 0.8, hills: 5.0, side: Mat::Turf, ..d },
         // Lantern Drift: paddies stepping up from a pond.

@@ -56,7 +56,7 @@ void main() {
     // Deep places are darker.
     float depth = mix(0.62, 1.0, smoothstep(-9.0, 2.0, world.y));
     v_body = cover < 6 ? ramp[min(cover, 5)] * (face * depth * i_base.a) : base * 0.16 * i_base.a;
-    v_lit = cover == 6 ? soft * ((0.50 + 0.80 * i_pos.w) * min(i_base.a, 1.2)) : cover == 7 ? soft * (0.42 * i_base.a) : vec3(0.0);
+    v_lit = cover == 6 ? soft * ((0.50 + 0.80 * i_pos.w) * min(i_base.a, 1.2)) : cover == 7 ? soft * (0.52 * i_base.a) : vec3(0.0);
     v_sky = vec4(i_base.rgb * (0.15 * i_misc.y), float(cover));
     v_beat = vec4(n.y > 0.5 && cover < 6 ? mix(base, soft, 0.5) * (i_misc.z * i_base.a * (0.10 + 0.30 * i_sun.a)) : vec3(0.0), i_misc.x);
     gl_Position = pc.view_proj[gl_ViewIndex] * vec4(world, 1.0);
