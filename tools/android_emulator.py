@@ -355,6 +355,9 @@ def main(apk, out):
         resume(log, headset, "cameras covered")
 
         log.mark()
+        # Only a hand that fired in the last 15 s pauses the run. The shots
+        # above are nearly that old by now.
+        shoot(headset, 1)
         headset.say("right off")
         log.wait(r"run pause", "controller lost: run paused")
         headset.say("right on")
