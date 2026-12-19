@@ -21,11 +21,39 @@ jobs:
       - name: Unit tests (pure modules, Linux)
         run: cargo test --manifest-path crates/quest/Cargo.toml
 
+  build-bot-gate:
+    # Compile once for all three runners. Cargo also builds the desktop
+    # binary here, so select the test executable from Cargo's own output.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: crates/quest, shared-key: bot-gate }
+      - name: Build release bot tests
+        shell: bash
+        run: |
+          cargo test --release --features desktop --manifest-path crates/quest/Cargo.toml \
+            --test bot_gate --no-run --message-format=json-render-diagnostics |
+            jq -er 'select(.reason == "compiler-artifact" and .target.name == "bot_gate"
+                           and .target.kind == ["test"] and .executable != null)
+                    | .executable' > test-path
+          cp "$(cat test-path)" bot_gate
+      - uses: actions/upload-artifact@v7
+        with:
+          name: bot-gate-linux
+          path: bot_gate
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
   bot-gate:
     # A perfect two-handed bot plays every song and difficulty through the
     # real App; any lost point fails (judge/charter/hold/twin regressions).
     # Three runners side by side. `rest` takes every test the others do not
     # name, so a new test always runs somewhere.
+    needs: build-bot-gate
     name: bot-gate (${{ matrix.part }})
     timeout-minutes: 20
     strategy:
@@ -38,11 +66,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with: { workspaces: crates/quest, shared-key: bot-gate }
+      - uses: actions/download-artifact@v8
+        with:
+          name: bot-gate-linux
+          path: ${{ runner.temp }}
       - name: Perfect-bot gate (every chart, real App, release)
-        run: cargo test --release --features desktop --manifest-path crates/quest/Cargo.toml --test bot_gate -- --nocapture ${{ matrix.tests }}
+        working-directory: crates/quest
+        run: |
+          chmod +x "$RUNNER_TEMP/bot_gate"
+          "$RUNNER_TEMP/bot_gate" --nocapture ${{ matrix.tests }}
 
   app-soak:
     timeout-minutes: 45
