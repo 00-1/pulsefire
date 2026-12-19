@@ -22,7 +22,8 @@ fn a_chart_with_something_new_teaches_it_once_and_then_starts() {
     let mut rig = rig();
     rig.press(Act::Start);
     let song = rig.app.fe.selected_song();
-    let new = needs(rig.app.bank.get(song).unwrap().chart(Difficulty::Normal));
+    // OVERDRIVE waits for a song with nothing else new.
+    let new = needs(rig.app.bank.get(song).unwrap().chart(Difficulty::Normal)) & !later_bits([Stage::Overdrive]);
     assert_eq!(new, later_bits([Stage::Colours]), "the first Normal song has one thing to teach");
     let mut seen = Vec::new();
     for _ in 0..90 * 120 {
