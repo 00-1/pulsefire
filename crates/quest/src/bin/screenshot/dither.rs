@@ -3,6 +3,9 @@ use super::{eyes, math, Camera, Path, Scene, EYE, HEAD};
 use pulsefire::{math::QUAT_ID, mesh::MeshId};
 use std::time::Instant;
 
+#[path = "dither/terrain.rs"]
+mod terrain;
+
 /// Pair two of the heaviest regular captures with their undithered versions.
 /// Time warm draws through queue completion, alternating AB and BA to share
 /// drift. Wall time on a software GPU is diagnostic. Invocation counts can
@@ -43,6 +46,7 @@ const BAYER: [[usize; 4]; 4] = [
 /// Identical cyan faces at 2 and 24 metres above an amber halo. The faces
 /// occupy the same angular width. Only fog should change their tone.
 pub(super) fn probe(cam: &mut Camera<'_>, out: &Path) {
+    terrain::probe(cam, out);
     let mut scene = Scene::default();
     for (z, slope) in [(2., 0.55), (24., 0.20)] {
         scene.push(MeshId::Tile, [0., HEAD[1] + slope * z, -z], [z, 0.25 * z, 1.], QUAT_ID, [0.1, 0.85, 1., 0.]);

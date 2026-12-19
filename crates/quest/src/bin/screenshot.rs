@@ -98,6 +98,10 @@ impl Camera<'_> {
     /// Draw a frame, optionally to a PNG; returns the vertex and fragment
     /// shader runs if the device counts them.
     fn draw(&mut self, scene: &Scene, path: Option<&Path>, check: impl FnOnce(&[u8])) -> Option<[u64; 2]> {
+        self.draw_from(scene, &eyes(), path, check)
+    }
+
+    fn draw_from(&mut self, scene: &Scene, views: &[math::Mat4; 2], path: Option<&Path>, check: impl FnOnce(&[u8])) -> Option<[u64; 2]> {
         let gpu = self.gpu;
         unsafe {
             let cmd = gpu
@@ -109,7 +113,7 @@ impl Camera<'_> {
                 gpu.device.cmd_reset_query_pool(cmd, q, 0, 1);
                 gpu.device.cmd_begin_query(cmd, q, 0, vk::QueryControlFlags::empty());
             }
-            self.renderer.record(cmd, 0, self.targets, 0, scene, &eyes(), CLEAR);
+            self.renderer.record(cmd, 0, self.targets, 0, scene, views, CLEAR);
             if let Some(q) = gpu.stats {
                 gpu.device.cmd_end_query(cmd, q, 0);
             }
