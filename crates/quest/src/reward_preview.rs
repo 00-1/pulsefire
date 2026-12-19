@@ -50,7 +50,7 @@ pub fn draw(scene: &mut Scene, head: [f32; 3], t: f64, r: &RewardPreview, view: 
             beat: (!view.reduce_motion).then_some(t * 2.0),
             id: 0,
         };
-        game::shell_scene(scene, r.shell as u8, species, &stance);
+        game::shell_scene(scene, r.shell as u8, species, &stance, to_hit);
         if to_hit < game::RING_SECS && !view.reduce_motion {
             let s = game::ring_scale(size, to_hit);
             let face = math::quat_look([p[0] - head[0], p[1] - head[1], p[2] - head[2]]);

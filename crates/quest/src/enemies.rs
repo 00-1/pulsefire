@@ -13,6 +13,7 @@ use crate::mesh::{MeshId, Vertex, BASE_MESHES};
 use std::f32::consts::{PI, TAU};
 
 mod bloom;
+mod circuit;
 mod courier;
 mod forge;
 mod glass_rays;
@@ -81,9 +82,13 @@ pub enum Species {
     Dragonfly,
     Boatman,
     Bullfrog,
+    Coil,
+    Dynamo,
+    Relay,
+    Breaker,
 }
 
-pub const SPECIES: usize = 37;
+pub const SPECIES: usize = 41;
 pub const ALL: [Species; SPECIES] = {
     use Species::*;
     [
@@ -94,6 +99,7 @@ pub const ALL: [Species; SPECIES] = {
         Tulip, Bumblebee, Dandelion, Sunflower,
         Cat, Pigeon, Signal, Tram,
         Tadpole, Dragonfly, Boatman, Bullfrog,
+        Coil, Dynamo, Relay, Breaker,
     ]
 };
 
@@ -136,6 +142,10 @@ const BODIES: [&[&str]; SPECIES] = [
     paddy::DRAGONFLY,
     paddy::BOATMAN,
     paddy::BULLFROG,
+    circuit::COIL,
+    circuit::DYNAMO,
+    circuit::RELAY,
+    circuit::BREAKER,
 ];
 
 /// A moving part: a flat picture whose left column is the joint. A `whole`
@@ -166,7 +176,11 @@ const PINION: usize = 17;
 const PANTOGRAPH: usize = 18;
 const DOUBLE_WING: usize = 19;
 const PADDLE: usize = 20;
-const PARTS: [Part; 21] = [
+const PLUNGER: usize = 21;
+const POLES: usize = 22;
+const ARM: usize = 23;
+const BLADE: usize = 24;
+const PARTS: [Part; 25] = [
     Part { rows: &[".tt.", "tttt", "tbtt", "tttt", "ttt.", ".tt.", ".t.."], whole: false },
     Part { rows: &["..b.b", "..bbb", "bbbb.", "...b."], whole: false },
     Part { rows: &["..t", "ttt", "tst", "ttt", "..t"], whole: false },
@@ -188,6 +202,10 @@ const PARTS: [Part; 21] = [
     Part { rows: courier::PANTOGRAPH, whole: true },
     Part { rows: paddy::WINGS, whole: false },
     Part { rows: paddy::PADDLE, whole: false },
+    Part { rows: circuit::PLUNGER, whole: true },
+    Part { rows: circuit::ROTOR, whole: true },
+    Part { rows: circuit::ARM, whole: false },
+    Part { rows: circuit::BLADE, whole: false },
 ];
 
 pub const ENEMY_MESHES: usize = SPECIES + PARTS.len();
@@ -221,6 +239,9 @@ enum Move {
     Reach(f64),
     /// Paired oars with a narrower recovery stroke.
     Row,
+    /// Straight and hinged contacts close with the timing ring.
+    Plunge,
+    Switch,
 }
 
 struct Limb {
@@ -263,6 +284,10 @@ fn limb(s: Species) -> Option<Limb> {
         Species::Dragonfly => pair(DOUBLE_WING, 1.65, 0.0, -1.25, Move::Flap(0.42, 2.0)),
         Species::Boatman => pair(PADDLE, 2.0, -0.6, -1.25, Move::Row),
         Species::Tadpole | Species::Bullfrog => None,
+        Species::Coil => one(PLUNGER, 3.0, -1.0, Move::Plunge),
+        Species::Dynamo => one(POLES, 0.0, -1.0, Move::Wheel(0.125)),
+        Species::Relay => pair(ARM, 0.5, 2.0, -1.0, Move::Switch),
+        Species::Breaker => pair(BLADE, 1.5, 2.0, -1.0, Move::Switch),
     }
 }
 
@@ -275,7 +300,7 @@ const BIOMES: [[Species; 4]; 13] = {
         [Crucible, Stamper, Bellows, Furnace],
         [Tulip, Bumblebee, Dandelion, Sunflower],
         [Tadpole, Dragonfly, Boatman, Bullfrog],
-        [Drone, Gearbot, Beetle, Crab],
+        [Coil, Dynamo, Relay, Breaker],
         [Jelly, Fish, Crab, Watcher],
         [Drone, Watcher, Gearbot, Beetle],
         [Moth, Hopper, Sprout, Beetle],
@@ -371,12 +396,20 @@ fn turn(x: f64) -> f32 {
 }
 
 pub fn draw(scene: &mut Scene, s: Species, st: &Stance) {
+    draw_timed(scene, s, st, None);
+}
+
+/// A target has the ring's countdown in song seconds. The giant and
+/// the gallery have only the musical beat.
+pub(crate) fn draw_timed(scene: &mut Scene, s: Species, st: &Stance, to_hit: Option<f32>) {
     let phase = f64::from(st.id % 8) / 8.0;
     // Leans from side to side and crouches on the beat. The body stays on the
     // judged point.
     let (lean, squash) = st.beat.map_or((0.0, 0.0), |b| {
         let squash = match s {
             Species::Bullfrog => paddy::breath(b),
+            // Rigid housings keep their stops aligned with the moving parts.
+            Species::Coil | Species::Dynamo | Species::Relay | Species::Breaker => 0.0,
             _ => 0.09 * (-5.0 * b.rem_euclid(1.0) as f32).exp(),
         };
         (0.14 * turn(b / 4.0 + phase).sin(), squash)
@@ -432,6 +465,11 @@ pub fn draw(scene: &mut Scene, s: Species, st: &Stance) {
                 scale[1] *= breadth;
                 hinge(angle)
             }
+            Move::Plunge => {
+                joint[1] += 2.0 * circuit::gap(st.beat, to_hit);
+                math::QUAT_ID
+            }
+            Move::Switch => hinge(0.76 * circuit::gap(st.beat, to_hit)),
         };
         let j = joint.map(|v| v * EDGE * st.size);
         let o = math::quat_rotate(rot, [side * j[0], j[1], j[2]]);

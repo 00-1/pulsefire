@@ -1687,13 +1687,13 @@ impl Play {
                                 let o = math::quat_rotate(st.face, [x * size, 0.0, z * size]);
                                 [p[0] + o[0], p[1] + o[1], p[2] + o[2]]
                             };
-                            enemies::draw(scene, s, &Stance { pos: at(sign * GUARD_BODY, -0.5), ..st });
+                            enemies::draw_timed(scene, s, &Stance { pos: at(sign * GUARD_BODY, -0.5), ..st }, Some(to_hit));
                             let (steel, face) = self.shield_pose(p, size, side, &self.clangs, i, t);
                             enemies::shield(scene, &Stance { face, ..st }, steel);
                             let spot = math::quat_mul(st.face, math::quat_axis_angle([0.0, 0.0, 1.0], std::f32::consts::FRAC_PI_4));
                             scene.push(MeshId::Cube, at(0.0, 0.3), [size * 0.62, size * 0.62, size * 0.3], spot, [c[0], c[1], c[2], (glow_k + 0.25).min(1.0)]);
                         }
-                        _ => shell_scene(scene, self.view.shell, s, &st),
+                        _ => shell_scene(scene, self.view.shell, s, &st, to_hit),
                     }
                     if let Form::Armour { left } = tg.form {
                         enemies::plates(scene, &st, left);
@@ -2085,8 +2085,8 @@ pub fn ambient_scene(scene: &mut Scene, t: f64, beat: Option<(f64, Option<&Pulse
 }
 
 /// An enemy wearing shell style `shell` (`profile::SHELLS`).
-pub fn shell_scene(scene: &mut Scene, shell: u8, species: Species, st: &Stance) {
-    enemies::draw(scene, species, st);
+pub fn shell_scene(scene: &mut Scene, shell: u8, species: Species, st: &Stance, to_hit: f32) {
+    enemies::draw_timed(scene, species, st, Some(to_hit));
     let (p, size, id) = (st.pos, st.size, st.id as f32);
     let t = st.beat.map_or(0.0, |b| (b / 64.0).rem_euclid(1.0) as f32 * 64.0);
     let c = [st.body[0], st.body[1], st.body[2], st.glow * 0.8];
