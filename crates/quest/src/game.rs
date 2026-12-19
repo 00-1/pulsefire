@@ -1577,17 +1577,21 @@ impl Play {
                 self.hit_glow = t;
                 self.hit_window.take();
             }
+            // A mine goes off its own way: the X blows apart along its thorns.
+            if o.judgement == Judgement::MineHit {
+                self.blow_mine(o, variant, t);
+                return;
+            }
             let count = (PARTICLES_PER_HIT as f32 * burst * (1.0 + 0.75 * heat) * if core { 0.75 } else if pip { 0.5 } else { 1.0 }).round() as u32;
             // Both fans get the same number.
             let count = if core { count.next_multiple_of(2) } else { count };
             // The target breaks into its own colour, with the grade's in it.
             let body = match (o.judgement, kind) {
-                (Judgement::MineHit, _) => MINE_RIM,
                 (Judgement::Good, _) | (_, None) => colour,
                 (_, Some(k)) => kind_colour(k, &self.view.hands),
             };
             let radius = self.judge.radius * if pip { 0.8 } else { 1.0 };
-            let made_of = target.filter(|g| g.kind != NoteKind::Mine).map(|g| {
+            let made_of = target.map(|g| {
                 let s = self.species(&g);
                 Made { cells: enemies::cells(s), trim: enemies::trim(self.view.theme, s, kind_colour(g.kind, &self.view.hands), &self.view.hands) }
             });
@@ -1636,6 +1640,26 @@ impl Play {
         let size = self.judge.radius * targets[i].radius_scale;
         let chain = debris::Chain { from, to, size, along: self.away(hit), colour: ANY_COLOUR, seed: variant.wrapping_mul(31) ^ 11 };
         debris::snap(&mut self.particles, MAX_PARTICLES, &chain, t);
+    }
+
+    /// The mine shot in `o` goes off: its thorns, shell and a red flash.
+    fn blow_mine(&mut self, o: &Outcome, variant: u32, t: f64) {
+        let p = a(o.pos);
+        let scale = self.judge.targets().iter().find(|g| Some(g.id) == o.note_id).map_or(1.0, |g| g.radius_scale);
+        let size = self.judge.radius * scale * 0.9;
+        let b = self.view.brightness;
+        let mine = debris::Mine {
+            pos: p,
+            face: self.face_head(p),
+            size,
+            reach: size * MINE_THORN,
+            along: self.away(p),
+            thorn: scale3(MINE_RIM, b),
+            shell: scale3(MINE_SHELL, b),
+            spark: MINE_COLOUR,
+            seed: variant.wrapping_mul(31) ^ 13,
+        };
+        debris::blast(&mut self.particles, MAX_PARTICLES, &mine, t);
     }
 
     /// Unit direction from the head through `p`: debris flies this way.
@@ -3989,6 +4013,48 @@ mod tests {
                     (v([x, y, z]) - mid).len() < 1e-4 && link.scale[2] > 0.0
                 }), "tether spans both lanes at {f}");
             }
+        }
+    }
+
+    #[test]
+    fn a_shot_mine_blows_its_x_apart_in_its_own_colours() {
+        let src = "pulsefire-chart 1\nsong t\nseed 0x1\ndifficulty hard\nppq 480\ntempo 0 120.0\nmine 960 1 - d3\n";
+        let chart = Chart::parse(src).unwrap();
+        for calm in [false, true] {
+            let mut p = Play::new(&chart, RATE, [0.0, 1.6, 0.0]);
+            p.view.reduce_motion = calm;
+            let frame = p.judge.targets()[0].frame;
+            let t = frame as f64 / RATE as f64;
+            let mut scene = Scene::default();
+            p.build_scene(frame, t, 0.0, &[HandPose::default(); 2], &mut scene);
+            // The mine's thorns as drawn: the widest cubes in their colour.
+            let rim = scale3(MINE_RIM, p.view.brightness);
+            let thorns: Vec<Instance> = scene.lists[MeshId::Cube as usize].iter().filter(|i| i.color[..3] == rim[..]).copied().collect();
+            assert_eq!(thorns.len(), 2, "the X");
+            let centre = [thorns[0].pos[0], thorns[0].pos[1], thorns[0].pos[2]];
+            let reach = thorns[0].scale[0] * 0.5;
+            let mut cues = Vec::new();
+            p.shoot(frame, Hand::Left, aim_at(&p, 0, frame), t, &mut cues);
+            p.update(frame + 1, t, &mut cues);
+            assert!(cues.iter().any(|c| matches!(c, Cue::Sfx(s) if s.sfx == Sfx::MineHit)));
+            if calm {
+                assert!(p.particles.is_empty());
+                continue;
+            }
+            assert_eq!(p.particles.len(), debris::MINE_VOXELS);
+            let mut after = Scene::default();
+            p.particles.iter().for_each(|x| x.draw(t, &mut after));
+            let thrown = &after.lists[MeshId::Cube as usize];
+            assert_eq!(thrown.len(), debris::MINE_VOXELS);
+            // Every piece starts inside the X, and none in a hand colour or gold.
+            for c in thrown {
+                let d = (0..3).map(|k| (c.pos[k] - centre[k]).powi(2)).sum::<f32>().sqrt();
+                assert!(d < reach, "{d} from the core, reach {reach}");
+                for hand in p.view.hands {
+                    assert!(c.color[..3] != hand[..]);
+                }
+            }
+            assert!(thrown.iter().filter(|c| c.color[..3] == rim[..]).count() >= 12, "the thorns break up");
         }
     }
 

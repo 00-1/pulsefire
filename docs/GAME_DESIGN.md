@@ -623,7 +623,7 @@ Shot clicks and judgement sounds go straight to the bounded one-shot queue. The 
 | Bullseye, on top of the hit | A quiet glint two octaves over the target's note (one over a high note), up to 100 ms | none | A small white ring in the middle for 80 ms, flaring while a Perfect hangs. Reduced motion leaves it out |
 | Miss (expired) | Soft low down-sweep, −10 dB, no transient | none | Target crumbles into eight grey blocks that sink 0.3 m over 200 ms, red "MISS" (not on burst pips) |
 | Stray | Dull clink, −8 dB | 8 ms / 0.20 | Tracer only |
-| Mine hit | Bitcrushed noise crunch, 150 ms | 80 ms / 1.00 | Purple voxels and shockwave, brief arena desaturation (not on reduced-motion) |
+| Mine hit | Bitcrushed noise crunch, 150 ms | 80 ms / 1.00 | Its X blows apart along the four thorns, tips fastest, the dark shell drops in chunks and four red sparks flash out (`quest/src/debris/blast.rs`); shockwave, brief arena desaturation (not on reduced-motion) |
 | Hold tick | Quiet filtered pulse on 1/8 | 8 ms / 0.35 per tick | Beam brightens and the ray locks to its centre visually |
 | Hold kept to the end | The Perfect ring, quieter | 20 ms / 0.80 | 12 voxels of its colour |
 | Hold broken | The Miss sweep | 35 ms / 0.40, holding hand | Grey blocks crumble where the beam was held |
