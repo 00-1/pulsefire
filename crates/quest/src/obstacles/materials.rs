@@ -62,7 +62,11 @@ pub(super) struct Blocks {
 impl Blocks {
     pub fn new(view: &View) -> Self {
         let &(body, trim, pattern) = MATERIALS.get(view.theme as usize).unwrap_or(&MATERIALS[0]);
-        Self { body: tone(view, body), trim: tone(view, trim), pattern }
+        Self {
+            body: tone(view, body),
+            trim: tone(view, trim),
+            pattern,
+        }
     }
 
     /// Rows count down from the top. The hash is fixed to the cell, so a

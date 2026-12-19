@@ -35,9 +35,10 @@ const CHEVRON: [(f32, f32); 5] = [(-1.0, 2.0), (0.0, 1.0), (1.0, 0.0), (0.0, -1.
 /// strokes only: the middle stays open. Two layers of tiles cost 40 vertices
 /// per eye, down from 120 for the five cubes. Draw all the ink first.
 fn arrow(scene: &mut Scene, centre: [f32; 3], [dx, dy]: [f32; 2], scale: f32) {
-    for (colour, size, z) in [(INK, 0.16, 0.16), (ARROW, 0.12, 0.165)] {
+    // A 28 mm border spans two pixels per eye at 6 m in the CI stereo rig.
+    let pitch = 0.085 * scale;
+    for (colour, size, z) in [(INK, 0.176, 0.16), (ARROW, 0.12, 0.165)] {
         for (x, y) in CHEVRON {
-            let pitch = 0.085 * scale;
             let pos = [
                 centre[0] + (dx * x - dy * y) * pitch,
                 centre[1] + (dy * x + dx * y) * pitch,
@@ -68,7 +69,7 @@ pub fn scene(scene: &mut Scene, view: &View, list: &[Obstacle], frame: i64, rate
         };
         let edge_light = 0.35 + 0.35 * near + 0.2 * kick;
         // Help the distant cue, limited by the 40 cm above the beam's red row.
-        let arrow_scale = grow * (d / 15.0).clamp(1.0, 1.2);
+        let arrow_scale = grow * (d / 15.0).clamp(1.0, 1.15);
         let cell = |a: i32, b: i32| hash01((i as u32 * 97 + 13).wrapping_add((a * 31 + b * 7 + 300) as u32));
         match o.kind {
             Kind::WallLeft | Kind::WallRight => {

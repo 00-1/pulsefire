@@ -925,10 +925,14 @@ fn mine_gallery(cam: &mut Camera, out: &Path) {
     }
 }
 
+#[path = "screenshot/obstacles.rs"]
+mod obstacle_samples;
+
 /// Walls and beams coming up in four worlds, as `obstacle-<song>-<kind>-<cm>.png`:
 /// the first of each kind, far off and close by.
 fn obstacle_gallery(cam: &mut Camera, out: &Path) {
     use pulsefire_core::obstacle::Level;
+    obstacle_samples::probe(cam, out);
     for id in ["glasswork", "ember-relay", "undertow", "static-bloom"] {
         let song = Song::generate(find(id).expect("song"));
         let chart = song.chart(Difficulty::Hard);
