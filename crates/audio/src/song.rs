@@ -930,14 +930,14 @@ const EARLY_SHARE: [(&str, [usize; 4]); 11] = [
     ("glasswork", [100, 100, 100, 80]),
     ("ember-relay", [85, 100, 75, 100]),
     ("static-bloom", [85, 90, 65, 90]),
-    ("copper-circuit", [95, 90, 95, 100]),
+    ("copper-circuit", [95, 75, 95, 100]),
     ("undertow", [85, 100, 75, 80]),
-    ("parallax-engine", [100, 100, 95, 95]),
+    ("parallax-engine", [100, 90, 95, 95]),
     ("moth-parade", [95, 100, 100, 100]),
     ("salt-radio", [95, 100, 75, 100]),
     ("second-wind", [100, 100, 100, 100]),
-    ("night-courier", [100, 100, 95, 100]),
-    ("tin-carousel", [85, 100, 85, 100]),
+    ("night-courier", [100, 75, 95, 100]),
+    ("tin-carousel", [85, 90, 85, 100]),
 ];
 
 /// Level of every drop before the last, which plays in full (-0.9 dB).
@@ -1882,16 +1882,17 @@ impl Song {
                 _ => 3.0 + up,
             };
             let row = (row * 2.0).round() / 2.0;
-            let row = if diff == Difficulty::Easy { row.clamp(1.5, 3.0) } else { row.clamp(1.0, 4.0) };
+            let (low, high) = if diff == Difficulty::Easy { (1.5, 3.0) } else { (1.0, 4.0) };
+            let row = row.clamp(low, high);
             let (mut col, mut row) = ((3.0 + across).round().clamp(0.0, 6.0), row);
-            // On Hard, preserve small lead steps lost to half-row rounding.
-            // Stay within a half row of the pitch map, even on long runs.
-            if diff == Difficulty::Hard && tune_at.contains_key(&tick) {
+            // Preserve small lead steps lost to half-row rounding. Stay
+            // within a half row of the pitch map, even on long runs.
+            if tune_at.contains_key(&tick) {
                 if let Some(prev) = notes.last().filter(|n| tick - n.tick <= BEAT) {
                     if let Some(prior) = tune_at.get(&prev.tick) {
                         let dir = (i16::from(ev.note) - i16::from(prior.note)).signum() as f32;
                         if (row - prev.row) * dir <= 0.0 {
-                            row = (row + 0.5 * dir).clamp(1.0, 4.0);
+                            row = (row + 0.5 * dir).clamp(low, high);
                         }
                     }
                 }
