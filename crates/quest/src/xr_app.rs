@@ -899,6 +899,14 @@ unsafe fn run_vulkan(
             }
             log::info!("warm-up draw in {:.1} ms", t0.elapsed().as_secs_f64() * 1e3);
         }
+        // In a song, where a lost session costs the most.
+        #[cfg(feature = "fault-injection")]
+        if game.playing() {
+            if let Err(e) = fault.check(crate::fault::Step::Session) {
+                log::warn!("{e}");
+                return Err(Failure::Lost("wait frame", xr::sys::Result::ERROR_SESSION_LOST));
+            }
+        }
         let fs = frame_wait.wait().map_err(runtime("wait frame"))?;
         // CPU frame time: from the frame wait returning to the end-frame call.
         let cpu_t0 = Instant::now();

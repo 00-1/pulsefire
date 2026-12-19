@@ -221,6 +221,31 @@ def audio_stall(log, out, fault):
     shell(f"am force-stop {PKG}")
 
 
+def session_lost(log, out):
+    """The runtime drops the session as a song begins: the game must save and
+    leave without touching it again, and the next launch must work."""
+    print("\n-- session lost in a song")
+    shell(f"am force-stop {PKG}")
+    shell("setprop debug.pulsefire.fail session-lost", check=True)
+    log.mark()
+    launch()
+    log.wait(r"-> FOCUSED", "session-lost: session reached focus", 30, must=True)
+    log.wait(r"recentred: yaw", "session-lost: player can aim", must=True)
+    time.sleep(1)
+    headset = Headset()
+    headset.press(f"{RIGHT}/a/click", 500)
+    log.wait(r"screen SongSelect", "session-lost: songs", must=True)
+    log.mark()
+    headset.press(f"{RIGHT}/a/click", 500)
+    log.wait(r"injected session-lost failure", "session-lost: lost in the song", must=True)
+    log.wait(r"run pause", "session-lost: run paused and saved")
+    check_exit(log, out)
+    shell("setprop debug.pulsefire.fail off", check=True)
+    log.mark()
+    launch()
+    log.wait(r"-> FOCUSED", "session-lost: opened again", 60)
+
+
 def install_runtime():
     """A runtime manifest where the loader looks for one that ships with the
     device. A bare file name is found among the app's own libraries."""
@@ -472,6 +497,7 @@ def main(apk, out):
         try:
             for fault in ("audio-open", "audio-close"):
                 audio_stall(log, out, fault)
+            session_lost(log, out)
         finally:
             shell("setprop debug.pulsefire.fail off", check=True)
             shell(f"am force-stop {PKG}")
