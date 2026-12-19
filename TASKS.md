@@ -78,6 +78,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] After the owner has played the signature moments (end of pass C; S, any worker): rewrite the awkward ones in `audio/src/song/moments.rs`. If first drops feel empty, raise `EARLY_SHARE` in `audio/src/song.rs` (lowest: Static Bloom Hard 65%).
 
 ## From cloud agents
+- [ ] Redo cloud patch "Results show how the boss fight ended" (lane enemies2, any worker): it did not land (conflict: CONFLICT (content): Merge conflict in docs/GAME_DESIGN.md Patch failed at 0001 Results show how the boss fight ended error: Failed to merge in the cha). `git fetch origin refs/cloud-failed/enemies2-Tqco7MDg && git cherry-pick 4570d152db..FETCH_HEAD`
 - [ ] Astra 3 (Salt Radio enemies): `an_enemy_breaks_into_its_own_colours` fails on main for Salt Radio (`crates/quest/src/debris/shatter.rs:233`). ([report](docs/cloud/enemies2-20261219-1452.md))
 - [ ] Owner on headset: in a final drop, do the falling plates read as "armour broken"? Tune `FALL_SECS`, `PLATE_G` and `PLATE_OUT` in `boss.rs` by feel. ([report](docs/cloud/enemies2-20261219-1452.md))
 - [ ] Redo cloud patch "Give Second Wind its own gull, kite, post mill and lighthouse" (lane enemies1, any worker): it did not land (conflict: CONFLICT (content): Merge conflict in docs/LOOK.md CONFLICT (content): Merge conflict in crates/quest/src/enemies.rs CONFLICT (content): Merge conflic). `git fetch origin refs/cloud-failed/enemies1-4ELZdA3z && git cherry-pick 6fc68756b5..FETCH_HEAD`
