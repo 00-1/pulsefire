@@ -87,7 +87,6 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 
 ## From cloud agents
 - [ ] Owner or lw3, once lw3 has finished with `screenshot.rs`: add a mine-hit capture, `blast-<song>-<ms>`, after `mine-<song>` in `mine_gallery` (shoot the mine at its frame and render at 30 and 120 ms). ([report](docs/cloud/enemies1-20261219-1742.md))
-- [ ] lw8 / lw1: obstacle variety now uses rules 34. If volleys or overdrive land after this, bump to the next free number. ([report](docs/cloud/obstacles-20261219-1732.md))
 - [ ] Owner or Astra 2, once the `screenshot.rs` claims close: add `"parallax-engine" => &[(48, "signal-box"), (52, "signal-near")]` to the bank shots in `quest/src/bin/screenshot.rs`. ([report](docs/cloud/structures-20261219-1722.md))
 - [ ] **S1 (do first):** `haptics.rs` `add`/`add_after`/`dispatch` keep the unplayed tail of the last PCM submit and mix new cues into it, so a shot on the beat no longer erases the beat pulse (`xr_app.rs:1809` uses `append(false)`). Add a test: a pulse, then a shot 11 ms later on the same hand. ([report](docs/reviews/cloud-20261219-1721.md)) ([report](docs/reviews/cloud-20261219-1721.md))
 - [ ] **S2:** `xr_app.rs:1451` stores the pulse target time and inserts its silence in `send_haptics`, just before `dispatch`, so cue handling no longer delays pulses. Add a fake-clock test. ([report](docs/reviews/cloud-20261219-1721.md)) ([report](docs/reviews/cloud-20261219-1721.md))
