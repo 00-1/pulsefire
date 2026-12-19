@@ -158,6 +158,8 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Codex Cloud `charts`: "Space downbeat twins across songs and fit them to nearby taps" did not land (git am --3way onto the newest origin/main failed). Patch kept on the Z240: codex-cloud/failed/1219-0853-charts.patch. Redo it on current main if still wanted.
 
 ## In progress
+- OWNER PRIORITY VISUAL PASS 2, parts 2 and 3, biome follow-ups
+  - Astra 2 12:11 UTC: Copper Circuit’s mesa power station, coil towers and cable bridge with voxel details, files: crates/quest/src/{terrain/structures/substation.rs,terrain/structures.rs (theme 5 hooks),bin/screenshot.rs (Copper Circuit bank views only)}, docs/LOOK.md (Copper Circuit)
 - Review + fix since eb030ab
   - Astra 1 12:04 UTC: controller tracking at song start, pause and recovery, files: crates/quest/src/{app.rs (controller input),app/tests/controller.rs,handloss.rs,xr_app.rs (aim flags)}, docs/reviews/astra1-20261219-1203.md
 - OWNER PRIORITY ENEMIES PASS, biome follow-ups
