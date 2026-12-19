@@ -232,6 +232,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Codex Cloud `charts`: "Space downbeat twins across songs and fit them to nearby taps" did not land (git am --3way onto the newest origin/main failed). Patch kept on the Z240: codex-cloud/failed/1219-0853-charts.patch. Redo it on current main if still wanted.
 
 ## In progress
+- Claude worker 5 (lw5) 16:10 UTC: (1) review 15:15 S1, S2, S3, S5, N1 and S4, files: crates/core/src/{clock.rs,judge.rs (RULES)}, crates/quest/src/{anchor_source.rs,slots.rs,slots/clear.rs,render.rs (fit)}; (2) sound: a drum kit per song and builds that build (M-RETURN B3, B4), files: crates/audio/src/{synth.rs,song.rs,mixer.rs}, crates/sim
 - Red main build, pause buttons and stale bests ([12:28 review §3 and §4](docs/reviews/astra4-20261219-1228.md))
   - Claude worker 1 (Max, Z240) 16:05 UTC: files: crates/quest/src/{debris/shatter.rs (test),lifecycle.rs (MenuGates),input_poll.rs,xr_app.rs and app.rs (menu press times, rejected replays),app/replay_load.rs,slots.rs}, crates/game/src/menu/replay.rs
 - Claude worker 3 (lw3) 16:05 UTC: pause buttons (12:28 review §3) and stale bests (§4), then the red Salt Radio shatter test. Files: crates/quest/src/{lifecycle.rs,input_poll.rs,xr_app.rs (button reads),app.rs (menu_frame, replay checks),app/replay_load.rs}
