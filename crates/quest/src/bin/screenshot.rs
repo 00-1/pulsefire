@@ -695,7 +695,7 @@ fn expert_peaks(cam: &mut Camera, out: &Path) {
         assert_eq!(result.difficulty, Difficulty::Expert);
         assert!(result.perfect_run, "{id}: incomplete peak coverage, counts {:?}", result.counts);
         assert!(instances.value > 0 && vertices.value > 0);
-        println!("Expert {id}: {}/{} instances at step {}, {} vertices at step {}",
+        println!("Expert {id}: {}/{} instances at step {}, {} triangle corners at step {}",
             instances.value, MAX_INSTANCES, instances.frame, vertices.value, vertices.frame);
         assert!(glow.value > 0);
         let peaks = [&instances, &vertices, &glow];

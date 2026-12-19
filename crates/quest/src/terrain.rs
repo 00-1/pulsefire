@@ -66,7 +66,7 @@ pub enum Mat {
     Flow = 7,
 }
 
-/// One biome's meshes: for each piece the first vertex, the number without the
+/// One biome's meshes: for each piece the first corner, the number without the
 /// faces that look away from the player ahead, and the number with them.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Piece {

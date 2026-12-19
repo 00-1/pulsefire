@@ -21,6 +21,7 @@ FORMATS = {
     "fatal": "fatal: {e}",
     "panic": "panic: {info}",
     "thread": "thread {tid} {name}: {r:?}",
+    "meshes": "meshes: {} vertices for {} corners, {} KB in {:.1} ms",
     "swap": "swapchain ready in {:.1} ms",
     "blend": "blend mode {blend:?} of {modes:?}",
     "renderer": "renderer: colour {:?} depth {:?} msaa 4x fdm {fdm}",
@@ -249,6 +250,7 @@ def checks(log):
     add("E4", "FAIL" if fatal else "PASS", f"fatal errors: {fatal[0][0] if fatal else 'none in the log'}")
     if log.errors:
         add("E4", "FAIL", f"{len(log.errors)} Vulkan or OpenXR error lines, first: {log.errors[0]}")
+    seen("meshes", "A1", "meshes built (vertices, corners, KB, ms)")
     seen("swap", "A1", "swapchain ready (ms)")
     seen("renderer", "A1", "renderer formats, fdm true = foveation available", lambda g: g[2] == "true", "LOOK")
     seen("blend", "A1", "blend mode is OPAQUE", lambda g: g[0] == "OPAQUE")

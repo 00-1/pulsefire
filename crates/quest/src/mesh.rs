@@ -55,8 +55,9 @@ pub const RING_INNER: f32 = 0.86;
 const SHOCK_INNER: f32 = 0.78;
 
 pub struct MeshSet {
+    /// Three corners per triangle, as built; the GPU gets them through [`weld`].
     pub vertices: Vec<Vertex>,
-    /// (first vertex, vertex count) per MeshId.
+    /// (first corner, corner count) per MeshId.
     pub ranges: [(u32, u32); MESH_COUNT],
     /// The biomes, after all meshes (`terrain::build`).
     pub ground: Vec<Piece>,
@@ -99,6 +100,31 @@ impl MeshSet {
         let ground = terrain::build(&mut vertices);
         MeshSet { vertices, ranges, ground }
     }
+}
+
+/// How many vertices back [`weld`] looks: a quad needs four, strips and discs
+/// a few more.
+const WELD_BACK: usize = 8;
+
+/// The distinct vertices of `corners` and, for each corner, the one it uses.
+/// The GPU then shades a block's face with four vertices instead of six. Index
+/// `i` stands for corner `i`, so draw ranges hold for both, and every triangle
+/// keeps its first corner, which flat outputs are taken from.
+pub fn weld(corners: &[Vertex]) -> (Vec<Vertex>, Vec<u32>) {
+    let bits = |v: &Vertex| [v.pos, v.nrm].map(|a| a.map(f32::to_bits));
+    let mut vertices: Vec<Vertex> = Vec::with_capacity(corners.len() * 2 / 3 + 8);
+    let indices = corners
+        .iter()
+        .map(|c| {
+            let from = vertices.len().saturating_sub(WELD_BACK);
+            let at = vertices[from..].iter().position(|v| bits(v) == bits(c)).map_or(vertices.len(), |k| from + k);
+            if at == vertices.len() {
+                vertices.push(*c);
+            }
+            at as u32
+        })
+        .collect();
+    (vertices, indices)
 }
 
 type Tri = [[f32; 3]; 3];
@@ -219,6 +245,23 @@ fn strip() -> Vec<Tri> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn welding_keeps_every_corner_and_drops_a_third() {
+        let m = MeshSet::build();
+        let (vertices, indices) = weld(&m.vertices);
+        assert_eq!(indices.len(), m.vertices.len());
+        assert!(indices.iter().zip(&m.vertices).all(|(&i, c)| vertices[i as usize] == *c));
+        assert!(vertices.len() * 3 <= indices.len() * 2, "{} for {} corners", vertices.len(), indices.len());
+        let of = |id: MeshId| {
+            let (first, n) = m.ranges[id as usize];
+            let mut used = indices[first as usize..(first + n) as usize].to_vec();
+            used.sort_unstable();
+            used.dedup();
+            used.len()
+        };
+        assert_eq!((of(MeshId::Tile), of(MeshId::Cube)), (4, 24));
+    }
 
     #[test]
     fn meshes_have_outward_normals_and_ranges() {

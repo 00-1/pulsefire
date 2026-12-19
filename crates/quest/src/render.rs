@@ -113,6 +113,8 @@ pub struct Renderer {
     layout: vk::PipelineLayout,
     pipelines: [vk::Pipeline; 4],
     vertices: Buffer,
+    /// One per corner: a range of corners is the same range of indices.
+    indices: Buffer,
     ranges: [(u32, u32); MESH_COUNT],
     ground: Vec<Piece>,
     instances: Vec<Buffer>,
@@ -167,7 +169,16 @@ impl Renderer {
 
         // Filled in step by step: an error drops the partial renderer, which
         // destroys what was created so far.
+        let t0 = std::time::Instant::now();
         let meshes = MeshSet::build();
+        let (vertices, indices) = crate::mesh::weld(&meshes.vertices);
+        log::info!(
+            "meshes: {} vertices for {} corners, {} KB in {:.1} ms",
+            vertices.len(),
+            indices.len(),
+            (std::mem::size_of_val(vertices.as_slice()) + std::mem::size_of_val(indices.as_slice())) >> 10,
+            t0.elapsed().as_secs_f64() * 1e3
+        );
         let mut r = Renderer {
             device: device.clone(),
             mem_props,
@@ -178,6 +189,7 @@ impl Renderer {
             layout: vk::PipelineLayout::null(),
             pipelines: [vk::Pipeline::null(); 4],
             vertices: Buffer::NULL,
+            indices: Buffer::NULL,
             ranges: meshes.ranges,
             ground: meshes.ground,
             instances: Vec::with_capacity(frames_in_flight),
@@ -199,9 +211,12 @@ impl Renderer {
             r.pipelines[pass as usize] = make_pipeline(device, r.render_pass, r.layout, pass)?;
         }
 
-        let vbytes = std::mem::size_of_val(meshes.vertices.as_slice()) as u64;
-        r.vertices = make_buffer(device, &mem_props, vbytes, vk::BufferUsageFlags::VERTEX_BUFFER)?;
-        std::ptr::copy_nonoverlapping(meshes.vertices.as_ptr() as *const u8, r.vertices.ptr, vbytes as usize);
+        let vbytes = std::mem::size_of_val(vertices.as_slice());
+        r.vertices = make_buffer(device, &mem_props, vbytes as u64, vk::BufferUsageFlags::VERTEX_BUFFER)?;
+        std::ptr::copy_nonoverlapping(vertices.as_ptr() as *const u8, r.vertices.ptr, vbytes);
+        let xbytes = std::mem::size_of_val(indices.as_slice());
+        r.indices = make_buffer(device, &mem_props, xbytes as u64, vk::BufferUsageFlags::INDEX_BUFFER)?;
+        std::ptr::copy_nonoverlapping(indices.as_ptr() as *const u8, r.indices.ptr, xbytes);
         let ibytes = (MAX_INSTANCES * std::mem::size_of::<Instance>()) as u64;
         for _ in 0..frames_in_flight {
             r.instances.push(make_buffer(device, &mem_props, ibytes, vk::BufferUsageFlags::VERTEX_BUFFER)?);
@@ -394,6 +409,7 @@ impl Renderer {
         let pc: &[u8] = std::slice::from_raw_parts(view_proj.as_ptr() as *const u8, 128);
         d.cmd_push_constants(cmd, self.layout, vk::ShaderStageFlags::VERTEX, 0, pc);
         d.cmd_bind_vertex_buffers(cmd, 0, &[self.vertices.buf, buf.buf], &[0, 0]);
+        d.cmd_bind_index_buffer(cmd, self.indices.buf, 0, vk::IndexType::UINT32);
         // Lists are in pass order (opaque, sky, glow): at most three binds.
         let mut bound = None;
         for (m, &(first_inst, count)) in offsets.iter().enumerate() {
@@ -404,7 +420,7 @@ impl Renderer {
                 let mut at = ground.0 as u32;
                 for same in scene.ground[..ground.1].chunk_by(|a, b| (a.piece, a.behind) == (b.piece, b.behind)) {
                     if let Some(p) = self.ground.get(usize::from(same[0].piece)) {
-                        d.cmd_draw(cmd, if same[0].behind { p.all } else { p.ahead }, same.len() as u32, p.first, at);
+                        d.cmd_draw_indexed(cmd, if same[0].behind { p.all } else { p.ahead }, same.len() as u32, p.first, 0, at);
                     }
                     at += same.len() as u32;
                 }
@@ -420,8 +436,8 @@ impl Renderer {
                 d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, self.pipelines[pass as usize]);
                 bound = Some(pass);
             }
-            let (first_vert, verts) = self.ranges[m];
-            d.cmd_draw(cmd, verts, count, first_vert, first_inst);
+            let (first, corners) = self.ranges[m];
+            d.cmd_draw_indexed(cmd, corners, count, first, 0, first_inst);
         }
         d.cmd_end_render_pass(cmd);
     }
@@ -447,7 +463,7 @@ impl Drop for Renderer {
     fn drop(&mut self) {
         let d = &self.device;
         unsafe {
-            for b in self.instances.iter().chain(std::iter::once(&self.vertices)) {
+            for b in self.instances.iter().chain([&self.vertices, &self.indices]) {
                 b.free(d);
             }
             for p in self.pipelines {
