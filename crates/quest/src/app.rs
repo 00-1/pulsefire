@@ -3182,7 +3182,13 @@ mod tests {
                     let c = r.play.judge.position(t, t.frame);
                     let o3 = [0.2, 1.3, -0.3];
                     let d = [c.x - o3[0], c.y - o3[1], c.z - o3[2]];
-                    let hand = if t.kind == pulsefire_core::chart::NoteKind::Left { 0 } else { 1 };
+                    // The other hand, for either, while the right one holds a beam.
+                    let left = match t.kind {
+                        pulsefire_core::chart::NoteKind::Left => true,
+                        pulsefire_core::chart::NoteKind::Right => false,
+                        _ => r.play.judge.active_hold(Hand::Right).is_some(),
+                    };
+                    let hand = usize::from(!left);
                     let ns = self.t_ns + 533 * NS_PER_FRAME - (song_now - t.frame) * NS_PER_FRAME;
                     shots.push(Shot { hand, pose: HandPose { pos: o3, rot: math::quat_look(d), valid: true }, mono_ns: ns });
                     aim = Some(d);
