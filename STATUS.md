@@ -128,3 +128,5 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - On the host all 112 audio tests pass. Single strokes stay within 0.5 dB of the old drums and the sim puts every song within 0.5 LU of its target with the old trims. The Perfect hit peaks 2.7 dB below the drums (the goal is 6, an open owner call).
   - **Nobody has listened to them**, on a headset or off. The [listening check](docs/headset-checks.md) is in pass F1.
   - d58eb9e mended a core test that did not compile, and [workspace CI](https://github.com/00-1/pulsefire/actions/runs/50508909283) passed there. [Closing times](docs/research/lw1-20261219-1625.md) from 12 emulator runs: all 48 exits clean.
+
+- **CI red on main** ([Android APK](https://github.com/00-1/pulsefire/actions/runs/50509818072)) after cloud patch(es) be170445 "HUD progress line in dithered tone steps, brightest at now". Not proven to be the cause; not reverted.
