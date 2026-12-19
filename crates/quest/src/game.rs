@@ -1890,6 +1890,7 @@ impl Play {
         if !self.view.reduce_motion {
             pos = a(v(pos) + v(kick()));
         }
+        let (pos, size) = self.off_seat(tg, frame, pos, size);
         Some(TargetView { pos, size, to_hit, near, vis })
     }
 
@@ -2033,8 +2034,8 @@ impl Play {
                     }
                     if tg.form == Form::Splitter {
                         for x in [-1.0, 1.0] {
-                            let o = math::quat_rotate(st.face, [x * 0.95 * size, 0.45 * size, 0.35 * size]);
-                            enemies::draw(scene, Species::Mite, &Stance { pos: [p[0] + o[0], p[1] + o[1], p[2] + o[2]], size: size * 0.5, ..st });
+                            let o = split::seat(st.face, size, x);
+                            enemies::draw(scene, Species::Mite, &Stance { pos: [p[0] + o[0], p[1] + o[1], p[2] + o[2]], size: size * split::SEAT_SIZE, ..st });
                         }
                     }
                     // Shape cue for hand-coloured targets: a notch on that side.

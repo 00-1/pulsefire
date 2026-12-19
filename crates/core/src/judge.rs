@@ -339,7 +339,7 @@ impl From<Shot> for Input {
 pub const GUARD_RADIUS_SCALE: f32 = 0.85;
 /// Share of its beat a shard takes to cross to its place: it has stopped
 /// before its window opens.
-const SHARD_FLIGHT: f32 = 0.55;
+pub const SHARD_FLIGHT: f32 = 0.55;
 
 /// Role of a target within its chart note.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
