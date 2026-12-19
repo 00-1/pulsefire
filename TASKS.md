@@ -58,7 +58,6 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Calibration on Bluetooth (S, after the owner's pass B3): past 250 ms the step refuses the result. Widen `MAX_OFFSET_MS` and `Key::range` together if real headphones need it (the aim queue in `quest/src/game.rs` then has to grow).
 - [ ] After the owner has met the enemies (end of pass C; S, any worker): set how often armoured, splitting and shielded ones appear (`ShapeRules` in `audio/src/song.rs`), redraw any species that reads badly (`BODIES` in `quest/src/enemies.rs`, pixel pictures) and the boss's share of hits (`TO_KILL` in `quest/src/boss.rs`).
 - [ ] The boss has no voice of its own (S, any worker): it uses the milestone arpeggio when it dies and nothing when it rises. A low rise cue two bars ahead would announce it; keep it out of the hit and dodge-warning band (`sim/src/mix.rs` checks that).
-- [ ] Enemies and obstacles together (S, worker 3 or 1 once both are on main): check in pictures that a wall or beam never hides an approaching target or the boss's throws.
 
 ## From cloud agents
 - [ ] Owner, after pass C18: do drops with almost no obstacles on Hard and Expert feel right? If not, a short wall shown only between bursts is one option. ([report](docs/cloud/obstacles-20261219-0932.md))
@@ -184,6 +183,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - OWNER PRIORITY VISUAL PASS 2, parts 2 and 3 follow-ups (lw4’s main pass is in Done below)
   - Astra 2 09:40 UTC: First Light’s ruined moorland abbey, stepped arches and fallen masonry beside the ride within the existing terrain budget, files: crates/quest/src/terrain/{structures/abbey.rs,structures.rs (First Light hooks only)}, docs/LOOK.md (First Light), docs/research/astra2-20261219-0940.md
 - OWNER PRIORITY VISUAL PASS 2, part 4 follow-ups (lw3’s main pass is in Done below)
+  - Astra 1 09:49 UTC: keep approaching enemy aim points and hold cursors visible through walls and beams, including boss throws, with stereo pictures and tests, files: crates/quest/src/{obstacles/sightlines.rs,obstacles.rs (block and arrow drawing only),game.rs (scene drawing only),bin/screenshot/obstacles.rs}, docs/GAME_DESIGN.md (§2 obstacle visibility), docs/research/astra1-20261219-0948.md
   - Astra 4 09:44 UTC: review + fix dodge score and feedback timing across calibration, pause and WATCH, files: crates/quest/src/{game/dodge.rs,obstacles.rs (scene start index only),game.rs (head input, pending list and WATCH cues only)}, crates/core/src/{obstacle.rs,judge.rs,replay.rs (dodge timing and its replay records only)}, docs/reviews/astra4-20261219-0942.md
 
 - Claude worker 2 (lw2) 2026-12-19 09:45 UTC: smooth drawing and no needless pauses (cloud review 09:21: M1, S1, S2, S3, S4, S5, S7, N1) and the results tempo, files: crates/core/src/clock.rs, crates/quest/src/{anchor_source.rs,lifecycle.rs,handloss.rs,app.rs (audio gap, head and hand tracking only),xr_app.rs (head tracked flag only)}, crates/game/src/menu/{next,routes}.rs, crates/game/src/profile.rs, crates/audio/src/mixer.rs
