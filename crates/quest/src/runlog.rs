@@ -75,6 +75,9 @@ pub fn end(r: &RunResult) -> String {
             s.push_str(&format!(" aim_{name}={x:+.2},{y:+.2}"));
         }
     }
+    if let Some(won) = r.boss {
+        s.push_str(if won { " boss=burst" } else { " boss=fled" });
+    }
     s
 }
 
@@ -93,7 +96,10 @@ mod tests {
         let b = end(&r);
         assert!(b.ends_with(" aim_r=+0.25,-0.50"), "{b}");
         assert!(b.starts_with("run end cleared=1 grade="), "{b}");
-        for l in [a, b] {
+        r.boss = Some(false);
+        let c = end(&r);
+        assert!(c.ends_with(" aim_r=+0.25,-0.50 boss=fled"), "{c}");
+        for l in [a, b, c] {
             assert!(l.split(' ').skip(2).all(|w| w.split('=').count() == 2 && !w.ends_with('=')), "{l}");
         }
     }

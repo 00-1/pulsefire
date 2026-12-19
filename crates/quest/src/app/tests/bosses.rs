@@ -186,3 +186,34 @@ fn the_final_drop_rearms_the_boss_on_both_practice_resets() {
     assert!(d.app.fe.profile.practice.is_empty(), "slow practice");
     assert!(d.host.replays.is_empty());
 }
+
+#[test]
+fn results_say_whether_the_boss_burst_or_got_away() {
+    for fight in [true, false] {
+        let mut d = Driver::new(Profile { tutorial_done: true, calibrated: true, ..Profile::default() });
+        d.app.fe.profile.settings.set(Key::Obstacles, 0);
+        d.press(Act::Play);
+        d.press(Act::NoFail);
+        d.press(Act::Start);
+        d.idle(2);
+        let from = song_boss(&d.app.run.as_ref().unwrap().prep, RATE)[0];
+        // Play everything up to the fight; then either play on or put the
+        // controllers down until the song ends.
+        d.bot_until(90 * 400, |d| d.app.running().is_none_or(|(_, _, frame)| frame >= from - 3 * i64::from(RATE)));
+        assert_eq!(d.app.running().unwrap().0.boss_outcome(), None, "undecided before it rises");
+        if fight {
+            d.bot_until(90 * 400, |d| d.screen() == Screen::Results);
+        } else {
+            for _ in 0..90 * 400 {
+                if d.screen() == Screen::Results {
+                    break;
+                }
+                d.step(&[], None);
+            }
+        }
+        assert_eq!(d.screen(), Screen::Results);
+        let (r, _) = d.app.fe.result().unwrap();
+        assert_eq!(r.boss, Some(fight), "fight {fight}");
+        assert_eq!(r.full_combo, fight);
+    }
+}

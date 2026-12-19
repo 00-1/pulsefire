@@ -794,6 +794,11 @@ impl Play {
         self.boss = Boss::new(from, to, n as u32);
     }
 
+    /// How the song's boss fight ended ([`Boss::outcome`]); None without one.
+    pub fn boss_outcome(&self) -> Option<bool> {
+        self.boss.as_ref().and_then(Boss::outcome)
+    }
+
     pub(crate) fn boss_entrance(&self) -> Option<pulsefire_audio::mixer::FrameEvent> {
         self.boss.map(|b| b.entrance(self.rate))
     }
