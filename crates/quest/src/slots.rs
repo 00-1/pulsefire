@@ -43,6 +43,7 @@ struct Replays {
     /// Spans each write, so a stale worker cannot land after a newer one.
     writing: Mutex<()>,
     failed: AtomicBool,
+    owed: retry::Recordings,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -213,6 +214,7 @@ impl Slots {
     pub fn save_replay(&self, name: &str, encode: crate::app::ReplayWriter) -> Option<JoinHandle<()>> {
         let pending = Pending(Arc::default(), self.replays.clone());
         lock(&self.replays.latest).insert(name.to_string(), Version { ready: pending.0.clone() });
+        self.replays.owed.forget(|n| n == name);
         let player = (1..PLAYERS).find(|&n| name.starts_with(&player_file(n, "replays/"))).unwrap_or(0);
         let clear = self.clears[player].load(Ordering::Relaxed);
         let profiles = self.profiles.clone();
@@ -232,6 +234,7 @@ impl Slots {
             log::debug!("replay encoded: {name} in {:.2} ms", t0.elapsed().as_secs_f64() * 1e3);
             if let Err(e) = archive(&profiles[player], clear, &profile_path, &order) {
                 log::error!("replay {name} waiting for clear: {e}");
+                order.owe(&name, &pending.0, bytes);
                 return;
             }
             let _w = lock(&order.writing);
@@ -243,7 +246,10 @@ impl Slots {
                     let _ = pending.0.set(true);
                     log::info!("replay saved: {name} ({} bytes)", bytes.len());
                 }
-                Err(e) => log::error!("replay save failed: {name}: {e}"),
+                Err(e) => {
+                    log::error!("replay save failed: {name}: {e}");
+                    order.owe(&name, &pending.0, bytes);
+                }
             }
         })
     }
@@ -259,6 +265,7 @@ impl Slots {
         self.clears[player].store(ticket, Ordering::Relaxed);
         let replays = player_file(player, "replays/");
         lock(&self.replays.latest).retain(|name, _| !name.starts_with(&replays));
+        self.replays.owed.forget(|n| n.starts_with(&replays));
         self.put(player, ticket, None)
     }
 
