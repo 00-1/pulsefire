@@ -5,7 +5,14 @@ name: Android emulator
 # what this can and cannot show.
 on:
   push:
-    paths: ["crates/**", "android/**", "tools/stub_xr/**", "tools/android_emulator.py", ".github/workflows/android-emulator.yml"]
+    paths:
+      - crates/**
+      - android/**
+      - assets/charts/**/*.pfc
+      - tools/stub_xr/**
+      - tools/android_emulator.py
+      - tools/headset_log.py
+      - .github/workflows/android-emulator.yml
   workflow_dispatch:
 permissions:
   contents: read
@@ -18,6 +25,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
+      - name: Check emulator audio assertions before building
+        run: python3 tools/android_emulator.py --self-test
       - uses: dtolnay/rust-toolchain@stable
         with: { targets: x86_64-linux-android }
       - uses: Swatinem/rust-cache@v2
