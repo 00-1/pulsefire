@@ -168,7 +168,7 @@ def install_runtime():
 
 def write_profile():
     """A player past the first launch, so that A on the title means PLAY."""
-    shell(f"run-as {PKG} sh -c 'mkdir -p files && printf \"pulsefire-profile 1\\nset recentre_on_start 1\\ntutorial 1\\ncalibrated 1\\n\" > files/profile.txt'")
+    shell(f"run-as {PKG} sh -c 'mkdir -p files && printf \"pulsefire-profile 1\\nset recentre_on_start 1\\nset fire_point 1\\ntutorial 1\\ncalibrated 1\\n\" > files/profile.txt'")
 
 
 def tracks(dump, active_only=False):
