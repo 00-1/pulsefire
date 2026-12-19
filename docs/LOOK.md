@@ -74,6 +74,14 @@ The bullfrog’s eyes peek over the armour. Each breath takes two beats, slowing
 
 Compare the hand marks in `kinds-lantern-drift-mono.png` during approach and `kinds-lantern-drift-still.png` as the rings close. Look for the bullfrog behind the targets in `boss-lantern-drift-fight.png` and its burst in `boss-lantern-drift-dead.png`.
 
+## Copper Circuit
+
+Four [machines](../crates/quest/src/enemies/circuit.rs) work among the coil towers. A plunger slides into a striped winding. Two poles turn behind the dynamo’s single eye. The relay folds its arms onto a pair of terminals. The armoured breaker has broad blades above a grille that comes into view as the plates come off.
+
+The plunger, arms and blades [close with the ring](research/astra4-20261219-1117.md), even on offbeats. Every armour hit gives the breaker another swing. The giant in the last drop closes its blades every second beat. Reduce Motion holds the contacts open and stops the rotor.
+
+Compare `kinds-copper-circuit-mono.png` 150 ms early with `kinds-copper-circuit-closed.png` at the shot and `kinds-copper-circuit-still.png` at the same instant with Reduce Motion. Look for the breaker in `boss-copper-circuit-fight.png` and its burst in `boss-copper-circuit-dead.png`.
+
 ## Night Courier
 
 The city at night has [its own street life](../crates/quest/src/enemies/courier.rs). An alley cat sits up in a collar of trim and swishes its tail every two beats. A pigeon beats grey wings on each beat. A traffic signal looks out from under its cap, its lamps lit down the middle. The armoured one is the night tram: eyes behind the windscreen, low headlamps, and a pantograph that snaps up to the wire on each beat and sinks back. On the giant in the last drop it touches every second beat. All moving parts sit behind the bodies, so nothing crosses the ring or reaches the hand marks. Reduce Motion holds the tail and wings still and leaves the pantograph down. Each one keeps the draw budget of the species it replaced. Check `enemies.png`, `kinds-night-courier-mono.png` and `boss-night-courier-fight.png`.
