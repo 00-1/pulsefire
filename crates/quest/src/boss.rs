@@ -38,6 +38,9 @@ const REEL_SECS: f32 = 0.7;
 const REEL_RAD: f32 = 0.3;
 /// Both hands feel the stagger, between a hit and the burst (1.0).
 pub(crate) const STAGGER_BUZZ: f32 = 0.7;
+/// A boss that gets away turns its back on the player over this long as it
+/// starts to sink, so fleeing never looks like a burst cut short.
+const TURN_SECS: f32 = 0.6;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Boss {
@@ -141,6 +144,15 @@ impl Boss {
         (1.0 - s) * (1.0 - s)
     }
 
+    /// How far it has turned its back at display time `t`, 0..=1: none
+    /// until it gets away, then all of it within [`TURN_SECS`], eased at
+    /// both ends.
+    fn turned(&self, t: f64) -> f32 {
+        let Some(e) = self.escaped else { return 0.0 };
+        let s = ((t - e) as f32 / TURN_SECS).clamp(0.0, 1.0);
+        s * s * (3.0 - 2.0 * s)
+    }
+
     /// How far it is up at song frame `frame`, 0..=1.
     fn risen(&self, frame: i64, rate: u32, t: f64) -> f32 {
         if self.killed.is_some() {
@@ -188,14 +200,19 @@ impl Boss {
             let ease = 1.0 - (1.0 - up) * (1.0 - up);
             ([CENTRE[0], CENTRE[1] - 18.0 * (1.0 - ease), CENTRE[2]], 1.0)
         };
-        // Reduce Motion keeps it still: the flash and the pulse still say it.
-        let reel = if view.reduce_motion { 0.0 } else { self.reel(t) };
+        // Reduce Motion keeps it still: the flash, the pulse and the dimming
+        // still say it.
+        let (reel, turn) = if view.reduce_motion { (0.0, 0.0) } else { (self.reel(t), self.turned(t)) };
+        let mut face = if reel > 0.0 { math::quat_axis_angle([1.0, 0.0, 0.0], -REEL_RAD * reel) } else { QUAT_ID };
+        if turn > 0.0 {
+            face = math::quat_mul(math::quat_axis_angle([0.0, 1.0, 0.0], std::f32::consts::PI * turn), face);
+        }
         let flash = if view.reduce_motion { 0.0 } else { (1.0 - (t - self.flash) / FLASH_SECS).clamp(0.0, 1.0) as f32 };
         let [body, trim] = Self::colours(view).map(|rgb| rgb.map(|c| c * light));
         let beat = (!view.reduce_motion).then_some(beat / 2.0);
         enemies::draw(scene, Self::species(view), &Stance {
             pos,
-            face: if reel > 0.0 { math::quat_axis_angle([1.0, 0.0, 0.0], -REEL_RAD * reel) } else { QUAT_ID },
+            face,
             size: SIZE * live,
             body: body.map(|v| v + (1.0 - v) * 0.6 * flash),
             trim,
@@ -349,6 +366,38 @@ mod tests {
         assert!(mid[k].scale[0] < whole[k].scale[0], "it shrinks away");
         assert_eq!(at(1.0 + f64::from(FALL_SECS)).len(), k, "and is gone");
         assert_eq!(plates(&b, 1.5, &View { reduce_motion: true, ..View::default() }).len(), k, "Reduce Motion only takes it away");
+    }
+
+    #[test]
+    fn when_it_gets_away_it_turns_its_back_as_it_sinks() {
+        let body = |b: &Boss, t: f64, view: &View| {
+            let mut s = Scene::default();
+            b.scene(2000, RATE, t, 4.0, view, 1.0, &mut s);
+            let first = *enemies::bodies(&s).next().unwrap();
+            first
+        };
+        let facing = |m: &crate::game::Instance| math::quat_rotate(m.rot, [0.0, 0.0, 1.0])[2];
+        let view = View::default();
+        // Ten targets, six hits to burst it: five and five lets it go at 2.0.
+        let mut b = Boss::new(1000, 2000, 10).unwrap();
+        for k in 0..10 {
+            b.decided(1500, k % 2 == 0, if k == 9 { 2.0 } else { 1.0 });
+        }
+        assert_eq!(b.outcome(), Some(false));
+        let fresh = Boss::new(1000, 2000, 10).unwrap();
+        let toward = facing(&body(&fresh, 2.0, &view));
+        assert!(toward > 0.9, "a fighting boss faces the player: {toward}");
+        assert_eq!(body(&b, 2.0, &view).rot, body(&fresh, 2.0, &view).rot, "no turn before it gets away");
+        let mid = facing(&body(&b, 2.0 + f64::from(TURN_SECS) / 2.0, &view));
+        assert!(mid.abs() < 0.2, "side on half way: {mid}");
+        let away = body(&b, 2.0 + f64::from(TURN_SECS), &view);
+        assert!((facing(&away) + toward).abs() < 1e-3, "its back to the player: {}", facing(&away));
+        assert!(away.pos[1] < CENTRE[1] && away.pos[1] > CENTRE[1] - SIZE, "turned while still in sight: {:?}", away.pos);
+        // A boss that bursts never turns, and Reduce Motion only dims it.
+        let (dead, _) = fight(20, 0);
+        assert_eq!(dead.turned(9.0), 0.0);
+        let calm = View { reduce_motion: true, ..View::default() };
+        assert_eq!(body(&b, 2.0 + f64::from(TURN_SECS), &calm).rot, QUAT_ID);
     }
 
     #[test]
