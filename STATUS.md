@@ -156,3 +156,11 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - **Untested by ear or on Quest 3:** whether hats that step from ear to ear please or distract (**Stereo** in [headset-checks](docs/headset-checks.md)).
 
 - **CI red on main** ([Android emulator](https://github.com/00-1/pulsefire/actions/runs/50532671002)) after cloud patch(es) 11a65e5b "Hold kept to the end: the beam unzips down the path it traced". Not proven to be the cause; not reverted.
+- 2026-12-19 20:00 UTC · Claude worker 10 (lw10) — **A hit note can no longer ring for the wrong target, or for a hand that never fires** ([19:15 review](docs/reviews/cloud-20261219-1915.md) M1, S1, S5 to S7, N2, N3, N5).
+  - **Wrong target.** A note given up in the same audio callback that was about to start it could be replaced by another target's, which then rang up to 350 ms early. Only the mixer frees such a slot now.
+  - **Idle hand.** Resting on targets without firing rang a Perfect note for each of them. Now one is cut, and the rest stay silent until the player shoots. Steady simulated players still get over 97% of their Perfects on the beat.
+  - **Audio buffer.** It shrinks again after three minutes of running sound, not of wall time, and not if it has just underrun.
+  - **Motor timing** (`haptics sync`): only controllers that take PCM get pulses, on clicks only, at full strength. Anything else would have given a wrong `MOTOR_NS`.
+  - **Not done on purpose, S8:** a twin whose second half fails does not get a late sound for its first. The chord was already heard on the beat, so a second sound would come off it.
+  - **Verified:** with the old code put back, the new tests for both faults fail. On the branch at f3784d88, [Android](https://github.com/00-1/pulsefire/actions/runs/50532684920) (bots and soak), the [emulator](https://github.com/00-1/pulsefire/actions/runs/50532684986) and [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50532684935) passed.
+  - **Untested on Quest 3.** The buffer change runs only on the device.
