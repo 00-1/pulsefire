@@ -18,6 +18,8 @@ pub(super) enum NextStep {
     First(usize),
     /// Another open song with a first play, stars or a medal in reach.
     Song(usize),
+    /// Preview a reachable first Normal star before starting.
+    NormalCard(usize),
     /// Chase a missing medal on this chart.
     Medal(Modifier),
 }
@@ -34,7 +36,7 @@ impl NextStep {
             }
             NextStep::NewSong(_) => (Icon::Gift, "NEW".into()),
             NextStep::First(_) => (Icon::Play, "PLAY".into()),
-            NextStep::Song(_) => (Icon::Skip, "NEXT".into()),
+            NextStep::Song(_) | NextStep::NormalCard(_) => (Icon::Skip, "NEXT".into()),
         }
     }
 }
@@ -91,25 +93,55 @@ impl FrontEnd {
             if let Some(i) = self.unplayed(r.song) {
                 return Some(NextStep::Song(i));
             }
-            if r.difficulty == Difficulty::Easy && self.offer_normal(r) {
-                return Some(NextStep::Level(Difficulty::Normal));
+            if r.difficulty == Difficulty::Easy {
+                if let Some(step) = self.normal_step(r) {
+                    return Some(step);
+                }
             }
         }
         self.reward_chase(r).map(NextStep::Song)
     }
 
-    fn offer_normal(&self, r: &RunResult) -> bool {
-        let normal = self.profile.record(self.songs[r.song].id, Difficulty::Normal);
-        if !r.no_fail {
-            return normal.is_none();
+    fn normal_step(&self, r: &RunResult) -> Option<NextStep> {
+        let normal = Difficulty::Normal;
+        let current = self.profile.record(self.songs[r.song].id, normal);
+        let first_try = (!r.no_fail && current.is_none()).then_some(NextStep::Level(normal));
+        if self.estimated_run {
+            return first_try;
         }
-        // No-Fail caps each chart at one star. Keep it on for Normal
-        // once every open Easy chart has paid out, even after an old F.
-        if self.estimated_run || normal.is_some_and(|b| b.stars > 0) {
-            return false;
+        // Once Easy has paid out everywhere, find the smallest step
+        // to another star. An old failure still leaves a star to earn.
+        let total = self.profile.total_stars();
+        let mut best = None;
+        for (i, song) in self.songs.iter().enumerate() {
+            if song.tutorial || song.unlock_stars > total {
+                continue;
+            }
+            if self.profile.record(song.id, Difficulty::Easy).is_none_or(|b| b.stars == 0) {
+                return first_try;
+            }
+            let record = self.profile.record(song.id, normal);
+            if record.is_some_and(|b| b.stars > 0) {
+                continue;
+            }
+            let Some(lv) = self.rating(i, normal, r.modifier) else {
+                continue;
+            };
+            let key = (lv, record.map_or(0, |b| b.plays), i != r.song, i);
+            best = Some(best.map_or(key, |old| key.min(old)));
         }
-        let stars = self.profile.total_stars();
-        self.songs.iter().all(|s| s.tutorial || s.unlock_stars > stars || self.profile.record(s.id, Difficulty::Easy).is_some_and(|b| b.stars > 0))
+        match best {
+            Some((_, _, _, i)) if i != r.song => Some(NextStep::NormalCard(i)),
+            // Keep direct starts for first tries and safe retries.
+            _ if r.no_fail && current.is_none_or(|b| b.stars == 0) => Some(NextStep::Level(normal)),
+            Some(_) if current.is_some() => Some(NextStep::NormalCard(r.song)),
+            _ => first_try,
+        }
+    }
+
+    fn rating(&self, i: usize, d: Difficulty, modifier: Modifier) -> Option<u8> {
+        let lv = self.stats_for(i, modifier)?[level(d)].level;
+        (lv > 0).then_some(lv)
     }
 
     /// Another chart on this difficulty where repeating the clear earns stars or a medal.
@@ -118,7 +150,7 @@ impl FrontEnd {
             return None;
         }
         let d = r.difficulty;
-        let rating = |i| Some(self.stats_for(i, r.modifier)?[level(d)].level).filter(|&lv| lv > 0);
+        let rating = |i| self.rating(i, d, r.modifier);
         let here = rating(r.song)?;
         let stars = progress::stars_for(r.grade, r.flagged());
         // A strong ranked clear can stretch one LV. Keep safety settings
@@ -201,8 +233,9 @@ impl FrontEnd {
         let song = r.song;
         let (d, no_fail, speed, modifier) = match step {
             NextStep::NewSong(i) => return self.open_chart(i, self.difficulty_for(i), cmds),
-            NextStep::Song(i) => {
-                (self.difficulty, self.modifier, self.speed_pct, self.no_fail) = (r.difficulty, r.modifier, r.speed_pct, r.no_fail);
+            NextStep::Song(i) | NextStep::NormalCard(i) => {
+                let target = if matches!(step, NextStep::NormalCard(_)) { Difficulty::Normal } else { r.difficulty };
+                (self.difficulty, self.modifier, self.speed_pct, self.no_fail) = (target, r.modifier, r.speed_pct, r.no_fail);
                 return self.open_chart(i, self.difficulty_for(i), cmds);
             }
             NextStep::First(i) => {
@@ -241,7 +274,11 @@ impl FrontEnd {
 
     /// The chosen difficulty, or Hard where that is a locked Expert.
     fn difficulty_for(&self, song: usize) -> Difficulty {
-        if progress::difficulty_unlocked(&self.profile, &self.songs[song], self.difficulty) { self.difficulty } else { Difficulty::Hard }
+        if progress::difficulty_unlocked(&self.profile, &self.songs[song], self.difficulty) {
+            self.difficulty
+        } else {
+            Difficulty::Hard
+        }
     }
 }
 
@@ -448,6 +485,47 @@ mod tests {
     fn rate_song(d: &mut Driver, song: usize, full: u8, single: u8) {
         let stats = |level| [ChartStats { level, notes: 100, mines: 0, nps: 2.0 }; 4];
         d.fe.set_chart_stats(song, stats(full), stats(single));
+    }
+
+    #[test]
+    fn easy_graduation_previews_the_lightest_normal_for_the_active_hand() {
+        let mut d = Driver::new();
+        d.fe.profile = Profile::parse("pulsefire-profile 1\nbest glasswork easy 0 900 8000 B 0 0 1 1\n").unwrap();
+        rate_song(&mut d, 1, 7, 3);
+        rate_song(&mut d, 2, 3, 7);
+        rate_song(&mut d, 3, 1, 1); // locked
+        let pass = run(2, Difficulty::Easy, Grade::C, 100, true);
+        assert_eq!(finish(&mut d, pass.clone()), Some(NextStep::Level(Difficulty::Normal)));
+        let single = RunResult { modifier: Modifier::OneHand, ..pass };
+        assert_eq!(finish(&mut d, single), Some(NextStep::NormalCard(1)));
+        d.click(Act::NextStep);
+        assert!(d.take().contains(&Command::Preview(Some(1))));
+        d.click(Act::Start);
+        assert!(d.take().contains(&Command::StartSong { song: 1, difficulty: Difficulty::Normal, no_fail: true, speed_pct: 100, section: None }));
+        assert_eq!(d.fe.run_modifier(), Modifier::OneHand);
+    }
+
+    #[test]
+    fn failed_normal_in_a_v1_save_does_not_end_the_star_trail() {
+        let mut d = Driver::new();
+        d.fe.profile = Profile::parse(concat!(
+            "pulsefire-profile 1\n",
+            "best glasswork easy 0 900 8000 B 0 0 1 1\n",
+            "best ember-relay easy 0 900 8000 B 0 0 1 1\n",
+            "best glasswork normal 0 100 3000 F 0 0 3 0\n"
+        ))
+        .unwrap();
+        let pass = |i, level| run(i, level, Grade::B, 1000, false);
+        for i in 1..=2 {
+            rate_song(&mut d, i, 4, 4);
+        }
+        assert_eq!(finish(&mut d, pass(1, Difficulty::Easy)), Some(NextStep::NormalCard(2)), "fresh chart wins a tie");
+        d.click(Act::NextStep);
+        assert_eq!((d.fe.song, d.fe.difficulty), (2, Difficulty::Normal));
+        finish(&mut d, pass(2, Difficulty::Normal));
+        d.fe.profile = Profile::parse(&d.fe.profile.to_text()).unwrap();
+        assert_eq!(finish(&mut d, pass(1, Difficulty::Easy)), Some(NextStep::NormalCard(1)), "preview before retry");
+        assert_eq!(finish(&mut d, pass(1, Difficulty::Normal)), Some(NextStep::NewSong(3)));
     }
 
     #[test]
