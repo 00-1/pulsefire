@@ -87,6 +87,9 @@ pub enum Sfx {
     Shot,
     /// Bright ring for Perfect.
     HitPerfect,
+    /// A glint two octaves over the target's note, on top of the hit, for a
+    /// shot through its middle.
+    Bullseye,
     /// One resonance plus a falling sine for Great (GAME_DESIGN §8).
     HitGreat,
     /// Falling sine plus filtered noise for Good (played 4 dB down).
@@ -198,7 +201,7 @@ impl Sfx {
         match self {
             Sfx::Shot => 0.08,
             Sfx::HitPerfect | Sfx::HitGreat | Sfx::Stray | Sfx::Miss | Sfx::Whoosh => SFX_TAIL_SECS,
-            Sfx::HitGood => 0.1,
+            Sfx::HitGood | Sfx::Bullseye => 0.1,
             Sfx::MineHit => 0.15,
             Sfx::Milestone | Sfx::Recover => 0.2,
             Sfx::Reward(_) => 0.42,
@@ -250,7 +253,7 @@ impl Sfx {
     /// these are dropped first. They also lose their voice to a feedback sound.
     /// Feedback sounds are the shot click, judgements, the calibration click and select.
     pub fn cosmetic(self) -> bool {
-        matches!(self, Sfx::Reward(_) | Sfx::Milestone | Sfx::Recover | Sfx::HoldTick | Sfx::Stray | Sfx::UiMove | Sfx::Whoosh | Sfx::BossRise)
+        matches!(self, Sfx::Reward(_) | Sfx::Bullseye | Sfx::Milestone | Sfx::Recover | Sfx::HoldTick | Sfx::Stray | Sfx::UiMove | Sfx::Whoosh | Sfx::BossRise)
     }
 
     /// A judgement sound that a combo accent on the same tick ducks under.
@@ -803,6 +806,12 @@ impl Voice {
                 let n = self.noise.next() * decay(t, 0.004) * 0.5;
                 self.strike((a + b + n) * v * 0.45, t, dt)
             }
+            Patch::Sfx(Sfx::Bullseye) => {
+                // Over the Perfect's own partials (1 and 3), in key with them.
+                let f0 = if self.freq > 0.0 { self.freq } else { 660.0 };
+                let f = f0 * if f0 < 1300.0 { 4.0 } else { 2.0 };
+                sine(adv(&mut self.ph[0], f, dt)) * (t / 0.001).min(1.0) * decay(t, 0.045) * v * 0.16
+            }
             Patch::Sfx(Sfx::HitGreat) => {
                 // A Perfect's lower partial alone, plus a quick falling sine.
                 let f0 = if self.freq > 0.0 { self.freq } else { 560.0 };
@@ -1063,6 +1072,7 @@ mod tests {
         Patch::Sfx(Sfx::Shot),
         Patch::Sfx(Sfx::HitPerfect),
         Patch::Sfx(Sfx::HitGreat),
+        Patch::Sfx(Sfx::Bullseye),
         Patch::Sfx(Sfx::HitGood),
         Patch::Sfx(Sfx::Miss),
         Patch::Sfx(Sfx::MineHit),
@@ -1205,6 +1215,13 @@ mod tests {
         let mut buf = vec![0.0f32; 2 * 24_000];
         v.render_add(&mut buf, 1.0 / 48_000.0);
         (buf.iter().fold(0.0f32, |m, s| m.max(s.abs())), buf.iter().map(|s| s * s).sum())
+    }
+
+    #[test]
+    fn a_bullseye_glints_over_the_hit_without_covering_it() {
+        let ((hit, hit_e), (glint, glint_e)) = (sfx_level(Sfx::HitPerfect), sfx_level(Sfx::Bullseye));
+        assert!(glint > 0.1 && glint < 0.4 * hit && glint_e < 0.1 * hit_e, "glint {glint} {glint_e} hit {hit} {hit_e}");
+        assert!(Sfx::Bullseye.cosmetic() && !Sfx::Bullseye.is_hit(), "gives its voice up to a hit");
     }
 
     #[test]

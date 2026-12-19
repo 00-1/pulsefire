@@ -112,6 +112,8 @@ pub struct RunResult {
     /// The song's boss: `Some(true)` if it burst, `Some(false)` if it got
     /// away, None if the run never decided it.
     pub boss: Option<bool>,
+    /// Notes shot through the middle, and notes hit.
+    pub bullseyes: (u32, u32),
 }
 
 /// Accuracy in one section of a run.
@@ -156,6 +158,7 @@ impl RunResult {
             sections: Vec::new(),
             aim: AimPlot::default(),
             boss: None,
+            bullseyes: (s.bullseyes, s.notes_hit),
         }
     }
     pub fn cleared(&self) -> bool {
@@ -452,6 +455,7 @@ pub(crate) mod tests {
             sections: Vec::new(),
             aim: AimPlot::default(),
             boss: None,
+            bullseyes: (0, 0),
         }
     }
 
@@ -496,7 +500,7 @@ pub(crate) mod tests {
             let mut score = ScoreState::new(Difficulty::Hard, false);
             for i in 0..perfect + great {
                 let judgement = if i < perfect { Judgement::Perfect } else { Judgement::Great };
-                score.apply(&Outcome { note_id: Some(i), judgement, error: 0, hand: None, frame: 0, target_frame: 0, pos: Vec3::ZERO, part: Part::Note });
+                score.apply(&Outcome { note_id: Some(i), judgement, error: 0, hand: None, frame: 0, target_frame: 0, pos: Vec3::ZERO, part: Part::Note, bullseye: false });
             }
             let r = RunResult::from_score(1, Difficulty::Hard, 1, &score, 48_000);
             assert_eq!((r.acc_bp, r.grade), (bp, grade));
@@ -837,6 +841,7 @@ pub(crate) mod tests {
             target_frame: i64::from(id) * 24_000 - error_ms * 48,
             pos: v3(0.0, 0.0, 0.0),
             part,
+            bullseye: false,
         };
         s.apply(&o(1, Judgement::Perfect, -8, Part::Note));
         s.apply(&o(2, Judgement::Great, 41, Part::Note));

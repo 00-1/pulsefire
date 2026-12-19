@@ -3831,6 +3831,7 @@ mod tests {
                 max_combo: 1_212,
                 sections: vec![crate::progress::SectionAcc { acc_bp: 6_000, judged: 9 }; secs],
                 aim: full_aim(),
+                bullseyes: (1_180, 1_180),
                 ..run(i, Difficulty::Expert, Grade::SPlus, 1_234_560, false)
             };
             d.fe.song_finished(r, &mut d.cmds);
@@ -3846,7 +3847,7 @@ mod tests {
     fn results_show_how_the_boss_fight_ended() {
         let mut d = Driver::new();
         let mut boss = |boss, perfect_run| {
-            let r = RunResult { boss, perfect_run, counts: [10, 5, 2, 1, 12, 140], obstacles: (2, 4), ..run(1, Difficulty::Hard, Grade::A, 9_000, false) };
+            let r = RunResult { boss, perfect_run, counts: [10, 5, 2, 1, 12, 140], obstacles: (2, 4), bullseyes: (8, 17), ..run(1, Difficulty::Hard, Grade::A, 9_000, false) };
             d.fe.song_finished(r, &mut Vec::new());
             d.frame(MenuInput::default());
             assert_no_collisions(d.fe.layout(), "boss on the results");

@@ -122,7 +122,13 @@ pub const PIP_RADIUS_SCALE_EASY: f32 = 0.9;
 /// * 32: hold shots when a suspect stamp is revised within the same step,
 ///   and relearn the callback delay after a confirmed presentation shift.
 ///   Recorded song frames still judge as in rules 31.
-pub const RULES: u16 = 32;
+/// * 33: a shot through the middle of a target pays extra. Older runs
+///   replay without it.
+pub const RULES: u16 = 33;
+/// Oldest rules that pay for a bullseye.
+const BULLSEYE_RULES: u16 = 33;
+/// A ray this close to a target's centre is a bullseye, in hit radii.
+pub const BULLSEYE: f32 = 0.4;
 pub(crate) const DODGE_SYNC_RULES: u16 = 18;
 /// Newest rules a v1-v4 replay (no rules field) can have been recorded
 /// under: those formats predate rules 3.
@@ -255,6 +261,9 @@ pub struct Outcome {
     /// Where it happened (target position, or along the ray for strays).
     pub pos: Vec3,
     pub part: Part,
+    /// The shot went through the middle ([`BULLSEYE`]) of a whole note; both
+    /// halves of a Twin must. Worth extra points, never accuracy.
+    pub bullseye: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -452,8 +461,8 @@ impl Default for Arena {
 pub struct Judge {
     targets: Vec<Target>,
     state: Vec<TargetState>,
-    /// (frame, error) of each hit target (twin pairing).
-    hit: Vec<(i64, i64)>,
+    /// (frame, error, bullseye) of each hit target (twin pairing).
+    hit: Vec<(i64, i64, bool)>,
     holds: Vec<Hold>,
     /// Active hold per hand.
     active: [Option<usize>; 2],
@@ -571,7 +580,7 @@ impl Judge {
         Judge {
             targets,
             state: vec![TargetState::Pending; n],
-            hit: vec![(0, 0); n],
+            hit: vec![(0, 0, false); n],
             holds,
             active: [None, None],
             head: 0,
@@ -656,6 +665,10 @@ impl Judge {
         let assist = if t.kind == NoteKind::Mine { 1.0 } else { self.assist_scale() };
         self.radius * t.radius_scale * assist
     }
+    /// Aim assist widens the target, so it gives these up.
+    fn pays_bullseyes(&self) -> bool {
+        self.arena.rules >= BULLSEYE_RULES && !self.arena.assist
+    }
     fn assist_scale(&self) -> f32 {
         if self.arena.assist {
             ASSIST_RADIUS_SCALE
@@ -735,16 +748,16 @@ impl Judge {
                 _ => Part::Note,
             };
             let pos = self.position(t, t.frame);
-            v.push(Outcome { note_id: Some(t.id), judgement: Judgement::Perfect, error: 0, hand: None, frame: t.frame, target_frame: t.frame, pos, part });
+            v.push(Outcome { note_id: Some(t.id), judgement: Judgement::Perfect, error: 0, hand: None, frame: t.frame, target_frame: t.frame, pos, part, bullseye: part == Part::Note && self.pays_bullseyes() });
         }
         for h in &self.holds {
             for (k, &f) in h.ticks.iter().enumerate() {
                 let pos = self.hold_cursor(h, f);
-                v.push(Outcome { note_id: Some(h.id), judgement: Judgement::Perfect, error: 0, hand: None, frame: f, target_frame: f, pos, part: Part::Tick(k as u16 + 1) });
+                v.push(Outcome { note_id: Some(h.id), judgement: Judgement::Perfect, error: 0, hand: None, frame: f, target_frame: f, pos, part: Part::Tick(k as u16 + 1), bullseye: false });
             }
         }
         for o in self.obstacles.list() {
-            v.push(Outcome { note_id: None, judgement: Judgement::MinePassed, error: 0, hand: None, frame: o.frame, target_frame: o.frame, pos: self.arena.head, part: Part::Obstacle });
+            v.push(Outcome { note_id: None, judgement: Judgement::MinePassed, error: 0, hand: None, frame: o.frame, target_frame: o.frame, pos: self.arena.head, part: Part::Obstacle, bullseye: false });
         }
         v.sort_by_key(|o| o.frame);
         v
@@ -879,6 +892,7 @@ impl Judge {
             target_frame: frame,
             pos: self.hold_cursor(hold, frame),
             part: Part::Tick(k as u16 + 1),
+            bullseye: false,
         }
     }
 
@@ -899,6 +913,7 @@ impl Judge {
                 target_frame: frame,
                 pos: self.hold_cursor(hold, frame),
                 part: Part::Break,
+                bullseye: false,
             });
         }
         for k in self.holds[h].next_tick..self.holds[h].ticks.len() {
@@ -997,25 +1012,26 @@ impl Judge {
             let err = s.frame - t.frame;
             let j = w.classify(err).expect("within good window");
             self.state[i] = TargetState::Done(j);
-            self.hit[i] = (s.frame, err);
             let pos = self.position(&t, s.frame);
-            let o = Outcome { note_id: Some(t.id), judgement: j, error: err, hand: Some(s.hand), frame: s.frame, target_frame: t.frame, pos, part: Part::Note };
+            let bullseye = self.pays_bullseyes() && ray_sphere(s.ray, pos, self.hit_radius(&t) * BULLSEYE).is_some();
+            self.hit[i] = (s.frame, err, bullseye);
+            let o = Outcome { note_id: Some(t.id), judgement: j, error: err, hand: Some(s.hand), frame: s.frame, target_frame: t.frame, pos, part: Part::Note, bullseye };
             match t.role {
                 Role::Note => out.push(o),
-                Role::Pip(k) => out.push(Outcome { part: Part::Pip(k), ..o }),
+                Role::Pip(k) => out.push(Outcome { part: Part::Pip(k), bullseye: false, ..o }),
                 Role::HoldHead { hold } => {
                     out.push(o);
                     self.activate(hold, s.hand, s.frame, out);
                 }
                 Role::TwinHalf { partner } => match self.state[partner] {
-                    TargetState::Pending => out.push(Outcome { part: Part::TwinHalf, ..o }),
+                    TargetState::Pending => out.push(Outcome { part: Part::TwinHalf, bullseye: false, ..o }),
                     TargetState::Done(pj) => {
-                        let (pf, perr) = self.hit[partner];
+                        let (pf, perr, both) = self.hit[partner];
                         if (s.frame - pf).abs() <= self.twin_gap && pj.rank() < 3 {
                             let (j, error) = if (pj.rank(), perr.abs()) > (j.rank(), err.abs()) { (pj, perr) } else { (j, err) };
-                            out.push(Outcome { judgement: j, error, ..o });
+                            out.push(Outcome { judgement: j, error, bullseye: bullseye && both, ..o });
                         } else {
-                            out.push(Outcome { judgement: Judgement::Miss, error: 0, ..o });
+                            out.push(Outcome { judgement: Judgement::Miss, error: 0, bullseye: false, ..o });
                         }
                     }
                 },
@@ -1034,6 +1050,7 @@ impl Judge {
                 target_frame: t.frame,
                 pos: self.position(&t, s.frame),
                 part: Part::Note,
+                bullseye: false,
             });
             return;
         }
@@ -1046,6 +1063,7 @@ impl Judge {
             target_frame: s.frame,
             pos: s.ray.origin + s.ray.dir.norm() * self.arena.strike,
             part: Part::Note,
+            bullseye: false,
         });
     }
 
@@ -1089,7 +1107,7 @@ impl Judge {
     fn pass_obstacle(&mut self, out: &mut Vec<Outcome>) {
         let Some((o, hit)) = self.obstacles.close() else { return };
         let judgement = if hit { Judgement::MineHit } else { Judgement::MinePassed };
-        out.push(Outcome { note_id: None, judgement, error: 0, hand: None, frame: o.frame, target_frame: o.frame, pos: self.arena.head, part: Part::Obstacle });
+        out.push(Outcome { note_id: None, judgement, error: 0, hand: None, frame: o.frame, target_frame: o.frame, pos: self.arena.head, part: Part::Obstacle, bullseye: false });
     }
 
     /// The first pending target's window closed at `closed`.
@@ -1098,7 +1116,7 @@ impl Judge {
         let t = self.targets[i];
         let j = if t.kind == NoteKind::Mine { Judgement::MinePassed } else { Judgement::Miss };
         self.state[i] = TargetState::Done(j);
-        let o = Outcome { note_id: Some(t.id), judgement: j, error: 0, hand: None, frame: closed, target_frame: t.frame, pos: self.position(&t, closed), part: Part::Note };
+        let o = Outcome { note_id: Some(t.id), judgement: j, error: 0, hand: None, frame: closed, target_frame: t.frame, pos: self.position(&t, closed), part: Part::Note, bullseye: false };
         match t.role {
             Role::Note => out.push(o),
             Role::Pip(k) => out.push(Outcome { part: Part::Pip(k), ..o }),
@@ -1162,6 +1180,47 @@ mod tests {
             (Some(3), Judgement::Good, ms(100)),
         ]);
         assert!(j.finished());
+    }
+
+    /// Dead centre, then `off` hit radii to the side of target `i`.
+    fn off_centre(j: &Judge, i: usize, hand: Hand, off: f32) -> Shot {
+        let t = j.targets()[i];
+        let s = aim(j, i, t.frame, hand);
+        let side = s.ray.dir.cross(Vec3 { x: 0.0, y: 1.0, z: 0.0 }).norm() * (j.hit_radius(&t) * off);
+        Shot { ray: Ray { origin: s.ray.origin + side, ..s.ray }, ..s }
+    }
+
+    #[test]
+    fn a_shot_through_the_middle_is_a_bullseye() {
+        let c = chart(&[(1, 480, NoteKind::Any, 3)]);
+        let hit = |off: f32, arena: Arena| {
+            let mut j = Judge::new(&c, RATE, arena);
+            let mut out = Vec::new();
+            j.update(&[off_centre(&j, 0, Hand::Right, off)], 0, &mut out);
+            assert_eq!(out[0].judgement, Judgement::Perfect, "{off}");
+            out[0].bullseye
+        };
+        let now = Arena::default();
+        assert!(hit(0.0, now) && hit(BULLSEYE - 0.02, now) && !hit(BULLSEYE + 0.02, now) && !hit(0.95, now));
+        assert!(!hit(0.0, Arena { assist: true, ..now }), "not with aim assist");
+        assert!(!hit(0.0, Arena { rules: BULLSEYE_RULES - 1, ..now }), "older runs replay as they were scored");
+    }
+
+    #[test]
+    fn a_twin_needs_both_halves_and_pips_have_no_bullseye() {
+        for (right, want) in [(0.0, true), (0.8, false)] {
+            let mut j = Judge::new(&twin(), RATE, Arena::default());
+            let mut out = Vec::new();
+            let half = |j: &Judge, hand: Hand| (0..2).find(|&i| j.targets()[i].kind.accepts(hand)).unwrap();
+            let shots = [off_centre(&j, half(&j, Hand::Left), Hand::Left, 0.0), off_centre(&j, half(&j, Hand::Right), Hand::Right, right)];
+            j.update(&shots, 0, &mut out);
+            assert_eq!(out.iter().map(|o| (o.part, o.bullseye)).collect::<Vec<_>>(), [(Part::TwinHalf, false), (Part::Note, want)]);
+        }
+        let mut j = Judge::new(&burst(), RATE, Arena::default());
+        let mut out = Vec::new();
+        let shots: Vec<Shot> = (0..j.targets().len()).map(|i| off_centre(&j, i, Hand::Left, 0.0)).collect();
+        j.update(&shots, 0, &mut out);
+        assert!(out.iter().all(|o| o.judgement == Judgement::Perfect && o.bullseye == (o.part == Part::Note)), "{out:?}");
     }
 
     #[test]
@@ -1752,6 +1811,6 @@ mod tests {
         assert_eq!(p.len(), 1 + 4 + 1 + 4 + 1);
         assert!(p.windows(2).all(|w| w[0].frame <= w[1].frame));
         let max = crate::score::max_score_for(&j, Difficulty::Normal);
-        assert_eq!(max, 4 * 300 + 4 * 20 + 3 * 100);
+        assert_eq!(max, 4 * 450 + 4 * 20 + 3 * 100);
     }
 }

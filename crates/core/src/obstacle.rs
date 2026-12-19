@@ -450,7 +450,7 @@ mod tests {
 
     #[test]
     fn a_hit_costs_the_combo_and_life_and_a_pass_gives_points() {
-        let at = |judgement| Outcome { note_id: None, judgement, error: 0, hand: None, frame: 0, target_frame: 0, pos: Vec3::ZERO, part: Part::Obstacle };
+        let at = |judgement| Outcome { note_id: None, judgement, error: 0, hand: None, frame: 0, target_frame: 0, pos: Vec3::ZERO, part: Part::Obstacle, bullseye: false };
         let mut s = ScoreState::new(Difficulty::Normal, false);
         (s.combo, s.streak) = (12, 12);
         s.apply(&at(Judgement::MinePassed));

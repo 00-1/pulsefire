@@ -120,6 +120,7 @@ fn play_all(style: BotStyle, tag: &str, modifier: Modifier, check: Check) -> (Ve
     // and strays in one chart, broken holds.
     let mut spread = [(0usize, 10_000u32, 0u32, 0u32, 0usize); 4];
     let mut totals = [Breakdown::default(); 4];
+    let mut bullseyes = [(0u32, 0u32); 4];
     d.idle(5);
     assert_eq!(d.screen(), Screen::Title);
     d.press(Act::Play);
@@ -189,9 +190,11 @@ fn play_all(style: BotStyle, tag: &str, modifier: Modifier, check: Check) -> (Ve
                     charts += 1;
                     let sp = &mut spread[diff as usize];
                     *sp = (sp.0 + 1, sp.1.min(r.acc_bp), sp.2.max(r.counts[3] + r.counts[4]), sp.3.max(r.counts[5]), sp.4 + d.breaks.len());
+                    let centred = &mut bullseyes[diff as usize];
+                    *centred = (centred.0 + r.bullseyes.0, centred.1 + r.bullseyes.1);
                     let line = format!(
-                        "{tag} {id} {diff:?}: {frames} frames, counts {:?} (P/G/G/M/mine/stray), {chart}, max combo {}, fc {}, acc {}, timing {:?}, {}, peak instances {:?}",
-                        r.counts, r.max_combo, r.full_combo, r.acc_bp, r.timing_ms, fastest.unwrap_or_default(), d.peak
+                        "{tag} {id} {diff:?}: {frames} frames, counts {:?} (P/G/G/M/mine/stray), bullseyes {:?}, {chart}, max combo {}, fc {}, acc {}, timing {:?}, {}, peak instances {:?}",
+                        r.counts, r.bullseyes, r.max_combo, r.full_combo, r.acc_bp, r.timing_ms, fastest.unwrap_or_default(), d.peak
                     );
                     if r.difficulty != diff || !check(r, &run) {
                         failures.push(format!("{line} (played {:?}); unfair misses {:?}; strays {:?}; breaks {:?}", r.difficulty, run.unfair, d.strays, d.breaks));
@@ -219,7 +222,7 @@ fn play_all(style: BotStyle, tag: &str, modifier: Modifier, check: Check) -> (Ve
     println!("{tag}: {charts} charts played");
     for diff in Difficulty::ALL {
         let (n, acc, miss, stray, breaks) = spread[diff as usize];
-        println!("{tag} {diff:?}: {n} charts, lowest acc {}.{:02} %, most misses {miss}, most strays {stray}, broken holds {breaks}, setlist {}", acc / 100, acc % 100, totals[diff as usize]);
+        println!("{tag} {diff:?}: {n} charts, lowest acc {}.{:02} %, most misses {miss}, most strays {stray}, broken holds {breaks}, setlist {}, bullseyes {:?}", acc / 100, acc % 100, totals[diff as usize], bullseyes[diff as usize]);
     }
     (failures, totals)
 }
@@ -248,7 +251,7 @@ fn fastest_hold(j: &pulsefire_core::judge::Judge) -> String {
 #[test]
 fn perfect_bot_gets_a_perfect_run_on_every_chart() {
     let (failures, _) = play_all(BotStyle::default(), "perfect", Modifier::None, |r, _| {
-        r.counts[0] > 0 && r.counts[1..].iter().all(|&c| c == 0) && r.full_combo && r.acc_bp == 10_000
+        r.counts[0] > 0 && r.counts[1..].iter().all(|&c| c == 0) && r.full_combo && r.acc_bp == 10_000 && r.bullseyes.0 == r.bullseyes.1
     });
     assert!(failures.is_empty(), "imperfect runs:\n{}", failures.join("\n"));
 }
@@ -261,6 +264,8 @@ fn perfect_bot_gets_a_perfect_run_on_every_chart() {
 /// notes and pips hit. The player's own wide shots on burst pips (0.38 m at
 /// 7 m) count towards the aggregate limit. Hard >= 97 % and Expert >= 90 %
 /// per chart. Their pips (0.29 / 0.24 m) are aim-limited by design.
+/// Hard and Expert: a quarter to 85 % of the hits are bullseyes, so aiming for
+/// the middle is neither given nor out of reach.
 /// Catches charts only a perfect player can clear: holds too fast to
 /// track, twins or bursts too tight. Three players (seeds), parallel tests.
 fn steady_human(seed: u64, modifier: Modifier) {
@@ -271,6 +276,7 @@ fn steady_human(seed: u64, modifier: Modifier) {
         let [_, _, _, miss, mine, _] = r.counts;
         run.breaks == 0
             && mine == 0
+            && (r.difficulty < Difficulty::Hard || (25..=85).contains(&(100 * r.bullseyes.0 / r.bullseyes.1.max(1))))
             && match r.difficulty {
                 Difficulty::Easy => miss == 0 && r.full_combo,
                 Difficulty::Normal => run.missed.notes.missed <= 1 && run.unfair.is_empty(),

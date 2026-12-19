@@ -50,6 +50,11 @@ fn base_points(j: Judgement) -> u32 {
     }
 }
 
+/// Extra for a bullseye: half the hit's points again.
+fn bullseye_points(o: &Outcome) -> u32 {
+    if o.bullseye { base_points(o.judgement) / 2 } else { 0 }
+}
+
 /// Burst pip points (GAME_DESIGN §4).
 fn pip_points(j: Judgement) -> u32 {
     match j {
@@ -144,6 +149,9 @@ pub struct ScoreState {
     pub mine_hit: u32,
     pub mine_passed: u32,
     pub stray: u32,
+    /// Notes hit at all, and those hit through the middle.
+    pub notes_hit: u32,
+    pub bullseyes: u32,
     pub ticks_held: u32,
     pub ticks_dropped: u32,
     pub holds_broken: u32,
@@ -184,6 +192,8 @@ impl ScoreState {
             mine_hit: 0,
             mine_passed: 0,
             stray: 0,
+            notes_hit: 0,
+            bullseyes: 0,
             ticks_held: 0,
             ticks_dropped: 0,
             holds_broken: 0,
@@ -230,7 +240,9 @@ impl ScoreState {
                     Judgement::MinePassed => self.mine_passed += 1,
                     Judgement::Stray => self.stray += 1,
                 }
-                (base_points(j), true, 1.0)
+                self.bullseyes += u32::from(o.bullseye);
+                self.notes_hit += u32::from(base_points(j) > 0);
+                (base_points(j) + bullseye_points(o), true, 1.0)
             }
             Part::Pip(_) => {
                 match j {
@@ -391,11 +403,23 @@ mod tests {
     use crate::geom::Vec3;
 
     fn o(j: Judgement, error: i64) -> Outcome {
-        Outcome { note_id: Some(0), judgement: j, error, hand: None, frame: 0, target_frame: -error, pos: Vec3::ZERO, part: Part::Note }
+        Outcome { note_id: Some(0), judgement: j, error, hand: None, frame: 0, target_frame: -error, pos: Vec3::ZERO, part: Part::Note, bullseye: false }
     }
 
     fn p(part: Part, j: Judgement) -> Outcome {
         Outcome { part, ..o(j, 0) }
+    }
+
+    #[test]
+    fn a_bullseye_pays_half_again_and_leaves_the_grade_alone() {
+        for (j, points) in [(Judgement::Perfect, 450), (Judgement::Great, 300), (Judgement::Good, 150)] {
+            let (mut plain, mut centred) = (ScoreState::new(Difficulty::Hard, false), ScoreState::new(Difficulty::Hard, false));
+            plain.apply(&o(j, 0));
+            centred.apply(&Outcome { bullseye: true, ..o(j, 0) });
+            assert_eq!(centred.score, points);
+            assert_eq!((plain.accuracy_bp(), plain.health, plain.streak), (centred.accuracy_bp(), centred.health, centred.streak));
+            assert_eq!((centred.notes_hit, centred.bullseyes, plain.notes_hit, plain.bullseyes), (1, 1, 1, 0));
+        }
     }
 
     #[test]

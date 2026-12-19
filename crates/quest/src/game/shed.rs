@@ -226,7 +226,7 @@ mod tests {
     fn the_oldest_plate_gives_way_at_the_cap() {
         let mut p = armoured(1, "f2");
         for k in 0..=MAX_SHEDS {
-            let o = Outcome { note_id: Some(1), judgement: Judgement::Perfect, error: 0, hand: Some(Hand::Left), frame: p.judge.targets()[0].frame, target_frame: p.judge.targets()[0].frame, pos: p.judge.position(&p.judge.targets()[0], 0), part: Part::Note };
+            let o = Outcome { note_id: Some(1), judgement: Judgement::Perfect, error: 0, hand: Some(Hand::Left), frame: p.judge.targets()[0].frame, target_frame: p.judge.targets()[0].frame, pos: p.judge.position(&p.judge.targets()[0], 0), part: Part::Note, bullseye: false };
             p.shed_plate(&o, k as f64);
         }
         assert_eq!(p.sheds.len(), MAX_SHEDS);
