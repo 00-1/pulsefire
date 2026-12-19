@@ -12,7 +12,7 @@
 //! attempt is over.
 
 use pulsefire_audio::song::{Section, SongSpec, CATALOGUE};
-use pulsefire_core::chart::{Chart, Difficulty, NoteKind, Shape, MAX_PATH};
+use pulsefire_core::chart::{Chart, Difficulty, Hand, NoteKind, Shape, MAX_PATH};
 use pulsefire_core::geom::{v3, Vec3};
 use pulsefire_core::obstacle::{Kind, Obstacle};
 use pulsefire_core::score::ScoreState;
@@ -37,6 +37,8 @@ pub enum Stage {
     Holds,
     Twins,
     Bursts,
+    /// Armoured, splitting and shielded targets.
+    Tough,
     Mines,
     /// Walls to lean from and a beam to duck. Left out with OBSTACLES off.
     Dodge,
@@ -56,7 +58,7 @@ pub enum Demo {
     HoldPath,
 }
 
-pub const STAGES: [Stage; 8] = [Stage::Pulse, Stage::Colours, Stage::Holds, Stage::Twins, Stage::Bursts, Stage::Mines, Stage::Dodge, Stage::Mix];
+pub const STAGES: [Stage; 9] = [Stage::Pulse, Stage::Colours, Stage::Holds, Stage::Twins, Stage::Bursts, Stage::Tough, Stage::Mines, Stage::Dodge, Stage::Mix];
 
 impl Stage {
     pub fn label(self) -> &'static str {
@@ -66,6 +68,7 @@ impl Stage {
             Stage::Holds => "HOLD",
             Stage::Twins => "TWIN",
             Stage::Bursts => "BURST",
+            Stage::Tough => "TOUGH",
             Stage::Mines => "MINE",
             Stage::Dodge => "DODGE",
             Stage::Mix => "MIX",
@@ -91,7 +94,7 @@ impl Stage {
 }
 
 // Practice track: First Light's sound, long enough for the worst case
-// (seven stages x three tries plus the mixed run, with gaps).
+// (eight stages x three tries plus the mixed run, with gaps).
 const PRACTICE: &[(Section, u32)] = &[
     (Section::Intro, 2),
     (Section::Build, 2),
@@ -158,6 +161,10 @@ impl Draft {
         let n = Note { shape, ..Note::tap(self.id(), self.at(beat), kind, cells[0].0 as u8, cells[0].1) };
         self.notes.push(n);
     }
+    fn shaped(&mut self, beat: f32, col: u8, row: f32, shape: Shape) {
+        let note = Note { shape, ..Note::tap(self.id(), self.at(beat), NoteKind::Any, col, row) };
+        self.notes.push(note);
+    }
     fn burst(&mut self, beat: f32, col: u8, row: f32, n: u8, step: u64, dir: (f32, f32)) {
         let shape = Shape::Burst { n, step, dir };
         let note = Note { shape, ..Note::tap(self.id(), self.at(beat), NoteKind::Any, col, row) };
@@ -208,6 +215,13 @@ pub fn stage_notes(stage: Stage, start_bar: u64) -> Vec<Note> {
                 d.burst(beat + 4.0, col, 2.0, 3, BEAT / 2, (dx, 0.0));
             }
         }
+        Stage::Tough => {
+            d.shaped(0.0, 3, 2.0, Shape::Armour { n: 1, step: BEAT });
+            d.shaped(4.0, 2, 2.5, Shape::Armour { n: 2, step: BEAT });
+            d.shaped(8.0, 3, 2.0, Shape::Split { step: BEAT, dir: (1.0, 0.0) });
+            d.shaped(12.0, 4, 2.0, Shape::Guard { side: Hand::Right });
+            d.shaped(14.0, 2, 2.0, Shape::Guard { side: Hand::Left });
+        }
         Stage::Mines => {
             let taps = [(3, 2.0), (2, 2.5), (4, 2.5), (3, 3.0), (2, 2.0), (4, 2.0), (3, 2.5), (3, 2.0)];
             let mines = [(3, 3.0), (3, 2.0), (2, 3.0), (4, 2.0), (3, 2.5), (2, 2.0), (4, 3.0)];
@@ -230,7 +244,7 @@ pub fn stage_notes(stage: Stage, start_bar: u64) -> Vec<Note> {
             d.tap(2.0, L, 2, 2.0);
             d.tap(3.0, R, 4, 2.0);
             d.twin(4.0, (2, 2.5), (4, 2.5));
-            d.tap(6.0, Any, 3, 3.0);
+            d.shaped(6.0, 3, 3.0, Shape::Guard { side: Hand::Right });
             d.tap(7.0, M, 3, 2.0);
             d.hold(8.0, Any, 3.0, &[(2.0, 2.0), (4.0, 2.0)]);
             d.burst(12.0, 1, 2.0, 3, BEAT / 2, (1.0, 0.0));
@@ -244,7 +258,7 @@ pub fn stage_notes(stage: Stage, start_bar: u64) -> Vec<Note> {
             d.twin(22.0, (2, 3.0), (4, 3.0));
             d.hold(24.0, R, 3.0, &[(5.0, 2.0), (4.0, 3.0)]);
             d.burst(28.0, 5, 2.0, 3, BEAT / 2, (-1.0, 0.0));
-            d.tap(30.0, Any, 3, 2.0);
+            d.shaped(30.0, 3, 2.0, Shape::Armour { n: 1, step: BEAT });
             d.tap(32.0, L, 2, 2.0);
             d.tap(33.0, R, 4, 2.0);
             d.tap(34.0, L, 1, 2.5);
@@ -514,9 +528,12 @@ mod tests {
         assert!(kinds(Stage::Holds).iter().all(|n| matches!(n.shape, Shape::Hold { .. })));
         assert!(kinds(Stage::Twins).iter().all(|n| matches!(n.shape, Shape::Twin { .. })));
         assert!(kinds(Stage::Bursts).iter().all(|n| matches!(n.shape, Shape::Burst { .. })));
+        assert!(kinds(Stage::Tough).iter().all(|n| matches!(n.shape, Shape::Armour { .. } | Shape::Split { .. } | Shape::Guard { .. })));
         assert!(kinds(Stage::Mines).iter().any(|n| n.kind == NoteKind::Mine));
         let mix = kinds(Stage::Mix);
-        let wants: [fn(&Note) -> bool; 4] = [
+        let wants: [fn(&Note) -> bool; 6] = [
+            |n| matches!(n.shape, Shape::Armour { .. }),
+            |n| matches!(n.shape, Shape::Guard { .. }),
             |n| matches!(n.shape, Shape::Hold { .. }),
             |n| matches!(n.shape, Shape::Twin { .. }),
             |n| matches!(n.shape, Shape::Burst { .. }),
@@ -659,7 +676,7 @@ mod tests {
         assert!(!t.done());
         assert_eq!(t.finish(&idle, 4.0), Verdict::Done);
         assert!(t.done());
-        assert_eq!(t.results, vec![false, true, true, true, true, true, true, true]);
+        assert_eq!(t.results, vec![false, true, true, true, true, true, true, true, true]);
     }
 
     #[test]

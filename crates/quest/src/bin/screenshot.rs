@@ -455,17 +455,28 @@ unsafe fn run(out: &Path) {
     let targets = renderer.make_targets(&[image], &[], extent).expect("targets");
 
     let mut cam = Camera { gpu: &gpu, renderer: &mut renderer, targets: &targets, image, extent, blank: None, work: Vec::new() };
-    arena_gallery(&mut cam, out);
-    mine_gallery(&mut cam, out);
-    obstacle_gallery(&mut cam, out);
-    show_gallery(&mut cam, out);
-    debris_gallery(&mut cam, out);
-    if std::env::args().nth(2).as_deref() != Some("arenas") {
-        gameplay(&mut cam, out);
-        expert_peaks(&mut cam, out);
-        stereo_probe(&mut cam, out);
-        dither::probe(&mut cam, out);
-        app_screens(&mut cam, out);
+    // All of them, or the sets named after the output folder ("arenas" is the
+    // first six), so that a check of one change is quick.
+    let want: Vec<String> = std::env::args().skip(2).collect();
+    type Set = fn(&mut Camera, &Path);
+    let sets: [(&str, Set); 11] = [
+        ("arena", arena_gallery),
+        ("enemy", enemy_gallery),
+        ("mine", mine_gallery),
+        ("obstacle", obstacle_gallery),
+        ("show", show_gallery),
+        ("debris", debris_gallery),
+        ("gameplay", gameplay),
+        ("peaks", expert_peaks),
+        ("stereo", stereo_probe),
+        ("dither", dither::probe),
+        ("app", app_screens),
+    ];
+    assert!(want.iter().all(|w| w == "arenas" || sets.iter().any(|s| s.0 == w)), "unknown set in {want:?}");
+    for (i, (name, set)) in sets.into_iter().enumerate() {
+        if want.is_empty() || want.iter().any(|w| w == name || (w == "arenas" && i < 6)) {
+            set(&mut cam, out);
+        }
     }
     let work = std::mem::take(&mut cam.work);
     report(work, out);
@@ -681,7 +692,10 @@ fn expert_peaks(cam: &mut Camera, out: &Path) {
             });
         }
     }
-    for song in songs.iter().filter(|s| !s.tutorial) {
+    // PEAKS=k/n: every nth song from the kth, to share the work out.
+    let share = std::env::var("PEAKS").ok().and_then(|v| v.split_once('/').and_then(|(k, n)| Some((k.parse().ok()?, n.parse().ok()?))));
+    let (from, every): (usize, usize) = share.unwrap_or((0, 1));
+    for song in songs.iter().filter(|s| !s.tutorial).skip(from).step_by(every) {
         let id = song.id;
         let mut d = Driver::new(profile.clone());
         d.idle(5);
@@ -800,6 +814,76 @@ fn arena_gallery(cam: &mut Camera, out: &Path) {
         if spec.id == "tin-carousel" {
             dither::compare(cam, &scene, out, "arena-tin-carousel");
         }
+    }
+}
+
+/// Every species near enough to judge its drawing, just before its beat:
+/// free, left and right, as `enemies.png`.
+fn enemy_gallery(cam: &mut Camera, out: &Path) {
+    use pulsefire::enemies::{self, Stance};
+    let hands = [pulsefire::game::LEFT_COLOUR, pulsefire::game::RIGHT_COLOUR];
+    let mut scene = Scene::default();
+    for (k, s) in enemies::ALL.into_iter().enumerate() {
+        let (col, row) = ((k % 5) as f32 - 2.0, (k / 5) as f32);
+        let body = [[0.85, 0.75, 1.00], hands[0], hands[1]][k % 3];
+        enemies::draw(&mut scene, s, &Stance {
+            pos: [0.62 * col, HEAD[1] + 0.62 * (1.0 - row), -2.4],
+            face: math::quat_axis_angle([0.0, 1.0, 0.0], -0.2 * col),
+            size: 0.28,
+            body,
+            trim: enemies::trim(k as u8, s, body, &hands),
+            glow: [0.3, 0.6, 1.0][k / 5],
+            beat: Some(4.25),
+            id: k as u32,
+        });
+    }
+    cam.capture(&scene, &out.join("enemies.png"));
+
+    // Every kind at once, as charted: a splitter before and after its beat, a
+    // swarm, a pair, an armoured one whole and with a plate gone, shields.
+    let text = "pulsefire-chart 1\nsong t\nseed 0x1\ndifficulty hard\nppq 480\ntempo 0 120.0\n\
+        armour 960 1 any b3 n=2 step=480\nsplit 960 2 any d3 step=240 dir=+1,+0\nguard 960 3 L f3 shield=L\n\
+        armour 960 4 R b2 n=1 step=480\nburst 960 5 any d2 n=3 step=120 dir=+0.5,+0\nguard 960 6 R f2 shield=R\n\
+        mine 1200 8 - a3\ntwin 1440 7 - c4,e4\nhold 1440 9 any c1 dur=960 path=c1>e1\n";
+    let chart = pulsefire_core::Chart::parse(text).expect("gallery chart");
+    for (name, secs, hits) in [("before", 0.85, 0), ("broken", 1.13, 6)] {
+        let mut play = Play::new(&chart, RATE, HEAD);
+        play.view = pulsefire::app::view_of(&Profile::default(), "moth-parade");
+        let frame = (secs * f64::from(RATE)) as i64;
+        let targets = play.judge.targets().to_vec();
+        for (i, t) in targets.iter().enumerate().filter(|(_, t)| t.sub == 0 && t.frame < frame).take(hits) {
+            let hand = if t.kind == NoteKind::Right { Hand::Right } else { Hand::Left };
+            let pose = aim(&play, i, t.frame, hand);
+            play.shoot(t.frame, hand, pose, t.frame as f64 / f64::from(RATE), &mut Vec::new());
+        }
+        play.update(frame, secs, &mut Vec::new());
+        let hands = hands_for(&play, frame);
+        let mut scene = Scene::default();
+        play.build_scene(frame, secs, secs * 2.0, &hands, &mut scene);
+        cam.capture(&scene, &out.join(format!("kinds-{name}.png")));
+    }
+
+    // The boss in the middle of its fight and just after its end.
+    for (id, name, ms) in [("moth-parade", "fight", -4000), ("night-courier", "fight", -4000), ("ember-relay", "fight", -6000), ("ember-relay", "dead", 180), ("moth-parade", "dead", 400)] {
+        let spec = find(id).expect("song");
+        let song = Song::generate(spec);
+        let chart = song.chart(Difficulty::Hard);
+        let mut play = Play::new(&chart, RATE, HEAD);
+        play.view = pulsefire::app::view_of(&Profile::default(), id);
+        let bars = spec.boss_bars();
+        let [from, to] = [bars.start, bars.end].map(|b| chart.tempo.tick_to_frame(b * 4 * u64::from(pulsefire_core::tempo::PPQ), RATE));
+        play.set_boss([from, to]);
+        let last = play.judge.targets().iter().filter(|t| t.kind != NoteKind::Mine && t.frame < to).map(|t| t.frame).max().expect("targets");
+        let frame = last + i64::from(RATE) * ms / 1000;
+        let hit = play.judge.targets().iter().filter(|t| t.kind != NoteKind::Mine && t.frame <= frame).count();
+        render_frame(&mut play, hit);
+        let t = frame as f64 / f64::from(RATE);
+        play.update(frame, t, &mut Vec::new());
+        let hands = hands_for(&play, frame);
+        let mut scene = Scene::default();
+        play.build_scene_with(frame, t, chart.tempo.beat_at_seconds(t), None, true, &hands, &mut scene);
+        let n = cam.capture(&scene, &out.join(format!("boss-{id}-{name}.png")));
+        println!("boss {id} {name}: instances {n}");
     }
 }
 

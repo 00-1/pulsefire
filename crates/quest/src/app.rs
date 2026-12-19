@@ -729,6 +729,8 @@ pub struct App {
 
 impl App {
     pub fn new(profile: Profile, rate: u32) -> App {
+        // Built on first use: now, not on the first hit.
+        crate::enemies::cells(crate::enemies::ALL[0]);
         let fe = FrontEnd::new(profile, pulsefire_game::catalogue::songs());
         let mut fe = fe;
         fe.set_calibration_enabled(true, rate);
@@ -2044,6 +2046,8 @@ impl App {
                 if play.progress_end.is_some() {
                     let secs = pulsefire_game::practice::sections(prep.spec.id);
                     play.set_sections(secs.iter().map(|s| prep.beat_frame(i64::from(s.start_bar + s.bars) * 4, self.rate)));
+                    let bars = prep.spec.boss_bars();
+                    play.set_boss([bars.start, bars.end].map(|b| prep.beat_frame(b as i64 * 4, self.rate)));
                 }
                 let (count_in, loop_end) = match section.as_ref().or(endless.as_ref().map(|e| &e.1)) {
                     // The deck loops the clicks with the music: every pass counts in.
@@ -2797,7 +2801,7 @@ mod tests {
             let (shots, aim) = rig.bot();
             rig.step(&shots, aim, false);
             frames += 1;
-            saw_targets |= rig.scene.lists[MeshId::Gem as usize].len() + rig.scene.lists[MeshId::Spike as usize].len() > 0;
+            saw_targets |= crate::enemies::bodies(&rig.scene).count() + rig.scene.lists[MeshId::Spike as usize].len() > 0;
             if let Some(r) = rig.app.run.as_ref().filter(|r| r.end_t.is_none()) {
                 let t = r.tutorial.as_ref().unwrap();
                 assert_eq!(r.play.view.show_ms, t.stage() == tutorial::Stage::Pulse, "early/late readout only forced in the Pulse lesson ({:?})", t.stage());
@@ -2992,7 +2996,7 @@ mod tests {
         rig.press(Act::CalAccept);
         assert_eq!(rig.app.fe.profile.settings.get(Key::InputOffset), 0);
         rig.press(Act::CalSkip);
-        let gems = |rig: &Rig| rig.scene.lists[crate::mesh::MeshId::Gem as usize].len();
+        let gems = |rig: &Rig| crate::enemies::bodies(&rig.scene).count();
         let menu_gems = gems(&rig);
         rig.press(Act::CalStart);
         assert!(rig.app.fe.verifying() && rig.app.verify.is_some());

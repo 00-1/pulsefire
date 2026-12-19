@@ -128,6 +128,7 @@ pub fn crash(o: &Obstacle, head: [f32; 3], out: &mut Vec<Voxel>, cap: usize, t: 
         radius: 0.22,
         body: BODY,
         hot: EDGE,
+        made_of: None,
         force: 0.3,
         count: 16,
         seed: o.frame as u32,

@@ -88,7 +88,7 @@ fn one_hand_col(col: f32) -> f32 {
 fn end_cell(n: &Note) -> (f32, f32) {
     match n.shape {
         Shape::Hold { path, len, .. } => path[usize::from(len).max(1) - 1],
-        Shape::Burst { n: pips, .. } => n.pip_cell(pips),
+        Shape::Burst { .. } | Shape::Split { .. } => n.pip_cell(n.pips().0),
         _ => (f32::from(n.col), n.row),
     }
 }
@@ -119,12 +119,13 @@ impl Chart {
     /// off the beat first. Mines stay. Ids and ticks are unchanged.
     pub fn one_handed(&self, hand: Hand) -> Chart {
         let kind = if hand == Hand::Left { NoteKind::Left } else { NoteKind::Right };
-        let quickest = one_hand_limits(self.difficulty).0;
+        let (quickest, speed) = one_hand_limits(self.difficulty);
         let narrow = |n: &Note| {
             let mut n = *n;
             n.col = one_hand_col(f32::from(n.col)) as u8;
             match &mut n.shape {
-                Shape::Tap => {}
+                Shape::Tap | Shape::Armour { .. } | Shape::Guard { .. } => {}
+                Shape::Split { dir, .. } => dir.0 *= ONE_HAND_WIDTH,
                 Shape::Twin { col2, .. } => *col2 = one_hand_col(f32::from(*col2)) as u8,
                 Shape::Hold { path, len, .. } => {
                     for p in &mut path[..usize::from(*len)] {
@@ -145,9 +146,11 @@ impl Chart {
                     }
                     n.shape = Shape::Tap;
                 }
-                Shape::Burst { step, .. } => {
+                Shape::Burst { step, .. } | Shape::Armour { step, .. } | Shape::Split { step, .. } => {
                     let secs = self.tempo.tick_to_seconds(n.tick + step) - self.tempo.tick_to_seconds(n.tick);
-                    if secs + 0.001 < quickest {
+                    // Between a splitter's two the hand crosses the whole way.
+                    let across = if let Shape::Split { dir, .. } = n.shape { f64::from(24.0 * dir.0.hypot(dir.1)) / speed } else { 0.0 };
+                    if secs + 0.001 < quickest.max(across) {
                         n.shape = Shape::Tap;
                     }
                 }
@@ -182,7 +185,9 @@ impl Chart {
             let (col, row) = (n.col, n.row);
             n.col = flip(col);
             match &mut n.shape {
-                Shape::Tap => {}
+                Shape::Tap | Shape::Armour { .. } => {}
+                Shape::Guard { side } => *side = if *side == Hand::Left { Hand::Right } else { Hand::Left },
+                Shape::Split { dir, .. } => dir.0 = 0.0 - dir.0,
                 Shape::Twin { col2, row2 } => {
                     // The note's own cell is always the left-hand shell.
                     n.col = flip(*col2);

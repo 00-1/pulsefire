@@ -108,7 +108,7 @@ pub fn measure(song: &Song, chart: &Chart) -> Flow {
         // Pips have used both hands, and a hold leaves one hand to play on.
         match n.shape {
             Shape::Hold { dur, .. } => held = n.tick + dur + u64::from(PPQ) / 2,
-            Shape::Burst { .. } => {
+            Shape::Burst { .. } | Shape::Armour { .. } | Shape::Split { .. } => {
                 prev = None;
                 continue;
             }
@@ -163,10 +163,7 @@ pub fn section_row(song: &Song, c: &Chart) -> String {
     for n in c.notes.iter().filter(|n| n.kind != NoteKind::Mine) {
         let s = song.bar_sections.get((n.tick / BAR) as usize);
         if let Some(k) = s.and_then(|s| KINDS.iter().position(|x| x == s)) {
-            count[k] += match n.shape {
-                Shape::Burst { n, .. } => 1 + usize::from(n),
-                _ => 1,
-            };
+            count[k] += 1 + usize::from(n.pips().0);
             holds[k] += usize::from(matches!(n.shape, Shape::Hold { .. }));
         }
     }

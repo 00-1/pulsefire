@@ -226,7 +226,7 @@ mod tests {
         let end = s.end_tick();
         let late = format!("{ok}tap {} 999999 any d2\n", end + 1);
         assert!(matches!(refuse(&late, Difficulty::Hard), Reject::PastEnd { id: 999_999, .. }));
-        let note = |l: &str| ["tap ", "mine ", "twin ", "hold ", "burst ", "armor "].iter().any(|k| l.starts_with(k));
+        let note = |l: &str| ["tap ", "mine ", "twin ", "hold ", "burst ", "armour ", "split ", "guard "].iter().any(|k| l.starts_with(k));
         let header: String = ok.lines().take_while(|l| !note(l)).map(|l| format!("{l}\n")).collect();
         assert!(header.contains("difficulty hard") && !header.contains("\ntap"), "{header}");
         let overflow = format!("{header}hold 480 1 L d2 dur={}", u64::MAX);

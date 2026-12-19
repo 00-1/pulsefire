@@ -457,9 +457,11 @@ impl Renderer {
         d.cmd_push_constants(cmd, self.layout, vk::ShaderStageFlags::VERTEX, 0, pc);
         d.cmd_bind_vertex_buffers(cmd, 0, &[self.vertices.buf, buf.buf], &[0, 0]);
         d.cmd_bind_index_buffer(cmd, self.indices.buf, 0, vk::IndexType::UINT32);
-        // Lists are in pass order (opaque, sky, glow): at most three binds.
+        // Everything solid, the land, the sky, then what adds light: one bind each.
         let mut bound = None;
-        for (m, &(first_inst, count)) in offsets.iter().enumerate() {
+        let in_pass = |p: Pass| (0..MESH_COUNT).filter(move |&m| pass_of(m) == p);
+        for m in in_pass(Pass::Opaque).chain(in_pass(Pass::Sky)).chain(in_pass(Pass::Glow)) {
+            let (first_inst, count) = offsets[m];
             // Behind everything opaque, before the sky that fills the rest.
             if m == MeshId::Sky as usize && !self.ride_draws.is_empty() {
                 d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, self.pipelines[Pass::Ground as usize]);
