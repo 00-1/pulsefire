@@ -3218,10 +3218,13 @@ mod tests {
         assert_eq!(rig.host.saves, saves + 1, "nothing new to save");
     }
 
-    /// A player who does what the panels suggest: STAND, the clicks (tapped
-    /// 20 ms late), the lessons, then the first song on Easy.
     #[test]
     fn a_left_controller_alone_can_start_the_guide_and_reach_the_first_song() {
+        left_guide(false);
+        left_guide(true);
+    }
+
+    fn left_guide(accept: bool) {
         use pulsefire_game::Act;
         let mut rig = Rig::new();
         rig.tracked[1] = false;
@@ -3229,7 +3232,16 @@ mod tests {
         rig.press(Act::Toggle(Key::OneHand));
         rig.press(Act::Toggle(Key::DominantHand));
         rig.press(Act::Posture(true));
-        rig.press(Act::CalSkip);
+        if accept {
+            accept_guide_clicks(&mut rig, 0);
+            let (_, saved) = rig.host.saved.as_ref().unwrap();
+            let p = Profile::parse(&saved.to_text()).unwrap();
+            assert!(p.calibrated && p.settings.flag(Key::OneHand));
+            assert_eq!(p.settings.get(Key::DominantHand), 0);
+            assert_eq!(p.settings.get(Key::InputOffset), 20);
+        } else {
+            rig.press(Act::CalSkip);
+        }
         rig.shoot_start_target();
         for _ in 0..90 * 240 {
             if rig.app.screen() == Screen::Results {
@@ -3245,6 +3257,29 @@ mod tests {
         assert_eq!(rig.app.run.as_ref().unwrap().play.modifier(), Modifier::OneHand);
     }
 
+    fn accept_guide_clicks(rig: &mut Rig, hand: usize) {
+        use pulsefire_game::Act;
+        rig.press(Act::CalStart);
+        let (first, period) = ((1.5 * RATE as f64) as i64, i64::from(RATE) * 60 / 100);
+        let late = i64::from(RATE) / 50;
+        let mut guard = 0;
+        while rig.app.fe.calibration_running() {
+            guard += 1;
+            assert!(guard < 3000, "clicks never finished");
+            let now = rig.app.cal_gen.and_then(|g| rig.song_now(g));
+            let shots: Vec<_> = now
+                .into_iter()
+                .flat_map(|now| (0..24).map(move |i| (now, first + i * period + late)))
+                .filter(|&(now, f)| f <= now && f > now - 533)
+                .map(|(now, f)| Shot { hand, ..rig.shot_at(now, f, [0.0, 0.0, -1.0]) })
+                .collect();
+            rig.step(&shots, None, false);
+        }
+        rig.press(Act::CalAccept);
+    }
+
+    /// A player who does what the panels suggest: STAND, the clicks (tapped
+    /// 20 ms late), the lessons, then the first song on Easy.
     #[test]
     fn a_guided_first_launch_reaches_the_results_of_a_first_song() {
         use pulsefire_game::Act;
@@ -3258,23 +3293,7 @@ mod tests {
         }
         assert!(rig.app.title_music, "the first panel has the title's music");
         rig.press(Act::Posture(false));
-        rig.press(Act::CalStart);
-        let (first, period) = ((1.5 * RATE as f64) as i64, i64::from(RATE) * 60 / 100);
-        let late = i64::from(RATE) / 50;
-        let mut guard = 0;
-        while rig.app.fe.calibration_running() {
-            guard += 1;
-            assert!(guard < 3000, "clicks never finished");
-            let now = rig.app.cal_gen.and_then(|g| rig.song_now(g));
-            let shots: Vec<_> = now
-                .into_iter()
-                .flat_map(|now| (0..24).map(move |i| (now, first + i * period + late)))
-                .filter(|&(now, f)| f <= now && f > now - 533)
-                .map(|(now, f)| rig.shot_at(now, f, [0.0, 0.0, -1.0]))
-                .collect();
-            rig.step(&shots, None, false);
-        }
-        rig.press(Act::CalAccept);
+        accept_guide_clicks(&mut rig, 1);
         assert_eq!(rig.app.fe.profile.settings.get(Key::InputOffset), 20);
         // From here on the player is as late as just measured.
         rig.app.fe.profile.settings.set(Key::InputOffset, 0);

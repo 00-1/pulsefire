@@ -304,3 +304,41 @@ fn only_a_confirmed_return_to_the_same_output_keeps_the_hint() {
         }
     }
 }
+
+#[test]
+fn guided_clicks_replace_an_inherited_guess_only_on_the_active_output() {
+    use AudioRoute::{Bluetooth, BuiltIn};
+    for guess in ["", "guess 0 broken"] {
+        let text = format!("pulsefire-profile 1\nroute bluetooth\noffsets builtin 12 -4\n{guess}");
+        let mut d = Driver::new();
+        d.fe = FrontEnd::new(Profile::parse(&text).unwrap(), songs());
+        d.fe.set_calibration_enabled(true, 44_100);
+        d.fe.set_guided(true);
+        d.fe.set_audio_route(Some(Bluetooth), &mut d.cmds);
+        assert!(d.fe.route_prompt());
+        d.click(Act::Posture(false));
+        d.click(Act::CalStart);
+        let mut last = 0;
+        for click in d.fe.calibration_stimuli() {
+            last = click + 11_025;
+            d.fe.calibration_frame(Some(last), Some(last), &mut d.cmds);
+            assert!(d.fe.calibration_tap(last));
+            // Missing and rewound polls cannot count the same click twice.
+            d.fe.calibration_frame(None, None, &mut d.cmds);
+            d.fe.calibration_frame(Some(click), Some(click), &mut d.cmds);
+            assert!(!d.fe.calibration_tap(click));
+        }
+        d.fe.calibration_frame(Some(last + 44_100), None, &mut d.cmds);
+        d.take();
+        d.click(Act::CalAccept);
+        assert!(d.take().contains(&Command::SaveProfile));
+        let saved = Profile::parse(&d.fe.profile.to_text()).unwrap();
+        assert!(saved.calibrated && saved.route_guess.is_none());
+        let mut fe = FrontEnd::new(saved, songs());
+        for (route, expected) in [(BuiltIn, (12, -4)), (Bluetooth, (250, -250))] {
+            fe.set_audio_route(Some(route), &mut d.cmds);
+            let s = &fe.profile.settings;
+            assert_eq!((s.get(Key::InputOffset), s.get(Key::VisualOffset)), expected);
+        }
+    }
+}
