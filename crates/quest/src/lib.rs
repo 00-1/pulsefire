@@ -19,6 +19,7 @@ pub mod enemies;
 #[cfg(any(test, all(target_os = "android", feature = "fault-injection")))]
 mod fault;
 pub mod finale;
+pub mod fireworks;
 pub mod foveation;
 pub mod game;
 pub mod handloss;

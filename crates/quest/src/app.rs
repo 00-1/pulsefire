@@ -45,7 +45,7 @@ use crate::handloss::HandLoss;
 use crate::game::hit_body::{self, Aim, HitPlanner};
 use crate::game::{self, Cue, HandPose, Play, Scene};
 use crate::mesh::MeshId;
-use crate::{obstacle_audio, reward_preview, runlog};
+use crate::{fireworks, obstacle_audio, reward_preview, runlog};
 use crate::songbank::{self, Prepared, SongBank};
 use crate::perf::{Perf, ERR_TICKS};
 use crate::transport::Request;
@@ -1829,6 +1829,7 @@ impl App {
             if let Some(r) = &reward {
                 reward_preview::draw(scene, input.head, input.t, r, &menu_view);
             }
+            fireworks::draw(scene, &self.fe.pose(), self.fe.star_ages(), &menu_view);
             self.quads.clear();
             self.fe.build_in(&pulsefire_game::ui::Rim::of(menu_view.arena, menu_view.sun), &mut self.quads);
             for q in &self.quads {

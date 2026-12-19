@@ -61,6 +61,7 @@ fn the_count_the_grade_the_stars_and_the_news_sound_in_order_and_once() {
         step(&mut d, t0, 4.0);
     }
     assert!(d.fe.results_settled());
+    assert!(d.fe.star_ages().iter().all(|a| a.is_some_and(|a| a > 1.0)));
     let t = tallies(&d.cmds);
     let ticks: Vec<u8> = t.iter().map_while(|t| if let Tally::Tick(n) = t { Some(*n) } else { None }).collect();
     assert!(ticks.len() >= 4 && ticks.windows(2).all(|w| w[1] < w[0]), "{ticks:?}");

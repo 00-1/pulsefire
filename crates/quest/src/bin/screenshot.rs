@@ -296,6 +296,14 @@ fn app_screens(cam: &mut Camera, out: &Path) {
     }
     let (r, _) = d.app.fe.result().expect("result");
     println!("cleared run: {frames} frames, counts {:?}, max combo {}, full combo {}, acc {}", r.counts, r.max_combo, r.full_combo, r.acc_bp);
+    // The third star's firework just opened, with the first two still falling.
+    for _ in 0..S * 8 {
+        if d.app.fe.star_ages()[2].is_some_and(|a| a >= 0.2) {
+            break;
+        }
+        d.idle(1);
+    }
+    cam.app(&d, out, "app-results-fireworks", Screen::Results);
     grade_landed(&mut d, S);
     cam.app(&d, out, "app-results-clear", Screen::Results);
 
