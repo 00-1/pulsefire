@@ -21,6 +21,15 @@ pub struct ActionDef {
     pub subs: Vec<u64>,
 }
 
+/// What the script makes the next xrWaitFrame do, as a faulty runtime might.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum WaitFault {
+    /// Fail it once with this code; the session stays.
+    Fail(sys::Result),
+    /// Return this many ms late, as in a compositor hitch.
+    Stall(u64),
+}
+
 /// A frame runs wait, begin, end.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum FrameStep {
@@ -63,6 +72,8 @@ pub struct State {
     /// What every call but the destroying ones answers once the runtime is
     /// gone: ERROR_SESSION_LOST or ERROR_INSTANCE_LOST.
     pub lost: Option<sys::Result>,
+    /// The next frame wait fails or comes late, once.
+    pub wait_fault: Option<WaitFault>,
     /// Kept out of sight by the script.
     pub hidden: bool,
     pub gpu: Option<Gpu>,
@@ -142,6 +153,7 @@ impl State {
             exiting: false,
             deaf: false,
             lost: None,
+            wait_fault: None,
             hidden: false,
             gpu: None,
             swapchains: HashMap::new(),

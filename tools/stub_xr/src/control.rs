@@ -16,7 +16,7 @@ use openxr_sys as sys;
 use sys::SessionState;
 
 use crate::math;
-use crate::state::{now, state, State};
+use crate::state::{now, state, State, WaitFault};
 
 pub fn listen() {
     static ONCE: Once = Once::new();
@@ -114,6 +114,10 @@ pub fn command(w: &[&str]) -> Option<String> {
         ["lose", "session"] => s.lost = Some(sys::Result::ERROR_SESSION_LOST),
         ["lose", "instance"] => s.lost = Some(sys::Result::ERROR_INSTANCE_LOST),
         ["lose", "soon"] => s.go(SessionState::LOSS_PENDING),
+        // A faulty runtime: the next frame wait fails without losing the
+        // session, or returns late as in a compositor hitch (at most 10 s).
+        ["fault", "wait", "fail"] => s.wait_fault = Some(WaitFault::Fail(sys::Result::ERROR_RUNTIME_FAILURE)),
+        ["fault", "wait", ms] => s.wait_fault = Some(WaitFault::Stall(ms.parse().ok().filter(|ms| *ms <= 10_000)?)),
         // Away from the display (Home, another app), and back.
         ["stop"] => s.stop(),
         ["ready"] if !s.running && s.state == SessionState::IDLE => s.go(SessionState::READY),
