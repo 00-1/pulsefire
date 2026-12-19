@@ -1097,6 +1097,9 @@ impl Play {
                 milestone = Some((self.score.combo, a(o.pos)));
             }
             if combo >= 10 && self.score.combo == 0 {
+                // A delayed poll can earn and lose a milestone together.
+                // Don't play the arpeggio over the loss or fail sweep.
+                milestone = None;
                 self.combo_break = t;
             }
             if combo >= COMBO_LOSS && self.score.combo == 0 && !self.score.failed {
@@ -3925,6 +3928,45 @@ mod tests {
         assert_eq!((sounds, buzz), (vec![(Sfx::Miss, 0.35)], [0.0, 0.4]));
         // Ticks dropped after it say nothing.
         assert_eq!(felt(HOLD_CHART, Part::Tick(4), Judgement::Miss), (0, vec![], [0.0; 2]));
+    }
+
+    #[test]
+    fn a_lost_streak_cancels_the_same_polls_celebration() {
+        for fatal in [false, true] {
+            let last = if fatal { "mine 1440 2 - f2" } else { "tap 1440 2 any f2" };
+            let chart = Chart::parse(&format!("pulsefire-chart 1\nsong t\nseed 0x1\ndifficulty normal\nppq 480\ntempo 0 120.0\ntap 960 1 any d2\n{last}\n")).unwrap();
+            let mut p = Play::new(&chart, RATE, [0.0, 1.6, 0.0]);
+            p.score.combo = 24;
+            p.set_no_fail(false);
+            p.score.one_life = fatal;
+            let mut cues = Vec::new();
+            let first = p.judge.targets()[0].frame;
+            p.shoot(first, Hand::Right, aim_at(&p, 0, first), 2.0, &mut cues);
+            if fatal {
+                let mine = p.judge.targets()[1].frame;
+                p.shoot(mine, Hand::Left, aim_at(&p, 1, mine), 2.0, &mut cues);
+            }
+            p.update(first + i64::from(RATE), 2.0, &mut cues);
+            assert_eq!((p.score.max_combo, p.score.combo, p.score.failed), (25, 0, fatal));
+            let (amplitude, ms) = if fatal { (0.8, 120) } else { (0.6, 45) };
+            // Both hands must finish together even under the click,
+            // the 25th hit and (on failure) the 80 ms mine.
+            let mut pcm = crate::haptics::PcmHaptics::default();
+            for hand in 0..2 {
+                assert!(cues.contains(&Cue::Haptic { hand, amplitude, ms }));
+                pcm.set_rate(hand, 2000.0);
+            }
+            for &cue in &cues {
+                if let Cue::Haptic { hand, amplitude, ms } = cue {
+                    pcm.add(hand, amplitude, ms);
+                }
+            }
+            let tail = if fatal { 160 } else { 60 };
+            let left = pcm.pending(0).unwrap().0;
+            assert_eq!(left.len(), ms as usize * 2);
+            assert_eq!(&left[tail..], &pcm.pending(1).unwrap().0[tail..]);
+            assert!(!cues.iter().any(|c| matches!(c, Cue::Accent { .. } | Cue::Sfx(SfxCmd { sfx: Sfx::Milestone, .. }))));
+        }
     }
 
     #[test]
