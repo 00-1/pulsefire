@@ -64,7 +64,8 @@ impl MeshSet {
         let mut ranges = [(0, 0); MESH_COUNT];
         for (id, tris) in [
             (MeshId::Cube, cube()),
-            (MeshId::Gem, voxels(4, 0.46, |[x, y, z]| x * x + y * y + z * z <= 11)),
+            // Five across: four made a plus sign, too near the X of a mine.
+            (MeshId::Gem, voxels(5, 0.37, |[x, y, z]| x * x + y * y + z * z <= 24)),
             (MeshId::Ring, ring(32, RING_INNER)),
             (MeshId::Spike, voxels(5, 0.4, |[x, y, z]| x.abs() + y.abs() + z.abs() <= 4)),
             (MeshId::Tile, quad([-0.5, -0.5, 0.0], [0.5, -0.5, 0.0], [0.5, 0.5, 0.0], [-0.5, 0.5, 0.0]).to_vec()),
@@ -218,7 +219,7 @@ mod tests {
     fn meshes_have_outward_normals_and_ranges() {
         let m = MeshSet::build();
         assert_eq!(m.ranges[MeshId::Cube as usize].1, 36);
-        assert_eq!(m.ranges[MeshId::Gem as usize].1, 6 * 12 * 6, "12 cells seen from each side");
+        assert_eq!(m.ranges[MeshId::Gem as usize].1, 6 * 21 * 6, "21 cells seen from each side");
         assert_eq!(m.ranges[MeshId::Spike as usize].1, 6 * 13 * 6);
         let total: u32 = m.ranges.iter().map(|r| r.1).sum();
         assert_eq!(total as usize, m.vertices.len());
