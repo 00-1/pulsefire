@@ -9,13 +9,14 @@ fn main() {
     println!("cargo:rerun-if-changed=shaders");
     println!("cargo:rerun-if-env-changed=ANDROID_NDK_HOME");
     let android = std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android");
-    if !android && std::env::var_os("CARGO_FEATURE_DESKTOP").is_none() {
+    let desktop = std::env::var_os("CARGO_FEATURE_DESKTOP").is_some();
+    if !android && !desktop {
         return;
     }
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
     let compiler = find_glslc();
-    for name in ["scene.vert", "scene.frag", "sky.vert", "sky.frag", "glow.vert", "glow.frag", "terrain.vert", "terrain.frag"] {
-        let src = PathBuf::from("shaders").join(name);
+    let compile = |dir: &str, name: &str| {
+        let src = PathBuf::from(dir).join(name);
         let dst = out.join(format!("{name}.spv"));
         let status = match &compiler {
             Some(Tool::Glslc(p)) => Command::new(p).args(["-O", "--target-env=vulkan1.1"]).arg(&src).arg("-o").arg(&dst).status(),
@@ -24,6 +25,17 @@ fn main() {
         };
         let status = status.expect("run shader compiler");
         assert!(status.success(), "shader compile failed: {name}");
+    };
+    for name in ["scene.vert", "scene.frag", "sky.vert", "sky.frag", "glow.vert", "glow.frag", "terrain.vert", "terrain.frag"] {
+        compile("shaders", name);
+    }
+    if desktop {
+        // Pre-Bayer shaders (96108d8), including the old per-fragment
+        // lighting, so the screenshot A/B measures the whole change.
+        println!("cargo:rerun-if-changed=tests/shaders");
+        for name in ["before-scene.vert", "before-scene.frag", "before-glow.frag"] {
+            compile("tests/shaders", name);
+        }
     }
 }
 

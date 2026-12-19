@@ -26,6 +26,9 @@ const AMBIENCE_FULL: f32 = 0xFF_FFFF as f32;
 
 /// Cutoff at or above which the music low-pass is bypassed.
 pub const LOWPASS_OPEN_HZ: f32 = 18_000.0;
+/// The host asks for this sweep when a run ends in failure. Other
+/// low-pass effects during play must leave movement warnings audible.
+pub const FAIL_SWEEP_HZ: f32 = 150.0;
 
 impl Default for MixerControls {
     fn default() -> Self {
@@ -177,7 +180,7 @@ impl FrameEvent {
             ObstacleCue::Right => 0.6,
             ObstacleCue::Duck => 0.0,
         };
-        Self { frame, patch: Patch::Sfx(Sfx::Obstacle(cue)), freq: 0.0, vel: 0.75, gate: 0.0, pan, var: 0.0, layer: 0 }
+        Self { frame, patch: Patch::Sfx(Sfx::Obstacle(cue)), freq: 0.0, vel: 0.9, gate: 0.0, pan, var: 0.0, layer: 0 }
     }
 }
 
@@ -735,7 +738,7 @@ impl Mixer {
                 let Patch::Sfx(sfx @ Sfx::Obstacle(_)) = e.patch else { continue };
                 // A stop/section fade or the fail low-pass sweep can play
                 // past a pending warning. No more movement is required.
-                if self.fade.is_some_and(|(from, _)| e.frame >= from) || self.filter.target < LOWPASS_OPEN_HZ {
+                if self.fade.is_some_and(|(from, _)| e.frame >= from) || self.filter.target == FAIL_SWEEP_HZ {
                     continue;
                 }
                 let at = 2 * (e.frame - first_frame).max(0) as usize;
@@ -946,14 +949,14 @@ mod tests {
     }
 
     #[test]
-    fn stop_at_the_warning_boundary_cancels_the_cue() {
+    fn fail_at_the_warning_boundary_cancels_the_cue_but_muffled_play_does_not() {
         let mut m = Mixer::new(48_000, Arc::new(SfxQueue::new()));
         m.load(Arc::from([FrameEvent::obstacle(192, ObstacleCue::Right)]), 0);
         m.set_playing(true);
         m.render(&mut [0.0; 384]);
-        m.controls().set_music_lowpass(150.0, 1500.0); // Fail sweep.
+        m.controls().set_music_lowpass(FAIL_SWEEP_HZ, 1500.0);
         assert!(render_all(&mut m, 4800, 192).iter().all(|&s| s == 0.0));
-        m.controls().open(100.0);
+        m.controls().set_music_lowpass(1400.0, 100.0);
         m.seek(0);
         assert_eq!(onset(&render_all(&mut m, 4800, 192)), 193);
     }

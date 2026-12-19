@@ -243,6 +243,7 @@ Closes: recentre (four lines), recentre on start (two lines plus the restart lin
    - **Openings and build-ups.** Every song now opens on its own figure and builds to the drop with its own snare roll; the kick and bass stop for the last beat. Can you tell the songs apart from their first bars? Does the gap before a drop make it hit harder, or does it sound like a fault?
    - **Verses and breaks.** Every song now has its own tune in its verses and its own plucked figure in its breaks. Does any tune sound wrong, dull or too close to the drop's? Name the song. Are the long holds in verses a welcome rest, or do they drag?
    - **Soundscapes.** Wait on the title, flip through song select, pause a song, and listen in an intro and a break. Can you hear each song's world (wind, fire, rain, sea and so on) without it bothering you? Is any of them annoying, too loud, or just noise? Does it get in the way of the first notes after a break?
+   - **The multiplier in the music.** Build a combo to x8 in a drop, then break it on purpose. Do you hear the song fill out at x2, x4 and x8 and thin out again? Do the extra notes make you want to shoot something that is not there? Off the headset: the CI artifact `multiplier-layers`.
 2. **Hits against the music.**
    - In a drop, do hits get lost (then raise them) or poke out (then lower Perfect 2 dB)?
    - Does the low Miss sweep read as a miss?
