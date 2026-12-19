@@ -554,6 +554,8 @@ struct EndlessCarry {
     hand_loss: HandLoss,
     /// 1 HAND stays with the hand that started it.
     hand: Hand,
+    /// Beats of Overdrive the drop ended before. The next one pays them out.
+    overdrive_beats: i64,
 }
 
 /// Missing audio anchors during a live run. Trigger edges carry their own
@@ -1632,7 +1634,10 @@ impl App {
                     self.cues.push(Cue::Haptic { hand, amplitude: 0.5, ms: 40 });
                 }
                 self.fe.endless_cleared(&score, &mut self.cmds);
-                self.endless_carry = Some(EndlessCarry { score, arena: Some(r.play.judge.arena), hand_loss: r.hand_loss, hand: r.hand });
+                // Both ends are on beats. The tail beat has no targets.
+                let beat = |frame| r.prep.beat_index(frame, self.rate);
+                let overdrive_beats = r.endless.as_ref().map_or(0, |e| (beat(score.overdrive.end) - beat(e.cut)).max(0));
+                self.endless_carry = Some(EndlessCarry { score, arena: Some(r.play.judge.arena), hand_loss: r.hand_loss, hand: r.hand, overdrive_beats });
             }
             self.run_commands(host, input.head);
         }
@@ -2354,8 +2359,17 @@ impl App {
                 if let Some(c) = carry {
                     play.score = c.score;
                     play.score.difficulty = difficulty;
-                    // Its frames belong to the drop that is over.
-                    play.score.overdrive = 0..0;
+                    // Its frames belong to the drop that is over: what was
+                    // left runs on from this one's first beat. It starts
+                    // where a whole one would, so the rim keeps its scale.
+                    play.score.overdrive = match &endless {
+                        Some((_, l)) if c.overdrive_beats > 0 => {
+                            let end = i64::from(l.start_bar) * 4 + c.overdrive_beats;
+                            let start = end - pulsefire_core::judge::OVERDRIVE_BEATS as i64;
+                            prep.beat_frame(start, self.rate)..prep.beat_frame(end, self.rate)
+                        }
+                        _ => 0..0,
+                    };
                     hand_loss = c.hand_loss;
                 }
                 if let (Some((drop, l)), Some(run)) = (&endless, self.fe.endless_run()) {
@@ -2845,6 +2859,8 @@ mod tests {
     mod lessons;
     mod bosses;
     mod effects;
+    mod blaster;
+    mod endless_overdrive;
     mod beats;
     mod splits;
     mod timing;

@@ -857,6 +857,7 @@ impl Play {
             title: chart.title.clone(),
         };
         p.dodge = p.judge.obstacles().clone();
+        p.score.charges = arena.rules >= pulsefire_core::judge::OVERDRIVE_RULES;
         p
     }
 

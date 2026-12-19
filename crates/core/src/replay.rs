@@ -1090,6 +1090,23 @@ mod tests {
     }
 
     #[test]
+    fn an_overdrive_press_needs_the_rules_and_the_format_that_know_it() {
+        let (_, mut r) = pip_fixture();
+        let ray = r.inputs[0].ray;
+        r.record(&[Input { frame: r.inputs.last().unwrap().frame + 1, hand: Hand::Left, kind: InputKind::Overdrive, ray }]);
+        let at = r.inputs.len() - 1;
+        let b = r.to_bytes();
+        assert_eq!(b[4..6], 10u16.to_le_bytes());
+        assert_eq!(Replay::from_bytes(&b).unwrap().inputs, r.inputs);
+        r.header.rules = OVERDRIVE_RULES - 1;
+        assert_eq!(Replay::from_bytes(&r.to_bytes()).unwrap_err(), ReplayError::BadRecord(at));
+        // Format 8 has the same layout but for the checksum, and no such press.
+        let mut v8 = b[..b.len() - 4].to_vec();
+        v8[4..6].copy_from_slice(&8u16.to_le_bytes());
+        assert_eq!(Replay::from_bytes(&v8).unwrap_err(), ReplayError::BadRecord(at));
+    }
+
+    #[test]
     fn reencoding_preserves_the_required_track_format() {
         let (c, mut rec) = pip_fixture();
         rec.record_pause(48_000);

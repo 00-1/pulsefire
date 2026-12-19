@@ -253,6 +253,8 @@ jobs:
         run: |
           cargo ndk -t arm64-v8a --platform 32 -o ../../android/app/src/main/jniLibs build --release
           SO=../../android/app/src/main/jniLibs/arm64-v8a/libpulsefire.so
+          # Another binary than the debug APK's: its crashes need its own symbols.
+          mkdir -p ../../symbols/release && cp "$SO" ../../symbols/release/libpulsefire.so
           "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin/llvm-strip --strip-debug "$SO"
       - name: Assemble release APK
         timeout-minutes: 15
@@ -291,6 +293,13 @@ jobs:
           if grep -q 'debug\.pulsefire\.fail' release.so; then
             echo "Fault injection is in the release library"; exit 1
           fi
+          # The symbols kept are this library's, and they name functions.
+          NM=$(ls "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin/llvm-nm)
+          code() { "${NM%nm}objcopy" -O binary --only-section=.text "$1" "$2" && test -s "$2"; }
+          code release.so shipped.text
+          code symbols/release/libpulsefire.so kept.text
+          cmp shipped.text kept.text
+          "$NM" symbols/release/libpulsefire.so | grep -c pulsefire
           cp "$APK" pulsefire-release.apk
           ls -la pulsefire-*.apk
       - uses: actions/upload-artifact@v7
@@ -301,6 +310,7 @@ jobs:
             pulsefire-release.apk
             manifest.txt
             symbols/libpulsefire.so
+            symbols/release/libpulsefire.so
           retention-days: 30
       # The code only Android compiles (AAudio, JNI, the activity). After the
       # upload: a lint does not cost the APK.

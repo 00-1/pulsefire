@@ -135,7 +135,7 @@ pub const PIP_RADIUS_SCALE_EASY: f32 = 0.9;
 ///   (`obstacle::NORMAL_WITHOUT_SLUGS`). Older runs meet them there.
 pub const RULES: u16 = 37;
 /// Oldest rules with Overdrive, and how long it lasts.
-pub(crate) const OVERDRIVE_RULES: u16 = 36;
+pub const OVERDRIVE_RULES: u16 = 36;
 pub const OVERDRIVE_BEATS: u64 = 16;
 /// Oldest rules that pay for a bullseye.
 const BULLSEYE_RULES: u16 = 33;

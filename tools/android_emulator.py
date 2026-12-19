@@ -339,9 +339,9 @@ def runtime_gone(log, out):
     song = log.at
     shoot(headset, 2)
     runtime_lost(log, out, headset, "instance", r"XrInstance was lost", "instance lost in a song")
-    # From the song's start: the emulator's audio can fail just before the
-    # loss, and the run is then paused and saved already.
-    need("run pause" in log.text(song), "instance lost in a song: run paused and saved")
+    # The emulator's audio can fail just before the loss, and the run is then
+    # paused and saved already. Any other earlier pause proves nothing.
+    need("run pause" in log.text(log.at) or stalled(log.text(song)), "instance lost in a song: run paused and saved")
     runtime_lost(log, out, open_again(log, "after a lost instance"), "soon", None, "loss announced")
     open_again(log, "after an announced loss")
 
