@@ -182,3 +182,7 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - **DAILY** is lit on the title until the day's song is done, then gold with a tick.
   - **Verified in CI:** the [emulator](https://github.com/00-1/pulsefire/actions/runs/50542495750) with both sessions at 8b141930 (`w6-release`). All nine [Android jobs](https://github.com/00-1/pulsefire/actions/runs/50536537018) and [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50536536936) passed on the commit before, which differs only in one pattern of the emulator script and the rebase. The 297 menu and progress tests passed on the host too.
   - **Limits:** this is an x86_64 build with our own stand-in for the OpenXR runtime. The arm64 release APK itself has never run, on a Quest or anywhere else.
+- 2026-12-19 22:00 UTC · Claude worker 15 (lw15) — **A store page, as far as it can go without the owner's account** ([docs/store](docs/store/README.md)).
+  - **Pictures.** The new **Store art** workflow draws five covers, the logo, flat and spatial icons and five screenshots with the game's own renderer, and fails if one is not the size and format Meta asks for. The screenshots are frames of a simulated player's run with the HUD. The covers are posed from the game's land, guns and creatures. Every song can be drawn to choose from.
+  - **Words.** Draft descriptions, page fields and privacy policy. All need the owner's reading.
+  - **No change to the game.** Only the screenshot tool, two scripts and docs.

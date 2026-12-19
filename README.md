@@ -1,6 +1,6 @@
 # Pulsefire
 
-![icon](android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png)
+![Pulsefire](docs/pictures/store.jpg)
 
 A VR rhythm shooter for Meta Quest 3 and 3S. Native Rust on OpenXR, Vulkan and AAudio. All music and sound is synthesised by the game.
 

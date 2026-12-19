@@ -168,7 +168,8 @@ fn cover(cam: &mut Camera, out: &Path, id: &str, c: &Cover, size: [u32; 2], name
     let (beat, secs, pulses) = last_drop(id);
     let beat = beat + 0.06;
     let mut scene = Scene::default();
-    let low = if c.lines.len() > 1 { 0.18 } else { 0.0 };
+    // Clear of two lines, and of one on the wide covers.
+    let low = if c.lines.len() > 1 || c.tan < 0.5 { 0.20 } else { 0.0 };
     let hits = [lens.at(-0.50, -0.10 - low, 6.0), lens.at(0.50, 0.04 - low, 6.0)];
     let guns = [0, 1].map(|h| {
         let side = h as f32 * 2.0 - 1.0;
