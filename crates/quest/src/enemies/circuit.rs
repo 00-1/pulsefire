@@ -13,14 +13,14 @@ pub(super) const ROTOR: &[&str] = &["tt.....", "ttbbbbb", "tt....."];
 
 // The relay's two arms swing down to the terminals beside its eyes.
 pub(super) const RELAY: &[&str] = &[
-    "...tt", "..bbb", "..bbb", "t.bbb", "bbdhb", "bbddb", "..bbb", "..t.t",
+    "...tt", "..bbb", "..bbb", "t.bbb", "tbdhb", "bbddb", "..bbb", "..t.t",
 ];
 pub(super) const ARM: &[&str] = &["...tt", "bbbtt"];
 
 // A breaker with a high brow above the armour and a grille under it.
 // Heavier blades reach one voxel farther than the relay's.
 pub(super) const BREAKER: &[&str] = &[
-    "..ttt", ".bhdb", ".bddb", "tbbbb", "bbbbb", "bbsts", ".bttt", "..t.t",
+    "..ttt", ".bhdb", ".bddb", "tbbbb", "bbbtb", "bbsts", ".bttt", "..t.t",
 ];
 pub(super) const BLADE: &[&str] = &[".bbbb", "bbttt"];
 
@@ -290,6 +290,50 @@ mod tests {
                 }
                 if species == Breaker {
                     assert_eq!(eyes, 3);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn great_and_perfect_head_bursts_keep_both_machine_colours() {
+        use crate::debris::{shatter, Burst, Made};
+        use crate::mesh::MeshId;
+
+        let mut scene = Scene::default();
+        let mut pieces = Vec::new();
+        let view = crate::app::view_of(&pulsefire_game::Profile::default(), "copper-circuit");
+        let body = view.hands[0];
+        for species in [Coil, Dynamo, Relay, Breaker] {
+            let cells = enemies::cells(species);
+            let trim = enemies::trim(view.theme, species, body, &view.hands);
+            for seed in 0..cells.len() as u32 {
+                for count in [16, 24] {
+                    let burst = Burst {
+                        pos: [0.0, 1.6, -7.0],
+                        along: [0.0, 0.0, -1.0],
+                        radius: 0.36,
+                        body,
+                        hot: [1.0, 0.95, 0.7],
+                        made_of: Some(Made { cells, trim }),
+                        force: count as f32 / 24.0,
+                        count,
+                        seed,
+                    };
+                    scene.clear();
+                    pieces.clear();
+                    shatter(&mut pieces, 24, &burst, 0.0);
+                    for piece in &pieces {
+                        piece.draw(0.0, &mut scene);
+                    }
+                    for colour in [body, trim] {
+                        assert!(
+                            scene.lists[MeshId::Cube as usize]
+                                .iter()
+                                .any(|c| c.color[..3] == colour),
+                            "{species:?} seed {seed}, {count} chips"
+                        );
+                    }
                 }
             }
         }
