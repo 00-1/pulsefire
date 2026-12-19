@@ -207,6 +207,11 @@ impl AnchorSource {
         let mut fresh_sample = false;
         if let Some(s) = ts.filter(|s| s.frame > 0) {
             let u = self.ts.update(self.epoch, self.rate, s.frame, s.ns);
+            // A rejected sample breaks recovery even while the previous
+            // anchor is young enough for playback. Duplicate polls leave the count alone.
+            if matches!(u, ClockUpdate::Outlier { .. }) {
+                self.good_run = 0;
+            }
             fresh_sample = matches!(u, ClockUpdate::Ok { .. } | ClockUpdate::Reset);
         }
         let ts_age = self.ts.sample_age_ns(now_ns);
@@ -509,6 +514,24 @@ mod tests {
         }
         assert_eq!(sources[..2], [Source::Callback, Source::Callback]);
         assert_eq!(sources[2..], [Source::Timestamp; 3]);
+    }
+
+    #[test]
+    fn a_rejected_timestamp_breaks_the_return_streak() {
+        let mut sim = Sim::new(BURST as i32);
+        for _ in 0..30 {
+            let cb = sim.run();
+            sim.src.update(sim.t, None, Some(cb));
+        }
+        for i in 0..6 {
+            let cb = sim.run();
+            let mut ts = sim.true_ts();
+            if i == 2 {
+                ts.ns -= 40_000_000;
+            }
+            let pick = sim.src.update(sim.t, Some(ts), Some(cb)).unwrap();
+            assert_eq!(pick.source, if i < 5 { Source::Callback } else { Source::Timestamp }, "poll {i}");
+        }
     }
 
     /// Callbacks stopped too (dead stream): no anchor, so the app's

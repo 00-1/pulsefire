@@ -64,7 +64,9 @@ pub const PIP_RADIUS_SCALE_EASY: f32 = 0.9;
 ///   adjacent note 1/16 later). Without assist outcomes equal rules 2.
 /// * 4: repeated audio timestamp spikes no longer reset live shot timing.
 ///   Recorded shot frames still judge as in rules 3.
-pub const RULES: u16 = 4;
+/// * 5: require three fresh timestamps after a rejected sample before
+///   leaving the callback clock. Recorded shot frames judge as in rules 4.
+pub const RULES: u16 = 5;
 /// Newest rules a v1-v4 replay (no rules field) can have been recorded
 /// under: those formats predate rules 3.
 pub const RULES_LEGACY_MAX: u16 = 2;
