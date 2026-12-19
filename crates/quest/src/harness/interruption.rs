@@ -1,0 +1,133 @@
+//! Drive the same tracking grace, suspend and foreground sequence as xr_app.
+use super::*;
+use crate::lifecycle::{FrameCall, Lifecycle, XrState, HEAD_GRACE_NS};
+use crate::songbank::Prepared;
+use pulsefire_audio::song::CATALOGUE;
+use pulsefire_core::{
+    chart::Difficulty, judge::Part, modifier::Modifier, replay::Replay, score::Grade,
+};
+
+fn lose_view(d: &mut Driver, lc: &mut Lifecycle) -> i64 {
+    let start = d.t_ns + STEP * NS_PER_FRAME;
+    d.frozen_head = Some(d.head());
+    loop {
+        let next = d.t_ns + STEP * NS_PER_FRAME;
+        let live = lc.view_input(true, false, next, d.app.playing());
+        assert!(lc.head_lost());
+        if next - start >= HEAD_GRACE_NS {
+            assert!(!live && lc.take_pause());
+            d.app.suspend(&mut d.host);
+            break;
+        }
+        assert!(live && !lc.take_pause());
+        d.bot_step();
+        assert_eq!(d.screen(), Screen::Playing);
+    }
+    let at = d.app.running().unwrap().2;
+    d.held = [false; 2];
+    d.idle(20);
+    assert_eq!(d.app.running().unwrap().2, at);
+    d.frozen_head = None;
+    assert!(lc.view_input(true, true, d.t_ns + STEP * NS_PER_FRAME, d.app.playing()));
+    assert_eq!(lc.frame(true, true), FrameCall::Frame { foreground: true });
+    d.app.foreground(&mut d.host);
+    d.idle(2);
+    assert_eq!(d.screen(), Screen::Paused);
+    d.press(Act::Resume);
+    at
+}
+
+fn interrupted() -> (Driver, i64, u32) {
+    let mut d = Driver::new(Profile {
+        tutorial_done: true,
+        calibrated: true,
+        ..Profile::default()
+    });
+    d.idle(5);
+    d.press(Act::Play);
+    d.press(Act::Diff(Difficulty::Hard));
+    for _ in Modifier::ALL {
+        if d.app.fe.chosen_modifier() == Modifier::OneLife {
+            break;
+        }
+        d.press(Act::Mods);
+    }
+    assert_eq!(d.app.fe.chosen_modifier(), Modifier::OneLife);
+    d.press(Act::Start);
+    let beam = |d: &Driver| {
+        let (p, _, at) = d.app.running().unwrap();
+        [Hand::Left, Hand::Right].into_iter().find_map(|hand| {
+            let h = &p.judge.holds()[p.judge.active_hold(hand)?];
+            (h.start > 4 * i64::from(RATE) && at + 25 * STEP < h.release_ok).then_some(h.id)
+        })
+    };
+    d.bot_until(90 * 60, |d| beam(d).is_some());
+    let id = beam(&d).unwrap();
+    let mut lc = Lifecycle::default();
+    lc.resume();
+    lc.session(XrState::Ready);
+    lc.session(XrState::Focused);
+    assert!(lc.view_input(true, true, d.t_ns, true));
+    lc.frame(true, true);
+    let cut = lose_view(&mut d, &mut lc);
+    let rewind = d.app.running().unwrap().2;
+    d.idle(20);
+    let second = lose_view(&mut d, &mut lc);
+    assert!(rewind < second && second < cut);
+    assert_eq!(d.app.running().unwrap().2, rewind);
+    (d, cut, id)
+}
+
+#[test]
+fn missing_the_regrip_costs_one_life_at_the_original_cut() {
+    let (mut d, cut, id) = interrupted();
+    let mut live = None;
+    for _ in 0..540 {
+        d.step(&[], None);
+        if d.screen() == Screen::Results {
+            break;
+        }
+        let (p, _, at) = d.app.running().unwrap();
+        if let Some(o) = p.outcomes().iter().find(|o| o.part == Part::Break) {
+            live = Some((o.note_id, o.frame));
+        }
+        if at < cut {
+            assert!(!p.score.failed);
+        }
+    }
+    assert_eq!(live, Some((Some(id), cut)));
+    let (r, progress) = d.app.fe.result().unwrap();
+    assert_eq!(r.grade, Grade::F);
+    assert!(progress.medal.is_none());
+    let replay = Replay::from_bytes(&d.host.replays[0].1).unwrap();
+    let prep = Prepared::build(CATALOGUE[r.song], RATE);
+    let chart = prep.replay_chart(r.difficulty, &replay.header);
+    let (score, outcomes) = replay.play_back(&chart).unwrap();
+    assert!(score.failed && score.one_life);
+    assert_eq!(
+        (score.score, score.max_combo, score.holds_broken),
+        (r.score, r.max_combo, 1)
+    );
+    // Offline playback also drains the unplayed chart for pace.
+    let fatal = outcomes.iter().find(|o| o.part == Part::Break).unwrap();
+    assert_eq!(
+        (fatal.note_id, fatal.part, fatal.frame),
+        (Some(id), Part::Break, cut)
+    );
+
+    let points = r.score;
+    d.press(Act::WatchReplay);
+    assert_eq!(d.screen(), Screen::Replay);
+    let mut watched = None;
+    for _ in 0..90 * 65 {
+        d.step(&[], None);
+        let Some((p, _, _)) = d.app.running() else {
+            break;
+        };
+        if p.score.failed {
+            watched = Some((p.score.score, p.score.holds_broken));
+        }
+    }
+    assert_eq!(watched, Some((points, 1)));
+    assert_eq!(d.screen(), Screen::Results);
+}

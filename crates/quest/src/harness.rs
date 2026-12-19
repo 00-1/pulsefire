@@ -968,3 +968,6 @@ mod start_tests {
         assert!(first.is_none(), "stray after the start press: {first:?}");
     }
 }
+
+#[cfg(test)]
+mod interruption;
