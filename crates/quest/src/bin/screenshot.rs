@@ -1360,7 +1360,7 @@ fn overdrive_gallery(cam: &mut Camera, out: &Path) {
     for name in ["full", "on"] {
         if name == "on" {
             frame += i64::from(RATE) / 10;
-            assert!(play.press_overdrive(frame));
+            assert!(play.press_overdrive(frame, &mut Vec::new()));
         }
         let t = frame as f64 / f64::from(RATE);
         play.update(frame, t, &mut Vec::new());

@@ -6,7 +6,7 @@ use crate::heat::LAYERS;
 use crate::queue::{SfxCmd, SfxQueue};
 use crate::reverb::Reverb;
 use crate::speaker::SpeakerStage;
-use crate::synth::{midi_to_hz, Instr, ObstacleCue, Patch, Sfx, Voice, SFX_TAIL_SECS};
+use crate::synth::{midi_to_hz, Charge, Instr, ObstacleCue, Patch, Sfx, Voice, SFX_TAIL_SECS};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering};
 use std::sync::Arc;
 
@@ -704,7 +704,7 @@ impl Mixer {
 
     /// A long growl belongs to its fight. Let the other feedback ring out.
     fn stop_boss_rise(&mut self) {
-        for v in self.sfx.iter_mut().filter(|v| v.active && v.patch == Patch::Sfx(Sfx::BossRise)) {
+        for v in self.sfx.iter_mut().filter(|v| v.active && matches!(v.patch, Patch::Sfx(s) if s.is_growl())) {
             self.release.add(v, self.dt, 1.0);
             v.active = false;
         }
@@ -821,16 +821,18 @@ impl Mixer {
         let var = (c.variant.wrapping_mul(2_654_435_761) >> 8) as f32 / (1u32 << 24) as f32;
         let freq = match c.sfx {
             Sfx::Reward(_) | Sfx::Recover => midi_to_hz(60.0 + (c.variant & 15) as f32),
+            Sfx::Charge(what) => midi_to_hz(if what == Charge::Spent { 72.0 } else { 60.0 } + (c.variant & 15) as f32),
             Sfx::Milestone => {
                 let root = midi_to_hz(60.0 + (c.variant & 15) as f32);
                 if c.variant & crate::SfxCmd::HIGH_OCTAVE != 0 { root * 2.0 } else { root }
             },
             Sfx::Shot => Sfx::shot_pitch(c.variant),
-            Sfx::HitPerfect | Sfx::HitGreat | Sfx::HitGood | Sfx::Bullseye | Sfx::HoldTick | Sfx::Miss => Sfx::tuned_hz(c.variant),
+            Sfx::HitPerfect | Sfx::HitGreat | Sfx::HitGood | Sfx::Bullseye | Sfx::Split | Sfx::HoldTick | Sfx::Miss => Sfx::tuned_hz(c.variant),
             _ => 0.0,
         };
         let var = match c.sfx {
             Sfx::HoldTick => (c.variant & 255) as f32 / 255.0,
+            Sfx::Clang => (c.variant == Sfx::BIG_CLANG) as u8 as f32,
             Sfx::Metronome => (c.variant == 1) as u8 as f32,
             Sfx::Reward(_) | Sfx::Milestone => ((c.variant >> 8) & 1) as f32,
             _ => var,
@@ -840,14 +842,14 @@ impl Mixer {
             self.sfx[slot].set_impact(c.variant);
         }
         // The mine crunch, accents and the fail keep their own §8 lengths.
-        if !matches!(c.sfx, Sfx::Reward(_) | Sfx::MineHit | Sfx::Milestone | Sfx::Recover | Sfx::Fail | Sfx::BossRise) {
+        if !matches!(c.sfx, Sfx::Reward(_) | Sfx::MineHit | Sfx::Milestone | Sfx::Recover | Sfx::Fail | Sfx::BossRise | Sfx::BossSink | Sfx::Charge(_)) {
             self.sfx[slot].cap_len(self.sfx_tail);
         }
         // GAME_DESIGN §8: combo accents duck under a hit on the same tick,
         // in whichever order the two arrive.
-        let accent = |v: &Voice| v.active && v.patch == Patch::Sfx(Sfx::Milestone) && v.age() < DUCK_WINDOW_SECS;
+        let accent = |v: &Voice| v.active && matches!(v.patch, Patch::Sfx(a) if a.is_accent()) && v.age() < DUCK_WINDOW_SECS;
         let hit = |v: &Voice| v.active && matches!(v.patch, Patch::Sfx(h) if h.is_hit()) && v.age() < DUCK_WINDOW_SECS;
-        if c.sfx.is_hit() || (c.sfx == Sfx::Milestone && self.sfx.iter().any(hit)) {
+        if c.sfx.is_hit() || (c.sfx.is_accent() && self.sfx.iter().any(hit)) {
             for v in self.sfx.iter_mut().filter(|v| accent(&**v)) {
                 // Fade just the removed fraction. An accent starting
                 // on this sample already attacks at its ducked level.
