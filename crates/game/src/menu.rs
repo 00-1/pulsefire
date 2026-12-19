@@ -1192,7 +1192,13 @@ impl FrontEnd {
         }
         // Records: the chart last chosen, so the stick starts near it.
         if self.screen == Screen::Records {
-            let at = self.layout.find(Act::Record(self.song, self.difficulty)).filter(|&i| self.layout.buttons[i].enabled);
+            // Locked songs have disabled cells. Stay in the chosen column
+            // near that row in unlock order. The tutorial has no row.
+            let row = self.layout.find(Act::Record(self.song, self.difficulty)).unwrap_or(0);
+            let buttons = &self.layout.buttons;
+            let at = (0..buttons.len())
+                .filter(|&i| buttons[i].enabled && matches!(buttons[i].act, Act::Record(_, d) if d == self.difficulty))
+                .min_by_key(|&i| i.abs_diff(row));
             if at.is_some() {
                 return at;
             }
@@ -3228,6 +3234,26 @@ mod tests {
         assert!(medals.labels.iter().any(|m| m.text == "123456789"));
         assert!(medals.labels.iter().any(|m| m.text == d.fe.songs[song].title.to_uppercase() && m.colour == ui::ACCENT));
         assert_eq!(d.fe.screen(), Screen::Records);
+    }
+
+    #[test]
+    fn locked_carousel_card_offers_the_nearest_open_chart_by_stick() {
+        let mut d = Driver::new();
+        for act in [Act::Play, Act::Diff(Difficulty::Hard), Act::NextSong, Act::NextSong] {
+            d.click(act);
+        }
+        assert_eq!(d.fe.preview(), None);
+        d.frame(MenuInput { stick: [0.0, 1.0], ..Default::default() });
+        assert_eq!(d.fe.focus, d.fe.layout().find(Act::Records));
+        let confirm = MenuInput { confirm: true, ..Default::default() };
+        d.frame(confirm);
+        assert_eq!(d.fe.screen(), Screen::Records);
+        d.frame(MenuInput { stick: [0.0, 1.0], ..Default::default() });
+        assert_eq!(d.fe.focus, d.fe.layout().find(Act::Record(2, Difficulty::Hard)));
+        d.frame(MenuInput { confirm: true, ..Default::default() });
+        assert_eq!((d.fe.screen(), d.fe.preview(), d.fe.difficulty), (Screen::SongSelect, Some(2), Difficulty::Hard));
+        d.frame(MenuInput::default());
+        assert_eq!(d.fe.default_focus(), d.fe.layout().find(Act::Start));
     }
 
     #[test]
