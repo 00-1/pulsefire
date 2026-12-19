@@ -667,10 +667,9 @@ pub struct App {
     just_returned: bool,
     /// When each controller last had active tracking; the first frame counts.
     aim_seen: Option<[f64; 2]>,
-    /// Screen and clock at the start of the latest frame, and the last one of
-    /// play: presses made up to then were shots, not menu presses.
-    screen_at: (Screen, i64),
-    play_until_ns: i64,
+    /// No panel yet after gameplay, WATCH or a timing test. Its first
+    /// update sets the earliest display time for a new menu pull.
+    panel_since_ns: Option<i64>,
     /// The pause panel may first appear on a valid but untracked view.
     pause_needs_pose: bool,
     /// Song select wants this song's preview once it is ready.
@@ -726,8 +725,7 @@ impl App {
             away: false,
             just_returned: false,
             aim_seen: None,
-            screen_at: (Screen::Title, i64::MIN),
-            play_until_ns: i64::MIN,
+            panel_since_ns: Some(i64::MIN),
             pause_needs_pose: false,
             want_preview: None,
             title_music: false,
@@ -1096,6 +1094,15 @@ impl App {
     }
 
     fn menu_frame(&mut self, input: &Input, accept_input: bool) {
+        // A pull after sync can still belong to the song on screen. Wait
+        // for the first picture of the new panel, even when a pause was
+        // requested between frames. WATCH itself still takes stop presses.
+        let after = if self.input_capture().is_none() {
+            *self.panel_since_ns.get_or_insert(input.display_ns.max(input.now_ns))
+        } else {
+            i64::MIN
+        };
+        let presses = input.shots.iter().filter(|s| s.mono_ns > after);
         // A brief dropout need not cause a suspend/foreground pair.
         // Place a newly opened panel on the first usable view once,
         // without moving the arena or following later head motion.
@@ -1105,20 +1112,22 @@ impl App {
         let mut mi = MenuInput::default().with_hands(&input.hands);
         let quit_only = input.quit_only && input.head_lost && self.away;
         self.fe.set_quit_only(quit_only);
-        if quit_only {
+        if self.fe.screen() == Screen::Paused {
+            // Valid last-known poses can stay aimed at QUIT after loss.
+            // Only live rotation should own a pause pointer.
             for (ray, tracked) in mi.rays.iter_mut().zip(input.aim_tracked) {
                 if !tracked {
                     *ray = None;
                 }
             }
-        } else if accept_input && !input.head_lost {
+        }
+        if accept_input && !input.head_lost {
             mi.trigger_held = input.held;
             mi.stick = input.stick;
             mi.confirm = input.confirm;
             mi.confirm_held = input.confirm_held;
             mi.back = input.back;
-            // Polled edges may arrive a frame after the screen they were meant for.
-            for s in input.shots.iter().filter(|s| s.mono_ns > self.play_until_ns) {
+            for s in presses.clone() {
                 mi.trigger_down[s.hand] = true;
             }
         }
@@ -1127,7 +1136,7 @@ impl App {
         self.menu_rotation = input.head_rot;
         self.fe.update(input.t, head, input.yaw, &mi, &mut self.cmds);
         if accept_input && quit_only {
-            for shot in input.shots {
+            for shot in presses {
                 if input.aim_tracked[shot.hand] {
                     self.fe.quit_if_pointed(shot.hand, &mut self.cmds);
                 }
@@ -1143,11 +1152,6 @@ impl App {
             if input.aim_tracked[h] {
                 seen[h] = input.t;
             }
-        }
-        let playing = |s: Screen| matches!(s, Screen::Playing | Screen::Replay);
-        let (was, since_ns) = std::mem::replace(&mut self.screen_at, (self.fe.screen(), input.now_ns));
-        if playing(was) && !playing(self.fe.screen()) {
-            self.play_until_ns = since_ns;
         }
         if std::mem::take(&mut self.just_returned) {
             // The runtime may have skipped every frame while suspended.
@@ -1746,6 +1750,9 @@ impl App {
         }
         if settings.flag(Key::PerfHud) {
             self.draw_hud(input, scene);
+        }
+        if self.input_capture().is_some() {
+            self.panel_since_ns = None;
         }
     }
 
@@ -2584,6 +2591,7 @@ mod tests {
     use crate::transport::{Deck, Transport};
 
     mod clicks;
+    mod controller;
     mod bosses;
     mod beats;
     mod timing;
@@ -4042,6 +4050,7 @@ mod tests {
             now_ns: rig.t_ns,
             display_ns: rig.t_ns,
             hands: [HandPose::default(), hand],
+            aim_tracked: [false, true],
             shots: &[shot],
             ..pause
         };
