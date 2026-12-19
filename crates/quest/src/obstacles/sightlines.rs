@@ -10,20 +10,20 @@ struct Aim {
     depth: f32,
     radius: f32,
     slope: f32,
+    trail: bool,
 }
 
 impl Aim {
-    /// How far an axis-aligned square can extend from (x,y) before it
-    /// intersects a sightline. Include the block's full depth even when it
-    /// later shrinks. Signed distance in the more widely separated axis.
-    fn gap(&self, x: f32, y: f32, depth: f32, half_depth: f32) -> f32 {
+    /// Signed room on each axis before an axis-aligned box intersects
+    /// a sightline. Use the full depth even when the block later shrinks.
+    fn gaps(&self, x: f32, y: f32, depth: f32, half_depth: f32) -> [f32; 2] {
         let k = depth / self.depth;
-        let separation = (x - k * self.x).abs().max((y - k * self.y).abs());
         // At fraction k along any eye-to-disc ray, XY can differ from
         // the central ray by this much. Its Z can be off by 'eye', too.
         // Moving along that ray to either face costs at most slope * dz.
         let eye = EYE * (1.0 - k).abs();
-        separation - k * self.radius - eye - (half_depth + eye) * self.slope
+        let margin = k * self.radius + eye + (half_depth + eye) * self.slope;
+        [(x - k * self.x).abs() - margin, (y - k * self.y).abs() - margin]
     }
 }
 
@@ -36,7 +36,7 @@ pub(crate) struct Sightlines {
 
 impl Default for Sightlines {
     fn default() -> Self {
-        Self { viewer: [0.; 3], active: false, aims: Vec::with_capacity(32) }
+        Self { viewer: [0.; 3], active: false, aims: Vec::with_capacity(64) }
     }
 }
 
@@ -48,6 +48,16 @@ impl Sightlines {
     }
 
     pub(crate) fn protect(&mut self, pos: [f32; 3], radius: f32) {
+        self.add(pos, radius, false);
+    }
+
+    /// A hold can pass in front of the arrow too. Let it influence the
+    /// cue without cutting the full length of a tube out of a wall.
+    pub(crate) fn trail(&mut self, pos: [f32; 3], radius: f32) {
+        self.add(pos, radius, true);
+    }
+
+    fn add(&mut self, pos: [f32; 3], radius: f32, trail: bool) {
         if !self.active {
             return;
         }
@@ -56,7 +66,7 @@ impl Sightlines {
             // Bound either transverse component along a ray from any eye
             // to any point in the disc, per metre forward.
             let slope = (x.abs().max(y.abs()) + radius + EYE) / (z - EYE);
-            self.aims.push(Aim { x, y, depth: z, radius, slope });
+            self.aims.push(Aim { x, y, depth: z, radius, slope, trail });
         }
     }
 
@@ -72,15 +82,28 @@ impl Sightlines {
             // A block wholly behind the enemy can stay at full size.
             // Ease the opening in as the block draws level with the body.
             let behind = z - aim.depth - aim.radius;
-            if behind < half {
-                let gap = aim.gap(x, y, z, 0.5 * size);
-                half = half.min(behind.max(gap));
+            if !aim.trail && behind < half {
+                let [dx, dy] = aim.gaps(x, y, z, 0.5 * size);
+                half = half.min(behind.max(dx).max(dy));
                 if half <= 0.0 {
                     return 0.0;
                 }
             }
         }
         2.0 * half
+    }
+
+    /// Keep the complete chevron clear, including its outline. Test in
+    /// *both* depth orders so a nearer target cannot hide the cue either.
+    pub(super) fn arrow_scale(&self, centre: [f32; 3], half: [f32; 2]) -> f32 {
+        let [x, y, z] = self.relative(centre);
+        let mut scale = 1.0f32;
+        for aim in &self.aims {
+            // Ink and white faces sit 16 and 16.5 cm in front of the wall.
+            let [dx, dy] = aim.gaps(x, y, z - 0.1625, 0.0025);
+            scale = scale.min((dx / half[0]).max(dy / half[1]));
+        }
+        scale.max(0.0)
     }
 }
 
@@ -113,5 +136,79 @@ mod tests {
         lines.begin([0.24, 1.6, 0.], false);
         lines.protect([0., 1.6, -10.], 0.2);
         assert_eq!(size(&lines, 0.192), 0.18);
+    }
+
+    use crate::game::{Instance, Scene, View};
+    use crate::mesh::MeshId;
+    use crate::obstacles::{scene_from, ARROW, EDGE};
+    use pulsefire_core::judge::Arena;
+    use pulsefire_core::obstacle::{Kind, Obstacle};
+    use pulsefire_core::tempo::TempoMap;
+
+    const RATE: u32 = 48_000;
+
+    // Independent segment/box test, including the front and back of a
+    // voxel. Tile meshes are flat even though the instance has Z scale 1.
+    fn intersects(i: &Instance, tile: bool, eye: [f32; 3], to: [f32; 3]) -> bool {
+        let (mut near, mut far) = (0.0f32, 1.0f32);
+        for k in 0..3 {
+            let h = if k == 2 && tile { 0.0 } else { i.scale[k] * 0.5 };
+            let d = to[k] - eye[k];
+            let c = i.pos[k] - eye[k];
+            if d == 0.0 {
+                if c.abs() > h {
+                    return false;
+                }
+            } else {
+                let (a, b) = ((c - h) / d, (c + h) / d);
+                near = near.max(a.min(b));
+                far = far.min(a.max(b));
+            }
+        }
+        near <= far
+    }
+
+    #[test]
+    fn a_target_crossing_the_arrow_keeps_both_eyes_clear_and_a_whole_direction_cue() {
+        use Kind::*;
+        let mut sc = Scene::default();
+        let tempo = TempoMap::constant(120_000);
+        for (kind, seated) in [(WallLeft, false), (WallRight, false), (Beam, false), (WallLeft, true), (WallRight, true)] {
+            let arena = Arena { seated, ..Arena::default() };
+            let o = Obstacle::at(kind, 960, &tempo, RATE, seated);
+            let draw = |sc: &mut Scene| scene_from(sc, &View::default(), &[o], 0, 0, RATE, &arena, 1.0, 0.0);
+            sc.clear();
+            sc.sightlines.begin([0.; 3], false);
+            draw(&mut sc);
+            let tip = sc.lists[MeshId::Tile as usize][7];
+            let viewer = arena.head + o.way_out() * 0.5;
+            let head = [viewer.x, viewer.y, viewer.z];
+            // Behind the tip from halfway through the lean, or in front
+            // of it like the Glasswork hold crossing the four-beat cue.
+            for k in [2.0, 0.65] {
+                let point = [0, 1, 2].map(|j| head[j] + k * (tip.pos[j] - head[j]));
+                sc.clear();
+                sc.sightlines.begin(head, true);
+                if k > 1.0 {
+                    sc.sightlines.protect(point, 0.2);
+                } else {
+                    sc.sightlines.trail(point, 0.1);
+                }
+                draw(&mut sc);
+                let tiles = &sc.lists[MeshId::Tile as usize];
+                let cubes = &sc.lists[MeshId::Cube as usize];
+                assert_eq!(tiles.len(), 10);
+                assert_eq!((tiles[7].color, tiles[7].scale), (ARROW, tip.scale));
+                assert_ne!(tiles[7].pos, tip.pos);
+                assert!(cubes.iter().filter(|i| i.color[..3] == EDGE).count() >= 4);
+                for dx in [-0.036, 0.036] {
+                    let eye = [head[0] + dx, head[1], head[2]];
+                    let ray = [0, 1, 2].map(|j| eye[j] + (point[j] - eye[j]) * 2.0);
+                    assert!(intersects(&tip, true, eye, ray));
+                    assert!(!tiles.iter().any(|i| intersects(i, true, eye, ray)));
+                    assert!(!cubes.iter().any(|i| intersects(i, false, eye, point)));
+                }
+            }
+        }
     }
 }

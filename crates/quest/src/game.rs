@@ -1890,6 +1890,7 @@ impl Play {
                 // A body in joints, thinner towards the tail.
                 let w = self.judge.radius * (0.62 - 0.3 * u) * live;
                 let mid = [0, 1, 2].map(|i| (prev[i] + p[i]) / 2.0);
+                scene.sightlines.trail(mid, w * 0.7);
                 let shade = if k % 2 == 0 { 1.0 } else { 0.6 };
                 scene.push(MeshId::Cube, mid, [w, w, w * 0.6], joint_rot(prev, p, head, mid), [colour[0] * shade, colour[1] * shade, colour[2] * shade, bright]);
                 prev = p;

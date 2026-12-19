@@ -37,23 +37,40 @@ const CHEVRON: [(f32, f32); 5] = [(-1.0, 2.0), (0.0, 1.0), (1.0, 0.0), (0.0, -1.
 /// Overlap the steps so the arrow stays connected at distance. Outline the
 /// strokes only: the middle stays open. Two layers of tiles cost 40 vertices
 /// per eye, down from 120 for the five cubes. Draw all the ink first.
-fn arrow(scene: &mut Scene, centre: [f32; 3], [dx, dy]: [f32; 2], distance: f32, grow: f32) {
+fn arrow(scene: &mut Scene, slots: [[f32; 3]; 3], [dx, dy]: [f32; 2], distance: f32, grow: f32) {
     // About two pixels of outline in the CI stereo rig from 6 to 12 m.
     // Limit the whole arrow to 40 cm along the direction of travel so
     // even the far duck cue fits above the beam's red row.
-    let pitch = 0.085 * grow;
+    let pitch = 0.085;
     let face = 0.12 * (distance / 15.0).clamp(1.0, 1.15);
     let border = 0.028 * (distance / 6.0).max(1.0);
     let ink = (face + 2.0 * border).min(0.226);
-    for (colour, size, z) in [(INK, ink, 0.16), (ARROW, face, 0.165)] {
-        for (x, y) in CHEVRON {
-            let pos = [
-                centre[0] + (dx * x - dy * y) * pitch,
-                centre[1] + (dy * x + dx * y) * pitch,
-                centre[2] + z,
-            ];
-            scene.push(MeshId::Tile, pos, [size * grow, size * grow, 1.0], QUAT_ID, colour);
+    let along = pitch + 0.5 * ink;
+    let across = along + pitch;
+    let half = if dx == 0.0 { [across, along] } else { [along, across] };
+    // Hand off between fixed positions. As the first chevron shrinks,
+    // the next reaches full size by the time the first is 3/4 size.
+    // Never drag an arrow across a target or cut off individual steps.
+    let mut need = grow;
+    for centre in slots {
+        let fit = scene.sightlines.arrow_scale(centre, half);
+        let scale = need.min(fit);
+        if scale > 0.0 {
+            for (colour, size, z) in [(INK, ink, 0.16), (ARROW, face, 0.165)] {
+                for (x, y) in CHEVRON {
+                    let pos = [
+                        centre[0] + (dx * x - dy * y) * pitch * scale,
+                        centre[1] + (dy * x + dx * y) * pitch * scale,
+                        centre[2] + z,
+                    ];
+                    scene.push(MeshId::Tile, pos, [size * scale, size * scale, 1.0], QUAT_ID, colour);
+                }
+            }
         }
+        if fit >= grow {
+            break;
+        }
+        need = need.min(4.0 * (grow - fit));
     }
 }
 
@@ -109,7 +126,9 @@ pub(crate) fn scene_from(scene: &mut Scene, view: &View, list: &[Obstacle], firs
                 // bottom two standing rows straddle -4 degrees. The inner
                 // seated rows straddle eye height and the columns are closer.
                 let (inset, y) = if arena.seated { (0.42, 0.0) } else { (0.8, -0.4) };
-                arrow(scene, [head[0] + side * (edge - inset), head[1] + y, head[2] - d], [side, 0.0], d, grow);
+                let slots = [(inset, y), (0.96, 0.30), (0.43, -0.70)]
+                    .map(|(x, y)| [head[0] + side * (edge - x), head[1] + y, head[2] - d]);
+                arrow(scene, slots, [side, 0.0], d, grow);
             }
             Kind::Beam => {
                 let bottom = EDGE_M - o.clear;
@@ -131,7 +150,8 @@ pub(crate) fn scene_from(scene: &mut Scene, view: &View, list: &[Obstacle], firs
                         put(col as f32 * BLOCK, bottom - (k as f32 - 0.5) * BLOCK, 0.0, BLOCK * 0.94, c, 0.25);
                     }
                 }
-                arrow(scene, [head[0], head[1] + bottom + 2.0 * BLOCK, head[2] - d], [0.0, -1.0], d, grow);
+                let slots = [0.0, -0.85, 0.85].map(|x| [head[0] + x, head[1] + bottom + 2.0 * BLOCK, head[2] - d]);
+                arrow(scene, slots, [0.0, -1.0], d, grow);
             }
         }
     }
