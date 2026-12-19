@@ -28,7 +28,7 @@ The **arena** is a fixed space. The player stands at the origin, and a calibrate
 
 Fractional cells are allowed in charts (`c2.5`).
 
-**Score HUD.** Score, combo, multiplier and life sit below the grid. The HUD moves closer to clear the floor while keeping its angular size (about 3.2 m away standing at 1.6 m eye height, 2 m seated at 1.2 m). REPLAY, LOOP and tutorial labels follow it.
+**Score HUD.** Score, combo, multiplier and life sit below the grid. The HUD moves closer to clear the floor while keeping its angular size (about 3.2 m away standing at 1.6 m eye height, 2 m seated at 1.2 m). REPLAY, LOOP and tutorial labels follow it. Digits, signs, life bar and progress line have a thin dark edge (`quest/src/game/hud_back.rs`), so bright ground running past behind them does not swallow them.
 
 A thin **progress line** under the life bar fills until the last note. Tutorial, section loops and calibration have none, and the judge overlay's strip replaces it.
 

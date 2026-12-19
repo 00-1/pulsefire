@@ -2753,6 +2753,7 @@ mod tests {
     mod regrip;
     mod lessons;
     mod bosses;
+    mod effects;
     mod beats;
     mod splits;
     mod timing;

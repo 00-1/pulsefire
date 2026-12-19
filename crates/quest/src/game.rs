@@ -18,6 +18,7 @@ mod grade;
 mod demo;
 pub(crate) mod hit_body;
 mod hit_glow;
+pub mod hud_back;
 mod hold_input;
 mod listener;
 mod popups;
@@ -2036,7 +2037,10 @@ impl Play {
         // The judge overlay's strip and press ticks use the same place.
         if let (Some(end), false) = (self.progress_end, self.overlay_shown()) {
             progress_line(scene, frame as f32 / end.max(1) as f32, base, k);
+            let y = base[1] - (1.45 * HUD_K + PROGRESS_DROP) * k;
+            hud_back::strip(scene, [base[0], y, base[2]], [3.6 * HUD_K * k, 0.018 * k], k);
         }
+        let edge = hud_back::Edge::start(scene);
         if let Some((p, d)) = self.pace.as_ref().and_then(|p| Some((p, p.delta()?))) {
             pace_readout(scene, d, p.beaten(), self.rival, base, k);
         }
@@ -2045,6 +2049,7 @@ impl Play {
                 error_readout(scene, ms, base, k, (1.0 - (t - t0) / ERR_SHOW_SECS) as f32);
             }
         }
+        edge.finish(scene, k);
     }
 
     /// The judge overlay is on and drawn: never with FADE, whose hidden
@@ -2824,6 +2829,7 @@ fn hud(scene: &mut Scene, s: &ScoreState, shown: u64, base: [f32; 3], scale: f32
     // Below the target field, readable with a glance down.
     let k = HUD_K * scale;
     let white = [0.85, 0.9, 1.0, 0.9];
+    let edge = hud_back::Edge::start(scene);
     number(scene, shown, 7, base, 0.42 * k, white);
     let tier = popups::tier_colour(s.multiplier());
     let combo_col = if broke > 0.0 {
@@ -2841,6 +2847,7 @@ fn hud(scene: &mut Scene, s: &ScoreState, shown: u64, base: [f32; 3], scale: f32
         let rot = math::quat_axis_angle([0.0, 0.0, 1.0], a);
         scene.push(MeshId::Cube, [mult[0] - 0.36 * k, mult[1] - 0.12 * k, mult[2]], [0.27 * k, 0.04 * k, 0.04 * k], rot, mc);
     }
+    edge.finish(scene, scale);
     if s.one_life && !s.no_fail {
         // 1 LIFE: one gem where the bar would be, gone when it is spent.
         if !s.failed {
@@ -2854,6 +2861,7 @@ fn hud(scene: &mut Scene, s: &ScoreState, shown: u64, base: [f32; 3], scale: f32
     let life = (s.health / pulsefire_core::score::HEALTH_MAX).clamp(0.0, 1.0);
     let lc = if s.health < crate::danger::LOW { [1.0, 0.2, 0.2, 1.0] } else { [0.3, 1.0, 0.6, 0.8] };
     scene.push(MeshId::Cube, [base[0], base[1] - 1.45 * k, base[2]], [w + 0.06 * scale, 0.1 * scale, 0.02 * scale], QUAT_ID, [0.1, 0.12, 0.2, 0.2]);
+    hud_back::strip(scene, [base[0], base[1] - 1.45 * k, base[2]], [w + 0.06 * scale, 0.1 * scale], scale);
     // A row of blocks; the last one lit shrinks with what is left of it.
     // Tone steps fall back from that edge (`life_tone`).
     let cell = w / LIFE_BLOCKS as f32;

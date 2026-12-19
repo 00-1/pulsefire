@@ -7,6 +7,8 @@
 
 #[path = "screenshot/dither.rs"]
 mod dither;
+#[path = "screenshot/legible.rs"]
+mod legible;
 
 use std::path::{Path, PathBuf};
 
@@ -530,7 +532,7 @@ unsafe fn run(out: &Path) {
     // first six), so that a check of one change is quick.
     let want: Vec<String> = std::env::args().skip(2).collect();
     type Set = fn(&mut Camera, &Path);
-    let sets: [(&str, Set); 13] = [
+    let sets: [(&str, Set); 14] = [
         ("arena", arena_gallery),
         ("enemy", enemy_gallery),
         ("mine", mine_gallery),
@@ -544,6 +546,7 @@ unsafe fn run(out: &Path) {
         ("app", app_screens),
         ("lesson", lesson_demos),
         ("aftermath", aftermath_gallery),
+        ("score", legible::digits),
     ];
     assert!(want.iter().all(|w| w == "arenas" || sets.iter().any(|s| s.0 == w)), "unknown set in {want:?}");
     for (i, (name, set)) in sets.into_iter().enumerate() {
