@@ -70,6 +70,18 @@ fn the_openxr_crate_takes_it_for_a_runtime() {
         assert!(pull().0);
         assert!(control::command(&["stats"]).unwrap().contains("\"pulls\": 2"));
         assert!(control::command(&["jump"]).is_none());
+
+        // A lost session fails its own calls; a lost instance its events too.
+        let event = || instance.poll_event(&mut xr::EventDataBuffer::new()).map(|_| ());
+        for (what, lost, events) in [("session", R::ERROR_SESSION_LOST, Ok(())), ("instance", R::ERROR_INSTANCE_LOST, Err(R::ERROR_INSTANCE_LOST))] {
+            assert_eq!(control::command(&["lose", what]).unwrap(), "ok");
+            assert_eq!(sync_actions(sys::Session::NULL, &sync), lost);
+            assert_eq!(begin_frame(sys::Session::NULL, ptr::null()), lost);
+            assert_eq!(event(), events);
+        }
+        assert_eq!(state().misuse.len(), 1, "a lost runtime is not the game's fault");
+        drop((fire, set, instance));
+        assert_eq!(state().lost, None, "the next instance starts alive");
     }
 }
 

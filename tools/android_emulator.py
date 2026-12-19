@@ -246,6 +246,50 @@ def session_lost(log, out):
     log.wait(r"-> FOCUSED", "session-lost: opened again", 60)
 
 
+def runtime_lost(log, out, headset, what, code, why):
+    """The runtime goes away under the game. It cannot draw another frame,
+    but it must stop, save and leave, not crash, hang or wait for a session
+    that will never come back."""
+    log.mark()
+    headset.say(f"lose {what}")
+    if code:
+        log.wait(code, f"{why}: noticed at the next call")
+    if not log.wait(r"pulsefire exited", f"{why}: left cleanly"):
+        dump_stacks(out / f"lost-{what}.stacks")
+    text = log.text(log.at)
+    need("instance destroyed" in text, f"{why}: OpenXR instance destroyed")
+    need("fatal:" not in text, f"{why}: not taken for a fault of the game's")
+
+
+def open_again(log, why):
+    """Launch after an exit. The process may be the same one."""
+    log.mark()
+    launch()
+    log.wait(r"-> FOCUSED", f"{why}: in focus", 60, must=True)
+    log.wait(r"profile /data/\S+/files/profile.txt: Loaded", f"{why}: profile read")
+    log.wait(r"recentred: yaw", f"{why}: recentred")
+    time.sleep(1)
+    return Headset()
+
+
+def runtime_gone(log, out):
+    """The same from the runtime's side, at whichever call comes next: the
+    session in a menu, the instance in a song, and a loss with notice."""
+    print("\n-- the runtime goes away")
+    runtime_lost(log, out, Headset(), "session", r"ERROR_SESSION_LOST", "session lost in a menu")
+    headset = open_again(log, "after a lost session")
+    headset.press(f"{RIGHT}/a/click", 500)
+    log.wait(r"screen SongSelect", "before a lost instance: songs", must=True)
+    log.mark()
+    headset.press(f"{RIGHT}/a/click", 500)
+    log.wait(r"run start kind=song", "before a lost instance: song started", must=True)
+    shoot(headset, 2)
+    runtime_lost(log, out, headset, "instance", r"ERROR_INSTANCE_LOST", "instance lost in a song")
+    need("run pause" in log.text(log.at), "instance lost in a song: run paused and saved")
+    runtime_lost(log, out, open_again(log, "after a lost instance"), "soon", None, "loss announced")
+    open_again(log, "after an announced loss")
+
+
 def install_runtime():
     """A runtime manifest where the loader looks for one that ships with the
     device. A bare file name is found among the app's own libraries."""
@@ -498,6 +542,7 @@ def main(apk, out):
             for fault in ("audio-open", "audio-close"):
                 audio_stall(log, out, fault)
             session_lost(log, out)
+            runtime_gone(log, out)
         finally:
             shell("setprop debug.pulsefire.fail off", check=True)
             shell(f"am force-stop {PKG}")
