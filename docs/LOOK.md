@@ -7,7 +7,7 @@ What Pulsefire takes from [brickmap](https://github.com/00-1/brickmap) and the g
 | From brickmap / Scraped Again | Here | Why this way |
 | --- | --- | --- |
 | Endless streamed world, biomes | `terrain.rs`: 13 biomes, each 96 m of 1 m voxels that repeat along the way | Meshed once at start, so a frame only moves a few pieces. No streaming work, no hitches |
-| Greedy-merged faces with flat shading | The same, with faces nobody can see left out | Vertices are the tightest GPU limit here (100k per eye in CI) |
+| Greedy-merged faces with flat shading | The same, with faces nobody can see left out | Vertices are a tight GPU limit here (100k per eye in CI), so a face takes four, shared through an index buffer |
 | Colour ramps, one mood per place (`palettes.rs`) | Six tones worked out in `terrain.vert` from the arena's two colours | ARENA choices recolour a whole biome for free |
 | Tone steps and dither | Half-metre blocks in four tones, fixed to the world | Screen-fixed dither would differ between the eyes and shimmer |
 | Crystals, lava and water that give light | Cover `Glow` flashes with the kick; `Flow` has glints that run with the beat | No extra lights or passes |
