@@ -34,7 +34,9 @@ A thin **progress line** under the life bar fills until the last note. Tutorial,
 
 **Best pace.** On a full-speed run of a whole song with a saved best replay, the points ahead of or behind that best at the same place in the song show right of the score (green +, orange −, gold once the best score is beaten). Both runs count a target only once it can no longer change, so the number never flickers with early or late hits. Results show the final difference. When another player holds the chart's crown (see Players) and the run could take it, their run is raced instead, underlined in their colour.
 
-**Approach.** Targets travel at constant speed along a straight radial line, with an optional sideways arc of up to 10° for authored flair. Approach time (spawn lead) depends on difficulty: Easy 1.80 s, Normal 1.50 s, Hard 1.25 s, Expert 1.05 s. Lead is defined in seconds, not beats, so readability stays constant across BPMs. The player may scale it by ×0.8–1.3 in settings. Scores at non-default speed still count.
+**Approach.** Targets travel at constant speed along a straight radial line. Approach time (spawn lead) depends on difficulty: Easy 1.80 s, Normal 1.50 s, Hard 1.25 s, Expert 1.05 s. Lead is defined in seconds, not beats, so readability stays constant across BPMs. The player may scale it by ×0.8–1.3 in settings. Scores at non-default speed still count.
+
+**Swoops** (`quest/src/game/swoop.rs`). In drops the targets wheel in from 10° to the side: one bar's from the left, the next bar's from the right. The halves of a twin start closer together and open. All are on their own line after 40% of the approach, at least 0.48 s before their beat. This is drawing only: judging, charts and replays do not change. Mines always come straight. So does everything in FADE (it is played from memory), the tutorial and Reduce Motion. The boss throws its own targets.
 
 **Timing ring.** A thin ring around each target contracts from 3× the shell radius to the shell edge at note time, giving a second cue besides position. At the same moment the target's core brightens from 30% to 100% emissive.
 

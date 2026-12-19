@@ -163,10 +163,15 @@ impl Boss {
         up.min(down).clamp(0.0, 1.0)
     }
 
+    /// A target due at `due` comes out of the boss.
+    pub fn throws(&self, due: i64) -> bool {
+        self.killed.is_none() && (self.from..self.to).contains(&due)
+    }
+
     /// Where a target due at `due` is drawn, `near` 0..=1 of its approach,
     /// when the judge has it at `p`: it comes out of the boss.
     pub fn thrown(&self, due: i64, near: f32, p: [f32; 3]) -> [f32; 3] {
-        if self.killed.is_some() || !(self.from..self.to).contains(&due) || near >= THROWN {
+        if !self.throws(due) || near >= THROWN {
             return p;
         }
         let k = 1.0 - near / THROWN;

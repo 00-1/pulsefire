@@ -42,7 +42,7 @@ use pulsefire_game::{AudioFault, Command, Feedback, FrontEnd, Key, MenuInput, Pr
 use crate::danger::{self, Danger};
 use crate::handloss::HandLoss;
 use crate::game::hit_body::{self, Aim, HitPlanner};
-use crate::game::{self, Cue, HandPose, Play, Scene};
+use crate::game::{self, swoop, Cue, HandPose, Play, Scene};
 use crate::mesh::MeshId;
 use crate::{obstacle_audio, reward_preview, runlog};
 use crate::songbank::{self, Prepared, SongBank};
@@ -441,6 +441,17 @@ fn song_boss(prep: &Prepared, rate: u32) -> [i64; 2] {
     [bars.start, bars.end].map(|b| prep.beat_frame(b as i64 * 4, rate))
 }
 
+/// The song's drops, where targets swoop in.
+fn song_drops(prep: &Prepared, rate: u32) -> impl Iterator<Item = swoop::Drop> + '_ {
+    let mut bar = 0;
+    prep.spec.sections.iter().filter_map(move |&(s, bars)| {
+        let from = bar;
+        bar += bars;
+        let at = |b: u32| prep.beat_frame(i64::from(b) * 4, rate);
+        (s == pulsefire_audio::song::Section::Drop).then(|| swoop::Drop { from: at(from), to: at(bar), bars })
+    })
+}
+
 /// Section practice (GAME_DESIGN §10). The deck loops the music from
 /// `loop_start` (count-in bars before the section) to `loop_end` (one beat
 /// after it); each time the song clock jumps back a fresh pass of the
@@ -474,6 +485,7 @@ impl SectionLoop {
         play.set_modifier(previous.modifier());
         play.tune(&prep.hit_notes);
         play.set_boss(song_boss(prep, rate));
+        play.set_drops(song_drops(prep, rate));
         play.set_no_fail(true);
         play
     }
@@ -2293,6 +2305,9 @@ impl App {
                 } else if tut.is_none() {
                     play.set_boss(song_boss(&prep, self.rate));
                 }
+                if tut.is_none() {
+                    play.set_drops(song_drops(&prep, self.rate));
+                }
                 play.set_no_fail(no_fail || tut.is_some() || section.is_some());
                 play.set_modifier(modifier);
                 play.view = view_of(&self.fe.profile, prep.spec.id);
@@ -2483,6 +2498,7 @@ impl App {
                     let mut play = Play::for_watch(&chart, lr.replay.header, !lr.replay.poses.is_empty());
                     if !self.fe.songs[lr.song].tutorial {
                         play.set_boss(song_boss(&lr.prep, self.rate));
+                        play.set_drops(song_drops(&lr.prep, self.rate));
                     }
                     let modifier = play.modifier();
                     play.view = view_of(&self.fe.profile, lr.prep.spec.id);

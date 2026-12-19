@@ -25,6 +25,7 @@ mod rest;
 mod scoring;
 mod shed;
 mod split;
+pub(crate) mod swoop;
 
 pub(crate) use listener::Listener;
 
@@ -678,6 +679,8 @@ pub struct Play {
     pub finale: Option<Finale>,
     /// Out for the end of a whole song's last drop.
     boss: Option<Boss>,
+    /// Where targets swoop (`swoop.rs`).
+    drops: Vec<swoop::Drop>,
     /// End frame and exact accuracy for each section.
     sections: Vec<(i64, pulsefire_core::score::Accuracy)>,
     /// Where live shots landed against their targets.
@@ -782,6 +785,7 @@ impl Play {
             progress_end: None,
             finale: None,
             boss: None,
+            drops: Vec::new(),
             sections: Vec::new(),
             aim: AimPlot::default(),
             pace: None,
@@ -1730,7 +1734,8 @@ impl Play {
         math::quat_mul(face, math::quat_axis_angle([0.0, 1.0, 0.0], std::f32::consts::PI))
     }
 
-    /// A boss throws its targets. Twin tethers also follow this path.
+    /// A boss throws its targets, and in a drop the others swoop. Twin
+    /// tethers also follow this path.
     fn seen_at(&self, tg: &Target, frame: i64) -> [f32; 3] {
         let p = a(self.judge.position(tg, frame));
         // Keep the whole approach on the chart path in Reduce Motion,
@@ -1739,7 +1744,11 @@ impl Play {
             return p;
         }
         let near = 1.0 - (tg.arrive - frame) as f32 / self.judge.lead_frames(tg) as f32;
-        self.boss.as_ref().map_or(p, |b| b.thrown(tg.frame, near.clamp(0.0, 1.0), p))
+        let near = near.clamp(0.0, 1.0);
+        match &self.boss {
+            Some(b) if b.throws(tg.frame) => b.thrown(tg.frame, near, p),
+            _ => self.swooped(tg, near, p),
+        }
     }
 
     fn target_view(&self, tg: &Target, frame: i64, live: f32, kick: impl FnOnce() -> [f32; 3]) -> Option<TargetView> {

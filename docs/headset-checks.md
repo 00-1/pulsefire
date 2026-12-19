@@ -2,6 +2,7 @@
 
 [First session](OWNER_HEADSET_PASS.md) · [Full A–F procedures](headset-reference.md). Add open questions here with the step ID and code to revisit. Remove them once answered.
 
+- [ ] **C · Swoops** (`quest/src/game/swoop.rs`). In drops, targets now curve in from one side, changing sides every bar. Does that make drops more exciting, or does it make you aim at the wrong place first? Is it still comfortable on Expert? `ARC_DEG` sets how wide, `SHARE` how long.
 - [ ] **C19 · Heartbeat under fire** (`mix_pulse` in `quest/src/haptics.rs`). Let the life fall under 20% and keep shooting on the beat. Can you still feel the heartbeat next to your shots, or do the two blur into one? If they blur, raise `BEAT_AMPLITUDE` in `danger.rs` or leave the pulse out under a shot. Does a shot feel any later than it sounds?
 - [ ] **F1 · Perfects on the beat** (`quest/src/game/hit_body.rs`). Play a song you know on Normal. Do your Perfects sound locked to the music? Then aim at targets and do not shoot: does a note that starts and stops bother you? Compare with `adb shell setprop debug.pulsefire.hitbody off` and a restart. Which do you prefer? If the cuts bother you, note the `cut=` figures in the log.
 - [ ] Owner on headset (title and goals, after a few clears): can you find the rewards without being told (RECORDS, then the gift)? In RECORDS press MOD once: do the three goals at the bottom make sense when you point at a chart?
