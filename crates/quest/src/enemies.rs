@@ -23,6 +23,7 @@ mod parallax;
 mod salt;
 mod tin;
 mod undertow;
+mod wind;
 
 /// What a voxel is made of. Carried to `scene.vert` as the length of its
 /// normal; 1 is every other mesh's plain colour.
@@ -106,9 +107,13 @@ pub enum Species {
     Ptarmigan,
     ArcticFox,
     Radio,
+    Gull,
+    Sheep,
+    Kite,
+    Windmill,
 }
 
-pub const SPECIES: usize = 57;
+pub const SPECIES: usize = 61;
 pub const ALL: [Species; SPECIES] = {
     use Species::*;
     [
@@ -124,6 +129,7 @@ pub const ALL: [Species; SPECIES] = {
         Semaphore, Boiler, Flywheel, Locomotive,
         LunaMoth, HawkMoth, PlumeMoth, AtlasMoth,
         SnowHare, Ptarmigan, ArcticFox, Radio,
+        Gull, Sheep, Kite, Windmill,
     ]
 };
 
@@ -186,6 +192,10 @@ const BODIES: [&[&str]; SPECIES] = [
     salt::PTARMIGAN,
     salt::FOX,
     salt::RADIO,
+    wind::GULL,
+    wind::SHEEP,
+    wind::KITE,
+    wind::WINDMILL,
 ];
 
 /// A moving part: a flat picture whose left column is the joint. A `whole`
@@ -231,7 +241,10 @@ const ATLAS_WING: usize = 32;
 const EAR: usize = 33;
 const GROUSE_WING: usize = 34;
 const AERIAL: usize = 35;
-const PARTS: [Part; 36] = [
+const GULL_WING: usize = 36;
+const KITE_TAIL: usize = 37;
+const SAILS: usize = 38;
+const PARTS: [Part; 39] = [
     Part { rows: &[".tt.", "tttt", "tbtt", "tttt", "ttt.", ".tt.", ".t.."], whole: false },
     Part { rows: &["..b.b", "..bbb", "bbbb.", "...b."], whole: false },
     Part { rows: &["..t", "ttt", "tst", "ttt", "..t"], whole: false },
@@ -268,6 +281,9 @@ const PARTS: [Part; 36] = [
     Part { rows: salt::EAR, whole: false },
     Part { rows: salt::WING, whole: false },
     Part { rows: salt::AERIAL, whole: false },
+    Part { rows: wind::GULL_WING, whole: false },
+    Part { rows: wind::KITE_TAIL, whole: false },
+    Part { rows: wind::SAILS, whole: true },
 ];
 
 pub const ENEMY_MESHES: usize = SPECIES + PARTS.len();
@@ -376,6 +392,12 @@ fn limb(s: Species) -> Option<Limb> {
         Species::Ptarmigan => pair(GROUSE_WING, 1.3, 0.0, -0.8, Move::Glide(1.0)),
         Species::ArcticFox => None,
         Species::Radio => one(AERIAL, 0.9, -0.8, Move::Tune),
+        Species::Gull => pair(GULL_WING, 2.4, 0.0, -1.0, Move::Glide(1.0)),
+        Species::Sheep => None,
+        // From the bottom tip, swinging once every two beats.
+        Species::Kite => one(KITE_TAIL, -4.0, -1.0, Move::Flap(0.35, 0.5)),
+        // The hub under the cap: an eighth of a turn a beat.
+        Species::Windmill => one(SAILS, 1.0, -1.25, Move::Wheel(0.125)),
     }
 }
 
@@ -393,7 +415,7 @@ const BIOMES: [[Species; 4]; 13] = {
         [Semaphore, Boiler, Flywheel, Locomotive],
         [LunaMoth, HawkMoth, PlumeMoth, AtlasMoth],
         [SnowHare, Ptarmigan, ArcticFox, Radio],
-        [Owl, Sprout, Fish, Hopper],
+        [Gull, Sheep, Kite, Windmill],
         [Cat, Pigeon, Signal, Tram],
         [Windup, Pony, Drum, Carousel],
     ]

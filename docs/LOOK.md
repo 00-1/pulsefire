@@ -118,6 +118,10 @@ The luna, plume and Atlas [follow the shuffle](research/astra4-20261219-1152.md)
 
 Compare `kinds-moth-parade-mono.png` at the shot with `kinds-moth-parade-still.png` in Reduce Motion. Look for the giant behind the twins in `boss-moth-parade-fight.png` and the next target in `boss-moth-parade-dead.png`.
 
+## Second Wind
+
+The downs above the inlet have [their own four](../crates/quest/src/enemies/wind.rs). A herring gull faces you with its bill in trim and glides on dark-tipped wings each beat. A sheep looks out of its wool with a long shaded face, ears and a collar of trim. A diamond kite carries its eyes on the cross spar and swings a tail of bows every two beats. The armoured one is a post mill: eyes in the upper window above the plates, with four sails turning behind it an eighth of a turn a beat, half that on the giant in the last drop. Everything follows the musical beat, so when the song lifts from 105 to 140 BPM the wings and sails speed up with it. Sails and tail sit behind the bodies, so nothing crosses the ring or reaches the hand marks. Reduce Motion holds the wings level, the tail still and the sails at rest. Each one keeps the draw budget of the species it replaced. Check `enemies.png`, `kinds-second-wind-mono.png` and `boss-second-wind-fight.png`.
+
 ## Night Courier
 
 The city at night has [its own street life](../crates/quest/src/enemies/courier.rs). An alley cat sits up in a collar of trim and swishes its tail every two beats. A pigeon beats grey wings on each beat. A traffic signal looks out from under its cap, its lamps lit down the middle. The armoured one is the night tram: eyes behind the windscreen, low headlamps, and a pantograph that snaps up to the wire on each beat and sinks back. On the giant in the last drop it touches every second beat. All moving parts sit behind the bodies, so nothing crosses the ring or reaches the hand marks. Reduce Motion holds the tail and wings still and leaves the pantograph down. Each one keeps the draw budget of the species it replaced. Check `enemies.png`, `kinds-night-courier-mono.png` and `boss-night-courier-fight.png`.
