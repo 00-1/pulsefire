@@ -86,7 +86,8 @@ def to_regex(fmt):
 
 RE = {k: to_regex(v) for k, v in FORMATS.items()}
 TAG = re.compile(r"\b[VDIWEF][/ ]pulsefire\s*(?:\(\s*\d+\))?\s*: (.*)")
-# Percentiles in a perf line cover the last 600 frames: 5 to 8 s, one line a second.
+# perf.rs WINDOW plus up to two frames of GPU readback lag.
+WARM_INTERVALS = 600 + 2
 WARM_UP = 8
 GPU_BUDGET_MS = {72: 10.5, 90: 8.5, 120: 6.5}
 
@@ -156,11 +157,11 @@ class Log:
             words = dict(w.split("=", 1) for w in s.split() if "=" in w)
             self.run = {**words, **here, "rates": set(), "switches": [], "perf": [], "missed": 0, "frames": 0, "xruns": 0, "over": 0, "callbacks": 0, "end": "log ends", "launch": len(self.launches)}
             self.runs.append(self.run)
-            self.live, self.warm = True, WARM_UP
+            self.live, self.warm, self.intervals = True, WARM_UP, 0
         if "pause" in got:
             self.live = False
         if "resume" in got:
-            self.live, self.warm = True, WARM_UP
+            self.live, self.warm, self.intervals = True, WARM_UP, 0
         if "quit" in got:
             self.close("quit")
         if "end" in got:
@@ -223,8 +224,11 @@ class Log:
         # Warm-up contributes to frame totals. Apply the existing Hz tolerance
         # to each live report so a short switch cannot hide behind a median.
         r["rates"].add(next((hz for hz in GPU_BUDGET_MS if abs(f[0] - hz) < 3), f[0]))
+        self.intervals += frames
         if self.warm > 0:
             self.warm -= 1
+            return
+        if self.intervals < WARM_INTERVALS:
             return
         row = {"hz": f[0], "frame": f[2]}
         for k in ("cpu", "gpu", "display", "sync"):
@@ -322,7 +326,10 @@ def checks(log):
         if len(r["rates"]) > 1:
             add("A4/A5", "LOOK", f"run {i} ({r['song']}): mixed {rate_label(r)} Hz, excluded from frame and GPU budgets")
             continue
-        if r["kind"] not in ("song", "section", "endless") or not r["rates"]:
+        if r["kind"] not in ("song", "section", "endless"):
+            continue
+        if not r["rates"]:
+            add("A4/A5", "NOT SEEN", f"run {i} ({r['song']}) had no live perf reports")
             continue
         hz = next(iter(r["rates"]))
         if hz not in GPU_BUDGET_MS:
@@ -403,7 +410,7 @@ def report(text):
     out = [f"{log.lines} lines, {len(log.launches)} launches, build {builds}", ""]
     if log.runs:
         out += ["Runs (nominal perf Hz and frame counts include warm-up, GPU p50 median, GPU/CPU p99 worst, timings in ms)",
-                "Timing columns skip the first 8 reports after start or resume.",
+                "Timing columns skip the first 8 reports and require 602 measured intervals after start or resume.",
                 "Taps show the final retained p50/p99 over up to 600 presses, possibly including menus and earlier songs.",
                 run_table(log), ""]
     else:
@@ -505,9 +512,9 @@ def self_test():
         results = checks(mixed)
         assert any(v == "LOOK" and "mixed 90/120 Hz" in t for _, v, t in results)
         assert not any(t.startswith(("90 Hz:", "120 Hz:")) for _, _, t in results)
+    start = "run start kind=song song=glasswork diff=normal"
     for phase in ("menu", "paused", "live"):
         trial = Log([])
-        start = "run start kind=song song=glasswork diff=normal"
         if phase != "menu":
             trial.line(start)
             trial.line(tick)
@@ -543,7 +550,21 @@ def self_test():
     for _ in range(WARM_UP + 1):
         stalled.line(tick)
     assert [v for block, v, t in checks(stalled) if block == "A4" and t.startswith("90 Hz:")] == ["NOT SEEN"]
-    assert any(block == "A5" and t.startswith("90 Hz:") for block, _, t in checks(stalled))
+    assert not stalled.run["perf"]
+    trials.line(start)
+    trials.line("run quit")
+    assert ("A4/A5", "NOT SEEN", "run 4 (glasswork) had no live perf reports") in checks(trials)
+
+    slow = Log([])
+    slow.line(start)
+    for base in (900, 1800):
+        for i in range(10):
+            slow.line(tick.replace("90Hz", "72Hz").replace("3/900", f"3/{base + i * 72}")
+                      .replace("20.00ms", "6.00ms" if i == 9 else "20.00ms"))
+        slow.line("run pause")
+        slow.line("run resume")
+    assert len(slow.run["perf"]) == 2
+    assert top(slow.run["perf"], "gpu", 1) == 6
     tick = tick.replace("over 0", "over 1").replace("xruns 0", "xruns 2")
     stream.line(tick.replace("over 1", "over 0").replace("xruns 2", "xruns 0"))
     opened = "AAudio: rate 48000 ch 2 fmt PCM_Float sharing Exclusive perf LowLatency burst 96 buffer 192/768"
