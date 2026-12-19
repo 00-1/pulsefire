@@ -111,8 +111,8 @@ mod tests {
             ("tempo.rs", include_str!("tempo.rs")),
         ] {
             for (n, line) in source.split("mod tests {").next().unwrap().lines().enumerate() {
-                // The music's level is no part of a chart.
-                if line.contains("self.music_trim_db() / 20.0") {
+                // Decibels are loudness, which is no part of a chart.
+                if line.contains("10f32.powf(") && line.contains(" / 20.0)") {
                     continue;
                 }
                 for call in [".hypot(", ".sin(", ".cos(", ".tan(", ".sin_cos(", ".atan2(", ".acos(", ".exp(", ".ln(", ".log2(", ".log10(", ".powf(", ".powi(", ".cbrt("] {
