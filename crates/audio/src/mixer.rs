@@ -567,7 +567,10 @@ impl Mixer {
             self.serial += 1;
             let var = (c.variant.wrapping_mul(2_654_435_761) >> 8) as f32 / (1u32 << 24) as f32;
             let freq = match c.sfx {
-                Sfx::Milestone => midi_to_hz(60.0 + (c.variant & 15) as f32),
+                Sfx::Milestone => {
+                    let root = midi_to_hz(60.0 + (c.variant & 15) as f32);
+                    if c.variant & crate::SfxCmd::HIGH_OCTAVE != 0 { root * 2.0 } else { root }
+                },
                 Sfx::Shot => Sfx::shot_pitch(c.variant),
                 Sfx::HitPerfect | Sfx::HitGreat | Sfx::HoldTick => Sfx::tuned_hz(c.variant),
                 _ => 0.0,

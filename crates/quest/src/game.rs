@@ -536,6 +536,7 @@ pub struct Play {
     fx: Vec<Fx>,
     /// Display-clock seconds of the latest combo milestone / combo break.
     combo_swell: f64,
+    combo_ring: Option<[f32; 3]>,
     combo_break: f64,
     mine_hit: f64,
     heat: Heat,
@@ -607,6 +608,7 @@ impl Play {
             kicks: Vec::with_capacity(MAX_KICKS),
             fx: Vec::with_capacity(MAX_FX),
             combo_swell: f64::MIN,
+            combo_ring: None,
             combo_break: f64::MIN,
             mine_hit: f64::MIN,
             heat: Heat::default(),
@@ -948,7 +950,7 @@ impl Play {
         self.judge.update_inputs(&self.pending, now, &mut self.outcomes);
         self.pending.clear();
         let before_mult = self.score.multiplier();
-        let mut milestone = false;
+        let mut milestone = None;
         for i in start..self.outcomes.len() {
             let o = self.outcomes[i];
             let (combo, points) = (self.score.combo, self.score.score);
@@ -967,7 +969,7 @@ impl Play {
                 self.last_err = Some((o.error as f32 * 1000.0 / self.rate as f32, t));
             }
             if combo_milestone(combo, self.score.combo) {
-                milestone = true;
+                milestone = Some((self.score.combo, a(o.pos)));
             }
             if combo >= 10 && self.score.combo == 0 {
                 self.combo_break = t;
@@ -989,10 +991,13 @@ impl Play {
         let after_mult = self.score.multiplier();
         // One accent per update, however many thresholds were crossed.
         self.heat.set(show::heat_for(after_mult), t);
-        if milestone || after_mult > before_mult {
-            cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Milestone, pan: 0.0, gain: 0.5, variant: self.milestone_key }));
+        if milestone.is_some() || after_mult > before_mult {
+            self.combo_ring = milestone.map(|(_, pos)| pos);
+            let high = matches!(milestone, Some((200.., _)));
+            let variant = self.milestone_key | if high { SfxCmd::HIGH_OCTAVE } else { 0 };
+            cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Milestone, pan: 0.0, gain: 0.5, variant }));
             for hand in 0..2 {
-                cues.push(if milestone { Cue::Accent { hand, amplitude: 0.6 } } else { Cue::Haptic { hand, amplitude: 0.6, ms: 36 } });
+                cues.push(if milestone.is_some() { Cue::Accent { hand, amplitude: 0.6 } } else { Cue::Haptic { hand, amplitude: 0.6, ms: 36 } });
             }
             self.combo_swell = t;
         }
@@ -1473,6 +1478,13 @@ impl Play {
             }
         }
 
+        // One fine outer rim beyond the grade shock. No second flash.
+        let age = (t - self.combo_swell) / SWELL_SECS;
+        if let Some(pos) = self.combo_ring.filter(|_| !calm && (0.0..1.0).contains(&age) && live > 0.0) {
+            let fade = 1.0 - age as f32;
+            let r = self.judge.radius * (4.5 - 2.5 * fade * fade);
+            scene.push(MeshId::Shock, pos, [r, r, 1.0], self.face_head(pos), [0.34, 0.23, 0.06, fade * live]);
+        }
         let swell = if calm { 0.0 } else { (-((t - self.combo_swell).max(0.0) / SWELL_SECS * 3.0) as f32).exp() };
         let broke = (1.0 - ((t - self.combo_break) / SWELL_SECS) as f32).clamp(0.0, 1.0);
         let (base, k) = (self.hud_base(), self.hud_scale());
@@ -3698,6 +3710,29 @@ mod tests {
         scene.clear();
         p.build_scene(tg.frame, 3.02, 0.0, &hands, &mut scene);
         assert!(scene.len() < 2000, "instance budget: {}", scene.len());
+    }
+
+    #[test]
+    fn two_hundred_lifts_the_triad_and_adds_one_optional_rim() {
+        let mut p = play();
+        let i = plain(&p, 0);
+        let tg = p.judge.targets()[i];
+        let hand = if tg.kind == NoteKind::Right { Hand::Right } else { Hand::Left };
+        p.score.combo = 199;
+        let mut cues = Vec::new();
+        p.shoot(tg.frame, hand, aim_at(&p, i, tg.frame), 2.0, &mut cues);
+        p.update(tg.frame + 10, 2.0, &mut cues);
+        assert!(cues.iter().any(|c| matches!(c, Cue::Sfx(s) if s.sfx == Sfx::Milestone && s.variant == (p.milestone_key | SfxCmd::HIGH_OCTAVE))));
+        let mut rings = |age, calm| {
+            p.view.reduce_motion = calm;
+            let mut sc = Scene::default();
+            p.build_scene(tg.frame, 2.0 + age, 0.0, &[HandPose::default(); 2], &mut sc);
+            sc.lists[MeshId::Shock as usize].len()
+        };
+        assert_eq!(rings(0.05, false), 2);
+        assert_eq!(rings(0.05, true), 0);
+        assert_eq!(rings(0.25, false), 1);
+        assert_eq!(rings(0.36, false), 0);
     }
 
     #[test]
