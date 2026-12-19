@@ -294,28 +294,35 @@ def checks(log):
     never("buzz", "C6", "haptics fell back to buzz", "LOOK")
     seen("presence", "E3", "headset on/off events")
 
-    played = [r for r in log.runs if r["kind"] in ("song", "section", "endless") and r["perf"]]
+    seen_rates = set()
     for i, r in enumerate(log.runs, 1):
         if len(r["rates"]) > 1:
             add("A4/A5", "LOOK", f"run {i} ({r['song']}): mixed {rate_label(r)} Hz, excluded from frame and GPU budgets")
-    for hz, budget in GPU_BUDGET_MS.items():
-        runs = [r for r in played if r["rates"] == {hz}]
-        if not runs:
-            if hz != 72:
-                add("A4", "NOT SEEN", f"a song at {hz} Hz")
             continue
-        missed, frames = sum(r["missed"] for r in runs), sum(r["frames"] for r in runs)
-        measured = sum(r["frames"] > 0 for r in runs)
-        if measured < len(runs):
-            add("A4", "NOT SEEN", f"{hz} Hz: no frame counter advance in {len(runs) - measured} runs")
+        if r["kind"] not in ("song", "section", "endless") or not r["rates"]:
+            continue
+        hz = next(iter(r["rates"]))
+        if hz not in GPU_BUDGET_MS:
+            add("A4/A5", "LOOK", f"run {i}: no budget for {hz:g} Hz")
+            continue
+        seen_rates.add(hz)
+        label = f"{hz:g} Hz: run {i} ({r['song']})"
+        # Frame deltas are usable during warm-up. Rolling GPU windows are not.
+        missed, frames = r["missed"], r["frames"]
         if frames:
             share = 100 * missed / frames
-            add("A4", "PASS" if share <= 0.1 else "FAIL", f"{hz} Hz: {missed:.0f} of {frames:.0f} frames missed ({share:.2f}%, goal 0.1%) in {measured} runs")
-        gpu = max((g for r in runs if (g := top(r["perf"], "gpu", 1)) is not None), default=None)
-        if gpu is None or gpu == 0:
-            add("A5", "NOT SEEN", f"{hz} Hz: GPU times")
+            add("A4", "PASS" if share <= 0.1 else "FAIL", f"{label} missed {missed:.0f} of {frames:.0f} intervals ({share:.3f}%, goal 0.1%)")
         else:
-            add("A5", "PASS" if gpu <= budget else "FAIL", f"{hz} Hz: worst GPU p99 {gpu:.1f} ms (budget {budget} ms)")
+            add("A4", "NOT SEEN", f"{label} no frame counter advance")
+        gpu = top(r["perf"], "gpu", 1)
+        budget = GPU_BUDGET_MS[hz]
+        if not gpu:
+            add("A5", "NOT SEEN", f"{label} GPU times after warm-up")
+        else:
+            add("A5", "PASS" if gpu <= budget else "FAIL", f"{label} worst GPU p99 {gpu:.2f} ms (budget {budget} ms)")
+    for hz in (90, 120):
+        if hz not in seen_rates:
+            add("A4", "NOT SEEN", f"a song at {hz} Hz")
     if log.mixed_missed:
         add("A4", "LOOK", f"missed frames across playback transitions: {log.mixed_missed:.0f}")
     if h["sync"]:
@@ -473,6 +480,14 @@ def self_test():
         results = checks(mixed)
         assert any(v == "LOOK" and "mixed 90/120 Hz" in t for _, v, t in results)
         assert not any(t.startswith(("90 Hz:", "120 Hz:")) for _, _, t in results)
+    trials = Log([])
+    for count, misses in [(2, 1), (11, 2), (31, 0)]:
+        trials.line("run start kind=song song=glasswork diff=normal")
+        for i in range(count):
+            trials.line(tick.replace("20.00ms", "6.00ms").replace("3/900", f"{3 + min(i, misses)}/{900 + i * 90}"))
+        trials.line("run quit")
+    for block, expected in [("A4", ["FAIL", "FAIL", "PASS"]), ("A5", ["NOT SEEN", "PASS", "PASS"])]:
+        assert [v for key, v, t in checks(trials) if key == block and t.startswith("90 Hz:")] == expected
     stalled = Log([])
     stalled.line("run start kind=song song=glasswork diff=normal")
     for _ in range(WARM_UP + 1):
