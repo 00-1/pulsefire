@@ -119,4 +119,186 @@ mod tests {
             );
         }
     }
+
+    fn for_each_corner(
+        scene: &Scene,
+        meshes: &[Vec<crate::mesh::Vertex>],
+        mut check: impl FnMut([f32; 3], f32),
+    ) {
+        for (list, mesh) in scene.lists[BASE_MESHES..].iter().zip(meshes) {
+            for part in list {
+                for v in mesh {
+                    let scaled = [0, 1, 2].map(|i| part.scale[i] * v.pos[i]);
+                    let p = math::quat_rotate(part.rot, scaled);
+                    check([0, 1, 2].map(|i| part.pos[i] + p[i]), v.nrm[2]);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn centred_moths_clear_the_ring_in_both_eyes_and_atlas_peers_over_its_plates() {
+        use crate::enemies::Tone;
+        use crate::mesh::MeshId;
+        use pulsefire_core::chart::{cell_angles, Difficulty};
+        use pulsefire_core::judge::Arena;
+
+        let mut scene = Scene::default();
+        enemies::plates(&mut scene, &stance(None), 2);
+        let plate = scene.lists[MeshId::Cube as usize][0];
+        let top = plate.pos[1] + plate.scale[1] * 0.5;
+        // The ring stays upright. Project back to its plane in shell radii,
+        // including the far side of each wing, at both ends of the size range.
+        let views = [
+            cell_angles(3., 1., true).1,
+            0.,
+            cell_angles(3., 4., false).1,
+        ]
+        .map(|pitch| {
+            let (s, c) = pitch.to_radians().sin_cos();
+            let depth = Arena::default().strike * c;
+            let rise = Arena::default().strike * s;
+            [Difficulty::Easy, Difficulty::Expert].map(move |difficulty| {
+                let radius = difficulty.target_radius();
+                let project_y = move |y, z| (depth * y + rise * z) / (depth - radius * z);
+                let ends = [-0.5, 0.5].map(|k| project_y(top, plate.pos[2] + k * plate.scale[2]));
+                (depth, radius, project_y, ends[0].max(ends[1]))
+            })
+        });
+        let meshes = enemies::meshes();
+        for s in [LunaMoth, HawkMoth, PlumeMoth, AtlasMoth] {
+            // Four beats cover all the even ID lean offsets, one more
+            // starting phase covers the odd ones. Also check Reduce Motion.
+            let phases = (0..2).flat_map(|id| {
+                (0..128).map(move |k| Stance {
+                    id,
+                    ..stance(Some(f64::from(k) / 32.0))
+                })
+            });
+            for st in phases.chain([stance(None)]) {
+                scene.clear();
+                enemies::draw(&mut scene, s, &st);
+                let mut pupils = [false; 2];
+                for_each_corner(&scene, &meshes, |[x, y, z], normal_z| {
+                    for &(depth, radius, project_y, brow) in views.iter().flatten() {
+                        let py = project_y(y, z);
+                        for eye in [-0.032, 0.032] {
+                            let px = (depth * x - eye * z) / (depth - radius * z);
+                            // Inner edge at 1.0 (0.995 between the
+                            // 32 corners). Hand bars start at 1.42.
+                            assert!(px.hypot(py) < 0.98, "{s:?} at {:?}: {px}, {py}", st.beat);
+                        }
+                        if s == AtlasMoth && normal_z == Tone::Hot as i32 as f32 {
+                            assert!(py > brow + 0.02, "plate covers eye at {:?}", st.beat);
+                            pupils[usize::from(x > 0.)] = true;
+                        }
+                    }
+                });
+                if s == AtlasMoth {
+                    assert_eq!(pupils, [true; 2]);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn atlas_and_its_giant_beat_at_different_rates_but_the_same_mono_shots_score() {
+        use crate::boss;
+        use crate::game::{HandPose, Play};
+        use crate::harness::{HANDS, HEAD, RATE};
+        use crate::mesh::{MeshId, RING_INNER};
+        use pulsefire_core::chart::{Hand, NoteKind};
+        use pulsefire_core::judge::{Judgement, TargetState};
+        use pulsefire_core::Chart;
+        use pulsefire_game::{Key, Profile};
+
+        // Three common moths, then the Atlas at beats 10, 10½, 11.
+        // The last two shots are only a short shuffled eighth apart.
+        let mut chart = Chart::parse(
+            "pulsefire-chart 1\nsong moth-parade\nseed 1\ndifficulty hard\ntempo 0 112\n\
+             tap 1920 1 L d4\ntap 2640 2 R f3\ntap 3360 3 L b1\narmour 4800 4 R d2 n=2 step=240\n",
+        )
+        .unwrap();
+        chart.tempo = pulsefire_audio::song::find("moth-parade")
+            .unwrap()
+            .tempo_map();
+        let run = |calm: bool| {
+            let mut profile = Profile::default();
+            profile.settings.set(Key::HandColours, 3);
+            profile.settings.set(Key::ReduceMotion, i32::from(calm));
+            let mut play = Play::new(&chart, RATE, HEAD);
+            play.view = crate::app::view_of(&profile, "moth-parade-practice");
+            play.set_boss([1920, 5760].map(|tick| chart.tempo.tick_to_frame(tick, RATE)));
+            let mut scene = Scene::default();
+            let mut cues = Vec::new();
+            let mut outcomes = Vec::new();
+            let cast = [
+                HawkMoth, PlumeMoth, LunaMoth, AtlasMoth, AtlasMoth, AtlasMoth,
+            ];
+            for (i, species) in cast.into_iter().enumerate() {
+                let tg = play.judge.targets()[i];
+                let p = play.judge.position(&tg, tg.frame);
+                let t = tg.frame as f64 / f64::from(RATE);
+                let beat = chart.tempo.beat_at_seconds(t);
+                scene.clear();
+                play.build_scene(tg.frame, t, beat, &[HandPose::default(); 2], &mut scene);
+                let radius = play.judge.radius * tg.radius_scale;
+                let body = scene.lists[BASE_MESHES + species as usize]
+                    .iter()
+                    .find(|b| b.pos[..3] == [p.x, p.y, p.z])
+                    .unwrap();
+                let ring = scene.lists[MeshId::Ring as usize]
+                    .iter()
+                    .find(|r| r.pos[..3] == body.pos[..3])
+                    .unwrap();
+                assert!((ring.scale[0] * RING_INNER - radius).abs() < 1e-5);
+                if species == AtlasMoth {
+                    let giant = scene.lists[BASE_MESHES + AtlasMoth as usize]
+                        .iter()
+                        .find(|b| b.pos[..3] == boss::CENTRE)
+                        .unwrap();
+                    let wings = &scene.lists[BASE_MESHES + enemies::SPECIES + enemies::ATLAS_WING];
+                    for (moth, expected) in
+                        [(body, [-1., 1., -1.][i - 3]), (giant, [-1., 0., 1.][i - 3])]
+                    {
+                        let mut count = 0;
+                        for part in wings.iter().filter(|w| w.scale[2] == moth.scale[2]) {
+                            let q = math::quat_mul(math::quat_conj(moth.rot), part.rot);
+                            let y = math::quat_rotate(q, [1., 0., 0.])[1];
+                            if calm || expected == 0. {
+                                assert!(y.abs() < 0.001);
+                            } else {
+                                assert!(y * expected > 0.25);
+                            }
+                            count += 1;
+                        }
+                        assert_eq!(count, 2);
+                    }
+                }
+                let hand = if tg.kind == NoteKind::Left {
+                    Hand::Left
+                } else {
+                    Hand::Right
+                };
+                let pos = HANDS[hand as usize];
+                let rot = math::quat_look([p.x - pos[0], p.y - pos[1], p.z - pos[2]]);
+                play.shoot(
+                    tg.frame,
+                    hand,
+                    HandPose {
+                        pos,
+                        rot,
+                        valid: true,
+                    },
+                    t,
+                    &mut cues,
+                );
+                play.update(tg.frame, t, &mut cues);
+                assert_eq!(play.judge.state(i), TargetState::Done(Judgement::Perfect));
+                outcomes.extend_from_slice(play.outcomes());
+            }
+            (play.score.score, outcomes)
+        };
+        assert_eq!(run(false), run(true));
+    }
 }
