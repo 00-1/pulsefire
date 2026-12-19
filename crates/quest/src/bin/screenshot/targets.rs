@@ -52,7 +52,12 @@ pub(super) fn stand_out(cam: &mut Camera, out: &Path) {
             c
         };
         let mut seen: [Vec<Seen>; 3] = Default::default();
-        let mut worst: Option<(f32, Vec<u8>)> = None;
+        let mut worst: [Option<(f32, Vec<u8>)>; 3] = Default::default();
+        let keep = |worst: &mut Option<(f32, Vec<u8>)>, s: &Seen, rgba: &[u8], eye: usize| {
+            if worst.as_ref().is_none_or(|w| s.ratio < w.0) {
+                *worst = Some((s.ratio, crop(rgba, eye, s.at)));
+            }
+        };
         for percent in MOMENTS {
             let tick = chart.notes[chart.notes.len() * percent / 100].tick;
             let frame = chart.tempo.tick_to_frame(tick, RATE);
@@ -67,9 +72,7 @@ pub(super) fn stand_out(cam: &mut Camera, out: &Path) {
                 let kind = usize::from(tg.kind == NoteKind::Mine);
                 for eye in 0..2 {
                     let Some(s) = look(&with, &without, eye, play.seen_at(&tg, frame), play.judge.radius * tg.radius_scale) else { continue };
-                    if kind == 0 && worst.as_ref().is_none_or(|w| s.ratio < w.0) {
-                        worst = Some((s.ratio, crop(&with, eye, s.at)));
-                    }
+                    keep(&mut worst[kind], &s, &with, eye);
                     seen[kind].push(s);
                 }
             }
@@ -83,9 +86,14 @@ pub(super) fn stand_out(cam: &mut Camera, out: &Path) {
             let (_, with) = draw(&chart, Level::Full, frame);
             let (_, without) = draw(&chart, Level::Off, frame);
             let at = [HEAD[0] + at.x, HEAD[1] + at.y, HEAD[2] + at.z];
-            seen[2].extend((0..2).filter_map(|eye| look(&with, &without, eye, at, 0.25)));
+            for eye in 0..2 {
+                if let Some(s) = look(&with, &without, eye, at, 0.25) {
+                    keep(&mut worst[2], &s, &with, eye);
+                    seen[2].push(s);
+                }
+            }
         }
-        for (name, seen) in ["target", "mine", "slug"].into_iter().zip(seen) {
+        for ((name, seen), worst) in ["target", "mine", "slug"].into_iter().zip(seen).zip(worst) {
             if seen.is_empty() {
                 continue;
             }
@@ -100,9 +108,9 @@ pub(super) fn stand_out(cam: &mut Camera, out: &Path) {
             if low < 3.0 {
                 weak.push(format!("{} {name} {low:.1}", spec.id));
             }
-        }
-        if let Some((_, rgba)) = worst {
-            write_stereo_png(&out.join(format!("faintest-{}.png", spec.id)), &rgba, EYE);
+            if let Some((_, rgba)) = worst {
+                write_stereo_png(&out.join(format!("faintest-{name}-{}.png", spec.id)), &rgba, EYE);
+            }
         }
     }
     println!("stand-out under 3:1: {weak:?}");
