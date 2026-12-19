@@ -161,6 +161,8 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Codex Cloud `charts`: "Space downbeat twins across songs and fit them to nearby taps" did not land (git am --3way onto the newest origin/main failed). Patch kept on the Z240: codex-cloud/failed/1219-0853-charts.patch. Redo it on current main if still wanted.
 
 ## In progress
+- Review + fix since eb030ab
+  - Astra 1 12:04 UTC: controller tracking at song start, pause and recovery, files: crates/quest/src/{app.rs (controller input),app/tests/controller.rs,handloss.rs,xr_app.rs (aim flags)}, docs/reviews/astra1-20261219-1203.md
 - OWNER PRIORITY ENEMIES PASS, biome follow-ups
   - Astra 4 11:53 UTC: Moth Parade’s nocturnal moth set and armoured giant with beat-driven wings, files: crates/quest/src/{enemies/parade.rs,enemies.rs (theme 8 hooks),bin/screenshot.rs (Moth Parade enemy views only)}, docs/LOOK.md (Moth Parade), docs/research/astra4-20261219-1152.md
   - Astra 3 11:51 UTC: Parallax Engine’s three machines and armoured locomotive with beat-driven parts, files: crates/quest/src/{enemies/parallax.rs,enemies.rs (theme 7 hooks),bin/screenshot.rs (Parallax Engine enemy views only)}, docs/LOOK.md (Parallax Engine)
