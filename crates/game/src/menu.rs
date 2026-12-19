@@ -1365,7 +1365,7 @@ impl FrontEnd {
                     self.flush_settings(cmds);
                     return;
                 }
-                if matches!(self.screen, Screen::Settings | Screen::Rewards) {
+                if matches!(self.screen, Screen::Settings | Screen::Rewards | Screen::Welcome) {
                     self.flush_settings(cmds);
                 }
                 self.go(Screen::Title, cmds);

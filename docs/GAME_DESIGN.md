@@ -446,7 +446,7 @@ As built, the screen folds these groups into four tabs: INPUT (offsets, hand, 1 
 
 A profile nobody has played on opens a guide instead of the title (`game/src/menu/guide.rs`). Four icons along the bottom show the steps.
 
-1. **STAND** or **SIT** sets SEATED.
+1. **STAND** or **SIT** sets SEATED. Before choosing, set the dominant hand and optionally turn on **1 HAND** for the lessons and first song. These are the same preferences as SETTINGS > INPUT.
 2. **Clicks** (about 16 s). Skip straight to lessons without calibration support, exact input timing or working audio. ACCEPT sets INPUT from the taps. If its magnitude exceeds 60 ms, set VISUAL to −INPUT, otherwise zero. This estimate lasts until the player measures VISUAL.
 3. **The tutorial.**
 4. **PLAY** on its results starts Glasswork on Easy. After a launch, song select opens on the difficulty played most (Easy at first).

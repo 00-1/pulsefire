@@ -54,10 +54,15 @@ impl FrontEnd {
             self.profile.settings.set(Key::Seated, i32::from(seated));
             cmds.push(Command::SettingChanged(Key::Seated));
         }
+        self.settings_dirty = false;
         cmds.push(Command::SaveProfile);
         // The timing step needs real clicks on a real clock.
         let timed = self.calibration_enabled && !self.estimated_input && self.audio_fault == AudioFault::None;
-        self.activate_quiet(if timed { Act::Calibrate } else { Act::Tutorial }, cmds);
+        if timed {
+            self.activate_quiet(Act::Calibrate, cmds);
+        } else {
+            self.guide_timed(None, cmds);
+        }
     }
 
     /// The guide's clicks were accepted (`Some`: their median) or skipped.
@@ -72,7 +77,8 @@ impl FrontEnd {
             cmds.push(Command::SettingChanged(Key::VisualOffset));
             self.flush_settings(cmds);
         }
-        self.activate_quiet(Act::Tutorial, cmds);
+        let solo = self.profile.settings.flag(Key::OneHand);
+        self.activate_quiet(if solo { Act::TutorialOneHand } else { Act::Tutorial }, cmds);
         self.cal = None;
     }
 
@@ -94,12 +100,18 @@ impl FrontEnd {
 
     pub(super) fn welcome_layout(&self) -> Layout<Act> {
         let mut l = Layout::new(1.4, 0.95);
-        l.label("PULSEFIRE", 0.0, 0.40, ui::TITLE_PX, Align::Centre, ui::ACCENT);
+        l.label("PULSEFIRE", 0.0, 0.43, 0.020, Align::Centre, ui::ACCENT);
         for (seated, icon, text, x) in [(false, Icon::Stand, "STAND", -0.31), (true, Icon::Chair, "SIT", 0.31)] {
             // The last choice, when coming back from the next step.
             let look = if self.profile.settings.flag(Key::Seated) == seated { ButtonLook::Primary } else { ButtonLook::Normal };
-            l.icon_button(Act::Posture(seated), Rect::new(x, 0.0, 0.59, 0.30), icon, text, true, look);
+            l.icon_button(Act::Posture(seated), Rect::new(x, -0.03, 0.59, 0.30), icon, text, true, look);
         }
+        let settings = &self.profile.settings;
+        let solo = settings.flag(Key::OneHand);
+        let look = if solo { ButtonLook::Selected } else { ButtonLook::Normal };
+        l.chip(Act::Toggle(Key::OneHand), Rect::new(-0.21, 0.21, 0.39, 0.09), Icon::OneHand, if solo { "1 HAND" } else { "2 HANDS" }, true, look);
+        let hand = Key::DominantHand;
+        l.chip(Act::Toggle(hand), Rect::new(0.21, 0.21, 0.39, 0.09), hand.icon(), settings.display(hand), true, ButtonLook::Normal);
         l.icon_button(Act::Back, Rect::new(0.0, -0.275, 0.36, 0.08), Icon::Skip, "SKIP", true, ButtonLook::Normal);
         if matches!(self.audio_fault, AudioFault::Off | AudioFault::Retrying) {
             let ready = self.audio_fault == AudioFault::Off;
@@ -178,6 +190,23 @@ mod tests {
         let s = &d.fe.profile.settings;
         assert!((178..=182).contains(&s.get(Key::InputOffset)));
         assert_eq!(s.get(Key::VisualOffset), -s.get(Key::InputOffset));
+    }
+
+    #[test]
+    fn skipping_the_guide_saves_the_hand_choice_for_the_next_launch() {
+        let mut d = guided();
+        d.click(Act::Toggle(Key::OneHand));
+        d.click(Act::Toggle(Key::DominantHand));
+        assert_no_collisions(d.fe.layout(), "left only");
+        d.take();
+        d.click(Act::Back);
+        assert!(d.take().contains(&Command::SaveProfile));
+        let saved = Profile::parse(&d.fe.profile.to_text()).unwrap();
+        d.fe = FrontEnd::new(saved, crate::progress::tests::songs());
+        d.fe.set_guided(true);
+        d.click(Act::Posture(false));
+        assert_eq!(d.fe.profile.settings.dominant_hand(), Hand::Left);
+        assert_eq!(d.fe.run_modifier(), Modifier::OneHand);
     }
 
     #[test]

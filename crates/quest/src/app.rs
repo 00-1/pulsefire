@@ -3168,6 +3168,31 @@ mod tests {
     /// A player who does what the panels suggest: STAND, the clicks (tapped
     /// 20 ms late), the lessons, then the first song on Easy.
     #[test]
+    fn a_left_controller_alone_can_start_the_guide_and_reach_the_first_song() {
+        use pulsefire_game::Act;
+        let mut rig = Rig::new();
+        rig.tracked[1] = false;
+        rig.app.fe.set_guided(true);
+        rig.press(Act::Toggle(Key::OneHand));
+        rig.press(Act::Toggle(Key::DominantHand));
+        rig.press(Act::Posture(true));
+        rig.press(Act::CalSkip);
+        rig.shoot_start_target();
+        for _ in 0..90 * 240 {
+            if rig.app.screen() == Screen::Results {
+                break;
+            }
+            let (shots, aim) = rig.bot();
+            assert!(shots.iter().all(|s| s.hand == 0));
+            rig.step(&shots, aim, false);
+        }
+        assert_eq!(rig.app.screen(), Screen::Results);
+        rig.press(Act::NextStep);
+        assert_eq!(rig.app.screen(), Screen::Playing);
+        assert_eq!(rig.app.run.as_ref().unwrap().play.modifier(), Modifier::OneHand);
+    }
+
+    #[test]
     fn a_guided_first_launch_reaches_the_results_of_a_first_song() {
         use pulsefire_game::Act;
         let mut rig = Rig::new();
