@@ -1266,7 +1266,7 @@ impl App {
                         }
                         let sc = &r.play.score;
                         if sc.perfect + sc.great + sc.good + sc.miss > 0 {
-                            let (acc, fc) = ((sc.accuracy() * 10_000.0).round().clamp(0.0, 10_000.0) as u32, sc.full_combo());
+                            let (acc, fc) = (sc.accuracy_bp(), sc.full_combo());
                             l.last = Some((acc, fc));
                             // Practice best: full tempo passes without aim assist only
                             // (dim on song select, no stars; PracticeBest has no flag).

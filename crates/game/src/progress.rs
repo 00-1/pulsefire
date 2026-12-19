@@ -133,7 +133,7 @@ impl RunResult {
             no_fail: s.no_fail,
             assist: false,
             score: s.score,
-            acc_bp: (s.accuracy() * 10_000.0).round().clamp(0.0, 10_000.0) as u32,
+            acc_bp: s.accuracy_bp(),
             grade: s.grade(),
             full_combo: s.full_combo(),
             perfect_run: s.perfect_run(),
@@ -441,6 +441,33 @@ pub(crate) mod tests {
             modifier: Modifier::None,
             sections: Vec::new(),
             aim: AimPlot::default(),
+        }
+    }
+
+    #[test]
+    fn exact_accuracy_reaches_results_records_stars_and_expert() {
+        use pulsefire_core::geom::Vec3;
+        use pulsefire_core::judge::{Judgement, Outcome, Part};
+        let songs = songs();
+        for (perfect, great, bp, grade, stars) in [
+            (0, 3, 7_000, Grade::C, 1),
+            (17, 31, 8_063, Grade::B, 1), // 8062.5 bp rounds up.
+            (6, 3, 9_000, Grade::A, 2),
+            (10, 2, 9_500, Grade::S, 3),
+        ] {
+            let mut p = Profile::default();
+            let mut score = ScoreState::new(Difficulty::Hard, false);
+            for i in 0..perfect + great {
+                let judgement = if i < perfect { Judgement::Perfect } else { Judgement::Great };
+                score.apply(&Outcome { note_id: Some(i), judgement, error: 0, hand: None, frame: 0, pos: Vec3::ZERO, part: Part::Note });
+            }
+            let r = RunResult::from_score(1, Difficulty::Hard, 1, &score, 48_000);
+            assert_eq!((r.acc_bp, r.grade), (bp, grade));
+            let earned = record_result(&mut p, &songs, &r);
+            assert_eq!(earned.stars_gained, stars);
+            assert!(earned.expert_unlocked);
+            let best = p.record(songs[1].id, Difficulty::Hard).unwrap();
+            assert_eq!((best.acc_bp, best.grade), (bp, grade));
         }
     }
 

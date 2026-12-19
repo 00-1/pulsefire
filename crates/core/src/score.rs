@@ -67,13 +67,43 @@ pub const OBSTACLE_POINTS: u32 = 100;
 /// Pips and broken holds move health by this fraction of a note's delta.
 pub const MINOR_HEALTH_SCALE: f32 = 0.5;
 
-fn accuracy_weight(j: Judgement) -> Option<f64> {
-    match j {
-        Judgement::Perfect => Some(1.0),
-        Judgement::Great => Some(0.7),
-        Judgement::Good => Some(0.35),
-        Judgement::Miss | Judgement::MineHit => Some(0.0),
-        Judgement::MinePassed | Judgement::Stray => None,
+/// Exact accuracy for a run or one section. Each judged part contributes
+/// 0..=100 hundredths. Even u32::MAX parts fit in the sum and bp conversion.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Accuracy {
+    sum: u64,
+    judged: u32,
+}
+
+impl Accuracy {
+    pub fn record(&mut self, o: &Outcome) {
+        use Judgement::*;
+        self.sum += match o.part {
+            Part::Note | Part::Pip(_) => match o.judgement {
+                Perfect => 100,
+                Great => 70,
+                Good => 35,
+                Miss | MineHit => 0,
+                MinePassed | Stray => return,
+            },
+            Part::Tick(_) => if o.judgement == Perfect { 100 } else { 0 },
+            Part::TwinHalf | Part::Break | Part::Obstacle => return,
+        };
+        self.judged += 1;
+    }
+
+    pub fn judged(self) -> u32 {
+        self.judged
+    }
+
+    /// Round once for results and records. An unplayed section has no mark.
+    pub fn basis_points(self) -> u32 {
+        let n = u64::from(self.judged);
+        ((100 * self.sum + n / 2) / n.max(1)) as u32
+    }
+
+    fn at_least(self, percent: u64) -> bool {
+        self.sum >= percent * u64::from(self.judged)
     }
 }
 
@@ -131,8 +161,7 @@ pub struct ScoreState {
     /// run. No effect with `no_fail`.
     pub one_life: bool,
     pub failed: bool,
-    acc_sum: f64,
-    acc_n: u32,
+    accuracy: Accuracy,
     err_sum: i64,
     err_sq: i128,
     err_n: u32,
@@ -166,8 +195,7 @@ impl ScoreState {
             no_fail,
             one_life: false,
             failed: false,
-            acc_sum: 0.0,
-            acc_n: 0,
+            accuracy: Accuracy::default(),
             err_sum: 0,
             err_sq: 0,
             err_n: 0,
@@ -183,8 +211,8 @@ impl ScoreState {
     /// multiplier tier (for the milestone accent sound / visual).
     pub fn apply(&mut self, o: &Outcome) -> bool {
         let j = o.judgement;
-        // (points, advances streak, accuracy weight, health scale)
-        let (pts, streak, acc, health) = match o.part {
+        // (points, advances streak, health scale)
+        let (pts, streak, health) = match o.part {
             Part::TwinHalf => return false,
             Part::Note => {
                 match j {
@@ -196,7 +224,7 @@ impl ScoreState {
                     Judgement::MinePassed => self.mine_passed += 1,
                     Judgement::Stray => self.stray += 1,
                 }
-                (base_points(j), true, accuracy_weight(j), 1.0)
+                (base_points(j), true, 1.0)
             }
             Part::Pip(_) => {
                 match j {
@@ -205,7 +233,7 @@ impl ScoreState {
                     Judgement::Good => self.good += 1,
                     _ => self.miss += 1,
                 }
-                (pip_points(j), false, accuracy_weight(j), MINOR_HEALTH_SCALE)
+                (pip_points(j), false, MINOR_HEALTH_SCALE)
             }
             Part::Tick(_) => {
                 let held = j == Judgement::Perfect;
@@ -216,11 +244,11 @@ impl ScoreState {
                 }
                 // A dropped tick follows a break or head miss that already
                 // reset the combo; it only costs accuracy.
-                (if held { TICK_POINTS } else { 0 }, false, Some(if held { 1.0 } else { 0.0 }), 0.0)
+                (if held { TICK_POINTS } else { 0 }, false, 0.0)
             }
             Part::Break => {
                 self.holds_broken += 1;
-                (0, false, None, MINOR_HEALTH_SCALE)
+                (0, false, MINOR_HEALTH_SCALE)
             }
             // Points at the current multiplier, but no combo: it is not a hit.
             Part::Obstacle => {
@@ -232,7 +260,7 @@ impl ScoreState {
                         self.score += u64::from(OBSTACLE_POINTS * self.multiplier());
                     }
                 }
-                (0, false, None, 1.0)
+                (0, false, 1.0)
             }
         };
         if self.failed {
@@ -257,10 +285,7 @@ impl ScoreState {
             self.combo = 0;
             self.streak = 0;
         }
-        if let Some(w) = acc {
-            self.acc_sum += w;
-            self.acc_n += 1;
-        }
+        self.accuracy.record(o);
         let floor = if self.no_fail { 1.0 } else { 0.0 };
         let delta = match o.part {
             Part::Break => health_delta(self.difficulty, Judgement::Miss),
@@ -280,16 +305,21 @@ impl ScoreState {
 
     /// 0..=1 over judged notes so far (1.0 before any note).
     pub fn accuracy(&self) -> f64 {
-        if self.acc_n == 0 {
+        if self.accuracy.judged == 0 {
             1.0
         } else {
-            self.acc_sum / f64::from(self.acc_n)
+            self.accuracy.sum as f64 / (100.0 * f64::from(self.accuracy.judged))
         }
     }
 
     /// Accuracy so far as (sum of weights, judged parts).
     pub fn accuracy_parts(&self) -> (f64, u32) {
-        (self.acc_sum, self.acc_n)
+        (self.accuracy.sum as f64 / 100.0, self.accuracy.judged)
+    }
+
+    /// The same ratio as accuracy(), rounded to a hundredth of a percent.
+    pub fn accuracy_bp(&self) -> u32 {
+        if self.accuracy.judged == 0 { 10_000 } else { self.accuracy.basis_points() }
     }
 
     pub fn full_combo(&self) -> bool {
@@ -305,16 +335,16 @@ impl ScoreState {
         if self.failed {
             return Grade::F;
         }
-        let a = self.accuracy();
-        if a >= 0.98 && self.full_combo() {
+        let a = self.accuracy;
+        if a.at_least(98) && self.full_combo() {
             Grade::SPlus
-        } else if a >= 0.95 {
+        } else if a.at_least(95) {
             Grade::S
-        } else if a >= 0.90 {
+        } else if a.at_least(90) {
             Grade::A
-        } else if a >= 0.80 {
+        } else if a.at_least(80) {
             Grade::B
-        } else if a >= 0.70 {
+        } else if a.at_least(70) {
             Grade::C
         } else {
             Grade::D
@@ -365,6 +395,34 @@ mod tests {
 
     fn p(part: Part, j: Judgement) -> Outcome {
         Outcome { part, ..o(j, 0) }
+    }
+
+    #[test]
+    fn exact_grade_cutoffs_include_the_boundary_in_either_order() {
+        use Judgement::*;
+        for (perfect, great, good, percent, grade, below) in [
+            (0, 3, 0, 70, Grade::C, Grade::D),
+            (1, 2, 0, 80, Grade::B, Grade::C),
+            (6, 3, 0, 90, Grade::A, Grade::B),
+            (10, 2, 0, 95, Grade::S, Grade::A),
+            (77, 1, 2, 98, Grade::SPlus, Grade::S),
+        ] {
+            let mut hits = vec![Perfect; perfect];
+            hits.extend(vec![Great; great]);
+            hits.extend(vec![Good; good]);
+            for _ in 0..2 {
+                let mut s = ScoreState::new(Difficulty::Hard, false);
+                for &hit in &hits {
+                    s.apply(&o(hit, 0));
+                }
+                assert_eq!(s.grade(), grade, "{percent}%");
+                assert_eq!(s.accuracy(), f64::from(percent) / 100.0);
+                // One extra Great brings every boundary except C down one grade.
+                s.apply(&p(Part::Pip(1), if percent == 70 { Good } else { Great }));
+                assert_eq!(s.grade(), below, "below {percent}%");
+                hits.reverse();
+            }
+        }
     }
 
     #[test]
