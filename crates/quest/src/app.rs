@@ -1967,7 +1967,7 @@ impl App {
             }
             other => {
                 let why = other.err().unwrap_or_else(|| Refused::Stale("chart changed".into()));
-                log::warn!("replay {} not playable: {why:?}", load.name);
+                log::warn!("replay {} not playable: {:?}", load.name, why);
                 // Stop offering it. The score stays, and the next best to be
                 // saved brings REPLAY back.
                 if matches!(why, Refused::Stale(_)) && !load.auto {
