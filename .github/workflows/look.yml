@@ -1,0 +1,23 @@
+name: Look (branch only)
+on:
+  push:
+    branches: [w4-look2]
+permissions:
+  contents: read
+concurrency:
+  group: look
+  cancel-in-progress: true
+jobs:
+  arenas:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: crates/quest, shared-key: look }
+      - run: sudo apt-get update -q && sudo apt-get install -y -q mesa-vulkan-drivers libvulkan1 glslc
+      - working-directory: crates/quest
+        run: cargo run --release --features desktop --bin screenshot -- ../../screens arenas
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: look, path: screens, retention-days: 3 }

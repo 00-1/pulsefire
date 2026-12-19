@@ -6,7 +6,7 @@
 layout(push_constant) uniform PC { mat4 view_proj[2]; } pc;
 
 layout(location = 0) in vec3 a_pos;
-layout(location = 1) in vec3 a_nrm;   // axis * (1 + cover)
+layout(location = 1) in vec3 a_nrm;   // axis * (1 + cover + half the shade)
 layout(location = 2) in vec4 i_pos;   // offset, kick 0..1
 layout(location = 3) in vec4 i_base;  // arena rgb, light level
 layout(location = 4) in vec4 i_sun;   // accent rgb, accent flash 0..1
@@ -14,6 +14,7 @@ layout(location = 5) in vec4 i_misc;  // glint phase, sky level, beat lines, rol
 
 layout(location = 0) out vec3 v_dir;
 layout(location = 1) out vec3 v_cell;
+layout(location = 2) out vec3 v_tex;        // place on the face in metres, shade 0..1
 layout(location = 3) flat out vec3 v_body;
 layout(location = 4) flat out vec3 v_lit;
 layout(location = 5) flat out vec4 v_sky;   // haze rgb, cover
@@ -27,10 +28,12 @@ void main() {
     vec3 world = vec3(roll * a_pos.xy, a_pos.z) + i_pos.xyz;
     v_dir = world - vec3(0.0, 1.6, 0.0);
     float len = abs(a_nrm.x) + abs(a_nrm.y) + abs(a_nrm.z);
-    int cover = int(len + 0.5) - 1;
+    int cover = int(len + 0.01) - 1;
+    float shade = clamp((len - float(cover + 1)) * 2.0, 0.0, 1.0);
     vec3 n = a_nrm / len;
     // Just inside the voxel, so that a face never falls between two cells.
     v_cell = a_pos - n * 0.1;
+    v_tex = vec3(abs(n.y) > 0.5 ? a_pos.xz : abs(n.x) > 0.5 ? a_pos.zy : a_pos.xy, shade);
     n.xy = roll * n.xy;
 
     // One short ramp per place: shadows lean to blue, light to the accent.

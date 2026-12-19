@@ -16,6 +16,8 @@
 
 use crate::mesh::Vertex;
 
+mod structures;
+
 pub const THEMES: usize = 13;
 /// Pieces of one biome, each [`PIECE_M`] long: the way repeats after 96 m.
 pub const PIECES: usize = 4;
@@ -212,7 +214,7 @@ fn spot(theme: usize, piece: usize, k: i32) -> Option<([f32; 3], f32)> {
     let x = x.floor() + 0.5;
     let z = 2.5 + (r(2) * (PIECE_M - 5) as f32).floor();
     let (h, m) = column(theme, &land(theme), (x + HALF as f32) as i32, piece as i32 * PIECE_M + z as i32);
-    (m != Mat::Flow).then_some(([x, FLOOR + h as f32, z], side))
+    (m != Mat::Flow && !structures::taken(theme, piece, x, z)).then_some(([x, FLOOR + h as f32, z], side))
 }
 
 const W: usize = 2 * HALF as usize;
@@ -247,10 +249,13 @@ struct Faces {
 
 impl Faces {
     fn quad(&mut self, p: Quad, n: [f32; 3], m: Mat) {
-        // The shader reads the cover from the normal's length.
-        let nrm = n.map(|v| v * (1.0 + f32::from(m as u8)));
+        // The shader reads the cover from the normal's length, and from what
+        // is left over how much shade a corner lies in: the foot of a wall,
+        // and everything seen from below.
+        let foot = p.iter().fold(f32::MAX, |a, c| a.min(c[1]));
+        let shade = |y: f32| if m == Mat::Glow || n[1] > 0.0 { 0.0 } else if n[1] < 0.0 { 0.75 } else if y > foot { 0.0 } else { 0.75 };
         let list = if n[2] < 0.0 { &mut self.back } else { &mut self.front };
-        list.extend([0, 1, 2, 0, 2, 3].map(|i| Vertex { pos: p[i], nrm }));
+        list.extend([0, 1, 2, 0, 2, 3].map(|i| Vertex { pos: p[i], nrm: n.map(|v| v * (1.0 + f32::from(m as u8) + 0.5 * shade(p[i][1]))) }));
     }
 
     /// Level face, seen from above (or from below with `up` -1).
@@ -383,6 +388,7 @@ impl Faces {
                 self.plant(theme, at, &r);
             }
         }
+        self.structures(theme, piece);
         if self.drop {
             self.avenue(theme, piece);
         }
@@ -396,7 +402,7 @@ impl Faces {
             for side in [-1.0f32, 1.0] {
                 let (x, z) = (side * AVENUE_X, 12.0 * bar as f32 + 0.7);
                 let (h, m) = column(theme, &l, (x + HALF as f32).floor() as i32, piece as i32 * PIECE_M + 12 * bar);
-                if m == Mat::Flow {
+                if m == Mat::Flow || structures::taken(theme, piece, x, z) {
                     continue;
                 }
                 let at = [x, FLOOR + h as f32, z];
@@ -812,6 +818,7 @@ pub fn laid(theme: u8, beat: f64) -> impl Iterator<Item = Laid> {
 
 #[cfg(test)]
 mod tests {
+    use super::structures::FIELD_SKY;
     use super::*;
     use pulsefire_core::chart::cell_angles;
 
@@ -830,10 +837,13 @@ mod tests {
             let low = eye + 24.0 * el.to_radians().sin() - 0.3;
             assert!(low > FIELD_TOP, "seated {seated}: {low}");
             assert!(24.0 * (az.abs() + 6.0).to_radians().sin() < FIELD_X);
+            // The highest way in passes below the gates wherever they are.
+            let (_, el) = cell_angles(0.0, 4.0, seated);
+            assert!(eye + 0.5 + 24.0 * el.to_radians().sin() + 0.5 < FIELD_SKY);
         }
         let (v, pieces) = built();
         for p in &v[..pieces[usize::from(SAILS)].first as usize] {
-            assert!(p.pos[1] <= FIELD_TOP + 1e-3 || p.pos[0].abs() >= FIELD_X - 1e-3, "{:?}", p.pos);
+            assert!(p.pos[1] <= FIELD_TOP + 1e-3 || p.pos[1] >= FIELD_SKY - 1e-3 || p.pos[0].abs() >= FIELD_X - 1e-3, "{:?}", p.pos);
             assert!(p.pos.iter().chain(&p.nrm).all(|c| c.is_finite()));
         }
     }
@@ -908,11 +918,12 @@ mod tests {
         let (v, _) = built();
         for p in &v {
             let n: f32 = p.nrm.iter().map(|c| c.abs()).sum();
-            assert!((1.0..=8.0).contains(&n) && n.fract() == 0.0);
+            // A whole number for the cover, and up to a half for the shade.
+            assert!((1.0..8.5).contains(&n) && n.fract() <= 0.5);
             assert_eq!(p.nrm.iter().filter(|c| **c != 0.0).count(), 1, "square to the world");
         }
         for m in 1..=8u32 {
-            assert!(v.iter().any(|p| p.nrm.iter().map(|c| c.abs()).sum::<f32>() == m as f32), "cover {m} unused");
+            assert!(v.iter().any(|p| p.nrm.iter().map(|c| c.abs()).sum::<f32>().floor() == m as f32), "cover {m} unused");
         }
     }
 
