@@ -118,3 +118,28 @@ fn autoplay_is_flawless_on_every_chart_and_arena() {
         }
     }
 }
+
+/// Every song has walls and beams on every difficulty, and a player who gets
+/// out of their way still has every target in front of them.
+#[test]
+fn every_chart_has_obstacles_to_dodge_or_duck() {
+    use pulsefire_core::judge::{Arena, Judge, Part};
+    use pulsefire_core::obstacle::{Kind, Level};
+    for spec in pulsefire_audio::song::CATALOGUE.iter().filter(|s| s.id != "first-light") {
+        let song = pulsefire_audio::song::Song::generate(*spec);
+        for d in pulsefire_core::chart::Difficulty::ALL {
+            let chart = song.chart(d);
+            for seated in [false, true] {
+                let n = |level| Judge::new(&chart, 48_000, Arena { seated, obstacles: level, ..Arena::default() });
+                let (low, full) = (n(Level::Low), n(Level::Full));
+                let l = full.obstacles().list();
+                let of = |k| l.iter().filter(|o| o.kind == k).count();
+                println!("{:16} {:7} seated {seated:5}: low {:2} full {:2} (left {}, right {}, beam {})", spec.id, d.name(), low.obstacles().list().len(), l.len(), of(Kind::WallLeft), of(Kind::WallRight), of(Kind::Beam));
+                assert!(l.len() >= 3 && low.obstacles().list().len() >= 2, "{} {d:?} seated {seated}: {}", spec.id, l.len());
+                assert!(!seated || of(Kind::Beam) == 0);
+                assert!(l.iter().all(|o| o.frame < full.last_frame()));
+                assert_eq!(full.perfect_outcomes().iter().filter(|o| o.part == Part::Obstacle).count(), l.len());
+            }
+        }
+    }
+}

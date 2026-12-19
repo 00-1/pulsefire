@@ -20,6 +20,7 @@ use pulsefire_audio::SfxCmd;
 use pulsefire_core::chart::{Chart, Hand, NoteKind};
 use pulsefire_core::geom::{ray_sphere, Ray, Vec3};
 use pulsefire_core::judge::{Arena, HoldState, Input, InputKind, Judge, Judgement, Outcome, Part, Role, Target, TargetState};
+use pulsefire_core::obstacle::Tracker;
 use pulsefire_core::replay::{head_at, pose_at, HandSample, PoseSample, Replay};
 use pulsefire_core::score::ScoreState;
 use pulsefire_game::aim::AimPlot;
@@ -30,6 +31,7 @@ use crate::debris::{self, Burst, Voxel};
 use crate::finale::{Finale, Finish};
 use crate::math::{self, Quat, QUAT_ID};
 use crate::mesh::{MeshId, MESH_COUNT, RING_INNER};
+use crate::obstacles;
 use crate::scenery::{self, beam, glow};
 use crate::show::{self, Show, ShowTrack};
 use crate::terrain;
@@ -236,10 +238,10 @@ impl AimQueue {
     }
 
     /// Remove and return (via `out`) every sample at or before `upto`.
-    fn drain_to(&mut self, upto: i64, hand: Hand, out: &mut Vec<Input>) {
+    fn drain_to(&mut self, upto: i64, hand: Hand, kind: InputKind, out: &mut Vec<Input>) {
         let n = self.buf[..self.len].iter().take_while(|s| s.0 <= upto).count();
         for &(frame, ray) in &self.buf[..n] {
-            out.push(Input { frame, hand, kind: InputKind::Aim, ray });
+            out.push(Input { frame, hand, kind, ray });
         }
         self.buf.copy_within(n..self.len, 0);
         self.len -= n;
@@ -554,6 +556,11 @@ pub struct Play {
     last_press: [i64; 2],
     /// Aim samples of held triggers waiting `late_grace` (see `hold_input`).
     aims: [AimQueue; 2],
+    /// Head samples as an obstacle passes, waiting like `aims`.
+    heads: AimQueue,
+    /// Obstacles for feedback: decided as they pass. The judge's own decide
+    /// the score from the same samples a little later.
+    dodge: Tracker,
     outcomes: Vec<Outcome>,
     tracers: Vec<Tracer>,
     particles: Vec<Voxel>,
@@ -625,6 +632,8 @@ impl Play {
             was_held: [false; 2],
             last_press: [i64::MIN; 2],
             aims: [AimQueue::default(); 2],
+            heads: AimQueue::default(),
+            dodge: Tracker::default(),
             outcomes: Vec::with_capacity(32),
             tracers: Vec::with_capacity(16),
             particles: Vec::with_capacity(MAX_PARTICLES),
@@ -652,6 +661,7 @@ impl Play {
             rate,
             title: chart.title.clone(),
         };
+        p.dodge = p.judge.obstacles().clone();
         // Pose track for the whole song plus count-in and tail, allocated
         // now so recording never reallocates on the XR thread.
         let secs = p.judge.last_frame().max(0) as f64 / f64::from(rate) + 15.0;
@@ -872,6 +882,7 @@ impl Play {
                 self.tracers.push(Tracer { from: a(ray.origin), to: a(to), t0: t, colour: self.view.tracer.unwrap_or(self.view.hands[input.hand as usize]) });
             }
             InputKind::Release => self.was_held[h] = false,
+            InputKind::Head => self.dodge.sample(input.frame, input.ray.origin - self.judge.arena.head),
             InputKind::Aim | InputKind::Sync => {}
         }
         self.pending.push(input);
@@ -895,10 +906,43 @@ impl Play {
                 self.continue_update(i.frame, t, cues);
             }
         }
+        // Recorded heads come up to `late_grace` after their frame.
+        self.settle_dodge(now - self.judge.windows.late_grace, t, cues);
         if first {
             self.update(now, t, cues);
         } else {
             self.continue_update(now, t, cues);
+        }
+    }
+
+    /// Where the head is at song frame `frame` (as drawn), polled at `now`;
+    /// None while it is not tracked. Call before `update` each frame.
+    pub fn head_input(&mut self, now: i64, frame: i64, head: Option<[f32; 3]>, t: f64, cues: &mut Vec<Cue>) {
+        if let Some(h) = head.map(v) {
+            self.dodge.sample(frame, h - self.judge.arena.head);
+            if self.judge.obstacles().wants(frame) {
+                self.heads.push(frame, Input::head(frame, h).ray);
+            }
+        }
+        self.heads.drain_to(now - self.judge.windows.late_grace, Hand::Left, InputKind::Head, &mut self.pending);
+        self.settle_dodge(frame, t, cues);
+    }
+
+    /// Feedback for an obstacle that has passed by song frame `frame`.
+    fn settle_dodge(&mut self, frame: i64, t: f64, cues: &mut Vec<Cue>) {
+        if !self.dodge.closes().is_some_and(|f| frame > f) {
+            return;
+        }
+        let Some((o, hit)) = self.dodge.close().filter(|_| self.fail_t.is_none()) else { return };
+        let (sfx, gain, amplitude, ms) = if hit { (Sfx::MineHit, 0.45, 0.8, 60) } else { (Sfx::HoldTick, 0.5, 0.25, 10) };
+        cues.push(Cue::Sfx(SfxCmd { sfx, pan: obstacles::pan(&o), gain, variant: 0 }));
+        for hand in 0..2 {
+            cues.push(Cue::Haptic { hand, amplitude, ms });
+        }
+        if hit {
+            // The colours drain for a moment, as after a mine.
+            self.mine_hit = t;
+            obstacles::crash(&o, a(self.judge.arena.head), &mut self.particles, MAX_PARTICLES, t);
         }
     }
 
@@ -929,7 +973,7 @@ impl Play {
             match release {
                 Some(frame) => {
                     // Samples from before the release still count; none after it.
-                    self.aims[h].drain_to(frame, hand, &mut self.pending);
+                    self.aims[h].drain_to(frame, hand, InputKind::Aim, &mut self.pending);
                     self.aims[h].len = 0;
                     self.pending.push(Input { frame, hand, kind: InputKind::Release, ray });
                 }
@@ -937,7 +981,7 @@ impl Play {
                     if held[h] && active && hp.valid {
                         self.aims[h].push(aim_frame, ray);
                     }
-                    self.aims[h].drain_to(due, hand, &mut self.pending);
+                    self.aims[h].drain_to(due, hand, InputKind::Aim, &mut self.pending);
                 }
             }
             self.was_held[h] = held[h];
@@ -1177,6 +1221,8 @@ impl Play {
                 cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Miss, pan, gain: 0.3, variant }));
                 return;
             }
+            // Answered as it passed (`settle_dodge`).
+            (Part::Obstacle, _) => return,
             _ => {}
         }
         let pip = matches!(o.part, Part::Pip(_));
@@ -1395,6 +1441,7 @@ impl Play {
             }
         }
 
+        obstacles::scene(scene, self.judge.obstacles().list(), frame, self.rate, head, live, pulse.kick);
         if live > 0.0 {
             self.hold_scene(frame, t, live, scene);
         }
@@ -2344,7 +2391,7 @@ mod tests {
         let mut out = Vec::new();
         for k in 0..300i64 {
             q.push(k * step, ray(k as f32));
-            q.drain_to(k * step - lag, Hand::Left, &mut out);
+            q.drain_to(k * step - lag, Hand::Left, InputKind::Aim, &mut out);
         }
         assert!(q.len <= AIM_QUEUE);
         let frames: Vec<i64> = out.iter().map(|i| i.frame).collect();
@@ -2357,7 +2404,7 @@ mod tests {
         out.clear();
         for k in 0..1000i64 {
             q.push(k * step, ray(k as f32));
-            q.drain_to(k * step - 4 * AIM_QUEUE as i64 * step, Hand::Left, &mut out);
+            q.drain_to(k * step - 4 * AIM_QUEUE as i64 * step, Hand::Left, InputKind::Aim, &mut out);
         }
         // 64 slots over a 256-poll span: about one sample in four, never none.
         assert!(out.len() > 100, "{}", out.len());

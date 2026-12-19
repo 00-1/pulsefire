@@ -6,6 +6,7 @@
 //! aside to `<name>.bad` and replaced by defaults (GAME_DESIGN §7 "Saving").
 
 use crate::icon::Icon;
+use pulsefire_core::obstacle::Level;
 use pulsefire_core::calibration::AudioRoute;
 use pulsefire_core::chart::{Difficulty, Hand};
 use pulsefire_core::modifier::Modifier;
@@ -69,7 +70,12 @@ pub enum Key {
     /// Judgement overlay (GAME_DESIGN §10 debug): judged hit volumes as
     /// rings and the timing windows as a timeline strip. Drawing only.
     JudgeOverlay,
+    /// Walls and beams to dodge, index into [`OBSTACLES`].
+    Obstacles,
 }
+
+/// OBSTACLES choices, in setting order.
+pub const OBSTACLES: [(&str, Level); 3] = [("OFF", Level::Off), ("LOW", Level::Low), ("FULL", Level::Full)];
 
 /// FIRE choices, in setting order (0 = trigger, the default).
 pub const FIRE_BUTTONS: [&str; 3] = ["TRIGGER", "GRIP", "BOTH"];
@@ -78,7 +84,7 @@ pub const FIRE_BUTTONS: [&str; 3] = ["TRIGGER", "GRIP", "BOTH"];
 pub const FIRE_POINTS: [i32; 5] = [0, 20, 35, 50, 70];
 
 impl Key {
-    pub const ALL: [Key; 26] = [
+    pub const ALL: [Key; 27] = [
         Key::InputOffset,
         Key::VisualOffset,
         Key::Haptics,
@@ -105,6 +111,7 @@ impl Key {
         Key::Assist,
         Key::Arena,
         Key::Shell,
+        Key::Obstacles,
     ];
     pub fn name(self) -> &'static str {
         match self {
@@ -134,6 +141,7 @@ impl Key {
             Key::FirePoint => "fire_point",
             Key::AimAngle => "aim_angle_deg",
             Key::JudgeOverlay => "judge_overlay",
+            Key::Obstacles => "obstacles",
         }
     }
     pub fn label(self) -> &'static str {
@@ -164,6 +172,7 @@ impl Key {
             Key::FirePoint => "PULL",
             Key::AimAngle => "AIM ANGLE",
             Key::JudgeOverlay => "JUDGE OVERLAY",
+            Key::Obstacles => "OBSTACLES",
         }
     }
     /// Leads the row in SETTINGS; no two rows share one.
@@ -195,6 +204,7 @@ impl Key {
             Key::FirePoint => Icon::Pull,
             Key::AimAngle => Icon::Angle,
             Key::JudgeOverlay => Icon::Rings,
+            Key::Obstacles => Icon::Wall,
         }
     }
     /// (min, max, step, default). Booleans are 0/1; the hand is 0 left, 1 right.
@@ -220,6 +230,7 @@ impl Key {
             Key::HitVolume | Key::WorldVolume => (0, 100, 10, 100),
             Key::FloorGrid => (0, 1, 1, 1),
             Key::AimAngle => (-30, 30, 1, 0),
+            Key::Obstacles => (0, OBSTACLES.len() as i32 - 1, 1, 2),
             Key::FirePoint => (0, FIRE_POINTS.len() as i32 - 1, 1, 0),
             Key::FireButton => (0, FIRE_BUTTONS.len() as i32 - 1, 1, 0),
         }
@@ -337,6 +348,9 @@ impl Settings {
             Hand::Right
         }
     }
+    pub fn obstacles(&self) -> Level {
+        OBSTACLES[self.get(Key::Obstacles) as usize].1
+    }
     /// Value as shown in the settings screen.
     pub fn display(&self, k: Key) -> String {
         let v = self.get(k);
@@ -354,6 +368,7 @@ impl Settings {
             Key::Arena => ARENAS[v as usize].0.into(),
             Key::Shell => SHELLS[v as usize].0.into(),
             Key::FireButton => FIRE_BUTTONS[v as usize].into(),
+            Key::Obstacles => OBSTACLES[v as usize].0.into(),
             Key::FirePoint if v == 0 => "AUTO".into(),
             Key::FirePoint => format!("{}%", FIRE_POINTS[v as usize]),
             _ => (if v != 0 { "ON" } else { "OFF" }).into(),
