@@ -120,6 +120,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Narrower Perfect tick (M-MASTER D3; XS, once lw1's sounds are in): lw7's version is in 6a82088 on `w7-rival` (two lines of `synth.rs` and a sim limit in `mix.rs`). Measure it against the new master before taking it.
 
 ## From cloud agents
+- [ ] Redo cloud patch "Pumice, lava ropes, ingots and fumaroles on Ember Relay's ground" (lane biomes, any worker): it did not land (conflict: CONFLICT (content): Merge conflict in crates/quest/src/terrain/detail.rs Patch failed at 0001 Biomes: pumice, lava ropes, pig-iron ingots and fumarole). `git fetch origin refs/cloud-failed/biomes-u1RrctB7 && git cherry-pick e5260a6d0c..FETCH_HEAD`
 - [ ] lw6 holds `tools/android_emulator.py`: this patch adds one function, one call in `play_debug`'s `try:` list and a new `LIMIT`. Harvest with a 3-way merge. ([report](docs/cloud/emulator-20261219-2307.md))
 - [ ] After the first CI run: if the emulator's audio never re-anchors after the reopen (a run paused by an "audio never anchored" stall), look at that log before changing anything in the game. ([report](docs/cloud/emulator-20261219-2307.md))
 - [ ] docs lane: add the two §7 sentences above to GAME_DESIGN "Lesson order", items 9 and 10. ([report](docs/cloud/tutorial-20261219-2316.md))
