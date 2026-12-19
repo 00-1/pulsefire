@@ -23,7 +23,6 @@ pub const SWEEP_MS: f32 = 200.0;
 const STEP: f32 = 0.05;
 /// The heartbeat: weaker and lower than any hit.
 const BEAT_AMPLITUDE: f32 = 0.25;
-const BEAT_MS: u32 = 30;
 
 /// Music cutoff for `health` (0..=100).
 fn cutoff(health: f32) -> f32 {
@@ -103,7 +102,7 @@ impl Danger {
                 // A new one-shot replaces what the hand is playing: a hit is
                 // worth more than the heartbeat.
                 for hand in (0..2).filter(|&h| t >= self.busy[h]) {
-                    cues.push(Cue::Haptic { hand, amplitude: BEAT_AMPLITUDE, ms: BEAT_MS });
+                    cues.push(Cue::Haptic { hand, amplitude: BEAT_AMPLITUDE, ms: crate::haptics::HEART_MS });
                 }
             }
         } else if health >= LOW && std::mem::take(&mut self.critical) && !score.no_fail {

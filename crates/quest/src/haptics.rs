@@ -18,6 +18,7 @@ pub const MAX_SAMPLES: usize = 1024;
 const BUFFER: usize = 1056;
 
 // These durations also select the PCM contour. Reserve them for setbacks.
+pub const HEART_MS: u32 = 30;
 pub const BREAK_MS: u32 = 35;
 pub const LOSS_MS: u32 = 45;
 pub const FAIL_MS: u32 = 120;
@@ -26,6 +27,7 @@ pub const FAIL_MS: u32 = 120;
 /// thumps sit in the middle, long ones (mine) are a low thud.
 pub fn carrier_hz(ms: u32) -> f32 {
     match ms {
+        HEART_MS => 85.0,
         BREAK_MS => 180.0,
         LOSS_MS => 200.0,
         FAIL_MS => 240.0,
@@ -87,7 +89,7 @@ pub fn sample(amplitude: f32, ms: u32, rate: f32, i: usize) -> f32 {
         FAIL_MS => start * (1.0 - 0.375 * t / dur),
         _ => start,
     };
-    let end = if matches!(ms, BREAK_MS | LOSS_MS | FAIL_MS) && n > 1 { n - 1 } else { n };
+    let end = if matches!(ms, HEART_MS | BREAK_MS | LOSS_MS | FAIL_MS) && n > 1 { n - 1 } else { n };
     let taper = ((end - i) as f32 / (0.2 * n as f32)).min(1.0);
     amplitude * (-t / tau).exp() * taper * (core::f32::consts::TAU * f * t).cos()
 }
@@ -160,6 +162,19 @@ impl PcmHaptics {
             *s = mixed.clamp(-self.limit, self.limit);
         }
         self.len[hand] = self.len[hand].max(n);
+        if ms == HEART_MS {
+            // Keep both heart sounds in one replaceable buffer. A later
+            // shot cuts off the echo, even during the silent interval.
+            let second = (rate * 0.09).round() as usize;
+            let tail = len(20, rate);
+            if second >= self.len[hand] && second <= BUFFER - tail {
+                buf[self.len[hand]..second].fill(0.0);
+                for i in 0..tail {
+                    buf[second + i] = sample(0.6 * amplitude.min(self.limit), 20, rate, i);
+                }
+                self.len[hand] = second + tail;
+            }
+        }
         true
     }
 
@@ -305,6 +320,25 @@ impl PcmHaptics {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn heartbeat_reuses_the_buffer_without_buzzing_through_the_gap() {
+        let mut p = PcmHaptics::default();
+        for rate in [1000.0, 2000.0, 8000.0] {
+            p.set_rate(0, rate);
+            p.add(0, 0.8, FAIL_MS);
+            p.clear(0);
+            p.add(0, 0.125, HEART_MS);
+            let (b, _) = p.pending(0).unwrap();
+            let second = len(90, rate);
+            assert_eq!(b.len(), second + len(20, rate));
+            assert_eq!(b[0], 0.125);
+            assert!(b[len(6, rate)] < 0.0, "low first knock");
+            assert!(b[len(30, rate) - 1..second].iter().all(|&x| x == 0.0));
+            assert_eq!(b[second], 0.075);
+            assert_eq!(p.vibration(0), Some((0.125, 30)));
+        }
+    }
 
     #[test]
     fn hold_hum_rises_but_vibration_stays_a_tick() {

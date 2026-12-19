@@ -2489,7 +2489,8 @@ impl App {
                 let (sfx, amp, ms) = match kind {
                     Feedback::Hover => (Sfx::UiMove, 0.15, 5),
                     Feedback::Select => (Sfx::UiSelect, 0.45, 15),
-                    Feedback::Denied => (Sfx::Miss, 0.3, 30),
+                    // Keep 30 ms reserved for the PCM heartbeat.
+                    Feedback::Denied => (Sfx::Miss, 0.3, 27),
                 };
                 let pan = match source {
                     Some(pos) => game::Listener::new(head, self.menu_rotation).pan(pos).clamp(-0.75, 0.75),
