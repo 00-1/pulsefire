@@ -461,10 +461,9 @@ impl Renderer {
             }
         }
         if !self.ride_draws.is_empty() {
-            // Land and movers share arena and sun RGB. Only the remaining
-            // parameters (including roll and beat lines) vary by piece.
+            // Land and movers share lighting. Offset, roll, beat lines and glint vary.
             let first = &scene.ground[0].inst;
-            debug_assert!(scene.ground.iter().all(|g| g.inst.scale[..3] == first.scale[..3] && g.inst.rot[..3] == first.rot[..3]));
+            debug_assert!(scene.ground.iter().all(|g| palette::ramp(&g.inst) == palette::ramp(first)));
             dst.add(MAX_INSTANCES).cast::<palette::Ramp>().write(palette::ramp(first));
         }
         self.last_instances = n;
@@ -759,20 +758,21 @@ unsafe fn make_pipeline(d: &ash::Device, render_pass: vk::RenderPass, layout: vk
     ];
     let f3 = vk::Format::R32G32B32_SFLOAT;
     let f4 = vk::Format::R32G32B32A32_SFLOAT;
-    let mut attrs = vec![
-        vk::VertexInputAttributeDescription { location: 0, binding: 0, format: f3, offset: 0 },
-        vk::VertexInputAttributeDescription { location: 1, binding: 0, format: if ground { vk::Format::R32_UINT } else { f3 }, offset: 12 },
-        vk::VertexInputAttributeDescription { location: 2, binding: 1, format: f4, offset: 0 },
-        vk::VertexInputAttributeDescription { location: 3, binding: 1, format: f4, offset: 16 },
-        vk::VertexInputAttributeDescription { location: 4, binding: 1, format: f4, offset: 32 },
-        vk::VertexInputAttributeDescription { location: 5, binding: 1, format: f4, offset: 48 },
-    ];
-    if shared {
-        attrs.extend((0..6).map(|i| vk::VertexInputAttributeDescription { location: 6 + i, binding: 2, format: f4, offset: 16 * i }));
-    }
+    // The reference shader still consumes the original four instance vectors.
+    let attrs: [_; 12] = std::array::from_fn(|i| {
+        let location = i as u32;
+        let (binding, format, offset) = match location {
+            0 => (0, f3, 0),
+            1 => (0, if ground { vk::Format::R32_UINT } else { f3 }, 12),
+            3 if shared => (1, f4, 48),
+            4.. if shared => (2, f4, (location - 4) * 16),
+            _ => (1, f4, (location - 2) * 16),
+        };
+        vk::VertexInputAttributeDescription { location, binding, format, offset }
+    });
     let vi = vk::PipelineVertexInputStateCreateInfo::default()
         .vertex_binding_descriptions(&bindings[..2 + usize::from(shared)])
-        .vertex_attribute_descriptions(&attrs);
+        .vertex_attribute_descriptions(if shared { &attrs } else { &attrs[..6] });
     let ia = vk::PipelineInputAssemblyStateCreateInfo::default().topology(vk::PrimitiveTopology::TRIANGLE_LIST);
     let vp = vk::PipelineViewportStateCreateInfo::default().viewport_count(1).scissor_count(1);
     let rs = vk::PipelineRasterizationStateCreateInfo::default()

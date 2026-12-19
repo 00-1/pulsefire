@@ -1,8 +1,8 @@
-//! One shared ride ramp. The six spare alpha channels carry the lifted
-//! base and softened sun, also used for lamps, water and beat lines.
+//! One shared ride ramp. The six spare alpha channels carry the sky
+//! and beat colours. Rows six and seven light water and lamps.
 use super::Instance;
 
-pub type Ramp = [[f32; 4]; 6];
+pub type Ramp = [[f32; 4]; 8];
 
 pub fn ramp(i: &Instance) -> Ramp {
     let [r, g, b, _] = i.scale;
@@ -15,7 +15,9 @@ pub fn ramp(i: &Instance) -> Ramp {
     let sun = [r, g, b];
     let soft = sun.map(|v| mix(grey(sun), v, 0.85));
     let pale = base.map(|v| v * 0.333).into_iter().sum::<f32>() * 1.6;
-    let mut out = [[0.; 4]; 6];
+    let light = i.scale[3];
+    let beat = light * (0.10 + 0.30 * i.rot[3]);
+    let mut out = [[0.; 4]; 8];
     for c in 0..3 {
         let x = base[c];
         out[0][c] = x * [0.13, 0.17, 0.27][c];
@@ -24,8 +26,12 @@ pub fn ramp(i: &Instance) -> Ramp {
         out[3][c] = mix(x, pale, 0.5) * 0.72;
         out[4][c] = x * [0.14, 0.15, 0.22][c];
         out[5][c] = mix(x, soft[c], 0.55) * 0.54;
-        out[c][3] = x;
-        out[c + 3][3] = soft[c];
+        out[c][3] = i.scale[c] * (0.15 * i.color[1]);
+        out[c + 3][3] = mix(x, soft[c], 0.5) * beat;
+        out[6][c] = x * 0.16 * light;
+        out[7][c] = soft[c];
     }
+    out[6][3] = light;
+    out[7][3] = (0.50 + 0.80 * i.pos[3]) * light.min(1.2);
     out
 }

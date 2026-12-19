@@ -8,11 +8,8 @@ layout(push_constant) uniform PC { mat4 view_proj[2]; } pc;
 layout(location = 0) in vec3 a_pos;
 layout(location = 1) in uint a_face;  // mesh/upload.rs
 layout(location = 2) in vec4 i_pos;   // offset, kick 0..1
-layout(location = 3) in vec4 i_base;  // arena rgb, light level
-layout(location = 4) in vec4 i_sun;   // accent rgb, accent flash 0..1
-layout(location = 5) in vec4 i_misc;  // glint phase, sky level, beat lines, roll
-
-layout(location = 6) in vec4 ramp[6]; // render/palette.rs, shared by the whole ride
+layout(location = 3) in vec4 i_misc;  // glint phase, unused, beat lines, roll
+layout(location = 4) in vec4 ramp[8]; // render/palette.rs, shared by the whole ride
 
 layout(location = 0) out vec3 v_dir;
 layout(location = 1) out vec3 v_cell;
@@ -43,15 +40,15 @@ void main() {
     // a merged face. Guard faces that pass through the origin as they roll.
     v_inv_h = 1.0 / max(abs(dot(n, v_dir)), 0.01);
 
-    vec3 base = vec3(ramp[0].a, ramp[1].a, ramp[2].a);
-    vec3 soft = vec3(ramp[3].a, ramp[4].a, ramp[5].a);
+    vec3 sky = vec3(ramp[0].a, ramp[1].a, ramp[2].a);
+    vec3 beat = vec3(ramp[3].a, ramp[4].a, ramp[5].a);
     // The sky is ahead, so faces towards the player are the dark ones.
     float face = max(n.y, 0.0) + 0.3 * max(-n.y, 0.0) + 0.62 * abs(n.x) + 0.42 * abs(n.z);
     // Deep places are darker.
     float depth = mix(0.62, 1.0, smoothstep(-9.0, 2.0, world.y));
-    v_body = cover < 6 ? ramp[min(cover, 5)].rgb * (face * depth * i_base.a) : base * 0.16 * i_base.a;
-    v_lit = cover == 6 ? soft * ((0.50 + 0.80 * i_pos.w) * min(i_base.a, 1.2)) : cover == 7 ? soft * (0.52 * i_base.a) : vec3(0.0);
-    v_sky = vec4(i_base.rgb * (0.15 * i_misc.y), float(cover));
-    v_beat = vec4(n.y > 0.5 && cover < 6 ? mix(base, soft, 0.5) * (i_misc.z * i_base.a * (0.10 + 0.30 * i_sun.a)) : vec3(0.0), i_misc.x);
+    v_body = cover < 6 ? ramp[min(cover, 5)].rgb * (face * depth * ramp[6].a) : ramp[6].rgb;
+    v_lit = ramp[7].rgb * (cover == 6 ? ramp[7].a : cover == 7 ? 0.52 * ramp[6].a : 0.0);
+    v_sky = vec4(sky, float(cover));
+    v_beat = vec4(n.y > 0.5 && cover < 6 ? beat * i_misc.z : vec3(0.0), i_misc.x);
     gl_Position = pc.view_proj[gl_ViewIndex] * vec4(world, 1.0);
 }
