@@ -80,7 +80,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 
 - [ ] After passes A1 and C (S, any worker): set the first launch and the new hit feel by feel. `STEADY_MS`, `NEAR_MS` and `TAKE_SECS` in `game/src/menu/guide.rs` decide which taps are taken without a press. `SIMPLE_STARS` in `menu.rs` is when song select shows everything. `HIT_STOP_SECS`, `TRACER_CORE_M` and `TRACER_REWARD_SECS` are in `quest/src/game.rs`. If Perfect and Great can't be told apart without their words, put PERFECT back first.
 
-- [ ] After the owner has heard the builds (pass F1; XS, any worker): set the roll (`ROLL_VEL` in `audio/src/song.rs`) and the pads' opening (`PAD_OPENS` in `audio/src/synth.rs`) by ear. Moth Parade and Salt Radio still dip about 1 dB in their last bar, where the kick and bass step back.
+- [ ] After the owner has heard the builds (pass F1; XS, any worker): set the roll (`ROLL_VEL` in `audio/src/song.rs`) and the pads' opening (`PAD_OPENS` in `audio/src/synth.rs`) by ear. Moth Parade's builds and Night Courier's last one still dip 0.7 to 1 dB in their last bar, where the band steps back.
 
 ## From cloud agents
 - [ ] **Owner, first:** the 10-minute fun check ([OWNER_HEADSET_PASS](docs/OWNER_HEADSET_PASS.md)). Also confirm which "Slime Void" you meant: the only public match is a 2D itch.io roguelite with sample-based sound. ([plan](docs/plans/cloud-20261219-1652.md)) ([report](docs/plans/cloud-20261219-1652.md))
