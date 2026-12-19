@@ -5,7 +5,9 @@
 pub(super) const COIL: &[&str] = &[
     ".ttt", "bbbb", "bdhb", "bddb", "bbbb", ".ttt", ".bbb", ".ttt",
 ];
-pub(super) const PLUNGER: &[&str] = &["ttt", "..b", "..b", "..b"];
+// The shaft and the back of each breaker blade pass behind the ring.
+// Shade them so a white MONO ring still has a distinct inner edge.
+pub(super) const PLUNGER: &[&str] = &["ttt", "..s", "..s", "..s"];
 
 // One large eye between the two spinning poles.
 pub(super) const DYNAMO: &[&str] = &["..tt", ".bbb", "bbdd", "bbdh", "bbdd", ".bbb", "..tt"];
@@ -22,7 +24,7 @@ pub(super) const ARM: &[&str] = &["...tt", "bbbtt"];
 pub(super) const BREAKER: &[&str] = &[
     "..ttt", ".bhdb", ".bddb", "tbbbb", "bbbtb", "bbsts", ".bttt", "..t.t",
 ];
-pub(super) const BLADE: &[&str] = &[".bbbb", "bbttt"];
+pub(super) const BLADE: &[&str] = &[".ssss", "bbttt"];
 
 /// Fraction of the gap remaining. A fresh plate springs open with its
 /// new ring. Accelerate over the last half of the ring's travel and
@@ -269,6 +271,9 @@ mod tests {
                                 [0, 1, 2].map(|i| v.pos[i] * item.scale[i]),
                             );
                             let [x, y, z] = [0, 1, 2].map(|i| p[i] + item.pos[i]);
+                            // Even behind the ring, a full-bright hand colour
+                            // joins it visually. Keep those faces inside too.
+                            let hand = v.nrm.iter().any(|n| n.abs() == Tone::Body as i32 as f32);
                             for (depth, project_y, brow) in &views {
                                 let py = project_y(y, z);
                                 for eye in [-0.032, 0.032] {
@@ -276,7 +281,7 @@ mod tests {
                                     // Inner edges at 1.42 and 1.0 respectively.
                                     assert!(px.abs() < 1.40, "{species:?} reaches hand mark");
                                     assert!(
-                                        z < 0.0 || px.hypot(py) < 0.98,
+                                        (z < 0.0 && !hand) || px.hypot(py) < 0.98,
                                         "{species:?} cuts ring"
                                     );
                                 }
