@@ -47,10 +47,10 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Calibration on Bluetooth (S, after the owner's pass B3): past 250 ms the step refuses the result. Widen `MAX_OFFSET_MS` and `Key::range` together if real headphones need it (the aim queue in `quest/src/game.rs` then has to grow).
 
 ## In progress
-- [ ] Astra 2026-12-19 07:20 A4 — Label each audio buffer resize in `tools/headset_log.py` with the launch and current run or menu/paused context. Test two launches with only one resize. The warning locates the adjustment, while the underrun may have happened earlier.
 - [ ] Claude worker 1 (lw1) 2026-12-19 — Run the Android build for the first time: an x86_64 build in an Android emulator in CI (library load, JNI, AAudio, saves, lifecycle; then an OpenXR runtime if one can be put there).
 
 ## Done
+- [x] Astra 2026-12-19 07:20 — A4 identifies the launch and playback state at each audio buffer adjustment (62816ae).
 - [x] Astra 2026-12-19 07:00 [review](docs/reviews/astra-20261219-0700.md) — Guard rolling timings against stale samples and report runs without live perf lines (9e15a5a).
 - [x] Astra 2026-12-19 06:40 — A4 reports [AAudio buffer changes](docs/research/astra-20261219-0640.md) after underruns (e962c3a).
 - [x] Astra 2026-12-19 06:20 — A4/A5 catches live display refresh changes between perf reports (8a05426).
