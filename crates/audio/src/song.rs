@@ -429,6 +429,26 @@ const UNDERTOW: Style = Style {
     climb: &[(0, 0, 3), (3, 1, 3), (6, 2, 2), (8, 1, 3), (11, 2, 3)],
     roll: &[6, 8, 11, 12, 14, 15],
 };
+
+// Keep the outside of each three-note roll on the root. The middle
+// notes trace a second tune, turning down against the lift's harmony.
+// Finish on the two neighbours of the tonic, C then low A before the key change.
+fn parallax_roll(bar: u32, step: u8, lift: bool) -> (i32, f32) {
+    let row = (bar % 4) as usize;
+    let root = if row == 3 { -1 } else { PARALLAX_ENGINE.chords[row] };
+    let beat = usize::from(step / 4);
+    let line = if lift {
+        [[7, 4, 2, 0], [4, 2, 0, 2], [7, 4, 7, 4], [7, 4, 2, 2]]
+    } else {
+        [[0, 2, 4, 7], [4, 2, 0, 4], [0, 4, 2, 7], [4, 7, 4, 2]]
+    };
+    match step % 4 {
+        1 => (root, 0.78),
+        2 => (root + line[row][beat], 1.0),
+        _ => (root, 0.89),
+    }
+}
+
 const PARALLAX_ENGINE: Style = Style {
     // Phrygian i II i vii over a rolling bass.
     chords: [0, 1, 0, 6],
@@ -1116,6 +1136,8 @@ impl Song {
                         } else if sec == Drop && spec.id == "static-bloom" {
                             let (interval, vel) = bloom_bass(bar_in_sec, st, up, lift);
                             (degree + interval, vel)
+                        } else if sec == Drop && spec.id == "parallax-engine" {
+                            parallax_roll(bar_in_sec, st, lift)
                         } else if bar_in_sec % 4 == 3 && st >= 14 {
                             // Lean into the next chord at the phrase end.
                             (next_degree + 1, 0.9)
