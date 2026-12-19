@@ -10,10 +10,10 @@
 use pulsefire_core::modifier::Modifier;
 use crate::calib::{self, CalCommand, Calibration, Step, Stimulus};
 use crate::icon::{self, Icon};
-use crate::profile::{Key, Profile, ARENAS, HAND_COLOURS, SHELLS, TRACER_COLOURS, TRACER_STREAK, TRACER_TOUR};
+use crate::profile::{Key, Profile, ARENAS, ARENA_MISSIONS, HAND_COLOURS, SHELLS, TRACER_COLOURS, TRACER_STREAK, TRACER_TOUR};
 use crate::progress::{self, ChartStats, Progress, RunResult, SongInfo};
 use crate::ui::{self, Align, ButtonLook, ButtonState, Label, Layout, PanelPose, Quad, Rect};
-use crate::practice;
+use crate::{missions, practice};
 use pulsefire_core::calibration::AudioRoute;
 use pulsefire_core::chart::{Difficulty, Hand};
 use pulsefire_core::geom::{Ray, Vec3};
@@ -24,6 +24,7 @@ pub mod daily;
 pub mod endless;
 mod grade;
 mod guide;
+mod mission_rows;
 mod next;
 pub mod players;
 mod presses;
@@ -458,11 +459,17 @@ const LEVEL_ROW_Y: f32 = 0.045;
 
 /// Song select: centres of the practice row (NO-FAIL, TEMPO, SECTION, PLAY)
 /// and the bottom row (BACK, AUTO, FULL, modifier, REPLAY). The section best sits
-/// between them with at least 2 small glyph px above and below; the bottom
-/// row ends 0.01 inside the panel edge (-0.5).
+/// or the missions sit between them with at least 2 small glyph px above and
+/// below; the bottom row ends 0.01 inside the panel edge (-0.54).
 const PRACTICE_ROW_Y: f32 = -0.295;
-const BOTTOM_ROW_Y: f32 = -0.455;
+const BOTTOM_ROW_Y: f32 = -0.495;
+const MISSIONS_ROW_Y: f32 = -0.407;
 const SECTION_BEST_Y: f32 = PRACTICE_ROW_Y - 0.05 - 2.0 * ui::SMALL_PX;
+
+/// Results: centres of the missions, the offset button and the buttons.
+const RESULTS_MISSIONS_Y: f32 = -0.4215;
+const RESULTS_OFFSET_Y: f32 = -0.497;
+const RESULTS_BUTTONS_Y: f32 = -0.587;
 
 /// Left edge of the results stats column; the grade column sits left of it.
 const RESULTS_COL_X: f32 = -0.20;
@@ -777,6 +784,13 @@ impl FrontEnd {
             let mut p = progress::record_result(&mut self.profile, &self.songs, &r);
             // Beaten, not equalled: two flawless runs score the same.
             let after = self.crown(id, r.difficulty);
+            if let Some(st) = self.stats_for(r.song, r.modifier).map(|a| a[r.difficulty as usize]) {
+                let open = |p: &Profile| ARENA_MISSIONS.map(|a| progress::arena_unlocked(p, a.0));
+                let had = open(&self.profile);
+                p.missions = missions::record(&mut self.profile, id, &r, &st);
+                let now = open(&self.profile);
+                p.arenas_unlocked.extend((0..ARENA_MISSIONS.len()).filter(|&i| now[i] && !had[i]).map(|i| ARENA_MISSIONS[i].0));
+            }
             p.crown = before.zip(after).is_some_and(|(b, a)| b.0 != self.player && a.0 == self.player && a.1 > b.1);
             p
         };
@@ -1658,7 +1672,7 @@ impl FrontEnd {
     }
 
     fn select_layout(&self) -> Layout<Act> {
-        let mut l = Layout::new(1.6, 1.0);
+        let mut l = Layout::new(1.6, 1.08);
         let p = &self.profile;
         let s = &self.songs[self.song];
         let unlocked = progress::song_unlocked(p, s);
@@ -1708,6 +1722,7 @@ impl FrontEnd {
             let fc = if fc { " FC" } else { "" };
             l.label(format!("{}{fc}", pct(acc)), 0.10, SECTION_BEST_Y, ui::SMALL_PX, Align::Centre, ui::DIM);
         }
+        self.select_missions(&mut l, unlocked);
         let can_play = unlocked && (s.tutorial || progress::difficulty_unlocked(p, s, self.difficulty));
         let (icon, play) = if self.section > 0 { (Icon::Loop, "LOOP") } else { (Icon::Play, "PLAY") };
         let solo_lesson = s.tutorial && p.settings.flag(Key::OneHand);
@@ -1878,7 +1893,7 @@ impl FrontEnd {
     }
 
     fn results_layout(&self) -> Layout<Act> {
-        let mut l = Layout::new(1.6, 1.15);
+        let mut l = Layout::new(1.6, 1.304);
         let Some((r, prog)) = &self.result else { return l };
         let s = &self.songs[r.song];
         let sp = if r.speed_pct != 100 { format!(" - {}", speed_label(r.speed_pct)) } else { String::new() };
@@ -1895,7 +1910,7 @@ impl FrontEnd {
             m => (format!(" - {}{}{m}", if r.no_fail { "NF " } else { "" }, if r.assist { "AA " } else { "" }), String::new()),
         };
         let head = if s.tutorial { s.title.to_uppercase() } else { format!("{}{} - {}{flags}{sp}", self.tour_tag(r.song), s.title.to_uppercase(), diff_label(r.difficulty)) };
-        l.label(head, 0.0, 0.53, ui::SMALL_PX, Align::Centre, ui::DIM);
+        l.label(head, 0.0, 0.57, ui::SMALL_PX, Align::Centre, ui::DIM);
         // The grade letter itself is drawn animated in `build`.
         if self.estimated_run {
             l.label("PRACTICE", GRADE_X, 0.04, ui::SMALL_PX, Align::Centre, ui::WARN);
@@ -1973,6 +1988,7 @@ impl FrontEnd {
         }
         let weak = self.results_plots(&mut l, r);
         self.results_news(&mut l, prog);
+        self.results_missions(&mut l, r, prog);
         if let Some(h) = self.result_offset() {
             let applied = self.offset_advice == OffsetAdvice::Applied;
             let text = if applied {
@@ -1980,7 +1996,7 @@ impl FrontEnd {
             } else {
                 format!("OFFSET {h:+} MS")
             };
-            l.icon_button(Act::ApplyOffset, Rect::new(0.0, -0.42, 1.24, 0.06), Icon::Pulse, text, !applied, ButtonLook::Normal);
+            l.icon_button(Act::ApplyOffset, Rect::new(0.0, RESULTS_OFFSET_Y, 1.24, 0.06), Icon::Pulse, text, !applied, ButtonLook::Normal);
         }
         if self.tour_run.is_some() {
             self.tour_results_buttons(&mut l);
@@ -2013,7 +2029,7 @@ impl FrontEnd {
             let mut left = -(words * wider + gaps) / 2.0;
             for (act, icon, text, look) in buttons {
                 let w = width(text) * wider;
-                l.icon_button(act, Rect::new(left + w / 2.0, -0.51, w, 0.1), icon, text, true, look);
+                l.icon_button(act, Rect::new(left + w / 2.0, RESULTS_BUTTONS_Y, w, 0.1), icon, text, true, look);
                 left += w + gap;
             }
         }
@@ -2882,7 +2898,7 @@ mod tests {
         let hover = || MenuInput { rays, ..Default::default() };
         d.frame(hover());
         let totals = d.fe.layout().clone();
-        let mut full = [ChartStats { notes: 999, mines: 10, nps: 12.3, level: 11 }; 4];
+        let mut full = [ChartStats { notes: 999, hits: 999, mines: 10, nps: 12.3, level: 11 }; 4];
         let single = full;
         full[Difficulty::Normal as usize].notes = 1234;
         d.fe.set_chart_stats(song, full, single);
@@ -3743,7 +3759,7 @@ mod tests {
             }
         }
         for (i, s) in songs.iter().enumerate() {
-            let stats = [ChartStats { notes: 900, mines: 9, nps: 10.4, level: 10 }; 4];
+            let stats = [ChartStats { notes: 9_000, hits: 9_000, mines: 9, nps: 10.4, level: 10 }; 4];
             d.fe.set_chart_stats(i, stats, stats);
             d.fe.screen = Screen::SongSelect;
             d.fe.song = i;
@@ -4636,13 +4652,15 @@ mod tests {
                 let r = RunResult { full_combo: true, ..run(i, diff, Grade::SPlus, 1_000, false) };
                 progress::record_result(&mut d.fe.profile, &songs(), &r);
                 d.fe.profile.add_medals(s.id, diff, 7);
+                d.fe.profile.add_missions(s.id, diff, 7);
             }
         }
         let mut extra = d.fe.profile.records[0].1;
-        for id in ["a", "b", "c", "d"] {
+        for id in ["a", "b", "c", "d", "e", "f"] {
             for diff in Difficulty::ALL {
                 extra.difficulty = diff;
                 d.fe.profile.insert(id, extra);
+                d.fe.profile.add_missions(id, diff, 7);
             }
         }
         d.fe.profile.record_tour(crate::profile::TourBest { songs: "a".into(), difficulty: Difficulty::Easy, cleared: 1, score: 1, assist: false });

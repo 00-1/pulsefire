@@ -3,7 +3,7 @@
 //! what they ask for.
 
 use super::*;
-use crate::profile::{ARENA_PURE, SHELL_ENDLESS, SHELL_ENDLESS_DROPS, TRACER_MEDAL, TRACER_MEDAL_COUNT, TRACER_STREAK_DAYS};
+use crate::profile::{ARENA_MISSIONS, ARENA_PURE, SHELL_ENDLESS, SHELL_ENDLESS_DROPS, TRACER_MEDAL, TRACER_MEDAL_COUNT, TRACER_STREAK_DAYS};
 
 const W: f32 = 1.7;
 const COL_W: f32 = 0.54;
@@ -64,7 +64,11 @@ impl FrontEnd {
                 .iter()
                 .enumerate()
                 .map(|(i, &(name, n))| {
-                    let need = if i == ARENA_PURE { (None, "FC".into()) } else { stars(n) };
+                    let need = match ARENA_MISSIONS.iter().find(|a| a.0 == i) {
+                        Some((_, n)) => (Some(Icon::Spark), n.to_string()),
+                        None if i == ARENA_PURE => (None, "FC".into()),
+                        None => stars(n),
+                    };
                     let (_, accent) = crate::catalogue::arena_palette(i, self.songs[self.song].id);
                     (name, Some(accent), progress::arena_unlocked(p, i), need)
                 })
@@ -128,7 +132,7 @@ impl FrontEnd {
         let stars = format!("* {}", p.total_stars());
         l.label(stars, 0.81, 0.47, ui::SMALL_PX, Align::Right, ui::GOLD);
         let streak = p.daily.as_ref().map_or(0, |d| d.best);
-        for (icon, text, x) in [(Icon::Medal, p.total_medals().to_string(), 0.05), (Icon::Daily, format!("X{streak}"), 0.28)] {
+        for (icon, text, x) in [(Icon::Spark, p.total_missions().to_string(), -0.18), (Icon::Medal, p.total_medals().to_string(), 0.05), (Icon::Daily, format!("X{streak}"), 0.28)] {
             l.icon(icon, x, 0.47 + 0.0065, ui::SMALL_PX, ui::GOLD);
             l.label(text, x + side + 0.02, 0.47, ui::SMALL_PX, Align::Left, ui::GOLD);
         }

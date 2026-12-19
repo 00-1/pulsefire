@@ -19,7 +19,7 @@ pub const PROFILE_VERSION: u32 = 1;
 
 /// Line kinds this build reads. Others (from newer builds) are kept
 /// verbatim in [`Profile::extra`] and written back on save.
-const KNOWN_LINES: [&str; 13] = ["set", "tutorial", "calibrated", "seen", "route", "offsets", "best", "practice", "medal", "tour", "daily", "drawn", "career"];
+const KNOWN_LINES: [&str; 14] = ["set", "tutorial", "calibrated", "seen", "route", "offsets", "best", "practice", "medal", "mission", "tour", "daily", "drawn", "career"];
 
 /// A tunable setting, its range and step. Used by the settings screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -305,8 +305,12 @@ pub const TRACER_STREAK_DAYS: u32 = 7;
 /// needed. SONG is each song's own palette; PURE is per song and opens with
 /// a full combo on that song ([`ARENA_PURE`]); the colours live in
 /// `catalogue::arena_palette`.
-pub const ARENAS: [(&str, u32); 5] = [("SONG", 0), ("DUSK", 30), ("AURORA", 45), ("MIDNIGHT", 60), ("PURE", 0)];
+pub const ARENAS: [(&str, u32); 8] =
+    [("SONG", 0), ("DUSK", 30), ("AURORA", 45), ("MIDNIGHT", 60), ("PURE", 0), ("REEF", u32::MAX), ("ORCHID", u32::MAX), ("VOID", u32::MAX)];
 pub const ARENA_PURE: usize = 4;
+/// Arenas earned with missions (`missions`): index and how many it takes,
+/// of three for each chart.
+pub const ARENA_MISSIONS: [(usize, u32); 3] = [(5, 24), (6, 72), (7, 120)];
 
 /// Target shell styles (GAME_DESIGN §7 cosmetic unlocks): name and total
 /// stars needed. Drawing only: hit volumes never change.
@@ -517,6 +521,8 @@ pub struct Profile {
     /// Modifier medals: (song id, difficulty, `Modifier::medal_bit` set).
     /// Older builds keep these lines as unknown ones.
     pub medals: Vec<(String, Difficulty, u8)>,
+    /// Missions done: (song id, difficulty, bits in `missions::goals` order).
+    pub missions: Vec<(String, Difficulty, u8)>,
     /// Tour bests, kept sorted for a stable file.
     pub tours: Vec<TourBest>,
     /// The latest DAILY pick and streak (`menu::daily`).
@@ -543,7 +549,7 @@ fn layout(kind: &str) -> (usize, usize) {
         "guess" => (3, 1),
         "best" => (12, 3),
         "practice" => (7, 4),
-        "medal" => (4, 3),
+        "medal" | "mission" => (4, 3),
         "tour" => (6, 3),
         "daily" => (7, 4),
         "career" => (4, 1),
@@ -595,6 +601,21 @@ pub enum ProfileError {
 
 fn grade_from(s: &str) -> Option<Grade> {
     [Grade::F, Grade::D, Grade::C, Grade::B, Grade::A, Grade::S, Grade::SPlus].into_iter().find(|g| g.label() == s)
+}
+
+/// Set `bits` in the row of one chart; returns the ones that are new.
+fn add_bits(rows: &mut Vec<(String, Difficulty, u8)>, song: &str, d: Difficulty, bits: u8) -> u8 {
+    match rows.iter_mut().find(|m| m.0 == song && m.1 == d) {
+        Some(m) => {
+            let new = bits & !m.2;
+            m.2 |= bits;
+            new
+        }
+        None => {
+            rows.push((song.to_string(), d, bits));
+            bits
+        }
+    }
 }
 
 impl Profile {
@@ -732,17 +753,26 @@ impl Profile {
         if bits == 0 {
             return 0;
         }
-        match self.medals.iter_mut().find(|m| m.0 == song && m.1 == d) {
-            Some(m) => {
-                let new = bits & !m.2;
-                m.2 |= bits;
-                new
-            }
-            None => {
-                self.medals.push((song.to_string(), d, bits));
-                bits
-            }
+        add_bits(&mut self.medals, song, d, bits)
+    }
+
+    /// Missions done on one chart, in `missions::goals` order.
+    pub fn missions(&self, song: &str, d: Difficulty) -> u8 {
+        self.missions.iter().find(|m| m.0 == song && m.1 == d).map_or(0, |m| m.2)
+    }
+
+    /// Missions done over every song and difficulty.
+    pub fn total_missions(&self) -> u32 {
+        let known = (1u8 << crate::missions::PER_CHART) - 1;
+        self.missions.iter().map(|m| (m.2 & known).count_ones()).sum()
+    }
+
+    /// Add missions; returns the bits that are new.
+    pub fn add_missions(&mut self, song: &str, d: Difficulty, bits: u8) -> u8 {
+        if bits == 0 {
+            return 0;
         }
+        add_bits(&mut self.missions, song, d, bits)
     }
 
     pub fn song_stars(&self, song: &str) -> u32 {
@@ -792,6 +822,9 @@ impl Profile {
         }
         for (id, d, bits) in &self.medals {
             let _ = writeln!(s, "medal {id} {} {bits}", d.name());
+        }
+        for (id, d, bits) in &self.missions {
+            let _ = writeln!(s, "mission {id} {} {bits}", d.name());
         }
         for t in &self.tours {
             let _ = writeln!(s, "tour {} {} {} {} {}", t.songs, t.difficulty.name(), t.cleared, t.score, u8::from(t.assist));
@@ -903,7 +936,7 @@ impl Profile {
                 // out of totals without treating the entire slot as corrupt.
                 ["best", _, diff, _, _, _, _, _, _, _, _, ..]
                 | ["practice" | "tour", _, diff, _, _, _, ..]
-                | ["medal", _, diff, _, ..] if Difficulty::from_name(diff).is_none() => p.extra.push(l.to_string()),
+                | ["medal" | "mission", _, diff, _, ..] if Difficulty::from_name(diff).is_none() => p.extra.push(l.to_string()),
                 ["best", id, diff, hash, score, acc, grade, fc, nf, plays, stars, rest @ ..] => {
                     // A pre-assist row can already have extensions. Only
                     // consume a boolean here, preserving the entire suffix.
@@ -941,11 +974,14 @@ impl Profile {
                     let index = p.practice.iter().position(|b| b.song == *id && b.difficulty == d && b.start_bar == bar && b.bars == bars);
                     p.merge_practice(index, id, d, (bar, bars), acc, *fc == "1");
                 }
-                ["medal", id, diff, bits, ..] => {
+                [kind @ ("medal" | "mission"), id, diff, bits, ..] => {
                     let d = Difficulty::from_name(diff).ok_or_else(err)?;
                     let bits: u32 = bits.parse().map_err(|_| err())?;
                     // Newer builds' medals stay on their own row beside ours.
                     match u8::try_from(bits) {
+                        Ok(bits) if *kind == "mission" => {
+                            p.add_missions(id, d, bits);
+                        }
                         Ok(bits) => {
                             p.add_medals(id, d, bits);
                         }
@@ -1216,6 +1252,7 @@ mod tests {
         p.insert("undertow", Record { assist: true, stars: 1, ..rec(Difficulty::Normal, 1) });
         assert_eq!((p.add_medals("glasswork", Difficulty::Hard, 5), p.add_medals("glasswork", Difficulty::Hard, 6)), (5, 2));
         assert_eq!((p.medals("glasswork", Difficulty::Hard), p.medals("glasswork", Difficulty::Easy)), (7, 0));
+        assert_eq!((p.add_missions("glasswork", Difficulty::Hard, 0), p.add_missions("glasswork", Difficulty::Hard, 5)), (0, 5));
         let text = p.to_text();
         let q = Profile::parse(&text).unwrap();
         assert_eq!(q, p);
@@ -1338,13 +1375,13 @@ mod tests {
     /// kinds that gained trailing fields still load.
     #[test]
     fn newer_medals_and_modifiers_do_not_cost_the_profile() {
-        let text = "pulsefire-profile 1\ncalibrated 1\nmedal glasswork hard 2\nmedal glasswork hard 258\ndaily 20806 glasswork 512 1 7 9\n";
+        let text = "pulsefire-profile 1\ncalibrated 1\nmedal glasswork hard 2\nmedal glasswork hard 258\nmission glasswork hard 258\nmission glasswork hard 3\nmission glasswork master 1\ndaily 20806 glasswork 512 1 7 9\n";
         let p = Profile::parse(text).unwrap();
         assert!(p.calibrated);
         assert_eq!(p.medals("glasswork", Difficulty::Hard), 2);
         assert_eq!(p.daily.as_ref().map(|d| (d.unknown_modifier, d.streak, d.best)), Some((Some(512), 7, 9)));
         let saved = p.to_text();
-        for row in ["medal glasswork hard 2\n", "medal glasswork hard 258\n", "daily 20806 glasswork 512 1 7 9\n"] {
+        for row in ["medal glasswork hard 2\n", "medal glasswork hard 258\n", "mission glasswork hard 258\n", "mission glasswork hard 3\n", "mission glasswork master 1\n", "daily 20806 glasswork 512 1 7 9\n"] {
             assert_eq!(saved.matches(row).count(), 1, "{row}{saved}");
         }
         assert_eq!(Profile::parse(&saved).unwrap().to_text(), saved);

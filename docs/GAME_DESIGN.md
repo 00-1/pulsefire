@@ -363,6 +363,7 @@ The chart hash (SHA-256 of the normalised text) is stored with scores and replay
   * shell styles (15, 25), and DIAMOND for 10 drops cleared in one ENDLESS run without aim assist
   * alternate arena palettes (30, 45)
   * a "Midnight" high-contrast arena (60)
+* Three more arenas come from [missions](#missions): REEF (24), ORCHID (72) and VOID (120).
 * An FC on any song unlocks its "pure" palette.
 
 ### Modifiers and medals
@@ -380,6 +381,21 @@ Song select's MOD chip cycles one optional twist for the next run:
 * Scores, stars and replays of modifier runs count as usual. Records keep the plain chart's hash; the replay header flags the modifier, and a MIRROR replay holds the mirrored chart's hash, and a 1 HAND replay that of the chart for its hand.
 * RETRY and RESTART keep the modifier. The tutorial ignores song modifiers and has its own 1 HAND launch. AUTO shows MIRROR, FADE and 1 HAND. In 1 HAND it chooses the same hand and Easy lane bias as START. WATCH uses the recorded chart.
 * Profile line: `medal <song> <difficulty> <bits>` (1 MIRROR, 2 FADE, 4 1 LIFE, 8 1 HAND). Older builds keep it untouched.
+
+### Missions
+
+Each chart has three goals, shown as an icon and a number (`game/src/missions.rs`):
+
+| Icon | Goal |
+| --- | --- |
+| Chain | A combo of half the chart's hits. Hold ticks add to a combo, so holds help. |
+| Target | Perfects on three quarters of the hits |
+| Stray or mine | No stray shots, or no mine shot. The song decides which; charts without mines always ask for no strays. |
+
+* A hit is a tap, a hold's head, a pip or a pair of twins. Numbers are rounded down to a ten.
+* They count on full-tempo clears without No-Fail or aim assist, with any modifier. 1 HAND has its own, smaller numbers. Each can be done in a different run, and stays done.
+* Song select shows those of the chosen difficulty, gold once done, and hides them when the settings could not earn them. Results show how far the run came, with a tick on a new one.
+* Profile line: `mission <song> <difficulty> <bits>` (1 combo, 2 Perfects, 4 clean). Older builds keep it untouched.
 
 ### Rewards
 

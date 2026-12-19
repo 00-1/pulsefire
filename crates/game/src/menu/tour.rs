@@ -228,14 +228,14 @@ impl FrontEnd {
     /// are left, else on to the tour's totals.
     pub(super) fn tour_results_buttons(&self, l: &mut Layout<Act>) {
         let last = if self.tour_active() {
-            l.icon_button(Act::EndTour, Rect::new(-0.54, -0.51, 0.44, 0.1), Icon::Quit, "QUIT", true, ButtonLook::Normal);
+            l.icon_button(Act::EndTour, Rect::new(-0.54, RESULTS_BUTTONS_Y, 0.44, 0.1), Icon::Quit, "QUIT", true, ButtonLook::Normal);
             (Act::NextTourSong, Icon::Play, "NEXT")
         } else {
             (Act::EndTour, Icon::Tour, "TOUR")
         };
         if self.replay_ready {
-            l.icon_button(Act::WatchReplay, Rect::new(-0.08, -0.51, 0.44, 0.1), Icon::Replay, "REPLAY", true, ButtonLook::Normal);
+            l.icon_button(Act::WatchReplay, Rect::new(-0.08, RESULTS_BUTTONS_Y, 0.44, 0.1), Icon::Replay, "REPLAY", true, ButtonLook::Normal);
         }
-        l.icon_button(last.0, Rect::new(0.46, -0.51, 0.60, 0.1), last.1, last.2, true, ButtonLook::Primary);
+        l.icon_button(last.0, Rect::new(0.46, RESULTS_BUTTONS_Y, 0.60, 0.1), last.1, last.2, true, ButtonLook::Primary);
     }
 }

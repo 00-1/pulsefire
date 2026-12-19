@@ -4,7 +4,7 @@
 use crate::aim::AimPlot;
 use pulsefire_core::modifier::Modifier;
 use pulsefire_core::rating::rate;
-use crate::profile::{Key, Profile, Record, ARENAS, ARENA_PURE, SHELLS, SHELL_ENDLESS, SHELL_ENDLESS_DROPS, TRACER_COLOURS, TRACER_MEDAL, TRACER_MEDAL_COUNT, TRACER_STREAK, TRACER_STREAK_DAYS, TRACER_TOUR};
+use crate::profile::{Key, Profile, Record, ARENAS, ARENA_MISSIONS, ARENA_PURE, SHELLS, SHELL_ENDLESS, SHELL_ENDLESS_DROPS, TRACER_COLOURS, TRACER_MEDAL, TRACER_MEDAL_COUNT, TRACER_STREAK, TRACER_STREAK_DAYS, TRACER_TOUR};
 use pulsefire_core::chart::{Chart, Difficulty, NoteKind, Shape};
 use pulsefire_core::score::{Grade, ScoreState};
 
@@ -41,6 +41,8 @@ pub struct ChartStats {
     /// Shots the chart asks for: taps and hold heads 1, twins 2, bursts,
     /// armoured ones and splitters 1 + pips. Mines are not counted.
     pub notes: u32,
+    /// Judged hits of a flawless run: like `notes`, but a twin once.
+    pub hits: u32,
     pub mines: u32,
     /// Shootable notes per second between the first and last note.
     pub nps: f32,
@@ -50,7 +52,7 @@ pub struct ChartStats {
 
 impl ChartStats {
     pub fn of(chart: &Chart) -> ChartStats {
-        let (mut notes, mut mines, mut first, mut last) = (0u32, 0u32, u64::MAX, 0u64);
+        let (mut notes, mut hits, mut mines, mut first, mut last) = (0u32, 0u32, 0u32, u64::MAX, 0u64);
         for n in &chart.notes {
             if n.kind == NoteKind::Mine {
                 mines += 1;
@@ -61,17 +63,18 @@ impl ChartStats {
                     _ => (1 + u32::from(n.pips().0), n.end_tick()),
                 };
                 notes += shots;
+                hits += if matches!(n.shape, Shape::Twin { .. }) { 1 } else { shots };
                 first = first.min(n.tick);
                 last = last.max(end);
             }
         }
         if notes == 0 {
-            return ChartStats { notes, mines, nps: 0.0, level: 0 };
+            return ChartStats { notes, hits, mines, nps: 0.0, level: 0 };
         }
         let span = chart.tempo.tick_to_seconds(last) - chart.tempo.tick_to_seconds(first);
         // At least one second so a handful of notes does not read as a wall.
         let nps = f64::from(notes) / span.max(1.0);
-        ChartStats { notes, mines, nps: nps as f32, level: rate(chart).level() }
+        ChartStats { notes, hits, mines, nps: nps as f32, level: rate(chart).level() }
     }
 }
 
@@ -254,8 +257,11 @@ pub fn song_fc(p: &Profile, song_id: &str) -> bool {
 }
 
 /// Arena choice `i` (index into ARENAS) can be selected: the star
-/// milestones, and PURE once any song has a full combo.
+/// milestones, the mission ones, and PURE once any song has a full combo.
 pub fn arena_unlocked(p: &Profile, i: usize) -> bool {
+    if let Some((_, n)) = ARENA_MISSIONS.iter().find(|a| a.0 == i) {
+        return p.total_missions() >= *n;
+    }
     match i {
         ARENA_PURE => p.records.iter().any(|(_, r)| r.full_combo),
         _ => ARENAS.get(i).is_some_and(|a| p.total_stars() >= a.1),
@@ -288,12 +294,14 @@ pub struct Progress {
     pub tracers_unlocked: Vec<usize>,
     /// Indices into SHELLS.
     pub shells_unlocked: Vec<usize>,
-    /// Indices into ARENAS reached by star milestones.
+    /// Indices into ARENAS reached by star or mission milestones.
     pub arenas_unlocked: Vec<usize>,
     /// First full combo on this song: its PURE palette is open.
     pub pure_unlocked: bool,
     /// First clear of this chart with this modifier.
     pub medal: Option<Modifier>,
+    /// Missions met for the first time (`missions::goals` order).
+    pub missions: u8,
     /// The run completed the day's DAILY: the streak, this day included.
     pub daily: Option<u32>,
 }
@@ -394,6 +402,7 @@ pub fn record_result(p: &mut Profile, songs: &[SongInfo], r: &RunResult) -> Prog
             .collect(),
         pure_unlocked: !before_fc && song_fc(p, song.id),
         medal,
+        missions: 0,
     }
 }
 

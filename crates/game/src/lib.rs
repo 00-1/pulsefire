@@ -10,6 +10,7 @@ pub mod catalogue;
 pub mod font;
 pub mod icon;
 pub mod menu;
+pub mod missions;
 pub mod practice;
 pub mod profile;
 pub mod progress;

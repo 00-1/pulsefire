@@ -79,7 +79,7 @@ fn song_cards_show_levels_and_results_show_the_early_late_histogram() {
     d.click(Act::Play);
     let song = d.fe.selected_song();
     assert!(!d.fe.layout().labels.iter().any(|l| l.text.starts_with("LV ")), "nothing before the host has charts");
-    let st = |notes, level| ChartStats { notes, mines: 3, nps: 2.0, level };
+    let st = |notes, level| ChartStats { notes, hits: notes, mines: 3, nps: 2.0, level };
     d.fe.set_chart_stats(song, [st(180, 2), st(296, 4), st(540, 6), st(812, 9)], [st(170, 1); 4]);
     d.fe.modifier = Modifier::OneHand;
     assert!(d.fe.select_layout().labels.iter().filter(|x| x.text == "LV 1").count() == 4, "1 HAND shows its own charts");

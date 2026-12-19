@@ -499,7 +499,7 @@ mod tests {
     }
 
     fn rate_song(d: &mut Driver, song: usize, full: u8, single: u8) {
-        let stats = |level| [ChartStats { level, notes: 100, mines: 0, nps: 2.0 }; 4];
+        let stats = |level| [ChartStats { level, notes: 100, hits: 100, mines: 0, nps: 2.0 }; 4];
         d.fe.set_chart_stats(song, stats(full), stats(single));
     }
 
@@ -705,7 +705,7 @@ mod tests {
                 d.frame(MenuInput::default());
                 let l = d.fe.layout();
                 assert_no_collisions(l, "five buttons");
-                let row: Vec<_> = l.buttons.iter().filter(|b| b.rect.y == -0.51).collect();
+                let row: Vec<_> = l.buttons.iter().filter(|b| b.rect.y == super::super::RESULTS_BUTTONS_Y).collect();
                 assert_eq!(row.len(), 5);
                 assert!(row.iter().all(|b| b.rect.hw >= 0.064 && b.rect.x.abs() + b.rect.hw <= l.w / 2.0 - 0.01), "{row:?}");
                 assert!(row.iter().all(|b| b.content().icon.is_some()), "{row:?}");
