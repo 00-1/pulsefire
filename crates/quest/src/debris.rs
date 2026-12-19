@@ -136,8 +136,8 @@ pub fn crumble(scene: &mut Scene, p: [f32; 3], radius: f32, colour: [f32; 3], k:
     }
 }
 
-/// The world passes the player at this rate, as the floor does.
-pub const RIDE_M_PER_BEAT: f64 = 1.5;
+/// The air passes the player with the land.
+use crate::terrain::{FLOOR, RIDE_M_PER_BEAT};
 
 /// What drifts through a song's world.
 #[derive(Clone, Copy, Debug)]
@@ -191,7 +191,9 @@ fn drift(theme: u8) -> Drift {
 
 /// Half width, height, and the near and far ends of the drifting air.
 const AIR_X: f32 = 11.0;
-const AIR_Y: f32 = 8.0;
+const AIR_Y: f32 = 12.0;
+/// The air's lowest point, over the valley floor.
+const AIR_LOW: f32 = -4.0;
 const AIR_NEAR: f32 = 4.0;
 const AIR_FAR: f32 = -30.0;
 /// Nothing drifts closer to the player's path than this, side to side.
@@ -249,7 +251,7 @@ pub fn air(scene: &mut Scene, theme: u8, beat: f64, a: &Air) {
         if size < 0.002 {
             continue;
         }
-        let p = [x, 0.1 + up * AIR_Y, AIR_FAR + along * (AIR_NEAR - AIR_FAR)];
+        let p = [x, AIR_LOW + up * AIR_Y, AIR_FAR + along * (AIR_NEAR - AIR_FAR)];
         let c = tint.map(|v| v * level * (0.6 + 0.6 * r(7)));
         pixel(scene, p, [size, size * d.tall], c);
     }
@@ -301,8 +303,8 @@ pub fn fountains(scene: &mut Scene, show: &Show, colour: [f32; 3], level: f32) {
                 if !(0.0..1.0).contains(&k) {
                     continue;
                 }
-                // Up to 6 to 11 m and back.
-                let y = (6.0 + 5.0 * r(2)) * 4.0 * k * (1.0 - k);
+                // From the valley to 5 to 11 m over the platform, and back.
+                let y = FLOOR + (13.0 + 6.0 * r(2)) * 4.0 * k * (1.0 - k);
                 let p = [side * (x + 1.6 * r(3) * k), y, z + (r(4) - 0.5) * 1.6 * k];
                 let c = if i % 3 == 0 { colour.map(|v| 0.5 + 0.5 * v) } else { colour };
                 cube(scene, p, (0.18 + 0.2 * r(5)) * (1.0 - k * k), c, level * 0.7 * stepped(1.0 - 0.6 * k));
@@ -384,7 +386,7 @@ mod tests {
                     // Near its size at an end a mote may come or go; a full one has a neighbour.
                     if i.scale[0] > 0.04 {
                         let moved = pixels(&b).iter().map(|j| (0..3).map(|k| (i.pos[k] - j.pos[k]).powi(2)).sum::<f32>()).fold(f32::MAX, f32::min);
-                        assert!(moved.sqrt() < 0.12, "theme {theme} beat {beat}: jumped {}", moved.sqrt());
+                        assert!(moved.sqrt() < 0.15, "theme {theme} beat {beat}: jumped {}", moved.sqrt());
                     }
                 }
             }

@@ -31,6 +31,7 @@ pub mod scenery;
 pub mod show;
 pub mod songbank;
 pub mod stats;
+pub mod terrain;
 pub mod transport;
 pub mod trigger;
 

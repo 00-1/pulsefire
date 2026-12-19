@@ -1,0 +1,654 @@
+//! The ride: voxel biomes that stream past under the player (GAME_DESIGN §9).
+//!
+//! After brickmap and Scraped Again: a height field of 1 m voxels with
+//! greedy-merged faces, flat shading in a few steps and one short colour ramp
+//! per place. Each song has its own biome (`catalogue::theme`), meshed once at
+//! start into [`PIECES`] pieces that repeat along the way; a frame only moves
+//! four to six of them, so the ride costs no CPU time and one draw per piece.
+//!
+//! The player stands on a platform above a valley. Targets come in along
+//! straight lines from 24 m out, the lowest from well below eye level, so
+//! nothing in the valley (`|x| < FIELD_X`) is higher than [`FIELD_TOP`]. Hills,
+//! towers and trees that rise higher stand to both sides.
+
+use crate::mesh::Vertex;
+
+pub const THEMES: usize = 13;
+/// Pieces of one biome, each [`PIECE_M`] long: the way repeats after 96 m.
+pub const PIECES: usize = 4;
+pub const PIECE_M: i32 = 24;
+const AROUND: i32 = PIECES as i32 * PIECE_M;
+
+/// The ride's speed, metres per beat: a bar is half a piece.
+pub const RIDE_M_PER_BEAT: f64 = 3.0;
+
+/// How far the ride is drawn ahead of and behind the player, metres. The
+/// shader has faded it into the sky by `AHEAD`.
+pub const AHEAD: f32 = 70.0;
+const BEHIND: f32 = 14.0;
+/// Half width of a biome, metres.
+const HALF: i32 = 32;
+
+/// Level of the valley floor.
+pub const FLOOR: f32 = -8.0;
+/// Targets cross the space to this far on either side.
+pub const FIELD_X: f32 = 17.0;
+/// Nothing between the two sides is higher than this.
+pub const FIELD_TOP: f32 = -5.0;
+/// Level tops above this are over every head: nobody sees them.
+const TOP_SEEN: f32 = 2.5;
+
+/// What a face is made of. The shader picks the colour from the arena's two.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Mat {
+    /// Low ground, rock, and the light ground on top.
+    Deep = 0,
+    Rock = 1,
+    Turf = 2,
+    /// Snow, sand, paper: the pale end of the ramp.
+    Pale = 3,
+    /// Trunks, masts, walls.
+    Dark = 4,
+    Leaf = 5,
+    /// Lights up with the kick.
+    Glow = 6,
+    /// Water and lava: glints that run with the beat.
+    Flow = 7,
+}
+
+/// One biome's meshes: for each piece the first vertex, the number without the
+/// faces that look away from the player ahead, and the number with them.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Piece {
+    pub first: u32,
+    pub ahead: u32,
+    pub all: u32,
+}
+
+/// A small integer hash, as `game::hash01` but over three numbers.
+fn rnd(a: i32, b: i32, c: i32) -> f32 {
+    let mut h = (a as u32).wrapping_mul(0x9E37_79B1) ^ (b as u32).wrapping_mul(0x85EB_CA77) ^ (c as u32).wrapping_mul(0xC2B2_AE3D);
+    h = (h ^ (h >> 15)).wrapping_mul(0x2C1B_3C6D);
+    h = (h ^ (h >> 12)).wrapping_mul(0x297A_2D39);
+    h ^= h >> 15;
+    (h >> 8) as f32 / (1u32 << 24) as f32
+}
+
+/// Value noise 0..=1 with features `pitch` metres across (a divisor of 96),
+/// repeating along the way.
+fn noise(x: f32, z: f32, pitch: i32, salt: i32) -> f32 {
+    let (u, v) = (x / pitch as f32, z / pitch as f32);
+    let (i, j) = (u.floor() as i32, v.floor() as i32);
+    let ease = |t: f32| t * t * (3.0 - 2.0 * t);
+    let (fu, fv) = (ease(u - u.floor()), ease(v - v.floor()));
+    let at = |i: i32, j: i32| rnd(i, j.rem_euclid(AROUND / pitch), salt);
+    let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
+    lerp(lerp(at(i, j), at(i + 1, j), fu), lerp(at(i, j + 1), at(i + 1, j + 1), fu), fv)
+}
+
+/// The lie of the land.
+struct Land {
+    /// Bumps on the valley floor, voxels.
+    rough: f32,
+    /// Rise of the sides, metres per metre, and the height where they level off.
+    slope: f32,
+    crest: f32,
+    /// Sides climb in steps this high.
+    step: i32,
+    /// How far hills swing the sides, metres.
+    hills: f32,
+    /// Half width of the stream, 0 for none, and what runs in it.
+    stream: f32,
+    floor: Mat,
+    side: Mat,
+    /// Tops above this height, and what covers them.
+    cap: (f32, Mat),
+}
+
+fn land(theme: usize) -> Land {
+    let d = Land { rough: 1.6, slope: 1.0, crest: 7.0, step: 1, hills: 6.0, stream: 0.0, floor: Mat::Turf, side: Mat::Rock, cap: (9.0, Mat::Pale) };
+    match theme {
+        // Glasswork: a steep canyon of blue glass over still water.
+        1 => Land { slope: 1.8, step: 2, stream: 5.0, floor: Mat::Rock, side: Mat::Deep, hills: 5.0, ..d },
+        // Ember Relay: black rock with a lava river.
+        2 => Land { rough: 2.0, slope: 1.3, stream: 3.0, floor: Mat::Deep, side: Mat::Deep, ..d },
+        // Static Bloom: a meadow.
+        3 => Land { slope: 0.8, hills: 5.0, side: Mat::Turf, ..d },
+        // Lantern Drift: paddies stepping up from a pond.
+        4 => Land { rough: 1.2, slope: 0.9, step: 2, stream: 6.0, side: Mat::Turf, ..d },
+        // Copper Circuit: mesas.
+        5 => Land { slope: 1.4, step: 4, hills: 8.0, floor: Mat::Rock, side: Mat::Rock, cap: (0.0, Mat::Turf), ..d },
+        // Undertow: the sea bed.
+        6 => Land { slope: 0.9, hills: 8.0, floor: Mat::Pale, side: Mat::Deep, ..d },
+        // Parallax Engine: level plates.
+        7 => Land { rough: 0.0, slope: 2.4, step: 4, crest: 4.0, hills: 3.0, floor: Mat::Deep, side: Mat::Deep, ..d },
+        // Moth Parade: a wood at night.
+        8 => Land { slope: 0.8, hills: 5.0, floor: Mat::Deep, side: Mat::Turf, ..d },
+        // Salt Radio: snow hills over a frozen river.
+        9 => Land { slope: 1.1, hills: 8.0, stream: 4.0, floor: Mat::Pale, side: Mat::Pale, cap: (-2.0, Mat::Pale), ..d },
+        // Second Wind: downs.
+        10 => Land { rough: 2.0, slope: 0.7, hills: 5.0, side: Mat::Turf, ..d },
+        // Night Courier: streets.
+        11 => Land { rough: 0.0, slope: 3.0, step: 3, crest: 3.0, hills: 0.0, floor: Mat::Deep, side: Mat::Deep, ..d },
+        // Tin Carousel: a fairground field.
+        12 => Land { rough: 0.8, slope: 0.8, hills: 4.0, side: Mat::Turf, ..d },
+        // First Light: a moor at dawn.
+        _ => Land { slope: 0.9, hills: 7.0, stream: 2.0, ..d },
+    }
+}
+
+/// Where the stream runs at `z`.
+fn bend(z: f32) -> f32 {
+    let a = z / AROUND as f32 * std::f32::consts::TAU;
+    5.0 * a.sin() + 2.5 * (3.0 * a + 1.0).sin()
+}
+
+/// Ground level (voxels above [`FLOOR`]) and cover of one column; `x` counts
+/// from the left edge, `z` towards the player.
+fn column(theme: usize, l: &Land, x: i32, z: i32) -> (i32, Mat) {
+    let (cx, cz) = ((x - HALF) as f32 + 0.5, z as f32 + 0.5);
+    let salt = theme as i32 * 16;
+    let n = 0.65 * noise(cx, cz, 12, salt) + 0.35 * noise(cx, cz, 6, salt + 1);
+    if l.stream > 0.0 && (cx - bend(cz)).abs() < l.stream * (0.8 + 0.5 * n) {
+        return (-1, Mat::Flow);
+    }
+    let out = cx.abs() - FIELD_X;
+    let mut h = (n * (l.rough + 0.9)) as i32;
+    if out > 0.0 {
+        // Level at last, and above eye height: nobody looks over the edge.
+        let swing = l.hills * (n - 0.4) * (out / 6.0).min(1.0);
+        let up = (out * l.slope + swing).clamp(0.0, l.crest - FLOOR);
+        let up = if out > 12.0 { up.max(11.5) } else { up };
+        h += (up / l.step as f32).round() as i32 * l.step;
+    }
+    let y = FLOOR + h as f32;
+    let cover = if y >= l.cap.0 {
+        l.cap.1
+    } else if out > 1.0 && h > 2 {
+        l.side
+    } else if noise(cx, cz, 4, salt + 2) > 0.72 {
+        // Patches.
+        if l.floor == Mat::Deep { Mat::Rock } else { Mat::Deep }
+    } else {
+        l.floor
+    };
+    (h, cover)
+}
+
+type Quad = [[f32; 3]; 4];
+
+/// Faces of one piece, those seen from ahead of them kept apart.
+#[derive(Default)]
+struct Faces {
+    front: Vec<Vertex>,
+    back: Vec<Vertex>,
+}
+
+impl Faces {
+    fn quad(&mut self, p: Quad, n: [f32; 3], m: Mat) {
+        // The shader reads the cover from the normal's length.
+        let nrm = n.map(|v| v * (1.0 + f32::from(m as u8)));
+        let list = if n[2] < 0.0 { &mut self.back } else { &mut self.front };
+        list.extend([0, 1, 2, 0, 2, 3].map(|i| Vertex { pos: p[i], nrm }));
+    }
+
+    /// Level face, seen from above (or from below with `up` -1).
+    fn level(&mut self, x: [f32; 2], y: f32, z: [f32; 2], up: f32, m: Mat) {
+        self.quad([[x[0], y, z[0]], [x[0], y, z[1]], [x[1], y, z[1]], [x[1], y, z[0]]], [0.0, up, 0.0], m);
+    }
+
+    /// Upright face across the way, seen from `towards` (1 the player's side).
+    fn across(&mut self, x: [f32; 2], y: [f32; 2], z: f32, towards: f32, m: Mat) {
+        self.quad([[x[0], y[0], z], [x[1], y[0], z], [x[1], y[1], z], [x[0], y[1], z]], [0.0, 0.0, towards], m);
+    }
+
+    /// Upright face along the way, seen from `side`.
+    fn along(&mut self, x: f32, y: [f32; 2], z: [f32; 2], side: f32, m: Mat) {
+        self.quad([[x, y[0], z[0]], [x, y[0], z[1]], [x, y[1], z[1]], [x, y[1], z[0]]], [side, 0.0, 0.0], m);
+    }
+
+    /// A block: the sides somebody on the platform can see.
+    fn block(&mut self, c: [f32; 3], size: [f32; 3], m: Mat) {
+        let [x, y, z] = [0, 1, 2].map(|k| [c[k] - size[k] / 2.0, c[k] + size[k] / 2.0]);
+        if y[1] < TOP_SEEN {
+            self.level(x, y[1], z, 1.0, m);
+        }
+        if y[0] > 1.0 {
+            self.level(x, y[0], z, -1.0, m);
+        }
+        self.across(x, y, z[1], 1.0, m);
+        self.across(x, y, z[0], -1.0, m);
+        if x[0] > -3.0 {
+            self.along(x[0], y, z, -1.0, m);
+        }
+        if x[1] < 3.0 {
+            self.along(x[1], y, z, 1.0, m);
+        }
+    }
+
+    /// The ground of one piece.
+    fn ground(&mut self, theme: usize, piece: usize) {
+        let l = land(theme);
+        let z0 = piece as i32 * PIECE_M;
+        const W: usize = 2 * HALF as usize;
+        const D: usize = PIECE_M as usize;
+        // A row and a column more than the piece, for its edges.
+        let mut h = [[(0, Mat::Deep); W]; D + 2];
+        for (j, row) in h.iter_mut().enumerate() {
+            for (i, c) in row.iter_mut().enumerate() {
+                *c = column(theme, &l, i as i32, (z0 + j as i32 - 1).rem_euclid(AROUND));
+            }
+        }
+        let y = |v: i32| FLOOR + v as f32;
+        let x = |i: usize| i as f32 - HALF as f32;
+        // Tops: the largest rectangle from each corner not covered yet.
+        let mut done = [[false; W]; D];
+        for j in 0..D {
+            for i in 0..W {
+                let c = h[j + 1][i];
+                if done[j][i] || y(c.0) > TOP_SEEN {
+                    continue;
+                }
+                let mut w = 1;
+                while i + w < W && !done[j][i + w] && h[j + 1][i + w] == c {
+                    w += 1;
+                }
+                let mut d = 1;
+                while j + d < D && (i..i + w).all(|k| !done[j + d][k] && h[j + d + 1][k] == c) {
+                    d += 1;
+                }
+                for row in &mut done[j..j + d] {
+                    row[i..i + w].fill(true);
+                }
+                self.level([x(i), x(i + w)], y(c.0), [j as f32, (j + d) as f32], 1.0, c.1);
+            }
+        }
+        // A wall wears what its top does, but for water and snow.
+        let wall = |m: Mat| match m {
+            Mat::Flow | Mat::Pale | Mat::Turf => Mat::Rock,
+            m => m,
+        };
+        // Steps across the way, merged sideways. Row j + 1 is nearer.
+        for j in 0..D {
+            for (next, z, towards) in [(j + 2, j + 1, 1.0), (j, j, -1.0)] {
+                let step = |i: usize| {
+                    let (a, b) = (h[j + 1][i], h[next][i].0);
+                    (a.0 > b).then(|| (b, a.0, wall(a.1)))
+                };
+                let mut i = 0;
+                while i < W {
+                    let s = step(i);
+                    let mut w = 1;
+                    while i + w < W && step(i + w) == s {
+                        w += 1;
+                    }
+                    if let Some((lo, hi, m)) = s {
+                        self.across([x(i), x(i + w)], [y(lo), y(hi)], z as f32, towards, m);
+                    }
+                    i += w;
+                }
+            }
+        }
+        // Steps along the way, merged lengthwise, facing the middle.
+        for i in 0..W {
+            let right = i as i32 >= HALF;
+            for side in [-1i32, 1] {
+                let far = i as i32 + side;
+                if (right == (side > 0) && (i as i32 - HALF).abs() > 3) || !(0..W as i32).contains(&far) {
+                    continue;
+                }
+                let step = |j: usize| {
+                    let (a, b) = (h[j + 1][i], h[j + 1][far as usize].0);
+                    (a.0 > b).then(|| (b, a.0, wall(a.1)))
+                };
+                let mut j = 0;
+                while j < D {
+                    let s = step(j);
+                    let mut d = 1;
+                    while j + d < D && step(j + d) == s {
+                        d += 1;
+                    }
+                    if let Some((lo, hi, m)) = s {
+                        let at = if side > 0 { x(i + 1) } else { x(i) };
+                        self.along(at, [y(lo), y(hi)], [j as f32, (j + d) as f32], side as f32, m);
+                    }
+                    j += d;
+                }
+            }
+        }
+    }
+
+    /// What stands on it.
+    fn props(&mut self, theme: usize, piece: usize) {
+        let l = land(theme);
+        let (small, tall) = match theme {
+            8 => (26, 20),
+            3 => (30, 8),
+            11 | 7 => (10, 12),
+            _ => (14, 10),
+        };
+        for k in 0..small + tall {
+            let r = |salt: i32| rnd(k + 64 * piece as i32, salt, 1000 + theme as i32);
+            let big = k >= small;
+            // Small ones in the valley, tall ones spread over both sides.
+            let side = if k % 2 == 0 { -1.0 } else { 1.0 };
+            let x = if big { side * (FIELD_X + 4.0 + 8.5 * r(1)) } else { side * 15.0 * r(1) };
+            // Whole voxels inside the piece, with room for a crown.
+            let x = x.floor() + 0.5;
+            let z = 2.5 + (r(2) * (PIECE_M - 5) as f32).floor();
+            let (h, m) = column(theme, &l, (x + HALF as f32) as i32, piece as i32 * PIECE_M + z as i32);
+            if m == Mat::Flow {
+                continue;
+            }
+            let at = [x, FLOOR + h as f32, z];
+            if big {
+                self.landmark(theme, at, side, k, &r);
+            } else {
+                self.plant(theme, at, &r);
+            }
+        }
+    }
+
+    /// Something small for the valley, at most 3 m over the floor.
+    fn plant(&mut self, theme: usize, [x, y, z]: [f32; 3], r: &dyn Fn(i32) -> f32) {
+        let room = FIELD_TOP - y;
+        if room < 0.8 {
+            return;
+        }
+        let h = (0.8 + 2.2 * r(3)).min(room);
+        match theme {
+            // Crystals, embers, coral: a dark foot and a lit head.
+            1 | 2 | 6 => {
+                self.block([x, y + h * 0.35, z], [0.7, h * 0.7, 0.7], Mat::Rock);
+                self.block([x, y + h * 0.85, z], [0.4, h * 0.3, 0.4], Mat::Glow);
+            }
+            // Flowers.
+            3 => {
+                self.block([x, y + h * 0.4, z], [0.15, h * 0.8, 0.15], Mat::Leaf);
+                self.block([x, y + h * 0.85, z], [0.9, h * 0.2, 0.9], if r(4) < 0.3 { Mat::Glow } else { Mat::Pale });
+            }
+            // Lantern posts, street lamps.
+            4 | 8 | 11 if r(4) < 0.35 => {
+                self.block([x, y + h * 0.4, z], [0.15, h * 0.8, 0.15], Mat::Dark);
+                self.block([x, y + h * 0.9, z], [0.5, h * 0.2, 0.5], Mat::Glow);
+            }
+            // Plates and kiosks.
+            5 | 7 | 11 | 12 => {
+                self.block([x, y + h * 0.3, z], [2.0, h * 0.6, 1.2], Mat::Rock);
+                self.block([x, y + h * 0.6 + 0.08, z], [2.0, 0.16, 1.2], if r(5) < 0.4 { Mat::Glow } else { Mat::Turf });
+            }
+            // Bushes and boulders.
+            _ => {
+                let m = if theme == 9 { Mat::Pale } else if r(4) < 0.3 { Mat::Rock } else { Mat::Leaf };
+                let w = 0.8 + 1.2 * r(5);
+                self.block([x, y + h * 0.25, z], [w, h * 0.5, w], m);
+                self.block([x, y + h * 0.6, z], [w * 0.6, h * 0.3, w * 0.6], m);
+            }
+        }
+    }
+
+    /// Something tall for the sides.
+    fn landmark(&mut self, theme: usize, [x, y, z]: [f32; 3], side: f32, k: i32, r: &dyn Fn(i32) -> f32) {
+        match theme {
+            // Glass spires, in three leaning pieces.
+            1 => {
+                let h = 4.0 + 6.0 * r(3);
+                for (j, (w, u)) in [(1.8, 0.0), (1.2, 0.4), (0.6, 0.75)].into_iter().enumerate() {
+                    let tall = h * [0.4, 0.35, 0.25][j];
+                    let m = [Mat::Rock, Mat::Leaf, Mat::Glow][j];
+                    self.block([x - side * 0.3 * j as f32, y + h * u + tall / 2.0, z], [w, tall, w], m);
+                }
+            }
+            // Basalt columns with a molten seam.
+            2 => {
+                for j in 0..3 {
+                    let h = 3.0 + 5.0 * r(3 + j);
+                    let dx = side * 1.2 * j as f32;
+                    self.block([x + dx, y + h / 2.0, z + (j % 2) as f32], [1.2, h, 1.2], Mat::Dark);
+                }
+                self.block([x - side * 0.62, y + 1.5, z], [0.1, 3.0, 0.3], Mat::Glow);
+            }
+            // Giant flowers.
+            3 => {
+                let h = 4.0 + 5.0 * r(3);
+                let w = 1.0 + 0.6 * r(4);
+                self.block([x, y + h / 2.0, z], [0.3, h, 0.3], Mat::Leaf);
+                self.block([x, y + h, z], [3.0 * w, w, 0.4], Mat::Pale);
+                self.block([x, y + h, z], [w, 3.0 * w, 0.4], Mat::Pale);
+                self.block([x, y + h, z + 0.1], [w, w, 0.6], Mat::Glow);
+            }
+            // Paper lanterns on poles, and pines.
+            4 if k % 2 == 0 => {
+                let h = 3.0 + 4.0 * r(3);
+                self.block([x, y + h / 2.0, z], [0.2, h, 0.2], Mat::Dark);
+                self.block([x, y + h - 0.2, z], [1.0, 1.5, 1.0], Mat::Glow);
+                self.block([x, y + h + 0.65, z], [1.3, 0.2, 1.3], Mat::Dark);
+            }
+            // Coil towers.
+            5 => {
+                let h = 4.0 + 5.0 * r(3);
+                self.block([x, y + h / 2.0, z], [1.0, h, 1.0], Mat::Dark);
+                for j in 0..4 {
+                    let w = 2.2 - 0.3 * j as f32;
+                    self.block([x, y + h * (0.35 + 0.18 * j as f32), z], [w, 0.25, w], if j % 2 == 0 { Mat::Glow } else { Mat::Turf });
+                }
+            }
+            // Ribs of a vast hull, and kelp.
+            6 if k % 3 == 0 => {
+                for j in 0..5 {
+                    let u = j as f32 / 4.0;
+                    // Curling in over the valley, never over the targets.
+                    let dx = -side * (3.0 * u * u).min(x.abs() - FIELD_X - 0.5);
+                    self.block([x + dx, y + 1.3 + 2.6 * j as f32, z], [0.9, 2.7, 0.9], if j == 4 { Mat::Glow } else { Mat::Pale });
+                }
+            }
+            6 => {
+                let h = 4.0 + 6.0 * r(3);
+                for j in 0..4 {
+                    let dx = 0.35 * if j % 2 == 0 { -1.0 } else { 1.0 };
+                    self.block([x + dx, y + h * (0.125 + 0.25 * j as f32), z], [0.5, h * 0.25, 0.3], Mat::Leaf);
+                }
+            }
+            // Slabs with a lit edge.
+            7 => {
+                let h = 5.0 + 8.0 * r(3);
+                self.block([x, y + h / 2.0, z], [2.5, h, 0.6], Mat::Rock);
+                self.block([x - side * 1.3, y + h / 2.0, z], [0.1, h, 0.7], Mat::Glow);
+            }
+            // Street lamps among the trees.
+            8 if k % 5 == 0 => {
+                let h = 6.0 + 2.0 * r(3);
+                self.block([x, y + h / 2.0, z], [0.2, h, 0.2], Mat::Dark);
+                self.block([x, y + h, z], [0.9, 0.6, 0.9], Mat::Glow);
+            }
+            // Radio masts.
+            9 if k % 3 == 0 => {
+                let h = 8.0 + 4.0 * r(3);
+                for j in 0..4 {
+                    let w = 1.2 - 0.28 * j as f32;
+                    self.block([x, y + h * (0.125 + 0.25 * j as f32), z], [w, h * 0.22, w], Mat::Dark);
+                    self.block([x, y + h * (0.25 + 0.25 * j as f32), z], [w * 1.2, 0.2, w * 1.2], if j == 3 { Mat::Glow } else { Mat::Rock });
+                }
+            }
+            // Windmills.
+            10 if k % 2 == 0 => {
+                let h = 6.0 + 3.0 * r(3);
+                self.block([x, y + h / 2.0, z], [0.5, h, 0.5], Mat::Pale);
+                self.block([x, y + h, z + 0.4], [5.6, 0.4, 0.15], Mat::Pale);
+                self.block([x, y + h, z + 0.4], [0.4, 5.6, 0.15], Mat::Pale);
+                self.block([x, y + h, z + 0.5], [0.7, 0.7, 0.3], Mat::Glow);
+            }
+            // Houses with lit floors.
+            11 => {
+                let h = (6.0 + 9.0 * r(3)).round();
+                let w = 3.0 + (2.0 * r(4)).round();
+                self.block([x, y + h / 2.0, z], [w, h, 3.0], Mat::Dark);
+                for j in 0..(h / 2.0) as i32 {
+                    if r(10 + j) < 0.55 {
+                        let up = y + 1.2 + 2.0 * j as f32;
+                        let part = 0.3 + 0.5 * r(30 + j);
+                        self.across([x - w * part / 2.0, x + w * part / 2.0], [up, up + 0.5], z + 1.52, 1.0, Mat::Glow);
+                        let face = x - side * (w / 2.0 + 0.02);
+                        self.along(face, [up, up + 0.5], [z - 1.5 * part, z + 1.5 * part], -side, Mat::Glow);
+                    }
+                }
+            }
+            // Striped tents and a big wheel's posts.
+            12 => {
+                let w = 4.0 + (2.0 * r(3)).round();
+                self.block([x, y + 1.2, z], [w, 2.4, w.min(4.0)], Mat::Pale);
+                for j in 0..4 {
+                    let s = 1.0 - 0.24 * j as f32;
+                    self.block([x, y + 2.8 + 0.8 * j as f32, z], [w * 1.1 * s, 0.8, w.min(4.0) * 1.1 * s], if j % 2 == 0 { Mat::Leaf } else { Mat::Pale });
+                }
+                self.block([x, y + 6.6, z], [0.4, 0.9, 0.4], Mat::Glow);
+            }
+            // Standing stones.
+            0 => {
+                let h = 4.0 + 5.0 * r(3);
+                self.block([x, y + h / 2.0, z], [1.4, h, 1.0], Mat::Dark);
+                self.block([x, y + h + 0.1, z], [1.5, 0.2, 1.1], Mat::Glow);
+            }
+            // Trees: a trunk and a crown in three parts.
+            _ => {
+                let h = 4.0 + 4.0 * r(3);
+                let pine = theme == 9 || theme == 4;
+                self.block([x, y + h * 0.25, z], [0.5, h * 0.5, 0.5], Mat::Dark);
+                let parts: [(f32, f32); 3] = if pine { [(3.2, 0.45), (2.2, 0.65), (1.1, 0.85)] } else { [(2.4, 0.55), (3.2, 0.72), (1.8, 0.92)] };
+                for (j, (w, u)) in parts.into_iter().enumerate() {
+                    let m = if theme == 9 && j > 0 { Mat::Pale } else { Mat::Leaf };
+                    self.block([x, y + h * u, z], [w, h * 0.2, w], m);
+                }
+            }
+        }
+    }
+}
+
+/// Append every biome to `out`; the ranges go by `theme * PIECES + piece`.
+pub fn build(out: &mut Vec<Vertex>) -> Vec<Piece> {
+    let mut pieces = Vec::with_capacity(THEMES * PIECES);
+    for theme in 0..THEMES {
+        for piece in 0..PIECES {
+            let mut f = Faces::default();
+            f.ground(theme, piece);
+            f.props(theme, piece);
+            let first = out.len() as u32;
+            let (ahead, back) = (f.front.len() as u32, f.back.len() as u32);
+            out.append(&mut f.front);
+            out.append(&mut f.back);
+            pieces.push(Piece { first, ahead, all: ahead + back });
+        }
+    }
+    pieces
+}
+
+/// One piece of the way in a frame: which, whether it needs the faces that
+/// look away from the player, and where its far edge is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Laid {
+    pub piece: u16,
+    pub behind: bool,
+    pub z: f32,
+}
+
+/// The pieces in view at `beat`, nearest first.
+pub fn laid(theme: u8, beat: f64) -> impl Iterator<Item = Laid> {
+    let length = f64::from(PIECE_M);
+    // In f64: an hour of riding must not jitter.
+    let way = beat * RIDE_M_PER_BEAT;
+    let turn = (way / length).floor();
+    let into = (way - turn * length) as f32;
+    let near = (BEHIND / PIECE_M as f32).ceil() as i64;
+    let theme = usize::from(theme).min(THEMES - 1);
+    (-(AHEAD / PIECE_M as f32).ceil() as i64 - 1..=near).rev().filter_map(move |k| {
+        let z = k as f32 * PIECE_M as f32 + into;
+        let seen = z < BEHIND && z + PIECE_M as f32 > -AHEAD;
+        seen.then(|| Laid {
+            // The way comes towards the player: later pieces lie further out.
+            piece: (theme * PIECES) as u16 + (k - turn as i64).rem_euclid(PIECES as i64) as u16,
+            behind: z + PIECE_M as f32 > -3.0,
+            z,
+        })
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pulsefire_core::chart::cell_angles;
+
+    fn built() -> (Vec<Vertex>, Vec<Piece>) {
+        let mut v = Vec::new();
+        let p = build(&mut v);
+        (v, p)
+    }
+
+    #[test]
+    fn the_target_field_is_open_and_the_player_has_room() {
+        // The lowest way in: corner cells of the lowest row, seated and low,
+        // from the spawn shell, with the Easy lean and a target's radius.
+        for (seated, eye) in [(false, 1.5), (true, 1.1)] {
+            let (az, el) = cell_angles(0.0, 1.0, seated);
+            let low = eye + 24.0 * el.to_radians().sin() - 0.3;
+            assert!(low > FIELD_TOP, "seated {seated}: {low}");
+            assert!(24.0 * (az.abs() + 6.0).to_radians().sin() < FIELD_X);
+        }
+        let (v, _) = built();
+        for p in &v {
+            assert!(p.pos[1] <= FIELD_TOP + 1e-3 || p.pos[0].abs() >= FIELD_X - 1e-3, "{:?}", p.pos);
+            assert!(p.pos.iter().chain(&p.nrm).all(|c| c.is_finite()));
+        }
+    }
+
+    #[test]
+    fn biomes_fit_the_vertex_budget_and_differ() {
+        let (v, p) = built();
+        assert_eq!(p.len(), THEMES * PIECES);
+        let mut seen = Vec::new();
+        for theme in 0..THEMES {
+            let most = (0..64).map(|i| {
+                laid(theme as u8, f64::from(i) * 0.5).map(|l| {
+                    let q = p[l.piece as usize];
+                    if l.behind { q.all } else { q.ahead }
+                }).sum::<u32>()
+            }).max().unwrap();
+            println!("biome {theme}: {most} vertices in view");
+            assert!((8_000..=45_000).contains(&most), "theme {theme}: {most} vertices in view");
+            let s: Vec<u32> = p[theme * PIECES..(theme + 1) * PIECES].iter().map(|q| q.all).collect();
+            assert!(!seen.contains(&s));
+            seen.push(s);
+        }
+        println!("{} vertices, {} MB", v.len(), v.len() * 24 >> 20);
+    }
+
+    #[test]
+    fn every_cover_is_one_the_shader_knows() {
+        let (v, _) = built();
+        for p in &v {
+            let n: f32 = p.nrm.iter().map(|c| c.abs()).sum();
+            assert!((1.0..=8.0).contains(&n) && n.fract() == 0.0);
+            assert_eq!(p.nrm.iter().filter(|c| **c != 0.0).count(), 1, "square to the world");
+        }
+        for m in 1..=8u32 {
+            assert!(v.iter().any(|p| p.nrm.iter().map(|c| c.abs()).sum::<f32>() == m as f32), "cover {m} unused");
+        }
+    }
+
+    #[test]
+    fn the_way_has_no_gap_and_keeps_its_pieces_as_it_moves() {
+        for beat in [-4.0, 0.0, 0.3, 7.99, 8.0, 31.9, 4000.6] {
+            let a: Vec<Laid> = laid(3, beat).collect();
+            assert!((4..=6).contains(&a.len()), "{}", a.len());
+            assert!(a.windows(2).all(|w| (w[0].z - w[1].z - PIECE_M as f32).abs() < 1e-3));
+            assert!(a[0].z + PIECE_M as f32 >= BEHIND - 1e-3 && a.last().unwrap().z <= -AHEAD + 1e-3, "beat {beat}: {a:?}");
+            // A moment later the same pieces, a little closer.
+            for l in laid(3, beat + 0.01) {
+                if let Some(m) = a.iter().find(|m| (m.z - l.z).abs() < 1.0) {
+                    assert_eq!(m.piece, l.piece, "beat {beat}");
+                    assert!((l.z - m.z - 0.03).abs() < 1e-2);
+                }
+            }
+        }
+    }
+}

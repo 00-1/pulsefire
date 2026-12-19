@@ -32,6 +32,7 @@ use crate::math::{self, Quat, QUAT_ID};
 use crate::mesh::{MeshId, MESH_COUNT, RING_INNER};
 use crate::scenery::{self, beam, glow};
 use crate::show::{self, Show, ShowTrack};
+use crate::terrain;
 
 /// One instanced draw (64 bytes, matches the vertex shader's instance inputs).
 #[repr(C)]
@@ -44,8 +45,19 @@ pub struct Instance {
     pub color: [f32; 4],
 }
 
+/// One piece of the ride (`terrain::laid`). Its instance is read by
+/// terrain.vert: offset and kick, arena colour and light, accent and flash,
+/// then glint phase, sky level and beat lines.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Ground {
+    pub piece: u16,
+    pub behind: bool,
+    pub inst: Instance,
+}
+
 pub struct Scene {
     pub lists: [Vec<Instance>; MESH_COUNT],
+    pub ground: Vec<Ground>,
 }
 
 /// Instances reserved per mesh list up front (128 KiB each): a list that
@@ -55,13 +67,14 @@ pub const SCENE_RESERVE: usize = 2048;
 
 impl Default for Scene {
     fn default() -> Scene {
-        Scene { lists: std::array::from_fn(|_| Vec::with_capacity(SCENE_RESERVE)) }
+        Scene { lists: std::array::from_fn(|_| Vec::with_capacity(SCENE_RESERVE)), ground: Vec::with_capacity(8) }
     }
 }
 
 impl Scene {
     pub fn clear(&mut self) {
         self.lists.iter_mut().for_each(Vec::clear);
+        self.ground.clear();
     }
     pub fn push(&mut self, mesh: MeshId, pos: [f32; 3], scale: [f32; 3], rot: Quat, color: [f32; 4]) {
         self.lists[mesh as usize].push(Instance {
@@ -72,7 +85,7 @@ impl Scene {
         });
     }
     pub fn len(&self) -> usize {
-        self.lists.iter().map(Vec::len).sum()
+        self.lists.iter().map(Vec::len).sum::<usize>() + self.ground.len()
     }
     pub fn is_empty(&self) -> bool {
         self.len() == 0
@@ -471,7 +484,7 @@ pub struct View {
     pub show_ms: bool,
     /// Left and right hand colours (HAND COLOURS setting).
     pub hands: [[f32; 3]; 2],
-    /// Arena base colour (floor grid, monoliths) and accent (beat sun, rims)
+    /// Arena base colour (platform, biome) and accent (beat sun, rims)
     /// for the song (GAME_DESIGN §6 palettes).
     pub arena: [f32; 3],
     pub sun: [f32; 3],
@@ -484,7 +497,7 @@ pub struct View {
     /// Target shell style (`profile::SHELLS`): 0 gem, 1 gem + tumbling
     /// halo, 2 spinning prism (cube), 3 upright crystal. Drawing only.
     pub shell: u8,
-    /// Floor grid on (SETTINGS > FLOOR GRID).
+    /// Beat lines on the ground (SETTINGS > FLOOR GRID).
     pub grid: bool,
     /// Judgement overlay (SETTINGS > JUDGE OVERLAY, GAME_DESIGN §10): judged
     /// hit volumes as rings and the windows as a timeline strip.
@@ -1765,7 +1778,7 @@ fn hands_mid(h: &[HandPose; 2]) -> [f32; 3] {
 const PULSE_DECAY_PER_BEAT: f64 = 7.0;
 
 /// Arena flash levels 0..=1 at one moment: `backdrop` (floor grid and beat
-/// sun) and `kick` (monolith edges).
+/// sun) and `kick` (the biome's lights).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ArenaPulse {
     pub backdrop: f32,
@@ -1860,6 +1873,28 @@ impl Heat {
     }
 }
 
+/// Half the side of the platform, metres.
+const PLATFORM_M: f32 = 1.8;
+
+/// What the player stands on: a stone slab that stays still while the world
+/// passes, with a lit rim (a fixed thing in view makes a ride easier on the
+/// stomach).
+fn platform(scene: &mut Scene, c: [f32; 3], level: f32, pulse: f32) {
+    let g = level.min(1.0) * (0.30 + 0.45 * pulse);
+    let p = PLATFORM_M;
+    for (at, size) in [([0.0, -p], [2.0 * p, 0.07]), ([0.0, p], [2.0 * p, 0.07]), ([-p, 0.0], [0.07, 2.0 * p]), ([p, 0.0], [0.07, 2.0 * p])] {
+        scene.push(MeshId::Cube, [at[0], -0.035, at[1]], [size[0], 0.07, size[1]], QUAT_ID, [c[0], c[1], c[2], g]);
+    }
+    // Nine blocks in three greys, thicker in the middle.
+    for k in 0..9u32 {
+        let (x, z) = ((k % 3) as f32 - 1.0, (k / 3) as f32 - 1.0);
+        let side = 2.0 * p / 3.0;
+        let deep = if k == 4 { 1.1 } else { 0.35 + 0.35 * hash01(k * 7 + 1) };
+        let grey = 0.10 + 0.05 * hash01(k * 13 + 5);
+        scene.push(MeshId::Cube, [x * side, -0.04 - deep / 2.0, z * side], [side - 0.02, deep, side - 0.02], QUAT_ID, [grey, grey, grey * 1.15, 0.0]);
+    }
+}
+
 /// `heat` 0..=1 lights the show's beams (the multiplier in play).
 fn arena(scene: &mut Scene, view: &View, beat: f64, pulse: ArenaPulse, fade: f32, show: &Show, heat: f32) {
     let kick = pulse.kick;
@@ -1868,29 +1903,28 @@ fn arena(scene: &mut Scene, view: &View, beat: f64, pulse: ArenaPulse, fade: f32
         let grey = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
         rgb.map(|v| v * (1.0 - fade) + grey * fade)
     };
-    // Cross lines scroll one spacing per beat towards the player: tempo you can see.
-    let scroll = beat.rem_euclid(1.0) as f32 * 1.5;
     let base = view.arena;
-    let pillar = tint(base.map(|v| v * 0.75));
-    let rim = tint([0, 1, 2].map(|i| ((base[i] + view.sun[i]) * 0.6).min(1.0)));
     let c = tint(base);
-    // Floor grid, 1 m pitch, fading with distance via fog in the shader.
-    for i in (-12..=12).filter(|_| view.grid) {
-        let f = i as f32;
-        let major = i % 4 == 0;
-        let w = if major { 0.025 } else { 0.012 };
-        let g = show.level.min(1.0) * if major { 0.35 + 0.4 * pulse } else { 0.18 + 0.12 * pulse };
-        scene.push(MeshId::Cube, [f, 0.0, -6.0], [w, 0.004, 36.0], QUAT_ID, [c[0], c[1], c[2], g]);
-        scene.push(MeshId::Cube, [0.0, 0.0, -6.0 + f * 1.5 + scroll], [26.0, 0.004, w], QUAT_ID, [c[0], c[1], c[2], g]);
-    }
+    platform(scene, c, show.level, pulse);
     // Beat sun: concentric rings on the horizon that flare on every beat.
     let sun = tint(view.sun);
     for (k, rad) in [11.0f32, 8.5, 6.0].into_iter().enumerate() {
         let g = (0.25 * show.level + 0.75 * pulse) * (1.0 - 0.2 * k as f32);
         scene.push(MeshId::Ring, [0.0, 16.0, -48.0], [rad, rad, 1.0], QUAT_ID, [sun[0], sun[1], sun[2], g]);
     }
-    // The song's skyline; its edges pulse with the kick.
-    scenery::skyline(scene, view.theme, &scenery::Tone { body: pillar, rim, accent: sun, beat: beat as f32, kick });
+    // The song's biome, passing below; its lights flash with the kick.
+    let light = show.level * (0.5 + 0.5 * view.sky);
+    let lines = if view.grid { 1.0 } else { 0.0 };
+    for l in terrain::laid(view.theme, beat) {
+        let inst = Instance {
+            pos: [0.0, 0.0, l.z, kick],
+            scale: [c[0], c[1], c[2], light],
+            rot: [sun[0], sun[1], sun[2], pulse],
+            // A glint passes every voxel of water in eight beats.
+            color: [(beat / 8.0).rem_euclid(1.0) as f32, view.sky * show.level, lines, 0.0],
+        };
+        scene.ground.push(Ground { piece: l.piece, behind: l.behind, inst });
+    }
     scenery::sky(scene, c, sun, pulse, view.sky * show.level);
     show::draw(scene, show, beat, heat, pulse, sun, view.sky);
     debris::air(scene, view.theme, beat, &debris::Air { base: c, accent: sun, pulse, level: show.level * (0.5 + 0.5 * view.sky), amount: view.sky });
@@ -2752,10 +2786,22 @@ mod tests {
         assert_eq!(arena_at(&p, 4.0), arena_at(&p, 4.37));
         p.view.reduce_motion = false;
         assert_ne!(arena_at(&p, 4.0), arena_at(&p, 4.37));
-        // FLOOR GRID off: 25 lines each way fewer, nothing else changes.
-        let with_grid = arena_at(&p, 4.0).len();
+        // The world passes, unless motion is reduced.
+        let ground = |p: &Play, beat: f64| {
+            let mut sc = Scene::default();
+            p.build_scene(before, 0.0, beat, &hands, &mut sc);
+            sc.ground.iter().map(|g| g.inst).collect::<Vec<_>>()
+        };
+        assert_ne!(ground(&p, 4.0)[0].pos[2], ground(&p, 4.37)[0].pos[2]);
+        p.view.reduce_motion = true;
+        assert_eq!(ground(&p, 4.0), ground(&p, 4.37));
+        p.view.reduce_motion = false;
+        // FLOOR GRID off: no beat lines, nothing else changes.
+        let mut with_grid = ground(&p, 4.0);
+        assert!(with_grid.iter().all(|g| g.color[2] == 1.0));
+        with_grid.iter_mut().for_each(|g| g.color[2] = 0.0);
         p.view.grid = false;
-        assert_eq!(arena_at(&p, 4.0).len(), with_grid - 50);
+        assert_eq!(ground(&p, 4.0), with_grid);
         p.view.grid = true;
 
         // Tracer colour override and the early/late readout after a 12 ms late hit.
@@ -3593,12 +3639,11 @@ mod tests {
         assert!((arena.head.z - p[2] - arena.strike) > 0.1 && (p[0] - arena.head.x).abs() < 1e-6);
     }
 
-    /// Beat-sun brightness (first ring) and mean monolith rim brightness.
+    /// Beat-sun brightness (first ring) and the kick the biome's lights get.
     fn arena_levels(sc: &Scene) -> (f32, f32) {
         let sun = sc.lists[MeshId::Ring as usize].iter().find(|x| (x.pos[1] - 16.0).abs() < 1e-3).unwrap().color[3];
-        let rims: Vec<f32> = sc.lists[MeshId::Cube as usize].iter().filter(|x| (x.scale[1] - 0.06).abs() < 1e-6 && (x.scale[0] - 1.7).abs() < 1e-6).map(|x| x.color[3]).collect();
-        assert_eq!(rims.len(), 18);
-        (sun, rims.iter().sum::<f32>() / rims.len() as f32)
+        assert!(sc.ground.iter().all(|g| g.inst.pos[3] == sc.ground[0].inst.pos[3]));
+        (sun, sc.ground[0].inst.pos[3])
     }
 
     #[test]
@@ -3634,7 +3679,7 @@ mod tests {
     }
 
     #[test]
-    fn backdrop_flashes_on_accents_and_monoliths_on_kicks_only() {
+    fn backdrop_flashes_on_accents_and_the_biome_on_kicks_only() {
         let view = play().view;
         let none = [HandPose::default(); 2];
         // Accent on beat 0, kicks on beats 0 and 2: beat 2 flashes the rims only.
@@ -3650,7 +3695,7 @@ mod tests {
         assert!((sun0 - 1.0).abs() < 1e-5 && (rim0 - 1.0).abs() < 1e-5, "{sun0} {rim0}");
         assert!(sun2 < 0.26, "no accent on beat 2: backdrop calm ({sun2})");
         assert!((rim2 - 1.0).abs() < 1e-5, "kick on beat 2: rims flash ({rim2})");
-        assert!(sun_mid < 0.26 && rim_mid < 0.51);
+        assert!(sun_mid < 0.26 && rim_mid < 0.04);
         // No track (calibration, idle menus): every beat flashes both.
         let (sun, rim) = draw(2.0, None);
         assert!((sun - 1.0).abs() < 1e-5 && (rim - 1.0).abs() < 1e-5);
@@ -3659,6 +3704,6 @@ mod tests {
         calm.reduce_motion = true;
         let mut sc = Scene::default();
         ambient_scene(&mut sc, 0.0, Some((0.0, Some(&track))), &none, &calm, false);
-        assert_eq!(arena_levels(&sc), (0.25, 0.5));
+        assert_eq!(arena_levels(&sc), (0.25, 0.0));
     }
 }

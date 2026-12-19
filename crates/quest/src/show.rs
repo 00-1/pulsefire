@@ -4,7 +4,7 @@
 //! * breaks and outros dim the sky, the beat sun and the grid;
 //! * the four bars before a drop gather rings into the beat sun, faster
 //!   towards the end, and the last beat goes dark;
-//! * a drop opens with a wave across the floor and light beams; the
+//! * a drop opens with a wave across the valley and light beams; the
 //!   multiplier lights one to four pairs of them, and the last drop is
 //!   brighter.
 //!
@@ -218,7 +218,7 @@ pub fn draw(scene: &mut Scene, show: &Show, beat: f64, heat: f32, pulse: f32, co
     if let Some(since) = show.drop.filter(|&s| s < WAVE_BEATS) {
         let u = since / WAVE_BEATS;
         let r = 2.0 + 34.0 * u;
-        circle(scene, |a| [r * a.cos(), 0.03, r * a.sin()], 0.25 + 0.5 * u, colour, 0.8 * (1.0 - u) * (1.0 - u) * gain);
+        circle(scene, |a| [r * a.cos(), crate::terrain::FLOOR + 2.0, r * a.sin()], 0.25 + 0.5 * u, colour, 0.8 * (1.0 - u) * (1.0 - u) * gain);
     }
 }
 

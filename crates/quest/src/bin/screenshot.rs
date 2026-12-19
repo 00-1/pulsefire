@@ -76,6 +76,7 @@ impl Camera<'_> {
         for (m, list) in scene.lists.iter().enumerate().filter(|(m, _)| !pulsefire::mesh::is_glow(*m)) {
             plain.lists[m].clone_from(list);
         }
+        plain.ground.clone_from(&scene.ground);
         let without = self.draw(&plain, None, |_| {});
         if self.blank.is_none() {
             self.blank = self.draw(&Scene::default(), None, |_| {}).map(|n| n[1]);
@@ -507,6 +508,7 @@ impl Peak {
             self.value = value;
             self.frame = frame;
             self.scene.lists.clone_from(&scene.lists);
+            self.scene.ground.clone_from(&scene.ground);
         }
     }
 }
@@ -555,7 +557,11 @@ fn expert_peaks(cam: &mut Camera, out: &Path) {
             let n = d.scene.len();
             assert!(n <= MAX_INSTANCES, "{id} at {frame}: {n} instances exceed {MAX_INSTANCES}");
             let v = d.scene.lists.iter().zip(&meshes.ranges)
-                .map(|(list, &(_, count))| list.len() * count as usize).sum();
+                .map(|(list, &(_, count))| list.len() * count as usize).sum::<usize>()
+                + d.scene.ground.iter().map(|g| {
+                    let p = meshes.ground[usize::from(g.piece)];
+                    (if g.behind { p.all } else { p.ahead }) as usize
+                }).sum::<usize>();
             // Use the display step for deduplication even if audio stood still.
             instances.observe(n, step, &d.scene);
             vertices.observe(v, step, &d.scene);
