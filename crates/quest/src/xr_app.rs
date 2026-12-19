@@ -615,12 +615,6 @@ unsafe fn run_vulkan(
     log::info!("sky and glow passes: {soft}");
     let poll_ms = input_poll::period_ms(&debug_property(c"debug.pulsefire.input"));
     let mut poller: Option<InputPoller> = None;
-    // `adb shell setprop debug.pulsefire.haptics sync` (then restart): a pulse
-    // on every calibration click, for tools/haptic_sync.py.
-    game.haptic_sync.on = debug_property(c"debug.pulsefire.haptics") == b"sync";
-    if game.haptic_sync.on {
-        log::info!("haptics: a pulse on every calibration click");
-    }
     // Hands whose shot already clicked before aim location.
     let mut early = app::EarlyClicks::default();
     let mut xr_to_mono: Option<i64> = None;
@@ -661,6 +655,12 @@ unsafe fn run_vulkan(
     // Every player slot is read here, so switching needs no file access.
     let (slots, on_disk) = Slots::open(data_dir);
     let mut game = App::new(on_disk.profiles[on_disk.player].clone(), audio_out::RATE);
+    // `adb shell setprop debug.pulsefire.haptics sync` (then restart): a pulse
+    // on every calibration click, for tools/haptic_sync.py.
+    game.haptic_sync.on = debug_property(c"debug.pulsefire.haptics") == b"sync";
+    if game.haptic_sync.on {
+        log::info!("haptics: a pulse on every calibration click");
+    }
     game.fe.set_players(on_disk.player, on_disk.profiles);
     game.fe.set_player_saves(std::array::from_fn(|n| slots.writable(n)));
     // Song select offers REPLAY for these.
