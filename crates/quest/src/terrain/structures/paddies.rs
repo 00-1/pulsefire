@@ -121,7 +121,7 @@ impl Faces {
 mod tests {
     use super::*;
     use crate::terrain::structures::{side_of, taken, Side, GATE};
-    use crate::terrain::{column, land, FIELD_X, HALF, PIECE_M};
+    use crate::terrain::{column, detail, grid, laid, land, FIELD_X, HALF, PIECES, PIECE_M};
 
     fn drift() -> usize {
         usize::from(pulsefire_game::catalogue::theme("lantern-drift"))
@@ -164,5 +164,111 @@ mod tests {
                 assert!(grounded);
             }
         }
+    }
+
+    // Trace through all static pieces in view, including the ground behind
+    // a gap. A requested face must be the first hit, at the requested depth.
+    fn first_hit(banks: &[Faces], t: f64, [x, y]: [f32; 2], d: [f32; 3]) -> (Option<u8>, f32) {
+        let mut first = f32::INFINITY;
+        let mut hit = None;
+        for l in laid(drift() as u8, t) {
+            let f = &banks[l.piece as usize % PIECES];
+            let eye = [x, y, -l.z];
+            let back = if l.behind { &f.back[..] } else { &[] };
+            for q in f.front.chunks_exact(6).chain(back.chunks_exact(6)) {
+                let [a, b] = [q[0].pos, q[2].pos];
+                let n = q[0].nrm;
+                let axis = n.iter().position(|&v| v != 0.0).unwrap();
+                let k = (a[axis] - eye[axis]) / d[axis];
+                if k > 0.0
+                    && k < first
+                    && (0..3).all(|i| i == axis || (a[i].min(b[i])..=a[i].max(b[i])).contains(&(eye[i] + k * d[i])))
+                {
+                    first = k;
+                    hit = Some(n[axis].abs() as u8 - 1);
+                }
+            }
+        }
+
+        (hit, first)
+    }
+
+    fn check_view(piece: usize, beat: f64, samples: &[([f32; 3], Option<Mat>)]) {
+        let theme = drift();
+        for drop in [false, true] {
+            let banks: Vec<_> = (0..PIECES)
+                .map(|i| {
+                    let mut f = Faces {
+                        drop,
+                        ..Faces::default()
+                    };
+                    let g = grid(theme, i);
+                    f.ground(theme, &g);
+                    f.props(theme, i);
+                    detail::scatter(&mut f, theme, i, &g);
+                    f
+                })
+                .collect();
+            for t in [beat - 0.25, beat, beat + 0.25] {
+                let approach = laid(theme as u8, t)
+                    .find(|l| l.piece as usize % PIECES == piece && !l.behind)
+                    .unwrap();
+                for [x, y] in [[-0.032, 1.1], [0.032, 1.1], [-0.032, 1.6], [0.032, 1.6]] {
+                    for &([px, py, pz], expected) in samples {
+                        let d = [px - x, py - y, pz + approach.z];
+                        assert!((d[0] / d[2]).abs() < 0.9, "outside the narrower eye");
+                        let (hit, first) = first_hit(&banks, t, [x, y], d);
+                        assert_eq!(
+                            hit,
+                            expected.map(|m| m as u8),
+                            "beat {t}, eye {x}/{y}, sample {px}/{py}/{pz}, hit at {first}"
+                        );
+                        if hit.is_some() {
+                            assert!((first - 1.0).abs() < 1e-4, "beat {t}: hidden at {first}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn both_eyes_see_three_upturned_tips_two_gaps_and_the_finial() {
+        // Beat 32 is also the stopped ride at beat zero.
+        check_view(
+            2,
+            32.0,
+            &[
+                ([28.375, 6.5, 15.0], Some(Mat::Leaf)),
+                ([27.625, 8.5, 14.25], None),
+                ([27.625, 11.75, 14.25], Some(Mat::Leaf)),
+                ([26.875, 13.75, 13.5], None),
+                ([26.875, 17.0, 13.5], Some(Mat::Leaf)),
+                ([24.0, 20.75, 10.375], Some(Mat::Pale)),
+            ],
+        );
+    }
+
+    #[test]
+    fn both_eyes_see_through_the_gate_and_around_the_hanging_lantern() {
+        check_view(
+            0,
+            48.0,
+            &[
+                ([-20.375, 7.0, 5.0], Some(Mat::Leaf)),
+                ([-23.5, 5.75, 10.75], None),
+                ([-23.5, 5.75, 13.25], None),
+                ([-20.375, 7.0, 19.0], Some(Mat::Leaf)),
+            ],
+        );
+        check_view(
+            BRIDGE,
+            56.0,
+            &[
+                ([-21.5, 6.75, 10.0], None),
+                ([-21.0, 7.375, MID], Some(Mat::Leaf)),
+                ([-21.5, 6.75, 14.0], None),
+            ],
+        );
     }
 }
