@@ -392,7 +392,7 @@ pub fn max_score_for(judge: &crate::judge::Judge, difficulty: Difficulty) -> u64
     s.score
 }
 
-/// Score for `n` consecutive Perfects (a tap-only chart's maximum).
+/// Score for `n` consecutive Perfects on taps, none of them a bullseye.
 pub fn max_score(n: u32) -> u64 {
     (0..n).map(|c| u64::from(300 * multiplier_for(c))).sum()
 }

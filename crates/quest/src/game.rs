@@ -2030,6 +2030,7 @@ impl Play {
             Some(Demo::TwinGhost) => self.twin_demo_scene(frame, hands, scene),
             Some(Demo::ToughShots) => self.tough_demo_scene(frame, hands, scene),
             Some(Demo::BurstSweep) => self.burst_demo_scene(frame, scene),
+            Some(Demo::SlugShot) => self.slug_demo_scene(frame, hands, scene),
             _ => {}
         }
         if self.overlay_shown() {

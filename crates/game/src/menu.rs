@@ -1567,7 +1567,7 @@ impl FrontEnd {
         // A new player has no TOUR, DAILY or RECORDS yet. REWARDS is in RECORDS.
         let early = self.early();
         let mut rows = TITLE_ROWS_Y.into_iter().map(row);
-        let mut next = || rows.next().expect("four rows at most");
+        let mut next = || rows.next().unwrap_or(row(TITLE_ROWS_Y[TITLE_ROWS_Y.len() - 1]));
         if !early {
             self.daily_title(&mut l, next());
         }
