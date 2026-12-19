@@ -16,6 +16,7 @@ mod grade;
 mod hit_glow;
 mod hold_input;
 mod listener;
+mod rest;
 mod scoring;
 
 pub(crate) use listener::Listener;
@@ -562,6 +563,8 @@ pub struct Play {
     /// Obstacles for feedback: decided as they pass. The judge's own decide
     /// the score from the same samples a little later.
     dodge: Tracker,
+    /// Where the head rests between obstacles: dodges are measured from it.
+    rest: rest::Rest,
     outcomes: Vec<Outcome>,
     tracers: Vec<Tracer>,
     particles: Vec<Voxel>,
@@ -648,6 +651,7 @@ impl Play {
             heads: AimQueue::default(),
             head_through: i64::MIN,
             dodge: Tracker::default(),
+            rest: rest::Rest::default(),
             outcomes: Vec::with_capacity(32),
             tracers: Vec::with_capacity(16),
             particles: Vec::with_capacity(MAX_PARTICLES),
@@ -1677,7 +1681,7 @@ impl Play {
         if live > 0.0 {
             self.hold_scene(frame, spin_time, live, grades, scene);
         }
-        obstacles::scene_from(scene, &self.view, self.judge.obstacles().list(), self.first_pending(), frame, self.rate, &self.judge.arena, live, pulse.kick);
+        obstacles::scene_from(scene, &self.view, self.judge.obstacles().list(), self.first_pending(), frame, self.rate, &self.dodge_arena(), live, pulse.kick);
 
         for tr in &self.tracers {
             let age = ((t - tr.t0) / TRACER_SECS) as f32;

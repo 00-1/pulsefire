@@ -1,7 +1,7 @@
 //! Match the immediate dodge cue to the head samples sent to the judge.
 
 use super::*;
-use pulsefire_core::obstacle::Obstacle;
+use pulsefire_core::obstacle::{Obstacle, VIEW_M};
 
 impl Play {
     /// A lesson's own obstacles, before its first frame.
@@ -15,12 +15,17 @@ impl Play {
     /// Where the head is at song frame `frame` (as drawn), polled at `now`;
     /// None while it is not tracked. Call before `update` each frame.
     pub fn head_input(&mut self, now: i64, frame: i64, head: Option<[f32; 3]>, t: f64, cues: &mut Vec<Cue>) {
+        // The resting place holds from when the next wall or beam comes into
+        // view until it is decided (`rest`).
+        let hold = self.pending_obstacles().first().is_some_and(|o| o.distance(frame, self.rate) <= VIEW_M);
+        self.rest.follow(head.map(|h| v(h) - self.judge.arena.head), t, hold);
+        let head = head.map(|h| v(h) - self.rest.offset());
         // A rewind can reach the same window while its original poses
         // are still queued. Do not overwrite the only clear pose, or
         // give a second chance to dodge an already answered wall.
         if frame > self.head_through && self.dodge.wants(frame) {
             self.head_through = frame;
-            if let Some(h) = head.map(v) {
+            if let Some(h) = head {
                 self.dodge.sample(frame, h - self.judge.arena.head);
                 self.heads.push(frame, Input::head(frame, h).ray);
             }
@@ -35,6 +40,11 @@ impl Play {
         if let Some(sync) = self.judge.dodge_sync(now, done) {
             self.pending.push(sync);
         }
+    }
+
+    /// The arena as walls and beams see it: centred where the head rests.
+    pub(crate) fn dodge_arena(&self) -> Arena {
+        Arena { head: self.judge.arena.head + self.rest.offset(), ..self.judge.arena }
     }
 
     /// A pause can fall between the dodge sound and the score settling
@@ -66,11 +76,11 @@ impl Play {
         }
         if hit && self.view.reduce_motion {
             // As for a mine: a still mark, out among the targets.
-            self.push_fx(Fx { kind: FxKind::Mark(Judgement::MineHit), pos: obstacles::mark(&o, a(self.judge.arena.head), self.judge.arena.strike), t0: t, colour: MINE_RIM });
+            self.push_fx(Fx { kind: FxKind::Mark(Judgement::MineHit), pos: obstacles::mark(&o, a(self.dodge_arena().head), self.judge.arena.strike), t0: t, colour: MINE_RIM });
         } else if hit {
             // The colours drain for a moment, as after a mine.
             self.mine_hit = t;
-            obstacles::crash(&o, &self.view, a(self.judge.arena.head), &mut self.particles, MAX_PARTICLES, t);
+            obstacles::crash(&o, &self.view, a(self.dodge_arena().head), &mut self.particles, MAX_PARTICLES, t);
         }
     }
 }
@@ -186,5 +196,54 @@ mod tests {
                 check(&play, &chart, &cues, clear);
             }
         }
+    }
+
+    /// Drift by `drift` for 20 s before the wall, then stand at `drift + lean`
+    /// as it passes. Whether the wall was passed, judged and replayed.
+    fn drift_then(drift: Vec3, lean: Vec3) -> bool {
+        let (chart, mut play, wall) = run();
+        let mut cues = Vec::new();
+        let start = wall.frame - 25 * i64::from(RATE);
+        for i in 0..(26 * 90) {
+            let f = start + i * i64::from(RATE) / 90;
+            let secs = (wall.frame - f) as f32 / RATE as f32;
+            let out = if secs < 1.0 && secs > -0.03 { lean } else { Vec3::ZERO };
+            play.head_input(f, f, Some(a(play.judge.arena.head + drift + out)), f as f64 / f64::from(RATE), &mut cues);
+            play.update(f, f as f64 / f64::from(RATE), &mut cues);
+        }
+        let passed = dodge_sounds(&cues) == [Sfx::Whoosh];
+        let saved = Replay::from_bytes(&play.replay.to_bytes()).unwrap();
+        let (back, _) = saved.play_back(&chart).unwrap();
+        assert_eq!((back.obstacles_passed, back.obstacles_hit), if passed { (1, 0) } else { (0, 1) }, "replay agrees");
+        assert_eq!((play.score.obstacles_passed, play.score.obstacles_hit), (back.obstacles_passed, back.obstacles_hit));
+        passed
+    }
+
+    #[test]
+    fn a_dodge_is_measured_from_where_the_head_has_drifted_to() {
+        let (_, _, wall) = run();
+        let out = wall.way_out();
+        assert!(drift_then(Vec3::ZERO, out), "a lean from the start passes");
+        assert!(!drift_then(Vec3::ZERO, Vec3::ZERO), "standing still is hit");
+        // Drifted towards the open side: standing still is no longer a pass.
+        assert!(!drift_then(out, Vec3::ZERO), "drift alone does not dodge");
+        assert!(drift_then(out, out), "the full lean from there passes");
+        // Drifted away from it: the same lean as anyone else still passes.
+        assert!(drift_then(-out, out), "a lean from the far side passes");
+        assert!(!drift_then(-out, out * 0.5), "half a lean does not");
+    }
+
+    #[test]
+    fn walls_are_drawn_where_the_head_rests() {
+        let (_, mut play, wall) = run();
+        let mut cues = Vec::new();
+        let drift = v([0.12, -0.04, 0.0]);
+        let start = wall.frame - 25 * i64::from(RATE);
+        for i in 0..(20 * 90) {
+            let f = start + i * i64::from(RATE) / 90;
+            play.head_input(f, f, Some(a(play.judge.arena.head + drift)), f as f64 / f64::from(RATE), &mut cues);
+        }
+        let off = play.dodge_arena().head - play.judge.arena.head;
+        assert!((off.x - drift.x).abs() < 0.01 && (off.y - drift.y).abs() < 0.01 && off.z == 0.0, "{off:?}");
     }
 }

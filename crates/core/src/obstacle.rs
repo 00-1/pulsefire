@@ -39,7 +39,8 @@ pub struct Obstacle {
     pub frame: i64,
     /// Metres per second.
     pub speed: f32,
-    /// How far the head must move from its place at the start, metres.
+    /// How far the head must move from where it rests, metres (the game
+    /// sends head samples relative to that place).
     pub clear: f32,
 }
 

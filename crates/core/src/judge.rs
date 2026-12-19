@@ -99,7 +99,9 @@ pub const PIP_RADIUS_SCALE_EASY: f32 = 0.9;
 ///   Recorded song frames still judge as in rules 19.
 /// * 21: corroborate brief presentation gaps with advancing callbacks.
 ///   Recorded song frames still judge as in rules 20.
-pub const RULES: u16 = 21;
+/// * 22: measure a dodge from where the head rests between obstacles, not
+///   from its place at the start. Recorded head samples still judge as in 21.
+pub const RULES: u16 = 22;
 pub(crate) const DODGE_SYNC_RULES: u16 = 18;
 /// Newest rules a v1-v4 replay (no rules field) can have been recorded
 /// under: those formats predate rules 3.
