@@ -4,7 +4,7 @@
 //! Layout (little-endian):
 //! ```text
 //! "PFR1"            magic
-//! u16               format version (4 while rules remain unknown, 8 with dodge timing markers, 7 with obstacles or head inputs, 6 for lean or a modifier, otherwise 5; v1 lacks the speed field, v1/v2 the pose track,
+//! u16               format version (9 for checksummed saves, 4 while rules remain unknown, 8 with dodge timing markers, 7 with obstacles or head inputs, 6 for lean or a modifier, otherwise 5; v1 lacks the speed field, v1/v2 the pose track,
 //!                   v3 the head slot in each pose sample, v1-v4 the rules field)
 //! [u8; 32]          chart hash (SHA-256 of canonical chart text)
 //! u32               sample rate (song frames per second)
@@ -27,6 +27,7 @@
 //! pose samples, 53 bytes each (v3: 38, no head; display only, never judged):
 //!   i64 frame, then per slot (L hand, R hand, head): u8 valid,
 //!   i16 x 3 position (mm), i16 x 4 rotation quaternion x, y, z, w (/ 32767)
+//! u32               Adler-32 of all preceding bytes including magic and version (v9+)
 //! ```
 //! The pose track (both hands and the head about every 20 ms) lets a
 //! watched replay draw ghost blasters, laser sights and the player's gaze; it is quantised when recorded, so a
@@ -51,7 +52,7 @@ use crate::obstacle::Level;
 use crate::score::ScoreState;
 
 pub const MAGIC: &[u8; 4] = b"PFR1";
-pub const VERSION: u16 = 8;
+pub const VERSION: u16 = 9;
 pub const FLAG_NO_FAIL: u32 = 1;
 pub const FLAG_SEATED: u32 = 2;
 pub const FLAG_ASSIST: u32 = 4;
@@ -243,6 +244,7 @@ pub struct Replay {
 pub enum ReplayError {
     TooLarge,
     BadMagic,
+    ChecksumMismatch,
     UnsupportedVersion(u16),
     Truncated,
     BadRecord(usize),
@@ -304,6 +306,21 @@ impl<'a> Reader<'a> {
     }
 }
 
+// RFC 1950. Reduce every 5552 bytes so both sums fit u32 even
+// for all-255 input, without a remainder operation on every byte.
+fn adler32(bytes: &[u8]) -> u32 {
+    let (mut a, mut b) = (1u32, 0u32);
+    for block in bytes.chunks(5552) {
+        for &byte in block {
+            a += u32::from(byte);
+            b += a;
+        }
+        a %= 65521;
+        b %= 65521;
+    }
+    (b << 16) | a
+}
+
 fn put_vec3(out: &mut Vec<u8>, v: Vec3) {
     out.extend_from_slice([v.x, v.y, v.z].map(f32::to_le_bytes).as_flattened());
 }
@@ -362,15 +379,10 @@ impl Replay {
         self.header.arena()
     }
 
+    /// Compatibility export using the oldest suitable layout (no checksum).
+    /// Use [`Self::encode`] for new saves.
     pub fn to_bytes(&self) -> Vec<u8> {
-        Replay::encode(&self.header, &self.inputs, &self.poses)
-    }
-
-    /// `.pfr` bytes from borrowed tracks: hosts encode on a save worker from
-    /// tracks shared with the frame thread, without copying them first.
-    pub fn encode(h: &ReplayHeader, inputs: &[Input], poses: &[PoseSample]) -> Vec<u8> {
-        let mut out = Vec::with_capacity(HEADER_BYTES + inputs.len() * RECORD_BYTES + 4 + poses.len() * POSE_BYTES);
-        out.extend_from_slice(MAGIC);
+        let (h, inputs) = (&self.header, &self.inputs);
         // Pre-lean v5 readers silently ignore the direction (and modifiers)
         // and misjudge the run; v6 readers refuse flags they do not know.
         // Keep unresolved legacy files readable without guessing their
@@ -378,7 +390,7 @@ impl Replay {
         let version = if h.rules == 0 {
             4
         } else if inputs.iter().any(|e| matches!(e.kind, InputKind::DodgeWait | InputKind::DodgeReady)) {
-            VERSION
+            8
         } else if h.flags & OBSTACLE_MASK != 0 || inputs.iter().any(|e| e.kind == InputKind::Head) {
             7
         } else if h.flags & (LEAN_MASK | MOD_MASK) != 0 {
@@ -386,6 +398,20 @@ impl Replay {
         } else {
             5
         };
+        Self::write_tracks(h, inputs, &self.poses, version)
+    }
+
+    /// Encode shared tracks on the save worker. The digest detects file
+    /// damage even when the score survives. It does not authenticate a run.
+    pub fn encode(h: &ReplayHeader, inputs: &[Input], poses: &[PoseSample]) -> Vec<u8> {
+        // Never invent a rules field for an unresolved legacy run.
+        Self::write_tracks(h, inputs, poses, if h.rules == 0 { 4 } else { VERSION })
+    }
+
+    fn write_tracks(h: &ReplayHeader, inputs: &[Input], poses: &[PoseSample], version: u16) -> Vec<u8> {
+        let trailer = if version >= 9 { 4 } else { 0 };
+        let mut out = Vec::with_capacity(HEADER_BYTES + inputs.len() * RECORD_BYTES + 4 + poses.len() * POSE_BYTES + trailer);
+        out.extend_from_slice(MAGIC);
         out.extend_from_slice(&version.to_le_bytes());
         out.extend_from_slice(&h.chart_hash);
         out.extend_from_slice(&h.rate.to_le_bytes());
@@ -413,6 +439,9 @@ impl Replay {
                 out.extend_from_slice([x, y, z, i, j, k, w].map(i16::to_le_bytes).as_flattened());
             }
         }
+        if version >= 9 {
+            out.extend_from_slice(&adler32(&out).to_le_bytes());
+        }
         out
     }
 
@@ -427,6 +456,14 @@ impl Replay {
         let v = r.u16()?;
         if !(1..=VERSION).contains(&v) {
             return Err(ReplayError::UnsupportedVersion(v));
+        }
+        if v >= 9 {
+            // Check before trusting counts or allocating either decoded track.
+            let (payload, digest) = bytes.split_last_chunk::<4>().ok_or(ReplayError::Truncated)?;
+            if adler32(payload).to_le_bytes() != *digest {
+                return Err(ReplayError::ChecksumMismatch);
+            }
+            r.b = payload.get(6..).ok_or(ReplayError::Truncated)?;
         }
         let header = ReplayHeader {
             chart_hash: r.arr()?,
@@ -670,6 +707,28 @@ mod tests {
     }
 
     #[test]
+    fn saved_tracks_detect_damage_even_outside_scoring_inputs() {
+        assert_eq!(adler32(b"Wikipedia"), 0x11e60398);
+        assert_eq!(adler32(&[255; 11105]), 0x37a33825);
+        let mut r = Replay::new(&chart(), 48_000, &Arena::default(), false);
+        r.record_pause(42);
+        r.record_pose(42, [None; 2], Some(hand(0.0, 0.5)), 1);
+        let mut b = Replay::encode(&r.header, &r.inputs, &r.poses);
+        assert_eq!(b.len(), r.to_bytes().len() + 4);
+        assert_eq!(Replay::from_bytes(&b).unwrap(), r);
+        for end in 0..b.len() {
+            assert!(Replay::from_bytes(&b[..end]).is_err());
+        }
+        for i in 0..b.len() {
+            b[i] ^= 1;
+            assert!(Replay::from_bytes(&b).is_err(), "byte {i}");
+            b[i] ^= 1;
+        }
+        r.header.rules = 0;
+        assert_eq!(Replay::encode(&r.header, &r.inputs, &r.poses), r.to_bytes());
+    }
+
+    #[test]
     fn check_the_whole_layout_before_decoding_records() {
         let mut r = Replay::new(&chart(), 48_000, &Arena::default(), false);
         r.record_pause(42);
@@ -838,7 +897,10 @@ mod tests {
         assert_eq!(Replay::from_bytes(&old.to_bytes()).unwrap(), old);
         let mut v9 = b.clone();
         v9[4..6].copy_from_slice(&9u16.to_le_bytes());
-        assert_eq!(Replay::from_bytes(&v9).unwrap_err(), ReplayError::UnsupportedVersion(9));
+        assert_eq!(Replay::from_bytes(&v9).unwrap_err(), ReplayError::ChecksumMismatch);
+        let mut future = b;
+        future[4..6].copy_from_slice(&(VERSION + 1).to_le_bytes());
+        assert_eq!(Replay::from_bytes(&future).unwrap_err(), ReplayError::UnsupportedVersion(VERSION + 1));
     }
 
     #[test]
