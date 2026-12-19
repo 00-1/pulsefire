@@ -282,11 +282,13 @@ impl SongBank {
     /// Every song at once, from one copy that all the apps of a test process
     /// share: preparing them takes seconds and always comes out the same.
     /// What the worker has in hand is dropped when it arrives.
+    /// Requests at a practice tempo stay queued. The shared copies are never
+    /// freed, so no test can watch a full-speed song being dropped.
     #[cfg(any(test, feature = "desktop"))]
     pub fn fill(&mut self, rate: u32) {
         use std::sync::OnceLock;
         static SHARED: Mutex<Vec<(u32, Arc<[OnceLock<Arc<Prepared>>]>)>> = Mutex::new(Vec::new());
-        self.queue.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        self.queue.lock().unwrap_or_else(|e| e.into_inner()).retain(|&(_, pct)| pct != 100);
         let shared = {
             let mut all = SHARED.lock().unwrap_or_else(|e| e.into_inner());
             let at = all.iter().position(|s| s.0 == rate).unwrap_or_else(|| {
@@ -415,9 +417,11 @@ mod tests {
     fn shared_songs_are_the_ones_the_worker_prepares() {
         let mut worker = SongBank::spawn(48_000, 0, false);
         let [mut a, mut b] = [0, 5].map(|first| SongBank::manual(first, false).0);
+        b.request(3, 90);
         a.fill(48_000);
         b.fill(48_000);
         assert!(a.queued().is_empty());
+        assert_eq!(b.queued(), [3], "a practice tempo is still to be built");
         for i in 0..=PRACTICE {
             let (w, s) = (worker.wait(i), a.get(i).unwrap());
             assert!(Arc::ptr_eq(&s, &b.get(i).unwrap()));
