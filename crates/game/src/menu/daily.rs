@@ -167,15 +167,10 @@ impl FrontEnd {
     /// Open song select on the day's song with its modifier chosen.
     pub(super) fn open_daily(&mut self, cmds: &mut Vec<Command>) {
         let Some((song, modifier)) = self.active_daily().and_then(|d| Some((self.songs.iter().position(|s| s.id == d.song)?, self.challenge(d)))) else { return };
-        self.song = song;
         self.modifier = modifier;
         self.no_fail = false;
         self.speed_pct = 100;
-        self.section = 0;
-        self.difficulty = daily_level(&self.profile, &self.songs[song], modifier);
-        // Its own choice, not a fallback from a locked Expert.
-        self.resume_expert = false;
-        self.go(Screen::SongSelect, cmds);
+        self.open_chart(song, daily_level(&self.profile, &self.songs[song], modifier), cmds);
     }
 
     /// The streak after a run that completed the day, else None.

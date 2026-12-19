@@ -87,6 +87,7 @@ impl FrontEnd {
 
     pub(super) fn open_chart(&mut self, song: usize, d: Difficulty, cmds: &mut Vec<Command>) {
         self.song = song;
+        self.resume_expert = false;
         self.difficulty = d;
         self.section = 0;
         self.go(Screen::SongSelect, cmds);

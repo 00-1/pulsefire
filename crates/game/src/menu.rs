@@ -2345,6 +2345,7 @@ mod tests {
     use crate::aim;
 
     mod calm;
+    mod difficulty;
     mod grade;
     mod practice_reset;
     mod replay;
