@@ -2,7 +2,7 @@
 //!
 //! * 4x MSAA colour + reverse-Z depth in lazily allocated transient images
 //!   (stay in tile memory on Adreno), resolved into the XR swapchain image.
-//! * Four pipelines: opaque meshes, the ride (`terrain`, visible ranges of
+//! * Five pipelines: opaque meshes (and flat tiles, seen from both sides), the ride (`terrain`, visible ranges of
 //!   a static mesh), then the sky dome where nothing covers
 //!   it, then additive depth-tested glow (no depth write, no full-screen
 //!   post-processing). Every mesh is drawn instanced from a host-visible,
@@ -126,9 +126,9 @@ pub struct Renderer {
     /// Render pass carries a fragment density map attachment.
     pub fdm: bool,
     layout: vk::PipelineLayout,
-    pipelines: [vk::Pipeline; 4],
+    pipelines: [vk::Pipeline; PASSES.len()],
     #[cfg(feature = "desktop")]
-    dither_reference: [vk::Pipeline; 4],
+    dither_reference: [vk::Pipeline; PASSES.len()],
     #[cfg(feature = "desktop")]
     reference_active: bool,
     vertices: Buffer,
@@ -227,9 +227,9 @@ impl Renderer {
             render_pass: vk::RenderPass::null(),
             fdm,
             layout: vk::PipelineLayout::null(),
-            pipelines: [vk::Pipeline::null(); 4],
+            pipelines: [vk::Pipeline::null(); PASSES.len()],
             #[cfg(feature = "desktop")]
-            dither_reference: [vk::Pipeline::null(); 4],
+            dither_reference: [vk::Pipeline::null(); PASSES.len()],
             #[cfg(feature = "desktop")]
             reference_active: false,
             vertices: Buffer::NULL,
@@ -257,7 +257,7 @@ impl Renderer {
                 None,
             )
             .map_err(ve("pipeline layout"))?;
-        for pass in [Pass::Opaque, Pass::Sky, Pass::Glow, Pass::Ground] {
+        for pass in PASSES {
             r.pipelines[pass as usize] = make_pipeline(device, r.render_pass, r.layout, pass, false)?;
         }
 
@@ -283,13 +283,12 @@ impl Renderer {
     /// Build the reference pipelines only on the first screenshot comparison.
     #[cfg(feature = "desktop")]
     pub fn swap_dither_reference(&mut self) -> Res<()> {
-        let passes = [Pass::Opaque, Pass::Sky, Pass::Glow, Pass::Ground];
-        for (other, pass) in self.dither_reference.iter_mut().zip(passes) {
+        for (other, pass) in self.dither_reference.iter_mut().zip(PASSES) {
             if *other == vk::Pipeline::null() {
                 *other = unsafe { make_pipeline(&self.device, self.render_pass, self.layout, pass, true)? };
             }
         }
-        for (other, pass) in self.dither_reference.iter_mut().zip(passes) {
+        for (other, pass) in self.dither_reference.iter_mut().zip(PASSES) {
             std::mem::swap(other, &mut self.pipelines[pass as usize]);
         }
         self.reference_active = !self.reference_active;
@@ -511,7 +510,7 @@ impl Renderer {
         // Everything solid, the land, the sky, then what adds light: one bind each.
         let mut bound = None;
         let in_pass = |p: Pass| (0..MESH_COUNT).filter(move |&m| pass_of(m) == p);
-        for m in in_pass(Pass::Opaque).chain(in_pass(Pass::Sky)).chain(in_pass(Pass::Glow)) {
+        for m in in_pass(Pass::Opaque).chain(in_pass(Pass::Card)).chain(in_pass(Pass::Sky)).chain(in_pass(Pass::Glow)) {
             let (first_inst, count) = offsets[m];
             // Behind everything opaque, before the sky that fills the rest.
             if m == MeshId::Sky as usize && !self.ride_draws.is_empty() {
@@ -525,7 +524,7 @@ impl Renderer {
                 continue;
             }
             let pass = pass_of(m);
-            if pass != Pass::Opaque && !self.soft {
+            if !pass.solid() && !self.soft {
                 continue;
             }
             if bound != Some(pass) {
@@ -710,11 +709,31 @@ unsafe fn make_render_pass(d: &ash::Device, color: vk::Format, depth: vk::Format
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Pass {
+    /// Closed meshes: faces turned away are skipped.
     Opaque = 0,
     Sky = 1,
     Glow = 2,
     /// The ride (`terrain`): its own shaders, depth as for the meshes.
     Ground = 3,
+    /// As [`Pass::Opaque`], but seen from both sides: a flat tile that
+    /// tumbles has no other face to show.
+    Card = 4,
+}
+
+const PASSES: [Pass; 5] = [Pass::Opaque, Pass::Card, Pass::Sky, Pass::Glow, Pass::Ground];
+
+impl Pass {
+    fn solid(self) -> bool {
+        matches!(self, Pass::Opaque | Pass::Card)
+    }
+    /// The meshes wind counter-clockwise seen from outside (tests in `mesh`
+    /// and `terrain`), and `math::projection` keeps that on the screen.
+    fn cull(self) -> vk::CullModeFlags {
+        match self {
+            Pass::Opaque | Pass::Ground => vk::CullModeFlags::BACK,
+            Pass::Card | Pass::Sky | Pass::Glow => vk::CullModeFlags::NONE,
+        }
+    }
 }
 
 fn pass_of(mesh: usize) -> Pass {
@@ -722,6 +741,8 @@ fn pass_of(mesh: usize) -> Pass {
         Pass::Sky
     } else if crate::mesh::is_glow(mesh) {
         Pass::Glow
+    } else if mesh == MeshId::Tile as usize {
+        Pass::Card
     } else {
         Pass::Opaque
     }
@@ -736,14 +757,14 @@ macro_rules! shader {
 unsafe fn make_pipeline(d: &ash::Device, render_pass: vk::RenderPass, layout: vk::PipelineLayout, pass: Pass, reference: bool) -> Res<vk::Pipeline> {
     let (vert, frag) = match (pass, reference) {
         #[cfg(feature = "desktop")]
-        (Pass::Opaque, true) => (shader!("before-scene.vert"), shader!("before-scene.frag")),
+        (Pass::Opaque | Pass::Card, true) => (shader!("before-scene.vert"), shader!("before-scene.frag")),
         #[cfg(feature = "desktop")]
         (Pass::Glow, true) => (shader!("glow.vert"), shader!("before-glow.frag")),
         #[cfg(feature = "desktop")]
         (Pass::Sky, true) => (shader!("sky.vert"), shader!("before-sky.frag")),
         #[cfg(feature = "desktop")]
         (Pass::Ground, true) => (shader!("before-terrain.vert"), shader!("before-terrain.frag")),
-        (Pass::Opaque, _) => (shader!("scene.vert"), shader!("scene.frag")),
+        (Pass::Opaque | Pass::Card, _) => (shader!("scene.vert"), shader!("scene.frag")),
         (Pass::Sky, _) => (shader!("sky.vert"), shader!("sky.frag")),
         (Pass::Glow, _) => (shader!("glow.vert"), shader!("glow.frag")),
         (Pass::Ground, _) => (shader!("terrain.vert"), shader!("terrain.frag")),
@@ -791,12 +812,14 @@ unsafe fn make_pipeline(d: &ash::Device, render_pass: vk::RenderPass, layout: vk
     let vp = vk::PipelineViewportStateCreateInfo::default().viewport_count(1).scissor_count(1);
     let rs = vk::PipelineRasterizationStateCreateInfo::default()
         .polygon_mode(vk::PolygonMode::FILL)
-        .cull_mode(vk::CullModeFlags::NONE)
+        // The reference pictures keep drawing both sides.
+        .cull_mode(if reference { vk::CullModeFlags::NONE } else { pass.cull() })
+        .front_face(vk::FrontFace::COUNTER_CLOCKWISE)
         .line_width(1.0);
     let ms = vk::PipelineMultisampleStateCreateInfo::default().rasterization_samples(SAMPLES);
     let ds = vk::PipelineDepthStencilStateCreateInfo::default()
         .depth_test_enable(true)
-        .depth_write_enable(matches!(pass, Pass::Opaque | Pass::Ground))
+        .depth_write_enable(pass.solid() || pass == Pass::Ground)
         .depth_compare_op(vk::CompareOp::GREATER_OR_EQUAL);
     let blend = [vk::PipelineColorBlendAttachmentState {
         blend_enable: if pass == Pass::Glow { vk::TRUE } else { vk::FALSE },
@@ -861,7 +884,7 @@ mod tests {
     #[test]
     fn the_warm_up_draws_with_every_pipeline() {
         let scene = warm_scene();
-        for pass in [Pass::Opaque, Pass::Sky, Pass::Glow] {
+        for pass in PASSES.into_iter().filter(|&p| p != Pass::Ground) {
             assert!((0..MESH_COUNT).any(|m| pass_of(m) == pass && !scene.lists[m].is_empty()), "{pass:?}");
         }
         assert!(scene.lists.iter().all(|l| l.len() == 1) && scene.ground.len() == 1);

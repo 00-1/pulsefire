@@ -123,6 +123,14 @@ mod tests {
         assert!(close(c[2] / c[3], 1.0));
         let c = transform(&p, [0.0, 0.0, -1000.0]);
         assert!(c[2] / c[3] < 1e-4 && c[2] / c[3] > 0.0);
+        // Counter-clockwise to the eye is Vulkan's counter-clockwise: positive
+        // by its area formula, so what faces the player is not culled.
+        let q = [[0.0, 0.0, -2.0], [1.0, 0.0, -2.0], [0.0, 1.0, -2.0]].map(|v| {
+            let c = transform(&p, v);
+            [c[0] / c[3], c[1] / c[3]]
+        });
+        let sum: f32 = (0..3).map(|i| q[i][0] * q[(i + 1) % 3][1] - q[(i + 1) % 3][0] * q[i][1]).sum();
+        assert!(-0.5 * sum > 0.0);
         // Asymmetric: centre ray of a skewed frustum lands off-centre.
         let p = projection(deg(-50.0), deg(40.0), deg(45.0), deg(-45.0));
         let c = transform(&p, [0.0, 0.0, -1.0]);

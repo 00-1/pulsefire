@@ -19,7 +19,7 @@ fn main() {
         let src = PathBuf::from(dir).join(name);
         let dst = out.join(format!("{name}.spv"));
         let status = match &compiler {
-            Some(Tool::Glslc(p)) => Command::new(p).args(["-O", "--target-env=vulkan1.1"]).arg(&src).arg("-o").arg(&dst).status(),
+            Some(Tool::Glslc(p)) => Command::new(p).args(["-O", "-Werror", "--target-env=vulkan1.1"]).arg(&src).arg("-o").arg(&dst).status(),
             Some(Tool::Glslang(p)) => Command::new(p).args(["-V", "--target-env", "vulkan1.1"]).arg(&src).arg("-o").arg(&dst).status(),
             None => panic!("no GLSL compiler: set ANDROID_NDK_HOME (NDK ships shader-tools/*/glslc) or install glslc"),
         };

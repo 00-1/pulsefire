@@ -255,6 +255,10 @@ struct Faces {
 
 impl Faces {
     fn quad(&mut self, p: Quad, n: [f32; 3], m: Mat) {
+        // Counter-clockwise seen from the side of `n`: the other is culled.
+        let [a, b] = [1, 2].map(|i: usize| [0, 1, 2].map(|k| p[i][k] - p[0][k]));
+        let out = crate::math::cross(a, b).iter().zip(n).map(|(x, y)| x * y).sum::<f32>() >= 0.0;
+        let p = if out { p } else { [p[0], p[3], p[2], p[1]] };
         // The shader reads the cover from the normal's length, and from what
         // is left over how much shade a corner lies in: the foot of a wall,
         // and everything seen from below.

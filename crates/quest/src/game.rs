@@ -111,6 +111,8 @@ impl Scene {
         self.ground.clear();
     }
     pub fn push(&mut self, mesh: MeshId, pos: [f32; 3], scale: [f32; 3], rot: Quat, color: [f32; 4]) {
+        // A mirrored mesh would show its inside (`render::Pass::cull`).
+        debug_assert!(!(scale[0] * scale[1] * scale[2] < 0.0), "{mesh:?} turned inside out: {scale:?}");
         self.lists[mesh as usize].push(Instance {
             pos: [pos[0], pos[1], pos[2], 0.0],
             scale: [scale[0], scale[1], scale[2], 0.0],

@@ -542,6 +542,7 @@ pub(crate) fn draw_timed(scene: &mut Scene, s: Species, st: &Stance, to_hit: Opt
     });
     let rot = math::quat_mul(st.face, math::quat_axis_angle([0.0, 0.0, 1.0], lean));
     let push = |scene: &mut Scene, mesh: usize, p: [f32; 3], scale: [f32; 3], rot: Quat| {
+        debug_assert!(scale[0] * scale[1] * scale[2] >= 0.0, "{s:?} turned inside out: {scale:?}");
         scene.lists[BASE_MESHES + mesh].push(Instance {
             pos: [p[0], p[1], p[2], pack(st.trim)],
             scale: [scale[0], scale[1], scale[2], 0.0],
