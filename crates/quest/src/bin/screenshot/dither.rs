@@ -1,4 +1,4 @@
-//! Exercise the actual scene and glow fragment shaders on the stereo rig.
+//! Exercise the actual scene, glow, land and sky shaders on the stereo rig.
 use super::{eyes, math, Camera, Path, Scene, EYE, HEAD};
 use pulsefire::{math::QUAT_ID, mesh::MeshId};
 use std::time::Instant;
@@ -30,7 +30,7 @@ pub(super) fn compare(cam: &mut Camera<'_>, scene: &Scene, out: &Path, name: &st
         times.sort_unstable_by(f64::total_cmp);
         (times[PAIRS / 2 - 1] + times[PAIRS / 2]) * 0.5
     });
-    println!("{name} scene/glow dither: {PAIRS} pairs, median stereo draw off {before:.2} ms, on {after:.2} ms, invocations {on:?}");
+    println!("{name} dithered shaders: {PAIRS} pairs, median stereo draw off {before:.2} ms, on {after:.2} ms, invocations {on:?}");
 }
 
 const BAYER: [[usize; 4]; 4] = [

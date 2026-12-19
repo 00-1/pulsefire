@@ -30,10 +30,10 @@ fn main() {
         compile("shaders", name);
     }
     if desktop {
-        // Pre-Bayer shaders (96108d8), including the old per-fragment
+        // Pre-Bayer shaders (96108d8; land and sky da9a7bf), including the old per-fragment
         // lighting, so the screenshot A/B measures the whole change.
         println!("cargo:rerun-if-changed=tests/shaders");
-        for name in ["before-scene.vert", "before-scene.frag", "before-glow.frag"] {
+        for name in ["before-scene.vert", "before-scene.frag", "before-glow.frag", "before-sky.frag", "before-terrain.vert", "before-terrain.frag"] {
             compile("tests/shaders", name);
         }
     }

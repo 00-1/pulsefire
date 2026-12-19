@@ -113,7 +113,7 @@ pub struct Renderer {
     layout: vk::PipelineLayout,
     pipelines: [vk::Pipeline; 4],
     #[cfg(feature = "desktop")]
-    dither_reference: [vk::Pipeline; 2],
+    dither_reference: [vk::Pipeline; 4],
     vertices: Buffer,
     /// One per corner: a range of corners is the same range of indices.
     indices: Buffer,
@@ -193,7 +193,7 @@ impl Renderer {
             layout: vk::PipelineLayout::null(),
             pipelines: [vk::Pipeline::null(); 4],
             #[cfg(feature = "desktop")]
-            dither_reference: [vk::Pipeline::null(); 2],
+            dither_reference: [vk::Pipeline::null(); 4],
             vertices: Buffer::NULL,
             indices: Buffer::NULL,
             ranges: meshes.ranges,
@@ -236,7 +236,7 @@ impl Renderer {
     /// Build the reference pipelines only on the first screenshot comparison.
     #[cfg(feature = "desktop")]
     pub fn swap_dither_reference(&mut self) -> Res<()> {
-        let passes = [Pass::Opaque, Pass::Glow];
+        let passes = [Pass::Opaque, Pass::Sky, Pass::Glow, Pass::Ground];
         for (other, pass) in self.dither_reference.iter_mut().zip(passes) {
             if *other == vk::Pipeline::null() {
                 *other = unsafe { make_pipeline(&self.device, self.render_pass, self.layout, pass, true)? };
@@ -665,6 +665,10 @@ unsafe fn make_pipeline(d: &ash::Device, render_pass: vk::RenderPass, layout: vk
         (Pass::Opaque, true) => (shader!("before-scene.vert"), shader!("before-scene.frag")),
         #[cfg(feature = "desktop")]
         (Pass::Glow, true) => (shader!("glow.vert"), shader!("before-glow.frag")),
+        #[cfg(feature = "desktop")]
+        (Pass::Sky, true) => (shader!("sky.vert"), shader!("before-sky.frag")),
+        #[cfg(feature = "desktop")]
+        (Pass::Ground, true) => (shader!("before-terrain.vert"), shader!("before-terrain.frag")),
         (Pass::Opaque, _) => (shader!("scene.vert"), shader!("scene.frag")),
         (Pass::Sky, _) => (shader!("sky.vert"), shader!("sky.frag")),
         (Pass::Glow, _) => (shader!("glow.vert"), shader!("glow.frag")),
