@@ -706,14 +706,26 @@ impl Play {
     /// moment. `t` is display-clock seconds (for effects). Emits the shot
     /// click immediately; the judgement follows in `update`.
     pub fn shoot(&mut self, frame: i64, hand: Hand, pose: HandPose, t: f64, cues: &mut Vec<Cue>) {
+        self.trigger_feedback(hand as usize, frame, t, cues);
+        self.queue_shot(frame, hand, pose, t);
+    }
+
+    /// The player pulled the trigger. None of these effects need an
+    /// audio anchor. The seed varies the click's timbre only.
+    pub(crate) fn trigger_feedback(&mut self, hand: usize, seed: i64, t: f64, cues: &mut Vec<Cue>) {
+        cues.push(Cue::Sfx(shot_click(hand, seed)));
+        cues.push(Cue::Haptic { hand, amplitude: 0.30, ms: 10 });
+        self.last_shot[hand] = t;
+    }
+
+    /// Once the edge has a song frame, trace and judge it without repeating
+    /// the click, haptic or muzzle flash.
+    pub(crate) fn queue_shot(&mut self, frame: i64, hand: Hand, pose: HandPose, t: f64) {
         let dir = pose.forward();
         let ray = Ray { origin: v(pose.pos), dir: v(dir) };
         self.pending.push(Input { frame, hand, kind: InputKind::Press, ray });
         self.was_held[hand as usize] = true;
         self.last_press[hand as usize] = frame;
-        cues.push(Cue::Sfx(shot_click(hand as usize, frame)));
-        cues.push(Cue::Haptic { hand: hand as usize, amplitude: 0.30, ms: 10 });
-        self.last_shot[hand as usize] = t;
         self.mark_shot(frame, hand);
         self.plot_aim(frame, hand, ray);
 

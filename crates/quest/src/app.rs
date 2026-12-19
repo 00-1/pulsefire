@@ -1137,6 +1137,15 @@ impl App {
             r.play.clear_outcomes();
             let armed = if live { *r.gap.armed_ns.get_or_insert(input.now_ns) } else { i64::MAX };
             let shots = input.shots.iter().copied().filter(|s| s.mono_ns > armed);
+            // XrHost suppresses a poll-thread click only on the frame that
+            // consumed the press. Deliver trigger feedback now, even if the
+            // clock is missing. Only the trace and judgement need to wait.
+            if live && r.watch.is_none() {
+                for s in shots.clone() {
+                    let seed = clock.map_or(s.mono_ns, |a| a.song_frame(s.mono_ns) - input_off);
+                    r.play.trigger_feedback(s.hand, seed, input.t, &mut self.cues);
+                }
+            }
             if live && r.watch.is_none() && r.end_t.is_none() {
                 // In a 1 HAND run the other controller is put down and may sleep.
                 let one = r.play.modifier() == Modifier::OneHand;
@@ -1185,7 +1194,7 @@ impl App {
                                 if raw < l.loop_start {
                                     let f = raw + span - input_off;
                                     let hand = if s.hand == 0 { Hand::Left } else { Hand::Right };
-                                    r.play.shoot(f, hand, s.pose, input.t, &mut self.cues);
+                                    r.play.queue_shot(f, hand, s.pose, input.t);
                                     last = last.max(Some(f));
                                 }
                             }
@@ -1249,7 +1258,7 @@ impl App {
                         }
                         for s in edges.iter().filter(|s| s.mono_ns > armed && in_pass(&s.mono_ns)) {
                             let hand = if s.hand == 0 { Hand::Left } else { Hand::Right };
-                            r.play.shoot(corrected(s.mono_ns), hand, s.pose, input.t, &mut self.cues);
+                            r.play.queue_shot(corrected(s.mono_ns), hand, s.pose, input.t);
                         }
                         let frame = corrected(ns);
                         let aim_frame = drawn_frame(anc.song_frame(display_ns), visual_off);
@@ -3839,6 +3848,33 @@ mod tests {
             let ahead_ms = (drawn - now) as f64 * 1e3 / f64::from(RATE);
             assert!((ahead_ms - f64::from(offset)).abs() < 35.0, "offset {offset}: drawn {ahead_ms:.0} ms ahead");
         }
+    }
+
+    #[test]
+    fn a_clock_gap_delays_the_grade_but_never_repeats_the_click() {
+        let mut rig = Rig::new();
+        rig.start_tutorial();
+        let clicks = |r: &Rig| r.host.cues.iter().filter(|c| matches!(c, Cue::Sfx(s) if s.sfx == Sfx::Shot)).count();
+        for _ in 0..90 * 12 {
+            let (shots, aim) = rig.shots_for_due_notes();
+            if shots.is_empty() {
+                rig.step(&shots, aim, false);
+                continue;
+            }
+            assert_eq!(shots.len(), 1);
+            rig.host.cues.clear();
+            rig.no_clock = true;
+            rig.step(&shots, aim, false);
+            assert_eq!(clicks(&rig), 1, "the poller's early click can only be matched on this frame");
+            assert!(rig.host.cues.iter().any(|c| matches!(c, Cue::Haptic { hand, ms: 10, .. } if *hand == shots[0].hand)));
+            assert!(rig.app.run.as_ref().unwrap().play.outcomes().is_empty());
+            rig.no_clock = false;
+            rig.step(&[], aim, false);
+            assert_eq!(clicks(&rig), 1);
+            assert_eq!(rig.app.run.as_ref().unwrap().play.score.perfect, 1);
+            return;
+        }
+        panic!("no tutorial shot");
     }
 
     #[test]
