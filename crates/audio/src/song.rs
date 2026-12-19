@@ -1876,6 +1876,7 @@ impl Song {
             new
         });
         self.break_up(diff, &mut notes);
+        self.fill_in(diff, &mut notes);
 
         // 6. Mines on rests, in the way of the hands but clear of every shot.
         let mines = self.mines(diff, rules.mine_chance, &shots, &notes, &|t| moment.iter().any(|m| m.tick == t));
