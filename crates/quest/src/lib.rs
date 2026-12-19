@@ -58,6 +58,8 @@ pub mod tracer_tone;
 pub mod transport;
 pub mod trigger;
 mod xr_clock;
+#[cfg(any(target_os = "android", feature = "xr-desktop", test))]
+mod pipeline_cache;
 
 #[cfg(any(target_os = "android", feature = "xr-desktop"))]
 mod audio_out;

@@ -103,6 +103,51 @@ impl Drop for VkDevice {
     }
 }
 
+/// The driver's compiled shaders from the last launch (`pipeline_cache`).
+struct ShaderCache<'a> {
+    device: &'a ash::Device,
+    cache: vk::PipelineCache,
+    path: Option<std::path::PathBuf>,
+}
+
+impl<'a> ShaderCache<'a> {
+    /// Without a data folder, or if the driver refuses, the cache is null and
+    /// everything is compiled.
+    unsafe fn load(device: &'a ash::Device, path: Option<std::path::PathBuf>) -> Self {
+        let kept = path.as_deref().map(crate::pipeline_cache::take).unwrap_or_default();
+        let make = |data: &[u8]| device.create_pipeline_cache(&vk::PipelineCacheCreateInfo::default().initial_data(data), None);
+        let cache = make(&kept).or_else(|_| make(&[])).unwrap_or_else(|e| {
+            log::warn!("pipeline cache: {e}");
+            vk::PipelineCache::null()
+        });
+        log::info!("pipeline cache: {} bytes from the last launch", kept.len());
+        ShaderCache { device, cache, path }
+    }
+
+    /// Writes it for the next launch, off this thread.
+    unsafe fn keep(&mut self) {
+        let Some(path) = self.path.take().filter(|_| self.cache != vk::PipelineCache::null()) else { return };
+        let data = match self.device.get_pipeline_cache_data(self.cache) {
+            Ok(data) => data,
+            Err(e) => return log::warn!("pipeline cache data: {e}"),
+        };
+        let write = move || match crate::pipeline_cache::keep(&path, &data) {
+            Ok(()) => log::info!("pipeline cache: {} bytes kept", data.len()),
+            Err(e) => log::warn!("pipeline cache not kept: {e}"),
+        };
+        if let Err(e) = std::thread::Builder::new().name("pipeline-cache".into()).spawn(write) {
+            log::warn!("pipeline cache not kept: {e}");
+        }
+    }
+}
+
+impl Drop for ShaderCache<'_> {
+    fn drop(&mut self) {
+        // Pipelines outlive the cache they were made through.
+        unsafe { self.device.destroy_pipeline_cache(self.cache, None) }
+    }
+}
+
 /// Command pool, per-slot fences and the timestamp query pool. Waits for the
 /// device to idle, then destroys them when dropped.
 struct FrameSync<'a> {
@@ -547,7 +592,8 @@ unsafe fn run_vulkan(
     // only on a fresh tracked head from this session (`RecentreGate`).
     let mut recentre = RecentreGate::default();
 
-    let mut renderer = Renderer::new(&vk_instance, &device, pdev, format, PIPELINE_DEPTH, fdm)?;
+    let mut shaders = ShaderCache::load(&device, app.internal_data_path().map(|d| d.join("pipelines.bin")));
+    let mut renderer = Renderer::with_cache(&vk_instance, &device, pdev, format, PIPELINE_DEPTH, fdm, shaders.cache)?;
 
     let mut sync = FrameSync { device: &device, pool: vk::CommandPool::null(), fences: Vec::with_capacity(PIPELINE_DEPTH), query_pool: None };
     sync.pool = device
@@ -898,7 +944,7 @@ unsafe fn run_vulkan(
                 Err(Failure::Fatal(e)) if renderer.fdm => {
                     // Nothing has been submitted yet, so the renderer can be swapped.
                     log::warn!("foveated swapchain failed ({e}); rendering without foveation");
-                    let plain = Renderer::new(&vk_instance, &device, pdev, format, PIPELINE_DEPTH, false)?;
+                    let plain = Renderer::with_cache(&vk_instance, &device, pdev, format, PIPELINE_DEPTH, false, shaders.cache)?;
                     drop(std::mem::replace(&mut renderer, plain));
                     make_swapchain(instance, system, &session, &renderer, format)?
                 }
@@ -913,6 +959,8 @@ unsafe fn run_vulkan(
                 warm_up(&device, queue, cmds[frame], fences[frame], &mut renderer, frame, sc)?;
             }
             log::info!("warm-up draw in {:.1} ms", t0.elapsed().as_secs_f64() * 1e3);
+            // A driver may finish its shaders only in that first draw.
+            shaders.keep();
         }
         // In a song, where a lost session costs the most.
         #[cfg(feature = "fault-injection")]
