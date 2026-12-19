@@ -1,0 +1,85 @@
+name: Terrain dot comparison
+on:
+  push:
+    branches: [astra3-terrain-pairs]
+permissions:
+  contents: read
+jobs:
+  stereo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install lavapipe and glslc
+        run: sudo apt-get update -q && sudo apt-get install -y -q mesa-vulkan-drivers libvulkan1 glslc
+      - name: Replace the desktop reference pipelines with the Bayer shaders immediately before d30c5e8
+        working-directory: crates/quest
+        shell: bash
+        run: |
+          git diff --stat d30c5e8^ HEAD -- shaders/
+          for name in terrain.vert terrain.frag scene.vert scene.frag glow.frag sky.frag; do
+            git show "d30c5e8^:crates/quest/shaders/$name" > "tests/shaders/before-$name"
+          done
+          git show d30c5e8^:crates/quest/shaders/dither.glsl > tests/shaders/dither.glsl
+          # The original scene and glow probes require undithered references.
+          # Run only the new terrain check on both pipelines in this comparison.
+          python3 - <<'PY'
+          from pathlib import Path
+          f = Path("src/bin/screenshot/dither.rs")
+          s = f.read_text().replace("PAIRS: usize = 24", "PAIRS: usize = 96")
+          s = s.replace("    let [before, after] = samples.map", """    println!("{name} paired ms {samples:?}");
+              let [before, after] = samples.map""")
+          s = s[:s.index("    terrain::probe(cam, out);")] + """
+              for (label, enforce) in [("before", false), ("after", true)] {
+                  let dir = out.join(label);
+                  std::fs::create_dir_all(&dir).unwrap();
+                  if !enforce { cam.renderer.swap_dither_reference().unwrap(); }
+                  println!("Water {label}");
+                  terrain::probe(cam, &dir, enforce);
+                  if !enforce { cam.renderer.swap_dither_reference().unwrap(); }
+              }
+          }
+          """
+          f.write_text(s)
+          f = Path("src/bin/screenshot/dither/terrain.rs")
+          s = f.read_text().replace("out: &Path)", "out: &Path, enforce: bool)").replace("check(&name, samples);", "check(&name, samples, enforce);")
+          s = s.replace("[[[u8; 2]; 16]; 2])", "[[[u8; 2]; 16]; 2], enforce: bool)")
+          s = s.replace("    assert!(", "    if !enforce { return; }\n    assert!(", 1)
+          f.write_text(s)
+          PY
+          git diff -- src/bin/screenshot/dither*
+      - name: Same stereo scenes and 96 alternating pairs of warm draws
+        working-directory: crates/quest
+        shell: bash
+        env:
+          REQUIRE_GPU_STATS: '1'
+          PEAKS: '11/12'
+        run: |
+          export TMPDIR="$RUNNER_TEMP"
+          cargo run --release --features desktop --bin screenshot -- ../../screens arena peaks dither 2>&1 | tee "$TMPDIR/draw.log"
+          python3 - "$TMPDIR/draw.log" <<'PY'
+          from pathlib import Path
+          import json, statistics, sys
+          seen = []
+          for line in Path(sys.argv[1]).read_text().splitlines():
+              if " paired ms [" not in line:
+                  continue
+              name, raw = line.split(" paired ms ")
+              before, after = json.loads(raw)
+              assert len(before) == len(after) == 96
+              change = [b-a for a,b in zip(before,after)]
+              pct = [100*(b/a-1) for a,b in zip(before,after)]
+              print(name, "median paired delta ms", statistics.median(change), "median paired %", statistics.median(pct), "AB and BA %", [statistics.median(pct[i::2]) for i in range(2)])
+              seen.append(name)
+          assert len(seen) == 2
+          PY
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: terrain-pairs
+          path: screens/
+          retention-days: 30
