@@ -532,7 +532,7 @@ unsafe fn run(out: &Path) {
     // first six), so that a check of one change is quick.
     let want: Vec<String> = std::env::args().skip(2).collect();
     type Set = fn(&mut Camera, &Path);
-    let sets: [(&str, Set); 14] = [
+    let sets: &[(&str, Set)] = &[
         ("arena", arena_gallery),
         ("enemy", enemy_gallery),
         ("mine", mine_gallery),
@@ -550,7 +550,7 @@ unsafe fn run(out: &Path) {
         ("score", legible::digits),
     ];
     assert!(want.iter().all(|w| w == "arenas" || sets.iter().any(|s| s.0 == w)), "unknown set in {want:?}");
-    for (i, (name, set)) in sets.into_iter().enumerate() {
+    for (i, (name, set)) in sets.iter().enumerate() {
         if want.is_empty() || want.iter().any(|w| w == name || (w == "arenas" && i < 6)) {
             set(&mut cam, out);
         }
@@ -873,9 +873,8 @@ fn peak_keeps_first_maximum_even_after_scene_reuse() {
 /// Skipping the faces turned away must not be seen: no hole where a mesh
 /// winds the wrong way, or where a block lacks the side that hid its inside.
 /// Edge pixels may differ, where both sides of a thin block share a sample.
-/// Rings stay out of it: their two faces lie in one plane, so without culling
-/// the face turned away, lit from behind, is drawn over the other. They have
-/// a face either way, so culling cannot leave a hole in one.
+/// Rings are left out: their two faces lie in one plane, so with nothing
+/// culled the far one, lit from behind, is drawn over the near one.
 fn culling_shows_nothing(cam: &mut Camera, scene: &mut Scene, name: &str) {
     const RING: usize = pulsefire::mesh::MeshId::Ring as usize;
     let rings = std::mem::take(&mut scene.lists[RING]);
@@ -891,8 +890,8 @@ fn culling_shows_nothing(cam: &mut Camera, scene: &mut Scene, name: &str) {
         assert_eq!(all.len(), pixels.len());
         differ = all.chunks_exact(4).zip(pixels.chunks_exact(4)).filter(|(a, b)| (0..3).any(|k| a[k].abs_diff(b[k]) > 12)).count();
     });
-    println!("{name} culled: {differ} of {} pixels differ, invocations {before:?} to {after:?}", all.len() / 4);
     scene.lists[RING] = rings;
+    println!("{name} culled: {differ} of {} pixels differ, invocations {before:?} to {after:?}", all.len() / 4);
     assert!(differ * 2_000 < all.len() / 4, "{name}: culling changes {differ} pixels");
 }
 
