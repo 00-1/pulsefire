@@ -621,23 +621,30 @@ pub(crate) fn draw_timed(scene: &mut Scene, s: Species, st: &Stance, to_hit: Opt
 }
 
 /// Steel of plates and shields: no target and no biome is this grey.
-const STEEL: [f32; 3] = [0.42, 0.46, 0.56];
+pub(crate) const STEEL: [f32; 3] = [0.42, 0.46, 0.56];
 
 /// The plates still on an armoured one, one for each hit after the next.
 /// They cover it from below, so its eyes are always free.
 pub fn plates(scene: &mut Scene, st: &Stance, left: u8) {
-    let turned = |x: f32, y: f32, z: f32| {
-        let o = math::quat_rotate(st.face, [x * st.size, y * st.size, z * st.size]);
-        [st.pos[0] + o[0], st.pos[1] + o[1], st.pos[2] + o[2]]
-    };
     for k in 0..left {
-        let y = -0.22 - 0.42 * f32::from(k);
-        let z = 0.62 + 0.06 * f32::from(k);
-        scene.push(MeshId::Cube, turned(0.0, y, z), [1.75 * st.size, 0.34 * st.size, 0.2 * st.size], st.face, [STEEL[0], STEEL[1], STEEL[2], 0.55]);
-        // Its rivets count the hits from afar.
-        for x in [-0.62, 0.62] {
-            scene.push(MeshId::Cube, turned(x, y, z + 0.12), [0.16 * st.size; 3], st.face, [st.body[0], st.body[1], st.body[2], st.glow.max(0.5)]);
-        }
+        let o = math::quat_rotate(st.face, plate_offset(k).map(|v| v * st.size));
+        plate(scene, [st.pos[0] + o[0], st.pos[1] + o[1], st.pos[2] + o[2]], st.face, st.size, st.body, st.glow.max(0.5), 0.55);
+    }
+}
+
+/// Centre of plate `k` (0 nearest the body) in shell radii, before turning.
+pub(crate) fn plate_offset(k: u8) -> [f32; 3] {
+    [0.0, -0.22 - 0.42 * f32::from(k), 0.62 + 0.06 * f32::from(k)]
+}
+
+/// One steel plate centred at `at`, turned by `face`: its rivets, in the
+/// body colour at `glow`, count the hits from afar. A shed plate fades
+/// its `steel` glow (0.55 when worn).
+pub(crate) fn plate(scene: &mut Scene, at: [f32; 3], face: Quat, size: f32, body: [f32; 3], glow: f32, steel: f32) {
+    scene.push(MeshId::Cube, at, [1.75 * size, 0.34 * size, 0.2 * size], face, [STEEL[0], STEEL[1], STEEL[2], steel]);
+    for x in [-0.62, 0.62] {
+        let o = math::quat_rotate(face, [x * size, 0.0, 0.12 * size]);
+        scene.push(MeshId::Cube, [at[0] + o[0], at[1] + o[1], at[2] + o[2]], [0.16 * size; 3], face, [body[0], body[1], body[2], glow]);
     }
 }
 
