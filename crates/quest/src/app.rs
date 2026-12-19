@@ -23,7 +23,7 @@ mod rewards;
 pub use play_space::{PlaySpace, yaw_of};
 
 use pulsefire_core::modifier::Modifier;
-use pulsefire_core::pace::{Pace, PaceLine};
+use pulsefire_core::pace::PaceLine;
 use pulsefire_core::replay::Replay;
 use std::sync::Arc;
 
@@ -306,17 +306,17 @@ struct ReplayLoad {
 /// chart, played back on a worker. `last` (the run just finished, perhaps not
 /// on disk yet) is tried before the saved file. None unless a replay scores
 /// exactly the recorded best: a stale file would race the wrong run.
-fn best_pace(last: Option<Replay>, read: ReplayReader, prep: &Prepared, diff: Difficulty, rate: u32, best: u64) -> Option<Pace> {
+fn best_pace(last: Option<Replay>, read: ReplayReader, prep: &Prepared, diff: Difficulty, rate: u32, best: u64) -> Option<PaceLine> {
     let race = |r: Replay| pace_of(r, prep, diff, rate, best);
     last.and_then(race).or_else(|| race(replay_load::decode(&read()?, prep, rate).ok()?))
 }
 
-fn pace_of(mut r: Replay, prep: &Prepared, diff: Difficulty, rate: u32, best: u64) -> Option<Pace> {
+fn pace_of(mut r: Replay, prep: &Prepared, diff: Difficulty, rate: u32, best: u64) -> Option<PaceLine> {
     let chart = prep.replay_chart(diff, &r.header);
     if r.header.rate != rate {
         return None;
     }
-    PaceLine::verified(&mut r, &chart, best).ok().map(Pace::new)
+    PaceLine::verified(&mut r, &chart, best).ok()
 }
 
 /// Performance HUD panel above the left controller (GAME_DESIGN §10).
@@ -638,7 +638,7 @@ pub struct App {
     /// WatchBest waiting for its file (dropped to cancel).
     replay_load: Option<ReplayLoad>,
     /// The best run's pace for the run in progress, on its way from a worker.
-    pace_load: Option<std::sync::mpsc::Receiver<Option<(Pace, Option<usize>)>>>,
+    pace_load: Option<std::sync::mpsc::Receiver<Option<(PaceLine, Option<usize>)>>>,
     preview: Option<(u32, Arc<Prepared>)>,
     cal_gen: Option<u32>,
     /// Taps and check shots waiting for the current step's audio clock.
@@ -1916,8 +1916,8 @@ impl App {
         };
         self.pace_load = None;
         // Each start replaces or clears the load: it can only be this run's.
-        if let (Some((pace, rival)), Some(r)) = (got, self.run.as_mut().filter(|r| r.watch.is_none())) {
-            r.play.set_pace(pace, rival.map(|n| PLAYER_COLOURS[n]));
+        if let Some(r) = self.run.as_mut().filter(|r| r.watch.is_none()) {
+            r.play.finish_pace_load(got.map(|(line, rival)| (line, rival.map(|n| PLAYER_COLOURS[n]))));
         }
     }
 
@@ -2167,6 +2167,9 @@ impl App {
                 if tut.is_none() && section.is_none() && endless.is_none() && speed_pct == 100 && !self.fe.estimated_run() {
                     let crown = !no_fail && self.fe.profile.settings.get(Key::Assist) == 0;
                     self.load_pace(song, difficulty, crown, &prep, host);
+                    if self.pace_load.is_some() {
+                        play.begin_pace_load();
+                    }
                 }
                 let kind = match (&tut, &section) {
                     _ if endless.is_some() => runlog::Kind::Endless,
@@ -5480,7 +5483,7 @@ mod tests {
             let start = Command::StartSong { song, difficulty, no_fail, speed_pct: 100, section: None };
             rig.app.command(start, &mut rig.host, [0.0, 1.6, 0.0]);
             let pace = rig.app.pace_load.as_ref().and_then(|rx| rx.recv_timeout(std::time::Duration::from_secs(60)).unwrap());
-            assert_eq!(pace.map(|(p, n)| (p.best_total(), n)), races.then_some((best, Some(0))), "no_fail {no_fail}, broken {broken}");
+            assert_eq!(pace.map(|(p, n)| (p.total(), n)), races.then_some((best, Some(0))), "no_fail {no_fail}, broken {broken}");
         }
     }
 

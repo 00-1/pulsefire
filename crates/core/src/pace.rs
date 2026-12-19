@@ -55,7 +55,8 @@ impl PaceLine {
 /// play (the pending list holds one judging window of hits).
 #[derive(Clone, Debug)]
 pub struct Pace {
-    best: PaceLine,
+    best: Option<PaceLine>,
+    edge: i64,
     /// First point of `best` not yet counted.
     next: usize,
     best_sum: u64,
@@ -70,7 +71,21 @@ pub struct Pace {
 impl Pace {
     /// Allocates; [`Pace::join`] then starts the race without allocating.
     pub fn new(best: PaceLine) -> Pace {
-        Pace { best, next: 0, best_sum: 0, pending: Vec::with_capacity(64), sum: 0, settle: 0, started: false }
+        Pace { best: Some(best), ..Self::loading(0) }
+    }
+
+    /// Track live points from the first poll while a worker verifies the replay.
+    pub fn loading(settle: i64) -> Pace {
+        Pace { best: None, edge: i64::MIN, next: 0, best_sum: 0, pending: Vec::with_capacity(64), sum: 0, settle, started: false }
+    }
+
+    /// Catch the verified line up to the furthest comparison, even in a
+    /// resume count-in. Keep live points inside the window pending.
+    pub fn loaded(&mut self, best: PaceLine) {
+        self.best = Some(best);
+        self.next = 0;
+        self.best_sum = 0;
+        self.count_best();
     }
 
     /// Start measuring a run that has `score` points so far; its targets
@@ -82,7 +97,7 @@ impl Pace {
 
     /// The final score of the run being raced.
     pub fn best_total(&self) -> u64 {
-        self.best.total
+        self.best.as_ref().map_or(0, PaceLine::total)
     }
 
     /// This run scored `points` with outcome `o`.
@@ -94,12 +109,9 @@ impl Pace {
 
     /// Count everything settled at song frame `now`.
     pub fn advance(&mut self, now: i64) {
-        let edge = now - self.settle;
-        while let Some(&(_, p)) = self.best.points.get(self.next).filter(|p| p.0 <= edge) {
-            self.best_sum += p;
-            self.next += 1;
-            self.started = true;
-        }
+        self.edge = self.edge.max(now - self.settle);
+        self.count_best();
+        let edge = self.edge;
         let (sum, started) = (&mut self.sum, &mut self.started);
         self.pending.retain(|&(f, p)| {
             if f <= edge {
@@ -110,15 +122,24 @@ impl Pace {
         });
     }
 
+    fn count_best(&mut self) {
+        let Some(best) = &self.best else { return };
+        while let Some(&(_, p)) = best.points.get(self.next).filter(|p| p.0 <= self.edge) {
+            self.best_sum += p;
+            self.next += 1;
+            self.started = true;
+        }
+    }
+
     /// Points ahead of (positive) or behind the best run at the same place
     /// in the song; None until either run has scored.
     pub fn delta(&self) -> Option<i64> {
-        self.started.then(|| self.sum as i64 - self.best_sum as i64)
+        (self.started && self.best.is_some()).then(|| self.sum as i64 - self.best_sum as i64)
     }
 
     /// The best run's final score is already beaten.
     pub fn beaten(&self) -> bool {
-        self.sum > self.best.total
+        self.best.as_ref().is_some_and(|best| self.sum > best.total)
     }
 }
 
@@ -220,6 +241,36 @@ mod tests {
         let (seen, pace) = race(&c, &full, &holed);
         assert_eq!(*seen.last().unwrap(), total(&full) - total(&holed));
         assert!(pace.beaten());
+    }
+
+    #[test]
+    fn loading_across_a_rewind_keeps_early_points_pending() {
+        let c = chart();
+        let replay = run(&c, |_| true, -900);
+        let line = PaceLine::of(&replay, &c).unwrap();
+        let (_, out) = replay.play_back(&c).unwrap();
+        for step in [400, 667, 12_000] {
+            let mut pace = Pace::loading(10_000);
+            let mut score = ScoreState::new(c.difficulty, true);
+            let mut hits = out.iter().peekable();
+            for now in (0..=600_000).step_by(step) {
+                while let Some(o) = hits.next_if(|o| o.frame <= now) {
+                    let before = score.score;
+                    score.apply(o);
+                    pace.scored(o, score.score - before);
+                }
+                pace.advance(now);
+                if now < 48_000 {
+                    assert_eq!(pace.delta(), None);
+                    continue;
+                }
+                if now < 48_000 + step as i64 {
+                    pace.advance(0);
+                    pace.loaded(line.clone());
+                }
+                assert_eq!(pace.delta(), Some(0), "step {step}, frame {now}");
+            }
+        }
     }
 
     #[test]

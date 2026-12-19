@@ -26,7 +26,7 @@ pub(crate) use listener::Listener;
 use self::grade::Grades;
 use self::hold_input::AimQueue;
 use pulsefire_core::modifier::{fade_visibility, Modifier};
-use pulsefire_core::pace::Pace;
+use pulsefire_core::pace::{Pace, PaceLine};
 use std::sync::Arc;
 
 use pulsefire_audio::song::HitNotes;
@@ -826,15 +826,22 @@ impl Play {
         }
     }
 
-    /// Race an earlier run: its score difference shows beside the score,
-    /// underlined in `rival`'s colour when it is another player's.
-    pub fn set_pace(&mut self, best: Pace, rival: Option<[f32; 3]>) {
-        self.rival = rival;
+    pub(crate) fn begin_pace_load(&mut self) {
         let w = self.judge.windows;
-        self.pace = Some(best.join(w.good + w.late_grace, self.score.score));
+        // A shot delivered exactly at Good + grace can still count.
+        self.pace = Some(Pace::loading(w.good + w.late_grace + 1));
     }
 
-    /// Points ahead of the raced run ([`Play::set_pace`]).
+    pub(crate) fn finish_pace_load(&mut self, result: Option<(PaceLine, Option<[f32; 3]>)>) {
+        if let (Some(pace), Some((line, rival))) = (&mut self.pace, result) {
+            self.rival = rival;
+            pace.loaded(line);
+        } else {
+            self.pace = None;
+        }
+    }
+
+    /// Points ahead of the raced run.
     pub fn pace_delta(&self) -> Option<i64> {
         self.pace.as_ref().and_then(Pace::delta)
     }
@@ -1124,7 +1131,7 @@ impl Play {
             // Never compare the rival's dodge points against an
             // undecided crossing on a lagging display.
             let until = self.judge.obstacles().current().map_or(now, |o| {
-                now.min(o.frame + self.judge.windows.good + self.judge.windows.late_grace - 1)
+                now.min(o.frame + self.judge.windows.good + self.judge.windows.late_grace)
             });
             p.advance(until);
         }
@@ -2782,6 +2789,26 @@ mod tests {
     use pulsefire_core::chart::Difficulty;
 
     const RATE: u32 = 48_000;
+
+    #[test]
+    fn pace_waits_through_the_last_legal_delivery() {
+        let chart = Chart::parse("pulsefire-chart 1\nsong t\nseed 0x1\ndifficulty normal\nppq 480\ntempo 0 120.0\ntap 480 1 any d2").unwrap();
+        let mut p = Play::with_arena(&chart, RATE, Arena::default());
+        let mut cues = Vec::new();
+        p.begin_pace_load();
+        let beat = p.judge.targets()[0].frame;
+        let w = p.judge.windows;
+        let deadline = beat + w.good + w.late_grace;
+        p.shoot(beat, Hand::Right, HandPose { pos: a(p.judge.arena.head), rot: QUAT_ID, valid: true }, 0.0, &mut cues);
+        p.update(beat, 0.0, &mut cues);
+        assert!(p.score.score > 0);
+        let line = PaceLine::of(&p.replay, &chart).unwrap();
+        p.finish_pace_load(Some((line, None)));
+        p.update(deadline, 0.1, &mut cues);
+        assert_eq!(p.pace_delta(), None);
+        p.update(deadline + 1, 0.2, &mut cues);
+        assert_eq!(p.pace_delta(), Some(0));
+    }
 
     #[test]
     fn a_hit_obstacle_throws_blocks_unless_motion_is_reduced() {
