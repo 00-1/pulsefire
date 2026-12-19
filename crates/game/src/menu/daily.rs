@@ -18,6 +18,31 @@ fn mix(day: u32) -> u64 {
     z ^ (z >> 31)
 }
 
+/// Start within reach on this song. A B shows some margin for a
+/// modifier, but a single miss ends 1 LIFE, so look for an FC there.
+fn daily_level(p: &Profile, song: &SongInfo, m: Modifier) -> Difficulty {
+    let ready = |&d: &Difficulty| {
+        progress::difficulty_unlocked(p, song, d)
+            && p.record(song.id, d).is_some_and(|r| !r.flagged() && r.grade >= Grade::B && (m != Modifier::OneLife || r.full_combo))
+    };
+    Difficulty::ALL.into_iter().rev().find(ready).unwrap_or(Difficulty::Easy)
+}
+
+/// Keep plain days. On modifier days draw evenly from medals still
+/// missing at the suggested levels, reverting to all once complete.
+fn daily_modifier(p: &Profile, song: &SongInfo, draw: usize) -> Modifier {
+    let original = Modifier::ALL[draw % Modifier::ALL.len()];
+    if original == Modifier::None {
+        return original;
+    }
+    let mut missing = Modifier::MEDALS.into_iter().filter(|&m| p.medals(song.id, daily_level(p, song, m)) & m.medal_bit() == 0);
+    let count = missing.clone().count();
+    if count == Modifier::MEDALS.len() || count == 0 {
+        return original;
+    }
+    missing.nth((draw / Modifier::ALL.len()) % count).unwrap_or(original)
+}
+
 impl FrontEnd {
     /// Host: today as local days since 1970 (0 = unknown clock, no DAILY).
     /// The pick is made once per day from the songs unlocked then, so an
@@ -39,7 +64,7 @@ impl FrontEnd {
         if open.len() > 1 && old.is_some_and(|d| d.song == open[i].id) {
             i = (i + 1) % open.len();
         }
-        let modifier = Modifier::ALL[(h >> 32) as usize % Modifier::ALL.len()];
+        let modifier = daily_modifier(&self.profile, open[i], (h >> 32) as usize);
         let streak = old.filter(|d| d.done && d.day + 1 == day).map_or(0, |d| d.streak);
         let best = self.profile.daily.as_ref().map_or(0, |d| d.best);
         self.profile.daily = Some(Daily { day, song: open[i].id.to_string(), modifier, done: false, streak, best });
@@ -54,9 +79,7 @@ impl FrontEnd {
         self.no_fail = false;
         self.speed_pct = 100;
         self.section = 0;
-        if !progress::difficulty_unlocked(&self.profile, &self.songs[song], self.difficulty) {
-            self.difficulty = Difficulty::Hard;
-        }
+        self.difficulty = daily_level(&self.profile, &self.songs[song], modifier);
         self.go(Screen::SongSelect, cmds);
     }
 
@@ -100,5 +123,52 @@ impl FrontEnd {
             (false, false) => ui::DIM,
         };
         l.icon(Icon::Daily, 0.17, 0.475, ui::SMALL_PX, c);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::Driver;
+    use super::*;
+
+    #[test]
+    fn daily_opens_at_a_proven_level_from_an_old_save() {
+        let mut d = Driver::new();
+        let id = d.fe.songs[1].id;
+        d.fe.profile = Profile::parse(&format!(
+            "pulsefire-profile 1\nbest {id} normal 0 900 8000 B 0 0 1 1\nbest {id} hard 0 990 9000 A 0 1 1 1\ndaily 20000 {id} 0 0 3 5\n"
+        )).unwrap();
+        d.fe.difficulty = Difficulty::Expert;
+        d.fe.dirty = true;
+        d.frame(MenuInput::default());
+        d.click(Act::Daily);
+        assert_eq!((d.fe.song, d.fe.difficulty), (1, Difficulty::Normal));
+        let p = &mut d.fe.profile;
+        let song = &d.fe.songs[1];
+        assert_eq!(daily_level(p, song, Modifier::OneLife), Difficulty::Easy);
+        p.record_mut(id, Difficulty::Normal).unwrap().full_combo = true;
+        assert_eq!(daily_level(p, song, Modifier::OneLife), Difficulty::Normal);
+        p.record_mut(id, Difficulty::Normal).unwrap().assist = true;
+        assert_eq!(daily_level(p, song, Modifier::Mirror), Difficulty::Easy);
+    }
+
+    #[test]
+    fn daily_targets_the_last_medal_then_restores_the_full_pool() {
+        let mut d = Driver::new();
+        let song = &d.fe.songs[1];
+        let p = &mut d.fe.profile;
+        for m in Modifier::MEDALS {
+            if m != Modifier::Fade {
+                p.add_medals(song.id, Difficulty::Easy, m.medal_bit());
+            }
+        }
+        p.add_medals(song.id, Difficulty::Hard, Modifier::Fade.medal_bit());
+        for (i, m) in Modifier::ALL.into_iter().enumerate() {
+            assert_eq!(daily_modifier(p, song, i), if m == Modifier::None { m } else { Modifier::Fade });
+        }
+        p.add_medals(song.id, Difficulty::Easy, Modifier::Fade.medal_bit());
+        for (i, m) in Modifier::ALL.into_iter().enumerate() {
+            assert_eq!(daily_modifier(p, song, i), m);
+        }
     }
 }
