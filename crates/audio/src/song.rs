@@ -207,6 +207,23 @@ const GLASSWORK: Style = Style {
     climb: &[(0, 0, 1), (3, 1, 1), (6, 2, 1), (8, 1, 1), (11, 2, 1), (14, 0, 1)],
     roll: &[4, 8, 10, 12, 13, 14, 15],
 };
+// Ember Relay: plant each pair on the root and let the second note
+// trace the chord. On the lift, answer the rising hook from above.
+// Fold the F and G chord tones down to keep the line around A1–A2.
+fn ember_gallop(bar: u32, step: u8, lift: bool) -> (i32, f32) {
+    if step % 4 == 2 {
+        return (0, 1.0);
+    }
+    let replies = if lift {
+        [[7, 4, 2, 0], [2, 4, 7, 4], [-3, 0, -3, -5], [0, -3, -5, 0]]
+    } else {
+        [[0, 0, 2, 4], [0, 4, 2, 0], [0, -3, 0, -5], [-3, 0, -5, 0]]
+    };
+    // Every eight bars leave the last pickup under the snare fill.
+    let vel = if bar % 8 == 7 && step == 15 { 0.55 } else { 0.78 };
+    (replies[bar as usize % 4][step as usize / 4], vel)
+}
+
 const EMBER_RELAY: Style = Style {
     // i i VI VII with a galloping off-beat bass.
     chords: [0, 0, 5, 6],
@@ -601,7 +618,7 @@ pub const MUSIC_LUFS: f64 = -15.0;
 const MUSIC_TRIM_DB: [(&str, f32); 13] = [
     ("first-light", -1.1),
     ("glasswork", -2.1),
-    ("ember-relay", -1.5),
+    ("ember-relay", -1.6),
     ("static-bloom", -1.7),
     ("lantern-drift", -1.3),
     ("copper-circuit", -1.5),
@@ -1000,10 +1017,17 @@ impl Song {
                     for &(st, up, len) in line.iter().filter(|n| !hush || n.0 < 12) {
                         // Release sustained notes on the last beat too.
                         let len = if hush { len.min(12 - st) } else { len };
-                        // The phrase's last note leans into the next chord.
-                        let d = if bar_in_sec % 4 == 3 && st >= 14 { next_degree + 1 } else { degree + up };
+                        let (d, vel) = if sec == Drop && spec.id == "ember-relay" {
+                            let (interval, vel) = ember_gallop(bar_in_sec, st, lift);
+                            (degree + interval, vel)
+                        } else if bar_in_sec % 4 == 3 && st >= 14 {
+                            // Lean into the next chord at the phrase end.
+                            (next_degree + 1, 0.9)
+                        } else {
+                            (degree + up, 0.9)
+                        };
                         let sal = if st % 4 == 2 { 1 } else { 0 };
-                        push(t0 + u64::from(st) * S16, bass, spec.scale.note(spec.root, d), 0.9, u64::from(len) * S16, sec, sal);
+                        push(t0 + u64::from(st) * S16, bass, spec.scale.note(spec.root, d), vel, u64::from(len) * S16, sec, sal);
                     }
                 }
                 if sec == Drop {
