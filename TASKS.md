@@ -55,6 +55,9 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Calibration on Bluetooth (S, after the owner's pass B3): past 250 ms the step refuses the result. Widen `MAX_OFFSET_MS` and `Key::range` together if real headphones need it (the aim queue in `quest/src/game.rs` then has to grow).
 
 ## From cloud agents
+- [ ] Owner or lw1: land `w1-enemies-3` on main so the `enemies1` and `enemies2` cloud lanes have something to build on. Until then both lanes can only stand by. ([report](docs/cloud/enemies1-20261219-0842.md))
+- [ ] Owner or harvester: harvest this patch or Astra 1's N1 fix, not both. ([report](docs/cloud/obstacles-20261219-0845.md))
+- [ ] lw3: land `w3-obstacles-3` so the cloud `obstacles` lane has a base to build on. ([report](docs/cloud/obstacles-20261219-0845.md))
 - [ ] Redo cloud patch "Keep dodge and duck warnings when every SFX voice is busy" (lane obstacles, any worker): it did not land (conflict: CONFLICT (content): Merge conflict in crates/audio/src/mixer.rs Patch failed at 0001 Keep dodge and duck warnings when every SFX voice is busy error: ). `git fetch origin refs/cloud-failed/obstacles-6i8Dy3gk && git cherry-pick 2665e9d5b4..FETCH_HEAD`
 - [ ] Owner on headset: in Tin Carousel, is the swing ships' motion beside the ride pleasant or distracting? If distracting, lower `SWING` in `quest/src/terrain/swing.rs`. ([report](docs/cloud/structures-20261219-0822.md))
 - [ ] Owner on headset: play Glasswork or Tin Carousel on Hard. Do armoured targets (plates above and below the shell, one knocked off per hit) read at a glance, and should Normal get 2-hit armour (the bot gate's 1-wide-note limit on Normal would need a look)? ([report](docs/cloud/enemies2-20261219-0752.md))
