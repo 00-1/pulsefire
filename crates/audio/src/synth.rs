@@ -53,6 +53,18 @@ impl Instr {
             _ => 0.0,
         }
     }
+    /// Amount sent to the shared room (`reverb`). The low end stays dry.
+    pub fn room(self) -> f32 {
+        match self {
+            Instr::Pad => 0.3,
+            Instr::Snare | Instr::Clap => 0.25,
+            Instr::Bell | Instr::Pluck => 0.2,
+            Instr::Lead | Instr::Pulse => 0.12,
+            Instr::Crash | Instr::Riser => 0.1,
+            Instr::Hat | Instr::OpenHat => 0.05,
+            Instr::Kick | Instr::Bass | Instr::Reese | Instr::SubDrop => 0.0,
+        }
+    }
 }
 
 /// Karplus-Strong delay line length (supports >= 94 Hz at 48 kHz).
@@ -203,9 +215,14 @@ pub struct Voice {
     ducked: bool,
     /// Glide start frequency (mono instruments).
     glide_from: f32,
-    send: f32,
+    /// Sends to the echo and to the room.
+    send: [f32; 2],
     ks_len: usize,
     ks_pos: usize,
+    /// Tuning allpass of the string: coefficient, last input, last output.
+    ks_ap: [f32; 3],
+    /// Level a retriggered mono voice starts its attack from (0 on a start).
+    env0: f32,
     ks: [f32; KS_LEN],
 }
 
@@ -233,9 +250,11 @@ impl Default for Voice {
             var: 0.5,
             ducked: false,
             glide_from: 0.0,
-            send: 0.0,
+            send: [0.0; 2],
             ks_len: 0,
             ks_pos: 0,
+            ks_ap: [0.0; 3],
+            env0: 0.0,
             ks: [0.0; KS_LEN],
         }
     }
@@ -245,9 +264,31 @@ impl Default for Voice {
 fn sine(ph: f32) -> f32 {
     (ph * TAU).sin()
 }
+/// Band-limited step residual (PolyBLEP, Valimaki & Huovilainen 2007) at
+/// phase `p` in 0..1 of an oscillator that moves `inc` per sample.
 #[inline]
-fn saw(ph: f32) -> f32 {
-    2.0 * (ph - ph.floor()) - 1.0
+fn blep(p: f32, inc: f32) -> f32 {
+    if p < inc {
+        let x = p / inc;
+        x + x - x * x - 1.0
+    } else if p > 1.0 - inc {
+        let x = (p - 1.0) / inc;
+        x * x + x + x + 1.0
+    } else {
+        0.0
+    }
+}
+/// Band-limited saw; `ph` must lie in 0..1 (as `adv` returns it).
+#[inline]
+fn saw(ph: f32, inc: f32) -> f32 {
+    2.0 * ph - 1.0 - blep(ph, inc)
+}
+/// Band-limited pulse, high for the first `width` of its period.
+#[inline]
+fn pulse(ph: f32, width: f32, inc: f32) -> f32 {
+    let q = ph - width;
+    let (y, q) = if q < 0.0 { (1.0, q + 1.0) } else { (-1.0, q) };
+    y + blep(ph, inc) - blep(q, inc)
 }
 #[inline]
 fn tri(ph: f32) -> f32 {
@@ -287,13 +328,12 @@ pub(crate) fn svf_lp(st: &mut [f32; 2], x: f32, fc: f32, q: f32, dt: f32) -> f32
     st[1] = 2.0 * v2 - st[1];
     v2
 }
+/// Six detuned squares of a cymbal machine `t` seconds in, -1..=1.
 #[inline]
-fn pulse(ph: f32, width: f32) -> f32 {
-    if ph - ph.floor() < width {
-        1.0
-    } else {
-        -1.0
-    }
+fn metal(t: f32, var: f32) -> f32 {
+    const HZ: [f32; 6] = [421.0, 623.1, 757.8, 1073.5, 1107.2, 1641.9];
+    let sum: f32 = HZ.iter().enumerate().map(|(i, hz)| if (t * hz + var * i as f32).fract() < 0.5 { 1.0 } else { -1.0 }).sum();
+    sum / HZ.len() as f32
 }
 /// Attack / gate / release envelope.
 #[inline]
@@ -353,11 +393,13 @@ impl Voice {
             ducked: false,
             glide_from: freq,
             send: match patch {
-                Patch::Instr(i) => i.send(),
-                Patch::Sfx(_) => 0.0,
+                Patch::Instr(i) => [i.send(), i.room()],
+                Patch::Sfx(_) => [0.0; 2],
             },
             ks_len: 0,
             ks_pos: 0,
+            ks_ap: [0.0; 3],
+            env0: 0.0,
             ks: self.ks, // contents are re-seeded on first sample
         };
     }
@@ -384,14 +426,27 @@ impl Voice {
     /// Retrigger a running mono voice: keeps phase and filter state and
     /// glides from the current pitch.
     pub fn retrigger(&mut self, freq: f32, vel: f32, gate: f32, serial: u64) {
+        // Attack from the running level: a drop to zero clicks on every
+        // legato note. Scaled, as the new velocity applies at once.
+        self.env0 = (self.mono_env(self.t) * self.vel / vel.max(1e-3)).min(1.0);
         self.glide_from = self.current_freq();
         self.freq = freq;
         self.vel = vel;
         self.gate = gate;
         self.t = 0.0;
         self.serial = serial;
-        self.len = gate + if matches!(self.patch, Patch::Instr(Instr::Reese)) { 0.08 } else { 0.06 };
+        self.len = gate + self.mono_ar().1;
         self.active = true;
+    }
+
+    /// Attack and release of the mono instruments.
+    fn mono_ar(&self) -> (f32, f32) {
+        if matches!(self.patch, Patch::Instr(Instr::Reese)) { (0.006, 0.08) } else { (0.003, 0.06) }
+    }
+
+    fn mono_env(&self, t: f32) -> f32 {
+        let (attack, release) = self.mono_ar();
+        if t < attack { self.env0 + (1.0 - self.env0) * t / attack } else { ar(t, attack, self.gate, release) }
     }
 
     fn current_freq(&self) -> f32 {
@@ -419,30 +474,44 @@ impl Voice {
                 (tone + band * 1.3 * decay(t, 0.11)) * v * 0.6
             }
             Patch::Instr(Instr::Hat) | Patch::Instr(Instr::OpenHat) => {
-                let n = self.noise.next();
-                let low = onepole(&mut self.lp, n, 6000.0, dt);
-                let tau = if matches!(self.patch, Patch::Instr(Instr::Hat)) { 0.028 } else { 0.14 };
-                (n - low) * decay(t, tau) * v * 0.35
+                // Ringing squares and noise, keeping what lies above 6.5 kHz.
+                // `var` gives each stroke its own length.
+                let open = matches!(self.patch, Patch::Instr(Instr::OpenHat));
+                let x = self.noise.next() * 0.6 + metal(t, self.var) * 0.9;
+                let a = 1.0 - (-TAU * 6500.0 * dt).exp();
+                self.lp += (x - self.lp) * a;
+                let y = x - self.lp;
+                self.lp2 += (y - self.lp2) * a;
+                let tau = if open { 0.14 } else { 0.022 + 0.012 * self.var };
+                (y - self.lp2) * decay(t, tau) * v * 0.5
             }
             Patch::Instr(Instr::Bass) => {
                 let f = self.current_freq();
-                let raw = saw(adv(&mut self.ph[0], f, dt)) * 0.55 + pulse(adv(&mut self.ph[1], f * 0.5, dt), 0.5) * 0.35;
+                let p = adv(&mut self.ph[0], f, dt);
+                // A saw with a square in step with it, which doubles the
+                // fundamental. (An octave lower would be 23 to 44 Hz: lost on
+                // the headset's speakers, and it ate the headroom.)
+                let raw = saw(p, f * dt) * 0.55 - pulse(p, 0.5, f * dt) * 0.25;
                 let fc = 110.0 + 1500.0 * decay(t, 0.07) * v;
                 let y = svf_lp(&mut self.svf, raw, fc, 2.2, dt);
-                y * ar(t, 0.003, self.gate, 0.06) * v * 0.52
+                y * self.mono_env(t) * v * 0.44
             }
             Patch::Instr(Instr::Reese) => {
                 let f = self.current_freq();
-                let raw = saw(adv(&mut self.ph[0], f * 1.008, dt)) + saw(adv(&mut self.ph[1], f * 0.992, dt));
-                let sub = sine(adv(&mut self.ph[2], f * 0.5, dt));
+                let (fa, fb) = (f * 1.008, f * 0.992);
+                let raw = saw(adv(&mut self.ph[0], fa, dt), fa * dt) + saw(adv(&mut self.ph[1], fb, dt), fb * dt);
+                // Holds the note's weight while the saws beat.
+                let sub = sine(adv(&mut self.ph[2], f, dt));
                 let fc = 380.0 + 260.0 * sine(t * 0.35 + self.var);
                 let y = svf_lp(&mut self.svf, raw * 0.45, fc, 1.4, dt);
-                (y + sub * 0.4) * ar(t, 0.006, self.gate, 0.08) * v * 0.6
+                (y + sub * 0.32) * self.mono_env(t) * v * 0.6
             }
             Patch::Instr(Instr::Pulse) => {
                 let f = self.freq;
                 let width = 0.5 + 0.32 * sine(t * 0.8 + self.var);
-                let raw = pulse(adv(&mut self.ph[0], f, dt), width) * 0.7 + saw(adv(&mut self.ph[1], f * 1.004, dt)) * 0.3;
+                // Less its mean, which moves with the width and would thump.
+                let square = pulse(adv(&mut self.ph[0], f, dt), width, f * dt) - (2.0 * width - 1.0);
+                let raw = square * 0.7 + saw(adv(&mut self.ph[1], f * 1.004, dt), f * 1.004 * dt) * 0.3;
                 let fc = 700.0 + 4200.0 * decay(t, 0.14);
                 let y = svf_lp(&mut self.svf, raw, fc, 1.8, dt);
                 y * ar(t, 0.004, self.gate, 0.15) * (0.65 + 0.35 * decay(t, 0.25)) * v * 0.24
@@ -476,10 +545,11 @@ impl Voice {
                 (a - la) * env
             }
             Patch::Instr(Instr::Lead) => {
-                let vib = if t > 0.15 { 1.0 + 0.004 * sine(t * 5.5) } else { 1.0 };
+                let vib = 1.0 + 0.004 * ((t - 0.15) / 0.2).clamp(0.0, 1.0) * sine(t * 5.5);
                 let f = self.freq * vib;
                 // The two detuned saws lean to opposite sides.
-                let (a, b) = (saw(adv(&mut self.ph[0], f * 1.006, dt)), saw(adv(&mut self.ph[1], f * 0.994, dt)));
+                let (fa, fb) = (f * 1.006, f * 0.994);
+                let (a, b) = (saw(adv(&mut self.ph[0], fa, dt), fa * dt), saw(adv(&mut self.ph[1], fb, dt), fb * dt));
                 let fc = 900.0 + 3200.0 * decay(t, 0.18);
                 let y = onepole(&mut self.lp, (a + b) * 0.5, fc, dt);
                 let d = onepole(&mut self.side_lp, (a - b) * 0.5, fc, dt);
@@ -500,7 +570,13 @@ impl Voice {
             Patch::Instr(Instr::Pluck) => {
                 if self.ks_len == 0 {
                     // Seed the string with a bright, slightly low-passed burst.
-                    let len = ((1.0 / (self.freq * dt)).round() as usize).clamp(2, KS_LEN);
+                    // The loop's average reads a sample ahead, so its period
+                    // is len - 0.5; an allpass adds the fraction `d` that is
+                    // missing to the note's (Jaffe & Smith 1983).
+                    let period = 1.0 / (self.freq * dt);
+                    let len = ((period + 0.4) as usize).clamp(2, KS_LEN);
+                    let d = (period + 0.5 - len as f32).clamp(0.1, 1.1);
+                    self.ks_ap = [(1.0 - d) / (1.0 + d), 0.0, 0.0];
                     let mut lp = 0.0;
                     for i in 0..len {
                         let n = self.noise.next();
@@ -513,13 +589,18 @@ impl Voice {
                 let i = self.ks_pos;
                 let j = if i + 1 == self.ks_len { 0 } else { i + 1 };
                 let y = self.ks[i];
-                self.ks[i] = (y + self.ks[j]) * 0.4985;
+                let x = (y + self.ks[j]) * 0.4985;
+                let [c, x1, y1] = self.ks_ap;
+                let tuned = c * x + x1 - c * y1;
+                self.ks_ap = [c, x, tuned];
+                self.ks[i] = tuned;
                 self.ks_pos = j;
                 y * ar(t, 0.0, self.gate, 0.3) * v * 0.55
             }
             Patch::Instr(Instr::Bell) => {
                 let f = self.freq;
-                let index = 0.6 + 3.5 * decay(t, 0.12);
+                // Fewer sidebands on high notes, where they would alias.
+                let index = (0.6 + 3.5 * decay(t, 0.12)) * (900.0 / f).min(1.0);
                 let m = sine(adv(&mut self.ph[1], f * 3.5, dt)) * index;
                 let p = adv(&mut self.ph[0], f, dt);
                 let c = ((p + m / TAU) * TAU).sin();
@@ -649,22 +730,25 @@ impl Voice {
         }
     }
 
-    /// As `render_add`, also adding `send * signal` into `send` (same layout).
-    pub fn render_add_send(&mut self, out: &mut [f32], send: &mut [f32], dt: f32) {
+    /// As `render_add`, also adding the signal times each send's amount into
+    /// `echo` and `room` (same layout).
+    pub fn render_add_sends(&mut self, out: &mut [f32], echo: &mut [f32], room: &mut [f32], dt: f32) {
         if !self.active {
             return;
         }
-        if self.send == 0.0 {
+        if self.send == [0.0; 2] {
             return self.render_add(out, dt);
         }
-        let k = self.send;
-        for (fr, sf) in out.chunks_exact_mut(2).zip(send.chunks_exact_mut(2)) {
+        let [ke, kr] = self.send;
+        for ((fr, e), w) in out.chunks_exact_mut(2).zip(echo.chunks_exact_mut(2)).zip(room.chunks_exact_mut(2)) {
             let s = self.sample(dt);
             let (l, r) = (s * self.gl + self.side, s * self.gr - self.side);
             fr[0] += l;
             fr[1] += r;
-            sf[0] += l * k;
-            sf[1] += r * k;
+            e[0] += l * ke;
+            e[1] += r * ke;
+            w[0] += l * kr;
+            w[1] += r * kr;
             if self.t >= self.len {
                 self.active = false;
                 break;
@@ -697,9 +781,9 @@ mod tests {
                     let mut v = Voice::default();
                     v.start(Patch::Instr(instr), 220.0, 1.0, 0.1, 0.0, 0.0, 1);
                     let mut dry = vec![0.0; hz * 2];
-                    let mut wet = dry.clone();
+                    let (mut wet, mut room) = (dry.clone(), dry.clone());
                     for (a, b) in dry.chunks_mut(block).zip(wet.chunks_mut(block)) {
-                        v.render_add_send(a, b, 1.0 / hz as f32);
+                        v.render_add_sends(a, b, &mut room[..b.len()], 1.0 / hz as f32);
                     }
                     assert!(!v.active);
                     (dry, wet)
@@ -799,6 +883,72 @@ mod tests {
         let corr = |l: usize| mono.iter().zip(&mono[l..]).map(|(a, b)| a * b).sum::<f32>();
         assert!(corr(lag) > 0.8 * corr(0), "{} vs {}", corr(lag), corr(0));
         assert!(corr(lag / 2) < corr(lag));
+    }
+
+    #[test]
+    fn plucks_are_in_tune_across_their_range() {
+        for n in [47u8, 59, 67, 72, 79, 84, 91, 96, 100] {
+            let f = midi_to_hz(f32::from(n));
+            let mut v = Voice::default();
+            v.start(Patch::Instr(Instr::Pluck), f, 1.0, 0.5, 0.0, 0.5, 1);
+            let mut buf = vec![0.0f32; 2 * 9_600];
+            v.render_add(&mut buf, 1.0 / 48_000.0);
+            let x: Vec<f64> = buf.chunks(2).map(|c| f64::from(c[0] + c[1])).collect();
+            // The autocorrelation's peak, between samples, several periods out.
+            let periods = 8.0;
+            let expected = periods * 48_000.0 / f64::from(f);
+            let r = |l: usize| x[480..5_280].iter().zip(&x[480 + l..]).map(|(a, b)| a * b).sum::<f64>();
+            let l = (expected as usize - 4..expected as usize + 6).max_by(|&a, &b| r(a).total_cmp(&r(b))).unwrap();
+            let (a, b, c) = (r(l - 1), r(l), r(l + 1));
+            let lag = l as f64 + 0.5 * (a - c) / (a - 2.0 * b + c);
+            let cents = 1200.0 * (expected / lag).log2();
+            assert!(cents.abs() < 3.0, "MIDI {n}: {cents:+.1} cents");
+        }
+    }
+
+    #[test]
+    fn legato_bass_does_not_drop_to_silence() {
+        for i in [Instr::Bass, Instr::Reese] {
+            let mut v = Voice::default();
+            v.start(Patch::Instr(i), 87.3, 0.9, 1.0, 0.0, 0.5, 1);
+            let mut buf = vec![0.0f32; 2 * 4_800];
+            v.render_add(&mut buf, 1.0 / 48_000.0);
+            // The largest step between samples while the note just rings.
+            let step = |b: &[f32]| b.chunks(2).map(|c| c[0]).collect::<Vec<_>>().windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f32::max);
+            let ringing = step(&buf[2 * 2_400..]);
+            let last = [buf[buf.len() - 2], 0.0];
+            v.retrigger(87.3, 0.9, 1.0, 2);
+            let mut after = vec![0.0f32; 2 * 16];
+            v.render_add(&mut after, 1.0 / 48_000.0);
+            let joined: Vec<f32> = last.into_iter().chain(after).collect();
+            assert!(step(&joined) < 1.5 * ringing, "{i:?}: {} against {ringing}", step(&joined));
+        }
+    }
+
+    #[test]
+    fn a_high_pulse_has_no_energy_between_its_harmonics() {
+        // MIDI 99: its naive square folded back at -15 dB.
+        let f = midi_to_hz(99.0);
+        let (mut p, mut x) = (0.0, Vec::new());
+        for _ in 0..48_000 {
+            x.push(pulse(adv(&mut p, f, 1.0 / 48_000.0), 0.5, f / 48_000.0));
+        }
+        let level = |hz: f32| {
+            let (mut re, mut im) = (0.0f64, 0.0f64);
+            for (i, s) in x.iter().enumerate() {
+                let (sin, cos) = (std::f64::consts::TAU * f64::from(hz) * i as f64 / 48_000.0).sin_cos();
+                let hann = 0.5 - 0.5 * (std::f64::consts::TAU * i as f64 / 48_000.0).cos();
+                re += f64::from(*s) * cos * hann;
+                im += f64::from(*s) * sin * hann;
+            }
+            10.0 * (re * re + im * im).log10()
+        };
+        let tone = level(f);
+        // Where harmonics 21 and 23 fold to.
+        for k in [21.0, 23.0f32] {
+            let alias = level((k * f - 48_000.0).abs());
+            assert!(alias < tone - 40.0, "harmonic {k}: {:.1} dB", alias - tone);
+        }
     }
 
     #[test]

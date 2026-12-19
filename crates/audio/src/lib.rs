@@ -14,6 +14,7 @@ pub mod flow;
 pub mod heat;
 pub mod mixer;
 pub mod queue;
+mod reverb;
 pub mod rng;
 pub mod song;
 pub mod speaker;

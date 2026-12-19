@@ -39,7 +39,7 @@ fn notes(song: &Song) -> Vec<LayerNote> {
     // The backbeat's other voice doubles it.
     let (clap, clap_vel) = if spec.snare == Instr::Clap { (Instr::Snare, 0.36) } else { (Instr::Clap, 0.95) };
     // A voice for the arpeggio that the song's lead and its own arps leave free.
-    let (arp, arp_vel) = if spec.lead == Instr::Bell { (Instr::Pulse, 0.65) } else { (Instr::Bell, 0.36) };
+    let (arp, arp_vel) = if spec.lead == Instr::Bell { (Instr::Pulse, 0.65) } else { (Instr::Bell, 0.33) };
     let up = spec.lead_root() - spec.root;
 
     let mut out = Vec::new();
@@ -50,7 +50,7 @@ fn notes(song: &Song) -> Vec<LayerNote> {
         for st in (0..BAR / S16).filter(|&st| spec.feel.has_step(st)) {
             let tick = t0 + st * S16;
             if !hats.contains(&tick) {
-                push(1, tick, Instr::Hat, 0, 0.8, S16, -0.35);
+                push(1, tick, Instr::Hat, 0, 0.72, S16, -0.35);
             }
             if st % 4 == 2 && !open_hats.contains(&tick) {
                 push(1, tick, Instr::OpenHat, 0, 0.6, S16, -0.35);

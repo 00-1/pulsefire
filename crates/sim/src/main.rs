@@ -22,8 +22,17 @@ const RATE: u32 = 48_000;
 /// Songs rendered whole to the artifact.
 const FULL_WAVS: [&str; 5] = ["moth-parade", "salt-radio", "second-wind", "night-courier", "tin-carousel"];
 
+/// The one song a quick report was asked for (`layers first-light`).
+fn only_song() -> Option<String> {
+    std::env::args().nth(2)
+}
+
 /// `f` for every song, in setlist order, on up to four threads.
 fn per_song<T: Send>(f: impl Fn(SongSpec) -> T + Sync) -> Vec<T> {
+    if let Some(id) = only_song() {
+        let spec = CATALOGUE.iter().find(|s| s.id == id).expect("a song id from the catalogue");
+        return vec![f(*spec)];
+    }
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(4));
     let next = AtomicUsize::new(0);
     let mut out: Vec<(usize, T)> = std::thread::scope(|s| {
@@ -67,7 +76,15 @@ fn main() {
     if std::env::args().nth(1).as_deref() == Some("layers") {
         let mut report = String::new();
         let failures = mix::append_layers(&mut report);
-        println!("{report}\n{}\n{}", mixer_cost(), failures.join("\n"));
+        let cost = if only_song().is_none() { mixer_cost() } else { String::new() };
+        println!("{report}\n{cost}\n{}", failures.join("\n"));
+        return;
+    }
+    // Only loudness and balance, for setting the trims.
+    if std::env::args().nth(1).as_deref() == Some("balance") {
+        let mut report = String::new();
+        let failures = mix::append(&mut report);
+        println!("{report}\n{}", failures.join("\n"));
         return;
     }
     let out = std::path::PathBuf::from(std::env::args().nth(1).unwrap_or_else(|| "target/sim-out".into()));

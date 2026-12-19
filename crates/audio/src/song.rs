@@ -595,19 +595,19 @@ pub const MUSIC_LUFS: f64 = -15.0;
 /// a song drifts more than 0.5 LU from the target. Re-measure after changing
 /// a generator or voice: the sim prints the trim each song needs.
 const MUSIC_TRIM_DB: [(&str, f32); 13] = [
-    ("first-light", -0.2),
-    ("glasswork", -1.7),
-    ("ember-relay", -1.3),
-    ("static-bloom", -1.6),
+    ("first-light", -1.1),
+    ("glasswork", -2.1),
+    ("ember-relay", -1.5),
+    ("static-bloom", -1.7),
     ("lantern-drift", -1.3),
     ("copper-circuit", -1.5),
     ("undertow", -2.1),
     ("parallax-engine", -2.0),
-    ("moth-parade", -1.9),
-    ("salt-radio", -2.1),
-    ("second-wind", -1.5),
-    ("night-courier", -2.7),
-    ("tin-carousel", -2.8),
+    ("moth-parade", -2.4),
+    ("salt-radio", -2.6),
+    ("second-wind", -1.9),
+    ("night-courier", -2.9),
+    ("tin-carousel", -3.0),
 ];
 
 impl SongSpec {
@@ -1137,11 +1137,10 @@ impl Song {
                     Instr::Crash => -0.2,
                     Instr::Lead | Instr::Bell | Instr::Pulse => -0.12,
                     Instr::Pad => {
-                        if e.note % 2 == 0 {
-                            -0.4
-                        } else {
-                            0.4
-                        }
+                        // Root left, third in the middle, fifth right.
+                        let chord = self.bar_chords.get((e.tick / BAR) as usize);
+                        let voice = chord.and_then(|c| c.iter().position(|n| n % 12 == e.note % 12));
+                        voice.map_or(0.0, |i| i as f32 * 0.4 - 0.4)
                     }
                     Instr::Pluck => {
                         if i % 2 == 0 {
