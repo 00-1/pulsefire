@@ -1,0 +1,177 @@
+//! Walls and beams (`pulsefire_core::obstacle`) as voxels: a broken lattice
+//! one can see targets through, a lit edge on the open side, and an arrow
+//! that says which way to go. Drawing only.
+
+use pulsefire_core::obstacle::{Kind, Obstacle, EDGE_M, VIEW_M};
+
+use crate::debris::{self, Burst, Voxel};
+use crate::game::{hash01, Scene};
+use crate::math::QUAT_ID;
+use crate::mesh::MeshId;
+
+/// Side of a block, metres.
+const BLOCK: f32 = 0.2;
+/// Blocks across a wall, and down from its top.
+const WALL: (i32, i32) = (6, 8);
+/// Top of a wall over the eyes.
+const WALL_TOP: f32 = 0.6;
+/// Blocks across a beam to each side of the middle, and up.
+const BEAM: (i32, i32) = (6, 3);
+/// No hand colour, no mine: danger red, also told by its shape and arrow.
+const BODY: [f32; 3] = [0.42, 0.05, 0.09];
+const EDGE: [f32; 3] = [1.0, 0.16, 0.20];
+const ARROW: [f32; 3] = [1.0, 0.92, 0.85];
+/// It is gone before it fills the view: blocks shrink away between these
+/// distances from the face.
+const FADE_M: (f32, f32) = (1.1, 0.4);
+
+/// Arrow pointing right, in blocks of half size: a chevron.
+const CHEVRON: [(f32, f32); 5] = [(-1.0, 2.0), (0.0, 1.0), (1.0, 0.0), (0.0, -1.0), (-1.0, -2.0)];
+
+/// Every obstacle in view at `frame`. `head` is the player's place at the
+/// start, `live` 1 down to 0 as a failed run dissolves, `kick` the pulse.
+pub fn scene(scene: &mut Scene, list: &[Obstacle], frame: i64, rate: u32, head: [f32; 3], live: f32, kick: f32) {
+    for (i, o) in list.iter().enumerate() {
+        let d = o.distance(frame, rate);
+        if d < FADE_M.1 || live <= 0.0 {
+            continue;
+        }
+        if d > VIEW_M {
+            break;
+        }
+        let grow = ((VIEW_M - d) / 3.0).min(1.0) * ((d - FADE_M.1) / (FADE_M.0 - FADE_M.1)).min(1.0) * live;
+        // Brighter as it nears, never as bright as a target about to be shot.
+        let near = 1.0 - d / VIEW_M;
+        let mut put = |x: f32, y: f32, z: f32, size: f32, c: [f32; 3], light: f32| {
+            scene.push(MeshId::Cube, [head[0] + x, head[1] + y, head[2] - d + z], [size * grow; 3], QUAT_ID, [c[0], c[1], c[2], light]);
+        };
+        let edge_light = 0.35 + 0.35 * near + 0.2 * kick;
+        let cell = |a: i32, b: i32| hash01((i as u32 * 97 + 13).wrapping_add((a * 31 + b * 7 + 300) as u32));
+        match o.kind {
+            Kind::WallLeft | Kind::WallRight => {
+                // Built as the left one; the right one is its mirror image.
+                let side = if o.kind == Kind::WallLeft { 1.0 } else { -1.0 };
+                let edge = o.clear - EDGE_M;
+                for col in 0..WALL.0 {
+                    for row in 0..WALL.1 {
+                        let (x, y) = (edge - (col as f32 + 0.5) * BLOCK, WALL_TOP - (row as f32 + 0.5) * BLOCK);
+                        if col == 0 {
+                            put(side * x, y, 0.0, BLOCK * 0.94, EDGE, edge_light);
+                        } else if (col + row) % 2 == 0 && (col < 4 || cell(col, row) > 0.4) {
+                            let c = BODY.map(|v| v * (0.7 + 0.6 * cell(col, row)));
+                            put(side * x, y, 0.1 * (cell(row, col) - 0.5), BLOCK * 0.94, c, 0.25);
+                        }
+                    }
+                }
+                for (cx, cy) in CHEVRON {
+                    put(side * (edge - 0.5 + cx * 0.1), cy * 0.1, 0.16, 0.1, ARROW, 0.8);
+                }
+            }
+            Kind::Beam => {
+                let bottom = EDGE_M - o.clear;
+                for col in -BEAM.0..BEAM.0 {
+                    for row in 0..BEAM.1 {
+                        let (x, y) = ((col as f32 + 0.5) * BLOCK, bottom + (row as f32 + 0.5) * BLOCK);
+                        if row == 0 {
+                            put(x, y, 0.0, BLOCK * 0.94, EDGE, edge_light);
+                        } else if (col + row).rem_euclid(2) == 0 {
+                            let c = BODY.map(|v| v * (0.7 + 0.6 * cell(col, row)));
+                            put(x, y, 0.1 * (cell(row, col) - 0.5), BLOCK * 0.94, c, 0.25);
+                        }
+                    }
+                }
+                // Posts at both ends, down past the platform.
+                for k in 1..8 {
+                    for s in [-1.0, 1.0] {
+                        put(s * BEAM.0 as f32 * BLOCK, bottom - (k as f32 - 0.5) * BLOCK, 0.0, BLOCK * 0.94, BODY, 0.25);
+                    }
+                }
+                for (cx, cy) in CHEVRON {
+                    put(cy * 0.1, bottom + 0.3 - cx * 0.1, 0.16, 0.1, ARROW, 0.8);
+                }
+            }
+        }
+    }
+}
+
+/// Where its sound comes from, -1 left to 1 right.
+pub fn pan(o: &Obstacle) -> f32 {
+    match o.kind {
+        Kind::WallLeft => -0.6,
+        Kind::WallRight => 0.6,
+        Kind::Beam => 0.0,
+    }
+}
+
+/// A hit breaks a few blocks off, ahead and to its side: no flash, and
+/// nothing thrown at the face.
+pub fn crash(o: &Obstacle, head: [f32; 3], out: &mut Vec<Voxel>, cap: usize, t: f64) {
+    let (x, y) = match o.kind {
+        Kind::WallLeft => (-0.6, 0.0),
+        Kind::WallRight => (0.6, 0.0),
+        Kind::Beam => (0.0, 0.45),
+    };
+    let b = Burst {
+        pos: [head[0] + x, head[1] + y, head[2] - 1.6],
+        along: [x, y, -0.8],
+        radius: 0.22,
+        body: BODY,
+        hot: EDGE,
+        force: 0.3,
+        count: 16,
+        seed: o.frame as u32,
+    };
+    debris::shatter(out, cap, &b, t);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HEAD: [f32; 3] = [0.0, 1.6, 0.0];
+    const RATE: u32 = 48_000;
+
+    fn cubes(o: Obstacle, frame: i64) -> Vec<crate::game::Instance> {
+        let mut sc = Scene::default();
+        scene(&mut sc, &[o], frame, RATE, HEAD, 1.0, 0.0);
+        sc.lists[MeshId::Cube as usize].clone()
+    }
+
+    fn of(kind: Kind) -> Obstacle {
+        Obstacle { kind, frame: 480_000, speed: 6.0, clear: 0.18 }
+    }
+
+    #[test]
+    fn the_drawn_edge_is_inside_the_judged_one() {
+        for kind in [Kind::WallLeft, Kind::WallRight, Kind::Beam] {
+            let o = of(kind);
+            let v = cubes(o, o.frame - i64::from(RATE));
+            assert!((20..80).contains(&v.len()), "{kind:?}: {} blocks", v.len());
+            let reach = |f: &dyn Fn(&crate::game::Instance) -> f32| v.iter().map(f).fold(f32::MIN, f32::max);
+            // How far blocks come towards the open side from the head's place.
+            let open = match kind {
+                Kind::WallLeft => reach(&|i| i.pos[0] + i.scale[0] / 2.0),
+                Kind::WallRight => reach(&|i| -i.pos[0] + i.scale[0] / 2.0),
+                // Between the posts.
+                Kind::Beam => v.iter().filter(|i| i.pos[0].abs() < 1.1).map(|i| HEAD[1] - i.pos[1] + i.scale[1] / 2.0).fold(f32::MIN, f32::max),
+            };
+            assert!(open <= o.clear - EDGE_M + 1e-3 && open > 0.05, "{kind:?}: {open}");
+        }
+    }
+
+    #[test]
+    fn it_never_reaches_the_face_and_comes_into_view_small() {
+        let o = of(Kind::WallLeft);
+        for back in 0..400 {
+            let frame = o.frame - back * 480;
+            for i in cubes(o, frame) {
+                let gap = HEAD[2] - (i.pos[2] + i.scale[2] / 2.0);
+                assert!(gap > 0.15, "{gap} m from the face");
+            }
+        }
+        assert!(cubes(o, o.frame).is_empty());
+        let far = cubes(o, o.frame - (f64::from(RATE) * 3.99) as i64);
+        assert!(!far.is_empty() && far[0].scale[0] < 0.01);
+        assert!(cubes(o, 0).is_empty(), "not in view yet");
+    }
+}

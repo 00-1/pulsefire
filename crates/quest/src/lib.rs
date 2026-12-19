@@ -23,6 +23,7 @@ pub mod lifecycle;
 pub mod harness;
 pub mod math;
 pub mod mesh;
+pub mod obstacles;
 pub mod perf;
 pub mod pulse;
 pub mod reward_preview;

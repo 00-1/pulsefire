@@ -49,6 +49,22 @@ A thin **progress line** under the life bar fills until the last note. Tutorial,
 | **Burst** | `burst` | Either or L/R | Head plus 2–8 small linked pips along a direction, step 1/8 or 1/16 beat | The head and each pip are separate notes with their own windows. Pip hit radii are 0.9× the head radius on Easy and Normal, 0.8× on Hard and Expert. |
 | **Void mine** | `mine` | — | Dark faceted shell in a slow purple X, with no ring (a closed ring means shoot). It drifts 15% slower than notes | Do not shoot. A hit costs health and breaks combo. If left alone it dissolves silently and counts toward nothing. |
 
+### Obstacles
+
+Walls and beams ride in with the land and reach the player on a beat (`core/src/obstacle.rs`, drawn in `quest/src/obstacles.rs`). They are not notes: each run works them out from its chart and arena, so charts and their hashes stay as they are and a replay meets the same ones.
+
+| Kind | Look | To pass |
+| --- | --- | --- |
+| **Wall** | A broken lattice of dark red blocks over one half of the view, bright edge and white arrow towards the open side | Lean 0.18 m to the open side |
+| **Beam** | The same overhead, on two posts, arrow down | Duck 0.18 m |
+
+* **Judged by the head** on the song clock. Being clear at any moment from 80 ms before the beat to 20 ms after is enough. An untracked head never hits one.
+* **A hit** breaks the combo and costs the life of a mine; a Full Combo needs none. The colours drain for 0.3 s and a few blocks break off ahead: no flash, and the player is never moved. **A pass** gives 100 × multiplier and no combo.
+* **The edge drawn is kinder than the one judged**: a head that looks clear is clear. Blocks shrink away between 1.1 and 0.4 m from the face.
+* **Targets stay in sight**: a player who has moved has a clear line to every target and hold due in the last 0.55 s before it passes, from 0.12 s before each is due. A place with no such kind is left empty. Nothing comes in the first two bars or the last one.
+* **How many**: at least 32, 24, 16 or 12 beats apart from Easy to Expert. SETTINGS > COMFORT > OBSTACLES: OFF, LOW (half as many), FULL (default).
+* **Seated**: no beams, walls only, and a lean of 0.12 m. The tutorial and calibration have none.
+
 **Shape rules as implemented** (2026-12-18, Claude worker 4; `pulsefire_core::judge`, CI-tested, not playtested):
 
 * "1/8" for hold ticks, release slack and burst steps means an **eighth note** (240 ticks at PPQ 480); bursts may also step in sixteenths (120 ticks).
@@ -366,7 +382,7 @@ The best replay per chart is saved as `replays/<song>-<diff>.pfr`, a compact bin
 | Input | Dominant hand (affects menu pointer default and Easy lane bias: on Easy every lock point and hold path turns 6° toward the dominant side, recorded in replays); trigger or grip fires; pull (how deep the button is when it fires: AUTO = the runtime's own point, or 20/35/50/70%, released at 60% of that; the crossing time is interpolated between syncs, `quest/src/trigger.rs`); aim angle −30…+30° (tilts both blasters, their shots and the menu pointer; + is up); input offset ms (−150…+250, 1 ms steps) |
 | Visual | Visual offset ms (−250…+150); approach speed ×0.8–1.3; early/late ms numbers on/off; target brightness 70–130% |
 | Haptics | Strength 0–100% (default 70); off |
-| Comfort | Seated mode (lowers and compresses grid, recentres forward); arena motion reduce (disables background pulse scaling); beat lines on/off; recentre on start (off by default; when on, a song start from song select re-faces the arena where the player looks, waiting at most 0.3 s for the runtime) |
+| Comfort | Seated mode (lowers and compresses grid, recentres forward); obstacles off, low or full; arena motion reduce (disables background pulse scaling); beat lines on/off; recentre on start (off by default; when on, a song start from song select re-faces the arena where the player looks, waiting at most 0.3 s for the runtime) |
 | Accessibility | Colourblind palette: Default (cyan/amber), Deuteranopia/Protanopia (blue/orange-yellow), Tritanopia (magenta/green), Mono + shape only; aim assist (run flagged) |
 | Audio | Music, SFX, hit-sound and world (soundscape) volumes; 0 is off |
 | Display | Refresh rate 90 / 120 Hz (offered only if the runtime advertises it); performance HUD on/off |

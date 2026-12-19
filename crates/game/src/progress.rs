@@ -89,6 +89,8 @@ pub struct RunResult {
     pub max_combo: u32,
     /// perfect, great, good, miss, mine hits, strays.
     pub counts: [u32; 6],
+    /// Walls and beams passed, and how many there were.
+    pub obstacles: (u32, u32),
     /// Mean and standard deviation of hit error, ms (positive = late).
     pub timing_ms: Option<(f64, f64)>,
     /// Hits per [`hist_bin`] (early on the left), from judged hits.
@@ -137,6 +139,7 @@ impl RunResult {
             perfect_run: s.perfect_run(),
             max_combo: s.max_combo,
             counts: [s.perfect, s.great, s.good, s.miss, s.mine_hit, s.stray],
+            obstacles: (s.obstacles_passed, s.obstacles_passed + s.obstacles_hit),
             timing_ms: s.timing_stats_ms(rate),
             hist: histogram(s.hit_errors(), rate),
             speed_pct: 100,
@@ -431,6 +434,7 @@ pub(crate) mod tests {
             perfect_run: false,
             max_combo: 10,
             counts: [10, 5, 2, 1, 0, 0],
+            obstacles: (0, 0),
             timing_ms: Some((15.4, 20.0)),
             hist: [0; HIST_BINS],
             speed_pct: 100,
