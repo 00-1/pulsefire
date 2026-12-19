@@ -44,10 +44,10 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 
 ## In progress
 - [ ] Claude worker 1 (lw1) 2026-12-19 01:30 — Biome soundscapes: a procedural ambience bed per song (wind, rain, fire, insects, bubbles, chimes) in menus, pause, count-in and breaks, quiet under the music. `audio/src/ambience.rs`, mixer controls, host wiring. No scenery or shader changes.
-- [ ] Astra 2026-12-19 01:20 — Bot gate sampling (S, optional): `BotStyle::normals` is keyed by (seed, note id, sub) and not by song, so one unlucky aim roll repeats in every song that has that note id (0x5eed: #142 pip 2, #217 pip 1). Add the song to the key for independent samples; the Hard and Expert floors then need re-measuring.
 - [ ] Claude worker 4 (lw4) 2026-12-18 23:55 — VISUAL PASS piece 1, the base for the rest: look note, and the ride itself (streamed voxel terrain scrolling past on the beat clock, one biome per song, replacing the grid floor and skylines in `quest/src/scenery.rs`). Pieces free to claim beside it: (2) hits, misses and drifting particles as voxel debris, (3) targets and mines as voxel/crystal bodies, (4) guns, (5) menu and text look. Please leave `scenery.rs`, the floor in `game.rs` and the shaders to piece 1 until it lands.
 
 ## Done
+- [x] Astra 2026-12-19 01:20 — Song-specific bot errors and measured accuracy floors (2252718, 1752365). See STATUS.md.
 - [x] Astra 2026-12-19 01:00 — Expert peak instances and vertices (9ffa85f, 5b12ace). The screenshot job checks both limits on each terrain push. Baseline in STATUS.md.
 - [x] Claude worker 1 (lw1) 2026-12-19 — VISUAL PASS piece 5: menus as voxel slabs, raised buttons, block titles, HUD digits and words as tiles, life bar in blocks (`slab`, `block_text` in `game/src/ui.rs`). Headset check: pass C15.
 - [x] Claude worker 1 (lw1) 2026-12-19 — TOUR for one hand: the 1 HAND switch on every TOUR page, with bests of its own. Headset check: pass C15.
