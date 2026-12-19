@@ -31,6 +31,7 @@ mod scoring;
 mod shed;
 mod split;
 mod startle;
+mod cower;
 mod topple;
 mod torn;
 pub(crate) mod swoop;
@@ -2061,6 +2062,7 @@ impl Play {
                         id: tg.id,
                     };
                     let st = startle::flinch(&self.startles, st, head, t);
+                    let st = cower::cower(st, hands, cower::feared(tg.kind), to_hit, t);
                     match tg.form {
                         Form::Guard { side } => {
                             // The weak spot glows on the judged point; its owner
