@@ -48,7 +48,7 @@ mod tests {
     use crate::enemies::{self, Species::*, Stance};
     use crate::game::Scene;
     use crate::math;
-    use crate::mesh::BASE_MESHES;
+    use crate::mesh::{MeshId, BASE_MESHES};
 
     #[test]
     fn the_hammers_take_turns_and_the_bellows_close_on_the_beat() {
@@ -106,5 +106,108 @@ mod tests {
                 assert!(corners <= quads * 6, "{species:?}: {} quads", corners / 6);
             }
         }
+    }
+
+    #[test]
+    fn a_full_burst_carries_both_machine_colours_for_every_starting_cell() {
+        use crate::debris::{shatter, Burst, Made};
+
+        let mut scene = Scene::default();
+        let mut pieces = Vec::new();
+        let body = crate::game::LEFT_COLOUR;
+        let trim = [0.5, 1.0, 0.16];
+        for species in [Crucible, Stamper, Bellows, Furnace] {
+            let cells = enemies::cells(species);
+            for seed in 0..cells.len() as u32 {
+                let burst = Burst {
+                    pos: [0.0, 1.6, -7.0],
+                    along: [0.0, 0.0, -1.0],
+                    radius: 0.36,
+                    body,
+                    hot: [1.0, 0.95, 0.7],
+                    made_of: Some(Made { cells, trim }),
+                    force: 1.0,
+                    count: 24,
+                    seed,
+                };
+                scene.clear();
+                pieces.clear();
+                shatter(&mut pieces, 24, &burst, 0.0);
+                for p in &pieces {
+                    p.draw(0.0, &mut scene);
+                }
+                for colour in [body, trim] {
+                    assert!(scene.lists[MeshId::Cube as usize].iter().any(|c| c.color[..3] == colour), "{species:?} seed {seed}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn hard_drop_machines_line_up_with_the_same_shots_with_or_without_the_giant() {
+        use crate::boss;
+        use crate::game::{HandPose, Play};
+        use crate::harness::{HEAD, RATE};
+        use pulsefire_audio::song::{find, Song};
+        use pulsefire_core::chart::{Difficulty, Hand, NoteKind, Shape};
+        use pulsefire_core::judge::{Form, Judgement, TargetState};
+        use pulsefire_core::tempo::PPQ;
+
+        // Keep the taps and complete armour sequences of the boss fight
+        // with the chart's own note IDs, lanes, hands and tempo.
+        let spec = find("ember-relay").unwrap();
+        let mut chart = Song::generate(spec).chart(Difficulty::Hard);
+        let bars = spec.boss_bars();
+        let ticks = [bars.start, bars.end].map(|bar| bar * 4 * u64::from(PPQ));
+        chart.notes.retain(|note| {
+            let end = match note.shape {
+                Shape::Tap if note.kind != NoteKind::Mine => note.tick,
+                Shape::Armour { n, step } => note.tick + u64::from(n) * step,
+                _ => return false,
+            };
+            note.tick >= ticks[0] && end < ticks[1]
+        });
+        let mut plain = Play::new(&chart, RATE, HEAD);
+        let mut forge = Play::new(&chart, RATE, HEAD);
+        forge.view = crate::app::view_of(&pulsefire_game::Profile::default(), spec.id);
+        forge.set_boss(ticks.map(|tick| chart.tempo.tick_to_frame(tick, RATE)));
+        let mut scene = Scene::default();
+        let mut seen = [false; 3];
+        let mut cues = Vec::new();
+        let draw_at = |play: &Play, frame: i64, t: f64, scene: &mut Scene| {
+            scene.clear();
+            play.build_scene(frame, t, chart.tempo.beat_at_seconds(t), &[HandPose::default(); 2], scene);
+        };
+        let giant = |scene: &Scene| scene.lists[BASE_MESHES + Furnace as usize].iter().any(|m| m.pos[..3] == boss::CENTRE);
+        for i in 0..plain.judge.targets().len() {
+            let tg = plain.judge.targets()[i];
+            let p = plain.judge.position(&tg, tg.frame);
+            let t = tg.frame as f64 / f64::from(RATE);
+            draw_at(&forge, tg.frame, t, &mut scene);
+            assert!(giant(&scene));
+            let at = |m: &crate::game::Instance| m.pos[..3] == [p.x, p.y, p.z];
+            assert!(scene.lists[MeshId::Ring as usize].iter().any(at));
+            if matches!(tg.form, Form::Armour { .. }) {
+                assert!(scene.lists[BASE_MESHES + Furnace as usize].iter().any(at));
+            } else {
+                let slot = [Crucible, Stamper, Bellows].iter().position(|s| scene.lists[BASE_MESHES + *s as usize].iter().any(at));
+                seen[slot.expect("machine in the timing ring")] = true;
+            }
+            let hand = if tg.kind == NoteKind::Right { Hand::Right } else { Hand::Left };
+            let aim = HandPose { pos: HEAD, rot: math::quat_look([p.x, p.y - HEAD[1], p.z]), valid: true };
+            for play in [&mut plain, &mut forge] {
+                cues.clear();
+                play.shoot(tg.frame, hand, aim, t, &mut cues);
+                play.update(tg.frame, t, &mut cues);
+            }
+            assert_eq!(forge.outcomes(), plain.outcomes());
+            assert_eq!(forge.judge.state(i), TargetState::Done(Judgement::Perfect));
+            if i + 1 == plain.judge.targets().len() {
+                draw_at(&forge, tg.frame, t, &mut scene);
+                assert!(!giant(&scene), "the furnace breaks on the final shot");
+            }
+        }
+        assert_eq!(seen, [true; 3]);
+        assert_eq!(forge.score.score, plain.score.score);
     }
 }
