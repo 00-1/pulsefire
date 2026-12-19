@@ -11,6 +11,7 @@
 //! vectors have grown, and is unit-tested on Linux.
 
 mod grade;
+mod hit_glow;
 mod hold_input;
 mod listener;
 
@@ -554,6 +555,8 @@ pub struct Play {
     combo_ring: Option<[f32; 3]>,
     combo_break: f64,
     mine_hit: f64,
+    /// Display-clock seconds of the last Perfect or Great enemy hit.
+    hit_glow: f64,
     heat: Heat,
     /// Display-clock seconds the run failed at (health reached 0).
     fail_t: Option<f64>,
@@ -630,6 +633,7 @@ impl Play {
             combo_ring: None,
             combo_break: f64::MIN,
             mine_hit: f64::MIN,
+            hit_glow: f64::MIN,
             heat: Heat::default(),
             fail_t: None,
             progress_end: None,
@@ -1359,6 +1363,11 @@ impl Play {
             }
         }
         if burst > 0.0 && !self.view.reduce_motion {
+            // Hold ticks and the first hand of a twin returned above.
+            // Only a graded shot can retrigger the lights.
+            if matches!(o.judgement, Judgement::Perfect | Judgement::Great) {
+                self.hit_glow = t;
+            }
             let count = (PARTICLES_PER_HIT as f32 * burst * (1.0 + 0.75 * heat) * if pip { 0.5 } else { 1.0 }).round() as u32;
             // The target breaks into its own colour, with the grade's in it.
             let target = o.note_id.and_then(|id| self.judge.targets().iter().find(|g| g.id == id && pip == matches!(g.role, Role::Pip(_)))).copied();
@@ -1456,8 +1465,8 @@ impl Play {
     }
 
     /// [`Play::build_scene`] with the song's [`PulseTrack`]: the backdrop
-    /// flashes on its accents and the land's lights on its kicks (GAME_DESIGN
-    /// §8/§9). `None` (calibration, tests) flashes both on every beat.
+    /// flashes on accents and the land's lights on kicks. Graded hits can
+    /// briefly light both (§8). `None` keeps calibration on the beat alone.
     /// `sights` false draws the blasters without laser sights (paused: the
     /// menu pointer is the only laser).
     pub fn build_scene_with(&self, frame: i64, t: f64, beat: f64, pulses: Option<&PulseTrack>, sights: bool, hands: &[HandPose; 2], scene: &mut Scene) {
@@ -1479,7 +1488,9 @@ impl Play {
         // Restore saturation over the mine shockwave's lifetime.
         let fade = if calm { 0.0 } else { (1.0 - (t - self.mine_hit) / 0.3).clamp(0.0, 1.0) as f32 };
         let track = pulses.filter(|_| !calm).map(|p| &p.show);
-        arena(scene, &self.view, if calm { 0.0 } else { beat }, pulse, fade, track, self.heat.at(t));
+        // Leave the musical pulse alone for mines, obstacles and the HUD.
+        let hit = if track.is_some() && self.fail_t.is_none() { hit_glow::level(t - self.hit_glow) } else { 0.0 };
+        arena(scene, &self.view, if calm { 0.0 } else { beat }, pulse, hit, fade, track, self.heat.at(t));
 
         // Freeze decorative rotation and wobble only. Approach and tracking use the song frame.
         let spin_time = if calm { 0.0 } else { t };
@@ -1943,7 +1954,7 @@ pub fn ambient_scene(scene: &mut Scene, t: f64, beat: Option<(f64, Option<&Pulse
         Some((_, Some(track))) if !reduce_motion => Some(&track.show),
         _ => None,
     };
-    arena(scene, view, b, pulse, 0.0, track, MENU_HEAT);
+    arena(scene, view, b, pulse, 0.0, 0.0, track, MENU_HEAT);
     // Menus: no free sights. The menu's pointer laser (one hand at a time) is
     // the only ray, so the idle hand shows no second laser and the pointing
     // hand no 6 m sight through the panel.
@@ -2066,10 +2077,9 @@ impl ArenaPulse {
     }
 }
 
-/// When the arena flashes during a song (GAME_DESIGN §8 "the arena backdrop
-/// pulses only on salience-3 beats", §9 "monolith edges pulse with the
-/// kick"), in beats from the song start. Built once per prepared song on the
-/// song bank's worker; lookups are a binary search (no allocation per frame).
+/// Musical lighting cues in beats from the song start (GAME_DESIGN §8/§9).
+/// Built once per prepared song on the song bank's worker. Hit lighting is
+/// local to a play and never changes this shared schedule.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PulseTrack {
     /// Distinct beats holding a salience-3 event, ascending.
@@ -2166,10 +2176,11 @@ fn platform(scene: &mut Scene, c: [f32; 3], level: f32, pulse: f32) {
 
 /// `heat` 0..=1 lights the show's beams (the multiplier in play). Without a
 /// `track` the light is steady and the land the plain one.
-fn arena(scene: &mut Scene, view: &View, beat: f64, pulse: ArenaPulse, fade: f32, track: Option<&ShowTrack>, heat: f32) {
+fn arena(scene: &mut Scene, view: &View, beat: f64, music: ArenaPulse, hit: f32, fade: f32, track: Option<&ShowTrack>, heat: f32) {
     let show = &track.map_or_else(Show::default, |t| t.at(beat));
-    let kick = pulse.kick;
-    let pulse = pulse.backdrop;
+    // Each light takes the brighter cue. Never add a hit to a downbeat.
+    let kick = music.kick.max(0.5 * hit);
+    let pulse = music.backdrop.max(hit);
     let tint = |rgb: [f32; 3]| {
         let grey = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
         rgb.map(|v| v * (1.0 - fade) + grey * fade)
@@ -2207,8 +2218,8 @@ fn arena(scene: &mut Scene, view: &View, beat: f64, pulse: ArenaPulse, fade: f32
         scene.ground.push(Ground { piece: m.piece, behind: true, inst });
     });
     scenery::sky(scene, c, sun, pulse, view.sky * show.level, scenery::weather(view.theme, beat));
-    show::draw(scene, show, beat, heat, pulse, sun, view.sky);
-    debris::air(scene, view.theme, beat, &debris::Air { base: c, accent: sun, pulse, level: show.level * (0.5 + 0.5 * view.sky), amount: view.sky });
+    show::draw(scene, show, beat, heat, music.backdrop, sun, view.sky);
+    debris::air(scene, view.theme, beat, &debris::Air { base: c, accent: sun, pulse: music.backdrop, level: show.level * (0.5 + 0.5 * view.sky), amount: view.sky });
     debris::fountains(scene, show, sun, view.sky);
 }
 

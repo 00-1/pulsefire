@@ -548,9 +548,10 @@ The three danger rows (`quest/src/danger.rs`) only apply to runs that can fail: 
 * Small speakers lose the kick's fundamental. An opt-in stage (`audio/src/speaker.rs`) adds its harmonics 2 to 4, does the same for the bass, and trims the music below 80 Hz. Whether it becomes the default on the built-in speakers is decided on the headset (pass F2).
 * Tails are trimmed to 120 ms, or to the next 16th if that is sooner.
 * At most 8 SFX voices play at once. When full, cosmetic voices are dropped (and counted) before hit voices. If all eight are busy with feedback, a dodge or duck warning takes the oldest voice it can use. A new sound cannot replace a warning already playing.
-* No feedback flash exceeds 40% of the brightness of an imminent target.
+* In the target field, feedback flashes stay at or below 40% of the brightness of an imminent target. The distant scenery and the platform rim have separate limits below.
 * Combo accents are ducked under a hit on the same tick.
-* The arena backdrop pulses only on salience-3 beats.
+* Salience-3 accents light the backdrop and kicks light the land. A Perfect or Great shot can also light the beat sun, sky, beat lines and platform rim at up to 35% of an accent, and the land’s lamps at up to 17.5% of a kick. Each light uses the stronger cue. The hit fades to about 30% of its peak in 100 ms and ends at 500 ms.
+* Burst pips count as shots. A twin lights the arena once, on completion. Hold ticks, mines and obstacles add no light. Reduce Motion, calibration and the fail sequence omit the hit lighting.
 
 ## 9. Art direction and performance budget
 
