@@ -83,9 +83,33 @@ pub fn ray_sphere(ray: Ray, center: Vec3, radius: f32) -> Option<f32> {
 
 /// Point from player-centred spherical coordinates. Azimuth 0 is straight
 /// ahead (-Z), positive to the right; elevation positive up.
+/// Targets, holds and slugs are placed and judged from these, so they use
+/// [`sin_cos_deg`] and come out the same on every device.
 pub fn spherical(az_deg: f32, el_deg: f32, dist: f32, eye_height: f32) -> Vec3 {
-    let (az, el) = (az_deg.to_radians(), el_deg.to_radians());
-    v3(dist * el.cos() * az.sin(), eye_height + dist * el.sin(), -dist * el.cos() * az.cos())
+    let ((az_s, az_c), (el_s, el_c)) = (sin_cos_deg(az_deg), sin_cos_deg(el_deg));
+    v3(dist * el_c * az_s, eye_height + dist * el_s, -dist * el_c * az_c)
+}
+
+/// Sine and cosine of an angle in degrees, from sums and products alone.
+/// `f32::sin` comes from the platform's maths library and may round its last
+/// bit differently on a headset than on a desktop; this may not. Exact at
+/// multiples of 90 degrees, within an ulp of `sin` and `cos` elsewhere.
+pub fn sin_cos_deg(deg: f32) -> (f32, f32) {
+    let d = f64::from(deg);
+    // Quarter turns and the rest, within 45 degrees.
+    let q = (d / 90.0).round();
+    let r = (d - 90.0 * q) * (std::f64::consts::PI / 180.0);
+    let r2 = r * r;
+    // Taylor series to r^13 and r^14: past f32's precision within 45 degrees.
+    let s = r * (1.0 + r2 * (-1.0 / 6.0 + r2 * (1.0 / 120.0 + r2 * (-1.0 / 5040.0 + r2 * (1.0 / 362_880.0 + r2 * (-1.0 / 39_916_800.0 + r2 / 6_227_020_800.0))))));
+    let c = 1.0 + r2 * (-0.5 + r2 * (1.0 / 24.0 + r2 * (-1.0 / 720.0 + r2 * (1.0 / 40_320.0 + r2 * (-1.0 / 3_628_800.0 + r2 * (1.0 / 479_001_600.0 - r2 / 87_178_291_200.0))))));
+    let (sin, cos) = match (q as i64).rem_euclid(4) {
+        0 => (s, c),
+        1 => (c, -s),
+        2 => (-s, -c),
+        _ => (-c, s),
+    };
+    (sin as f32, cos as f32)
 }
 
 /// Length of (x, y) for anything that decides a chart. `f32::hypot` comes from
@@ -106,17 +130,27 @@ mod tests {
             ("moments.rs", include_str!("../../audio/src/song/moments.rs")),
             ("bursts.rs", include_str!("../../audio/src/song/bursts.rs")),
             ("twins.rs", include_str!("../../audio/src/song/twins.rs")),
+            ("runs.rs", include_str!("../../audio/src/song/runs.rs")),
+            ("hats.rs", include_str!("../../audio/src/song/hats.rs")),
             ("modifier.rs", include_str!("modifier.rs")),
             ("chart.rs", include_str!("chart.rs")),
             ("tempo.rs", include_str!("tempo.rs")),
+            ("geom.rs", include_str!("geom.rs")),
+            ("judge.rs", include_str!("judge.rs")),
+            ("obstacle.rs", include_str!("obstacle.rs")),
+            ("slug.rs", include_str!("obstacle/slug.rs")),
         ] {
             for (n, line) in source.split("mod tests {").next().unwrap().lines().enumerate() {
                 // Decibels are loudness, which is no part of a chart.
                 if line.contains("10f32.powf(") && line.contains(" / 20.0)") {
                     continue;
                 }
-                for call in [".hypot(", ".sin(", ".cos(", ".tan(", ".sin_cos(", ".atan2(", ".acos(", ".exp(", ".ln(", ".log2(", ".log10(", ".powf(", ".powi(", ".cbrt("] {
-                    assert!(!line.contains(call), "{name}:{}: {call}", n + 1);
+                assert!(!line.contains("libm::"), "{name}:{}: libm", n + 1);
+                // As methods, and as `f32::hypot(x, y)` and the like.
+                for call in ["hypot(", "sin(", "cos(", "tan(", "sin_cos(", "asin(", "atan(", "atan2(", "acos(", "exp(", "ln(", "log2(", "log10(", "powf(", "powi(", "cbrt("] {
+                    for how in [".", "::"] {
+                        assert!(!line.contains(&format!("{how}{call}")), "{name}:{}: {how}{call}", n + 1);
+                    }
                 }
             }
         }
@@ -131,6 +165,36 @@ mod tests {
         assert!(ray_sphere(r, v3(0.29, 0.0, -5.0), 0.3).is_some());
         assert!(ray_sphere(r, v3(0.31, 0.0, -5.0), 0.3).is_none());
         assert!(ray_sphere(r, v3(0.0, 0.0, 5.0), 0.3).is_none());
+    }
+
+    #[test]
+    fn length_is_exact_where_it_can_be() {
+        assert_eq!(length(3.0, 4.0).to_bits(), 5.0f32.to_bits());
+        assert_eq!(length(-0.6, 0.8).to_bits(), 1.0f32.to_bits());
+    }
+
+    #[test]
+    fn sin_cos_deg_matches_the_library_and_is_exact_on_the_axes() {
+        for k in -8..=8 {
+            let (s, c) = sin_cos_deg(45.0 * k as f32);
+            if k % 2 == 0 {
+                let want = [(0.0, 1.0), (1.0, 0.0), (0.0, -1.0), (-1.0, 0.0)][(k as i64).rem_euclid(8) as usize / 2];
+                assert_eq!((s, c), want, "{} degrees", 45 * k);
+            } else {
+                assert_eq!(s.abs(), c.abs(), "{} degrees", 45 * k);
+            }
+        }
+        assert_eq!(sin_cos_deg(30.0).0, 0.5);
+        assert_eq!(sin_cos_deg(60.0).1, 0.5);
+        // A quarter-degree sweep over the angles targets, holds and slugs use, and past them.
+        for k in -2880..=2880 {
+            let deg = k as f32 / 4.0;
+            let (s, c) = sin_cos_deg(deg);
+            let (ws, wc) = (f64::from(deg).to_radians().sin(), f64::from(deg).to_radians().cos());
+            let ulp = |w: f64| f64::from(f32::EPSILON) * w.abs().max(f64::from(f32::MIN_POSITIVE));
+            assert!((f64::from(s) - ws).abs() <= ulp(ws).max(1e-9), "sin {deg}: {s} against {ws}");
+            assert!((f64::from(c) - wc).abs() <= ulp(wc).max(1e-9), "cos {deg}: {c} against {wc}");
+        }
     }
 
     #[test]

@@ -106,7 +106,7 @@ impl Obstacle {
             Kind::WallLeft => at.x - self.clear,
             Kind::WallRight => -at.x - self.clear,
             Kind::Beam => -at.y - self.clear,
-            Kind::Slug { .. } => at.x.hypot(at.y) - self.clear,
+            Kind::Slug { .. } => crate::geom::length(at.x, at.y) - self.clear,
         }
     }
     /// Metres in front of the head at song frame `frame` (negative: behind).

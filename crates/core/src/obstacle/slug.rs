@@ -15,8 +15,9 @@ pub const SLUG_M: f32 = 18.0;
 pub const SLUG_RADIUS_M: f32 = 0.5;
 /// How far the head moves aside to let one by, standing, metres.
 pub const SLUG_CLEAR_M: f32 = 0.16;
-/// Closest it may come to a target in view at the same time, degrees.
-const APART_DEG: f32 = 9.0;
+/// Closest it may come to a target in view at the same time: the cosine of
+/// 9 degrees, written out so that every device draws the same line.
+const APART_COS: f32 = 0.987_688_34;
 /// Beats kept free after the last obstacle before one is fired, and before
 /// the next obstacle once it has passed.
 const AFTER_BEATS: u64 = 1;
@@ -117,12 +118,11 @@ impl Place<'_> {
                 })
             }))
             .collect();
-        let apart = APART_DEG.to_radians().cos();
         let seed = (self.chart.seed as u32 ^ n.wrapping_mul(0x9E37_79B9)).wrapping_mul(0x85EB_CA6B) >> 16;
         let spots = BEARINGS.len() * ELEVATIONS.len();
         let kind = (0..spots).map(|k| (k + seed as usize) % spots).map(|k| (BEARINGS[k % BEARINGS.len()], ELEVATIONS[k / BEARINGS.len()])).find(|&(az, el)| {
             let dir = spherical(f32::from(az), f32::from(el), 1.0, 0.0).norm();
-            near.iter().all(|p| p.dot(dir) < apart)
+            near.iter().all(|p| p.dot(dir) < APART_COS)
         })?;
         let mut o = Obstacle::at(Kind::Slug { az: kind.0, el: kind.1 }, tick, tempo, self.rate, self.seated);
         o.speed = SLUG_M / ((frame - fired) as f32 / self.rate as f32);
@@ -181,6 +181,11 @@ mod tests {
         j.update_inputs(&[], o.frame + 24_000, &mut out);
         out.retain(|x| x.target_frame == o.frame && x.part == Part::Obstacle || x.judgement == Judgement::Stray);
         out
+    }
+
+    #[test]
+    fn the_cut_off_is_nine_degrees() {
+        assert_eq!(APART_COS, 9f64.to_radians().cos() as f32);
     }
 
     #[test]
