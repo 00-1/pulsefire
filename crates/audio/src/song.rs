@@ -889,21 +889,21 @@ const EARLY_SHARE: [(&str, [usize; 4]); 11] = [
 
 /// Level of every drop before the last, which plays in full (-0.9 dB).
 const HELD_BACK: f32 = 0.9;
-/// Level of each song's verses, dB, so that its first drop lands 2.5 LU above
+/// Level of each song's verses, so that its first drop lands 2.5 LU above
 /// them. The sim's `balance` report prints where it does and fails under 2.
-const VERSE_DB: [(&str, f32); 12] = [
-    ("glasswork", -4.8),
-    ("ember-relay", -3.1),
-    ("static-bloom", -2.7),
-    ("lantern-drift", -3.1),
-    ("copper-circuit", -2.4),
-    ("undertow", -3.4),
-    ("parallax-engine", -3.0),
-    ("moth-parade", -2.5),
-    ("salt-radio", -2.9),
-    ("second-wind", -2.7),
-    ("night-courier", -3.1),
-    ("tin-carousel", -2.2),
+const VERSE_LEVEL: [(&str, f32); 12] = [
+    ("glasswork", 0.575),
+    ("ember-relay", 0.700),
+    ("static-bloom", 0.733),
+    ("lantern-drift", 0.700),
+    ("copper-circuit", 0.759),
+    ("undertow", 0.676),
+    ("parallax-engine", 0.708),
+    ("moth-parade", 0.750),
+    ("salt-radio", 0.716),
+    ("second-wind", 0.733),
+    ("night-courier", 0.700),
+    ("tin-carousel", 0.776),
 ];
 
 impl SongSpec {
@@ -913,8 +913,7 @@ impl SongSpec {
     }
 
     fn verse_level(&self) -> f32 {
-        let db = VERSE_DB.iter().find(|(id, _)| *id == self.id).map_or(-2.0, |(_, db)| *db);
-        10f32.powf(db / 20.0)
+        VERSE_LEVEL.iter().find(|(id, _)| *id == self.id).map_or(0.8, |(_, v)| *v)
     }
 
     /// Figures passed over before the last drop.
