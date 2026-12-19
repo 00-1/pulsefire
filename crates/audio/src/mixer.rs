@@ -799,6 +799,7 @@ impl Mixer {
                 _ => 0.0,
             };
             let var = match c.sfx {
+                Sfx::HoldTick => (c.variant & 255) as f32 / 255.0,
                 Sfx::Metronome => (c.variant == 1) as u8 as f32,
                 Sfx::Milestone => ((c.variant >> 8) & 1) as f32,
                 _ => var,
@@ -1587,6 +1588,44 @@ mod tests {
         assert_eq!(Sfx::tuned_hz(Impact::Core.variant(note)), 880.0);
     }
 
+    fn onset_power(x: &[f32], rate: u32, hz: f32) -> f32 {
+        let mut z = [0.0; 2];
+        for (i, f) in x.chunks_exact(2).take(rate as usize / 50).enumerate() {
+            let (s, c) = (std::f32::consts::TAU * hz * i as f32 / rate as f32).sin_cos();
+            z[0] += f[0] * s;
+            z[1] += f[0] * c;
+        }
+        z[0] * z[0] + z[1] * z[1]
+    }
+
+    #[test]
+    fn held_pulses_shift_energy_up_an_octave_at_similar_level() {
+        for rate in [44_100, 48_000, 96_000] {
+            for note in [70, 81, 86] {
+                let tuned = Sfx::tuned_variant(note, u32::MAX);
+                let f = Sfx::tuned_hz(tuned);
+                let mut previous = 0.0;
+                let mut first = 0.0;
+                for k in 1..6 {
+                    let q = Arc::new(SfxQueue::new());
+                    let mut m = Mixer::new(rate, q.clone());
+                    q.push(sfx(Sfx::HoldTick, Sfx::hold_tick(tuned, k, 6)));
+                    let buf = render_all(&mut m, rate as usize / 12, 192);
+                    let power = |hz| onset_power(&buf, rate, hz);
+                    let ratio = power(2.0 * f) / power(f);
+                    let energy = buf.iter().map(|x| x * x).sum::<f32>();
+                    if k == 1 {
+                        first = energy;
+                        assert!(ratio < 0.1);
+                    }
+                    assert!(ratio > previous && (0.7..1.4).contains(&(energy / first)), "{rate} {note} {k} {ratio} {previous} {}", energy / first);
+                    previous = ratio;
+                }
+                assert!(previous > 2.0);
+            }
+        }
+    }
+
     #[test]
     fn multi_hit_resonances_follow_the_note_and_leave_room_for_the_next_hit() {
         use crate::synth::Impact::*;
@@ -1600,15 +1639,7 @@ mod tests {
             };
             let [plain, plate, core, shard] = [Plain, Plate, Core, Shard].map(|i| play(i, 192));
             let energy = |x: &[f32], ms| x[2 * (rate as usize * ms / 1000)..].iter().map(|s| s * s).sum::<f32>();
-            let power = |x: &[f32], hz: f32| {
-                let mut z = [0.0; 2];
-                for (i, f) in x.chunks_exact(2).take(rate as usize / 50).enumerate() {
-                    let (s, c) = (std::f32::consts::TAU * hz * i as f32 / rate as f32).sin_cos();
-                    z[0] += f[0] * s;
-                    z[1] += f[0] * c;
-                }
-                z[0] * z[0] + z[1] * z[1]
-            };
+            let power = |x: &[f32], hz| onset_power(x, rate, hz);
             for (i, x, ms) in [(Plate, &plate, 70), (Core, &core, 120), (Shard, &shard, 45)] {
                 let alt = play(i, 127);
                 let end = 2 * (rate as usize * ms / 1000);

@@ -186,6 +186,14 @@ impl Sfx {
         TUNED | u32::from(note & 0x7F) << 24 | Self::hit_seed(id)
     }
 
+    /// Keep the pitch byte. The low byte tracks the intermediate pulses
+    /// from dark to bright. The final tick gets a full hit instead.
+    pub fn hold_tick(tuned: u32, tick: u16, count: usize) -> u32 {
+        let span = count.saturating_sub(2).max(1);
+        let step = usize::from(tick.saturating_sub(1)).min(span);
+        (tuned & !255) | (step * 255 / span) as u32
+    }
+
     /// Pitch in Hz carried by a [`Sfx::tuned_variant`], else 0 (untuned).
     pub fn tuned_hz(variant: u32) -> f32 {
         if variant & TUNED == 0 { 0.0 } else { midi_to_hz((variant >> 24 & 0x7F) as f32) }
@@ -769,7 +777,10 @@ impl Voice {
                 let n = onepole(&mut self.lp, self.noise.next(), 1200.0, dt);
                 let f = if self.freq > 0.0 { self.freq } else { 880.0 };
                 let s = sine(adv(&mut self.ph[0], f, dt));
-                (n * 0.6 + s * 0.4) * decay(t, 0.01) * v * 0.18
+                // Trade the fundamental for its octave without changing key.
+                let octave = sine(2.0 * self.ph[0]);
+                let tone = s * (0.4 - 0.25 * self.var * self.var) + octave * (0.36 * self.var);
+                (n * 0.32 + tone) * decay(t, 0.01) * v * 0.18
             }
             Patch::Sfx(Sfx::Whoosh) => {
                 // Band of noise that swells within 25 ms and sinks in pitch,

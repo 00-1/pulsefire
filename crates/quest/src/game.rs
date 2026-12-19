@@ -1269,10 +1269,11 @@ impl Play {
         let variant = o.note_id.unwrap_or(0);
         let tuned = self.hit_notes.as_ref().and_then(|n| n.at(o.target_frame)).map_or(Sfx::hit_seed(variant), |n| Sfx::tuned_variant(n, variant));
         match (o.part, o.judgement) {
-            // Held tick: a light haptic pulse only (GAME_DESIGN §8).
-            (Part::Tick(_), Judgement::Perfect) => {
+            // Held tick: quiet pulse and light haptic (GAME_DESIGN §8).
+            (Part::Tick(k), Judgement::Perfect) => {
                 let hold = self.judge.holds().iter().find(|h| Some(h.id) == o.note_id);
-                if hold.is_some_and(|h| matches!(o.part, Part::Tick(k) if usize::from(k) == h.ticks.len())) {
+                let count = hold.map_or(0, |h| h.ticks.len());
+                if usize::from(k) == count {
                     // Held to the end: it rings and breaks like a hit.
                     cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::HitPerfect, pan, gain: 0.5, variant: tuned }));
                     if let Some(h) = o.hand {
@@ -1281,7 +1282,8 @@ impl Play {
                     self.shatter_note(o, 0.5, variant, t);
                     return;
                 }
-                cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::HoldTick, pan, gain: 0.5, variant: tuned }));
+                let variant = Sfx::hold_tick(tuned, k, count);
+                cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::HoldTick, pan, gain: 0.5, variant }));
                 if let Some(h) = o.hand {
                     cues.push(Cue::Haptic { hand: h as usize, amplitude: 0.35, ms: 8 });
                 }
