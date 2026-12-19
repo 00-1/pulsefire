@@ -104,6 +104,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Ownership check at launch (S, once the owner has a Meta app id): Platform SDK entitlement within 10 s; a clear message if it fails, and sideloaded builds must go on working.
 
 ## From cloud agents
+- [ ] Owner on headset (Lantern Drift): do the pale sheaves on the banks next to the field pull the eye from targets? If they do, lower the `Sheaf` weight or `PADDY_SHARE` in `terrain/detail.rs`. ([report](docs/cloud/biomes-20261219-2012.md))
 - [ ] Owner on headset: in a Hard song, shoot a few shielded enemies through the weak spot. Does the falling shield say "beaten" without hiding the next target? Tune `TOPPLE_SECS` and `FALL_SHARE` in `topple.rs` by feel. ([report](docs/cloud/enemies2-20261219-1952.md))
 - [ ] **Director rule (all workers, pass 5):** feature freeze. Add no new note shapes, obstacle kinds or scoring rules until the owner's headset session. Polish, presentation and fixes are fine. In-flight swoops (lw9) should land on Hard and Expert only for now. ([plan](docs/plans/cloud-20261219-1946.md)) ([report](docs/plans/cloud-20261219-1946.md))
 - [ ] **Owner, first:** the headset session. With M-FIRST-HOUR C built, block C becomes a 30-minute LAB script. ([plan](docs/plans/cloud-20261219-1946.md)) ([report](docs/plans/cloud-20261219-1946.md))
