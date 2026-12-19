@@ -10,6 +10,7 @@
 //! Everything here is deterministic and allocation-free per frame once the
 //! vectors have grown, and is unit-tested on Linux.
 
+mod clearance;
 mod deflect;
 mod dodge;
 mod grade;
@@ -582,6 +583,7 @@ pub struct Play {
     /// Obstacles for feedback: decided as they pass. The judge's own decide
     /// the score from the same samples a little later.
     dodge: Tracker,
+    clearance: clearance::Clearance,
     /// Where the head rests between obstacles: dodges are measured from it.
     rest: rest::Rest,
     outcomes: Vec<Outcome>,
@@ -699,6 +701,7 @@ impl Play {
             heads: AimQueue::default(),
             head_through: i64::MIN,
             dodge: Tracker::default(),
+            clearance: clearance::Clearance::default(),
             rest: rest::Rest::default(),
             outcomes: Vec::with_capacity(32),
             tracers: Vec::with_capacity(16),
@@ -1653,7 +1656,8 @@ impl Play {
         // Both eyes share the lattice. Use the viewer's current position,
         // including in WATCH, while the obstacle stays on its original path.
         let in_view = self.pending_obstacles().first().is_some_and(|o| o.distance(frame, self.rate) <= pulsefire_core::obstacle::VIEW_M);
-        scene.sightlines.begin(viewer, in_view);
+        let guide = if sights && self.fail_t.is_none() { self.clearance.guide(frame, t) } else { None };
+        scene.sightlines.begin(viewer, in_view || guide.is_some());
         for i in self.judge.visible_range(frame) {
             if live <= 0.0 {
                 break;
@@ -1869,6 +1873,9 @@ impl Play {
         let broke = (1.0 - ((t - self.combo_break) / SWELL_SECS) as f32).clamp(0.0, 1.0);
         let (base, k) = (self.hud_base(), self.hud_scale());
         hud(scene, &self.score, shown, base, k, pulse.backdrop, [swell(self.combo_swell), swell(self.mult_swell)], broke);
+        if let Some(g) = guide {
+            g.draw(scene, base, k);
+        }
         // The judge overlay's strip and press ticks use the same place.
         if let (Some(end), false) = (self.progress_end, self.overlay_shown()) {
             progress_line(scene, frame as f32 / end.max(1) as f32, base, k);

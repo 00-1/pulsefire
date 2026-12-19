@@ -8,6 +8,7 @@ impl Play {
     pub fn set_obstacles(&mut self, list: Vec<Obstacle>) {
         self.judge.set_obstacles(list);
         self.dodge = self.judge.obstacles().clone();
+        self.clearance = Default::default();
         self.head_through = i64::MIN;
         self.heads = AimQueue::default();
     }
@@ -20,13 +21,16 @@ impl Play {
         let hold = self.pending_obstacles().first().is_some_and(|o| o.distance(frame, self.rate) <= VIEW_M);
         self.rest.follow(head.map(|h| v(h) - self.judge.arena.head), t, hold);
         let head = head.map(|h| v(h) - self.rest.offset());
+        let at = head.map(|h| h - self.judge.arena.head);
+        self.clearance.track(self.dodge.current(), &self.tempo, self.rate, frame, at);
         // A rewind can reach the same window while its original poses
         // are still queued. Do not overwrite the only clear pose, or
         // give a second chance to dodge an already answered wall.
         if frame > self.head_through && self.dodge.wants(frame) {
             self.head_through = frame;
-            if let Some(h) = head {
-                self.dodge.sample(frame, h - self.judge.arena.head);
+            if let (Some(h), Some(at)) = (head, at) {
+                self.dodge.sample(frame, at);
+                self.clearance.sampled = true;
                 self.heads.push(frame, Input::head(frame, h).ray);
             }
         }
@@ -66,6 +70,7 @@ impl Play {
     }
 
     fn dodge_feedback(&mut self, o: Obstacle, hit: bool, t: f64, cues: &mut Vec<Cue>) {
+        self.clearance.finish(o, hit, t);
         if self.fail_t.is_some() {
             return;
         }

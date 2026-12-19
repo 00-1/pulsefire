@@ -93,6 +93,16 @@ impl Sightlines {
         2.0 * half
     }
 
+    /// The live movement guide shares the score plane. Keep its entire
+    /// footprint off aim points and hold paths, even after the wall fades.
+    pub(crate) fn guide_fits(&self, centre: [f32; 3], half: f32) -> bool {
+        let [x, y, z] = self.relative(centre);
+        z > EYE && self.aims.iter().all(|aim| {
+            let [dx, dy] = aim.gaps(x, y, z, half);
+            dx > half || dy > half
+        })
+    }
+
     /// Keep the complete chevron clear, including its outline. Test in
     /// *both* depth orders so a nearer target cannot hide the cue either.
     pub(super) fn arrow_scale(&self, centre: [f32; 3], half: [f32; 2]) -> f32 {
