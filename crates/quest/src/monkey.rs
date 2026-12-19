@@ -254,7 +254,9 @@ impl Monkey {
         }
         let all = self.d.scene.lists.iter().enumerate().flat_map(|(m, l)| l.iter().map(move |i| (m, i)));
         for (mesh, i) in all.chain(self.d.scene.ground.iter().map(|g| (usize::MAX, &g.inst))) {
-            let ok = [i.pos, i.scale, i.rot, i.color].iter().flatten().all(|v| v.is_finite() && v.abs() < 1e5);
+            // The fourth of `pos` is packed colours, any size.
+            let near = i.pos[..3].iter().chain(&i.scale[..3]).all(|v| v.abs() < 1e5);
+            let ok = near && [i.pos, i.scale, i.rot, i.color].iter().flatten().all(|v| v.is_finite());
             assert!(ok, "mesh {mesh} drawn at {i:?}");
         }
     }
