@@ -624,6 +624,7 @@ Menu, focus loss and headset-off events pause play. Menu during WATCH stops the 
 * the grade letter and stars, score and accuracy;
 * max combo, FC or Perfect Run badge, and counts per grade;
 * after the badges, the boss: a gold horned head if it burst, a dim one if it got away, nothing if the run never decided it (a fail before its last note);
+* after a fail, the strip of sections (below), which shows how far the run came;
 * new stars and unlocks, and the chart's missions;
 * a suggested offset nudge if |mean| > 12 ms, on both pages;
 * a graph button that opens the second page. B/Y or the same button closes it.

@@ -69,7 +69,12 @@ impl FrontEnd {
             l.label(format!("{mean:+.0} MS"), 0.76, -0.10, ui::SMALL_PX, Align::Right, ui::TEXT);
             l.label(format!("\u{b1}{sd:.0}"), 0.76, -0.17, ui::SMALL_PX, Align::Right, ui::DIM);
         }
-        results_sections(l, &self.sections(r.song), r, r.weakest_section(), Rect::new(0.0, STRIP_Y, 1.24, 0.04));
+        self.results_strip(l, r, STRIP_Y);
+    }
+
+    /// The song's sections, also how far a failed run came.
+    pub(super) fn results_strip(&self, l: &mut Layout<Act>, r: &RunResult, y: f32) {
+        results_sections(l, &self.sections(r.song), r, r.weakest_section(), Rect::new(0.0, y, 1.24, 0.04));
     }
 }
 
