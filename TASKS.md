@@ -118,6 +118,8 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] New effect sounds that happen at a spot in the arena (whoever adds one): add them to `placed` in `audio/src/space.rs`, or they keep the plain pan in headphones.
 
 ## From cloud agents
+- [ ] docs lane: add the two §7 sentences above to GAME_DESIGN "Lesson order", items 9 and 10. ([report](docs/cloud/tutorial-20261219-2316.md))
+- [ ] docs lane: put the two GAME_DESIGN.md lines above into Cosmetic unlocks and Daily. ([report](docs/cloud/progression-20261219-2335.md))
 - [ ] Harvester/owner: the TASKS line "core-tests or a local worker: update the `//!` rules list at the top of `crates/core/src/judge.rs`" is done by this patch. Remove it. ([report](docs/cloud/core-tests-20261219-2316.md))
 - [ ] quest (owner's call): drop trigger edges whose song frame came back capped at `i64::MIN` or `i64::MAX` before judging, so one bad stamp can't end a run as all misses. ([report](docs/cloud/core-tests-20261219-2316.md))
 - [ ] docs lane: GAME_DESIGN §2, Shielded row. Replace "; a miss does not." with "; a miss leaves it behind, greyed, to drop straight down while its owner flees." (I followed the implementer rule and did not edit the file myself.) ([report](docs/cloud/enemies2-20261219-2316.md))
