@@ -1974,10 +1974,18 @@ const GUN: [&[u8; 20]; 11] = [
     b"                www ",
 ];
 /// Voxel edge, metres: the barrel's front face is [`barrel_tip`].
-const GUN_VOXEL: f32 = 0.0115;
+pub const GUN_VOXEL: f32 = 0.0115;
 /// The row on the aim line, and the barrel's length in voxels.
 const GUN_AXIS: usize = 2;
 const GUN_BARREL: usize = 12;
+
+/// Cubes in one drawn gun.
+#[cfg(test)]
+pub fn gun_voxels() -> usize {
+    let mut sc = Scene::default();
+    blaster(&mut sc, &HandPose { pos: [0.0; 3], rot: QUAT_ID, valid: true }, LEFT_COLOUR, 0.0, 0.0, 0.0);
+    sc.len()
+}
 
 /// `recoil` slides the barrel back along the aim (metres) after a shot.
 /// `sight` is the laser sight's opacity (0 draws none).

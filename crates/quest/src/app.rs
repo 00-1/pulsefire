@@ -4364,11 +4364,11 @@ mod tests {
             frames += 1;
             if let Some(r) = rig.app.run.as_ref() {
                 watched = Some(r.play.score.clone());
-                let bodies: Vec<[f32; 4]> = rig.scene.lists[MeshId::Cube as usize].iter().filter(|i| i.scale[..3] == [0.035, 0.05, 0.14]).map(|i| i.pos).collect();
+                let bodies: Vec<[f32; 4]> = rig.scene.lists[MeshId::Cube as usize].iter().filter(|i| i.scale[..3] == [game::GUN_VOXEL; 3]).map(|i| i.pos).collect();
                 assert!(bodies.iter().all(|p| p[0] < 1.0), "viewer's hands are not drawn: {bodies:?}");
                 if r.last_frame > 0 && frames % 50 == 0 {
-                    assert_eq!(bodies.len(), 2, "two ghost blasters at frame {}", r.last_frame);
-                    assert!(bodies.iter().all(|p| (p[0] - 0.2).abs() < 0.2 && (p[1] - 1.3).abs() < 0.1), "{bodies:?}");
+                    assert_eq!(bodies.len(), 2 * game::gun_voxels(), "two ghost blasters at frame {}", r.last_frame);
+                    assert!(bodies.iter().all(|p| (p[0] - 0.2).abs() < 0.35 && (p[1] - 1.3).abs() < 0.25), "{bodies:?}");
                     ghosts += 1;
                     // The recorded gaze, not the viewer's, just behind the strike shell.
                     let rings: Vec<[f32; 4]> = rig.scene.lists[MeshId::Ring as usize].iter().filter(|i| i.color == game::GAZE_COLOUR).map(|i| i.pos).collect();
