@@ -177,7 +177,7 @@ impl FrameEvent {
             ObstacleCue::Right => 0.6,
             ObstacleCue::Duck => 0.0,
         };
-        Self { frame, patch: Patch::Sfx(Sfx::Obstacle(cue)), freq: 0.0, vel: 0.75, gate: 0.0, pan, var: 0.0, layer: 0 }
+        Self { frame, patch: Patch::Sfx(Sfx::Obstacle(cue)), freq: 0.0, vel: 0.9, gate: 0.0, pan, var: 0.0, layer: 0 }
     }
 }
 

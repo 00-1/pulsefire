@@ -411,6 +411,23 @@ mod tests {
     }
 
     #[test]
+    fn mine_hit_costs_s_plus_even_at_98_percent_accuracy() {
+        let mut s = ScoreState::new(Difficulty::Normal, false);
+        for _ in 0..49 {
+            s.apply(&o(Judgement::Perfect, 0));
+        }
+        s.apply(&o(Judgement::MinePassed, 0));
+        assert_eq!(s.accuracy_parts(), (49.0, 49));
+        assert_eq!(s.grade(), Grade::SPlus);
+
+        // The next mine costs the full combo even though accuracy still meets the S+ cutoff.
+        s.apply(&o(Judgement::MineHit, 0));
+        assert_eq!(s.accuracy_parts(), (49.0, 50));
+        assert!(!s.full_combo());
+        assert_eq!(s.grade(), Grade::S);
+    }
+
+    #[test]
     fn one_life_ends_on_the_first_mistake_only() {
         let run = |bad: Outcome| {
             let mut s = ScoreState::new(Difficulty::Expert, false);
