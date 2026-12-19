@@ -861,6 +861,23 @@ fn peak_keeps_first_maximum_even_after_scene_reuse() {
     assert_eq!((peak.value, peak.frame, peak.scene.len()), (2, 2, 1));
 }
 
+/// Skipping the faces turned away must not be seen: no hole where a mesh
+/// winds the wrong way, or where a block lacks the side that hid its inside.
+/// Edge pixels may differ, where both sides of a thin block share a sample.
+fn culling_shows_nothing(cam: &mut Camera, scene: &Scene, name: &str) {
+    let mut all = Vec::new();
+    cam.renderer.swap_both_sides().expect("cull off");
+    let before = cam.draw(scene, None, |pixels| all.extend_from_slice(pixels));
+    cam.renderer.swap_both_sides().expect("cull on");
+    let mut differ = 0;
+    let after = cam.draw(scene, None, |pixels| {
+        assert_eq!(all.len(), pixels.len());
+        differ = all.chunks_exact(4).zip(pixels.chunks_exact(4)).filter(|(a, b)| (0..3).any(|k| a[k].abs_diff(b[k]) > 12)).count();
+    });
+    println!("{name} culled: {differ} of {} pixels differ, invocations {before:?} to {after:?}", all.len() / 4);
+    assert!(differ * 2_000 < all.len() / 4, "{name}: culling changes {differ} pixels");
+}
+
 /// Every song's arena in its own palette and scenery, mid-chart just after a
 /// hit, as `arena-<song>.png`.
 fn arena_gallery(cam: &mut Camera, out: &Path) {
@@ -879,6 +896,7 @@ fn arena_gallery(cam: &mut Camera, out: &Path) {
         play.build_scene_with(frame, t, beat, Some(&pulses), true, &hands, &mut scene);
         let n = cam.capture(&scene, &out.join(format!("arena-{}.png", spec.id)));
         println!("arena {}: instances {n}", spec.id);
+        culling_shows_nothing(cam, &scene, spec.id);
         if spec.id == "tin-carousel" {
             dither::compare(cam, &scene, out, "arena-tin-carousel");
         }
