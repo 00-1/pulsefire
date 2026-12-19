@@ -56,6 +56,8 @@ FORMATS = {
     "fov": " | fov {}",
     "clamp": "edge clamp {}",
     "notif": "notif cpu {} gpu {}",
+    "opened": "AAudio: rate {} ch {} fmt {:?} sharing {:?} perf {:?} burst {} buffer {}/{}",
+    "audio_perf": " xruns {} sfxdrop {}",
     "state": "audio state {:?} {:?} xruns {} grows {}",
     "clock": "clock resid max {:.2}ms resets {}",
     "split": "split max {:.2}ms",
@@ -101,7 +103,7 @@ class Log:
         self.runs, self.launches, self.errors = [], [], []
         self.lines = 0
         self.run, self.live, self.warm = None, False, 0
-        self.missed = self.frames = self.xruns = self.over = None
+        self.missed = self.frames = self.xruns = None
         self.xruns_total = 0
         for raw in lines:
             m = TAG.search(raw)
@@ -118,7 +120,7 @@ class Log:
         if "start" in got:
             self.close("app restarted")
             self.launches.append({"build": got["start"][1], "glow": "on", "poll": "off", "eye": "-"})
-            self.missed = self.frames = self.xruns = self.over = None
+            self.missed = self.frames = self.xruns = None
         here = self.launches[-1] if self.launches else {"build": "?", "glow": "on", "poll": "off", "eye": "-"}
         if "glow" in got:
             here["glow"] = "on" if got["glow"][0] == "true" else "off"
@@ -129,7 +131,7 @@ class Log:
         if "run" in got:
             self.close("restarted")
             words = dict(w.split("=", 1) for w in s.split() if "=" in w)
-            self.run = {**words, **here, "perf": [], "missed": 0, "frames": 0, "xruns": 0, "over": 0, "end": "log ends", "launch": len(self.launches)}
+            self.run = {**words, **here, "perf": [], "missed": 0, "frames": 0, "xruns": 0, "over": 0, "callbacks": 0, "end": "log ends", "launch": len(self.launches)}
             self.runs.append(self.run)
             self.live, self.warm = True, WARM_UP
         if "pause" in got:
@@ -144,26 +146,30 @@ class Log:
             self.close("cleared" if got["end"][0] == "1" else "failed")
         if "frame" in got:
             self.perf(got)
-        if "state" in got:
-            x = num(got["state"][2])
+        # Both reports sample the same cumulative AAudio stream counter.
+        if "opened" in got:
+            self.xruns = 0
+        if "state" in got or "audio_perf" in got:
+            x = num(got["state"][2] if "state" in got else got["audio_perf"][0])
             d = grown(self.xruns, x)
-            self.xruns, self.xruns_total = x, self.xruns_total + d
-            if self.run:
+            self.xruns_total += x if self.xruns is None else d
+            self.xruns = x
+            if self.run and self.live:
                 self.run["xruns"] += d
 
     def perf(self, got):
         f = [num(x) for x in got["frame"]]
         missed, frames = grown(self.missed, f[4]), grown(self.frames, f[5])
         self.missed, self.frames = f[4], f[5]
-        over = grown(self.over, num(got["cb"][2])) if "cb" in got else 0
-        if "cb" in got:
-            self.over = num(got["cb"][2])
         if not (self.run and self.live):
             return
         r = self.run
         r["missed"] += missed
         r["frames"] += frames
-        r["over"] += over
+        if "cb" in got:
+            # CallbackStats::take resets this count on each perf tick.
+            r["callbacks"] += 1
+            r["over"] += num(got["cb"][2])
         if self.warm > 0:
             self.warm -= 1
             return
@@ -266,10 +272,11 @@ def checks(log):
         add("A4", "LOOK", f"PULL: a {point}% fire point is {ms} ms ahead of the runtime's (at {at}% or less)")
     never("clamp", "A4", "trigger times outside the sync interval", "LOOK")
     over = sum(r["over"] for r in log.runs)
-    if h["cb"]:
+    if any(r["callbacks"] for r in log.runs):
         add("A4", "FAIL" if over else "PASS", f"audio callbacks over budget while playing: {over:.0f}")
-    if h["state"]:
+    if h["state"] or h["audio_perf"]:
         add("A4", "LOOK" if log.xruns_total else "PASS", f"audio xruns: {log.xruns_total:.0f}")
+    if h["state"]:
         shared = [g for g in h["state"] if g[1] != "Exclusive"]
         add("B3", "LOOK" if shared else "PASS", f"exclusive audio stream: {len(h['state']) - len(shared)} of {len(h['state'])} reports")
     if h["clock"]:
@@ -368,6 +375,19 @@ def self_test():
     got = {(v, t.split(":")[0]) for _, v, t in checks(log)}
     for want in [("PASS", "panics"), ("PASS", "90 Hz"), ("FAIL", "120 Hz"), ("LOOK", "audio xruns"), ("NOT SEEN", "SECTION loop"), ("PASS", "thread priorities")]:
         assert want in got, (want, got)
+    stream = Log([])
+    stream.line("run start kind=song song=glasswork diff=normal")
+    tick = next(line.split("pulsefire: ")[1] for line in sample().splitlines() if "perf 90Hz" in line)
+    tick = tick.replace("over 0", "over 1").replace("xruns 0", "xruns 2")
+    for _ in range(2):
+        stream.line("AAudio: rate 48000 ch 2 fmt PCM_Float sharing Exclusive perf LowLatency burst 96 buffer 192/768")
+        stream.line(tick)
+        stream.line("audio state Started Exclusive xruns 2 grows 0 epoch 1")
+    assert stream.xruns_total == stream.run["xruns"] == 4
+    assert stream.run["over"] == 2
+    stream.line("run pause")
+    stream.line(tick.replace("xruns 2", "xruns 3"))
+    assert stream.xruns_total == 5 and stream.run["xruns"] == 4 and stream.run["over"] == 2
     assert "No pulsefire lines" in report("nothing here")
     print("headset_log.py: ok")
 

@@ -46,6 +46,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Claude worker 1 (lw1) 2026-12-19 — VISUAL PASS: a second stretch of each biome for drops, and weather in the sky per biome (branch `w1-weather`).
 
 ## Done
+- [x] Astra 2026-12-19 02:40 — [AAudio underrun reporting](docs/research/astra-20261219-0240.md) across stream changes and callback intervals (38e45ca).
 - [x] Claude worker 1 (lw1) 2026-12-19 — VISUAL PASS piece 1, taken over from worker 4: the ride through a voxel biome per song (`quest/src/terrain.rs`), [LOOK.md](docs/LOOK.md), menu rims in the arena's colours, air and soundscapes matched to the land. Worker 4: if you have local terrain work, compare it with this before pushing. Headset check: pass C16.
 - [x] Claude worker 1 (lw1) 2026-12-19 — XR runtime: trigger to display is checked in parts (seen, wait for the frame, display lead), each with its own limit, instead of 25 ms for the sum.
 - [x] Astra 2026-12-19 02:20 — Expert screenshots now compare projected glow, instance and vertex peaks, rendering each distinct step once (fc51334).
