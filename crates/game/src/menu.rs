@@ -384,6 +384,7 @@ pub struct FrontEnd {
     /// is stale). Empty unless the host has slots.
     player: usize,
     slots: Vec<Profile>,
+    can_save: [bool; players::PLAYERS],
     /// Audio output last reported by the host.
     host_route: Option<AudioRoute>,
     /// Per song, per difficulty (`Difficulty as usize`), once the host has
@@ -751,6 +752,7 @@ impl FrontEnd {
             saved_replays: Vec::new(),
             player: 0,
             slots: Vec::new(),
+            can_save: [true; players::PLAYERS],
             host_route: None,
             chart_stats: vec![None; n_songs],
             replay_return: Screen::Results,
@@ -4356,6 +4358,32 @@ mod tests {
         d.take();
         d.click(Act::Player(0));
         assert_eq!((d.take(), d.fe.screen()), (vec![], Screen::Title));
+    }
+
+    #[test]
+    fn protected_slots_warn_before_selection_and_after_hand_over() {
+        let mut d = four_players();
+        d.fe.set_player_saves([true, false, false, true]);
+        d.click(Act::Players);
+        let l = d.fe.layout();
+        assert_no_collisions(l, "protected slots");
+        assert_eq!(l.labels.iter().filter(|label| label.text == "NO SAVE").count(), 2);
+        for n in [1, 2] {
+            assert!(l.find(Act::ClearPlayer(n)).is_none());
+            let card = &l.buttons[l.find(Act::Player(n)).unwrap()];
+            assert!(card.enabled);
+            assert_eq!(card.text, (n + 1).to_string());
+        }
+        assert_eq!(l.buttons[l.find(Act::Player(3)).unwrap()].text, "+");
+        assert!(l.find(Act::ClearPlayer(0)).is_some());
+
+        for (n, text) in [(2, "3 NO SAVE"), (0, "PLAYER 1"), (1, "2 NO SAVE")] {
+            d.fe.switch_player(n, &mut d.cmds);
+            d.frame(MenuInput::default());
+            let l = d.fe.layout();
+            assert_no_collisions(l, "save status");
+            assert_eq!(l.buttons[l.find(Act::Players).unwrap()].text, text);
+        }
     }
 
     #[test]

@@ -666,6 +666,7 @@ unsafe fn run_vulkan(
     let (slots, on_disk) = Slots::open(data_dir);
     let mut game = App::new(on_disk.profiles[on_disk.player].clone(), audio_out::RATE);
     game.fe.set_players(on_disk.player, on_disk.profiles);
+    game.fe.set_player_saves(std::array::from_fn(|n| slots.writable(n)));
     // Song select offers REPLAY for these.
     for name in &on_disk.replays {
         game.fe.set_saved_replay(name);

@@ -42,6 +42,12 @@ impl FrontEnd {
         self.dirty = true;
     }
 
+    /// Profiles kept on disk but not loaded can only be played for this session.
+    pub fn set_player_saves(&mut self, can_save: [bool; PLAYERS]) {
+        self.can_save = can_save;
+        self.dirty = true;
+    }
+
     /// Slot being played (from 0).
     pub fn player(&self) -> usize {
         self.player
@@ -83,6 +89,7 @@ impl FrontEnd {
         fe.player = n;
         // What belongs to the host and the headset, not to the player.
         fe.slots = std::mem::take(&mut self.slots);
+        fe.can_save = self.can_save;
         fe.saved_replays = std::mem::take(&mut self.saved_replays);
         fe.chart_stats = std::mem::take(&mut self.chart_stats);
         fe.visible_keys = std::mem::take(&mut self.visible_keys);
@@ -173,8 +180,14 @@ impl FrontEnd {
 
     /// Title: the player's cell, once the host has slots.
     pub(super) fn player_title(&self, l: &mut Layout<Act>, cell: Rect) {
-        l.chip(Act::Players, cell, Icon::Person, format!("PLAYER {}", self.player + 1), true, ButtonLook::Normal);
-        l.buttons.last_mut().expect("just pushed").accent = PLAYER_COLOURS[self.player];
+        let n = self.player + 1;
+        let (text, colour) = if self.can_save[self.player] {
+            (format!("PLAYER {n}"), PLAYER_COLOURS[self.player])
+        } else {
+            (format!("{n} NO SAVE"), ui::WARN)
+        };
+        l.chip(Act::Players, cell, Icon::Person, text, true, ButtonLook::Normal);
+        l.buttons.last_mut().expect("just pushed").accent = colour;
     }
 
     /// Song select: the score to beat on the chosen chart and whose it is.
@@ -193,7 +206,7 @@ impl FrontEnd {
             let p = self.slot(n);
             let x = -0.5625 + 0.375 * n as f32;
             let here = n == self.player;
-            let used = here || in_use(p);
+            let used = here || !self.can_save[n] || in_use(p);
             let look = if here { ButtonLook::Selected } else { ButtonLook::Normal };
             l.fill(Rect::new(x, 0.235, 0.355, 0.02), PLAYER_COLOURS[n], 1.0);
             // An unused slot is a `+`.
@@ -203,7 +216,9 @@ impl FrontEnd {
             if !used {
                 continue;
             }
-            if in_use(p) {
+            if !self.can_save[n] {
+                l.label("NO SAVE", x, -0.325, ui::SMALL_PX, Align::Centre, ui::WARN);
+            } else if in_use(p) {
                 l.icon_button(Act::ClearPlayer(n as u8), Rect::new(x, -0.345, 0.2, 0.08), Icon::Bin, "", true, ButtonLook::Normal);
                 l.buttons.last_mut().expect("just pushed").accent = ui::WARN;
             }
