@@ -98,8 +98,10 @@ impl HitPlanner {
     /// file the ones to come.
     pub fn update(&mut self, bodies: &HitBodies, play: &Play, frame: &Frame, cues: &mut Vec<Cue>, from: usize) {
         let now = frame.now;
-        // Another stream, a resume, or the next pass of a section.
-        if self.key != frame.key || now < self.last || play.score.failed {
+        // Another stream, a resume, or the next pass of a section. The
+        // smoothed clock may step back a little, which is none of these.
+        let wrapped = now < self.last - i64::from(play.rate) / 4;
+        if self.key != frame.key || wrapped || play.score.failed {
             self.clear(Some(bodies));
             self.key = frame.key;
         }
@@ -238,5 +240,31 @@ impl Play {
                 super::ray_sphere(ray, c, r).is_some()
             }
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pulsefire_core::chart::Chart;
+
+    #[test]
+    fn a_clock_that_steps_back_keeps_its_notes_and_a_wrap_drops_them() {
+        let chart = Chart::parse("pulsefire-chart 1\nsong t\nseed 0x1\ndifficulty normal\nppq 480\ntempo 0 120.0\ntap 960 1 any d2").unwrap();
+        let play = Play::new(&chart, 48_000, [0.0, 1.6, 0.0]);
+        let (bodies, mut hits, mut cues) = (HitBodies::default(), HitPlanner::new(), Vec::new());
+        let hands = [HandPose { pos: [0.0; 3], rot: super::super::QUAT_ID, valid: false }; 2];
+        let mut at = |now, filed| {
+            let frame = Frame { key: (1, 1), now, aim: Aim::Hands(&hands, None), gain: 1.0 };
+            hits.update(&bodies, &play, &frame, &mut cues, 0);
+            assert_eq!(bodies.state(0).waiting(), filed, "at {now}");
+        };
+        // The beat is at frame 48 000, filed 16 800 ahead.
+        at(30_000, false);
+        at(40_000, true);
+        at(39_900, true);
+        at(5_000, false);
+        // The next pass files it again.
+        at(40_000, true);
     }
 }
