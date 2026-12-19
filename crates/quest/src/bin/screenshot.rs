@@ -315,6 +315,14 @@ fn app_screens(cam: &mut Camera, out: &Path) {
     }
     let (r, _) = d.app.fe.result().expect("result");
     println!("cleared run: {frames} frames, counts {:?}, max combo {}, full combo {}, acc {}", r.counts, r.max_combo, r.full_combo, r.acc_bp);
+    // The third star's firework just opened, with the first two still falling.
+    for _ in 0..S * 8 {
+        if d.app.fe.star_ages()[2].is_some_and(|a| a >= 0.2) {
+            break;
+        }
+        d.idle(1);
+    }
+    cam.app(&d, out, "app-results-fireworks", Screen::Results);
     grade_landed(&mut d, S);
     cam.app(&d, out, "app-results-clear", Screen::Results);
 
@@ -1290,6 +1298,9 @@ fn obstacle_gallery(cam: &mut Camera, out: &Path) {
                 continue;
             }
             seen.push(kind.clone());
+            if o.is_slug() {
+                gunner(cam, out, id, &chart, arena, &o);
+            }
             for metres in [12.0f32, 6.0, 3.5] {
                 let mut play = Play::with_arena(&chart, RATE, arena);
                 play.view = pulsefire::app::view_of(&Profile::default(), id);
@@ -1306,6 +1317,38 @@ fn obstacle_gallery(cam: &mut Camera, out: &Path) {
                 cam.capture(&scene, &out.join(format!("obstacle-{id}-{kind}-{:.0}.png", metres * 100.0)));
             }
         }
+    }
+}
+
+/// The gunship behind a slug, as `gunner-<song>-<ms after it fires>.png`:
+/// swooping in, about to fire, kicked back, and broken by a shot at its slug.
+fn gunner(cam: &mut Camera, out: &Path, id: &str, chart: &pulsefire_core::Chart, arena: pulsefire_core::judge::Arena, o: &pulsefire_core::obstacle::Obstacle) {
+    let after = |ms: i64| o.fired(RATE) + ms * i64::from(RATE) / 1000;
+    for (what, ms) in [("in", -850i64), ("aim", -100), ("fire", 60), ("shot", 700)] {
+        let mut play = Play::with_arena(chart, RATE, arena);
+        play.view = pulsefire::app::view_of(&Profile::default(), id);
+        play.set_no_fail(true);
+        let mut frame = after(ms);
+        let secs = |f: i64| f as f64 / f64::from(RATE);
+        let hit = play.judge.targets().iter().filter(|t| t.kind != NoteKind::Mine && t.frame < frame).count();
+        if hit > 0 {
+            render_frame(&mut play, hit);
+        }
+        play.update(frame, secs(frame), &mut Vec::new());
+        if what == "shot" {
+            let origin = pulsefire_core::geom::v3(0.2, 1.2, -0.3);
+            let dir = arena.head + o.slug_at(frame, RATE).expect("in flight") - origin;
+            let ray = pulsefire_core::geom::Ray { origin, dir };
+            let press = pulsefire_core::judge::Input { frame, hand: Hand::Right, kind: pulsefire_core::judge::InputKind::Press, ray };
+            play.feed(press, secs(frame), &mut Vec::new());
+            play.update(frame, secs(frame), &mut Vec::new());
+            frame = after(ms + 170);
+            play.update(frame, secs(frame), &mut Vec::new());
+        }
+        let hands = hands_for(&play, frame);
+        let mut scene = Scene::default();
+        play.build_scene_with(frame, secs(frame), chart.tempo.beat_at_seconds(secs(frame)), None, true, &hands, &mut scene);
+        cam.capture(&scene, &out.join(format!("gunner-{id}-{what}.png")));
     }
 }
 
@@ -1737,7 +1780,7 @@ fn adler32(data: &[u8]) -> u32 {
 /// outro loop's next downbeat, up to a bar), so captures show the grade.
 fn grade_landed(d: &mut Driver, fps: usize) {
     for _ in 0..fps * 6 {
-        if d.app.fe.grade_scale().is_some_and(|s| s < 1.1) {
+        if d.app.fe.results_settled() {
             break;
         }
         d.idle(1);

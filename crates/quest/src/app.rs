@@ -46,7 +46,7 @@ use crate::game::hit_body::{self, Aim, HitPlanner};
 use crate::game::{self, swoop, Cue, HandPose, Play, Scene};
 use crate::mesh::MeshId;
 use crate::title::{self, Title};
-use crate::{obstacle_audio, reward_preview, runlog};
+use crate::{fireworks, obstacle_audio, reward_preview, runlog};
 use crate::songbank::{self, Prepared, SongBank};
 use crate::perf::{Perf, ERR_TICKS};
 use crate::transport::Request;
@@ -910,7 +910,7 @@ impl App {
         let r = s * (1.45 + 0.15 * breath);
         scene.push(MeshId::Ring, c, [r, r, r], rot, [white[0], white[1], white[2], 0.35 + 0.3 * breath]);
         let pose = PanelPose { centre: Vec3 { x: c[0], y: c[1] + 0.7, z: c[2] }, yaw };
-        let lab = Label { text: "SHOOT".into(), x: 0.0, y: 0.0, px: 0.03, align: Align::Centre, colour: white, scale: 1.0 };
+        let lab = Label { text: "SHOOT", x: 0.0, y: 0.0, px: 0.03, align: Align::Centre, colour: white, scale: 1.0 };
         quads.clear();
         gui::text_quads(&pose, &lab, 0.0, quads);
         for q in quads.iter() {
@@ -1187,6 +1187,9 @@ impl App {
         }
         let head = Vec3 { x: input.head[0], y: input.head[1], z: input.head[2] };
         self.fe.set_music_beat(self.preview_beat(input));
+        if self.away {
+            self.fe.hold_results();
+        }
         self.menu_rotation = input.head_rot;
         let before = self.fe.screen();
         self.fe.update(input.t, head, input.yaw, &mi, &mut self.cmds);
@@ -1645,9 +1648,6 @@ impl App {
             log::info!("{}", std::mem::take(&mut self.hits.tally).line());
             log::info!("{}", runlog::end(&result));
             self.fe.song_finished(result, &mut self.cmds);
-            if let Some(cmd) = self.fe.result().filter(|(run, _)| run.cleared()).and_then(|(_, p)| rewards::chime(p, song_id)) {
-                self.cues.push(Cue::Sfx(cmd));
-            }
             // Keep the run for Watch Replay; the best run per chart goes to disk.
             self.last_run = None;
             if r.tutorial.is_none() {
@@ -1872,6 +1872,7 @@ impl App {
             if let Some(r) = &reward {
                 reward_preview::draw(scene, input.head, input.t, r, &menu_view);
             }
+            fireworks::draw(scene, &self.fe.pose(), self.fe.star_ages(), &menu_view);
             self.quads.clear();
             self.fe.build_in(&pulsefire_game::ui::Rim::of(menu_view.arena, menu_view.sun), &mut self.quads);
             for q in &self.quads {
@@ -2704,7 +2705,12 @@ impl App {
                 }
             }
             // Pointers can still cross buttons behind a system overlay.
-            Command::Feedback { .. } if self.away => {}
+            Command::Feedback { .. } | Command::Tally(_) if self.away => {}
+            Command::Tally(t) => {
+                if let Some((run, p)) = self.fe.result() {
+                    rewards::tally(t, run, p, self.fe.songs[run.song].id, &mut self.cues);
+                }
+            }
             Command::Feedback { hand, kind, source } => {
                 let (sfx, amp, ms) = match kind {
                     Feedback::Hover => (Sfx::UiMove, 0.15, 5),
@@ -2994,6 +3000,8 @@ mod tests {
         head_rot: math::Quat,
         /// Withhold the audio anchor (simulated timestamp gap).
         no_clock: bool,
+        /// How long after its frame a picture is seen.
+        ahead_ns: i64,
         /// Hands with a usable pose (a dead controller has none).
         tracked: [bool; 2],
         inferred: [bool; 2],
@@ -3025,6 +3033,7 @@ mod tests {
                 hand_pos: [0.2, 1.3, -0.3],
                 head_rot: math::QUAT_ID,
                 no_clock: false,
+                ahead_ns: 0,
                 tracked: [true; 2],
                 inferred: [false; 2],
             }
@@ -3047,7 +3056,7 @@ mod tests {
             let input = Input {
                 t: self.t_ns as f64 / 1e9,
                 now_ns: self.t_ns,
-                display_ns: self.t_ns,
+                display_ns: self.t_ns + self.ahead_ns,
                 frame_ns: 533 * NS_PER_FRAME,
                 head: self.dodge(),
                 head_rot: self.head_rot,
@@ -5874,8 +5883,6 @@ mod tests {
             frames += 1;
         }
         assert_eq!(rig.app.screen(), Screen::Results, "song ended after {frames} frames");
-        assert_eq!(rig.host.cues.iter().filter(|c| matches!(c, Cue::Sfx(s) if s.sfx == Sfx::Reward(pulsefire_audio::synth::Reward::Unlock)
-            && s.variant == SfxCmd::milestone_key(rig.app.fe.songs[song].id))).count(), 1);
         let played = rig.app.fe.result().unwrap().0.clone();
         assert!(rig.host.replays.is_empty(), "nothing encoded in the frame the song ended");
         let mut writers = rig.host.deferred.take().unwrap();
@@ -5893,6 +5900,17 @@ mod tests {
             let lr = &rig.app.last_run.as_ref().unwrap().replay;
             (lr.inputs.to_vec(), lr.poses.to_vec(), lr.header)
         };
+
+        // The count, the grade, the stars and the unlock, each sounded once.
+        let mut waited = 0;
+        while !rig.app.fe.results_settled() && waited < 90 * 6 {
+            rig.step(&[], None, false);
+            waited += 1;
+        }
+        let heard = |reward| rig.host.cues.iter().filter(|c| matches!(c, Cue::Sfx(s) if s.sfx == Sfx::Reward(reward)
+            && s.variant == SfxCmd::milestone_key(rig.app.fe.songs[song].id))).count();
+        use pulsefire_audio::synth::Reward;
+        assert_eq!([Reward::Grade, Reward::Star(0), Reward::Star(2), Reward::Unlock].map(heard), [1; 4]);
 
         // RETRY and play on before the worker runs.
         rig.press(pulsefire_game::Act::Retry);

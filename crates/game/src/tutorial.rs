@@ -765,8 +765,8 @@ impl Tutorial {
         const DIST: f32 = 6.5;
         let pose = PanelPose::in_front(head, yaw, DIST, DIST * (below + 0.035).tan() + 0.22);
         let px = 0.045;
-        let label = |text: &str, x: f32, y: f32, px: f32, colour: [f32; 3]| Label {
-            text: text.to_string(),
+        let label = |text: &'static str, x: f32, y: f32, px: f32, colour: [f32; 3]| Label {
+            text,
             x,
             y,
             px,
