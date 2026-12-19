@@ -98,6 +98,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] After the owner has heard the master (pass F1; XS, any worker): if loud kicks crackle, lower `CLIP_KNEE` to 0.7 (`audio/src/mixer.rs`), then reset the trims with `pulsefire-sim balance`. If the trigger click gets lost in Salt Radio or Ember Relay, raise its gain (0.55) a little.
 
 ## From cloud agents
+- [ ] Review owner: "authored obstacles under 1 HAND and LOW" in the 16:15 review's test list can be closed once this lands. ([report](docs/cloud/obstacles-20261219-1932.md))
 - [ ] Owner or Astra 2, once the `screenshot.rs` claims close: add `"night-courier" => &[(48, "clock-tower")]` to the bank shots in `quest/src/bin/screenshot.rs`. ([report](docs/cloud/structures-20261219-1922.md))
 - [ ] Owner or perf lane: check whether `screenshot arena` stops on lavapipe at "static-bloom: culling changes 2091 pixels" on main. ([report](docs/cloud/structures-20261219-1922.md))
 - [ ] M1: close the `due()`/`start()` slot reuse race in `audio/src/body.rs`. Add a `Dropped` state that the mixer frees in `take_cancelled`, or a generation compare-and-swap; add test T1. ([report](docs/reviews/cloud-20261219-1915.md))
