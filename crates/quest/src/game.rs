@@ -10,6 +10,7 @@
 //! Everything here is deterministic and allocation-free per frame once the
 //! vectors have grown, and is unit-tested on Linux.
 
+mod deflect;
 mod dodge;
 mod grade;
 mod hit_glow;
@@ -179,7 +180,7 @@ const MUZZLE_M: f32 = 0.09;
 /// A shielded one: its body and shield to the side of the weak spot, over
 /// the target's size.
 const GUARD_BODY: f32 = 0.55;
-const GUARD_SHIELD: f32 = 1.15;
+const GUARD_SHIELD: f32 = deflect::SHIELD_X;
 /// Centre of a left or right target's side mark, over its size: past the
 /// longest wing.
 const SIDE_MARK: f32 = 1.55;
@@ -1198,7 +1199,8 @@ impl Play {
                 }
                 return;
             }
-            // A shot that hit nothing: a dull clink and a weaker buzz than a hit.
+            // A shot that hit nothing: a dull clink and a weaker buzz than a
+            // hit. On a shield it also sparks and buzzes harder (`deflect`).
             (_, Judgement::Stray) => {
                 let pan = match o.hand {
                     Some(Hand::Left) => -0.5,
@@ -1206,8 +1208,9 @@ impl Play {
                     None => pan,
                 };
                 cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Stray, pan, gain: 0.5, variant }));
+                let (amplitude, ms) = self.clang(o, t);
                 if let Some(h) = o.hand {
-                    cues.push(Cue::Haptic { hand: h as usize, amplitude: 0.20, ms: 8 });
+                    cues.push(Cue::Haptic { hand: h as usize, amplitude, ms });
                 }
                 return;
             }
@@ -1581,7 +1584,7 @@ impl Play {
                                 [p[0] + o[0], p[1] + o[1], p[2] + o[2]]
                             };
                             enemies::draw(scene, s, &Stance { pos: at(side * GUARD_BODY, -0.5), ..st });
-                            enemies::shield(scene, &st, at(side * GUARD_SHIELD, 0.35));
+                            enemies::shield(scene, &st, at(side * GUARD_SHIELD, deflect::SHIELD_Z));
                             let spot = math::quat_mul(st.face, math::quat_axis_angle([0.0, 0.0, 1.0], std::f32::consts::FRAC_PI_4));
                             scene.push(MeshId::Cube, at(0.0, 0.3), [size * 0.62, size * 0.62, size * 0.3], spot, [c[0], c[1], c[2], (glow_k + 0.25).min(1.0)]);
                         }
@@ -1608,7 +1611,7 @@ impl Play {
                         // leave dark space beyond the rim in both eyes.
                         let q = st.face;
                         let (x, z) = match tg.form {
-                            Form::Guard { side: shield } if (shield == Hand::Left) == (side < 0.0) => (GUARD_SHIELD + 0.85, 0.35),
+                            Form::Guard { side: shield } if (shield == Hand::Left) == (side < 0.0) => (GUARD_SHIELD + 0.85, deflect::SHIELD_Z),
                             _ => (SIDE_MARK, 0.0),
                         };
                         let off = math::quat_rotate(q, [side * size * x, 0.0, size * z]);
