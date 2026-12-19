@@ -22,7 +22,9 @@ It appears in the library under Unknown Sources. Start with CALIBRATE.
 
 **DODGE** with your head. The blocks change with the scenery. Look for the red edge and follow the white arrow into the opening. Two beats before contact, one low pulse means lean left, two higher pulses mean lean right and a falling tone means duck.
 
-Choose TUTORIAL for two controllers. For one, set SETTINGS → INPUT → DOMINANT HAND and choose **1 HAND L** or **1 HAND R** on the title. For songs, select **1 HAND** separately with MOD.
+Choose TUTORIAL for two controllers. For one, set SETTINGS → INPUT → DOMINANT HAND. Choose **1 HAND L** or **1 HAND R** for the tutorial, MOD → **1 HAND** for a song, or the shared **1 HAND** switch for TOUR and ENDLESS.
+
+**LEFT LOST or RIGHT LOST?** Wake the named controller. When the warning clears, release the trigger and choose RESUME. In 1 HAND, resuming with the other controller leaves every target assigned to the missing hand.
 
 **Updating** with `adb install -r` preserves the profile when both APKs use the same signing key. Main builds use the repository secret when configured. Otherwise each run uses a disposable key, as do pull requests. Compare the SHA-256 certificate digests in the APK inspection logs.
 

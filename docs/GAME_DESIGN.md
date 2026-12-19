@@ -485,7 +485,13 @@ Teach each step through demonstration, highlighting, stage icons and progress pi
 
 ### Pause and resume
 
-The menu button, `XR_SESSION_STATE` leaving FOCUSED and a proximity sensor off-head event pause play. So does losing aim tracking for 1 s on a controller in use (`quest/src/handloss.rs`). Normally a hand counts as in use if it fired in the 15 s before tracking stopped. In 1 HAND only the dominant controller counts, even before the first shot or after a long rest. The pause panel names the missing hand until it returns. RESUME plays on through the same outage. Once tracking returns, even in the pause menu, losing the required controller again can pause play.
+Menu, focus loss and headset-off events pause play. Menu during WATCH stops the replay. During the fail sweep the game goes straight to results.
+
+**LEFT LOST / RIGHT LOST** appears when a controller in use loses aim tracking for about a second (`quest/src/handloss.rs`).
+
+* Normally a hand counts if it fired in the 15 seconds before tracking stopped. After a loss it must fire again to count.
+* In 1 HAND only the dominant controller counts, even before the first shot or after a long rest. If tracking returns even briefly while paused, another loss can pause play again without a shot.
+* Recovery clears the warning and leaves play paused. RESUME keeps the hand assignments and lets you play through the same outage.
 
 **On pause:**
 
