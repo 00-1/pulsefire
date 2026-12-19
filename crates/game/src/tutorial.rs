@@ -217,10 +217,14 @@ pub fn stage_notes(stage: Stage, start_bar: u64) -> Vec<Note> {
         }
         Stage::Tough => {
             d.shaped(0.0, 3, 2.0, Shape::Armour { n: 1, step: BEAT });
-            d.shaped(4.0, 2, 2.5, Shape::Armour { n: 2, step: BEAT });
-            d.shaped(8.0, 3, 2.0, Shape::Split { step: BEAT, dir: (1.0, 0.0) });
+            d.shaped(3.0, 2, 2.5, Shape::Armour { n: 2, step: BEAT });
+            // Keep the three-shot rhythm but move the follow-ups. Reverse
+            // the crossing on the second splitter, one row higher.
+            d.shaped(6.0, 3, 2.0, Shape::Split { step: BEAT, dir: (1.0, 0.0) });
+            d.shaped(9.0, 3, 3.0, Shape::Split { step: BEAT, dir: (-1.0, 0.0) });
             d.shaped(12.0, 4, 2.0, Shape::Guard { side: Hand::Right });
-            d.shaped(14.0, 2, 2.0, Shape::Guard { side: Hand::Left });
+            d.shaped(13.0, 3, 2.0, Shape::Guard { side: Hand::Left });
+            d.shaped(15.0, 2, 2.0, Shape::Guard { side: Hand::Right });
         }
         Stage::Mines => {
             let taps = [(3, 2.0), (2, 2.5), (4, 2.5), (3, 3.0), (2, 2.0), (4, 2.0), (3, 2.5), (3, 2.0)];
@@ -301,6 +305,10 @@ pub fn passed(stage: Stage, s: &ScoreState) -> bool {
             let ticks = s.ticks_held + s.ticks_dropped;
             judged > 0 && hits * 3 >= judged * 2 && ticks > 0 && s.ticks_held * 5 >= ticks * 3
         }
+        // Fourteen shots include three follow-up armour hits, four
+        // shards and three weak spots. Two misses leave room for slips
+        // without letting a player skip any of those skills entirely.
+        Stage::Tough => hits >= 12,
         Stage::Mines => s.mine_hit == 0 && ratio(hits, judged),
         Stage::Dodge => s.obstacles_hit == 0 && s.obstacles_passed > 0 && ratio(hits, judged),
         _ => ratio(hits, judged),
@@ -701,6 +709,66 @@ mod tests {
                     }
                     assert_eq!(score.perfect, if offbeats { 14 } else { 10 });
                     assert_eq!(tut.finish(&score, bar as f64), if offbeats { Verdict::Passed } else { Verdict::Retry });
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn tough_needs_plate_followups_shards_and_weak_spots() {
+        use pulsefire_core::geom::Ray;
+        use pulsefire_core::judge::{Form, Shot};
+
+        for seated in [false, true] {
+            for mode in [None, Some(Hand::Left), Some(Hand::Right)] {
+                let mut tut = Tutorial::new(true);
+                if let Some(hand) = mode {
+                    tut = tut.one_handed(hand);
+                }
+                while tut.stage() != Stage::Tough {
+                    assert_eq!(tut.finish(&perfect_score(&tut.chart(1)), 0.0), Verdict::Passed);
+                }
+                for bar in [26, 32] {
+                    let chart = tut.chart(bar);
+                    chart.validate().unwrap();
+                    let arena = Arena { seated, ..Arena::default() };
+                    let play = |skip: fn(Form, u8) -> bool| {
+                        let mut judge = Judge::new(&chart, 48_000, arena);
+                        let mut shots = Vec::new();
+                        for t in judge.targets() {
+                            if skip(t.form, t.sub) {
+                                continue;
+                            }
+                            let hand = mode.unwrap_or(if t.az < 0.0 { Hand::Left } else { Hand::Right });
+                            let x = if hand == Hand::Left { -0.2 } else { 0.2 };
+                            let origin = arena.head + v3(x, -0.3, -0.3);
+                            let dir = judge.position(t, t.frame) - origin;
+                            shots.push(Shot { frame: t.frame, hand, ray: Ray { origin, dir } });
+                        }
+                        let mut out = Vec::new();
+                        judge.update(&shots, judge.last_frame() + 48_000, &mut out);
+                        let mut score = ScoreState::new(chart.difficulty, true);
+                        for o in &out {
+                            score.apply(o);
+                        }
+                        score
+                    };
+                    assert_eq!(play(|_, _| false).perfect, 14);
+                    let plates = play(|f, k| matches!(f, Form::Armour { .. }) && k > 0);
+                    let shards = play(|f, _| matches!(f, Form::Shard { .. }));
+                    let guards = play(|f, _| matches!(f, Form::Guard { .. }));
+                    assert_eq!([plates.miss, shards.miss, guards.miss], [3, 4, 3]);
+                    for score in [&plates, &shards, &guards] {
+                        assert!(!passed(Stage::Tough, score));
+                    }
+                    let slips = play(|f, _| matches!(f, Form::Shard { first: false }));
+                    assert_eq!(slips.perfect, 12);
+                    assert!(passed(Stage::Tough, &slips));
+                    if bar == 26 {
+                        assert_eq!(tut.finish(&guards, 0.0), Verdict::Retry);
+                    } else {
+                        assert_eq!(tut.finish(&slips, 1.0), Verdict::Passed);
+                    }
                 }
             }
         }
