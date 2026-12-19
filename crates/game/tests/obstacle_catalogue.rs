@@ -88,6 +88,44 @@ fn charts() -> Vec<(String, Chart)> {
         .collect()
 }
 
+/// One way a player meets a chart: the chart the run plays (MIRROR and
+/// 1 HAND replace it) and the settings that move its targets.
+struct Way {
+    what: String,
+    chart: Chart,
+    speed_pct: u16,
+    lean: Option<Hand>,
+}
+
+impl Way {
+    fn arena(&self, seated: bool) -> Arena {
+        Arena { obstacles: Level::Full, seated, speed_pct: self.speed_pct, lean: self.lean, ..Arena::default() }
+    }
+}
+
+/// Every chart of the catalogue played as it is, mirrored, with 1 HAND on
+/// either side, at both ends of NOTE SPEED (`profile.rs`: x0.80 to x1.30),
+/// and on Easy with the lean to either side. Each re-plans its walls and
+/// beams around targets that are somewhere else or arrive at another pace.
+fn ways() -> Vec<Way> {
+    let mut out = Vec::new();
+    for (name, c) in charts() {
+        let way = |what: &str, chart: Chart, speed_pct, lean| Way { what: format!("{name} {what}"), chart, speed_pct, lean };
+        out.push(way("as charted", c.clone(), 100, None));
+        out.push(way("MIRROR", c.mirrored(), 100, None));
+        for hand in [Hand::Left, Hand::Right] {
+            out.push(way(&format!("1 HAND {hand:?}"), c.one_handed(hand), 100, None));
+            if c.difficulty == Difficulty::Easy {
+                out.push(way(&format!("Easy lean {hand:?}"), c.clone(), 100, Some(hand)));
+            }
+        }
+        for speed in [80, 130] {
+            out.push(way(&format!("NOTE SPEED {speed}"), c.clone(), speed, None));
+        }
+    }
+    out
+}
+
 #[test]
 fn every_chart_gets_obstacles_on_the_beat_and_spaced_out() {
     let beat = u64::from(PPQ);
@@ -121,12 +159,15 @@ fn every_chart_gets_obstacles_on_the_beat_and_spaced_out() {
     }
 }
 
+/// In every [`ways`]: MIRROR, 1 HAND, NOTE SPEED and the Easy lean move the
+/// shots, so a dodge must stay free of them there too.
 #[test]
 fn a_person_shaped_dodge_passes_every_obstacle_and_costs_no_shot() {
-    for (name, c) in charts() {
+    for w in ways() {
+        let (name, c) = (&w.what, &w.chart);
         for seated in [false, true] {
-            let arena = Arena { obstacles: Level::Full, seated, ..Arena::default() };
-            let fresh = || Judge::new(&c, RATE, arena);
+            let arena = w.arena(seated);
+            let fresh = || Judge::new(c, RATE, arena);
             let j = fresh();
             let n = j.obstacles().list().len();
             let mut inputs = autoplay::inputs(&j);
@@ -202,13 +243,15 @@ fn in_sight(o: &Obstacle, to: Vec3, ahead: f32) -> bool {
 /// from its splitter, a hold cursor moving along its path. Follow those
 /// real places every 5 ms through the time GAME_DESIGN §2 promises: the
 /// last 0.12 s before a target is due, the whole hold up to the beat.
+/// In every [`ways`] a run can move or pace them.
 #[test]
 fn targets_shards_and_hold_cursors_stay_in_sight_where_they_really_are() {
     let ms = |m: i64| m * i64::from(RATE) / 1000;
     let (mut shards, mut cursors) = (0, 0);
-    for (name, c) in charts() {
+    for w in ways() {
+        let name = &w.what;
         for seated in [false, true] {
-            let j = Judge::new(&c, RATE, Arena { obstacles: Level::Full, seated, ..Arena::default() });
+            let j = Judge::new(&w.chart, RATE, w.arena(seated));
             let head = j.arena.head;
             for o in j.obstacles().list().iter().filter(|o| !o.is_slug()) {
                 let early = o.frame - ms(550);
@@ -309,4 +352,25 @@ fn slugs_keep_clear_of_targets_and_one_spare_shot_stops_each() {
             assert!(!out.iter().any(|o| matches!(o.judgement, Judgement::Miss | Judgement::Stray | Judgement::MineHit)), "{name} {level:?} seated {seated}");
         }
     }
+}
+
+/// [`ways`] is worth its time only if the ways really differ. MIRROR,
+/// 1 HAND and the Easy lean move targets, so each plans other walls or
+/// beams, or other beats, somewhere in the catalogue. NOTE SPEED changes
+/// only how fast targets fly in, not where they lock: every chart keeps
+/// its plan, and the in-sight test above is what checks the flight.
+#[test]
+fn each_way_changes_some_plan_but_note_speed_none() {
+    let plan = |c: &Chart, a: Arena| Judge::new(c, RATE, a).obstacles().list().iter().map(|o| (o.frame, o.kind)).collect::<Vec<_>>();
+    let all = ways();
+    let mut changed: Vec<&str> = Vec::new();
+    for w in &all {
+        let base = all.iter().find(|b| b.chart.song == w.chart.song && b.chart.difficulty == w.chart.difficulty).unwrap();
+        let way = w.what.trim_start_matches(base.what.trim_end_matches("as charted"));
+        if [false, true].into_iter().any(|seated| plan(&w.chart, w.arena(seated)) != plan(&base.chart, base.arena(seated))) && !changed.contains(&way) {
+            changed.push(way);
+        }
+    }
+    changed.sort_unstable();
+    assert_eq!(changed, ["1 HAND Left", "1 HAND Right", "Easy lean Left", "Easy lean Right", "MIRROR"]);
 }
