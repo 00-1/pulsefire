@@ -1414,6 +1414,11 @@ impl Play {
                 Form::Armour { left: 0 } => Impact::Core,
                 Form::Armour { .. } => Impact::Plate,
                 Form::Shard { .. } => Impact::Shard,
+                Form::Plain => match o.part {
+                    Part::Pip(k) if k % 2 == 1 => Impact::PipOdd,
+                    Part::Pip(_) => Impact::PipEven,
+                    _ => Impact::Plain,
+                },
                 _ => Impact::Plain,
             };
             let variant = match sfx {
@@ -2884,6 +2889,7 @@ mod tests {
         };
         let light = 0.9 * 0.8;
         assert_eq!(pulses(Shape::Armour { n: 2, step: 480 }, [Impact::Plate, Impact::Plate, Impact::Core]), [(0.9, 28), (light, 28), (0.9, 34)]);
+        assert_eq!(pulses(Shape::Burst { n: 2, step: 480, dir: (1.0, 0.0) }, [Impact::Plain, Impact::PipOdd, Impact::PipEven]), [(0.9, 25), (light, 25), (light, 25)]);
         assert_eq!(pulses(Shape::Split { step: 480, dir: (1.0, 0.0) }, [Impact::Plain, Impact::Shard, Impact::Shard]), [(0.9, 25), (light, 19), (light, 19)]);
     }
 

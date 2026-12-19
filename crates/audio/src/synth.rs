@@ -150,22 +150,27 @@ impl Reward {
     }
 }
 
-/// Graded hits reserve two bits below the MIDI byte for the surface.
+/// Graded hits reserve three bits below the MIDI byte for the surface.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Impact {
-    Plain,
-    Plate,
-    Core,
-    Shard,
+    // Keep the original surfaces in bits 22..23: the mixer also
+    // hashes the entire command variant for timbre variation.
+    Plain = 0,
+    Plate = 2,
+    Core = 4,
+    Shard = 6,
+    PipOdd = 1,
+    PipEven = 3,
 }
 
 impl Impact {
     pub fn variant(self, seed: u32) -> u32 {
-        (seed & !(3 << 22)) | (self as u32) << 22
+        (seed & !(7 << 21)) | (self as u32) << 21
     }
 
     pub fn from_variant(seed: u32) -> Self {
-        [Self::Plain, Self::Plate, Self::Core, Self::Shard][(seed >> 22 & 3) as usize]
+        use Impact::*;
+        [Plain, PipOdd, Plate, PipEven, Core, Plain, Shard, Plain][(seed >> 21 & 7) as usize]
     }
 }
 
@@ -211,7 +216,7 @@ impl Sfx {
 
     /// Leave the pitch byte and impact bits free even for large note IDs.
     pub fn hit_seed(id: u32) -> u32 {
-        id & 0x3F_FFFF
+        id & 0x1F_FFFF
     }
 
     /// Variant of a hit sound tuned to MIDI `note` (GAME_DESIGN §8: hits ring
@@ -505,6 +510,7 @@ impl Voice {
         match self.impact {
             Impact::Plate => self.cap_len(0.070),
             Impact::Shard => self.cap_len(0.045),
+            Impact::PipOdd | Impact::PipEven => self.cap_len(0.060),
             _ => {}
         }
     }
@@ -518,6 +524,10 @@ impl Voice {
             Impact::Plate => (580.0 + 1000.0 * decay(t, 0.004), 0.014),
             Impact::Core => (root * 0.5, 0.080),
             Impact::Shard => (root * 4.0, 0.012),
+            // Alternate harmonics so repeated notes articulate in pairs
+            // without moving the fundamental or spending a second voice.
+            Impact::PipOdd => (root * 2.0, 0.022),
+            Impact::PipEven => (root * 3.0, 0.022),
         };
         let ring = sine(adv(&mut self.ph[2], hz.min(0.4 / dt), dt));
         grade * 0.78 + self.vel * 0.25 * ring * decay(t, tau)

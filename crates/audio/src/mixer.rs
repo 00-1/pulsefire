@@ -1648,6 +1648,26 @@ mod tests {
     }
 
     #[test]
+    fn burst_pips_alternate_harmonics_and_clear_the_next_sixteenth() {
+        use crate::synth::Impact::{PipEven, PipOdd};
+        for rate in [44_100, 48_000, 96_000] {
+            for grade in [Sfx::HitPerfect, Sfx::HitGreat, Sfx::HitGood] {
+                for (impact, harmonic, other) in [(PipOdd, 2.0, 3.0), (PipEven, 3.0, 2.0)] {
+                    let q = Arc::new(SfxQueue::new());
+                    let mut m = Mixer::new(rate, q.clone());
+                    let variant = impact.variant(Sfx::tuned_variant(81, u32::MAX));
+                    q.push(SfxCmd { gain: 0.5, ..sfx(grade, variant) });
+                    let x = render_all(&mut m, rate as usize / 12, 127);
+                    let power = |h: f32| onset_power(&x, rate, 880.0 * h);
+                    assert!(power(harmonic) > 4.0 * power(other), "{grade:?} {impact:?}");
+                    let tail = &x[2 * (rate as usize * 65 / 1000)..];
+                    assert!(tail.iter().all(|s| s.abs() < 0.0001));
+                }
+            }
+        }
+    }
+
+    #[test]
     fn multi_hit_resonances_follow_the_note_and_leave_room_for_the_next_hit() {
         use crate::synth::Impact::*;
         for rate in [44_100, 48_000, 96_000] {
