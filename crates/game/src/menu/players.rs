@@ -25,6 +25,25 @@ fn in_use(p: &Profile) -> bool {
     p.tutorial_done || p.calibrated || !p.records.is_empty() || p.career.secs > 0
 }
 
+/// A slot can have personal settings before its first play. Merely opening
+/// the audio device (including switching between untouched outputs) does
+/// not claim a slot. Ignore stale offsets for the current output.
+fn occupied(p: &Profile) -> bool {
+    let defaults = crate::profile::Settings::default();
+    in_use(p)
+        || p.settings != defaults
+        || p.route_offsets.iter().any(|&(route, i, v)| {
+            Some(route) != p.route && (i != defaults.get(Key::InputOffset) || v != defaults.get(Key::VisualOffset))
+        })
+        || !p.practice.is_empty()
+        || !p.tours.is_empty()
+        || !p.medals.is_empty()
+        || p.daily.as_ref().is_some_and(|d| d.done || d.streak > 0 || d.best > 0)
+        || p.career != Default::default()
+        || !p.extra.is_empty()
+        || !p.tails.is_empty()
+}
+
 /// The holder of a chart's crown, to race (`FrontEnd::rival`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Rival {
@@ -206,7 +225,8 @@ impl FrontEnd {
             let p = self.slot(n);
             let x = -0.5625 + 0.375 * n as f32;
             let here = n == self.player;
-            let used = here || !self.can_save[n] || in_use(p);
+            let has_data = occupied(p);
+            let used = here || !self.can_save[n] || has_data;
             let look = if here { ButtonLook::Selected } else { ButtonLook::Normal };
             l.fill(Rect::new(x, 0.235, 0.355, 0.02), PLAYER_COLOURS[n], 1.0);
             // An unused slot is a `+`.
@@ -218,7 +238,7 @@ impl FrontEnd {
             }
             if !self.can_save[n] {
                 l.label("NO SAVE", x, -0.325, ui::SMALL_PX, Align::Centre, ui::WARN);
-            } else if in_use(p) {
+            } else if has_data {
                 l.icon_button(Act::ClearPlayer(n as u8), Rect::new(x, -0.345, 0.2, 0.08), Icon::Bin, "", true, ButtonLook::Normal);
                 l.buttons.last_mut().expect("just pushed").accent = ui::WARN;
             }

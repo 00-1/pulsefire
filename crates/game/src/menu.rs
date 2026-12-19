@@ -4361,6 +4361,35 @@ mod tests {
     }
 
     #[test]
+    fn personal_settings_reserve_a_card_without_starting_a_crown_race() {
+        let mut d = four_players();
+        d.fe.profile = Profile::default();
+        d.fe.profile.settings.set(Key::MusicVolume, 30);
+        d.fe.set_audio_route(Some(AudioRoute::Usb), &mut d.cmds);
+        d.fe.switch_player(2, &mut d.cmds);
+        d.fe.set_day(20_805); // automatic pick on the title
+        d.fe.set_audio_route(Some(AudioRoute::Wired), &mut d.cmds);
+        d.fe.switch_player(3, &mut d.cmds);
+        d.fe.profile.settings.set(Key::InputOffset, 42);
+        d.fe.set_audio_route(Some(AudioRoute::Usb), &mut d.cmds);
+        d.fe.profile.settings.set(Key::InputOffset, 0);
+        d.fe.switch_player(1, &mut d.cmds);
+        d.frame(MenuInput::default());
+        d.click(Act::Players);
+        let l = d.fe.layout();
+        for (n, text) in [(0, "1"), (2, "+"), (3, "4")] {
+            assert_eq!(l.buttons[l.find(Act::Player(n)).unwrap()].text, text);
+            assert_eq!(l.find(Act::ClearPlayer(n)).is_some(), text != "+");
+        }
+        assert_eq!(d.fe.crown("glasswork", Difficulty::Normal), None);
+        d.fe.clear_player(0, &mut d.cmds);
+        d.frame(MenuInput::default());
+        let l = d.fe.layout();
+        assert_eq!(l.buttons[l.find(Act::Player(0)).unwrap()].text, "+");
+        assert!(l.find(Act::ClearPlayer(0)).is_none());
+    }
+
+    #[test]
     fn protected_slots_warn_before_selection_and_after_hand_over() {
         let mut d = four_players();
         d.fe.set_player_saves([true, false, false, true]);

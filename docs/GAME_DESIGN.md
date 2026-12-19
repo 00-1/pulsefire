@@ -378,7 +378,7 @@ DAILY on the title (beside TOUR; every title entry but PLAY is a cell of one two
 
 PLAYER on the title opens four slots for people who share a headset (`game/src/menu/players.rs`). There are no names to type: a slot is a number and a colour.
 
-* Each slot has its own profile (progress, settings, calibration, DAILY, records) and best replays. An unused slot shows `+` and starts as a first launch does.
+* Each slot has its own profile (progress, settings, calibration, DAILY, records) and best replays. An unused slot shows `+` and starts as a first launch does. Personal settings reserve a numbered slot even before the first play. A profile kept on disk but unavailable to this build shows `NO SAVE` on the title and in place of the bin. Play there lasts for the session.
 * All slots are read at start-up, so a switch is instant. It saves the old player, applies the new one's settings and asks for a recentre. The last player is remembered.
 * The **crown** of a chart goes to the highest score cleared without No-Fail or aim assist, once two players have used the headset (the lower slot shows on a tie). Song select shows its holder and score at the top left; beating another player's shows `+ CROWN` on the results. PLAYERS counts each player's stars, crowns and medals.
 * The **bin** under a used slot empties it after being held for 1.5 s (trigger or A/X; the button fills up). Progress, settings, calibration and replays go, also any save still under way. The running player starts over on the title. The last profile cleared in each slot stays as `profile.cleared` until the next clear; nothing in the game reads it.
