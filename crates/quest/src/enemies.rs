@@ -254,6 +254,9 @@ pub fn trim(theme: u8, s: Species, body: [f32; 3], hands: &[[f32; 3]; 2]) -> [f3
     // Every body is near white or a hand's colour.
     let own = hue(body).filter(|_| body.iter().fold(1.0, |a: f32, b| a.min(*b)) < 0.7).is_some();
     let clear = |c: &[f32; 3]| hands.iter().all(|h| hues_apart(*c, *h) >= HUE_CLEAR) && (!own || hues_apart(*c, body) >= HUE_APART);
+    if matches!(s, Species::Crucible | Species::Furnace) && clear(&forge::EMBER) {
+        return forge::EMBER;
+    }
     (0..TRIMS.len()).map(|k| TRIMS[(first + k) % TRIMS.len()]).find(clear).unwrap_or(TRIMS[0])
 }
 

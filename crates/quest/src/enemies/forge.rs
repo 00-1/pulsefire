@@ -1,6 +1,10 @@
 //! Ember Relay's forge. White-hot tools work behind the hand-coloured
 //! bodies, leaving the timing ring in front even at full extension.
 
+// The furnace and crucible carry the same hot metal. Redder than the
+// amber hand, and still subject to the usual hand and body hue checks.
+pub(super) const EMBER: [f32; 3] = [1.0, 0.06, 0.25];
+
 // A pot with a wide lip and sparks leaping out of it.
 pub(super) const CRUCIBLE: &[&str] = &[
     "....h", "..h.t", "ttttt", "bbbbb", ".bddd", ".bdhh", ".bbbb", "..ttt",
@@ -114,9 +118,10 @@ mod tests {
 
         let mut scene = Scene::default();
         let mut pieces = Vec::new();
-        let body = crate::game::LEFT_COLOUR;
-        let trim = [0.5, 1.0, 0.16];
+        let view = crate::app::view_of(&pulsefire_game::Profile::default(), "ember-relay");
+        let body = view.hands[0];
         for species in [Crucible, Stamper, Bellows, Furnace] {
+            let trim = enemies::trim(view.theme, species, body, &view.hands);
             let cells = enemies::cells(species);
             for seed in 0..cells.len() as u32 {
                 let burst = Burst {
