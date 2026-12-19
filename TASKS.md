@@ -60,6 +60,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Enemies and obstacles together (S, worker 3 or 1 once both are on main): check in pictures that a wall or beam never hides an approaching target or the boss's throws.
 
 ## From cloud agents
+- [ ] Owner, after pass C18: do drops with almost no obstacles on Hard and Expert feel right? If not, a short wall shown only between bursts is one option. ([report](docs/cloud/obstacles-20261219-0932.md))
 - [ ] Owner or lw1: `debris::shatter::tests::an_enemy_breaks_into_its_own_colours` fails on main at d40671b for Stamper (Ember Relay enemies). ([report](docs/cloud/structures-20261219-0922.md))
 - [ ] M1 (prior S4): clear `absent` on `XrState::Focused` and in `events_lost()` (`crates/quest/src/lifecycle.rs:163-169,193-195`); add a regression test for a lost presence event ([report](docs/reviews/cloud-20261219-0921.md))
 - [ ] S1: under `Modifier::OneHand`, when only the non-dominant aim is tracked at run start, report hand loss for the dominant hand and pause, or start on the pressing hand (`menu.rs:1465-1470`, `app.rs:1936,1958,1213-1216`); add an app-rig test ([report](docs/reviews/cloud-20261219-0921.md))
