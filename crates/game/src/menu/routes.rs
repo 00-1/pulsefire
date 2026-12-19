@@ -1,6 +1,6 @@
 //! Per-output calibration and the NEW AUDIO prompt.
 
-use super::{AudioRoute, ButtonLook, Command, FrontEnd, Key, Profile, Screen, Step};
+use super::{AudioFault, AudioRoute, ButtonLook, Command, FrontEnd, Key, Profile, Screen, Step};
 
 /// Short name of an audio output for menus.
 pub fn route_label(r: AudioRoute) -> &'static str {
@@ -67,9 +67,12 @@ impl FrontEnd {
         self.dirty = true;
     }
 
-    /// The current audio output has no calibrated offsets yet.
+    /// Only offer calibration on a working output. Keep the guess while
+    /// the pause panel needs its right column for NO AUDIO and RETRY.
     pub fn route_prompt(&self) -> bool {
-        self.profile.route_guess.is_some() && self.calibration_enabled
+        self.profile.route_guess.is_some()
+            && self.calibration_enabled
+            && !matches!(self.audio_fault, AudioFault::Off | AudioFault::Retrying)
     }
 
     pub(super) fn calibration_look(&self) -> ButtonLook {
@@ -83,5 +86,48 @@ impl FrontEnd {
         self.profile.route_guess = None;
         self.settings_dirty = true;
         self.dirty = true;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::menu::{tests::Driver, Act};
+
+    #[test]
+    fn retry_precedes_a_new_route_prompt_until_sound_returns() {
+        let mut d = Driver::new();
+        let mut cmds = Vec::new();
+        d.fe.set_calibration_enabled(true, 48_000);
+        d.fe.set_audio_route(Some(AudioRoute::BuiltIn), &mut cmds);
+        d.click(Act::Play);
+        d.click(Act::Start);
+        d.fe.pause(&mut cmds);
+        d.fe.set_audio_route(Some(AudioRoute::Bluetooth), &mut cmds);
+        d.frame(Default::default());
+        let guess = d.fe.profile.route_guess;
+        assert!(guess.is_some() && d.fe.layout().find(Act::Calibrate).is_some());
+        d.take();
+
+        for _ in 0..2 {
+            d.fe.set_audio_route(None, &mut cmds);
+            d.fe.set_audio_fault(AudioFault::Off);
+            d.frame(Default::default());
+            assert!(d.fe.layout().find(Act::Calibrate).is_none());
+            assert!(d.fe.layout().labels.iter().any(|l| l.text == "NO AUDIO"));
+            d.click(Act::RetryAudio);
+            assert_eq!(d.take(), [Command::RetryAudio]);
+            let panel = d.fe.layout();
+            assert!(!panel.buttons[panel.find(Act::RetryAudio).unwrap()].enabled);
+            assert_eq!(d.fe.screen(), Screen::Paused);
+        }
+
+        d.fe.set_audio_route(Some(AudioRoute::Bluetooth), &mut cmds);
+        d.fe.set_audio_fault(AudioFault::None);
+        d.frame(Default::default());
+        assert_eq!(d.fe.profile.route_guess, guess);
+        assert!(d.fe.layout().find(Act::RetryAudio).is_none());
+        assert!(d.fe.layout().find(Act::Calibrate).is_some());
+        assert!(d.fe.layout().labels.iter().any(|l| l.text == "NEW AUDIO"));
     }
 }
