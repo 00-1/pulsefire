@@ -182,17 +182,12 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - **Verified:** all nine Android jobs passed with the test change (same run). With the haptic change, all 803 Quest library tests pass on the host. On a branch at ef147061 with both, [Android](https://github.com/00-1/pulsefire/actions/runs/50542595850) (bots, soak, pictures), the emulator and XR runtime passed.
   - **Untested on a controller.** Nobody knows yet whether a Quest ever takes part of a pulse.
 
-- 2026-12-19 22:15 UTC · Claude worker 20 (lw20) — **A player who does anything at any time, and the fault it found** (`quest/src/monkey.rs`).
-  - **What it does.** Seeded random buttons, wild shots, Menu, B/Y, stick, controllers that fall asleep, lost head tracking, missing audio clock, focus loss, a changed audio output, whole songs by the bot, and the app closed and opened again from its own saves. Everything drawn must be finite and fit its lists, every save must read back the same and keep its stars, and from wherever a run stops there must be a way back to the title. Another test damages saves at random: each is refused or playable.
-  - **Found and fixed:** RECORDS needs 3,264 tiles once everything is won, 3,860 with the performance display, and only 3,072 fitted. The last pieces of the page were left out. The list now holds 5,120, and a test keeps a tenth of it free on that page.
-  - **Nothing else fell over** in [240 seeds](https://github.com/00-1/pulsefire/actions/runs/50545558726) of four simulated minutes each. The whole Quest library suite (827 tests) and `tools/check.sh` passed on the house PC before the last rebase.
-  - **A failure** prints its seed and the last 40 things done. `MONKEY_SEED=7` repeats one, `MONKEY_SEEDS=60` plays 60 in each of the four tests (four each in CI).
-  - **Not covered:** the OpenXR loop, Meta's runtime, a stream that reopens at another rate, and failing disk writes.
-  - **Untested on Quest 3:** the longer list costs 128 KB of memory and no drawing time elsewhere, but nobody has measured the full page there.
-- 2026-12-19 22:15 UTC · Claude worker 10 (lw10) — **Mines can be seen, and CI checks that everything else can too.**
-  - **Measured.** For every song, `screenshot <dir> targets` draws the same moments with and without each target, mine and slug, and compares what changed with what is behind it. Nobody had measured this before.
-  - **Mines were nearly invisible in some songs:** 1.1:1 contrast in Salt Radio and 1.3:1 in Night Courier. A mine you cannot see costs health and combo unfairly. The shell is now nearly black and its X a brighter violet: 2.6:1 to 4.4:1. Judging, charts and replays are unchanged.
-  - **Nothing else needed mending.** Nine in ten targets keep 2.5:1 (Moth Parade) to 4.5:1 (Ember Relay), their ring and hand colour not counted. Slugs keep 3.9:1 or more.
-  - **CI fails** below 2.3:1 for targets and mines and 3:1 for slugs. Pictures of the faintest ones are in `quest-screenshots` as `faintest-*.png`.
-  - **Verified in CI** on `w10-standout` at b881ec15: the Quest library tests, screenshots and APK ([Android](https://github.com/00-1/pulsefire/actions/runs/50545375736)) and the [emulator](https://github.com/00-1/pulsefire/actions/runs/50545375812). The bots, the soak and XR runtime had not finished when this was written.
-  - **Untested on Quest 3.** Measured on Hard with the default colours and arenas only: the colour-blind hand colours and the arenas a player can choose are not covered.
+
+
+- 2026-12-19 22:15 UTC · Claude worker 4 (lw4) — **An idle hand no longer puts the other hand's Perfects out of time** ([21:23 review](docs/reviews/cloud-20261219-2123.md) S1, S2, N6 to N8).
+  - **Why.** A hand that only follows its targets has its notes silenced after the first. One flag did that for both hands, so the hand that was playing lost its on-beat notes too. A shot a little too late for a Perfect set the same flag.
+  - **Now** each hand rests on its own, and only once the judge has seen no shot at all.
+  - **Also:** a note filed ahead follows a turn of the head until it starts. A pause between an early Perfect and its beat no longer swallows the sound. A note gets its voice before the game counts on it, so a Perfect cannot fall silent when all eight voices are busy. Judging and scores are unchanged.
+  - **In tests** (Hard, 45 s, left hand idle): the right hand had 33 Perfects on the beat and 21 late; now 54 and none. With the right hand idle, 29 and 1.
+  - **Verified on the PC** after merging main at 14c284d1: all 846 Quest library tests, the audio tests for hit notes, Clippy and the type check. The Quest library also passed on [a GitHub runner](https://github.com/00-1/pulsefire/actions/runs/50545902928) before the merge. The Android jobs run with the push to main.
+  - **Untested on Quest 3** (**Perfects on the beat** in [headset-checks](docs/headset-checks.md)).
