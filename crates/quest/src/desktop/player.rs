@@ -642,9 +642,14 @@ impl Player {
         // Headphones out: the audio stream dies and is reopened on a worker.
         let epoch = self.app.seen().clock.map(|c| c.epoch);
         super::audio::unplug();
+        self.reach(Screen::Paused)?;
+        self.wait(3500)?;
+        self.press(Screen::Paused, Act::RetryAudio)?;
         self.press(Screen::Paused, Act::Resume)?;
         self.play(5.0)?;
-        if self.app.seen().clock.map(|c| c.epoch) == epoch {
+        let recovered = self.app.seen().clock.map(|c| c.epoch);
+        log::info!("run test audio RETRY epoch {epoch:?} -> {recovered:?}");
+        if recovered == epoch || recovered.unwrap_or_default() == 0 {
             return Err("the audio stream was not reopened".into());
         }
 

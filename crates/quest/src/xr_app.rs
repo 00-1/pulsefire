@@ -628,6 +628,7 @@ unsafe fn run_vulkan(
     let mut reopening = ReopenWorker::new();
     let mut patience = crate::audio_recovery::Patience::default();
     let mut retry_audio = false;
+    let mut saw_retry = false;
     let mut recovery = crate::audio_recovery::Recovery::default();
     if audio.is_none() {
         recovery.failed(Instant::now());
@@ -808,6 +809,13 @@ unsafe fn run_vulkan(
                     }
                 },
                 move || {
+                    // Test branch only. Stall Monado past the scripted process
+                    // deadline. Android receives the late output after Home.
+                    if !give_up && !retry {
+                        let secs = if cfg!(target_os = "android") { 5 } else { 180 };
+                        log::info!("run test hold audio open {secs}s");
+                        std::thread::sleep(Duration::from_secs(secs));
+                    }
                     if give_up { None } else { AudioOut::open(&routes).map_err(|e| log::error!("audio reopen failed: {e}")).ok() }
                 },
             );
@@ -819,6 +827,7 @@ unsafe fn run_vulkan(
             }
         }
         if let Some(result) = reopening.poll() {
+            assert!(saw_retry, "a live RETRY never appeared");
             patience.finished();
             match result {
                 Ok(None) if recovery.failed(Instant::now()) => {}
@@ -1126,6 +1135,13 @@ unsafe fn run_vulkan(
                         game.foreground(&mut host);
                     }
                     game.frame(&input, &mut host, &mut scene);
+                    if !saw_retry && live && game.screen() == pulsefire_game::Screen::Paused
+                        && game.fe.audio_fault() == pulsefire_game::AudioFault::Off
+                        && game.fe.layout().buttons.iter().any(|b| b.act == pulsefire_game::Act::RetryAudio && b.enabled)
+                    {
+                        saw_retry = true;
+                        log::info!("run test RETRY live while the first open is blocked");
+                    }
                     #[cfg(not(target_os = "android"))]
                     app.publish(crate::desktop::player::Observed::of(&game, clock, &play_space));
                 }
