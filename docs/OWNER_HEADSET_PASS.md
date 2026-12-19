@@ -101,8 +101,8 @@ Decides: the open tuning calls (Expert pip radius, TUBE_RADIUS 0.30 m, HOLD_ONSE
 7. **Targets and arena.**
    - Do far-out targets read against the darkest arenas, and does the brighten in the last 0.5 s with the closing ring help timing?
    - Is a mine (dark spike in a purple X, no ring) clearly "do not shoot" next to lavender Pulse targets?
-   - In First Light, the rims flash on every kick in a drop and the arena goes calm in a break. Is tempo still readable in the break?
-   - **New arenas.** Each song has its own sky and skyline. SONG SELECT shows each one behind the menu as you step through. In which songs is a target hard to pick out against the scenery? Is any sky too bright, or does it show bands? Do the moving parts (embers, lanterns, Parallax slabs) or the overhead arches in Undertow feel uncomfortable?
+   - In First Light, the lit stones flash on every kick in a drop and the land goes calm in a break. Is tempo still readable in the break?
+   - **Places.** Each song flies through its own land (see C16). SONG SELECT shows each one behind the menu as you step through. In which songs is a target hard to pick out against it? Is any sky too bright, or does it show bands?
    - **Glow.** Do halos help you see what to shoot? Is the muzzle flash too bright near your hands?
 8. **Count-in.** Pause and RESUME mid-song. Are the 4 clicks and the 4-3-2-1 ring clear, without hiding the first targets?
 9. **Fail on purpose** (Expert, don't shoot). Targets and tubes should shrink away in 0.8 s while the music sweeps down. Results show FAILED. Try opening the system menu during the sweep and waiting several seconds. Results and their music should wait until about 0.3 s after focus returns.
@@ -129,6 +129,13 @@ Decides: the open tuning calls (Expert pip radius, TUBE_RADIUS 0.30 m, HOLD_ONSE
    - Is the small text as easy to read as it should be on the patched background?
    - Do buttons visibly rise under the pointer and sink on the press?
    - TITLE > TOUR > 1 HAND, then play the first two songs. Does the other hand stay out of it?
+16. **The ride.** Play First Light, then Night Courier and Second Wind, on Normal, standing. This is the biggest change to the look so far, so do it early.
+   - **Comfort first.** You stand on a platform about 8 m above a valley that passes below. Any dizziness, or unease about the height? If so: does SETTINGS > COMFORT > REDUCE MOTION fix it, and is it the height or the speed? (The speed is `RIDE_M_PER_BEAT`, the height `FLOOR`, both in `quest/src/terrain.rs`.)
+   - Does it feel like flying through a place? Too slow, too fast?
+   - Can you always see the low targets coming, well before their ring closes?
+   - Do far blocks shimmer or crawl when you move your head?
+   - Can you feel the tempo from the lit rows on the ground? (SETTINGS > BEAT LINES turns them off.)
+   - Does the platform's edge feel safe, and does it line up with your real floor?
 
 Closes: voxel look, light show, run modifiers, chart patterns, judge overlay, Expert pips, Hard holds/HOLD_ONSET, fast hold tracking, offset +80/refresh 120, assist (both lines), HUD depth, HUD height, worker 3 §8 pass, juice pass, target glow and mines, arena pulse, count-in, fail fade, Easy lane bias.
 
@@ -245,7 +252,7 @@ Closes: recentre (four lines), recentre on start (two lines plus the restart lin
    - From a chair, can you reach the whole SEATED grid?
    - Is NOTE SPEED readable from x0.80 to x1.30? Is REDUCE MOTION calm enough?
    - Is the early/late ms readout well placed?
-   - Do AUDIO > HITS 0-100 and FLOOR GRID OFF work?
+   - Do AUDIO > HITS 0-100 and BEAT LINES OFF work?
 
 Closes: listening pass, level match, §8 audibility, Miss vs §8, speaker route EQ, §8 leftovers (SFX bus), preview wrap, colour pass, cosmetics, comfort pass.
 

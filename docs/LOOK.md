@@ -23,4 +23,4 @@ Both repositories are the owner's. Nothing was copied: the crates use `wgpu`, an
 - **Targets stay readable.** They start 24 m out, some below eye level, so the valley in between stays more than 5 m below the platform (`FIELD_TOP`). Everything tall stands to the sides. A test checks every vertex.
 - **Targets stay brightest.** Lights in the land are greyed and dimmer than a target. Nothing round or ringed.
 - **Comfort.** The player stands on a platform that never moves: a fixed thing in view. The land passes at a steady 3 m per beat. Reduce motion stops it.
-- **The beat is on the ground.** A row of blocks is lit every beat and a brighter one every bar (SETTINGS > FLOOR GRID).
+- **The beat is on the ground.** A row of blocks is lit every beat and a brighter one every bar (SETTINGS > BEAT LINES).

@@ -497,7 +497,7 @@ pub struct View {
     /// Target shell style (`profile::SHELLS`): 0 gem, 1 gem + tumbling
     /// halo, 2 spinning prism (cube), 3 upright crystal. Drawing only.
     pub shell: u8,
-    /// Beat lines on the ground (SETTINGS > FLOOR GRID).
+    /// Beat lines on the ground (SETTINGS > BEAT LINES).
     pub grid: bool,
     /// Judgement overlay (SETTINGS > JUDGE OVERLAY, GAME_DESIGN §10): judged
     /// hit volumes as rings and the windows as a timeline strip.
@@ -1291,7 +1291,7 @@ impl Play {
     }
 
     /// [`Play::build_scene`] with the song's [`PulseTrack`]: the backdrop
-    /// flashes on its accents and the monolith rims on its kicks (GAME_DESIGN
+    /// flashes on its accents and the land's lights on its kicks (GAME_DESIGN
     /// §8/§9). `None` (calibration, tests) flashes both on every beat.
     /// `sights` false draws the blasters without laser sights (paused: the
     /// menu pointer is the only laser).
@@ -1777,7 +1777,7 @@ fn hands_mid(h: &[HandPose; 2]) -> [f32; 3] {
 /// quarter beat later it is at 17%).
 const PULSE_DECAY_PER_BEAT: f64 = 7.0;
 
-/// Arena flash levels 0..=1 at one moment: `backdrop` (floor grid and beat
+/// Arena flash levels 0..=1 at one moment: `backdrop` (beat lines, rim and beat
 /// sun) and `kick` (the biome's lights).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ArenaPulse {
@@ -2796,7 +2796,7 @@ mod tests {
         p.view.reduce_motion = true;
         assert_eq!(ground(&p, 4.0), ground(&p, 4.37));
         p.view.reduce_motion = false;
-        // FLOOR GRID off: no beat lines, nothing else changes.
+        // BEAT LINES off: no beat lines, nothing else changes.
         let mut with_grid = ground(&p, 4.0);
         assert!(with_grid.iter().all(|g| g.color[2] == 1.0));
         with_grid.iter_mut().for_each(|g| g.color[2] = 0.0);

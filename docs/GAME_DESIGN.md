@@ -364,7 +364,7 @@ The best replay per chart is saved as `replays/<song>-<diff>.pfr`, a compact bin
 | Input | Dominant hand (affects menu pointer default and Easy lane bias: on Easy every lock point and hold path turns 6° toward the dominant side, recorded in replays); trigger or grip fires; pull (how deep the button is when it fires: AUTO = the runtime's own point, or 20/35/50/70%, released at 60% of that; the crossing time is interpolated between syncs, `quest/src/trigger.rs`); aim angle −30…+30° (tilts both blasters, their shots and the menu pointer; + is up); input offset ms (−150…+250, 1 ms steps) |
 | Visual | Visual offset ms (−250…+150); approach speed ×0.8–1.3; early/late ms numbers on/off; target brightness 70–130% |
 | Haptics | Strength 0–100% (default 70); off |
-| Comfort | Seated mode (lowers and compresses grid, recentres forward); arena motion reduce (disables background pulse scaling); floor grid on/off; recentre on start (off by default; when on, a song start from song select re-faces the arena where the player looks, waiting at most 0.3 s for the runtime) |
+| Comfort | Seated mode (lowers and compresses grid, recentres forward); arena motion reduce (disables background pulse scaling); beat lines on/off; recentre on start (off by default; when on, a song start from song select re-faces the arena where the player looks, waiting at most 0.3 s for the runtime) |
 | Accessibility | Colourblind palette: Default (cyan/amber), Deuteranopia/Protanopia (blue/orange-yellow), Tritanopia (magenta/green), Mono + shape only; aim assist (run flagged) |
 | Audio | Music, SFX, hit-sound and world (soundscape) volumes; 0 is off |
 | Display | Refresh rate 90 / 120 Hz (offered only if the runtime advertises it); performance HUD on/off |
@@ -506,21 +506,22 @@ All feedback is launched from the shot or judgement event in the same tick. SFX 
 **Look**:
 
 * Low-poly vector glow on a near-black arena. Geometry uses vertex colours plus an emissive scalar, with no textures except one SDF font atlas.
-* The arena is a ring of faceted monoliths and a faint floor grid in the song's background colour at 8–15% luminance. Monolith edges pulse with the kick.
-* Glow comes from additive camera-facing halo quads, not bloom. As built: targets (growing with the core), tracers, hit flashes, muzzle flashes and scenery; depth-tested, no depth write. Mines have none.
+* The arena is a flight through a voxel biome, seen from a platform that never moves ([LOOK.md](LOOK.md)). Its lights flash with the kick.
+* Glow comes from additive camera-facing halo quads, not bloom. As built: targets (growing with the core), tracers, hit flashes, muzzle flashes and stars; depth-tested, no depth write. Mines have none.
 * The sky is a gradient in the song's palette (horizon haze, a halo behind the beat sun, a dim mirror image below the horizon) with about 110 stars, shaded only where nothing covers it. The backdrop pulse brightens the halo.
-* Every song has its own skyline (`quest/src/scenery.rs`), at least 10 m away and flashing with the kick: First Light monoliths, Glasswork crystals, Ember Relay pylons and embers, Static Bloom flowers, Lantern Drift hills and lanterns, Copper Circuit coils, Undertow ribs, Parallax Engine slabs, Moth Parade street lamps and moths, Salt Radio masts, Second Wind turbines that turn with the beat, Night Courier a lit city, Tin Carousel merry-go-rounds. The MIDNIGHT arena keeps plain monoliths and a near-black sky. Reduce motion holds scenery still and removes flashes.
+* Every song has its own biome (`quest/src/terrain.rs`), coloured by the arena palette: First Light a moor with standing stones, Glasswork a glass canyon, Ember Relay basalt and a lava river, Static Bloom a meadow of giant flowers, Lantern Drift paddies and paper lanterns, Copper Circuit mesas with coil towers, Undertow the sea bed with kelp and ribs, Parallax Engine plates and slabs, Moth Parade a wood with lamps, Salt Radio snow, pines and masts, Second Wind an inlet between windmills, Night Courier a city, Tin Carousel a fairground. The land passes at 3 m per beat; a row of blocks lights up for every beat and a brighter one for every bar (SETTINGS > BEAT LINES). The MIDNIGHT arena keeps the moor, in grey under a near-black sky. Reduce motion holds the land still and removes flashes.
+* The valley under the targets' paths stays more than 5 m below the platform, out to 17 m either side; only beyond that does anything rise. A test checks every vertex.
 * The guns are built from 15.5 mm voxels in three tones of one metal (`GUN` in `quest/src/game.rs` is their side view). The barrel glows in the hand colour; a hit lights all of it and the light runs out at the muzzle.
 * Bright values are reserved for imminent targets (inside 0.5 s of their note), tracers and hit bursts.
 * Text is at least 1.2° of x-height, with no thin lines under 2 px at Quest resolution. Hand colours are always paired with a shape cue.
 
-**Drifting air** (`quest/src/debris.rs`). Motes pass the player at the floor's speed, 1.5 m per beat, and differ per song: embers, petals, bubbles, snow, rain and so on. Four wisps (tumbling swarms, after Scraped Again) keep up for a while. They brighten with the backdrop pulse, are greyed so none has a hand colour, and leave 2.2 m either side of the player open. A drop throws up voxel fountains beside the path, outside the target field, and again every four bars. MIDNIGHT thins the motes to 30%. Reduce motion holds them still, without fountains.
+**Drifting air** (`quest/src/debris.rs`). Motes pass the player at the land's speed, 3 m per beat, and differ per song: embers, petals, bubbles, snow, rain and so on. Four wisps (tumbling swarms, after Scraped Again) keep up for a while. They brighten with the backdrop pulse, are greyed so none has a hand colour, and leave 2.2 m either side of the player open. A drop throws up voxel fountains beside the path, outside the target field, and again every four bars. MIDNIGHT thins the motes to 30%. Reduce motion holds them still, without fountains.
 
 **Light show** (`quest/src/show.rs`). The arena follows the song's sections:
 
-* Breaks and outros dim the sky, beat sun and grid.
+* Breaks and outros dim the sky, beat sun and land.
 * In the four bars before a drop, rings close onto the beat sun every bar, then every half bar, then every beat. The last beat goes dark.
-* A drop opens with a wave across the floor and light beams in the song's accent colour. The multiplier lights them: one pair at x1, up to four at x8. Losing the combo puts them out. The last drop is brighter.
+* A drop opens with a wave across the valley and light beams in the song's accent colour. The multiplier lights them: one pair at x1, up to four at x8. Losing the combo puts them out. The last drop is brighter.
 * Beams are dim, additive, 32 m away and outside the target field (a test checks this), and they flash only on salience-3 accents.
 * MIDNIGHT shows it at 30%. Reduce motion turns it off.
 

@@ -127,8 +127,8 @@ fn land(theme: usize) -> Land {
         8 => Land { slope: 0.8, hills: 5.0, floor: Mat::Deep, side: Mat::Turf, ..d },
         // Salt Radio: snow hills over a frozen river.
         9 => Land { slope: 1.1, hills: 8.0, stream: 4.0, floor: Mat::Pale, side: Mat::Pale, cap: (-2.0, Mat::Pale), ..d },
-        // Second Wind: downs.
-        10 => Land { rough: 2.0, slope: 0.7, hills: 5.0, side: Mat::Turf, ..d },
+        // Second Wind: an inlet of the sea between windmill downs.
+        10 => Land { slope: 1.2, hills: 5.0, stream: 9.0, floor: Mat::Pale, side: Mat::Turf, ..d },
         // Night Courier: streets.
         11 => Land { rough: 0.0, slope: 3.0, step: 3, crest: 3.0, hills: 0.0, floor: Mat::Deep, side: Mat::Deep, ..d },
         // Tin Carousel: a fairground field.

@@ -25,7 +25,7 @@ pub fn accent(id: &str) -> [f32; 3] {
 }
 
 /// Arena base colour per song (GAME_DESIGN §6 arena palette backgrounds,
-/// lifted so the floor grid and monoliths read in the dark).
+/// lifted so the land reads in the dark).
 pub fn arena_colour(id: &str) -> [f32; 3] {
     match id.trim_end_matches("-practice") {
         "glasswork" => [0.14, 0.30, 0.72],
@@ -46,7 +46,7 @@ pub fn arena_colour(id: &str) -> [f32; 3] {
 }
 
 /// Arena scenery per song (`quest::scenery`): the setlist's order. Drawing
-/// only. 0 is the plain monolith ring.
+/// only. 0 is the moor, also behind MIDNIGHT.
 pub fn theme(id: &str) -> u8 {
     match id.trim_end_matches("-practice") {
         "glasswork" => 1,
