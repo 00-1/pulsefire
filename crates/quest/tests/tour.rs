@@ -6,6 +6,7 @@
 
 use pulsefire::harness::Driver;
 use pulsefire_core::chart::Difficulty;
+use pulsefire_core::modifier::Modifier;
 use pulsefire_core::score::Grade;
 use pulsefire_game::profile::Record;
 use pulsefire_game::{Act, Profile, Screen};
@@ -69,4 +70,18 @@ fn a_tour_runs_song_to_song_and_ends_on_a_fail() {
         peak = peak.max(v.abs());
     }
     assert!(peak > 0.01, "silent tour screen: {peak}");
+
+    // 1 HAND reaches the play itself, and the song after it.
+    d.press(Act::OneHandRuns);
+    d.press(Act::StartTour);
+    d.idle(S);
+    assert_eq!((d.screen(), d.app.running().expect("playing").0.modifier()), (Screen::Playing, Modifier::OneHand));
+    d.bot_until(S * 400, |d| d.screen() == Screen::Results);
+    let r = d.app.fe.result().expect("one-hand result").0.clone();
+    assert_eq!((r.song, r.modifier, r.counts[3]), (songs[0], Modifier::OneHand, 0));
+    d.idle(S * 3);
+    d.press(Act::NextTourSong);
+    d.idle(S);
+    assert_eq!((d.app.fe.selected_song(), d.app.running().expect("second song").0.modifier()), (songs[1], Modifier::OneHand));
+    assert_eq!(d.app.fe.profile.tours.len(), 2, "a best of its own");
 }

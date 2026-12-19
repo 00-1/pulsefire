@@ -308,6 +308,7 @@ TOUR on the title plays a fixed set of songs back to back on one difficulty (`ga
 * A tour opens when all its songs are unlocked. Expert needs Expert open on each of them.
 * One try per song: RESTART and RETRY are off, No-Fail and practice tempo do not apply, and a failed song ends the tour. Each song starts at the normal 60 health.
 * Every song still sets its own record, stars and replay.
+* **1 HAND** on the page (one switch for TOUR and ENDLESS) plays every song for the dominant hand alone and keeps its own bests (profile key `1hand:` before the song ids). Clearing one counts as a whole tour; its songs earn 1 HAND medals as usual.
 * The best per tour and difficulty ranks by songs cleared, then by total score (points from a failed song count). It is stored after every song. An assisted run is marked AA and never replaces a plain one.
 * The tour screen shows songs, stars and bests; after a tour it shows each song's grade and score with the total.
 
@@ -408,7 +409,7 @@ Teach each step through demonstration, highlighting, stage icons and progress pi
 ### Menus
 
 * Icon-led (BRIEF "minimal text"): every action button has an icon and one or two words; results are numbers and grades.
-* Menus are curved panels at 2.5 m, 1.6 m wide and slightly below eye level. They float in the dimmed arena.
+* Menus are flat panels at 2.3 m, up to 1.6 m wide and slightly below eye level, in the dimmed arena. A panel is a slab of dark stone voxels with an uneven rim and a few glowing crystals (`slab` in `game/src/ui.rs`); buttons are raised blocks that stand out when pointed at and sink when pressed; titles and grades are built from blocks, small text stays flat so it reads.
 * A **laser pointer** comes from the hand that last pulled its trigger (the dominant hand first). Trigger selects, the thumbstick scrolls lists and adjusts sliders, and B/Y goes back.
 * Hover gives a 5 ms tick haptic and a soft tick sound, and selection gives a 15 ms pulse. Everything is also reachable by thumbstick focus navigation.
 * **Song select**:

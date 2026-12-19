@@ -83,7 +83,7 @@ fn an_endless_run_for_one_hand_chains_drops_too() {
     d.press(Act::Tour);
     d.press(Act::PrevTour);
     d.press(Act::Diff(Difficulty::Easy));
-    d.press(Act::EndlessOneHand);
+    d.press(Act::OneHandRuns);
     d.press(Act::StartTour);
     d.idle(1);
     let cleared = |d: &Driver| d.app.fe.endless_run().expect("endless run").cleared;

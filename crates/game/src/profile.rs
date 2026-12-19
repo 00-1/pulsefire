@@ -421,10 +421,15 @@ pub const ENDLESS_KEY: &str = "endless";
 /// The same for runs with 1 HAND.
 pub const ENDLESS_ONE_HAND_KEY: &str = "endless-1hand";
 
+/// In front of the song ids of a tour played with 1 HAND. No comma, so
+/// [`Profile::tour_cleared`] still counts the songs.
+pub const TOUR_ONE_HAND_PREFIX: &str = "1hand:";
+
 /// Best run of a tour (`menu::tour`) on one difficulty.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TourBest {
     /// Its song ids joined by commas: a changed setlist is another tour.
+    /// After [`TOUR_ONE_HAND_PREFIX`] for one hand.
     pub songs: String,
     pub difficulty: Difficulty,
     /// Songs cleared before the tour ended.

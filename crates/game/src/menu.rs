@@ -124,8 +124,8 @@ pub enum Act {
     PrevTour,
     NextTour,
     StartTour,
-    /// ENDLESS for one hand, on or off.
-    EndlessOneHand,
+    /// TOUR and ENDLESS for one hand, on or off.
+    OneHandRuns,
     /// Results inside a tour: play its next song.
     NextTourSong,
     /// Results inside a tour: end it (or leave a finished one) for its totals.
@@ -320,8 +320,8 @@ pub struct FrontEnd {
     tour: usize,
     tour_run: Option<TourRun>,
     endless: Option<endless::EndlessRun>,
-    /// The next ENDLESS run is for one hand (until the app closes, as MOD).
-    endless_one_hand: bool,
+    /// The next tour or ENDLESS run is for one hand (until the app closes, as MOD).
+    one_hand_runs: bool,
     /// Play time not yet a whole second in the career totals.
     play_secs: f64,
     pose: PanelPose,
@@ -695,7 +695,7 @@ impl FrontEnd {
             tour: 0,
             tour_run: None,
             endless: None,
-            endless_one_hand: false,
+            one_hand_runs: false,
             play_secs: 0.0,
             pose: PanelPose { centre: Vec3::ZERO, yaw: 0.0 },
             anchor: true,
@@ -1705,8 +1705,8 @@ impl FrontEnd {
             Act::Daily => self.open_daily(cmds),
             Act::PrevTour => self.step_tour(tour::tours(&self.songs).len(), cmds),
             Act::NextTour => self.step_tour(1, cmds),
-            Act::EndlessOneHand => {
-                self.endless_one_hand ^= true;
+            Act::OneHandRuns => {
+                self.one_hand_runs ^= true;
                 self.dirty = true;
             }
             Act::StartTour if self.endless_page() => self.start_endless(cmds),
@@ -4584,7 +4584,7 @@ mod tests {
         run(&mut d, SHELL_ENDLESS_DROPS);
         assert_eq!(shell(&d), (true, false), "told once");
         // 1 HAND: every drop, also where FADE would be, and a best of its own.
-        d.click(Act::EndlessOneHand);
+        d.click(Act::OneHandRuns);
         assert_no_collisions(d.fe.layout(), "endless for one hand");
         let last = run(&mut d, 9);
         assert_eq!((last.difficulty, last.modifier, last.life), (Difficulty::Expert, Modifier::OneHand, 88));
@@ -4594,6 +4594,38 @@ mod tests {
         assert_eq!(Profile::parse(&d.fe.profile.to_text()).unwrap().tours, d.fe.profile.tours);
         // The chosen MOD of song select is not touched.
         assert_eq!(d.fe.chosen_modifier(), Modifier::None);
+    }
+
+    #[test]
+    fn a_tour_for_one_hand_stays_so_and_keeps_its_own_best() {
+        let mut d = tour_driver();
+        let play = |d: &mut Driver, score: u64| {
+            d.click(Act::StartTour);
+            for song in 1..=4 {
+                let m = d.fe.run_modifier();
+                d.fe.song_finished(RunResult { modifier: m, ..run(song, Difficulty::Normal, Grade::A, score, false) }, &mut d.cmds);
+                assert_eq!(m == Modifier::OneHand, d.fe.tour_run().unwrap().one_hand, "song {song}");
+                d.frame(MenuInput::default());
+                if song < 4 {
+                    d.click(Act::NextTourSong);
+                }
+            }
+            d.click(Act::EndTour);
+        };
+        d.click(Act::OneHandRuns);
+        assert_no_collisions(d.fe.layout(), "tour for one hand");
+        play(&mut d, 500);
+        assert!(d.fe.profile.tour_cleared(), "counts as a whole tour");
+        assert!(d.fe.layout().labels.iter().any(|l| l.text == "4/4  2000  NEW BEST!"));
+        // Its numbers go with the button, and two hands start from nothing.
+        d.click(Act::OneHandRuns);
+        assert!(!d.fe.layout().labels.iter().any(|l| l.text == "2000" || l.text.starts_with("4/4")));
+        play(&mut d, 300);
+        let t = &d.fe.profile.tours;
+        assert_eq!(t.iter().map(|b| (b.cleared, b.score)).collect::<Vec<_>>(), [(4, 2_000), (4, 1_200)]);
+        assert!(t[0].songs.starts_with(crate::profile::TOUR_ONE_HAND_PREFIX) && !t[0].endless());
+        assert_eq!(&Profile::parse(&d.fe.profile.to_text()).unwrap().tours, t);
+        assert_eq!(d.fe.chosen_modifier(), Modifier::None, "the MOD of song select is not touched");
     }
 
     #[test]
