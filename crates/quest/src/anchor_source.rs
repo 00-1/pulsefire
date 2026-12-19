@@ -228,7 +228,10 @@ impl AnchorSource {
         let cb_ok = match cb {
             Some(c) if now_ns.saturating_sub(c.ns) <= self.max_age_ns => {
                 advanced = matches!(self.cb.update(self.epoch, self.rate, c.frame, c.ns), ClockUpdate::Ok { .. });
-                self.cb.sample_age_ns(now_ns).is_some_and(|a| a <= self.max_age_ns)
+                // A recent anchor can predate a callback discontinuity.
+                // Hold shots until correction or confirmation, including
+                // when the fallback deadline expires during the jump.
+                !self.cb.suspect() && self.cb.sample_age_ns(now_ns).is_some_and(|a| a <= self.max_age_ns)
             }
             _ => false,
         };
@@ -236,7 +239,7 @@ impl AnchorSource {
         // while the callback clock is in use would step the song clock with
         // no source switch (unmeasured). Frozen, the error shows up once, as
         // the jump on the switch back.
-        if ts_ok && cb_ok && fresh_sample && !self.using_cb && !self.cb.suspect() {
+        if ts_ok && cb_ok && fresh_sample && !self.using_cb {
             self.learn();
         }
         if ts_ok && cb_ok {
@@ -700,6 +703,39 @@ mod tests {
             }
             let pick = sim.src.update(sim.t, Some(ts), Some(cb)).unwrap();
             assert_eq!(pick.source, if i < 5 { Source::Callback } else { Source::Timestamp }, "poll {i}");
+        }
+    }
+
+    #[test]
+    fn callback_jump_holds_and_remaps_shots_even_at_handoff() {
+        for warmup in [14, 30] {
+            let mut sim = Sim::new(96);
+            for _ in 0..warmup {
+                let cb = sim.run();
+                sim.src.update(sim.t, None, Some(cb));
+            }
+            let before = sim.src.source();
+            let shot = sim.t + 20_000_000;
+            // Render timeline stalls 30 ms. The confirming callback
+            // itself runs another 8 ms late (384 frames at 48 kHz).
+            sim.t += 30_000_000;
+            sim.t0 += 30_000_000;
+            for i in 1..=4 {
+                let cb = sim.run();
+                let stamp = if i == 4 { Stamp { frame: cb.frame - 384, ..cb } } else { cb };
+                let pick = sim.src.update(sim.t, None, Some(stamp));
+                if i < 4 {
+                    assert_eq!(pick, None);
+                    assert_eq!(sim.src.source(), before);
+                    assert_eq!(sim.src.update(sim.t, None, Some(stamp)), None);
+                } else {
+                    let p = pick.unwrap();
+                    assert_eq!(p.source, Source::Callback);
+                    let expected = Sim::frames_in(shot - sim.t0) - 2 * BURST;
+                    assert_eq!(p.anchor.song_frame(shot), expected);
+                    assert_eq!(sim.src.switches, 1);
+                }
+            }
         }
     }
 
