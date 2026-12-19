@@ -3,6 +3,11 @@
 use super::*;
 use pulsefire_core::obstacle::{Kind, Obstacle};
 
+/// A ducked beam's posts pass at about arm's length to each side.
+const POST_PAN: f32 = 0.9;
+/// Each post under the beam's own whoosh (0.6).
+const POST_GAIN: f32 = 0.4;
+
 impl Play {
     /// A lesson's own obstacles, before its first frame.
     pub fn set_obstacles(&mut self, list: Vec<Obstacle>) {
@@ -102,6 +107,13 @@ impl Play {
         // A beam ducked under goes over and behind, buzzing as it leaves.
         let variant = if hit { o.frame as u32 } else { Sfx::whoosh_variant(o.kind == Kind::Beam, o.frame as u32) };
         cues.push(Cue::Sfx(SfxCmd { sfx, pan: obstacles::pan(&o), gain, variant }));
+        if !hit && o.kind == Kind::Beam {
+            // Its posts go by at both sides: a gate, not a wall.
+            for (k, pan) in [-POST_PAN, POST_PAN].into_iter().enumerate() {
+                let variant = Sfx::post_variant((o.frame as u32).wrapping_mul(2).wrapping_add(k as u32));
+                cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Whoosh, pan, gain: POST_GAIN, variant }));
+            }
+        }
         for hand in 0..2 {
             cues.push(Cue::Haptic { hand, amplitude, ms });
         }
@@ -145,13 +157,14 @@ mod tests {
 
     fn dodge_sounds(cues: &[Cue]) -> Vec<Sfx> {
         cues.iter().filter_map(|c| match c {
+            Cue::Sfx(s) if s.sfx == Sfx::Whoosh && Sfx::whoosh_post(s.variant) => None,
             Cue::Sfx(s) if matches!(s.sfx, Sfx::MineHit | Sfx::Whoosh) => Some(s.sfx),
             _ => None,
         }).collect()
     }
 
     #[test]
-    fn a_ducked_beam_whooshes_overhead_and_a_wall_at_the_side() {
+    fn a_ducked_beam_whooshes_overhead_between_its_posts_and_a_wall_at_the_side() {
         for kind in [Kind::WallLeft, Kind::WallRight, Kind::Beam] {
             let (_, mut play, first) = run();
             let o = Obstacle { kind, ..first };
@@ -161,13 +174,30 @@ mod tests {
             for shown in (-600..=600).step_by(10) {
                 poll(&mut play, o, shown, shown, shown == 20, &mut cues);
             }
-            let heard: Vec<_> = cues.iter().filter_map(|c| match c {
+            let (posts, heard): (Vec<&SfxCmd>, Vec<&SfxCmd>) = cues.iter().filter_map(|c| match c {
                 Cue::Sfx(s) if s.sfx == Sfx::Whoosh => Some(s),
                 _ => None,
-            }).collect();
+            }).partition(|s| Sfx::whoosh_post(s.variant));
             let [w] = heard[..] else { panic!("one whoosh expected for {kind:?}: {heard:?}") };
             assert_eq!(Sfx::whoosh_hz(w.variant) > 0.0, beam);
             assert_eq!(w.pan, obstacles::pan(&o));
+            if beam {
+                // One post at each side, each with its own air, under the beam.
+                let [l, r] = posts[..] else { panic!("two posts expected: {posts:?}") };
+                assert_eq!((l.pan, r.pan), (-POST_PAN, POST_PAN));
+                assert_ne!(l.variant, r.variant);
+                assert!(l.gain < w.gain && r.gain < w.gain);
+            } else {
+                assert!(posts.is_empty(), "{kind:?} has no posts: {posts:?}");
+            }
+            // Hit, it crashes: no gate is heard going by.
+            let (_, mut play, _) = run();
+            play.set_obstacles(vec![o]);
+            let mut cues = Vec::new();
+            for shown in (-600..=600).step_by(10) {
+                poll(&mut play, o, shown, shown, false, &mut cues);
+            }
+            assert!(!cues.iter().any(|c| matches!(c, Cue::Sfx(s) if s.sfx == Sfx::Whoosh)), "{kind:?} whooshed when hit");
         }
     }
 
