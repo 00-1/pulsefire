@@ -8,7 +8,7 @@ pub(super) const TADPOLE: &[&str] = &[
 
 // Each side carries two wings with daylight between their tips.
 pub(super) const DRAGONFLY: &[&str] = &[
-    ".bb.", "bhdd", "bddd", "bbbb", ".bbb", "..tt", "...b", "...t", "...t",
+    ".bb.", "bhdd", "bddd", "bbbb", ".bbb", "..tt", "...t", "...t",
 ];
 pub(super) const WINGS: &[&str] = &[".tttt", "btttt", "bb...", ".tttt"];
 
@@ -34,7 +34,7 @@ pub(super) fn stroke(beat: Option<f64>) -> (f32, f32) {
 /// The bullfrog takes two beats to puff up and settle, four as the
 /// giant. Use the body's own scale so the eyes and mouth stay together.
 pub(super) fn breath(beat: f64) -> f32 {
-    0.085 * super::turn(beat * 0.5).cos()
+    0.07 * super::turn(beat * 0.5).cos()
 }
 
 #[cfg(test)]
@@ -91,7 +91,8 @@ mod tests {
 
     #[test]
     fn paddy_meshes_fit_the_old_budgets_and_leave_both_eyes_a_clear_ring_and_hand_bar() {
-        use pulsefire_core::{chart::Difficulty, judge::Arena};
+        use pulsefire_core::chart::{cell_angles, Difficulty};
+        use pulsefire_core::judge::Arena;
 
         let theme = pulsefire_game::catalogue::theme("lantern-drift");
         let cast = enemies::BIOMES[theme as usize];
@@ -104,19 +105,57 @@ mod tests {
                 .map(|(list, mesh)| list.len() * mesh.len() / 6)
                 .sum::<usize>()
         };
-        let distance = Arena::default().strike;
-        let radius = Difficulty::Easy.target_radius();
         let mut scene = Scene::default();
         enemies::plates(&mut scene, &stance(None), 2);
         let plate = scene.lists[MeshId::Cube as usize][0];
-        let top = plate.pos[1] + 0.5 * plate.scale[1];
+        // Rings face the head in yaw only. A high target's brow can
+        // cross the ring when viewed from below even if it fits head-on.
+        // Project onto z = 0 in shell radii at the largest stock size.
+        let distance = Arena::default().strike;
+        let radius = Difficulty::Easy.target_radius();
+        let views = [
+            cell_angles(3.0, 1.0, true).1,
+            0.0,
+            cell_angles(3.0, 4.0, false).1,
+        ]
+        .map(|pitch| {
+            let (s, c) = pitch.to_radians().sin_cos();
+            let (rise, depth) = (distance * s, distance * c);
+            let top = plate.pos[1] + 0.5 * plate.scale[1];
+            let edge = [-0.5, 0.5].map(|side| {
+                let z = plate.pos[2] + side * plate.scale[2];
+                (top * depth + z * rise) / (depth - radius * z)
+            });
+            (depth, rise, edge[0].max(edge[1]))
+        });
         for (species, old) in cast.into_iter().zip([Lantern, Moth, Fish, Hopper]) {
             scene.clear();
             enemies::draw(&mut scene, old, &stance(None));
             let (instances, quads) = (scene.len(), cost(&scene));
-            for beat in (0..128).map(|k| Some(f64::from(k) / 32.0)).chain([None]) {
+            let check = |[x, y, z]: [f32; 3], pupil: bool| {
+                for (depth, rise, top) in views {
+                    let d = depth - z * radius;
+                    let py = (y * depth + z * rise) / d;
+                    for eye in [-0.032, 0.032] {
+                        let px = (x * depth - z * eye) / d;
+                        // The hand bar begins at 1.42. The ring closes to 1.
+                        assert!(px.abs() < 1.40, "{species:?} reaches hand bar");
+                        assert!(z < 0.0 || px.hypot(py) < 0.98, "{species:?} cuts ring");
+                    }
+                    if pupil {
+                        assert!(py > top + 0.02, "eye behind plate");
+                    }
+                }
+            };
+            // A quarter-turn in phase lets the bullfrog lean fully in
+            // both its wide and tall poses.
+            for (id, beat) in [0, 2]
+                .into_iter()
+                .flat_map(|id| (0..128).map(move |k| (id, Some(f64::from(k) / 32.0))))
+                .chain([(0, None)])
+            {
                 scene.clear();
-                enemies::draw(&mut scene, species, &stance(beat));
+                enemies::draw(&mut scene, species, &Stance { id, ..stance(beat) });
                 assert!(
                     scene.len() <= instances && cost(&scene) <= quads,
                     "{species:?}"
@@ -129,25 +168,11 @@ mod tests {
                                 item.rot,
                                 [0, 1, 2].map(|i| item.scale[i] * v.pos[i]),
                             );
-                            let [x, y, z] = [0, 1, 2].map(|i| p[i] + item.pos[i]);
-                            // Project onto the strike plane in shell radii at the
-                            // largest stock size, with the CI gallery's 64 mm IPD.
-                            let d = distance - z * radius;
-                            let py = y * distance / d;
-                            for eye in [-0.032, 0.032] {
-                                let px = (x * distance - z * eye) / d;
-                                assert!(
-                                    px.abs() < 1.40,
-                                    "{species:?} reaches hand bar at {beat:?}"
-                                );
-                                assert!(
-                                    z < 0.0 || px.hypot(py) < 0.98,
-                                    "{species:?} cuts ring at {beat:?}"
-                                );
-                            }
-                            if species == Bullfrog && v.nrm[2] == Tone::Hot as i32 as f32 {
-                                assert!(py > top + 0.15, "eye behind plate at {beat:?}");
-                                eyes |= if x < 0.0 { 1 } else { 2 };
+                            let point = [0, 1, 2].map(|i| p[i] + item.pos[i]);
+                            let pupil = species == Bullfrog && v.nrm[2] == Tone::Hot as i32 as f32;
+                            check(point, pupil);
+                            if pupil {
+                                eyes |= if point[0] < 0.0 { 1 } else { 2 };
                             }
                         }
                     }
