@@ -62,7 +62,7 @@ Walls and beams ride in with the land and reach the player on a beat (`core/src/
 
 | Kind | Look | To pass |
 | --- | --- | --- |
-| **Wall** | A broken lattice of dark red blocks over one half of the view, bright edge and white arrow towards the open side | Lean 0.18 m to the open side |
+| **Wall** | A broken lattice of [the biome’s own blocks](research/astra1-20261219-0912.md) over one half of the view, a lit red edge and a white arrow outlined in black towards the open side | Lean 0.18 m to the open side |
 | **Beam** | The same overhead, on two posts, arrow down | Duck 0.18 m |
 
 * **Two beats before contact**, a short [sound](research/astra1-20261219-0748.md) follows the arrow towards open space. A low single pulse means lean left, a higher double pulse means lean right and a centred falling pitch means duck. Each reaches both ears and follows the SFX volume. The visual arrow works with sound off.

@@ -5,9 +5,12 @@
 use pulsefire_core::obstacle::{Kind, Obstacle, EDGE_M, VIEW_M};
 
 use crate::debris::{self, Burst, Voxel};
-use crate::game::{hash01, Scene};
+use crate::game::{hash01, Scene, View};
 use crate::math::QUAT_ID;
 use crate::mesh::MeshId;
+
+mod materials;
+use materials::Blocks;
 
 /// Side of a block, metres.
 const BLOCK: f32 = 0.2;
@@ -18,7 +21,6 @@ const WALL_TOP: f32 = 0.6;
 /// Blocks across a beam to each side of the middle, and up.
 const BEAM: (i32, i32) = (6, 3);
 /// No hand colour, no mine: danger red, also told by its shape and arrow.
-const BODY: [f32; 3] = [0.42, 0.05, 0.09];
 const EDGE: [f32; 3] = [1.0, 0.16, 0.20];
 const ARROW: [f32; 4] = [1.0, 0.92, 0.85, 0.8];
 const INK: [f32; 4] = [0.01, 0.01, 0.02, 0.0];
@@ -48,7 +50,7 @@ fn arrow(scene: &mut Scene, centre: [f32; 3], [dx, dy]: [f32; 2], scale: f32) {
 
 /// Every obstacle in view at `frame`. `head` is the player's place at the
 /// start, `live` 1 down to 0 as a failed run dissolves, `kick` the pulse.
-pub fn scene(scene: &mut Scene, list: &[Obstacle], frame: i64, rate: u32, head: [f32; 3], live: f32, kick: f32) {
+pub fn scene(scene: &mut Scene, view: &View, list: &[Obstacle], frame: i64, rate: u32, head: [f32; 3], live: f32, kick: f32) {
     for (i, o) in list.iter().enumerate() {
         let d = o.distance(frame, rate);
         if d < FADE_M.1 || live <= 0.0 {
@@ -57,6 +59,7 @@ pub fn scene(scene: &mut Scene, list: &[Obstacle], frame: i64, rate: u32, head: 
         if d > VIEW_M {
             break;
         }
+        let blocks = Blocks::new(view);
         let grow = ((VIEW_M - d) / 3.0).min(1.0) * ((d - FADE_M.1) / (FADE_M.0 - FADE_M.1)).min(1.0) * live;
         // Brighter as it nears, never as bright as a target about to be shot.
         let near = 1.0 - d / VIEW_M;
@@ -78,7 +81,7 @@ pub fn scene(scene: &mut Scene, list: &[Obstacle], frame: i64, rate: u32, head: 
                         if col == 0 {
                             put(side * x, y, 0.0, BLOCK * 0.94, EDGE, edge_light);
                         } else if (col + row) % 2 == 0 && (col < 4 || cell(col, row) > 0.4) {
-                            let c = BODY.map(|v| v * (0.7 + 0.6 * cell(col, row)));
+                            let c = blocks.at(col, row, cell(col, row));
                             put(side * x, y, 0.1 * (cell(row, col) - 0.5), BLOCK * 0.94, c, 0.25);
                         }
                     }
@@ -93,15 +96,16 @@ pub fn scene(scene: &mut Scene, list: &[Obstacle], frame: i64, rate: u32, head: 
                         if row == 0 {
                             put(x, y, 0.0, BLOCK * 0.94, EDGE, edge_light);
                         } else if (col + row).rem_euclid(2) == 0 {
-                            let c = BODY.map(|v| v * (0.7 + 0.6 * cell(col, row)));
+                            let c = blocks.at(col, BEAM.1 - 1 - row, cell(col, row));
                             put(x, y, 0.1 * (cell(row, col) - 0.5), BLOCK * 0.94, c, 0.25);
                         }
                     }
                 }
                 // Posts at both ends, down past the platform.
                 for k in 1..8 {
-                    for s in [-1.0, 1.0] {
-                        put(s * BEAM.0 as f32 * BLOCK, bottom - (k as f32 - 0.5) * BLOCK, 0.0, BLOCK * 0.94, BODY, 0.25);
+                    for col in [-BEAM.0, BEAM.0] {
+                        let c = blocks.at(col, BEAM.1 - 1 + k, cell(col, k));
+                        put(col as f32 * BLOCK, bottom - (k as f32 - 0.5) * BLOCK, 0.0, BLOCK * 0.94, c, 0.25);
                     }
                 }
                 arrow(scene, [head[0], head[1] + bottom + 2.0 * BLOCK, head[2] - d], [0.0, -1.0], arrow_scale);
@@ -136,13 +140,13 @@ pub fn mark(o: &Obstacle, head: [f32; 3], dist: f32) -> [f32; 3] {
 
 /// A hit breaks a few blocks off, ahead and to its side: no flash, and
 /// nothing thrown at the face.
-pub fn crash(o: &Obstacle, head: [f32; 3], out: &mut Vec<Voxel>, cap: usize, t: f64) {
+pub fn crash(o: &Obstacle, view: &View, head: [f32; 3], out: &mut Vec<Voxel>, cap: usize, t: f64) {
     let (x, y) = side(o);
     let b = Burst {
         pos: [head[0] + x, head[1] + y, head[2] - 1.6],
         along: [x, y, -0.8],
         radius: 0.22,
-        body: BODY,
+        body: Blocks::new(view).body,
         hot: EDGE,
         made_of: None,
         force: 0.3,
@@ -161,12 +165,63 @@ mod tests {
 
     fn cubes(o: Obstacle, frame: i64) -> Vec<crate::game::Instance> {
         let mut sc = Scene::default();
-        scene(&mut sc, &[o], frame, RATE, HEAD, 1.0, 0.0);
+        scene(&mut sc, &View::default(), &[o], frame, RATE, HEAD, 1.0, 0.0);
         sc.lists[MeshId::Cube as usize].clone()
     }
 
     fn of(kind: Kind) -> Obstacle {
         Obstacle { kind, frame: 480_000, speed: 6.0, clear: 0.18 }
+    }
+
+    #[test]
+    fn biome_blocks_leave_the_same_holes_edges_and_arrows_in_every_arena() {
+        use pulsefire_audio::song::CATALOGUE;
+        use pulsefire_core::obstacle::LEAN_SEATED_M;
+        use pulsefire_game::{catalogue, profile::ARENAS};
+
+        let mut sc = Scene::default();
+        let luma = |c: &[f32]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+        for o in [
+            of(Kind::WallLeft),
+            of(Kind::WallRight),
+            of(Kind::Beam),
+            Obstacle { clear: LEAN_SEATED_M, ..of(Kind::WallLeft) },
+            Obstacle { clear: LEAN_SEATED_M, ..of(Kind::WallRight) },
+        ] {
+            // Two beats out, including a wall in the seated lesson.
+            let draw = |sc: &mut Scene, view: &View| {
+                sc.clear();
+                scene(sc, view, &[o], o.frame - i64::from(RATE), RATE, HEAD, 1.0, 0.0);
+            };
+            draw(&mut sc, &View::default());
+            let blocks = sc.lists[MeshId::Cube as usize].clone();
+            let arrows = sc.lists[MeshId::Tile as usize].clone();
+            let mut stock = Vec::new();
+            for song in CATALOGUE {
+                for choice in 0..ARENAS.len() {
+                    let (arena, sun) = catalogue::arena_palette(choice, song.id);
+                    let theme = if choice == 3 { 0 } else { catalogue::theme(song.id) };
+                    draw(&mut sc, &View { arena, sun, theme, ..View::default() });
+                    assert_eq!(sc.lists[MeshId::Tile as usize], arrows);
+                    let cubes = &sc.lists[MeshId::Cube as usize];
+                    assert_eq!(cubes.len(), blocks.len());
+                    for (a, b) in blocks.iter().zip(cubes) {
+                        assert_eq!((a.pos, a.scale), (b.pos, b.scale));
+                        if a.color[..3] == EDGE {
+                            assert_eq!(a.color, b.color);
+                        } else {
+                            assert!(b.color.iter().all(|v| (0.0..=1.0).contains(v)));
+                            assert!(luma(&b.color) < 0.6 * luma(&EDGE), "{} {choice}", song.id);
+                        }
+                    }
+                    if choice == 0 {
+                        let colours: Vec<_> = cubes.iter().map(|i| i.color).collect();
+                        assert!(!stock.contains(&colours), "{} has a duplicate lattice", song.id);
+                        stock.push(colours);
+                    }
+                }
+            }
+        }
     }
 
     #[test]
@@ -181,7 +236,7 @@ mod tests {
             for metres in [21.0, 12.0, 6.0, 1.1, 0.5] {
                 sc.clear();
                 let frame = o.frame - (metres / o.speed * RATE as f32).round() as i64;
-                scene(&mut sc, &[o], frame, RATE, HEAD, 1.0, 0.0);
+                scene(&mut sc, &View::default(), &[o], frame, RATE, HEAD, 1.0, 0.0);
                 let tiles = &sc.lists[MeshId::Tile as usize];
                 assert_eq!(tiles.len(), 10);
                 let (outline, white) = tiles.split_at(5);

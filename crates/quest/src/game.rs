@@ -989,7 +989,7 @@ impl Play {
         } else if hit {
             // The colours drain for a moment, as after a mine.
             self.mine_hit = t;
-            obstacles::crash(&o, a(self.judge.arena.head), &mut self.particles, MAX_PARTICLES, t);
+            obstacles::crash(&o, &self.view, a(self.judge.arena.head), &mut self.particles, MAX_PARTICLES, t);
         }
     }
 
@@ -1628,7 +1628,7 @@ impl Play {
             }
         }
 
-        obstacles::scene(scene, self.judge.obstacles().list(), frame, self.rate, head, live, pulse.kick);
+        obstacles::scene(scene, &self.view, self.judge.obstacles().list(), frame, self.rate, head, live, pulse.kick);
         if live > 0.0 {
             self.hold_scene(frame, spin_time, live, grades, scene);
         }
