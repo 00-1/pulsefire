@@ -53,6 +53,18 @@ impl AimQueue {
 }
 
 impl Play {
+    /// A press during the count-in reacquires a paused hold. Keep its last
+    /// trigger state so an empty hand at re-entry still releases the hold.
+    pub(crate) fn resume_holds(&mut self, from: i64) {
+        for hand in [Hand::Left, Hand::Right] {
+            if let Some(i) = self.judge.active_hold(hand) {
+                if self.judge.holds()[i].state == (super::HoldState::Active { hand, released: false }) {
+                    self.regrip_until[hand as usize] = from;
+                }
+            }
+        }
+    }
+
     /// Per-frame hold input: trigger state and release edges (song frames,
     /// when the runtime reported one) polled at song frame `now`, and each
     /// hand's aim at `aim_frame`, the frame the hold cursor is drawn at for
@@ -66,11 +78,14 @@ impl Play {
     pub fn hold_input(&mut self, now: i64, aim_frame: i64, held: [bool; 2], hands: &[HandPose; 2], releases: [Option<i64>; 2]) {
         let due = now - self.judge.windows.late_grace;
         for (h, hp) in hands.iter().enumerate() {
+            if now < self.regrip_until[h] {
+                continue;
+            }
             let hand = if h == 0 { Hand::Left } else { Hand::Right };
             let ray = Ray { origin: v(hp.pos), dir: v(hp.forward()) };
             let active = self.judge.active_hold(hand).is_some();
             let release = releases[h]
-                .filter(|_| self.was_held[h] || active)
+                .filter(|&edge| edge >= self.regrip_until[h] && (self.was_held[h] || active))
                 .or_else(|| (self.was_held[h] && !held[h]).then_some(due))
                 // Even a tap shorter than the stamp lag releases after its press.
                 .map(|frame| frame.max(self.last_press[h].saturating_add(1)));

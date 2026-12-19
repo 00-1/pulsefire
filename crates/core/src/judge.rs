@@ -75,7 +75,9 @@ pub const PIP_RADIUS_SCALE_EASY: f32 = 0.9;
 ///   changed charts. Identical charts still judge as in rules 5.
 /// * 7: hold live inputs while confirming a presentation timestamp step.
 ///   Recorded shot frames still judge as in rules 6.
-pub const RULES: u16 = 7;
+/// * 8: allow regripping active holds during the resume count-in.
+///   Recorded inputs still judge as in rules 7.
+pub const RULES: u16 = 8;
 /// Newest rules a v1-v4 replay (no rules field) can have been recorded
 /// under: those formats predate rules 3.
 pub const RULES_LEGACY_MAX: u16 = 2;

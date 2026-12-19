@@ -2058,6 +2058,7 @@ impl App {
                             // beats earlier followed by silent beats.
                             let from = p.max(r.resume_from).max(0);
                             r.resume_from = from;
+                            r.play.resume_holds(from);
                             let first = r.prep.beat_index(from, self.rate) - COUNT_IN_BEATS;
                             r.count_in = CountIn::new(&r.prep, first, COUNT_IN_BEATS as usize, self.rate);
                             let start = r.count_in.start();

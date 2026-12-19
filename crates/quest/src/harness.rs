@@ -522,10 +522,38 @@ mod tests {
             d.press(Act::Start);
             let arena = d.app.running().unwrap().0.judge.arena;
             assert!(arena.seated && arena.head.y == 1.2 && arena.speed_pct == 120);
+            // Release the trigger in the pause menu, then reacquire the
+            // same hold during the rewind. Even 1 LIFE should survive.
+            let mid_hold = |d: &Driver| {
+                let (p, _, at) = d.app.running().unwrap();
+                [Hand::Left, Hand::Right].into_iter().any(|hand| {
+                    p.judge.active_hold(hand).is_some_and(|i| {
+                        let h = &p.judge.holds()[i];
+                        at >= h.start + 10 * STEP && at + 10 * STEP < h.release_ok
+                    })
+                })
+            };
+            d.bot_until(90 * 60, mid_hold);
+            assert!(mid_hold(&d), "{m:?}");
+            let paused = d.app.running().unwrap().2;
+            d.app.pause(&mut d.host);
+            d.held = [false; 2];
+            d.idle(90);
+            assert_eq!(d.screen(), Screen::Paused);
+            assert_eq!(d.app.running().unwrap().2, paused);
+            d.press(Act::Resume);
+            d.idle(30);
+            let (play, _, at) = d.app.running().unwrap();
+            assert!(at < paused);
+            let hand = usize::from(play.judge.active_hold(Hand::Right).is_some());
+            let pose = HandPose { pos: d.hands[hand], rot: math::quat_look(d.aim[hand]), valid: true };
+            d.held[hand] = true;
+            d.step(&[Shot { hand, pose, mono_ns: d.t_ns }], None);
             d.bot_until(90 * (d.app.fe.songs[song].secs as usize + 15), |d| d.screen() == Screen::Results);
             assert_eq!(d.screen(), Screen::Results, "{m:?}");
             let (r, progress) = d.app.fe.result().unwrap();
             assert_eq!((r.song, r.difficulty, r.modifier, progress.medal), (song, Difficulty::Hard, m, Some(m)));
+            assert!(d.breaks.is_empty(), "{paused} {:?}", d.breaks);
             assert!(r.perfect_run && r.counts[0] > 0, "{r:?}");
 
             let id = d.app.fe.songs[song].id;
@@ -551,6 +579,7 @@ mod tests {
             let chart = prep.replay_chart(r.difficulty, &replay.header);
             let (score, _) = replay.play_back(&chart).unwrap();
             assert_eq!((score.score, score.max_combo, score.perfect), (r.score, r.max_combo, r.counts[0]), "{m:?}");
+            assert!(score.ticks_held > 0 && score.ticks_dropped == 0 && score.holds_broken == 0, "{m:?}");
             assert_eq!(score.one_life, m == Modifier::OneLife);
         }
     }

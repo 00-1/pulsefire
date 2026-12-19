@@ -518,6 +518,8 @@ pub struct Play {
     /// Trigger held per hand at the previous `hold_input` (release detection).
     was_held: [bool; 2],
     last_press: [i64; 2],
+    // A hold carried through pause resumes judging its hand at this song frame.
+    regrip_until: [i64; 2],
     /// Aim samples of held triggers waiting `late_grace` (see `hold_input`).
     aims: [AimQueue; 2],
     /// Head samples as an obstacle passes, waiting like `aims`.
@@ -597,6 +599,7 @@ impl Play {
             pending: Vec::with_capacity(8),
             was_held: [false; 2],
             last_press: [i64::MIN; 2],
+            regrip_until: [i64::MIN; 2],
             aims: [AimQueue::default(); 2],
             heads: AimQueue::default(),
             dodge: Tracker::default(),
@@ -739,6 +742,9 @@ impl Play {
     /// Once the edge has a song frame, trace and judge it without repeating
     /// the click, haptic or muzzle flash.
     pub(crate) fn queue_shot(&mut self, frame: i64, hand: Hand, pose: HandPose, t: f64) {
+        if frame < self.regrip_until[hand as usize] {
+            return;
+        }
         let dir = pose.forward();
         let ray = Ray { origin: v(pose.pos), dir: v(dir) };
         self.pending.push(Input { frame, hand, kind: InputKind::Press, ray });
@@ -3242,6 +3248,27 @@ mod tests {
         }
         assert!(p.finished());
         (p, scene)
+    }
+
+    #[test]
+    fn missing_regrip_breaks_at_reentry_and_the_other_hand_stays_live() {
+        let chart = Chart::parse(HOLD_CHART).unwrap();
+        let mut p = Play::new(&chart, RATE, [0.0, 1.6, 0.0]);
+        let mut cues = Vec::new();
+        let head = p.judge.targets()[0].frame;
+        let c = a(p.judge.position(&p.judge.targets()[0], head));
+        let pose = HandPose { pos: [0.0, 1.6, 0.0], rot: math::quat_look([c[0], c[1] - 1.6, c[2]]), valid: true };
+        p.shoot(head, Hand::Right, pose, 0.0, &mut cues);
+        let from = head + 6000;
+        p.update(from, 0.0, &mut cues);
+        p.resume_holds(from);
+        p.shoot(head, Hand::Left, pose, 0.0, &mut cues);
+        for f in [head, from - 1, from] {
+            p.hold_input(f, f, [false; 2], &[pose; 2], [None; 2]);
+            p.update(f, 0.0, &mut cues);
+            assert_eq!(p.score.holds_broken, u32::from(f == from));
+            assert_eq!(p.score.stray, 1);
+        }
     }
 
     /// A release edge delivered after judgement already settled past it
