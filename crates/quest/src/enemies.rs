@@ -19,6 +19,7 @@ mod forge;
 mod glass_rays;
 mod paddy;
 mod tin;
+mod undertow;
 
 /// What a voxel is made of. Carried to `scene.vert` as the length of its
 /// normal; 1 is every other mesh's plain colour.
@@ -86,9 +87,13 @@ pub enum Species {
     Dynamo,
     Relay,
     Breaker,
+    Anglerfish,
+    Squid,
+    SeaTurtle,
+    Pufferfish,
 }
 
-pub const SPECIES: usize = 41;
+pub const SPECIES: usize = 45;
 pub const ALL: [Species; SPECIES] = {
     use Species::*;
     [
@@ -100,6 +105,7 @@ pub const ALL: [Species; SPECIES] = {
         Cat, Pigeon, Signal, Tram,
         Tadpole, Dragonfly, Boatman, Bullfrog,
         Coil, Dynamo, Relay, Breaker,
+        Anglerfish, Squid, SeaTurtle, Pufferfish,
     ]
 };
 
@@ -146,6 +152,10 @@ const BODIES: [&[&str]; SPECIES] = [
     circuit::DYNAMO,
     circuit::RELAY,
     circuit::BREAKER,
+    undertow::ANGLERFISH,
+    undertow::SQUID,
+    undertow::SEA_TURTLE,
+    undertow::PUFFERFISH,
 ];
 
 /// A moving part: a flat picture whose left column is the joint. A `whole`
@@ -180,7 +190,9 @@ const PLUNGER: usize = 21;
 const POLES: usize = 22;
 const ARM: usize = 23;
 const BLADE: usize = 24;
-const PARTS: [Part; 25] = [
+const TENTACLE: usize = 25;
+const FLIPPER: usize = 26;
+const PARTS: [Part; 27] = [
     Part { rows: &[".tt.", "tttt", "tbtt", "tttt", "ttt.", ".tt.", ".t.."], whole: false },
     Part { rows: &["..b.b", "..bbb", "bbbb.", "...b."], whole: false },
     Part { rows: &["..t", "ttt", "tst", "ttt", "..t"], whole: false },
@@ -206,6 +218,8 @@ const PARTS: [Part; 25] = [
     Part { rows: circuit::ROTOR, whole: true },
     Part { rows: circuit::ARM, whole: false },
     Part { rows: circuit::BLADE, whole: false },
+    Part { rows: undertow::TENTACLE, whole: false },
+    Part { rows: undertow::FLIPPER, whole: false },
 ];
 
 pub const ENEMY_MESHES: usize = SPECIES + PARTS.len();
@@ -242,6 +256,8 @@ enum Move {
     /// Straight and hinged contacts close with the timing ring.
     Plunge,
     Switch,
+    /// Draw the squid's tentacles together on the beat.
+    Jet,
 }
 
 struct Limb {
@@ -288,6 +304,9 @@ fn limb(s: Species) -> Option<Limb> {
         Species::Dynamo => one(POLES, 0.0, -1.0, Move::Wheel(0.125)),
         Species::Relay => pair(ARM, 0.5, 2.0, -1.0, Move::Switch),
         Species::Breaker => pair(BLADE, 1.5, 2.0, -1.0, Move::Switch),
+        Species::Anglerfish | Species::Pufferfish => None,
+        Species::Squid => pair(TENTACLE, 1.45, -2.05, -1.25, Move::Jet),
+        Species::SeaTurtle => pair(FLIPPER, 1.8, -0.6, -1.25, Move::Glide(0.5)),
     }
 }
 
@@ -301,7 +320,7 @@ const BIOMES: [[Species; 4]; 13] = {
         [Tulip, Bumblebee, Dandelion, Sunflower],
         [Tadpole, Dragonfly, Boatman, Bullfrog],
         [Coil, Dynamo, Relay, Breaker],
-        [Jelly, Fish, Crab, Watcher],
+        [Anglerfish, Squid, SeaTurtle, Pufferfish],
         [Drone, Watcher, Gearbot, Beetle],
         [Moth, Hopper, Sprout, Beetle],
         [Crab, Owl, Watcher, Drone],
@@ -405,14 +424,19 @@ pub(crate) fn draw_timed(scene: &mut Scene, s: Species, st: &Stance, to_hit: Opt
     let phase = f64::from(st.id % 8) / 8.0;
     // Leans from side to side and crouches on the beat. The body stays on the
     // judged point.
-    let (lean, squash) = st.beat.map_or((0.0, 0.0), |b| {
+    let (lean, width, height) = st.beat.map_or((0.0, 1.0, 1.0), |b| {
+        let lean = 0.14 * turn(b / 4.0 + phase).sin();
+        if s == Species::Pufferfish {
+            let size = undertow::inflate(b);
+            return (lean, size, size);
+        }
         let squash = match s {
             Species::Bullfrog => paddy::breath(b),
             // Rigid housings keep their stops aligned with the moving parts.
             Species::Coil | Species::Dynamo | Species::Relay | Species::Breaker => 0.0,
             _ => 0.09 * (-5.0 * b.rem_euclid(1.0) as f32).exp(),
         };
-        (0.14 * turn(b / 4.0 + phase).sin(), squash)
+        (lean, 1.0 + squash, 1.0 - squash)
     });
     let rot = math::quat_mul(st.face, math::quat_axis_angle([0.0, 0.0, 1.0], lean));
     let push = |scene: &mut Scene, mesh: usize, p: [f32; 3], scale: [f32; 3], rot: Quat| {
@@ -423,7 +447,7 @@ pub(crate) fn draw_timed(scene: &mut Scene, s: Species, st: &Stance, to_hit: Opt
             color: [st.body[0], st.body[1], st.body[2], st.glow],
         });
     };
-    push(scene, s as usize, st.pos, [st.size * (1.0 + squash), st.size * (1.0 - squash), st.size], rot);
+    push(scene, s as usize, st.pos, [st.size * width, st.size * height, st.size], rot);
     let Some(l) = limb(s) else { return };
     let about_y = |a| math::quat_axis_angle([0.0, 1.0, 0.0], a);
     let about_z = |a| math::quat_axis_angle([0.0, 0.0, 1.0], a);
@@ -470,6 +494,7 @@ pub(crate) fn draw_timed(scene: &mut Scene, s: Species, st: &Stance, to_hit: Opt
                 math::QUAT_ID
             }
             Move::Switch => hinge(0.76 * circuit::gap(st.beat, to_hit)),
+            Move::Jet => hinge(undertow::jet(st.beat)),
         };
         let j = joint.map(|v| v * EDGE * st.size);
         let o = math::quat_rotate(rot, [side * j[0], j[1], j[2]]);
