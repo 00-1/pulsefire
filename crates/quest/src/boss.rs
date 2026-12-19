@@ -1,0 +1,212 @@
+//! The boss (GAME_DESIGN §2): for the last eight bars of a song's last drop
+//! the biome's heavy species rises, giant, behind the targets, and they come
+//! out of it. They are the chart's own notes on its own beats, and the score
+//! knows nothing of the boss: it is drawing, sound and haptics only. Each hit
+//! wears it down; with [`TO_KILL`] of them it bursts on its last note.
+
+use crate::enemies::{self, Species, Stance};
+use crate::game::{Scene, View};
+use crate::math::{self, QUAT_ID};
+use crate::mesh::MeshId;
+
+/// Behind the spawn shell, above the land: every target passes in front.
+pub const CENTRE: [f32; 3] = [0.0, 5.6, -27.0];
+pub const SIZE: f32 = 5.0;
+/// Share of its targets that must be hit, and those that bring it half way.
+const TO_KILL: f32 = 0.6;
+/// Rises out of the valley this long before its first note, and sinks back as
+/// long if it lives.
+const RISE_SECS: f32 = 1.8;
+const PLATES: u32 = 8;
+/// A target leaves the boss and is on its own line after this much of its
+/// approach, long before it can be hit.
+const THROWN: f32 = 0.4;
+const FLASH_SECS: f64 = 0.12;
+
+#[derive(Clone, Copy, Debug)]
+pub struct Boss {
+    /// Song frames of its first and last possible note.
+    pub from: i64,
+    pub to: i64,
+    /// Targets still to be decided, and hits it takes to kill it.
+    left: u32,
+    need: u32,
+    hits: u32,
+    flash: f64,
+    /// Display-clock seconds it was killed, or got away.
+    pub killed: Option<f64>,
+    escaped: Option<f64>,
+}
+
+/// What a decided target did to the boss.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Blow {
+    None,
+    Hit,
+    Killed,
+}
+
+impl Boss {
+    /// For the `targets` (no mines) judged in frames `from..to`; None if there
+    /// are too few to make a fight.
+    pub fn new(from: i64, to: i64, targets: u32) -> Option<Boss> {
+        (targets >= 6).then(|| Boss { from, to, left: targets, need: (targets as f32 * TO_KILL).ceil() as u32, hits: 0, flash: -1.0, killed: None, escaped: None })
+    }
+
+    /// The target due at `due` was hit or missed at display time `t`.
+    pub fn decided(&mut self, due: i64, hit: bool, t: f64) -> Blow {
+        if !(self.from..self.to).contains(&due) || self.left == 0 {
+            return Blow::None;
+        }
+        self.left -= 1;
+        if hit {
+            self.hits += 1;
+            self.flash = t;
+        }
+        match (self.left, self.hits >= self.need) {
+            (0, true) => {
+                self.killed = Some(t);
+                Blow::Killed
+            }
+            (0, false) => {
+                self.escaped = Some(t);
+                Blow::None
+            }
+            _ if hit => Blow::Hit,
+            _ => Blow::None,
+        }
+    }
+
+    /// Armour left, 1 to 0.
+    pub fn armour(&self) -> f32 {
+        1.0 - (self.hits as f32 / self.need as f32).min(1.0)
+    }
+
+    /// How far it is up at song frame `frame`, 0..=1.
+    fn risen(&self, frame: i64, rate: u32, t: f64) -> f32 {
+        if self.killed.is_some() {
+            return 0.0;
+        }
+        let up = 1.0 + (frame - self.from) as f32 / rate as f32 / RISE_SECS;
+        let down = self.escaped.map_or(1.0, |e| 1.0 - (t - e) as f32 / RISE_SECS);
+        up.min(down).clamp(0.0, 1.0)
+    }
+
+    /// Where a target due at `due` is drawn, `near` 0..=1 of its approach,
+    /// when the judge has it at `p`: it comes out of the boss.
+    pub fn thrown(&self, due: i64, near: f32, p: [f32; 3]) -> [f32; 3] {
+        if self.killed.is_some() || !(self.from..self.to).contains(&due) || near >= THROWN {
+            return p;
+        }
+        let k = 1.0 - near / THROWN;
+        let k = k * k * (3.0 - 2.0 * k);
+        [0, 1, 2].map(|i| p[i] + (CENTRE[i] - p[i]) * k)
+    }
+
+    pub fn species(view: &View) -> Species {
+        enemies::heavy(view.theme)
+    }
+
+    /// Body and second colour: the two brightest the biome has free.
+    pub fn colours(view: &View) -> [[f32; 3]; 2] {
+        let s = Self::species(view);
+        let body = enemies::trim(view.theme, s, [0.85, 0.75, 1.0], &view.hands);
+        // The last armoured trim that differs.
+        let other = enemies::ALL.into_iter().map(|s| enemies::trim(view.theme, s, [0.85, 0.75, 1.0], &view.hands)).find(|c| *c != body);
+        [body, other.unwrap_or([0.9; 3])]
+    }
+
+    pub fn scene(&self, frame: i64, rate: u32, t: f64, beat: f64, view: &View, live: f32, scene: &mut Scene) {
+        let up = self.risen(frame, rate, t);
+        if up <= 0.0 || live <= 0.0 {
+            return;
+        }
+        let ease = 1.0 - (1.0 - up) * (1.0 - up);
+        let pos = [CENTRE[0], CENTRE[1] - 18.0 * (1.0 - ease), CENTRE[2]];
+        let flash = if view.reduce_motion { 0.0 } else { (1.0 - (t - self.flash) / FLASH_SECS).clamp(0.0, 1.0) as f32 };
+        let [body, trim] = Self::colours(view);
+        let beat = (!view.reduce_motion).then_some(beat / 2.0);
+        enemies::draw(scene, Self::species(view), &Stance {
+            pos,
+            face: QUAT_ID,
+            size: SIZE * live,
+            body: body.map(|v| v + (1.0 - v) * 0.6 * flash),
+            trim,
+            glow: 0.35 + 0.65 * flash,
+            beat,
+            id: 0,
+        });
+        // Its armour circles it, and goes piece by piece.
+        let turn = beat.map_or(0.0, |b| (b / 8.0).rem_euclid(1.0) as f32) * std::f32::consts::TAU;
+        for k in 0..(self.armour() * PLATES as f32).ceil() as u32 {
+            let a = turn + k as f32 / PLATES as f32 * std::f32::consts::TAU;
+            let o = [1.5 * SIZE * a.sin(), 1.15 * SIZE * a.cos()];
+            let rot = math::quat_axis_angle([0.0, 0.0, 1.0], -a);
+            scene.push(MeshId::Cube, [pos[0] + o[0] * live, pos[1] + o[1] * live, pos[2] + 1.0], [2.2 * live, 0.9 * live, 0.5], rot, [trim[0], trim[1], trim[2], 0.5]);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pulsefire_core::chart::cell_angles;
+
+    const RATE: u32 = 48_000;
+
+    fn fight(hits: u32, misses: u32) -> (Boss, Vec<Blow>) {
+        let mut b = Boss::new(1000, 2000, hits + misses).unwrap();
+        let mut out: Vec<Blow> = (0..misses).map(|_| b.decided(1500, false, 1.0)).collect();
+        out.extend((0..hits).map(|_| b.decided(1500, true, 2.0)));
+        (b, out)
+    }
+
+    #[test]
+    fn enough_hits_kill_it_on_its_last_note_and_too_few_let_it_go() {
+        let (b, blows) = fight(12, 8);
+        assert_eq!((blows.iter().filter(|b| **b == Blow::Killed).count(), blows.last()), (1, Some(&Blow::Killed)));
+        assert!(b.killed == Some(2.0) && b.armour() == 0.0);
+        let (b, blows) = fight(11, 9);
+        assert!(!blows.contains(&Blow::Killed) && b.killed.is_none() && b.armour() > 0.0);
+        assert!(b.risen(2000, RATE, 2.0) == 1.0 && b.risen(2000, RATE, 2.1 + f64::from(RISE_SECS)) == 0.0, "it sinks away");
+        assert!(Boss::new(0, 10, 3).is_none());
+        let mut b = Boss::new(1000, 2000, 9).unwrap();
+        assert_eq!((b.decided(999, true, 0.0), b.decided(2000, true, 0.0), b.decided(1000, true, 0.0)), (Blow::None, Blow::None, Blow::Hit), "its own notes only");
+    }
+
+    #[test]
+    fn targets_leave_it_smoothly_and_are_on_their_line_in_good_time() {
+        let b = Boss::new(0, 1000, 10).unwrap();
+        let p = [3.0, 2.0, -15.0];
+        assert_eq!(b.thrown(500, 0.0, p), CENTRE);
+        assert_eq!((b.thrown(500, THROWN, p), b.thrown(500, 1.0, p), b.thrown(1000, 0.0, p)), (p, p, p));
+        // The shortest approach, Expert at the fastest setting: the window is
+        // open for the last 80 ms only.
+        assert!((1.0 - THROWN) * 1.05 / 1.3 > 0.4);
+    }
+
+    #[test]
+    fn it_stands_behind_every_target_and_over_the_hud() {
+        let (_, low) = cell_angles(3.0, 1.0, false);
+        let bottom = ((CENTRE[1] - SIZE - 1.6) / -CENTRE[2]).atan().to_degrees();
+        assert!(bottom > low - 2.0, "{bottom}");
+        assert!(-CENTRE[2] - SIZE * 0.4 > 24.0, "behind the spawn shell");
+    }
+
+    #[test]
+    fn it_shows_its_armour_and_is_gone_when_dead() {
+        let (dead, _) = fight(20, 0);
+        let view = View::default();
+        let draw = |b: &Boss, frame: i64, t: f64| {
+            let mut s = Scene::default();
+            b.scene(frame, RATE, t, 4.0, &view, 1.0, &mut s);
+            (enemies::bodies(&s).count(), s.lists[MeshId::Cube as usize].len())
+        };
+        let fresh = Boss::new(1000, 2000, 10).unwrap();
+        assert_eq!(draw(&fresh, 1000, 0.0), (1, PLATES as usize));
+        assert_eq!(draw(&fresh, 1000 - 2 * i64::from(RATE), 0.0), (0, 0), "not yet");
+        assert_eq!(draw(&dead, 1500, 2.5), (0, 0));
+        let [body, trim] = Boss::colours(&view);
+        assert_ne!(body, trim);
+    }
+}

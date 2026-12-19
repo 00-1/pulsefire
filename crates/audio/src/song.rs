@@ -4,7 +4,7 @@
 use crate::mixer::FrameEvent;
 use crate::rng::Rng;
 use crate::synth::{midi_to_hz, Instr, Patch};
-use pulsefire_core::chart::{Chart, Difficulty, Note, NoteKind, Shape, HOLD_TICK, MAX_PATH};
+use pulsefire_core::chart::{Chart, Difficulty, Hand, Note, NoteKind, Shape, HOLD_TICK, MAX_PATH};
 use pulsefire_core::tempo::{TempoChange, TempoMap, PPQ};
 
 pub(crate) const BEAT: u64 = PPQ as u64;
@@ -611,6 +611,14 @@ const MUSIC_TRIM_DB: [(&str, f32); 13] = [
 ];
 
 impl SongSpec {
+    /// The bars the song's boss is out: the last eight of the last drop.
+    /// Empty without a drop.
+    pub fn boss_bars(&self) -> std::ops::Range<u64> {
+        let Some(last) = self.sections.iter().rposition(|s| s.0 == Drop) else { return 0..0 };
+        let end: u32 = self.sections[..=last].iter().map(|s| s.1).sum();
+        u64::from(end - self.sections[last].1.min(8))..u64::from(end)
+    }
+
     /// Music trim in dB (0 for a song without a measured trim).
     pub fn music_trim_db(&self) -> f32 {
         MUSIC_TRIM_DB.iter().find(|(id, _)| *id == self.id).map_or(0.0, |t| t.1)
@@ -1364,7 +1372,10 @@ impl Song {
                     .unwrap_or(t0 + BEAT / 2);
                 if clearance(tick) >= BEAT / 4 && !mines.iter().any(|n| n.tick.abs_diff(tick) < BAR) {
                     let h = hash3(seed, tick, 5);
-                    mines.push(Note::tap(0, tick, NoteKind::Mine, 1 + (h % 5) as u8, 2.0 + (h / 5 % 3) as f32 * 0.5));
+                    let mine = Note::tap(0, tick, NoteKind::Mine, 1 + (h % 5) as u8, 2.0 + (h / 5 % 3) as f32 * 0.5);
+                    if !notes.iter().any(|n| in_the_way(&mine, n)) {
+                        mines.push(mine);
+                    }
                 }
             }
         }
@@ -1504,6 +1515,7 @@ impl Song {
         }
         let in_hold = |t: u64| holds.iter().any(|&(a, e)| t + BEAT / 2 >= a && t <= e + BEAT / 2);
 
+        let boss = self.spec.boss_bars();
         // Bursts: runs of evenly spaced taps inside a bar.
         let mut out: Vec<Note> = Vec::with_capacity(notes.len());
         let mut keys: Vec<u64> = Vec::with_capacity(notes.len());
@@ -1518,6 +1530,44 @@ impl Song {
                     j += 1;
                 }
                 let pips = j - i - 1;
+                // Armoured ones and splitters fold the next notes into one
+                // enemy: the same shots on the same sounds.
+                // Swung eighths are long and short: every step must be in range.
+                let paced = |n: usize, (low, high): (f64, f64)| {
+                    let at = |k: usize| self.tempo.tick_to_seconds(n0.tick + k as u64 * step);
+                    (0..n).all(|k| (low..=high).contains(&(at(k + 1) - at(k))))
+                };
+                let more = {
+                    let mut k = i + 1;
+                    while k < notes.len() && k - i <= usize::from(sr.max_plates).max(2) && notes[k].tick / BAR == n0.tick / BAR && notes[k].tick - notes[k - 1].tick == step && plain(&notes[k]) {
+                        k += 1;
+                    }
+                    k - i - 1
+                };
+                let eager = if boss.contains(&(n0.tick / BAR)) { 1.6 } else { 1.0 };
+                let key = srcs[i].key;
+                let tune_led = |run: &[Src]| 2 * run.iter().filter(|s| s.ev.instr == self.spec.lead).count() > run.len();
+                let plates = more.min(usize::from(sr.max_plates));
+                if plates >= 1
+                    && matches!(step, HALF_BEAT | BEAT | TWO_BEATS)
+                    && paced(plates, ARMOUR_STEP_SECS)
+                    && unit(hash3(seed, key, 11)) < sr.armour_chance * eager
+                    && !tune_led(&srcs[i..=i + plates])
+                {
+                    // In the first one's colour: slow enough for that hand alone.
+                    out.push(Note { shape: Shape::Armour { n: plates as u8, step }, ..n0 });
+                    keys.push(key);
+                    i += plates + 1;
+                    continue;
+                }
+                if more >= 2 && matches!(step, HALF_BEAT | BEAT) && paced(2, SPLIT_STEP_SECS) && unit(hash3(seed, key, 12)) < sr.split_chance * eager {
+                    // The first goes to the side the next note was on.
+                    let dir = if notes[i + 1].col < n0.col || (notes[i + 1].col == n0.col && n0.col > 3) { -1.0 } else { 1.0 };
+                    out.push(Note { col: n0.col.clamp(1, 5), shape: Shape::Split { step, dir: (dir, 0.0) }, ..n0 });
+                    keys.push(key);
+                    i += 3;
+                    continue;
+                }
                 // A run of the tune itself keeps its shape as taps.
                 let tune = 2 * srcs[i..j].iter().filter(|s| s.ev.instr == self.spec.lead).count() > j - i;
                 // At 100 BPM every eighth is exactly 300 ms. Allow a
@@ -1543,6 +1593,28 @@ impl Song {
             out.push(n0);
             keys.push(srcs[i].key);
             i += 1;
+        }
+
+        // Easy has no runs to fold: a lone target may take a second hit on the
+        // next beat, where something sounds there.
+        if diff == Difficulty::Easy {
+            for i in 0..out.len() {
+                let (n, next) = (out[i], out.get(i + 1).map_or(u64::MAX, |n| n.tick));
+                let eager = if boss.contains(&(n.tick / BAR)) { 1.6 } else { 1.0 };
+                let sounds = self.events.binary_search_by_key(&(n.tick + BEAT), |e| e.tick).is_ok();
+                if n.shape == Shape::Tap && !in_hold(n.tick) && !in_hold(n.tick + BEAT) && sounds && next >= n.tick + TWO_BEATS && unit(hash3(seed, keys[i], 11)) < sr.armour_chance * eager {
+                    out[i].shape = Shape::Armour { n: 1, step: BEAT };
+                }
+            }
+        }
+
+        // Shields on some of what is left, one side or the other.
+        for (n, &key) in out.iter_mut().zip(&keys) {
+            let eager = if boss.contains(&(n.tick / BAR)) { 1.6 } else { 1.0 };
+            let alone = n.shape == Shape::Tap && n.kind != NoteKind::Mine && !in_hold(n.tick) && n.tick % BAR != 0;
+            if alone && unit(hash3(seed, key, 13)) < sr.guard_chance * eager {
+                n.shape = Shape::Guard { side: if hash3(seed, key, 14) % 2 == 0 { Hand::Left } else { Hand::Right } };
+            }
         }
 
         // Twins on bar downbeats with both hands free around them.
@@ -1585,8 +1657,28 @@ const RUN_SECS: f64 = 0.42;
 /// Fastest the free hand is asked to shoot alone during a hold, seconds.
 const SOLO_SECS: f64 = 0.2;
 
+/// True if `mine` would fly through armour that waits for its next hit, or
+/// where a splitter's halves wait.
+fn in_the_way(mine: &Note, n: &Note) -> bool {
+    matches!(n.shape, Shape::Armour { .. } | Shape::Split { .. })
+        && mine.tick + BEAT >= n.tick
+        && mine.tick <= n.end_tick() + BEAT
+        && (0..=n.pips().0).any(|k| {
+            let (col, row) = n.pip_cell(k);
+            (col - f32::from(mine.col)).abs() < 1.0 && (row - mine.row).abs() < 1.0
+        })
+}
+
 /// Pips further apart than this are separate shots, not a burst, seconds.
 const BURST_STEP_SECS: f64 = 0.3;
+
+const HALF_BEAT: u64 = BEAT / 2;
+const TWO_BEATS: u64 = 2 * BEAT;
+/// Time between hits on an armoured target, seconds: one hand can do it, and
+/// it still feels like one enemy.
+const ARMOUR_STEP_SECS: (f64, f64) = (0.26, 1.15);
+/// Time for a splitter's two to part, seconds.
+const SPLIT_STEP_SECS: (f64, f64) = (0.26, 0.60);
 
 /// Where a bar sits in its section's four-bar phrases.
 #[derive(Clone, Copy, Debug)]
@@ -1663,6 +1755,11 @@ pub struct ShapeRules {
     pub burst_chance: f32,
     pub max_twins: usize,
     pub twin_chance: f32,
+    /// Most hits an armoured target takes after the first (0 = none).
+    pub max_plates: u8,
+    pub armour_chance: f32,
+    pub split_chance: f32,
+    pub guard_chance: f32,
     /// Twin halves sit 1..=spread columns either side of centre.
     pub twin_spread: u8,
     /// Fastest a moving hold's cursor may sweep, degrees per second (on the
@@ -1682,10 +1779,10 @@ pub fn cell_sweep_deg(a: (f32, f32), b: (f32, f32)) -> f32 {
 impl ShapeRules {
     pub fn for_difficulty(d: Difficulty) -> ShapeRules {
         match d {
-            Difficulty::Easy => ShapeRules { max_holds: 4, hold_chance: 0.6, max_pips: 0, steps: &[], burst_chance: 0.0, max_twins: 0, twin_chance: 0.0, twin_spread: 1, max_hold_dps: 0.0 },
-            Difficulty::Normal => ShapeRules { max_holds: 8, hold_chance: 0.5, max_pips: 3, steps: &[BEAT / 2], burst_chance: 0.5, max_twins: 4, twin_chance: 0.4, twin_spread: 2, max_hold_dps: 24.0 },
-            Difficulty::Hard => ShapeRules { max_holds: 10, hold_chance: 0.5, max_pips: 5, steps: &[S16, BEAT / 2], burst_chance: 0.5, max_twins: 8, twin_chance: 0.5, twin_spread: 3, max_hold_dps: 32.0 },
-            Difficulty::Expert => ShapeRules { max_holds: 12, hold_chance: 0.5, max_pips: 8, steps: &[S16, BEAT / 2], burst_chance: 0.6, max_twins: 12, twin_chance: 0.5, twin_spread: 3, max_hold_dps: 56.0 },
+            Difficulty::Easy => ShapeRules { max_holds: 4, hold_chance: 0.6, max_pips: 0, steps: &[], burst_chance: 0.0, max_twins: 0, twin_chance: 0.0, max_plates: 1, armour_chance: 0.14, split_chance: 0.0, guard_chance: 0.0, twin_spread: 1, max_hold_dps: 0.0 },
+            Difficulty::Normal => ShapeRules { max_holds: 8, hold_chance: 0.5, max_pips: 3, steps: &[BEAT / 2], burst_chance: 0.5, max_twins: 4, twin_chance: 0.4, max_plates: 1, armour_chance: 0.18, split_chance: 0.3, guard_chance: 0.08, twin_spread: 2, max_hold_dps: 24.0 },
+            Difficulty::Hard => ShapeRules { max_holds: 10, hold_chance: 0.5, max_pips: 5, steps: &[S16, BEAT / 2], burst_chance: 0.5, max_twins: 8, twin_chance: 0.5, max_plates: 2, armour_chance: 0.3, split_chance: 0.3, guard_chance: 0.14, twin_spread: 3, max_hold_dps: 32.0 },
+            Difficulty::Expert => ShapeRules { max_holds: 12, hold_chance: 0.5, max_pips: 8, steps: &[S16, BEAT / 2], burst_chance: 0.6, max_twins: 12, twin_chance: 0.5, max_plates: 2, armour_chance: 0.3, split_chance: 0.3, guard_chance: 0.16, twin_spread: 3, max_hold_dps: 56.0 },
         }
     }
 }
@@ -1833,22 +1930,24 @@ mod tests {
     fn judged_count(c: &Chart) -> usize {
         c.notes
             .iter()
-            .map(|n| match n.shape {
-                Shape::Burst { n, .. } => 1 + usize::from(n),
-                _ => 1,
-            })
+            .map(|n| 1 + usize::from(n.pips().0))
             .sum()
     }
 
     #[test]
     fn shapes_follow_difficulty_rules_and_stay_playable() {
-        let mut totals = [[0usize; 3]; 4]; // [holds, bursts, twins] per difficulty
+        let mut totals = [[0usize; 6]; 4]; // [holds, bursts, twins, armoured, splitters, shields] per difficulty
         for spec in CATALOGUE {
             let song = Song::generate(spec);
             let ticks: std::collections::HashSet<u64> = song.events.iter().map(|e| e.tick).collect();
             for d in Difficulty::ALL {
                 let sr = ShapeRules::for_difficulty(d);
                 let c = song.chart(d);
+                for m in c.notes.iter().filter(|n| n.kind == NoteKind::Mine) {
+                    if let Some(n) = c.notes.iter().find(|n| in_the_way(m, n)) {
+                        panic!("{} {d:?}: mine {} in the way of {}", spec.id, m.id, n.id);
+                    }
+                }
                 let mut holds = Vec::new();
                 if d == Difficulty::Easy {
                     assert!(c.notes.iter().all(|n| n.kind == NoteKind::Any), "{}: Easy requires a specific hand", spec.id);
@@ -1877,7 +1976,23 @@ mod tests {
                             totals[d as usize][2] += 1;
                             assert_eq!(n.tick % BAR, 0);
                         }
+                        Shape::Armour { n: more, step } => {
+                            totals[d as usize][3] += 1;
+                            assert!(more <= sr.max_plates && step % (BEAT / 2) == 0, "{} {d:?}", spec.id);
+                        }
+                        Shape::Split { .. } => totals[d as usize][4] += 1,
+                        Shape::Guard { .. } => totals[d as usize][5] += 1,
                         Shape::Tap => {}
+                    }
+                    let (more, step) = n.pips();
+                    for k in 1..=u64::from(more) {
+                        let t = n.tick + k * step;
+                        assert!(ticks.contains(&t), "{} {d:?}: a shot without a sound", spec.id);
+                        assert!(c.notes.iter().all(|m| m.kind != NoteKind::Mine || m.tick.abs_diff(t) >= BEAT / 4), "{} {d:?}: a mine too close to shot {k} of {}", spec.id, n.id);
+                        if !matches!(n.shape, Shape::Burst { .. }) {
+                            let secs = song.tempo.tick_to_seconds(t) - song.tempo.tick_to_seconds(t - step);
+                            assert!(secs >= 0.26, "{} {d:?}: note {} is too fast for one hand", spec.id, n.id);
+                        }
                     }
                 }
                 assert!(holds.len() <= sr.max_holds, "{} {d:?}", spec.id);
@@ -1895,8 +2010,9 @@ mod tests {
                 }
             }
         }
-        // Easy: only a few holds. Harder difficulties use every shape.
-        assert!(totals[0][0] > 0 && totals[0][1] == 0 && totals[0][2] == 0, "{totals:?}");
+        println!("[holds, bursts, twins, armoured, splitters, shields] {totals:?}");
+        // Easy: only a few holds and armoured ones. Harder difficulties use every shape.
+        assert!(totals[0][0] > 0 && totals[0][3] > 0 && [1, 2, 4, 5].iter().all(|&k| totals[0][k] == 0), "{totals:?}");
         for d in 1..4 {
             assert!(totals[d].iter().all(|&n| n > 0), "{totals:?}");
         }
@@ -1953,7 +2069,7 @@ mod tests {
                 let per_bar = |s: Section| {
                     let bars = song.bar_sections.iter().filter(|&&x| x == s).count();
                     let at = |n: &&Note| n.kind != NoteKind::Mine && song.bar_sections.get((n.tick / BAR) as usize) == Some(&s);
-                    let shots: usize = c.notes.iter().filter(at).map(|n| if let Shape::Burst { n, .. } = n.shape { 1 + usize::from(n) } else { 1 }).sum();
+                    let shots: usize = c.notes.iter().filter(at).map(|n| 1 + usize::from(n.pips().0)).sum();
                     shots as f32 / bars as f32
                 };
                 assert!(per_bar(Break) < per_bar(Drop), "{} {d:?}: {} in breaks, {} in drops", spec.id, per_bar(Break), per_bar(Drop));
@@ -2006,8 +2122,8 @@ mod tests {
                     }
                     assert!(hi - lo + 1 <= r.per_2s, "{} {d:?}: density at {:.2}s", spec.id, secs[hi]);
                 }
-                // Share over plain taps: twins and mixed bursts are hand-neutral by design.
-                let taps: Vec<&&Note> = real.iter().filter(|n| n.shape == Shape::Tap).collect();
+                // Share over single enemies: twins and mixed bursts are hand-neutral by design.
+                let taps: Vec<&&Note> = real.iter().filter(|n| !matches!(n.shape, Shape::Twin { .. } | Shape::Burst { .. } | Shape::Hold { .. })).collect();
                 let coloured = taps.iter().filter(|n| n.kind != NoteKind::Any).count() as f32 / taps.len() as f32;
                 assert!((coloured - r.coloured).abs() < 0.2, "{} {d:?}: coloured share {coloured}", spec.id);
                 let mines = c.notes.len() - real.len();

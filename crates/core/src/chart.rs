@@ -33,6 +33,11 @@
 //! * `burst`: a head plus `n` (2..=8) pips, `step` ticks apart (eighths or
 //!   sixteenths), each offset by `dir` cells (column, row; fractions allowed)
 //!   from the previous one.
+//! * `armour`: takes `n` (1..=3) more hits in the same place, `step` ticks
+//!   apart (an eighth to two beats).
+//! * `split`: breaks into two, shot `step` ticks apart, the first `dir` cells
+//!   away and the second as far on the other side.
+//! * `guard`: a tap with a `shield=L` or `shield=R` beside its weak spot.
 
 use crate::sha256::{hex, Sha256};
 use crate::tempo::{TempoChange, TempoError, TempoMap, PPQ};
@@ -48,6 +53,8 @@ pub const HOLD_TICK: u64 = PPQ as u64 / 2;
 /// Pip count limits for bursts.
 pub const MIN_PIPS: u8 = 2;
 pub const MAX_PIPS: u8 = 8;
+/// Most hits after the first on an armoured target.
+pub const MAX_PLATES: u8 = 3;
 
 /// Note shape beyond a single shell. The hand restriction lives in
 /// [`NoteKind`]; for `Twin` it is always `Any` (each half has its own hand).
@@ -60,6 +67,15 @@ pub enum Shape {
     Hold { dur: u64, path: [(f32, f32); MAX_PATH], len: u8 },
     /// `n` pips after the head, `step` ticks apart, moving `dir` cells each.
     Burst { n: u8, step: u64, dir: (f32, f32) },
+    /// Armoured: stays at the lock point and takes `n` more hits after the
+    /// first, `step` ticks apart.
+    Armour { n: u8, step: u64 },
+    /// Splitter: the first hit leaves two small ones, shot `step` and twice
+    /// `step` ticks later at `dir` cells from it and at the mirrored place.
+    Split { step: u64, dir: (f32, f32) },
+    /// Shielded: only the weak spot, on the cell itself, can be hit. The rest
+    /// is behind a shield to its left or right.
+    Guard { side: Hand },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -219,13 +235,27 @@ impl Note {
         match self.shape {
             Shape::Tap | Shape::Twin { .. } => self.tick,
             Shape::Hold { dur, .. } => self.tick.saturating_add(dur),
-            Shape::Burst { n, step, .. } => self.tick.saturating_add(u64::from(n) * step),
+            Shape::Burst { n, step, .. } | Shape::Armour { n, step } => self.tick.saturating_add(u64::from(n) * step),
+            Shape::Split { step, .. } => self.tick.saturating_add(2 * step),
+            Shape::Guard { .. } => self.tick,
         }
     }
-    /// Cell (column, row) of burst pip `k` (0 = head).
+    /// Further shots after the head, and the ticks between them.
+    pub fn pips(&self) -> (u8, u64) {
+        match self.shape {
+            Shape::Burst { n, step, .. } | Shape::Armour { n, step } => (n, step),
+            Shape::Split { step, .. } => (2, step),
+            _ => (0, 0),
+        }
+    }
+    /// Cell (column, row) of pip `k` (0 = head).
     pub fn pip_cell(&self, k: u8) -> (f32, f32) {
         match self.shape {
             Shape::Burst { dir, .. } => (f32::from(self.col) + dir.0 * f32::from(k), self.row + dir.1 * f32::from(k)),
+            Shape::Split { dir, .. } if k > 0 => {
+                let sign = if k == 1 { 1.0 } else { -1.0 };
+                (f32::from(self.col) + dir.0 * sign, self.row + dir.1 * sign)
+            }
             _ => (f32::from(self.col), self.row),
         }
     }
@@ -290,6 +320,11 @@ fn parse_seed(s: &str) -> Option<u64> {
 fn parse_signed(s: &str) -> Option<f32> {
     let v: f32 = s.strip_prefix('+').unwrap_or(s).parse().ok()?;
     v.is_finite().then_some(v)
+}
+
+fn parse_dir(s: &str) -> Option<(f32, f32)> {
+    let (a, b) = s.split_once(',')?;
+    Some((parse_signed(a)?, parse_signed(b)?))
 }
 
 /// `key=value` arguments after the cell.
@@ -363,15 +398,15 @@ impl Chart {
                     windows = Some((num(f.next(), ln, "windows")?, num(f.next(), ln, "windows")?, num(f.next(), ln, "windows")?))
                 }
                 "radius" => radius = Some(num::<f32>(Some(rest), ln, "radius")?),
-                "tap" | "mine" | "twin" | "hold" | "burst" => {
+                "tap" | "mine" | "twin" | "hold" | "burst" | "armour" | "split" | "guard" => {
                     let syn = |msg| ChartError::Syntax { line: ln, msg };
                     let tick = num(f.next(), ln, "note tick")?;
                     let id = num(f.next(), ln, "note id")?;
                     let hand = f.next().ok_or(syn("note hand"))?;
                     let kind = match (key, hand) {
-                        ("tap" | "hold" | "burst", "any") => NoteKind::Any,
-                        ("tap" | "hold" | "burst", "L") => NoteKind::Left,
-                        ("tap" | "hold" | "burst", "R") => NoteKind::Right,
+                        ("tap" | "hold" | "burst" | "armour" | "split" | "guard", "any") => NoteKind::Any,
+                        ("tap" | "hold" | "burst" | "armour" | "split" | "guard", "L") => NoteKind::Left,
+                        ("tap" | "hold" | "burst" | "armour" | "split" | "guard", "R") => NoteKind::Right,
                         ("mine", "-") => NoteKind::Mine,
                         ("twin", "-") => NoteKind::Any,
                         _ => return Err(syn("note hand")),
@@ -415,12 +450,26 @@ impl Chart {
                         "burst" => {
                             let n = take_arg(&mut args, "n").and_then(|v| v.parse().ok()).ok_or(syn("burst n"))?;
                             let step = take_arg(&mut args, "step").and_then(|v| v.parse().ok()).ok_or(syn("burst step"))?;
-                            let dir = take_arg(&mut args, "dir")
-                                .and_then(|v| v.split_once(','))
-                                .and_then(|(a, b)| Some((parse_signed(a)?, parse_signed(b)?)))
-                                .ok_or(syn("burst dir"))?;
+                            let dir = take_arg(&mut args, "dir").and_then(parse_dir).ok_or(syn("burst dir"))?;
                             Shape::Burst { n, step, dir }
                         }
+                        "armour" => {
+                            let n = take_arg(&mut args, "n").and_then(|v| v.parse().ok()).ok_or(syn("armour n"))?;
+                            let step = take_arg(&mut args, "step").and_then(|v| v.parse().ok()).ok_or(syn("armour step"))?;
+                            Shape::Armour { n, step }
+                        }
+                        "split" => {
+                            let step = take_arg(&mut args, "step").and_then(|v| v.parse().ok()).ok_or(syn("split step"))?;
+                            let dir = take_arg(&mut args, "dir").and_then(parse_dir).ok_or(syn("split dir"))?;
+                            Shape::Split { step, dir }
+                        }
+                        "guard" => Shape::Guard {
+                            side: match take_arg(&mut args, "shield") {
+                                Some("L") => Hand::Left,
+                                Some("R") => Hand::Right,
+                                _ => return Err(syn("guard shield")),
+                            },
+                        },
                         _ => Shape::Tap,
                     };
                     if !args.is_empty() {
@@ -471,7 +520,7 @@ impl Chart {
                 return Err(ChartError::CellRange { id: n.id });
             }
             match n.shape {
-                Shape::Tap => {}
+                Shape::Tap | Shape::Guard { .. } => {}
                 Shape::Twin { col2, row2 } => {
                     if !on_grid(f32::from(col2), row2) {
                         return Err(ChartError::CellRange { id: n.id });
@@ -485,8 +534,15 @@ impl Chart {
                         return Err(ChartError::CellRange { id: n.id });
                     }
                 }
-                Shape::Burst { n: pips, step, .. } => {
-                    if !(MIN_PIPS..=MAX_PIPS).contains(&pips) || step < PPQ as u64 / 4 || step > PPQ as u64 || n.end_tick() > MAX_TICK {
+                Shape::Burst { .. } | Shape::Armour { .. } | Shape::Split { .. } => {
+                    let (pips, step) = n.pips();
+                    let beat = PPQ as u64;
+                    let (count, steps) = match n.shape {
+                        Shape::Burst { .. } => (MIN_PIPS..=MAX_PIPS, beat / 4..=beat),
+                        Shape::Armour { .. } => (1..=MAX_PLATES, beat / 2..=2 * beat),
+                        _ => (2..=2, beat / 4..=beat),
+                    };
+                    if !count.contains(&pips) || !steps.contains(&step) || n.end_tick() > MAX_TICK {
                         return Err(ChartError::ShapeRange { id: n.id });
                     }
                     if (1..=pips).any(|k| {
@@ -553,6 +609,9 @@ impl Chart {
                     }
                     writeln!(s)
                 }
+                Shape::Armour { n: hits, step } => writeln!(s, "armour {tick} {id} {hand} {cell} n={hits} step={step}"),
+                Shape::Split { step, dir } => writeln!(s, "split {tick} {id} {hand} {cell} step={step} dir={},{}", Signed(dir.0), Signed(dir.1)),
+                Shape::Guard { side } => writeln!(s, "guard {tick} {id} {hand} {cell} shield={}", if side == Hand::Left { "L" } else { "R" }),
                 Shape::Burst { n: pips, step, dir } => {
                     writeln!(s, "burst {tick} {id} {hand} {cell} n={pips} step={step} dir={},{}", Signed(dir.0), Signed(dir.1))
                 }
@@ -625,7 +684,7 @@ mine 2400 4 - d3
             ("hold 2880 5 L b2 dur=480", "pth=c3"),
             ("hold 2880 5 L b2 path=c3 dur=480", "path=d4"),
             ("burst 2880 5 R c2 step=120 dir=+1,0 n=2", "step=240"),
-            ("armor 2880 5 R c2 step=240 hits=2", "hits=3"),
+            ("armour 2880 5 R c2 step=240 n=2", "n=3"),
         ] {
             let text = format!("{SAMPLE}{note}");
             let c = Chart::parse(&text).unwrap();
@@ -681,6 +740,29 @@ mine 2400 4 - d3
         assert_eq!(c.hash(), crate::sha256::sha256(c.to_text().as_bytes()));
         for (v, t) in [(120_000, "120.0"), (116_500, "116.5"), (100_050, "100.05"), (1, "0.001"), (99_999, "99.999")] {
             assert_eq!(format_milli(v), t);
+        }
+    }
+
+    #[test]
+    fn enemy_shapes_parse_validate_and_round_trip() {
+        let head = "pulsefire-chart 1\nsong t\nseed 0x1\ndifficulty hard\nppq 480\ntempo 0 120.0\n";
+        let text = format!("{head}armour 480 1 any d2 n=2 step=240\nsplit 1920 2 L c3 step=240 dir=-1,+0.5\nguard 3840 3 R e2.5 shield=L\n");
+        let c = Chart::parse(&text).unwrap();
+        assert_eq!(c.notes[0].shape, Shape::Armour { n: 2, step: 240 });
+        assert_eq!((c.notes[0].end_tick(), c.notes[0].pip_cell(2)), (960, (3.0, 2.0)));
+        assert_eq!((c.notes[1].pip_cell(1), c.notes[1].pip_cell(2), c.notes[1].end_tick()), ((1.0, 3.5), (3.0, 2.5), 2400));
+        assert_eq!(c.notes[2].shape, Shape::Guard { side: Hand::Left });
+        assert_eq!(Chart::parse(&c.to_text()).unwrap().notes, c.notes);
+        assert_eq!(c.mirrored().notes[2].shape, Shape::Guard { side: Hand::Right });
+        assert_eq!(c.mirrored().mirrored().notes, c.notes);
+        for bad in [
+            "armour 480 1 any d2 n=4 step=240",
+            "armour 480 1 any d2 n=1 step=120",
+            "split 480 1 any a2 step=240 dir=+1,+0",
+            "guard 480 1 any d2",
+            "guard 480 1 any d2 shield=U",
+        ] {
+            assert!(Chart::parse(&format!("{head}{bad}\n")).is_err(), "{bad}");
         }
     }
 
