@@ -74,6 +74,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] After the owner has played the signature moments (end of pass C; S, any worker): rewrite the awkward ones in `audio/src/song/moments.rs`. If first drops feel empty, raise `EARLY_SHARE` in `audio/src/song.rs` (lowest: Static Bloom Hard 65%).
 
 ## From cloud agents
+- [ ] Owner, Astra 3 or the enemies lanes: `an_enemy_breaks_into_its_own_colours` still fails on main at 3b64dee (Salt Radio, `debris/shatter.rs:233`). ([report](docs/cloud/dither-20261219-1602.md))
 - [ ] Owner on headset: play a Hard song with armour. Does the plate coming off read as "one hit fewer to go" without hiding the next target? Tune `FLING` and `SHED_SECS` in `shed.rs` by feel. ([report](docs/cloud/enemies2-20261219-1552.md))
 - [ ] Owner on headset: in a final drop, do the falling plates read as "armour broken"? Tune `FALL_SECS`, `PLATE_G` and `PLATE_OUT` in `boss.rs` by feel. ([report](docs/cloud/enemies2-20261219-1452.md))
 - [ ] Owner or Astra 3, once their Salt Radio `screenshot.rs` claim closes: add `"salt-radio" => &[(48, "relay-left"), (52, "relay-near")]` to the bank shots in `quest/src/bin/screenshot.rs`. ([report](docs/cloud/structures-20261219-1522.md))
