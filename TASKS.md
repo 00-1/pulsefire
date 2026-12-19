@@ -116,6 +116,9 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] After pass A4 (XS, any worker; **Fresh guns and quick launches** in [headset-checks](docs/headset-checks.md)): if `latch` p99 stays under 1 ms in songs, leave `STALE` (`quest/src/latch.rs`) alone. If it is often higher, find what the frame waits for (`launch draw` lines split it) before tuning it. If `pipelines:` is no shorter on a second launch, remove `quest/src/pipeline_cache.rs`.
 
 ## From cloud agents
+- [ ] Owner, on headset (pass C): do the targets on Normal and Expert now rise and fall with the tune in a way that reads as natural? Are mines at rows 1.5 and 3.5 still easy to spot? ([report](docs/cloud/charts-20261219-2251.md))
+- [ ] Owner on headset: duck a beam, then lean past a wall. Can you tell them apart without looking? The levels are `air * 0.5 + buzz * 0.2` in `audio/src/synth/overhead.rs`. ([report](docs/cloud/gunship-audio-20261219-2318.md))
+- [ ] lw11: add a "whoosh overhead" row to `sim/src/mix.rs` FEEDBACK with `Sfx::whoosh_variant(true, 7)` next to the gunship rows. ([report](docs/cloud/gunship-audio-20261219-2318.md))
 - [ ] Harvester/owner: the "Redo cloud patch … a splitter's mites leave from the shoulders" line in TASKS.md (From cloud agents) is done by this patch. Remove it. ([report](docs/cloud/enemies2-20261219-2307.md))
 - [ ] Review owner: the 16:15 review's "authored obstacles under 1 HAND and LOW" test item can be closed once this lands. ([report](docs/cloud/obstacles-20261219-2307.md))
 - [ ] core-tests or a local worker: update the `//!` rules list at the top of `crates/core/src/judge.rs`. Its tie-break should end with the twin half or pip number and include the aim-assist tier, and slugs come before mines. ([report](docs/cloud/docs-20261219-2255.md))
