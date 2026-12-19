@@ -9,35 +9,67 @@ use crate::progress::{self, RunResult};
 use crate::ui::{self, Align, Layout, Rect};
 
 /// Centre of the strip of sections.
-pub(super) const STRIP_Y: f32 = -0.188;
-/// Small enough for "100%" beside the grade.
-const BULLSEYE_PX: f32 = 0.0055;
+pub(super) const STRIP_Y: f32 = -0.335;
 pub(super) const HIST_EARLY: [f32; 3] = [0.25, 0.75, 1.0];
 pub(super) const HIST_LATE: [f32; 3] = [1.0, 0.48, 0.16];
+/// Centres of the two aim plots, and their side.
+const AIM_X: [f32; 2] = [-0.40, 0.0];
+const AIM_Y: f32 = 0.27;
+const AIM_M: f32 = 0.34;
+/// Column of icons and counts beside the plots.
+const COUNTS_X: f32 = 0.32;
+const COUNTS_TOP: f32 = 0.43;
+const COUNTS_PITCH: f32 = 0.11;
 
 impl FrontEnd {
-    /// Return the label for the same section we underline for practice.
-    pub(super) fn results_plots(&self, l: &mut Layout<Act>, r: &RunResult) -> Option<String> {
-        // Left hand above right, in the hand colours, left of the grade.
+    /// The section that went worst, as its practice button names it.
+    pub(super) fn weakest_label(&self, r: &RunResult) -> Option<String> {
+        r.weakest_section().and_then(|i| self.sections(r.song).into_iter().nth(i).map(|s| s.label))
+    }
+
+    /// Second page: where the shots went, when, and what else was counted.
+    pub(super) fn results_details(&self, l: &mut Layout<Act>, r: &RunResult) {
+        // Left hand left, in the hand colours.
         let (_, left, right) = HAND_COLOURS[self.profile.settings.get(Key::HandColours) as usize];
-        for (h, (c, y)) in [(left, 0.39), (right, 0.195)].into_iter().enumerate() {
-            results_aim(l, &r.aim.hands[h], c, Rect::new(-0.695, y, 0.18, 0.18));
+        for (h, (c, x)) in [left, right].into_iter().zip(AIM_X).enumerate() {
+            results_aim(l, &r.aim.hands[h], c, Rect::new(x, AIM_Y, AIM_M, AIM_M));
         }
-        // Share of the hits that went through the middle, under the plots.
+        let mut rows = Vec::new();
+        // Share of the hits that went through the middle.
         let (centred, hits) = r.bullseyes;
         if hits > 0 && !r.assist {
-            l.icon(Icon::Target, -0.785, 0.079, BULLSEYE_PX, ui::GOLD);
-            l.label(format!("{}%", (centred * 100 + hits / 2) / hits), -0.724, 0.074, BULLSEYE_PX, Align::Left, ui::TEXT);
+            rows.push((Icon::Target, ui::GOLD, format!("{}%", (centred * 100 + hits / 2) / hits)));
         }
-        results_histogram(l, &r.hist, Rect::new(-0.49, -0.11, 0.42, 0.09));
+        // Mines shot and stray shots, only when there were any.
+        let [.., mines, strays] = r.counts;
+        for (icon, n, col) in [(Icon::Mine, mines, ui::WARN), (Icon::Stray, strays, ui::DIM)] {
+            if n > 0 {
+                rows.push((icon, col, n.to_string()));
+            }
+        }
+        // Walls and beams: how many were hit, or a gold tick for none.
+        let (passed, all) = r.obstacles;
+        if all > 0 {
+            let clean = passed == all;
+            rows.push((Icon::Wall, if clean { ui::GOLD } else { ui::WARN }, if clean { String::new() } else { (all - passed).to_string() }));
+        }
+        let mut y = COUNTS_TOP;
+        for (icon, colour, text) in rows {
+            l.icon(icon, COUNTS_X, y, ui::BODY_PX, colour);
+            if text.is_empty() {
+                l.icon(Icon::Check, COUNTS_X + 0.12, y, ui::BODY_PX, ui::GOLD);
+            } else {
+                l.label(text, COUNTS_X + 0.12, y - ui::BODY_PX, ui::BODY_PX, Align::Left, ui::TEXT);
+            }
+            y -= COUNTS_PITCH;
+        }
+        results_histogram(l, &r.hist, Rect::new(-0.15, -0.14, 0.94, 0.20));
         if let Some((mean, sd)) = r.timing_ms {
             // Mean and spread; the histogram's E / L ends show the direction.
-            l.label(format!("{mean:+.0} MS \u{b1}{sd:.0}"), 0.76, -0.0965, ui::SMALL_PX, Align::Right, ui::DIM);
+            l.label(format!("{mean:+.0} MS"), 0.76, -0.10, ui::SMALL_PX, Align::Right, ui::TEXT);
+            l.label(format!("\u{b1}{sd:.0}"), 0.76, -0.17, ui::SMALL_PX, Align::Right, ui::DIM);
         }
-        let sections = self.sections(r.song);
-        let weak = r.weakest_section();
-        results_sections(l, &sections, r, weak, Rect::new(0.0, STRIP_Y, 1.24, 0.028));
-        weak.and_then(|i| sections.into_iter().nth(i).map(|s| s.label))
+        results_sections(l, &self.sections(r.song), r, r.weakest_section(), Rect::new(0.0, STRIP_Y, 1.24, 0.04));
     }
 }
 

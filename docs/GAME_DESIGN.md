@@ -610,16 +610,20 @@ Menu, focus loss and headset-off events pause play. Menu during WATCH stops the 
 
 ### Results screen
 
-The results screen shows:
+**The count** (`game/src/menu/grade.rs`). Score, accuracy, combo and counts roll up together. The grade letter slams in on the outro loop's first strong beat (1 or 3) at least 0.9 s later. Each earned star pops half a beat after the last, and the news and missions come after them, so all of it takes two to four seconds. Without a music clock it counts after 0.6 s at 120 BPM.
 
-* the grade letter (animated in on the downbeat of an outro loop), score and accuracy;
-* max combo, FC or Perfect Run badge, and counts per grade plus strays and mines;
+* Every button works from the first frame. A pull past the buttons shows the rest at once.
+* Quiet ticks climb the song's chord on the quarter beats. The grade is a thud under an open fifth, with a pulse in both hands. The stars ring root, fifth and octave. Medals, missions and unlocks add one phrase. Sounds are sent 30 ms ahead of the picture, a guess until it is measured. A failed run counts in silence.
+* Reduce Motion shows everything at once, with the grade's sound and the phrase.
+
+**First page:**
+
+* the grade letter and stars, score and accuracy;
+* max combo, FC or Perfect Run badge, and counts per grade;
 * after the badges, the boss: a gold horned head if it burst, a dim one if it got away, nothing if the run never decided it (a fail before its last note);
-* the early/late histogram (−Good…+Good, 10 ms bins), mean and SD error, and a suggested offset nudge if |mean| > 12 ms;
-* the song as a strip of sections (as long as they are, gold from 95% accuracy, cyan from 80%, red below, dark if not reached), the weakest one underlined;
-* an aim plot per hand, in the hand's colour: where its shots passed the target they were meant for, over a disc the size of the hit volume, with a white dot at the mean (`game/src/aim.rs`; near misses up to 1.5 radii count, hands with fewer than 8 shots show none);
-* under the plots, a target icon with the share of hits that were bullseyes (not with aim assist);
-* new stars and unlocks;
+* new stars and unlocks, and the chart's missions;
+* a suggested offset nudge if |mean| > 12 ms, on both pages;
+* a graph button that opens the second page. B/Y or the same button closes it.
 * buttons: Retry, the weakest section, Replay, Songs (the next step sits before Songs). The section button shows when a section with at least four judged parts is under 95%; it loops that section (section practice) at the run's tempo and with its modifier. Not in a tour or the tutorial.
 * one more button, the **next step** (`game/src/menu/next.rs`), also not in a tour. After a clear it is the green button that A/X presses; after a fail that is SONGS. After the tutorial it is PLAY (First launch, above), until a song has been finished. At practice tempo an A or better offers the next speed (75% → 90% → 100%) with the same modifier and No-Fail setting. From the second failed full-speed attempt on an uncleared chart, results offer 90% if the level below has two stars (for modifiers, the matching medal instead). A failure at 90% offers 75%. Neither applies to 1 LIFE. After other failures: the same song one difficulty down, or with No-Fail on Easy (none for 1 LIFE, which is meant to end early). After a run that opened a song: NEW, which goes to its card. After an A or better at full tempo without No-Fail: one difficulty up, until that one has been cleared. With a modifier, an unassisted A or better offers the next difficulty until its matching medal is won. With five buttons, Retry and Replay are icons only.
 * If neither NEW nor a harder level is offered, an unassisted full-speed S or better with No-Fail off offers a missing medal on the same chart. The button starts MIRROR, then FADE, then 1 LIFE (only after a full combo), skipping medals already won. This never switches into or out of 1 HAND.
@@ -627,6 +631,13 @@ The results screen shows:
 * After discovery, Easy offers a first try at Normal with No-Fail off. Once every open Easy has a star, reliable clears in either safety setting look for the lowest rated Normal without a star, then fewest attempts, then the current song. NEXT previews a change of song or a retry after failure with No-Fail off. Same-song first tries and No-Fail retries still start directly.
 * Otherwise NEXT looks on the same difficulty for a chart where matching this grade would add stars. It uses the active hand mode’s LV as a ceiling, raised by one for an unassisted A or better with No-Fail off. Largest star gain wins, then closest LV, then fewest plays. This needs rated charts and reliable timing.
 * With nothing else to earn, NEXT shows a [mission](#missions) this run just missed (nine tenths of the number, or up to three strays or mines) and starts the chart again. Otherwise it opens the least played cleared chart at the same LV or below with a mission left.
+
+**Second page** (`game/src/menu/results_plots.rs`):
+
+* an aim plot per hand, in the hand's colour: where its shots passed the target they were meant for, over a disc the size of the hit volume, with a white dot at the mean (`game/src/aim.rs`; near misses up to 1.5 radii count, hands with fewer than 8 shots show none);
+* the share of hits that were bullseyes (not with aim assist), strays, mines, and walls hit or a gold check;
+* the early/late histogram (−Good…+Good, 10 ms bins), mean and SD error;
+* the song as a strip of sections (as long as they are, gold from 95% accuracy, cyan from 80%, red below, dark if not reached), the weakest one underlined.
 
 ## 8. Feel and juice
 

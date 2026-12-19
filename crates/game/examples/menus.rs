@@ -42,8 +42,10 @@ impl Shots {
             Some(a) => self.aim(a),
             None => MenuInput::default(),
         };
-        // Long enough for the results grade to land.
         for _ in 0..120 {
+            self.frame(input);
+        }
+        while self.fe.screen() == Screen::Results && !self.fe.results_settled() {
             self.frame(input);
         }
         self.snap(name);
@@ -211,7 +213,14 @@ fn main() {
     g.fe.song_finished(RunResult { song: 0, difficulty: Difficulty::Easy, ..r.clone() }, &mut Vec::new());
     g.shot("00-guide-3", None);
     s.fe.song_finished(r, &mut s.cmds);
+    for _ in 0..110 {
+        s.frame(MenuInput::default());
+    }
+    s.snap("06-results-count");
     s.shot("06-results", Some(Act::ToSongSelect));
+    s.click(Act::Details);
+    s.shot("06-results-details", None);
+    s.click(Act::Details);
     let mut fail = RunResult { grade: Grade::F, full_combo: false, score: 12_300, acc_bp: 5_120, timing_ms: Some((-4.0, 38.0)), hist: histogram(&late_errors(72, -4.0, 38.0), 48_000), ..s.fe.result().unwrap().0.clone() };
     fail.counts = [40, 22, 10, 31, 2, 9];
     fail.sections = sections(&[9_000, 8_200, 3_900], s.fe.sections(1).len());

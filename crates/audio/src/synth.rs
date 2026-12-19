@@ -128,7 +128,12 @@ pub enum Sfx {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Reward {
-    Stars,
+    /// The numbers count up: quarter beats left until the grade.
+    Tick(u8),
+    /// The grade lands: a thud under the open chord.
+    Grade,
+    /// First, second or third star (0..3): root, fifth, octave.
+    Star(u8),
     Medal,
     Unlock,
 }
@@ -149,7 +154,24 @@ impl Reward {
             env * (sine(phase) + 0.24 * sine(phase * 2.0)) * 0.24
         };
         match self {
-            Self::Stars => bell(0.0, 1.0) + bell(0.12, fifth) + bell(0.24, 2.0),
+            Self::Tick(left) => {
+                // Up the chord over the last beats, an octave under the bells.
+                let ratio = match left {
+                    0..=2 => 2.0,
+                    3..=5 => fifth,
+                    6..=8 => third,
+                    _ => 1.0,
+                };
+                let env = (t / 0.002).min(1.0) * decay(t, 0.012);
+                env * sine(t * root * ratio) * 0.3
+            }
+            Self::Grade => {
+                // The thud falls from 130 to 50 Hz.
+                let thud = sine(50.0 * t + 80.0 * 0.03 * (1.0 - decay(t, 0.03))) * decay(t, 0.09) * 0.55;
+                let chord = sine(t * root) + sine(t * root * fifth) + 0.5 * sine(t * root * 2.0);
+                (t / 0.002).min(1.0) * (thud + chord * decay(t, 0.11) * 0.13)
+            }
+            Self::Star(i) => bell(0.0, [1.0, fifth, 2.0][usize::from(i.min(2))]),
             Self::Medal => bell(0.0, fifth) + bell(0.08, third) + bell(0.16, fifth) + bell(0.24, 2.0),
             Self::Unlock => bell(0.0, 1.0) + bell(0.06, third) + bell(0.12, fifth) + bell(0.18, 2.0) + bell(0.24, 2.0 * third),
         }
@@ -206,6 +228,8 @@ impl Sfx {
             Sfx::HitGood | Sfx::Bullseye => 0.1,
             Sfx::MineHit => 0.15,
             Sfx::Milestone | Sfx::Recover => 0.2,
+            Sfx::Reward(Reward::Tick(_)) => 0.05,
+            Sfx::Reward(Reward::Star(_)) => 0.2,
             Sfx::Reward(_) => 0.42,
             Sfx::Fail => 0.4,
             Sfx::BossRise => 1.7,
@@ -1153,7 +1177,11 @@ mod tests {
         Patch::Sfx(Sfx::Obstacle(ObstacleCue::Slug)),
         Patch::Sfx(Sfx::Whoosh),
         Patch::Sfx(Sfx::BossRise),
-        Patch::Sfx(Sfx::Reward(Reward::Stars)),
+        Patch::Sfx(Sfx::Reward(Reward::Tick(0))),
+        Patch::Sfx(Sfx::Reward(Reward::Tick(9))),
+        Patch::Sfx(Sfx::Reward(Reward::Grade)),
+        Patch::Sfx(Sfx::Reward(Reward::Star(0))),
+        Patch::Sfx(Sfx::Reward(Reward::Star(2))),
         Patch::Sfx(Sfx::Reward(Reward::Medal)),
         Patch::Sfx(Sfx::Reward(Reward::Unlock)),
     ];

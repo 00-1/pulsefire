@@ -1606,9 +1606,6 @@ impl App {
             log::info!("{}", std::mem::take(&mut self.hits.tally).line());
             log::info!("{}", runlog::end(&result));
             self.fe.song_finished(result, &mut self.cmds);
-            if let Some(cmd) = self.fe.result().filter(|(run, _)| run.cleared()).and_then(|(_, p)| rewards::chime(p, song_id)) {
-                self.cues.push(Cue::Sfx(cmd));
-            }
             // Keep the run for Watch Replay; the best run per chart goes to disk.
             self.last_run = None;
             if r.tutorial.is_none() {
@@ -2647,7 +2644,12 @@ impl App {
                 }
             }
             // Pointers can still cross buttons behind a system overlay.
-            Command::Feedback { .. } if self.away => {}
+            Command::Feedback { .. } | Command::Tally(_) if self.away => {}
+            Command::Tally(t) => {
+                if let Some((run, p)) = self.fe.result() {
+                    rewards::tally(t, run, p, self.fe.songs[run.song].id, &mut self.cues);
+                }
+            }
             Command::Feedback { hand, kind, source } => {
                 let (sfx, amp, ms) = match kind {
                     Feedback::Hover => (Sfx::UiMove, 0.15, 5),
@@ -5791,8 +5793,6 @@ mod tests {
             frames += 1;
         }
         assert_eq!(rig.app.screen(), Screen::Results, "song ended after {frames} frames");
-        assert_eq!(rig.host.cues.iter().filter(|c| matches!(c, Cue::Sfx(s) if s.sfx == Sfx::Reward(pulsefire_audio::synth::Reward::Unlock)
-            && s.variant == SfxCmd::milestone_key(rig.app.fe.songs[song].id))).count(), 1);
         let played = rig.app.fe.result().unwrap().0.clone();
         assert!(rig.host.replays.is_empty(), "nothing encoded in the frame the song ended");
         let mut writers = rig.host.deferred.take().unwrap();
@@ -5810,6 +5810,17 @@ mod tests {
             let lr = &rig.app.last_run.as_ref().unwrap().replay;
             (lr.inputs.to_vec(), lr.poses.to_vec(), lr.header)
         };
+
+        // The count, the grade, the stars and the unlock, each sounded once.
+        let mut waited = 0;
+        while !rig.app.fe.results_settled() && waited < 90 * 6 {
+            rig.step(&[], None, false);
+            waited += 1;
+        }
+        let heard = |reward| rig.host.cues.iter().filter(|c| matches!(c, Cue::Sfx(s) if s.sfx == Sfx::Reward(reward)
+            && s.variant == SfxCmd::milestone_key(rig.app.fe.songs[song].id))).count();
+        use pulsefire_audio::synth::Reward;
+        assert_eq!([Reward::Grade, Reward::Star(0), Reward::Star(2), Reward::Unlock].map(heard), [1; 4]);
 
         // RETRY and play on before the worker runs.
         rig.press(pulsefire_game::Act::Retry);
