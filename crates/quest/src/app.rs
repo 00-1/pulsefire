@@ -622,8 +622,8 @@ struct LastRun {
     replay: LoadedReplay,
     /// An autoplay run (watched, never a player's run).
     auto: bool,
-    /// Poll-time practice is watchable, but even a tied score cannot set pace.
-    estimated: bool,
+    /// Only a record winner can stand in for its file while the save is pending.
+    new_best: bool,
 }
 
 pub struct App {
@@ -1522,14 +1522,15 @@ impl App {
                 let mut replay = LoadedReplay::from(r.play.replay); // moves, no copy
                 replay.header.input_offset_ms = settings.get(Key::InputOffset);
                 replay.header.visual_offset_ms = settings.get(Key::VisualOffset);
-                if host.saves_allowed(self.fe.player()) && self.fe.result().is_some_and(|(_, p)| p.new_best) {
+                let new_best = self.fe.result().is_some_and(|(_, p)| p.new_best);
+                if host.saves_allowed(self.fe.player()) && new_best {
                     let name = self.fe.replay_file(song_id, r.diff);
                     // Encoded by the host's save worker from the shared tracks.
                     let (header, inputs, poses) = (replay.header, replay.inputs.clone(), replay.poses.clone());
                     host.save_replay(&name, Box::new(move || pulsefire_core::replay::Replay::encode(&header, &inputs, &poses)));
                     self.fe.set_saved_replay(&name);
                 }
-                self.last_run = Some(LastRun { song: r.song, diff: r.diff, prep: r.prep, replay, auto: false, estimated: self.fe.estimated_run() });
+                self.last_run = Some(LastRun { song: r.song, diff: r.diff, prep: r.prep, replay, auto: false, new_best });
             }
             self.fe.set_replay_available(self.last_run.is_some());
             self.run_commands(host, input.head);
@@ -1881,7 +1882,7 @@ impl App {
         if rival.is_none() && best.is_none() {
             return;
         }
-        let last = self.last_run.as_ref().filter(|l| !l.auto && !l.estimated && l.song == song && l.diff == diff);
+        let last = self.last_run.as_ref().filter(|l| l.new_best && l.song == song && l.diff == diff);
         let last = last.map(|l| (l.replay.header.clone(), l.replay.inputs.clone()));
         let read = host.replay_reader(&self.fe.replay_file(id, diff));
         let (prep, rate) = (prep.clone(), self.rate);
@@ -1936,7 +1937,7 @@ impl App {
         match res {
             // The charter is deterministic; a different hash means the chart changed since.
             Ok(r) if r.header.rate == self.rate && load.prep.matches_replay(load.diff, &r.header) => {
-                self.last_run = Some(LastRun { song: load.song, diff: load.diff, prep: load.prep, replay: r, auto: load.auto, estimated: false });
+                self.last_run = Some(LastRun { song: load.song, diff: load.diff, prep: load.prep, replay: r, auto: load.auto, new_best: false });
                 self.command(Command::WatchReplay, host, head);
             }
             other => {
@@ -5693,6 +5694,34 @@ mod tests {
         rig.app.pause(&mut rig.host);
         rig.press(Act::Resume);
         assert_eq!(rig.app.run.as_ref().unwrap().play.modifier(), Modifier::Fade);
+    }
+
+    #[test]
+    fn tied_retry_cannot_substitute_for_an_unreadable_best() {
+        use pulsefire_game::Act;
+        let mut rig = Rig::new();
+        rig.press(Act::Play);
+        rig.press(Act::Start);
+        let mut best = None;
+        for first in [true, false] {
+            for _ in 0..90 * 240 {
+                if rig.app.run.is_none() {
+                    break;
+                }
+                let (shots, aim) = rig.bot();
+                rig.step(&shots, aim, false);
+            }
+            let (result, progress) = rig.app.fe.result().unwrap();
+            assert_eq!(progress.new_best, first);
+            assert_eq!(*best.get_or_insert(result.score), result.score);
+            // Neither retry can read a file. Only the first follows the
+            // actual winner, whose input track is still in memory.
+            rig.host.replays.clear();
+            rig.held = [false; 2];
+            rig.press(Act::Retry);
+            let rx = rig.app.pace_load.take().unwrap();
+            assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(60)).unwrap().is_some(), first);
+        }
     }
 
     #[test]
