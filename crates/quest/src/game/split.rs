@@ -1,14 +1,17 @@
 //! A splitter's two mites ride on it until its beat (GAME_DESIGN §2), and
 //! the splitter draws them on its shoulders. Once it is decided early (a hit
-//! inside the early window, or a pause rewind back before the beat) the
-//! first mite is drawn on the splitter's own line for both of them, so they
-//! never vanish and then pop out of thin air on the beat.
+//! inside the early window, or a pause rewind back before the beat) each
+//! mite draws itself on the shoulder it rode on, so they never vanish and
+//! then pop out of thin air on the beat.
 //!
 //! While they ride, each mite sits on the shoulder it will fly out from,
 //! and the first one to shoot is the larger: the player reads the order
-//! and both sides before the hit.
+//! and both sides before the hit. On the beat each leaves from that
+//! shoulder at its riding size and eases to its own place and size on the
+//! judge's own curve, so it never snaps into the splitter's middle first.
 
 use super::*;
+use pulsefire_core::judge::SHARD_FLIGHT;
 
 /// Size of the mite shot first, and of the one shot after it, as shares of
 /// the splitter's shell.
@@ -21,15 +24,42 @@ const SHOULDER_FORWARD: f32 = 0.35;
 
 impl Play {
     /// Target `i` is drawn by an earlier part of its note: an armoured
-    /// one's next hit, or a mite still riding on its splitter or with the
-    /// other mite.
+    /// one's next hit, or a mite still riding on its pending splitter.
     pub(super) fn drawn_by_another(&self, i: usize, frame: i64) -> bool {
         let tg = self.judge.targets()[i];
         match tg.form {
             Form::Armour { .. } => self.before(i).is_some(),
-            Form::Shard { .. } => frame < tg.arrive && self.before(i).is_some(),
+            Form::Shard { .. } => frame < tg.arrive && self.splitter_of(&tg).is_some_and(|k| self.judge.state(k) == TargetState::Pending),
             _ => false,
         }
+    }
+
+    /// The splitter mite `tg` rode on: the part of its note on the frame
+    /// it arrives with (targets are sorted by frame).
+    fn splitter_of(&self, tg: &Target) -> Option<usize> {
+        let t = self.judge.targets();
+        let from = t.partition_point(|s| s.frame < tg.arrive);
+        (from..t.len()).take_while(|&k| t[k].frame == tg.arrive).find(|&k| t[k].id == tg.id && t[k].form == Form::Splitter)
+    }
+
+    /// Mite `tg`, drawn on its own at `pos` with `size`: until its
+    /// splitter's beat it sits on that one's shoulder at its riding size,
+    /// then leaves from there on the judge's ease, both gone by the time
+    /// it stops (before its window opens). Drawing only: the judge never
+    /// sees it.
+    pub(super) fn off_seat(&self, tg: &Target, frame: i64, pos: [f32; 3], size: f32) -> ([f32; 3], f32) {
+        let Form::Shard { first } = tg.form else { return (pos, size) };
+        let flight = SHARD_FLIGHT * (tg.frame - tg.arrive).max(1) as f32;
+        let k = 1.0 - ((frame - tg.arrive).max(0) as f32 / flight).min(1.0);
+        let w = k * k;
+        if w <= 0.0 {
+            return (pos, size);
+        }
+        let Some(i) = self.splitter_of(tg) else { return (pos, size) };
+        // The splitter's size as this mite is seen (FADE, a fail dissolve).
+        let whole = size / tg.radius_scale.max(1e-3);
+        let (o, seat) = self.shoulders(i, self.face_head(pos), whole)[usize::from(!first)];
+        ([pos[0] + o[0] * w, pos[1] + o[1] * w, pos[2] + o[2] * w], size + (seat - size) * w)
     }
 
     /// Where splitter `i`'s riding mites sit, as offsets from its centre in
@@ -99,16 +129,93 @@ mod tests {
         assert!(!p.drawn_by_another(1, head + 1) && !p.drawn_by_another(2, head + 1), "parted on the beat");
     }
 
+    /// Where target `i` is drawn at `frame`, and how big.
+    fn seen(p: &Play, i: usize, frame: i64) -> ([f32; 3], f32) {
+        let tg = p.judge.targets()[i];
+        let TargetView { pos, size, .. } = p.target_view(&tg, frame, 1.0, || [0.0; 3]).unwrap();
+        (pos, size)
+    }
+
+    fn gap(a: [f32; 3], b: [f32; 3]) -> f32 {
+        (0..3).map(|k| (a[k] - b[k]).powi(2)).sum::<f32>().sqrt()
+    }
+
+    /// Where the splitter carries its mites at `frame`, and their sizes:
+    /// first the mite shot first.
+    fn seats(p: &Play, frame: i64) -> [([f32; 3], f32); 2] {
+        let (at, size) = seen(p, 0, frame);
+        p.shoulders(0, p.face_head(at), size).map(|(o, s)| ([at[0] + o[0], at[1] + o[1], at[2] + o[2]], s))
+    }
+
+    /// Bodies drawn within `r` of `at`.
+    fn bodies_at(p: &Play, frame: i64, at: [f32; 3], r: f32) -> usize {
+        let mut sc = Scene::default();
+        p.build_scene(frame, 10.0, 0.0, &[HandPose::default(); 2], &mut sc);
+        bodies(&sc).filter(|b| gap([b.pos[0], b.pos[1], b.pos[2]], at) < r).count()
+    }
+
     #[test]
-    fn an_early_hit_leaves_the_mites_in_sight_until_they_part() {
+    fn each_mite_leaves_from_the_shoulder_it_rode_on_and_grows_as_it_crosses() {
+        for dir in ["+1,+0", "-0.8,+0.6"] {
+            for calm in [false, true] {
+                let mut p = splitter_towards(dir);
+                p.view.reduce_motion = calm;
+                let head = p.judge.targets()[0].frame;
+                let whole = p.judge.radius;
+                let rode = seats(&p, head - 1);
+                for (at, _) in rode {
+                    assert_eq!(bodies_at(&p, head - 1, at, whole * 0.15), 1, "a mite on each shoulder ({dir}, calm {calm})");
+                }
+                // Not shot yet on its beat: the riders have left, and the
+                // splitter draws no second copy of either.
+                for (at, _) in rode {
+                    assert_eq!(bodies_at(&p, head, at, whole * 0.15), 1, "one body per shoulder before the shot ({dir}, calm {calm})");
+                }
+                hit_head(&mut p, head);
+                for i in [1, 2] {
+                    let (seat, rider) = rode[i - 1];
+                    // On the beat it is where it rode, at the size it rode at,
+                    // and the splitter no longer draws a copy of it.
+                    let (at, size) = seen(&p, i, head);
+                    assert!(gap(at, seat) < 0.01 * whole, "mite {i} leaves its shoulder ({dir}, calm {calm})");
+                    assert!((size - rider).abs() < 0.01 * whole, "riding size {size} {rider}");
+                    assert_eq!(bodies_at(&p, head, seat, whole * 0.15), 1, "one body on shoulder {i}");
+                    // It moves smoothly over the crossing: no jump between frames.
+                    let shard = p.judge.targets()[i];
+                    let mut last = seen(&p, i, head - 1);
+                    for f in (head..shard.frame).step_by(48) {
+                        let now = seen(&p, i, f);
+                        assert!(gap(now.0, last.0) < 0.05 && (now.1 - last.1).abs() < 0.01, "mite {i} frame {f}: {last:?} to {now:?}");
+                        last = now;
+                    }
+                    // Stopped before its window opens: drawn where it is judged, at its own size.
+                    let stop = head + (SHARD_FLIGHT * (shard.frame - head) as f32).ceil() as i64 + 1;
+                    assert!(stop < shard.frame - p.judge.windows.good, "stops before its window");
+                    let (pos, size) = seen(&p, i, stop);
+                    assert!(gap(pos, p.seen_at(&shard, stop)) < 1e-4, "mite {i} on its judged spot");
+                    assert!((size - whole * shard.radius_scale).abs() < 1e-4);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn an_early_hit_leaves_both_mites_on_their_shoulders_until_they_part() {
         let mut p = splitter();
         let head = p.judge.targets()[0].frame;
         // 25 ms early: inside the window, before the mites part.
         let shot = head - 1_200;
         hit_head(&mut p, shot);
+        let r = p.judge.radius * 0.15;
         for f in [shot + 1, head - 400, head - 1] {
-            assert!(!p.drawn_by_another(1, f) && p.drawn_by_another(2, f), "frame {f}");
-            assert_eq!(near(&p, 1, f), 1, "one mite drawn for both at frame {f}");
+            assert!(!p.drawn_by_another(1, f) && !p.drawn_by_another(2, f), "frame {f}");
+            // Where the splitter would carry them, had it not been hit.
+            let rode = seats(&p, f);
+            for i in [1, 2] {
+                let (at, size) = seen(&p, i, f);
+                assert!(gap(at, rode[i - 1].0) < 0.01 && (size - rode[i - 1].1).abs() < 1e-4, "mite {i} stays on its shoulder at frame {f}");
+                assert_eq!(bodies_at(&p, f, at, r), 1, "frame {f}");
+            }
         }
         // After the beat they cross to their own sides.
         let apart = head + 4_800;
@@ -116,7 +223,7 @@ mod tests {
     }
 
     #[test]
-    fn after_a_rewind_the_mites_fly_in_on_the_splitters_line() {
+    fn after_a_rewind_the_mites_fly_in_on_the_splitters_shoulders() {
         for calm in [false, true] {
             let mut p = splitter();
             p.view.reduce_motion = calm;
@@ -127,7 +234,11 @@ mod tests {
             let (lead, mite) = (p.judge.position(&p.judge.targets()[0], f), p.judge.position(&p.judge.targets()[1], f));
             assert!((lead - mite).len() < 1e-4, "the mite is on the splitter's path");
             assert!((mite - p.judge.arena.head).len() > p.judge.arena.strike + 1.0, "still on its way in");
-            assert_eq!(near(&p, 1, f), 1, "reduce motion {calm}");
+            for (i, (seat, rider)) in [1, 2].into_iter().zip(seats(&p, f)) {
+                let (at, size) = seen(&p, i, f);
+                assert!(gap(at, seat) < 0.01 && (size - rider).abs() < 1e-4, "mite {i} on its shoulder (calm {calm})");
+                assert_eq!(bodies_at(&p, f, at, p.judge.radius * 0.15), 1, "reduce motion {calm}");
+            }
         }
     }
 

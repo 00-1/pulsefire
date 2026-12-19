@@ -1894,6 +1894,7 @@ impl Play {
         if !self.view.reduce_motion {
             pos = a(v(pos) + v(kick()));
         }
+        let (pos, size) = self.off_seat(tg, frame, pos, size);
         Some(TargetView { pos, size, to_hit, near, vis })
     }
 
@@ -2036,7 +2037,8 @@ impl Play {
                     if let Form::Armour { left } = tg.form {
                         enemies::plates_lit(scene, &st, left, plate_ring::steel(&self.plate_rings, tg.id, t));
                     }
-                    if tg.form == Form::Splitter {
+                    // On its beat the riders leave: from then on they draw themselves.
+                    if tg.form == Form::Splitter && frame < tg.frame {
                         for (o, s) in self.shoulders(i, st.face, size) {
                             enemies::draw(scene, Species::Mite, &Stance { pos: [p[0] + o[0], p[1] + o[1], p[2] + o[2]], size: s, ..st });
                         }
