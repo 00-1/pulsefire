@@ -133,6 +133,14 @@ const MAX_MOTES: usize = 168;
 static MOTES: std::sync::LazyLock<[[f32; 7]; MAX_MOTES]> = std::sync::LazyLock::new(|| {
     std::array::from_fn(|k| std::array::from_fn(|j| hash01(k as u32 * 7919 + (j as u32 + 1) * 131 + 17)))
 });
+/// Sine and cosine of each mote's own sway phase (its fifth number), so a
+/// frame turns one shared phase instead of taking a sine per mote.
+static SWAYS: std::sync::LazyLock<[[f32; 2]; MAX_MOTES]> = std::sync::LazyLock::new(|| {
+    std::array::from_fn(|k| {
+        let (sin, cos) = (MOTES[k][4] * std::f32::consts::TAU).sin_cos();
+        [sin, cos]
+    })
+});
 
 struct Wisp {
     seed: [f32; 5],
@@ -177,6 +185,12 @@ fn wrap(x: f64) -> f32 {
     (x - x.floor()) as f32
 }
 
+/// Side to side of a mote with its own phase `own` (sine, cosine) at the
+/// frame's phase `frame`: `amount * (1 + sin(frame + own))`.
+fn swayed(amount: f32, frame: (f32, f32), own: [f32; 2]) -> f32 {
+    amount * (1.0 + frame.0 * own[1] + frame.1 * own[0])
+}
+
 /// Grown from nothing at both ends of a 0..1 path, so nothing pops.
 fn ends(u: f32) -> f32 {
     (u.min(1.0 - u) * 8.0).min(1.0)
@@ -195,7 +209,9 @@ pub fn air(scene: &mut Scene, theme: u8, beat: f64, a: &Air) {
     let level = a.level * (0.45 + 0.25 * a.pulse);
     let length = f64::from(AIR_NEAR - AIR_FAR);
     let count = (d.count as f32 * a.amount) as usize;
-    for (k, seed) in MOTES.iter().take(count).enumerate() {
+    // The sway's phase is the frame's plus the mote's own: the sine of a sum.
+    let (sway_sin, sway_cos) = if d.sway == 0.0 { (0.0, 1.0) } else { (wrap(beat / 8.0) * std::f32::consts::TAU).sin_cos() };
+    for (k, (seed, own)) in MOTES.iter().zip(SWAYS.iter()).take(count).enumerate() {
         let r = |salt: usize| seed[salt - 1];
         let along = wrap(f64::from(r(1)) + beat * RIDE_M_PER_BEAT / length);
         let up = wrap(f64::from(r(2)) + beat * f64::from(d.rise * (0.7 + 0.6 * r(3)) / AIR_Y));
@@ -210,10 +226,7 @@ pub fn air(scene: &mut Scene, theme: u8, beat: f64, a: &Air) {
         if size < 0.002 {
             continue;
         }
-        let sway = if d.sway == 0.0 { 0.0 } else {
-            let phase = wrap(beat / 8.0 + f64::from(r(5))) * std::f32::consts::TAU;
-            d.sway * (1.0 + phase.sin())
-        };
+        let sway = swayed(d.sway, (sway_sin, sway_cos), *own);
         let x = side * (AIR_CLEAR + sway + across * wide);
         let p = [x, AIR_LOW + up * AIR_Y, AIR_FAR + along * (AIR_NEAR - AIR_FAR)];
         // Darker in steps with distance (air_tone), so far motes give way to the targets.
@@ -331,10 +344,25 @@ mod tests {
             WRAPS.set(0);
             let s = air_at(theme, 911.3, 1.0);
             assert!(!pixels(&s).is_empty());
-            // Rain needs only depth and height. Other themes can also
-            // have wind and sway. Four wisps each wrap three phases.
-            let limit = if theme == 11 { 336 } else { 672 };
-            assert!(WRAPS.get() <= limit + 12, "theme {theme}: {} wraps", WRAPS.get());
+            // Depth and height for every mote, across only in the wind;
+            // the sway turns one phase for them all. Four wisps each wrap
+            // three phases.
+            let d = drift(theme);
+            let limit = d.count as usize * (2 + usize::from(d.wind != 0.0)) + usize::from(d.sway != 0.0) + 12;
+            assert!(WRAPS.get() <= limit, "theme {theme}: {} wraps, budget {limit}", WRAPS.get());
+        }
+    }
+
+    #[test]
+    fn the_shared_sway_phase_sways_each_mote_as_its_own_did() {
+        // What each mote's sway was before the phase was shared: a sine per mote.
+        for beat in [0.0, 3.7, 911.3, 7200.05] {
+            let frame = (wrap(beat / 8.0) * std::f32::consts::TAU).sin_cos();
+            for (seed, own) in MOTES.iter().zip(SWAYS.iter()) {
+                let alone = 0.9 * (1.0 + (wrap(beat / 8.0 + f64::from(seed[4])) * std::f32::consts::TAU).sin());
+                let shared = swayed(0.9, frame, *own);
+                assert!((alone - shared).abs() < 1e-4, "beat {beat}: {alone} vs {shared}");
+            }
         }
     }
 
