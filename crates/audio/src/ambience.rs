@@ -259,7 +259,9 @@ impl Ambience {
         if self.level <= 0.0 && level <= 0.0 {
             return;
         }
-        let step = self.dt / FADE_SECS;
+        // A zero request includes suspension and calibration. Leave only
+        // a short declick tail, even if the requested bed also changed.
+        let step = self.dt / if level <= 0.0 { 0.005 } else { FADE_SECS };
         for fr in out.chunks_exact_mut(2) {
             if bed != self.bed && self.level <= 0.0 {
                 self.enter(bed);
@@ -359,6 +361,18 @@ mod tests {
     fn block_size_does_not_matter() {
         for bed in [2, 6, 11] {
             assert!(render(bed, 2, 480) == render(bed, 2, 77), "bed {bed}");
+        }
+    }
+
+    #[test]
+    fn mute_leaves_only_a_short_tail_on_the_same_or_another_bed() {
+        for bed in [7, 0] {
+            let mut a = Ambience::new(RATE);
+            a.render_add(&mut vec![0.0; RATE as usize * 2], 7, 0.8);
+            let mut tail = [0.0; 2 * 480];
+            a.render_add(&mut tail, bed, 0.0);
+            assert!(tail[..96].iter().any(|&x| x != 0.0), "no abrupt cut");
+            assert!(tail[2 * 240..].iter().all(|&x| x == 0.0), "silent after 5 ms");
         }
     }
 

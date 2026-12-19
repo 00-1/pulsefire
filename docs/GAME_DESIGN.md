@@ -488,7 +488,7 @@ All feedback is launched from the shot or judgement event in the same tick. SFX 
 
 * 80% in menus without music and in the pause, 35% under menu music, none in calibration or while the player is away.
 * In a song it follows the light show: up to 50% in intros, breaks and the dark beat before a drop, none in verses and drops.
-* SETTINGS > AUDIO > WORLD sets its level (0 is off), under the MUSIC volume. Every change fades over 0.8 s, and a change of world passes through silence.
+* SETTINGS > AUDIO > WORLD sets its level (0 is off), under the MUSIC volume. The full-scale fade takes 0.8 s and a change of world passes through silence. A zero target fades out in about 5 ms or less once the mixer reads it.
 * Levels are in the sim report; the WAVs are the `soundscapes` artifact of the CI workflow.
 
 **Feedback never masks the beat:**
