@@ -136,6 +136,8 @@ Behind the railway on the right bank, where the ruined keep stood, is a [gashold
 
 ## Tin Carousel
 
+A [carousel](../crates/quest/src/terrain/structures/carousel.rs) stands on the left bank where the ruined keep was: a dark drum, a centre column, and a canopy in three striped steps under a pennant, with a striped valance along its eave. On its near side six horses face the way round, each on its pole. At rest the ride is stopped and they stand level on dark poles; in a drop it runs, they rise and fall in threes, their poles gleam, the valance becomes a row of bulbs and the finial lights. It stands beyond the field, at the upper left of the view, and keeps the fairground's tents, wheels and swing ships clear of it.
+
 The fairground holds [four wind-up toys](../crates/quest/src/enemies/tin.rs). The tin bird turns the key in its back half a turn per beat. A carousel horse faces you, its pole through the forelock, and a drum has its sticks over the rim. The armoured carousel has a canopy over a drum, with a horse on a pole at each side, behind the ring. The horses top out every second beat, and once a bar on the giant in the last drop. Reduce Motion holds the key still and the horses level. Each toy keeps the draw budget of the species it replaced. Check `enemies.png`, `kinds-tin-carousel-mono.png` and `boss-tin-carousel-fight.png`.
 
 In the stereo gallery, compare `enemies.png` with `kinds-ember-relay-mono.png` for the hand marks and armour, then `boss-ember-relay-fight.png` with `boss-ember-relay-dead.png` for the final hit.
