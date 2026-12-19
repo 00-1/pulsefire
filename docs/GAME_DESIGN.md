@@ -369,11 +369,11 @@ Song select's MOD chip cycles one optional twist for the next run:
 | MIRROR | Left and right swapped: lanes, hand colours, hold paths, bursts. |
 | FADE | Notes shrink away between 40% and 72% of their approach, so the last 0.3-0.5 s are played from memory and the music. Hold tubes and mines stay visible, and the judge overlay is off. |
 | 1 LIFE | Any combo reset fails the run. Strays do not. Choosing it turns NO-FAIL off, and the other way round. The HUD shows one gem in place of the life bar. |
-| 1 HAND | The whole chart for the DOMINANT HAND alone; the other hand's shots are strays. Lanes move in to the middle five columns, a twin is its shell on that side, a burst too quick for one trigger is its head, and notes the hand cannot reach in time are dropped, the ones off the beat first. Limits per difficulty (shortest gap, fastest swing) are in `one_hand_limits`, `core/src/modifier.rs`. |
+| 1 HAND | The whole chart for [one controller](#pause-and-resume), normally the DOMINANT HAND. Shots from the other hand are strays. Lanes move in to the middle five columns, a twin is its shell on that side, a burst too quick for one trigger is its head, and notes the hand cannot reach in time are dropped, the ones off the beat first. Limits per difficulty (shortest gap, fastest swing) are in `one_hand_limits`, `core/src/modifier.rs`. |
 
 * Each modifier has one **medal** per song and difficulty, earned by a full-tempo clear without No-Fail or aim assist. Song select shows the chosen difficulty's medals beside the stars (gold when earned). The title shows the total opposite the stars once there is one.
 * Scores, stars and replays of modifier runs count as usual. Records keep the plain chart's hash; the replay header flags the modifier, and a MIRROR replay holds the mirrored chart's hash, and a 1 HAND replay that of the chart for its hand.
-* RETRY and RESTART keep the modifier. The tutorial ignores song modifiers and has its own 1 HAND launch. AUTO shows MIRROR, FADE and 1 HAND.
+* RETRY and RESTART keep the modifier. The tutorial ignores song modifiers and has its own 1 HAND launch. AUTO shows MIRROR, FADE and 1 HAND. In 1 HAND it chooses the same hand and Easy lane bias as START. WATCH uses the recorded chart.
 * Profile line: `medal <song> <difficulty> <bits>` (1 MIRROR, 2 FADE, 4 1 LIFE, 8 1 HAND). Older builds keep it untouched.
 
 ### Rewards
@@ -398,7 +398,7 @@ TOUR on the title plays a fixed set of songs back to back on one difficulty (`ga
 * A tour opens when all its songs are unlocked. Expert needs Expert open on each of them.
 * One try per song: RESTART and RETRY are off, No-Fail and practice tempo do not apply, and a failed song ends the tour. Each song starts at the normal 60 health.
 * Every song still sets its own record, stars and replay.
-* **1 HAND** on the page (one switch for TOUR and ENDLESS) plays every song for the dominant hand alone and keeps its own bests (profile key `1hand:` before the song ids). Clearing one counts as a whole tour; its songs earn 1 HAND medals as usual.
+* **1 HAND** on the page (one switch for TOUR and ENDLESS) plays each song with [one controller](#pause-and-resume) and keeps its own bests (profile key `1hand:` before the song ids). Clearing one counts as a whole tour; its songs earn 1 HAND medals as usual.
 * The best per tour and difficulty ranks by songs cleared, then by total score (points from a failed song count). It is stored after every song. An assisted run is marked AA and never replaces a plain one.
 * The tour screen shows songs, stars and bests; after a tour it shows each song's grade and score with the total.
 
@@ -410,7 +410,7 @@ ENDLESS is the last page of the TOUR screen (`game/src/menu/endless.rs`): drops 
 * Life, score, combo and multiplier carry over from drop to drop.
 * A boss rises for the last eight bars of every third drop, including after reaching Expert and in 1 HAND. It throws the notes of the current drop, even when that is a song’s first drop. Pausing keeps the damage dealt. Clearing the drop still depends on life alone.
 * The ramp: three drops on the chosen difficulty, three on the next, up to Expert (its locks do not apply inside a run). After three Expert drops every second one has FADE, and the life bar loses 12 of its 100 for good with each drop, down to 10 (one Expert miss). The lost part is drawn dark red. The `endless` test prints where simulated players end (steady and loose, from Normal).
-* **1 HAND** on the page gives the dominant hand every drop alone, with the same ramp but no FADE, and keeps its own bests (profile key `endless-1hand`).
+* **1 HAND** on the page keeps [the starting hand](#pause-and-resume) for every drop, with the same ramp but no FADE, and keeps its own bests (profile key `endless-1hand`).
 * One try: RESTART is off. A pause resumes with the usual count-in. QUIT keeps the drops cleared so far.
 * It sets no song records, stars, medals or replays. Hits and combo count in the lifetime totals.
 * The best per starting difficulty ranks by drops cleared, then score, and is stored after every drop and at every pause, so QUIT keeps the points so far. An assisted run is marked AA and never replaces a plain one. Profile line: `tour endless <difficulty> <drops> <score> <assist>`.
@@ -453,7 +453,7 @@ Each slot saves settings, output offsets, progress and records in `profile.txt`.
 
 | Group | Options |
 | --- | --- |
-| Input | Dominant hand (affects menu pointer default and Easy lane bias: on Easy every lock point and hold path turns 6° toward the dominant side, recorded in replays); trigger or grip fires; pull (how deep the button is when it fires: AUTO = the runtime's own point, or 20/35/50/70%, released at 60% of that; the crossing time is interpolated between syncs, `quest/src/trigger.rs`); aim angle −30…+30° (tilts both blasters, their shots and the menu pointer; + is up); input offset ms (−150…+250, 1 ms steps) |
+| Input | Dominant hand (affects menu pointer default and Easy lane bias: on Easy every lock point and hold path turns 6° toward the chosen side, recorded in replays); trigger or grip fires; pull (how deep the button is when it fires: AUTO = the runtime's own point, or 20/35/50/70%, released at 60% of that; the crossing time is interpolated between syncs, `quest/src/trigger.rs`); aim angle −30…+30° (tilts both blasters, their shots and the menu pointer; + is up); input offset ms (−150…+250, 1 ms steps) |
 | Visual | Visual offset ms (−250…+150); approach speed ×0.8–1.3; early/late ms numbers on/off; target brightness 70–130% |
 | Haptics | Strength 0–100% (default 70); off |
 | Comfort | Seated mode (lowers and compresses grid, recentres forward); obstacles off, low or full; arena motion reduce (disables background pulse scaling); beat lines on/off; recentre on start (off by default; when on, a song start from song select re-faces the arena where the player looks, waiting at most 0.3 s for the runtime) |
@@ -503,7 +503,7 @@ First Light starts with a **SHOOT** target.
 
 SETTINGS > INPUT > 1 HAND defaults songs, TOUR and ENDLESS to the dominant hand and highlights the one-hand lesson when offered. Each player keeps this preference. The modifier and tour controls still allow temporary changes.
 
-Choose **1 HAND** beside TUTORIAL or on the First Light card to practise with the dominant hand. This skips hand colours and twins, keeps the burst drills and all three MIX sweeps at one shot per beat and narrows the grid like a 1 HAND song. Either tutorial counts as complete. Neither earns medals.
+Choose **1 HAND** beside TUTORIAL or on the First Light card to practise with [one controller](#pause-and-resume). This skips hand colours and twins, keeps the burst drills and all three MIX sweeps at one shot per beat and narrows the grid like a 1 HAND song. Either tutorial counts as complete. Neither earns medals.
 
 #### Lesson order
 
@@ -541,16 +541,16 @@ Menu, focus loss and headset-off events pause play. Menu during WATCH stops the 
 
 **LEFT LOST / RIGHT LOST** appears when a controller in use loses aim tracking for about a second (`quest/src/handloss.rs`).
 
-* Normally a hand counts if it fired in the 15 seconds before tracking stopped. After a loss it must fire again to count.
-* A 1 HAND run started when the dominant controller has been off for 2 s and the other is on is for the other hand. RESTART after RIGHT LOST does the same. The setting does not change, and ENDLESS keeps the hand it started with.
-* In 1 HAND only the dominant controller counts, even before the first shot or after a long rest. If tracking returns even briefly while paused, another loss can pause play again without a shot.
-* Recovery clears the warning and leaves play paused. RESUME keeps the hand assignments and lets you play through the same outage.
+* In two-hand play a controller counts for 15 seconds after firing. A pull without tracking starts the same one-second grace period. Repeated pulls during the outage cannot extend it.
+* In 1 HAND the dominant controller has priority. If it has been missing for over two seconds and the other hand has tracked within the last second, the other hand plays. Once the warning appears, RESTART can make the switch immediately. The setting stays the same.
+* Only the hand chosen for a solo run can pause it, even before its first shot or after a long rest. ENDLESS keeps that hand through every drop.
+* Recovery clears the warning and leaves play paused. RESUME keeps the hand assignments and lets you play through the same outage. After tracking returns, a new loss can pause a solo run immediately after the grace period. In two-hand play that hand must fire again first.
 
 **On pause:**
 
 * Fade the music out over 100 ms and suspend scoring.
-* Reset both trigger gates.
-* Record the song position.
+* A frozen controller cannot point at a pause action. Only a fresh pull after the first panel's predicted display time can press a button. Without XR clock conversion the cutoff is the observed frame time.
+* Record the song position. Exclude time spent paused from controller-loss timing.
 
 **On resume:**
 
