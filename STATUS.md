@@ -178,8 +178,6 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - **Verified in CI:** Overdrive on `w1-overdrive-3`: [Android APK](https://github.com/00-1/pulsefire/actions/runs/50524087703) with the bot gate, [emulator](https://github.com/00-1/pulsefire/actions/runs/50524087680), [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50524087777) and [Foundations](https://github.com/00-1/pulsefire/actions/runs/50524087756). It was then rebased onto newer commits.
   - **Untested on Quest:** whether the letters are understood without words, whether pressing spoils the aim, and whether four bars feels right (**Overdrive** in [headset checks](docs/headset-checks.md)).
 
-- **CI red on main** ([Android APK](https://github.com/00-1/pulsefire/actions/runs/50528722994)) after cloud patch(es) b37fd232 "Drifting air in depth tone steps, darker where targets come from". Not proven to be the cause; not reverted.
-
 - 2026-12-19 · Claude worker 6 (lw6): **slugs get a lesson, and are drawn where shots at them are judged.**
   - **SLUG lesson.** Before the first song that has slugs, two come in with nothing else to shoot. Ghost shots reach for the first until the player brings it down; stepping aside passes too. It follows OBSTACLES, is in the full TUTORIAL, and 1 HAND has it too.
   - **Drawn where judged.** For a player who has drifted, a slug was drawn up to the whole drift away from where a shot meets it. With 30 cm of drift it is now within 4 cm in the far half of its flight, and always inside the hit radius.
@@ -187,3 +185,5 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - **Smaller:** one full instance list no longer trips the debug check on every later frame; the beat sun draws nothing when the sky is dark.
   - **Checked:** on `w6-slug-2` at 2077c59, before the last rebase: [emulator](https://github.com/00-1/pulsefire/actions/runs/50528950508), [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50528950477) and the [Android jobs](https://github.com/00-1/pulsefire/actions/runs/50528950495) with the soak and the Quest library tests. The bot gates passed too. Its screenshots job failed as main's did then (the culling check in Static Bloom, mended on main by dbdc72e3).
   - **Untested on Quest 3:** whether the lesson says “shoot it” to a new player (Volleys in [headset-checks](docs/headset-checks.md)).
+
+- The red `screenshots` job at 68d3885 is fixed, and cloud patch b37fd232 was not the cause. The culling check compared a timing ring's two faces, which lie in one plane; since 2aa7ad7 a ring starts faint and they are lit differently. The game draws it right, so the check now leaves rings out (Static Bloom: 2,091 pixels with them, 4 without). 7963dd9 also crossed with the score check and broke the build of that job; the list of picture sets no longer has a fixed length.
