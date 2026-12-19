@@ -587,12 +587,27 @@ fn glow_pixels(scene: &Scene, meshes: &pulsefire::mesh::MeshSet, views: &[math::
     (area * f64::from(EYE * EYE) / 2.0).round() as usize
 }
 
-fn capture_indices(steps: [i64; 3]) -> [usize; 3] {
+fn distinct_indices(indices: &[u32], first: u32, count: u32) -> usize {
+    let mut draw = indices[first as usize..][..count as usize].to_vec();
+    draw.sort_unstable();
+    draw.dedup();
+    draw.len()
+}
+
+#[test]
+fn reuse_is_local_to_each_draw_range() {
+    let indices = [8, 9, 10, 10, 9, 11, 4, 5, 6];
+    assert_eq!(distinct_indices(&indices, 0, 6), 4);
+    assert_eq!(distinct_indices(&indices, 3, 6), 6);
+}
+
+fn capture_indices<const N: usize>(steps: [i64; N]) -> [usize; N] {
     steps.map(|step| steps.iter().position(|&s| s == step).unwrap())
 }
 
 #[test]
 fn coincident_peaks_reuse_the_first_capture() {
+    assert_eq!(capture_indices([7, 8, 7, 8]), [0, 1, 0, 1]);
     assert_eq!(capture_indices([7, 7, 7]), [0, 0, 0]);
     assert_eq!(capture_indices([7, 8, 8]), [0, 1, 1]);
     assert_eq!(capture_indices([7, 8, 7]), [0, 1, 0]);
@@ -641,6 +656,16 @@ fn expert_peaks(cam: &mut Camera, out: &Path) {
 
     let views = eyes();
     let meshes = pulsefire::mesh::MeshSet::build();
+    // Model full reuse within each instance. Check actual invocations at capture.
+    let (unique, terrain) = {
+        let (_, indices) = pulsefire::mesh::weld(&meshes.vertices);
+        let count = |first, n| distinct_indices(&indices, first, n);
+        let ranges = meshes.ranges.map(|(first, n)| count(first, n));
+        let ground = meshes.ground.iter().map(|p| {
+            [count(p.first, p.ahead), count(p.first, p.all)]
+        }).collect::<Vec<_>>();
+        (ranges, ground)
+    };
     let mut profile = Profile { tutorial_done: true, calibrated: true, ..Profile::default() };
     let songs = pulsefire_game::catalogue::songs();
     for song in songs.iter().filter(|s| !s.tutorial) {
@@ -666,6 +691,7 @@ fn expert_peaks(cam: &mut Camera, out: &Path) {
         d.press(Act::Diff(Difficulty::Expert));
         d.press(Act::Start);
         let mut instances = Peak::default();
+        let mut indexed = Peak::default();
         let mut vertices = Peak::default();
         let mut glow = Peak::default();
         for step in 0..90 * 400 {
@@ -685,6 +711,11 @@ fn expert_peaks(cam: &mut Camera, out: &Path) {
                 }).sum::<usize>();
             // Use the display step for deduplication even if audio stood still.
             instances.observe(n, step, &d.scene);
+            let distinct = d.scene.lists.iter().zip(&unique)
+                .map(|(list, &count)| list.len() * count).sum::<usize>()
+                + d.scene.ground.iter().map(|g| terrain[usize::from(g.piece)][usize::from(g.behind)]).sum::<usize>();
+            assert!(distinct <= v);
+            indexed.observe(distinct, step, &d.scene);
             vertices.observe(v, step, &d.scene);
             glow.observe(glow_pixels(&d.scene, &meshes, &views), step, &d.scene);
         }
@@ -698,25 +729,26 @@ fn expert_peaks(cam: &mut Camera, out: &Path) {
         println!("Expert {id}: {}/{} instances at step {}, {} triangle corners at step {}",
             instances.value, MAX_INSTANCES, instances.frame, vertices.value, vertices.frame);
         assert!(glow.value > 0);
-        let peaks = [&instances, &vertices, &glow];
+        println!("Expert {id}: {} distinct vertex-instance pairs at step {}", indexed.value, indexed.frame);
+        let peaks = [&instances, &vertices, &glow, &indexed];
         let indices = capture_indices(peaks.map(|p| p.frame));
-        let mut screens = [0.0; 3];
+        let mut samples = [Work::default(); 4];
         let start = cam.work.len();
-        for (i, prefix) in ["peak", "vertices", "glow"].iter().enumerate() {
+        for (i, prefix) in ["peak", "vertices", "glow", "indexed"].iter().enumerate() {
             if indices[i] == i {
                 let scene = &peaks[i].scene;
                 let drawn = cam.capture(scene, &out.join(format!("{prefix}-{id}.png")));
                 assert_eq!(drawn, scene.len());
                 if let Some((_, work)) = cam.work[start..].last() {
-                    screens[i] = work.screens;
+                    samples[i] = *work;
                 }
             } else {
-                screens[i] = screens[indices[i]];
+                samples[i] = samples[indices[i]];
             }
         }
         if cam.work.len() > start {
-            println!("Expert {id}: {} projected glow pixels at step {}, Vulkan screens shaded (instances / vertices / glow) {:.3} / {:.3} / {:.3}",
-                glow.value, glow.frame, screens[0], screens[1], screens[2]);
+            println!("Expert {id}: {} projected glow pixels at step {}, Vulkan screens shaded (instances / corners / glow / indexed) {:.3?}, vertex invocations (k) {:.3?}",
+                glow.value, glow.frame, samples.map(|w| w.screens), samples.map(|w| w.kverts));
         }
     }
 }
