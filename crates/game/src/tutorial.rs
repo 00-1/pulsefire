@@ -387,6 +387,18 @@ impl Tutorial {
             // a full bar to read the timing meter and line up the next shot.
             chart.notes.retain(|n| n.tick % BAR == 0);
         }
+        if self.stage() == Stage::Tough && self.tries > 0 {
+            // Practise the extra trigger pulls without changing aim between
+            // suits. Repeat left-first so both crossings finish on the
+            // first guard's side. Keep the rows distinct as they approach.
+            for note in &mut chart.notes {
+                match &mut note.shape {
+                    Shape::Armour { .. } => (note.col, note.row) = (3, 3.0),
+                    Shape::Split { dir, .. } => dir.0 = -1.0,
+                    _ => {}
+                }
+            }
+        }
         if self.stage() == Stage::Bursts {
             for note in &mut chart.notes {
                 if let Shape::Burst { n, dir, step } = &mut note.shape {
@@ -732,6 +744,14 @@ mod tests {
                     let chart = tut.chart(bar);
                     chart.validate().unwrap();
                     let arena = Arena { seated, ..Arena::default() };
+                    let notes = &chart.notes;
+                    let retry = bar == 32;
+                    assert_eq!(notes[0].pip_cell(0) == notes[1].pip_cell(0), retry);
+                    assert_ne!(notes[1].pip_cell(0), notes[2].pip_cell(0));
+                    let first_right = |n: &Note| n.pip_cell(1).0 > f32::from(n.col);
+                    assert_eq!(first_right(&notes[2]), !retry);
+                    assert!(!first_right(&notes[3]));
+                    assert!(notes[3].pip_cell(2).0 > 3.0 && notes[4].col > 3);
                     let play = |skip: fn(Form, u8) -> bool| {
                         let mut judge = Judge::new(&chart, 48_000, arena);
                         let mut shots = Vec::new();
