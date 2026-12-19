@@ -12,6 +12,7 @@
 
 mod pass;
 mod play_space;
+mod replay_load;
 pub use play_space::{PlaySpace, yaw_of};
 
 use pulsefire_core::modifier::Modifier;
@@ -300,7 +301,7 @@ struct ReplayLoad {
 /// exactly the recorded best: a stale file would race the wrong run.
 fn best_pace(last: Option<Replay>, read: ReplayReader, prep: &Prepared, diff: Difficulty, rate: u32, best: u64) -> Option<Pace> {
     let race = |r: Replay| pace_of(r, prep, diff, rate, best);
-    last.and_then(race).or_else(|| race(Replay::from_bytes(&read()?).ok()?))
+    last.and_then(race).or_else(|| race(replay_load::decode(&read()?, prep, rate).ok()?))
 }
 
 fn pace_of(mut r: Replay, prep: &Prepared, diff: Difficulty, rate: u32, best: u64) -> Option<Pace> {
@@ -2147,10 +2148,7 @@ impl App {
                 let (tx, rx) = std::sync::mpsc::sync_channel(1);
                 let spawned = std::thread::Builder::new().name("replay-load".into()).spawn(move || {
                     let r = match read() {
-                        Some(b) => Replay::from_bytes(&b).map_err(|e| format!("{e:?}")).and_then(|mut r| {
-                            if r.header.rate != rate {
-                                return Err("rate changed".into());
-                            }
+                        Some(b) => replay_load::decode(&b, &worker_prep, rate).and_then(|mut r| {
                             let chart = worker_prep.replay_chart(difficulty, &r.header);
                             if let Some(best) = best {
                                 r.verify_best(&chart, best).map_err(|e| format!("{e:?}"))?;
@@ -5499,8 +5497,23 @@ mod tests {
         assert_eq!(lr.replay.header.rules, pulsefire_core::judge::RULES_LEGACY_MAX);
         assert_eq!(rig.app.run.as_ref().expect("watching").play.judge.arena.rules, pulsefire_core::judge::RULES_LEGACY_MAX);
 
-        // Same chart, explicit rules, stale file after a new best.
+        // Even a score match cannot admit a burst hidden behind a rewind.
         rig.app.pause(&mut rig.host);
+        let prep = rig.app.bank.get(song).unwrap();
+        let mut flood = replay.clone();
+        flood.record_pause(0);
+        for frame in -5000..0 {
+            flood.record_pause(frame);
+        }
+        flood.verify_best(prep.chart(Difficulty::Normal), 0).unwrap();
+        let bytes = flood.to_bytes();
+        rig.host.replays.push((name.clone(), bytes.clone()));
+        assert!(best_pace(None, Box::new(move || Some(bytes)), &prep, Difficulty::Normal, RATE, 0).is_none());
+        watch(&mut rig);
+        assert_eq!(rig.app.screen(), Screen::SongSelect);
+        assert!(rig.app.run.is_none() && rig.app.last_run.is_none());
+
+        // Same chart, explicit rules, stale file after a new best.
         rig.host.replays.push((name, v5));
         rig.app.fe.profile.insert(id, record(1234));
         watch(&mut rig);
