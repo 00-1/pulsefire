@@ -120,6 +120,9 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Narrower Perfect tick (M-MASTER D3; XS, once lw1's sounds are in): lw7's version is in 6a82088 on `w7-rival` (two lines of `synth.rs` and a sim limit in `mix.rs`). Measure it against the new master before taking it.
 
 ## From cloud agents
+- [ ] docs lane: GAME_DESIGN "Pause and resume", On pause: "QUIT goes through once held for 1.5 s (trigger or A/X; the button fills up), like the bin on PLAYERS. With the headset off it is one pull." ([report](docs/cloud/menus-20261219-2316.md))
+- [ ] TASKS: close M-FEEL D3. Also close the old "Redo cloud patch … Menus: a held thumbstick" line: that work landed as 296a226. ([report](docs/cloud/menus-20261219-2316.md))
+- [ ] Owner, on headset: play an Easy song up to its last drop. Do the two bars before it read as the song's figure, and is a second hit one beat before the drop fair on Easy? ([report](docs/cloud/charts-20261219-2316.md))
 - [ ] Owner on headset: duck a beam. Do the two side thumps read as a gate, and are they too loud in a drop? The level is `POST_GAIN` (0.4) in `quest/src/game/dodge.rs`. ([report](docs/cloud/gunship-audio-20261219-2316.md))
 - [ ] docs lane: GAME_DESIGN §8 / Obstacles: "A ducked beam's two posts pass with a short thump hard left and right, under the beam's whoosh." ([report](docs/cloud/gunship-audio-20261219-2316.md))
 - [ ] lw11: in `sim/src/mix.rs` FEEDBACK, add a "beam post" row with `Sfx::post_variant(1)` at gain 0.4 beside the gunship rows. ([report](docs/cloud/gunship-audio-20261219-2316.md))
