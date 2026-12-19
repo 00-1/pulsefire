@@ -697,6 +697,7 @@ mod tests {
             let chart = prep.replay_chart(r.difficulty, &replay.header);
             let (s, _) = replay.play_back(&chart).unwrap();
             assert_eq!((s.obstacles_passed, s.obstacles_hit, s.miss), (r.obstacles.0, 1, 0));
+            assert_eq!(r.counts, [s.perfect, s.great, s.good, s.miss, s.mine_hit, s.stray]);
             assert_eq!((s.score, s.max_combo), (r.score, r.max_combo));
             if m == Modifier::OneLife {
                 assert_eq!((r.grade, r.obstacles), (Grade::F, (1, 2)));

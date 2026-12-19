@@ -1015,8 +1015,20 @@ impl Play {
         let mut presses = batch.iter().filter(|e| e.kind == InputKind::Press);
         let before_mult = self.score.multiplier();
         let mut milestone = None;
+        let mut played = start;
         for i in start..self.outcomes.len() {
             let o = self.outcomes[i];
+            let press = (o.hand.is_some() && matches!(o.part, Part::Note | Part::TwinHalf | Part::Pip(_))).then(|| {
+                let press = presses.next().expect("one press per shot outcome");
+                debug_assert_eq!((press.frame, Some(press.hand)), (o.frame, o.hand));
+                press
+            });
+            // Keep draining the judge and matching rays during the fail sweep,
+            // but only report and give feedback through the fatal outcome.
+            if self.score.failed {
+                continue;
+            }
+            played = i + 1;
             // In WATCH, the viewer's clock cannot tell when all of the
             // recorded head samples have arrived. Use the judged outcome.
             // Live play normally answered this crossing at display time.
@@ -1053,17 +1065,14 @@ impl Play {
                     cues.push(Cue::Haptic { hand, amplitude: 0.6, ms: 45 });
                 }
             }
-            if o.hand.is_some() && matches!(o.part, Part::Note | Part::TwinHalf | Part::Pip(_)) {
-                let press = presses.next().expect("one press per shot outcome");
-                debug_assert_eq!((press.frame, Some(press.hand)), (o.frame, o.hand));
-                if o.judgement == Judgement::Stray {
-                    self.stray_feedback(press, i, t, cues);
-                    continue;
-                }
+            if let Some(press) = press.filter(|_| o.judgement == Judgement::Stray) {
+                self.stray_feedback(press, i, t, cues);
+                continue;
             }
             self.feedback(&o, t, cues);
             self.boss_feels(&o, t, cues);
         }
+        self.outcomes.truncate(played);
         debug_assert!(presses.next().is_none());
         batch.clear();
         self.pending = batch;
@@ -1439,7 +1448,7 @@ impl Play {
         self.judge.finished()
     }
 
-    /// Outcomes judged by the latest `update` (performance HUD error ticks).
+    /// Outcomes through failure from the latest `update` (performance HUD error ticks).
     pub fn outcomes(&self) -> &[Outcome] {
         &self.outcomes
     }

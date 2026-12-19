@@ -66,6 +66,43 @@ mod tests {
     }
 
     #[test]
+    fn failed_watch_reports_the_same_prefix_even_when_one_poll_drains_the_song() {
+        use pulsefire_core::{modifier::Modifier, replay::Replay};
+        let notes = "tap 480 1 R b2\ntap 960 2 R d2\ntap 1440 3 R f2\ntap 1920 4 R b2";
+        let run = || {
+            let mut p = play(notes);
+            p.set_no_fail(false);
+            p.set_modifier(Modifier::OneLife);
+            p
+        };
+        let mut live = run();
+        hit(&mut live, 0, 0);
+        let mut expected = live.outcomes().to_vec();
+        // The third shot expires the second target and hits the third in one batch.
+        hit(&mut live, 2, 0);
+        expected.extend_from_slice(live.outcomes());
+        assert_eq!(expected.len(), 2);
+        assert!(live.score.failed);
+        hit(&mut live, 3, 0);
+        assert!(live.outcomes().is_empty());
+        let file = Replay::from_bytes(&live.replay.to_bytes()).unwrap();
+        for step in [RATE / 72, RATE / 90, RATE / 120, RATE * 3] {
+            let mut watch = run();
+            let mut next = 0;
+            let mut seen = Vec::new();
+            let mut cues = Vec::new();
+            for now in (0..=3 * RATE).step_by(step as usize) {
+                watch.watch(&file.inputs, &mut next, i64::from(now), 0.0, &mut cues);
+                seen.extend_from_slice(watch.outcomes());
+            }
+            assert_eq!(next, file.inputs.len());
+            assert_eq!(seen, expected);
+            assert_eq!(watch.section_accuracy(), live.section_accuracy());
+            assert_eq!((watch.score.score, watch.score.perfect, watch.score.miss), (live.score.score, 1, 1));
+        }
+    }
+
+    #[test]
     fn a_late_expiry_recommends_the_section_containing_the_missed_shard() {
         let mut p = play(
             "armour 480 1 R b2 n=1 step=240\nsplit 1584 2 L d2 step=120 dir=+1,0\n\
