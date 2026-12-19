@@ -49,6 +49,8 @@ struct Camera<'a> {
 /// time. The rasteriser counts 4x4 blocks, so thin shapes read high.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Work {
+    /// Before the instance upload cap.
+    instances: usize,
     /// All fragments, and those of the additive glow pass alone.
     screens: f64,
     glow: f64,
@@ -83,7 +85,7 @@ impl Camera<'_> {
         if let (Some(a), Some(b), Some(blank)) = (all, without, self.blank) {
             let eyes = f64::from(self.extent.width * self.extent.height) * f64::from(VIEW_COUNT);
             let name = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-            let work = Work { screens: a[1].saturating_sub(blank) as f64 / eyes, glow: a[1].saturating_sub(b[1]) as f64 / eyes, kverts: a[0] as f64 / f64::from(VIEW_COUNT) / 1e3 };
+            let work = Work { instances: scene.len(), screens: a[1].saturating_sub(blank) as f64 / eyes, glow: a[1].saturating_sub(b[1]) as f64 / eyes, kverts: a[0] as f64 / f64::from(VIEW_COUNT) / 1e3 };
             self.work.push((name, work));
         }
         self.renderer.last_instances as usize
@@ -417,6 +419,9 @@ unsafe fn run(out: &Path) {
         .expect("graphics queue") as u32;
     let mut mv = vk::PhysicalDeviceMultiviewFeatures { multiview: vk::TRUE, ..Default::default() };
     let counts = instance.get_physical_device_features(pdev).pipeline_statistics_query == vk::TRUE;
+    if std::env::var_os("REQUIRE_GPU_STATS").is_some() {
+        assert!(counts, "GPU budget checks require Vulkan pipeline statistics");
+    }
     let features = vk::PhysicalDeviceFeatures { pipeline_statistics_query: counts.into(), ..Default::default() };
     let device = instance
         .create_device(
@@ -476,9 +481,9 @@ unsafe fn run(out: &Path) {
 fn report(mut work: Vec<(String, Work)>, out: &Path) {
     use std::fmt::Write;
     work.sort_by(|a, b| b.1.screens.total_cmp(&a.1.screens));
-    let mut t = String::from("### GPU work per eye\n\n| Picture | Screens shaded | of which glow | Vertices (k) |\n| --- | ---: | ---: | ---: |\n");
+    let mut t = String::from("### GPU work per eye\n\n| Picture | Screens shaded | of which glow | Vertices (k) | Instances |\n| --- | ---: | ---: | ---: | ---: |\n");
     for (name, w) in &work {
-        writeln!(t, "| {name} | {:.2} | {:.2} | {:.1} |", w.screens, w.glow, w.kverts).expect("string");
+        writeln!(t, "| {name} | {:.2} | {:.2} | {:.1} | {} |", w.screens, w.glow, w.kverts, w.instances).expect("string");
     }
     println!("{t}");
     std::fs::write(out.join("gpu-work.md"), t).expect("write report");

@@ -68,7 +68,11 @@ jobs:
         with: { workspaces: crates/quest }
       - name: Install lavapipe and glslc
         run: sudo apt-get update -q && sudo apt-get install -y -q mesa-vulkan-drivers libvulkan1 glslc
+      - name: Test peak frame retention
+        working-directory: crates/quest
+        run: cargo test --release --features desktop --bin screenshot
       - name: Render gameplay frames
+        env: { REQUIRE_GPU_STATS: "1" }
         working-directory: crates/quest
         run: cargo run --release --features desktop --bin screenshot -- ../../screens
       - name: GPU work per picture
