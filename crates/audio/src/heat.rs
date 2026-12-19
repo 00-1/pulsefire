@@ -37,9 +37,9 @@ fn notes(song: &Song) -> Vec<LayerNote> {
     let ticks = |i: Instr| -> BTreeSet<u64> { song.events.iter().filter(|e| e.instr == i).map(|e| e.tick).collect() };
     let (hats, open_hats) = (ticks(Instr::Hat), ticks(Instr::OpenHat));
     // The backbeat's other voice doubles it.
-    let (clap, clap_vel) = if spec.snare == Instr::Clap { (Instr::Snare, 0.5) } else { (Instr::Clap, 1.0) };
+    let (clap, clap_vel) = if spec.snare == Instr::Clap { (Instr::Snare, 0.36) } else { (Instr::Clap, 0.95) };
     // A voice for the arpeggio that the song's lead and its own arps leave free.
-    let (arp, arp_vel) = if spec.lead == Instr::Bell { (Instr::Pulse, 0.65) } else { (Instr::Bell, 0.42) };
+    let (arp, arp_vel) = if spec.lead == Instr::Bell { (Instr::Pulse, 0.65) } else { (Instr::Bell, 0.36) };
     let up = spec.lead_root() - spec.root;
 
     let mut out = Vec::new();

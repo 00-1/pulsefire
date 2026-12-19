@@ -496,7 +496,7 @@ All feedback is launched from the shot or judgement event in the same tick. SFX 
 **The music follows the multiplier** (`audio/src/heat.rs`). In verses and drops each tier adds a layer to the song: x2 fuller hats and a doubled backbeat, x4 an arpeggio down the chord, x8 the tune an octave below under a high pad. A new layer starts with its next note; losing the combo fades them out in about a quarter of a second.
 
 * Layers are extra events beside the song's schedule. Charts, judging, loudness trims and the song underneath are the same at any multiplier, and menus play the plain song.
-* Each layer sits 6 to 18 LU under the plain song and all three add at most 2.5 LU; the sim report measures both and fails outside. They only use voices the song leaves free.
+* Each layer sits 6 to 19 LU under the plain song and all three add at most 2.5 LU. Where hits and obstacle warnings stand out (150 Hz to 2 kHz) the music rises by at most 1.5 dB. The sim report measures all of it and fails outside. They only use voices the song leaves free.
 * Every song's first drop climbing from x1 to x8 and losing it is in the `multiplier-layers` artifact of the CI workflow.
 
 **Feedback never masks the beat:**

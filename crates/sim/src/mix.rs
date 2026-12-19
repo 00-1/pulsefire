@@ -395,28 +395,34 @@ pub fn append(report: &mut String) -> Vec<String> {
 const LAYERS_MAX_LU: f64 = 2.5;
 /// Each layer on its own against the plain song: quieter cannot be told from
 /// the mix, louder covers it. A proxy: nobody has listened yet.
-const LAYER_RANGE_LU: std::ops::RangeInclusive<f64> = -18.0..=-6.0;
+const LAYER_RANGE_LU: std::ops::RangeInclusive<f64> = -19.0..=-6.0;
+
+/// How far the layers may raise the music where hits and obstacle warnings
+/// stand out, 150 Hz to 2 kHz and 2 to 6 kHz: they take this much off the
+/// margins in the audibility table, which is measured on the plain song. The
+/// first band is where nearly every one of them stands out most.
+const LAYERS_MAX_MASK_DB: [f64; 2] = [1.5, 3.0];
 
 /// What the multiplier's layers (`pulsefire_audio::heat`) add over the first
 /// 8 bars of the first drop. Returns a message per song outside the limits.
 pub fn append_layers(report: &mut String) -> Vec<String> {
     let _ = writeln!(
         report,
-        "\n## Layers of the multiplier\n\nFirst 8 bars of the first drop, against the plain song, LU. Each layer alone (limits {} to {}), then the whole mix at x8 (at most {LAYERS_MAX_LU:+.1}).\n",
+        "\n## Layers of the multiplier\n\nFirst 8 bars of the first drop, against the plain song, LU. Each layer alone (limits {} to {}), then the whole mix at x8 (at most {LAYERS_MAX_LU:+.1}). `Mask` is how much less a hit or warning stands out at x8 than in the table above, per band, dB (at most {LAYERS_MAX_MASK_DB:?}).\n",
         LAYER_RANGE_LU.start(),
         LAYER_RANGE_LU.end()
     );
-    report.push_str("| Song | x2 layer | x4 layer | x8 layer | Mix at x8 | Peak at x8, dBFS |\n|---|---|---|---|---|---|\n");
+    report.push_str("| Song | x2 layer | x4 layer | x8 layer | Mix at x8 | Mask 150-2k | Mask 2k-6k | Peak at x8, dBFS |\n|---|---|---|---|---|---|---|---|\n");
     let mut failures = Vec::new();
-    for (spec, alone, mix, peak) in per_song(|spec| {
+    for (spec, alone, mix, mask, peak) in per_song(|spec| {
         let song = Song::generate(spec);
         let events: Arc<[_]> = Arc::from(pulsefire_audio::heat::schedule(&song, RATE));
         let bar = song.bar_sections.iter().position(|s| *s == Section::Drop).unwrap_or(0) as u64;
         let at = |b: u64| song.tempo.tick_to_frame(b * 4 * PPQ as u64, RATE);
-        let lufs = |pcm: &[f32]| {
+        let measure = |pcm: &[f32]| {
             let mut m = Meter::new();
             m.add(pcm);
-            m.integrated()
+            (m.integrated(), m.band_p90())
         };
         let render = |heat: u8| {
             let mut mixer = Mixer::new(RATE, Arc::new(SfxQueue::new()));
@@ -430,20 +436,21 @@ pub fn append_layers(report: &mut String) -> Vec<String> {
             pcm
         };
         let mut last = render(0);
-        let plain = lufs(&last);
+        let (plain, plain_bands) = measure(&last);
         let alone = [1, 2, 3].map(|heat| {
             let next = render(heat);
             // What this layer changed (with the little the limiter took).
             last.iter_mut().zip(&next).for_each(|(a, b)| *a = b - *a);
-            let d = lufs(&last) - plain;
+            let d = measure(&last).0 - plain;
             last = next;
             d
         });
-        (spec, alone, lufs(&last) - plain, peak_db(&last))
+        let (full, bands) = measure(&last);
+        (spec, alone, full - plain, [1, 2].map(|b| bands[b] - plain_bands[b]), peak_db(&last))
     }) {
-        let _ = writeln!(report, "| {} | {:+.1} | {:+.1} | {:+.1} | {mix:+.2} | {peak:.1} |", spec.title, alone[0], alone[1], alone[2]);
-        if mix > LAYERS_MAX_LU || alone.iter().any(|a| !LAYER_RANGE_LU.contains(a)) {
-            failures.push(format!("{}: layers at {alone:.1?} LU, together {mix:+.2}", spec.id));
+        let _ = writeln!(report, "| {} | {:+.1} | {:+.1} | {:+.1} | {mix:+.2} | {:+.1} | {:+.1} | {peak:.1} |", spec.title, alone[0], alone[1], alone[2], mask[0], mask[1]);
+        if mix > LAYERS_MAX_LU || mask.iter().zip(LAYERS_MAX_MASK_DB).any(|(&m, max)| m > max) || alone.iter().any(|a| !LAYER_RANGE_LU.contains(a)) {
+            failures.push(format!("{}: layers at {alone:.1?} LU, together {mix:+.2}, masking {mask:.1?} dB", spec.id));
         }
     }
     failures
