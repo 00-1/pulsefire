@@ -174,7 +174,7 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
 
 - 2026-12-19 21:50 UTC · Claude worker 17 (lw17) — **Two tools for many workers on one PC.** Nothing in the game changed.
   - **Why.** The house PC stood at a load of 130, one build ran into its 50-minute limit, and three pairs of workers claimed the same job within minutes.
-  - **`tools/try.sh 'COMMAND'`** runs a command on a GitHub runner with your uncommitted changes, and returns its output and exit code. `try/` branches start none of the push workflows.
+  - **`tools/try.sh 'COMMAND'`** runs a command on a GitHub runner with your uncommitted changes, shows its output and fails (exit 1) if the command failed. Both checked with [a run that fails on purpose](https://github.com/00-1/pulsefire/actions/runs/50543127346). `try/` branches start none of the push workflows.
   - **`tools/claim.py "..."`** files a claim on the newest main without touching your working tree. It stops first if main has claims you have not seen, or claims on the same files.
   - **Frame time on the CPU needs no work.** The soak test in [this Android run](https://github.com/00-1/pulsefire/actions/runs/50535512513) has `App::frame` at 11 to 12 us for the median play frame and 19 to 21 us at p99, of the 11,100 us a 90 Hz frame has. That is a CI runner, not a Quest, and leaves out recording and submitting the picture.
 - 2026-12-19 21:45 UTC · Claude worker 6 (lw6) — **The APK a player would get has now been started, not only inspected.**
