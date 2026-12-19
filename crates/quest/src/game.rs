@@ -983,6 +983,9 @@ impl Play {
             let pan = if wrong == Hand::Left { -0.5 } else { 0.5 };
             cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Stray, pan, gain: 0.5, variant: tg.id }));
             cues.push(Cue::Haptic { hand: h, amplitude: 0.20, ms: 8 });
+            if self.view.reduce_motion {
+                continue;
+            }
             // A few grey voxels where the shot went through.
             let p = a(self.judge.position(&tg, now));
             let spark = Burst { pos: p, along: self.away(p), radius: self.judge.radius * 0.5, body: FIZZLE, hot: FIZZLE, force: 0.0, count: 6, seed: tg.id };
@@ -1019,8 +1022,7 @@ impl Play {
         // The dashes thin out instead of dimming to black.
         let c = scale3(self.view.hands[d.hand], 0.6);
         let rot = math::quat_look(dir);
-        let scroll = (age as f32 * 6.0).rem_euclid(PITCH);
-        let mut s = scroll;
+        let mut s = if self.view.reduce_motion { 0.0 } else { (age as f32 * 6.0).rem_euclid(PITCH) };
         while s < len + 2.0 {
             let m = s + DASH / 2.0;
             let at = [from[0] + dir[0] * m, from[1] + dir[1] * m, from[2] + dir[2] * m];
@@ -1252,6 +1254,8 @@ impl Play {
         let track = pulses.filter(|_| !calm).map(|p| &p.show);
         arena(scene, &self.view, if calm { 0.0 } else { beat }, pulse, fade, track, self.heat.at(t));
 
+        // Freeze decorative rotation and wobble only. Approach and tracking use the song frame.
+        let spin_time = if calm { 0.0 } else { t };
         // Targets, back to front is unnecessary (opaque + depth test).
         let rate = self.rate as f32;
         let r = self.judge.radius;
@@ -1283,12 +1287,12 @@ impl Play {
             let mut c = scale3(kind_colour(tg.kind, &self.view.hands), self.view.brightness);
             if let Some(d) = self.demo_shot.filter(|d| d.target == i && t >= d.t0 && t - d.t0 < DEMO_SHOT_SECS) {
                 // Fizzle: the shell flickers grey while the ghost shot passes.
-                if ((t - d.t0) * 24.0) as i64 % 2 == 0 {
+                if !calm && ((t - d.t0) * 24.0) as i64 % 2 == 0 {
                     c = FIZZLE;
                 }
             }
             let glow_k = core_glow(to_hit) * live;
-            let spin = math::quat_axis_angle([0.3, 1.0, 0.2], (t as f32) * 1.3 + tg.id as f32);
+            let spin = math::quat_axis_angle([0.3, 1.0, 0.2], (spin_time as f32) * 1.3 + tg.id as f32);
             let size = r * 0.85 * tg.radius_scale * live;
             // Twin: a faint bar joins the two halves.
             if let Role::TwinHalf { partner } = tg.role {
@@ -1310,14 +1314,14 @@ impl Play {
                     let shell = scale3(MINE_SHELL, self.view.brightness);
                     scene.push(MeshId::Spike, p, [s, s * 1.4, s], spin, [shell[0], shell[1], shell[2], MINE_SHELL_GLOW * live]);
                     let rim = scale3(MINE_RIM, self.view.brightness);
-                    let col = [rim[0], rim[1], rim[2], mine_rim_glow(if calm { 0.0 } else { t }, tg.id) * live];
+                    let col = [rim[0], rim[1], rim[2], mine_rim_glow(spin_time, tg.id) * live];
                     for turn in [std::f32::consts::FRAC_PI_4, -std::f32::consts::FRAC_PI_4] {
                         let q = math::quat_mul(self.face_head(p), math::quat_axis_angle([0.0, 0.0, 1.0], turn));
                         scene.push(MeshId::Cube, p, [s * MINE_THORN * 2.0, s * MINE_THORN_W, s * MINE_THORN_W], q, col);
                     }
                 }
                 _ => {
-                    shell_scene(scene, self.view.shell, p, size, t as f32, tg.id as f32, [c[0], c[1], c[2], glow_k]);
+                    shell_scene(scene, self.view.shell, p, size, spin_time as f32, tg.id as f32, [c[0], c[1], c[2], glow_k]);
                     let plates = self.judge.plates_left(i);
                     if plates > 0 {
                         armour::armour_scene(scene, p, size, self.face_head(p), plates, if calm { 0.0 } else { beat as f32 }, c);
@@ -1354,7 +1358,7 @@ impl Play {
         }
 
         if live > 0.0 {
-            self.hold_scene(frame, t, live, grades, scene);
+            self.hold_scene(frame, spin_time, live, grades, scene);
         }
 
         for tr in &self.tracers {
@@ -2375,6 +2379,46 @@ mod tests {
             now += step;
         }
         (p, cues, at_demo)
+    }
+
+    #[test]
+    fn reduced_motion_keeps_the_hand_colour_and_demo_without_flicker_or_spin() {
+        use pulsefire_game::tutorial::{stage_chart, Stage};
+        let mut p = Play::new(&stage_chart(Stage::Colours, 4), RATE, [0.0, 1.6, 0.0]);
+        p.view.reduce_motion = true;
+        p.view.demo = Some(Demo::WrongHand);
+        let frame = p.judge.targets()[0].frame - (DEMO_LEAD_SECS * RATE as f32) as i64;
+        p.update(frame, 1.0, &mut Vec::new());
+        assert!(p.demo_shot.is_some() && p.particles.is_empty());
+        let draw = |p: &Play, t| {
+            let mut sc = Scene::default();
+            p.build_scene(frame, t, 0.0, &[HandPose::default(); 2], &mut sc);
+            sc
+        };
+        for shell in 0..=3 {
+            p.view.shell = shell;
+            let a = draw(&p, 1.0);
+            let b = draw(&p, 1.05);
+            let targets = |sc: &Scene| {
+                sc.lists
+                    .iter()
+                    .flatten()
+                    .filter(|i| i.color[..3] == p.view.hands[0])
+                    .copied()
+                    .collect::<Vec<_>>()
+            };
+            assert!(!targets(&a).is_empty());
+            assert_eq!(targets(&a), targets(&b));
+            let dashes = |sc: &Scene| {
+                sc.lists[MeshId::Cube as usize]
+                    .iter()
+                    .filter(|i| i.scale[2] == 0.22)
+                    .map(|i| i.pos)
+                    .collect::<Vec<_>>()
+            };
+            assert!(!dashes(&a).is_empty());
+            assert_eq!(dashes(&a), dashes(&b));
+        }
     }
 
     #[test]
