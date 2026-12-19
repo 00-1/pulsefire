@@ -120,6 +120,8 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Narrower Perfect tick (M-MASTER D3; XS, once lw1's sounds are in): lw7's version is in 6a82088 on `w7-rival` (two lines of `synth.rs` and a sim limit in `mix.rs`). Measure it against the new master before taking it.
 
 ## From cloud agents
+- [ ] Owner: two structures runs built the same thing within the hour, probably because the last run's patch wasn't on `main` yet when this run fetched. Next runs should check the newest `docs/cloud/structures-*` report or `git log origin/main` just before choosing. ([report](docs/cloud/structures-20261219-2322.md))
+- [ ] Owner on headset (Ember Relay): does the pale pumice near the field catch the eye like a target? If it does, lower the `Pumice` weight or `LAVA_SHARE` in `terrain/detail.rs`. ([report](docs/cloud/biomes-20261219-2312.md))
 - [ ] Redo cloud patch "Pumice, lava ropes, ingots and fumaroles on Ember Relay's ground" (lane biomes, any worker): it did not land (conflict: CONFLICT (content): Merge conflict in crates/quest/src/terrain/detail.rs Patch failed at 0001 Biomes: pumice, lava ropes, pig-iron ingots and fumarole). `git fetch origin refs/cloud-failed/biomes-u1RrctB7 && git cherry-pick e5260a6d0c..FETCH_HEAD`
 - [ ] lw6 holds `tools/android_emulator.py`: this patch adds one function, one call in `play_debug`'s `try:` list and a new `LIMIT`. Harvest with a 3-way merge. ([report](docs/cloud/emulator-20261219-2307.md))
 - [ ] After the first CI run: if the emulator's audio never re-anchors after the reopen (a run paused by an "audio never anchored" stall), look at that log before changing anything in the game. ([report](docs/cloud/emulator-20261219-2307.md))
