@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   desktop:
-    name: Linux tests + simulation
+    name: Linux workspace tests
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -23,6 +23,15 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Test workspace
         run: cargo test --workspace
+
+  simulation:
+    name: Simulation and menu screenshots
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
       - name: Simulate (charts, bot playthroughs, WAV renders, mixer timing)
         run: cargo run --release -p pulsefire-sim -- sim-out
       - name: Menu screenshots
