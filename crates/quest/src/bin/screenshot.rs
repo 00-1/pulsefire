@@ -876,6 +876,8 @@ fn enemy_gallery(cam: &mut Camera, out: &Path) {
     let hands = [pulsefire::game::LEFT_COLOUR, pulsefire::game::RIGHT_COLOUR];
     let mut scene = Scene::default();
     let rows = enemies::ALL.len().div_ceil(5);
+    // Leave room for the top row in the 44° upper field as the cast grows.
+    let depth = (0.36 * rows as f32 + 0.15).max(2.4);
     for (k, s) in enemies::ALL.into_iter().enumerate() {
         let row = k / 5;
         let width = (enemies::ALL.len() - row * 5).min(5);
@@ -887,10 +889,11 @@ fn enemy_gallery(cam: &mut Camera, out: &Path) {
             Species::Windup | Species::Pony | Species::Drum | Species::Carousel => pulsefire_game::catalogue::theme("tin-carousel"),
             Species::Tulip | Species::Bumblebee | Species::Dandelion | Species::Sunflower => pulsefire_game::catalogue::theme("static-bloom"),
             Species::Cat | Species::Pigeon | Species::Signal | Species::Tram => pulsefire_game::catalogue::theme("night-courier"),
+            Species::Tadpole | Species::Dragonfly | Species::Boatman | Species::Bullfrog => pulsefire_game::catalogue::theme("lantern-drift"),
             _ => k as u8,
         };
         enemies::draw(&mut scene, s, &Stance {
-            pos: [0.76 * col, HEAD[1] + 0.65 * ((rows - 1) as f32 * 0.5 - row as f32), -2.4],
+            pos: [0.76 * col, HEAD[1] + 0.65 * ((rows - 1) as f32 * 0.5 - row as f32), -depth],
             face: math::quat_axis_angle([0.0, 1.0, 0.0], -0.2 * col),
             size: 0.28,
             body,
@@ -917,11 +920,15 @@ fn enemy_gallery(cam: &mut Camera, out: &Path) {
     let tin = pulsefire::app::view_of(&mono, "tin-carousel");
     let meadow = pulsefire::app::view_of(&mono, "static-bloom");
     let city = pulsefire::app::view_of(&mono, "night-courier");
+    let paddy = pulsefire::app::view_of(&mono, "lantern-drift");
+    let mut still = paddy;
+    still.reduce_motion = true;
     for (name, secs, hits, view) in [
         ("before", 0.85, 0, standard), ("broken", 1.13, 6, standard),
         ("glasswork-mono", 0.85, 0, rays), ("ember-relay-mono", 0.85, 0, forge),
         ("tin-carousel-mono", 0.85, 0, tin), ("static-bloom-mono", 0.85, 0, meadow),
         ("night-courier-mono", 0.85, 0, city),
+        ("lantern-drift-mono", 0.85, 0, paddy), ("lantern-drift-still", 1.0, 0, still),
     ] {
         let mut play = Play::new(&chart, RATE, HEAD);
         play.view = view;
@@ -972,6 +979,7 @@ fn enemy_gallery(cam: &mut Camera, out: &Path) {
         ("glasswork", "fight", -4000), ("glasswork", "dead", 240),
         ("tin-carousel", "fight", -4000),
         ("static-bloom", "fight", -4000), ("static-bloom", "dead", 180),
+        ("lantern-drift", "fight", -4000), ("lantern-drift", "dead", 180),
     ] {
         let spec = find(id).expect("song");
         let song = Song::generate(spec);

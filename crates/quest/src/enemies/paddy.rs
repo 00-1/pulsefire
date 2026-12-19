@@ -36,3 +36,126 @@ pub(super) fn stroke(beat: Option<f64>) -> (f32, f32) {
 pub(super) fn breath(beat: f64) -> f32 {
     0.085 * super::turn(beat * 0.5).cos()
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::enemies::{self, Species::*, Stance, Tone};
+    use crate::game::Scene;
+    use crate::math;
+    use crate::mesh::{MeshId, BASE_MESHES};
+
+    fn stance(beat: Option<f64>) -> Stance {
+        Stance {
+            pos: [0.0; 3],
+            face: math::QUAT_ID,
+            size: 1.0,
+            body: [1.0; 3],
+            trim: [0.0; 3],
+            glow: 1.0,
+            beat,
+            id: 0,
+        }
+    }
+
+    #[test]
+    fn oars_pull_together_and_fold_on_recovery_while_wings_beat_twice() {
+        let mut scene = Scene::default();
+        let mut pose = |species, part: usize, beat| {
+            scene.clear();
+            enemies::draw(&mut scene, species, &stance(beat));
+            let body = scene.lists[BASE_MESHES + species as usize][0];
+            let pair = &scene.lists[BASE_MESHES + enemies::SPECIES + part];
+            assert_eq!(pair.len(), 2);
+            // Remove the body's lean to compare the two tip directions.
+            let [a, b] = [0, 1].map(|i| {
+                let q = math::quat_mul(math::quat_conj(body.rot), pair[i].rot);
+                math::quat_rotate(q, [1.0, 0.0, 0.0])
+            });
+            assert!((a[0] + b[0]).abs() + (a[1] - b[1]).abs() < 1e-5);
+            assert_eq!(pair[0].scale, pair[1].scale);
+            (a[1], pair[0].scale[1])
+        };
+        for b in [-1.0, 0.0, 1024.0] {
+            let [pull, low, recover, high] =
+                [0.0, 0.25, 0.5, 0.75].map(|t| pose(Boatman, enemies::PADDLE, Some(b + t)));
+            assert!(pull.0.abs() < 1e-5 && recover.0.abs() < 1e-5);
+            assert!(pull.1 > 0.99 && recover.1 < 0.5);
+            assert!(low.0 < -0.6 && high.0 > 0.6);
+            for half in [b, b + 0.5] {
+                assert!(pose(Dragonfly, enemies::DOUBLE_WING, Some(half)).0 > 0.4);
+                assert!(pose(Dragonfly, enemies::DOUBLE_WING, Some(half + 0.25)).0 < -0.4);
+            }
+        }
+        assert_eq!(pose(Boatman, enemies::PADDLE, None), (0.0, 1.0));
+    }
+
+    #[test]
+    fn paddy_meshes_fit_the_old_budgets_and_leave_both_eyes_a_clear_ring_and_hand_bar() {
+        use pulsefire_core::{chart::Difficulty, judge::Arena};
+
+        let theme = pulsefire_game::catalogue::theme("lantern-drift");
+        let cast = enemies::BIOMES[theme as usize];
+        assert_eq!(cast, [Tadpole, Dragonfly, Boatman, Bullfrog]);
+        let meshes = enemies::meshes();
+        let cost = |scene: &Scene| {
+            scene.lists[BASE_MESHES..]
+                .iter()
+                .zip(&meshes)
+                .map(|(list, mesh)| list.len() * mesh.len() / 6)
+                .sum::<usize>()
+        };
+        let distance = Arena::default().strike;
+        let radius = Difficulty::Easy.target_radius();
+        let mut scene = Scene::default();
+        enemies::plates(&mut scene, &stance(None), 2);
+        let plate = scene.lists[MeshId::Cube as usize][0];
+        let top = plate.pos[1] + 0.5 * plate.scale[1];
+        for (species, old) in cast.into_iter().zip([Lantern, Moth, Fish, Hopper]) {
+            scene.clear();
+            enemies::draw(&mut scene, old, &stance(None));
+            let (instances, quads) = (scene.len(), cost(&scene));
+            for beat in (0..128).map(|k| Some(f64::from(k) / 32.0)).chain([None]) {
+                scene.clear();
+                enemies::draw(&mut scene, species, &stance(beat));
+                assert!(
+                    scene.len() <= instances && cost(&scene) <= quads,
+                    "{species:?}"
+                );
+                let mut eyes = 0;
+                for (list, mesh) in scene.lists[BASE_MESHES..].iter().zip(&meshes) {
+                    for item in list {
+                        for v in mesh {
+                            let p = math::quat_rotate(
+                                item.rot,
+                                [0, 1, 2].map(|i| item.scale[i] * v.pos[i]),
+                            );
+                            let [x, y, z] = [0, 1, 2].map(|i| p[i] + item.pos[i]);
+                            // Project onto the strike plane in shell radii at the
+                            // largest stock size, with the CI gallery's 64 mm IPD.
+                            let d = distance - z * radius;
+                            let py = y * distance / d;
+                            for eye in [-0.032, 0.032] {
+                                let px = (x * distance - z * eye) / d;
+                                assert!(
+                                    px.abs() < 1.40,
+                                    "{species:?} reaches hand bar at {beat:?}"
+                                );
+                                assert!(
+                                    z < 0.0 || px.hypot(py) < 0.98,
+                                    "{species:?} cuts ring at {beat:?}"
+                                );
+                            }
+                            if species == Bullfrog && v.nrm[2] == Tone::Hot as i32 as f32 {
+                                assert!(py > top + 0.15, "eye behind plate at {beat:?}");
+                                eyes |= if x < 0.0 { 1 } else { 2 };
+                            }
+                        }
+                    }
+                }
+                if species == Bullfrog {
+                    assert_eq!(eyes, 3);
+                }
+            }
+        }
+    }
+}
