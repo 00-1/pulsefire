@@ -2243,7 +2243,11 @@ impl App {
             }
             Command::WatchReplay => {
                 if let Some(lr) = &self.last_run {
-                    let mut play = Play::for_watch(&lr.prep.replay_chart(lr.diff, &lr.replay.header), lr.replay.header);
+                    let chart = lr.prep.replay_chart(lr.diff, &lr.replay.header);
+                    let mut play = Play::for_watch(&chart, lr.replay.header, !lr.replay.poses.is_empty());
+                    if !self.fe.songs[lr.song].tutorial {
+                        play.set_boss(song_boss(&lr.prep, self.rate));
+                    }
                     let modifier = play.modifier();
                     play.view = view_of(&self.fe.profile, lr.prep.spec.id);
                     play.tune(&lr.prep.hit_notes);
@@ -2252,7 +2256,13 @@ impl App {
                     let count_in = CountIn::opening(&lr.prep, self.rate);
                     let start = count_in.start();
                     // Autoplay doubles as the chart preview: metronome on every beat.
-                    let events = if lr.auto { count_in.schedule(&with_metronome(&lr.prep, self.rate)) } else { count_in.schedule(&lr.prep.events) };
+                    let preview = lr.auto.then(|| with_metronome(&lr.prep, self.rate));
+                    let song = preview.as_deref().unwrap_or(&lr.prep.events);
+                    // Keep the boss on the song clock. Spectators need no dodge prompts.
+                    let events = match play.boss_entrance() {
+                        Some(rise) => count_in.schedule_with(song, [rise]),
+                        None => count_in.schedule(song),
+                    };
                     let gen = host.post(Request { events: Some(events), start, playing: true, loop_end: None, loop_fade: 0, delay_secs: Some(lr.prep.delay_secs), music_trim: Some(lr.prep.music_trim) });
                     host.lowpass(20_000.0, 100.0);
                     self.preview = None;

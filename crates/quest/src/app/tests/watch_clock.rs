@@ -120,3 +120,54 @@ fn replay_shots_cross_the_ring_with_the_ghost_hand() {
         }
     }
 }
+
+#[test]
+fn autoplay_shows_the_last_drop_fight_without_asking_the_viewer_to_move() {
+    use crate::{boss, enemies};
+    use pulsefire_audio::synth::Patch;
+
+    let mut rig = start(Act::Autoplay, 180, -160);
+    rig.step(&[], None, false);
+    let r = rig.app.run.as_ref().unwrap();
+    let [from, to] = song_boss(&r.prep, RATE);
+    let events = rig.host.deck.mixer.events();
+    let rises: Vec<_> = events
+        .iter()
+        .filter(|e| e.patch == Patch::Sfx(Sfx::BossRise))
+        .map(|e| e.frame)
+        .collect();
+    assert_eq!(rises, [from - 86_400]);
+    assert!(!events
+        .iter()
+        .any(|e| matches!(e.patch, Patch::Sfx(Sfx::Obstacle(_)))));
+    let mut first = None;
+    let mut burst = false;
+    for _ in 0..90 * 240 {
+        rig.host.cues.clear();
+        rig.step(&[], None, false);
+        let run = rig
+            .app
+            .run
+            .as_ref()
+            .expect("AUTO ended before the last drop");
+        let giant = enemies::bodies(&rig.scene)
+            .any(|b| b.scale[2] == boss::SIZE && b.pos[..3] == boss::CENTRE);
+        if giant {
+            first.get_or_insert(run.drawn);
+        }
+        if first.is_some() && !giant {
+            assert!(run.play.score.perfect_run());
+            assert!(!rig
+                .host
+                .cues
+                .iter()
+                .any(|c| matches!(c, Cue::Haptic { .. } | Cue::Accent { .. })));
+            burst = true;
+            break;
+        }
+        assert!(run.drawn < to + i64::from(RATE));
+    }
+    assert!(burst);
+    // The rising body's f32 position can round to the top just before the beat.
+    assert!(first.unwrap().abs_diff(from) <= crate::harness::STEP as u64);
+}

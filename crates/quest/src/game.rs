@@ -591,6 +591,8 @@ pub struct Play {
     impact_frame: [i64; 2],
     /// Display-clock seconds of the latest trigger edge per hand (recoil).
     last_shot: [f64; 2],
+    /// Legacy replays show the viewer's controllers instead of ghost hands.
+    ghost_hands: bool,
     kicks: Vec<Kick>,
     /// Shields struck lately, rocking back (`deflect.rs`).
     clangs: Vec<deflect::Clang>,
@@ -665,9 +667,10 @@ impl Play {
     }
 
     /// WATCH already owns both tracks. Keep only their header here.
-    pub(crate) fn for_watch(chart: &Chart, header: pulsefire_core::replay::ReplayHeader) -> Play {
+    pub(crate) fn for_watch(chart: &Chart, header: pulsefire_core::replay::ReplayHeader, ghost_hands: bool) -> Play {
         let replay = Replay { header, inputs: Vec::new(), poses: Vec::new() };
         let mut p = Self::build(chart, header.rate, header.arena(), replay);
+        p.ghost_hands = ghost_hands;
         p.set_modifier(Modifier::from_flags(header.flags));
         p.set_no_fail(header.flags & pulsefire_core::replay::FLAG_NO_FAIL != 0);
         p
@@ -697,6 +700,7 @@ impl Play {
             last_hit: [f64::MIN; 2],
             impact_frame: [i64::MIN; 2],
             last_shot: [f64::MIN; 2],
+            ghost_hands: false,
             kicks: Vec::with_capacity(MAX_KICKS),
             clangs: Vec::with_capacity(deflect::MAX_CLANGS),
             fx: Vec::with_capacity(MAX_FX),
@@ -861,13 +865,19 @@ impl Play {
         if frame < self.regrip_until[hand as usize] {
             return;
         }
-        let dir = pose.forward();
-        let ray = Ray { origin: v(pose.pos), dir: v(dir) };
+        let ray = Ray { origin: v(pose.pos), dir: v(pose.forward()) };
         self.pending.push(Input { frame, hand, kind: InputKind::Press, ray });
+        self.plot_aim(frame, hand, ray);
+        self.trace_shot(frame, hand, ray, t);
+    }
+
+    /// Live and recorded grazes move the same shell and its shield.
+    /// Only the drawing ray needs unit length. Keep the judge's ray intact.
+    fn trace_shot(&mut self, frame: i64, hand: Hand, ray: Ray, t: f64) {
         self.was_held[hand as usize] = true;
         self.last_press[hand as usize] = frame;
         self.mark_shot(frame, hand);
-        self.plot_aim(frame, hand, ray);
+        let dir = a(ray.dir);
 
         // Cosmetic tracer: end on the nearest visible target the ray crosses.
         // The nearest shell the ray passes close to gets knocked (spring).
@@ -883,7 +893,7 @@ impl Play {
             if let Some(d) = self.tracer_hit(ray, &tg, c) {
                 end = end.min(d);
             }
-            let oc = [c.x - pose.pos[0], c.y - pose.pos[1], c.z - pose.pos[2]];
+            let oc = a(c - ray.origin);
             let along = dot3(oc, dir);
             if along <= 0.0 {
                 continue;
@@ -907,11 +917,11 @@ impl Play {
             }
             self.kicks.push(Kick { target, dir, t0: t });
         }
-        let to = [pose.pos[0] + dir[0] * end, pose.pos[1] + dir[1] * end, pose.pos[2] + dir[2] * end];
+        let to = a(ray.origin + ray.dir * end);
         if self.tracers.len() >= 16 {
             self.tracers.remove(0);
         }
-        self.tracers.push(Tracer { from: pose.pos, to, t0: t, colour: self.view.tracer.unwrap_or(self.view.hands[hand as usize]) });
+        self.tracers.push(Tracer { from: a(ray.origin), to, t0: t, colour: self.view.tracer.unwrap_or(self.view.hands[hand as usize]) });
     }
 
     /// File the shot under the target it was aimed at: the nearest one (in
@@ -962,26 +972,12 @@ impl Play {
         let h = input.hand as usize;
         match input.kind {
             InputKind::Press => {
-                self.was_held[h] = true;
-                self.last_press[h] = input.frame;
-                self.mark_shot(input.frame, input.hand);
-                let pan = if input.hand == Hand::Left { -0.5 } else { 0.5 };
-                cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Shot, pan, gain: 0.55, variant: Sfx::shot_variant(h, input.frame) }));
+                cues.push(Cue::Sfx(shot_click(h, input.frame)));
+                if self.ghost_hands {
+                    self.last_shot[h] = t;
+                }
                 let ray = Ray { origin: input.ray.origin, dir: input.ray.dir.norm() };
-                let mut end = 40.0f32;
-                for i in self.judge.visible_range(input.frame) {
-                    if self.judge.state(i) == TargetState::Pending {
-                        let tg = self.judge.targets()[i];
-                        if let Some(d) = self.tracer_hit(ray, &tg, self.judge.position(&tg, input.frame)) {
-                            end = end.min(d);
-                        }
-                    }
-                }
-                if self.tracers.len() >= 16 {
-                    self.tracers.remove(0);
-                }
-                let to = ray.origin + ray.dir * end;
-                self.tracers.push(Tracer { from: a(ray.origin), to: a(to), t0: t, colour: self.view.tracer.unwrap_or(self.view.hands[input.hand as usize]) });
+                self.trace_shot(input.frame, input.hand, ray, t);
             }
             InputKind::Release => self.was_held[h] = false,
             InputKind::Head | InputKind::DodgeWait | InputKind::DodgeReady | InputKind::Aim | InputKind::Sync => {}
@@ -4363,6 +4359,34 @@ mod tests {
         let centre = a(p.judge.position(&tg, tg.frame));
         let gap = (0..3).map(|k| (to[k] - centre[k]).powi(2)).sum::<f32>().sqrt();
         assert!(gap < 1e-3, "at the centre: {gap}");
+    }
+
+    #[test]
+    fn replay_recoils_only_the_recorded_blaster_and_repeats_the_graze() {
+        let chart = Song::generate(find("first-light").unwrap()).chart(Difficulty::Normal);
+        let mut live = Play::new(&chart, RATE, [0.0, 1.6, 0.0]);
+        let i = plain(&live, 0);
+        let f = live.judge.targets()[i].frame - i64::from(RATE) / 2;
+        let pose = aim_at(&live, i, f);
+        live.shoot(f, Hand::Right, pose, 1.0, &mut Vec::new());
+        live.update(f, 1.0, &mut Vec::new());
+        let kick = live.shell_offset(i, 1.0);
+        assert_ne!(kick, [0.0; 3]);
+
+        for (ghost, calm) in [(true, false), (true, true), (false, false)] {
+            let mut watch = Play::for_watch(&chart, live.replay.header, ghost);
+            watch.view.reduce_motion = calm;
+            let mut next = 0;
+            watch.watch(&live.replay.inputs, &mut next, f, 1.0, &mut Vec::new());
+            assert_eq!(watch.outcomes(), live.outcomes());
+            assert_eq!(watch.last_shot[0], f64::MIN);
+            assert_eq!(watch.last_shot[1] == 1.0, ghost);
+            assert!((v(watch.shell_offset(i, 1.0)) - v(kick)).len() < 1e-5);
+            let mut scene = Scene::default();
+            watch.build_scene(f, 1.01, 0.0, &[pose; 2], &mut scene);
+            let arms = scene.lists[MeshId::Cube as usize].iter().filter(|c| c.scale[..3] == [STAR_M, 0.006, 0.006]);
+            assert_eq!(arms.count(), if ghost && !calm { 2 } else { 0 });
+        }
     }
 
     #[test]
