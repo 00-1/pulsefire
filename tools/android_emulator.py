@@ -169,7 +169,7 @@ def install_runtime():
 def write_profile():
     """A player past the first launch and a first song, so that A on the title
     means PLAY, on Normal."""
-    shell(f"run-as {PKG} sh -c 'mkdir -p files && printf \"pulsefire-profile 1\\nset recentre_on_start 1\\ntutorial 1\\ncalibrated 1\\nbest ember-relay easy 0 900 8000 B 0 0 1 1\\n\" > files/profile.txt'")
+    shell(f"run-as {PKG} sh -c 'mkdir -p files && printf \"pulsefire-profile 1\\nset recentre_on_start 1\\ntutorial 1\\ncalibrated 1\\nbest ember-relay normal 0 900 8000 B 0 0 1 1\\n\" > files/profile.txt'")
 
 
 def tracks(dump, active_only=False):
@@ -361,7 +361,7 @@ def main(apk, out):
         headset.picture(out, "5-results")
         saved = shell(f"run-as {PKG} cat files/profile.txt")
         (out / "profile.txt").write_text(saved)
-        need(re.search(r"^best \S+ normal ", saved, re.M), "the run is in the profile")
+        need(re.search(r"^best glasswork normal ", saved, re.M), "the run is in the profile")
 
         s = headset.stats()
         (out / "stats.json").write_text(json.dumps(s, indent=2))

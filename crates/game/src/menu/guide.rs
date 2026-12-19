@@ -24,14 +24,18 @@ impl FrontEnd {
         if !self.guided {
             return;
         }
-        if self.profile.records.is_empty() {
-            self.difficulty = Difficulty::Easy;
-        }
+        self.difficulty = self.usual_difficulty();
         if self.screen == Screen::Title && !players::in_use(&self.profile) && self.songs.iter().any(|s| s.tutorial) {
             self.screen = Screen::Welcome;
             self.anchor = true;
             self.dirty = true;
         }
+    }
+
+    /// The difficulty played most, the harder of two equals. Easy at first.
+    fn usual_difficulty(&self) -> Difficulty {
+        let plays = |d| self.profile.records.iter().filter(|(_, r)| r.difficulty == d).map(|(_, r)| u64::from(r.plays)).sum::<u64>();
+        Difficulty::ALL.into_iter().filter(|&d| plays(d) > 0).max_by_key(|&d| plays(d)).unwrap_or(Difficulty::Easy)
     }
 
     /// The calibration on screen is the guide's one step.
@@ -91,6 +95,10 @@ impl FrontEnd {
             l.icon_button(Act::Posture(seated), Rect::new(x, 0.0, 0.59, 0.30), icon, text, true, look);
         }
         l.icon_button(Act::Back, Rect::new(0.0, -0.275, 0.36, 0.08), Icon::Skip, "SKIP", true, ButtonLook::Normal);
+        if matches!(self.audio_fault, AudioFault::Off | AudioFault::Retrying) {
+            let ready = self.audio_fault == AudioFault::Off;
+            l.chip(Act::RetryAudio, Rect::new(0.43, -0.275, 0.42, 0.07), Icon::Speaker, "NO AUDIO", ready, ButtonLook::Selected);
+        }
         Self::guide_steps(&mut l, 0);
         l
     }
@@ -214,9 +222,27 @@ mod tests {
                 d.fe.estimated_input = true;
             } else {
                 d.fe.set_audio_fault(AudioFault::Off);
+                d.click(Act::RetryAudio);
+                assert!(d.take().contains(&Command::RetryAudio));
+                assert_no_collisions(d.fe.layout(), "welcome without sound");
             }
             d.click(Act::Posture(false));
             assert!(started(&d.take(), 0));
+        }
+    }
+
+    #[test]
+    fn song_select_opens_on_the_difficulty_played_most() {
+        for (bests, want) in [
+            ("", Difficulty::Easy),
+            ("best a easy 0 1 8000 B 0 0 1 1\n", Difficulty::Easy),
+            ("best a easy 0 1 8000 B 0 0 2 1\nbest b hard 0 1 8000 B 0 0 2 1\n", Difficulty::Hard),
+            ("best a normal 0 1 8000 B 0 0 2 1\nbest b normal 0 1 8000 B 0 0 2 1\nbest b hard 0 1 8000 B 0 0 3 1\n", Difficulty::Normal),
+        ] {
+            let mut d = Driver::new();
+            d.fe.profile = Profile::parse(&format!("pulsefire-profile 1\n{bests}")).unwrap();
+            d.fe.set_guided(true);
+            assert_eq!(d.fe.difficulty, want, "{bests}");
         }
     }
 
