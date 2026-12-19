@@ -4,7 +4,8 @@
 //! Static Bloom's garden, Lantern Drift's pagoda and covered bridge (`paddies`),
 //! Copper Circuit's coil towers, power station and cable bridge (`substation`),
 //! Second Wind's lighthouse and jetty (`harbour`), Salt Radio's relay mast
-//! (`relay`), Moth Parade's great lamp with its moths (`lamp`),
+//! (`relay`), Moth Parade's great lamp with its moths (`lamp`), Parallax
+//! Engine's signal box and bracket signal (`signal`),
 //! and Night Courier's railway (`city`).
 //!
 //! A gate stands on a bar line, so the player passes under it on a downbeat.
@@ -23,6 +24,7 @@ mod harbour;
 mod lamp;
 mod paddies;
 mod relay;
+mod signal;
 #[cfg(test)]
 mod sightlines;
 mod substation;
@@ -63,6 +65,7 @@ enum Side {
     Lighthouse,
     Lamp,
     Relay,
+    Signal,
     Tower,
     Stack,
     Temple,
@@ -93,7 +96,7 @@ fn sides(theme: usize) -> [Side; 3] {
         4 => [Paddies; 3],
         5 => [Substation; 3],
         6 => [Temple, Stack, Tower],
-        7 => [Viaduct, Tower, Temple],
+        7 => [Signal, Tower, Temple],
         8 => [Lamp, Tower, Temple],
         9 => [Relay, Viaduct, Stack],
         10 => [Stack, Lighthouse, Viaduct],
@@ -130,6 +133,7 @@ pub(super) fn taken(theme: usize, piece: usize, x: f32, z: f32) -> bool {
         Side::Substation => x * side >= substation::BANK,
         Side::Relay => relay::taken(x, z, side),
         Side::Lamp => lamp::taken(x, z, side),
+        Side::Signal => signal::taken(x, z, side),
         _ => x * side > SIDE_X - 5.0 && (kind == Side::Viaduct || (z - SIDE_Z).abs() < 5.5),
     })
 }
@@ -285,6 +289,7 @@ impl Faces {
             Side::Lighthouse => self.lighthouse(piece, side),
             Side::Relay => self.relay(piece, side),
             Side::Lamp => self.lamp(piece, side),
+            Side::Signal => self.signal(piece, side),
             // A ruined keep: battlements, one corner fallen, slits of light.
             Side::Tower => {
                 let h = 11.0 + (4.0 * r(1)).round();
