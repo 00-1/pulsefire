@@ -1848,7 +1848,7 @@ impl App {
     /// The selected song's break, quietly, on the screens that ask for no
     /// music of their own. Calibration and runs get silence back.
     fn play_title_music(&mut self, host: &mut dyn Host) {
-        let idle = matches!(self.fe.screen(), Screen::Title | Screen::Settings | Screen::Records | Screen::Rewards | Screen::Players)
+        let idle = matches!(self.fe.screen(), Screen::Title | Screen::Welcome | Screen::Settings | Screen::Records | Screen::Rewards | Screen::Players)
             && self.run.is_none()
             && self.pending.is_none()
             && !self.away;
@@ -3120,6 +3120,10 @@ mod tests {
         rig.step(&[], None, false);
         assert_eq!(rig.app.screen(), Screen::Welcome);
         assert!(rig.scene.len() > 50, "panel and arena drawn");
+        for _ in 0..5 {
+            rig.step(&[], None, false);
+        }
+        assert!(rig.app.title_music, "the first panel has the title's music");
         rig.press(Act::Posture(false));
         rig.press(Act::CalStart);
         let (first, period) = ((1.5 * RATE as f64) as i64, i64::from(RATE) * 60 / 100);
