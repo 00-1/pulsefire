@@ -73,6 +73,10 @@ mod tests {
         assert_eq!(d.fe.layout().buttons[focus].act, Act::TutorialOneHand);
 
         d.click(Act::Play);
+        d.click(Act::PrevSong);
+        assert_eq!(d.fe.layout().buttons[d.fe.default_focus().unwrap()].act, Act::TutorialOneHand);
+        assert!(d.fe.layout().find(Act::Tutorial).is_some());
+        d.click(Act::NextSong);
         d.click(Act::Mods);
         assert_eq!(d.fe.modifier, Modifier::None);
         let saved = Profile::parse(&d.fe.profile.to_text()).unwrap();

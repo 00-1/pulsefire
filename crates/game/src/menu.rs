@@ -1807,7 +1807,9 @@ impl FrontEnd {
         }
         let can_play = unlocked && (s.tutorial || progress::difficulty_unlocked(p, s, self.difficulty));
         let (icon, play) = if self.section > 0 { (Icon::Loop, "LOOP") } else { (Icon::Play, "PLAY") };
-        l.icon_button(Act::Start, Rect::new(0.545, PRACTICE_ROW_Y, 0.47, 0.12), icon, play, can_play, ButtonLook::Primary);
+        let solo_lesson = s.tutorial && p.settings.flag(Key::OneHand);
+        let start = if solo_lesson { Act::TutorialOneHand } else { Act::Start };
+        l.icon_button(start, Rect::new(0.545, PRACTICE_ROW_Y, 0.47, 0.12), icon, play, can_play, ButtonLook::Primary);
         // The bottom row lines up with the practice row above it.
         l.chip(Act::Back, Rect::new(-0.59, BOTTOM_ROW_Y, 0.38, 0.07), Icon::Back, "BACK", true, ButtonLook::Normal);
         if self.route_prompt() {
@@ -1816,7 +1818,9 @@ impl FrontEnd {
             self.crown_mark(&mut l);
         }
         let mods = Rect::new(0.10, BOTTOM_ROW_Y, 0.38, 0.07);
-        if s.tutorial {
+        if solo_lesson {
+            l.chip(Act::Tutorial, mods, Icon::Target, "2 HANDS", unlocked, ButtonLook::Normal);
+        } else if s.tutorial {
             l.chip(Act::TutorialOneHand, mods, Icon::OneHand, self.tutorial_hand(), unlocked, ButtonLook::Normal);
         } else {
             let (icon, name) = modifier_look(self.modifier);
