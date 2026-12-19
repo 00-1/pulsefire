@@ -873,13 +873,15 @@ impl Profile {
                     // An impossible guess would make even untouched live offsets
                     // look like a manual edit and suppress NEW AUDIO next time.
                     let valid = |k: Key, s: &str| s.parse::<i32>().ok().filter(|&v| k.clamp_value(v) == v);
-                    p.route_guess = match fields {
+                    let guess = match fields {
                         [i, v, ..] => valid(Key::InputOffset, i).zip(valid(Key::VisualOffset, v)),
                         _ => None,
                     };
-                    if p.route_guess.is_none() {
-                        continue;
-                    }
+                    // Ignore a damaged duplicate without losing the baseline
+                    // used to distinguish inherited offsets from manual edits.
+                    let Some(pair) = guess else { continue };
+                    p.route_guess = Some(pair);
+                    p.tails.remove("guess");
                 }
                 // A new difficulty has its own independent records. Keep them
                 // out of totals without treating the entire slot as corrupt.

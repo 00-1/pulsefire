@@ -167,6 +167,25 @@ fn inherited_offsets_survive_repeated_saves_without_growing_the_profile() {
 }
 
 #[test]
+fn damaged_duplicate_guess_preserves_manual_edits_on_route_change() {
+    for bad in ["guess x", "guess 20 999 stale", "guess 2 x"] {
+        let text = format!("pulsefire-profile 1\nguess 20 5 ext\n{bad}");
+        let mut p = Profile::parse(&text).unwrap();
+        assert!(p.to_text().lines().any(|l| l == "guess 20 5 ext"));
+        let updated = Profile::parse(&format!("{text}\nguess 10 2")).unwrap();
+        assert!(updated.to_text().lines().any(|l| l == "guess 10 2"));
+        p.route = Some(AudioRoute::Bluetooth);
+        p.route_offsets.push((AudioRoute::BuiltIn, 0, 0));
+        p.settings.set(Key::InputOffset, 30);
+        p.settings.set(Key::VisualOffset, 5);
+        let mut fe = FrontEnd::new(Profile::parse(&p.to_text()).unwrap(), songs());
+        fe.set_audio_route(Some(AudioRoute::BuiltIn), &mut Vec::new());
+        assert_eq!(fe.profile.route_offsets(AudioRoute::Bluetooth), Some((30, 5)), "{bad}");
+        assert!(!fe.profile.to_text().contains("guess "));
+    }
+}
+
+#[test]
 fn damaged_guesses_do_not_claim_a_new_output_or_survive_calibration() {
     for row in ["guess 10", "guess", "guess 999 0", "guess 0 -999", "guess x 0"] {
         let mut p = Profile::parse(&format!("pulsefire-profile 1\n{row}")).unwrap();
