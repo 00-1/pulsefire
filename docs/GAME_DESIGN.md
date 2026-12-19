@@ -425,7 +425,7 @@ PLAYER on the title opens four slots for people who share a headset (`game/src/m
 Each slot saves settings, output offsets, progress and records in `profile.txt`. The first line is `pulsefire-profile 1`. A save writes and syncs `profile.tmp`, then renames it over the old file. Best replays live separately in `replays/<song>-<diff>.pfr` (§10).
 
 * Within version 1, older builds preserve unknown lines and accept extra fields on known records.
-* Recovery moves a damaged profile to `profile.bad` (then `profile.bad1`, etc.) before starting fresh. If recovery fails or the version is unsupported, the file stays in place and saving is disabled.
+* Recovery backs up a damaged profile as `profile.bad` (then `profile.bad1`, etc.). For syntax errors in version 1 text, the loader syncs the backup and atomically replaces the file with the intact rows in order. An unreadable body with invalid UTF-8 under a known header still starts fresh after backup. If recovery fails or the version is unsupported, the file stays in place and saving is disabled.
 * TOUR bests follow the song list and difficulty. Section bests follow the song, difficulty, start bar and bar count.
 
 ### Settings

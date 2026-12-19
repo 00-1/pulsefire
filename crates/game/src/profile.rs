@@ -2,8 +2,8 @@
 //!
 //! Stored as line-based text (`pulsefire-profile 1`) rather than JSON so the
 //! crate needs no dependencies and the file stays diff-able. Writes are
-//! atomic: temp file, fsync, rename. A profile that fails to parse is moved
-//! aside to `<name>.bad` and replaced by defaults (GAME_DESIGN §7 "Saving").
+//! atomic: temp file, fsync, rename. Recovery backs up the original before
+//! repairing syntax errors or starting fresh (GAME_DESIGN §7 "Saving").
 
 use crate::icon::Icon;
 use pulsefire_core::obstacle::Level;
@@ -994,12 +994,24 @@ impl LoadNote {
 
 /// Reserve the destination before renaming so even a full set of backups
 /// cannot cause us to replace an earlier player's data.
-fn recover(path: &Path, reason: String) -> LoadNote {
+fn recover(path: &Path, reason: String, repair: Option<(&str, &str)>) -> LoadNote {
     use std::fs;
     let names = std::iter::once(path.with_extension("bad")).chain((1..1000).map(|n| path.with_extension(format!("bad{n}"))));
     for bad in names {
         match fs::File::create_new(&bad) {
-            Ok(_) => {}
+            Ok(mut backup) => {
+                if let Some((original, clean)) = repair {
+                    // A slot may never be selected for saving. Keep the original
+                    // in place until both the backup and replacement are synced.
+                    let result = backup.write_all(original.as_bytes()).and_then(|()| backup.sync_all());
+                    drop(backup);
+                    if let Err(e) = result.and_then(|()| write_atomic(path, clean.as_bytes())) {
+                        let _ = fs::remove_file(&bad);
+                        return LoadNote::Kept(format!("{reason}; repair failed: {e}"));
+                    }
+                    return LoadNote::Recovered(bad, reason);
+                }
+            }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(e) => return LoadNote::Kept(format!("{reason}; reserve {} failed: {e}", bad.display())),
         }
@@ -1022,7 +1034,23 @@ pub fn load(path: &Path) -> (Profile, LoadNote) {
             Ok(text) => match Profile::parse(text) {
                 Ok(p) => return (p, LoadNote::Loaded),
                 Err(ProfileError::UnsupportedVersion(v)) => LoadNote::Kept(format!("unsupported profile version {v}")),
-                Err(e) => recover(path, format!("{e:?}")),
+                Err(e @ ProfileError::Syntax { .. }) => {
+                    // Only the error path pays for validating rows independently.
+                    // Parse survivors together in file order for merges and migrations.
+                    let mut clean = String::with_capacity(text.len());
+                    let mut header = true;
+                    for line in text.split_inclusive('\n') {
+                        if header || Profile::parse(&format!("pulsefire-profile {PROFILE_VERSION}\n{line}")).is_ok() {
+                            header &= line.trim().is_empty();
+                            clean.push_str(line);
+                        }
+                    }
+                    match Profile::parse(&clean) {
+                        Ok(p) => return (p, recover(path, format!("{e:?}"), Some((text, &clean)))),
+                        Err(_) => LoadNote::Kept(format!("{e:?}")),
+                    }
+                }
+                Err(e) => recover(path, format!("{e:?}"), None),
             },
             Err(e) => {
                 // A future format may have a binary body. Only recover if
@@ -1030,7 +1058,7 @@ pub fn load(path: &Path) -> (Profile, LoadNote) {
                 let prefix = std::str::from_utf8(&bytes[..e.valid_up_to()]).unwrap();
                 let header = prefix.split_inclusive('\n').find(|line| !line.trim().is_empty());
                 if header.is_some_and(|h| h.ends_with('\n') && Profile::parse(h).is_ok()) {
-                    recover(path, e.to_string())
+                    recover(path, e.to_string(), None)
                 } else {
                     LoadNote::Kept(e.to_string())
                 }
@@ -1452,6 +1480,67 @@ mod tests {
 mod recovery {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn damaged_rows_leave_other_progress_intact_across_restarts() {
+        let dir = std::env::temp_dir().join(format!("pulsefire-rows-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("profile.txt");
+        let header = "\r\npulsefire-profile 1 future\r\n";
+        let good = [
+            "career 93 17", "practice x easy 4 9700 1", "best x easy ab 10 9000 A 1 0 2 3",
+            "offsets wired 15 -3 ext", "medal x easy 4", "daily 43 x 0 1 2", "future key data",
+            "best x master ab 1 2 S 0 0 1 3", "tour x easy 1 10 0", "tutorial 1",
+        ];
+        let broken = [
+            "career 42 x", "practice x easy 4 9900 0 x", "best x easy ab 20 9500 S 1 0 3 x",
+            "offsets wired 9 x", "medal x easy -2", "daily 44 y 0 0 3 x", "tour x easy 2",
+        ];
+        let expected = Profile::parse(&format!("{header}{}", good.join("\n"))).unwrap();
+        let mut seed = 17u32;
+        for _ in 0..24 {
+            let mut rows = good.to_vec();
+            for row in broken {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                rows.insert(seed as usize % (rows.len() + 1), row);
+            }
+            let text = format!("{header}{}", rows.join("\r\n"));
+            assert!(matches!(Profile::parse(&text), Err(ProfileError::Syntax { .. })));
+            fs::write(&path, &text).unwrap();
+            let (p, note) = load(&path);
+            let LoadNote::Recovered(backup, _) = note else { panic!("{note:?}") };
+            assert_eq!(fs::read_to_string(backup).unwrap(), text);
+            assert_eq!(p, expected);
+            // Even an inactive slot may never receive a menu save.
+            let (again, note) = load(&path);
+            assert!(matches!(note, LoadNote::Loaded));
+            assert_eq!(again, expected);
+            save(&path, &again).unwrap();
+            assert_eq!(load(&path).0, expected);
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn failed_repair_keeps_the_source_read_only_until_retry() {
+        let dir = std::env::temp_dir().join(format!("pulsefire-retry-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("profile.txt");
+        let text = "pulsefire-profile 1\ncareer 12 9\nbest x";
+        fs::write(&path, text).unwrap();
+        fs::write(path.with_extension("bad"), "older").unwrap();
+        fs::create_dir(path.with_extension("tmp")).unwrap();
+        let (p, note) = load(&path);
+        assert!(!note.saves_allowed());
+        assert_eq!(p.career.hits, 12);
+        assert_eq!(fs::read_to_string(&path).unwrap(), text);
+        assert!(!path.with_extension("bad1").exists());
+        fs::remove_dir(path.with_extension("tmp")).unwrap();
+        assert!(load(&path).1.saves_allowed());
+        assert_eq!(fs::read_to_string(path.with_extension("bad")).unwrap(), "older");
+        assert_eq!(fs::read_to_string(path.with_extension("bad1")).unwrap(), text);
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn full_backup_set_keeps_the_original_until_a_slot_opens() {
