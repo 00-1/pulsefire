@@ -1663,10 +1663,12 @@ impl FrontEnd {
         if s.tutorial {
             // Its own No-Fail lessons: no stars, difficulties or NO-FAIL.
         } else if unlocked {
-            l.label(format!("* {} / 12", p.song_stars(s.id)), -0.16, STARS_ROW_Y, ui::BODY_PX, Align::Centre, ui::GOLD);
+            let simple = self.simple_select();
+            let stars_x = if simple { 0.0 } else { -0.16 };
+            l.label(format!("* {} / 12", p.song_stars(s.id)), stars_x, STARS_ROW_Y, ui::BODY_PX, Align::Centre, ui::GOLD);
             // The chosen difficulty's modifier medals beside them.
             let medals = p.medals(s.id, self.difficulty);
-            for (i, m) in Modifier::MEDALS.into_iter().enumerate() {
+            for (i, m) in Modifier::MEDALS.into_iter().enumerate().filter(|_| !simple) {
                 let c = if medals & m.medal_bit() != 0 { ui::GOLD } else { MEDAL_OFF };
                 // A little smaller than body text: clear of the levels below.
                 let px = 0.007;
