@@ -3,6 +3,11 @@
 
 use super::{Faces, Mat, AROUND, BRIDGE, FLOOR, MID, PIECE_M, RIDE_M_PER_BEAT};
 
+// The two landings reach into the high bank at the ends of the span.
+const LANDING_X: f32 = -30.125;
+const HALF_SPAN: f32 = 9.5;
+const LANDING_LENGTH: f32 = 3.0;
+
 // Lanterns move at the land's speed but repeat after 84 m, the land
 // after 96 m. Subtracting the ride gives the same patch of ground for
 // the whole ascent in view. Only at the hidden wrap can it change.
@@ -10,10 +15,11 @@ pub(in crate::terrain) fn lantern_x(side: f32, seed: f32, z: f32, beat: f64) -> 
     let ground = (f64::from(z) - beat * RIDE_M_PER_BEAT).rem_euclid(f64::from(AROUND));
     let piece = (ground / f64::from(PIECE_M)) as usize;
     let local = ground as f32 - piece as f32 * PIECE_M as f32;
-    // Rise beyond the outermost eave, with room for the swaying cap.
+    // Rise beyond the outermost eave or landing, with room for the swaying cap.
     let edge = match piece {
         2 if side > 0.0 && (4.5..=15.5).contains(&local) => 29.75,
         0 if side < 0.0 => 27.75,
+        BRIDGE if side < 0.0 && (local - MID).abs() >= HALF_SPAN - LANDING_LENGTH - 0.5 => -LANDING_X + 0.75,
         BRIDGE if side < 0.0 => 24.5,
         _ => return side * (19.0 + 10.0 * seed),
     };
@@ -30,7 +36,7 @@ impl Faces {
         }
     }
 
-    // A rectangular course resting on a wider one. Its bottom is hidden
+    // A rectangular course resting wholly on the one below. Its bottom is hidden
     // and its top above the platform's sightline, even on the low bridge.
     fn course(&mut self, [x, z]: [f32; 2], [w, d]: [f32; 2], y: [f32; 2], mat: Mat) {
         let xs = [x - w / 2.0, x + w / 2.0];
@@ -82,8 +88,8 @@ impl Faces {
     }
 
     fn paper_lantern(&mut self, [x, y, z]: [f32; 3]) {
-        self.block([x, y - 0.875, z], [1.0, 1.75, 1.25], Mat::Leaf);
-        self.block([x, y - 2.0, z], [0.75, 0.5, 1.0], Mat::Dark);
+        self.course([x, z], [1.0, 1.25], [y - 1.75, y], Mat::Leaf);
+        self.block([x, y - 2.0, z], [1.0, 0.5, 1.25], Mat::Dark);
     }
 
     fn gatehouse(&mut self) {
@@ -127,10 +133,28 @@ impl Faces {
         for z in [20.5, 16.5, 7.5, 3.5] {
             self.block([x, (FLOOR + 8.25) / 2.0, z], [1.875, 8.25 - FLOOR, 1.0], Mat::Dark);
         }
-        self.block([x, 2.875, MID], [2.75, 0.75, 19.0], Mat::Pale);
+        self.paddy_deck(x);
         self.block([x, 8.75, MID], [4.5, 1.0, 21.0], Mat::Dark);
         self.course([x, MID], [3.0, 10.0], [9.25, 10.5], Mat::Turf);
         self.course([x, MID], [1.75, 6.0], [10.5, 11.75], Mat::Leaf);
+    }
+
+    // Turn both ends back into the bank. Share the end faces with
+    // the main span. The deck is too high to see its upper surface.
+    fn paddy_deck(&mut self, x: f32) {
+        let deck = [x - 1.375, x + 1.375];
+        let y = [2.5, 3.25];
+        let z = [MID - HALF_SPAN, MID + HALF_SPAN];
+        self.along(deck[1], y, z, 1.0, Mat::Pale);
+        self.level(deck, y[0], z, -1.0, Mat::Pale);
+        for sign in [1.0, -1.0] {
+            let end = MID + sign * HALF_SPAN;
+            let turn = end - sign * LANDING_LENGTH;
+            let landing = [LANDING_X, deck[0]];
+            self.across([LANDING_X, deck[1]], y, end, sign, Mat::Pale);
+            self.across(landing, y, turn, -sign, Mat::Pale);
+            self.level(landing, y[0], [end.min(turn), end.max(turn)], -1.0, Mat::Pale);
+        }
     }
 }
 
@@ -160,13 +184,7 @@ mod tests {
             let (_, side) = side_of(theme, piece).unwrap();
             let mut f = Faces::default();
             f.paddies(piece);
-            let (mut edge, mut far, mut near) = (0.0f32, PIECE_M as f32, 0.0f32);
-            for v in f.front.iter().chain(&f.back) {
-                edge = edge.max(v.pos[0] * side + radius);
-                far = far.min(v.pos[2] - depth);
-                near = near.max(v.pos[2] + depth);
-            }
-            (piece, side, edge, far, near)
+            (piece, side, f)
         });
         // Eight 28-beat lantern paths meet seven 32-beat circuits.
         let mut previous = [(0.0, 0.0); 18];
@@ -182,15 +200,46 @@ mod tests {
                 previous[count] = (x, z);
                 count += 1;
                 for l in laid(theme as u8, t) {
-                    for (piece, side, edge, far, near) in banks {
-                        if l.piece as usize % PIECES == piece && x * side > 0.0 && (far..=near).contains(&(z - l.z)) {
-                            assert!(x * side > edge, "lantern at {x}/{z} in bank {piece} at beat {t}");
+                    for &(piece, side, ref f) in &banks {
+                        if l.piece as usize % PIECES != piece || x * side <= 0.0 {
+                            continue;
+                        }
+                        // At the ends of the span the landing reaches farther
+                        // out than the roof. Check each face at its own z.
+                        for q in f.front.chunks_exact(6).chain(f.back.chunks_exact(6)) {
+                            let [a, b] = [q[0].pos, q[2].pos];
+                            let along = a[2].min(b[2]) - depth..=a[2].max(b[2]) + depth;
+                            if along.contains(&(z - l.z)) {
+                                let edge = a[0].abs().max(b[0].abs()) + radius;
+                                assert!(x * side > edge, "lantern at {x}/{z} in bank {piece} at beat {t}");
+                            }
                         }
                     }
                 }
             });
             assert_eq!(count, 18);
         }
+    }
+
+    #[test]
+    fn the_deck_reaches_the_hillside_at_both_ends() {
+        let mut f = Faces::default();
+        f.covered_bridge();
+        let g = grid(drift(), BRIDGE);
+        let mut ends = [false; 2];
+        for q in f.front.chunks_exact(6) {
+            let [a, b] = [q[0].pos, q[2].pos];
+            if q[0].nrm[1] >= 0.0 || a[0] != LANDING_X {
+                continue;
+            }
+            let i = (a[0] + HALF as f32) as usize;
+            for j in a[2] as usize..=b[2] as usize {
+                let (h, mat) = g[j + 1][i];
+                assert!(FLOOR + h as f32 >= 3.25 && mat != Mat::Flow);
+            }
+            ends[usize::from(a[2] > MID)] = true;
+        }
+        assert_eq!(ends, [true; 2]);
     }
 
     #[test]
