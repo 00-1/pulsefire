@@ -906,8 +906,8 @@ impl Play {
             return;
         }
         let Some((o, hit)) = self.dodge.close().filter(|_| self.fail_t.is_none()) else { return };
-        let (sfx, gain, amplitude, ms) = if hit { (Sfx::MineHit, 0.45, 0.8, 60) } else { (Sfx::HoldTick, 0.5, 0.25, 10) };
-        cues.push(Cue::Sfx(SfxCmd { sfx, pan: obstacles::pan(&o), gain, variant: 0 }));
+        let (sfx, gain, amplitude, ms) = if hit { (Sfx::MineHit, 0.45, 0.8, 60) } else { (Sfx::Whoosh, 0.6, 0.25, 10) };
+        cues.push(Cue::Sfx(SfxCmd { sfx, pan: obstacles::pan(&o), gain, variant: o.frame as u32 }));
         for hand in 0..2 {
             cues.push(Cue::Haptic { hand, amplitude, ms });
         }

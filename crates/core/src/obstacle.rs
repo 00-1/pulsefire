@@ -9,7 +9,7 @@
 
 use crate::chart::{Chart, Difficulty};
 use crate::geom::{spherical, v3, Vec3};
-use crate::judge::{Arena, Hold, Target};
+use crate::judge::{Arena, Hold, Role, Target};
 use crate::tempo::PPQ;
 
 /// OBSTACLES setting.
@@ -141,8 +141,13 @@ pub(crate) fn plan(chart: &Chart, targets: &[Target], holds: &[Hold], rate: u32,
             targets.iter().filter(|t| t.frame >= early && t.frame <= frame).all(|t| open(t.frame, t.az, t.el))
                 && holds.iter().filter(|h| h.end >= early && h.start <= frame).all(|h| h.path.iter().all(|&(az, el)| open(h.start.max(early), az, el)))
         };
+        // Twins take both hands and the end of a hold its timing: neither
+        // shares its beat with a dodge.
+        let half = ((60.0 / chart.tempo.bpm_at(tick)) as f32 * rate as f32 / 2.0) as i64;
+        let on_beat = |f: i64| (f - frame).abs() < half;
+        let busy = targets.iter().any(|t| matches!(t.role, Role::TwinHalf { .. }) && on_beat(t.frame)) || holds.iter().any(|h| on_beat(h.end));
         // Off the downbeat only after a bar of waiting.
-        let found = (tick % (4 * beat) == 0 || waited >= 4).then(|| {
+        let found = (!busy && (tick % (4 * beat) == 0 || waited >= 4)).then(|| {
             kinds(chart.seed as u32, out.len() as u32, out.last().map(|o| o.kind), seated)
                 .into_iter()
                 .map(|kind| Obstacle {

@@ -138,6 +138,13 @@ fn every_chart_has_obstacles_to_dodge_or_duck() {
                 assert!(l.len() >= 3 && low.obstacles().list().len() >= 2, "{} {d:?} seated {seated}: {}", spec.id, l.len());
                 assert!(!seated || of(Kind::Beam) == 0);
                 assert!(l.iter().all(|o| o.frame < full.last_frame()));
+                // Seen for longer than any target, at any NOTE SPEED; never on a twin or a hold's end.
+                let twin = |f: i64| full.targets().iter().any(|t| matches!(t.role, pulsefire_core::judge::Role::TwinHalf { .. }) && (t.frame - f).abs() < 4_800);
+                for o in l {
+                    let seen = pulsefire_core::obstacle::VIEW_M / o.speed;
+                    assert!(seen >= d.approach_secs() / 0.8, "{} {d:?}: in view for {seen} s", spec.id);
+                    assert!(!twin(o.frame) && full.holds().iter().all(|h| (h.end - o.frame).abs() >= 4_800), "{} {d:?}", spec.id);
+                }
                 assert_eq!(full.perfect_outcomes().iter().filter(|o| o.part == Part::Obstacle).count(), l.len());
             }
         }

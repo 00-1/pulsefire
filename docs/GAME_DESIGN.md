@@ -60,9 +60,9 @@ Walls and beams ride in with the land and reach the player on a beat (`core/src/
 | **Beam** | The same overhead, on two posts, arrow down | Duck 0.18 m |
 
 * **Judged by the head** on the song clock. Being clear at any moment from 80 ms before the beat to 20 ms after is enough. An untracked head never hits one.
-* **A hit** breaks the combo and costs the life of a mine; a Full Combo needs none. The colours drain for 0.3 s and a few blocks break off ahead: no flash, and the player is never moved. **A pass** gives 100 × multiplier and no combo.
+* **A hit** breaks the combo and costs the life of a mine; a Full Combo needs none. The colours drain for 0.3 s and a few blocks break off ahead: no flash, and the player is never moved. **A pass** gives a short whoosh, a light tick in both hands and 100 × multiplier, but no combo.
 * **The edge drawn is kinder than the one judged**: a head that looks clear is clear. Blocks shrink away between 1.1 and 0.4 m from the face.
-* **Targets stay in sight**: a player who has moved has a clear line to every target and hold due in the last 0.55 s before it passes, from 0.12 s before each is due. A place with no such kind is left empty. Nothing comes in the first two bars or the last one.
+* **Targets stay in sight**: a player who has moved has a clear line to every target and hold due in the last 0.55 s before it passes, from 0.12 s before each is due. None shares its beat with a twin or the end of a hold. A place with no such kind is left empty. Nothing comes in the first two bars or the last one.
 * **How many**: at least 32, 24, 16 or 12 beats apart from Easy to Expert. SETTINGS > COMFORT > OBSTACLES: OFF, LOW (half as many), FULL (default).
 * **Seated**: no beams, walls only, and a lean of 0.12 m. The tutorial and calibration have none.
 
