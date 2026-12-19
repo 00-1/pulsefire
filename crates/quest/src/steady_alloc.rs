@@ -94,11 +94,13 @@ fn steady_play_never_allocates_on_the_frame_thread() {
 #[test]
 fn a_busy_expert_song_never_allocates_on_the_frame_thread() {
     use pulsefire_core::chart::Difficulty;
-    use pulsefire_game::{Act, Key, Modifier};
+    use pulsefire_core::modifier::Modifier;
+    use pulsefire_game::profile::Record;
+    use pulsefire_game::{Act, Key};
 
     // Stars enough to open every song.
     let mut p = pulsefire_game::Profile { tutorial_done: true, calibrated: true, ..Default::default() };
-    let star = pulsefire_game::Record {
+    let star = Record {
         difficulty: Difficulty::Normal,
         chart_hash: 0,
         score: 0,

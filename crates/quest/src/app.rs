@@ -229,6 +229,9 @@ pub trait Host {
     /// bound the sum to this peak for the frame.
     fn haptic_limit(&mut self, _peak: f32) {}
     fn cue(&mut self, cue: Cue);
+    /// All of the frame's cues are in, and its picture is not built yet: a
+    /// shot is felt without waiting for it.
+    fn cues_done(&mut self) {}
     /// Local days since 1970, for DAILY (0 = unknown).
     fn day(&self) -> u32 {
         0
@@ -1657,6 +1660,7 @@ impl App {
                 other => host.cue(other),
             }
         }
+        host.cues_done();
 
         // Scene.
         scene.clear();
@@ -1802,6 +1806,8 @@ impl App {
         if self.input_capture().is_some() {
             self.panel_since_ns = None;
         }
+        // Every screen fits its lists, or parts of it go missing.
+        debug_assert_eq!(scene.over, 0, "{:?}: {:?}", self.screen(), scene.lists.each_ref().map(Vec::len));
     }
 
     /// Performance HUD: five short rows of numbers plus the latest judgement
