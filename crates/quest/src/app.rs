@@ -2715,6 +2715,7 @@ mod tests {
 
     mod clicks;
     mod controller;
+    mod panels;
     mod regrip;
     mod lessons;
     mod bosses;
