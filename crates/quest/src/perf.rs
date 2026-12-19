@@ -203,6 +203,8 @@ pub struct Snapshot {
     /// Trigger edge times moved into their sync interval since start
     /// (`trigger::sane_time`: unset or stale `lastChangeTime`).
     pub clamped: u32,
+    /// Instances left out of the picture since start (`Renderer::dropped`).
+    pub cut: u32,
     /// Snapshot sequence number (bumps every `tick`).
     pub seq: u32,
 }
@@ -231,6 +233,8 @@ pub struct Perf {
     pub fov_level: u8,
     /// See [`Snapshot::clamped`].
     pub clamped: u32,
+    /// See [`Snapshot::cut`].
+    pub cut: u32,
     pub snap: Snapshot,
 }
 
@@ -258,6 +262,7 @@ impl Default for Perf {
             notif: [0; 2],
             fov_level: 0,
             clamped: 0,
+            cut: 0,
             snap: Snapshot::default(),
         }
     }
@@ -365,6 +370,7 @@ impl Perf {
             notif: self.notif,
             fov_level: self.fov_level,
             clamped: self.clamped,
+            cut: self.cut,
             seq: self.snap.seq.wrapping_add(1),
         };
         &self.snap
@@ -415,6 +421,9 @@ impl Snapshot {
         s.push_str(&format!(" | fov {}", self.fov_level));
         if self.clamped > 0 {
             s.push_str(&format!(" | edge clamp {}", self.clamped));
+        }
+        if self.cut > 0 {
+            s.push_str(&format!(" | scene cut {}", self.cut));
         }
         if self.notif != [0, 0] {
             s.push_str(&format!(" | notif cpu {} gpu {}", self.notif[0], self.notif[1]));

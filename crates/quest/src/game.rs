@@ -1449,7 +1449,7 @@ impl Play {
         if burst > 0.0 && !self.view.reduce_motion {
             // Hold ticks and the first hand of a twin returned above.
             // Only a graded shot can retrigger the lights.
-            if matches!(o.judgement, Judgement::Perfect | Judgement::Great) {
+            if matches!(o.judgement, Judgement::Perfect | Judgement::Great) && t - self.hit_glow >= hit_glow::GAP {
                 self.hit_glow = t;
             }
             let count = (PARTICLES_PER_HIT as f32 * burst * (1.0 + 0.75 * heat) * if pip { 0.5 } else { 1.0 }).round() as u32;
@@ -1600,7 +1600,7 @@ impl Play {
         let track = pulses.filter(|_| !calm).map(|p| &p.show);
         // Leave the musical pulse alone for mines, obstacles and the HUD.
         let hit = if track.is_some() && self.fail_t.is_none() { hit_glow::level(t - self.hit_glow) } else { 0.0 };
-        arena(scene, &self.view, if calm { 0.0 } else { beat }, pulse, hit, fade, track, self.heat.at(t));
+        arena(scene, &self.view, if calm { 0.0 } else { beat }, None, pulse, hit, fade, track, self.heat.at(t));
 
         // Freeze decorative rotation and wobble only. Approach and tracking use the song frame.
         let spin_time = if calm { 0.0 } else { t };
@@ -2059,7 +2059,8 @@ impl Play {
 /// the pulse from whatever music is playing (None = slow idle breathing).
 /// `reduce_motion` freezes the pulse and grid scroll.
 /// With the music's [`PulseTrack`] the arena flashes on its accents and
-/// kicks as in play. `sights` draws the blasters' free laser sights: only
+/// kicks as in play. The land passes slowly and by the clock, not the music:
+/// people read here, and a new preview must not jolt it. `sights` draws the blasters' free laser sights: only
 /// where no menu panel is up and the player must aim (tutorial step 1's
 /// SHOOT target); menus leave it off.
 pub fn ambient_scene(scene: &mut Scene, t: f64, beat: Option<(f64, Option<&PulseTrack>)>, hands: &[HandPose; 2], view: &View, sights: bool) {
@@ -2075,7 +2076,8 @@ pub fn ambient_scene(scene: &mut Scene, t: f64, beat: Option<(f64, Option<&Pulse
         Some((_, Some(track))) if !reduce_motion => Some(&track.show),
         _ => None,
     };
-    arena(scene, view, b, pulse, 0.0, 0.0, track, MENU_HEAT);
+    let ride = if reduce_motion { 0.0 } else { t * MENU_RIDE };
+    arena(scene, view, b, Some(ride), pulse, 0.0, 0.0, track, MENU_HEAT);
     // Menus: no free sights. The menu's pointer laser (one hand at a time) is
     // the only ray, so the idle hand shows no second laser and the pointing
     // hand no 6 m sight through the panel.
@@ -2241,6 +2243,9 @@ impl PulseTrack {
     }
 }
 
+/// Beats of the ride per second in menus: 1.26 m/s, at most 0.3 of the speed
+/// in any song.
+const MENU_RIDE: f64 = 0.42;
 /// Light beams in menus, where no multiplier lights them: the first two pairs.
 const MENU_HEAT: f32 = 1.0 / 3.0;
 
@@ -2265,9 +2270,15 @@ impl Heat {
 }
 
 /// `heat` 0..=1 lights the show's beams (the multiplier in play). Without a
-/// `track` the light is steady and the land the plain one.
-fn arena(scene: &mut Scene, view: &View, beat: f64, music: ArenaPulse, hit: f32, fade: f32, track: Option<&ShowTrack>, heat: f32) {
+/// `track` the light is steady and the land the plain one. `beat` times the
+/// lights and the ride. Menus give their own `ride`; a song never does, as
+/// its obstacles come at the speed of the land.
+#[allow(clippy::too_many_arguments)]
+fn arena(scene: &mut Scene, view: &View, beat: f64, ride: Option<f64>, music: ArenaPulse, hit: f32, fade: f32, track: Option<&ShowTrack>, heat: f32) {
     let show = &track.map_or_else(Show::default, |t| t.at(beat));
+    // Menus show the plain land: its pieces lie at no beat of the preview.
+    let drops = track.filter(|_| ride.is_none());
+    let ride = ride.unwrap_or(beat);
     // Each light takes the brighter cue. Never add a hit to a downbeat.
     let kick = music.kick.max(0.5 * hit);
     let pulse = music.backdrop.max(hit);
@@ -2287,7 +2298,7 @@ fn arena(scene: &mut Scene, view: &View, beat: f64, music: ArenaPulse, hit: f32,
     // The song's biome, passing below; its lights flash with the kick.
     let light = show.level * (0.5 + 0.5 * view.sky);
     let lines = if view.grid { 1.0 } else { 0.0 };
-    for l in terrain::laid(view.theme, beat) {
+    for l in terrain::laid(view.theme, ride) {
         let inst = Instance {
             pos: [0.0, 0.0, l.z, kick],
             scale: [c[0], c[1], c[2], light],
@@ -2295,10 +2306,10 @@ fn arena(scene: &mut Scene, view: &View, beat: f64, music: ArenaPulse, hit: f32,
             // A glint passes every voxel of water in eight beats.
             color: [(beat / 8.0).rem_euclid(1.0) as f32, view.sky * show.level, lines, 0.0],
         };
-        let piece = if track.is_some_and(|t| t.in_drop(l.beat)) { l.for_drop() } else { l.piece };
+        let piece = if drops.is_some_and(|t| t.in_drop(l.beat)) { l.for_drop() } else { l.piece };
         scene.ground.push(Ground { piece, behind: l.behind, inst });
     }
-    terrain::movers(view.theme, beat, |m| {
+    terrain::movers(view.theme, ride, |m| {
         let inst = Instance {
             pos: [m.pos[0], m.pos[1], m.pos[2], kick],
             scale: [c[0], c[1], c[2], light],
@@ -2307,9 +2318,9 @@ fn arena(scene: &mut Scene, view: &View, beat: f64, music: ArenaPulse, hit: f32,
         };
         scene.ground.push(Ground { piece: m.piece, behind: true, inst });
     });
-    scenery::sky(scene, c, sun, pulse, view.sky * show.level, scenery::weather(view.theme, beat));
+    scenery::sky(scene, c, sun, pulse, view.sky * show.level, scenery::weather(view.theme, ride));
     show::draw(scene, show, beat, heat, music.backdrop, sun, view.sky);
-    debris::air(scene, view.theme, beat, &debris::Air { base: c, accent: sun, pulse: music.backdrop, level: show.level * (0.5 + 0.5 * view.sky), amount: view.sky });
+    debris::air(scene, view.theme, ride, &debris::Air { base: c, accent: sun, pulse: music.backdrop, level: show.level * (0.5 + 0.5 * view.sky), amount: view.sky });
     debris::fountains(scene, show, sun, view.sky);
 }
 
@@ -4661,6 +4672,32 @@ mod tests {
             assert!(track.at(k + 0.25).kick < 0.2 || track.kicks().iter().any(|&x| x > k && x <= k + 0.25));
             let first = track.accents()[0].min(track.kicks()[0]);
             assert_eq!(track.at(first - 0.01), ArenaPulse::default());
+        }
+    }
+
+    #[test]
+    fn menus_ride_slowly_by_the_clock_whatever_plays() {
+        let view = play().view;
+        let none = [HandPose::default(); 2];
+        let z = |t: f64, beat: Option<f64>| {
+            let mut sc = Scene::default();
+            ambient_scene(&mut sc, t, beat.map(|b| (b, None)), &none, &view, false);
+            sc.ground[0].inst.pos[2]
+        };
+        // The land moves alike in silence, with music and across its wrap.
+        // (A piece may leave and the next be first.)
+        let step = |a: f32, b: f32| (b - a).rem_euclid(terrain::PIECE_M as f32);
+        let moved = step(z(10.0, None), z(10.5, None));
+        assert!(moved > 0.0);
+        for (from, to) in [(100.0, 101.5), (127.9, 0.4)] {
+            assert_eq!(step(z(10.0, Some(from)), z(10.5, Some(to))), moved);
+        }
+        let menu = f64::from(moved) / 0.5;
+        for spec in pulsefire_audio::song::CATALOGUE {
+            let song = Song::generate(spec);
+            let slowest = (0..=song.end_tick()).step_by(960).map(|t| song.tempo.bpm_at(t)).fold(f64::MAX, f64::min);
+            let play = slowest / 60.0 * terrain::RIDE_M_PER_BEAT;
+            assert!(menu <= 0.3 * play + 1e-3, "{}: {menu} m/s against {play}", spec.id);
         }
     }
 

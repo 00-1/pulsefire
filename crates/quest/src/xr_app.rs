@@ -1278,6 +1278,7 @@ unsafe fn run_vulkan(
             // One line per second (GAME_DESIGN §10); also feeds the HUD panel.
             perf_at = Instant::now();
             let facts: Option<AudioFacts> = audio.as_ref().map(|a| a.facts());
+            game.perf.cut = renderer.dropped;
             log::info!("{}", game.perf.tick(facts).log_line());
             // Read every second, so the two can be compared while a song plays.
             let want = crate::audio_route::speaker_stage(&debug_property(c"debug.pulsefire.speaker"), audio.as_ref().and_then(|a| a.route));

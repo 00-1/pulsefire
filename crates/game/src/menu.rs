@@ -1318,9 +1318,7 @@ impl FrontEnd {
                 self.song = if act == Act::NextSong { (self.song + 1) % n } else { (self.song + n - 1) % n };
                 // Sections differ per song: back to the whole song.
                 self.section = 0;
-                if !self.songs[self.song].tutorial {
-                    self.browse_expert(|fe| progress::difficulty_unlocked(&fe.profile, &fe.songs[fe.song], Difficulty::Expert));
-                }
+                self.open_difficulty();
                 self.dirty = true;
                 cmds.push(Command::Preview(self.preview()));
             }
