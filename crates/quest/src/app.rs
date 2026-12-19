@@ -4738,13 +4738,16 @@ mod tests {
     #[test]
     fn best_run_saves_its_replay_and_watch_replay_reproduces_the_score() {
         let mut rig = Rig::new();
-        // The head stays put, so its gaze can be checked exactly.
+        // Keep the head position fixed so the recorded gaze can be checked.
         rig.app.fe.profile.settings.set(Key::Obstacles, 0);
         rig.press(pulsefire_game::Act::Play);
-        // Start can record the first pose before the audio clock anchors.
+        // START precedes the first audio anchor. Give that buffered pose a
+        // distinct rotation to catch replacing it with the next live pose.
+        let start_look = math::quat_axis_angle([0.0, 1.0, 0.0], 0.18);
+        rig.head_rot = start_look;
+        rig.press(pulsefire_game::Act::Start);
         let look = math::quat_axis_angle([0.0, 1.0, 0.0], -0.35);
         rig.head_rot = look;
-        rig.press(pulsefire_game::Act::Start);
         assert_eq!(rig.app.screen(), Screen::Playing);
         let (song, diff) = { let r = rig.app.run.as_ref().unwrap(); (r.song, r.diff) };
         // An imperfect player: every fifth frame with a due note is missed.
@@ -4784,7 +4787,7 @@ mod tests {
         assert!(xs.iter().all(|x| (0.099..=0.301).contains(x)) && xs.iter().any(|x| *x < 0.15) && xs.iter().any(|x| *x > 0.25));
         // The head is recorded with every sample. The first is from the START
         // press, held until the clock came, before the player looked right.
-        assert!(saved.poses[0].head.is_some_and(|h| h.rot[1].abs() < 1e-3));
+        assert!(saved.poses[0].head.is_some_and(|h| (h.pos.y - 1.6).abs() < 1e-3 && (h.rot[1] - start_look[1]).abs() < 1e-3));
         assert!(saved.poses[1..].iter().all(|p| p.head.is_some_and(|h| (h.pos.y - 1.6).abs() < 1e-3 && (h.rot[1] - look[1]).abs() < 1e-3)));
         rig.head_rot = math::QUAT_ID; // the viewer looks straight ahead
         let gaze_at = [7.5 * 0.35f32.sin(), 1.6, -7.5 * 0.35f32.cos()];
