@@ -546,7 +546,7 @@ impl Mixer {
             self.serial += 1;
             let var = (c.variant.wrapping_mul(2_654_435_761) >> 8) as f32 / (1u32 << 24) as f32;
             let freq = match c.sfx {
-                Sfx::Milestone => midi_to_hz(60.0 + (c.variant & 15) as f32),
+                Sfx::Milestone | Sfx::Recover => midi_to_hz(60.0 + (c.variant & 15) as f32),
                 Sfx::Shot => Sfx::shot_pitch(c.variant),
                 Sfx::HitPerfect | Sfx::HitGreat | Sfx::HoldTick => Sfx::tuned_hz(c.variant),
                 _ => 0.0,
@@ -557,8 +557,8 @@ impl Mixer {
                 _ => var,
             };
             self.sfx[slot].start(Patch::Sfx(c.sfx), freq, c.gain * self.sfx_gain, 0.0, c.pan, var, self.serial);
-            // The mine crunch and combo accent keep their own §8 lengths.
-            if !matches!(c.sfx, Sfx::MineHit | Sfx::Milestone) {
+            // The mine crunch, accents and the fail keep their own §8 lengths.
+            if !matches!(c.sfx, Sfx::MineHit | Sfx::Milestone | Sfx::Recover | Sfx::Fail) {
                 self.sfx[slot].cap_len(self.sfx_tail);
             }
             // GAME_DESIGN §8: combo accents duck under a hit on the same tick,

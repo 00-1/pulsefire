@@ -421,6 +421,9 @@ fn fx_secs(k: FxKind) -> f64 {
     }
 }
 
+/// A combo of at least this is felt when it is lost (the first milestone).
+const COMBO_LOSS: u32 = 25;
+
 /// Combo counts that earn an accent (GAME_DESIGN §8: 25, 50, 100, every 100).
 pub fn combo_milestone(before: u32, after: u32) -> bool {
     after > before && ([25, 50].iter().any(|&m| before < m && after >= m) || after / 100 > before / 100)
@@ -980,6 +983,10 @@ impl Play {
             }
             if self.score.failed && self.fail_t.is_none() {
                 self.fail_t = Some(t);
+                cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Fail, pan: 0.0, gain: 0.7, variant: 0 }));
+                for hand in 0..2 {
+                    cues.push(Cue::Haptic { hand, amplitude: 0.8, ms: 120 });
+                }
             }
             if matches!(o.judgement, Judgement::Perfect | Judgement::Great | Judgement::Good)
                 && matches!(o.part, Part::Note | Part::TwinHalf | Part::Pip(_))
@@ -991,6 +998,13 @@ impl Play {
             }
             if combo >= 10 && self.score.combo == 0 {
                 self.combo_break = t;
+            }
+            if combo >= COMBO_LOSS && self.score.combo == 0 && !self.score.failed {
+                // Worth a jolt; the sound is the miss itself, louder.
+                cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Miss, pan: 0.0, gain: 0.5, variant: 0 }));
+                for hand in 0..2 {
+                    cues.push(Cue::Haptic { hand, amplitude: 0.6, ms: 45 });
+                }
             }
             self.feedback(&o, t, cues);
         }
@@ -1144,6 +1158,16 @@ impl Play {
         match (o.part, o.judgement) {
             // Held tick: a light haptic pulse only (GAME_DESIGN §8).
             (Part::Tick(_), Judgement::Perfect) => {
+                let hold = self.judge.holds().iter().find(|h| Some(h.id) == o.note_id);
+                if hold.is_some_and(|h| matches!(o.part, Part::Tick(k) if usize::from(k) == h.ticks.len())) {
+                    // Held to the end: it rings and breaks like a hit.
+                    cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::HitPerfect, pan, gain: 0.5, variant: tuned }));
+                    if let Some(h) = o.hand {
+                        cues.push(Cue::Haptic { hand: h as usize, amplitude: 0.8, ms: 20 });
+                    }
+                    self.shatter_note(o, 0.5, variant, t);
+                    return;
+                }
                 cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::HoldTick, pan, gain: 0.5, variant: tuned }));
                 if let Some(h) = o.hand {
                     cues.push(Cue::Haptic { hand: h as usize, amplitude: 0.35, ms: 8 });
@@ -1171,10 +1195,19 @@ impl Play {
                     cues.push(Cue::Haptic { hand: h as usize, amplitude: 0.5, ms: 15 });
                     self.last_hit[h as usize] = t;
                 }
+                // It breaks at once, under the full hit that comes with the pair.
+                cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::HitGreat, pan, gain: 0.4, variant: tuned }));
+                self.shatter_note(o, 0.5, variant, t);
                 return;
             }
+            // The beam slips away: a thud, and grey blocks where it was held.
             (Part::Break, _) => {
-                cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Miss, pan, gain: 0.3, variant }));
+                cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Miss, pan, gain: 0.35, variant }));
+                if let Some(h) = o.hand {
+                    cues.push(Cue::Haptic { hand: h as usize, amplitude: 0.4, ms: 35 });
+                }
+                let size = self.judge.radius * 0.85;
+                self.push_fx(Fx { kind: FxKind::Ghost { size }, pos: a(o.pos), t0: t, colour: [0.35, 0.35, 0.4] });
                 return;
             }
             _ => {}
@@ -1235,6 +1268,11 @@ impl Play {
             let amplitude = if pip { amplitude * 0.8 } else { amplitude };
             cues.push(Cue::Haptic { hand: h as usize, amplitude, ms });
             self.last_hit[h as usize] = t;
+            // A completed twin is felt in both hands.
+            let twin = o.part == Part::Note && o.note_id.is_some_and(|id| self.judge.targets().iter().any(|g| g.id == id && matches!(g.role, Role::TwinHalf { .. })));
+            if twin {
+                cues.push(Cue::Haptic { hand: 1 - h as usize, amplitude, ms });
+            }
         }
         if burst > 0.0 {
             let count = (PARTICLES_PER_HIT as f32 * burst * if pip { 0.5 } else { 1.0 }).round() as u32;
@@ -1249,6 +1287,22 @@ impl Play {
             let b = Burst { pos: p, along: self.away(p), radius, body, hot: colour, force: burst, count, seed: variant.wrapping_mul(31) };
             debris::shatter(&mut self.particles, MAX_PARTICLES, &b, t);
         }
+    }
+
+    /// Breaks the target of `o` into its own colour at `force` (0..=1), with
+    /// no grade in it: a twin's first half, the end of a hold.
+    fn shatter_note(&mut self, o: &Outcome, force: f32, variant: u32, t: f64) {
+        let pos = a(o.pos);
+        // Which half of a twin it was is known by the hand that hit it.
+        let kind = self.judge.targets().iter().find(|g| Some(g.id) == o.note_id).map(|g| g.kind);
+        let body = match (kind, o.hand) {
+            (Some(NoteKind::Left | NoteKind::Right), Some(h)) => self.view.hands[h as usize],
+            (Some(k), _) => kind_colour(k, &self.view.hands),
+            (None, _) => ANY_COLOUR,
+        };
+        let count = (PARTICLES_PER_HIT as f32 * force).round() as u32;
+        let b = Burst { pos, along: self.away(pos), radius: self.judge.radius * 0.85, body, hot: body, force, count, seed: variant.wrapping_mul(31) ^ 7 };
+        debris::shatter(&mut self.particles, MAX_PARTICLES, &b, t);
     }
 
     /// Unit direction from the head through `p`: debris flies this way.
@@ -2188,7 +2242,7 @@ fn hud(scene: &mut Scene, s: &ScoreState, base: [f32; 3], scale: f32, pulse: f32
     // Life bar.
     let w = 3.6 * k;
     let life = (s.health / pulsefire_core::score::HEALTH_MAX).clamp(0.0, 1.0);
-    let lc = if life < 0.25 { [1.0, 0.2, 0.2, 1.0] } else { [0.3, 1.0, 0.6, 0.8] };
+    let lc = if s.health < crate::danger::LOW { [1.0, 0.2, 0.2, 1.0] } else { [0.3, 1.0, 0.6, 0.8] };
     scene.push(MeshId::Cube, [base[0], base[1] - 1.45 * k, base[2]], [w + 0.06 * scale, 0.1 * scale, 0.02 * scale], QUAT_ID, [0.1, 0.12, 0.2, 0.2]);
     // A row of blocks; the last one lit shrinks with what is left of it.
     let cell = w / LIFE_BLOCKS as f32;
@@ -3129,6 +3183,69 @@ mod tests {
         }
         assert!(p.finished());
         (p, scene)
+    }
+
+    /// The outcome of hitting `part` of the first note of `chart`, and what it gives off.
+    fn felt(chart: &str, part: Part, judgement: Judgement) -> (usize, Vec<(Sfx, f32)>, [f32; 2]) {
+        let mut p = Play::new(&Chart::parse(chart).unwrap(), RATE, [0.0, 1.6, 0.0]);
+        let tg = p.judge.targets()[0];
+        let o = Outcome { note_id: Some(tg.id), judgement, error: 0, hand: Some(Hand::Right), frame: tg.frame, pos: p.judge.position(&tg, tg.frame), part };
+        let mut cues = Vec::new();
+        p.feedback(&o, 1.0, &mut cues);
+        let mut buzz = [0.0f32; 2];
+        let mut sounds = Vec::new();
+        for c in cues {
+            match c {
+                Cue::Haptic { hand, amplitude, .. } => buzz[hand] = buzz[hand].max(amplitude),
+                Cue::Sfx(s) => sounds.push((s.sfx, s.gain)),
+            }
+        }
+        (p.particles.len(), sounds, buzz)
+    }
+
+    const TWIN_CHART: &str = "pulsefire-chart 1\nsong t\nseed 0x1\ndifficulty normal\nppq 480\ntempo 0 120.0\ntwin 960 1 - b2,f2\ntap 3840 2 any d2\n";
+
+    #[test]
+    fn a_twin_breaks_half_by_half_and_is_felt_in_both_hands() {
+        let (shards, sounds, buzz) = felt(TWIN_CHART, Part::TwinHalf, Judgement::Perfect);
+        assert_eq!((shards, buzz), (12, [0.0, 0.5]));
+        assert_eq!(sounds, [(Sfx::HitGreat, 0.4)]);
+        let (shards, sounds, buzz) = felt(TWIN_CHART, Part::Note, Judgement::Perfect);
+        assert_eq!((shards, buzz), (24, [0.9, 0.9]));
+        assert_eq!(sounds, [(Sfx::HitPerfect, 0.7)]);
+        assert_eq!(felt(HOLD_CHART, Part::Note, Judgement::Perfect).2, [0.0, 0.9], "one hand for the rest");
+    }
+
+    #[test]
+    fn a_hold_pays_off_at_its_end_and_thuds_when_it_breaks() {
+        let (shards, sounds, buzz) = felt(HOLD_CHART, Part::Tick(3), Judgement::Perfect);
+        assert_eq!((shards, buzz), (0, [0.0, 0.35]));
+        assert_eq!(sounds, [(Sfx::HoldTick, 0.5)]);
+        let (shards, sounds, buzz) = felt(HOLD_CHART, Part::Tick(4), Judgement::Perfect);
+        assert_eq!((shards, buzz), (12, [0.0, 0.8]));
+        assert_eq!(sounds, [(Sfx::HitPerfect, 0.5)]);
+        let (_, sounds, buzz) = felt(HOLD_CHART, Part::Break, Judgement::Miss);
+        assert_eq!((sounds, buzz), (vec![(Sfx::Miss, 0.35)], [0.0, 0.4]));
+        // Ticks dropped after it say nothing.
+        assert_eq!(felt(HOLD_CHART, Part::Tick(4), Judgement::Miss), (0, vec![], [0.0; 2]));
+    }
+
+    #[test]
+    fn losing_a_long_combo_is_felt_in_both_hands() {
+        for (combo, want) in [(24, 0), (25, 2)] {
+            let mut p = Play::new(&Chart::parse(HOLD_CHART).unwrap(), RATE, [0.0, 1.6, 0.0]);
+            p.score.combo = combo;
+            let mut cues = Vec::new();
+            // Nobody shoots: the hold's head goes by.
+            for f in (0..80_000).step_by(533) {
+                p.update(f, f as f64 / RATE as f64, &mut cues);
+                if p.score.combo == 0 {
+                    break;
+                }
+            }
+            assert_eq!(p.score.combo, 0);
+            assert_eq!(cues.iter().filter(|c| matches!(c, Cue::Haptic { .. })).count(), want, "combo {combo}");
+        }
     }
 
     /// A release edge delivered after judgement already settled past it

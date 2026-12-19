@@ -672,7 +672,7 @@ unsafe fn run_vulkan(
     }
     {
         let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, hands: &hands, pcm: &mut pcm, early: &mut early, slots: &slots, refresh_ext: avail.fb_display_refresh_rate };
-        game.apply_settings(&mut host);
+        game.apply_volumes(&mut host);
         game.set_audio_route(audio.as_ref().and_then(|a| a.route), &mut host);
         game.set_audio_off(audio.is_none());
     }
@@ -851,7 +851,7 @@ unsafe fn run_vulkan(
                     // again so a run resumes (and previews restart) on it.
                     lc.audio_lost();
                     let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, hands: &hands, pcm: &mut pcm, early: &mut early, slots: &slots, refresh_ext: avail.fb_display_refresh_rate };
-                    game.apply_settings(&mut host);
+                    game.apply_volumes(&mut host);
                     // Headphones plugged or Bluetooth connected: swap to that route's offsets.
                     game.set_audio_route(audio.as_ref().and_then(|a| a.route), &mut host);
                     // Gave up or the open failed: the pause/title screens say NO AUDIO.

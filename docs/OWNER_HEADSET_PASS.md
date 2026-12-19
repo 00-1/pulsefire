@@ -8,13 +8,15 @@ Written 2026-12-18 18:00 against main at 8ed8c33. Each block names the TASKS.md 
 
 ## 0. Setup (5 min)
 
-1. Download the newest green **Android APK** run's `pulsefire-quest-apk` artifact. It holds `pulsefire-debug.apk`, a debug build with `fault-injection`.
+1. Download the newest green **Android APK** push on main. Use its `pulsefire-quest-apk` artifact. It holds `pulsefire-debug.apk`, a debug build with `fault-injection`.
    ```
-   gh run list -w "Android APK" -L 3
-   gh run download <id> -n pulsefire-quest-apk -D /tmp/pf
-   adb install -r /tmp/pf/pulsefire-debug.apk
+   gh run list -w "Android APK" -b main -e push -s success -L 3
+   gh run download <id> -n pulsefire-quest-apk -D pf
+   adb install -r pf/pulsefire-debug.apk
    ```
-   Builds share one signing key, so this updates in place and keeps your profile. If it says `INSTALL_FAILED_UPDATE_INCOMPATIBLE`, run `adb uninstall uk.home.pulsefire` once (erases scores and calibration) and install again. Note whether the library tile shows the icon (a white gem in a cyan/amber ring), and whether the same picture shows on black while the app loads.
+   An update keeps your profile when the signing key matches. Without the repository secret even main builds use a fresh key each run. If you see `INSTALL_FAILED_UPDATE_INCOMPATIBLE`, **uninstalling erases scores and calibration**. Compare the certificate digests in the two runs’ **Inspect APK** steps and see [Updating](../README.md#install) before deciding whether to switch keys.
+
+   Note whether the library tile shows the icon (a white gem in a cyan/amber ring), and whether the same picture shows on black while the app loads.
 2. Start one log capture for the whole session and leave it running:
    ```
    adb logcat -c && adb logcat -s pulsefire > pf-session.log
@@ -65,7 +67,8 @@ Try USB-C, then Bluetooth if available. Start each test on speakers.
 3. **Play a full song per output.** On Bluetooth, do rings close on the beat you hear? Expect positive INPUT and usually negative VISUAL. Report any rejected calibration (limit ±250 ms).
 4. **Start another song.** Disconnect headphones, then reconnect. Expect a pause. Known outputs should restore their offsets without NEW AUDIO. Press RESUME.
 5. **Disconnect again**, press Home immediately and reopen. Does sound return?
-6. **USB-C DAC only.** Unplug and reconnect repeatedly during play. If recovery fails, look for AUDIO LOST then NO AUDIO. Does RETRY restore sound?
+6. **USB-C DAC only.** Unplug and reconnect repeatedly during play. Does the song pause and recover each time?
+7. **If recovery fails on any output**, look for AUDIO LOST then NO AUDIO. Does RETRY restore sound?
 
 ## C. Play feel and the judge (15 min)
 
@@ -135,6 +138,12 @@ Decides: the open tuning calls (Expert pip radius, TUBE_RADIUS 0.30 m, HOLD_ONSE
    - You can see a drop's lit land coming for about 70 m. Does riding into it on the downbeat feel good, or does seeing it early spoil the surprise?
    - Do its lights ever hide a target, above all the lit tree tops at the sides?
    - Do the clouds and northern lights look right overhead, or do they show bands, shimmer or distract? Is their drift comfortable?
+18. **Nearly failing.** NO FAIL off, any song on Normal: hit a few targets, then stop shooting.
+   - Does the music closing in tell you that you are about to fail, without looking at the life bar? Is it too much, or too late?
+   - Is the heartbeat in both hands plain, or lost between hits? Does it ever feel like a hit?
+   - At the fail: is the sinking buzz with the long rumble fair, or harsh?
+   - Fail nearly, then recover: is the rising chime clear?
+   - Twins, holds: does a twin's first half breaking at once still make you hit the second? Does the end of a hold feel finished?
 
 Closes: voxel look, light show, run modifiers, chart patterns, judge overlay, Expert pips, Hard holds/HOLD_ONSET, fast hold tracking, offset +80/refresh 120, assist (both lines), HUD depth, HUD height, worker 3 §8 pass, juice pass, target glow and mines, arena pulse, count-in, fail fade, Easy lane bias.
 
