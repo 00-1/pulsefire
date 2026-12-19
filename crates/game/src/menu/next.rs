@@ -203,6 +203,10 @@ mod tests {
         d.click(Act::NextStep);
         assert!(d.take().contains(&Command::StartSong { song: 1, difficulty: Difficulty::Normal, no_fail: false, speed_pct: 90, section: None }));
         assert_eq!(finish(&mut d, fail(90, Modifier::None)), Some(NextStep::Tempo(75)));
+        d.click(Act::ToSongSelect);
+        d.take();
+        d.click(Act::Start);
+        assert!(d.take().contains(&Command::StartSong { song: 1, difficulty: Difficulty::Normal, no_fail: false, speed_pct: 90, section: None }));
         assert_eq!(finish(&mut d, fail(75, Modifier::None)), Some(NextStep::Level(easy)));
     }
 

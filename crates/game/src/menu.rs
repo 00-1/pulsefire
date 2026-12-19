@@ -1531,6 +1531,10 @@ impl FrontEnd {
                         _ => self.current_speed,
                     };
                     let section = if act == Act::FullSong { None } else { self.current_section };
+                    if matches!(act, Act::RestartAt(_) | Act::FullSong) {
+                        self.speed_pct = speed;
+                        self.section = section.map_or(0, |i| usize::from(i) + 1);
+                    }
                     self.start(s, d, nf, speed, section, cmds);
                     self.current_modifier = modifier;
                     self.start_retry = true;
@@ -3708,6 +3712,24 @@ mod tests {
             assert!(d.take().contains(&Command::StartSong { song: 1, difficulty: Difficulty::Normal, no_fail: false, speed_pct: speed, section: Some(0) }));
             assert_eq!(d.fe.run_modifier(), modifier);
             assert!(d.fe.start_is_retry());
+        }
+    }
+
+    #[test]
+    fn songs_remembers_pause_practice_choices() {
+        for (action, speed_pct, section) in [(Act::RestartAt(75), 75, Some(0)), (Act::FullSong, 100, None)] {
+            let mut d = Driver::new();
+            for a in [Act::Play, Act::Tempo, Act::Section, Act::Start] {
+                d.click(a);
+            }
+            d.fe.pause(&mut d.cmds);
+            d.click(action);
+            d.fe.pause(&mut d.cmds);
+            d.click(Act::QuitSong);
+            d.take();
+            d.click(Act::Start);
+            let cmds = d.take();
+            assert!(cmds.contains(&Command::StartSong { song: 1, difficulty: Difficulty::Normal, no_fail: false, speed_pct, section }), "{cmds:?}");
         }
     }
 
