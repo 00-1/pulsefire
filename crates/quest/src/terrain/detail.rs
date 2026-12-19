@@ -6,10 +6,9 @@
 //! mesas, rice shoots and stone lanterns in the paddies, daisies in the
 //! meadow, cinders and basalt stubs by the lava, glass clusters, chips and
 //! split geodes on the canyon floor, shells, urchins, anemones and sand
-//! ripples on the sea bed). Each is under a metre, stays inside its column of
-//! ground and keeps clear of what already stands there.
-//!
-//! The tutorial's place has none.
+//! ripples on the sea bed, heather and fallen dressed stones on the moor).
+//! Each is under a metre, stays inside its column of ground and keeps clear of
+//! what already stands there.
 
 use super::{count, land, spot, Faces, Grid, Mat, FIELD_TOP, FIELD_X, FLOOR, HALF, PIECE_M, TOP_SEEN, W};
 
@@ -78,6 +77,11 @@ enum Bit {
     Anemone,
     /// Two low ridges of sand across the way.
     Ripple,
+    /// A low clump of heather in two steps, a few with pale bells on top.
+    Heather,
+    /// A squared stone fallen from the abbey, half sunk, sometimes with a
+    /// smaller one beside it.
+    Ashlar,
 }
 
 /// What lies around in a biome, by weight, and the share of level columns that
@@ -109,13 +113,10 @@ fn kit(theme: usize) -> (&'static [(Bit, f32)], f32) {
         1 => (&[(Cluster, 3.0), (Chips, 2.5), (Stone, 2.0), (Mound, 1.5), (Shard, 1.5), (Geode, 0.7)], 0.06),
         // Undertow: the sea bed, rippled, with shells, urchins and anemones.
         6 => (&[(Ripple, 3.0), (Shell, 2.0), (Urchin, 1.5), (Anemone, 1.5), (Mound, 1.0), (Stone, 1.0)], SEA_SHARE),
-        _ => (&[], 0.0),
+        // First Light: heather and stonework on the moor. Unlit, as the abbey
+        // is, and light: it is where the tutorial is played.
+        _ => (&[(Heather, 3.0), (Tuft, 2.0), (Ashlar, 1.5), (Stone, 1.5), (Mound, 1.0)], 0.05),
     }
-}
-
-/// Whether a biome has its set here.
-pub(super) fn covers(theme: usize) -> bool {
-    !kit(theme).0.is_empty()
 }
 
 /// Share of Undertow's level columns that get something: the sea bed is near
@@ -134,9 +135,6 @@ const CLEAR: f32 = 1.4;
 /// column's top and the column's cover.
 fn bits(theme: usize, piece: usize, g: &Grid) -> Vec<(Bit, [f32; 3], Mat)> {
     let (kinds, share) = kit(theme);
-    if kinds.is_empty() {
-        return Vec::new();
-    }
     let total: f32 = kinds.iter().map(|k| k.1).sum();
     let floor = land(theme).floor;
     let feet: Vec<[f32; 3]> = (0..count(theme).0 + count(theme).1).filter_map(|k| spot(theme, piece, k).map(|s| s.0)).collect();
@@ -226,6 +224,8 @@ fn put(f: &mut Faces, theme: usize, piece: usize, n: usize, bit: Bit, [x, y, z]:
         Bit::Urchin => [0.27, 0.27],
         Bit::Anemone => [0.18, 0.18],
         Bit::Ripple => [0.45, 0.3],
+        Bit::Heather => [0.3, 0.27],
+        Bit::Ashlar => [0.38, 0.3],
         _ => [0.45, 0.45],
     };
     let (x, z) = (x + jig(1, size[0]), z + jig(2, size[1]));
@@ -398,6 +398,19 @@ fn put(f: &mut Faces, theme: usize, piece: usize, n: usize, bit: Bit, [x, y, z]:
                 f.block([x, y + 0.05, z + 0.17 * s], [0.9, 0.1, 0.18], cover);
             }
         }
+        Bit::Heather => {
+            let w = 0.42 + 0.16 * r(3);
+            f.block([x, y + 0.12, z], [w, 0.24, w * 0.85], Mat::Leaf);
+            f.block([x - 0.04, y + 0.3, z + 0.03], [w * 0.6, 0.12, w * 0.5], if r(4) < 0.3 { Mat::Pale } else { Mat::Leaf });
+        }
+        Bit::Ashlar => {
+            // Sunk to a third of its height, so it lies in the turf.
+            let h = 0.3 + 0.2 * r(3);
+            f.block([x - 0.06, y + h / 3.0, z], [0.6, h * 2.0 / 3.0, 0.5], Mat::Rock);
+            if r(4) < 0.4 {
+                f.block([x + 0.26, y + 0.09, z - 0.18], [0.2, 0.18, 0.2], Mat::Rock);
+            }
+        }
         Bit::Mound => unreachable!(),
     }
 }
@@ -415,23 +428,18 @@ mod tests {
     use crate::terrain::{grid, PIECES, THEMES};
 
     #[test]
-    fn every_biome_but_the_first_has_busy_ground() {
+    fn every_biome_has_busy_ground() {
         for theme in 0..THEMES {
-            assert_eq!(covers(theme), theme >= 1, "theme {theme}");
             for piece in 0..PIECES {
                 let n = bits(theme, piece, &grid(theme, piece)).len();
-                if covers(theme) {
-                    assert!((15..=80).contains(&n), "theme {theme} piece {piece}: {n} bits");
-                } else {
-                    assert_eq!(n, 0);
-                }
+                assert!((15..=80).contains(&n), "theme {theme} piece {piece}: {n} bits");
             }
         }
     }
 
     #[test]
     fn bits_sit_on_dry_ground_clear_of_props_and_lanes() {
-        for theme in (0..THEMES).filter(|&t| covers(t)) {
+        for theme in 0..THEMES {
             let mut kinds = Vec::new();
             for piece in 0..PIECES {
                 let g = grid(theme, piece);
@@ -460,7 +468,7 @@ mod tests {
 
     #[test]
     fn bits_are_small_and_stay_under_the_targets() {
-        for theme in (0..THEMES).filter(|&t| covers(t)) {
+        for theme in 0..THEMES {
             for piece in 0..PIECES {
                 let g = grid(theme, piece);
                 for drop in [false, true] {

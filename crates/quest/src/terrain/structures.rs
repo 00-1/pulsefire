@@ -1,5 +1,5 @@
 //! What was built along the way: a gate over it every eight bars, towers and
-//! viaducts beside it, ruins, bridges and loose stones in the valley,
+//! viaducts beside it, ruins and bridges in the valley,
 //! First Light's abbey, Glasswork's crystal towers, Ember Relay's forge,
 //! Static Bloom's garden, Lantern Drift's pagoda and covered bridge (`paddies`),
 //! Copper Circuit's coil towers, power station and cable bridge (`substation`),
@@ -163,10 +163,6 @@ impl Faces {
         }
         for k in 0..4 {
             self.ruin(theme, piece, k);
-        }
-        // The last biomes have a finer set of their own: see `detail`.
-        if !detail::covers(theme) {
-            self.litter(theme, piece);
         }
     }
 
@@ -392,30 +388,6 @@ impl Faces {
                 self.block([x + 0.4 * side, y + room * 0.75, z - 0.3], [1.4, room * 0.4, 1.2], Mat::Rock);
                 self.block([x - 1.7 * side, y + 0.4, z + 0.8], [1.0, 0.8, 1.0], Mat::Deep);
             }
-        }
-    }
-
-    /// Loose stones, tufts and shards on the valley floor.
-    fn litter(&mut self, theme: usize, piece: usize) {
-        let l = land(theme);
-        for k in 0..36 {
-            let r = |salt: i32| rnd(k + 64 * piece as i32, salt, 4000 + theme as i32);
-            let x = (34.0 * r(1) - 17.0).floor() + 0.2 + 0.6 * r(2);
-            let z = (r(3) * PIECE_M as f32).floor() + 0.2 + 0.6 * r(4);
-            let (h, m) = column(theme, &l, (x + HALF as f32) as i32, piece as i32 * PIECE_M + z as i32);
-            let y = FLOOR + h as f32;
-            if m == Mat::Flow || x.abs() > FIELD_X - 0.6 || y + 0.7 > FIELD_TOP {
-                continue;
-            }
-            let s = 0.25 + 0.25 * (2.0 * r(5)).floor();
-            let m = match (theme, (r(6) * 6.0) as i32) {
-                (_, 0) => Mat::Glow,
-                (0 | 3 | 4 | 8 | 10 | 12, 1..=4) => Mat::Leaf,
-                (_, 1 | 2) => Mat::Pale,
-                _ => Mat::Rock,
-            };
-            let w = if m == Mat::Glow { 0.2 } else { s };
-            self.block([x, y + s / 2.0, z], [w, s, w], m);
         }
     }
 }
