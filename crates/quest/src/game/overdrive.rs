@@ -207,6 +207,17 @@ mod tests {
     }
 
     #[test]
+    fn a_run_from_before_overdrive_shows_no_charge() {
+        use pulsefire_core::judge::OVERDRIVE_RULES;
+        for (rules, charge) in [(OVERDRIVE_RULES - 1, 0), (OVERDRIVE_RULES, CHARGE_NOTES)] {
+            let mut p = Play::with_arena(&chart(140), RATE, Arena { head: v(HEAD), rules, ..Arena::default() });
+            hit(&mut p, 0..FULL, &mut Vec::new());
+            assert_eq!((p.score.multiplier(), p.score.charge), (8, charge), "rules {rules}");
+            assert_eq!(gold(&p, 0) > 0, charge > 0);
+        }
+    }
+
+    #[test]
     fn it_is_told_once_when_full_and_once_when_spent() {
         let (mut p, mut cues) = (Play::new(&chart(140), RATE, HEAD), Vec::new());
         hit(&mut p, 0..FULL, &mut cues);

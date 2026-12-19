@@ -133,7 +133,7 @@ pub const PIP_RADIUS_SCALE_EASY: f32 = 0.9;
 ///   Older runs have no such press, so they score as before.
 pub const RULES: u16 = 36;
 /// Oldest rules with Overdrive, and how long it lasts.
-pub(crate) const OVERDRIVE_RULES: u16 = 36;
+pub const OVERDRIVE_RULES: u16 = 36;
 pub const OVERDRIVE_BEATS: u64 = 16;
 /// Oldest rules that pay for a bullseye.
 const BULLSEYE_RULES: u16 = 33;

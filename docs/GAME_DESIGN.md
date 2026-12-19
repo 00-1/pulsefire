@@ -459,7 +459,7 @@ TOUR on the title plays a fixed set of songs back to back on one difficulty (`ga
 ENDLESS is the last page of the TOUR screen (`game/src/menu/endless.rs`): drops of the unlocked songs back to back until the life bar is empty.
 
 * Each drop is one DROP section with its own count-in. Songs come in shuffled laps, never the same one twice running, and laps alternate between a song's drops.
-* Life, score, combo and multiplier carry over from drop to drop.
+* Life, score, combo, multiplier and the Overdrive charge carry over from drop to drop. An Overdrive still running when a drop clears has its remaining beats paid from the next drop's first beat, so a charge is never wasted on the change.
 * A boss rises for the last eight bars of every third drop, including after reaching Expert and in 1 HAND. It throws the notes of the current drop, even when that is a song’s first drop. Pausing keeps the damage dealt. Clearing the drop still depends on life alone.
 * The ramp: three drops on the chosen difficulty, three on the next, up to Expert (its locks do not apply inside a run). After three Expert drops every second one has FADE, and the life bar loses 12 of its 100 for good with each drop, down to 10 (one Expert miss). The lost part is drawn dark red. The `endless` test prints where simulated players end (steady and loose, from Normal).
 * **1 HAND** on the page keeps [the starting hand](#pause-and-resume) for every drop, with the same ramp but no FADE, and keeps its own bests (profile key `endless-1hand`).
