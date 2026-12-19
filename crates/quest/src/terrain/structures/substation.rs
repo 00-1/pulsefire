@@ -21,23 +21,33 @@ impl Faces {
 
     fn spark_gap(&mut self) {
         let x = 23.75;
-        // A low plinth joins two stacks of rock. The ribs narrow as
-        // they climb the dark cores. Only the opposing contacts flash.
-        self.block([x, -3.0, MID], [3.5, 10.0, 8.0], Mat::Rock);
+        // Set back from the middle so all eight windings fit in the
+        // narrower eye. Only the opposing contacts catch the kick.
+        let mid = MID - 2.0;
         for sign in [1.0, -1.0] {
-            let z = MID + sign * 6.0;
-            self.block([x, -2.5, z], [6.0, 11.0, 6.25], Mat::Rock);
-            self.block([x, 3.5, z], [5.5, 1.0, 5.5], Mat::Leaf);
-            self.block([x, 8.5, z], [2.5, 9.0, 2.5], Mat::Dark);
-            for k in 0..4 {
-                let w = 5.0 - 0.375 * k as f32;
-                self.block([x, 5.75 + 2.0 * k as f32, z], [w, 0.875, w], Mat::Leaf);
+            let z = mid + sign * 6.0;
+            // Slotted vents just proud of the two visible walls.
+            for y in [1.5, 2.0, 2.5] {
+                self.across([x - 1.25, x + 1.25], [y, y + 0.25], z + 2.3125, 1.0, Mat::Pale);
+                self.along(x - 2.3125, [y, y + 0.25], [z - 1.25, z + 1.25], -1.0, Mat::Pale);
             }
+            self.course([x, z], [4.5; 2], [FLOOR, 3.0], Mat::Rock);
+            self.course([x, z], [4.25; 2], [3.0, 4.0], Mat::Leaf);
+            for k in 0..4 {
+                let w = 4.25 - 0.25 * k as f32;
+                let mat = if k % 2 == 0 { Mat::Leaf } else { Mat::Pale };
+                self.block([x, 5.75 + 2.0 * k as f32, z], [w, 0.875, w], mat);
+            }
+            self.course([x, z], [2.0; 2], [4.0, 13.0], Mat::Dark);
             self.block([x, 13.5, z], [3.25, 1.0, 3.25], Mat::Pale);
-            self.block([x, 15.0, z], [1.25, 2.0, 1.25], Mat::Dark);
+            self.course([x, z], [1.25; 2], [14.0, 16.0], Mat::Dark);
             self.block([x, 16.5, z - sign * 1.25], [1.25, 1.0, 4.0], Mat::Leaf);
             self.block([x, 16.5, z - sign * 3.75], [1.5, 1.5, 1.0], Mat::Glow);
         }
+        // The conduit between the bases has no exposed ends.
+        let gap = [mid - 3.75, mid + 3.75];
+        self.level([x - 0.75, x + 0.75], 0.75, gap, 1.0, Mat::Leaf);
+        self.along(x - 0.75, [-0.25, 0.75], gap, -1.0, Mat::Dark);
     }
 
     fn power_house(&mut self) {
@@ -73,11 +83,11 @@ impl Faces {
         }
         self.block([x, 2.5, 12.25], [6.5, 21.0, 8.0], Mat::Dark);
         self.block([x, 13.5, 12.25], [7.75, 1.0, 9.0], Mat::Leaf);
-        self.block([x, 14.625, MID], [6.0, 1.25, 6.0], Mat::Dark);
+        self.course([x, MID], [6.0; 2], [14.0, 15.25], Mat::Dark);
         // Porcelain bushings around three terminals on the roof.
         for dx in [-2.0, 0.0, 2.0] {
             let h = if dx == 0.0 { 4.5 } else { 3.0 };
-            self.block([x + dx, 15.25 + h / 2.0, MID], [0.75, h, 0.75], Mat::Dark);
+            self.course([x + dx, MID], [0.75; 2], [15.25, 15.25 + h], Mat::Dark);
             for y in [16.0, 17.0] {
                 self.block([x + dx, y, MID], [1.375, 0.5, 1.375], Mat::Pale);
             }
@@ -96,7 +106,7 @@ impl Faces {
     fn feeder(&mut self, z: [f32; 2]) {
         self.level(DECK, ROAD - 1.0, z, -1.0, Mat::Dark);
         self.along(DECK[1], [ROAD - 1.0, ROAD], z, 1.0, Mat::Dark);
-        self.along(DECK[1], [ROAD, ROAD + 0.5], z, 1.0, Mat::Leaf);
+        self.along(DECK[1], [ROAD, ROAD + 0.5], z, 1.0, Mat::Pale);
     }
 
     fn cable_bridge(&mut self) {
@@ -108,11 +118,14 @@ impl Faces {
         // Two pylons with insulators at the tips of their crossarms.
         for sign in [1.0, -1.0] {
             let z = MID + sign * 9.0;
-            self.block([x, (FLOOR + 16.0) * 0.5, z], [2.0, 16.0 - FLOOR, 1.5], Mat::Dark);
+            self.course([x, z], [2.0, 1.5], [FLOOR, 16.0], Mat::Dark);
+            for y in [12.75, 14.25] {
+                self.block([x, y, z], [2.5, 0.625, 1.875], Mat::Pale);
+            }
             self.block([x, 3.5, z], [3.0, 1.0, 2.5], Mat::Leaf);
             self.block([x, 16.5, z], [4.0, 1.0, 2.0], Mat::Leaf);
             for dx in [-1.375, 1.375] {
-                self.block([x + dx, 17.75, z], [0.875, 1.5, 0.875], Mat::Pale);
+                self.course([x + dx, z], [0.875; 2], [17.0, 18.5], Mat::Pale);
             }
         }
         // The main cable sags in steps between the pylons. Four thin
@@ -129,11 +142,7 @@ impl Faces {
                 self.block([x, y, MID + sign * dz], [0.75, height, depth], Mat::Leaf);
             }
             for (dz, top) in [(2.0, 10.625), (6.75, 13.375)] {
-                self.block(
-                    [x, (ROAD + top) / 2.0, MID + sign * dz],
-                    [0.5, top - ROAD, 0.5],
-                    Mat::Pale,
-                );
+                self.course([x, MID + sign * dz], [0.5; 2], [ROAD, top], Mat::Pale);
             }
         }
     }
@@ -143,7 +152,7 @@ impl Faces {
 mod tests {
     use super::*;
     use crate::terrain::structures::{side_of, sightlines::check_view, taken, Side, GATE};
-    use crate::terrain::{grid, FIELD_X, HALF};
+    use crate::terrain::{grid, laid, FIELD_X, HALF, PIECES};
 
     fn circuit() -> usize {
         usize::from(pulsefire_game::catalogue::theme("copper-circuit"))
@@ -166,6 +175,10 @@ mod tests {
                 all += (f.front.len() + f.back.len()) / 6;
                 let g = grid(theme, piece);
                 let mut grounded = false;
+                for q in f.front.chunks_exact(6).chain(f.back.chunks_exact(6)) {
+                    let spans = (0..3).filter(|&i| q[0].pos[i] != q[2].pos[i]).count();
+                    assert_eq!(spans, 2, "a face must have area");
+                }
                 for v in f.front.iter().chain(&f.back) {
                     let [x, y, z] = v.pos;
                     assert!(x * side > FIELD_X && x.abs() < HALF as f32);
@@ -229,17 +242,28 @@ mod tests {
 
     #[test]
     fn both_eyes_see_the_contacts_and_the_spark_gap() {
-        // Also the opening view with Reduce Motion.
+        // Beat 32 is also the opening view with Reduce Motion. Check
+        // the outermost edges against the left eye's 42° right limit
+        // a quarter beat later, when the coils are closest in this test.
+        let bank = laid(circuit() as u8, 32.25)
+            .find(|l| l.piece as usize % PIECES == 2 && !l.behind)
+            .unwrap();
+        let mut f = Faces::default();
+        f.spark_gap();
+        for v in &f.front {
+            let [x, _, z] = v.pos;
+            assert!((x + 0.032) / (-bank.z - z) < 0.9, "right edge at {:?}", v.pos);
+        }
         check_view(
             circuit(),
             2,
             32.0,
             &[
-                ([23.75, 13.5, 7.625], Some(Mat::Pale)),
-                ([23.0, 16.5, 9.75], Some(Mat::Glow)),
-                ([23.75, 16.5, MID], None),
-                ([23.0, 16.5, 14.25], Some(Mat::Glow)),
-                ([23.75, 13.5, 19.625], Some(Mat::Pale)),
+                ([23.75, 13.5, 5.625], Some(Mat::Pale)),
+                ([23.0, 16.5, 7.75], Some(Mat::Glow)),
+                ([23.75, 16.5, 10.0], None),
+                ([23.0, 16.5, 12.25], Some(Mat::Glow)),
+                ([23.75, 13.5, 17.625], Some(Mat::Pale)),
             ],
         );
     }

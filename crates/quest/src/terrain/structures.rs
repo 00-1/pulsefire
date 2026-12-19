@@ -163,6 +163,16 @@ impl Faces {
         }
     }
 
+    /// An upright block resting on the bank or a wider block. Its bottom is hidden
+    /// and its top is above the platform’s sightline.
+    fn course(&mut self, [x, z]: [f32; 2], [w, d]: [f32; 2], y: [f32; 2], mat: Mat) {
+        let xs = [x - w / 2.0, x + w / 2.0];
+        let zs = [z - d / 2.0, z + d / 2.0];
+        self.along(x - x.signum() * w / 2.0, y, zs, -x.signum(), mat);
+        self.across(xs, y, zs[1], 1.0, mat);
+        self.across(xs, y, zs[0], -1.0, mat);
+    }
+
     fn gate(&mut self, theme: usize) {
         let (body, trim) = wall(theme);
         let z = MID;
