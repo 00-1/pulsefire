@@ -525,7 +525,7 @@ unsafe fn run(out: &Path) {
     // first six), so that a check of one change is quick.
     let want: Vec<String> = std::env::args().skip(2).collect();
     type Set = fn(&mut Camera, &Path);
-    let sets: [(&str, Set); 13] = [
+    let sets: [(&str, Set); 14] = [
         ("arena", arena_gallery),
         ("enemy", enemy_gallery),
         ("mine", mine_gallery),
@@ -539,6 +539,7 @@ unsafe fn run(out: &Path) {
         ("app", app_screens),
         ("lesson", lesson_demos),
         ("aftermath", aftermath_gallery),
+        ("rival", rival_gallery),
     ];
     assert!(want.iter().all(|w| w == "arenas" || sets.iter().any(|s| s.0 == w)), "unknown set in {want:?}");
     for (i, (name, set)) in sets.into_iter().enumerate() {
@@ -1239,6 +1240,41 @@ fn debris_gallery(cam: &mut Camera, out: &Path) {
             println!("Static Bloom hit {shots} at beat {beat:.3}: music {:?}, scenery backdrop {:.3} kick {:.3}", pulses.at(beat), g.rot[3], g.pos[3]);
         }
         cam.capture(&scene, &out.join(format!("debris-{name}.png")));
+    }
+}
+
+/// The raced run's shot and the lead on the platform's front rim, behind a
+/// flawless crown holder and ahead of an own best that stopped early, as
+/// `rival-<side>.png`.
+fn rival_gallery(cam: &mut Camera, out: &Path) {
+    use pulsefire_core::pace::PaceLine;
+    for (name, song) in [("behind", "glasswork"), ("ahead", "ember-relay")] {
+        let chart = Song::generate(find(song).expect(song)).chart(Difficulty::Normal);
+        let mut play = Play::new(&chart, RATE, HEAD);
+        play.view = pulsefire::app::view_of(&Profile::default(), song);
+        let behind = name == "behind";
+        let best = if behind {
+            pulsefire_core::autoplay::replay(&chart, RATE, play.judge.arena)
+        } else {
+            let mut short = Play::new(&chart, RATE, HEAD);
+            render_frame(&mut short, 30);
+            short.replay
+        };
+        play.begin_pace_load();
+        play.finish_pace_load(Some((PaceLine::of(&best, &chart).expect("race"), behind.then_some([0.9, 0.5, 1.0]))));
+        let mut frame = render_frame(&mut play, if behind { 30 } else { 40 });
+        if behind {
+            // Let three go by; the rival hits the last of them.
+            let next = play.judge.targets().iter().filter(|t| t.frame > frame && t.kind != NoteKind::Mine).nth(2).expect("targets left").frame;
+            frame = next + i64::from(RATE) * 40 / 1000;
+            play.update(frame, frame as f64 / f64::from(RATE), &mut Vec::new());
+        }
+        let t = frame as f64 / f64::from(RATE);
+        let hands = hands_for(&play, frame);
+        let mut scene = Scene::default();
+        play.build_scene(frame, t, chart.tempo.beat_at_seconds(t), &hands, &mut scene);
+        assert_eq!(play.pace_delta().expect("a race") < 0, behind);
+        cam.capture(&scene, &out.join(format!("rival-{name}.png")));
     }
 }
 

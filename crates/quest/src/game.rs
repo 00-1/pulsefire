@@ -894,13 +894,15 @@ impl Play {
         }
     }
 
-    pub(crate) fn begin_pace_load(&mut self) {
+    /// Count this run's points while a worker reads the run to race.
+    pub fn begin_pace_load(&mut self) {
         let w = self.judge.windows;
         // A shot delivered exactly at Good + grace can still count.
         self.pace = Some(Pace::loading(w.good + w.late_grace + 1));
     }
 
-    pub(crate) fn finish_pace_load(&mut self, result: Option<(PaceLine, Option<[f32; 3]>)>) {
+    /// The run to race, and its player's colour if it is someone else's.
+    pub fn finish_pace_load(&mut self, result: Option<(PaceLine, Option<[f32; 3]>)>) {
         if let (Some(pace), Some((mut line, rival))) = (&mut self.pace, result) {
             line.keep_shots_for(&self.replay.header);
             self.rival = rival;
