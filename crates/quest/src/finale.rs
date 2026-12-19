@@ -1,5 +1,5 @@
 //! The finish moment (GAME_DESIGN §8): once the last note of a cleared song
-//! is judged, one or two words, light columns and drifting shards fill the
+//! is judged, one or two words, light columns and drifting voxels fill the
 //! song's tail before the results screen. Drawing and sound only: the run is
 //! already fully judged. Everything is a function of display time, so 72, 90
 //! and 120 Hz draw the same frames and nothing is allocated.
@@ -8,7 +8,7 @@ use pulsefire_core::score::ScoreState;
 use pulsefire_game::ui::{ACCENT, GOLD};
 
 use crate::game::{self, Scene, View};
-use crate::math::{self, QUAT_ID};
+use crate::math::QUAT_ID;
 use crate::mesh::MeshId;
 use crate::scenery::beam;
 
@@ -143,7 +143,7 @@ impl Finale {
             }
         }
 
-        // Shards thrown up in an arc in front, then falling.
+        // Voxels thrown up in an arc in front, then falling.
         for i in 0..SHARDS {
             let r = |salt: u32| game::hash01(i.wrapping_mul(7919).wrapping_add(salt));
             let life = 1.2 + 0.8 * r(1);
@@ -159,8 +159,7 @@ impl Finale {
                 1 => view.hands[0],
                 _ => view.hands[1],
             };
-            let rot = math::quat_axis_angle([r(5) - 0.5, 1.0, r(6) - 0.5], age * (4.0 + 5.0 * r(7)));
-            scene.push(MeshId::Cube, at(yaw, y, 6.5 + 2.5 * r(8)), [s, s * 1.8, s * 0.4], rot, [hue[0], hue[1], hue[2], 0.8]);
+            scene.push(MeshId::Cube, at(yaw, y, 6.5 + 2.5 * r(8)), [s; 3], QUAT_ID, [hue[0], hue[1], hue[2], 0.8]);
         }
     }
 }

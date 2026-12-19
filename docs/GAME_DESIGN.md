@@ -456,15 +456,15 @@ All feedback is launched from the shot or judgement event in the same tick. SFX 
 | Event | Sound (procedural) | Haptic (duration / amplitude, × strength) | Visual |
 | --- | --- | --- | --- |
 | Shot (any edge) | 6 ms band-passed noise click; left hand pitched 10% lower than right | 10 ms / 0.30 | Barrel kick-back spring, 90 ms tracer |
-| Perfect | Two inharmonic resonances tuned to the song key's current chord tone plus a bright tick, 90 ms | 25 ms / 0.90 | Shell shatters into 24 shards, white flash ring, "PERFECT" text |
-| Great | One resonance plus a falling sine, 80 ms | 20 ms / 0.70 | 16 shards, ring |
-| Good | Falling sine plus filtered noise, 60 ms, −4 dB | 15 ms / 0.50 | 8 shards, dim ring |
-| Miss (expired) | Soft low down-sweep, −10 dB, no transient | none | Target greys out and sinks 0.3 m over 200 ms, red "MISS" |
+| Perfect | Two inharmonic resonances tuned to the song key's current chord tone plus a bright tick, 90 ms | 25 ms / 0.90 | Target breaks into 24 voxels of its own colour, white flash ring, "PERFECT" text |
+| Great | One resonance plus a falling sine, 80 ms | 20 ms / 0.70 | 16 voxels, ring |
+| Good | Falling sine plus filtered noise, 60 ms, −4 dB | 15 ms / 0.50 | 8 grey voxels, dim ring |
+| Miss (expired) | Soft low down-sweep, −10 dB, no transient | none | Target crumbles into eight grey blocks that sink 0.3 m over 200 ms, red "MISS" |
 | Stray | Dull clink, −8 dB | 8 ms / 0.20 | Tracer only |
-| Mine hit | Bitcrushed noise crunch, 150 ms | 80 ms / 1.00 | Purple shockwave, brief arena desaturation (not on reduced-motion) |
+| Mine hit | Bitcrushed noise crunch, 150 ms | 80 ms / 1.00 | Purple voxels and shockwave, brief arena desaturation (not on reduced-motion) |
 | Hold tick | Quiet filtered pulse on 1/8 | 8 ms / 0.35 per tick | Beam brightens and the ray locks to its centre visually |
 | Combo 25 / 50 / 100 / every 100 | Pitched accent arpeggio (3 notes, in key) | 3 × 12 ms / 0.6 | Combo counter swells, accent ring on the strike shell |
-| Song cleared (last note judged, run alive) | Combo arpeggio: once for CLEAR, twice for FULL COMBO, three times for ALL PERFECT | 40 ms / 0.70 per arpeggio | `finale.rs`: the word above the HUD, light columns, a ring per arpeggio and 64 shards during the 2 s tail. Reduce motion keeps only the word and steady columns. Not in the tutorial, section practice or calibration |
+| Song cleared (last note judged, run alive) | Combo arpeggio: once for CLEAR, twice for FULL COMBO, three times for ALL PERFECT | 40 ms / 0.70 per arpeggio | `finale.rs`: the word above the HUD, light columns, a ring per arpeggio and 64 voxels during the 2 s tail. Reduce motion keeps only the word and steady columns. Not in the tutorial, section practice or calibration |
 
 **Shell spring.** This is the original response from the [Slime Void section](research/00-foundations.md) of the foundations research:
 
@@ -481,7 +481,7 @@ All feedback is launched from the shot or judgement event in the same tick. SFX 
 * are 6 mm core plus 20 mm additive halo, depth-tested;
 * last 90 ms with a linear fade, with at most 16 live.
 
-**Particles** are CPU-simulated instanced quads with a global cap of 512 and a lifetime of 250–400 ms, oldest culled first.
+**Debris** (`quest/src/debris.rs`) follows brickmap's emissive cube particles: unlit cubes square to the world that fade in steps and shrink to nothing. A body breaks along its own 3×3×3 grid and the pieces leave with the shot, away from the player. At most 512 live, for 300–500 ms.
 
 **Feedback never masks the beat:**
 
@@ -504,6 +504,8 @@ All feedback is launched from the shot or judgement event in the same tick. SFX 
 * Every song has its own skyline (`quest/src/scenery.rs`), at least 10 m away and flashing with the kick: First Light monoliths, Glasswork crystals, Ember Relay pylons and embers, Static Bloom flowers, Lantern Drift hills and lanterns, Copper Circuit coils, Undertow ribs, Parallax Engine slabs, Moth Parade street lamps and moths, Salt Radio masts, Second Wind turbines that turn with the beat, Night Courier a lit city, Tin Carousel merry-go-rounds. The MIDNIGHT arena keeps plain monoliths and a near-black sky. Reduce motion holds scenery still and removes flashes.
 * Bright values are reserved for imminent targets (inside 0.5 s of their note), tracers and hit bursts.
 * Text is at least 1.2° of x-height, with no thin lines under 2 px at Quest resolution. Hand colours are always paired with a shape cue.
+
+**Drifting air** (`quest/src/debris.rs`). Motes pass the player at the floor's speed, 1.5 m per beat, and differ per song: embers, petals, bubbles, snow, rain and so on. Four wisps (tumbling swarms, after Scraped Again) keep up for a while. They brighten with the backdrop pulse, are greyed so none has a hand colour, and leave 2.2 m either side of the player open. A drop throws up voxel fountains beside the path, outside the target field, and again every four bars. MIDNIGHT thins the motes to 30%. Reduce motion holds them still, without fountains.
 
 **Light show** (`quest/src/show.rs`). The arena follows the song's sections:
 

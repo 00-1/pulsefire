@@ -449,6 +449,7 @@ unsafe fn run(out: &Path) {
     arena_gallery(&mut cam, out);
     mine_gallery(&mut cam, out);
     show_gallery(&mut cam, out);
+    debris_gallery(&mut cam, out);
     if std::env::args().nth(2).as_deref() != Some("arenas") {
         gameplay(&mut cam, out);
         stereo_probe(&mut cam, out);
@@ -526,6 +527,28 @@ fn mine_gallery(cam: &mut Camera, out: &Path) {
         let mut scene = Scene::default();
         play.build_scene_with(frame, t, chart.tempo.beat_at_seconds(t), None, true, &hands, &mut scene);
         cam.capture(&scene, &out.join(format!("mine-{id}.png")));
+    }
+}
+
+/// A hit breaking up and a miss crumbling, as `debris-<what>.png`.
+fn debris_gallery(cam: &mut Camera, out: &Path) {
+    let song = Song::generate(find("static-bloom").expect("static-bloom"));
+    let chart = song.chart(Difficulty::Normal);
+    for (name, shots, ms) in [("hit-40", 12, 0), ("hit-120", 12, 80), ("hit-250", 12, 210), ("miss", 0, 60)] {
+        let mut play = Play::new(&chart, RATE, HEAD);
+        play.view = pulsefire::app::view_of(&Profile::default(), "static-bloom");
+        let mut frame = render_frame(&mut play, shots);
+        while shots == 0 && play.score.miss == 0 {
+            frame += i64::from(RATE) / 90;
+            play.update(frame, frame as f64 / f64::from(RATE), &mut Vec::new());
+        }
+        frame += i64::from(RATE) * ms / 1000;
+        let t = frame as f64 / f64::from(RATE);
+        play.update(frame, t, &mut Vec::new());
+        let hands = hands_for(&play, frame);
+        let mut scene = Scene::default();
+        play.build_scene(frame, t, chart.tempo.beat_at_seconds(t), &hands, &mut scene);
+        cam.capture(&scene, &out.join(format!("debris-{name}.png")));
     }
 }
 

@@ -26,6 +26,7 @@ use pulsefire_game::aim::AimPlot;
 use pulsefire_game::progress::SectionAcc;
 use pulsefire_game::tutorial::Demo;
 
+use crate::debris::{self, Burst, Voxel};
 use crate::finale::{Finale, Finish};
 use crate::math::{self, Quat, QUAT_ID};
 use crate::mesh::{MeshId, MESH_COUNT, RING_INNER};
@@ -142,7 +143,6 @@ pub const HALO_LEVEL: f32 = 0.55;
 /// Muzzle flash: duration and radius.
 const MUZZLE_SECS: f64 = 0.06;
 const MUZZLE_M: f32 = 0.09;
-const PARTICLE_SECS: f64 = 0.45;
 const MAX_PARTICLES: usize = 512;
 /// GAME_DESIGN §8: Perfect 24 shards, Great 16, Good 8 (burst 1, 2/3, 1/3).
 const PARTICLES_PER_HIT: usize = 24;
@@ -384,7 +384,7 @@ struct Kick {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum FxKind {
-    /// A missed target greys out and sinks 0.3 m over 200 ms.
+    /// A missed target crumbles into grey voxels that sink 0.3 m over 200 ms.
     Ghost { size: f32 },
     /// Short floating word at the hit point.
     Mark(Judgement),
@@ -419,15 +419,6 @@ struct Tracer {
     to: [f32; 3],
     t0: f64,
     colour: [f32; 3],
-}
-
-#[derive(Clone, Copy, Debug)]
-struct Particle {
-    pos: [f32; 3],
-    vel: [f32; 3],
-    t0: f64,
-    colour: [f32; 3],
-    size: f32,
 }
 
 pub fn hand_colour(h: Hand) -> [f32; 3] {
@@ -552,7 +543,7 @@ pub struct Play {
     aims: [AimQueue; 2],
     outcomes: Vec<Outcome>,
     tracers: Vec<Tracer>,
-    particles: Vec<Particle>,
+    particles: Vec<Voxel>,
     /// Display-clock seconds of the latest judged hit per hand (blaster glow).
     last_hit: [f64; 2],
     /// Display-clock seconds of the latest trigger edge per hand (recoil).
@@ -1017,7 +1008,7 @@ impl Play {
         }
         let t_now = t;
         self.tracers.retain(|tr| t_now - tr.t0 < TRACER_SECS);
-        self.particles.retain(|p| t_now - p.t0 < PARTICLE_SECS);
+        self.particles.retain(|p| p.live(t_now));
         self.kicks.retain(|k| t_now - k.t0 < KICK_SECS);
         self.fx.retain(|f| t_now - f.t0 < fx_secs(f.kind));
     }
@@ -1049,17 +1040,10 @@ impl Play {
             let pan = if wrong == Hand::Left { -0.5 } else { 0.5 };
             cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Stray, pan, gain: 0.5, variant: tg.id }));
             cues.push(Cue::Haptic { hand: h, amplitude: 0.20, ms: 8 });
-            // A few slow grey sparks where the shot went through.
+            // A few grey voxels where the shot went through.
             let p = a(self.judge.position(&tg, now));
-            for k in 0..6u32 {
-                if self.particles.len() >= MAX_PARTICLES {
-                    break;
-                }
-                let s = tg.id.wrapping_mul(131).wrapping_add(k * 7919);
-                let dir = math::normalize([hash01(s) - 0.5, hash01(s ^ 0x55) - 0.3, hash01(s ^ 0xAA) - 0.5]);
-                let speed = 1.2 + 1.2 * hash01(s ^ 0x1234);
-                self.particles.push(Particle { pos: p, vel: [dir[0] * speed, dir[1] * speed, dir[2] * speed], t0: t, colour: FIZZLE, size: 0.05 });
-            }
+            let spark = Burst { pos: p, along: self.away(p), radius: self.judge.radius * 0.5, body: FIZZLE, hot: FIZZLE, force: 0.0, count: 6, seed: tg.id };
+            debris::shatter(&mut self.particles, MAX_PARTICLES, &spark, t);
         }
     }
 
@@ -1240,23 +1224,24 @@ impl Play {
             self.last_hit[h as usize] = t;
         }
         if burst > 0.0 {
-            let n = (PARTICLES_PER_HIT as f32 * burst * if pip { 0.5 } else { 1.0 }).round() as usize;
-            for k in 0..n {
-                if self.particles.len() >= MAX_PARTICLES {
-                    break;
-                }
-                let s = variant.wrapping_mul(97).wrapping_add(k as u32 * 7919);
-                let dir = math::normalize([hash01(s) - 0.5, hash01(s ^ 0x55) - 0.35, hash01(s ^ 0xAA) - 0.5]);
-                let speed = 3.0 + 5.0 * hash01(s ^ 0x1234) * burst;
-                self.particles.push(Particle {
-                    pos: a(o.pos),
-                    vel: [dir[0] * speed, dir[1] * speed, dir[2] * speed],
-                    t0: t,
-                    colour,
-                    size: 0.08 + 0.10 * hash01(s ^ 0x77),
-                });
-            }
+            let count = (PARTICLES_PER_HIT as f32 * burst * if pip { 0.5 } else { 1.0 }).round() as u32;
+            // The target breaks into its own colour, with the grade's in it.
+            let kind = o.note_id.and_then(|id| self.judge.targets().iter().find(|g| g.id == id)).map(|g| g.kind);
+            let body = match (o.judgement, kind) {
+                (Judgement::MineHit, _) => MINE_RIM,
+                (Judgement::Good, _) | (_, None) => colour,
+                (_, Some(k)) => kind_colour(k, &self.view.hands),
+            };
+            let radius = self.judge.radius * 0.85 * if pip { 0.8 } else { 1.0 };
+            let b = Burst { pos: p, along: self.away(p), radius, body, hot: colour, force: burst, count, seed: variant.wrapping_mul(31) };
+            debris::shatter(&mut self.particles, MAX_PARTICLES, &b, t);
         }
+    }
+
+    /// Unit direction from the head through `p`: debris flies this way.
+    fn away(&self, p: [f32; 3]) -> [f32; 3] {
+        let head = self.judge.arena.head;
+        math::normalize([p[0] - head.x, p[1] - head.y, p[2] - head.z])
     }
 
     pub fn finished(&self) -> bool {
@@ -1407,18 +1392,7 @@ impl Play {
         }
 
         for p in &self.particles {
-            let age = (t - p.t0) as f32;
-            let k = age / PARTICLE_SECS as f32;
-            let drag = 1.0 - 0.6 * k;
-            let pos = [
-                p.pos[0] + p.vel[0] * age * drag,
-                p.pos[1] + p.vel[1] * age * drag - 1.5 * age * age,
-                p.pos[2] + p.vel[2] * age * drag,
-            ];
-            let s = p.size * (1.0 - k);
-            let c = p.colour;
-            let rot = math::quat_axis_angle(p.vel, age * 9.0);
-            scene.push(MeshId::Cube, pos, [s; 3], rot, [c[0], c[1], c[2], 1.0 - 0.5 * k]);
+            p.draw(t, scene);
         }
 
         self.fx_scene(t, calm, scene);
@@ -1517,12 +1491,7 @@ impl Play {
             );
             match f.kind {
                 FxKind::Ghost { size } => {
-                    let p = [f.pos[0], f.pos[1] - 0.3 * k, f.pos[2]];
-                    // Shrinks to nothing: it is solid, so one only dimmed would
-                    // pop out as a black ball.
-                    let s = size * (1.0 - k * k);
-                    let dim = 1.0 - k;
-                    scene.push(MeshId::Gem, p, [s; 3], QUAT_ID, [c[0] * dim, c[1] * dim, c[2] * dim, 0.2]);
+                    debris::crumble(scene, f.pos, size, c, k);
                 }
                 FxKind::Shock { .. } if calm => {}
                 FxKind::Shock { radius, .. } => {
@@ -1924,6 +1893,8 @@ fn arena(scene: &mut Scene, view: &View, beat: f64, pulse: ArenaPulse, fade: f32
     scenery::skyline(scene, view.theme, &scenery::Tone { body: pillar, rim, accent: sun, beat: beat as f32, kick });
     scenery::sky(scene, c, sun, pulse, view.sky * show.level);
     show::draw(scene, show, beat, heat, pulse, sun, view.sky);
+    debris::air(scene, view.theme, beat, &debris::Air { base: c, accent: sun, pulse, level: view.sky * show.level });
+    debris::fountains(scene, show, sun, view.sky);
 }
 
 /// Centred line of 5x7 bitmap text (`pulsefire_game::font`) built from cubes,
@@ -3474,8 +3445,11 @@ mod tests {
         assert!(!cues.iter().any(|c| matches!(c, Cue::Haptic { .. })), "misses are silent in the hands");
         scene.clear();
         p.build_scene(f, 1.1, 0.0, &hands, &mut scene);
-        let g = scene.lists[MeshId::Gem as usize].iter().find(|g| (g.pos[0] - ghost.pos[0]).abs() < 1e-4 && (g.pos[2] - ghost.pos[2]).abs() < 1e-4).unwrap();
-        assert!((ghost.pos[1] - g.pos[1] - 0.15).abs() < 1e-3, "half way down at half life");
+        // Its blocks, by their distance from where it was: half way down at half life.
+        let near = |c: &&Instance| (0..3).all(|k| (c.pos[k] - ghost.pos[k]).abs() < 0.45) && c.scale[0] == c.scale[1] && c.scale[0] == c.scale[2];
+        let blocks: Vec<f32> = scene.lists[MeshId::Cube as usize].iter().filter(near).map(|c| ghost.pos[1] - c.pos[1]).collect();
+        assert_eq!(blocks.len(), 8, "{blocks:?}");
+        assert!((blocks.iter().sum::<f32>() / 8.0 - 0.15).abs() < 1e-3, "{blocks:?}");
         assert!(scene.lists[MeshId::Cube as usize].len() > empty_cubes + 10, "MISS text");
         p.update(f, 1.5, &mut cues);
         assert!(p.fx.is_empty());
