@@ -87,6 +87,11 @@ fn main() {
     g.shot("00-guide-1", Some(Act::Posture(false)));
     g.click(Act::Posture(false));
     g.shot("00-guide-2", None);
+    g.frame(MenuInput { back: true, ..Default::default() });
+    g.click(Act::Back);
+    g.shot("00-title-new", None);
+    g.fe.set_guided(true);
+    g.click(Act::Posture(false));
     g.click(Act::CalSkip);
     // A mid-progress profile: a few stars, some records.
     let mut profile = Profile::default();

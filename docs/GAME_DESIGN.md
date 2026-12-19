@@ -451,7 +451,7 @@ A profile nobody has played on opens a guide instead of the title (`game/src/men
 3. **The tutorial.**
 4. **PLAY** on its results starts Glasswork on Easy. After a launch, song select opens on the difficulty played most (Easy at first).
 
-SKIP leads on from the clicks, and from STAND / SIT to the title. B/Y in the clicks goes back. An unused or emptied player slot opens the guide too. CALIBRATE on the title still has all three steps.
+TOUR, DAILY, RECORDS and REWARDS join the title after a first clear. SKIP leads on from the clicks, and from STAND / SIT to the title. B/Y in the clicks goes back. An unused or emptied player slot opens the guide too. CALIBRATE on the title still has all three steps.
 
 ### Calibration flow
 
