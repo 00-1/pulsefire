@@ -3,8 +3,8 @@
 //! First Light's abbey, Glasswork's crystal towers, Ember Relay's forge,
 //! Static Bloom's garden, Lantern Drift's pagoda and covered bridge (`paddies`),
 //! Copper Circuit's coil towers, power station and cable bridge (`substation`),
-//! Second Wind's lighthouse and jetty (`harbour`),
-//! and Night Courier's railway (`city`).
+//! Salt Radio's relay mast (`radio`), Second Wind's lighthouse and jetty
+//! (`harbour`), and Night Courier's railway (`city`).
 //!
 //! A gate stands on a bar line, so the player passes under it on a downbeat.
 //! Nothing here enters the targets' space: gates are above [`FIELD_SKY`],
@@ -20,6 +20,7 @@ mod garden;
 mod glass;
 mod harbour;
 mod paddies;
+mod radio;
 #[cfg(test)]
 mod sightlines;
 mod substation;
@@ -58,6 +59,7 @@ enum Side {
     Paddies,
     Substation,
     Lighthouse,
+    Radio,
     Tower,
     Stack,
     Temple,
@@ -90,7 +92,7 @@ fn sides(theme: usize) -> [Side; 3] {
         6 => [Temple, Stack, Tower],
         7 => [Viaduct, Tower, Temple],
         8 => [Stack, Tower, Temple],
-        9 => [Tower, Viaduct, Stack],
+        9 => [Radio, Viaduct, Stack],
         10 => [Stack, Lighthouse, Viaduct],
         11 => [Viaduct, Tower, Temple],
         _ => [Tower, Viaduct, Tower],
@@ -280,6 +282,7 @@ impl Faces {
             Side::Paddies => self.paddies(piece),
             Side::Substation => self.substation(piece),
             Side::Lighthouse => self.lighthouse(piece, side),
+            Side::Radio => self.radio(piece, side),
             // A ruined keep: battlements, one corner fallen, slits of light.
             Side::Tower => {
                 let h = 11.0 + (4.0 * r(1)).round();
