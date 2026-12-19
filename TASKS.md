@@ -45,6 +45,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Calibration on Bluetooth (S, after the owner's pass B3): past 250 ms the step refuses the result. Widen `MAX_OFFSET_MS` and `Key::range` together if real headphones need it (the aim queue in `quest/src/game.rs` then has to grow).
 
 ## In progress
+- [ ] Astra 2026-12-19 05:00 — Review since 04:00 and fix priority findings.
 
 ## Done
 - [x] Astra 2026-12-19 04:40 — [Trigger latency reporting](docs/research/astra-20261219-0440.md) for poll4 (d8dd378).
