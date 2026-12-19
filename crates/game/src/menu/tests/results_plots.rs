@@ -15,9 +15,10 @@ fn results_plot_the_aim_of_hands_that_shot() {
         d.click(Act::Play);
         d.click(Act::Start);
         d.fe.song_finished(r, &mut d.cmds);
+        d.click(Act::Details);
         d.frame(MenuInput::default());
         let l = d.fe.layout();
-        let plot: Vec<_> = l.fills.iter().map(|f| rect_box(&f.0)).filter(|b| b.2 < -0.56 && b.1 > 0.05).collect();
+        let plot: Vec<_> = l.fills.iter().map(|f| rect_box(&f.0)).filter(|b| b.1 > 0.05).collect();
         for b in &plot {
             assert!(b.0 > -l.w * 0.5 && !l.labels.iter().any(|x| overlap(*b, label_box(x))), "{b:?}");
         }
@@ -50,7 +51,10 @@ fn results_offer_the_weakest_section_and_loop_it() {
             for replay in [false, true] {
                 finish(&mut d, &sections, m);
                 d.fe.replay_ready = replay;
+                assert_no_collisions(&d.fe.results_layout(), &s.label);
+                d.fe.details = true;
                 let l = d.fe.results_layout();
+                d.fe.details = false;
                 assert_no_collisions(&l, &s.label);
                 let b = &l.buttons[l.find(Act::Weakest).expect("practice button")];
                 assert_eq!(b.text, s.label);
@@ -58,7 +62,7 @@ fn results_offer_the_weakest_section_and_loop_it() {
                 let strip: Vec<_> = l.fills.iter().filter(|f| (f.0.y - STRIP_Y).abs() < 1e-6).collect();
                 assert_eq!(strip.len(), secs.len());
                 assert!(strip.iter().enumerate().all(|(k, f)| (f.1 == ui::WARN) == (k == i)));
-                assert_eq!(l.fills.iter().filter(|f| f.0.y < STRIP_Y - 0.015).count(), 1);
+                assert_eq!(l.fills.iter().filter(|f| f.0.y < STRIP_Y - 0.021).count(), 1);
                 assert!(l.buttons.iter().all(|b| b.rect.x.abs() + b.rect.hw <= l.w / 2.0));
                 for (k, a) in l.buttons.iter().enumerate() {
                     assert!(l.buttons[k + 1..].iter().all(|b| !overlap(rect_box(&a.rect), rect_box(&b.rect))), "buttons overlap");
@@ -113,6 +117,7 @@ fn song_cards_show_levels_and_results_show_the_early_late_histogram() {
     }
     r.hist[progress::HIST_BINS / 2] = 40;
     d.fe.song_finished(r.clone(), &mut d.cmds);
+    d.click(Act::Details);
     d.frame(MenuInput::default());
     let l = d.fe.layout();
     assert_eq!(l.fills.len(), progress::HIST_BINS + 2, "bars + zero tick + axis");
@@ -124,14 +129,15 @@ fn song_cards_show_levels_and_results_show_the_early_late_histogram() {
     assert_no_collisions(l, "results");
     d.fe.set_replay_available(true);
     assert_no_collisions(d.fe.layout(), "results + replay");
-    // Failed run: FAILED label sits clear of the histogram too.
     r.grade = Grade::F;
     d.fe.song_finished(r.clone(), &mut d.cmds);
+    d.click(Act::Details);
     d.frame(MenuInput::default());
     assert_no_collisions(d.fe.layout(), "failed results");
     // No hits: no histogram.
     r.hist = [0; progress::HIST_BINS];
     d.fe.song_finished(r, &mut d.cmds);
+    d.click(Act::Details);
     d.frame(MenuInput::default());
     assert!(d.fe.layout().fills.is_empty());
 }

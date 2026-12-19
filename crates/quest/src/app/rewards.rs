@@ -1,35 +1,48 @@
 use pulsefire_audio::{SfxCmd, synth::{Reward, Sfx}};
-use pulsefire_game::progress::Progress;
+use pulsefire_core::score::Grade;
+use pulsefire_game::menu::Tally;
+use pulsefire_game::progress::{Progress, RunResult};
 
-/// Play once on completing the run. An unlock can coincide with both
-/// a medal or mission and new stars. Give the longest phrase to the unlock alone.
-pub(super) fn chime(p: &Progress, song: &str) -> Option<SfxCmd> {
-    let reward = if p.expert_unlocked || p.pure_unlocked || !p.songs_unlocked.is_empty()
-        || !p.tracers_unlocked.is_empty() || !p.shells_unlocked.is_empty() || !p.arenas_unlocked.is_empty() || !p.blasters_unlocked.is_empty()
-    {
-        Reward::Unlock
-    } else if p.medal.is_some() || p.missions != 0 {
-        Reward::Medal
-    } else if p.stars_gained > 0 {
-        Reward::Stars
-    } else {
-        return None;
+use crate::game::Cue;
+
+/// Sound and pulse of one step of the results.
+pub(super) fn tally(t: Tally, run: &RunResult, p: &Progress, song: &str, cues: &mut Vec<Cue>) {
+    let (reward, gain, (amplitude, ms)) = match t {
+        // Felt only as the roll of a counter: the grade is the event.
+        Tally::Tick(left) => (Reward::Tick(left), 0.5, (0.12, 5)),
+        Tally::Grade => (Reward::Grade, 0.75, (if run.grade >= Grade::S { 1.0 } else { 0.7 }, 40)),
+        Tally::Star(i) => (Reward::Star(i), 0.75, (0.45, 20)),
+        Tally::News => match chime(p) {
+            Some(r) => (r, 0.75, (0.5, 25)),
+            None => return,
+        },
     };
     // Results return to the preview, even if the final drop changed key.
-    Some(SfxCmd { sfx: Sfx::Reward(reward), pan: 0.0, gain: 0.75, variant: SfxCmd::milestone_key(song) })
+    cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Reward(reward), pan: 0.0, gain, variant: SfxCmd::milestone_key(song) }));
+    cues.extend((0..2).map(|hand| Cue::Haptic { hand, amplitude, ms }));
+}
+
+/// One phrase for everything new. The stars have had their own bells.
+fn chime(p: &Progress) -> Option<Reward> {
+    if p.expert_unlocked || p.pure_unlocked || !p.songs_unlocked.is_empty()
+        || !p.tracers_unlocked.is_empty() || !p.shells_unlocked.is_empty() || !p.arenas_unlocked.is_empty() || !p.blasters_unlocked.is_empty()
+    {
+        Some(Reward::Unlock)
+    } else if p.medal.is_some() || p.missions != 0 {
+        Some(Reward::Medal)
+    } else {
+        None
+    }
 }
 
 #[test]
 fn one_phrase_for_new_rewards_only() {
-    let mut p = Progress { new_best: true, ..Progress::default() };
-    let sound = |p: &Progress| chime(p, "first-light").map(|c| c.sfx);
-    assert_eq!(sound(&p), None);
-    p.stars_gained = 2;
-    assert_eq!(sound(&p), Some(Sfx::Reward(Reward::Stars)));
+    let mut p = Progress { new_best: true, stars_gained: 2, ..Progress::default() };
+    assert_eq!(chime(&p), None);
     p.missions = 0b100;
-    assert_eq!(sound(&p), Some(Sfx::Reward(Reward::Medal)));
+    assert_eq!(chime(&p), Some(Reward::Medal));
     p.medal = Some(pulsefire_core::modifier::Modifier::Mirror);
-    assert_eq!(sound(&p), Some(Sfx::Reward(Reward::Medal)));
+    assert_eq!(chime(&p), Some(Reward::Medal));
     p.tracers_unlocked.push(1);
-    assert_eq!(sound(&p), Some(Sfx::Reward(Reward::Unlock)));
+    assert_eq!(chime(&p), Some(Reward::Unlock));
 }

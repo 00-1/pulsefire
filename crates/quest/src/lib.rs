@@ -20,11 +20,13 @@ pub mod enemies;
 #[cfg(any(test, all(target_os = "android", feature = "fault-injection")))]
 mod fault;
 pub mod finale;
+pub mod fireworks;
 pub mod foveation;
 pub mod game;
 pub mod handloss;
 pub mod haptics;
 pub mod count_tone;
+pub mod fall_tone;
 pub mod hold_tone;
 pub mod life_tone;
 pub mod lost_tone;
@@ -68,6 +70,8 @@ mod save_order;
 mod slots;
 #[cfg(test)]
 mod steady_alloc;
+#[cfg(test)]
+mod monkey;
 #[cfg(any(target_os = "android", feature = "desktop"))]
 pub mod render;
 #[cfg(any(target_os = "android", feature = "xr-desktop"))]

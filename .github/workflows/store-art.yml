@@ -1,0 +1,38 @@
+name: Store art
+# The store page's pictures (docs/store). Not a check of the game: it runs when
+# its own sources change, or by hand, also to draw every song to choose from.
+on:
+  push:
+    paths: [crates/quest/src/bin/screenshot/store.rs, crates/quest/src/title.rs, tools/store_art.py, tools/make_icon.py, .github/workflows/store-art.yml]
+  workflow_dispatch:
+    inputs:
+      all: { description: Every song, type: boolean, default: false }
+permissions:
+  contents: read
+concurrency:
+  group: store-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  draw:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: crates/quest }
+      - run: sudo apt-get update -q && sudo apt-get install -y -q mesa-vulkan-drivers libvulkan1 glslc python3-pip && pip install --break-system-packages -q pillow
+      - name: Draw
+        working-directory: crates/quest
+        env: { ALL: "${{ inputs.all || contains(github.event.head_commit.message, '[store all]') }}" }
+        run: |
+          if [[ $ALL == true ]]; then export STORE_ALL=1; fi
+          cargo run --release --features desktop --bin screenshot -- ../../store store
+      - name: Icons, sizes and formats
+        run: python3 tools/store_art.py store
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: store-art, path: store, retention-days: 90 }
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: store-art-sheet, path: store/sheet.jpg, retention-days: 90, if-no-files-found: ignore }

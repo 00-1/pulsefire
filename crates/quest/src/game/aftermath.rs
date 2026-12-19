@@ -60,7 +60,7 @@ impl Play {
                 let u = d.from + (1.0 - d.from) * x;
                 let p = a(self.judge.hold_point(h, u));
                 let w = self.judge.radius * (0.62 - 0.3 * u) * (1.0 - age * age);
-                let dim = 0.4 * (1.0 - 0.75 * age);
+                let dim = 0.4 * crate::fall_tone::joint(k, age);
                 scene.push(MeshId::Cube, [p[0], p[1] - 0.3 * age * age, p[2]], [w; 3], self.face_head(p), [GREY[0], GREY[1], GREY[2], dim]);
             }
         }
@@ -68,13 +68,14 @@ impl Play {
 }
 
 /// The thorns of a spared mine, `k` 0 to 1 through the fold: they draw in to
-/// the middle and dim, never brighter than the mine was (bright = shoot).
+/// the middle and dim a quarter at a time (the shock ring's levels), never
+/// brighter than the mine was (bright = shoot).
 pub(super) fn fold_scene(scene: &mut Scene, p: [f32; 3], face: Quat, size: f32, c: [f32; 3], k: f32) {
     let reach = size * MINE_THORN * 2.0 * (1.0 - k * k);
     let w = size * MINE_THORN_W * (1.0 - 0.5 * k);
     for turn in [std::f32::consts::FRAC_PI_4, -std::f32::consts::FRAC_PI_4] {
         let q = math::quat_mul(face, math::quat_axis_angle([0.0, 0.0, 1.0], turn));
-        scene.push(MeshId::Cube, p, [reach, w, w], q, [c[0], c[1], c[2], 0.35 * (1.0 - k)]);
+        scene.push(MeshId::Cube, p, [reach, w, w], q, [c[0], c[1], c[2], 0.35 * crate::shock_tone::level(k)]);
     }
 }
 
@@ -125,6 +126,36 @@ mod tests {
     }
 
     #[test]
+    fn dropped_joints_fall_in_dithered_grey_steps() {
+        let mut p = chart("hold 960 1 R b2 dur=1920 path=b2>f2");
+        let (start, end) = (p.judge.holds()[0].start, p.judge.holds()[0].end);
+        let o = outcome(&p, Part::Break, Judgement::Miss, start + (end - start) / 8);
+        p.feedback(&o, 0.0, &mut Vec::new());
+        let tones = crate::fall_tone::STEPS as usize;
+        let mut shades = std::collections::BTreeSet::new();
+        let mut checker = false;
+        for ms in 0..=(FALL_SECS * 1000.0) as u32 {
+            let drawn = joints(&p, f64::from(ms) / 1000.0);
+            for g in &drawn {
+                assert_eq!(&g.color[..3], &GREY, "grey only");
+                let l = g.color[3] / 0.4;
+                assert!(l <= 1.0 + 1e-6, "never brighter than before: {l}");
+                let step = l * tones as f32;
+                assert!((step - step.round()).abs() < 1e-4 && step >= 0.99, "a flat tone, not a blend: {l}");
+                shades.insert(step.round() as u32);
+            }
+            // Neighbours are at most one tone apart; at some moments they differ.
+            for w in drawn.windows(2) {
+                let d = ((w[0].color[3] - w[1].color[3]) / 0.4 * tones as f32).round().abs();
+                assert!(d <= 1.0, "{ms} ms: {d}");
+                checker |= d == 1.0;
+            }
+        }
+        assert_eq!(shades.len(), tones, "every tone is used: {shades:?}");
+        assert!(checker, "neighbouring joints dither between two tones");
+    }
+
+    #[test]
     fn a_spared_mine_folds_up_silently_and_a_passed_wall_shows_nothing() {
         let mut p = chart("mine 960 1 - d3");
         let mut cues = Vec::new();
@@ -138,10 +169,19 @@ mod tests {
             assert_eq!(s.len(), 2, "an X and nothing round");
             s.lists[MeshId::Cube as usize][0]
         };
+        let mut levels = Vec::new();
         for k in 0..10 {
             let (a, b) = (drawn(k as f32 / 10.0), drawn((k + 1) as f32 / 10.0));
-            assert!(b.scale[0] < a.scale[0] && b.color[3] < a.color[3] && a.color[3] <= 0.35);
+            assert!(b.scale[0] < a.scale[0] && b.color[3] <= a.color[3] && a.color[3] <= 0.35);
         }
+        // It dims in flat steps, one a quarter, not smoothly.
+        for s in 0..100 {
+            let l = drawn(s as f32 / 100.0).color[3];
+            if levels.last() != Some(&l) {
+                levels.push(l);
+            }
+        }
+        assert_eq!(levels, crate::shock_tone::LEVELS.map(|l| 0.35 * l));
         let mut wall = chart("mine 960 1 - d3");
         wall.feedback(&Outcome { part: Part::Obstacle, note_id: None, ..o }, 0.0, &mut cues);
         assert!(wall.fx.is_empty());

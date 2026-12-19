@@ -3,12 +3,17 @@
 //! Runs `pulsefire::render::Renderer` (the same code the APK uses) on any
 //! Vulkan 1.1 device with multiview — in CI that is Mesa's lavapipe — and
 //! writes side-by-side stereo PNGs. Usage: `screenshot <out-dir> [arenas]`
-//! (`arenas`: only the per-song arena gallery, a few seconds).
+//! (`arenas`: only the per-song arena gallery, a few seconds; `store`: the
+//! pictures for the store page, only when asked for).
 
 #[path = "screenshot/dither.rs"]
 mod dither;
 #[path = "screenshot/legible.rs"]
 mod legible;
+#[path = "screenshot/store.rs"]
+mod store;
+#[path = "screenshot/targets.rs"]
+mod targets;
 
 use std::path::{Path, PathBuf};
 
@@ -104,6 +109,17 @@ impl Camera<'_> {
     }
 
     fn draw_from(&mut self, scene: &Scene, views: &[math::Mat4; 2], path: Option<&Path>, check: impl FnOnce(&[u8])) -> Option<[u64; 2]> {
+        let read = path.map(|p| {
+            |data: &[u8]| {
+                write_stereo_png(p, data, EYE);
+                check(data);
+            }
+        });
+        self.render(scene, views, CLEAR, read)
+    }
+
+    /// Draw a frame and hand `read` both layers, RGBA.
+    fn render(&mut self, scene: &Scene, views: &[math::Mat4; 2], clear: [f32; 4], read: Option<impl FnOnce(&[u8])>) -> Option<[u64; 2]> {
         let gpu = self.gpu;
         unsafe {
             let cmd = gpu
@@ -115,21 +131,20 @@ impl Camera<'_> {
                 gpu.device.cmd_reset_query_pool(cmd, q, 0, 1);
                 gpu.device.cmd_begin_query(cmd, q, 0, vk::QueryControlFlags::empty());
             }
-            self.renderer.record(cmd, 0, self.targets, 0, scene, views, CLEAR);
+            self.renderer.record(cmd, 0, self.targets, 0, scene, views, clear);
             if let Some(q) = gpu.stats {
                 gpu.device.cmd_end_query(cmd, q, 0);
             }
-            let back = path.map(|p| (p, readback(gpu, cmd, self.image, self.extent)));
+            let back = read.map(|r| (r, readback(gpu, cmd, self.image, self.extent)));
             gpu.device.end_command_buffer(cmd).expect("end");
             gpu.device
                 .queue_submit(gpu.queue, &[vk::SubmitInfo::default().command_buffers(&[cmd])], vk::Fence::null())
                 .expect("submit");
             gpu.device.device_wait_idle().expect("idle");
-            if let Some((path, (buf, buf_mem, bytes))) = back {
+            if let Some((read, (buf, buf_mem, bytes))) = back {
                 let ptr = gpu.device.map_memory(buf_mem, 0, bytes, vk::MemoryMapFlags::empty()).expect("map") as *const u8;
                 let data = std::slice::from_raw_parts(ptr, bytes as usize);
-                write_stereo_png(path, data, EYE);
-                check(data);
+                read(data);
                 gpu.device.unmap_memory(buf_mem);
                 gpu.device.destroy_buffer(buf, None);
                 gpu.device.free_memory(buf_mem, None);
@@ -302,6 +317,14 @@ fn app_screens(cam: &mut Camera, out: &Path) {
     }
     let (r, _) = d.app.fe.result().expect("result");
     println!("cleared run: {frames} frames, counts {:?}, max combo {}, full combo {}, acc {}", r.counts, r.max_combo, r.full_combo, r.acc_bp);
+    // The third star's firework just opened, with the first two still falling.
+    for _ in 0..S * 8 {
+        if d.app.fe.star_ages()[2].is_some_and(|a| a >= 0.2) {
+            break;
+        }
+        d.idle(1);
+    }
+    cam.app(&d, out, "app-results-fireworks", Screen::Results);
     grade_landed(&mut d, S);
     cam.app(&d, out, "app-results-clear", Screen::Results);
 
@@ -574,8 +597,12 @@ unsafe fn run(out: &Path) {
         ("lesson", lesson_demos),
         ("aftermath", aftermath_gallery),
         ("score", legible::digits),
+        ("targets", targets::stand_out),
     ];
-    assert!(want.iter().all(|w| w == "arenas" || sets.iter().any(|s| s.0 == w)), "unknown set in {want:?}");
+    if want.iter().any(|w| w == "store") {
+        store::pictures(&mut cam, out);
+    }
+    assert!(want.iter().all(|w| w == "arenas" || w == "store" || sets.iter().any(|s| s.0 == w)), "unknown set in {want:?}");
     for (i, (name, set)) in sets.iter().enumerate() {
         if want.is_empty() || want.iter().any(|w| w == name || (w == "arenas" && i < 6)) {
             set(&mut cam, out);
@@ -766,13 +793,44 @@ fn glow_area_tracks_distance_overlap_and_visibility() {
     assert!(pixels(&scene) > 5 * far + 3);
 }
 
+/// A player with three stars on everything.
+fn every_song_open() -> Profile {
+    use pulsefire_core::score::Grade;
+    use pulsefire_game::profile::Record;
+
+    let mut profile = Profile { tutorial_done: true, calibrated: true, ..Profile::default() };
+    for song in pulsefire_game::catalogue::songs().iter().filter(|s| !s.tutorial) {
+        for difficulty in Difficulty::ALL {
+            profile.insert(song.id, Record {
+                difficulty, chart_hash: 0, score: 1, acc_bp: 9_600, grade: Grade::S,
+                full_combo: false, no_fail: false, plays: 1, stars: 3, assist: false,
+            });
+        }
+    }
+    profile
+}
+
+/// The app, with song `id` chosen and started from the menus.
+fn start_song(profile: Profile, id: &str, difficulty: Difficulty) -> Driver {
+    let mut d = Driver::new(profile);
+    d.idle(5);
+    d.press(Act::Play);
+    for _ in 0..d.app.fe.songs.len() {
+        if d.app.fe.songs[d.app.fe.selected_song()].id == id {
+            break;
+        }
+        d.press(Act::NextSong);
+    }
+    assert_eq!(d.app.fe.songs[d.app.fe.selected_song()].id, id);
+    d.press(Act::Diff(difficulty));
+    d.press(Act::Start);
+    d
+}
+
 /// Scan whole Expert runs so drops, stacked hit effects and the finale all
 /// compete. Only send the high-water marks to the software GPU.
 fn expert_peaks(cam: &mut Camera, out: &Path) {
     use pulsefire::render::MAX_INSTANCES;
-    use pulsefire_core::score::Grade;
-    use pulsefire_game::profile::Record;
-
     let views = eyes();
     let meshes = pulsefire::mesh::MeshSet::build();
     // Model full reuse within each instance. Check actual invocations at capture.
@@ -785,33 +843,14 @@ fn expert_peaks(cam: &mut Camera, out: &Path) {
         }).collect::<Vec<_>>();
         (ranges, ground)
     };
-    let mut profile = Profile { tutorial_done: true, calibrated: true, ..Profile::default() };
+    let profile = every_song_open();
     let songs = pulsefire_game::catalogue::songs();
-    for song in songs.iter().filter(|s| !s.tutorial) {
-        for difficulty in Difficulty::ALL {
-            profile.insert(song.id, Record {
-                difficulty, chart_hash: 0, score: 1, acc_bp: 9_600, grade: Grade::S,
-                full_combo: false, no_fail: false, plays: 1, stars: 3, assist: false,
-            });
-        }
-    }
     // PEAKS=k/n: every nth song from the kth, to share the work out.
     let share = std::env::var("PEAKS").ok().and_then(|v| v.split_once('/').and_then(|(k, n)| Some((k.parse().ok()?, n.parse().ok()?))));
     let (from, every): (usize, usize) = share.unwrap_or((0, 1));
     for song in songs.iter().filter(|s| !s.tutorial).skip(from).step_by(every) {
         let id = song.id;
-        let mut d = Driver::new(profile.clone());
-        d.idle(5);
-        d.press(Act::Play);
-        for _ in 0..songs.len() {
-            if d.app.fe.songs[d.app.fe.selected_song()].id == id {
-                break;
-            }
-            d.press(Act::NextSong);
-        }
-        assert_eq!(d.app.fe.songs[d.app.fe.selected_song()].id, id);
-        d.press(Act::Diff(Difficulty::Expert));
-        d.press(Act::Start);
+        let mut d = start_song(profile.clone(), id, Difficulty::Expert);
         let mut instances = Peak::default();
         let mut indexed = Peak::default();
         let mut vertices = Peak::default();
@@ -1685,11 +1724,17 @@ fn write_stereo_png(path: &Path, rgba: &[u8], eye: u32) {
             }
         }
     }
+    write_png(path, [w, h], 3, &raw);
+}
+
+/// Write rows that each start with a filter byte (0), 3 or 4 bytes a pixel.
+fn write_png(path: &Path, [w, h]: [u32; 2], channels: u32, raw: &[u8]) {
+    assert_eq!(raw.len(), ((w * channels + 1) * h) as usize);
     let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
     let mut ihdr = Vec::new();
     ihdr.extend_from_slice(&w.to_be_bytes());
     ihdr.extend_from_slice(&h.to_be_bytes());
-    ihdr.extend_from_slice(&[8, 2, 0, 0, 0]);
+    ihdr.extend_from_slice(&[8, if channels == 4 { 6 } else { 2 }, 0, 0, 0]);
     chunk(&mut png, b"IHDR", &ihdr);
     let mut z = vec![0x78, 0x01];
     for (i, block) in raw.chunks(65_535).enumerate() {
@@ -1699,7 +1744,7 @@ fn write_stereo_png(path: &Path, rgba: &[u8], eye: u32) {
         z.extend_from_slice(&(!(block.len() as u16)).to_le_bytes());
         z.extend_from_slice(block);
     }
-    z.extend_from_slice(&adler32(&raw).to_be_bytes());
+    z.extend_from_slice(&adler32(raw).to_be_bytes());
     chunk(&mut png, b"IDAT", &z);
     chunk(&mut png, b"IEND", &[]);
     std::fs::write(path, png).expect("write png");
@@ -1738,7 +1783,7 @@ fn adler32(data: &[u8]) -> u32 {
 /// outro loop's next downbeat, up to a bar), so captures show the grade.
 fn grade_landed(d: &mut Driver, fps: usize) {
     for _ in 0..fps * 6 {
-        if d.app.fe.grade_scale().is_some_and(|s| s < 1.1) {
+        if d.app.fe.results_settled() {
             break;
         }
         d.idle(1);

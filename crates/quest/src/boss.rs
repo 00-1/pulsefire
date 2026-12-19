@@ -9,6 +9,7 @@ use crate::game::{Scene, View};
 use crate::math::{self, QUAT_ID};
 use crate::mesh::MeshId;
 use pulsefire_core::geom::{ray_sphere, v3, Ray};
+use pulsefire_core::judge::Judge;
 
 /// Behind the spawn shell, above the land: every target passes in front.
 pub const CENTRE: [f32; 3] = [0.0, 5.6, -27.0];
@@ -52,6 +53,11 @@ const SHIVER_HZ: f32 = 18.0;
 /// Most that a plate swings along its circle, in metres.
 const SHIVER_M: f32 = 0.45;
 const SHIVER_REACH: f32 = 1.5 * SIZE;
+/// Each target it throws, it pitches its top towards the player: at most
+/// [`LUNGE_RAD`], a quarter of the way into [`LUNGE_SECS`], then back. On
+/// the song clock, so a pause holds it and WATCH shows the same.
+const LUNGE_SECS: f32 = 0.3;
+const LUNGE_RAD: f32 = 0.14;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Boss {
@@ -202,6 +208,27 @@ impl Boss {
         up.min(down).clamp(0.0, 1.0)
     }
 
+    /// How far it lunges at song frame `frame`, 0..=1, for the targets
+    /// it throws: the strongest of the throws in the last [`LUNGE_SECS`],
+    /// each rising fast from where it leaves and settling slowly, so throws
+    /// close together never snap it back.
+    pub fn lunge(&self, judge: &Judge, frame: i64, rate: u32) -> f32 {
+        let targets = judge.targets();
+        judge
+            .visible_range(frame)
+            .map(|i| &targets[i])
+            .filter(|tg| self.throws(tg.frame))
+            .map(|tg| {
+                let s = (frame - (tg.arrive - judge.lead_frames(tg))) as f32 / rate as f32 / LUNGE_SECS;
+                if (0.0..1.0).contains(&s) {
+                    (std::f32::consts::PI * s.sqrt()).sin()
+                } else {
+                    0.0
+                }
+            })
+            .fold(0.0, f32::max)
+    }
+
     /// A target due at `due` comes out of the boss.
     pub fn throws(&self, due: i64) -> bool {
         self.killed.is_none() && (self.from..self.to).contains(&due)
@@ -231,7 +258,9 @@ impl Boss {
         [body, other.unwrap_or([0.9; 3])]
     }
 
-    pub fn scene(&self, frame: i64, rate: u32, t: f64, beat: f64, view: &View, live: f32, scene: &mut Scene) {
+    /// Draw it at song frame `frame` and display time `t`, lunging by
+    /// `lunge` ([`Boss::lunge`]).
+    pub fn scene(&self, frame: i64, rate: u32, t: f64, beat: f64, view: &View, live: f32, lunge: f32, scene: &mut Scene) {
         let up = self.risen(frame, rate, t);
         if up <= 0.0 || live <= 0.0 {
             return;
@@ -246,8 +275,9 @@ impl Boss {
         };
         // Reduce Motion keeps it still: the flash, the pulse and the dimming
         // still say it.
-        let (reel, turn) = if view.reduce_motion { (0.0, 0.0) } else { (self.reel(t), self.turned(t)) };
-        let mut face = if reel > 0.0 { math::quat_axis_angle([1.0, 0.0, 0.0], -REEL_RAD * reel) } else { QUAT_ID };
+        let (reel, turn, lunge) = if view.reduce_motion { (0.0, 0.0, 0.0) } else { (self.reel(t), self.turned(t), lunge) };
+        let pitch = LUNGE_RAD * lunge - REEL_RAD * reel;
+        let mut face = if pitch != 0.0 { math::quat_axis_angle([1.0, 0.0, 0.0], pitch) } else { QUAT_ID };
         if turn > 0.0 {
             face = math::quat_mul(math::quat_axis_angle([0.0, 1.0, 0.0], std::f32::consts::PI * turn), face);
         }
@@ -368,7 +398,7 @@ mod tests {
         let view = View { reduce_motion: true, ..View::default() };
         let draw = |b: &Boss, frame, t| {
             let mut scene = Scene::default();
-            b.scene(frame, RATE, t, t * 2.0, &view, 1.0, &mut scene);
+            b.scene(frame, RATE, t, t * 2.0, &view, 1.0, 0.0, &mut scene);
             let body = *enemies::bodies(&scene).next().unwrap();
             (body, scene.lists[MeshId::Cube as usize].clone())
         };
@@ -398,7 +428,7 @@ mod tests {
     fn a_knocked_off_plate_falls_away_tumbling_and_is_gone_in_under_a_second() {
         let plates = |b: &Boss, t: f64, view: &View| {
             let mut s = Scene::default();
-            b.scene(1500, RATE, t, 4.0, view, 1.0, &mut s);
+            b.scene(1500, RATE, t, 4.0, view, 1.0, 0.0, &mut s);
             s.lists[MeshId::Cube as usize].clone()
         };
         let view = View::default();
@@ -428,7 +458,7 @@ mod tests {
     fn when_it_gets_away_it_turns_its_back_as_it_sinks() {
         let body = |b: &Boss, t: f64, view: &View| {
             let mut s = Scene::default();
-            b.scene(2000, RATE, t, 4.0, view, 1.0, &mut s);
+            b.scene(2000, RATE, t, 4.0, view, 1.0, 0.0, &mut s);
             let first = *enemies::bodies(&s).next().unwrap();
             first
         };
@@ -457,12 +487,87 @@ mod tests {
     }
 
     #[test]
+    fn it_lunges_at_the_player_with_each_target_it_throws() {
+        // Eight targets a beat apart at 120 BPM from 5 s, then four an
+        // eighth apart: the boss throws all twelve.
+        let mut src = String::from("pulsefire-chart 1\nsong t\nseed 0x1\ndifficulty normal\nppq 480\ntempo 0 120.0\n");
+        for k in 0..8 {
+            src += &format!("tap {} {} any d2\n", 4800 + 480 * k, 1 + k);
+        }
+        for k in 0..4 {
+            src += &format!("tap {} {} any d2\n", 9600 + 240 * k, 9 + k);
+        }
+        let chart = pulsefire_core::chart::Chart::parse(&src).unwrap();
+        let play = crate::game::Play::new(&chart, RATE, [0.0, 1.6, 0.0]);
+        let judge = &play.judge;
+        let targets = judge.targets();
+        let b = Boss::new(targets[0].frame, targets[11].frame + 1, 12).unwrap();
+        let first = targets[0].arrive - judge.lead_frames(&targets[0]);
+        let secs = |s: f32| (s * RATE as f32) as i64;
+        assert_eq!(b.lunge(judge, first - 1, RATE), 0.0, "still before its first throw");
+        assert_eq!(b.lunge(judge, first, RATE), 0.0, "rises from rest as the target leaves");
+        assert!(b.lunge(judge, first + secs(LUNGE_SECS / 4.0), RATE) > 0.99, "all of it a quarter in");
+        let settling = b.lunge(judge, first + secs(LUNGE_SECS * 0.7), RATE);
+        assert!(settling > 0.0 && settling < 0.9, "settling: {settling}");
+        assert_eq!(b.lunge(judge, first + secs(LUNGE_SECS), RATE), 0.0, "upright between throws a beat apart");
+
+        // Drawn: the top pitches towards the player about its centre, so
+        // targets still leave from there.
+        let body = |lunge: f32, view: &View| {
+            let mut s = Scene::default();
+            b.scene(first, RATE, 0.0, 4.0, view, 1.0, lunge, &mut s);
+            let body = *enemies::bodies(&s).next().unwrap();
+            body
+        };
+        let lean = |m: &crate::game::Instance| math::quat_rotate(m.rot, [0.0, 1.0, 0.0])[2];
+        let view = View::default();
+        let (still, lunging) = (body(0.0, &view), body(1.0, &view));
+        assert_eq!(lunging.pos, still.pos);
+        assert!(lean(&lunging) > lean(&still) + 0.1, "towards the player: {}", lean(&lunging));
+        let calm = View { reduce_motion: true, ..View::default() };
+        assert_eq!(body(1.0, &calm).rot, QUAT_ID, "Reduce Motion keeps it upright");
+
+        // Throws an eighth apart overlap: each one is a sharp lunge, but
+        // it never snaps back, falling at most 0.01 a millisecond, and
+        // never stands upright between them.
+        let eighths = targets[8].arrive - judge.lead_frames(&targets[8]);
+        let last_throw = targets[11].arrive - judge.lead_frames(&targets[11]);
+        let step = secs(0.001);
+        let mut last = b.lunge(judge, eighths, RATE);
+        for f in (eighths + step..eighths + secs(1.0)).step_by(step as usize) {
+            let now = b.lunge(judge, f, RATE);
+            assert!(last - now < 0.01, "frame {f}: {last} to {now}");
+            assert!(now > 0.0 || f >= last_throw + secs(LUNGE_SECS), "frame {f}");
+            last = now;
+        }
+
+        // A real run draws it lunging as its first target leaves.
+        let mut play = crate::game::Play::new(&chart, RATE, [0.0, 1.6, 0.0]);
+        play.set_boss([targets[0].frame, targets[11].frame + 1]);
+        let drawn = |frame: i64| {
+            let mut s = Scene::default();
+            play.build_scene(frame, 10.0, 4.0, &[crate::game::HandPose::default(); 2], &mut s);
+            let giant = *enemies::bodies(&s).find(|m| m.scale[2] == SIZE).expect("the boss is up");
+            giant
+        };
+        assert!(lean(&drawn(first + secs(LUNGE_SECS / 4.0))) > lean(&drawn(first - 1)) + 0.1, "in play");
+
+        // A boss that burst throws nothing more, and targets outside its
+        // fight are not its throws.
+        let mut dead = b;
+        dead.killed = Some(0.0);
+        assert_eq!(dead.lunge(judge, first + secs(LUNGE_SECS / 4.0), RATE), 0.0);
+        let later = Boss::new(targets[8].frame, targets[11].frame + 1, 6).unwrap();
+        assert_eq!(later.lunge(judge, first + secs(LUNGE_SECS / 4.0), RATE), 0.0);
+    }
+
+    #[test]
     fn it_shows_its_armour_and_is_gone_when_dead() {
         let (dead, _) = fight(20, 0);
         let view = View::default();
         let draw = |b: &Boss, frame: i64, t: f64| {
             let mut s = Scene::default();
-            b.scene(frame, RATE, t, 4.0, &view, 1.0, &mut s);
+            b.scene(frame, RATE, t, 4.0, &view, 1.0, 0.0, &mut s);
             (enemies::bodies(&s).count(), s.lists[MeshId::Cube as usize].len())
         };
         let fresh = Boss::new(1000, 2000, 10).unwrap();
@@ -477,7 +582,7 @@ mod tests {
     fn the_hit_that_brings_it_half_way_makes_it_reel_back_and_settle() {
         let body = |b: &Boss, t: f64, view: &View| {
             let mut s = Scene::default();
-            b.scene(1500, RATE, t, 4.0, view, 1.0, &mut s);
+            b.scene(1500, RATE, t, 4.0, view, 1.0, 0.0, &mut s);
             let body = *enemies::bodies(&s).next().unwrap();
             (body, s.lists[MeshId::Cube as usize].clone())
         };
@@ -513,7 +618,7 @@ mod tests {
     fn a_stray_into_it_rings_off_its_armour_and_wears_nothing_down() {
         let plates = |b: &Boss, t: f64, view: &View| {
             let mut s = Scene::default();
-            b.scene(1500, RATE, t, 4.0, view, 1.0, &mut s);
+            b.scene(1500, RATE, t, 4.0, view, 1.0, 0.0, &mut s);
             s.lists[MeshId::Cube as usize].clone()
         };
         let view = View::default();

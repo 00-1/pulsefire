@@ -1707,7 +1707,7 @@ mod tests {
         use crate::synth::Reward;
         for rate in [44_100, 48_000, 96_000] {
             for minor in [0, 1] {
-                for reward in [Reward::Stars, Reward::Medal, Reward::Unlock] {
+                for reward in [Reward::Medal, Reward::Unlock] {
                     let q = Arc::new(SfxQueue::new());
                     let mut m = Mixer::new(rate, q.clone());
                     q.push(sfx(Sfx::Reward(reward), 5 | minor << 8));

@@ -22,6 +22,11 @@ impl FrontEnd {
             {
                 self.active = Some(h);
             }
+            // Past every button, a pull shows the rest of the results.
+            if self.screen == Screen::Results && input.trigger_down.contains(&true) && self.can_skip_tally() {
+                self.finish_tally(cmds);
+                return true;
+            }
         }
         if input.confirm {
             // A disappearing RETRY must not turn a confirm into RESUME.

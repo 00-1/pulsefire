@@ -222,7 +222,7 @@ mod tests {
         for beat in (0..256).map(|i| Some(f64::from(i) / 16.)).chain([None]) {
             scene.clear();
             view.reduce_motion = beat.is_none();
-            boss.scene(0, RATE, 0., beat.unwrap_or(0.), &view, 1., &mut scene);
+            boss.scene(0, RATE, 0., beat.unwrap_or(0.), &view, 1., 0., &mut scene);
             let mut reach = [0.0f32; 2];
             for_each_corner(&scene, &meshes, |p, _| {
                 for (px, py) in project(p) {

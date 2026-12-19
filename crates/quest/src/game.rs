@@ -14,6 +14,7 @@ mod aftermath;
 mod clearance;
 mod deflect;
 mod dodge;
+mod escape;
 mod grade;
 mod demo;
 pub(crate) mod hit_body;
@@ -99,8 +100,9 @@ pub struct Scene {
 /// passage) would otherwise reallocate on the frame thread.
 pub const SCENE_RESERVE: usize = 2048;
 /// Tiles carry the debris, digits and words: up to 2,067 in the charts the
-/// gate's bots play. `bot_gate` checks every list.
-const TILE_RESERVE: usize = 3072;
+/// gate's bots play, and 3,860 on RECORDS with everything won and the
+/// performance display on. `bot_gate` and `monkey` check every list.
+const TILE_RESERVE: usize = 5120;
 
 pub fn reserve(list: usize) -> usize {
     if list == MeshId::Tile as usize { TILE_RESERVE } else { SCENE_RESERVE }
@@ -186,10 +188,12 @@ pub const LEFT_COLOUR: [f32; 3] = [0.10, 0.85, 1.00];
 pub const RIGHT_COLOUR: [f32; 3] = [1.00, 0.62, 0.12];
 const ANY_COLOUR: [f32; 3] = [0.85, 0.75, 1.00];
 const MINE_COLOUR: [f32; 3] = [1.00, 0.12, 0.18];
-/// Mine shell (dark, faceted) and its slow purple thorns (GAME_DESIGN §2).
-const MINE_SHELL: [f32; 3] = [0.32, 0.24, 0.40];
+/// Mine shell (nearly black, faceted) and its slow violet thorns
+/// (GAME_DESIGN §2). On a bright sky the shell shows, on a dark one the
+/// thorns: `screenshot targets` measures both in every song.
+const MINE_SHELL: [f32; 3] = [0.05, 0.03, 0.07];
 const MINE_SHELL_GLOW: f32 = 0.25;
-const MINE_RIM: [f32; 3] = [0.60, 0.18, 1.00];
+const MINE_RIM: [f32; 3] = [0.72, 0.34, 1.00];
 /// Reach of the four diagonal thorns, and their thickness, over the shell's
 /// size. An X, never a ring: a ring closed on a shell is a target's "now"
 /// (CI screenshots), and colour alone does not tell them apart.
@@ -198,11 +202,11 @@ const MINE_THORN_W: f32 = 0.26;
 /// The thorns breathe at this rate, off any beat (mines are never shot on one).
 const MINE_RIM_HZ: f64 = 0.4;
 
-/// Mine thorn emissive at display time `t`: 0.35..0.65, phase per target id;
+/// Mine thorn emissive at display time `t`: 0.65..0.85, phase per target id;
 /// always under a target's 100% core.
 fn mine_rim_glow(t: f64, id: u32) -> f32 {
     let ph = (t * MINE_RIM_HZ * std::f64::consts::TAU + f64::from(id)).sin() as f32;
-    0.5 + 0.15 * ph
+    0.75 + 0.1 * ph
 }
 const ARENA_COLOUR: [f32; 3] = [0.20, 0.30, 0.65];
 const SUN_COLOUR: [f32; 3] = [1.0, 0.35, 0.6];
@@ -593,7 +597,7 @@ pub struct View {
     pub sky: f32,
     /// Tutorial demonstration for this run (drawing and sound only).
     pub demo: Option<Demo>,
-    /// Target shell style (`profile::SHELLS`): 0 gem, 1 gem + tumbling
+    /// Target shell style (`profile::SHELLS`): 0 gem, 1 gem in a lying
     /// halo, 2 spinning prism (cube), 3 upright crystal. Drawing only.
     pub shell: u8,
     /// Gun model (`profile::BLASTERS`). Drawing only.
@@ -693,6 +697,8 @@ pub struct Play {
     topples: Vec<topple::Topple>,
     /// Limbs of shot creatures in the air (`torn.rs`).
     torn: Vec<torn::Torn>,
+    /// Missed creatures getting away (`escape.rs`).
+    fleeing: Vec<escape::Fleeing>,
     /// Holds just dropped, falling apart (`aftermath.rs`).
     dropped: Vec<aftermath::Dropped>,
     fx: Vec<Fx>,
@@ -815,6 +821,7 @@ impl Play {
             sheds: Vec::with_capacity(shed::MAX_SHEDS),
             topples: Vec::with_capacity(topple::MAX_TOPPLES),
             torn: Vec::with_capacity(torn::MAX_TORN),
+            fleeing: Vec::with_capacity(escape::MAX_FLEEING),
             dropped: Vec::with_capacity(aftermath::MAX_DROPPED),
             fx: Vec::with_capacity(MAX_FX),
             combo_swell: f64::MIN,
@@ -1300,6 +1307,7 @@ impl Play {
         self.sheds.retain(|s| s.at(t_now).is_some());
         self.topples.retain(|s| s.at(t_now).is_some());
         self.torn.retain(|l| l.at(t_now).is_some());
+        self.fleeing.retain(|f| f.at(t_now).is_some());
         self.dropped.retain(|d| d.live(t_now));
         self.fx.retain(|f| t_now - f.t0 < fx_secs(f.kind));
     }
@@ -1530,6 +1538,8 @@ impl Play {
             Judgement::Miss => {
                 let size = self.judge.radius * 0.85 * if pip { 0.6 } else { 1.0 };
                 self.push_fx(Fx { kind: FxKind::Ghost { size }, pos: p, t0: t, colour: [0.35, 0.35, 0.4] });
+                // The creature itself gets away.
+                self.flee(o, t);
                 // A missed burst says it once, at its head.
                 if !pip {
                     self.push_fx(Fx { kind: FxKind::Mark(Judgement::Miss), pos: p, t0: t, colour: [1.0, 0.2, 0.2] });
@@ -1847,7 +1857,7 @@ impl Play {
 
     /// A boss throws its targets, and in a drop the others swoop. Twin
     /// tethers also follow this path.
-    fn seen_at(&self, tg: &Target, frame: i64) -> [f32; 3] {
+    pub fn seen_at(&self, tg: &Target, frame: i64) -> [f32; 3] {
         let p = a(self.judge.position(tg, frame));
         // Keep the whole approach on the chart path in Reduce Motion,
         // including the other end of a twin and the shield strike test.
@@ -1923,7 +1933,7 @@ impl Play {
         let live = self.live_scale(t);
         let head = a(self.judge.arena.head);
         if let Some(b) = &self.boss {
-            b.scene(frame, self.rate, t, beat, &self.view, live, scene);
+            b.scene(frame, self.rate, t, beat, &self.view, live, b.lunge(&self.judge, frame, self.rate), scene);
         }
         // Both eyes share the lattice. Use the viewer's current position,
         // including in WATCH, while the obstacle stays on its original path.
@@ -2085,6 +2095,7 @@ impl Play {
         shed::shed_scene(&self.sheds, t, scene);
         topple::topple_scene(&self.topples, t, scene);
         torn::torn_scene(&self.torn, t, scene);
+        escape::fleeing_scene(&self.fleeing, t, scene);
         self.dropped_scene(t, scene);
 
         self.fx_scene(t, calm, grades, scene);
@@ -2441,7 +2452,18 @@ pub fn menu_scene(scene: &mut Scene, head: [f32; 3], t: f64, beat: Option<(f64, 
 }
 
 /// How far ATOM's rings lean from lying flat.
-const ATOM_TILT: f32 = 0.42;
+const ATOM_TILT: f32 = 0.36;
+/// How far HALO's ring leans, rolling round like a spun coin.
+const HALO_TILT: f32 = 0.3;
+
+/// A ring of shell radius 1.45 lying `tilt` from flat, leaning towards `yaw`.
+/// Shells never turn a ring's face to the player, who could take it for the
+/// timing ring.
+fn lying_ring(scene: &mut Scene, p: [f32; 3], size: f32, yaw: f32, tilt: f32, c: [f32; 4]) {
+    let turn = math::quat_axis_angle([0.0, 1.0, 0.0], yaw);
+    let lie = math::quat_axis_angle([1.0, 0.0, 0.0], std::f32::consts::FRAC_PI_2 - tilt);
+    scene.push(MeshId::Ring, p, [size * 1.45; 3], math::quat_mul(turn, lie), c);
+}
 
 /// An enemy wearing shell style `shell` (`profile::SHELLS`).
 pub fn shell_scene(scene: &mut Scene, shell: u8, species: Species, st: &Stance, to_hit: f32) {
@@ -2450,11 +2472,8 @@ pub fn shell_scene(scene: &mut Scene, shell: u8, species: Species, st: &Stance, 
     let t = st.beat.map_or(0.0, |b| (b / 64.0).rem_euclid(1.0) as f32 * 64.0);
     let c = [st.body[0], st.body[1], st.body[2], st.glow * 0.8];
     match shell {
-        // HALO: a thin ring tumbling around it.
-        1 => {
-            let tilt = math::quat_axis_angle([1.0, 0.2, 0.0], t * std::f32::consts::PI * 0.25 + id * 0.7);
-            scene.push(MeshId::Ring, p, [size * 1.45; 3], tilt, c);
-        }
+        // HALO: a thin ring lying around it, its lean going round.
+        1 => lying_ring(scene, p, size, t * std::f32::consts::PI * 0.25 + id * 0.7, HALO_TILT, c),
         // PRISM: four small cubes circling over its head.
         2 => {
             for k in 0..4 {
@@ -2485,13 +2504,11 @@ pub fn shell_scene(scene: &mut Scene, shell: u8, species: Species, st: &Stance, 
                 scene.push(MeshId::Cube, [p[0], p[1] + size * y, p[2]], [size * s; 3], turn, c);
             }
         }
-        // ATOM: two thin rings crossing, like tilted orbits. They never turn
-        // their face to the player, who could take one for the timing ring.
+        // ATOM: two thin rings crossing, like tilted orbits.
         6 => {
             for (k, way) in [1.0f32, -1.0].into_iter().enumerate() {
-                let turn = math::quat_axis_angle([0.0, 1.0, 0.0], way * t * std::f32::consts::PI * 0.25 + id + k as f32 * std::f32::consts::FRAC_PI_2);
-                let lie = math::quat_axis_angle([1.0, 0.0, 0.0], std::f32::consts::FRAC_PI_2 - ATOM_TILT);
-                scene.push(MeshId::Ring, p, [size * 1.45; 3], math::quat_mul(turn, lie), c);
+                let yaw = way * t * std::f32::consts::PI * 0.25 + id + k as f32 * std::f32::consts::FRAC_PI_2;
+                lying_ring(scene, p, size, yaw, ATOM_TILT, c);
             }
         }
         _ => {}
@@ -3503,7 +3520,7 @@ mod tests {
             assert_eq!(bars.len(), 2, "the two bars of the X");
             for c in bars {
                 assert_eq!(c[..3], MINE_RIM);
-                assert!(c[3] >= 0.35 - 1e-6 && c[3] <= 0.65 + 1e-6 && c[3] < core_glow(0.0));
+                assert!(c[3] >= 0.65 - 1e-6 && c[3] <= 0.85 + 1e-6 && c[3] < core_glow(0.0));
             }
         }
         // Slow: under 0.1 change in emissive per 90 Hz frame.
@@ -3732,16 +3749,63 @@ mod tests {
             assert_eq!(total(&sc, mesh), total(&plain, mesh) + n * enemies, "shell {shell}");
             assert_eq!(here(&sc), 1, "the enemy stays");
         }
-        // ATOM's rings stay edge-on: a ring facing the player means "shoot as it closes".
-        for b in 0..64 {
-            let mut sc = Scene::default();
-            let st = Stance { pos: [0.0, 1.6, -7.0], face: QUAT_ID, size: 0.2, body: [1.0; 3], trim: [1.0; 3], glow: 1.0, beat: Some(f64::from(b) * 0.37), id: 3 };
-            shell_scene(&mut sc, 6, enemies::common(0, 0), &st, 5.0);
-            for r in &sc.lists[MeshId::Ring as usize] {
-                assert!(math::quat_rotate(r.rot, [0.0, 0.0, 1.0])[2].abs() < 0.45);
+        // A shell's ring stays a thin ellipse from the player's eyes wherever
+        // the target is: one facing them means "shoot as it closes".
+        let head = a(p.judge.arena.head);
+        for (shell, n) in [(1, 1), (6, 2)] {
+            for tg in p.judge.targets() {
+                let pos = a(p.judge.position(tg, tg.frame));
+                let sight = [pos[0] - head[0], pos[1] - head[1], pos[2] - head[2]];
+                let far = sight.iter().map(|v| v * v).sum::<f32>().sqrt();
+                for b in 0..64 {
+                    let mut sc = Scene::default();
+                    let st = Stance { pos, face: QUAT_ID, size: 0.2, body: [1.0; 3], trim: [1.0; 3], glow: 1.0, beat: Some(f64::from(b)), id: tg.id };
+                    shell_scene(&mut sc, shell, enemies::common(0, 0), &st, 5.0);
+                    assert_eq!(sc.lists[MeshId::Ring as usize].len(), n);
+                    for r in &sc.lists[MeshId::Ring as usize] {
+                        let face = math::quat_rotate(r.rot, [0.0, 0.0, 1.0]);
+                        let open = (0..3).map(|k| face[k] * sight[k]).sum::<f32>().abs() / far;
+                        assert!(open < 0.75, "shell {shell}: {open} as wide as a ring that faces the player");
+                    }
+                }
             }
         }
         assert_eq!(p.judge.radius, play().judge.radius, "hit volume unchanged");
+    }
+
+    #[test]
+    fn everything_on_the_ride_shares_one_light() {
+        // The renderer lights the whole ride with one ramp, worked out from
+        // the first piece (`render/palette.rs`). These are all its inputs.
+        let light = |i: &Instance| (i.pos[3], i.scale, i.rot, i.color[1]);
+        let shared = |sc: &Scene, what: &str| {
+            let first = light(&sc.ground[0].inst);
+            assert!(sc.ground.iter().all(|g| light(&g.inst) == first), "{what}");
+        };
+        let hands = [HandPose { pos: [0.2, 1.3, -0.3], rot: QUAT_ID, valid: true }; 2];
+        let mut movers = 0;
+        for spec in pulsefire_audio::song::CATALOGUE {
+            let track = PulseTrack::from_song(&Song::generate(spec));
+            let (arena, sun) = pulsefire_game::catalogue::arena_palette(0, spec.id);
+            let theme = pulsefire_game::catalogue::theme(spec.id);
+            let mut view = View { arena, sun, theme, ..View::default() };
+            for calm in [false, true] {
+                view.reduce_motion = calm;
+                // Off the beat and on it, over the whole song: drops too.
+                for k in 0..80 {
+                    let beat = f64::from(k) * 5.25;
+                    let mut sc = Scene::default();
+                    ambient_scene(&mut sc, beat * 0.5, Some((beat, Some(&track))), &hands, &view, false);
+                    shared(&sc, &format!("{} menu, beat {beat}", spec.id));
+                    let mut sc = Scene::default();
+                    let show = (!calm).then_some(&track.show);
+                    super::arena(&mut sc, &view, beat, None, track.at(beat), 0.4, 0.3, show, 1.0);
+                    shared(&sc, &format!("{} song, beat {beat}", spec.id));
+                    movers += sc.ground.iter().filter(|g| g.inst.color[3] != 0.0).count();
+                }
+            }
+        }
+        assert!(movers > 0, "met something that moves");
     }
 
     #[test]
