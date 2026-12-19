@@ -41,10 +41,18 @@ fn entrance_survives_missing_polls_and_is_not_replayed_on_rewind() {
             rig.step(&[], None, false);
         }
         rig.app.pause(&mut rig.host);
+        if !recover {
+            // An output change can lose the old mixer as well as the
+            // anchor. Its last entrance must survive on the paused run.
+            rig.host.transport = Arc::new(Transport::default());
+            rig.host.deck = Deck::new(Mixer::new(RATE, Arc::new(SfxQueue::new())), rig.host.transport.clone());
+        }
         rig.no_clock = false;
         rig.press(Act::Resume);
         rig.step(&[], None, false);
-        assert!(rig.host.deck.mixer.frame() < at);
+        assert_eq!(rig.app.screen(), Screen::Playing);
+        assert!((1..at).contains(&rig.host.deck.mixer.frame()));
+        assert!(!rig.host.deck.mixer.events().is_empty());
         assert!(entrances(&rig.host.deck.mixer).is_empty(), "offset {offset}, recovered {recover}");
         assert!(!rig.host.cues.iter().any(|c| matches!(c, Cue::Sfx(cmd) if cmd.sfx == Sfx::BossRise)));
     }

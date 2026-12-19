@@ -1360,6 +1360,32 @@ mod tests {
     }
 
     #[test]
+    fn boss_entrance_yields_to_shots_and_movement_warnings() {
+        for shots in [SFX_VOICES - 1, SFX_VOICES] {
+            let q = Arc::new(SfxQueue::new());
+            let mut m = Mixer::new(48_000, q.clone());
+            let entrance = m.controls().next_entrance();
+            m.load(Arc::from([FrameEvent::boss_rise(96, 0.6), FrameEvent::obstacle(192, ObstacleCue::Left)]), 0);
+            m.set_playing(true);
+            for i in 0..shots {
+                assert!(q.push(sfx(Sfx::Shot, i as u32)));
+            }
+            m.render(&mut [0.0; 192]);
+            assert!(!entrance.reached());
+            m.render(&mut [0.0; 192]);
+            // Even a dropped entrance stays behind us on a pause rewind.
+            assert!(entrance.reached());
+            let voices = |m: &Mixer, s| m.sfx.iter().filter(|v| v.active && v.patch == Patch::Sfx(s)).count();
+            assert_eq!(voices(&m, Sfx::Shot), shots);
+            assert_eq!(voices(&m, Sfx::BossRise), SFX_VOICES - shots);
+            m.render(&mut [0.0; 192]);
+            assert_eq!(voices(&m, Sfx::BossRise), 0);
+            assert_eq!(voices(&m, Sfx::Shot), SFX_VOICES - 1);
+            assert_eq!(voices(&m, Sfx::Obstacle(ObstacleCue::Left)), 1);
+        }
+    }
+
+    #[test]
     fn pause_failure_and_seek_release_only_the_boss_voice() {
         for stop in 0..3 {
             let q = Arc::new(SfxQueue::new());
