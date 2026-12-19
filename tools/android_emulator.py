@@ -2,6 +2,7 @@
 """Plays the real APK on a booted Android emulator and checks what it does.
 
     tools/android_emulator.py APK OUTDIR
+    tools/android_emulator.py --self-test
 
 The APK is an x86_64 build that also carries `tools/stub_xr`, a scripted
 OpenXR runtime. So the game's NativeActivity, JNI calls, AAudio stream, saves,
@@ -21,6 +22,8 @@ import subprocess
 import sys
 import time
 import zlib
+
+import headset_log
 
 PKG = "uk.home.pulsefire"
 ACTIVITY = f"{PKG}/android.app.NativeActivity"
@@ -168,9 +171,46 @@ def write_profile():
     shell(f"run-as {PKG} sh -c 'mkdir -p files && printf \"pulsefire-profile 1\\nset recentre_on_start 1\\ntutorial 1\\ncalibrated 1\\n\" > files/profile.txt'")
 
 
-def tracks():
-    """Processes with a track in Android's audio mixer, playing or not."""
-    return re.findall(r"^\s+(?:\S\s+)?\d+\s+(?:yes|no)\s+(\d+)\s", shell("dumpsys media.audio_flinger"), re.M)
+def tracks(dump, active_only=False):
+    """AudioFlinger playback rows start with optional type, Id, Active, Client PID."""
+    rows = re.findall(r"^[ \t]*(?:\S[ \t]+)?\d+[ \t]+(yes|no)[ \t]+(\d+)\b", dump, re.M)
+    return {pid for active, pid in rows if not active_only or active == "yes"}
+
+
+def mixer(out, name):
+    dump = shell("dumpsys media.audio_flinger", check=True)
+    (out / name).write_text(dump)
+    return dump
+
+
+def return_errors(lines, dump, pid):
+    # The worker logs its duration even on failure. A later retry must
+    # not hide an error, nor may an idle track count as playback.
+    audio = headset_log.Log(lines)
+    errors = list(audio.audio_failures)
+    if not any(fields[:2] == ("48000", "2") for fields in audio.hits["opened"]):
+        errors.append("no fresh 48 kHz stereo stream")
+    if pid not in tracks(dump, active_only=True):
+        errors.append("game's track inactive or missing after RESUME")
+    return errors
+
+
+def self_test():
+    tag = "12-19 09:00:00.000  123  456 I pulsefire: "
+    opened = tag + "AAudio: rate 48000 ch 2 fmt PCM_Float sharing Shared perf LowLatency burst 192 buffer 384/768"
+    took = tag + "audio reopen took 30.0 ms"
+    active = " F  17  yes  123  4"
+    idle = "    17   no  123  4"
+    assert tracks(idle) == {"123"}  # Still a leak while Home.
+    assert not return_errors([opened, took], active, "123")
+    assert return_errors([opened, took], idle + "\n 18 yes 1234 4", "123")
+    assert return_errors([took], active, "123")
+    # AAudio can report the format before request_start fails. Even a
+    # successful retry and active mixer track must leave this failure visible.
+    failure = "audio reopen failed: AAudio start: Error"
+    lines = [opened, tag + failure, took, opened, took, tag + "run resume"]
+    assert return_errors(lines, active, "123") == [failure]
+    print("android_emulator.py: ok")
 
 
 def shoot(headset, secs):
@@ -245,8 +285,8 @@ def main(apk, out):
         s = headset.stats()
         need(s["counts"].get("pulls", 0) >= 10, f"trigger pulls read ({s['counts'].get('pulls')})")
         need(s["counts"].get("pcm", 0) + s["counts"].get("buzzes", 0) > 0, "shots felt")
-        need(shell(f"pidof {PKG}") in tracks(), "the game's track is in the audio mixer")
-        (out / "audio_flinger.txt").write_text(shell("dumpsys media.audio_flinger"))
+        playing = mixer(out, "audio_flinger.txt")
+        need(shell(f"pidof {PKG}") in tracks(playing, active_only=True), "the game's track is active")
 
         print("\n-- interruptions")
         log.mark()
@@ -294,13 +334,17 @@ def main(apk, out):
         time.sleep(2)
         need(shell(f"pidof {PKG}") == pid, "Home: still in memory")
         log.wait(r"audio closed while the session is stopped", "Home: audio stream closed")
-        need(pid not in tracks(), "Home: no audio track of the game's left")
+        need(pid not in tracks(mixer(out, "audio_home.txt")), "Home: no audio track of the game's left")
         log.mark()
+        returning = log.at  # resume() marks again before pressing A.
         launch()
         headset.say("ready")
         log.wait(r"-> FOCUSED", "back from Home: in focus")
-        log.wait(r"audio reopen took", "back from Home: audio stream open")
+        log.wait(headset_log.RE["reopen"], "back from Home: reopen worker finished")
         resume(log, headset, "Home")
+        resumed = mixer(out, "audio_resumed.txt")
+        errors = return_errors(log.text(returning).splitlines(), resumed, pid)
+        need(not errors, "back from Home: " + ("; ".join(errors) or "48 kHz stereo track active after RESUME"))
 
         log.mark()
         headset.say("head 0.5 1.6 0.2 40 0")
@@ -362,6 +406,9 @@ def main(apk, out):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--self-test"]:
+        self_test()
+        sys.exit()
     if len(sys.argv) != 3:
         sys.exit(__doc__)
     main(sys.argv[1], pathlib.Path(sys.argv[2]))
