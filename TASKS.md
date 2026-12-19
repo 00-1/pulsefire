@@ -116,6 +116,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] After pass A4 (XS, any worker; **Fresh guns and quick launches** in [headset-checks](docs/headset-checks.md)): if `latch` p99 stays under 1 ms in songs, leave `STALE` (`quest/src/latch.rs`) alone. If it is often higher, find what the frame waits for (`launch draw` lines split it) before tuning it. If `pipelines:` is no shorter on a second launch, remove `quest/src/pipeline_cache.rs`.
 
 ## From cloud agents
+- [ ] Owner, headset: in the OVERDRIVE lesson, is the floating X/A letter noticed without words in the first bar? ([report](docs/cloud/tutorial-20261219-2252.md))
 - [ ] Owner, on headset (pass C): do the targets on Normal and Expert now rise and fall with the tune in a way that reads as natural? Are mines at rows 1.5 and 3.5 still easy to spot? ([report](docs/cloud/charts-20261219-2251.md))
 - [ ] Owner on headset: duck a beam, then lean past a wall. Can you tell them apart without looking? The levels are `air * 0.5 + buzz * 0.2` in `audio/src/synth/overhead.rs`. ([report](docs/cloud/gunship-audio-20261219-2318.md))
 - [ ] lw11: add a "whoosh overhead" row to `sim/src/mix.rs` FEEDBACK with `Sfx::whoosh_variant(true, 7)` next to the gunship rows. ([report](docs/cloud/gunship-audio-20261219-2318.md))
