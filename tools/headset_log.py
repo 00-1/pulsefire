@@ -227,6 +227,12 @@ def show(x, digits=1):
     return "-" if x is None else f"{x:.{digits}f}"
 
 
+def latest_taps(rows, key):
+    # Keep both ranks from one rolling window. Empty display windows log zeros.
+    pair = rows[-1].get(key) if rows else None
+    return "/".join(show(x) for x in pair) if pair and pair != (0, 0) else "-"
+
+
 def run_table(log):
     head = ["#", "song", "diff", "kind", "Hz", "fov", "eye", "glow", "poll", "missed", "gpu p50", "gpu p99", "cpu p99", "tap>app", "tap>eye", "xruns", "hit ms", "end"]
     rows = [head]
@@ -237,7 +243,7 @@ def run_table(log):
         end = " ".join([r["end"]] + ([r["grade"], r["acc"] + "%"] if "grade" in r else []))
         rows.append([str(i), r["song"], r["diff"], r["kind"], show(hz, 0), p[-1]["fov"] if p else "-", r["eye"], r["glow"], r["poll"],
                      f"{r['missed']:.0f}/{r['frames']:.0f}", show(mid(p, "gpu", 0)), show(top(p, "gpu", 1)), show(top(p, "cpu", 1)),
-                     "/".join(show(mid(p, "sync", k), 0) for k in (0, 1)), "/".join(show(mid(p, "display", k), 0) for k in (0, 1)),
+                     latest_taps(p, "sync"), latest_taps(p, "display"),
                      f"{r['xruns']:.0f}", hit, end])
     w = [max(len(r[c]) for r in rows) for c in range(len(head))]
     return "\n".join("  ".join(x.ljust(n) for x, n in zip(r, w)).rstrip() for r in rows)
@@ -298,7 +304,7 @@ def checks(log):
     if log.mixed_missed:
         add("A4", "LOOK", f"missed frames across playback transitions: {log.mixed_missed:.0f}")
     if h["sync"]:
-        add("A4", "LOOK", "tap>app and tap>eye (p50/p99, ms) are in the table: compare runs that differ only in poll")
+        add("A4", "LOOK", "compare tap>app and tap>eye (predicted display) on fresh launches differing only in poll")
     for point, ms, at in h["lead"][-1:]:
         add("A4", "LOOK", f"PULL: a {point}% fire point is {ms} ms ahead of the runtime's (at {at}% or less)")
     never("clamp", "A4", "trigger times outside the sync interval", "LOOK")
@@ -345,7 +351,9 @@ def report(text):
     builds = ", ".join(dict.fromkeys(x["build"] for x in log.launches)) or "unknown (start line missing)"
     out = [f"{log.lines} lines, {len(log.launches)} launches, build {builds}", ""]
     if log.runs:
-        out += ["Runs (gpu/cpu p99 worst, the rest medians, ms; first 8 s of each run left out of both)", run_table(log), ""]
+        out += ["Runs (Hz and GPU p50 medians, GPU/CPU p99 worst, timings in ms, first 8 reports after start or resume skipped)",
+                "Taps show the final retained p50/p99 over up to 600 presses, possibly including menus and earlier songs.",
+                run_table(log), ""]
     else:
         out += ["No runs in the log (builds before the `run start` line do not write them).", ""]
     order = ["FAIL", "LOOK", "PASS", "NOT SEEN"]
@@ -407,6 +415,11 @@ def self_test():
     assert top(a["perf"], "gpu", 1) == 6.0, "the menu's seconds are left out"
     assert (b["end"], b["missed"], b["xruns"], b["glow"]) == ("quit", 19, 2, "off") and (a["eye"], b["eye"]) == ("-", "123%"), "the pause's missed frames do not count"
     assert len(b["perf"]) == 2 * (20 - WARM_UP)
+    # Put the changed reading at the end of the second run.
+    late = sample().rsplit("6.0 p99 11.0ms", 1)
+    table = run_table(Log("6.3 p99 22.1ms".join(late).splitlines()))
+    assert "6.3/22.1" in table and "41.0/49.0" in table
+    assert latest_taps([], "sync") == latest_taps([{"display": (0, 0)}], "display") == "-"
     got = {(v, t.split(":")[0]) for _, v, t in checks(log)}
     for want in [("PASS", "panics"), ("PASS", "90 Hz"), ("FAIL", "120 Hz"), ("LOOK", "audio xruns"), ("NOT SEEN", "SECTION loop"), ("PASS", "thread priorities")]:
         assert want in got, (want, got)
