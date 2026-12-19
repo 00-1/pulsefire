@@ -30,6 +30,7 @@ mod rest;
 mod rival;
 mod scoring;
 mod shed;
+mod slither;
 mod split;
 mod startle;
 mod cower;
@@ -2133,7 +2134,7 @@ impl Play {
         }
 
         if live > 0.0 {
-            self.hold_scene(frame, spin_time, live, grades, scene);
+            self.hold_scene(frame, spin_time, (!calm).then_some(beat), live, grades, scene);
         }
         obstacles::scene_from(scene, &self.view, self.judge.obstacles().list(), self.first_pending(), frame, self.rate, &self.dodge_arena(), self.rest.head(self.judge.obstacles().list().get(self.first_pending())), live, pulse.kick);
         let from = self.first_pending();
@@ -2404,7 +2405,7 @@ impl Play {
         if self.view.reduce_motion { HOLD_REST } else { hold_beam_bright(h, frame, self.rate) }
     }
 
-    fn hold_scene(&self, frame: i64, t: f64, live: f32, grades: &mut Grades, scene: &mut Scene) {
+    fn hold_scene(&self, frame: i64, t: f64, beat: Option<f64>, live: f32, grades: &mut Grades, scene: &mut Scene) {
         const STEPS: usize = 12;
         let approach = self.judge.approach_frames();
         let head = a(self.judge.arena.head);
@@ -2431,7 +2432,9 @@ impl Play {
                 let mid = [0, 1, 2].map(|i| (prev[i] + p[i]) / 2.0);
                 scene.sightlines.trail(mid, w * 0.7);
                 let shade = crate::hold_tone::shade(k, STEPS);
-                scene.push(MeshId::Cube, mid, [w, w, w * 0.6], joint_rot(prev, p, head, mid), [colour[0] * shade, colour[1] * shade, colour[2] * shade, bright]);
+                // Waiting, the body breathes on the beat; held, it keeps still.
+                let across = w * slither::swell(beat.filter(|_| matches!(h.state, HoldState::Waiting)), u);
+                scene.push(MeshId::Cube, mid, [across, across, w * 0.6], joint_rot(prev, p, head, mid), [colour[0] * shade, colour[1] * shade, colour[2] * shade, bright]);
                 prev = p;
             }
             let end = a(self.judge.hold_point(h, 1.0));
@@ -5173,6 +5176,47 @@ mod tests {
             assert!(path.all(|c| c.color[3] == HOLD_REST));
         }
         assert_ne!(locks[0], locks[2]);
+    }
+
+    #[test]
+    fn a_waiting_holds_body_breathes_on_the_beat_and_keeps_its_path() {
+        let chart = Chart::parse(HOLD_CHART).unwrap();
+        let mut p = Play::new(&chart, RATE, [0.0, 1.6, 0.0]);
+        let h = p.judge.holds()[0].clone();
+        let frame = h.start - p.judge.approach_frames() / 2;
+        let mut cues = Vec::new();
+        p.update(frame, 0.0, &mut cues);
+        // The joints sit half way between the path's 12 samples, head first.
+        let mids: Vec<[f32; 3]> = (1..=12)
+            .map(|k| {
+                let (a0, a1) = (a(p.judge.hold_point(&h, (k - 1) as f32 / 12.0)), a(p.judge.hold_point(&h, k as f32 / 12.0)));
+                [0, 1, 2].map(|i| (a0[i] + a1[i]) / 2.0)
+            })
+            .collect();
+        let joints = |p: &Play, beat: f64| -> Vec<[f32; 3]> {
+            let mut scene = Scene::default();
+            p.build_scene(frame, frame as f64 / RATE as f64, beat, &[HandPose::default(); 2], &mut scene);
+            let cubes = &scene.lists[MeshId::Cube as usize];
+            mids.iter()
+                .map(|m| {
+                    let c = cubes.iter().find(|c| c.pos[..3] == m[..] && c.scale[0] > 0.05).expect("a joint on every mid");
+                    [c.scale[0], c.scale[1], c.scale[2]]
+                })
+                .collect()
+        };
+        let on_beat = joints(&p, 8.05);
+        let later = joints(&p, 8.25);
+        // Just after the beat the joint behind the head swells; a quarter beat
+        // on, the crest is half way down. Lengths never change, only widths.
+        assert!(on_beat[0][0] > later[0][0] * 1.1, "head joint swells on the beat: {:?} {:?}", on_beat[0], later[0]);
+        assert!(later[5][0] > on_beat[5][0] * 1.1, "crest half way down a quarter beat on");
+        for (x, y) in on_beat.iter().zip(&later) {
+            assert_eq!(x[2], y[2], "length along the path stays");
+            assert_eq!(x[0], x[1]);
+        }
+        // Reduce Motion holds the body still whatever the beat.
+        p.view.reduce_motion = true;
+        assert_eq!(joints(&p, 8.0), joints(&p, 8.25));
     }
 
     #[test]
