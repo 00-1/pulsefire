@@ -317,7 +317,13 @@ impl Tutorial {
 
     /// Chart for the current stage's next attempt starting at `start_bar`.
     pub fn chart(&self, start_bar: u64) -> Chart {
-        stage_chart(self.stage(), start_bar)
+        let mut chart = stage_chart(self.stage(), start_bar);
+        if self.stage() == Stage::Pulse && self.tries > 0 {
+            // Keep the familiar downbeats, but give a struggling player
+            // a full bar to read the timing meter and line up the next shot.
+            chart.notes.retain(|n| n.tick % BAR == 0);
+        }
+        chart
     }
 
     /// The attempt is over (all its notes judged). `t` is the effects clock.
@@ -500,6 +506,47 @@ mod tests {
         let mut s = perfect_score(&stage_chart(Stage::Mines, 0));
         s.mine_hit = 1;
         assert!(!passed(Stage::Mines, &s));
+    }
+
+    #[test]
+    fn pulse_one_hand_retries_then_passes_on_three_downbeats() {
+        use pulsefire_core::{chart::Hand, geom::Ray, judge::Shot};
+
+        for seated in [false, true] {
+            for hand in [Hand::Left, Hand::Right] {
+                let mut tut = Tutorial::new();
+                for (bar, hits, verdict) in [(1, 5, Verdict::Retry), (6, 2, Verdict::Retry), (11, 3, Verdict::Passed)] {
+                    let chart = tut.chart(bar);
+                    let ticks: Vec<_> = chart.notes.iter().map(|n| n.tick).collect();
+                    if bar == 1 {
+                        assert_eq!(ticks.len(), 8);
+                    } else {
+                        assert_eq!(ticks, [0, 1, 2, 3].map(|i| (bar + i) * BAR));
+                        chart.validate().unwrap();
+                    }
+
+                    let arena = Arena { seated, ..Arena::default() };
+                    let mut judge = Judge::new(&chart, 48_000, arena);
+                    // Miss the opening beat(s), then catch up with one controller.
+                    let x = if hand == Hand::Left { -0.2 } else { 0.2 };
+                    let origin = arena.head + v3(x, -0.3, -0.3);
+                    let mut shots = Vec::new();
+                    for t in &judge.targets()[ticks.len() - hits..] {
+                        let dir = judge.position(t, t.frame) - origin;
+                        shots.push(Shot { frame: t.frame, hand, ray: Ray { origin, dir } });
+                    }
+                    let mut out = Vec::new();
+                    judge.update(&shots, judge.last_frame() + 48_000, &mut out);
+                    let mut score = ScoreState::new(chart.difficulty, true);
+                    for o in &out {
+                        score.apply(o);
+                    }
+                    assert_eq!(score.perfect as usize, hits);
+                    assert_eq!(tut.finish(&score, bar as f64 * 4.0), verdict);
+                }
+                assert_eq!(tut.stage(), Stage::Colours);
+            }
+        }
     }
 
     #[test]
