@@ -513,6 +513,21 @@ fn parade_walk(bar: u32, step: u8) -> (i32, f32) {
     (line[i], [0.98, 0.82, 0.94, 0.83, 1.0][i])
 }
 
+// The lift's arp and hook use the same pulse. Answer sustained notes
+// on swung eighths, expanding into a three-note climb in the fourth
+// bar. Leave the last half of the turnaround to the lead and snare.
+fn parade_pulse(bar: u32, step: u64) -> f32 {
+    match (bar % 8, step) {
+        (7, 8..) => 0.18,
+        (3 | 7, 2) => 0.44,
+        (3 | 7, 4) => 0.52,
+        (_, 6) => 0.62,
+        (2 | 6, 10) => 0.56,
+        (_, 14) if bar % 4 != 2 => 0.48,
+        _ => 0.26,
+    }
+}
+
 const MOTH_PARADE: Style = Style {
     // Mixolydian I bVII IV I over a walking bass. Shuffled: even steps only.
     chords: [0, 6, 3, 0],
@@ -754,7 +769,7 @@ const MUSIC_TRIM_DB: [(&str, f32); 13] = [
     ("copper-circuit", -1.3),
     ("undertow", -1.8),
     ("parallax-engine", -1.8),
-    ("moth-parade", -2.2),
+    ("moth-parade", -2.1),
     ("salt-radio", -2.2),
     ("second-wind", -1.7),
     ("night-courier", -2.6),
@@ -1227,6 +1242,8 @@ impl Song {
                                 bloom_pulse(bar_in_sec, st)
                             } else if spec.id == "parallax-engine" {
                                 parallax_pluck(bar_in_sec, st)
+                            } else if spec.id == "moth-parade" {
+                                parade_pulse(bar_in_sec, st)
                             } else if i % round == 0 {
                                 0.5
                             } else {
