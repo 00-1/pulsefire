@@ -1,7 +1,7 @@
 //! What was built along the way: a gate over it every eight bars, towers and
 //! viaducts beside it, ruins, bridges and loose stones in the valley,
 //! First Light's abbey, Glasswork's crystal towers, Ember Relay's forge,
-//! Second Wind's lighthouse and jetty (`harbour`),
+//! Static Bloom's garden, Second Wind's lighthouse and jetty (`harbour`),
 //! and Night Courier's railway (`city`).
 //!
 //! A gate stands on a bar line, so the player passes under it on a downbeat.
@@ -14,6 +14,7 @@ use super::*;
 mod abbey;
 mod city;
 mod forge;
+mod garden;
 mod glass;
 mod harbour;
 
@@ -45,6 +46,7 @@ enum Side {
     Abbey,
     Crystal,
     Forge,
+    Garden,
     Lighthouse,
     Tower,
     Stack,
@@ -72,7 +74,7 @@ fn sides(theme: usize) -> [Side; 3] {
         0 => [Abbey, Abbey, Stack],
         1 => [Crystal; 3],
         2 => [Forge; 3],
-        3 => [Tower, Temple, Stack],
+        3 => [Garden; 3],
         4 => [Temple, Tower, Viaduct],
         5 => [Stack, Viaduct, Tower],
         6 => [Temple, Stack, Tower],
@@ -108,7 +110,7 @@ pub(super) fn taken(theme: usize, piece: usize, x: f32, z: f32) -> bool {
         return true;
     }
     side_of(theme, piece).is_some_and(|(kind, side)| match kind {
-        Side::Abbey | Side::Crystal | Side::Forge => x * side >= FIELD_X,
+        Side::Abbey | Side::Crystal | Side::Forge | Side::Garden => x * side >= FIELD_X,
         _ => x * side > SIDE_X - 5.0 && (kind == Side::Viaduct || (z - SIDE_Z).abs() < 5.5),
     })
 }
@@ -252,6 +254,7 @@ impl Faces {
             Side::Abbey => self.abbey(side),
             Side::Crystal => self.crystals(piece, side),
             Side::Forge => self.forge(piece, side),
+            Side::Garden => self.garden(piece, side),
             Side::Lighthouse => self.lighthouse(piece, side),
             // A ruined keep: battlements, one corner fallen, slits of light.
             Side::Tower => {
