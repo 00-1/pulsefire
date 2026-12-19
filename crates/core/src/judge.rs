@@ -83,7 +83,9 @@ pub const PIP_RADIUS_SCALE_EASY: f32 = 0.9;
 ///   Recorded inputs still judge as in rules 11.
 /// * 13: settle buffered polls and expiries before recording a section
 ///   practice best. Whole-song outcomes and replay points are unchanged.
-pub const RULES: u16 = 13;
+/// * 14: interpolate moving custom pulls on controller timestamps.
+///   Recorded shot frames still judge as in rules 13.
+pub const RULES: u16 = 14;
 /// Newest rules a v1-v4 replay (no rules field) can have been recorded
 /// under: those formats predate rules 3.
 pub const RULES_LEGACY_MAX: u16 = 2;

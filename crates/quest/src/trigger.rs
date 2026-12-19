@@ -153,7 +153,9 @@ pub struct Analog {
 struct Pull {
     down: bool,
     /// Last sync (XrTime) and the value it read.
-    last: Option<(i64, f32)>,
+    last: Option<(i64, Analog)>,
+    /// Last distinct reading increased, retained across duplicate polls.
+    rising: bool,
 }
 
 impl Pull {
@@ -163,17 +165,33 @@ impl Pull {
         // A returning action may already be held. The digital fallback
         // or the other button in BOTH may have kept the gate armed.
         let changed = self.last.is_some() && down != self.down;
-        let (t, _) = sane_time(a.last_change_time, self.last.map(|l| l.0), sync);
-        let time = match self.last {
-            Some((prev, from)) if changed && t > prev && from != a.value => {
-                let level = if down { point } else { release };
-                let after = ((a.value - level) / (a.value - from)).clamp(0.0, 1.0);
-                t - ((t - prev).min(MAX_SPREAD_NS) as f64 * f64::from(after)) as i64
+        let (t, corrected) = sane_time(a.last_change_time, self.last.map(|l| l.0), sync);
+        // On a moving pull the previous value predates the poll that saw it.
+        // Even both readings can predate that poll. Only trust a short,
+        // advancing pair inside the edge history. A resting value has no
+        // known start of motion, so keep the last-sync estimate there.
+        let mut time = t;
+        if let Some((prev, last)) = self.last {
+            let at = last.last_change_time;
+            let advancing = !corrected && sync >= prev && t > at;
+            if changed && last.value != a.value {
+                let moving = down && self.rising && advancing && t.saturating_sub(at) <= MAX_SPREAD_NS
+                    && !sane_time(at, Some(prev), sync).1;
+                let start = if moving { at } else { prev };
+                if t > start {
+                    let level = if down { point } else { release };
+                    let after = ((a.value - level) / (a.value - last.value)).clamp(0.0, 1.0);
+                    time -= ((t - start).min(MAX_SPREAD_NS) as f64 * f64::from(after)) as i64;
+                }
             }
-            _ => t,
-        };
+            self.rising = if a.value == last.value && t == at {
+                self.rising && !corrected && sync >= prev
+            } else {
+                advancing && !down && a.value > last.value
+            };
+        }
         self.down = down;
-        self.last = Some((sync, a.value));
+        self.last = Some((sync, a));
         Sample { down, changed, last_change_time: time }
     }
 }
@@ -488,6 +506,36 @@ mod tests {
         for (i, v) in [0.19, 0.21, 0.18, 0.22].into_iter().enumerate() {
             let t = 1060 + 11 * i as i64;
             assert!(!p.sync(analog(v, t), (t + 1) * MS, 0.2).changed);
+        }
+    }
+
+    #[test]
+    fn moving_pull_uses_sample_time_even_when_polls_repeat() {
+        // A linear pull crosses 25% at 1004 ms. At 48 kHz the old
+        // estimate was up to 192 frames late once the first poll hit 1008.
+        for lag in 0_i64..=10 {
+            for poll in [2, 4, 8] {
+                let mut p = Pull::default();
+                let mut read = |v, stamp, now: i64| p.sync(analog(v, stamp), (now + lag) * MS, 0.25);
+                read(0.0, 992, 992);
+                for dt in (0..8).step_by(poll) {
+                    assert!(!read(0.125, 1000, 1000 + dt).changed);
+                }
+                let edge = read(0.375, 1008, 1008);
+                assert!(edge.changed && edge.down);
+                assert_eq!(edge.last_change_time, 1004 * MS);
+            }
+        }
+    }
+
+    #[test]
+    fn moving_pull_requires_a_recent_uninterrupted_rise() {
+        for (v, stamp) in [(0.125, 0), (0.125, 1011), (0.125, 980), (0.25, 1000), (0.3, 1000)] {
+            let mut p = Pull::default();
+            p.sync(analog(v, 970), 1002 * MS, 0.375);
+            p.sync(analog(0.25, stamp), 1004 * MS, 0.375);
+            let edge = p.sync(analog(0.5, 1008), 1010 * MS, 0.375);
+            assert_eq!(edge.last_change_time, 1006 * MS);
         }
     }
 
