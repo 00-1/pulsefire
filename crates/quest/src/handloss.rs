@@ -8,8 +8,6 @@
 const LOST_SECS: f64 = 1.0;
 /// A hand counts as in use for this long after its last shot.
 const IN_USE_SECS: f64 = 15.0;
-/// No update for this long is a pause, not play: its time does not count.
-const PAUSED_SECS: f64 = 0.25;
 
 #[derive(Clone, Copy, Debug)]
 pub struct HandLoss {
@@ -40,28 +38,34 @@ impl HandLoss {
         }
     }
 
-    /// The required controller may wake up and go missing again while
-    /// the menu is open. Use the frozen play time: update shifts both
-    /// timestamps by the pause duration on resume.
+    /// Seeing a hand again ends its outage even on the pause panel.
+    /// Only a required hand counts as in use without another shot.
     pub fn paused(&mut self, tracked: [bool; 2]) {
         for (h, tracked) in tracked.into_iter().enumerate() {
-            if self.required[h] && tracked {
+            if tracked {
                 self.reported[h] = false;
                 self.seen[h] = self.last;
-                self.active[h] = self.last;
+                if self.required[h] {
+                    self.active[h] = self.last;
+                }
             }
+        }
+    }
+
+    /// Freeze the grace period and recent-use window from the last live
+    /// poll until RESUME. A slow draw during live play still counts.
+    pub fn resume(&mut self, t: f64) {
+        if self.last.is_finite() {
+            for v in self.seen.iter_mut().chain(&mut self.active) {
+                *v += t - self.last;
+            }
+            self.last = t;
         }
     }
 
     /// One frame of live play at display time `t`. Report each loss only
     /// once until tracking returns, even if the trigger keeps firing.
     pub fn update(&mut self, t: f64, tracked: [bool; 2], fired: [bool; 2]) -> Option<usize> {
-        let gap = t - self.last;
-        if gap > PAUSED_SECS && self.last.is_finite() {
-            for v in self.seen.iter_mut().chain(&mut self.active) {
-                *v += gap;
-            }
-        }
         self.last = t;
         let mut lost = None;
         for h in 0..2 {
@@ -78,7 +82,7 @@ impl HandLoss {
             }
             // A trigger can still work without a pose. Start the grace
             // period on first use, never extend it with repeated shots.
-            let in_use = self.seen[h] - self.active[h] < IN_USE_SECS;
+            let in_use = self.active[h].is_finite() && self.seen[h] - self.active[h] < IN_USE_SECS;
             if fired[h] && !in_use {
                 self.seen[h] = t;
                 self.active[h] = t;
@@ -153,13 +157,44 @@ mod tests {
     }
 
     #[test]
+    fn long_live_frames_still_count_towards_loss() {
+        let mut l = HandLoss::default();
+        l.update(0.0, [true; 2], [true, false]);
+        for t in [0.3, 0.6, 0.9] {
+            assert_eq!(l.update(t, [false, true], [false; 2]), None);
+        }
+        assert_eq!(l.update(1.2, [false, true], [false; 2]), Some(0));
+        assert_eq!(l.update(1.5, [false, true], [true, false]), None);
+    }
+
+    #[test]
+    fn a_return_during_pause_rearms_the_next_untracked_trigger() {
+        let mut l = HandLoss::default();
+        let missing = [false, true];
+        l.update(1.0, [true; 2], [true, false]);
+        assert_eq!(l.update(2.1, missing, [false; 2]), Some(0));
+        l.paused([true; 2]);
+        l.paused(missing);
+        l.resume(22.0);
+        // Merely waking up does not put the hand back in use.
+        assert_eq!(l.update(24.0, missing, [false; 2]), None);
+        assert_eq!(l.update(24.1, missing, [true, false]), None);
+        assert_eq!(l.update(25.2, missing, [true, false]), Some(0));
+        l.paused(missing);
+        l.resume(40.0);
+        assert_eq!(l.update(42.0, missing, [true, false]), None);
+    }
+
+    #[test]
     fn a_pause_does_not_count_as_time_without_a_pose() {
         let mut l = HandLoss::default();
         assert_eq!(run(&mut l, 0.0, 2.0, [true; 2], [true; 2]), None);
         // Paused for 20 s; the left pose is late by half a second on resume.
+        l.resume(22.0);
         assert_eq!(run(&mut l, 22.0, 22.5, [false, true], [false, true]), None);
         assert_eq!(run(&mut l, 22.5, 24.0, [true; 2], [false, true]), None);
         // Really gone after another pause: lost a second into play.
+        l.resume(50.0);
         let (h, t) = run(&mut l, 50.0, 55.0, [false, true], [false, true]).expect("left is lost");
         assert!(h == 0 && (50.9..51.1).contains(&t), "{h} {t}");
     }

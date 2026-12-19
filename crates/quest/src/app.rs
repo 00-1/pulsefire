@@ -2214,6 +2214,7 @@ impl App {
                 if let Some(r) = &mut self.run {
                     if let Some(p) = r.paused_frame.take() {
                         log::info!("run resume");
+                        r.hand_loss.resume(self.t);
                         if let Some(l) = &r.section {
                             // Section practice: the pass starts over from its count-in.
                             r.play = l.fresh_pass(&r.play, &r.prep, self.rate);
