@@ -304,7 +304,8 @@ fn the_lean_paths_are_what_they_say() {
     assert!(last_moment(0.1) < 1.0 && last_moment(0.03) == 1.0 && last_moment(-0.02) == 1.0);
 }
 
-/// Slugs come on every difficulty but Easy, between walls, away from every
+/// Slugs come on every difficulty but Easy, and on Normal from the seventh
+/// song of the setlist, between walls, away from every
 /// target in view, and one shot in a quiet moment of the flight brings each
 /// down without costing a note or a combo.
 #[test]
@@ -317,7 +318,8 @@ fn slugs_keep_clear_of_targets_and_one_spare_shot_stops_each() {
             let list = j.obstacles().list();
             let slugs: Vec<&Obstacle> = list.iter().filter(|o| o.is_slug()).collect();
             println!("{name} {level:?} seated {seated}: {} slugs of {}", slugs.len(), list.len());
-            if c.difficulty == Difficulty::Easy {
+            let place = CATALOGUE.iter().position(|s| s.id == c.song).unwrap();
+            if c.difficulty == Difficulty::Easy || c.difficulty == Difficulty::Normal && (1..7).contains(&place) {
                 assert!(slugs.is_empty(), "{name}");
                 continue;
             }

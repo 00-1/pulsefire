@@ -131,7 +131,9 @@ pub const PIP_RADIUS_SCALE_EASY: f32 = 0.9;
 ///   Older runs meet only their walls and beams.
 /// * 36: A or X spends an Overdrive charge for four bars of double points.
 ///   Older runs have no such press, so they score as before.
-pub const RULES: u16 = 36;
+/// * 37: no slugs on Normal in the first songs of the setlist
+///   (`obstacle::NORMAL_WITHOUT_SLUGS`). Older runs meet them there.
+pub const RULES: u16 = 37;
 /// Oldest rules with Overdrive, and how long it lasts.
 pub(crate) const OVERDRIVE_RULES: u16 = 36;
 pub const OVERDRIVE_BEATS: u64 = 16;
@@ -141,6 +143,8 @@ const BULLSEYE_RULES: u16 = 33;
 pub const BULLSEYE: f32 = 0.4;
 /// Oldest rules with slugs.
 pub(crate) const SLUG_RULES: u16 = 35;
+/// Oldest rules that keep them out of the first Normal songs.
+pub(crate) const SLUG_RAMP_RULES: u16 = 37;
 pub(crate) const DODGE_SYNC_RULES: u16 = 18;
 /// Newest rules a v1-v4 replay (no rules field) can have been recorded
 /// under: those formats predate rules 3.

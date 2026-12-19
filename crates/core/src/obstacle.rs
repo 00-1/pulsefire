@@ -13,7 +13,7 @@ use crate::judge::{Arena, Hold, Role, Target};
 use crate::tempo::{TempoMap, PPQ};
 
 mod slug;
-pub use slug::{SLUG_CLEAR_M, SLUG_M, SLUG_RADIUS_M};
+pub use slug::{NORMAL_WITHOUT_SLUGS, SLUG_CLEAR_M, SLUG_M, SLUG_RADIUS_M};
 
 /// OBSTACLES setting.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
