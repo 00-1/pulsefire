@@ -654,6 +654,7 @@ unsafe fn run_vulkan(
         game.set_audio_route(audio.as_ref().and_then(|a| a.route), &mut host);
         game.set_audio_off(audio.is_none());
     }
+    game.fe.set_guided(true);
 
     #[cfg(feature = "fault-injection")]
     let fault = crate::fault::configured();

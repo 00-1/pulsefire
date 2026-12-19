@@ -16,7 +16,7 @@ gh run download <id> -R 00-1/pulsefire -n pulsefire-quest-apk -D pf
 adb install -r pf/pulsefire-debug.apk
 ```
 
-It appears in the library under Unknown Sources. Follow the [first Quest session](docs/OWNER_HEADSET_PASS.md) for setup and calibration.
+It appears in the library under Unknown Sources. The first launch leads you from STAND / SIT to a first song. Follow the [first Quest session](docs/OWNER_HEADSET_PASS.md) for setup and calibration.
 
 **Before playing**, clear room to lean and duck. In SETTINGS → COMFORT, choose SEATED for shorter leans and no ducks. OBSTACLES → LOW spaces hazards farther apart in songs. OFF removes them and skips the DODGE lesson.
 

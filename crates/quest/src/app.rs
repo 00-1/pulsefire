@@ -3110,6 +3110,64 @@ mod tests {
         assert_eq!(rig.host.saves, saves + 1, "nothing new to save");
     }
 
+    /// A player who does what the panels suggest: STAND, the clicks (tapped
+    /// 20 ms late), the lessons, then the first song on Easy.
+    #[test]
+    fn a_guided_first_launch_reaches_the_results_of_a_first_song() {
+        use pulsefire_game::Act;
+        let mut rig = Rig::new();
+        rig.app.fe.set_guided(true);
+        rig.step(&[], None, false);
+        assert_eq!(rig.app.screen(), Screen::Welcome);
+        assert!(rig.scene.len() > 50, "panel and arena drawn");
+        rig.press(Act::Posture(false));
+        rig.press(Act::CalStart);
+        let (first, period) = ((1.5 * RATE as f64) as i64, i64::from(RATE) * 60 / 100);
+        let late = i64::from(RATE) / 50;
+        let mut guard = 0;
+        while rig.app.fe.calibration_running() {
+            guard += 1;
+            assert!(guard < 3000, "clicks never finished");
+            let now = rig.app.cal_gen.and_then(|g| rig.song_now(g));
+            let shots: Vec<_> = now
+                .into_iter()
+                .flat_map(|now| (0..24).map(move |i| (now, first + i * period + late)))
+                .filter(|&(now, f)| f <= now && f > now - 533)
+                .map(|(now, f)| rig.shot_at(now, f, [0.0, 0.0, -1.0]))
+                .collect();
+            rig.step(&shots, None, false);
+        }
+        rig.press(Act::CalAccept);
+        assert_eq!(rig.app.fe.profile.settings.get(Key::InputOffset), 20);
+        // From here on the player is as late as just measured.
+        rig.app.fe.profile.settings.set(Key::InputOffset, 0);
+        assert!(!rig.host.deck.playing(), "the click stream stopped");
+        assert_eq!(rig.app.screen(), Screen::Playing);
+        rig.shoot_start_target();
+        let play_out = |rig: &mut Rig, secs: usize| {
+            for _ in 0..90 * secs {
+                if rig.app.screen() == Screen::Results {
+                    return;
+                }
+                let (shots, aim) = rig.bot();
+                rig.step(&shots, aim, false);
+            }
+            panic!("no results after {secs} s");
+        };
+        play_out(&mut rig, 400);
+        assert!(rig.app.fe.profile.tutorial_done && rig.app.fe.profile.calibrated);
+        // A/X alone takes the next step.
+        rig.step(&[], None, false);
+        rig.step(&[], None, true);
+        rig.step(&[], None, false);
+        assert_eq!(rig.app.screen(), Screen::Playing);
+        play_out(&mut rig, 200);
+        let (r, _) = rig.app.fe.result().unwrap();
+        assert_eq!((rig.app.fe.songs[r.song].id, r.difficulty), ("glasswork", Difficulty::Easy));
+        assert!(r.counts[0] > 10 && r.counts[3] == 0, "{:?}", r.counts);
+        assert!(rig.app.fe.layout().find(Act::NextStep).is_some(), "and on from there");
+    }
+
     #[test]
     fn calibration_check_judges_eight_targets_with_the_new_offsets() {
         drive_calibration_check(false);

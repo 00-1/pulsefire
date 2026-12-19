@@ -22,6 +22,7 @@ use pulsefire_core::score::Grade;
 pub mod daily;
 pub mod endless;
 mod grade;
+mod guide;
 mod next;
 pub mod players;
 mod records;
@@ -39,6 +40,8 @@ pub use tour::TourRun;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Screen {
     Title,
+    /// First launch: STAND or SIT (`guide.rs`).
+    Welcome,
     SongSelect,
     Settings,
     /// Tour select, and a finished tour's totals.
@@ -61,6 +64,8 @@ pub enum Screen {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Act {
     Play,
+    /// First launch: play seated, or standing.
+    Posture(bool),
     Tutorial,
     TutorialOneHand,
     Settings,
@@ -367,6 +372,8 @@ pub struct FrontEnd {
     /// Settings page shown (`SETTINGS_ROWS` rows each).
     settings_page: usize,
     calibration_enabled: bool,
+    /// New players are led through the first launch (`guide.rs`).
+    guided: bool,
     cal: Option<Calibration>,
     /// The host holds a replay of the run on the results screen.
     replay_ready: bool,
@@ -607,6 +614,7 @@ impl FrontEnd {
             pull: [0.0; 2],
             settings_page: 0,
             calibration_enabled: false,
+            guided: false,
             cal: None,
             replay_ready: false,
             saved_replays: Vec::new(),
@@ -1045,7 +1053,7 @@ impl FrontEnd {
                 Screen::Results => Some(Act::ToSongSelect),
                 Screen::Calibrate => Some(Act::Back),
                 Screen::Replay => Some(Act::StopReplay),
-                Screen::Title | Screen::Playing => None,
+                Screen::Title | Screen::Welcome | Screen::Playing => None,
             };
             if let Some(a) = act {
                 self.cancel_holds();
@@ -1293,6 +1301,7 @@ impl FrontEnd {
     fn activate_quiet(&mut self, act: Act, cmds: &mut Vec<Command>) {
         match act {
             Act::Play => self.go(Screen::SongSelect, cmds),
+            Act::Posture(seated) => self.choose_posture(seated, cmds),
             Act::Tutorial | Act::TutorialOneHand => {
                 self.tour_run = None;
                 if let Some(i) = self.songs.iter().position(|s| s.tutorial) {
@@ -1453,6 +1462,7 @@ impl FrontEnd {
                         self.flush_settings(cmds);
                         Screen::Settings
                     }
+                    Screen::Welcome => Screen::Welcome,
                     _ => Screen::Title,
                 };
                 self.cal = Some(Calibration::new(self.rate));
@@ -1492,6 +1502,7 @@ impl FrontEnd {
                 }
             }
             Act::CalAccept => {
+                let guiding = self.guiding();
                 let Some(c) = &mut self.cal else { return };
                 if matches!(c.step, Step::VerifyReview { .. }) {
                     c.step = Step::Done;
@@ -1500,6 +1511,9 @@ impl FrontEnd {
                 }
                 let Step::Review(stim, Ok(r)) = &c.step else { return };
                 let (median, stim) = (r.median_ms, *stim);
+                if guiding {
+                    return self.guide_timed(Some(median), cmds);
+                }
                 match stim {
                     Stimulus::Click => {
                         let was = self.profile.settings.get(Key::InputOffset);
@@ -1526,6 +1540,7 @@ impl FrontEnd {
                 self.settings_dirty = true;
                 self.dirty = true;
             }
+            Act::CalSkip if self.guiding() => self.guide_timed(None, cmds),
             Act::CalSkip => {
                 if let Some(c) = &mut self.cal {
                     // Skipping the visual step still offers the check; skipping the check ends.
@@ -1623,6 +1638,7 @@ impl FrontEnd {
     fn build_layout(&self) -> Layout<Act> {
         match self.screen {
             Screen::Title => self.title_layout(),
+            Screen::Welcome => self.welcome_layout(),
             Screen::SongSelect => self.select_layout(),
             Screen::Tour if self.endless_page() => self.endless_layout(),
             Screen::Tour => self.tour_layout(),
@@ -2083,8 +2099,10 @@ impl FrontEnd {
             if self.replay_ready {
                 buttons.push((Act::WatchReplay, Icon::Replay, "REPLAY", ButtonLook::Normal));
             }
-            buttons.extend(step.as_ref().map(|(icon, text)| (Act::NextStep, *icon, text.as_str(), ButtonLook::Normal)));
-            buttons.push((Act::ToSongSelect, Icon::Songs, "SONGS", ButtonLook::Primary));
+            // After the lessons the way on is the first song, not the list.
+            let (on, songs) = if s.tutorial && step.is_some() { (ButtonLook::Primary, ButtonLook::Normal) } else { (ButtonLook::Normal, ButtonLook::Primary) };
+            buttons.extend(step.as_ref().map(|(icon, text)| (Act::NextStep, *icon, text.as_str(), on)));
+            buttons.push((Act::ToSongSelect, Icon::Songs, "SONGS", songs));
             // With all five, the two best-known icons go without their words.
             if buttons.len() == 5 {
                 for b in buttons.iter_mut().filter(|b| matches!(b.0, Act::Retry | Act::WatchReplay)) {
@@ -2130,13 +2148,20 @@ impl FrontEnd {
             }
             l.label(format!("{verb} > TRIGGER"), 0.0, 0.07, ui::BODY_PX, Align::Centre, ui::TEXT);
         };
+        let guide = self.guiding();
+        if guide && !matches!(c.step, Step::Running(_)) {
+            Self::guide_steps(&mut l, 1);
+        }
         match &c.step {
             Step::Intro(Stimulus::Click) => {
-                head(&mut l, "1/3  AUDIO");
+                head(&mut l, if guide { "AUDIO" } else { "1/3  AUDIO" });
                 demo(&mut l, "CLICK");
-                l.label(format!("INPUT {:+} MS", s.get(Key::InputOffset)), 0.0, -0.03, ui::SMALL_PX, Align::Centre, ui::DIM);
+                if !guide {
+                    l.label(format!("INPUT {:+} MS", s.get(Key::InputOffset)), 0.0, -0.03, ui::SMALL_PX, Align::Centre, ui::DIM);
+                }
                 l.icon_button(Act::CalStart, Rect::new(0.0, -0.17, 0.54, 0.11), Icon::Play, "START", true, ButtonLook::Primary);
-                l.icon_button(Act::Back, Rect::new(0.0, -0.32, 0.36, 0.08), Icon::Back, "BACK", true, ButtonLook::Normal);
+                let (act, icon, text) = if guide { (Act::CalSkip, Icon::Skip, "SKIP") } else { (Act::Back, Icon::Back, "BACK") };
+                l.icon_button(act, Rect::new(0.0, if guide { -0.285 } else { -0.32 }, 0.36, 0.08), icon, text, true, ButtonLook::Normal);
             }
             Step::Intro(Stimulus::Flash) => {
                 head(&mut l, "2/3  VISUAL");
@@ -2196,7 +2221,7 @@ impl FrontEnd {
                         l.label(a, 0.0, 0.20, ui::BODY_PX, Align::Centre, ui::WARN);
                         l.label(b, 0.0, 0.12, ui::SMALL_PX, Align::Centre, ui::DIM);
                         l.icon_button(Act::CalRetry, Rect::new(-0.17, -0.10, 0.32, 0.1), Icon::Retry, "RETRY", true, ButtonLook::Primary);
-                        let (act, icon, text) = if audio { (Act::Back, Icon::Back, "BACK") } else { (Act::CalSkip, Icon::Skip, "SKIP") };
+                        let (act, icon, text) = if audio && !guide { (Act::Back, Icon::Back, "BACK") } else { (Act::CalSkip, Icon::Skip, "SKIP") };
                         l.icon_button(act, Rect::new(0.17, -0.10, 0.32, 0.1), icon, text, true, ButtonLook::Normal);
                     }
                 }
@@ -2567,7 +2592,7 @@ mod tests {
 
     /// Plays one calibration step: taps `late_ms` after each stimulus with
     /// `jitter_ms` alternating spread, then runs the clock past the end.
-    fn run_step(d: &mut Driver, late_ms: i64, jitter_ms: i64) {
+    pub(super) fn run_step(d: &mut Driver, late_ms: i64, jitter_ms: i64) {
         let start = d.cmds.iter().rev().find_map(|c| match c {
             Command::Calibration(CalCommand::Start { first, period, count, .. }) => Some((*first, *period, *count)),
             _ => None,

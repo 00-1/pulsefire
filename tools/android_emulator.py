@@ -167,8 +167,9 @@ def install_runtime():
 
 
 def write_profile():
-    """A player past the first launch, so that A on the title means PLAY."""
-    shell(f"run-as {PKG} sh -c 'mkdir -p files && printf \"pulsefire-profile 1\\nset recentre_on_start 1\\ntutorial 1\\ncalibrated 1\\n\" > files/profile.txt'")
+    """A player past the first launch and a first song, so that A on the title
+    means PLAY, on Normal."""
+    shell(f"run-as {PKG} sh -c 'mkdir -p files && printf \"pulsefire-profile 1\\nset recentre_on_start 1\\ntutorial 1\\ncalibrated 1\\nbest ember-relay easy 0 900 8000 B 0 0 1 1\\n\" > files/profile.txt'")
 
 
 def tracks(dump, active_only=False):
