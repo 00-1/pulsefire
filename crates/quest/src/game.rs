@@ -2035,9 +2035,8 @@ impl Play {
                         enemies::plates_lit(scene, &st, left, plate_ring::steel(&self.plate_rings, tg.id, t));
                     }
                     if tg.form == Form::Splitter {
-                        for x in [-1.0, 1.0] {
-                            let o = math::quat_rotate(st.face, [x * 0.95 * size, 0.45 * size, 0.35 * size]);
-                            enemies::draw(scene, Species::Mite, &Stance { pos: [p[0] + o[0], p[1] + o[1], p[2] + o[2]], size: size * 0.5, ..st });
+                        for (o, s) in self.shoulders(i, st.face, size) {
+                            enemies::draw(scene, Species::Mite, &Stance { pos: [p[0] + o[0], p[1] + o[1], p[2] + o[2]], size: s, ..st });
                         }
                     }
                     // Shape cue for hand-coloured targets: a notch on that side.
