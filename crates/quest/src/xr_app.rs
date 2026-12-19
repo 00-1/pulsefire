@@ -815,9 +815,8 @@ unsafe fn run_vulkan(
                 game.set_audio_off(true);
             }
         }
-        if let Some(result) = reopening.poll() {
+        if let Some(result) = reopening.poll_stream(&mut recovery) {
             match result {
-                Ok(None) if recovery.failed(Instant::now()) => {}
                 Ok(fresh) => {
                     // Also reset previews when a late open replaces the
                     // silent clock after its input gate already lifted.

@@ -98,6 +98,18 @@ impl<T: Send + 'static> ReopenWorker<T> {
     }
 }
 
+impl<T: Send + 'static> ReopenWorker<Option<T>> {
+    /// Once the player can play silently, only a real change of clock
+    /// warrants another pause. A late failure leaves RETRY to the player.
+    pub fn poll_stream(&mut self, recovery: &mut super::Recovery) -> Option<Result<Option<T>, TryRecvError>> {
+        let waiting = self.holds_input();
+        match self.poll()? {
+            Ok(None) if !waiting || recovery.failed(Instant::now()) => None,
+            result => Some(result),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -115,6 +127,25 @@ mod tests {
     }
 
     #[test]
+    fn only_a_prompt_failure_schedules_another_input_freeze() {
+        for late in [false, true] {
+            let mut recovery = super::super::Recovery::default();
+            let mut worker = ReopenWorker::new();
+            worker.initial(|| None::<()>).unwrap();
+            let start = Instant::now();
+            if late {
+                assert!(worker.ran_out(start + LIMIT));
+            }
+            while worker.busy() {
+                assert!(start.elapsed() < LIMIT);
+                assert!(worker.poll_stream(&mut recovery).is_none());
+                thread::yield_now();
+            }
+            assert_eq!(recovery.waiting(), !late);
+        }
+    }
+
+    #[test]
     fn a_blocked_first_open_releases_input_and_can_still_deliver_audio() {
         let (release, gate) = channel();
         let mut worker = ReopenWorker::new();
@@ -123,11 +154,12 @@ mod tests {
         let late = Instant::now() + Duration::from_secs(3);
         assert!(worker.ran_out(late) && !worker.holds_input());
         assert!(worker.busy() && !worker.ran_out(late));
-        release.send(48_000).unwrap();
+        release.send(Some(48_000)).unwrap();
         let start = Instant::now();
+        let mut recovery = Default::default();
         loop {
-            if let Some(result) = worker.poll() {
-                assert_eq!(result.unwrap(), 48_000);
+            if let Some(result) = worker.poll_stream(&mut recovery) {
+                assert_eq!(result.unwrap(), Some(48_000));
                 break;
             }
             assert!(start.elapsed() < LIMIT);
