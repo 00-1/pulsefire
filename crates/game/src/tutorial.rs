@@ -61,6 +61,8 @@ pub enum Demo {
     TwinGhost,
     /// A ghost bead crosses the pips of each coming burst at their pace.
     BurstSweep,
+    /// Show every pull on the first suit, splitter and guard.
+    ToughShots,
     /// The first mine takes a ghost shot that fizzles with an X.
     MineShot,
 }
@@ -88,6 +90,7 @@ impl Stage {
             Stage::Holds => Some(Demo::HoldPath),
             Stage::Twins => Some(Demo::TwinGhost),
             Stage::Bursts => Some(Demo::BurstSweep),
+            Stage::Tough => Some(Demo::ToughShots),
             Stage::Mines => Some(Demo::MineShot),
             _ => None,
         }

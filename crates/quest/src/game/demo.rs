@@ -1,4 +1,4 @@
-//! The lessons' demonstrations for twins and bursts (GAME_DESIGN §7), drawn
+//! The lessons' demonstrations for twins, tough enemies and bursts (GAME_DESIGN §7), drawn
 //! on the song clock. The judge never sees them. The ghost shots of the L R
 //! and MINE lessons are in `game.rs`, the hold's bead with the holds.
 
@@ -45,17 +45,53 @@ impl Play {
             for i in pair {
                 let tg = &targets[i];
                 let hand = usize::from(tg.kind == NoteKind::Right);
-                let from = self.muzzle(hand, &hands[hand]);
-                let to = self.seen_at(tg, frame);
-                let d = [0, 1, 2].map(|k| to[k] - from[k]);
-                let len = dot3(d, d).sqrt().max(1e-3);
-                let reach = len * (1.0 - to_hit / FLIGHT_SECS);
-                let (rot, c) = (math::quat_look(d), scale3(self.view.hands[hand], 0.6));
-                for k in 0..(reach / PITCH) as usize {
-                    let m = (k as f32 * PITCH + DASH / 2.0) / len;
-                    scene.push(MeshId::Cube, [0, 1, 2].map(|k| from[k] + d[k] * m), [0.008, 0.008, DASH], rot, [c[0], c[1], c[2], 0.8]);
-                }
+                self.ghost_ray(frame, tg, hand, &hands[hand], 1.0 - to_hit / FLIGHT_SECS, scene);
             }
+        }
+    }
+
+    /// One example per family. Follow the actual parts, including the
+    /// mirrored crossing on retry and the guard's exposed diamond.
+    pub(super) fn tough_demo_scene(&self, frame: i64, hands: &[HandPose; 2], scene: &mut Scene) {
+        let mut examples = [None; 3];
+        // Leave a gap between shots at 90 BPM, long enough for the
+        // previous hit window to close before showing the next pull.
+        let flight = i64::from(self.rate) / 2;
+        for (i, tg) in self.judge.targets().iter().enumerate() {
+            let family = match tg.form {
+                Form::Armour { .. } => 0,
+                Form::Splitter | Form::Shard { .. } => 1,
+                Form::Guard { .. } => 2,
+                _ => continue,
+            };
+            if *examples[family].get_or_insert(tg.id) != tg.id {
+                continue;
+            }
+            let left = tg.frame - frame;
+            if (1..flight).contains(&left) && self.judge.state(i) == TargetState::Pending {
+                // Either hand can play the whole phrase. Prefer the tracked
+                // blaster, but respect an explicit one-hand chart.
+                let hand = match tg.kind {
+                    NoteKind::Left => 0,
+                    NoteKind::Right => 1,
+                    _ => usize::from(hands[1].valid || !hands[0].valid),
+                };
+                self.ghost_ray(frame, tg, hand, &hands[hand], 1.0 - left as f32 / flight as f32, scene);
+                break;
+            }
+        }
+    }
+
+    fn ghost_ray(&self, frame: i64, tg: &Target, hand: usize, hp: &HandPose, progress: f32, scene: &mut Scene) {
+        let from = self.muzzle(hand, hp);
+        let to = self.seen_at(tg, frame);
+        let d = [0, 1, 2].map(|k| to[k] - from[k]);
+        let len = dot3(d, d).sqrt().max(1e-3);
+        let reach = len * progress;
+        let (rot, c) = (math::quat_look(d), scale3(self.view.hands[hand], 0.6));
+        for k in 0..(reach / PITCH) as usize {
+            let m = (k as f32 * PITCH + DASH / 2.0) / len;
+            scene.push(MeshId::Cube, [0, 1, 2].map(|k| from[k] + d[k] * m), [0.008, 0.008, DASH], rot, [c[0], c[1], c[2], 0.8]);
         }
     }
 
@@ -179,5 +215,33 @@ mod tests {
         // Once an attempt, however many mines follow.
         p.update(first(&p) + 96_000, 3.0, &mut cues);
         assert_eq!(shots(&cues), 1);
+    }
+
+    #[test]
+    fn tough_shows_one_example_per_family_on_the_selected_gun() {
+        for (hand, gun) in [(Hand::Left, 0), (Hand::Right, 1)] {
+            let chart = stage_chart(Stage::Tough, 4).one_handed(hand);
+            let mut p = Play::with_arena(&chart, 48_000, Arena { seated: true, ..Arena::default() });
+            p.view.demo = Stage::Tough.demo();
+            let from = p.muzzle(gun, &HandPose::default());
+            let mut cues = Vec::new();
+            for (i, tg) in p.judge.targets().to_vec().iter().enumerate() {
+                let now = tg.frame - 4_800;
+                p.update(now, 1.0, &mut cues);
+                let scene = draw(&p, now);
+                let ray = dashes(&scene, p.view.hands[gun]);
+                assert!(dashes(&scene, p.view.hands[1 - gun]).is_empty());
+                // Plate and core, parent and both shards, exposed spot.
+                assert_eq!(!ray.is_empty(), matches!(i, 0 | 1 | 5..=7 | 11), "part {i}");
+                if let Some(end) = ray.last() {
+                    let aim = p.seen_at(tg, now);
+                    let dir = |v: &[f32]| math::normalize([0, 1, 2].map(|k| v[k] - from[k]));
+                    assert!(dot3(dir(end), dir(&aim)) > 0.99999);
+                    assert!(dashes(&draw(&p, tg.frame), p.view.hands[gun]).is_empty());
+                }
+            }
+            p.update(p.judge.last_frame() + 48_000, 2.0, &mut cues);
+            assert_eq!(p.score.miss, 14, "ghosts never play for us");
+        }
     }
 }

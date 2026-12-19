@@ -1799,6 +1799,7 @@ impl Play {
         self.demo_shot_scene(frame, t, hands, scene);
         match self.view.demo {
             Some(Demo::TwinGhost) => self.twin_demo_scene(frame, hands, scene),
+            Some(Demo::ToughShots) => self.tough_demo_scene(frame, hands, scene),
             Some(Demo::BurstSweep) => self.burst_demo_scene(frame, scene),
             _ => {}
         }
