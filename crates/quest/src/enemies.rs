@@ -501,7 +501,12 @@ pub(crate) fn draw_timed(scene: &mut Scene, s: Species, st: &Stance, to_hit: Opt
         });
     };
     push(scene, s as usize, st.pos, [st.size * width, st.size * height, st.size], rot);
-    let Some(l) = limb(s) else { return };
+    let Some(mut l) = limb(s) else { return };
+    // The Atlas has no timing ring on the giant or in the gallery.
+    // Spread its wings from the shoulders to show the full hooks.
+    if s == Species::AtlasMoth && to_hit.is_none() {
+        l.at[0] = 2.0;
+    }
     let about_y = |a| math::quat_axis_angle([0.0, 1.0, 0.0], a);
     let about_z = |a| math::quat_axis_angle([0.0, 0.0, 1.0], a);
     for side in [1.0f32, -1.0].into_iter().take(if l.pair { 2 } else { 1 }) {

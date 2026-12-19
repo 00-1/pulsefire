@@ -177,7 +177,7 @@ mod tests {
             });
             for st in phases.chain([stance(None)]) {
                 scene.clear();
-                enemies::draw(&mut scene, s, &st);
+                enemies::draw_timed(&mut scene, s, &st, Some(0.0));
                 let mut pupils = [false; 2];
                 for_each_corner(&scene, &meshes, |[x, y, z], normal_z| {
                     for &(depth, radius, project_y, brow) in views.iter().flatten() {
@@ -196,6 +196,58 @@ mod tests {
                 });
                 if s == AtlasMoth {
                     assert_eq!(pupils, [true; 2]);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn giant_spreads_both_wings_inside_the_orbit_of_its_armour() {
+        use crate::boss::{Boss, CENTRE, SIZE};
+        use crate::harness::{HEAD, RATE};
+        use pulsefire_game::Profile;
+
+        let meshes = enemies::meshes();
+        let boss = Boss::new(0, 20 * i64::from(RATE), 8).unwrap();
+        let mut scene = Scene::default();
+        let mut view = crate::app::view_of(&Profile::default(), "moth-parade");
+        let depth = -CENTRE[2];
+        let project = |p: [f32; 3]| {
+            let [x, y, z] = [0, 1, 2].map(|i| (p[i] - CENTRE[i]) / SIZE);
+            let py = (y * depth + (CENTRE[1] - HEAD[1]) * z) / (depth - SIZE * z);
+            [-0.032, 0.032].map(|eye| ((x * depth - eye * z) / (depth - SIZE * z), py))
+        };
+        // Sixteen song beats turn the armour once. In the plane through
+        // the giant, use its ellipse of plate centres as a unit circle.
+        for beat in (0..256).map(|i| Some(f64::from(i) / 16.)).chain([None]) {
+            scene.clear();
+            view.reduce_motion = beat.is_none();
+            boss.scene(0, RATE, 0., beat.unwrap_or(0.), &view, 1., &mut scene);
+            let mut reach = [0.0f32; 2];
+            for_each_corner(&scene, &meshes, |p, _| {
+                for (px, py) in project(p) {
+                    assert!((px / 1.5).hypot(py / 1.15) < 0.85);
+                    let span = &mut reach[usize::from(px > 0.)];
+                    *span = span.max(px.abs());
+                }
+            });
+            assert!(
+                reach.iter().all(|x| *x > 0.94),
+                "short wings at {beat:?}: {reach:?}"
+            );
+            // A separating line for each plate. Checking just the distance
+            // to the corners could miss the middle of its long edge.
+            let plates = &scene.lists[crate::mesh::MeshId::Cube as usize];
+            assert_eq!(plates.len(), 8);
+            for plate in plates {
+                let [nx, ny, _] = math::quat_rotate(plate.rot, [0., 1., 0.]);
+                for corner in 0..8 {
+                    let local = [0, 1, 2]
+                        .map(|i| plate.scale[i] * if corner & (1 << i) == 0 { -0.5 } else { 0.5 });
+                    let offset = math::quat_rotate(plate.rot, local);
+                    for (px, py) in project([0, 1, 2].map(|i| plate.pos[i] + offset[i])) {
+                        assert!(nx * px / 1.5 + ny * py / 1.15 > 0.90);
+                    }
                 }
             }
         }
