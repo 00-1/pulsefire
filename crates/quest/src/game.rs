@@ -16,6 +16,7 @@ mod deflect;
 mod dodge;
 mod grade;
 mod demo;
+pub(crate) mod hit_body;
 mod hit_glow;
 mod hold_input;
 mod listener;

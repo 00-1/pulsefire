@@ -1,0 +1,104 @@
+//! Perfects that ring on the beat (`game::hit_body`), with a real mixer.
+
+use super::*;
+use crate::game::hit_body::Tally;
+use pulsefire_core::chart::Difficulty;
+
+fn start(diff: Difficulty, style: BotStyle, latency_ms: i64) -> Driver {
+    let mut d = Driver::new(Profile { tutorial_done: true, calibrated: true, ..Profile::default() });
+    d.style = style;
+    d.idle(5);
+    d.press(Act::Play);
+    d.press(Act::Diff(diff));
+    d.press(Act::Start);
+    // Mid-song, as a device adds it: the app maps every frame by its anchor.
+    d.latency = latency_ms * i64::from(RATE) / 1000;
+    d
+}
+
+/// The first `secs` of a chart: what became of its hits, the Perfects the
+/// judge counted and the Perfect cues the host was sent.
+fn play(diff: Difficulty, style: BotStyle, latency_ms: i64, secs: usize) -> (Tally, u32, usize) {
+    let mut d = start(diff, style, latency_ms);
+    d.bot_until(90 * secs, |_| false);
+    let score = &d.app.running().expect("still playing").0.score;
+    (d.app.hits.tally, score.perfect, d.host.perfects)
+}
+
+fn human(aim_ahead_ms: f32, seed: u64) -> BotStyle {
+    BotStyle { aim_ahead_ms, ..BotStyle::human(seed) }
+}
+
+#[test]
+fn a_hand_already_on_its_targets_rings_every_perfect_on_the_beat() {
+    let perfect = BotStyle { aim_ahead_ms: 80.0, ..BotStyle::default() };
+    let (t, judged, cues) = play(Difficulty::Easy, perfect, 30, 60);
+    println!("{} of {judged} Perfects, {cues} cues", t.line());
+    assert!(t.on_beat > 20);
+    assert_eq!(t.cut, 0);
+    assert!(t.on_beat >= 19 * t.late, "{t:?}");
+}
+
+#[test]
+fn a_hand_that_arrives_with_the_shot_sounds_it_when_judged() {
+    let (t, judged, cues) = play(Difficulty::Easy, BotStyle::default(), 30, 60);
+    println!("{} of {judged} Perfects, {cues} cues", t.line());
+    assert!(t.late > 20 && cues >= t.late as usize);
+}
+
+/// How the guess does for players who aim early, late and badly. Where a
+/// person's hand is before the shot is a guess too: 60 to 120 ms ahead.
+#[test]
+fn a_steady_player_rarely_hears_a_note_cut() {
+    let sloppy = BotStyle { jitter_ms: 30.0, jitter_max_ms: 90.0, aim_deg: 1.5, ..human(120.0, 3) };
+    let runs = [("steady 60", human(60.0, 1), Difficulty::Hard), ("steady 120", human(120.0, 2), Difficulty::Hard), ("sloppy 120", sloppy, Difficulty::Normal)]
+        .map(|(name, style, diff)| (name, diff, std::thread::spawn(move || play(diff, style, 30, 45))));
+    for (name, diff, run) in runs {
+        let (t, judged, _) = run.join().unwrap();
+        println!("{name:>10} {diff:?}: {} of {judged} Perfects", t.line());
+        assert!(t.on_beat > 30 && t.on_beat > 9 * t.late, "{name}: {t:?}");
+        let share = if name.starts_with("steady") { 20 } else { 4 };
+        assert!(t.cut * share < t.on_beat, "{name}: {t:?}");
+    }
+}
+
+/// The switch for an A/B on the headset: every Perfect has its cue again.
+#[test]
+fn switched_off_every_perfect_sounds_when_judged() {
+    let mut d = start(Difficulty::Easy, human(120.0, 1), 30);
+    d.host.on_beat = false;
+    d.bot_until(90 * 25, |_| false);
+    assert_eq!(d.app.hits.tally, Tally::default());
+    assert!(d.host.perfects >= d.app.running().unwrap().0.score.perfect as usize);
+}
+
+#[test]
+fn a_pause_takes_the_notes_to_come_back() {
+    let mut d = start(Difficulty::Easy, human(120.0, 1), 30);
+    let filed = |d: &Driver| (0..pulsefire_audio::body::SLOTS).any(|i| d.host.deck.mixer.controls().bodies().state(i).waiting());
+    d.bot_until(90 * 25, filed);
+    assert!(filed(&d));
+    d.app.pause(&mut d.host);
+    d.idle(2);
+    assert!(!filed(&d));
+    // They come back with the song, and still ring.
+    d.press(Act::Resume);
+    let before = d.app.hits.tally.on_beat;
+    d.bot_until(90 * 10, |d| d.app.hits.tally.on_beat > before + 3);
+    assert!(d.app.hits.tally.on_beat > before + 3);
+}
+
+/// WATCH knows every shot beforehand, even with no hands to aim.
+#[test]
+fn a_replay_rings_its_perfects_on_the_beat() {
+    let mut d = Driver::new(Profile { tutorial_done: true, calibrated: true, ..Profile::default() });
+    d.idle(5);
+    d.press(Act::Play);
+    d.press(Act::Autoplay);
+    d.latency = 1_440;
+    d.idle(90 * 30);
+    let t = d.app.hits.tally;
+    println!("{}", t.line());
+    assert!(t.on_beat > 15);
+    assert_eq!((t.late, t.cut), (0, 0));
+}

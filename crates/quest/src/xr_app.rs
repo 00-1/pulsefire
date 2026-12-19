@@ -1507,6 +1507,9 @@ impl Host for XrHost<'_> {
             a.controls().set_ambience(bed, level);
         }
     }
+    fn hit_bodies(&self) -> Option<std::sync::Arc<pulsefire_audio::mixer::MixerControls>> {
+        self.audio.filter(|_| hit_bodies_on()).map(|a| a.controls().clone())
+    }
     fn heat(&mut self, heat: u8) {
         if let Some(a) = self.audio {
             a.controls().set_heat(heat);
@@ -1788,6 +1791,13 @@ fn pcm_sample_rate(instance: &xr::Instance, session: &xr::Session<xr::Vulkan>, h
         log::debug!("haptic pcm rate hand {hand}: {r:?}");
         0.0
     }
+}
+
+/// `debug.pulsefire.hitbody` is not `off` (read once): Perfects ring on the
+/// beat rather than when they are judged (A/B on headset).
+fn hit_bodies_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| debug_property(c"debug.pulsefire.hitbody") != b"off")
 }
 
 /// `debug.pulsefire.haptics` is `buzz`: skip PCM haptics (A/B on headset).
