@@ -87,11 +87,18 @@ pub struct Scene {
 /// first reaches a new high-water mark mid-song (particle bursts, a dense
 /// passage) would otherwise reallocate on the frame thread.
 pub const SCENE_RESERVE: usize = 2048;
+/// The plain cubes carry the HUD, debris and guns: 2,067 in the busiest
+/// chart the gate's bots play. `bot_gate` checks every list.
+const CUBE_RESERVE: usize = 3072;
+
+pub fn reserve(list: usize) -> usize {
+    if list == MeshId::Cube as usize { CUBE_RESERVE } else { SCENE_RESERVE }
+}
 
 impl Default for Scene {
     fn default() -> Scene {
         Scene {
-            lists: std::array::from_fn(|_| Vec::with_capacity(SCENE_RESERVE)),
+            lists: std::array::from_fn(|i| Vec::with_capacity(reserve(i))),
             ground: Vec::with_capacity(8 + terrain::MAX_MOVERS),
             sightlines: obstacles::Sightlines::default(),
         }

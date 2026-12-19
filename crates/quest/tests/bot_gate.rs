@@ -10,7 +10,6 @@
 //! Three log-only passes (a slow reactor, two later hold onsets) print margins
 //! without gating.
 
-use pulsefire::game::SCENE_RESERVE;
 use pulsefire::harness::{BotStyle, Driver};
 use pulsefire::render::MAX_INSTANCES;
 use pulsefire_core::chart::Difficulty;
@@ -208,8 +207,8 @@ fn play_all(style: BotStyle, tag: &str, modifier: Modifier, check: Check) -> (Ve
             println!("{line}");
             // Past these the renderer drops effects, or a list reallocates on
             // the frame thread. Half the buffer is left for a worse player.
-            if d.peak.0 > MAX_INSTANCES / 2 || d.peak.1 > SCENE_RESERVE {
-                failures.push(format!("{tag} {id} {diff:?}: {:?} instances (all, longest list)", d.peak));
+            if d.peak.0 > MAX_INSTANCES / 2 || d.peak.1 > 100 {
+                failures.push(format!("{tag} {id} {diff:?}: {:?} (instances, fullest list in percent)", d.peak));
             }
             if d.screen() == Screen::Results {
                 d.press(Act::ToSongSelect);

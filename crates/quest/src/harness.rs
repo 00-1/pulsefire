@@ -214,7 +214,8 @@ pub struct Driver {
     pub app: App,
     pub host: SimHost,
     pub scene: Scene,
-    /// Most instances in one frame, and in one mesh list, since last reset.
+    /// Most instances in one frame, and the fullest mesh list in percent of
+    /// its reserve, since the last reset.
     pub peak: (usize, usize),
     /// Display clock, CLOCK_MONOTONIC-like nanoseconds.
     pub t_ns: i64,
@@ -378,8 +379,8 @@ impl Driver {
             h(false);
         }
         self.frame_allocs = self.alloc_probe.map_or(0, |p| p() - a0);
-        let longest = self.scene.lists.iter().map(Vec::len).max().unwrap_or(0);
-        self.peak = (self.peak.0.max(self.scene.len()), self.peak.1.max(longest));
+        let fullest = self.scene.lists.iter().enumerate().map(|(i, l)| (l.len() * 100).div_ceil(crate::game::reserve(i))).max().unwrap_or(0);
+        self.peak = (self.peak.0.max(self.scene.len()), self.peak.1.max(fullest));
     }
 
     // Model a player with correctly calibrated equipment. Trigger edges
