@@ -959,7 +959,7 @@ unsafe fn run_vulkan(
             head_rot = [o.x, o.y, o.z, o.w];
         }
         let tracked = flags.contains(xr::ViewStateFlags::ORIENTATION_TRACKED | xr::ViewStateFlags::POSITION_TRACKED);
-        let live = lc.view_input(views_ok && fs.should_render, tracked, t_display);
+        let live = lc.view_input(views_ok && fs.should_render, tracked, t_display, game.playing());
         recentre.views(live.then_some((head, yaw)), tracked, t_display);
 
         // Input: trigger edges with the aim pose at the edge time, buttons, stick.

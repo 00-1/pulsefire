@@ -962,14 +962,18 @@ impl App {
         Some((self.fe.calibration_stimuli(), self.cal_gen?)).filter(|s| !s.0.is_empty())
     }
 
+    /// Live play owns the controllers even during a short audio gap.
+    /// Menu, loading and WATCH inputs need a usable head pose.
+    pub fn playing(&self) -> bool {
+        self.fe.screen() == Screen::Playing
+            && self.run.as_ref().is_some_and(|r| r.watch.is_none() && r.paused_frame.is_none() && r.end_t.is_none())
+    }
+
     /// A trigger press now would be a shot in a running song (not a menu,
     /// pause, watched run, ending or a clock gap): it may click before the
     /// frame that judges it.
     pub fn shot_live(&self) -> bool {
-        self.fe.screen() == Screen::Playing
-            && self.run.as_ref().is_some_and(|r| {
-                r.watch.is_none() && r.paused_frame.is_none() && r.end_t.is_none() && r.gap.last_drawn.is_some() && r.gap.since.is_none()
-            })
+        self.playing() && self.run.as_ref().is_some_and(|r| r.gap.last_drawn.is_some() && r.gap.since.is_none())
     }
 
     /// Song cards: note count and density per difficulty, once each song's
@@ -1140,9 +1144,13 @@ impl App {
         if self.fe.screen() == Screen::Title {
             self.fe.set_day(host.day());
         }
-        self.start_target_frame(input);
-        self.start_when_ready(host, input.head);
-        self.poll_replay_load(host, input.head);
+        // A deferred start must not place the arena on a guessed pose
+        // just because its worker finished during the dropout.
+        if !input.head_lost {
+            self.start_target_frame(input);
+            self.start_when_ready(host, input.head);
+            self.poll_replay_load(host, input.head);
+        }
         self.poll_pace_load();
         self.feed_chart_stats();
         if input.menu && matches!(self.fe.screen(), Screen::Playing | Screen::Replay) {
@@ -4234,6 +4242,7 @@ mod tests {
 
     #[test]
     fn a_clock_gap_preserves_dodges_collisions_and_replay_poses() {
+        use crate::lifecycle::{Lifecycle, XrState};
         use pulsefire_core::judge::InputKind;
         use pulsefire_game::Act;
         let chart = pulsefire_core::chart::Chart::parse(
@@ -4252,10 +4261,16 @@ mod tests {
             // 10 ms display lead. Lose the last three polls of a narrow
             // escape, or the entire window when the player stays put.
             let missing = if dodge { 0..=2 } else { -8..=2 };
+            let mut lc = Lifecycle::default();
+            lc.resume();
+            lc.session(XrState::Ready);
+            lc.session(XrState::Focused);
             for k in -10..=15 {
                 let display_ns = beat.ns + k * 10_000_000;
-                // An untracked pose at the beat must never save a collision.
-                let clear = k == 0 || (dodge && k == 1);
+                // A missing orientation and a valid but untracked pose
+                // must both be ignored, even when buffered for the clock.
+                assert!(lc.view_input(true, k != 0, display_ns, rig.app.playing()));
+                let clear = k == -3 || k == 0 || (dodge && k == 1);
                 let pos = arena.head + if clear { obstacle.way_out() } else { Vec3::ZERO };
                 let input = Input {
                     t: display_ns as f64 / 1e9,
@@ -4263,7 +4278,8 @@ mod tests {
                     display_ns,
                     clock: (!(gap && missing.contains(&k))).then_some((beat, gen)),
                     head: [pos.x, pos.y, pos.z],
-                    head_rot: if k == 0 { [0.0; 4] } else { math::QUAT_ID },
+                    head_rot: if k == -3 { [0.0; 4] } else { math::QUAT_ID },
+                    head_lost: lc.head_lost(),
                     aim_tracked: [true; 2],
                     ..Default::default()
                 };
@@ -4276,6 +4292,7 @@ mod tests {
             }
             let heads: Vec<_> = play.replay.inputs.iter().copied().filter(|i| i.kind == InputKind::Head).collect();
             assert!(!heads.is_empty());
+            assert!(heads.iter().all(|i| i.frame != obstacle.frame));
             (heads, play.replay.poses.clone())
         };
         for dodge in [false, true] {
