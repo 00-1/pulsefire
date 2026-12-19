@@ -22,19 +22,22 @@ const FLOOR: f32 = 1e-9;
 struct Line {
     buf: Box<[f32]>,
     pos: usize,
+    /// Written since the last clear; the rest counts as silence.
+    filled: usize,
 }
 
 impl Line {
     fn new(len: usize) -> Self {
-        Line { buf: vec![0.0; len.max(1)].into_boxed_slice(), pos: 0 }
+        Line { buf: crate::mixer::touched(len.max(1)), pos: 0, filled: 0 }
     }
     #[inline]
     fn read(&self) -> f32 {
-        self.buf[self.pos]
+        if self.pos < self.filled { self.buf[self.pos] } else { 0.0 }
     }
     #[inline]
     fn write(&mut self, x: f32) {
         self.buf[self.pos] = x;
+        self.filled = self.filled.max(self.pos + 1);
         self.pos = if self.pos + 1 == self.buf.len() { 0 } else { self.pos + 1 };
     }
 }
@@ -70,7 +73,7 @@ impl Reverb {
 
     pub fn clear(&mut self) {
         for l in self.lines.iter_mut().chain(&mut self.diffusers).chain([&mut self.predelay]) {
-            l.buf.fill(0.0);
+            (l.pos, l.filled) = (0, 0);
         }
         self.damp = [0.0; 8];
         self.low = 0.0;
@@ -144,6 +147,18 @@ mod tests {
             assert!(db(5) > -45.0, "{} dB", db(5));
             assert!(db(21) < -60.0, "{} dB", db(21));
         }
+    }
+
+    #[test]
+    fn a_cleared_room_answers_like_a_new_one() {
+        let send: Vec<f32> = (0..48_000).map(|i| ((i * 7919) % 200) as f32 / 100.0 - 1.0).collect();
+        let (mut used, mut new) = (Reverb::new(48_000), Reverb::new(48_000));
+        used.process(&send[..40_002], &mut [0.0; 40_002]);
+        used.clear();
+        let (mut a, mut b) = (vec![0.0; send.len()], vec![0.0; send.len()]);
+        used.process(&send, &mut a);
+        new.process(&send, &mut b);
+        assert_eq!(a, b);
     }
 
     #[test]

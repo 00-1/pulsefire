@@ -130,24 +130,30 @@ impl Default for Transport {
 impl Transport {
     /// Game thread: replace any pending request. Returns its generation.
     pub fn post(&self, req: Request) -> u32 {
-        let mut s = self.slot.lock().unwrap_or_else(|e| e.into_inner());
-        s.gen = s.gen.wrapping_add(1);
-        s.revised = false;
-        let old = std::mem::replace(&mut s.req, req);
+        // The callback only tries this lock: while it is held, a request
+        // waits for the next burst. Sort the old schedules out unlocked.
+        let (gen, old, mut keep) = {
+            let mut s = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+            s.gen = s.gen.wrapping_add(1);
+            s.revised = false;
+            (s.gen, std::mem::replace(&mut s.req, req), std::mem::take(&mut s.keep))
+        };
         if let Some(ev) = old.events {
             // Bank schedules are posted again and again: keep one handle each.
-            if !s.keep.iter().any(|k| Arc::ptr_eq(k, &ev)) {
-                s.keep.push(ev);
+            if !keep.iter().any(|k| Arc::ptr_eq(k, &ev)) {
+                keep.push(ev);
             }
         }
         // A kept schedule with no other owner is not the mixer's (the
-        // callback only clones from `req`, under this lock), so it can never
-        // be picked up again: free it here, after unlocking.
-        let (free, keep): (Vec<_>, Vec<_>) = std::mem::take(&mut s.keep).into_iter().partition(|a| Arc::strong_count(a) == 1);
-        s.keep = keep;
-        let gen = s.gen;
-        drop(s);
-        drop(free);
+        // callback only clones from `req`, under the lock), so it can never
+        // be picked up again: free it here.
+        keep.retain(|a| Arc::strong_count(a) > 1);
+        let mut s = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+        if s.keep.is_empty() {
+            s.keep = keep;
+        } else {
+            s.keep.append(&mut keep);
+        }
         gen
     }
 

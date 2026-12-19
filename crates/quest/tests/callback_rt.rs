@@ -135,6 +135,8 @@ fn callback_never_allocates_or_frees() {
     wait_applied(&transport, g);
     for _ in 0..5 {
         sfx_flood(&queue, 100);
+        // New warnings on the playing schedule; the old one must stay ours.
+        transport.revise_warnings(g, a.events.iter().copied().collect());
         std::thread::sleep(Duration::from_millis(20));
     }
     // A preview with a 0.1 s loop (many loop points), then the game drops

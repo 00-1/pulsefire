@@ -477,12 +477,23 @@ impl Biquad2 {
     }
 }
 
+/// A silent buffer whose pages are already mapped. Plain zeroed memory is
+/// mapped on first use, which would be on the audio thread.
+pub(crate) fn touched(len: usize) -> Box<[f32]> {
+    let mut b = vec![0.0; len].into_boxed_slice();
+    std::hint::black_box(&mut b).fill(0.0);
+    b
+}
+
 /// Ping-pong stereo delay fed by per-instrument sends.
 struct Delay {
     l: Box<[f32]>,
     r: Box<[f32]>,
     len: usize,
     pos: usize,
+    /// Written since the last clear, from the start. The rest counts as
+    /// silence, so a clear on the audio thread costs nothing.
+    filled: usize,
     feedback: f32,
     wet: f32,
     damp: f32,
@@ -492,10 +503,11 @@ impl Delay {
     fn new(rate: u32) -> Self {
         let cap = (rate as f32 * MAX_DELAY_SECS) as usize + 1;
         Delay {
-            l: vec![0.0; cap].into_boxed_slice(),
-            r: vec![0.0; cap].into_boxed_slice(),
+            l: touched(cap),
+            r: touched(cap),
             len: (rate as f32 * 0.375) as usize,
             pos: 0,
+            filled: 0,
             feedback: 0.38,
             wet: 0.55,
             damp: 0.0,
@@ -503,8 +515,8 @@ impl Delay {
     }
 
     fn clear(&mut self) {
-        self.l.fill(0.0);
-        self.r.fill(0.0);
+        self.pos = 0;
+        self.filled = 0;
         self.damp = 0.0;
     }
 
@@ -512,8 +524,12 @@ impl Delay {
     #[inline]
     fn process(&mut self, send: &[f32], out: &mut [f32]) {
         for (s, o) in send.chunks_exact(2).zip(out.chunks_exact_mut(2)) {
-            let yl = self.l[self.pos];
-            let yr = self.r[self.pos];
+            let (yl, yr) = if self.pos < self.filled {
+                (self.l[self.pos], self.r[self.pos])
+            } else {
+                self.filled = self.pos + 1;
+                (0.0, 0.0)
+            };
             // Darken repeats so they sit behind the dry signal.
             self.damp += (yr - self.damp) * 0.35;
             self.l[self.pos] = (s[0] + s[1]) * 0.5 + self.damp * self.feedback;
@@ -592,7 +608,6 @@ impl Mixer {
         self.sfx_tail = (secs / 3.0).clamp(0.05, SFX_TAIL_SECS);
         let len = (secs.clamp(0.01, MAX_DELAY_SECS) * self.rate as f32) as usize;
         self.delay.len = len.clamp(1, self.delay.l.len());
-        self.delay.pos = 0;
         self.delay.clear();
     }
 
@@ -1149,6 +1164,24 @@ mod tests {
 
     /// Level of a steady 60 Hz tone through the music's low cut, with a riser
     /// over song frames 48 000 to 96 000.
+    #[test]
+    fn a_cleared_echo_answers_like_a_new_one_at_any_length() {
+        let send: Vec<f32> = (0..60_000).map(|i| ((i * 7919) % 200) as f32 / 100.0 - 1.0).collect();
+        // Longer, shorter and unchanged: nothing of the last song comes back.
+        for (before, after) in [(9_000, 4_000), (4_000, 9_000), (5_000, 5_000)] {
+            let (mut used, mut new) = (Delay::new(48_000), Delay::new(48_000));
+            used.len = before;
+            used.process(&send[..25_002], &mut [0.0; 25_002]);
+            used.clear();
+            (used.len, new.len) = (after, after);
+            let (mut a, mut b) = (vec![0.0; send.len()], vec![0.0; send.len()]);
+            used.process(&send, &mut a);
+            new.process(&send, &mut b);
+            assert!(b.iter().any(|x| *x != 0.0));
+            assert_eq!(a, b, "{before} to {after}");
+        }
+    }
+
     #[test]
     fn a_riser_thins_the_low_end_out_until_its_drop() {
         let mut c = LowCut { rise: (48_000, 96_000), fc: LOW_CUT_HZ, st: [[0.0; 2]; 2] };
