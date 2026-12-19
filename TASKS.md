@@ -6,7 +6,6 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 
 ## Todo
 - [ ] **CI · bot gate after db24744** (lw2 or unclaimed). [Glasswork Expert failed on w2-audio-hang](https://github.com/00-1/pulsefire/actions/runs/50477841885/job/155753145289) with 13 misses in 45 outcomes versus 10 in 39 scored. Stop counting at the fatal outcome in `crates/quest/tests/bot_gate.rs::play_all` and compare exactly. Reject an unknown BOT_SONG too. [Review §4](docs/reviews/astra1-20261219-1043.md#4-medium--the-bot-gate-counts-hits-that-no-longer-score).
-- [ ] Keep the three build taps and drop landing on the presentation clock (`quest/src/app.rs` and `danger.rs`). Compare INPUT +250, −150 and 0 across a missed poll, busy hand and pause rewind. [Review §3](docs/reviews/astra1-20261219-1043.md#3-medium--the-new-drop-cues-move-with-trigger-calibration).
 - [ ] After a first-time player has tried the guided launch (step A1; S, any worker): fix whatever they got stuck on (`game/src/menu/guide.rs`). If the 24 clicks feel long, stop early once the taps are steady (`TAP_CLICKS`, `core/src/calibration.rs`).
 - [ ] Fewer buttons on a new player's title (S, M-FEEL D7): hide TOUR, RECORDS and REWARDS until a song has been cleared. Keep PLAYER, which a second person needs.
 - [ ] DAILY rotation (S, [Astra 1 §3](docs/reviews/astra1-20261219-1020.md#3-medium--daily-forgets-offers-on-a-title-only-visit)). Persist a newly drawn song even on a title-only visit. Use the real suspend/save path with a known audio route and reload on days 20801 and 20802. Avoid repeated writes for the same day.
@@ -148,6 +147,8 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Codex Cloud `tutorial`: "Teach the hold turn in two sweeps on retry" did not land (git am --3way onto the newest origin/main failed). Patch kept on the Z240: codex-cloud/failed/1219-0846-tutorial.patch. Redo it on current main if still wanted.
 
 ## In progress
+- Review and fix · calibrated gameplay timing ([Astra 1 §3](docs/reviews/astra1-20261219-1043.md#3-medium--the-new-drop-cues-move-with-trigger-calibration))
+  - Astra 3 10:59 UTC: keep musical haptics on the presentation clock from first calibration through play, missed polls and resume, files: crates/quest/src/{app.rs (beat and pause timing only),danger.rs,app/beat_tests.rs}, docs/reviews/astra3-20261219-1058.md
 - OWNER PRIORITY ENEMIES PASS follow-ups (lw1’s main pass is in Done below)
   - Astra 4 10:52 UTC: Lantern Drift’s rice paddy creatures and beat-driven swimming, files: crates/quest/src/enemies/paddy.rs, crates/quest/src/enemies.rs (theme 4 and mesh hooks), crates/quest/src/bin/screenshot.rs (enemy_gallery only), docs/LOOK.md (Lantern Drift), docs/research/astra4-20261219-1051.md
 - Review and fix · audio output recovery (R-S3 and R-S7)
