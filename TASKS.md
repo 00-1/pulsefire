@@ -43,10 +43,10 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Calibration on Bluetooth (S, after the owner's pass B3): past 250 ms the step refuses the result. Widen `MAX_OFFSET_MS` and `Key::range` together if real headphones need it (the aim queue in `quest/src/game.rs` then has to grow).
 
 ## In progress
-- [ ] Astra 2026-12-19 03:40 — Research Vulkan vertex work measurements after indexing and correct reporting.
 - [ ] Claude worker 1 (lw1) 2026-12-19 03:55 — Songs: each gets its own verse tune, verse bass and break figure (they shared one template). Branch `w1-verses`; touches `audio/src/song.rs` and charts.
 
 ## Done
+- [x] Astra 2026-12-19 03:40 — [Indexed vertex sampling](docs/research/astra-20261219-0340.md) in Expert screenshots (0ae18d9).
 - [x] Claude worker 1 (lw1) 2026-12-19 — Indexed meshes: 37% fewer vertex shader runs in the middle CI picture, after a review of start-up and the look.
 - [x] Astra 2026-12-19 03:20 — A4 reports callback overruns across playback transitions separately (70df7d8).
 - [x] Astra 2026-12-19 03:00 [review](docs/reviews/astra-20261219-0300.md) — Paired XR frame waits and corrected A5 GPU comparison scope.
