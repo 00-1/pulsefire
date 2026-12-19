@@ -37,3 +37,11 @@ Both repositories are the owner's. Nothing was copied: the crates use `wgpu`, an
 The canyon’s glass spires and still water carry through to [four voxel rays](../crates/quest/src/enemies/glass_rays.rs). Look for the skate’s forked tail, the stingray’s dark mask and the manta’s open horns. The crowned ray wears armour and returns as the last drop’s boss.
 
 The manta sweeps its fins down on each beat. The crowned ray takes two beats per stroke and the giant takes four. The fins fold back into the distance on the way up, behind the timing ring and inside the hand marks. Reduce Motion holds them spread. Check the shapes in the stereo gallery’s `enemies.png`, `kinds-glasswork-mono.png` and `boss-glasswork-fight.png`.
+
+## Ember Relay
+
+Over the lava river fly [four forge machines](../crates/quest/src/enemies/forge.rs). Sparks peek over the crucible’s lip. The stamper strikes with alternate hammers on successive beats. The bellows squeeze shut on each beat and open halfway to the next.
+
+Two stacks mark the armoured furnace. Watch the plates come off to reveal its firebox. Both ends of its press strike together every two beats, slowing to once a bar on the giant in the last drop. Reduce Motion holds the hammers level and the bellows open. The crucible and furnace use crimson trim where it stands clear of both hand colours.
+
+In the stereo gallery, compare `enemies.png` with `kinds-ember-relay-mono.png` for the hand marks and armour, then `boss-ember-relay-fight.png` with `boss-ember-relay-dead.png` for the final hit.
