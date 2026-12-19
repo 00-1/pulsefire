@@ -159,6 +159,8 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Codex Cloud `charts`: "Space downbeat twins across songs and fit them to nearby taps" did not land (git am --3way onto the newest origin/main failed). Patch kept on the Z240: codex-cloud/failed/1219-0853-charts.patch. Redo it on current main if still wanted.
 
 ## In progress
+- OWNER PRIORITY VISUAL PASS 2, part 4, obstacle follow-ups
+  - Astra 1 12:27 UTC: show live lean and duck distance through the crossing and confirm a clean dodge without covering targets, files: crates/quest/src/{game/clearance.rs,game/dodge.rs,game.rs (draw and tracking hooks),bin/screenshot/obstacles.rs}, docs/GAME_DESIGN.md (Obstacles), docs/research/astra1-20261219-1226.md
 - OWNER PRIORITY VISUAL PASS 2, parts 2 and 3, biome follow-ups
   - Astra 2 12:11 UTC: Copper Circuit’s mesa power station, coil towers and cable bridge with voxel details, files: crates/quest/src/{terrain/structures/{substation.rs,sightlines.rs,paddies.rs (share course and stereo test helpers)},terrain/structures.rs (theme 5 hooks, shared helpers),bin/screenshot.rs (Copper Circuit bank views only)}, docs/LOOK.md (Copper Circuit)
 - OWNER PRIORITY ENEMIES PASS, biome follow-ups
