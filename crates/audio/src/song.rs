@@ -976,6 +976,8 @@ impl Song {
                         _ => style.build_bass,
                     };
                     for &(st, up, len) in line.iter().filter(|n| !hush || n.0 < 12) {
+                        // Release sustained notes on the last beat too.
+                        let len = if hush { len.min(12 - st) } else { len };
                         // The phrase's last note leans into the next chord.
                         let d = if bar_in_sec % 4 == 3 && st >= 14 { next_degree + 1 } else { degree + up };
                         let sal = if st % 4 == 2 { 1 } else { 0 };
@@ -1926,7 +1928,7 @@ mod tests {
                 let last = b - 1;
                 let first = (0..b).rev().take_while(|&i| song.bar_sections[i] == Build).last().unwrap();
                 let low = |e: &&SeqEvent| e.instr == Instr::Kick || e.instr == spec.bass;
-                assert!(of(last).filter(low).all(|e| e.tick % BAR < 3 * BEAT), "{} bar {last}", spec.id);
+                assert!(of(last).filter(low).all(|e| e.tick % BAR + e.len <= 3 * BEAT), "{} bar {last}", spec.id);
                 assert!(of(last).any(|e| e.instr == Instr::Snare && e.tick % BAR >= 3 * BEAT), "{} bar {last}", spec.id);
                 let top = |b: usize| of(b).filter(|e| e.instr == Instr::Pluck).map(|e| e.note).max().unwrap();
                 assert!(top(last) > top(first), "{}: no climb", spec.id);
