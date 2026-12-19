@@ -2,11 +2,12 @@
 //! tufts, stones, low mounds, and the clutter of the place (bales and crates
 //! at the fair, bollards and kerb stones in the streets, driftwood by the
 //! sea, aerials in the snow, toadstools and logs in the wood, vents and pipes
-//! on the engine's plates). Each is under a metre, stays inside its column of ground and keeps
+//! on the engine's plates, dry scrub, cable drums and lightning rods on the
+//! mesas, rice shoots and stone lanterns in the paddies). Each is under a metre, stays inside its column of ground and keeps
 //! clear of what already stands there.
 //!
-//! Biomes get their set from the last song of the catalogue backwards; the
-//! others have none yet.
+//! Biomes get their set from the last song of the catalogue backwards;
+//! Undertow is full to its vertex budget and the first four have none yet.
 
 use super::{count, land, spot, Faces, Grid, Mat, FIELD_TOP, FIELD_X, FLOOR, HALF, PIECE_M, TOP_SEEN, W};
 
@@ -45,6 +46,16 @@ enum Bit {
     Pipe,
     /// Two bolt heads.
     Bolt,
+    /// A low dry bush in two steps.
+    Scrub,
+    /// A cable drum lying on its side.
+    Coil,
+    /// A lightning rod with a lit tip.
+    Rod,
+    /// A short row of rice shoots.
+    Shoots,
+    /// A stone lantern, some of them lit.
+    Lantern,
 }
 
 /// What lies around in a biome, by weight, and the share of level columns that
@@ -64,6 +75,10 @@ fn kit(theme: usize) -> (&'static [(Bit, f32)], f32) {
         8 => (&[(Toadstool, 3.0), (Tuft, 2.0), (Log, 2.0), (Stone, 1.0)], 0.03),
         // Parallax Engine: fittings on level plates.
         7 => (&[(Bolt, 3.0), (Vent, 2.0), (Pipe, 2.0), (Mound, 1.5), (Crate, 1.0)], 0.07),
+        // Copper Circuit: scrub and old works on the mesas.
+        5 => (&[(Stone, 3.0), (Scrub, 2.5), (Mound, 1.5), (Coil, 1.0), (Rod, 1.0)], 0.06),
+        // Lantern Drift: rice in the paddies, lanterns on their banks.
+        4 => (&[(Shoots, 4.0), (Tuft, 1.5), (Stone, 1.5), (Lantern, 1.0)], 0.07),
         _ => (&[], 0.0),
     }
 }
@@ -162,6 +177,11 @@ fn put(f: &mut Faces, theme: usize, piece: usize, n: usize, bit: Bit, [x, y, z]:
         Bit::Toadstool => [0.35, 0.35],
         Bit::Vent => [0.4, 0.4],
         Bit::Pipe => [0.16, 0.48],
+        Bit::Scrub => [0.3, 0.3],
+        Bit::Coil => [0.36, 0.25],
+        Bit::Rod => [0.1, 0.1],
+        Bit::Shoots => [0.1, 0.4],
+        Bit::Lantern => [0.2, 0.2],
         _ => [0.45, 0.45],
     };
     let (x, z) = (x + jig(1, size[0]), z + jig(2, size[1]));
@@ -236,6 +256,32 @@ fn put(f: &mut Faces, theme: usize, piece: usize, n: usize, bit: Bit, [x, y, z]:
                 f.block([x + 0.2 * s, y + 0.06, z - 0.12 * s], [0.16, 0.12, 0.16], Mat::Rock);
             }
         }
+        Bit::Scrub => {
+            let w = 0.45 + 0.15 * r(3);
+            f.block([x, y + 0.15, z], [w, 0.3, w * 0.9], Mat::Leaf);
+            f.block([x + 0.05, y + 0.38, z - 0.04], [w * 0.55, 0.16, w * 0.5], Mat::Leaf);
+        }
+        Bit::Coil => {
+            f.block([x, y + 0.25, z], [0.72, 0.5, 0.18], Mat::Dark);
+            f.block([x, y + 0.25, z], [0.34, 0.24, 0.5], Mat::Rock);
+        }
+        Bit::Rod => {
+            let h = 0.6 + 0.25 * r(3);
+            f.block([x, y + 0.04, z], [0.2, 0.08, 0.2], Mat::Rock);
+            f.block([x, y + h / 2.0, z], [0.06, h, 0.06], Mat::Dark);
+            f.block([x, y + h + 0.04, z], [0.1, 0.08, 0.1], if f.drop || r(4) < 0.3 { Mat::Glow } else { Mat::Rock });
+        }
+        Bit::Shoots => {
+            for k in 0..3 {
+                let h = 0.3 + 0.25 * r(3 + k);
+                f.block([x, y + h / 2.0, z + 0.3 * (k as f32 - 1.0)], [0.08, h, 0.08], Mat::Leaf);
+            }
+        }
+        Bit::Lantern => {
+            f.block([x, y + 0.2, z], [0.14, 0.4, 0.14], Mat::Rock);
+            f.block([x, y + 0.52, z], [0.26, 0.24, 0.26], if f.drop || r(3) < 0.5 { Mat::Glow } else { Mat::Dark });
+            f.block([x, y + 0.7, z], [0.4, 0.1, 0.4], Mat::Rock);
+        }
         Bit::Mound => unreachable!(),
     }
 }
@@ -253,9 +299,9 @@ mod tests {
     use crate::terrain::{grid, PIECES, THEMES};
 
     #[test]
-    fn the_last_songs_have_busy_ground_and_the_rest_none_yet() {
+    fn the_later_songs_have_busy_ground_and_the_rest_none_yet() {
         for theme in 0..THEMES {
-            assert_eq!(covers(theme), theme >= 7, "theme {theme}");
+            assert_eq!(covers(theme), theme >= 4 && theme != 6, "theme {theme}");
             for piece in 0..PIECES {
                 let n = bits(theme, piece, &grid(theme, piece)).len();
                 if covers(theme) {
