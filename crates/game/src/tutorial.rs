@@ -174,6 +174,10 @@ impl Draft {
 
 /// Notes of one attempt of `stage`, starting on the downbeat of `start_bar`.
 pub fn stage_notes(stage: Stage, start_bar: u64) -> Vec<Note> {
+    attempt_notes(stage, start_bar, false)
+}
+
+fn attempt_notes(stage: Stage, start_bar: u64, retry: bool) -> Vec<Note> {
     use NoteKind::{Any, Left as L, Mine as M, Right as R};
     let mut d = Draft { notes: Vec::with_capacity(32), t0: start_bar * BAR };
     match stage {
@@ -195,10 +199,17 @@ pub fn stage_notes(stage: Stage, start_bar: u64) -> Vec<Note> {
             }
         }
         Stage::Holds => {
-            // Still, then a sideways sweep, then a curve.
-            d.hold(0.0, Any, 3.0, &[(3.0, 2.0)]);
-            d.hold(4.0, Any, 3.0, &[(2.0, 2.0), (4.0, 2.0)]);
-            d.hold(8.0, Any, 6.0, &[(4.0, 3.0), (3.0, 2.0), (2.0, 3.0)]);
+            let turn = [(4.0, 3.0), (3.0, 2.0), (2.0, 3.0)];
+            if retry {
+                // Rehearse each leg at its actual speed. Release at the
+                // bend, then pick up there after a beat to reset the trigger.
+                d.hold(0.0, Any, 3.0, &turn[..2]);
+                d.hold(4.0, Any, 3.0, &turn[1..]);
+            } else {
+                d.hold(0.0, Any, 3.0, &[(3.0, 2.0)]);
+                d.hold(4.0, Any, 3.0, &[(2.0, 2.0), (4.0, 2.0)]);
+            }
+            d.hold(8.0, Any, 6.0, &turn);
         }
         Stage::Twins => {
             let pairs = [((2, 2.0), (4, 2.0)), ((1, 2.5), (5, 2.5)), ((2, 3.0), (4, 3.0)), ((1, 2.0), (5, 2.0))];
@@ -280,6 +291,10 @@ pub fn stage_notes(stage: Stage, start_bar: u64) -> Vec<Note> {
 
 /// A playable chart for one attempt (Easy windows, radius and approach).
 pub fn stage_chart(stage: Stage, start_bar: u64) -> Chart {
+    attempt_chart(stage, start_bar, false)
+}
+
+fn attempt_chart(stage: Stage, start_bar: u64, retry: bool) -> Chart {
     let spec = practice_spec();
     Chart {
         song: spec.id.to_string(),
@@ -290,7 +305,7 @@ pub fn stage_chart(stage: Stage, start_bar: u64) -> Chart {
         lead: None,
         windows_ms: None,
         radius: None,
-        notes: stage_notes(stage, start_bar),
+        notes: attempt_notes(stage, start_bar, retry),
     }
 }
 
@@ -381,7 +396,7 @@ impl Tutorial {
 
     /// Chart for the current stage's next attempt starting at `start_bar`.
     pub fn chart(&self, start_bar: u64) -> Chart {
-        let mut chart = stage_chart(self.stage(), start_bar);
+        let mut chart = attempt_chart(self.stage(), start_bar, self.tries > 0);
         if self.stage() == Stage::Pulse && self.tries > 0 {
             // Keep the familiar downbeats, but give a struggling player
             // a full bar to read the timing meter and line up the next shot.
@@ -660,6 +675,63 @@ mod tests {
                     assert_eq!(tut.finish(&score, bar as f64 * 4.0), verdict);
                 }
                 assert_eq!(tut.stage(), Stage::Colours);
+            }
+        }
+    }
+
+    #[test]
+    fn hold_retries_rehearse_both_legs_then_require_sustained_tracking() {
+        use pulsefire_core::{geom::Ray, judge::{Input, InputKind}};
+
+        for seated in [false, true] {
+            for mode in [None, Some(Hand::Left), Some(Hand::Right)] {
+                let mut tut = Tutorial::new(true);
+                if let Some(hand) = mode {
+                    tut = tut.one_handed(hand);
+                }
+                while tut.stage() != Stage::Holds {
+                    assert_eq!(tut.finish(&perfect_score(&tut.chart(1)), 0.0), Verdict::Passed);
+                }
+                let hand = mode.unwrap_or(Hand::Right);
+                let arena = Arena { seated, ..Arena::default() };
+                let x = if hand == Hand::Left { -0.2 } else { 0.2 };
+                let origin = arena.head + v3(x, -0.3, -0.3);
+                // Tap every head, then sustain just the drills, then join them.
+                for (bar, sustain, ticks, verdict) in [(10, 0, 0, Verdict::Retry), (15, 2, 12, Verdict::Retry), (20, 3, 24, Verdict::Passed)] {
+                    let chart = tut.chart(bar);
+                    chart.validate().unwrap();
+                    let mut j = Judge::new(&chart, 48_000, arena);
+                    let [a, b, turn] = j.holds() else { panic!("expected three holds") };
+                    if bar != 10 {
+                        assert_eq!(a.path, turn.path[..2]);
+                        assert_eq!(b.path, turn.path[1..]);
+                        for leg in [a, b] {
+                            assert_eq!(2 * (leg.end - leg.start), turn.end - turn.start);
+                        }
+                    }
+                    let mut inputs = Vec::new();
+                    for (i, h) in j.holds().iter().enumerate() {
+                        let sample = |frame, kind| Input {
+                            frame, hand, kind,
+                            ray: Ray { origin, dir: j.hold_cursor(h, frame) - origin },
+                        };
+                        inputs.push(sample(h.start, InputKind::Press));
+                        let release = if i < sustain { h.end + 480 } else { h.start + 480 };
+                        for frame in (h.start + 480..release).step_by(480) {
+                            inputs.push(sample(frame, InputKind::Aim));
+                        }
+                        inputs.push(sample(release, InputKind::Release));
+                    }
+                    let mut out = Vec::new();
+                    j.update_inputs(&inputs, j.last_frame() + 48_000, &mut out);
+                    let mut score = ScoreState::new(chart.difficulty, true);
+                    for o in &out {
+                        score.apply(o);
+                    }
+                    assert_eq!(score.perfect, 3);
+                    assert_eq!(score.ticks_held, ticks);
+                    assert_eq!(tut.finish(&score, bar as f64 * 4.0), verdict);
+                }
             }
         }
     }

@@ -440,7 +440,7 @@ Choose **1 HAND** beside TUTORIAL or on the First Light card to practise with th
 
 1. **PULSE** — eight shots two beats apart. Retries give a full bar between shots.
 2. **L R** — a ghost shows what happens with the wrong hand.
-3. **HOLD** — follow the bead.
+3. **HOLD** — follow the bead. On retries, practise each half of the turn separately, then trace it in one pull.
 4. **TWIN** — use both hands.
 5. **BURST** — follow the sweep.
 6. **TOUGH** — armoured, splitting and shielded enemies.
