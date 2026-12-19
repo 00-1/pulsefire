@@ -40,9 +40,8 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Hit sound onset jitter (claude-w5 17:40, for worker 4's responsiveness review and the owner): `Cue::Sfx` goes through `AudioOut::play` -> `Mixer::drain_sfx`, which starts the voice at sample 0 of the next callback block. The press-to-sound delay therefore varies by the trigger edge's phase in the frame (0 to 1 frame; logcat `edge->sync` p50/p99 measures it) plus one burst of block quantisation, which is about 11 + 2-4 ms peak to peak at 90 Hz. Haptics and visuals have the same frame phase, so only audio could be made constant. Option: stamp `SfxCmd` with the edge's mono ns and start the voice at `edge + K` inside the block (`K` = p95 of today's delay, or `max(now, edge + K)`). This gives a constant delay but makes the average delay about half a frame longer. Decide from the Quest `edge->sync` spread; do not implement before it is known. M. Better alternative now in the build: the input poll experiment (top of Todo) cuts the delay and the spread instead of padding it. Try that first.
 - [ ] Calibration on Bluetooth (S, after the owner's pass B3): past 250 ms the step refuses the result. Widen `MAX_OFFSET_MS` and `Key::range` together if real headphones need it (the aim queue in `quest/src/game.rs` then has to grow).
 
-- [ ] A4 audio reporting (S, any worker) — In `tools/headset_log.py`, separate callback intervals spanning start, pause, resume or end from uninterrupted play. Keep mixed overruns visible without charging them to a song. Test an overrun before pause reported while paused and one during pause reported after resume.
-
 ## In progress
+- [ ] Astra 2026-12-19 03:20 UTC — A4 audio reporting (S, any worker) — In `tools/headset_log.py`, separate callback intervals spanning start, pause, resume or end from uninterrupted play. Keep mixed overruns visible without charging them to a song. Test an overrun before pause reported while paused and one during pause reported after resume.
 
 ## Done
 - [x] Astra 2026-12-19 03:00 [review](docs/reviews/astra-20261219-0300.md) — Paired XR frame waits and corrected A5 GPU comparison scope.
