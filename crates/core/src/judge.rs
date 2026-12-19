@@ -32,6 +32,7 @@
 //!   [`HOLD_ONSET_MS`] does not count (the hand reacts to the cursor moving). Ticks and breaks are emitted in event-time order with
 //!   misses, using the same late-arrival rule.
 
+use crate::obstacle;
 use crate::chart::{cell_angles, Chart, Difficulty, Hand, NoteKind, Shape, HOLD_TICK};
 use crate::geom::{ray_sphere, spherical, Ray, Vec3};
 
@@ -172,6 +173,8 @@ pub enum Part {
     Tick(u16),
     /// A hold broke (released early or left the tube). Judgement is Miss.
     Break,
+    /// A wall or beam (`obstacle`): MineHit = hit, MinePassed = passed.
+    Obstacle,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -209,6 +212,8 @@ pub enum InputKind {
     Aim = 1,
     Press = 2,
     Sync = 3,
+    /// Where the head is (the ray's origin) as an obstacle goes by.
+    Head = 4,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -218,6 +223,13 @@ pub struct Input {
     pub hand: Hand,
     pub kind: InputKind,
     pub ray: Ray,
+}
+
+impl Input {
+    /// A head sample at `pos` (stage space).
+    pub fn head(frame: i64, pos: Vec3) -> Input {
+        Input { frame, hand: Hand::Left, kind: InputKind::Head, ray: Ray { origin: pos, dir: Vec3 { x: 0.0, y: 0.0, z: -1.0 } } }
+    }
 }
 
 impl From<Shot> for Input {
@@ -314,6 +326,9 @@ pub struct Arena {
     /// replays (`FLAG_LEAN_LEFT`/`FLAG_LEAN_RIGHT`); other difficulties and
     /// `None` keep the chart's own angles.
     pub lean: Option<Hand>,
+    /// Walls and beams to dodge (OBSTACLES setting). Recorded in replays
+    /// (`FLAG_OBSTACLES_LOW`/`FLAG_OBSTACLES_FULL`).
+    pub obstacles: obstacle::Level,
 }
 
 /// Easy lane bias, degrees of yaw (half a 12-degree grid column).
@@ -334,7 +349,7 @@ pub const SPEED_PCT_MAX: u16 = 200;
 
 impl Default for Arena {
     fn default() -> Self {
-        Arena { head: Vec3 { x: 0.0, y: 1.6, z: 0.0 }, strike: 7.0, spawn: 24.0, seated: false, speed_pct: 100, rules: RULES, assist: false, lean: None }
+        Arena { head: Vec3 { x: 0.0, y: 1.6, z: 0.0 }, strike: 7.0, spawn: 24.0, seated: false, speed_pct: 100, rules: RULES, assist: false, lean: None, obstacles: obstacle::Level::Off }
     }
 }
 
@@ -363,6 +378,7 @@ pub struct Judge {
     /// Furthest frame a per-input replayer reaches from the inputs judged so
     /// far (each input's frame; a Sync's `frame - late_grace`).
     replayed: i64,
+    obstacles: obstacle::Tracker,
 }
 
 impl Judge {
@@ -433,6 +449,7 @@ impl Judge {
             }
         }
         let n = targets.len();
+        let obstacles = obstacle::Tracker::new(obstacle::plan(chart, &targets, &holds, rate, arena.seated, arena.obstacles), rate);
         Judge {
             targets,
             state: vec![TargetState::Pending; n],
@@ -454,7 +471,13 @@ impl Judge {
             inputs: Vec::with_capacity(32),
             settled: i64::MIN,
             replayed: i64::MIN,
+            obstacles,
         }
+    }
+
+    /// The run's walls and beams, and which one is next.
+    pub fn obstacles(&self) -> &obstacle::Tracker {
+        &self.obstacles
     }
 
     pub fn rate(&self) -> u32 {
@@ -571,6 +594,9 @@ impl Judge {
                 v.push(Outcome { note_id: Some(h.id), judgement: Judgement::Perfect, error: 0, hand: None, frame: f, pos, part: Part::Tick(k as u16 + 1) });
             }
         }
+        for o in self.obstacles.list() {
+            v.push(Outcome { note_id: None, judgement: Judgement::MinePassed, error: 0, hand: None, frame: o.frame, pos: self.arena.head, part: Part::Obstacle });
+        }
         v.sort_by_key(|o| o.frame);
         v
     }
@@ -641,6 +667,7 @@ impl Judge {
                 InputKind::Release => self.release(e.hand, e.frame, out),
                 InputKind::Aim => self.aim(e.hand, e.frame, e.ray),
                 InputKind::Sync => {}
+                InputKind::Head => self.obstacles.sample(e.frame, e.ray.origin - self.arena.head),
             }
         }
         // Without a later input, wait `late_grace` for delayed deliveries.
@@ -872,6 +899,14 @@ impl Judge {
                 .filter_map(|&hd| self.active[hd as usize])
                 .filter_map(|h| self.hold_event(h).map(|(f, b)| (f, b, h)))
                 .min_by_key(|&(f, b, h)| (f, !b, h));
+            // Head samples arrive up to `late_grace` late, behind a press of
+            // the same batch: wait that much longer, so none is missed.
+            if let Some(f) = self.obstacles.closes().map(|f| f + self.windows.late_grace) {
+                if f < limit && close.map_or(true, |c| f < c) && hold.map_or(true, |(h, _, _)| f < h) {
+                    self.pass_obstacle(out);
+                    continue;
+                }
+            }
             match (close, hold) {
                 (Some(c), hold) if c < limit && hold.map_or(true, |(f, _, _)| c <= f) => self.expire_head(c, out),
                 (_, Some((f, brk, h))) if f < limit => {
@@ -884,6 +919,12 @@ impl Judge {
                 _ => break,
             }
         }
+    }
+
+    fn pass_obstacle(&mut self, out: &mut Vec<Outcome>) {
+        let Some((o, hit)) = self.obstacles.close() else { return };
+        let judgement = if hit { Judgement::MineHit } else { Judgement::MinePassed };
+        out.push(Outcome { note_id: None, judgement, error: 0, hand: None, frame: o.frame, pos: self.arena.head, part: Part::Obstacle });
     }
 
     /// The first pending target's window closed at `closed`.

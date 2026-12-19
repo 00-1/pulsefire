@@ -1,0 +1,396 @@
+//! Obstacles (GAME_DESIGN §2): walls to lean away from and beams to duck
+//! under. They ride in with the land and pass the player on a beat. They are
+//! not notes: a run's obstacles are worked out from its chart and arena, so
+//! charts, their hashes and the notes' timing stay as they are, and a replay
+//! finds the same ones again.
+//!
+//! The head decides, on the song clock: a player who was clear at any moment
+//! of a short window round the beat has passed.
+
+use crate::chart::{Chart, Difficulty};
+use crate::geom::{v3, Vec3};
+use crate::judge::{Hold, Target};
+use crate::tempo::PPQ;
+
+/// OBSTACLES setting.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Level {
+    #[default]
+    Off,
+    /// Half as many.
+    Low,
+    Full,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// Fills the left side: lean right.
+    WallLeft,
+    /// Fills the right side: lean left.
+    WallRight,
+    /// Overhead: duck.
+    Beam,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Obstacle {
+    pub kind: Kind,
+    /// Song frame at which it reaches the head: always on a beat.
+    pub frame: i64,
+    /// Metres per second.
+    pub speed: f32,
+    /// How far the head must move from its place at the start, metres.
+    pub clear: f32,
+}
+
+/// Lean standing and seated, and drop of the head under a beam, metres.
+/// Seated players get walls instead of beams.
+pub const LEAN_M: f32 = 0.18;
+pub const LEAN_SEATED_M: f32 = 0.12;
+pub const DUCK_M: f32 = 0.18;
+/// The drawn edge is this much kinder than the judged one, so a head that
+/// looks clear is clear: half a head beside a wall, its crown under a beam.
+pub const EDGE_M: f32 = 0.10;
+/// Metres the land rides per beat (`terrain::RIDE_M_PER_BEAT`).
+pub const M_PER_BEAT: f32 = 3.0;
+/// Distance at which one comes into view.
+pub const VIEW_M: f32 = 24.0;
+/// The head may be clear from this long before the beat to this long after.
+pub const BEFORE_MS: u32 = 80;
+pub const AFTER_MS: u32 = 20;
+/// Targets due this long before an obstacle's beat or after it stay on its
+/// open side.
+const CLEAR_BEFORE_MS: i64 = 550;
+const CLEAR_AFTER_MS: i64 = 200;
+
+impl Obstacle {
+    /// Whether a head at `at` (metres from its place at the start) touches it.
+    pub fn blocks(&self, at: Vec3) -> bool {
+        match self.kind {
+            Kind::WallLeft => at.x < self.clear,
+            Kind::WallRight => at.x > -self.clear,
+            Kind::Beam => at.y > -self.clear,
+        }
+    }
+    /// Metres in front of the head at song frame `frame` (negative: behind).
+    pub fn distance(&self, frame: i64, rate: u32) -> f32 {
+        (self.frame - frame) as f32 / rate as f32 * self.speed
+    }
+    /// Where a player goes to pass it, with 6 cm to spare.
+    pub fn way_out(&self) -> Vec3 {
+        let m = self.clear + 0.06;
+        match self.kind {
+            Kind::WallLeft => v3(m, 0.0, 0.0),
+            Kind::WallRight => v3(-m, 0.0, 0.0),
+            Kind::Beam => v3(0.0, -m, 0.0),
+        }
+    }
+    /// Whether a target at these angles can be shot past it: not behind a
+    /// wall, not above a beam (degrees).
+    fn leaves_open(&self, az: f32, el: f32) -> bool {
+        match self.kind {
+            Kind::WallLeft => az >= -2.0,
+            Kind::WallRight => az <= 2.0,
+            Kind::Beam => el <= 3.0,
+        }
+    }
+}
+
+/// Beats from one obstacle to the next at the least.
+pub fn spacing_beats(d: Difficulty, level: Level) -> u64 {
+    let full = match d {
+        Difficulty::Easy => 32,
+        Difficulty::Normal => 24,
+        Difficulty::Hard => 16,
+        Difficulty::Expert => 12,
+    };
+    if level == Level::Low { 2 * full } else { full }
+}
+
+/// The run's obstacles in song order. Each comes on a beat, the downbeat if
+/// possible, where every target near it stays on its open side.
+pub(crate) fn plan(chart: &Chart, targets: &[Target], holds: &[Hold], rate: u32, seated: bool, level: Level) -> Vec<Obstacle> {
+    let mut out: Vec<Obstacle> = Vec::new();
+    let (Some(first), Some(last)) = (chart.notes.first(), chart.notes.iter().map(|n| n.end_tick()).max()) else { return out };
+    if level == Level::Off {
+        return out;
+    }
+    let beat = u64::from(PPQ);
+    let gap = spacing_beats(chart.difficulty, level) * beat;
+    let ms = |m: i64| m * i64::from(rate) / 1000;
+    // The first one leaves the player two bars of targets; none comes in the
+    // last bar, so the run never ends with one still on its way.
+    let mut tick = (first.tick + 8 * beat).next_multiple_of(4 * beat);
+    let mut waited = 0;
+    while tick + 4 * beat <= last {
+        let frame = chart.tempo.tick_to_frame(tick, rate);
+        let speed = M_PER_BEAT * chart.tempo.bpm_at(tick) as f32 / 60.0;
+        let near = |from: i64, to: i64| to >= frame - ms(CLEAR_BEFORE_MS) && from <= frame + ms(CLEAR_AFTER_MS);
+        let fits = |o: &Obstacle| {
+            targets.iter().filter(|t| near(t.frame, t.frame)).all(|t| o.leaves_open(t.az, t.el))
+                && holds.iter().filter(|h| near(h.start, h.end)).all(|h| h.path.iter().all(|&(az, el)| o.leaves_open(az, el)))
+        };
+        // Off the downbeat only after a bar of waiting.
+        let found = (tick % (4 * beat) == 0 || waited >= 4).then(|| {
+            kinds(chart.seed as u32, out.len() as u32, out.last().map(|o| o.kind), seated)
+                .into_iter()
+                .map(|kind| Obstacle {
+                    kind,
+                    frame,
+                    speed,
+                    clear: match (kind, seated) {
+                        (Kind::Beam, _) => DUCK_M,
+                        (_, true) => LEAN_SEATED_M,
+                        _ => LEAN_M,
+                    },
+                })
+                .find(fits)
+        });
+        if let Some(o) = found.flatten() {
+            out.push(o);
+            tick = (tick + gap).next_multiple_of(4 * beat);
+            waited = 0;
+        } else {
+            tick += beat;
+            waited += 1;
+        }
+    }
+    out
+}
+
+/// What to try for obstacle `n`, best first: not the last one again if
+/// anything else fits. Seated: walls only.
+fn kinds(seed: u32, n: u32, last: Option<Kind>, seated: bool) -> Vec<Kind> {
+    let h = (seed ^ n.wrapping_mul(0x9E37_79B9)).wrapping_mul(0x85EB_CA6B) >> 16;
+    let mut v = vec![Kind::WallLeft, Kind::WallRight, Kind::Beam];
+    v.rotate_left(h as usize % 3);
+    if seated {
+        v.retain(|&k| k != Kind::Beam);
+    }
+    if let Some(i) = v.iter().position(|&k| Some(k) == last) {
+        let k = v.remove(i);
+        v.push(k);
+    }
+    v
+}
+
+/// Follows the head past a run's obstacles. The judge has one for the score;
+/// the game keeps a second for feedback that does not wait for late input.
+#[derive(Clone, Debug, Default)]
+pub struct Tracker {
+    list: Vec<Obstacle>,
+    next: usize,
+    /// Head samples in the current window, and whether one of them was clear.
+    seen: bool,
+    clear: bool,
+    before: i64,
+    after: i64,
+}
+
+impl Tracker {
+    pub(crate) fn new(list: Vec<Obstacle>, rate: u32) -> Tracker {
+        let ms = |m: u32| i64::from(m) * i64::from(rate) / 1000;
+        Tracker { list, next: 0, seen: false, clear: false, before: ms(BEFORE_MS), after: ms(AFTER_MS) }
+    }
+    pub fn list(&self) -> &[Obstacle] {
+        &self.list
+    }
+    /// The next one to be decided.
+    pub fn current(&self) -> Option<&Obstacle> {
+        self.list.get(self.next)
+    }
+    /// Whether a head sample at `frame` counts for the current obstacle.
+    pub fn wants(&self, frame: i64) -> bool {
+        self.current().is_some_and(|o| (o.frame - self.before..=o.frame + self.after).contains(&frame))
+    }
+    /// The head at song frame `frame`, relative to its place at the start.
+    pub fn sample(&mut self, frame: i64, at: Vec3) {
+        if self.wants(frame) {
+            self.seen = true;
+            self.clear |= !self.list[self.next].blocks(at);
+        }
+    }
+    /// Last frame that can still change the current obstacle.
+    pub fn closes(&self) -> Option<i64> {
+        self.current().map(|o| o.frame + self.after)
+    }
+    /// Decide the current obstacle: it and whether it was hit. An untracked
+    /// head never hits one.
+    pub fn close(&mut self) -> Option<(Obstacle, bool)> {
+        let o = *self.current()?;
+        let hit = self.seen && !self.clear;
+        self.next += 1;
+        (self.seen, self.clear) = (false, false);
+        Some((o, hit))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::chart::{Hand, Note, NoteKind};
+    use crate::judge::{Arena, Input, InputKind, Judge, Judgement, Outcome, Part};
+    use crate::replay::{Replay, ReplayError};
+    use crate::score::ScoreState;
+    use crate::tempo::TempoMap;
+
+    const RATE: u32 = 48_000;
+
+    /// A tap every beat for 40 bars, in column `col` and row `row`.
+    fn chart(difficulty: Difficulty, col: u8, row: f32) -> Chart {
+        Chart {
+            song: "t".into(),
+            title: "t".into(),
+            difficulty,
+            seed: 7,
+            tempo: TempoMap::constant(120_000),
+            lead: None,
+            windows_ms: None,
+            radius: None,
+            notes: (0..160).map(|k| Note::tap(k, u64::from(k) * 480, NoteKind::Any, col, row)).collect(),
+        }
+    }
+
+    fn arena(level: Level, seated: bool) -> Arena {
+        Arena { obstacles: level, seated, ..Arena::default() }
+    }
+
+    fn head(frame: i64, arena: &Arena, at: Vec3) -> Input {
+        Input::head(frame, arena.head + at)
+    }
+
+    /// Plays every obstacle with the head at `at(obstacle)`, 90 times a second.
+    fn run(j: &mut Judge, at: impl Fn(&Obstacle) -> Vec3) -> (Vec<Outcome>, Vec<Input>) {
+        let (list, a) = (j.obstacles().list().to_vec(), j.arena);
+        let mut inputs = Vec::new();
+        for o in &list {
+            for k in -20..20 {
+                inputs.push(head(o.frame + k * 533, &a, at(o)));
+            }
+        }
+        let mut out = Vec::new();
+        for i in &inputs {
+            j.update_inputs(std::slice::from_ref(i), i.frame, &mut out);
+        }
+        j.update_inputs(&[], j.last_frame() + i64::from(RATE), &mut out);
+        out.retain(|o| o.part == Part::Obstacle);
+        (out, inputs)
+    }
+
+    #[test]
+    fn levels_and_difficulties_set_how_many_there_are() {
+        let n = |d, l| Judge::new(&chart(d, 3, 2.0), RATE, arena(l, false)).obstacles().list().len();
+        for d in Difficulty::ALL {
+            assert_eq!(n(d, Level::Off), 0);
+            assert!(n(d, Level::Low) >= 1 && n(d, Level::Low) < n(d, Level::Full), "{d:?}");
+        }
+        assert!(n(Difficulty::Easy, Level::Full) < n(Difficulty::Expert, Level::Full));
+    }
+
+    #[test]
+    fn they_come_on_beats_and_never_hide_a_target() {
+        // Left column, low: only a wall on the right or a beam fits.
+        let j = Judge::new(&chart(Difficulty::Expert, 0, 1.0), RATE, arena(Level::Full, false));
+        let l = j.obstacles().list();
+        assert!(l.iter().all(|o| o.frame % 24_000 == 0 && o.kind != Kind::WallLeft), "{l:?}");
+        assert!(l.iter().any(|o| o.kind == Kind::Beam) && l.iter().any(|o| o.kind == Kind::WallRight));
+        // High on the right: only a wall on the left.
+        let j = Judge::new(&chart(Difficulty::Expert, 6, 4.0), RATE, arena(Level::Full, false));
+        assert!(!j.obstacles().list().is_empty() && j.obstacles().list().iter().all(|o| o.kind == Kind::WallLeft));
+    }
+
+    #[test]
+    fn seated_players_never_duck_and_lean_less() {
+        let j = Judge::new(&chart(Difficulty::Expert, 3, 1.0), RATE, arena(Level::Full, true));
+        let l = j.obstacles().list();
+        assert!(l.len() > 4 && l.iter().all(|o| o.kind != Kind::Beam && o.clear == LEAN_SEATED_M));
+        assert!(l.windows(2).all(|w| w[0].kind != w[1].kind), "sides take turns");
+    }
+
+    #[test]
+    fn moving_out_of_the_way_passes_and_standing_still_does_not() {
+        let c = chart(Difficulty::Hard, 3, 2.0);
+        for seated in [false, true] {
+            let mut j = Judge::new(&c, RATE, arena(Level::Full, seated));
+            let n = j.obstacles().list().len();
+            let (out, _) = run(&mut j, |o| o.way_out());
+            assert!(n > 3 && out.len() == n && out.iter().all(|o| o.judgement == Judgement::MinePassed));
+            let mut j = Judge::new(&c, RATE, arena(Level::Full, seated));
+            let (out, _) = run(&mut j, |_| Vec3::ZERO);
+            assert!(out.len() == n && out.iter().all(|o| o.judgement == Judgement::MineHit));
+            // The wrong way is no better.
+            let mut j = Judge::new(&c, RATE, arena(Level::Full, seated));
+            let (out, _) = run(&mut j, |o| o.way_out() * -1.0);
+            assert!(out.iter().all(|o| o.judgement == Judgement::MineHit));
+        }
+    }
+
+    #[test]
+    fn a_clear_moment_in_the_window_is_enough_and_one_outside_is_not() {
+        let o = Obstacle { kind: Kind::Beam, frame: 48_000, speed: 6.0, clear: DUCK_M };
+        let hit = |clear_at: i64| {
+            let mut t = Tracker::new(vec![o], RATE);
+            for k in -20..20 {
+                let f = o.frame + k * 480;
+                t.sample(f, if f == clear_at { o.way_out() } else { Vec3::ZERO });
+            }
+            t.close().unwrap().1
+        };
+        assert!(!hit(48_000) && !hit(48_000 - 80 * 48) && !hit(48_000 + 20 * 48));
+        assert!(hit(48_000 - 90 * 48) && hit(48_000 + 30 * 48));
+        // No tracked head: nothing to hit.
+        assert_eq!(Tracker::new(vec![o], RATE).close(), Some((o, false)));
+    }
+
+    #[test]
+    fn a_hit_costs_the_combo_and_life_and_a_pass_gives_points() {
+        let at = |judgement| Outcome { note_id: None, judgement, error: 0, hand: None, frame: 0, pos: Vec3::ZERO, part: Part::Obstacle };
+        let mut s = ScoreState::new(Difficulty::Normal, false);
+        (s.combo, s.streak) = (12, 12);
+        s.apply(&at(Judgement::MinePassed));
+        assert_eq!((s.combo, s.score, s.obstacles_passed, s.full_combo()), (12, 200, 1, true));
+        let life = s.health;
+        s.apply(&at(Judgement::MineHit));
+        assert_eq!((s.combo, s.streak, s.obstacles_hit, s.mine_hit, s.full_combo()), (0, 0, 1, 0, false));
+        assert!(s.health < life && s.accuracy() == 1.0);
+    }
+
+    #[test]
+    fn replays_meet_the_same_obstacles_the_same_way() {
+        let c = chart(Difficulty::Hard, 3, 2.0);
+        let a = arena(Level::Low, false);
+        let mut j = Judge::new(&c, RATE, a);
+        // Hits every second one.
+        let mid = j.obstacles().list()[0].frame;
+        let (out, inputs) = run(&mut j, |o| if o.frame == mid { Vec3::ZERO } else { o.way_out() });
+        let mut r = Replay::new(&c, RATE, &a, true);
+        r.record(&inputs);
+        let back = Replay::from_bytes(&r.to_bytes()).unwrap();
+        assert_eq!(back, r);
+        assert_eq!(back.arena().obstacles, Level::Low);
+        let (score, mut again) = back.play_back(&c).unwrap();
+        again.retain(|o| o.part == Part::Obstacle);
+        assert_eq!(again, out);
+        assert_eq!((score.obstacles_hit, score.obstacles_passed as usize), (1, out.len() - 1));
+        // A run without them still writes a file older builds read.
+        assert_eq!(Replay::new(&c, RATE, &arena(Level::Off, false), true).to_bytes()[4], 5);
+        assert_eq!(r.to_bytes()[4], 7);
+        // Files that older builds wrote cannot hold head records or the flag.
+        let mut b = r.to_bytes();
+        b[4] = 6;
+        assert!(matches!(Replay::from_bytes(&b), Err(ReplayError::BadFlags(_))));
+    }
+
+    #[test]
+    fn head_samples_do_not_hurry_notes_along() {
+        let c = chart(Difficulty::Hard, 3, 2.0);
+        let mut j = Judge::new(&c, RATE, arena(Level::Full, false));
+        let o = j.obstacles().list()[0];
+        let t = *j.targets().iter().find(|t| t.frame == o.frame).unwrap();
+        let aim = j.position(&t, t.frame) - j.arena.head;
+        let mut out = Vec::new();
+        let batch = [head(o.frame, &j.arena, Vec3::ZERO), Input { frame: t.frame, hand: Hand::Left, kind: InputKind::Press, ray: crate::geom::Ray { origin: j.arena.head, dir: aim } }];
+        j.update_inputs(&batch, o.frame + 2_400, &mut out);
+        assert!(out.iter().any(|x| x.note_id == Some(t.id) && x.judgement == Judgement::Perfect));
+    }
+}
