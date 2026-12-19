@@ -1,6 +1,6 @@
 //! What was built along the way: a gate over it every eight bars, towers and
-//! viaducts beside it, ruins, bridges and loose stones in the valley, and
-//! Night Courier's railway (`city`).
+//! viaducts beside it, ruins, bridges and loose stones in the valley,
+//! First Light's abbey and Night Courier's railway (`city`).
 //!
 //! A gate stands on a bar line, so the player passes under it on a downbeat.
 //! Nothing here enters the targets' space: gates are above [`FIELD_SKY`],
@@ -9,6 +9,7 @@
 
 use super::*;
 
+mod abbey;
 mod city;
 
 /// Targets stay below this, so a gate may cross the way above it.
@@ -36,6 +37,7 @@ enum Gate {
 
 #[derive(Clone, Copy, PartialEq)]
 enum Side {
+    Abbey,
     Tower,
     Stack,
     Temple,
@@ -59,7 +61,7 @@ fn gate(theme: usize) -> Gate {
 fn sides(theme: usize) -> [Side; 3] {
     use Side::*;
     match theme {
-        0 => [Temple, Tower, Stack],
+        0 => [Abbey, Abbey, Stack],
         1 => [Stack, Temple, Tower],
         2 => [Tower, Stack, Viaduct],
         3 => [Tower, Temple, Stack],
@@ -97,8 +99,9 @@ pub(super) fn taken(theme: usize, piece: usize, x: f32, z: f32) -> bool {
     if piece == BRIDGE && x.abs() < FIELD_X && (z - MID).abs() < 2.5 {
         return true;
     }
-    side_of(theme, piece).is_some_and(|(kind, side)| {
-        x * side > SIDE_X - 5.0 && (kind == Side::Viaduct || (z - SIDE_Z).abs() < 5.5)
+    side_of(theme, piece).is_some_and(|(kind, side)| match kind {
+        Side::Abbey => x * side >= FIELD_X,
+        _ => x * side > SIDE_X - 5.0 && (kind == Side::Viaduct || (z - SIDE_Z).abs() < 5.5),
     })
 }
 
@@ -235,6 +238,7 @@ impl Faces {
         };
         let y = ground(x, z);
         match kind {
+            Side::Abbey => self.abbey(side),
             // A ruined keep: battlements, one corner fallen, slits of light.
             Side::Tower => {
                 let h = 11.0 + (4.0 * r(1)).round();
