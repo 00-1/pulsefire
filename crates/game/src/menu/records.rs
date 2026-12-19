@@ -12,6 +12,11 @@ const TITLE_X: f32 = -0.72;
 const CELL_X: f32 = 0.0;
 const CELL_PITCH: f32 = 0.175;
 
+// Selected buttons carry white digits, even when the laser brightens the face.
+fn crown_face(n: usize) -> [f32; 3] {
+    players::PLAYER_COLOURS[n].map(|c| c * 0.35)
+}
+
 /// `7`, `12.3K`, `4.56M`: five characters up to a thousand million.
 fn short(n: u64) -> String {
     match n {
@@ -97,7 +102,7 @@ impl FrontEnd {
                     let leader = self.crown(s.id, d).map(|(n, _)| n);
                     earned += usize::from(leader == Some(self.player));
                     match leader {
-                        Some(n) if open => ((n + 1).to_string(), Some(players::PLAYER_COLOURS[n])),
+                        Some(n) if open => ((n + 1).to_string(), Some(crown_face(n))),
                         _ => (empty.into(), None),
                     }
                 } else if bit == 0 {
@@ -129,7 +134,7 @@ impl FrontEnd {
         if bit == 0 && self.shared_headset() {
             let look = if self.show_crowns { ButtonLook::Selected } else { ButtonLook::Normal };
             l.chip(Act::Crowns, Rect::new(-0.585, 0.44, 0.35, 0.085), Icon::Crown, "CROWNS", true, look);
-            l.buttons.last_mut().unwrap().accent = players::PLAYER_COLOURS[self.player];
+            l.buttons.last_mut().unwrap().accent = if self.show_crowns { crown_face(self.player) } else { players::PLAYER_COLOURS[self.player] };
         } else if bit == 0 {
             l.label("RECORDS", -0.76, 0.47, ui::BODY_PX, Align::Left, ui::TEXT);
         } else {
@@ -140,8 +145,19 @@ impl FrontEnd {
         let look = if bit == 0 { ButtonLook::Normal } else { ButtonLook::Selected };
         l.chip(Act::RecordFilter, Rect::new(-0.22, 0.44, 0.35, 0.085), icon, name, true, look);
         l.icon_button(Act::Back, Rect::new(-0.62, -0.445, 0.26, 0.08), Icon::Back, "BACK", true, ButtonLook::Normal);
-        footer(&mut l, p, self.record_focus, &self.songs);
+        let race = self.comparison(&l, self.record_focus);
+        footer(&mut l, p, self.record_focus, &self.songs, race);
         l
+    }
+
+    fn comparison(&self, l: &Layout<Act>, focus: Option<usize>) -> Option<Comparison> {
+        let cell = l.buttons.get(focus?)?;
+        let Act::Record(song, d) = cell.act else { return None };
+        if !self.show_crowns || !cell.enabled {
+            return None;
+        }
+        let id = self.songs[song].id;
+        Some(Comparison { leader: self.crown(id, d), player: self.player, score: self.crown_score(self.player, id, d) })
     }
 
     pub(super) fn laser_button(&self) -> Option<usize> {
@@ -163,12 +179,23 @@ impl FrontEnd {
             // Keep the grid and all hit targets stable.
             self.layout.labels.retain(|m| m.y > TOP - HEIGHT);
             self.layout.icons.retain(|m| m.y > TOP - HEIGHT);
-            footer(&mut self.layout, &self.profile, next, &self.songs);
+            let race = self.comparison(&self.layout, next);
+            footer(&mut self.layout, &self.profile, next, &self.songs, race);
         }
     }
 }
 
-fn footer(l: &mut Layout<Act>, p: &Profile, focus: Option<usize>, songs: &[SongInfo]) {
+struct Comparison {
+    leader: Option<(usize, u64)>,
+    player: usize,
+    score: Option<u64>,
+}
+
+fn points(score: u64) -> String {
+    if score < 1_000_000_000 { score.to_string() } else { short(score.min(999_999_999_999)) }
+}
+
+fn footer(l: &mut Layout<Act>, p: &Profile, focus: Option<usize>, songs: &[SongInfo], race: Option<Comparison>) {
     let cell = focus.and_then(|i| l.buttons.get(i));
     let best = cell.filter(|b| b.enabled).and_then(|b| match b.act {
         Act::Record(song, d) => p.record(songs[song].id, d).filter(|r| r.plays > 0),
@@ -176,7 +203,7 @@ fn footer(l: &mut Layout<Act>, p: &Profile, focus: Option<usize>, songs: &[SongI
     });
     // Two hands and stick focus can light different cells. Trace the
     // footer back to just one row and column, even for a gold FC cell.
-    let target = cell.filter(|_| best.is_some()).map(|b| b.rect);
+    let target = cell.filter(|_| best.is_some() || race.is_some()).map(|b| b.rect);
     for title in l.labels.iter_mut().filter(|m| m.x == TITLE_X) {
         if target.is_some_and(|r| (title.y - 3.5 * ui::SMALL_PX - r.y).abs() < r.hh) {
             title.colour = ui::ACCENT;
@@ -188,13 +215,24 @@ fn footer(l: &mut Layout<Act>, p: &Profile, focus: Option<usize>, songs: &[SongI
         let active = target.is_some_and(|r| (bars.x - r.x).abs() < r.hw);
         bars.colour = if active { ui::ACCENT } else { ui::DIM };
     }
-    if let Some(r) = best {
+    if let Some(race) = race {
+        let px = ui::SMALL_PX;
+        let y = -0.445 + 3.5 * px;
+        let mut entry = |x, icon, slot: Option<usize>, score: Option<u64>| {
+            let colour = slot.map_or(ui::DIM, |n| players::PLAYER_COLOURS[n]);
+            l.icon(icon, x, y + px, px, colour);
+            let value = score.map_or_else(|| "-".into(), points);
+            let text = slot.map_or_else(|| "-".into(), |n| format!("{}  {value}", n + 1));
+            l.label(text, x + 0.075, y, px, Align::Left, colour);
+        };
+        entry(-0.44, Icon::Crown, race.leader.map(|v| v.0), race.leader.map(|v| v.1));
+        entry(0.17, Icon::Person, Some(race.player), race.score);
+    } else if let Some(r) = best {
         let px = ui::SMALL_PX;
         let y = -0.445 + 3.5 * px;
         let top = y + px;
         l.icon(Icon::Medal, -0.44, top, px, ui::GOLD);
-        let score = if r.score < 1_000_000_000 { r.score.to_string() } else { short(r.score.min(999_999_999_999)) };
-        l.label(score, -0.365, y, px, Align::Left, ui::TEXT);
+        l.label(points(r.score), -0.365, y, px, Align::Left, ui::TEXT);
         l.label(pct(r.acc_bp), 0.015, y, px, Align::Left, ui::TEXT);
         l.icon(Icon::Play, 0.32, top, px, ui::ACCENT);
         l.label(short(r.plays.into()), 0.395, y, px, Align::Left, ui::TEXT);

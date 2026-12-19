@@ -147,6 +147,10 @@ impl FrontEnd {
         (0..self.slots.len()).filter(|&n| in_use(self.slot(n))).count() >= 2
     }
 
+    pub(super) fn crown_score(&self, n: usize, id: &str, d: Difficulty) -> Option<u64> {
+        self.slot(n).record(id, d).filter(|r| r.plays > 0 && r.grade != Grade::F && !r.flagged()).map(|r| r.score)
+    }
+
     /// Who leads a chart: the slot with the highest score cleared without
     /// No-Fail or aim assist (the lower slot on a tie). None until two
     /// players have used the headset.
@@ -154,8 +158,7 @@ impl FrontEnd {
         if !self.shared_headset() {
             return None;
         }
-        let clear = |n: usize| self.slot(n).record(song_id, d).filter(|r| r.plays > 0 && r.grade != Grade::F && !r.no_fail && !r.assist);
-        (0..self.slots.len()).filter_map(|n| clear(n).map(|r| (n, r.score))).max_by_key(|&(n, score)| (score, std::cmp::Reverse(n)))
+        (0..self.slots.len()).filter_map(|n| self.crown_score(n, song_id, d).map(|score| (n, score))).max_by_key(|&(n, score)| (score, std::cmp::Reverse(n)))
     }
 
     fn crowns(&self) -> [u32; PLAYERS] {

@@ -4418,6 +4418,7 @@ mod tests {
         d.fe.speed_pct = 75;
         d.fe.no_fail = true;
         d.fe.modifier = Modifier::Fade;
+        d.fe.profile.insert("glasswork", clear(4_999));
         d.click(Act::Records);
         d.click(Act::Crowns);
         let song = d.fe.songs.iter().position(|s| s.id == "glasswork").unwrap();
@@ -4426,9 +4427,15 @@ mod tests {
         assert_no_collisions(l, "crowns");
         let cell = |a| &l.buttons[l.find(a).unwrap()];
         assert_eq!(cell(chart).text, "2");
-        assert_eq!(cell(chart).accent, players::PLAYER_COLOURS[1]);
+        assert_eq!(cell(chart).accent, players::PLAYER_COLOURS[1].map(|c| c * 0.35));
         assert_eq!(cell(Act::Record(song, Difficulty::Easy)).text, "-");
         assert!(!cell(Act::Record(song, Difficulty::Expert)).enabled);
+        let rays = [None, Some(d.ray_at(chart))];
+        d.frame(MenuInput { rays, ..Default::default() });
+        assert_no_collisions(d.fe.layout(), "crown comparison");
+        for text in ["2  5000", "1  4999"] {
+            assert!(d.fe.layout().labels.iter().any(|l| l.text == text));
+        }
         d.click(Act::Crowns);
         assert!(!d.fe.show_crowns);
         d.click(Act::Crowns);

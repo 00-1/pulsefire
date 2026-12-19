@@ -347,6 +347,8 @@ fn main() {
     s.click(Act::Back);
     s.click(Act::Records);
     let glasswork = s.fe.songs.iter().position(|x| x.id == "glasswork").expect("glasswork");
+    s.click(Act::Crowns);
+    s.shot("27-crowns", Some(Act::Record(glasswork, Difficulty::Normal)));
     s.click(Act::Record(glasswork, Difficulty::Normal));
     s.shot("28-select-crown", Some(Act::Start));
 }

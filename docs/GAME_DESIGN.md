@@ -333,6 +333,7 @@ REWARDS on the title shows every tracer colour, shell and arena in three columns
 RECORDS on the title shows the setlist on one panel (`game/src/menu/records.rs`): a row per song, a cell per difficulty with its best grade (gold = full combo, `-` = not played, lock = locked).
 
 * Pressing a cell opens song select on that chart. The thumbstick starts on the chart last chosen.
+* Once two players have used the headset, CROWNS toggles between grades and the leading player’s colour and number. Each row counts your crowns. Aim at an open chart to compare the leader’s score with your eligible best. Picking it sets full tempo, no modifier and No-Fail off. AA warns that aim assist still prevents crowns.
 * MOD cycles through medal grids and back to grades. Gold ticks count toward the song and setlist totals for that modifier. Picking a chart sets the modifier, full tempo and No-Fail off. AA warns that aim assist still prevents medals.
 * The bottom line has lifetime totals: time played (unfinished runs too), plays, targets hit and the longest combo. Tutorial runs count in none of them; No-Fail, assisted and slowed runs count hits but no combo.
 * Profile line: `career <hits> <combo> <seconds played>`. All three count from the build that added it. Older builds keep it untouched.
