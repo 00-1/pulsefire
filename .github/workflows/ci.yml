@@ -46,6 +46,14 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Simulate (charts, bot playthroughs, WAV renders, mixer timing)
         run: cargo run --release -p pulsefire-sim -- sim-out
+      - name: Fingerprint on x86-64
+        run: cargo run --release -p pulsefire-sim -- fingerprint > x86-64.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: fingerprint-x86-64
+          path: x86-64.txt
+          if-no-files-found: error
+          retention-days: 14
       - name: Menu screenshots
         run: cargo run --release -p pulsefire-game --example menus -- sim-out/menus
       - name: Job summary
@@ -75,3 +83,37 @@ jobs:
           path: sim-out
           if-no-files-found: error
           retention-days: 14
+
+  same-everywhere:
+    name: Charts and scores match on arm64
+    # The headset's architecture, with a maths library that is not glibc's.
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: aarch64-unknown-linux-musl }
+      - uses: Swatinem/rust-cache@v2
+      - name: Fingerprint on arm64
+        run: cargo run --release -p pulsefire-sim --target aarch64-unknown-linux-musl -- fingerprint > arm64.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: fingerprint-arm64
+          path: arm64.txt
+          if-no-files-found: error
+          retention-days: 14
+      - name: Core tests on arm64
+        run: cargo test -p pulsefire-core
+
+  same-compare:
+    name: Compare with x86-64
+    needs: [simulation, same-everywhere]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v8
+        with: { pattern: "fingerprint-*", merge-multiple: true }
+      - name: Every chart, replay and score is the same
+        run: |
+          test "$(wc -l < x86-64.txt)" -gt 400
+          diff x86-64.txt arm64.txt

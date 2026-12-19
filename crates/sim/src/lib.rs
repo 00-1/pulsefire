@@ -101,7 +101,11 @@ pub struct Playthrough {
 /// Play `chart` with `bot`, delivering inputs to the judge in batches at an
 /// input-sync cadence of `sync_hz` with `sync_delay_ms` of delivery latency.
 pub fn play(chart: &Chart, bot: Bot, rate: u32, sync_hz: u32, sync_delay_ms: u32) -> Playthrough {
-    let arena = Arena::default();
+    play_in(chart, bot, rate, sync_hz, sync_delay_ms, Arena::default())
+}
+
+/// [`play`] with the player's own settings.
+pub fn play_in(chart: &Chart, bot: Bot, rate: u32, sync_hz: u32, sync_delay_ms: u32, arena: Arena) -> Playthrough {
     let mut judge = Judge::new(chart, rate, arena);
     let inputs = bot_inputs(&judge, bot);
     assert!(rate > 0 && sync_hz > 0);

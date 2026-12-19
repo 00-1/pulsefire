@@ -2,8 +2,9 @@
 //! holds, twins and mines have settled. All costs use tenths of a cell
 //! so ties (including mirrored phrases) resolve identically across CPUs.
 
-use super::BEAT;
+use super::{in_the_way, BEAT, MINE_CELLS};
 use pulsefire_core::chart::{Note, NoteKind, Shape};
+use pulsefire_core::modifier::one_hand_lanes;
 
 fn cell(col: u8, row: f32) -> (i32, i32) {
     (10 * i32::from(col), (10.0 * row) as i32)
@@ -22,6 +23,18 @@ fn left_side(n: &Note) -> Option<bool> {
         _ if n.col == 3 => None,
         _ => Some(n.col < 3),
     }
+}
+
+/// True if `m` is in the way of `n`, or a wide shot at one of `n`'s parts
+/// sets it off, in the narrower lanes of 1 HAND.
+fn one_hand_close(m: &Note, n: &Note) -> bool {
+    let (m, n) = (one_hand_lanes(m), one_hand_lanes(n));
+    in_the_way(&m, &n)
+        || (0..=n.pips().0).any(|k| {
+            let (col, row) = n.pip_cell(k);
+            let (x, y) = (col - f32::from(m.col), row - m.row);
+            x * x + y * y < MINE_CELLS * MINE_CELLS
+        })
 }
 
 pub(super) fn steer(mut notes: &mut [Note]) {
@@ -72,13 +85,15 @@ pub(super) fn steer(mut notes: &mut [Note]) {
             let near = |c, r| within(c, r, 25);
             // A mine needs three quarters of a cell: a wide shot sets it off.
             // Two beats are at least half a second in every song.
-            if mines.iter().any(|m| m.tick + 2 * BEAT >= head.tick && m.tick <= end + 2 * BEAT && within(m.col, m.row, 57)) {
+            let shape = Shape::Burst { n, step, dir: (dx as f32 / 10.0, dy as f32 / 10.0) };
+            let candidate = Note { shape, ..*head };
+            if mines.iter().any(|m| m.tick + 2 * BEAT >= head.tick && m.tick <= end + 2 * BEAT && (within(m.col, m.row, 57) || one_hand_close(m, &candidate))) {
                 continue;
             }
             if crowded(notes, end, near) {
                 continue;
             }
-            head.shape = Shape::Burst { n, step, dir: (dx as f32 / 10.0, dy as f32 / 10.0) };
+            head.shape = shape;
             best = cost;
         }
     }
@@ -123,7 +138,7 @@ fn steer_split(
         if mines.iter().any(|m| {
             m.tick + 2 * BEAT >= head.tick
                 && m.tick <= end + 2 * BEAT
-                && (super::in_the_way(m, &candidate) || near(m.col, m.row, 57))
+                && (in_the_way(m, &candidate) || near(m.col, m.row, 57) || one_hand_close(m, &candidate))
         }) {
             continue;
         }

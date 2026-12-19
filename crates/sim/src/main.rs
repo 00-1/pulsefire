@@ -13,6 +13,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 mod ambience;
+mod fingerprint;
 mod mix;
 mod speaker;
 mod qa;
@@ -65,6 +66,11 @@ fn mixer_cost() -> String {
 }
 
 fn main() {
+    // Only what must come out the same on every device, for comparing two.
+    if std::env::args().nth(1).as_deref() == Some("fingerprint") {
+        print!("{}", fingerprint::lines());
+        return;
+    }
     // Only the speaker report, for tuning that stage.
     if std::env::args().nth(1).as_deref() == Some("speaker") {
         let mut report = String::new();

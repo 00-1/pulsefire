@@ -28,7 +28,7 @@ The **arena** is a fixed space. The player stands at the origin, and a calibrate
 
 Fractional cells are allowed in charts (`c2.5`).
 
-**Score HUD.** Score, combo, multiplier and life sit below the grid. The HUD moves closer to clear the floor while keeping its angular size (about 3.2 m away standing at 1.6 m eye height, 2 m seated at 1.2 m). REPLAY, LOOP and tutorial labels follow it.
+**Score HUD.** Score, combo, multiplier and life sit below the grid. The HUD moves closer to clear the floor while keeping its angular size (about 3.2 m away standing at 1.6 m eye height, 2 m seated at 1.2 m). REPLAY, LOOP and tutorial labels follow it. Digits, signs, life bar and progress line have a thin dark edge (`quest/src/game/hud_back.rs`), so bright ground running past behind them does not swallow them.
 
 A thin **progress line** under the life bar fills until the last note. Tutorial, section loops and calibration have none, and the judge overlay's strip replaces it.
 
@@ -38,7 +38,7 @@ A thin **progress line** under the life bar fills until the last note. Tutorial,
 
 **Swoops** (`quest/src/game/swoop.rs`). In drops the targets wheel in from 10° to the side: one bar's from the left, the next bar's from the right. The halves of a twin start closer together and open. All are on their own line after 40% of the approach, at least 0.48 s before their beat. This is drawing only: judging, charts and replays do not change. Mines always come straight. So does everything in FADE (it is played from memory), the tutorial and Reduce Motion. The boss throws its own targets.
 
-**Timing ring.** A thin ring around each target contracts from 3× the shell radius to the shell edge at note time, giving a second cue besides position. At the same moment the target's core brightens from 30% to 100% emissive.
+**Timing ring.** A thin ring around each target contracts from 3× the shell radius to the shell edge over the last 0.5 s before note time, giving a second cue besides position. At the same moment the target's core brightens from 30% to 100% emissive. On slower approaches the ring fades in earlier, closing at the same rate: 60% of the approach time before the note, at most 1 s (Easy 1.0 s, Normal 0.9 s, Hard 0.75 s, Expert 0.63 s). Burst pips keep 0.5 s.
 
 ### Target types
 
@@ -213,7 +213,10 @@ The **auto-charter** is a deterministic function of (song seed, difficulty):
    Then fold evenly spaced taps, at least 0.26 s apart, into armoured targets and splitters (same shots, same sounds), and put a shield on some single taps. On Easy an armoured target gets its second hit from the next beat instead.
    Then break up what is still monotonous (`audio/src/song/runs.rs`): after 16 plain taps in a row on Normal, or 12 on Hard and Expert, one becomes an armoured, splitting or shielded target, whichever the chart has fewest of. Taps played during a hold and the song's signature moment do not count. Easy is left alone.
    Keep the first eligible downbeat Twin. Spend the remaining quota where the most four-bar phrases separate it from another selected downbeat Twin, preferring more time for the hands to arrive and leave. On Hard, first prefer places with fewer than two drop doubles within a bar either side. Expert allows those clusters.
-6. Place mines on rests at least a quarter beat from every shot, including individual burst pips, and three quarters of a cell (9°) from any shot or hold due within half a second, so that a slightly wide shot never sets one off.
+6. Place mines where a hand goes (Hard and Expert, `audio/src/song/mines.rs`):
+   * on rests at least a quarter beat from every shot, including individual burst pips, and three quarters of a cell (9°) from any shot or hold due within half a second, so that a slightly wide shot never sets one off. This also holds in the narrower lanes of 1 HAND
+   * a **gate** is two mines round a plain target in a drop (side by side, above and below, or aslant), due up to a beat after it, so they still hang there as it is shot. At most one per 8 bars of a drop on Hard, 4 on Expert. Tin Carousel on Expert has no rests for one
+   * a single mine takes the free cell nearest to the way a hand goes, from its last shot to its next
 7. Aim each burst or splitter toward the next target on its starting side within two beats. For splitters, swap the shard order or tilt the pair (0.8 cells across and 0.6 up or down per shard) only for a shorter return. Keep the two-cell span and check both waiting shards against mines and incoming targets. For bursts, try eight directions at half a cell per pip. Keep the inward sweep unless a clear path shortens the return or clears an overlap at equal distance. Check every pip against heads, both twin halves and mines through one beat after the burst, leaving half a cell of space on new paths.
 
 8. On Easy and Normal, the first armoured target, hold, twin and so on comes alone: no single target within two beats of it.
@@ -264,7 +267,7 @@ The **rating** (`core/src/rating.rs`) measures this. Each hand tires with every 
 * **Twins** on Hard and Expert often have one hand up to a row higher.
 * **Checked for every chart:** no hand is thrown over 48 degrees and back within a second, no half row has more than half the targets, and the middle of the action swings at least 12 degrees. `cargo run --release -p pulsefire-audio --example flow` prints the figures.
 
-The result must be identical on every platform, or a replay is refused: a seeded PCG RNG, integers, and floats only through `+ - * /` and square roots, which IEEE 754 fixes to the bit. A test keeps `hypot`, `sin`, `powf` and the like, which each platform's maths library rounds its own way, out of the charter, the judge and the obstacle and slug planners. Where those need angles, `geom::sin_cos_deg` works them out from sums and products alone.
+The result must be identical on every platform, or a replay is refused: a seeded PCG RNG, integers, and floats only through `+ - * /` and square roots, which IEEE 754 fixes to the bit. A test keeps `hypot`, `sin`, `powf` and the like, which each platform's maths library rounds its own way, out of the charter, the judge and the obstacle and slug planners. Where those need angles, `geom::sin_cos_deg` works them out from sums and products alone. CI (`Compare with x86-64`) also plays every chart with two bots in three arenas on x86-64 and on arm64 with another maths library, and fails if a chart, obstacle, judged shot, replay or score differs by one bit.
 
 **Authored charts** use the same format. They are loaded from `assets/charts/<song>/<difficulty>.pfc` and override the auto chart when present.
 
@@ -745,7 +748,7 @@ The three danger rows (`quest/src/danger.rs`) only apply to runs that can fail: 
 * Bright values are reserved for imminent targets (inside 0.5 s of their note), tracers and hit bursts.
 * Text is at least 1.2° of x-height, with no thin lines under 2 px at Quest resolution. Hand colours are always paired with a shape cue.
 
-**Drifting air** (`quest/src/debris.rs`). Motes pass the player at the land's speed, 3 m per beat, and differ per song: embers, petals, bubbles, snow, rain and so on. Four wisps (tumbling swarms, after Scraped Again) keep up for a while. They brighten with the backdrop pulse, are greyed so none has a hand colour, and leave 2.2 m either side of the player open. A drop throws up voxel fountains beside the path, outside the target field, and again every four bars. MIDNIGHT thins the motes to 30%. Reduce motion holds them still, without fountains.
+**Drifting air** (`quest/src/debris.rs`). Motes pass the player at the land's speed, 3 m per beat, and differ per song: embers, petals, bubbles, snow, rain and so on. Four wisps (tumbling swarms, after Scraped Again) keep up for a while. They brighten with the backdrop pulse, step darker in four depth bands towards the far end where targets come from, with wisps brightest at the heart in the same steps (`quest/src/air_tone.rs`), are greyed so none has a hand colour, and leave 2.2 m either side of the player open. A drop throws up voxel fountains beside the path, outside the target field, and again every four bars. MIDNIGHT thins the motes to 30%. Reduce motion holds them still, without fountains.
 
 **Light show** (`quest/src/show.rs`). The arena follows the song's sections:
 

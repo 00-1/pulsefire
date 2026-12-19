@@ -18,6 +18,7 @@ mod grade;
 mod demo;
 pub(crate) mod hit_body;
 mod hit_glow;
+pub mod hud_back;
 mod hold_input;
 mod listener;
 mod popups;
@@ -236,6 +237,27 @@ const PARTICLES_PER_HIT: usize = 24;
 /// reserved for imminent targets).
 pub const RING_SECS: f32 = 0.5;
 const CORE_DIM: f32 = 0.3;
+/// How bright the ring is where its last 0.5 s begin.
+const RING_FAINT: f32 = 0.4;
+
+/// Seconds before its hit time at which a target's ring appears, for an
+/// approach of `approach` seconds. On slow approaches it fades in earlier, so
+/// that a beginner has something to time against for over half of the flight.
+pub fn ring_lead(approach: f32) -> f32 {
+    (0.6 * approach).clamp(RING_SECS, 1.0)
+}
+
+/// Ring brightness `to_hit` seconds before the hit, for one that appears at
+/// `lead`: it fades in, then brightens with the core.
+pub fn ring_level(to_hit: f32, lead: f32) -> f32 {
+    if to_hit < RING_SECS {
+        1.0 - (1.0 - RING_FAINT) * (to_hit / RING_SECS).max(0.0)
+    } else if to_hit < lead {
+        RING_FAINT * (lead - to_hit) / (lead - RING_SECS)
+    } else {
+        0.0
+    }
+}
 
 /// Core emissive `to_hit` seconds before a target's hit time (GAME_DESIGN §2).
 pub fn core_glow(to_hit: f32) -> f32 {
@@ -244,9 +266,11 @@ pub fn core_glow(to_hit: f32) -> f32 {
 }
 
 /// Timing ring scale (outer radius) for a shell of radius `shell`; its inner
-/// edge closes from 3x the shell radius to the shell edge at the hit time.
+/// edge closes from 3x the shell radius to the shell edge at the hit time, and
+/// at that same rate before. Further out the target is further away too, so an
+/// early ring looks hardly larger than one at 3x.
 pub fn ring_scale(shell: f32, to_hit: f32) -> f32 {
-    let k = (to_hit / RING_SECS).clamp(0.0, 1.0);
+    let k = (to_hit / RING_SECS).max(0.0);
     shell / RING_INNER * (1.0 + 2.0 * k)
 }
 /// -4 dB (GAME_DESIGN §8 Good row).
@@ -1974,11 +1998,15 @@ impl Play {
             }
             // Approach ring: closes onto the shell exactly at the hit time.
             // Mines have none (GAME_DESIGN §2): there is no beat to shoot them on.
-            if tg.kind != NoteKind::Mine && to_hit < RING_SECS && to_hit > -0.1 {
-                let k = (to_hit / RING_SECS).max(0.0);
+            // A burst's pips come together: theirs all early would be a tangle.
+            let lead = match tg.role {
+                Role::Pip(_) => RING_SECS,
+                _ => ring_lead(self.judge.approach_frames() as f32 / self.rate as f32),
+            };
+            if tg.kind != NoteKind::Mine && to_hit < lead && to_hit > -0.1 {
                 let rs = ring_scale(size, to_hit);
                 grades.protect(p, rs);
-                scene.push(MeshId::Ring, p, [rs, rs, 1.0], self.face_head(p), [c[0], c[1], c[2], (0.4 + 0.6 * (1.0 - k)) * live]);
+                scene.push(MeshId::Ring, p, [rs, rs, 1.0], self.face_head(p), [c[0], c[1], c[2], ring_level(to_hit, lead) * live]);
             } else if tg.kind != NoteKind::Mine {
                 grades.protect(p, size);
             }
@@ -2079,7 +2107,10 @@ impl Play {
         // The judge overlay's strip and press ticks use the same place.
         if let (Some(end), false) = (self.progress_end, self.overlay_shown()) {
             progress_line(scene, frame as f32 / end.max(1) as f32, base, k);
+            let y = base[1] - (1.45 * HUD_K + PROGRESS_DROP) * k;
+            hud_back::strip(scene, [base[0], y, base[2]], [3.6 * HUD_K * k, 0.018 * k], k);
         }
+        let edge = hud_back::Edge::start(scene);
         if let Some((p, d)) = self.pace.as_ref().and_then(|p| Some((p, p.delta()?))) {
             pace_readout(scene, d, p.beaten(), self.rival, base, k);
         }
@@ -2088,6 +2119,7 @@ impl Play {
                 error_readout(scene, ms, base, k, (1.0 - (t - t0) / ERR_SHOW_SECS) as f32);
             }
         }
+        edge.finish(scene, k);
     }
 
     /// The judge overlay is on and drawn: never with FADE, whose hidden
@@ -2867,6 +2899,7 @@ fn hud(scene: &mut Scene, s: &ScoreState, shown: u64, base: [f32; 3], scale: f32
     // Below the target field, readable with a glance down.
     let k = HUD_K * scale;
     let white = [0.85, 0.9, 1.0, 0.9];
+    let edge = hud_back::Edge::start(scene);
     number(scene, shown, 7, base, 0.42 * k, white);
     let tier = popups::tier_colour(s.multiplier());
     let combo_col = if broke > 0.0 {
@@ -2884,6 +2917,7 @@ fn hud(scene: &mut Scene, s: &ScoreState, shown: u64, base: [f32; 3], scale: f32
         let rot = math::quat_axis_angle([0.0, 0.0, 1.0], a);
         scene.push(MeshId::Cube, [mult[0] - 0.36 * k, mult[1] - 0.12 * k, mult[2]], [0.27 * k, 0.04 * k, 0.04 * k], rot, mc);
     }
+    edge.finish(scene, scale);
     if s.one_life && !s.no_fail {
         // 1 LIFE: one gem where the bar would be, gone when it is spent.
         if !s.failed {
@@ -2897,6 +2931,7 @@ fn hud(scene: &mut Scene, s: &ScoreState, shown: u64, base: [f32; 3], scale: f32
     let life = (s.health / pulsefire_core::score::HEALTH_MAX).clamp(0.0, 1.0);
     let lc = if s.health < crate::danger::LOW { [1.0, 0.2, 0.2, 1.0] } else { [0.3, 1.0, 0.6, 0.8] };
     scene.push(MeshId::Cube, [base[0], base[1] - 1.45 * k, base[2]], [w + 0.06 * scale, 0.1 * scale, 0.02 * scale], QUAT_ID, [0.1, 0.12, 0.2, 0.2]);
+    hud_back::strip(scene, [base[0], base[1] - 1.45 * k, base[2]], [w + 0.06 * scale, 0.1 * scale], scale);
     // A row of blocks; the last one lit shrinks with what is left of it.
     // Tone steps fall back from that edge (`life_tone`).
     let cell = w / LIFE_BLOCKS as f32;
@@ -3687,6 +3722,24 @@ mod tests {
         assert!((ring_scale(shell, 0.0) * RING_INNER - shell).abs() < 1e-6, "on the shell edge");
         assert!((ring_scale(shell, RING_SECS) * RING_INNER - 3.0 * shell).abs() < 1e-6, "from 3x");
         assert!((ring_scale(shell, -0.05) * RING_INNER - shell).abs() < 1e-6);
+
+        // Slow approaches show it earlier, fading in without a step where the
+        // last 0.5 s begin and never larger to the eye than 1.25 times a 3x one.
+        for (d, want) in [(Difficulty::Easy, 1.0), (Difficulty::Normal, 0.9), (Difficulty::Hard, 0.75), (Difficulty::Expert, 0.63)] {
+            let approach = d.approach_secs();
+            let lead = ring_lead(approach);
+            assert!((lead - want).abs() < 1e-3, "{}: {lead}", d.name());
+            assert_eq!(ring_level(lead, lead), 0.0);
+            assert!((ring_level(RING_SECS, lead) - ring_level(RING_SECS - 1e-5, lead)).abs() < 1e-3);
+            assert_eq!(ring_level(0.0, lead), 1.0);
+            let seen = |t: f32| ring_scale(shell, t) / (7.0 + 17.0 * t / approach);
+            for k in 0..=20 {
+                let t = RING_SECS + (lead - RING_SECS) * k as f32 / 20.0;
+                assert!(seen(t) < 1.25 * seen(RING_SECS), "{} {t}", d.name());
+            }
+        }
+        assert_eq!(ring_lead(0.7), RING_SECS, "never later than before");
+        assert_eq!(ring_level(0.6, RING_SECS), 0.0, "a burst's pips keep 0.5 s");
 
         // In the scene: a plain target far out sits at 30%, bright at its hit.
         let p = play();

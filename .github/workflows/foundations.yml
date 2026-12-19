@@ -6,6 +6,7 @@ on:
       - docs/research/clock.rs
       - crates/quest/src/**
       - tools/headset_log.py
+      - tools/haptic_sync.py
       - .github/workflows/foundations.yml
   pull_request:
 permissions:
@@ -23,3 +24,4 @@ jobs:
       - run: rustc --edition=2021 --test docs/research/clock.rs -o "$RUNNER_TEMP/clock-tests"
       - run: '"$RUNNER_TEMP/clock-tests"'
       - run: python3 tools/headset_log.py --self-test
+      - run: python3 tools/haptic_sync.py --self-test

@@ -2,6 +2,7 @@
 //! music and every difficulty's chart, so targets always land on sounds.
 
 mod hats;
+pub(crate) mod mines;
 mod moments;
 
 use crate::mixer::FrameEvent;
@@ -1894,38 +1895,8 @@ impl Song {
         });
         self.break_up(diff, &mut notes);
 
-        // 6. Mines on rests away from surrounding notes.
-        let mut mines: Vec<Note> = Vec::new();
-        if rules.mine_chance > 0.0 {
-            for b in 0..self.bars {
-                if !matches!(self.bar_sections[b as usize], Drop | Verse) || unit(hash3(seed, u64::from(b), 3)) >= rules.mine_chance {
-                    continue;
-                }
-                // The off-beat 16th in this bar farthest from any note.
-                let t0 = u64::from(b) * BAR;
-                let clearance = |t: u64| {
-                    let i = shots.partition_point(|&shot| shot < t);
-                    shots[i.saturating_sub(1)..(i + 1).min(shots.len())].iter().map(|shot| shot.abs_diff(t)).min().unwrap_or(u64::MAX)
-                };
-                let tick = (0..16u64)
-                    // 12/8 has nothing to dodge between its thirds.
-                    .filter(|&i| self.spec.feel != Feel::Triple || Feel::Triple.has_step(i))
-                    .map(|i| t0 + i * S16)
-                    .filter(|t| t % BEAT != 0)
-                    .max_by_key(|&t| (clearance(t).min(BEAT), hash3(seed, t, 4)))
-                    .unwrap_or(t0 + BEAT / 2);
-                if clearance(tick) >= BEAT / 4 && !mines.iter().any(|n| n.tick.abs_diff(tick) < BAR) {
-                    let h = hash3(seed, tick, 5);
-                    // The first of the fifteen middle cells, from a random
-                    // one on, that no shot passes close to.
-                    let free = (0..15u64).map(|k| (h + 7 * k) % 15).find_map(|c| {
-                        let mine = Note::tap(0, tick, NoteKind::Mine, 1 + (c % 5) as u8, 2.0 + (c / 5) as f32 * 0.5);
-                        (!notes.iter().any(|n| in_the_way(&mine, n) || grazed(&mine, n, &self.tempo))).then_some(mine)
-                    });
-                    mines.extend(free);
-                }
-            }
-        }
+        // 6. Mines on rests, in the way of the hands but clear of every shot.
+        let mines = self.mines(diff, rules.mine_chance, &shots, &notes, &|t| moment.iter().any(|m| m.tick == t));
         if matches!(diff, Difficulty::Easy | Difficulty::Normal) {
             figures::introduce(&mut notes);
         }
