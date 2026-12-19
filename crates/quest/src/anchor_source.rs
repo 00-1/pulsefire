@@ -224,9 +224,10 @@ impl AnchorSource {
         // or confirmed. Count this as a gap so App holds stamped inputs,
         // callback fallback stays available and the return streak restarts.
         let ts_ok = !self.ts.suspect() && ts.is_some_and(|s| s.frame > 0) && ts_age.is_some_and(|a| a <= self.max_age_ns);
+        let mut advanced = false;
         let cb_ok = match cb {
             Some(c) if now_ns.saturating_sub(c.ns) <= self.max_age_ns => {
-                self.cb.update(self.epoch, self.rate, c.frame, c.ns);
+                advanced = matches!(self.cb.update(self.epoch, self.rate, c.frame, c.ns), ClockUpdate::Ok { .. });
                 self.cb.sample_age_ns(now_ns).is_some_and(|a| a <= self.max_age_ns)
             }
             _ => false,
@@ -272,8 +273,21 @@ impl AnchorSource {
             let presented = anchor.song_frame(now_ns);
             return Some(Pick { anchor, presented, source: Source::Callback });
         }
+        // A missed poll needn't defer shots if the running callback
+        // independently corroborates the last presentation mapping.
+        // Keep counting the outage above: never train, extend freshness
+        // or postpone fallback on this evidence. A spike still holds input.
         if !ts_ok {
-            return None;
+            let corroborated = ts.is_none()
+                && !self.ts.suspect()
+                && self.learned
+                && cb_ok
+                && advanced
+                && ts_age.is_some_and(|age| (0..=crate::app::COAST_NS).contains(&age))
+                && self.split_ns(now_ns).is_some_and(|d| d.unsigned_abs() <= 2_000_000);
+            if !corroborated {
+                return None;
+            }
         }
         if let Some(a) = ts_age {
             self.max_ts_age_ns = self.max_ts_age_ns.max(a);
@@ -440,6 +454,42 @@ mod tests {
             }
         }
         assert_eq!(sim.src.ts.resets, 1);
+    }
+
+    #[test]
+    fn missing_polls_keep_shots_on_time_only_while_clocks_agree() {
+        let mut sim = Sim::new(96);
+        for _ in 0..10 {
+            let cb = sim.run();
+            sim.src.update(sim.t, Some(sim.true_ts()), Some(cb));
+        }
+        let mut split = sim.src;
+        split.buffer_grew(192);
+        let mut spike = sim.src;
+        let mut stopped = sim.src;
+        let latency = sim.src.latency_ns();
+        for i in 1..=15 {
+            let cb = sim.run();
+            let pick = sim.src.update(sim.t, None, Some(cb));
+            match i {
+                1..=4 => {
+                    let p = pick.unwrap();
+                    let shot = sim.t - 5_000_000;
+                    assert_eq!(p.source, Source::Timestamp);
+                    assert_eq!(song_frame(&p, shot), sim.truth_at(shot));
+                }
+                5..=14 => assert_eq!(pick, None),
+                _ => assert_eq!(pick.unwrap().source, Source::Callback),
+            }
+            if i <= 4 {
+                assert_eq!(split.update(sim.t, None, Some(cb)), None);
+                let bad = (i == 1).then(|| Stamp { ns: sim.t - 40_000_000, ..sim.true_ts() });
+                assert_eq!(spike.update(sim.t, bad, Some(cb)), None);
+                let old = Stamp { frame: stopped.cb.sample_frame().unwrap(), ns: sim.t };
+                assert_eq!(stopped.update(sim.t, None, Some(old)), None);
+            }
+        }
+        assert_eq!(sim.src.latency_ns(), latency);
     }
 
     #[test]
