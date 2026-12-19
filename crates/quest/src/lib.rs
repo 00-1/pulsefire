@@ -17,7 +17,7 @@ pub mod buffer_tuner;
 pub mod danger;
 pub mod debris;
 pub mod enemies;
-#[cfg(any(test, all(target_os = "android", feature = "fault-injection")))]
+#[cfg(any(test, all(any(target_os = "android", feature = "xr-desktop"), feature = "fault-injection")))]
 mod fault;
 pub mod finale;
 pub mod finale_tone;

@@ -4,7 +4,7 @@
 # Vulkan validation layers on. Takes under a minute, but for `first`
 # and `first-90hz`.
 #
-#   tools/xr_desktop.sh BINARY [poll4|frame|first|90hz|first-90hz]
+#   tools/xr_desktop.sh BINARY [poll4|frame|first|90hz|first-90hz|lost]
 #
 # `first` is a first launch (calibrate, tutorial, a whole song), about six
 # minutes of real time, with the triggers read every 4 ms.
@@ -14,6 +14,9 @@
 # the layers, the glow and most pixels, since the GPU here is software.
 #
 # `first-90hz` is the first launch at that rate, in the same way.
+#
+# `lost` loses the session in a song with a picture still on the GPU. The
+# binary needs the feature fault-injection for it.
 #
 # Debian trixie packages: monado-service libopenxr1-monado libopenxr-loader1
 # openxr-layer-corevalidation vulkan-validationlayers mesa-vulkan-drivers.
@@ -88,8 +91,9 @@ sed "s|/usr/|$PREFIX/|" "$PREFIX"/share/openxr/1/api_layers/explicit.d/*.json > 
 # and the smallest picture a slow GPU gets (quality.rs).
 XR_LAYER=XR_APILAYER_LUNARG_core_validation
 VK_LAYER=${XR_VK_LAYER-VK_LAYER_KHRONOS_validation}
-GLOW= QUALITY=
+GLOW= QUALITY= FAULT=
 case $MODE in
+    lost) INPUT= SCALE=50 ARG=lost LIMIT=60 FAULT=session-late ;;
     frame) INPUT= SCALE= ARG= LIMIT=110 ;;
     first) INPUT=poll4 SCALE=50 ARG=first LIMIT=540 ;;
     first-90hz) INPUT=poll4 SCALE=50 ARG=first-90hz LIMIT=540 GLOW=off XR_LAYER= VK_LAYER= ;;
@@ -101,6 +105,7 @@ timeout -k 5 $LIMIT env \
     "debug.pulsefire.scale=$SCALE" \
     "debug.pulsefire.glow=$GLOW" \
     "debug.pulsefire.quality=$QUALITY" \
+    "debug.pulsefire.fail=$FAULT" \
     XR_RUNTIME_JSON="$OUT/runtime.json" \
     XR_API_LAYER_PATH="$OUT/layers" \
     XR_ENABLE_API_LAYERS=$XR_LAYER \
@@ -136,6 +141,10 @@ if [ -n "$XR_LAYER" ]; then
 fi
 if [ -n "$QUALITY" ] && ! grep -aq "perf .*| quality $QUALITY" "$OUT/app.log"; then
     fail "the perf lines do not show quality $QUALITY"
+fi
+if [ -n "$FAULT" ]; then
+    grep -aq "injected $FAULT failure" "$OUT/app.log" || fail "$FAULT never happened"
+    grep -aq "run pause" "$OUT/app.log" || fail "the run was not paused and saved"
 fi
 if [ "$INPUT" = poll4 ]; then
     if ! grep -aFq 'input: polling every 4 ms' "$OUT/app.log" ||

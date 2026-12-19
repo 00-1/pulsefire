@@ -23,7 +23,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-        with: { workspaces: crates/quest }
+        with: { workspaces: crates/quest, save-if: "${{ github.ref == 'refs/heads/main' }}" }
       - run: sudo apt-get update -q && sudo apt-get install -y -q mesa-vulkan-drivers libvulkan1 glslc ffmpeg
       - name: Draw
         working-directory: crates/quest

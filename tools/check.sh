@@ -26,7 +26,7 @@ workspace() { cargo clippy --workspace --all-targets -- "${lints[@]}"; }
 quest() { cargo clippy --manifest-path crates/quest/Cargo.toml --lib --tests -- "${lints[@]}"; }
 binaries() {
     env -u ANDROID_NDK_HOME -u ANDROID_NDK_ROOT -u ANDROID_NDK PATH="$logs/bin:$PATH" \
-        cargo check --manifest-path crates/quest/Cargo.toml --features xr-desktop --all-targets --target-dir crates/quest/target/check
+        cargo check --manifest-path crates/quest/Cargo.toml --features xr-desktop,fault-injection --all-targets --target-dir crates/quest/target/check
 }
 
 failed=0

@@ -19,7 +19,7 @@ impl log::Log for Stderr {
 }
 
 fn main() {
-    let data = std::path::PathBuf::from(std::env::args().nth(1).expect("usage: xr_desktop DATA_DIR [first|90hz|first-90hz]"));
+    let data = std::path::PathBuf::from(std::env::args().nth(1).expect("usage: xr_desktop DATA_DIR [first|90hz|first-90hz|lost]"));
     let mode = std::env::args().nth(2).unwrap_or_default();
     let (first, fast) = (mode.starts_with("first"), mode.ends_with("90hz"));
     log::set_logger(&Stderr).unwrap();
@@ -35,6 +35,10 @@ fn main() {
     p.settings.set(Key::AimAngle, AIM_ANGLE_DEG as i32);
     std::fs::create_dir_all(&data).expect("data dir");
     pulsefire_game::profile::save(&data.join("profile.txt"), &p).expect("write profile");
+
+    if mode == "lost" {
+        finish(lost(data));
+    }
 
     // Synced every 4 ms the trigger is timed to a few ms; once per 20 Hz
     // frame (Monado's null compositor) it is up to 50 ms late.
@@ -107,6 +111,22 @@ fn finish(bad: Vec<String>) -> ! {
         eprintln!("ERROR xr_desktop: FAILED {b}");
     }
     std::process::exit(i32::from(!bad.is_empty()));
+}
+
+/// The session is lost in a song, right after a picture went to the GPU
+/// (`debug.pulsefire.fail`, set by the script): the game leaves in good order.
+/// The validation layers say whether anything in use was destroyed.
+fn lost(data: std::path::PathBuf) -> Vec<String> {
+    let app = AndroidApp::new(data);
+    let activity = app.clone();
+    std::thread::spawn(move || {
+        if let Err(e) = Player::connect(activity).and_then(|mut p| p.start_song()) {
+            eprintln!("INFO xr_desktop: player stopped: {e}");
+        }
+    });
+    let host = pulsefire::xr_app::run(app);
+    eprintln!("INFO xr_desktop: host returned {host:?}");
+    host.err().into_iter().collect()
 }
 
 /// Sound and the player's own lag, then picture and lag, ms. Late enough
