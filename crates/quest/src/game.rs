@@ -21,6 +21,7 @@ mod listener;
 mod popups;
 mod rest;
 mod scoring;
+mod split;
 
 pub(crate) use listener::Listener;
 
@@ -1559,11 +1560,6 @@ impl Play {
         (0..i).rev().take_while(|&k| t[k].frame >= t[i].arrive).find(pending)
     }
 
-    /// Shard `i` is still part of its splitter: not yet broken up.
-    fn splitter_whole(&self, i: usize, frame: i64) -> bool {
-        frame < self.judge.targets()[i].arrive
-    }
-
     /// What target `tg` is drawn as.
     fn species(&self, tg: &Target) -> Species {
         match (tg.form, tg.role) {
@@ -1668,8 +1664,8 @@ impl Play {
             }
             let tg = self.judge.targets()[i];
             // One body for all hits on an armoured one, and a splitter's two
-            // still cling to it: the first of them left draws it.
-            if matches!(tg.form, Form::Armour { .. }) && self.before(i).is_some() || matches!(tg.form, Form::Shard { .. }) && self.splitter_whole(i, frame) {
+            // ride on it until its beat: the first part left draws them.
+            if self.drawn_by_another(i, frame) {
                 continue;
             }
             let Some(TargetView { pos: p, size, to_hit, near, vis }) = self.target_view(&tg, frame, live, || self.shell_offset(i, t)) else {
