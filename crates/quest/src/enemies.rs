@@ -15,6 +15,7 @@ use std::f32::consts::{PI, TAU};
 mod bloom;
 mod circuit;
 mod courier;
+mod downs;
 mod forge;
 mod glass_rays;
 mod paddy;
@@ -106,9 +107,13 @@ pub enum Species {
     Ptarmigan,
     ArcticFox,
     Radio,
+    Gull,
+    Kite,
+    Sheep,
+    Windmill,
 }
 
-pub const SPECIES: usize = 57;
+pub const SPECIES: usize = 61;
 pub const ALL: [Species; SPECIES] = {
     use Species::*;
     [
@@ -124,6 +129,7 @@ pub const ALL: [Species; SPECIES] = {
         Semaphore, Boiler, Flywheel, Locomotive,
         LunaMoth, HawkMoth, PlumeMoth, AtlasMoth,
         SnowHare, Ptarmigan, ArcticFox, Radio,
+        Gull, Kite, Sheep, Windmill,
     ]
 };
 
@@ -186,6 +192,10 @@ const BODIES: [&[&str]; SPECIES] = [
     salt::PTARMIGAN,
     salt::FOX,
     salt::RADIO,
+    downs::GULL,
+    downs::KITE,
+    downs::SHEEP,
+    downs::WINDMILL,
 ];
 
 /// A moving part: a flat picture whose left column is the joint. A `whole`
@@ -231,7 +241,10 @@ const ATLAS_WING: usize = 32;
 const EAR: usize = 33;
 const GROUSE_WING: usize = 34;
 const AERIAL: usize = 35;
-const PARTS: [Part; 36] = [
+const GULL_WING: usize = 36;
+const KITE_TAIL: usize = 37;
+const SAILS: usize = 38;
+const PARTS: [Part; 39] = [
     Part { rows: &[".tt.", "tttt", "tbtt", "tttt", "ttt.", ".tt.", ".t.."], whole: false },
     Part { rows: &["..b.b", "..bbb", "bbbb.", "...b."], whole: false },
     Part { rows: &["..t", "ttt", "tst", "ttt", "..t"], whole: false },
@@ -268,6 +281,9 @@ const PARTS: [Part; 36] = [
     Part { rows: salt::EAR, whole: false },
     Part { rows: salt::WING, whole: false },
     Part { rows: salt::AERIAL, whole: false },
+    Part { rows: downs::GULL_WING, whole: false },
+    Part { rows: downs::KITE_TAIL, whole: true },
+    Part { rows: downs::SAILS, whole: true },
 ];
 
 pub const ENEMY_MESHES: usize = SPECIES + PARTS.len();
@@ -315,6 +331,8 @@ enum Move {
     /// The ears and aerial follow Salt Radio's 3+3+2.
     Listen,
     Tune,
+    /// A quarter turn of a mill's sails in a gust on each bar.
+    Gust,
 }
 
 struct Limb {
@@ -376,6 +394,13 @@ fn limb(s: Species) -> Option<Limb> {
         Species::Ptarmigan => pair(GROUSE_WING, 1.3, 0.0, -0.8, Move::Glide(1.0)),
         Species::ArcticFox => None,
         Species::Radio => one(AERIAL, 0.9, -0.8, Move::Tune),
+        // Slow soaring beats, once in two beats.
+        Species::Gull => pair(GULL_WING, 2.6, -0.5, -1.0, Move::Flap(0.4, 0.5)),
+        // Hung from behind the lower spar, swinging once in two beats.
+        Species::Kite => one(KITE_TAIL, -3.5, -1.0, Move::Flap(0.35, 0.5)),
+        Species::Sheep => None,
+        // The hub on the cap, behind it.
+        Species::Windmill => one(SAILS, 2.5, -1.25, Move::Gust),
     }
 }
 
@@ -393,7 +418,7 @@ const BIOMES: [[Species; 4]; 13] = {
         [Semaphore, Boiler, Flywheel, Locomotive],
         [LunaMoth, HawkMoth, PlumeMoth, AtlasMoth],
         [SnowHare, Ptarmigan, ArcticFox, Radio],
-        [Owl, Sprout, Fish, Hopper],
+        [Gull, Kite, Sheep, Windmill],
         [Cat, Pigeon, Signal, Tram],
         [Windup, Pony, Drum, Carousel],
     ]
@@ -580,6 +605,7 @@ pub(crate) fn draw_timed(scene: &mut Scene, s: Species, st: &Stance, to_hit: Opt
             Move::Flutter(amp) => parade::wing(st.beat, amp, side),
             Move::Listen => hinge(1.10 - 0.32 * side * salt::sway(st.beat)),
             Move::Tune => about_z(PI * 0.5 - 0.68 * salt::sway(st.beat)),
+            Move::Gust => about_z(downs::gust(st.beat)),
             Move::SignalClear => about_z(parallax::signal(st.beat, to_hit)),
             Move::Couple => {
                 let [x, y] = parallax::crank(st.beat, side);

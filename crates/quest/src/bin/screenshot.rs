@@ -932,6 +932,7 @@ fn enemy_gallery(cam: &mut Camera, out: &Path) {
             Species::Semaphore | Species::Boiler | Species::Flywheel | Species::Locomotive => pulsefire_game::catalogue::theme("parallax-engine"),
             Species::LunaMoth | Species::HawkMoth | Species::PlumeMoth | Species::AtlasMoth => pulsefire_game::catalogue::theme("moth-parade"),
             Species::SnowHare | Species::Ptarmigan | Species::ArcticFox | Species::Radio => pulsefire_game::catalogue::theme("salt-radio"),
+            Species::Gull | Species::Kite | Species::Sheep | Species::Windmill => pulsefire_game::catalogue::theme("second-wind"),
             _ => k as u8,
         };
         enemies::draw(&mut scene, s, &Stance {
@@ -962,6 +963,7 @@ fn enemy_gallery(cam: &mut Camera, out: &Path) {
     let tin = pulsefire::app::view_of(&mono, "tin-carousel");
     let meadow = pulsefire::app::view_of(&mono, "static-bloom");
     let city = pulsefire::app::view_of(&mono, "night-courier");
+    let downs = pulsefire::app::view_of(&mono, "second-wind");
     let paddy = pulsefire::app::view_of(&mono, "lantern-drift");
     let circuit = pulsefire::app::view_of(&mono, "copper-circuit");
     let undertow = pulsefire::app::view_of(&mono, "undertow");
@@ -975,6 +977,7 @@ fn enemy_gallery(cam: &mut Camera, out: &Path) {
         ("glasswork-mono", 0.85, 0, rays), ("ember-relay-mono", 0.85, 0, forge),
         ("tin-carousel-mono", 0.85, 0, tin), ("static-bloom-mono", 0.85, 0, meadow),
         ("night-courier-mono", 0.85, 0, city),
+        ("second-wind-mono", 0.85, 0, downs),
         ("lantern-drift-mono", 0.85, 0, paddy), ("lantern-drift-still", 1.0, 0, still),
         ("copper-circuit-mono", 0.85, 0, circuit), ("copper-circuit-closed", 1.0, 0, circuit),
         ("copper-circuit-still", 1.0, 0, pulsefire::game::View { reduce_motion: true, ..circuit }),
@@ -1041,6 +1044,7 @@ fn enemy_gallery(cam: &mut Camera, out: &Path) {
         ("ember-relay", "dead", 180), ("moth-parade", "dead", 400),
         ("glasswork", "fight", -4000), ("glasswork", "dead", 240),
         ("tin-carousel", "fight", -4000),
+        ("second-wind", "fight", -4000),
         ("static-bloom", "fight", -4000), ("static-bloom", "dead", 180),
         ("lantern-drift", "fight", -4000), ("lantern-drift", "dead", 180),
         ("copper-circuit", "fight", -4000), ("copper-circuit", "dead", 180),
