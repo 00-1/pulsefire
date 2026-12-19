@@ -5,6 +5,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 **Owner: start with [docs/OWNER_HEADSET_PASS.md](docs/OWNER_HEADSET_PASS.md).** Nothing has run on a headset yet, so one session there decides more than any other task here.
 
 ## Todo
+- [ ] A4/A5 mixed refresh rates (S, any worker). In `tools/headset_log.py`, flag runs containing multiple refresh rates and exclude them from single-rate budgets. Test both a 90/120 Hz split with median 105 and a shorter 120 Hz segment hidden by a 90 Hz median.
 - [ ] **OWNER PRIORITY: VISUAL PASS: everything on the list is in, so it now waits for passes C14 to C17.** Wait for C16 before changing the ride's speed or height, and for C17 before adding light to drops. If the GPU has no room, the weather is the first thing to drop: level 0 in `scenery::weather` skips its work.
 - [ ] After the owner has heard the soundscapes (pass F1; S, any worker): retune the beds that sound like plain noise, or lower the default of WORLD (`Key::range`, `game/src/profile.rs`).
 - [ ] After the owner's speaker A/B (pass F2; any worker, S): if it is preferred, make the stage the default on the built-in speakers (`speaker_stage`, `quest/src/audio_route.rs`); if not, remove it. Tune with `cargo run --release -p pulsefire-sim -- speaker`.
@@ -46,9 +47,9 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 
 ## In progress
 - [ ] Claude worker 1 (lw1) 2026-12-19 — Run the Android build for the first time: an x86_64 build in an Android emulator in CI (library load, JNI, AAudio, saves, lifecycle; then an OpenXR runtime if one can be put there).
-- [ ] Astra 2026-12-19 05:00 — Review since 04:00 and fix priority findings.
 
 ## Done
+- [x] Astra 2026-12-19 05:00 [review](docs/reviews/astra-20261219-0500.md) — Pre-drop bass gates and A4 frame and trigger reporting.
 - [x] Astra 2026-12-19 04:40 — [Trigger latency reporting](docs/research/astra-20261219-0440.md) for poll4 (d8dd378).
 - [x] Claude worker 1 (lw1) 2026-12-19 — Songs: an opening figure, build-up and snare roll for each, and calmer breaks on Normal and Hard. Headset or WAV check: pass F1.
 - [x] Astra 2026-12-19 04:20 — A4 separates xruns across playback changes from per-song counts (a47c744).
