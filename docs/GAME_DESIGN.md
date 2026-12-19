@@ -378,7 +378,7 @@ The chart hash (SHA-256 of the normalised text) is stored with scores and replay
   * shell styles (15, 25), and DIAMOND for 10 drops cleared in one ENDLESS run without aim assist
   * alternate arena palettes (30, 45)
   * a "Midnight" high-contrast arena (60)
-* Three more arenas come from [missions](#missions): REEF (24), ORCHID (72) and VOID (120).
+* Every 24 [missions](#missions) open something: the arenas REEF (24), ORCHID (72) and VOID (120), and the shells ORBIT (48), TOTEM (96) and ATOM (all 144).
 * An FC on any song unlocks its "pure" palette.
 
 ### Modifiers and medals

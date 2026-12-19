@@ -4,7 +4,7 @@
 use crate::aim::AimPlot;
 use pulsefire_core::modifier::Modifier;
 use pulsefire_core::rating::rate;
-use crate::profile::{Key, Profile, Record, ARENAS, ARENA_MISSIONS, ARENA_PURE, SHELLS, SHELL_ENDLESS, SHELL_ENDLESS_DROPS, TRACER_COLOURS, TRACER_MEDAL, TRACER_MEDAL_COUNT, TRACER_STREAK, TRACER_STREAK_DAYS, TRACER_TOUR};
+use crate::profile::{Key, Profile, Record, ARENAS, ARENA_MISSIONS, ARENA_PURE, SHELLS, SHELL_ENDLESS, SHELL_ENDLESS_DROPS, SHELL_MISSIONS, TRACER_COLOURS, TRACER_MEDAL, TRACER_MEDAL_COUNT, TRACER_STREAK, TRACER_STREAK_DAYS, TRACER_TOUR};
 use pulsefire_core::chart::{Chart, Difficulty, NoteKind, Shape};
 use pulsefire_core::score::{Grade, ScoreState};
 
@@ -239,6 +239,9 @@ pub fn shell_unlocked(p: &Profile, i: usize) -> bool {
     if i == SHELL_ENDLESS {
         return p.endless_drops() >= SHELL_ENDLESS_DROPS;
     }
+    if let Some((_, n)) = SHELL_MISSIONS.iter().find(|s| s.0 == i) {
+        return p.total_missions() >= *n;
+    }
     SHELLS.get(i).is_some_and(|s| p.total_stars() >= s.1)
 }
 
@@ -295,7 +298,7 @@ pub struct Progress {
     pub expert_unlocked: bool,
     /// Indices into TRACER_COLOURS.
     pub tracers_unlocked: Vec<usize>,
-    /// Indices into SHELLS.
+    /// Indices into SHELLS reached by star or mission milestones.
     pub shells_unlocked: Vec<usize>,
     /// Indices into ARENAS reached by star or mission milestones.
     pub arenas_unlocked: Vec<usize>,
