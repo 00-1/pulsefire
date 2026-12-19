@@ -4,7 +4,7 @@
 //! of its own notes. Plain arithmetic only, no trigonometry, so that every
 //! machine gets the same chart.
 
-use super::{cell_sweep_deg, hash3, BAR, BEAT};
+use super::{cell_sweep_deg, hash3, ShapeRules, BAR, BEAT};
 use pulsefire_core::chart::{Difficulty, Note, NoteKind, Shape, MAX_PATH};
 use pulsefire_core::tempo::TempoMap;
 
@@ -24,20 +24,92 @@ pub(crate) enum Figure {
     Ladder,
     /// The pair visits four corners.
     Square,
+    /// Both hands swing out to one side together, then to the other.
+    Unison,
+    /// Across like a sweep, one hand after the other.
+    Chase,
+    /// From wide and low to the middle: the end of every build.
+    Converge,
     /// The hands swap sides for two beats, twice. Hard and Expert only.
     Cross,
 }
 
 use Figure::*;
 
-/// Every song goes through all of them, in an order of its own.
-const DECK: [Figure; 7] = [Fan, Sweep, Cross, Wheel, Seesaw, Square, Ladder];
+/// How one song likes to move.
+pub(crate) struct Dance {
+    id: &'static str,
+    /// Its figures and how often each comes.
+    deck: &'static [(Figure, u8)],
+    /// How far out its figures go.
+    pub width: f32,
+    /// How many rows above the usual ones its targets stand.
+    pub lift: f32,
+    /// Times the usual chance of holds, bursts, armour and shields.
+    likes: [f32; 4],
+}
+
+const fn moves_like(id: &'static str, deck: &'static [(Figure, u8)], width: f32, lift: f32, likes: [f32; 4]) -> Dance {
+    Dance { id, deck, width, lift, likes }
+}
+
+const DANCES: [Dance; 13] = [
+    moves_like("first-light", &[(Fan, 2), (Sweep, 2), (Cross, 1), (Wheel, 1), (Seesaw, 1), (Square, 1), (Ladder, 1)], 1.0, 0.0, [1.0; 4]),
+    // Glass: slow arcs that open and close.
+    moves_like("glasswork", &[(Unison, 2), (Chase, 2), (Fan, 1), (Wheel, 1)], 1.0, 0.0, [1.2, 1.0, 1.0, 1.0]),
+    // A relay: the pair runs from side to side, low.
+    moves_like("ember-relay", &[(Chase, 3), (Seesaw, 1), (Sweep, 2)], 1.0, -0.5, [1.0, 0.7, 1.3, 1.0]),
+    // Flowers: up and open.
+    moves_like("static-bloom", &[(Fan, 1), (Unison, 2), (Ladder, 1), (Sweep, 2)], 1.1, 0.5, [1.0, 1.2, 1.0, 1.0]),
+    // Lanterns rise slowly.
+    moves_like("lantern-drift", &[(Unison, 3), (Ladder, 1), (Fan, 1), (Sweep, 2)], 1.0, 0.5, [1.4, 0.8, 1.0, 1.0]),
+    // Circuits: corners and switches.
+    moves_like("copper-circuit", &[(Square, 2), (Seesaw, 1), (Unison, 1), (Chase, 1)], 1.0, 0.0, [1.0, 1.0, 1.0, 1.4]),
+    // Pulled along the floor.
+    moves_like("undertow", &[(Unison, 2), (Sweep, 2), (Wheel, 1)], 1.2, -0.5, [1.2, 1.0, 1.0, 1.0]),
+    // Layers passing each other.
+    moves_like("parallax-engine", &[(Sweep, 2), (Chase, 2), (Square, 1), (Unison, 1)], 0.9, 0.0, [1.0, 1.2, 1.0, 1.0]),
+    // Moths flutter near the lamp.
+    moves_like("moth-parade", &[(Seesaw, 2), (Unison, 2), (Wheel, 1), (Chase, 1)], 0.75, 0.5, [1.0, 1.0, 1.0, 1.0]),
+    // A dial: one way, then the other.
+    moves_like("salt-radio", &[(Unison, 2), (Wheel, 1), (Chase, 2), (Seesaw, 1)], 1.2, 0.0, [1.0, 1.0, 1.0, 1.3]),
+    // Wings: wide and climbing.
+    moves_like("second-wind", &[(Sweep, 2), (Fan, 1), (Unison, 2), (Ladder, 1)], 1.3, 0.5, [1.0, 1.0, 1.0, 1.0]),
+    // Through traffic.
+    moves_like("night-courier", &[(Sweep, 2), (Chase, 2), (Cross, 1), (Unison, 1)], 0.8, -0.5, [1.0, 1.3, 1.0, 1.0]),
+    moves_like("tin-carousel", &[(Wheel, 3), (Unison, 2), (Sweep, 1), (Chase, 1)], 1.2, 0.0, [1.0, 1.0, 1.2, 1.0]),
+];
+
+pub(crate) fn dance(id: &str) -> &'static Dance {
+    DANCES.iter().find(|d| d.id == id).unwrap_or(&DANCES[0])
+}
+
+impl Dance {
+    /// Shapes the song likes come more often.
+    pub fn favour(&self, sr: &mut ShapeRules) {
+        let [hold, burst, armour, guard] = self.likes;
+        sr.hold_chance *= hold;
+        sr.burst_chance *= burst;
+        sr.armour_chance *= armour;
+        sr.guard_chance *= guard;
+    }
+}
 
 /// The `n`th figure of a song, never the same twice running.
-pub(crate) fn nth(seed: u64, n: usize) -> Figure {
-    // A stride that does not divide the deck visits all of it.
-    let (start, stride) = (hash3(seed, 1, 21) as usize % 7, 1 + hash3(seed, 2, 21) as usize % 6);
-    DECK[(start + n * stride) % 7]
+pub(crate) fn nth(id: &str, seed: u64, n: usize) -> Figure {
+    let deck = dance(id).deck;
+    let total: i32 = deck.iter().map(|d| i32::from(d.1)).sum();
+    // Each figure waits its turn by weight, which spreads them out evenly.
+    let mut due = vec![0i32; deck.len()];
+    let mut now = 0;
+    for _ in 0..=n % total as usize + hash3(seed, 1, 21) as usize % total as usize {
+        for (d, f) in due.iter_mut().zip(deck) {
+            *d += i32::from(f.1);
+        }
+        now = (0..deck.len()).max_by_key(|&k| (due[k], std::cmp::Reverse(k))).unwrap_or(0);
+        due[now] -= total;
+    }
+    deck[now].0
 }
 
 /// Where a hand is, in cells from the middle of the grid, before the notes'
@@ -48,17 +120,37 @@ pub(crate) fn place(fig: Figure, diff: Difficulty, off: u64, hand: usize, mirror
     // 0 at both ends, 1 in the middle.
     let bow = 4.0 * p * (1.0 - p);
     let beat = off / BEAT;
-    let fig = if fig == Cross && diff < Difficulty::Hard { Fan } else { fig };
+    let fig = match fig {
+        Cross if diff < Difficulty::Hard => Fan,
+        // Without hand colours nobody could tell whose a target is.
+        Unison if diff == Difficulty::Easy => Square,
+        Chase if diff == Difficulty::Easy => Sweep,
+        _ => fig,
+    };
     let crossed = fig == Cross && (beat / 2) % 2 == 1;
     // The pair's centre, then the right hand from it.
     let (cx, cy, w, h) = match fig {
         Fan => (0.0, bow - 0.5, 1.0 + 2.0 * bow, 0.0),
-        Sweep => (3.2 * p - 1.6, 0.6 * bow - 0.3, 1.3, 0.0),
+        Unison => {
+            // Out and back in each bar, to one side and then the other.
+            let (q, way) = if p < 0.5 { (2.0 * p, 1.0) } else { (2.0 * p - 1.0, -1.0) };
+            (way * 10.0 * q * (1.0 - q), 0.0, 1.0, 0.0)
+        }
+        Chase => {
+            let q = if hand == 1 { (p - 0.125).max(0.0) } else { p };
+            (4.8 * q - 2.4, 0.6 * bow - 0.3, 1.0, 0.0)
+        }
+        Converge => (0.0, p - 0.5, 2.8 - 2.2 * p, 0.0),
+        Sweep => (4.8 * p - 2.4, 0.6 * bow - 0.3, 1.3, 0.0),
         Wheel => {
             let h = 2.4 * p - 1.2;
-            (0.0, 0.0, 2.4 - 0.9 * h * h, h)
+            // It rolls a little to the side it turns to.
+            (0.8 * h, 0.0, 2.4 - 0.9 * h * h, h)
         }
-        Seesaw => (0.0, 0.0, 2.0, if (beat / 2) % 2 == 0 { 0.8 } else { -0.8 }),
+        Seesaw => {
+            let way = if (beat / 2) % 2 == 0 { 1.0 } else { -1.0 };
+            (0.8 * way, 0.0, 1.8, 0.8 * way)
+        }
         Ladder => (0.0, 2.0 * p - 1.0, 2.8 - 1.8 * p, 0.0),
         Square => {
             let (x, y) = [(-1.2, 0.6), (1.2, 0.6), (1.2, -0.6), (-1.2, -0.6)][(beat / 2) as usize % 4];
@@ -74,7 +166,7 @@ pub(crate) fn place(fig: Figure, diff: Difficulty, off: u64, hand: usize, mirror
         _ => 1.0,
     };
     let (side, turn) = (if hand == 0 { -1.0 } else { 1.0 }, if mirror { -1.0 } else { 1.0 });
-    let col = turn * cx * wide + side * if crossed { w } else { (w * wide).max(1.0) };
+    let col = turn * cx * wide + side * if crossed { w } else { (w * wide).max(if fig == Converge { 0.5 } else { 1.0 }) };
     (col, (cy + turn * side * h) * wide, crossed)
 }
 

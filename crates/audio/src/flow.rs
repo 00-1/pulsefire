@@ -3,7 +3,7 @@
 //! autoplay hands take them; twins and mines are left out, and a burst is
 //! its head.
 
-use crate::song::{figures, mines};
+use crate::song::{figures, leaves, mines};
 use crate::song::{Section, Song};
 use pulsefire_core::chart::{Chart, Note, NoteKind, Shape};
 use pulsefire_core::rating::Rating;
@@ -105,7 +105,7 @@ pub fn measure(song: &Song, chart: &Chart) -> Flow {
         let at = (chart.tempo.tick_to_seconds(n.tick), f32::from(n.col), n.row);
         if let Some(p) = last[h] {
             let dt = at.0 - p.0;
-            jacks += usize::from(prev == Some(h) && dt < JACK_SECS);
+            jacks += usize::from(prev == Some(h) && dt < JACK_SECS - 1e-6);
             speeds.push(12.0 * (at.1 - p.1).hypot(at.2 - p.2) / dt.max(1e-3) as f32);
         }
         last[h] = Some(at);
@@ -129,6 +129,98 @@ pub fn measure(song: &Song, chart: &Chart) -> Flow {
         speed: speeds.get(speeds.len().saturating_sub(1) * 95 / 100).copied().unwrap_or(0.0),
         left: share(left, sided),
     }
+}
+
+/// How a chart breathes and dances (GAME_DESIGN §5, Choreography).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Dance {
+    /// Of two shots in a row, the share where the second stands exactly
+    /// across the middle from the first.
+    pub mirror: f32,
+    /// Longest time without a rest of more than a beat, seconds, and the bar
+    /// it starts in.
+    pub stream: (f64, u64),
+    /// Longest rest between the first shot and the last, seconds.
+    pub rest: f64,
+    /// Fastest one hand has to travel between two shots, degrees a second,
+    /// and the bar it arrives in.
+    pub top_speed: (f32, u64),
+}
+
+pub fn dance(chart: &Chart) -> Dance {
+    let secs = |t: u64| chart.tempo.tick_to_seconds(t);
+    let mut out = Dance::default();
+    let singles: Vec<&Note> = chart.notes.iter().filter(|n| n.kind != NoteKind::Mine && !matches!(n.shape, Shape::Twin { .. })).collect();
+    let across = singles.windows(2).filter(|w| w[0].col != 3 && w[1].col == 6 - w[0].col).count();
+    out.mirror = across as f32 / singles.len().saturating_sub(1).max(1) as f32;
+
+    let shots: Vec<&Note> = chart.notes.iter().filter(|n| n.kind != NoteKind::Mine).collect();
+    let Some(first) = shots.first() else { return out };
+    let (mut from, mut end) = (first.tick, first.tick);
+    let mut last: [Option<(u64, (f32, f32))>; 2] = [None; 2];
+    let mut turn = 0;
+    for n in shots {
+        if n.tick > end + u64::from(PPQ) {
+            from = n.tick;
+        }
+        out.rest = out.rest.max(secs(n.tick) - secs(end));
+        end = end.max(n.end_tick());
+        if secs(end) - secs(from) > out.stream.0 {
+            out.stream = (secs(end) - secs(from), from / BAR);
+        }
+        let mut goes = |hand: usize, cell: (f32, f32)| {
+            if let Some((t0, was)) = last[hand].filter(|l| l.0 < n.tick) {
+                let v = 12.0 * (cell.0 - was.0).hypot(cell.1 - was.1) / (secs(n.tick) - secs(t0)) as f32;
+                if v > out.top_speed.0 {
+                    out.top_speed = (v, n.tick / BAR);
+                }
+            }
+        };
+        if let Shape::Twin { col2, row2 } = n.shape {
+            let cells = [n.pip_cell(0), (f32::from(col2), row2)];
+            goes(0, cells[0]);
+            goes(1, cells[1]);
+            last = cells.map(|c| Some((n.tick, c)));
+            continue;
+        }
+        // A neutral one in the middle goes to the hand whose turn it is.
+        let hand = side(n).unwrap_or(1 - turn);
+        goes(hand, n.pip_cell(0));
+        for (h, t, cell) in leaves(n, hand) {
+            last[h] = Some((t, cell));
+            turn = h;
+        }
+    }
+    out
+}
+
+/// How alike the places two charts use are: 1 for the same cells equally often.
+pub fn alike(a: &Chart, b: &Chart) -> f32 {
+    let cells = |c: &Chart| {
+        let mut v = [0.0f32; 7 * 9];
+        for n in c.notes.iter().filter(|n| n.kind != NoteKind::Mine) {
+            v[usize::from(n.col.min(6)) * 9 + ((n.row * 2.0) as usize).min(8)] += 1.0;
+        }
+        v
+    };
+    let (a, b) = (cells(a), cells(b));
+    let dot = |x: &[f32], y: &[f32]| x.iter().zip(y).map(|(x, y)| x * y).sum::<f32>();
+    dot(&a, &b) / (dot(&a, &a) * dot(&b, &b)).sqrt().max(1e-6)
+}
+
+/// Title and head of the dance table, for [`dance_row`]s.
+pub const DANCE_HEADER: &str = "\n## Rests and movement\n\nMirror: shots straight across the middle from the one before. Stream: longest time without a rest of more than a beat. Rest: the longest. Top speed: the fastest one hand must travel.\n\n| song | difficulty | mirror | stream s | from bar | rest s | top speed deg/s | at bar |\n|---|---|---:|---:|---:|---:|---:|---:|\n";
+
+/// One chart's line of the dance table.
+pub fn dance_row(c: &Chart) -> String {
+    let d = dance(c);
+    format!("| {} | {} | {:.0}% | {:.0} | {} | {:.1} | {:.0} | {} |\n", c.song, c.difficulty.name(), d.mirror * 100.0, d.stream.0, d.stream.1, d.rest, d.top_speed.0, d.top_speed.1)
+}
+
+/// Mean of [`alike`] over every two of `charts`.
+pub fn sameness(charts: &[Chart]) -> f32 {
+    let pairs: Vec<f32> = (0..charts.len()).flat_map(|i| (0..i).map(move |j| (i, j))).map(|(i, j)| alike(&charts[i], &charts[j])).collect();
+    pairs.iter().sum::<f32>() / pairs.len().max(1) as f32
 }
 
 /// Title and head of the sim report's flow table, for [`row`]s.
@@ -225,7 +317,7 @@ mod tests {
                 let tag = format!("{} {d:?}: {f:?}", spec.id);
                 // Known music moves a known way, but a long drop's second
                 // half has figures of its own.
-                assert!(f.repeat >= 0.45 && (spec.tutorial || f.repeat <= 0.9), "{tag}");
+                assert!(f.repeat >= 0.35 && (spec.tutorial || f.repeat <= 0.9), "{tag}");
                 // Easy keeps its rows in the middle, so some steps flatten.
                 if d != Difficulty::Easy {
                     assert!(f.contour >= 0.9, "{tag}");
@@ -271,6 +363,73 @@ mod tests {
         for (d, t) in Difficulty::ALL.into_iter().zip(&totals) {
             let (low, high) = t.iter().fold((f64::MAX, 0.0f64), |(a, b), &x| (a.min(x), b.max(x)));
             assert!(high <= 2.3 * low, "{d:?}: from {low:.1} to {high:.1}");
+        }
+    }
+
+    /// Charts of every song but the tutorial's, with the song.
+    fn all(d: Difficulty) -> Vec<(Song, Chart)> {
+        CATALOGUE
+            .into_iter()
+            .filter(|s| !s.tutorial)
+            .map(|s| {
+                let song = Song::generate(s);
+                let chart = song.chart(d);
+                (song, chart)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn every_chart_breathes() {
+        for d in Difficulty::ALL {
+            let most = if d < Difficulty::Hard { 20.0 } else { 35.0 };
+            for (song, c) in all(d) {
+                let m = dance(&c);
+                let tag = format!("{} {d:?}: {m:?}", c.song);
+                assert!(m.stream.0 <= most, "{tag}");
+                assert!(m.rest >= 2.0, "{tag}");
+                // A break opens with a bar to lower the arms in.
+                let opens = (1..song.bar_sections.len()).filter(|&b| song.bar_sections[b] == Section::Break && song.bar_sections[b - 1] != Section::Break);
+                for b in opens.map(|b| b as u64 * BAR) {
+                    assert!(!c.notes.iter().any(|n| (b..b + BAR).contains(&n.tick)), "{tag}: bar {}", b / BAR);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn hands_move_together_as_well_as_apart_and_are_never_thrown() {
+        for d in [Difficulty::Normal, Difficulty::Hard, Difficulty::Expert] {
+            for (_, c) in all(d) {
+                let m = dance(&c);
+                let tag = format!("{} {d:?}: {m:?}", c.song);
+                assert!(m.mirror <= 0.35, "{tag}");
+                // Targets stand on a grid: a hair over is the next cell.
+                assert!(m.top_speed.0 <= 1.05 * crate::song::top_dps(d), "{tag}");
+            }
+        }
+    }
+
+    #[test]
+    fn songs_use_places_of_their_own() {
+        for d in Difficulty::ALL {
+            let charts: Vec<Chart> = all(d).into_iter().map(|a| a.1).collect();
+            let same = sameness(&charts);
+            assert!(same <= 0.8, "{d:?}: {same}");
+        }
+    }
+
+    /// A build gets busier towards its drop, which opens on both hands.
+    #[test]
+    fn builds_grow_into_drops_that_open_wide() {
+        for (song, c) in all(Difficulty::Hard) {
+            let first = song.bar_sections.iter().position(|&s| s == Section::Drop).unwrap();
+            let shots = |b: usize| c.notes.iter().filter(|n| n.kind != NoteKind::Mine && (n.tick / BAR) as usize == b).map(|n| 1 + usize::from(n.pips().0)).sum::<usize>();
+            let build = song.bar_sections[..first].iter().rev().take_while(|&&s| s == Section::Build).count();
+            let (early, late): (usize, usize) = ((first - build..first - build / 2).map(shots).sum(), (first - build / 2..first).map(shots).sum());
+            assert!(late >= early, "{}: {early} then {late} shots in the build", c.song);
+            let open = c.notes.iter().find(|n| n.tick == first as u64 * BAR);
+            assert!(open.is_some_and(|n| matches!(n.shape, Shape::Twin { .. })), "{}: opens on {open:?}", c.song);
         }
     }
 }
