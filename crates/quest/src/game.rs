@@ -72,6 +72,7 @@ pub struct Ground {
 pub struct Scene {
     pub lists: [Vec<Instance>; MESH_COUNT],
     pub ground: Vec<Ground>,
+    pub(crate) sightlines: obstacles::Sightlines,
 }
 
 /// Instances reserved per mesh list up front (128 KiB each): a list that
@@ -81,7 +82,11 @@ pub const SCENE_RESERVE: usize = 2048;
 
 impl Default for Scene {
     fn default() -> Scene {
-        Scene { lists: std::array::from_fn(|_| Vec::with_capacity(SCENE_RESERVE)), ground: Vec::with_capacity(8 + terrain::MAX_MOVERS) }
+        Scene {
+            lists: std::array::from_fn(|_| Vec::with_capacity(SCENE_RESERVE)),
+            ground: Vec::with_capacity(8 + terrain::MAX_MOVERS),
+            sightlines: obstacles::Sightlines::default(),
+        }
     }
 }
 
@@ -1440,19 +1445,20 @@ impl Play {
     /// `sights` false draws the blasters without laser sights (paused: the
     /// menu pointer is the only laser).
     pub fn build_scene_with(&self, frame: i64, t: f64, beat: f64, pulses: Option<&PulseTrack>, sights: bool, hands: &[HandPose; 2], scene: &mut Scene) {
+        let head = a(self.judge.arena.head);
         let mut grades = Grades::new(self, t, self.judge.arena.head);
-        self.draw_scene(frame, t, beat, pulses, sights, hands, &mut grades, scene);
+        self.draw_scene(frame, t, beat, pulses, sights, hands, head, &mut grades, scene);
     }
 
     /// A live or watched run uses the viewer's current head for occlusion.
     /// Static captures above use the arena centre and leave the play untouched.
     pub(crate) fn build_tracked_scene(&mut self, frame: i64, t: f64, beat: f64, pulses: &PulseTrack, sights: bool, hands: &[HandPose; 2], head: [f32; 3], scene: &mut Scene) {
         let mut grades = Grades::new(self, t, v(head));
-        self.draw_scene(frame, t, beat, Some(pulses), sights, hands, &mut grades, scene);
+        self.draw_scene(frame, t, beat, Some(pulses), sights, hands, head, &mut grades, scene);
         grades.retire(&mut self.fx);
     }
 
-    fn draw_scene(&self, frame: i64, t: f64, beat: f64, pulses: Option<&PulseTrack>, sights: bool, hands: &[HandPose; 2], grades: &mut Grades, scene: &mut Scene) {
+    fn draw_scene(&self, frame: i64, t: f64, beat: f64, pulses: Option<&PulseTrack>, sights: bool, hands: &[HandPose; 2], viewer: [f32; 3], grades: &mut Grades, scene: &mut Scene) {
         let calm = self.view.reduce_motion;
         let pulse = if calm { ArenaPulse::default() } else { pulses.map_or_else(|| ArenaPulse::every_beat(beat), |p| p.at(beat)) };
         // Restore saturation over the mine shockwave's lifetime.
@@ -1473,6 +1479,10 @@ impl Play {
             b.scene(frame, self.rate, t, beat, &self.view, live, scene);
         }
         let approach = self.judge.approach_frames() as f32 / rate;
+        // Both eyes share the lattice. Use the viewer's current position,
+        // including in WATCH, while the obstacle stays on its original path.
+        let in_view = self.pending_obstacles().first().is_some_and(|o| o.distance(frame, self.rate) <= pulsefire_core::obstacle::VIEW_M);
+        scene.sightlines.begin(viewer, in_view);
         // As drawn: a boss's targets come out of it.
         let seen_at = |g: &Target| {
             let p = a(self.judge.position(g, frame));
@@ -1514,6 +1524,9 @@ impl Play {
             }
             let glow_k = core_glow(to_hit) * live;
             let size = r * tg.radius_scale * live;
+            // Protect the aim point, including a guard's exposed spot or
+            // a mine's centre. The closing ring can span several lanes.
+            scene.sightlines.protect(p, size * 0.6);
             // Twin: a faint bar joins the two halves.
             if let Role::TwinHalf { partner } = tg.role {
                 if partner > i && self.judge.state(partner) == TargetState::Pending {
@@ -1616,10 +1629,10 @@ impl Play {
             }
         }
 
-        obstacles::scene_from(scene, &self.view, self.judge.obstacles().list(), self.first_pending(), frame, self.rate, &self.judge.arena, live, pulse.kick);
         if live > 0.0 {
             self.hold_scene(frame, spin_time, live, grades, scene);
         }
+        obstacles::scene_from(scene, &self.view, self.judge.obstacles().list(), self.first_pending(), frame, self.rate, &self.judge.arena, live, pulse.kick);
 
         for tr in &self.tracers {
             let age = ((t - tr.t0) / TRACER_SECS) as f32;
@@ -1886,6 +1899,7 @@ impl Play {
                 let wob = 1.0 + 0.08 * ((t * 18.0).sin() as f32);
                 let s = self.judge.tube_radius() * 0.8 * wob * live;
                 grades.protect(c, s);
+                scene.sightlines.protect(c, s);
                 let spin = math::quat_axis_angle([0.0, 1.0, 0.0], t as f32 * 4.0);
                 scene.push(MeshId::Gem, c, [s; 3], spin, [colour[0], colour[1], colour[2], live]);
                 glow(scene, a(self.judge.arena.head), c, s * 2.2, colour, HALO_LEVEL * bright, false);

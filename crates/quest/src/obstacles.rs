@@ -11,7 +11,9 @@ use crate::math::QUAT_ID;
 use crate::mesh::MeshId;
 
 mod materials;
+mod sightlines;
 use materials::Blocks;
+pub(crate) use sightlines::Sightlines;
 
 /// Side of a block, metres.
 const BLOCK: f32 = 0.2;
@@ -58,6 +60,7 @@ fn arrow(scene: &mut Scene, centre: [f32; 3], [dx, dy]: [f32; 2], distance: f32,
 /// Every obstacle in view at `frame`, relative to the start of the run.
 /// `live` falls from 1 to 0 on failure. `kick` is the musical pulse.
 pub fn scene(scene: &mut Scene, view: &View, list: &[Obstacle], frame: i64, rate: u32, arena: &Arena, live: f32, kick: f32) {
+    scene.sightlines.begin([0.0; 3], false);
     scene_from(scene, view, list, 0, frame, rate, arena, live, kick);
 }
 
@@ -78,7 +81,11 @@ pub(crate) fn scene_from(scene: &mut Scene, view: &View, list: &[Obstacle], firs
         // Brighter as it nears, never as bright as a target about to be shot.
         let near = 1.0 - d / VIEW_M;
         let mut put = |x: f32, y: f32, z: f32, size: f32, c: [f32; 3], light: f32| {
-            scene.push(MeshId::Cube, [head[0] + x, head[1] + y, head[2] - d + z], [size * grow; 3], QUAT_ID, [c[0], c[1], c[2], light]);
+            let pos = [head[0] + x, head[1] + y, head[2] - d + z];
+            let side = scene.sightlines.block(pos, size * grow);
+            if side > 0.0 {
+                scene.push(MeshId::Cube, pos, [side; 3], QUAT_ID, [c[0], c[1], c[2], light]);
+            }
         };
         let edge_light = 0.35 + 0.35 * near + 0.2 * kick;
         let cell = |a: i32, b: i32| hash01((i as u32 * 97 + 13).wrapping_add((a * 31 + b * 7 + 300) as u32));
