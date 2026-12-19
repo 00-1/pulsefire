@@ -167,6 +167,9 @@ pub struct SimHost {
     pub transport: Arc<Transport>,
     pub deck: Deck,
     pub cues: usize,
+    /// Set to Some before play to capture the last profile write. Leave
+    /// disabled for frame allocation measurements.
+    pub saved_profile: Option<String>,
     pub replays: Vec<(String, Vec<u8>)>,
 }
 
@@ -183,7 +186,11 @@ impl Host for SimHost {
     fn cue(&mut self, _cue: Cue) {
         self.cues += 1;
     }
-    fn save_profile(&mut self, _player: usize, _p: &Profile) {}
+    fn save_profile(&mut self, _player: usize, p: &Profile) {
+        if let Some(text) = &mut self.saved_profile {
+            *text = p.to_text();
+        }
+    }
     fn volumes(&mut self, _m: f32, _s: f32) {}
     fn lowpass(&mut self, _hz: f32, _ms: f32) {}
     fn mute_warnings(&mut self) {
@@ -247,7 +254,7 @@ impl Driver {
         app.wait_for_songs();
         Driver {
             app,
-            host: SimHost { transport, deck, cues: 0, replays: Vec::new() },
+            host: SimHost { transport, deck, cues: 0, saved_profile: None, replays: Vec::new() },
             scene: Scene::default(),
             t_ns: 1_000_000_000,
             aim: [[0.0, -0.1, -1.0]; 2],
@@ -268,6 +275,15 @@ impl Driver {
             frame_allocs: 0,
             frame_hook: None,
         }
+    }
+
+    /// Lower the physical rig independently of the grid compression.
+    pub fn seat_player(&mut self, left_only: bool) {
+        self.head[1] = 1.2;
+        for hand in &mut self.hands {
+            hand[1] = 0.9;
+        }
+        self.tracked = [true, !left_only];
     }
 
     pub fn screen(&self) -> Screen {
@@ -505,12 +521,7 @@ mod tests {
             profile.settings.set(Key::DominantHand, 0);
             profile.settings.set(Key::ApproachSpeed, 120);
             let mut d = Driver::new(profile);
-            // Lower the physical rig independently of the grid compression.
-            d.head[1] = 1.2;
-            for hand in &mut d.hands {
-                hand[1] = 0.9;
-            }
-            d.tracked[1] = m != Modifier::OneHand;
+            d.seat_player(m == Modifier::OneHand);
             d.idle(5);
             d.press(Act::Play);
             d.press(Act::Diff(Difficulty::Hard));
