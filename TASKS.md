@@ -90,6 +90,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Quest library tests take about 5 minutes on the house PC when several workers share it (S, any worker): find the slowest few and shorten what they simulate without checking less.
 
 ## From cloud agents
+- [ ] Owner on headset: in a final drop, fire off the beat into the boss. Do the shaking, brighter plates say "only its targets hurt it" without pulling your eye off the next target? Tune `SHIVER_M`, `SHIVER_SECS` and `SHIVER_REACH` in `boss.rs`. ([report](docs/cloud/enemies2-20261219-1852.md))
 - [ ] Review owner: R2 in TASKS "From cloud agents" can be closed once this lands. The other open item there, `quest` R3, is still open. ([report](docs/cloud/obstacles-20261219-1832.md))
 - [ ] Owner or Astra 2, once the `screenshot.rs` claims close: add `"undertow" => &[(48, "wreck-left"), (52, "wreck-near")]` to the bank shots in `quest/src/bin/screenshot.rs`. ([report](docs/cloud/structures-20261219-1822.md))
 - [ ] Owner on headset (Night Courier): do the pale cones and hydrants by the field pull the eye from targets? If they do, lower `STREET_SHARE` or the `Cone` and `Hydrant` weights in `kit` (`terrain/detail.rs`). ([report](docs/cloud/biomes-20261219-1812.md))
