@@ -60,10 +60,11 @@ pub const GAP_PAUSE_SECS: f64 = 0.3;
 const MAX_GAP_POLLS: usize = 64;
 const MAX_GAP_SHOTS: usize = 2 * MAX_GAP_POLLS;
 
-struct HoldPoll {
+struct GapPoll {
     ns: i64,
-    /// Predicted display time the hand poses were located at.
+    /// Predicted display time the head and hands were located at.
     display_ns: i64,
+    head: HandPose,
     hands: [HandPose; 2],
     held: [bool; 2],
     releases: [Option<i64>; 2],
@@ -559,7 +560,7 @@ struct EndlessCarry {
 #[derive(Default)]
 struct Gap {
     shots: Vec<Shot>,
-    polls: Vec<HoldPoll>,
+    polls: Vec<GapPoll>,
     /// Display time the anchor went missing; None while anchored.
     since: Option<f64>,
     /// Last visual song frame since start or resume. A gap holds this
@@ -1146,6 +1147,7 @@ impl App {
             r.play.clear_outcomes();
             // Even in Watch, listen from the viewer, never the recorded head.
             r.play.listener = game::Listener::new(input.head, input.head_rot);
+            let head = HandPose { pos: input.head, rot: input.head_rot, valid: input.head_rot.iter().any(|c| *c != 0.0) };
             let armed = if live { *r.gap.armed_ns.get_or_insert(input.now_ns) } else { i64::MAX };
             let shots = input.shots.iter().copied().filter(|s| s.mono_ns > armed);
             // XrHost suppresses a poll-thread click only on the frame that
@@ -1174,9 +1176,10 @@ impl App {
                 if r.watch.is_none() && r.gap.polls.len() < MAX_GAP_POLLS {
                     let start = r.gap.shots.len();
                     r.gap.shots.extend(shots.clone());
-                    r.gap.polls.push(HoldPoll {
+                    r.gap.polls.push(GapPoll {
                         ns: input.now_ns,
                         display_ns: input.display_ns,
+                        head,
                         hands: input.hands,
                         held: input.held,
                         releases: input.releases,
@@ -1263,7 +1266,7 @@ impl App {
                     let mut first = true;
                     // Hands are located at the predicted display time, where the
                     // hold cursor is drawn: aim samples are judged at that frame.
-                    let mut poll = |ns, display_ns, held, hands: &[HandPose; 2], releases: [Option<i64>; 2], edges: &[Shot], head: Option<[f32; 3]>| {
+                    let mut poll = |ns, display_ns, held, hands: &[HandPose; 2], releases: [Option<i64>; 2], edges: &[Shot], head: &HandPose| {
                         if !in_pass(&ns) {
                             return;
                         }
@@ -1274,21 +1277,21 @@ impl App {
                         let frame = corrected(ns);
                         let aim_frame = drawn_frame(anc.song_frame(display_ns), visual_off);
                         r.play.hold_input(frame, aim_frame, held, hands, releases.map(|edge| edge.filter(in_pass).map(corrected)));
-                        r.play.head_input(frame, aim_frame, head, input.t, &mut self.cues);
+                        // The only clear sample in a dodge can fall inside a gap.
+                        r.play.head_input(frame, aim_frame, head.valid.then_some(head.pos), input.t, &mut self.cues);
                         if first {
                             r.play.update(frame, input.t, &mut self.cues);
                             first = false;
                         } else {
                             r.play.continue_update(frame, input.t, &mut self.cues);
                         }
+                        r.play.record_pose(aim_frame, hands, head);
                     };
                     for p in r.gap.polls.drain(..) {
-                        poll(p.ns, p.display_ns, p.held, &p.hands, p.releases, &r.gap.shots[p.shots], None);
+                        poll(p.ns, p.display_ns, p.held, &p.hands, p.releases, &r.gap.shots[p.shots], &p.head);
                     }
                     r.gap.shots.clear();
-                    let head = HandPose { pos: input.head, rot: input.head_rot, valid: input.head_rot.iter().any(|c| *c != 0.0) };
-                    poll(input.now_ns, input.display_ns, input.held, &input.hands, input.releases, input.shots, head.valid.then_some(head.pos));
-                    r.play.record_pose(display, &input.hands, &head);
+                    poll(input.now_ns, input.display_ns, input.held, &input.hands, input.releases, input.shots, &head);
                 }
                 for o in r.play.outcomes().iter().filter(|_| r.watch.is_none()) {
                     let hit = matches!(o.judgement, Judgement::Perfect | Judgement::Great | Judgement::Good);
@@ -3889,6 +3892,57 @@ mod tests {
             let now = rig.song_now(run.gen).unwrap();
             let ahead_ms = (drawn - now) as f64 * 1e3 / f64::from(RATE);
             assert!((ahead_ms - f64::from(offset)).abs() < 35.0, "offset {offset}: drawn {ahead_ms:.0} ms ahead");
+        }
+    }
+
+    #[test]
+    fn a_clock_gap_preserves_dodges_collisions_and_replay_poses() {
+        use pulsefire_core::judge::InputKind;
+        use pulsefire_game::Act;
+        let chart = pulsefire_core::chart::Chart::parse(
+            "pulsefire-chart 1\nsong t\nseed 0x1\ndifficulty normal\nppq 480\ntempo 0 120.0\ntap 960 1 any d2\ntap 9600 2 any d2\n"
+        ).unwrap();
+        let drive = |gap: bool, dodge: bool| {
+            let mut rig = Rig::new();
+            rig.press(Act::Play);
+            rig.press(Act::Start);
+            let run = rig.app.run.as_mut().unwrap();
+            let arena = Arena { obstacles: Level::Full, ..run.play.judge.arena };
+            run.play = Play::with_arena(&chart, RATE, arena);
+            let gen = run.gen;
+            let obstacle = *run.play.judge.obstacles().current().unwrap();
+            let beat = Anchor { epoch: 1, frame: obstacle.frame, ns: rig.t_ns + 200_000_000, rate: RATE, origin: 0 };
+            // 10 ms display lead. Lose the last three polls of a narrow
+            // escape, or the entire window when the player stays put.
+            let missing = if dodge { 0..=2 } else { -8..=2 };
+            for k in -10..=15 {
+                let display_ns = beat.ns + k * 10_000_000;
+                // An untracked pose at the beat must never save a collision.
+                let clear = k == 0 || (dodge && k == 1);
+                let pos = arena.head + if clear { obstacle.way_out() } else { Vec3::ZERO };
+                let input = Input {
+                    t: display_ns as f64 / 1e9,
+                    now_ns: display_ns - 10_000_000,
+                    display_ns,
+                    clock: (!(gap && missing.contains(&k))).then_some((beat, gen)),
+                    head: [pos.x, pos.y, pos.z],
+                    head_rot: if k == 0 { [0.0; 4] } else { math::QUAT_ID },
+                    aim_tracked: [true; 2],
+                    ..Default::default()
+                };
+                rig.app.frame(&input, &mut rig.host, &mut rig.scene);
+            }
+            let play = &rig.app.run.as_ref().unwrap().play;
+            let (back, _) = play.replay.play_back(&chart).unwrap();
+            for score in [&play.score, &back] {
+                assert_eq!((score.obstacles_hit, score.obstacles_passed), if dodge { (0, 1) } else { (1, 0) });
+            }
+            let heads: Vec<_> = play.replay.inputs.iter().copied().filter(|i| i.kind == InputKind::Head).collect();
+            assert!(!heads.is_empty());
+            (heads, play.replay.poses.clone())
+        };
+        for dodge in [false, true] {
+            assert_eq!(drive(true, dodge), drive(false, dodge));
         }
     }
 
