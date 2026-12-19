@@ -1,7 +1,24 @@
 //! Lantern Drift. Swept eaves mark three different silhouettes above the
 //! paddies. The paper is unlit so the moving lanterns keep the kick.
 
-use super::{Faces, Mat, BRIDGE, FLOOR, MID};
+use super::{Faces, Mat, AROUND, BRIDGE, FLOOR, MID, PIECE_M, RIDE_M_PER_BEAT};
+
+// Lanterns move at the land's speed but repeat after 84 m, the land
+// after 96 m. Subtracting the ride gives the same patch of ground for
+// the whole ascent in view. Only at the hidden wrap can it change.
+pub(in crate::terrain) fn lantern_x(side: f32, seed: f32, z: f32, beat: f64) -> f32 {
+    let ground = (f64::from(z) - beat * RIDE_M_PER_BEAT).rem_euclid(f64::from(AROUND));
+    let piece = (ground / f64::from(PIECE_M)) as usize;
+    let local = ground as f32 - piece as f32 * PIECE_M as f32;
+    // Rise beyond the outermost eave, with room for the swaying cap.
+    let edge = match piece {
+        2 if side > 0.0 && (4.5..=15.5).contains(&local) => 29.75,
+        0 if side < 0.0 => 27.75,
+        BRIDGE if side < 0.0 => 24.5,
+        _ => return side * (19.0 + 10.0 * seed),
+    };
+    side * (edge + seed * (31.0 - edge))
+}
 
 impl Faces {
     pub(super) fn paddies(&mut self, piece: usize) {
@@ -121,10 +138,59 @@ impl Faces {
 mod tests {
     use super::*;
     use crate::terrain::structures::{side_of, taken, Side, GATE};
-    use crate::terrain::{column, detail, grid, laid, land, FIELD_X, HALF, PIECES, PIECE_M};
+    use crate::terrain::{column, detail, grid, laid, land, movers, moving, FIELD_X, HALF, LANTERN, PIECES};
 
     fn drift() -> usize {
         usize::from(pulsefire_game::catalogue::theme("lantern-drift"))
+    }
+
+    #[test]
+    fn drifting_lanterns_clear_the_roofs_on_every_pass() {
+        let theme = drift();
+        let lamp = moving(LANTERN);
+        let mut radius = 0.0f32;
+        let mut depth = 0.0f32;
+        for v in lamp.front.iter().chain(&lamp.back) {
+            let [x, y, z] = v.pos;
+            radius = radius.max(x.hypot(y));
+            depth = depth.max(z.abs());
+        }
+        // Test the whole vertical path, independent of each lamp's height.
+        let banks = [0, 2, BRIDGE].map(|piece| {
+            let (_, side) = side_of(theme, piece).unwrap();
+            let mut f = Faces::default();
+            f.paddies(piece);
+            let (mut edge, mut far, mut near) = (0.0f32, PIECE_M as f32, 0.0f32);
+            for v in f.front.iter().chain(&f.back) {
+                edge = edge.max(v.pos[0] * side + radius);
+                far = far.min(v.pos[2] - depth);
+                near = near.max(v.pos[2] + depth);
+            }
+            (piece, side, edge, far, near)
+        });
+        // Eight 28-beat lantern paths meet seven 32-beat circuits.
+        let mut previous = [(0.0, 0.0); 18];
+        for step in 0..=224 * 4 {
+            let t = f64::from(step) / 4.0;
+            let mut count = 0;
+            movers(theme as u8, t, |lamp| {
+                let [x, _, z] = lamp.pos;
+                let (old_x, old_z) = previous[count];
+                if step > 0 && z > old_z {
+                    assert_eq!(x, old_x, "changed course in view at beat {t}");
+                }
+                previous[count] = (x, z);
+                count += 1;
+                for l in laid(theme as u8, t) {
+                    for (piece, side, edge, far, near) in banks {
+                        if l.piece as usize % PIECES == piece && x * side > 0.0 && (far..=near).contains(&(z - l.z)) {
+                            assert!(x * side > edge, "lantern at {x}/{z} in bank {piece} at beat {t}");
+                        }
+                    }
+                }
+            });
+            assert_eq!(count, 18);
+        }
     }
 
     #[test]

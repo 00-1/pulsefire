@@ -20,6 +20,8 @@ mod glass;
 mod harbour;
 mod paddies;
 
+pub(super) use paddies::lantern_x;
+
 /// Targets stay below this, so a gate may cross the way above it.
 pub(super) const FIELD_SKY: f32 = 15.0;
 /// The piece with the gate, the one with the bridge, and how far in they are:

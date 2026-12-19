@@ -784,7 +784,12 @@ pub fn movers(theme: u8, beat: f64, mut put: impl FnMut(Mover)) {
         let side = if k % 2 == 0 { -1.0 } else { 1.0 };
         match theme {
             // Up over the hills, slowly, with the land.
-            4 => put(LANTERN, [side * (19.0 + 10.0 * r(1)), FLOOR + 40.0 * wrap(beat / 96.0 + f64::from(r(2))), along(r(3), RIDE_M_PER_BEAT)], 0.12 * turn(8.0, r(4)).sin()),
+            4 => {
+                let z = along(r(3), RIDE_M_PER_BEAT);
+                let x = structures::lantern_x(side, r(1), z, beat);
+                let y = FLOOR + 40.0 * wrap(beat / 96.0 + f64::from(r(2)));
+                put(LANTERN, [x, y, z], 0.12 * turn(8.0, r(4)).sin());
+            }
             // Streets: towards the player on the left, overtaken on the right.
             11 => put(CAR, [side * (5.0 + 3.0 * (k % 3) as f32), -5.9, along(r(3), if side < 0.0 { 5.5 } else { 1.0 })], 0.0),
             // Shoals beside the way.
