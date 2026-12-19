@@ -5,6 +5,8 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 **Owner: start with [docs/OWNER_HEADSET_PASS.md](docs/OWNER_HEADSET_PASS.md).** Nothing has run on a headset yet, so one session there decides more than any other task here.
 
 ## Todo
+- [ ] C5 on headset (Astra 2 [review](docs/reviews/astra2-20261219-0748.md)). Fire across the score in Tin Carousel. In both eyes of the [arena capture](https://github.com/00-1/pulsefire/actions/runs/50462491873/job/155705149304) the cyan tracer crosses the digits and life bar. If they become hard to read in motion, test a thinner tracer at the HUD in `game.rs::tracer_scene`.
+- [ ] E1/E3 on headset (436f12b, ed93962). After tracking loss, check the pause panel faces you and the arena stays put. Hold B/Y or a trigger across recovery. Play should stay paused until a fresh press. Report any pauses during normal leans or ducks.
 - [ ] **OWNER PRIORITY: VISUAL PASS: everything on the list is in, so it now waits for passes C14 to C17.** Wait for C16 before changing the ride's speed or height, and for C17 before adding light to drops. If the GPU has no room, the weather is the first thing to drop: level 0 in `scenery::weather` skips its work.
 - [ ] After the owner has heard the soundscapes (pass F1; S, any worker): retune the beds that sound like plain noise, or lower the default of WORLD (`Key::range`, `game/src/profile.rs`).
 - [ ] After the owner's speaker A/B (pass F2; any worker, S): if it is preferred, make the stage the default on the built-in speakers (`speaker_stage`, `quest/src/audio_route.rs`); if not, remove it. Tune with `cargo run --release -p pulsefire-sim -- speaker`.
@@ -117,9 +119,9 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] S3 (S): pause the AAudio stream on `SessionAction::End` and restart and re-anchor it on Begin (`audio_out.rs:340`, `xr_app.rs:719`). Confirm on the headset in B3. ([report](docs/reviews/cloud-20261219-0615.md))
 - [ ] S4 (M): `ClockFilter::suspect()`, and `AnchorSource::pick` returns None while there are outliers. Add a test for a +10 ms step (`core/src/clock.rs:150`, `quest/src/anchor_source.rs:213`). Bump `judge::RULES` if outcomes can change. ([report](docs/reviews/cloud-20261219-0615.md))
 - [ ] S12 (S): `headset_log.py:127`. Fix the `or`/`and` precedence and send tolerated XR fallbacks to LOOK. Skip perf lines with non-finite counters (`:92-101,184`). ([report](docs/reviews/cloud-20261219-0615.md))
-- [ ] S11 (S): `headset_log.py`. Measure the warm-up in frames (600 since run start or resume), not in reports. ([report](docs/reviews/cloud-20261219-0615.md))
+- [x] S11 · Already covered in 9e15a5a. `headset_log.py` requires 602 measured intervals after start or resume and skips the first eight reports. ([report](docs/reviews/cloud-20261219-0615.md))
 - [ ] S7 (S): separate `debug.pulsefire.terrain`, `sky` and `glow` props; Ground must not depend on `soft` (`render.rs:421,122`, `xr_app.rs:617`). ([report](docs/reviews/cloud-20261219-0615.md))
-- [ ] S6 (S): without timespec conversion, stamp shots with the poll time and mark the run practice-only (`xr_app.rs:893,945,978,1018`). ([report](docs/reviews/cloud-20261219-0615.md))
+- [ ] S6 (S) · Without timespec conversion in `xr_app.rs`, stamp shots and releases with monotonic poll time in both input modes. Give `Input.display_ns` a monotonic fallback too and mark the run practice-only. Test with unrelated XR and audio epochs ([Astra 2 review, finding 5](docs/reviews/astra2-20261219-0748.md)). ([report](docs/reviews/cloud-20261219-0615.md))
 - [ ] S5 (S, after B3): if `written-rendered` ever moves in `pf-session.log`, re-seed the anchor when that delta changes (`audio_out.rs:121,263`). ([report](docs/reviews/cloud-20261219-0615.md))
 - [ ] S10 (S): SUSTAINED_LOW performance levels in menus and pause, SUSTAINED_HIGH while playing (`xr_app.rs:1509-1521`). ([report](docs/reviews/cloud-20261219-0615.md))
 - [ ] S9 (S, measure first): `precision mediump float;` in `sky.frag` and `glow.frag`; keep the terrain hash in highp. Compare GPU ms with the A5 toggles. ([report](docs/reviews/cloud-20261219-0615.md))
