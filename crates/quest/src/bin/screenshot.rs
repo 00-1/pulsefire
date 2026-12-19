@@ -177,7 +177,7 @@ fn endless_boss(cam: &mut Camera, out: &Path) {
 
 /// The lessons' demonstrations, each while its ghost is in flight.
 fn lesson_demos(cam: &mut Camera, out: &Path) {
-    use pulsefire_game::tutorial::{stage_chart, Stage};
+    use pulsefire_game::tutorial::{later_bits, stage_chart, Stage, Tutorial};
     const RATE: u32 = 48_000;
     let hands = [HandPose::default(); 2];
     use pulsefire_core::judge::{Form, Target};
@@ -204,6 +204,20 @@ fn lesson_demos(cam: &mut Camera, out: &Path) {
             play.update(at, t, &mut Vec::new());
         }
         play.build_scene(frame, 1.05, 0.5, &hands, &mut scene);
+        cam.capture(&scene, &out.join(format!("{name}.png")));
+    }
+    // Ghost shots reaching for the first slug, half way in.
+    let t = Tutorial::warm_up(later_bits([Stage::Slug]), None).unwrap();
+    let mut play = Play::new(&t.chart(4), RATE, [0.0, 1.6, 0.0]);
+    let slugs = t.obstacles(4, RATE, false);
+    let fired = slugs[0].fired(RATE);
+    play.set_obstacles(slugs);
+    play.view.demo = t.stage().demo();
+    for (name, secs) in [("demo-slug", 0.8), ("demo-slug-near", 1.7)] {
+        let frame = fired + (secs * f64::from(RATE)) as i64;
+        play.update(frame, 1.0 + secs, &mut Vec::new());
+        let mut scene = Scene::default();
+        play.build_scene(frame, 1.0 + secs, 0.5, &hands, &mut scene);
         cam.capture(&scene, &out.join(format!("{name}.png")));
     }
 }
