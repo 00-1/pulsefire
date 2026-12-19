@@ -105,7 +105,17 @@ impl FrontEnd {
         // Save unfinished songs for modifier days when the rotation allows.
         let draw = (h >> 32) as usize;
         let medal_day = Modifier::ALL[draw % Modifier::ALL.len()] != Modifier::None;
-        let fits = |s: &&SongInfo| missing_medals(&self.profile, s).next().is_some() == medal_day;
+        // In 1 HAND even plain dates offer a medal. Keep the underlying
+        // draw for players who switch back before completing the day.
+        let one_hand = self.profile.settings.flag(Key::OneHand);
+        let fits = |s: &&SongInfo| {
+            if one_hand {
+                let level = daily_level(&self.profile, s, Modifier::OneHand);
+                self.profile.medals(s.id, level) & Modifier::OneHand.medal_bit() == 0
+            } else {
+                missing_medals(&self.profile, s).next().is_some() == medal_day
+            }
+        };
         if open.iter().any(fits) {
             open.retain(fits);
         }
@@ -198,6 +208,24 @@ impl FrontEnd {
 mod tests {
     use super::super::tests::Driver;
     use super::*;
+
+    #[test]
+    fn one_hand_draw_targets_a_playable_medal_even_on_plain_dates() {
+        for day in 100..130 {
+            let mut d = Driver::new();
+            d.fe.profile = Profile::parse("pulsefire-profile 1\nmedal glasswork easy 8\nmedal ember-relay easy 7\n").unwrap();
+            d.fe.profile.settings.set(Key::OneHand, 1);
+            d.fe.set_day(day);
+            d.fe.profile = Profile::parse(&d.fe.profile.to_text()).unwrap();
+            let pick = d.fe.active_daily().unwrap();
+            assert_eq!(pick.song, "ember-relay");
+            assert_eq!(d.fe.challenge(pick), Modifier::OneHand);
+            let plain = Modifier::ALL[(mix(day) >> 32) as usize % Modifier::ALL.len()] == Modifier::None;
+            assert_eq!(pick.modifier == Modifier::None, plain);
+            d.fe.set_day(day + 1);
+            assert_eq!(d.fe.active_daily().unwrap().song, "glasswork");
+        }
+    }
 
     #[test]
     fn one_hand_daily_keeps_the_draw_and_credits_only_one_clear() {
