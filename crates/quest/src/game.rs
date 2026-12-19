@@ -1847,7 +1847,7 @@ impl Play {
 
     /// A boss throws its targets, and in a drop the others swoop. Twin
     /// tethers also follow this path.
-    fn seen_at(&self, tg: &Target, frame: i64) -> [f32; 3] {
+    pub fn seen_at(&self, tg: &Target, frame: i64) -> [f32; 3] {
         let p = a(self.judge.position(tg, frame));
         // Keep the whole approach on the chart path in Reduce Motion,
         // including the other end of a twin and the shield strike test.
@@ -2439,8 +2439,13 @@ pub fn menu_scene(scene: &mut Scene, head: [f32; 3], t: f64, beat: Option<(f64, 
     }
 }
 
-/// How far ATOM's rings lean from lying flat.
-const ATOM_TILT: f32 = 0.42;
+/// How far HALO's ring and ATOM's two lean from lying flat.
+const RING_LEAN: f32 = 0.42;
+
+/// A ring lying down, leaning by [`RING_LEAN`].
+fn lying() -> Quat {
+    math::quat_axis_angle([1.0, 0.0, 0.0], std::f32::consts::FRAC_PI_2 - RING_LEAN)
+}
 
 /// An enemy wearing shell style `shell` (`profile::SHELLS`).
 pub fn shell_scene(scene: &mut Scene, shell: u8, species: Species, st: &Stance, to_hit: f32) {
@@ -2449,10 +2454,11 @@ pub fn shell_scene(scene: &mut Scene, shell: u8, species: Species, st: &Stance, 
     let t = st.beat.map_or(0.0, |b| (b / 64.0).rem_euclid(1.0) as f32 * 64.0);
     let c = [st.body[0], st.body[1], st.body[2], st.glow * 0.8];
     match shell {
-        // HALO: a thin ring tumbling around it.
+        // HALO: one thin ring lying around it like a planet's, leaning a new
+        // way as it turns. Like ATOM's it never faces the player.
         1 => {
-            let tilt = math::quat_axis_angle([1.0, 0.2, 0.0], t * std::f32::consts::PI * 0.25 + id * 0.7);
-            scene.push(MeshId::Ring, p, [size * 1.45; 3], tilt, c);
+            let turn = math::quat_axis_angle([0.0, 1.0, 0.0], t * std::f32::consts::PI * 0.25 + id * 0.7);
+            scene.push(MeshId::Ring, p, [size * 1.45; 3], math::quat_mul(turn, lying()), c);
         }
         // PRISM: four small cubes circling over its head.
         2 => {
@@ -2489,8 +2495,7 @@ pub fn shell_scene(scene: &mut Scene, shell: u8, species: Species, st: &Stance, 
         6 => {
             for (k, way) in [1.0f32, -1.0].into_iter().enumerate() {
                 let turn = math::quat_axis_angle([0.0, 1.0, 0.0], way * t * std::f32::consts::PI * 0.25 + id + k as f32 * std::f32::consts::FRAC_PI_2);
-                let lie = math::quat_axis_angle([1.0, 0.0, 0.0], std::f32::consts::FRAC_PI_2 - ATOM_TILT);
-                scene.push(MeshId::Ring, p, [size * 1.45; 3], math::quat_mul(turn, lie), c);
+                scene.push(MeshId::Ring, p, [size * 1.45; 3], math::quat_mul(turn, lying()), c);
             }
         }
         _ => {}
@@ -3731,11 +3736,11 @@ mod tests {
             assert_eq!(total(&sc, mesh), total(&plain, mesh) + n * enemies, "shell {shell}");
             assert_eq!(here(&sc), 1, "the enemy stays");
         }
-        // ATOM's rings stay edge-on: a ring facing the player means "shoot as it closes".
-        for b in 0..64 {
+        // HALO's and ATOM's rings stay edge-on: one facing the player means "shoot as it closes".
+        for (b, shell) in (0..64).flat_map(|b| [(b, 1), (b, 6)]) {
             let mut sc = Scene::default();
             let st = Stance { pos: [0.0, 1.6, -7.0], face: QUAT_ID, size: 0.2, body: [1.0; 3], trim: [1.0; 3], glow: 1.0, beat: Some(f64::from(b) * 0.37), id: 3 };
-            shell_scene(&mut sc, 6, enemies::common(0, 0), &st, 5.0);
+            shell_scene(&mut sc, shell, enemies::common(0, 0), &st, 5.0);
             for r in &sc.lists[MeshId::Ring as usize] {
                 assert!(math::quat_rotate(r.rot, [0.0, 0.0, 1.0])[2].abs() < 0.45);
             }
