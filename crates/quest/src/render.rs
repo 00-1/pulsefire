@@ -26,14 +26,34 @@ pub const SAMPLES: vk::SampleCountFlags = vk::SampleCountFlags::TYPE_4;
 pub const MAX_INSTANCES: usize = 8192;
 const RAMP_OFFSET: u64 = (MAX_INSTANCES * std::mem::size_of::<Instance>()) as u64;
 
+/// What gives way first when a frame has too many instances: light, then
+/// debris and words, and the solid things a player has to see last.
+fn giving_way(mesh: usize) -> usize {
+    match mesh {
+        m if m == MeshId::Glow as usize => 4,
+        m if m == MeshId::Beam as usize => 3,
+        m if m == MeshId::Shock as usize => 2,
+        m if m == MeshId::Tile as usize => 1,
+        _ => 0,
+    }
+}
+
 /// Where each mesh's instances go in the buffer as (first, count), how many
 /// fit in all, and how many do not.
 fn fit(lens: [usize; MESH_COUNT], cap: usize) -> ([(u32, u32); MESH_COUNT], usize, usize) {
+    let mut take = [0; MESH_COUNT];
+    let mut left = cap;
+    for rank in 0..=4 {
+        for m in (0..MESH_COUNT).filter(|&m| giving_way(m) == rank) {
+            take[m] = lens[m].min(left);
+            left -= take[m];
+        }
+    }
     let mut n = 0;
-    let offsets = lens.map(|len| {
+    let offsets = take.map(|len| {
         let at = n;
-        n += len.min(cap - n);
-        (at as u32, (n - at) as u32)
+        n += len;
+        (at as u32, len as u32)
     });
     (offsets, n, lens.iter().sum::<usize>() - n)
 }
@@ -856,6 +876,13 @@ mod tests {
         // Room kept for the ride comes out of the last lists.
         let (at, n, dropped) = fit(lens, MAX_INSTANCES - 100);
         assert_eq!((at[0], at[2].1, n, dropped), ((0, 10), MAX_INSTANCES as u32 - 110, MAX_INSTANCES - 100, 106));
+        // Targets are kept, light goes first.
+        let mut lens = [0; MESH_COUNT];
+        lens[MeshId::Glow as usize] = 50;
+        lens[MeshId::Tile as usize] = MAX_INSTANCES;
+        lens[MESH_COUNT - 1] = 10;
+        let (at, n, dropped) = fit(lens, MAX_INSTANCES);
+        assert_eq!((at[MeshId::Glow as usize].1, at[MESH_COUNT - 1], n, dropped), (0, (MAX_INSTANCES as u32 - 10, 10), MAX_INSTANCES, 60));
     }
 
     #[test]
