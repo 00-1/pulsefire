@@ -78,6 +78,7 @@ pub enum Act {
     Mods,
     /// Song select: cycle the practice tempo (x1.00 -> x0.90 -> x0.75).
     Tempo,
+    ResetPractice,
     /// Song select: cycle section practice (whole song -> each section).
     Section,
     Start,
@@ -447,7 +448,7 @@ fn modifier_look(m: Modifier) -> (Icon, &'static str) {
 const LEVEL_ROW_Y: f32 = 0.045;
 
 /// Song select: centres of the practice row (NO-FAIL, TEMPO, SECTION, PLAY)
-/// and the bottom row (BACK, AUTO, modifier, REPLAY). The section best sits
+/// and the bottom row (BACK, AUTO, FULL, modifier, REPLAY). The section best sits
 /// between them with at least 2 small glyph px above and below; the bottom
 /// row ends 0.01 inside the panel edge (-0.5).
 const PRACTICE_ROW_Y: f32 = -0.295;
@@ -1319,6 +1320,14 @@ impl FrontEnd {
                 self.speed_pct = PRACTICE_SPEEDS[(i + 1) % PRACTICE_SPEEDS.len()];
                 self.dirty = true;
             }
+            Act::ResetPractice => {
+                self.speed_pct = 100;
+                if self.section != 0 {
+                    self.section = 0;
+                    cmds.push(Command::Preview(self.preview()));
+                }
+                self.dirty = true;
+            }
             Act::Section => {
                 let n = self.sections(self.song).len();
                 self.section = if n == 0 { 0 } else { (self.section + 1) % (n + 1) };
@@ -1773,14 +1782,17 @@ impl FrontEnd {
         let solo_lesson = s.tutorial && p.settings.flag(Key::OneHand);
         let start = if solo_lesson { Act::TutorialOneHand } else { Act::Start };
         l.icon_button(start, Rect::new(0.545, PRACTICE_ROW_Y, 0.47, 0.12), icon, play, can_play, ButtonLook::Primary);
-        // The bottom row lines up with the practice row above it.
-        l.chip(Act::Back, Rect::new(-0.59, BOTTOM_ROW_Y, 0.38, 0.07), Icon::Back, "BACK", true, ButtonLook::Normal);
+        // Fixed slots so dropping FULL never puts another action under the ray.
+        if unlocked && !s.tutorial && (self.section != 0 || self.speed_pct != 100) {
+            l.chip(Act::ResetPractice, Rect::new(-0.09, BOTTOM_ROW_Y, 0.26, 0.07), Icon::Songs, "FULL", true, ButtonLook::Normal);
+        }
+        l.chip(Act::Back, Rect::new(-0.65, BOTTOM_ROW_Y, 0.26, 0.07), Icon::Back, "BACK", true, ButtonLook::Normal);
         if self.route_prompt() {
             l.label("NEW AUDIO", -0.76, 0.47, ui::SMALL_PX, Align::Left, ui::WARN);
         } else {
             self.crown_mark(&mut l);
         }
-        let mods = Rect::new(0.10, BOTTOM_ROW_Y, 0.38, 0.07);
+        let mods = Rect::new(0.25, BOTTOM_ROW_Y, 0.38, 0.07);
         if solo_lesson {
             l.chip(Act::Tutorial, mods, Icon::Target, "2 HANDS", unlocked, ButtonLook::Normal);
         } else if s.tutorial {
@@ -1791,11 +1803,11 @@ impl FrontEnd {
             l.chip(Act::Mods, mods, icon, name, unlocked, look);
         }
         if self.best_replay_saved() {
-            l.chip(Act::WatchBest, Rect::new(0.545, BOTTOM_ROW_Y, 0.47, 0.07), Icon::Replay, "REPLAY", true, ButtonLook::Normal);
+            l.chip(Act::WatchBest, Rect::new(0.62, BOTTOM_ROW_Y, 0.32, 0.07), Icon::Replay, "REPLAY", true, ButtonLook::Normal);
         }
         // Autoplay: a flawless bot plays the chart (GAME_DESIGN §10).
         if self.can_autoplay() {
-            l.chip(Act::Autoplay, Rect::new(-0.245, BOTTOM_ROW_Y, 0.29, 0.07), Icon::Bot, "AUTO", true, ButtonLook::Normal);
+            l.chip(Act::Autoplay, Rect::new(-0.37, BOTTOM_ROW_Y, 0.26, 0.07), Icon::Bot, "AUTO", true, ButtonLook::Normal);
         }
         l
     }
@@ -2306,6 +2318,7 @@ mod tests {
     use crate::aim;
 
     mod grade;
+    mod practice_reset;
     mod replay;
     mod results_plots;
     mod routes;
