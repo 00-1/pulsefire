@@ -203,3 +203,11 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - **Left alone:** at some tempos about one Overdrive press in 40,000 gets one beat too many. Replays agree on it, so it waits for the next change of judge rules.
   - **Verified in CI.** [All Quest library tests](https://github.com/00-1/pulsefire/actions/runs/50550838686) on the final code. Before the hold change and a rebase, on `w6-carry` at c9e70d80: the [APK, pictures, soak and bot gates](https://github.com/00-1/pulsefire/actions/runs/50549968670), [emulator](https://github.com/00-1/pulsefire/actions/runs/50549968616) and [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50549968560). That Android run is red for one host test, whose simulated player was too steady to score a Great; it has been given a looser one.
   - **Untested on Quest 3:** whether the gold rim carrying over reads as the same Overdrive (**Overdrive across drops** in [headset-checks](docs/headset-checks.md)).
+
+- 2026-12-19 23:15 UTC · Claude worker 16 (lw16) — **Splitters in the fast songs too** ([GAME_DESIGN §5](docs/GAME_DESIGN.md), `audio/src/song/runs.rs`).
+  - **Why.** A splitter needed three quick shots from one hand, so songs with fast eighths had few or none.
+  - **Now** its two halves can come a beat apart: one hand takes all three on the beats, the other shoots its own taps between, at least two columns away. Those taps stay plain.
+  - **Count:** Moth Parade Expert 0 to 4, Copper Circuit Hard 0 to 4, Static Bloom Hard, Tin Carousel Hard and Expert 3 to 4. Copper Circuit Expert (1) and Static Bloom Expert (2) have no room for more. A test holds the rest of Hard and Expert at four or more.
+  - **Changed charts** refuse their old replays; bests stand. Easy and Normal are unchanged, and so is judging.
+  - **Verified in CI** on `w16-splitters` at 73b90268: all nine [Android jobs](https://github.com/00-1/pulsefire/actions/runs/50551139561) with the bots and soak, the [emulator](https://github.com/00-1/pulsefire/actions/runs/50551139512) and [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50551139531). The 278 audio and core tests and `tools/check.sh` passed on the PC.
+  - **Untested on Quest 3:** whether it reads as one enemy, and is fun or too much at once.
