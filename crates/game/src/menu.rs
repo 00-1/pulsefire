@@ -8,7 +8,7 @@
 //! for an animation.
 
 use pulsefire_core::modifier::Modifier;
-use crate::calib::{self, CalCommand, Calibration, Step, Stimulus, VerifyResult};
+use crate::calib::{self, CalCommand, Calibration, Step, Stimulus};
 use crate::icon::{self, Icon};
 use crate::profile::{Key, Profile, ARENAS, HAND_COLOURS, SHELLS, TRACER_COLOURS, TRACER_STREAK, TRACER_TOUR};
 use crate::progress::{self, ChartStats, Progress, RunResult, SongInfo};
@@ -19,6 +19,7 @@ use pulsefire_core::chart::{Difficulty, Hand};
 use pulsefire_core::geom::{Ray, Vec3};
 use pulsefire_core::score::Grade;
 
+mod calibration;
 pub mod daily;
 pub mod endless;
 mod grade;
@@ -609,14 +610,6 @@ impl FrontEnd {
         self.chart_stats.get(song).and_then(Option::as_ref).map(|s| &s[usize::from(modifier == Modifier::OneHand)])
     }
 
-    /// Shows the CALIBRATE entry; the host must then handle
-    /// `Command::Calibration` and call `calibration_frame` / `calibration_tap`.
-    pub fn set_calibration_enabled(&mut self, on: bool, audio_rate: u32) {
-        self.calibration_enabled = on;
-        self.rate = audio_rate;
-        self.dirty = true;
-    }
-
     /// Host: modifier of the run being started or played.
     pub fn run_modifier(&self) -> Modifier {
         self.current_modifier
@@ -672,58 +665,6 @@ impl FrontEnd {
 
     pub fn audio_fault(&self) -> AudioFault {
         self.audio_fault
-    }
-
-    /// True while the host runs calibration step 3 (draw gameplay, judge
-    /// shots with the current offsets, no menu panel).
-    pub fn verifying(&self) -> bool {
-        self.screen == Screen::Calibrate && matches!(self.cal.as_ref().map(|c| &c.step), Some(Step::Verifying))
-    }
-
-    /// Host: step 3 ended (every target judged). Stops the stream.
-    pub fn verify_finished(&mut self, result: VerifyResult, cmds: &mut Vec<Command>) {
-        if !self.verifying() {
-            return;
-        }
-        if let Some(c) = &mut self.cal {
-            c.step = Step::VerifyReview { result, shifted: false };
-        }
-        cmds.push(Command::Calibration(CalCommand::Stop));
-        self.dirty = true;
-    }
-
-    /// True while trigger edges should go to `calibration_tap`.
-    pub fn calibration_running(&self) -> bool {
-        self.screen == Screen::Calibrate && matches!(self.cal.as_ref().map(|c| &c.step), Some(Step::Running(_)))
-    }
-
-    /// Song frames of the clicks or flashes of the running step (tools).
-    pub fn calibration_stimuli(&self) -> Vec<i64> {
-        match self.cal.as_ref().map(|c| &c.step) {
-            Some(Step::Running(s)) if self.screen == Screen::Calibrate => s.stimuli().collect(),
-            _ => Vec::new(),
-        }
-    }
-
-    /// Host, every frame on the calibration screen: song frame at the audio
-    /// clock and at the predicted display time (None without a clock).
-    pub fn calibration_frame(&mut self, now: Option<i64>, display: Option<i64>, cmds: &mut Vec<Command>) {
-        if self.screen != Screen::Calibrate {
-            return;
-        }
-        if let Some(c) = &mut self.cal {
-            if c.frame(now, display) {
-                cmds.push(Command::Calibration(CalCommand::Stop));
-                self.dirty = true;
-            }
-        }
-    }
-
-    /// Host: a trigger edge at song frame `frame` during a running step.
-    /// Returns true if it counted as a tap.
-    pub fn calibration_tap(&mut self, frame: i64) -> bool {
-        let t = self.t;
-        self.calibration_running() && self.cal.as_mut().is_some_and(|c| c.tap(frame, t))
     }
 
     /// The last song start was RESTART (pause) or RETRY (results) rather
@@ -787,21 +728,6 @@ impl FrontEnd {
     pub fn cancel_holds(&mut self) {
         self.hold = None;
         self.repeat = [None; 2];
-    }
-
-    /// Discard an interrupted timing sample set. Returning to the title
-    /// also persists any offset already accepted in the previous step.
-    pub fn interrupt_calibration(&mut self, cmds: &mut Vec<Command>) {
-        if self.calibration_running() {
-            self.activate_quiet(Act::Back, cmds);
-        } else if self.verifying() {
-            // Offsets from steps 1-2 are already live; offer step 3 again.
-            if let Some(c) = &mut self.cal {
-                c.step = Step::VerifyIntro;
-            }
-            cmds.push(Command::Calibration(CalCommand::Stop));
-            self.dirty = true;
-        }
     }
 
     /// Section chosen on song select for the selected song (None = whole song).
@@ -2347,7 +2273,9 @@ impl FrontEnd {
 mod tests {
     use super::*;
     use crate::aim;
+    use crate::calib::VerifyResult;
 
+    mod calibration;
     mod calm;
     mod difficulty;
     mod grade;
@@ -2581,94 +2509,6 @@ mod tests {
         d.frame(MenuInput::default());
         assert!(!d.fe.calibration_running());
         assert_eq!(d.cmds.last(), Some(&Command::Calibration(CalCommand::Stop)));
-    }
-
-    #[test]
-    fn calibration_flow_sets_input_then_visual_offset() {
-        let mut d = Driver::new();
-        let l = d.fe.layout();
-        assert!(l.find(Act::Calibrate).is_none(), "hidden until the host enables it");
-        d.fe.set_calibration_enabled(true, 48_000);
-        d.click(Act::Calibrate);
-        assert_eq!(d.fe.screen(), Screen::Calibrate);
-        d.click(Act::CalStart);
-        run_step(&mut d, 30, 4);
-        d.click(Act::CalAccept);
-        assert_eq!(d.fe.profile.settings.get(Key::InputOffset), 30);
-        // Visual: taps 42 ms after the flash -> visual offset 42 - 30 = 12.
-        d.click(Act::CalStart);
-        run_step(&mut d, 42, 2);
-        let mut out = Vec::new();
-        d.fe.build(&mut out);
-        d.click(Act::CalAccept);
-        assert_eq!(d.fe.profile.settings.get(Key::VisualOffset), 12);
-        assert!(d.fe.profile.calibrated);
-        // Step 3: the host runs eight targets with the new offsets.
-        d.cmds.clear();
-        d.click(Act::CalStart);
-        assert!(d.take().contains(&Command::Calibration(CalCommand::Verify { period: 28_800, count: 16 })));
-        assert!(d.fe.verifying() && !d.fe.calibration_running());
-        let mut out = Vec::new();
-        d.fe.build(&mut out);
-        assert!(out.is_empty(), "no panel in front of the targets");
-        // Triggers during the check do not press anything.
-        d.frame(MenuInput { trigger_down: [true, true], ..Default::default() });
-        assert!(d.fe.pointers().iter().all(Option::is_none));
-        d.fe.verify_finished(VerifyResult { errors_ms: vec![4.0, 7.0, 6.0, 5.0, 8.0, 6.0, 6.0], misses: 1 }, &mut d.cmds);
-        assert_eq!(d.cmds.last(), Some(&Command::Calibration(CalCommand::Stop)));
-        assert!(!d.fe.verifying());
-        d.click(Act::CalShift);
-        assert_eq!(d.fe.profile.settings.get(Key::InputOffset), 36);
-        // Applied once only.
-        d.frame(MenuInput::default());
-        assert!(!d.fe.layout().buttons[d.fe.layout().find(Act::CalShift).unwrap()].enabled);
-        d.click(Act::CalNudge(-1));
-        assert_eq!(d.fe.profile.settings.get(Key::InputOffset), 34);
-        assert!(d.take().contains(&Command::SettingChanged(Key::InputOffset)));
-        d.click(Act::CalAccept);
-        d.cmds.clear();
-        d.click(Act::CalDone);
-        assert_eq!(d.fe.screen(), Screen::Title);
-        assert!(d.take().contains(&Command::SaveProfile));
-    }
-
-    #[test]
-    fn verify_can_be_cancelled_interrupted_and_skipped() {
-        let mut d = Driver::new();
-        d.fe.set_calibration_enabled(true, 48_000);
-        d.click(Act::Calibrate);
-        d.click(Act::CalStart);
-        run_step(&mut d, 10, 2);
-        d.click(Act::CalAccept);
-        // Skipping the visual step still offers the check.
-        d.click(Act::CalSkip);
-        d.click(Act::CalStart);
-        assert!(d.fe.verifying());
-        // Focus loss: back to the step 3 intro with the stream stopped.
-        d.cmds.clear();
-        d.fe.interrupt_calibration(&mut d.cmds);
-        assert!(!d.fe.verifying());
-        assert!(d.cmds.contains(&Command::Calibration(CalCommand::Stop)));
-        d.click(Act::CalStart);
-        assert!(d.fe.verifying());
-        // B/Y cancels to the title, stops the stream and keeps step 1.
-        d.cmds.clear();
-        d.frame(MenuInput { back: true, ..Default::default() });
-        assert_eq!(d.fe.screen(), Screen::Title);
-        assert!(d.cmds.contains(&Command::Calibration(CalCommand::Stop)));
-        assert!(d.cmds.contains(&Command::SaveProfile));
-        assert_eq!(d.fe.profile.settings.get(Key::InputOffset), 10);
-        // A stale report after cancelling is ignored.
-        d.fe.verify_finished(VerifyResult::default(), &mut d.cmds);
-        assert_eq!(d.fe.screen(), Screen::Title);
-        // Skip at step 3 finishes.
-        d.click(Act::Calibrate);
-        d.click(Act::CalStart);
-        run_step(&mut d, 10, 2);
-        d.click(Act::CalAccept);
-        d.click(Act::CalSkip);
-        d.click(Act::CalSkip);
-        assert!(d.fe.layout().find(Act::CalDone).is_some());
     }
 
     #[test]
