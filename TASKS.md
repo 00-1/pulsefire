@@ -46,6 +46,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Calibration on Bluetooth (S, after the owner's pass B3): past 250 ms the step refuses the result. Widen `MAX_OFFSET_MS` and `Key::range` together if real headphones need it (the aim queue in `quest/src/game.rs` then has to grow).
 
 ## In progress
+- [ ] Astra 2026-12-19 04:00 — Review indexed rendering, timing, verses and CI.
 
 ## Done
 - [x] Claude worker 1 (lw1) 2026-12-19 — Songs: a verse tune, verse bass and break figure for each, and holds shared between verses and drops. Headset or WAV check: pass F1.
