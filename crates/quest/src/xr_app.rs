@@ -135,9 +135,6 @@ impl Drop for DrainQueue<'_> {
     }
 }
 
-/// Stall reopens (no anchor in between) before giving up on audio.
-const MAX_STALL_REOPENS: u32 = 2;
-
 /// The audio stream across a stopped session.
 #[derive(Clone, Copy, PartialEq)]
 enum Rest {
@@ -641,13 +638,13 @@ unsafe fn run_vulkan(
     let mut head_rot = [0.0, 0.0, 0.0, 1.0];
 
     // Audio drives the clock; without it the game runs on a display-clock stand-in.
-    let mut audio = AudioOut::open().map_err(|e| log::error!("audio disabled: {e}")).ok();
+    let mut audio = AudioOut::open().map_err(|e| log::error!("initial audio open failed: {e}")).ok();
     // A stream reopen in flight on a worker (close + open block for tens of ms).
     let mut reopening = ReopenWorker::default();
-    // Reopens because a run never anchored, since the last anchor. After
-    // `MAX_STALL_REOPENS` the game falls back to the silent display clock
-    // rather than pausing on every resume.
-    let mut stall_reopens = 0u32;
+    let mut recovery = crate::audio_recovery::Recovery::default();
+    if audio.is_none() {
+        recovery.failed(Instant::now());
+    }
     // While the session is stopped (Home, headset asleep) the stream is
     // closed: it would hold the exclusive output and wake the CPU for silence.
     let mut rest = Rest::Awake;
@@ -782,32 +779,31 @@ unsafe fn run_vulkan(
                 _ => {}
             }
         }
-        // RETRY with audio off: open a fresh stream (a new stall budget).
+        // RETRY with audio off: open a fresh stream (a new recovery budget).
         let retry = lc.running() && reopening.0.is_none() && audio.is_none() && RETRY_AUDIO.swap(false, std::sync::atomic::Ordering::Relaxed);
-        if retry {
-            stall_reopens = 0;
-        }
         if lc.running() && rest == Rest::Due {
             rest = Rest::Awake; // Back before the stream was closed: it plays on.
         }
         let back = rest == Rest::Asleep;
-        if lc.running() && reopening.0.is_none() && (retry || back || audio.as_ref().is_some_and(|a| a.disconnected())) {
+        let due = recovery.waiting() && recovery.due(Instant::now());
+        if lc.running() && reopening.0.is_none() && (retry || back || due || audio.as_ref().is_some_and(|a| a.disconnected())) {
             let stalled = audio.as_ref().is_some_and(|a| a.stalled());
-            stall_reopens += u32::from(stalled);
-            let give_up = stall_reopens > MAX_STALL_REOPENS;
+            let give_up = !recovery.begin(retry || back);
             if back {
                 rest = Rest::Awake;
                 log::info!("audio back with the session: reopening on a worker");
             } else if retry {
                 log::info!("audio retry: reopening on a worker");
             } else if give_up {
-                log::error!("audio never anchors after {MAX_STALL_REOPENS} reopens: continuing on the display clock, silent");
+                log::error!("audio recovery exhausted; continuing silent");
+            } else if audio.is_none() {
+                log::info!("retrying failed audio open");
             } else if stalled {
                 log::warn!("audio stream stalled (no anchor); reopening on a worker");
             } else {
                 log::warn!("audio stream disconnected; reopening on a worker");
             }
-            lc.audio_lost();
+            lc.audio_pending(true);
             let old = audio.take();
             let closing = closing.take();
             let spawned = std::thread::Builder::new().name("audio-reopen".into()).spawn(move || {
@@ -831,6 +827,7 @@ unsafe fn run_vulkan(
         }
         if reopening.0.as_ref().is_some_and(|worker| worker.is_finished()) {
             match reopening.0.take().unwrap().join() {
+                Ok(None) if recovery.failed(Instant::now()) => {}
                 Ok(fresh) => {
                     audio = fresh;
                     let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, pcm: &mut pcm, early: &mut early, slots: &slots, refresh_ext: avail.fb_display_refresh_rate };
@@ -846,7 +843,7 @@ unsafe fn run_vulkan(
                 }
             }
         }
-        lc.audio_pending(reopening.0.is_some());
+        lc.audio_pending(reopening.0.is_some() || recovery.waiting());
         if lc.take_pause() {
             if let Some(p) = &poller {
                 lock(&p.state.shared).suspend();
@@ -944,8 +941,8 @@ unsafe fn run_vulkan(
             Some(a) => a.anchor(now_ns),
             None => fake.anchor(now_ns),
         };
-        if clock.is_some() && audio.is_some() {
-            stall_reopens = 0;
+        if audio.is_some() {
+            recovery.observe(cpu_t0, clock.is_some());
         }
 
         // Resolve head tracking before either input path can deliver a shot

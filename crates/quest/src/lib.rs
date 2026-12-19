@@ -6,6 +6,8 @@
 
 pub mod anchor_source;
 pub mod app;
+#[cfg(any(test, target_os = "android", feature = "xr-desktop"))]
+mod audio_recovery;
 pub mod audio_route;
 pub mod beat;
 pub mod boss;
