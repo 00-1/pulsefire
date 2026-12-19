@@ -1332,7 +1332,8 @@ impl App {
                 }
             }
             if let (Some(anc), None, true) = (clock, r.paused_frame, self.fe.screen() == screen) {
-                let now = anc.song_frame(input.now_ns) - input_off;
+                let presented = anc.song_frame(input.now_ns);
+                let now = presented - input_off;
                 let polls = pass::Polls { input, head, armed, input_off, visual_off };
                 if let Some(l) = &mut r.section {
                     // The deck wrapped back to the count-in: a fresh pass starts.
@@ -1376,14 +1377,16 @@ impl App {
                     r.gap.polls.clear();
                     r.gap.shots.clear();
                 }
-                let beat = r.prep.beat_index(now, self.rate);
+                // Trigger calibration moves judgement only. The drop cursor already
+                // suppresses beats heard before a pause, even inside the count-in.
+                let beat = r.prep.beat_index(presented, self.rate);
                 if let Some(hz) = r.danger.update(&r.play.score, beat, input.t, r.play.milestone_key, &mut self.cues) {
                     host.lowpass(hz, danger::SWEEP_MS);
                 }
                 if r.tutorial.is_none() && r.section.is_none() && r.endless.is_none() && r.watch.is_none()
-                    && !r.play.score.failed && !r.play.finished() && now >= r.resume_from
+                    && !r.play.score.failed && !r.play.finished()
                 {
-                    r.danger.drop_pulse(&r.prep, now, self.rate, input.t, &mut self.cues);
+                    r.danger.drop_pulse(&r.prep, presented, self.rate, input.t, &mut self.cues);
                 }
                 for o in r.play.outcomes().iter().filter(|_| r.watch.is_none()) {
                     let hit = matches!(o.judgement, Judgement::Perfect | Judgement::Great | Judgement::Good);

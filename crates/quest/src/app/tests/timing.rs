@@ -71,3 +71,88 @@ fn estimated_song_allows_instant_replay_but_never_supplies_best_pace() {
     rig.press(Act::WatchReplay);
     assert_eq!(rig.app.screen(), Screen::Replay);
 }
+
+#[test]
+fn drop_and_heartbeat_follow_presented_music_across_calibration() {
+    for offset in [0, 250, -150] {
+        let mut rig = Rig::new();
+        rig.app.fe.profile.settings.set(Key::InputOffset, offset);
+        rig.press(Act::Play);
+        rig.press(Act::Start);
+        let r = rig.app.run.as_mut().unwrap();
+        // Leave the transport and show intact but keep scoring quiet through the drop.
+        let mut chart = moving_hold_chart();
+        chart.notes[0].tick = 480 * 400;
+        r.play = Play::new(&chart, RATE, [0.0, 1.6, 0.0]);
+        r.play.set_no_fail(false);
+        let drop = r.prep.beat_index(r.prep.preview_frame, RATE);
+        let [first, second, third, land, warning, end] =
+            [-4, -3, -2, 0, 1, 2].map(|i| r.prep.beat_frame(drop + i, RATE));
+        r.gen = rig.host.post(Request {
+            events: Some(r.prep.events.clone()),
+            start: first - 4800,
+            playing: true,
+            loop_end: None,
+            loop_fade: 0,
+            delay_secs: None,
+            music_trim: None,
+        });
+        let mut paused = false;
+        let mut felt = Vec::new();
+        for _ in 0..1200 {
+            let gen = rig.app.run.as_ref().unwrap().gen;
+            let Some(f) = rig.song_now(gen) else {
+                rig.step(&[], None, false);
+                continue;
+            };
+            if f >= end {
+                break;
+            }
+            if !paused && f >= land - 2400 {
+                rig.app.pause(&mut rig.host);
+                rig.press(Act::Resume);
+                paused = true;
+                continue;
+            }
+            // Lose one anchor, then a longer gap beyond the 25 ms grace.
+            rig.no_clock = (first..first + 533).contains(&f) || (third..third + 1300).contains(&f);
+            let shot = (second..second + 533)
+                .contains(&f)
+                .then(|| rig.shot_at(f, f, [0.0, 0.0, -1.0]));
+            if f >= warning - 3000 {
+                rig.app.run.as_mut().unwrap().play.score.health = 15.0;
+            }
+            rig.host.cues.clear();
+            rig.step(shot.as_slice(), None, false);
+            for cue in &rig.host.cues {
+                if let Cue::Haptic {
+                    hand,
+                    ms: ms @ (12 | 42 | 30),
+                    ..
+                } = *cue
+                {
+                    felt.push((f, hand, ms));
+                }
+            }
+        }
+        assert!(paused);
+        let expected = [
+            (first, 0, 12),
+            (first, 1, 12),
+            (second, 0, 12),
+            (land, 0, 42),
+            (land, 1, 42),
+            (warning, 0, 30),
+            (warning, 1, 30),
+        ];
+        assert_eq!(felt.len(), expected.len(), "INPUT {offset}: {felt:?}");
+        for ((f, h, ms), (beat, hand, duration)) in felt.into_iter().zip(expected) {
+            let delay = if beat == first { 533 } else { 0 };
+            assert_eq!((h, ms), (hand, duration));
+            assert!(
+                (delay..delay + 533).contains(&(f - beat)),
+                "INPUT {offset}: {f} vs {beat}"
+            );
+        }
+    }
+}
