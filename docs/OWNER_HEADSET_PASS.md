@@ -15,15 +15,16 @@ adb logcat -T 1 -s pulsefire > pf-session.log
 
 Clear space. Launch facing sideways. Panel facing you? Both eyes and sound OK?
 
-- Title? Choose an unused PLAYER.
-- One controller? SKIP → A2.
-- STAND or SIT → tap clicks → ACCEPT. No clicks? Note it.
-- DODGE → follow the white arrow. First confusing lesson?
-- PLAY → Glasswork Easy. Too easy or hard? SONGS → B/Y.
+Title? Pick an unused PLAYER. NO AUDIO? Press it before choosing posture.
+
+1. One controller? Change **2 HANDS → 1 HAND** and pick **LEFT** or **RIGHT**.
+2. STAND or SIT → START → tap clicks → ACCEPT. Straight to lessons? Note it.
+3. DODGE → follow the white arrow. First confusing lesson?
+4. PLAY → Glasswork Easy. Too easy or hard? SONGS → B/Y.
 
 ## A2 · CALIBRATE (PULL on AUTO)
 
-NO AUDIO? Press it on the title, or RETRY in calibration or SETTINGS → AUDIO. If still silent, send the log.
+Silent? Press NO AUDIO on the title or RETRY in SETTINGS → AUDIO. Still silent? Send the log.
 
 1. AUDIO → START → tap clicks → ACCEPT.
 2. VISUAL → START → tap flashes → ACCEPT. No ACCEPT on either test? RETRY once, then note the error.
@@ -32,12 +33,12 @@ NO AUDIO? Press it on the title, or RETRY in calibration or SETTINGS → AUDIO. 
 
 ## A3 · One controller only
 
-SETTINGS → INPUT → DOMINANT HAND. Title → **1 HAND L/R** for lessons. Songs → **MOD → 1 HAND**.
+SETTINGS → INPUT. Check DOMINANT HAND and turn on 1 HAND if needed.
 
 ## A4 · Compare rates
 
 1. SETTINGS → COMFORT → PERFORMANCE HUD on, REFRESH 90.
-2. PLAY → Ember Relay → NORMAL. Play through. Low targets clear? Flash, sound and vibration together?
+2. PLAY → Ember Relay → NORMAL. Solo? Check for 1 HAND. Play through. Low targets clear? Flash, sound and vibration together?
 3. REFRESH 120. Replay. Stutters? Restore 90.
 
 LEFT LOST / RIGHT LOST? Wake it → warning clears → release trigger → RESUME.
