@@ -817,16 +817,17 @@ fn enemy_gallery(cam: &mut Camera, out: &Path) {
     use pulsefire::enemies::{self, Stance};
     let hands = [pulsefire::game::LEFT_COLOUR, pulsefire::game::RIGHT_COLOUR];
     let mut scene = Scene::default();
+    let rows = enemies::ALL.len().div_ceil(5);
     for (k, s) in enemies::ALL.into_iter().enumerate() {
         let (col, row) = ((k % 5) as f32 - 2.0, (k / 5) as f32);
         let body = [[0.85, 0.75, 1.00], hands[0], hands[1]][k % 3];
         enemies::draw(&mut scene, s, &Stance {
-            pos: [0.62 * col, HEAD[1] + 0.62 * (1.0 - row), -2.4],
+            pos: [0.76 * col, HEAD[1] + 0.65 * ((rows - 1) as f32 * 0.5 - row), -2.4],
             face: math::quat_axis_angle([0.0, 1.0, 0.0], -0.2 * col),
             size: 0.28,
             body,
             trim: enemies::trim(k as u8, s, body, &hands),
-            glow: [0.3, 0.6, 1.0][k / 5],
+            glow: [0.3, 0.6, 1.0][(k / 5).min(2)],
             beat: Some(4.25),
             id: k as u32,
         });
@@ -840,9 +841,13 @@ fn enemy_gallery(cam: &mut Camera, out: &Path) {
         armour 960 4 R b2 n=1 step=480\nburst 960 5 any d2 n=3 step=120 dir=+0.5,+0\nguard 960 6 R f2 shield=R\n\
         mine 1200 8 - a3\ntwin 1440 7 - c4,e4\nhold 1440 9 any c1 dur=960 path=c1>e1\n";
     let chart = pulsefire_core::Chart::parse(text).expect("gallery chart");
-    for (name, secs, hits) in [("before", 0.85, 0), ("broken", 1.13, 6)] {
+    let standard = pulsefire::app::view_of(&Profile::default(), "moth-parade");
+    let mut mono = Profile::default();
+    mono.settings.set(Key::HandColours, 3);
+    let rays = pulsefire::app::view_of(&mono, "glasswork");
+    for (name, secs, hits, view) in [("before", 0.85, 0, standard), ("broken", 1.13, 6, standard), ("glasswork-mono", 0.85, 0, rays)] {
         let mut play = Play::new(&chart, RATE, HEAD);
-        play.view = pulsefire::app::view_of(&Profile::default(), "moth-parade");
+        play.view = view;
         let frame = (secs * f64::from(RATE)) as i64;
         let targets = play.judge.targets().to_vec();
         for (i, t) in targets.iter().enumerate().filter(|(_, t)| t.sub == 0 && t.frame < frame).take(hits) {
@@ -858,7 +863,7 @@ fn enemy_gallery(cam: &mut Camera, out: &Path) {
     }
 
     // The boss in the middle of its fight and just after its end.
-    for (id, name, ms) in [("moth-parade", "fight", -4000), ("night-courier", "fight", -4000), ("ember-relay", "fight", -6000), ("ember-relay", "dead", 180), ("moth-parade", "dead", 400)] {
+    for (id, name, ms) in [("moth-parade", "fight", -4000), ("night-courier", "fight", -4000), ("ember-relay", "fight", -6000), ("ember-relay", "dead", 180), ("moth-parade", "dead", 400), ("glasswork", "fight", -4000)] {
         let spec = find(id).expect("song");
         let song = Song::generate(spec);
         let chart = song.chart(Difficulty::Hard);
