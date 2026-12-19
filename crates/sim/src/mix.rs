@@ -214,7 +214,7 @@ impl Meter {
 
 /// Feedback sounds at the gains the game uses (quest game.rs / app.rs; HIT
 /// VOLUME at its 100% default). Keep in step with those call sites.
-const FEEDBACK: [(&str, Sfx, f32); 7] = [
+const FEEDBACK: [(&str, Sfx, f32); 8] = [
     ("perfect", Sfx::HitPerfect, 0.7),
     ("perfect pip", Sfx::HitPerfect, 0.5),
     ("great", Sfx::HitGreat, 0.7),
@@ -222,6 +222,7 @@ const FEEDBACK: [(&str, Sfx, f32); 7] = [
     ("shot", Sfx::Shot, 0.55),
     ("miss", Sfx::Miss, 0.35),
     ("hold tick", Sfx::HoldTick, 0.5),
+    ("whoosh", Sfx::Whoosh, 0.6),
 ];
 
 /// Band levels of the loudest 20 ms and the sample peak (dBFS) of one sound.
