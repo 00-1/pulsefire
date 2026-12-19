@@ -1361,6 +1361,9 @@ fn local_day() -> u32 {
 }
 
 impl Host for XrHost<'_> {
+    fn next_entrance(&self) -> Option<pulsefire_audio::mixer::BossEntrance> {
+        self.audio.map(|a| a.controls().next_entrance())
+    }
     fn day(&self) -> u32 {
         local_day()
     }

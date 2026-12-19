@@ -15,6 +15,7 @@ pub struct MixerControls {
     music_gain: AtomicU32,
     sfx_gain: AtomicU32,
     warnings_muted: AtomicBool,
+    entrances: Arc<AtomicU32>,
     sweep: AtomicU64,
     speaker: AtomicBool,
     /// Soundscape: bed in the top byte, level (of 2^24 - 1) below it.
@@ -36,6 +37,7 @@ impl Default for MixerControls {
             music_gain: AtomicU32::new(1.0f32.to_bits()),
             sfx_gain: AtomicU32::new(1.0f32.to_bits()),
             warnings_muted: AtomicBool::new(false),
+            entrances: Arc::new(AtomicU32::new(0)),
             sweep: AtomicU64::new(u64::from(20_000.0f32.to_bits())),
             speaker: AtomicBool::new(false),
             ambience: AtomicU32::new(0),
@@ -49,7 +51,26 @@ fn unit(v: f32) -> f32 {
     if v.is_nan() { 0.0 } else { v.clamp(0.0, 1.0) }
 }
 
+/// The game may pause during a timestamp gap, or resume on a new audio
+/// device. Keep just the old stream's entrance count alive across either.
+pub struct BossEntrance {
+    count: Arc<AtomicU32>,
+    before: u32,
+}
+
+impl BossEntrance {
+    /// The mixer crossed the cue, even if a higher priority sound won.
+    pub fn reached(&self) -> bool {
+        self.count.load(Ordering::Relaxed) != self.before
+    }
+}
+
 impl MixerControls {
+    /// Take before posting a fight. Only the callback advances the count.
+    pub fn next_entrance(&self) -> BossEntrance {
+        BossEntrance { count: self.entrances.clone(), before: self.entrances.load(Ordering::Relaxed) }
+    }
+
     /// Settings volume for music, 0..=1 (smoothed by the mixer).
     pub fn set_music_volume(&self, v: f32) {
         self.music_gain.store(unit(v).to_bits(), Ordering::Relaxed);
@@ -1015,6 +1036,9 @@ impl Mixer {
                 }
                 let at = 2 * (e.frame - first_frame).max(0) as usize;
                 finish_to(self, at);
+                if sfx == Sfx::BossRise {
+                    self.controls.entrances.fetch_add(1, Ordering::Relaxed);
+                }
                 if let Some(slot) = self.sfx_slot(sfx) {
                     // These deterministic cues need no random seed. Leave
                     // the serial used for instrument timbres unchanged.

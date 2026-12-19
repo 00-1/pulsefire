@@ -22,7 +22,7 @@ use pulsefire_core::pace::{Pace, PaceLine};
 use pulsefire_core::replay::Replay;
 use std::sync::Arc;
 
-use pulsefire_audio::mixer::FrameEvent;
+use pulsefire_audio::mixer::{BossEntrance, FrameEvent};
 use pulsefire_audio::synth::Sfx;
 use pulsefire_audio::SfxCmd;
 use pulsefire_core::chart::{Difficulty, Hand};
@@ -209,6 +209,8 @@ pub fn arena_of(p: &Profile, head: [f32; 3]) -> Arena {
 pub trait Host {
     /// Post a transport request; returns its generation.
     fn post(&mut self, req: Request) -> u32;
+    /// Track the next scheduled entrance across pauses. None on a silent host.
+    fn next_entrance(&self) -> Option<BossEntrance>;
     /// Update a lesson on the running practice track without a seek.
     fn revise_warnings(&mut self, gen: u32, events: Arc<[FrameEvent]>);
     /// Cues are already scaled. Hosts mixing several pulses must also
@@ -370,6 +372,8 @@ struct Running {
     gen: u32,
     last_frame: i64,
     paused_frame: Option<i64>,
+    /// The music may rewind across an entrance already rendered by the deck.
+    entrance: Option<BossEntrance>,
     /// The furthest pause point resumed from: a pause inside the resume
     /// count-in rewinds from here again, not a further 4 beats back.
     resume_from: i64,
@@ -2098,7 +2102,9 @@ impl App {
                 let start = count_in.start();
                 let loop_fade = section.as_ref().map_or(0, |l| l.fade);
                 let endless = endless.map(|e| e.0);
-                let warnings = obstacle_audio::warnings(&prep, &play);
+                let rise = play.boss_entrance();
+                let entrance = rise.filter(|_| section.is_none()).and_then(|_| host.next_entrance());
+                let warnings = obstacle_audio::warnings(&prep, &play).chain(rise);
                 let gen = host.post(match &endless {
                     Some(e) => e.request(&prep, &count_in, self.rate, warnings),
                     None => Request { events: Some(count_in.schedule_with(&prep.events, warnings)), start, playing: true, loop_end, loop_fade, delay_secs: Some(prep.delay_secs), music_trim: Some(prep.music_trim) },
@@ -2125,6 +2131,7 @@ impl App {
                     gen,
                     last_frame: start,
                     paused_frame: None,
+                    entrance,
                     resume_from: i64::MIN,
                     end_t: None,
                     last_note,
@@ -2145,7 +2152,7 @@ impl App {
                         if let Some(l) = &r.section {
                             // Section practice: the pass starts over from its count-in.
                             r.play = l.fresh_pass(&r.play, &r.prep, self.rate);
-                            let warnings = obstacle_audio::warnings(&r.prep, &r.play);
+                            let warnings = obstacle_audio::warnings(&r.prep, &r.play).chain(r.play.boss_entrance());
                             r.gen = host.post(Request { events: Some(r.count_in.schedule_with(&r.prep.events, warnings)), start: l.loop_start, playing: true, loop_end: Some(l.loop_end), loop_fade: l.fade, delay_secs: Some(r.prep.delay_secs), music_trim: Some(r.prep.music_trim) });
                             r.last_frame = l.loop_start;
                         } else {
@@ -2161,7 +2168,13 @@ impl App {
                             let first = r.prep.beat_index(from, self.rate) - COUNT_IN_BEATS;
                             r.count_in = CountIn::new(&r.prep, first, COUNT_IN_BEATS as usize, self.rate);
                             let start = r.count_in.start();
-                            let warnings = obstacle_audio::warnings(&r.prep, &r.play);
+                            // The mixer can be ahead of the last poll or on
+                            // another stream by now. Re-arm only a future cue.
+                            let rise = r.play.boss_entrance().filter(|_| !r.entrance.as_ref().is_some_and(BossEntrance::reached));
+                            if rise.is_some() {
+                                r.entrance = host.next_entrance();
+                            }
+                            let warnings = obstacle_audio::warnings(&r.prep, &r.play).chain(rise);
                             r.gen = host.post(match &r.endless {
                                 Some(e) => e.request(&r.prep, &r.count_in, self.rate, warnings),
                                 None => Request { events: Some(r.count_in.schedule_with(&r.prep.events, warnings)), start, playing: true, loop_end: None, loop_fade: 0, delay_secs: Some(r.prep.delay_secs), music_trim: Some(r.prep.music_trim) },
@@ -2269,6 +2282,7 @@ impl App {
                         gen,
                         last_frame: start,
                         paused_frame: None,
+                        entrance: None,
                         resume_from: i64::MIN,
                         end_t: None,
                         last_note,
@@ -2557,6 +2571,9 @@ mod tests {
     }
 
     impl Host for TestHost {
+        fn next_entrance(&self) -> Option<BossEntrance> {
+            Some(self.deck.mixer.controls().next_entrance())
+        }
         fn post(&mut self, req: Request) -> u32 {
             self.transport.post(req)
         }

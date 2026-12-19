@@ -732,6 +732,10 @@ impl Play {
         self.boss = Boss::new(from, to, n as u32);
     }
 
+    pub(crate) fn boss_entrance(&self) -> Option<pulsefire_audio::mixer::FrameEvent> {
+        self.boss.map(|b| b.entrance(self.rate))
+    }
+
     /// The boss takes a blow: voxels fly off it, and all of it at the end.
     fn boss_feels(&mut self, o: &Outcome, t: f64, cues: &mut Vec<Cue>) {
         if !matches!(o.part, Part::Note | Part::Pip(_)) || matches!(o.judgement, Judgement::Stray | Judgement::MineHit | Judgement::MinePassed) {
@@ -982,9 +986,6 @@ impl Play {
     pub fn continue_update(&mut self, now: i64, t: f64, cues: &mut Vec<Cue>) {
         if let Some(notes) = &self.hit_notes {
             self.milestone_key = notes.key_at(self.milestone_key_home, now);
-        }
-        if self.fail_t.is_none() && self.boss.as_mut().is_some_and(|b| b.announce(now, self.rate)) {
-            cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::BossRise, pan: 0.0, gain: boss::RISE_GAIN, variant: 0 }));
         }
         let start = self.outcomes.len();
         // Record each batch in the order the judge takes it, after a Sync
