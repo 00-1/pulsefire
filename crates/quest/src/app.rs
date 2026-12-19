@@ -371,7 +371,13 @@ struct Running {
     prep: Arc<Prepared>,
     play: Play,
     gen: u32,
+    /// Last judgement poll (INPUT subtracted). Replays and holds use it.
     last_frame: i64,
+    /// Last music frame at the poll, without either calibration offset.
+    presented: i64,
+    /// Last scene, including display lead, VISUAL and any brief coast.
+    drawn: i64,
+    /// Judgement position saved on pause. The picture freezes at `drawn`.
     paused_frame: Option<i64>,
     /// The music may rewind across an entrance already rendered by the deck.
     entrance: Option<BossEntrance>,
@@ -1107,7 +1113,7 @@ impl App {
             if r.paused_frame.is_none() {
                 r.paused_frame = Some(r.last_frame);
                 r.play.replay.record_pause(r.last_frame);
-                host.post(Request { events: None, start: r.last_frame, playing: false, loop_end: None, loop_fade: 0, delay_secs: None, music_trim: None });
+                host.post(Request { events: None, start: r.presented, playing: false, loop_end: None, loop_fade: 0, delay_secs: None, music_trim: None });
             }
         }
         self.run_commands(host, [0.0, 1.6, 0.0]);
@@ -1135,7 +1141,7 @@ impl App {
             _ if self.away => 0.0,
             (_, Screen::Calibrate) => 0.0,
             (Some(r), _) if r.paused_frame.is_none() && r.end_t.is_none() => {
-                let beat = r.prep.tempo.beat_at_seconds(r.last_frame as f64 / f64::from(self.rate));
+                let beat = r.prep.tempo.beat_at_seconds(r.presented as f64 / f64::from(self.rate));
                 ((0.9 - r.prep.pulses.show.at(beat).level) * 1.25).clamp(0.0, 0.5)
             }
             _ if self.title_music => 0.6,
@@ -1367,6 +1373,7 @@ impl App {
                         log::info!("section wrap {}: play rebuilt in {} us", l.passes, t0.elapsed().as_micros());
                     }
                 }
+                r.presented = presented;
                 r.last_frame = now;
                 if let Some(since) = r.gap.since.take() {
                     log::info!("audio anchor back after {:.0} ms, {} held edges", (input.t - since) * 1000.0, r.gap.shots.len());
@@ -1630,7 +1637,10 @@ impl App {
         scene.clear();
         match &mut self.run {
             Some(r) => {
-                let frame = r.paused_frame.or_else(|| r.gap.drawn(input.display_ns, self.rate)).unwrap_or(r.last_frame);
+                if r.paused_frame.is_none() {
+                    r.drawn = r.gap.drawn(input.display_ns, self.rate).unwrap_or(r.presented);
+                }
+                let frame = r.drawn;
                 let beat = r.prep.tempo.beat_at_seconds(frame as f64 / f64::from(self.rate));
                 // Watching: the recorded hands (ghost blasters) when the replay has them.
                 let ghost = r.watch.as_ref().and_then(|w| game::ghost_hands(&w.poses, frame, self.rate));
@@ -2191,6 +2201,8 @@ impl App {
                     play,
                     gen,
                     last_frame: start,
+                    presented: start,
+                    drawn: start,
                     paused_frame: None,
                     entrance,
                     resume_from: i64::MIN,
@@ -2217,17 +2229,17 @@ impl App {
                             r.gen = host.post(Request { events: Some(r.count_in.schedule_with(&r.prep.events, warnings)), start: l.loop_start, playing: true, loop_end: Some(l.loop_end), loop_fade: l.fade, delay_secs: Some(r.prep.delay_secs), music_trim: Some(r.prep.music_trim) });
                             r.last_frame = l.loop_start;
                         } else {
-                            // Rewind into a count-in so the player re-enters on the beat:
-                            // from the start of the beat paused in (GAME_DESIGN §10), and
-                            // never from inside an earlier resume's count-in.
-                            // A pause in the song-start count-in (negative frames)
-                            // replays that count-in into frame 0, not four
-                            // beats earlier followed by silent beats.
+                            // Regrip where the judge left off, even after a
+                            // different output restored its own INPUT offset.
                             let from = p.max(r.resume_from).max(0);
                             r.resume_from = from;
                             r.play.resume_holds(from);
-                            let first = r.prep.beat_index(from, self.rate) - COUNT_IN_BEATS;
-                            r.count_in = CountIn::new(&r.prep, first, COUNT_IN_BEATS as usize, self.rate);
+                            // Count back from the beat that was sounding.
+                            // Inside any count-in, repeat that same lead-in.
+                            if r.presented >= r.count_in.end() {
+                                let first = r.prep.beat_index(r.presented, self.rate) - COUNT_IN_BEATS;
+                                r.count_in = CountIn::new(&r.prep, first, COUNT_IN_BEATS as usize, self.rate);
+                            }
                             let start = r.count_in.start();
                             // The mixer can be ahead of the last poll or on
                             // another stream by now. Re-arm only a future cue.
@@ -2242,6 +2254,8 @@ impl App {
                             });
                             r.last_frame = start;
                         }
+                        r.presented = r.count_in.start();
+                        r.drawn = r.presented;
                         r.gap.reset();
                     }
                 }
@@ -2342,6 +2356,8 @@ impl App {
                         play,
                         gen,
                         last_frame: start,
+                        presented: start,
+                        drawn: start,
                         paused_frame: None,
                         entrance: None,
                         resume_from: i64::MIN,

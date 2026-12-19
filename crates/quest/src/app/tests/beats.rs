@@ -59,3 +59,67 @@ fn the_last_tap_counts_without_pressing_the_new_buttons() {
         }
     }
 }
+
+#[test]
+fn pause_keeps_music_picture_and_judgement_on_their_own_clocks() {
+    use crate::harness::STEP;
+    use pulsefire_core::judge::InputKind;
+
+    for (input, visual, delta_ms) in [(250, -190, 100), (-150, 80, -100), (0, 0, 100)] {
+        let mut rig = Rig::new();
+        rig.app.fe.profile.settings.set(Key::InputOffset, input);
+        rig.app.fe.profile.settings.set(Key::VisualOffset, visual);
+        rig.press(Act::Play);
+        rig.press(Act::NoFail);
+        rig.press(Act::Start);
+
+        // Land one poll 100 ms either side of the drop. INPUT crosses
+        // the downbeat in both directions. Use the real deck and tempo.
+        let r = rig.app.run.as_mut().unwrap();
+        let drop = r.prep.beat_index(r.prep.preview_frame, RATE);
+        let music = r.prep.beat_frame(drop, RATE) + delta_ms * 48;
+        let judged = music - i64::from(input) * 48;
+        let drawn = music + i64::from(visual) * 48;
+        let end = r.prep.beat_frame(if delta_ms < 0 { drop - 1 } else { drop }, RATE);
+        r.gen = rig.host.post(Request {
+            events: Some(r.prep.events.clone()),
+            start: music - STEP,
+            playing: true,
+            ..Default::default()
+        });
+        rig.step(&[], None, false);
+        assert_eq!(rig.host.ambience.1, if delta_ms < 0 { 0.5 } else { 0.0 });
+        let r = rig.app.run.as_ref().unwrap();
+        assert_eq!((r.presented, r.last_frame, r.drawn), (music, judged, drawn));
+
+        // The picture can coast while judgement and the musical cursor
+        // wait. Pausing in the gap must not snap the arena backwards.
+        rig.no_clock = true;
+        rig.step(&[], None, false);
+        let shown = rig.app.run.as_ref().unwrap().drawn;
+        assert!((shown - drawn - STEP).abs() <= 1);
+        rig.app.pause(&mut rig.host);
+        rig.no_clock = false;
+        for _ in 0..12 {
+            rig.step(&[], None, false);
+        }
+        assert_eq!(rig.host.deck.mixer.frame(), music, "parked after the fade");
+        let r = rig.app.run.as_ref().unwrap();
+        assert_eq!(r.drawn, shown);
+        let sync = r.play.replay.inputs.last().unwrap();
+        assert_eq!((sync.kind, sync.frame), (InputKind::Sync, judged));
+
+        // An output swap during pause must not reinterpret the old poll.
+        rig.app.fe.profile.settings.set(Key::InputOffset, 0);
+        rig.app.fe.profile.settings.set(Key::VisualOffset, 0);
+        for _ in 0..2 {
+            rig.press(Act::Resume);
+            rig.step(&[], None, false);
+            let r = rig.app.run.as_ref().unwrap();
+            assert_eq!(r.resume_from, judged, "hold re-entry");
+            assert_eq!(r.count_in.end(), end, "INPUT {input}");
+            assert_eq!(r.presented, r.count_in.start() + STEP);
+            rig.app.pause(&mut rig.host);
+        }
+    }
+}
