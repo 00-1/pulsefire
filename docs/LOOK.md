@@ -84,6 +84,10 @@ Compare the hand marks in `kinds-lantern-drift-mono.png` during approach and `ki
 
 ## Copper Circuit
 
+On the right mesa, [two coils](../crates/quest/src/terrain/structures/substation.rs) stand above slotted vents. Look for the gap between their flashing tips. Four bars later a pale lightning bolt marks the transformer hall on the left. Follow the line from its lower wing onto the suspension bridge. Four hangers tie the deck to the stepped cable between the pylons.
+
+Compare `copper-coils.png`, `copper-station.png` and `copper-span.png` at beats 32, 48 and 56 in the stereo gallery. Reduce Motion holds the view of the coils. The gate over the ride and the low bridge across the valley stay in place.
+
 Four [machines](../crates/quest/src/enemies/circuit.rs) work among the coil towers. A plunger slides into a striped winding. Two poles turn behind the dynamo’s single eye. The relay folds its arms onto a pair of terminals. The armoured breaker has broad blades above a grille that comes into view as the plates come off.
 
 The plunger, arms and blades [close with the ring](research/astra4-20261219-1117.md), even on offbeats. Every armour hit gives the breaker another swing. The giant in the last drop closes its blades every second beat. Reduce Motion holds the contacts open and stops the rotor.
