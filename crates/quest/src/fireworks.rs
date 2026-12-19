@@ -9,6 +9,7 @@ use pulsefire_game::ui::{PanelPose, GOLD};
 use crate::game::{self, Scene, View};
 use crate::math::QUAT_ID;
 use crate::mesh::MeshId;
+use crate::spark_tone;
 
 /// Seconds the rocket climbs before its star pops.
 const RISE_SECS: f32 = 0.6;
@@ -61,7 +62,7 @@ pub fn draw(scene: &mut Scene, panel: &PanelPose, ages: [Option<f64>; 3], view: 
                 let p = v3(x + reach * ring * co, top + reach * h - 1.1 * age * age, -DIST + reach * ring * s);
                 // Every fourth shard is white.
                 let c = if n % 4 == 0 { [1.0; 3] } else { c };
-                block(p, 0.42 * (1.0 - k * k), c, 1.0 - 0.6 * k);
+                block(p, 0.42 * (1.0 - k * k), c, spark_tone::shard(n, k));
             }
         }
     }
@@ -103,5 +104,32 @@ mod tests {
             let (x, y) = (i.pos[0] * k, (i.pos[1] - eye.y) * k + 0.1);
             assert!(x.abs() > 0.85 || y > 0.7, "{x} {y}");
         }
+    }
+
+    /// A burst goes out in the four flat lights of `spark_tone`, two of them
+    /// mixed in the ball at each step, while its shards shrink smoothly.
+    #[test]
+    fn shards_go_out_in_flat_dithered_steps() {
+        let mut used = [false; spark_tone::STEPS];
+        let mut mixed = 0;
+        let mut sizes = Vec::new();
+        for step in 0..170 {
+            let shards = drawn([Some(f64::from(step) * 0.01), None, None]);
+            let mut here = [false; spark_tone::STEPS];
+            for i in &shards {
+                let l = spark_tone::LEVELS.iter().position(|v| *v == i.color[3]);
+                let l = l.unwrap_or_else(|| panic!("light {} is not a flat level", i.color[3]));
+                (used[l], here[l]) = (true, true);
+            }
+            if here.iter().filter(|h| **h).count() > 1 {
+                mixed += 1;
+            }
+            if shards.len() == SHARDS as usize {
+                sizes.push(shards[0].scale[0]);
+            }
+        }
+        assert_eq!(used, [true; spark_tone::STEPS], "every level shows");
+        assert!(mixed > 40, "two levels side by side in {mixed} frames");
+        assert!(sizes.windows(2).all(|w| w[1] < w[0]), "the first shard shrinks every frame while all are out");
     }
 }
