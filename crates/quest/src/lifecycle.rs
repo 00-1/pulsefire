@@ -55,6 +55,18 @@ enum HeadTracking {
     Lost,
 }
 
+/// One hand's confirm, back and menu actions. Both confirm and back can
+/// resume a paused song. Like a trigger, each must be seen up after a
+/// break in input before a reported change to down counts as a press.
+#[derive(Default)]
+pub struct MenuGates([crate::trigger::Trigger; 3]);
+
+impl MenuGates {
+    pub fn sync(&mut self, samples: [Option<crate::trigger::Sample>; 3]) -> [bool; 3] {
+        std::array::from_fn(|i| self.0[i].sync(samples[i]).is_some())
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Lifecycle {
     /// The XR session is begun (between READY and STOPPING).
@@ -796,6 +808,34 @@ mod tests {
         s.frames(1);
         s.click(Act::Resume);
         assert_eq!(s.d.screen(), Screen::Playing);
+    }
+
+    #[test]
+    fn a_face_button_held_through_tracking_loss_cannot_resume_on_return() {
+        let mut s = Sim::new();
+        s.click(Act::Play);
+        s.click(Act::Start);
+        s.d.bot_until(90 * 3, |_| false);
+        s.frame_with_tracking(true, true, false);
+        s.frames(1);
+        assert_eq!(s.d.screen(), Screen::Paused);
+
+        let mut buttons = MenuGates::default();
+        let mut sync = |down: [bool; 3]| {
+            s.d.tick_audio();
+            let now = s.d.t_ns;
+            let [confirm, back, menu] = buttons.sync(down.map(|down| Some(Sample { down, changed: true, last_change_time: now })));
+            let input = crate::app::Input {
+                t: now as f64 / 1e9, now_ns: now, display_ns: now, head: crate::harness::HEAD,
+                confirm, back, menu, ..Default::default()
+            };
+            s.d.app.frame(&input, &mut s.d.host, &mut s.d.scene);
+            s.d.screen()
+        };
+        assert_eq!(sync([true; 3]), Screen::Paused);
+        assert_eq!(sync([false, true, false]), Screen::Paused);
+        assert_eq!(sync([false; 3]), Screen::Paused);
+        assert_eq!(sync([false, true, false]), Screen::Playing, "B/Y pressed after release");
     }
 
     #[test]

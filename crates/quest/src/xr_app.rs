@@ -33,7 +33,7 @@ use crate::foveation;
 use crate::haptics::PcmHaptics;
 use crate::input_poll;
 use crate::slots::Slots;
-use crate::lifecycle::{FrameCall, Lifecycle, RecentreGate, SessionAction, XrState};
+use crate::lifecycle::{FrameCall, Lifecycle, MenuGates, RecentreGate, SessionAction, XrState};
 use pulsefire_game::Key;
 
 const VIEW_TYPE: xr::ViewConfigurationType = xr::ViewConfigurationType::PRIMARY_STEREO;
@@ -173,6 +173,7 @@ struct Hands {
     paths: [xr::Path; 2],
     /// Require a release before a press counts after focus is regained.
     gates: [Trigger; 2],
+    menu_gates: [MenuGates; 2],
     readers: [FireReader; 2],
     /// Fire mode and point the gates were last fed with; a change resets them.
     fire: (FireMode, Option<f32>),
@@ -182,6 +183,7 @@ impl Hands {
     /// The next press needs a release first.
     fn reset_gates(&mut self) {
         self.gates = Default::default();
+        self.menu_gates = Default::default();
         self.readers = Default::default();
     }
 }
@@ -215,21 +217,21 @@ impl InputPoller {
             // SAFETY: plain syscall on this thread; a refusal only leaves the default priority.
             unsafe { libc::setpriority(libc::PRIO_PROCESS as _, 0, -10) };
             let mut readers: [FireReader; 2] = Default::default();
+            let mut menu_gates: [MenuGates; 2] = Default::default();
             let mut read_epoch = 0;
             let mut read = |raw: &mut [input_poll::Raw; 2], cfg: &input_poll::Config, epoch: u32| -> Res<i64> {
                 if epoch != read_epoch {
                     readers = Default::default();
+                    menu_gates = Default::default();
                     read_epoch = epoch;
                 }
                 session.sync_actions(&[(&set).into()]).map_err(xe("sync actions"))?;
                 let synced_ns = audio_out::mono_now_ns();
                 for (h, r) in raw.iter_mut().enumerate() {
-                    let pressed = |a: &xr::Action<bool>| {
-                        a.state(&session, paths[h]).map(|s| s.is_active && s.current_state && s.changed_since_last_sync).unwrap_or(false)
-                    };
                     let sync_xr = cfg.xr_to_mono.map(|o| synced_ns - o);
                     [r.trigger, r.grip] = fire_buttons(&mut readers[h], [&trigger, &squeeze], &pulls, &session, paths[h], (cfg.fire, cfg.point), sync_xr)?;
-                    (r.confirm, r.back, r.menu) = (pressed(&confirm), pressed(&back), pressed(&menu));
+                    let actions = [&confirm, &back, &menu];
+                    [r.confirm, r.back, r.menu] = menu_gates[h].sync(actions.map(|a| button_sample(a, &session, paths[h]).ok().flatten()));
                     r.stick = match stick.state(&session, paths[h]) {
                         Ok(v) if v.is_active => [v.current_state.x, v.current_state.y],
                         _ => [0.0; 2],
@@ -301,9 +303,9 @@ fn lock<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// One hand's fire button after the last sync (None: inactive).
-fn fire_sample(a: &xr::Action<bool>, session: &xr::Session<xr::Vulkan>, path: xr::Path) -> Res<Option<Sample>> {
-    let st = a.state(session, path).map_err(xe("fire state"))?;
+/// One hand's button after the last sync (None: inactive).
+fn button_sample(a: &xr::Action<bool>, session: &xr::Session<xr::Vulkan>, path: xr::Path) -> Result<Option<Sample>, xr::sys::Result> {
+    let st = a.state(session, path)?;
     Ok(st.is_active.then_some(Sample {
         down: st.current_state,
         changed: st.changed_since_last_sync,
@@ -325,7 +327,7 @@ fn fire_buttons(
     let (mut samples, mut analog) = ([None; 2], [None; 2]);
     // GRIP still reads the trigger: it fires when the profile has no squeeze.
     for i in 0..if fire == FireMode::Trigger { 1 } else { 2 } {
-        samples[i] = fire_sample(buttons[i], session, path)?;
+        samples[i] = button_sample(buttons[i], session, path).map_err(xe("fire state"))?;
         let v = pulls[i].state(session, path).map_err(xe("pull state"))?;
         analog[i] = v.is_active.then_some(Analog { value: v.current_state, last_change_time: v.last_change_time.as_nanos() });
     }
@@ -998,12 +1000,11 @@ unsafe fn run_vulkan(
                     { seen[h] = Some(synced_ns - o); }
                 }
                 releases[h] = e.release.map(|r| r + off);
-                let pressed = |a: &xr::Action<bool>| {
-                    a.state(&session, hands.paths[h]).map(|s| s.is_active && s.current_state && s.changed_since_last_sync).unwrap_or(false)
-                };
-                confirm |= pressed(&hands.confirm);
-                back |= pressed(&hands.back);
-                menu |= pressed(&hands.menu);
+                let actions = [&hands.confirm, &hands.back, &hands.menu];
+                let pressed = hands.menu_gates[h].sync(actions.map(|a| button_sample(a, &session, hands.paths[h]).ok().flatten()));
+                confirm |= pressed[0];
+                back |= pressed[1];
+                menu |= pressed[2];
                 if let Ok(v) = hands.stick.state(&session, hands.paths[h]) {
                     if v.is_active && v.current_state.x.hypot(v.current_state.y) > stick[0].hypot(stick[1]) {
                         stick = [v.current_state.x, v.current_state.y];
@@ -1517,7 +1518,7 @@ fn make_hands(instance: &xr::Instance, session: &xr::Session<xr::Vulkan>) -> Res
         .iter()
         .map(|&path| aim.create_space(session, path, xr::Posef::IDENTITY).map_err(xe("aim space")))
         .collect::<Res<Vec<_>>>()?;
-    Ok(Hands { set, trigger, squeeze, pulls, haptic, aim, aim_spaces, menu, confirm, back, stick, paths, gates: Default::default(), readers: Default::default(), fire: (FireMode::Trigger, None) })
+    Ok(Hands { set, trigger, squeeze, pulls, haptic, aim, aim_spaces, menu, confirm, back, stick, paths, gates: Default::default(), menu_gates: Default::default(), readers: Default::default(), fire: (FireMode::Trigger, None) })
 }
 
 /// Ask for sustained-high CPU and GPU clocks (XR_EXT_performance_settings):
