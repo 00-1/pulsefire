@@ -515,7 +515,7 @@ Choose **1 HAND** beside TUTORIAL or on the First Light card to practise with [o
 6. **TOUGH** — dashed ghost shots repeat on the first armoured enemy, follow the first splitter across both shards and point at the first shielded enemy’s diamond. Try the next of each alone.
 7. **MINE** — the first mine of each attempt takes a ghost shot and shows a red X. Avoid every mine.
 8. **DODGE** — a wall each way, then a beam (another wall seated). Skipped with OBSTACLES off.
-9. **MIX** — scored, always passes. After the second sweep, shoot twice in place on the armour, then cross between the shards one row higher.
+9. **MIX** — scored, always passes. After the second sweep, shoot twice in place on the armour, then cross between the shards one row higher. After three failed HOLD attempts, MIX builds back up from a stationary hold to a vertical move and then a diagonal. After three failed TWIN attempts, every pair uses the same two spots.
 
 Most lessons need 75% hits. MINE and DODGE also require avoiding every hazard. HOLD needs two of three heads and 60% of the ticks. After three failed attempts the next lesson starts anyway.
 

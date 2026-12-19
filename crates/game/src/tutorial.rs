@@ -535,6 +535,31 @@ impl Tutorial {
                 }
             }
         }
+        if self.stage() == Stage::Mix {
+            // Match by lesson: solo skips two stages and DODGE is optional.
+            let missed = |lesson| self.stages.iter().zip(&self.results)
+                .any(|(&stage, &passed)| stage == lesson && !passed);
+            let holds = missed(Stage::Holds);
+            let twins = missed(Stage::Twins);
+            for note in &mut chart.notes {
+                match &mut note.shape {
+                    // Rebuild tracking one axis at a time. Keep the final
+                    // left-hand diagonal and every release on the beat.
+                    Shape::Hold { path, len, .. } if holds => match note.kind {
+                        NoteKind::Any => *len = 1,
+                        NoteKind::Right => path[1].0 = path[0].0,
+                        _ => {}
+                    },
+                    // Repeat one pair above the preceding L/R shots so
+                    // players can line up early and focus on synchrony.
+                    Shape::Twin { col2, row2 } if twins => {
+                        (note.col, note.row) = (2, 3.0);
+                        (*col2, *row2) = (4, 3.0);
+                    }
+                    _ => {}
+                }
+            }
+        }
         match self.hand {
             Some(h) => chart.one_handed(h),
             None => chart,
@@ -1264,6 +1289,96 @@ mod tests {
                 let missed = play(seated, true);
                 assert_eq!(missed.miss, 11);
                 assert_eq!(tut.clone().finish(&missed, 0.0), Verdict::Done);
+            }
+        }
+    }
+
+    #[test]
+    fn mix_revisits_only_exhausted_lessons() {
+        use pulsefire_core::{geom::Ray, judge::{Input, InputKind, Role}};
+
+        for hand in [None, Some(Hand::Left), Some(Hand::Right)] {
+            for (holds, twins) in [(false, false), (true, false), (false, true), (true, true)] {
+                let mut tut = Tutorial::new(hand.is_some());
+                if let Some(h) = hand {
+                    tut = tut.one_handed(h);
+                }
+                let idle = ScoreState::new(Difficulty::Easy, true);
+                while tut.stage() != Stage::Mix {
+                    let fail = match tut.stage() {
+                        Stage::Holds => holds,
+                        Stage::Twins => twins,
+                        _ => false,
+                    };
+                    if fail {
+                        for v in [Verdict::Retry, Verdict::Retry, Verdict::MovedOn] {
+                            assert_eq!(tut.finish(&idle, 0.0), v);
+                        }
+                    } else {
+                        let mut score = perfect_score(&tut.chart(1));
+                        score.obstacles_passed = 3;
+                        assert_eq!(tut.finish(&score, 0.0), Verdict::Passed);
+                    }
+                }
+                let chart = tut.chart(57);
+                chart.validate().unwrap();
+                let mut clean = tut.clone();
+                clean.results.fill(true);
+                let original = clean.chart(57);
+                assert_eq!(chart.notes.len(), original.notes.len());
+                for (a, b) in chart.notes.iter().zip(&original.notes) {
+                    assert_eq!((a.id, a.tick, a.end_tick(), a.kind), (b.id, b.tick, b.end_tick(), b.kind));
+                    match a.shape {
+                        Shape::Twin { col2, row2 } if twins => {
+                            assert_eq!((a.col, a.row, col2, row2), (2, 3.0, 4, 3.0));
+                        }
+                        Shape::Hold { path, len, .. } if holds => match (a.tick - 57 * BAR) / BEAT {
+                            8 => assert_eq!(len, 1),
+                            24 => {
+                                assert_eq!(len, 2);
+                                assert_eq!(path[0].0, path[1].0);
+                                assert_ne!(path[0].1, path[1].1);
+                            }
+                            _ => assert_eq!(a, b),
+                        },
+                        _ => assert_eq!(a, b),
+                    }
+                }
+                if !holds || !twins {
+                    continue;
+                }
+                for seated in [false, true] {
+                    let arena = Arena { seated, ..Arena::default() };
+                    let mut j = Judge::new(&chart, 48_000, arena);
+                    let mut inputs = Vec::new();
+                    // Keep both guns on the first pair for every twin.
+                    // Sustain the opening hold without moving the ray.
+                    let mut pair = [None; 2];
+                    for t in j.targets() {
+                        let (gun, end) = match t.role {
+                            Role::TwinHalf { .. } => ([Hand::Left, Hand::Right][t.sub as usize], t.frame),
+                            Role::HoldHead { hold: 0 } => (hand.unwrap_or(Hand::Right), j.holds()[0].end),
+                            _ => continue,
+                        };
+                        let origin = arena.head + v3(if gun == Hand::Left { -0.2 } else { 0.2 }, -0.3, -0.3);
+                        let mut ray = Ray { origin, dir: j.position(t, t.frame) - origin };
+                        if matches!(t.role, Role::TwinHalf { .. }) {
+                            ray = *pair[t.sub as usize].get_or_insert(ray);
+                        }
+                        inputs.push(Input { frame: t.frame, hand: gun, kind: InputKind::Press, ray });
+                        inputs.push(Input { frame: end + 480, hand: gun, kind: InputKind::Release, ray });
+                    }
+                    inputs.sort_by_key(|i| i.frame);
+                    let mut out = Vec::new();
+                    j.update_inputs(&inputs, j.last_frame() + 48_000, &mut out);
+                    let mut score = idle.clone();
+                    for o in &out {
+                        score.apply(o);
+                    }
+                    assert_eq!(score.perfect, if hand.is_some() { 1 } else { 6 });
+                    assert_eq!(score.ticks_held, 6);
+                    assert_eq!(tut.clone().finish(&score, 0.0), Verdict::Done);
+                }
             }
         }
     }
