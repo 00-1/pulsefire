@@ -1,0 +1,19 @@
+name: Monkey (branch only)
+on: { push: { branches: [w20-monkey] } }
+permissions: { contents: read }
+concurrency: { group: monkey, cancel-in-progress: true }
+jobs:
+  monkey:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [anything_goes_1, anything_goes_2, anything_goes_3, a_damaged_save]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: crates/quest, shared-key: monkey }
+      - run: cargo test --manifest-path crates/quest/Cargo.toml --lib --no-run
+      - run: timeout 600 cargo test --manifest-path crates/quest/Cargo.toml --lib -- --nocapture ${{ matrix.part }}
+        env: { MONKEY_SEEDS: "12" }
