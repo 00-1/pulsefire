@@ -285,7 +285,7 @@ pub const ARENA_PURE: usize = 4;
 /// Target shell styles (GAME_DESIGN §7 cosmetic unlocks): name and total
 /// stars needed. Drawing only: hit volumes never change.
 /// The last one is earned in ENDLESS ([`SHELL_ENDLESS`]).
-pub const SHELLS: [(&str, u32); 4] = [("GEM", 0), ("HALO", 15), ("PRISM", 25), ("DIAMOND", u32::MAX)];
+pub const SHELLS: [(&str, u32); 4] = [("PLAIN", 0), ("HALO", 15), ("PRISM", 25), ("DIAMOND", u32::MAX)];
 /// Index of the shell that clearing [`SHELL_ENDLESS_DROPS`] drops in one
 /// ENDLESS run unlocks, whatever it started on.
 pub const SHELL_ENDLESS: usize = 3;

@@ -2,6 +2,7 @@
 //! determines when a chunk dims and vanishes, identically for both eyes.
 
 use super::{cube, STEPS};
+use crate::enemies::{Cell, Tone};
 use crate::game::{hash01, Scene};
 use crate::math;
 
@@ -20,6 +21,8 @@ pub struct Voxel {
     secs: f32,
     size: f32,
     threshold: f32,
+    /// Share of its brightness lost per second.
+    dims: f32,
     colour: [f32; 3],
 }
 
@@ -47,9 +50,29 @@ impl Voxel {
         }
         // Hold the first 40 ms, then dither between adjacent tones. The
         // last tone dissolves one shrinking cube at a time (see secs).
-        let tones = STEPS * (1.0 - 3.0 * (age - 0.04));
+        let tones = STEPS * (1.0 - self.dims * (age - 0.04));
         let level = (tones + self.threshold).floor().clamp(1.0, STEPS) / STEPS;
         cube(scene, self.at(age), self.size * (1.0 - k * k), self.colour, level);
+    }
+}
+
+/// The enemy that broke: its voxels and its second colour.
+#[derive(Clone, Copy, Debug)]
+pub struct Made {
+    pub cells: &'static [Cell],
+    pub trim: [f32; 3],
+}
+
+impl Made {
+    /// Colour of cell `k` (they come shuffled) of an enemy in `body`.
+    fn colour(&self, k: u32, body: [f32; 3]) -> [f32; 3] {
+        match self.cells[k as usize % self.cells.len()].tone {
+            Tone::Body => body,
+            Tone::Trim => self.trim,
+            Tone::Shade => body.map(|x| x * 0.5),
+            Tone::Dark => [0.12, 0.12, 0.16],
+            Tone::Hot => [1.0; 3],
+        }
     }
 }
 
@@ -64,6 +87,8 @@ pub struct Burst {
     /// Two voxels in three take the body's colour, the rest the hot one.
     pub body: [f32; 3],
     pub hot: [f32; 3],
+    /// The body's voxels take the colours of this enemy's own. None: all `body`.
+    pub made_of: Option<Made>,
     /// 0..=1.
     pub force: f32,
     pub count: u32,
@@ -114,8 +139,49 @@ pub fn shatter(out: &mut Vec<Voxel>, cap: usize, b: &Burst, t: f64) {
             t0: t,
             secs: 0.3 + (MAX_SECS - 0.3) * threshold,
             threshold,
+            dims: 3.0,
             size: pitch * (size + 0.2 * r(0x99)),
-            colour: if hot { b.hot } else { b.body },
+            colour: if hot { b.hot } else { b.made_of.map_or(b.body, |m| m.colour(b.seed.wrapping_add(k), b.body)) },
+        });
+    }
+}
+
+/// The boss, or a piece of it, coming apart far behind the targets: its own
+/// cells fly outwards from where they were. It faces the player square on.
+#[derive(Clone, Copy, Debug)]
+pub struct Giant {
+    pub pos: [f32; 3],
+    pub radius: f32,
+    pub body: [f32; 3],
+    pub hot: [f32; 3],
+    pub made: Made,
+    /// Metres per second, roughly.
+    pub speed: f32,
+    /// Longest life of its voxels.
+    pub secs: f32,
+    pub count: u32,
+    pub seed: u32,
+}
+
+/// A 4x4 ordered dither, by rows.
+const BAYER: [u8; 16] = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+
+pub fn fall_apart(out: &mut Vec<Voxel>, cap: usize, g: &Giant, t: f64) {
+    for k in 0..g.count.min(cap.saturating_sub(out.len()) as u32) {
+        let at = g.made.cells[g.seed.wrapping_add(k) as usize % g.made.cells.len()].at;
+        let r = |salt: u32| hash01(g.seed.wrapping_mul(97).wrapping_add(k * 7919) ^ salt);
+        let dir = math::normalize([at[0] + 0.4 * (r(0x11) - 0.5), at[1] + 0.4 * (r(0x55) - 0.2), at[2] + 0.4 * (r(0xAA) - 0.5)]);
+        let speed = g.speed * (0.5 + r(0x1234));
+        let threshold = (f32::from(BAYER[(k % 16) as usize]) + 0.5) / 16.0;
+        out.push(Voxel {
+            pos: [0, 1, 2].map(|i| g.pos[i] + at[i] * g.radius),
+            vel: dir.map(|d| d * speed),
+            t0: t,
+            secs: g.secs * (0.5 + 0.5 * threshold),
+            threshold,
+            dims: 1.5 / g.secs,
+            size: 0.36 * g.radius.sqrt() * (0.7 + 0.5 * r(0x99)),
+            colour: if k % 3 == 0 { g.hot } else { g.made.colour(g.seed.wrapping_add(k), g.body) },
         });
     }
 }
@@ -129,7 +195,7 @@ mod tests {
     use pulsefire_core::geom::{spherical, v3};
 
     fn hit(count: u32) -> Burst {
-        Burst { pos: [0.0, 1.6, -7.0], along: [0.0, 0.0, -1.0], radius: 0.25, body: [0.1, 0.8, 1.0], hot: [1.0; 3], force: 1.0, count, seed: 5 }
+        Burst { pos: [0.0, 1.6, -7.0], along: [0.0, 0.0, -1.0], radius: 0.25, body: [0.1, 0.8, 1.0], hot: [1.0; 3], made_of: None, force: 1.0, count, seed: 5 }
     }
 
     fn burst(count: u32) -> Vec<Voxel> {
@@ -153,6 +219,34 @@ mod tests {
         let mut full = v[..10].to_vec();
         shatter(&mut full, 12, &hit(24), 0.0);
         assert_eq!(full.len(), 12, "capped");
+    }
+
+    #[test]
+    fn an_enemy_breaks_into_its_own_colours() {
+        use crate::enemies::{cells, ALL};
+        for s in ALL {
+            let made = Made { cells: cells(s), trim: [1.0, 0.2, 0.6] };
+            let mut v = Vec::new();
+            shatter(&mut v, 24, &Burst { made_of: Some(made), hot: [0.0, 1.0, 0.0], ..hit(24) }, 0.0);
+            let of = |c: [f32; 3]| v.iter().filter(|x| x.colour == c).count();
+            assert_eq!(of([0.0, 1.0, 0.0]), 8, "a third in the grade's colour");
+            assert!(of([0.1, 0.8, 1.0]) >= 3, "{s:?}");
+            let trimmed = made.cells.iter().any(|c| c.tone == Tone::Trim);
+            assert_eq!(of(made.trim) > 0, trimmed, "{s:?}");
+        }
+    }
+
+    #[test]
+    fn a_giant_falls_apart_wide_far_off_and_in_time() {
+        let made = Made { cells: crate::enemies::cells(crate::enemies::heavy(1)), trim: [1.0; 3] };
+        let g = Giant { pos: crate::boss::CENTRE, radius: 4.5, body: [0.5; 3], hot: [1.0; 3], made, speed: 12.0, secs: 1.8, count: 96, seed: 3 };
+        let mut v = Vec::new();
+        fall_apart(&mut v, 80, &g, 1.0);
+        assert_eq!(v.len(), 80, "capped");
+        let wide = |age: f32| v.iter().map(|x| (x.at(age)[0] - g.pos[0]).abs()).fold(0.0, f32::max);
+        assert!(wide(0.5) > wide(0.0) + 1.5, "{} {}", wide(0.0), wide(0.5));
+        assert!(v.iter().all(|x| x.at(x.secs)[2] < -18.0), "behind the targets");
+        assert!(v.iter().all(|x| x.live(1.8) && !x.live(1.0 + 1.8)));
     }
 
     #[test]
