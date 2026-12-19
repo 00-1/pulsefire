@@ -2,6 +2,7 @@
 //! start-up, then written on workers, never on the XR thread.
 mod clear;
 use crate::save_order::SaveOrder;
+use pulsefire_core::replay::MAX_REPLAY_BYTES;
 use pulsefire_game::menu::players::{player_file, PLAYERS};
 use pulsefire_game::{profile, Profile};
 use std::collections::HashMap;
@@ -147,7 +148,7 @@ impl Slots {
             for e in std::fs::read_dir(dir.join(&sub)).into_iter().flatten().flatten() {
                 let file = e.file_name();
                 let Some(f) = file.to_str() else { continue };
-                if f.ends_with(".pfr") {
+                if f.ends_with(".pfr") && e.metadata().is_ok_and(|m| m.is_file() && m.len() <= MAX_REPLAY_BYTES as u64) {
                     replays.push(format!("{sub}/{f}"));
                 } else if allowed && staged_replay(f) && e.file_type().is_ok_and(|t| t.is_file()) {
                     let _ = std::fs::remove_file(e.path());
@@ -236,6 +237,11 @@ impl Slots {
             }
             let t0 = std::time::Instant::now();
             let bytes = encode();
+            // Never replace a usable recording with one WATCH cannot read.
+            if bytes.len() > MAX_REPLAY_BYTES {
+                log::error!("replay too large: {name}");
+                return;
+            }
             log::debug!("replay encoded: {name} in {:.2} ms", t0.elapsed().as_secs_f64() * 1e3);
             if let Err(e) = archive(&profiles[player], clear, &profile_path, &order) {
                 log::error!("replay {name} waiting for clear: {e}");
@@ -300,7 +306,6 @@ impl Slots {
 /// Read one bounded snapshot. A concurrent atomic replacement leaves
 /// this handle intact. Reject in-place growth instead of reading a prefix.
 fn read_replay(path: &std::path::Path) -> std::io::Result<Vec<u8>> {
-    use pulsefire_core::replay::MAX_REPLAY_BYTES;
     use std::io::{Error, ErrorKind, Read};
 
     let mut file = std::fs::File::open(path)?;
@@ -348,13 +353,21 @@ mod tests {
         let name = "p4/replays/a-easy.pfr";
         let path = dir.join(name);
         profile::write_atomic(&path, b"").unwrap();
-        let limit = pulsefire_core::replay::MAX_REPLAY_BYTES as u64;
+        let limit = MAX_REPLAY_BYTES as u64;
         std::fs::File::create(&path).unwrap().set_len(limit + 1).unwrap();
-        let (slots, _) = Slots::open(dir.clone());
+        let (slots, loaded) = Slots::open(dir.clone());
+        assert!(loaded.replays.is_empty());
+        assert_eq!(read_replay(&path).unwrap_err().kind(), std::io::ErrorKind::InvalidData);
         assert!(slots.replay_reader(name)().is_none());
         assert_eq!(path.metadata().unwrap().len(), limit + 1);
         slots.save_replay(name, Box::new(|| vec![42])).join().unwrap();
         assert_eq!(slots.replay_reader(name)().unwrap(), [42]);
+        slots.save_replay(name, Box::new(|| vec![0; MAX_REPLAY_BYTES + 1])).join().unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), [42]);
+        assert!(slots.replay_reader(name)().is_none());
+        slots.save_replay(name, Box::new(|| vec![43])).join().unwrap();
+        slots.take_failed_replays(|_| panic!("late failure hid the replacement"));
+        assert_eq!(slots.replay_reader(name)().unwrap(), [43]);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
