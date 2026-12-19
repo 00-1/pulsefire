@@ -951,6 +951,10 @@ unsafe fn run_vulkan(
         let live = lc.view_input(views_ok && fs.should_render, tracked, t_display, game.playing());
         recentre.views(live.then_some((head, yaw)), tracked, t_display);
 
+        let rotating = views_ok && fs.should_render && flags.contains(xr::ViewStateFlags::ORIENTATION_TRACKED);
+        let quit_only = lc.poll_quit(game.screen() == pulsefire_game::Screen::Paused, rotating, t_display);
+        let poll = live || quit_only;
+
         // Input: trigger edges with the aim pose at the edge time, buttons, stick.
         shots.clear();
         let mut held = [false; 2];
@@ -986,7 +990,7 @@ unsafe fn run_vulkan(
         }
         if let Some(p) = &poller {
             *lock(&p.state.queue) = audio.as_ref().map(|a| a.queue());
-            let cfg = input_poll::Config { live, fire, point, click: game.shot_live(), xr_to_mono };
+            let cfg = input_poll::Config { live: poll, fire, point, click: game.shot_live(), xr_to_mono };
             let mut shared = lock(&p.state.shared);
             shared.configure(cfg, gate_reset, now_ns, fs.predicted_display_period.as_nanos());
             let got = shared.take();
@@ -1001,7 +1005,7 @@ unsafe fn run_vulkan(
             confirm_held = got.confirm_held;
             (confirm, back, menu, stick) = (got.confirm, got.back, got.menu, got.stick);
             game.perf.clamped += got.clamped;
-        } else if live {
+        } else if poll {
             session.sync_actions(&[(&hands.set).into()]).map_err(runtime("sync actions"))?;
             let synced_ns = audio_out::mono_now_ns();
             observed_ns = synced_ns;
@@ -1085,6 +1089,7 @@ unsafe fn run_vulkan(
                 head,
                 head_rot,
                 head_lost: lc.head_lost(),
+                quit_only,
                 yaw,
                 hands: hand_poses,
                 aim_tracked,

@@ -1049,6 +1049,17 @@ impl FrontEnd {
         self.run_hold(input, cmds);
     }
 
+    /// Only after updating the pointers with ordinary controls blocked.
+    /// Use the current panel (an audio prompt can move QUIT), never focus.
+    pub fn quit_if_pointed(&mut self, hand: usize, cmds: &mut Vec<Command>) {
+        if self.screen == Screen::Paused && self.pointer[hand].is_some() {
+            let quit = self.hover[hand].filter(|&i| self.layout.buttons[i].act == Act::QuitSong);
+            if quit.is_some() {
+                self.press(quit, Some(hand), cmds);
+            }
+        }
+    }
+
     fn press(&mut self, target: Option<usize>, trigger: Option<usize>, cmds: &mut Vec<Command>) {
         self.cancel_holds();
         if self.screen == Screen::Rewards {

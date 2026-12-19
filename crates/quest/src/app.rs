@@ -347,6 +347,8 @@ pub struct Input<'a> {
     /// The head pose is frozen by a tracking dropout: draw with it, but
     /// judge no dodge on it.
     pub head_lost: bool,
+    /// Partial tracking permits only a pointed QUIT on the pause panel.
+    pub quit_only: bool,
     pub yaw: f32,
     /// Aim poses at the predicted display time.
     pub hands: [HandPose; 2],
@@ -1101,7 +1103,13 @@ impl App {
             self.fe.reanchor();
         }
         let mut mi = MenuInput::default().with_hands(&input.hands);
-        if accept_input && !input.head_lost {
+        if input.quit_only {
+            for (ray, tracked) in mi.rays.iter_mut().zip(input.aim_tracked) {
+                if !tracked {
+                    *ray = None;
+                }
+            }
+        } else if accept_input && !input.head_lost {
             mi.trigger_held = input.held;
             mi.stick = input.stick;
             mi.confirm = input.confirm;
@@ -1116,6 +1124,13 @@ impl App {
         self.fe.set_music_beat(self.preview_beat(input));
         self.menu_rotation = input.head_rot;
         self.fe.update(input.t, head, input.yaw, &mi, &mut self.cmds);
+        if accept_input && input.head_lost && input.quit_only && self.away {
+            for shot in input.shots {
+                if input.aim_tracked[shot.hand] {
+                    self.fe.quit_if_pointed(shot.hand, &mut self.cmds);
+                }
+            }
+        }
     }
 
     pub fn frame(&mut self, input: &Input, host: &mut dyn Host, scene: &mut Scene) {
@@ -2392,6 +2407,9 @@ impl App {
                 }
             }
             Command::RetryAudio => host.retry_audio(),
+            // QUIT can now reach song select while suspended. Foreground
+            // will ask for the current preview when full tracking returns.
+            Command::Preview(Some(_)) if self.away => {}
             Command::Preview(Some(i)) => {
                 self.want_preview = None;
                 self.title_music = false;
@@ -3923,6 +3941,45 @@ mod tests {
         let back = view(3, 0.2, 0.0, false);
         assert_eq!((back.centre.x, back.yaw), (0.2, 0.0));
         assert_eq!(view(4, 0.1, 0.1, false), back, "keep the panel still");
+    }
+
+    #[test]
+    fn partial_tracking_only_accepts_a_tracked_pull_on_quit() {
+        use pulsefire_game::Act;
+        let mut rig = Rig::new();
+        rig.press(Act::Play);
+        rig.press(Act::Start);
+        rig.app.suspend(&mut rig.host);
+        let mut input = Input { head_lost: true, head: [0.0, 1.6, 0.0], ..Default::default() };
+        for (act, enabled, tracked) in [
+            (None, false, false),
+            (Some(Act::QuitSong), false, true),
+            (Some(Act::Resume), true, true),
+            (Some(Act::Restart), true, true),
+            (Some(Act::QuitSong), true, false),
+            (Some(Act::QuitSong), true, true),
+        ] {
+            assert_eq!(rig.app.screen(), Screen::Paused);
+            rig.t_ns += 11_000_000;
+            input.t = rig.t_ns as f64 / 1e9;
+            input.quit_only = enabled;
+            input.aim_tracked[1] = tracked;
+            if let Some(act) = act {
+                let fe = &rig.app.fe;
+                let b = fe.layout().buttons[fe.layout().find(act).unwrap()].rect;
+                let p = fe.pose().to_world(Vec3 { x: b.x, y: b.y, z: 0.0 });
+                let [x, y, z] = rig.hand_pos;
+                input.hands[1] = HandPose { pos: rig.hand_pos, rot: math::quat_look([p.x-x, p.y-y, p.z-z]), valid: true };
+            }
+            let shot = Shot { hand: 1, pose: input.hands[1], mono_ns: rig.t_ns };
+            let frame = Input { shots: &[shot], back: true, confirm: true, ..input };
+            rig.app.frame(&frame, &mut rig.host, &mut rig.scene);
+        }
+        assert_eq!(rig.app.screen(), Screen::SongSelect);
+        assert!(rig.app.away && rig.app.run.is_none());
+        assert!(rig.app.preview.is_none() && rig.app.want_preview.is_none());
+        rig.app.foreground(&mut rig.host);
+        assert!(rig.app.preview.is_some() || rig.app.want_preview.is_some());
     }
 
     #[test]

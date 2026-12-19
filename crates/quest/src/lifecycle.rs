@@ -129,6 +129,8 @@ pub struct Lifecycle {
     reset_gates: bool,
     presence: Presence,
     tracking: HeadTracking,
+    quit_since: Option<i64>,
+    quit_only: bool,
 }
 
 impl Lifecycle {
@@ -277,6 +279,22 @@ impl Lifecycle {
         due
     }
 
+    /// After view_input, allow polling solely for QUIT on a suspended run.
+    /// XR_VIEW_STATE_ORIENTATION_TRACKED can outlast position tracking.
+    /// Never foreground, recentre or restart audio on this partial pose.
+    pub fn poll_quit(&mut self, paused: bool, rotating: bool, display_ns: i64) -> bool {
+        let eligible = paused && rotating && self.suspended && self.tracking == HeadTracking::Lost
+            && self.available() && self.presence == Presence::PresentOrUnsupported && !self.audio_pending;
+        if !eligible || self.reset_gates {
+            self.quit_since = None;
+        }
+        let enabled = eligible
+            && display_ns.saturating_sub(*self.quit_since.get_or_insert(display_ns)) >= UNTRACKED_FALLBACK_NS;
+        self.reset_gates |= enabled != self.quit_only;
+        self.quit_only = enabled;
+        enabled
+    }
+
     /// Reset the trigger gates before this frame's input sync?
     pub fn take_gate_reset(&mut self) -> bool {
         std::mem::take(&mut self.reset_gates)
@@ -288,7 +306,11 @@ impl Lifecycle {
     }
 
     fn can_interact(&self) -> bool {
-        self.running && self.focused && self.resumed && !self.quit && !self.tracking.blocks_input()
+        self.available() && !self.tracking.blocks_input()
+    }
+
+    fn available(&self) -> bool {
+        self.running && self.focused && self.resumed && !self.quit
     }
 
     /// After the frame wait and view location: suspend, skip or run the game.
@@ -561,6 +583,39 @@ mod tests {
         lc.take_gate_reset();
         assert!(lc.view_input(true, true, 0, true));
         assert!(lc.take_gate_reset());
+        assert_eq!(lc.frame(true, true), FrameCall::Frame { foreground: true });
+    }
+
+    #[test]
+    fn partial_tracking_polls_only_after_an_uninterrupted_pause() {
+        let mut lc = started();
+        assert!(lc.view_input(true, true, 0, true));
+        lc.view_input(true, false, 1, true);
+        assert!(!lc.view_input(true, false, 200 * MS, true));
+        assert!(lc.take_pause());
+        lc.take_gate_reset();
+        let wait = UNTRACKED_FALLBACK_NS;
+        assert!(!lc.poll_quit(true, true, wait));
+        assert!(!lc.poll_quit(true, true, 2 * wait - 1));
+        assert!(!lc.poll_quit(true, false, 2 * wait));
+        assert!(!lc.poll_quit(true, true, 3 * wait));
+        assert!(lc.poll_quit(true, true, 4 * wait));
+        assert!(lc.take_gate_reset());
+        assert!(lc.poll_quit(true, true, 4 * wait + MS));
+        assert!(!lc.take_gate_reset());
+        assert!(lc.head_lost() && !lc.input_live());
+        assert_eq!(lc.frame(true, true), FrameCall::Frame { foreground: false });
+        lc.user_presence(false);
+        assert!(!lc.poll_quit(true, true, 5 * wait));
+        assert!(lc.take_pause() && lc.take_gate_reset());
+        lc.user_presence(true);
+        assert!(!lc.poll_quit(true, true, 6 * wait));
+        lc.take_gate_reset();
+        assert!(lc.poll_quit(true, true, 7 * wait));
+        assert!(lc.take_gate_reset());
+        assert!(lc.view_input(true, true, 8 * wait, false));
+        assert!(!lc.poll_quit(true, true, 8 * wait));
+        assert!(lc.take_gate_reset(), "discard queued pulls before RESUME");
         assert_eq!(lc.frame(true, true), FrameCall::Frame { foreground: true });
     }
 
