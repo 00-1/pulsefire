@@ -1384,6 +1384,9 @@ impl Host for XrHost<'_> {
             None => self.fake.post(&req, audio_out::mono_now_ns(), audio_out::RATE),
         }
     }
+    fn haptic_limit(&mut self, peak: f32) {
+        self.pcm.set_limit(peak);
+    }
     fn cue(&mut self, cue: Cue) {
         match cue {
             Cue::Sfx(cmd) => {

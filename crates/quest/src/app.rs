@@ -195,6 +195,9 @@ pub fn arena_of(p: &Profile, head: [f32; 3]) -> Arena {
 pub trait Host {
     /// Post a transport request; returns its generation.
     fn post(&mut self, req: Request) -> u32;
+    /// Cues are already scaled. Hosts mixing several pulses must also
+    /// bound the sum to this peak for the frame.
+    fn haptic_limit(&mut self, _peak: f32) {}
     fn cue(&mut self, cue: Cue);
     /// Local days since 1970, for DAILY (0 = unknown).
     fn day(&self) -> u32 {
@@ -1146,10 +1149,21 @@ impl App {
         let mut hand_lost = None;
         let mut stalled = false;
         let mut save_profile = false;
+        // Keep menu feedback on the pointing hand. Snapshot the run before
+        // results or an ENDLESS transition can replace it on this frame.
+        let gameplay_start = self.cues.len();
+        let mut motors = [true; 2];
         if let Some(r) = &mut self.run {
             let clock = input.clock.filter(|(_, g)| *g == r.gen).map(|(a, _)| a);
             let screen = if r.watch.is_some() { Screen::Replay } else { Screen::Playing };
             let live = r.paused_frame.is_none() && self.fe.screen() == screen;
+            if live {
+                if r.watch.is_some() {
+                    motors = [false; 2];
+                } else if r.play.modifier() == Modifier::OneHand {
+                    motors[1 - settings.dominant_hand() as usize] = false;
+                }
+            }
             // Pauses and missing anchors skip judgement. Observers still
             // read this frame and must not count the last hit again.
             r.play.clear_outcomes();
@@ -1505,17 +1519,14 @@ impl App {
 
         // Feedback, scaled by settings.
         let haptic_scale = settings.get(Key::Haptics) as f32 / 100.0;
+        host.haptic_limit(haptic_scale);
         let hit_gain = settings.get(Key::HitVolume) as f32 / 100.0;
-        for c in self.cues.drain(..) {
+        for (index, mut c) in self.cues.drain(..).enumerate() {
             match c {
-                Cue::Accent { hand, amplitude } => {
-                    if haptic_scale > 0.0 {
-                        host.cue(Cue::Accent { hand, amplitude: (amplitude * haptic_scale).min(1.0) });
-                    }
-                }
-                Cue::Haptic { hand, amplitude, ms } => {
-                    if haptic_scale > 0.0 {
-                        host.cue(Cue::Haptic { hand, amplitude: (amplitude * haptic_scale).min(1.0), ms });
+                Cue::Accent { hand, ref mut amplitude } | Cue::Haptic { hand, ref mut amplitude, .. } => {
+                    if haptic_scale > 0.0 && (index < gameplay_start || motors[hand]) {
+                        *amplitude = amplitude.clamp(0.0, 1.0) * haptic_scale;
+                        host.cue(c);
                     }
                 }
                 Cue::Sfx(mut cmd) if matches!(cmd.sfx, Sfx::HitPerfect | Sfx::HitGreat | Sfx::HitGood | Sfx::Milestone | Sfx::HoldTick) => {
@@ -2446,6 +2457,7 @@ mod tests {
     struct TestHost {
         transport: Arc<Transport>,
         deck: Deck,
+        haptic_limit: f32,
         cues: Vec<Cue>,
         read_only: bool,
         saves: usize,
@@ -2476,6 +2488,9 @@ mod tests {
     impl Host for TestHost {
         fn post(&mut self, req: Request) -> u32 {
             self.transport.post(req)
+        }
+        fn haptic_limit(&mut self, peak: f32) {
+            self.haptic_limit = peak;
         }
         fn cue(&mut self, cue: Cue) {
             self.cues.push(cue);
@@ -2574,7 +2589,7 @@ mod tests {
             let deck = Deck::new(Mixer::new(RATE, Arc::new(SfxQueue::new())), transport.clone());
             Rig {
                 app: App::new(Profile::default(), RATE),
-                host: TestHost { transport, deck, cues: Vec::new(), read_only: false, saves: 0, saved: None, player: None, cleared: Vec::new(), volume: 0.0, refresh: Vec::new(), replays: Vec::new(), deferred: None, read_gate: None, ambience: (0, 0.0), heat: 0, lowpass: 20_000.0, stalls: 0, retries: 0 },
+                host: TestHost { transport, deck, haptic_limit: 0.0, cues: Vec::new(), read_only: false, saves: 0, saved: None, player: None, cleared: Vec::new(), volume: 0.0, refresh: Vec::new(), replays: Vec::new(), deferred: None, read_gate: None, ambience: (0, 0.0), heat: 0, lowpass: 20_000.0, stalls: 0, retries: 0 },
                 scene: Scene::default(),
                 t_ns: 1_000_000_000,
                 buf: vec![0.0; 2 * 533],
@@ -3867,6 +3882,35 @@ mod tests {
         assert_eq!(rig.app.screen(), Screen::Playing);
     }
 
+    #[test]
+    fn simultaneous_triggers_respect_hand_and_strength() {
+        for dominant in [0, 1] {
+            let mut rig = Rig::new();
+            rig.app.fe.profile.settings.set(Key::DominantHand, dominant);
+            rig.start_tutorial();
+            rig.step(&[], None, false);
+            let pose = HandPose { pos: rig.hand_pos, rot: math::QUAT_ID, valid: true };
+            for (one, strength) in [(false, 70), (true, 20), (true, 0)] {
+                if one {
+                    rig.app.run.as_mut().unwrap().play.set_modifier(Modifier::OneHand);
+                }
+                rig.app.fe.profile.settings.set(Key::Haptics, strength);
+                rig.host.cues.clear();
+                let shots = [0, 1].map(|hand| Shot { hand, pose, mono_ns: rig.t_ns });
+                rig.step(&shots, None, false);
+                assert_eq!(rig.host.haptic_limit, strength as f32 / 100.0);
+                for hand in 0..2 {
+                    let pulse = rig.host.cues.iter().find_map(|cue| match *cue {
+                        Cue::Haptic { hand: h, amplitude, ms: 10 } if h == hand => Some(amplitude),
+                        _ => None,
+                    });
+                    let active = strength > 0 && (!one || hand == dominant as usize);
+                    assert_eq!(pulse, active.then_some(0.3 * (strength as f32 / 100.0)));
+                }
+            }
+        }
+    }
+
     /// In a 1 HAND run only the dominant controller pauses when lost, even
     /// right after a stray shot from the other one.
     #[test]
@@ -4637,12 +4681,15 @@ mod tests {
         rig.press(Act::Start);
         let kinds = |rig: &Rig| rig.app.run.as_ref().unwrap().play.judge.targets().iter().map(|t| t.kind).collect::<Vec<_>>();
         assert!(kinds(&rig).iter().all(|&k| matches!(k, NoteKind::Left | NoteKind::Mine)));
+        rig.host.cues.clear();
         let mut frames = 0;
         while rig.app.run.is_some() && frames < 90 * 240 {
             let (shots, aim) = rig.bot();
             rig.step(&shots, aim, false);
             frames += 1;
         }
+        assert!(rig.host.cues.iter().any(|c| matches!(c, Cue::Haptic { hand: 0, .. })));
+        assert!(!rig.host.cues.iter().any(|c| matches!(c, Cue::Haptic { hand: 1, .. } | Cue::Accent { hand: 1, .. })));
         let (played, progress) = rig.app.fe.result().unwrap().clone();
         assert!(played.cleared() && played.full_combo, "{played:?}");
         assert_eq!(progress.medal, Some(Modifier::OneHand));
@@ -4650,6 +4697,7 @@ mod tests {
         rig.press(Act::ToSongSelect);
         rig.app.fe.profile.settings.set(Key::DominantHand, 1);
         rig.press(Act::WatchBest);
+        rig.host.cues.clear();
         let mut watched = None;
         frames = 0;
         while rig.app.screen() == Screen::Replay && frames < 90 * 240 {
@@ -4663,6 +4711,7 @@ mod tests {
             watched = rig.app.run.as_ref().map(|r| r.play.score.score).or(watched);
         }
         assert_eq!(watched, Some(played.score));
+        assert!(!rig.host.cues.iter().any(|c| matches!(c, Cue::Haptic { .. } | Cue::Accent { .. })));
     }
 
     #[test]
@@ -4763,16 +4812,19 @@ mod tests {
     #[test]
     fn best_run_saves_its_replay_and_watch_replay_reproduces_the_score() {
         let mut rig = Rig::new();
-        // The head stays put, so its gaze can be checked exactly.
+        // Keep the head position fixed so the recorded gaze can be checked.
         rig.app.fe.profile.settings.set(Key::Obstacles, 0);
         rig.press(pulsefire_game::Act::Play);
+        // START precedes the first audio anchor. Give that buffered pose a
+        // distinct rotation to catch replacing it with the next live pose.
+        let start_look = math::quat_axis_angle([0.0, 1.0, 0.0], 0.18);
+        rig.head_rot = start_look;
         rig.press(pulsefire_game::Act::Start);
+        let look = math::quat_axis_angle([0.0, 1.0, 0.0], -0.35);
+        rig.head_rot = look;
         assert_eq!(rig.app.screen(), Screen::Playing);
         let (song, diff) = { let r = rig.app.run.as_ref().unwrap(); (r.song, r.diff) };
         // An imperfect player: every fifth frame with a due note is missed.
-        // The player looks 20 degrees right of ahead throughout.
-        let look = math::quat_axis_angle([0.0, 1.0, 0.0], -0.35);
-        rig.head_rot = look;
         let mut frames = 0;
         let mut due = 0;
         while rig.app.run.is_some() && frames < 90 * 240 {
@@ -4807,8 +4859,10 @@ mod tests {
         assert!(saved.poses.windows(2).all(|w| (960..=1600).contains(&(w[1].frame - w[0].frame))));
         let xs: Vec<f32> = saved.poses.iter().map(|p| p.hands[0].expect("tracked").pos.x).collect();
         assert!(xs.iter().all(|x| (0.099..=0.301).contains(x)) && xs.iter().any(|x| *x < 0.15) && xs.iter().any(|x| *x > 0.25));
-        // The head is recorded with every sample.
-        assert!(saved.poses.iter().all(|p| p.head.is_some_and(|h| (h.pos.y - 1.6).abs() < 1e-3 && (h.rot[1] - look[1]).abs() < 1e-3)));
+        // The head is recorded with every sample. The first is from the START
+        // press, held until the clock came, before the player looked right.
+        assert!(saved.poses[0].head.is_some_and(|h| (h.pos.y - 1.6).abs() < 1e-3 && (h.rot[1] - start_look[1]).abs() < 1e-3));
+        assert!(saved.poses[1..].iter().all(|p| p.head.is_some_and(|h| (h.pos.y - 1.6).abs() < 1e-3 && (h.rot[1] - look[1]).abs() < 1e-3)));
         rig.head_rot = math::QUAT_ID; // the viewer looks straight ahead
         let gaze_at = [7.5 * 0.35f32.sin(), 1.6, -7.5 * 0.35f32.cos()];
         let mut gazes = 0;

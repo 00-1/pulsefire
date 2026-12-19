@@ -2,7 +2,7 @@
 //!
 //! * 4x MSAA colour + reverse-Z depth in lazily allocated transient images
 //!   (stay in tile memory on Adreno), resolved into the XR swapchain image.
-//! * Four pipelines: opaque meshes, the ride (`terrain`, one draw per piece of
+//! * Four pipelines: opaque meshes, the ride (`terrain`, visible ranges of
 //!   a static mesh), then the sky dome where nothing covers
 //!   it, then additive depth-tested glow (no depth write, no full-screen
 //!   post-processing). Every mesh is drawn instanced from a host-visible,
@@ -120,7 +120,8 @@ pub struct Renderer {
     ranges: [(u32, u32); MESH_COUNT],
     ground: Vec<Piece>,
     bounds: Vec<crate::ride_cull::Bounds>,
-    ride_keys: Vec<(u16, bool)>,
+    blocks: Vec<Vec<crate::ride_cull::Bounds>>,
+    ride_draws: Vec<crate::ride_cull::Draw>,
     instances: Vec<Buffer>,
     pub last_instances: usize,
     /// Ride pieces left out of that frame: neither eye could see them.
@@ -180,6 +181,7 @@ impl Renderer {
         let (vertices, indices) = crate::mesh::weld(&meshes.vertices);
         // Release expanded corners before allocating the GPU copies.
         let bounds = crate::ride_cull::bounds(&meshes);
+        let blocks = crate::ride_cull::blocks(&meshes);
         drop(meshes.vertices);
         log::info!(
             "meshes: {} vertices for {} corners, {} KB in {:.1} ms",
@@ -204,7 +206,8 @@ impl Renderer {
             ranges: meshes.ranges,
             ground: meshes.ground,
             bounds,
-            ride_keys: Vec::with_capacity(MAX_INSTANCES),
+            blocks,
+            ride_draws: Vec::with_capacity(MAX_INSTANCES + crate::ride_cull::EXTRA),
             instances: Vec::with_capacity(frames_in_flight),
             last_instances: 0,
             last_culled: 0,
@@ -409,15 +412,17 @@ impl Renderer {
             n += take;
         }
         // The ride's pieces follow the meshes.
-        let first_ground = n as u32;
-        self.ride_keys.clear();
+        let mut extra = crate::ride_cull::EXTRA;
+        self.ride_draws.clear();
         self.last_culled = 0;
         if self.soft && !scene.ground.is_empty() {
             let stereo = crate::ride_cull::Stereo::new(view_proj);
             for g in scene.ground.iter().take(MAX_INSTANCES - n) {
-                if stereo.visible(&self.bounds, g) {
+                let i = usize::from(g.piece);
+                if stereo.visible(&self.bounds, g)
+                    && stereo.append(&mut self.ride_draws, &mut extra, n as u32, g, self.ground[i], self.blocks.get(i).map(Vec::as_slice))
+                {
                     dst.add(n).write(g.inst);
-                    self.ride_keys.push((g.piece, g.behind));
                     n += 1;
                 } else {
                     self.last_culled += 1;
@@ -456,15 +461,11 @@ impl Renderer {
         let mut bound = None;
         for (m, &(first_inst, count)) in offsets.iter().enumerate() {
             // Behind everything opaque, before the sky that fills the rest.
-            if m == MeshId::Sky as usize && !self.ride_keys.is_empty() {
+            if m == MeshId::Sky as usize && !self.ride_draws.is_empty() {
                 d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, self.pipelines[Pass::Ground as usize]);
                 bound = Some(Pass::Ground);
-                let mut at = first_ground;
-                for same in self.ride_keys.chunk_by(|a, b| a == b) {
-                    if let Some(p) = self.ground.get(usize::from(same[0].0)) {
-                        d.cmd_draw_indexed(cmd, if same[0].1 { p.all } else { p.ahead }, same.len() as u32, p.first, 0, at);
-                    }
-                    at += same.len() as u32;
+                for draw in &self.ride_draws {
+                    d.cmd_draw_indexed(cmd, draw.count, draw.instances, draw.first, 0, draw.at);
                 }
             }
             if count == 0 {

@@ -65,6 +65,7 @@ pub struct PartialWrites {
 
 /// Per-hand PCM rates and this frame's mixed one-shots.
 pub struct PcmHaptics {
+    limit: f32,
     rate: [f32; 2],
     buf: [[f32; BUFFER]; 2],
     len: [usize; 2],
@@ -76,7 +77,7 @@ pub struct PcmHaptics {
 
 impl Default for PcmHaptics {
     fn default() -> Self {
-        PcmHaptics { rate: [0.0; 2], buf: [[0.0; BUFFER]; 2], len: [0; 2], buzz_ms: [0; 2], partial: Default::default(), refused: [0; 2] }
+        PcmHaptics { limit: 1.0, rate: [0.0; 2], buf: [[0.0; BUFFER]; 2], len: [0; 2], buzz_ms: [0; 2], partial: Default::default(), refused: [0; 2] }
     }
 }
 
@@ -93,6 +94,12 @@ impl PcmHaptics {
         self.rate[hand]
     }
 
+    /// Set before adding this frame's scaled cues. Also bounds the first
+    /// sample used as the vibration amplitude if PCM submission fails.
+    pub fn set_limit(&mut self, peak: f32) {
+        self.limit = peak.clamp(0.0, 1.0);
+    }
+
     /// Mixes a cue into the hand's pending one-shot. False if the hand has
     /// no PCM (the caller buzzes as before).
     pub fn add(&mut self, hand: usize, amplitude: f32, ms: u32) -> bool {
@@ -106,7 +113,8 @@ impl PcmHaptics {
         for (i, s) in buf[..n].iter_mut().enumerate() {
             let v = sample(amplitude, ms, rate, i);
             // Fresh samples past the current end start from 0.
-            *s = if i < self.len[hand] { (*s + v).clamp(-1.0, 1.0) } else { v.clamp(-1.0, 1.0) };
+            let mixed = if i < self.len[hand] { *s + v } else { v };
+            *s = mixed.clamp(-self.limit, self.limit);
         }
         self.len[hand] = self.len[hand].max(n);
         true
@@ -137,7 +145,7 @@ impl PcmHaptics {
         for i in 0..n {
             let v = sample(amplitude, 12, rate, i);
             for j in [step + i, 2 * step + i] {
-                buf[j] = (buf[j] + v).clamp(-1.0, 1.0);
+                buf[j] = (buf[j] + v).clamp(-self.limit, self.limit);
             }
         }
         true
@@ -307,6 +315,36 @@ mod tests {
         // A newly bound controller starts with a clean count.
         h.set_rate(0, 2000.0);
         assert!(!h.refuse(0) && h.add(0, 0.3, 10));
+    }
+
+    #[test]
+    fn strength_scales_the_whole_mix_including_fallback_and_tail() {
+        let mut pcm = PcmHaptics::default();
+        pcm.set_rate(0, 2000.0);
+        pcm.set_rate(1, 8000.0);
+        for peak in [1.0, 0.7, 0.1, 0.0, 0.4] {
+            pcm.set_limit(peak);
+            for hand in 0..2 {
+                pcm.add(hand, 0.3 * peak, 10);
+                pcm.add(hand, 0.9 * peak, 25);
+                pcm.add(hand, 0.8 * peak, 60);
+                let (buf, rate) = pcm.pending(hand).unwrap();
+                assert_eq!(buf[0], peak);
+                assert!(buf.iter().all(|v| v.abs() <= peak));
+                let i = len(25, rate);
+                assert_eq!(buf[i], sample(0.8 * peak, 60, rate, i));
+                pcm.clear(hand);
+
+                // Overlap two accents so both delayed attacks hit the limit too.
+                for _ in 0..2 {
+                    assert!(pcm.milestone(hand, 0.6 * peak));
+                }
+                let (taps, _) = pcm.pending(hand).unwrap();
+                assert!(taps.iter().all(|v| v.abs() <= peak));
+                assert_eq!(pcm.fallback_ms(hand), 36);
+                pcm.clear(hand);
+            }
+        }
     }
 
     #[test]
