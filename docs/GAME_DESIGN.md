@@ -353,7 +353,7 @@ The chart hash (SHA-256 of the normalised text) is stored with scores and replay
 | 5 | **Copper Circuit** | 132 | G Dorian, funky | Slap-ish plucked bass, FM stabs, 16th hats | Rust / copper | 6 stars |
 | 6 | **Undertow** | 145 | C♯ minor, dark | Detuned reese bass, sparse lead, broken beat | Abyss violet / cyan | 9 stars |
 | 7 | **Parallax Engine** | 160 | B Phrygian, intense finale | Everything: arps, double-time hats, risers | Black / white with red pulse | 12 stars |
-| 8 | **Moth Parade** | 112 (triplet shuffle) | B♭ Mixolydian, strolling | Pulse lead, claps, walking bass, no 16ths | Olive / lime | 14 stars |
+| 8 | **Moth Parade** | 118 (triplet shuffle) | B♭ Mixolydian, strolling | Pulse lead, claps, walking bass, no 16ths | Olive / lime | 14 stars |
 | 9 | **Salt Radio** | 104 | E minor, sultry | Plucked lead on a 3+3+2 off-beat snare | Slate / periwinkle | 16 stars |
 | 10 | **Second Wind** | 105, then 140 | D major, soaring | Lead and arps; the last drop shifts up a gear | Sea blue / mint | 18 stars |
 | 11 | **Night Courier** | 174 | F♯ minor, urgent | Long bell notes over a two-step break and reese | Plum / magenta | 20 stars |
