@@ -1133,6 +1133,7 @@ impl App {
     }
 
     pub fn frame(&mut self, input: &Input, host: &mut dyn Host, scene: &mut Scene) {
+        let input_screen = self.fe.screen();
         self.t = input.t;
         if std::mem::take(&mut self.just_returned) {
             // The runtime may have skipped every frame while suspended.
@@ -1187,10 +1188,19 @@ impl App {
 
         // Menus.
         if self.fe.screen() != Screen::Playing {
-            let mut mi = MenuInput { trigger_held: input.held, stick: input.stick, confirm: input.confirm, confirm_held: input.confirm_held, back: input.back, ..Default::default() }
-                .with_hands(&input.hands);
-            for s in input.shots {
-                mi.trigger_down[s.hand] = true;
+            // Menu can pause play or leave WATCH above. Draw the new
+            // panel and pointers now, but a concurrent shot or B/Y was
+            // made before the player could see its buttons.
+            let mut mi = MenuInput::default().with_hands(&input.hands);
+            if input_screen == self.fe.screen() && !input.head_lost {
+                mi.trigger_held = input.held;
+                mi.stick = input.stick;
+                mi.confirm = input.confirm;
+                mi.confirm_held = input.confirm_held;
+                mi.back = input.back;
+                for s in input.shots {
+                    mi.trigger_down[s.hand] = true;
+                }
             }
             let head = Vec3 { x: input.head[0], y: input.head[1], z: input.head[2] };
             self.fe.set_music_beat(self.preview_beat(input));
@@ -3676,6 +3686,54 @@ mod tests {
             assert_eq!(events, obstacle_audio::warnings(&r.prep, &r.play).collect::<Vec<_>>());
             assert!(alerts(&r.prep.events).is_empty());
         }
+    }
+
+    #[test]
+    fn opening_pause_cannot_select_resume_or_quit_in_the_same_frame() {
+        use pulsefire_game::Act;
+        let mut rig = Rig::new();
+        rig.press(Act::Play);
+        rig.press(Act::Start);
+        rig.step(&[], None, false);
+        let pause = Input {
+            t: rig.t_ns as f64 / 1e9,
+            now_ns: rig.t_ns,
+            display_ns: rig.t_ns,
+            head: [0.0, 1.6, 0.0],
+            head_rot: math::QUAT_ID,
+            menu: true,
+            ..Default::default()
+        };
+        // A B/Y edge in the same sync used to undo the pause.
+        let at = rig.app.running().unwrap().2;
+        rig.app.frame(&Input { back: true, ..pause }, &mut rig.host, &mut rig.scene);
+        assert_eq!(rig.app.screen(), Screen::Paused);
+        assert_eq!(rig.app.run.as_ref().unwrap().paused_frame, Some(at));
+        let fe = &rig.app.fe;
+        let quit = fe.layout().buttons.iter().find(|b| b.act == Act::QuitSong).unwrap().rect;
+        let p = fe.pose().to_world(Vec3 { x: quit.x, y: quit.y, z: 0.0 });
+        rig.press(Act::Resume);
+        assert!(rig.app.playing());
+
+        // A shot over QUIT may point at it but must leave the run intact.
+        let [x, y, z] = rig.hand_pos;
+        let hand = HandPose { pos: rig.hand_pos, rot: math::quat_look([p.x - x, p.y - y, p.z - z]), valid: true };
+        let shot = Shot { hand: 1, pose: hand, mono_ns: rig.t_ns };
+        let next = Input {
+            t: rig.t_ns as f64 / 1e9,
+            now_ns: rig.t_ns,
+            display_ns: rig.t_ns,
+            hands: [HandPose::default(), hand],
+            shots: &[shot],
+            ..pause
+        };
+        rig.app.frame(&next, &mut rig.host, &mut rig.scene);
+        assert_eq!(rig.app.screen(), Screen::Paused);
+        assert!(rig.app.fe.pointers()[1].is_some_and(|(_, _, over)| over));
+        assert!(rig.app.running().is_some());
+        rig.press(Act::QuitSong);
+        assert_eq!(rig.app.screen(), Screen::SongSelect);
+        assert!(rig.app.running().is_none());
     }
 
     #[test]
