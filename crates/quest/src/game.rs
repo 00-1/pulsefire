@@ -2835,16 +2835,12 @@ fn hud(scene: &mut Scene, s: &ScoreState, shown: u64, base: [f32; 3], scale: f32
         let x = base[0] - w / 2.0 + cell * (i as f32 + 0.07) + wide / 2.0;
         scene.push(MeshId::Tile, [x, base[1] - 1.45 * k, base[2] + 0.03 * scale], [wide, 0.07 * scale, 1.0], QUAT_ID, crate::life_tone::tint(lc, i, lit, LIFE_BLOCKS));
     }
-    // ENDLESS: the part of the bar that is gone for good.
-    let lost = (1.0 - s.health_cap / pulsefire_core::score::HEALTH_MAX).clamp(0.0, 1.0);
-    if lost > 0.0 {
-        scene.push(
-            MeshId::Cube,
-            [base[0] + w * (1.0 - lost) / 2.0, base[1] - 1.45 * k, base[2] + 0.02 * scale],
-            [w * lost, 0.035 * scale, 0.02 * scale],
-            QUAT_ID,
-            [0.45, 0.08, 0.12, 0.35],
-        );
+    // ENDLESS: the part of the bar that is gone for good, a dark red cell per
+    // lost block, brightest at the cap (`lost_tone`).
+    let cap = s.health_cap / pulsefire_core::score::HEALTH_MAX;
+    for (l, r, c) in crate::lost_tone::cells(cap, w, LIFE_BLOCKS, [0.45, 0.08, 0.12, 0.35]) {
+        let x = base[0] - w / 2.0 + (l + r) / 2.0;
+        scene.push(MeshId::Cube, [x, base[1] - 1.45 * k, base[2] + 0.02 * scale], [r - l, 0.035 * scale, 0.02 * scale], QUAT_ID, c);
     }
 }
 
@@ -3717,6 +3713,27 @@ mod tests {
         assert_eq!(count(&s), (1, with_bar - 1), "no track");
         s.failed = true;
         assert_eq!(count(&s), (0, with_bar - 1));
+    }
+
+    #[test]
+    fn endless_lost_life_shows_a_dark_red_cell_per_block_right_of_the_cap() {
+        let lost = |cap: f32, health: f32| {
+            let mut s = ScoreState::new(Difficulty::Normal, false);
+            (s.health_cap, s.health) = (cap, health);
+            let mut sc = Scene::default();
+            hud(&mut sc, &s, s.score, [0.0, 1.0, -3.0], 1.0, 0.0, [0.0; 2], 0.0);
+            // The lost cells are the only dark red cubes.
+            sc.lists[MeshId::Cube as usize].iter().filter(|i| i.color[0] > 2.0 * i.color[1] && i.color[1] < 0.1).map(|i| (i.pos[0] - i.scale[0] / 2.0, i.color)).collect::<Vec<_>>()
+        };
+        let max = pulsefire_core::score::HEALTH_MAX;
+        assert!(lost(max, max).is_empty(), "a full cap draws nothing");
+        let (quarter, half) = (lost(0.75 * max, 0.5 * max), lost(0.5 * max, 0.5 * max));
+        assert_eq!(quarter.len(), LIFE_BLOCKS / 4);
+        assert_eq!(half.len(), LIFE_BLOCKS / 2);
+        // They start right of the middle at half and run left to right, brightest at the cap.
+        assert!(half[0].0 > 0.0 && half.windows(2).all(|w| w[0].0 < w[1].0), "{half:?}");
+        assert!(half.iter().all(|c| c.1[0] <= half[0].1[0]), "{half:?}");
+        assert!(half.last().unwrap().1[0] < half[0].1[0], "{half:?}");
     }
 
     #[test]
