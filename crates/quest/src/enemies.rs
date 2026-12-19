@@ -687,10 +687,32 @@ pub fn cells(s: Species) -> &'static [Cell] {
                 // Shuffled, so that the first few come from all over it.
                 let n = v.len();
                 let step = (n * 5 / 8..).find(|s| gcd(*s, n) == 1).unwrap_or(1);
-                (0..n).map(|i| v[i * step % n]).collect()
+                even_tones((0..n).map(|i| v[i * step % n]).collect())
             })
             .collect()
     })[s as usize]
+}
+
+/// Reorders cells so that any short stretch holds each tone in about the
+/// share it has of the whole: a small burst keeps the enemy's colours.
+fn even_tones(cells: Vec<Cell>) -> Vec<Cell> {
+    let n = cells.len();
+    let mut tones: Vec<(Vec<Cell>, usize)> = Vec::new();
+    for c in cells {
+        match tones.iter_mut().find(|(v, _)| v[0].tone == c.tone) {
+            Some((v, _)) => v.push(c),
+            None => tones.push((vec![c], 0)),
+        }
+    }
+    (1..=n)
+        .map(|i| {
+            // The tone furthest behind its share goes next.
+            let owed = |(v, used): &(Vec<Cell>, usize)| (v.len() * i) as i64 - (used * n) as i64;
+            let (v, used) = tones.iter_mut().filter(|(v, used)| *used < v.len()).max_by_key(|t| owed(t)).expect("a cell left");
+            *used += 1;
+            v[*used - 1]
+        })
+        .collect()
 }
 
 fn gcd(a: usize, b: usize) -> usize {

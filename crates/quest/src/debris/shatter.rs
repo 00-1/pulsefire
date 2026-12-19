@@ -64,7 +64,7 @@ pub struct Made {
 }
 
 impl Made {
-    /// Colour of cell `k` (they come shuffled) of an enemy in `body`.
+    /// Colour of cell `k` (they come shuffled, each tone evenly spread) of an enemy in `body`.
     fn colour(&self, k: u32, body: [f32; 3]) -> [f32; 3] {
         match self.cells[k as usize % self.cells.len()].tone {
             Tone::Body => body,
@@ -141,7 +141,7 @@ pub fn shatter(out: &mut Vec<Voxel>, cap: usize, b: &Burst, t: f64) {
             threshold,
             dims: 3.0,
             size: pitch * (size + 0.2 * r(0x99)),
-            colour: if hot { b.hot } else { b.made_of.map_or(b.body, |m| m.colour(b.seed.wrapping_add(k), b.body)) },
+            colour: if hot { b.hot } else { b.made_of.map_or(b.body, |m| m.colour(b.seed.wrapping_add(k - k / 3 - 1), b.body)) },
         });
     }
 }
@@ -226,6 +226,14 @@ mod tests {
         use crate::enemies::{cells, ALL};
         for s in ALL {
             let made = Made { cells: cells(s), trim: [1.0, 0.2, 0.6] };
+            let share = |t| made.cells.iter().filter(|c| c.tone == t).count() as f32 / made.cells.len() as f32;
+            // Whichever cell the burst starts from.
+            for seed in 0..made.cells.len() as u32 {
+                let mut v = Vec::new();
+                shatter(&mut v, 24, &Burst { made_of: Some(made), hot: [0.0, 1.0, 0.0], seed, ..hit(24) }, 0.0);
+                let body = v.iter().filter(|x| x.colour == [0.1, 0.8, 1.0]).count() as f32;
+                assert!((body - 16.0 * share(Tone::Body)).abs() <= 3.0, "{s:?} seed {seed}: {body}");
+            }
             let mut v = Vec::new();
             shatter(&mut v, 24, &Burst { made_of: Some(made), hot: [0.0, 1.0, 0.0], ..hit(24) }, 0.0);
             let of = |c: [f32; 3]| v.iter().filter(|x| x.colour == c).count();
