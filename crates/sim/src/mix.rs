@@ -391,9 +391,12 @@ pub fn append(report: &mut String) -> Vec<String> {
     report.push_str("\n## Feedback audibility over drops\n\nPer band: loudest 20 ms of the sound alone, minus the drop's 90th-percentile 20 ms band level (music and SFX at the same volume setting, trims applied). Hits land on beats, where the drums peak, hence the 90th percentile. `best` is the band where the sound stands out most. This is a coarse proxy: four wide bands, and a tonal hit stays audible well below a broadband masker's band level, so treat values far below 0 dB as at risk, not as proof of masking. The last column compares the sound's sample peak with the drums-only bus peak over the drops of the song with the quietest drums.\n\n");
     let _ = writeln!(report, "| Sound | gain | {} | worst song (best band) | peak vs drums dB (§8: ≤ −6) |", BANDS.map(|b| format!("{b} Hz dB")).join(" | "));
     report.push_str("|---|---|---|---|---|---|---|---|\n");
-    let feedback = FEEDBACK.into_iter().map(|(name, sfx, gain)| {
+    // The same whoosh, overhead: its variant tells them apart.
+    let beam = ("whoosh overhead", Sfx::Whoosh, 0.6, Sfx::whoosh_variant(true, 7));
+    let feedback = FEEDBACK.into_iter().map(|(name, sfx, gain)| (name, sfx, gain, 7)).chain([beam]);
+    let feedback = feedback.map(|(name, sfx, gain, variant)| {
         let queue = Arc::new(SfxQueue::new());
-        queue.push(SfxCmd { sfx, pan: 0.0, gain, variant: 7 });
+        queue.push(SfxCmd { sfx, pan: 0.0, gain, variant });
         (name, gain, Mixer::new(RATE, queue))
     });
     // Measure the actual scheduled stereo signal. The band meter folds it
