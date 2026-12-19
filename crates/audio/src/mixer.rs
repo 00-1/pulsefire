@@ -58,7 +58,7 @@ impl MixerControls {
     pub fn set_sfx_volume(&self, v: f32) {
         self.sfx_gain.store(unit(v).to_bits(), Ordering::Relaxed);
     }
-    /// Suppress pending movement cues while a failed run plays out.
+    /// Suppress movement cues and the boss entrance while a failed run plays out.
     /// Loading or seeking a song restores them.
     pub fn mute_warnings(&self, muted: bool) {
         self.warnings_muted.store(muted, Ordering::Release);
@@ -278,6 +278,20 @@ impl FrameEvent {
             ObstacleCue::Duck => 0.0,
         };
         Self { frame, patch: Patch::Sfx(Sfx::Obstacle(cue)), freq: 0.0, vel: 0.9, gate: 0.0, pan, var: 0.0, layer: 0 }
+    }
+
+    /// The boss rises on the song clock, independently of input calibration.
+    pub fn boss_rise(frame: i64, gain: f32) -> Self {
+        Self { frame, patch: Patch::Sfx(Sfx::BossRise), freq: 0.0, vel: gain, gate: 0.0, pan: 0.0, var: 0.0, layer: 0 }
+    }
+
+    /// Count-in metronomes stay on the music bus. Gameplay cues use the
+    /// SFX bus and wait until the callback containing their first sample.
+    fn scheduled_sfx(self) -> Option<Sfx> {
+        match self.patch {
+            Patch::Sfx(s @ (Sfx::Obstacle(_) | Sfx::BossRise)) => Some(s),
+            _ => None,
+        }
     }
 }
 
@@ -575,7 +589,7 @@ impl Mixer {
         // started. Warnings at that frame always wait for its first sample.
         let armed = self.events[..self.next].last().is_some_and(|e| e.frame == self.frame);
         self.next = events.partition_point(|e| {
-            e.frame < self.frame || (armed && e.frame == self.frame && !matches!(e.patch, Patch::Sfx(Sfx::Obstacle(_))))
+            e.frame < self.frame || (armed && e.frame == self.frame && e.scheduled_sfx().is_none())
         });
         self.events = events;
     }
@@ -590,6 +604,7 @@ impl Mixer {
     /// milliseconds of decay from the last level so the cut does not click.
     pub fn seek(&mut self, frame: i64) {
         self.controls.mute_warnings(false);
+        self.stop_boss_rise();
         self.declick = self.last;
         (self.duck, self.duck_target) = (0.0, 0.0);
         // The declick tail replaces the low-pass ringing out on its own.
@@ -636,6 +651,19 @@ impl Mixer {
     /// Feedback SFX are unaffected.
     pub fn set_music_fade(&mut self, span: Option<(i64, i64)>) {
         self.fade = span.filter(|(a, b)| b > a);
+        // A pause starts fading now. Section loops install a future fade
+        // at load time and must still get their entrance.
+        if self.fade.is_some_and(|(from, _)| from <= self.frame) {
+            self.stop_boss_rise();
+        }
+    }
+
+    /// A long growl belongs to its fight. Let the other feedback ring out.
+    fn stop_boss_rise(&mut self) {
+        for v in self.sfx.iter_mut().filter(|v| v.active && v.patch == Patch::Sfx(Sfx::BossRise)) {
+            self.release.add(v, self.dt, 1.0);
+            v.active = false;
+        }
     }
 
     pub fn set_playing(&mut self, p: bool) {
@@ -920,7 +948,7 @@ impl Mixer {
                     if e.frame > self.frame {
                         break;
                     }
-                    if matches!(e.patch, Patch::Sfx(Sfx::Obstacle(_))) {
+                    if e.scheduled_sfx().is_some() {
                         // The deck can pause or seek before the next block.
                         // Never arm a warning until its first sample is due.
                         if e.frame == block_end {
@@ -944,6 +972,9 @@ impl Mixer {
         // ambience synthesis can still start at sample zero of this buffer.
         before_pickup(0);
         self.drain_sfx(&mut remaining);
+        if self.controls.warnings_muted() {
+            self.stop_boss_rise();
+        }
         // A warning belongs to the exact song sample but uses SFX volume,
         // high-pass and voice limits. Keep pickups aligned to the callback
         // even when a warning splits a chunk. Finish clipping each chunk
@@ -952,7 +983,7 @@ impl Mixer {
         let mut finish_to = |m: &mut Self, end: usize| {
             // Scan once per warning interval. Once idle, only a new
             // command can wake this bus before the next warning.
-            let mut active = m.sfx.iter().any(|v| v.active);
+            let mut active = m.release.read < m.release.samples.len() || m.sfx.iter().any(|v| v.active);
             let mut first = true;
             while start < end {
                 let step = 2 * PICKUP_FRAMES;
@@ -977,7 +1008,7 @@ impl Mixer {
         if let Some(first) = warnings {
             for i in first..self.next {
                 let e = self.events[i];
-                let Patch::Sfx(sfx @ Sfx::Obstacle(_)) = e.patch else { continue };
+                let Some(sfx) = e.scheduled_sfx() else { continue };
                 // The deck can still be playing after movement has ended.
                 if self.fade.is_some_and(|(from, _)| e.frame >= from) || self.controls.warnings_muted() {
                     continue;
@@ -985,10 +1016,12 @@ impl Mixer {
                 let at = 2 * (e.frame - first_frame).max(0) as usize;
                 finish_to(self, at);
                 if let Some(slot) = self.sfx_slot(sfx) {
-                    // This deterministic whistle needs no random seed. Leave
+                    // These deterministic cues need no random seed. Leave
                     // the serial used for instrument timbres unchanged.
                     self.sfx[slot].start(e.patch, e.freq, e.vel * self.sfx_gain, e.gate, e.pan, e.var, self.serial);
-                    self.sfx[slot].cap_len(self.sfx_tail);
+                    if sfx != Sfx::BossRise {
+                        self.sfx[slot].cap_len(self.sfx_tail);
+                    }
                 }
             }
         }
@@ -1272,6 +1305,57 @@ mod tests {
             let weaker = level(22).min(level(64));
             assert!(weaker > 0.1, "both halves audible for {cue:?}");
             assert_eq!(level(43) < weaker * 0.1, cue == Right, "only Right has two pulses");
+        }
+    }
+
+    #[test]
+    fn boss_entrance_keeps_its_full_swell_and_leaves_the_downbeat_clear() {
+        let at = 1152;
+        let downbeat = at + 86_400;
+        let play = |block, muted| {
+            let mut m = Mixer::new(48_000, Arc::new(SfxQueue::new()));
+            m.controls().set_music_volume(0.0);
+            m.controls().set_sfx_volume(if muted { 0.0 } else { 1.0 });
+            m.load(Arc::from([FrameEvent::boss_rise(at as i64, 0.6)]), 0);
+            m.set_playing(true);
+            render_all(&mut m, downbeat + 480, block)
+        };
+        // Compare with the full-length one-shot at exactly the scheduled
+        // sample. One callback ends there, the other straddles it.
+        let q = Arc::new(SfxQueue::new());
+        q.push(SfxCmd { sfx: Sfx::BossRise, pan: 0.0, gain: 0.6, variant: 0 });
+        let reference = render_all(&mut Mixer::new(48_000, q), downbeat + 480 - at, 192);
+        for block in [192, 517] {
+            let pcm = play(block, false);
+            assert!(pcm[..2 * at].iter().all(|&x| x == 0.0));
+            assert!(pcm[2 * at..].iter().zip(&reference).all(|(x, y)| (x - y).abs() < 1e-6));
+            assert!(pcm[2 * (at + 48_000)..].iter().any(|x| x.abs() > 0.01));
+            assert!(pcm[2 * (downbeat - 480)..].iter().all(|x| x.abs() < 1e-6));
+        }
+        assert!(play(192, true).iter().all(|&x| x == 0.0));
+    }
+
+    #[test]
+    fn pause_failure_and_seek_release_only_the_boss_voice() {
+        for stop in 0..3 {
+            let q = Arc::new(SfxQueue::new());
+            let mut m = Mixer::new(48_000, q.clone());
+            m.load(Arc::from([FrameEvent::boss_rise(0, 0.6)]), 0);
+            m.set_playing(true);
+            render_all(&mut m, 48_000, 192);
+            let rise = |v: &&Voice| v.active && v.patch == Patch::Sfx(Sfx::BossRise);
+            assert_eq!(m.sfx.iter().filter(rise).count(), 1);
+            match stop {
+                0 => m.set_music_fade(Some((48_000, 52_800))),
+                1 => m.controls().mute_warnings(true),
+                _ => m.seek(48_000),
+            }
+            let tail = render_all(&mut m, 2400, 13);
+            assert!(tail[..96].iter().any(|x| x.abs() > 1e-4), "release {stop}");
+            assert!(tail[2400..].iter().all(|x| x.abs() < 1e-6), "silence {stop}");
+            assert_eq!(m.sfx.iter().filter(rise).count(), 0);
+            q.push(sfx(Sfx::UiSelect, 1));
+            assert!(render_all(&mut m, 48, 48).iter().any(|x| x.abs() > 0.01));
         }
     }
 
