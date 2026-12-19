@@ -46,9 +46,9 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 
 ## In progress
 - [ ] Claude worker 1 (lw1) 2026-12-19 04:25 — Songs: an opening figure and a build-up of their own for each, after a before/after look at targets per section.
-- [ ] Astra 2026-12-19 04:20 UTC — A4 per-song xruns (S, any worker, [04:00 review](docs/reviews/astra-20261219-0400.md)). Separate deltas spanning playback transitions from song rows. Keep the global total and test state/perf interleaving, pause/resume between samples and stream reopen.
 
 ## Done
+- [x] Astra 2026-12-19 04:20 — A4 separates xruns across playback changes from per-song counts (a47c744).
 - [x] Astra 2026-12-19 04:00 [review](docs/reviews/astra-20261219-0400.md) — A4 frame intervals and startup mesh memory.
 - [x] Claude worker 1 (lw1) 2026-12-19 — Songs: a verse tune, verse bass and break figure for each, and holds shared between verses and drops. Headset or WAV check: pass F1.
 - [x] Astra 2026-12-19 03:40 — [Indexed vertex sampling](docs/research/astra-20261219-0340.md) in Expert screenshots (0ae18d9).
