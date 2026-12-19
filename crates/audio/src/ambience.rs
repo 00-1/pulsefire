@@ -68,31 +68,31 @@ const fn scatter(grain: Grain, rate: f32, lo: f32, hi: f32, secs: f32, gain: f32
 
 static TABLE: [Bed; BEDS] = [
     // First Light: a soft dawn wind and birds.
-    Bed { wind: 0.22, band: [250.0, 600.0], root: 60.0, scatter: [scatter(Grain::Chirp, 0.7, 2200.0, 3600.0, 0.22, 0.05), NONE], ..CALM },
+    Bed { wind: 0.40, band: [250.0, 600.0], root: 60.0, scatter: [scatter(Grain::Chirp, 0.7, 2200.0, 3600.0, 0.22, 0.09), NONE], ..CALM },
     // Glasswork: thin cold air and glass.
-    Bed { wind: 0.14, band: [700.0, 1500.0], root: 74.0, scatter: [scatter(Grain::Chime, 0.8, 0.0, 0.0, 1.6, 0.06), NONE], ..CALM },
+    Bed { wind: 0.18, band: [700.0, 1500.0], root: 74.0, scatter: [scatter(Grain::Chime, 0.8, 0.0, 0.0, 1.6, 0.10), NONE], ..CALM },
     // Ember Relay: a fire.
-    Bed { wind: 0.26, band: [110.0, 260.0], root: 45.0, hum: 0.02, scatter: [scatter(Grain::Crackle, 9.0, 900.0, 3800.0, 0.03, 0.22), scatter(Grain::Crackle, 1.2, 300.0, 800.0, 0.07, 0.30)], ..CALM },
+    Bed { wind: 0.26, band: [110.0, 260.0], root: 45.0, hum: 0.02, scatter: [scatter(Grain::Crackle, 9.0, 900.0, 3800.0, 0.03, 0.55), scatter(Grain::Crackle, 1.2, 300.0, 800.0, 0.07, 0.75)], ..CALM },
     // Static Bloom: a warm meadow, insects and birds.
-    Bed { wind: 0.16, band: [300.0, 800.0], root: 65.0, scatter: [scatter(Grain::Chirp, 2.2, 3800.0, 5200.0, 0.16, 0.022), scatter(Grain::Chirp, 0.4, 1800.0, 2800.0, 0.30, 0.04)], ..CALM },
+    Bed { wind: 0.28, band: [300.0, 800.0], root: 65.0, scatter: [scatter(Grain::Chirp, 2.2, 3800.0, 5200.0, 0.16, 0.035), scatter(Grain::Chirp, 0.4, 1800.0, 2800.0, 0.30, 0.07)], ..CALM },
     // Lantern Drift: a night pond, crickets and drops.
-    Bed { wind: 0.12, band: [180.0, 420.0], root: 63.0, scatter: [scatter(Grain::Chirp, 2.6, 4000.0, 4400.0, 0.24, 0.022), scatter(Grain::Drop, 0.8, 500.0, 1000.0, 0.10, 0.06)], ..CALM },
+    Bed { wind: 0.28, band: [180.0, 420.0], root: 63.0, scatter: [scatter(Grain::Chirp, 2.6, 4000.0, 4400.0, 0.24, 0.045), scatter(Grain::Drop, 0.8, 500.0, 1000.0, 0.10, 0.11)], ..CALM },
     // Copper Circuit: a machine hall.
-    Bed { wind: 0.12, band: [160.0, 360.0], root: 43.0, hum: 0.05, scatter: [scatter(Grain::Crackle, 2.0, 1800.0, 3200.0, 0.05, 0.16), NONE], ..CALM },
+    Bed { wind: 0.24, band: [260.0, 600.0], root: 55.0, hum: 0.016, scatter: [scatter(Grain::Crackle, 2.0, 1800.0, 3200.0, 0.05, 0.45), NONE], ..CALM },
     // Undertow: under water.
-    Bed { wind: 0.30, band: [90.0, 240.0], root: 37.0, hum: 0.03, scatter: [scatter(Grain::Drop, 4.5, 260.0, 900.0, 0.09, 0.07), NONE], ..CALM },
+    Bed { wind: 0.30, band: [90.0, 240.0], root: 49.0, hum: 0.014, scatter: [scatter(Grain::Drop, 4.5, 260.0, 900.0, 0.09, 0.08), NONE], ..CALM },
     // Parallax Engine: a storm far off and a reactor.
-    Bed { wind: 0.30, band: [120.0, 420.0], root: 35.0, hum: 0.05, ..CALM },
+    Bed { wind: 0.30, band: [120.0, 420.0], root: 47.0, hum: 0.018, ..CALM },
     // Moth Parade: a street at night, a lamp's buzz.
-    Bed { wind: 0.12, band: [200.0, 480.0], root: 46.0, hum: 0.03, scatter: [scatter(Grain::Chirp, 3.2, 4400.0, 4900.0, 0.18, 0.020), NONE], ..CALM },
+    Bed { wind: 0.22, band: [200.0, 480.0], root: 58.0, hum: 0.012, scatter: [scatter(Grain::Chirp, 3.2, 4400.0, 4900.0, 0.18, 0.040), NONE], ..CALM },
     // Salt Radio: snow wind, whistling.
-    Bed { wind: 0.22, band: [450.0, 1200.0], hiss: 0.012, hiss_hz: 4500.0, swell_hz: 0.07, root: 52.0, ..CALM },
+    Bed { wind: 0.28, band: [450.0, 1200.0], hiss: 0.012, hiss_hz: 4500.0, swell_hz: 0.07, root: 52.0, ..CALM },
     // Second Wind: the sea.
-    Bed { wind: 0.14, band: [250.0, 700.0], hiss: 0.10, hiss_hz: 900.0, swell_hz: 0.12, root: 62.0, ..CALM },
+    Bed { wind: 0.14, band: [250.0, 700.0], hiss: 0.065, hiss_hz: 900.0, swell_hz: 0.12, root: 62.0, ..CALM },
     // Night Courier: rain on a city.
-    Bed { wind: 0.12, band: [120.0, 260.0], hiss: 0.035, hiss_hz: 2600.0, hum: 0.02, root: 42.0, scatter: [scatter(Grain::Drop, 12.0, 900.0, 2400.0, 0.03, 0.035), NONE], ..CALM },
+    Bed { wind: 0.16, band: [120.0, 260.0], hiss: 0.030, hiss_hz: 2600.0, hum: 0.010, root: 54.0, scatter: [scatter(Grain::Drop, 12.0, 900.0, 2400.0, 0.03, 0.035), NONE], ..CALM },
     // Tin Carousel: a fairground after closing, tin chimes.
-    Bed { wind: 0.16, band: [250.0, 700.0], root: 80.0, scatter: [scatter(Grain::Chime, 0.5, 0.0, 0.0, 0.9, 0.05), scatter(Grain::Crackle, 0.5, 1200.0, 2000.0, 0.06, 0.12)], ..CALM },
+    Bed { wind: 0.30, band: [250.0, 700.0], root: 80.0, scatter: [scatter(Grain::Chime, 0.5, 0.0, 0.0, 0.9, 0.10), scatter(Grain::Crackle, 0.5, 1200.0, 2000.0, 0.06, 0.40)], ..CALM },
 ];
 
 /// A sounding grain. `pan` is the two channel gains.
