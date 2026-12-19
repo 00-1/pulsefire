@@ -32,7 +32,7 @@ import headset_log
 PKG = "uk.home.pulsefire"
 ACTIVITY = f"{PKG}/android.app.NativeActivity"
 PORT = 4300
-LIMIT = 300
+LIMIT = 360  # The CI step gives it 390 s.
 LEFT, RIGHT = "/user/hand/left/input", "/user/hand/right/input"
 CRASH = re.compile(r" F DEBUG| F libc|FATAL EXCEPTION|ANR in " + re.escape(PKG) + r"|pulsefire: .*panic:|MISUSE")
 
@@ -282,6 +282,43 @@ def faulty_runtime(log, out):
         dump_stacks(out / "failed-wait.stacks")
     need("instance destroyed" in log.text(log.at), "failed wait: OpenXR instance destroyed")
     need("run pause" in log.text(song), "failed wait: run paused and saved")
+
+
+def route_change(log, out):
+    """The output device goes away mid-song (headphones pulled, Bluetooth
+    dropped). The run must pause, the stream open again on a worker, and
+    RESUME play on with sound, without the game leaving."""
+    print("\n-- audio device change in a song")
+    shell(f"am force-stop {PKG}")
+    shell("setprop debug.pulsefire.fail audio-route", check=True)
+    headset = open_again(log, "route change")
+    headset.press(f"{RIGHT}/a/click", 500)
+    log.wait(r"screen SongSelect", "route change: songs", must=True)
+    log.mark()
+    headset.press(f"{RIGHT}/a/click", 500)
+    log.wait(r"run start kind=song", "route change: song started", must=True)
+    song = log.at
+    pid = shell(f"pidof {PKG}")
+    shoot(headset, 2)
+    after_stall(log, headset, song)
+    # The game takes the device away after 3 s of unbroken play.
+    log.wait(r"injected audio-route failure", "route change: the device went mid-song", 15, must=True)
+    # Look on from the loss only: an emulator stall before it also pauses.
+    log.at = lost = log.path.read_bytes().index(b"injected audio-route failure", log.at)
+    log.wait(r"audio stream disconnected; reopening on a worker", "route change: seen as a disconnect, not a stall")
+    log.wait(r"run pause", "route change: run paused")
+    log.wait(headset_log.RE["reopen"], "route change: reopen worker finished")
+    log.wait(r"audio route: device \d+ type \d+ -> ", "route change: the new device's route looked up")
+    resume(log, headset, "route change")
+    after_stall(log, headset, lost)
+    errors = return_errors(log.text(lost).splitlines(), mixer(out, "audio_route.txt"), pid)
+    need(not errors, "route change: " + ("; ".join(errors) or "48 kHz stereo track active after RESUME"))
+    text = log.text(song)
+    need(shell(f"pidof {PKG}") == pid and "fatal:" not in text and "pulsefire exited" not in text,
+         "route change: the game plays on")
+    need("audio recovery exhausted" not in text, "route change: sound came back")
+    shell("setprop debug.pulsefire.fail off", check=True)
+    shell(f"am force-stop {PKG}")
 
 
 def runtime_lost(log, out, headset, what, code, why):
@@ -716,6 +753,7 @@ def play_debug(apk, out, log):
             audio_stall(log, out, fault)
         faulty_runtime(log, out)
         session_lost(log, out)
+        route_change(log, out)
         runtime_gone(log, out)
     finally:
         shell("setprop debug.pulsefire.fail off", check=True)

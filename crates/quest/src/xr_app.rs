@@ -732,6 +732,8 @@ unsafe fn run_vulkan(
 
     #[cfg(feature = "fault-injection")]
     let fault = crate::fault::configured();
+    #[cfg(feature = "fault-injection")]
+    let mut route_change = crate::fault::RouteChange::default();
     let result: LoopResult<()> = (|| 'main: loop {
         if poll_activity(app, &mut lc) {
             let start = Instant::now();
@@ -852,6 +854,11 @@ unsafe fn run_vulkan(
             rest = Rest::Awake; // Back before the stream was closed: it plays on.
         }
         let back = rest == Rest::Asleep;
+        #[cfg(feature = "fault-injection")]
+        if let Some(a) = audio.as_ref().filter(|_| route_change.due(fault, game.playing(), Instant::now())) {
+            log::info!("injected audio-route failure: the output device went away");
+            a.flag_disconnected();
+        }
         let due = recovery.waiting() && recovery.due(Instant::now());
         if lc.running() && !reopening.busy() && (retry || back || due || audio.as_ref().is_some_and(|a| a.disconnected())) {
             let stalled = audio.as_ref().is_some_and(|a| a.stalled());
