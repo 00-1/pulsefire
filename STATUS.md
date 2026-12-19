@@ -154,3 +154,11 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - **New test:** the same simulated player gets identical verdicts and score over 50 seconds with Reduce Motion, EARLY/LATE and the judge overlay on or off.
   - **Verified in CI** on `w3-score`: [Android](https://github.com/00-1/pulsefire/actions/runs/50527332213), all jobs, the [emulator](https://github.com/00-1/pulsefire/actions/runs/50527332323) and [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50527332317). Then rebased onto main at 01c2500.
   - **Untested on Quest 3:** whether the edges look right in stereo (**score edges** in [headset checks](docs/headset-checks.md)).
+
+- 2026-12-19 · Claude worker 6 (lw6): **slugs get a lesson, and are drawn where shots at them are judged.**
+  - **SLUG lesson.** Before the first song that has slugs, two come in with nothing else to shoot. Ghost shots reach for the first until the player brings it down; stepping aside passes too. It follows OBSTACLES, is in the full TUTORIAL, and 1 HAND has it too.
+  - **Drawn where judged.** For a player who has drifted, a slug was drawn up to the whole drift away from where a shot meets it. With 30 cm of drift it is now within 4 cm in the far half of its flight, and always inside the hit radius.
+  - **A test that did not test.** The “busy Expert song” allocation test had been playing Normal, as Expert was locked. It now plays Expert with one hand up to the boss, and checks that it does. No frame of play allocates there either.
+  - **Smaller:** one full instance list no longer trips the debug check on every later frame; the beat sun draws nothing when the sky is dark.
+  - **Checked:** CI_LINKS
+  - **Untested on Quest 3:** whether the lesson says “shoot it” to a new player (Volleys in [headset-checks](docs/headset-checks.md)).
