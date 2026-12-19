@@ -645,6 +645,8 @@ impl FrontEnd {
             if *s != Some(stats) {
                 *s = Some(stats);
                 self.dirty |= song == self.song && self.screen == Screen::SongSelect;
+                // A newly rated chart can make NEXT available on Results.
+                self.dirty |= self.screen == Screen::Results;
                 if self.screen == Screen::Records {
                     self.dirty |= self.record_focus.is_some_and(|i| matches!(self.layout.buttons[i].act, Act::Record(n, _) if n == song));
                 }

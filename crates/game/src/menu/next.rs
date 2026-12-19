@@ -423,6 +423,8 @@ mod tests {
         rate_song(&mut d, 2, 3, 4);
         assert_eq!(finish(&mut d, pass(1)), None, "too hard one-handed");
         rate_song(&mut d, 2, 5, 3);
+        d.frame(MenuInput::default());
+        assert!(d.fe.layout().find(Act::NextStep).is_some(), "rating arrived while Results was open");
         assert_eq!(finish(&mut d, pass(1)), Some(NextStep::Song(2)));
         d.click(Act::NextStep);
         assert_eq!((d.fe.song, d.fe.difficulty, d.fe.chosen_modifier()), (2, Difficulty::Normal, Modifier::OneHand));
