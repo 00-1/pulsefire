@@ -105,6 +105,8 @@ class Log:
         self.run, self.live, self.warm = None, False, 0
         self.missed = self.frames = self.xruns = None
         self.xruns_total = 0
+        self.mixed_callbacks = False
+        self.mixed_over = 0
         for raw in lines:
             m = TAG.search(raw)
             if m:
@@ -119,6 +121,7 @@ class Log:
             self.errors.append(s)
         if "start" in got:
             self.close("app restarted")
+            self.mixed_callbacks = False
             self.launches.append({"build": got["start"][1], "glow": "on", "poll": "off", "eye": "-"})
             self.missed = self.frames = self.xruns = None
         here = self.launches[-1] if self.launches else {"build": "?", "glow": "on", "poll": "off", "eye": "-"}
@@ -128,6 +131,10 @@ class Log:
             here["eye"] = got["eye"][2] + "%"
         if "poll" in got:
             here["poll"] = got["poll"][0] + "ms"
+        # CallbackStats::take reports a whole interval. Even a pause and
+        # resume between two samples makes that interval ambiguous.
+        if got.keys() & {"run", "pause", "resume", "quit", "end"}:
+            self.mixed_callbacks = True
         if "run" in got:
             self.close("restarted")
             words = dict(w.split("=", 1) for w in s.split() if "=" in w)
@@ -161,15 +168,19 @@ class Log:
         f = [num(x) for x in got["frame"]]
         missed, frames = grown(self.missed, f[4]), grown(self.frames, f[5])
         self.missed, self.frames = f[4], f[5]
+        if "cb" in got:
+            over = num(got["cb"][2])
+            if self.mixed_callbacks:
+                self.mixed_over += over
+                self.mixed_callbacks = False
+            elif self.run and self.live:
+                self.run["callbacks"] += 1
+                self.run["over"] += over
         if not (self.run and self.live):
             return
         r = self.run
         r["missed"] += missed
         r["frames"] += frames
-        if "cb" in got:
-            # CallbackStats::take resets this count on each perf tick.
-            r["callbacks"] += 1
-            r["over"] += num(got["cb"][2])
         if self.warm > 0:
             self.warm -= 1
             return
@@ -274,6 +285,8 @@ def checks(log):
     over = sum(r["over"] for r in log.runs)
     if any(r["callbacks"] for r in log.runs):
         add("A4", "FAIL" if over else "PASS", f"audio callbacks over budget while playing: {over:.0f}")
+    if log.mixed_over:
+        add("A4", "LOOK", f"audio callbacks over budget across playback transitions: {log.mixed_over:.0f}")
     if h["state"] or h["audio_perf"]:
         add("A4", "LOOK" if log.xruns_total else "PASS", f"audio xruns: {log.xruns_total:.0f}")
     if h["state"]:
@@ -379,6 +392,7 @@ def self_test():
     stream.line("run start kind=song song=glasswork diff=normal")
     tick = next(line.split("pulsefire: ")[1] for line in sample().splitlines() if "perf 90Hz" in line)
     tick = tick.replace("over 0", "over 1").replace("xruns 0", "xruns 2")
+    stream.line(tick.replace("over 1", "over 0").replace("xruns 2", "xruns 0"))
     for _ in range(2):
         stream.line("AAudio: rate 48000 ch 2 fmt PCM_Float sharing Exclusive perf LowLatency burst 96 buffer 192/768")
         stream.line(tick)
@@ -388,6 +402,32 @@ def self_test():
     stream.line("run pause")
     stream.line(tick.replace("xruns 2", "xruns 3"))
     assert stream.xruns_total == 5 and stream.run["xruns"] == 4 and stream.run["over"] == 2
+    assert stream.mixed_over == 1  # Before pause, reported while paused.
+    stream.line(tick)  # Entirely paused.
+    stream.line("run resume")
+    stream.line(tick.replace("over 1", "over 2"))  # Paused work reported after resume.
+    assert stream.mixed_over == 3 and stream.run["over"] == 2
+    stream.line("run pause")
+    stream.line("run resume")
+    stream.line(tick)
+    stream.line(tick)
+    assert stream.mixed_over == 4 and stream.run["over"] == 3
+    stream.line("run quit")
+    stream.line(tick)
+    assert stream.mixed_over == 5
+
+    short = Log([])
+    short.line("run start kind=song song=glasswork diff=normal")
+    short.line(tick)
+    short.line("run end cleared=1 grade=S")
+    short.line(tick)
+    assert short.runs[0]["callbacks"] == 0
+
+    def callback_checks(log):
+        return [(v, t) for block, v, t in checks(log) if block == "A4" and t.startswith("audio callbacks")]
+
+    assert callback_checks(short) == [("LOOK", "audio callbacks over budget across playback transitions: 2")]
+    assert ("FAIL", "audio callbacks over budget while playing: 3") in callback_checks(stream)
     assert "No pulsefire lines" in report("nothing here")
     print("headset_log.py: ok")
 
