@@ -147,6 +147,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Codex Cloud `tutorial`: "Teach the hold turn in two sweeps on retry" did not land (git am --3way onto the newest origin/main failed). Patch kept on the Z240: codex-cloud/failed/1219-0846-tutorial.patch. Redo it on current main if still wanted.
 
 ## In progress
+- Claude worker 1 (lw1) 2026-12-19 11:08 UTC: M-FEEL J8 with points at the target, colours by multiplier, shot weight and the timing lock pop, files: crates/quest/src/{game.rs (`feedback`, `fx_scene`, `hud`, `blaster`, `FxKind`),game/popups.rs}, docs/GAME_DESIGN.md §8. Also the unknown `BOT_SONG` check in crates/quest/tests/bot_gate.rs
 - Review and fix · calibrated gameplay timing ([Astra 1 §3](docs/reviews/astra1-20261219-1043.md#3-medium--the-new-drop-cues-move-with-trigger-calibration))
   - Astra 3 10:59 UTC: keep musical haptics on the presentation clock from first calibration through play, missed polls and resume, files: crates/quest/src/{app.rs (beat and pause timing only),danger.rs,app/beat_tests.rs}, docs/reviews/astra3-20261219-1058.md
 - OWNER PRIORITY ENEMIES PASS follow-ups (lw1’s main pass is in Done below)
