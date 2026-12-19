@@ -6,6 +6,7 @@ mod moments;
 
 use crate::mixer::FrameEvent;
 use crate::rng::Rng;
+use crate::synth;
 use crate::synth::{midi_to_hz, Instr, Patch};
 use pulsefire_core::chart::{Chart, Difficulty, Hand, Note, NoteKind, Shape, HOLD_TICK};
 use pulsefire_core::tempo::{TempoChange, TempoMap, PPQ};
@@ -1076,6 +1077,9 @@ fn last_drop_tick(sections: &[Section]) -> Option<u64> {
     Some(before.map_or(0, |b| b as u64 + 1) * BAR)
 }
 
+/// Velocity of the roll under a build, at its middle and at the drop.
+const ROLL_VEL: (f32, f32) = (0.12, 0.6);
+
 /// Where the moment before the last drop starts.
 fn moment_tick(sections: &[Section]) -> Option<u64> {
     last_drop_tick(sections)?.checked_sub(moments::SPAN)
@@ -1538,7 +1542,13 @@ impl Song {
         let mut rng = Rng::new(self.spec.seed ^ 0xA5A5);
         let climb = self.last_drop_tick().unwrap_or(u64::MAX);
         let kit = crate::kit::number(self.spec.id) as f32;
-        self.events
+        let builds = self.builds();
+        // How far each build has come, 0..1, at the start of a pad's bar.
+        let risen = |tick: u64| {
+            let (from, to) = builds.iter().find(|(from, to)| (*from..*to).contains(&tick))?;
+            Some((tick - from) as f32 / (to - from).saturating_sub(BAR).max(1) as f32)
+        };
+        let mut out: Vec<FrameEvent> = self.events
             .iter()
             .enumerate()
             .map(|(i, e)| {
@@ -1580,11 +1590,70 @@ impl Song {
                     },
                     gate,
                     pan,
-                    var: rng.f32(),
+                    var: {
+                        let r = rng.f32();
+                        match risen(e.tick) {
+                            Some(k) if e.instr == Instr::Pad && !self.spec.tutorial => synth::opening(r, k),
+                            _ => r,
+                        }
+                    },
                     layer: 0,
                 }
             })
-            .collect()
+            .collect();
+        out.extend(self.build_rolls().into_iter().map(|(tick, vel)| FrameEvent {
+            frame: self.tempo.tick_to_frame(tick, rate),
+            patch: Patch::Instr(Instr::Snare),
+            freq: kit,
+            vel,
+            gate: 0.05,
+            pan: 0.05,
+            var: 0.5,
+            layer: 0,
+        }));
+        out.sort_by_key(|e| e.frame);
+        out
+    }
+
+    /// Ticks each build starts and ends on.
+    fn builds(&self) -> Vec<(u64, u64)> {
+        let mut at = 0;
+        let runs = self.bar_sections.chunk_by(|a, b| a == b).map(|run| {
+            let from = at;
+            at += run.len() as u64 * BAR;
+            (run[0], from, at)
+        });
+        runs.filter(|r| r.0 == Build).map(|r| (r.1, r.2)).collect()
+    }
+
+    /// The snare under the second half of every build: eighths, sixteenths,
+    /// then thirty-seconds on the last beat, growing all the way. (tick,
+    /// velocity). Only the mixer hears of it: charts come from `events`.
+    fn build_rolls(&self) -> Vec<(u64, f32)> {
+        if self.spec.tutorial {
+            return Vec::new();
+        }
+        let taken: std::collections::BTreeSet<u64> =
+            self.events.iter().filter(|e| e.section == Build && matches!(e.instr, Instr::Snare | Instr::Clap)).map(|e| e.tick).collect();
+        let moment = moments::of(self.spec.id).zip(moment_tick(&self.bar_sections));
+        let silent = |t: u64| moment.is_some_and(|(m, t0)| (t0..t0 + moments::SPAN).contains(&t) && m.silent(t - t0));
+        let mut out = Vec::new();
+        for (from, to) in self.builds() {
+            let mid = from + (to - from) / 2;
+            for tick in (mid..to).step_by(S16 as usize / 2) {
+                let (st, half) = (tick % BAR / S16, tick % S16 != 0);
+                let k = (tick - mid) as f32 / (to - mid) as f32;
+                let plays = if half {
+                    self.spec.feel == Feel::Straight && tick + BEAT >= to
+                } else {
+                    self.spec.feel.has_step(st) && (k >= 0.25 || st % 2 == 0)
+                };
+                if plays && !taken.contains(&tick) && !silent(tick) {
+                    out.push((tick, ROLL_VEL.0 + (ROLL_VEL.1 - ROLL_VEL.0) * k * k));
+                }
+            }
+        }
+        out
     }
 
     /// The hook and a quieter arpeggio can share a voice and tick.
@@ -2769,6 +2838,42 @@ mod tests {
     }
 
     #[test]
+    fn builds_roll_faster_and_open_up_without_changing_a_chart() {
+        for spec in CATALOGUE {
+            let song = Song::generate(spec);
+            let compiled = song.compile(48_000);
+            assert!(compiled.windows(2).all(|w| w[0].frame <= w[1].frame), "{}: out of order", spec.id);
+            let rolls = song.build_rolls();
+            assert_eq!(compiled.len(), song.events.len() + rolls.len());
+            let pads = |t: u64| {
+                let at = song.tempo.tick_to_frame(t, 48_000);
+                compiled.iter().find(|e| e.frame == at && e.patch == Patch::Instr(Instr::Pad)).map(|e| e.var)
+            };
+            for (from, to) in song.builds() {
+                let want = if spec.tutorial { [1800.0; 3] } else { [600.0, 4000.0, 1800.0] };
+                for (t, want) in [from, to - BAR, to].into_iter().zip(want) {
+                    // Only a signature moment may silence a bar's pads.
+                    let Some(var) = pads(t) else {
+                        assert!(t == to - BAR && Some(to) == song.last_drop_tick(), "{}: no pads", spec.id);
+                        continue;
+                    };
+                    assert!((synth::pad_hz(var) - want).abs() < 1.0, "{}: {}", spec.id, synth::pad_hz(var));
+                }
+                let within = |a: u64, b: u64| rolls.iter().filter(move |r| (a..b).contains(&r.0)).map(|r| r.1);
+                assert_eq!(within(from, from + (to - from) / 2).count(), 0);
+                if !spec.tutorial {
+                    let v: Vec<f32> = within(from, to).collect();
+                    assert!(!v.is_empty() && v.windows(2).all(|w| w[0] < w[1]), "{}", spec.id);
+                }
+            }
+            let last = song.last_drop_tick().unwrap();
+            if let Some((m, t0)) = moments::of(spec.id).zip(moment_tick(&song.bar_sections)) {
+                assert!(rolls.iter().filter(|r| (t0..last).contains(&r.0)).all(|r| !m.silent(r.0 - t0)), "{}", spec.id);
+            }
+        }
+    }
+
+    #[test]
     fn breaks_are_calmer_than_drops() {
         for spec in CATALOGUE {
             let song = Song::generate(spec);
@@ -3206,9 +3311,10 @@ mod tests {
             assert!(song.bar_sections[bar] == Drop && song.bar_sections[bar - 1] != Drop, "{}", spec.id);
             let at = song.tempo.tick_to_frame(drop, 48_000);
             let ratio = 2f32.powf(f32::from(spec.key_lift) / 12.0);
-            for ((a, b), e) in song.compile(48_000).iter().zip(flat.compile(48_000)).zip(&song.events) {
-                let want = if a.frame >= at && e.note != 0 { b.freq * ratio } else { b.freq };
-                assert!((a.freq - want).abs() <= want * 1e-4, "{} {e:?}", spec.id);
+            for (a, b) in song.compile(48_000).iter().zip(flat.compile(48_000)) {
+                // Kit numbers and unpitched voices sit below any note.
+                let want = if a.frame >= at && b.freq > 20.0 { b.freq * ratio } else { b.freq };
+                assert!((a.freq - want).abs() <= want * 1e-4, "{} {a:?}", spec.id);
             }
             // The chimes' root climbs with it and keeps the chord's colour.
             let (notes, key) = (song.hit_notes(48_000), crate::SfxCmd::milestone_key(spec.id));

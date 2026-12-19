@@ -259,6 +259,24 @@ impl Sfx {
     }
 }
 
+/// A pad's low-pass outside a build, and where it starts and ends in one.
+const PAD_HZ: f32 = 1800.0;
+const PAD_OPENS: (f32, f32) = (600.0, 4000.0);
+const PAD_STEPS: f32 = 16.0;
+
+/// The `var` of a pad `k` (0..1) of the way through a build: the fraction
+/// still sets its phases, and the whole part how far its filter is open.
+pub(crate) fn opening(var: f32, k: f32) -> f32 {
+    var.clamp(0.0, 0.99) + 1.0 + (k.clamp(0.0, 1.0) * PAD_STEPS).round()
+}
+
+pub(crate) fn pad_hz(var: f32) -> f32 {
+    if var < 1.0 {
+        return PAD_HZ;
+    }
+    PAD_OPENS.0 * (PAD_OPENS.1 / PAD_OPENS.0).powf((var.floor() - 1.0) / PAD_STEPS)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Patch {
     Instr(Instr),
@@ -288,6 +306,8 @@ pub struct Voice {
     /// Shapes the drums.
     kit: &'static Kit,
     vel: f32,
+    /// A pad's low-pass, Hz.
+    cutoff: f32,
     pub(crate) gl: f32,
     pub(crate) gr: f32,
     ph: [f32; 3],
@@ -329,6 +349,7 @@ impl Default for Voice {
             freq: 0.0,
             kit: kit::of(0.0),
             vel: 0.0,
+            cutoff: PAD_HZ,
             gl: 0.0,
             gr: 0.0,
             ph: [0.0; 3],
@@ -479,6 +500,7 @@ impl Voice {
             freq,
             kit,
             vel,
+            cutoff: if patch == Patch::Instr(Instr::Pad) { pad_hz(var) } else { PAD_HZ },
             gl: a.cos(),
             gr: a.sin(),
             ph: [0.0, 0.25 * var, 0.5 * var],
@@ -714,8 +736,9 @@ impl Voice {
                 let f = self.freq;
                 let (a, b) = (tri(adv(&mut self.ph[0], f * 1.003, dt)), tri(adv(&mut self.ph[1], f * 0.997, dt)));
                 let raw = a + b + 0.5 * tri(adv(&mut self.ph[2], f * 2.0, dt));
-                let y = onepole(&mut self.lp, raw * 0.4, 1800.0, dt);
-                let d = onepole(&mut self.side_lp, (a - b) * 0.4, 1800.0, dt);
+                let fc = self.cutoff;
+                let y = onepole(&mut self.lp, raw * 0.4, fc, dt);
+                let d = onepole(&mut self.side_lp, (a - b) * 0.4, fc, dt);
                 let env = ar(t, 0.35, self.gate, 0.6) * v * 0.2;
                 self.side = d * env * 0.8;
                 y * env
