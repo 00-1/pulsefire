@@ -1065,7 +1065,8 @@ fn obstacle_gallery(cam: &mut Camera, out: &Path) {
     }
 }
 
-/// A hit breaking up and a miss crumbling, as `debris-<what>.png`.
+/// A hit breaking up, a miss crumbling and the labels over a new multiplier
+/// and a combo milestone, as `debris-<what>.png`.
 fn debris_gallery(cam: &mut Camera, out: &Path) {
     let song = Song::generate(find("static-bloom").expect("static-bloom"));
     let pulses = pulsefire::game::PulseTrack::from_song(&song);
@@ -1078,7 +1079,7 @@ fn debris_gallery(cam: &mut Camera, out: &Path) {
         let music = pulses.at(beat);
         matches!(g.role, pulsefire_core::judge::Role::Note) && music.backdrop < 0.05 && music.kick < 0.05
     }).expect("Static Bloom tap between accents") + 1;
-    for (name, shots, ms) in [("hit-40", 12, 0), ("hit-120", 12, 80), ("hit-250", 12, 210), ("miss", 0, 60), ("quiet-40", quiet, 0)] {
+    for (name, shots, ms) in [("hit-40", 12, 0), ("hit-120", 12, 80), ("hit-250", 12, 210), ("miss", 0, 60), ("quiet-40", quiet, 0), ("tier", 10, 60), ("milestone", 25, 60)] {
         let mut play = Play::new(&chart, RATE, HEAD);
         play.view = pulsefire::app::view_of(&Profile::default(), "static-bloom");
         let mut frame = render_frame(&mut play, shots);

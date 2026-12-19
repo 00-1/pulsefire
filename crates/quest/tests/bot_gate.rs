@@ -139,6 +139,7 @@ fn play_all(style: BotStyle, tag: &str, modifier: Modifier, check: Check) -> (Ve
     let mut charts = 0;
     // BOT_SONG=static-bloom plays one song, to look into a failure.
     let only = std::env::var("BOT_SONG").ok();
+    assert!(only.as_deref().map_or(true, |o| songs.iter().any(|s| s.1 == o)), "BOT_SONG={only:?} is not in {songs:?}");
     for &(idx, id) in songs.iter().filter(|s| only.as_deref().map_or(true, |o| o == s.1)) {
         d.style = style.for_song(id);
         let mut guard = 0;

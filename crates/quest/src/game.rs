@@ -16,6 +16,7 @@ mod grade;
 mod hit_glow;
 mod hold_input;
 mod listener;
+mod popups;
 mod rest;
 mod scoring;
 
@@ -225,10 +226,17 @@ pub const KICK_CAP_M: f32 = 0.12;
 const KICK_REACH: f32 = 1.5;
 const KICK_SECS: f64 = 0.25;
 const MAX_KICKS: usize = 32;
-/// Blaster recoil: the barrel slides back this far on every trigger edge.
+/// Blaster recoil on every trigger edge: the barrel slides back this far, and
+/// the drawn gun tips up and back. The aim, its sight and the tracer stay.
 const RECOIL_M: f32 = 0.025;
+const RECOIL_TIP_DEG: f32 = 7.0;
+const RECOIL_PUSH_M: f32 = 0.015;
+/// Star at the muzzle: about two frames, and the length of its arms.
+const STAR_SECS: f64 = 0.025;
+const STAR_M: f32 = 0.11;
 /// Live one-shot effects (miss ghosts, judgement marks, shock rings).
-const MAX_FX: usize = 24;
+const MAX_FX: usize = 30;
+/// Grade words, and as many labels above them.
 const MAX_MARKS: usize = 6;
 const GHOST_SECS: f64 = 0.2;
 const MARK_SECS: f64 = 0.4;
@@ -397,6 +405,8 @@ enum FxKind {
     Ghost { size: f32 },
     /// Short floating word at the hit point.
     Mark(Judgement),
+    /// What the hit was worth, on a line above its word.
+    Gain(popups::Gain),
     /// Expanding flat ring (Perfect flash, mine shockwave).
     Shock { radius: f32, secs: f32 },
 }
@@ -412,7 +422,7 @@ struct Fx {
 fn fx_secs(k: FxKind) -> f64 {
     match k {
         FxKind::Ghost { .. } => GHOST_SECS,
-        FxKind::Mark(_) => MARK_SECS,
+        FxKind::Mark(_) | FxKind::Gain(_) => MARK_SECS,
         FxKind::Shock { secs, .. } => secs as f64,
     }
 }
@@ -587,6 +597,9 @@ pub struct Play {
     fx: Vec<Fx>,
     /// Display-clock seconds of the latest combo milestone / combo break.
     combo_swell: f64,
+    /// The same of the latest multiplier step.
+    mult_swell: f64,
+    roll: popups::Roll,
     combo_ring: Option<[f32; 3]>,
     combo_break: f64,
     mine_hit: f64,
@@ -688,6 +701,8 @@ impl Play {
             clangs: Vec::with_capacity(deflect::MAX_CLANGS),
             fx: Vec::with_capacity(MAX_FX),
             combo_swell: f64::MIN,
+            mult_swell: f64::MIN,
+            roll: popups::Roll::default(),
             combo_ring: None,
             combo_break: f64::MIN,
             mine_hit: f64::MIN,
@@ -1026,6 +1041,7 @@ impl Play {
         let mut batch = std::mem::take(&mut self.pending);
         let mut presses = batch.iter().filter(|e| e.kind == InputKind::Press);
         let before_mult = self.score.multiplier();
+        let (before_score, shown) = (self.score.score, self.roll.shown(self.score.score, t));
         let mut milestone = None;
         let mut played = start;
         for i in start..self.outcomes.len() {
@@ -1047,7 +1063,7 @@ impl Play {
             if o.part == Part::Obstacle {
                 self.judged_dodge(&o, t, cues);
             }
-            let (combo, points) = (self.score.combo, self.score.score);
+            let (combo, mult, points) = (self.score.combo, self.score.multiplier(), self.score.score);
             self.score_part(&o);
             if let Some(p) = &mut self.pace {
                 p.scored(&o, self.score.score - points);
@@ -1082,6 +1098,7 @@ impl Play {
                 continue;
             }
             self.feedback(&o, t, cues);
+            self.popup(&o, combo, mult, self.score.score - points, t);
             self.boss_feels(&o, t, cues);
         }
         self.outcomes.truncate(played);
@@ -1105,7 +1122,13 @@ impl Play {
             });
             p.advance(until);
         }
+        if self.score.score != before_score {
+            self.roll.restart(shown, t);
+        }
         let after_mult = self.score.multiplier();
+        if after_mult > before_mult {
+            self.mult_swell = t;
+        }
         // One accent per update, however many thresholds were crossed.
         self.heat.set(show::heat_for(after_mult), t);
         if milestone.is_some() || after_mult > before_mult {
@@ -1212,10 +1235,10 @@ impl Play {
     }
 
     fn push_fx(&mut self, fx: Fx) {
-        if let FxKind::Mark(_) = fx.kind {
-            let marks = self.fx.iter().filter(|f| matches!(f.kind, FxKind::Mark(_))).count();
-            if marks >= MAX_MARKS {
-                let oldest = self.fx.iter().position(|f| matches!(f.kind, FxKind::Mark(_))).unwrap();
+        if matches!(fx.kind, FxKind::Mark(_) | FxKind::Gain(_)) {
+            let like = |f: &Fx| std::mem::discriminant(&f.kind) == std::mem::discriminant(&fx.kind);
+            if self.fx.iter().filter(|f| like(f)).count() >= MAX_MARKS {
+                let oldest = self.fx.iter().position(like).unwrap();
                 self.fx.remove(oldest);
             }
         }
@@ -1764,17 +1787,23 @@ impl Play {
                         sight = held_sight_alpha(drift);
                     }
                 }
+                // The barrel runs hotter with the multiplier.
+                let charge = show::heat_for(self.score.multiplier());
                 if calm {
-                    blaster(scene, hp, h, self.view.hands[h], 0.0, 0.0, sight);
+                    blaster(scene, hp, h, self.view.hands[h], GunLook { charge, sight, ..GunLook::default() });
                     continue;
                 }
                 let flash = (1.0 - ((t - self.last_hit[h]) / 0.15) as f32).clamp(0.0, 1.0);
-                let recoil = RECOIL_M * spring_release((t - self.last_shot[h]) as f32);
-                blaster(scene, hp, h, self.view.hands[h], flash, recoil, sight);
+                let kick = spring_release((t - self.last_shot[h]) as f32);
+                blaster(scene, hp, h, self.view.hands[h], GunLook { flash, kick, charge, sight });
                 // Muzzle flash on every shot, hit or not.
                 let muzzle = (1.0 - (t - self.last_shot[h]) / MUZZLE_SECS).clamp(0.0, 1.0) as f32;
                 if t >= self.last_shot[h] {
-                    glow(scene, head, barrel_tip(hp), MUZZLE_M, self.view.hands[h], 0.8 * muzzle * muzzle, false);
+                    let gun = recoiled(hp, kick);
+                    glow(scene, head, barrel_tip(&gun), MUZZLE_M, self.view.hands[h], 0.8 * muzzle * muzzle, false);
+                    if t - self.last_shot[h] < STAR_SECS {
+                        muzzle_star(scene, &gun, self.view.hands[h]);
+                    }
                 }
             }
         }
@@ -1786,10 +1815,11 @@ impl Play {
             let r = self.judge.radius * (4.5 - 2.5 * fade * fade);
             scene.push(MeshId::Shock, pos, [r, r, 1.0], self.face_head(pos), [0.34, 0.23, 0.06, fade * live]);
         }
-        let swell = if calm { 0.0 } else { (-((t - self.combo_swell).max(0.0) / SWELL_SECS * 3.0) as f32).exp() };
+        let swell = |t0: f64| if calm { 0.0 } else { (-((t - t0).max(0.0) / SWELL_SECS * 3.0) as f32).exp() };
+        let shown = if calm { self.score.score } else { self.roll.shown(self.score.score, t) };
         let broke = (1.0 - ((t - self.combo_break) / SWELL_SECS) as f32).clamp(0.0, 1.0);
         let (base, k) = (self.hud_base(), self.hud_scale());
-        hud(scene, &self.score, base, k, pulse.backdrop, swell, broke);
+        hud(scene, &self.score, shown, base, k, pulse.backdrop, [swell(self.combo_swell), swell(self.mult_swell)], broke);
         // The judge overlay's strip and press ticks use the same place.
         if let (Some(end), false) = (self.progress_end, self.overlay_shown()) {
             progress_line(scene, frame as f32 / end.max(1) as f32, base, k);
@@ -1846,7 +1876,7 @@ impl Play {
                     // Flash inside the ring, gone well before it.
                     glow(scene, head, f.pos, radius, c, dim * dim * dim, false);
                 }
-                FxKind::Mark(_) => {} // Prepared together before the target loop.
+                FxKind::Mark(_) | FxKind::Gain(_) => {} // Prepared together before the target loop.
             }
         }
         grades.draw(scene);
@@ -2049,7 +2079,7 @@ pub fn ambient_scene(scene: &mut Scene, t: f64, beat: Option<(f64, Option<&Pulse
     let sight = if sights { SIGHT_ALPHA } else { 0.0 };
     for (h, hp) in hands.iter().enumerate() {
         if hp.valid {
-            blaster(scene, hp, h, view.hands[h], 0.0, 0.0, sight);
+            blaster(scene, hp, h, view.hands[h], GunLook { sight, ..GunLook::default() });
         }
     }
 }
@@ -2377,16 +2407,45 @@ const GUN_BARREL: usize = 9;
 #[cfg(test)]
 pub fn gun_voxels() -> usize {
     let mut sc = Scene::default();
-    blaster(&mut sc, &HandPose { pos: [0.0; 3], rot: QUAT_ID, valid: true }, 0, LEFT_COLOUR, 0.0, 0.0, 0.0);
+    blaster(&mut sc, &HandPose { pos: [0.0; 3], rot: QUAT_ID, valid: true }, 0, LEFT_COLOUR, GunLook::default());
     sc.len()
 }
 
-/// `recoil` slides the barrel back along the aim (metres) after a shot.
-/// `sight` is the laser sight's opacity (0 draws none).
-fn blaster(scene: &mut Scene, hp: &HandPose, hand: usize, c: [f32; 3], flash: f32, recoil: f32, sight: f32) {
-    let at = |local: [f32; 3]| {
-        let o = math::quat_rotate(hp.rot, local);
-        [hp.pos[0] + o[0], hp.pos[1] + o[1], hp.pos[2] + o[2]]
+/// How a gun looks this frame, each 0..=1 (`kick` springs a little below).
+#[derive(Clone, Copy, Debug, Default)]
+struct GunLook {
+    /// 1 at a hit, fading: lights the barrel.
+    flash: f32,
+    /// 1 at a shot: recoil.
+    kick: f32,
+    /// Multiplier heat: the barrel's resting glow.
+    charge: f32,
+    /// The laser sight's opacity (0 draws none).
+    sight: f32,
+}
+
+/// The gun's drawn pose `kick` into its recoil.
+fn recoiled(hp: &HandPose, kick: f32) -> HandPose {
+    let back = math::quat_rotate(hp.rot, [0.0, 0.0, RECOIL_PUSH_M * kick]);
+    HandPose { pos: [hp.pos[0] + back[0], hp.pos[1] + back[1], hp.pos[2] + back[2]], ..hp.tilted(RECOIL_TIP_DEG * kick) }
+}
+
+/// Two crossed arms at the muzzle of the recoiled `gun`.
+fn muzzle_star(scene: &mut Scene, gun: &HandPose, c: [f32; 3]) {
+    for roll in [0.785, -0.785] {
+        let rot = math::quat_mul(gun.rot, math::quat_axis_angle([0.0, 0.0, 1.0], roll));
+        scene.push(MeshId::Cube, barrel_tip(gun), [STAR_M, 0.006, 0.006], rot, [0.5 + 0.5 * c[0], 0.5 + 0.5 * c[1], 0.5 + 0.5 * c[2], 1.0]);
+    }
+}
+
+/// Draws the gun recoiled, its sight along the true aim `hp`.
+fn blaster(scene: &mut Scene, hp: &HandPose, hand: usize, c: [f32; 3], look: GunLook) {
+    let GunLook { flash, kick, charge, sight } = look;
+    let recoil = RECOIL_M * kick;
+    let gun = recoiled(hp, kick);
+    let place = |p: &HandPose, local: [f32; 3]| {
+        let o = math::quat_rotate(p.rot, local);
+        [p.pos[0] + o[0], p.pos[1] + o[1], p.pos[2] + o[2]]
     };
     let wide = |row: usize, col: usize| GUN.get(row).is_some_and(|r| matches!(r[col], b'w' | b's'));
     for (row, cells) in GUN.iter().enumerate() {
@@ -2394,7 +2453,7 @@ fn blaster(scene: &mut Scene, hp: &HandPose, hand: usize, c: [f32; 3], flash: f3
             let y = (GUN_AXIS as f32 - row as f32) * GUN_VOXEL;
             let z = -0.13 + (col as f32 + 0.5) * GUN_VOXEL;
             let mut voxel = |x: i32, z: f32, c: [f32; 3], e: f32| {
-                scene.push(MeshId::Cube, at([x as f32 * GUN_VOXEL, y, z]), [GUN_VOXEL; 3], hp.rot, [c[0], c[1], c[2], e]);
+                scene.push(MeshId::Cube, place(&gun, [x as f32 * GUN_VOXEL, y, z]), [GUN_VOXEL; 3], gun.rot, [c[0], c[1], c[2], e]);
             };
             // Three tones of one metal, fixed per voxel.
             let metal = |base: [f32; 3], x: i32| scale3(base, 0.75 + 0.25 * (hash01((row * 60 + col * 3) as u32 + (x + 1) as u32) * 3.0).floor());
@@ -2402,7 +2461,7 @@ fn blaster(scene: &mut Scene, hp: &HandPose, hand: usize, c: [f32; 3], flash: f3
                 b'c' => {
                     // A hit lights the whole barrel; the light runs out at the muzzle.
                     let lit = flash * GUN_BARREL as f32 > col as f32;
-                    voxel(0, z + recoil, c, if lit { 1.0 } else { 0.45 + 0.15 * (col % 2) as f32 });
+                    voxel(0, z + recoil, c, if lit { 1.0 } else { 0.45 + 0.15 * (col % 2) as f32 + 0.25 * charge });
                 }
                 // A fixed outer post, visible from behind even in MONO.
                 b'm' => voxel(if hand == 0 { -1 } else { 1 }, z, c, 1.0),
@@ -2427,7 +2486,7 @@ fn blaster(scene: &mut Scene, hp: &HandPose, hand: usize, c: [f32; 3], flash: f3
     // Faint laser sight; length keeps it out of the face at close range.
     if sight > 0.0 {
         let len = 6.0;
-        scene.push(MeshId::Cube, at([0.0, 0.0, -0.13 - len / 2.0]), [0.0025, 0.0025, len], hp.rot, [c[0], c[1], c[2], sight]);
+        scene.push(MeshId::Cube, place(hp, [0.0, 0.0, -0.13 - len / 2.0]), [0.0025, 0.0025, len], hp.rot, [c[0], c[1], c[2], sight]);
     }
 }
 
@@ -2496,24 +2555,26 @@ pub fn hud_base(arena: &Arena, radius: f32) -> [f32; 3] {
 const LIFE_BLOCKS: usize = 20;
 
 /// Seven-segment digits: score above, combo + multiplier below.
-/// `swell` (1 -> 0) enlarges the combo after a milestone; `broke` (1 -> 0)
+/// `shown` is the score to draw while it rolls up. `swell` (1 -> 0) enlarges
+/// the combo after a milestone and the multiplier after a step; `broke` (1 -> 0)
 /// flashes it red after a combo break. `base` is [`hud_base`], `scale` [`hud_scale`].
-fn hud(scene: &mut Scene, s: &ScoreState, base: [f32; 3], scale: f32, pulse: f32, swell: f32, broke: f32) {
+fn hud(scene: &mut Scene, s: &ScoreState, shown: u64, base: [f32; 3], scale: f32, pulse: f32, [swell, step]: [f32; 2], broke: f32) {
     // Below the target field, readable with a glance down.
     let k = HUD_K * scale;
     let white = [0.85, 0.9, 1.0, 0.9];
-    number(scene, s.score, 7, base, 0.42 * k, white);
+    number(scene, shown, 7, base, 0.42 * k, white);
+    let tier = popups::tier_colour(s.multiplier());
     let combo_col = if broke > 0.0 {
         [1.0, 0.15 + 0.6 * (1.0 - broke), 0.15 + 0.85 * (1.0 - broke), 1.0]
-    } else if s.combo >= 32 {
-        [1.0, 0.8, 0.3, 0.6 + 0.4 * pulse.max(swell)]
     } else {
-        [0.6, 0.8, 1.0, 0.8]
+        // From x4 on it beats with the song.
+        let level = if s.multiplier() >= 4 { 0.6 + 0.4 * pulse.max(swell) } else { 0.8 };
+        [tier[0], tier[1], tier[2], level]
     };
     number(scene, u64::from(s.combo), 4, [base[0] - 1.1 * k, base[1] - 0.95 * k, base[2]], 0.26 * k * (1.0 + 0.35 * swell), combo_col);
     // Multiplier: an x and its digit.
-    let (mult, mc) = ([base[0] + 1.1 * k, base[1] - 0.95 * k, base[2]], [1.0, 0.6, 0.2, 1.0]);
-    number(scene, u64::from(s.multiplier()), 1, mult, 0.26 * k, mc);
+    let (mult, mc) = ([base[0] + 1.1 * k, base[1] - 0.95 * k, base[2]], [tier[0], tier[1], tier[2], 1.0]);
+    number(scene, u64::from(s.multiplier()), 1, mult, 0.26 * k * (1.0 + 0.35 * step), mc);
     for a in [0.785, -0.785] {
         let rot = math::quat_axis_angle([0.0, 0.0, 1.0], a);
         scene.push(MeshId::Cube, [mult[0] - 0.36 * k, mult[1] - 0.12 * k, mult[2]], [0.27 * k, 0.04 * k, 0.04 * k], rot, mc);
@@ -3369,7 +3430,7 @@ mod tests {
     fn one_life_shows_a_gem_until_it_is_spent_instead_of_the_bar() {
         let count = |s: &ScoreState| {
             let mut sc = Scene::default();
-            hud(&mut sc, s, [0.0, 1.0, -3.0], 1.0, 0.0, 0.0, 0.0);
+            hud(&mut sc, s, s.score, [0.0, 1.0, -3.0], 1.0, 0.0, [0.0; 2], 0.0);
             (sc.lists[MeshId::Gem as usize].len(), sc.lists[MeshId::Cube as usize].len())
         };
         let mut s = ScoreState::new(Difficulty::Normal, false);
@@ -3484,7 +3545,7 @@ mod tests {
                 let r = d.target_radius();
                 let (base, k) = (hud_base(&arena, r), hud_scale(&arena, r));
                 let mut scene = Scene::default();
-                hud(&mut scene, &s, base, k, 1.0, 1.0, 0.0);
+                hud(&mut scene, &s, s.score, base, k, 1.0, [1.0; 2], 0.0);
                 error_readout(&mut scene, -88.0, base, k, 1.0);
                 progress_line(&mut scene, 1.0, base, k);
                 pace_readout(&mut scene, -8_888_888, false, Some([1.0; 3]), base, k);
@@ -3995,10 +4056,31 @@ mod tests {
     }
 
     #[test]
+    fn recoil_moves_the_gun_but_never_the_sight() {
+        let hand = HandPose { pos: [0.2, 1.3, -0.3], rot: math::quat_axis_angle([0.0, 1.0, 0.0], 0.3), valid: true };
+        let draw = |kick: f32| {
+            let mut sc = Scene::default();
+            blaster(&mut sc, &hand, 1, RIGHT_COLOUR, GunLook { kick, sight: 0.35, ..GunLook::default() });
+            let mut cubes = std::mem::take(&mut sc.lists[MeshId::Cube as usize]);
+            let sight = cubes.pop().unwrap();
+            (cubes, sight)
+        };
+        let ((still, sight), (kicked, held)) = (draw(0.0), draw(1.0));
+        assert_eq!((sight.pos, sight.rot, sight.scale), (held.pos, held.rot, held.scale));
+        let rise = barrel_tip(&recoiled(&hand, 1.0))[1] - barrel_tip(&hand)[1];
+        assert!((0.005..0.03).contains(&rise), "muzzle rises {rise} m");
+        for (a, b) in still.iter().zip(&kicked) {
+            let d: f32 = (0..3).map(|i| (a.pos[i] - b.pos[i]).powi(2)).sum::<f32>().sqrt();
+            assert!(d > 0.001 && d < 0.06, "voxel moved {d} m");
+        }
+        assert_eq!(recoiled(&hand, 0.0).pos, hand.pos);
+    }
+
+    #[test]
     fn the_gun_ends_at_its_muzzle_and_stays_small() {
         let hand = HandPose { pos: [0.0; 3], rot: QUAT_ID, valid: true };
         let mut sc = Scene::default();
-        blaster(&mut sc, &hand, 0, LEFT_COLOUR, 0.0, 0.0, 0.0);
+        blaster(&mut sc, &hand, 0, LEFT_COLOUR, GunLook::default());
         let cubes = &sc.lists[MeshId::Cube as usize];
         assert!((80..120).contains(&cubes.len()), "{} voxels", cubes.len());
         let front = cubes.iter().map(|c| c.pos[2] - c.scale[2] * 0.5).fold(f32::MAX, f32::min);

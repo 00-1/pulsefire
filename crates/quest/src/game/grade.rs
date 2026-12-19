@@ -1,6 +1,7 @@
 //! Keep rising judgement words off the next aim point. The same instances
 //! go to both eyes. A conflict in either eye ends the word for both.
 
+use super::popups::Label;
 use super::{math, text, v, Fx, FxKind, Judgement, Play, Quat, Scene, Vec3, MARK_SECS, MAX_MARKS};
 use pulsefire_core::geom::v3;
 use pulsefire_game::font;
@@ -48,6 +49,8 @@ impl Footprint {
 struct Mark {
     fx: usize,
     word: &'static str,
+    /// What the hit was worth instead of a word.
+    label: Option<Label>,
     centre: [f32; 3],
     face: Quat,
     px: f32,
@@ -56,38 +59,54 @@ struct Mark {
     blocked: bool,
 }
 
-/// At most MAX_MARKS live words, enforced by Play::push_fx. Only visit
+impl Mark {
+    fn text(&self) -> &str {
+        self.label.as_ref().map_or(self.word, Label::as_str)
+    }
+}
+
+/// A word's glyph pixel, metres.
+const WORD_PX: f32 = 0.036;
+/// Lowest edge of a label over the middle of the word below it.
+const LABEL_UP: f32 = (0.5 * font::HEIGHT as f32 + 1.5) * WORD_PX;
+
+/// At most MAX_MARKS live words and as many labels, enforced by Play::push_fx. Only visit
 /// targets the renderer actually draws, including their spring offsets.
 pub(super) struct Grades {
     viewer: Vec3,
-    marks: [Mark; MAX_MARKS],
+    marks: [Mark; 2 * MAX_MARKS],
     len: usize,
 }
 
 impl Grades {
     pub(super) fn new(play: &Play, t: f64, viewer: Vec3) -> Self {
-        let mut grades = Self { viewer, marks: [Mark::default(); MAX_MARKS], len: 0 };
+        let mut grades = Self { viewer, marks: [Mark::default(); 2 * MAX_MARKS], len: 0 };
         for (fx, f) in play.fx.iter().enumerate() {
-            let FxKind::Mark(j) = f.kind else { continue };
+            let (word, label) = match f.kind {
+                FxKind::Mark(Judgement::Perfect) => ("PERFECT", None),
+                FxKind::Mark(Judgement::Great) => ("GREAT", None),
+                FxKind::Mark(Judgement::Good) => ("GOOD", None),
+                FxKind::Mark(Judgement::MineHit) => ("MINE", None),
+                FxKind::Mark(_) => ("MISS", None),
+                FxKind::Gain(g) => ("", Some(g)),
+                _ => continue,
+            };
             let k = ((t - f.t0).max(0.0) / MARK_SECS) as f32;
             if k >= 1.0 {
                 continue;
             }
-            let word = match j {
-                Judgement::Perfect => "PERFECT",
-                Judgement::Great => "GREAT",
-                Judgement::Good => "GOOD",
-                Judgement::MineHit => "MINE",
-                _ => "MISS",
-            };
             // Solid tiles shrink as they dim so they never finish as black text.
-            let px = 0.036 * (1.0 - 0.85 * k * k);
+            let full = label.map_or(WORD_PX, |g| g.px());
+            let px = full * (1.0 - 0.85 * k * k);
+            let up = if label.is_some() { LABEL_UP + 0.5 * font::HEIGHT as f32 * full } else { 0.0 };
+            let label = label.map(|g| g.label());
             let rise = if play.view.reduce_motion { 0.0 } else { 0.35 * (1.0 - (1.0 - k) * (1.0 - k)) };
-            let centre = [f.pos[0], f.pos[1] + play.judge.radius * 1.3 + rise, f.pos[2]];
+            let centre = [f.pos[0], f.pos[1] + play.judge.radius * 1.3 + up + rise, f.pos[2]];
             let face = play.face_head(f.pos);
             let [r, g, b] = f.colour.map(|c| c * (1.0 - k * k));
-            let footprint = Footprint::new(v(centre) - viewer, face, word, px);
-            grades.marks[grades.len] = Mark { fx, word, centre, face, px, colour: [r, g, b, 1.0], footprint, blocked: false };
+            let mut mark = Mark { fx, word, label, centre, face, px, colour: [r, g, b, 1.0], ..Mark::default() };
+            mark.footprint = Footprint::new(v(centre) - viewer, face, mark.text(), px);
+            grades.marks[grades.len] = mark;
             grades.len += 1;
         }
         grades
@@ -103,7 +122,7 @@ impl Grades {
     pub(super) fn draw(&self, scene: &mut Scene) {
         for m in &self.marks[..self.len] {
             if !m.blocked {
-                text(scene, m.word, m.centre, m.face, m.px, m.colour);
+                text(scene, m.text(), m.centre, m.face, m.px, m.colour);
             }
         }
     }

@@ -577,6 +577,13 @@ Shot clicks and judgement sounds go straight to the bounded one-shot queue. The 
 
 **Boss entrance.** Pausing, seeking or failing releases the growl over 1 ms. If the mixer already reached the entrance, rewinding for the resume count-in skips it, including in ENDLESS. Each fresh section practice pass gets its own entrance.
 
+**Worth at the hit** (`game/popups.rs`). One label above the grade word: the combo on a milestone, else `X2` / `X4` / `X8` on a new multiplier, else the points (`+400`) once the multiplier is ×2 or more. Pips and held ticks show no points. A label or word that would cover a target ends at once, each on its own.
+
+* Combo, multiplier and labels share one colour per tier: pale blue, mint, gold, pink. The gun barrel's resting glow rises with the tier but keeps the hand colour.
+* The score rolls up in about 0.3 s, and the multiplier swells when it steps. Reduce motion shows the final score at once, with no swell and no rise.
+
+**Shot weight.** Every shot tips the drawn gun up 7°, pushes it back 1.5 cm and shows a small star at the muzzle for about two frames. The aim, laser sight and tracer do not move. Reduce motion leaves the gun still.
+
 **Graded hits.** The table gives ordinary pulses. Armour plates knock, the exposed core lands harder and splitter shards give a short tick. The PCM carrier is capped at a quarter of the controller sample rate.
 
 | Hit | Good | Great | Perfect | PCM carrier |
