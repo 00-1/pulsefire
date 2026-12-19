@@ -1186,7 +1186,9 @@ impl App {
             }
         }
         self.bank.poll();
-        if self.fe.screen() == Screen::Title {
+        // XR may still render behind the system menu. Skipped dates
+        // must not consume offers while the headset is away.
+        if self.fe.screen() == Screen::Title && !self.away {
             self.fe.set_day(host.day());
         }
         // A deferred start must not place the arena on a guessed pose
@@ -3091,6 +3093,29 @@ mod tests {
             let ns = self.t_ns + 533 * NS_PER_FRAME - (song_now - f) * NS_PER_FRAME;
             Shot { hand: 1, pose: HandPose { pos: [0.2, 1.3, -0.3], rot: math::quat_look(aim), valid: true }, mono_ns: ns }
         }
+    }
+
+    #[test]
+    fn daily_skips_suspended_dates_and_flushes_on_session_loss() {
+        use crate::xr_exit::{finish, runtime};
+        use openxr::sys::Result as Code;
+        let mut rig = Rig::cold();
+        rig.host.day = 20801;
+        rig.step(&[], None, false);
+        rig.app.suspend(&mut rig.host);
+        let first = rig.host.saved.take().unwrap().1;
+        rig.host.day += 1;
+        rig.step(&[], None, false);
+        assert_eq!(rig.app.fe.profile.daily, first.daily);
+        rig.host.day += 1;
+        rig.app.foreground(&mut rig.host);
+        rig.step(&[], None, false);
+        let loss = Err(Code::ERROR_SESSION_LOST).map_err(runtime("wait frame"));
+        finish(loss, &mut rig.app, &mut rig.host).unwrap();
+        let last = rig.host.saved.unwrap().1.daily.unwrap();
+        assert_eq!(last.day, 20803);
+        assert_ne!(last.song, first.daily.unwrap().song);
+        assert_eq!(rig.host.saves, 2);
     }
 
     #[test]
