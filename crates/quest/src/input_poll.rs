@@ -18,6 +18,7 @@
 use std::collections::VecDeque;
 
 use crate::trigger::{Edges, FireMode, Sample, Trigger};
+use pulsefire_game::Screen;
 
 /// Edges kept per hand while no frame drains them.
 const MAX_EVENTS: usize = 32;
@@ -172,9 +173,16 @@ impl Shared {
         self.configure(Config::default(), true, 0, 0);
     }
 
-    /// Publish pause/finish immediately, including to a sync already in flight.
-    pub fn set_click(&mut self, enabled: bool) {
-        self.cfg.click = enabled;
+    /// A trigger waiting behind a release belongs to the old screen.
+    /// Invalidate even a poll still inside xrSyncActions. The next frame
+    /// re-enables polling with fresh gates, just as after a focus change.
+    /// A clock gap only silences early clicks and keeps every timed edge.
+    pub fn finish_frame(&mut self, before: Screen, after: Screen, click: bool) {
+        if matches!(before, Screen::Playing | Screen::Replay) && before != after {
+            self.suspend();
+        } else {
+            self.cfg.click = click;
+        }
     }
 
     /// Poll thread: what to read, and the epoch to hand back to `apply`.
@@ -200,6 +208,9 @@ impl Shared {
         });
         let xr_to_mono = poll.config.xr_to_mono;
         let sync_xr = xr_to_mono.map(|o| synced_ns - o);
+        // Either hand can pause. Match the frame path's menu check even
+        // if the shot is on the first hand and Menu on the second.
+        let click_live = self.cfg.click && !self.buttons.menu && !raw.iter().any(|r| r.menu);
         let mut stick = [0.0f32; 2];
         for (h, r) in raw.iter().enumerate() {
             let hand = &mut self.hands[h];
@@ -222,7 +233,7 @@ impl Shared {
             if let Some(edge) = e.press {
                 // Reserve room for the release even if the frame loop stalls.
                 if hand.events.len() + 2 <= MAX_EVENTS {
-                    let clicked = self.cfg.click && click(h);
+                    let clicked = click_live && click(h);
                     hand.events.push_back(Event::Press(Press { edge, seen_ns: synced_ns, clicked, xr_to_mono }));
                 } else {
                     self.report.rejected += 1;
@@ -256,6 +267,9 @@ impl Shared {
     /// before its release; its edge time is kept, so it is judged the same.
     pub fn take(&mut self) -> FrameInput {
         let mut out = self.buttons;
+        if out.menu {
+            self.cfg.click = false;
+        }
         out.confirm_held = self.confirm.held();
         self.buttons = FrameInput { synced_ns: out.synced_ns, stick: out.stick, ..FrameInput::default() };
         for (h, hand) in self.hands.iter_mut().enumerate() {
@@ -384,12 +398,60 @@ mod tests {
     }
 
     #[test]
-    fn pause_silences_in_flight_press_without_losing_menu_input() {
+    fn missing_anchor_silences_early_clicks_without_losing_shots() {
         let mut s = armed();
         let epoch = s.start();
-        s.set_click(false);
-        s.apply(epoch, edge(true, 1002 * MS), 1004 * MS, 50, |_| panic!("paused"));
+        s.finish_frame(Screen::Playing, Screen::Playing, false);
+        s.apply(epoch, edge(true, 1002 * MS), 1004 * MS, 50, |_| panic!("gap"));
         assert!(!s.take().press[0].unwrap().clicked);
+    }
+
+    #[test]
+    fn menu_on_either_hand_silences_shots_until_the_frame_decides() {
+        for hand in 0..2 {
+            let mut s = armed();
+            let p = s.start();
+            let mut raw = edge(true, 1002 * MS);
+            raw[hand].menu = true;
+            s.apply(p, raw, 1004 * MS, 50, |_| panic!("Menu and fire"));
+            s.apply(p, edge(false, 1006 * MS), 1008 * MS, 50, |_| false);
+            s.apply(p, edge(true, 1010 * MS), 1012 * MS, 50, |_| panic!("pending Menu"));
+            let f = s.take();
+            assert!(f.menu && !f.press[0].unwrap().clicked);
+            assert!(!s.start().config.click);
+        }
+    }
+
+    #[test]
+    fn buffered_and_in_flight_shots_cannot_select_a_new_panel() {
+        for (before, after) in [
+            (Screen::Playing, Screen::Paused),
+            (Screen::Playing, Screen::Results),
+            (Screen::Replay, Screen::SongSelect),
+        ] {
+            let mut s = armed();
+            let p = s.start();
+            for (t, down) in [(1004, true), (1008, false), (1012, true)] {
+                s.apply(p, edge(down, t * MS), t * MS, 50, |_| true);
+            }
+            let first = s.take();
+            assert!(first.press[0].unwrap().clicked && first.release[0].is_some());
+            // Includes an automatic pause, without a Menu button edge.
+            s.finish_frame(before, after, false);
+            let menu = Config { click: false, ..cfg() };
+            s.configure(menu, false, 1015 * MS, 11 * MS);
+            let mut stale = edge(false, 1016 * MS);
+            stale[1].back = true;
+            s.apply(p, stale, 1016 * MS, 50, |_| panic!("old poll"));
+            let fresh = s.start();
+            s.apply(fresh, edge(true, 1012 * MS), 1020 * MS, 50, |_| panic!("held"));
+            let f = s.take();
+            assert!(f.press[0].is_none() && !f.back);
+            s.apply(fresh, edge(false, 1023 * MS), 1024 * MS, 50, |_| false);
+            assert!(s.take().press[0].is_none());
+            s.apply(fresh, edge(true, 1027 * MS), 1028 * MS, 50, |_| panic!("menu click"));
+            assert_eq!(s.take().press[0].unwrap().edge, 1027 * MS);
+        }
     }
 
     #[test]
