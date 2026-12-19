@@ -9,6 +9,7 @@ docs/OWNER_HEADSET_PASS.md as PASS, FAIL, LOOK or NOT SEEN.
 
 NOT SEEN means the log has no evidence either way, not that something broke.
 """
+from collections import Counter
 import pathlib
 import re
 import statistics
@@ -56,6 +57,7 @@ FORMATS = {
     "cb": "cb p99 {:.2} max {:.2}ms over {}",
     "fov": " | fov {}",
     "clamp": "edge clamp {}",
+    "transition": "perf notification {:?}/{:?}: {:?} -> {:?}",
     "notif": "notif cpu {} gpu {}",
     "opened": "AAudio: rate {} ch {} fmt {:?} sharing {:?} perf {:?} burst {} buffer {}/{}",
     "audio_perf": " xruns {} sfxdrop {}",
@@ -342,8 +344,12 @@ def checks(log):
     never("source", "B3", "audio clock source switches", "LOOK")
     never("gap", "B3", "songs paused by a lost audio clock")
     never("never", "B7", "audio given up")
+    # A warning can clear between samples. Each subdomain changes independently.
+    for (domain, sub, before, after), count in Counter(h["transition"]).items():
+        add("A4", "LOOK", f"OpenXR {domain}/{sub}: {before} -> {after} (x{count})")
     if h["notif"]:
-        add("A4", "LOOK", f"thermal or performance warnings: cpu, gpu level {' '.join(h['notif'][-1])} at the end")
+        cpu, gpu = (max(map(num, levels)) for levels in zip(*h["notif"]))
+        add("A4", "LOOK", f"peak sampled notification levels: CPU {cpu:g}, GPU {gpu:g}")
     if h["wrap"]:
         worst = max(num(g[1]) for g in h["wrap"])
         add("D7", "PASS" if worst <= 1500 else "FAIL", f"section wrap rebuild: worst {worst:.0f} us (limit 1500)")
@@ -423,6 +429,19 @@ def self_test():
     src = "".join(p.read_text() for p in (pathlib.Path(__file__).parent.parent / "crates/quest/src").rglob("*.rs"))
     gone = [f for f in FORMATS.values() if f not in src]
     assert not gone, f"log lines no longer in the source: {gone}"
+    events = Log([
+        "W/pulsefire: perf notification GPU/RENDERING: NORMAL -> WARNING",
+        "W/pulsefire: perf notification GPU/RENDERING: WARNING -> NORMAL",
+        "W/pulsefire: perf notification GPU/RENDERING: NORMAL -> WARNING",
+        "W/pulsefire: perf notification GPU/THERMAL: NORMAL -> WARNING",
+    ])
+    assert ("A4", "LOOK", "OpenXR GPU/RENDERING: NORMAL -> WARNING (x2)") in checks(events)
+    assert ("A4", "LOOK", "OpenXR GPU/RENDERING: WARNING -> NORMAL (x1)") in checks(events)
+    assert ("A4", "LOOK", "OpenXR GPU/THERMAL: NORMAL -> WARNING (x1)") in checks(events)
+    events.line("perf 90Hz | notif cpu 0 gpu 75")
+    events.line("perf 90Hz | notif cpu 25 gpu 0")
+    assert ("A4", "LOOK", "peak sampled notification levels: CPU 25, GPU 75") in checks(events)
+
     log = Log(sample().splitlines())
     a, b = log.runs
     assert (a["end"], a["grade"], a["missed"], a["glow"]) == ("cleared", "S", 0, "on"), a
