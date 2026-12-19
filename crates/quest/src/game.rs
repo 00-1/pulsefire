@@ -10,8 +10,10 @@
 //! Everything here is deterministic and allocation-free per frame once the
 //! vectors have grown, and is unit-tested on Linux.
 
+mod grade;
 mod hold_input;
 
+use self::grade::Grades;
 use self::hold_input::AimQueue;
 use pulsefire_core::modifier::{fade_visibility, Modifier};
 use pulsefire_core::pace::Pace;
@@ -1218,6 +1220,19 @@ impl Play {
     /// `sights` false draws the blasters without laser sights (paused: the
     /// menu pointer is the only laser).
     pub fn build_scene_with(&self, frame: i64, t: f64, beat: f64, pulses: Option<&PulseTrack>, sights: bool, hands: &[HandPose; 2], scene: &mut Scene) {
+        let mut grades = Grades::new(self, t, self.judge.arena.head);
+        self.draw_scene(frame, t, beat, pulses, sights, hands, &mut grades, scene);
+    }
+
+    /// A live or watched run uses the viewer's current head for occlusion.
+    /// Static captures above use the arena centre and leave the play untouched.
+    pub(crate) fn build_tracked_scene(&mut self, frame: i64, t: f64, beat: f64, pulses: &PulseTrack, sights: bool, hands: &[HandPose; 2], head: [f32; 3], scene: &mut Scene) {
+        let mut grades = Grades::new(self, t, v(head));
+        self.draw_scene(frame, t, beat, Some(pulses), sights, hands, &mut grades, scene);
+        grades.retire(&mut self.fx);
+    }
+
+    fn draw_scene(&self, frame: i64, t: f64, beat: f64, pulses: Option<&PulseTrack>, sights: bool, hands: &[HandPose; 2], grades: &mut Grades, scene: &mut Scene) {
         let calm = self.view.reduce_motion;
         let pulse = if calm { ArenaPulse::default() } else { pulses.map_or_else(|| ArenaPulse::every_beat(beat), |p| p.at(beat)) };
         // Restore saturation over the mine shockwave's lifetime.
@@ -1279,6 +1294,7 @@ impl Play {
                     // GAME_DESIGN §2: a dark faceted shell with slow purple
                     // thorns in an X. It never brightens like a target (bright = shoot).
                     let s = size * (0.9 + 0.15 * pulse.kick);
+                    grades.protect(p, s * MINE_THORN);
                     let shell = scale3(MINE_SHELL, self.view.brightness);
                     scene.push(MeshId::Spike, p, [s, s * 1.4, s], spin, [shell[0], shell[1], shell[2], MINE_SHELL_GLOW * live]);
                     let rim = scale3(MINE_RIM, self.view.brightness);
@@ -1318,12 +1334,15 @@ impl Play {
             if tg.kind != NoteKind::Mine && to_hit < RING_SECS && to_hit > -0.1 {
                 let k = (to_hit / RING_SECS).max(0.0);
                 let rs = ring_scale(size, to_hit);
+                grades.protect(p, rs);
                 scene.push(MeshId::Ring, p, [rs, rs, 1.0], self.face_head(p), [c[0], c[1], c[2], (0.4 + 0.6 * (1.0 - k)) * vis]);
+            } else if tg.kind != NoteKind::Mine {
+                grades.protect(p, size);
             }
         }
 
         if live > 0.0 {
-            self.hold_scene(frame, t, live, scene);
+            self.hold_scene(frame, t, live, grades, scene);
         }
 
         for tr in &self.tracers {
@@ -1335,7 +1354,7 @@ impl Play {
             p.draw(t, scene);
         }
 
-        self.fx_scene(t, calm, scene);
+        self.fx_scene(t, calm, grades, scene);
         if let Some(f) = &self.finale {
             f.scene(head, t, &self.view, scene);
         }
@@ -1416,7 +1435,7 @@ impl Play {
 
     /// Miss ghosts, judgement marks and shock rings.
     /// `calm` (reduce motion) drops the expanding shock rings.
-    fn fx_scene(&self, t: f64, calm: bool, scene: &mut Scene) {
+    fn fx_scene(&self, t: f64, calm: bool, grades: &Grades, scene: &mut Scene) {
         let head = a(self.judge.arena.head);
         for f in &self.fx {
             let age = (t - f.t0).max(0.0);
@@ -1425,10 +1444,6 @@ impl Play {
                 continue;
             }
             let c = f.colour;
-            let face = math::quat_mul(
-                math::quat_look([head[0] - f.pos[0], 0.0, head[2] - f.pos[2]]),
-                math::quat_axis_angle([0.0, 1.0, 0.0], std::f32::consts::PI),
-            );
             match f.kind {
                 FxKind::Ghost { size } => {
                     debris::crumble(scene, f.pos, size, c, k);
@@ -1437,28 +1452,14 @@ impl Play {
                 FxKind::Shock { radius, .. } => {
                     let r = radius * (0.4 + 0.6 * (1.0 - (1.0 - k) * (1.0 - k)));
                     let dim = 1.0 - k;
-                    scene.push(MeshId::Shock, f.pos, [r, r, 1.0], face, [c[0], c[1], c[2], dim]);
+                    scene.push(MeshId::Shock, f.pos, [r, r, 1.0], self.face_head(f.pos), [c[0], c[1], c[2], dim]);
                     // Flash inside the ring, gone well before it.
                     glow(scene, head, f.pos, radius, c, dim * dim * dim, false);
                 }
-                FxKind::Mark(j) => {
-                    let word = match j {
-                        Judgement::Perfect => "PERFECT",
-                        Judgement::Great => "GREAT",
-                        Judgement::Good => "GOOD",
-                        _ => "MISS",
-                    };
-                    // ~0.25 m tall at the strike shell (about 2 degrees), rising and shrinking out.
-                    // Nearly gone in size by the end: the text is solid, so one
-                    // only dimmed is a black word over the next target.
-                    let px = 0.036 * (1.0 - 0.85 * k * k);
-                    let rise = 0.35 * (1.0 - (1.0 - k) * (1.0 - k));
-                    let centre = [f.pos[0], f.pos[1] + self.judge.radius * 1.3 + rise, f.pos[2]];
-                    let dim = 1.0 - k * k;
-                    text(scene, word, centre, face, px, [c[0] * dim, c[1] * dim, c[2] * dim, 1.0]);
-                }
+                FxKind::Mark(_) => {} // Prepared together before the target loop.
             }
         }
+        grades.draw(scene);
     }
 }
 
@@ -1561,7 +1562,7 @@ impl Play {
         }
     }
 
-    fn hold_scene(&self, frame: i64, t: f64, live: f32, scene: &mut Scene) {
+    fn hold_scene(&self, frame: i64, t: f64, live: f32, grades: &mut Grades, scene: &mut Scene) {
         const STEPS: usize = 12;
         let approach = self.judge.approach_frames();
         for h in self.judge.holds() {
@@ -1591,6 +1592,7 @@ impl Play {
                 let c = a(self.judge.hold_cursor(h, frame));
                 let wob = 1.0 + 0.08 * ((t * 18.0).sin() as f32);
                 let s = self.judge.tube_radius() * 0.8 * wob * live;
+                grades.protect(c, s);
                 let spin = math::quat_axis_angle([0.0, 1.0, 0.0], t as f32 * 4.0);
                 scene.push(MeshId::Gem, c, [s; 3], spin, [colour[0], colour[1], colour[2], live]);
                 glow(scene, a(self.judge.arena.head), c, s * 2.2, colour, HALO_LEVEL * bright, false);
@@ -2641,7 +2643,8 @@ mod tests {
             p.fx.clear();
             p.push_fx(Fx { kind, pos, t0: 0.0, colour: [0.9; 3] });
             let mut sc = Scene::default();
-            p.fx_scene(0.97 * fx_secs(kind), false, &mut sc);
+            let t = 0.97 * fx_secs(kind);
+            p.fx_scene(t, false, &Grades::new(&p, t, p.judge.arena.head), &mut sc);
             assert!(!sc.is_empty());
             for (m, list) in sc.lists.iter().enumerate().filter(|(m, _)| !crate::mesh::is_glow(*m)) {
                 for i in list {

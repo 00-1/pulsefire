@@ -1479,13 +1479,13 @@ impl App {
 
         // Scene.
         scene.clear();
-        match &self.run {
+        match &mut self.run {
             Some(r) => {
                 let frame = r.paused_frame.or(r.gap.last_drawn).unwrap_or(r.last_frame);
                 let beat = r.prep.tempo.beat_at_seconds(frame as f64 / f64::from(self.rate));
                 // Watching: the recorded hands (ghost blasters) when the replay has them.
                 let ghost = r.watch.as_ref().and_then(|w| game::ghost_hands(&w.poses, frame, self.rate));
-                r.play.build_scene_with(frame, input.t, beat, Some(&r.prep.pulses), r.paused_frame.is_none(), ghost.as_ref().unwrap_or(&input.hands), scene);
+                r.play.build_tracked_scene(frame, input.t, beat, &r.prep.pulses, r.paused_frame.is_none(), ghost.as_ref().unwrap_or(&input.hands), input.head, scene);
                 if let (None, Some(b)) = (r.paused_frame, r.count_in.at(frame)) {
                     game::count_in_scene(scene, &r.play.judge.arena, b, r.count_in.beats as u32);
                 }
