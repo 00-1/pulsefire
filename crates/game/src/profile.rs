@@ -49,7 +49,7 @@ pub enum Key {
     HitVolume,
     /// The sound of the song's world (`audio::ambience`), under the music volume.
     WorldVolume,
-    /// Draw the arena floor grid (GAME_DESIGN §7 Comfort).
+    /// Light a row of the ground on every beat (GAME_DESIGN §7 Comfort).
     FloorGrid,
     /// Aim assist (GAME_DESIGN §2/§7 Accessibility): doubled note hit
     /// volumes; runs are flagged like No-Fail.
@@ -157,7 +157,7 @@ impl Key {
             Key::Shell => "SHELL",
             Key::HitVolume => "HITS",
             Key::WorldVolume => "WORLD",
-            Key::FloorGrid => "FLOOR GRID",
+            Key::FloorGrid => "BEAT LINES",
             Key::Assist => "AIM ASSIST",
             Key::RecentreOnStart => "AUTO RECENTRE",
             Key::FireButton => "FIRE",

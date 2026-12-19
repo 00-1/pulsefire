@@ -181,6 +181,9 @@ pub struct Snapshot {
     /// Time from the trigger edge until the app saw it after
     /// `xrSyncActions` (ms): input polling delay, before any game work.
     pub sync: Pct,
+    /// Predicted display time minus the start of the frame's work, for the
+    /// frames that showed a trigger edge (ms): the runtime's part of `edge`.
+    pub lead: Pct,
     /// Frames over 1.5x the display period, since start.
     pub missed: u32,
     pub frames: u32,
@@ -208,6 +211,7 @@ pub struct Perf {
     gpu: Window,
     edge: Window,
     sync: Window,
+    lead: Window,
     scratch: Box<[f32; WINDOW]>,
     last_display: Option<i64>,
     period_ns: i64,
@@ -235,6 +239,7 @@ impl Default for Perf {
             gpu: Window::default(),
             edge: Window::default(),
             sync: Window::default(),
+            lead: Window::default(),
             scratch: Box::new([0.0; WINDOW]),
             last_display: None,
             period_ns: 0,
@@ -284,6 +289,11 @@ impl Perf {
     /// A trigger edge at `edge_ns` first shown at `display_ns` (same clock).
     pub fn edge(&mut self, edge_ns: i64, display_ns: i64) {
         self.edge.push((display_ns - edge_ns).max(0) as f32 / 1e6);
+    }
+
+    /// The frame that showed an edge began its work `ns` before its display.
+    pub fn lead(&mut self, ns: i64) {
+        self.lead.push(ns.max(0) as f32 / 1e6);
     }
 
     /// Trigger edges ever timed, and the display delay of the newest two, ms.
@@ -338,6 +348,7 @@ impl Perf {
             gpu: self.gpu.percentiles(&mut self.scratch),
             edge: self.edge.percentiles(&mut self.scratch),
             sync: self.sync.percentiles(&mut self.scratch),
+            lead: self.lead.percentiles(&mut self.scratch),
             missed: self.missed,
             frames: self.frames,
             audio,

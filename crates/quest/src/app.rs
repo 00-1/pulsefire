@@ -148,7 +148,7 @@ pub fn view_of(p: &Profile, song_id: &str) -> game::View {
 
 /// `v` in song `song_id`'s arena with this (base, accent) palette.
 fn in_arena(v: game::View, palette: ([f32; 3], [f32; 3]), song_id: &str) -> game::View {
-    // MIDNIGHT is the high-contrast arena: plain monoliths, a near-black sky.
+    // MIDNIGHT is the high-contrast arena: the plain moor, a near-black sky.
     let midnight = palette == pulsefire_game::catalogue::arena_palette(3, song_id);
     game::View {
         arena: palette.0,
@@ -1557,7 +1557,7 @@ impl App {
                 reward_preview::draw(scene, input.head, input.t, r, &menu_view);
             }
             self.quads.clear();
-            self.fe.build(&mut self.quads);
+            self.fe.build_in(&pulsefire_game::ui::Rim::of(menu_view.arena, menu_view.sun), &mut self.quads);
             for q in &self.quads {
                 game::flat(scene, q);
             }

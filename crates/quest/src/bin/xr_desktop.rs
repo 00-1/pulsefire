@@ -75,7 +75,7 @@ fn main() {
                     // for a busy runner: its GPU is software.
                     need(paced(&r.pace), PACED);
                     need((0.0..12.0).contains(&r.median_ms), "median timing error within one 90 Hz frame");
-                    need(r.pace.edge_ms > 0.0 && r.pace.edge_ms < 25.0, "latest median trigger to predicted display below 25 ms");
+                    need(prompt(&r.pace), PROMPT);
                 } else if polled {
                     need(r.median_ms.abs() < 8.0, "median timing error under 8 ms");
                 } else {
@@ -86,6 +86,15 @@ fn main() {
         }
     }
     finish(bad);
+}
+
+/// Where in a frame the scripted pulls fall decides up to 11 ms of trigger to
+/// display, so each part has its own limit instead of the sum.
+const PROMPT: &str = "triggers seen within a frame, shown by the next one, 16 ms of display lead";
+fn prompt(p: &Pace) -> bool {
+    let wait = p.edge_ms - p.lead_ms;
+    eprintln!("INFO xr_desktop: trigger to display {:.1} ms: {:.1} to be seen, {wait:.1} until its frame, {:.1} ms lead", p.edge_ms, p.sync_ms, p.lead_ms);
+    p.edge_ms > 0.0 && p.sync_ms < 12.0 && wait < 14.0 && p.lead_ms > 0.0 && p.lead_ms < 16.0
 }
 
 const PACED: &str = "a frame every 11.1 ms nine seconds in ten, 19 frames in 20 on time";
@@ -140,7 +149,7 @@ fn first_launch(data: std::path::PathBuf, fast: bool) -> Vec<String> {
     need(r.clock_step_ms < 2.0, "steady song clock");
     if fast {
         need(paced(&r.pace), PACED);
-        need(r.pace.edge_ms > 0.0 && r.pace.edge_ms < 25.0, "latest median trigger to predicted display below 25 ms");
+        need(prompt(&r.pace), PROMPT);
     }
 
     // What the next launch would load.

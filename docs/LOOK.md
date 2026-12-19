@@ -1,0 +1,26 @@
+# The look
+
+What Pulsefire takes from [brickmap](https://github.com/00-1/brickmap) and the game Scraped Again built on it, and what it leaves.
+
+**The idea.** Each song is a flight through its own voxel place. Brickmap's rule applies: show the technique (blocks, flat faces, few tones), do not smooth it over, and do not imitate old games.
+
+| From brickmap / Scraped Again | Here | Why this way |
+| --- | --- | --- |
+| Endless streamed world, biomes | `terrain.rs`: 13 biomes, each 96 m of 1 m voxels that repeat along the way | Meshed once at start, so a frame only moves a few pieces. No streaming work, no hitches |
+| Greedy-merged faces with flat shading | The same, with faces nobody can see left out | Vertices are the tightest GPU limit here (100k per eye in CI) |
+| Colour ramps, one mood per place (`palettes.rs`) | Six tones worked out in `terrain.vert` from the arena's two colours | ARENA choices recolour a whole biome for free |
+| Tone steps and dither | Half-metre blocks in four tones, fixed to the world | Screen-fixed dither would differ between the eyes and shimmer |
+| Crystals, lava and water that give light | Cover `Glow` flashes with the kick; `Flow` has glints that run with the beat | No extra lights or passes |
+| Fog and "melt" at the far end | The land fades into the sky's own colour from 44 m | No visible edge, no discarded pixels |
+| Cube particles, wisps | `debris.rs` | |
+| Point-cloud grass and trees | Not taken: trees are a few blocks | Thousands of small discs cost too many vertices, and shimmer in a headset |
+| Bloom and full-screen palette pass | Not taken | A full-screen pass is expensive on the Quest's tiled GPU |
+
+Both repositories are the owner's. Nothing was copied: the crates use `wgpu`, and this renderer is Vulkan with multiview.
+
+## Rules the land keeps
+
+- **Targets stay readable.** They start 24 m out, some below eye level, so the valley in between stays more than 5 m below the platform (`FIELD_TOP`). Everything tall stands to the sides. A test checks every vertex.
+- **Targets stay brightest.** Lights in the land are greyed and dimmer than a target. Nothing round or ringed.
+- **Comfort.** The player stands on a platform that never moves: a fixed thing in view. The land passes at a steady 3 m per beat. Reduce motion stops it.
+- **The beat is on the ground.** A row of blocks is lit every beat and a brighter one every bar (SETTINGS > BEAT LINES).

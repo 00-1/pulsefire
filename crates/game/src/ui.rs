@@ -316,11 +316,33 @@ fn block(pose: &PanelPose, r: Rect, front: f32, depth: f32, colour: [f32; 3], em
     rect_quad(pose, r, front - depth * 0.5, depth, colour, emissive)
 }
 
+/// Stone and crystals of a panel's rim.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rim {
+    pub stone: [f32; 3],
+    pub crystal: [f32; 3],
+}
+
+impl Default for Rim {
+    fn default() -> Rim {
+        Rim { stone: [0.10, 0.13, 0.20], crystal: ACCENT }
+    }
+}
+
+impl Rim {
+    /// Quarried where the song plays: the arena's colours, greyed and about
+    /// as dark as the plain stone, so that the panel stays calm.
+    pub fn of(base: [f32; 3], accent: [f32; 3]) -> Rim {
+        let plain = Rim::default().stone;
+        Rim { stone: [0, 1, 2].map(|i| 0.4 * plain[i] + 0.22 * base[i]), crystal: accent }
+    }
+}
+
 /// The panel itself: a dark face with faint patches, in a rim of uneven
 /// stone blocks with a few glowing crystals. The rim lies outside `w` x `h`,
 /// so it never covers content; the bottom is one even row because the play
 /// HUD is right under the pause panel.
-fn slab(pose: &PanelPose, w: f32, h: f32, out: &mut Vec<Quad>) {
+fn slab(pose: &PanelPose, w: f32, h: f32, rim: &Rim, out: &mut Vec<Quad>) {
     out.push(rect_quad(pose, Rect::new(0.0, 0.0, w, h), Z_PANEL, 0.01, FACE, 0.6));
     let cells = |len: f32, side: f32| ((len / side).round() as i32).max(1);
     let (nx, ny) = (cells(w, PATCH), cells(h, PATCH));
@@ -342,9 +364,9 @@ fn slab(pose: &PanelPose, w: f32, h: f32, out: &mut Vec<Quad>) {
         let r = Rect::new((x as f32 + 0.5) * bw - w * 0.5, (y as f32 + 0.5) * bh - h * 0.5, bw, bh);
         let front = 0.008 + 0.024 * grain(x, y, 2);
         if grain(x, y, 3) > 0.94 {
-            out.push(block(pose, r, front + 0.008, 0.05, scale3(ACCENT, 0.7), 0.9));
+            out.push(block(pose, r, front + 0.008, 0.05, scale3(rim.crystal, 0.7), 0.9));
         } else {
-            out.push(block(pose, r, front, 0.05, scale3([0.10, 0.13, 0.20], 0.6 + 0.8 * grain(x, y, 4)), 0.35));
+            out.push(block(pose, r, front, 0.05, scale3(rim.stone, 0.6 + 0.8 * grain(x, y, 4)), 0.35));
         }
     };
     for x in -1..=nx {
@@ -427,10 +449,11 @@ fn scale3(c: [f32; 3], k: f32) -> [f32; 3] {
 pub fn render<A: Copy + PartialEq>(
     pose: &PanelPose,
     l: &Layout<A>,
+    rim: &Rim,
     state: impl Fn(usize) -> ButtonState,
     out: &mut Vec<Quad>,
 ) {
-    slab(pose, l.w, l.h, out);
+    slab(pose, l.w, l.h, rim, out);
     for (r, c, e) in &l.fills {
         out.push(rect_quad(pose, *r, Z_FILL, DEPTH, *c, *e));
     }
@@ -550,7 +573,7 @@ mod tests {
         l.button(0, Rect::new(0.0, 0.0, 0.4, 0.1), "GO", true, ButtonLook::Normal);
         let front = |hovered: bool, flash: f32| {
             let mut out = Vec::new();
-            render(&pose, &l, |_| ButtonState { hovered, focused: false, flash }, &mut out);
+            render(&pose, &l, &Rim::default(), |_| ButtonState { hovered, focused: false, flash }, &mut out);
             let text = out.last().unwrap();
             let body = out.iter().filter(|q| q.size[2] == SOLID_DEPTH && q.size[0] > 0.39).map(|q| q.pos[2] + q.size[2] * 0.5).next().unwrap();
             assert!(text.pos[2] + text.size[2] * 0.5 > body, "text in front of its button");
@@ -566,7 +589,7 @@ mod tests {
         let pose = PanelPose { centre: Vec3::ZERO, yaw: 0.0 };
         let (w, h) = (1.4, 0.95);
         let mut out = Vec::new();
-        slab(&pose, w, h, &mut out);
+        slab(&pose, w, h, &Rim::default(), &mut out);
         let rim: Vec<&Quad> = out.iter().filter(|q| q.size[2] >= SOLID_DEPTH).collect();
         assert!((100..250).contains(&rim.len()), "{}", rim.len());
         for q in rim {

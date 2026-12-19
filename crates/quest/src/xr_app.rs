@@ -1213,6 +1213,9 @@ unsafe fn run_vulkan(
         }
         for edge in edges.into_iter().flatten() {
             game.perf.edge(edge, t_display);
+            if let Some(o) = xr_to_mono {
+                game.perf.lead(t_display + o - now_ns);
+            }
         }
         if perf_at.elapsed() >= Duration::from_secs(1) {
             // One line per second (GAME_DESIGN §10); also feeds the HUD panel.

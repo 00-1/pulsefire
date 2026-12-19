@@ -2,7 +2,8 @@
 //!
 //! * 4x MSAA colour + reverse-Z depth in lazily allocated transient images
 //!   (stay in tile memory on Adreno), resolved into the XR swapchain image.
-//! * Three pipelines: opaque meshes, then the sky dome where nothing covers
+//! * Four pipelines: opaque meshes, the ride (`terrain`, one draw per piece of
+//!   a static mesh), then the sky dome where nothing covers
 //!   it, then additive depth-tested glow (no depth write, no full-screen
 //!   post-processing). Every mesh is drawn instanced from a host-visible,
 //!   persistently mapped buffer per frame in flight. Per-eye view-projection
@@ -13,9 +14,10 @@
 
 use ash::vk;
 
-use crate::game::{Instance, Scene};
+use crate::game::{Ground, Instance, Scene};
 use crate::math::Mat4;
 use crate::mesh::{MeshId, MeshSet, Vertex, MESH_COUNT};
+use crate::terrain::Piece;
 
 pub const VIEW_COUNT: u32 = 2;
 pub const SAMPLES: vk::SampleCountFlags = vk::SampleCountFlags::TYPE_4;
@@ -109,9 +111,10 @@ pub struct Renderer {
     /// Render pass carries a fragment density map attachment.
     pub fdm: bool,
     layout: vk::PipelineLayout,
-    pipelines: [vk::Pipeline; 3],
+    pipelines: [vk::Pipeline; 4],
     vertices: Buffer,
     ranges: [(u32, u32); MESH_COUNT],
+    ground: Vec<Piece>,
     instances: Vec<Buffer>,
     pub last_instances: usize,
     /// Draw the sky and glow passes (off: GPU cost comparison on Quest).
@@ -173,9 +176,10 @@ impl Renderer {
             render_pass: vk::RenderPass::null(),
             fdm,
             layout: vk::PipelineLayout::null(),
-            pipelines: [vk::Pipeline::null(); 3],
+            pipelines: [vk::Pipeline::null(); 4],
             vertices: Buffer::NULL,
             ranges: meshes.ranges,
+            ground: meshes.ground,
             instances: Vec::with_capacity(frames_in_flight),
             last_instances: 0,
             soft: true,
@@ -191,7 +195,7 @@ impl Renderer {
                 None,
             )
             .map_err(ve("pipeline layout"))?;
-        for pass in [Pass::Opaque, Pass::Sky, Pass::Glow] {
+        for pass in [Pass::Opaque, Pass::Sky, Pass::Glow, Pass::Ground] {
             r.pipelines[pass as usize] = make_pipeline(device, r.render_pass, r.layout, pass)?;
         }
 
@@ -357,6 +361,12 @@ impl Renderer {
             offsets[m] = (n as u32, take as u32);
             n += take;
         }
+        // The ride's pieces follow the meshes.
+        let ground = (n, scene.ground.len().min(MAX_INSTANCES - n));
+        for (k, g) in scene.ground[..ground.1].iter().enumerate() {
+            dst.add(n + k).write(g.inst);
+        }
+        n += ground.1;
         self.last_instances = n;
         debug_assert!(n as u64 * 64 <= buf.size);
 
@@ -387,6 +397,18 @@ impl Renderer {
         // Lists are in pass order (opaque, sky, glow): at most three binds.
         let mut bound = None;
         for (m, &(first_inst, count)) in offsets.iter().enumerate() {
+            // Behind everything opaque, before the sky that fills the rest.
+            if m == MeshId::Sky as usize && self.soft && ground.1 > 0 {
+                d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, self.pipelines[Pass::Ground as usize]);
+                bound = Some(Pass::Ground);
+                let mut at = ground.0 as u32;
+                for same in scene.ground[..ground.1].chunk_by(|a, b| (a.piece, a.behind) == (b.piece, b.behind)) {
+                    if let Some(p) = self.ground.get(usize::from(same[0].piece)) {
+                        d.cmd_draw(cmd, if same[0].behind { p.all } else { p.ahead }, same.len() as u32, p.first, at);
+                    }
+                    at += same.len() as u32;
+                }
+            }
             if count == 0 {
                 continue;
             }
@@ -415,6 +437,7 @@ pub fn warm_scene() -> Scene {
         let x = m as f32 - MESH_COUNT as f32 / 2.0;
         list.push(Instance { pos: [x, 0.0, -5.0, 0.0], scale: [1.0, 1.0, 1.0, 0.0], rot: [0.0, 0.0, 0.0, 1.0], color: [0.0, 0.0, -1.0, 0.0] });
     }
+    scene.ground.push(Ground { piece: 0, behind: true, inst: Instance::default() });
     scene
 }
 
@@ -572,6 +595,8 @@ enum Pass {
     Opaque = 0,
     Sky = 1,
     Glow = 2,
+    /// The ride (`terrain`): its own shaders, depth as for the meshes.
+    Ground = 3,
 }
 
 fn pass_of(mesh: usize) -> Pass {
@@ -595,6 +620,7 @@ unsafe fn make_pipeline(d: &ash::Device, render_pass: vk::RenderPass, layout: vk
         Pass::Opaque => (shader!("scene.vert"), shader!("scene.frag")),
         Pass::Sky => (shader!("sky.vert"), shader!("sky.frag")),
         Pass::Glow => (shader!("glow.vert"), shader!("glow.frag")),
+        Pass::Ground => (shader!("terrain.vert"), shader!("terrain.frag")),
     };
     let vs = d.create_shader_module(&vk::ShaderModuleCreateInfo::default().code(&vert), None).map_err(ve("vs"))?;
     let fs = match d.create_shader_module(&vk::ShaderModuleCreateInfo::default().code(&frag), None) {
@@ -634,7 +660,7 @@ unsafe fn make_pipeline(d: &ash::Device, render_pass: vk::RenderPass, layout: vk
     let ms = vk::PipelineMultisampleStateCreateInfo::default().rasterization_samples(SAMPLES);
     let ds = vk::PipelineDepthStencilStateCreateInfo::default()
         .depth_test_enable(true)
-        .depth_write_enable(pass == Pass::Opaque)
+        .depth_write_enable(matches!(pass, Pass::Opaque | Pass::Ground))
         .depth_compare_op(vk::CompareOp::GREATER_OR_EQUAL);
     let blend = [vk::PipelineColorBlendAttachmentState {
         blend_enable: if pass == Pass::Glow { vk::TRUE } else { vk::FALSE },
@@ -685,6 +711,6 @@ mod tests {
         for pass in [Pass::Opaque, Pass::Sky, Pass::Glow] {
             assert!((0..MESH_COUNT).any(|m| pass_of(m) == pass && !scene.lists[m].is_empty()), "{pass:?}");
         }
-        assert!(scene.lists.iter().all(|l| l.len() == 1));
+        assert!(scene.lists.iter().all(|l| l.len() == 1) && scene.ground.len() == 1);
     }
 }

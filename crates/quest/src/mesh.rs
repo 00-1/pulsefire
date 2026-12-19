@@ -1,6 +1,8 @@
 //! Procedural low-poly meshes (flat-shaded, CPU-generated once at start).
 //! All meshes share one vertex buffer; `MeshId` indexes draw ranges.
 
+use crate::terrain::{self, Piece};
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Vertex {
@@ -56,6 +58,8 @@ pub struct MeshSet {
     pub vertices: Vec<Vertex>,
     /// (first vertex, vertex count) per MeshId.
     pub ranges: [(u32, u32); MESH_COUNT],
+    /// The biomes, after all meshes (`terrain::build`).
+    pub ground: Vec<Piece>,
 }
 
 impl MeshSet {
@@ -92,7 +96,8 @@ impl MeshSet {
             }
             ranges[id as usize] = (first, vertices.len() as u32 - first);
         }
-        MeshSet { vertices, ranges }
+        let ground = terrain::build(&mut vertices);
+        MeshSet { vertices, ranges, ground }
     }
 }
 
@@ -222,7 +227,8 @@ mod tests {
         assert_eq!(m.ranges[MeshId::Gem as usize].1, 6 * 21 * 6, "21 cells seen from each side");
         assert_eq!(m.ranges[MeshId::Spike as usize].1, 6 * 13 * 6);
         let total: u32 = m.ranges.iter().map(|r| r.1).sum();
-        assert_eq!(total as usize, m.vertices.len());
+        let biomes: u32 = m.ground.iter().map(|p| p.all).sum();
+        assert_eq!((total + biomes) as usize, m.vertices.len());
         // Closed meshes around their centre: every face normal points away from the centre.
         for id in [MeshId::Cube, MeshId::Gem, MeshId::Spike] {
             let (first, n) = m.ranges[id as usize];

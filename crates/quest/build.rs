@@ -14,7 +14,7 @@ fn main() {
     }
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
     let compiler = find_glslc();
-    for name in ["scene.vert", "scene.frag", "sky.vert", "sky.frag", "glow.vert", "glow.frag"] {
+    for name in ["scene.vert", "scene.frag", "sky.vert", "sky.frag", "glow.vert", "glow.frag", "terrain.vert", "terrain.frag"] {
         let src = PathBuf::from("shaders").join(name);
         let dst = out.join(format!("{name}.spv"));
         let status = match &compiler {

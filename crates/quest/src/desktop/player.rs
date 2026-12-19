@@ -121,6 +121,10 @@ pub struct Pace {
     pub secs_at_90: u32,
     /// Middle time from a trigger edge to its picture, ms.
     pub edge_ms: f32,
+    /// The part of it before the game saw the edge, and the part after the
+    /// showing frame began, which is the runtime's: middle values, ms.
+    pub sync_ms: f32,
+    pub lead_ms: f32,
     seq: u32,
     frame_ms: f32,
 }
@@ -149,7 +153,7 @@ impl Observed {
         let mut o = Observed { screen: Some(app.screen()), clock: clock.map(|c| c.0), space: (space.pos, space.yaw), ..Default::default() };
         let fe = &app.fe;
         let p = &app.perf.snap;
-        o.pace = Pace { frames: p.frames, missed: p.missed, frame_ms: p.frame.p50, edge_ms: p.edge.p50, seq: p.seq, ..Default::default() };
+        o.pace = Pace { frames: p.frames, missed: p.missed, frame_ms: p.frame.p50, edge_ms: p.edge.p50, sync_ms: p.sync.p50, lead_ms: p.lead.p50, seq: p.seq, ..Default::default() };
         o.newest_edges = app.perf.newest_edges();
         o.profile = (fe.player(), fe.profile.tutorial_done, fe.profile.settings.get(pulsefire_game::Key::AimAngle));
         o.song = fe.songs[fe.selected_song()].id.to_string();
