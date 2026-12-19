@@ -151,7 +151,7 @@ impl FrontEnd {
             (false, true) => ui::ACCENT,
             (false, false) => ui::DIM,
         };
-        l.icon(Icon::Daily, 0.17, 0.475, ui::SMALL_PX, c);
+        l.icon(Icon::Daily, 0.21, 0.475, ui::SMALL_PX, c);
     }
 }
 
