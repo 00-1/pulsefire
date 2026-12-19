@@ -7,6 +7,8 @@ use crate::synth::{midi_to_hz, Instr, Patch};
 use pulsefire_core::chart::{Chart, Difficulty, Hand, Note, NoteKind, Shape, HOLD_TICK, MAX_PATH};
 use pulsefire_core::tempo::{TempoChange, TempoMap, PPQ};
 
+mod bursts;
+
 pub(crate) const BEAT: u64 = PPQ as u64;
 pub(crate) const BAR: u64 = 4 * BEAT;
 pub(crate) const S16: u64 = BEAT / 4;
@@ -1381,6 +1383,7 @@ impl Song {
         }
         notes.extend(mines);
         notes.sort_by_key(|n| (n.tick, kind_order(n.kind)));
+        bursts::steer(&mut notes);
         for (i, n) in notes.iter_mut().enumerate() {
             n.id = i as u32 + 1;
         }

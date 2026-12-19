@@ -192,6 +192,7 @@ The **auto-charter** is a deterministic function of (song seed, difficulty):
 5. Turn sustained pad or lead notes ≥ 1 beat long into holds (the free hand plays on alone), and brisk runs that are not the tune into bursts inside one bar. The chart's holds are shared out by section length, so verses cannot use up the drops' holds (`Song::hold_budget`).
    Then fold evenly spaced taps, at least 0.26 s apart, into armoured targets and splitters (same shots, same sounds), and put a shield on some single taps. On Easy an armoured target gets its second hit from the next beat instead.
 6. Place mines on rests at least a quarter beat from every shot, including individual burst pips.
+7. Aim each burst toward the next target on its starting side within two beats. Try eight directions at half a cell per pip. Keep the inward sweep unless a clear path shortens the return or clears an overlap at equal distance. Check every pip against heads, both twin halves and mines through one beat after the burst, leaving half a cell of space on new paths.
 
 The result must be identical on every platform: integer maths and a seeded PCG RNG only. Fixture tests compare the generated chart text exactly.
 
