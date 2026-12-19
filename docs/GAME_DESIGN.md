@@ -73,6 +73,7 @@ Walls and beams ride in with the land and reach the player on a beat (`core/src/
 * **The red edge goes out once the head is clear**: the next wall's or beam's lit edge fades into its blocks over the first 2 cm past the judged line, and lights again if the head comes back. It never dims for a head that would be hit. WATCH keeps it lit (`edge_out` in `quest/src/obstacles.rs`).
 * **Targets stay in sight**: a player who has moved has a clear line to every target and hold due in the last 0.55 s before it passes, from 0.12 s before each is due. None shares its beat with a twin or the end of a hold. A place with no such kind is left empty. Nothing comes in the first two bars or the last one.
 * During approach, [small openings in the blocks](research/astra1-20261219-0948.md) keep the centre of each enemy, mine and active hold cursor visible to both eyes, even during a boss throw. The arrow can appear elsewhere on the same obstacle to stay clear. These gaps are for aiming. The red edge still marks which way to move.
+* **Mixed up**: the next one is a different kind from the last when one fits within three beats of its place; the same side twice running only when nothing else would leave the targets in sight.
 * **How many**: at least 32, 24, 16 or 12 beats apart from Easy to Expert. SETTINGS > COMFORT > OBSTACLES: OFF, LOW (double the minimum spacing, the default), FULL.
 * **Seated**: no beams, walls only, and a lean of 0.12 m. Calibration has none, the tutorial only in its DODGE lesson.
 

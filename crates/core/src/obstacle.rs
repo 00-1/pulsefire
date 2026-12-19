@@ -63,6 +63,9 @@ pub const AFTER_MS: u32 = 20;
 /// sight for a player who has moved, from `SEEN_MS` before they are due.
 const CLEAR_BEFORE_MS: i64 = 550;
 const SEEN_MS: i64 = 120;
+/// Rules from which the planner looks up to three beats ahead for another
+/// kind rather than repeat the last one.
+pub const VARIETY_RULES: u16 = 34;
 
 impl Obstacle {
     /// One that passes on `tick`, at the pace of the land there.
@@ -164,10 +167,21 @@ pub(crate) fn plan(chart: &Chart, targets: &[Target], holds: &[Hold], rate: u32,
         // Off the downbeat only after a bar of waiting.
         let found = (tick % (4 * beat) == 0 || waited >= 4)
             .then(|| place.at(tick, kinds(chart.seed as u32, out.len() as u32, out.last().map(|o| o.kind), seated)))
-            .flatten();
-        if let Some(o) = found {
+            .flatten()
+            .map(|o| (tick, o));
+        // The same side again only if no other kind fits in the next three
+        // beats (rules 34 on): a lean the same way over and over stops
+        // reading as a dodge.
+        let found = match (found, out.last()) {
+            (Some((_, o)), Some(l)) if o.kind == l.kind && arena.rules >= VARIETY_RULES => {
+                let other: Vec<Kind> = kinds(chart.seed as u32, out.len() as u32, None, seated).into_iter().filter(|&k| k != l.kind).collect();
+                (1..=3).map(|b| tick + b * beat).filter(|&t| t <= to).find_map(|t| place.at(t, other.clone()).map(|o| (t, o))).or(found)
+            }
+            _ => found,
+        };
+        if let Some((at, o)) = found {
             out.push(o);
-            tick = (tick + gap).next_multiple_of(4 * beat);
+            tick = (at + gap).next_multiple_of(4 * beat);
             waited = 0;
         } else {
             tick += beat;

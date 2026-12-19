@@ -10,7 +10,7 @@ use pulsefire_core::autoplay;
 use pulsefire_core::chart::{Chart, Difficulty};
 use pulsefire_core::geom::Vec3;
 use pulsefire_core::judge::{Arena, Form, Input, Judge, Judgement, Outcome, Part};
-use pulsefire_core::obstacle::{spacing_beats, Kind, Level, Obstacle, EDGE_M, LEAN_SEATED_M};
+use pulsefire_core::obstacle::{spacing_beats, Kind, Level, Obstacle, EDGE_M, LEAN_SEATED_M, VARIETY_RULES};
 use pulsefire_core::tempo::PPQ;
 
 const RATE: u32 = 48_000;
@@ -228,6 +228,26 @@ fn targets_shards_and_hold_cursors_stay_in_sight_where_they_really_are() {
     }
     // Shards still crossing in the last 0.12 s, and holds, both occur.
     assert!(shards > 0 && cursors > 0, "{shards} shards, {cursors} holds");
+}
+
+/// The same kind twice running, under `rules`.
+fn repeats(c: &Chart, seated: bool, rules: u16) -> usize {
+    let j = Judge::new(c, RATE, Arena { obstacles: Level::Full, seated, rules, ..Arena::default() });
+    j.obstacles().list().windows(2).filter(|w| w[0].kind == w[1].kind).count()
+}
+
+#[test]
+fn the_same_kind_comes_twice_running_less_often_than_before() {
+    let (mut old, mut new) = (0, 0);
+    for (name, c) in charts() {
+        for seated in [false, true] {
+            let (was, now) = (repeats(&c, seated, VARIETY_RULES - 1), repeats(&c, seated, VARIETY_RULES));
+            assert!(now <= was, "{name} seated {seated}: {was} repeats before, {now} now");
+            (old, new) = (old + was, new + now);
+        }
+    }
+    // About half of them go; older replays still meet the old ones.
+    assert!(new * 3 <= old * 2, "{old} repeats before, {new} now");
 }
 
 #[test]

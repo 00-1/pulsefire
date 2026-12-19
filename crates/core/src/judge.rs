@@ -124,7 +124,10 @@ pub const PIP_RADIUS_SCALE_EASY: f32 = 0.9;
 ///   Recorded song frames still judge as in rules 31.
 /// * 33: a shot through the middle of a target pays extra. Older runs
 ///   replay without it.
-pub const RULES: u16 = 33;
+/// * 34: worked-out obstacles avoid the same kind twice running: if only
+///   the last kind fits, the planner looks up to three beats further for
+///   another (`obstacle::VARIETY_RULES`). Older runs meet the old ones.
+pub const RULES: u16 = 34;
 /// Oldest rules that pay for a bullseye.
 const BULLSEYE_RULES: u16 = 33;
 /// A ray this close to a target's centre is a bullseye, in hit radii.
