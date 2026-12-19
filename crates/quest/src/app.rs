@@ -368,6 +368,8 @@ pub struct Input<'a> {
 
 struct Running {
     song: usize,
+    /// The hand a 1 HAND run is for ([`App::run_hand`]).
+    hand: Hand,
     diff: Difficulty,
     prep: Arc<Prepared>,
     play: Play,
@@ -499,6 +501,9 @@ impl EndlessDrop {
     }
 }
 
+/// The dominant controller is put away, not just blocked, after this long.
+const HAND_AWAY_SECS: f64 = 2.0;
+
 /// What an ENDLESS run takes into its next drop.
 struct EndlessCarry {
     score: pulsefire_core::score::ScoreState,
@@ -506,6 +511,8 @@ struct EndlessCarry {
     arena: Option<Arena>,
     /// A controller that died in the last second is still to be noticed.
     hand_loss: HandLoss,
+    /// 1 HAND stays with the hand that started it.
+    hand: Hand,
 }
 
 /// Missing audio anchors during a live run. Trigger edges carry their own
@@ -655,6 +662,12 @@ pub struct App {
     away: bool,
     /// The first frame back supplies the new predicted display time.
     just_returned: bool,
+    /// When each controller last had active tracking; the first frame counts.
+    aim_seen: Option<[f64; 2]>,
+    /// Screen and clock at the start of the latest frame, and the last one of
+    /// play: presses made up to then were shots, not menu presses.
+    screen_at: (Screen, i64),
+    play_until_ns: i64,
     /// The pause panel may first appear on a valid but untracked view.
     pause_needs_pose: bool,
     /// Song select wants this song's preview once it is ready.
@@ -709,6 +722,9 @@ impl App {
             pending: None,
             away: false,
             just_returned: false,
+            aim_seen: None,
+            screen_at: (Screen::Title, i64::MIN),
+            play_until_ns: i64::MIN,
             pause_needs_pose: false,
             want_preview: None,
             title_music: false,
@@ -1063,6 +1079,19 @@ impl App {
         }
     }
 
+    /// The hand for a new 1 HAND run: the dominant one, unless its controller
+    /// has been off for a while and only the other is there to play with.
+    fn run_hand(&self) -> Hand {
+        let hand = self.fe.profile.settings.dominant_hand();
+        let other = if hand == Hand::Left { Hand::Right } else { Hand::Left };
+        let away = |h: Hand| self.aim_seen.map_or(0.0, |seen| self.t - seen[h as usize]);
+        if away(hand) > HAND_AWAY_SECS && away(other) < HAND_AWAY_SECS / 2.0 {
+            other
+        } else {
+            hand
+        }
+    }
+
     fn menu_frame(&mut self, input: &Input, accept_input: bool) {
         // A brief dropout need not cause a suspend/foreground pair.
         // Place a newly opened panel on the first usable view once,
@@ -1077,7 +1106,8 @@ impl App {
             mi.confirm = input.confirm;
             mi.confirm_held = input.confirm_held;
             mi.back = input.back;
-            for s in input.shots {
+            // Polled edges may arrive a frame after the screen they were meant for.
+            for s in input.shots.iter().filter(|s| s.mono_ns > self.play_until_ns) {
                 mi.trigger_down[s.hand] = true;
             }
         }
@@ -1090,6 +1120,17 @@ impl App {
     pub fn frame(&mut self, input: &Input, host: &mut dyn Host, scene: &mut Scene) {
         let capture = self.input_capture();
         self.t = input.t;
+        let seen = self.aim_seen.get_or_insert([input.t; 2]);
+        for h in 0..2 {
+            if input.aim_tracked[h] {
+                seen[h] = input.t;
+            }
+        }
+        let playing = |s: Screen| matches!(s, Screen::Playing | Screen::Replay);
+        let (was, since_ns) = std::mem::replace(&mut self.screen_at, (self.fe.screen(), input.now_ns));
+        if playing(was) && !playing(self.fe.screen()) {
+            self.play_until_ns = since_ns;
+        }
         if std::mem::take(&mut self.just_returned) {
             // The runtime may have skipped every frame while suspended.
             if let Some(end) = self.run.as_mut().and_then(|r| r.end_t.as_mut()) {
@@ -1187,7 +1228,7 @@ impl App {
                 if r.watch.is_some() {
                     motors = [false; 2];
                 } else if r.play.modifier() == Modifier::OneHand {
-                    motors[1 - settings.dominant_hand() as usize] = false;
+                    motors[1 - r.hand as usize] = false;
                 }
             }
             // Pauses and missing anchors skip judgement. Observers still
@@ -1210,10 +1251,10 @@ impl App {
             if live && r.watch.is_none() && r.end_t.is_none() {
                 // In a 1 HAND run the other controller is put down and may sleep.
                 let one = r.play.modifier() == Modifier::OneHand;
-                let dominant = settings.dominant_hand() as usize;
-                let fired = [0, 1].map(|h| (!one || h == dominant) && shots.clone().any(|s| s.hand == h));
+                let needed = r.hand as usize;
+                let fired = [0, 1].map(|h| (!one || h == needed) && shots.clone().any(|s| s.hand == h));
                 if one {
-                    r.hand_loss.require(dominant, input.t);
+                    r.hand_loss.require(needed, input.t);
                 }
                 hand_lost = r.hand_loss.update(input.t, input.aim_tracked, fired);
             }
@@ -1436,7 +1477,7 @@ impl App {
                     self.cues.push(Cue::Haptic { hand, amplitude: 0.5, ms: 40 });
                 }
                 self.fe.endless_cleared(&score, &mut self.cmds);
-                self.endless_carry = Some(EndlessCarry { score, arena: Some(r.play.judge.arena), hand_loss: r.hand_loss });
+                self.endless_carry = Some(EndlessCarry { score, arena: Some(r.play.judge.arena), hand_loss: r.hand_loss, hand: r.hand });
             }
             self.run_commands(host, input.head);
         }
@@ -2003,9 +2044,12 @@ impl App {
                 }
                 self.perf.reset_judgements();
                 let modifier = self.fe.run_modifier();
-                let hand = self.fe.profile.settings.dominant_hand();
                 let carry = self.endless_carry.take().filter(|_| section.is_some() && self.fe.endless_run().is_some_and(|r| !r.over && r.cleared > 0));
-                let arena = carry.as_ref().and_then(|c| c.arena).unwrap_or_else(|| arena_of(&self.fe.profile, head));
+                let hand = carry.as_ref().map_or_else(|| self.run_hand(), |c| c.hand);
+                let arena = carry.as_ref().and_then(|c| c.arena).unwrap_or_else(|| {
+                    let arena = arena_of(&self.fe.profile, head);
+                    if modifier == Modifier::OneHand { Arena { lean: Some(hand), ..arena } } else { arena }
+                });
                 // Section practice and ENDLESS: only the section's notes. Cut
                 // before the judge is built: ENDLESS starts a drop in mid-run.
                 let chart = ready.run_chart(difficulty, modifier, hand);
@@ -2110,6 +2154,7 @@ impl App {
                 };
                 log::info!("{}", runlog::start(kind, prep.spec.id, difficulty, speed_pct, modifier, &self.fe.profile));
                 self.run = Some(Running {
+                    hand,
                     song,
                     diff: difficulty,
                     prep,
@@ -2274,6 +2319,7 @@ impl App {
                     log::info!("{}", runlog::start(kind, lr.prep.spec.id, lr.diff, lr.prep.speed_pct, modifier, &self.fe.profile));
                     self.run = Some(Running {
                         song: lr.song,
+                        hand: self.fe.profile.settings.dominant_hand(),
                         diff: lr.diff,
                         prep: lr.prep.clone(),
                         play,
@@ -4396,6 +4442,81 @@ mod tests {
             }
             assert_eq!(rig.app.screen(), Screen::Playing);
         }
+    }
+
+    /// One controller to play with, and not the dominant one: 1 HAND is for
+    /// the hand that is there. RESTART switches too.
+    #[test]
+    fn one_hand_plays_with_the_only_controller_that_is_on() {
+        use pulsefire_core::chart::NoteKind;
+        use pulsefire_game::Act;
+        for dominant in [0usize, 1] {
+            let other = 1 - dominant;
+            let want = if other == 0 { NoteKind::Left } else { NoteKind::Right };
+            let mut rig = Rig::new();
+            rig.app.fe.profile.settings.set(Key::DominantHand, dominant as i32);
+            let start = |rig: &mut Rig| {
+                rig.press(Act::Play);
+                while rig.app.fe.chosen_modifier() != Modifier::OneHand {
+                    rig.press(Act::Mods);
+                }
+                rig.press(Act::Start);
+                assert!(rig.app.run.is_some());
+            };
+            let for_hand = |rig: &Rig, kind: NoteKind| rig.app.run.as_ref().unwrap().play.judge.targets().iter().all(|t| t.kind == kind || t.kind == NoteKind::Mine);
+            // Lost in mid-run: named, and RESTART is for the one still on.
+            start(&mut rig);
+            assert!(!for_hand(&rig, want));
+            rig.step(&[], None, false);
+            rig.tracked[dominant] = false;
+            for _ in 0..120 {
+                rig.step(&[], None, false);
+            }
+            assert_eq!(rig.app.screen(), Screen::Paused);
+            for _ in 0..120 {
+                rig.step(&[], None, false);
+            }
+            rig.press(Act::Restart);
+            assert!(for_hand(&rig, want));
+            let mut frames = 0;
+            while rig.app.run.is_some() && frames < 90 * 240 {
+                assert_eq!(rig.app.screen(), Screen::Playing, "never asks for the missing one");
+                let (shots, aim) = rig.bot();
+                rig.step(&shots, aim, false);
+                frames += 1;
+            }
+            assert!(rig.app.fe.result().unwrap().0.full_combo);
+            assert!(rig.host.cues.iter().any(|c| matches!(c, Cue::Haptic { hand, .. } if *hand == other)));
+            // The setting has not moved: back on, the dominant hand plays again.
+            rig.tracked[dominant] = true;
+            rig.press(Act::Retry);
+            assert!(!for_hand(&rig, want));
+        }
+    }
+
+    /// A polled shot from before the pause arrives a frame late: it must not
+    /// press what is under the pointer.
+    #[test]
+    fn a_shot_from_before_the_pause_presses_nothing() {
+        use pulsefire_game::Act;
+        let mut rig = Rig::new();
+        rig.start_tutorial();
+        rig.step(&[], None, false);
+        let fired = rig.t_ns + 1;
+        rig.app.pause(&mut rig.host);
+        rig.step(&[], None, false);
+        rig.step(&[], None, false);
+        let b = rig.app.fe.layout().buttons.iter().find(|b| b.act == Act::QuitSong).unwrap().rect;
+        let w = rig.app.fe.pose().to_world(Vec3 { x: b.x, y: b.y, z: 0.0 });
+        let o = [0.2, 1.3, -0.3];
+        let aim = [w.x - o[0], w.y - o[1], w.z - o[2]];
+        rig.step(&[], Some(aim), false);
+        let shot = |mono_ns| Shot { hand: 1, pose: HandPose { pos: o, rot: math::quat_look(aim), valid: true }, mono_ns };
+        rig.step(&[shot(fired - 1)], Some(aim), false);
+        assert_eq!(rig.app.screen(), Screen::Paused);
+        assert!(rig.app.run.is_some());
+        rig.step(&[shot(rig.t_ns)], Some(aim), false);
+        assert_ne!(rig.app.screen(), Screen::Paused, "a fresh press works");
     }
 
     #[test]

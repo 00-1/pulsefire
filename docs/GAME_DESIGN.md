@@ -517,6 +517,7 @@ Menu, focus loss and headset-off events pause play. Menu during WATCH stops the 
 **LEFT LOST / RIGHT LOST** appears when a controller in use loses aim tracking for about a second (`quest/src/handloss.rs`).
 
 * Normally a hand counts if it fired in the 15 seconds before tracking stopped. After a loss it must fire again to count.
+* A 1 HAND run started when the dominant controller has been off for 2 s and the other is on is for the other hand. RESTART after RIGHT LOST does the same. The setting does not change, and ENDLESS keeps the hand it started with.
 * In 1 HAND only the dominant controller counts, even before the first shot or after a long rest. If tracking returns even briefly while paused, another loss can pause play again without a shot.
 * Recovery clears the warning and leaves play paused. RESUME keeps the hand assignments and lets you play through the same outage.
 
