@@ -79,6 +79,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] After the owner has played the signature moments (end of pass C; S, any worker): rewrite the awkward ones in `audio/src/song/moments.rs`. If first drops feel empty, raise `EARLY_SHARE` in `audio/src/song.rs` (lowest: Static Bloom Hard 65%).
 
 ## From cloud agents
+- [ ] Redo cloud patch "Salt Radio relay station: guyed mast, hut and dish" (lane structures, any worker): it did not land (conflict: CONFLICT (add/add): Merge conflict in crates/quest/src/terrain/structures/relay.rs CONFLICT (content): Merge conflict in crates/quest/src/terrain/stru). `git fetch origin refs/cloud-failed/structures-fuB1w4Zw && git cherry-pick 5a00e8354e..FETCH_HEAD`
 - [ ] Redo cloud patch "Salt Radio relay station: lattice mast, dish and hut" (lane structures, any worker): it did not land (conflict: CONFLICT (add/add): Merge conflict in crates/quest/src/terrain/structures/relay.rs CONFLICT (content): Merge conflict in crates/quest/src/terrain/stru). `git fetch origin refs/cloud-failed/structures-3aiwoqYa && git cherry-pick 7f5a4bcbfe..FETCH_HEAD`
 - [ ] Owner or lw1/Astra 3: `debris::shatter::tests::an_enemy_breaks_into_its_own_colours` fails on main 7f5a4bc for the new Salt Radio `Radio` enemy. ([report](docs/cloud/structures-20261219-1522.md))
 - [ ] Owner or Astra 3, once their Salt Radio `screenshot.rs` claim closes: add `"salt-radio" => &[(48, "relay-left"), (52, "relay-near")]` to the bank shots in `quest/src/bin/screenshot.rs`. ([report](docs/cloud/structures-20261219-1522.md))
