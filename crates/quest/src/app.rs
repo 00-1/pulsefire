@@ -1138,6 +1138,8 @@ impl App {
             // Pauses and missing anchors skip judgement. Observers still
             // read this frame and must not count the last hit again.
             r.play.clear_outcomes();
+            // Even in Watch, listen from the viewer, never the recorded head.
+            r.play.listener = game::Listener::new(input.head, input.head_rot);
             let armed = if live { *r.gap.armed_ns.get_or_insert(input.now_ns) } else { i64::MAX };
             let shots = input.shots.iter().copied().filter(|s| s.mono_ns > armed);
             // XrHost suppresses a poll-thread click only on the frame that
@@ -1436,6 +1438,7 @@ impl App {
         if let Some(v) = &mut self.verify {
             if let Some(anc) = input.clock.filter(|(_, g)| *g == v.gen).map(|(a, _)| a) {
                 let now = anc.song_frame(input.now_ns) - input_off;
+                v.play.listener = game::Listener::new(input.head, input.head_rot);
                 v.last_frame = now;
                 v.last_drawn = drawn_frame(anc.song_frame(input.display_ns), visual_off);
                 for s in self.cal_shots.drain(..) {
@@ -3642,6 +3645,30 @@ mod tests {
         let perfect = rig.host.cues.iter().filter(|c| matches!(c, Cue::Sfx(s) if s.sfx == Sfx::HitPerfect)).count();
         assert!(rig.host.cues.iter().all(|c| !matches!(c, Cue::Sfx(s) if s.sfx == Sfx::HitPerfect && Sfx::tuned_hz(s.variant) < 400.0)), "hits ring in the song's key");
         assert!(perfect > 5, "{perfect} perfect hits");
+    }
+
+    #[test]
+    fn turning_moves_the_hit_but_keeps_the_trigger_click_in_hand() {
+        for side in [-1.0, 1.0] {
+            let mut rig = Rig::new();
+            rig.press(pulsefire_game::Act::Play);
+            rig.press(pulsefire_game::Act::Start);
+            rig.head_rot = math::quat_look([side, 0.0, 0.0]);
+            rig.host.cues.clear();
+            for _ in 0..90 * 20 {
+                let (shots, aim) = rig.bot();
+                rig.step(&shots, aim, false);
+                if rig.app.run.as_ref().unwrap().play.score.perfect > 0 {
+                    break;
+                }
+            }
+            let pan = |kind| rig.host.cues.iter().find_map(|c| match c {
+                Cue::Sfx(s) if s.sfx == kind => Some(s.pan),
+                _ => None,
+            }).unwrap();
+            assert!(pan(Sfx::HitPerfect) * side < -0.7);
+            assert_eq!(pan(Sfx::Shot).abs(), 0.5);
+        }
     }
 
     /// 24 s of a song with the bot; with `gaps`, every second the anchor

@@ -12,6 +12,9 @@
 
 mod grade;
 mod hold_input;
+mod listener;
+
+pub(crate) use listener::Listener;
 
 use self::grade::Grades;
 use self::hold_input::AimQueue;
@@ -551,6 +554,7 @@ pub struct Play {
     /// The raced run is another player's: their colour.
     rival: Option<[f32; 3]>,
     pub(crate) milestone_key: u32,
+    pub(crate) listener: Listener,
     /// The song's hit pitches; None (calibration, tests) plays them untuned.
     hit_notes: Option<Arc<HitNotes>>,
     /// Wrong-hand demo: bit 0 the first Left target done, bit 1 the first Right.
@@ -613,6 +617,7 @@ impl Play {
             pace: None,
             rival: None,
             milestone_key: SfxCmd::milestone_key(&chart.song),
+            listener: Listener::new(a(arena.head), QUAT_ID),
             hit_notes: None,
             demo_fired: 0,
             demo_shot: None,
@@ -1113,7 +1118,7 @@ impl Play {
     }
 
     fn feedback(&mut self, o: &Outcome, t: f64, cues: &mut Vec<Cue>) {
-        let pan = (o.pos.x / 4.0).clamp(-1.0, 1.0);
+        let pan = self.listener.pan(o.pos);
         let variant = o.note_id.unwrap_or(0);
         // The note due when this target was (`error` = shot - note frame).
         let tuned = self.hit_notes.as_ref().and_then(|n| n.at(o.frame - o.error)).map_or(variant, |n| Sfx::tuned_variant(n, variant));
