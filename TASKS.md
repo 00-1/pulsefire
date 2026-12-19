@@ -86,6 +86,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] After the owner has heard the builds (pass F1; XS, any worker): set the roll (`ROLL_VEL` in `audio/src/song.rs`) and the pads' opening (`PAD_OPENS` in `audio/src/synth.rs`) by ear. Moth Parade's builds and Night Courier's last one still dip 0.7 to 1 dB in their last bar, where the band steps back.
 
 ## From cloud agents
+- [ ] Owner on headset: let the boss get away in a final drop. Does turning its back read as "it got away"? Tune `TURN_SECS` in `boss.rs` by feel. ([report](docs/cloud/enemies2-20261219-1752.md))
 - [ ] Owner or lw3, once lw3 has finished with `screenshot.rs`: add a mine-hit capture, `blast-<song>-<ms>`, after `mine-<song>` in `mine_gallery` (shoot the mine at its frame and render at 30 and 120 ms). ([report](docs/cloud/enemies1-20261219-1742.md))
 - [ ] Owner or Astra 2, once the `screenshot.rs` claims close: add `"parallax-engine" => &[(48, "signal-box"), (52, "signal-near")]` to the bank shots in `quest/src/bin/screenshot.rs`. ([report](docs/cloud/structures-20261219-1722.md))
 - [ ] **S1 (do first):** `haptics.rs` `add`/`add_after`/`dispatch` keep the unplayed tail of the last PCM submit and mix new cues into it, so a shot on the beat no longer erases the beat pulse (`xr_app.rs:1809` uses `append(false)`). Add a test: a pulse, then a shot 11 ms later on the same hand. ([report](docs/reviews/cloud-20261219-1721.md)) ([report](docs/reviews/cloud-20261219-1721.md))
