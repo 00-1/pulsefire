@@ -414,6 +414,14 @@ impl Tutorial {
             // a full bar to read the timing meter and line up the next shot.
             chart.notes.retain(|n| n.tick % BAR == 0);
         }
+        if self.stage() == Stage::Mines && self.tries > 0 {
+            // Leave every shot in place. Isolate one mine per bar,
+            // walking it a beat earlier each time around the diamond.
+            chart.notes.retain(|n| {
+                let beat = (n.tick - start_bar * BAR) / BEAT;
+                n.kind != NoteKind::Mine || [3, 6, 9, 12].contains(&beat)
+            });
+        }
         if self.stage() == Stage::Tough && self.tries > 0 {
             // Practise the extra trigger pulls without changing aim between
             // suits. Repeat left-first so both crossings finish on the
@@ -572,7 +580,7 @@ mod tests {
     use super::*;
     use pulsefire_core::judge::{Arena, Judge};
 
-    fn play_mines(chart: &Chart, seated: bool, hand: Hand, fire: impl Fn(&Note) -> bool) -> ScoreState {
+    fn play_mines(chart: &Chart, seated: bool, hand: Hand, mut fire: impl FnMut(&Note) -> bool) -> ScoreState {
         use pulsefire_core::{geom::Ray, judge::Shot};
 
         chart.validate().unwrap();
@@ -610,6 +618,43 @@ mod tests {
             // Even a player who avoids all mines needs to break cadence.
             let rigid = play_mines(&chart, false, Hand::Right, |n| safe(n) && n.tick / BEAT % 2 == phase);
             assert!(!passed(Stage::Mines, &rigid));
+        }
+    }
+
+    #[test]
+    fn mine_retries_isolate_each_corner_without_moving_one_hand_shots() {
+        for seated in [false, true] {
+            for hand in [Hand::Left, Hand::Right] {
+                let mut tut = Tutorial::new(true).one_handed(hand);
+                tut.stage = tut.stages.iter().position(|&s| s == Stage::Mines).unwrap();
+                let taps = |c: &Chart| {
+                    c.notes.iter().filter(|n| n.kind != NoteKind::Mine)
+                        .map(|n| (n.tick, n.col, n.row)).collect::<Vec<_>>()
+                };
+                let first = tut.chart(1);
+                let reckless = play_mines(&first, seated, hand, |_| true);
+                assert_eq!((reckless.perfect, reckless.mine_hit), (8, 7));
+                assert_eq!(tut.finish(&reckless, 12.0), Verdict::Retry);
+
+                for (bar, hits, verdict) in [(6, 5, Verdict::Retry), (11, 6, Verdict::Passed)] {
+                    let retry = tut.chart(bar);
+                    assert_eq!(taps(&retry), taps(&stage_chart(Stage::Mines, bar).one_handed(hand)));
+                    let mines: Vec<_> = retry.notes.iter().filter(|n| n.kind == NoteKind::Mine)
+                        .map(|n| (n.tick - bar * BAR) / BEAT).collect();
+                    assert_eq!(mines, [3, 6, 9, 12]);
+                    let mut remaining = hits;
+                    let score = play_mines(&retry, seated, hand, |n| {
+                        if n.kind == NoteKind::Mine || remaining == 0 {
+                            return false;
+                        }
+                        remaining -= 1;
+                        true
+                    });
+                    assert_eq!((score.perfect, score.mine_passed), (hits, 4));
+                    assert_eq!(tut.finish(&score, bar as f64 * 3.0), verdict);
+                }
+                assert_eq!(tut.stage(), Stage::Dodge);
+            }
         }
     }
 
