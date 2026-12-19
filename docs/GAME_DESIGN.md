@@ -208,7 +208,7 @@ The **auto-charter** is a deterministic function of (song seed, difficulty):
 | Square | visit four corners |
 | Cross | swap sides for two beats, twice. Hard and Expert only (a Fan below), always in hand colours, never over a hold |
 
-* **Long notes** bend up to 2, 3 or 4 times from Normal to Expert, on their hand's side and within the speed limit in every part. A chart with fewer than 2, 3, 4 or 4 (Easy to Expert) gets more where the music holds a note under busier instruments. The other hand keeps the shots it has time for.
+* **Long notes** bend up to 2, 3 or 4 times from Normal to Expert, on their hand's side and within the speed limit in every part. Every beam starts gently (at most 20 degrees a second, 16 on Expert) or waits first, so a hand that needs a quarter of a second to react stays inside. A chart with fewer than 2, 3, 4 or 4 (Easy to Expert) gets more where the music holds a note under busier instruments. The other hand keeps the shots it has time for.
 * **Twins** on Hard and Expert often have one hand up to a row higher.
 * **Checked for every chart:** no hand is thrown over 48 degrees and back within a second, no half row has more than half the targets, and the middle of the action swings at least 12 degrees. `cargo run --release -p pulsefire-audio --example flow` prints the figures.
 

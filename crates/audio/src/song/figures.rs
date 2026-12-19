@@ -86,6 +86,18 @@ const BENDS: [[(f32, f32); 4]; 4] = [
     [(0.0, 1.0), (1.0, 0.0), (0.0, -1.0), (-1.0, 0.0)],
 ];
 
+/// Fastest first part of a moving beam, degrees a second. The hand starts to
+/// follow only when it sees the end of the beam move: at this speed one that
+/// needs a quarter of a second is still inside the tube's grace.
+pub(crate) fn first_dps(diff: Difficulty, dps: f32) -> f32 {
+    let safe = match diff {
+        Difficulty::Easy | Difficulty::Normal => 20.0,
+        Difficulty::Hard => 19.0,
+        Difficulty::Expert => 16.0,
+    };
+    dps.min(safe)
+}
+
 /// The path of a long note from `from`: bent if it is long enough, on its
 /// hand's own side, and slow enough to follow (`dps`) in every part.
 pub(crate) fn hold_path(h: u64, diff: Difficulty, hand: usize, from: (f32, f32), beats: u64, secs: f32, dps: f32) -> ([(f32, f32); MAX_PATH], u8) {
@@ -110,7 +122,8 @@ pub(crate) fn hold_path(h: u64, diff: Difficulty, hand: usize, from: (f32, f32),
     let sy = if at.1 >= 2.5 { -1.0 } else { 1.0 };
     let bend = BENDS[(h >> 8) as usize % BENDS.len()];
     let mut len = 1;
-    for &(dx, dy) in &bend[..parts] {
+    for (k, &(dx, dy)) in bend[..parts].iter().enumerate() {
+        let budget = if k == 0 { first_dps(diff, dps) * secs / parts as f32 } else { budget };
         let step = (budget / 12.0).min(2.0);
         let want = (dx * sx * step, dy * sy * step);
         let mut best = (f32::MAX, at);
@@ -128,12 +141,21 @@ pub(crate) fn hold_path(h: u64, diff: Difficulty, hand: usize, from: (f32, f32),
             }
         }
         if best.0 == f32::MAX {
-            // No room on this side of the grid.
-            break;
+            if k > 0 || parts == 1 {
+                // No room on this side of the grid.
+                break;
+            }
+            // Too short to move gently: wait, then go.
+            best.1 = at;
         }
         at = best.1;
         path[len] = (3.0 + side * at.0, at.1);
         len += 1;
+    }
+    // Only the wait was possible: a still beam.
+    if len == 2 && path[1] == path[0] {
+        path[1] = (0.0, 0.0);
+        len = 1;
     }
     (path, len as u8)
 }

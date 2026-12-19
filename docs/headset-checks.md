@@ -2,6 +2,7 @@
 
 [First session](OWNER_HEADSET_PASS.md) · [Full A–F procedures](headset-reference.md). Add open questions here with the step ID and code to revisit. Remove them once answered.
 
+- [ ] **Owner on headset (choreography, end of pass C):** play one song on Easy, Normal and Hard. Do your arms draw shapes with the music, or just poke at targets? On Hard, are the two-beat crossovers fun and clear (cyan to your right, amber to your left)? Can you follow the bends in long beams? Say if your arms tire. The knobs are in `audio/src/song/figures.rs` (`place`, `BENDS`, `DECK`).
 - [ ] Owner listening (sound pass, pass F1): is the room behind the music right, too wet or not noticeable? Do the hats sound like metal or like hiss? Does the low end thinning out before a drop build tension, or sound like a fault? CI `sim-out` has full WAVs. The knobs are in `audio/src/reverb.rs`, `synth.rs` (`metal`) and `mixer.rs` (`RISE_CUT_HZ`).
 - [ ] Owner on headset (last drops and Easy): does the last drop of a song feel new but fair? Are Easy drops still easy?
 - [ ] **C18 · Dodge by ear.** With OBSTACLES at FULL or LOW and built-in speakers, compare each warning with the white arrow in DODGE. Expect right, left, duck (right, left, right seated). Can you still tell which way to move two beats ahead during a busy drop? Report the song, difficulty and any missed or reversed cue (`quest/src/obstacle_audio.rs`).
