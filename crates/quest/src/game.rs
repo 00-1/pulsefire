@@ -22,6 +22,7 @@ mod hit_glow;
 pub mod hud_back;
 mod hold_input;
 mod listener;
+mod neck;
 mod overdrive;
 mod plate_ring;
 mod popups;
@@ -2134,7 +2135,7 @@ impl Play {
         if live > 0.0 {
             self.hold_scene(frame, spin_time, live, grades, scene);
         }
-        obstacles::scene_from(scene, &self.view, self.judge.obstacles().list(), self.first_pending(), frame, self.rate, &self.dodge_arena(), self.rest.head(), live, pulse.kick);
+        obstacles::scene_from(scene, &self.view, self.judge.obstacles().list(), self.first_pending(), frame, self.rate, &self.dodge_arena(), self.rest.head(self.judge.obstacles().list().get(self.first_pending())), live, pulse.kick);
         let from = self.first_pending();
         obstacles::gunner::scene(scene, &self.view, self.judge.obstacles().list(), from, frame, self.rate, self.judge.arena.head, live, pulse.kick);
         obstacles::slug::scene(scene, &self.judge.obstacles().list()[from..], frame, self.rate, self.judge.arena.head, self.rest.offset(), live, self.view.reduce_motion);

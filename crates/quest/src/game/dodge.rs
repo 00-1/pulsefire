@@ -1,6 +1,7 @@
 //! Match the immediate dodge cue to the head samples sent to the judge.
 
 use super::*;
+use super::neck::Head;
 use pulsefire_core::obstacle::{Kind, Obstacle};
 
 /// A ducked beam's posts pass at about arm's length to each side.
@@ -21,9 +22,15 @@ impl Play {
     /// Where the head is at song frame `frame` (as drawn), polled at `now`;
     /// None while it is not tracked. Call before `update` each frame.
     pub fn head_input(&mut self, now: i64, frame: i64, head: Option<[f32; 3]>, t: f64, cues: &mut Vec<Cue>) {
+        self.head_pose_input(now, frame, head.map(|h| (h, QUAT_ID)), t, cues);
+    }
+
+    /// As `head_input`, with the head's turn: a wall, beam or slug judges
+    /// the eyes or the head as if level, whichever is clearer (`neck`).
+    pub fn head_pose_input(&mut self, now: i64, frame: i64, head: Option<([f32; 3], Quat)>, t: f64, cues: &mut Vec<Cue>) {
         let hold = self.rest_holds(frame);
-        self.rest.follow(head.map(|h| v(h) - self.judge.arena.head), t, hold);
-        let head = head.map(|h| v(h) - self.rest.offset());
+        self.rest.follow(head.map(|(p, r)| Head::new(p, r, self.judge.arena.head)), t, hold);
+        let head = self.rest.head(self.dodge.current()).map(|h| h + self.judge.arena.head);
         // A rewind can reach the same window while its original poses
         // are still queued. Do not overwrite the only clear pose, or
         // give a second chance to dodge an already answered wall.
@@ -295,7 +302,7 @@ mod tests {
             let judged = play.dodge.wants(f);
             play.head_input(f, f, Some(a(play.judge.arena.head + drift + out)), f as f64 / f64::from(RATE), &mut cues);
             // The lit edge, drawn from the same head, goes out in the window.
-            shown_clear |= judged && obstacles::edge_out(&wall, play.rest.head()) > 0.0;
+            shown_clear |= judged && obstacles::edge_out(&wall, play.rest.head(Some(&wall))) > 0.0;
             play.update(f, f as f64 / f64::from(RATE), &mut cues);
         }
         let passed = dodge_sounds(&cues) == [Sfx::Whoosh];

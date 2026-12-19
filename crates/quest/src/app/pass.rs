@@ -57,7 +57,7 @@ impl Polls<'_> {
             let frame = corrected(ns);
             let aim_frame = drawn_frame(anchor.song_frame(display_ns), self.visual_off);
             play.hold_input(frame, aim_frame, held, hands, releases);
-            play.head_input(frame, aim_frame, head.valid.then_some(head.pos), input.t, cues);
+            play.head_pose_input(frame, aim_frame, head.valid.then_some((head.pos, head.rot)), input.t, cues);
             // App::frame clears the outcomes once before any of these polls.
             play.continue_update(frame, input.t, cues);
             play.record_pose(aim_frame, hands, head);

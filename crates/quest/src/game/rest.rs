@@ -5,12 +5,14 @@
 //! more. So the head's resting place follows it slowly while nothing is in
 //! view, and holds still from the moment a wall or beam appears until it is
 //! decided. Walls and beams are drawn, and head samples sent to the judge,
-//! relative to that place: the judge and replays are unchanged.
+//! relative to that place: the judge and replays are unchanged. It follows
+//! the head as if level (`neck`), so aiming aside for a while never moves it.
 
 use pulsefire_core::geom::{v3, Vec3};
-use pulsefire_core::obstacle::VIEW_M;
+use pulsefire_core::obstacle::{Obstacle, VIEW_M};
 use pulsefire_core::replay::{head_at, PoseSample};
 
+use super::neck::Head;
 use super::Play;
 
 /// Seconds for the resting place to cover 63% of the way to the head.
@@ -25,7 +27,7 @@ pub(crate) struct Rest {
     offset: Vec3,
     last_t: Option<f64>,
     /// The tracked head relative to the arena's head origin.
-    rel: Option<Vec3>,
+    rel: Option<Head>,
 }
 
 impl Rest {
@@ -33,18 +35,18 @@ impl Rest {
         self.offset
     }
 
-    /// The head as the judge measures it, from its resting place, after
-    /// the last `follow`; None while untracked.
-    pub(crate) fn head(&self) -> Option<Vec3> {
-        self.rel.map(|r| r - self.offset)
+    /// The head as `o` judges it (`Head::for_obstacle`), from its resting
+    /// place, after the last `follow`; None while untracked.
+    pub(crate) fn head(&self, o: Option<&Obstacle>) -> Option<Vec3> {
+        self.rel.map(|r| r.moved(-self.offset).for_obstacle(o))
     }
 
     /// One frame: `rel` is the tracked head relative to the arena's head
     /// origin (None while untracked), `t` seconds, `hold` while an obstacle
     /// is in view or undecided.
-    pub(crate) fn follow(&mut self, rel: Option<Vec3>, t: f64, hold: bool) {
+    pub(crate) fn follow(&mut self, rel: Option<Head>, t: f64, hold: bool) {
         self.rel = rel;
-        let Some(rel) = rel else {
+        let Some(Head { level: rel, .. }) = rel else {
             self.last_t = None;
             return;
         };
@@ -71,7 +73,7 @@ impl Play {
     /// samples are judged as they were. `frame` is the song frame drawn;
     /// files without a head track leave the place at the start.
     pub(crate) fn watch_head(&mut self, frame: i64, track: &[PoseSample]) {
-        let head = head_at(track, frame, self.rate).map(|s| s.pos - self.judge.arena.head);
+        let head = head_at(track, frame, self.rate).map(|s| Head::new([s.pos.x, s.pos.y, s.pos.z], s.rot, self.judge.arena.head));
         let hold = self.rest_holds(frame);
         self.rest.follow(head, frame as f64 / f64::from(self.rate), hold);
     }
@@ -84,7 +86,7 @@ mod tests {
     fn run(rest: &mut Rest, rel: Vec3, from: f64, secs: f64, hold: bool) {
         let mut t = from;
         while t <= from + secs {
-            rest.follow(Some(rel), t, hold);
+            rest.follow(Some(Head { eye: rel, level: rel }), t, hold);
             t += 1.0 / 90.0;
         }
     }
@@ -117,27 +119,29 @@ mod tests {
     #[test]
     fn the_head_is_measured_from_the_resting_place() {
         let mut r = Rest::default();
-        assert_eq!(r.head(), None);
+        assert_eq!(r.head(None), None);
         run(&mut r, v3(0.1, 0.0, 0.0), 0.0, 20.0, false);
-        r.follow(Some(v3(0.3, -0.1, 0.2)), 20.1, true);
-        let h = r.head().unwrap();
+        let h = v3(0.3, -0.1, 0.2);
+        r.follow(Some(Head { eye: h, level: h }), 20.1, true);
+        let h = r.head(None).unwrap();
         assert!((h.x - (0.3 - r.offset().x)).abs() < 1e-6 && (h.y + 0.1 - r.offset().y).abs() < 1e-6, "{h:?}");
         r.follow(None, 20.2, true);
-        assert_eq!(r.head(), None, "untracked");
+        assert_eq!(r.head(None), None, "untracked");
     }
 
     #[test]
     fn a_stall_or_lost_tracking_cannot_make_it_jump() {
         let mut r = Rest::default();
-        r.follow(Some(Vec3::ZERO), 0.0, false);
-        r.follow(Some(v3(0.4, 0.0, 0.0)), 30.0, false);
+        let (zero, out) = (Head { eye: Vec3::ZERO, level: Vec3::ZERO }, Head { eye: v3(0.4, 0.0, 0.0), level: v3(0.4, 0.0, 0.0) });
+        r.follow(Some(zero), 0.0, false);
+        r.follow(Some(out), 30.0, false);
         assert!(r.offset().x < 0.4 * 0.03, "{:?}", r.offset());
         r.follow(None, 31.0, false);
-        r.follow(Some(v3(0.4, 0.0, 0.0)), 60.0, false);
+        r.follow(Some(out), 60.0, false);
         assert!(r.offset().x < 0.4 * 0.03, "first frame after tracking returns sets no step");
         // Time going back (a rewind) moves nothing.
         let o = r.offset();
-        r.follow(Some(v3(0.4, 0.0, 0.0)), 50.0, false);
+        r.follow(Some(out), 50.0, false);
         assert_eq!(r.offset(), o);
     }
 }
@@ -182,7 +186,7 @@ mod watch_tests {
             p.update(f, t, &mut cues);
             p.record_pose(f, &[HandPose::default(); 2], &head);
             if let Some(k) = list.iter().position(|o| o.frame > f && o.frame - f <= i64::from(RATE) / 90 + 1) {
-                seen[k] = (p.rest.offset(), obstacles::edge_out(&list[k], p.rest.head()) > 0.0);
+                seen[k] = (p.rest.offset(), obstacles::edge_out(&list[k], p.rest.head(Some(&list[k]))) > 0.0);
             }
         }
         (Replay::from_bytes(&p.replay.to_bytes()).unwrap(), list, seen)
@@ -207,7 +211,7 @@ mod watch_tests {
                 w.watch(&saved.inputs, &mut next, f, f as f64 / f64::from(RATE), &mut cues);
                 w.watch_head(f, &saved.poses);
                 if let Some(k) = list.iter().position(|o| o.frame > f && o.frame - f <= i64::from(RATE) / hz + 1) {
-                    got[k] = Some((w.rest.offset(), obstacles::edge_out(&list[k], w.rest.head()) > 0.0));
+                    got[k] = Some((w.rest.offset(), obstacles::edge_out(&list[k], w.rest.head(Some(&list[k]))) > 0.0));
                 }
             }
             for (k, (s, g)) in seen.iter().zip(&got).enumerate() {
@@ -228,6 +232,6 @@ mod watch_tests {
         for f in (0..list[2].frame).step_by(RATE as usize / 90) {
             w.watch_head(f, &saved.poses);
         }
-        assert_eq!((w.rest.offset(), w.rest.head()), (Vec3::ZERO, None));
+        assert_eq!((w.rest.offset(), w.rest.head(None)), (Vec3::ZERO, None));
     }
 }
