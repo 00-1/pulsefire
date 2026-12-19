@@ -106,6 +106,14 @@ The armoured locomotive keeps its cab level. Its two side rods run a quarter tur
 
 Compare `kinds-parallax-engine-lift.png` 125 ms before the shot with `kinds-parallax-engine-mono.png` at the shot and `kinds-parallax-engine-still.png` with Reduce Motion. Check the cab lights above the armour and the next target through the burst in `boss-parallax-engine-dead.png`.
 
+## Moth Parade
+
+[Four moths](../crates/quest/src/enemies/parade.rs) fly through the night wood. The luna trails two tails. The hawk moth folds its striped wings into a triangle. The plume moth spreads a narrow fringe on either side. The Atlas moth wears steel plates below its eyes and has a hook at each wingtip.
+
+The luna, plume and Atlas [follow the shuffle](research/astra4-20261219-1152.md). Their wings lift and sweep back through the long eighth, then return in half the time. The giant Atlas in the last drop takes two beats per stroke. Reduce Motion holds the wings level.
+
+Compare `kinds-moth-parade-mono.png` at the shot with `kinds-moth-parade-still.png` in Reduce Motion. Look for the giant behind the twins in `boss-moth-parade-fight.png` and the next target in `boss-moth-parade-dead.png`.
+
 ## Night Courier
 
 The city at night has [its own street life](../crates/quest/src/enemies/courier.rs). An alley cat sits up in a collar of trim and swishes its tail every two beats. A pigeon beats grey wings on each beat. A traffic signal looks out from under its cap, its lamps lit down the middle. The armoured one is the night tram: eyes behind the windscreen, low headlamps, and a pantograph that snaps up to the wire on each beat and sinks back. On the giant in the last drop it touches every second beat. All moving parts sit behind the bodies, so nothing crosses the ring or reaches the hand marks. Reduce Motion holds the tail and wings still and leaves the pantograph down. Each one keeps the draw budget of the species it replaced. Check `enemies.png`, `kinds-night-courier-mono.png` and `boss-night-courier-fight.png`.
