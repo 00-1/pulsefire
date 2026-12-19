@@ -15,6 +15,12 @@ const LOOK_SECS: std::ops::Range<f32> = 0.1..0.8;
 /// Moments per song, as percent of its notes. Verses, breaks and drops.
 const MOMENTS: [usize; 8] = [4, 16, 28, 40, 52, 64, 78, 92];
 
+/// Least contrast that nine in ten must have: target, mine, slug. WCAG asks
+/// 3 of shapes. Targets and mines may fall a little short, as they also have
+/// their ring and colour, or their X. On 2026-12-19 the lowest were 2.5
+/// (Moth Parade), 2.6 (Salt Radio) and 3.9 (Moth Parade).
+const FLOORS: [f32; 3] = [2.3, 2.3, 3.0];
+
 /// What one thing adds to an eye's picture.
 struct Seen {
     /// WCAG contrast of its brightest fifth, or its darkest if that is more.
@@ -29,7 +35,7 @@ struct Seen {
 pub(super) fn stand_out(cam: &mut Camera, out: &Path) {
     let profile = Profile::default();
     let temp = std::env::temp_dir().join("targets.png");
-    let mut weak = Vec::new();
+    let mut faint = Vec::new();
     for spec in pulsefire_audio::song::CATALOGUE {
         let song = Song::generate(spec);
         let pulses = PulseTrack::from_song(&song);
@@ -105,7 +111,7 @@ pub(super) fn stand_out(cam: &mut Camera, out: &Path) {
                 }
             }
         }
-        for ((name, seen), worst) in ["target", "mine", "slug"].into_iter().zip(seen).zip(worst) {
+        for (((name, floor), seen), worst) in ["target", "mine", "slug"].into_iter().zip(FLOORS).zip(seen).zip(worst) {
             if seen.is_empty() {
                 continue;
             }
@@ -117,15 +123,15 @@ pub(super) fn stand_out(cam: &mut Camera, out: &Path) {
             let low = part(|s| s.ratio, 10);
             println!("stand-out {} {name}: {} seen, contrast p10 {low:.1} median {:.1}, colour p10 {:.2} median {:.2}",
                 spec.id, seen.len(), part(|s| s.ratio, 2), part(|s| s.colour, 10), part(|s| s.colour, 2));
-            if low < 3.0 {
-                weak.push(format!("{} {name} {low:.1}", spec.id));
+            if low < floor {
+                faint.push(format!("{} {name} {low:.1}", spec.id));
             }
-            if let Some((_, rgba)) = worst {
+            if let Some((_, rgba)) = worst.filter(|_| low < 3.0) {
                 write_stereo_png(&out.join(format!("faintest-{name}-{}.png", spec.id)), &rgba, EYE);
             }
         }
     }
-    println!("stand-out under 3:1: {weak:?}");
+    assert!(faint.is_empty(), "hard to see against its arena: {faint:?}");
 }
 
 /// The pixels that the thing of `radius` metres at `at` changes, against
