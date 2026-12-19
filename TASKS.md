@@ -19,7 +19,6 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] If the `meshes:` log line says more than about 200 ms on the headset (any worker, S): build them on a thread started before the XR session is created.
 - [ ] After the owner has heard the verses (pass F1; S, any worker): rewrite any tune named as wrong or dull (`tune` in `audio/src/song.rs`; the tests check the rules for its notes).
 - [ ] Verses as busy as drops (S, any worker, after the owner has played Hard): on Salt Radio Normal and Moth Parade Hard the verse has slightly more targets per second than the drop (see "Charts by section" in the CI log). Lower the salience of a few tune notes if it feels flat.
-- [ ] Songs still share their build bass (`OFFBEATS`) and intro (S, any worker): give the intros more character if the owner finds the starts alike.
 - [ ] Songs after the thirteenth: RECORDS has twelve rows and little room left, so a fourteenth song needs smaller rows or a second page there. A true 3/4 bar would need a meter in `Song::generate`; 12/8 (`Feel::Triple`) does not.
 - [ ] Tour best after a setlist change: bests are keyed by song ids, so adding songs that reorder the unlocks starts the changed tours fresh. Old lines stay in the profile, unseen. Fine before release; avoid reordering after it.
 - [ ] New songs need a biome: give each one an id in `catalogue::theme`, then a row in `land`, `plant` and `landmark` and a higher `THEMES` in `quest/src/terrain.rs` (tests check the target field and the vertex count), and a bed in `audio/src/ambience.rs`. S per song.
@@ -46,6 +45,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Calibration on Bluetooth (S, after the owner's pass B3): past 250 ms the step refuses the result. Widen `MAX_OFFSET_MS` and `Key::range` together if real headphones need it (the aim queue in `quest/src/game.rs` then has to grow).
 
 ## In progress
+- [ ] Claude worker 1 (lw1) 2026-12-19 04:25 — Songs: an opening figure and a build-up of their own for each, after a before/after look at targets per section.
 - [ ] Astra 2026-12-19 04:20 UTC — A4 per-song xruns (S, any worker, [04:00 review](docs/reviews/astra-20261219-0400.md)). Separate deltas spanning playback transitions from song rows. Keep the global total and test state/perf interleaving, pause/resume between samples and stream reopen.
 
 ## Done
