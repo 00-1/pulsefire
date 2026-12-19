@@ -50,7 +50,132 @@ pub fn xr_ok(op: &'static str, code: Code) -> LoopResult<()> {
 fn swapchain_loss_is_distinct_from_pending_loss_and_fallback_errors() {
     let create = |code| xr_ok("create foveated swapchain", code);
     create(Code::SESSION_LOSS_PENDING).unwrap();
-    assert!(matches!(create(Code::ERROR_SESSION_LOST), Err(Failure::Lost(..))));
-    assert!(matches!(create(Code::ERROR_INSTANCE_LOST), Err(Failure::Lost(..))));
-    assert!(matches!(create(Code::ERROR_FEATURE_UNSUPPORTED), Err(Failure::Fatal(_))));
+    assert!(matches!(
+        create(Code::ERROR_SESSION_LOST),
+        Err(Failure::Lost(..))
+    ));
+    assert!(matches!(
+        create(Code::ERROR_INSTANCE_LOST),
+        Err(Failure::Lost(..))
+    ));
+    assert!(matches!(
+        create(Code::ERROR_FEATURE_UNSUPPORTED),
+        Err(Failure::Fatal(_))
+    ));
+}
+
+use openxr::SessionState as State;
+use std::time::Duration;
+
+// Android waits for native teardown in onDestroy. Leave most of the observed
+// one-second task removal window for event delivery, saves and resource drops.
+const GRACE: Duration = Duration::from_millis(100);
+
+/// Between frames, with the input thread joined. OpenXR permits destroying
+/// even a running session. Give STOPPING -> xrEndSession -> EXITING a chance
+/// without entering another unbounded xrWaitFrame or starting new work.
+pub fn shutdown(
+    elapsed: impl Fn() -> Duration,
+    sleep: impl Fn(Duration),
+    request: impl FnOnce() -> openxr::Result<()>,
+    mut poll: impl FnMut() -> openxr::Result<Option<State>>,
+    end: impl FnOnce() -> openxr::Result<()>,
+) -> LoopResult<()> {
+    match request() {
+        Ok(()) => {}
+        Err(Code::ERROR_SESSION_NOT_RUNNING) => return Ok(()),
+        Err(e) => return Err(runtime("request_exit")(e)),
+    }
+    let mut end = Some(end);
+    loop {
+        let age = elapsed();
+        if age >= GRACE {
+            log::warn!("XR exit timeout at {} ms, tearing down", age.as_millis());
+            return Ok(());
+        }
+        match poll().map_err(runtime("poll event"))? {
+            None => sleep((GRACE - age).min(Duration::from_millis(2))),
+            Some(State::STOPPING) => {
+                if let Some(stop) = end.take() {
+                    stop().map_err(runtime("session end"))?;
+                }
+            }
+            Some(state @ (State::EXITING | State::LOSS_PENDING | State::READY)) => {
+                log::info!("XR shutdown {state:?} at {} ms", elapsed().as_millis());
+                return Ok(());
+            }
+            Some(_) => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    #[test]
+    fn silent_or_busy_runtime_cannot_extend_destroy_grace() {
+        for event in [None, Some(State::UNKNOWN)] {
+            let ms = Cell::new(49);
+            shutdown(
+                || Duration::from_millis(ms.get()),
+                |d| ms.set(ms.get() + d.as_millis() as u64),
+                || Ok(()),
+                || {
+                    assert!(ms.get() < 100);
+                    ms.set(ms.get() + 1);
+                    Ok(event)
+                },
+                || panic!("no STOPPING"),
+            )
+            .unwrap();
+            assert!((100..=101).contains(&ms.get()));
+        }
+    }
+
+    #[test]
+    fn shutdown_obeys_session_order_and_never_restarts() {
+        for terminal in [State::EXITING, State::READY, State::LOSS_PENDING] {
+            let mut events = [
+                None,
+                Some(State::SYNCHRONIZED),
+                Some(State::STOPPING),
+                Some(State::IDLE),
+                Some(terminal),
+            ]
+            .into_iter();
+            let ended = Cell::new(false);
+            shutdown(
+                || Duration::ZERO,
+                |_| {},
+                || Ok(()),
+                || {
+                    let event = events.next().unwrap();
+                    if event == Some(State::IDLE) {
+                        assert!(ended.get());
+                    }
+                    Ok(event)
+                },
+                || {
+                    ended.set(true);
+                    Ok(())
+                },
+            )
+            .unwrap();
+            assert_eq!(events.len(), 0);
+        }
+    }
+
+    #[test]
+    fn loss_during_exit_still_uses_clean_loss_path() {
+        let result = shutdown(
+            || Duration::ZERO,
+            |_| {},
+            || Ok(()),
+            || Err(Code::ERROR_INSTANCE_LOST),
+            || panic!("lost instance"),
+        );
+        assert!(matches!(result, Err(Failure::Lost(..))));
+    }
 }

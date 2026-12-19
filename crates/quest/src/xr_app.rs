@@ -138,11 +138,6 @@ impl Drop for DrainQueue<'_> {
 /// Stall reopens (no anchor in between) before giving up on audio.
 const MAX_STALL_REOPENS: u32 = 2;
 
-/// How long the runtime gets to end the session. Android waits in `onDestroy`
-/// until we are gone, and kills an app swiped away after one second (seen on
-/// API 34).
-const QUIT_WAIT: Duration = Duration::from_millis(600);
-
 /// The audio stream across a stopped session.
 #[derive(Clone, Copy, PartialEq)]
 enum Rest {
@@ -615,7 +610,6 @@ unsafe fn run_vulkan(
     let mut events = xr::EventDataBuffer::new();
     // Android activity + XR session state: pauses, foregrounding, input gating.
     let mut lc = Lifecycle::default();
-    let mut quit_by: Option<Instant> = None;
     let mut hold_watch = crate::lifecycle::HoldWatch::default();
     let mut frame = 0usize;
     #[cfg(not(target_os = "android"))]
@@ -694,19 +688,25 @@ unsafe fn run_vulkan(
                 _ => {}
             }
         });
+        if lc.take_exit_request() {
+            let start = Instant::now();
+            log::info!("Android Destroy: stopping input");
+            drop(poller.take());
+            log::info!("requesting XR exit at {} ms", start.elapsed().as_millis());
+            break 'main xr_exit::shutdown(
+                || start.elapsed(),
+                std::thread::sleep,
+                || session.request_exit(),
+                || Ok(instance.poll_event(&mut events)?.map(|event| match event {
+                    xr::Event::SessionStateChanged(e) => e.state(),
+                    xr::Event::InstanceLossPending(_) => xr::SessionState::LOSS_PENDING,
+                    _ => xr::SessionState::UNKNOWN,
+                })),
+                || session.end().map(|_| ()),
+            );
+        }
         if android_input {
             drain_android_input(app);
-        }
-        if lc.take_exit_request() {
-            match session.request_exit() {
-                Ok(()) => quit_by = Some(Instant::now() + QUIT_WAIT),
-                Err(xr::sys::Result::ERROR_SESSION_NOT_RUNNING) => break 'main Ok(()),
-                Err(e) => return Err(runtime("request_exit")(e)),
-            }
-        }
-        if quit_by.is_some_and(|t| Instant::now() > t) {
-            log::warn!("no end of the session {} ms after asking for it: leaving", QUIT_WAIT.as_millis());
-            break 'main Ok(());
         }
 
         while let Some(event) = instance.poll_event(&mut events).map_err(runtime("poll event"))? {
