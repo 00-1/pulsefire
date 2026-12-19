@@ -234,7 +234,7 @@ pub fn crash(o: &Obstacle, view: &View, head: [f32; 3], out: &mut Vec<Voxel>, ca
         body: Blocks::new(view).body,
         hot: EDGE,
         made_of: None,
-        force: 0.3,
+        force: 0.3, hold: 0.0,
         count: 16,
         seed: o.frame as u32,
     };

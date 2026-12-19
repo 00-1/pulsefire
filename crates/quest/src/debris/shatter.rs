@@ -11,6 +11,8 @@ const GRAVITY: f32 = 9.8;
 const DRAG: f32 = 4.0;
 /// Longest life of a voxel from a shot.
 pub const MAX_SECS: f32 = 0.5;
+/// Size of a voxel held by the hit-stop.
+const HOLD_SWELL: f32 = 1.15;
 
 /// One voxel thrown by a hit.
 #[derive(Clone, Copy, Debug)]
@@ -18,6 +20,8 @@ pub struct Voxel {
     pos: [f32; 3],
     vel: [f32; 3],
     t0: f64,
+    /// Hangs still and a little larger this long first (hit-stop).
+    hold: f32,
     secs: f32,
     size: f32,
     threshold: f32,
@@ -34,6 +38,7 @@ impl Voxel {
     /// Centre `age` seconds after the hit.
     fn at(&self, age: f32) -> [f32; 3] {
         // Closed-form linear drag on all axes, including the fall.
+        let age = (age - self.hold).max(0.0);
         let glide = (1.0 - (-DRAG * age).exp()) / DRAG;
         [
             self.pos[0] + self.vel[0] * glide,
@@ -52,7 +57,8 @@ impl Voxel {
         // last tone dissolves one shrinking cube at a time (see secs).
         let tones = STEPS * (1.0 - self.dims * (age - 0.04));
         let level = (tones + self.threshold).floor().clamp(1.0, STEPS) / STEPS;
-        cube(scene, self.at(age), self.size * (1.0 - k * k), self.colour, level);
+        let swell = if age < self.hold { HOLD_SWELL } else { 1.0 };
+        cube(scene, self.at(age), self.size * swell * (1.0 - k * k), self.colour, level);
     }
 }
 
@@ -89,8 +95,10 @@ pub struct Burst {
     pub hot: [f32; 3],
     /// The body's voxels take the colours of this enemy's own. None: all `body`.
     pub made_of: Option<Made>,
-    /// 0..=1.
+    /// 0..=1, a little over for the last shot through armour.
     pub force: f32,
+    /// Seconds the pieces hang before they fly, out of the same life.
+    pub hold: f32,
     pub count: u32,
     pub seed: u32,
 }
@@ -137,6 +145,7 @@ pub fn shatter(out: &mut Vec<Voxel>, cap: usize, b: &Burst, t: f64) {
             pos: [0, 1, 2].map(|i| b.pos[i] + pitch * (mirror * x * right[i] + y * up[i] + z * b.along[i])),
             vel: [0, 1, 2].map(|i| across * right[i] + lift * up[i] + away * b.along[i]),
             t0: t,
+            hold: b.hold,
             secs: 0.3 + (MAX_SECS - 0.3) * threshold,
             threshold,
             dims: 3.0,
@@ -177,11 +186,32 @@ pub fn fall_apart(out: &mut Vec<Voxel>, cap: usize, g: &Giant, t: f64) {
             pos: [0, 1, 2].map(|i| g.pos[i] + at[i] * g.radius),
             vel: dir.map(|d| d * speed),
             t0: t,
+            hold: 0.0,
             secs: g.secs * (0.5 + 0.5 * threshold),
             threshold,
             dims: 1.5 / g.secs,
             size: 0.36 * g.radius.sqrt() * (0.7 + 0.5 * r(0x99)),
             colour: if k % 3 == 0 { g.hot } else { g.made.colour(g.seed.wrapping_add(k), g.body) },
+        });
+    }
+}
+
+/// Embers thrown up where a giant fell, sinking back as they go out.
+pub fn embers(out: &mut Vec<Voxel>, cap: usize, g: &Giant, t: f64) {
+    const COUNT: u32 = 32;
+    for k in 0..COUNT.min(cap.saturating_sub(out.len()) as u32) {
+        let r = |salt: u32| hash01(g.seed.wrapping_mul(131).wrapping_add(k * 6151) ^ salt);
+        let threshold = (f32::from(BAYER[(k % 16) as usize]) + 0.5) / 16.0;
+        out.push(Voxel {
+            pos: [g.pos[0] + (r(0x11) - 0.5) * 1.2 * g.radius, g.pos[1], g.pos[2]],
+            vel: [(r(0x55) - 0.5) * 24.0, 18.0 + 22.0 * r(0xAA), -4.0 * r(0x77)],
+            t0: t,
+            hold: 0.0,
+            secs: g.secs * (0.5 + 0.5 * threshold),
+            threshold,
+            dims: 1.5 / g.secs,
+            size: 0.16 * g.radius.sqrt() * (0.7 + 0.5 * r(0x99)),
+            colour: if k % 2 == 0 { g.hot } else { g.body },
         });
     }
 }
@@ -195,7 +225,7 @@ mod tests {
     use pulsefire_core::geom::{spherical, v3};
 
     fn hit(count: u32) -> Burst {
-        Burst { pos: [0.0, 1.6, -7.0], along: [0.0, 0.0, -1.0], radius: 0.25, body: [0.1, 0.8, 1.0], hot: [1.0; 3], made_of: None, force: 1.0, count, seed: 5 }
+        Burst { pos: [0.0, 1.6, -7.0], along: [0.0, 0.0, -1.0], radius: 0.25, body: [0.1, 0.8, 1.0], hot: [1.0; 3], made_of: None, force: 1.0, hold: 0.0, count, seed: 5 }
     }
 
     fn burst(count: u32) -> Vec<Voxel> {
@@ -258,6 +288,35 @@ mod tests {
     }
 
     #[test]
+    fn a_perfect_hangs_for_a_moment_then_flies() {
+        let mut v = Vec::new();
+        shatter(&mut v, 24, &Burst { hold: 0.03, ..hit(24) }, 2.0);
+        let draw = |t: f64| {
+            let mut s = Scene::default();
+            v.iter().for_each(|x| x.draw(t, &mut s));
+            cubes(&s).to_vec()
+        };
+        let (a, b, c) = (draw(2.0), draw(2.02), draw(2.06));
+        for i in 0..24 {
+            assert_eq!(a[i].pos, b[i].pos, "held");
+            assert_ne!(a[i].pos, c[i].pos, "then gone");
+            assert!(b[i].scale[0] > 1.1 * v[i].size);
+        }
+        assert!(v.iter().all(|x| !x.live(2.0 + f64::from(MAX_SECS))), "no longer a life");
+    }
+
+    #[test]
+    fn embers_rise_behind_the_targets_and_go_out() {
+        let made = Made { cells: crate::enemies::cells(crate::enemies::heavy(1)), trim: [1.0; 3] };
+        let g = Giant { pos: crate::boss::CENTRE, radius: 4.5, body: [0.5; 3], hot: [1.0; 3], made, speed: 12.0, secs: 1.8, count: 96, seed: 3 };
+        let mut v = Vec::new();
+        embers(&mut v, 20, &g, 1.0);
+        assert_eq!(v.len(), 20, "capped");
+        assert!(v.iter().all(|x| x.at(0.4)[1] > g.pos[1] + 1.5));
+        assert!(v.iter().all(|x| x.at(x.secs)[2] < -18.0 && !x.live(1.0 + 1.8)));
+    }
+
+    #[test]
     fn each_grade_clears_the_aim_line_across_the_chart() {
         let mut voxels = Vec::with_capacity(24);
         for seated in [false, true] {
@@ -268,14 +327,15 @@ mod tests {
                     let right = dir.cross(v3(0.0, 1.0, 0.0)).norm();
                     let vec = |p: [f32; 3]| v3(p[0], p[1], p[2]);
                     for (count, force) in [
-                        (42, 1.0), (28, 2.0 / 3.0), (14, 1.0 / 3.0),
+                        (64, 1.3), (42, 1.0), (28, 2.0 / 3.0), (14, 1.0 / 3.0),
                         (24, 1.0), (16, 2.0 / 3.0), (8, 1.0 / 3.0), (12, 1.0), (8, 2.0 / 3.0), (4, 1.0 / 3.0),
                     ] {
                         // The largest body and smallest kick give the least clearance.
                         let radius = Difficulty::Easy.target_radius() * 0.85;
-                        let b = Burst { along: [dir.x, dir.y, dir.z], radius, force, seed: col * 4 + row, ..hit(count) };
+                        let hold = if force == 1.0 { 0.03 } else { 0.0 };
+                        let b = Burst { along: [dir.x, dir.y, dir.z], radius, force, hold, seed: col * 4 + row, ..hit(count) };
                         voxels.clear();
-                        shatter(&mut voxels, 42, &b, 0.0);
+                        shatter(&mut voxels, 64, &b, 0.0);
                         let mut left = 0;
                         let mut spark_balance = 0i32;
                         for v in &voxels {

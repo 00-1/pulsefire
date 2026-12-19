@@ -177,6 +177,9 @@ const SUN_COLOUR: [f32; 3] = [1.0, 0.35, 0.6];
 const TRACER_SECS: f64 = 0.09;
 /// Soft halo along a tracer (GAME_DESIGN §8): half width and level.
 const TRACER_HALO_M: f32 = 0.028;
+/// Width of the core, and how long a hit whitens the line.
+const TRACER_CORE_M: f32 = 0.006;
+const TRACER_REWARD_SECS: f64 = 0.04;
 const TRACER_MUZZLE_M: f32 = 0.14;
 const TRACER_HALO: f32 = 0.5;
 /// Halo around a target: radius over the shell's, level at full core glow.
@@ -194,6 +197,8 @@ const GUARD_SHIELD: f32 = deflect::SHIELD_X;
 const SIDE_MARK: f32 = 1.55;
 const TETHER_LINKS: usize = 9;
 const MAX_PARTICLES: usize = 512;
+/// A Perfect's shards and ring hang this long before they move.
+const HIT_STOP_SECS: f32 = 0.03;
 /// GAME_DESIGN §8: Perfect 24 voxels, Great 16, Good 8 (burst 1, 2/3, 1/3).
 const PARTICLES_PER_HIT: usize = 24;
 /// GAME_DESIGN §2/§9: in a target's last 0.5 s its timing ring contracts
@@ -450,6 +455,16 @@ struct Tracer {
     to: [f32; 3],
     t0: f64,
     colour: [f32; 3],
+    hand: Hand,
+    /// When its shot was judged a hit.
+    hit: Option<f64>,
+}
+
+impl Tracer {
+    /// 1 while the line rewards a hit, else 0.
+    fn reward(&self, t: f64) -> f32 {
+        if self.hit.is_some_and(|h| t - h < TRACER_REWARD_SECS) { 1.0 } else { 0.0 }
+    }
 }
 
 pub fn hand_colour(h: Hand) -> [f32; 3] {
@@ -835,6 +850,9 @@ impl Play {
         };
         if !self.view.reduce_motion {
             debris::fall_apart(&mut self.particles, MAX_PARTICLES, &giant, t);
+            if dead {
+                debris::embers(&mut self.particles, MAX_PARTICLES, &giant, t);
+            }
         }
         if dead {
             self.push_fx(Fx { kind: FxKind::Shock { radius: 14.0, secs: 0.7 }, pos: boss::CENTRE, t0: t, colour: [0.5, 0.48, 0.4] });
@@ -957,7 +975,7 @@ impl Play {
         if self.tracers.len() >= 16 {
             self.tracers.remove(0);
         }
-        self.tracers.push(Tracer { from: a(ray.origin), to, t0: t, colour: self.view.tracer.unwrap_or(self.view.hands[hand as usize]) });
+        self.tracers.push(Tracer { from: a(ray.origin), to, t0: t, colour: self.view.tracer.unwrap_or(self.view.hands[hand as usize]), hand, hit: None });
     }
 
     /// File the shot under the target it was aimed at: the nearest one (in
@@ -1224,7 +1242,7 @@ impl Play {
             }
             // A few grey voxels where the shot went through.
             let p = a(self.judge.position(&tg, now));
-            let spark = Burst { pos: p, along: self.away(p), radius: self.judge.radius * 0.5, body: FIZZLE, hot: FIZZLE, made_of: None, force: 0.0, count: 6, seed: tg.id };
+            let spark = Burst { pos: p, along: self.away(p), radius: self.judge.radius * 0.5, body: FIZZLE, hot: FIZZLE, made_of: None, force: 0.0, hold: 0.0, count: 6, seed: tg.id };
             debris::shatter(&mut self.particles, MAX_PARTICLES, &spark, t);
         }
     }
@@ -1392,11 +1410,29 @@ impl Play {
         let kind = target.map(|g| g.kind);
         let form = target.map_or(Form::Plain, |g| g.form);
         let p = a(o.pos);
+        // A Perfect holds its breath before the pieces fly. Drawing only.
+        let hold = if o.judgement == Judgement::Perfect && !pip { HIT_STOP_SECS } else { 0.0 };
+        let graded = matches!(o.judgement, Judgement::Perfect | Judgement::Great | Judgement::Good);
+        if graded {
+            for tr in self.tracers.iter_mut().filter(|tr| tr.hit.is_none() && (twin.is_some() || o.hand == Some(tr.hand)) && t - tr.t0 < TRACER_SECS) {
+                tr.hit = Some(t);
+            }
+        }
+        // The last shot through the armour breaks the whole suit.
+        let core = graded && matches!(form, Form::Armour { left: 0 });
+        if core {
+            for (scale, secs, c) in [(2.4, 0.2, 0.3), (3.4, 0.3, 0.16)] {
+                self.push_fx(Fx { kind: FxKind::Shock { radius: self.judge.radius * scale, secs }, pos: p, t0: t, colour: [c, c, 0.9 * c] });
+            }
+        }
         match o.judgement {
             Judgement::Miss => {
                 let size = self.judge.radius * 0.85 * if pip { 0.6 } else { 1.0 };
                 self.push_fx(Fx { kind: FxKind::Ghost { size }, pos: p, t0: t, colour: [0.35, 0.35, 0.4] });
-                self.push_fx(Fx { kind: FxKind::Mark(Judgement::Miss), pos: p, t0: t, colour: [1.0, 0.2, 0.2] });
+                // A missed burst says it once, at its head.
+                if !pip {
+                    self.push_fx(Fx { kind: FxKind::Mark(Judgement::Miss), pos: p, t0: t, colour: [1.0, 0.2, 0.2] });
+                }
             }
             Judgement::Perfect | Judgement::Great | Judgement::Good if !pip => {
                 let c = match o.judgement {
@@ -1404,7 +1440,11 @@ impl Play {
                     Judgement::Great => [0.5, 0.9, 1.0],
                     _ => [0.6, 0.6, 0.7],
                 };
-                self.push_fx(Fx { kind: FxKind::Mark(o.judgement), pos: p, t0: t, colour: c });
+                // Ring, shards and sound tell a Perfect from a Great. Without
+                // the moving ones the word stays.
+                if o.judgement == Judgement::Good || self.view.reduce_motion {
+                    self.push_fx(Fx { kind: FxKind::Mark(o.judgement), pos: p, t0: t, colour: c });
+                }
                 // GAME_DESIGN §8: white flash ring, ring, dim ring (all under 40% of a target).
                 let (scale, secs, colour) = match o.judgement {
                     Judgement::Perfect => (2.4, 0.2, [0.4, 0.4, 0.38]),
@@ -1412,7 +1452,8 @@ impl Play {
                     _ => (1.6, 0.15, [0.12, 0.12, 0.14]),
                 };
                 let radius = self.judge.radius * scale * (1.0 + 0.4 * heat);
-                self.push_fx(Fx { kind: FxKind::Shock { radius, secs }, pos: twin.unwrap_or(p), t0: t, colour });
+                let t0 = t + f64::from(hold);
+                self.push_fx(Fx { kind: FxKind::Shock { radius, secs }, pos: twin.unwrap_or(p), t0, colour });
             }
             Judgement::MinePassed => {
                 let size = self.judge.radius * 0.85;
@@ -1513,7 +1554,9 @@ impl Play {
                 self.hit_glow = t;
                 self.hit_window.take();
             }
-            let count = (PARTICLES_PER_HIT as f32 * burst * (1.0 + 0.75 * heat) * if pip { 0.5 } else { 1.0 }).round() as u32;
+            let count = (PARTICLES_PER_HIT as f32 * burst * (1.0 + 0.75 * heat) * if core { 0.75 } else if pip { 0.5 } else { 1.0 }).round() as u32;
+            // Both fans get the same number.
+            let count = if core { count.next_multiple_of(2) } else { count };
             // The target breaks into its own colour, with the grade's in it.
             let body = match (o.judgement, kind) {
                 (Judgement::MineHit, _) => MINE_RIM,
@@ -1525,7 +1568,7 @@ impl Play {
                 let s = self.species(&g);
                 Made { cells: enemies::cells(s), trim: enemies::trim(self.view.theme, s, kind_colour(g.kind, &self.view.hands), &self.view.hands) }
             });
-            let b = Burst { pos: p, along: self.away(p), radius, body, hot: colour, made_of, force: burst, count, seed: variant.wrapping_mul(31) };
+            let b = Burst { pos: p, along: self.away(p), radius, body, hot: colour, made_of, force: burst * if core { 1.3 } else { 1.0 }, hold, count, seed: variant.wrapping_mul(31) };
             debris::shatter(&mut self.particles, MAX_PARTICLES, &b, t);
         }
     }
@@ -1545,7 +1588,7 @@ impl Play {
             (None, _) => ANY_COLOUR,
         };
         let count = (PARTICLES_PER_HIT as f32 * force).round() as u32;
-        let b = Burst { pos, along: self.away(pos), radius: self.judge.radius * 0.85, body, hot: body, made_of: None, force, count, seed: variant.wrapping_mul(31) ^ 7 };
+        let b = Burst { pos, along: self.away(pos), radius: self.judge.radius * 0.85, body, hot: body, made_of: None, force, hold: 0.0, count, seed: variant.wrapping_mul(31) ^ 7 };
         debris::shatter(&mut self.particles, MAX_PARTICLES, &b, t);
     }
 
@@ -1817,7 +1860,8 @@ impl Play {
 
         for tr in &self.tracers {
             let age = ((t - tr.t0) / TRACER_SECS) as f32;
-            tracer_scene(scene, head, tr.from, tr.to, age, tr.colour);
+            let reward = if self.view.reduce_motion { 0.0 } else { tr.reward(t) };
+            tracer_scene(scene, head, tr.from, tr.to, age, tr.colour, reward);
         }
 
         for p in &self.particles {
@@ -2215,10 +2259,12 @@ fn tether(scene: &mut Scene, p: [f32; 3], q: [f32; 3], size: f32, beat: f64, lev
 }
 
 /// A shot's tracer from the hand at `from`, `age` 0 (fired) to 1 (gone).
-pub fn tracer_scene(scene: &mut Scene, head: [f32; 3], from: [f32; 3], to: [f32; 3], age: f32, c: [f32; 3]) {
+/// `reward` 0..=1: a graded hit whitens the line and doubles its halo.
+pub fn tracer_scene(scene: &mut Scene, head: [f32; 3], from: [f32; 3], to: [f32; 3], age: f32, c: [f32; 3], reward: f32) {
+    let c = c.map(|v| v + (1.0 - v) * 0.7 * reward);
     let d = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
     let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
-    let w = 0.012 * (1.0 - age).max(0.1);
+    let w = TRACER_CORE_M * (1.0 - age).max(0.1);
     // In tone steps: dim at the hand, full at the target (`tracer_tone`).
     let rot = math::quat_look(d);
     for k in 0..crate::tracer_tone::BLOCKS {
@@ -2229,7 +2275,7 @@ pub fn tracer_scene(scene: &mut Scene, head: [f32; 3], from: [f32; 3], to: [f32;
     // From the muzzle, not the hand behind it.
     let k = (TRACER_MUZZLE_M / len.max(TRACER_MUZZLE_M)).min(1.0);
     let muzzle = [from[0] + d[0] * k, from[1] + d[1] * k, from[2] + d[2] * k];
-    beam(scene, head, muzzle, to, TRACER_HALO_M, c, TRACER_HALO * (1.0 - age).clamp(0.0, 1.0));
+    beam(scene, head, muzzle, to, TRACER_HALO_M, c, TRACER_HALO * (1.0 + reward) * (1.0 - age).clamp(0.0, 1.0));
 }
 
 /// A straight glowing line (menu pointers).
@@ -2337,16 +2383,22 @@ struct Heat {
     from: f32,
     to: f32,
     t0: f64,
+    rate: f64,
 }
+
+/// Per second: the light rises with a tier and drops at once with a break.
+const HEAT_UP: f64 = 5.0;
+const HEAT_DOWN: f64 = 25.0;
 
 impl Heat {
     fn at(&self, t: f64) -> f32 {
-        self.to + (self.from - self.to) * (-(t - self.t0).max(0.0) * 5.0).exp() as f32
+        self.to + (self.from - self.to) * (-(t - self.t0).max(0.0) * self.rate).exp() as f32
     }
 
     fn set(&mut self, to: f32, t: f64) {
         if to != self.to {
-            *self = Heat { from: self.at(t), to, t0: t };
+            let from = self.at(t);
+            *self = Heat { from, to, t0: t, rate: if to < from { HEAT_DOWN } else { HEAT_UP } };
         }
     }
 }
@@ -2957,6 +3009,30 @@ mod tests {
         assert_eq!(hit(Left, gap * 2 - 1, 0, Perfect, Note), (0.9, 25));
         let (amp, ms) = hit(Left, gap * 2, edge / 2, Great, Note);
         assert_eq!((amp, ms), (0.7 * 0.875, 9));
+    }
+
+    #[test]
+    fn the_light_drops_faster_on_a_break_than_it_rises() {
+        let mut h = Heat::default();
+        h.set(1.0, 1.0);
+        assert!(h.at(1.1) < 0.45);
+        assert!(h.at(3.0) > 0.99);
+        h.set(0.0, 3.0);
+        assert!(h.at(3.1) < 0.1 && h.at(3.0) > 0.99, "fast, without a jump");
+    }
+
+    #[test]
+    fn only_a_hit_rewards_the_tracer_and_only_briefly() {
+        let mut tr = Tracer { from: [0.0; 3], to: [0.0, 0.0, -7.0], t0: 1.0, colour: [0.1, 0.8, 1.0], hand: Hand::Left, hit: None };
+        assert_eq!(tr.reward(1.0), 0.0);
+        tr.hit = Some(1.0);
+        assert_eq!((tr.reward(1.02), tr.reward(1.05)), (1.0, 0.0));
+        let red = |reward: f32| {
+            let mut s = Scene::default();
+            tracer_scene(&mut s, [0.0, 1.6, 0.0], tr.from, tr.to, 0.0, tr.colour, reward);
+            s.lists[MeshId::Cube as usize].iter().map(|i| i.color[0]).fold(0.0, f32::max)
+        };
+        assert!(red(1.0) > red(0.0) + 0.5, "whitened");
     }
 
     #[test]
@@ -4748,8 +4824,9 @@ mod tests {
         let hand = if tg.kind == NoteKind::Right { Hand::Right } else { Hand::Left };
         p.shoot(tg.frame, hand, aim_at(&p, i0, tg.frame), 2.0, &mut cues);
         p.update(tg.frame + 10, 2.0, &mut cues);
-        assert!(p.fx.iter().any(|x| x.kind == FxKind::Mark(Judgement::Perfect)));
+        assert!(!p.fx.iter().any(|x| matches!(x.kind, FxKind::Mark(_))), "no word for a Perfect");
         assert!(p.fx.iter().any(|x| matches!(x.kind, FxKind::Shock { .. })));
+        assert_eq!(p.tracers.last().unwrap().hit, Some(2.0), "its tracer flares");
         assert!(cues.contains(&Cue::Haptic { hand: hand as usize, amplitude: 0.30, ms: 10 }));
         assert!(cues.contains(&Cue::Haptic { hand: hand as usize, amplitude: 0.9, ms: 25 }));
         p.score.combo = 24;

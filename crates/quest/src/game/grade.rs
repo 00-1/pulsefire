@@ -98,7 +98,9 @@ impl Grades {
             // Solid tiles shrink as they dim so they never finish as black text.
             let full = label.map_or(WORD_PX, |g| g.px());
             let px = full * (1.0 - 0.85 * k * k);
-            let up = if label.is_some() { LABEL_UP + 0.5 * font::HEIGHT as f32 * full } else { 0.0 };
+            // Over the word of the same hit, or in its place.
+            let worded = label.is_some() && play.fx.iter().any(|w| matches!(w.kind, FxKind::Mark(_)) && w.t0 == f.t0 && w.pos == f.pos);
+            let up = if worded { LABEL_UP + 0.5 * font::HEIGHT as f32 * full } else { 0.0 };
             let label = label.map(|g| g.label());
             let rise = if play.view.reduce_motion { 0.0 } else { 0.35 * (1.0 - (1.0 - k) * (1.0 - k)) };
             let centre = [f.pos[0], f.pos[1] + play.judge.radius * 1.3 + up + rise, f.pos[2]];
@@ -207,6 +209,8 @@ mod tests {
         p.update(tg.frame, 0.0, &mut cues);
         assert_eq!(p.score.perfect, 1);
         assert_eq!(p.judge.active_hold(Hand::Left), Some(0));
+        // A Perfect has no word of its own: put one there.
+        p.push_fx(mark(a(p.judge.position(&tg, tg.frame))));
         let mut scene = Scene::default();
         let mut draw = |ms: i64| {
             scene.clear();
@@ -214,7 +218,7 @@ mod tests {
             p.build_tracked_scene(tg.frame + 48 * ms, t, t * 2.0, &PulseTrack::default(), true, &[pose; 2], HEAD, &mut scene);
             p.fx.iter().any(|f| matches!(f.kind, FxKind::Mark(_)))
         };
-        assert!(draw(0), "a clear Perfect still shows");
+        assert!(draw(0), "a clear word still shows");
         assert!(!draw(250), "the cursor is crossing the grade");
         assert!(!draw(390), "the word stays gone when the cursor moves past");
         assert_eq!(p.judge.active_hold(Hand::Left), Some(0));

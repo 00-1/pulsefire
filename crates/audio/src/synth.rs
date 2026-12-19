@@ -792,10 +792,10 @@ impl Voice {
                 ((n - low) * decay(t, 0.01) + blip) * v * 0.5
             }
             Patch::Sfx(Sfx::HitPerfect) => {
-                // The target's note, its inharmonic partial and a bright tick.
+                // The target's note, the twelfth above it and a bright tick.
                 let f0 = if self.freq > 0.0 { self.freq } else { 660.0 };
                 let a = sine(adv(&mut self.ph[0], f0, dt)) * decay(t, 0.16);
-                let b = sine(adv(&mut self.ph[1], f0 * 2.76, dt)) * decay(t, 0.07) * 0.6;
+                let b = sine(adv(&mut self.ph[1], f0 * 3.0, dt)) * decay(t, 0.07) * 0.6;
                 let n = self.noise.next() * decay(t, 0.004) * 0.5;
                 self.strike((a + b + n) * v * 0.45, t, dt)
             }
