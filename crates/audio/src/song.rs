@@ -309,6 +309,18 @@ fn bloom_bass(bar: u32, step: u8, up: i32, lift: bool) -> (i32, f32) {
     }
 }
 
+// The arp shares the hook's pulse voice. Answer on the intervening
+// sixteenths in pairs, leaving the bass accents and snare fill clear.
+fn bloom_pulse(bar: u32, step: u64) -> f32 {
+    if bar % 8 == 7 && step >= 12 {
+        0.25
+    } else if bloom_accent(bar, step / 4) {
+        0.34
+    } else {
+        [0.31, 0.5, 0.31, 0.46][step as usize % 4]
+    }
+}
+
 const STATIC_BLOOM: Style = Style {
     // IV V vi I: climbs a step a bar, with an octave-bouncing bass.
     chords: [3, 4, 5, 0],
@@ -1151,6 +1163,8 @@ impl Song {
                             let sal = if if triple { st % 4 != 1 } else { i % 2 == 0 } { 1 } else { 0 };
                             let vel = if spec.id == "glasswork" {
                                 glasswork_pluck(bar_in_sec, st)
+                            } else if spec.id == "static-bloom" {
+                                bloom_pulse(bar_in_sec, st)
                             } else if i % round == 0 {
                                 0.5
                             } else {
