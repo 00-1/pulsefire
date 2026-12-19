@@ -98,6 +98,14 @@ The armoured pufferfish swells every two beats. Its eyes peek over the steel and
 
 Compare `kinds-undertow-mono.png` and `kinds-undertow-still.png` at ring closure in the stereo gallery. Look for the giant behind the targets in `boss-undertow-fight.png` and its burst in `boss-undertow-dead.png`.
 
+## Parallax Engine
+
+Above the steel plates fly [four railway machines](../crates/quest/src/enemies/parallax.rs). The semaphore lifts its striped arm as the timing ring closes, even on offbeats. Look for the boiler’s twin pipes and the three spokes turning behind the flywheel’s face.
+
+The armoured locomotive keeps its cab level. Its two side rods run a quarter turn apart, making a full turn every two beats. The giant in the last drop takes a bar. Reduce Motion stops the rods and flywheel and holds the signal arm horizontal.
+
+Compare `kinds-parallax-engine-lift.png` 125 ms before the shot with `kinds-parallax-engine-mono.png` at the shot and `kinds-parallax-engine-still.png` with Reduce Motion. Check the cab lights above the armour and the next target through the burst in `boss-parallax-engine-dead.png`.
+
 ## Night Courier
 
 The city at night has [its own street life](../crates/quest/src/enemies/courier.rs). An alley cat sits up in a collar of trim and swishes its tail every two beats. A pigeon beats grey wings on each beat. A traffic signal looks out from under its cap, its lamps lit down the middle. The armoured one is the night tram: eyes behind the windscreen, low headlamps, and a pantograph that snaps up to the wire on each beat and sinks back. On the giant in the last drop it touches every second beat. All moving parts sit behind the bodies, so nothing crosses the ring or reaches the hand marks. Reduce Motion holds the tail and wings still and leaves the pantograph down. Each one keeps the draw budget of the species it replaced. Check `enemies.png`, `kinds-night-courier-mono.png` and `boss-night-courier-fight.png`.
