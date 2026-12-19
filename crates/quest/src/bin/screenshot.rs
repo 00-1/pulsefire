@@ -916,6 +916,7 @@ fn enemy_gallery(cam: &mut Camera, out: &Path) {
             Species::Coil | Species::Dynamo | Species::Relay | Species::Breaker => pulsefire_game::catalogue::theme("copper-circuit"),
             Species::Anglerfish | Species::Squid | Species::SeaTurtle | Species::Pufferfish => pulsefire_game::catalogue::theme("undertow"),
             Species::Semaphore | Species::Boiler | Species::Flywheel | Species::Locomotive => pulsefire_game::catalogue::theme("parallax-engine"),
+            Species::LunaMoth | Species::HawkMoth | Species::PlumeMoth | Species::AtlasMoth => pulsefire_game::catalogue::theme("moth-parade"),
             _ => k as u8,
         };
         enemies::draw(&mut scene, s, &Stance {
@@ -950,6 +951,7 @@ fn enemy_gallery(cam: &mut Camera, out: &Path) {
     let circuit = pulsefire::app::view_of(&mono, "copper-circuit");
     let undertow = pulsefire::app::view_of(&mono, "undertow");
     let railway = pulsefire::app::view_of(&mono, "parallax-engine");
+    let parade = pulsefire::app::view_of(&mono, "moth-parade");
     let mut still = paddy;
     still.reduce_motion = true;
     for (name, secs, hits, view) in [
@@ -965,6 +967,8 @@ fn enemy_gallery(cam: &mut Camera, out: &Path) {
         ("parallax-engine-lift", 0.875, 0, railway),
         ("parallax-engine-mono", 1.0, 0, railway),
         ("parallax-engine-still", 1.0, 0, pulsefire::game::View { reduce_motion: true, ..railway }),
+        ("moth-parade-mono", 1.0, 0, parade),
+        ("moth-parade-still", 1.0, 0, pulsefire::game::View { reduce_motion: true, ..parade }),
     ] {
         let mut play = Play::new(&chart, RATE, HEAD);
         play.view = view;
