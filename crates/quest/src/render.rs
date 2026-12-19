@@ -172,6 +172,8 @@ impl Renderer {
         let t0 = std::time::Instant::now();
         let meshes = MeshSet::build();
         let (vertices, indices) = crate::mesh::weld(&meshes.vertices);
+        // Release expanded corners before allocating the GPU copies.
+        drop(meshes.vertices);
         log::info!(
             "meshes: {} vertices for {} corners, {} KB in {:.1} ms",
             vertices.len(),
@@ -214,9 +216,11 @@ impl Renderer {
         let vbytes = std::mem::size_of_val(vertices.as_slice());
         r.vertices = make_buffer(device, &mem_props, vbytes as u64, vk::BufferUsageFlags::VERTEX_BUFFER)?;
         std::ptr::copy_nonoverlapping(vertices.as_ptr() as *const u8, r.vertices.ptr, vbytes);
+        drop(vertices);
         let xbytes = std::mem::size_of_val(indices.as_slice());
         r.indices = make_buffer(device, &mem_props, xbytes as u64, vk::BufferUsageFlags::INDEX_BUFFER)?;
         std::ptr::copy_nonoverlapping(indices.as_ptr() as *const u8, r.indices.ptr, xbytes);
+        drop(indices);
         let ibytes = (MAX_INSTANCES * std::mem::size_of::<Instance>()) as u64;
         for _ in 0..frames_in_flight {
             r.instances.push(make_buffer(device, &mem_props, ibytes, vk::BufferUsageFlags::VERTEX_BUFFER)?);
