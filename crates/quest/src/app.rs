@@ -555,15 +555,36 @@ struct Gap {
     polls: Vec<HoldPoll>,
     /// Display time the anchor went missing; None while anchored.
     since: Option<f64>,
-    /// An anchor has been seen since the run started or resumed (the
-    /// count-in's first frames have none yet: that is not a gap).
-    anchored: bool,
+    /// Last visual song frame since start or resume. A gap holds this
+    /// picture, including display lead and VISUAL, independently of INPUT.
+    last_drawn: Option<i64>,
     /// `now_ns` of the run's first live frame since it started or resumed.
     /// Edges stamped at or before it are the menu press (PLAY, RETRY,
     /// RESUME...) that started the run: never judged, not even as strays.
     armed_ns: Option<i64>,
     /// Display time a live start/resume began waiting for its first anchor.
     waiting: Option<f64>,
+}
+
+impl Gap {
+    fn for_play() -> Self {
+        // Reserve at run start. Both XR input modes supply at most one
+        // press per hand per poll. A watch never queues live inputs.
+        Self {
+            shots: Vec::with_capacity(2 * MAX_GAP_POLLS),
+            polls: Vec::with_capacity(MAX_GAP_POLLS),
+            ..Self::default()
+        }
+    }
+
+    fn reset(&mut self) {
+        self.shots.clear();
+        self.polls.clear();
+        self.since = None;
+        self.last_drawn = None;
+        self.armed_ns = None;
+        self.waiting = None;
+    }
 }
 
 /// Tutorial step 1 (GAME_DESIGN §7 "pointer and recentre"): one big untimed
@@ -869,7 +890,7 @@ impl App {
     pub fn shot_live(&self) -> bool {
         self.fe.screen() == Screen::Playing
             && self.run.as_ref().is_some_and(|r| {
-                r.watch.is_none() && r.paused_frame.is_none() && r.end_t.is_none() && r.gap.anchored && r.gap.since.is_none()
+                r.watch.is_none() && r.paused_frame.is_none() && r.end_t.is_none() && r.gap.last_drawn.is_some() && r.gap.since.is_none()
             })
     }
 
@@ -974,7 +995,7 @@ impl App {
             self.fe.endless_paused(&r.play.score, &mut self.cmds);
         }
         if let Some(r) = &mut self.run {
-            r.gap = Gap::default();
+            r.gap.reset();
             if r.paused_frame.is_none() {
                 r.paused_frame = Some(r.last_frame);
                 r.play.replay.record_pause(r.last_frame);
@@ -1118,7 +1139,7 @@ impl App {
                 let fired = [0, 1].map(|h| (!one || h == dominant) && shots.clone().any(|s| s.hand == h));
                 hand_lost = r.hand_loss.update(input.t, input.aim_tracked, fired);
             }
-            if live && clock.is_none() && !r.gap.anchored && r.end_t.is_none() {
+            if live && clock.is_none() && r.gap.last_drawn.is_none() && r.end_t.is_none() {
                 // This generation has never been presented since the start or resume.
                 let since = *r.gap.waiting.get_or_insert(input.t);
                 stalled = input.t - since > ANCHOR_START_SECS;
@@ -1137,7 +1158,7 @@ impl App {
                         shots: start..r.gap.shots.len(),
                     });
                 }
-                if r.gap.anchored && r.end_t.is_none() {
+                if r.gap.last_drawn.is_some() && r.end_t.is_none() {
                     let since = *r.gap.since.get_or_insert(input.t);
                     gap_pause = input.t - since > GAP_PAUSE_SECS;
                 }
@@ -1195,7 +1216,8 @@ impl App {
                 if let Some(since) = r.gap.since.take() {
                     log::info!("audio anchor back after {:.0} ms, {} held edges", (input.t - since) * 1000.0, r.gap.shots.len());
                 }
-                r.gap.anchored = true;
+                let display = drawn_frame(anc.song_frame(input.display_ns), visual_off);
+                r.gap.last_drawn = Some(display);
                 if self.fe.audio_fault() == AudioFault::Lost {
                     self.fe.set_audio_fault(AudioFault::None);
                 }
@@ -1240,7 +1262,7 @@ impl App {
                     r.gap.shots.clear();
                     poll(input.now_ns, input.display_ns, input.held, &input.hands, input.releases, input.shots);
                     let head = HandPose { pos: input.head, rot: input.head_rot, valid: input.head_rot.iter().any(|c| *c != 0.0) };
-                    r.play.record_pose(drawn_frame(anc.song_frame(input.display_ns), visual_off), &input.hands, &head);
+                    r.play.record_pose(display, &input.hands, &head);
                 }
                 let beat = r.prep.beat_index(now, self.rate);
                 if let Some(hz) = r.danger.update(&r.play.score, beat, input.t, r.play.milestone_key, &mut self.cues) {
@@ -1457,11 +1479,7 @@ impl App {
         scene.clear();
         match &self.run {
             Some(r) => {
-                let frame = match (r.paused_frame, input.clock.filter(|(_, g)| *g == r.gen)) {
-                    (Some(p), _) => p,
-                    (None, Some((anc, _))) => drawn_frame(anc.song_frame(input.display_ns), visual_off),
-                    (None, None) => r.last_frame,
-                };
+                let frame = r.paused_frame.or(r.gap.last_drawn).unwrap_or(r.last_frame);
                 let beat = r.prep.tempo.beat_at_seconds(frame as f64 / f64::from(self.rate));
                 // Watching: the recorded hands (ghost blasters) when the replay has them.
                 let ghost = r.watch.as_ref().and_then(|w| game::ghost_hands(&w.poses, frame, self.rate));
@@ -1971,7 +1989,7 @@ impl App {
                     count_in,
                     tutorial: tut,
                     watch: None,
-                    gap: Gap::default(),
+                    gap: Gap::for_play(),
                     hand_loss,
                     danger: Danger::default(),
                     section,
@@ -2010,7 +2028,7 @@ impl App {
                             });
                             r.last_frame = start;
                         }
-                        r.gap = Gap::default();
+                        r.gap.reset();
                     }
                 }
             }
@@ -3859,6 +3877,43 @@ mod tests {
     }
 
     #[test]
+    fn a_clock_gap_holds_the_visible_ring_at_its_calibrated_size() {
+        let mut rig = Rig::new();
+        rig.app.fe.profile.settings.set(Key::InputOffset, 80);
+        rig.app.fe.profile.settings.set(Key::VisualOffset, -40);
+        rig.start_tutorial();
+        for _ in 0..30 {
+            rig.step(&[], None, false);
+        }
+        let run = rig.app.run.as_ref().unwrap();
+        let z = run.play.judge.arena.head.z - run.play.judge.arena.strike - game::GAZE_BEHIND_M;
+        let radius = |r: &Rig| {
+            r.scene.lists[crate::mesh::MeshId::Ring as usize].iter()
+                .find(|i| i.pos[2] == z && i.scale[0] >= game::COUNT_IN_RING_M.1)
+                .expect("visible count-in ring").scale[0]
+        };
+        assert_eq!(run.gap.last_drawn, Some(run.last_frame + 40 * i64::from(RATE) / 1000));
+        assert!(run.gap.shots.capacity() >= 2 * MAX_GAP_POLLS);
+        assert!(run.gap.polls.capacity() >= MAX_GAP_POLLS);
+        let before = radius(&rig);
+        rig.no_clock = true;
+        for _ in 0..3 {
+            rig.step(&[], None, false);
+            assert_eq!(radius(&rig), before);
+        }
+        rig.no_clock = false;
+        rig.step(&[], None, false);
+        assert!(radius(&rig) < before);
+        rig.app.pause(&mut rig.host);
+        rig.no_clock = true;
+        rig.press(pulsefire_game::Act::Resume);
+        let gap = &rig.app.run.as_ref().unwrap().gap;
+        assert!(gap.last_drawn.is_none(), "never reuse a pre-rewind frame");
+        assert!(gap.shots.capacity() >= 2 * MAX_GAP_POLLS);
+        assert!(gap.polls.capacity() >= MAX_GAP_POLLS);
+    }
+
+    #[test]
     fn release_press_release_survives_a_gap_after_rewind() {
         use pulsefire_game::Act;
         let drive = |gap: bool, offset: i32| {
@@ -4756,7 +4811,7 @@ mod tests {
                 }
                 let run = rig.app.run.as_ref().expect("playback loaded");
                 assert_eq!(run.watch.as_ref().unwrap().auto, action == Act::Autoplay);
-                assert_eq!(run.gap.anchored, !missing_at_start);
+                assert_eq!(run.gap.last_drawn.is_some(), !missing_at_start);
 
                 rig.no_clock = true;
                 for _ in 0..400 {

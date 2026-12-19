@@ -6,6 +6,7 @@
 
 pub mod anchor_source;
 pub mod app;
+pub mod armour;
 pub mod audio_route;
 pub mod beat;
 pub mod buffer_tuner;
