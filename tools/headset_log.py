@@ -84,6 +84,7 @@ RE = {k: to_regex(v) for k, v in FORMATS.items()}
 TAG = re.compile(r"\b[VDIWEF][/ ]pulsefire\s*(?:\(\s*\d+\))?\s*: (.*)")
 # Percentiles in a perf line cover the last 600 frames: 5 to 8 s, one line a second.
 WARM_UP = 8
+GPU_BUDGET_MS = {72: 10.5, 90: 8.5, 120: 6.5}
 
 
 def num(x):
@@ -146,7 +147,7 @@ class Log:
         if "run" in got:
             self.close("restarted")
             words = dict(w.split("=", 1) for w in s.split() if "=" in w)
-            self.run = {**words, **here, "perf": [], "missed": 0, "frames": 0, "xruns": 0, "over": 0, "callbacks": 0, "end": "log ends", "launch": len(self.launches)}
+            self.run = {**words, **here, "rates": set(), "perf": [], "missed": 0, "frames": 0, "xruns": 0, "over": 0, "callbacks": 0, "end": "log ends", "launch": len(self.launches)}
             self.runs.append(self.run)
             self.live, self.warm = True, WARM_UP
         if "pause" in got:
@@ -198,6 +199,9 @@ class Log:
         r = self.run
         r["missed"] += missed
         r["frames"] += frames
+        # Warm-up contributes to frame totals. Apply the existing Hz tolerance
+        # to each live report so a short switch cannot hide behind a median.
+        r["rates"].add(next((hz for hz in GPU_BUDGET_MS if abs(f[0] - hz) < 3), f[0]))
         if self.warm > 0:
             self.warm -= 1
             return
@@ -233,15 +237,18 @@ def latest_taps(rows, key):
     return "/".join(show(x) for x in pair) if pair and (key == "sync" or pair != (0, 0)) else "-"
 
 
+def rate_label(run):
+    return "/".join(show(hz, 0) for hz in sorted(run["rates"])) or "-"
+
+
 def run_table(log):
     head = ["#", "song", "diff", "kind", "Hz", "fov", "eye", "glow", "poll", "missed", "gpu p50", "gpu p99", "cpu p99", "tap>app", "tap>eye", "xruns", "hit ms", "end"]
     rows = [head]
     for i, r in enumerate(log.runs, 1):
         p = r["perf"]
-        hz = statistics.median(x["hz"] for x in p) if p else None
         hit = f"{float(r['mean_ms']):+.0f}/{float(r['sd_ms']):.0f}" if "mean_ms" in r else "-"
         end = " ".join([r["end"]] + ([r["grade"], r["acc"] + "%"] if "grade" in r else []))
-        rows.append([str(i), r["song"], r["diff"], r["kind"], show(hz, 0), p[-1]["fov"] if p else "-", r["eye"], r["glow"], r["poll"],
+        rows.append([str(i), r["song"], r["diff"], r["kind"], rate_label(r), p[-1]["fov"] if p else "-", r["eye"], r["glow"], r["poll"],
                      f"{r['missed']:.0f}/{r['frames']:.0f}", show(mid(p, "gpu", 0)), show(top(p, "gpu", 1)), show(top(p, "cpu", 1)),
                      latest_taps(p, "sync"), latest_taps(p, "display"),
                      f"{r['xruns']:.0f}", hit, end])
@@ -286,8 +293,11 @@ def checks(log):
     seen("presence", "E3", "headset on/off events")
 
     played = [r for r in log.runs if r["kind"] in ("song", "section", "endless") and r["perf"]]
-    for hz in (72, 90, 120):
-        runs = [r for r in played if abs(statistics.median(x["hz"] for x in r["perf"]) - hz) < 3]
+    for i, r in enumerate(log.runs, 1):
+        if len(r["rates"]) > 1:
+            add("A4/A5", "LOOK", f"run {i} ({r['song']}): mixed {rate_label(r)} Hz, excluded from frame and GPU budgets")
+    for hz, budget in GPU_BUDGET_MS.items():
+        runs = [r for r in played if r["rates"] == {hz}]
         if not runs:
             if hz != 72:
                 add("A4", "NOT SEEN", f"a song at {hz} Hz")
@@ -300,7 +310,6 @@ def checks(log):
             share = 100 * missed / frames
             add("A4", "PASS" if share <= 0.1 else "FAIL", f"{hz} Hz: {missed:.0f} of {frames:.0f} frames missed ({share:.2f}%, goal 0.1%) in {measured} runs")
         gpu = max((g for r in runs if (g := top(r["perf"], "gpu", 1)) is not None), default=None)
-        budget = {72: 10.5, 90: 8.5, 120: 6.5}[hz]
         if gpu is None or gpu == 0:
             add("A5", "NOT SEEN", f"{hz} Hz: GPU times")
         else:
@@ -355,14 +364,15 @@ def report(text):
     builds = ", ".join(dict.fromkeys(x["build"] for x in log.launches)) or "unknown (start line missing)"
     out = [f"{log.lines} lines, {len(log.launches)} launches, build {builds}", ""]
     if log.runs:
-        out += ["Runs (Hz and GPU p50 medians, GPU/CPU p99 worst, timings in ms, first 8 reports after start or resume skipped)",
+        out += ["Runs (nominal perf Hz and frame counts include warm-up, GPU p50 median, GPU/CPU p99 worst, timings in ms)",
+                "Timing columns skip the first 8 reports after start or resume.",
                 "Taps show the final retained p50/p99 over up to 600 presses, possibly including menus and earlier songs.",
                 run_table(log), ""]
     else:
         out += ["No runs in the log (builds before the `run start` line do not write them).", ""]
     order = ["FAIL", "LOOK", "PASS", "NOT SEEN"]
     for block, verdict, text in sorted(checks(log), key=lambda c: order.index(c[1])):
-        out.append(f"{verdict:<9}{block:<4}{text}")
+        out.append(f"{verdict:<9}{block:<5} {text}")
     return "\n".join(out)
 
 
@@ -431,6 +441,19 @@ def self_test():
     stream = Log([])
     stream.line("run start kind=song song=glasswork diff=normal")
     tick = next(line.split("pulsefire: ")[1] for line in sample().splitlines() if "perf 90Hz" in line)
+    # Equal halves used to disappear at 105 Hz. A short switch used to
+    # charge the whole run to 90 Hz. Also cover a switch during warm-up.
+    for rates in ([90] * WARM_UP + [90, 90, 120, 120],
+                  [90] * WARM_UP + [90, 90, 90, 120],
+                  [120] + [90] * (WARM_UP + 3)):
+        mixed = Log([])
+        mixed.line("run start kind=song song=glasswork diff=normal")
+        for i, hz in enumerate(rates):
+            mixed.line(tick.replace("90Hz", f"{hz}Hz").replace("3/900", f"3/{900 + i * 90}"))
+        assert mixed.runs[0]["frames"] > 0 and "90/120" in run_table(mixed)
+        results = checks(mixed)
+        assert any(v == "LOOK" and "mixed 90/120 Hz" in t for _, v, t in results)
+        assert not any(t.startswith(("90 Hz:", "120 Hz:")) for _, _, t in results)
     stalled = Log([])
     stalled.line("run start kind=song song=glasswork diff=normal")
     for _ in range(WARM_UP + 1):
