@@ -120,6 +120,8 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Narrower Perfect tick (M-MASTER D3; XS, once lw1's sounds are in): lw7's version is in 6a82088 on `w7-rival` (two lines of `synth.rs` and a sim limit in `mix.rs`). Measure it against the new master before taking it.
 
 ## From cloud agents
+- [ ] Owner on headset: on a Hard song's last drop, watch the first targets of the boss fight. Do they read as coming up out of the rising boss? ([report](docs/cloud/enemies2-20261219-2327.md))
+- [ ] Owner on headset (pass C18): lean past a wall while turning to shoot a target on the wall's side, and duck a beam while looking up. Both should pass. The offsets are `EYE_UP_M` and `EYE_FWD_M` in `quest/src/game/neck.rs`. ([report](docs/cloud/obstacles-20261219-2332.md))
 - [ ] docs lane: add the §7 sentence above to "Lesson order", item 7. ([report](docs/cloud/tutorial-20261219-2327.md))
 - [ ] docs lane: add the §7 sentence above, and add CROWN to the shell list in docs/LOOK.md if shells are listed there. ([report](docs/cloud/progression-20261219-2345.md))
 - [ ] Owner on headset: is 20 drops the right ask for CROWN (`SHELL_ENDLESS_RUNS`, `game/src/profile.rs`), and can you read the crown at the far end of the target field? ([report](docs/cloud/progression-20261219-2345.md))
