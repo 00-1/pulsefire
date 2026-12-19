@@ -71,6 +71,7 @@ pub enum Act {
     Back,
     Resume,
     Restart,
+    RestartAt(u32),
     QuitSong,
     Retry,
     ToSongSelect,
@@ -1565,11 +1566,15 @@ impl FrontEnd {
                 self.go(Screen::Playing, cmds);
             }
             // A tour or an endless run gives one try.
-            Act::Restart | Act::Retry if self.one_try() => {}
-            Act::Restart | Act::Retry => {
+            Act::Restart | Act::Retry | Act::RestartAt(_) if self.one_try() => {}
+            Act::Restart | Act::Retry | Act::RestartAt(_) => {
                 if let Some((s, d, nf)) = self.current {
                     let modifier = self.current_modifier;
-                    self.start(s, d, nf, self.current_speed, self.current_section, cmds);
+                    let speed = match act {
+                        Act::RestartAt(p) if PRACTICE_SPEEDS.contains(&p) => p,
+                        _ => self.current_speed,
+                    };
+                    self.start(s, d, nf, speed, self.current_section, cmds);
                     self.current_modifier = modifier;
                     self.start_retry = true;
                 }
@@ -2061,7 +2066,8 @@ impl FrontEnd {
         // left of centre.
         let prompt = self.route_prompt();
         let fault = !prompt && self.audio_fault != AudioFault::None;
-        let cx = if prompt || fault { -0.30 } else { 0.0 };
+        let practice = !self.one_try() && (self.current_section.is_some() || self.current_speed != 100);
+        let cx = if prompt || fault || practice { -0.30 } else { 0.0 };
         l.row_button(Act::Resume, Rect::new(cx, 0.05, 0.62, 0.12), Icon::Play, "RESUME", true, ButtonLook::Primary);
         l.row_button(Act::Restart, Rect::new(cx, -0.11, 0.62, 0.1), Icon::Retry, "RESTART", !self.one_try(), ButtonLook::Normal);
         l.row_button(Act::QuitSong, Rect::new(cx, -0.24, 0.62, 0.1), Icon::Quit, "QUIT", true, ButtonLook::Normal);
@@ -2093,6 +2099,15 @@ impl FrontEnd {
             if matches!(self.audio_fault, AudioFault::Off | AudioFault::Retrying) {
                 let ready = self.audio_fault == AudioFault::Off;
                 l.icon_button(Act::RetryAudio, Rect::new(0.38, -0.11, 0.5, 0.1), Icon::Retry, "RETRY", ready, ButtonLook::Selected);
+            }
+        } else if practice {
+            l.w = 1.5;
+            let mut y = 0.05;
+            for speed in PRACTICE_SPEEDS {
+                if speed != self.current_speed {
+                    l.row_button(Act::RestartAt(speed), Rect::new(0.38, y, 0.62, 0.1), Icon::Retry, speed_label(speed), true, ButtonLook::Normal);
+                    y = -0.11;
+                }
             }
         }
         l
@@ -3745,6 +3760,27 @@ mod tests {
         d.frame(MenuInput::default());
         assert_eq!(best(&d).unwrap().0, "100.00% FC");
         assert_no_collisions(d.fe.layout(), "song select + practice best");
+    }
+
+    #[test]
+    fn practice_restarts_at_the_tempo_pointed_at() {
+        let mut d = Driver::new();
+        d.click(Act::Play);
+        d.click(Act::Mods);
+        d.click(Act::Section);
+        d.click(Act::Start);
+        let modifier = d.fe.run_modifier();
+        for speed in [75, 90, 100] {
+            d.fe.pause(&mut d.cmds);
+            d.frame(MenuInput::default());
+            assert_no_collisions(d.fe.layout(), "practice pause");
+            assert!(d.fe.layout().find(Act::RestartAt(d.fe.current_speed)).is_none());
+            d.take();
+            d.click(Act::RestartAt(speed));
+            assert!(d.take().contains(&Command::StartSong { song: 1, difficulty: Difficulty::Normal, no_fail: false, speed_pct: speed, section: Some(0) }));
+            assert_eq!(d.fe.run_modifier(), modifier);
+            assert!(d.fe.start_is_retry());
+        }
     }
 
     #[test]
