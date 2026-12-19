@@ -43,23 +43,29 @@ fn pulls_before_the_first_pause_picture_cannot_quit() {
         rig.app.frame(&input, &mut rig.host, &mut rig.scene);
         let pose = point(&rig, Act::QuitSong);
         let cut = sync.max(display);
-        for (i, edge) in [sync + lead / 2, cut, cut + 1].into_iter().enumerate() {
-            let now = sync + (i as i64 + 1) * 12 * MS;
+        // QUIT goes through once held: each pull keeps the trigger down
+        // long enough, so only a press that counts can quit.
+        let mut now = sync;
+        for edge in [sync + lead / 2, cut, cut + 1] {
             let shot = Shot {
                 hand: 1,
                 pose,
                 mono_ns: edge,
             };
-            let frame = Input {
-                t: (now + lead) as f64 / 1e9,
-                now_ns: now,
-                display_ns: now + lead,
-                hands: [HandPose::default(), pose],
-                shots: &[shot],
-                menu: false,
-                ..input
-            };
-            rig.app.frame(&frame, &mut rig.host, &mut rig.scene);
+            for k in 0..=crate::harness::hold_frames() {
+                now += 12 * MS;
+                let frame = Input {
+                    t: (now + lead) as f64 / 1e9,
+                    now_ns: now,
+                    display_ns: now + lead,
+                    hands: [HandPose::default(), pose],
+                    shots: if k == 0 { std::slice::from_ref(&shot) } else { &[] },
+                    held: [false, true],
+                    menu: false,
+                    ..input
+                };
+                rig.app.frame(&frame, &mut rig.host, &mut rig.scene);
+            }
             assert_eq!(rig.app.run.is_some(), edge <= cut, "edge {edge}, cut {cut}");
         }
         assert_eq!(rig.app.screen(), Screen::SongSelect);

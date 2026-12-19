@@ -17,9 +17,6 @@ pub fn player_file(n: usize, name: &str) -> String {
     if n == 0 { name.to_string() } else { format!("p{}/{name}", n + 1) }
 }
 
-/// How long a slot's bin is held down before the slot is cleared.
-pub const CLEAR_HOLD_SECS: f64 = 1.5;
-
 /// Somebody has played on this profile.
 pub(super) fn in_use(p: &Profile) -> bool {
     p.tutorial_done || p.calibrated || !p.records.is_empty() || !p.tours.is_empty() || p.career.secs > 0
@@ -136,39 +133,6 @@ impl FrontEnd {
 
     fn slot(&self, n: usize) -> &Profile {
         if n == self.player { &self.profile } else { &self.slots[n] }
-    }
-
-    pub(super) fn start_hold(&mut self, act: Act, trigger: Option<usize>, cmds: &mut Vec<Command>) {
-        self.hold = Some((act, self.t, trigger));
-        cmds.push(Command::Feedback { hand: trigger.map(hand_of), kind: Feedback::Select, source: self.button_source(self.focus) });
-    }
-
-    /// Goes through once held long enough; letting go or leaving the button
-    /// drops it.
-    pub(super) fn run_hold(&mut self, input: &MenuInput, cmds: &mut Vec<Command>) {
-        let Some((act, since, trigger)) = self.hold else { return };
-        let (down, on) = match trigger {
-            Some(h) => (input.trigger_held[h], self.hover[h]),
-            None => (input.confirm_held, self.focus),
-        };
-        if !down || on.and_then(|i| self.layout.buttons.get(i)).map(|b| b.act) != Some(act) {
-            self.hold = None;
-        } else if self.t - since >= CLEAR_HOLD_SECS {
-            self.hold = None;
-            // The button goes with the slot: no stale hover or focus.
-            self.focus = None;
-            self.activate(act, trigger.map(hand_of), on, cmds);
-        }
-    }
-
-    /// The held button fills from the left.
-    pub(super) fn build_hold(&self, out: &mut Vec<Quad>) {
-        let Some((act, since, _)) = self.hold else { return };
-        let Some(b) = self.layout.buttons.iter().find(|b| b.act == act) else { return };
-        let k = ((self.t - since) / CLEAR_HOLD_SECS).clamp(0.0, 1.0) as f32;
-        let left = b.rect.x - b.rect.hw;
-        let p = self.pose.to_world(pulsefire_core::geom::v3(left + b.rect.hw * k, b.rect.y, 0.011 + crate::ui::HOVER_LIFT));
-        out.push(Quad { pos: [p.x, p.y, p.z], size: [b.rect.hw * 2.0 * k, b.rect.hh * 2.0, 0.004], rot: self.pose.quat(), colour: [ui::WARN[0], ui::WARN[1], ui::WARN[2], 0.9] });
     }
 
     /// Another player whose crown this run could take: their score and the

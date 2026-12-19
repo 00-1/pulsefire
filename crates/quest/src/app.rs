@@ -3167,7 +3167,18 @@ mod tests {
             self.step(&[], Some(aim), false);
             let hand = usize::from(self.tracked[1]);
             let shot = Shot { hand, pose: HandPose { pos: o, rot: math::quat_look(aim), valid: true }, mono_ns: self.t_ns };
+            if !act.needs_hold() {
+                self.step(&[shot], Some(aim), false);
+                return;
+            }
+            // QUIT goes through once the trigger stays down.
+            self.held[hand] = true;
             self.step(&[shot], Some(aim), false);
+            for _ in 0..crate::harness::hold_frames() {
+                self.step(&[], Some(aim), false);
+            }
+            self.held[hand] = false;
+            self.step(&[], Some(aim), false);
         }
 
         /// Tutorial step 1: shoot the big target ahead, then wait out its burst.
@@ -5031,10 +5042,18 @@ mod tests {
         let aim = [w.x - o[0], w.y - o[1], w.z - o[2]];
         rig.step(&[], Some(aim), false);
         let shot = |mono_ns| Shot { hand: 1, pose: HandPose { pos: o, rot: math::quat_look(aim), valid: true }, mono_ns };
+        // QUIT goes through once held: hold each pull long enough.
+        rig.held[1] = true;
         rig.step(&[shot(fired - 1)], Some(aim), false);
+        for _ in 0..crate::harness::hold_frames() {
+            rig.step(&[], Some(aim), false);
+        }
         assert_eq!(rig.app.screen(), Screen::Paused);
         assert!(rig.app.run.is_some());
         rig.step(&[shot(rig.t_ns)], Some(aim), false);
+        for _ in 0..crate::harness::hold_frames() {
+            rig.step(&[], Some(aim), false);
+        }
         assert_ne!(rig.app.screen(), Screen::Paused, "a fresh press works");
     }
 

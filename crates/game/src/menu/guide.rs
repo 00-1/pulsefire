@@ -317,7 +317,7 @@ mod tests {
         assert!(!d.fe.profile.calibrated, "nothing was measured");
         // Leaving the lessons shows the songs, on Easy.
         d.fe.pause(&mut Vec::new());
-        d.click(Act::QuitSong);
+        d.hold(Act::QuitSong);
         assert_eq!(d.fe.screen(), Screen::SongSelect);
         assert_eq!((d.fe.selected_song(), d.fe.difficulty), (1, Difficulty::Easy));
         assert_eq!((d.fe.profile.tutorial_done, d.fe.profile.untaught), (false, later));

@@ -43,6 +43,7 @@ mod settings_pages;
 mod settings_strip;
 mod timing;
 use timing::OffsetAdvice;
+pub use held::HOLD_SECS;
 pub use routes::route_label;
 pub use rewards::RewardPreview;
 pub mod tour;
@@ -157,7 +158,7 @@ pub enum Act {
     Players,
     /// Players: hand over to slot `n`.
     Player(u8),
-    /// Players: delete slot `n`, once held down for `CLEAR_HOLD_SECS`.
+    /// Players: delete slot `n`, once held down for `held::HOLD_SECS`.
     ClearPlayer(u8),
     PrevTour,
     NextTour,
@@ -1051,9 +1052,11 @@ impl FrontEnd {
     /// Use the current panel (an audio prompt can move QUIT), never focus.
     pub fn quit_if_pointed(&mut self, hand: usize, cmds: &mut Vec<Command>) {
         if self.quit_only && self.screen == Screen::Paused && self.pointer[hand].is_some() {
+            // A pull, not a hold: with the head lost no held trigger arrives.
             let quit = self.hover[hand].filter(|&i| self.layout.buttons[i].act == Act::QuitSong);
-            if quit.is_some() {
-                self.press(quit, Some(hand), cmds);
+            if let Some(i) = quit.filter(|&i| self.layout.buttons[i].enabled) {
+                self.cancel_holds();
+                self.activate(Act::QuitSong, Some(hand_of(hand)), Some(i), cmds);
             }
         }
     }
@@ -1074,7 +1077,7 @@ impl FrontEnd {
         };
         self.focus = Some(i);
         let act = self.layout.buttons[i].act;
-        if matches!(act, Act::ClearPlayer(_)) {
+        if act.needs_hold() {
             self.start_hold(act, trigger, cmds);
             return;
         }
@@ -2408,6 +2411,21 @@ mod tests {
             self.frame(MenuInput { rays: [None, Some(ray)], trigger_down: [false, true], trigger_held: [false, true], ..Default::default() });
             self.frame(MenuInput { rays: [None, Some(ray)], ..Default::default() });
         }
+        /// Point at a button and keep the trigger down until it goes through
+        /// (`Act::needs_hold`).
+        pub(in crate::menu) fn hold(&mut self, act: Act) {
+            self.frame(MenuInput::default());
+            let ray = self.ray_at(act);
+            self.frame(MenuInput { rays: [None, Some(ray)], ..Default::default() });
+            let mut down = true;
+            let t0 = self.t;
+            while down || self.fe.hold.is_some() {
+                self.frame(MenuInput { rays: [None, Some(ray)], trigger_down: [false, down], trigger_held: [false, true], ..Default::default() });
+                down = false;
+                assert!(self.t - t0 < 2.0 * crate::menu::held::HOLD_SECS, "{act:?} never went through");
+            }
+            self.frame(MenuInput { rays: [None, Some(ray)], ..Default::default() });
+        }
         pub(super) fn take(&mut self) -> Vec<Command> {
             std::mem::take(&mut self.cmds).into_iter().filter(|c| !matches!(c, Command::Feedback { .. })).collect()
         }
@@ -2699,7 +2717,7 @@ mod tests {
         assert!(!l.buttons[l.find(Act::RetryAudio).unwrap()].enabled, "one retry at a time");
         // Still off: the title says so too, and RETRY works from there.
         d.fe.set_audio_fault(AudioFault::Off);
-        d.click(Act::QuitSong);
+        d.hold(Act::QuitSong);
         while d.fe.screen() != Screen::Title {
             d.click(Act::Back);
         }
@@ -3356,7 +3374,7 @@ mod tests {
                 let expected = Command::StartSong { song: 1, difficulty: Difficulty::Normal, no_fail: false, speed_pct, section };
                 assert!(d.take().contains(&expected));
                 d.fe.pause(&mut d.cmds);
-                d.click(Act::QuitSong);
+                d.hold(Act::QuitSong);
                 d.take();
                 d.click(Act::Start);
                 assert!(d.take().contains(&expected), "{from} -> {action:?}");
@@ -3396,7 +3414,7 @@ mod tests {
             d.fe.pause(&mut d.cmds);
             d.click(action);
             d.fe.pause(&mut d.cmds);
-            d.click(Act::QuitSong);
+            d.hold(Act::QuitSong);
             d.take();
             d.click(Act::Start);
             let cmds = d.take();
@@ -3456,7 +3474,7 @@ mod tests {
         d.click(Act::Restart);
         assert!(d.take().iter().any(|c| matches!(c, Command::StartSong { section: Some(2), .. })));
         d.fe.pause(&mut d.cmds);
-        d.click(Act::QuitSong);
+        d.hold(Act::QuitSong);
         assert_eq!(d.fe.screen(), Screen::SongSelect);
         assert_eq!(label(&d), secs[2].label, "kept for the next start");
         // Cycling past the last section returns to the whole song.
@@ -4030,7 +4048,7 @@ mod tests {
         // Suspension can skip all input samples until after the deadline.
         d.frame(hold(bin, true));
         d.fe.cancel_holds();
-        d.t += players::CLEAR_HOLD_SECS;
+        d.t += crate::menu::held::HOLD_SECS;
         d.frame(hold(bin, false));
         assert_eq!(d.take(), vec![]);
         // Held: once, after its time.
@@ -4039,7 +4057,7 @@ mod tests {
         while d.fe.hold.is_some() {
             d.frame(hold(bin, false));
         }
-        assert!((d.t - t0 - players::CLEAR_HOLD_SECS).abs() < 0.05, "{}", d.t - t0);
+        assert!((d.t - t0 - crate::menu::held::HOLD_SECS).abs() < 0.05, "{}", d.t - t0);
         assert_eq!(d.take(), vec![Command::ClearPlayer(1)]);
         d.fe.clear_player(1, &mut d.cmds);
         for _ in 0..300 {
@@ -4419,7 +4437,7 @@ mod tests {
         (score.score, score.perfect) = (1_500, 50);
         d.fe.endless_paused(&score, &mut d.cmds);
         d.frame(MenuInput::default());
-        d.click(Act::QuitSong);
+        d.hold(Act::QuitSong);
         assert!(d.fe.screen() == Screen::Tour && !d.fe.endless_active());
         assert_eq!((d.fe.endless_run().unwrap().score, d.fe.profile.tours[0].score), (1_500, 1_500), "points of the drop quit in");
         assert_eq!(d.fe.profile.career.hits, 95, "hits counted once");
@@ -4538,7 +4556,7 @@ mod tests {
         d.click(Act::NextTourSong);
         d.fe.pause(&mut d.cmds);
         d.take();
-        d.click(Act::QuitSong);
+        d.hold(Act::QuitSong);
         assert_eq!(d.fe.screen(), Screen::Tour);
         assert!(d.take().contains(&Command::QuitSong));
         let r = d.fe.tour_run().unwrap();

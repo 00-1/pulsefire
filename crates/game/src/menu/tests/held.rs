@@ -1,4 +1,5 @@
 use super::*;
+use crate::menu::held::HOLD_SECS;
 
 fn act_in_focus(d: &Driver) -> Act {
     d.fe.layout().buttons[d.fe.focus.expect("focus")].act
@@ -99,4 +100,80 @@ fn a_held_a_on_an_ordinary_button_does_not_repeat() {
         d.frame(MenuInput { confirm_held: true, ..Default::default() });
     }
     assert!(d.fe.profile.settings.flag(Key::Seated), "a toggle flips once per press");
+}
+
+fn paused() -> Driver {
+    let mut d = Driver::new();
+    d.click(Act::Play);
+    d.click(Act::Start);
+    assert_eq!(d.fe.screen(), Screen::Playing);
+    d.fe.pause(&mut d.cmds);
+    d.frame(MenuInput::default());
+    assert_eq!(d.fe.screen(), Screen::Paused);
+    d.take();
+    d
+}
+
+#[test]
+fn quit_on_pause_takes_a_hold_not_a_pull() {
+    let mut d = paused();
+    // A pull, even one held for most of the time, leaves the run paused.
+    d.click(Act::QuitSong);
+    let ray = d.ray_at(Act::QuitSong);
+    let on = |down| MenuInput { rays: [None, Some(ray)], trigger_down: [false, down], trigger_held: [false, true], ..Default::default() };
+    d.frame(on(true));
+    for _ in 0..(0.9 * HOLD_SECS * 90.0) as usize {
+        d.frame(on(false));
+    }
+    d.frame(MenuInput { rays: [None, Some(ray)], ..Default::default() });
+    assert_eq!((d.fe.screen(), d.take()), (Screen::Paused, vec![]));
+    // While held, the button fills; then it quits once, at its time.
+    let t0 = d.t;
+    d.frame(on(true));
+    for _ in 0..45 {
+        d.frame(on(false));
+    }
+    let mut quads = Vec::new();
+    d.fe.build_hold(&mut quads);
+    assert_eq!(quads.len(), 1, "QUIT fills while held");
+    while d.fe.screen() == Screen::Paused {
+        d.frame(on(false));
+        assert!(d.t - t0 < 2.0 * HOLD_SECS);
+    }
+    assert!((d.t - t0 - HOLD_SECS).abs() < 0.05, "{}", d.t - t0);
+    assert_eq!(d.take(), vec![Command::QuitSong, Command::Preview(Some(d.fe.selected_song()))]);
+    assert_eq!(d.fe.screen(), Screen::SongSelect);
+}
+
+#[test]
+fn quit_on_pause_takes_a_held_confirm_too() {
+    let mut d = paused();
+    // The first push lands on RESUME, then down the column.
+    for _ in 0..3 {
+        d.frame(MenuInput { stick: [0.0, -1.0], ..Default::default() });
+        d.frame(MenuInput::default());
+    }
+    assert_eq!(act_in_focus(&d), Act::QuitSong);
+    d.frame(MenuInput { confirm: true, confirm_held: true, ..Default::default() });
+    d.frame(MenuInput::default());
+    assert_eq!(d.fe.screen(), Screen::Paused, "a tap of A/X does not quit");
+    d.frame(MenuInput { confirm: true, confirm_held: true, ..Default::default() });
+    for _ in 0..(HOLD_SECS * 90.0) as usize + 2 {
+        d.frame(MenuInput { confirm_held: true, ..Default::default() });
+    }
+    assert_eq!(d.fe.screen(), Screen::SongSelect);
+    assert!(d.take().contains(&Command::QuitSong));
+}
+
+#[test]
+fn quit_with_the_head_lost_stays_one_pull() {
+    // Headset off: no held trigger arrives, so the escape is a pull.
+    let mut d = paused();
+    d.fe.set_quit_only(true);
+    let ray = d.ray_at(Act::QuitSong);
+    d.frame(MenuInput { rays: [None, Some(ray)], ..Default::default() });
+    d.frame(MenuInput { rays: [None, Some(ray)], ..Default::default() });
+    d.fe.quit_if_pointed(1, &mut d.cmds);
+    assert!(d.take().contains(&Command::QuitSong));
+    assert_eq!(d.fe.screen(), Screen::SongSelect);
 }
