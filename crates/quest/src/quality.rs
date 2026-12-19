@@ -247,9 +247,9 @@ mod tests {
         assert_eq!(rig.play(12.0), [1, 2, 3]);
         assert_eq!(rig.play(120.0), [], "it fits now");
         // One step takes two bad seconds after a second to settle.
+        assert_eq!(Rig::new([14.0; 5]).play(2.8), []);
         let mut rig = Rig::new([14.0; 5]);
-        assert_eq!(rig.play(2.8), []);
-        assert_eq!(rig.play(0.8), [1]);
+        assert_eq!(rig.play(3.6), [1]);
         assert_eq!(rig.play(60.0), [2, 3, 4], "and never past the last");
     }
 
