@@ -752,6 +752,31 @@ const TIN_CAROUSEL: Style = Style {
     climb: &[(0, 0, 1), (1, 1, 1), (2, 2, 2), (8, 0, 1), (9, 1, 1), (10, 2, 2)],
     roll: &[0, 4, 6, 8, 9, 10, 12, 13, 14],
 };
+// VI VII i i under the break. The long note sits on the kick, the
+// ghost before the second kick, a reply on it, and the last sixteenth
+// steps towards the next root: down from VII into i, up from i into
+// VI. The eighth bar climbs from the octave under the lead run. On
+// the last drop the ghost jumps an octave, a reese yelp.
+fn courier_bass(bar: u32, step: u8, lift: bool) -> (i32, f32) {
+    let line = match bar % 8 {
+        0 | 4 => [5, 5, 9, 7],
+        1 | 5 => [6, 6, 3, 1],
+        2 => [0, 0, 4, 2],
+        3 => [0, 0, 2, 4],
+        6 => [0, 0, 4, 6],
+        _ => [7, 0, 2, 4],
+    };
+    let i = match step {
+        0..=5 => 0,
+        6..=9 => 1,
+        10..=13 => 2,
+        _ => 3,
+    };
+    let yelp = if lift && i == 1 { 7 } else { 0 };
+    let vel = if bar % 8 == 7 && step >= 8 { 0.74 } else { [1.0, 0.72, 0.95, 0.82][i] };
+    (line[i] + yelp, vel)
+}
+
 const NIGHT_COURIER: Style = Style {
     // VI VII i i: long bell notes over a fast break.
     chords: [5, 6, 0, 0],
@@ -1391,6 +1416,8 @@ impl Song {
                             radio_bass(bar_in_sec, st)
                         } else if sec == Drop && spec.id == "tin-carousel" {
                             carousel_bass(bar_in_sec, st, lift)
+                        } else if sec == Drop && spec.id == "night-courier" {
+                            courier_bass(bar_in_sec, st, lift)
                         } else if sec == Drop && spec.id == "copper-circuit" {
                             let (interval, vel) = copper_bass(bar_in_sec, st, up);
                             (degree + interval, vel)
@@ -2684,6 +2711,38 @@ mod tests {
         }
         assert!(mines > 0);
         assert!(middle[0] == 0 && middle[2] > 12 && middle[3] > middle[2], "middle thirds: {middle:?}");
+    }
+
+    #[test]
+    fn the_courier_bass_steps_from_bar_to_bar_through_its_drops() {
+        let spec = find("night-courier").unwrap();
+        let song = Song::generate(spec);
+        let degree = |n: u8| (0..21).find(|&d| spec.scale.note(spec.root, d) == n).expect("bass note in key");
+        let bass = |b: usize| -> Vec<(u64, i32)> {
+            let bar = b as u64 * BAR..(b as u64 + 1) * BAR;
+            song.events.iter().filter(|e| e.instr == spec.bass && bar.contains(&e.tick)).map(|e| ((e.tick - bar.start) / S16, degree(e.note))).collect()
+        };
+        let (mut links, mut yelps, mut moving) = (0, 0, 0);
+        for b in 0..song.bars as usize - 1 {
+            if song.bar_sections[b] != Drop || song.bar_sections[b + 1] != Drop {
+                continue;
+            }
+            let (this, next) = (bass(b), bass(b + 1));
+            assert_eq!(this.iter().map(|n| n.0).collect::<Vec<_>>(), [0, 6, 10, 14], "bar {b}: {this:?}");
+            // Each bar opens on its chord's root (or its octave) ...
+            let root = degree(song.bar_chords[b][0]);
+            assert_eq!((this[0].1 - root).rem_euclid(7), 0, "bar {b}: {this:?} over {root}");
+            // ... and its last sixteenth steps into the next one.
+            assert!((next[0].1 - this[3].1).abs() <= 2, "bar {b} leaps into {}: {this:?}", next[0].1);
+            links += 1;
+            yelps += usize::from(this[1].1 == this[0].1 + 7);
+            // The reply moves off the root: no bar is one held pitch.
+            moving += usize::from(this[2].1 != this[0].1);
+        }
+        assert!(links >= 15, "{links} drop bars");
+        assert_eq!(moving, links, "every reply moves");
+        // Only the last drop yelps, and on most of its bars.
+        assert!(yelps >= 6 && yelps * 2 <= links + 2, "{yelps} yelps in {links} bars");
     }
 
     #[test]
