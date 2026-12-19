@@ -356,8 +356,9 @@ def daily_saved():
 
 
 def runtime_gone(log, out):
-    """The same from the runtime's side, at whichever call comes next: the
-    session in a menu, the instance in a song, and a loss with notice."""
+    """The same from the runtime's side: the session in a menu as a drawn
+    frame ends, the instance in a song at whichever call comes next, and a
+    loss with notice."""
     print("\n-- the runtime goes away")
     # With a save still owed: the title draws today's DAILY into the profile,
     # and only leaving the game writes it.
@@ -365,7 +366,9 @@ def runtime_gone(log, out):
     shell(f"run-as {PKG} sed -i /^daily/d files/profile.txt", check=True)
     headset = open_again(log, "with a save owed")
     need(not daily_saved(), "before a lost session: the new DAILY is not on disk")
-    runtime_lost(log, out, headset, "session", r"XrSession was lost", "session lost in a menu")
+    # Lost as a drawn frame ends, the way a real runtime most often says it:
+    # the game has submitted GPU work for the image it must now let go of.
+    runtime_lost(log, out, headset, "late", r"end frame: the XrSession was lost", "session lost in a menu")
     need(daily_saved(), "session lost in a menu: the owed save was written")
     headset = open_again(log, "after a lost session")
     headset.press(f"{RIGHT}/a/click", 500)

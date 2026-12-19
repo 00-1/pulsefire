@@ -283,6 +283,7 @@ unsafe extern "system" fn create_session(_: sys::Instance, info: *const sys::Ses
     s.deaf = false;
     s.lost = None;
     s.wait_fault = None;
+    s.lose_at_end = false;
     s.hidden = false;
     s.running = false;
     s.state = SessionState::UNKNOWN;
@@ -502,6 +503,12 @@ unsafe extern "system" fn end_frame(_: sys::Session, info: *const sys::FrameEndI
                 Err(e) => log(&format!("picture failed: {e}")),
             }
         }
+    }
+    if s.lose_at_end && (*info).layer_count > 0 {
+        s.lose_at_end = false;
+        s.lost = Some(R::ERROR_SESSION_LOST);
+        log("injected session loss at end frame");
+        return R::ERROR_SESSION_LOST;
     }
     // Shown after its first frame, as the Quest does.
     if s.state == SessionState::SYNCHRONIZED && !s.exiting && !s.hidden {
