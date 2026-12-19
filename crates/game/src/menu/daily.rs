@@ -17,9 +17,14 @@ fn mix(day: u32) -> u64 {
 fn daily_level(p: &Profile, song: &SongInfo, m: Modifier) -> Difficulty {
     let ready = |r: &crate::profile::Record| !r.flagged() && r.grade >= Grade::B && (m != Modifier::OneLife || r.full_combo);
     if p.records.iter().any(|(id, _)| id == song.id) {
-        return Difficulty::ALL.into_iter().rev()
-            .find(|&d| progress::difficulty_unlocked(p, song, d) && p.record(song.id, d).is_some_and(ready))
-            .unwrap_or(Difficulty::Easy);
+        let mut proven = Difficulty::ALL.into_iter().rev()
+            .filter(|&d| progress::difficulty_unlocked(p, song, d) && p.record(song.id, d).is_some_and(ready));
+        // Search only proven levels. A complete set returns to the highest.
+        let highest = proven.next().unwrap_or(Difficulty::Easy);
+        if p.medals(song.id, highest) & m.medal_bit() != 0 {
+            return proven.find(|&d| p.medals(song.id, d) & m.medal_bit() == 0).unwrap_or(highest);
+        }
+        return highest;
     }
     // On an unfamiliar song leave one level of headroom.
     for pair in Difficulty::ALL.windows(2).rev() {
@@ -210,6 +215,31 @@ mod tests {
         d.fe.profile.settings.set(Key::OneHand, 0);
         assert_eq!(d.fe.active_daily().unwrap().modifier, Modifier::OneLife);
         assert_eq!(d.fe.daily_song_finished(&original), None);
+    }
+
+    #[test]
+    fn daily_finds_a_lower_medal_on_a_proven_chart() {
+        let mut d = Driver::new();
+        d.fe.profile = Profile::parse(concat!(
+            "pulsefire-profile 1\n",
+            "best glasswork normal 0 900 8000 B 0 0 1 1\n",
+            "best glasswork hard 0 990 9000 A 0 0 2 1\n",
+            "medal glasswork hard 15\nmedal glasswork normal 13\n",
+            "medal ember-relay normal 15\n",
+            "medal glasswork easy 15\nmedal ember-relay easy 15\n",
+        )).unwrap();
+        let day = (100..130).find(|&n| Modifier::ALL[(mix(n) >> 32) as usize % Modifier::ALL.len()] != Modifier::None).unwrap();
+        d.fe.set_day(day);
+        d.frame(MenuInput::default());
+        d.click(Act::Daily);
+        let song = &d.fe.songs[d.fe.song];
+        assert_eq!((song.id, d.fe.modifier, d.fe.difficulty), ("glasswork", Modifier::Fade, Difficulty::Normal));
+        let p = &mut d.fe.profile;
+        assert_eq!(daily_level(p, song, Modifier::None), Difficulty::Hard);
+        assert_eq!(daily_level(p, song, Modifier::OneLife), Difficulty::Easy);
+        p.add_medals(song.id, Difficulty::Normal, Modifier::Fade.medal_bit());
+        assert_eq!(daily_level(p, song, Modifier::Fade), Difficulty::Hard);
+        assert_eq!(missing_medals(p, song).count(), 0);
     }
 
     #[test]
