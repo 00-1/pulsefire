@@ -1033,12 +1033,14 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         std::fs::create_dir_all(dir)?;
     }
     let tmp = path.with_extension("tmp");
-    {
-        let mut f = std::fs::File::create(&tmp)?;
-        f.write_all(bytes)?;
-        f.sync_all()?;
-    }
-    std::fs::rename(&tmp, path)
+    let mut f = std::fs::File::create(&tmp)?;
+    let written = f.write_all(bytes).and_then(|()| f.sync_all());
+    drop(f);
+    written.and_then(|()| std::fs::rename(&tmp, path)).inspect_err(|_| {
+        // A partial replay can take the last free blocks needed by a
+        // profile save. Only unlink after create succeeded.
+        let _ = std::fs::remove_file(&tmp);
+    })
 }
 
 /// File name of the best-run replay for a chart, relative to the data dir.
@@ -1292,6 +1294,17 @@ mod tests {
         for line in ["set music_pct loud", "set hit_sounds off", "offsets wired auto 0"] {
             assert_eq!(Profile::parse(&format!("pulsefire-profile 1\n{line}")), Err(ProfileError::Syntax { line: 2 }));
         }
+    }
+
+    #[test]
+    fn failed_commit_releases_staging_space() {
+        let path = std::env::temp_dir().join(format!("pulsefire-rename-{}", std::process::id()));
+        std::fs::create_dir_all(&path).unwrap();
+        // A directory blocks the final rename after a successful sync.
+        assert!(write_atomic(&path, b"replay").is_err());
+        assert!(path.is_dir());
+        assert!(!path.with_extension("tmp").exists());
+        std::fs::remove_dir(path).unwrap();
     }
 
     #[test]
