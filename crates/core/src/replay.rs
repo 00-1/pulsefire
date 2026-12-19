@@ -4,7 +4,7 @@
 //! Layout (little-endian):
 //! ```text
 //! "PFR1"            magic
-//! u16               format version (7 with obstacles, 6 for lean or a modifier, otherwise 5; v1 lacks the speed field, v1/v2 the pose track,
+//! u16               format version (4 while rules remain unknown, 7 with obstacles or head inputs, 6 for lean or a modifier, otherwise 5; v1 lacks the speed field, v1/v2 the pose track,
 //!                   v3 the head slot in each pose sample, v1-v4 the rules field)
 //! [u8; 32]          chart hash (SHA-256 of canonical chart text)
 //! u32               sample rate (song frames per second)
@@ -369,7 +369,11 @@ impl Replay {
         out.extend_from_slice(MAGIC);
         // Pre-lean v5 readers silently ignore the direction (and modifiers)
         // and misjudge the run; v6 readers refuse flags they do not know.
-        let version = if h.flags & OBSTACLE_MASK != 0 {
+        // Keep unresolved legacy files readable without guessing their
+        // rules. A v4 track can represent every v1-v4 input and pose.
+        let version = if h.rules == 0 {
+            4
+        } else if h.flags & OBSTACLE_MASK != 0 || inputs.iter().any(|e| e.kind == InputKind::Head) {
             VERSION
         } else if h.flags & (LEAN_MASK | MOD_MASK) != 0 {
             6
@@ -384,7 +388,9 @@ impl Replay {
         out.extend_from_slice(&h.flags.to_le_bytes());
         put_vec3(&mut out, h.head);
         out.extend_from_slice(&h.speed_pct.to_le_bytes());
-        out.extend_from_slice(&h.rules.to_le_bytes());
+        if version >= 5 {
+            out.extend_from_slice(&h.rules.to_le_bytes());
+        }
         out.extend_from_slice(&(inputs.len() as u32).to_le_bytes());
         for e in inputs {
             out.extend_from_slice(&e.frame.to_le_bytes());
@@ -753,6 +759,7 @@ mod tests {
         let old = Replay::from_bytes(&v1).unwrap();
         assert_eq!(old.header.speed_pct, 100);
         assert_eq!(old.inputs, r.inputs);
+        assert_eq!(Replay::from_bytes(&old.to_bytes()).unwrap(), old);
         let mut v9 = b.clone();
         v9[4..6].copy_from_slice(&9u16.to_le_bytes());
         assert_eq!(Replay::from_bytes(&v9).unwrap_err(), ReplayError::UnsupportedVersion(9));
@@ -857,6 +864,7 @@ mod tests {
         }
         let old = Replay::from_bytes(&old_bytes).unwrap();
         assert_eq!(old.inputs, r.inputs);
+        assert_eq!(Replay::from_bytes(&old.to_bytes()).unwrap(), old);
         assert_eq!(old.poses.len(), 4);
         for (o, n) in old.poses.iter().zip(&r.poses) {
             assert_eq!((o.frame, o.hands, o.head), (n.frame, n.hands, None));
@@ -935,6 +943,22 @@ mod tests {
             x[RULES_AT..RULES_AT + 2].copy_from_slice(&bad.to_le_bytes());
             assert_eq!(Replay::from_bytes(&x).unwrap_err(), ReplayError::UnsupportedRules(bad));
         }
+    }
+
+    #[test]
+    fn reencoding_preserves_the_required_track_format() {
+        let (c, mut rec) = pip_fixture();
+        rec.record_pause(48_000);
+        rec.record_pose(48_000, [None, None], Some(hand(0.1, 0.5)), 1);
+        let v4 = without_rules(&rec.to_bytes(), 4);
+        let old = Replay::from_bytes(&v4).unwrap();
+        assert_eq!(old.to_bytes(), v4);
+
+        // A v7 file may contain head samples even with obstacles off.
+        rec.record(&[Input::head(47_000, rec.header.head)]);
+        let back = Replay::from_bytes(&rec.to_bytes()).unwrap();
+        assert_eq!(back, rec);
+        assert_eq!(back.play_back(&c).unwrap().1, rec.play_back(&c).unwrap().1);
     }
 
     #[test]
