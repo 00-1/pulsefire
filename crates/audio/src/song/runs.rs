@@ -15,6 +15,45 @@ pub(crate) fn most(d: Difficulty) -> Option<usize> {
     }
 }
 
+/// Fewest armoured, splitting and shielded targets in a Hard or Expert chart,
+/// where the music has room for them.
+const LEAST: usize = 4;
+
+fn is_armour(s: &Shape) -> bool {
+    matches!(s, Shape::Armour { .. })
+}
+fn is_split(s: &Shape) -> bool {
+    matches!(s, Shape::Split { .. })
+}
+fn is_guard(s: &Shape) -> bool {
+    matches!(s, Shape::Guard { .. })
+}
+
+/// The tap at `i` as armour for one hand, hit on two beats, while the other
+/// hand shoots the one tap between them: for music whose eighths are too
+/// fast to hit one enemy on.
+fn astride(song: &Song, notes: &[Note], i: usize, beam: &dyn Fn(u64) -> bool) -> Option<Shape> {
+    let [a, b, c] = notes.get(i..i + 3)? else { return None };
+    let secs = |t: u64| song.tempo.tick_to_seconds(t);
+    let taps = [a, b, c].iter().all(|n| n.shape == Shape::Tap && !beam(n.tick));
+    let even = b.tick == a.tick + HALF_BEAT && c.tick == a.tick + BEAT && c.tick / BAR == a.tick / BAR;
+    // The same hand for both hits, the other between them, and well apart.
+    let hands = side(a).is_some() && side(a) == side(c) && side(b) == side(a).map(|l| !l) && a.col.abs_diff(b.col) >= 2;
+    let near = [a, c].iter().all(|n| !matches!((n.kind, n.col), (NoteKind::Left, 4..) | (NoteKind::Right, ..=2)));
+    let pace = secs(c.tick) - secs(a.tick);
+    let rested = notes.get(i + 3).map_or(true, |d| secs(d.tick) - secs(c.tick) >= RUN_SECS || side(d).is_some_and(|l| Some(l) != side(a)));
+    (taps && even && hands && near && rested && (ARMOUR_STEP_SECS.0..=ARMOUR_STEP_SECS.1).contains(&pace)).then_some(Shape::Armour { n: 1, step: BEAT })
+}
+
+/// The tap at `i` takes `shape`, and the next `more` taps with it.
+fn turn_into(notes: &mut Vec<Note>, i: usize, shape: Shape, more: usize) {
+    if is_split(&shape) {
+        notes[i].col = notes[i].col.clamp(1, 5);
+    }
+    notes[i].shape = shape;
+    notes.drain(i + 1..=i + more);
+}
+
 /// The rows of plain taps, as indices. Any other shape ends one, and so does
 /// a hold for as long as it lasts: the other hand is busy with it. The song's
 /// moment, at `solo`, has a shape of its own and counts for none.
@@ -112,11 +151,44 @@ impl Song {
                 from = row[0] + 1;
                 continue;
             };
-            if matches!(shape, Shape::Split { .. }) {
-                notes[i].col = notes[i].col.clamp(1, 5);
+            turn_into(notes, i, shape, more);
+        }
+    }
+
+    /// Give a Hard or Expert chart [`LEAST`] of each kind its music left
+    /// short, each as far as it can be from the others of its kind.
+    pub(super) fn fill_in(&self, d: Difficulty, notes: &mut Vec<Note>) {
+        if self.spec.tutorial || !matches!(d, Difficulty::Hard | Difficulty::Expert) {
+            return;
+        }
+        let solo = self.moment().map(|(_, t0)| t0);
+        let lead = self.lead_notes();
+        let tune = |t: u64| lead.contains_key(&t);
+        let own = |t: u64, end: u64| solo.map_or(true, |t0| end + HALF_BEAT <= t0 || t >= t0 + moments::SPAN);
+        for kind in [is_armour, is_split, is_guard] {
+            while notes.iter().filter(|n| kind(&n.shape)).count() < LEAST {
+                let beams: Vec<(u64, u64)> = notes.iter().filter(|n| matches!(n.shape, Shape::Hold { .. })).map(|n| (n.tick, n.end_tick())).collect();
+                let beam = |t: u64| beams.iter().any(|&(a, e)| t + HALF_BEAT >= a && t <= e + HALF_BEAT);
+                let apart = |t: u64| notes.iter().filter(|n| kind(&n.shape)).map(|n| n.tick.abs_diff(t) / BAR).min().unwrap_or(u64::MAX).min(8);
+                let best = (0..notes.len())
+                    .flat_map(|i| self.others(d, notes, i, &beam, &tune).into_iter().map(move |(s, more)| (i, s, more)))
+                    .filter(|&(i, s, more)| kind(&s) && own(notes[i].tick, notes[i + more].tick) && apart(notes[i].tick) >= 2)
+                    .max_by_key(|&(i, _, _)| {
+                        let t = notes[i].tick;
+                        (apart(t), t % BEAT == 0, hash3(self.spec.seed, t, 15))
+                    });
+                if let Some((i, shape, more)) = best {
+                    turn_into(notes, i, shape, more);
+                    continue;
+                }
+                let between = (0..notes.len())
+                    .filter_map(|i| astride(self, notes, i, &beam).map(|s| (i, s)))
+                    .filter(|&(i, s)| kind(&s) && own(notes[i].tick, notes[i + 2].tick) && apart(notes[i].tick) >= 2)
+                    .max_by_key(|&(i, _)| (apart(notes[i].tick), notes[i].tick % BEAT == 0, hash3(self.spec.seed, notes[i].tick, 15)));
+                let Some((i, shape)) = between else { break };
+                notes[i].shape = shape;
+                notes.remove(i + 2);
             }
-            notes[i].shape = shape;
-            notes.drain(i + 1..=i + more);
         }
     }
 }
@@ -141,5 +213,26 @@ mod tests {
             }
         }
         assert!(long.is_empty(), "{long:?}");
+    }
+
+    #[test]
+    fn hard_and_expert_have_armour_and_shields() {
+        let mut short = Vec::new();
+        for spec in CATALOGUE.into_iter().filter(|s| !s.tutorial) {
+            let song = Song::generate(spec);
+            for d in [Difficulty::Hard, Difficulty::Expert] {
+                let c = song.chart(d);
+                // Splitters need three even beats with nothing between them.
+                for (name, kind) in [("armour", is_armour as fn(&Shape) -> bool), ("guard", is_guard)] {
+                    let n = c.notes.iter().filter(|n| kind(&n.shape)).count();
+                    if n < LEAST {
+                        short.push((spec.id, d.name(), name, n));
+                    }
+                }
+            }
+        }
+        // Static Bloom on Expert is sixteenths throughout: nowhere for one
+        // hand to hit the same enemy twice.
+        assert!(short.iter().all(|s| (s.0, s.2) == ("static-bloom", "armour") && s.1 == "expert"), "{short:?}");
     }
 }
