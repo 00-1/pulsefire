@@ -1,6 +1,10 @@
 //! A short reply from the scenery between musical accents (GAME_DESIGN §8).
 //! Use display time like the enemy's debris, including at practice speeds.
 
+/// Seconds between two replies. Fast bursts would otherwise flash the whole
+/// sky at 10 Hz: at most three in a second is the photosensitivity limit.
+pub(super) const GAP: f64 = 0.35;
+
 /// Retrigger from the peak, never sum hits. Stop after six time constants
 /// (less than 0.001 of a full accent) and skip the exponential while idle.
 pub(super) fn level(age: f64) -> f32 {
@@ -13,6 +17,7 @@ pub(super) fn level(age: f64) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    use super::GAP;
     use super::super::{a, math, ArenaPulse, Chart, Hand, HandPose, Judgement, MeshId, Outcome, Part, Play, PulseTrack, Scene};
     use Judgement::{Good, Great, Perfect};
 
@@ -69,12 +74,12 @@ mod tests {
     fn hits_cannot_stack_or_change_the_next_mine_enemy_or_hud() {
         let mut p = shoot(0, Perfect, false);
         let o = p.outcomes()[0];
-        p.feedback(&Outcome { part: Part::Pip(1), ..o }, NOW + 0.1, &mut Vec::new());
+        p.feedback(&Outcome { part: Part::Pip(1), ..o }, NOW + GAP, &mut Vec::new());
         let quiet = PulseTrack::default();
-        let lit = draw(&p, 0.1, Some(&quiet));
+        let lit = draw(&p, GAP, Some(&quiet));
         assert_eq!(lights(&lit), ArenaPulse { backdrop: 0.35, kick: 0.175 });
         p.hit_glow = f64::MIN;
-        let plain = draw(&p, 0.1, Some(&quiet));
+        let plain = draw(&p, GAP, Some(&quiet));
         assert_eq!(lit.len(), plain.len());
         assert!(!lit.lists[MeshId::Spike as usize].is_empty());
         assert!(crate::enemies::bodies(&lit).next().is_some());
@@ -93,6 +98,27 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_fast_stream_flashes_at_most_three_times_a_second() {
+        let mut p = shoot(0, Perfect, false);
+        let o = p.outcomes()[0];
+        let quiet = PulseTrack::default();
+        let mut flashes = vec![0];
+        let mut last = lights(&draw(&p, 0.0, Some(&quiet))).backdrop;
+        for ms in 1..1600 {
+            let age = f64::from(ms) * 0.001;
+            if ms % 100 == 0 {
+                p.feedback(&Outcome { part: Part::Pip(1), ..o }, NOW + age, &mut Vec::new());
+            }
+            let now = lights(&draw(&p, age, Some(&quiet))).backdrop;
+            if now > last {
+                flashes.push(ms);
+            }
+            last = now;
+        }
+        assert_eq!(flashes, [0, 400, 800, 1200]);
     }
 
     #[test]
