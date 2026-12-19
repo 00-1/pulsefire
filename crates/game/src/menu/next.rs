@@ -1,6 +1,6 @@
 //! The step offered on the results (GAME_DESIGN §7 Results): down a
 //! difficulty after a fail, up one after a good clear, a new song, a
-//! missing medal, or a song not played yet. One button, one press, no words about it.
+//! missing medal, or another song with stars in reach. One button, one press, no words about it.
 
 use super::*;
 
@@ -92,7 +92,42 @@ impl FrontEnd {
             return None;
         }
         let normal = r.difficulty == Difficulty::Easy && !r.no_fail && self.profile.record(s.id, Difficulty::Normal).is_none();
-        self.unplayed(r.song).map(NextStep::Song).or(normal.then_some(NextStep::Level(Difficulty::Normal)))
+        self.unplayed(r.song)
+            .map(NextStep::Song)
+            .or(normal.then_some(NextStep::Level(Difficulty::Normal)))
+            .or_else(|| self.star_chase(r).map(NextStep::Song))
+    }
+
+    /// Once every open song has been heard, look for another chart on
+    /// this difficulty where repeating the last grade would earn stars.
+    fn star_chase(&self, r: &RunResult) -> Option<usize> {
+        if self.estimated_run {
+            return None;
+        }
+        let d = r.difficulty;
+        let rating = |i| Some(self.stats_for(i, r.modifier)?[level(d)].level).filter(|&lv| lv > 0);
+        let here = rating(r.song)?;
+        let stars = progress::stars_for(r.grade, r.flagged());
+        // A strong ranked clear can stretch one LV. Keep safety settings
+        // and lighter clears on familiar ground.
+        let ceiling = here.saturating_add(u8::from(stars >= 2));
+        let total = self.profile.total_stars();
+        let n = self.songs.len();
+        (1..n)
+            .filter_map(|k| {
+                let i = (r.song + k) % n;
+                let s = &self.songs[i];
+                if s.tutorial || s.unlock_stars > total || !progress::difficulty_unlocked(&self.profile, s, d) {
+                    return None;
+                }
+                let lv = rating(i)?;
+                let (won, plays) = self.profile.record(s.id, d).map_or((0, 0), |b| (b.stars, b.plays));
+                // Prefer the largest gain, then the closest challenge. Rotate
+                // ties through less played charts in setlist order.
+                (lv <= ceiling && won < stars).then_some(((won, lv.abs_diff(here), plays), i))
+            })
+            .min_by_key(|&(rank, _)| rank)
+            .map(|(_, i)| i)
     }
 
     /// The same song after a good clear: a level up, or a missing medal.
@@ -131,7 +166,7 @@ impl FrontEnd {
         let (d, no_fail, speed, modifier) = match step {
             NextStep::NewSong(i) => return self.open_chart(i, self.difficulty_for(i), cmds),
             NextStep::Song(i) => {
-                (self.difficulty, self.modifier) = (r.difficulty, r.modifier);
+                (self.difficulty, self.modifier, self.speed_pct, self.no_fail) = (r.difficulty, r.modifier, r.speed_pct, r.no_fail);
                 return self.open_chart(i, self.difficulty_for(i), cmds);
             }
             NextStep::First(i) => {
@@ -372,6 +407,52 @@ mod tests {
         assert_eq!(finish(&mut d, pass(1, Difficulty::Expert)), Some(NextStep::Song(2)));
         d.click(Act::NextStep);
         assert_eq!((d.fe.song, d.fe.difficulty), (2, Difficulty::Hard));
+    }
+
+    fn rate_song(d: &mut Driver, song: usize, full: u8, single: u8) {
+        let stats = |level| [ChartStats { level, notes: 100, mines: 0, nps: 2.0 }; 4];
+        d.fe.set_chart_stats(song, stats(full), stats(single));
+    }
+
+    #[test]
+    fn old_easy_clears_lead_to_a_fourth_star_and_new_song() {
+        let mut d = Driver::new();
+        d.fe.profile = Profile::parse("pulsefire-profile 1\nbest glasswork easy 0 900 8000 B 0 0 1 1\nbest ember-relay easy 0 900 8000 B 0 0 1 1\n").unwrap();
+        let pass = |i| RunResult { modifier: Modifier::OneHand, ..run(i, Difficulty::Normal, Grade::C, 1000, false) };
+        rate_song(&mut d, 1, 4, 3);
+        rate_song(&mut d, 2, 3, 4);
+        assert_eq!(finish(&mut d, pass(1)), None, "too hard one-handed");
+        rate_song(&mut d, 2, 5, 3);
+        assert_eq!(finish(&mut d, pass(1)), Some(NextStep::Song(2)));
+        d.click(Act::NextStep);
+        assert_eq!((d.fe.song, d.fe.difficulty, d.fe.chosen_modifier()), (2, Difficulty::Normal, Modifier::OneHand));
+        assert!(d.take().contains(&Command::Preview(Some(2))));
+        assert_eq!(finish(&mut d, pass(2)), Some(NextStep::NewSong(3)));
+        assert_eq!(Profile::parse(&d.fe.profile.to_text()).unwrap().total_stars(), 4);
+    }
+
+    #[test]
+    fn star_targets_respect_locks_grade_caps_and_level() {
+        let mut d = Driver::new();
+        for i in 0..5 {
+            rate_song(&mut d, i, 4, 4);
+        }
+        let chase = |d: &Driver, grade, assist| d.fe.star_chase(&RunResult { assist, ..run(1, Difficulty::Expert, grade, 1000, false) });
+        let save = |d: &mut Driver, i, diff, grade| {
+            progress::record_result(&mut d.fe.profile, &d.fe.songs, &run(i, diff, grade, 1000, false));
+        };
+        save(&mut d, 1, Difficulty::Hard, Grade::C);
+        save(&mut d, 3, Difficulty::Hard, Grade::C);
+        assert_eq!(chase(&d, Grade::A, false), None, "locked song and locked Expert");
+        save(&mut d, 2, Difficulty::Hard, Grade::C);
+        rate_song(&mut d, 2, 5, 5);
+        assert_eq!(chase(&d, Grade::B, false), None);
+        assert_eq!(chase(&d, Grade::A, false), Some(2));
+        save(&mut d, 3, Difficulty::Expert, Grade::B);
+        assert_eq!(chase(&d, Grade::A, false), Some(2), "two stars before one");
+        rate_song(&mut d, 2, 6, 6);
+        assert_eq!(chase(&d, Grade::A, false), Some(3));
+        assert_eq!(chase(&d, Grade::S, true), None);
     }
 
     #[test]
