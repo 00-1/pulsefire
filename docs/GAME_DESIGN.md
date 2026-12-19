@@ -447,7 +447,7 @@ As built, the screen folds these groups into four tabs: INPUT (offsets, hand, 1 
 A profile nobody has played on opens a guide instead of the title (`game/src/menu/guide.rs`). Four icons along the bottom show the steps.
 
 1. **STAND** or **SIT** sets SEATED.
-2. **Clicks:** step 1 of the calibration only, about 16 s. Past 60 ms the delay is the output's own (Bluetooth), so the picture is held back by the same amount until the full calibration measures it. Skipped when there is no sound or no exact trigger time.
+2. **Clicks** (about 16 s). Skip straight to lessons without calibration support, exact input timing or working audio. ACCEPT sets INPUT from the taps. If its magnitude exceeds 60 ms, set VISUAL to −INPUT, otherwise zero. This estimate lasts until the player measures VISUAL.
 3. **The tutorial.**
 4. **PLAY** on its results starts Glasswork on Easy. After a launch, song select opens on the difficulty played most (Easy at first).
 
@@ -456,6 +456,7 @@ SKIP leads on from the clicks, and from STAND / SIT to the title. B/Y in the cli
 ### Calibration flow
 
 Open CALIBRATE on the title or in SETTINGS → AUDIO. Use the FIRE and PULL settings you plan to play with.
+For NO AUDIO, press the title warning or RETRY in Audio settings or calibration. Timing tests wait for sound to return.
 
 **1. AUDIO.** Tap to 24 clicks at 100 BPM. The game discards the first four. ACCEPT sets INPUT to the median tap error.
 
