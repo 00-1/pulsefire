@@ -118,8 +118,10 @@ impl FrontEnd {
         fe.audio_fault = self.audio_fault;
         fe.hand_lost = self.hand_lost;
         fe.host_route = self.host_route;
-        if let Some(day) = self.host_day {
-            fe.set_day(day);
+        // PLAYERS can stay open overnight. Wait for a fresh host date
+        // before consuming an offer from the incoming slot's rotation.
+        if self.host_day.is_some() {
+            fe.set_day(0);
         }
         fe.t = self.t;
         fe.stick_armed = self.stick_armed;

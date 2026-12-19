@@ -2367,6 +2367,7 @@ impl App {
             Command::SwitchPlayer(n) => {
                 self.save_profile(host);
                 self.fe.switch_player(n, &mut self.cmds);
+                self.fe.set_day(host.day());
                 log::info!("player {}", self.fe.player() + 1);
                 host.player_changed(self.fe.player());
                 // The last run was somebody else's.
@@ -2384,6 +2385,7 @@ impl App {
                 self.fe.clear_player(n, &mut self.cmds);
                 host.clear_player(n);
                 if n == self.fe.player() {
+                    self.fe.set_day(host.day());
                     self.last_run = None;
                     self.apply_settings(host);
                 }
@@ -5027,6 +5029,25 @@ mod tests {
         rig.step(&[], None, false);
         assert_eq!(rig.app.screen(), Screen::Results);
         assert!(rig.host.deck.playing(), "results outro resumes with focus");
+    }
+
+    #[test]
+    fn daily_slot_handover_uses_the_return_date() {
+        use pulsefire_game::Act;
+        let mut rig = Rig::cold();
+        rig.app.fe.set_players(0, std::array::from_fn(|_| Profile::default()));
+        rig.host.day = 20801;
+        rig.press(Act::Players);
+        rig.app.suspend(&mut rig.host);
+        rig.host.day = 20802;
+        rig.app.foreground(&mut rig.host);
+        rig.press(Act::Player(1));
+        rig.step(&[], None, false);
+        rig.app.suspend(&mut rig.host);
+        let (slot, saved) = rig.host.saved.unwrap();
+        assert_eq!(slot, 1);
+        assert_eq!(saved.daily.unwrap().day, 20802);
+        assert!(saved.drawn.is_empty(), "the new player never visited yesterday");
     }
 
     #[test]
