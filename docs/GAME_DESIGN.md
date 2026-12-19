@@ -428,6 +428,17 @@ Each slot saves settings, output offsets, progress and records in `profile.txt`.
 
 As built, the screen folds these groups into four tabs: INPUT (offsets, hand, fire, pull, aim angle, aim assist), VISUAL (approach speed, ms numbers, brightness, colour sets, arena, shell), COMFORT (seated, recentre, motion, floor grid, refresh rate, performance HUD) and AUDIO (volumes, haptics). Each tab holds at most 8 rows. A row is led by its icon with a label of at most two words. PULL shows the left hand above the right. Each bar tracks the trigger, the grip (trigger if grip is inactive), or the deeper of the two for BOTH. The selected manual threshold is gold. AUTO leaves all four marks dim because the runtime chooses the threshold. A thin strip under each other stepped value shows its level from the neutral point, which choice is on, or the colours themselves.
 
+### First launch
+
+A profile nobody has played on opens a guide instead of the title (`game/src/menu/guide.rs`). Four icons along the bottom show the steps.
+
+1. **STAND** or **SIT** sets SEATED.
+2. **Clicks:** step 1 of the calibration only, about 16 s. Past 60 ms the delay is the output's own (Bluetooth), so the picture is held back by the same amount until the full calibration measures it. Skipped when there is no sound or no exact trigger time.
+3. **The tutorial.**
+4. **PLAY** on its results starts Glasswork on Easy. Song select also starts on Easy until a song has been finished.
+
+SKIP leads on from the clicks, and from STAND / SIT to the title. B/Y in the clicks goes back. An unused or emptied player slot opens the guide too. CALIBRATE on the title still has all three steps.
+
 ### Calibration flow
 
 Calibration is offered on first launch and from Settings, and takes about 60 s.
@@ -512,8 +523,9 @@ The results screen shows:
 * an aim plot per hand, in the hand's colour: where its shots passed the target they were meant for, over a disc the size of the hit volume, with a white dot at the mean (`game/src/aim.rs`; near misses up to 1.5 radii count, hands with fewer than 8 shots show none);
 * new stars and unlocks;
 * buttons: Retry, the weakest section, Replay, Songs (the next step sits before Songs). The section button shows when a section with at least four judged parts is under 95%; it loops that section (section practice) at the run's tempo and with its modifier. Not in a tour or the tutorial.
-* one more button, the **next step** (`game/src/menu/next.rs`), also not in a tour or the tutorial. At practice tempo an A or better offers the next speed (75% → 90% → 100%) with the same modifier and No-Fail setting. From the second failed full-speed attempt on an uncleared chart, results offer 90% if the level below has two stars (for modifiers, the matching medal instead). A failure at 90% offers 75%. Neither applies to 1 LIFE. After other failures: the same song one difficulty down, or with No-Fail on Easy (none for 1 LIFE, which is meant to end early). After a run that opened a song: NEW, which goes to its card. After an A or better at full tempo without No-Fail: one difficulty up, until that one has been cleared. With a modifier, an unassisted A or better offers the next difficulty until its matching medal is won. With five buttons, Retry and Replay are icons only.
+* one more button, the **next step** (`game/src/menu/next.rs`), also not in a tour. After the tutorial it is PLAY (First launch, above), until a song has been finished. At practice tempo an A or better offers the next speed (75% → 90% → 100%) with the same modifier and No-Fail setting. From the second failed full-speed attempt on an uncleared chart, results offer 90% if the level below has two stars (for modifiers, the matching medal instead). A failure at 90% offers 75%. Neither applies to 1 LIFE. After other failures: the same song one difficulty down, or with No-Fail on Easy (none for 1 LIFE, which is meant to end early). After a run that opened a song: NEW, which goes to its card. After an A or better at full tempo without No-Fail: one difficulty up, until that one has been cleared. With a modifier, an unassisted A or better offers the next difficulty until its matching medal is won. With five buttons, Retry and Replay are icons only.
 * If neither NEW nor a harder level is offered, an unassisted full-speed S or better with No-Fail off offers a missing medal on the same chart. The button starts MIRROR, then FADE, then 1 LIFE (only after a full combo), skipping medals already won. This never switches into or out of 1 HAND.
+* When none of these apply to a clear without a modifier: NEXT, the card of the next open song without a record. Once every open song has one, a clear on Easy offers Normal.
 
 ## 8. Feel and juice
 
