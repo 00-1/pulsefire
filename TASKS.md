@@ -116,6 +116,8 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] After pass A4 (XS, any worker; **Fresh guns and quick launches** in [headset-checks](docs/headset-checks.md)): if `latch` p99 stays under 1 ms in songs, leave `STALE` (`quest/src/latch.rs`) alone. If it is often higher, find what the frame waits for (`launch draw` lines split it) before tuning it. If `pipelines:` is no shorter on a second launch, remove `quest/src/pipeline_cache.rs`.
 
 ## From cloud agents
+- [ ] Harvester/owner: the "Redo cloud patch … a splitter's mites leave from the shoulders" line in TASKS.md (From cloud agents) is done by this patch. Remove it. ([report](docs/cloud/enemies2-20261219-2307.md))
+- [ ] Review owner: the 16:15 review's "authored obstacles under 1 HAND and LOW" test item can be closed once this lands. ([report](docs/cloud/obstacles-20261219-2307.md))
 - [ ] core-tests or a local worker: update the `//!` rules list at the top of `crates/core/src/judge.rs`. Its tie-break should end with the twin half or pip number and include the aim-assist tier, and slugs come before mines. ([report](docs/cloud/docs-20261219-2255.md))
 - [ ] lw6 holds `tools/android_emulator.py` (stalls): this patch only adds a new function and one call in `play_debug`'s `try:` list. Harvest with a 3-way merge. ([report](docs/cloud/emulator-20261219-2253.md))
 - [ ] After the first CI run: if a failed `xrWaitFrame` should be retried rather than ending the game, that is a game change in `xr_app.rs`/`xr_exit.rs` (owner's call). ([report](docs/cloud/emulator-20261219-2253.md))
