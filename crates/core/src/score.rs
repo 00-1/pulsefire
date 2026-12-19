@@ -209,7 +209,13 @@ impl ScoreState {
 
     /// Apply one outcome. Returns true if this outcome crossed into a new
     /// multiplier tier (for the milestone accent sound / visual).
+    ///
+    /// Nothing counts after the fatal hit. Live play goes on judging while
+    /// the arena fades, and a replay stops there: both give the same totals.
     pub fn apply(&mut self, o: &Outcome) -> bool {
+        if self.failed {
+            return false;
+        }
         let j = o.judgement;
         // (points, advances streak, health scale)
         let (pts, streak, health) = match o.part {
@@ -256,16 +262,11 @@ impl ScoreState {
                     self.obstacles_hit += 1;
                 } else {
                     self.obstacles_passed += 1;
-                    if !self.failed {
-                        self.score += u64::from(OBSTACLE_POINTS * self.multiplier());
-                    }
+                    self.score += u64::from(OBSTACLE_POINTS * self.multiplier());
                 }
                 (0, false, 1.0)
             }
         };
-        if self.failed {
-            return false;
-        }
         let before = self.multiplier();
         let dropped_tick = matches!(o.part, Part::Tick(_)) && pts == 0;
         if pts > 0 {
@@ -502,6 +503,20 @@ mod tests {
         assert_eq!(s.accuracy_parts(), (49.0, 50));
         assert!(!s.full_combo());
         assert_eq!(s.grade(), Grade::S);
+    }
+
+    #[test]
+    fn nothing_counts_after_the_fatal_hit() {
+        let mut s = ScoreState::new(Difficulty::Normal, false);
+        s.one_life = true;
+        s.apply(&o(Judgement::Perfect, 0));
+        s.apply(&o(Judgement::Miss, 0));
+        assert!(s.failed);
+        // What live play still judges while the arena fades.
+        for late in [o(Judgement::Perfect, 0), p(Part::Pip(1), Judgement::Great), p(Part::Tick(1), Judgement::Perfect), p(Part::Break, Judgement::Miss), p(Part::Obstacle, Judgement::MineHit)] {
+            s.apply(&late);
+        }
+        assert_eq!((s.perfect, s.great, s.miss, s.ticks_held, s.holds_broken, s.obstacles_hit), (1, 0, 1, 0, 0, 0));
     }
 
     #[test]

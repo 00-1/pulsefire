@@ -141,16 +141,26 @@ pub struct ClockFilter {
     pub max_residual_ns: i64,
 }
 
+/// Samples a run needs once one of them is within 2 ms.
+const NEAR_RUN: u8 = 10;
+
 #[derive(Clone, Copy, Debug, Default)]
 struct StepRun {
     count: u8,
+    /// Samples that make this run a step.
+    needed: u8,
     first: f64,
     mean: f64,
 }
 
 impl StepRun {
     fn observe(&mut self, residual: f64, correction: f64) -> Option<f64> {
-        if residual.abs() <= 2_000_000.0 {
+        // A run starts 2 ms out. The filter's own slew brings a step just
+        // over that back inside while the run is being collected, so later
+        // samples may be nearer; such a run then needs more of them, because
+        // six alike are not rare in a shared stream's burst jitter.
+        let near = residual.abs() <= 2_000_000.0;
+        if near && (self.count == 0 || residual.abs() <= 1_200_000.0) {
             self.count = 0;
             return None;
         }
@@ -161,12 +171,16 @@ impl StepRun {
         if self.count == 0 || (phase - self.first).abs() > 300_000.0 {
             self.first = phase;
             self.mean = phase;
-            self.count = 1;
+            self.count = u8::from(!near);
+            self.needed = 6;
             return None;
         }
         self.count += 1;
+        if near {
+            self.needed = NEAR_RUN;
+        }
         self.mean += (phase - self.mean) / f64::from(self.count);
-        (self.count == 6).then_some(self.mean - phase)
+        (self.count >= self.needed).then_some(self.mean - phase)
     }
 }
 
@@ -506,6 +520,44 @@ mod tests {
             assert_eq!(err_ns(&fl, 2880, 0.0), step);
             assert!((err_ns(&slow, 2880, 0.0) - step).abs() > 2_000_000);
         }
+    }
+
+    #[test]
+    fn steps_just_over_two_ms_settle_within_a_run() {
+        for step in [2_100_000, -2_300_000, 2_450_000] {
+            let mut fl = ClockFilter::default();
+            fl.update(1, RATE, 0, T0);
+            let n = i64::from(NEAR_RUN);
+            for i in 1..=n {
+                fl.update(1, RATE, i * 480, true_ns(i * 480, 0.0) + step);
+            }
+            assert_eq!(fl.resets, 2, "{step}");
+            assert!((err_ns(&fl, n * 480, 0.0) - step).abs() < 100_000, "{step}");
+        }
+        // One odd sample, then a steady clock: nothing to follow.
+        let mut fl = ClockFilter::default();
+        fl.update(1, RATE, 0, T0);
+        for i in 1..=40 {
+            fl.update(1, RATE, i * 480, true_ns(i * 480, 0.0) + if i == 3 { 2_400_000 } else { 0 });
+        }
+        assert_eq!(fl.resets, 1);
+    }
+
+    #[test]
+    fn burst_jitter_is_not_taken_for_a_step() {
+        // 400 other noise sequences of the shared-mode simulation, 25 s each.
+        // Runs wholly outside 2 ms cause two; nearer ones must add none.
+        let mut resets = 0;
+        for seed in 1..=400u64 {
+            let mut fl = ClockFilter::default();
+            for i in 0..3_000u64 {
+                let poll_f = 96 + i as i64 * 400;
+                let f = poll_f - poll_f % 480;
+                fl.update(3, RATE, f, true_ns(f, 120.0) + ((noise(i / 2 + seed * 1_000_003) + 1.0) * 2.0e6) as i64);
+            }
+            resets += fl.resets - 1;
+        }
+        assert!(resets <= 2, "{resets} false steps in 10,000 s");
     }
 
     #[test]
