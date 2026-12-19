@@ -1,8 +1,9 @@
 //! The step offered on the results (GAME_DESIGN §7 Results): down a
 //! difficulty after a fail, up one after a good clear, a new song, a
-//! missing medal, or another song with stars in reach. One button, one press, no words about it.
+//! missing medal, another song with stars in reach, or a missing mission. One button, one press, no words about it.
 
 use super::*;
+use crate::missions::{self, Goal};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum NextStep {
@@ -22,6 +23,8 @@ pub(super) enum NextStep {
     NormalCard(usize),
     /// Chase a missing medal on this chart.
     Medal(Modifier),
+    /// The same chart again for a mission this run came close to.
+    Mission(Goal),
 }
 
 impl NextStep {
@@ -34,6 +37,7 @@ impl NextStep {
                 let (icon, name) = modifier_look(m);
                 (icon, name.into())
             }
+            NextStep::Mission(g) => (g.icon(), g.number().to_string()),
             NextStep::NewSong(_) => (Icon::Gift, "NEW".into()),
             NextStep::First(_) => (Icon::Play, "PLAY".into()),
             NextStep::Song(_) | NextStep::NormalCard(_) => (Icon::Skip, "NEXT".into()),
@@ -99,7 +103,42 @@ impl FrontEnd {
                 }
             }
         }
-        self.reward_chase(r).map(NextStep::Song)
+        self.reward_chase(r).map(NextStep::Song).or_else(|| self.mission_chase(r))
+    }
+
+    /// With nothing else to earn: this chart again for a mission just
+    /// missed, or the least played familiar chart with one missing. A run
+    /// far off leads elsewhere, so A/X never circles on one chart.
+    fn mission_chase(&self, r: &RunResult) -> Option<NextStep> {
+        if self.estimated_run || !missions::counts(r) {
+            return None;
+        }
+        let (d, all) = (r.difficulty, (1u8 << missions::PER_CHART) - 1);
+        let s = &self.songs[r.song];
+        let st = self.stats_for(r.song, r.modifier)?[level(d)];
+        if st.hits == 0 {
+            return None;
+        }
+        let done = self.profile.missions(s.id, d);
+        let close = missions::goals(s.id, &st).into_iter().enumerate().find(|&(i, g)| done >> i & 1 == 0 && g.close(r));
+        if let Some((_, g)) = close {
+            return Some(NextStep::Mission(g));
+        }
+        let here = self.rating(r.song, d, r.modifier)?;
+        let total = self.profile.total_stars();
+        let familiar = |&i: &usize| {
+            let s = &self.songs[i];
+            i != r.song && !s.tutorial && s.unlock_stars <= total && progress::difficulty_unlocked(&self.profile, s, d) && self.profile.missions(s.id, d) != all
+        };
+        (0..self.songs.len())
+            .filter(familiar)
+            .filter_map(|i| {
+                let plays = self.profile.record(self.songs[i].id, d).filter(|b| b.grade != Grade::F)?.plays;
+                let lv = self.rating(i, d, r.modifier).filter(|&lv| lv <= here)?;
+                Some((plays, here - lv, i))
+            })
+            .min()
+            .map(|(_, _, i)| NextStep::Song(i))
     }
 
     fn normal_step(&self, r: &RunResult) -> Option<NextStep> {
@@ -251,6 +290,7 @@ impl FrontEnd {
                 self.no_fail = false;
                 (r.difficulty, false, 100, m)
             }
+            NextStep::Mission(_) => (r.difficulty, false, 100, r.modifier),
             NextStep::Level(d) => (d, r.no_fail, r.speed_pct, r.modifier),
             NextStep::Tempo(p) => (r.difficulty, r.no_fail, p, r.modifier),
             NextStep::NoFail => (r.difficulty, true, r.speed_pct, r.modifier),
@@ -371,7 +411,7 @@ mod tests {
     fn new_song_keeps_the_players_choice_after_leaving_records() {
         let mut d = Driver::new();
         d.fe.songs[3].unlock_stars = 1;
-        for a in [Act::Records, Act::RecordFilter, Act::Record(1, Difficulty::Normal), Act::Mods, Act::Start] {
+        for a in [Act::Records, Act::RecordFilter, Act::RecordFilter, Act::Record(1, Difficulty::Normal), Act::Mods, Act::Start] {
             d.click(a);
         }
         assert_eq!(d.fe.run_modifier(), Modifier::Fade);
@@ -640,6 +680,11 @@ mod tests {
             let pass = |song| RunResult { modifier, ..run(song, Difficulty::Normal, Grade::B, 1000, false) };
             let id = d.fe.songs[2].id;
             d.fe.profile = Profile::parse(&format!("pulsefire-profile 1\nbest {id} normal 0 900 8000 B 0 0 1 1\n")).unwrap();
+            // No missions left to send the player back for.
+            for i in [1, 2] {
+                let id = d.fe.songs[i].id;
+                d.fe.profile.add_missions(id, Difficulty::Normal, 7);
+            }
             rate_song(&mut d, 1, 4, 4);
             rate_song(&mut d, 2, 5, 5);
             assert_eq!(finish(&mut d, pass(1)), None);
@@ -656,6 +701,36 @@ mod tests {
             d.fe.profile = Profile::parse(&d.fe.profile.to_text()).unwrap();
             assert_eq!(finish(&mut d, pass(1)), None);
         }
+    }
+
+    #[test]
+    fn with_nothing_else_to_earn_next_is_a_mission_in_reach() {
+        let mut d = Driver::new();
+        let st = progress::ChartStats { notes: 200, hits: 200, mines: 0, nps: 2.0, level: 4 };
+        let normal = Difficulty::Normal;
+        // Every open song cleared as well as this run; the third stays locked.
+        for i in [1, 2] {
+            d.fe.set_chart_stats(i, [st; 4], [st; 4]);
+            let id = d.fe.songs[i].id;
+            d.fe.profile.insert(id, crate::profile::Record { difficulty: normal, chart_hash: 0, score: 900, acc_bp: 8_000, grade: Grade::B, full_combo: false, no_fail: false, plays: 3, stars: 1, assist: false });
+        }
+        let pass = |combo, perfect, strays| RunResult { max_combo: combo, counts: [perfect, 0, 0, 1, 0, strays], ..run(1, normal, Grade::B, 800, false) };
+        // 100, 150 and 0 are asked for. One just missed comes first.
+        assert_eq!(finish(&mut d, pass(100, 135, 9)), Some(NextStep::Mission(Goal::Perfect(150))));
+        assert!(d.fe.layout().buttons.iter().any(|b| b.act == Act::NextStep && b.text == "150"));
+        d.fe.no_fail = true;
+        d.click(Act::NextStep);
+        assert!(d.take().iter().any(|c| matches!(c, Command::StartSong { song: 1, no_fail: false, speed_pct: 100, .. })));
+        assert_eq!(finish(&mut d, pass(10, 10, 3)), Some(NextStep::Mission(Goal::NoStrays)));
+        // Far off all of them: another chart that still has some.
+        assert_eq!(finish(&mut d, pass(10, 10, 9)), Some(NextStep::Song(2)));
+        let id = d.fe.songs[2].id;
+        d.fe.profile.add_missions(id, normal, 7);
+        assert_eq!(finish(&mut d, pass(10, 10, 9)), None);
+        assert_eq!(finish(&mut d, RunResult { assist: true, ..pass(100, 149, 0) }), None, "would not count");
+        // All done here.
+        finish(&mut d, pass(100, 150, 0));
+        assert_eq!(finish(&mut d, pass(99, 149, 1)), None);
     }
 
     #[test]

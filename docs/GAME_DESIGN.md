@@ -408,7 +408,8 @@ RECORDS on the title shows the setlist on one panel (`game/src/menu/records.rs`)
 
 * Pressing a cell opens song select on that chart. The thumbstick starts on the chart last chosen.
 * Once two players have used the headset, CROWNS toggles between grades and the leading player’s colour and number. Each row counts your crowns. Aim at an open chart to compare the leader’s score with your eligible best. Picking it sets full tempo, no modifier and No-Fail off. AA warns that aim assist still prevents crowns.
-* MOD cycles through medal grids and back to grades. Gold ticks count toward the song and setlist totals for that modifier. Picking a chart sets the modifier, full tempo and No-Fail off. AA warns that aim assist still prevents medals.
+* MOD cycles through missions, the medal grids and back to grades. The missions grid counts each chart out of three and the setlist out of 144; pointing at a chart names its goals, gold where done. Picking one keeps the modifier and sets full tempo and No-Fail off.
+* In a medal grid, gold ticks count toward the song and setlist totals for that modifier. Picking a chart sets the modifier, full tempo and No-Fail off. AA warns that aim assist still prevents medals.
 * The bottom line has lifetime totals: time played (unfinished runs too), plays, targets hit and the longest combo. Tutorial runs count in none of them; No-Fail, assisted and slowed runs count hits but no combo.
 * Profile line: `career <hits> <combo> <seconds played>`. All three count from the build that added it. Older builds keep it untouched.
 
@@ -604,6 +605,7 @@ The results screen shows:
 * When none of these apply to a clear without a modifier, or with 1 HAND (which stays on): NEXT previews an open song without a record. It prefers the closest LV in reach for the active hand mode, then the smallest jump above that, then unrated songs. Ties, estimated timing and an unrated source follow setlist order. An Expert clear compares against Hard on unheard songs.
 * After discovery, Easy offers a first try at Normal with No-Fail off. Once every open Easy has a star, reliable clears in either safety setting look for the lowest rated Normal without a star, then fewest attempts, then the current song. NEXT previews a change of song or a retry after failure with No-Fail off. Same-song first tries and No-Fail retries still start directly.
 * Otherwise NEXT looks on the same difficulty for a chart where matching this grade would add stars. It uses the active hand mode’s LV as a ceiling, raised by one for an unassisted A or better with No-Fail off. Largest star gain wins, then closest LV, then fewest plays. This needs rated charts and reliable timing.
+* With nothing else to earn, NEXT shows a [mission](#missions) this run just missed (nine tenths of the number, or up to three strays or mines) and starts the chart again. Otherwise it opens the least played cleared chart at the same LV or below with a mission left.
 
 ## 8. Feel and juice
 

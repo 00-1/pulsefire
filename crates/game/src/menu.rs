@@ -322,6 +322,8 @@ pub struct FrontEnd {
     no_fail: bool,
     /// RECORDS only. None shows grades.
     record_filter: Modifier,
+    /// RECORDS counts missions (the MOD chip's first stop).
+    show_missions: bool,
     show_crowns: bool,
     records_from_select: bool,
     /// Modifier for the next start.
@@ -538,6 +540,7 @@ impl FrontEnd {
             resume_expert: false,
             no_fail: false,
             record_filter: Modifier::None,
+            show_missions: false,
             show_crowns: false,
             records_from_select: false,
             modifier: if one_hand { Modifier::OneHand } else { Modifier::None },
@@ -1458,16 +1461,22 @@ impl FrontEnd {
             Act::Records => {
                 self.records_from_select = self.screen == Screen::SongSelect;
                 self.show_crowns = false;
+                self.show_missions = false;
                 self.record_filter = Modifier::None;
                 self.go(Screen::Records, cmds);
             }
             Act::Crowns => {
                 self.show_crowns = !self.show_crowns;
+                self.show_missions = false;
                 self.dirty = true;
             }
             Act::RecordFilter => {
                 self.show_crowns = false;
-                self.record_filter = self.record_filter.next();
+                // Grades, missions, then a medal grid per modifier.
+                self.show_missions = self.record_filter == Modifier::None && !self.show_missions;
+                if !self.show_missions {
+                    self.record_filter = self.record_filter.next();
+                }
                 self.dirty = true;
             }
             Act::Rewards => {
@@ -2363,7 +2372,7 @@ mod tests {
             let bad = crowding(&self.fe);
             assert!(bad.is_empty(), "{:?} is crowded: {bad:?}", self.fe.screen());
         }
-        fn ray_at(&self, act: Act) -> Ray {
+        pub(in crate::menu) fn ray_at(&self, act: Act) -> Ray {
             let l = self.fe.layout();
             let b = &l.buttons[l.find(act).unwrap_or_else(|| panic!("{act:?} not on {:?}", self.fe.screen()))];
             let target = self.fe.pose().to_world(v3(b.rect.x, b.rect.y, 0.0));
@@ -2953,6 +2962,7 @@ mod tests {
         d.frame(MenuInput::default());
         assert_eq!(d.fe.layout(), &totals);
         d.click(Act::RecordFilter);
+        d.click(Act::RecordFilter);
         d.frame(hover());
         check(&d.fe, "1234");
         d.click(act);
@@ -2998,6 +3008,7 @@ mod tests {
         d.frame(MenuInput { rays: [Some(normal), None], ..Default::default() });
         assert_eq!(d.fe.layout(), &detail);
         d.click(Act::RecordFilter);
+        d.click(Act::RecordFilter);
         d.frame(MenuInput { rays: [None, Some(normal)], ..Default::default() });
         let medals = d.fe.layout();
         assert_no_collisions(medals, "medal grid with chart best");
@@ -3039,6 +3050,7 @@ mod tests {
         d.take();
         d.click(Act::Records);
         assert_eq!(d.take(), vec![Command::Preview(None)]);
+        d.click(Act::RecordFilter);
         d.click(Act::RecordFilter);
         d.frame(MenuInput { back: true, ..Default::default() });
         assert_eq!(d.fe.screen(), Screen::SongSelect);

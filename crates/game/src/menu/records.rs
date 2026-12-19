@@ -2,6 +2,7 @@
 //! and a cell per difficulty with its best grade. A press opens that chart.
 
 use super::*;
+use crate::missions::{goals, Goal, PER_CHART};
 
 /// Grid area: rows share it, so a longer setlist gets flatter cells.
 const TOP: f32 = 0.385;
@@ -79,6 +80,8 @@ impl FrontEnd {
     pub(super) fn open_record(&mut self, song: usize, d: Difficulty, cmds: &mut Vec<Command>) {
         if self.show_crowns || self.record_filter != Modifier::None {
             self.modifier = self.record_filter;
+        }
+        if self.show_crowns || self.show_missions || self.record_filter != Modifier::None {
             self.no_fail = false;
             self.speed_pct = 100;
         }
@@ -99,7 +102,7 @@ impl FrontEnd {
         let rows = self.record_rows();
         let bit = self.record_filter.medal_bit();
         let mut earned = 0;
-        if (self.show_crowns || bit != 0) && p.settings.flag(Key::Assist) {
+        if (self.show_crowns || self.show_missions || bit != 0) && p.settings.flag(Key::Assist) {
             l.label("AA", 0.76, 0.47, ui::SMALL_PX, Align::Right, ui::WARN);
         } else {
             l.label(format!("* {}", p.total_stars()), 0.76, 0.47, ui::SMALL_PX, Align::Right, ui::GOLD);
@@ -128,6 +131,12 @@ impl FrontEnd {
                         Some(n) if open => ((n + 1).to_string(), Some(crown_face(n))),
                         _ => (empty.into(), None),
                     }
+                } else if self.show_missions {
+                    let n = p.missions(s.id, d).count_ones() as usize;
+                    earned += n;
+                    let played = open && p.record(s.id, d).is_some_and(|r| r.plays > 0);
+                    let text = if n > 0 || played { format!("{n}/{PER_CHART}") } else { empty.into() };
+                    (text, (n == PER_CHART).then_some(ui::GOLD))
                 } else if bit == 0 {
                     let best = p.record(s.id, d).filter(|r| r.plays > 0);
                     (best.map_or(empty, |r| r.grade.label()).into(), best.is_some_and(|r| r.full_combo).then_some(ui::GOLD))
@@ -145,8 +154,12 @@ impl FrontEnd {
             }
             let (text, col) = if !open {
                 (format!("@{}", s.unlock_stars.saturating_sub(p.total_stars())), ui::WARN)
-            } else if bit == 0 && !self.show_crowns {
+            } else if bit == 0 && !self.show_crowns && !self.show_missions {
                 (format!("*{}", p.song_stars(s.id)), ui::GOLD)
+            } else if self.show_missions {
+                // The cells have their own totals; a two-digit one has no room.
+                let count = earned - before;
+                (count.to_string(), if count == Difficulty::ALL.len() * PER_CHART { ui::GOLD } else { ui::DIM })
             } else {
                 let count = earned - before;
                 let max = Difficulty::ALL.len();
@@ -154,7 +167,10 @@ impl FrontEnd {
             };
             l.label(text, 0.76, text_y, ui::SMALL_PX, Align::Right, col);
         }
-        if bit == 0 && self.shared_headset() {
+        if self.show_missions {
+            let total = rows.len() * Difficulty::ALL.len() * PER_CHART;
+            l.label(format!("{earned}/{total}"), -0.76, 0.47, ui::BODY_PX, Align::Left, ui::GOLD);
+        } else if bit == 0 && self.shared_headset() {
             let look = if self.show_crowns { ButtonLook::Selected } else { ButtonLook::Normal };
             l.chip(Act::Crowns, Rect::new(-0.585, 0.44, 0.35, 0.085), Icon::Crown, "CROWNS", true, look);
             l.buttons.last_mut().unwrap().accent = if self.show_crowns { crown_face(self.player) } else { players::PLAYER_COLOURS[self.player] };
@@ -164,8 +180,8 @@ impl FrontEnd {
             let total = rows.len() * Difficulty::ALL.len();
             l.label(format!("{earned}/{total}"), -0.76, 0.47, ui::BODY_PX, Align::Left, ui::GOLD);
         }
-        let (icon, name) = modifier_look(self.record_filter);
-        let look = if bit == 0 { ButtonLook::Normal } else { ButtonLook::Selected };
+        let (icon, name) = if self.show_missions { (Icon::Spark, "MISSIONS") } else { modifier_look(self.record_filter) };
+        let look = if bit == 0 && !self.show_missions { ButtonLook::Normal } else { ButtonLook::Selected };
         l.chip(Act::RecordFilter, Rect::new(-0.22, 0.44, 0.35, 0.085), icon, name, true, look);
         l.icon_button(Act::Back, Rect::new(-0.62, -0.445, 0.26, 0.08), Icon::Back, "BACK", true, ButtonLook::Normal);
         let detail = self.record_detail(&l);
@@ -187,6 +203,17 @@ impl FrontEnd {
                 player: self.player,
                 score: self.crown_score(self.player, s.id, d),
             }));
+        }
+        if self.show_missions {
+            // The numbers for the hands the card would start with.
+            let st = self.chart_stats(song)?[d as usize];
+            let done = self.profile.missions(s.id, d);
+            let mut bit = 1;
+            return Some(Detail::Missions(goals(s.id, &st).map(|g| {
+                let on = done & bit != 0;
+                bit <<= 1;
+                (g, on)
+            })));
         }
         if let Some(r) = self.profile.record(s.id, d).filter(|r| r.plays > 0) {
             return Some(Detail::Best(*r));
@@ -226,6 +253,7 @@ enum Detail {
     HardClear,
     Race(Comparison),
     Best(crate::profile::Record),
+    Missions([(Goal, bool); PER_CHART]),
     Chart(u32, ChartStats),
 }
 
@@ -278,6 +306,15 @@ fn footer(l: &mut Layout<Act>, p: &Profile, focus: Option<usize>, detail: Option
         };
         entry(-0.44, Icon::Crown, race.leader.map(|v| v.0), race.leader.map(|v| v.1));
         entry(0.17, Icon::Person, Some(race.player), race.score);
+    } else if let Some(Detail::Missions(all)) = detail {
+        let px = ui::SMALL_PX;
+        let y = -0.445 + 3.5 * px;
+        for (i, (goal, done)) in all.into_iter().enumerate() {
+            let x = -0.44 + 0.42 * i as f32;
+            let (icon, text) = if done { (ui::GOLD, ui::GOLD) } else { (ui::ACCENT, ui::TEXT) };
+            l.icon(goal.icon(), x, y + px, px, icon);
+            l.label(goal.number().to_string(), x + 0.075, y, px, Align::Left, text);
+        }
     } else if let Some(Detail::Best(r)) = detail {
         let px = ui::SMALL_PX;
         let y = -0.445 + 3.5 * px;
@@ -346,6 +383,7 @@ mod tests {
         d.fe.no_fail = true;
         d.fe.speed_pct = 75;
         d.click(Act::Records);
+        d.click(Act::RecordFilter); // missions
         for m in Modifier::MEDALS {
             d.click(Act::RecordFilter);
             let l = d.fe.layout();
@@ -360,10 +398,50 @@ mod tests {
         d.click(Act::RecordFilter);
         assert_eq!((d.fe.record_filter, d.fe.modifier, d.fe.no_fail, d.fe.speed_pct), (Modifier::None, Modifier::None, true, 75));
         d.click(Act::RecordFilter);
+        d.click(Act::RecordFilter);
         d.click(Act::Record(1, Difficulty::Normal));
         assert_eq!((d.fe.no_fail, d.fe.speed_pct), (false, 100));
         d.click(Act::Start);
         assert_eq!(d.fe.run_modifier(), Modifier::Mirror);
+    }
+
+    #[test]
+    fn missions_are_counted_per_chart_and_open_the_chart_ready_to_earn_them() {
+        use super::super::tests::{assert_no_collisions, Driver};
+        let mut d = Driver::new();
+        d.fe.profile = Profile::parse("pulsefire-profile 1\nbest glasswork easy 0 900 9000 A 0 0 1 2\nmission glasswork normal 7\nmission glasswork hard 5\nmission retired easy 7\n").unwrap();
+        let st = ChartStats { notes: 200, hits: 200, mines: 0, nps: 2.0, level: 3 };
+        d.fe.set_chart_stats(1, [st; 4], [st; 4]);
+        (d.fe.no_fail, d.fe.speed_pct, d.fe.modifier) = (true, 75, Modifier::Mirror);
+        d.click(Act::Records);
+        d.click(Act::RecordFilter);
+        let l = d.fe.layout().clone();
+        assert_no_collisions(&l, "missions grid");
+        let cell = |i, diff| &l.buttons[l.find(Act::Record(i, diff)).unwrap()];
+        for (diff, text, look) in [
+            (Difficulty::Easy, "0/3", ButtonLook::Normal),
+            (Difficulty::Normal, "3/3", ButtonLook::Selected),
+            (Difficulty::Hard, "2/3", ButtonLook::Normal),
+        ] {
+            assert_eq!((cell(1, diff).text.as_str(), cell(1, diff).look), (text, look), "{diff:?}");
+        }
+        assert_eq!(cell(2, Difficulty::Easy).text, "-");
+        // Four listed songs; a retired one is left out.
+        for text in ["5", "5/48"] {
+            assert!(l.labels.iter().any(|m| m.text == text), "{text}");
+        }
+        // Pointing at a chart names its goals, gold where done.
+        let ray = d.ray_at(Act::Record(1, Difficulty::Hard));
+        d.frame(MenuInput { rays: [None, Some(ray)], ..Default::default() });
+        let l = d.fe.layout();
+        assert_no_collisions(l, "missions detail");
+        for (text, colour) in [("100", ui::GOLD), ("150", ui::TEXT)] {
+            assert!(l.labels.iter().any(|m| m.text == text && m.colour == colour), "{text}");
+        }
+        d.click(Act::Record(1, Difficulty::Hard));
+        assert_eq!((d.fe.no_fail, d.fe.speed_pct, d.fe.modifier), (false, 100, Modifier::Mirror));
+        d.click(Act::Records);
+        assert!(!d.fe.show_missions, "opens on the grades");
     }
 
     #[test]

@@ -70,6 +70,17 @@ impl Goal {
     }
 }
 
+impl Goal {
+    /// Missed by so little that another try could do it: nine tenths of the
+    /// number, or three slips.
+    pub fn close(self, r: &RunResult) -> bool {
+        match self {
+            Goal::Combo(n) | Goal::Perfect(n) => self.reached(r) * 10 >= n * 9,
+            Goal::NoMines | Goal::NoStrays => self.reached(r) <= 3,
+        }
+    }
+}
+
 /// Missions count on the same runs as medals: full-tempo clears without
 /// No-Fail or aim assist, with any modifier.
 pub fn counts(r: &RunResult) -> bool {
