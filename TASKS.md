@@ -7,7 +7,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 ## Todo
 **Next without a headset, in order** (details in the entries below):
 1. Silent XR exits: no change needed for now. In [12 emulator runs](docs/research/lw1-20261219-1625.md) all 48 closes ended cleanly, the slowest 665 ms after the close began. Reopen if “closed under a silent runtime” fails again. A close forced during a visible draw is still untested.
-2. Keep main green when cloud patches are harvested (S): the harvester marks red builds after the fact, and be17044 left `app-soak` red for every worker. Run `bash tools/app_soak.sh soak` (about a minute once built) on a harvested patch that touches `crates/quest` before it is pushed.
+2. Keep main green (everyone): run `bash tools/check.sh` before every push (Clippy as in CI, and the screenshot and XR binaries; about half a minute), and `bash tools/app_soak.sh soak` on a harvested patch that touches `crates/quest`.
 3. [M-MASTER](docs/plans/cloud-20261219-1652.md): everything is done or claimed except what waits for the owner (next line).
 4. Waiting for the owner's call: the setlist order (B1), colours in Easy's last drop (B4), and a miss costing one multiplier step instead of all (C2).
 5. Free now, S each: the nits left of the [18:15 review](docs/reviews/cloud-20261219-1815.md), N1 and N2 first (a late or half-taken haptic pulse is lost; `haptics.rs` is free again), and the panel tests from the [17:21 review](docs/reviews/cloud-20261219-1721.md).
@@ -272,6 +272,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 
 ## Done
 - [x] Claude worker 6 (lw6) 2026-12-19 — A [lesson for the slug](docs/GAME_DESIGN.md#lessons-before-a-chart), slugs drawn where they are judged, and R3, R4, R6 and the missing tests of the [18:15 review](docs/reviews/cloud-20261219-1815.md). See STATUS. Untested on Quest.
+- [x] 2026-12-19 lw4: `tools/check.sh`, and an emulator session that survives an audio stall.
 - [x] 2026-12-19 lw4: the music's stereo picture (`pulsefire-sim width`), and the workspace tests optimised (audio suite 206 s to 31 s).
 - [x] Claude worker 9 (lw9) 2026-12-19 — Swoops: in drops the targets wheel in on the arc GAME_DESIGN §2 asked for, by bar, and twins open outwards. Drawing only. The emulator's “instance lost in a song” check no longer fails when audio paused the run first. Headset check: **Swoops** in headset-checks.
 - [x] Claude worker 2 (lw2) 2026-12-19 — [Store checks](docs/research/lw2-20261219-store-checks.md): target SDK 34, a release APK that CI inspects, no guns under the system menu.

@@ -362,6 +362,10 @@ def self_test():
         dump.assert_called_once_with(out / "close.stacks")
         check_exit(log, out, silent=True)
         dump.assert_called_with(out / "silent-close.stacks")
+    stall, pause, again = tag + "app: " + STALLED + " 1.5 s after start", tag + "app: run pause", tag + "app: run resume"
+    assert stalled("\n".join([stall, pause, tag + "perf"]))
+    assert not stalled("\n".join([stall, pause, again]))
+    assert not stalled(pause) and not stalled(stall)
     print("android_emulator.py: ok")
 
 
@@ -383,6 +387,27 @@ def resume(log, headset, why):
     headset.press(f"{RIGHT}/a/click")
     log.wait(r"run resume", f"{why}: run resumed")
     time.sleep(3)
+
+
+STALLED = "audio never anchored"
+
+
+def stalled(text):
+    """Whether the run stands paused because the emulator's audio stopped. The
+    game is right to pause; any other pause is left for the checks to find."""
+    paused = text.rfind("app: run pause")
+    if paused < 0 or text.rfind("app: run resume") > paused:
+        return False
+    before = text[:paused].rstrip().splitlines()[-4:]
+    return any(STALLED in line for line in before)
+
+
+def after_stall(log, headset, start):
+    """Back into a run that the emulator's audio paused, so that what comes
+    next meets a run that plays."""
+    if stalled(log.text(start)):
+        print("note    the emulator's audio stalled and paused the run")
+        resume(log, headset, "audio stall")
 
 
 def main(apk, out):
@@ -430,6 +455,7 @@ def main(apk, out):
         time.sleep(1.5)
         headset.picture(out, "2-songs")
         log.mark()
+        song = log.at
         headset.press(f"{RIGHT}/a/click")
         log.wait(r"run start kind=song", "song started", must=True)
         shoot(headset, 8)
@@ -441,6 +467,7 @@ def main(apk, out):
         need(shell(f"pidof {PKG}") in tracks(playing, active_only=True), "the game's track is active")
 
         print("\n-- interruptions")
+        after_stall(log, headset, song)
         log.mark()
         headset.press(f"{LEFT}/menu/click")
         log.wait(r"run pause", "menu button: run paused")
@@ -506,12 +533,15 @@ def main(apk, out):
         log.mark()
         headset.say("head 0.5 1.6 0.2 40 0")
         headset.say("recentre")
-        m = log.wait(r"recentred: yaw (-?[\d.]+) deg", "recentred by the system")
-        need(m and abs(float(m[1]) - 40) < 2, "the arena faces the player again")
+        log.wait(r"reference space LOCAL changes", "recentred by the system")
 
         print("\n-- to the results")
-        # Nobody shoots: the life bar runs out.
-        log.wait(r"run end cleared=\d", "run ended", 90)
+        # Nobody shoots: the life bar runs out. The arena stays put under a
+        # run and turns to the player once it is over.
+        ended = log.wait(r"run end cleared=\d", "run ended", 90)
+        m = log.wait(r"recentred: yaw (-?[\d.]+) deg", "the arena moves after the run")
+        need(m and ended and ended.start() < m.start(), "the arena stays put during the run")
+        need(m and abs(float(m[1]) - 40) < 2, "the arena faces the player again")
         log.wait(r"profile saved", "profile saved")
         time.sleep(2)
         headset.picture(out, "5-results")
