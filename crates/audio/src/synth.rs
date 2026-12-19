@@ -201,6 +201,7 @@ pub struct Voice {
     /// The song layer it belongs to (`heat`), 0 for the song itself.
     pub layer: u8,
     t: f32,
+    riser_resume: f32,
     /// Gate length (seconds) for sustained instruments.
     gate: f32,
     /// Total length after which the voice frees itself.
@@ -241,6 +242,7 @@ impl Default for Voice {
             serial: 0,
             layer: 0,
             t: 0.0,
+            riser_resume: -1.0,
             gate: 0.0,
             len: 0.0,
             freq: 0.0,
@@ -383,6 +385,7 @@ impl Voice {
             serial,
             layer: 0,
             t: 0.0,
+            riser_resume: -1.0,
             gate,
             len,
             freq,
@@ -409,6 +412,14 @@ impl Voice {
             env0: 0.0,
             ks: self.ks, // contents are re-seeded on first sample
         };
+    }
+
+    /// Start fresh noise at the elapsed sweep position. Fade the cold
+    /// filter in over 5 ms instead of replaying seconds of skipped samples.
+    pub(crate) fn resume_riser(&mut self, elapsed: f32) {
+        debug_assert_eq!(self.patch, Patch::Instr(Instr::Riser));
+        self.t = elapsed;
+        self.riser_resume = elapsed;
     }
 
     /// Shorten the voice to at most `secs` (its tail fade moves with it).
@@ -537,7 +548,8 @@ impl Voice {
                 let fc = 250.0 + 7500.0 * k * k;
                 let y = svf_lp(&mut self.svf, self.noise.next(), fc, 3.0, dt);
                 let tail = if t > self.gate { decay(t - self.gate, 0.012) } else { 1.0 };
-                y * k * k * tail * v * 0.35
+                let attack = ((t - self.riser_resume) / 0.005).min(1.0);
+                y * k * k * tail * v * 0.35 * attack
             }
             Patch::Instr(Instr::SubDrop) => {
                 let f = 32.0 + 58.0 * decay(t, 0.22);

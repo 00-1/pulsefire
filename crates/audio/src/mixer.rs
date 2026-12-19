@@ -529,9 +529,8 @@ impl Mixer {
         if let Some(&e) = self.events[..self.next].iter().rev().take(RISE_LOOKBACK)
             .find(|e| e.layer == 0 && e.patch == Patch::Instr(Instr::Riser))
         {
-            let end = e.gate_end(self.rate);
-            if frame < end {
-                self.low_cut.rise = (e.frame, end);
+            if frame < e.gate_end(self.rate) {
+                self.start_music(e);
             }
         }
     }
@@ -624,6 +623,9 @@ impl Mixer {
             }
         };
         self.music[slot].start(e.patch, e.freq, e.vel, e.gate, e.pan, e.var, self.serial);
+        if e.patch == Patch::Instr(Instr::Riser) && e.frame < self.frame {
+            self.music[slot].resume_riser((self.frame - e.frame) as f32 * self.dt);
+        }
     }
 
     /// Scheduled and immediate feedback share the same eight voices. Drop
@@ -1018,11 +1020,34 @@ mod tests {
     #[test]
     fn catalogue_builds_fit_the_seek_budget() {
         for &spec in crate::song::CATALOGUE.iter() {
-            let events = crate::song::Song::generate(spec).compile(48_000);
+            let events = crate::heat::schedule(&crate::song::Song::generate(spec), 48_000);
             for (i, e) in events.iter().enumerate().filter(|(_, e)| e.patch == Patch::Instr(Instr::Riser)) {
                 let count = events[i..].partition_point(|x| x.frame < e.gate_end(48_000));
                 assert!(count + 64 <= RISE_LOOKBACK, "{}: {count}", spec.id);
             }
+        }
+    }
+
+    #[test]
+    fn seeking_into_a_riser_fades_in_only_its_remaining_sweep() {
+        let rise = FrameEvent { patch: Patch::Instr(Instr::Riser), gate: 4.0, ..kick(0) };
+        for rate in [44_100, 48_000] {
+            let mut m = Mixer::new(rate, Arc::new(SfxQueue::new()));
+            let hz = rate as usize;
+            m.load(Arc::from([rise, kick(100)]), 3 * rate as i64);
+            m.set_playing(true);
+            let out = render_all(&mut m, hz / 10, 137);
+            assert_eq!(&out[..2], &[0.0, 0.0]);
+            assert!(out.iter().any(|x| x.abs() > 0.01));
+            assert!((m.music[0].age() - 3.1).abs() < 0.001);
+            render_all(&mut m, hz, 192);
+            assert!(m.music.iter().all(|v| !v.active));
+            m.seek(0);
+            m.render(&mut [0.0; 2]);
+            assert_eq!(m.music.iter().filter(|v| v.active).count(), 1);
+            m.seek(4 * rate as i64);
+            assert!(m.music.iter().all(|v| !v.active));
+            assert_eq!(m.low_cut.rise, (0, 0));
         }
     }
 
