@@ -15,6 +15,7 @@ use pulsefire_core::pace::{Pace, PaceLine};
 use pulsefire_core::replay::Replay;
 use std::sync::Arc;
 
+use pulsefire_audio::mixer::FrameEvent;
 use pulsefire_audio::synth::Sfx;
 use pulsefire_audio::SfxCmd;
 use pulsefire_core::chart::{Difficulty, Hand};
@@ -429,27 +430,29 @@ impl CountIn {
         Some(i as f64 + (frame - self.at[i]) as f64 / (self.at[i + 1] - self.at[i]).max(1) as f64)
     }
 
-    /// `song` with the clicks merged in, in frame order (the mixer seeks
-    /// by binary search). Built on the game thread at a start or resume.
-    fn schedule(&self, song: &[pulsefire_audio::mixer::FrameEvent]) -> Arc<[pulsefire_audio::mixer::FrameEvent]> {
-        let mut clicks = pulsefire_audio::song::click_track(self.start(), 0, self.beats, 4);
-        for (c, &frame) in clicks.iter_mut().zip(&self.at) {
+    fn schedule(&self, song: &[FrameEvent]) -> Arc<[FrameEvent]> {
+        self.schedule_with(song, [])
+    }
+
+    /// Merge the count-in and warnings at a start or resume. Only the
+    /// short cue list needs sorting. Keep the song in its original order,
+    /// including simultaneous notes (their order seeds the synth).
+    fn schedule_with(&self, mut song: &[FrameEvent], warnings: impl IntoIterator<Item = FrameEvent>) -> Arc<[FrameEvent]> {
+        let mut cues = pulsefire_audio::song::click_track(self.start(), 0, self.beats, 4);
+        for (c, &frame) in cues.iter_mut().zip(&self.at) {
             c.frame = frame;
             c.vel = COUNT_IN_CLICK_VEL;
         }
-        let at = song.partition_point(|e| e.frame < self.start());
-        let end = song.partition_point(|e| e.frame < self.end());
-        let mut out = Vec::with_capacity(song.len() + clicks.len());
-        out.extend_from_slice(&song[..at]);
-        let mut it = song[at..end].iter().peekable();
-        for c in clicks {
-            while let Some(e) = it.next_if(|e| e.frame <= c.frame) {
-                out.push(*e);
-            }
+        cues.extend(warnings);
+        cues.sort_by_key(|e| e.frame);
+        let mut out = Vec::with_capacity(song.len() + cues.len());
+        for c in cues {
+            let at = song.partition_point(|e| e.frame <= c.frame);
+            out.extend_from_slice(&song[..at]);
             out.push(c);
+            song = &song[at..];
         }
-        out.extend(it.copied());
-        out.extend_from_slice(&song[end..]);
+        out.extend_from_slice(song);
         out.into()
     }
 }
@@ -3288,8 +3291,7 @@ mod tests {
 
     #[test]
     fn count_in_schedule_merges_clicks_in_frame_order() {
-        use pulsefire_audio::mixer::FrameEvent;
-        use pulsefire_audio::synth::{Patch, Sfx};
+        use pulsefire_audio::synth::{ObstacleCue, Patch, Sfx};
         let song: Vec<FrameEvent> = pulsefire_audio::song::click_track(-1000, 250, 40, 0).into_iter().map(|mut e| { e.vel = 0.1; e }).collect();
         let ci = even(-600, 300, 4);
         let out = ci.schedule(&song);
@@ -3304,6 +3306,14 @@ mod tests {
         assert_eq!(rest, song);
         // A count-in past the last event (empty tail) still lands.
         assert_eq!(even(50_000, 10, 2).schedule(&song).len(), song.len() + 2);
+
+        // A warning in a resume count-in, another on a later music note.
+        let warnings = [FrameEvent::obstacle(-300, ObstacleCue::Left), FrameEvent::obstacle(6000, ObstacleCue::Duck)];
+        let merged = ci.schedule_with(&song, warnings);
+        assert!(merged.windows(2).all(|w| w[0].frame <= w[1].frame));
+        let (alerts, rest): (Vec<_>, Vec<_>) = merged.iter().copied().partition(|e| matches!(e.patch, Patch::Sfx(Sfx::Obstacle(_))));
+        assert_eq!(alerts, warnings);
+        assert_eq!(rest.as_slice(), &*out);
     }
 
     #[test]
