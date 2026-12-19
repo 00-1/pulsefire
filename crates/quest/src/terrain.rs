@@ -102,6 +102,8 @@ fn noise(x: f32, z: f32, pitch: i32, salt: i32) -> f32 {
 struct Land {
     /// Bumps on the valley floor, voxels.
     rough: f32,
+    /// How many columns of the valley floor stand a voxel higher, 0..1.
+    bumps: f32,
     /// Rise of the sides, metres per metre, and the height where they level off.
     slope: f32,
     crest: f32,
@@ -118,32 +120,32 @@ struct Land {
 }
 
 fn land(theme: usize) -> Land {
-    let d = Land { rough: 1.6, slope: 1.0, crest: 7.0, step: 1, hills: 6.0, stream: 0.0, floor: Mat::Turf, side: Mat::Rock, cap: (9.0, Mat::Pale) };
+    let d = Land { rough: 2.2, bumps: 0.05, slope: 1.0, crest: 7.0, step: 1, hills: 6.0, stream: 0.0, floor: Mat::Turf, side: Mat::Rock, cap: (9.0, Mat::Pale) };
     match theme {
         // Glasswork: a steep canyon of blue glass over still water.
         1 => Land { slope: 1.8, step: 2, stream: 5.0, floor: Mat::Rock, side: Mat::Deep, hills: 5.0, ..d },
         // Ember Relay: black rock with a lava river.
-        2 => Land { rough: 2.0, slope: 1.3, stream: 3.0, floor: Mat::Deep, side: Mat::Deep, ..d },
+        2 => Land { rough: 2.6, bumps: 0.03, slope: 1.3, stream: 3.0, floor: Mat::Deep, side: Mat::Rock, ..d },
         // Static Bloom: a meadow.
-        3 => Land { slope: 0.8, hills: 5.0, side: Mat::Turf, ..d },
+        3 => Land { bumps: 0.02, slope: 0.8, hills: 5.0, side: Mat::Turf, ..d },
         // Lantern Drift: paddies stepping up from a pond.
-        4 => Land { rough: 1.2, slope: 0.9, step: 2, stream: 6.0, side: Mat::Turf, ..d },
+        4 => Land { rough: 1.8, slope: 0.9, step: 2, stream: 6.0, side: Mat::Turf, ..d },
         // Copper Circuit: mesas.
         5 => Land { slope: 1.4, step: 4, hills: 8.0, floor: Mat::Rock, side: Mat::Rock, cap: (0.0, Mat::Turf), ..d },
         // Undertow: the sea bed.
         6 => Land { slope: 0.9, hills: 8.0, floor: Mat::Pale, side: Mat::Deep, ..d },
         // Parallax Engine: level plates.
-        7 => Land { rough: 0.0, slope: 2.4, step: 4, crest: 4.0, hills: 3.0, floor: Mat::Deep, side: Mat::Deep, ..d },
+        7 => Land { rough: 0.0, bumps: 0.1, slope: 2.4, step: 4, crest: 4.0, hills: 3.0, floor: Mat::Deep, side: Mat::Deep, ..d },
         // Moth Parade: a wood at night.
-        8 => Land { slope: 0.8, hills: 5.0, floor: Mat::Deep, side: Mat::Turf, ..d },
+        8 => Land { bumps: 0.02, slope: 0.8, hills: 5.0, floor: Mat::Deep, side: Mat::Turf, ..d },
         // Salt Radio: snow hills over a frozen river.
         9 => Land { slope: 1.1, hills: 8.0, stream: 4.0, floor: Mat::Pale, side: Mat::Pale, cap: (-2.0, Mat::Pale), ..d },
         // Second Wind: an inlet of the sea between windmill downs.
         10 => Land { slope: 1.2, hills: 5.0, stream: 9.0, floor: Mat::Pale, side: Mat::Turf, ..d },
         // Night Courier: streets.
-        11 => Land { rough: 0.0, slope: 3.0, step: 3, crest: 3.0, hills: 0.0, floor: Mat::Deep, side: Mat::Deep, ..d },
+        11 => Land { rough: 0.0, bumps: 0.0, slope: 3.0, step: 3, crest: 3.0, hills: 0.0, floor: Mat::Deep, side: Mat::Deep, ..d },
         // Tin Carousel: a fairground field.
-        12 => Land { rough: 0.8, slope: 0.8, hills: 4.0, side: Mat::Turf, ..d },
+        12 => Land { rough: 1.4, bumps: 0.03, slope: 0.8, hills: 4.0, side: Mat::Turf, ..d },
         // First Light: a moor at dawn.
         _ => Land { slope: 0.9, hills: 7.0, stream: 2.0, ..d },
     }
@@ -167,7 +169,10 @@ fn column(theme: usize, l: &Land, x: i32, z: i32) -> (i32, Mat) {
     // The sides come and go along the way.
     let wide = cx.abs() - FIELD_X;
     let out = wide - 6.0 * noise(cx.signum() * 12.0, cz, 12, salt + 3);
-    let mut h = (n * (l.rough + 0.9)) as i32;
+    let mut h = (n * (l.rough + 0.9)) as i32 + i32::from(out <= 0.0 && rnd(x, z, salt + 4) < l.bumps);
+    if wide <= 0.0 {
+        h = h.min(2);
+    }
     if out > 0.0 {
         // Level at last, and above eye height: nobody looks over the edge.
         let swing = l.hills * (n - 0.4) * (out / 6.0).min(1.0);

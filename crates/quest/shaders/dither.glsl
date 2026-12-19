@@ -30,10 +30,11 @@ float sky_dots(vec3 d) {
     return bayer(p * 170.0 + 512.0);
 }
 
-// Few levels of light, the hue kept. `t` is a threshold.
+// Few levels of light, the hue kept, with a band of plain colour between the
+// dotted ones. `t` is a threshold.
 vec3 posterise(vec3 c, float t) {
-    const float STEPS = 30.0;
+    const float STEPS = 26.0;
     float g = sqrt(dot(c, vec3(0.3, 0.55, 0.15))) * STEPS;
-    float q = max(floor(g + t), 1.0) / max(g, 0.5);
+    float q = max(floor(g + 0.5 + 0.62 * (t - 0.5)), 1.0) / max(g, 0.5);
     return c * (q * q);
 }

@@ -135,11 +135,11 @@ impl Faces {
                     self.block([s * 18.9, sky + 0.5, z], [3.8, 1.0, 3.4], trim);
                     self.block([s * 15.5, sky + 1.5, z], [3.4, 2.0, 2.6], body);
                     self.block([s * 11.5, sky + 2.6, z], [5.0, 1.6, 2.4], body);
-                    self.block([s * 19.0, 8.0, z + 1.55], [0.8, 3.0, 0.1], Mat::Glow);
+                    self.block([s * 19.0, 8.0, z + 1.55], [0.4, 2.4, 0.1], Mat::Glow);
                 }
                 self.block([0.0, sky + 4.2, z], [41.0, 1.8, 2.8], body);
                 self.block([-9.0, sky + 5.6, z], [16.0, 1.0, 2.2], trim);
-                self.block([0.0, sky + 2.6, z], [2.4, 2.4, 2.9], Mat::Glow);
+                self.block([0.0, sky + 2.6, z], [1.2, 1.6, 2.9], Mat::Glow);
             }
             Gate::Torii => {
                 for s in [-1.0f32, 1.0] {
@@ -235,11 +235,11 @@ impl Faces {
                 }
                 for j in 0..3 {
                     let up = y + h * (0.2 + 0.27 * j as f32);
-                    self.across([x - 0.9, x - 0.3], [up, up + 1.4], z + 2.32, 1.0, Mat::Glow);
+                    self.across([x - 0.9, x - 0.55], [up, up + 1.1], z + 2.32, 1.0, Mat::Glow);
                     if self.drop || j == 1 {
-                        self.across([x + 0.6, x + 1.2], [up, up + 1.4], z + 2.32, 1.0, Mat::Glow);
+                        self.across([x + 0.6, x + 0.95], [up, up + 1.1], z + 2.32, 1.0, Mat::Glow);
                     }
-                    self.along(x - side * 2.32, [up, up + 1.4], [z - 0.4, z + 0.4], -side, Mat::Glow);
+                    self.along(x - side * 2.32, [up, up + 1.1], [z - 0.2, z + 0.2], -side, Mat::Glow);
                 }
                 // The wall it once was part of.
                 for j in 0..3 {
