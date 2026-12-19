@@ -3108,7 +3108,7 @@ mod tests {
                 assert!(shots.iter().all(|s| s.hand == h));
                 rig.step(&shots, aim, false);
             }
-            assert_eq!(seen, [Pulse, Holds, Bursts, Tough, Mines, Dodge, Mix]);
+            assert_eq!(seen, [Pulse, Holds, Bursts, Tough, Mines, Dodge, Slug, Mix]);
             assert_eq!(rig.app.screen(), Screen::Results);
             assert!(rig.app.fe.profile.tutorial_done);
             let (r, progress) = rig.app.fe.result().unwrap();
@@ -3162,10 +3162,10 @@ mod tests {
     }
 
     #[test]
-    fn the_dodge_lesson_follows_seated_and_the_obstacles_setting() {
+    fn the_obstacle_lessons_follow_seated_and_the_obstacles_setting() {
         use pulsefire_audio::synth::Patch;
         use pulsefire_core::obstacle::Kind;
-        for (seated, level, want) in [(1, 2, vec![Kind::WallLeft, Kind::WallRight, Kind::WallLeft]), (0, 0, vec![])] {
+        for (seated, level, want) in [(1, 2, vec![Kind::WallLeft, Kind::WallRight, Kind::WallLeft, Kind::Slug { az: 14, el: 12 }, Kind::Slug { az: -14, el: 12 }]), (0, 0, vec![])] {
             let mut rig = Rig::new();
             rig.app.fe.profile.settings.set(Key::Seated, seated);
             rig.app.fe.profile.settings.set(Key::Obstacles, level);
