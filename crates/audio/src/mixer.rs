@@ -833,6 +833,7 @@ impl Mixer {
                 if c.variant & crate::SfxCmd::HIGH_OCTAVE != 0 { root * 2.0 } else { root }
             },
             Sfx::Shot => Sfx::shot_pitch(c.variant),
+            Sfx::Whoosh => Sfx::whoosh_hz(c.variant),
             Sfx::HitPerfect | Sfx::HitGreat | Sfx::HitGood | Sfx::Bullseye | Sfx::HoldTick | Sfx::Miss => Sfx::tuned_hz(c.variant),
             _ => 0.0,
         };
