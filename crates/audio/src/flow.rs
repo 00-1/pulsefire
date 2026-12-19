@@ -105,11 +105,10 @@ pub fn measure(song: &Song, chart: &Chart) -> Flow {
             speeds.push(12.0 * (at.1 - p.1).hypot(at.2 - p.2) / dt.max(1e-3) as f32);
         }
         last[h] = Some(at);
-        // Pips and armour hits have used both hands, and a hold leaves one
-        // hand to play on.
+        // Pips have used both hands, and a hold leaves one hand to play on.
         match n.shape {
             Shape::Hold { dur, .. } => held = n.tick + dur + u64::from(PPQ) / 2,
-            Shape::Burst { .. } | Shape::Armor { .. } => {
+            Shape::Burst { .. } => {
                 prev = None;
                 continue;
             }
@@ -149,7 +148,7 @@ pub fn row(song: &Song, c: &Chart) -> String {
 }
 
 /// Title and head of the section table, for [`section_row`]s.
-pub const SECTION_HEADER: &str = "\n## Charts by section\n\nTargets per second (every pip of a burst and every hit on armour counts), then holds.\n\n| song | difficulty | intro | build | verse | break | drop | intro holds | build holds | verse holds | break holds | drop holds |\n|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n";
+pub const SECTION_HEADER: &str = "\n## Charts by section\n\nTargets per second (every pip of a burst counts), then holds.\n\n| song | difficulty | intro | build | verse | break | drop | intro holds | build holds | verse holds | break holds | drop holds |\n|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n";
 
 /// One chart's line of the section table.
 pub fn section_row(song: &Song, c: &Chart) -> String {
@@ -166,7 +165,6 @@ pub fn section_row(song: &Song, c: &Chart) -> String {
         if let Some(k) = s.and_then(|s| KINDS.iter().position(|x| x == s)) {
             count[k] += match n.shape {
                 Shape::Burst { n, .. } => 1 + usize::from(n),
-                Shape::Armor { hits, .. } => usize::from(hits),
                 _ => 1,
             };
             holds[k] += usize::from(matches!(n.shape, Shape::Hold { .. }));

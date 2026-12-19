@@ -37,8 +37,6 @@ pub enum Stage {
     Holds,
     Twins,
     Bursts,
-    /// Armoured targets: one lock point shot on two or three beats.
-    Armour,
     Mines,
     /// Walls to lean from and a beam to duck. Left out with OBSTACLES off.
     Dodge,
@@ -58,7 +56,7 @@ pub enum Demo {
     HoldPath,
 }
 
-pub const STAGES: [Stage; 9] = [Stage::Pulse, Stage::Colours, Stage::Holds, Stage::Twins, Stage::Bursts, Stage::Armour, Stage::Mines, Stage::Dodge, Stage::Mix];
+pub const STAGES: [Stage; 8] = [Stage::Pulse, Stage::Colours, Stage::Holds, Stage::Twins, Stage::Bursts, Stage::Mines, Stage::Dodge, Stage::Mix];
 
 impl Stage {
     pub fn label(self) -> &'static str {
@@ -68,7 +66,6 @@ impl Stage {
             Stage::Holds => "HOLD",
             Stage::Twins => "TWIN",
             Stage::Bursts => "BURST",
-            Stage::Armour => "ARMOR",
             Stage::Mines => "MINE",
             Stage::Dodge => "DODGE",
             Stage::Mix => "MIX",
@@ -94,7 +91,7 @@ impl Stage {
 }
 
 // Practice track: First Light's sound, long enough for the worst case
-// (eight stages x three tries plus the mixed run, with gaps).
+// (seven stages x three tries plus the mixed run, with gaps).
 const PRACTICE: &[(Section, u32)] = &[
     (Section::Intro, 2),
     (Section::Build, 2),
@@ -166,11 +163,6 @@ impl Draft {
         let note = Note { shape, ..Note::tap(self.id(), self.at(beat), NoteKind::Any, col, row) };
         self.notes.push(note);
     }
-    fn armour(&mut self, beat: f32, col: u8, row: f32, hits: u8) {
-        let shape = Shape::Armor { hits, step: BEAT };
-        let note = Note { shape, ..Note::tap(self.id(), self.at(beat), NoteKind::Any, col, row) };
-        self.notes.push(note);
-    }
 }
 
 /// Notes of one attempt of `stage`, starting on the downbeat of `start_bar`.
@@ -216,13 +208,6 @@ pub fn stage_notes(stage: Stage, start_bar: u64) -> Vec<Note> {
                 d.burst(beat + 4.0, col, 2.0, 3, BEAT / 2, (dx, 0.0));
             }
         }
-        Stage::Armour => {
-            // Two hits, then three: the plates count the shots still owed.
-            d.armour(0.0, 3, 2.0, 2);
-            d.armour(4.0, 2, 2.5, 2);
-            d.armour(8.0, 4, 2.5, 3);
-            d.armour(12.0, 3, 3.0, 3);
-        }
         Stage::Mines => {
             let taps = [(3, 2.0), (2, 2.5), (4, 2.5), (3, 3.0), (2, 2.0), (4, 2.0), (3, 2.5), (3, 2.0)];
             let mines = [(3, 3.0), (3, 2.0), (2, 3.0), (4, 2.0), (3, 2.5), (2, 2.0), (4, 3.0)];
@@ -259,7 +244,7 @@ pub fn stage_notes(stage: Stage, start_bar: u64) -> Vec<Note> {
             d.twin(22.0, (2, 3.0), (4, 3.0));
             d.hold(24.0, R, 3.0, &[(5.0, 2.0), (4.0, 3.0)]);
             d.burst(28.0, 5, 2.0, 3, BEAT / 2, (-1.0, 0.0));
-            d.armour(30.0, 3, 2.0, 2);
+            d.tap(30.0, Any, 3, 2.0);
             d.tap(32.0, L, 2, 2.0);
             d.tap(33.0, R, 4, 2.0);
             d.tap(34.0, L, 1, 2.5);
@@ -529,11 +514,9 @@ mod tests {
         assert!(kinds(Stage::Holds).iter().all(|n| matches!(n.shape, Shape::Hold { .. })));
         assert!(kinds(Stage::Twins).iter().all(|n| matches!(n.shape, Shape::Twin { .. })));
         assert!(kinds(Stage::Bursts).iter().all(|n| matches!(n.shape, Shape::Burst { .. })));
-        assert!(kinds(Stage::Armour).iter().all(|n| matches!(n.shape, Shape::Armor { .. })));
         assert!(kinds(Stage::Mines).iter().any(|n| n.kind == NoteKind::Mine));
         let mix = kinds(Stage::Mix);
-        let wants: [fn(&Note) -> bool; 5] = [
-            |n| matches!(n.shape, Shape::Armor { .. }),
+        let wants: [fn(&Note) -> bool; 4] = [
             |n| matches!(n.shape, Shape::Hold { .. }),
             |n| matches!(n.shape, Shape::Twin { .. }),
             |n| matches!(n.shape, Shape::Burst { .. }),
@@ -676,7 +659,7 @@ mod tests {
         assert!(!t.done());
         assert_eq!(t.finish(&idle, 4.0), Verdict::Done);
         assert!(t.done());
-        assert_eq!(t.results, vec![false, true, true, true, true, true, true, true, true]);
+        assert_eq!(t.results, vec![false, true, true, true, true, true, true, true]);
     }
 
     #[test]
