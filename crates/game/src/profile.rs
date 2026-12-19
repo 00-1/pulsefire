@@ -84,6 +84,11 @@ pub const FIRE_BUTTONS: [&str; 3] = ["TRIGGER", "GRIP", "BOTH"];
 pub const FIRE_POINTS: [i32; 5] = [0, 20, 35, 50, 70];
 
 impl Key {
+    pub(crate) fn clamp_value(self, value: i32) -> i32 {
+        let (lo, hi, _, _) = self.range();
+        value.clamp(lo, hi)
+    }
+
     pub const ALL: [Key; 27] = [
         Key::InputOffset,
         Key::VisualOffset,
@@ -326,8 +331,7 @@ impl Settings {
     }
     /// Sets a clamped value; returns the stored value.
     pub fn set(&mut self, k: Key, v: i32) -> i32 {
-        let (lo, hi, _, _) = k.range();
-        let v = v.clamp(lo, hi);
+        let v = k.clamp_value(v);
         self.values[Self::idx(k)] = v;
         v
     }
@@ -812,7 +816,7 @@ impl Profile {
                 // An unknown live route is dropped: the host reports the route on start.
                 ["route", r, ..] => p.route = AudioRoute::from_key(r),
                 ["offsets", r, i, v, ..] => {
-                    let clamp = |k: Key, x: &str| x.parse::<i32>().ok().map(|x| x.clamp(k.range().0, k.range().1));
+                    let clamp = |k: Key, x: &str| x.parse::<i32>().ok().map(|x| k.clamp_value(x));
                     match AudioRoute::from_key(r) {
                         Some(r) => {
                             let i = clamp(Key::InputOffset, i).ok_or_else(err)?;

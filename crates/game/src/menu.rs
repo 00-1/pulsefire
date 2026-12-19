@@ -1702,11 +1702,11 @@ impl FrontEnd {
                 match stim {
                     Stimulus::Click => {
                         let was = self.profile.settings.get(Key::InputOffset);
-                        self.profile.settings.set(Key::InputOffset, median.round() as i32);
+                        let input = self.profile.settings.set(Key::InputOffset, median.round() as i32);
                         // A new output changes only how late the sound is: until
                         // the flash step measures it, the picture moves as much.
                         if self.route_prompt && self.profile.calibrated {
-                            let v = self.profile.settings.get(Key::VisualOffset) + was - median.round() as i32;
+                            let v = self.profile.settings.get(Key::VisualOffset) + was - input;
                             self.profile.settings.set(Key::VisualOffset, v);
                             cmds.push(Command::SettingChanged(Key::VisualOffset));
                         }
@@ -2385,10 +2385,10 @@ impl FrontEnd {
                             ui::TEXT,
                         );
                         let proposal = if audio {
-                            format!("INPUT OFFSET {:+} MS", r.median_ms.round() as i32)
+                            format!("INPUT OFFSET {:+} MS", Key::InputOffset.clamp_value(r.median_ms.round() as i32))
                         } else {
                             let v = pulsefire_core::calibration::visual_offset_ms(r.median_ms, s.get(Key::InputOffset) as f32);
-                            format!("VISUAL OFFSET {:+} MS", v.round() as i32)
+                            format!("VISUAL OFFSET {:+} MS", Key::VisualOffset.clamp_value(v.round() as i32))
                         };
                         l.label(proposal, 0.0, -0.07, ui::BODY_PX, Align::Centre, ui::GOLD);
                         l.icon_button(Act::CalAccept, Rect::new(-0.17, -0.24, 0.32, 0.1), Icon::Check, "ACCEPT", true, ButtonLook::Primary);
@@ -2435,10 +2435,12 @@ impl FrontEnd {
                 };
                 l.label(avg, 0.0, 0.055, ui::SMALL_PX, Align::Centre, ui::TEXT);
                 // Input offset with 2 ms nudges.
-                l.button(Act::CalNudge(-1), Rect::new(-0.43, -0.06, 0.12, 0.08), "-", true, ButtonLook::Normal);
-                l.label(format!("INPUT {:+} MS", s.get(Key::InputOffset)), 0.0, -0.03, ui::BODY_PX, Align::Centre, ui::GOLD);
-                l.button(Act::CalNudge(1), Rect::new(0.43, -0.06, 0.12, 0.08), "+", true, ButtonLook::Normal);
-                let shift = result.shift_ms().filter(|_| !*shifted);
+                let input = s.get(Key::InputOffset);
+                let (min, max, _, _) = Key::InputOffset.range();
+                l.button(Act::CalNudge(-1), Rect::new(-0.43, -0.06, 0.12, 0.08), "-", input > min, ButtonLook::Normal);
+                l.label(format!("INPUT {input:+} MS"), 0.0, -0.03, ui::BODY_PX, Align::Centre, ui::GOLD);
+                l.button(Act::CalNudge(1), Rect::new(0.43, -0.06, 0.12, 0.08), "+", input < max, ButtonLook::Normal);
+                let shift = result.shift_ms().map(|d| Key::InputOffset.clamp_value(input + d) - input).filter(|&d| !*shifted && d != 0);
                 let text = shift.map_or_else(|| "SHIFT".to_string(), |d| format!("SHIFT {d:+} MS"));
                 l.button(Act::CalShift, Rect::new(-0.33, -0.23, 0.62, 0.09), text, shift.is_some(), ButtonLook::Normal);
                 l.icon_button(Act::CalRetry, Rect::new(0.18, -0.23, 0.32, 0.09), Icon::Retry, "AGAIN", true, ButtonLook::Normal);
@@ -3068,6 +3070,51 @@ mod tests {
         d.click(Act::CalSkip);
         d.click(Act::CalSkip);
         assert!(d.fe.layout().find(Act::CalDone).is_some());
+    }
+
+    #[test]
+    fn calibration_proposals_match_saved_offsets_at_the_limits() {
+        let mut seed = 17_u32;
+        let mut sample = || {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            i64::from(seed % 501) - 250
+        };
+        for (click, flash) in [(-200, 50), (249, -100), (250, 0)].into_iter().chain((0..32).map(|_| (sample(), sample()))) {
+            let mut d = Driver::new();
+            d.fe.set_calibration_enabled(true, 48_000);
+            d.fe.profile.calibrated = true;
+            d.fe.set_audio_route(Some(AudioRoute::BuiltIn), &mut d.cmds);
+            d.fe.set_audio_route(Some(AudioRoute::Bluetooth), &mut d.cmds);
+            d.click(Act::Calibrate);
+            let input = click.max(-150);
+            let visual = (flash - input).clamp(-250, 150);
+            for (name, delay, want) in [("INPUT", click, input), ("VISUAL", flash, visual)] {
+                d.click(Act::CalStart);
+                run_step(&mut d, delay, 0);
+                let label = format!("{name} OFFSET {want:+} MS");
+                assert!(d.fe.layout().labels.iter().any(|l| l.text == label), "{label}");
+                d.click(Act::CalAccept);
+                if name == "INPUT" {
+                    assert_eq!(i64::from(d.fe.profile.settings.get(Key::VisualOffset)), -input);
+                }
+            }
+            d.click(Act::CalStart);
+            d.fe.verify_finished(VerifyResult { errors_ms: vec![8.0; 8], misses: 0 }, &mut d.cmds);
+            d.frame(MenuInput::default());
+            let l = d.fe.layout();
+            assert_eq!(l.buttons[l.find(Act::CalNudge(-1)).unwrap()].enabled, input > -150);
+            assert_eq!(l.buttons[l.find(Act::CalNudge(1)).unwrap()].enabled, input < 250);
+            let shift = &l.buttons[l.find(Act::CalShift).unwrap()];
+            let delta = 8.min(250 - input);
+            assert_eq!(shift.enabled, delta > 0);
+            if shift.enabled {
+                assert_eq!(shift.text, format!("SHIFT {delta:+} MS"));
+                d.click(Act::CalShift);
+            }
+            d.click(Act::CalAccept);
+            let p = Profile::parse(&d.fe.profile.to_text()).unwrap();
+            assert_eq!(p.route_offsets(AudioRoute::Bluetooth), Some(((input + delta) as i32, visual as i32)));
+        }
     }
 
     #[test]
