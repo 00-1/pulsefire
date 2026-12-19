@@ -226,7 +226,7 @@ const FEEDBACK: [(&str, Sfx, f32); 12] = [
     ("whoosh", Sfx::Whoosh, 0.6),
     ("boss rise", Sfx::BossRise, 0.6),
     ("gunship swoop", Sfx::Gunship(Gunship::Swoop), 0.6),
-    ("gunship boom", Sfx::Gunship(Gunship::Boom), 0.7),
+    ("gunship boom", Sfx::Gunship(Gunship::Boom), 1.0),
 ];
 
 /// Band levels of the loudest 20 ms and the sample peak (dBFS) of one sound.
