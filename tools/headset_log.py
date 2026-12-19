@@ -105,7 +105,8 @@ class Log:
         self.lines = 0
         self.run, self.live, self.warm = None, False, 0
         self.missed = self.frames = self.xruns = None
-        self.xruns_total = 0
+        self.xruns_total = self.mixed_xruns = 0
+        self.xrun_transition = False
         self.mixed_callbacks = False
         self.mixed_over = 0
         self.mixed_frames = False
@@ -124,6 +125,7 @@ class Log:
             self.errors.append(s)
         if "start" in got:
             self.close("app restarted")
+            self.xrun_transition = False
             self.mixed_frames = False
             self.mixed_callbacks = False
             self.launches.append({"build": got["start"][1], "glow": "on", "poll": "off", "eye": "-"})
@@ -138,6 +140,7 @@ class Log:
         # CallbackStats::take reports a whole interval. Even a pause and
         # resume between two samples makes that interval ambiguous.
         if got.keys() & {"run", "pause", "resume", "quit", "end"}:
+            self.xrun_transition = True
             self.mixed_callbacks = True
             self.mixed_frames = True
         if "run" in got:
@@ -161,12 +164,16 @@ class Log:
         # Both reports sample the same cumulative AAudio stream counter.
         if "opened" in got:
             self.xruns = 0
+            self.xrun_transition = False  # New counter starts here.
         if "state" in got or "audio_perf" in got:
             x = num(got["state"][2] if "state" in got else got["audio_perf"][0])
             d = grown(self.xruns, x)
             self.xruns_total += x if self.xruns is None else d
             self.xruns = x
-            if self.run and self.live:
+            if self.xrun_transition:
+                self.mixed_xruns += d
+                self.xrun_transition = False
+            elif self.run and self.live:
                 self.run["xruns"] += d
 
     def perf(self, got):
@@ -302,6 +309,8 @@ def checks(log):
         add("A4", "LOOK", f"audio callbacks over budget across playback transitions: {log.mixed_over:.0f}")
     if h["state"] or h["audio_perf"]:
         add("A4", "LOOK" if log.xruns_total else "PASS", f"audio xruns: {log.xruns_total:.0f}")
+    if log.mixed_xruns:
+        add("A4", "LOOK", f"audio xruns across playback transitions: {log.mixed_xruns:.0f}")
     if h["state"]:
         shared = [g for g in h["state"] if g[1] != "Exclusive"]
         add("B3", "LOOK" if shared else "PASS", f"exclusive audio stream: {len(h['state']) - len(shared)} of {len(h['state'])} reports")
@@ -406,11 +415,40 @@ def self_test():
     tick = next(line.split("pulsefire: ")[1] for line in sample().splitlines() if "perf 90Hz" in line)
     tick = tick.replace("over 0", "over 1").replace("xruns 0", "xruns 2")
     stream.line(tick.replace("over 1", "over 0").replace("xruns 2", "xruns 0"))
+    opened = "AAudio: rate 48000 ch 2 fmt PCM_Float sharing Exclusive perf LowLatency burst 96 buffer 192/768"
     for _ in range(2):
-        stream.line("AAudio: rate 48000 ch 2 fmt PCM_Float sharing Exclusive perf LowLatency burst 96 buffer 192/768")
+        stream.line(opened)
         stream.line(tick)
         stream.line("audio state Started Exclusive xruns 2 grows 0 epoch 1")
     assert stream.xruns_total == stream.run["xruns"] == 4
+    # State and perf share a baseline, independent of frame and callback windows.
+    def state(n):
+        return f"audio state Started Exclusive xruns {n} grows 0 epoch 1"
+
+    audio = Log([])
+    audio.line(state(1))
+    audio.line("run start kind=song song=glasswork diff=normal")
+    audio.line(tick.split(" xruns")[0])  # No counter sample yet.
+    audio.line(state(2))
+    audio.line(tick)
+    audio.line(state(4))
+    assert (audio.xruns_total, audio.mixed_xruns, audio.run["xruns"]) == (4, 1, 2)
+    audio.line("run pause")
+    audio.line("run resume")
+    audio.line(tick.replace("xruns 2", "xruns 7"))
+    audio.line(state(8))
+    audio.line("run pause")
+    audio.line(state(9))
+    audio.line(state(11))  # Entirely paused.
+    audio.line("run resume")
+    audio.line(opened)
+    audio.line(tick)
+    assert (audio.xruns_total, audio.mixed_xruns, audio.run["xruns"]) == (13, 5, 5)
+    audio.line("run quit")
+    audio.line(state(3))
+    assert ("A4", "LOOK", "audio xruns: 14") in checks(audio)
+    assert ("A4", "LOOK", "audio xruns across playback transitions: 6") in checks(audio)
+
     assert stream.run["over"] == 2
     stream.line("run pause")
     stream.line(tick.replace("xruns 2", "xruns 3"))
