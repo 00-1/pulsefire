@@ -1446,14 +1446,22 @@ impl App {
         // Calibration step 3: judged like a song, with both offsets applied.
         let mut verified = None;
         if let Some(v) = &mut self.verify {
-            if let Some(anc) = input.clock.filter(|(_, g)| *g == v.gen).map(|(a, _)| a) {
+            let clock = input.clock.filter(|(_, g)| *g == v.gen).map(|(a, _)| a);
+            // CHECK should feel like a song even if the grade has to wait.
+            if v.live {
+                for s in input.shots {
+                    let seed = clock.map_or(s.mono_ns, |a| a.song_frame(s.mono_ns) - input_off);
+                    v.play.trigger_feedback(s.hand, seed, input.t, &mut self.cues);
+                }
+            }
+            if let Some(anc) = clock {
                 let now = anc.song_frame(input.now_ns) - input_off;
                 v.play.listener = game::Listener::new(input.head, input.head_rot);
                 v.last_frame = now;
                 v.last_drawn = drawn_frame(anc.song_frame(input.display_ns), visual_off);
                 for s in self.cal_shots.drain(..) {
                     let hand = if s.hand == 0 { Hand::Left } else { Hand::Right };
-                    v.play.shoot(anc.song_frame(s.mono_ns) - input_off, hand, s.pose, input.t, &mut self.cues);
+                    v.play.queue_shot(anc.song_frame(s.mono_ns) - input_off, hand, s.pose, input.t);
                 }
                 v.live = true;
                 v.play.update(now, input.t, &mut self.cues);
@@ -2884,7 +2892,10 @@ mod tests {
                 }
             }
             rig.no_clock = gaps && !shots.is_empty();
+            rig.host.cues.clear();
             rig.step(&shots, None, false);
+            let clicks = rig.host.cues.iter().filter(|c| matches!(c, Cue::Sfx(s) if s.sfx == Sfx::Shot)).count();
+            assert_eq!(clicks, shots.len(), "one CHECK click in the press frame only");
             drew_targets |= rig.app.verify.is_some() && gems(&rig) > menu_gems;
         }
         assert!(drew_targets);
