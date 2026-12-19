@@ -11,6 +11,7 @@ use pulsefire_core::tempo::{TempoChange, TempoMap, PPQ};
 use std::collections::BTreeSet;
 
 mod bursts;
+mod twins;
 pub(crate) mod figures;
 
 pub(crate) const BEAT: u64 = PPQ as u64;
@@ -1976,31 +1977,34 @@ impl Song {
 
         // Twins on bar downbeats with both hands free around them, and the
         // doubles of a drop.
-        let mut twins = 0;
-        for i in 0..out.len() {
-            let t = out[i].tick;
-            let clear = (i == 0 || out[i - 1].end_tick() + BEAT / 2 <= t) && out.get(i + 1).map_or(true, |n| n.tick >= t + BEAT / 2);
-            let drop = self.bar_sections.get((t / BAR) as usize) == Some(&Section::Drop);
-            let double = doubles.contains(&t);
-            if (double || (twins < sr.max_twins && t % BAR == 0 && unit(hash3(seed, keys[i], 9)) < sr.twin_chance))
-                && out[i].shape == Shape::Tap
-                && out[i].kind != NoteKind::Mine
-                && clear
-                && !in_hold(t)
-            {
-                // Arms wide is for drops.
-                let spread = if drop { sr.twin_spread } else { sr.twin_spread.min(2) };
-                let k = 1 + (hash3(seed, keys[i], 10) % u64::from(spread)) as u8;
-                out[i].kind = NoteKind::Any;
-                out[i].col = 3 - k;
-                // Hard and Expert: often one hand higher, the one whose turn it was.
-                let lift = if diff < Difficulty::Hard { 0.0 } else { [0.0, 0.5, 1.0][(hash3(seed, keys[i], 15) % 3) as usize] };
-                let (low, high) = (out[i].row.min(4.0 - lift), out[i].row.min(4.0 - lift) + lift);
-                let left_high = hands[i] == 0;
-                out[i].row = if left_high { high } else { low };
-                out[i].shape = Shape::Twin { col2: 3 + k, row2: if left_high { low } else { high } };
-                twins += usize::from(!double);
+        let mut accents = Vec::new();
+        let mut pairs = Vec::new();
+        for (i, n) in out.iter().enumerate() {
+            let t = n.tick;
+            let clear = (i == 0 || out[i - 1].end_tick() + HALF_BEAT <= t) && out.get(i + 1).map_or(true, |n| n.tick >= t + HALF_BEAT);
+            if n.shape == Shape::Tap && n.kind != NoteKind::Mine && clear && !in_hold(t) {
+                if doubles.contains(&t) {
+                    pairs.push(i);
+                } else if t % BAR == 0 && unit(hash3(seed, keys[i], 9)) < sr.twin_chance {
+                    accents.push(i);
+                }
             }
+        }
+        // Save runs of three nearby twins for Expert when possible.
+        twins::spread(&out, if diff == Difficulty::Expert { &[] } else { &pairs }, &mut accents, sr.max_twins);
+        for i in pairs.into_iter().chain(accents) {
+            let drop = self.bar_sections.get((out[i].tick / BAR) as usize) == Some(&Section::Drop);
+            // Arms wide is for drops.
+            let spread = if drop { sr.twin_spread } else { sr.twin_spread.min(2) };
+            let k = 1 + (hash3(seed, keys[i], 10) % u64::from(spread)) as u8;
+            out[i].kind = NoteKind::Any;
+            out[i].col = 3 - k;
+            // Hard and Expert: often one hand higher, the one whose turn it was.
+            let lift = if diff < Difficulty::Hard { 0.0 } else { [0.0, 0.5, 1.0][(hash3(seed, keys[i], 15) % 3) as usize] };
+            let (low, high) = (out[i].row.min(4.0 - lift), out[i].row.min(4.0 - lift) + lift);
+            let left_high = hands[i] == 0;
+            out[i].row = if left_high { high } else { low };
+            out[i].shape = Shape::Twin { col2: 3 + k, row2: if left_high { low } else { high } };
         }
         out
     }
