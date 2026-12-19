@@ -380,7 +380,7 @@ The chart hash (SHA-256 of the normalised text) is stored with scores and replay
   * shell styles (15, 25), and DIAMOND for 10 drops cleared in one ENDLESS run without aim assist
   * alternate arena palettes (30, 45)
   * a "Midnight" high-contrast arena (60)
-* Three more arenas come from [missions](#missions): REEF (24), ORCHID (72) and VOID (120).
+* Three more arenas come from [missions](#missions): REEF (24), ORCHID (72) and VOID (120). Two more shells come from them too: ORBIT (48) and CROWN (96).
 * An FC on any song unlocks its "pure" palette.
 
 ### Modifiers and medals
@@ -412,7 +412,7 @@ Each chart has three goals, shown as an icon and a number (`game/src/missions.rs
 * A hit is a tap, a hold's head, a pip or a pair of twins. Numbers are rounded down to a ten.
 * They count on full-tempo clears without No-Fail or aim assist, with any modifier. 1 HAND has its own, smaller numbers. Each can be done in a different run, and stays done.
 * Song select shows those of the chosen difficulty, gold once done, and hides them when the settings could not earn them. Results show how far the run came, with a tick on a new one.
-* They open cosmetics by turns: the arena REEF at 24, the shell ORBIT at 48, ORCHID at 72, the shell CROWN at 96 and VOID at 120, of 144.
+* They open an arena or a shell every 24, up to 120 of 144 (see the list above).
 * Profile line: `mission <song> <difficulty> <bits>` (1 combo, 2 Perfects, 4 clean). Older builds keep it untouched.
 
 ### Rewards
