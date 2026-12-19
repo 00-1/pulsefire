@@ -1,0 +1,324 @@
+//! Hit notes scheduled on the song clock, before the press that earns them.
+//!
+//! A hit sound queued when the shot is judged reaches the ear a whole output
+//! delay after the beat it was aimed at. So the game files the note each
+//! target would ring ([`HitBodies::publish`]) and says every frame whether a
+//! hand is on it. The mixer starts the note on the target's exact sample if
+//! one is, and cuts it when the game cancels it.
+//!
+//! One writer on each side: the game thread files, arms and settles, the
+//! audio callback starts and skips. No locks, no allocation.
+
+use crate::queue::SfxCmd;
+use crate::synth::Sfx;
+use std::sync::atomic::{AtomicI64, AtomicU32, Ordering};
+
+/// Notes on file at once: about a third of a second of the busiest chart.
+pub const SLOTS: usize = 16;
+
+/// Where a filed note stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u32)]
+pub enum State {
+    /// Nothing filed.
+    Free,
+    /// Starts on its frame, unless the hand leaves the target first.
+    Armed,
+    /// No hand on the target: passes in silence.
+    Off,
+    /// The shot has landed already: starts on its frame.
+    Sure,
+    /// The mixer has started it.
+    Playing,
+    /// Its frame went by without it.
+    Skipped,
+    /// To be cut while it sounds; the mixer then frees it.
+    Cancelled,
+}
+
+impl State {
+    fn from_bits(v: u32) -> State {
+        use State::*;
+        [Free, Armed, Off, Sure, Playing, Skipped, Cancelled].get(v as usize).copied().unwrap_or(Free)
+    }
+    /// Still waiting for its frame.
+    pub fn waiting(self) -> bool {
+        matches!(self, State::Armed | State::Off | State::Sure)
+    }
+}
+
+#[derive(Default)]
+struct Slot {
+    state: AtomicU32,
+    /// Song frame it belongs on.
+    at: AtomicI64,
+    pan: AtomicU32,
+    gain: AtomicU32,
+    variant: AtomicU32,
+}
+
+impl Slot {
+    fn state(&self) -> State {
+        State::from_bits(self.state.load(Ordering::Acquire))
+    }
+    /// Moves on from `from`, or returns the state the other side left.
+    fn step(&self, from: State, to: State) -> Result<(), State> {
+        self.state
+            .compare_exchange(from as u32, to as u32, Ordering::AcqRel, Ordering::Acquire)
+            .map(|_| ())
+            .map_err(State::from_bits)
+    }
+}
+
+#[derive(Default)]
+pub struct HitBodies {
+    slots: [Slot; SLOTS],
+}
+
+impl HitBodies {
+    /// Game: file the Perfect note `cmd` for song frame `at`. None while
+    /// every slot is taken (the hit then sounds when it is judged).
+    pub fn publish(&self, at: i64, cmd: SfxCmd, armed: bool) -> Option<usize> {
+        debug_assert_eq!(cmd.sfx, Sfx::HitPerfect);
+        let i = self.slots.iter().position(|s| s.state() == State::Free)?;
+        let s = &self.slots[i];
+        // The mixer leaves a free slot alone, and sees these with the state.
+        s.at.store(at, Ordering::Relaxed);
+        s.pan.store(cmd.pan.to_bits(), Ordering::Relaxed);
+        s.gain.store(cmd.gain.to_bits(), Ordering::Relaxed);
+        s.variant.store(cmd.variant, Ordering::Relaxed);
+        s.state.store(if armed { State::Armed } else { State::Off } as u32, Ordering::Release);
+        Some(i)
+    }
+
+    pub fn state(&self, i: usize) -> State {
+        self.slots[i].state()
+    }
+
+    /// Game: whether a hand is on the target now. Too late once it started.
+    pub fn arm(&self, i: usize, on: bool) {
+        let (from, to) = if on { (State::Off, State::Armed) } else { (State::Armed, State::Off) };
+        let _ = self.slots[i].step(from, to);
+    }
+
+    /// Game: the shot landed as a Perfect. True if its note sounds on the
+    /// beat, or has; false if it went by, and the hit needs a sound now. A
+    /// waiting note can still miss its frame: look again until it plays.
+    pub fn confirm(&self, i: usize) -> bool {
+        let s = &self.slots[i];
+        let mut now = s.state();
+        // The mixer moves a waiting note once at most.
+        while now.waiting() && now != State::Sure {
+            match s.step(now, State::Sure) {
+                Ok(()) => return true,
+                Err(moved) => now = moved,
+            }
+        }
+        matches!(now, State::Sure | State::Playing)
+    }
+
+    /// Game: no Perfect after all. Frees a note that has not started, and
+    /// has the mixer cut one that sounds. True if it sounds.
+    pub fn cancel(&self, i: usize) -> bool {
+        let s = &self.slots[i];
+        loop {
+            let now = s.state();
+            let to = if now == State::Playing { State::Cancelled } else { State::Free };
+            if s.step(now, to).is_ok() {
+                return now == State::Playing;
+            }
+        }
+    }
+
+    /// Game: done with a note that played out or went by.
+    pub fn release(&self, i: usize) {
+        self.slots[i].state.store(State::Free as u32, Ordering::Release);
+    }
+
+    /// Mixer: the next note due in `from..to`. Any that are already late
+    /// are marked as gone by.
+    pub(crate) fn due(&self, from: i64, to: i64) -> Option<(i64, usize)> {
+        let mut first: Option<(i64, usize)> = None;
+        for (i, s) in self.slots.iter().enumerate() {
+            let state = s.state();
+            if !state.waiting() {
+                continue;
+            }
+            let at = s.at.load(Ordering::Relaxed);
+            if at < from {
+                self.skip(i);
+            } else if at < to && first.is_none_or(|f| (at, i) < f) {
+                first = Some((at, i));
+            }
+        }
+        first
+    }
+
+    /// Mixer: the note's frame has come. Returns it if it is to sound.
+    pub(crate) fn start(&self, i: usize) -> Option<SfxCmd> {
+        let s = &self.slots[i];
+        if s.step(State::Armed, State::Playing).is_err() && s.step(State::Sure, State::Playing).is_err() {
+            self.skip(i);
+            return None;
+        }
+        let f = |a: &AtomicU32| f32::from_bits(a.load(Ordering::Relaxed));
+        Some(SfxCmd { sfx: Sfx::HitPerfect, pan: f(&s.pan), gain: f(&s.gain), variant: s.variant.load(Ordering::Relaxed) })
+    }
+
+    /// Mixer: the note's frame goes by in silence.
+    pub(crate) fn skip(&self, i: usize) {
+        let s = &self.slots[i];
+        let mut now = s.state();
+        while now.waiting() {
+            match s.step(now, State::Skipped) {
+                Ok(()) => return,
+                Err(moved) => now = moved,
+            }
+        }
+    }
+
+    /// Mixer: frees the slots to cut, as a bit set.
+    pub(crate) fn take_cancelled(&self) -> u32 {
+        let mut cut = 0;
+        for (i, s) in self.slots.iter().enumerate() {
+            if s.step(State::Cancelled, State::Free).is_ok() {
+                cut |= 1 << i;
+            }
+        }
+        cut
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Mixer;
+    use std::sync::Arc;
+
+    const RATE: u32 = 48_000;
+
+    fn note() -> SfxCmd {
+        SfxCmd { sfx: Sfx::HitPerfect, pan: 0.0, gain: 0.7, variant: Sfx::tuned_variant(81, 7) }
+    }
+
+    fn mixer() -> Mixer {
+        let mut m = Mixer::new(RATE, Arc::new(crate::SfxQueue::new()));
+        m.load(Arc::from([]), 0);
+        m.set_playing(true);
+        m
+    }
+
+    /// Left channel of `frames` frames in blocks of `block`.
+    fn run(m: &mut Mixer, frames: usize, block: usize) -> Vec<f32> {
+        let mut out = vec![0.0; 2 * frames];
+        for b in out.chunks_mut(2 * block) {
+            m.render(b);
+        }
+        out.chunks(2).map(|f| f[0]).collect()
+    }
+
+    /// The same note as a live cue drained at the start of a callback.
+    fn live() -> Vec<f32> {
+        let q = Arc::new(crate::SfxQueue::new());
+        q.push(note());
+        run(&mut Mixer::new(RATE, q), 12_000, 192)
+    }
+
+    #[test]
+    fn a_filed_note_sounds_like_a_live_one_on_its_exact_sample() {
+        let live = live();
+        assert!(live.iter().any(|x| x.abs() > 0.05));
+        for block in [1, 48, 192, 960, 1_111] {
+            for sure in [false, true] {
+                let mut m = mixer();
+                let c = m.controls();
+                let i = c.bodies().publish(1_111, note(), !sure).unwrap();
+                assert!(!sure || c.bodies().confirm(i));
+                let out = run(&mut m, 13_111, block);
+                assert!(out[..1_111].iter().all(|x| *x == 0.0), "early in blocks of {block}");
+                // The high-pass starts from rest either way.
+                let off = out[1_111..].iter().zip(&live).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+                assert!(off < 1e-4, "{off} in blocks of {block}");
+                assert_eq!(c.bodies().state(i), State::Playing);
+                assert!(c.bodies().confirm(i));
+            }
+        }
+    }
+
+    #[test]
+    fn a_note_without_a_hand_on_it_goes_by_in_silence() {
+        let mut m = mixer();
+        let c = m.controls();
+        let i = c.bodies().publish(500, note(), true).unwrap();
+        run(&mut m, 480, 48);
+        c.bodies().arm(i, false);
+        assert!(run(&mut m, 4_800, 48).iter().all(|x| *x == 0.0));
+        assert_eq!(c.bodies().state(i), State::Skipped);
+        // Too late for this hit: the game has to sound it itself.
+        c.bodies().arm(i, true);
+        assert!(!c.bodies().confirm(i));
+        // Filed behind the mixer's back: never played late.
+        let late = c.bodies().publish(600, note(), true).unwrap();
+        assert!(c.bodies().confirm(late), "nobody knows yet");
+        assert!(run(&mut m, 4_800, 48).iter().all(|x| *x == 0.0));
+        assert!(!c.bodies().confirm(late));
+    }
+
+    #[test]
+    fn a_cancelled_note_stops_within_five_milliseconds_and_never_takes_another_along() {
+        let mut m = mixer();
+        let c = m.controls();
+        let i = c.bodies().publish(0, note(), true).unwrap();
+        run(&mut m, 1_440, 48);
+        assert!(c.bodies().cancel(i), "it sounds");
+        let out = run(&mut m, 4_800, 48);
+        assert!(out[1_200..].iter().all(|x| x.abs() < 1e-3));
+        assert!(out.windows(2).all(|w| (w[1] - w[0]).abs() < 0.1), "clicks");
+        assert_eq!(c.bodies().state(i), State::Free);
+
+        // A freed slot may be filed again while its last note still rings.
+        let at = m.frame();
+        let i = c.bodies().publish(at, note(), true).unwrap();
+        run(&mut m, 480, 48);
+        c.bodies().release(i);
+        assert_eq!(c.bodies().publish(at + 9_000, note(), true), Some(i));
+        assert!(!c.bodies().cancel(i), "this one had not started");
+        assert!(run(&mut m, 960, 48).iter().any(|x| x.abs() > 0.02), "cut the wrong note");
+    }
+
+    #[test]
+    fn notes_and_warnings_share_a_callback_in_order() {
+        use crate::mixer::FrameEvent;
+        use crate::synth::ObstacleCue;
+        let events: Arc<[FrameEvent]> = Arc::from([FrameEvent::obstacle(300, ObstacleCue::Duck), FrameEvent::obstacle(700, ObstacleCue::Duck)]);
+        let mut whole = Vec::new();
+        for block in [960, 48, 1] {
+            let mut m = mixer();
+            m.load(events.clone(), 0);
+            // Filed out of order, one on a warning's own frame.
+            for at in [900, 100, 300, 500] {
+                m.controls().bodies().publish(at, note(), true).unwrap();
+            }
+            let out = run(&mut m, 9_600, block);
+            assert!(out[..100].iter().all(|x| *x == 0.0) && out[100..120].iter().any(|x| *x != 0.0));
+            assert!((0..4).all(|i| m.controls().bodies().state(i) == State::Playing));
+            if whole.is_empty() {
+                whole = out;
+            } else {
+                let off = out.iter().zip(&whole).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+                assert!(off < 1e-4, "{off} in blocks of {block}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_full_table_files_nothing_more() {
+        let b = HitBodies::default();
+        for k in 0..SLOTS {
+            assert_eq!(b.publish(k as i64, note(), true), Some(k));
+        }
+        assert_eq!(b.publish(99, note(), true), None);
+        b.cancel(3);
+        assert_eq!(b.publish(99, note(), true), Some(3));
+    }
+}
