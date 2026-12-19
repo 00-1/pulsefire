@@ -141,5 +141,5 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - **In simulation**, with 30 ms to the ear, over 95% of two steady players' Perfects rang on the beat and up to 3% of their notes were cut. A sloppy player heard about one in eight cut. This assumes the hand is on the target 60 to 120 ms before the shot. If it only arrives with the shot, nearly all sound when judged.
   - **Buffer.** One audio stall used to add a burst of latency for the rest of the session. A burst now comes back after three clean minutes, when new music starts, unless the device turns out to need it.
   - **Log.** Each run ends with `hit notes on_beat= late= cut=`, which `headset_log.py` reports. `debug.pulsefire.hitbody off` switches it off.
-  - **Verified:** @@CI@@
+  - **Verified:** all nine [Android jobs](https://github.com/00-1/pulsefire/actions/runs/50523617224) and the [emulator](https://github.com/00-1/pulsefire/actions/runs/50523617222) on `w3-onbeat-4` at 6449ad7, [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50522169648) on `w3-onbeat-3`, before twins were added. A later fix keeps filed notes when the audio clock steps back a little.
   - **Untested on Quest 3:** whether it sounds locked to the music, and whether a cut note bothers anyone (**Perfects on the beat** in [headset checks](docs/headset-checks.md)).
