@@ -620,7 +620,7 @@ Menu, focus loss and headset-off events pause play. Menu during WATCH stops the 
 
 ### Results screen
 
-**The count** (`game/src/menu/grade.rs`). Score, accuracy, combo and counts roll up together. The grade letter slams in on the outro loop's first strong beat (1 or 3) at least 0.9 s later. Each earned star pops half a beat after the last, and the news and missions come after them, so all of it takes two to four seconds. Without a music clock it counts after 0.6 s at 120 BPM.
+**The count** (`game/src/menu/grade.rs`). Score, accuracy, combo and counts roll up together. The grade letter slams in on the outro loop's first strong beat (1 or 3) at least 0.9 s later. Each earned star pops half a beat after the last, as its own firework opens over the hills (`quest/src/fireworks.rs`, beside and above the panel), and the news and missions come after them, so all of it takes two to four seconds. Without a music clock it counts after 0.6 s at 120 BPM.
 
 * Every button works from the first frame. After half a second, a pull past the buttons shows the rest at once.
 * Leaving mid-count (system menu, headset off) starts it over on return.
