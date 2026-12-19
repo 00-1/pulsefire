@@ -117,6 +117,7 @@ pub struct Renderer {
     vertices: Buffer,
     /// One per corner: a range of corners is the same range of indices.
     indices: Buffer,
+    bases: Vec<i32>,
     ranges: [(u32, u32); MESH_COUNT],
     ground: Vec<Piece>,
     bounds: Vec<crate::ride_cull::Bounds>,
@@ -178,7 +179,7 @@ impl Renderer {
         // destroys what was created so far.
         let t0 = std::time::Instant::now();
         let meshes = MeshSet::build();
-        let (vertices, indices) = crate::mesh::weld(&meshes.vertices);
+        let crate::mesh::upload::Upload { vertices, indices, bases } = crate::mesh::upload::build(&meshes);
         // Release expanded corners before allocating the GPU copies.
         let bounds = crate::ride_cull::bounds(&meshes);
         let blocks = crate::ride_cull::blocks(&meshes);
@@ -203,6 +204,7 @@ impl Renderer {
             dither_reference: [vk::Pipeline::null(); 4],
             vertices: Buffer::NULL,
             indices: Buffer::NULL,
+            bases,
             ranges: meshes.ranges,
             ground: meshes.ground,
             bounds,
@@ -456,7 +458,7 @@ impl Renderer {
         let pc: &[u8] = std::slice::from_raw_parts(view_proj.as_ptr() as *const u8, 128);
         d.cmd_push_constants(cmd, self.layout, vk::ShaderStageFlags::VERTEX, 0, pc);
         d.cmd_bind_vertex_buffers(cmd, 0, &[self.vertices.buf, buf.buf], &[0, 0]);
-        d.cmd_bind_index_buffer(cmd, self.indices.buf, 0, vk::IndexType::UINT32);
+        d.cmd_bind_index_buffer(cmd, self.indices.buf, 0, vk::IndexType::UINT16);
         // Everything solid, the land, the sky, then what adds light: one bind each.
         let mut bound = None;
         let in_pass = |p: Pass| (0..MESH_COUNT).filter(move |&m| pass_of(m) == p);
@@ -467,7 +469,7 @@ impl Renderer {
                 d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, self.pipelines[Pass::Ground as usize]);
                 bound = Some(Pass::Ground);
                 for draw in &self.ride_draws {
-                    d.cmd_draw_indexed(cmd, draw.count, draw.instances, draw.first, 0, draw.at);
+                    d.cmd_draw_indexed(cmd, draw.count, draw.instances, draw.first, self.bases[draw.piece as usize], draw.at);
                 }
             }
             if count == 0 {
