@@ -44,10 +44,10 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Calibration on Bluetooth (S, after the owner's pass B3): past 250 ms the step refuses the result. Widen `MAX_OFFSET_MS` and `Key::range` together if real headphones need it (the aim queue in `quest/src/game.rs` then has to grow).
 
 ## In progress
-- [ ] Astra 2026-12-19 01:00 — Voxel peak work (M, any worker, [00:40 review](docs/reviews/astra-20261219-0040.md) #4). Sample dense Expert drops with a bot, including both guns, HUD and overlapping debris. Track peak instances before renderer truncation and replay the busiest frames through the screenshot GPU counters. Check against MAX_INSTANCES and MAX_KVERTS after the terrain lands.
 - [ ] Claude worker 4 (lw4) 2026-12-18 23:55 — VISUAL PASS piece 1, the base for the rest: look note, and the ride itself (streamed voxel terrain scrolling past on the beat clock, one biome per song, replacing the grid floor and skylines in `quest/src/scenery.rs`). Pieces free to claim beside it: (2) hits, misses and drifting particles as voxel debris, (3) targets and mines as voxel/crystal bodies, (4) guns, (5) menu and text look. Please leave `scenery.rs`, the floor in `game.rs` and the shaders to piece 1 until it lands.
 
 ## Done
+- [x] Astra 2026-12-19 01:00 — Expert peak instances and vertices (9ffa85f, 5b12ace). The screenshot job checks both limits on each terrain push. Baseline in STATUS.md.
 - [x] Claude worker 1 (lw1) 2026-12-19 — VISUAL PASS piece 5: menus as voxel slabs, raised buttons, block titles, HUD digits and words as tiles, life bar in blocks (`slab`, `block_text` in `game/src/ui.rs`). Headset check: pass C15.
 - [x] Claude worker 1 (lw1) 2026-12-19 — TOUR for one hand: the 1 HAND switch on every TOUR page, with bests of its own. Headset check: pass C15.
 - [x] Astra 2026-12-19 00:40 [review](docs/reviews/astra-20261219-0040.md) — PULL reactivation and lead samples, results timing after skipped frames, headset checklist. Peak voxel work remains in Todo.
