@@ -40,6 +40,10 @@ The abbey has no lamps. The same unlit stonework appears in practice and in MIDN
 
 ## Glasswork
 
+The [crystal towers](../crates/quest/src/terrain/structures/glass.rs) form twin peaks on the right and a single high point on the left. At the bridge a vein of smaller crystals climbs the cliff in steps. A notch down the near corner of each shaft catches a strip of pale blue. These facets use the same opaque blocks as the canyon. Only the smaller spires outside the formations have luminous tips.
+
+Compare `glass-right.png`, `glass-left.png` and `glass-bridge.png` in the stereo gallery on beats 32, 48 and 56. Reduce Motion holds the view of the twin peaks.
+
 The canyon’s glass spires and still water carry through to [four voxel rays](../crates/quest/src/enemies/glass_rays.rs). Look for the skate’s forked tail, the stingray’s dark mask and the manta’s open horns. The crowned ray wears armour and returns as the last drop’s boss.
 
 The manta sweeps its fins down on each beat. The crowned ray takes two beats per stroke and the giant takes four. The fins fold back into the distance on the way up, behind the timing ring and inside the hand marks. Reduce Motion holds them spread. Check the shapes in the stereo gallery’s `enemies.png`, `kinds-glasswork-mono.png` and `boss-glasswork-fight.png`.
