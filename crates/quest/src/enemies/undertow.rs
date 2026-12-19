@@ -10,13 +10,15 @@ pub(super) const ANGLERFISH: &[&str] = &[
 pub(super) const SQUID: &[&str] = &[
     "....b", "...bb", "..bbb", ".ttbb", "ttbbb", "..dhb", "..ddb", "..bbb", "...t.",
 ];
-pub(super) const TENTACLE: &[&str] = &["....t", "bb..t", ".bbbt"];
+// Shade the length that sweeps behind the ring. A white MONO limb
+// there would blend into the rim even with the right depth order.
+pub(super) const TENTACLE: &[&str] = &["....t", "bb..t", ".ssst"];
 
 // A broad head, patterned shell and two little hind feet.
 pub(super) const SEA_TURTLE: &[&str] = &[
     "..bbb", ".bhdb", ".bddb", "..bbb", ".ttbt", ".tbtb", ".ttbt", "..b..",
 ];
-pub(super) const FLIPPER: &[&str] = &["bb...", "bbbb.", ".bbtt", "...tt"];
+pub(super) const FLIPPER: &[&str] = &["bb...", "bbss.", ".sstt", "...tt"];
 
 // Short spines all round. The eyes sit above the steel, the puckered
 // mouth behind the last plate.
@@ -205,6 +207,9 @@ mod tests {
                             let local = [0, 1, 2].map(|i| item.scale[i] * v.pos[i]);
                             let p = math::quat_rotate(item.rot, local);
                             let [x, y, z] = [0, 1, 2].map(|i| p[i] + item.pos[i]);
+                            // Even behind the ring, the full hand colour must
+                            // stay inside it. Normals encode tone by length.
+                            let hand = v.nrm.iter().any(|n| n.abs() == Tone::Body as i32 as f32);
                             for (rise, depth, top) in views {
                                 let d = depth - z * radius;
                                 let py = (y * depth + z * rise) / d;
@@ -212,7 +217,7 @@ mod tests {
                                 let px = (x.abs() * depth + 0.032 * z.abs()) / d;
                                 assert!(px < 1.40, "{s:?} reaches hand mark at {beat:?}");
                                 assert!(
-                                    z < 0.0 || px.hypot(py) < 0.98,
+                                    (z < 0.0 && !hand) || px.hypot(py) < 0.98,
                                     "{s:?} cuts ring at {beat:?}"
                                 );
                                 if s == Pufferfish && v.nrm[2] == Tone::Hot as i32 as f32 {
