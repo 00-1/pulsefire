@@ -442,9 +442,9 @@ impl Monkey {
     }
 }
 
-/// Plays `seed` for about `frames`, says what it did if that fails, and
-/// returns the screens it met.
-fn play(seed: u64, frames: usize, slots: [String; PLAYERS]) -> Vec<Screen> {
+/// Plays `seed` for about `frames`: the screens it met, or what it did
+/// before it failed.
+fn play(seed: u64, frames: usize, slots: [String; PLAYERS]) -> Result<Vec<Screen>, String> {
     let mut m = Monkey::new(seed, slots);
     let end = m.d.t_ns + frames as i64 * FRAME_NS;
     let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -453,14 +453,15 @@ fn play(seed: u64, frames: usize, slots: [String; PLAYERS]) -> Vec<Screen> {
         }
         m.go_home();
     }));
-    if run.is_err() {
-        let mut s = String::new();
+    if let Err(e) = run {
+        let why = e.downcast_ref::<String>().map(String::as_str).or(e.downcast_ref::<&str>().copied()).unwrap_or("?");
+        let mut s = format!("seed {seed}: {why}\n");
         for l in &m.log {
             let _ = writeln!(s, "{l}");
         }
-        panic!("seed {seed} failed (its panic is above) after:\n{s}");
+        return Err(s);
     }
-    m.seen
+    Ok(m.seen)
 }
 
 /// Every song open, so that the whole game is in reach.
@@ -481,11 +482,15 @@ fn veteran() -> String {
 /// `n` seeds from `first`, every other one a first launch.
 fn many(first: u64) -> Vec<Screen> {
     let n = std::env::var("MONKEY_SEEDS").ok().and_then(|n| n.parse().ok()).unwrap_or(4);
-    let mut seen = Vec::new();
+    let (mut seen, mut failed) = (Vec::new(), Vec::new());
     for seed in first..first + n {
         let slots = if seed % 2 == 0 { [veteran(), String::new(), veteran(), String::new()] } else { Default::default() };
-        seen.extend(play(seed, 240 * S, slots));
+        match play(seed, 240 * S, slots) {
+            Ok(s) => seen.extend(s),
+            Err(e) => failed.push(e),
+        }
     }
+    assert!(failed.is_empty(), "{} of {n} seeds failed:\n{}", failed.len(), failed.join("\n"));
     seen
 }
 
@@ -512,7 +517,7 @@ fn anything_goes_4() {
 fn one() {
     let Some(seed) = std::env::var("MONKEY_SEED").ok().and_then(|s| s.parse().ok()) else { return };
     let slots = if seed % 2 == 0 { [veteran(), String::new(), veteran(), String::new()] } else { Default::default() };
-    println!("{:?}", play(seed, 240 * S, slots));
+    println!("{:?}", play(seed, 240 * S, slots).unwrap_or_else(|e| panic!("{e}")));
 }
 
 /// Damage a save as a bad write or a careless edit would.
@@ -564,8 +569,8 @@ fn a_damaged_save_is_refused_or_playable() {
         loaded += 1;
         // Playing takes longer: a few of them, for half a minute each.
         if loaded % 12 == 0 {
-            println!("damaged save {seed}");
-            play(seed, 30 * S, [text, String::new(), String::new(), String::new()]);
+            let slots = [text.clone(), String::new(), String::new(), String::new()];
+            play(seed, 30 * S, slots).unwrap_or_else(|e| panic!("{e}\n{text}"));
         }
     }
     assert!(loaded > 40, "only {loaded} loaded");
