@@ -1426,8 +1426,7 @@ impl App {
             } else if r.end_t.is_some_and(|e| input.t >= e) && r.endless.is_some() {
                 drop_failed = true;
             } else if r.end_t.is_some_and(|e| input.t >= e) {
-                let chart = r.prep.chart(r.diff);
-                let h = chart.hash();
+                let h = r.prep.chart_hash(r.diff);
                 let hash = u64::from_le_bytes([h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7]]);
                 // The plain chart's hash, MIRROR or not: records are per chart.
                 let mut result = RunResult::from_score(r.song, r.diff, hash, &r.play.score, self.rate);
@@ -1890,7 +1889,7 @@ impl App {
         }
         match res {
             // The charter is deterministic; a different hash means the chart changed since.
-            Ok(r) if r.header.chart_hash == load.prep.replay_chart(load.diff, &r.header).hash() && r.header.rate == self.rate => {
+            Ok(r) if r.header.rate == self.rate && load.prep.matches_replay(load.diff, &r.header) => {
                 self.last_run = Some(LastRun { song: load.song, diff: load.diff, prep: load.prep, replay: r, auto: load.auto, estimated: false });
                 self.command(Command::WatchReplay, host, head);
             }
