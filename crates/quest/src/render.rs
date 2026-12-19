@@ -149,6 +149,9 @@ pub struct Renderer {
     pipelines: [vk::Pipeline; PASSES.len()],
     #[cfg(feature = "desktop")]
     dither_reference: [vk::Pipeline; PASSES.len()],
+    /// The shipping shaders with nothing culled ([`Renderer::swap_both_sides`]).
+    #[cfg(feature = "desktop")]
+    both_sides: [vk::Pipeline; PASSES.len()],
     #[cfg(feature = "desktop")]
     reference_active: bool,
     vertices: Buffer,
@@ -251,6 +254,8 @@ impl Renderer {
             #[cfg(feature = "desktop")]
             dither_reference: [vk::Pipeline::null(); PASSES.len()],
             #[cfg(feature = "desktop")]
+            both_sides: [vk::Pipeline::null(); PASSES.len()],
+            #[cfg(feature = "desktop")]
             reference_active: false,
             vertices: Buffer::NULL,
             indices: Buffer::NULL,
@@ -278,7 +283,7 @@ impl Renderer {
             )
             .map_err(ve("pipeline layout"))?;
         for pass in PASSES {
-            r.pipelines[pass as usize] = make_pipeline(device, r.render_pass, r.layout, pass, false)?;
+            r.pipelines[pass as usize] = make_pipeline(device, r.render_pass, r.layout, pass, false, true)?;
         }
 
         r.vertices = make_buffer(device, &mem_props, vbytes as u64, vk::BufferUsageFlags::VERTEX_BUFFER)?;
@@ -305,13 +310,27 @@ impl Renderer {
     pub fn swap_dither_reference(&mut self) -> Res<()> {
         for (other, pass) in self.dither_reference.iter_mut().zip(PASSES) {
             if *other == vk::Pipeline::null() {
-                *other = unsafe { make_pipeline(&self.device, self.render_pass, self.layout, pass, true)? };
+                *other = unsafe { make_pipeline(&self.device, self.render_pass, self.layout, pass, true, true)? };
             }
         }
         for (other, pass) in self.dither_reference.iter_mut().zip(PASSES) {
             std::mem::swap(other, &mut self.pipelines[pass as usize]);
         }
         self.reference_active = !self.reference_active;
+        Ok(())
+    }
+
+    /// Swap between skipping the faces turned away and drawing every one.
+    #[cfg(feature = "desktop")]
+    pub fn swap_both_sides(&mut self) -> Res<()> {
+        for (other, pass) in self.both_sides.iter_mut().zip(PASSES) {
+            if *other == vk::Pipeline::null() {
+                *other = unsafe { make_pipeline(&self.device, self.render_pass, self.layout, pass, false, false)? };
+            }
+        }
+        for (other, pass) in self.both_sides.iter_mut().zip(PASSES) {
+            std::mem::swap(other, &mut self.pipelines[pass as usize]);
+        }
         Ok(())
     }
 
@@ -587,7 +606,7 @@ impl Drop for Renderer {
                 d.destroy_pipeline(p, None);
             }
             #[cfg(feature = "desktop")]
-            for p in self.dither_reference {
+            for p in self.dither_reference.into_iter().chain(self.both_sides) {
                 d.destroy_pipeline(p, None);
             }
             d.destroy_pipeline_layout(self.layout, None);
@@ -774,7 +793,7 @@ macro_rules! shader {
     };
 }
 
-unsafe fn make_pipeline(d: &ash::Device, render_pass: vk::RenderPass, layout: vk::PipelineLayout, pass: Pass, reference: bool) -> Res<vk::Pipeline> {
+unsafe fn make_pipeline(d: &ash::Device, render_pass: vk::RenderPass, layout: vk::PipelineLayout, pass: Pass, reference: bool, cull: bool) -> Res<vk::Pipeline> {
     let (vert, frag) = match (pass, reference) {
         #[cfg(feature = "desktop")]
         (Pass::Opaque | Pass::Card, true) => (shader!("before-scene.vert"), shader!("before-scene.frag")),
@@ -832,8 +851,7 @@ unsafe fn make_pipeline(d: &ash::Device, render_pass: vk::RenderPass, layout: vk
     let vp = vk::PipelineViewportStateCreateInfo::default().viewport_count(1).scissor_count(1);
     let rs = vk::PipelineRasterizationStateCreateInfo::default()
         .polygon_mode(vk::PolygonMode::FILL)
-        // The reference pictures keep drawing both sides.
-        .cull_mode(if reference { vk::CullModeFlags::NONE } else { pass.cull() })
+        .cull_mode(if cull { pass.cull() } else { vk::CullModeFlags::NONE })
         .front_face(vk::FrontFace::COUNTER_CLOCKWISE)
         .line_width(1.0);
     let ms = vk::PipelineMultisampleStateCreateInfo::default().rasterization_samples(SAMPLES);
