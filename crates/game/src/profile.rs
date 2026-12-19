@@ -755,11 +755,11 @@ impl Profile {
         self.medals.iter().find(|m| m.0 == song && m.1 == d).map_or(0, |m| m.2)
     }
 
-    /// A tour was cleared to its last song, on any difficulty, without assist.
     /// Most drops cleared in one ENDLESS run without aim assist.
     pub fn endless_drops(&self) -> u32 {
         self.tours.iter().filter(|t| t.endless() && !t.assist).map(|t| t.cleared).max().unwrap_or(0)
     }
+    /// A tour was cleared to its last song, on any difficulty, without assist.
     pub fn tour_cleared(&self) -> bool {
         self.tours.iter().any(|t| !t.endless() && !t.assist && t.cleared as usize == t.songs.split(',').count())
     }
@@ -809,7 +809,8 @@ impl Profile {
             let _ = writeln!(s, "set {} {}", k.name(), self.settings.get(k));
         }
         let _ = writeln!(s, "tutorial {}", u8::from(self.tutorial_done));
-        if self.untaught != 0 {
+        // Written at 0 too when a newer build appended a field to it.
+        if self.untaught != 0 || self.tails.contains_key("untaught") {
             let _ = writeln!(s, "untaught {}", self.untaught);
         }
         let _ = writeln!(s, "calibrated {}", u8::from(self.calibrated));
@@ -1634,6 +1635,9 @@ mod tests {
         assert!(p.to_text().contains("practice z hard 4 9900 1 12 old"));
     }
 }
+
+#[cfg(test)]
+mod eras;
 
 #[cfg(test)]
 mod recovery {

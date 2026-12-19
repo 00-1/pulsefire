@@ -1,0 +1,25 @@
+pulsefire-profile 1
+set music_pct 70
+set hit_sounds 0
+set approach_pct 105
+tutorial 1
+untaught 0 lesson-note
+calibrated 1
+seen moth-parade
+seen glasswork
+route bluetooth
+offsets bluetooth 40 12
+offsets wired 5 -2
+guess 0 0
+best glasswork easy 00000000deadbeef 412000 8800 A 0 0 2 1
+best glasswork hard 00000000deadbeef 900000 9612 S 1 0 4 3 tag 7
+best moth-parade normal 0000000012345678 655000 9300 S 0 1 7 2 1
+practice glasswork hard 16 9500 1
+practice glasswork hard 24 8800 0 8
+medal glasswork hard 3
+mission moth-parade normal 5
+tour glasswork,moth-parade normal 2 1067000 0
+tour endless hard 11 2400000 1
+daily 20806 glasswork 2 1 4
+drawn moth-parade
+career 18234 211
