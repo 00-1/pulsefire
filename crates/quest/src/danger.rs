@@ -47,11 +47,12 @@ pub struct Danger {
     beat: i64,
     /// Until when (display-clock seconds) each hand still feels another cue.
     busy: [f64; 2],
+    drop_cursor: i64,
 }
 
 impl Default for Danger {
     fn default() -> Self {
-        Danger { hz: OPEN_HZ, critical: false, beat: i64::MIN, busy: [0.0; 2] }
+        Danger { hz: OPEN_HZ, critical: false, beat: i64::MIN, busy: [0.0; 2], drop_cursor: -1 }
     }
 }
 
@@ -96,6 +97,37 @@ impl Danger {
             self.hz = hz;
             hz
         })
+    }
+
+    /// After update, give idle hands the last bar of the lighting build.
+    /// Consume even suppressed beats so a rewind or recovery cannot replay them.
+    pub(crate) fn drop_pulse(&mut self, song: &crate::songbank::Prepared, now: i64, rate: u32, t: f64, cues: &mut Vec<Cue>) {
+        let beat = self.beat;
+        if now < 0 || beat <= self.drop_cursor {
+            return;
+        }
+        self.drop_cursor = beat;
+        // Stay out of danger and discard attacks over 25 ms late after stalls.
+        if self.hz != OPEN_HZ || now - song.beat_frame(beat, rate) > i64::from(rate / 40) {
+            return;
+        }
+        let show = &song.pulses.show;
+        let opening = show.at(beat as f64);
+        let (amplitude, ms) = if opening.drop == Some(0.0) {
+            // Low landing, a little heavier with the final drop's brighter beams.
+            (0.28 * opening.beams, 42)
+        } else {
+            // Look one bar ahead. Three rising ticks, then silence in the blackout.
+            match show.at(beat as f64 + 4.0).drop {
+                Some(0.0) => (0.10, 12),
+                Some(1.0) => (0.15, 12),
+                Some(2.0) => (0.20, 12),
+                _ => return,
+            }
+        };
+        for hand in (0..2).filter(|&h| t >= self.busy[h]) {
+            cues.push(Cue::Haptic { hand, amplitude, ms });
+        }
     }
 
     /// The music filter was reset behind our back (a new audio stream).
@@ -168,6 +200,36 @@ mod tests {
             d.update(&score(15.0), 2, delay, 0, &mut cues);
             assert_eq!(buzzes(&cues), if delay < 0.132 { 1 } else { 2 });
         }
+    }
+
+    #[test]
+    fn drop_build_tracks_song_frames_and_yields_to_gameplay() {
+        let rate = 48_000;
+        let song = crate::songbank::Prepared::build(pulsefire_audio::song::CATALOGUE[1], rate);
+        let drop = song.beat_index(song.preview_frame, rate);
+        let mut d = Danger::default();
+        let frame = |d: &mut Danger, offset, late, health, mut cues: Vec<Cue>| {
+            let now = song.beat_frame(drop + offset, rate) + late;
+            let t = now as f64 / f64::from(rate);
+            d.update(&score(health), song.beat_index(now, rate), t, 0, &mut cues);
+            d.drop_pulse(&song, now, rate, t, &mut cues);
+            cues
+        };
+        let both = |amplitude| [0, 1].map(|hand| Cue::Haptic { hand, amplitude, ms: 12 });
+        assert_eq!(frame(&mut d, -4, 500, 90.0, vec![]), both(0.10));
+        assert!(frame(&mut d, -4, 800, 90.0, vec![]).is_empty());
+        let hit = Cue::Haptic { hand: 1, amplitude: 0.9, ms: 25 };
+        assert_eq!(frame(&mut d, -3, 0, 90.0, vec![hit]), [hit, both(0.15)[0]]);
+        assert_eq!(frame(&mut d, -2, 0, 90.0, vec![]), both(0.20));
+        assert!(frame(&mut d, -1, 0, 90.0, vec![]).is_empty());
+        assert!(matches!(frame(&mut d, 0, 0, 90.0, vec![])[..], [Cue::Haptic { ms: 42, .. }, Cue::Haptic { ms: 42, .. }]));
+        assert!(frame(&mut d, -2, 0, 90.0, vec![]).is_empty(), "resume");
+
+        let mut quiet = Danger::default();
+        assert!(frame(&mut quiet, -4, 1_201, 90.0, vec![]).is_empty(), "late");
+        assert!(frame(&mut quiet, -3, 0, 22.0, vec![]).is_empty(), "low life");
+        let warning = frame(&mut quiet, -2, 0, 15.0, vec![]);
+        assert_eq!((warning.len(), buzzes(&warning)), (2, 2));
     }
 
     #[test]

@@ -552,6 +552,7 @@ Shot clicks and judgement sounds go straight to the bounded one-shot queue. The 
 | Twin, first half | The Great sound, −5 dB | 15 ms / 0.50 | 12 voxels of its colour. The grade comes with the second half, felt in both hands |
 | Combo of 25 or more lost | The Miss sweep again, louder | 45 ms / 0.60, both hands | Combo counter drops |
 | Combo 25 / 50 / 100 / every 100 | Pitched accent arpeggio (3 notes, in key) | 3 × 12 ms / 0.6 | Combo counter swells, accent ring on the strike shell |
+| Drop in a full live song | Song build | Idle hands only, above the danger zone. Three 12 ms ticks at 0.10, 0.15 and 0.20 in the last bar, a beat of silence, then 42 ms at 0.28 on the downbeat (30% stronger on the last drop) | Follows the gather, blackout and opening beams |
 | Life under 25% | The music closes in: a low-pass from 18 kHz down to 2.5 kHz with the life left. Feedback and obstacle cues stay clear | Under 20%, a heartbeat on every beat, both hands: 30 ms / 0.25, left out where a hit is still being felt | The life bar turns red |
 | Life back over 25% (after being under 20%) | A rising fifth in the song's key, 200 ms | none | The life bar turns green |
 | The boss rises, 1.8 s before the fight's first beat | A low growl swells and climbs a fifth for 1.7 s, leaving 100 ms clear | none | It comes up out of the valley |

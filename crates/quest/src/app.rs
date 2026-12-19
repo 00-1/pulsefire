@@ -1366,6 +1366,11 @@ impl App {
                 if let Some(hz) = r.danger.update(&r.play.score, beat, input.t, r.play.milestone_key, &mut self.cues) {
                     host.lowpass(hz, danger::SWEEP_MS);
                 }
+                if r.tutorial.is_none() && r.section.is_none() && r.endless.is_none() && r.watch.is_none()
+                    && !r.play.score.failed && !r.play.finished() && now >= r.resume_from
+                {
+                    r.danger.drop_pulse(&r.prep, now, self.rate, input.t, &mut self.cues);
+                }
                 for o in r.play.outcomes().iter().filter(|_| r.watch.is_none()) {
                     let hit = matches!(o.judgement, Judgement::Perfect | Judgement::Great | Judgement::Good);
                     if hit && matches!(o.part, Part::Note | Part::TwinHalf | Part::Pip(_)) {
