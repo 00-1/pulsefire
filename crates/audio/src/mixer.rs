@@ -6,7 +6,7 @@ use crate::queue::SfxQueue;
 use crate::reverb::Reverb;
 use crate::speaker::SpeakerStage;
 use crate::synth::{midi_to_hz, Instr, ObstacleCue, Patch, Sfx, Voice, SFX_TAIL_SECS};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering};
 use std::sync::Arc;
 
 /// Lock-free controls written by gameplay/UI threads and read by the mixer
@@ -15,8 +15,7 @@ pub struct MixerControls {
     music_gain: AtomicU32,
     sfx_gain: AtomicU32,
     warnings_muted: AtomicBool,
-    cutoff_hz: AtomicU32,
-    sweep_ms: AtomicU32,
+    sweep: AtomicU64,
     speaker: AtomicBool,
     /// Soundscape: bed in the top byte, level (of 2^24 - 1) below it.
     ambience: AtomicU32,
@@ -37,8 +36,7 @@ impl Default for MixerControls {
             music_gain: AtomicU32::new(1.0f32.to_bits()),
             sfx_gain: AtomicU32::new(1.0f32.to_bits()),
             warnings_muted: AtomicBool::new(false),
-            cutoff_hz: AtomicU32::new(20_000.0f32.to_bits()),
-            sweep_ms: AtomicU32::new(0f32.to_bits()),
+            sweep: AtomicU64::new(u64::from(20_000.0f32.to_bits())),
             speaker: AtomicBool::new(false),
             ambience: AtomicU32::new(0),
             heat: AtomicU8::new(0),
@@ -72,13 +70,15 @@ impl MixerControls {
     /// `(150.0, 1500.0)` for the fail sweep, `(900.0, 200.0)` for a menu
     /// preview, and `open(300.0)` to restore.
     pub fn set_music_lowpass(&self, hz: f32, ms: f32) {
-        // A NaN would stay in the filter's memory for the rest of the session.
-        if hz.is_nan() {
-            return;
+        if hz.is_finite() && ms.is_finite() {
+            // One snapshot even when a recovery interrupts a danger sweep.
+            let bits = u64::from(hz.clamp(40.0, 20_000.0).to_bits()) | (u64::from(ms.max(0.0).to_bits()) << 32);
+            self.sweep.store(bits, Ordering::Relaxed);
         }
-        // The cut-off is published last: whoever sees it sees its sweep time.
-        self.sweep_ms.store(ms.max(0.0).to_bits(), Ordering::Relaxed);
-        self.cutoff_hz.store(hz.clamp(40.0, 20_000.0).to_bits(), Ordering::Release);
+    }
+    fn sweep(&self) -> (f32, f32) {
+        let bits = self.sweep.load(Ordering::Relaxed);
+        (f32::from_bits(bits as u32), f32::from_bits((bits >> 32) as u32))
     }
     pub fn open(&self, ms: f32) {
         self.set_music_lowpass(20_000.0, ms);
@@ -753,9 +753,8 @@ impl Mixer {
         let mut remaining = crate::queue::CAPACITY;
         self.drain_sfx(&mut remaining);
         let c = &self.controls;
-        // Cut-off first (Acquire): its sweep time was stored before it.
-        let hz = f32::from_bits(c.cutoff_hz.load(Ordering::Acquire));
-        self.filter.retarget(hz, MixerControls::get(&c.sweep_ms), self.rate);
+        let (hz, ms) = c.sweep();
+        self.filter.retarget(hz, ms, self.rate);
         let (music_target, sfx_target) = (MixerControls::get(&c.music_gain), MixerControls::get(&c.sfx_gain));
         let heat = c.heat();
         self.speaker.set(c.speaker());
@@ -1695,6 +1694,31 @@ mod tests {
         }
         assert_eq!(late, alone, "a hit 40 ms after the accent is another tick");
         assert_eq!(shot, alone, "a shot click does not duck the accent");
+    }
+
+    #[test]
+    fn invalid_sweeps_preserve_both_parameters_and_levels_use_unit_bounds() {
+        let mut m = Mixer::new(48_000, Arc::new(SfxQueue::new()));
+        m.load(Arc::from([kick(0)]), 0);
+        m.set_playing(true);
+        let c = m.controls();
+        c.set_music_volume(0.5);
+        c.set_sfx_volume(0.75);
+        c.set_ambience(1, 0.5);
+        c.set_music_lowpass(1400.0, 200.0);
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            c.set_music_volume(bad);
+            c.set_sfx_volume(bad);
+            c.set_ambience(2, bad);
+            c.set_music_lowpass(bad, 50.0);
+            c.open(bad);
+            assert_eq!(c.sweep(), (1400.0, 200.0));
+            let level = if bad == f32::INFINITY { 1.0 } else { 0.0 };
+            assert_eq!(c.ambience(), (2, level));
+            assert_eq!(MixerControls::get(&c.music_gain), level);
+            assert_eq!(MixerControls::get(&c.sfx_gain), level);
+            assert!(render_all(&mut m, 512, 128).iter().all(|x| x.is_finite()));
+        }
     }
 
     #[test]
