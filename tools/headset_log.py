@@ -60,6 +60,7 @@ FORMATS = {
     "clamp": "edge clamp {}",
     "transition": "perf notification {:?}/{:?}: {:?} -> {:?}",
     "notif": "notif cpu {} gpu {}",
+    "resize": "audio xruns {}: buffer {} -> {} frames (asked {}, grow {})",
     "opened": "AAudio: rate {} ch {} fmt {:?} sharing {:?} perf {:?} burst {} buffer {}/{}",
     "audio_perf": " xruns {} sfxdrop {}",
     "state": "audio state {:?} {:?} xruns {} grows {}",
@@ -109,6 +110,8 @@ class Log:
         self.lines = 0
         self.run, self.live, self.warm = None, False, 0
         self.missed = self.frames = self.xruns = None
+        self.resizes = []
+        self.audio_rate = None
         self.xruns_total = self.mixed_xruns = 0
         self.xrun_transition = False
         self.mixed_callbacks = False
@@ -129,6 +132,7 @@ class Log:
             self.errors.append(s)
         if "start" in got:
             self.close("app restarted")
+            self.audio_rate = None
             self.xrun_transition = False
             self.mixed_frames = False
             self.mixed_callbacks = False
@@ -170,12 +174,21 @@ class Log:
                 self.run["switches"].append(f"{before} -> {after} Hz")
         if "frame" in got:
             self.perf(got)
-        # Both reports sample the same cumulative AAudio stream counter.
+        # All three reports sample the same cumulative AAudio stream counter.
         if "opened" in got:
+            self.audio_rate = num(got["opened"][0])
             self.xruns = 0
             self.xrun_transition = False  # New counter starts here.
-        if "state" in got or "audio_perf" in got:
-            x = num(got["state"][2] if "state" in got else got["audio_perf"][0])
+        if "resize" in got:
+            _, old, new, asked, _ = got["resize"]
+            delta = num(new) - num(old)
+            change = "duration unknown"
+            if self.audio_rate and self.audio_rate > 0:
+                change = f"{1000 * delta / self.audio_rate:+.2f} ms"
+            self.resizes.append(f"audio buffer {old} -> {new} frames (asked {asked}, {change})")
+        sample = got.get("resize") or got.get("audio_perf")
+        if "state" in got or sample:
+            x = num(got["state"][2] if "state" in got else sample[0])
             d = grown(self.xruns, x)
             self.xruns_total += x if self.xruns is None else d
             self.xruns = x
@@ -345,7 +358,9 @@ def checks(log):
         add("A4", "FAIL" if over else "PASS", f"audio callbacks over budget while playing: {over:.0f}")
     if log.mixed_over:
         add("A4", "LOOK", f"audio callbacks over budget across playback transitions: {log.mixed_over:.0f}")
-    if h["state"] or h["audio_perf"]:
+    for resize in log.resizes:
+        add("A4", "LOOK", resize)
+    if h["state"] or h["audio_perf"] or h["resize"]:
         add("A4", "LOOK" if log.xruns_total else "PASS", f"audio xruns: {log.xruns_total:.0f}")
     if log.mixed_xruns:
         add("A4", "LOOK", f"audio xruns across playback transitions: {log.mixed_xruns:.0f}")
@@ -540,6 +555,22 @@ def self_test():
     # State and perf share a baseline, independent of frame and callback windows.
     def state(n):
         return f"audio state Started Exclusive xruns {n} grows 0 epoch 1"
+
+    tuning = Log([])
+    warning = "audio xruns 2: buffer 192 -> 288 frames (asked 288, grow 1)"
+    tuning.line(opened)
+    tuning.line(warning)
+    assert tuning.xruns_total == 2
+    tuning.line(state(2))
+    tuning.line(opened.replace("48000", "24000"))
+    tuning.line(warning)
+    tuning.line(warning.replace("-> 288", "-> 192"))
+    assert tuning.xruns_total == 4
+    tuning.line("pulsefire 0.1.0 (3af3447aa) starting")
+    tuning.line(warning)
+    assert [t.split(", ")[-1] for b, v, t in checks(tuning)
+            if b == "A4" and v == "LOOK" and t.startswith("audio buffer")] == [
+        "+2.00 ms)", "+4.00 ms)", "+0.00 ms)", "duration unknown)"]
 
     audio = Log([])
     audio.line(state(1))
