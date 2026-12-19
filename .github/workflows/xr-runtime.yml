@@ -46,6 +46,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with: { workspaces: crates/quest, shared-key: xr-runtime }
+      # `xr_app`, `render` and `audio_out` are only compiled with this feature.
+      - name: Clippy on the headset's own code
+        if: matrix.input == '90hz'
+        run: |
+          rustup component add clippy
+          cargo clippy --manifest-path crates/quest/Cargo.toml --features xr-desktop --lib --bin xr_desktop -- -D warnings -A clippy::style -A clippy::complexity
       - name: Build
         id: host
         run: cargo build --manifest-path crates/quest/Cargo.toml --features xr-desktop --bin xr_desktop
