@@ -2265,7 +2265,7 @@ impl FrontEnd {
             if self.replay_ready {
                 buttons.push((Act::WatchReplay, Icon::Replay, "REPLAY", ButtonLook::Normal));
             }
-            buttons.extend(step.map(|(icon, text)| (Act::NextStep, icon, text, ButtonLook::Normal)));
+            buttons.extend(step.as_ref().map(|(icon, text)| (Act::NextStep, *icon, text.as_str(), ButtonLook::Normal)));
             buttons.push((Act::ToSongSelect, Icon::Songs, "SONGS", ButtonLook::Primary));
             // With all five, the two best-known icons go without their words.
             if buttons.len() == 5 {
