@@ -62,6 +62,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] After the owner has met the enemies (end of pass C; S, any worker): set how often armoured, splitting and shielded ones appear (`ShapeRules` in `audio/src/song.rs`), redraw any species that reads badly (`BODIES` in `quest/src/enemies.rs`, pixel pictures) and the boss's share of hits (`TO_KILL` in `quest/src/boss.rs`).
 
 ## From cloud agents
+- [ ] Owner, pass C18: stand and drift during a song. Do walls feel fair from either side, and do they ever seem to slide sideways? ([report](docs/cloud/obstacles-20261219-1032.md))
 - [ ] Owner or Astra 2, once their `arena_gallery` claim closes: add `"second-wind" => &[(32, "harbour-light"), (48, "harbour-jetty")]` to the stereo bank shots in `quest/src/bin/screenshot.rs`. ([report](docs/cloud/structures-20261219-1022.md))
 - [ ] R-S2: ignore menu presses made before the current screen opened (`app.rs:1195-1203`), or flush the poller when play stops (`xr_app.rs`, after `game.frame`); add a P/R/P/menu test in `input_poll` and an app test where a stale shot must not press QUIT ([report](docs/reviews/cloud-20261219-1031.md))
 - [ ] R-S3: put a 3 s deadline on the audio reopen worker, then mark audio off and clear `audio_pending` (`xr_app.rs:806-846`); bound the join in `ReopenWorker::drop` (`:157-161`); test with a worker that never finishes ([report](docs/reviews/cloud-20261219-1031.md))
