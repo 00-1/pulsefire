@@ -12,11 +12,11 @@ pub struct Vertex {
 pub enum MeshId {
     /// Unit cube, side 1, centred.
     Cube = 0,
-    /// Faceted sphere, radius 1 (subdivided icosahedron).
+    /// Ball of voxels, radius about 1 (targets).
     Gem = 1,
     /// Flat ring in the XY plane facing +Z, outer radius 1, inner 0.86.
     Ring = 2,
-    /// Octahedron (decoy spikes), radius 1.
+    /// Octahedron of voxels, radius about 1 (mines, crystals).
     Spike = 3,
     /// Sky dome around both eyes at infinity; one instance, filled by
     /// `game::sky`. Drawn after the opaque meshes, where nothing covers it.
@@ -61,9 +61,9 @@ impl MeshSet {
         let mut ranges = [(0, 0); MESH_COUNT];
         for (id, tris) in [
             (MeshId::Cube, cube()),
-            (MeshId::Gem, gem()),
+            (MeshId::Gem, voxels(0.37, |[x, y, z]| x * x + y * y + z * z <= 6)),
             (MeshId::Ring, ring(32, RING_INNER)),
-            (MeshId::Spike, spike()),
+            (MeshId::Spike, voxels(0.4, |[x, y, z]| x.abs() + y.abs() + z.abs() <= 2)),
         ] {
             let first = vertices.len() as u32;
             for t in tris {
@@ -73,7 +73,7 @@ impl MeshSet {
             ranges[id as usize] = (first, vertices.len() as u32 - first);
         }
         // The soft meshes carry their falloff coordinate in the normal.
-        for (id, tris) in [(MeshId::Sky, gem()), (MeshId::Glow, disc(GLOW_SIDES)), (MeshId::Beam, strip()), (MeshId::Shock, soft_ring(32))] {
+        for (id, tris) in [(MeshId::Sky, dome()), (MeshId::Glow, disc(GLOW_SIDES)), (MeshId::Beam, strip()), (MeshId::Shock, soft_ring(32))] {
             let first = vertices.len() as u32;
             for p in tris.into_iter().flatten() {
                 let end = if p[2].abs() > STRIP_FADE { 1.0 } else { 0.0 };
@@ -121,7 +121,31 @@ fn cube() -> Vec<Tri> {
     v
 }
 
-fn gem() -> Vec<Tri> {
+/// The visible faces of the cells of a 5x5x5 grid that `inside` (-2..=2 per
+/// axis) accepts, `edge` the side of a cell.
+fn voxels(edge: f32, inside: impl Fn([i32; 3]) -> bool) -> Vec<Tri> {
+    let solid = |c: [i32; 3]| c.iter().all(|v| v.abs() <= 2) && inside(c);
+    let faces = cube();
+    let mut out = Vec::new();
+    for i in 0..125 {
+        let c = [i % 5 - 2, i / 5 % 5 - 2, i / 25 - 2];
+        if !solid(c) {
+            continue;
+        }
+        // cube() lists its sides as +X -X +Y -Y +Z -Z, two triangles each.
+        for (side, pair) in faces.chunks(2).enumerate() {
+            let mut next = c;
+            next[side / 2] += if side % 2 == 0 { 1 } else { -1 };
+            if !solid(next) {
+                out.extend(pair.iter().map(|t| t.map(|p| [0, 1, 2].map(|k| (p[k] + c[k] as f32) * edge))));
+            }
+        }
+    }
+    out
+}
+
+/// Faceted sphere, radius 1 (subdivided icosahedron).
+fn dome() -> Vec<Tri> {
     let t = (1.0 + 5f32.sqrt()) / 2.0;
     let raw = [
         [-1., t, 0.], [1., t, 0.], [-1., -t, 0.], [1., -t, 0.],
@@ -181,19 +205,6 @@ fn strip() -> Vec<Tri> {
     [0.5, STRIP_FADE, -STRIP_FADE, -0.5].windows(2).flat_map(|z| quad([-1.0, 0.0, z[0]], [1.0, 0.0, z[0]], [1.0, 0.0, z[1]], [-1.0, 0.0, z[1]])).collect()
 }
 
-fn spike() -> Vec<Tri> {
-    let px = [1., 0., 0.];
-    let nx = [-1., 0., 0.];
-    let py = [0., 1., 0.];
-    let ny = [0., -1., 0.];
-    let pz = [0., 0., 1.];
-    let nz = [0., 0., -1.];
-    vec![
-        [px, py, pz], [pz, py, nx], [nx, py, nz], [nz, py, px],
-        [pz, ny, px], [nx, ny, pz], [nz, ny, nx], [px, ny, nz],
-    ]
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -202,11 +213,11 @@ mod tests {
     fn meshes_have_outward_normals_and_ranges() {
         let m = MeshSet::build();
         assert_eq!(m.ranges[MeshId::Cube as usize].1, 36);
-        assert_eq!(m.ranges[MeshId::Gem as usize].1, 240);
-        assert_eq!(m.ranges[MeshId::Spike as usize].1, 24);
+        assert_eq!(m.ranges[MeshId::Gem as usize].1, 6 * 21 * 6, "21 cells seen from each side");
+        assert_eq!(m.ranges[MeshId::Spike as usize].1, 6 * 13 * 6);
         let total: u32 = m.ranges.iter().map(|r| r.1).sum();
         assert_eq!(total as usize, m.vertices.len());
-        // Closed convex meshes: every face normal points away from the centre.
+        // Closed meshes around their centre: every face normal points away from the centre.
         for id in [MeshId::Cube, MeshId::Gem, MeshId::Spike] {
             let (first, n) = m.ranges[id as usize];
             for v in &m.vertices[first as usize..(first + n) as usize] {
