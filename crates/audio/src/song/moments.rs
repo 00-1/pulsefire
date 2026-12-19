@@ -1,7 +1,7 @@
 //! Each song's signature moment (GAME_DESIGN §5): the two bars before its last
 //! drop, written by hand. The lead plays every shot while the band steps back,
 //! so the player's shots are the solo. Hard and Expert play all of it, Normal
-//! its notes on the beats. Easy keeps the plain build.
+//! its notes on the beats, Easy one shot every two beats or more as plain taps.
 
 use super::{BAR, BEAT, HOLD_TICK, S16};
 use pulsefire_core::chart::{Difficulty, Note, NoteKind, Shape, MAX_PATH};
@@ -144,6 +144,9 @@ impl Moment {
 
     /// Its targets from tick `t0` on `diff`.
     pub(crate) fn notes(&self, t0: u64, diff: Difficulty) -> Vec<Note> {
+        if diff == Difficulty::Easy {
+            return self.easy(t0);
+        }
         let normal = diff == Difficulty::Normal;
         let wanted = |c: &&Cue| diff >= Difficulty::Hard || normal && c.at % 4 == 0;
         let note = |c: &Cue| {
@@ -165,6 +168,57 @@ impl Moment {
     }
 }
 
+/// 16ths from one of Easy's taps to the next at the least: two beats.
+const EASY_GAP: u8 = 8;
+/// Easy's rows: the other difficulties use 1 to 4.
+const EASY_ROWS: (f32, f32) = (1.5, 3.0);
+
+impl Moment {
+    /// Easy's taps: of the moment's shots, each two beats or more after the
+    /// last and before the drop. A shot a beat after the last tap is its
+    /// second hit, so the figure still ends where the music does. A twin's
+    /// halves meet between them and a run's shots are where its pips are.
+    /// The figure is drawn at half size round the middle of Easy's rows, so a
+    /// hand reaches each tap in time.
+    fn easy(&self, t0: u64) -> Vec<Note> {
+        let shots: Vec<(u8, f32, f32)> = self
+            .cues
+            .iter()
+            .flat_map(|c| {
+                let (more, step, (dc, dr)) = match c.act {
+                    Act::Burst(more, step, way) => (more, step, way),
+                    _ => (0, 0, (0.0, 0.0)),
+                };
+                let (col, row) = match c.act {
+                    Act::Twin(col2, row2) => ((f32::from(c.col) + f32::from(col2)) / 2.0, (c.row + row2) / 2.0),
+                    _ => (f32::from(c.col), c.row),
+                };
+                (0..=more).map(move |k| (c.at + k * step, col + f32::from(k) * dc, row + f32::from(k) * dr))
+            })
+            .collect();
+        let mut taps: Vec<(u8, Note)> = Vec::new();
+        for &(at, col, row) in &shots {
+            if taps.last().is_none_or(|&(t, _)| at >= t + EASY_GAP) && u64::from(at + EASY_GAP) * S16 <= SPAN {
+                taps.push((at, easy(at, col, row, t0)));
+            }
+        }
+        if let Some((at, last)) = taps.last_mut() {
+            if shots.iter().any(|s| s.0 == *at + 4) {
+                last.shape = Shape::Armour { n: 1, step: BEAT };
+            }
+        }
+        taps.into_iter().map(|(_, n)| n).collect()
+    }
+}
+
+/// One of Easy's taps, at 16th `at` of the moment, for a shot at `col`, `row`.
+fn easy(at: u8, col: f32, row: f32, t0: u64) -> Note {
+    let mid = (EASY_ROWS.0 + EASY_ROWS.1) / 2.0;
+    let col = (3.0 + (col - 3.0) / 2.0).round().clamp(0.0, 6.0) as u8;
+    let row = (((mid + (row - 2.5) / 2.0) * 2.0).round() / 2.0).clamp(EASY_ROWS.0, EASY_ROWS.1);
+    Note::tap(0, t0 + u64::from(at) * S16, NoteKind::Any, col, row)
+}
+
 /// Puts the moment `new`, from `t0`, in the place of what `notes` has there.
 pub(crate) fn place(notes: &mut Vec<Note>, new: &[Note], t0: u64) {
     notes.retain(|n| !(t0..t0 + SPAN).contains(&n.tick));
@@ -174,4 +228,51 @@ pub(crate) fn place(notes: &mut Vec<Note>, new: &[Note], t0: u64) {
     }
     notes.extend_from_slice(new);
     notes.sort_by_key(|n| n.tick);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::song::{Song, CATALOGUE};
+    use std::collections::BTreeSet;
+
+    /// Easy shoots each song's figure too: plain taps two beats apart or
+    /// more (the last may take a second hit), in Easy's rows, and no two songs
+    /// alike.
+    #[test]
+    fn easy_plays_the_moment_in_plain_taps() {
+        let mut figures = BTreeSet::new();
+        for spec in CATALOGUE.into_iter().filter(|s| !s.tutorial) {
+            let song = Song::generate(spec);
+            let (_, t0) = song.moment().expect(spec.id);
+            let chart = song.chart(Difficulty::Easy);
+            let notes: Vec<&Note> = chart.notes.iter().filter(|n| (t0..t0 + SPAN).contains(&n.tick)).collect();
+            assert!(notes.len() >= 3, "{}: {notes:?}", spec.id);
+            let gap = u64::from(EASY_GAP) * S16;
+            assert!(notes.windows(2).all(|w| w[1].tick - w[0].tick >= gap) && notes.last().unwrap().tick + gap <= t0 + SPAN, "{}: {notes:?}", spec.id);
+            for n in &notes {
+                assert!(matches!(n.shape, Shape::Tap | Shape::Armour { n: 1, .. }) && n.kind == NoteKind::Any, "{}: {n:?}", spec.id);
+                assert!((EASY_ROWS.0..=EASY_ROWS.1).contains(&n.row), "{}: {n:?}", spec.id);
+            }
+            let figure: Vec<_> = notes.iter().map(|n| (n.tick - t0, n.col, (n.row * 2.0) as i32)).collect();
+            assert!(figures.insert(figure), "{}: the same Easy moment as another song", spec.id);
+        }
+    }
+
+    #[test]
+    fn easy_meets_a_twin_in_its_middle_and_follows_a_run() {
+        const TWIN: Moment = solo(&[both(4, (1, 4.0), (5, 3.0))]);
+        const RUN: Moment = solo(&[run(0, (0, 1.0), 12, 1, (0.5, 0.5))]);
+        const TAPS: Moment = solo(&[l(0, 6, 2.5), r(6, 0, 2.5), l(8, 0, 2.5), r(26, 3, 2.5)]);
+        let taps = |m: Moment| m.easy(0).iter().map(|n| (n.tick / S16, n.col, n.row)).collect::<Vec<_>>();
+        // Half size round column 3, row 2.25.
+        assert_eq!(taps(TWIN), [(4, 3, 3.0)]);
+        // A run's pips two beats apart; nothing in the last two beats.
+        assert_eq!(taps(RUN), [(0, 2, 1.5), (8, 4, 3.0)]);
+        assert_eq!(taps(TAPS), [(0, 5, 2.5), (8, 2, 2.5)]);
+        // A shot a beat after the last tap is its second hit.
+        let n = RUN.easy(0)[1];
+        assert_eq!(n.shape, Shape::Armour { n: 1, step: BEAT });
+        assert_eq!(TAPS.easy(0)[1].shape, Shape::Tap);
+    }
 }
