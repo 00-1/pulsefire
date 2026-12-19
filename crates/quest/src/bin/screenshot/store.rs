@@ -48,19 +48,19 @@ const COVERS: [Cover; 5] = [
 ];
 
 /// One flat picture: both layers are drawn from the same eye, and one is kept.
-struct Lens {
+pub struct Lens {
     tan: [f32; 2],
     pitch: f32,
 }
 
 impl Lens {
-    fn new([w, h]: [u32; 2], tan: f32, pitch_deg: f32) -> Lens {
+    pub fn new([w, h]: [u32; 2], tan: f32, pitch_deg: f32) -> Lens {
         Lens { tan: [tan * w as f32 / h as f32, tan], pitch: pitch_deg.to_radians() }
     }
-    fn views(&self) -> [math::Mat4; 2] {
+    pub fn views(&self, eye: [f32; 3]) -> [math::Mat4; 2] {
         let [x, y] = self.tan.map(f32::atan);
         let look = math::quat_axis_angle([1.0, 0.0, 0.0], self.pitch);
-        [math::mul(&math::projection(-x, x, y, -y), &math::view(look, HEAD)); 2]
+        [math::mul(&math::projection(-x, x, y, -y), &math::view(look, eye)); 2]
     }
     /// The point `dist` ahead that a level lens shows at (x, y), -1 to 1.
     fn at(&self, x: f32, y: f32, dist: f32) -> [f32; 3] {
@@ -70,10 +70,6 @@ impl Lens {
 
 /// Draw `scene` at `size` into `<name>.png`; `cut` leaves out the background.
 fn shoot(cam: &mut Camera, scene: &Scene, size: [u32; 2], lens: &Lens, path: &Path, cut: bool) {
-    let gpu = cam.gpu;
-    let extent = vk::Extent2D { width: size[0], height: size[1] };
-    let (image, mem) = unsafe { make_image(gpu, extent) };
-    let targets = unsafe { cam.renderer.make_targets(&[image], &[], extent) }.expect("targets");
     let pixels = (size[0] * size[1]) as usize;
     let save = |data: &[u8]| {
         let n = if cut { 4 } else { 3 };
@@ -86,9 +82,19 @@ fn shoot(cam: &mut Camera, scene: &Scene, size: [u32; 2], lens: &Lens, path: &Pa
         }
         write_png(path, size, n as u32, &raw);
     };
-    let mut flat = Camera { gpu, renderer: &mut *cam.renderer, targets: &targets, image, extent, blank: None, work: Vec::new() };
-    flat.render(scene, &lens.views(), if cut { CLEAR_NOTHING } else { CLEAR }, Some(save));
+    flat(cam, size, |cam| {
+        cam.render(scene, &lens.views(HEAD), if cut { CLEAR_NOTHING } else { CLEAR }, Some(save));
+    });
     println!("{}: {} instances", path.display(), scene.len());
+}
+
+/// A camera for flat pictures of `size`, for as long as `f` runs.
+pub fn flat(cam: &mut Camera, size: [u32; 2], f: impl FnOnce(&mut Camera)) {
+    let gpu = cam.gpu;
+    let extent = vk::Extent2D { width: size[0], height: size[1] };
+    let (image, mem) = unsafe { make_image(gpu, extent) };
+    let targets = unsafe { cam.renderer.make_targets(&[image], &[], extent) }.expect("targets");
+    f(&mut Camera { gpu, renderer: &mut *cam.renderer, targets: &targets, image, extent, blank: None, work: Vec::new() });
     drop(targets);
     unsafe {
         gpu.device.destroy_image(image, None);

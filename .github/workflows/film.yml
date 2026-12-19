@@ -1,0 +1,40 @@
+name: Film
+# The game in motion with its sound, drawn without a headset. By hand: the
+# store trailer, or any stretch of a song ("glasswork hard 64 8": from beat
+# 64, 8 bars). A push to film.rs draws a short small clip as a check.
+on:
+  push:
+    paths: [crates/quest/src/bin/screenshot/film.rs, tools/film_facts.sh, .github/workflows/film.yml]
+  workflow_dispatch:
+    inputs:
+      what: { description: trailer or SONG DIFFICULTY BEAT BARS, default: trailer }
+      size: { description: Size, default: 1920x1080 }
+permissions:
+  contents: read
+concurrency:
+  group: film-${{ github.ref }}-${{ inputs.what }}
+  cancel-in-progress: true
+jobs:
+  film:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: crates/quest }
+      - run: sudo apt-get update -q && sudo apt-get install -y -q mesa-vulkan-drivers libvulkan1 glslc ffmpeg
+      - name: Draw
+        working-directory: crates/quest
+        env:
+          FILM: ${{ inputs.what || 'glasswork hard 64 2' }}
+          FILM_SIZE: ${{ inputs.size || '640x360' }}
+        run: cargo run --release --features desktop --bin screenshot -- ../../film film
+      - name: Length, loudness and a sheet of stills
+        run: bash tools/film_facts.sh film | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: film, path: film, retention-days: 90 }
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: film-stills, path: "film/*-sheet.jpg\nfilm/*-wave.png", retention-days: 90, if-no-files-found: ignore }

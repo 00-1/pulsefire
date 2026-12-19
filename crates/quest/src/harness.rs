@@ -48,6 +48,9 @@ pub struct BotStyle {
     /// A free hand points at its next target this long before the shot, ms
     /// (0 = only as it fires).
     pub aim_ahead_ms: f32,
+    /// With `aim_ahead_ms`: the free hand swings there, and arrives with the
+    /// shot, where it would otherwise jump. For films.
+    pub glides: bool,
     /// Per-player habits drawn once from `seed`: a constant aim offset with
     /// this standard deviation per axis (degrees) and a constant timing
     /// offset with this standard deviation (ms), added to every shot.
@@ -63,7 +66,7 @@ impl BotStyle {
     /// onset reaction, and per-player habits (0.4 degree aim bias and 5 ms
     /// timing bias, standard deviations) drawn from `seed`.
     pub fn human(seed: u64) -> BotStyle {
-        BotStyle { jitter_ms: 12.0, jitter_max_ms: 30.0, aim_deg: 0.8, hold_lag_ms: 30.0, hold_onset_ms: 150.0, aim_ahead_ms: 0.0, bias_deg: 0.4, bias_ms: 5.0, seed, song_key: 0 }
+        BotStyle { jitter_ms: 12.0, jitter_max_ms: 30.0, aim_deg: 0.8, hold_lag_ms: 30.0, hold_onset_ms: 150.0, aim_ahead_ms: 0.0, glides: false, bias_deg: 0.4, bias_ms: 5.0, seed, song_key: 0 }
     }
 
     /// Stable across catalogue reordering. Only shot noise varies by song.
@@ -182,6 +185,15 @@ pub struct SimHost {
     /// disabled for frame allocation measurements.
     pub saved_profile: Option<String>,
     pub replays: Vec<(String, Vec<u8>)>,
+    /// The mixer's effects queue, once `Driver::listen` was called. Without
+    /// it only the bare song is rendered: tests hear nothing.
+    sound: Option<Arc<SfxQueue>>,
+}
+
+impl SimHost {
+    fn controls(&self) -> Option<Arc<pulsefire_audio::mixer::MixerControls>> {
+        self.sound.is_some().then(|| self.deck.mixer.controls())
+    }
 }
 
 impl Host for SimHost {
@@ -204,14 +216,36 @@ impl Host for SimHost {
         self.cues += 1;
         self.hits += usize::from(matches!(cue, Cue::Sfx(c) if c.sfx.is_hit()));
         self.perfects += usize::from(matches!(cue, Cue::Sfx(c) if c.sfx == pulsefire_audio::synth::Sfx::HitPerfect));
+        if let (Cue::Sfx(cmd), Some(q)) = (cue, &self.sound) {
+            q.push(cmd);
+        }
     }
     fn save_profile(&mut self, _player: usize, p: &Profile) {
         if let Some(text) = &mut self.saved_profile {
             *text = p.to_text();
         }
     }
-    fn volumes(&mut self, _m: f32, _s: f32) {}
-    fn lowpass(&mut self, _hz: f32, _ms: f32) {}
+    fn volumes(&mut self, music: f32, sfx: f32) {
+        if let Some(c) = self.controls() {
+            c.set_music_volume(music);
+            c.set_sfx_volume(sfx);
+        }
+    }
+    fn lowpass(&mut self, hz: f32, ms: f32) {
+        if let Some(c) = self.controls() {
+            c.set_music_lowpass(hz, ms);
+        }
+    }
+    fn ambience(&mut self, bed: u8, level: f32) {
+        if let Some(c) = self.controls() {
+            c.set_ambience(bed, level);
+        }
+    }
+    fn heat(&mut self, heat: u8) {
+        if let Some(c) = self.controls() {
+            c.set_heat(heat);
+        }
+    }
     fn mute_warnings(&mut self) {
         self.deck.mixer.controls().mute_warnings(true);
     }
@@ -247,6 +281,7 @@ pub struct Driver {
     head: [f32; 3],
     hands: [[f32; 3]; 2],
     buf: Vec<f32>,
+    queue: Arc<SfxQueue>,
     /// Bot shots judged Stray, with the targets around them (diagnostics).
     pub strays: Vec<String>,
     /// Holds the bot broke, with the hold and the shots of that frame.
@@ -302,12 +337,13 @@ impl Driver {
     /// A driver whose song bank has every song ready.
     pub fn new(profile: Profile) -> Driver {
         let transport = Arc::new(Transport::default());
-        let deck = Deck::new(Mixer::new(RATE, Arc::new(SfxQueue::new())), transport.clone());
+        let queue = Arc::new(SfxQueue::new());
+        let deck = Deck::new(Mixer::new(RATE, queue.clone()), transport.clone());
         let mut app = App::new(profile, RATE);
         app.wait_for_songs();
         Driver {
             app,
-            host: SimHost { day: 20_805, transport, deck, cues: 0, perfects: 0, hits: 0, on_beat: true, saved_profile: None, replays: Vec::new() },
+            host: SimHost { day: 20_805, transport, deck, cues: 0, perfects: 0, hits: 0, on_beat: true, saved_profile: None, replays: Vec::new(), sound: None },
             scene: Scene::default(),
             peak: (0, 0),
             t_ns: 1_000_000_000,
@@ -320,6 +356,7 @@ impl Driver {
             head: HEAD,
             hands: HANDS,
             buf: vec![0.0; 2 * STEP as usize],
+            queue,
             strays: Vec::new(),
             breaks: Vec::new(),
             wide: Vec::new(),
@@ -337,6 +374,22 @@ impl Driver {
             frame_allocs: 0,
             frame_hook: None,
         }
+    }
+
+    /// From here on the mix is the one a player hears: effects, the world,
+    /// the multiplier's layers and the volumes. Call before the first frame.
+    pub fn listen(&mut self) {
+        self.host.sound = Some(self.queue.clone());
+    }
+
+    /// The last frame's sound, stereo at [`RATE`].
+    pub fn heard(&self) -> &[f32] {
+        &self.buf
+    }
+
+    /// Where the player's head was on the last frame.
+    pub fn eye(&self) -> [f32; 3] {
+        self.frozen_head.unwrap_or_else(|| shifted(self.head, self.motion()))
     }
 
     /// Stream frame at the ear now.
@@ -569,7 +622,15 @@ impl Driver {
                         if aim[hand].is_none() && !busy[hand] {
                             let c = j.position(t, t.frame);
                             let o = shifted(self.hands[hand], dodge_at(obstacles, display));
-                            aim[hand] = Some(st.aim([c.x - o[0], c.y - o[1], c.z - o[2]], t.id, t.sub));
+                            let to = st.aim([c.x - o[0], c.y - o[1], c.z - o[2]], t.id, t.sub);
+                            aim[hand] = Some(if st.glides {
+                                // An even share of what is left of the way.
+                                let (from, to) = (math::normalize(self.aim[hand]), math::normalize(to));
+                                let k = (STEP as f32 / (fire - now) as f32).min(1.0);
+                                [0, 1, 2].map(|i| from[i] + (to[i] - from[i]) * k)
+                            } else {
+                                to
+                            });
                         }
                     }
                 }
@@ -624,6 +685,33 @@ impl Driver {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A film shows the run the tests check: sound and gliding hands change
+    /// what is heard and seen, never what is judged.
+    #[test]
+    fn listening_changes_the_sound_and_not_the_run() {
+        let run = |film: bool| {
+            let mut d = Driver::new(Profile { tutorial_done: true, calibrated: true, ..Profile::default() });
+            d.style = BotStyle { aim_ahead_ms: 220.0, glides: film, ..BotStyle::human(3) };
+            if film {
+                d.listen();
+            }
+            d.idle(5);
+            d.press(Act::Play);
+            d.press(Act::Start);
+            let mut power = 0.0f64;
+            for _ in 0..90 * 40 {
+                d.bot_step();
+                power += d.heard().iter().map(|&v| f64::from(v * v)).sum::<f64>();
+            }
+            let (play, ..) = d.app.running().expect("still playing");
+            assert!(play.score.notes_hit > 20, "{}", play.score.notes_hit);
+            (play.score.score, play.score.notes_hit, play.score.miss, power)
+        };
+        let (plain, film) = (run(false), run(true));
+        assert_eq!((plain.0, plain.1, plain.2), (film.0, film.1, film.2));
+        assert!((film.3 / plain.3 - 1.0).abs() > 0.02, "effects are heard: {} {}", plain.3, film.3);
+    }
 
     // Slow tracks are built on demand. Advance through the loading ring
     // without charging worker scheduling time to the simulated song.
