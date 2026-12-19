@@ -472,7 +472,11 @@ For NO AUDIO, press the title warning or RETRY in Audio settings or calibration.
 
 **3. CHECK.** Shoot eight targets with both offsets applied. Four hits unlock AVG. SHIFT adds the mean error to INPUT once, rounded to 2 ms. Use +/− for individual 2 ms steps. AGAIN tests the new value. DONE shows both offsets.
 
-The first output uses the current offsets. NEW AUDIO flags an unfamiliar output after that. Returning to a saved output restores its offsets automatically.
+**Changing headphones.** Each player saves both offsets by [output type](../crates/quest/src/audio_route.rs). Two Bluetooth headsets share the same offsets. Run CHECK again if the beat feels off.
+
+* The first type takes the current offsets. A new type borrows them and shows NEW AUDIO. Switch away or relaunch before calibrating or editing either value and the prompt returns.
+* CALIBRATE from pause ends the run. From SETTINGS → AUDIO it returns to that tab. Leaving CHECK keeps the accepted offsets.
+* Switching types during a test closes it. The [menu](../crates/game/src/menu/routes.rs) restores both offsets for a saved type. Check them in SETTINGS → INPUT.
 
 ### Tutorial flow
 
