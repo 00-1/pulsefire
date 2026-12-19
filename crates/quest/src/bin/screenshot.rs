@@ -68,7 +68,7 @@ const MAX_KVERTS: f64 = 100.0;
 
 impl Camera<'_> {
     /// Render `scene` from the fixed head pose and write a stereo PNG;
-    /// returns the instance count drawn.
+    /// returns the instances drawn or culled, so a dropped one is missed.
     fn capture(&mut self, scene: &Scene, path: &Path) -> usize {
         self.capture_checked(scene, path, |_| {})
     }
@@ -92,7 +92,7 @@ impl Camera<'_> {
             let work = Work { instances: scene.len(), screens: a[1].saturating_sub(blank) as f64 / eyes, glow: a[1].saturating_sub(b[1]) as f64 / eyes, kverts: a[0] as f64 / f64::from(VIEW_COUNT) / 1e3 };
             self.work.push((name, work));
         }
-        self.renderer.last_instances as usize
+        self.renderer.last_instances + self.renderer.last_culled
     }
 
     /// Draw a frame, optionally to a PNG; returns the vertex and fragment
