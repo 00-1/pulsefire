@@ -27,6 +27,7 @@ pub mod daily;
 pub mod endless;
 mod grade;
 mod guide;
+mod held;
 mod lab;
 mod mission_rows;
 mod next;
@@ -385,11 +386,15 @@ pub struct FrontEnd {
     focus: Option<usize>,
     record_focus: Option<usize>,
     stick_armed: bool,
+    /// When a held stick next moves focus (`held.rs`).
+    stick_repeat: Option<f64>,
     flash: Option<(Act, f64)>,
     /// REWARDS: the row pointed at and since when, and the arena shown.
     reward_aim: (Option<(Key, u8)>, f64),
     arena_look: Option<u8>,
     repeat: [Option<(Act, f64)>; 2],
+    /// A held A/X repeating a focused - or + (`held.rs`).
+    confirm_repeat: Option<(Act, f64)>,
     /// A button being held to confirm: since when and by which trigger
     /// (None = A/X).
     hold: Option<(Act, f64, Option<usize>)>,
@@ -602,10 +607,12 @@ impl FrontEnd {
             focus: None,
             record_focus: None,
             stick_armed: true,
+            stick_repeat: None,
             flash: None,
             reward_aim: (None, 0.0),
             arena_look: None,
             repeat: [None; 2],
+            confirm_repeat: None,
             hold: None,
             result: None,
             grade: grade::Animation::default(),
@@ -772,8 +779,7 @@ impl FrontEnd {
         self.record_focus = None;
         self.reward_aim = (None, self.t);
         self.arena_look = None;
-        self.repeat = [None; 2];
-        self.hold = None;
+        self.cancel_holds();
         if was == Screen::Calibrate && s != Screen::Calibrate && streaming {
             cmds.push(Command::Calibration(CalCommand::Stop));
         }
@@ -793,6 +799,8 @@ impl FrontEnd {
     pub fn cancel_holds(&mut self) {
         self.hold = None;
         self.repeat = [None; 2];
+        self.confirm_repeat = None;
+        self.stick_repeat = None;
     }
 
     /// Section chosen on song select for the selected song (None = whole song).
@@ -964,14 +972,7 @@ impl FrontEnd {
 
         // Consume the stick edge even when a press wins this frame. A held
         // stick must not move focus on the screen we are about to open.
-        let [sx, sy] = input.stick;
-        let mag = sx.abs().max(sy.abs());
-        let navigate = mag > 0.6 && self.stick_armed;
-        if mag < 0.3 {
-            self.stick_armed = true;
-        } else if navigate {
-            self.stick_armed = false;
-        }
+        let navigate = self.stick_step(input);
 
         // Resolve one press against the visible panel. Back wins, then a
         // trigger on a button (visible laser first), then A/X. Never use
@@ -1007,12 +1008,8 @@ impl FrontEnd {
         }
 
         self.repeat_settings(input, cmds);
-        if navigate {
-            let (dx, dy) = if sx.abs() > sy.abs() {
-                (sx.signum(), 0.0)
-            } else {
-                (0.0, sy.signum())
-            };
+        self.repeat_confirm(input, cmds);
+        if let Some((dx, dy)) = navigate {
             let next = match self.focus {
                 None => self.default_focus(),
                 Some(f) => self.layout.neighbour(f, dx, dy).or(Some(f)),
@@ -1066,8 +1063,10 @@ impl FrontEnd {
             self.start_hold(act, trigger, cmds);
             return;
         }
-        if let (Some(h), Act::Dec(_) | Act::Inc(_) | Act::LabTurn(..)) = (trigger, act) {
-            self.repeat[h] = Some((act, self.t + REPEAT_DELAY));
+        match trigger {
+            Some(h) if held::steps(act) => self.repeat[h] = Some((act, self.t + REPEAT_DELAY)),
+            Some(_) => {}
+            None => self.arm_confirm_repeat(act),
         }
         self.activate(act, hand, Some(i), cmds);
     }
@@ -2335,6 +2334,7 @@ mod tests {
     mod calm;
     mod difficulty;
     mod grade;
+    mod held;
     mod practice_reset;
     mod presses;
     mod replay;
