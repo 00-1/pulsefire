@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
+mod ambience;
 mod mix;
 mod speaker;
 mod qa;
@@ -151,6 +152,7 @@ fn main() {
     qa::append(&mut report);
     let level_failures = mix::append(&mut report);
     speaker::append(&mut report);
+    ambience::append(&mut report, &out);
     std::fs::write(out.join("report.md"), &report).expect("report");
     println!("{report}");
     if !level_failures.is_empty() {

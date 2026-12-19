@@ -1354,6 +1354,11 @@ impl Host for XrHost<'_> {
             a.controls().set_music_lowpass(hz, ms);
         }
     }
+    fn ambience(&mut self, bed: u8, level: f32) {
+        if let Some(a) = self.audio {
+            a.controls().set_ambience(bed, level);
+        }
+    }
     fn refresh_rate(&mut self, hz: f32) {
         if self.refresh_ext {
             set_refresh_rate(self.session, hz);

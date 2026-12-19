@@ -201,6 +201,9 @@ pub trait Host {
     fn clear_player(&mut self, _player: usize) {}
     fn volumes(&mut self, music: f32, sfx: f32);
     fn lowpass(&mut self, hz: f32, ms: f32);
+    /// The sound of the world around the player: a bed by
+    /// `catalogue::theme`, level 0..=1. Called every frame.
+    fn ambience(&mut self, _bed: u8, _level: f32) {}
     /// Request a display refresh rate (the host picks the nearest supported
     /// rate at or below it).
     fn refresh_rate(&mut self, _hz: f32) {}
@@ -888,6 +891,7 @@ impl App {
 
     pub fn suspend(&mut self, host: &mut dyn Host) {
         self.away = true;
+        host.ambience(0, 0.0);
         self.fe.cancel_holds();
         self.pause(host);
         self.fe.interrupt_calibration(&mut self.cmds);
@@ -968,6 +972,26 @@ impl App {
         if self.fe.screen() == Screen::Paused && self.fe.audio_fault() == AudioFault::None {
             self.fe.set_audio_fault(AudioFault::Lost);
         }
+    }
+
+    /// Bed and level of the world's sound: full where nothing else plays,
+    /// low under menu music, and in a song only where the arena dims (intro,
+    /// breaks, the breath before a drop). Silent in calibration, where the
+    /// player listens for clicks.
+    fn soundscape(&self) -> (u8, f32) {
+        let song = self.run.as_ref().map_or(self.fe.selected_song(), |r| r.song);
+        let bed = pulsefire_game::catalogue::theme(self.fe.songs[song].id);
+        let level = match (&self.run, self.fe.screen()) {
+            _ if self.away => 0.0,
+            (_, Screen::Calibrate) => 0.0,
+            (Some(r), _) if r.paused_frame.is_none() && r.end_t.is_none() => {
+                let beat = r.prep.tempo.beat_at_seconds(r.last_frame as f64 / f64::from(self.rate));
+                ((0.9 - r.prep.pulses.show.at(beat).level) * 1.25).clamp(0.0, 0.5)
+            }
+            _ if self.preview.is_some() => 0.35,
+            _ => 0.8,
+        };
+        (bed, level)
     }
 
     /// The menu music's (song select preview or results outro loop) beat
@@ -1378,6 +1402,9 @@ impl App {
             self.fe.verify_finished(r, &mut self.cmds);
             self.run_commands(host, input.head);
         }
+
+        let (bed, level) = self.soundscape();
+        host.ambience(bed, level);
 
         // Feedback, scaled by settings.
         let haptic_scale = settings.get(Key::Haptics) as f32 / 100.0;
@@ -2358,6 +2385,8 @@ mod tests {
         deferred: Option<Vec<(String, ReplayWriter)>>,
         /// While locked by a test, replay reads block (slow storage).
         read_gate: Option<Arc<std::sync::Mutex<()>>>,
+        /// Latest `ambience` call.
+        ambience: (u8, f32),
         /// `audio_stalled` calls.
         stalls: usize,
         /// `retry_audio` calls.
@@ -2388,6 +2417,9 @@ mod tests {
             self.cleared.push(player);
         }
         fn lowpass(&mut self, _hz: f32, _ms: f32) {}
+        fn ambience(&mut self, bed: u8, level: f32) {
+            self.ambience = (bed, level);
+        }
         fn audio_stalled(&mut self) {
             self.stalls += 1;
         }
@@ -2451,7 +2483,7 @@ mod tests {
             let deck = Deck::new(Mixer::new(RATE, Arc::new(SfxQueue::new())), transport.clone());
             Rig {
                 app: App::new(Profile::default(), RATE),
-                host: TestHost { transport, deck, cues: Vec::new(), read_only: false, saves: 0, saved: None, player: None, cleared: Vec::new(), volume: 0.0, replays: Vec::new(), deferred: None, read_gate: None, stalls: 0, retries: 0 },
+                host: TestHost { transport, deck, cues: Vec::new(), read_only: false, saves: 0, saved: None, player: None, cleared: Vec::new(), volume: 0.0, replays: Vec::new(), deferred: None, read_gate: None, ambience: (0, 0.0), stalls: 0, retries: 0 },
                 scene: Scene::default(),
                 t_ns: 1_000_000_000,
                 buf: vec![0.0; 2 * 533],
@@ -2787,6 +2819,39 @@ mod tests {
         rig.press(Act::CalDone);
         assert_eq!(rig.app.screen(), Screen::Title);
         assert!(rig.host.saves > saves);
+    }
+
+    #[test]
+    fn the_world_sounds_in_menus_and_pauses_but_not_in_calibration_or_away() {
+        use pulsefire_game::Act;
+        let mut rig = Rig::new();
+        rig.step(&[], None, false);
+        assert_eq!(rig.host.ambience.1, 0.8, "title");
+        rig.press(Act::Play);
+        rig.step(&[], None, false);
+        assert!(rig.app.preview.is_some());
+        let song = rig.app.fe.selected_song();
+        assert_eq!(rig.host.ambience, (pulsefire_game::catalogue::theme(rig.app.fe.songs[song].id), 0.35), "under the preview");
+        rig.app.suspend(&mut rig.host);
+        assert_eq!(rig.host.ambience.1, 0.0);
+        rig.step(&[], None, false);
+        assert_eq!(rig.host.ambience.1, 0.0, "still away");
+
+        let mut rig = Rig::new();
+        rig.press(Act::Calibrate);
+        rig.press(Act::CalStart);
+        rig.step(&[], None, false);
+        assert_eq!(rig.host.ambience.1, 0.0, "only the clicks");
+
+        let mut rig = Rig::new();
+        rig.start_tutorial();
+        for _ in 0..90 {
+            rig.step(&[], None, false);
+        }
+        assert!(rig.host.ambience.1 <= 0.5, "under the music");
+        rig.app.pause(&mut rig.host);
+        rig.step(&[], None, false);
+        assert_eq!(rig.host.ambience.1, 0.8, "paused");
     }
 
     #[test]

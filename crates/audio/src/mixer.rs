@@ -1,5 +1,6 @@
 //! Real-time mixer: scheduled music + immediate feedback one-shots.
 
+use crate::ambience::Ambience;
 use crate::queue::SfxQueue;
 use crate::speaker::SpeakerStage;
 use crate::synth::{midi_to_hz, Instr, Patch, Sfx, Voice, SFX_TAIL_SECS};
@@ -14,7 +15,11 @@ pub struct MixerControls {
     cutoff_hz: AtomicU32,
     sweep_ms: AtomicU32,
     speaker: AtomicBool,
+    /// Soundscape: bed in the top byte, level (of 2^24 - 1) below it.
+    ambience: AtomicU32,
 }
+
+const AMBIENCE_FULL: f32 = 0xFF_FFFF as f32;
 
 /// Cutoff at or above which the music low-pass is bypassed.
 pub const LOWPASS_OPEN_HZ: f32 = 18_000.0;
@@ -27,6 +32,7 @@ impl Default for MixerControls {
             cutoff_hz: AtomicU32::new(20_000.0f32.to_bits()),
             sweep_ms: AtomicU32::new(0f32.to_bits()),
             speaker: AtomicBool::new(false),
+            ambience: AtomicU32::new(0),
         }
     }
 }
@@ -53,6 +59,16 @@ impl MixerControls {
     /// The bass stage for small speakers (see `speaker`); crossfades.
     pub fn set_speaker(&self, on: bool) {
         self.speaker.store(on, Ordering::Relaxed);
+    }
+    /// The sound of the world around the player (`ambience`): bed and level
+    /// 0..=1. Follows the music volume; the mixer fades every change.
+    pub fn set_ambience(&self, bed: u8, level: f32) {
+        let level = (level.clamp(0.0, 1.0) * AMBIENCE_FULL) as u32;
+        self.ambience.store(u32::from(bed) << 24 | level, Ordering::Relaxed);
+    }
+    fn ambience(&self) -> (usize, f32) {
+        let v = self.ambience.load(Ordering::Relaxed);
+        ((v >> 24) as usize, (v & 0xFF_FFFF) as f32 / AMBIENCE_FULL)
     }
     pub fn speaker(&self) -> bool {
         self.speaker.load(Ordering::Relaxed)
@@ -170,6 +186,7 @@ pub struct Mixer {
     kick_bus: Box<[f32]>,
     bass_bus: Box<[f32]>,
     speaker: SpeakerStage,
+    ambience: Ambience,
     /// Current dip (0 = none), and where the last kick is pushing it.
     duck: f32,
     duck_target: f32,
@@ -311,6 +328,7 @@ impl Mixer {
             kick_bus: vec![0.0; 2 * MAX_CHUNK].into_boxed_slice(),
             bass_bus: vec![0.0; 2 * MAX_CHUNK].into_boxed_slice(),
             speaker: SpeakerStage::new(rate),
+            ambience: Ambience::new(rate),
             duck: 0.0,
             duck_target: 0.0,
             delay: Delay::new(rate),
@@ -600,6 +618,9 @@ impl Mixer {
             ramp_gain(out, &mut self.gains[0], music_target, self.music_gain * self.trim);
         }
         self.add_declick(out);
+        // The world goes on while the music is paused, and no cut touches it.
+        let (bed, level) = self.controls.ambience();
+        self.ambience.render_add(out, bed, level * music_target);
         // Feedback rides on top, unaffected by pause and the music filter.
         // A faded voice can leave the biquad ringing. Feed it silence in
         // subsequent callbacks, for at most 20 ms (960 frames at 48 kHz).
