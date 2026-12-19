@@ -363,6 +363,20 @@ mod tests {
     const UP: Sample = Sample { down: false, changed: false, last_change_time: 0 };
 
     #[test]
+    fn a_hand_located_nowhere_is_not_usable() {
+        let good = HandPose { pos: [0.2, 1.3, -0.3], rot: [0.0, 0.0, 0.0, 1.0], valid: true };
+        assert!(usable(good));
+        for bad in [f32::NAN, f32::INFINITY] {
+            for i in 0..7 {
+                let mut p = good;
+                if i < 3 { p.pos[i] = bad } else { p.rot[i - 3] = bad }
+                assert!(!usable(p), "{i}");
+            }
+        }
+        assert!(!usable(HandPose { rot: [0.0; 4], ..good }), "turned no way at all");
+    }
+
+    #[test]
     fn missing_history_on_a_500_degree_per_second_swing() {
         let hand = |t| HandPose {
             valid: true,

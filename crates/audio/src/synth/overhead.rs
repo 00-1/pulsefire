@@ -19,9 +19,8 @@ const FLAGS: u32 = OVERHEAD | POST;
 /// so the voice can tell the two apart by its start frequency.
 const POST_HZ: f32 = 70.0;
 
-/// The buzz falls from this to 88 Hz as the beam goes behind.
+/// The buzz falls from this to [`BUZZ_END`] Hz as the beam goes behind.
 pub(super) const BUZZ_HZ: f32 = 150.0;
-#[cfg(test)]
 const BUZZ_END: f32 = 88.0;
 /// log2(BUZZ_END / BUZZ_HZ), checked below.
 const BUZZ_FALL: f32 = -0.769_387_07;
