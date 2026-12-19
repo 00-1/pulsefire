@@ -599,10 +599,16 @@ unsafe fn run(out: &Path) {
         ("score", legible::digits),
         ("targets", targets::stand_out),
     ];
+    // Two and four minutes: only when asked for, after a change of colours.
+    type Asked = fn(&mut Camera, &Path);
+    let asked: [(&str, Asked); 2] = [("hands", targets::hands), ("palettes", targets::palettes)];
+    for (_, set) in asked.iter().filter(|(name, _)| want.iter().any(|w| w == name)) {
+        set(&mut cam, out);
+    }
     if want.iter().any(|w| w == "store") {
         store::pictures(&mut cam, out);
     }
-    assert!(want.iter().all(|w| w == "arenas" || w == "store" || sets.iter().any(|s| s.0 == w)), "unknown set in {want:?}");
+    assert!(want.iter().all(|w| w == "arenas" || w == "store" || w == "hands" || w == "palettes" || sets.iter().any(|s| s.0 == w)), "unknown set in {want:?}");
     for (i, (name, set)) in sets.iter().enumerate() {
         if want.is_empty() || want.iter().any(|w| w == name || (w == "arenas" && i < 6)) {
             set(&mut cam, out);

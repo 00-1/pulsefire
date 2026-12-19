@@ -174,7 +174,7 @@ pub fn view_of(p: &Profile, song_id: &str) -> game::View {
 }
 
 /// `v` in song `song_id`'s arena with this (base, accent) palette.
-fn in_arena(v: game::View, palette: ([f32; 3], [f32; 3]), song_id: &str) -> game::View {
+pub fn in_arena(v: game::View, palette: ([f32; 3], [f32; 3]), song_id: &str) -> game::View {
     // MIDNIGHT is the high-contrast arena: the plain moor, a near-black sky.
     let midnight = palette == pulsefire_game::catalogue::arena_palette(3, song_id);
     game::View {

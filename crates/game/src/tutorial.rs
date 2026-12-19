@@ -1697,7 +1697,7 @@ mod tests {
     fn colours_lesson_draws_l_and_r_in_the_chosen_hand_colours() {
         let mut t = Tutorial::new(true);
         t.stage = STAGES.iter().position(|&s| s == Stage::Colours).expect("colours stage");
-        let (mag, grn) = ([1.00, 0.25, 0.85], [0.20, 0.95, 0.40]);
+        let (mag, grn) = ([1.00, 0.36, 0.90], [0.20, 0.95, 0.40]);
         let mut q = Vec::new();
         t.overlay(v3(0.0, 1.6, 0.0), 0.0, 0.29, 0.0, [mag, grn], &mut q);
         let has = |c: [f32; 3]| q.iter().any(|q| q.colour == [c[0], c[1], c[2], 1.0]);

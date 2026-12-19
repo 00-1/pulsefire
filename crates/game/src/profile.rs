@@ -281,9 +281,9 @@ impl Key {
 pub const HAND_COLOURS: [(&str, [f32; 3], [f32; 3]); 4] = [
     ("DEFAULT", [0.10, 0.85, 1.00], [1.00, 0.62, 0.12]),
     // Deuteranopia/protanopia: blue vs orange-yellow.
-    ("BLU/YEL", [0.20, 0.45, 1.00], [1.00, 0.80, 0.10]),
+    ("BLU/YEL", [0.28, 0.56, 1.00], [1.00, 0.80, 0.10]),
     // Tritanopia: magenta vs green.
-    ("MAG/GRN", [1.00, 0.25, 0.85], [0.20, 0.95, 0.40]),
+    ("MAG/GRN", [1.00, 0.36, 0.90], [0.20, 0.95, 0.40]),
     ("MONO", [0.92, 0.92, 0.92], [0.92, 0.92, 0.92]),
 ];
 
