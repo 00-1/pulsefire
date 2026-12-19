@@ -54,7 +54,7 @@ A thin **progress line** under the life bar fills until the last note. Tutorial,
 
 **Enemies** (2026-12-19, Claude worker 1; `quest/src/enemies.rs`). Every target is a voxel creature or machine. Each biome has three common species and a heavy one. [Glasswork’s four rays](LOOK.md#glasswork) live only in its glass canyon. The body is in the hand's colour, or near white for either hand; wings, legs and gears are in a second colour that is never close to a hand's. They face the player and move on the beat, but the body never leaves the judged point. What tells the kinds apart is the same everywhere: the body colour, the side bar, the ring, steel for armour and shields, and the X of a mine. Shells from REWARDS are worn on top: a ring, four cubes, or a crystal.
 
-**Boss** (`quest/src/boss.rs`). For the last eight bars of a song's last drop the heavy species rises, giant, behind the targets. They come out of it and are on their own lines after 40% of the approach. They are the chart's notes, with the usual score; armoured, splitting and shielded ones are 1.6 times as likely there. Each hit wears down the plates around it. With 60% of them it bursts on its last note, otherwise it sinks away. It has no part in the score. Whole songs only: not in section practice, ENDLESS or the tutorial.
+**Boss** (`quest/src/boss.rs`). For the last eight bars of a song's last drop the heavy species rises, giant, behind the targets. They come out of it and are on their own lines after 40% of the approach. They are the chart's notes, with the usual score; armoured, splitting and shielded ones are 1.6 times as likely there. Each hit wears down the plates around it. With 60% of them it bursts on its last note, otherwise it sinks away. It has no part in the score. Practising that drop brings the boss back on every loop and on resume, at the chosen tempo. The tutorial has no boss.
 
 ### Obstacles
 
@@ -356,6 +356,7 @@ ENDLESS is the last page of the TOUR screen (`game/src/menu/endless.rs`): drops 
 
 * Each drop is one DROP section with its own count-in. Songs come in shuffled laps, never the same one twice running, and laps alternate between a song's drops.
 * Life, score, combo and multiplier carry over from drop to drop.
+* A boss rises for the last eight bars of every third drop, including after reaching Expert and in 1 HAND. It throws the notes of the current drop, even when that is a song’s first drop. Pausing keeps the damage dealt. Clearing the drop still depends on life alone.
 * The ramp: three drops on the chosen difficulty, three on the next, up to Expert (its locks do not apply inside a run). After three Expert drops every second one has FADE, and the life bar loses 12 of its 100 for good with each drop, down to 10 (one Expert miss). The lost part is drawn dark red. The `endless` test prints where simulated players end (steady and loose, from Normal).
 * **1 HAND** on the page gives the dominant hand every drop alone, with the same ramp but no FADE, and keeps its own bests (profile key `endless-1hand`).
 * One try: RESTART is off. A pause resumes with the usual count-in. QUIT keeps the drops cleared so far.

@@ -147,10 +147,33 @@ impl Camera<'_> {
     }
 }
 
+/// Play through the first step of the ramp, keeping the other menu
+/// captures' song choices and profile intact.
+fn endless_boss(cam: &mut Camera, out: &Path) {
+    use pulsefire::{boss, enemies};
+    let mut d = Driver::new(Profile::default());
+    d.press(Act::Tour);
+    d.press(Act::PrevTour);
+    d.press(Act::StartTour);
+    let up = |d: &Driver| enemies::bodies(&d.scene).any(|b| b.scale[2] == boss::SIZE && b.pos[..3] == boss::CENTRE);
+    d.bot_until(90 * 240, up);
+    // Let some plates come off and catch the next wave on its way in.
+    d.bot_until(90 * 3, |_| false);
+    assert_eq!(d.app.fe.endless_run().unwrap().cleared, 2);
+    assert!(up(&d), "the boss is behind the targets in DROP 3");
+    cam.app(&d, out, "app-endless-boss", Screen::Playing);
+    d.bot_until(90 * 30, |d| !up(d));
+    d.bot_until(16, |_| false);
+    assert_eq!(d.app.fe.endless_run().unwrap().cleared, 2);
+    assert!(!up(&d), "the boss breaks before the next drop");
+    cam.app(&d, out, "app-endless-burst", Screen::Playing);
+}
+
 /// Every front-end screen, reached through the real `App` with a pointer and
 /// a perfect bot on a lock-step audio deck (`pulsefire::harness`).
 fn app_screens(cam: &mut Camera, out: &Path) {
     const S: usize = 90; // display frames per second
+    endless_boss(cam, out);
     let mut d = Driver::new(Profile::default());
     d.idle(S / 2);
     cam.app(&d, out, "app-title", Screen::Title);
