@@ -10,7 +10,7 @@
 | Ways to play | Single songs, TOUR, ENDLESS, DAILY, section and slow-tempo practice, five-way modifier chip (none, MIRROR, FADE, 1 LIFE, 1 HAND) |
 | Sound | Every song's world has its own procedural soundscape (volume: SETTINGS > AUDIO > WORLD); the music gains a layer at x2, x4 and x8 |
 | Progress | Stars, three missions per chart, medals, unlocks, records, replays, four player slots with a crown per chart |
-| First launch | STAND or SIT, 24 clicks, the tutorial, then a first song on Easy; every step can be skipped |
+| First launch | STAND or SIT, 24 clicks (steady taps are taken without a press), the tutorial, then a first song on Easy; every step can be skipped. The title and song select show more as the player progresses |
 | Setup | Calibration per audio output, seated mode, aim assist, hand colours, recentre, refresh rate |
 | Responsiveness | AAudio low-latency stream, shots judged on the audio clock at trigger time (practice at sync time if XR conversion is unavailable), a `perf` log line and HUD |
 
@@ -148,3 +148,10 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - **CI** runs Clippy for the lints that point at faults; style hints are off.
   - **Verified in CI** on the branch: all nine [Android jobs](https://github.com/00-1/pulsefire/actions/runs/50511697110) at 6c6f6de, with the soak, and the [emulator](https://github.com/00-1/pulsefire/actions/runs/50512129426) at d297e82. [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50511018202) passed on an earlier version of the same change. On the host all 684 Quest library tests pass at d297e82.
   - **Untested on a controller.** The 10 ms allowed for the motor is a guess, so the pulses may still sit a little early or late (**pulses on the beat** in [headset-checks](docs/headset-checks.md)).
+
+- 2026-12-19 · Claude worker 7 (lw7): **a simpler first launch and stronger hits** (M-RETURN A1, A2, A5, A6, D1 to D4, D6, D7).
+  - **First launch.** New players get OBSTACLES LOW. Steady taps near the beat are accepted without a press or a number. Taps that are uneven or over 60 ms off still ask. The title shows TUTORIAL and CALIBRATE only while they are still to do. Song select shows the song, its difficulties and PLAY until the player has three stars or has tried that song.
+  - **Hits.** A Perfect's shards and ring hang for 30 ms before they fly. A hit whitens its tracer, which is now half as wide. The last shot through armour throws more shards and two rings, and a dead boss throws up embers. The multiplier's light drops at once on a break. Perfect and Great show no word unless REDUCE MOTION is on. Perfect's second partial is now in tune, except on burst pips.
+  - **Timing is unchanged.** Judgement, the hit sound's start and the haptics are as before; the hang is drawing only.
+  - **Verified in CI** at 1cfd281: [Android](https://github.com/00-1/pulsefire/actions/runs/50512490671), all nine jobs with the soak and every bot gate, the [emulator](https://github.com/00-1/pulsefire/actions/runs/50512514988) and [all three Monado sessions](https://github.com/00-1/pulsefire/actions/runs/50512508346). A simulated new player reaches the first song in three presses.
+  - **Untested on Quest 3.** Nobody has seen or heard these. See the two new lines at the top of [headset-checks](docs/headset-checks.md): the hang could read as a stutter, and a 6 mm tracer could shimmer.
