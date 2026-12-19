@@ -589,6 +589,11 @@ impl Replay {
         judge.update_inputs(&[], end, &mut out);
         for o in &out {
             score.apply(o);
+            // Draining the judge also resolves the unplayed chart. Keep its
+            // outcome stream for pace, but stop the run statistics here.
+            if score.failed {
+                break;
+            }
         }
         Ok((score, out))
     }

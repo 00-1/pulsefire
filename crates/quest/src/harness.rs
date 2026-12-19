@@ -217,6 +217,7 @@ pub struct Driver {
     pub held: [bool; 2],
     /// Controllers with valid, tracked poses.
     tracked: [bool; 2],
+    frozen_head: Option<[f32; 3]>,
     head: [f32; 3],
     hands: [[f32; 3]; 2],
     buf: Vec<f32>,
@@ -260,6 +261,7 @@ impl Driver {
             aim: [[0.0, -0.1, -1.0]; 2],
             held: [false; 2],
             tracked: [true; 2],
+            frozen_head: None,
             head: HEAD,
             hands: HANDS,
             buf: vec![0.0; 2 * STEP as usize],
@@ -317,7 +319,8 @@ impl Driver {
             t: self.t_ns as f64 / 1e9,
             now_ns: self.t_ns,
             display_ns: self.t_ns,
-            head: self.head(),
+            head: self.frozen_head.unwrap_or_else(|| self.head()),
+            head_lost: self.frozen_head.is_some(),
             head_rot: math::QUAT_ID,
             yaw: 0.0,
             hands,
@@ -615,6 +618,80 @@ mod tests {
         assert!(d.app.fe.selected_section().is_none());
         d.press(Act::Start);
         assert_eq!(play_then_pause(&mut d), full);
+    }
+
+    #[test]
+    fn a_frozen_head_is_safe_but_a_tracked_collision_ends_one_life_even_in_replay() {
+        use crate::songbank::Prepared;
+        use pulsefire_audio::song::CATALOGUE;
+        use pulsefire_core::{chart::Difficulty, modifier::Modifier, replay::Replay, score::Grade};
+
+        for m in [Modifier::None, Modifier::OneLife] {
+            let mut d = Driver::new(Profile { tutorial_done: true, calibrated: true, ..Profile::default() });
+            d.idle(5);
+            d.press(Act::Play);
+            d.press(Act::Diff(Difficulty::Hard));
+            for _ in Modifier::ALL {
+                if d.app.fe.chosen_modifier() == m {
+                    break;
+                }
+                d.press(Act::Mods);
+            }
+            d.press(Act::Start);
+            let song = d.app.fe.selected_song();
+            let limit = 90 * (d.app.fe.songs[song].secs as usize + 15);
+            let walls = d.app.running().unwrap().0.judge.obstacles().list();
+            let total = walls.len() as u32;
+            let first = walls[0].frame;
+            let second = walls[1].frame;
+            let reach = |d: &mut Driver, at| {
+                d.bot_until(limit, |d| d.app.running().is_none_or(|(_, _, f)| f >= at));
+                assert!(d.app.running().unwrap().2 >= at);
+            };
+
+            // Identical centred pose at both contacts. Only the second is tracked.
+            d.dodges = false;
+            reach(&mut d, first - 10 * STEP);
+            d.frozen_head = Some(d.head);
+            // Cover -80..+20 ms inside the 150 ms tracking grace period.
+            let lost_at = d.t_ns;
+            reach(&mut d, first + 3 * STEP);
+            assert!(d.t_ns - lost_at < crate::lifecycle::HEAD_GRACE_NS);
+            d.frozen_head = None;
+            reach(&mut d, first + 20 * STEP);
+            let s = &d.app.running().unwrap().0.score;
+            assert_eq!((s.obstacles_passed, s.obstacles_hit), (1, 0));
+            reach(&mut d, second + 4 * STEP);
+            d.dodges = true;
+            d.bot_until(limit, |d| d.screen() == Screen::Results);
+            let (r, progress) = d.app.fe.result().unwrap();
+            assert_eq!((r.modifier, r.acc_bp), (m, 10000));
+            assert!(!r.full_combo && !r.perfect_run);
+            let replay = Replay::from_bytes(&d.host.replays[0].1).unwrap();
+            // The ghost loses only its head. The blasters keep playing.
+            for (frame, tracked) in [(first, false), (second, true)] {
+                let pose = replay.poses.iter().min_by_key(|p| p.frame.abs_diff(frame)).unwrap();
+                assert!((pose.frame - frame).abs() < 3 * STEP);
+                assert_eq!(pose.head.is_some(), tracked);
+                assert!(pose.hands.iter().all(Option::is_some));
+            }
+            let prep = Prepared::build(CATALOGUE[song], RATE);
+            let chart = prep.replay_chart(r.difficulty, &replay.header);
+            let (s, _) = replay.play_back(&chart).unwrap();
+            assert_eq!((s.obstacles_passed, s.obstacles_hit, s.miss), (r.obstacles.0, 1, 0));
+            assert_eq!((s.score, s.max_combo), (r.score, r.max_combo));
+            if m == Modifier::OneLife {
+                assert_eq!((r.grade, r.obstacles), (Grade::F, (1, 2)));
+                assert!(progress.medal.is_none() && s.failed);
+                d.press(Act::Retry);
+                reach(&mut d, second + i64::from(RATE) / 2);
+                let s = &d.app.running().unwrap().0.score;
+                assert!(s.one_life && s.perfect_run());
+                assert_eq!((s.obstacles_passed, s.obstacles_hit), (2, 0));
+                continue;
+            }
+            assert_eq!(r.obstacles, (total - 1, total));
+        }
     }
 
     #[test]
