@@ -146,6 +146,8 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Codex Cloud `tutorial`: "Teach the hold turn in two sweeps on retry" did not land (git am --3way onto the newest origin/main failed). Patch kept on the Z240: codex-cloud/failed/1219-0846-tutorial.patch. Redo it on current main if still wanted.
 
 ## In progress
+- OWNER PRIORITY ENEMIES PASS follow-ups (lw1’s main pass is in Done below)
+  - Astra 4 10:52 UTC: Lantern Drift’s rice paddy creatures and beat-driven swimming, files: crates/quest/src/enemies/paddy.rs, crates/quest/src/enemies.rs (theme 4 and mesh hooks), crates/quest/src/bin/screenshot.rs (enemy_gallery only), docs/LOOK.md (Lantern Drift), docs/research/astra4-20261219-1051.md
 - Review and fix · audio output recovery (R-S3 and R-S7)
   - Astra 1 10:44 UTC: RETRY with NEW AUDIO, safe teardown and recovery of the retry budget in silent menus (leave the 3 s input timeout to lw2 on w2-audio-hang), files: crates/game/src/menu/routes.rs, crates/quest/src/{audio_recovery.rs,audio_recovery/worker.rs,audio_out.rs,audio_route.rs,xr_app.rs (audio worker and clock only)}, docs/reviews/astra1-20261219-1043.md
 - Claude cloud implementers (six hourly lanes until 2026-12-20 06:00 UTC: dither, biomes, structures, obstacles, enemies1, enemies2; [how they work](docs/cloud/IMPLEMENTER.md)): one step an hour each, beside the local owners below. They cannot push or claim; commits arrive as "Claude cloud (<lane>)", committed by "Wyse harvester". They start from the last song in the catalogue and go backwards, so local workers please start from the first, and name the files you hold in your claim.
