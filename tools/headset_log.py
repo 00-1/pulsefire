@@ -108,6 +108,8 @@ class Log:
         self.xruns_total = 0
         self.mixed_callbacks = False
         self.mixed_over = 0
+        self.mixed_frames = False
+        self.mixed_missed = 0
         for raw in lines:
             m = TAG.search(raw)
             if m:
@@ -122,6 +124,7 @@ class Log:
             self.errors.append(s)
         if "start" in got:
             self.close("app restarted")
+            self.mixed_frames = False
             self.mixed_callbacks = False
             self.launches.append({"build": got["start"][1], "glow": "on", "poll": "off", "eye": "-"})
             self.missed = self.frames = self.xruns = None
@@ -136,6 +139,7 @@ class Log:
         # resume between two samples makes that interval ambiguous.
         if got.keys() & {"run", "pause", "resume", "quit", "end"}:
             self.mixed_callbacks = True
+            self.mixed_frames = True
         if "run" in got:
             self.close("restarted")
             words = dict(w.split("=", 1) for w in s.split() if "=" in w)
@@ -169,6 +173,11 @@ class Log:
         f = [num(x) for x in got["frame"]]
         missed, frames = grown(self.missed, f[4]), grown(self.frames, f[5])
         self.missed, self.frames = f[4], f[5]
+        # Frame counters advance even when the callback report is absent.
+        if self.mixed_frames:
+            self.mixed_missed += missed
+            self.mixed_frames = False
+            missed = frames = 0
         if "cb" in got:
             over = num(got["cb"][2])
             if self.mixed_callbacks:
@@ -279,6 +288,8 @@ def checks(log):
             add("A5", "NOT SEEN", f"{hz} Hz: GPU times")
         else:
             add("A5", "PASS" if gpu <= budget else "FAIL", f"{hz} Hz: worst GPU p99 {gpu:.1f} ms (budget {budget} ms)")
+    if log.mixed_missed:
+        add("A4", "LOOK", f"missed frames across playback transitions: {log.mixed_missed:.0f}")
     if h["sync"]:
         add("A4", "LOOK", "tap>app and tap>eye (p50/p99, ms) are in the table: compare runs that differ only in poll")
     for point, ms, at in h["lead"][-1:]:
@@ -417,6 +428,17 @@ def self_test():
     stream.line("run quit")
     stream.line(tick)
     assert stream.mixed_over == 5
+
+    boundary = Log([])
+    boundary.line("run start kind=song song=glasswork diff=normal")
+    boundary.line(tick)
+    boundary.line("run pause")
+    boundary.line("run resume")
+    boundary.line(tick.split(" |")[0].replace("3/900", "13/990"))
+    boundary.line(tick.replace("3/900", "13/1080"))
+    assert boundary.mixed_missed == 10 and boundary.run["missed"] == 0
+    assert boundary.run["frames"] == 90 and boundary.mixed_over == 2
+    assert ("A4", "LOOK", "missed frames across playback transitions: 10") in checks(boundary)
 
     short = Log([])
     short.line("run start kind=song song=glasswork diff=normal")
