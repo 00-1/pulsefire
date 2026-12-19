@@ -435,7 +435,7 @@ A profile nobody has played on opens a guide instead of the title (`game/src/men
 1. **STAND** or **SIT** sets SEATED.
 2. **Clicks:** step 1 of the calibration only, about 16 s. Past 60 ms the delay is the output's own (Bluetooth), so the picture is held back by the same amount until the full calibration measures it. Skipped when there is no sound or no exact trigger time.
 3. **The tutorial.**
-4. **PLAY** on its results starts Glasswork on Easy. Song select also starts on Easy until a song has been finished.
+4. **PLAY** on its results starts Glasswork on Easy. After a launch, song select opens on the difficulty played most (Easy at first).
 
 SKIP leads on from the clicks, and from STAND / SIT to the title. B/Y in the clicks goes back. An unused or emptied player slot opens the guide too. CALIBRATE on the title still has all three steps.
 
