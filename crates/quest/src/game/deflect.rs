@@ -134,7 +134,8 @@ impl Play {
         tipped(centre(pos, face, size, side), face, size, lean)
     }
 
-    /// The clink still plays on every stray, including a shield strike.
+    /// The clink still plays on every stray, including a shield strike. A
+    /// stray that misses every shield may still ring off the boss's armour.
     pub(super) fn stray_feedback(&mut self, press: &Input, outcome: usize, t: f64, cues: &mut Vec<Cue>) {
         let pan = if press.hand == Hand::Left { -0.5 } else { 0.5 };
         cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Stray, pan, gain: 0.5, variant: 0 }));
@@ -146,6 +147,10 @@ impl Play {
             self.clangs.push(Clang { target, t0: t });
             CLANG_HAPTIC
         } else {
+            // A stray into the boss rings off its armour (`Boss::stray`).
+            if let Some(b) = &mut self.boss {
+                b.stray(press.ray, press.frame, self.rate, t);
+            }
             (0.20, 8)
         };
         cues.push(Cue::Haptic { hand: press.hand as usize, amplitude, ms });
@@ -471,5 +476,35 @@ mod tests {
         shoot_at(&mut p, SHIELD_X);
         assert_eq!(p.clangs.len(), 1);
         assert!(swing(&p.clangs, 0, 10.0) > 0.0 && swing(&p.clangs, 1, 10.0) == 0.0);
+    }
+
+    #[test]
+    fn a_stray_into_the_boss_rings_its_armour_in_play_and_watch() {
+        let boss_plates = |p: &Play, frame: i64| {
+            let mut scene = Scene::default();
+            p.build_scene(frame, 10.0, 0.0, &[HandPose::default(); 2], &mut scene);
+            scene.lists[MeshId::Cube as usize].iter().filter(|g| g.color[3] == 0.5 && g.scale[0] > 2.0).map(|g| (g.pos, g.color)).collect::<Vec<_>>()
+        };
+        let mut p = guard("R");
+        let due = p.judge.targets()[0].frame;
+        let frame = due - p.judge.approach_frames() * 3 / 4;
+        let up = frame - i64::from(RATE) / 2;
+        p.boss = Boss::new(up, due + 1, 6);
+        let still = boss_plates(&p, frame);
+        assert_eq!(still.len(), 8);
+        let mut cues = Vec::new();
+        p.queue_shot(frame, Hand::Left, aim([-0.3, 1.3, -0.4], v(boss::CENTRE)), 10.0);
+        p.update(frame, 10.0, &mut cues);
+        assert_eq!((p.score.stray, p.score.score, p.clangs.len()), (1, 0, 0), "a stray as any other");
+        assert!(cues.contains(&Cue::Haptic { hand: 0, amplitude: 0.20, ms: 8 }), "the stray buzz");
+        let rung = boss_plates(&p, frame);
+        assert_eq!(rung.len(), still.len());
+        assert!(rung.iter().zip(&still).all(|(r, s)| r.0 != s.0 && r.1[..3].iter().sum::<f32>() > s.1[..3].iter().sum::<f32>()), "every plate shivers and brightens");
+        // WATCH rings it the same from the recorded ray.
+        let mut watch = guard("R");
+        watch.boss = Boss::new(up, due + 1, 6);
+        let mut next = 0;
+        watch.watch(&p.replay.inputs, &mut next, frame, 10.0, &mut Vec::new());
+        assert_eq!(boss_plates(&watch, frame), rung);
     }
 }

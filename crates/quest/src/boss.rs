@@ -8,6 +8,7 @@ use crate::enemies::{self, Species, Stance};
 use crate::game::{Scene, View};
 use crate::math::{self, QUAT_ID};
 use crate::mesh::MeshId;
+use pulsefire_core::geom::{ray_sphere, v3, Ray};
 
 /// Behind the spawn shell, above the land: every target passes in front.
 pub const CENTRE: [f32; 3] = [0.0, 5.6, -27.0];
@@ -41,6 +42,16 @@ pub(crate) const STAGGER_BUZZ: f32 = 0.7;
 /// A boss that gets away turns its back on the player over this long as it
 /// starts to sink, so fleeing never looks like a burst cut short.
 const TURN_SECS: f32 = 0.6;
+/// A stray shot that flies into it while it fights rings off its armour:
+/// the plates shake to and fro along their circle for `SHIVER_SECS` and their steel
+/// brightens. The player sees that only its targets wear it down. A shot
+/// counts if it passes within `SHIVER_REACH` of its middle, the circle the
+/// plates ride on.
+const SHIVER_SECS: f32 = 0.3;
+const SHIVER_HZ: f32 = 18.0;
+/// Most that a plate swings along its circle, in metres.
+const SHIVER_M: f32 = 0.45;
+const SHIVER_REACH: f32 = 1.5 * SIZE;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Boss {
@@ -54,6 +65,8 @@ pub struct Boss {
     flash: f64,
     /// Display-clock seconds of the half-way stagger.
     reeled: Option<f64>,
+    /// Display-clock seconds a stray last rang off its armour.
+    rang: Option<f64>,
     /// Display-clock seconds each plate was knocked off.
     fell: [Option<f64>; PLATES as usize],
     /// Display-clock seconds it was killed, or got away.
@@ -75,7 +88,7 @@ impl Boss {
     /// For the `targets` (no mines) judged in frames `from..to`; None if there
     /// are too few to make a fight.
     pub fn new(from: i64, to: i64, targets: u32) -> Option<Boss> {
-        (targets >= 6).then(|| Boss { from, to, left: targets, need: (targets as f32 * TO_KILL).ceil() as u32, hits: 0, flash: -1.0, reeled: None, fell: [None; PLATES as usize], killed: None, escaped: None })
+        (targets >= 6).then(|| Boss { from, to, left: targets, need: (targets as f32 * TO_KILL).ceil() as u32, hits: 0, flash: -1.0, reeled: None, rang: None, fell: [None; PLATES as usize], killed: None, escaped: None })
     }
 
     /// Song frame where the rise begins, independent of the display and
@@ -138,6 +151,32 @@ impl Boss {
     fn reel(&self, t: f64) -> f32 {
         let Some(t0) = self.reeled else { return 0.0 };
         let s = (t - t0) as f32 / REEL_SECS;
+        if !(0.0..1.0).contains(&s) {
+            return 0.0;
+        }
+        (1.0 - s) * (1.0 - s)
+    }
+
+    /// A stray shot along `ray` at song frame `frame` and
+    /// display time `t`: if it is up, still fighting, with armour on, and the
+    /// shot passes through its plates' circle, the armour rings. True if so.
+    /// The score is untouched: it is a stray as any other.
+    pub fn stray(&mut self, ray: Ray, frame: i64, rate: u32, t: f64) -> bool {
+        if self.outcome().is_some() || self.plates() == 0 || self.risen(frame, rate, t) < 1.0 {
+            return false;
+        }
+        if ray_sphere(ray, v3(CENTRE[0], CENTRE[1], CENTRE[2]), SHIVER_REACH).is_none() {
+            return false;
+        }
+        self.rang = Some(t);
+        true
+    }
+
+    /// How hard its armour rings at display time `t`, 1 at the stray and
+    /// falling to 0 over [`SHIVER_SECS`].
+    fn ring(&self, t: f64) -> f32 {
+        let Some(t0) = self.rang else { return 0.0 };
+        let s = (t - t0) as f32 / SHIVER_SECS;
         if !(0.0..1.0).contains(&s) {
             return 0.0;
         }
@@ -223,6 +262,16 @@ impl Boss {
         // Its armour circles it, and goes piece by piece.
         let turn = beat.map_or(0.0, |b| (b / 8.0).rem_euclid(1.0) as f32) * std::f32::consts::TAU;
         let on = self.plates();
+        // A stray rang off it: the plates still on it shake along their
+        // circle, each against its neighbours, and their steel brightens.
+        // Reduce Motion keeps only the brightening.
+        let ring = self.ring(t);
+        let shake = if view.reduce_motion || ring <= 0.0 {
+            0.0
+        } else {
+            ring * (std::f32::consts::TAU * SHIVER_HZ * (t - self.rang.unwrap_or(t)) as f32).cos()
+        };
+        let steel = trim.map(|c| c + (1.0 - c) * 0.5 * ring);
         for k in 0..PLATES {
             // A knocked-off plate is thrown out from its place and drops,
             // tumbling and shrinking. Reduce Motion only takes it away.
@@ -231,7 +280,8 @@ impl Boss {
                 Some(t0) if !view.reduce_motion && t >= t0 && ((t - t0) as f32) < FALL_SECS => (t - t0) as f32,
                 _ => continue,
             };
-            let a = turn + k as f32 / PLATES as f32 * std::f32::consts::TAU;
+            let jolt = if k < on { shake * if k % 2 == 0 { 1.0 } else { -1.0 } } else { 0.0 };
+            let a = turn + k as f32 / PLATES as f32 * std::f32::consts::TAU + jolt * SHIVER_M / (1.5 * SIZE);
             let o = [1.5 * SIZE * a.sin(), 1.15 * SIZE * a.cos()];
             let out = PLATE_OUT * fall;
             let drop = 0.5 * PLATE_G * fall * fall;
@@ -241,7 +291,8 @@ impl Boss {
                 rot = math::quat_mul(rot, math::quat_axis_angle([1.0, 0.0, 0.0], 0.6 * PLATE_SPIN * fall));
             }
             let shrink = 1.0 - (fall / FALL_SECS).powi(2);
-            scene.push(MeshId::Cube, at, [2.2 * live * shrink, 0.9 * live * shrink, 0.5 * shrink], rot, [trim[0], trim[1], trim[2], 0.5]);
+            let rgb = if k < on { steel } else { trim };
+            scene.push(MeshId::Cube, at, [2.2 * live * shrink, 0.9 * live * shrink, 0.5 * shrink], rot, [rgb[0], rgb[1], rgb[2], 0.5]);
         }
     }
 }
@@ -451,5 +502,51 @@ mod tests {
         let (rm, _) = body(&b, 2.0, &calm);
         assert_eq!(rm.pos[..3], CENTRE);
         assert_eq!(rm.rot, QUAT_ID);
+    }
+
+    #[test]
+    fn a_stray_into_it_rings_off_its_armour_and_wears_nothing_down() {
+        let plates = |b: &Boss, t: f64, view: &View| {
+            let mut s = Scene::default();
+            b.scene(1500, RATE, t, 4.0, view, 1.0, &mut s);
+            s.lists[MeshId::Cube as usize].clone()
+        };
+        let view = View::default();
+        let head = v3(0.0, 1.6, 0.0);
+        let at = |p: [f32; 3]| Ray { origin: head, dir: v3(p[0], p[1] - 1.6, p[2]) };
+        let mut b = Boss::new(1000, 2000, 10).unwrap();
+        let still = plates(&b, 1.0, &view);
+        let armour = b.armour();
+        // Wide of it, behind the player, or before it has risen: nothing.
+        assert!(!b.stray(at([20.0, 1.6, -27.0]), 1500, RATE, 1.0), "wide of it");
+        assert!(!b.stray(Ray { origin: head, dir: v3(0.0, 0.0, 1.0) }, 1500, RATE, 1.0), "behind the player");
+        assert!(!b.stray(at(CENTRE), 0, RATE, 1.0), "still rising");
+        assert_eq!(plates(&b, 1.0, &view), still);
+        // Through its plates' circle, off its middle: the armour rings.
+        assert!(b.stray(at([CENTRE[0] + SIZE, CENTRE[1], CENTRE[2]]), 1500, RATE, 1.0));
+        assert_eq!(b.armour(), armour, "a stray wears nothing down");
+        let rung = plates(&b, 1.0, &view);
+        assert_eq!(rung.len(), still.len(), "no plate comes off");
+        for (r, s) in rung.iter().zip(&still) {
+            let moved = (0..3).map(|i| (r.pos[i] - s.pos[i]).powi(2)).sum::<f32>().sqrt();
+            assert!(moved > 0.05 && moved < SHIVER_M + 1e-3, "each plate shakes, a little: {moved}");
+            assert!(r.color[..3].iter().sum::<f32>() > s.color[..3].iter().sum::<f32>() + 0.05, "its steel brightens");
+        }
+        // Neighbours shake against each other.
+        let side = |m: &crate::game::Instance, s: &crate::game::Instance| m.pos[0] - s.pos[0];
+        assert!(side(&rung[0], &still[0]) * side(&rung[1], &still[1]) <= 0.0 || side(&rung[2], &still[2]) * side(&rung[1], &still[1]) <= 0.0);
+        assert_eq!(plates(&b, 1.0 + f64::from(SHIVER_SECS), &view), still, "and settles");
+        // Reduce Motion keeps the plates where they are and only brightens them.
+        let calm = View { reduce_motion: true, ..View::default() };
+        let (rm, rm_still) = (plates(&b, 1.0, &calm), plates(&b, 2.0, &calm));
+        for (r, s) in rm.iter().zip(&rm_still) {
+            assert_eq!((r.pos, r.rot), (s.pos, s.rot));
+            assert!(r.color[..3].iter().sum::<f32>() > s.color[..3].iter().sum::<f32>() + 0.05);
+        }
+        // Once the fight is decided strays ring nothing.
+        let (mut dead, _) = fight(20, 0);
+        assert!(!dead.stray(at(CENTRE), 1500, RATE, 3.0));
+        let (mut gone, _) = fight(1, 9);
+        assert!(!gone.stray(at(CENTRE), 1500, RATE, 2.0));
     }
 }
