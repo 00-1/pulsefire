@@ -482,9 +482,39 @@ pub struct Profile {
     /// Lines this build does not understand (a newer build's line kinds and
     /// settings, offsets for unknown audio routes), kept verbatim and
     /// written back after the known lines so a round trip through an older
-    /// build loses nothing. Trailing fields a newer build added to a known
-    /// kind are not kept: that kind is rewritten in this build's shape.
+    /// build loses nothing.
     pub extra: Vec<String>,
+    /// Appended fields keyed by row identity, independent of save order.
+    pub tails: std::collections::BTreeMap<String, String>,
+}
+
+// Number of fields we write and length of the identifying prefix.
+// Practice also needs the section length, stored after the result.
+fn layout(kind: &str) -> (usize, usize) {
+    match kind {
+        "set" => (3, 2),
+        "seen" | "route" => (2, 2),
+        "offsets" => (4, 2),
+        "best" => (12, 3),
+        "practice" => (7, 4),
+        "medal" => (4, 3),
+        "tour" => (6, 3),
+        "daily" => (7, 4),
+        "career" => (4, 1),
+        _ => (2, 1), // header, tutorial, calibrated
+    }
+}
+
+fn row_key(f: &[&str]) -> String {
+    // Numeric keys may have leading zeroes in a hand-edited file.
+    let number = |s: &str| s.parse::<u32>().expect("validated profile number");
+    if let ["daily", day, song, bit, ..] = f {
+        return format!("daily {} {song} {}", number(day), number(bit));
+    }
+    if let ["practice", song, diff, start, _, _, bars, ..] = f {
+        return format!("practice {song} {diff} {} {}", number(start), number(bars));
+    }
+    f[..layout(f[0]).1].join(" ")
 }
 
 /// Lifetime totals over finished songs (plays are counted by the records).
@@ -698,8 +728,20 @@ impl Profile {
         if let Some(d) = &self.daily {
             let _ = writeln!(s, "daily {} {} {} {} {} {}", d.day, d.song, d.modifier.medal_bit(), u8::from(d.done), d.streak, d.best);
         }
-        if self.career != Career::default() {
+        if self.career != Career::default() || self.tails.contains_key("career") {
             let _ = writeln!(s, "career {} {} {}", self.career.hits, self.career.combo, self.career.secs);
+        }
+        if !self.tails.is_empty() {
+            let rows = std::mem::take(&mut s);
+            for row in rows.lines() {
+                s.push_str(row);
+                let fields: Vec<_> = row.split_whitespace().collect();
+                if let Some(tail) = self.tails.get(&row_key(&fields)) {
+                    s.push(' ');
+                    s.push_str(tail);
+                }
+                s.push('\n');
+            }
         }
         for l in &self.extra {
             let _ = writeln!(s, "{l}");
@@ -724,7 +766,12 @@ impl Profile {
             return Err(ProfileError::UnsupportedVersion(ver));
         }
         let mut p = Profile::default();
+        let tail = h.collect::<Vec<_>>().join(" ");
+        if !tail.is_empty() {
+            p.tails.insert("pulsefire-profile".into(), tail);
+        }
         for (ln, l) in lines {
+            let extras = p.extra.len();
             let err = || ProfileError::Syntax { line: ln };
             let f: Vec<&str> = l.split_whitespace().collect();
             match f.as_slice() {
@@ -825,6 +872,10 @@ impl Profile {
                 // known kind with too few fields is an error.
                 [kind, ..] if !KNOWN_LINES.contains(kind) => p.extra.push(l.to_string()),
                 _ => return Err(err()),
+            }
+            let width = layout(f[0]).0;
+            if p.extra.len() == extras && f.len() > width {
+                p.tails.insert(row_key(&f), f[width..].join(" "));
             }
         }
         Ok(p)
@@ -1188,5 +1239,43 @@ mod tests {
         let (_, note) = load(&path);
         assert!(!note.saves_allowed() && path.is_dir());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn appended_fields_follow_their_rows_across_saves() {
+        let rows = [
+            "pulsefire-profile 1 ext",
+            "practice z hard 4 9000 0 8 long",
+            "practice z hard 4 8000 0 2 short",
+            "best z hard 0000000000000001 42 9000 S 0 0 1 2 0 tag 7",
+            "tour z easy 1 42 0 badge",
+            "medal z hard 1 gold",
+            "daily 42 z 1 0 2 3 goal",
+            "career 0 0 0 bonus",
+            "route wired device",
+            "offsets wired 1 2 latency",
+            "seen z when",
+            "tutorial 1 stage",
+            "calibrated 1 taps",
+            "set music_pct 60 mix",
+        ];
+        let mut p = Profile::parse(&rows.join("\n")).unwrap();
+        p.record_practice("a", Difficulty::Hard, 4, 8, 9500, true);
+        p.settings.set(Key::MusicVolume, 80);
+        let saved = p.to_text();
+        for row in rows {
+            assert!(saved.lines().any(|l| l == row.replace("60 mix", "80 mix")), "{row}");
+        }
+        assert_eq!(Profile::parse(&saved).unwrap().to_text(), saved);
+    }
+
+    #[test]
+    fn extensions_belong_to_one_daily_and_route() {
+        let mut p = Profile::parse("pulsefire-profile 1\ndaily 042 z 01 0 2 3 goal\nroute wired device").unwrap();
+        assert!(p.to_text().contains("daily 42 z 1 0 2 3 goal"));
+        p.daily.as_mut().unwrap().day += 1;
+        p.route = Some(AudioRoute::Usb);
+        let saved = p.to_text();
+        assert!(!saved.contains("goal") && !saved.contains("device"));
     }
 }
