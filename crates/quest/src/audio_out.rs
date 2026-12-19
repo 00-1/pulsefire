@@ -35,7 +35,7 @@ use device::{
 };
 use pulsefire_audio::mixer::MixerControls;
 use pulsefire_audio::{Mixer, SfxCmd, SfxQueue};
-use crate::anchor_source::{AnchorSource, Source, Stamp, StampCell};
+use crate::anchor_source::{AnchorSource, Pick, Source, Stamp, StampCell};
 use crate::buffer_tuner::BufferTuner;
 use pulsefire_core::clock::Anchor;
 
@@ -178,7 +178,11 @@ impl AudioOut {
     /// Latest (smoothed) presentation anchor and the request generation
     /// whose material is being presented. Call once per frame: each call
     /// feeds the newest raw timestamp to the clock filter.
-    pub fn anchor(&self, now_ns: i64) -> Option<(Anchor, u32)> {
+    pub fn anchor(&self, now_ns: i64, now: std::time::Instant, recovery: &mut crate::audio_recovery::Recovery) -> Option<(Anchor, u32)> {
+        recovery.song_clock(now, self.presentation(now_ns), &self.transport)
+    }
+
+    fn presentation(&self, now_ns: i64) -> Option<Pick> {
         if self.stream.state() != AudioStreamState::Started || self.disconnected() {
             return None;
         }
@@ -202,9 +206,7 @@ impl AudioOut {
                 clock.last_jump_ns.map(|j| format!("{:+.2} ms", j as f64 / 1e6)).unwrap_or_else(|| "n/a".into())
             );
         }
-        let pick = pick?;
-        let o = self.transport.origin_at(pick.presented)?;
-        Some((Anchor { origin: o.origin, ..pick.anchor }, o.gen))
+        pick
     }
 
     /// New xruns since the last frame: grow the buffer by a burst (see

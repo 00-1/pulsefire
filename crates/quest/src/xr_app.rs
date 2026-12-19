@@ -938,12 +938,9 @@ unsafe fn run_vulkan(
         }
         let now_ns = audio_out::mono_now_ns();
         let clock = match &audio {
-            Some(a) => a.anchor(now_ns),
+            Some(a) => a.anchor(now_ns, cpu_t0, &mut recovery),
             None => fake.anchor(now_ns),
         };
-        if audio.is_some() {
-            recovery.observe(cpu_t0, clock.is_some());
-        }
 
         // Resolve head tracking before either input path can deliver a shot
         // or press RESUME. Keep drawing valid views through tracking loss.

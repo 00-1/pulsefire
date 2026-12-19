@@ -1,5 +1,8 @@
 //! One budget across open errors, disconnects and unanchored starts.
 //! Poll on the XR thread so backoff never holds up shutdown.
+use crate::anchor_source::Pick;
+use crate::transport::Transport;
+use pulsefire_core::clock::Anchor;
 use std::time::{Duration, Instant};
 
 #[derive(Default)]
@@ -45,8 +48,18 @@ impl Recovery {
         true
     }
 
+    /// Output health depends on the device clock. Judgement additionally
+    /// needs the request actually reaching the speaker. Its origin can be
+    /// absent before the first request or displaced by rapid preview changes.
+    pub fn song_clock(&mut self, now: Instant, pick: Option<Pick>, transport: &Transport) -> Option<(Anchor, u32)> {
+        self.observe(now, pick.is_some());
+        let pick = pick?;
+        let o = transport.origin_at(pick.presented)?;
+        Some((Anchor { origin: o.origin, ..pick.anchor }, o.gen))
+    }
+
     /// A single good timestamp from a flapping device proves little.
-    pub fn observe(&mut self, now: Instant, anchored: bool) {
+    fn observe(&mut self, now: Instant, anchored: bool) {
         if !anchored {
             self.healthy = None;
         } else if self.attempts > 0
@@ -60,6 +73,36 @@ impl Recovery {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_silent_stream_regains_its_budget_without_inventing_song_time() {
+        use crate::anchor_source::{AnchorSource, Stamp};
+        use crate::transport::{Deck, Request};
+        use pulsefire_audio::{Mixer, SfxQueue};
+        use std::sync::Arc;
+
+        let mut r = Recovery::default();
+        assert!(r.begin(false) && r.begin(false));
+        let mut source = AnchorSource::new(3, 48_000, 96, 192);
+        let transport = Arc::new(Transport::default());
+        let mut deck = Deck::new(Mixer::new(48_000, Arc::new(SfxQueue::new())), transport.clone());
+        let t = Instant::now();
+        for i in 1..=101 {
+            deck.render(&mut [0.0; 960]);
+            let stamp = Stamp { frame: deck.mixer.stream_frame(), ns: i * 10_000_000 };
+            let pick = source.update(stamp.ns, Some(stamp), None);
+            assert_eq!(r.song_clock(t + Duration::from_nanos(stamp.ns as u64), pick, &transport), None);
+        }
+        assert_eq!(r.attempts, 0);
+        let begin = deck.mixer.stream_frame();
+        let gen = transport.post(Request { start: -1_200, ..Default::default() });
+        deck.render(&mut [0.0; 960]);
+        let ns = 1_020_000_000;
+        let pick = source.update(ns, Some(Stamp { frame: deck.mixer.stream_frame(), ns }), None);
+        let (a, seen) = r.song_clock(t + Duration::from_millis(1020), pick, &transport).unwrap();
+        assert_eq!((a.epoch, a.origin, seen), (3, begin + 1_200, gen));
+        assert!(r.begin(false) && r.begin(false) && !r.begin(false));
+    }
 
     #[test]
     fn failed_wake_backs_off_and_stops_until_manual_retry() {
