@@ -593,7 +593,7 @@ pub struct View {
     pub sky: f32,
     /// Tutorial demonstration for this run (drawing and sound only).
     pub demo: Option<Demo>,
-    /// Target shell style (`profile::SHELLS`): 0 gem, 1 gem + tumbling
+    /// Target shell style (`profile::SHELLS`): 0 gem, 1 gem in a lying
     /// halo, 2 spinning prism (cube), 3 upright crystal. Drawing only.
     pub shell: u8,
     /// Gun model (`profile::BLASTERS`). Drawing only.
@@ -2441,6 +2441,17 @@ pub fn menu_scene(scene: &mut Scene, head: [f32; 3], t: f64, beat: Option<(f64, 
 
 /// How far ATOM's rings lean from lying flat.
 const ATOM_TILT: f32 = 0.42;
+/// How far HALO's ring leans, rolling round like a spun coin.
+const HALO_TILT: f32 = 0.3;
+
+/// A ring of shell radius 1.45 lying `tilt` from flat, leaning towards `yaw`.
+/// Shells never turn a ring's face to the player, who could take it for the
+/// timing ring.
+fn lying_ring(scene: &mut Scene, p: [f32; 3], size: f32, yaw: f32, tilt: f32, c: [f32; 4]) {
+    let turn = math::quat_axis_angle([0.0, 1.0, 0.0], yaw);
+    let lie = math::quat_axis_angle([1.0, 0.0, 0.0], std::f32::consts::FRAC_PI_2 - tilt);
+    scene.push(MeshId::Ring, p, [size * 1.45; 3], math::quat_mul(turn, lie), c);
+}
 
 /// An enemy wearing shell style `shell` (`profile::SHELLS`).
 pub fn shell_scene(scene: &mut Scene, shell: u8, species: Species, st: &Stance, to_hit: f32) {
@@ -2449,11 +2460,8 @@ pub fn shell_scene(scene: &mut Scene, shell: u8, species: Species, st: &Stance, 
     let t = st.beat.map_or(0.0, |b| (b / 64.0).rem_euclid(1.0) as f32 * 64.0);
     let c = [st.body[0], st.body[1], st.body[2], st.glow * 0.8];
     match shell {
-        // HALO: a thin ring tumbling around it.
-        1 => {
-            let tilt = math::quat_axis_angle([1.0, 0.2, 0.0], t * std::f32::consts::PI * 0.25 + id * 0.7);
-            scene.push(MeshId::Ring, p, [size * 1.45; 3], tilt, c);
-        }
+        // HALO: a thin ring lying around it, its lean going round.
+        1 => lying_ring(scene, p, size, t * std::f32::consts::PI * 0.25 + id * 0.7, HALO_TILT, c),
         // PRISM: four small cubes circling over its head.
         2 => {
             for k in 0..4 {
@@ -2484,13 +2492,11 @@ pub fn shell_scene(scene: &mut Scene, shell: u8, species: Species, st: &Stance, 
                 scene.push(MeshId::Cube, [p[0], p[1] + size * y, p[2]], [size * s; 3], turn, c);
             }
         }
-        // ATOM: two thin rings crossing, like tilted orbits. They never turn
-        // their face to the player, who could take one for the timing ring.
+        // ATOM: two thin rings crossing, like tilted orbits.
         6 => {
             for (k, way) in [1.0f32, -1.0].into_iter().enumerate() {
-                let turn = math::quat_axis_angle([0.0, 1.0, 0.0], way * t * std::f32::consts::PI * 0.25 + id + k as f32 * std::f32::consts::FRAC_PI_2);
-                let lie = math::quat_axis_angle([1.0, 0.0, 0.0], std::f32::consts::FRAC_PI_2 - ATOM_TILT);
-                scene.push(MeshId::Ring, p, [size * 1.45; 3], math::quat_mul(turn, lie), c);
+                let yaw = way * t * std::f32::consts::PI * 0.25 + id + k as f32 * std::f32::consts::FRAC_PI_2;
+                lying_ring(scene, p, size, yaw, ATOM_TILT, c);
             }
         }
         _ => {}
@@ -3731,16 +3737,63 @@ mod tests {
             assert_eq!(total(&sc, mesh), total(&plain, mesh) + n * enemies, "shell {shell}");
             assert_eq!(here(&sc), 1, "the enemy stays");
         }
-        // ATOM's rings stay edge-on: a ring facing the player means "shoot as it closes".
-        for b in 0..64 {
-            let mut sc = Scene::default();
-            let st = Stance { pos: [0.0, 1.6, -7.0], face: QUAT_ID, size: 0.2, body: [1.0; 3], trim: [1.0; 3], glow: 1.0, beat: Some(f64::from(b) * 0.37), id: 3 };
-            shell_scene(&mut sc, 6, enemies::common(0, 0), &st, 5.0);
-            for r in &sc.lists[MeshId::Ring as usize] {
-                assert!(math::quat_rotate(r.rot, [0.0, 0.0, 1.0])[2].abs() < 0.45);
+        // A shell's ring stays a thin ellipse from the player's eyes wherever
+        // the target is: one facing them means "shoot as it closes".
+        let head = a(p.judge.arena.head);
+        for (shell, n) in [(1, 1), (6, 2)] {
+            for tg in p.judge.targets() {
+                let pos = a(p.judge.position(tg, tg.frame));
+                let sight = [pos[0] - head[0], pos[1] - head[1], pos[2] - head[2]];
+                let far = sight.iter().map(|v| v * v).sum::<f32>().sqrt();
+                for b in 0..64 {
+                    let mut sc = Scene::default();
+                    let st = Stance { pos, face: QUAT_ID, size: 0.2, body: [1.0; 3], trim: [1.0; 3], glow: 1.0, beat: Some(f64::from(b)), id: tg.id };
+                    shell_scene(&mut sc, shell, enemies::common(0, 0), &st, 5.0);
+                    assert_eq!(sc.lists[MeshId::Ring as usize].len(), n);
+                    for r in &sc.lists[MeshId::Ring as usize] {
+                        let face = math::quat_rotate(r.rot, [0.0, 0.0, 1.0]);
+                        let open = (0..3).map(|k| face[k] * sight[k]).sum::<f32>().abs() / far;
+                        assert!(open < 0.75, "shell {shell}: {open} as wide as a ring that faces the player");
+                    }
+                }
             }
         }
         assert_eq!(p.judge.radius, play().judge.radius, "hit volume unchanged");
+    }
+
+    #[test]
+    fn everything_on_the_ride_shares_one_light() {
+        // The renderer lights the whole ride with one ramp, worked out from
+        // the first piece (`render/palette.rs`). These are all its inputs.
+        let light = |i: &Instance| (i.pos[3], i.scale, i.rot, i.color[1]);
+        let shared = |sc: &Scene, what: &str| {
+            let first = light(&sc.ground[0].inst);
+            assert!(sc.ground.iter().all(|g| light(&g.inst) == first), "{what}");
+        };
+        let hands = [HandPose { pos: [0.2, 1.3, -0.3], rot: QUAT_ID, valid: true }; 2];
+        let mut movers = 0;
+        for spec in pulsefire_audio::song::CATALOGUE {
+            let track = PulseTrack::from_song(&Song::generate(spec));
+            let (arena, sun) = pulsefire_game::catalogue::arena_palette(0, spec.id);
+            let theme = pulsefire_game::catalogue::theme(spec.id);
+            let mut view = View { arena, sun, theme, ..View::default() };
+            for calm in [false, true] {
+                view.reduce_motion = calm;
+                // Off the beat and on it, over the whole song: drops too.
+                for k in 0..80 {
+                    let beat = f64::from(k) * 5.25;
+                    let mut sc = Scene::default();
+                    ambient_scene(&mut sc, beat * 0.5, Some((beat, Some(&track))), &hands, &view, false);
+                    shared(&sc, &format!("{} menu, beat {beat}", spec.id));
+                    let mut sc = Scene::default();
+                    let show = (!calm).then_some(&track.show);
+                    super::arena(&mut sc, &view, beat, None, track.at(beat), 0.4, 0.3, show, 1.0);
+                    shared(&sc, &format!("{} song, beat {beat}", spec.id));
+                    movers += sc.ground.iter().filter(|g| g.inst.color[3] != 0.0).count();
+                }
+            }
+        }
+        assert!(movers > 0, "met something that moves");
     }
 
     #[test]
