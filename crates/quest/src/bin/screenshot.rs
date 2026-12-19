@@ -1738,7 +1738,7 @@ fn adler32(data: &[u8]) -> u32 {
 /// outro loop's next downbeat, up to a bar), so captures show the grade.
 fn grade_landed(d: &mut Driver, fps: usize) {
     for _ in 0..fps * 6 {
-        if d.app.fe.grade_scale().is_some_and(|s| s < 1.1) {
+        if d.app.fe.results_settled() {
             break;
         }
         d.idle(1);
