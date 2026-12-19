@@ -692,3 +692,5 @@ Older entries of [STATUS.md](../STATUS.md), oldest first. Only the links were ad
   - Local synthetic tests and [Foundations](https://github.com/00-1/pulsefire/actions/runs/50457439289) passed. Buffer warning attribution remains open. No runtime changes or headset measurements.
 - 2026-12-19 07:20 · Astra — A4 in `tools/headset_log.py` (62816ae) labels each buffer adjustment with its launch and either the menu or the run number, song, difficulty and live/paused state. The underrun may have happened earlier.
   - Synthetic two-launch tests passed locally and in [Foundations](https://github.com/00-1/pulsefire/actions/runs/50459250144). No runtime changes or headset measurements.
+- 2026-12-19 07:40 · Astra — B3 reports [AAudio performance mode](research/astra-20261219-0740.md) for every stream opening (e925f3d). LOOK means the logged mode differs from LowLatency. Sharing is checked separately.
+  - Synthetic logs passed locally and in [Foundations](https://github.com/00-1/pulsefire/actions/runs/50461076764). Playback unchanged. Quest modes and latency remain unmeasured.
