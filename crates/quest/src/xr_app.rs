@@ -1311,7 +1311,9 @@ unsafe fn run_vulkan(
             if count == VIEW_COUNT as usize && flags.contains(required) {
                 views = fresh;
             }
-            for (h, old) in hand_poses.iter().enumerate().filter(|(_, p)| p.valid) {
+            // A menu's pointer ends on its panel: the gun stays with it.
+            let aiming = game.playing();
+            for (h, old) in hand_poses.iter().enumerate().filter(|(_, p)| aiming && p.valid) {
                 if let Some((pose, _)) = locate_hand(&hands.aim_spaces[h], &stage, fs.predicted_display_time) {
                     let pose = pose.tilted(tilt);
                     scene.latch(h, old, &pose);
