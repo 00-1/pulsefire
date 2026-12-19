@@ -10,3 +10,4 @@ signing/
 symbols/
 *.keystore
 xr-desktop-*/
+__pycache__/
