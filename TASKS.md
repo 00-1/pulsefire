@@ -104,6 +104,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Ownership check at launch (S, once the owner has a Meta app id): Platform SDK entitlement within 10 s; a clear message if it fails, and sideloaded builds must go on working.
 
 ## From cloud agents
+- [ ] Owner or Astra 2, once the `screenshot.rs` claims close: add `"second-wind" => &[(52, "mill-rest"), (176, "mill-drop")]` to the bank shots in `quest/src/bin/screenshot.rs`. ([report](docs/cloud/structures-20261219-2022.md))
 - [ ] M1: queue the Overdrive press inside the last live poll at its button time (`app.rs:1443` → `app/pass.rs`), keep presses made during a gap; add test T1 ([report](docs/reviews/cloud-20261219-2023.md)) ([report](docs/reviews/cloud-20261219-2023.md))
 - [ ] S1: `soft_clip` returns 0 for NaN (`audio/src/mixer.rs:1209`); add T6 ([report](docs/reviews/cloud-20261219-2023.md))
 - [ ] S2: pan the Overdrive Pulse layer centrally or alternate it (`audio/src/heat.rs:78`); add the Overdrive heat to `sim/src/width.rs` (T7) ([report](docs/reviews/cloud-20261219-2023.md))
