@@ -78,7 +78,8 @@ mod tests {
     use crate::math::QUAT_ID;
     use crate::game::{HandPose, Scene};
     use pulsefire_audio::song::{Song, CATALOGUE};
-    use pulsefire_core::chart::{Chart, Difficulty, NoteKind};
+    use pulsefire_core::chart::{Chart, Difficulty, Hand, NoteKind};
+    use pulsefire_core::geom::Ray;
 
     const RATE: u32 = 48_000;
     const CHART: &str = "pulsefire-chart 1\nsong t\nseed 0x1\ndifficulty normal\nppq 480\ntempo 0 120.0\ntap 1920 1 any d2\ntap 3840 2 any d2\nmine 4800 3 - d3\ntwin 5760 4 - c2,e2\ntap 7680 5 any d2\n";
@@ -165,5 +166,20 @@ mod tests {
         let near = |q: [f32; 3]| crate::enemies::bodies(&sc).filter(|b| (0..3).all(|k| (b.pos[k] - q[k]).abs() < 0.3)).count();
         assert!(near(p.seen_at(&tg, f)) > 0);
         assert_eq!(near(a(p.judge.position(&tg, f))), 0);
+    }
+
+    #[test]
+    fn an_early_shot_knocks_the_target_where_it_is_seen() {
+        let shoot = |seen: bool| {
+            let mut p = play();
+            let tg = p.judge.targets()[0];
+            let f = tg.arrive - p.judge.lead_frames(&tg) * 9 / 10;
+            let at = if seen { v(p.seen_at(&tg, f)) } else { p.judge.position(&tg, f) };
+            let origin = p.judge.arena.head;
+            p.trace_shot(f, Hand::Right, Ray { origin, dir: at - origin }, 1.0);
+            p.shell_offset(0, 1.0).iter().any(|x| *x != 0.0)
+        };
+        assert!(shoot(true));
+        assert!(!shoot(false));
     }
 }

@@ -979,7 +979,8 @@ impl Play {
                 continue;
             }
             let tg = self.judge.targets()[i];
-            let c = self.judge.position(&tg, frame);
+            // Where it is seen: early on it may still be swooping in.
+            let c = v(self.seen_at(&tg, frame));
             let r = self.judge.radius * tg.radius_scale;
             if let Some(d) = self.tracer_hit(ray, &tg, c) {
                 end = end.min(d);
