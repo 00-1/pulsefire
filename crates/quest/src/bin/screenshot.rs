@@ -4,10 +4,13 @@
 //! Vulkan 1.1 device with multiview — in CI that is Mesa's lavapipe — and
 //! writes side-by-side stereo PNGs. Usage: `screenshot <out-dir> [arenas]`
 //! (`arenas`: only the per-song arena gallery, a few seconds; `store`: the
-//! pictures for the store page, only when asked for).
+//! pictures for the store page, and `film`: moving pictures with sound, both
+//! only when asked for).
 
 #[path = "screenshot/dither.rs"]
 mod dither;
+#[path = "screenshot/film.rs"]
+mod film;
 #[path = "screenshot/legible.rs"]
 mod legible;
 #[path = "screenshot/store.rs"]
@@ -608,7 +611,10 @@ unsafe fn run(out: &Path) {
     if want.iter().any(|w| w == "store") {
         store::pictures(&mut cam, out);
     }
-    assert!(want.iter().all(|w| w == "arenas" || w == "store" || w == "hands" || w == "palettes" || sets.iter().any(|s| s.0 == w)), "unknown set in {want:?}");
+    if want.iter().any(|w| w == "film") {
+        film::draw(&mut cam, out);
+    }
+    assert!(want.iter().all(|w| w == "arenas" || w == "store" || w == "film" || w == "hands" || w == "palettes" || sets.iter().any(|s| s.0 == w)), "unknown set in {want:?}");
     for (i, (name, set)) in sets.iter().enumerate() {
         if want.is_empty() || want.iter().any(|w| w == name || (w == "arenas" && i < 6)) {
             set(&mut cam, out);
@@ -818,7 +824,10 @@ fn every_song_open() -> Profile {
 
 /// The app, with song `id` chosen and started from the menus.
 fn start_song(profile: Profile, id: &str, difficulty: Difficulty) -> Driver {
-    let mut d = Driver::new(profile);
+    start_in(Driver::new(profile), id, difficulty)
+}
+
+fn start_in(mut d: Driver, id: &str, difficulty: Difficulty) -> Driver {
     d.idle(5);
     d.press(Act::Play);
     for _ in 0..d.app.fe.songs.len() {
@@ -1446,7 +1455,7 @@ fn overdrive_gallery(cam: &mut Camera, out: &Path) {
     for name in ["full", "on"] {
         if name == "on" {
             frame += i64::from(RATE) / 10;
-            assert!(play.press_overdrive(frame));
+            assert!(play.press_overdrive(frame, &mut Vec::new()));
         }
         let t = frame as f64 / f64::from(RATE);
         play.update(frame, t, &mut Vec::new());

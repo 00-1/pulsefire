@@ -42,6 +42,7 @@ fn occupied(p: &Profile) -> bool {
         || p.career != Default::default()
         || !p.extra.is_empty()
         || !p.tails.is_empty()
+        || !p.beyond.is_empty()
 }
 
 /// The holder of a chart's crown, to race (`FrontEnd::rival`).

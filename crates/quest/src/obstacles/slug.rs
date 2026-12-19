@@ -149,7 +149,7 @@ mod tests {
             p.feed(Input { frame, hand: Hand::Right, kind: InputKind::Press, ray: Ray { origin: muzzle, dir } }, 1.01, &mut cues);
             p.update(frame, 1.01, &mut cues);
             assert_eq!((p.score.obstacles_passed, p.score.stray), (before + 1, 0));
-            assert!(cues.iter().any(|c| matches!(c, Cue::Sfx(s) if s.sfx == Sfx::MineHit)), "heard");
+            assert!(cues.iter().any(|c| matches!(c, Cue::Sfx(s) if s.sfx == Sfx::SlugPop)), "heard");
             let booms: Vec<f32> = cues.iter().filter_map(|c| match c { Cue::Sfx(s) if s.sfx == Sfx::Gunship(Gunship::Boom) => Some(s.pan), _ => None }).collect();
             assert_eq!(booms.len(), 1, "the gunship is heard breaking");
             assert!(booms[0] * crate::obstacles::pan(&o) > 0.0, "on the side it fired from: {booms:?}");

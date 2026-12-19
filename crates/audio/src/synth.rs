@@ -1,6 +1,8 @@
 //! Procedural instruments and feedback sounds. Every sound is synthesised;
 //! nothing is sampled. Voices are plain `Copy` structs living in fixed pools.
 
+mod cues;
+pub use cues::Charge;
 mod gunship;
 pub use gunship::Gunship;
 
@@ -131,6 +133,17 @@ pub enum Sfx {
     Whoosh,
     /// The boss comes up out of the valley: a growl that swells and climbs.
     BossRise,
+    /// It got away: the growl falls and sinks with it.
+    BossSink,
+    /// A slug shot down.
+    SlugPop,
+    /// A splitter comes apart, on top of its hit.
+    Split,
+    /// A shot turned away by a shield, or the boss's armour giving
+    /// ([`Sfx::BIG_CLANG`]).
+    Clang,
+    /// Overdrive (variant as [`Sfx::Milestone`]).
+    Charge(Charge),
     /// What fires a slug comes in, or breaks.
     Gunship(Gunship),
 }
@@ -143,6 +156,8 @@ pub enum Reward {
     Grade,
     /// First, second or third star (0..3): root, fifth, octave.
     Star(u8),
+    /// A better score, and nothing else new.
+    Best,
     Medal,
     Unlock,
 }
@@ -181,6 +196,7 @@ impl Reward {
                 (t / 0.002).min(1.0) * (thud + chord * decay(t, 0.11) * 0.13)
             }
             Self::Star(i) => bell(0.0, [1.0, fifth, 2.0][usize::from(i.min(2))]),
+            Self::Best => bell(0.0, fifth) + bell(0.12, 2.0),
             Self::Medal => bell(0.0, fifth) + bell(0.08, third) + bell(0.16, fifth) + bell(0.24, 2.0),
             Self::Unlock => bell(0.0, 1.0) + bell(0.06, third) + bell(0.12, fifth) + bell(0.18, 2.0) + bell(0.24, 2.0 * third),
         }
@@ -222,6 +238,8 @@ const TUNED: u32 = 1 << 31;
 pub const SFX_TAIL_SECS: f32 = 0.12;
 /// Every SFX fades out linearly over its last 30 ms (no click at the cut).
 pub const SFX_FADE_SECS: f32 = 0.03;
+/// Level of the double octave per multiplier tier of a hit.
+const TIER_GLOW: f32 = 0.08;
 const INSTR_FADE_SECS: f32 = 0.004;
 
 impl Sfx {
@@ -229,7 +247,8 @@ impl Sfx {
     /// during a song end by [`SFX_TAIL_SECS`] except those the GDD §8 table
     /// times itself: the mine crunch (150 ms), the combo accent, a 3-note
     /// arpeggio at 60 ms steps that is ducked under hits, the recovery chime
-    /// (200 ms), and the fail, after which there is nothing left to mask.
+    /// (200 ms), Overdrive's two notes, ducked like the accent, and the fail
+    /// and the boss's escape, after which there is nothing left to mask.
     pub fn length_secs(self) -> f32 {
         match self {
             Sfx::Shot => 0.08,
@@ -242,6 +261,10 @@ impl Sfx {
             Sfx::Reward(_) => 0.42,
             Sfx::Fail => 0.4,
             Sfx::BossRise => 1.7,
+            Sfx::BossSink => 1.0,
+            Sfx::SlugPop => 0.08,
+            Sfx::Split | Sfx::Clang => SFX_TAIL_SECS,
+            Sfx::Charge(c) => c.length_secs(),
             Sfx::Gunship(g) => g.length_secs(),
             Sfx::UiMove | Sfx::Metronome => 0.06,
             Sfx::UiSelect => SFX_TAIL_SECS,
@@ -257,10 +280,19 @@ impl Sfx {
         ((frame as u32) << 1) | (hand as u32 & 1)
     }
 
-    /// Leave the pitch byte and impact bits free even for large note IDs.
+    /// Leave the pitch byte, impact and tier bits free even for large note IDs.
     pub fn hit_seed(id: u32) -> u32 {
-        id & 0x1F_FFFF
+        id & 0x7_FFFF
     }
+
+    /// A hit sound's variant with the multiplier tier it is scored at, 0
+    /// (x1) to 3 (x8): a Perfect and a Great brighten with it.
+    pub fn at_tier(variant: u32, tier: u32) -> u32 {
+        (variant & !(3 << 19)) | tier.min(3) << 19
+    }
+
+    /// The [`Sfx::Clang`] of something huge; any other variant is a shield.
+    pub const BIG_CLANG: u32 = 1;
 
     /// Variant of a hit sound tuned to MIDI `note` (GAME_DESIGN §8: hits ring
     /// in the song's key); `id` seeds the timbre as usual.
@@ -290,7 +322,17 @@ impl Sfx {
     /// these are dropped first. They also lose their voice to a feedback sound.
     /// Feedback sounds are the shot click, judgements, the calibration click and select.
     pub fn cosmetic(self) -> bool {
-        matches!(self, Sfx::Reward(_) | Sfx::Bullseye | Sfx::Milestone | Sfx::Recover | Sfx::HoldTick | Sfx::Stray | Sfx::UiMove | Sfx::Whoosh | Sfx::BossRise | Sfx::Gunship(_))
+        matches!(self, Sfx::Reward(_) | Sfx::Bullseye | Sfx::Milestone | Sfx::Recover | Sfx::HoldTick | Sfx::Stray | Sfx::UiMove | Sfx::Whoosh | Sfx::BossRise | Sfx::BossSink | Sfx::Split | Sfx::Clang | Sfx::Charge(_) | Sfx::Gunship(_))
+    }
+
+    /// A phrase over the music that ducks under a hit on the same tick.
+    pub(crate) fn is_accent(self) -> bool {
+        matches!(self, Sfx::Milestone | Sfx::Charge(_))
+    }
+
+    /// The boss's fight, or a gunship on its way in.
+    pub(crate) fn stops_with_music(self) -> bool {
+        matches!(self, Sfx::BossRise | Sfx::BossSink | Sfx::Gunship(Gunship::Swoop))
     }
 
     /// A judgement sound that a combo accent on the same tick ducks under.
@@ -348,6 +390,8 @@ pub struct Voice {
     /// The slot of a hit note that started on its beat (`body`).
     pub(crate) body: Option<u8>,
     impact: Impact,
+    /// Multiplier tier of a hit, 0 to 3.
+    tier: f32,
     t: f32,
     riser_resume: f32,
     /// Gate length (seconds) for sustained instruments.
@@ -396,6 +440,7 @@ impl Default for Voice {
             layer: 0,
             body: None,
             impact: Impact::Plain,
+            tier: 0.0,
             t: 0.0,
             riser_resume: -1.0,
             gate: 0.0,
@@ -550,6 +595,7 @@ impl Voice {
             layer: 0,
             body: None,
             impact: Impact::Plain,
+            tier: 0.0,
             t: 0.0,
             riser_resume: -1.0,
             gate,
@@ -599,6 +645,8 @@ impl Voice {
 
     pub(crate) fn set_impact(&mut self, variant: u32) {
         self.impact = Impact::from_variant(variant);
+        self.tier = (variant >> 19 & 3) as f32;
+        self.ph[3] = 0.0;
         self.ph[2] = 0.0;
         match self.impact {
             // Both halves carry the same target pitch. Separate their
@@ -638,6 +686,16 @@ impl Voice {
         };
         let ring = sine(adv(&mut self.ph[2], hz.min(0.4 / dt), dt));
         grade * 0.78 + self.vel * 0.25 * ring * decay(t, tau)
+    }
+
+    /// Each multiplier tier adds some of the note's double octave, in key,
+    /// and takes as much off the rest: brighter, not louder.
+    fn brighten(&mut self, grade: f32, f0: f32, t: f32, dt: f32) -> f32 {
+        if self.tier == 0.0 {
+            return grade;
+        }
+        let k = TIER_GLOW * self.tier;
+        grade * (1.0 - 0.5 * k) + sine(adv(&mut self.ph[3], (4.0 * f0).min(0.4 / dt), dt)) * decay(t, 0.06) * k
     }
 
     /// Seconds since the voice started.
@@ -883,7 +941,8 @@ impl Voice {
                 let ratio = if matches!(self.impact, Impact::PipOdd | Impact::PipEven) { 2.76 } else { 3.0 };
                 let b = sine(adv(&mut self.ph[1], f0 * ratio, dt)) * decay(t, 0.07) * 0.6;
                 let n = self.noise.next() * decay(t, 0.004) * 0.5;
-                self.strike((a + b + n) * v * 0.45, t, dt)
+                let grade = self.brighten(a + b + n, f0, t, dt);
+                self.strike(grade * v * 0.45, t, dt)
             }
             Patch::Sfx(Sfx::Bullseye) => {
                 // Over the Perfect's own partials (1 and 3), in key with them.
@@ -897,7 +956,8 @@ impl Voice {
                 let a = sine(adv(&mut self.ph[0], f0, dt)) * decay(t, 0.1);
                 let f1 = 500.0 + 700.0 * decay(t, 0.03);
                 let b = sine(adv(&mut self.ph[1], f1, dt)) * decay(t, 0.05) * 0.5;
-                self.strike((a + b) * v * 0.42, t, dt)
+                let grade = self.brighten(a + b, f0, t, dt);
+                self.strike(grade * v * 0.42, t, dt)
             }
             Patch::Sfx(Sfx::HitGood) => {
                 let f = (300.0 + 600.0 * decay(t, 0.05)) * (0.95 + 0.1 * self.var);
@@ -1004,6 +1064,11 @@ impl Voice {
                 let swell = (x / 0.75).min(1.0).powi(2) * ((1.0 - x) / 0.2).min(1.0);
                 dark * flutter * swell * v * 0.8
             }
+            Patch::Sfx(Sfx::BossSink) => self.boss_sink(t, dt),
+            Patch::Sfx(Sfx::SlugPop) => self.slug_pop(t, dt),
+            Patch::Sfx(Sfx::Split) => self.split(t, dt),
+            Patch::Sfx(Sfx::Clang) => self.clang(t, dt),
+            Patch::Sfx(Sfx::Charge(charge)) => charge.sample(self.freq, t) * v,
             Patch::Sfx(Sfx::Gunship(what)) => self.gunship(what, t, dt),
             Patch::Sfx(Sfx::Obstacle(ObstacleCue::Slug)) => {
                 // A hollow bark that falls an octave and a half: lower and
@@ -1225,6 +1290,14 @@ mod tests {
         Patch::Sfx(Sfx::Obstacle(ObstacleCue::Slug)),
         Patch::Sfx(Sfx::Whoosh),
         Patch::Sfx(Sfx::BossRise),
+        Patch::Sfx(Sfx::BossSink),
+        Patch::Sfx(Sfx::SlugPop),
+        Patch::Sfx(Sfx::Split),
+        Patch::Sfx(Sfx::Clang),
+        Patch::Sfx(Sfx::Charge(Charge::Full)),
+        Patch::Sfx(Sfx::Charge(Charge::Spent)),
+        Patch::Sfx(Sfx::Charge(Charge::Over)),
+        Patch::Sfx(Sfx::Charge(Charge::Refused)),
         Patch::Sfx(Sfx::Gunship(Gunship::Swoop)),
         Patch::Sfx(Sfx::Gunship(Gunship::Boom)),
         Patch::Sfx(Sfx::Reward(Reward::Tick(0))),
@@ -1232,6 +1305,7 @@ mod tests {
         Patch::Sfx(Sfx::Reward(Reward::Grade)),
         Patch::Sfx(Sfx::Reward(Reward::Star(0))),
         Patch::Sfx(Sfx::Reward(Reward::Star(2))),
+        Patch::Sfx(Sfx::Reward(Reward::Best)),
         Patch::Sfx(Sfx::Reward(Reward::Medal)),
         Patch::Sfx(Sfx::Reward(Reward::Unlock)),
     ];
@@ -1367,6 +1441,32 @@ mod tests {
     }
 
     #[test]
+    fn a_hit_brightens_with_the_multiplier_without_getting_louder() {
+        for sfx in [Sfx::HitPerfect, Sfx::HitGreat] {
+            let render = |tier: u32| {
+                let mut v = Voice::default();
+                v.start(Patch::Sfx(sfx), 880.0, 1.0, 0.0, 0.0, 0.5, 1);
+                v.set_impact(Sfx::at_tier(Sfx::tuned_variant(81, 7), tier));
+                let mut buf = vec![0.0f32; 2 * 4_800];
+                v.render_add(&mut buf, 1.0 / 48_000.0);
+                buf.chunks(2).map(|f| f[0]).collect::<Vec<f32>>()
+            };
+            // Level of the double octave, and the peak.
+            let glow = |x: &[f32]| {
+                let sum = |shift: f32| x.iter().enumerate().map(|(i, s)| s * sine(i as f32 * 3520.0 / 48_000.0 + shift)).sum::<f32>();
+                sum(0.0).hypot(sum(0.25))
+            };
+            let peak = |x: &[f32]| x.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+            let tiers: Vec<_> = (0..4).map(render).collect();
+            for w in tiers.windows(2) {
+                assert!(glow(&w[1]) > 1.2 * glow(&w[0]), "{sfx:?}: {} then {}", glow(&w[0]), glow(&w[1]));
+            }
+            assert!(peak(&tiers[3]) < 1.06 * peak(&tiers[0]), "{sfx:?}: {} then {}", peak(&tiers[0]), peak(&tiers[3]));
+        }
+        assert_eq!(Impact::from_variant(Sfx::at_tier(Impact::Core.variant(Sfx::hit_seed(u32::MAX)), 2)), Impact::Core);
+    }
+
+    #[test]
     fn stray_and_hold_tick_sit_under_the_hit_sounds() {
         let (good_peak, good_e) = sfx_level(Sfx::HitGood);
         let (perfect_peak, _) = sfx_level(Sfx::HitPerfect);
@@ -1414,11 +1514,14 @@ mod tests {
                 Sfx::Gunship(Gunship::Swoop) => 0.9, // over before its shot
                 Sfx::Gunship(Gunship::Boom) => 0.5, // low, and under the hits
                 Sfx::BossRise => 1.7, // before the fight, and under the hits
+                Sfx::BossSink => 1.0, // after it
+                Sfx::Charge(Charge::Full | Charge::Over) => 0.2,
+                Sfx::Charge(Charge::Spent) => 0.3,
                 _ => SFX_TAIL_SECS,
             };
             assert!(sfx.length_secs() <= limit + 1e-6, "{sfx:?} {} s", sfx.length_secs());
             let mut v = Voice::default();
-            v.start(p, if matches!(sfx, Sfx::Reward(_) | Sfx::Milestone | Sfx::Recover) { 261.6 } else { 0.0 }, 1.0, 0.0, 0.0, 0.5, 1);
+            v.start(p, if matches!(sfx, Sfx::Reward(_) | Sfx::Milestone | Sfx::Recover | Sfx::Charge(_)) { 261.6 } else { 0.0 }, 1.0, 0.0, 0.0, 0.5, 1);
             let mut buf = vec![0.0f32; 2 * (1.8 * rate) as usize];
             v.render_add(&mut buf, 1.0 / rate);
             assert!(!v.active, "{sfx:?} still playing");

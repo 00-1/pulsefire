@@ -79,7 +79,7 @@ fn dash(right: [f32; 3], side: f32, along: [f32; 3]) -> [f32; 3] {
     [0, 1, 2].map(|k| vel[k] + add * along[k])
 }
 
-fn grey(c: [f32; 3]) -> [f32; 3] {
+pub(super) fn grey(c: [f32; 3]) -> [f32; 3] {
     [0, 1, 2].map(|k| c[k] + (GREY[k] - c[k]) * GREYED)
 }
 

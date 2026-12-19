@@ -115,11 +115,11 @@ impl Song {
             if clearance(tick) < BEAT / 4 || mines.iter().any(|n| n.tick.abs_diff(tick) < BAR) {
                 continue;
             }
-            // Of the fifteen middle cells that no shot passes close to, the
+            // Of the 25 middle cells (rows 1.5 to 3.5) that no shot passes close to, the
             // one nearest to the way a hand goes.
             let h = hash3(seed, tick, 5);
-            let at = |c: u64| Note::tap(0, tick, NoteKind::Mine, 1 + (c % 5) as u8, 2.0 + (c / 5) as f32 * 0.5);
-            let cell = (0..15).map(|k| at((h + 7 * k) % 15)).filter(free).min_by_key(|m| off_way(&heads, m).map_or(0, |o| (o * 4.0) as u32));
+            let at = |c: u64| Note::tap(0, tick, NoteKind::Mine, 1 + (c % 5) as u8, 1.5 + (c / 5) as f32 * 0.5);
+            let cell = (0..25).map(|k| at((h + 7 * k) % 25)).filter(free).min_by_key(|m| off_way(&heads, m).map_or(0, |o| (o * 4.0) as u32));
             mines.extend(cell);
         }
         mines

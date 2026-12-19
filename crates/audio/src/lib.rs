@@ -19,6 +19,7 @@ pub mod queue;
 mod reverb;
 pub mod rng;
 pub mod song;
+pub mod space;
 pub mod speaker;
 pub mod synth;
 pub mod wav;

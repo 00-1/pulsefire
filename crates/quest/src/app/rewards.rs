@@ -13,6 +13,7 @@ pub(super) fn tally(t: Tally, run: &RunResult, p: &Progress, song: &str, cues: &
         Tally::Grade => (Reward::Grade, 0.75, (if run.grade >= Grade::S { 1.0 } else { 0.7 }, 40)),
         Tally::Star(i) => (Reward::Star(i), 0.75, (0.45, 20)),
         Tally::News => match chime(p) {
+            Some(Reward::Best) => (Reward::Best, 0.75, (0.4, 20)),
             Some(r) => (r, 0.75, (0.5, 25)),
             None => return,
         },
@@ -30,6 +31,8 @@ fn chime(p: &Progress) -> Option<Reward> {
         Some(Reward::Unlock)
     } else if p.medal.is_some() || p.missions != 0 {
         Some(Reward::Medal)
+    } else if p.new_best && p.stars_gained == 0 {
+        Some(Reward::Best)
     } else {
         None
     }
@@ -39,6 +42,8 @@ fn chime(p: &Progress) -> Option<Reward> {
 fn one_phrase_for_new_rewards_only() {
     let mut p = Progress { new_best: true, stars_gained: 2, ..Progress::default() };
     assert_eq!(chime(&p), None);
+    p.stars_gained = 0;
+    assert_eq!(chime(&p), Some(Reward::Best));
     p.missions = 0b100;
     assert_eq!(chime(&p), Some(Reward::Medal));
     p.medal = Some(pulsefire_core::modifier::Modifier::Mirror);

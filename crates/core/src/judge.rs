@@ -5,9 +5,12 @@
 //! * a shot may claim an unconsumed note whose hit time is within the Good
 //!   window, whose kind accepts the hand, and whose target sphere (evaluated at
 //!   the shot's frame) the aim ray intersects;
-//! * among eligible notes the smallest |error| wins, ties broken by note id;
-//! * each note is consumed once; mines only catch shots that matched
-//!   no real note;
+//! * among eligible targets the lowest (aim-assist tier, |error|, note id,
+//!   twin half or pip number) wins. Tier 1 is a target reached only through
+//!   the assisted volume (rules 3+, assist on), so one hit without assist
+//!   always comes first;
+//! * each target is consumed once. A shot that matched no target brings
+//!   down a slug it meets, else sets off a mine it meets, else is a stray;
 //! * a note is missed once its Good window has closed. The miss is emitted
 //!   either when a later edge is processed, or once `now` is `late_grace`
 //!   past the window, whichever comes first. Assuming edges arrive in frame
@@ -135,7 +138,7 @@ pub const PIP_RADIUS_SCALE_EASY: f32 = 0.9;
 ///   (`obstacle::NORMAL_WITHOUT_SLUGS`). Older runs meet them there.
 pub const RULES: u16 = 37;
 /// Oldest rules with Overdrive, and how long it lasts.
-pub(crate) const OVERDRIVE_RULES: u16 = 36;
+pub const OVERDRIVE_RULES: u16 = 36;
 pub const OVERDRIVE_BEATS: u64 = 16;
 /// Oldest rules that pay for a bullseye.
 const BULLSEYE_RULES: u16 = 33;
@@ -343,7 +346,7 @@ impl From<Shot> for Input {
 pub const GUARD_RADIUS_SCALE: f32 = 0.85;
 /// Share of its beat a shard takes to cross to its place: it has stopped
 /// before its window opens.
-const SHARD_FLIGHT: f32 = 0.55;
+pub const SHARD_FLIGHT: f32 = 0.55;
 
 /// Role of a target within its chart note.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -732,10 +735,10 @@ impl Judge {
     pub fn position(&self, t: &Target, frame: i64) -> Vec3 {
         let a = &self.arena;
         if t.arrive < t.frame && t.from != t.bearing && frame > t.arrive {
-            let k = 1.0 - ((frame - t.arrive) as f32 / (SHARD_FLIGHT * (t.frame - t.arrive) as f32)).min(1.0);
+            let k = 1.0 - (frame.saturating_sub(t.arrive) as f32 / (SHARD_FLIGHT * (t.frame - t.arrive) as f32)).min(1.0);
             return a.head + (t.bearing + (t.from - t.bearing) * (k * k)).norm() * a.strike;
         }
-        let ahead = ((t.arrive - frame) as f32 / self.lead_frames(t).max(1) as f32).max(0.0); // 1 at spawn, 0 at note time
+        let ahead = (t.arrive.saturating_sub(frame) as f32 / self.lead_frames(t).max(1) as f32).max(0.0); // 1 at spawn, 0 at note time
         let dist = a.strike + (a.spawn - a.strike) * ahead;
         a.head + t.from * dist
     }
@@ -757,7 +760,7 @@ impl Judge {
     /// Where the hold cursor (the point the ray must follow) is at `frame`.
     pub fn hold_cursor(&self, h: &Hold, frame: i64) -> Vec3 {
         let span = (h.end - h.start).max(1);
-        self.hold_point(h, (frame - h.start) as f32 / span as f32)
+        self.hold_point(h, frame.saturating_sub(h.start) as f32 / span as f32)
     }
 
     /// The outcome sequence of a flawless run (every note Perfect, every
@@ -841,7 +844,7 @@ impl Judge {
         for &e in inputs.iter() {
             // Everything that happened before this input is settled first
             // (a pause sync settles as far as live play had: `late_grace` back).
-            let settle = if matches!(e.kind, InputKind::Sync | InputKind::Overdrive) { e.frame - self.windows.late_grace } else { e.frame };
+            let settle = if matches!(e.kind, InputKind::Sync | InputKind::Overdrive) { e.frame.saturating_sub(self.windows.late_grace) } else { e.frame };
             self.replayed = self.replayed.max(settle);
             self.advance(settle, out);
             match e.kind {
@@ -870,7 +873,7 @@ impl Judge {
             }
         }
         // Without a later input, wait `late_grace` for delayed deliveries.
-        self.advance(now - self.windows.late_grace, out);
+        self.advance(now.saturating_sub(self.windows.late_grace), out);
     }
 
     /// From the press to the end of the beat it falls in, and then

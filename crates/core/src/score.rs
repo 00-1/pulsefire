@@ -167,6 +167,8 @@ pub struct ScoreState {
     pub streak: u32,
     /// Notes hit at x8 towards [`CHARGE_NOTES`]. A full charge survives a miss.
     pub charge: u32,
+    /// Hits fill a charge. Off for runs from before it could be spent.
+    pub charges: bool,
     /// Targets in these frames pay [`OVERDRIVE`] times as much.
     pub overdrive: core::ops::Range<i64>,
     /// Times a charge was spent.
@@ -212,6 +214,7 @@ impl ScoreState {
             obstacles_passed: 0,
             streak: 0,
             charge: 0,
+            charges: true,
             overdrive: 0..0,
             overdrives: 0,
             health: HEALTH_START,
@@ -319,7 +322,7 @@ impl ScoreState {
             self.max_combo = self.max_combo.max(self.combo);
             if streak {
                 // Filled at x8 only, and not while the last one runs.
-                if self.multiplier() == 8 && !self.charged() && !self.overdrive.contains(&o.target_frame) {
+                if self.charges && self.multiplier() == 8 && !self.charged() && !self.overdrive.contains(&o.target_frame) {
                     self.charge += 1;
                 }
                 self.streak += 1;

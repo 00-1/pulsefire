@@ -44,6 +44,9 @@ pub enum Stage {
     Dodge,
     /// Shots coming at the player, to shoot down. Left out with OBSTACLES off.
     Slug,
+    /// Starts with a full charge: spend it with A or X, then shoot for
+    /// double ([`overdrive`]).
+    Overdrive,
     /// Scored mixed run, cannot fail.
     Mix,
 }
@@ -71,14 +74,26 @@ pub enum Demo {
     SlugShot,
 }
 
-pub const STAGES: [Stage; 10] = [Stage::Pulse, Stage::Colours, Stage::Holds, Stage::Twins, Stage::Bursts, Stage::Tough, Stage::Mines, Stage::Dodge, Stage::Slug, Stage::Mix];
+pub const STAGES: [Stage; 11] = [
+    Stage::Pulse,
+    Stage::Colours,
+    Stage::Holds,
+    Stage::Twins,
+    Stage::Bursts,
+    Stage::Tough,
+    Stage::Mines,
+    Stage::Dodge,
+    Stage::Slug,
+    Stage::Overdrive,
+    Stage::Mix,
+];
 
 /// The first launch teaches what Easy charts use. [`LATER`] comes just
 /// before the first chart that needs it.
 /// Its TOUGH has armour only; splitters and shields come later.
 pub const FIRST: [Stage; 5] = [Stage::Pulse, Stage::Holds, Stage::Tough, Stage::Dodge, Stage::Mix];
 /// In the order they are taught.
-pub const LATER: [Stage; 6] = [Stage::Colours, Stage::Twins, Stage::Bursts, Stage::Tough, Stage::Mines, Stage::Slug];
+pub const LATER: [Stage; 7] = [Stage::Colours, Stage::Twins, Stage::Bursts, Stage::Tough, Stage::Mines, Stage::Slug, Stage::Overdrive];
 
 /// A set of [`LATER`] stages as `Profile::untaught` keeps it: bit n is
 /// `LATER[n]`. Saved, so only ever append to `LATER`.
@@ -89,7 +104,7 @@ pub fn later_bits(stages: impl IntoIterator<Item = Stage>) -> u8 {
 /// The [`LATER`] stages `chart`'s notes take for granted. Slugs are not among
 /// them: the run's obstacles say whether any come.
 pub fn needs(chart: &Chart) -> u8 {
-    later_bits(chart.notes.iter().flat_map(|n| {
+    overdrive::needs(chart) | later_bits(chart.notes.iter().flat_map(|n| {
         let hand = matches!(n.kind, NoteKind::Left | NoteKind::Right).then_some(Stage::Colours);
         let kind = match (n.kind, n.shape) {
             (NoteKind::Mine, _) => Some(Stage::Mines),
@@ -115,6 +130,7 @@ impl Stage {
             Stage::Mines => "MINE",
             Stage::Dodge => "DODGE",
             Stage::Slug => "SLUG",
+            Stage::Overdrive => "OVERDRIVE",
             Stage::Mix => "MIX",
         }
     }
@@ -143,7 +159,7 @@ impl Stage {
 }
 
 // Practice track: First Light's sound, long enough for the worst case
-// (nine stages x three tries plus the mixed run, with gaps).
+// (ten stages x three tries plus the mixed run, with gaps).
 const PRACTICE: &[(Section, u32)] = &[
     (Section::Intro, 2),
     (Section::Build, 2),
@@ -172,10 +188,14 @@ const PRACTICE: &[(Section, u32)] = &[
     (Section::Break, 4),
     (Section::Verse, 8),
     (Section::Drop, 8),
+    (Section::Break, 4),
+    (Section::Build, 2),
+    (Section::Drop, 8),
+    (Section::Verse, 8),
     (Section::Outro, 4),
 ];
 
-/// The tutorial's music: First Light's voices and tempo, 180 bars long.
+/// The tutorial's music: First Light's voices and tempo, 202 bars long.
 pub fn practice_spec() -> SongSpec {
     let tut = CATALOGUE.iter().find(|s| s.tutorial).copied().unwrap_or(CATALOGUE[0]);
     SongSpec { id: "first-light-practice", sections: PRACTICE, ..tut }
@@ -336,6 +356,11 @@ fn attempt_notes(stage: Stage, start_bar: u64, drill: HoldDrill, one_hand: bool)
                 d.tap(b, Any, 3, 2.0);
             }
         }
+        Stage::Overdrive => {
+            for (b, c, r) in overdrive::SHOTS {
+                d.tap(b, Any, c, r);
+            }
+        }
         Stage::Mix => {
             d.tap(0.0, Any, 3, 2.0);
             d.tap(2.0, L, 2, 2.0);
@@ -458,6 +483,7 @@ pub fn passed(stage: Stage, s: &ScoreState) -> bool {
         Stage::Dodge => s.obstacles_hit == 0 && s.obstacles_passed == 3 && hits >= 2 && s.miss <= 1,
         // Stepping aside is as good as a shot.
         Stage::Slug => s.obstacles_hit == 0 && s.obstacles_passed == 2 && hits >= 1,
+        Stage::Overdrive => overdrive::passed(s) && ratio(hits, judged),
         _ => ratio(hits, judged),
     }
 }
@@ -488,6 +514,10 @@ pub struct Tutorial {
     hold_drill: HoldDrill,
     stationary_twins: bool,
     isolate_dodges: bool,
+    /// The last SLUG attempt was hit: slower slugs ([`slug`]).
+    slow_slugs: bool,
+    /// The last OVERDRIVE attempt kept its charge: a bar to look first.
+    charge_kept: bool,
     /// Result of each finished stage (true = passed).
     pub results: Vec<bool>,
     flash: Option<(Verdict, f64)>,
@@ -510,6 +540,8 @@ impl Tutorial {
             hold_drill: HoldDrill::Intro,
             stationary_twins: false,
             isolate_dodges: false,
+            slow_slugs: false,
+            charge_kept: false,
             results: Vec::new(),
             flash: None,
         }
@@ -529,10 +561,15 @@ impl Tutorial {
         let mut t = Tutorial::new(true);
         t.stages = LATER.into_iter().filter(|&s| bits & later_bits([s]) != 0).collect();
         t.warm_up = true;
-        let t = match solo {
+        let mut t = match solo {
             Some(h) => t.one_handed(h),
             None => t,
         };
+        // One new thing per song (GAME_DESIGN §5, The first hour): OVERDRIVE
+        // waits for a chart that brings nothing else.
+        if t.stages.len() > 1 {
+            t.stages.retain(|&s| s != Stage::Overdrive);
+        }
         (!t.stages.is_empty()).then_some(t)
     }
 
@@ -567,6 +604,10 @@ impl Tutorial {
     }
     pub fn done(&self) -> bool {
         self.stage >= self.stages.len()
+    }
+    /// The current attempt starts with a full Overdrive charge.
+    pub fn starts_charged(&self) -> bool {
+        !self.done() && self.stage() == Stage::Overdrive
     }
 
     /// Chart for the current stage's next attempt starting at `start_bar`.
@@ -644,6 +685,12 @@ impl Tutorial {
                 }
             }
         }
+        if self.stage() == Stage::Slug && self.slow_slugs {
+            slug::retry(&mut chart, start_bar);
+        }
+        if self.stage() == Stage::Overdrive && self.charge_kept {
+            overdrive::retry(&mut chart, start_bar);
+        }
         if self.stage() == Stage::Bursts {
             for note in &mut chart.notes {
                 if let Shape::Burst { n, dir, step } = &mut note.shape {
@@ -697,8 +744,7 @@ impl Tutorial {
     pub fn obstacles(&self, start_bar: u64, rate: u32, seated: bool) -> Vec<Obstacle> {
         let tempo = TempoMap::constant(practice_spec().bpm_milli);
         if self.stage() == Stage::Slug {
-            let one = |az, beat| Obstacle::slug(az, 12, start_bar * BAR + beat * BEAT, 4 * BEAT, &tempo, rate, seated);
-            return vec![one(14, 6), one(-14, 12)];
+            return slug::obstacles(start_bar, self.slow_slugs, &tempo, rate, seated);
         }
         if self.stage() != Stage::Dodge {
             return Vec::new();
@@ -735,6 +781,12 @@ impl Tutorial {
             }
             if stage == Stage::Dodge {
                 self.isolate_dodges = score.obstacles_passed < 3;
+            }
+            if stage == Stage::Slug {
+                self.slow_slugs = score.obstacles_hit > 0;
+            }
+            if stage == Stage::Overdrive {
+                self.charge_kept = score.overdrives == 0;
             }
             self.tries += 1;
         } else {
@@ -821,6 +873,11 @@ impl Tutorial {
         }
     }
 }
+
+#[path = "tutorial/overdrive.rs"]
+mod overdrive;
+#[path = "tutorial/slug.rs"]
+mod slug;
 
 #[cfg(test)]
 #[path = "tutorial/first_tests.rs"]
@@ -990,6 +1047,9 @@ mod tests {
         for o in j.perfect_outcomes() {
             s.apply(&o);
         }
+        // A perfect player spends the charge the OVERDRIVE lesson hands them;
+        // no other lesson has one.
+        s.overdrives = 1;
         s
     }
 
@@ -1541,7 +1601,7 @@ mod tests {
         assert!(!t.done());
         assert_eq!(t.finish(&idle, 4.0), Verdict::Done);
         assert!(t.done());
-        assert_eq!(t.results, vec![false, true, true, true, true, true, true, true, true, true]);
+        assert_eq!(t.results, vec![false, true, true, true, true, true, true, true, true, true, true]);
     }
 
     #[test]

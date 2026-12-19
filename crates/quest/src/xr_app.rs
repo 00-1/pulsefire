@@ -1032,6 +1032,10 @@ unsafe fn run_vulkan(
             let o = views[0].pose.orientation;
             yaw = app::yaw_of([o.x, o.y, o.z, o.w]);
             head_rot = [o.x, o.y, o.z, o.w];
+            if let Some(a) = &audio {
+                // `yaw` turns to the left.
+                a.controls().set_facing(-yaw);
+            }
         }
         let tracked = flags.contains(xr::ViewStateFlags::ORIENTATION_TRACKED | xr::ViewStateFlags::POSITION_TRACKED);
         let live = lc.view_input(views_ok && fs.should_render, tracked, t_display, game.playing());
@@ -1442,6 +1446,11 @@ unsafe fn run_vulkan(
                 if a.controls().speaker() != want {
                     a.controls().set_speaker(want);
                     log::info!("speaker stage: {want}");
+                }
+                let want = crate::audio_route::placed(&debug_property(c"debug.pulsefire.space"), a.route);
+                if a.controls().placed() != want {
+                    a.controls().set_placed(want);
+                    log::info!("effects in space: {}", if want { "head" } else { "pan" });
                 }
             }
             for (h, hand) in ["L", "R"].into_iter().enumerate() {

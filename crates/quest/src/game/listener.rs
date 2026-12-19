@@ -49,6 +49,24 @@ mod tests {
         assert!(Listener::new([5.3, 1.6, 1.0], QUAT_ID).pan(target) < 0.0);
     }
 
+    /// The mixer undoes the pan and follows `yaw_of` from there. It must end
+    /// up where a pan worked out after the turn would.
+    #[test]
+    fn the_mixer_keeps_a_sound_where_the_game_put_it() {
+        use pulsefire_audio::space::angle_of_pan;
+        for at in [-50.0f32, -20.0, 0.0, 35.0] {
+            let a = at.to_radians();
+            let target = v([7.0 * a.sin(), 0.0, -7.0 * a.cos()]);
+            for turn in [-30.0f32, 10.0, 30.0] {
+                let rot = math::quat_axis_angle([0.0, 1.0, 0.0], turn.to_radians());
+                let facing = -crate::app::yaw_of(rot);
+                let before = angle_of_pan(Listener::new([0.0; 3], QUAT_ID).pan(target));
+                let after = angle_of_pan(Listener::new([0.0; 3], rot).pan(target));
+                assert!((before - facing - after).abs() < 0.01, "{at} {turn}: {before} {facing} {after}");
+            }
+        }
+    }
+
     #[test]
     fn symmetric_at_any_depth_and_finite_without_tracking() {
         let ears = Listener::new([0.0; 3], [0.0; 4]);

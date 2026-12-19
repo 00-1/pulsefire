@@ -3,7 +3,7 @@
 //! what they ask for.
 
 use super::*;
-use crate::profile::{ARENA_MISSIONS, ARENA_PURE, SHELL_ENDLESS, SHELL_ENDLESS_DROPS, SHELL_MISSIONS, TRACER_MEDAL, TRACER_MEDAL_COUNT, TRACER_STREAK_DAYS};
+use crate::profile::{ARENA_MISSIONS, ARENA_PURE, SHELL_ENDLESS, SHELL_ENDLESS_DROPS, SHELL_MISSIONS, TRACER_MEDAL, TRACER_MEDAL_COUNT, TRACER_STREAKS};
 
 const W: f32 = 2.16;
 /// Per column: its setting, name, left edge and the width of its buttons,
@@ -39,7 +39,7 @@ type Need = (Option<Icon>, String);
 impl FrontEnd {
     /// The columns: their setting, and per row the name, a colour to show,
     /// whether it is open and what it asks for.
-    fn reward_rows(&self, k: Key) -> Vec<(&'static str, Option<[f32; 3]>, bool, Need)> {
+    pub(super) fn reward_rows(&self, k: Key) -> Vec<(&'static str, Option<[f32; 3]>, bool, Need)> {
         let p = &self.profile;
         let stars = |n: u32| (None, format!("*{n}"));
         match k {
@@ -47,10 +47,11 @@ impl FrontEnd {
                 .iter()
                 .enumerate()
                 .map(|(i, &(name, colour, n))| {
-                    let need = match i {
-                        TRACER_MEDAL => (Some(Icon::Medal), TRACER_MEDAL_COUNT.to_string()),
-                        TRACER_TOUR => (Some(Icon::Tour), String::new()),
-                        TRACER_STREAK => (Some(Icon::Daily), format!("X{TRACER_STREAK_DAYS}")),
+                    let streak = TRACER_STREAKS.iter().find(|s| s.0 == i);
+                    let need = match (i, streak) {
+                        (_, Some(&(_, days))) => (Some(Icon::Daily), format!("X{days}")),
+                        (TRACER_MEDAL, _) => (Some(Icon::Medal), TRACER_MEDAL_COUNT.to_string()),
+                        (TRACER_TOUR, _) => (Some(Icon::Tour), String::new()),
                         _ => stars(n),
                     };
                     (name, Some(colour), progress::tracer_unlocked(p, i), need)

@@ -9,7 +9,7 @@
 
 use pulsefire_audio::song::{Section, CATALOGUE};
 use pulsefire_core::chart::Chart;
-use pulsefire_core::tempo::PPQ;
+use pulsefire_core::tempo::{TempoChange, TempoMap, PPQ};
 
 /// One section of a song, in whole 4/4 bars.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -82,6 +82,16 @@ pub fn section_chart(chart: &Chart, s: &PracticeSection) -> Chart {
     let mut c = chart.clone();
     c.notes.retain(|n| n.tick >= start && n.end_tick() < end);
     c
+}
+
+/// Practice tempo (song select x0.90, x0.75): `tempo` with every segment at
+/// `pct` percent of its bpm (ticks unchanged).
+pub fn scaled_tempo(tempo: &TempoMap, pct: u32) -> TempoMap {
+    let changes: Vec<TempoChange> = tempo
+        .changes()
+        .map(|c| TempoChange { tick: c.tick, bpm_milli: (u64::from(c.bpm_milli) * u64::from(pct) / 100) as u32 })
+        .collect();
+    TempoMap::new(&changes).expect("a scaled valid tempo map is valid")
 }
 
 #[cfg(test)]

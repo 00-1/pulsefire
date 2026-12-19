@@ -226,7 +226,8 @@ mod tests {
                 // Known music moves a known way, but a long drop's second
                 // half has figures of its own.
                 assert!(f.repeat >= 0.45 && (spec.tutorial || f.repeat <= 0.9), "{tag}");
-                if d == Difficulty::Hard {
+                // Easy keeps its rows in the middle, so some steps flatten.
+                if d != Difficulty::Easy {
                     assert!(f.contour >= 0.9, "{tag}");
                 }
                 assert!((0.4..=0.6).contains(&f.left), "{tag}");
@@ -237,7 +238,7 @@ mod tests {
                 }
             }
         }
-        assert!(follow.0 / follow.1 as f32 >= 0.65, "the tune is followed on {follow:?}");
+        assert!(follow.0 / follow.1 as f32 >= 0.95, "the tune is followed on {follow:?}");
     }
 
     /// In every song the hard part is a drop, every difficulty is a clear

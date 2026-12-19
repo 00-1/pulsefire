@@ -14,7 +14,7 @@ use super::{per_song, Mixer, SfxQueue, Song, CATALOGUE, RATE};
 use pulsefire_audio::mixer::FrameEvent;
 use pulsefire_audio::queue::SfxCmd;
 use pulsefire_audio::song::{Section, MUSIC_LUFS};
-use pulsefire_audio::synth::{Gunship, Instr, ObstacleCue, Patch, Sfx};
+use pulsefire_audio::synth::{Charge, Gunship, Instr, ObstacleCue, Patch, Sfx};
 use pulsefire_core::tempo::PPQ;
 use std::f64::consts::PI;
 use std::fmt::Write;
@@ -214,7 +214,7 @@ impl Meter {
 
 /// Feedback sounds at the gains the game uses (quest game.rs / app.rs; HIT
 /// VOLUME at its 100% default). Keep in step with those call sites.
-const FEEDBACK: [(&str, Sfx, f32); 12] = [
+const FEEDBACK: [(&str, Sfx, f32); 20] = [
     ("perfect", Sfx::HitPerfect, 0.7),
     ("perfect pip", Sfx::HitPerfect, 0.5),
     ("bullseye", Sfx::Bullseye, 0.7),
@@ -227,7 +227,18 @@ const FEEDBACK: [(&str, Sfx, f32); 12] = [
     ("boss rise", Sfx::BossRise, 0.6),
     ("gunship swoop", Sfx::Gunship(Gunship::Swoop), 0.6),
     ("gunship boom", Sfx::Gunship(Gunship::Boom), 1.0),
+    ("boss sink", Sfx::BossSink, 0.9),
+    ("slug pop", Sfx::SlugPop, 0.7),
+    ("split", Sfx::Split, 0.5),
+    ("clang", Sfx::Clang, 0.5),
+    ("charge full", Sfx::Charge(Charge::Full), 0.7),
+    ("charge spent", Sfx::Charge(Charge::Spent), 0.6),
+    ("charge over", Sfx::Charge(Charge::Over), 0.6),
+    ("charge refused", Sfx::Charge(Charge::Refused), 0.4),
 ];
+
+/// Over the §8 limit until the owner has listened (pass F1).
+const LOUD_FOR_NOW: [&str; 2] = ["perfect", "slug"];
 
 /// Band levels of the loudest 20 ms and the sample peak (dBFS) of one sound.
 fn feedback_bands(mut mixer: Mixer) -> ([f64; 4], f64) {
@@ -422,6 +433,9 @@ pub fn append(report: &mut String) -> Vec<String> {
             .map(|(t, m)| (*t, m.iter().copied().fold(f64::NEG_INFINITY, f64::max)))
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .unwrap();
+        if under > -6.0 && !LOUD_FOR_NOW.contains(&name) {
+            failures.push(format!("the {name} cue peaks {under:+.1} dB from the drums of {quiet_drums}, not -6"));
+        }
         let _ = writeln!(
             report,
             "| {name} | {gain:.2} | {} | {worst_song} {worst_best:+.1} | {under:+.1} vs {quiet_drums}{} |",

@@ -61,9 +61,10 @@ impl Play {
 
     /// Where a target is drawn at `near` of its approach when the judge has
     /// it at `p`. FADE is played from memory, so its targets come straight.
+    /// A hold's head comes down its own tube, which does not swoop.
     pub(super) fn swooped(&self, tg: &Target, near: f32, p: [f32; 3]) -> [f32; 3] {
         let k = ease(near);
-        if k <= 0.0 || self.modifier == Modifier::Fade || tg.kind == pulsefire_core::chart::NoteKind::Mine {
+        if k <= 0.0 || self.modifier == Modifier::Fade || matches!(tg.role, Role::HoldHead { .. }) || tg.kind == pulsefire_core::chart::NoteKind::Mine {
             return p;
         }
         let Some(bar) = self.drops.iter().find_map(|d| d.bar(tg.arrive)) else { return p };
@@ -122,6 +123,17 @@ mod tests {
         }
         // The shortest approach still leaves time to aim.
         assert!((1.0 - SHARE) * 1.05 / 1.3 > 0.4);
+    }
+
+    #[test]
+    fn a_hold_head_comes_down_its_own_tube() {
+        let src = CHART.replace("tap 1920 1 any d2", "hold 1920 1 R d2 dur=960 path=d2>f2");
+        let mut p = Play::new(&Chart::parse(&src).unwrap(), RATE, [0.3, 1.6, -0.2]);
+        p.set_drops([Drop { from: 96_000, to: 384_000, bars: 3 }].into_iter());
+        let i = p.judge.targets().iter().position(|t| matches!(t.role, Role::HoldHead { .. })).unwrap();
+        for near in [0.0, 0.2, SHARE, 1.0] {
+            assert_eq!(off(&p, i, near), 0.0, "at {near}");
+        }
     }
 
     #[test]

@@ -176,25 +176,29 @@ fn every_chart_gets_obstacles_on_the_beat_and_spaced_out() {
 #[test]
 fn a_person_shaped_dodge_passes_every_obstacle_and_costs_no_shot() {
     for w in ways().into_iter().filter(|w| w.speed_pct == 100) {
-        let (name, c) = (&w.what, &w.chart);
         for seated in [false, true] {
-            let arena = w.arena(seated);
-            let fresh = || Judge::new(c, RATE, arena);
-            let j = fresh();
-            let n = j.obstacles().list().len();
-            let mut inputs = autoplay::inputs(&j);
-            let shots = inputs.len();
-            inputs.extend(heads(&j, lean, |o| o.clear + 0.03, 1.0));
-            assert!(inputs.len() > shots, "{name}: no head samples");
-            let out = play(&mut fresh(), inputs);
-            assert_eq!(dodges(&out), vec![Judgement::MinePassed; n], "{name} seated {seated}");
-            let lost: Vec<_> = out.iter().filter(|o| o.part != Part::Obstacle && matches!(o.judgement, Judgement::Miss | Judgement::MineHit)).collect();
-            assert!(lost.is_empty(), "{name} seated {seated}: a dodge cost {lost:?}");
-            // In at the last moment, still inside the window.
-            let out = play(&mut fresh(), heads(&j, last_moment, |o| o.clear + 0.03, 1.0));
-            assert_eq!(dodges(&out), vec![Judgement::MinePassed; n], "{name} seated {seated}: last moment");
+            dodge_passes(&w.chart, w.arena(seated), &format!("{} seated {seated}", w.what));
         }
     }
+}
+
+/// A person-shaped dodge, eased or in at the last moment, passes every
+/// obstacle of the run, and played beside the bot's shots costs none.
+fn dodge_passes(c: &Chart, arena: Arena, name: &str) {
+    let fresh = || Judge::new(c, RATE, arena);
+    let j = fresh();
+    let n = j.obstacles().list().len();
+    let mut inputs = autoplay::inputs(&j);
+    let shots = inputs.len();
+    inputs.extend(heads(&j, lean, |o| o.clear + 0.03, 1.0));
+    assert!(inputs.len() > shots, "{name}: no head samples");
+    let out = play(&mut fresh(), inputs);
+    assert_eq!(dodges(&out), vec![Judgement::MinePassed; n], "{name}");
+    let lost: Vec<_> = out.iter().filter(|o| o.part != Part::Obstacle && matches!(o.judgement, Judgement::Miss | Judgement::MineHit)).collect();
+    assert!(lost.is_empty(), "{name}: a dodge cost {lost:?}");
+    // In at the last moment, still inside the window.
+    let out = play(&mut fresh(), heads(&j, last_moment, |o| o.clear + 0.03, 1.0));
+    assert_eq!(dodges(&out), vec![Judgement::MinePassed; n], "{name}: last moment");
 }
 
 #[test]
@@ -258,34 +262,41 @@ fn in_sight(o: &Obstacle, to: Vec3, ahead: f32) -> bool {
 /// In every [`ways`] a run can move or pace them.
 #[test]
 fn targets_shards_and_hold_cursors_stay_in_sight_where_they_really_are() {
-    let ms = |m: i64| m * i64::from(RATE) / 1000;
     let (mut shards, mut cursors) = (0, 0);
     for w in ways() {
-        let name = &w.what;
         for seated in [false, true] {
-            let j = Judge::new(&w.chart, RATE, w.arena(seated));
-            let head = j.arena.head;
-            for o in j.obstacles().list().iter().filter(|o| !o.is_slug()) {
-                let early = o.frame - ms(550);
-                let check = |what: &str, frames: std::ops::RangeInclusive<i64>, at: &dyn Fn(i64) -> Vec3| {
-                    for f in frames.step_by(ms(5) as usize) {
-                        assert!(in_sight(o, at(f) - head, o.distance(f, RATE)), "{name} seated {seated}: {what} behind {:?} at {f}", o.kind);
-                    }
-                };
-                for t in j.targets().iter().filter(|t| (early..=o.frame).contains(&t.frame)) {
-                    shards += usize::from(matches!(t.form, Form::Shard { .. }) && t.frame - t.arrive < ms(270));
-                    check(&format!("target {}.{}", t.id, t.sub), t.frame - ms(120)..=t.frame, &|f| j.position(t, f));
-                }
-                for h in j.holds().iter().filter(|h| h.end >= early && h.start <= o.frame) {
-                    cursors += 1;
-                    let from = h.start.max(early) - ms(120);
-                    check(&format!("hold {}", h.id), from..=h.end.min(o.frame), &|f| j.hold_cursor(h, f.max(h.start)));
-                }
-            }
+            let (s, c) = in_sight_everywhere(&Judge::new(&w.chart, RATE, w.arena(seated)), &format!("{} seated {seated}", w.what));
+            (shards, cursors) = (shards + s, cursors + c);
         }
     }
     // Shards still crossing in the last 0.12 s, and holds, both occur.
     assert!(shards > 0 && cursors > 0, "{shards} shards, {cursors} holds");
+}
+
+/// Follows every target and hold cursor near each wall or beam of `j`'s
+/// run, as above. Returns how many shards still crossing and holds it met.
+fn in_sight_everywhere(j: &Judge, name: &str) -> (usize, usize) {
+    let ms = |m: i64| m * i64::from(RATE) / 1000;
+    let (mut shards, mut cursors) = (0, 0);
+    let head = j.arena.head;
+    for o in j.obstacles().list().iter().filter(|o| !o.is_slug()) {
+        let early = o.frame - ms(550);
+        let check = |what: &str, frames: std::ops::RangeInclusive<i64>, at: &dyn Fn(i64) -> Vec3| {
+            for f in frames.step_by(ms(5) as usize) {
+                assert!(in_sight(o, at(f) - head, o.distance(f, RATE)), "{name}: {what} behind {:?} at {f}", o.kind);
+            }
+        };
+        for t in j.targets().iter().filter(|t| (early..=o.frame).contains(&t.frame)) {
+            shards += usize::from(matches!(t.form, Form::Shard { .. }) && t.frame - t.arrive < ms(270));
+            check(&format!("target {}.{}", t.id, t.sub), t.frame - ms(120)..=t.frame, &|f| j.position(t, f));
+        }
+        for h in j.holds().iter().filter(|h| h.end >= early && h.start <= o.frame) {
+            cursors += 1;
+            let from = h.start.max(early) - ms(120);
+            check(&format!("hold {}", h.id), from..=h.end.min(o.frame), &|f| j.hold_cursor(h, f.max(h.start)));
+        }
+    }
+    (shards, cursors)
 }
 
 /// The same kind twice running, under `rules`.
@@ -399,4 +410,65 @@ fn each_way_changes_some_plan_but_note_speed_none() {
     assert_eq!(changed, ["1 HAND Left", "1 HAND Right", "MIRROR", "lean Left", "lean Right"]);
     // Easy is only ever met leaning, and the other difficulties never are.
     assert!(all.iter().all(|w| w.lean.is_some() == (w.chart.difficulty == Difficulty::Easy)));
+}
+
+/// Charts may place their own walls and beams (`obstacle` lines). Every
+/// chart of the catalogue with one asked for on every downbeat, the kinds
+/// in turn, then played as the game would play it: as charted, MIRROR and
+/// 1 HAND on either side (which keep the lines and move the targets), on
+/// Easy always leaning, at LOW and FULL, standing and seated. The run keeps
+/// only lines that fit: each is one that was asked for (MIRROR swaps the
+/// walls, a seated player gets a wall for a beam), spaced as the setting
+/// says, out of the first two bars and the last one; each is passed by a
+/// person-shaped dodge that costs no shot, and hides no target.
+#[test]
+fn placed_obstacles_keep_their_rules_under_mirror_one_hand_and_low() {
+    let beat = u64::from(PPQ);
+    let turn = [Kind::WallLeft, Kind::Beam, Kind::WallRight];
+    let (mut kept, mut moved) = ([0usize; 2], 0);
+    for (name, c) in charts() {
+        let end = c.notes.iter().map(|n| n.end_tick()).max().unwrap();
+        let mut placed = c.clone();
+        placed.obstacles = (0..=end / (4 * beat)).map(|bar| (bar * 4 * beat, turn[bar as usize % 3])).collect();
+        placed.validate().unwrap();
+        let leans = if c.difficulty == Difficulty::Easy { vec![Some(Hand::Left), Some(Hand::Right)] } else { vec![None] };
+        let plays = [("as charted", placed.clone()), ("MIRROR", placed.mirrored()), ("1 HAND Left", placed.one_handed(Hand::Left)), ("1 HAND Right", placed.one_handed(Hand::Right))];
+        let (first, last) = (c.notes[0].tick + 8 * beat, end.saturating_sub(4 * beat));
+        for lean in leans {
+            for (how, p) in &plays {
+                assert_eq!(p.obstacles.len(), placed.obstacles.len(), "{name} {how}: the lines come through");
+                for (k, level) in [Level::Low, Level::Full].into_iter().enumerate() {
+                    for seated in [false, true] {
+                        let arena = Arena { obstacles: level, seated, lean, ..Arena::default() };
+                        let what = format!("{name} {how} lean {lean:?} {level:?} seated {seated}");
+                        let j = Judge::new(p, RATE, arena);
+                        let walls: Vec<&Obstacle> = j.obstacles().list().iter().filter(|o| !o.is_slug()).collect();
+                        let ticks: Vec<u64> = walls
+                            .iter()
+                            .map(|o| {
+                                let &(t, asked) = p.obstacles.iter().find(|(t, _)| p.tempo.tick_to_frame(*t, RATE) == o.frame).unwrap_or_else(|| panic!("{what}: none asked for at {}", o.frame));
+                                assert!(o.kind == asked || seated && asked == Kind::Beam && o.kind != Kind::Beam, "{what}: {:?} for {asked:?}", o.kind);
+                                assert!(!seated || o.clear == LEAN_SEATED_M, "{what}: seated players lean");
+                                t
+                            })
+                            .collect();
+                        let gap = spacing_beats(c.difficulty, level) * beat;
+                        assert!(ticks.windows(2).all(|w| w[1] - w[0] >= gap), "{what}: {ticks:?}");
+                        assert!(ticks.iter().all(|t| (first..=last).contains(t)), "{what}: in the first two bars or the last one");
+                        assert!(walls.len() >= 2, "{what}: only {}", walls.len());
+                        kept[k] += walls.len();
+                        // Where 1 HAND moved the targets, other lines fit.
+                        if how.starts_with("1 HAND") {
+                            let base = Judge::new(&placed, RATE, arena);
+                            moved += usize::from(base.obstacles().list() != j.obstacles().list());
+                        }
+                        dodge_passes(p, arena, &what);
+                        in_sight_everywhere(&j, &what);
+                    }
+                }
+            }
+        }
+    }
+    assert!(kept[0] < kept[1], "LOW keeps fewer: {kept:?}");
+    assert!(moved > 0, "1 HAND changes which lines fit somewhere");
 }

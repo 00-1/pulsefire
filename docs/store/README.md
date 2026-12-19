@@ -71,4 +71,15 @@ Needs a public HTTPS address without a login, and the owner's name and contact. 
 
 - The owner's Meta developer account, publisher name, support address and policy address
 - The age rating questionnaire (IARC), filled in from the dashboard
-- A trailer of 30 seconds to 2 minutes, best recorded on the headset
+- A trailer of 30 seconds to 2 minutes, best recorded on the headset. Until then there is a drawn one, below
+
+## Film
+
+The **Film** workflow draws the game in motion, with its own sound, from a simulated player's run. It needs no headset: anyone can look at a song and listen to it.
+
+```
+gh workflow run film.yml                                  # the trailer, 1080p
+gh workflow run film.yml -f what="salt-radio hard 64 16"  # from beat 64, 16 bars
+```
+
+The `film` artifact holds the MP4 and its sound as WAV. The takes are listed in `trailer()` in `quest/src/bin/screenshot/film.rs`. It shows one flat eye at 30 pictures a second, so it says nothing about depth, comfort, latency or the headset's frame rate.

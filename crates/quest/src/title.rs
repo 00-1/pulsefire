@@ -15,6 +15,7 @@ use pulsefire_game::{font, Screen};
 use crate::game::{self, hash01, Cue, HandPose, Listener, Scene, View};
 use crate::math::QUAT_ID;
 use crate::mesh::MeshId;
+use crate::title_tone;
 
 const WORD: &str = "PULSEFIRE";
 const LETTERS: usize = WORD.len();
@@ -180,8 +181,9 @@ impl Title {
                     let v = [out(0, 1), out(1, 2) + 1.2, -2.5 * hash01(seed * 5 + 3)];
                     p = [p[0] + v[0] * a, p[1] + v[1] * a - 0.5 * GRAVITY * a * a, p[2] + v[2] * a];
                     size = [PX * 0.96 * (1.0 - k * k); 3];
-                    let white = (1.0 - a / 0.12).max(0.0);
-                    c = c.map(|v| v + (1.0 - v) * white);
+                    // White on the hit, then four flat tones in a checker (`title_tone`).
+                    let (white, tone) = (title_tone::flash(a), title_tone::piece(x, y, k));
+                    c = c.map(|v| (v + (1.0 - v) * white) * tone);
                     glow = 1.0;
                 } else {
                     let k = ((t - self.back[i]) / BUILD).clamp(0.0, 1.0) as f32;
@@ -193,6 +195,8 @@ impl Title {
                             continue;
                         }
                         p[1] += 0.8 * (1.0 - fall) * (1.0 - fall);
+                        let tone = title_tone::build(x, y, fall);
+                        c = c.map(|v| v * tone);
                     } else if let (Some(b), false) = (beat, calm) {
                         let h = hop(b, i);
                         p[1] += HOP_M * h;
@@ -309,5 +313,38 @@ mod tests {
         let n = |t| drawn(&title, t, None, true).len();
         assert_eq!(n(1.2), n(3.0), "gone at once");
         assert!(n(1.2) < n(1.0 + AWAY + BUILD));
+    }
+
+    #[test]
+    fn pieces_and_rebuilt_blocks_step_in_flat_dithered_tones() {
+        let mut title = Title::default();
+        let still = drawn(&title, 0.5, None, false);
+        let peak = |c: [f32; 4]| c[0].max(c[1]).max(c[2]);
+        shoot(&mut title, 0, 1.0, "glasswork");
+        let (mut tones, mut checker) = (Vec::new(), false);
+        for ms in 125..800 {
+            let now = drawn(&title, 1.0 + ms as f64 / 1000.0, None, false);
+            assert_eq!(now.len(), still.len(), "pieces fly in the word's order");
+            let mut here = Vec::new();
+            for (a, b) in now.iter().zip(&still).filter(|(a, b)| a.pos != b.pos) {
+                let tone = peak(a.color) / peak(b.color);
+                let flat = [1.0, 0.75, 0.5, 0.25].into_iter().find(|t| (tone - t).abs() < 1e-4);
+                let tone = flat.unwrap_or_else(|| panic!("{ms} ms: {tone} is not a flat tone"));
+                here.push(tone);
+                if !tones.contains(&tone) {
+                    tones.push(tone);
+                }
+            }
+            assert!(!here.is_empty(), "{ms} ms");
+            checker |= here.iter().any(|&t| t != here[0]);
+        }
+        assert_eq!(tones, [1.0, 0.75, 0.5, 0.25], "each tone, in order");
+        assert!(checker, "neighbouring pieces step apart");
+        // The letter drops back in dim and lands at its own colour.
+        let darkest = still.iter().map(|i| peak(i.color)).fold(f32::MAX, f32::min);
+        let mid = drawn(&title, 1.0 + AWAY + BUILD * 0.3, None, false);
+        assert!(mid.iter().any(|i| peak(i.color) < darkest * 0.6), "dim while it falls");
+        let back = drawn(&title, 1.0 + AWAY + BUILD, None, false);
+        assert!(back.iter().zip(&still).all(|(a, b)| a.color == b.color), "its own colour once landed");
     }
 }
