@@ -22,7 +22,7 @@ At the title? Press **NO AUDIO** if shown, then PLAYER → unused **+**.
 2. STAND or SIT → START → tap clicks. Steady taps go straight to the lessons; otherwise ACCEPT or RETRY. Which?
 3. DODGE → follow the white arrow. First confusing lesson?
 4. PLAY → Glasswork Easy. Too easy or hard?
-5. SONGS → Glasswork NORMAL → PLAY. New lessons come first. Welcome or in the way? Then SONGS → B/Y.
+5. SONGS → Glasswork NORMAL → PLAY. One new lesson (L R) comes first. Welcome or in the way? Then SONGS → B/Y.
 
 ## A2 · CALIBRATE (PULL on AUTO)
 
