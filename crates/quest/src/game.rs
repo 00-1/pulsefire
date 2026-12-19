@@ -99,8 +99,9 @@ pub struct Scene {
 /// passage) would otherwise reallocate on the frame thread.
 pub const SCENE_RESERVE: usize = 2048;
 /// Tiles carry the debris, digits and words: up to 2,067 in the charts the
-/// gate's bots play. `bot_gate` checks every list.
-const TILE_RESERVE: usize = 3072;
+/// gate's bots play, and over 3,072 on RECORDS with the performance display
+/// on. `bot_gate` and `monkey` check every list.
+const TILE_RESERVE: usize = 4096;
 
 pub fn reserve(list: usize) -> usize {
     if list == MeshId::Tile as usize { TILE_RESERVE } else { SCENE_RESERVE }
