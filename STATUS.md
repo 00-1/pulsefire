@@ -6,6 +6,7 @@
 | --- | --- |
 | Songs | 12 songs and a tutorial, all synthesised by the game, each with four difficulties and its own voxel biome to fly through ([the look](docs/LOOK.md)) |
 | Targets | Taps, left/right, twins, holds, bursts and mines |
+| Obstacles | Walls to lean away from and beams to duck under, on the beat, in every song (OFF, LOW, FULL; seated players get walls only) |
 | Ways to play | Single songs, TOUR, ENDLESS, DAILY, section and slow-tempo practice, five-way modifier chip (none, MIRROR, FADE, 1 LIFE, 1 HAND) |
 | Sound | Every song's world has its own procedural soundscape (volume: SETTINGS > AUDIO > WORLD); the music gains a layer at x2, x4 and x8 |
 | Progress | Stars, medals, unlocks, records, replays, four player slots with a crown per chart |
@@ -67,3 +68,11 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - **Structures** (`quest/src/terrain/structures.rs`). Every eight bars the player passes under a gate on a downbeat, in one of four styles. Towers, temples, viaducts and rock stacks stand beside the way, a bridge and ruins in the valley. A test keeps them all out of the targets' space.
   - **Cost: it went up.** Over 84 CI pictures the mean rose from 34 to 39 thousand vertices per eye and the highest from 48 to 50 (limit 100). Pixels shaded rose 4%. On the software GPU the new shaders, including the target and glow dither, take 14 to 21% longer per draw. What that means on a Quest is unknown: pass A5, with what to trim first in [headset-checks](docs/headset-checks.md).
   - **Verified in CI** at 29a3e49 on the branch: [Android](https://github.com/00-1/pulsefire/actions/runs/50464453316) (host tests, bot gate, soak, screenshots, APK) and [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50464453360). **Not checked on a headset:** whether the dots shimmer, whether gates make people duck, comfort (pass C16).
+- 2026-12-19 · Claude worker 3 (lw3): **walls to lean away from and beams to duck under** (part 4 of the owner's VISUAL PASS 2; rules in GAME_DESIGN §2, Obstacles).
+  - **In play.** They ride in with the land and pass on a beat. A lit edge and a white arrow show the way out. A hit breaks the combo and costs a mine's worth of life, with no flash. A pass gives a short whoosh and 100 × multiplier.
+  - **How many.** On FULL, 7 to 24 in a song, depending on song and difficulty (the sim test `every_chart_has_obstacles_to_dodge_or_duck` prints them). SETTINGS > COMFORT > OBSTACLES has OFF, LOW and FULL, and FULL is the default. SEATED has no beams and a smaller lean.
+  - **Fair to targets.** One is placed only where a player who has moved can still see every target due in the half second before it passes. Charts and their hashes have not changed.
+  - **Scores.** Passes add points, so a run with obstacles on can beat an older best. Replays record the setting (file version 7). Older replays still play without obstacles.
+  - **Verified in CI** on the branch `w3-obstacles-3`: [Android](https://github.com/00-1/pulsefire/actions/runs/50464208389), all jobs (host tests, every bot gate, soak, screenshots, APK).
+  - **Checked by simulated players**: standing still is hit, moving the right way passes, the wrong way does not, standing and seated. The perfect bot dodges them all and keeps its perfect run on every chart.
+  - **Not checked:** nothing has run on a headset. The 18 cm lean and duck, the spacing and the comfort are guesses until pass C18. The tutorial does not show obstacles yet.
