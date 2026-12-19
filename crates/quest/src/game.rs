@@ -1046,7 +1046,7 @@ impl Play {
                 let press = presses.next().expect("one press per shot outcome");
                 debug_assert_eq!((press.frame, Some(press.hand)), (o.frame, o.hand));
                 if o.judgement == Judgement::Stray {
-                    self.stray_feedback(press, t, cues);
+                    self.stray_feedback(press, i, t, cues);
                     continue;
                 }
             }

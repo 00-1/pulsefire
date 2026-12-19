@@ -58,19 +58,27 @@ fn struck(ray: Ray, c: [f32; 3], face: Quat, size: f32) -> Option<f32> {
 
 impl Play {
     /// Frontmost shield crossed by this press, at its corrected song frame.
-    fn shield_struck(&self, press: &Input, t: f64) -> Option<([f32; 3], f32)> {
+    fn shield_struck(&self, press: &Input, later: &[Outcome], t: f64) -> Option<([f32; 3], f32)> {
         // A graze queues a kick before judgement. Test the steel where it
         // was before this display frame's shots pushed the shell away.
         let prior = &self.kicks[..self.kicks.partition_point(|k| k.t0 < t)];
         let live = self.live_scale(t);
         let ray = press.ray;
-        let (depth, size) = self
-            .judge
-            .visible_range(press.frame)
+        // The whole poll has already been judged. The other hand may
+        // have cleared a guard after this stray, advancing the judge's
+        // first pending index. Look back only as far as an open window.
+        let mut visible = self.judge.visible_range(press.frame);
+        if !later.is_empty() {
+            let earliest = press.frame - self.judge.windows.good;
+            visible.start = self.judge.targets()[..visible.start].partition_point(|tg| tg.frame < earliest);
+        }
+        let (depth, size) = visible
             .filter_map(|i| {
                 let tg = self.judge.targets()[i];
                 let Form::Guard { side } = tg.form else { return None };
-                if self.judge.state(i) != TargetState::Pending {
+                if self.judge.state(i) != TargetState::Pending
+                    && (press.frame < tg.frame - self.judge.lead_frames(&tg) || !later.iter().any(|o| o.note_id == Some(tg.id)))
+                {
                     return None;
                 }
                 let TargetView { pos, size, .. } = self.target_view(&tg, press.frame, live, || Self::kick_offset(prior, i, t))?;
@@ -84,10 +92,10 @@ impl Play {
     }
 
     /// The clink still plays on every stray, including a shield strike.
-    pub(super) fn stray_feedback(&mut self, press: &Input, t: f64, cues: &mut Vec<Cue>) {
+    pub(super) fn stray_feedback(&mut self, press: &Input, outcome: usize, t: f64, cues: &mut Vec<Cue>) {
         let pan = if press.hand == Hand::Left { -0.5 } else { 0.5 };
         cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Stray, pan, gain: 0.5, variant: 0 }));
-        let (amplitude, ms) = if let Some((pos, size)) = self.shield_struck(press, t) {
+        let (amplitude, ms) = if let Some((pos, size)) = self.shield_struck(press, &self.outcomes[outcome + 1..], t) {
             self.push_fx(Fx { kind: FxKind::Shock { radius: size * SPARK_SCALE, secs: SPARK_SECS }, pos, t0: t, colour: SPARK });
             CLANG_HAPTIC
         } else {
@@ -154,6 +162,31 @@ mod tests {
             let spark = play.fx[0];
             assert_eq!(spark.colour, SPARK);
             assert!((v(spark.pos) - c).len() < 0.08);
+        }
+    }
+
+    #[test]
+    fn a_second_hand_can_clear_the_guard_in_the_same_poll() {
+        for shield_first in [true, false] {
+            let mut p = guard("R");
+            let tg = p.judge.targets()[0];
+            let steel = position(&plate(&p, tg.frame));
+            let spot = p.judge.position(&tg, tg.frame);
+            // The judge resolves a tied pair left first. Once the diamond
+            // is gone, a second shot passes through empty space.
+            for hand in [Hand::Left, Hand::Right] {
+                let at = if (hand == Hand::Left) == shield_first { steel } else { spot };
+                p.queue_shot(tg.frame, hand, aim(HEAD, at), 10.0);
+            }
+            p.update(tg.frame, 10.0, &mut Vec::new());
+            let mut watch = guard("R");
+            let mut next = 0;
+            watch.watch(&p.replay.inputs, &mut next, tg.frame, 10.0, &mut Vec::new());
+            assert_eq!(p.outcomes(), watch.outcomes());
+            for play in [&p, &watch] {
+                assert_eq!((play.score.stray, play.score.perfect), (1, 1));
+                assert_eq!(play.fx.iter().any(|f| f.colour == SPARK), shield_first);
+            }
         }
     }
 
