@@ -112,6 +112,8 @@ pub struct Renderer {
     pub fdm: bool,
     layout: vk::PipelineLayout,
     pipelines: [vk::Pipeline; 4],
+    #[cfg(feature = "desktop")]
+    dither_reference: [vk::Pipeline; 2],
     vertices: Buffer,
     /// One per corner: a range of corners is the same range of indices.
     indices: Buffer,
@@ -190,6 +192,8 @@ impl Renderer {
             fdm,
             layout: vk::PipelineLayout::null(),
             pipelines: [vk::Pipeline::null(); 4],
+            #[cfg(feature = "desktop")]
+            dither_reference: [vk::Pipeline::null(); 2],
             vertices: Buffer::NULL,
             indices: Buffer::NULL,
             ranges: meshes.ranges,
@@ -210,7 +214,7 @@ impl Renderer {
             )
             .map_err(ve("pipeline layout"))?;
         for pass in [Pass::Opaque, Pass::Sky, Pass::Glow, Pass::Ground] {
-            r.pipelines[pass as usize] = make_pipeline(device, r.render_pass, r.layout, pass)?;
+            r.pipelines[pass as usize] = make_pipeline(device, r.render_pass, r.layout, pass, false)?;
         }
 
         let vbytes = std::mem::size_of_val(vertices.as_slice());
@@ -226,6 +230,22 @@ impl Renderer {
             r.instances.push(make_buffer(device, &mem_props, ibytes, vk::BufferUsageFlags::VERTEX_BUFFER)?);
         }
         Ok(r)
+    }
+
+    /// Swap between the shipping shaders and their pre-Bayer versions.
+    /// Build the reference pipelines only on the first screenshot comparison.
+    #[cfg(feature = "desktop")]
+    pub fn swap_dither_reference(&mut self) -> Res<()> {
+        let passes = [Pass::Opaque, Pass::Glow];
+        for (other, pass) in self.dither_reference.iter_mut().zip(passes) {
+            if *other == vk::Pipeline::null() {
+                *other = unsafe { make_pipeline(&self.device, self.render_pass, self.layout, pass, true)? };
+            }
+        }
+        for (other, pass) in self.dither_reference.iter_mut().zip(passes) {
+            std::mem::swap(other, &mut self.pipelines[pass as usize]);
+        }
+        Ok(())
     }
 
     /// Create attachments and framebuffers for the swapchain's images.
@@ -473,6 +493,10 @@ impl Drop for Renderer {
             for p in self.pipelines {
                 d.destroy_pipeline(p, None);
             }
+            #[cfg(feature = "desktop")]
+            for p in self.dither_reference {
+                d.destroy_pipeline(p, None);
+            }
             d.destroy_pipeline_layout(self.layout, None);
             d.destroy_render_pass(self.render_pass, None);
         }
@@ -635,12 +659,16 @@ macro_rules! shader {
     };
 }
 
-unsafe fn make_pipeline(d: &ash::Device, render_pass: vk::RenderPass, layout: vk::PipelineLayout, pass: Pass) -> Res<vk::Pipeline> {
-    let (vert, frag) = match pass {
-        Pass::Opaque => (shader!("scene.vert"), shader!("scene.frag")),
-        Pass::Sky => (shader!("sky.vert"), shader!("sky.frag")),
-        Pass::Glow => (shader!("glow.vert"), shader!("glow.frag")),
-        Pass::Ground => (shader!("terrain.vert"), shader!("terrain.frag")),
+unsafe fn make_pipeline(d: &ash::Device, render_pass: vk::RenderPass, layout: vk::PipelineLayout, pass: Pass, reference: bool) -> Res<vk::Pipeline> {
+    let (vert, frag) = match (pass, reference) {
+        #[cfg(feature = "desktop")]
+        (Pass::Opaque, true) => (shader!("before-scene.vert"), shader!("before-scene.frag")),
+        #[cfg(feature = "desktop")]
+        (Pass::Glow, true) => (shader!("glow.vert"), shader!("before-glow.frag")),
+        (Pass::Opaque, _) => (shader!("scene.vert"), shader!("scene.frag")),
+        (Pass::Sky, _) => (shader!("sky.vert"), shader!("sky.frag")),
+        (Pass::Glow, _) => (shader!("glow.vert"), shader!("glow.frag")),
+        (Pass::Ground, _) => (shader!("terrain.vert"), shader!("terrain.frag")),
     };
     let vs = d.create_shader_module(&vk::ShaderModuleCreateInfo::default().code(&vert), None).map_err(ve("vs"))?;
     let fs = match d.create_shader_module(&vk::ShaderModuleCreateInfo::default().code(&frag), None) {

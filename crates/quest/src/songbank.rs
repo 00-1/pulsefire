@@ -89,7 +89,7 @@ impl Prepared {
                 c.tempo = song.tempo.clone();
             }
         }
-        let events: Arc<[FrameEvent]> = Arc::from(song.compile(rate));
+        let events: Arc<[FrameEvent]> = Arc::from(pulsefire_audio::heat::schedule(&song, rate));
         let stats = [
             Difficulty::ALL.map(|d| ChartStats::of(&charts[d as usize])),
             Difficulty::ALL.map(|d| ChartStats::of(&charts[d as usize].one_handed(Hand::Right))),

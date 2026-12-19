@@ -40,6 +40,10 @@ FORMATS = {
     "route": "audio route: device {device_id} type {t} -> {}",
     "routefail": "audio route lookup failed: {e}",
     "reopen": "audio reopen took {:.1} ms",
+    "disabled": "audio disabled: {e}",
+    "reopen_failed": "audio reopen failed: {e}",
+    "worker_failed": "audio reopen worker: {e}",
+    "worker_panic": "audio reopen worker panicked",
     "never": "audio never anchors after {MAX_STALL_REOPENS} reopens",
     "source": "audio clock source {:?} -> {:?}",
     "gap": "audio anchor missing for over {GAP_PAUSE_SECS} s mid-song",
@@ -112,6 +116,7 @@ class Log:
         self.run, self.live, self.warm = None, False, 0
         self.missed = self.frames = self.xruns = None
         self.resizes = []
+        self.audio_failures = []
         self.audio_rate = None
         self.xruns_total = self.mixed_xruns = 0
         self.xrun_transition = False
@@ -119,6 +124,8 @@ class Log:
         self.mixed_over = 0
         self.mixed_frames = False
         self.mixed_missed = 0
+        self.absent = False
+        self.removals = self.returns = 0
         for raw in lines:
             m = TAG.search(raw)
             if m:
@@ -131,6 +138,20 @@ class Log:
             self.hits[k].append(g)
         if "VK_ERROR" in s or "ERROR_" in s and not s.startswith("perf"):
             self.errors.append(s)
+        if got.keys() & {"disabled", "reopen_failed", "worker_failed", "worker_panic", "never"}:
+            self.audio_failures.append(s)
+        # A launch can start with a positive event. Only credit a return
+        # after a removal in the same launch, ignoring repeated states.
+        if "start" in got or "exit" in got:
+            self.absent = False
+        if "presence" in got:
+            present = got["presence"][0]
+            if present == "false" and not self.absent:
+                self.removals += 1
+                self.absent = True
+            elif present == "true" and self.absent:
+                self.returns += 1
+                self.absent = False
         if "start" in got:
             self.close("app restarted")
             self.audio_rate = None
@@ -323,7 +344,11 @@ def checks(log):
     never("routefail", "B1", "audio route lookup failed")
     seen("pcm", "C6", "haptic PCM rate above 0 on both hands", lambda g: num(g[0]) > 0 and num(g[1]) > 0, "LOOK")
     never("buzz", "C6", "haptics fell back to buzz", "LOOK")
-    seen("presence", "E3", "headset on/off events")
+    if log.removals:
+        add("E3", "PASS" if log.returns == log.removals else "LOOK",
+            f"headset off then on in one launch: {log.returns} of {log.removals} removals")
+    else:
+        add("E3", "NOT SEEN", "headset off then on in one launch")
 
     seen_rates = set()
     for i, r in enumerate(log.runs, 1):
@@ -379,13 +404,17 @@ def checks(log):
         add("A4", "LOOK" if log.xruns_total else "PASS", f"audio xruns: {log.xruns_total:.0f}")
     if log.mixed_xruns:
         add("A4", "LOOK", f"audio xruns across playback transitions: {log.mixed_xruns:.0f}")
+    if not h["opened"]:
+        add("B3", "NOT SEEN", "AAudio sharing and performance mode at open")
     for i, opening in enumerate(h["opened"], 1):
         sharing, mode = opening[3:5]
         add("B3", "PASS" if mode == "LowLatency" else "LOOK",
             f"audio open {i} ({sharing}): performance {mode} (requested LowLatency)")
+        if sharing != "Exclusive":
+            add("B3", "LOOK", f"sharing at audio open {i}: {sharing} (requested Exclusive first)")
     if h["state"]:
         shared = [g for g in h["state"] if g[1] != "Exclusive"]
-        add("B3", "LOOK" if shared else "PASS", f"exclusive audio stream: {len(h['state']) - len(shared)} of {len(h['state'])} reports")
+        add("B3", "LOOK" if shared else "PASS", f"exclusive audio state samples: {len(h['state']) - len(shared)} of {len(h['state'])}")
     if h["clock"]:
         resid = max(num(g[0]) for g in h["clock"])
         add("B3", "PASS" if resid <= 2 else "LOOK", f"audio clock residual max {resid:.2f} ms (goal 2 ms)")
@@ -394,7 +423,13 @@ def checks(log):
         add("B3", "PASS" if split <= 2 else "LOOK", f"audio clock split max {split:.2f} ms (goal 2 ms)")
     never("source", "B3", "audio clock source switches", "LOOK")
     never("gap", "B3", "songs paused by a lost audio clock")
-    never("never", "B7", "audio given up")
+    # The mode line can precede a failed validation or request_start.
+    # Include all paths that leave the app on its silent display clock.
+    if log.audio_failures:
+        for failure, count in Counter(log.audio_failures).items():
+            add("B7", "FAIL", f"{failure} (x{count})")
+    else:
+        add("B7", "PASS", "audio given up: none in the log")
     # A warning can clear between samples. Each subdomain changes independently.
     for (domain, sub, before, after), count in Counter(h["transition"]).items():
         add("A4", "LOOK", f"OpenXR {domain}/{sub}: {before} -> {after} (x{count})")
@@ -584,6 +619,7 @@ def self_test():
     def openings():
         return [(v, t) for b, v, t in checks(modes) if b == "B3" and t.startswith("audio open ")]
     assert not openings()
+    assert ("B3", "NOT SEEN", "AAudio sharing and performance mode at open") in checks(modes)
     modes.line(opened.replace("LowLatency", "None"))
     modes.line(opened.replace("Exclusive", "Shared"))
     assert openings() == [
@@ -598,6 +634,17 @@ def self_test():
     # State and perf share a baseline, independent of frame and callback windows.
     def state(n):
         return f"audio state Started Exclusive xruns {n} grows 0 epoch 1"
+
+    # The shared open can disappear before the first state sample.
+    modes.line(opened)
+    modes.line(state(0))
+    assert ("B3", "LOOK", "sharing at audio open 2: Shared (requested Exclusive first)") in checks(modes)
+    assert ("B3", "PASS", "exclusive audio state samples: 1 of 1") in checks(modes)
+    for failure in ["audio disabled: AAudio start: Error", "audio reopen failed: AAudio open: Error",
+                    "audio reopen worker: no resources", "audio reopen worker panicked",
+                    "audio never anchors after 2 reopens: continuing on the display clock, silent"]:
+        silent = Log([f"I/pulsefire: {opened}", f"E/pulsefire: {failure}"])
+        assert [(v, t) for b, v, t in checks(silent) if b == "B7"] == [("FAIL", f"{failure} (x1)")]
 
     tuning = Log([])
     warning = "audio xruns 2: buffer 192 -> 288 frames (asked 288, grow 1)"
@@ -618,6 +665,18 @@ def self_test():
     assert "launch ?, unknown" in tuning.resizes[0]
     assert "launch 1, menu" in tuning.resizes[-1]
     launch = "pulsefire 0.1.0 (3af3447aa) starting"
+    off, on = "user present: false", "user present: true"
+    for lines, verdict, counts in [
+        ([on], "NOT SEEN", (0, 0)),
+        ([on, off, off, on, on], "PASS", (1, 1)),
+        ([off, launch, on], "LOOK", (0, 1)),
+        ([off, "pulsefire exited", on], "LOOK", (0, 1)),
+        ([off, on, launch, off], "LOOK", (1, 2)),
+    ]:
+        session = Log([f"I/pulsefire: {line}" for line in [launch, *lines]])
+        assert (session.returns, session.removals) == counts
+        assert [v for b, v, t in checks(session) if b == "E3" and t.startswith("headset off")] == [verdict]
+
     for phase, context in [
         ([], "run 2 (glasswork normal, live)"),
         (["run pause"], "run 2 (glasswork normal, paused)"),

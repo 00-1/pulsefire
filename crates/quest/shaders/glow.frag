@@ -10,7 +10,9 @@ void main() {
     float f = max(1.0 - dot(v_uv, v_uv) / 0.93, 0.0);
     f *= f * f;
     // Rings of dots, fixed to the disc. Small ones (stars) stay smooth.
+    // Finer steps near black keep the halo's soft edge.
     float fine = clamp(1.5 - 25.0 * length(fwidth(v_uv)), 0.0, 1.0);
-    float q = floor(f * 6.0 + surface_dots(v_uv * 24.0 + 64.0, 2.5)) / 6.0;
-    o_col = vec4(v_col * mix(f, q, 0.7 * fine), 0.0);
+    float q = floor(sqrt(f) * 12.0 + bayer(v_uv * 24.0 + 64.0)) / 12.0;
+    f = mix(f, q * q, fine);
+    o_col = vec4(v_col * f, 0.0);
 }

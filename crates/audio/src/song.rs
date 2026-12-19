@@ -7,9 +7,9 @@ use crate::synth::{midi_to_hz, Instr, Patch};
 use pulsefire_core::chart::{Chart, Difficulty, Note, NoteKind, Shape, HOLD_TICK, MAX_PATH};
 use pulsefire_core::tempo::{TempoChange, TempoMap, PPQ};
 
-const BEAT: u64 = PPQ as u64;
-const BAR: u64 = 4 * BEAT;
-const S16: u64 = BEAT / 4;
+pub(crate) const BEAT: u64 = PPQ as u64;
+pub(crate) const BAR: u64 = 4 * BEAT;
+pub(crate) const S16: u64 = BEAT / 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scale {
@@ -87,7 +87,7 @@ impl Feel {
         self != Feel::Straight
     }
     /// Whether the fast layers play 16th step `st`.
-    fn has_step(self, st: u64) -> bool {
+    pub(crate) fn has_step(self, st: u64) -> bool {
         match self {
             Feel::Straight => true,
             Feel::Shuffle => st % 2 == 0,
@@ -684,6 +684,7 @@ pub fn click_track(first: i64, period: i64, count: usize, accent_every: usize) -
             gate: 0.0,
             pan: 0.0,
             var: if accent_every > 0 && i % accent_every == 0 { 1.0 } else { 0.0 },
+            layer: 0,
         })
         .collect()
 }
@@ -1160,6 +1161,7 @@ impl Song {
                     gate,
                     pan,
                     var: rng.f32(),
+                    layer: 0,
                 }
             })
             .collect()

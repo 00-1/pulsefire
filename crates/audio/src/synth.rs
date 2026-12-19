@@ -58,6 +58,14 @@ impl Instr {
 /// Karplus-Strong delay line length (supports >= 94 Hz at 48 kHz).
 pub const KS_LEN: usize = 512;
 
+/// Movement requested by an obstacle, in player space.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ObstacleCue {
+    Left,
+    Right,
+    Duck,
+}
+
 /// Gameplay / UI feedback one-shots.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Sfx {
@@ -84,6 +92,8 @@ pub enum Sfx {
     Stray,
     /// Quiet filtered pulse on each held hold tick.
     HoldTick,
+    /// A rounded whistle before the obstacle reaches the player.
+    Obstacle(ObstacleCue),
 }
 
 /// Marks an [`Sfx`] variant that carries a note ([`Sfx::tuned_variant`]).
@@ -111,6 +121,7 @@ impl Sfx {
             Sfx::UiMove | Sfx::Metronome => 0.06,
             Sfx::UiSelect => SFX_TAIL_SECS,
             Sfx::HoldTick => 0.05,
+            Sfx::Obstacle(_) => 0.09,
         }
     }
 
@@ -165,6 +176,8 @@ pub struct Voice {
     pub active: bool,
     /// Monotonic start order, for stealing the oldest voice.
     pub serial: u64,
+    /// The song layer it belongs to (`heat`), 0 for the song itself.
+    pub layer: u8,
     t: f32,
     /// Gate length (seconds) for sustained instruments.
     gate: f32,
@@ -199,6 +212,7 @@ impl Default for Voice {
             patch: Patch::Sfx(Sfx::Shot),
             active: false,
             serial: 0,
+            layer: 0,
             t: 0.0,
             gate: 0.0,
             len: 0.0,
@@ -317,6 +331,7 @@ impl Voice {
             patch,
             active: true,
             serial,
+            layer: 0,
             t: 0.0,
             gate,
             len,
@@ -579,6 +594,19 @@ impl Voice {
                 let s = sine(adv(&mut self.ph[0], f, dt));
                 (n * 0.6 + s * 0.4) * decay(t, 0.01) * v * 0.18
             }
+            Patch::Sfx(Sfx::Obstacle(cue)) => {
+                // Pitch and pulse count survive mono. Scale the whole gesture
+                // to the tail cap so even the fastest song gets both pulses.
+                let x = (t / self.len).min(1.0);
+                let (hz, phase) = match cue {
+                    ObstacleCue::Left => (520.0 + 180.0 * x, x),
+                    ObstacleCue::Right => (1040.0 + 360.0 * x, (2.0 * x).fract()),
+                    ObstacleCue::Duck => (1480.0 - 1040.0 * x, x),
+                };
+                let envelope = 4.0 * phase * (1.0 - phase);
+                let p = adv(&mut self.ph[0], hz, dt);
+                (sine(p) + 0.18 * sine(2.0 * p)) * envelope * v * 0.24
+            }
         };
         match self.patch {
             // GAME_DESIGN §8 tail trim: fade to zero at the voice's end.
@@ -680,6 +708,9 @@ mod tests {
         Patch::Sfx(Sfx::Metronome),
         Patch::Sfx(Sfx::Stray),
         Patch::Sfx(Sfx::HoldTick),
+        Patch::Sfx(Sfx::Obstacle(ObstacleCue::Left)),
+        Patch::Sfx(Sfx::Obstacle(ObstacleCue::Right)),
+        Patch::Sfx(Sfx::Obstacle(ObstacleCue::Duck)),
     ];
 
     #[test]

@@ -11,6 +11,7 @@
 
 pub mod ambience;
 pub mod flow;
+pub mod heat;
 pub mod mixer;
 pub mod queue;
 pub mod rng;

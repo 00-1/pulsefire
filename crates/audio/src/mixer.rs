@@ -1,10 +1,11 @@
 //! Real-time mixer: scheduled music + immediate feedback one-shots.
 
 use crate::ambience::Ambience;
+use crate::heat::LAYERS;
 use crate::queue::SfxQueue;
 use crate::speaker::SpeakerStage;
-use crate::synth::{midi_to_hz, Instr, Patch, Sfx, Voice, SFX_TAIL_SECS};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use crate::synth::{midi_to_hz, Instr, ObstacleCue, Patch, Sfx, Voice, SFX_TAIL_SECS};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
 use std::sync::Arc;
 
 /// Lock-free controls written by gameplay/UI threads and read by the mixer
@@ -17,6 +18,8 @@ pub struct MixerControls {
     speaker: AtomicBool,
     /// Soundscape: bed in the top byte, level (of 2^24 - 1) below it.
     ambience: AtomicU32,
+    /// Highest song layer that may sound (`heat`).
+    heat: AtomicU8,
 }
 
 const AMBIENCE_FULL: f32 = 0xFF_FFFF as f32;
@@ -33,6 +36,7 @@ impl Default for MixerControls {
             sweep_ms: AtomicU32::new(0f32.to_bits()),
             speaker: AtomicBool::new(false),
             ambience: AtomicU32::new(0),
+            heat: AtomicU8::new(0),
         }
     }
 }
@@ -65,6 +69,14 @@ impl MixerControls {
     pub fn set_ambience(&self, bed: u8, level: f32) {
         let level = (level.clamp(0.0, 1.0) * AMBIENCE_FULL) as u32;
         self.ambience.store(u32::from(bed) << 24 | level, Ordering::Relaxed);
+    }
+    /// How many of the song's layers play, 0..=`heat::LAYERS`. A new layer
+    /// starts with its next note; a lost one fades out.
+    pub fn set_heat(&self, heat: u8) {
+        self.heat.store(heat, Ordering::Relaxed);
+    }
+    pub fn heat(&self) -> u8 {
+        self.heat.load(Ordering::Relaxed)
     }
     fn ambience(&self) -> (usize, f32) {
         let v = self.ambience.load(Ordering::Relaxed);
@@ -134,6 +146,12 @@ const KICK_DUCK_SECS: f32 = 0.09;
 pub const MAX_CHUNK: usize = 1024;
 /// Time constant of the declick tail left by a cut (`Mixer::seek`).
 const DECLICK_SECS: f32 = 0.002;
+/// Time constant of a song layer's fade when the multiplier that brought it
+/// is lost, and the level at which its voices end.
+const LAYER_FADE_SECS: f32 = 0.06;
+const LAYER_SILENT: f32 = 1e-3;
+/// Voices a song layer leaves free for the song.
+const LAYER_RESERVE: usize = 8;
 /// Longest supported delay time, seconds.
 pub const MAX_DELAY_SECS: f32 = 2.0;
 
@@ -147,6 +165,20 @@ pub struct FrameEvent {
     pub gate: f32,
     pub pan: f32,
     pub var: f32,
+    /// 0 = the song itself; 1.. plays only at that heat or more (`heat`).
+    pub layer: u8,
+}
+
+impl FrameEvent {
+    /// Pan towards the opening, keeping the cue audible in both channels.
+    pub fn obstacle(frame: i64, cue: ObstacleCue) -> Self {
+        let pan = match cue {
+            ObstacleCue::Left => -0.6,
+            ObstacleCue::Right => 0.6,
+            ObstacleCue::Duck => 0.0,
+        };
+        Self { frame, patch: Patch::Sfx(Sfx::Obstacle(cue)), freq: 0.0, vel: 0.75, gate: 0.0, pan, var: 0.0, layer: 0 }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -178,8 +210,15 @@ pub struct Mixer {
     sfx_hp: Biquad2,
     drain_frames: usize,
     serial: u64,
+    /// Start order of layer voices. Apart from `serial`, which seeds the noise
+    /// voices: the song under the layers sounds the same at any heat.
+    layer_serial: u64,
     queue: Arc<SfxQueue>,
     send: Box<[f32]>,
+    /// One song layer and its echo send, before its gain.
+    layer_bus: [Box<[f32]>; 2],
+    /// Gain of each layer: 1 while its heat is reached, else fading to 0.
+    layer_gain: [f32; LAYERS],
     /// Scratch for the voices that dip under the kick.
     duck_bus: Box<[f32]>,
     /// Kick and bass on their own, for `speaker` (unused while it is off).
@@ -322,8 +361,11 @@ impl Mixer {
             sfx_hp: Biquad2::highpass(SFX_HIGHPASS_HZ, rate),
             drain_frames: 0,
             serial: 0,
+            layer_serial: 0,
             queue,
             send: vec![0.0; 2 * MAX_CHUNK].into_boxed_slice(),
+            layer_bus: std::array::from_fn(|_| vec![0.0; 2 * MAX_CHUNK].into_boxed_slice()),
+            layer_gain: [0.0; LAYERS],
             duck_bus: vec![0.0; 2 * MAX_CHUNK].into_boxed_slice(),
             kick_bus: vec![0.0; 2 * MAX_CHUNK].into_boxed_slice(),
             bass_bus: vec![0.0; 2 * MAX_CHUNK].into_boxed_slice(),
@@ -445,6 +487,20 @@ impl Mixer {
     }
 
     fn start_music(&mut self, e: FrameEvent) {
+        if e.layer > 0 {
+            // A layer is an extra: it keeps clear of the voices the song may
+            // need while the layer's note rings.
+            let gain = self.layer_gain.get(usize::from(e.layer) - 1);
+            if gain == Some(&1.0) {
+                let mut free = (0..MUSIC_VOICES).filter(|&i| !self.music[i].active);
+                if let (Some(slot), Some(_)) = (free.next(), free.nth(LAYER_RESERVE - 1)) {
+                    self.layer_serial += 1;
+                    self.music[slot].start(e.patch, e.freq, e.vel, e.gate, e.pan, e.var, self.layer_serial);
+                    self.music[slot].layer = e.layer;
+                }
+            }
+            return;
+        }
         self.serial += 1;
         if let Patch::Instr(i) = e.patch {
             if i == Instr::Kick {
@@ -461,29 +517,29 @@ impl Mixer {
             Some(i) => i,
             None => {
                 self.stats.music_steals += 1;
-                (0..MUSIC_VOICES).min_by_key(|&i| self.music[i].serial).unwrap_or(0)
+                // Layers give way first, then the oldest voice.
+                (0..MUSIC_VOICES).min_by_key(|&i| (self.music[i].layer == 0, self.music[i].serial)).unwrap_or(0)
             }
         };
         self.music[slot].start(e.patch, e.freq, e.vel, e.gate, e.pan, e.var, self.serial);
+    }
+
+    /// Scheduled and immediate feedback share the same eight voices. Drop
+    /// a cosmetic sound first, counting both steals and outright drops.
+    fn sfx_slot(&mut self, sfx: Sfx) -> Option<usize> {
+        if let Some(i) = self.sfx.iter().position(|v| !v.active) {
+            return Some(i);
+        }
+        self.stats.sfx_dropped_voices += 1;
+        self.queue.count_voice_drop();
+        if sfx.cosmetic() { None } else { self.oldest_cosmetic_sfx() }
     }
 
     fn drain_sfx(&mut self) {
         // Concurrent refills cannot extend callback work indefinitely.
         for _ in 0..crate::queue::CAPACITY {
             let Some(c) = self.queue.pop() else { break };
-            // GAME_DESIGN §8: when every voice is busy, cosmetic voices are
-            // dropped (and counted) before feedback voices.
-            let free = self.sfx.iter().position(|v| !v.active);
-            let slot = match free {
-                Some(i) => Some(i),
-                None if !c.sfx.cosmetic() => self.oldest_cosmetic_sfx(),
-                None => None,
-            };
-            if free.is_none() {
-                self.stats.sfx_dropped_voices += 1;
-                self.queue.count_voice_drop();
-            }
-            let Some(slot) = slot else { continue };
+            let Some(slot) = self.sfx_slot(c.sfx) else { continue };
             self.serial += 1;
             let var = (c.variant.wrapping_mul(2_654_435_761) >> 8) as f32 / (1u32 << 24) as f32;
             let freq = match c.sfx {
@@ -521,6 +577,22 @@ impl Mixer {
             .min_by_key(|&i| self.sfx[i].serial)
     }
 
+    /// Opens the layers `heat` has reached, and starts the fade of those it
+    /// has not. A layer that comes back mid-fade opens once that is over, so
+    /// its old notes never jump back up.
+    fn set_layers(&mut self, heat: u8) {
+        for (i, g) in self.layer_gain.iter_mut().enumerate() {
+            if usize::from(heat) > i {
+                if *g < 1.0 && !self.music.iter().any(|v| v.active && usize::from(v.layer) == i + 1) {
+                    *g = 1.0;
+                }
+            } else if *g == 1.0 {
+                // Below 1 is fading: no new notes.
+                *g = 1.0 - f32::EPSILON;
+            }
+        }
+    }
+
     /// Adds the decaying remainder of the last cut to the music bus (before
     /// feedback is mixed in) and remembers the level it ends on.
     fn add_declick(&mut self, out: &mut [f32]) {
@@ -547,10 +619,14 @@ impl Mixer {
         let c = &self.controls;
         self.filter.retarget(MixerControls::get(&c.cutoff_hz), MixerControls::get(&c.sweep_ms), self.rate);
         let (music_target, sfx_target) = (MixerControls::get(&c.music_gain), MixerControls::get(&c.sfx_gain));
+        let heat = c.heat();
         self.speaker.set(c.speaker());
+        self.set_layers(heat);
         let split_low = self.speaker.active();
         let frames = (out.len() / 2) as i64;
         let mut pos = 0i64;
+        let first_frame = self.frame;
+        let mut warnings = None;
         if self.playing {
             while pos < frames {
                 let block_end = self.frame + (frames - pos);
@@ -570,7 +646,7 @@ impl Mixer {
                         kick.fill(0.0);
                         bass.fill(0.0);
                     }
-                    for v in self.music.iter_mut().filter(|v| v.active) {
+                    for v in self.music.iter_mut().filter(|v| v.active && v.layer == 0) {
                         let to = match v.patch {
                             Patch::Instr(Instr::Kick | Instr::SubDrop) if split_low => &mut *kick,
                             Patch::Instr(Instr::Bass | Instr::Reese) if split_low => &mut *bass,
@@ -578,6 +654,26 @@ impl Mixer {
                             _ => &mut *seg,
                         };
                         v.render_add_send(to, send, self.dt);
+                    }
+                    for (i, gain) in self.layer_gain.iter_mut().enumerate() {
+                        let mut voices = self.music.iter_mut().filter(|v| v.active && usize::from(v.layer) == i + 1).peekable();
+                        if voices.peek().is_none() {
+                            continue;
+                        }
+                        let [dry, wet] = &mut self.layer_bus;
+                        let (dry, wet) = (&mut dry[..2 * n as usize], &mut wet[..2 * n as usize]);
+                        dry.fill(0.0);
+                        wet.fill(0.0);
+                        let k = if *gain == 1.0 { 1.0 } else { (-self.dt / LAYER_FADE_SECS).exp() };
+                        let end = *gain * k.powi(n as i32);
+                        for v in voices {
+                            v.render_add_send(dry, wet, self.dt);
+                            v.active &= end > LAYER_SILENT;
+                        }
+                        let (mut gd, mut gs) = (*gain, *gain);
+                        add_fading(seg, dry, &mut gd, k);
+                        add_fading(send, wet, &mut gs, k);
+                        *gain = gd;
                     }
                     // 3 ms down, then back up; per sample, so any block size renders the same.
                     let (down, up) = (1.0 - (-self.dt / 0.003).exp(), (-self.dt / KICK_DUCK_SECS).exp());
@@ -610,8 +706,17 @@ impl Mixer {
                     if e.frame > self.frame {
                         break;
                     }
+                    if matches!(e.patch, Patch::Sfx(Sfx::Obstacle(_))) {
+                        // The deck can pause or seek before the next block.
+                        // Never arm a warning until its first sample is due.
+                        if e.frame == block_end {
+                            break;
+                        }
+                        warnings.get_or_insert(self.next);
+                    } else {
+                        self.start_music(e);
+                    }
                     self.next += 1;
-                    self.start_music(e);
                 }
             }
             self.filter.process(out, self.dt);
@@ -621,6 +726,39 @@ impl Mixer {
         // The world goes on while the music is paused, and no cut touches it.
         let (bed, level) = self.controls.ambience();
         self.ambience.render_add(out, bed, level * music_target);
+        // A warning belongs to the exact song sample but uses SFX volume,
+        // high-pass and voice limits. Only split the SFX bus on those blocks.
+        let mut start = 0;
+        if let Some(first) = warnings {
+            for i in first..self.next {
+                let e = self.events[i];
+                let Patch::Sfx(sfx @ Sfx::Obstacle(_)) = e.patch else { continue };
+                // A stop/section fade or the fail low-pass sweep can play
+                // past a pending warning. No more movement is required.
+                if self.fade.is_some_and(|(from, _)| e.frame >= from) || self.filter.target < LOWPASS_OPEN_HZ {
+                    continue;
+                }
+                let at = 2 * (e.frame - first_frame).max(0) as usize;
+                if start < at {
+                    self.render_sfx(&mut out[start..at], sfx_target);
+                    start = at;
+                }
+                if let Some(slot) = self.sfx_slot(sfx) {
+                    // This deterministic whistle needs no random seed. Leave
+                    // the serial used for instrument timbres unchanged.
+                    self.sfx[slot].start(e.patch, e.freq, e.vel * self.sfx_gain, e.gate, e.pan, e.var, self.serial);
+                    self.sfx[slot].cap_len(self.sfx_tail);
+                }
+            }
+        }
+        self.render_sfx(&mut out[start..], sfx_target);
+        self.stream += frames;
+        for s in out.iter_mut() {
+            *s = soft_clip(*s);
+        }
+    }
+
+    fn render_sfx(&mut self, out: &mut [f32], sfx_target: f32) {
         // Feedback rides on top, unaffected by pause and the music filter.
         // A faded voice can leave the biquad ringing. Feed it silence in
         // subsequent callbacks, for at most 20 ms (960 frames at 48 kHz).
@@ -661,10 +799,16 @@ impl Mixer {
             self.drain_frames = 0;
             self.sfx_hp.reset();
         }
-        self.stream += frames;
-        for s in out.iter_mut() {
-            *s = soft_clip(*s);
-        }
+    }
+}
+
+/// Adds stereo `from` to `to` at `gain`, which shrinks by `k` every frame.
+#[inline]
+fn add_fading(to: &mut [f32], from: &[f32], gain: &mut f32, k: f32) {
+    for (t, f) in to.chunks_exact_mut(2).zip(from.chunks_exact(2)) {
+        t[0] += f[0] * *gain;
+        t[1] += f[1] * *gain;
+        *gain *= k;
     }
 }
 
@@ -710,7 +854,7 @@ mod tests {
     use crate::synth::Instr;
 
     fn kick(frame: i64) -> FrameEvent {
-        FrameEvent { frame, patch: Patch::Instr(Instr::Kick), freq: 0.0, vel: 1.0, gate: 0.1, pan: 0.0, var: 0.5 }
+        FrameEvent { frame, patch: Patch::Instr(Instr::Kick), freq: 0.0, vel: 1.0, gate: 0.1, pan: 0.0, var: 0.5, layer: 0 }
     }
 
     fn render_all(m: &mut Mixer, total: usize, block: usize) -> Vec<f32> {
@@ -747,6 +891,112 @@ mod tests {
     }
 
     #[test]
+    fn obstacle_cues_point_to_the_opening_and_remain_distinct_in_mono() {
+        use ObstacleCue::*;
+        for cue in [Left, Right, Duck] {
+            let mut m = Mixer::new(48_000, Arc::new(SfxQueue::new()));
+            m.set_delay(0.75 * 60.0 / 174.0); // Shortest tail in the catalogue.
+            m.load(Arc::from([FrameEvent::obstacle(0, cue)]), 0);
+            m.set_playing(true);
+            let out = render_all(&mut m, 4_800, 192);
+            let energy = |ch| out.chunks_exact(2).map(|f| f[ch] * f[ch]).sum::<f32>();
+            let ratio = energy(0) / energy(1);
+            let range = match cue {
+                Left => 8.0..12.0,
+                Right => 0.08..0.13,
+                Duck => 0.99..1.01,
+            };
+            assert!(range.contains(&ratio), "{cue:?} L/R energy ratio {ratio}");
+            let mono: Vec<_> = out.chunks_exact(2).map(|f| (f[0] + f[1]) * 0.5).collect();
+            let crossings = |ms: usize| mono[ms * 48..(ms + 24) * 48].windows(2).filter(|w| w[0] < 0.0 && w[1] >= 0.0).count();
+            let (early, late) = (crossings(9), crossings(52));
+            match cue {
+                Left => assert!((12..=15).contains(&early) && late > early),
+                Right => assert!((26..=29).contains(&early) && late > early),
+                Duck => assert!(early > late * 3 / 2),
+            }
+            let level = |ms: usize| mono[(ms - 3) * 48..(ms + 3) * 48].iter().map(|s| s * s).sum::<f32>();
+            let weaker = level(22).min(level(64));
+            assert!(weaker > 0.1, "both halves audible for {cue:?}");
+            assert_eq!(level(43) < weaker * 0.1, cue == Right, "only Right has two pulses");
+        }
+    }
+
+    #[test]
+    fn scheduled_warnings_follow_the_song_clock_and_sfx_controls() {
+        let render = |block, mute, fade| {
+            let mut m = Mixer::new(48_000, Arc::new(SfxQueue::new()));
+            m.controls().set_music_volume(0.0);
+            m.controls().set_sfx_volume(if mute { 0.0 } else { 1.0 });
+            m.load(Arc::from([FrameEvent::obstacle(960, ObstacleCue::Left), FrameEvent::obstacle(6137, ObstacleCue::Duck)]), -192);
+            m.set_music_fade(fade);
+            m.set_playing(true);
+            render_all(&mut m, 11_520, block)
+        };
+        let reference = render(192, false, None);
+        // The rounded attack starts at zero. First nonzero sample one frame later.
+        assert_eq!(onset(&reference), 1153);
+        assert_eq!(onset(&reference[2 * 6000..]), 330);
+        for block in [37, 480, 4096, 11_520] {
+            let other = render(block, false, None);
+            assert!(reference.iter().zip(other).all(|(a, b)| (a - b).abs() < 1e-6), "block {block}");
+        }
+        assert!(render(192, true, None).iter().all(|&s| s == 0.0));
+        assert!(render(192, false, Some((900, 7000))).iter().all(|&s| s == 0.0));
+    }
+
+    #[test]
+    fn stop_at_the_warning_boundary_cancels_the_cue() {
+        let mut m = Mixer::new(48_000, Arc::new(SfxQueue::new()));
+        m.load(Arc::from([FrameEvent::obstacle(192, ObstacleCue::Right)]), 0);
+        m.set_playing(true);
+        m.render(&mut [0.0; 384]);
+        m.controls().set_music_lowpass(150.0, 1500.0); // Fail sweep.
+        assert!(render_all(&mut m, 4800, 192).iter().all(|&s| s == 0.0));
+        m.controls().open(100.0);
+        m.seek(0);
+        assert_eq!(onset(&render_all(&mut m, 4800, 192)), 193);
+    }
+
+    #[test]
+    fn layers_follow_the_heat_and_fade_without_a_step() {
+        let tone = |frame, layer| FrameEvent { frame, patch: Patch::Instr(Instr::Pad), freq: 330.0, vel: 0.8, gate: 1.0, pan: 0.0, var: 0.0, layer };
+        let peak = |b: &[f32]| b.iter().fold(0f32, |m, s| m.max(s.abs()));
+        let mut m = Mixer::new(48_000, Arc::new(SfxQueue::new()));
+        m.load(Arc::from(vec![tone(0, 1), tone(48_000, 2), tone(96_000, 1), tone(96_000, 3)]), 0);
+        m.set_playing(true);
+        m.controls().set_heat(1);
+        assert!(peak(&render_all(&mut m, 24_000, 192)) > 0.02, "layer 1 plays at heat 1");
+        // Combo lost in the middle of the note.
+        m.controls().set_heat(0);
+        let out = render_all(&mut m, 24_000, 192);
+        let step = out.chunks(2).collect::<Vec<_>>().windows(2).map(|w| (w[1][0] - w[0][0]).abs()).fold(0f32, f32::max);
+        assert!(step < 0.05, "{step}");
+        assert!(peak(&out[..2 * 480]) > 0.01, "it fades");
+        assert!(peak(&out[2 * 23_500..]) < 0.005, "and ends but for its echo");
+        m.controls().set_heat(1);
+        assert!(peak(&render_all(&mut m, 48_000, 192)[48_000..]) < 0.005, "layer 2 is not reached");
+        assert!(peak(&render_all(&mut m, 9_600, 192)) > 0.02, "layer 1 is back");
+    }
+
+    #[test]
+    fn layer_fades_do_not_depend_on_the_block_size() {
+        let e = FrameEvent { frame: 0, patch: Patch::Instr(Instr::Pad), freq: 330.0, vel: 0.8, gate: 1.0, pan: 0.0, var: 0.0, layer: 1 };
+        let run = |block| {
+            let mut m = Mixer::new(48_000, Arc::new(SfxQueue::new()));
+            m.load(Arc::from(vec![e]), 0);
+            m.set_playing(true);
+            m.controls().set_heat(1);
+            let mut out = render_all(&mut m, 9_600, block);
+            m.controls().set_heat(0);
+            out.extend(render_all(&mut m, 9_600, block));
+            out
+        };
+        let (a, b) = (run(64), run(480));
+        assert!(a.iter().zip(&b).all(|(a, b)| (a - b).abs() < 1e-4));
+    }
+
+    #[test]
     fn seek_skips_past_events_and_sfx_play_while_paused() {
         let q = Arc::new(SfxQueue::new());
         let mut m = Mixer::new(48_000, q.clone());
@@ -769,7 +1019,7 @@ mod tests {
     #[test]
     fn cuts_decay_instead_of_clicking() {
         // A held pad, plain and through the preview low-pass: seek, stop.
-        let pad = FrameEvent { frame: 0, patch: Patch::Instr(Instr::Pad), freq: 220.0, vel: 0.8, gate: 4.0, pan: 0.0, var: 0.0 };
+        let pad = FrameEvent { frame: 0, patch: Patch::Instr(Instr::Pad), freq: 220.0, vel: 0.8, gate: 4.0, pan: 0.0, var: 0.0, layer: 0 };
         for (lowpass, stop) in [(false, false), (false, true), (true, false), (true, true)] {
             let mut m = Mixer::new(48_000, Arc::new(SfxQueue::new()));
             if lowpass {
@@ -1000,7 +1250,7 @@ mod tests {
         // White-ish music: a dense hat pattern. Compare high-frequency energy
         // (first difference) before and after a fast low-pass sweep.
         let hats: Vec<FrameEvent> = (0..400)
-            .map(|i| FrameEvent { frame: i * 240, patch: Patch::Instr(Instr::Hat), freq: 0.0, vel: 1.0, gate: 0.05, pan: 0.0, var: 0.5 })
+            .map(|i| FrameEvent { frame: i * 240, patch: Patch::Instr(Instr::Hat), freq: 0.0, vel: 1.0, gate: 0.05, pan: 0.0, var: 0.5, layer: 0 })
             .collect();
         let q = Arc::new(SfxQueue::new());
         let mut m = Mixer::new(48_000, q.clone());

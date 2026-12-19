@@ -53,6 +53,13 @@ fn main() {
         println!("{report}");
         return;
     }
+    // Only the multiplier's layers, for balancing them.
+    if std::env::args().nth(1).as_deref() == Some("layers") {
+        let mut report = String::new();
+        let failures = mix::append_layers(&mut report);
+        println!("{report}\n{}", failures.join("\n"));
+        return;
+    }
     let out = std::path::PathBuf::from(std::env::args().nth(1).unwrap_or_else(|| "target/sim-out".into()));
     std::fs::create_dir_all(out.join("charts")).expect("create out dir");
     let mut report = String::new();
@@ -153,8 +160,15 @@ fn main() {
         let f = std::fs::File::create(out.join(format!("{}.wav", spec.id))).expect("wav");
         write_wav(std::io::BufWriter::new(f), RATE, 2, &pcm).expect("write wav");
     });
+    // The multiplier's layers coming in and going, for the same pass.
+    std::fs::create_dir_all(out.join("layers")).expect("create layers dir");
+    per_song(|spec| {
+        let f = std::fs::File::create(out.join("layers").join(format!("{}.wav", spec.id))).expect("wav");
+        write_wav(std::io::BufWriter::new(f), RATE, 2, &mix::layers_demo(spec)).expect("write wav");
+    });
     qa::append(&mut report);
-    let level_failures = mix::append(&mut report);
+    let mut level_failures = mix::append(&mut report);
+    level_failures.extend(mix::append_layers(&mut report));
     speaker::append(&mut report);
     ambience::append(&mut report, &out);
     std::fs::write(out.join("report.md"), &report).expect("report");

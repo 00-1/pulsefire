@@ -493,6 +493,12 @@ All feedback is launched from the shot or judgement event in the same tick. SFX 
 * SETTINGS > AUDIO > WORLD sets its level (0 is off), under the MUSIC volume. The full-scale fade takes 0.8 s and a change of world passes through silence. A zero target fades out in about 5 ms or less once the mixer reads it.
 * Levels are in the sim report; the WAVs are the `soundscapes` artifact of the CI workflow.
 
+**The music follows the multiplier** (`audio/src/heat.rs`). In verses and drops each tier adds a layer to the song: x2 fuller hats and a doubled backbeat, x4 an arpeggio down the chord, x8 the tune an octave below under a high pad. A new layer starts with its next note; losing the combo fades them out in about a quarter of a second.
+
+* Layers are extra events beside the song's schedule. Charts, judging, loudness trims and the song underneath are the same at any multiplier, and menus play the plain song.
+* Each layer sits 6 to 18 LU under the plain song and all three add at most 2.5 LU; the sim report measures both and fails outside. They only use voices the song leaves free.
+* Every song's first drop climbing from x1 to x8 and losing it is in the `multiplier-layers` artifact of the CI workflow.
+
 **Feedback never masks the beat:**
 
 * SFX are high-passed at 250 Hz (the kick and bass own the low end), and the SFX bus peaks at least 6 dB below the drum bus.

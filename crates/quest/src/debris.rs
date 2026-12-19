@@ -11,53 +11,11 @@ use crate::math::{self, QUAT_ID};
 use crate::mesh::MeshId;
 use crate::show::Show;
 
-/// A body is this many voxels across.
-const GRID: i32 = 3;
-const CELLS: u32 = (GRID * GRID * GRID) as u32;
-const GRAVITY: f32 = 9.8;
-/// Air drag (1/s): a burst opens fast, then hangs and falls.
-const DRAG: f32 = 4.0;
+mod shatter;
+pub use shatter::{shatter, Burst, Voxel, MAX_SECS};
+
 /// Colours fade in this many steps instead of smoothly (brickmap's palette look).
 const STEPS: f32 = 4.0;
-/// Longest life of a voxel from a shot.
-pub const MAX_SECS: f32 = 0.5;
-
-/// One voxel thrown by a hit.
-#[derive(Clone, Copy, Debug)]
-pub struct Voxel {
-    pos: [f32; 3],
-    vel: [f32; 3],
-    t0: f64,
-    secs: f32,
-    size: f32,
-    colour: [f32; 3],
-}
-
-impl Voxel {
-    pub fn live(&self, t: f64) -> bool {
-        t - self.t0 < f64::from(self.secs)
-    }
-
-    /// Centre `age` seconds after the hit.
-    fn at(&self, age: f32) -> [f32; 3] {
-        let glide = (1.0 - (-DRAG * age).exp()) / DRAG;
-        [
-            self.pos[0] + self.vel[0] * glide,
-            self.pos[1] + self.vel[1] * glide - 0.5 * GRAVITY * age * age,
-            self.pos[2] + self.vel[2] * glide,
-        ]
-    }
-
-    pub fn draw(&self, t: f64, scene: &mut Scene) {
-        let age = (t - self.t0).max(0.0) as f32;
-        let k = age / self.secs;
-        if k >= 1.0 {
-            return;
-        }
-        // Shrinks to nothing: a solid cube that only dimmed would end black.
-        cube(scene, self.at(age), self.size * (1.0 - k * k), self.colour, stepped(1.0 - 0.6 * k));
-    }
-}
 
 fn stepped(level: f32) -> f32 {
     (level * STEPS).ceil() / STEPS
@@ -72,53 +30,6 @@ fn cube(scene: &mut Scene, p: [f32; 3], size: f32, c: [f32; 3], level: f32) {
 fn pixel(scene: &mut Scene, p: [f32; 3], size: [f32; 2], c: [f32; 3]) {
     let rot = math::quat_axis_angle([0.0, 1.0, 0.0], (-p[0]).atan2(-p[2]));
     scene.push(MeshId::Tile, p, [size[0], size[1], 1.0], rot, [c[0], c[1], c[2], 1.0]);
-}
-
-/// Cell `i` of a body, -1..=1 per axis.
-fn cell(i: u32) -> [f32; 3] {
-    let i = (i % CELLS) as i32;
-    [i % GRID, i / GRID % GRID, i / (GRID * GRID)].map(|v| (v - GRID / 2) as f32)
-}
-
-/// What broke, and how hard.
-#[derive(Clone, Copy, Debug)]
-pub struct Burst {
-    pub pos: [f32; 3],
-    /// Unit direction of the shot: the debris leaves with it, away from the player.
-    pub along: [f32; 3],
-    /// Radius of the body that broke.
-    pub radius: f32,
-    /// Two voxels in three take the body's colour, the rest the hot one.
-    pub body: [f32; 3],
-    pub hot: [f32; 3],
-    /// 0..=1.
-    pub force: f32,
-    pub count: u32,
-    pub seed: u32,
-}
-
-/// Break a body into `count` voxels of its own grid, at most `cap` in `out`.
-pub fn shatter(out: &mut Vec<Voxel>, cap: usize, b: &Burst, t: f64) {
-    let pitch = b.radius * 0.55;
-    for k in 0..b.count {
-        if out.len() >= cap {
-            return;
-        }
-        // 10 and 27 share no factor: every cell once before any repeats.
-        let c = cell(b.seed.wrapping_add(k * 10));
-        let r = |salt: u32| hash01(b.seed.wrapping_mul(97).wrapping_add(k * 7919) ^ salt);
-        // Outwards from the body's centre, a little ragged.
-        let dir = math::normalize([c[0] + r(0x11) - 0.5, c[1] + r(0x55) - 0.35, c[2] + r(0xAA) - 0.5]);
-        let speed = 2.5 + (2.0 + 3.5 * r(0x1234)) * b.force;
-        out.push(Voxel {
-            pos: [0, 1, 2].map(|i| b.pos[i] + c[i] * pitch),
-            vel: [0, 1, 2].map(|i| dir[i] * speed + b.along[i] * 2.5),
-            t0: t,
-            secs: MAX_SECS * (0.6 + 0.4 * r(0x77)),
-            size: pitch * (0.55 + 0.4 * r(0x99)),
-            colour: if k % 3 == 0 { b.hot } else { b.body },
-        });
-    }
 }
 
 /// A missed target crumbling, `k` 0 to 1 through its life: eight grey blocks
@@ -322,13 +233,6 @@ mod tests {
 
     const THEMES: u8 = 13;
 
-    fn burst(count: u32) -> Vec<Voxel> {
-        let mut v = Vec::new();
-        let b = Burst { pos: [0.0, 1.6, -7.0], along: [0.0, 0.0, -1.0], radius: 0.25, body: [0.1, 0.8, 1.0], hot: [1.0; 3], force: 1.0, count, seed: 5 };
-        shatter(&mut v, 512, &b, 2.0);
-        v
-    }
-
     fn cubes(s: &Scene) -> &[Instance] {
         &s.lists[MeshId::Cube as usize]
     }
@@ -341,37 +245,6 @@ mod tests {
         let mut s = Scene::default();
         air(&mut s, theme, beat, &Air { base: [0.2, 0.3, 0.65], accent: [1.0, 0.35, 0.6], pulse: 1.0, level: 1.0, amount });
         s
-    }
-
-    #[test]
-    fn a_body_breaks_along_its_own_grid() {
-        let v = burst(24);
-        assert_eq!(v.len(), 24);
-        for (i, a) in v.iter().enumerate() {
-            assert!(v[..i].iter().all(|b| b.pos != a.pos), "each voxel from a cell of its own");
-            assert!((0..3).all(|k| (a.pos[k] - [0.0, 1.6, -7.0][k]).abs() < 0.25), "inside the body");
-        }
-        let mut full = v[..10].to_vec();
-        shatter(&mut full, 12, &Burst { pos: [0.0; 3], along: [0.0; 3], radius: 0.2, body: [1.0; 3], hot: [1.0; 3], force: 1.0, count: 24, seed: 1 }, 0.0);
-        assert_eq!(full.len(), 12, "capped");
-    }
-
-    #[test]
-    fn debris_opens_never_reaches_the_player_and_is_gone_in_time() {
-        let v = burst(24);
-        let spread = |t: f64| {
-            let mut s = Scene::default();
-            v.iter().for_each(|x| x.draw(t, &mut s));
-            let c = cubes(&s);
-            (c.len(), c.iter().map(|i| i.pos[0].abs()).fold(0.0, f32::max), c.iter().map(|i| i.pos[2]).fold(f32::MIN, f32::max), c.iter().map(|i| i.scale[0]).fold(0.0, f32::max))
-        };
-        assert!(spread(2.1).1 > spread(2.0).1 + 0.15);
-        for i in 0..60 {
-            assert!(spread(2.0 + f64::from(i) * 0.01).2 < -5.0, "stays by the target");
-        }
-        assert!(spread(2.0 + 0.97 * f64::from(MAX_SECS)).3 < 0.03, "shrinks out");
-        assert_eq!(spread(2.0 + f64::from(MAX_SECS)).0, 0);
-        assert!(v.iter().all(|x| x.live(2.0) && !x.live(2.0 + f64::from(MAX_SECS))));
     }
 
     #[test]
