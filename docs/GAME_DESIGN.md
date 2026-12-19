@@ -313,7 +313,7 @@ The chart hash (SHA-256 of the normalised text) is stored with scores and replay
 | Hats | High-passed noise, closed 30 ms and open 220 ms; optional six-square metallic mix |
 | Bass | Two oscillators (saw + square sub) into a resonant 2-pole low-pass with an envelope; mono with glide |
 | Lead | Pulse/saw with PWM and portamento, or a 2-operator FM bell; mono or 3-voice |
-| Pad | 4 detuned saws, slow attack, gentle chorus, low-passed (as built: 3 triangles, the detuned pair spread left/right) |
+| Pad | 4 detuned saws, slow attack, gentle chorus, low-passed (as built: 5 saws within 10 cents, spread left to right, through a two-pole filter that breathes slowly) |
 | Pluck/arp | Karplus-Strong string |
 | FX | Noise riser, reverse swell, sub drop on section changes |
 

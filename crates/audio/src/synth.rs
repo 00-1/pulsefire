@@ -276,6 +276,15 @@ pub(crate) fn opening(var: f32, k: f32) -> f32 {
     var.clamp(0.0, 0.99) + 1.0 + (k.clamp(0.0, 1.0) * PAD_STEPS).round()
 }
 
+/// A pad is a small string section: saws beside the note by a few cents (as
+/// frequency ratios), and where each one stands, -1 left to 1 right.
+const PAD_SAWS: [(f32, f32); 5] = [(1.0, 0.0), (1.0026, 0.6), (0.9974, -0.6), (0.9945, 1.0), (1.0055, -1.0)];
+/// Its filter breathes by this share, this many times a second.
+const PAD_BREATH: (f32, f32) = (0.2, 0.13);
+const PAD_LEVEL: f32 = 0.062;
+/// Level of the stereo difference: wide, but whole when folded to mono.
+const PAD_WIDTH: f32 = 1.0;
+
 pub(crate) fn pad_hz(var: f32) -> f32 {
     if var < 1.0 {
         return PAD_HZ;
@@ -316,7 +325,7 @@ pub struct Voice {
     cutoff: f32,
     pub(crate) gl: f32,
     pub(crate) gr: f32,
-    ph: [f32; 3],
+    ph: [f32; 5],
     lp: f32,
     lp2: f32,
     svf: [f32; 2],
@@ -324,6 +333,7 @@ pub struct Voice {
     /// Stereo difference of the last sample: added left, taken off right.
     side: f32,
     side_lp: f32,
+    side_lp2: f32,
     var: f32,
     /// Already ducked under a hit (GAME_DESIGN §8); ducking never stacks.
     pub(crate) ducked: bool,
@@ -358,13 +368,14 @@ impl Default for Voice {
             cutoff: PAD_HZ,
             gl: 0.0,
             gr: 0.0,
-            ph: [0.0; 3],
+            ph: [0.0; 5],
             lp: 0.0,
             lp2: 0.0,
             svf: [0.0; 2],
             noise: Noise::new(1),
             side: 0.0,
             side_lp: 0.0,
+            side_lp2: 0.0,
             var: 0.5,
             ducked: false,
             glide_from: 0.0,
@@ -509,13 +520,15 @@ impl Voice {
             cutoff: if patch == Patch::Instr(Instr::Pad) { pad_hz(var) } else { PAD_HZ },
             gl: a.cos(),
             gr: a.sin(),
-            ph: [0.0, 0.25 * var, 0.5 * var],
+            // A pad's saws start anywhere: together they would open with a buzz.
+            ph: if patch == Patch::Instr(Instr::Pad) { std::array::from_fn(|i| (7.3 * var + 0.618_034 * i as f32).fract()) } else { [0.0, 0.25 * var, 0.5 * var, 0.0, 0.0] },
             lp: 0.0,
             lp2: 0.0,
             svf: [0.0; 2],
             noise: Noise::new((var * 1e6) as u32 ^ (serial as u32).wrapping_mul(2_654_435_761)),
             side: 0.0,
             side_lp: 0.0,
+            side_lp2: 0.0,
             var,
             ducked: false,
             glide_from: freq,
@@ -740,13 +753,22 @@ impl Voice {
             }
             Patch::Instr(Instr::Pad) => {
                 let f = self.freq;
-                let (a, b) = (tri(adv(&mut self.ph[0], f * 1.003, dt)), tri(adv(&mut self.ph[1], f * 0.997, dt)));
-                let raw = a + b + 0.5 * tri(adv(&mut self.ph[2], f * 2.0, dt));
-                let fc = self.cutoff;
-                let y = onepole(&mut self.lp, raw * 0.4, fc, dt);
-                let d = onepole(&mut self.side_lp, (a - b) * 0.4, fc, dt);
-                let env = ar(t, 0.35, self.gate, 0.6) * v * 0.2;
-                self.side = d * env * 0.8;
+                let (mut mid, mut wide) = (0.0, 0.0);
+                for (ph, (ratio, at)) in self.ph.iter_mut().zip(PAD_SAWS) {
+                    let f = f * ratio;
+                    let s = saw(adv(ph, f, dt), f * dt);
+                    mid += s;
+                    wide += at * s;
+                }
+                let (share, hz) = PAD_BREATH;
+                let fc = self.cutoff * (1.0 + share * sine(t * hz + self.var));
+                // Two poles: the saws' edge would cover the hits' bright end.
+                let y = onepole(&mut self.lp, mid, fc, dt);
+                let y = onepole(&mut self.lp2, y, fc, dt);
+                let d = onepole(&mut self.side_lp, wide, fc, dt);
+                let d = onepole(&mut self.side_lp2, d, fc, dt);
+                let env = ar(t, 0.35, self.gate, 0.6) * v * PAD_LEVEL;
+                self.side = d * env * PAD_WIDTH;
                 y * env
             }
             Patch::Instr(Instr::Pluck) => {
@@ -1022,6 +1044,28 @@ fn milestone_pitch(root: f32, minor: f32, t: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    /// Wide, centred, whole in one ear or folded to mono, and no buzz or
+    /// beat that swallows the chord.
+    #[test]
+    fn a_pad_is_wide_and_steady() {
+        for var in [0.0, 0.31, 0.5, 0.77, 0.99] {
+            let mut v = Voice::default();
+            v.start(Patch::Instr(Instr::Pad), 220.0, 0.8, 4.0, 0.0, var, 1);
+            let mut out = vec![0.0f32; 2 * 4 * 48_000];
+            v.render_add(&mut out, 1.0 / 48_000.0);
+            let rms = |f: &dyn Fn(&[f32]) -> f32, part: &[f32]| (part.chunks(2).map(|s| f(s).powi(2)).sum::<f32>() / (part.len() / 2) as f32).sqrt();
+            let held = &out[2 * 24_000..];
+            let (l, r) = (rms(&|s| s[0], held), rms(&|s| s[1], held));
+            let (mid, side) = (rms(&|s| (s[0] + s[1]) / 2.0, held), rms(&|s| (s[0] - s[1]) / 2.0, held));
+            assert!((l / r).log2().abs() < 0.35, "var {var}: {l} left, {r} right");
+            assert!((0.3..1.1).contains(&(side / mid)), "var {var}: side {side}, mid {mid}");
+            let quarters: Vec<f32> = held.chunks(2 * 12_000).map(|p| rms(&|s| s[0] + s[1], p)).collect();
+            let (low, high) = quarters.iter().fold((f32::MAX, 0.0f32), |(a, b), &q| (a.min(q), b.max(q)));
+            assert!(low > 0.35 * high, "var {var}: {low} to {high}");
+            assert!(out.iter().all(|s| s.abs() < 0.5), "var {var}");
+        }
+    }
+
     #[test]
     fn instrument_tails_end_smoothly_inside_a_block() {
         for hz in [44100, 48000] {
