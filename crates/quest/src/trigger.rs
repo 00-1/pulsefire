@@ -156,8 +156,9 @@ struct Pull {
     down: Option<bool>,
     /// Last sync (XrTime) and the value it read.
     last: Option<(i64, Analog)>,
-    /// Last distinct reading increased, retained across duplicate polls.
-    rising: bool,
+    /// Last distinct reading moved toward the next edge (up while
+    /// released, down while held). Duplicate polls preserve this evidence.
+    approaching: bool,
 }
 
 impl Pull {
@@ -181,7 +182,7 @@ impl Pull {
             let at = last.last_change_time;
             let advancing = !corrected && sync >= prev && t > at;
             if changed && !corrected && last.value != a.value {
-                let moving = down && self.rising && advancing && t.saturating_sub(at) <= MAX_SPREAD_NS
+                let moving = self.approaching && advancing && t.saturating_sub(at) <= MAX_SPREAD_NS
                     && !sane_time(at, Some(prev), sync).1;
                 let start = if moving { at } else { prev };
                 if t > start {
@@ -190,10 +191,10 @@ impl Pull {
                     time -= ((t - start).min(MAX_SPREAD_NS) as f64 * f64::from(after)) as i64;
                 }
             }
-            self.rising = if a.value == last.value && t == at {
-                self.rising && !corrected && sync >= prev
+            self.approaching = if a.value == last.value && t == at {
+                self.approaching && !corrected && sync >= prev
             } else {
-                advancing && !down && a.value > last.value
+                advancing && if down { a.value < last.value } else { a.value > last.value }
             };
         }
         self.last = Some((sync, a));
@@ -275,7 +276,7 @@ impl FireReader {
                     // No XR time conversion. Keep the threshold, hysteresis
                     // and raw pose time. The host judges at this poll.
                     pull.last = None;
-                    pull.rising = false;
+                    pull.approaching = false;
                     out[i] = Some(pull.observe(a, p));
                 } else {
                     *pull = Pull::default();
@@ -514,6 +515,16 @@ mod tests {
         assert!(p.sync(analog(0.15, 1030), 1033 * MS, 0.2).down);
         let s = p.sync(analog(0.0, 1041), 1044 * MS, 0.2);
         assert!(!s.down && s.changed);
+        // Falling from 0.15 at 1030 to zero at 1041 crosses 0.12 at 1032.2.
+        assert!((s.last_change_time - 1032_200_000).abs() < 10);
+
+        // Same interval from rest still uses the last observation.
+        let mut resting = Pull::default();
+        resting.sync(analog(1.0, 1020), 1022 * MS, 0.2);
+        resting.sync(analog(0.15, 1030), 1031 * MS, 0.2);
+        resting.sync(analog(0.15, 1032), 1033 * MS, 0.2);
+        let s = resting.sync(analog(0.0, 1041), 1044 * MS, 0.2);
+        assert!(!s.down && s.changed);
         assert!((1033 * MS..1041 * MS).contains(&s.last_change_time));
         // Chatter around the point: no second press until it was released.
         assert!(p.sync(analog(0.21, 1050), 1055 * MS, 0.2).changed);
@@ -538,6 +549,24 @@ mod tests {
                 let edge = read(0.375, 1008, 1008);
                 assert!(edge.changed && edge.down);
                 assert_eq!(edge.last_change_time, 1004 * MS);
+            }
+        }
+    }
+
+    #[test]
+    fn release_phase_does_not_move_the_hold_boundary() {
+        // 50% PULL releases at 30%. With a repeated poll as late as
+        // 1008 the old estimate could add 4 ms (192 frames at 48 kHz).
+        for lag in 0..=11 {
+            for period in [2, 4, 8] {
+                let mut p = Pull::default();
+                p.sync(analog(0.8, 992), (992 + lag) * MS, 0.5);
+                for dt in (0..8).step_by(period) {
+                    assert!(p.sync(analog(0.4, 1000), (1000 + lag + dt) * MS, 0.5).down);
+                }
+                let edge = p.sync(analog(0.2, 1008), (1008 + lag) * MS, 0.5);
+                assert!(edge.changed && !edge.down);
+                assert!((edge.last_change_time - 1004 * MS).abs() < 10);
             }
         }
     }

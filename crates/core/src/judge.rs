@@ -109,7 +109,9 @@ pub const PIP_RADIUS_SCALE_EASY: f32 = 0.9;
 ///   Recorded song frames still judge as in rules 24.
 /// * 26: require valid position and orientation for live shots.
 ///   Recorded rays still judge as in rules 25.
-pub const RULES: u16 = 26;
+/// * 27: time moving manual PULL releases on controller samples.
+///   Recorded song frames still judge as in rules 26.
+pub const RULES: u16 = 27;
 pub(crate) const DODGE_SYNC_RULES: u16 = 18;
 /// Newest rules a v1-v4 replay (no rules field) can have been recorded
 /// under: those formats predate rules 3.

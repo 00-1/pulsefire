@@ -446,6 +446,11 @@ mod tests {
             (1008, 0.125, [1000, 1003]),
             (1010, 0.375, [1008, 1007]),
             (1012, 0.375, [1008, 1007]),
+            // Both pass 15% halfway through their falling segments.
+            // Grip crosses last (1021), though trigger reports later.
+            (1020, 0.225, [1016, 1019]),
+            (1024, 0.225, [1016, 1019]),
+            (1026, 0.075, [1024, 1023]),
         ] {
             let analog = stamps.map(|t| Some(Analog { value, last_change_time: t * MS }));
             let ([trigger, grip], _) = reader.read(cfg.point, [None; 2], analog, Some(now * MS));
@@ -460,6 +465,7 @@ mod tests {
         let press = input.press[0].unwrap();
         assert_eq!((press.edge, press.seen_ns), (1004 * MS, 1040 * MS));
         assert_eq!((clicks, press.clicked, input.clamped), (1, true, 0));
+        assert!((input.release[0].unwrap() - 1051 * MS).abs() < 10);
         assert!(s.take().press[0].is_none());
     }
 
