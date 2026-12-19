@@ -1206,6 +1206,19 @@ mod tests {
     }
 
     #[test]
+    fn a_ninth_warning_cannot_cut_off_an_earlier_one() {
+        // Deliberately denser than a chart. Every occupied voice is protected.
+        let mut m = Mixer::new(48_000, Arc::new(SfxQueue::new()));
+        let mut cues: Vec<_> = (0..SFX_VOICES as i64).map(|i| FrameEvent::obstacle(i, ObstacleCue::Right)).collect();
+        cues.push(FrameEvent::obstacle(SFX_VOICES as i64, ObstacleCue::Left));
+        m.load(Arc::from(cues), 0);
+        m.set_playing(true);
+        m.render(&mut [0.0; 128]);
+        assert!(m.sfx.iter().all(|v| v.active && v.patch == Patch::Sfx(Sfx::Obstacle(ObstacleCue::Right))));
+        assert_eq!(m.stats.sfx_dropped_voices, 1);
+    }
+
+    #[test]
     fn a_warning_survives_a_full_bank_of_shots_and_protects_other_warnings() {
         let q = Arc::new(SfxQueue::new());
         let mut m = Mixer::new(48_000, q.clone());
