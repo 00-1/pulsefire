@@ -1121,6 +1121,9 @@ unsafe fn run_vulkan(
                         game.fe.reanchor();
                         game.foreground(&mut host);
                     }
+                    if game.screen() == pulsefire_game::Screen::SongSelect {
+                        slots.take_failed_replays(|name| game.fe.forget_saved_replay(name));
+                    }
                     game.frame(&input, &mut host, &mut scene);
                     #[cfg(not(target_os = "android"))]
                     app.publish(crate::desktop::player::Observed::of(&game, clock, &play_space, stick));

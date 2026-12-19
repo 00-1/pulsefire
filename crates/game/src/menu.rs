@@ -3905,6 +3905,23 @@ mod tests {
     }
 
     #[test]
+    fn failed_best_withdraws_only_its_song_select_button() {
+        let mut d = four_players();
+        d.click(Act::Play);
+        let name = d.fe.replay_file(d.fe.songs[d.fe.song].id, d.fe.difficulty);
+        d.fe.set_replay_available(true);
+        d.fe.set_saved_replay(&name);
+        d.fe.set_saved_replay(&format!("p2/{name}"));
+        d.frame(MenuInput::default());
+        assert!(d.fe.layout().find(Act::WatchBest).is_some());
+        d.fe.forget_saved_replay(&name);
+        d.frame(MenuInput::default());
+        assert!(d.fe.layout().find(Act::WatchBest).is_none());
+        assert!(d.fe.replay_ready);
+        assert_eq!(d.fe.saved_replays, [format!("p2/{name}")]);
+    }
+
+    #[test]
     fn players_keep_their_own_progress_settings_and_replays() {
         let mut d = four_players();
         let replay = d.fe.replay_file("glasswork", Difficulty::Normal);

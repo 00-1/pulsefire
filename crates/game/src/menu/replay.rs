@@ -18,6 +18,14 @@ impl FrontEnd {
         }
     }
 
+    /// The host could not publish this best. Results still owns the live recording.
+    pub fn forget_saved_replay(&mut self, name: &str) {
+        if let Some(i) = self.saved_replays.iter().position(|n| n == name) {
+            self.saved_replays.swap_remove(i);
+            self.dirty = true;
+        }
+    }
+
     pub(super) fn best_replay_saved(&self) -> bool {
         let s = &self.songs[self.song];
         progress::song_unlocked(&self.profile, s)

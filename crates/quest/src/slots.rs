@@ -6,7 +6,7 @@ use pulsefire_game::menu::players::{player_file, PLAYERS};
 use pulsefire_game::{profile, Profile};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::thread::{spawn, JoinHandle};
 
@@ -48,6 +48,7 @@ struct Replays {
     latest: Mutex<HashMap<String, Version>>,
     /// Spans each write, so a stale worker cannot land after a newer one.
     writing: Mutex<()>,
+    failed: AtomicBool,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -58,12 +59,22 @@ struct Version {
     ready: Arc<OnceLock<bool>>,
 }
 
+// A replaced or cleared best can never satisfy its readers. Release
+// them immediately, even if its encoder is still running.
+impl Drop for Version {
+    fn drop(&mut self) {
+        let _ = self.ready.set(false);
+    }
+}
+
 /// Wake readers even if the worker exits early or unwinds.
-struct Pending(Arc<OnceLock<bool>>);
+struct Pending(Arc<OnceLock<bool>>, Arc<Replays>);
 
 impl Drop for Pending {
     fn drop(&mut self) {
-        let _ = self.0.set(false);
+        if self.0.set(false).is_ok() {
+            self.1.failed.store(true, Ordering::Release);
+        }
     }
 }
 
@@ -195,10 +206,24 @@ impl Slots {
         })
     }
 
+    /// Song select advertises a pending save so WATCH can wait for it.
+    /// Withdraw only failed versions still current when the menu returns.
+    pub fn take_failed_replays(&self, mut withdraw: impl FnMut(&str)) {
+        if self.replays.failed.swap(false, Ordering::Acquire) {
+            lock(&self.replays.latest).retain(|name, v| {
+                if v.ready.get() == Some(&false) {
+                    withdraw(name);
+                    return false;
+                }
+                true
+            });
+        }
+    }
+
     /// Write a best-run replay. It is encoded on the worker, not on the XR
     /// thread in the frame the song ended.
     pub fn save_replay(&self, name: &str, encode: crate::app::ReplayWriter) -> JoinHandle<()> {
-        let pending = Pending(Arc::default());
+        let pending = Pending(Arc::default(), self.replays.clone());
         lock(&self.replays.latest).insert(name.to_string(), Version { ready: pending.0.clone() });
         let player = (1..PLAYERS).find(|&n| name.starts_with(&player_file(n, "replays/"))).unwrap_or(0);
         let clear = self.clears[player].load(Ordering::Relaxed);
@@ -379,6 +404,10 @@ mod tests {
         assert_eq!(std::fs::read(dir.join(name)).unwrap(), b"new");
         assert!(slots.replay_reader(name)().is_none());
         assert!(replaced().is_none());
+        let mut withdrawn = Vec::new();
+        slots.take_failed_replays(|n| withdrawn.push(n.to_owned()));
+        assert_eq!(withdrawn, [name]);
+        slots.take_failed_replays(|_| panic!("failure delivered twice"));
         assert!(!archive(&slots.profiles[1], ticket, &dir.join("p2/profile.txt"), &slots.replays).unwrap());
         assert_eq!(std::fs::read(dir.join(name)).unwrap(), b"new", "a delayed clear must keep the successful save");
         std::fs::remove_dir_all(dir).unwrap();
@@ -397,8 +426,10 @@ mod tests {
         }));
         encoding.recv().unwrap();
         let stale = slots.replay_reader(name);
+        let waiting = spawn(slots.replay_reader(name));
         slots.clear(0).unwrap().join().unwrap();
         assert!(!dir.join(name).exists() && slots.replay_reader(name)().is_none());
+        assert!(waiting.join().unwrap().is_none());
         slots.save_replay(name, Box::new(|| vec![2])).join().unwrap();
         go.send(vec![1]).unwrap();
         old.join().unwrap();
