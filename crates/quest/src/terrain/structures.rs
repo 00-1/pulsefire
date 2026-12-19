@@ -7,7 +7,8 @@
 //! (`relay`), Moth Parade's great lamp with its moths (`lamp`), Parallax
 //! Engine's signal box and bracket signal (`signal`), Undertow's wreck with its
 //! bow dragged down (`wreck`),
-//! and Night Courier's railway (`city`).
+//! and Night Courier's railway (`city`) and clock tower stopped at midnight
+//! in drops (`clock`).
 //!
 //! A gate stands on a bar line, so the player passes under it on a downbeat.
 //! Nothing here enters the targets' space: gates are above [`FIELD_SKY`],
@@ -18,6 +19,7 @@ use super::*;
 
 mod abbey;
 mod city;
+mod clock;
 mod forge;
 mod garden;
 mod glass;
@@ -69,6 +71,7 @@ enum Side {
     Relay,
     Signal,
     Wreck,
+    Clock,
     Tower,
     Stack,
     Temple,
@@ -103,7 +106,7 @@ fn sides(theme: usize) -> [Side; 3] {
         8 => [Lamp, Tower, Temple],
         9 => [Relay, Viaduct, Stack],
         10 => [Stack, Lighthouse, Viaduct],
-        11 => [Viaduct, Tower, Temple],
+        11 => [Clock, Tower, Temple],
         _ => [Tower, Viaduct, Tower],
     }
 }
@@ -138,6 +141,7 @@ pub(super) fn taken(theme: usize, piece: usize, x: f32, z: f32) -> bool {
         Side::Lamp => lamp::taken(x, z, side),
         Side::Signal => signal::taken(x, z, side),
         Side::Wreck => wreck::taken(x, z, side),
+        Side::Clock => clock::taken(x, z, side),
         _ => x * side > SIDE_X - 5.0 && (kind == Side::Viaduct || (z - SIDE_Z).abs() < 5.5),
     })
 }
@@ -295,6 +299,7 @@ impl Faces {
             Side::Lamp => self.lamp(piece, side),
             Side::Signal => self.signal(piece, side),
             Side::Wreck => self.wreck(piece, side),
+            Side::Clock => self.clock(piece, side),
             // A ruined keep: battlements, one corner fallen, slits of light.
             Side::Tower => {
                 let h = 11.0 + (4.0 * r(1)).round();
