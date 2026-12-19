@@ -186,7 +186,15 @@ class Log:
             change = "duration unknown"
             if self.audio_rate and self.audio_rate > 0:
                 change = f"{1000 * delta / self.audio_rate:+.2f} ms"
-            self.resizes.append(f"audio buffer {old} -> {new} frames (asked {asked}, {change})")
+            # Snapshot the adjustment. The underrun can predate this run.
+            context = "menu" if self.launches else "unknown"
+            if self.run:
+                phase = "live" if self.live else "paused"
+                context = f"run {len(self.runs)} ({self.run['song']} {self.run['diff']}, {phase})"
+            self.resizes.append(
+                f"audio buffer adjustment at launch {len(self.launches) or '?'}, {context}: "
+                f"{old} -> {new} frames (asked {asked}, {change})"
+            )
         sample = got.get("resize") or got.get("audio_perf")
         if "state" in got or sample:
             x = num(got["state"][2] if "state" in got else sample[0])
@@ -592,6 +600,19 @@ def self_test():
     assert [t.split(", ")[-1] for b, v, t in checks(tuning)
             if b == "A4" and v == "LOOK" and t.startswith("audio buffer")] == [
         "+2.00 ms)", "+4.00 ms)", "+0.00 ms)", "duration unknown)"]
+
+    assert "launch ?, unknown" in tuning.resizes[0]
+    assert "launch 1, menu" in tuning.resizes[-1]
+    launch = "pulsefire 0.1.0 (3af3447aa) starting"
+    for phase, context in [
+        ([], "run 2 (glasswork normal, live)"),
+        (["run pause"], "run 2 (glasswork normal, paused)"),
+        (["run quit"], "menu"),
+    ]:
+        lines = [launch, start, launch, opened, start, *phase, warning, "run resume", "run quit"]
+        rendered = report("\n".join(f"W/pulsefire: {line}" for line in lines))
+        assert rendered.count("audio buffer adjustment") == 1
+        assert f"audio buffer adjustment at launch 2, {context}: 192 -> 288 frames" in rendered
 
     audio = Log([])
     audio.line(state(1))
