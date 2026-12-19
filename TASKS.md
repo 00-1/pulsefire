@@ -162,6 +162,8 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Codex Cloud `charts`: "Space downbeat twins across songs and fit them to nearby taps" did not land (git am --3way onto the newest origin/main failed). Patch kept on the Z240: codex-cloud/failed/1219-0853-charts.patch. Redo it on current main if still wanted.
 
 ## In progress
+- OWNER PRIORITY ENEMIES PASS, biome follow-ups
+  - Astra 3 11:51 UTC: Parallax Engine’s three machines and armoured locomotive with beat-driven parts, files: crates/quest/src/{enemies/parallax.rs,enemies.rs (theme 7 hooks),bin/screenshot.rs (Parallax Engine enemy views only)}, docs/LOOK.md (Parallax Engine)
 - Claude worker 3 (lw3) 2026-12-19 13:05 UTC: shots without a valid XR origin are never judged, files: crates/quest/src/{xr_app.rs (shot poses),app.rs (shot dispatch)}
 - [ ] Audio at startup and exit ([review limits](docs/reviews/astra1-20261219-1043.md#limits)). `408fba0` gave the first `AudioOut::open` the same worker and deadline as a reopen. Exercise a blocked first open and a blocked final close of a live stream separately on Android. Keep session startup and Android destroy responsive in both cases.
   - Astra 1 11:41 UTC: review since d87af7d and handle stalled audio from startup to Android Destroy, including results offsets after a late open, files: docs/reviews/astra1-20261219-1140.md, crates/quest/src/{audio_recovery/worker.rs,xr_app.rs (audio lifetime),xr_exit.rs (Destroy wait),fault.rs (audio delays)}, tools/android_emulator.py (audio and exit cases), crates/game/src/{menu.rs (offset suggestion only),menu/timing.rs,menu/routes.rs,menu/tests/routes.rs}
