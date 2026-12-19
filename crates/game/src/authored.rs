@@ -12,7 +12,8 @@
 //! inside sane bounds, and playable with two hands (the Autoplay bot,
 //! `core::autoplay`, must clear it flawlessly: no same-hand note while that
 //! hand holds, no more simultaneous targets than hands), and every
-//! `obstacle` line kept at OBSTACLES FULL, standing and seated (on a beat
+//! `obstacle` line kept at OBSTACLES FULL, standing and seated, with two
+//! hands and with 1 HAND on either side (on a beat
 //! clear of twins and hold ends, spaced as `obstacle::spacing_beats` asks,
 //! not in the first two bars or the last, never hiding a target). CI fails on any refused file (`tests` below), so the
 //! device fallback is only a safety net.
@@ -64,7 +65,8 @@ pub enum Reject {
     Unplayable { id: Option<u32> },
     /// The `obstacle` line at `tick` would not be played: too early or late,
     /// too close to the one before, on a twin or a hold's end, or hiding a
-    /// target (standing, or as the wall a seated player gets for a beam).
+    /// target (standing, or as the wall a seated player gets for a beam),
+    /// with two hands or with 1 HAND on either side.
     Obstacle { tick: u64 },
 }
 
@@ -117,17 +119,27 @@ pub fn check(text: &str, song: &Song, d: Difficulty) -> Result<Chart, Reject> {
 }
 
 /// The first `obstacle` line the game would leave out at OBSTACLES FULL,
-/// standing or seated: an authored chart plays every one it places.
+/// standing or seated, with two hands or 1 HAND on either side: an authored
+/// chart plays every one it places. 1 HAND moves lanes in and leaves notes
+/// out (`Chart::one_handed`), so a wall can come to hide a target or fall
+/// into the last bar; LOW keeps every second one by spacing alone.
 fn dropped_obstacle(c: &Chart) -> Option<u64> {
-    for seated in [false, true] {
-        let arena = Arena { seated, obstacles: Level::Full, ..Arena::default() };
-        let j = Judge::new(c, CHECK_RATE, arena);
-        let played = j.obstacles().list();
-        if let Some(&(tick, _)) = c.obstacles.iter().find(|(t, _)| !played.iter().any(|o| o.frame == c.tempo.tick_to_frame(*t, CHECK_RATE))) {
+    if c.obstacles.is_empty() {
+        return None;
+    }
+    for chart in [c.clone(), c.one_handed(Hand::Left), c.one_handed(Hand::Right)] {
+        if let Some(tick) = [false, true].into_iter().find_map(|seated| unplayed(&chart, seated, Level::Full).next()) {
             return Some(tick);
         }
     }
     None
+}
+
+/// The `obstacle` lines of `c` the game leaves out at `level`, in order.
+fn unplayed(c: &Chart, seated: bool, level: Level) -> impl Iterator<Item = u64> + '_ {
+    let j = Judge::new(c, CHECK_RATE, Arena { seated, obstacles: level, ..Arena::default() });
+    let played: Vec<i64> = j.obstacles().list().iter().map(|o| o.frame).collect();
+    c.obstacles.iter().map(|&(t, _)| t).filter(move |&t| !played.contains(&c.tempo.tick_to_frame(t, CHECK_RATE)))
 }
 
 /// Judge rate for the playability check (any rate judges the same notes).
@@ -182,7 +194,7 @@ fn pick(text: Option<&str>, song: &Song, d: Difficulty) -> Picked {
 mod tests {
     use super::*;
     use pulsefire_audio::song::CATALOGUE;
-    use pulsefire_core::obstacle::Kind as ObstacleKind;
+    use pulsefire_core::obstacle::{spacing_beats, Kind as ObstacleKind};
 
     fn song() -> Song {
         Song::generate(CATALOGUE[1])
@@ -257,6 +269,60 @@ mod tests {
             let p = pick(Some(&bad.to_text()), &s, Difficulty::Hard);
             assert_eq!(p.rejected, Some(Reject::Obstacle { tick: extra.0 }));
             assert!(p.chart.obstacles.is_empty() && p.chart.hash() == auto.hash());
+        }
+    }
+
+    /// 1 HAND and LOW (the 16:15 review's gap). Parallax Engine Expert with
+    /// every wall and beam the game itself would place standing: under 1
+    /// HAND some of them hide a target that moved in, so the gate refuses
+    /// the file until those lines go. What it accepts then plays every line
+    /// one-handed on both sides, standing and seated, and LOW plays every
+    /// second one of them, the first included, at LOW's spacing.
+    #[test]
+    fn placed_obstacles_hold_under_one_hand_and_low_keeps_a_spaced_subset() {
+        let spec = CATALOGUE.iter().find(|s| s.id == "parallax-engine").unwrap();
+        let s = Song::generate(*spec);
+        let d = Difficulty::Expert;
+        let mut c = s.chart(d);
+        let a = Arena { obstacles: Level::Full, ..Arena::default() };
+        let tick_of = |frame| (0..=s.end_tick()).step_by(480).find(|&t| c.tempo.tick_to_frame(t, CHECK_RATE) == frame).unwrap();
+        c.obstacles = Judge::new(&c, CHECK_RATE, a).obstacles().list().iter().filter(|o| !o.is_slug()).map(|o| (tick_of(o.frame), o.kind)).collect();
+        let two_hands = |c: &Chart| [false, true].into_iter().find_map(|seated| unplayed(c, seated, Level::Full).next());
+        // What two hands seated cannot meet goes first; the rest is the test.
+        while let Some(t) = two_hands(&c) {
+            c.obstacles.retain(|o| o.0 != t);
+        }
+        let mut one_hand_only = Vec::new();
+        while let Some(t) = dropped_obstacle(&c) {
+            assert_eq!(pick(Some(&c.to_text()), &s, d).rejected, Some(Reject::Obstacle { tick: t }));
+            one_hand_only.push(t);
+            c.obstacles.retain(|o| o.0 != t);
+        }
+        assert!(!one_hand_only.is_empty(), "two hands and 1 HAND keep the same lines: the 1 HAND gate is untested");
+        assert!(c.obstacles.len() >= 4, "{:?}", c.obstacles);
+        let p = pick(Some(&c.to_text()), &s, d);
+        assert!(p.authored, "{:?}", p.rejected);
+        for hand in [Hand::Left, Hand::Right] {
+            let one = p.chart.one_handed(hand);
+            for seated in [false, true] {
+                assert_eq!(unplayed(&one, seated, Level::Full).count(), 0, "{hand:?} seated {seated}");
+                // LOW: the first line, then each next one at least LOW's
+                // spacing on, all of them the chart's own.
+                let all: Vec<u64> = one.obstacles.iter().map(|o| o.0).collect();
+                let low: Vec<u64> = all.iter().copied().filter(|t| !unplayed(&one, seated, Level::Low).any(|u| u == *t)).collect();
+                let gap = spacing_beats(d, Level::Low) * 480;
+                assert_eq!(low.first(), all.first());
+                assert!(low.windows(2).all(|w| w[1] >= w[0] + gap), "{low:?}");
+                let mut want = vec![all[0]];
+                for &t in &all[1..] {
+                    if t >= want.last().unwrap() + gap {
+                        want.push(t);
+                    }
+                }
+                assert_eq!(low, want, "{hand:?} seated {seated}: LOW keeps the next line that is far enough on");
+                let j = Judge::new(&one, CHECK_RATE, Arena { seated, obstacles: Level::Low, ..Arena::default() });
+                assert_eq!(j.obstacles().list().iter().filter(|o| !o.is_slug()).count(), low.len(), "nothing but the chart's own");
+            }
         }
     }
 

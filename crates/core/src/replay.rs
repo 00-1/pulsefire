@@ -836,6 +836,7 @@ mod tests {
         assert_eq!(s2.accuracy().to_bits(), score.accuracy().to_bits());
         assert_eq!(s2.health.to_bits(), score.health.to_bits());
         assert!(score.miss == 4 && score.perfect == 4, "{score:?}");
+        assert!(score.bullseyes > 0 && s2.bullseyes == score.bullseyes, "{score:?}");
     }
 
     #[test]

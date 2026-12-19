@@ -40,7 +40,7 @@ static GLOBAL: Counting = Counting;
 
 /// Bot frames of one whole song, with a pause in the middle: no frame of
 /// play may allocate or free but those that start, stop or resume it.
-fn plays_without_allocating(mut d: crate::harness::Driver, song: &str, act: &[pulsefire_game::Act]) {
+fn plays_without_allocating(mut d: crate::harness::Driver, song: &str, act: &[pulsefire_game::Act], check: impl Fn(&crate::game::Play)) {
     use pulsefire_game::{Act, Screen};
 
     d.alloc_probe = Some(|| CALLS.with(Cell::get));
@@ -70,19 +70,20 @@ fn plays_without_allocating(mut d: crate::harness::Driver, song: &str, act: &[pu
     };
     play(&mut d, half);
     assert_eq!(d.screen(), Screen::Playing);
+    check(d.app.running().expect("a run").0);
     d.app.pause(&mut d.host);
     d.idle(20);
     d.press(Act::Resume);
     play(&mut d, 2 * half + 90 * 30);
     assert_eq!(d.screen(), Screen::Results, "{song} to the end");
-    assert!(frames > half, "{frames} frames");
+    assert!(frames > 2 * half * 9 / 10, "{frames} frames of {}", 2 * half);
     assert!(bad.is_empty(), "{song}: {} of {frames} frames allocated: {:?}", bad.len(), &bad[..bad.len().min(8)]);
 }
 
 #[test]
 fn steady_play_never_allocates_on_the_frame_thread() {
     let d = crate::harness::Driver::new(pulsefire_game::Profile { tutorial_done: true, calibrated: true, ..Default::default() });
-    plays_without_allocating(d, "glasswork", &[]);
+    plays_without_allocating(d, "glasswork", &[], |_| ());
     // The counter works.
     let before = CALLS.with(Cell::get);
     drop(std::hint::black_box(Vec::<u8>::with_capacity(64)));
@@ -113,11 +114,17 @@ fn a_busy_expert_song_never_allocates_on_the_frame_thread() {
         assist: false,
     };
     p.records.extend((0..4).map(|i| (format!("zz-{i}"), star.clone())));
+    // Expert opens with a clear on Hard.
+    p.records.push(("parallax-engine".into(), Record { difficulty: Difficulty::Hard, grade: pulsefire_core::score::Grade::C, stars: 0, ..star }));
     p.settings.set(Key::ReduceMotion, 1);
     let mut d = crate::harness::Driver::new(p);
     d.style = crate::harness::BotStyle::human(0x5eed);
     let mods = Modifier::ALL.iter().position(|&m| m == Modifier::OneHand).unwrap();
     let mut acts = vec![Act::Diff(Difficulty::Expert)];
     acts.resize(1 + mods, Act::Mods);
-    plays_without_allocating(d, "parallax-engine", &acts);
+    plays_without_allocating(d, "parallax-engine", &acts, |p| {
+        // The presses above reached the chart this test is about.
+        assert_eq!((p.score.difficulty, p.modifier()), (Difficulty::Expert, Modifier::OneHand));
+        assert!(p.boss_entrance().is_some(), "its last drop has one");
+    });
 }

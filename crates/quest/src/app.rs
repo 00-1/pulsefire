@@ -1194,6 +1194,7 @@ impl App {
     }
 
     pub fn frame(&mut self, input: &Input, host: &mut dyn Host, scene: &mut Scene) {
+        let over = scene.over;
         let capture = self.input_capture();
         self.t = input.t;
         if self.refresh_at.is_some_and(|at| input.t >= at || self.fe.screen() != Screen::Settings) {
@@ -1860,7 +1861,7 @@ impl App {
             self.panel_since_ns = None;
         }
         // Every screen fits its lists, or parts of it go missing.
-        debug_assert_eq!(scene.over, 0, "{:?}: {:?}", self.screen(), scene.lists.each_ref().map(Vec::len));
+        debug_assert_eq!(scene.over, over, "{:?}: {:?}", self.screen(), scene.lists.each_ref().map(Vec::len));
     }
 
     /// Performance HUD: five short rows of numbers plus the latest judgement
@@ -2229,7 +2230,16 @@ impl App {
                     let modifier = self.fe.run_modifier();
                     let hand = self.run_hand(modifier);
                     let solo = (modifier == Modifier::OneHand).then_some(hand);
-                    let needs = tutorial::needs(&ready.run_chart(difficulty, modifier, hand));
+                    let chart = ready.run_chart(difficulty, modifier, hand);
+                    let mut needs = tutorial::needs(&chart);
+                    // Slugs are not in the chart: they follow from the settings too.
+                    let slug = tutorial::later_bits([tutorial::Stage::Slug]);
+                    if self.fe.profile.untaught & slug != 0 {
+                        let arena = Arena { lean: Some(hand), ..arena_of(&self.fe.profile, head) };
+                        if pulsefire_core::judge::Judge::new(&chart, self.rate, arena).obstacles().list().iter().any(|o| o.is_slug()) {
+                            needs |= slug;
+                        }
+                    }
                     if let Some(t) = Tutorial::warm_up(needs & self.fe.profile.untaught, solo) {
                         let Some(prep) = self.bank.get_at(songbank::PRACTICE, 100) else {
                             self.bank.request(songbank::PRACTICE, 100);
@@ -3165,7 +3175,7 @@ mod tests {
                 assert!(shots.iter().all(|s| s.hand == h));
                 rig.step(&shots, aim, false);
             }
-            assert_eq!(seen, [Pulse, Holds, Bursts, Tough, Mines, Dodge, Mix]);
+            assert_eq!(seen, [Pulse, Holds, Bursts, Tough, Mines, Dodge, Slug, Mix]);
             assert_eq!(rig.app.screen(), Screen::Results);
             assert!(rig.app.fe.profile.tutorial_done);
             let (r, progress) = rig.app.fe.result().unwrap();
@@ -3219,10 +3229,10 @@ mod tests {
     }
 
     #[test]
-    fn the_dodge_lesson_follows_seated_and_the_obstacles_setting() {
+    fn the_obstacle_lessons_follow_seated_and_the_obstacles_setting() {
         use pulsefire_audio::synth::Patch;
         use pulsefire_core::obstacle::Kind;
-        for (seated, level, want) in [(1, 2, vec![Kind::WallLeft, Kind::WallRight, Kind::WallLeft]), (0, 0, vec![])] {
+        for (seated, level, want) in [(1, 2, vec![Kind::WallLeft, Kind::WallRight, Kind::WallLeft, Kind::Slug { az: 14, el: 12 }, Kind::Slug { az: -14, el: 12 }]), (0, 0, vec![])] {
             let mut rig = Rig::new();
             rig.app.fe.profile.settings.set(Key::Seated, seated);
             rig.app.fe.profile.settings.set(Key::Obstacles, level);

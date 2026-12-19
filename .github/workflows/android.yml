@@ -242,11 +242,59 @@ jobs:
           unzip -p "$APK" lib/arm64-v8a/libpulsefire.so > packaged.so
           "$NM" -D --defined-only packaged.so | grep -E '[[:space:]]ANativeActivity_onCreate$'
           cp "$APK" pulsefire-debug.apk
+      # The same game as a player would get it: not debuggable, and without
+      # the switches that break it on purpose for the emulator's tests.
+      - name: Build the release library
+        working-directory: crates/quest
+        run: |
+          cargo ndk -t arm64-v8a --platform 32 -o ../../android/app/src/main/jniLibs build --release
+          SO=../../android/app/src/main/jniLibs/arm64-v8a/libpulsefire.so
+          "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin/llvm-strip --strip-debug "$SO"
+      - name: Assemble release APK
+        timeout-minutes: 15
+        env:
+          PULSEFIRE_VERSION_CODE: ${{ github.run_number }}
+        run: bash tools/assemble_apk.sh release
+      - name: Inspect release APK
+        shell: bash
+        run: |
+          APK=android/app/build/outputs/apk/release/app-release.apk
+          TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)
+          "${TOOLS}aapt2" dump badging "$APK" > release-badging.txt
+          "${TOOLS}aapt2" dump xmltree --file AndroidManifest.xml "$APK" > release-manifest.txt
+          cat release-manifest.txt
+          "${TOOLS}apksigner" verify --verbose "$APK" | tee release-signature.txt
+          grep -q 'APK Signature Scheme v2): true' release-signature.txt
+          "${TOOLS}zipalign" -c -P 16 4 "$APK"
+          if grep -q 'application-debuggable' release-badging.txt; then
+            echo "The release APK is debuggable"; exit 1
+          fi
+          # Meta's store rules (docs/research/lw2-20261219-store-checks.md).
+          grep -E "^targetSdkVersion:'34'" release-badging.txt
+          grep -E 'excludeFromRecents.*=true' release-manifest.txt
+          grep 'networkSecurityConfig' release-manifest.txt
+          grep 'android.hardware.vr.headtracking' release-manifest.txt
+          grep 'com.oculus.intent.category.VR' release-manifest.txt
+          # Nothing may creep in from a library: only OpenXR's two permissions.
+          grep '^uses-permission:' release-badging.txt
+          if grep '^uses-permission:' release-badging.txt | grep -v 'org.khronos.openxr.permission.OPENXR'; then
+            echo "Unexpected permission"; exit 1
+          fi
+          unzip -p "$APK" lib/arm64-v8a/libpulsefire.so > release.so
+          unzip -p pulsefire-debug.apk lib/arm64-v8a/libpulsefire.so > debug.so
+          # The debug library shows that this search finds the switch at all.
+          grep -q 'debug\.pulsefire\.fail' debug.so
+          if grep -q 'debug\.pulsefire\.fail' release.so; then
+            echo "Fault injection is in the release library"; exit 1
+          fi
+          cp "$APK" pulsefire-release.apk
+          ls -la pulsefire-*.apk
       - uses: actions/upload-artifact@v7
         with:
           name: pulsefire-quest-apk
           path: |
             pulsefire-debug.apk
+            pulsefire-release.apk
             manifest.txt
             symbols/libpulsefire.so
           retention-days: 30

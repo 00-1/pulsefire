@@ -137,7 +137,8 @@ fn kit(theme: usize) -> (&'static [(Bit, f32)], f32) {
         6 => (&[(Ripple, 3.0), (Shell, 2.0), (Urchin, 1.5), (Anemone, 1.5), (Mound, 1.0), (Stone, 1.0)], SEA_SHARE),
         // First Light: heather and stonework on the moor. Unlit, as the abbey
         // is, and light: it is where the tutorial is played.
-        _ => (&[(Heather, 3.0), (Tuft, 2.0), (Ashlar, 1.5), (Stone, 1.5), (Mound, 1.0)], 0.05),
+        0 => (&[(Heather, 3.0), (Tuft, 2.0), (Ashlar, 1.5), (Stone, 1.5), (Mound, 1.0)], 0.05),
+        _ => (&[(Stone, 1.0)], 0.0),
     }
 }
 

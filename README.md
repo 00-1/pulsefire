@@ -42,6 +42,8 @@ base64 -w0 debug.keystore | gh secret set PULSEFIRE_DEBUG_KEYSTORE_B64 -R 00-1/p
 
 This is a debug key for sideloading, not a store release key.
 
+The artifact also holds `pulsefire-release.apk`, the same game as a store would get it: not debuggable and without the fault switches used in tests. Use the debug one for the headset session. What a store release still needs is in [the store checks](docs/research/lw2-20261219-store-checks.md).
+
 ## Controls
 
 | Input | Action |

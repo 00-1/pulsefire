@@ -60,7 +60,7 @@ A thin **progress line** under the life bar fills until the last note. Tutorial,
 
 ### Obstacles
 
-Walls and beams ride in with the land and reach the player on a beat (`core/src/obstacle.rs`, drawn in `quest/src/obstacles.rs`). They are not notes: each run works them out from its chart and arena, so charts and their hashes stay as they are and a replay meets the same ones. An authored chart may place its own with `obstacle` lines (§5); they replace the worked-out ones and keep the same rules: two bars in, never in the last bar, the difficulty's spacing (twice it at LOW, which keeps about every second one), not on a twin or a hold's end, never hiding a target. Seated players get a wall that fits in place of a beam.
+Walls and beams ride in with the land and reach the player on a beat (`core/src/obstacle.rs`, drawn in `quest/src/obstacles.rs`). They are not notes: each run works them out from its chart and arena, so charts and their hashes stay as they are and a replay meets the same ones. An authored chart may place its own with `obstacle` lines (§5); they replace the worked-out ones and keep the same rules: two bars in, never in the last bar, the difficulty's spacing (twice it at LOW, which keeps about every second one), not on a twin or a hold's end, never hiding a target. Seated players get a wall that fits in place of a beam. The game refuses a file if any line would be left out at FULL, standing or seated, with two hands or with 1 HAND on either side (`game/src/authored.rs`).
 
 | Kind | Look | To pass |
 | --- | --- | --- |
@@ -77,17 +77,18 @@ Walls and beams ride in with the land and reach the player on a beat (`core/src/
 * During approach, [small openings in the blocks](research/astra1-20261219-0948.md) keep the centre of each enemy, mine and active hold cursor visible to both eyes, even during a boss throw. The arrow can appear elsewhere on the same obstacle to stay clear. These gaps are for aiming. The red edge still marks which way to move.
 * **Mixed up**: the next one is a different kind from the last when one fits within three beats of its place; the same side twice running only when nothing else would leave the targets in sight.
 * **How many**: at least 32, 24, 16 or 12 beats apart from Easy to Expert. SETTINGS > COMFORT > OBSTACLES: OFF, LOW (double the minimum spacing, the default), FULL.
-* **Seated**: no beams, walls only, and a lean of 0.12 m. Calibration has none, the tutorial only in its DODGE lesson.
+* **Seated**: no beams, walls only, and a lean of 0.12 m. Calibration has none, the tutorial only in its DODGE and SLUG lessons.
 
 ### Volleys
 
 Between walls and beams, slow **slugs** are fired at the player (`core/src/obstacle/slug.rs`, drawn in `quest/src/obstacles/slug.rs`). They are obstacles too: worked out from the chart, not part of it, following OBSTACLES (OFF has none), and met again by a replay.
 
 * **Look**: a white core in a turning red shell with a short tail. It gathers for half a second 18 m out, then flies straight at the head and arrives on a beat. No ring: there is no beat to shoot it on.
-* **Shoot it** at any moment of the flight (0.5 m radius, doubled by ASSIST), with either hand, **or move the head** 0.16 m in any direction across its path (0.12 m seated), judged like a wall. Both give 100 × multiplier and no combo. A hit costs what a wall costs.
+* **Shoot it** at any moment of the flight (0.5 m radius, doubled by ASSIST), with either hand, **or move the head** 0.16 m in any direction across its path (0.12 m seated), judged like a wall. Both give 100 × multiplier and no combo. A hit costs what a wall costs. The [SLUG lesson](#lessons-before-a-chart) comes before the first song that has any.
 * **A target in its window always takes the shot first**, then a slug, then a mine. Bringing one down is not a stray.
 * **Flight**: the fewest whole beats that last at least 2.2 s on Normal, 1.7 s on Hard and 1.4 s on Expert. None on Easy.
 * **Placed** near the middle of the space between two obstacles, at least a beat after the last has passed and four before the next. It stays 9° from every target, mine and hold in view during its flight, there is a moment with no target within 0.2 s to spend the shot, and it never arrives with a twin or the end of a hold. Where nothing fits, none comes.
+* **Drawn where it is judged.** Shots meet it on the line to the head’s place at the start. For a player who has drifted, the picture bends from that line to where the head rests, nearly all of it in the near half: 30 cm of drift moves it under 4 cm in the far half.
 * **Sound**: a short low bark from its side as it is fired, a crunch when it is shot.
 * `judge::RULES` 35. Older replays meet only their walls and beams.
 
@@ -563,13 +564,14 @@ Choose **1 HAND** beside TUTORIAL or on the First Light card to practise with [o
 6. **TOUGH** — dashed ghost shots repeat on the first armoured enemy, follow the first splitter across both shards and point at the first shielded enemy’s diamond. Try the next of each alone.
 7. **MINE** — the first mine of each attempt takes a ghost shot and shows a red X. Avoid every mine.
 8. **DODGE** — a wall each way, then a beam (another wall seated). Skipped with OBSTACLES off.
-9. **MIX** — scored, always passes. After the second sweep, shoot twice in place on the armour, then cross between the shards one row higher. After three failed HOLD attempts, MIX builds back up from a stationary hold to a vertical move and then a diagonal. After three failed TWIN attempts, every pair uses the same two spots.
+9. **SLUG** — two red slugs, one from each side, with nothing else to shoot meanwhile. Ghost shots reach for the first until it is shot. Stepping aside passes too. Skipped with OBSTACLES off.
+10. **MIX** — scored, always passes. After the second sweep, shoot twice in place on the armour, then cross between the shards one row higher. After three failed HOLD attempts, MIX builds back up from a stationary hold to a vertical move and then a diagonal. After three failed TWIN attempts, every pair uses the same two spots.
 
 #### Lessons before a chart
 
-The first launch leaves L R, TWIN, BURST, MINE and the splitters and shields of TOUGH for later (`FIRST` and `LATER` in `game/src/tutorial.rs`; what a player still has to see is `Profile::untaught`). PLAY on a chart that needs some of them plays those lessons first, one try each, and then starts the song. A player who skips the first lessons, or leaves them, gets these too. Each comes once. RESTART goes straight to the song. Section practice and ENDLESS never add lessons. The First Light card always has all nine and counts as having seen them. So does skipping the first lessons, and so do profiles from before this.
+The first launch leaves L R, TWIN, BURST, MINE, SLUG and the splitters and shields of TOUGH for later (`FIRST` and `LATER` in `game/src/tutorial.rs`; what a player still has to see is `Profile::untaught`). PLAY on a chart that needs some of them plays those lessons first, one try each, and then starts the song. A player who skips the first lessons, or leaves them, gets these too. Each comes once. RESTART goes straight to the song. Section practice and ENDLESS never add lessons. The First Light card always has all ten and counts as having seen them. So does skipping the first lessons, and so do profiles from before this.
 
-Most lessons need 75% hits. MINE and DODGE also require avoiding every hazard. HOLD needs two of three heads and 60% of the ticks. After three failed attempts the next lesson starts anyway.
+Most lessons need 75% hits. MINE, DODGE and SLUG also require avoiding every hazard. HOLD needs two of three heads and 60% of the ticks. After three failed attempts the next lesson starts anyway.
 
 Teach each step through demonstration, highlighting, stage icons and progress pips. Keep text to short labels and numbers. Completing the tutorial unlocks nothing that is otherwise gated, but it is offered once.
 

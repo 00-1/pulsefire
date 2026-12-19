@@ -12,7 +12,8 @@ android {
     defaultConfig {
         applicationId = "uk.home.pulsefire"
         minSdk = 32
-        targetSdk = 32
+        // Meta takes new immersive apps at exactly 34.
+        targetSdk = 34
         versionCode = (System.getenv("PULSEFIRE_VERSION_CODE") ?: "1").toInt()
         versionName = "0.1.0"
         // The Quest is arm64; the emulator job in CI builds x86_64 instead.
@@ -34,6 +35,12 @@ android {
         getByName("debug") {
             isDebuggable = true
             isJniDebuggable = false
+        }
+        // What a player would get: not debuggable. Signed with the same key
+        // until there is a store key, so it installs over the debug build.
+        getByName("release") {
+            isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("debug")
         }
     }
 

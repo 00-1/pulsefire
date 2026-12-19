@@ -332,6 +332,13 @@ impl Lifecycle {
         !self.audio_pending && self.presence == Presence::PresentOrUnsupported && self.can_interact()
     }
 
+    /// Draw the player's hands? Not under the system menu or the Home
+    /// overlay, which show their own. OpenXR only promises that the poses go
+    /// invalid there if actions are still synced, and the game stops that.
+    pub fn hands_shown(&self) -> bool {
+        self.available()
+    }
+
     fn can_interact(&self) -> bool {
         self.available() && !self.tracking.blocks_input()
     }
@@ -543,6 +550,21 @@ mod tests {
         let mut lc = started();
         assert!(lc.running() && lc.input_live());
         assert_eq!(lc.frame(true, true), FrameCall::Frame { foreground: false });
+    }
+
+    #[test]
+    fn hands_vanish_under_the_system_menu_and_not_on_the_pause_panel() {
+        let mut lc = started();
+        assert!(lc.hands_shown());
+        lc.session(XrState::Visible);
+        assert!(lc.take_pause() && !lc.hands_shown());
+        // The arena and the pause panel are still drawn behind the menu.
+        assert!(matches!(lc.frame(true, true), FrameCall::Frame { .. }));
+        lc.session(XrState::Focused);
+        assert!(lc.hands_shown());
+        // Waiting for the sound takes the input, but not the player's hands.
+        lc.audio_pending(true);
+        assert!(!lc.input_live() && lc.hands_shown());
     }
 
     #[test]
