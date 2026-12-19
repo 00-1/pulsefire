@@ -709,6 +709,13 @@ The three danger rows (`quest/src/danger.rs`) only apply to runs that can fail: 
 * Each layer sits 6 to 19 LU under the plain song and all three add at most 2.5 LU. Where hits and obstacle warnings stand out (150 Hz to 2 kHz) the music rises by at most 1.5 dB. The sim report measures all of it and fails outside. They only use voices the song leaves free.
 * Every song's first drop climbing from x1 to x8 and losing it is in the `multiplier-layers` artifact of the CI workflow.
 
+**Perfects ring on the beat** (`audio/src/body.rs`, `quest/src/game/hit_body.rs`). A sound started when a shot is judged reaches the ear late by the frame, the audio buffer and the headset's own delay.
+
+* So the note of every target is filed with the mixer 350 ms ahead. It starts on the target's exact sample if a hand that may shoot it is on it at that moment, as the mixer sees it.
+* A Perfect keeps that note and gets no other. Anything else cuts it: Great, Good and Miss sound when they are judged, as does a Perfect whose hand arrived too late. The click, haptics and everything drawn always stay with the trigger.
+* Twins wait for both hands, so they sound when judged. WATCH knows its shots and rings them all on the beat.
+* Judging, scores and replays do not change. `adb shell setprop debug.pulsefire.hitbody off` (then restart) turns it off. The log counts each run: `hit notes on_beat= late= cut=`.
+
 **Feedback never masks the beat:**
 
 * SFX are high-passed at 250 Hz (the kick and bass own the low end), and the SFX bus peaks at least 6 dB below the drum bus.

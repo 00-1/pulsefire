@@ -28,7 +28,7 @@ use pulsefire_core::pace::PaceLine;
 use pulsefire_core::replay::Replay;
 use std::sync::Arc;
 
-use pulsefire_audio::mixer::{BossEntrance, FrameEvent};
+use pulsefire_audio::mixer::{BossEntrance, FrameEvent, MixerControls};
 use pulsefire_audio::synth::Sfx;
 use pulsefire_audio::SfxCmd;
 use pulsefire_core::chart::{Difficulty, Hand};
@@ -41,6 +41,7 @@ use pulsefire_game::{AudioFault, Command, Feedback, FrontEnd, Key, MenuInput, Pr
 
 use crate::danger::{self, Danger};
 use crate::handloss::HandLoss;
+use crate::game::hit_body::{self, Aim, HitPlanner};
 use crate::game::{self, Cue, HandPose, Play, Scene};
 use crate::mesh::MeshId;
 use crate::{obstacle_audio, reward_preview, runlog};
@@ -256,6 +257,11 @@ pub trait Host {
     /// How many of the song's layers play (`pulsefire_audio::heat`). Called
     /// every frame.
     fn heat(&mut self, _heat: u8) {}
+    /// The table of hit notes filed for their beat (`game::hit_body`). None
+    /// = hits sound when they are judged.
+    fn hit_bodies(&self) -> Option<Arc<MixerControls>> {
+        None
+    }
     /// Request a display refresh rate (the host picks the nearest supported
     /// rate at or below it).
     fn refresh_rate(&mut self, _hz: f32) {}
@@ -664,6 +670,8 @@ pub struct App {
     cmds: Vec<Command>,
     menu_rotation: crate::math::Quat,
     cues: Vec<Cue>,
+    /// Hit notes filed for their beat.
+    pub(crate) hits: HitPlanner,
     quads: Vec<Quad>,
     /// Scratch label for per-frame in-play text (replay marker, section loop
     /// counter): its string is reused, so steady play allocates nothing.
@@ -734,6 +742,7 @@ impl App {
             menu_rotation: crate::math::QUAT_ID,
             // Reserved: a dense frame's first cue burst must not grow it mid-song.
             cues: Vec::with_capacity(128),
+            hits: HitPlanner::new(),
             quads: Vec::new(),
             play_lab: Label { text: String::with_capacity(32), x: 0.0, y: 0.0, px: 0.02, align: Align::Centre, colour: gui::TEXT, scale: 1.0 },
             perf: Perf::default(),
@@ -1271,6 +1280,8 @@ impl App {
         // results or an ENDLESS transition can replace it on this frame.
         let gameplay_start = self.cues.len();
         let mut motors = [true; 2];
+        let bodies = host.hit_bodies();
+        let mut planned = false;
         if let Some(r) = &mut self.run {
             let clock = input.clock.filter(|(_, g)| *g == r.gen).map(|(a, _)| a);
             let screen = if r.watch.is_some() { Screen::Replay } else { Screen::Playing };
@@ -1389,6 +1400,16 @@ impl App {
                     r.gap.polls.clear();
                     r.gap.shots.clear();
                 }
+                if let Some(b) = &bodies {
+                    let aim = match &r.watch {
+                        Some(w) => Aim::Recorded(&w.inputs[w.next..]),
+                        None => Aim::Hands(&input.hands, (r.play.modifier() == Modifier::OneHand).then_some(r.hand)),
+                    };
+                    let gain = settings.get(Key::HitVolume) as f32 / 100.0;
+                    let frame = hit_body::Frame { key: (anc.epoch, r.gen), now, aim, gain };
+                    self.hits.update(b.bodies(), &r.play, &frame, &mut self.cues, gameplay_start);
+                    planned = true;
+                }
                 // Trigger calibration moves judgement only. The music cursor already
                 // suppresses beats heard before a pause, even inside the count-in.
                 let cutoff = if r.play.finale.is_some() {
@@ -1488,6 +1509,9 @@ impl App {
                 finished = Some(result);
             }
         }
+        if !planned {
+            self.hits.clear(bodies.as_ref().map(|b| b.bodies()));
+        }
         if save_profile {
             self.save_profile(host);
         }
@@ -1566,6 +1590,8 @@ impl App {
             host.post(Request { events: None, start: 0, playing: false, loop_end: None, loop_fade: 0, delay_secs: None, music_trim: None });
             host.lowpass(20_000.0, 300.0);
             let song_id = self.fe.songs[r.song].id;
+            // Before the end: the log reader closes the run there.
+            log::info!("{}", std::mem::take(&mut self.hits.tally).line());
             log::info!("{}", runlog::end(&result));
             self.fe.song_finished(result, &mut self.cmds);
             if let Some(cmd) = self.fe.result().filter(|(run, _)| run.cleared()).and_then(|(_, p)| rewards::chime(p, song_id)) {
@@ -2312,6 +2338,7 @@ impl App {
                     _ => runlog::Kind::Song,
                 };
                 log::info!("{}", runlog::start(kind, prep.spec.id, difficulty, speed_pct, modifier, &self.fe.profile));
+                self.hits.tally = Default::default();
                 self.run = Some(Running {
                     hand,
                     song,
@@ -2477,6 +2504,7 @@ impl App {
                     self.preview = None;
                     let kind = if lr.auto { runlog::Kind::Auto } else { runlog::Kind::Replay };
                     log::info!("{}", runlog::start(kind, lr.prep.spec.id, lr.diff, lr.prep.speed_pct, modifier, &self.fe.profile));
+                    self.hits.tally = Default::default();
                     self.run = Some(Running {
                         song: lr.song,
                         hand: self.fe.profile.settings.dominant_hand(),
@@ -2767,6 +2795,8 @@ mod tests {
         deck: Deck,
         haptic_limit: f32,
         cues: Vec<Cue>,
+        /// Hits ring on the beat. Off, the cues show every one.
+        bodies: bool,
         read_only: bool,
         day: u32,
         saves: usize,
@@ -2795,6 +2825,9 @@ mod tests {
     }
 
     impl Host for TestHost {
+        fn hit_bodies(&self) -> Option<Arc<MixerControls>> {
+            self.bodies.then(|| self.deck.mixer.controls())
+        }
         fn day(&self) -> u32 {
             self.day
         }
@@ -2911,7 +2944,7 @@ mod tests {
             let deck = Deck::new(Mixer::new(RATE, Arc::new(SfxQueue::new())), transport.clone());
             Rig {
                 app: App::new(profile, RATE),
-                host: TestHost { transport, deck, haptic_limit: 0.0, cues: Vec::new(), read_only: false, day: 0, saves: 0, saved: None, player: None, cleared: Vec::new(), volume: 0.0, refresh: Vec::new(), replays: Vec::new(), deferred: None, read_gate: None, ambience: (0, 0.0), heat: 0, lowpass: 20_000.0, stalls: 0, retries: 0 },
+                host: TestHost { bodies: false, transport, deck, haptic_limit: 0.0, cues: Vec::new(), read_only: false, day: 0, saves: 0, saved: None, player: None, cleared: Vec::new(), volume: 0.0, refresh: Vec::new(), replays: Vec::new(), deferred: None, read_gate: None, ambience: (0, 0.0), heat: 0, lowpass: 20_000.0, stalls: 0, retries: 0 },
                 scene: Scene::default(),
                 t_ns: 1_000_000_000,
                 buf: vec![0.0; 2 * 533],

@@ -172,7 +172,7 @@ impl AudioOut {
         self.transport.revise_warnings(gen, events);
     }
 
-    pub fn controls(&self) -> &MixerControls {
+    pub fn controls(&self) -> &Arc<MixerControls> {
         &self.controls
     }
 

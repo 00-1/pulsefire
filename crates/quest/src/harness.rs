@@ -45,6 +45,9 @@ pub struct BotStyle {
     /// head this long, then chases the cursor at twice its speed until it is
     /// back to `hold_lag_ms` behind (0 = follows at once).
     pub hold_onset_ms: f32,
+    /// A free hand points at its next target this long before the shot, ms
+    /// (0 = only as it fires).
+    pub aim_ahead_ms: f32,
     /// Per-player habits drawn once from `seed`: a constant aim offset with
     /// this standard deviation per axis (degrees) and a constant timing
     /// offset with this standard deviation (ms), added to every shot.
@@ -60,7 +63,7 @@ impl BotStyle {
     /// onset reaction, and per-player habits (0.4 degree aim bias and 5 ms
     /// timing bias, standard deviations) drawn from `seed`.
     pub fn human(seed: u64) -> BotStyle {
-        BotStyle { jitter_ms: 12.0, jitter_max_ms: 30.0, aim_deg: 0.8, hold_lag_ms: 30.0, hold_onset_ms: 150.0, bias_deg: 0.4, bias_ms: 5.0, seed, song_key: 0 }
+        BotStyle { jitter_ms: 12.0, jitter_max_ms: 30.0, aim_deg: 0.8, hold_lag_ms: 30.0, hold_onset_ms: 150.0, aim_ahead_ms: 0.0, bias_deg: 0.4, bias_ms: 5.0, seed, song_key: 0 }
     }
 
     /// Stable across catalogue reordering. Only shot noise varies by song.
@@ -169,6 +172,10 @@ pub struct SimHost {
     pub transport: Arc<Transport>,
     pub deck: Deck,
     pub cues: usize,
+    /// Perfects sounded as they were judged, not on their beat.
+    pub perfects: usize,
+    /// Perfects ring on their beat where they can.
+    pub on_beat: bool,
     /// Set to Some before play to capture the last profile write. Leave
     /// disabled for frame allocation measurements.
     pub saved_profile: Option<String>,
@@ -188,8 +195,12 @@ impl Host for SimHost {
     fn revise_warnings(&mut self, gen: u32, events: Arc<[pulsefire_audio::mixer::FrameEvent]>) {
         self.transport.revise_warnings(gen, events);
     }
-    fn cue(&mut self, _cue: Cue) {
+    fn hit_bodies(&self) -> Option<Arc<pulsefire_audio::mixer::MixerControls>> {
+        self.on_beat.then(|| self.deck.mixer.controls())
+    }
+    fn cue(&mut self, cue: Cue) {
         self.cues += 1;
+        self.perfects += usize::from(matches!(cue, Cue::Sfx(c) if c.sfx == pulsefire_audio::synth::Sfx::HitPerfect));
     }
     fn save_profile(&mut self, _player: usize, p: &Profile) {
         if let Some(text) = &mut self.saved_profile {
@@ -238,6 +249,8 @@ pub struct Driver {
     /// Targets (note id, sub) whose shot this bot aimed outside the hit
     /// volume: a miss there is the player's own aim, not the chart's.
     pub wide: Vec<(u32, u8)>,
+    /// Song frames between the mixer and the ear (0 = an ideal device).
+    pub latency: i64,
     /// Polls without an audio timestamp. Music and player input continue.
     pub missing_anchors: usize,
     /// The bot gets out of the way of walls and beams.
@@ -283,7 +296,7 @@ impl Driver {
         app.wait_for_songs();
         Driver {
             app,
-            host: SimHost { day: 20_805, transport, deck, cues: 0, saved_profile: None, replays: Vec::new() },
+            host: SimHost { day: 20_805, transport, deck, cues: 0, perfects: 0, on_beat: true, saved_profile: None, replays: Vec::new() },
             scene: Scene::default(),
             peak: (0, 0),
             t_ns: 1_000_000_000,
@@ -298,6 +311,7 @@ impl Driver {
             strays: Vec::new(),
             breaks: Vec::new(),
             wide: Vec::new(),
+            latency: 0,
             missing_anchors: 0,
             dodges: true,
             style: BotStyle::default(),
@@ -308,6 +322,11 @@ impl Driver {
             frame_allocs: 0,
             frame_hook: None,
         }
+    }
+
+    /// Stream frame at the ear now.
+    fn presented(&self) -> i64 {
+        self.host.deck.mixer.stream_frame() - self.latency
     }
 
     /// Lower the physical rig independently of the grid compression.
@@ -334,7 +353,7 @@ impl Driver {
         assert!(shots.iter().all(|s| self.tracked[s.hand]));
         let tracked = self.tracked;
         self.tick_audio();
-        let presented = self.host.deck.mixer.stream_frame();
+        let presented = self.presented();
         let clock = self
             .host
             .transport
@@ -396,7 +415,7 @@ impl Driver {
             return Vec3::ZERO;
         }
         let Some((play, gen, _)) = self.app.running() else { return Vec3::ZERO };
-        let presented = self.host.deck.mixer.stream_frame();
+        let presented = self.presented();
         let Some(o) = self.host.transport.origin_at(presented - 1).filter(|o| o.gen == gen) else { return Vec3::ZERO };
         dodge_at(play.judge.obstacles().list(), presented - o.origin + self.offset_frames(pulsefire_game::Key::VisualOffset))
     }
@@ -468,7 +487,7 @@ impl Driver {
         self.held = [false; 2];
         let mut wide = Vec::new();
         if let Some((play, gen, _)) = self.app.running() {
-            let presented = self.host.deck.mixer.stream_frame() + STEP;
+            let presented = self.presented() + STEP;
             if let Some(o) = self.host.transport.origin_at(presented - 1).filter(|o| o.gen == gen) {
                 let display = presented - o.origin + self.offset_frames(pulsefire_game::Key::VisualOffset);
                 let now = presented - o.origin - self.offset_frames(pulsefire_game::Key::InputOffset);
@@ -508,6 +527,22 @@ impl Driver {
                         shots.push(Shot { hand, pose: HandPose { pos: o, rot: math::quat_look(d), valid: true }, mono_ns: ns });
                         self.held[hand] = true;
                         aim[hand] = Some(d);
+                    }
+                }
+                let ahead = (st.aim_ahead_ms * RATE as f32 / 1000.0) as i64;
+                if ahead > 0 {
+                    let coming = j.targets().iter().enumerate().skip_while(|(_, t)| t.frame < now - ahead);
+                    for (i, t) in coming.take_while(|(_, t)| t.frame < now + 2 * ahead) {
+                        let fire = t.frame + st.jitter(t.id, t.sub);
+                        if fire <= now || fire > now + ahead || self.fired[i] || t.kind == NoteKind::Mine {
+                            continue;
+                        }
+                        let hand = usize::from(t.kind != NoteKind::Left);
+                        if aim[hand].is_none() && !busy[hand] {
+                            let c = j.position(t, t.frame);
+                            let o = shifted(self.hands[hand], dodge_at(obstacles, display));
+                            aim[hand] = Some(st.aim([c.x - o[0], c.y - o[1], c.z - o[2]], t.id, t.sub));
+                        }
                     }
                 }
                 for (h, hand) in [Hand::Left, Hand::Right].into_iter().enumerate() {
@@ -1073,3 +1108,5 @@ mod daily;
 mod dodge;
 #[cfg(test)]
 mod interruption;
+#[cfg(test)]
+mod hit_notes;

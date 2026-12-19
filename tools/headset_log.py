@@ -76,6 +76,7 @@ FORMATS = {
     "resume": "run resume",
     "quit": "run quit",
     "run": "run start kind={} song={song} diff={}",
+    "hits": "hit notes on_beat={} late={} cut={}",
     "end": "run end cleared={} grade={}",
 }
 
@@ -190,6 +191,8 @@ class Log:
             self.live, self.warm, self.intervals = True, WARM_UP, 0
         if "quit" in got:
             self.close("quit")
+        if "hits" in got and self.run:
+            self.run["hits"] = [num(x) for x in got["hits"]]
         if "end" in got:
             if self.run:
                 self.run.update(w.split("=", 1) for w in s.split() if "=" in w)
@@ -385,6 +388,10 @@ def checks(log):
             add("A4", "PASS" if share <= 0.1 else "FAIL", f"{label} missed {missed:.0f} of {frames:.0f} intervals ({share:.3f}%, goal 0.1%)")
         else:
             add("A4", "NOT SEEN", f"{label} no frame counter advance")
+        if "hits" in r:
+            on_beat, late, cut = r["hits"]
+            if on_beat + late:
+                add("F1", "LOOK", f"run {i} ({r['song']}): {100 * on_beat / (on_beat + late):.0f}% of Perfects rang on the beat, {late:.0f} late, {cut:.0f} notes cut")
         gpu = top(r["perf"], "gpu", 1)
         budget = GPU_BUDGET_MS[hz]
         if not gpu:
@@ -500,6 +507,7 @@ def sample():
     for i in range(30):
         second(90, 900 + 90 * i, 3, 20.0 if i < 5 else 6.0)  # the menu's GPU peak is still in the window
     audio(0)
+    say("hit notes on_beat=76 late=4 cut=3")
     say("run end cleared=1 grade=S acc=96.10 score=12345 perfect=90 great=8 good=2 miss=0 mine=0 stray=1 mean_ms=4.2 sd_ms=11.0")
     say("pulsefire exited")
     say("pulsefire 0.1.0 (3af3447aa) starting")
@@ -540,6 +548,7 @@ def self_test():
     log = Log(sample().splitlines())
     a, b = log.runs
     assert (a["end"], a["grade"], a["missed"], a["glow"]) == ("cleared", "S", 0, "on"), a
+    assert ("F1", "LOOK", "run 1 (glasswork): 95% of Perfects rang on the beat, 4 late, 3 notes cut") in checks(log)
     assert top(a["perf"], "gpu", 1) == 6.0, "the menu's seconds are left out"
     assert (b["end"], b["missed"], b["xruns"], b["glow"]) == ("quit", 19, 2, "off") and (a["eye"], b["eye"]) == ("-", "123%"), "the pause's missed frames do not count"
     assert len(b["perf"]) == 2 * (20 - WARM_UP)
