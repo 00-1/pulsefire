@@ -88,7 +88,7 @@ fn play(events: &Arc<[FrameEvent]>, start: i64, loop_end: Option<i64>) -> Reques
 fn sfx_flood(q: &SfxQueue, n: u32) {
     const KINDS: [Sfx; 7] = [Sfx::Shot, Sfx::HitPerfect, Sfx::HitGreat, Sfx::HitGood, Sfx::Milestone, Sfx::Stray, Sfx::HoldTick];
     for i in 0..n {
-        q.push(SfxCmd { sfx: KINDS[i as usize % KINDS.len()], pan: 0.0, gain: 0.8, variant: i });
+        q.push(SfxCmd { sfx: KINDS[i as usize % KINDS.len()], pan: (i % 9) as f32 / 4.0 - 1.0, gain: 0.8, variant: i });
     }
 }
 
@@ -98,7 +98,10 @@ fn callback_never_allocates_or_frees() {
     let b = Arc::new(Prepared::build(CATALOGUE[2], RATE));
     let queue = Arc::new(SfxQueue::new());
     let transport = Arc::new(Transport::default());
-    let deck = Deck::new(Mixer::new(RATE, queue.clone()), transport.clone());
+    let mixer = Mixer::new(RATE, queue.clone());
+    let controls = mixer.controls();
+    controls.set_placed(true);
+    let deck = Deck::new(mixer, transport.clone());
     // Start with a full results phrase before the burst can fill the bank.
     assert!(queue.push(SfxCmd { sfx: Sfx::Reward(pulsefire_audio::synth::Reward::Unlock), pan: 0.0, gain: 0.75, variant: 0 }));
     let stop = Arc::new(AtomicBool::new(false));
@@ -114,6 +117,8 @@ fn callback_never_allocates_or_frees() {
             while !stop.load(Ordering::Acquire) || r.blocks <= 500 {
                 let k = r.blocks as usize % SIZES.len();
                 let out = &mut buf[..2 * SIZES[k]];
+                // Effects around a head that never rests.
+                controls.set_facing(r.blocks as f32 * 0.05);
                 let t0 = Instant::now();
                 IN_CALLBACK.with(|c| c.set(true));
                 deck.render(out);

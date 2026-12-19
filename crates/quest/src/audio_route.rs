@@ -36,6 +36,19 @@ pub fn speaker_stage(property: &[u8], route: Option<AudioRoute>) -> bool {
     }
 }
 
+/// Whether effects are placed around the head (`pulsefire_audio::space`) or
+/// panned, from `debug.pulsefire.space`: `head` or `pan` on every output.
+/// Otherwise by output: in headphones each ear hears its own channel only, so
+/// the mixer has to play the part of the head. Between the headset's speakers
+/// and the ears the real one already does.
+pub fn placed(property: &[u8], route: Option<AudioRoute>) -> bool {
+    match property {
+        b"head" => true,
+        b"pan" => false,
+        _ => matches!(route, Some(AudioRoute::Wired | AudioRoute::Bluetooth | AudioRoute::Usb)),
+    }
+}
+
 /// The desktop stand-in device has no route.
 #[cfg(all(not(target_os = "android"), feature = "xr-desktop"))]
 #[derive(Clone)]
@@ -155,6 +168,21 @@ mod tests {
         for route in [None, Some(AudioRoute::BuiltIn), Some(AudioRoute::Bluetooth)] {
             assert!(!speaker_stage(b"", route) && !speaker_stage(b"off", route) && speaker_stage(b"all", route));
             assert_eq!(speaker_stage(b"on", route), route == Some(AudioRoute::BuiltIn));
+        }
+    }
+
+    #[test]
+    fn effects_are_placed_in_headphones_unless_told_otherwise() {
+        for (route, by_default) in [
+            (None, false),
+            (Some(AudioRoute::BuiltIn), false),
+            (Some(AudioRoute::Other), false),
+            (Some(AudioRoute::Wired), true),
+            (Some(AudioRoute::Usb), true),
+            (Some(AudioRoute::Bluetooth), true),
+        ] {
+            assert_eq!(placed(b"", route), by_default);
+            assert!(placed(b"head", route) && !placed(b"pan", route));
         }
     }
 
