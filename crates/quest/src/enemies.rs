@@ -16,6 +16,7 @@ mod bloom;
 mod courier;
 mod forge;
 mod glass_rays;
+mod paddy;
 mod tin;
 
 /// What a voxel is made of. Carried to `scene.vert` as the length of its
@@ -76,9 +77,13 @@ pub enum Species {
     Pigeon,
     Signal,
     Tram,
+    Tadpole,
+    Dragonfly,
+    Boatman,
+    Bullfrog,
 }
 
-pub const SPECIES: usize = 33;
+pub const SPECIES: usize = 37;
 pub const ALL: [Species; SPECIES] = {
     use Species::*;
     [
@@ -88,6 +93,7 @@ pub const ALL: [Species; SPECIES] = {
         Windup, Pony, Drum, Carousel,
         Tulip, Bumblebee, Dandelion, Sunflower,
         Cat, Pigeon, Signal, Tram,
+        Tadpole, Dragonfly, Boatman, Bullfrog,
     ]
 };
 
@@ -126,6 +132,10 @@ const BODIES: [&[&str]; SPECIES] = [
     courier::PIGEON,
     courier::SIGNAL,
     courier::TRAM,
+    paddy::TADPOLE,
+    paddy::DRAGONFLY,
+    paddy::BOATMAN,
+    paddy::BULLFROG,
 ];
 
 /// A moving part: a flat picture whose left column is the joint. A `whole`
@@ -154,7 +164,9 @@ const COROLLA: usize = 15;
 const TAIL: usize = 16;
 const PINION: usize = 17;
 const PANTOGRAPH: usize = 18;
-const PARTS: [Part; 19] = [
+const DOUBLE_WING: usize = 19;
+const PADDLE: usize = 20;
+const PARTS: [Part; 21] = [
     Part { rows: &[".tt.", "tttt", "tbtt", "tttt", "ttt.", ".tt.", ".t.."], whole: false },
     Part { rows: &["..b.b", "..bbb", "bbbb.", "...b."], whole: false },
     Part { rows: &["..t", "ttt", "tst", "ttt", "..t"], whole: false },
@@ -174,6 +186,8 @@ const PARTS: [Part; 19] = [
     Part { rows: courier::TAIL, whole: false },
     Part { rows: courier::PINION, whole: false },
     Part { rows: courier::PANTOGRAPH, whole: true },
+    Part { rows: paddy::WINGS, whole: false },
+    Part { rows: paddy::PADDLE, whole: false },
 ];
 
 pub const ENEMY_MESHES: usize = SPECIES + PARTS.len();
@@ -205,6 +219,8 @@ enum Move {
     Bloom,
     /// Snap up on the beat and sink back, touches a beat.
     Reach(f64),
+    /// Paired oars with a narrower recovery stroke.
+    Row,
 }
 
 struct Limb {
@@ -244,6 +260,9 @@ fn limb(s: Species) -> Option<Limb> {
         Species::Pigeon => pair(PINION, 2.6, -0.5, -1.0, Move::Flap(0.5, 1.0)),
         Species::Tram => one(PANTOGRAPH, 5.0, -2.0, Move::Reach(1.0)),
         Species::Jelly | Species::Lantern | Species::Watcher | Species::Hopper | Species::Mite | Species::Skate | Species::Stingray | Species::Crucible | Species::Pony | Species::Drum | Species::Dandelion | Species::Signal => None,
+        Species::Dragonfly => pair(DOUBLE_WING, 1.65, 0.0, -1.25, Move::Flap(0.42, 2.0)),
+        Species::Boatman => pair(PADDLE, 2.0, -0.6, -1.25, Move::Row),
+        Species::Tadpole | Species::Bullfrog => None,
     }
 }
 
@@ -255,7 +274,7 @@ const BIOMES: [[Species; 4]; 13] = {
         [Stingray, Skate, Manta, CrownRay],
         [Crucible, Stamper, Bellows, Furnace],
         [Tulip, Bumblebee, Dandelion, Sunflower],
-        [Lantern, Moth, Fish, Hopper],
+        [Tadpole, Dragonfly, Boatman, Bullfrog],
         [Drone, Gearbot, Beetle, Crab],
         [Jelly, Fish, Crab, Watcher],
         [Drone, Watcher, Gearbot, Beetle],
@@ -355,7 +374,13 @@ pub fn draw(scene: &mut Scene, s: Species, st: &Stance) {
     let phase = f64::from(st.id % 8) / 8.0;
     // Leans from side to side and crouches on the beat. The body stays on the
     // judged point.
-    let (lean, squash) = st.beat.map_or((0.0, 0.0), |b| (0.14 * turn(b / 4.0 + phase).sin(), 0.09 * (-5.0 * b.rem_euclid(1.0) as f32).exp()));
+    let (lean, squash) = st.beat.map_or((0.0, 0.0), |b| {
+        let squash = match s {
+            Species::Bullfrog => paddy::breath(b),
+            _ => 0.09 * (-5.0 * b.rem_euclid(1.0) as f32).exp(),
+        };
+        (0.14 * turn(b / 4.0 + phase).sin(), squash)
+    });
     let rot = math::quat_mul(st.face, math::quat_axis_angle([0.0, 0.0, 1.0], lean));
     let push = |scene: &mut Scene, mesh: usize, p: [f32; 3], scale: [f32; 3], rot: Quat| {
         scene.lists[BASE_MESHES + mesh].push(Instance {
@@ -401,6 +426,11 @@ pub fn draw(scene: &mut Scene, s: Species, st: &Stance) {
                 scale[0] *= 0.76 + 0.24 * open;
                 scale[1] = scale[0];
                 about_z(0.22 * (1.0 - open))
+            }
+            Move::Row => {
+                let (angle, breadth) = paddy::stroke(st.beat);
+                scale[1] *= breadth;
+                hinge(angle)
             }
         };
         let j = joint.map(|v| v * EDGE * st.size);
