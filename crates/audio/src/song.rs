@@ -1,6 +1,8 @@
 //! Original procedural songs. One seeded event schedule drives both the
 //! music and every difficulty's chart, so targets always land on sounds.
 
+mod hats;
+
 use crate::mixer::FrameEvent;
 use crate::rng::Rng;
 use crate::synth::{midi_to_hz, Instr, Patch};
@@ -916,6 +918,7 @@ impl Song {
                         let accent = st % 4 == 2;
                         // The hats carry a shuffle: both eighths speak up.
                         let vel = match (accent, spec.feel) {
+                            _ if matches!(sec, Verse | Drop) && !spec.tutorial => hats::velocity(&spec, bar_in_sec, st, fill),
                             (true, Feel::Straight) => 0.7,
                             (false, Feel::Straight) => 0.35,
                             (true, _) => 1.0,
