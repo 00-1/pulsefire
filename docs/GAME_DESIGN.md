@@ -555,8 +555,9 @@ Menu, focus loss and headset-off events pause play. Menu during WATCH stops the 
 **On resume:**
 
 * Rewind to the start of the beat paused in minus 4 beats (a pause inside a resume count-in rewinds to the same place again).
-* Those 4 beats replay the music as the count-in, with metronome clicks (first accented) and a ring straight ahead that closes onto the beat play resumes, beats left (4-3-2-1) in its centre. The song start and every section-practice pass count in the same way.
+* Those 4 beats replay the music as the count-in, with metronome clicks (first accented) and a ring straight ahead that closes onto the beat play resumes, beats left (4-3-2-1) in its centre. Section practice restarts the pass with its full count-in.
 * Notes already judged stay judged. Unjudged notes in the rewind window become live again.
+* For a hold interrupted by pause, squeeze again during the count-in and follow the bead. The trigger must be down when the input clock reaches the pause point. Aim follows the bead from that point on the display clock, even when it gets there first. Letting go during the count-in or pausing again discards the new attempt.
 * Triggers must be released before they can fire.
 * If the audio stream was recreated, start a new clock epoch and rebuild the schedule first (ARCHITECTURE "Degraded operation").
 
@@ -739,7 +740,7 @@ RESUME keeps the first head samples for each part of a crossing and skips obstac
 
 * **Autoplay** (a bot fires Perfect at each note).
 * **Chart preview** with metronome and a lane overlay.
-* **Practice**: loop a section at 100%, 90% or 75% tempo. The sequencer re-renders at the new tempo, so no time-stretching is needed. Scores, stars and replays are not saved. Count in for four beats. Fade out over one beat before restarting. Each full-tempo pass merges into a per-section **practice best** (best accuracy, FC if any pass was one), shown dim under the SECTION chip on song select; the in-run LOOP % turns gold when a pass improves it.
+* **Practice**: loop a section at 100%, 90% or 75% tempo. The sequencer re-renders at the new tempo, so no time-stretching is needed. Scores, stars and replays are not saved. Count in for one to four whole bars to cover the target approach plus a beat. Fade out over one beat before restarting. Each full-tempo pass merges into a per-section **practice best** (best accuracy, FC if any pass was one), shown dim under the SECTION chip on song select; the in-run LOOP % turns gold when a pass improves it.
 * **Desktop flat mode** loads songs and replays with a free camera and frame stepping, and writes PNG screenshots in CI.
 * **Judgement overlay**: hit volumes as wireframes, and windows as a timeline strip.
 

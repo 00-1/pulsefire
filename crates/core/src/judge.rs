@@ -117,7 +117,9 @@ pub const PIP_RADIUS_SCALE_EASY: f32 = 0.9;
 ///   Recorded song frames still judge as in rules 28.
 /// * 30: preserve earlier buffered hold aim on a backward audio correction.
 ///   Recorded aim still judges as in rules 29.
-pub const RULES: u16 = 30;
+/// * 31: retain held aim when the bead crosses the pause point before
+///   trigger re-entry. Recorded aim still judges as in rules 30.
+pub const RULES: u16 = 31;
 pub(crate) const DODGE_SYNC_RULES: u16 = 18;
 /// Newest rules a v1-v4 replay (no rules field) can have been recorded
 /// under: those formats predate rules 3.

@@ -27,6 +27,12 @@ impl Default for AimQueue {
 }
 
 impl AimQueue {
+    fn keep_through(&mut self, frame: i64) {
+        if self.len > 0 && frame < self.buf[self.len - 1].0 {
+            self.len = self.buf[..self.len].partition_point(|&(f, _)| f <= frame);
+        }
+    }
+
     pub(super) fn push(&mut self, frame: i64, ray: Ray) {
         // After a clock correction the first remapped poll can overlap
         // queued predictions. Earlier, still-undelivered aim stays valid.
@@ -67,8 +73,7 @@ impl Play {
                     self.awaiting_regrip[h] = true;
                     // Keep pending history, discard display predictions from
                     // the old timeline beyond the point we are resuming.
-                    let q = &mut self.aims[h];
-                    q.len = q.buf[..q.len].partition_point(|&(f, _)| f <= from);
+                    self.aims[h].keep_through(from);
                 }
             }
         }
@@ -87,23 +92,35 @@ impl Play {
     pub fn hold_input(&mut self, now: i64, aim_frame: i64, held: [bool; 2], hands: &[HandPose; 2], releases: [Option<i64>; 2]) {
         let due = now - self.judge.windows.late_grace;
         for (h, hp) in hands.iter().enumerate() {
-            if now < self.regrip_until[h] {
+            let cut = self.regrip_until[h];
+            let ray = Ray { origin: v(hp.pos), dir: v(hp.forward()) };
+            if now < cut {
+                // The bead may already be past the pause point. Keep its
+                // new trail until the trigger clock catches up. Letting go
+                // in the count-in abandons only this attempt, never the
+                // held state or undelivered samples through the pause.
+                if self.awaiting_regrip[h] {
+                    if !held[h] || aim_frame <= cut {
+                        self.aims[h].keep_through(cut);
+                    } else if hp.valid {
+                        self.aims[h].push(aim_frame, ray);
+                    }
+                }
                 continue;
             }
             let hand = if h == 0 { Hand::Left } else { Hand::Right };
-            let ray = Ray { origin: v(hp.pos), dir: v(hp.forward()) };
             let active = self.judge.active_hold(hand).is_some();
             // With no edge, an empty hand on the first poll missed the
             // regrip at the cut, even if a stall skipped a whole tick.
             // Later inferred edges may lag the poll but never predate
             // re-entry. A real release keeps its timestamp.
             let inferred = if std::mem::take(&mut self.awaiting_regrip[h]) {
-                self.regrip_until[h]
+                cut
             } else {
-                due.max(self.regrip_until[h])
+                due.max(cut)
             };
             let release = releases[h]
-                .filter(|&edge| edge >= self.regrip_until[h] && (self.was_held[h] || active))
+                .filter(|&edge| edge >= cut && (self.was_held[h] || active))
                 .or_else(|| (self.was_held[h] && !held[h]).then_some(inferred))
                 // Even a tap shorter than the stamp lag releases after its press.
                 .map(|frame| frame.max(self.last_press[h].saturating_add(1)));
@@ -118,7 +135,7 @@ impl Play {
                     // A delayed display can still show the count-in after
                     // trigger re-entry. Backdating this ray would replace
                     // pending pre-pause aim and could start a break there.
-                    if held[h] && active && hp.valid && aim_frame >= self.regrip_until[h] {
+                    if held[h] && active && hp.valid && aim_frame >= cut {
                         self.aims[h].push(aim_frame, ray);
                     }
                     self.aims[h].drain_to(due, hand, InputKind::Aim, &mut self.pending);

@@ -2602,6 +2602,7 @@ mod tests {
 
     mod clicks;
     mod controller;
+    mod regrip;
     mod bosses;
     mod beats;
     mod timing;
