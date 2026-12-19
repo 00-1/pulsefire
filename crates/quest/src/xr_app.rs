@@ -600,6 +600,8 @@ unsafe fn run_vulkan(
     // Android activity + XR session state: pauses, foregrounding, input gating.
     let mut lc = Lifecycle::default();
     let mut frame = 0usize;
+    #[cfg(not(target_os = "android"))]
+    let mut previous_draw = None;
     let mut launch_draw = 0u32;
     let mut scene = Scene::default();
     let mut shots: Vec<Shot> = Vec::with_capacity(4);
@@ -904,6 +906,8 @@ unsafe fn run_vulkan(
         let mut confirm_held = false;
         let (mut confirm, mut back, mut menu, mut stick) = (false, false, false, [0.0f32; 2]);
         let mut edges = [None; 2];
+        #[cfg(not(target_os = "android"))]
+        let mut seen = [None; 2];
         let mut releases = [None; 2];
         let gate_reset = lc.take_gate_reset();
         if gate_reset {
@@ -937,6 +941,8 @@ unsafe fn run_vulkan(
                     early[h] = press.clicked;
                     if let Some(o) = xr_to_mono {
                         game.perf.edge_sync(press.edge + o, press.seen_ns);
+                        #[cfg(not(target_os = "android"))]
+                        { seen[h] = Some(press.seen_ns - o); }
                     }
                 }
                 releases[h] = got.release[h].map(|r| r + off);
@@ -965,6 +971,8 @@ unsafe fn run_vulkan(
                 edges[h] = e.press;
                 if let (Some(edge), Some(o)) = (e.press, xr_to_mono) {
                     game.perf.edge_sync(edge + o, synced_ns);
+                    #[cfg(not(target_os = "android"))]
+                    { seen[h] = Some(synced_ns - o); }
                 }
                 releases[h] = e.release.map(|r| r + off);
                 let pressed = |a: &xr::Action<bool>| {
@@ -1179,6 +1187,24 @@ unsafe fn run_vulkan(
                     "launch draw {launch_draw} slot {frame} us total {total} prep {prep} acquire {acquire} \
                      fence {fence} record {record} wait {wait} submit {submit} release {release} end {end}"
                 );
+            }
+        }
+        // Pair the slow tail with its own frame. The perf windows cover
+        // different numbers of seconds for presses and rendered frames.
+        #[cfg(not(target_os = "android"))]
+        {
+            let last = previous_draw.replace(t_display);
+            let period = fs.predicted_display_period.as_nanos();
+            for (edge, sync) in edges.into_iter().zip(seen) {
+                if let (Some(edge), Some(sync), Some(prev)) = (edge, sync, last) {
+                    if period > 0 && period < 15_000_000 && t_display - edge >= 30_000_000 {
+                        log::info!(
+                            "slow press {:?} us to_sync {} sync_to_display {} display_gap {} period {} cpu {}",
+                            game.screen(), (sync - edge) / 1000, (t_display - sync) / 1000,
+                            (t_display - prev) / 1000, period / 1000, cpu.as_micros()
+                        );
+                    }
+                }
             }
         }
         for edge in edges.into_iter().flatten() {
