@@ -6,6 +6,9 @@
 //! start into [`PIECES`] pieces that repeat along the way; a frame only moves
 //! four to six of them, so the ride costs no CPU time and one draw per piece.
 //!
+//! Every piece has a second version for a song's drops: the same ground, with
+//! lit plants and an avenue of lights, one pair a bar ([`Laid::for_drop`]).
+//!
 //! The player stands on a platform above a valley. Targets come in along
 //! straight lines from 24 m out, the lowest from well below eye level, so
 //! nothing in the valley (`|x| < FIELD_X`) is higher than [`FIELD_TOP`]. Hills,
@@ -28,6 +31,12 @@ pub const AHEAD: f32 = 70.0;
 const BEHIND: f32 = 14.0;
 /// Half width of a biome, metres.
 const HALF: i32 = 32;
+
+/// From a piece to its version for drops.
+const DROP: u16 = (THEMES * PIECES) as u16;
+/// The pairs of a drop's avenue stand this far out, metres. One passes the
+/// player on every downbeat.
+const AVENUE_X: f32 = 21.2;
 
 /// Level of the valley floor.
 pub const FLOOR: f32 = -8.0;
@@ -206,6 +215,23 @@ fn spot(theme: usize, piece: usize, k: i32) -> Option<([f32; 3], f32)> {
     (m != Mat::Flow).then_some(([x, FLOOR + h as f32, z], side))
 }
 
+const W: usize = 2 * HALF as usize;
+const D: usize = PIECE_M as usize;
+/// Level and cover of every column of a piece, with a row more at both ends.
+type Grid = [[(i32, Mat); W]; D + 2];
+
+fn grid(theme: usize, piece: usize) -> Grid {
+    let l = land(theme);
+    let z0 = piece as i32 * PIECE_M;
+    let mut h = [[(0, Mat::Deep); W]; D + 2];
+    for (j, row) in h.iter_mut().enumerate() {
+        for (i, c) in row.iter_mut().enumerate() {
+            *c = column(theme, &l, i as i32, (z0 + j as i32 - 1).rem_euclid(AROUND));
+        }
+    }
+    h
+}
+
 type Quad = [[f32; 3]; 4];
 
 /// Faces of one piece, those seen from ahead of them kept apart.
@@ -215,6 +241,8 @@ struct Faces {
     back: Vec<Vertex>,
     /// Keep every side of a block: it will turn.
     whole: bool,
+    /// The version for drops.
+    drop: bool,
 }
 
 impl Faces {
@@ -260,18 +288,10 @@ impl Faces {
     }
 
     /// The ground of one piece.
-    fn ground(&mut self, theme: usize, piece: usize) {
-        let l = land(theme);
-        let z0 = piece as i32 * PIECE_M;
-        const W: usize = 2 * HALF as usize;
-        const D: usize = PIECE_M as usize;
-        // A row and a column more than the piece, for its edges.
-        let mut h = [[(0, Mat::Deep); W]; D + 2];
-        for (j, row) in h.iter_mut().enumerate() {
-            for (i, c) in row.iter_mut().enumerate() {
-                *c = column(theme, &l, i as i32, (z0 + j as i32 - 1).rem_euclid(AROUND));
-            }
-        }
+    fn ground(&mut self, theme: usize, h: &Grid) {
+        // In a drop the valley's patches shine like water.
+        let (drop, floor) = (self.drop, land(theme).floor);
+        let top = |(v, m): (i32, Mat)| if drop && FLOOR + v as f32 <= FIELD_TOP && m != floor { Mat::Flow } else { m };
         let y = |v: i32| FLOOR + v as f32;
         let x = |i: usize| i as f32 - HALF as f32;
         // Tops: the largest rectangle from each corner not covered yet.
@@ -293,7 +313,8 @@ impl Faces {
                 for row in &mut done[j..j + d] {
                     row[i..i + w].fill(true);
                 }
-                self.level([x(i), x(i + w)], y(c.0), [j as f32, (j + d) as f32], 1.0, c.1);
+                let m = top(c);
+                self.level([x(i), x(i + w)], y(c.0), [j as f32, (j + d) as f32], 1.0, m);
             }
         }
         // A wall wears what its top does, but for water and snow.
@@ -362,6 +383,36 @@ impl Faces {
                 self.plant(theme, at, &r);
             }
         }
+        if self.drop {
+            self.avenue(theme, piece);
+        }
+    }
+
+    /// A drop's avenue: the biome's own landmark, all alike, in pairs at each
+    /// bar line.
+    fn avenue(&mut self, theme: usize, piece: usize) {
+        let l = land(theme);
+        for bar in 0..2 {
+            for side in [-1.0f32, 1.0] {
+                let (x, z) = (side * AVENUE_X, 12.0 * bar as f32 + 0.7);
+                let (h, m) = column(theme, &l, (x + HALF as f32).floor() as i32, piece as i32 * PIECE_M + 12 * bar);
+                if m == Mat::Flow {
+                    continue;
+                }
+                let at = [x, FLOOR + h as f32, z];
+                match theme {
+                    // Lighthouses: a windmill's sails would be missing here.
+                    10 => {
+                        self.block([x, at[1] + 2.5, z], [1.6, 5.0, 1.6], Mat::Pale);
+                        self.block([x, at[1] + 5.6, z], [1.1, 1.2, 1.1], Mat::Glow);
+                        self.block([x, at[1] + 6.4, z], [1.6, 0.4, 1.6], Mat::Dark);
+                    }
+                    // Tents, not the legs of a wheel.
+                    12 => self.landmark(theme, at, side, 1, &|_| 0.5),
+                    _ => self.landmark(theme, at, side, 0, &|_| 0.5),
+                }
+            }
+        }
     }
 
     /// Something small for the valley, at most 3 m over the floor.
@@ -371,6 +422,9 @@ impl Faces {
             return;
         }
         let h = (0.8 + 2.2 * r(3)).min(room);
+        let drop = self.drop;
+        // How many are lit, of those that can be.
+        let lit = |some: f32| if drop { 0.85 } else { some };
         match theme {
             // Crystals, embers, coral: a dark foot and a lit head.
             1 | 2 | 6 => {
@@ -380,24 +434,24 @@ impl Faces {
             // Flowers.
             3 => {
                 self.block([x, y + h * 0.4, z], [0.15, h * 0.8, 0.15], Mat::Leaf);
-                self.block([x, y + h * 0.85, z], [0.9, h * 0.2, 0.9], if r(4) < 0.3 { Mat::Glow } else { Mat::Pale });
+                self.block([x, y + h * 0.85, z], [0.9, h * 0.2, 0.9], if r(4) < lit(0.3) { Mat::Glow } else { Mat::Pale });
             }
             // Lantern posts, street lamps.
-            4 | 8 | 11 if r(4) < 0.35 => {
+            4 | 8 | 11 if r(4) < lit(0.35) => {
                 self.block([x, y + h * 0.4, z], [0.15, h * 0.8, 0.15], Mat::Dark);
                 self.block([x, y + h * 0.9, z], [0.5, h * 0.2, 0.5], Mat::Glow);
             }
             // Plates and kiosks.
             5 | 7 | 11 | 12 => {
                 self.block([x, y + h * 0.3, z], [2.0, h * 0.6, 1.2], Mat::Rock);
-                self.block([x, y + h * 0.6 + 0.08, z], [2.0, 0.16, 1.2], if r(5) < 0.4 { Mat::Glow } else { Mat::Turf });
+                self.block([x, y + h * 0.6 + 0.08, z], [2.0, 0.16, 1.2], if r(5) < lit(0.4) { Mat::Glow } else { Mat::Turf });
             }
             // Bushes and boulders.
             _ => {
                 let m = if theme == 9 { Mat::Pale } else if r(4) < 0.3 { Mat::Rock } else { Mat::Leaf };
                 let w = 0.8 + 1.2 * r(5);
                 self.block([x, y + h * 0.25, z], [w, h * 0.5, w], m);
-                self.block([x, y + h * 0.6, z], [w * 0.6, h * 0.3, w * 0.6], m);
+                self.block([x, y + h * 0.6, z], [w * 0.6, h * 0.3, w * 0.6], if drop && r(6) < 0.6 { Mat::Glow } else { m });
             }
         }
     }
@@ -539,7 +593,7 @@ impl Faces {
                 self.block([x, y + h * 0.25, z], [0.5, h * 0.5, 0.5], Mat::Dark);
                 let parts: [(f32, f32); 3] = if pine { [(3.2, 0.45), (2.2, 0.65), (1.1, 0.85)] } else { [(2.4, 0.55), (3.2, 0.72), (1.8, 0.92)] };
                 for (j, (w, u)) in parts.into_iter().enumerate() {
-                    let m = if theme == 9 && j > 0 { Mat::Pale } else { Mat::Leaf };
+                    let m = if self.drop && j == 2 { Mat::Glow } else if theme == 9 && j > 0 { Mat::Pale } else { Mat::Leaf };
                     self.block([x, y + h * u, z], [w, h * 0.2, w], m);
                 }
             }
@@ -548,7 +602,7 @@ impl Faces {
 }
 
 /// Meshes that move, after the biomes' pieces.
-const SAILS: u16 = (THEMES * PIECES) as u16;
+const SAILS: u16 = 2 * DROP;
 const WHEEL: u16 = SAILS + 1;
 const MOTH: u16 = SAILS + 2;
 const CAR: u16 = SAILS + 3;
@@ -598,9 +652,9 @@ fn moving(mesh: u16) -> Faces {
 }
 
 /// Append every biome to `out`; the ranges go by `theme * PIECES + piece`,
-/// then come the meshes that move.
+/// then the same again for drops, then come the meshes that move.
 pub fn build(out: &mut Vec<Vertex>) -> Vec<Piece> {
-    let mut pieces = Vec::with_capacity(THEMES * PIECES + usize::from(MOVING));
+    let mut pieces = Vec::with_capacity(usize::from(SAILS + MOVING));
     let mut add = |mut f: Faces| {
         let first = out.len() as u32;
         let (ahead, back) = (f.front.len() as u32, f.back.len() as u32);
@@ -608,14 +662,21 @@ pub fn build(out: &mut Vec<Vertex>) -> Vec<Piece> {
         out.append(&mut f.back);
         pieces.push(Piece { first, ahead, all: ahead + back });
     };
+    let mut lit = Vec::with_capacity(THEMES * PIECES);
     for theme in 0..THEMES {
         for piece in 0..PIECES {
-            let mut f = Faces::default();
-            f.ground(theme, piece);
-            f.props(theme, piece);
-            add(f);
+            let g = grid(theme, piece);
+            let [plain, drop] = [false, true].map(|drop| {
+                let mut f = Faces { drop, ..Faces::default() };
+                f.ground(theme, &g);
+                f.props(theme, piece);
+                f
+            });
+            add(plain);
+            lit.push(drop);
         }
     }
+    lit.into_iter().for_each(&mut add);
     (SAILS..SAILS + MOVING).for_each(|m| add(moving(m)));
     pieces
 }
@@ -713,6 +774,16 @@ pub struct Laid {
     pub piece: u16,
     pub behind: bool,
     pub z: f32,
+    /// The beat at which its middle passes the player.
+    pub beat: f64,
+}
+
+impl Laid {
+    /// The same piece as it looks in a drop. Which version a piece has is
+    /// fixed by the beats it passes on, so it never changes in view.
+    pub fn for_drop(self) -> u16 {
+        self.piece + DROP
+    }
 }
 
 /// The pieces in view at `beat`, nearest first.
@@ -732,6 +803,7 @@ pub fn laid(theme: u8, beat: f64) -> impl Iterator<Item = Laid> {
             piece: (theme * PIECES) as u16 + (k - turn as i64).rem_euclid(PIECES as i64) as u16,
             behind: z + PIECE_M as f32 > -3.0,
             z,
+            beat: ((turn as i64 - k) as f64 - 0.5) * length / RIDE_M_PER_BEAT,
         })
     })
 }
@@ -767,17 +839,18 @@ mod tests {
     #[test]
     fn biomes_fit_the_vertex_budget_and_differ() {
         let (v, p) = built();
-        assert_eq!(p.len(), THEMES * PIECES + usize::from(MOVING));
+        assert_eq!(p.len(), 2 * THEMES * PIECES + usize::from(MOVING));
         let mut seen = Vec::new();
         for theme in 0..THEMES {
-            let most = (0..64).map(|i| {
+            let [most, lit] = [false, true].map(|drop| (0..64).map(|i| {
                 laid(theme as u8, f64::from(i) * 0.5).map(|l| {
-                    let q = p[l.piece as usize];
+                    let q = p[usize::from(if drop { l.for_drop() } else { l.piece })];
                     if l.behind { q.all } else { q.ahead }
                 }).sum::<u32>()
-            }).max().unwrap();
-            println!("biome {theme}: {most} vertices in view");
+            }).max().unwrap());
+            println!("biome {theme}: {most} vertices in view, {lit} in a drop");
             assert!((5_000..=45_000).contains(&most), "theme {theme}: {most} vertices in view");
+            assert!((most + 1..=50_000).contains(&lit), "theme {theme}: {lit} vertices in a drop");
             let s: Vec<u32> = p[theme * PIECES..(theme + 1) * PIECES].iter().map(|q| q.all).collect();
             assert!(!seen.contains(&s));
             seen.push(s);
@@ -813,6 +886,19 @@ mod tests {
             }
         }
         assert_eq!(themes, 6);
+    }
+
+    #[test]
+    fn a_piece_knows_the_beats_it_passes_on() {
+        let half = f64::from(PIECE_M) / RIDE_M_PER_BEAT / 2.0;
+        for beat in [-4.0, 0.0, 0.3, 7.99, 8.0, 31.9, 4000.6] {
+            for l in laid(5, beat) {
+                // Its near edge passes first, then its middle.
+                let near = beat - f64::from(l.z + PIECE_M as f32) / RIDE_M_PER_BEAT;
+                assert!((l.beat - near - half).abs() < 1e-4, "beat {beat}: {l:?}");
+                assert!((l.beat + half).rem_euclid(4.0) < 1e-9, "edges are bar lines");
+            }
+        }
     }
 
     #[test]

@@ -48,10 +48,46 @@ pub fn beam(scene: &mut Scene, eye: [f32; 3], from: [f32; 3], to: [f32; 3], half
 const SUN_DIR: [f32; 3] = [0.0, 0.287_35, -0.957_83];
 const STARS: u32 = 110;
 
+/// Beats in which the weather drifts through its pattern once.
+const DRIFT_BEATS: f64 = 96.0;
+
+/// Weather over biome `theme` at `beat`, as `sky.frag` reads it: drift in
+/// radians, how much of the sky stays clear (-2..2; `AURORA` for curtains of
+/// light instead of clouds), how fine the clouds are across the way (0 is
+/// bands from side to side), and brightness.
+pub fn weather(theme: u8, beat: f64) -> [f32; 4] {
+    const AURORA: f32 = 9.0;
+    let (clear, fine, level) = match theme {
+        // Glasswork, Salt Radio: northern lights.
+        1 => (AURORA, 0.6, 0.8),
+        9 => (AURORA, 1.0, 1.0),
+        // Ember Relay: smoke. Copper Circuit: a thunder sky.
+        2 => (-0.5, 0.7, 1.0),
+        5 => (-0.3, 1.0, 1.0),
+        // Static Bloom, Second Wind: fair weather.
+        3 => (0.5, 1.3, 0.8),
+        10 => (0.3, 1.1, 0.9),
+        // Lantern Drift, Moth Parade: thin veils.
+        4 => (0.4, 0.3, 0.7),
+        8 => (0.6, 0.8, 0.6),
+        // Undertow: ripples of the surface.
+        6 => (0.0, 2.4, 0.9),
+        // Parallax Engine: straight bands.
+        7 => (0.2, 0.0, 0.7),
+        // Night Courier, Tin Carousel: low cloud.
+        11 => (-0.2, 0.9, 0.8),
+        12 => (0.1, 0.5, 0.9),
+        // First Light: streaks at dawn.
+        _ => (0.2, 0.4, 0.8),
+    };
+    [((beat / DRIFT_BEATS).rem_euclid(1.0) * std::f64::consts::TAU) as f32, clear, fine, level]
+}
+
 /// Sky dome and stars. `base`/`sun` are the arena palette, `pulse` the
-/// backdrop flash (0 with reduce motion), `level` the sky's brightness.
-pub fn sky(scene: &mut Scene, base: [f32; 3], sun: [f32; 3], pulse: f32, level: f32) {
-    scene.push(MeshId::Sky, base, sun, QUAT_ID, rgba(SUN_DIR, 0.0));
+/// backdrop flash (0 with reduce motion), `level` the sky's brightness and
+/// `weather` from [`weather`].
+pub fn sky(scene: &mut Scene, base: [f32; 3], sun: [f32; 3], pulse: f32, level: f32, weather: [f32; 4]) {
+    scene.push(MeshId::Sky, base, sun, weather, rgba(SUN_DIR, 0.0));
     if let Some(i) = scene.lists[MeshId::Sky as usize].last_mut() {
         i.pos[3] = level;
         i.scale[3] = pulse;
