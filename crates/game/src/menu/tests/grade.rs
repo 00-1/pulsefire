@@ -105,8 +105,13 @@ fn a_pull_past_the_buttons_shows_the_rest_and_a_button_works_at_once() {
     let mut d = Driver::new();
     finish_song(&mut d);
     d.frame(MenuInput::default());
-    assert!(!d.fe.results_settled());
-    d.frame(MenuInput { trigger_down: [false, true], ..Default::default() });
+    let pull = MenuInput { trigger_down: [false, true], ..Default::default() };
+    d.frame(pull);
+    assert!(!d.fe.results_settled(), "a last shot at the song does not skip");
+    for _ in 0..50 {
+        d.frame(MenuInput::default());
+    }
+    d.frame(pull);
     assert!(d.fe.results_settled());
     assert_eq!(tallies(&d.cmds), [Tally::Grade, Tally::News]);
     for _ in 0..300 {
@@ -137,6 +142,44 @@ fn leaving_mid_count_is_silent_and_complete_on_return() {
     }
     assert!(d.fe.results_settled());
     assert_eq!(tallies(&d.cmds), []);
+}
+
+/// The system menu over a drawn panel, and a headset taken off (no frames).
+#[test]
+fn a_player_who_leaves_mid_count_sees_and_hears_it_all_on_return() {
+    for frames in [true, false] {
+        let mut d = Driver::new();
+        finish_song(&mut d);
+        let t0 = d.t;
+        while !d.fe.shown().landed {
+            step(&mut d, t0, 4.0);
+        }
+        for _ in 0..900 {
+            if frames {
+                d.fe.hold_results();
+                d.frame(MenuInput::default());
+            }
+        }
+        if !frames {
+            d.t += 10.0;
+        }
+        d.cmds.clear();
+        d.frame(MenuInput::default());
+        assert!(d.fe.shown().count < 0.1 && tallies(&d.cmds).is_empty(), "starts over");
+        let mut most = 0;
+        while !d.fe.results_settled() {
+            let had = tallies(&d.cmds).len();
+            d.frame(MenuInput::default());
+            most = most.max(tallies(&d.cmds).len() - had);
+        }
+        assert_eq!(most, 1, "one sound at a time");
+        assert_eq!(tallies(&d.cmds).last(), Some(&Tally::News));
+        // Once it has all been seen, leaving changes nothing.
+        d.t += 10.0;
+        d.fe.hold_results();
+        d.frame(MenuInput::default());
+        assert!(d.fe.results_settled());
+    }
 }
 
 #[test]
