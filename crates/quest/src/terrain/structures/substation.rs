@@ -229,6 +229,8 @@ mod tests {
                 }
             }
             assert_eq!(join.len(), 6); // underside, edge and rail
+            // Which of two corners comes first depends on the winding.
+            join.chunks_exact_mut(2).for_each(|c| c.sort_by(|a, b| a.partial_cmp(b).unwrap()));
             join
         };
         for hall in [false, true] {
