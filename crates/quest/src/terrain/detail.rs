@@ -7,7 +7,8 @@
 //! fallen insulators, cable runs, junction boxes and copper ore on the
 //! mesas, rice shoots, sheaves, stepping stones, baskets, bamboo and stone
 //! lanterns in the paddies, daisies in the
-//! meadow, cinders and basalt stubs by the lava, glass clusters, chips, split
+//! meadow, cinders, basalt stubs, pumice, lava ropes, pig-iron ingots and
+//! fumaroles by the lava, glass clusters, chips, split
 //! geodes, broken panes, scree, cracks and glass veins on the canyon floor, shells, urchins, anemones and sand
 //! ripples on the sea bed, heather and fallen dressed stones on the moor).
 //! Each is under a metre, stays inside its column of ground and keeps clear of
@@ -138,6 +139,14 @@ enum Bit {
     Junction,
     /// A lump of copper ore, green with weather along its top.
     Ore,
+    /// A pale lump of pumice, sometimes with a smaller one broken off.
+    Pumice,
+    /// Lava ropes: three low folds across the way where the crust set.
+    Ropes,
+    /// Pig iron from the furnaces: two bars, a third laid across them.
+    Ingot,
+    /// A fumarole: a ring of rock round a dark throat, a pale crust on one lip.
+    Fumarole,
 }
 
 /// What lies around in a biome, by weight, and the share of level columns that
@@ -169,7 +178,9 @@ fn kit(theme: usize) -> (&'static [(Bit, f32)], f32) {
         // Static Bloom: a meadow, light, as its garden already fills the view.
         3 => (&[(Daisy, 3.0), (Mound, 1.5), (Stone, 1.0)], 0.03),
         // Ember Relay: cooled slag and broken columns on the black rock.
-        2 => (&[(Stub, 3.0), (Cinder, 2.0), (Stone, 2.0), (Mound, 1.0)], 0.09),
+        // Nothing new is lit: no more light in a drop before C17. The pale
+        // pumice and crusts break up the darkest floor of all.
+        2 => (&[(Stub, 2.5), (Cinder, 2.0), (Pumice, 1.5), (Ropes, 1.5), (Stone, 1.2), (Ingot, 1.0), (Fumarole, 1.0), (Mound, 1.0)], LAVA_SHARE),
         // Glasswork: glass grown and broken on the canyon's rock floor.
         // Nothing new is lit: no more light in a drop before C17.
         1 => (&[(Cluster, 3.0), (Chips, 2.0), (Stone, 1.5), (Scree, 1.5), (Mound, 1.5), (Shard, 1.2), (Fissure, 1.2), (Pane, 1.0), (Vein, 1.0), (Geode, 0.7)], CANYON_SHARE),
@@ -214,6 +225,11 @@ const ENGINE_SHARE: f32 = 0.06;
 /// before the old works, 42.9k after). Its insulators and boxes cost more than
 /// stones: at 0.06 the biome went over the cap.
 const MESA_SHARE: f32 = 0.055;
+
+/// Share of Ember Relay's level columns that get something. It had stubs,
+/// cinders and stones only, on the darkest floor (41.5k vertices in view
+/// before the pumice and ingots, 43.9k after; 42.9k at the old 0.09).
+const LAVA_SHARE: f32 = 0.10;
 
 /// Night Courier's cars run in these lanes (`terrain::movers`): nothing there.
 fn in_lane(theme: usize, x: f32) -> bool {
@@ -343,6 +359,10 @@ fn put(f: &mut Faces, theme: usize, piece: usize, n: usize, bit: Bit, [x, y, z]:
         Bit::Cable => [0.14, 0.47],
         Bit::Junction => [0.26, 0.24],
         Bit::Ore => [0.3, 0.27],
+        Bit::Pumice => [0.3, 0.27],
+        Bit::Ropes => [0.42, 0.32],
+        Bit::Ingot => [0.34, 0.3],
+        Bit::Fumarole => [0.32, 0.32],
         _ => [0.45, 0.45],
     };
     let (x, z) = (x + jig(1, size[0]), z + jig(2, size[1]));
@@ -748,6 +768,37 @@ fn put(f: &mut Faces, theme: usize, piece: usize, n: usize, bit: Bit, [x, y, z]:
             if r(4) < 0.5 {
                 f.block([x + 0.24, y + 0.07, z - 0.16], [0.14, 0.14, 0.14], Mat::Leaf);
             }
+        }
+        Bit::Pumice => {
+            let w = 0.4 + 0.16 * r(3);
+            f.block([x, y + 0.13, z], [w, 0.26, w * 0.85], Mat::Pale);
+            // A dark pit on top, so it reads as porous and not as snow.
+            f.block([x - 0.05, y + 0.265, z + 0.03], [w * 0.3, 0.02, w * 0.25], Mat::Dark);
+            if r(4) < 0.5 {
+                f.block([x + 0.24, y + 0.06, z - 0.16], [0.14, 0.12, 0.14], Mat::Pale);
+            }
+        }
+        Bit::Ropes => {
+            // Each fold a little lower than the one behind it, bowed to one side.
+            let s = if r(3) < 0.5 { -1.0 } else { 1.0 };
+            for (k, dz) in [-0.22f32, 0.0, 0.22].into_iter().enumerate() {
+                let h = 0.12 - 0.025 * k as f32;
+                f.block([x + 0.05 * s * (1.0 - k as f32), y + h / 2.0, z + dz], [0.76, h, 0.12], Mat::Dark);
+            }
+        }
+        Bit::Ingot => {
+            for s in [-1.0f32, 1.0] {
+                f.block([x + 0.14 * s, y + 0.06, z], [0.18, 0.12, 0.56], Mat::Dark);
+            }
+            if r(3) < 0.6 {
+                f.block([x, y + 0.18, z + 0.04 * (r(4) - 0.5)], [0.6, 0.12, 0.18], Mat::Rock);
+            }
+        }
+        Bit::Fumarole => {
+            // The ring, the dark throat inside it, and a crust on its far lip.
+            f.block([x, y + 0.08, z], [0.6, 0.16, 0.6], Mat::Rock);
+            f.block([x, y + 0.161, z], [0.32, 0.02, 0.32], Mat::Dark);
+            f.block([x + 0.1 * (r(3) - 0.5), y + 0.19, z - 0.22], [0.34, 0.06, 0.14], Mat::Pale);
         }
         Bit::Mound => unreachable!(),
     }
