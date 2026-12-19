@@ -199,7 +199,7 @@ impl Slots {
         let (order, name, path) = (self.replays.clone(), name.to_string(), self.path(name));
         Box::new(move || {
             let version = version?;
-            if !*version.wait() {
+            if !*version.wait() || !order.current(&name, &version) {
                 return None;
             }
             let bytes = read_replay(&path).map_err(|e| log::warn!("replay {name}: {e}")).ok()?;
@@ -308,8 +308,21 @@ impl Slots {
 fn read_replay(path: &std::path::Path) -> std::io::Result<Vec<u8>> {
     use std::io::{Error, ErrorKind, Read};
 
-    let mut file = std::fs::File::open(path)?;
-    let len = file.metadata()?.len();
+    // The entry can change after startup. A FIFO blocks in open itself,
+    // before we can inspect its type, and a link can alias another slot.
+    let mut options = std::fs::File::options();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
+    }
+    let mut file = options.open(path)?;
+    let meta = file.metadata()?;
+    if !meta.is_file() {
+        return Err(Error::new(ErrorKind::InvalidData, "not a replay file"));
+    }
+    let len = meta.len();
     if len > MAX_REPLAY_BYTES as u64 {
         return Err(Error::new(ErrorKind::InvalidData, "oversized replay"));
     }
@@ -344,6 +357,39 @@ mod tests {
         assert_eq!(slots.replay_reader(name)().unwrap(), b"best");
         assert!(keep.iter().all(|f| dir.join(f).exists()));
         assert!(discard.iter().all(|f| !dir.join(f).exists()));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_regular_replays_survive_discovery_and_late_replacement() {
+        let dir = std::env::temp_dir().join(format!("pulsefire-types-{}", std::process::id()));
+        let name = "p2/replays/a-easy.pfr";
+        let path = dir.join(name);
+        let other = dir.join("replays/a-easy.pfr");
+        profile::write_atomic(&other, b"first").unwrap();
+        profile::write_atomic(&path, b"second").unwrap();
+        let (slots, _) = Slots::open(dir.clone());
+        let watch = slots.replay_reader(name);
+        let pace = slots.replay_reader(name);
+        std::fs::remove_file(&path).unwrap();
+        std::os::unix::fs::symlink(&other, &path).unwrap();
+        assert!(watch().is_none());
+
+        let fifo = path.with_extension("pipe");
+        assert!(std::process::Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+        std::fs::rename(&fifo, &path).unwrap();
+        let (send, recv) = std::sync::mpsc::channel();
+        let reader = spawn(move || send.send(pace()).unwrap());
+        assert_eq!(recv.recv_timeout(std::time::Duration::from_secs(5)).unwrap(), None);
+        reader.join().unwrap();
+
+        std::fs::create_dir(path.with_file_name("folder.pfr")).unwrap();
+        std::os::unix::fs::symlink(&other, path.with_file_name("link.pfr")).unwrap();
+        assert_eq!(Slots::open(dir.clone()).1.replays, ["replays/a-easy.pfr"]);
+        slots.save_replay(name, Box::new(|| vec![3])).join().unwrap();
+        assert_eq!(slots.replay_reader(name)().unwrap(), [3]);
+        assert_eq!(std::fs::read(other).unwrap(), b"first");
         std::fs::remove_dir_all(dir).unwrap();
     }
 
