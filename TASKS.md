@@ -45,43 +45,43 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Calibration on Bluetooth (S, after the owner's pass B3): past 250 ms the step refuses the result. Widen `MAX_OFFSET_MS` and `Key::range` together if real headphones need it (the aim queue in `quest/src/game.rs` then has to grow).
 
 ## From cloud agents
-- [ ] **Fun check (owner, 10 min, before block A).**
-- [ ] **Pause log tooling (workers).** No new A4 or latency log-tooling tasks until a real `pf-session.log` arrives. Spend the time on M-FUN.
-- [ ] **Twin first half (S).**
-- [ ] **Danger and fail cues (M)** (`quest/src/app.rs:~1262`, `quest/src/game.rs:981`).
-- [ ] **Hold break feedback (S)** (`game.rs:1176`, `~:1650`, `quest/src/haptics.rs`).
-- [ ] **Points at the target (S)** (`game.rs:1196`, `fx_scene`). `FxKind::Points` at ×2 and above. Show the combo number at the strike shell on milestones and tier-ups.
-- [ ] **Colour by multiplier (S)** (`game.rs:2167`). Colour combo, barrel and tracer halo by `s.multiplier()`, not by `combo >= 32`.
-- [ ] **Ring alpha fix (XS)** (`game.rs:~1394`). Multiply the approach ring alpha by `live` during the fail dissolve.
-- [ ] **Easy holds stay uncoloured (XS)** (`audio/src/song.rs:1494`). Keep them `NoteKind::Any`, gated on `rules.coloured > 0.0`. Test: no coloured notes in any Easy chart.
-- [ ] **Drop 2 is not drop 1 (M).**
-- [ ] **Target-type coverage (M).**
-- [ ] **Mines that matter (S)** (`song.rs:1336-1360`).
-- [ ] **Choreography motif pass (L)**, after `shape_pass`.
-- [ ] **Approach arc in drops (M)** (GDD §2). A chart arg plus the visual path. Judging is unchanged.
-- [ ] **Chart overlays (M).** `assets/charts/<song>/<diff>.overlay.pfc` replaces auto notes within its tick ranges (`game/build.rs`, chart loader). Add one fixture test.
-- [ ] **Set pieces as overlays (M).** For Ember Relay, Parallax Engine and Second Wind on Hard: a ring of 8, a spiral burst and a twin gate at the first drop and in the build into drop 2. Bot-gate must stay green.
-- [ ] **Haptic patterns by grade (M)** (`quest/src/haptics.rs:19`, `:93`).
-- [ ] **Shot weight (S)** (`game.rs:2047`).
-- [ ] **Timing cue (S)** (`game.rs:166-180`). `ring_secs = min(1.0, 0.6*approach)` with an ease-in, and a lock pop of ×1.15 for 40 ms.
-- [ ] **Reverb send (M).** Port brickmap's `Fdn` (`crates/scraped-again/src/audio.rs` ~125-171) into `audio/src/mixer.rs`, preallocated. Feed only Perfect, milestones and the finale. CPU budget: under +0.1% of real time.
-- [ ] M1 (S, any worker): `tools/headset_log.py:308-316`. Add `MIN_INTERVALS = 1000`. A shorter run gives LOOK "too short to judge" and does not count toward `seen_rates`. Update the `(2, 1)` self-test case (cloud review 06:15).
-- [ ] CI (S, lw1): the `Android emulator` job on w1-emulator fails with no `starting` and no `fatal:` lines. Check that the APK has `lib/x86_64/`, dump `logcat -b all`, log at error level first in `android_main`, and test whether the VR-only manifest makes the stock emulator finish the activity (cloud review 06:15).
-- [ ] S1 (S): flush dirty settings in `App::suspend` with `FrontEnd::flush_settings`, plus an app-rig test (`game/src/menu.rs:1462`, `quest/src/app.rs:893`).
-- [ ] S2 (S): keep the save thread handles in `Slots` and join them after the `'main` loop in `xr_app::run` (`slots.rs:134,146`, `xr_app.rs:1340`).
-- [ ] S3 (S): pause the AAudio stream on `SessionAction::End` and restart and re-anchor it on Begin (`audio_out.rs:340`, `xr_app.rs:719`). Confirm on the headset in B3.
-- [ ] S4 (M): `ClockFilter::suspect()`, and `AnchorSource::pick` returns None while there are outliers. Add a test for a +10 ms step (`core/src/clock.rs:150`, `quest/src/anchor_source.rs:213`). Bump `judge::RULES` if outcomes can change.
-- [ ] S12 (S): `headset_log.py:127`. Fix the `or`/`and` precedence and send tolerated XR fallbacks to LOOK. Skip perf lines with non-finite counters (`:92-101,184`).
-- [ ] S11 (S): `headset_log.py`. Measure the warm-up in frames (600 since run start or resume), not in reports.
-- [ ] S7 (S): separate `debug.pulsefire.terrain`, `sky` and `glow` props; Ground must not depend on `soft` (`render.rs:421,122`, `xr_app.rs:617`).
-- [ ] S6 (S): without timespec conversion, stamp shots with the poll time and mark the run practice-only (`xr_app.rs:893,945,978,1018`).
-- [ ] S5 (S, after B3): if `written-rendered` ever moves in `pf-session.log`, re-seed the anchor when that delta changes (`audio_out.rs:121,263`).
-- [ ] S10 (S): SUSTAINED_LOW performance levels in menus and pause, SUSTAINED_HIGH while playing (`xr_app.rs:1509-1521`).
-- [ ] S9 (S, measure first): `precision mediump float;` in `sky.frag` and `glow.frag`; keep the terrain hash in highp. Compare GPU ms with the A5 toggles.
-- [ ] S8 (M): consistent winding in `terrain.rs` `Faces::quad`, then `cull_mode(BACK)` and `CLOCKWISE` for Ground and Opaque. Check with the screenshot job (fixes the Ring back-face lighting).
-- [ ] S13 (S): a 2 s quit deadline after `request_exit` (`xr_app.rs:677`).
-- [ ] Tests (S each): `movers_never_reach_the_cap`, `drop_piece_never_changes_in_view`, `weld_window_and_exact_bits`, `ambience_packs_bed_and_level`, `section_row_counts_burst_pips_and_skips_mines`, `lead_ignores_right_hand_loss`, judge boundary tests at ±good and ±(good+1).
-- [ ] Nits (S, batch): `InteractionProfileChanged` resets gates; `EventsLost` logged at error level; reset `RETRY_AUDIO` at run start; process-wide transport gen; origin log to 4 slots; recover a poisoned slot mutex; persist a pipeline cache; remove the unused `QUAT_ID` import at `scenery.rs:5`; remove `AnchorMonitor` or wire it in.
+- [ ] **Fun check (owner, 10 min, before block A).** Play the tutorial, then Ember Relay and Copper Circuit on Normal. Note whether it was fun, the flattest moment, how comfortable the ride was, and whether the mines read clearly. Any worker (XS): add this check as block 0.5 at the top of `docs/OWNER_HEADSET_PASS.md`. ([report](docs/plans/cloud-20261219-0451.md))
+- [ ] **Pause log tooling (workers).** No new A4 or latency log-tooling tasks until a real `pf-session.log` arrives. Spend the time on M-FUN. ([report](docs/plans/cloud-20261219-0451.md))
+- [ ] **Twin first half (S).** In the `Part::TwinHalf` branch (`quest/src/game.rs:1169`): shatter at 0.5 force plus `Sfx::HitGreat` at gain 0.4. For the pair: 1.5× debris, a haptic on both hands, a ring at the midpoint. Test: the first half produces debris. ([report](docs/plans/cloud-20261219-0451.md))
+- [ ] **Danger and fail cues (M)** (`quest/src/app.rs:~1262`, `quest/src/game.rs:981`). A low-pass that follows health below 25%, rate-limited. A heartbeat haptic below 20%. `Sfx::Fail` plus a 120 ms haptic on both hands at the fail. A recovery chime. None of this in calibration or the tutorial. ([report](docs/plans/cloud-20261219-0451.md))
+- [ ] **Hold break feedback (S)** (`game.rs:1176`, `~:1650`, `quest/src/haptics.rs`). Ghost blocks along the rest of the path, and a 20 ms / 0.4 haptic on the holding hand. A low hum while holding, through PCM haptics. ([report](docs/plans/cloud-20261219-0451.md))
+- [ ] **Points at the target (S)** (`game.rs:1196`, `fx_scene`). `FxKind::Points` at ×2 and above. Show the combo number at the strike shell on milestones and tier-ups. ([report](docs/plans/cloud-20261219-0451.md))
+- [ ] **Colour by multiplier (S)** (`game.rs:2167`). Colour combo, barrel and tracer halo by `s.multiplier()`, not by `combo >= 32`. ([report](docs/plans/cloud-20261219-0451.md))
+- [ ] **Ring alpha fix (XS)** (`game.rs:~1394`). Multiply the approach ring alpha by `live` during the fail dissolve. ([report](docs/plans/cloud-20261219-0451.md))
+- [ ] **Easy holds stay uncoloured (XS)** (`audio/src/song.rs:1494`). Keep them `NoteKind::Any`, gated on `rules.coloured > 0.0`. Test: no coloured notes in any Easy chart. ([report](docs/plans/cloud-20261219-0451.md))
+- [ ] **Drop 2 is not drop 1 (M).** Add the section occurrence and phrase index to `Place.key` (`song.rs:1385-1400`). Add a drop-2 remix rule. Test: under 50% of notes identical on Normal and above. Re-check bot-gate and LUFS. ([report](docs/plans/cloud-20261219-0451.md))
+- [ ] **Target-type coverage (M).** `max_twins` 6/12/16, and twins on crash and section downbeats. Holds from pad or pluck lines (Salt Radio). Mines on 12/8 triplet steps. Normal bursts reachable. A minimum-count test per type, with Expert variety at least that of Hard. ([report](docs/plans/cloud-20261219-0451.md))
+- [ ] **Mines that matter (S)** (`song.rs:1336-1360`). Some mines on the line between consecutive same-hand targets, and mine gates on Hard and Expert. Keep them clear of hit volumes plus a margin. ([report](docs/plans/cloud-20261219-0451.md))
+- [ ] **Choreography motif pass (L)**, after `shape_pass`. Shapes per phrase. Bursts in 6 directions. 3–4 point hold paths. Twins with `row2` ±1. Flow lint test (angular jerk, and no reversal over 48° within a beat; covers the hand swaps at `song.rs:1452`). Row histogram in the sim report: no band above 50% on Hard. ([report](docs/plans/cloud-20261219-0451.md))
+- [ ] **Approach arc in drops (M)** (GDD §2). A chart arg plus the visual path. Judging is unchanged. ([report](docs/plans/cloud-20261219-0451.md))
+- [ ] **Chart overlays (M).** `assets/charts/<song>/<diff>.overlay.pfc` replaces auto notes within its tick ranges (`game/build.rs`, chart loader). Add one fixture test. ([report](docs/plans/cloud-20261219-0451.md))
+- [ ] **Set pieces as overlays (M).** For Ember Relay, Parallax Engine and Second Wind on Hard: a ring of 8, a spiral burst and a twin gate at the first drop and in the build into drop 2. Bot-gate must stay green. ([report](docs/plans/cloud-20261219-0451.md))
+- [ ] **Haptic patterns by grade (M)** (`quest/src/haptics.rs:19`, `:93`). `Cue::HapticPat`, with amplitude × (1 − |err|/window). Pulses under 12 ms when hits are less than 150 ms apart. Fall back to plain cues without PCM. ([report](docs/plans/cloud-20261219-0451.md))
+- [ ] **Shot weight (S)** (`game.rs:2047`). Kick the whole gun up about 0.12 rad and pull it back 1.5 cm. A 0.15 m muzzle flash with a two-frame cross. Test: the aim ray is unchanged. ([report](docs/plans/cloud-20261219-0451.md))
+- [ ] **Timing cue (S)** (`game.rs:166-180`). `ring_secs = min(1.0, 0.6*approach)` with an ease-in, and a lock pop of ×1.15 for 40 ms. ([report](docs/plans/cloud-20261219-0451.md))
+- [ ] **Reverb send (M).** Port brickmap's `Fdn` (`crates/scraped-again/src/audio.rs` ~125-171) into `audio/src/mixer.rs`, preallocated. Feed only Perfect, milestones and the finale. CPU budget: under +0.1% of real time. ([report](docs/plans/cloud-20261219-0451.md))
+- [ ] M1 (S, any worker): `tools/headset_log.py:308-316`. Add `MIN_INTERVALS = 1000`. A shorter run gives LOOK "too short to judge" and does not count toward `seen_rates`. Update the `(2, 1)` self-test case (cloud review 06:15). ([report](docs/reviews/cloud-20261219-0615.md))
+- [ ] CI (S, lw1): the `Android emulator` job on w1-emulator fails with no `starting` and no `fatal:` lines. Check that the APK has `lib/x86_64/`, dump `logcat -b all`, log at error level first in `android_main`, and test whether the VR-only manifest makes the stock emulator finish the activity (cloud review 06:15). ([report](docs/reviews/cloud-20261219-0615.md))
+- [ ] S1 (S): flush dirty settings in `App::suspend` with `FrontEnd::flush_settings`, plus an app-rig test (`game/src/menu.rs:1462`, `quest/src/app.rs:893`). ([report](docs/reviews/cloud-20261219-0615.md))
+- [ ] S2 (S): keep the save thread handles in `Slots` and join them after the `'main` loop in `xr_app::run` (`slots.rs:134,146`, `xr_app.rs:1340`). ([report](docs/reviews/cloud-20261219-0615.md))
+- [ ] S3 (S): pause the AAudio stream on `SessionAction::End` and restart and re-anchor it on Begin (`audio_out.rs:340`, `xr_app.rs:719`). Confirm on the headset in B3. ([report](docs/reviews/cloud-20261219-0615.md))
+- [ ] S4 (M): `ClockFilter::suspect()`, and `AnchorSource::pick` returns None while there are outliers. Add a test for a +10 ms step (`core/src/clock.rs:150`, `quest/src/anchor_source.rs:213`). Bump `judge::RULES` if outcomes can change. ([report](docs/reviews/cloud-20261219-0615.md))
+- [ ] S12 (S): `headset_log.py:127`. Fix the `or`/`and` precedence and send tolerated XR fallbacks to LOOK. Skip perf lines with non-finite counters (`:92-101,184`). ([report](docs/reviews/cloud-20261219-0615.md))
+- [ ] S11 (S): `headset_log.py`. Measure the warm-up in frames (600 since run start or resume), not in reports. ([report](docs/reviews/cloud-20261219-0615.md))
+- [ ] S7 (S): separate `debug.pulsefire.terrain`, `sky` and `glow` props; Ground must not depend on `soft` (`render.rs:421,122`, `xr_app.rs:617`). ([report](docs/reviews/cloud-20261219-0615.md))
+- [ ] S6 (S): without timespec conversion, stamp shots with the poll time and mark the run practice-only (`xr_app.rs:893,945,978,1018`). ([report](docs/reviews/cloud-20261219-0615.md))
+- [ ] S5 (S, after B3): if `written-rendered` ever moves in `pf-session.log`, re-seed the anchor when that delta changes (`audio_out.rs:121,263`). ([report](docs/reviews/cloud-20261219-0615.md))
+- [ ] S10 (S): SUSTAINED_LOW performance levels in menus and pause, SUSTAINED_HIGH while playing (`xr_app.rs:1509-1521`). ([report](docs/reviews/cloud-20261219-0615.md))
+- [ ] S9 (S, measure first): `precision mediump float;` in `sky.frag` and `glow.frag`; keep the terrain hash in highp. Compare GPU ms with the A5 toggles. ([report](docs/reviews/cloud-20261219-0615.md))
+- [ ] S8 (M): consistent winding in `terrain.rs` `Faces::quad`, then `cull_mode(BACK)` and `CLOCKWISE` for Ground and Opaque. Check with the screenshot job (fixes the Ring back-face lighting). ([report](docs/reviews/cloud-20261219-0615.md))
+- [ ] S13 (S): a 2 s quit deadline after `request_exit` (`xr_app.rs:677`). ([report](docs/reviews/cloud-20261219-0615.md))
+- [ ] Tests (S each): `movers_never_reach_the_cap`, `drop_piece_never_changes_in_view`, `weld_window_and_exact_bits`, `ambience_packs_bed_and_level`, `section_row_counts_burst_pips_and_skips_mines`, `lead_ignores_right_hand_loss`, judge boundary tests at ±good and ±(good+1). ([report](docs/reviews/cloud-20261219-0615.md))
+- [ ] Nits (S, batch): `InteractionProfileChanged` resets gates; `EventsLost` logged at error level; reset `RETRY_AUDIO` at run start; process-wide transport gen; origin log to 4 slots; recover a poisoned slot mutex; persist a pipeline cache; remove the unused `QUAT_ID` import at `scenery.rs:5`; remove `AnchorMonitor` or wire it in. ([report](docs/reviews/cloud-20261219-0615.md))
 
 ## In progress
 - Codex Cloud (Astra, 18 lanes, up to 10 at a time, until 2026-12-19 23:40 UTC): small finished steps in review-fix, tests-core, sim-coverage, perf, charts, songs, audio-fx, menus, juice, tutorial, progression, accessibility, lifecycle, latency, ci, docs, refactor and determinism. They cannot push, so they claim nothing here; their commits arrive as "Astra (Codex Cloud)". They leave dithering, voxels, structures, obstacles and new enemy kinds to their owners.
