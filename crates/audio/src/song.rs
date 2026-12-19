@@ -853,7 +853,7 @@ const MUSIC_TRIM_DB: [(&str, f32); 13] = [
     ("ember-relay", -1.2),
     ("static-bloom", -1.3),
     ("lantern-drift", -0.8),
-    ("copper-circuit", -1.0),
+    ("copper-circuit", -1.3),
     ("undertow", -1.5),
     ("parallax-engine", -1.4),
     ("moth-parade", -1.8),

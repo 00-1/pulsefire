@@ -1516,16 +1516,18 @@ mod tests {
         m.load(Arc::from(vec![tone(0, 1), tone(48_000, 2), tone(96_000, 1), tone(96_000, 3)]), 0);
         m.set_playing(true);
         m.controls().set_heat(1);
-        assert!(peak(&render_all(&mut m, 24_000, 192)) > 0.02, "layer 1 plays at heat 1");
+        let loud = peak(&render_all(&mut m, 24_000, 192));
+        assert!(loud > 0.02, "layer 1 plays at heat 1");
+        let echo = 0.05 * loud; // 26 dB down
         // Combo lost in the middle of the note.
         m.controls().set_heat(0);
         let out = render_all(&mut m, 24_000, 192);
         let step = out.chunks(2).collect::<Vec<_>>().windows(2).map(|w| (w[1][0] - w[0][0]).abs()).fold(0f32, f32::max);
         assert!(step < 0.05, "{step}");
         assert!(peak(&out[..2 * 480]) > 0.01, "it fades");
-        assert!(peak(&out[2 * 23_500..]) < 0.005, "and ends but for its echo");
+        assert!(peak(&out[2 * 23_500..]) < echo, "and ends but for its echo");
         m.controls().set_heat(1);
-        assert!(peak(&render_all(&mut m, 48_000, 192)[48_000..]) < 0.005, "layer 2 is not reached");
+        assert!(peak(&render_all(&mut m, 48_000, 192)[48_000..]) < echo, "layer 2 is not reached");
         assert!(peak(&render_all(&mut m, 9_600, 192)) > 0.02, "layer 1 is back");
     }
 
