@@ -44,6 +44,7 @@ FORMATS = {
     "reopen_failed": "audio reopen failed: {e}",
     "worker_failed": "audio reopen worker: {e}",
     "worker_panic": "audio reopen worker panicked",
+    "worker_timeout": "audio reopen hung; continuing silent",
     "exhausted": "audio recovery exhausted; continuing silent",
     "source": "audio clock source {:?} -> {:?}",
     "gap": "audio anchor missing for over {GAP_PAUSE_SECS} s mid-song",
@@ -140,7 +141,7 @@ class Log:
             self.errors.append(s)
         # Keep recognising pre-bc67794 APKs without requiring the retired
         # format strings to occur in the current Rust source.
-        if (got.keys() & {"initial_failed", "reopen_failed", "worker_failed", "worker_panic", "exhausted"}
+        if (got.keys() & {"initial_failed", "reopen_failed", "worker_failed", "worker_panic", "worker_timeout", "exhausted"}
                 or s.startswith(("audio disabled:", "audio never anchors after "))):
             self.audio_failures.append(s)
         # A launch can start with a positive event. Only credit a return
@@ -649,6 +650,12 @@ def self_test():
                     "audio never anchors after 2 reopens: continuing on the display clock, silent"]:
         silent = Log([f"I/pulsefire: {opened}", f"E/pulsefire: {failure}"])
         assert [(v, t) for b, v, t in checks(silent) if b == "B7"] == [("FAIL", f"{failure} (x1)")]
+
+    # A successful late open still left the player without sound at the deadline.
+    timeout = "pulsefire::xr_app: audio reopen hung; continuing silent"
+    late = Log([f"E pulsefire: {timeout}", "I pulsefire: pulsefire::audio_recovery::worker: audio reopen took 5018.3 ms"])
+    assert late.hits["reopen"] == [("5018.3",)]
+    assert [(v, t) for b, v, t in checks(late) if b == "B7"] == [("FAIL", f"{timeout} (x1)")]
 
     tuning = Log([])
     warning = "audio xruns 2: buffer 192 -> 288 frames (asked 288, grow 1)"
