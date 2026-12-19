@@ -5,17 +5,18 @@ use pulsefire_core::judge::{Input, InputKind};
 /// Why a saved best did not play.
 #[derive(Debug, PartialEq)]
 pub(super) enum Refused {
-    /// Nothing wrong with the file itself (a read that failed, another
-    /// output rate): the next try may work.
+    /// Nothing wrong with the file itself (a read that failed): the next
+    /// try may work.
     Retry(String),
-    /// This file can never play here: damaged, or of an older chart.
+    /// This file can never play here: damaged, of an older chart, or
+    /// recorded at another output rate (ours is fixed).
     Stale(String),
 }
 
 pub(super) fn decode(bytes: &[u8], prep: &Prepared, rate: u32) -> Result<Replay, Refused> {
     let r = Replay::from_bytes(bytes).map_err(|e| Refused::Stale(format!("{e:?}")))?;
     if r.header.rate != rate {
-        return Err(Refused::Retry("rate changed".into()));
+        return Err(Refused::Stale("rate changed".into()));
     }
     // Leave an extra second for a dropped final poll and calibration.
     let end = prep.end_frame + ((TAIL_SECS + 1.0) * f64::from(rate)) as i64;
