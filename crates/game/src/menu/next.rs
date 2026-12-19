@@ -83,13 +83,13 @@ impl FrontEnd {
         let Some((r, _)) = &self.result else { return };
         let (song, modifier) = (r.song, r.modifier);
         let (d, no_fail, speed) = match step {
-            NextStep::NewSong(i) => return self.open_record(i, self.difficulty_for(i), cmds),
+            NextStep::NewSong(i) => return self.open_chart(i, self.difficulty_for(i), cmds),
             NextStep::Level(d) => (d, false, r.speed_pct),
             NextStep::Tempo(p) => (r.difficulty, r.no_fail, p),
             NextStep::NoFail => (r.difficulty, true, r.speed_pct),
         };
         // Song select follows, so SONGS comes back to the chart just played.
-        (self.song, self.difficulty, self.section) = (song, d, 0);
+        (self.song, self.difficulty, self.section, self.speed_pct) = (song, d, 0, speed);
         self.start(song, d, no_fail, speed, None, cmds);
         self.current_modifier = modifier;
         // The arena stays where it was, as on RETRY.
@@ -115,6 +115,38 @@ mod tests {
         assert_eq!(d.fe.layout().find(Act::NextStep).is_some(), d.fe.next_step().is_some());
         assert_no_collisions(d.fe.layout(), "results with a next step");
         d.fe.next_step()
+    }
+
+    #[test]
+    fn songs_remembers_the_last_tempo_step() {
+        let mut d = Driver::new();
+        for a in [Act::Play, Act::Tempo, Act::Tempo, Act::Start] {
+            d.click(a);
+        }
+        let attempt = |speed_pct| RunResult { speed_pct, ..run(1, Difficulty::Normal, Grade::A, 1000, false) };
+        for speed in [75, 90] {
+            finish(&mut d, attempt(speed));
+            d.click(Act::NextStep);
+        }
+        finish(&mut d, attempt(100));
+        d.click(Act::ToSongSelect);
+        d.click(Act::Start);
+        assert!(d.take().contains(&Command::StartSong { song: 1, difficulty: Difficulty::Normal, no_fail: false, speed_pct: 100, section: None }));
+    }
+
+    #[test]
+    fn new_song_keeps_the_players_choice_after_leaving_records() {
+        let mut d = Driver::new();
+        d.fe.songs[3].unlock_stars = 1;
+        for a in [Act::Records, Act::RecordFilter, Act::Record(1, Difficulty::Normal), Act::Mods, Act::Start] {
+            d.click(a);
+        }
+        assert_eq!(d.fe.run_modifier(), Modifier::Fade);
+        let clear = RunResult { modifier: Modifier::Fade, ..run(1, Difficulty::Normal, Grade::A, 1000, false) };
+        assert_eq!(finish(&mut d, clear), Some(NextStep::NewSong(3)));
+        d.click(Act::NextStep);
+        d.click(Act::Start);
+        assert_eq!(d.fe.run_modifier(), Modifier::Fade);
     }
 
     #[test]

@@ -59,14 +59,18 @@ impl FrontEnd {
 
     /// Song select on this chart, keeping practice settings only in the grade view.
     pub(super) fn open_record(&mut self, song: usize, d: Difficulty, cmds: &mut Vec<Command>) {
-        self.song = song;
-        self.difficulty = d;
-        self.section = 0;
         if self.show_crowns || self.record_filter != Modifier::None {
             self.modifier = self.record_filter;
             self.no_fail = false;
             self.speed_pct = 100;
         }
+        self.open_chart(song, d, cmds);
+    }
+
+    pub(super) fn open_chart(&mut self, song: usize, d: Difficulty, cmds: &mut Vec<Command>) {
+        self.song = song;
+        self.difficulty = d;
+        self.section = 0;
         self.go(Screen::SongSelect, cmds);
     }
 
