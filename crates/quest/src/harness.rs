@@ -242,6 +242,8 @@ pub struct Driver {
     pub missing_anchors: usize,
     /// The bot gets out of the way of walls and beams.
     pub dodges: bool,
+    /// The bot spends Overdrive as soon as a charge is full.
+    pub spends: bool,
     /// How the bot plays (perfect by default).
     pub style: BotStyle,
     /// Targets the bot already shot at in the current play (gen, last frame).
@@ -300,6 +302,7 @@ impl Driver {
             wide: Vec::new(),
             missing_anchors: 0,
             dodges: true,
+            spends: true,
             style: BotStyle::default(),
             fired: Vec::new(),
             fired_run: (u32::MAX, i64::MIN),
@@ -464,6 +467,7 @@ impl Driver {
         let mut why: Vec<String> = Vec::new();
         let mut aim = [None; 2];
         self.held = [false; 2];
+        self.confirm |= self.spends && self.app.playing() && self.app.running().is_some_and(|(play, ..)| play.score.charged());
         let mut wide = Vec::new();
         if let Some((play, gen, _)) = self.app.running() {
             let presented = self.host.deck.mixer.stream_frame() + STEP;

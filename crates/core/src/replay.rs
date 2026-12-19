@@ -21,7 +21,8 @@
 //!   i64 frame, u8 hand (0 L, 1 R), u8 kind (0 release, 1 aim, 2 press,
 //!   3 sync: v3+, the live judge's frame at a pause; ray unused,
 //!   4 head: v7+, its position in the ray origin while an obstacle passes,
-//!   5/6 dodge wait/ready: v8+, window end in frame, ray unused),
+//!   5/6 dodge wait/ready: v8+, window end in frame, ray unused,
+//!   7 Overdrive: v10+, the live judge's frame at the press, ray unused),
 //!   f32 x 3 ray origin, f32 x 3 ray direction
 //! u32               pose sample count (v3+)
 //! pose samples, 53 bytes each (v3: 38, no head; display only, never judged):
@@ -47,12 +48,12 @@
 
 use crate::chart::{Chart, Hand};
 use crate::geom::{Ray, Vec3};
-use crate::judge::{Arena, Input, InputKind, Judge, Outcome, DODGE_SYNC_RULES, RULES, RULES_LEGACY_MAX, RULES_MIN};
+use crate::judge::{Arena, Input, InputKind, Judge, Outcome, DODGE_SYNC_RULES, OVERDRIVE_RULES, RULES, RULES_LEGACY_MAX, RULES_MIN};
 use crate::obstacle::Level;
 use crate::score::ScoreState;
 
 pub const MAGIC: &[u8; 4] = b"PFR1";
-pub const VERSION: u16 = 9;
+pub const VERSION: u16 = 10;
 pub const FLAG_NO_FAIL: u32 = 1;
 pub const FLAG_SEATED: u32 = 2;
 pub const FLAG_ASSIST: u32 = 4;
@@ -389,6 +390,8 @@ impl Replay {
         // rules. A v4 track can represent every v1-v4 input and pose.
         let version = if h.rules == 0 {
             4
+        } else if inputs.iter().any(|e| e.kind == InputKind::Overdrive) {
+            10
         } else if inputs.iter().any(|e| matches!(e.kind, InputKind::DodgeWait | InputKind::DodgeReady)) {
             8
         } else if h.flags & OBSTACLE_MASK != 0 || inputs.iter().any(|e| e.kind == InputKind::Head) {
@@ -516,6 +519,7 @@ impl Replay {
                 4 if v >= 7 => InputKind::Head,
                 5 if v >= 8 && header.rules >= DODGE_SYNC_RULES => InputKind::DodgeWait,
                 6 if v >= 8 && header.rules >= DODGE_SYNC_RULES => InputKind::DodgeReady,
+                7 if v >= 10 && header.rules >= OVERDRIVE_RULES => InputKind::Overdrive,
                 _ => return Err(ReplayError::BadRecord(i)),
             };
             let ray = Ray { origin: r.vec3()?, dir: r.vec3()? };

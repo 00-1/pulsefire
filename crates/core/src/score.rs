@@ -65,6 +65,11 @@ fn pip_points(j: Judgement) -> u32 {
     }
 }
 
+/// Successful notes at x8 that fill the Overdrive charge.
+pub const CHARGE_NOTES: u32 = 32;
+/// What Overdrive multiplies points by, on top of the multiplier.
+pub const OVERDRIVE: u32 = 2;
+
 /// Points per held hold tick.
 pub const TICK_POINTS: u32 = 20;
 /// For getting past a wall or beam.
@@ -92,7 +97,7 @@ impl Accuracy {
                 MinePassed | Stray => return,
             },
             Part::Tick(_) => if o.judgement == Perfect { 100 } else { 0 },
-            Part::TwinHalf | Part::Break | Part::Obstacle => return,
+            Part::TwinHalf | Part::Break | Part::Obstacle | Part::Overdrive => return,
         };
         self.judged += 1;
     }
@@ -160,6 +165,12 @@ pub struct ScoreState {
     pub obstacles_passed: u32,
     /// Consecutive successful notes since the last reset (drives the multiplier).
     pub streak: u32,
+    /// Notes hit at x8 towards [`CHARGE_NOTES`]. A full charge survives a miss.
+    pub charge: u32,
+    /// Targets in these frames pay [`OVERDRIVE`] times as much.
+    pub overdrive: core::ops::Range<i64>,
+    /// Times a charge was spent.
+    pub overdrives: u32,
     /// 0..=100. Reaching 0 fails the song unless `no_fail` (then clamped at 1).
     pub health: f32,
     /// Most life the bar holds (ENDLESS lowers it late in a run).
@@ -200,6 +211,9 @@ impl ScoreState {
             obstacles_hit: 0,
             obstacles_passed: 0,
             streak: 0,
+            charge: 0,
+            overdrive: 0..0,
+            overdrives: 0,
             health: HEALTH_START,
             health_cap: HEALTH_MAX,
             no_fail,
@@ -217,6 +231,16 @@ impl ScoreState {
         multiplier_for(self.streak)
     }
 
+    /// A full charge waits to be spent.
+    pub fn charged(&self) -> bool {
+        self.charge >= CHARGE_NOTES
+    }
+
+    /// What a target at song frame `frame` is multiplied by.
+    pub fn factor_at(&self, frame: i64) -> u32 {
+        self.multiplier() * if self.overdrive.contains(&frame) { OVERDRIVE } else { 1 }
+    }
+
     /// Apply one outcome. Returns true if this outcome crossed into a new
     /// multiplier tier (for the milestone accent sound / visual).
     ///
@@ -230,6 +254,14 @@ impl ScoreState {
         // (points, advances streak, health scale)
         let (pts, streak, health) = match o.part {
             Part::TwinHalf => return false,
+            Part::Overdrive => {
+                if self.charged() {
+                    self.charge = 0;
+                    self.overdrives += 1;
+                    self.overdrive = o.frame..o.target_frame;
+                }
+                return false;
+            }
             Part::Note => {
                 match j {
                     Judgement::Perfect => self.perfect += 1,
@@ -274,7 +306,7 @@ impl ScoreState {
                     self.obstacles_hit += 1;
                 } else {
                     self.obstacles_passed += 1;
-                    self.score += u64::from(OBSTACLE_POINTS * self.multiplier());
+                    self.score += u64::from(OBSTACLE_POINTS * self.factor_at(o.target_frame));
                 }
                 (0, false, 1.0)
             }
@@ -282,10 +314,14 @@ impl ScoreState {
         let before = self.multiplier();
         let dropped_tick = matches!(o.part, Part::Tick(_)) && pts == 0;
         if pts > 0 {
-            self.score += u64::from(pts * self.multiplier());
+            self.score += u64::from(pts * self.factor_at(o.target_frame));
             self.combo += 1;
             self.max_combo = self.max_combo.max(self.combo);
             if streak {
+                // Filled at x8 only, and not while the last one runs.
+                if self.multiplier() == 8 && !self.charged() && !self.overdrive.contains(&o.target_frame) {
+                    self.charge += 1;
+                }
                 self.streak += 1;
             }
             if !matches!(o.part, Part::Tick(_)) {
@@ -297,6 +333,9 @@ impl ScoreState {
         } else if matches!(j, Judgement::Miss | Judgement::MineHit) && !dropped_tick {
             self.combo = 0;
             self.streak = 0;
+            if !self.charged() {
+                self.charge = 0;
+            }
         }
         self.accuracy.record(o);
         let floor = if self.no_fail { 1.0 } else { 0.0 };
