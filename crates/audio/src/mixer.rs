@@ -156,6 +156,10 @@ const RISE_CUT_HZ: f32 = 320.0;
 /// How fast it opens on the drop: quick enough for the kick to land whole.
 const LOW_CUT_GLIDE_SECS: f32 = 0.001;
 
+// Bound seek work even on arbitrary schedules. Two bars of catalogue
+// notes (including heat) leave ample room for clicks and warnings.
+const RISE_LOOKBACK: usize = 512;
+
 impl LowCut {
     fn reset(&mut self) {
         *self = LowCut { rise: (0, 0), fc: LOW_CUT_HZ, st: [[0.0; 2]; 2] };
@@ -230,6 +234,10 @@ pub struct FrameEvent {
 }
 
 impl FrameEvent {
+    fn gate_end(self, rate: u32) -> i64 {
+        self.frame.saturating_add((self.gate * rate as f32) as i64)
+    }
+
     /// Pan towards the opening, keeping the cue audible in both channels.
     pub fn obstacle(frame: i64, cue: ObstacleCue) -> Self {
         let pan = match cue {
@@ -516,6 +524,16 @@ impl Mixer {
         self.delay.clear();
         self.reverb.clear();
         self.low_cut.reset();
+        // A four-beat rewind can land halfway through an eight-beat build.
+        // Leave events exactly at the cursor to the normal scheduler.
+        if let Some(&e) = self.events[..self.next].iter().rev().take(RISE_LOOKBACK)
+            .find(|e| e.layer == 0 && e.patch == Patch::Instr(Instr::Riser))
+        {
+            let end = e.gate_end(self.rate);
+            if frame < end {
+                self.low_cut.rise = (e.frame, end);
+            }
+        }
     }
 
     /// Move the cursor like a DAW loop: sounding voices and the echo ring on
@@ -588,7 +606,7 @@ impl Mixer {
                 self.duck_target = self.duck_target.max(KICK_DUCK * e.vel);
             }
             if i == Instr::Riser {
-                self.low_cut.rise = (e.frame, e.frame + (e.gate * self.rate as f32) as i64);
+                self.low_cut.rise = (e.frame, e.gate_end(self.rate));
             }
             if i.mono() {
                 if let Some(v) = self.music.iter_mut().find(|v| v.active && v.patch_is(e.patch)) {
@@ -975,6 +993,37 @@ mod tests {
         // The way back does not click: no step beyond what the tone can do.
         let step = |r: core::ops::Range<usize>| r.map(|i| (buf[2 * i + 2] - buf[2 * i]).abs()).fold(0.0f32, f32::max);
         assert!(step(95_900..96_300) < 0.05, "{}", step(95_900..96_300));
+    }
+
+    #[test]
+    fn rewind_preserves_the_build_and_releases_the_drop() {
+        let rate = 48_000;
+        let rise = FrameEvent { patch: Patch::Instr(Instr::Riser), gate: 4.0, ..kick(0) };
+        let mut m = Mixer::new(rate, Arc::new(SfxQueue::new()));
+        m.load(Arc::from([rise]), 0);
+        m.set_playing(true);
+        m.render(&mut [0.0; 2]);
+        let mut continuous = LowCut { rise: m.low_cut.rise, fc: LOW_CUT_HZ, st: [[0.0; 2]; 2] };
+        let mut tone: Vec<_> = (0..200_000).flat_map(|i| [(i as f32 * core::f32::consts::TAU / 800.0).sin(); 2]).collect();
+        m.seek(96_000);
+        let mut resumed = tone[192_000..].to_vec();
+        continuous.process(&mut tone, 0, m.dt);
+        m.low_cut.process(&mut resumed, 96_000, m.dt);
+        let peak = |buf: &[f32]| buf.iter().fold(0.0f32, |p, x| p.max(x.abs()));
+        let before = peak(&resumed[188_800..192_000]);
+        assert!(before < 0.1 && (before - peak(&tone[380_800..384_000])).abs() < 0.001);
+        assert!(peak(&resumed[196_000..]) > 0.9);
+    }
+
+    #[test]
+    fn catalogue_builds_fit_the_seek_budget() {
+        for &spec in crate::song::CATALOGUE.iter() {
+            let events = crate::song::Song::generate(spec).compile(48_000);
+            for (i, e) in events.iter().enumerate().filter(|(_, e)| e.patch == Patch::Instr(Instr::Riser)) {
+                let count = events[i..].partition_point(|x| x.frame < e.gate_end(48_000));
+                assert!(count + 64 <= RISE_LOOKBACK, "{}: {count}", spec.id);
+            }
+        }
     }
 
     fn kick(frame: i64) -> FrameEvent {
