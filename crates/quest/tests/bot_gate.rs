@@ -137,7 +137,9 @@ fn play_all(style: BotStyle, tag: &str, modifier: Modifier, check: Check) -> (Ve
 
     let mut failures = Vec::new();
     let mut charts = 0;
-    for &(idx, id) in &songs {
+    // BOT_SONG=static-bloom plays one song, to look into a failure.
+    let only = std::env::var("BOT_SONG").ok();
+    for &(idx, id) in songs.iter().filter(|s| only.as_deref().map_or(true, |o| o == s.1)) {
         d.style = style.for_song(id);
         let mut guard = 0;
         while d.app.fe.selected_song() != idx {
@@ -156,10 +158,12 @@ fn play_all(style: BotStyle, tag: &str, modifier: Modifier, check: Check) -> (Ve
             let fastest = d.app.running().map(|(p, _, _)| fastest_hold(&p.judge));
             let mut chart = Breakdown::default();
             let mut misses: Vec<(u32, u8)> = Vec::new();
+            let mut failed = false;
             let total = &mut totals[diff as usize];
             // bot_until checks before each step, including just after the first above.
             let frames = 1 + d.bot_until(S * (secs + 60), |d| {
                 if let Some((play, _, _)) = d.app.running() {
+                    failed = play.score.failed;
                     for o in play.outcomes() {
                         chart.record(o.part, o.judgement);
                         total.record(o.part, o.judgement);
@@ -178,8 +182,15 @@ fn play_all(style: BotStyle, tag: &str, modifier: Modifier, check: Check) -> (Ve
             let run = Run { breaks: d.breaks.len(), missed: chart, unfair: misses };
             let line = match d.app.fe.result() {
                 Some((r, _)) if d.screen() == Screen::Results => {
-                    assert_eq!(chart.notes.missed + chart.pips.missed, r.counts[3], "{tag} {id} {diff:?}");
-                    assert_eq!(chart.notes.total + chart.pips.total, r.counts[..4].iter().sum::<u32>(), "{tag} {id} {diff:?}");
+                    let seen = [chart.notes.missed + chart.pips.missed, chart.notes.total + chart.pips.total];
+                    let scored = [r.counts[3], r.counts[..4].iter().sum::<u32>()];
+                    if failed {
+                        // The frame that turns a failed run into results still
+                        // judges, and its outcomes are gone with the run.
+                        assert!((0..2).all(|i| seen[i] <= scored[i] && scored[i] <= seen[i] + 2), "{tag} {id} {diff:?}: {seen:?} {scored:?}");
+                    } else {
+                        assert_eq!(seen, scored, "{tag} {id} {diff:?}");
+                    }
                     charts += 1;
                     let sp = &mut spread[diff as usize];
                     *sp = (sp.0 + 1, sp.1.min(r.acc_bp), sp.2.max(r.counts[3] + r.counts[4]), sp.3.max(r.counts[5]), sp.4 + d.breaks.len());
