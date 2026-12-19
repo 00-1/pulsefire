@@ -8,6 +8,7 @@ const TOP: f32 = 0.385;
 const HEIGHT: f32 = 0.74;
 /// The fewest rows the area is split into (a short list keeps its shape).
 const MIN_ROWS: usize = 10;
+const TITLE_X: f32 = -0.72;
 const CELL_X: f32 = 0.0;
 const CELL_PITCH: f32 = 0.175;
 
@@ -77,7 +78,7 @@ impl FrontEnd {
             let text_y = y + 3.5 * ui::SMALL_PX;
             let open = progress::song_unlocked(p, s);
             l.fill(Rect::new(-0.75, y, 0.025, pitch - 0.02), if open { s.accent } else { [0.2, 0.2, 0.25] }, 1.0);
-            l.label(s.title.to_uppercase(), -0.72, text_y, ui::SMALL_PX, Align::Left, if open { ui::TEXT } else { ui::DIM });
+            l.label(s.title.to_uppercase(), TITLE_X, text_y, ui::SMALL_PX, Align::Left, if open { ui::TEXT } else { ui::DIM });
             let (text, col) = if open {
                 (format!("*{}", p.song_stars(s.id)), ui::GOLD)
             } else {
@@ -102,6 +103,71 @@ impl FrontEnd {
             }
         }
         l.icon_button(Act::Back, Rect::new(-0.62, -0.445, 0.26, 0.08), Icon::Back, "BACK", true, ButtonLook::Normal);
+        footer(&mut l, p, self.record_focus, &self.songs);
+        l
+    }
+
+    pub(super) fn laser_button(&self) -> Option<usize> {
+        self.pointer.iter().position(Option::is_some).and_then(|h| self.hover[h])
+    }
+
+    // A resting laser must not steal a stick selection on the next frame.
+    pub(super) fn inspect_record(&mut self, previous_laser: Option<usize>, previous_focus: Option<usize>) {
+        let laser = self.laser_button();
+        let next = if self.focus != previous_focus {
+            self.focus
+        } else if laser != previous_laser {
+            laser.or(self.focus)
+        } else {
+            return;
+        };
+        if next != self.record_focus {
+            self.record_focus = next;
+            // Keep the grid and all hit targets stable.
+            self.layout.labels.retain(|m| m.y > TOP - HEIGHT);
+            self.layout.icons.retain(|m| m.y > TOP - HEIGHT);
+            footer(&mut self.layout, &self.profile, next, &self.songs);
+        }
+    }
+}
+
+fn footer(l: &mut Layout<Act>, p: &Profile, focus: Option<usize>, songs: &[SongInfo]) {
+    let cell = focus.and_then(|i| l.buttons.get(i));
+    let best = cell.filter(|b| b.enabled).and_then(|b| match b.act {
+        Act::Record(song, d) => p.record(songs[song].id, d).filter(|r| r.plays > 0),
+        _ => None,
+    });
+    // Two hands and stick focus can light different cells. Trace the
+    // footer back to just one row and column, even for a gold FC cell.
+    let target = cell.filter(|_| best.is_some()).map(|b| b.rect);
+    for title in l.labels.iter_mut().filter(|m| m.x == TITLE_X) {
+        if target.is_some_and(|r| (title.y - 3.5 * ui::SMALL_PX - r.y).abs() < r.hh) {
+            title.colour = ui::ACCENT;
+        } else if title.colour == ui::ACCENT {
+            title.colour = ui::TEXT;
+        }
+    }
+    for bars in &mut l.icons {
+        let active = target.is_some_and(|r| (bars.x - r.x).abs() < r.hw);
+        bars.colour = if active { ui::ACCENT } else { ui::DIM };
+    }
+    if let Some(r) = best {
+        let px = ui::SMALL_PX;
+        let y = -0.445 + 3.5 * px;
+        let top = y + px;
+        l.icon(Icon::Medal, -0.44, top, px, ui::GOLD);
+        let score = if r.score < 1_000_000_000 { r.score.to_string() } else { short(r.score.min(999_999_999_999)) };
+        l.label(score, -0.365, y, px, Align::Left, ui::TEXT);
+        l.label(pct(r.acc_bp), 0.015, y, px, Align::Left, ui::TEXT);
+        l.icon(Icon::Play, 0.32, top, px, ui::ACCENT);
+        l.label(short(r.plays.into()), 0.395, y, px, Align::Left, ui::TEXT);
+        if r.no_fail {
+            l.icon(Icon::Heart, 0.62, top, px, ui::WARN);
+        }
+        if r.assist {
+            l.icon(Icon::Magnet, 0.70, top, px, ui::WARN);
+        }
+    } else {
         // Lifetime totals: time, songs played, targets hit, longest combo.
         let plays = p.records.iter().fold(0u32, |n, (_, r)| n.saturating_add(r.plays));
         let c = &p.career;
@@ -111,7 +177,6 @@ impl FrontEnd {
             l.icon(icon, x, -0.445 + 4.5 * ui::SMALL_PX, ui::SMALL_PX, ui::ACCENT);
             l.label(text, x + 0.075, -0.445 + 3.5 * ui::SMALL_PX, ui::SMALL_PX, Align::Left, ui::TEXT);
         }
-        l
     }
 }
 

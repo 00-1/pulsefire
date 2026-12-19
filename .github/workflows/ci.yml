@@ -2,6 +2,9 @@ name: CI
 on:
   push:
     branches: [main]
+    # Quest is a separate workspace tested by Android APK and XR runtime.
+    # Keep shared crates, embedded charts and unknown inputs in scope.
+    paths-ignore: ["*.md", "docs/**", "tools/**", "android/**", "crates/quest/**"]
   pull_request:
 permissions:
   contents: read
@@ -13,6 +16,7 @@ jobs:
   desktop:
     name: Linux tests + simulation
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable

@@ -17,6 +17,7 @@
 use crate::mesh::Vertex;
 
 mod structures;
+mod detail;
 
 pub const THEMES: usize = 13;
 /// Pieces of one biome, each [`PIECE_M`] long: the way repeats after 96 m.
@@ -683,6 +684,7 @@ pub fn build(out: &mut Vec<Vertex>) -> Vec<Piece> {
                 let mut f = Faces { drop, ..Faces::default() };
                 f.ground(theme, &g);
                 f.props(theme, piece);
+                detail::scatter(&mut f, theme, piece, &g);
                 f
             });
             add(plain);

@@ -107,8 +107,8 @@ pub enum ClockUpdate {
 /// slew limit, so drift (ppm-level clock mismatch) is followed while output
 /// never jumps by more than `max_slew_ns` per update. Samples whose frame
 /// has not advanced are ignored; isolated samples far from the model are
-/// rejected; `reset_after` consecutive ones re-seed the model (route change,
-/// stream restart inside the same epoch). Copy and allocation-free.
+/// rejected. Only `reset_after` advancing samples consistent with the same
+/// step re-seed the model. Copy and allocation-free.
 #[derive(Clone, Copy, Debug)]
 pub struct ClockFilter {
     epoch: u32,
@@ -122,11 +122,13 @@ pub struct ClockFilter {
     last_ns: i64,
     outliers: u32,
     last_outlier_frame: i64,
+    /// First residual in the current sequence of outliers.
+    step_ns: i64,
     pub gain: f64,
     pub max_slew_ns: f64,
     /// |residual| above this is an outlier.
     pub outlier_ns: i64,
-    /// Consecutive outliers that force a reset.
+    /// Consecutive outliers within `outlier_ns` of the first that force a reset.
     pub reset_after: u32,
     /// Statistics since construction.
     pub resets: u32,
@@ -149,9 +151,12 @@ impl Default for ClockFilter {
             last_ns: 0,
             outliers: 0,
             last_outlier_frame: 0,
+            step_ns: 0,
             gain: 0.04,
             max_slew_ns: 150_000.0,
-            outlier_ns: 12_000_000,
+            // Above the 0..4 ms burst jitter in the shared-mode simulation,
+            // below a single display interval at 120 Hz.
+            outlier_ns: 6_000_000,
             reset_after: 4,
             resets: 0,
             rejected: 0,
@@ -198,7 +203,7 @@ impl ClockFilter {
         }
         let residual = ns as f64 - self.predict_ns(frame);
         let residual_ns = residual.round() as i64;
-        if residual_ns.abs() > self.outlier_ns {
+        if residual_ns.unsigned_abs() > self.outlier_ns as u64 {
             // Polls can outpace presentation. Count each advancing position
             // once, but still accept a corrected timestamp for the same frame.
             if self.outliers > 0 && frame <= self.last_outlier_frame {
@@ -206,6 +211,12 @@ impl ClockFilter {
                 return ClockUpdate::Stale;
             }
             self.last_outlier_frame = frame;
+            // Opposite spikes, or steps of very different sizes, are not
+            // evidence for one jump. Compare with the first to bound drift.
+            if self.outliers == 0 || residual_ns.abs_diff(self.step_ns) > self.outlier_ns as u64 {
+                self.step_ns = residual_ns;
+                self.outliers = 0;
+            }
             self.outliers += 1;
             if self.outliers >= self.reset_after {
                 self.seed(epoch, rate, frame, ns);
@@ -220,6 +231,12 @@ impl ClockFilter {
         self.max_residual_ns = self.max_residual_ns.max(residual_ns.abs());
         self.corr_ns += (residual * self.gain).clamp(-self.max_slew_ns, self.max_slew_ns);
         ClockUpdate::Ok { residual_ns }
+    }
+
+    /// The old mapping may be wrong. Wait for a correction or a confirmed
+    /// step before using it for judgement, including across repeat polls.
+    pub fn suspect(&self) -> bool {
+        self.outliers != 0
     }
 
     /// Age of the last accepted presentation sample. The anchor itself
@@ -395,6 +412,42 @@ mod tests {
         assert_eq!(fl.anchor(0).unwrap().epoch, 2);
         assert_eq!(fl.resets, 4);
         assert_eq!(fl.rejected, 4);
+    }
+
+    #[test]
+    fn a_small_step_recovers_in_four_advancing_stamps() {
+        for (seed, step) in [(0, 10_000_000), (0, -10_000_000), (8_000_000, 0)] {
+            let mut fl = ClockFilter::default();
+            fl.update(1, RATE, 0, T0 + seed);
+            for i in 1..=4 {
+                let f = i * 480;
+                let update = fl.update(1, RATE, f, true_ns(f, 0.0) + step);
+                if i < 4 {
+                    assert!(matches!(update, ClockUpdate::Outlier { .. }), "{update:?}");
+                    assert_eq!(fl.update(1, RATE, f, true_ns(f, 0.0) + step), ClockUpdate::Stale);
+                    assert!(fl.suspect());
+                } else {
+                    assert_eq!(update, ClockUpdate::Reset);
+                    assert!(!fl.suspect());
+                    assert_eq!(err_ns(&fl, f, 0.0), step);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn inconsistent_spikes_do_not_confirm_each_other() {
+        for other in [-40_000_000, 80_000_000] {
+            let mut fl = ClockFilter::default();
+            fl.update(1, RATE, 0, T0);
+            for i in 1..=8 {
+                let f = i * 4800;
+                let spike = if i % 2 == 0 { other } else { 40_000_000 };
+                fl.update(1, RATE, f, true_ns(f, 0.0) + spike);
+            }
+            assert_eq!(fl.resets, 1);
+            assert_eq!(err_ns(&fl, 48_000, 0.0), 0);
+        }
     }
 
     #[test]

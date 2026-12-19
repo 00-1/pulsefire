@@ -232,6 +232,7 @@ pub enum ReplayError {
     BadPose(usize),
     ChartMismatch,
     BadRate,
+    BadHead,
     BadFlags(u32),
     /// Recorded under judgement rules this build cannot reproduce.
     UnsupportedRules(u16),
@@ -405,6 +406,9 @@ impl Replay {
         if header.flags & !KNOWN_FLAGS != 0 || header.flags & LEAN_MASK == LEAN_MASK || (header.flags & MOD_MASK).count_ones() > 1 {
             return Err(ReplayError::BadFlags(header.flags));
         }
+        if !header.head.dot(header.head).is_finite() {
+            return Err(ReplayError::BadHead);
+        }
         if header.rate == 0 {
             return Err(ReplayError::BadRate);
         }
@@ -432,6 +436,14 @@ impl Replay {
                 _ => return Err(ReplayError::BadRecord(i)),
             };
             let ray = Ray { origin: r.vec3()?, dir: r.vec3()? };
+            // Reject overflow in normalisation too. Release and Sync
+            // can carry a zero placeholder direction.
+            let d2 = ray.dir.dot(ray.dir);
+            if !ray.origin.dot(ray.origin).is_finite() || !d2.is_finite()
+                || (matches!(kind, InputKind::Press | InputKind::Aim) && !d2.is_normal())
+            {
+                return Err(ReplayError::BadRecord(i));
+            }
             inputs.push(Input { frame, hand, kind, ray });
         }
         let mut poses = Vec::new();
@@ -454,7 +466,15 @@ impl Replay {
                     }
                     *h = match valid {
                         0 => None,
-                        1 => Some(HandSample::decode(p, q)),
+                        1 => {
+                            // Rounding four unit quaternion components to
+                            // i16 moves the length by at most one unit.
+                            let len2: i64 = q.iter().map(|&c| i64::from(c).pow(2)).sum();
+                            if !(32765_i64.pow(2)..=32769_i64.pow(2)).contains(&len2) {
+                                return Err(ReplayError::BadPose(i));
+                            }
+                            Some(HandSample::decode(p, q))
+                        }
                         _ => return Err(ReplayError::BadPose(i)),
                     };
                 }
@@ -559,6 +579,33 @@ mod tests {
         let mut other = c.clone();
         other.notes.pop();
         assert_eq!(r.play_back(&other).unwrap_err(), ReplayError::ChartMismatch);
+    }
+
+    #[test]
+    fn reject_invalid_geometry_before_judging_or_drawing() {
+        let mut r = Replay::new(&chart(), 48_000, &Arena::default(), false);
+        r.record_pause(0);
+        r.record_pose(0, [None; 2], Some(hand(0.0, 0.5)), 1);
+        let mut bytes = r.to_bytes();
+        let rot = bytes.len() - 8;
+        for c in [0, 127] {
+            bytes[rot..].fill(c);
+            assert_eq!(Replay::from_bytes(&bytes).unwrap_err(), ReplayError::BadPose(0));
+        }
+        for bad in [f32::NAN, f32::INFINITY, f32::MAX] {
+            let mut file = r.clone();
+            file.header.head.y = bad;
+            assert_eq!(Replay::from_bytes(&file.to_bytes()).unwrap_err(), ReplayError::BadHead);
+            file.header.head.y = 1.6;
+            file.inputs[0].ray.origin.x = bad;
+            assert_eq!(Replay::from_bytes(&file.to_bytes()).unwrap_err(), ReplayError::BadRecord(0));
+        }
+        r.inputs[0].ray.dir = Vec3::ZERO;
+        assert_eq!(Replay::from_bytes(&r.to_bytes()).unwrap(), r);
+        for kind in [InputKind::Press, InputKind::Aim] {
+            r.inputs[0].kind = kind;
+            assert_eq!(Replay::from_bytes(&r.to_bytes()).unwrap_err(), ReplayError::BadRecord(0));
+        }
     }
 
     #[test]

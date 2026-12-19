@@ -120,7 +120,10 @@ impl Faces {
         for k in 0..4 {
             self.ruin(theme, piece, k);
         }
-        self.litter(theme, piece);
+        // The last biomes have a finer set of their own: see `detail`.
+        if !detail::covers(theme) {
+            self.litter(theme, piece);
+        }
     }
 
     fn gate(&mut self, theme: usize) {

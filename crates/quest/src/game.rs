@@ -10,6 +10,11 @@
 //! Everything here is deterministic and allocation-free per frame once the
 //! vectors have grown, and is unit-tested on Linux.
 
+mod grade;
+mod hold_input;
+
+use self::grade::Grades;
+use self::hold_input::AimQueue;
 use pulsefire_core::modifier::{fade_visibility, Modifier};
 use pulsefire_core::pace::Pace;
 use std::sync::Arc;
@@ -27,6 +32,7 @@ use pulsefire_game::progress::SectionAcc;
 use pulsefire_game::tutorial::Demo;
 
 use crate::debris::{self, Burst, Voxel};
+use crate::armour;
 use crate::finale::{Finale, Finish};
 use crate::math::{self, Quat, QUAT_ID};
 use crate::mesh::{MeshId, MESH_COUNT, RING_INNER};
@@ -199,52 +205,6 @@ const MAX_KICKS: usize = 32;
 const RECOIL_M: f32 = 0.025;
 /// Live one-shot effects (miss ghosts, judgement marks, shock rings).
 const MAX_FX: usize = 24;
-/// Aim samples buffered per hand. Samples are stamped at the display frame
-/// plus the visual offset and drained at the poll frame minus the input
-/// offset and `late_grace`, so the queue spans display lead + input offset
-/// + visual offset + 50 ms: up to ~500 ms (+250 / +150 ms offsets), 60 polls
-/// at 120 Hz. Calibrated offsets nearly cancel out on a late audio output.
-const AIM_QUEUE: usize = 64;
-
-/// Held-trigger aim rays per hand with the song frame they were sampled at,
-/// oldest first. Fixed size: never allocates on the XR thread.
-#[derive(Clone, Copy)]
-struct AimQueue {
-    buf: [(i64, Ray); AIM_QUEUE],
-    len: usize,
-}
-
-impl Default for AimQueue {
-    fn default() -> Self {
-        AimQueue { buf: [(0, Ray { origin: Vec3::ZERO, dir: Vec3::ZERO }); AIM_QUEUE], len: 0 }
-    }
-}
-
-impl AimQueue {
-    fn push(&mut self, frame: i64, ray: Ray) {
-        // Song time ran backwards (pause rewind): older samples are stale.
-        if self.len > 0 && frame < self.buf[self.len - 1].0 {
-            self.len = 0;
-        }
-        if self.len == AIM_QUEUE {
-            // Full: replace the newest sample. Dropping the oldest would drop
-            // the next one due every poll, and none would ever be judged.
-            self.len -= 1;
-        }
-        self.buf[self.len] = (frame, ray);
-        self.len += 1;
-    }
-
-    /// Remove and return (via `out`) every sample at or before `upto`.
-    fn drain_to(&mut self, upto: i64, hand: Hand, out: &mut Vec<Input>) {
-        let n = self.buf[..self.len].iter().take_while(|s| s.0 <= upto).count();
-        for &(frame, ray) in &self.buf[..n] {
-            out.push(Input { frame, hand, kind: InputKind::Aim, ray });
-        }
-        self.buf.copy_within(n..self.len, 0);
-        self.len -= n;
-    }
-}
 const MAX_MARKS: usize = 6;
 const GHOST_SECS: f64 = 0.2;
 const MARK_SECS: f64 = 0.4;
@@ -902,48 +862,6 @@ impl Play {
         }
     }
 
-    /// Per-frame hold input: trigger state and release edges (song frames,
-    /// when the runtime reported one) polled at song frame `now`, and each
-    /// hand's aim at `aim_frame`, the frame the hold cursor is drawn at for
-    /// the display time the hands were located at. Releases without an edge
-    /// time are stamped `late_grace` before `now`, and aim samples wait until
-    /// `now - late_grace` reaches them, so neither overtakes a trigger edge
-    /// still in flight. Each aim sample keeps its own frame: the judge
-    /// compares it with the cursor as drawn when the hand was there (a player
-    /// tracking a fast hold exactly never leaves the tube). Call after
-    /// `shoot` and before `update` each frame.
-    pub fn hold_input(&mut self, now: i64, aim_frame: i64, held: [bool; 2], hands: &[HandPose; 2], releases: [Option<i64>; 2]) {
-        let due = now - self.judge.windows.late_grace;
-        for (h, hp) in hands.iter().enumerate() {
-            let hand = if h == 0 { Hand::Left } else { Hand::Right };
-            let ray = Ray { origin: v(hp.pos), dir: v(hp.forward()) };
-            let active = self.judge.active_hold(hand).is_some();
-            let release = if let Some(edge) = releases[h].filter(|_| self.was_held[h] || active) {
-                Some(edge.max(self.last_press[h].saturating_add(1)))
-            } else if self.was_held[h] && !held[h] {
-                // A tap shorter than the stamp lag still releases after its press.
-                Some(due.max(self.last_press[h].saturating_add(1)))
-            } else {
-                None
-            };
-            match release {
-                Some(frame) => {
-                    // Samples from before the release still count; none after it.
-                    self.aims[h].drain_to(frame, hand, &mut self.pending);
-                    self.aims[h].len = 0;
-                    self.pending.push(Input { frame, hand, kind: InputKind::Release, ray });
-                }
-                None => {
-                    if held[h] && active && hp.valid {
-                        self.aims[h].push(aim_frame, ray);
-                    }
-                    self.aims[h].drain_to(due, hand, &mut self.pending);
-                }
-            }
-            self.was_held[h] = held[h];
-        }
-    }
-
     /// Judge pending shots and expire overdue notes at song frame `now`.
     pub fn update(&mut self, now: i64, t: f64, cues: &mut Vec<Cue>) {
         self.clear_outcomes();
@@ -1179,6 +1097,11 @@ impl Play {
             }
             _ => {}
         }
+        // Use the tier earned on this shot, before the arena lights ease up.
+        let heat = match o.judgement {
+            Judgement::Perfect | Judgement::Great | Judgement::Good => show::heat_for(self.score.multiplier()),
+            _ => 0.0,
+        };
         let pip = matches!(o.part, Part::Pip(_));
         let p = a(o.pos);
         match o.judgement {
@@ -1200,7 +1123,7 @@ impl Play {
                     Judgement::Great => (2.0, 0.18, [0.26, 0.28, 0.3]),
                     _ => (1.6, 0.15, [0.12, 0.12, 0.14]),
                 };
-                let radius = self.judge.radius * scale;
+                let radius = self.judge.radius * scale * (1.0 + 0.4 * heat);
                 self.push_fx(Fx { kind: FxKind::Shock { radius, secs }, pos: p, t0: t, colour });
             }
             Judgement::MineHit => {
@@ -1232,12 +1155,13 @@ impl Play {
                 Judgement::MineHit => (1.0, 80),
                 _ => (0.5, 15),
             };
-            let amplitude = if pip { amplitude * 0.8 } else { amplitude };
+            // Preserve the opening pulse and grade spacing. Perfect reaches full strength at x8.
+            let amplitude = (amplitude + 0.1 * heat) * if pip { 0.8 } else { 1.0 };
             cues.push(Cue::Haptic { hand: h as usize, amplitude, ms });
             self.last_hit[h as usize] = t;
         }
         if burst > 0.0 {
-            let count = (PARTICLES_PER_HIT as f32 * burst * if pip { 0.5 } else { 1.0 }).round() as u32;
+            let count = (PARTICLES_PER_HIT as f32 * burst * (1.0 + 0.75 * heat) * if pip { 0.5 } else { 1.0 }).round() as u32;
             // The target breaks into its own colour, with the grade's in it.
             let kind = o.note_id.and_then(|id| self.judge.targets().iter().find(|g| g.id == id)).map(|g| g.kind);
             let body = match (o.judgement, kind) {
@@ -1296,6 +1220,19 @@ impl Play {
     /// `sights` false draws the blasters without laser sights (paused: the
     /// menu pointer is the only laser).
     pub fn build_scene_with(&self, frame: i64, t: f64, beat: f64, pulses: Option<&PulseTrack>, sights: bool, hands: &[HandPose; 2], scene: &mut Scene) {
+        let mut grades = Grades::new(self, t, self.judge.arena.head);
+        self.draw_scene(frame, t, beat, pulses, sights, hands, &mut grades, scene);
+    }
+
+    /// A live or watched run uses the viewer's current head for occlusion.
+    /// Static captures above use the arena centre and leave the play untouched.
+    pub(crate) fn build_tracked_scene(&mut self, frame: i64, t: f64, beat: f64, pulses: &PulseTrack, sights: bool, hands: &[HandPose; 2], head: [f32; 3], scene: &mut Scene) {
+        let mut grades = Grades::new(self, t, v(head));
+        self.draw_scene(frame, t, beat, Some(pulses), sights, hands, &mut grades, scene);
+        grades.retire(&mut self.fx);
+    }
+
+    fn draw_scene(&self, frame: i64, t: f64, beat: f64, pulses: Option<&PulseTrack>, sights: bool, hands: &[HandPose; 2], grades: &mut Grades, scene: &mut Scene) {
         let calm = self.view.reduce_motion;
         let pulse = if calm { ArenaPulse::default() } else { pulses.map_or_else(|| ArenaPulse::every_beat(beat), |p| p.at(beat)) };
         // Restore saturation over the mine shockwave's lifetime.
@@ -1312,10 +1249,11 @@ impl Play {
             if live <= 0.0 {
                 break;
             }
-            if self.judge.state(i) != TargetState::Pending {
+            // An armour plate is drawn on its body, not as its own shell.
+            let tg = self.judge.targets()[i];
+            if self.judge.state(i) != TargetState::Pending || !self.judge.is_front(i) || !self.judge.in_range(&tg, frame) {
                 continue;
             }
-            let tg = self.judge.targets()[i];
             let p = a(self.judge.position(&tg, frame));
             // Reduce motion: no shell wobble (the judged position is the same either way).
             let k = if calm { [0.0; 3] } else { self.shell_offset(i, t) };
@@ -1356,6 +1294,7 @@ impl Play {
                     // GAME_DESIGN §2: a dark faceted shell with slow purple
                     // thorns in an X. It never brightens like a target (bright = shoot).
                     let s = size * (0.9 + 0.15 * pulse.kick);
+                    grades.protect(p, s * MINE_THORN);
                     let shell = scale3(MINE_SHELL, self.view.brightness);
                     scene.push(MeshId::Spike, p, [s, s * 1.4, s], spin, [shell[0], shell[1], shell[2], MINE_SHELL_GLOW * live]);
                     let rim = scale3(MINE_RIM, self.view.brightness);
@@ -1367,6 +1306,10 @@ impl Play {
                 }
                 _ => {
                     shell_scene(scene, self.view.shell, p, size, t as f32, tg.id as f32, [c[0], c[1], c[2], glow_k]);
+                    let plates = self.judge.plates_left(i);
+                    if plates > 0 {
+                        armour::armour_scene(scene, p, size, self.face_head(p), plates, if calm { 0.0 } else { beat as f32 }, c);
+                    }
                     // Shape cue for hand-coloured targets: a notch on that side.
                     let side = match tg.kind {
                         NoteKind::Left => -1.0,
@@ -1391,12 +1334,15 @@ impl Play {
             if tg.kind != NoteKind::Mine && to_hit < RING_SECS && to_hit > -0.1 {
                 let k = (to_hit / RING_SECS).max(0.0);
                 let rs = ring_scale(size, to_hit);
+                grades.protect(p, rs);
                 scene.push(MeshId::Ring, p, [rs, rs, 1.0], self.face_head(p), [c[0], c[1], c[2], (0.4 + 0.6 * (1.0 - k)) * vis]);
+            } else if tg.kind != NoteKind::Mine {
+                grades.protect(p, size);
             }
         }
 
         if live > 0.0 {
-            self.hold_scene(frame, t, live, scene);
+            self.hold_scene(frame, t, live, grades, scene);
         }
 
         for tr in &self.tracers {
@@ -1408,7 +1354,7 @@ impl Play {
             p.draw(t, scene);
         }
 
-        self.fx_scene(t, calm, scene);
+        self.fx_scene(t, calm, grades, scene);
         if let Some(f) = &self.finale {
             f.scene(head, t, &self.view, scene);
         }
@@ -1489,7 +1435,7 @@ impl Play {
 
     /// Miss ghosts, judgement marks and shock rings.
     /// `calm` (reduce motion) drops the expanding shock rings.
-    fn fx_scene(&self, t: f64, calm: bool, scene: &mut Scene) {
+    fn fx_scene(&self, t: f64, calm: bool, grades: &Grades, scene: &mut Scene) {
         let head = a(self.judge.arena.head);
         for f in &self.fx {
             let age = (t - f.t0).max(0.0);
@@ -1498,10 +1444,6 @@ impl Play {
                 continue;
             }
             let c = f.colour;
-            let face = math::quat_mul(
-                math::quat_look([head[0] - f.pos[0], 0.0, head[2] - f.pos[2]]),
-                math::quat_axis_angle([0.0, 1.0, 0.0], std::f32::consts::PI),
-            );
             match f.kind {
                 FxKind::Ghost { size } => {
                     debris::crumble(scene, f.pos, size, c, k);
@@ -1510,28 +1452,14 @@ impl Play {
                 FxKind::Shock { radius, .. } => {
                     let r = radius * (0.4 + 0.6 * (1.0 - (1.0 - k) * (1.0 - k)));
                     let dim = 1.0 - k;
-                    scene.push(MeshId::Shock, f.pos, [r, r, 1.0], face, [c[0], c[1], c[2], dim]);
+                    scene.push(MeshId::Shock, f.pos, [r, r, 1.0], self.face_head(f.pos), [c[0], c[1], c[2], dim]);
                     // Flash inside the ring, gone well before it.
                     glow(scene, head, f.pos, radius, c, dim * dim * dim, false);
                 }
-                FxKind::Mark(j) => {
-                    let word = match j {
-                        Judgement::Perfect => "PERFECT",
-                        Judgement::Great => "GREAT",
-                        Judgement::Good => "GOOD",
-                        _ => "MISS",
-                    };
-                    // ~0.25 m tall at the strike shell (about 2 degrees), rising and shrinking out.
-                    // Nearly gone in size by the end: the text is solid, so one
-                    // only dimmed is a black word over the next target.
-                    let px = 0.036 * (1.0 - 0.85 * k * k);
-                    let rise = 0.35 * (1.0 - (1.0 - k) * (1.0 - k));
-                    let centre = [f.pos[0], f.pos[1] + self.judge.radius * 1.3 + rise, f.pos[2]];
-                    let dim = 1.0 - k * k;
-                    text(scene, word, centre, face, px, [c[0] * dim, c[1] * dim, c[2] * dim, 1.0]);
-                }
+                FxKind::Mark(_) => {} // Prepared together before the target loop.
             }
         }
+        grades.draw(scene);
     }
 }
 
@@ -1570,7 +1498,7 @@ impl Play {
             scene.push(MeshId::Ring, p, [r, r, 1.0], face, c);
         };
         for i in j.visible_range(frame) {
-            if j.state(i) != TargetState::Pending {
+            if j.state(i) != TargetState::Pending || !j.is_front(i) {
                 continue;
             }
             let tg = j.targets()[i];
@@ -1634,7 +1562,7 @@ impl Play {
         }
     }
 
-    fn hold_scene(&self, frame: i64, t: f64, live: f32, scene: &mut Scene) {
+    fn hold_scene(&self, frame: i64, t: f64, live: f32, grades: &mut Grades, scene: &mut Scene) {
         const STEPS: usize = 12;
         let approach = self.judge.approach_frames();
         for h in self.judge.holds() {
@@ -1664,6 +1592,7 @@ impl Play {
                 let c = a(self.judge.hold_cursor(h, frame));
                 let wob = 1.0 + 0.08 * ((t * 18.0).sin() as f32);
                 let s = self.judge.tube_radius() * 0.8 * wob * live;
+                grades.protect(c, s);
                 let spin = math::quat_axis_angle([0.0, 1.0, 0.0], t as f32 * 4.0);
                 scene.push(MeshId::Gem, c, [s; 3], spin, [colour[0], colour[1], colour[2], live]);
                 glow(scene, a(self.judge.arena.head), c, s * 2.2, colour, HALO_LEVEL * bright, false);
@@ -2336,36 +2265,6 @@ mod tests {
     const RATE: u32 = 48_000;
 
     #[test]
-    fn aim_queue_keeps_draining_when_the_offsets_exceed_its_span() {
-        let ray = |x: f32| Ray { origin: Vec3 { x, y: 0.0, z: 0.0 }, dir: Vec3 { x: 0.0, y: 0.0, z: -1.0 } };
-        // Worst case: 350 ms between stamp and drain at 120 Hz (400 frames a poll).
-        let (step, lag) = (400i64, 350 * 48);
-        let mut q = AimQueue::default();
-        let mut out = Vec::new();
-        for k in 0..300i64 {
-            q.push(k * step, ray(k as f32));
-            q.drain_to(k * step - lag, Hand::Left, &mut out);
-        }
-        assert!(q.len <= AIM_QUEUE);
-        let frames: Vec<i64> = out.iter().map(|i| i.frame).collect();
-        // Every sample due by the end was judged, in order.
-        let due = (0..300i64).filter(|k| k * step <= 299 * step - lag).count();
-        assert_eq!(frames.len(), due, "{} of {due}", frames.len());
-        assert!(frames.windows(2).all(|w| w[0] < w[1]));
-        // Past capacity (4x the span): still flowing, newest replaced.
-        let mut q = AimQueue::default();
-        out.clear();
-        for k in 0..1000i64 {
-            q.push(k * step, ray(k as f32));
-            q.drain_to(k * step - 4 * AIM_QUEUE as i64 * step, Hand::Left, &mut out);
-        }
-        // 64 slots over a 256-poll span: about one sample in four, never none.
-        assert!(out.len() > 100, "{}", out.len());
-        assert!(out.windows(2).all(|w| w[0].frame < w[1].frame));
-        assert_eq!(out[0].frame, 0, "the oldest sample is judged");
-    }
-
-    #[test]
     fn gaze_point_lies_on_the_shell_along_the_head_forward() {
         let c = [0.0, 1.6, 0.0];
         let ahead = HandPose { pos: c, rot: math::QUAT_ID, valid: true };
@@ -2391,6 +2290,25 @@ mod tests {
     fn play() -> Play {
         let song = Song::generate(find("first-light").unwrap());
         Play::new(&song.chart(Difficulty::Normal), RATE, [0.0, 1.6, 0.0])
+    }
+
+    #[test]
+    fn perfect_impact_builds_with_each_multiplier_tier() {
+        let mut p = play();
+        let pos = Vec3 { x: 0.0, y: 1.6, z: -7.0 };
+        let o = Outcome { note_id: Some(3), judgement: Judgement::Perfect, error: 0, hand: Some(Hand::Right), frame: 0, pos, part: Part::Note };
+        let mut previous = (0.0, 0.0);
+        for (streak, shards) in [(0, 24), (10, 30), (30, 36), (60, 42)] {
+            p.score.streak = streak;
+            p.particles.clear();
+            let mut cues = Vec::new();
+            p.feedback(&o, 1.0, &mut cues);
+            assert_eq!(p.particles.len(), shards);
+            let FxKind::Shock { radius, .. } = p.fx.last().unwrap().kind else { panic!("missing ring") };
+            let Cue::Haptic { amplitude, ms: 25, .. } = cues.last().unwrap() else { panic!("missing pulse") };
+            assert!(radius > previous.0 && *amplitude > previous.1 && *amplitude <= 1.0);
+            previous = (radius, *amplitude);
+        }
     }
 
     #[test]
@@ -2725,7 +2643,8 @@ mod tests {
             p.fx.clear();
             p.push_fx(Fx { kind, pos, t0: 0.0, colour: [0.9; 3] });
             let mut sc = Scene::default();
-            p.fx_scene(0.97 * fx_secs(kind), false, &mut sc);
+            let t = 0.97 * fx_secs(kind);
+            p.fx_scene(t, false, &Grades::new(&p, t, p.judge.arena.head), &mut sc);
             assert!(!sc.is_empty());
             for (m, list) in sc.lists.iter().enumerate().filter(|(m, _)| !crate::mesh::is_glow(*m)) {
                 for i in list {
@@ -3168,15 +3087,19 @@ mod tests {
         let (back, _) = p.replay.play_back(&chart).unwrap();
         assert_eq!(format!("{back:?}"), format!("{:?}", p.score), "play_back");
 
-        let mut q = Play::new(&chart, RATE, [0.0, 1.6, 0.0]);
-        let mut next = 0;
-        let mut f = head - 48_000;
-        while f < 200_000 {
-            q.watch(&p.replay.inputs, &mut next, f, 0.0, &mut cues);
-            f += 533;
+        let saved = Replay::from_bytes(&p.replay.to_bytes()).unwrap();
+        // 90, 120 and 72 Hz, then a stall across the late release.
+        for step in [533, 400, 667, 9600] {
+            let mut q = Play::with_arena(&chart, RATE, saved.arena());
+            let mut next = 0;
+            let mut f = head - 48_000;
+            while f <= 210_000 {
+                q.watch(&saved.inputs, &mut next, f, 0.0, &mut cues);
+                f += step;
+            }
+            assert_eq!(next, saved.inputs.len());
+            assert_eq!(format!("{:?}", q.score), format!("{:?}", p.score), "watch step {step}");
         }
-        assert_eq!(next, p.replay.inputs.len());
-        assert_eq!(format!("{:?}", q.score), format!("{:?}", p.score), "watch");
     }
 
     /// A fast hold (4 columns = 48 degrees in half a second) tracked exactly

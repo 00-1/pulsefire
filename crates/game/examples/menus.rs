@@ -316,7 +316,8 @@ fn main() {
     s.fe.profile.career.add(18_402, 356);
     s.click(Act::Records);
     s.fe.profile.career.secs = 15_000;
-    s.shot("24-records", Some(Act::Record(3, Difficulty::Hard)));
+    s.shot("24-records", None);
+    s.shot("24-records-best", Some(Act::Record(3, Difficulty::Hard)));
     s.click(Act::Back);
     s.click(Act::Rewards);
     s.shot("25-rewards", Some(Act::Equip(pulsefire_game::Key::TracerColour, 2)));

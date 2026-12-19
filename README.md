@@ -11,7 +11,7 @@ A VR rhythm shooter for Meta Quest 3 and 3S. Native Rust on OpenXR, Vulkan and A
 Needs a Quest in developer mode, `adb` and the GitHub CLI.
 
 ```
-gh run list -R 00-1/pulsefire -w "Android APK" -L 3
+gh run list -R 00-1/pulsefire -w "Android APK" -b main -e push -s success -L 3
 gh run download <id> -R 00-1/pulsefire -n pulsefire-quest-apk -D pf
 adb install -r pf/pulsefire-debug.apk
 ```

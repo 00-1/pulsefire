@@ -36,6 +36,8 @@ pub enum Stage {
     Holds,
     Twins,
     Bursts,
+    /// Armoured targets: one lock point shot on two or three beats.
+    Armour,
     Mines,
     /// Scored mixed run, cannot fail.
     Mix,
@@ -53,7 +55,7 @@ pub enum Demo {
     HoldPath,
 }
 
-pub const STAGES: [Stage; 7] = [Stage::Pulse, Stage::Colours, Stage::Holds, Stage::Twins, Stage::Bursts, Stage::Mines, Stage::Mix];
+pub const STAGES: [Stage; 8] = [Stage::Pulse, Stage::Colours, Stage::Holds, Stage::Twins, Stage::Bursts, Stage::Armour, Stage::Mines, Stage::Mix];
 
 impl Stage {
     pub fn label(self) -> &'static str {
@@ -63,6 +65,7 @@ impl Stage {
             Stage::Holds => "HOLD",
             Stage::Twins => "TWIN",
             Stage::Bursts => "BURST",
+            Stage::Armour => "ARMOR",
             Stage::Mines => "MINE",
             Stage::Mix => "MIX",
         }
@@ -87,7 +90,7 @@ impl Stage {
 }
 
 // Practice track: First Light's sound, long enough for the worst case
-// (six stages x three tries plus the mixed run, with gaps).
+// (seven stages x three tries plus the mixed run, with gaps).
 const PRACTICE: &[(Section, u32)] = &[
     (Section::Intro, 2),
     (Section::Build, 2),
@@ -109,10 +112,12 @@ const PRACTICE: &[(Section, u32)] = &[
     (Section::Break, 4),
     (Section::Drop, 8),
     (Section::Drop, 8),
+    (Section::Verse, 4),
+    (Section::Drop, 8),
     (Section::Outro, 4),
 ];
 
-/// The tutorial's music: First Light's voices and tempo, 132 bars long.
+/// The tutorial's music: First Light's voices and tempo, 144 bars long.
 pub fn practice_spec() -> SongSpec {
     let tut = CATALOGUE.iter().find(|s| s.tutorial).copied().unwrap_or(CATALOGUE[0]);
     SongSpec { id: "first-light-practice", sections: PRACTICE, ..tut }
@@ -152,6 +157,11 @@ impl Draft {
     }
     fn burst(&mut self, beat: f32, col: u8, row: f32, n: u8, dir: (f32, f32)) {
         let shape = Shape::Burst { n, step: BEAT / 2, dir };
+        let note = Note { shape, ..Note::tap(self.id(), self.at(beat), NoteKind::Any, col, row) };
+        self.notes.push(note);
+    }
+    fn armour(&mut self, beat: f32, col: u8, row: f32, hits: u8) {
+        let shape = Shape::Armor { hits, step: BEAT };
         let note = Note { shape, ..Note::tap(self.id(), self.at(beat), NoteKind::Any, col, row) };
         self.notes.push(note);
     }
@@ -198,6 +208,13 @@ pub fn stage_notes(stage: Stage, start_bar: u64) -> Vec<Note> {
             d.burst(8.0, 3, 1.0, 3, (0.0, 0.5));
             d.burst(12.0, 4, 2.0, 4, (-1.0, 0.25));
         }
+        Stage::Armour => {
+            // Two hits, then three: the plates count the shots still owed.
+            d.armour(0.0, 3, 2.0, 2);
+            d.armour(4.0, 2, 2.5, 2);
+            d.armour(8.0, 4, 2.5, 3);
+            d.armour(12.0, 3, 3.0, 3);
+        }
         Stage::Mines => {
             let taps = [(3, 2.0), (2, 2.5), (4, 2.5), (3, 3.0), (2, 2.0), (4, 2.0), (3, 2.5), (3, 2.0)];
             let mines = [(3, 3.0), (3, 2.0), (2, 3.0), (4, 2.0), (3, 2.5), (2, 2.0), (4, 3.0)];
@@ -227,7 +244,7 @@ pub fn stage_notes(stage: Stage, start_bar: u64) -> Vec<Note> {
             d.twin(22.0, (2, 3.0), (4, 3.0));
             d.hold(24.0, R, 3.0, &[(5.0, 2.0), (4.0, 3.0)]);
             d.burst(28.0, 5, 2.0, 3, (-1.0, 0.0));
-            d.tap(30.0, Any, 3, 2.0);
+            d.armour(30.0, 3, 2.0, 2);
             d.tap(32.0, L, 2, 2.0);
             d.tap(33.0, R, 4, 2.0);
             d.tap(34.0, L, 1, 2.5);
@@ -317,7 +334,13 @@ impl Tutorial {
 
     /// Chart for the current stage's next attempt starting at `start_bar`.
     pub fn chart(&self, start_bar: u64) -> Chart {
-        stage_chart(self.stage(), start_bar)
+        let mut chart = stage_chart(self.stage(), start_bar);
+        if self.stage() == Stage::Pulse && self.tries > 0 {
+            // Keep the familiar downbeats, but give a struggling player
+            // a full bar to read the timing meter and line up the next shot.
+            chart.notes.retain(|n| n.tick % BAR == 0);
+        }
+        chart
     }
 
     /// The attempt is over (all its notes judged). `t` is the effects clock.
@@ -461,9 +484,11 @@ mod tests {
         assert!(kinds(Stage::Holds).iter().all(|n| matches!(n.shape, Shape::Hold { .. })));
         assert!(kinds(Stage::Twins).iter().all(|n| matches!(n.shape, Shape::Twin { .. })));
         assert!(kinds(Stage::Bursts).iter().all(|n| matches!(n.shape, Shape::Burst { .. })));
+        assert!(kinds(Stage::Armour).iter().all(|n| matches!(n.shape, Shape::Armor { .. })));
         assert!(kinds(Stage::Mines).iter().any(|n| n.kind == NoteKind::Mine));
         let mix = kinds(Stage::Mix);
-        let wants: [fn(&Note) -> bool; 4] = [
+        let wants: [fn(&Note) -> bool; 5] = [
+            |n| matches!(n.shape, Shape::Armor { .. }),
             |n| matches!(n.shape, Shape::Hold { .. }),
             |n| matches!(n.shape, Shape::Twin { .. }),
             |n| matches!(n.shape, Shape::Burst { .. }),
@@ -503,6 +528,47 @@ mod tests {
     }
 
     #[test]
+    fn pulse_one_hand_retries_then_passes_on_three_downbeats() {
+        use pulsefire_core::{chart::Hand, geom::Ray, judge::Shot};
+
+        for seated in [false, true] {
+            for hand in [Hand::Left, Hand::Right] {
+                let mut tut = Tutorial::new();
+                for (bar, hits, verdict) in [(1, 5, Verdict::Retry), (6, 2, Verdict::Retry), (11, 3, Verdict::Passed)] {
+                    let chart = tut.chart(bar);
+                    let ticks: Vec<_> = chart.notes.iter().map(|n| n.tick).collect();
+                    if bar == 1 {
+                        assert_eq!(ticks.len(), 8);
+                    } else {
+                        assert_eq!(ticks, [0, 1, 2, 3].map(|i| (bar + i) * BAR));
+                        chart.validate().unwrap();
+                    }
+
+                    let arena = Arena { seated, ..Arena::default() };
+                    let mut judge = Judge::new(&chart, 48_000, arena);
+                    // Miss the opening beat(s), then catch up with one controller.
+                    let x = if hand == Hand::Left { -0.2 } else { 0.2 };
+                    let origin = arena.head + v3(x, -0.3, -0.3);
+                    let mut shots = Vec::new();
+                    for t in &judge.targets()[ticks.len() - hits..] {
+                        let dir = judge.position(t, t.frame) - origin;
+                        shots.push(Shot { frame: t.frame, hand, ray: Ray { origin, dir } });
+                    }
+                    let mut out = Vec::new();
+                    judge.update(&shots, judge.last_frame() + 48_000, &mut out);
+                    let mut score = ScoreState::new(chart.difficulty, true);
+                    for o in &out {
+                        score.apply(o);
+                    }
+                    assert_eq!(score.perfect as usize, hits);
+                    assert_eq!(tut.finish(&score, bar as f64 * 4.0), verdict);
+                }
+                assert_eq!(tut.stage(), Stage::Colours);
+            }
+        }
+    }
+
+    #[test]
     fn retries_then_moves_on_and_ends_after_the_mix() {
         let idle = ScoreState::new(Difficulty::Easy, true);
         let mut t = Tutorial::new();
@@ -512,7 +578,7 @@ mod tests {
         assert_eq!(t.finish(&idle, 1.0), Verdict::Retry);
         assert_eq!(t.finish(&idle, 2.0), Verdict::MovedOn);
         assert_eq!((t.stage(), t.try_no()), (Stage::Colours, 1));
-        for st in &STAGES[1..6] {
+        for st in &STAGES[1..STAGES.len() - 1] {
             let s = perfect_score(&stage_chart(*st, 0));
             assert_eq!(t.finish(&s, 3.0), Verdict::Passed, "{st:?}");
         }
@@ -520,7 +586,7 @@ mod tests {
         assert!(!t.done());
         assert_eq!(t.finish(&idle, 4.0), Verdict::Done);
         assert!(t.done());
-        assert_eq!(t.results, vec![false, true, true, true, true, true, true]);
+        assert_eq!(t.results, vec![false, true, true, true, true, true, true, true]);
     }
 
     #[test]

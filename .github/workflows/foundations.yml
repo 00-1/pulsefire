@@ -1,10 +1,23 @@
 name: Foundations
-on: [push, pull_request]
+on:
+  push:
+    # clock.rs imports trigger.rs and the log self-test scans all Quest sources.
+    paths:
+      - docs/research/clock.rs
+      - crates/quest/src/**
+      - tools/headset_log.py
+      - .github/workflows/foundations.yml
+  pull_request:
 permissions:
   contents: read
+concurrency:
+  group: foundations-${{ github.ref }}
+  # Let a running check finish; only the newest pending run is kept.
+  cancel-in-progress: false
 jobs:
   clock:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
       - run: rustc --edition=2021 --test docs/research/clock.rs -o "$RUNNER_TEMP/clock-tests"

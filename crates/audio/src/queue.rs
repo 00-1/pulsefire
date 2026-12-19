@@ -125,6 +125,13 @@ impl SfxQueue {
 
     /// Returns None if empty or another consumer is already reading.
     pub fn pop(&self) -> Option<SfxCmd> {
+        // Most blocks poll twice and find nothing. Avoid taking write
+        // ownership of the producer's cache line just to report empty.
+        // This is only a hint: another reader can advance head before
+        // the claim, so always reload both cursors under it below.
+        if self.head.load(Ordering::Relaxed) == self.tail.load(Ordering::Acquire) {
+            return None;
+        }
         let _claim = Claim::try_take(&self.reading)?;
         let head = self.head.load(Ordering::Relaxed);
         let tail = self.tail.load(Ordering::Acquire);

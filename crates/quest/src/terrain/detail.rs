@@ -1,0 +1,252 @@
+//! Small things on the ground, so a biome's floor is not one flat colour:
+//! tufts, stones, low mounds, and the clutter of the place (bales and crates
+//! at the fair, bollards and kerb stones in the streets, driftwood by the
+//! sea). Each is under a metre, stays inside its column of ground and keeps
+//! clear of what already stands there.
+//!
+//! Biomes get their set from the last song of the catalogue backwards; the
+//! others have none yet.
+
+use super::{count, land, spot, Faces, Grid, Mat, FIELD_TOP, FIELD_X, FLOOR, HALF, PIECE_M, TOP_SEEN, W};
+
+/// One kind of thing on the ground.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Bit {
+    /// Three blades of grass.
+    Tuft,
+    /// A flat stone, sometimes with a smaller one on it.
+    Stone,
+    /// Two steps of the ground's own cover over a 2 × 2 m patch.
+    Mound,
+    /// A bale of straw.
+    Bale,
+    /// One or two crates.
+    Crate,
+    /// A post with a lamp, at the kerb.
+    Bollard,
+    /// A kerb stone along the way.
+    Kerb,
+    /// A plank washed up on the shore.
+    Drift,
+}
+
+/// What lies around in a biome, by weight, and the share of level columns that
+/// get something.
+fn kit(theme: usize) -> (&'static [(Bit, f32)], f32) {
+    use Bit::*;
+    match theme {
+        // Tin Carousel: a trodden fairground field.
+        12 => (&[(Tuft, 5.0), (Bale, 1.5), (Crate, 1.5), (Mound, 1.5), (Stone, 0.5)], 0.02),
+        // Night Courier: pavements between the lanes.
+        11 => (&[(Kerb, 4.0), (Bollard, 1.5), (Crate, 1.5), (Stone, 1.0)], 0.08),
+        // Second Wind: downs above the inlet.
+        10 => (&[(Tuft, 5.0), (Stone, 2.0), (Mound, 2.0), (Drift, 1.0)], 0.06),
+        _ => (&[], 0.0),
+    }
+}
+
+/// Whether a biome has its set here.
+pub(super) fn covers(theme: usize) -> bool {
+    !kit(theme).0.is_empty()
+}
+
+/// Night Courier's cars run in these lanes (`terrain::movers`): nothing there.
+fn in_lane(theme: usize, x: f32) -> bool {
+    theme == 11 && (4.0..12.0).contains(&x.abs())
+}
+
+/// How close to a plant's or landmark's foot nothing is put, metres.
+const CLEAR: f32 = 1.4;
+
+/// Where the things of piece `piece` lie: their kind, the middle of the
+/// column's top and the column's cover.
+fn bits(theme: usize, piece: usize, g: &Grid) -> Vec<(Bit, [f32; 3], Mat)> {
+    let (kinds, share) = kit(theme);
+    if kinds.is_empty() {
+        return Vec::new();
+    }
+    let total: f32 = kinds.iter().map(|k| k.1).sum();
+    let floor = land(theme).floor;
+    let feet: Vec<[f32; 3]> = (0..count(theme).0 + count(theme).1).filter_map(|k| spot(theme, piece, k).map(|s| s.0)).collect();
+    let mut taken = vec![[false; W]; PIECE_M as usize];
+    let mut out = Vec::new();
+    let r = |i: usize, j: usize, salt: i32| super::rnd(i as i32 + 97 * piece as i32, j as i32, 4000 + 16 * theme as i32 + salt);
+    // A row's ground is `g[j + 1]`; the last row and column hold no mound.
+    for j in 0..PIECE_M as usize {
+        for i in 0..W {
+            if r(i, j, 0) >= share || taken[j][i] || super::structures::taken(theme, piece, (i as i32 - HALF) as f32 + 0.5, j as f32 + 0.5) {
+                continue;
+            }
+            let (h, m) = g[j + 1][i];
+            let [x, y, z] = [i as f32 - HALF as f32 + 0.5, FLOOR + h as f32, j as f32 + 0.5];
+            // Water, and the valley's patches that shine in a drop, stay bare.
+            let wet = m == Mat::Flow || (y <= FIELD_TOP && m != floor);
+            let room = if x.abs() < FIELD_X { FIELD_TOP - y } else { TOP_SEEN - y };
+            if wet || room < 1.0 || in_lane(theme, x) || feet.iter().any(|f| (f[0] - x).hypot(f[2] - z) < CLEAR) {
+                continue;
+            }
+            let mut pick = r(i, j, 1) * total;
+            let bit = kinds.iter().find(|k| {
+                pick -= k.1;
+                pick < 0.0
+            });
+            let mut bit = bit.map_or(kinds[0].0, |k| k.0);
+            // A mound needs the column on its right and the one nearer level too.
+            if bit == Bit::Mound {
+                let level = i + 1 < W && j + 1 < PIECE_M as usize && [(i + 1, j), (i, j + 1), (i + 1, j + 1)].iter().all(|&(a, b)| g[b + 1][a] == (h, m) && !taken[b][a]);
+                if !level || in_lane(theme, x + 1.0) {
+                    bit = kinds[0].0;
+                } else {
+                    for (a, b) in [(i + 1, j), (i, j + 1), (i + 1, j + 1)] {
+                        taken[b][a] = true;
+                    }
+                }
+            }
+            taken[j][i] = true;
+            out.push((bit, [x, y, z], m));
+        }
+    }
+    out
+}
+
+/// Put the things of a piece on its ground.
+pub(super) fn scatter(f: &mut Faces, theme: usize, piece: usize, g: &Grid) {
+    for (n, (bit, at, cover)) in bits(theme, piece, g).into_iter().enumerate() {
+        put(f, theme, piece, n, bit, at, cover);
+    }
+}
+
+/// Bit number `n` of a piece, standing on the middle of a column's top.
+fn put(f: &mut Faces, theme: usize, piece: usize, n: usize, bit: Bit, [x, y, z]: [f32; 3], cover: Mat) {
+    let r = |salt: i32| super::rnd(n as i32, piece as i32, 5000 + 16 * theme as i32 + salt);
+    // Off the column's middle in whole tenths, as far as a thing `half` wide
+    // keeps inside its column: nothing hangs over a step.
+    let jig = |salt: i32, half: f32| ((r(salt) - 0.5) * 2.0 * (0.48 - half) * 10.0).trunc() / 10.0;
+    if bit == Bit::Mound {
+        // On the corner it shares with its three neighbours.
+        let (cx, cz) = (x + 0.5, z + 0.5);
+        f.block([cx, y + 0.25, cz], [2.0, 0.5, 2.0], cover);
+        f.block([cx + jig(6, 0.0), y + 0.65, cz + jig(7, 0.0)], [1.0, 0.3, 1.0], cover);
+        return;
+    }
+    let size = match bit {
+        Bit::Tuft => [0.3, 0.25],
+        Bit::Bale | Bit::Kerb => [0.32, 0.45],
+        Bit::Crate => [0.35, 0.35],
+        Bit::Bollard => [0.13, 0.13],
+        _ => [0.45, 0.45],
+    };
+    let (x, z) = (x + jig(1, size[0]), z + jig(2, size[1]));
+    match bit {
+        Bit::Tuft => {
+            for (k, (dx, dz)) in [(-0.18f32, -0.1f32), (0.08, 0.15), (0.2, -0.12)].into_iter().enumerate() {
+                let h = 0.4 + 0.5 * r(3 + k as i32);
+                f.block([x + dx, y + h / 2.0, z + dz], [0.2, h, 0.2], Mat::Leaf);
+            }
+        }
+        Bit::Stone => {
+            let (w, d) = (0.5 + 0.4 * r(3), 0.4 + 0.4 * r(4));
+            f.block([x, y + 0.12, z], [w, 0.24, d], Mat::Rock);
+            if r(5) < 0.4 {
+                f.block([x + 0.05, y + 0.34, z - 0.05], [w * 0.5, 0.2, d * 0.5], Mat::Rock);
+            }
+        }
+        Bit::Bale => {
+            f.block([x, y + 0.3, z], [0.6, 0.6, 0.9], Mat::Pale);
+            f.block([x, y + 0.31, z], [0.64, 0.62, 0.08], Mat::Dark);
+        }
+        Bit::Crate => {
+            let s = 0.5 + 0.2 * r(3);
+            f.block([x, y + s / 2.0, z], [s, s, s], Mat::Dark);
+            if r(4) < 0.35 {
+                f.block([x + 0.08, y + s + 0.2, z - 0.06], [0.4, 0.4, 0.4], Mat::Dark);
+            }
+        }
+        Bit::Bollard => {
+            f.block([x, y + 0.4, z], [0.2, 0.8, 0.2], Mat::Dark);
+            f.block([x, y + 0.85, z], [0.26, 0.1, 0.26], if f.drop || r(3) < 0.3 { Mat::Glow } else { Mat::Rock });
+        }
+        Bit::Kerb => f.block([x, y + 0.1, z], [0.3, 0.2, 0.9], Mat::Rock),
+        Bit::Drift => f.block([x, y + 0.08, z], [0.9, 0.16, 0.22], Mat::Dark),
+        Bit::Mound => unreachable!(),
+    }
+}
+
+/// The ground level under every bit of `theme`'s piece `piece`, from scratch,
+/// to check against.
+#[cfg(test)]
+fn ground_at(theme: usize, piece: usize, x: f32, z: f32) -> (i32, Mat) {
+    super::column(theme, &land(theme), (x + HALF as f32).floor() as i32, piece as i32 * PIECE_M + z.floor() as i32)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::terrain::{grid, PIECES, THEMES};
+
+    #[test]
+    fn the_last_songs_have_busy_ground_and_the_rest_none_yet() {
+        for theme in 0..THEMES {
+            for piece in 0..PIECES {
+                let n = bits(theme, piece, &grid(theme, piece)).len();
+                if theme >= 10 {
+                    assert!((15..=80).contains(&n), "theme {theme} piece {piece}: {n} bits");
+                } else {
+                    assert_eq!(n, 0);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn bits_sit_on_dry_ground_clear_of_props_and_lanes() {
+        for theme in 10..THEMES {
+            let mut kinds = Vec::new();
+            for piece in 0..PIECES {
+                let g = grid(theme, piece);
+                let feet: Vec<[f32; 3]> = (0..count(theme).0 + count(theme).1).filter_map(|k| spot(theme, piece, k).map(|s| s.0)).collect();
+                let all = bits(theme, piece, &g);
+                for &(bit, [x, y, z], m) in &all {
+                    let (h, under) = ground_at(theme, piece, x, z);
+                    assert_eq!((FLOOR + h as f32, under), (y, m), "theme {theme}: {bit:?} at {x} {z}");
+                    assert_ne!(m, Mat::Flow);
+                    assert!(!in_lane(theme, x), "{bit:?} in a lane at {x}");
+                    assert!(feet.iter().all(|f| (f[0] - x).hypot(f[2] - z) >= CLEAR));
+                    if !kinds.contains(&bit) {
+                        kinds.push(bit);
+                    }
+                }
+                // No two on one column.
+                for (a, p) in all.iter().enumerate() {
+                    assert!(all[a + 1..].iter().all(|q| q.1 != p.1));
+                }
+            }
+            assert!(kinds.len() >= 3, "theme {theme}: only {kinds:?}");
+        }
+    }
+
+    #[test]
+    fn bits_are_small_and_stay_under_the_targets() {
+        for theme in 10..THEMES {
+            for piece in 0..PIECES {
+                let g = grid(theme, piece);
+                for drop in [false, true] {
+                    for (n, (bit, at, cover)) in bits(theme, piece, &g).into_iter().enumerate() {
+                        let mut f = Faces { drop, ..Faces::default() };
+                        put(&mut f, theme, piece, n, bit, at, cover);
+                        assert!(!f.front.is_empty());
+                        for v in f.front.iter().chain(&f.back) {
+                            let [x, y, z] = v.pos;
+                            // Inside its column (a mound: its four), on the ground and low.
+                            let reach = if bit == Bit::Mound { 1.5 } else { 0.5 };
+                            assert!((x - at[0]).abs() <= reach && (z - at[2]).abs() <= reach, "{bit:?}: {:?}", v.pos);
+                            assert!((at[1] - 1e-3..=at[1] + 1.3).contains(&y), "{bit:?}: {:?}", v.pos);
+                            assert!((0.0..=PIECE_M as f32).contains(&z), "inside its piece: {z}");
+                            assert!(x.abs() >= FIELD_X || y <= FIELD_TOP + 1e-3, "theme {theme}: {:?}", v.pos);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

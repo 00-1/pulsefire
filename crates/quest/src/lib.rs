@@ -6,6 +6,7 @@
 
 pub mod anchor_source;
 pub mod app;
+pub mod armour;
 pub mod audio_route;
 pub mod beat;
 pub mod buffer_tuner;
@@ -23,6 +24,8 @@ pub mod lifecycle;
 pub mod harness;
 pub mod math;
 pub mod mesh;
+#[cfg(any(test, target_os = "android", feature = "desktop"))]
+mod ride_cull;
 pub mod perf;
 pub mod pulse;
 pub mod reward_preview;

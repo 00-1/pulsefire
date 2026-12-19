@@ -165,12 +165,15 @@ mod tests {
                     let dir = spherical(az, el, 1.0, 0.0);
                     let right = dir.cross(v3(0.0, 1.0, 0.0)).norm();
                     let vec = |p: [f32; 3]| v3(p[0], p[1], p[2]);
-                    for (count, force) in [(24, 1.0), (16, 2.0 / 3.0), (8, 1.0 / 3.0), (12, 1.0), (8, 2.0 / 3.0), (4, 1.0 / 3.0)] {
+                    for (count, force) in [
+                        (42, 1.0), (28, 2.0 / 3.0), (14, 1.0 / 3.0),
+                        (24, 1.0), (16, 2.0 / 3.0), (8, 1.0 / 3.0), (12, 1.0), (8, 2.0 / 3.0), (4, 1.0 / 3.0),
+                    ] {
                         // The largest body and smallest kick give the least clearance.
                         let radius = Difficulty::Easy.target_radius() * 0.85;
                         let b = Burst { along: [dir.x, dir.y, dir.z], radius, force, seed: col * 4 + row, ..hit(count) };
                         voxels.clear();
-                        shatter(&mut voxels, 24, &b, 0.0);
+                        shatter(&mut voxels, 42, &b, 0.0);
                         let mut left = 0;
                         let mut spark_balance = 0i32;
                         for v in &voxels {

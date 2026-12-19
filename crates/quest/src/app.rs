@@ -54,6 +54,7 @@ const BACK_SECS: f64 = 0.3;
 pub const GAP_PAUSE_SECS: f64 = 0.3;
 // More than 300 ms at 120 Hz. Bound storage even before the first anchor.
 const MAX_GAP_POLLS: usize = 64;
+const MAX_GAP_SHOTS: usize = 2 * MAX_GAP_POLLS;
 
 struct HoldPoll {
     ns: i64,
@@ -553,15 +554,36 @@ struct Gap {
     polls: Vec<HoldPoll>,
     /// Display time the anchor went missing; None while anchored.
     since: Option<f64>,
-    /// An anchor has been seen since the run started or resumed (the
-    /// count-in's first frames have none yet: that is not a gap).
-    anchored: bool,
+    /// Last visual song frame since start or resume. A gap holds this
+    /// picture, including display lead and VISUAL, independently of INPUT.
+    last_drawn: Option<i64>,
     /// `now_ns` of the run's first live frame since it started or resumed.
     /// Edges stamped at or before it are the menu press (PLAY, RETRY,
     /// RESUME...) that started the run: never judged, not even as strays.
     armed_ns: Option<i64>,
     /// Display time a live start/resume began waiting for its first anchor.
     waiting: Option<f64>,
+}
+
+impl Gap {
+    fn for_play() -> Self {
+        // Reserve at run start. Both XR input modes supply at most one
+        // press per hand per poll. A watch never queues live inputs.
+        Self {
+            shots: Vec::with_capacity(MAX_GAP_SHOTS),
+            polls: Vec::with_capacity(MAX_GAP_POLLS),
+            ..Self::default()
+        }
+    }
+
+    fn reset(&mut self) {
+        self.shots.clear();
+        self.polls.clear();
+        self.since = None;
+        self.last_drawn = None;
+        self.armed_ns = None;
+        self.waiting = None;
+    }
 }
 
 /// Tutorial step 1 (GAME_DESIGN §7 "pointer and recentre"): one big untimed
@@ -600,6 +622,7 @@ struct VerifyRun {
     gen: u32,
     period: i64,
     last_frame: i64,
+    last_drawn: i64,
     last_note: i64,
     /// False on the frame START was pressed: that trigger is not a shot.
     live: bool,
@@ -631,6 +654,8 @@ pub struct App {
     pace_load: Option<std::sync::mpsc::Receiver<Option<(Pace, Option<usize>)>>>,
     preview: Option<(u32, Arc<Prepared>)>,
     cal_gen: Option<u32>,
+    /// Taps and check shots waiting for the current step's audio clock.
+    cal_shots: Vec<Shot>,
     cal_keep: Vec<Arc<[pulsefire_audio::mixer::FrameEvent]>>,
     verify: Option<VerifyRun>,
     cmds: Vec<Command>,
@@ -685,6 +710,7 @@ impl App {
             replay_load: None,
             preview: None,
             cal_gen: None,
+            cal_shots: Vec::with_capacity(MAX_GAP_SHOTS),
             cal_keep: Vec::new(),
             verify: None,
             cmds: Vec::new(),
@@ -867,7 +893,7 @@ impl App {
     pub fn shot_live(&self) -> bool {
         self.fe.screen() == Screen::Playing
             && self.run.as_ref().is_some_and(|r| {
-                r.watch.is_none() && r.paused_frame.is_none() && r.end_t.is_none() && r.gap.anchored && r.gap.since.is_none()
+                r.watch.is_none() && r.paused_frame.is_none() && r.end_t.is_none() && r.gap.last_drawn.is_some() && r.gap.since.is_none()
             })
     }
 
@@ -886,11 +912,16 @@ impl App {
         }
     }
 
-    /// Apply persisted settings to the audio side (call once after start).
     pub fn apply_settings(&self, host: &mut dyn Host) {
+        self.apply_volumes(host);
+        host.refresh_rate(self.fe.profile.settings.get(Key::RefreshRate) as f32);
+    }
+
+    /// Apply after each audio open. READY handles the display preference
+    /// independently, so route changes leave runtime refresh decisions alone.
+    pub fn apply_volumes(&self, host: &mut dyn Host) {
         let s = &self.fe.profile.settings;
         host.volumes(s.get(Key::MusicVolume) as f32 / 100.0, s.get(Key::SfxVolume) as f32 / 100.0);
-        host.refresh_rate(s.get(Key::RefreshRate) as f32);
     }
 
     fn ms_frames(&self, ms: i32) -> i64 {
@@ -961,7 +992,7 @@ impl App {
             self.fe.endless_paused(&r.play.score, &mut self.cmds);
         }
         if let Some(r) = &mut self.run {
-            r.gap = Gap::default();
+            r.gap.reset();
             if r.paused_frame.is_none() {
                 r.paused_frame = Some(r.last_frame);
                 r.play.replay.record_pause(r.last_frame);
@@ -1039,17 +1070,25 @@ impl App {
 
         // Calibration: clock frames every frame, taps without input offset.
         if self.fe.screen() == Screen::Calibrate {
+            // Capture before menu commands so START cannot tap or shoot.
+            // Keep the original edge time and pose across a brief gap.
+            let tapping = self.fe.calibration_running();
+            if tapping || self.verify.as_ref().is_some_and(|v| v.live) {
+                let room = MAX_GAP_SHOTS - self.cal_shots.len();
+                self.cal_shots.extend(input.shots.iter().take(room).copied());
+            }
             let anc = input.clock.filter(|(_, g)| Some(*g) == self.cal_gen).map(|(a, _)| a);
             let now = anc.map(|a| a.song_frame(input.now_ns));
             let display = anc.map(|a| a.song_frame(input.display_ns));
-            self.fe.calibration_frame(now, display, &mut self.cmds);
-            if let (Some(a), true) = (anc, self.fe.calibration_running()) {
-                for s in input.shots {
+            if let (Some(a), true) = (anc, tapping) {
+                for s in self.cal_shots.drain(..) {
                     if self.fe.calibration_tap(a.song_frame(s.mono_ns)) {
                         self.cues.push(Cue::Haptic { hand: s.hand, amplitude: 0.3, ms: 10 });
                     }
                 }
             }
+            // Settle the last window only after delivering any delayed tap.
+            self.fe.calibration_frame(now, display, &mut self.cmds);
         }
 
         // A lost controller is named until it is back or the run goes on.
@@ -1105,7 +1144,7 @@ impl App {
                 let fired = [0, 1].map(|h| (!one || h == dominant) && shots.clone().any(|s| s.hand == h));
                 hand_lost = r.hand_loss.update(input.t, input.aim_tracked, fired);
             }
-            if live && clock.is_none() && !r.gap.anchored && r.end_t.is_none() {
+            if live && clock.is_none() && r.gap.last_drawn.is_none() && r.end_t.is_none() {
                 // This generation has never been presented since the start or resume.
                 let since = *r.gap.waiting.get_or_insert(input.t);
                 stalled = input.t - since > ANCHOR_START_SECS;
@@ -1124,7 +1163,7 @@ impl App {
                         shots: start..r.gap.shots.len(),
                     });
                 }
-                if r.gap.anchored && r.end_t.is_none() {
+                if r.gap.last_drawn.is_some() && r.end_t.is_none() {
                     let since = *r.gap.since.get_or_insert(input.t);
                     gap_pause = input.t - since > GAP_PAUSE_SECS;
                 }
@@ -1182,7 +1221,8 @@ impl App {
                 if let Some(since) = r.gap.since.take() {
                     log::info!("audio anchor back after {:.0} ms, {} held edges", (input.t - since) * 1000.0, r.gap.shots.len());
                 }
-                r.gap.anchored = true;
+                let display = drawn_frame(anc.song_frame(input.display_ns), visual_off);
+                r.gap.last_drawn = Some(display);
                 if self.fe.audio_fault() == AudioFault::Lost {
                     self.fe.set_audio_fault(AudioFault::None);
                 }
@@ -1227,7 +1267,7 @@ impl App {
                     r.gap.shots.clear();
                     poll(input.now_ns, input.display_ns, input.held, &input.hands, input.releases, input.shots);
                     let head = HandPose { pos: input.head, rot: input.head_rot, valid: input.head_rot.iter().any(|c| *c != 0.0) };
-                    r.play.record_pose(drawn_frame(anc.song_frame(input.display_ns), visual_off), &input.hands, &head);
+                    r.play.record_pose(display, &input.hands, &head);
                 }
                 for o in r.play.outcomes().iter().filter(|_| r.watch.is_none()) {
                     let hit = matches!(o.judgement, Judgement::Perfect | Judgement::Great | Judgement::Good);
@@ -1384,7 +1424,8 @@ impl App {
             if let Some(anc) = input.clock.filter(|(_, g)| *g == v.gen).map(|(a, _)| a) {
                 let now = anc.song_frame(input.now_ns) - input_off;
                 v.last_frame = now;
-                for s in input.shots.iter().filter(|_| v.live) {
+                v.last_drawn = drawn_frame(anc.song_frame(input.display_ns), visual_off);
+                for s in self.cal_shots.drain(..) {
                     let hand = if s.hand == 0 { Hand::Left } else { Hand::Right };
                     v.play.shoot(anc.song_frame(s.mono_ns) - input_off, hand, s.pose, input.t, &mut self.cues);
                 }
@@ -1438,17 +1479,13 @@ impl App {
 
         // Scene.
         scene.clear();
-        match &self.run {
+        match &mut self.run {
             Some(r) => {
-                let frame = match (r.paused_frame, input.clock.filter(|(_, g)| *g == r.gen)) {
-                    (Some(p), _) => p,
-                    (None, Some((anc, _))) => drawn_frame(anc.song_frame(input.display_ns), visual_off),
-                    (None, None) => r.last_frame,
-                };
+                let frame = r.paused_frame.or(r.gap.last_drawn).unwrap_or(r.last_frame);
                 let beat = r.prep.tempo.beat_at_seconds(frame as f64 / f64::from(self.rate));
                 // Watching: the recorded hands (ghost blasters) when the replay has them.
                 let ghost = r.watch.as_ref().and_then(|w| game::ghost_hands(&w.poses, frame, self.rate));
-                r.play.build_scene_with(frame, input.t, beat, Some(&r.prep.pulses), r.paused_frame.is_none(), ghost.as_ref().unwrap_or(&input.hands), scene);
+                r.play.build_tracked_scene(frame, input.t, beat, &r.prep.pulses, r.paused_frame.is_none(), ghost.as_ref().unwrap_or(&input.hands), input.head, scene);
                 if let (None, Some(b)) = (r.paused_frame, r.count_in.at(frame)) {
                     game::count_in_scene(scene, &r.play.judge.arena, b, r.count_in.beats as u32);
                 }
@@ -1536,10 +1573,7 @@ impl App {
             }
             None if self.verify.is_some() => {
                 let v = self.verify.as_ref().expect("verify run");
-                let frame = match input.clock.filter(|(_, g)| *g == v.gen) {
-                    Some((anc, _)) => drawn_frame(anc.song_frame(input.display_ns), visual_off),
-                    None => v.last_frame,
-                };
+                let frame = v.last_drawn;
                 v.play.build_scene(frame, input.t, frame as f64 / v.period as f64, &input.hands, scene);
             }
             None => {
@@ -1954,7 +1988,7 @@ impl App {
                     count_in,
                     tutorial: tut,
                     watch: None,
-                    gap: Gap::default(),
+                    gap: Gap::for_play(),
                     hand_loss,
                     section,
                     endless,
@@ -1992,7 +2026,7 @@ impl App {
                             });
                             r.last_frame = start;
                         }
-                        r.gap = Gap::default();
+                        r.gap.reset();
                     }
                 }
             }
@@ -2008,23 +2042,30 @@ impl App {
                 // watch when it arrives (the loading ring shows meanwhile).
                 let name = self.fe.replay_file(self.fe.songs[song].id, difficulty);
                 let read = host.replay_reader(&name);
-                // A v1-v4 file does not record its judgement rules: settle
-                // them against the saved best's score (`Replay::resolve_rules`).
+                // The profile and file save separately. Even a current
+                // file for this chart may still hold the previous best.
+                let rate = self.rate;
                 let best = self.fe.profile.record(self.fe.songs[song].id, difficulty).map(|r| r.score);
                 let worker_prep = prep.clone();
                 let (tx, rx) = std::sync::mpsc::sync_channel(1);
                 let spawned = std::thread::Builder::new().name("replay-load".into()).spawn(move || {
                     let r = match read() {
-                        Some(b) => pulsefire_core::replay::Replay::from_bytes(&b)
-                            .and_then(|mut r| {
-                                if r.header.rules == 0 {
-                                    let rules = r.resolve_rules(worker_prep.chart(difficulty), best.ok_or(pulsefire_core::replay::ReplayError::RulesUnresolved)?)?;
-                                    log::info!("replay rules resolved: v4 file judged under rules {rules}");
+                        Some(b) => Replay::from_bytes(&b).map_err(|e| format!("{e:?}")).and_then(|mut r| {
+                            if r.header.rate != rate {
+                                return Err("rate changed".into());
+                            }
+                            let chart = worker_prep.replay_chart(difficulty, &r.header);
+                            if r.header.rules == 0 {
+                                // Legacy rule resolution already verifies the score.
+                                r.resolve_rules(&chart, best.ok_or("missing record")?).map_err(|e| format!("{e:?}"))?;
+                            } else if let Some(best) = best {
+                                let (score, _) = r.play_back(&chart).map_err(|e| format!("{e:?}"))?;
+                                if score.score != best {
+                                    return Err("score mismatch".into());
                                 }
-                                Ok(r)
-                            })
-                            .map(LoadedReplay::from)
-                            .map_err(|e| format!("{e:?}")),
+                            }
+                            Ok(LoadedReplay::from(r))
+                        }),
                         None => Err("not readable".into()),
                     };
                     let _ = tx.send(r);
@@ -2189,8 +2230,10 @@ impl App {
                 self.preview = None;
             }
             Command::SettingChanged(k) => {
-                if matches!(k, Key::MusicVolume | Key::SfxVolume | Key::RefreshRate) {
-                    self.apply_settings(host);
+                match k {
+                    Key::MusicVolume | Key::SfxVolume => self.apply_volumes(host),
+                    Key::RefreshRate => host.refresh_rate(self.fe.profile.settings.get(k) as f32),
+                    _ => {}
                 }
                 // GAME_DESIGN §7: switching SEATED on recentres forward, so the
                 // compressed grid faces where the player now sits. This is never
@@ -2216,6 +2259,7 @@ impl App {
                 }
             }
             Command::Calibration(CalCommand::Start { stimulus, first, period, count }) => {
+                self.cal_shots.clear();
                 // Song frame 0 = first rendered sample. Flash steps need only the clock.
                 let events: Arc<[pulsefire_audio::mixer::FrameEvent]> = match stimulus {
                     Stimulus::Click => pulsefire_audio::song::click_track(first, period, count, 4).into(),
@@ -2228,6 +2272,7 @@ impl App {
                 host.lowpass(20_000.0, 50.0);
             }
             Command::Calibration(CalCommand::Verify { period, count }) => {
+                self.cal_shots.clear();
                 let chart = pulsefire_core::calibration::verify_chart();
                 // Straight-ahead targets: no Easy lane bias in the timing check.
                 let mut play = Play::with_arena(&chart, self.rate, Arena { lean: None, ..arena_of(&self.fe.profile, head) });
@@ -2243,9 +2288,10 @@ impl App {
                 let gen = host.post(Request { events: Some(events), start, playing: true, loop_end: None, loop_fade: 0, delay_secs: None, music_trim: None });
                 host.lowpass(20_000.0, 50.0);
                 let last_note = play.judge.last_frame();
-                self.verify = Some(VerifyRun { play, gen, period, last_frame: start, last_note, live: false, result: VerifyResult::default() });
+                self.verify = Some(VerifyRun { play, gen, period, last_frame: start, last_drawn: start, last_note, live: false, result: VerifyResult::default() });
             }
             Command::Calibration(CalCommand::Stop) => {
+                self.cal_shots.clear();
                 self.verify = None;
                 self.cal_gen = None;
                 host.post(Request { events: None, start: 0, playing: false, loop_end: None, loop_fade: 0, delay_secs: None, music_trim: None });
@@ -2389,6 +2435,7 @@ mod tests {
         player: Option<usize>,
         cleared: Vec<usize>,
         volume: f32,
+        refresh: Vec<f32>,
         replays: Vec<(String, Vec<u8>)>,
         /// When set, replay writers are kept here un-run (a save worker
         /// that has not started yet) instead of encoded at once.
@@ -2418,6 +2465,9 @@ mod tests {
         fn save_profile(&mut self, player: usize, p: &Profile) {
             self.saves += 1;
             self.saved = Some((player, p.clone()));
+        }
+        fn refresh_rate(&mut self, hz: f32) {
+            self.refresh.push(hz);
         }
         fn volumes(&mut self, m: f32, _s: f32) {
             self.volume = m;
@@ -2498,7 +2548,7 @@ mod tests {
             let deck = Deck::new(Mixer::new(RATE, Arc::new(SfxQueue::new())), transport.clone());
             Rig {
                 app: App::new(Profile::default(), RATE),
-                host: TestHost { transport, deck, cues: Vec::new(), read_only: false, saves: 0, saved: None, player: None, cleared: Vec::new(), volume: 0.0, replays: Vec::new(), deferred: None, read_gate: None, ambience: (0, 0.0), heat: 0, stalls: 0, retries: 0 },
+                host: TestHost { transport, deck, cues: Vec::new(), read_only: false, saves: 0, saved: None, player: None, cleared: Vec::new(), volume: 0.0, refresh: Vec::new(), replays: Vec::new(), deferred: None, read_gate: None, ambience: (0, 0.0), heat: 0, stalls: 0, retries: 0 },
                 scene: Scene::default(),
                 t_ns: 1_000_000_000,
                 buf: vec![0.0; 2 * 533],
@@ -2769,6 +2819,15 @@ mod tests {
 
     #[test]
     fn calibration_check_judges_eight_targets_with_the_new_offsets() {
+        drive_calibration_check(false);
+    }
+
+    #[test]
+    fn calibration_keeps_taps_and_check_shots_during_clock_gaps() {
+        drive_calibration_check(true);
+    }
+
+    fn drive_calibration_check(gaps: bool) {
         use pulsefire_game::Act;
         let mut rig = Rig::new();
         rig.press(Act::Calibrate);
@@ -2788,6 +2847,9 @@ mod tests {
                     }
                 }
             }
+            // Withhold the anchor on every tap. Using delivery time instead
+            // of the trigger time would shift the result by a frame.
+            rig.no_clock = gaps && !shots.is_empty();
             rig.step(&shots, None, false);
         }
         rig.press(Act::CalAccept);
@@ -2816,6 +2878,7 @@ mod tests {
                     }
                 }
             }
+            rig.no_clock = gaps && !shots.is_empty();
             rig.step(&shots, None, false);
             drew_targets |= rig.app.verify.is_some() && gems(&rig) > menu_gems;
         }
@@ -2907,7 +2970,12 @@ mod tests {
         rig.press(Act::Calibrate);
         rig.press(Act::CalStart);
         assert!(rig.app.fe.calibration_running());
+        rig.no_clock = true;
+        let tap = rig.shot_at(0, 0, [0.0, 0.0, -1.0]);
+        rig.step(&[tap], None, false);
+        assert_eq!(rig.app.cal_shots.len(), 1);
         rig.app.suspend(&mut rig.host);
+        assert!(rig.app.cal_shots.is_empty());
         rig.step(&[], None, false);
         assert_eq!(rig.app.screen(), Screen::Title);
         assert!(rig.app.cal_gen.is_none());
@@ -3423,6 +3491,20 @@ mod tests {
     }
 
     #[test]
+    fn audio_changes_leave_the_runtime_refresh_rate_alone() {
+        let mut rig = Rig::new();
+        rig.app.apply_volumes(&mut rig.host);
+        assert!(rig.host.volume > 0.0);
+        for k in [Key::MusicVolume, Key::SfxVolume] {
+            rig.app.command(Command::SettingChanged(k), &mut rig.host, [0.0; 3]);
+        }
+        assert!(rig.host.refresh.is_empty());
+        rig.app.fe.profile.settings.step(Key::RefreshRate, 1);
+        rig.app.command(Command::SettingChanged(Key::RefreshRate), &mut rig.host, [0.0; 3]);
+        assert_eq!(rig.host.refresh, [120.0]);
+    }
+
+    #[test]
     fn settings_screen_lists_and_runs_apply_view_and_arena_settings() {
         use pulsefire_game::Act;
         let mut rig = Rig::new();
@@ -3757,6 +3839,43 @@ mod tests {
             let ahead_ms = (drawn - now) as f64 * 1e3 / f64::from(RATE);
             assert!((ahead_ms - f64::from(offset)).abs() < 35.0, "offset {offset}: drawn {ahead_ms:.0} ms ahead");
         }
+    }
+
+    #[test]
+    fn a_clock_gap_holds_the_visible_ring_at_its_calibrated_size() {
+        let mut rig = Rig::new();
+        rig.app.fe.profile.settings.set(Key::InputOffset, 80);
+        rig.app.fe.profile.settings.set(Key::VisualOffset, -40);
+        rig.start_tutorial();
+        for _ in 0..30 {
+            rig.step(&[], None, false);
+        }
+        let run = rig.app.run.as_ref().unwrap();
+        let z = run.play.judge.arena.head.z - run.play.judge.arena.strike - game::GAZE_BEHIND_M;
+        let radius = |r: &Rig| {
+            r.scene.lists[crate::mesh::MeshId::Ring as usize].iter()
+                .find(|i| i.pos[2] == z && i.scale[0] >= game::COUNT_IN_RING_M.1)
+                .expect("visible count-in ring").scale[0]
+        };
+        assert_eq!(run.gap.last_drawn, Some(run.last_frame + 40 * i64::from(RATE) / 1000));
+        assert!(run.gap.shots.capacity() >= 2 * MAX_GAP_POLLS);
+        assert!(run.gap.polls.capacity() >= MAX_GAP_POLLS);
+        let before = radius(&rig);
+        rig.no_clock = true;
+        for _ in 0..3 {
+            rig.step(&[], None, false);
+            assert_eq!(radius(&rig), before);
+        }
+        rig.no_clock = false;
+        rig.step(&[], None, false);
+        assert!(radius(&rig) < before);
+        rig.app.pause(&mut rig.host);
+        rig.no_clock = true;
+        rig.press(pulsefire_game::Act::Resume);
+        let gap = &rig.app.run.as_ref().unwrap().gap;
+        assert!(gap.last_drawn.is_none(), "never reuse a pre-rewind frame");
+        assert!(gap.shots.capacity() >= 2 * MAX_GAP_POLLS);
+        assert!(gap.polls.capacity() >= MAX_GAP_POLLS);
     }
 
     #[test]
@@ -4657,7 +4776,7 @@ mod tests {
                 }
                 let run = rig.app.run.as_ref().expect("playback loaded");
                 assert_eq!(run.watch.as_ref().unwrap().auto, action == Act::Autoplay);
-                assert_eq!(run.gap.anchored, !missing_at_start);
+                assert_eq!(run.gap.last_drawn.is_some(), !missing_at_start);
 
                 rig.no_clock = true;
                 for _ in 0..400 {
@@ -4747,7 +4866,7 @@ mod tests {
         let mut v4 = v5[..rules_at].to_vec();
         v4[4..6].copy_from_slice(&4u16.to_le_bytes());
         v4.extend_from_slice(&v5[rules_at + 2..]);
-        rig.host.replays.push((name, v4));
+        rig.host.replays.push((name.clone(), v4));
         let watch = |rig: &mut Rig| {
             rig.app.last_run = None;
             rig.press(Act::WatchBest);
@@ -4787,6 +4906,17 @@ mod tests {
         let lr = rig.app.last_run.as_ref().expect("v4 replay loaded");
         assert_eq!(lr.replay.header.rules, pulsefire_core::judge::RULES_LEGACY_MAX);
         assert_eq!(rig.app.run.as_ref().expect("watching").play.judge.arena.rules, pulsefire_core::judge::RULES_LEGACY_MAX);
+
+        // Same chart, explicit rules, stale file after a new best.
+        rig.app.pause(&mut rig.host);
+        rig.host.replays.push((name, v5));
+        rig.app.fe.profile.insert(id, record(1234));
+        watch(&mut rig);
+        assert_eq!(rig.app.screen(), Screen::SongSelect);
+        assert!(rig.app.run.is_none() && rig.app.last_run.is_none());
+        rig.app.fe.profile.insert(id, record(0));
+        watch(&mut rig);
+        assert_eq!(rig.app.run.as_ref().expect("matching best").play.judge.arena.rules, pulsefire_core::judge::RULES);
     }
 
     #[test]
