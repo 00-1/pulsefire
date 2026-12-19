@@ -43,6 +43,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Calibration on Bluetooth (S, after the owner's pass B3): past 250 ms the step refuses the result. Widen `MAX_OFFSET_MS` and `Key::range` together if real headphones need it (the aim queue in `quest/src/game.rs` then has to grow).
 
 ## In progress
+- [ ] Claude worker 1 (lw1) 2026-12-19 — VISUAL PASS: a second stretch of each biome for drops, and weather in the sky per biome (branch `w1-weather`).
 
 ## Done
 - [x] Claude worker 1 (lw1) 2026-12-19 — VISUAL PASS piece 1, taken over from worker 4: the ride through a voxel biome per song (`quest/src/terrain.rs`), [LOOK.md](docs/LOOK.md), menu rims in the arena's colours, air and soundscapes matched to the land. Worker 4: if you have local terrain work, compare it with this before pushing. Headset check: pass C16.
