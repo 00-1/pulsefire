@@ -64,9 +64,13 @@ impl Danger {
     /// danger. A failed run belongs to the fail sweep.
     pub fn update(&mut self, score: &ScoreState, beat: i64, t: f64, key: u32, cues: &mut Vec<Cue>) -> Option<f32> {
         for c in cues.iter() {
-            if let Cue::Haptic { hand, ms, .. } = *c {
-                self.busy[hand] = self.busy[hand].max(t + f64::from(ms) / 1000.0);
-            }
+            let (hand, ms) = match *c {
+                Cue::Haptic { hand, ms, .. } => (hand, ms),
+                // A replacement even in the gaps cancels the remaining taps.
+                Cue::Accent { hand, .. } => (hand, 2 * pulsefire_audio::synth::MILESTONE_STEP_MS + 12),
+                _ => continue,
+            };
+            self.busy[hand] = self.busy[hand].max(t + f64::from(ms) / 1000.0);
         }
         if score.failed {
             return None;
@@ -151,6 +155,19 @@ mod tests {
         cues.clear();
         d.update(&score(15.0), 3, 1.50, 0, &mut cues);
         assert!(matches!(cues[..], [Cue::Haptic { hand: 0, .. }]), "the hit plays out");
+    }
+
+    #[test]
+    fn heartbeat_leaves_room_for_the_whole_milestone() {
+        let mut d = Danger::default();
+        for delay in [0.0, 0.08, 0.13, 0.14] {
+            let mut cues = vec![Cue::Accent { hand: 1, amplitude: 0.6 }];
+            d.update(&score(15.0), 1, 0.0, 0, &mut cues);
+            assert_eq!(buzzes(&cues), 1);
+            cues.clear();
+            d.update(&score(15.0), 2, delay, 0, &mut cues);
+            assert_eq!(buzzes(&cues), if delay < 0.132 { 1 } else { 2 });
+        }
     }
 
     #[test]
