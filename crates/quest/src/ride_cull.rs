@@ -6,7 +6,6 @@ use crate::{
     terrain::Piece,
 };
 
-#[derive(Clone, Copy)]
 pub struct Bounds {
     lo: [f32; 3],
     hi: [f32; 3],
@@ -49,9 +48,40 @@ pub const EXTRA: usize = 16;
 // Terrain emits six consecutive corners per quad. Only probe the
 // ends of surviving blocks, keeping depth ties in submission order.
 const FACE: usize = 6;
+#[derive(Clone, Copy)]
+struct Face {
+    lo: [i8; 3],
+    hi: [i8; 3],
+}
+
+impl Face {
+    // Round outwards to half metres. If a future asset exceeds the
+    // signed byte range, keep that face unconditionally.
+    fn pack(b: &Bounds) -> Self {
+        if b.lo.iter().any(|&x| x < -64.) || b.hi.iter().any(|&x| x > 63.5) {
+            return Self {
+                lo: [1; 3],
+                hi: [0; 3],
+            };
+        }
+        Self {
+            lo: b.lo.map(|x| (x * 2.).floor() as i8),
+            hi: b.hi.map(|x| (x * 2.).ceil() as i8),
+        }
+    }
+
+    fn unpack(self, radius: f32) -> Bounds {
+        Bounds {
+            lo: self.lo.map(|x| f32::from(x) * 0.5),
+            hi: self.hi.map(|x| f32::from(x) * 0.5),
+            radius,
+        }
+    }
+}
+
 pub struct Block {
     bounds: Bounds,
-    faces: [Bounds; BLOCK / FACE],
+    faces: [Face; BLOCK / FACE],
 }
 
 pub fn blocks(mesh: &MeshSet) -> Vec<Vec<Block>> {
@@ -63,9 +93,9 @@ pub fn blocks(mesh: &MeshSet) -> Vec<Vec<Block>> {
                 .chunks(BLOCK)
                 .map(|v| {
                     let bounds = measure(v);
-                    let mut faces = [bounds; BLOCK / FACE];
+                    let mut faces = [Face::pack(&bounds); BLOCK / FACE];
                     for (slot, quad) in faces.iter_mut().zip(v.chunks(FACE)) {
-                        *slot = measure(quad);
+                        *slot = Face::pack(&measure(quad));
                     }
                     Block { bounds, faces }
                 })
@@ -124,10 +154,12 @@ impl Stereo {
                 }
                 let len = BLOCK.min((count - offset) as usize).div_ceil(FACE);
                 let faces = &b.faces[..len];
-                let Some(lo) = faces.iter().position(|f| self.intersects(f, g)) else {
+                let visible =
+                    |f: &Face| f.lo[0] > f.hi[0] || self.intersects(&f.unpack(b.bounds.radius), g);
+                let Some(lo) = faces.iter().position(visible) else {
                     continue;
                 };
-                let hi = faces.iter().rposition(|f| self.intersects(f, g)).unwrap();
+                let hi = faces.iter().rposition(visible).unwrap();
                 let first = p.first + offset + (lo * FACE) as u32;
                 let end = p.first + (offset + ((hi + 1) * FACE) as u32).min(count);
                 if draws.len() > start {
@@ -202,6 +234,11 @@ mod tests {
         });
         let stereo = Stereo::new(&eyes);
         let blocks = blocks(&mesh);
+        let bytes: usize = blocks
+            .iter()
+            .map(|v| std::mem::size_of_val(v.as_slice()))
+            .sum();
+        assert!(bytes <= 1_500_000, "{bytes} bytes of ride blocks");
         let mut total = 0u64;
         let mut calls = 0;
         let mut draws = Vec::new();
@@ -255,6 +292,58 @@ mod tests {
     }
 
     #[test]
+    fn trimmed_block_keeps_both_eye_edges_and_bridges_the_gap() {
+        let eyes = [-0.04, 0.04].map(|x| {
+            mul(
+                &projection(-0.8, 0.8, 0.8, -0.8),
+                &view(QUAT_ID, [x, 0., 0.]),
+            )
+        });
+        let point = |x| Bounds {
+            lo: [x, 0., -1.],
+            hi: [x, 0., -1.],
+            radius: 5.,
+        };
+        let mut faces = [Face::pack(&point(4.)); BLOCK / FACE];
+        faces[1] = Face::pack(&point(-1.01));
+        faces[4] = Face::pack(&point(1.01));
+        faces[6] = Face::pack(&point(90.));
+        let block = Block {
+            bounds: Bounds {
+                lo: point(-2.).lo,
+                hi: point(90.).hi,
+                radius: 90.,
+            },
+            faces,
+        };
+        let mut g = Ground {
+            piece: 0,
+            behind: false,
+            inst: Instance::default(),
+        };
+        let p = Piece {
+            first: 12,
+            ahead: 36,
+            all: 48,
+        };
+        let mut extra = EXTRA;
+        for (behind, count) in [(false, 24), (true, 36)] {
+            g.behind = behind;
+            let mut draws = Vec::new();
+            assert!(Stereo::new(&eyes).append(
+                &mut draws,
+                &mut extra,
+                0,
+                &g,
+                p,
+                Some(std::slice::from_ref(&block))
+            ));
+            assert_eq!(draws.len(), 1);
+            assert_eq!((draws[0].first, draws[0].count), (18, count));
+        }
+    }
+
+    #[test]
     fn split_ranges_keep_instance_and_clip_the_last_block() {
         let stereo = Stereo::new(&[projection(-0.8, 0.8, 0.8, -0.8); 2]);
         let blocks: Vec<_> = (0..7)
@@ -266,8 +355,8 @@ mod tests {
                     radius: 10.,
                 };
                 Block {
+                    faces: [Face::pack(&bounds); BLOCK / FACE],
                     bounds,
-                    faces: [bounds; BLOCK / FACE],
                 }
             })
             .collect();
