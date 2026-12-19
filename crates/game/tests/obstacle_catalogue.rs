@@ -12,6 +12,7 @@ use pulsefire_core::geom::{v3, Ray, Vec3};
 use pulsefire_core::judge::{Arena, Form, Input, InputKind, Judge, Judgement, Outcome, Part};
 use pulsefire_core::obstacle::{spacing_beats, Kind, Level, Obstacle, EDGE_M, LEAN_SEATED_M, VARIETY_RULES};
 use pulsefire_core::tempo::PPQ;
+use pulsefire_game::authored;
 
 const RATE: u32 = 48_000;
 /// Head samples per second (the headset's display rate).
@@ -77,15 +78,61 @@ fn dodges(out: &[Outcome]) -> Vec<Judgement> {
     out.iter().filter(|o| o.part == Part::Obstacle).map(|o| o.judgement).collect()
 }
 
-/// Every chart of the catalogue, with its song's name for messages.
+/// Every chart of the catalogue as the game picks it (an embedded
+/// authored chart where one fits, so its placed obstacles and slugs are
+/// tested too), with its song's name for messages.
 fn charts() -> Vec<(String, Chart)> {
     CATALOGUE
         .iter()
         .flat_map(|spec| {
             let song = Song::generate(*spec);
-            Difficulty::ALL.into_iter().map(move |d| (format!("{} {d:?}", spec.id), song.chart(d)))
+            Difficulty::ALL.into_iter().map(move |d| (format!("{} {d:?}", spec.id), authored::chart(&song, d).chart))
         })
         .collect()
+}
+
+/// One way a player meets a chart: the chart the run plays (MIRROR and
+/// 1 HAND replace it) and the settings that move its targets.
+struct Way {
+    what: String,
+    /// The way alone, without the song or the lean: "MIRROR", "NOTE SPEED 80".
+    how: String,
+    chart: Chart,
+    speed_pct: u16,
+    lean: Option<Hand>,
+}
+
+impl Way {
+    fn arena(&self, seated: bool) -> Arena {
+        Arena { obstacles: Level::Full, seated, speed_pct: self.speed_pct, lean: self.lean, ..Arena::default() }
+    }
+}
+
+/// Every chart of the catalogue played as it is, mirrored, with 1 HAND on
+/// either side and at both ends of NOTE SPEED (`profile.rs`: x0.80 to
+/// x1.30). Each re-plans its walls and beams around targets that are
+/// somewhere else or arrive at another pace. Easy is played as the game
+/// plays it: the run always leans its targets towards the dominant hand
+/// (`quest/src/app.rs`, `lean`), so every Easy way comes with the lean to
+/// either side, never without one.
+fn ways() -> Vec<Way> {
+    let mut out = Vec::new();
+    for (name, c) in charts() {
+        let leans = if c.difficulty == Difficulty::Easy { vec![Some(Hand::Left), Some(Hand::Right)] } else { vec![None] };
+        for lean in leans {
+            let tag = lean.map_or(String::new(), |h| format!(" lean {h:?}"));
+            let way = |how: &str, chart: Chart, speed_pct| Way { what: format!("{name} {how}{tag}"), how: how.to_string(), chart, speed_pct, lean };
+            out.push(way("as charted", c.clone(), 100));
+            out.push(way("MIRROR", c.mirrored(), 100));
+            for hand in [Hand::Left, Hand::Right] {
+                out.push(way(&format!("1 HAND {hand:?}"), c.one_handed(hand), 100));
+            }
+            for speed in [80, 130] {
+                out.push(way(&format!("NOTE SPEED {speed}"), c.clone(), speed));
+            }
+        }
+    }
+    out
 }
 
 #[test]
@@ -121,12 +168,18 @@ fn every_chart_gets_obstacles_on_the_beat_and_spaced_out() {
     }
 }
 
+/// In every [`ways`]: MIRROR, 1 HAND and the Easy lean move the shots, so
+/// a dodge must stay free of them there too. NOTE SPEED is left out: it
+/// changes neither the plan (`each_way_changes_some_plan_but_note_speed_none`)
+/// nor when or where a shot is judged, only how targets fly in, which the
+/// in-sight test follows.
 #[test]
 fn a_person_shaped_dodge_passes_every_obstacle_and_costs_no_shot() {
-    for (name, c) in charts() {
+    for w in ways().into_iter().filter(|w| w.speed_pct == 100) {
+        let (name, c) = (&w.what, &w.chart);
         for seated in [false, true] {
-            let arena = Arena { obstacles: Level::Full, seated, ..Arena::default() };
-            let fresh = || Judge::new(&c, RATE, arena);
+            let arena = w.arena(seated);
+            let fresh = || Judge::new(c, RATE, arena);
             let j = fresh();
             let n = j.obstacles().list().len();
             let mut inputs = autoplay::inputs(&j);
@@ -202,13 +255,15 @@ fn in_sight(o: &Obstacle, to: Vec3, ahead: f32) -> bool {
 /// from its splitter, a hold cursor moving along its path. Follow those
 /// real places every 5 ms through the time GAME_DESIGN §2 promises: the
 /// last 0.12 s before a target is due, the whole hold up to the beat.
+/// In every [`ways`] a run can move or pace them.
 #[test]
 fn targets_shards_and_hold_cursors_stay_in_sight_where_they_really_are() {
     let ms = |m: i64| m * i64::from(RATE) / 1000;
     let (mut shards, mut cursors) = (0, 0);
-    for (name, c) in charts() {
+    for w in ways() {
+        let name = &w.what;
         for seated in [false, true] {
-            let j = Judge::new(&c, RATE, Arena { obstacles: Level::Full, seated, ..Arena::default() });
+            let j = Judge::new(&w.chart, RATE, w.arena(seated));
             let head = j.arena.head;
             for o in j.obstacles().list().iter().filter(|o| !o.is_slug()) {
                 let early = o.frame - ms(550);
@@ -309,4 +364,37 @@ fn slugs_keep_clear_of_targets_and_one_spare_shot_stops_each() {
             assert!(!out.iter().any(|o| matches!(o.judgement, Judgement::Miss | Judgement::Stray | Judgement::MineHit)), "{name} {level:?} seated {seated}");
         }
     }
+}
+
+/// [`ways`] is worth its time only if the ways really differ. MIRROR,
+/// 1 HAND and the Easy lean move targets, so each plans other walls or
+/// beams, or other beats, somewhere in the catalogue. NOTE SPEED changes
+/// only how fast targets fly in, not where they lock or how fast the land
+/// brings the obstacles: every chart keeps its plan, and the in-sight test
+/// above is what checks the flight.
+#[test]
+fn each_way_changes_some_plan_but_note_speed_none() {
+    let plan = |c: &Chart, a: Arena| Judge::new(c, RATE, a).obstacles().list().iter().map(|o| (o.frame, o.kind, o.speed.to_bits(), o.clear.to_bits())).collect::<Vec<_>>();
+    let differs = |a: &Way, b: &Way, lean: Option<Hand>| {
+        [false, true].into_iter().any(|seated| plan(&a.chart, a.arena(seated)) != plan(&b.chart, Arena { lean, ..b.arena(seated) }))
+    };
+    let all = ways();
+    let mut changed: Vec<String> = Vec::new();
+    for w in &all {
+        let base = all.iter().find(|b| b.chart.song == w.chart.song && b.chart.difficulty == w.chart.difficulty && b.lean == w.lean && b.how == "as charted").unwrap();
+        if differs(w, base, base.lean) && !changed.contains(&w.how) {
+            changed.push(w.how.clone());
+        }
+        // The lean itself: the same chart as it would play without one.
+        if let Some(hand) = w.lean.filter(|_| w.how == "as charted") {
+            let how = format!("lean {hand:?}");
+            if differs(w, w, None) && !changed.contains(&how) {
+                changed.push(how);
+            }
+        }
+    }
+    changed.sort_unstable();
+    assert_eq!(changed, ["1 HAND Left", "1 HAND Right", "MIRROR", "lean Left", "lean Right"]);
+    // Easy is only ever met leaning, and the other difficulties never are.
+    assert!(all.iter().all(|w| w.lean.is_some() == (w.chart.difficulty == Difficulty::Easy)));
 }

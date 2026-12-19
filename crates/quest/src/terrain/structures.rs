@@ -3,12 +3,13 @@
 //! First Light's abbey, Glasswork's crystal towers, Ember Relay's forge,
 //! Static Bloom's garden, Lantern Drift's pagoda and covered bridge (`paddies`),
 //! Copper Circuit's coil towers, power station and cable bridge (`substation`),
-//! Second Wind's lighthouse and jetty (`harbour`), Salt Radio's relay mast
+//! Second Wind's lighthouse and jetty (`harbour`) and tower mill whose sails
+//! open in drops (`mill`), Salt Radio's relay mast
 //! (`relay`), Moth Parade's great lamp with its moths (`lamp`), Parallax
 //! Engine's signal box and bracket signal (`signal`), Undertow's wreck with its
 //! bow dragged down (`wreck`),
-//! and Night Courier's railway (`city`) and clock tower stopped at midnight
-//! in drops (`clock`).
+//! and Night Courier's railway (`city`), clock tower stopped at midnight
+//! in drops (`clock`) and block of flats whose neon sign climbs (`flats`).
 //!
 //! A gate stands on a bar line, so the player passes under it on a downbeat.
 //! Nothing here enters the targets' space: gates are above [`FIELD_SKY`],
@@ -20,11 +21,13 @@ use super::*;
 mod abbey;
 mod city;
 mod clock;
+mod flats;
 mod forge;
 mod garden;
 mod glass;
 mod harbour;
 mod lamp;
+mod mill;
 mod paddies;
 mod relay;
 mod signal;
@@ -68,10 +71,12 @@ enum Side {
     Substation,
     Lighthouse,
     Lamp,
+    Mill,
     Relay,
     Signal,
     Wreck,
     Clock,
+    Flats,
     Tower,
     Stack,
     Temple,
@@ -105,8 +110,8 @@ fn sides(theme: usize) -> [Side; 3] {
         7 => [Signal, Tower, Temple],
         8 => [Lamp, Tower, Temple],
         9 => [Relay, Viaduct, Stack],
-        10 => [Stack, Lighthouse, Viaduct],
-        11 => [Clock, Tower, Temple],
+        10 => [Mill, Lighthouse, Viaduct],
+        11 => [Clock, Tower, Flats],
         _ => [Tower, Viaduct, Tower],
     }
 }
@@ -139,9 +144,11 @@ pub(super) fn taken(theme: usize, piece: usize, x: f32, z: f32) -> bool {
         Side::Substation => x * side >= substation::BANK,
         Side::Relay => relay::taken(x, z, side),
         Side::Lamp => lamp::taken(x, z, side),
+        Side::Mill => mill::taken(x, z, side),
         Side::Signal => signal::taken(x, z, side),
         Side::Wreck => wreck::taken(x, z, side),
         Side::Clock => clock::taken(x, z, side),
+        Side::Flats => flats::taken(x, z, side),
         _ => x * side > SIDE_X - 5.0 && (kind == Side::Viaduct || (z - SIDE_Z).abs() < 5.5),
     })
 }
@@ -297,9 +304,11 @@ impl Faces {
             Side::Lighthouse => self.lighthouse(piece, side),
             Side::Relay => self.relay(piece, side),
             Side::Lamp => self.lamp(piece, side),
+            Side::Mill => self.mill(piece, side),
             Side::Signal => self.signal(piece, side),
             Side::Wreck => self.wreck(piece, side),
             Side::Clock => self.clock(piece, side),
+            Side::Flats => self.flats(piece, side),
             // A ruined keep: battlements, one corner fallen, slits of light.
             Side::Tower => {
                 let h = 11.0 + (4.0 * r(1)).round();

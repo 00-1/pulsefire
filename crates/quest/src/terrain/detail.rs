@@ -6,8 +6,8 @@
 //! on the engine's plates, dry scrub, cable drums and lightning rods on the
 //! mesas, rice shoots, sheaves, stepping stones, baskets, bamboo and stone
 //! lanterns in the paddies, daisies in the
-//! meadow, cinders and basalt stubs by the lava, glass clusters, chips and
-//! split geodes on the canyon floor, shells, urchins, anemones and sand
+//! meadow, cinders and basalt stubs by the lava, glass clusters, chips, split
+//! geodes, broken panes, scree, cracks and glass veins on the canyon floor, shells, urchins, anemones and sand
 //! ripples on the sea bed, heather and fallen dressed stones on the moor).
 //! Each is under a metre, stays inside its column of ground and keeps clear of
 //! what already stands there.
@@ -112,6 +112,15 @@ enum Bit {
     Basket,
     /// Two or three bamboo canes with dark joints and a leaf at the top.
     Bamboo,
+    /// A pane of glass standing across the way in a dark sill, its top
+    /// broken off in a step, sometimes its fallen piece lying in front.
+    Pane,
+    /// Three rocks of falling size tumbled down the way.
+    Scree,
+    /// A dark crack along the way with splinters of glass standing in it.
+    Fissure,
+    /// A pale vein of glass across the floor, rising into a short prism.
+    Vein,
 }
 
 /// What lies around in a biome, by weight, and the share of level columns that
@@ -143,7 +152,8 @@ fn kit(theme: usize) -> (&'static [(Bit, f32)], f32) {
         // Ember Relay: cooled slag and broken columns on the black rock.
         2 => (&[(Stub, 3.0), (Cinder, 2.0), (Stone, 2.0), (Mound, 1.0)], 0.09),
         // Glasswork: glass grown and broken on the canyon's rock floor.
-        1 => (&[(Cluster, 3.0), (Chips, 2.5), (Stone, 2.0), (Mound, 1.5), (Shard, 1.5), (Geode, 0.7)], 0.06),
+        // Nothing new is lit: no more light in a drop before C17.
+        1 => (&[(Cluster, 3.0), (Chips, 2.0), (Stone, 1.5), (Scree, 1.5), (Mound, 1.5), (Shard, 1.2), (Fissure, 1.2), (Pane, 1.0), (Vein, 1.0), (Geode, 0.7)], CANYON_SHARE),
         // Undertow: the sea bed, rippled, with shells, urchins and anemones.
         6 => (&[(Ripple, 3.0), (Shell, 2.0), (Urchin, 1.5), (Anemone, 1.5), (Mound, 1.0), (Stone, 1.0)], SEA_SHARE),
         // First Light: heather and stonework on the moor. Unlit, as the abbey
@@ -169,6 +179,10 @@ const DOWNS_SHARE: f32 = 0.09;
 /// had shoots, tufts and stones mostly, and room in the budget (37.6k vertices
 /// in view).
 const PADDY_SHARE: f32 = 0.08;
+
+/// Share of Glasswork's level columns that get something: the canyon floor
+/// had the sparsest ground left and room in the budget (37k vertices in view).
+const CANYON_SHARE: f32 = 0.09;
 
 /// Night Courier's cars run in these lanes (`terrain::movers`): nothing there.
 fn in_lane(theme: usize, x: f32) -> bool {
@@ -286,6 +300,10 @@ fn put(f: &mut Faces, theme: usize, piece: usize, n: usize, bit: Bit, [x, y, z]:
         Bit::Steps => [0.2, 0.42],
         Bit::Basket => [0.26, 0.4],
         Bit::Bamboo => [0.3, 0.22],
+        Bit::Pane => [0.42, 0.24],
+        Bit::Scree => [0.26, 0.42],
+        Bit::Fissure => [0.12, 0.46],
+        Bit::Vein => [0.46, 0.14],
         _ => [0.45, 0.45],
     };
     let (x, z) = (x + jig(1, size[0]), z + jig(2, size[1]));
@@ -585,6 +603,39 @@ fn put(f: &mut Faces, theme: usize, piece: usize, n: usize, bit: Bit, [x, y, z]:
                     f.block([x + dx - 0.1, y + h - 0.06, z + dz], [0.2, 0.03, 0.08], Mat::Leaf);
                 }
             }
+        }
+        Bit::Pane => {
+            // The sill, then the glass: one side stands taller, where it broke.
+            let h = 0.45 + 0.25 * r(3);
+            let s = if r(4) < 0.5 { -1.0 } else { 1.0 };
+            f.block([x, y + 0.05, z], [0.84, 0.1, 0.16], Mat::Dark);
+            f.block([x, y + 0.1 + h / 2.0, z], [0.72, h, 0.06], Mat::Leaf);
+            f.block([x + 0.18 * s, y + 0.1 + h + 0.1, z], [0.36, 0.2, 0.06], Mat::Leaf);
+            if r(5) < 0.4 {
+                // The piece that broke off, flat on the ground in front.
+                f.block([x - 0.12 * s, y + 0.02, z + 0.16], [0.34, 0.04, 0.12], Mat::Pale);
+            }
+        }
+        Bit::Scree => {
+            for (k, (s, dx)) in [(0.4f32, -0.04f32), (0.28, 0.1), (0.18, -0.08)].into_iter().enumerate() {
+                let s = s * (0.85 + 0.3 * r(3 + k as i32));
+                let dz = [-0.24, 0.1, 0.34][k];
+                f.block([x + dx, y + s * 0.4, z + dz], [s * 1.2, s * 0.8, s], Mat::Rock);
+            }
+        }
+        Bit::Fissure => {
+            f.block([x, y + 0.01, z], [0.18, 0.02, 0.9], Mat::Dark);
+            for (k, dz) in [-0.22f32, 0.18].into_iter().enumerate() {
+                let h = 0.2 + 0.25 * r(3 + k as i32);
+                f.block([x, y + h / 2.0, z + dz], [0.08, h, 0.1], Mat::Leaf);
+            }
+        }
+        Bit::Vein => {
+            let h = 0.35 + 0.3 * r(3);
+            let s = if r(4) < 0.5 { -1.0 } else { 1.0 };
+            f.block([x, y + 0.02, z], [0.9, 0.04, 0.1], Mat::Pale);
+            f.block([x + 0.32 * s, y + h / 2.0, z], [0.14, h, 0.14], Mat::Leaf);
+            f.block([x + 0.32 * s, y + h + 0.04, z], [0.08, 0.08, 0.08], Mat::Pale);
         }
         Bit::Mound => unreachable!(),
     }

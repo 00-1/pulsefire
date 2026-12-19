@@ -1,12 +1,14 @@
 name: Foundations
 on:
   push:
+    branches-ignore: ['try/**'] # tools/try.sh's
     # clock.rs imports trigger.rs and the log self-test scans all Quest sources.
     paths:
       - docs/research/clock.rs
       - crates/quest/src/**
       - tools/headset_log.py
       - tools/haptic_sync.py
+      - tools/claim.py
       - .github/workflows/foundations.yml
   pull_request:
 permissions:
@@ -25,3 +27,4 @@ jobs:
       - run: '"$RUNNER_TEMP/clock-tests"'
       - run: python3 tools/headset_log.py --self-test
       - run: python3 tools/haptic_sync.py --self-test
+      - run: python3 tools/claim.py --self-test

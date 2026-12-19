@@ -135,7 +135,8 @@ impl Play {
     }
 
     /// The clink still plays on every stray, including a shield strike. A
-    /// stray that misses every shield may still ring off the boss's armour.
+    /// stray that misses every shield may ring off an armoured enemy's
+    /// plates (`plate_ring.rs`), or else off the boss's armour.
     pub(super) fn stray_feedback(&mut self, press: &Input, outcome: usize, t: f64, cues: &mut Vec<Cue>) {
         let pan = if press.hand == Hand::Left { -0.5 } else { 0.5 };
         cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Stray, pan, gain: 0.5, variant: 0 }));
@@ -146,6 +147,8 @@ impl Play {
             }
             self.clangs.push(Clang { target, t0: t });
             CLANG_HAPTIC
+        } else if let Some(buzz) = self.ring_plates(press, outcome, t) {
+            buzz
         } else {
             // A stray into the boss rings off its armour (`Boss::stray`).
             if let Some(b) = &mut self.boss {
