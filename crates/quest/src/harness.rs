@@ -198,11 +198,12 @@ pub struct Driver {
     pub scene: Scene,
     /// Display clock, CLOCK_MONOTONIC-like nanoseconds.
     pub t_ns: i64,
-    /// Per-hand aim directions used for the last frame (the right one
-    /// points at menus).
+    /// Per-hand aim directions used for the last frame.
     pub aim: [[f32; 3]; 2],
     /// Triggers held on the next frame (`bot_step` sets its own).
     pub held: [bool; 2],
+    /// Controllers with valid, tracked poses.
+    tracked: [bool; 2],
     buf: Vec<f32>,
     /// Bot shots judged Stray, with the targets around them (diagnostics).
     pub strays: Vec<String>,
@@ -241,6 +242,7 @@ impl Driver {
             t_ns: 1_000_000_000,
             aim: [[0.0, -0.1, -1.0]; 2],
             held: [false; 2],
+            tracked: [true; 2],
             buf: vec![0.0; 2 * STEP as usize],
             strays: Vec::new(),
             breaks: Vec::new(),
@@ -267,6 +269,8 @@ impl Driver {
 
     /// Advance one 90 Hz frame with per-hand aims (None keeps the last one).
     pub fn step_hands(&mut self, shots: &[Shot], aim: [Option<[f32; 3]>; 2]) {
+        assert!(shots.iter().all(|s| self.tracked[s.hand]));
+        let tracked = self.tracked;
         self.tick_audio();
         let presented = self.host.deck.mixer.stream_frame();
         let clock = self
@@ -279,7 +283,7 @@ impl Driver {
                 self.aim[h] = a;
             }
         }
-        let hands = [0, 1].map(|h| HandPose { pos: HANDS[h], rot: math::quat_look(self.aim[h]), valid: true });
+        let hands = [0, 1].map(|h| HandPose { pos: HANDS[h], rot: math::quat_look(self.aim[h]), valid: tracked[h] });
         let input = Input {
             t: self.t_ns as f64 / 1e9,
             now_ns: self.t_ns,
@@ -288,7 +292,7 @@ impl Driver {
             head_rot: math::QUAT_ID,
             yaw: 0.0,
             hands,
-            aim_tracked: [true; 2],
+            aim_tracked: tracked,
             shots,
             held: self.held,
             clock,
@@ -332,16 +336,21 @@ impl Driver {
             .find(|b| b.act == act)
             .unwrap_or_else(|| panic!("no {act:?} on {:?}", fe.screen()));
         let w = fe.pose().to_world(Vec3 { x: b.rect.x, y: b.rect.y, z: 0.0 });
-        let aim = [w.x - HAND[0], w.y - HAND[1], w.z - HAND[2]];
-        self.step(&[], Some(aim));
+        let h = usize::from(self.tracked[1]);
+        let [x, y, z] = HANDS[h];
+        let aim = [w.x - x, w.y - y, w.z - z];
+        let mut aims = [None; 2];
+        aims[h] = Some(aim);
+        self.step_hands(&[], aims);
         aim
     }
 
-    /// Point at button `act` and pull the right trigger.
+    /// Point at button `act` and pull the right trigger (left if right is asleep).
     pub fn press(&mut self, act: Act) {
         let aim = self.point(act);
-        let shot = Shot { hand: 1, pose: HandPose { pos: HAND, rot: math::quat_look(aim), valid: true }, mono_ns: self.t_ns };
-        self.step(&[shot], Some(aim));
+        let hand = usize::from(self.tracked[1]);
+        let shot = Shot { hand, pose: HandPose { pos: HANDS[hand], rot: math::quat_look(aim), valid: true }, mono_ns: self.t_ns };
+        self.step(&[shot], None);
     }
 
     /// Tutorial step 1: shoot the big target ahead, then wait out its burst
@@ -454,6 +463,56 @@ impl Driver {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn left_hand_hold_loses_tracking_and_recovers_from_auto_pause() {
+        use pulsefire_core::{chart::Difficulty, modifier::Modifier};
+        use pulsefire_game::Key;
+
+        let mut profile = Profile { tutorial_done: true, calibrated: true, ..Profile::default() };
+        profile.settings.set(Key::DominantHand, 0);
+        let mut d = Driver::new(profile);
+        d.tracked = [true, false];
+        d.idle(5);
+        d.press(Act::Play);
+        d.press(Act::Diff(Difficulty::Hard));
+        for _ in Modifier::ALL {
+            if d.app.fe.chosen_modifier() == Modifier::OneHand {
+                break;
+            }
+            d.press(Act::Mods);
+        }
+        assert_eq!(d.app.fe.chosen_modifier(), Modifier::OneHand);
+        d.press(Act::Start);
+        let holding = |d: &Driver| d.app.running().is_some_and(|(p, _, _)| p.judge.active_hold(Hand::Left).is_some());
+        d.bot_until(90 * 60, holding);
+        assert!(holding(&d));
+        assert_eq!(d.held, [true, false]);
+
+        // The last pose vanishes while the trigger stays down. Only the shooting
+        // hand should be named, and only after a full second without tracking.
+        d.tracked = [false; 2];
+        for _ in 0..90 {
+            d.step(&[], None);
+            assert_eq!(d.screen(), Screen::Playing);
+        }
+        d.step(&[], None);
+        assert_eq!((d.screen(), d.app.fe.hand_lost()), (Screen::Paused, Some(Hand::Left)));
+        let (play, _, paused) = d.app.running().unwrap();
+        let perfect = play.score.perfect;
+        d.held = [false; 2];
+        d.idle(90);
+        assert_eq!(d.app.running().unwrap().2, paused);
+        assert_eq!(d.app.fe.hand_lost(), Some(Hand::Left));
+        d.tracked = [true, false];
+        d.step(&[], None);
+        assert_eq!((d.screen(), d.app.fe.hand_lost()), (Screen::Paused, None));
+        d.press(Act::Resume);
+        let scored = |d: &Driver| d.app.running().is_some_and(|(p, _, frame)| frame > paused && p.score.perfect > perfect);
+        d.bot_until(90 * 15, scored);
+        assert!(scored(&d), "left hand must score again after resume");
+        assert_eq!(d.screen(), Screen::Playing);
+    }
 
     #[test]
     fn a_shot_is_wide_only_past_the_hit_volume() {
