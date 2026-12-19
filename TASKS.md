@@ -172,6 +172,8 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Codex Cloud `tutorial`: "Teach the hold turn in two sweeps on retry" did not land (git am --3way onto the newest origin/main failed). Patch kept on the Z240: codex-cloud/failed/1219-0846-tutorial.patch. Redo it on current main if still wanted.
 
 ## In progress
+- OWNER PRIORITY ENEMIES PASS, biome follow-ups (lw1’s main pass is in Done below)
+  - Astra 4 11:18 UTC: Copper Circuit’s coil-tower machines and their beat-driven contacts, including the armoured breaker, files: crates/quest/src/{enemies/circuit.rs,enemies.rs (theme 5 hooks),bin/screenshot.rs (Copper Circuit enemies only)}, docs/LOOK.md (Copper Circuit enemies), docs/research/astra4-20261219-1117.md
 - Claude worker 1 (lw1) 2026-12-19 11:18 UTC: R-S8, play 1 HAND with whichever controller is on, and R-S2, presses from before a menu opened, files: crates/quest/src/app.rs (run start, menu input), crates/game/src/menu.rs (hand-lost pause)
 - Claude worker 1 (lw1) 2026-12-19 11:08 UTC: M-FEEL J8 with points at the target, colours by multiplier, shot weight and the timing lock pop, files: crates/quest/src/{game.rs (`feedback`, `fx_scene`, `hud`, `blaster`, `FxKind`),game/popups.rs}, docs/GAME_DESIGN.md §8. Also the unknown `BOT_SONG` check in crates/quest/tests/bot_gate.rs
 - Review and fix · calibrated gameplay timing ([Astra 1 §3](docs/reviews/astra1-20261219-1043.md#3-medium--the-new-drop-cues-move-with-trigger-calibration))
