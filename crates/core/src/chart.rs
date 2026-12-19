@@ -304,8 +304,9 @@ fn parse_signed(s: &str) -> Option<f32> {
 }
 
 /// `key=value` arguments after the cell.
-fn arg<'a>(args: &[&'a str], key: &str) -> Option<&'a str> {
-    args.iter().find_map(|a| a.strip_prefix(key).and_then(|r| r.strip_prefix('=')))
+fn take_arg<'a>(args: &mut Vec<&'a str>, key: &str) -> Option<&'a str> {
+    let i = args.iter().position(|a| a.split_once('=').is_some_and(|(k, _)| k == key))?;
+    Some(args.swap_remove(i).split_once('=')?.1)
 }
 
 fn parse_cell(s: &str) -> Option<(u8, f32)> {
@@ -387,7 +388,7 @@ impl Chart {
                         _ => return Err(syn("note hand")),
                     };
                     let cell = f.next().ok_or(syn("note cell"))?;
-                    let args: Vec<&str> = f.collect();
+                    let mut args: Vec<&str> = f.collect();
                     let (cell, second) = match key {
                         "twin" => {
                             let (a, b) = cell.split_once(',').ok_or(syn("twin cells"))?;
@@ -402,11 +403,11 @@ impl Chart {
                             Shape::Twin { col2, row2 }
                         }
                         "hold" => {
-                            let dur = arg(&args, "dur").and_then(|v| v.parse().ok()).ok_or(syn("hold dur"))?;
+                            let dur = take_arg(&mut args, "dur").and_then(|v| v.parse().ok()).ok_or(syn("hold dur"))?;
                             let mut path = [(0.0, 0.0); MAX_PATH];
                             path[0] = (f32::from(col), row);
                             let mut len = 1usize;
-                            if let Some(p) = arg(&args, "path") {
+                            if let Some(p) = take_arg(&mut args, "path") {
                                 for (i, c) in p.split('>').enumerate() {
                                     let (pc, pr) = parse_cell(c).ok_or(syn("hold path"))?;
                                     let cell = (f32::from(pc), pr);
@@ -423,22 +424,22 @@ impl Chart {
                             Shape::Hold { dur, path, len: len as u8 }
                         }
                         "burst" => {
-                            let n = arg(&args, "n").and_then(|v| v.parse().ok()).ok_or(syn("burst n"))?;
-                            let step = arg(&args, "step").and_then(|v| v.parse().ok()).ok_or(syn("burst step"))?;
-                            let dir = arg(&args, "dir")
+                            let n = take_arg(&mut args, "n").and_then(|v| v.parse().ok()).ok_or(syn("burst n"))?;
+                            let step = take_arg(&mut args, "step").and_then(|v| v.parse().ok()).ok_or(syn("burst step"))?;
+                            let dir = take_arg(&mut args, "dir")
                                 .and_then(|v| v.split_once(','))
                                 .and_then(|(a, b)| Some((parse_signed(a)?, parse_signed(b)?)))
                                 .ok_or(syn("burst dir"))?;
                             Shape::Burst { n, step, dir }
                         }
                         "armor" => {
-                            let hits = arg(&args, "hits").and_then(|v| v.parse().ok()).ok_or(syn("armor hits"))?;
-                            let step = arg(&args, "step").and_then(|v| v.parse().ok()).ok_or(syn("armor step"))?;
+                            let hits = take_arg(&mut args, "hits").and_then(|v| v.parse().ok()).ok_or(syn("armor hits"))?;
+                            let step = take_arg(&mut args, "step").and_then(|v| v.parse().ok()).ok_or(syn("armor step"))?;
                             Shape::Armor { hits, step }
                         }
                         _ => Shape::Tap,
                     };
-                    if !args.is_empty() && matches!(shape, Shape::Tap | Shape::Twin { .. }) {
+                    if !args.is_empty() {
                         return Err(syn("unexpected note arguments"));
                     }
                     notes.push(Note { id, tick, kind, col, row, shape });
@@ -637,6 +638,22 @@ mine 2400 4 - d3
                     assert_eq!(copy.hash(), c.hash());
                 }
             }
+        }
+    }
+
+    #[test]
+    fn shape_arguments_are_consumed_exactly_once() {
+        for (note, extra) in [
+            ("hold 2880 5 L b2 dur=480", "pth=c3"),
+            ("hold 2880 5 L b2 path=c3 dur=480", "path=d4"),
+            ("burst 2880 5 R c2 step=120 dir=+1,0 n=2", "step=240"),
+            ("armor 2880 5 R c2 step=240 hits=2", "hits=3"),
+        ] {
+            let text = format!("{SAMPLE}{note}");
+            let c = Chart::parse(&text).unwrap();
+            assert_eq!(Chart::parse(&c.to_text()).unwrap().notes, c.notes);
+            let bad = format!("{text} {extra}");
+            assert!(matches!(Chart::parse(&bad), Err(ChartError::Syntax { line: 14, .. })), "{bad}");
         }
     }
 
