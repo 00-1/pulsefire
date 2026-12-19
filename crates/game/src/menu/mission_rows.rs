@@ -121,4 +121,25 @@ mod tests {
         assert!(crate::progress::arena_unlocked(&d.fe.profile, ARENA_MISSIONS[0].0));
         assert!(!crate::progress::arena_unlocked(&d.fe.profile, ARENA_MISSIONS[1].0));
     }
+
+    #[test]
+    fn missions_between_the_arenas_open_shells() {
+        for (shell, n) in crate::profile::SHELL_MISSIONS {
+            let mut d = Driver::new();
+            let stats = [ChartStats { notes: 200, hits: 200, mines: 0, nps: 2.0, level: 3 }; 4];
+            d.fe.set_chart_stats(1, stats, stats);
+            for i in 0..n - 1 {
+                d.fe.profile.add_missions(&format!("x{i}"), Difficulty::Easy, 1);
+            }
+            d.fe.profile.settings.set(crate::profile::Key::Shell, shell as i32);
+            assert_eq!(crate::progress::shell_for(&d.fe.profile), 0, "locked: the plain one");
+            let r = RunResult { max_combo: 120, counts: [149, 20, 0, 1, 0, 2], ..run(1, Difficulty::Normal, Grade::B, 1_000, false) };
+            d.fe.song_finished(r.clone(), &mut Vec::new());
+            let prog = &d.fe.result().unwrap().1;
+            assert_eq!((prog.shells_unlocked.as_slice(), prog.arenas_unlocked.len()), (&[shell][..], 0));
+            assert_eq!(crate::progress::shell_for(&d.fe.profile), shell);
+            d.fe.song_finished(r, &mut Vec::new());
+            assert!(d.fe.result().unwrap().1.shells_unlocked.is_empty(), "once");
+        }
+    }
 }

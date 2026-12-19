@@ -70,10 +70,13 @@ mod tests {
         for n in 1..200 {
             let done = n as f32 / 200.0;
             let b = blocks(done, 2.0, FILL);
-            let last = b.last().unwrap();
+            let Some(last) = b.last() else {
+                assert!(done * BLOCKS as f32 <= MIN_SHARE, "{done}: nothing lit");
+                continue;
+            };
             assert!(last.1 <= done * 2.0 + 1e-5, "{done}: {last:?}");
-            // Never more than one gap short of it.
-            assert!(last.1 >= done * 2.0 - 2.0 / BLOCKS as f32 * GAP - 1e-5, "{done}: {last:?}");
+            // Never more than one gap and a sliver short of it.
+            assert!(last.1 >= done * 2.0 - 2.0 / BLOCKS as f32 * (GAP + MIN_SHARE) - 1e-5, "{done}: {last:?}");
             assert!(b[0].0.abs() < 1e-6, "starts at the left end");
         }
     }

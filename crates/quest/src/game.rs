@@ -2331,6 +2331,22 @@ pub fn shell_scene(scene: &mut Scene, shell: u8, species: Species, st: &Stance, 
             let turn = math::quat_axis_angle([0.0, 1.0, 0.0], t * std::f32::consts::PI * 0.25 + id);
             scene.push(MeshId::Spike, [p[0], p[1] + size * 1.45, p[2]], [size * 0.32, size * 0.5, size * 0.32], turn, c);
         }
+        // ORBIT: a cube circling its middle, two smaller ones behind it. The
+        // tilt keeps them off its face, where the aim point is.
+        4 => {
+            for (k, w) in [0.26f32, 0.19, 0.13].into_iter().enumerate() {
+                let (sin, cos) = (t * std::f32::consts::FRAC_PI_2 + id - 0.42 * k as f32).sin_cos();
+                let at = math::quat_rotate(st.face, [1.5 * size * cos, 0.75 * size * sin, 1.1 * size * sin]);
+                scene.push(MeshId::Cube, [p[0] + at[0], p[1] + at[1], p[2] + at[2]], [size * w; 3], st.face, c);
+            }
+        }
+        // CROWN: three points over its head, the middle one taller. Still.
+        5 => {
+            for (x, h) in [(-0.42f32, 0.26f32), (0.0, 0.42), (0.42, 0.26)] {
+                let at = math::quat_rotate(st.face, [x * size, (1.12 + h) * size, 0.0]);
+                scene.push(MeshId::Spike, [p[0] + at[0], p[1] + at[1], p[2] + at[2]], [size * 0.2, size * h, size * 0.2], st.face, c);
+            }
+        }
         _ => {}
     }
 }
@@ -3556,7 +3572,13 @@ mod tests {
         p.view.shell = 3;
         let diamond = draw(&p);
         assert_eq!(total(&diamond, MeshId::Spike), total(&plain, MeshId::Spike) + enemies, "DIAMOND: a crystal");
-        assert!([&halo, &prism, &diamond].iter().all(|s| here(s) == 1), "the enemy stays");
+        p.view.shell = 4;
+        let orbit = draw(&p);
+        assert_eq!(total(&orbit, MeshId::Cube), total(&plain, MeshId::Cube) + 3 * enemies, "ORBIT: three cubes");
+        p.view.shell = 5;
+        let crown = draw(&p);
+        assert_eq!(total(&crown, MeshId::Spike), total(&plain, MeshId::Spike) + 3 * enemies, "CROWN: three points");
+        assert!([&halo, &prism, &diamond, &orbit, &crown].iter().all(|s| here(s) == 1), "the enemy stays");
         assert_eq!(p.judge.radius, play().judge.radius, "hit volume unchanged");
     }
 

@@ -16,7 +16,7 @@ const SHOT_LEVEL: f32 = 0.22;
 const SHOT_HALF_M: f32 = 0.022;
 /// The part of the way to the target that is drawn: clear of the player's
 /// hands and the score, and short of the target itself.
-const SHOT_SPAN: [f32; 2] = [0.5, 0.94];
+const SHOT_SPAN: [f32; 2] = [0.5, 0.91];
 /// The player's own best, when nobody else's run is raced.
 const OWN: [f32; 3] = [0.75, 0.8, 0.9];
 

@@ -3,7 +3,7 @@
 //! what they ask for.
 
 use super::*;
-use crate::profile::{ARENA_MISSIONS, ARENA_PURE, SHELL_ENDLESS, SHELL_ENDLESS_DROPS, TRACER_MEDAL, TRACER_MEDAL_COUNT, TRACER_STREAK_DAYS};
+use crate::profile::{ARENA_MISSIONS, ARENA_PURE, SHELL_ENDLESS, SHELL_ENDLESS_DROPS, SHELL_MISSIONS, TRACER_MEDAL, TRACER_MEDAL_COUNT, TRACER_STREAK_DAYS};
 
 const W: f32 = 1.7;
 const COL_W: f32 = 0.54;
@@ -56,7 +56,11 @@ impl FrontEnd {
                 .iter()
                 .enumerate()
                 .map(|(i, &(name, n))| {
-                    let need = if i == SHELL_ENDLESS { (Some(Icon::Endless), SHELL_ENDLESS_DROPS.to_string()) } else { stars(n) };
+                    let need = match SHELL_MISSIONS.iter().find(|s| s.0 == i) {
+                        Some((_, n)) => (Some(Icon::Spark), n.to_string()),
+                        None if i == SHELL_ENDLESS => (Some(Icon::Endless), SHELL_ENDLESS_DROPS.to_string()),
+                        None => stars(n),
+                    };
                     (name, None, progress::shell_unlocked(p, i), need)
                 })
                 .collect(),

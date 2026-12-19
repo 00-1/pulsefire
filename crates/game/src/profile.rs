@@ -315,8 +315,12 @@ pub const ARENA_MISSIONS: [(usize, u32); 3] = [(5, 24), (6, 72), (7, 120)];
 
 /// Target shell styles (GAME_DESIGN §7 cosmetic unlocks): name and total
 /// stars needed. Drawing only: hit volumes never change.
-/// The last one is earned in ENDLESS ([`SHELL_ENDLESS`]).
-pub const SHELLS: [(&str, u32); 4] = [("PLAIN", 0), ("HALO", 15), ("PRISM", 25), ("DIAMOND", u32::MAX)];
+/// DIAMOND is earned in ENDLESS ([`SHELL_ENDLESS`]), the ones after it with
+/// missions ([`SHELL_MISSIONS`]).
+pub const SHELLS: [(&str, u32); 6] = [("PLAIN", 0), ("HALO", 15), ("PRISM", 25), ("DIAMOND", u32::MAX), ("ORBIT", u32::MAX), ("CROWN", u32::MAX)];
+/// Shells earned with missions, between the arenas of [`ARENA_MISSIONS`]:
+/// index and how many it takes.
+pub const SHELL_MISSIONS: [(usize, u32); 2] = [(4, 48), (5, 96)];
 /// Index of the shell that clearing [`SHELL_ENDLESS_DROPS`] drops in one
 /// ENDLESS run unlocks, whatever it started on.
 pub const SHELL_ENDLESS: usize = 3;

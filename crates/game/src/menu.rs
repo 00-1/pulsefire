@@ -10,7 +10,7 @@
 use pulsefire_core::modifier::Modifier;
 use crate::calib::{self, CalCommand, Calibration, Step, Stimulus};
 use crate::icon::{self, Icon};
-use crate::profile::{Key, Profile, ARENAS, ARENA_MISSIONS, HAND_COLOURS, SHELLS, TRACER_COLOURS, TRACER_STREAK, TRACER_TOUR};
+use crate::profile::{Key, Profile, ARENAS, ARENA_MISSIONS, HAND_COLOURS, SHELLS, SHELL_MISSIONS, TRACER_COLOURS, TRACER_STREAK, TRACER_TOUR};
 use crate::progress::{self, ChartStats, Progress, RunResult, SongInfo};
 use crate::ui::{self, Align, ButtonLook, ButtonState, Label, Layout, PanelPose, Quad, Rect};
 use crate::{missions, practice};
@@ -809,11 +809,12 @@ impl FrontEnd {
             // Beaten, not equalled: two flawless runs score the same.
             let after = self.crown(id, r.difficulty);
             if let Some(st) = self.stats_for(r.song, r.modifier).map(|a| a[r.difficulty as usize]) {
-                let open = |p: &Profile| ARENA_MISSIONS.map(|a| progress::arena_unlocked(p, a.0));
-                let had = open(&self.profile);
+                let had = self.profile.total_missions();
                 p.missions = missions::record(&mut self.profile, id, &r, &st);
-                let now = open(&self.profile);
-                p.arenas_unlocked.extend((0..ARENA_MISSIONS.len()).filter(|&i| now[i] && !had[i]).map(|i| ARENA_MISSIONS[i].0));
+                let now = self.profile.total_missions();
+                let new = |list: &[(usize, u32)]| -> Vec<usize> { list.iter().filter(|r| had < r.1 && now >= r.1).map(|r| r.0).collect() };
+                p.arenas_unlocked.extend(new(&ARENA_MISSIONS));
+                p.shells_unlocked.extend(new(&SHELL_MISSIONS));
             }
             p.crown = before.zip(after).is_some_and(|(b, a)| b.0 != self.player && a.0 == self.player && a.1 > b.1);
             p
