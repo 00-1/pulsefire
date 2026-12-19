@@ -10,6 +10,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 2. `cargo clippy -- -D warnings` in CI, once the warnings are fixed. Run `cargo fmt` only when no other worker has edits open.
 3. Three icon-plus-number missions per chart (P5 in the cloud plan).
 
+- [ ] Shuffle lighting (S, [12:03 review §4](docs/reviews/astra1-20261219-1203.md#4-medium--a-shuffle-can-switch-a-fading-hit-back-on)). In `game/hit_glow.rs`, compare accent and hit times in song seconds and keep the decision for the entire fade. Test the Moth Parade tempo map at full and practice speeds with accents at 0 and 2 and a hit at 0.5. Check the combined backdrop through the short eighth.
 - [ ] Replay docs (XS, [11:40 review §5](docs/reviews/astra1-20261219-1140.md#5-low--the-save-format-in-the-design-guide-is-out-of-date)). Update GAME_DESIGN §10 for v9 Quest saves and their Adler-32 trailer. Dodge timing markers started at v8. `Replay::to_bytes` still exports the older layout.
 - [ ] One-controller A1 test (S, [11:19 review §5](docs/reviews/astra1-20261219-1119.md#5-low--first-launch-instructions-skip-the-new-one-hand-path)). `3c4da49` fixed the instructions. Exercise the clicks through ACCEPT with only the left hand in `a_left_controller_alone_can_start_the_guide_and_reach_the_first_song`. Keep SKIP coverage.
 - [ ] WATCH sound and sights (after D4 and D6, [11:19 review](docs/reviews/astra1-20261219-1119.md#fixes-and-verification)). If the clicks drift from the beat across outputs, compare replay dispatch with scheduling on the song clock. Keep live trigger feedback immediate. If the moving sight obscures REPLAY or the score, fade the crossing segment and check both eyes.
@@ -161,7 +162,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - OWNER PRIORITY VISUAL PASS 2, parts 2 and 3, biome follow-ups
   - Astra 2 12:11 UTC: Copper Circuit’s mesa power station, coil towers and cable bridge with voxel details, files: crates/quest/src/{terrain/structures/substation.rs,terrain/structures.rs (theme 5 hooks),bin/screenshot.rs (Copper Circuit bank views only)}, docs/LOOK.md (Copper Circuit)
 - Review + fix since eb030ab
-  - Astra 1 12:04 UTC: controller tracking at song start, pause and recovery, files: crates/quest/src/{app.rs (controller input),app/tests/controller.rs,handloss.rs,xr_app.rs (aim flags)}, docs/reviews/astra1-20261219-1203.md
+  - Astra 1 12:04 UTC: controller tracking at song start, pause and recovery, files: crates/quest/src/{app.rs (controller input),app/tests/controller.rs,handloss.rs}, docs/{GAME_DESIGN.md (1 HAND and pause),headset-checks.md (E3),reviews/astra1-20261219-1203.md}
 - OWNER PRIORITY ENEMIES PASS, biome follow-ups
   - Astra 4 11:53 UTC: Moth Parade’s nocturnal moth set and armoured giant with beat-driven wings, files: crates/quest/src/{enemies/parade.rs,enemies.rs (theme 8 hooks),bin/screenshot.rs (Moth Parade enemy views only)}, docs/LOOK.md (Moth Parade), docs/research/astra4-20261219-1152.md
   - Astra 3 11:51 UTC: Parallax Engine’s three machines and armoured locomotive with beat-driven parts, files: crates/quest/src/{enemies/parallax.rs,enemies.rs (theme 7 hooks),bin/screenshot.rs (Parallax Engine enemy views only)}, docs/LOOK.md (Parallax Engine)
