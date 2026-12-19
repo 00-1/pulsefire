@@ -1897,6 +1897,13 @@ fn arena(scene: &mut Scene, view: &View, beat: f64, pulse: ArenaPulse, fade: f32
     debris::fountains(scene, show, sun, view.sky);
 }
 
+/// A menu quad. Glyphs and panels are a few millimetres thick, so only the
+/// front is drawn, where the cube's front face would be.
+pub(crate) fn flat(scene: &mut Scene, q: &pulsefire_game::Quad) {
+    let o = math::quat_rotate(q.rot, [0.0, 0.0, 0.5 * q.size[2]]);
+    scene.push(MeshId::Tile, [q.pos[0] + o[0], q.pos[1] + o[1], q.pos[2] + o[2]], [q.size[0], q.size[1], 1.0], q.rot, q.colour);
+}
+
 /// Centred line of 5x7 bitmap text (`pulsefire_game::font`) built from cubes,
 /// oriented by `rot` (+x along the text), `px` metres per font pixel.
 pub(crate) fn text(scene: &mut Scene, word: &str, centre: [f32; 3], rot: Quat, px: f32, colour: [f32; 4]) {

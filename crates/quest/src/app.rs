@@ -815,7 +815,7 @@ impl App {
         quads.clear();
         gui::text_quads(&pose, &lab, 0.0, quads);
         for q in quads.iter() {
-            scene.push(MeshId::Cube, q.pos, q.size, q.rot, q.colour);
+            game::flat(scene, q);
         }
     }
 
@@ -1432,7 +1432,7 @@ impl App {
                     self.quads.clear();
                     gui::text_quads(&pose, lab, 0.0, &mut self.quads);
                     for q in &self.quads {
-                        scene.push(MeshId::Cube, q.pos, q.size, q.rot, q.colour);
+                        game::flat(scene, q);
                     }
                 }
                 if let Some(l) = &r.section {
@@ -1457,7 +1457,7 @@ impl App {
                         gui::text_quads(&pose, lab, 0.0, &mut self.quads);
                     }
                     for q in &self.quads {
-                        scene.push(MeshId::Cube, q.pos, q.size, q.rot, q.colour);
+                        game::flat(scene, q);
                     }
                 }
                 if let (Some(_), Some(e)) = (&r.endless, self.fe.endless_run()) {
@@ -1472,7 +1472,7 @@ impl App {
                     self.quads.clear();
                     gui::text_quads(&pose, lab, 0.0, &mut self.quads);
                     for q in &self.quads {
-                        scene.push(MeshId::Cube, q.pos, q.size, q.rot, q.colour);
+                        game::flat(scene, q);
                     }
                 }
                 if let (Some(tut), Screen::Playing) = (&r.tutorial, self.fe.screen()) {
@@ -1483,7 +1483,7 @@ impl App {
                     tut.overlay(r.play.judge.arena.head, 0.0, pitch, input.t, r.play.view.hands, &mut self.quads);
                     pull_above_floor(r.play.judge.arena.head, &mut self.quads);
                     for q in &self.quads {
-                        scene.push(MeshId::Cube, q.pos, q.size, q.rot, q.colour);
+                        game::flat(scene, q);
                     }
                 }
             }
@@ -1521,7 +1521,7 @@ impl App {
             self.quads.clear();
             self.fe.build(&mut self.quads);
             for q in &self.quads {
-                scene.push(MeshId::Cube, q.pos, q.size, q.rot, q.colour);
+                game::flat(scene, q);
             }
             for (h, p) in self.fe.pointers().iter().enumerate() {
                 if let Some((a, b, over)) = p {
@@ -1587,7 +1587,7 @@ impl App {
             tick(x, 0.004 + 0.004 * fresh, [c[0] * fresh, c[1] * fresh, c[2] * fresh], &mut self.quads);
         }
         for q in &self.quads {
-            scene.push(MeshId::Cube, q.pos, q.size, q.rot, q.colour);
+            game::flat(scene, q);
         }
     }
 
@@ -2913,11 +2913,11 @@ mod tests {
         assert!(snap.n_err > 3, "hits recorded: {}", snap.n_err);
         assert!(snap.err_mean.abs() < 1.0 && snap.err_sd < 1.0, "bot shots are on time: {snap:?}");
         rig.step(&[], None, false);
-        let cubes = rig.scene.lists[MeshId::Cube as usize].len();
+        let without = rig.scene.len();
         rig.app.fe.profile.settings.set(Key::PerfHud, 1);
         rig.step(&[], None, false);
-        let with_hud = rig.scene.lists[MeshId::Cube as usize].len();
-        assert!(with_hud > cubes + 100, "HUD text drawn: {cubes} -> {with_hud}");
+        let with_hud = rig.scene.len();
+        assert!(with_hud > without + 100, "HUD text drawn: {without} -> {with_hud}");
         // New run, fresh error ticks.
         rig.app.fe.profile.settings.set(Key::PerfHud, 0);
         rig.app.pause(&mut rig.host);
