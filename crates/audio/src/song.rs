@@ -1389,7 +1389,7 @@ impl Song {
                 let first = (0..bar as usize).rev().take_while(|&b| bar_sections[b] == Build).count();
                 let degree = style.chords[first % 4].rem_euclid(7);
                 let d = degree + [0, 2, 4][(k % 3) as usize] + 7 * (k / 3);
-                push(t0 + off, lead, spec.scale.note(lead_root, d), 0.95, len, Build, 0);
+                push(t0 + off, lead, spec.scale.note(lead_root, d), 0.8, len, Build, 0);
             });
         }
         // Final hit on the downbeat after the last bar, with the home chord.

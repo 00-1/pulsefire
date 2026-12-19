@@ -33,7 +33,7 @@ struct Cue {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Moment {
     cues: &'static [Cue],
-    /// 16ths in which nothing at all plays.
+    /// 16ths in which nothing but the riser plays.
     silence: (u8, u8),
 }
 
@@ -86,7 +86,7 @@ const MOTH_PARADE: Moment = solo(&[l(0, 1, 2.5), r(4, 5, 3.0), l(8, 2, 3.5), r(1
 const SALT_RADIO: Moment = solo(&[l(0, 2, 3.5), r(2, 3, 3.5), l(4, 4, 3.5), both(8, (2, 1.5), (4, 1.5)), both(12, (1, 1.5), (5, 1.5)), both(16, (0, 1.5), (6, 1.5)), r(22, 4, 3.5), l(24, 3, 3.5), r(26, 2, 3.5)]);
 /// Two runways climb and open, the second from the other hand.
 const SECOND_WIND: Moment = solo(&[l(0, 2, 1.0), r(2, 4, 1.5), l(4, 2, 2.0), r(6, 4, 2.5), l(8, 1, 3.0), r(10, 5, 3.5), l(12, 0, 4.0), r(16, 4, 1.0), l(18, 2, 1.5), r(20, 4, 2.0), l(22, 2, 2.5), r(24, 5, 3.0), l(26, 1, 3.5), r(28, 6, 4.0)]);
-/// Stop time: three blows, nothing at all, and one more.
+/// Stop time: three blows, only the riser, and one more.
 const NIGHT_COURIER: Moment = Moment { cues: &[both(0, (1, 3.0), (5, 3.0)), both(6, (2, 2.0), (4, 2.0)), both(12, (0, 2.5), (6, 2.5)), both(24, (2, 1.5), (4, 1.5))], silence: (14, 24) };
 /// The carousel: horses go all the way round, rising and falling in
 /// threes.
@@ -120,7 +120,7 @@ pub(crate) fn of(id: &str) -> Option<Moment> {
 }
 
 impl Moment {
-    /// Whether the band is silent at `off` ticks into the moment.
+    /// Whether all but the riser is silent at `off` ticks into the moment.
     pub(crate) fn silent(&self, off: u64) -> bool {
         (u64::from(self.silence.0)..u64::from(self.silence.1)).contains(&(off / S16))
     }

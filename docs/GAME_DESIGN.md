@@ -227,7 +227,7 @@ The **rating** (`core/src/rating.rs`) measures this. Each hand tires with every 
 | Moth Parade | Pairs flutter in and out and settle on the lamp |
 | Salt Radio | S O S: three short, three long, three short |
 | Second Wind | Two runways climb and open |
-| Night Courier | Stop time: three blows, silence, one more |
+| Night Courier | Stop time: three blows, only the riser, one more |
 | Tin Carousel | Horses go round, rising and falling in threes |
 
 **Choreography** (`audio/src/song/figures.rs`). Every two bars have a figure for both hands. Each song goes through all seven in an order of its own. The same two bars of a verse or drop keep their figure when they come back, answers mirror it, and the second eight bars of a long section have others. The first drop always has a crossover.
