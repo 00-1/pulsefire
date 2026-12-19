@@ -17,7 +17,7 @@ adb logcat -T 1 -s pulsefire > pf-session.log
 2. **CALIBRATE**. Tap to clicks, then flashes. ACCEPT each good set. In CHECK shoot eight targets. Note AVG and HITS before adjusting. Press DONE, record INPUT and VISUAL, then DONE.
 3. **TUTORIAL**. Can you aim at SHOOT, follow the hold bead and tell BURST from ARMOR? Name the first confusing lesson.
 4. **SETTINGS → COMFORT**. Turn on PERFORMANCE HUD. Set REFRESH to 90. Leave INPUT → PULL on AUTO.
-5. **PLAY → Ember Relay → NORMAL**. Finish once. Do sound, flash and vibration land together? Watch for stutters and low targets lost against the ground.
+5. **PLAY → Ember Relay → NORMAL**. Finish once. Do sound, flash and vibration land together? Watch for stutters and low targets lost against the ground. Walls and beams come too: clear space to lean and crouch, or set COMFORT → OBSTACLES to OFF.
 6. **REFRESH 120**. Repeat the same chart. Which felt better? Return to 90. The log shows the actual rate.
 
 ## B · Headphones if available
