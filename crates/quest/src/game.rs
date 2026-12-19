@@ -10,6 +10,7 @@
 //! Everything here is deterministic and allocation-free per frame once the
 //! vectors have grown, and is unit-tested on Linux.
 
+mod aftermath;
 mod clearance;
 mod deflect;
 mod dodge;
@@ -414,6 +415,8 @@ enum FxKind {
     Gain(popups::Gain),
     /// Expanding flat ring (Perfect flash, mine shockwave).
     Shock { radius: f32, secs: f32 },
+    /// A mine left alone: a dim ring that closes.
+    Glint { radius: f32 },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -429,6 +432,7 @@ fn fx_secs(k: FxKind) -> f64 {
         FxKind::Ghost { .. } => GHOST_SECS,
         FxKind::Mark(_) | FxKind::Gain(_) => MARK_SECS,
         FxKind::Shock { secs, .. } => secs as f64,
+        FxKind::Glint { .. } => f64::from(aftermath::GLINT_SECS),
     }
 }
 
@@ -604,6 +608,8 @@ pub struct Play {
     clangs: Vec<deflect::Clang>,
     /// Armour plates coming off their enemies (`shed.rs`).
     sheds: Vec<shed::Shed>,
+    /// Holds just dropped, falling apart (`aftermath.rs`).
+    dropped: Vec<aftermath::Dropped>,
     fx: Vec<Fx>,
     /// Display-clock seconds of the latest combo milestone / combo break.
     combo_swell: f64,
@@ -717,6 +723,7 @@ impl Play {
             kicks: Vec::with_capacity(MAX_KICKS),
             clangs: Vec::with_capacity(deflect::MAX_CLANGS),
             sheds: Vec::with_capacity(shed::MAX_SHEDS),
+            dropped: Vec::with_capacity(aftermath::MAX_DROPPED),
             fx: Vec::with_capacity(MAX_FX),
             combo_swell: f64::MIN,
             mult_swell: f64::MIN,
@@ -1176,6 +1183,7 @@ impl Play {
         self.kicks.retain(|k| t_now - k.t0 < KICK_SECS);
         self.clangs.retain(|c| t_now - c.t0 < KICK_SECS);
         self.sheds.retain(|s| s.at(t_now).is_some());
+        self.dropped.retain(|d| d.live(t_now));
         self.fx.retain(|f| t_now - f.t0 < fx_secs(f.kind));
     }
 
@@ -1354,6 +1362,7 @@ impl Play {
                 }
                 let size = self.judge.radius * 0.85;
                 self.push_fx(Fx { kind: FxKind::Ghost { size }, pos: a(o.pos), t0: t, colour: [0.35, 0.35, 0.4] });
+                self.drop_rest(o, t);
                 return;
             }
             // Already answered by head_input or judged_dodge.
@@ -1404,6 +1413,10 @@ impl Play {
                 };
                 let radius = self.judge.radius * scale * (1.0 + 0.4 * heat);
                 self.push_fx(Fx { kind: FxKind::Shock { radius, secs }, pos: twin.unwrap_or(p), t0: t, colour });
+            }
+            Judgement::MinePassed => {
+                let radius = self.judge.radius;
+                self.push_fx(Fx { kind: FxKind::Glint { radius }, pos: p, t0: t, colour: aftermath::GLINT });
             }
             Judgement::MineHit if self.view.reduce_motion => {
                 // Preserve a local penalty cue without shards or a shockwave.
@@ -1811,6 +1824,7 @@ impl Play {
             p.draw(t, scene);
         }
         shed::shed_scene(&self.sheds, t, scene);
+        self.dropped_scene(t, scene);
 
         self.fx_scene(t, calm, grades, scene);
         if let Some(f) = &self.finale {
@@ -1930,7 +1944,7 @@ impl Play {
             }
             let c = f.colour;
             match f.kind {
-                FxKind::Ghost { .. } | FxKind::Shock { .. } if calm => {}
+                FxKind::Ghost { .. } | FxKind::Shock { .. } | FxKind::Glint { .. } if calm => {}
                 FxKind::Ghost { size } => {
                     debris::crumble(scene, f.pos, size, c, k);
                 }
@@ -1940,6 +1954,10 @@ impl Play {
                     scene.push(MeshId::Shock, f.pos, [r, r, 1.0], self.face_head(f.pos), [c[0], c[1], c[2], dim]);
                     // Flash inside the ring, gone well before it.
                     glow(scene, head, f.pos, radius, c, dim * dim * dim, false);
+                }
+                FxKind::Glint { radius } => {
+                    let r = radius * aftermath::glint_scale(k);
+                    scene.push(MeshId::Shock, f.pos, [r, r, 1.0], self.face_head(f.pos), [c[0], c[1], c[2], 1.0 - k * k]);
                 }
                 FxKind::Mark(_) | FxKind::Gain(_) => {} // Prepared together before the target loop.
             }
