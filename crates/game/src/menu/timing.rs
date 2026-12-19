@@ -1,6 +1,15 @@
 //! A run played with poll-time estimates can show grades but earns no records.
 use super::{ui, Act, Align, FrontEnd, Layout, Screen};
 
+/// A result's timing belongs to the output heard during this attempt.
+/// A silent or mixed-output attempt can still have a valid score.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum OffsetAdvice {
+    Ready,
+    Applied,
+    Unavailable,
+}
+
 impl FrontEnd {
     /// XR host only. A tap against a poll cannot calibrate the output
     /// for a later run timed at the actual trigger edge.
@@ -19,6 +28,13 @@ impl FrontEnd {
     /// Keep the decision through pause, retrying clock conversion and
     /// subsequent legs of the same TOUR or ENDLESS run.
     pub(super) fn start_timing(&mut self) {
+        // A stream whose route lookup failed must not retune the last
+        // known device in the profile. Hosts without routes have neither.
+        self.offset_advice = if self.audio_off() || self.host_route != self.profile.route {
+            OffsetAdvice::Unavailable
+        } else {
+            OffsetAdvice::Ready
+        };
         let continuing = self
             .tour_run
             .as_ref()
@@ -28,6 +44,19 @@ impl FrontEnd {
                 .as_ref()
                 .is_some_and(|r| !r.over && r.cleared > 0);
         self.estimated_run = self.estimated_input || (continuing && self.estimated_run);
+    }
+
+    /// Invalidate through pause, results and replay until a fresh start.
+    pub(super) fn discard_offset_advice(&mut self) {
+        self.offset_advice = OffsetAdvice::Unavailable;
+        self.dirty |= self.screen == Screen::Results;
+    }
+
+    pub(super) fn result_offset(&self) -> Option<i32> {
+        if self.screen != Screen::Results || self.estimated_run || self.offset_advice == OffsetAdvice::Unavailable {
+            return None;
+        }
+        self.result.as_ref()?.0.offset_hint()
     }
 
     /// Includes a section pass started before XR time conversion recovered.

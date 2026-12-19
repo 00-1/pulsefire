@@ -30,10 +30,14 @@ impl FrontEnd {
     /// kept per route: leaving a route stores its live offsets, entering a
     /// known route restores its own, and entering an unknown one keeps the
     /// current values and flags CALIBRATE. The first route ever reported
-    /// adopts the existing offsets. `None` (unknown) changes nothing.
+    /// adopts the existing offsets. An unknown output keeps saved offsets,
+    /// but we cannot apply a previous stream's timing suggestion to it.
     pub fn set_audio_route(&mut self, route: Option<AudioRoute>, cmds: &mut Vec<Command>) {
-        let Some(new) = route else { return };
+        if route.is_none() || self.host_route != route {
+            self.discard_offset_advice();
+        }
         self.host_route = route;
+        let Some(new) = route else { return };
         if self.profile.route == Some(new) {
             return;
         }
