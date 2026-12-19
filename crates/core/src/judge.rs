@@ -93,7 +93,9 @@ pub const PIP_RADIUS_SCALE_EASY: f32 = 0.9;
 ///   Recorded inputs still judge as in rules 16.
 /// * 18: a late display can hold an obstacle open for its remaining
 ///   head samples. Shots and holds keep their original audio times.
-pub const RULES: u16 = 18;
+/// * 19: settle a deferred dodge at Ready if a previous input already
+///   crossed its deadline, before taking any more backdated edges.
+pub const RULES: u16 = 19;
 pub(crate) const DODGE_SYNC_RULES: u16 = 18;
 /// Newest rules a v1-v4 replay (no rules field) can have been recorded
 /// under: those formats predate rules 3.
@@ -791,6 +793,13 @@ impl Judge {
                 InputKind::DodgeWait | InputKind::DodgeReady => {
                     if self.arena.rules >= DODGE_SYNC_RULES && self.obstacles.closes() == Some(e.frame) {
                         self.waiting_for_head = e.kind == InputKind::DodgeWait;
+                        // A press, release or catch-up Sync may already
+                        // have advanced past this deadline while we waited.
+                        // Settle it here on both timelines. Otherwise a
+                        // backdated edge can overtake it only on playback.
+                        if self.arena.rules >= 19 && !self.waiting_for_head && self.settled > e.frame + self.windows.late_grace {
+                            self.pass_obstacle(out);
+                        }
                     }
                 }
             }

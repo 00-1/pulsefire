@@ -463,6 +463,47 @@ mod tests {
     }
 
     #[test]
+    fn a_backdated_press_after_a_delayed_collision_cannot_move_before_it_in_watch() {
+        let mut c = chart(Difficulty::Normal, 3, 2.0);
+        c.notes.truncate(8);
+        let a = arena(Level::Full, false);
+        let mut j = Judge::new(&c, RATE, a);
+        let wall = *j.obstacles().current().unwrap();
+        let t = *j.targets().iter().find(|t| t.frame == wall.frame).unwrap();
+        let at = |ms: i64| wall.frame + ms * 48;
+        let mut recording = Replay::new(&c, RATE, &a, true);
+        let mut out = Vec::new();
+        let mut poll = |j: &mut Judge, batch: &[Input], now| {
+            if let Some(sync) = j.catch_up(batch) {
+                recording.record(&[sync]);
+            }
+            recording.record(batch);
+            j.update_inputs(batch, now, &mut out);
+        };
+        // The right release has taken both judges past the ordinary
+        // deadline. The display is still 110 ms behind the trigger clock.
+        let release = Input { hand: Hand::Right, kind: InputKind::Release, ..Input::head(at(100), a.head) };
+        let wait = j.dodge_sync(at(100), false).unwrap();
+        poll(&mut j, &[head(at(-10), &a, Vec3::ZERO), wait, release], at(100));
+        let ready = j.dodge_sync(at(140), true).unwrap();
+        poll(&mut j, &[ready], at(140));
+        let dir = j.position(&t, at(40)) - a.head;
+        let press = Input { frame: at(40), hand: Hand::Left, kind: InputKind::Press, ray: crate::geom::Ray { origin: a.head, dir } };
+        poll(&mut j, &[press], at(150));
+        let end = j.last_frame() + i64::from(RATE);
+        poll(&mut j, &[], end);
+        let keep = |v: &[Outcome]| v.iter()
+            .filter(|o| o.part == Part::Obstacle || o.note_id == Some(t.id))
+            .map(|o| o.judgement)
+            .collect::<Vec<_>>();
+        assert_eq!(keep(&out), [Judgement::MineHit, Judgement::Great]);
+        let mut saved = Replay::from_bytes(&recording.to_bytes()).unwrap();
+        assert_eq!(keep(&saved.play_back(&c).unwrap().1), keep(&out));
+        saved.header.rules = 18;
+        assert_eq!(keep(&saved.play_back(&c).unwrap().1), [Judgement::Great, Judgement::MineHit]);
+    }
+
+    #[test]
     fn head_samples_do_not_hurry_notes_along() {
         let c = chart(Difficulty::Hard, 3, 2.0);
         let mut j = Judge::new(&c, RATE, arena(Level::Full, false));
