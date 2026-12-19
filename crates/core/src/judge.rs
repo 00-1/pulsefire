@@ -77,7 +77,9 @@ pub const PIP_RADIUS_SCALE_EASY: f32 = 0.9;
 ///   Recorded shot frames still judge as in rules 6.
 /// * 8: allow regripping active holds during the resume count-in.
 ///   Recorded inputs still judge as in rules 7.
-pub const RULES: u16 = 8;
+/// * 9: a missed regrip releases at re-entry regardless of poll delay.
+///   Recorded inputs still judge as in rules 8.
+pub const RULES: u16 = 9;
 /// Newest rules a v1-v4 replay (no rules field) can have been recorded
 /// under: those formats predate rules 3.
 pub const RULES_LEGACY_MAX: u16 = 2;

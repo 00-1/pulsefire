@@ -56,10 +56,18 @@ impl Play {
     /// A press during the count-in reacquires a paused hold. Keep its last
     /// trigger state so an empty hand at re-entry still releases the hold.
     pub(crate) fn resume_holds(&mut self, from: i64) {
+        self.regrip_until = [i64::MIN; 2];
+        self.awaiting_regrip = [false; 2];
         for hand in [Hand::Left, Hand::Right] {
             if let Some(i) = self.judge.active_hold(hand) {
                 if self.judge.holds()[i].state == (super::HoldState::Active { hand, released: false }) {
-                    self.regrip_until[hand as usize] = from;
+                    let h = hand as usize;
+                    self.regrip_until[h] = from;
+                    self.awaiting_regrip[h] = true;
+                    // Keep pending history, discard display predictions from
+                    // the old timeline beyond the point we are resuming.
+                    let q = &mut self.aims[h];
+                    q.len = q.buf[..q.len].partition_point(|&(f, _)| f <= from);
                 }
             }
         }
@@ -84,9 +92,18 @@ impl Play {
             let hand = if h == 0 { Hand::Left } else { Hand::Right };
             let ray = Ray { origin: v(hp.pos), dir: v(hp.forward()) };
             let active = self.judge.active_hold(hand).is_some();
+            // With no edge, an empty hand on the first poll missed the
+            // regrip at the cut, even if a stall skipped a whole tick.
+            // Later inferred edges may lag the poll but never predate
+            // re-entry. A real release keeps its timestamp.
+            let inferred = if std::mem::take(&mut self.awaiting_regrip[h]) {
+                self.regrip_until[h]
+            } else {
+                due.max(self.regrip_until[h])
+            };
             let release = releases[h]
                 .filter(|&edge| edge >= self.regrip_until[h] && (self.was_held[h] || active))
-                .or_else(|| (self.was_held[h] && !held[h]).then_some(due))
+                .or_else(|| (self.was_held[h] && !held[h]).then_some(inferred))
                 // Even a tap shorter than the stamp lag releases after its press.
                 .map(|frame| frame.max(self.last_press[h].saturating_add(1)));
             match release {
