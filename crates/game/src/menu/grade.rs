@@ -38,8 +38,11 @@ impl FrontEnd {
 
     /// Results grade size factor now: None while it waits for its downbeat,
     /// then 2.2 easing to 1.0 over the slam, with a small kick on each
-    /// later beat of the outro loop.
+    /// later beat of the outro loop. Reduce Motion shows the final size immediately.
     pub fn grade_scale(&self) -> Option<f32> {
+        if self.profile.settings.flag(super::Key::ReduceMotion) {
+            return Some(1.0);
+        }
         self.grade.scale(self.t)
     }
 }

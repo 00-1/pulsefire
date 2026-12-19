@@ -68,3 +68,24 @@ fn results_grade_lands_on_the_outro_downbeat() {
         "landed without a clock"
     );
 }
+
+#[test]
+fn calm_results_are_complete_before_the_clock_and_stay_still() {
+    let mut d = Driver::new();
+    d.fe.profile.settings.set(Key::ReduceMotion, 1);
+    finish_song(&mut d);
+    let mut first = Vec::new();
+    for beat in [None, Some(7.5), Some(8.0), Some(9.0), None] {
+        d.fe.set_music_beat(beat.map(|b| (b, 0.5)));
+        d.frame(MenuInput::default());
+        assert_eq!(d.fe.grade_scale(), Some(1.0));
+        let mut out = Vec::new();
+        d.fe.build(&mut out);
+        if first.is_empty() {
+            first = out;
+        } else {
+            assert_eq!(first, out);
+        }
+        d.t += 0.5;
+    }
+}

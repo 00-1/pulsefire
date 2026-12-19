@@ -454,6 +454,7 @@ pub fn render<A: Copy + PartialEq>(
     pose: &PanelPose,
     l: &Layout<A>,
     rim: &Rim,
+    calm: bool,
     state: impl Fn(usize) -> ButtonState,
     out: &mut Vec<Quad>,
 ) {
@@ -470,17 +471,21 @@ pub fn render<A: Copy + PartialEq>(
             (true, ButtonLook::Primary) => scale3(b.accent, 0.30),
             (true, ButtonLook::Normal) => [0.07, 0.09, 0.15],
         };
-        let k = if lit { 1.6 } else { 1.0 } + s.flash * 1.5;
-        let grow = if lit { 1.04 } else { 1.0 };
+        // Reduce Motion leaves the face and lettering in place. A press
+        // changes only the narrow top bevel, including on repeat.
+        let k = if calm { 1.0 } else { (if lit { 1.6 } else { 1.0 }) + s.flash * 1.5 };
+        let grow = if lit && !calm { 1.04 } else { 1.0 };
         let r = Rect { hw: b.rect.hw * grow, hh: b.rect.hh * grow, ..b.rect };
-        let lift = if lit { HOVER_LIFT * (1.0 - s.flash) } else { 0.0 };
+        let lift = if lit && !calm { HOVER_LIFT * (1.0 - s.flash) } else { 0.0 };
         let face = scale3(base, k);
         let e = BUTTON_EDGE.min(r.hh * 0.3);
         out.push(block(pose, Rect { hh: r.hh - e, ..r }, BUTTON_FRONT + lift, SOLID_DEPTH, face, 0.9));
         for (side, shade) in [(1.0, 1.5), (-1.0, 0.5)] {
             let lip = Rect { x: r.x, y: r.y + side * (r.hh - e * 0.5), hw: r.hw - e, hh: e * 0.5 };
             // Mark the preview on the existing rim. Locked rows stay dim and flat.
-            let colour = if b.previewable && side > 0.0 && s.hovered {
+            let colour = if calm && b.enabled && side > 0.0 && s.flash > 0.0 {
+                GOLD
+            } else if b.previewable && side > 0.0 && s.hovered {
                 if b.enabled { ACCENT } else { WARN }
             } else if b.previewable && side < 0.0 && s.focused {
                 TEXT
@@ -579,13 +584,37 @@ mod tests {
     }
 
     #[test]
+    fn calm_buttons_keep_focus_visible_and_confine_presses_to_the_bevel() {
+        let pose = PanelPose { centre: Vec3::ZERO, yaw: 0.0 };
+        let mut l = Layout::new(1.0, 0.6);
+        l.button(0, Rect::new(0.0, 0.0, 0.4, 0.1), "GO", true, ButtonLook::Primary);
+        let draw = |hovered, focused, flash| {
+            let mut out = Vec::new();
+            render(&pose, &l, &Rim::default(), true, |_| ButtonState { hovered, focused, flash }, &mut out);
+            out
+        };
+        let idle = draw(false, false, 0.0);
+        let focus = draw(false, true, 0.0);
+        assert_eq!(focus, draw(true, false, 0.0));
+        assert_eq!(focus.len(), idle.len() + 1); // underline
+        let body = |v: &[Quad]| *v.iter().find(|q| q.size[0] == 0.4 && q.size[2] == SOLID_DEPTH).unwrap();
+        assert_eq!(body(&idle), body(&focus));
+        let pressed = draw(true, false, 1.0);
+        assert_eq!(focus.len(), pressed.len());
+        let mut changes = focus.iter().zip(&pressed).filter(|(a, b)| a != b);
+        let (a, b) = changes.next().unwrap();
+        assert_eq!((a.pos, a.size), (b.pos, b.size));
+        assert!(b.size[1] <= BUTTON_EDGE && changes.next().is_none());
+    }
+
+    #[test]
     fn a_button_stands_out_under_the_pointer_and_sinks_when_pressed() {
         let pose = PanelPose { centre: Vec3::ZERO, yaw: 0.0 };
         let mut l: Layout<u8> = Layout::new(1.0, 0.6);
         l.button(0, Rect::new(0.0, 0.0, 0.4, 0.1), "GO", true, ButtonLook::Normal);
         let front = |hovered: bool, flash: f32| {
             let mut out = Vec::new();
-            render(&pose, &l, &Rim::default(), |_| ButtonState { hovered, focused: false, flash }, &mut out);
+            render(&pose, &l, &Rim::default(), false, |_| ButtonState { hovered, focused: false, flash }, &mut out);
             let text = out.last().unwrap();
             let body = out.iter().filter(|q| q.size[2] == SOLID_DEPTH && q.size[0] > 0.39).map(|q| q.pos[2] + q.size[2] * 0.5).next().unwrap();
             assert!(text.pos[2] + text.size[2] * 0.5 > body, "text in front of its button");

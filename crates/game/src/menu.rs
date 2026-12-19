@@ -2292,6 +2292,7 @@ impl FrontEnd {
         if matches!(self.screen, Screen::Playing | Screen::Replay) || self.verifying() {
             return;
         }
+        let calm = self.profile.settings.flag(Key::ReduceMotion);
         let flash = self.flash.filter(|(_, t0)| self.t - t0 < FLASH_SECS);
         let state = |i: usize| {
             let b = &self.layout.buttons[i];
@@ -2304,7 +2305,7 @@ impl FrontEnd {
                 flash: flash.filter(|(a, _)| *a == b.act).map_or(0.0, |(_, t0)| (1.0 - (self.t - t0) / FLASH_SECS) as f32),
             }
         };
-        ui::render(&self.pose, &self.layout, rim, state, out);
+        ui::render(&self.pose, &self.layout, rim, calm, state, out);
         self.build_hold(out);
         if let (Screen::Calibrate, Some(c)) = (self.screen, &self.cal) {
             if self.audio_off() {
