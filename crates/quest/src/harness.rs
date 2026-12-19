@@ -262,6 +262,8 @@ pub struct Driver {
     pub spends: bool,
     /// The bot pulls the trigger. Without, its hands only follow the targets.
     pub fires: bool,
+    /// A hand (0 left, 1 right) that follows its targets and never fires.
+    pub hovers: Option<usize>,
     /// How the bot plays (perfect by default).
     pub style: BotStyle,
     /// Targets the bot already shot at in the current play (gen, last frame).
@@ -323,6 +325,7 @@ impl Driver {
             dodges: true,
             spends: true,
             fires: true,
+            hovers: None,
             style: BotStyle::default(),
             fired: Vec::new(),
             fired_run: (u32::MAX, i64::MIN),
@@ -533,6 +536,9 @@ impl Driver {
                             _ if busy[1] && !busy[0] => 0,
                             _ => 1,
                         };
+                        if self.hovers == Some(hand) {
+                            continue;
+                        }
                         why.push(format!("hand{hand} <- #{} {:?} {:?} @{} (busy {busy:?})", t.id, t.kind, t.role, t.frame));
                         busy[hand] = true;
                         // The trigger pose predates the display pose by the

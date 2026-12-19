@@ -12,6 +12,7 @@ use pulsefire_audio::body::{HitBodies, State, SLOTS};
 use pulsefire_audio::synth::Impact;
 use pulsefire_audio::{synth::Sfx, SfxCmd};
 use pulsefire_core::chart::{Hand, NoteKind};
+use pulsefire_core::geom::Vec3;
 use pulsefire_core::judge::{Form, Input, InputKind, Judgement, Part, Role, Target, TargetState};
 
 /// How long before its beat a note is filed. It must cover the way from the
@@ -28,8 +29,27 @@ struct Filed {
     id: u32,
     at: i64,
     cmd: SfxCmd,
+    /// Where the hit sounds from: the head may turn before it does.
+    pos: Vec3,
+    /// The hands last seen on it.
+    on: Hands,
     /// Judged Perfect, not yet seen to play.
     sure: bool,
+}
+
+/// A set of hands, a bit each.
+type Hands = u8;
+
+fn bit(h: Hand) -> Hands {
+    1 << h as u8
+}
+
+/// A note that rang and was cut, until the judge says whether its shot came.
+#[derive(Clone, Copy, Debug)]
+struct Unshot {
+    id: u32,
+    at: i64,
+    on: Hands,
 }
 
 /// What became of the hits that could ring on the beat, over a run.
@@ -57,9 +77,12 @@ pub struct HitPlanner {
     /// The audio stream and request the notes were filed for.
     key: (u32, u32),
     last: i64,
-    /// The last note ended unshot: the hand only rests on its targets. No
-    /// more notes for it until it shoots something.
-    resting: bool,
+    /// Hands whose last note rang for no shot: they only rest on their
+    /// targets. No more notes for them until they shoot something.
+    resting: Hands,
+    unshot: Vec<Unshot>,
+    /// The beat of the last target each hand shot.
+    shot: [i64; 2],
     pub tally: Tally,
 }
 
@@ -83,18 +106,49 @@ pub struct Frame<'a> {
 
 impl HitPlanner {
     pub fn new() -> Self {
-        HitPlanner { filed: Vec::with_capacity(SLOTS), ..Default::default() }
+        HitPlanner { filed: Vec::with_capacity(SLOTS), unshot: Vec::with_capacity(SLOTS), ..Default::default() }
     }
 
-    /// Nothing is played, or not for now: forget every note.
-    pub fn clear(&mut self, bodies: Option<&HitBodies>) {
+    /// Perfects judged before their beat, still to ring on it.
+    #[cfg(test)]
+    pub fn waiting(&self) -> usize {
+        self.filed.iter().filter(|f| f.sure).count()
+    }
+
+    /// Nothing is played, or not for now: forget every note. A Perfect still
+    /// waiting for its beat sounds at once instead.
+    pub fn clear(&mut self, bodies: Option<&HitBodies>, cues: &mut Vec<Cue>) {
         for f in self.filed.drain(..) {
+            let sounds = f.sure && bodies.is_some_and(|b| b.state(f.slot) == State::Playing);
             if let Some(b) = bodies {
-                b.cancel(f.slot);
+                if sounds {
+                    b.release(f.slot);
+                } else {
+                    b.cancel(f.slot);
+                }
+            }
+            if f.sure {
+                self.tally.on_beat += u32::from(sounds);
+                self.tally.late += u32::from(!sounds);
+                if !sounds {
+                    cues.push(Cue::Sfx(f.cmd));
+                }
             }
         }
         self.next = 0;
-        self.resting = false;
+        self.resting = 0;
+        self.unshot.clear();
+        self.shot = [i64::MIN; 2];
+    }
+
+    /// Note `u` rang for no shot at all: the hands on it only rest there. One
+    /// that has shot its half of a twin, or a later target, does not.
+    fn rest(&mut self, u: Unshot) {
+        for h in [Hand::Left, Hand::Right] {
+            if u.on & bit(h) != 0 && self.shot[h as usize] < u.at {
+                self.resting |= bit(h);
+            }
+        }
     }
 
     /// Settle the notes of this frame's outcomes, taking the cue of each
@@ -106,7 +160,7 @@ impl HitPlanner {
         // smoothed clock may step back a little, which is none of these.
         let wrapped = now < self.last - i64::from(play.rate) / 4;
         if self.key != frame.key || wrapped || play.score.failed {
-            self.clear(Some(bodies));
+            self.clear(Some(bodies), cues);
             self.key = frame.key;
         }
         self.last = now;
@@ -115,7 +169,19 @@ impl HitPlanner {
         }
         for o in play.outcomes.iter().filter(|o| matches!(o.part, Part::Note | Part::TwinHalf | Part::Pip(_))) {
             let perfect = o.judgement == Judgement::Perfect;
-            self.resting &= o.hand.is_none();
+            if let Some(h) = o.hand {
+                self.resting &= !bit(h);
+                self.shot[h as usize] = self.shot[h as usize].max(o.target_frame);
+            }
+            // The verdict on a note already cut: late, or never shot.
+            if let Some(k) = self.unshot.iter().position(|u| Some(u.id) == o.note_id && u.at == o.target_frame) {
+                if o.part != Part::TwinHalf {
+                    let u = self.unshot.swap_remove(k);
+                    if o.judgement == Judgement::Miss {
+                        self.rest(u);
+                    }
+                }
+            }
             if o.part == Part::TwinHalf && perfect {
                 // The chord of the pair may sound already. Its first half
                 // then needs no sound of its own.
@@ -136,12 +202,16 @@ impl HitPlanner {
                 take(cues, from, Sfx::HitPerfect, o.note_id);
             } else {
                 self.tally.late += u32::from(perfect);
-                self.tally.cut += u32::from(bodies.cancel(f.slot));
-                self.filed.swap_remove(k);
+                let cut = bodies.cancel(f.slot);
+                self.tally.cut += u32::from(cut);
+                let f = self.filed.swap_remove(k);
+                if cut && o.judgement == Judgement::Miss {
+                    self.rest(Unshot { id: f.id, at: f.at, on: f.on });
+                }
             }
         }
-        let (tally, resting) = (&mut self.tally, &mut self.resting);
-        self.filed.retain(|f| {
+        let (tally, unshot, resting) = (&mut self.tally, &mut self.unshot, self.resting);
+        self.filed.retain_mut(|f| {
             if f.sure {
                 match bodies.state(f.slot) {
                     State::Playing => {
@@ -161,20 +231,32 @@ impl HitPlanner {
             if now > f.at + play.judge.windows.perfect {
                 let cut = bodies.cancel(f.slot);
                 tally.cut += u32::from(cut);
-                *resting |= cut;
+                if cut && unshot.len() < SLOTS {
+                    unshot.push(Unshot { id: f.id, at: f.at, on: f.on });
+                }
                 return false;
             }
-            bodies.arm(f.slot, !*resting && play.aimed(f.id, f.at, frame));
+            // Once it has started, its hands are settled and so is its place.
+            if bodies.state(f.slot).waiting() {
+                let on = play.aimed(f.id, f.at, frame, resting);
+                bodies.arm(f.slot, on != 0);
+                if on != 0 {
+                    f.on = on;
+                }
+                f.cmd.pan = play.listener.pan(f.pos);
+                bodies.set_pan(f.slot, f.cmd.pan);
+            }
             true
         });
         let lead = (LEAD_SECS * f64::from(play.rate)) as i64;
         self.next = self.next.max(play.judge.visible_range(now).start);
         while let Some(t) = play.judge.targets().get(self.next).filter(|t| t.frame <= now + lead) {
             if frame.gain > 0.0 && t.frame > now && play.judge.state(self.next) == TargetState::Pending && t.kind != NoteKind::Mine && !second_half(t) {
-                let cmd = play.perfect_note(self.next);
-                let aimed = !self.resting && play.aimed(t.id, t.frame, frame);
-                let Some(slot) = bodies.publish(t.frame, SfxCmd { gain: cmd.gain * frame.gain, ..cmd }, aimed) else { break };
-                self.filed.push(Filed { slot, id: t.id, at: t.frame, cmd, sure: false });
+                let pos = play.judge.position(t, t.frame);
+                let cmd = play.perfect_note(self.next, pos);
+                let on = play.aimed(t.id, t.frame, frame, self.resting);
+                let Some(slot) = bodies.publish(t.frame, SfxCmd { gain: cmd.gain * frame.gain, ..cmd }, on != 0) else { break };
+                self.filed.push(Filed { slot, id: t.id, at: t.frame, cmd, pos, on, sure: false });
             }
             self.next += 1;
         }
@@ -195,8 +277,8 @@ fn take(cues: &mut Vec<Cue>, from: usize, sfx: Sfx, id: Option<u32>) {
 }
 
 impl Play {
-    /// The cue `feedback_at` gives target `i` for a Perfect.
-    fn perfect_note(&self, i: usize) -> SfxCmd {
+    /// The cue `feedback_at` gives target `i`, at `pos`, for a Perfect.
+    fn perfect_note(&self, i: usize, pos: Vec3) -> SfxCmd {
         let t = &self.judge.targets()[i];
         let tuned = self.hit_notes.as_ref().and_then(|n| n.at(t.frame)).map_or(Sfx::hit_seed(t.id), |n| Sfx::tuned_variant(n, t.id));
         let impact = match (t.form, t.role) {
@@ -210,43 +292,47 @@ impl Play {
         };
         SfxCmd {
             sfx: Sfx::HitPerfect,
-            pan: self.listener.pan(self.judge.position(t, t.frame)),
+            pan: self.listener.pan(pos),
             gain: if matches!(t.role, Role::Pip(_)) { 0.5 } else { 0.7 },
             variant: impact.variant(tuned),
         }
     }
 
-    /// Whether hands that may shoot note `id`'s target at song frame `at`
-    /// (both halves of a twin) point where it will be.
-    fn aimed(&self, id: u32, at: i64, frame: &Frame) -> bool {
+    /// The hands that may shoot note `id`'s target at song frame `at` and
+    /// point where it will be, without those `resting`. A twin needs one on
+    /// each half, or it has none.
+    fn aimed(&self, id: u32, at: i64, frame: &Frame, resting: Hands) -> Hands {
         let targets = self.judge.targets();
         let first = targets.partition_point(|t| t.frame < at);
         let due = targets[first..].iter().enumerate().take_while(|(_, t)| t.frame == at).filter(|(_, t)| t.id == id);
         // A half already shot needs no hand on it any more.
-        due.filter(|(i, _)| self.judge.state(first + i) == TargetState::Pending).all(|(_, t)| self.aimed_at(t, frame))
+        due.filter(|(i, _)| self.judge.state(first + i) == TargetState::Pending).try_fold(0, |all, (_, t)| {
+            let on = self.aimed_at(t, frame) & !resting;
+            (on != 0).then_some(all | on)
+        }).unwrap_or(0)
     }
 
-    fn aimed_at(&self, t: &Target, frame: &Frame) -> bool {
+    fn aimed_at(&self, t: &Target, frame: &Frame) -> Hands {
         let r = self.judge.hit_radius(t);
         let (hands, only) = match frame.aim {
             Aim::Hands(hands, only) => (hands, only),
             Aim::Recorded(inputs) => {
                 let window = self.judge.windows.perfect;
-                return inputs.iter().take_while(|i| i.frame <= t.frame + window).any(|i| {
+                return inputs.iter().take_while(|i| i.frame <= t.frame + window).filter(|i| {
                     i.kind == InputKind::Press && i.frame >= t.frame - window && t.kind.accepts(i.hand)
                         && super::ray_sphere(i.ray, self.judge.position(t, i.frame), r).is_some()
-                });
+                }).fold(0, |on, i| on | bit(i.hand));
             }
         };
         let c = self.judge.position(t, t.frame);
-        [Hand::Left, Hand::Right].into_iter().any(|hand| {
+        [Hand::Left, Hand::Right].into_iter().filter(|&hand| {
             let pose = &hands[hand as usize];
             let busy = self.judge.active_hold(hand).is_some_and(|h| self.judge.holds()[h].end > t.frame);
             pose.valid && !busy && t.kind.accepts(hand) && only.is_none_or(|h| h == hand) && {
                 let ray = super::Ray { origin: super::v(pose.pos), dir: super::v(pose.forward()) };
                 super::ray_sphere(ray, c, r).is_some()
             }
-        })
+        }).fold(0, |on, hand| on | bit(hand))
     }
 }
 

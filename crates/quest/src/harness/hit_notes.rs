@@ -5,10 +5,17 @@ use crate::game::hit_body::Tally;
 use pulsefire_core::chart::Difficulty;
 
 fn start(diff: Difficulty, style: BotStyle, latency_ms: i64) -> Driver {
+    start_with(false, diff, style, latency_ms)
+}
+
+fn start_with(no_fail: bool, diff: Difficulty, style: BotStyle, latency_ms: i64) -> Driver {
     let mut d = Driver::new(Profile { tutorial_done: true, calibrated: true, ..Profile::default() });
     d.style = style;
     d.idle(5);
     d.press(Act::Play);
+    if no_fail {
+        d.press(Act::NoFail);
+    }
     d.press(Act::Diff(diff));
     d.press(Act::Start);
     // Mid-song, as a device adds it: the app maps every frame by its anchor.
@@ -93,6 +100,45 @@ fn a_hand_that_rests_on_its_targets_rings_one_note_at_most() {
     let after = d.app.hits.tally;
     assert_eq!(after.on_beat, before.on_beat + 5);
     assert!(after.late <= before.late + 2 && after.cut == before.cut, "{before:?} {after:?}");
+}
+
+/// One hand only follows its targets. The other plays, and hears it.
+#[test]
+fn an_idle_hand_does_not_silence_the_one_that_plays() {
+    for hand in [0, 1] {
+        // Half the targets go unshot, which would end the run early.
+        let mut d = start_with(true, Difficulty::Hard, BotStyle { aim_ahead_ms: 80.0, ..BotStyle::default() }, 30);
+        d.hovers = Some(hand);
+        d.bot_until(90 * 45, |_| false);
+        let t = d.app.hits.tally;
+        println!("hand {hand} idle: {}", t.line());
+        assert!(t.on_beat > 20 && t.on_beat >= 9 * t.late, "{t:?}");
+        assert!(t.cut <= 2, "{t:?}");
+    }
+}
+
+/// A shot too late for a Perfect is still a shot: the hand is not idle.
+#[test]
+fn a_late_hit_does_not_silence_the_next() {
+    let late = BotStyle { jitter_ms: 40.0, jitter_max_ms: 75.0, aim_ahead_ms: 120.0, seed: 4, ..BotStyle::default() };
+    let (t, judged, _) = play(Difficulty::Expert, late, 30, 45);
+    println!("{} of {judged} Perfects", t.line());
+    assert!(t.cut > 5, "some are late: {t:?}");
+    assert!(t.on_beat >= 19 * t.late, "{t:?}");
+}
+
+/// Shot early, its Perfect waits for the beat. A pause in between must not
+/// swallow it.
+#[test]
+fn a_pause_before_the_beat_sounds_the_perfect_at_once() {
+    let early = BotStyle { jitter_ms: 60.0, jitter_max_ms: 20.0, aim_ahead_ms: 120.0, seed: 1, ..BotStyle::default() };
+    let mut d = start(Difficulty::Easy, early, 0);
+    d.bot_until(90 * 40, |d| d.app.hits.waiting() > 0);
+    let (waiting, before) = (d.app.hits.waiting(), d.host.perfects);
+    assert!(waiting > 0);
+    d.app.pause(&mut d.host);
+    d.idle(3);
+    assert_eq!((d.app.hits.waiting(), d.host.perfects), (0, before + waiting));
 }
 
 #[test]
