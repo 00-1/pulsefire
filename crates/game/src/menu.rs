@@ -10,6 +10,8 @@
 use pulsefire_core::modifier::Modifier;
 use crate::calib::{self, CalCommand, Calibration, Step, Stimulus};
 use crate::icon::{self, Icon};
+pub use grade::Tally;
+use grade::Shown;
 use crate::profile::{Key, Profile, ARENAS, ARENA_MISSIONS, BLASTERS, HAND_COLOURS, SHELLS, SHELL_MISSIONS, TRACER_COLOURS, TRACER_STREAK, TRACER_TOUR};
 use crate::progress::{self, ChartStats, Progress, RunResult, SongInfo};
 use crate::ui::{self, Align, ButtonLook, ButtonState, Label, Layout, PanelPose, Quad, Rect};
@@ -31,6 +33,7 @@ mod presses;
 mod records;
 mod replay;
 mod rewards;
+mod results_front;
 mod results_news;
 mod results_plots;
 mod routes;
@@ -98,6 +101,8 @@ pub enum Act {
     Retry,
     ToSongSelect,
     ApplyOffset,
+    /// Results: the plots and counts behind the grade, and back.
+    Details,
     Dec(Key),
     Inc(Key),
     Toggle(Key),
@@ -184,6 +189,8 @@ pub enum Command {
     /// Loop this song's preview (None = stop previews).
     Preview(Option<usize>),
     SettingChanged(Key),
+    /// Results: a sound of the count, the grade, a star or the news.
+    Tally(Tally),
     /// `hand` None for stick/button navigation.
     Feedback { hand: Option<Hand>, kind: Feedback, source: Option<Vec3> },
     /// Calibration stream control (see `calib`).
@@ -378,6 +385,8 @@ pub struct FrontEnd {
     hold: Option<(Act, f64, Option<usize>)>,
     result: Option<(RunResult, Progress)>,
     grade: grade::Animation,
+    /// Results: the second page is open.
+    details: bool,
     offset_advice: OffsetAdvice,
     settings_dirty: bool,
     /// Settings rows shown (the host lists the ones it implements).
@@ -486,7 +495,7 @@ const MISSIONS_ROW_Y: f32 = -0.407;
 const SECTION_BEST_Y: f32 = PRACTICE_ROW_Y - 0.05 - 2.0 * ui::SMALL_PX;
 
 /// Results: centres of the missions, the offset button and the buttons.
-const RESULTS_MISSIONS_Y: f32 = -0.4215;
+const RESULTS_MISSIONS_Y: f32 = -0.40;
 const RESULTS_OFFSET_Y: f32 = -0.497;
 const RESULTS_BUTTONS_Y: f32 = -0.587;
 
@@ -494,6 +503,8 @@ const RESULTS_BUTTONS_Y: f32 = -0.587;
 const RESULTS_COL_X: f32 = -0.20;
 /// Centre of the grade, the stars and FAILED: between the aim discs and the column.
 const GRADE_X: f32 = -0.416;
+/// Results: the button that opens the plots, on both pages.
+const DETAILS_X: f32 = -0.69;
 
 fn hand_of(i: usize) -> Hand {
     if i == 0 {
@@ -587,6 +598,7 @@ impl FrontEnd {
             hold: None,
             result: None,
             grade: grade::Animation::default(),
+            details: false,
             offset_advice: OffsetAdvice::Ready,
             settings_dirty: false,
             visible_keys: Key::ALL.into_iter().filter(|&k| k != Key::Blaster).collect(),
@@ -729,6 +741,9 @@ impl FrontEnd {
         let was = self.screen;
         let streaming = self.calibration_running() || self.verifying();
         self.screen = s;
+        if was == Screen::Results {
+            self.drop_tally();
+        }
         // BACK from RECORDS resumes browsing. Picking a chart clears the fallback in open_chart.
         if was == Screen::Tour || (was == Screen::SongSelect && s != Screen::Records) {
             self.resume_expert = false;
@@ -838,7 +853,8 @@ impl FrontEnd {
             prog.tracers_unlocked.push(TRACER_STREAK);
         }
         self.result = Some((r, prog));
-        self.grade.restart(self.t);
+        self.details = false;
+        self.start_tally();
         self.replay_ready = false;
         cmds.push(Command::SaveProfile);
         self.go(Screen::Results, cmds);
@@ -848,7 +864,7 @@ impl FrontEnd {
         let dt = t - self.t;
         self.t = t;
         if self.screen == Screen::Results && self.result.is_some() {
-            self.grade.schedule(self.t);
+            self.run_tally(cmds);
         }
         if self.screen == Screen::Playing {
             self.count_play_time(dt);
@@ -956,6 +972,7 @@ impl FrontEnd {
                 | Screen::Rewards
                 | Screen::Players => Some(Act::Back),
                 Screen::Paused => Some(Act::Resume),
+                Screen::Results if self.details => Some(Act::Details),
                 // B/Y must not throw away a tour with songs left.
                 Screen::Results if self.tour_active() => None,
                 Screen::Results if self.tour_run.is_some() => Some(Act::EndTour),
@@ -1340,6 +1357,11 @@ impl FrontEnd {
                 let to = if self.one_try() { Screen::Tour } else { Screen::SongSelect };
                 self.end_tour();
                 self.go(to, cmds);
+            }
+            Act::Details => {
+                self.details = !self.details;
+                self.finish_tally(cmds);
+                self.dirty = true;
             }
             Act::ApplyOffset => {
                 if let Some(hint) = self.result_offset().filter(|_| self.offset_advice == OffsetAdvice::Ready) {
@@ -1961,102 +1983,23 @@ impl FrontEnd {
     }
 
     fn results_layout(&self) -> Layout<Act> {
+        self.results_layout_at(Shown::ALL)
+    }
+
+    /// The results part way through their count. The buttons never change
+    /// with it: presses go by the complete layout.
+    fn results_layout_at(&self, shown: Shown) -> Layout<Act> {
         let mut l = Layout::new(1.6, 1.304);
         let Some((r, prog)) = &self.result else { return l };
         let s = &self.songs[r.song];
-        let sp = if r.speed_pct != 100 { format!(" - {}", speed_label(r.speed_pct)) } else { String::new() };
-        let flags = match (r.no_fail, r.assist) {
-            (true, true) => " - NF AA",
-            (true, false) => " - NO-FAIL",
-            (false, true) => " - ASSIST",
-            (false, false) => "",
-        };
-        // With a modifier the flags shorten and the tempo is left to the
-        // stars' place, so the longest title still fits the panel.
-        let (flags, sp) = match modifier_look(r.modifier).1 {
-            _ if r.modifier == Modifier::None => (flags.to_string(), sp),
-            m => (format!(" - {}{}{m}", if r.no_fail { "NF " } else { "" }, if r.assist { "AA " } else { "" }), String::new()),
-        };
-        let head = if s.tutorial { s.title.to_uppercase() } else { format!("{}{} - {}{flags}{sp}", self.tour_tag(r.song), s.title.to_uppercase(), diff_label(r.difficulty)) };
-        l.label(head, 0.0, 0.57, ui::SMALL_PX, Align::Centre, ui::DIM);
-        // The grade letter itself is drawn animated in `build`.
-        if self.estimated_run {
-            l.label("PRACTICE", GRADE_X, 0.04, ui::SMALL_PX, Align::Centre, ui::WARN);
-        } else if r.speed_pct != 100 {
-            // Practice earns no stars: show the tempo where they would be.
-            l.label(speed_label(r.speed_pct), GRADE_X, 0.04, ui::HEAD_PX, Align::Centre, ui::GOLD);
-        } else if s.tutorial {
-            // The tutorial earns no stars (GAME_DESIGN §7): none drawn.
-        } else if r.cleared() {
-            let stars = progress::stars_for(r.grade, r.flagged());
-            for i in 0..3u8 {
-                let c = if i < stars { ui::GOLD } else { [0.18, 0.18, 0.22] };
-                l.label("*", GRADE_X + 0.12 * (f32::from(i) - 1.0), 0.04, ui::HEAD_PX, Align::Centre, c);
-            }
+        self.results_title(&mut l, r);
+        l.icon_button(Act::Details, Rect::new(DETAILS_X, 0.42, 0.14, 0.11), Icon::Graph, "", true, if self.details { ButtonLook::Selected } else { ButtonLook::Normal });
+        if self.details {
+            self.results_details(&mut l, r);
         } else {
-            // Body size: any larger and it runs into the PERFECT column beside
-            // it, reading as one line (CI results-failed screenshot).
-            l.label("FAILED", GRADE_X, 0.04, ui::BODY_PX, Align::Centre, ui::WARN);
+            self.results_front(&mut l, r, prog, shown);
         }
-        let x = RESULTS_COL_X;
-        l.label(format!("{}", r.score), x, 0.43, ui::HEAD_PX * 1.3, Align::Left, [1.0, 1.0, 1.0]);
-        l.label(pct(r.acc_bp), x, 0.27, ui::HEAD_PX, Align::Left, ui::TEXT);
-        // Longest combo: chain links and the number.
-        l.icon(Icon::Chain, 0.40, 0.2625, ui::BODY_PX, ui::ACCENT);
-        l.label(format!("{}", r.max_combo), 0.50, 0.254, ui::BODY_PX, Align::Left, ui::TEXT);
-        let mut badges = Vec::new();
-        if r.perfect_run {
-            badges.push("PERFECT RUN");
-        } else if r.full_combo {
-            badges.push("FULL COMBO");
-        }
-        if prog.new_best {
-            badges.push("NEW BEST!");
-        }
-        let badges = badges.join("  ");
-        // The boss after the badges: a gold head if it burst, a dim one if
-        // it got away, none if the run never decided it.
-        if let Some(burst) = r.boss {
-            let bx = if badges.is_empty() { x } else { x + crate::font::text_width(&badges) as f32 * ui::SMALL_PX + 0.04 };
-            l.icon(Icon::Boss, bx, 0.1415, ui::SMALL_PX, if burst { ui::GOLD } else { ui::DIM });
-        }
-        l.label(badges, x, 0.135, ui::SMALL_PX, Align::Left, ui::GOLD);
-        // Points against the earlier best, at the score's right.
-        if let Some(d) = prog.score_diff.filter(|&d| d != 0) {
-            // Smaller beside a seven-digit score.
-            let px = if r.score < 1_000_000 { ui::SMALL_PX } else { 0.0055 };
-            l.label(records::difference(d), 0.76, 0.40, px, Align::Right, if d > 0 { ui::GOLD } else { ui::DIM });
-        }
-        let [pf, gr, gd, ms, mh, st] = r.counts;
-        // One column per judgement: short heading, count under it.
-        for (dx, name, n, col) in [(0.0, "PERFECT", pf, ui::GOLD), (0.33, "GREAT", gr, ui::ACCENT), (0.58, "GOOD", gd, ui::TEXT), (0.79, "MISS", ms, ui::WARN)] {
-            let live = n > 0;
-            l.label(name, x + dx, 0.06, ui::SMALL_PX, Align::Left, if live { col } else { ui::DIM });
-            l.label(format!("{n}"), x + dx, -0.005, ui::BODY_PX, Align::Left, if live { ui::TEXT } else { ui::DIM });
-        }
-        // Mines shot and stray shots, only when there were any.
-        let mut ix = x;
-        for (icon, n, col) in [(Icon::Mine, mh, ui::WARN), (Icon::Stray, st, ui::DIM)] {
-            if n > 0 {
-                l.icon(icon, ix, -0.09, ui::SMALL_PX, col);
-                l.label(format!("{n}"), ix + 0.072, -0.0965, ui::SMALL_PX, Align::Left, ui::TEXT);
-                ix += if n < 100 { 0.16 } else { 0.21 };
-            }
-        }
-        // Walls and beams: how many were hit, or a gold tick for none.
-        let (passed, all) = r.obstacles;
-        if all > 0 {
-            let clean = passed == all;
-            l.icon(Icon::Wall, ix, -0.09, ui::SMALL_PX, if clean { ui::GOLD } else { ui::WARN });
-            if clean {
-                l.icon(Icon::Check, ix + 0.072, -0.09, ui::SMALL_PX, ui::GOLD);
-            } else {
-                l.label(format!("{}", all - passed), ix + 0.072, -0.0965, ui::SMALL_PX, Align::Left, ui::TEXT);
-            }
-        }
-        let weak = self.results_plots(&mut l, r);
-        self.results_news(&mut l, prog);
-        self.results_missions(&mut l, r, prog);
+        let weak = self.weakest_label(r);
         if let Some(h) = self.result_offset() {
             let applied = self.offset_advice == OffsetAdvice::Applied;
             let text = if applied {
@@ -2290,8 +2233,11 @@ impl FrontEnd {
         }
         let calm = self.profile.settings.flag(Key::ReduceMotion);
         let flash = self.flash.filter(|(_, t0)| self.t - t0 < FLASH_SECS);
+        let part = (self.screen == Screen::Results && !self.results_settled()).then(|| self.results_layout_at(self.shown()));
+        // The frame a song ends, `self.layout` is still the last screen's.
+        let layout = part.as_ref().unwrap_or(&self.layout);
         let state = |i: usize| {
-            let b = &self.layout.buttons[i];
+            let b = &layout.buttons[i];
             ButtonState {
                 hovered: match b.act {
                     Act::Equip(k, n) => self.reward_aim.0 == Some((k, n)),
@@ -2301,7 +2247,7 @@ impl FrontEnd {
                 flash: flash.filter(|(a, _)| *a == b.act).map_or(0.0, |(_, t0)| (1.0 - (self.t - t0) / FLASH_SECS) as f32),
             }
         };
-        ui::render(&self.pose, &self.layout, rim, calm, state, out);
+        ui::render(&self.pose, layout, rim, calm, state, out);
         self.build_hold(out);
         if let (Screen::Calibrate, Some(c)) = (self.screen, &self.cal) {
             if self.audio_off() {
@@ -2348,6 +2294,9 @@ impl FrontEnd {
         if self.screen == Screen::Results {
             if let Some((r, _)) = &self.result {
                 // Grade slams in from 2.2x, landing on an outro downbeat.
+                if self.details {
+                    return;
+                }
                 let Some(scale) = self.grade_scale() else { return };
                 ui::block_text(&self.pose, &grade_label(r.grade, scale), out);
             }
@@ -3768,7 +3717,7 @@ mod tests {
             let s = crate::icon::SIZE as f32 * m.px;
             (format!("{:?}", m.icon), (m.x, m.y - s, m.x + s, m.y))
         }));
-        if let (Screen::Results, Some((r, _))) = (fe.screen(), &fe.result) {
+        if let (Screen::Results, Some((r, _)), false) = (fe.screen(), &fe.result, fe.details) {
             text.push((format!("grade {}", r.grade.label()), label_box(&grade_label(r.grade, 1.0))));
         }
         let wide = |b: (f32, f32, f32, f32), g: f32| (b.0 - g, b.1 - g, b.2 + g, b.3 + g);
@@ -3863,6 +3812,9 @@ mod tests {
                 d.fe.set_replay_available(replay);
                 d.frame(MenuInput::default());
                 assert_no_collisions(d.fe.layout(), "full results");
+                d.fe.details = true;
+                assert_no_collisions(&d.fe.results_layout(), "full details");
+                d.fe.details = false;
             }
         }
     }
