@@ -639,6 +639,8 @@ pub struct App {
     pending: Option<Command>,
     /// Suspended by the host and not yet back in the foreground.
     away: bool,
+    /// The first frame back supplies the new predicted display time.
+    just_returned: bool,
     /// Song select wants this song's preview once it is ready.
     want_preview: Option<usize>,
     /// Tutorial step 1 target while it waits to be shot (or its hit burst).
@@ -684,6 +686,7 @@ impl App {
             hud_seq: u32::MAX,
             pending: None,
             away: false,
+            just_returned: false,
             want_preview: None,
             start_target: None,
             recentre: false,
@@ -913,6 +916,7 @@ impl App {
     }
 
     pub fn foreground(&mut self, host: &mut dyn Host) {
+        self.just_returned |= self.away;
         self.away = false;
         let song = match self.fe.screen() {
             Screen::SongSelect | Screen::Tour => self.fe.preview(),
@@ -982,6 +986,12 @@ impl App {
 
     pub fn frame(&mut self, input: &Input, host: &mut dyn Host, scene: &mut Scene) {
         self.t = input.t;
+        if std::mem::take(&mut self.just_returned) {
+            // The runtime may have skipped every frame while suspended.
+            if let Some(end) = self.run.as_mut().and_then(|r| r.end_t.as_mut()) {
+                *end = end.max(input.t + BACK_SECS);
+            }
+        }
         self.bank.poll();
         if self.fe.screen() == Screen::Title {
             self.fe.set_day(host.day());
@@ -2984,8 +2994,16 @@ mod tests {
         }
         assert_eq!(rig.app.screen(), Screen::Playing, "no results behind the system menu");
         assert!(rig.app.preview.is_none(), "and no music");
+        // No drawable views for another five seconds. The delayed
+        // transition must start on the first frame with focus again.
+        rig.t_ns += 5_000_000_000;
         rig.app.foreground(&mut rig.host);
-        for _ in 0..90 {
+        for _ in 0..20 {
+            rig.step(&[], None, false);
+            assert_eq!(rig.app.screen(), Screen::Playing);
+            assert!(rig.app.preview.is_none());
+        }
+        for _ in 0..70 {
             rig.step(&[], None, false);
         }
         assert_eq!(rig.app.screen(), Screen::Results);
