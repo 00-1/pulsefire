@@ -5,7 +5,8 @@
 //! Copper Circuit's coil towers, power station and cable bridge (`substation`),
 //! Second Wind's lighthouse and jetty (`harbour`), Salt Radio's relay mast
 //! (`relay`), Moth Parade's great lamp with its moths (`lamp`), Parallax
-//! Engine's signal box and bracket signal (`signal`),
+//! Engine's signal box and bracket signal (`signal`), Undertow's wreck with its
+//! bow dragged down (`wreck`),
 //! and Night Courier's railway (`city`).
 //!
 //! A gate stands on a bar line, so the player passes under it on a downbeat.
@@ -28,6 +29,7 @@ mod signal;
 #[cfg(test)]
 mod sightlines;
 mod substation;
+mod wreck;
 
 pub(super) use paddies::lantern_x;
 
@@ -66,6 +68,7 @@ enum Side {
     Lamp,
     Relay,
     Signal,
+    Wreck,
     Tower,
     Stack,
     Temple,
@@ -95,7 +98,7 @@ fn sides(theme: usize) -> [Side; 3] {
         3 => [Garden; 3],
         4 => [Paddies; 3],
         5 => [Substation; 3],
-        6 => [Temple, Stack, Tower],
+        6 => [Wreck, Stack, Tower],
         7 => [Signal, Tower, Temple],
         8 => [Lamp, Tower, Temple],
         9 => [Relay, Viaduct, Stack],
@@ -134,6 +137,7 @@ pub(super) fn taken(theme: usize, piece: usize, x: f32, z: f32) -> bool {
         Side::Relay => relay::taken(x, z, side),
         Side::Lamp => lamp::taken(x, z, side),
         Side::Signal => signal::taken(x, z, side),
+        Side::Wreck => wreck::taken(x, z, side),
         _ => x * side > SIDE_X - 5.0 && (kind == Side::Viaduct || (z - SIDE_Z).abs() < 5.5),
     })
 }
@@ -290,6 +294,7 @@ impl Faces {
             Side::Relay => self.relay(piece, side),
             Side::Lamp => self.lamp(piece, side),
             Side::Signal => self.signal(piece, side),
+            Side::Wreck => self.wreck(piece, side),
             // A ruined keep: battlements, one corner fallen, slits of light.
             Side::Tower => {
                 let h = 11.0 + (4.0 * r(1)).round();
