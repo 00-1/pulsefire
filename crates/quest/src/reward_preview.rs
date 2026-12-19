@@ -1,6 +1,7 @@
 //! REWARDS preview: a target in the pointed-at shell beside the panel, shot
 //! again and again with the pointed-at tracer. Drawing only.
 
+use crate::enemies::{self, Stance};
 use crate::game::{self, Scene, View};
 use crate::mesh::MeshId;
 use crate::{math, scenery};
@@ -37,8 +38,19 @@ pub fn draw(scene: &mut Scene, head: [f32; 3], t: f64, r: &RewardPreview, view: 
         let (size, to_hit) = (SIZE * grown, (HIT - ph) as f32);
         let k = game::core_glow(to_hit);
         scenery::glow(scene, head, p, size * game::HALO_SCALE, c, game::HALO_LEVEL * k, false);
-        let spin = if view.reduce_motion { 0.0 } else { t as f32 };
-        game::shell_scene(scene, r.shell as u8, p, size, spin, 0.0, [c[0], c[1], c[2], k]);
+        let species = enemies::common(view.theme, 0);
+        let face = math::quat_look([head[0] - p[0], 0.0, head[2] - p[2]]);
+        let stance = Stance {
+            pos: p,
+            face: math::quat_mul(face, math::quat_axis_angle([0.0, 1.0, 0.0], std::f32::consts::PI)),
+            size,
+            body: c,
+            trim: enemies::trim(view.theme, species, view.hands[hand], &view.hands),
+            glow: k,
+            beat: (!view.reduce_motion).then_some(t * 2.0),
+            id: 0,
+        };
+        game::shell_scene(scene, r.shell as u8, species, &stance);
         if to_hit < game::RING_SECS && !view.reduce_motion {
             let s = game::ring_scale(size, to_hit);
             let face = math::quat_look([p[0] - head[0], p[1] - head[1], p[2] - head[2]]);
@@ -72,14 +84,15 @@ mod tests {
             sc
         };
         let has = |sc: &Scene, c: [f32; 3]| sc.lists[MeshId::Cube as usize].iter().any(|x| x.color[..3] == c);
+        let enemies = |sc: &Scene| crate::enemies::bodies(sc).count();
         let mid = HIT * 0.4;
-        assert_eq!(near(&draw(mid, 0, 0, false), MeshId::Gem, p), 1);
+        assert_eq!(enemies(&draw(mid, 0, 0, false)), 1);
         assert_eq!(near(&draw(mid, 0, 1, false), MeshId::Ring, p), 1, "HALO ring, timing ring not yet");
-        assert_eq!(near(&draw(mid, 0, 2, false), MeshId::Cube, p), 1);
+        assert_eq!(draw(mid, 0, 2, false).lists[MeshId::Cube as usize].len(), 4);
         // Shot: the target is gone, the tracer is there, then nothing.
         let ice = TRACER_COLOURS[1].1;
         let shot = draw(HIT + 0.05, 1, 0, false);
-        assert!(near(&shot, MeshId::Gem, p) == 0 && has(&shot, ice));
+        assert!(enemies(&shot) == 0 && has(&shot, ice));
         assert!(draw(HIT + SHOT + 0.05, 1, 0, false).is_empty());
         // HAND takes turns between the two hand colours.
         let v = View::default();
@@ -88,7 +101,7 @@ mod tests {
         let mut sc = Scene::default();
         let r = RewardPreview { panel, tracer: 1, shell: 0, arena: None, since: 7.3, shot_first: true };
         super::draw(&mut sc, [0.0, 1.6, 0.0], 7.31, &r, &v);
-        assert!(near(&sc, MeshId::Gem, p) == 0 && has(&sc, ice));
+        assert!(enemies(&sc) == 0 && has(&sc, ice));
         // REDUCE MOTION: the same picture at any time.
         let pic = |t| draw(t, 1, 1, true).lists.iter().flatten().map(|x| (x.pos, x.color)).collect::<Vec<_>>();
         assert!(pic(0.1) == pic(7.77) && has(&draw(0.1, 1, 1, true), ice));

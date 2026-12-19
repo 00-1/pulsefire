@@ -42,12 +42,19 @@ A thin **progress line** under the life bar fills until the last note. Tutorial,
 
 | Type | Chart kind | Hand | Visual read | Rule |
 | --- | --- | --- | --- | --- |
-| **Pulse** | `tap` | Either | White icosphere shell, 0.22 m radius, warm white core | One shot inside the window. |
-| **Left / Right** | `tap` with `L`/`R` | That hand only | Shell tinted the hand colour (default cyan L, amber R) plus a shape cue: L has a notch on its left side, R on its right | A shot from the wrong hand passes through, plays a dull "clink" and counts as a stray. |
-| **Twin** | `twin` | Both | Two hand-coloured shells joined by a faint bar | Both hands must hit within 60 ms of each other *and* each inside the window. Judged as one note at the worse of the two grades. |
-| **Sustain beam** | `hold` | Either or L/R | Head shell plus a glowing tube that runs to an end node, possibly along a path of cells | Hit the head, then keep the trigger held and the ray inside the tube (radius 0.30 m) until the end. A hold tick scores every 1/8 beat. Releasing more than 1/8 beat early, or leaving the tube for more than 150 ms, breaks the hold but does not count as a Miss. Time outside the tube in the hold's first 200 ms is not counted (reaction time to the cursor starting to move). |
-| **Burst** | `burst` | Either or L/R | Head plus 2–8 small linked pips along a direction, step 1/8 or 1/16 beat | The head and each pip are separate notes with their own windows. Pip hit radii are 0.9× the head radius on Easy and Normal, 0.8× on Hard and Expert. |
+| **Pulse** | `tap` | Either | A near-white creature of the song's biome | One shot inside the window. |
+| **Left / Right** | `tap` with `L`/`R` | That hand only | Body in the hand colour (default cyan L, amber R) plus a shape cue: L has a bar on its left side, R on its right | A shot from the wrong hand passes through, plays a dull "clink" and counts as a stray. |
+| **Twin** | `twin` | Both | Two hand-coloured creatures on a chain whose links light up in turn | Both hands must hit within 60 ms of each other *and* each inside the window. Judged as one note at the worse of the two grades. |
+| **Sustain beam** | `hold` | Either or L/R | A creature with a long jointed body that runs to an end node, possibly along a path of cells | Hit the head, then keep the trigger held and the ray inside the tube (radius 0.30 m) until the end. A hold tick scores every 1/8 beat. Releasing more than 1/8 beat early, or leaving the tube for more than 150 ms, breaks the hold but does not count as a Miss. Time outside the tube in the hold's first 200 ms is not counted (reaction time to the cursor starting to move). |
+| **Burst** | `burst` | Either or L/R | A creature leading a row of 2–8 mites, step 1/8 or 1/16 beat | The head and each pip are separate notes with their own windows. Pip hit radii are 0.9× the head radius on Easy and Normal, 0.8× on Hard and Expert. |
+| **Armoured** | `armour` | Either or L/R | The biome's heavy species behind steel plates, one for each hit after the next | Stays at its lock point and takes 1–3 more hits, an eighth note to two beats apart. Every hit is judged like a burst pip, at the full hit radius. A missed beat costs that hit only. |
+| **Splitter** | `split` | Either or L/R | A creature with a mite on each shoulder | The hit frees the mites: they cross to the two sides and are shot one and two steps later. A miss frees them as well. Small radius, as for pips. |
+| **Shielded** | `guard` | Either or L/R | Leans out from behind a tall shield; a bright diamond is its weak spot | Only the weak spot can be hit (0.85× the radius). It sits on the note's cell and wears the ring. A shot at the shield is a stray. |
 | **Void mine** | `mine` | — | Dark faceted shell in a slow purple X, with no ring (a closed ring means shoot). It drifts 15% slower than notes | Do not shoot. A hit costs health and breaks combo. If left alone it dissolves silently and counts toward nothing. |
+
+**Enemies** (2026-12-19, Claude worker 1; `quest/src/enemies.rs`). Every target is a voxel creature or machine. Twelve species are shared out so that each song has three common ones and a heavy one of its own. The body is in the hand's colour, or near white for either hand; wings, legs and gears are in a second colour that is never close to a hand's. They face the player and move on the beat, but the body never leaves the judged point. What tells the kinds apart is the same everywhere: the body colour, the side bar, the ring, steel for armour and shields, and the X of a mine. Shells from REWARDS are worn on top: a ring, four cubes, or a crystal.
+
+**Boss** (`quest/src/boss.rs`). For the last eight bars of a song's last drop the heavy species rises, giant, behind the targets. They come out of it and are on their own lines after 40% of the approach. They are the chart's notes, with the usual score; armoured, splitting and shielded ones are 1.6 times as likely there. Each hit wears down the plates around it. With 60% of them it bursts on its last note, otherwise it sinks away. It has no part in the score. Whole songs only: not in section practice, ENDLESS or the tutorial.
 
 **Shape rules as implemented** (2026-12-18, Claude worker 4; `pulsefire_core::judge`, CI-tested, not playtested):
 
@@ -56,7 +63,7 @@ A thin **progress line** under the life bar fills until the last note. Tutorial,
 * Hold tube radius is max(0.30 m, the difficulty hit radius), so Easy's tube is never narrower than its targets. The ray must follow a cursor moving along the path at constant speed from head time to end time.
 * A broken hold resets combo and multiplier, ends the Full Combo and costs half a Miss of health; its remaining ticks count 0 accuracy. Pips cost or earn half a note's health.
 * The multiplier streak counts taps, heads and Twins; pips and held ticks add combo and points (at the current multiplier) but not streak.
-* Auto-charter: holds come from pads and leads of at least one beat; the holding hand gets no coloured notes until half a beat after the end, and the free hand gets notes at least a quarter beat apart. Bursts come from evenly spaced runs. Twins sit on bar downbeats with both hands free. Easy: up to 4 straight holds and nothing else.
+* Auto-charter: holds come from pads and leads of at least one beat; the holding hand gets no coloured notes until half a beat after the end, and the free hand gets notes at least a quarter beat apart. Bursts come from evenly spaced runs. Twins sit on bar downbeats with both hands free. Easy: up to 4 straight holds and a few armoured targets.
 
 **Hit volumes.** A hit volume is a sphere at the target's position evaluated at the corrected shot time. Its radius is larger than the visual shell, and aim is pass/fail (it does not grade):
 
@@ -143,6 +150,7 @@ Health runs from 0 to 100 and starts at 60.
 | Salience threshold | 3 | 2 | 1 | 0 |
 | Notes/sec cap (1 s window) | 2.0 | 3.5 | 5.5 | 8.0 |
 | Hand-coloured share | 0% (all Pulse) | 30% | 60% | 80% |
+| Armoured / splitters / shielded | 1 extra hit / none / none | 1 extra hit / yes / few | ≤2 extra / yes / yes | ≤2 extra / yes / yes |
 | Twins / bursts / holds / mines | none / none / ≤4 / none | few / 2–3 pips / yes / none | yes / ≤5 pips / yes / light | yes / ≤8 pips / yes / yes |
 | Max angular jump between consecutive same-hand notes | 24° | 36° | 60° | 72° |
 
@@ -165,6 +173,7 @@ The **auto-charter** is a deterministic function of (song seed, difficulty):
    * lead → rows and columns following the melody's pitch contour, also where a drum shares the tick
    * kick → lower rows, snare → near the centre, bass → wide columns
 5. Turn sustained pad or lead notes ≥ 1 beat long into holds (the free hand plays on alone), and brisk runs that are not the tune into bursts inside one bar. The chart's holds are shared out by section length, so verses cannot use up the drops' holds (`Song::hold_budget`).
+   Then fold evenly spaced taps, at least 0.26 s apart, into armoured targets and splitters (same shots, same sounds), and put a shield on some single taps. On Easy an armoured target gets its second hit from the next beat instead.
 6. Place mines on rests at least a quarter beat from every shot, including individual burst pips.
 
 The result must be identical on every platform: integer maths and a seeded PCG RNG only. Fixture tests compare the generated chart text exactly.
@@ -192,6 +201,9 @@ twin    2880   3   -     b2,f2
 hold    3840   4   R     e3     dur=960 path=e3>f3>f2
 burst   5760   5   any   c2     n=4 step=120 dir=+1,0
 mine    6720   6   -     d3
+armour  7680   7   any   d2     n=2 step=240
+split   9600   8   L     c3     step=240 dir=-1,+0
+guard   11520  9   R     e2     shield=R
 ```
 
 Validation rejects any file where:
@@ -403,8 +415,9 @@ The tutorial is played to "First Light", with up to three attempts per lesson be
 4. Holds.
 5. Twins.
 6. Bursts.
-7. Mines.
-8. A 30 s mixed run that is scored but cannot fail.
+7. Armoured, splitting and shielded enemies.
+8. Mines.
+9. A mixed run with all of them that is scored but cannot fail.
 
 Teach each step through demonstration, highlighting, stage icons and progress pips. Keep text to short labels and numbers. Completing the tutorial unlocks nothing that is otherwise gated, but it is offered once.
 
@@ -459,7 +472,7 @@ All feedback is launched from the shot or judgement event in the same tick. SFX 
 | Event | Sound (procedural) | Haptic (duration / amplitude, × strength) | Visual |
 | --- | --- | --- | --- |
 | Shot (any edge) | 6 ms band-passed noise click; left hand pitched 10% lower than right | 10 ms / 0.30 | Barrel kick-back spring, 90 ms tracer |
-| Perfect | Two inharmonic resonances tuned to the song key's current chord tone plus a bright tick, 90 ms | 25 ms / 0.90 | Target breaks into 24 voxels of its own colour, white flash ring, "PERFECT" text |
+| Perfect | Two inharmonic resonances tuned to the song key's current chord tone plus a bright tick, 90 ms | 25 ms / 0.90 | The enemy breaks into 24 voxels in its own colours, in two fans either side of the shot, which thin out in a dither order; white flash ring, "PERFECT" text |
 | Great | One resonance plus a falling sine, 80 ms | 20 ms / 0.70 | 16 voxels, ring |
 | Good | Falling sine plus filtered noise, 60 ms, −4 dB | 15 ms / 0.50 | 8 grey voxels, dim ring |
 | Miss (expired) | Soft low down-sweep, −10 dB, no transient | none | Target crumbles into eight grey blocks that sink 0.3 m over 200 ms, red "MISS" |
@@ -484,7 +497,7 @@ All feedback is launched from the shot or judgement event in the same tick. SFX 
 * are 6 mm core plus 20 mm additive halo, depth-tested;
 * last 90 ms with a linear fade, with at most 16 live.
 
-**Debris** (`quest/src/debris.rs`) follows brickmap's emissive cube particles: unlit cubes square to the world that fade in steps and shrink to nothing. A body breaks along its own 3×3×3 grid and the pieces leave with the shot, away from the player. At most 512 live, for 300–500 ms.
+**Debris** (`quest/src/debris.rs`) follows brickmap's emissive cube particles: unlit cubes square to the world that fade in steps and shrink to nothing. A body breaks along a 3×3×3 grid into its species' own colours, and the pieces leave with the shot, away from the player, in two fans that keep the aim line and the grade clear. The boss falls apart from its own cells (`fall_apart`). At most 512 live, for 300–500 ms.
 
 **Soundscapes** (`audio/src/ambience.rs`). Every song's world has its own procedural sound bed: dawn wind and birds, glass chimes, a fire, a meadow, a night pond, a machine hall, under water, a storm, a lamp-lit street, snow wind, the sea, rain, tin chimes. One synth plays them all from a table.
 
