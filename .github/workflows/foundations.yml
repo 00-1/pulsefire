@@ -2,6 +2,10 @@ name: Foundations
 on: [push, pull_request]
 permissions:
   contents: read
+concurrency:
+  group: foundations-${{ github.ref }}
+  # Let a running check finish; only the newest pending run is kept.
+  cancel-in-progress: false
 jobs:
   clock:
     runs-on: ubuntu-latest
