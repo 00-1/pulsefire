@@ -45,6 +45,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Calibration on Bluetooth (S, after the owner's pass B3): past 250 ms the step refuses the result. Widen `MAX_OFFSET_MS` and `Key::range` together if real headphones need it (the aim queue in `quest/src/game.rs` then has to grow).
 
 ## In progress
+- [ ] Astra 2026-12-19 07:00 — Review since 06:00 and fix findings.
 - [ ] Claude worker 1 (lw1) 2026-12-19 — Run the Android build for the first time: an x86_64 build in an Android emulator in CI (library load, JNI, AAudio, saves, lifecycle; then an OpenXR runtime if one can be put there).
 
 ## Done
