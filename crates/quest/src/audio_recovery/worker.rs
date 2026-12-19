@@ -5,7 +5,25 @@
 use std::sync::mpsc::{sync_channel, Receiver, TryRecvError};
 use std::sync::Arc;
 use std::thread::{Builder, JoinHandle};
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+pub(crate) enum Close {
+    Home,
+    Exit,
+}
+
+/// The game has posted its last stop. Both request_stop and the NDK
+/// destructor can block. Only a subsequent open after Home should join
+/// this worker, to give the old exclusive stream time to release the device.
+pub(crate) fn close_stream(stream: impl Send + 'static, why: Close) -> Option<JoinHandle<()>> {
+    Builder::new().name("audio-close".into()).spawn(move || {
+        if matches!(why, Close::Home) {
+            // Let the pause fade play before closing in the background.
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        drop(stream);
+    }).map_err(|e| log::error!("audio close worker: {e}")).ok()
+}
 
 struct Opening<T> {
     result: Receiver<T>,
@@ -115,7 +133,6 @@ mod tests {
     use super::*;
     use std::sync::mpsc::{channel, Sender};
     use std::thread::{self, ThreadId};
-    use std::time::Duration;
 
     const LIMIT: Duration = Duration::from_secs(5);
 
@@ -124,6 +141,34 @@ mod tests {
         fn drop(&mut self) {
             self.0.send(thread::current().id()).unwrap();
         }
+    }
+
+    #[test]
+    fn exit_hands_the_live_stream_to_a_closer_without_waiting_for_it() {
+        let (release, gate) = channel();
+        let (disposed, closed) = channel();
+        struct Blocked(Sender<ThreadId>, Receiver<()>);
+        impl Drop for Blocked {
+            fn drop(&mut self) {
+                self.1.recv_timeout(LIMIT).expect("exit waited for close");
+                self.0.send(thread::current().id()).unwrap();
+            }
+        }
+        let worker = close_stream(Blocked(disposed, gate), Close::Exit).unwrap();
+        let closer = worker.thread().id();
+        drop(worker);
+        assert_ne!(closer, thread::current().id());
+        release.send(()).unwrap();
+        assert_eq!(closed.recv_timeout(LIMIT).unwrap(), closer);
+    }
+
+    #[test]
+    fn waking_can_wait_for_the_old_stream_to_release_the_device() {
+        let (disposed, closed) = channel();
+        let worker = close_stream(Stream(disposed), Close::Home).unwrap();
+        let closer = worker.thread().id();
+        worker.join().unwrap();
+        assert_eq!(closed.try_recv().unwrap(), closer);
     }
 
     #[test]

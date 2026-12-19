@@ -21,7 +21,7 @@ use openxr as xr;
 
 use crate::app::{self, App, Host, Input, PlaySpace, Shot};
 use crate::audio_out::{self, AudioOut};
-use crate::audio_recovery::worker::ReopenWorker;
+use crate::audio_recovery::worker::{close_stream, Close, ReopenWorker};
 use crate::game::{Cue, HandPose, Scene};
 use crate::math;
 use crate::xr_exit::{self, runtime, xr_ok, Failure, LoopResult};
@@ -855,11 +855,7 @@ unsafe fn run_vulkan(
                 if let Some(old) = audio.take() {
                     rest = Rest::Asleep;
                     log::info!("audio closed while the session is stopped");
-                    closing = std::thread::Builder::new().name("audio-close".into()).spawn(move || {
-                        // The fade-out just asked for is heard first.
-                        std::thread::sleep(Duration::from_millis(100));
-                        drop(old);
-                    }).ok();
+                    closing = close_stream(old, Close::Home);
                 }
             }
             continue;
@@ -1323,7 +1319,13 @@ unsafe fn run_vulkan(
     // early return: the queue drains, then the swapchain and its targets,
     // fences and pools, the renderer, the XR session, the device and the
     // Vulkan instance.
-    xr_exit::finish(result, &mut game, &mut host)
+    let result = xr_exit::finish(result, &mut game, &mut host);
+    // No subsequent open to wait for. The stream owns its callbacks and
+    // transport, independently of the Activity and all XR/Vulkan objects.
+    if let Some(stream) = audio {
+        drop(close_stream(stream, Close::Exit));
+    }
+    result
 }
 
 /// The game's view of the device: audio transport, haptics, profile storage.

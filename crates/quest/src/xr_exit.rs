@@ -67,9 +67,10 @@ fn swapchain_loss_is_distinct_from_pending_loss_and_fallback_errors() {
 use openxr::SessionState as State;
 use std::time::Duration;
 
-// Android waits for native teardown in onDestroy. Leave most of the observed
-// one-second task removal window for event delivery, saves and resource drops.
-const GRACE: Duration = Duration::from_millis(100);
+// Android can deliver Destroy with only 129 ms left before killing the
+// process (emulator run 50474186242). Give STOPPING a little over one
+// 72 Hz frame, leaving time for saves and the GPU drain even on silence.
+const GRACE: Duration = Duration::from_millis(20);
 
 /// Between frames, with the input thread joined. OpenXR permits destroying
 /// even a running session. Give STOPPING -> xrEndSession -> EXITING a chance
@@ -117,21 +118,47 @@ mod tests {
     #[test]
     fn silent_or_busy_runtime_cannot_extend_destroy_grace() {
         for event in [None, Some(State::UNKNOWN)] {
-            let ms = Cell::new(49);
+            // Nine milliseconds already spent stopping the input poller.
+            let ms = Cell::new(9);
             shutdown(
                 || Duration::from_millis(ms.get()),
                 |d| ms.set(ms.get() + d.as_millis() as u64),
                 || Ok(()),
                 || {
-                    assert!(ms.get() < 100);
+                    assert!(ms.get() < 20);
                     ms.set(ms.get() + 1);
                     Ok(event)
                 },
                 || panic!("no STOPPING"),
             )
             .unwrap();
-            assert!((100..=101).contains(&ms.get()));
+            assert_eq!(ms.get(), 20);
         }
+    }
+
+    #[test]
+    fn destroy_still_ends_a_session_that_replies_after_a_short_wait() {
+        let ms = Cell::new(0);
+        let ended = Cell::new(false);
+        shutdown(
+            || Duration::from_millis(ms.get()),
+            |d| ms.set(ms.get() + d.as_millis() as u64),
+            || Ok(()),
+            || Ok(if ms.get() < 14 {
+                None
+            } else if ended.get() {
+                Some(State::EXITING)
+            } else {
+                Some(State::STOPPING)
+            }),
+            || {
+                ended.set(true);
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert!(ended.get());
+        assert_eq!(ms.get(), 14);
     }
 
     #[test]
