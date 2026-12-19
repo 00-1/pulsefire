@@ -14,12 +14,15 @@ adb logcat -T 1 -s pulsefire > pf-session.log
 ## A · Play twice
 
 1. **Launch** facing away from your usual forward. Title facing you? Both eyes and sound working? Pick an unused PLAYER slot.
-2. **CALIBRATE**. Tap each click → ACCEPT. Tap each flash → ACCEPT.
-   - **CHECK → START**. Shoot eight. Under four hits? Try AGAIN.
-   - Note AVG and HITS. After SHIFT, test AGAIN.
+2. **CALIBRATE** with PULL on AUTO.
+   - AUDIO → START. Tap each click → ACCEPT.
+   - VISUAL → START. Tap each flash → ACCEPT.
+   - No ACCEPT? RETRY. Still stuck? Note the error.
+   - CHECK → START. Shoot eight. Under four hits? AGAIN.
+   - Note AVG and HITS **before** SHIFT. After a change, try AGAIN.
    - DONE → note INPUT and VISUAL → DONE.
 3. **SETTINGS → COMFORT**. PERFORMANCE HUD on, REFRESH 90. Clear room to lean and duck. SEATED skips ducks. OBSTACLES OFF skips DODGE.
-   - **INPUT**. Keep PULL on AUTO. With one controller, set DOMINANT HAND.
+   - One controller? Set INPUT → DOMINANT HAND.
 4. **TUTORIAL**. One controller? Choose the matching **1 HAND L** or **1 HAND R**.
    - Hit SHOOT. In DODGE, follow the white arrow. First confusing lesson?
    - **LEFT LOST / RIGHT LOST**? Wake that controller → warning clears → RESUME.
@@ -31,7 +34,7 @@ adb logcat -T 1 -s pulsefire > pf-session.log
 USB-C, then Bluetooth. Start each song on speakers.
 
 1. Connect mid-song. Expect a pause. For a new output look for NEW AUDIO before calibrating. **CALIBRATE ends the run.**
-2. Note the output. Repeat A2, then A5. Do rings close on the beat you hear?
+2. Note the output. Repeat A2 via SETTINGS → AUDIO, then A5. Do rings close on the beat you hear?
 3. Disconnect → RESUME on speakers. Reconnect → RESUME on headphones. Both should pause and restore offsets without NEW AUDIO.
 
 ## Send back

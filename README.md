@@ -16,7 +16,7 @@ gh run download <id> -R 00-1/pulsefire -n pulsefire-quest-apk -D pf
 adb install -r pf/pulsefire-debug.apk
 ```
 
-It appears in the library under Unknown Sources. Start with CALIBRATE.
+It appears in the library under Unknown Sources. Follow the [first Quest session](docs/OWNER_HEADSET_PASS.md) for setup and calibration.
 
 **Before playing**, clear room to lean and duck. In SETTINGS → COMFORT, choose SEATED for shorter leans and no ducks. OBSTACLES → LOW spaces hazards farther apart in songs. OFF removes them and skips the DODGE lesson.
 
@@ -44,11 +44,13 @@ This is a debug key for sideloading, not a store release key.
 
 | Input | Action |
 | --- | --- |
-| Trigger (or grip, in SETTINGS) | Fire, select |
+| TRIGGER, GRIP or BOTH (SETTINGS → INPUT → FIRE) | Fire, select |
 | Menu button | Pause |
 | A / X | Confirm |
 | B / Y | Back |
 | Thumbstick | Move focus, adjust |
+
+With BOTH, either button fires. Release both on that hand before firing again. PULL sets how far to squeeze. Start on AUTO and recalibrate after changing it.
 
 ## Code
 
