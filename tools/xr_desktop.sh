@@ -34,6 +34,11 @@ export VK_LOADER_DRIVERS_SELECT='lvp*'
 XRT_COMPOSITOR_NULL=1 P_OVERRIDE_ACTIVE_CONFIG=remote XRT_NO_STDIN=1 \
     "${MONADO_SERVICE:-$PREFIX/bin/monado-service}" > "$OUT/monado.log" 2>&1 < /dev/null &
 SERVICE=$!
+fail() {
+    echo "FAILED: $*" | tee -a "$OUT/failures.log"
+    FAIL=1
+}
+
 # The short modes share a runner and Monado's controller port. Leave
 # time for log upload and the next mode even if shutdown wedges.
 finish() {
@@ -46,11 +51,23 @@ finish() {
             sleep 0.1
         done
         if [ "$ticks" -eq 50 ] && kill -KILL "$SERVICE" 2>/dev/null; then
-            echo "FAILED: Monado ignored shutdown for 5s"
+            fail "Monado ignored shutdown for 5s"
             result=1
         fi
     fi
     wait "$SERVICE" 2>/dev/null
+    if [ "$result" -ne 0 ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+        {
+            echo "### XR session failed ($MODE)"
+            echo
+            for log in failures.log validation.log app.log monado.log; do
+                [ -s "$OUT/$log" ] || continue
+                echo "    --- $log ---"
+                tail -c 4096 "$OUT/$log" | tail -n 16 | sed 's/^/    /'
+                echo
+            done
+        } >> "$GITHUB_STEP_SUMMARY"
+    fi
     exit "$result"
 }
 trap finish EXIT
@@ -58,7 +75,7 @@ i=0
 while [ ! -S "$OUT/run/monado_comp_ipc" ]; do
     i=$((i + 1))
     if [ $i -gt 100 ] || ! kill -0 $SERVICE 2>/dev/null; then
-        echo "monado-service did not start:"; cat "$OUT/monado.log"; exit 1
+        fail "monado-service did not start"; cat "$OUT/monado.log"; exit 1
     fi
     sleep 0.1
 done
@@ -96,30 +113,38 @@ STATUS=$?
 grep -a 'pulsefire: \(run \|session state\|recentred\|fatal\|panic\)\|xr_desktop:' "$OUT/app.log"
 FAIL=0
 if [ $STATUS -ne 0 ]; then
-    echo "FAILED: exit status $STATUS"; FAIL=1
+    if [ "$STATUS" -eq 124 ]; then
+        fail "XR app timed out after ${LIMIT}s"
+    else
+        fail "XR app exit status $STATUS"
+    fi
 fi
 if [ -n "$XR_LAYER" ]; then
     # A missing layer produces no VUIDs either. Require the whole session.
     for marker in VUID-CoreValidation-Initialize VUID-CoreValidation-Destroy; do
         if ! grep -aFq "$marker" "$OUT/openxr-validation.txt"; then
-            echo "FAILED: no $marker in OpenXR validation log"; FAIL=1
+            fail "no $marker in OpenXR validation log"
         fi
     done
     # The Vulkan loader names the layers of each instance it makes. Run with
     # XR_VK_LAYER= to see this check fail.
     if ! grep -aq 'Insert instance layer "VK_LAYER_KHRONOS_validation"' "$OUT/app.log"; then
-        echo "FAILED: the Vulkan validation layer was not loaded"; FAIL=1
+        fail "the Vulkan validation layer was not loaded"
     fi
 fi
 if [ "$INPUT" = poll4 ]; then
     if ! grep -aFq 'input: polling every 4 ms' "$OUT/app.log" ||
         grep -aFq 'input poll stopped:' "$OUT/app.log"; then
-        echo "FAILED: 4 ms polling unavailable or stopped"; FAIL=1
+        fail "4 ms polling unavailable or stopped"
     fi
 fi
 for f in "$OUT/app.log" "$OUT/openxr-validation.txt"; do
-    if [ -f "$f" ] && grep -a 'VUID-\|VALID_ERROR\|VALID_WARNING\|Validation Error' "$f" | grep -v VALID_DEBUG | sort | uniq -c | sort -rn | head -20 | grep .; then
-        echo "FAILED: validation messages in $f"; FAIL=1
+    [ -f "$f" ] || continue
+    messages=$(grep -a 'VUID-\|VALID_ERROR\|VALID_WARNING\|Validation Error' "$f" |
+        grep -v VALID_DEBUG | sort | uniq -c | sort -rn | head -20)
+    if [ -n "$messages" ]; then
+        printf '%s\n' "$messages" | tee -a "$OUT/validation.log"
+        fail "validation messages in $f"
     fi
 done
 exit $FAIL
