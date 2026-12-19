@@ -402,6 +402,23 @@ const COPPER_CIRCUIT: Style = Style {
     climb: &[(0, 0, 1), (3, 1, 1), (6, 2, 1), (10, 1, 1), (13, 2, 1)],
     roll: &[2, 5, 8, 10, 11, 12, 14, 15],
 };
+
+// C#m A F#m G#m. Rise under the falling hook, then dive as it
+// climbs. The late sixteenth (13) pulls towards the next root.
+// Every eighth bar descend against the lead run and leave it space.
+fn undertow_bass(bar: u32, step: u8) -> (i32, f32) {
+    let line = match bar % 8 {
+        0 | 4 => [0, 2, 7, 4],
+        1 | 5 => [5, 2, 0, 2],
+        2 | 6 => [3, 7, 5, 3],
+        3 => [4, 1, 4, 1],
+        _ => [4, 8, 6, 1],
+    };
+    let i = usize::from(step / 4);
+    let vel = if bar % 8 == 7 && step >= 10 { 0.72 } else { [1.0, 0.81, 0.86, 0.98][i] };
+    (line[i], vel)
+}
+
 const UNDERTOW: Style = Style {
     // i VI iv v, few notes over a broken beat.
     chords: [0, 5, 3, 4],
@@ -1191,6 +1208,8 @@ impl Song {
                             parallax_roll(bar_in_sec, st, lift)
                         } else if sec == Drop && spec.id == "moth-parade" {
                             parade_walk(bar_in_sec, st)
+                        } else if sec == Drop && spec.id == "undertow" {
+                            undertow_bass(bar_in_sec, st)
                         } else if bar_in_sec % 4 == 3 && st >= 14 {
                             // Lean into the next chord at the phrase end.
                             (next_degree + 1, 0.9)
