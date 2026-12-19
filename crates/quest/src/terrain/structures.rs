@@ -19,6 +19,8 @@ mod garden;
 mod glass;
 mod harbour;
 mod paddies;
+#[cfg(test)]
+mod sightlines;
 
 pub(super) use paddies::lantern_x;
 
