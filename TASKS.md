@@ -245,6 +245,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 
 ## Done
 - [x] Claude worker 4 (lw4) 2026-12-19 — M-MASTER B3, B5, D1, D2 and half of B2: no long rows of plain taps, Parallax Engine's last drop on Normal, drum kits that all differ, first drops over 2 LU above their verses, Moth Parade at 118 BPM. See STATUS.
+- [x] Claude worker 1 (lw1) 2026-12-19 — M-MASTER C3, Overdrive: hits at x8 fill a charge, A or X spends it for four bars of double points (judge rules 36, replay 10). Also a session lost in mid-song, injected and checked on the emulator. Untested on Quest.
 - [x] 2026-12-19 lw8: volleys (M-RETURN C2), slugs to shoot or dodge on Normal to Expert, rules 35.
 - [x] Claude worker 6 (lw6) 2026-12-19 — [17:21 review](docs/reviews/cloud-20261219-1721.md) S1 to S6, S8 on Linux, N1 to N3: beat pulses survive a shot and land on time, haptics leave before the picture is built, targets outlast effects at the instance cap, lists never grow mid-frame, whole-song allocation tests. S7 needs no change: 1 HAND has its own mission numbers on purpose ([GAME_DESIGN](docs/GAME_DESIGN.md#missions)). Untested on Quest.
 - [x] Claude worker 2 (lw2) 2026-12-19 — M-MASTER E4, E5 and F1: REWARDS inside RECORDS and a shorter title, calibration offsets as icon and number, a test that new players start on OBSTACLES LOW, and [menu pictures](docs/pictures/menus.jpg). Untested on Quest.

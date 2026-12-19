@@ -9,8 +9,8 @@
 | Obstacles | Walls and beams use each biome’s blocks. Follow the white arrow past the red edge to lean or duck. Blocks shrink to keep aim points visible. Sound cues play two beats ahead. Choose OFF, LOW or FULL. Seated players get walls only. |
 | Volleys | From Normal up, slow red slugs fly at the player between walls: shoot them down or step aside. Part of OBSTACLES. |
 | Ways to play | Single songs, TOUR, ENDLESS, DAILY, section and slow-tempo practice, five-way modifier chip (none, MIRROR, FADE, 1 LIFE, 1 HAND) |
-| Sound | Every song's world has its own procedural soundscape (volume: SETTINGS > AUDIO > WORLD); the music gains a layer at x2, x4 and x8 |
-| Scoring | Timing grades, combo to x8, and a bullseye bonus for shots through the middle of a target |
+| Sound | Every song's world has its own procedural soundscape (volume: SETTINGS > AUDIO > WORLD); the music gains a layer at x2, x4, x8 and in Overdrive |
+| Scoring | Timing grades, combo to x8, a bullseye bonus for shots through the middle of a target, and Overdrive: hits at x8 fill a charge, A or X spends it on four bars of double points |
 | Progress | Stars, three missions per chart, medals, unlocks, records, replays, four player slots with a crown per chart |
 | First launch | STAND or SIT, 24 clicks (steady taps are taken without a press), the lessons Easy charts need, then a first song on Easy; every step can be skipped. The other lessons come just before the first chart that needs them. The title and song select show more as the player progresses |
 | Setup | Calibration per audio output, seated mode, aim assist, hand colours, recentre, refresh rate |
@@ -165,3 +165,12 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - Replays of the charts that changed are refused, as after any chart change.
   - **Verified** together with volleys on the branch `w4-merge` (9e828af): all nine [Android jobs](https://github.com/00-1/pulsefire/actions/runs/50522018991), the [emulator](https://github.com/00-1/pulsefire/actions/runs/50522019042) and [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50522019021). After a last rebase onto the richer pads and the portable charter maths, the audio tests and the whole sim pass locally; the runs on main were not finished when this was written.
   - **Untested by ear or on Quest 3:** whether the new targets break the stream well, and whether verses are now too quiet (last entry in [headset-checks](docs/headset-checks.md)).
+
+- 2026-12-19 · Claude worker 1 (lw1) — **Overdrive: a choice to make in every song** (M-MASTER C3, [design](docs/GAME_DESIGN.md#4-scoring-health-and-grades)).
+  - **Play.** 32 hits at x8 fill a charge, shown as gold blocks on both guns. When it is full, gold letters X and A float over them. Either button doubles points (x16) until four bars after the next beat. A gold line on the platform rim shrinks with the time left, and the music gains a galloping layer. A reset empties a part-filled charge; a full one is kept.
+  - **Replays.** The press is a judged input: replay format 10, judge rules 36.
+  - **Bots.** The perfect bot spends at least one charge on every chart, which `bot-gate` now requires: 1 or 2 on Easy, 4 to 7 on Expert.
+  - **Sound.** The layer adds at most 1.2 LU to the mix over no layers, about 0.1 to 0.2 over x8. Nobody has listened to it.
+  - **Lost session.** `fault.rs` can lose the OpenXR session in mid-song. The emulator checks that the song is paused and saved, the instance destroyed and the game able to open again. lw2 builds on this.
+  - **Verified in CI:** Overdrive on `w1-overdrive-2` at 76759cb: [Android APK](https://github.com/00-1/pulsefire/actions/runs/50522135646) with the bot gate, [emulator](https://github.com/00-1/pulsefire/actions/runs/50522135624), [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50522135649) and [Foundations](https://github.com/00-1/pulsefire/actions/runs/50522135666). It was then rebased onto newer commits.
+  - **Untested on Quest:** whether the letters are understood without words, whether pressing spoils the aim, and whether four bars feels right (**Overdrive** in [headset checks](docs/headset-checks.md)).

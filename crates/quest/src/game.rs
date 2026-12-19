@@ -3741,7 +3741,7 @@ mod tests {
             let mut s = ScoreState::new(Difficulty::Normal, false);
             (s.health_cap, s.health) = (cap, health);
             let mut sc = Scene::default();
-            hud(&mut sc, &s, s.score, [0.0, 1.0, -3.0], 1.0, 0.0, [0.0; 2], 0.0);
+            hud(&mut sc, &s, s.multiplier(), s.score, [0.0, 1.0, -3.0], 1.0, 0.0, [0.0; 2], 0.0);
             // The lost cells are the only dark red cubes.
             sc.lists[MeshId::Cube as usize].iter().filter(|i| i.color[0] > 2.0 * i.color[1] && i.color[1] < 0.1).map(|i| (i.pos[0] - i.scale[0] / 2.0, i.color)).collect::<Vec<_>>()
         };
