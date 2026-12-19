@@ -46,7 +46,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 ## In progress
 - [ ] Claude worker 1 (lw1) 2026-12-19 — VISUAL PASS piece 5: the look of menus and text (voxel panels and buttons), and the score digits and judgement words as tiles.
 - [ ] Claude worker 4 (lw4) 2026-12-18 23:55 — VISUAL PASS piece 1, the base for the rest: look note, and the ride itself (streamed voxel terrain scrolling past on the beat clock, one biome per song, replacing the grid floor and skylines in `quest/src/scenery.rs`). Pieces free to claim beside it: (2) hits, misses and drifting particles as voxel debris, (3) targets and mines as voxel/crystal bodies, (4) guns, (5) menu and text look. Please leave `scenery.rs`, the floor in `game.rs` and the shaders to piece 1 until it lands.
-- Astra 2026-12-18 23:20 review and fixes.
+- [ ] Astra 2026-12-19 00:40 review and fixes since a2df44b.
 
 ## Done
 - [x] Astra 2026-12-19 00:00 — [90 Hz first launch latency](docs/research/astra-20261219-0000.md). All six presses above 50 ms coincided with 33 ms predicted display gaps.
