@@ -262,7 +262,7 @@ The **rating** (`core/src/rating.rs`) measures this. Each hand tires with every 
 * **Twins** on Hard and Expert often have one hand up to a row higher.
 * **Checked for every chart:** no hand is thrown over 48 degrees and back within a second, no half row has more than half the targets, and the middle of the action swings at least 12 degrees. `cargo run --release -p pulsefire-audio --example flow` prints the figures.
 
-The result must be identical on every platform, or a replay is refused: a seeded PCG RNG, integers, and floats only through `+ - * /` and square roots, which IEEE 754 fixes to the bit. A test keeps `hypot`, `sin`, `powf` and the like, which each platform's maths library rounds its own way, out of the charter, the judge and the obstacle and slug planners. Where those need angles, `geom::sin_cos_deg` works them out from sums and products alone.
+The result must be identical on every platform, or a replay is refused: a seeded PCG RNG, integers, and floats only through `+ - * /` and square roots, which IEEE 754 fixes to the bit. A test keeps `hypot`, `sin`, `powf` and the like, which each platform's maths library rounds its own way, out of the charter, the judge and the obstacle and slug planners. Where those need angles, `geom::sin_cos_deg` works them out from sums and products alone. CI (`Compare with x86-64`) also plays every chart with two bots in three arenas on x86-64 and on arm64 with another maths library, and fails if a chart, obstacle, judged shot, replay or score differs by one bit.
 
 **Authored charts** use the same format. They are loaded from `assets/charts/<song>/<difficulty>.pfc` and override the auto chart when present.
 
