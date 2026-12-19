@@ -27,6 +27,7 @@ mod rest;
 mod scoring;
 mod shed;
 mod split;
+mod topple;
 pub(crate) mod swoop;
 
 pub(crate) use listener::Listener;
@@ -679,6 +680,8 @@ pub struct Play {
     clangs: Vec<deflect::Clang>,
     /// Armour plates coming off their enemies (`shed.rs`).
     sheds: Vec<shed::Shed>,
+    /// Shields of beaten guards falling over (`topple.rs`).
+    topples: Vec<topple::Topple>,
     /// Holds just dropped, falling apart (`aftermath.rs`).
     dropped: Vec<aftermath::Dropped>,
     fx: Vec<Fx>,
@@ -798,6 +801,7 @@ impl Play {
             kicks: Vec::with_capacity(MAX_KICKS),
             clangs: Vec::with_capacity(deflect::MAX_CLANGS),
             sheds: Vec::with_capacity(shed::MAX_SHEDS),
+            topples: Vec::with_capacity(topple::MAX_TOPPLES),
             dropped: Vec::with_capacity(aftermath::MAX_DROPPED),
             fx: Vec::with_capacity(MAX_FX),
             combo_swell: f64::MIN,
@@ -1280,6 +1284,7 @@ impl Play {
         self.kicks.retain(|k| t_now - k.t0 < KICK_SECS);
         self.clangs.retain(|c| t_now - c.t0 < KICK_SECS);
         self.sheds.retain(|s| s.at(t_now).is_some());
+        self.topples.retain(|s| s.at(t_now).is_some());
         self.dropped.retain(|d| d.live(t_now));
         self.fx.retain(|f| t_now - f.t0 < fx_secs(f.kind));
     }
@@ -1468,6 +1473,7 @@ impl Play {
             _ => {}
         }
         self.shed_plate(o, t);
+        self.topple_shield(o, t);
         // Use the tier earned on this shot, before the arena lights ease up.
         let heat = match o.judgement {
             Judgement::Perfect | Judgement::Great | Judgement::Good => show::heat_for(self.score.multiplier()),
@@ -2057,6 +2063,7 @@ impl Play {
             p.draw(t, scene);
         }
         shed::shed_scene(&self.sheds, t, scene);
+        topple::topple_scene(&self.topples, t, scene);
         self.dropped_scene(t, scene);
 
         self.fx_scene(t, calm, grades, scene);
