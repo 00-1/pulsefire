@@ -56,15 +56,26 @@ impl FrontEnd {
     /// The pick is made once per day from the songs unlocked then, so an
     /// unlock later in the day does not change it.
     pub fn set_day(&mut self, day: u32) {
-        self.dirty |= (self.host_day == Some(0)) != (day == 0);
-        self.host_day = Some(day);
-        // A pick whose song this build does not have is made again.
-        let old = self.profile.daily.as_ref().filter(|d| self.songs.iter().any(|s| s.id == d.song));
-        // One day back (a flight west) keeps the newer day: no day counts twice.
-        if day == 0 || old.is_some_and(|d| d.day == day || d.day == day + 1) {
+        // The title reports every frame. The catalogue is fixed for this
+        // FrontEnd and switching slots creates a fresh one.
+        if self.host_day == Some(day) && self.profile.daily.is_some() {
             return;
         }
-        let open: Vec<&SongInfo> = self.songs.iter().filter(|s| !s.tutorial && progress::song_unlocked(&self.profile, s)).collect();
+        self.dirty |= (self.host_day == Some(0)) != (day == 0);
+        self.host_day = Some(day);
+        if day == 0 {
+            return;
+        }
+        let old = self.profile.daily.as_ref();
+        let eligible = |s: &SongInfo| !s.tutorial && progress::song_unlocked(&self.profile, s);
+        // A flight west keeps the newer day. Replace an unavailable song
+        // without letting the same date count twice or losing yesterday's clear.
+        let same = old.filter(|d| matches!(d.day.checked_sub(day), Some(0 | 1)));
+        if same.is_some_and(|d| self.songs.iter().any(|s| s.id == d.song && eligible(s))) {
+            return;
+        }
+        let day = same.map_or(day, |d| d.day);
+        let open: Vec<_> = self.songs.iter().filter(|s| eligible(s)).collect();
         if open.is_empty() {
             return;
         }
@@ -75,9 +86,11 @@ impl FrontEnd {
             i = (i + 1) % open.len();
         }
         let modifier = daily_modifier(&self.profile, open[i], (h >> 32) as usize);
-        let streak = old.filter(|d| d.done && d.day + 1 == day).map_or(0, |d| d.streak);
-        let best = self.profile.daily.as_ref().map_or(0, |d| d.best);
-        self.profile.daily = Some(Daily { day, song: open[i].id.to_string(), modifier, done: false, streak, best });
+        let done = same.is_some_and(|d| d.done);
+        let yesterday = old.filter(|d| d.done && d.day != 0 && d.day == day - 1);
+        let streak = same.or(yesterday).map_or(0, |d| d.streak);
+        let best = old.map_or(0, |d| d.best);
+        self.profile.daily = Some(Daily { day, song: open[i].id.to_string(), modifier, done, streak, best });
         self.dirty = true;
     }
 
@@ -208,8 +221,13 @@ mod tests {
         let pick = d.fe.profile.daily.clone().unwrap();
         let song = d.fe.songs.iter().position(|s| s.id == pick.song).unwrap();
         let r = RunResult { modifier: pick.modifier, ..crate::progress::tests::run(song, Difficulty::Easy, Grade::B, 900, false) };
-        d.fe.profile = Profile::parse(&d.fe.profile.to_text()).unwrap();
+        let mut slots = std::array::from_fn(|_| Profile::default());
+        slots[1] = Profile::parse(&d.fe.profile.to_text()).unwrap();
+        d.fe.set_players(0, slots);
         d.fe.set_day(0);
+        d.frame(MenuInput::default());
+        assert!(d.fe.layout().find(Act::Daily).is_none());
+        d.fe.switch_player(1, &mut Vec::new());
         d.frame(MenuInput::default());
         assert!(d.fe.layout().find(Act::Daily).is_none());
         d.fe.open_daily(&mut Vec::new());
@@ -220,5 +238,75 @@ mod tests {
         assert_eq!(d.fe.profile.daily, Some(pick));
         d.click(Act::Daily);
         assert_eq!(d.fe.daily_song_finished(&r), Some(1));
+    }
+
+    #[test]
+    fn replacing_an_unplayable_pick_keeps_the_calendar_history() {
+        for id in ["retired", "first-light", "lantern-drift"] {
+            for (day, expected_day, done, streak) in [
+                (99, 100, true, 6), (100, 100, true, 6), (101, 101, false, 6), (102, 102, false, 0),
+            ] {
+                let mut d = Driver::new();
+                // Before longest streak was stored separately.
+                d.fe.profile = Profile::parse(&format!("pulsefire-profile 1\ndaily 100 {id} 0 1 6\n")).unwrap();
+                d.fe.set_day(day);
+                let x = d.fe.profile.daily.as_ref().unwrap();
+                assert!(matches!(x.song.as_str(), "glasswork" | "ember-relay"));
+                assert_eq!((x.day, x.done, x.streak, x.best), (expected_day, done, streak, 6));
+            }
+        }
+    }
+
+    #[test]
+    fn daily_clock_walk_survives_reloads_and_extreme_dates() {
+        let mut d = Driver::new();
+        let mut day = u32::MAX;
+        d.fe.profile = Profile::parse(&format!("pulsefire-profile 1\ndaily {day} glasswork 0 1 4 8\n")).unwrap();
+        let (mut done, mut streak, mut best) = (true, 4, 8);
+        let mut seed = 71_u32;
+        for step in 0..512 {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            let now = match step {
+                0 => 20000,
+                1 => u32::MAX,
+                2 => 20000,
+                _ => match seed >> 29 {
+                    0 => 0,
+                    1 => day - 2,
+                    2 => day - 1,
+                    3 => day,
+                    4 => day + 2,
+                    _ => day + 1,
+                },
+            };
+            let before = d.fe.profile.daily.clone();
+            d.fe.set_day(now);
+            if now == 0 || now == day || now.checked_add(1) == Some(day) {
+                assert_eq!(before, d.fe.profile.daily);
+            } else {
+                if !done || now - 1 != day {
+                    streak = 0;
+                }
+                day = now;
+                done = false;
+            }
+            if seed & 8 != 0 {
+                let x = d.fe.profile.daily.as_ref().unwrap();
+                let song = d.fe.songs.iter().position(|s| s.id == x.song).unwrap();
+                let r = RunResult { modifier: x.modifier, ..crate::progress::tests::run(song, Difficulty::Easy, Grade::B, 900, false) };
+                let credit = now != 0 && !done;
+                if credit {
+                    done = true;
+                    streak += 1;
+                    best = best.max(streak);
+                }
+                assert_eq!(d.fe.daily_song_finished(&r), credit.then_some(streak));
+            }
+            let p = Profile::parse(&d.fe.profile.to_text()).unwrap();
+            assert_eq!(p.daily, d.fe.profile.daily);
+            let x = p.daily.as_ref().unwrap();
+            assert_eq!((x.day, x.done, x.streak, x.best), (day, done, streak, best), "step {step}");
+            d.fe.profile = p;
+        }
     }
 }
