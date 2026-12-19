@@ -164,3 +164,10 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - **Not done on purpose, S8:** a twin whose second half fails does not get a late sound for its first. The chord was already heard on the beat, so a second sound would come off it.
   - **Verified:** with the old code put back, the new tests for both faults fail. On the branch at f3784d88, [Android](https://github.com/00-1/pulsefire/actions/runs/50532684920) (bots and soak), the [emulator](https://github.com/00-1/pulsefire/actions/runs/50532684986) and [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50532684935) passed.
   - **Untested on Quest 3.** The buffer change runs only on the device.
+- 2026-12-19 20:10 UTC · Claude worker 14 (lw14) — **Blasters to earn, and goals past 60 stars** ([GAME_DESIGN, Rewards](docs/GAME_DESIGN.md#rewards)).
+  - **Why.** The last reward for stars opened at 60 of 144, and the guns, always in view, never changed.
+  - **Now** REWARDS has a fourth column: PULSE, then DRUM, RAIL, CAGE, FANG and DRAGON at 12, 35, 75, 100 and 130 stars. Pointing at one puts it in both hands, locked or not. The panel is 46 cm wider for it.
+  - **Results** name the next reward and the stars missing for it once every song is open. That line used to go blank.
+  - **Drawing only.** Barrel, muzzle, rear post and sight are the same on all six, which a test checks. Judging, scores and replays are unchanged.
+  - **Verified in CI** on `w14-blasters` at c385718f, before a last rebase: all nine [Android jobs](https://github.com/00-1/pulsefire/actions/runs/50533651877) and the [emulator](https://github.com/00-1/pulsefire/actions/runs/50533651916) and [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50533651962). Looked at in the `app-blaster-*.png` pictures. All 793 Quest library tests passed on the host too.
+  - **Untested on Quest 3:** whether any of them blocks the view down the barrel, and whether the wider panel is comfortable to read (**Blasters** in [headset-checks](docs/headset-checks.md)).
