@@ -48,6 +48,7 @@ pub mod show;
 pub mod songbank;
 pub mod stats;
 pub mod terrain;
+pub mod title;
 pub mod tracer_tone;
 pub mod transport;
 pub mod trigger;
