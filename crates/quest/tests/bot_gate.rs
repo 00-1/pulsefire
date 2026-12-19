@@ -370,6 +370,17 @@ fn section_wraps_cost_no_more_than_a_steady_frame() {
             d.press(Act::Section);
         }
         d.press(Act::Start);
+        // Practise the same moves on the same beats as the full song.
+        let arena = d.app.running().unwrap().0.judge.arena;
+        let song = pulsefire_core::judge::Judge::new(full, RATE, arena);
+        let span = full.tempo.tick_to_frame(sec.start_tick(), RATE)..full.tempo.tick_to_frame(sec.end_tick(), RATE);
+        let expected: Vec<_> = song.obstacles().list().iter().copied().filter(|o| span.contains(&o.frame)).collect();
+        let check = |d: &Driver| {
+            let play = d.app.running().unwrap().0;
+            assert_eq!(play.judge.obstacles().list(), expected, "{id} {}", sec.label);
+            assert!(play.score.no_fail && play.score.score == 0);
+        };
+        check(&d);
         let (mut steady, mut wraps) = (Vec::new(), Vec::new());
         let mut last = d.app.running().map(|r| r.2).unwrap_or(0);
         // Until two wraps (at most two minutes).
@@ -378,6 +389,7 @@ fn section_wraps_cost_no_more_than_a_steady_frame() {
             let Some((_, _, now)) = d.app.running() else { break };
             if now < last - i64::from(RATE) {
                 wraps.push(d.frame_ns);
+                check(&d);
             } else {
                 steady.push(d.frame_ns);
             }

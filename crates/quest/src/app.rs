@@ -509,6 +509,18 @@ struct SectionLoop {
 }
 
 impl SectionLoop {
+    // Both a wrap and a resume reset judgement and feedback, even for
+    // obstacles already passed. Keep the plan used by the audio cues.
+    fn fresh_pass(&self, previous: &Play, prep: &Prepared, rate: u32) -> Play {
+        let mut play = Play::with_arena(&self.chart, rate, previous.judge.arena);
+        play.set_obstacles(previous.judge.obstacles().list().to_vec());
+        play.view = previous.view;
+        play.set_modifier(previous.modifier());
+        play.tune(&prep.hit_notes);
+        play.set_no_fail(true);
+        play
+    }
+
     /// Loop bounds for section `s` of `prep`: enough whole bars of count-in
     /// (at least one) for the section's first targets to fly in from their
     /// spawn point, and one beat of tail so the last note is judged before
@@ -1261,12 +1273,7 @@ impl App {
                         }
                         l.passes += 1;
                         let t0 = std::time::Instant::now();
-                        let (arena, view, modifier) = (r.play.judge.arena, r.play.view, r.play.modifier());
-                        r.play = Play::with_arena(&l.chart, self.rate, arena);
-                        r.play.view = view;
-                        r.play.set_modifier(modifier);
-                        r.play.tune(&r.prep.hit_notes);
-                        r.play.set_no_fail(true);
+                        r.play = l.fresh_pass(&r.play, &r.prep, self.rate);
                         // On-device wrap cost (Play rebuilt and the old pass dropped, XR thread).
                         log::info!("section wrap {}: play rebuilt in {} us", l.passes, t0.elapsed().as_micros());
                     }
@@ -1979,6 +1986,14 @@ impl App {
                 // before the judge is built: ENDLESS starts a drop in mid-run.
                 let chart = ready.run_chart(difficulty, modifier, hand);
                 let practice = section.filter(|_| !is_tutorial).and_then(|i| pulsefire_game::practice::sections(ready.spec.id).get(usize::from(i)).cloned());
+                // Cutting the chart restarts obstacle spacing and direction.
+                // Rehearse the actual song, including a dodge on beat one.
+                // ENDLESS is its own challenge and keeps its drop-local plan.
+                let plan = practice.as_ref().filter(|_| !self.fe.endless_active() && arena.obstacles != Level::Off).map(|s| {
+                    let span = chart.tempo.tick_to_frame(s.start_tick(), self.rate)..chart.tempo.tick_to_frame(s.end_tick(), self.rate);
+                    let song = pulsefire_core::judge::Judge::new(&chart, self.rate, arena);
+                    song.obstacles().list().iter().copied().filter(|o| span.contains(&o.frame)).collect()
+                });
                 let chart = match &practice {
                     Some(s) => std::borrow::Cow::Owned(pulsefire_game::practice::section_chart(&chart, s)),
                     None => chart,
@@ -1992,7 +2007,10 @@ impl App {
                     (prep, play, Some(t))
                 } else {
                     let prep = ready.clone();
-                    let play = Play::with_arena(&chart, self.rate, arena);
+                    let mut play = Play::with_arena(&chart, self.rate, arena);
+                    if let Some(list) = plan {
+                        play.set_obstacles(list);
+                    }
                     (prep, play, None)
                 };
                 let section = practice.map(|s| SectionLoop::new(&prep, &chart, &s, play.judge.approach_frames(), self.rate));
@@ -2078,12 +2096,7 @@ impl App {
                         log::info!("run resume");
                         if let Some(l) = &r.section {
                             // Section practice: the pass starts over from its count-in.
-                            let (arena, view, modifier) = (r.play.judge.arena, r.play.view, r.play.modifier());
-                            r.play = Play::with_arena(&l.chart, self.rate, arena);
-                            r.play.view = view;
-                            r.play.set_modifier(modifier);
-                            r.play.tune(&r.prep.hit_notes);
-                            r.play.set_no_fail(true);
+                            r.play = l.fresh_pass(&r.play, &r.prep, self.rate);
                             let warnings = obstacle_audio::warnings(&r.prep, &r.play);
                             r.gen = host.post(Request { events: Some(r.count_in.schedule_with(&r.prep.events, warnings)), start: l.loop_start, playing: true, loop_end: Some(l.loop_end), loop_fade: l.fade, delay_secs: Some(r.prep.delay_secs), music_trim: Some(r.prep.music_trim) });
                             r.last_frame = l.loop_start;
