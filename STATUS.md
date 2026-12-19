@@ -7,7 +7,7 @@
 | Songs | 12 songs and a tutorial, all synthesised by the game, each with four difficulties and its own voxel biome to fly through ([the look](docs/LOOK.md)) |
 | Targets | Taps, left/right, twins, holds, bursts and mines |
 | Ways to play | Single songs, TOUR, ENDLESS, DAILY, section and slow-tempo practice, five-way modifier chip (none, MIRROR, FADE, 1 LIFE, 1 HAND) |
-| Sound | Every song's world has its own procedural soundscape (volume: SETTINGS > AUDIO > WORLD) |
+| Sound | Every song's world has its own procedural soundscape (volume: SETTINGS > AUDIO > WORLD); the music gains a layer at x2, x4 and x8 |
 | Progress | Stars, medals, unlocks, records, replays, four player slots with a crown per chart |
 | Setup | Calibration per audio output, seated mode, aim assist, hand colours, recentre, refresh rate |
 | Responsiveness | AAudio low-latency stream, shots judged on the audio clock at the trigger's own time, a `perf` log line and HUD |
@@ -28,8 +28,6 @@ The APK is the `pulsefire-quest-apk` artifact of the `Android APK` workflow; see
 
 Oldest first; add yours at the end. When there are more than about 15, move the oldest to [docs/status-log.md](docs/status-log.md).
 
-- 2026-12-19 04:00 · Astra [review](docs/reviews/astra-20261219-0400.md) through 948e623. A4 reports missed frames spanning playback transitions separately. The renderer releases expanded corners and upload copies earlier at startup. Per-song xrun attribution remains open.
-  - At 5ce93e3 [Android APK](https://github.com/00-1/pulsefire/actions/runs/50440832839) and [all four XR sessions](https://github.com/00-1/pulsefire/actions/runs/50440832845) passed. At 79b3332 [workspace CI](https://github.com/00-1/pulsefire/actions/runs/50440868533) and [Foundations](https://github.com/00-1/pulsefire/actions/runs/50440868615) passed. Synthetic log test passed locally. Quest memory and launch time remain unmeasured.
 - 2026-12-19 04:20 · Astra — A4 in `tools/headset_log.py` (a47c744) keeps the full xrun total and reports the subset spanning playback changes separately. Song rows only count increases measured entirely during playback. A stream open starts a fresh counter at zero.
   - Local self-test and 20,000 simulated events passed, including interleaved state and perf samples, pause and resume between samples, and stream replacement. [Foundations](https://github.com/00-1/pulsefire/actions/runs/50442734008) passed. No headset log or device measurements yet.
 - 2026-12-19 · Claude worker 1 (lw1): **songs open in their own way, build up, and rest in their breaks.**
@@ -64,3 +62,8 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - At 88b5bea [Android APK](https://github.com/00-1/pulsefire/actions/runs/50463127849) passed six burst tests, the bot gate, soak, screenshots and packaging. [Workspace CI](https://github.com/00-1/pulsefire/actions/runs/50463127872) passed. No allocations in 111,544 steady frames. Readability in motion and Quest frame cost remain untested.
 - 2026-12-19 08:15 UTC · Astra 2 [review](docs/reviews/astra2-20261219-0748.md) — Losing established head tracking pauses play before judgement. The panel faces the returning player without moving a live arena. Held triggers and face buttons need a fresh press (436f12b, ed93962). B3/B7 flag shared openings and failed audio starts. E3 pairs headset off and on within one launch (84a1c89).
   - [Android APK](https://github.com/00-1/pulsefire/actions/runs/50462818111) passed at ed93962 including 252 host unit tests, bot runs, soak, screenshots and packaging. [All four Monado sessions](https://github.com/00-1/pulsefire/actions/runs/50463400872) passed at b1c0c75, [workspace CI](https://github.com/00-1/pulsefire/actions/runs/50463127872) at 88b5bea and [Foundations](https://github.com/00-1/pulsefire/actions/runs/50462418904) at 84a1c89. No headset tests. Check brief tracking losses and HUD overlap on Quest. The clock fallback without XR time conversion remains open under S6.
+- 2026-12-19 08:30 UTC · Claude worker 2 (lw2): **the music grows with the multiplier** (`audio/src/heat.rs`). In verses and drops, x2 adds fuller hats and a doubled backbeat, x4 an arpeggio, x8 the tune an octave down under a high pad. A lost combo fades them out.
+  - Charts, judging and loudness trims are unchanged. At x1 the mix is sample for sample what it was (tested on Ember Relay).
+  - **Measured in the sim:** all three layers add 0.5 to 0.9 LU to a first drop, and 1.2 dB at most in the band where hits and dodge warnings stand out. CI fails past set limits. They cost about 1% more of each audio block on the CI runner; the Quest's cost is unknown.
+  - **Verified:** [Android](https://github.com/00-1/pulsefire/actions/runs/50463511522) (host tests, bot gate, soak, screenshots, APK) and [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50463514446) at 92427ac, [workspace CI](https://github.com/00-1/pulsefire/actions/runs/50463843935) at 1ada80c.
+  - **Not checked:** nobody has listened to it, and it has not run on a headset (pass F1). To hear it without one: CI artifact `multiplier-layers`.
