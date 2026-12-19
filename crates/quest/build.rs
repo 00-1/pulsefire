@@ -15,6 +15,13 @@ fn main() {
     }
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
     let compiler = find_glslc();
+    // The NDK keeps spirv-val beside glslc. Without one (a distribution's
+    // glslc) the shaders go unchecked here, but the APK's never do.
+    let validator = match &compiler {
+        Some(Tool::Glslc(p)) => Some(p.with_file_name("spirv-val")).filter(|p| p.is_absolute() && p.exists()),
+        _ => None,
+    };
+    assert!(!android || validator.is_some(), "no spirv-val beside the NDK's glslc");
     let compile = |dir: &str, name: &str| {
         let src = PathBuf::from(dir).join(name);
         let dst = out.join(format!("{name}.spv"));
@@ -25,6 +32,10 @@ fn main() {
         };
         let status = status.expect("run shader compiler");
         assert!(status.success(), "shader compile failed: {name}");
+        if let Some(val) = &validator {
+            let status = Command::new(val).args(["--target-env", "vulkan1.1"]).arg(&dst).status().expect("run spirv-val");
+            assert!(status.success(), "invalid SPIR-V: {name}");
+        }
     };
     for name in ["scene.vert", "scene.frag", "sky.vert", "sky.frag", "glow.vert", "glow.frag", "terrain.vert", "terrain.frag"] {
         compile("shaders", name);

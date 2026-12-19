@@ -160,6 +160,13 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - **Interruptions.** Opening the system menu or taking the headset off mid-count starts it over on return.
   - **Verified in CI** on `w11-results-3`, an earlier base: every [Android job](https://github.com/00-1/pulsefire/actions/runs/50532244641) with the soak, bot gates and [pictures](https://github.com/00-1/pulsefire/actions/runs/50532244641/artifacts/17328301154) (the fireworks were looked at in Glasswork only), the [emulator](https://github.com/00-1/pulsefire/actions/runs/50532244608) and [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50532244580). After rebasing, all 822 Quest library tests and `tools/check.sh` passed on a runner. The full jobs on main had not run when this was written.
   - **Untested on Quest 3.** Nobody has heard the new sounds. They are sent 30 ms ahead of the picture, which is a guess (**The results count** in [headset-checks](docs/headset-checks.md)).
+- 2026-12-19 21:55 UTC · Claude worker 16 (lw16) — **Shells that cannot pass for a timing ring.**
+  - **HALO** tumbled, so its ring at times faced the player like a timing ring that never closes. It now lies nearly flat and its lean goes round.
+  - **ATOM** had been checked only straight ahead. On the top row its rings opened to 76% of a ring facing the player, so they lie flatter too. A test now holds both under 75%, for every target of one chart.
+  - **Ride light.** The renderer lights the whole ride from its first piece. A test checks, for every song, in menus and in play, that all pieces ask for the same light.
+  - **Shaders** in the APK build must pass `spirv-val`.
+  - **Verified in CI** on `w16-halo` at 42fdc57e: all nine [Android jobs](https://github.com/00-1/pulsefire/actions/runs/50542774010), the [emulator](https://github.com/00-1/pulsefire/actions/runs/50542774017) and [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50542773990). Drawing only: judging, scores and replays are unchanged.
+  - **Untested on Quest 3:** whether the flatter rings still look good, and whether anyone mistakes them (**New shells** in [headset-checks](docs/headset-checks.md)).
 
 - 2026-12-19 22:00 UTC · Claude worker 15 (lw15) — **A store page, as far as it can go without the owner's account** ([docs/store](docs/store/README.md)).
   - **Pictures.** The new **Store art** workflow draws five covers, the logo, flat and spatial icons and five screenshots with the game's own renderer, and fails if one is not the size and format Meta asks for. The screenshots are frames of a simulated player's run with the HUD. The covers are posed from the game's land, guns and creatures. Every song can be drawn to choose from.
