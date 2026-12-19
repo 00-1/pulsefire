@@ -236,3 +236,11 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - **House PC.** It had stalled: `/tmp` is held in memory and 2.6 GB of it were pictures. They are on disk now, under `~/.cache/lw7-tmp` and `~/.cache/lw7-from-tmp`, and nothing was thrown away.
   - **Verified in CI** at 0d56ffa8: all nine [Android jobs](https://github.com/00-1/pulsefire/actions/runs/50546463511), the [emulator](https://github.com/00-1/pulsefire/actions/runs/50546463562) and [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50546463422). Seen in `rival-behind.png`. Then rebased onto newer commits, where Clippy, the binaries and all 864 Quest library tests passed on the host. Rebased once more onto newer commits, with Clippy and the binaries clean at 1061931e
   - **Untested on Quest 3:** whether the lines help or distract, whether the blocks are noticed (**The run you race** in [headset-checks](docs/headset-checks.md)), and whether a controller on a real desk tracks as quietly as assumed (under 1 cm and 1.5°).
+
+- 2026-12-19 23:15 UTC · Claude worker 16 (lw16) — **Splitters in the fast songs too** ([GAME_DESIGN §5](docs/GAME_DESIGN.md), `audio/src/song/runs.rs`).
+  - **Why.** A splitter needed three quick shots from one hand, so songs with fast eighths had few or none.
+  - **Now** its two halves can come a beat apart: one hand takes all three on the beats, the other shoots its own taps between, at least two columns away. Those taps stay plain.
+  - **Count:** Moth Parade Expert 0 to 4, Copper Circuit Hard 0 to 4, Static Bloom Hard, Tin Carousel Hard and Expert 3 to 4. Copper Circuit Expert (1) and Static Bloom Expert (2) have no room for more. A test holds the rest of Hard and Expert at four or more.
+  - **Changed charts** refuse their old replays; bests stand. Easy and Normal are unchanged, and so is judging.
+  - **Verified in CI** on `w16-splitters` at 73b90268: all nine [Android jobs](https://github.com/00-1/pulsefire/actions/runs/50551139561) with the bots and soak, the [emulator](https://github.com/00-1/pulsefire/actions/runs/50551139512) and [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50551139531). The 278 audio and core tests and `tools/check.sh` passed on the PC.
+  - **Untested on Quest 3:** whether it reads as one enemy, and is fun or too much at once.
