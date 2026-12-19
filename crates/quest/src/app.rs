@@ -4741,13 +4741,13 @@ mod tests {
         // The head stays put, so its gaze can be checked exactly.
         rig.app.fe.profile.settings.set(Key::Obstacles, 0);
         rig.press(pulsefire_game::Act::Play);
+        // Start can record the first pose before the audio clock anchors.
+        let look = math::quat_axis_angle([0.0, 1.0, 0.0], -0.35);
+        rig.head_rot = look;
         rig.press(pulsefire_game::Act::Start);
         assert_eq!(rig.app.screen(), Screen::Playing);
         let (song, diff) = { let r = rig.app.run.as_ref().unwrap(); (r.song, r.diff) };
         // An imperfect player: every fifth frame with a due note is missed.
-        // The player looks 20 degrees right of ahead throughout.
-        let look = math::quat_axis_angle([0.0, 1.0, 0.0], -0.35);
-        rig.head_rot = look;
         let mut frames = 0;
         let mut due = 0;
         while rig.app.run.is_some() && frames < 90 * 240 {
