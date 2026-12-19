@@ -45,6 +45,11 @@ fn kit(theme: usize) -> (&'static [(Bit, f32)], f32) {
     }
 }
 
+/// Whether a biome has its set here.
+pub(super) fn covers(theme: usize) -> bool {
+    !kit(theme).0.is_empty()
+}
+
 /// Night Courier's cars run in these lanes (`terrain::movers`): nothing there.
 fn in_lane(theme: usize, x: f32) -> bool {
     theme == 11 && (4.0..12.0).contains(&x.abs())
@@ -69,7 +74,7 @@ fn bits(theme: usize, piece: usize, g: &Grid) -> Vec<(Bit, [f32; 3], Mat)> {
     // A row's ground is `g[j + 1]`; the last row and column hold no mound.
     for j in 0..PIECE_M as usize {
         for i in 0..W {
-            if r(i, j, 0) >= share || taken[j][i] {
+            if r(i, j, 0) >= share || taken[j][i] || super::structures::taken(theme, piece, (i as i32 - HALF) as f32 + 0.5, j as f32 + 0.5) {
                 continue;
             }
             let (h, m) = g[j + 1][i];

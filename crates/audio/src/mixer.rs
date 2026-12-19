@@ -538,10 +538,11 @@ impl Mixer {
         if sfx.cosmetic() { None } else { self.oldest_cosmetic_sfx() }
     }
 
-    fn drain_sfx(&mut self) {
+    fn drain_sfx(&mut self, remaining: &mut usize) {
         // Concurrent refills cannot extend callback work indefinitely.
-        for _ in 0..crate::queue::CAPACITY {
+        while *remaining > 0 {
             let Some(c) = self.queue.pop() else { break };
+            *remaining -= 1;
             let Some(slot) = self.sfx_slot(c.sfx) else { continue };
             self.serial += 1;
             let var = (c.variant.wrapping_mul(2_654_435_761) >> 8) as f32 / (1u32 << 24) as f32;
@@ -617,8 +618,15 @@ impl Mixer {
     /// Render interleaved stereo into `out` (len = 2 * frames). Real-time
     /// safe: no allocation, locking or I/O.
     pub fn render(&mut self, out: &mut [f32]) {
+        self.render_block(out, || {});
+    }
+
+    // Tests can publish at a deterministic point without racing the mixer.
+    fn render_block(&mut self, out: &mut [f32], after_music: impl FnOnce()) {
         out.fill(0.0);
-        self.drain_sfx();
+        // Keep the original pickup for queue headroom and voice seed order.
+        let mut remaining = crate::queue::CAPACITY;
+        self.drain_sfx(&mut remaining);
         let c = &self.controls;
         self.filter.retarget(MixerControls::get(&c.cutoff_hz), MixerControls::get(&c.sweep_ms), self.rate);
         let (music_target, sfx_target) = (MixerControls::get(&c.music_gain), MixerControls::get(&c.sfx_gain));
@@ -729,6 +737,10 @@ impl Mixer {
         // The world goes on while the music is paused, and no cut touches it.
         let (bed, level) = self.controls.ambience();
         self.ambience.render_add(out, bed, level * music_target);
+        // No SFX samples have been written yet. A press during music or
+        // ambience synthesis can still start at sample zero of this buffer.
+        after_music();
+        self.drain_sfx(&mut remaining);
         // A warning belongs to the exact song sample but uses SFX volume,
         // high-pass and voice limits. Only split the SFX bus on those blocks.
         let mut start = 0;
@@ -1067,6 +1079,52 @@ mod tests {
 
     fn sfx(sfx: Sfx, variant: u32) -> SfxCmd {
         SfxCmd { sfx, pan: 0.0, gain: 1.0, variant }
+    }
+
+    #[test]
+    fn feedback_during_music_saves_one_block() {
+        for n in [96, 192, 257, 480] {
+            for cue in [Sfx::Shot, Sfx::HitPerfect] {
+                let run = |arrival| {
+                    let q = Arc::new(SfxQueue::new());
+                    let mut m = Mixer::new(48_000, q.clone());
+                    m.load(Arc::from(vec![kick(0)]), 0);
+                    m.set_playing(true);
+                    let mut out = vec![0.0; 4 * n];
+                    let publish = |phase| {
+                        if arrival == phase {
+                            assert!(q.push(sfx(cue, 0)));
+                        }
+                    };
+                    publish(1);
+                    m.render_block(&mut out[..2 * n], || publish(2));
+                    publish(3);
+                    m.render(&mut out[2 * n..]);
+                    out
+                };
+                let music = run(0);
+                let delta = |arrival| run(arrival).iter().zip(&music).map(|(a, b)| a - b).collect::<Vec<_>>();
+                let early = onset(&delta(1));
+                assert!(early < n);
+                assert_eq!(onset(&delta(2)), early);
+                assert_eq!(onset(&delta(3)), early + n);
+            }
+        }
+    }
+
+    #[test]
+    fn both_pickups_share_one_budget_even_on_voice_overflow() {
+        let q = Arc::new(SfxQueue::new());
+        let mut m = Mixer::new(48_000, q.clone());
+        for _ in 1..crate::queue::CAPACITY {
+            assert!(q.push(sfx(Sfx::Shot, 0)));
+        }
+        m.render_block(&mut [0.0; 384], || {
+            assert!(q.push(sfx(Sfx::Shot, 1)));
+            assert!(q.push(sfx(Sfx::Shot, 2)));
+        });
+        assert_eq!(q.pop(), Some(sfx(Sfx::Shot, 2)));
+        assert_eq!(q.pop(), None);
     }
 
     #[test]

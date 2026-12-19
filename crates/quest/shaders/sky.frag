@@ -1,4 +1,6 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
+#include "dither.glsl"
 
 layout(location = 0) in vec3 v_dir;
 layout(location = 1) flat in vec4 v_base;
@@ -6,8 +8,6 @@ layout(location = 2) flat in vec4 v_sun;
 layout(location = 3) flat in vec3 v_sun_dir;
 layout(location = 4) flat in vec4 v_weather; // drift, clear sky, fineness, level
 layout(location = 0) out vec4 o_col;
-
-const vec3 FOG = vec3(0.004, 0.006, 0.020); // scene.frag
 
 // Clouds in two flat tones, or curtains of light. The drift only appears in
 // whole multiples, so its wrap is not seen.
@@ -54,8 +54,6 @@ void main() {
         c += weather(d, t8) * up;
     }
     c = FOG + c * v_base.a * mix(1.0, 0.45, below);
-    // Dither about one 8-bit sRGB step: dark gradients band on an LCD.
-    float n = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
-    vec3 g = sqrt(c) + (n - 0.5) / 255.0;
-    o_col = vec4(g * g, 1.0);
+    // Few levels with a dot pattern between them. The land fades into the same.
+    o_col = vec4(posterise(c, sky_dots(d)), 1.0);
 }

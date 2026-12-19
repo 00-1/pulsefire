@@ -9,7 +9,10 @@ What Pulsefire takes from [brickmap](https://github.com/00-1/brickmap) and the g
 | Endless streamed world, biomes | `terrain.rs`: 13 biomes, each 96 m of 1 m voxels that repeat along the way | Meshed once at start, so a frame only moves a few pieces. No streaming work, no hitches |
 | Greedy-merged faces with flat shading | The same, with faces nobody can see left out | Vertices are a tight GPU limit here (100k per eye in CI), so a face takes four, shared through an index buffer |
 | Colour ramps, one mood per place (`palettes.rs`) | Six tones worked out in `terrain.vert` from the arena's two colours | ARENA choices recolour a whole biome for free |
-| Tone steps and dither | Half-metre blocks in four tones, fixed to the world | Screen-fixed dither would differ between the eyes and shimmer |
+| Tone steps and dither | 4x4 Bayer dots between few tones, on land, sky, fog and glows (`shaders/dither.glsl`). On a surface the dots are a sixteenth of a metre apart, and double in size with distance to stay over 2.5 pixels. In the sky they are fixed to directions | Screen-fixed dots, as in brickmap, would differ between the eyes and swim with the head |
+| Material tiles | `grain` in `terrain.frag`: masonry, tufts, strata, in blocks of a quarter metre or more | Worked out per pixel: no texture, no vertices |
+| Corner shading | The foot of every wall is dark, carried in the length of the normal | No extra faces, so merging still works |
+| Built places | `terrain/structures.rs`: a gate over the way every eight bars, towers, temples, viaducts and rock stacks beside it, ruins and a bridge in the valley | A gate stands on a bar line: you pass under it on a downbeat |
 | Crystals, lava and water that give light | Cover `Glow` flashes with the kick; `Flow` has glints that run with the beat | No extra lights or passes |
 | Biomes that change as you travel | Every piece has a lit version for drops, placed by the beats it passes on | You see a drop coming and ride into it on the downbeat; nothing ever changes in view |
 | Skies | Clouds in two flat tones, or curtains of light (`sky.frag`) | Worked out per pixel from a few sines: no texture, no pass, and none near the horizon where the land fades into plain sky |
@@ -23,6 +26,7 @@ Both repositories are the owner's. Nothing was copied: the crates use `wgpu`, an
 ## Rules the land keeps
 
 - **Targets stay readable.** They start 24 m out, some below eye level, so the valley in between stays more than 5 m below the platform (`FIELD_TOP`). Everything tall stands to the sides. A test checks every vertex.
+- **Gates stay above the targets.** Anything over the way is higher than `FIELD_SKY`, 15 m up.
 - **Targets stay brightest.** Lights in the land are greyed and dimmer than a target. Nothing round or ringed.
 - **Comfort.** The player stands on a platform that never moves: a fixed thing in view. The land passes at a steady 3 m per beat. Reduce motion stops it.
 - **The beat is on the ground.** A row of blocks is lit every beat and a brighter one every bar (SETTINGS > BEAT LINES).

@@ -10,8 +10,10 @@
 //! Everything here is deterministic and allocation-free per frame once the
 //! vectors have grown, and is unit-tested on Linux.
 
+mod grade;
 mod hold_input;
 
+use self::grade::Grades;
 use self::hold_input::AimQueue;
 use pulsefire_core::modifier::{fade_visibility, Modifier};
 use pulsefire_core::pace::Pace;
@@ -707,14 +709,26 @@ impl Play {
     /// moment. `t` is display-clock seconds (for effects). Emits the shot
     /// click immediately; the judgement follows in `update`.
     pub fn shoot(&mut self, frame: i64, hand: Hand, pose: HandPose, t: f64, cues: &mut Vec<Cue>) {
+        self.trigger_feedback(hand as usize, frame, t, cues);
+        self.queue_shot(frame, hand, pose, t);
+    }
+
+    /// The player pulled the trigger. None of these effects need an
+    /// audio anchor. The seed varies the click's timbre only.
+    pub(crate) fn trigger_feedback(&mut self, hand: usize, seed: i64, t: f64, cues: &mut Vec<Cue>) {
+        cues.push(Cue::Sfx(shot_click(hand, seed)));
+        cues.push(Cue::Haptic { hand, amplitude: 0.30, ms: 10 });
+        self.last_shot[hand] = t;
+    }
+
+    /// Once the edge has a song frame, trace and judge it without repeating
+    /// the click, haptic or muzzle flash.
+    pub(crate) fn queue_shot(&mut self, frame: i64, hand: Hand, pose: HandPose, t: f64) {
         let dir = pose.forward();
         let ray = Ray { origin: v(pose.pos), dir: v(dir) };
         self.pending.push(Input { frame, hand, kind: InputKind::Press, ray });
         self.was_held[hand as usize] = true;
         self.last_press[hand as usize] = frame;
-        cues.push(Cue::Sfx(shot_click(hand as usize, frame)));
-        cues.push(Cue::Haptic { hand: hand as usize, amplitude: 0.30, ms: 10 });
-        self.last_shot[hand as usize] = t;
         self.mark_shot(frame, hand);
         self.plot_aim(frame, hand, ray);
 
@@ -983,6 +997,9 @@ impl Play {
             let pan = if wrong == Hand::Left { -0.5 } else { 0.5 };
             cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Stray, pan, gain: 0.5, variant: tg.id }));
             cues.push(Cue::Haptic { hand: h, amplitude: 0.20, ms: 8 });
+            if self.view.reduce_motion {
+                continue;
+            }
             // A few grey voxels where the shot went through.
             let p = a(self.judge.position(&tg, now));
             let spark = Burst { pos: p, along: self.away(p), radius: self.judge.radius * 0.5, body: FIZZLE, hot: FIZZLE, force: 0.0, count: 6, seed: tg.id };
@@ -1019,8 +1036,7 @@ impl Play {
         // The dashes thin out instead of dimming to black.
         let c = scale3(self.view.hands[d.hand], 0.6);
         let rot = math::quat_look(dir);
-        let scroll = (age as f32 * 6.0).rem_euclid(PITCH);
-        let mut s = scroll;
+        let mut s = if self.view.reduce_motion { 0.0 } else { (age as f32 * 6.0).rem_euclid(PITCH) };
         while s < len + 2.0 {
             let m = s + DASH / 2.0;
             let at = [from[0] + dir[0] * m, from[1] + dir[1] * m, from[2] + dir[2] * m];
@@ -1157,6 +1173,10 @@ impl Play {
                 let radius = self.judge.radius * scale * (1.0 + 0.4 * heat);
                 self.push_fx(Fx { kind: FxKind::Shock { radius, secs }, pos: p, t0: t, colour });
             }
+            Judgement::MineHit if self.view.reduce_motion => {
+                // Preserve a local penalty cue without shards or a shockwave.
+                self.push_fx(Fx { kind: FxKind::Mark(Judgement::MineHit), pos: p, t0: t, colour: MINE_RIM });
+            }
             Judgement::MineHit => {
                 self.mine_hit = t;
                 self.push_fx(Fx { kind: FxKind::Shock { radius: 1.6, secs: 0.3 }, pos: p, t0: t, colour: [0.5, 0.1, 0.6] });
@@ -1196,7 +1216,7 @@ impl Play {
                 cues.push(Cue::Haptic { hand: 1 - h as usize, amplitude, ms });
             }
         }
-        if burst > 0.0 {
+        if burst > 0.0 && !self.view.reduce_motion {
             let count = (PARTICLES_PER_HIT as f32 * burst * (1.0 + 0.75 * heat) * if pip { 0.5 } else { 1.0 }).round() as u32;
             // The target breaks into its own colour, with the grade's in it.
             let kind = o.note_id.and_then(|id| self.judge.targets().iter().find(|g| g.id == id)).map(|g| g.kind);
@@ -1272,6 +1292,19 @@ impl Play {
     /// `sights` false draws the blasters without laser sights (paused: the
     /// menu pointer is the only laser).
     pub fn build_scene_with(&self, frame: i64, t: f64, beat: f64, pulses: Option<&PulseTrack>, sights: bool, hands: &[HandPose; 2], scene: &mut Scene) {
+        let mut grades = Grades::new(self, t, self.judge.arena.head);
+        self.draw_scene(frame, t, beat, pulses, sights, hands, &mut grades, scene);
+    }
+
+    /// A live or watched run uses the viewer's current head for occlusion.
+    /// Static captures above use the arena centre and leave the play untouched.
+    pub(crate) fn build_tracked_scene(&mut self, frame: i64, t: f64, beat: f64, pulses: &PulseTrack, sights: bool, hands: &[HandPose; 2], head: [f32; 3], scene: &mut Scene) {
+        let mut grades = Grades::new(self, t, v(head));
+        self.draw_scene(frame, t, beat, Some(pulses), sights, hands, &mut grades, scene);
+        grades.retire(&mut self.fx);
+    }
+
+    fn draw_scene(&self, frame: i64, t: f64, beat: f64, pulses: Option<&PulseTrack>, sights: bool, hands: &[HandPose; 2], grades: &mut Grades, scene: &mut Scene) {
         let calm = self.view.reduce_motion;
         let pulse = if calm { ArenaPulse::default() } else { pulses.map_or_else(|| ArenaPulse::every_beat(beat), |p| p.at(beat)) };
         // Restore saturation over the mine shockwave's lifetime.
@@ -1279,6 +1312,8 @@ impl Play {
         let track = pulses.filter(|_| !calm).map(|p| &p.show);
         arena(scene, &self.view, if calm { 0.0 } else { beat }, pulse, fade, track, self.heat.at(t));
 
+        // Freeze decorative rotation and wobble only. Approach and tracking use the song frame.
+        let spin_time = if calm { 0.0 } else { t };
         // Targets, back to front is unnecessary (opaque + depth test).
         let rate = self.rate as f32;
         let r = self.judge.radius;
@@ -1310,12 +1345,12 @@ impl Play {
             let mut c = scale3(kind_colour(tg.kind, &self.view.hands), self.view.brightness);
             if let Some(d) = self.demo_shot.filter(|d| d.target == i && t >= d.t0 && t - d.t0 < DEMO_SHOT_SECS) {
                 // Fizzle: the shell flickers grey while the ghost shot passes.
-                if ((t - d.t0) * 24.0) as i64 % 2 == 0 {
+                if !calm && ((t - d.t0) * 24.0) as i64 % 2 == 0 {
                     c = FIZZLE;
                 }
             }
             let glow_k = core_glow(to_hit) * live;
-            let spin = math::quat_axis_angle([0.3, 1.0, 0.2], (t as f32) * 1.3 + tg.id as f32);
+            let spin = math::quat_axis_angle([0.3, 1.0, 0.2], (spin_time as f32) * 1.3 + tg.id as f32);
             let size = r * 0.85 * tg.radius_scale * live;
             // Twin: a faint bar joins the two halves.
             if let Role::TwinHalf { partner } = tg.role {
@@ -1333,17 +1368,18 @@ impl Play {
                     // GAME_DESIGN §2: a dark faceted shell with slow purple
                     // thorns in an X. It never brightens like a target (bright = shoot).
                     let s = size * (0.9 + 0.15 * pulse.kick);
+                    grades.protect(p, s * MINE_THORN);
                     let shell = scale3(MINE_SHELL, self.view.brightness);
                     scene.push(MeshId::Spike, p, [s, s * 1.4, s], spin, [shell[0], shell[1], shell[2], MINE_SHELL_GLOW * live]);
                     let rim = scale3(MINE_RIM, self.view.brightness);
-                    let col = [rim[0], rim[1], rim[2], mine_rim_glow(if calm { 0.0 } else { t }, tg.id) * live];
+                    let col = [rim[0], rim[1], rim[2], mine_rim_glow(spin_time, tg.id) * live];
                     for turn in [std::f32::consts::FRAC_PI_4, -std::f32::consts::FRAC_PI_4] {
                         let q = math::quat_mul(self.face_head(p), math::quat_axis_angle([0.0, 0.0, 1.0], turn));
                         scene.push(MeshId::Cube, p, [s * MINE_THORN * 2.0, s * MINE_THORN_W, s * MINE_THORN_W], q, col);
                     }
                 }
                 _ => {
-                    shell_scene(scene, self.view.shell, p, size, t as f32, tg.id as f32, [c[0], c[1], c[2], glow_k]);
+                    shell_scene(scene, self.view.shell, p, size, spin_time as f32, tg.id as f32, [c[0], c[1], c[2], glow_k]);
                     let plates = self.judge.plates_left(i);
                     if plates > 0 {
                         armour::armour_scene(scene, p, size, self.face_head(p), plates, if calm { 0.0 } else { beat as f32 }, c);
@@ -1372,12 +1408,15 @@ impl Play {
             if tg.kind != NoteKind::Mine && to_hit < RING_SECS && to_hit > -0.1 {
                 let k = (to_hit / RING_SECS).max(0.0);
                 let rs = ring_scale(size, to_hit);
+                grades.protect(p, rs);
                 scene.push(MeshId::Ring, p, [rs, rs, 1.0], self.face_head(p), [c[0], c[1], c[2], (0.4 + 0.6 * (1.0 - k)) * vis]);
+            } else if tg.kind != NoteKind::Mine {
+                grades.protect(p, size);
             }
         }
 
         if live > 0.0 {
-            self.hold_scene(frame, t, live, scene);
+            self.hold_scene(frame, spin_time, live, grades, scene);
         }
 
         for tr in &self.tracers {
@@ -1389,7 +1428,7 @@ impl Play {
             p.draw(t, scene);
         }
 
-        self.fx_scene(t, calm, scene);
+        self.fx_scene(t, calm, grades, scene);
         if let Some(f) = &self.finale {
             f.scene(head, t, &self.view, scene);
         }
@@ -1400,8 +1439,6 @@ impl Play {
 
         for (h, hp) in hands.iter().enumerate() {
             if hp.valid {
-                let flash = (1.0 - ((t - self.last_hit[h]) / 0.15) as f32).clamp(0.0, 1.0);
-                let recoil = RECOIL_M * spring_release((t - self.last_shot[h]) as f32);
                 // GAME_DESIGN §8 hold tick: while a hold is held, the sight locks
                 // onto the cursor at the tube's centre. Only the drawing changes;
                 // the judge reads the real aim. The free sight hides while the
@@ -1422,6 +1459,12 @@ impl Play {
                         sight = held_sight_alpha(drift);
                     }
                 }
+                if calm {
+                    blaster(scene, hp, self.view.hands[h], 0.0, 0.0, sight);
+                    continue;
+                }
+                let flash = (1.0 - ((t - self.last_hit[h]) / 0.15) as f32).clamp(0.0, 1.0);
+                let recoil = RECOIL_M * spring_release((t - self.last_shot[h]) as f32);
                 blaster(scene, hp, self.view.hands[h], flash, recoil, sight);
                 // Muzzle flash on every shot, hit or not.
                 let muzzle = (1.0 - (t - self.last_shot[h]) / MUZZLE_SECS).clamp(0.0, 1.0) as f32;
@@ -1469,8 +1512,8 @@ impl Play {
     }
 
     /// Miss ghosts, judgement marks and shock rings.
-    /// `calm` (reduce motion) drops the expanding shock rings.
-    fn fx_scene(&self, t: f64, calm: bool, scene: &mut Scene) {
+    /// `calm` (reduce motion) skips shock rings and crumbling debris.
+    fn fx_scene(&self, t: f64, calm: bool, grades: &Grades, scene: &mut Scene) {
         let head = a(self.judge.arena.head);
         for f in &self.fx {
             let age = (t - f.t0).max(0.0);
@@ -1479,40 +1522,22 @@ impl Play {
                 continue;
             }
             let c = f.colour;
-            let face = math::quat_mul(
-                math::quat_look([head[0] - f.pos[0], 0.0, head[2] - f.pos[2]]),
-                math::quat_axis_angle([0.0, 1.0, 0.0], std::f32::consts::PI),
-            );
             match f.kind {
+                FxKind::Ghost { .. } | FxKind::Shock { .. } if calm => {}
                 FxKind::Ghost { size } => {
                     debris::crumble(scene, f.pos, size, c, k);
                 }
-                FxKind::Shock { .. } if calm => {}
                 FxKind::Shock { radius, .. } => {
                     let r = radius * (0.4 + 0.6 * (1.0 - (1.0 - k) * (1.0 - k)));
                     let dim = 1.0 - k;
-                    scene.push(MeshId::Shock, f.pos, [r, r, 1.0], face, [c[0], c[1], c[2], dim]);
+                    scene.push(MeshId::Shock, f.pos, [r, r, 1.0], self.face_head(f.pos), [c[0], c[1], c[2], dim]);
                     // Flash inside the ring, gone well before it.
                     glow(scene, head, f.pos, radius, c, dim * dim * dim, false);
                 }
-                FxKind::Mark(j) => {
-                    let word = match j {
-                        Judgement::Perfect => "PERFECT",
-                        Judgement::Great => "GREAT",
-                        Judgement::Good => "GOOD",
-                        _ => "MISS",
-                    };
-                    // ~0.25 m tall at the strike shell (about 2 degrees), rising and shrinking out.
-                    // Nearly gone in size by the end: the text is solid, so one
-                    // only dimmed is a black word over the next target.
-                    let px = 0.036 * (1.0 - 0.85 * k * k);
-                    let rise = 0.35 * (1.0 - (1.0 - k) * (1.0 - k));
-                    let centre = [f.pos[0], f.pos[1] + self.judge.radius * 1.3 + rise, f.pos[2]];
-                    let dim = 1.0 - k * k;
-                    text(scene, word, centre, face, px, [c[0] * dim, c[1] * dim, c[2] * dim, 1.0]);
-                }
+                FxKind::Mark(_) => {} // Prepared together before the target loop.
             }
         }
+        grades.draw(scene);
     }
 }
 
@@ -1615,7 +1640,7 @@ impl Play {
         }
     }
 
-    fn hold_scene(&self, frame: i64, t: f64, live: f32, scene: &mut Scene) {
+    fn hold_scene(&self, frame: i64, t: f64, live: f32, grades: &mut Grades, scene: &mut Scene) {
         const STEPS: usize = 12;
         let approach = self.judge.approach_frames();
         for h in self.judge.holds() {
@@ -1645,6 +1670,7 @@ impl Play {
                 let c = a(self.judge.hold_cursor(h, frame));
                 let wob = 1.0 + 0.08 * ((t * 18.0).sin() as f32);
                 let s = self.judge.tube_radius() * 0.8 * wob * live;
+                grades.protect(c, s);
                 let spin = math::quat_axis_angle([0.0, 1.0, 0.0], t as f32 * 4.0);
                 scene.push(MeshId::Gem, c, [s; 3], spin, [colour[0], colour[1], colour[2], live]);
                 glow(scene, a(self.judge.arena.head), c, s * 2.2, colour, HALO_LEVEL * bright, false);
@@ -2418,6 +2444,46 @@ mod tests {
     }
 
     #[test]
+    fn reduced_motion_keeps_the_hand_colour_and_demo_without_flicker_or_spin() {
+        use pulsefire_game::tutorial::{stage_chart, Stage};
+        let mut p = Play::new(&stage_chart(Stage::Colours, 4), RATE, [0.0, 1.6, 0.0]);
+        p.view.reduce_motion = true;
+        p.view.demo = Some(Demo::WrongHand);
+        let frame = p.judge.targets()[0].frame - (DEMO_LEAD_SECS * RATE as f32) as i64;
+        p.update(frame, 1.0, &mut Vec::new());
+        assert!(p.demo_shot.is_some() && p.particles.is_empty());
+        let draw = |p: &Play, t| {
+            let mut sc = Scene::default();
+            p.build_scene(frame, t, 0.0, &[HandPose::default(); 2], &mut sc);
+            sc
+        };
+        for shell in 0..=3 {
+            p.view.shell = shell;
+            let a = draw(&p, 1.0);
+            let b = draw(&p, 1.05);
+            let targets = |sc: &Scene| {
+                sc.lists
+                    .iter()
+                    .flatten()
+                    .filter(|i| i.color[..3] == p.view.hands[0])
+                    .copied()
+                    .collect::<Vec<_>>()
+            };
+            assert!(!targets(&a).is_empty());
+            assert_eq!(targets(&a), targets(&b));
+            let dashes = |sc: &Scene| {
+                sc.lists[MeshId::Cube as usize]
+                    .iter()
+                    .filter(|i| i.scale[2] == 0.22)
+                    .map(|i| i.pos)
+                    .collect::<Vec<_>>()
+            };
+            assert!(!dashes(&a).is_empty());
+            assert_eq!(dashes(&a), dashes(&b));
+        }
+    }
+
+    #[test]
     fn wrong_hand_demo_fizzles_from_the_other_blaster_and_is_never_judged() {
         let (with, cues, at) = colours_lesson(Some(Demo::WrongHand));
         let (without, plain_cues, none) = colours_lesson(None);
@@ -2603,6 +2669,37 @@ mod tests {
     }
 
     #[test]
+    fn reduced_motion_keeps_shot_feedback_without_debris_recoil_or_flash() {
+        let mut p = play();
+        p.view.reduce_motion = true;
+        let i = plain(&p, 0);
+        let frame = p.judge.targets()[i].frame;
+        let pose = aim_at(&p, i, frame);
+        let mut cues = Vec::new();
+        p.shoot(frame, Hand::Left, pose, 1.0, &mut cues);
+        p.update(frame + 10, 1.0, &mut cues);
+        assert!(p.particles.is_empty() && !p.tracers.is_empty());
+        assert!(p.fx.iter().any(|f| matches!(f.kind, FxKind::Mark(Judgement::Perfect))));
+        assert!(cues.iter().any(|c| matches!(c, Cue::Haptic { hand: 0, ms: 25, .. })));
+        let draw = |p: &Play| {
+            let mut sc = Scene::default();
+            p.build_scene(frame, 1.01, 0.0, &[pose, HandPose::default()], &mut sc);
+            sc.lists
+        };
+        let fired = draw(&p);
+        assert_eq!(p.last_hit[0], 1.0);
+        assert_eq!(p.last_shot[0], 1.0);
+        p.last_hit[0] = f64::MIN;
+        p.last_shot[0] = f64::MIN;
+        assert!(fired == draw(&p));
+
+        let mine = Outcome { note_id: None, judgement: Judgement::MineHit, error: 0, hand: Some(Hand::Left), frame, pos: p.judge.arena.head, part: Part::Note };
+        p.feedback(&mine, 1.1, &mut cues);
+        assert!(p.particles.is_empty());
+        assert!(p.fx.iter().any(|f| matches!(f.kind, FxKind::Mark(Judgement::MineHit))));
+    }
+
+    #[test]
     fn perfect_shots_score_and_emit_feedback() {
         let mut p = play();
         let mut cues = Vec::new();
@@ -2695,7 +2792,8 @@ mod tests {
             p.fx.clear();
             p.push_fx(Fx { kind, pos, t0: 0.0, colour: [0.9; 3] });
             let mut sc = Scene::default();
-            p.fx_scene(0.97 * fx_secs(kind), false, &mut sc);
+            let t = 0.97 * fx_secs(kind);
+            p.fx_scene(t, false, &Grades::new(&p, t, p.judge.arena.head), &mut sc);
             assert!(!sc.is_empty());
             for (m, list) in sc.lists.iter().enumerate().filter(|(m, _)| !crate::mesh::is_glow(*m)) {
                 for i in list {
@@ -3201,15 +3299,19 @@ mod tests {
         let (back, _) = p.replay.play_back(&chart).unwrap();
         assert_eq!(format!("{back:?}"), format!("{:?}", p.score), "play_back");
 
-        let mut q = Play::new(&chart, RATE, [0.0, 1.6, 0.0]);
-        let mut next = 0;
-        let mut f = head - 48_000;
-        while f < 200_000 {
-            q.watch(&p.replay.inputs, &mut next, f, 0.0, &mut cues);
-            f += 533;
+        let saved = Replay::from_bytes(&p.replay.to_bytes()).unwrap();
+        // 90, 120 and 72 Hz, then a stall across the late release.
+        for step in [533, 400, 667, 9600] {
+            let mut q = Play::with_arena(&chart, RATE, saved.arena());
+            let mut next = 0;
+            let mut f = head - 48_000;
+            while f <= 210_000 {
+                q.watch(&saved.inputs, &mut next, f, 0.0, &mut cues);
+                f += step;
+            }
+            assert_eq!(next, saved.inputs.len());
+            assert_eq!(format!("{:?}", q.score), format!("{:?}", p.score), "watch step {step}");
         }
-        assert_eq!(next, p.replay.inputs.len());
-        assert_eq!(format!("{:?}", q.score), format!("{:?}", p.score), "watch");
     }
 
     /// A fast hold (4 columns = 48 degrees in half a second) tracked exactly

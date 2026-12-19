@@ -113,12 +113,14 @@ pub struct Renderer {
     layout: vk::PipelineLayout,
     pipelines: [vk::Pipeline; 4],
     #[cfg(feature = "desktop")]
-    dither_reference: [vk::Pipeline; 2],
+    dither_reference: [vk::Pipeline; 4],
     vertices: Buffer,
     /// One per corner: a range of corners is the same range of indices.
     indices: Buffer,
     ranges: [(u32, u32); MESH_COUNT],
     ground: Vec<Piece>,
+    bounds: Vec<crate::ride_cull::Bounds>,
+    ride_keys: Vec<(u16, bool)>,
     instances: Vec<Buffer>,
     pub last_instances: usize,
     /// Draw the sky and glow passes (off: GPU cost comparison on Quest).
@@ -175,6 +177,7 @@ impl Renderer {
         let meshes = MeshSet::build();
         let (vertices, indices) = crate::mesh::weld(&meshes.vertices);
         // Release expanded corners before allocating the GPU copies.
+        let bounds = crate::ride_cull::bounds(&meshes);
         drop(meshes.vertices);
         log::info!(
             "meshes: {} vertices for {} corners, {} KB in {:.1} ms",
@@ -193,11 +196,13 @@ impl Renderer {
             layout: vk::PipelineLayout::null(),
             pipelines: [vk::Pipeline::null(); 4],
             #[cfg(feature = "desktop")]
-            dither_reference: [vk::Pipeline::null(); 2],
+            dither_reference: [vk::Pipeline::null(); 4],
             vertices: Buffer::NULL,
             indices: Buffer::NULL,
             ranges: meshes.ranges,
             ground: meshes.ground,
+            bounds,
+            ride_keys: Vec::with_capacity(MAX_INSTANCES),
             instances: Vec::with_capacity(frames_in_flight),
             last_instances: 0,
             soft: true,
@@ -236,7 +241,7 @@ impl Renderer {
     /// Build the reference pipelines only on the first screenshot comparison.
     #[cfg(feature = "desktop")]
     pub fn swap_dither_reference(&mut self) -> Res<()> {
-        let passes = [Pass::Opaque, Pass::Glow];
+        let passes = [Pass::Opaque, Pass::Sky, Pass::Glow, Pass::Ground];
         for (other, pass) in self.dither_reference.iter_mut().zip(passes) {
             if *other == vk::Pipeline::null() {
                 *other = unsafe { make_pipeline(&self.device, self.render_pass, self.layout, pass, true)? };
@@ -401,11 +406,18 @@ impl Renderer {
             n += take;
         }
         // The ride's pieces follow the meshes.
-        let ground = (n, scene.ground.len().min(MAX_INSTANCES - n));
-        for (k, g) in scene.ground[..ground.1].iter().enumerate() {
-            dst.add(n + k).write(g.inst);
+        let first_ground = n as u32;
+        self.ride_keys.clear();
+        if self.soft && !scene.ground.is_empty() {
+            let stereo = crate::ride_cull::Stereo::new(view_proj);
+            for g in scene.ground.iter().take(MAX_INSTANCES - n) {
+                if stereo.visible(&self.bounds, g) {
+                    dst.add(n).write(g.inst);
+                    self.ride_keys.push((g.piece, g.behind));
+                    n += 1;
+                }
+            }
         }
-        n += ground.1;
         self.last_instances = n;
         debug_assert!(n as u64 * 64 <= buf.size);
 
@@ -438,13 +450,13 @@ impl Renderer {
         let mut bound = None;
         for (m, &(first_inst, count)) in offsets.iter().enumerate() {
             // Behind everything opaque, before the sky that fills the rest.
-            if m == MeshId::Sky as usize && self.soft && ground.1 > 0 {
+            if m == MeshId::Sky as usize && !self.ride_keys.is_empty() {
                 d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, self.pipelines[Pass::Ground as usize]);
                 bound = Some(Pass::Ground);
-                let mut at = ground.0 as u32;
-                for same in scene.ground[..ground.1].chunk_by(|a, b| (a.piece, a.behind) == (b.piece, b.behind)) {
-                    if let Some(p) = self.ground.get(usize::from(same[0].piece)) {
-                        d.cmd_draw_indexed(cmd, if same[0].behind { p.all } else { p.ahead }, same.len() as u32, p.first, 0, at);
+                let mut at = first_ground;
+                for same in self.ride_keys.chunk_by(|a, b| a == b) {
+                    if let Some(p) = self.ground.get(usize::from(same[0].0)) {
+                        d.cmd_draw_indexed(cmd, if same[0].1 { p.all } else { p.ahead }, same.len() as u32, p.first, 0, at);
                     }
                     at += same.len() as u32;
                 }
@@ -477,7 +489,9 @@ pub fn warm_scene() -> Scene {
         let x = m as f32 - MESH_COUNT as f32 / 2.0;
         list.push(Instance { pos: [x, 0.0, -5.0, 0.0], scale: [1.0, 1.0, 1.0, 0.0], rot: [0.0, 0.0, 0.0, 1.0], color: [0.0, 0.0, -1.0, 0.0] });
     }
-    scene.ground.push(Ground { piece: 0, behind: true, inst: Instance::default() });
+    // Keep the warm-up piece inside the frustum after ride culling.
+    let inst = Instance { pos: [0., 0., -24., 0.], ..Instance::default() };
+    scene.ground.push(Ground { piece: 0, behind: true, inst });
     scene
 }
 
@@ -665,6 +679,10 @@ unsafe fn make_pipeline(d: &ash::Device, render_pass: vk::RenderPass, layout: vk
         (Pass::Opaque, true) => (shader!("before-scene.vert"), shader!("before-scene.frag")),
         #[cfg(feature = "desktop")]
         (Pass::Glow, true) => (shader!("glow.vert"), shader!("before-glow.frag")),
+        #[cfg(feature = "desktop")]
+        (Pass::Sky, true) => (shader!("sky.vert"), shader!("before-sky.frag")),
+        #[cfg(feature = "desktop")]
+        (Pass::Ground, true) => (shader!("before-terrain.vert"), shader!("before-terrain.frag")),
         (Pass::Opaque, _) => (shader!("scene.vert"), shader!("scene.frag")),
         (Pass::Sky, _) => (shader!("sky.vert"), shader!("sky.frag")),
         (Pass::Glow, _) => (shader!("glow.vert"), shader!("glow.frag")),

@@ -8,6 +8,7 @@ const TOP: f32 = 0.385;
 const HEIGHT: f32 = 0.74;
 /// The fewest rows the area is split into (a short list keeps its shape).
 const MIN_ROWS: usize = 10;
+const TITLE_X: f32 = -0.72;
 const CELL_X: f32 = 0.0;
 const CELL_PITCH: f32 = 0.175;
 
@@ -51,11 +52,16 @@ impl FrontEnd {
         v
     }
 
-    /// Song select on this chart, as a plain whole-song run.
+    /// Song select on this chart, keeping practice settings only in the grade view.
     pub(super) fn open_record(&mut self, song: usize, d: Difficulty, cmds: &mut Vec<Command>) {
         self.song = song;
         self.difficulty = d;
         self.section = 0;
+        if self.record_filter != Modifier::None {
+            self.modifier = self.record_filter;
+            self.no_fail = false;
+            self.speed_pct = 100;
+        }
         self.go(Screen::SongSelect, cmds);
     }
 
@@ -63,8 +69,13 @@ impl FrontEnd {
         let mut l = Layout::new(1.6, 1.0);
         let p = &self.profile;
         let rows = self.record_rows();
-        l.label("RECORDS", -0.76, 0.47, ui::BODY_PX, Align::Left, ui::TEXT);
-        l.label(format!("* {}", p.total_stars()), 0.76, 0.47, ui::SMALL_PX, Align::Right, ui::GOLD);
+        let bit = self.record_filter.medal_bit();
+        let mut earned = 0;
+        if bit != 0 && p.settings.flag(Key::Assist) {
+            l.label("AA", 0.76, 0.47, ui::SMALL_PX, Align::Right, ui::WARN);
+        } else {
+            l.label(format!("* {}", p.total_stars()), 0.76, 0.47, ui::SMALL_PX, Align::Right, ui::GOLD);
+        }
         let cell_x = |i: usize| CELL_X + CELL_PITCH * i as f32;
         for i in 0..4 {
             let half = crate::icon::SIZE as f32 * ui::SMALL_PX / 2.0;
@@ -77,31 +88,112 @@ impl FrontEnd {
             let text_y = y + 3.5 * ui::SMALL_PX;
             let open = progress::song_unlocked(p, s);
             l.fill(Rect::new(-0.75, y, 0.025, pitch - 0.02), if open { s.accent } else { [0.2, 0.2, 0.25] }, 1.0);
-            l.label(s.title.to_uppercase(), -0.72, text_y, ui::SMALL_PX, Align::Left, if open { ui::TEXT } else { ui::DIM });
-            let (text, col) = if open {
-                (format!("*{}", p.song_stars(s.id)), ui::GOLD)
-            } else {
-                (format!("@{}", s.unlock_stars.saturating_sub(p.total_stars())), ui::WARN)
-            };
-            l.label(text, 0.76, text_y, ui::SMALL_PX, Align::Right, col);
+            l.label(s.title.to_uppercase(), TITLE_X, text_y, ui::SMALL_PX, Align::Left, if open { ui::TEXT } else { ui::DIM });
+            let before = earned;
             for (i, d) in Difficulty::ALL.into_iter().enumerate() {
                 let open = open && progress::difficulty_unlocked(p, s, d);
-                let best = p.record(s.id, d).filter(|r| r.plays > 0);
-                let text = match best {
-                    Some(r) => r.grade.label(),
-                    None if open => "-",
-                    None => "@",
+                let empty = if open { "-" } else { "@" };
+                let (text, gold) = if bit == 0 {
+                    let best = p.record(s.id, d).filter(|r| r.plays > 0);
+                    (best.map_or(empty, |r| r.grade.label()), best.is_some_and(|r| r.full_combo))
+                } else if p.medals(s.id, d) & bit != 0 {
+                    earned += 1;
+                    ("✓", true)
+                } else {
+                    (empty, false)
                 };
-                // A full combo is lit gold.
-                let fc = best.is_some_and(|r| r.full_combo);
-                let look = if fc { ButtonLook::Selected } else { ButtonLook::Normal };
+                let look = if gold { ButtonLook::Selected } else { ButtonLook::Normal };
                 l.button(Act::Record(si, d), Rect::new(cell_x(i), y, CELL_PITCH - 0.01, pitch - 0.008), text, open, look);
-                if let Some(b) = l.buttons.last_mut().filter(|_| fc) {
+                if let Some(b) = l.buttons.last_mut().filter(|_| gold) {
                     b.accent = ui::GOLD;
                 }
             }
+            let (text, col) = if !open {
+                (format!("@{}", s.unlock_stars.saturating_sub(p.total_stars())), ui::WARN)
+            } else if bit == 0 {
+                (format!("*{}", p.song_stars(s.id)), ui::GOLD)
+            } else {
+                let count = earned - before;
+                let max = Difficulty::ALL.len();
+                (format!("{count}/{max}"), if count == max { ui::GOLD } else { ui::DIM })
+            };
+            l.label(text, 0.76, text_y, ui::SMALL_PX, Align::Right, col);
         }
+        if bit == 0 {
+            l.label("RECORDS", -0.76, 0.47, ui::BODY_PX, Align::Left, ui::TEXT);
+        } else {
+            let total = rows.len() * Difficulty::ALL.len();
+            l.label(format!("{earned}/{total}"), -0.76, 0.47, ui::BODY_PX, Align::Left, ui::GOLD);
+        }
+        let (icon, name) = modifier_look(self.record_filter);
+        let look = if bit == 0 { ButtonLook::Normal } else { ButtonLook::Selected };
+        l.chip(Act::RecordFilter, Rect::new(-0.22, 0.44, 0.35, 0.085), icon, name, true, look);
         l.icon_button(Act::Back, Rect::new(-0.62, -0.445, 0.26, 0.08), Icon::Back, "BACK", true, ButtonLook::Normal);
+        footer(&mut l, p, self.record_focus, &self.songs);
+        l
+    }
+
+    pub(super) fn laser_button(&self) -> Option<usize> {
+        self.pointer.iter().position(Option::is_some).and_then(|h| self.hover[h])
+    }
+
+    // A resting laser must not steal a stick selection on the next frame.
+    pub(super) fn inspect_record(&mut self, previous_laser: Option<usize>, previous_focus: Option<usize>) {
+        let laser = self.laser_button();
+        let next = if self.focus != previous_focus {
+            self.focus
+        } else if laser != previous_laser {
+            laser.or(self.focus)
+        } else {
+            return;
+        };
+        if next != self.record_focus {
+            self.record_focus = next;
+            // Keep the grid and all hit targets stable.
+            self.layout.labels.retain(|m| m.y > TOP - HEIGHT);
+            self.layout.icons.retain(|m| m.y > TOP - HEIGHT);
+            footer(&mut self.layout, &self.profile, next, &self.songs);
+        }
+    }
+}
+
+fn footer(l: &mut Layout<Act>, p: &Profile, focus: Option<usize>, songs: &[SongInfo]) {
+    let cell = focus.and_then(|i| l.buttons.get(i));
+    let best = cell.filter(|b| b.enabled).and_then(|b| match b.act {
+        Act::Record(song, d) => p.record(songs[song].id, d).filter(|r| r.plays > 0),
+        _ => None,
+    });
+    // Two hands and stick focus can light different cells. Trace the
+    // footer back to just one row and column, even for a gold FC cell.
+    let target = cell.filter(|_| best.is_some()).map(|b| b.rect);
+    for title in l.labels.iter_mut().filter(|m| m.x == TITLE_X) {
+        if target.is_some_and(|r| (title.y - 3.5 * ui::SMALL_PX - r.y).abs() < r.hh) {
+            title.colour = ui::ACCENT;
+        } else if title.colour == ui::ACCENT {
+            title.colour = ui::TEXT;
+        }
+    }
+    for bars in &mut l.icons {
+        let active = target.is_some_and(|r| (bars.x - r.x).abs() < r.hw);
+        bars.colour = if active { ui::ACCENT } else { ui::DIM };
+    }
+    if let Some(r) = best {
+        let px = ui::SMALL_PX;
+        let y = -0.445 + 3.5 * px;
+        let top = y + px;
+        l.icon(Icon::Medal, -0.44, top, px, ui::GOLD);
+        let score = if r.score < 1_000_000_000 { r.score.to_string() } else { short(r.score.min(999_999_999_999)) };
+        l.label(score, -0.365, y, px, Align::Left, ui::TEXT);
+        l.label(pct(r.acc_bp), 0.015, y, px, Align::Left, ui::TEXT);
+        l.icon(Icon::Play, 0.32, top, px, ui::ACCENT);
+        l.label(short(r.plays.into()), 0.395, y, px, Align::Left, ui::TEXT);
+        if r.no_fail {
+            l.icon(Icon::Heart, 0.62, top, px, ui::WARN);
+        }
+        if r.assist {
+            l.icon(Icon::Magnet, 0.70, top, px, ui::WARN);
+        }
+    } else {
         // Lifetime totals: time, songs played, targets hit, longest combo.
         let plays = p.records.iter().fold(0u32, |n, (_, r)| n.saturating_add(r.plays));
         let c = &p.career;
@@ -111,13 +203,40 @@ impl FrontEnd {
             l.icon(icon, x, -0.445 + 4.5 * ui::SMALL_PX, ui::SMALL_PX, ui::ACCENT);
             l.label(text, x + 0.075, -0.445 + 3.5 * ui::SMALL_PX, ui::SMALL_PX, Align::Left, ui::TEXT);
         }
-        l
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn browse_saved_medals_and_start_a_missing_one() {
+        use super::super::tests::{assert_no_collisions, Driver};
+        let mut d = Driver::new();
+        d.fe.profile = Profile::parse("pulsefire-profile 1\nmedal glasswork hard 5\nmedal retired easy 15\n").unwrap();
+        d.fe.no_fail = true;
+        d.fe.speed_pct = 75;
+        d.click(Act::Records);
+        for m in Modifier::MEDALS {
+            d.click(Act::RecordFilter);
+            let l = d.fe.layout();
+            assert_no_collisions(l, "medals");
+            let cell = |i, diff| &l.buttons[l.find(Act::Record(i, diff)).unwrap()];
+            assert!(l.buttons[l.find(Act::RecordFilter).unwrap()].content().icon.is_some());
+            let won = matches!(m, Modifier::Mirror | Modifier::OneLife);
+            assert_eq!(cell(1, Difficulty::Hard).text, if won { "✓" } else { "-" });
+            assert!(l.labels.iter().any(|x| x.text == if won { "1/16" } else { "0/16" }));
+            assert!(!cell(1, Difficulty::Expert).enabled && !cell(3, Difficulty::Easy).enabled);
+        }
+        d.click(Act::RecordFilter);
+        assert_eq!((d.fe.record_filter, d.fe.modifier, d.fe.no_fail, d.fe.speed_pct), (Modifier::None, Modifier::None, true, 75));
+        d.click(Act::RecordFilter);
+        d.click(Act::Record(1, Difficulty::Normal));
+        assert_eq!((d.fe.no_fail, d.fe.speed_pct), (false, 100));
+        d.click(Act::Start);
+        assert_eq!(d.fe.run_modifier(), Modifier::Mirror);
+    }
 
     #[test]
     fn totals_stay_short() {

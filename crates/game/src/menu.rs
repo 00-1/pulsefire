@@ -107,6 +107,7 @@ pub enum Act {
     Tour,
     /// Title: open the records grid.
     Records,
+    RecordFilter,
     /// Records: song select on this chart.
     Record(usize, Difficulty),
     /// Title: open the rewards screen.
@@ -299,6 +300,8 @@ pub struct FrontEnd {
     song: usize,
     difficulty: Difficulty,
     no_fail: bool,
+    /// RECORDS only. None shows grades.
+    record_filter: Modifier,
     /// Modifier for the next start.
     modifier: Modifier,
     /// Modifier of the run in progress.
@@ -334,6 +337,7 @@ pub struct FrontEnd {
     /// hand (GAME_DESIGN §7 Menus: one laser, dominant hand first).
     active: Option<usize>,
     focus: Option<usize>,
+    record_focus: Option<usize>,
     stick_armed: bool,
     flash: Option<(Act, f64)>,
     /// REWARDS: the row pointed at and since when, and the arena shown.
@@ -705,6 +709,7 @@ impl FrontEnd {
             song,
             difficulty: Difficulty::Normal,
             no_fail: false,
+            record_filter: Modifier::None,
             modifier: Modifier::None,
             current_modifier: Modifier::None,
             speed_pct: 100,
@@ -726,6 +731,7 @@ impl FrontEnd {
             pointer: [None; 2],
             active: None,
             focus: None,
+            record_focus: None,
             stick_armed: true,
             flash: None,
             reward_aim: (None, 0.0),
@@ -1042,6 +1048,7 @@ impl FrontEnd {
         self.dirty = true;
         self.hover = [None; 2];
         self.focus = None;
+        self.record_focus = None;
         self.reward_aim = (None, self.t);
         self.arena_look = None;
         self.repeat = [None; 2];
@@ -1233,6 +1240,8 @@ impl FrontEnd {
 
         // Pointers and hover. Both hands hover (either trigger can select),
         // but only the pointing hand draws a laser and gets hover ticks.
+        let previous_laser = self.laser_button();
+        let previous_focus = self.focus;
         let pointing = self.pointing_hand(&input);
         for h in 0..2 {
             let prev = self.hover[h];
@@ -1310,6 +1319,9 @@ impl FrontEnd {
                 self.focus = next;
                 cmds.push(Command::Feedback { hand: None, kind: Feedback::Hover });
             }
+        }
+        if self.screen == Screen::Records && !self.dirty {
+            self.inspect_record(previous_laser, previous_focus);
         }
         if input.confirm {
             match self.focus.or_else(|| self.default_focus()) {
@@ -1735,7 +1747,14 @@ impl FrontEnd {
                 self.select_tour(self.tour);
                 self.go(Screen::Tour, cmds);
             }
-            Act::Records => self.go(Screen::Records, cmds),
+            Act::Records => {
+                self.record_filter = Modifier::None;
+                self.go(Screen::Records, cmds);
+            }
+            Act::RecordFilter => {
+                self.record_filter = self.record_filter.next();
+                self.dirty = true;
+            }
             Act::Rewards => {
                 self.settings_dirty = false;
                 self.go(Screen::Rewards, cmds)
@@ -3424,6 +3443,54 @@ mod tests {
         // The tutorial never takes one.
         d.fe.activate_quiet(Act::Tutorial, &mut cmds);
         assert_eq!(d.fe.run_modifier(), Modifier::None);
+    }
+
+    #[test]
+    fn records_follow_the_visible_laser_then_stick_without_opening_a_chart() {
+        let mut d = Driver::new();
+        let song = d.fe.selected_song();
+        let id = d.fe.songs[song].id;
+        let mut best = clear(123_456_789);
+        best.acc_bp = 10_000;
+        best.plays = u32::MAX;
+        best.no_fail = true;
+        best.assist = true;
+        d.fe.profile.insert(id, best);
+        d.click(Act::Records);
+        d.frame(MenuInput::default());
+        let totals = d.fe.layout().clone();
+        let normal = d.ray_at(Act::Record(song, Difficulty::Normal));
+        let easy = d.ray_at(Act::Record(song, Difficulty::Easy));
+        let rays = [Some(normal), Some(easy)];
+        d.frame(MenuInput { rays, ..Default::default() });
+        assert_eq!(d.fe.layout(), &totals);
+        d.frame(MenuInput { rays, stick: [1.0, 0.0], ..Default::default() });
+        let detail = d.fe.layout().clone();
+        assert_no_collisions(&detail, "chart best");
+        for value in ["123456789", "100.00%", "4294M"] {
+            assert!(detail.labels.iter().any(|m| m.text == value));
+        }
+        for icon in [Icon::Magnet, Icon::Heart] {
+            assert!(detail.icons.iter().any(|m| m.icon == icon));
+        }
+        assert_eq!(detail.buttons, totals.buttons);
+        assert!(detail.labels.iter().any(|m| m.text == d.fe.songs[song].title.to_uppercase() && m.colour == ui::ACCENT));
+        assert!(detail.icons.iter().any(|m| m.icon == Icon::Bars(2) && m.colour == ui::ACCENT));
+        d.frame(MenuInput { rays, ..Default::default() });
+        assert_eq!(d.fe.layout(), &detail);
+        d.frame(MenuInput { rays: [None, Some(normal)], ..Default::default() });
+        d.frame(MenuInput { rays, ..Default::default() });
+        assert_eq!(d.fe.layout(), &totals);
+        d.frame(MenuInput { rays: [Some(normal), None], ..Default::default() });
+        assert_eq!(d.fe.layout(), &detail);
+        d.click(Act::RecordFilter);
+        d.frame(MenuInput { rays: [None, Some(normal)], ..Default::default() });
+        let medals = d.fe.layout();
+        assert_no_collisions(medals, "medal grid with chart best");
+        assert!(medals.labels.iter().any(|m| m.text == "0/16"));
+        assert!(medals.labels.iter().any(|m| m.text == "123456789"));
+        assert!(medals.labels.iter().any(|m| m.text == d.fe.songs[song].title.to_uppercase() && m.colour == ui::ACCENT));
+        assert_eq!(d.fe.screen(), Screen::Records);
     }
 
     #[test]
