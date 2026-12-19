@@ -29,7 +29,7 @@ float grain(int cover) {
     if (cover == 2 || cover == 5) {
         // Tufts and leaves.
         float tuft = hash(floor(v_cell * 4.0));
-        return (tuft > 0.82 ? 1.0 : tuft < 0.2 ? -0.9 : 0.0) + 0.4 * (hash(floor(v_cell)) - 0.5);
+        return tuft > 0.82 ? 1.0 : tuft < 0.2 ? -0.9 : 0.7 * (tuft - 0.5);
     }
     if (cover < 2) {
         // Strata on the walls, slabs on top.
@@ -45,10 +45,10 @@ void main() {
     int cover = int(v_sky.w + 0.5);
     // Dots a sixteenth of a metre apart, never under 2.5 pixels.
     float dots = surface_dots(v_tex.xy * 16.0 + 4096.0, 2.5);
-    float near = exp(-dist * 0.022);
+    float clear = exp(-dist * 0.022);
 
     // Light in fifths, dithered: the grain, darker towards the foot of a wall.
-    float light = 0.72 + 0.30 * grain(cover) * near - 0.62 * v_tex.z;
+    float light = 0.72 + 0.30 * grain(cover) * clear - 0.62 * v_tex.z;
     float q = clamp(floor(light * 5.0 + dots) / 5.0, 0.0, 1.2);
     // Shadows lean to blue.
     vec3 c = v_body * mix(vec3(0.34, 0.38, 0.52), vec3(1.25, 1.22, 1.16), q);
@@ -67,11 +67,15 @@ void main() {
 
     // Into the sky's own colour and dots (sky.frag) before the way ends. Far
     // off, the dots that thin the land are the sky's too: it crumbles away.
-    float y = dir.y;
-    float below = smoothstep(0.15, 0.40, -y);
-    vec3 sky = FOG + v_sky.rgb * exp(-5.0 * abs(y) * (1.0 + 1.2 * below)) * mix(1.0, 0.45, below);
-    float far = sky_dots(dir);
-    float fog = exp(-dist * 0.022) * (1.0 - smoothstep(44.0, 68.0, dist));
-    fog = floor(fog * 7.0 + mix(dots, far, smoothstep(18.0, 34.0, dist))) / 7.0;
-    o_col = vec4(mix(posterise(sky, far), c, fog), 1.0);
+    float below = smoothstep(0.15, 0.40, -dir.y);
+    vec3 sky = FOG + v_sky.rgb * exp(-5.0 * abs(dir.y) * (1.0 + 1.2 * below)) * mix(1.0, 0.45, below);
+    float fog = clear;
+    if (dist > 18.0) {
+        float far = sky_dots(dir);
+        sky = posterise(sky, far);
+        fog *= 1.0 - smoothstep(44.0, 68.0, dist);
+        dots = mix(dots, far, smoothstep(18.0, 34.0, dist));
+    }
+    fog = floor(fog * 7.0 + dots) / 7.0;
+    o_col = vec4(mix(sky, c, fog), 1.0);
 }
