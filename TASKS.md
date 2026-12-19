@@ -55,6 +55,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Calibration on Bluetooth (S, after the owner's pass B3): past 250 ms the step refuses the result. Widen `MAX_OFFSET_MS` and `Key::range` together if real headphones need it (the aim queue in `quest/src/game.rs` then has to grow).
 
 ## From cloud agents
+- [ ] Redo cloud patch "Keep dodge and duck warnings when every SFX voice is busy" (lane obstacles, any worker): it did not land (conflict: CONFLICT (content): Merge conflict in crates/audio/src/mixer.rs Patch failed at 0001 Keep dodge and duck warnings when every SFX voice is busy error: ). `git fetch origin refs/cloud-failed/obstacles-6i8Dy3gk && git cherry-pick 2665e9d5b4..FETCH_HEAD`
 - [ ] Owner on headset: in Tin Carousel, is the swing ships' motion beside the ride pleasant or distracting? If distracting, lower `SWING` in `quest/src/terrain/swing.rs`. ([report](docs/cloud/structures-20261219-0822.md))
 - [ ] Owner on headset: play Glasswork or Tin Carousel on Hard. Do armoured targets (plates above and below the shell, one knocked off per hit) read at a glance, and should Normal get 2-hit armour (the bot gate's 1-wide-note limit on Normal would need a look)? ([report](docs/cloud/enemies2-20261219-0752.md))
 - [ ] Owner or lw4: Tin Carousel is at 41.1k of the 45k in-view vertex budget, so structures for biome 12 need room found first. ([report](docs/cloud/biomes-20261219-0812.md))
