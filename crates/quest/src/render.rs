@@ -16,6 +16,7 @@ use ash::vk;
 
 use crate::game::{Ground, Instance, Scene};
 use crate::math::Mat4;
+use crate::mesh::upload::Land;
 use crate::mesh::{MeshId, MeshSet, Vertex, MESH_COUNT};
 use crate::terrain::Piece;
 
@@ -179,16 +180,25 @@ impl Renderer {
         // destroys what was created so far.
         let t0 = std::time::Instant::now();
         let meshes = MeshSet::build();
-        let crate::mesh::upload::Upload { vertices, indices, bases } = crate::mesh::upload::build(&meshes);
+        let crate::mesh::upload::Upload { vertices, indices, mut bases } = crate::mesh::upload::build(&meshes);
         // Release expanded corners before allocating the GPU copies.
         let bounds = crate::ride_cull::bounds(&meshes);
         let blocks = crate::ride_cull::blocks(&meshes);
         drop(meshes.vertices);
+        // Keep one binding. The terrain pipeline indexes the same buffer
+        // in Land strides, so round its start up and rebase once at launch.
+        let (models, land) = vertices.split_at(bases[0] as usize);
+        let model_bytes = std::mem::size_of_val(models);
+        let start = model_bytes.div_ceil(std::mem::size_of::<Land>());
+        let vbytes = (start + land.len()) * std::mem::size_of::<Land>();
+        for base in &mut bases {
+            *base += start as i32 - models.len() as i32;
+        }
         log::info!(
             "meshes: {} vertices for {} corners, {} KB in {:.1} ms",
             vertices.len(),
             indices.len(),
-            (std::mem::size_of_val(vertices.as_slice()) + std::mem::size_of_val(indices.as_slice())) >> 10,
+            (vbytes + std::mem::size_of_val(indices.as_slice())) >> 10,
             t0.elapsed().as_secs_f64() * 1e3
         );
         let mut r = Renderer {
@@ -230,9 +240,12 @@ impl Renderer {
             r.pipelines[pass as usize] = make_pipeline(device, r.render_pass, r.layout, pass, false)?;
         }
 
-        let vbytes = std::mem::size_of_val(vertices.as_slice());
         r.vertices = make_buffer(device, &mem_props, vbytes as u64, vk::BufferUsageFlags::VERTEX_BUFFER)?;
-        std::ptr::copy_nonoverlapping(vertices.as_ptr() as *const u8, r.vertices.ptr, vbytes);
+        std::ptr::copy_nonoverlapping(models.as_ptr() as *const u8, r.vertices.ptr, model_bytes);
+        let dst = r.vertices.ptr.cast::<Land>().add(start);
+        for (i, &v) in land.iter().enumerate() {
+            dst.add(i).write(Land::from(v));
+        }
         drop(vertices);
         let xbytes = std::mem::size_of_val(indices.as_slice());
         r.indices = make_buffer(device, &mem_props, xbytes as u64, vk::BufferUsageFlags::INDEX_BUFFER)?;
@@ -711,15 +724,17 @@ unsafe fn make_pipeline(d: &ash::Device, render_pass: vk::RenderPass, layout: vk
         vk::PipelineShaderStageCreateInfo::default().stage(vk::ShaderStageFlags::VERTEX).module(vs).name(c"main"),
         vk::PipelineShaderStageCreateInfo::default().stage(vk::ShaderStageFlags::FRAGMENT).module(fs).name(c"main"),
     ];
+    let ground = pass == Pass::Ground;
+    let stride = if ground { std::mem::size_of::<Land>() } else { std::mem::size_of::<Vertex>() };
     let bindings = [
-        vk::VertexInputBindingDescription { binding: 0, stride: std::mem::size_of::<Vertex>() as u32, input_rate: vk::VertexInputRate::VERTEX },
+        vk::VertexInputBindingDescription { binding: 0, stride: stride as u32, input_rate: vk::VertexInputRate::VERTEX },
         vk::VertexInputBindingDescription { binding: 1, stride: std::mem::size_of::<Instance>() as u32, input_rate: vk::VertexInputRate::INSTANCE },
     ];
     let f3 = vk::Format::R32G32B32_SFLOAT;
     let f4 = vk::Format::R32G32B32A32_SFLOAT;
     let attrs = [
         vk::VertexInputAttributeDescription { location: 0, binding: 0, format: f3, offset: 0 },
-        vk::VertexInputAttributeDescription { location: 1, binding: 0, format: f3, offset: 12 },
+        vk::VertexInputAttributeDescription { location: 1, binding: 0, format: if ground { vk::Format::R32_UINT } else { f3 }, offset: 12 },
         vk::VertexInputAttributeDescription { location: 2, binding: 1, format: f4, offset: 0 },
         vk::VertexInputAttributeDescription { location: 3, binding: 1, format: f4, offset: 16 },
         vk::VertexInputAttributeDescription { location: 4, binding: 1, format: f4, offset: 32 },

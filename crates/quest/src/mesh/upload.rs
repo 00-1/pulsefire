@@ -56,3 +56,43 @@ fn half_the_index_bytes_and_the_same_corners_even_after_splitting_draws() {
         check(p.first, p.all, base);
     }
 }
+
+// Terrain has one nonzero component. Preserve its full float precision
+// (including fractional shade) by biasing the magnitude bits from 1.0.
+// Low bits are axis and sign. See terrain.vert and before-terrain.vert.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(crate) struct Land {
+    pos: [f32; 3],
+    face: u32,
+}
+
+impl From<Vertex> for Land {
+    fn from(v: Vertex) -> Self {
+        let axis = if v.nrm[0] != 0.0 {
+            0
+        } else if v.nrm[1] != 0.0 {
+            1
+        } else {
+            2
+        };
+        let n = v.nrm[axis];
+        debug_assert!((1.0..16.0).contains(&n.abs()));
+        let magnitude = n.abs().to_bits() - 1f32.to_bits();
+        let face = (magnitude << 3) | ((n.is_sign_negative() as u32) << 2) | axis as u32;
+        Self { pos: v.pos, face }
+    }
+}
+
+#[test]
+fn ride_vertices_fit_sixteen_bytes_without_rounding() {
+    assert_eq!(std::mem::size_of::<Land>(), 16);
+    let mesh = MeshSet::build();
+    for &v in &mesh.vertices[mesh.ground[0].first as usize..] {
+        let Land { pos, face } = Land::from(v);
+        let len = f32::from_bits((face >> 3) + 1f32.to_bits());
+        let mut n = [0.; 3];
+        n[(face & 3) as usize] = if face & 4 != 0 { -len } else { len };
+        assert_eq!(v, Vertex { pos, nrm: n });
+    }
+}
