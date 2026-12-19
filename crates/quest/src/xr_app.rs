@@ -762,7 +762,7 @@ unsafe fn run_vulkan(
                     // amplitude/duration buzz for an A/B on the headset.
                     let buzz = haptics_buzz_only();
                     for h in 0..2 {
-                        pcm.set_rate(h, if buzz { 0.0 } else { pcm_sample_rate(instance, &session, &hands, h) });
+                        pcm.bind(h, if buzz { 0.0 } else { pcm_sample_rate(instance, &session, &hands, h) });
                     }
                     log::info!("haptic pcm rate L {} R {} Hz{}", pcm.rate(0), pcm.rate(1), if buzz { " (buzz forced)" } else { "" });
                 }
@@ -1143,7 +1143,7 @@ unsafe fn run_vulkan(
         if live && pcm_wanted && rate_probe.due([pcm.rate(0), pcm.rate(1)], now_ns) {
             let mut found = false;
             for h in 0..2 {
-                if pcm.rate(h) > 0.0 {
+                if !pcm.may_ask(h) {
                     continue;
                 }
                 let rate = pcm_sample_rate(instance, &session, &hands, h);
@@ -1304,7 +1304,7 @@ unsafe fn run_vulkan(
             // One line per second (GAME_DESIGN §10); also feeds the HUD panel.
             perf_at = Instant::now();
             let facts: Option<AudioFacts> = audio.as_ref().map(|a| a.facts());
-            game.perf.cut = renderer.dropped;
+            game.perf.cut = renderer.dropped.saturating_add(scene.over);
             log::info!("{}", game.perf.tick(facts).log_line());
             // Read every second, so the two can be compared while a song plays.
             let want = crate::audio_route::speaker_stage(&debug_property(c"debug.pulsefire.speaker"), audio.as_ref().and_then(|a| a.route));
@@ -1448,7 +1448,7 @@ impl Host for XrHost<'_> {
                 self.pcm.add(hand, amplitude, ms);
             }
             Cue::Pulse { hand, amplitude, ms, at_ns } => {
-                self.pcm.add_after(hand, amplitude, ms, at_ns - crate::haptics::AHEAD_NS - crate::audio_out::mono_now_ns());
+                self.pcm.pulse(hand, amplitude, ms, at_ns - crate::haptics::AHEAD_NS);
             }
         }
     }
@@ -1804,7 +1804,7 @@ fn debug_property(name: &std::ffi::CStr) -> Vec<u8> {
 /// focus (`live`) the runtime plays nothing, so nothing is sent.
 fn send_haptics(session: &xr::Session<xr::Vulkan>, hands: &Hands, pcm: &mut PcmHaptics, live: bool) {
     for h in 0..2 {
-        let vibration = pcm.dispatch(h, live, |buf, rate| {
+        let vibration = pcm.dispatch(h, live, crate::audio_out::mono_now_ns(), |buf, rate| {
             let mut consumed = 0u32;
             let one_shot = xr::HapticPcmVibrationFB::new().buffer(buf).sample_rate(rate).append(false).samples_consumed(&mut consumed);
             (hands.haptic.apply_feedback(session, hands.paths[h], &one_shot), consumed)

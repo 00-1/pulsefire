@@ -81,6 +81,8 @@ pub struct Scene {
     pub lists: [Vec<Instance>; MESH_COUNT],
     pub ground: Vec<Ground>,
     pub(crate) sightlines: obstacles::Sightlines,
+    /// Instances left out since start because their list was full.
+    pub over: u32,
 }
 
 /// Instances reserved per mesh list up front (128 KiB each): a list that
@@ -101,6 +103,7 @@ impl Default for Scene {
             lists: std::array::from_fn(|i| Vec::with_capacity(reserve(i))),
             ground: Vec::with_capacity(8 + terrain::MAX_MOVERS),
             sightlines: obstacles::Sightlines::default(),
+            over: 0,
         }
     }
 }
@@ -111,12 +114,22 @@ impl Scene {
         self.ground.clear();
     }
     pub fn push(&mut self, mesh: MeshId, pos: [f32; 3], scale: [f32; 3], rot: Quat, color: [f32; 4]) {
-        self.lists[mesh as usize].push(Instance {
+        self.add(mesh as usize, Instance {
             pos: [pos[0], pos[1], pos[2], 0.0],
             scale: [scale[0], scale[1], scale[2], 0.0],
             rot,
             color,
         });
+    }
+    /// A full list leaves the rest out: growing it would copy it on the
+    /// frame thread.
+    pub fn add(&mut self, list: usize, i: Instance) {
+        let l = &mut self.lists[list];
+        if l.len() == l.capacity() {
+            self.over = self.over.saturating_add(1);
+            return;
+        }
+        l.push(i);
     }
     pub fn len(&self) -> usize {
         self.lists.iter().map(Vec::len).sum::<usize>() + self.ground.len()
@@ -2051,6 +2064,10 @@ impl Play {
     fn fx_scene(&self, t: f64, calm: bool, grades: &Grades, scene: &mut Scene) {
         let head = a(self.judge.arena.head);
         for f in &self.fx {
+            // A Perfect's ring waits out its held breath.
+            if t < f.t0 && matches!(f.kind, FxKind::Shock { .. }) {
+                continue;
+            }
             let age = (t - f.t0).max(0.0);
             let k = (age / fx_secs(f.kind)) as f32;
             if k >= 1.0 {

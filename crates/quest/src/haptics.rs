@@ -31,8 +31,8 @@ const EARLY_NS: i64 = 5_000_000;
 const MOTOR_NS: i64 = 10_000_000;
 /// When to submit a pulse for a beat, before the beat is heard.
 pub const AHEAD_NS: i64 = EARLY_NS + MOTOR_NS;
-/// Longest wait inside a buffer, seconds: one frame at 72 Hz and some.
-const MAX_WAIT_SECS: f32 = 0.018;
+/// Longest wait inside a buffer: one frame at 72 Hz and some.
+const MAX_WAIT_NS: i64 = 18_000_000;
 const PROBE_NS: i64 = 1_000_000_000;
 
 /// Controllers may report no PCM rate until they are picked up, and a hand
@@ -76,6 +76,8 @@ pub fn carrier_hz(ms: u32) -> f32 {
 /// two can come from a focus change: the runtime then takes no samples but
 /// reports success.
 pub const MAX_REFUSALS: u8 = 3;
+/// Errors before a hand keeps to vibration until a controller is bound again.
+const MAX_ERRORS: u8 = 3;
 
 /// Number of samples a cue of `ms` takes at `rate`.
 pub fn len(ms: u32, rate: f32) -> usize {
@@ -129,6 +131,16 @@ pub struct PartialWrites {
     pub accepted: u64,
 }
 
+/// A pulse on the beat, from its cue until it has played out.
+#[derive(Clone, Copy, Debug)]
+struct Pulse {
+    amplitude: f32,
+    ms: u32,
+    /// When it should start (monotonic). Once sent, when it did.
+    at_ns: i64,
+    sent: bool,
+}
+
 /// Per-hand PCM rates and this frame's mixed one-shots.
 pub struct PcmHaptics {
     limit: f32,
@@ -141,11 +153,17 @@ pub struct PcmHaptics {
     partial: [PartialWrites; 2],
     /// One-shots refused in a row.
     refused: [u8; 2],
+    /// Submissions that failed outright since the controller was bound.
+    errors: [u8; 2],
+    /// Sent a little before its beat, so a shot on the beat arrives while it
+    /// waits or plays. Every submission replaces the one before: the rest of
+    /// the pulse has to go out again with it.
+    pulse: [Option<Pulse>; 2],
 }
 
 impl Default for PcmHaptics {
     fn default() -> Self {
-        PcmHaptics { limit: 1.0, rate: [0.0; 2], buf: [[0.0; BUFFER]; 2], len: [0; 2], holding: [false; 2], peak: [0.0; 2], buzz_ms: [0; 2], partial: Default::default(), refused: [0; 2] }
+        PcmHaptics { limit: 1.0, rate: [0.0; 2], buf: [[0.0; BUFFER]; 2], len: [0; 2], holding: [false; 2], peak: [0.0; 2], buzz_ms: [0; 2], partial: Default::default(), refused: [0; 2], errors: [0; 2], pulse: [None; 2] }
     }
 }
 
@@ -154,7 +172,20 @@ impl PcmHaptics {
     pub fn set_rate(&mut self, hand: usize, rate: f32) {
         self.rate[hand] = if rate.is_finite() && rate > 0.0 { rate } else { 0.0 };
         self.clear(hand);
+        self.pulse[hand] = None;
         self.refused[hand] = 0;
+    }
+
+    /// A controller was bound to the hand: what the last one did is forgotten.
+    pub fn bind(&mut self, hand: usize, rate: f32) {
+        self.errors[hand] = 0;
+        self.set_rate(hand, rate);
+    }
+
+    /// Worth asking for the hand's rate again. Not after repeated errors:
+    /// the hand would swap between samples and vibration once a second.
+    pub fn may_ask(&self, hand: usize) -> bool {
+        self.rate[hand] <= 0.0 && self.errors[hand] < MAX_ERRORS
     }
 
     pub fn rate(&self, hand: usize) -> f32 {
@@ -189,36 +220,67 @@ impl PcmHaptics {
             *s = mixed.clamp(-self.limit, self.limit);
         }
         self.len[hand] = self.len[hand].max(n);
-        if ms == HEART_MS {
-            // Keep both heart sounds in one replaceable buffer. A later
-            // shot cuts off the echo, even during the silent interval.
-            let second = (rate * 0.09).round() as usize;
-            let tail = len(20, rate);
-            if second >= self.len[hand] && second <= BUFFER - tail {
-                buf[self.len[hand]..second].fill(0.0);
-                for i in 0..tail {
-                    buf[second + i] = sample(0.6 * amplitude.min(self.limit), 20, rate, i);
-                }
-                self.len[hand] = second + tail;
-            }
-        }
         true
     }
 
-    /// A cue to start `wait_ns` from now: silence goes in front, so it lands
-    /// on time between two frames. Vibration cannot wait and plays at once,
-    /// as does a cue that shares its buffer with another.
-    pub fn add_after(&mut self, hand: usize, amplitude: f32, ms: u32, wait_ns: i64) {
-        let alone = self.buzz_ms[hand] == 0;
-        if !self.add(hand, amplitude, ms) || !alone {
+    /// A cue to start at `at_ns` (monotonic). The wait becomes silence in
+    /// front of it when the frame is sent ([`PcmHaptics::dispatch`]), so it
+    /// lands on time between two frames whatever the frame still has to do.
+    /// Vibration cannot wait and plays at once.
+    pub fn pulse(&mut self, hand: usize, amplitude: f32, ms: u32, at_ns: i64) {
+        self.pulse[hand] = Some(Pulse { amplitude, ms, at_ns, sent: false });
+    }
+
+    /// Put the hand's pulse into this frame's buffer: a new one after its
+    /// wait, or what is left of one already sent if another cue is about to
+    /// replace it.
+    fn mix_pulse(&mut self, hand: usize, now_ns: i64) {
+        let Some(mut p) = self.pulse[hand] else { return };
+        let rate = self.rate[hand];
+        if !p.sent {
+            if self.holding[hand] {
+                self.clear(hand);
+            }
+            let alone = self.buzz_ms[hand] == 0;
+            self.peak[hand] = self.peak[hand].max(p.amplitude.min(self.limit));
+            self.buzz_ms[hand] = self.buzz_ms[hand].max(p.ms);
+            p.at_ns = p.at_ns.clamp(now_ns, now_ns + MAX_WAIT_NS);
+            p.sent = true;
+            self.pulse[hand] = (rate > 0.0).then_some(p);
+            if rate <= 0.0 {
+                return;
+            }
+            let wait = ((p.at_ns - now_ns) as f32 / 1e9 * rate).round() as isize;
+            self.mix(hand, p.amplitude, p.ms, wait);
+            if alone && p.ms == HEART_MS {
+                // The second heart sound. A later shot cuts it off.
+                self.mix(hand, 0.6 * p.amplitude.min(self.limit), 20, wait + (rate * 0.09).round() as isize);
+            }
+        } else if now_ns - p.at_ns >= i64::from(p.ms) * 1_000_000 {
+            self.pulse[hand] = None;
+        } else if self.len[hand] > 0 {
+            let wait = ((p.at_ns - now_ns) as f32 / 1e9 * rate).round() as isize;
+            self.mix(hand, p.amplitude, p.ms, wait);
+        }
+    }
+
+    /// Add a one-shot to the hand's buffer, its first sample at `at`. One
+    /// that began before the buffer joins part way through.
+    fn mix(&mut self, hand: usize, amplitude: f32, ms: u32, at: isize) {
+        let rate = self.rate[hand];
+        let end = at + len(ms, rate) as isize;
+        if end <= 0 || end as usize > BUFFER {
             return;
         }
-        let secs = (wait_ns.max(0) as f32 / 1e9).min(MAX_WAIT_SECS);
-        let len = self.len[hand];
-        let wait = ((secs * self.rate[hand]).round() as usize).min(BUFFER - len);
-        self.buf[hand].copy_within(..len, wait);
-        self.buf[hand][..wait].fill(0.0);
-        self.len[hand] = len + wait;
+        let (start, end) = (at.max(0) as usize, end as usize);
+        let buf = &mut self.buf[hand];
+        if self.len[hand] < end {
+            buf[self.len[hand]..end].fill(0.0);
+            self.len[hand] = end;
+        }
+        for (i, s) in buf[..end].iter_mut().enumerate().skip(start) {
+            *s = (*s + sample(amplitude, ms, rate, (i as isize - at) as usize)).clamp(-self.limit, self.limit);
+        }
     }
 
     /// A tick followed by a soft hum rising a fifth over the hold. Keep
@@ -292,9 +354,14 @@ impl PcmHaptics {
         (self.len[hand] > 0).then(|| (&self.buf[hand][..self.len[hand]], self.rate[hand]))
     }
 
-    /// Consume one frame. Any accepted samples own the motor, even a
+    /// Consume one frame, sent at `now_ns`. Any accepted samples own the motor, even a
     /// partial write. A vibration would immediately cancel those samples.
-    pub fn dispatch<E: core::fmt::Debug>(&mut self, hand: usize, live: bool, submit: impl FnOnce(&[f32], f32) -> (Result<(), E>, u32)) -> Option<(f32, u32)> {
+    pub fn dispatch<E: core::fmt::Debug>(&mut self, hand: usize, live: bool, now_ns: i64, submit: impl FnOnce(&[f32], f32) -> (Result<(), E>, u32)) -> Option<(f32, u32)> {
+        if live {
+            self.mix_pulse(hand, now_ns);
+        } else {
+            self.pulse[hand] = None;
+        }
         // Snapshot before a refusal or error can reset the hand's profile.
         let mut buzz = if live { self.vibration(hand) } else { None };
         if let Some((buf, rate)) = self.pending(hand).filter(|_| live) {
@@ -303,7 +370,10 @@ impl PcmHaptics {
                 self.record_write(hand, consumed);
                 buzz = None;
             } else {
+                // Buzzed instead, or not at all: nothing is left to play on.
+                self.pulse[hand] = None;
                 let give_up = if result.is_err() {
+                    self.errors[hand] = self.errors[hand].saturating_add(1);
                     self.set_rate(hand, 0.0);
                     true
                 } else {
@@ -364,33 +434,121 @@ impl PcmHaptics {
 mod tests {
     use super::*;
 
+    /// What one frame sends to a hand at `now_ns`, if anything.
+    fn sent(p: &mut PcmHaptics, now_ns: i64) -> Vec<f32> {
+        let mut out = Vec::new();
+        p.dispatch(0, true, now_ns, |b, _| {
+            out.extend_from_slice(b);
+            (Ok::<_, ()>(()), b.len() as u32)
+        });
+        out
+    }
+
+    /// The samples of one cue alone.
+    fn plain(rate: f32, amplitude: f32, ms: u32) -> Vec<f32> {
+        (0..len(ms, rate)).map(|i| sample(amplitude, ms, rate, i)).collect()
+    }
+
     #[test]
     fn a_pulse_waits_in_silence_and_keeps_its_shape() {
         let mut p = PcmHaptics::default();
         for rate in [1000.0, 2000.0, 8000.0] {
+            p.set_rate(0, rate);
             for ms in [12, 42, HEART_MS] {
-                p.set_rate(0, rate);
-                p.set_rate(1, rate);
-                p.add(1, 0.25, ms);
                 // Longer waits than a frame are cut short, late ones start now.
-                for (wait_ns, samples) in [(-3_000_000, 0.0), (0, 0.0), (11_000_000, 0.011), (90_000_000, MAX_WAIT_SECS)] {
+                for (wait_ns, ms_waited) in [(-3_000_000, 0.0), (0, 0.0), (11_000_000, 11.0), (90_000_000, 18.0)] {
                     p.add(0, 1.0, FAIL_MS);
                     p.clear(0);
-                    p.add_after(0, 0.25, ms, wait_ns);
-                    let wait = (samples * rate).round() as usize;
-                    let (b, _) = p.pending(0).unwrap();
+                    let now = 7_000_000_000;
+                    p.pulse(0, 0.25, ms, now + wait_ns);
+                    let b = sent(&mut p, now);
+                    let wait = (ms_waited * rate / 1000.0f32).round() as usize;
                     assert!(b[..wait].iter().all(|&x| x == 0.0));
-                    assert_eq!(&b[wait..], p.pending(1).unwrap().0, "{rate} Hz, {ms} ms, {wait_ns}");
-                    assert_eq!(p.vibration(0), Some((0.25, ms)));
-                    p.clear(0);
+                    assert_eq!(b[wait..][..len(ms, rate)], plain(rate, 0.25, ms), "{rate} Hz, {ms} ms, {wait_ns}");
+                    // Nothing is sent twice, and it is forgotten once played.
+                    assert!(sent(&mut p, now + 11_000_000).is_empty());
+                    assert!(sent(&mut p, now + 90_000_000).is_empty());
+                    assert!(p.pulse[0].is_none());
                 }
-                p.clear(1);
             }
         }
-        // A shot in the same frame is never held back.
+    }
+
+    /// The wait counts from the moment of sending, not from the cue.
+    #[test]
+    fn work_between_the_cue_and_the_send_does_not_delay_a_pulse() {
+        let mut p = PcmHaptics::default();
+        p.set_rate(0, 2000.0);
+        let onset = |b: &[f32]| b.iter().position(|&x| x != 0.0).unwrap();
+        for late_ms in [0, 3, 6] {
+            p.pulse(0, 0.25, 12, 10_000_000);
+            assert_eq!(onset(&sent(&mut p, late_ms * 1_000_000)), (10 - late_ms as usize) * 2);
+            p.set_rate(0, 2000.0);
+        }
+    }
+
+    /// Each submission replaces the last: a shot on the beat must carry the
+    /// pulse that is still waiting or playing, at the same moment.
+    #[test]
+    fn a_shot_on_the_beat_keeps_the_pulse() {
+        let rate = 2000.0;
+        for (wait_ms, ms) in [(14, 12), (14, HEART_MS), (5, 12), (0, 42)] {
+            let mut p = PcmHaptics::default();
+            p.set_rate(0, rate);
+            p.pulse(0, 0.2, ms, wait_ms * 1_000_000);
+            sent(&mut p, 0);
+            p.add(0, 0.3, 10);
+            let b = sent(&mut p, 11_000_000);
+            let at = (wait_ms - 11) * 2; // the pulse's start in the second buffer
+            let shot = plain(rate, 0.3, 10);
+            for (i, &x) in b.iter().enumerate() {
+                let k = i as i64 - at;
+                let pulse = if k >= 0 { sample(0.2, ms, rate, k as usize) } else { 0.0 };
+                assert!((x - (shot.get(i).copied().unwrap_or(0.0) + pulse)).abs() < 1e-6, "{wait_ms} {ms} {i}");
+            }
+            assert_eq!(b.len(), shot.len().max((at + len(ms, rate) as i64) as usize), "no echo of the heart");
+        }
+        // In the same frame the shot plays at once and the pulse on time.
+        let mut p = PcmHaptics::default();
+        p.set_rate(0, rate);
         p.add(0, 0.3, 10);
-        p.add_after(0, 0.25, 12, 11_000_000);
-        assert!(p.pending(0).unwrap().0[0] > 0.5);
+        p.pulse(0, 0.25, 12, 15_000_000);
+        let b = sent(&mut p, 0);
+        assert_eq!(b[..20], plain(rate, 0.3, 10));
+        assert_eq!(b[30..], plain(rate, 0.25, 12));
+    }
+
+    #[test]
+    fn a_pulse_that_was_not_played_is_not_played_later() {
+        let mut p = PcmHaptics::default();
+        // No PCM: it buzzes once, at once.
+        p.pulse(0, 0.25, 12, 9_000_000);
+        let buzz = |p: &mut PcmHaptics, live| p.dispatch(0, live, 0, |_, _| (Ok::<_, ()>(()), 0));
+        assert_eq!(buzz(&mut p, true), Some((0.25, 12)));
+        assert_eq!(buzz(&mut p, true), None);
+        // Refused, or without focus.
+        p.set_rate(0, 2000.0);
+        p.pulse(0, 0.25, 12, 9_000_000);
+        assert_eq!(buzz(&mut p, true), Some((0.25, 12)));
+        assert!(p.pulse[0].is_none());
+        p.pulse(0, 0.25, 12, 9_000_000);
+        assert_eq!(buzz(&mut p, false), None);
+        assert!(p.pulse[0].is_none());
+    }
+
+    #[test]
+    fn a_hand_that_keeps_failing_stays_on_vibration_until_rebound() {
+        let mut p = PcmHaptics::default();
+        for _ in 0..MAX_ERRORS {
+            assert!(p.may_ask(0));
+            p.set_rate(0, 2000.0);
+            assert!(!p.may_ask(0), "it has samples");
+            p.add(0, 0.3, 10);
+            p.dispatch(0, true, 0, |_, _| (Err(()), 0));
+        }
+        assert!(!p.may_ask(0) && p.may_ask(1));
+        p.bind(0, 0.0);
+        assert!(p.may_ask(0));
     }
 
     #[test]
@@ -417,16 +575,18 @@ mod tests {
             p.set_rate(0, rate);
             p.add(0, 0.8, FAIL_MS);
             p.clear(0);
-            p.add(0, 0.125, HEART_MS);
-            let (b, _) = p.pending(0).unwrap();
+            p.pulse(0, 0.125, HEART_MS, 0);
+            let b = sent(&mut p, 0);
             let second = len(90, rate);
             assert_eq!(b.len(), second + len(20, rate));
             assert_eq!(b[0], 0.125);
             assert!(b[len(6, rate)] < 0.0, "low first knock");
             assert!(b[len(30, rate) - 1..second].iter().all(|&x| x == 0.0));
             assert_eq!(b[second], 0.075);
-            assert_eq!(p.vibration(0), Some((0.125, 30)));
         }
+        p.set_rate(0, 0.0);
+        p.pulse(0, 0.125, HEART_MS, 0);
+        assert_eq!(p.dispatch(0, true, 0, |_, _| -> (Result<(), ()>, u32) { panic!() }), Some((0.125, 30)));
     }
 
     #[test]
@@ -540,7 +700,7 @@ mod tests {
         h.set_rate(0, 2000.0);
         for n in [1, 50] {
             h.add(0, 0.9, 25);
-            assert_eq!(h.dispatch(0, true, |buf, _| {
+            assert_eq!(h.dispatch(0, true, 0, |buf, _| {
                 assert_eq!(buf.len(), 50);
                 (Ok::<_, ()>(()), n)
             }), None);
@@ -550,7 +710,7 @@ mod tests {
         h.milestone(1, 0.6);
         for hand in 0..2 {
             for live in [false, true] {
-                assert_eq!(h.dispatch(hand, live, |_, _| -> (Result<(), ()>, u32) { panic!() }), None);
+                assert_eq!(h.dispatch(hand, live, 0, |_, _| -> (Result<(), ()>, u32) { panic!() }), None);
             }
         }
     }
@@ -563,11 +723,11 @@ mod tests {
             for _ in 0..if error { 1 } else { MAX_REFUSALS } {
                 h.add(0, 0.3, 10);
                 h.add(0, 0.7, 20);
-                assert_eq!(h.dispatch(0, true, |_, _| (if error { Err(()) } else { Ok(()) }, 0)), Some((0.7, 20)));
+                assert_eq!(h.dispatch(0, true, 0, |_, _| (if error { Err(()) } else { Ok(()) }, 0)), Some((0.7, 20)));
             }
             assert_eq!(h.rate(0), 0.0);
             h.add(0, 0.2, 8);
-            assert_eq!(h.dispatch(0, true, |_, _| -> (Result<(), ()>, u32) { panic!() }), Some((0.2, 8)));
+            assert_eq!(h.dispatch(0, true, 0, |_, _| -> (Result<(), ()>, u32) { panic!() }), Some((0.2, 8)));
         }
     }
 

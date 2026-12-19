@@ -118,6 +118,16 @@ impl FrontEnd {
         self.activate_quiet(if solo { Act::TutorialOneHand } else { Act::Tutorial }, cmds);
         self.cal = None;
         self.first_lessons = true;
+        self.leave_lessons_for_later(cmds);
+    }
+
+    /// The first lessons were started or skipped: either way the rest come
+    /// before the first chart that needs them.
+    pub(super) fn leave_lessons_for_later(&mut self, cmds: &mut Vec<Command>) {
+        if !self.profile.tutorial_done {
+            self.profile.untaught = crate::tutorial::later_bits(crate::tutorial::LATER);
+            cmds.push(Command::SaveProfile);
+        }
     }
 
     /// Host: the tutorial starting now is the first launch's short one.
@@ -292,6 +302,8 @@ mod tests {
         assert_eq!(d.fe.screen(), Screen::Title);
         let l = d.fe.layout();
         assert_eq!(l.buttons[l.find(Act::Calibrate).unwrap()].look, ButtonLook::Selected);
+        let later = crate::tutorial::later_bits(crate::tutorial::LATER);
+        assert_eq!(d.fe.profile.untaught, later, "mines and twins still get their lesson");
         // B/Y from the clicks returns to the posture, then on past the timing.
         let mut d = guided();
         d.click(Act::Posture(false));
@@ -308,6 +320,7 @@ mod tests {
         d.click(Act::QuitSong);
         assert_eq!(d.fe.screen(), Screen::SongSelect);
         assert_eq!((d.fe.selected_song(), d.fe.difficulty), (1, Difficulty::Easy));
+        assert_eq!((d.fe.profile.tutorial_done, d.fe.profile.untaught), (false, later));
     }
 
     #[test]
