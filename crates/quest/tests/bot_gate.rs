@@ -329,8 +329,9 @@ fn one_hand_steady_human_clears_every_chart() {
 #[test]
 fn section_wraps_cost_no_more_than_a_steady_frame() {
     use pulsefire::game::Play;
+    use pulsefire::harness::STEP;
     use pulsefire::songbank::Prepared;
-    use pulsefire_core::judge::Arena;
+    use pulsefire_core::judge::{Arena, Form, TargetState};
     use pulsefire_game::practice;
     const RATE: u32 = 48_000;
     let mut p = open_profile();
@@ -350,6 +351,7 @@ fn section_wraps_cost_no_more_than_a_steady_frame() {
     assert_eq!(d.screen(), Screen::SongSelect);
     let mut failures = Vec::new();
     let mut retried = false;
+    let mut recovered = [false; 4];
     for &(idx, id) in &songs {
         let spec = pulsefire_audio::song::find(id).expect("catalogue song");
         let prep = Prepared::build(spec, RATE);
@@ -381,6 +383,10 @@ fn section_wraps_cost_no_more_than_a_steady_frame() {
             guard += 1;
             assert!(guard < 32, "could not select {id}");
         }
+        // Shift inputs relative to both loop boundaries. Keep a zero-offset control.
+        let delay = [250, -150, 0][idx % 3];
+        d.app.fe.profile.settings.set(pulsefire_game::Key::InputOffset, delay);
+        d.app.fe.profile.settings.set(pulsefire_game::Key::VisualOffset, -delay);
         d.press(Act::Diff(Difficulty::Expert));
         for _ in 0..=si {
             d.press(Act::Section);
@@ -413,6 +419,25 @@ fn section_wraps_cost_no_more_than_a_steady_frame() {
             assert_eq!(best(&d), None);
             retried = true;
         }
+        // Drop timestamps across a shot and its release on the first pass.
+        // Leave the second pass uninterrupted for comparison.
+        let judge = &d.app.running().unwrap().0.judge;
+        let mut planned = recovered;
+        let mut gaps = std::collections::VecDeque::new();
+        for (i, t) in judge.targets().iter().enumerate() {
+            let kind = match t.form {
+                Form::Armour { left: 0 } => 0,
+                Form::Splitter => 1,
+                Form::Shard { first: false } => 2,
+                Form::Guard { .. } => 3,
+                _ => continue,
+            };
+            if !planned[kind] {
+                gaps.push_back((i, t.frame, kind));
+                planned[kind] = true;
+            }
+        }
+        let mut started = false;
         let (mut steady, mut wraps) = (Vec::new(), Vec::new());
         let mut last = d.app.running().map(|r| r.2).unwrap_or(0);
         // Until two wraps (at most two minutes).
@@ -421,8 +446,23 @@ fn section_wraps_cost_no_more_than_a_steady_frame() {
             let sc = &d.app.running().unwrap().0.score;
             let passed = sc.obstacles_passed;
             let clean = sc.perfect_run() && sc.stray == 0 && sc.ticks_dropped == 0;
+            if !started && gaps.front().is_some_and(|&(_, frame, _)| last < frame && frame <= last + STEP) {
+                started = true;
+                d.missing_anchors = 8;
+            }
+            let missing = d.missing_anchors > 0;
             d.bot_step();
-            let Some((_, _, now)) = d.app.running() else { break };
+            let Some((play, _, now)) = d.app.running() else { break };
+            if missing {
+                assert_eq!(now, last, "{id}: judged without a clock");
+            } else if started {
+                let (i, frame, kind) = gaps.pop_front().unwrap();
+                let target = &play.judge.targets()[i];
+                assert!(play.outcomes().iter().any(|o| o.note_id == Some(target.id) && o.frame == frame && o.error == 0), "{id} {target:?}");
+                assert_eq!(play.judge.state(i), TargetState::Done(Judgement::Perfect), "{id} {target:?}");
+                recovered[kind] = true;
+                started = false;
+            }
             if now < last - i64::from(RATE) {
                 wraps.push(d.frame_ns);
                 assert_eq!(passed as usize, expected.len(), "{id} pass {}", wraps.len());
@@ -471,6 +511,7 @@ fn section_wraps_cost_no_more_than_a_steady_frame() {
         }
         assert!(d.app.fe.selected_section().is_none(), "{id}: stuck in practice after cycling all sections");
     }
+    assert_eq!(recovered, [true; 4], "missing clock recovery for armour, splitter, shard or guard");
     assert!(retried, "no obstacle to retry");
     assert!(failures.is_empty(), "section wraps:\n{}", failures.join("\n"));
 }

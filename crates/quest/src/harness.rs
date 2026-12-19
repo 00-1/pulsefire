@@ -231,6 +231,8 @@ pub struct Driver {
     /// Targets (note id, sub) whose shot this bot aimed outside the hit
     /// volume: a miss there is the player's own aim, not the chart's.
     pub wide: Vec<(u32, u8)>,
+    /// Polls without an audio timestamp. Music and player input continue.
+    pub missing_anchors: usize,
     /// The bot gets out of the way of walls and beams.
     pub dodges: bool,
     /// How the bot plays (perfect by default).
@@ -271,6 +273,7 @@ impl Driver {
             strays: Vec::new(),
             breaks: Vec::new(),
             wide: Vec::new(),
+            missing_anchors: 0,
             dodges: true,
             style: BotStyle::default(),
             fired: Vec::new(),
@@ -330,7 +333,12 @@ impl Driver {
             aim_tracked: tracked,
             shots,
             held: self.held,
-            clock,
+            clock: if self.missing_anchors > 0 {
+                self.missing_anchors -= 1;
+                None
+            } else {
+                clock
+            },
             ..Default::default()
         };
         let a0 = self.alloc_probe.map_or(0, |p| p());
