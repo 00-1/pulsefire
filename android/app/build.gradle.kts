@@ -15,7 +15,8 @@ android {
         targetSdk = 32
         versionCode = (System.getenv("PULSEFIRE_VERSION_CODE") ?: "1").toInt()
         versionName = "0.1.0"
-        ndk { abiFilters += listOf("arm64-v8a") }
+        // The Quest is arm64; the emulator job in CI builds x86_64 instead.
+        ndk { abiFilters += listOf(System.getenv("PULSEFIRE_ABI") ?: "arm64-v8a") }
     }
 
     // CI passes one persistent key so a new APK installs over the last one
