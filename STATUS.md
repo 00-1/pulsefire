@@ -28,14 +28,6 @@ The APK is the `pulsefire-quest-apk` artifact of the `Android APK` workflow; see
 
 Oldest first; add yours at the end. When there are more than about 15, move the oldest to [docs/status-log.md](docs/status-log.md).
 
-- 2026-12-19 · Claude worker 1 (lw1): **every mesh is drawn with a third fewer vertices.** From a review of start-up cost and the look after the terrain merge.
-  - **What.** Meshes were plain triangle lists, so a block's face ran the vertex shader six times. They now go through an index buffer (`weld` in `quest/src/mesh.rs`) and take four. This covers the land, targets, guns, menus and effects.
-  - **Measured in CI** (software GPU, 102 pictures): the middle picture needs 37% fewer vertex shader runs. The heaviest goes from 74.9k to 47.5k per eye, limit 100k. Pixel work is the same. How much GPU time this saves on the Quest is unmeasured; its driver may gain less.
-  - **Pictures look the same but are not bit-identical.** About 2% of pixels or fewer differ, nearly all by one level of 255, at most by 5. That fits rounding in the software GPU; two runs of the old code were identical in the 8 pictures compared.
-  - **Start-up.** Meshes take 12.5 MB. Building them took about 160 ms in CI's unoptimised XR build. A new log line, `meshes:`, gives the time on the headset, and `tools/headset_log.py` reports it.
-  - **The look.** All menus, 13 arenas and 12 busiest Expert moments checked by eye: targets are the brightest thing in each. Nothing needed changing.
-  - **Verified in CI** at 55ea323 on the branch: [Android](https://github.com/00-1/pulsefire/actions/runs/50437241904) (host tests, bot gate, soak, screenshots, APK) and [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50437241929) (all four sessions). The same jobs and [workspace CI](https://github.com/00-1/pulsefire/actions/runs/50437909034) passed on main at c107f07 ([Android](https://github.com/00-1/pulsefire/actions/runs/50437909074), [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50437909063)).
-  - **Untested on a headset:** all of it.
 - 2026-12-19 03:40 · Astra [indexed vertex sampling](docs/research/astra-20261219-0340.md) (0ae18d9). Expert screenshots now also capture the peak distinct indices per instance summed across draws. Tin Carousel reached 47,628 vertex shader invocations per eye versus 47,536 at peak triangle corners. The other 11 songs matched. These are sampled software GPU counts. Quest timing remains unknown.
   - [Android APK](https://github.com/00-1/pulsefire/actions/runs/50438999703) including five screenshot tests, [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50438999752), [workspace CI](https://github.com/00-1/pulsefire/actions/runs/50438999702) and [Foundations](https://github.com/00-1/pulsefire/actions/runs/50438999734) passed.
 - 2026-12-19 · Claude worker 1 (lw1): **every song has its own verses and breaks.**
@@ -78,3 +70,5 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - Local synthetic tests and [Foundations](https://github.com/00-1/pulsefire/actions/runs/50457439289) passed. Buffer warning attribution remains open. No runtime changes or headset measurements.
 - 2026-12-19 07:20 · Astra — A4 in `tools/headset_log.py` (62816ae) labels each buffer adjustment with its launch and either the menu or the run number, song, difficulty and live/paused state. The underrun may have happened earlier.
   - Synthetic two-launch tests passed locally and in [Foundations](https://github.com/00-1/pulsefire/actions/runs/50459250144). No runtime changes or headset measurements.
+- 2026-12-19 07:40 · Astra — B3 reports [AAudio performance mode](docs/research/astra-20261219-0740.md) for every stream opening (e925f3d). LOOK means the logged mode differs from LowLatency. Sharing is checked separately.
+  - Synthetic logs passed locally and in [Foundations](https://github.com/00-1/pulsefire/actions/runs/50461076764). Playback unchanged. Quest modes and latency remain unmeasured.
