@@ -9,6 +9,8 @@ use crate::rng::Noise;
 use core::f32::consts::{FRAC_PI_4, TAU};
 use pulsefire_core::knobs::{self, Knob};
 
+mod overhead;
+
 /// Music instruments driven by the sequencer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Instr {
@@ -124,7 +126,8 @@ pub enum Sfx {
     Recover,
     /// A rounded whistle before the obstacle reaches the player.
     Obstacle(ObstacleCue),
-    /// Air rushing by: a wall or beam passed cleanly.
+    /// Air rushing by: a wall passed cleanly, or a beam overhead with its
+    /// buzz sliding away ([`Sfx::whoosh_variant`]).
     Whoosh,
     /// The boss comes up out of the valley: a growl that swells and climbs.
     BossRise,
@@ -977,6 +980,7 @@ impl Voice {
                 let tone = s * (0.4 - 0.25 * self.var * self.var) + octave * (0.36 * self.var);
                 (n * 0.32 + tone) * decay(t, 0.01) * v * 0.18
             }
+            Patch::Sfx(Sfx::Whoosh) if self.freq > 0.0 => self.overhead_whoosh(t, dt),
             Patch::Sfx(Sfx::Whoosh) => {
                 // Band of noise that swells within 25 ms and sinks in pitch,
                 // as something does that has just gone by. No attack click.
