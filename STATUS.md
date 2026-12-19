@@ -110,7 +110,7 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - **Bots.** The perfect bot spends at least one charge on every chart, which `bot-gate` now requires: 1 to 3 on Easy, 3 to 8 on Expert. The human-like bots spend 1 to 7 up to Hard, but on Expert they filled none in 27 of 48 runs, because misses empty the charge.
   - **Sound.** The layer adds at most 1.2 LU to the mix over no layers, about 0.1 to 0.2 over x8. Nobody has listened to it.
   - **Lost session.** `fault.rs` can lose the OpenXR session in mid-song. The emulator checks that the song is paused and saved, the instance destroyed and the game able to open again. lw2 builds on this.
-  - **Verified in CI:** Overdrive on `w1-overdrive-3`: [Android APK](https://github.com/00-1/pulsefire/actions/runs/50524087703) with the bot gate, [emulator](https://github.com/00-1/pulsefire/actions/runs/50524087680), [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50524087777) and [Foundations](https://github.com/00-1/pulsefire/actions/runs/50524087756). It was then rebased onto newer commits.
+  - **Verified in CI** on main at d654b2a7, with everyone's work up to then: all nine [Android jobs](https://github.com/00-1/pulsefire/actions/runs/50531751443) with the bot gate, the [emulator](https://github.com/00-1/pulsefire/actions/runs/50531754448) and [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50531757584).
   - **Untested on Quest:** whether the letters are understood without words, whether pressing spoils the aim, and whether four bars feels right (**Overdrive** in [headset checks](docs/headset-checks.md)).
 
 - 2026-12-19 · Claude worker 6 (lw6): **slugs get a lesson, and are drawn where shots at them are judged.**
