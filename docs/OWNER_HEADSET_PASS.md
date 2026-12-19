@@ -8,13 +8,15 @@ Written 2026-12-18 18:00 against main at 8ed8c33. Each block names the TASKS.md 
 
 ## 0. Setup (5 min)
 
-1. Download the newest green **Android APK** run's `pulsefire-quest-apk` artifact. It holds `pulsefire-debug.apk`, a debug build with `fault-injection`.
+1. Download the newest green **Android APK** push on main. Use its `pulsefire-quest-apk` artifact. It holds `pulsefire-debug.apk`, a debug build with `fault-injection`.
    ```
-   gh run list -w "Android APK" -L 3
-   gh run download <id> -n pulsefire-quest-apk -D /tmp/pf
-   adb install -r /tmp/pf/pulsefire-debug.apk
+   gh run list -w "Android APK" -b main -e push -s success -L 3
+   gh run download <id> -n pulsefire-quest-apk -D pf
+   adb install -r pf/pulsefire-debug.apk
    ```
-   Builds share one signing key, so this updates in place and keeps your profile. If it says `INSTALL_FAILED_UPDATE_INCOMPATIBLE`, run `adb uninstall uk.home.pulsefire` once (erases scores and calibration) and install again. Note whether the library tile shows the icon (a white gem in a cyan/amber ring), and whether the same picture shows on black while the app loads.
+   An update keeps your profile when the signing key matches. Without the repository secret even main builds use a fresh key each run. If you see `INSTALL_FAILED_UPDATE_INCOMPATIBLE`, **uninstalling erases scores and calibration**. Compare the certificate digests in the two runs’ **Inspect APK** steps and see [Updating](../README.md#install) before deciding whether to switch keys.
+
+   Note whether the library tile shows the icon (a white gem in a cyan/amber ring), and whether the same picture shows on black while the app loads.
 2. Start one log capture for the whole session and leave it running:
    ```
    adb logcat -c && adb logcat -s pulsefire > pf-session.log
@@ -65,7 +67,8 @@ Try USB-C, then Bluetooth if available. Start each test on speakers.
 3. **Play a full song per output.** On Bluetooth, do rings close on the beat you hear? Expect positive INPUT and usually negative VISUAL. Report any rejected calibration (limit ±250 ms).
 4. **Start another song.** Disconnect headphones, then reconnect. Expect a pause. Known outputs should restore their offsets without NEW AUDIO. Press RESUME.
 5. **Disconnect again**, press Home immediately and reopen. Does sound return?
-6. **USB-C DAC only.** Unplug and reconnect repeatedly during play. If recovery fails, look for AUDIO LOST then NO AUDIO. Does RETRY restore sound?
+6. **USB-C DAC only.** Unplug and reconnect repeatedly during play. Does the song pause and recover each time?
+7. **If recovery fails on any output**, look for AUDIO LOST then NO AUDIO. Does RETRY restore sound?
 
 ## C. Play feel and the judge (15 min)
 
