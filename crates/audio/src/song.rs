@@ -1045,7 +1045,10 @@ impl Song {
                 // Half-time snare and the song's own figure over the chord.
                 push(t0 + 2 * BEAT, snare, 0, 0.6, S16, sec, 2);
                 for &(st, up, len) in style.rest {
-                    let sal = if st % 4 == 0 || len >= 4 { 2 } else { 1 };
+                    // Breaks rest the hands: half bars for Normal, beats and
+                    // syncopated notes for Hard, all of it for Expert.
+                    let leans = len >= 3 || (st % 2 == 1 && !triple);
+                    let sal = if st % 8 == 0 { 2 } else { u8::from(st % 4 == 0 || leans) };
                     push(t0 + u64::from(st) * S16, Instr::Pluck, spec.scale.note(lead_root, degree + up), 0.8, u64::from(len) * S16, sec, sal);
                 }
                 // The hook comes back in outline over the second phrase.
@@ -1927,6 +1930,23 @@ mod tests {
                 assert!(of(last).any(|e| e.instr == Instr::Snare && e.tick % BAR >= 3 * BEAT), "{} bar {last}", spec.id);
                 let top = |b: usize| of(b).filter(|e| e.instr == Instr::Pluck).map(|e| e.note).max().unwrap();
                 assert!(top(last) > top(first), "{}: no climb", spec.id);
+            }
+        }
+    }
+
+    #[test]
+    fn breaks_are_calmer_than_drops() {
+        for spec in CATALOGUE {
+            let song = Song::generate(spec);
+            for d in [Difficulty::Normal, Difficulty::Hard] {
+                let c = song.chart(d);
+                let per_bar = |s: Section| {
+                    let bars = song.bar_sections.iter().filter(|&&x| x == s).count();
+                    let at = |n: &&Note| n.kind != NoteKind::Mine && song.bar_sections.get((n.tick / BAR) as usize) == Some(&s);
+                    let shots: usize = c.notes.iter().filter(at).map(|n| if let Shape::Burst { n, .. } = n.shape { 1 + usize::from(n) } else { 1 }).sum();
+                    shots as f32 / bars as f32
+                };
+                assert!(per_bar(Break) < per_bar(Drop), "{} {d:?}: {} in breaks, {} in drops", spec.id, per_bar(Break), per_bar(Drop));
             }
         }
     }
