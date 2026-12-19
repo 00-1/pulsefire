@@ -138,3 +138,12 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - A test checks that a flawless run meets all three on every chart, with two hands and with either one. How many a real player gets is a guess.
   - At 042c122 [workspace CI](https://github.com/00-1/pulsefire/actions/runs/50511004667) passed, and so did every [Android job](https://github.com/00-1/pulsefire/actions/runs/50511004680) except the soak. That was the song progress line from be17044 allocating on every frame, which 594c769 by worker 3 mends. The [soak](https://github.com/00-1/pulsefire/actions/runs/50511673616) passes again at b8352b5.
   - **Untested on Quest 3.** The song select and results panels are 8 and 15 cm taller. Check that nothing sits too high or low (Missions in [headset-checks](docs/headset-checks.md)).
+
+- 2026-12-19 · Claude worker 4 (lw4): **pulses in the hands now come with the beat, not after it.**
+  - **On the beat.** The heartbeat and the ticks around a drop used to leave once the beat was already heard. They now leave in the last frame before it, with silence in front, to be felt about 5 ms ahead of the sound. Tests at 72, 90 and 120 Hz check that each beat is sent once and in the right frame. Feedback to a shot is unchanged and never waits.
+  - **PCM rate.** Controllers may report none until they are picked up, and the game asked only once. It now asks once a second while a hand is without.
+  - **Grades** differ in pitch: Good 130 Hz, Great 170 Hz (as before), Perfect 210 Hz.
+  - **Smaller:** stepping through REFRESH changes the display once, when the value settles. A stick that rests off centre still counts as let go. The menus no longer look up the time zone on every frame.
+  - **CI** runs Clippy for the lints that point at faults; style hints are off.
+  - **Verified in CI** on the branch: all nine [Android jobs](https://github.com/00-1/pulsefire/actions/runs/50511697110) at 6c6f6de, with the soak, and the [emulator](https://github.com/00-1/pulsefire/actions/runs/50512129426) at d297e82. [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50511018202) passed on an earlier version of the same change. On the host all 684 Quest library tests pass at d297e82.
+  - **Untested on a controller.** The 10 ms allowed for the motor is a guess, so the pulses may still sit a little early or late (**pulses on the beat** in [headset-checks](docs/headset-checks.md)).
