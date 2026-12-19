@@ -3,11 +3,13 @@
 //! at the fair, bollards and kerb stones in the streets, driftwood by the
 //! sea, aerials in the snow, toadstools and logs in the wood, vents and pipes
 //! on the engine's plates, dry scrub, cable drums and lightning rods on the
-//! mesas, rice shoots and stone lanterns in the paddies). Each is under a metre, stays inside its column of ground and keeps
-//! clear of what already stands there.
+//! mesas, rice shoots and stone lanterns in the paddies, daisies and clover
+//! in the meadow, basalt stubs and glowing coals on the black rock). Each is
+//! under a metre, stays inside its column of ground and keeps clear of what
+//! already stands there.
 //!
 //! Biomes get their set from the last song of the catalogue backwards;
-//! Undertow is full to its vertex budget and the first four have none yet.
+//! Undertow is full to its vertex budget and the first two have none yet.
 
 use super::{count, land, spot, Faces, Grid, Mat, FIELD_TOP, FIELD_X, FLOOR, HALF, PIECE_M, TOP_SEEN, W};
 
@@ -56,6 +58,14 @@ enum Bit {
     Shoots,
     /// A stone lantern, some of them lit.
     Lantern,
+    /// One or two daisies with a pale head.
+    Daisy,
+    /// A low patch of clover.
+    Clover,
+    /// Two or three stubs of basalt column in steps.
+    Basalt,
+    /// A crust of cinder over coals that show through a crack.
+    Coals,
 }
 
 /// What lies around in a biome, by weight, and the share of level columns that
@@ -72,13 +82,19 @@ fn kit(theme: usize) -> (&'static [(Bit, f32)], f32) {
         // Salt Radio: snow over the frozen river, the station's aerials.
         9 => (&[(Bank, 4.0), (Shard, 2.0), (Stone, 1.5), (Aerial, 1.0)], 0.04),
         // Moth Parade: the floor of a wood at night.
-        8 => (&[(Toadstool, 3.0), (Tuft, 2.0), (Log, 2.0), (Stone, 1.0)], 0.03),
+        8 => (&[(Toadstool, 3.0), (Tuft, 2.0), (Log, 2.0), (Stone, 1.0)], 0.026),
         // Parallax Engine: fittings on level plates.
         7 => (&[(Bolt, 3.0), (Vent, 2.0), (Pipe, 2.0), (Mound, 1.5), (Crate, 1.0)], 0.07),
         // Copper Circuit: scrub and old works on the mesas.
         5 => (&[(Stone, 3.0), (Scrub, 2.5), (Mound, 1.5), (Coil, 1.0), (Rod, 1.0)], 0.06),
         // Lantern Drift: rice in the paddies, lanterns on their banks.
         4 => (&[(Shoots, 4.0), (Tuft, 1.5), (Stone, 1.5), (Lantern, 1.0)], 0.07),
+        // Static Bloom: a mown meadow; the garden and its giant flowers stand
+        // tall, so this stays light (the biome is near its budget).
+        3 => (&[(Daisy, 3.0), (Clover, 2.0), (Stone, 1.0)], 0.026),
+        // Ember Relay: black rock by the lava; the coals give the darkest
+        // place a few warm points between its drops.
+        2 => (&[(Basalt, 2.5), (Coals, 2.0), (Stone, 2.0), (Mound, 1.0)], 0.08),
         _ => (&[], 0.0),
     }
 }
@@ -182,6 +198,10 @@ fn put(f: &mut Faces, theme: usize, piece: usize, n: usize, bit: Bit, [x, y, z]:
         Bit::Rod => [0.1, 0.1],
         Bit::Shoots => [0.1, 0.4],
         Bit::Lantern => [0.2, 0.2],
+        Bit::Daisy => [0.3, 0.3],
+        Bit::Clover => [0.35, 0.3],
+        Bit::Basalt => [0.35, 0.3],
+        Bit::Coals => [0.4, 0.3],
         _ => [0.45, 0.45],
     };
     let (x, z) = (x + jig(1, size[0]), z + jig(2, size[1]));
@@ -282,6 +302,33 @@ fn put(f: &mut Faces, theme: usize, piece: usize, n: usize, bit: Bit, [x, y, z]:
             f.block([x, y + 0.52, z], [0.26, 0.24, 0.26], if f.drop || r(3) < 0.5 { Mat::Glow } else { Mat::Dark });
             f.block([x, y + 0.7, z], [0.4, 0.1, 0.4], Mat::Rock);
         }
+        Bit::Daisy => {
+            let h = 0.3 + 0.2 * r(3);
+            f.block([x - 0.1, y + h / 2.0, z], [0.06, h, 0.06], Mat::Leaf);
+            f.block([x - 0.1, y + h + 0.04, z], [0.2, 0.08, 0.2], Mat::Pale);
+            if r(4) < 0.5 {
+                f.block([x + 0.15, y + 0.12, z + 0.15], [0.05, 0.24, 0.05], Mat::Leaf);
+                f.block([x + 0.15, y + 0.27, z + 0.15], [0.16, 0.06, 0.16], Mat::Pale);
+            }
+        }
+        Bit::Clover => {
+            f.block([x, y + 0.05, z], [0.7, 0.1, 0.6], Mat::Leaf);
+            f.block([x - 0.1, y + 0.13, z + 0.05], [0.36, 0.06, 0.3], Mat::Leaf);
+        }
+        Bit::Basalt => {
+            // Steps down from the back, so the tops show on approach.
+            let tall = 0.5 + 0.3 * r(3);
+            f.block([x - 0.12, y + tall / 2.0, z - 0.12], [0.3, tall, 0.3], Mat::Dark);
+            f.block([x + 0.16, y + tall * 0.3, z - 0.06], [0.28, tall * 0.6, 0.28], Mat::Rock);
+            if r(4) < 0.6 {
+                f.block([x, y + 0.1, z + 0.2], [0.26, 0.2, 0.22], Mat::Dark);
+            }
+        }
+        Bit::Coals => {
+            f.block([x, y + 0.08, z], [0.8, 0.16, 0.6], Mat::Dark);
+            let crack = if f.drop || r(3) < 0.35 { Mat::Glow } else { Mat::Flow };
+            f.block([x + 0.1 * (r(4) - 0.5), y + 0.17, z], [0.5, 0.04, 0.1], crack);
+        }
         Bit::Mound => unreachable!(),
     }
 }
@@ -299,9 +346,9 @@ mod tests {
     use crate::terrain::{grid, PIECES, THEMES};
 
     #[test]
-    fn the_later_songs_have_busy_ground_and_the_rest_none_yet() {
+    fn the_later_songs_have_busy_ground_and_the_first_two_none_yet() {
         for theme in 0..THEMES {
-            assert_eq!(covers(theme), theme >= 4 && theme != 6, "theme {theme}");
+            assert_eq!(covers(theme), theme >= 2 && theme != 6, "theme {theme}");
             for piece in 0..PIECES {
                 let n = bits(theme, piece, &grid(theme, piece)).len();
                 if covers(theme) {
