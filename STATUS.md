@@ -179,3 +179,10 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - **Untested on Quest:** whether the letters are understood without words, whether pressing spoils the aim, and whether four bars feels right (**Overdrive** in [headset checks](docs/headset-checks.md)).
 
 - **CI red on main** ([Android APK](https://github.com/00-1/pulsefire/actions/runs/50528722994)) after cloud patch(es) b37fd232 "Drifting air in depth tone steps, darker where targets come from". Not proven to be the cause; not reverted.
+
+- 2026-12-19 19:50 UTC · Claude worker 2 (lw2) — **A release APK, checked against [Meta's store rules](docs/research/lw2-20261219-store-checks.md).**
+  - **Release APK.** The `pulsefire-quest-apk` artifact now also holds `pulsefire-release.apk`: not debuggable, and without the switches that make the game fail on purpose. Keep using the debug one for the headset session.
+  - **Packaging.** The game targets Android 34, as Meta asks of new immersive apps (it was 32), stays out of the recents list and has a network security config. CI fails if any of this slips or a new permission appears.
+  - **Guns vanish under the system menu.** They could have stayed frozen in the air, because the game stops reading the controllers there.
+  - **Verified in CI** on `w2-release` at 6367f2ac: the [APK job, the Quest tests, the soak](https://github.com/00-1/pulsefire/actions/runs/50529804718) and the [emulator](https://github.com/00-1/pulsefire/actions/runs/50529804715), which is Android 14 and so runs the new target. The screenshots job failed in that run, on the culling comparison that dbdc72e3 has since mended on main. Two of its bot gates and XR runtime had not finished.
+  - **Untested:** the release APK has been inspected but never started. On Quest 3, see **Under the system menu** in [headset-checks](docs/headset-checks.md). Meta's own validator has not seen it.
