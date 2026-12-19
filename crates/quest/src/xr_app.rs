@@ -930,6 +930,9 @@ unsafe fn run_vulkan(
             recentre.interrupted();
             let mut host = XrHost { retry_audio: &mut retry_audio, audio: audio.as_ref(), fake: &mut fake, session: &session, pcm: &mut pcm, early: &mut early, slots: &slots, refresh_ext: avail.fb_display_refresh_rate, motors: None };
             game.suspend(&mut host);
+            // The headset may be coming off: Android can end the process
+            // from here on without another frame.
+            slots.retry_now();
         }
         if !lc.running() {
             // Not while a stream is being opened: that one is closed next.
@@ -1045,6 +1048,9 @@ unsafe fn run_vulkan(
             }
         }
         let tracked = flags.contains(xr::ViewStateFlags::ORIENTATION_TRACKED | xr::ViewStateFlags::POSITION_TRACKED);
+        if lc.display_gap(t_display, game.playing()) {
+            log::warn!("no picture for over {} ms mid-song: pausing", crate::lifecycle::STALL_NS / 1_000_000);
+        }
         let live = lc.view_input(views_ok && fs.should_render, tracked, t_display, game.playing());
         recentre.views(live.then_some((head, yaw)), tracked, t_display);
 
@@ -1220,6 +1226,7 @@ unsafe fn run_vulkan(
                     }
                     if game.screen() == pulsefire_game::Screen::SongSelect {
                         slots.take_failed_replays(|name| game.fe.forget_saved_replay(name));
+                        slots.take_landed_replays(|name| game.fe.set_saved_replay(name));
                     }
                     if game.screen() != pulsefire_game::Screen::Playing {
                         slots.retry(std::time::Instant::now());
@@ -2301,7 +2308,7 @@ fn locate_hand(space: &xr::Space, stage: &xr::Space, time: xr::Time) -> Option<(
         rot: [p.orientation.x, p.orientation.y, p.orientation.z, p.orientation.w],
         valid,
     };
-    Some((pose, loc.location_flags))
+    input_poll::usable(pose).then_some((pose, loc.location_flags))
 }
 
 fn eye_matrix(v: &xr::View) -> math::Mat4 {

@@ -144,6 +144,8 @@ pub struct Lifecycle {
     /// A pause is due after draining events or locating the head.
     pending_pause: bool,
     audio_pending: bool,
+    /// When the last frame was to be seen.
+    last_display: Option<i64>,
     /// Trigger gates must be reset before the next input sync.
     reset_gates: bool,
     presence: Presence,
@@ -261,6 +263,17 @@ impl Lifecycle {
         self.reset_gates = true;
     }
 
+    /// After the frame wait, before [`Self::view_input`]. The song runs on
+    /// the audio clock through a compositor stall, so the next frame would
+    /// judge targets nobody could see. A long one pauses instead, and
+    /// RESUME plays those beats again. True if it did.
+    pub fn display_gap(&mut self, display_ns: i64, playing: bool) -> bool {
+        let gap = self.last_display.replace(display_ns).map_or(0, |last| display_ns.saturating_sub(last));
+        let stalled = playing && !self.suspended && gap > STALL_NS;
+        self.pending_pause |= stalled;
+        stalled
+    }
+
     /// May this frame supply input? Keep the song and its trigger gates
     /// live through a brief dropout. A manual pause is still foreground,
     /// so the app must tell us whether the controls are for live play.
@@ -366,6 +379,10 @@ impl Lifecycle {
         FrameCall::Frame { foreground }
     }
 }
+
+/// No picture for this long mid-song pauses it: about a beat. Shorter
+/// hitches cost at most a target, and a pause would cost more.
+pub const STALL_NS: i64 = 500_000_000;
 
 /// Views that are valid but never reported tracked count as tracked after
 /// this long. After tracking has worked, Lifecycle excludes untracked
@@ -959,6 +976,7 @@ mod tests {
                 self.d.tick_audio();
                 return;
             }
+            self.lc.display_gap(self.d.t_ns, self.d.app.playing());
             let live = self.lc.view_input(views_ok && should_render, tracked, self.d.t_ns, self.d.app.playing());
             if self.lc.take_gate_reset() {
                 self.gates = Default::default();
@@ -1165,6 +1183,36 @@ mod tests {
         s.frames(1);
         s.click(Act::Resume);
         assert_eq!(s.d.screen(), Screen::Playing);
+    }
+
+    #[test]
+    fn a_long_stall_of_the_picture_pauses_before_unseen_targets_are_judged() {
+        for (ms, pauses) in [(200, false), (480, false), (1000, true)] {
+            let mut s = Sim::new();
+            s.click(Act::Play);
+            s.click(Act::Start);
+            s.d.bot_until(90 * 8, |_| false);
+            s.frame(true, true);
+            assert_eq!(s.d.screen(), Screen::Playing);
+            let at = s.d.app.running().unwrap().2;
+            // The sound plays on; the next frame is this much later.
+            for _ in 0..ms * 90 / 1000 {
+                s.d.t_ns += 1_000_000_000 / 90;
+                s.d.tick_audio();
+            }
+            let misses = s.d.app.running().unwrap().0.score.miss;
+            s.frame(true, true);
+            assert_eq!(s.d.screen() == Screen::Paused, pauses, "{ms} ms");
+            if pauses {
+                let (play, _, now) = s.d.app.running().unwrap();
+                assert_eq!((play.score.miss, now), (misses, at), "nothing unseen was judged");
+                s.frames(5);
+                s.click(Act::Resume);
+                assert_eq!(s.d.screen(), Screen::Playing);
+                s.frames(90);
+                assert_eq!(s.d.screen(), Screen::Playing, "one stall pauses once");
+            }
+        }
     }
 
     #[test]

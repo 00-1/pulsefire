@@ -171,6 +171,16 @@ mod tests {
         p.update(tg.frame, t, &mut cues);
     }
 
+    #[test]
+    fn a_burst_of_hits_keeps_the_newest_and_never_grows_the_list() {
+        let mut p = chart("tap 960 1 any c2\n");
+        for i in 0..20 {
+            p.startle([i as f32, 1.0, -6.0], REACH, f64::from(i) * 0.01);
+        }
+        assert_eq!((p.startles.len(), p.startles.capacity()), (MAX_STARTLES, MAX_STARTLES));
+        assert_eq!(p.startles.last().unwrap().pos[0], 19.0);
+    }
+
     fn bodies(scene: &Scene) -> Vec<Instance> {
         scene.lists[BASE_MESHES..BASE_MESHES + enemies::SPECIES].iter().flatten().copied().collect()
     }

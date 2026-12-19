@@ -1665,9 +1665,11 @@ impl App {
                     self.cues.push(Cue::Haptic { hand, amplitude: 0.5, ms: 40 });
                 }
                 self.fe.endless_cleared(&score, &mut self.cmds);
-                // Both ends are on beats. The tail beat has no targets.
+                // Both ends are on beats. The tail beat has no targets: one
+                // spent there still pays for its whole length and no more.
                 let beat = |frame| r.prep.beat_index(frame, self.rate);
-                let overdrive_beats = r.endless.as_ref().map_or(0, |e| (beat(score.overdrive.end) - beat(e.cut)).max(0));
+                let whole = pulsefire_core::judge::OVERDRIVE_BEATS as i64;
+                let overdrive_beats = r.endless.as_ref().map_or(0, |e| (beat(score.overdrive.end) - beat(e.cut)).clamp(0, whole));
                 self.endless_carry = Some(EndlessCarry { score, arena: Some(r.play.judge.arena), hand_loss: r.hand_loss, hand: r.hand, overdrive_beats });
             }
             self.run_commands(host, self.placed_head);

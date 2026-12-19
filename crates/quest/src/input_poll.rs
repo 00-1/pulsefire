@@ -83,6 +83,14 @@ pub struct Press {
     pub xr_to_mono: Option<i64>,
 }
 
+/// Whether a located pose is made of numbers, whatever its flags say. One
+/// that is not would fire a shot nobody can judge and leave a replay that
+/// never loads.
+#[cfg(any(test, target_os = "android", feature = "xr-desktop"))]
+pub(crate) fn usable(p: HandPose) -> bool {
+    p.pos.iter().chain(&p.rot).all(|c| c.is_finite()) && p.rot.iter().any(|c| *c != 0.0)
+}
+
 impl Press {
     /// Prefer the edge. If history is missing, try one closer observation
     /// before using the predicted hand. Use the offset from this poll even

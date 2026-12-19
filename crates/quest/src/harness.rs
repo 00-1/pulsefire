@@ -288,6 +288,8 @@ pub struct Driver {
     frozen_head: Option<[f32; 3]>,
     /// The runtime calls the head tracked, but its position is not a number.
     glitched_head: bool,
+    /// The same of the way it faces.
+    glitched_turn: bool,
     head: [f32; 3],
     hands: [[f32; 3]; 2],
     buf: Vec<f32>,
@@ -363,6 +365,7 @@ impl Driver {
             tracked: [true; 2],
             frozen_head: None,
             glitched_head: false,
+            glitched_turn: false,
             head: HEAD,
             hands: HANDS,
             buf: vec![0.0; 2 * STEP as usize],
@@ -457,7 +460,7 @@ impl Driver {
             display_ns: self.t_ns,
             head: if self.glitched_head { [f32::NAN; 3] } else { self.frozen_head.unwrap_or_else(|| shifted(self.head, motion)) },
             head_lost: self.frozen_head.is_some(),
-            head_rot: math::QUAT_ID,
+            head_rot: if self.glitched_turn { [f32::NAN; 4] } else { math::QUAT_ID },
             yaw: 0.0,
             hands,
             aim_tracked: tracked,
