@@ -24,14 +24,18 @@ pub fn bounds(mesh: &MeshSet) -> Vec<Bounds> {
 }
 
 fn measure(vertices: &[Vertex]) -> Bounds {
+    enclose(vertices.iter().map(|v| v.pos))
+}
+
+fn enclose(points: impl Iterator<Item = [f32; 3]>) -> Bounds {
     // Include the optional back faces too. Roll in terrain.vert rotates
     // about local Z, so one swept XY bound covers every wheel angle.
     let mut lo = [f32::INFINITY; 3];
     let mut hi = [f32::NEG_INFINITY; 3];
-    for v in vertices {
+    for point in points {
         for i in 0..3 {
-            lo[i] = lo[i].min(v.pos[i]);
-            hi[i] = hi[i].max(v.pos[i]);
+            lo[i] = lo[i].min(point[i]);
+            hi[i] = hi[i].max(point[i]);
         }
     }
     let extent = |i: usize| lo[i].abs().max(hi[i].abs());
@@ -100,15 +104,26 @@ struct Block {
     faces: [Face; BLOCK / FACE],
 }
 
+impl Partition {
+    fn new(blocks: Vec<Block>) -> Self {
+        // The two opposite corners carry every axis extremum. Reuse
+        // those instead of streaming all the terrain vertices again.
+        let groups = blocks
+            .chunks(GROUP)
+            .map(|chunk| enclose(chunk.iter().flat_map(|b| [b.bounds.lo, b.bounds.hi])))
+            .collect();
+        Self { groups, blocks }
+    }
+}
+
 pub fn blocks(mesh: &MeshSet) -> Vec<Partition> {
     mesh.ground
         .iter()
         .take(2 * crate::terrain::THEMES * crate::terrain::PIECES)
         .map(|p| {
             let vertices = &mesh.vertices[p.first as usize..(p.first + p.all) as usize];
-            Partition {
-                groups: vertices.chunks(GROUP * BLOCK).map(measure).collect(),
-                blocks: vertices
+            Partition::new(
+                vertices
                     .chunks(BLOCK)
                     .map(|v| {
                         let bounds = measure(v);
@@ -119,7 +134,7 @@ pub fn blocks(mesh: &MeshSet) -> Vec<Partition> {
                         Block { bounds, faces }
                     })
                     .collect(),
-            }
+            )
         })
         .collect()
 }
@@ -433,10 +448,7 @@ mod tests {
             },
             faces,
         };
-        let partition = Partition {
-            groups: vec![Bounds { ..block.bounds }],
-            blocks: vec![block],
-        };
+        let partition = Partition::new(vec![block]);
         let mut g = Ground {
             piece: 0,
             behind: false,
@@ -486,14 +498,7 @@ mod tests {
             all: 6 * b + 12,
         };
         let mut draws = Vec::new();
-        let blocks = Partition {
-            groups: vec![Bounds {
-                lo: [0., 0., -1.],
-                hi: [10., 0., -1.],
-                radius: 10.,
-            }],
-            blocks,
-        };
+        let blocks = Partition::new(blocks);
         let mut extra = 1;
         assert!(stereo.append(&mut draws, &mut extra, 7, &g, p, Some(&blocks)));
         let ranges = |ds: &[Draw]| {
