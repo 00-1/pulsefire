@@ -192,6 +192,8 @@ fn watch_reaches_the_last_replay_batch_after_a_dropped_final_poll() {
     for _ in 0..90 * 240 {
         let run = rig.app.run.as_ref().expect("WATCH ended before the shot");
         if run.last_frame >= tail + 1600 {
+            assert_eq!(run.play.replay.inputs.capacity(), 0);
+            assert_eq!(run.play.replay.poses.capacity(), 0);
             assert_eq!(run.play.score.stray, expected.stray);
             assert_eq!(run.play.score.health, expected.health);
             assert_eq!(run.play.score.score, expected.score);

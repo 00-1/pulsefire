@@ -644,12 +644,29 @@ impl Play {
 
     /// A run in a given arena (head position, seated grid, note speed).
     pub fn with_arena(chart: &Chart, rate: u32, arena: Arena) -> Play {
+        let mut p = Self::build(chart, rate, arena, Replay::new(chart, rate, &arena, true));
+        // Reserve the pose track before live play, including count-in and tail.
+        let secs = p.judge.last_frame().max(0) as f64 / f64::from(rate) + 15.0;
+        p.replay.poses.reserve((secs / POSE_INTERVAL_SECS) as usize);
+        p
+    }
+
+    /// WATCH already owns both tracks. Keep only their header here.
+    pub(crate) fn for_watch(chart: &Chart, header: pulsefire_core::replay::ReplayHeader) -> Play {
+        let replay = Replay { header, inputs: Vec::new(), poses: Vec::new() };
+        let mut p = Self::build(chart, header.rate, header.arena(), replay);
+        p.set_modifier(Modifier::from_flags(header.flags));
+        p.set_no_fail(header.flags & pulsefire_core::replay::FLAG_NO_FAIL != 0);
+        p
+    }
+
+    fn build(chart: &Chart, rate: u32, arena: Arena, replay: Replay) -> Play {
         PLAYS_BUILT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let mut p = Play {
             judge: Judge::new(chart, rate, arena),
             view: View::default(),
             last_err: None,
-            replay: Replay::new(chart, rate, &arena, true),
+            replay,
             score: ScoreState::new(chart.difficulty, true),
             pending: Vec::with_capacity(8),
             was_held: [false; 2],
@@ -696,10 +713,6 @@ impl Play {
             title: chart.title.clone(),
         };
         p.dodge = p.judge.obstacles().clone();
-        // Pose track for the whole song plus count-in and tail, allocated
-        // now so recording never reallocates on the XR thread.
-        let secs = p.judge.last_frame().max(0) as f64 / f64::from(rate) + 15.0;
-        p.replay.poses.reserve((secs / POSE_INTERVAL_SECS) as usize);
         p
     }
 
@@ -969,21 +982,13 @@ impl Play {
     /// pause rewind, a release edge behind a later aim sample), so the
     /// watch scores exactly like the run did.
     pub fn watch(&mut self, inputs: &[Input], next: &mut usize, now: i64, t: f64, cues: &mut Vec<Cue>) {
-        let mut first = true;
+        self.clear_outcomes();
         while let Some(&i) = inputs.get(*next).filter(|i| i.frame <= now) {
             self.feed(i, t, cues);
             *next += 1;
-            if std::mem::take(&mut first) {
-                self.update(i.frame, t, cues);
-            } else {
-                self.continue_update(i.frame, t, cues);
-            }
+            self.judge_pending(i.frame, t, cues);
         }
-        if first {
-            self.update(now, t, cues);
-        } else {
-            self.continue_update(now, t, cues);
-        }
+        self.judge_pending(now, t, cues);
     }
 
     /// Judge pending shots and expire overdue notes at song frame `now`.
@@ -998,10 +1003,6 @@ impl Play {
 
     /// Settle another buffered poll, retaining earlier outcomes for this display frame.
     pub fn continue_update(&mut self, now: i64, t: f64, cues: &mut Vec<Cue>) {
-        if let Some(notes) = &self.hit_notes {
-            self.milestone_key = notes.key_at(self.milestone_key_home, now);
-        }
-        let start = self.outcomes.len();
         // Record each batch in the order the judge takes it, after a Sync
         // when it holds an input older than judgement has settled to, so
         // replays and watches (one input at a time) judge it like live play.
@@ -1010,6 +1011,14 @@ impl Play {
             self.replay.record(&[sync]);
         }
         self.replay.record(&self.pending);
+        self.judge_pending(now, t, cues);
+    }
+
+    fn judge_pending(&mut self, now: i64, t: f64, cues: &mut Vec<Cue>) {
+        if let Some(notes) = &self.hit_notes {
+            self.milestone_key = notes.key_at(self.milestone_key_home, now);
+        }
+        let start = self.outcomes.len();
         self.judge.update_inputs(&self.pending, now, &mut self.outcomes);
         // Judge::resolve emits one note, half or pip with a hand for
         // every press, in batch order. Keep the rays until feedback has

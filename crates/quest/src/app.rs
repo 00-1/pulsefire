@@ -2337,12 +2337,10 @@ impl App {
             }
             Command::WatchReplay => {
                 if let Some(lr) = &self.last_run {
-                    let modifier = Modifier::from_flags(lr.replay.header.flags);
-                    let mut play = Play::with_arena(&lr.prep.replay_chart(lr.diff, &lr.replay.header), self.rate, lr.replay.header.arena());
-                    play.set_modifier(modifier);
+                    let mut play = Play::for_watch(&lr.prep.replay_chart(lr.diff, &lr.replay.header), lr.replay.header);
+                    let modifier = play.modifier();
                     play.view = view_of(&self.fe.profile, lr.prep.spec.id);
                     play.tune(&lr.prep.hit_notes);
-                    play.set_no_fail(lr.replay.header.flags & pulsefire_core::replay::FLAG_NO_FAIL != 0);
                     let last_note = play.judge.last_frame();
                     play.progress_end = Some(last_note);
                     let count_in = CountIn::opening(&lr.prep, self.rate);
