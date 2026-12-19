@@ -1,7 +1,7 @@
 //! What was built along the way: a gate over it every eight bars, towers and
 //! viaducts beside it, ruins, bridges and loose stones in the valley,
-//! First Light's abbey, Glasswork's crystal towers and Night Courier's
-//! railway (`city`).
+//! First Light's abbey, Glasswork's crystal towers, Second Wind's lighthouse
+//! and jetty (`harbour`) and Night Courier's railway (`city`).
 //!
 //! A gate stands on a bar line, so the player passes under it on a downbeat.
 //! Nothing here enters the targets' space: gates are above [`FIELD_SKY`],
@@ -13,6 +13,7 @@ use super::*;
 mod abbey;
 mod city;
 mod glass;
+mod harbour;
 
 /// Targets stay below this, so a gate may cross the way above it.
 pub(super) const FIELD_SKY: f32 = 15.0;
@@ -41,6 +42,7 @@ enum Gate {
 enum Side {
     Abbey,
     Crystal,
+    Lighthouse,
     Tower,
     Stack,
     Temple,
@@ -74,7 +76,7 @@ fn sides(theme: usize) -> [Side; 3] {
         7 => [Viaduct, Tower, Temple],
         8 => [Stack, Tower, Temple],
         9 => [Tower, Viaduct, Stack],
-        10 => [Stack, Tower, Viaduct],
+        10 => [Stack, Lighthouse, Viaduct],
         11 => [Viaduct, Tower, Temple],
         _ => [Tower, Viaduct, Tower],
     }
@@ -93,7 +95,7 @@ fn side_of(theme: usize, piece: usize) -> Option<(Side, f32)> {
 
 /// Whether a structure stands at (`x`, `z`) of a piece, so that no tree does.
 pub(super) fn taken(theme: usize, piece: usize, x: f32, z: f32) -> bool {
-    if city::taken(theme, x) {
+    if city::taken(theme, x) || harbour::taken(theme, piece, x, z) {
         return true;
     }
     if piece == GATE && x.abs() > 14.0 && (z - MID).abs() < 3.5 {
@@ -131,6 +133,9 @@ impl Faces {
         }
         if theme == city::THEME {
             self.railway(piece);
+        }
+        if theme == harbour::THEME {
+            self.harbour(piece);
         }
         for k in 0..4 {
             self.ruin(theme, piece, k);
@@ -243,6 +248,7 @@ impl Faces {
         match kind {
             Side::Abbey => self.abbey(side),
             Side::Crystal => self.crystals(piece, side),
+            Side::Lighthouse => self.lighthouse(piece, side),
             // A ruined keep: battlements, one corner fallen, slits of light.
             Side::Tower => {
                 let h = 11.0 + (4.0 * r(1)).round();

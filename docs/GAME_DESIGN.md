@@ -529,14 +529,14 @@ The results screen shows:
 
 ## 8. Feel and juice
 
-All feedback is launched from the shot or judgement event in the same tick. SFX go through the bounded one-shot queue, so the song schedule is never affected.
+Shot clicks and judgement sounds go straight to the bounded one-shot queue. The mixer starts movement warnings and the boss growl at their scheduled song frames, independent of INPUT calibration and display timing. Both paths share the SFX volume and eight voices. A warning takes priority over a hit, and a hit takes priority over the growl.
 
 | Event | Sound (procedural) | Haptic (duration / amplitude, × strength) | Visual |
 | --- | --- | --- | --- |
-| Shot (any edge) | 6 ms band-passed noise click; left hand pitched 10% lower than right | 10 ms / 0.30 | Barrel kick-back spring, 90 ms tracer |
-| Perfect | Two inharmonic resonances tuned to the song key's current chord tone plus a bright tick, 90 ms | 25 ms / 0.90 | The enemy breaks into 24 voxels in its own colours, in two fans either side of the shot, which thin out in a dither order; white flash ring, "PERFECT" text |
-| Great | One resonance plus a falling sine, 80 ms | 20 ms / 0.70 | 16 voxels, ring |
-| Good | Falling sine plus filtered noise, 60 ms, −4 dB | 15 ms / 0.50 | 8 grey voxels, dim ring |
+| Shot (any edge) | Noise click and falling blip, up to 80 ms. Left hand pitched 10% lower than right | 10 ms / 0.30 | Barrel kick-back spring, 90 ms tracer |
+| Perfect | Target note, inharmonic partial and bright tick, up to 120 ms | 25 ms / 0.90 | The enemy breaks into 24 voxels in its own colours, in two fans either side of the shot, which thin out in a dither order; white flash ring, "PERFECT" text |
+| Great | Target note plus a falling sine, up to 120 ms | 20 ms / 0.70 | 16 voxels, ring |
+| Good | Falling sine plus filtered noise, up to 100 ms | 15 ms / 0.50 | 8 grey voxels, dim ring |
 | Miss (expired) | Soft low down-sweep, −10 dB, no transient | none | Target crumbles into eight grey blocks that sink 0.3 m over 200 ms, red "MISS" |
 | Stray | Dull clink, −8 dB | 8 ms / 0.20 | Tracer only |
 | Mine hit | Bitcrushed noise crunch, 150 ms | 80 ms / 1.00 | Purple voxels and shockwave, brief arena desaturation (not on reduced-motion) |
@@ -548,13 +548,23 @@ All feedback is launched from the shot or judgement event in the same tick. SFX 
 | Combo 25 / 50 / 100 / every 100 | Pitched accent arpeggio (3 notes, in key) | 3 × 12 ms / 0.6 | Combo counter swells, accent ring on the strike shell |
 | Life under 25% | The music closes in: a low-pass from 18 kHz down to 2.5 kHz with the life left. Feedback and obstacle cues stay clear | Under 20%, a heartbeat on every beat, both hands: 30 ms / 0.25, left out where a hit is still being felt | The life bar turns red |
 | Life back over 25% (after being under 20%) | A rising fifth in the song's key, 200 ms | none | The life bar turns green |
-| The boss rises, 1.8 s before its first target | A low growl that swells and climbs a fifth, gone before the target is out | none | It comes up out of the valley |
+| The boss rises, 1.8 s before the fight's first beat | A low growl swells and climbs a fifth for 1.7 s, leaving 100 ms clear | none | It comes up out of the valley |
 | Run failed | A detuned buzz sinking two octaves, 400 ms, over a 1.5 s sweep of the music to 150 Hz | 120 ms / 0.80, both hands | Targets dissolve |
 | Song cleared (last note judged, run alive) | Combo arpeggio: once for CLEAR, twice for FULL COMBO, three times for ALL PERFECT | 40 ms / 0.70 per arpeggio | `finale.rs`: the word above the HUD, light columns, a ring per arpeggio and 64 voxels during the 2 s tail. Reduce motion keeps only the word and steady columns. Not in the tutorial, section practice or calibration |
 
-**Graded hits.** The table gives base pulses. Amplitude rises in equal steps from base at ×1 to base + 0.10 at ×8. Early and late hits then lose up to 25% at the Good limit. Burst pips keep 80% of that strength. HAPTICS scales the result.
+**Boss entrance.** Pausing, seeking or failing releases the growl over 1 ms. If the mixer already reached the entrance, rewinding for the resume count-in skips it, including in ENDLESS. Each fresh section practice pass gets its own entrance.
 
-A second hit on the same hand less than 150 ms later lasts only 11 ms (Perfect), 9 ms (Great) or 7 ms (Good). A completed twin pulses both hands for the full duration and strength of its grade and resets both timers. Mines always keep their warning pulse.
+**Graded hits.** The table gives ordinary pulses. Armour plates knock, the exposed core lands harder and splitter shards give a short tick. The PCM carrier is capped at a quarter of the controller sample rate.
+
+| Hit | Good | Great | Perfect | PCM carrier |
+| --- | --- | --- | --- | --- |
+| Armour plate | 18 ms | 23 ms | 28 ms | 135 Hz |
+| Exposed core | 24 ms | 29 ms | 34 ms | 105 Hz |
+| Splitter shard | 13 ms | 16 ms | 19 ms | 230 Hz |
+
+Amplitude rises in equal steps from base at ×1 to base + 0.10 at ×8. Early and late hits then lose up to 25% at the Good limit. Follow-up pips keep 80% of that strength, except the exposed core, which keeps the full timing-adjusted pulse. HAPTICS scales the result.
+
+A second hit on the same hand less than 150 ms later, even on armour or shards, lasts only 11 ms (Perfect), 9 ms (Great) or 7 ms (Good). A completed twin pulses both hands for the full duration and strength of its grade and resets both timers. Mines always keep their warning pulse.
 
 The three danger rows (`quest/src/danger.rs`) only apply to runs that can fail: not NO FAIL, the tutorial, section practice or calibration.
 
@@ -592,7 +602,7 @@ The three danger rows (`quest/src/danger.rs`) only apply to runs that can fail: 
 
 * SFX are high-passed at 250 Hz (the kick and bass own the low end), and the SFX bus peaks at least 6 dB below the drum bus.
 * Small speakers lose the kick's fundamental. An opt-in stage (`audio/src/speaker.rs`) adds its harmonics 2 to 4, does the same for the bass, and trims the music below 80 Hz. Whether it becomes the default on the built-in speakers is decided on the headset (pass F2).
-* Tails are trimmed to 120 ms, or to the next 16th if that is sooner.
+* Ordinary feedback tails last at most 120 ms or one sixteenth note, whichever is shorter. Mines, combo accents, recovery, failure and the boss entrance keep their own lengths.
 * At most 8 SFX voices play at once. When full, cosmetic voices are dropped (and counted) before hit voices. If all eight are busy with feedback, a dodge or duck warning takes the oldest voice it can use. A new sound cannot replace a warning already playing.
 * In the target field, feedback flashes stay at or below 40% of the brightness of an imminent target. The distant scenery and the platform rim have separate limits below.
 * Combo accents are ducked under a hit on the same tick.
