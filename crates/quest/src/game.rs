@@ -24,14 +24,16 @@ use pulsefire_audio::synth::Sfx;
 use pulsefire_audio::SfxCmd;
 use pulsefire_core::chart::{Chart, Hand, NoteKind};
 use pulsefire_core::geom::{ray_sphere, Ray, Vec3};
-use pulsefire_core::judge::{Arena, HoldState, Input, InputKind, Judge, Judgement, Outcome, Part, Role, Target, TargetState};
+use pulsefire_core::judge::{Arena, Form, HoldState, Input, InputKind, Judge, Judgement, Outcome, Part, Role, Target, TargetState};
 use pulsefire_core::replay::{head_at, pose_at, HandSample, PoseSample, Replay};
 use pulsefire_core::score::ScoreState;
 use pulsefire_game::aim::AimPlot;
 use pulsefire_game::progress::SectionAcc;
 use pulsefire_game::tutorial::Demo;
 
-use crate::debris::{self, Burst, Voxel};
+use crate::boss::{self, Blow, Boss};
+use crate::debris::{self, Burst, Giant, Made, Voxel};
+use crate::enemies::{self, Species, Stance};
 use crate::finale::{Finale, Finish};
 use crate::math::{self, Quat, QUAT_ID};
 use crate::mesh::{MeshId, MESH_COUNT, RING_INNER};
@@ -161,8 +163,16 @@ pub const HALO_LEVEL: f32 = 0.55;
 /// Muzzle flash: duration and radius.
 const MUZZLE_SECS: f64 = 0.06;
 const MUZZLE_M: f32 = 0.09;
+/// A shielded one: its body and shield to the side of the weak spot, over
+/// the target's size.
+const GUARD_BODY: f32 = 0.55;
+const GUARD_SHIELD: f32 = 1.15;
+/// Centre of a left or right target's side mark, over its size: past the
+/// longest wing.
+const SIDE_MARK: f32 = 1.55;
+const TETHER_LINKS: usize = 9;
 const MAX_PARTICLES: usize = 512;
-/// GAME_DESIGN §8: Perfect 24 shards, Great 16, Good 8 (burst 1, 2/3, 1/3).
+/// GAME_DESIGN §8: Perfect 24 voxels, Great 16, Good 8 (burst 1, 2/3, 1/3).
 const PARTICLES_PER_HIT: usize = 24;
 /// GAME_DESIGN §2/§9: in a target's last 0.5 s its timing ring contracts
 /// from 3x the shell radius to the shell edge while its core brightens from
@@ -534,6 +544,8 @@ pub struct Play {
     pub progress_end: Option<i64>,
     /// The finish moment of a cleared whole song (`progress_end` set).
     pub finale: Option<Finale>,
+    /// Out for the end of a whole song's last drop.
+    boss: Option<Boss>,
     /// Accuracy per section: end frame, sum of weights, judged parts.
     sections: Vec<(i64, f64, u32)>,
     /// Where live shots landed against their targets.
@@ -598,6 +610,7 @@ impl Play {
             fail_t: None,
             progress_end: None,
             finale: None,
+            boss: None,
             sections: Vec::new(),
             aim: AimPlot::default(),
             pace: None,
@@ -656,6 +669,51 @@ impl Play {
     /// Keep accuracy apart for the sections that end at song frames `ends`.
     pub fn set_sections(&mut self, ends: impl Iterator<Item = i64>) {
         self.sections = ends.map(|e| (e, 0.0, 0)).collect();
+    }
+
+    /// The song's boss is out for the targets in frames `from..to`.
+    pub fn set_boss(&mut self, [from, to]: [i64; 2]) {
+        // As the score counts them: a Twin is one.
+        let hers = self.judge.targets().iter().filter(|g| g.kind != NoteKind::Mine && (from..to).contains(&g.frame));
+        let n = hers.filter(|g| !matches!(g.role, Role::TwinHalf { .. }) || g.sub == 0).count();
+        self.boss = Boss::new(from, to, n as u32);
+    }
+
+    /// The boss takes a blow: voxels fly off it, and all of it at the end.
+    fn boss_feels(&mut self, o: &Outcome, t: f64, cues: &mut Vec<Cue>) {
+        if !matches!(o.part, Part::Note | Part::Pip(_)) || matches!(o.judgement, Judgement::Stray | Judgement::MineHit | Judgement::MinePassed) {
+            return;
+        }
+        let Some(b) = &mut self.boss else { return };
+        // A miss is judged at its window's close: file it by its target.
+        let due = if o.judgement == Judgement::Miss && o.error == 0 { o.frame - self.judge.windows.good } else { o.frame - o.error };
+        let blow = b.decided(due, o.judgement != Judgement::Miss, t);
+        if blow == Blow::None {
+            return;
+        }
+        let dead = blow == Blow::Killed;
+        let [body, trim] = Boss::colours(&self.view);
+        let giant = Giant {
+            pos: boss::CENTRE,
+            radius: boss::SIZE * if dead { 0.9 } else { 0.4 },
+            body,
+            hot: [1.0, 0.95, 0.7],
+            made: Made { cells: enemies::cells(Boss::species(&self.view)), trim },
+            speed: if dead { 16.0 } else { 8.0 },
+            secs: if dead { 1.8 } else { 0.8 },
+            count: if dead { 96 } else { 4 },
+            seed: o.note_id.unwrap_or(0).wrapping_mul(17),
+        };
+        if !self.view.reduce_motion {
+            debris::fall_apart(&mut self.particles, MAX_PARTICLES, &giant, t);
+        }
+        if dead {
+            self.push_fx(Fx { kind: FxKind::Shock { radius: 14.0, secs: 0.7 }, pos: boss::CENTRE, t0: t, colour: [0.5, 0.48, 0.4] });
+            cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Milestone, pan: 0.0, gain: 0.8, variant: self.milestone_key }));
+            for hand in 0..2 {
+                cues.push(Cue::Haptic { hand, amplitude: 1.0, ms: 90 });
+            }
+        }
     }
 
     /// Accuracy of each section set with [`Play::set_sections`].
@@ -922,6 +980,7 @@ impl Play {
                 self.combo_break = t;
             }
             self.feedback(&o, t, cues);
+            self.boss_feels(&o, t, cues);
         }
         if self.finale.is_none() && self.progress_end.is_some() && !self.score.failed && self.judge.finished() {
             self.finale = Some(Finale::new(Finish::of(&self.score), t));
@@ -987,7 +1046,7 @@ impl Play {
             }
             // A few grey voxels where the shot went through.
             let p = a(self.judge.position(&tg, now));
-            let spark = Burst { pos: p, along: self.away(p), radius: self.judge.radius * 0.5, body: FIZZLE, hot: FIZZLE, force: 0.0, count: 6, seed: tg.id };
+            let spark = Burst { pos: p, along: self.away(p), radius: self.judge.radius * 0.5, body: FIZZLE, hot: FIZZLE, made_of: None, force: 0.0, count: 6, seed: tg.id };
             debris::shatter(&mut self.particles, MAX_PARTICLES, &spark, t);
         }
     }
@@ -1180,14 +1239,19 @@ impl Play {
         if burst > 0.0 && !self.view.reduce_motion {
             let count = (PARTICLES_PER_HIT as f32 * burst * (1.0 + 0.75 * heat) * if pip { 0.5 } else { 1.0 }).round() as u32;
             // The target breaks into its own colour, with the grade's in it.
-            let kind = o.note_id.and_then(|id| self.judge.targets().iter().find(|g| g.id == id)).map(|g| g.kind);
+            let target = o.note_id.and_then(|id| self.judge.targets().iter().find(|g| g.id == id && pip == matches!(g.role, Role::Pip(_)))).copied();
+            let kind = target.map(|g| g.kind);
             let body = match (o.judgement, kind) {
                 (Judgement::MineHit, _) => MINE_RIM,
                 (Judgement::Good, _) | (_, None) => colour,
                 (_, Some(k)) => kind_colour(k, &self.view.hands),
             };
-            let radius = self.judge.radius * 0.85 * if pip { 0.8 } else { 1.0 };
-            let b = Burst { pos: p, along: self.away(p), radius, body, hot: colour, force: burst, count, seed: variant.wrapping_mul(31) };
+            let radius = self.judge.radius * if pip { 0.8 } else { 1.0 };
+            let made_of = target.filter(|g| g.kind != NoteKind::Mine).map(|g| {
+                let s = self.species(&g);
+                Made { cells: enemies::cells(s), trim: enemies::trim(self.view.theme, s, kind_colour(g.kind, &self.view.hands), &self.view.hands) }
+            });
+            let b = Burst { pos: p, along: self.away(p), radius, body, hot: colour, made_of, force: burst, count, seed: variant.wrapping_mul(31) };
             debris::shatter(&mut self.particles, MAX_PARTICLES, &b, t);
         }
     }
@@ -1216,6 +1280,28 @@ impl Play {
                 let k = (1.0 - (t - f) / DISSOLVE_SECS).clamp(0.0, 1.0) as f32;
                 k * k
             }
+        }
+    }
+
+    /// The pending part of target `i`'s note just before it, if any.
+    fn before(&self, i: usize) -> Option<usize> {
+        let t = self.judge.targets();
+        let pending = |k: &usize| t[*k].id == t[i].id && self.judge.state(*k) == TargetState::Pending;
+        // Parts of one note are seconds apart at most: few targets between.
+        (0..i).rev().take_while(|&k| t[k].frame >= t[i].arrive).find(pending)
+    }
+
+    /// Shard `i` is still part of its splitter: not yet broken up.
+    fn splitter_whole(&self, i: usize, frame: i64) -> bool {
+        frame < self.judge.targets()[i].arrive
+    }
+
+    /// What target `tg` is drawn as.
+    fn species(&self, tg: &Target) -> Species {
+        match (tg.form, tg.role) {
+            (Form::Armour { .. }, _) => enemies::heavy(self.view.theme),
+            (Form::Shard { .. }, _) | (_, Role::Pip(_)) => Species::Mite,
+            _ => enemies::common(self.view.theme, tg.id),
         }
     }
 
@@ -1264,6 +1350,16 @@ impl Play {
         let r = self.judge.radius;
         let live = self.live_scale(t);
         let head = a(self.judge.arena.head);
+        if let Some(b) = &self.boss {
+            b.scene(frame, self.rate, t, beat, &self.view, live, scene);
+        }
+        let approach = self.judge.approach_frames() as f32 / rate;
+        // As drawn: a boss's targets come out of it.
+        let seen_at = |g: &Target| {
+            let p = a(self.judge.position(g, frame));
+            let near = 1.0 - (g.arrive - frame) as f32 / self.judge.lead_frames(g) as f32;
+            self.boss.as_ref().map_or(p, |b| b.thrown(g.frame, near.clamp(0.0, 1.0), p))
+        };
         for i in self.judge.visible_range(frame) {
             if live <= 0.0 {
                 break;
@@ -1272,12 +1368,16 @@ impl Play {
                 continue;
             }
             let tg = self.judge.targets()[i];
-            let p = a(self.judge.position(&tg, frame));
+            // One body for all hits on an armoured one, and a splitter's two
+            // still cling to it: the first of them left draws it.
+            if matches!(tg.form, Form::Armour { .. }) && self.before(i).is_some() || matches!(tg.form, Form::Shard { .. }) && self.splitter_whole(i, frame) {
+                continue;
+            }
+            let p = seen_at(&tg);
             // Reduce motion: no shell wobble (the judged position is the same either way).
             let k = if calm { [0.0; 3] } else { self.shell_offset(i, t) };
             let p = [p[0] + k[0], p[1] + k[1], p[2] + k[2]];
             let to_hit = (tg.frame - frame) as f32 / rate; // seconds until hit time
-            let approach = self.judge.approach_frames() as f32 / rate;
             let near = (1.0 - to_hit / approach).clamp(0.0, 1.0);
             // FADE: the shell, its ring and its glow shrink away before the
             // beat. Mines stay: what must not be shot is never hidden.
@@ -1294,13 +1394,12 @@ impl Play {
                 }
             }
             let glow_k = core_glow(to_hit) * live;
-            let spin = math::quat_axis_angle([0.3, 1.0, 0.2], (spin_time as f32) * 1.3 + tg.id as f32);
-            let size = r * 0.85 * tg.radius_scale * live;
+            let size = r * tg.radius_scale * live;
             // Twin: a faint bar joins the two halves.
             if let Role::TwinHalf { partner } = tg.role {
                 if partner > i && self.judge.state(partner) == TargetState::Pending {
-                    let q = a(self.judge.position(&self.judge.targets()[partner], frame));
-                    line(scene, p, q, 0.03, [ANY_COLOUR[0], ANY_COLOUR[1], ANY_COLOUR[2], (0.25 + 0.4 * near) * vis]);
+                    let q = seen_at(&self.judge.targets()[partner]);
+                    tether(scene, p, q, size, if calm { 0.0 } else { beat }, (0.35 + 0.5 * near) * vis);
                 }
             }
             if tg.kind != NoteKind::Mine {
@@ -1311,6 +1410,7 @@ impl Play {
                 NoteKind::Mine => {
                     // GAME_DESIGN §2: a dark faceted shell with slow purple
                     // thorns in an X. It never brightens like a target (bright = shoot).
+                    let spin = math::quat_axis_angle([0.3, 1.0, 0.2], (spin_time as f32) * 1.3 + tg.id as f32);
                     let s = size * (0.9 + 0.15 * pulse.kick);
                     grades.protect(p, s * MINE_THORN);
                     let shell = scale3(MINE_SHELL, self.view.brightness);
@@ -1323,7 +1423,42 @@ impl Play {
                     }
                 }
                 _ => {
-                    shell_scene(scene, self.view.shell, p, size, spin_time as f32, tg.id as f32, [c[0], c[1], c[2], glow_k]);
+                    let s = self.species(&tg);
+                    let st = Stance {
+                        pos: p,
+                        face: self.face_head(p),
+                        size,
+                        body: c,
+                        trim: scale3(enemies::trim(self.view.theme, s, kind_colour(tg.kind, &self.view.hands), &self.view.hands), self.view.brightness),
+                        glow: glow_k,
+                        beat: (!calm).then_some(beat),
+                        id: tg.id,
+                    };
+                    match tg.form {
+                        Form::Guard { side } => {
+                            // The weak spot glows on the judged point; its owner
+                            // leans out from behind the shield.
+                            let side = if side == Hand::Left { -1.0 } else { 1.0 };
+                            let at = |x: f32, z: f32| {
+                                let o = math::quat_rotate(st.face, [x * size, 0.0, z * size]);
+                                [p[0] + o[0], p[1] + o[1], p[2] + o[2]]
+                            };
+                            enemies::draw(scene, s, &Stance { pos: at(side * GUARD_BODY, -0.5), ..st });
+                            enemies::shield(scene, &st, at(side * GUARD_SHIELD, 0.35));
+                            let spot = math::quat_mul(st.face, math::quat_axis_angle([0.0, 0.0, 1.0], std::f32::consts::FRAC_PI_4));
+                            scene.push(MeshId::Cube, at(0.0, 0.3), [size * 0.62, size * 0.62, size * 0.3], spot, [c[0], c[1], c[2], (glow_k + 0.25).min(1.0)]);
+                        }
+                        _ => shell_scene(scene, self.view.shell, s, &st),
+                    }
+                    if let Form::Armour { left } = tg.form {
+                        enemies::plates(scene, &st, left);
+                    }
+                    if tg.form == Form::Splitter {
+                        for x in [-1.0, 1.0] {
+                            let o = math::quat_rotate(st.face, [x * 0.95 * size, 0.45 * size, 0.35 * size]);
+                            enemies::draw(scene, Species::Mite, &Stance { pos: [p[0] + o[0], p[1] + o[1], p[2] + o[2]], size: size * 0.5, ..st });
+                        }
+                    }
                     // Shape cue for hand-coloured targets: a notch on that side.
                     let side = match tg.kind {
                         NoteKind::Left => -1.0,
@@ -1332,11 +1467,11 @@ impl Play {
                     };
                     if side != 0.0 {
                         let q = math::quat_look([p[0] - hands_mid(hands)[0], 0.0, p[2] - hands_mid(hands)[2]]);
-                        let off = math::quat_rotate(q, [side * size * 1.25, 0.0, 0.0]);
+                        let off = math::quat_rotate(q, [side * size * SIDE_MARK, 0.0, 0.0]);
                         scene.push(
                             MeshId::Cube,
                             [p[0] + off[0], p[1] + off[1], p[2] + off[2]],
-                            [size * 0.35, size * 0.9, size * 0.35],
+                            [size * 0.26, size * 1.0, size * 0.26],
                             q,
                             [c[0], c[1], c[2], 1.0],
                         );
@@ -1583,6 +1718,7 @@ impl Play {
     fn hold_scene(&self, frame: i64, t: f64, live: f32, grades: &mut Grades, scene: &mut Scene) {
         const STEPS: usize = 12;
         let approach = self.judge.approach_frames();
+        let head = a(self.judge.arena.head);
         for h in self.judge.holds() {
             let (from_u, bright, colour) = match h.state {
                 HoldState::Waiting if frame >= h.start - approach => {
@@ -1600,7 +1736,12 @@ impl Play {
             for k in 1..=STEPS {
                 let u = from_u + (1.0 - from_u) * k as f32 / STEPS as f32;
                 let p = a(self.judge.hold_point(h, u));
-                line(scene, prev, p, 0.06 * live, [colour[0], colour[1], colour[2], bright]);
+                line(scene, prev, p, 0.05 * live, [colour[0], colour[1], colour[2], bright]);
+                // A body in joints, thinner towards the tail.
+                let w = self.judge.radius * (0.62 - 0.3 * u) * live;
+                let mid = [0, 1, 2].map(|i| (prev[i] + p[i]) / 2.0);
+                let shade = if k % 2 == 0 { 1.0 } else { 0.6 };
+                scene.push(MeshId::Cube, mid, [w, w, w * 0.6], joint_rot(prev, p, head, mid), [colour[0] * shade, colour[1] * shade, colour[2] * shade, bright]);
                 prev = p;
             }
             let end = a(self.judge.hold_point(h, 1.0));
@@ -1668,22 +1809,51 @@ pub fn ambient_scene(scene: &mut Scene, t: f64, beat: Option<(f64, Option<&Pulse
     }
 }
 
-/// A target's shell in style `shell` (`profile::SHELLS`), tumbling with `t`;
-/// `id` offsets the phase so neighbours differ. `c`'s alpha is the core glow.
-pub fn shell_scene(scene: &mut Scene, shell: u8, p: [f32; 3], size: f32, t: f32, id: f32, c: [f32; 4]) {
-    let spin = math::quat_axis_angle([0.3, 1.0, 0.2], t * 1.3 + id);
+/// An enemy wearing shell style `shell` (`profile::SHELLS`).
+pub fn shell_scene(scene: &mut Scene, shell: u8, species: Species, st: &Stance) {
+    enemies::draw(scene, species, st);
+    let (p, size, id) = (st.pos, st.size, st.id as f32);
+    let t = st.beat.map_or(0.0, |b| (b / 64.0).rem_euclid(1.0) as f32 * 64.0);
+    let c = [st.body[0], st.body[1], st.body[2], st.glow * 0.8];
     match shell {
-        // PRISM: a cube about the gem's visual size (corner 1.1 r).
-        2 => scene.push(MeshId::Cube, p, [size * 1.3; 3], spin, c),
-        // DIAMOND: a tall crystal turning about its upright axis, so it never
-        // points sideways like a left or right mark or leans like a mine.
-        3 => scene.push(MeshId::Spike, p, [size, size * 1.35, size], math::quat_axis_angle([0.0, 1.0, 0.0], t * 1.6 + id), c),
-        _ => scene.push(MeshId::Gem, p, [size; 3], spin, c),
+        // HALO: a thin ring tumbling around it.
+        1 => {
+            let tilt = math::quat_axis_angle([1.0, 0.2, 0.0], t * std::f32::consts::PI * 0.25 + id * 0.7);
+            scene.push(MeshId::Ring, p, [size * 1.45; 3], tilt, c);
+        }
+        // PRISM: four small cubes circling over its head.
+        2 => {
+            for k in 0..4 {
+                let (sin, cos) = (t * std::f32::consts::PI * 0.25 + k as f32 * std::f32::consts::FRAC_PI_2).sin_cos();
+                let at = math::quat_rotate(st.face, [0.62 * size * cos, 1.2 * size, 0.62 * size * sin]);
+                scene.push(MeshId::Cube, [p[0] + at[0], p[1] + at[1], p[2] + at[2]], [size * 0.24; 3], st.face, c);
+            }
+        }
+        // DIAMOND: a tall crystal turning over its head.
+        3 => {
+            let turn = math::quat_axis_angle([0.0, 1.0, 0.0], t * std::f32::consts::PI * 0.25 + id);
+            scene.push(MeshId::Spike, [p[0], p[1] + size * 1.45, p[2]], [size * 0.32, size * 0.5, size * 0.32], turn, c);
+        }
+        _ => {}
     }
-    if shell == 1 {
-        // HALO: a thin ring tumbling around the gem, dimmer than it.
-        let tilt = math::quat_axis_angle([1.0, 0.2, 0.0], t * 2.1 + id * 0.7);
-        scene.push(MeshId::Ring, p, [size * 1.45; 3], tilt, [c[0], c[1], c[2], c[3] * 0.6]);
+}
+
+/// The chain between the two halves of a Twin: links that light up in turn.
+fn tether(scene: &mut Scene, p: [f32; 3], q: [f32; 3], size: f32, beat: f64, level: f32) {
+    let d = [q[0] - p[0], q[1] - p[1], q[2] - p[2]];
+    let len = dot3(d, d).sqrt();
+    let clear = (1.6 * size / len.max(1e-3)).min(0.5);
+    let rot = math::quat_look(d);
+    let lit = (beat * 2.0).rem_euclid(1.0) as f32;
+    for k in 0..TETHER_LINKS {
+        let u = (k as f32 + 0.5) / TETHER_LINKS as f32;
+        let at = clear + (1.0 - 2.0 * clear) * u;
+        // Outwards from the middle to both at once.
+        let wave = (1.0 - 5.0 * ((2.0 * u - 1.0).abs() - lit).abs()).max(0.0);
+        let w = size * if k % 2 == 0 { 0.2 } else { 0.11 };
+        let long = len * (1.0 - 2.0 * clear) / TETHER_LINKS as f32;
+        let c = scale3(ANY_COLOUR, 0.75 + 0.25 * wave);
+        scene.push(MeshId::Cube, [0, 1, 2].map(|i| p[i] + d[i] * at), [w, w, long * 0.9], rot, [c[0], c[1], c[2], (level + 0.5 * wave).min(1.0)]);
     }
 }
 
@@ -1709,6 +1879,12 @@ pub fn line(scene: &mut Scene, from: [f32; 3], to: [f32; 3], width: f32, colour:
     }
     let mid = [from[0] + d[0] * 0.5, from[1] + d[1] * 0.5, from[2] + d[2] * 0.5];
     scene.push(MeshId::Cube, mid, [width, width, len], math::quat_look(d), colour);
+}
+
+/// Along `from` to `to`, or facing the head where a still hold has no length.
+fn joint_rot(from: [f32; 3], to: [f32; 3], head: [f32; 3], at: [f32; 3]) -> Quat {
+    let d = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
+    math::quat_look(if dot3(d, d) > 1e-6 { d } else { [0, 1, 2].map(|i| at[i] - head[i]) })
 }
 
 fn hands_mid(h: &[HandPose; 2]) -> [f32; 3] {
@@ -2277,6 +2453,7 @@ fn number(scene: &mut Scene, n: u64, digits: usize, centre: [f32; 3], h: f32, co
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::enemies::bodies;
     use pulsefire_audio::song::{find, Song};
     use pulsefire_core::chart::Difficulty;
 
@@ -2676,14 +2853,15 @@ mod tests {
         };
         let has = |sc: &Scene, m: MeshId, c: [f32; 3]| sc.lists[m as usize].iter().any(|x| x.color[..3] == c);
         let sc = draw(&p);
-        assert!(has(&sc, MeshId::Gem, LEFT_COLOUR) && has(&sc, MeshId::Cube, ARENA_COLOUR));
+        let wears = |sc: &Scene, c: [f32; 3]| bodies(sc).any(|x| x.color[..3] == c);
+        assert!(wears(&sc, LEFT_COLOUR) && has(&sc, MeshId::Cube, ARENA_COLOUR));
         let (left, right) = ([1.0, 0.25, 0.85], [0.2, 0.95, 0.4]);
         p.view.hands = [left, right];
         p.view.arena = [0.42, 0.30, 0.30];
         p.view.sun = [1.0, 0.5, 0.18];
         let sc = draw(&p);
-        assert!(has(&sc, MeshId::Gem, left), "left target in the left colour");
-        assert!(!has(&sc, MeshId::Gem, LEFT_COLOUR));
+        assert!(wears(&sc, left), "left target in the left colour");
+        assert!(!wears(&sc, LEFT_COLOUR));
         assert!(has(&sc, MeshId::Cube, [0.42, 0.30, 0.30]) && !has(&sc, MeshId::Cube, ARENA_COLOUR), "grid recoloured");
         assert!(has(&sc, MeshId::Ring, [1.0, 0.5, 0.18]), "beat sun in the accent");
         // Ambient (menu) scene: blasters in the hand colours.
@@ -2708,17 +2886,22 @@ mod tests {
             sc
         };
         let count = |sc: &Scene, m: MeshId| sc.lists[m as usize].iter().filter(|x| near(x)).count();
-        let gem = draw(&p);
-        assert_eq!(count(&gem, MeshId::Gem), 1);
+        let here = |sc: &Scene| bodies(sc).filter(|x| near(x)).count();
+        let total = |sc: &Scene, m: MeshId| sc.lists[m as usize].len();
+        let plain = draw(&p);
+        assert_eq!(here(&plain), 1);
         p.view.shell = 1;
         let halo = draw(&p);
-        // (The approach ring may also sit at the target: compare with GEM.)
-        assert_eq!(count(&halo, MeshId::Gem), 1);
-        assert_eq!(count(&halo, MeshId::Ring), count(&gem, MeshId::Ring) + 1, "HALO: gem plus a ring");
+        // (The approach ring may also sit at the target: compare.)
+        assert_eq!(count(&halo, MeshId::Ring), count(&plain, MeshId::Ring) + 1, "HALO: a ring");
         p.view.shell = 2;
         let prism = draw(&p);
-        assert_eq!(count(&prism, MeshId::Gem), 0, "PRISM: no gem");
-        assert_eq!(count(&prism, MeshId::Cube), count(&gem, MeshId::Cube) + 1, "PRISM: a cube instead");
+        let enemies = bodies(&prism).count();
+        assert_eq!(total(&prism, MeshId::Cube), total(&plain, MeshId::Cube) + 4 * enemies, "PRISM: four cubes");
+        p.view.shell = 3;
+        let diamond = draw(&p);
+        assert_eq!(total(&diamond, MeshId::Spike), total(&plain, MeshId::Spike) + enemies, "DIAMOND: a crystal");
+        assert!([&halo, &prism, &diamond].iter().all(|s| here(s) == 1), "the enemy stays");
         assert_eq!(p.judge.radius, play().judge.radius, "hit volume unchanged");
     }
 
@@ -2769,7 +2952,8 @@ mod tests {
             p.build_scene(frame, 0.0, 0.3, &[HandPose::default(); 2], &mut sc);
             let at = a(p.judge.position(&tg, frame));
             let d = |g: &Instance| (0..3).map(|k| (g.pos[k] - at[k]).powi(2)).sum::<f32>();
-            sc.lists[MeshId::Gem as usize].iter().min_by(|x, y| d(x).total_cmp(&d(y))).unwrap().color[3]
+            let nearest = bodies(&sc).min_by(|x, y| d(x).total_cmp(&d(y))).unwrap();
+            nearest.color[3]
         };
         let far = tg.frame - (RING_SECS * 1.5 * RATE as f32) as i64;
         if p.judge.visible_range(far).contains(&i) {
@@ -2788,7 +2972,8 @@ mod tests {
         let gem_rgb = |p: &Play| {
             let mut sc = Scene::default();
             p.build_scene(before, 0.0, 0.3, &hands, &mut sc);
-            sc.lists[MeshId::Gem as usize][0].color
+            let first = bodies(&sc).next().unwrap();
+            first.color
         };
         let base = gem_rgb(&p);
         p.view.brightness = 1.3;
@@ -2888,9 +3073,10 @@ mod tests {
             let mut sc = Scene::default();
             p.build_scene(f, 1.0, 0.0, &hands, &mut sc);
             let at = a(p.judge.position(&tg, f));
-            [MeshId::Gem, MeshId::Spike, MeshId::Ring, MeshId::Glow]
+            [MeshId::Spike, MeshId::Ring, MeshId::Glow]
                 .iter()
                 .flat_map(|&m| sc.lists[m as usize].iter())
+                .chain(bodies(&sc))
                 .filter(|x| (0..3).all(|k| (x.pos[k] - at[k]).abs() < 1e-3))
                 .count()
         };
@@ -2931,7 +3117,7 @@ mod tests {
                 .map(|i| a(p.judge.position(&p.judge.targets()[i], f)))
                 .collect();
             let at = |x: &Instance| live.iter().any(|q| (0..3).all(|k| (x.pos[k] - q[k]).abs() < 1e-3));
-            let n = [MeshId::Gem, MeshId::Spike, MeshId::Cube].iter().map(|&m| sc.lists[m as usize].iter().filter(|x| at(x)).count()).sum::<usize>();
+            let n = [MeshId::Spike, MeshId::Cube].iter().flat_map(|&m| &sc.lists[m as usize]).chain(bodies(&sc)).filter(|x| at(x)).count();
             (live.len(), n)
         };
         let (pending, drawn) = shells(&p, t0);
@@ -2949,7 +3135,7 @@ mod tests {
         let tg = p.judge.targets()[0];
         let hands = [aim_at(&p, 0, tg.frame), HandPose::default()];
         p.build_scene(tg.frame - 1000, 0.0, 0.0, &hands, &mut scene);
-        assert!(!scene.lists[MeshId::Gem as usize].is_empty() || !scene.lists[MeshId::Spike as usize].is_empty());
+        assert!(bodies(&scene).count() > 0 || !scene.lists[MeshId::Spike as usize].is_empty());
         assert!(!scene.lists[MeshId::Ring as usize].is_empty());
         let base = scene.len();
         assert!(base < 2000, "instance budget");
@@ -3367,7 +3553,7 @@ mod tests {
     /// Gem instance closest to `p` in the scene.
     fn nearest_gem(scene: &Scene, p: [f32; 3]) -> [f32; 3] {
         let d = |g: &Instance| (0..3).map(|k| (g.pos[k] - p[k]).powi(2)).sum::<f32>();
-        let g = scene.lists[MeshId::Gem as usize].iter().min_by(|x, y| d(x).total_cmp(&d(y))).unwrap();
+        let g = bodies(scene).min_by(|x, y| d(x).total_cmp(&d(y))).unwrap();
         [g.pos[0], g.pos[1], g.pos[2]]
     }
 
@@ -3572,7 +3758,7 @@ mod tests {
             scene
         };
         let (a90, a120) = (run(90), run(120));
-        assert_eq!(a90.lists[MeshId::Gem as usize], a120.lists[MeshId::Gem as usize]);
+        assert!(bodies(&a90).eq(bodies(&a120)));
         assert_eq!(a90.lists[MeshId::Cube as usize], a120.lists[MeshId::Cube as usize], "blaster recoil");
     }
 

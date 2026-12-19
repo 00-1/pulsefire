@@ -1,0 +1,556 @@
+//! The creatures and machines that targets are drawn as (GAME_DESIGN §2).
+//! Drawing only: the judge knows spheres.
+//!
+//! Each is a small picture in letters, blown up into voxels: thicker the
+//! further a cell is from the outline. Body and limbs are meshes built once at
+//! start, so an enemy costs one to three instances and animates by moving them.
+//! The body is in the hand's colour, the trim in one of the biome's. What says
+//! how to shoot it (colour, side marks, ring) is drawn over this by `game.rs`.
+
+use crate::game::{Instance, Scene};
+use crate::math::{self, Quat};
+use crate::mesh::{MeshId, Vertex, BASE_MESHES};
+use std::f32::consts::{PI, TAU};
+
+/// What a voxel is made of. Carried to `scene.vert` as the length of its
+/// normal; 1 is every other mesh's plain colour.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tone {
+    Body = 2,
+    Trim = 3,
+    Dark = 4,
+    Hot = 5,
+    Shade = 6,
+}
+
+fn tone(c: u8) -> Option<Tone> {
+    Some(match c {
+        b'b' => Tone::Body,
+        b't' => Tone::Trim,
+        b'd' => Tone::Dark,
+        b'h' => Tone::Hot,
+        b's' => Tone::Shade,
+        _ => return None,
+    })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Species {
+    Moth,
+    Jelly,
+    Crab,
+    Beetle,
+    Fish,
+    Drone,
+    Lantern,
+    Watcher,
+    Owl,
+    Gearbot,
+    Hopper,
+    Sprout,
+    /// The small one: bursts and what a splitter leaves.
+    Mite,
+}
+
+pub const SPECIES: usize = 13;
+pub const ALL: [Species; SPECIES] = {
+    use Species::*;
+    [Moth, Jelly, Crab, Beetle, Fish, Drone, Lantern, Watcher, Owl, Gearbot, Hopper, Sprout, Mite]
+};
+
+/// Left half of each body with the middle column, top row first.
+const BODIES: [&[&str]; SPECIES] = [
+    &["t....", ".t...", "..bbb", ".bbbb", ".ddbb", ".dhbb", ".bbbb", "..ttt", "..bbb", "...tt"],
+    &["...bb", "..bbb", ".bbtb", "bbbbb", "bdhbb", "bddbb", "bbbbb", "tstst", "t.t.t", "..t.."],
+    &[".h...", ".b...", "..bbb", ".bbbb", "bbtbt", "bdhbb", "bddbb", "bbbbb", "t.t.t", "t..t."],
+    &["..t..", "..ttt", "..bbb", ".bdhb", ".bbbb", "tttbs", "tttts", "tttts", ".ttts", "..tts"],
+    &["...tt", "..bbb", ".bbbb", "bddbb", "bdhbb", "bbbbb", ".bbtt", "..ttt", "...bb"],
+    &["....h", "...tt", ".bbbb", "bbbbb", "bdddd", "bdhhd", "bbbbb", ".tttt", "..t.."],
+    &["....t", "..ttt", ".bbbb", ".bhhh", ".bhdh", ".bhhh", ".bbbb", "..ttt", "...t."],
+    &["..bbb", ".bbbb", "bbbhh", "bbhdd", "bbhdd", "bbbhh", ".bbbb", "..sss"],
+    &[".t...", ".bbbb", "bhhbb", "bhdbt", "bhhbt", "bbbbb", ".bsbs", ".bbsb", "..t.."],
+    &["....h", ".tttt", ".bbbb", ".bddb", ".bdhb", ".bbbb", ".bsss", ".tttt", ".t..."],
+    &[".bb..", "bhdb.", "bhdbb", "bbbbb", "bssss", "bbttt", ".bttt", "tb.bb", "tt..."],
+    &["..t.t", "...tt", "..bbb", ".bbbb", ".bdhb", ".bddb", ".bbss", "..bbb", "...tt"],
+    &[".t..", "..bb", ".bbb", "bdhb", "bddb", ".bbb", ".t.t"],
+];
+
+/// A moving part: a flat picture whose left column is the joint. A `whole`
+/// one is the left half of something that turns about its middle.
+struct Part {
+    rows: &'static [&'static str],
+    whole: bool,
+}
+
+const WING: usize = 0;
+const CLAW: usize = 1;
+const FIN: usize = 2;
+const LEG: usize = 3;
+const ROTOR: usize = 4;
+const COG: usize = 5;
+const LEAF: usize = 6;
+const PARTS: [Part; 7] = [
+    Part { rows: &[".tt.", "tttt", "tbtt", "tttt", "ttt.", ".tt.", ".t.."], whole: false },
+    Part { rows: &["..b.b", "..bbb", "bbbb.", "...b."], whole: false },
+    Part { rows: &["..t", "ttt", "tst", "ttt", "..t"], whole: false },
+    Part { rows: &["tt.", "..t", "tt.", "..t"], whole: false },
+    Part { rows: &["tthh"], whole: true },
+    Part { rows: &["...tt", ".t.tt", "..ttt", "ttt..", "ttt..", "ttt..", "..ttt", ".t.tt", "...tt"], whole: true },
+    Part { rows: &[".tt", "ttt", "tt."], whole: false },
+];
+
+pub const ENEMY_MESHES: usize = SPECIES + PARTS.len();
+
+/// Voxel side over a body's size: ten rows fill the target's sphere.
+const EDGE: f32 = 0.18;
+/// Thickest bulge, voxels.
+const BULGE: i32 = 3;
+
+#[derive(Clone, Copy, Debug)]
+enum Move {
+    /// Up and down about the joint: radians, times a beat.
+    Flap(f32, f32),
+    /// Round the body's upright axis, turns a beat.
+    Whirl(f32),
+    /// Like a wheel facing the player, turns a beat.
+    Wheel(f32),
+}
+
+struct Limb {
+    part: usize,
+    /// Joint, in voxels from the body's centre; mirrored for the other side.
+    at: [f32; 3],
+    /// Both sides have one.
+    pair: bool,
+    how: Move,
+}
+
+fn limb(s: Species) -> Option<Limb> {
+    let pair = |part, x, y, z, how| Some(Limb { part, at: [x, y, z], pair: true, how });
+    let one = |part, y, z, how| Some(Limb { part, at: [0.0, y, z], pair: false, how });
+    match s {
+        Species::Moth => pair(WING, 2.0, 0.5, -0.5, Move::Flap(0.55, 1.0)),
+        Species::Owl => pair(WING, 2.6, -0.5, -1.0, Move::Flap(0.4, 0.5)),
+        Species::Crab => pair(CLAW, 2.8, -0.5, 1.0, Move::Flap(0.35, 0.5)),
+        Species::Fish => pair(FIN, 3.2, -0.2, 0.0, Move::Flap(0.45, 1.0)),
+        Species::Beetle => pair(LEG, 3.6, -1.5, 0.0, Move::Flap(0.25, 1.0)),
+        Species::Sprout => pair(LEAF, 3.0, 0.0, 0.0, Move::Flap(0.4, 0.5)),
+        Species::Drone => one(ROTOR, 5.0, 0.0, Move::Whirl(0.75)),
+        Species::Gearbot => one(COG, -0.3, -1.5, Move::Wheel(0.125)),
+        Species::Jelly | Species::Lantern | Species::Watcher | Species::Hopper | Species::Mite => None,
+    }
+}
+
+/// Who lives where, by `catalogue::theme`: three common ones and a heavy one.
+const BIOMES: [[Species; 4]; 13] = {
+    use Species::*;
+    [
+        [Owl, Jelly, Moth, Beetle],
+        [Watcher, Jelly, Fish, Crab],
+        [Lantern, Beetle, Owl, Gearbot],
+        [Sprout, Moth, Hopper, Beetle],
+        [Lantern, Moth, Fish, Hopper],
+        [Drone, Gearbot, Beetle, Crab],
+        [Jelly, Fish, Crab, Watcher],
+        [Drone, Watcher, Gearbot, Beetle],
+        [Moth, Hopper, Sprout, Beetle],
+        [Crab, Owl, Watcher, Drone],
+        [Owl, Sprout, Fish, Hopper],
+        [Drone, Owl, Lantern, Gearbot],
+        [Gearbot, Hopper, Lantern, Drone],
+    ]
+};
+
+/// One of the biome's common species for note `id`.
+pub fn common(theme: u8, id: u32) -> Species {
+    BIOMES[usize::from(theme) % BIOMES.len()][(crate::game::hash01(id.wrapping_mul(2_654_435_761)) * 3.0) as usize % 3]
+}
+
+/// The biome's heavy species.
+pub fn heavy(theme: u8) -> Species {
+    BIOMES[usize::from(theme) % BIOMES.len()][3]
+}
+
+/// Trims. None is a mine's purple.
+const TRIMS: [[f32; 3]; 5] = [[1.00, 0.15, 0.62], [0.50, 1.00, 0.16], [0.16, 0.36, 1.00], [0.08, 0.92, 0.42], [1.00, 0.20, 0.16]];
+/// A trim this close in hue to a hand's colour would pass for it, degrees.
+const HUE_CLEAR: f32 = 38.0;
+/// And this close to the body's own it would not stand out.
+const HUE_APART: f32 = 55.0;
+
+/// Hue in degrees; None for greys.
+fn hue(c: [f32; 3]) -> Option<f32> {
+    let (top, low) = (c[0].max(c[1]).max(c[2]), c[0].min(c[1]).min(c[2]));
+    let d = top - low;
+    if d < 0.05 {
+        return None;
+    }
+    let h = if top == c[0] {
+        (c[1] - c[2]) / d
+    } else if top == c[1] {
+        2.0 + (c[2] - c[0]) / d
+    } else {
+        4.0 + (c[0] - c[1]) / d
+    };
+    Some((h * 60.0).rem_euclid(360.0))
+}
+
+fn hues_apart(a: [f32; 3], b: [f32; 3]) -> f32 {
+    match (hue(a), hue(b)) {
+        (Some(a), Some(b)) => {
+            let d = (a - b).abs();
+            d.min(360.0 - d)
+        }
+        _ => 180.0,
+    }
+}
+
+/// The trim of `s` in biome `theme` on a body of colour `body`: its own, or
+/// the next that stands out on it and that neither hand wears.
+pub fn trim(theme: u8, s: Species, body: [f32; 3], hands: &[[f32; 3]; 2]) -> [f32; 3] {
+    let first = usize::from(theme) + s as usize;
+    // Every body is near white or a hand's colour.
+    let own = hue(body).filter(|_| body.iter().fold(1.0, |a: f32, b| a.min(*b)) < 0.7).is_some();
+    let clear = |c: &[f32; 3]| hands.iter().all(|h| hues_apart(*c, *h) >= HUE_CLEAR) && (!own || hues_apart(*c, body) >= HUE_APART);
+    (0..TRIMS.len()).map(|k| TRIMS[(first + k) % TRIMS.len()]).find(clear).unwrap_or(TRIMS[0])
+}
+
+/// A colour in one float, exact: `scene.vert` takes it apart.
+fn pack(c: [f32; 3]) -> f32 {
+    c.iter().fold(0.0, |a, v| a * 256.0 + (v.clamp(0.0, 1.0) * 255.0).round())
+}
+
+/// How an enemy stands.
+#[derive(Clone, Copy, Debug)]
+pub struct Stance {
+    pub pos: [f32; 3],
+    /// +Z to the player.
+    pub face: Quat,
+    /// Radius of the target's shell.
+    pub size: f32,
+    pub body: [f32; 3],
+    pub trim: [f32; 3],
+    pub glow: f32,
+    /// Musical beat that drives the animation; None holds still (reduce motion).
+    pub beat: Option<f64>,
+    /// Neighbours differ by this.
+    pub id: u32,
+}
+
+/// `x` beats as an angle, in f64 so a long song does not jitter.
+fn turn(x: f64) -> f32 {
+    x.rem_euclid(1.0) as f32 * TAU
+}
+
+pub fn draw(scene: &mut Scene, s: Species, st: &Stance) {
+    let phase = f64::from(st.id % 8) / 8.0;
+    // Leans from side to side and crouches on the beat. The body stays on the
+    // judged point.
+    let (lean, squash) = st.beat.map_or((0.0, 0.0), |b| (0.14 * turn(b / 4.0 + phase).sin(), 0.09 * (-5.0 * b.rem_euclid(1.0) as f32).exp()));
+    let rot = math::quat_mul(st.face, math::quat_axis_angle([0.0, 0.0, 1.0], lean));
+    let push = |scene: &mut Scene, mesh: usize, p: [f32; 3], scale: [f32; 3], rot: Quat| {
+        scene.lists[BASE_MESHES + mesh].push(Instance {
+            pos: [p[0], p[1], p[2], pack(st.trim)],
+            scale: [scale[0], scale[1], scale[2], 0.0],
+            rot,
+            color: [st.body[0], st.body[1], st.body[2], st.glow],
+        });
+    };
+    push(scene, s as usize, st.pos, [st.size * (1.0 + squash), st.size * (1.0 - squash), st.size], rot);
+    let Some(l) = limb(s) else { return };
+    let about_y = |a| math::quat_axis_angle([0.0, 1.0, 0.0], a);
+    let about_z = |a| math::quat_axis_angle([0.0, 0.0, 1.0], a);
+    for side in [1.0f32, -1.0].into_iter().take(if l.pair { 2 } else { 1 }) {
+        let j = l.at.map(|v| v * EDGE * st.size);
+        let o = math::quat_rotate(rot, [side * j[0], j[1], j[2]]);
+        let own = match l.how {
+            Move::Flap(amp, rate) => {
+                let a = amp * st.beat.map_or(0.3, |b| turn(b * f64::from(rate) + phase).cos());
+                // Turned about, the same part is the other side's.
+                math::quat_mul(about_z(side * a), about_y(if side > 0.0 { 0.0 } else { PI }))
+            }
+            Move::Whirl(rate) => about_y(st.beat.map_or(0.0, |b| turn(b * f64::from(rate) + phase))),
+            Move::Wheel(rate) => about_z(st.beat.map_or(0.0, |b| turn(b * f64::from(rate) + phase))),
+        };
+        push(scene, SPECIES + l.part, [st.pos[0] + o[0], st.pos[1] + o[1], st.pos[2] + o[2]], [st.size; 3], math::quat_mul(rot, own));
+    }
+}
+
+/// Steel of plates and shields: no target and no biome is this grey.
+const STEEL: [f32; 3] = [0.42, 0.46, 0.56];
+
+/// The plates still on an armoured one, one for each hit after the next.
+/// They cover it from below, so its eyes are always free.
+pub fn plates(scene: &mut Scene, st: &Stance, left: u8) {
+    let turned = |x: f32, y: f32, z: f32| {
+        let o = math::quat_rotate(st.face, [x * st.size, y * st.size, z * st.size]);
+        [st.pos[0] + o[0], st.pos[1] + o[1], st.pos[2] + o[2]]
+    };
+    for k in 0..left {
+        let y = -0.22 - 0.42 * f32::from(k);
+        let z = 0.62 + 0.06 * f32::from(k);
+        scene.push(MeshId::Cube, turned(0.0, y, z), [1.75 * st.size, 0.34 * st.size, 0.2 * st.size], st.face, [STEEL[0], STEEL[1], STEEL[2], 0.55]);
+        // Its rivets count the hits from afar.
+        for x in [-0.62, 0.62] {
+            scene.push(MeshId::Cube, turned(x, y, z + 0.12), [0.16 * st.size; 3], st.face, [st.body[0], st.body[1], st.body[2], st.glow.max(0.5)]);
+        }
+    }
+}
+
+/// A shield at `at`: taller than its owner, rimmed in the trim.
+pub fn shield(scene: &mut Scene, st: &Stance, at: [f32; 3]) {
+    let s = st.size;
+    let front = |x: f32, y: f32, z: f32| {
+        let o = math::quat_rotate(st.face, [x * s, y * s, z * s]);
+        [at[0] + o[0], at[1] + o[1], at[2] + o[2]]
+    };
+    let mut slab = |x: f32, y: f32, z: f32, size: [f32; 3], c: [f32; 3], glow: f32| scene.push(MeshId::Cube, front(x, y, z), size.map(|v| v * s), st.face, [c[0], c[1], c[2], glow]);
+    slab(0.0, 0.0, 0.0, [0.9, 2.0, 0.22], STEEL, 0.55);
+    for y in [-0.9, 0.9] {
+        slab(0.0, y, 0.06, [1.0, 0.2, 0.26], st.trim, 0.7);
+    }
+    slab(0.0, 0.0, 0.14, [0.3, 0.3, 0.1], st.trim, 0.7);
+}
+
+/// Where a voxel of a body sits, as a share of its size, and what it is.
+#[derive(Clone, Copy, Debug)]
+pub struct Cell {
+    pub at: [f32; 3],
+    pub tone: Tone,
+}
+
+/// Front voxels of every species, for what a hit throws. Call once before
+/// play: the first call builds the table.
+pub fn cells(s: Species) -> &'static [Cell] {
+    static CELLS: std::sync::OnceLock<Vec<Vec<Cell>>> = std::sync::OnceLock::new();
+    &CELLS.get_or_init(|| {
+        BODIES
+            .iter()
+            .map(|rows| {
+                let g = Grid::body(rows);
+                let mut v: Vec<Cell> = Vec::new();
+                for y in 0..g.h {
+                    for x in 0..g.w {
+                        if let Some(tone) = g.at(x, y) {
+                            v.push(Cell { at: g.place([x as f32 + 0.5, y as f32 + 0.5, g.bulge(x, y) as f32 - 0.5]), tone });
+                        }
+                    }
+                }
+                // Shuffled, so that the first few come from all over it.
+                let n = v.len();
+                let step = (n * 5 / 8..).find(|s| gcd(*s, n) == 1).unwrap_or(1);
+                (0..n).map(|i| v[i * step % n]).collect()
+            })
+            .collect()
+    })[s as usize]
+}
+
+fn gcd(a: usize, b: usize) -> usize {
+    if b == 0 { a } else { gcd(b, a % b) }
+}
+
+/// A picture as cells, x to the right and y up.
+struct Grid {
+    w: i32,
+    h: i32,
+    cells: Vec<Option<Tone>>,
+    bulge: Vec<i32>,
+    /// Cell coordinates of the origin.
+    origin: [f32; 2],
+    flat: bool,
+}
+
+impl Grid {
+    fn new(rows: &[&str], mirrored: bool, flat: bool) -> Grid {
+        let half = rows[0].len() as i32;
+        let (w, h) = (if mirrored { 2 * half - 1 } else { half }, rows.len() as i32);
+        let mut cells = vec![None; (w * h) as usize];
+        for (r, row) in rows.iter().enumerate() {
+            assert_eq!(row.len() as i32, half, "{row}");
+            for (x, c) in row.bytes().enumerate() {
+                let y = h - 1 - r as i32;
+                cells[(y * w + x as i32) as usize] = tone(c);
+                if mirrored {
+                    cells[(y * w + w - 1 - x as i32) as usize] = tone(c);
+                }
+            }
+        }
+        let mut g = Grid { w, h, cells, bulge: vec![1; (w * h) as usize], origin: [if mirrored { w as f32 / 2.0 } else { 0.0 }, h as f32 / 2.0], flat };
+        if !flat {
+            for i in 0..w * h {
+                let (x, y) = (i % w, i / w);
+                let deep = (1..BULGE).take_while(|&d| (-d..=d).all(|k| [(x - d, y + k), (x + d, y + k), (x + k, y - d), (x + k, y + d)].iter().all(|&(a, b)| g.at(a, b).is_some())));
+                g.bulge[i as usize] = 1 + deep.count() as i32;
+            }
+        }
+        g
+    }
+    fn body(rows: &[&str]) -> Grid {
+        Grid::new(rows, true, false)
+    }
+    fn at(&self, x: i32, y: i32) -> Option<Tone> {
+        if (0..self.w).contains(&x) && (0..self.h).contains(&y) { self.cells[(y * self.w + x) as usize] } else { None }
+    }
+    fn bulge(&self, x: i32, y: i32) -> i32 {
+        self.bulge[(y * self.w + x) as usize]
+    }
+    /// Solid at depth `z`: a body from -1, a flat part one voxel thick.
+    fn solid(&self, [x, y, z]: [i32; 3]) -> Option<Tone> {
+        let low = if self.flat { 0 } else { -1 };
+        self.at(x, y).filter(|_| z >= low && z < self.bulge(x, y))
+    }
+    fn place(&self, p: [f32; 3]) -> [f32; 3] {
+        let z = if self.flat { p[2] - 0.5 } else { p[2] };
+        [(p[0] - self.origin[0]) * EDGE, (p[1] - self.origin[1]) * EDGE, z * EDGE]
+    }
+
+    /// Outside faces, like ones merged into rectangles. A body is never seen
+    /// from behind, so it has no back.
+    fn mesh(&self) -> Vec<Vertex> {
+        let mut out = Vec::new();
+        let size = [self.w, self.h, BULGE + 1];
+        for (axis, sign) in [(0, 1), (0, -1), (1, 1), (1, -1), (2, 1), (2, -1)] {
+            if (axis, sign) == (2, -1) && !self.flat {
+                continue;
+            }
+            let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
+            for layer in 0..size[axis] {
+                let cell = |a: i32, b: i32| {
+                    let mut c = [0; 3];
+                    (c[axis], c[u], c[v]) = (layer, a, b);
+                    c[2] -= 1;
+                    let mut next = c;
+                    next[axis] += sign;
+                    self.solid(c).filter(|_| self.solid(next).is_none())
+                };
+                let mut mask: Vec<Option<Tone>> = (0..size[u] * size[v]).map(|i| cell(i % size[u], i / size[u])).collect();
+                for i in 0..mask.len() {
+                    let Some(t) = mask[i] else { continue };
+                    let (a0, b0) = (i as i32 % size[u], i as i32 / size[u]);
+                    let same = |m: &[Option<Tone>], a: i32, b: i32| m[(b * size[u] + a) as usize] == Some(t);
+                    let a1 = (a0..size[u]).take_while(|&a| same(&mask, a, b0)).last().unwrap() + 1;
+                    let b1 = (b0..size[v]).take_while(|&b| (a0..a1).all(|a| same(&mask, a, b))).last().unwrap() + 1;
+                    for b in b0..b1 {
+                        mask[(b * size[u] + a0) as usize..(b * size[u] + a1) as usize].fill(None);
+                    }
+                    let corner = |a: i32, b: i32| {
+                        let mut p = [0.0; 3];
+                        (p[axis], p[u], p[v]) = ((layer + i32::from(sign > 0)) as f32, a as f32, b as f32);
+                        p[2] -= 1.0;
+                        self.place(p)
+                    };
+                    let mut nrm = [0.0; 3];
+                    nrm[axis] = (sign * t as i32) as f32;
+                    let q = [corner(a0, b0), corner(a1, b0), corner(a1, b1), corner(a0, b1)];
+                    let order = if sign > 0 { [0, 1, 2, 0, 2, 3] } else { [0, 2, 1, 0, 3, 2] };
+                    out.extend(order.map(|k| Vertex { pos: q[k], nrm }));
+                }
+            }
+        }
+        out
+    }
+}
+
+/// Every body, then every part, in mesh order after the plain meshes.
+pub fn meshes() -> Vec<Vec<Vertex>> {
+    let parts = PARTS.iter().map(|p| Grid::new(p.rows, p.whole, true).mesh());
+    BODIES.iter().map(|rows| Grid::body(rows).mesh()).chain(parts).collect()
+}
+
+/// The bodies drawn in `scene`, limbs left out.
+pub fn bodies(scene: &Scene) -> impl Iterator<Item = &Instance> {
+    scene.lists[BASE_MESHES..BASE_MESHES + SPECIES].iter().flatten()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::math::QUAT_ID;
+    use pulsefire_game::profile::HAND_COLOURS;
+
+    fn stance(beat: Option<f64>) -> Stance {
+        Stance { pos: [0.0, 1.6, -7.0], face: QUAT_ID, size: 0.3, body: [0.1, 0.85, 1.0], trim: [1.0, 0.0, 0.0], glow: 0.3, beat, id: 3 }
+    }
+
+    #[test]
+    fn meshes_are_cheap_outward_and_fit_the_target() {
+        for (m, v) in meshes().iter().enumerate() {
+            let quads = v.len() / 6;
+            assert!(quads > 4 && quads <= 130, "mesh {m}: {quads} quads");
+            for t in v.chunks(3) {
+                let e = |a: usize| [0, 1, 2].map(|k| t[a].pos[k] - t[0].pos[k]);
+                let n = math::cross(e(1), e(2));
+                assert!((0..3).map(|k| n[k] * t[0].nrm[k]).sum::<f32>() > 0.0, "mesh {m}: wound the wrong way");
+            }
+            if m < SPECIES {
+                assert!(v.iter().all(|v| v.pos[0].abs() <= 0.85 && v.pos[1].abs() <= 0.95), "mesh {m} leaves its sphere");
+                assert!(v.iter().any(|v| v.nrm[2] == Tone::Dark as i32 as f32), "mesh {m} has no eyes");
+            }
+        }
+    }
+
+    #[test]
+    fn limbs_stay_near_the_shell_and_move_with_the_beat_only() {
+        let all = meshes();
+        for s in ALL {
+            let draw_at = |beat: Option<f64>| {
+                let mut sc = Scene::default();
+                draw(&mut sc, s, &stance(beat));
+                sc
+            };
+            for b in 0..16 {
+                let sc = draw_at(Some(40.0 + f64::from(b) / 4.0));
+                for (m, list) in sc.lists.iter().enumerate().skip(BASE_MESHES) {
+                    for i in list {
+                        for v in &all[m - BASE_MESHES] {
+                            let r = math::quat_rotate(i.rot, [0, 1, 2].map(|k| v.pos[k] * i.scale[k]));
+                            let o = [i.pos[0] + r[0], i.pos[1] + r[1] - 1.6];
+                            assert!(o[0].hypot(o[1]) < 1.5 * 0.3, "{s:?} reaches {}", o[0].hypot(o[1]) / 0.3);
+                        }
+                    }
+                }
+                assert_eq!(sc.lists[BASE_MESHES + s as usize][0].pos[..3], [0.0, 1.6, -7.0], "the body is where the judge has it");
+            }
+            assert!(draw_at(Some(1.0)).lists != draw_at(Some(1.3)).lists);
+            assert!(draw_at(None).lists == draw_at(None).lists);
+        }
+    }
+
+    #[test]
+    fn a_trim_is_never_a_hands_colour() {
+        let free = [0.85, 0.75, 1.00];
+        for (name, l, r) in HAND_COLOURS {
+            for theme in 0..13 {
+                let mut seen = Vec::new();
+                for (s, body) in BIOMES[usize::from(theme)].into_iter().flat_map(|s| [l, r, free].map(|b| (s, b))) {
+                    let t = trim(theme, s, body, &[l, r]);
+                    assert!([l, r].into_iter().all(|h| hues_apart(t, h) >= HUE_CLEAR), "{name}, biome {theme}: {t:?}");
+                    assert!(body == free || hues_apart(t, body) >= HUE_APART, "{name}, biome {theme}: {t:?} on {body:?}");
+                    if !seen.contains(&t) {
+                        seen.push(t);
+                    }
+                }
+                assert!(seen.len() >= 2, "{name}, biome {theme}: one trim only");
+            }
+        }
+    }
+
+    #[test]
+    fn every_biome_has_its_own_cast() {
+        for (i, a) in BIOMES.iter().enumerate() {
+            assert!(BIOMES[..i].iter().all(|b| a[..3] != b[..3]), "biome {i}");
+            assert!((1..4).all(|k| !a[..k].contains(&a[k])), "biome {i} repeats one");
+            let met: Vec<Species> = (0..40).map(|id| common(i as u8, id)).collect();
+            assert!(a[..3].iter().all(|s| met.contains(s)), "biome {i}");
+        }
+    }
+
+    #[test]
+    fn trims_survive_the_trip_to_the_shader() {
+        let p = pack([1.0, 0.2, 0.4]);
+        assert!(p < (1 << 24) as f32 && p == f32::from(255u8) * 65536.0 + 51.0 * 256.0 + 102.0);
+        for s in ALL {
+            assert!(cells(s).len() >= 24, "{s:?}");
+        }
+    }
+}
