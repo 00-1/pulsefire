@@ -11,13 +11,13 @@ use crate::scenery::beam;
 
 /// How long one of its shots shows.
 const SHOT_SECS: f64 = 0.16;
-/// Soft, and under the level of the player's own halo: at 0.22 it could not be
-/// seen at all in the pictures.
-const SHOT_LEVEL: f32 = 0.42;
+/// Soft, and under the level of the player's own halo.
+const SHOT_LEVEL: f32 = 0.32;
 const SHOT_HALF_M: f32 = 0.028;
 /// The part of the way to the target that is drawn: clear of the player's
-/// hands and the score, and short of the target itself.
-const SHOT_SPAN: [f32; 2] = [0.5, 0.91];
+/// hands and short of the target. The far half alone is a speck: seen from
+/// behind the gun it shrinks to a few pixels beside the target.
+const SHOT_SPAN: [f32; 2] = [0.2, 0.91];
 /// The player's own best, when nobody else's run is raced.
 const OWN: [f32; 3] = [0.75, 0.8, 0.9];
 
@@ -141,6 +141,15 @@ mod tests {
         let end = shots[0].pos[2] - shots[0].scale[2] / 2.0;
         assert!(end > target.z + p.judge.radius, "ends at {end}, target at {}", target.z);
         assert_eq!(draw(&p, beat + 48_000).0.len(), 0);
+
+        // From a hand below the eyes the line is long enough to be seen.
+        let (eye, gun) = (p.judge.arena.head, pulsefire_core::geom::Vec3 { x: 0.2, y: -0.4, z: -0.3 });
+        let angle = |k: f32| {
+            let d = gun + (target - (eye + gun)) * k;
+            [d.x.atan2(-d.z).to_degrees(), d.y.atan2(-d.z).to_degrees()]
+        };
+        let [near, far] = SHOT_SPAN.map(angle);
+        assert!((near[0] - far[0]).hypot(near[1] - far[1]) > 8.0, "{near:?} to {far:?} degrees");
 
         p.update(beat + window.good + window.late_grace + 1, 0.1, &mut Vec::new());
         assert!(p.pace_delta().unwrap() < 0);
