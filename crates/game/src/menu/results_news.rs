@@ -80,12 +80,12 @@ impl FrontEnd {
         if prog.pure_unlocked {
             news.push("+ ARENA PURE".to_string());
         }
-        let mut y = -0.222;
+        let mut y = -0.155;
         let rows = pack_news(&news, NEWS_ROW_CHARS, NEWS_ROWS);
         let goal = self.next_song_locked().filter(|_| prog.songs_unlocked.is_empty() && rows.len() < NEWS_ROWS);
         for row in rows {
             l.label(row, 0.0, y, ui::SMALL_PX, Align::Centre, ui::GOLD);
-            y -= 0.0555;
+            y -= 0.0655;
         }
         if let Some((i, stars)) = goal {
             l.label(format!("@{stars} *  {}", self.songs[i].title.to_uppercase()), 0.0, y, ui::SMALL_PX, Align::Centre, ui::DIM);
