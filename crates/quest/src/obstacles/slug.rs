@@ -77,7 +77,7 @@ mod tests {
     use super::*;
     use crate::game::{Cue, Play};
     use pulsefire_audio::song::{find, Song};
-    use pulsefire_audio::synth::Sfx;
+    use pulsefire_audio::synth::{Gunship, Sfx};
     use pulsefire_core::chart::{Difficulty, Hand};
     use pulsefire_core::geom::Ray;
     use pulsefire_core::judge::{Arena, Input, InputKind};
@@ -150,6 +150,9 @@ mod tests {
             p.update(frame, 1.01, &mut cues);
             assert_eq!((p.score.obstacles_passed, p.score.stray), (before + 1, 0));
             assert!(cues.iter().any(|c| matches!(c, Cue::Sfx(s) if s.sfx == Sfx::SlugPop)), "heard");
+            let booms: Vec<f32> = cues.iter().filter_map(|c| match c { Cue::Sfx(s) if s.sfx == Sfx::Gunship(Gunship::Boom) => Some(s.pan), _ => None }).collect();
+            assert_eq!(booms.len(), 1, "the gunship is heard breaking");
+            assert!(booms[0] * crate::obstacles::pan(&o) > 0.0, "on the side it fired from: {booms:?}");
             assert!(cues.iter().any(|c| matches!(c, Cue::Haptic { hand: 1, .. })), "felt in the hand that shot");
             assert_eq!(p.particles.is_empty(), calm);
             assert!(!p.pending_obstacles().contains(&o));

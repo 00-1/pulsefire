@@ -90,6 +90,8 @@ pub struct Observed {
     buttons: Vec<(Act, [f32; 3])>,
     /// Clicks or flashes of a calibration step in progress, song frames.
     stimuli: Vec<i64>,
+    /// The first tutorial handed over an Overdrive charge, and waits for A.
+    spend: bool,
     /// The tutorial's first target, untimed.
     start_target: Option<[f32; 3]>,
     /// Song shown on song select.
@@ -170,6 +172,7 @@ impl Observed {
         }
         if let Some((play, gen, last)) = app.running().or_else(|| app.checking()) {
             o.running = clock.is_some_and(|c| c.1 == gen) && (app.shot_live() || app.checking().is_some());
+            o.spend = !fe.profile.tutorial_done && play.score.charged();
             let j = &play.judge;
             let soon = last + i64::from(RATE);
             o.marks = j
@@ -423,6 +426,9 @@ impl Player {
                 self.last_clock = Some((c, now));
                 let from = *first.get_or_insert(now);
                 self.hands(&seen, &c, now);
+                // In short presses: the game takes none from before the song runs.
+                let down = seen.spend && (now - from) / (150 * MS) % 3 == 0;
+                self.packet.hands[1].buttons[1][0] = u8::from(down);
                 if (now - from) as f64 / 1e9 > secs {
                     break;
                 }
@@ -433,6 +439,7 @@ impl Player {
         for h in 0..2 {
             self.pull(h, false);
         }
+        self.packet.hands[1].buttons[1][0] = 0;
         self.wait(100)
     }
 

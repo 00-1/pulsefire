@@ -3,6 +3,8 @@
 
 mod cues;
 pub use cues::Charge;
+mod gunship;
+pub use gunship::Gunship;
 
 use crate::kit::{self, Kit};
 use crate::rng::Noise;
@@ -142,6 +144,8 @@ pub enum Sfx {
     Clang,
     /// Overdrive (variant as [`Sfx::Milestone`]).
     Charge(Charge),
+    /// What fires a slug comes in, or breaks.
+    Gunship(Gunship),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -261,6 +265,7 @@ impl Sfx {
             Sfx::SlugPop => 0.08,
             Sfx::Split | Sfx::Clang => SFX_TAIL_SECS,
             Sfx::Charge(c) => c.length_secs(),
+            Sfx::Gunship(g) => g.length_secs(),
             Sfx::UiMove | Sfx::Metronome => 0.06,
             Sfx::UiSelect => SFX_TAIL_SECS,
             Sfx::HoldTick => 0.05,
@@ -317,7 +322,7 @@ impl Sfx {
     /// these are dropped first. They also lose their voice to a feedback sound.
     /// Feedback sounds are the shot click, judgements, the calibration click and select.
     pub fn cosmetic(self) -> bool {
-        matches!(self, Sfx::Reward(_) | Sfx::Bullseye | Sfx::Milestone | Sfx::Recover | Sfx::HoldTick | Sfx::Stray | Sfx::UiMove | Sfx::Whoosh | Sfx::BossRise | Sfx::BossSink | Sfx::Split | Sfx::Clang | Sfx::Charge(_))
+        matches!(self, Sfx::Reward(_) | Sfx::Bullseye | Sfx::Milestone | Sfx::Recover | Sfx::HoldTick | Sfx::Stray | Sfx::UiMove | Sfx::Whoosh | Sfx::BossRise | Sfx::BossSink | Sfx::Split | Sfx::Clang | Sfx::Charge(_) | Sfx::Gunship(_))
     }
 
     /// A phrase over the music that ducks under a hit on the same tick.
@@ -325,9 +330,9 @@ impl Sfx {
         matches!(self, Sfx::Milestone | Sfx::Charge(_))
     }
 
-    /// Belongs to the boss's fight, and stops with the music.
-    pub(crate) fn is_growl(self) -> bool {
-        matches!(self, Sfx::BossRise | Sfx::BossSink)
+    /// The boss's fight, or a gunship on its way in.
+    pub(crate) fn stops_with_music(self) -> bool {
+        matches!(self, Sfx::BossRise | Sfx::BossSink | Sfx::Gunship(Gunship::Swoop))
     }
 
     /// A judgement sound that a combo accent on the same tick ducks under.
@@ -1064,6 +1069,7 @@ impl Voice {
             Patch::Sfx(Sfx::Split) => self.split(t, dt),
             Patch::Sfx(Sfx::Clang) => self.clang(t, dt),
             Patch::Sfx(Sfx::Charge(charge)) => charge.sample(self.freq, t) * v,
+            Patch::Sfx(Sfx::Gunship(what)) => self.gunship(what, t, dt),
             Patch::Sfx(Sfx::Obstacle(ObstacleCue::Slug)) => {
                 // A hollow bark that falls an octave and a half: lower and
                 // longer than the arrows' chirps, and no note of the music.
@@ -1292,6 +1298,8 @@ mod tests {
         Patch::Sfx(Sfx::Charge(Charge::Spent)),
         Patch::Sfx(Sfx::Charge(Charge::Over)),
         Patch::Sfx(Sfx::Charge(Charge::Refused)),
+        Patch::Sfx(Sfx::Gunship(Gunship::Swoop)),
+        Patch::Sfx(Sfx::Gunship(Gunship::Boom)),
         Patch::Sfx(Sfx::Reward(Reward::Tick(0))),
         Patch::Sfx(Sfx::Reward(Reward::Tick(9))),
         Patch::Sfx(Sfx::Reward(Reward::Grade)),
@@ -1503,6 +1511,8 @@ mod tests {
                 Sfx::Milestone | Sfx::Recover => 0.2,
                 Sfx::Reward(_) => 0.42, // results only
                 Sfx::Fail => 0.4,
+                Sfx::Gunship(Gunship::Swoop) => 0.9, // over before its shot
+                Sfx::Gunship(Gunship::Boom) => 0.5, // low, and under the hits
                 Sfx::BossRise => 1.7, // before the fight, and under the hits
                 Sfx::BossSink => 1.0, // after it
                 Sfx::Charge(Charge::Full | Charge::Over) => 0.2,

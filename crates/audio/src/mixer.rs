@@ -7,7 +7,7 @@ use crate::queue::{SfxCmd, SfxQueue};
 use crate::reverb::Reverb;
 use crate::space::{self, Space};
 use crate::speaker::SpeakerStage;
-use crate::synth::{midi_to_hz, Charge, Instr, ObstacleCue, Patch, Sfx, Voice, SFX_TAIL_SECS};
+use crate::synth::{midi_to_hz, Charge, Gunship, Instr, ObstacleCue, Patch, Sfx, Voice, SFX_TAIL_SECS};
 use pulsefire_core::knobs::{self, Knob};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering};
 use std::sync::Arc;
@@ -337,11 +337,16 @@ impl FrameEvent {
         Self { frame, patch: Patch::Sfx(Sfx::BossRise), freq: 0.0, vel: gain, gate: 0.0, pan: 0.0, var: 0.0, layer: 0 }
     }
 
+    /// A gunship swoops in on the side it fires from.
+    pub fn gunship(frame: i64, pan: f32) -> Self {
+        Self { frame, patch: Patch::Sfx(Sfx::Gunship(Gunship::Swoop)), freq: 0.0, vel: 0.6, gate: 0.0, pan, var: 0.0, layer: 0 }
+    }
+
     /// Count-in metronomes stay on the music bus. Gameplay cues use the
     /// SFX bus and wait until the callback containing their first sample.
     fn scheduled_sfx(self) -> Option<Sfx> {
         match self.patch {
-            Patch::Sfx(s @ (Sfx::Obstacle(_) | Sfx::BossRise)) => Some(s),
+            Patch::Sfx(s @ (Sfx::Obstacle(_) | Sfx::BossRise | Sfx::Gunship(_))) => Some(s),
             _ => None,
         }
     }
@@ -741,9 +746,10 @@ impl Mixer {
         }
     }
 
-    /// A long growl belongs to its fight. Let the other feedback ring out.
+    /// A long growl belongs to its fight, and an engine to what comes next.
+    /// Let the other feedback ring out.
     fn stop_boss_rise(&mut self) {
-        for v in self.sfx.iter_mut().filter(|v| v.active && matches!(v.patch, Patch::Sfx(s) if s.is_growl())) {
+        for v in self.sfx.iter_mut().filter(|v| v.active && matches!(v.patch, Patch::Sfx(s) if s.stops_with_music())) {
             self.release.add(v, &mut Space::default(), self.dt, 1.0, 0.0);
             v.active = false;
         }
@@ -901,7 +907,7 @@ impl Mixer {
             self.sfx[slot].set_impact(c.variant);
         }
         // The mine crunch, accents and the fail keep their own §8 lengths.
-        if !matches!(c.sfx, Sfx::Reward(_) | Sfx::MineHit | Sfx::Milestone | Sfx::Recover | Sfx::Fail | Sfx::BossRise | Sfx::BossSink | Sfx::Charge(_)) {
+        if !matches!(c.sfx, Sfx::Reward(_) | Sfx::MineHit | Sfx::Milestone | Sfx::Recover | Sfx::Fail | Sfx::BossRise | Sfx::BossSink | Sfx::Charge(_) | Sfx::Gunship(_)) {
             self.sfx[slot].cap_len(self.sfx_tail);
         }
         // GAME_DESIGN §8: combo accents duck under a hit on the same tick,
@@ -1198,7 +1204,7 @@ impl Mixer {
                 // These deterministic cues need no random seed. Leave
                 // the serial used for instrument timbres unchanged.
                 self.sfx[slot].start(e.patch, e.freq, e.vel * self.sfx_gain, e.gate, e.pan, e.var, self.serial);
-                if sfx != Sfx::BossRise {
+                if !matches!(sfx, Sfx::BossRise | Sfx::Gunship(_)) {
                     self.sfx[slot].cap_len(self.sfx_tail);
                 }
             }
