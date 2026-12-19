@@ -283,6 +283,32 @@ const EMBER_RELAY: Style = Style {
     climb: &[(2, 0, 2), (6, 1, 2), (10, 2, 2), (14, 1, 2)],
     roll: &[0, 3, 4, 7, 8, 10, 11, 12, 14, 15],
 };
+
+// Static Bloom: group eight beats across the bar line as 3 + 3 + 2.
+fn bloom_accent(bar: u32, beat: u64) -> bool {
+    matches!(u64::from(bar % 2) * 4 + beat, 0 | 3 | 6)
+}
+
+// Walk down under the climbing hook, then up on I to turn back to IV.
+// The upper notes keep bouncing to the root until the final drop,
+// where they follow the moving line exactly an octave above.
+fn bloom_bass(bar: u32, step: u8, up: i32, lift: bool) -> (i32, f32) {
+    let beat = usize::from(step / 4);
+    let walk = match bar % 4 {
+        0 => [0, 0, -3, 0],
+        1 => [0, -3, -5, -3],
+        2 => [0, -3, -5, -7],
+        _ => [0, 2, 4, 2],
+    };
+    let accent = bloom_accent(bar, beat as u64);
+    if up == 0 {
+        (walk[beat], if accent { 1.0 } else { 0.88 })
+    } else {
+        let up = if lift { walk[beat] + up } else { up };
+        (up, if accent { 0.92 } else { 0.76 })
+    }
+}
+
 const STATIC_BLOOM: Style = Style {
     // IV V vi I: climbs a step a bar, with an octave-bouncing bass.
     chords: [3, 4, 5, 0],
@@ -1074,6 +1100,9 @@ impl Song {
                             glasswork_bass(bar_in_sec, st, lift)
                         } else if sec == Drop && spec.id == "ember-relay" {
                             let (interval, vel) = ember_gallop(bar_in_sec, st, lift);
+                            (degree + interval, vel)
+                        } else if sec == Drop && spec.id == "static-bloom" {
+                            let (interval, vel) = bloom_bass(bar_in_sec, st, up, lift);
                             (degree + interval, vel)
                         } else if bar_in_sec % 4 == 3 && st >= 14 {
                             // Lean into the next chord at the phrase end.
