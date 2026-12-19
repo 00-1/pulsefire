@@ -124,7 +124,9 @@ pub fn crumble(scene: &mut Scene, p: [f32; 3], radius: f32, colour: [f32; 3], k:
         let (x, y, z) = (side(0), side(1), side(2));
         let open = pitch * (1.0 + 0.5 * k);
         let fall = 0.3 * k * (1.0 - 0.6 * y * (1.0 - k));
-        cube(scene, [p[0] + x * open, p[1] + y * pitch - fall, p[2] + z * open], pitch * 0.94 * (1.0 - k * k), colour, stepped(1.0 - 0.75 * k));
+        // Uneven, so the blocks tell apart when still close together.
+        let c = colour.map(|v| v * (0.7 + 0.5 * hash01(i * 37 + 3)));
+        cube(scene, [p[0] + x * open, p[1] + y * pitch - fall, p[2] + z * open], pitch * 0.94 * (1.0 - k * k), c, stepped(1.0 - 0.75 * k));
     }
 }
 
@@ -150,32 +152,32 @@ struct Drift {
 
 /// By `catalogue::theme`.
 fn drift(theme: u8) -> Drift {
-    let d = Drift { count: 64, size: 0.045, tall: 1.0, rise: 0.0, wind: 0.0, sway: 0.2, accent: 0.5 };
+    let d = Drift { count: 112, size: 0.072, tall: 1.0, rise: 0.0, wind: 0.0, sway: 0.2, accent: 0.5 };
     match theme {
         // Glasswork: ice dust, sinking.
         1 => Drift { rise: -0.15, sway: 0.1, ..d },
         // Ember Relay: embers.
-        2 => Drift { count: 80, rise: 0.5, sway: 0.3, accent: 0.7, ..d },
+        2 => Drift { count: 140, rise: 0.5, sway: 0.3, accent: 0.7, ..d },
         // Static Bloom: petals.
-        3 => Drift { size: 0.06, tall: 0.4, rise: -0.25, wind: 0.2, sway: 0.5, accent: 0.6, ..d },
+        3 => Drift { size: 0.096, tall: 0.4, rise: -0.25, wind: 0.2, sway: 0.5, accent: 0.6, ..d },
         // Lantern Drift: sparks from the lanterns.
         4 => Drift { rise: 0.2, sway: 0.4, accent: 0.4, ..d },
         // Copper Circuit: filings.
-        5 => Drift { size: 0.035, rise: -0.6, sway: 0.0, ..d },
+        5 => Drift { size: 0.056, rise: -0.6, sway: 0.0, ..d },
         // Undertow: bubbles.
-        6 => Drift { size: 0.06, rise: 0.4, accent: 0.25, ..d },
+        6 => Drift { size: 0.096, rise: 0.4, accent: 0.25, ..d },
         // Parallax Engine: ash.
         7 => Drift { rise: -0.2, wind: -0.2, accent: 0.2, ..d },
         // Moth Parade: moths, hardly travelling, all flutter.
-        8 => Drift { count: 48, size: 0.06, tall: 0.5, sway: 0.9, accent: 0.4, ..d },
+        8 => Drift { count: 84, size: 0.096, tall: 0.5, sway: 0.9, accent: 0.4, ..d },
         // Salt Radio: snow.
-        9 => Drift { count: 96, rise: -0.4, wind: 0.15, sway: 0.3, accent: 0.3, ..d },
+        9 => Drift { count: 168, rise: -0.4, wind: 0.15, sway: 0.3, accent: 0.3, ..d },
         // Second Wind: seeds in the wind.
         10 => Drift { rise: 0.05, wind: 0.8, accent: 0.35, ..d },
         // Night Courier: rain.
-        11 => Drift { count: 96, size: 0.02, tall: 14.0, rise: -4.0, sway: 0.0, accent: 0.35, ..d },
+        11 => Drift { count: 168, size: 0.032, tall: 14.0, rise: -4.0, sway: 0.0, accent: 0.35, ..d },
         // Tin Carousel: confetti.
-        12 => Drift { size: 0.06, tall: 0.5, rise: -0.3, sway: 0.4, accent: 0.4, ..d },
+        12 => Drift { size: 0.096, tall: 0.5, rise: -0.3, sway: 0.4, accent: 0.4, ..d },
         // First Light: dust in the dawn.
         _ => Drift { rise: 0.08, accent: 0.4, ..d },
     }
@@ -261,14 +263,14 @@ pub fn air(scene: &mut Scene, theme: u8, beat: f64, a: &Air) {
             let o = math::normalize([q(1), q(2), q(3) + 0.01]).map(|v| v * out);
             let p = [centre[0] + o[0] * cos - o[2] * sin, centre[1] + o[1], centre[2] + o[0] * sin + o[2] * cos];
             let glint = level * (1.1 - 0.6 * i as f32 / WISP_POINTS as f32);
-            cube(scene, p, 0.05 * ends(along), heart, glint);
+            cube(scene, p, 0.085 * ends(along), heart, glint);
         }
     }
 }
 
 /// Fountains beside the path, (x, z) to the right; mirrored to the left. All
 /// outside the target field.
-const FOUNTAINS: [(f32, f32); 3] = [(10.0, -6.0), (13.0, -9.0), (16.0, -12.0)];
+const FOUNTAINS: [(f32, f32); 3] = [(11.0, -9.0), (15.0, -14.0), (19.0, -19.0)];
 const FOUNTAIN_VOXELS: u32 = 14;
 /// Beats a fountain lasts, and between one round and the next in a drop.
 const FOUNTAIN_BEATS: f32 = 3.0;
@@ -293,11 +295,11 @@ pub fn fountains(scene: &mut Scene, show: &Show, colour: [f32; 3], level: f32) {
                 if !(0.0..1.0).contains(&k) {
                     continue;
                 }
-                // Up to 4 to 8 m and back.
-                let y = (4.0 + 4.0 * r(2)) * 4.0 * k * (1.0 - k);
+                // Up to 6 to 11 m and back.
+                let y = (6.0 + 5.0 * r(2)) * 4.0 * k * (1.0 - k);
                 let p = [side * (x + 1.6 * r(3) * k), y, z + (r(4) - 0.5) * 1.6 * k];
                 let c = if i % 3 == 0 { colour.map(|v| 0.5 + 0.5 * v) } else { colour };
-                cube(scene, p, (0.12 + 0.14 * r(5)) * (1.0 - k * k), c, level * 0.7 * stepped(1.0 - 0.6 * k));
+                cube(scene, p, (0.18 + 0.2 * r(5)) * (1.0 - k * k), c, level * 0.7 * stepped(1.0 - 0.6 * k));
             }
         }
     }
@@ -365,7 +367,7 @@ mod tests {
         for theme in 0..THEMES {
             for beat in [0.0, 3.7, 911.3] {
                 let (a, b) = (air_at(theme, beat, 1.0), air_at(theme, beat + 0.01, 1.0));
-                assert!(cubes(&a).len() > 60 && a.len() <= 160, "theme {theme}: {}", a.len());
+                assert!(cubes(&a).len() > 60 && a.len() <= 230, "theme {theme}: {}", a.len());
                 for i in cubes(&a) {
                     assert!(i.pos[0].abs() + i.scale[0] >= AIR_CLEAR, "theme {theme}: {:?}", i.pos);
                     assert!(i.pos.iter().chain(&i.scale).chain(&i.color).all(|v| v.is_finite()));
