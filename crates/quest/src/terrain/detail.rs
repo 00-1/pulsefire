@@ -5,10 +5,11 @@
 //! on the engine's plates, dry scrub, cable drums and lightning rods on the
 //! mesas, rice shoots and stone lanterns in the paddies, daisies in the
 //! meadow, cinders and basalt stubs by the lava, glass clusters, chips and
-//! split geodes on the canyon floor). Each is under a metre, stays inside its
-//! column of ground and keeps clear of what already stands there.
+//! split geodes on the canyon floor, shells, urchins, anemones and sand
+//! ripples on the sea bed). Each is under a metre, stays inside its column of
+//! ground and keeps clear of what already stands there.
 //!
-//! Undertow is full to its vertex budget and the tutorial's place has none.
+//! The tutorial's place has none.
 
 use super::{count, land, spot, Faces, Grid, Mat, FIELD_TOP, FIELD_X, FLOOR, HALF, PIECE_M, TOP_SEEN, W};
 
@@ -69,6 +70,14 @@ enum Bit {
     Chips,
     /// A dark stone split open on a lit seam.
     Geode,
+    /// A clam, its lid ajar, now and then on a lit pearl.
+    Shell,
+    /// A dark urchin with spines out four ways and up.
+    Urchin,
+    /// An anemone: a foot, two stalks and a crown, a few of them lit.
+    Anemone,
+    /// Two low ridges of sand across the way.
+    Ripple,
 }
 
 /// What lies around in a biome, by weight, and the share of level columns that
@@ -98,6 +107,8 @@ fn kit(theme: usize) -> (&'static [(Bit, f32)], f32) {
         2 => (&[(Stub, 3.0), (Cinder, 2.0), (Stone, 2.0), (Mound, 1.0)], 0.09),
         // Glasswork: glass grown and broken on the canyon's rock floor.
         1 => (&[(Cluster, 3.0), (Chips, 2.5), (Stone, 2.0), (Mound, 1.5), (Shard, 1.5), (Geode, 0.7)], 0.06),
+        // Undertow: the sea bed, rippled, with shells, urchins and anemones.
+        6 => (&[(Ripple, 3.0), (Shell, 2.0), (Urchin, 1.5), (Anemone, 1.5), (Mound, 1.0), (Stone, 1.0)], SEA_SHARE),
         _ => (&[], 0.0),
     }
 }
@@ -106,6 +117,10 @@ fn kit(theme: usize) -> (&'static [(Bit, f32)], f32) {
 pub(super) fn covers(theme: usize) -> bool {
     !kit(theme).0.is_empty()
 }
+
+/// Share of Undertow's level columns that get something: the sea bed is near
+/// its vertex budget, so its set is light.
+const SEA_SHARE: f32 = 0.035;
 
 /// Night Courier's cars run in these lanes (`terrain::movers`): nothing there.
 fn in_lane(theme: usize, x: f32) -> bool {
@@ -207,6 +222,10 @@ fn put(f: &mut Faces, theme: usize, piece: usize, n: usize, bit: Bit, [x, y, z]:
         Bit::Cluster => [0.3, 0.25],
         Bit::Chips => [0.35, 0.35],
         Bit::Geode => [0.3, 0.25],
+        Bit::Shell => [0.2, 0.16],
+        Bit::Urchin => [0.27, 0.27],
+        Bit::Anemone => [0.18, 0.18],
+        Bit::Ripple => [0.45, 0.3],
         _ => [0.45, 0.45],
     };
     let (x, z) = (x + jig(1, size[0]), z + jig(2, size[1]));
@@ -351,6 +370,34 @@ fn put(f: &mut Faces, theme: usize, piece: usize, n: usize, bit: Bit, [x, y, z]:
             }
             f.block([x, y + 0.14, z], [0.08, 0.28, 0.3], if r(3) < 0.5 { Mat::Glow } else { Mat::Leaf });
         }
+        Bit::Shell => {
+            f.block([x, y + 0.04, z], [0.36, 0.08, 0.3], Mat::Rock);
+            // The lid sits back and up, so the inside shows towards the player.
+            f.block([x, y + 0.14, z - 0.03], [0.34, 0.06, 0.26], Mat::Rock);
+            if r(3) < 0.15 {
+                f.block([x, y + 0.11, z + 0.06], [0.07, 0.06, 0.07], Mat::Glow);
+            }
+        }
+        Bit::Urchin => {
+            f.block([x, y + 0.12, z], [0.3, 0.24, 0.3], Mat::Dark);
+            f.block([x, y + 0.14, z], [0.54, 0.04, 0.04], Mat::Dark);
+            f.block([x, y + 0.14, z], [0.04, 0.04, 0.54], Mat::Dark);
+            f.block([x, y + 0.24, z], [0.04, 0.28, 0.04], Mat::Dark);
+        }
+        Bit::Anemone => {
+            // A few crowns are lit, and not more in a drop: the sea's coral already is.
+            let h = 0.25 + 0.25 * r(3);
+            f.block([x, y + 0.08, z], [0.28, 0.16, 0.28], Mat::Rock);
+            for s in [-1.0f32, 1.0] {
+                f.block([x + 0.07 * s, y + 0.16 + h / 2.0, z + 0.05 * s], [0.06, h, 0.06], Mat::Leaf);
+            }
+            f.block([x, y + 0.18 + h, z], [0.32, 0.05, 0.32], if r(4) < 0.2 { Mat::Glow } else { Mat::Leaf });
+        }
+        Bit::Ripple => {
+            for s in [-1.0f32, 1.0] {
+                f.block([x, y + 0.05, z + 0.17 * s], [0.9, 0.1, 0.18], cover);
+            }
+        }
         Bit::Mound => unreachable!(),
     }
 }
@@ -368,9 +415,9 @@ mod tests {
     use crate::terrain::{grid, PIECES, THEMES};
 
     #[test]
-    fn every_song_but_undertow_has_busy_ground() {
+    fn every_biome_but_the_first_has_busy_ground() {
         for theme in 0..THEMES {
-            assert_eq!(covers(theme), theme >= 1 && theme != 6, "theme {theme}");
+            assert_eq!(covers(theme), theme >= 1, "theme {theme}");
             for piece in 0..PIECES {
                 let n = bits(theme, piece, &grid(theme, piece)).len();
                 if covers(theme) {

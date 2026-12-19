@@ -133,8 +133,8 @@ fn land(theme: usize) -> Land {
         4 => Land { rough: 1.8, slope: 0.9, step: 2, stream: 6.0, side: Mat::Turf, ..d },
         // Copper Circuit: mesas.
         5 => Land { slope: 1.4, step: 4, hills: 8.0, floor: Mat::Rock, side: Mat::Rock, cap: (0.0, Mat::Turf), ..d },
-        // Undertow: the sea bed.
-        6 => Land { slope: 0.9, hills: 8.0, floor: Mat::Pale, side: Mat::Deep, ..d },
+        // Undertow: the sea bed; its ripples and mounds are in `detail`.
+        6 => Land { bumps: 0.0, slope: 0.9, hills: 8.0, floor: Mat::Pale, side: Mat::Deep, ..d },
         // Parallax Engine: level plates.
         7 => Land { rough: 0.0, bumps: 0.1, slope: 2.4, step: 4, crest: 4.0, hills: 3.0, floor: Mat::Deep, side: Mat::Deep, ..d },
         // Moth Parade: a wood at night.
