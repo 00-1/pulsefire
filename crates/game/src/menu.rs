@@ -680,6 +680,10 @@ impl FrontEnd {
     }
 
     /// Host: modifier chosen on song select (AUTO shows it).
+    pub fn chosen_difficulty(&self) -> Difficulty {
+        self.difficulty
+    }
+
     pub fn chosen_modifier(&self) -> Modifier {
         self.modifier
     }
@@ -2091,8 +2095,9 @@ impl FrontEnd {
             if self.replay_ready {
                 buttons.push((Act::WatchReplay, Icon::Replay, "REPLAY", ButtonLook::Normal));
             }
-            // After the lessons the way on is the first song, not the list.
-            let (on, songs) = if s.tutorial && step.is_some() { (ButtonLook::Primary, ButtonLook::Normal) } else { (ButtonLook::Normal, ButtonLook::Primary) };
+            // After a clear A/X leads on, so a player who only ever presses
+            // the green button still meets something new.
+            let (on, songs) = if step.is_some() && (s.tutorial || r.cleared()) { (ButtonLook::Primary, ButtonLook::Normal) } else { (ButtonLook::Normal, ButtonLook::Primary) };
             buttons.extend(step.as_ref().map(|(icon, text)| (Act::NextStep, *icon, text.as_str(), on)));
             buttons.push((Act::ToSongSelect, Icon::Songs, "SONGS", songs));
             // With all five, the two best-known icons go without their words.

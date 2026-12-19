@@ -218,6 +218,8 @@ pub struct Driver {
     pub aim: [[f32; 3]; 2],
     /// Triggers held on the next frame (`bot_step` sets its own).
     pub held: [bool; 2],
+    /// A/X goes down on the next frame.
+    pub confirm: bool,
     /// Controllers with valid, tracked poses.
     tracked: [bool; 2],
     frozen_head: Option<[f32; 3]>,
@@ -265,6 +267,7 @@ impl Driver {
             t_ns: 1_000_000_000,
             aim: [[0.0, -0.1, -1.0]; 2],
             held: [false; 2],
+            confirm: false,
             tracked: [true; 2],
             frozen_head: None,
             head: HEAD,
@@ -333,6 +336,7 @@ impl Driver {
             aim_tracked: tracked,
             shots,
             held: self.held,
+            confirm: std::mem::take(&mut self.confirm),
             clock: if self.missing_anchors > 0 {
                 self.missing_anchors -= 1;
                 None
@@ -941,6 +945,68 @@ mod tests {
         });
         assert!(perfect > 0, "bot hit the first lesson targets");
         assert_eq!(miss, 0, "perfect bot misses nothing");
+    }
+
+    /// A new player who only ever presses A (and shoots) gets from the first
+    /// launch to a cleared first song, with somewhere to go from there.
+    #[test]
+    fn first_session_on_the_default_button_alone() {
+        use pulsefire_core::chart::Difficulty;
+        const S: usize = 90;
+
+        let mut d = Driver::new(Profile::default());
+        d.app.fe.set_guided(true);
+        d.idle(5);
+        assert_eq!(d.screen(), Screen::Welcome);
+        let (began, mut presses) = (d.t_ns, 0);
+        let mut press = |d: &mut Driver| {
+            d.confirm = true;
+            d.step(&[], None);
+            d.idle(2);
+            presses += 1;
+            presses
+        };
+        press(&mut d);
+        assert_eq!(d.screen(), Screen::Calibrate);
+        press(&mut d);
+        // Tap along with the clicks.
+        let mut steps = 0;
+        while d.app.fe.calibration_running() {
+            let presented = d.host.deck.mixer.stream_frame() + STEP;
+            let due = d.app.tap_step().zip(d.host.transport.origin_at(presented - 1)).is_some_and(|((clicks, gen), o)| {
+                gen == o.gen && clicks.iter().any(|c| (0..STEP).contains(&(presented - o.origin - c)))
+            });
+            let shot = Shot { hand: 1, pose: HandPose { pos: d.hands[1], rot: math::quat_look(d.aim[1]), valid: true }, mono_ns: d.t_ns };
+            d.step(if due { std::slice::from_ref(&shot) } else { &[] }, None);
+            steps += 1;
+            assert!(steps < 40 * S, "the clicks end");
+        }
+        d.idle(S / 2);
+        press(&mut d);
+        assert!(d.app.fe.profile.calibrated, "steady taps were taken");
+        // The lessons, then their results.
+        d.shoot_start_target();
+        d.bot_until(5 * 60 * S, |d| d.screen() == Screen::Results);
+        assert_eq!(d.screen(), Screen::Results);
+        assert!(d.app.fe.profile.tutorial_done);
+        d.idle(2 * S);
+        assert_eq!(press(&mut d), 4);
+        wait_for_track(&mut d);
+        assert_eq!((d.app.fe.songs[d.app.fe.selected_song()].id, d.app.fe.chosen_difficulty()), ("glasswork", Difficulty::Easy));
+        let minutes = (d.t_ns - began) as f64 / 60e9;
+        assert!(minutes < 5.0, "{minutes:.1} minutes before the first song");
+        d.bot_until(5 * 60 * S, |d| d.screen() == Screen::Results);
+        let record = d.app.fe.profile.record("glasswork", Difficulty::Easy).expect("the first clear is saved");
+        assert!(record.stars > 0);
+        d.idle(2 * S);
+        // On to another chart, by way of song select if it is a new song.
+        press(&mut d);
+        if d.screen() == Screen::SongSelect {
+            press(&mut d);
+        }
+        wait_for_track(&mut d);
+        assert_ne!((d.app.fe.selected_song(), d.app.fe.chosen_difficulty()), (1, Difficulty::Easy), "something new");
+        println!("first song after {minutes:.1} minutes");
     }
 }
 
