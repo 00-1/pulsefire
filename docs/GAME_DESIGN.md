@@ -629,6 +629,8 @@ Shot clicks and judgement sounds go straight to the bounded one-shot queue. The 
 
 **Heartbeat.** On PCM controllers each critical beat gives a low 85 Hz knock, then a softer 20 ms knock at 170 Hz starting 90 ms after the first. The next shot can interrupt the pair. Vibration fallback keeps the single 30 ms pulse.
 
+**On the beat.** The heartbeat and the ticks around a drop leave in the last frame before their beat is heard, with silence in front of them, so they are felt about 5 ms before the sound. Touch behind the sound is noticed sooner than touch ahead of it. The 10 ms allowed for the motor (`MOTOR_NS`, `quest/src/haptics.rs`) is a guess until it is measured. Feedback to a shot never waits. Vibration cannot wait inside a buffer, so it may start up to a frame earlier.
+
 **Setbacks on PCM controllers.** A broken beam falls from 180 to 90 Hz in the holding hand. Losing a long streak gives two descending knocks in both hands (15 ms at 200 Hz, 15 ms silent, then 15 ms at 100 Hz at 70% strength). Failure slides from 240 to 60 Hz with the sound. A mine keeps its steady 90 Hz carrier. Vibration fallback uses the single pulses in the table.
 
 **Boss entrance.** Pausing, seeking or failing releases the growl over 1 ms. If the mixer already reached the entrance, rewinding for the resume count-in skips it, including in ENDLESS. Each fresh section practice pass gets its own entrance.
@@ -640,7 +642,7 @@ Shot clicks and judgement sounds go straight to the bounded one-shot queue. The 
 
 **Shot weight.** Every shot tips the drawn gun up 7°, pushes it back 1.5 cm and shows a small star at the muzzle for about two frames. The aim, laser sight and tracer do not move. Reduce motion leaves the gun still.
 
-**Graded hits.** The table gives ordinary pulses. Armour plates knock, the exposed core lands harder and splitter shards give a short tick. The PCM carrier is capped at a quarter of the controller sample rate.
+**Graded hits.** The table gives ordinary pulses. On PCM controllers Good sits at 130 Hz, Great at 170 Hz and Perfect at 210 Hz, so the grade can be felt as well as heard. Armour plates knock, the exposed core lands harder and splitter shards give a short tick. The PCM carrier is capped at a quarter of the controller sample rate.
 
 | Hit | Good | Great | Perfect | PCM carrier |
 | --- | --- | --- | --- | --- |
