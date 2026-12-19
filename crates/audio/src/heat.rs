@@ -74,6 +74,10 @@ fn notes(song: &Song) -> Vec<LayerNote> {
     for e in song.lead_notes().into_values().filter(|e| hot(e.section) && e.vel > TUNE_VEL) {
         push(3, e.tick, e.instr, e.note - 12, e.vel * 0.55, e.len, 0.12);
     }
+    let climb = song.last_drop_tick().unwrap_or(u64::MAX);
+    for n in out.iter_mut().filter(|n| n.tick >= climb && n.note != 0) {
+        n.note += spec.key_lift;
+    }
     out
 }
 
@@ -139,7 +143,7 @@ mod tests {
                 assert!(matches!(song.bar_sections[bar], Section::Verse | Section::Drop), "{} bar {bar}", spec.id);
                 assert!(!n.instr.mono(), "{}: would cut the song's bass", spec.id);
                 if !matches!(n.instr, Instr::Hat | Instr::OpenHat | Instr::Clap | Instr::Snare) {
-                    assert!(key.contains(&(n.note % 12)), "{} {:?} {}", spec.id, n.instr, n.note);
+                    assert!(key.contains(&((n.note - song.key_lift_at(n.tick)) % 12)), "{} {:?} {}", spec.id, n.instr, n.note);
                     assert!((45..=96).contains(&n.note), "{} {:?} {}", spec.id, n.instr, n.note);
                 }
             }

@@ -582,6 +582,9 @@ pub struct SongSpec {
     pub unlock_stars: u32,
     /// Tutorial song (shorter, gentler).
     pub tutorial: bool,
+    /// Semitones the key climbs at the last drop, kept to the end. Charts are
+    /// made from the unshifted notes, so this never changes them.
+    pub key_lift: u8,
     pub style: Style,
 }
 
@@ -632,6 +635,7 @@ const fn spec(
         hats16,
         unlock_stars,
         tutorial: n == 0,
+        key_lift: 0,
         style,
     }
 }
@@ -648,21 +652,29 @@ pub const MUSIC_LUFS: f64 = -15.0;
 /// a generator or voice: the sim prints the trim each song needs.
 const MUSIC_TRIM_DB: [(&str, f32); 13] = [
     ("first-light", -1.1),
-    ("glasswork", -2.1),
-    ("ember-relay", -1.6),
-    ("static-bloom", -1.7),
-    ("lantern-drift", -1.3),
-    ("copper-circuit", -1.5),
-    ("undertow", -2.1),
-    ("parallax-engine", -2.0),
-    ("moth-parade", -2.4),
-    ("salt-radio", -2.6),
-    ("second-wind", -1.9),
-    ("night-courier", -2.9),
-    ("tin-carousel", -3.0),
+    ("glasswork", -1.9),
+    ("ember-relay", -1.3),
+    ("static-bloom", -1.5),
+    ("lantern-drift", -1.1),
+    ("copper-circuit", -1.3),
+    ("undertow", -1.8),
+    ("parallax-engine", -1.8),
+    ("moth-parade", -2.2),
+    ("salt-radio", -2.2),
+    ("second-wind", -1.7),
+    ("night-courier", -2.6),
+    ("tin-carousel", -2.7),
 ];
 
+/// Level of every drop before the last, which plays in full (-0.9 dB).
+const HELD_BACK: f32 = 0.9;
+
 impl SongSpec {
+    /// The same song with its key climbing `semis` at the last drop.
+    const fn climbing(self, semis: u8) -> SongSpec {
+        SongSpec { key_lift: semis, ..self }
+    }
+
     /// The bars the song's boss is out: the last eight of the last drop.
     /// Empty without a drop.
     pub fn boss_bars(&self) -> std::ops::Range<u64> {
@@ -718,18 +730,18 @@ pub const CATALOGUE: [SongSpec; 13] = [
     spec("first-light", "First Light", 90, 0, 36, Scale::Major, TUTORIAL, (Instr::Pluck, Instr::Clap, Instr::Bass, false), Groove::Straight, false, 0, FIRST_LIGHT),
     spec("glasswork", "Glasswork", 100, 1, 38, Scale::Minor, T60, (Instr::Bell, Instr::Snare, Instr::Bass, true), Groove::Straight, false, 0, GLASSWORK),
     spec("ember-relay", "Ember Relay", 112, 2, 33, Scale::Minor, T72, (Instr::Pulse, Instr::Snare, Instr::Bass, false), Groove::Straight, false, 0, EMBER_RELAY),
-    spec("static-bloom", "Static Bloom", 120, 3, 41, Scale::Major, T72, (Instr::Pulse, Instr::Clap, Instr::Bass, true), Groove::Straight, true, 0, STATIC_BLOOM),
-    spec("lantern-drift", "Lantern Drift", 96, 4, 39, Scale::Major, T60, (Instr::Bell, Instr::Clap, Instr::Reese, false), Groove::HalfTime, false, 4, LANTERN_DRIFT),
+    spec("static-bloom", "Static Bloom", 120, 3, 41, Scale::Major, T72, (Instr::Pulse, Instr::Clap, Instr::Bass, true), Groove::Straight, true, 0, STATIC_BLOOM).climbing(2),
+    spec("lantern-drift", "Lantern Drift", 96, 4, 39, Scale::Major, T60, (Instr::Bell, Instr::Clap, Instr::Reese, false), Groove::HalfTime, false, 4, LANTERN_DRIFT).climbing(2),
     spec("copper-circuit", "Copper Circuit", 132, 5, 31, Scale::Dorian, T84, (Instr::Bell, Instr::Clap, Instr::Bass, false), Groove::Funk, true, 8, COPPER_CIRCUIT),
     spec("undertow", "Undertow", 145, 6, 37, Scale::Minor, T84, (Instr::Lead, Instr::Snare, Instr::Reese, false), Groove::Broken, false, 13, UNDERTOW),
-    spec("parallax-engine", "Parallax Engine", 160, 7, 35, Scale::Phrygian, T84, (Instr::Lead, Instr::Snare, Instr::Bass, true), Groove::Straight, true, 19, PARALLAX_ENGINE),
-    SongSpec { feel: Feel::Shuffle, ..spec("moth-parade", "Moth Parade", 112, 8, 34, Scale::Mixolydian, PARADE, (Instr::Pulse, Instr::Clap, Instr::Bass, false), Groove::Straight, false, 26, MOTH_PARADE) },
+    spec("parallax-engine", "Parallax Engine", 160, 7, 35, Scale::Phrygian, T84, (Instr::Lead, Instr::Snare, Instr::Bass, true), Groove::Straight, true, 19, PARALLAX_ENGINE).climbing(1),
+    SongSpec { feel: Feel::Shuffle, key_lift: 1, ..spec("moth-parade", "Moth Parade", 112, 8, 34, Scale::Mixolydian, PARADE, (Instr::Pulse, Instr::Clap, Instr::Bass, false), Groove::Straight, false, 26, MOTH_PARADE) },
     spec("salt-radio", "Salt Radio", 104, 9, 40, Scale::Minor, RADIO, (Instr::Pluck, Instr::Snare, Instr::Bass, false), Groove::Dembow, false, 34, SALT_RADIO),
     // 105 to 140 is 3:4, so the echo (a dotted eighth of the first tempo)
     // is exactly a beat of the second: it carries the old pulse into the new.
-    SongSpec { tempo_changes: &[(WIND_SHIFT, 140_000)], ..spec("second-wind", "Second Wind", 105, 10, 38, Scale::Major, WIND, (Instr::Lead, Instr::Clap, Instr::Bass, true), Groove::Straight, true, 42, SECOND_WIND) },
+    SongSpec { tempo_changes: &[(WIND_SHIFT, 140_000)], key_lift: 2, ..spec("second-wind", "Second Wind", 105, 10, 38, Scale::Major, WIND, (Instr::Lead, Instr::Clap, Instr::Bass, true), Groove::Straight, true, 42, SECOND_WIND) },
     spec("night-courier", "Night Courier", 174, 11, 30, Scale::Minor, COURIER, (Instr::Bell, Instr::Snare, Instr::Reese, false), Groove::Breakbeat, false, 52, NIGHT_COURIER),
-    SongSpec { feel: Feel::Triple, ..spec("tin-carousel", "Tin Carousel", 124, 12, 32, Scale::Dorian, CAROUSEL, (Instr::Bell, Instr::Snare, Instr::Bass, true), Groove::Carousel, true, 62, TIN_CAROUSEL) },
+    SongSpec { feel: Feel::Triple, key_lift: 1, ..spec("tin-carousel", "Tin Carousel", 124, 12, 32, Scale::Dorian, CAROUSEL, (Instr::Bell, Instr::Snare, Instr::Bass, true), Groove::Carousel, true, 62, TIN_CAROUSEL) },
 ];
 
 /// Metronome clicks for calibration (`pulsefire_core::calibration`): one
@@ -791,6 +803,8 @@ pub struct HitNotes {
     chords: Vec<(i64, u8)>,
     /// Frames a lookup may be off by (5 ms).
     slack: i64,
+    /// Where the key climbs, and by how many semitones.
+    climb: Option<(i64, u8)>,
 }
 
 impl HitNotes {
@@ -805,6 +819,13 @@ impl HitNotes {
             n -= 12;
         }
         n
+    }
+
+    /// `key` (`SfxCmd::milestone_key`) as it stands at song `frame`, so chimes
+    /// follow the last drop's key change.
+    pub fn key_at(&self, key: u32, frame: i64) -> u32 {
+        let up = self.climb.filter(|c| frame >= c.0).map_or(0, |c| u32::from(c.1));
+        (key & !15) | ((key & 15) + up) % 12
     }
 
     /// MIDI note for a target due at song `frame`; None before the song.
@@ -1161,6 +1182,18 @@ impl Song {
         Song { spec, tempo, events: ev, bars, bar_sections, bar_chords }
     }
 
+    /// Tick of the last drop's first bar, where the key may climb.
+    pub fn last_drop_tick(&self) -> Option<u64> {
+        let last = self.bar_sections.iter().rposition(|&s| s == Drop)?;
+        let before = self.bar_sections[..last].iter().rposition(|&s| s != Drop);
+        Some(before.map_or(0, |b| b as u64 + 1) * BAR)
+    }
+
+    /// Semitones every pitch sounding from `tick` is raised by.
+    pub fn key_lift_at(&self, tick: u64) -> u8 {
+        if self.last_drop_tick().is_some_and(|t| tick >= t) { self.spec.key_lift } else { 0 }
+    }
+
     pub fn end_tick(&self) -> u64 {
         u64::from(self.bars) * BAR + BAR
     }
@@ -1179,6 +1212,8 @@ impl Song {
 
     /// Pitches for the hit sounds at `rate` (allocates).
     pub fn hit_notes(&self, rate: u32) -> HitNotes {
+        let climb_tick = self.last_drop_tick().filter(|_| self.spec.key_lift > 0);
+        let lift = |tick: u64| if climb_tick.is_some_and(|t| tick >= t) { self.spec.key_lift } else { 0 };
         let mut melody: Vec<(i64, u8)> = Vec::new();
         let mut best = (u64::MAX, 0u8, 0.0f32);
         for e in &self.events {
@@ -1188,7 +1223,7 @@ impl Song {
                 Instr::Lead | Instr::Bell | Instr::Pulse | Instr::Pluck => 1,
                 _ => continue,
             };
-            let hit = (self.tempo.tick_to_frame(e.tick, rate), HitNotes::fold(e.note));
+            let hit = (self.tempo.tick_to_frame(e.tick, rate), HitNotes::fold(e.note + lift(e.tick)));
             if e.tick != best.0 {
                 best = (e.tick, rank, e.vel);
                 melody.push(hit);
@@ -1202,14 +1237,16 @@ impl Song {
             .iter()
             .enumerate()
             .flat_map(|(b, c)| [c[0], c[2], c[1], c[2], c[0], c[2], c[1], c[2]].into_iter().enumerate().map(move |(i, n)| (b as u64 * BAR + i as u64 * BEAT / 2, n)))
-            .map(|(t, n)| (self.tempo.tick_to_frame(t, rate), HitNotes::fold(n)))
+            .map(|(t, n)| (self.tempo.tick_to_frame(t, rate), HitNotes::fold(n + lift(t))))
             .collect();
-        HitNotes { melody, chords, slack: i64::from(rate) / 200 }
+        let climb = climb_tick.map(|t| (self.tempo.tick_to_frame(t, rate), self.spec.key_lift));
+        HitNotes { melody, chords, slack: i64::from(rate) / 200, climb }
     }
 
     /// Compile to mixer events at `rate`. Allocates: call off the audio thread.
     pub fn compile(&self, rate: u32) -> Vec<FrameEvent> {
         let mut rng = Rng::new(self.spec.seed ^ 0xA5A5);
+        let climb = self.last_drop_tick().unwrap_or(u64::MAX);
         self.events
             .iter()
             .enumerate()
@@ -1240,8 +1277,8 @@ impl Song {
                 FrameEvent {
                     frame: self.tempo.tick_to_frame(e.tick, rate),
                     patch: Patch::Instr(e.instr),
-                    freq: midi_to_hz(f32::from(e.note)),
-                    vel: e.vel,
+                    freq: midi_to_hz(f32::from(e.note + if e.tick >= climb && e.note != 0 { self.spec.key_lift } else { 0 })),
+                    vel: if e.section == Drop && e.tick < climb && !self.spec.tutorial { e.vel * HELD_BACK } else { e.vel },
                     gate,
                     pan,
                     var: rng.f32(),
@@ -2560,16 +2597,44 @@ mod tests {
             for d in Difficulty::ALL {
                 for n in song.chart(d).notes {
                     let hit = notes.at(song.tempo.tick_to_frame(n.tick, 48_000)).expect("a pitch for every note");
-                    assert!(HitNotes::RANGE.contains(&hit) && scale.contains(&(hit % 12)), "{} {d:?} tick {}: {hit}", spec.id, n.tick);
+                    assert!(HitNotes::RANGE.contains(&hit) && scale.contains(&((hit - song.key_lift_at(n.tick)) % 12)), "{} {d:?} tick {}: {hit}", spec.id, n.tick);
                     let mut lead = song.events.iter().filter(|e| e.tick == n.tick && e.instr == spec.lead).peekable();
                     if lead.peek().is_some() {
-                        assert!(lead.any(|e| e.note % 12 == hit % 12), "{} tick {}: not the lead's note", spec.id, n.tick);
+                        assert!(lead.any(|e| (e.note + song.key_lift_at(e.tick)) % 12 == hit % 12), "{} tick {}: not the lead's note", spec.id, n.tick);
                         on_melody += 1;
                     }
                 }
             }
             assert!(on_melody > 50, "{}: {on_melody} targets on the lead", spec.id);
             assert_eq!(notes.at(-48_000), None, "{}: nothing before the song", spec.id);
+        }
+    }
+
+    #[test]
+    fn the_key_climbs_at_the_last_drop_and_charts_do_not_notice() {
+        let climbing = CATALOGUE.iter().filter(|s| s.key_lift > 0).count();
+        assert!((4..=8).contains(&climbing), "{climbing} songs: a treat, not a habit");
+        assert_eq!(CATALOGUE[0].key_lift, 0, "the tutorial stays put");
+        for spec in CATALOGUE {
+            let (song, flat) = (Song::generate(spec), Song::generate(SongSpec { key_lift: 0, ..spec }));
+            for d in Difficulty::ALL {
+                assert_eq!(song.chart(d).hash(), flat.chart(d).hash(), "{} {}", spec.id, d.name());
+            }
+            let drop = song.last_drop_tick().unwrap();
+            let bar = (drop / BAR) as usize;
+            assert!(song.bar_sections[bar] == Drop && song.bar_sections[bar - 1] != Drop, "{}", spec.id);
+            let at = song.tempo.tick_to_frame(drop, 48_000);
+            let ratio = 2f32.powf(f32::from(spec.key_lift) / 12.0);
+            for ((a, b), e) in song.compile(48_000).iter().zip(flat.compile(48_000)).zip(&song.events) {
+                let want = if a.frame >= at && e.note != 0 { b.freq * ratio } else { b.freq };
+                assert!((a.freq - want).abs() <= want * 1e-4, "{} {e:?}", spec.id);
+            }
+            // The chimes' root climbs with it and keeps the chord's colour.
+            let (notes, key) = (song.hit_notes(48_000), crate::SfxCmd::milestone_key(spec.id));
+            assert_eq!(notes.key_at(key, at - 1), key, "{}", spec.id);
+            let up = notes.key_at(key, at);
+            assert_eq!(up & !15, key & !15);
+            assert_eq!(up & 15, u32::from((spec.root + spec.key_lift) % 12), "{}", spec.id);
         }
     }
 

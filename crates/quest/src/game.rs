@@ -599,6 +599,8 @@ pub struct Play {
     /// The raced run is another player's: their colour.
     rival: Option<[f32; 3]>,
     pub(crate) milestone_key: u32,
+    /// The same before the last drop's key change.
+    milestone_key_home: u32,
     pub(crate) listener: Listener,
     /// The song's hit pitches; None (calibration, tests) plays them untuned.
     hit_notes: Option<Arc<HitNotes>>,
@@ -669,6 +671,7 @@ impl Play {
             pace: None,
             rival: None,
             milestone_key: SfxCmd::milestone_key(&chart.song),
+            milestone_key_home: SfxCmd::milestone_key(&chart.song),
             listener: Listener::new(a(arena.head), QUAT_ID),
             hit_notes: None,
             demo_fired: 0,
@@ -977,6 +980,9 @@ impl Play {
 
     /// Settle another buffered poll, retaining earlier outcomes for this display frame.
     pub fn continue_update(&mut self, now: i64, t: f64, cues: &mut Vec<Cue>) {
+        if let Some(notes) = &self.hit_notes {
+            self.milestone_key = notes.key_at(self.milestone_key_home, now);
+        }
         if self.fail_t.is_none() && self.boss.as_mut().is_some_and(|b| b.announce(now, self.rate)) {
             cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::BossRise, pan: 0.0, gain: boss::RISE_GAIN, variant: 0 }));
         }
@@ -4052,6 +4058,20 @@ mod tests {
         // Aim out of the tube (heading for a break): no anticipated flash.
         h.out_since = Some(next - 100);
         assert!(hold_beam_bright(&h, next, RATE) < 0.75);
+    }
+
+    #[test]
+    fn chimes_climb_with_the_last_drops_key_and_come_back_on_a_rewind() {
+        let song = pulsefire_audio::song::Song::generate(pulsefire_audio::song::find("static-bloom").unwrap());
+        let mut p = Play::new(&song.chart(Difficulty::Easy), 48_000, [0.0, 1.6, 0.0]);
+        p.tune(&Arc::new(song.hit_notes(48_000)));
+        let drop = song.tempo.tick_to_frame(song.last_drop_tick().unwrap(), 48_000);
+        let home = SfxCmd::milestone_key("static-bloom");
+        let mut cues = Vec::new();
+        for (frame, key) in [(0, home), (drop - 1, home), (drop, home + 2), (drop - 1, home)] {
+            p.continue_update(frame, 0.0, &mut cues);
+            assert_eq!(p.milestone_key, key, "frame {frame}");
+        }
     }
 
     #[test]
