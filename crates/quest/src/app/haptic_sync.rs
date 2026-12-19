@@ -2,9 +2,9 @@
 //! (`adb shell setprop debug.pulsefire.haptics sync`, then restart). While
 //! CALIBRATE > AUDIO clicks, both controllers get a pulse on every click, by
 //! the same road as the pulses on the beat. `tools/haptic_sync.py` reads the
-//! gap between the two from a phone recording and corrects `MOTOR_NS`.
+//! gap between the two from a phone recording and corrects the `MOTOR_MS` knob.
 use super::*;
-use crate::haptics::AHEAD_NS;
+use crate::haptics::ahead_ns;
 
 /// The length whose carrier (170 Hz) the tool listens for.
 const MS: u32 = 20;
@@ -38,8 +38,8 @@ impl HapticSync {
         let last = self.sent.filter(|s| s.0 == gen).map_or(i64::MIN, |s| s.1);
         let due = |f: i64| anchor.ns_for_song_frame(f) - now_ns;
         // One missed by a stall is gone: late, it would spoil the measurement.
-        let Some(click) = { clicks }.find(|&f| f > last && due(f) >= AHEAD_NS) else { return };
-        if due(click) >= frame_ns + AHEAD_NS {
+        let Some(click) = { clicks }.find(|&f| f > last && due(f) >= ahead_ns()) else { return };
+        if due(click) >= frame_ns + ahead_ns() {
             return;
         }
         self.sent = Some((gen, click));
@@ -67,7 +67,7 @@ mod tests {
                     sync.frame(clicks.iter().copied(), gen, &anchor, now, step, &mut cues);
                     for c in cues {
                         let Cue::Pulse { hand, at_ns, .. } = c else { panic!("{c:?}") };
-                        assert!((0..step).contains(&(at_ns - AHEAD_NS - now)), "{hz} Hz: {}", at_ns - now);
+                        assert!((0..step).contains(&(at_ns - ahead_ns() - now)), "{hz} Hz: {}", at_ns - now);
                         sent.push((gen, hand, anchor.song_frame(at_ns)));
                     }
                 }

@@ -89,7 +89,7 @@ fn drop_and_heartbeat_follow_presented_music_across_calibration() {
         let [first, second, third, land, warning, end] =
             [-4, -3, -2, 0, 1, 2].map(|i| r.prep.beat_frame(drop + i, RATE));
         // Pulses leave this many frames before their beat is heard.
-        let ahead = 533 + crate::haptics::AHEAD_NS * i64::from(RATE) / 1_000_000_000;
+        let ahead = 533 + crate::haptics::ahead_ns() * i64::from(RATE) / 1_000_000_000;
         r.gen = rig.host.post(Request {
             events: Some(r.prep.events.clone()),
             start: first - 4800,

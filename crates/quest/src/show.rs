@@ -195,10 +195,6 @@ const SUN_R: f32 = 11.0;
 /// radii. They thin out towards the horizon.
 const SUN_BARS: [(f32, f32); 7] = [(0.82, 0.16), (0.50, 0.17), (0.18, 0.15), (-0.12, 0.13), (-0.39, 0.11), (-0.63, 0.09), (-0.84, 0.07)];
 
-/// Light of the bars at rest and added by an accent. Low: targets pass in front.
-pub(crate) const SUN_REST: f32 = 0.05;
-pub(crate) const SUN_FLASH: f32 = 0.08;
-
 /// The beat sun: a low sun cut into bars of light. It stands behind the middle
 /// lanes, so it has no outline that could pass for a timing ring.
 pub fn sun(scene: &mut Scene, colour: [f32; 3], level: f32) {

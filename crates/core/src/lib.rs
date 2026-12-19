@@ -10,6 +10,7 @@ pub mod clock;
 pub mod geom;
 pub mod input;
 pub mod judge;
+pub mod knobs;
 pub mod modifier;
 pub mod obstacle;
 pub mod pace;
