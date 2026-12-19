@@ -1930,7 +1930,7 @@ impl Play {
         let live = self.live_scale(t);
         let head = a(self.judge.arena.head);
         if let Some(b) = &self.boss {
-            b.scene(frame, self.rate, t, beat, &self.view, live, scene);
+            b.scene(frame, self.rate, t, beat, &self.view, live, b.lunge(&self.judge, frame, self.rate), scene);
         }
         // Both eyes share the lattice. Use the viewer's current position,
         // including in WATCH, while the obstacle stays on its original path.
