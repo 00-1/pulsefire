@@ -17,14 +17,24 @@ fn mix(day: u32) -> u64 {
 fn daily_level(p: &Profile, song: &SongInfo, m: Modifier) -> Difficulty {
     let ready = |r: &crate::profile::Record| !r.flagged() && r.grade >= Grade::B && (m != Modifier::OneLife || r.full_combo);
     if p.records.iter().any(|(id, _)| id == song.id) {
-        let mut proven = Difficulty::ALL.into_iter().rev()
-            .filter(|&d| progress::difficulty_unlocked(p, song, d) && p.record(song.id, d).is_some_and(ready));
-        // Search only proven levels. A complete set returns to the highest.
-        let highest = proven.next().unwrap_or(Difficulty::Easy);
-        if p.medals(song.id, highest) & m.medal_bit() != 0 {
-            return proven.find(|&d| p.medals(song.id, d) & m.medal_bit() == 0).unwrap_or(highest);
+        // Highest missing medal first. With no medal to chase, give
+        // a proven chart with stars left another turn before a maxed one.
+        let mut highest = None;
+        let mut stars = None;
+        for d in Difficulty::ALL.into_iter().rev() {
+            let Some(r) = p.record(song.id, d).filter(|r| ready(r)) else { continue };
+            if !progress::difficulty_unlocked(p, song, d) {
+                continue;
+            }
+            if m != Modifier::None && p.medals(song.id, d) & m.medal_bit() == 0 {
+                return d;
+            }
+            highest.get_or_insert(d);
+            if r.stars < 3 {
+                stars.get_or_insert(d);
+            }
         }
-        return highest;
+        return stars.or(highest).unwrap_or(Difficulty::Easy);
     }
     // On an unfamiliar song leave one level of headroom.
     for pair in Difficulty::ALL.windows(2).rev() {
@@ -208,6 +218,27 @@ impl FrontEnd {
 mod tests {
     use super::super::tests::Driver;
     use super::*;
+
+    #[test]
+    fn daily_chases_stars_after_medals_without_changing_the_offer() {
+        let mut d = Driver::new();
+        d.fe.profile = Profile::parse(concat!(
+            "pulsefire-profile 1\ndaily 100 glasswork 2 0 3 5\n",
+            "best glasswork normal 0 900 8000 B 0 0 1 1\n",
+            "best glasswork hard 0 990 9800 S 0 0 1 3\n",
+            "medal glasswork normal 2\n",
+        )).unwrap();
+        let song = &d.fe.songs[1];
+        let p = &mut d.fe.profile;
+        assert_eq!(daily_level(p, song, Modifier::Fade), Difficulty::Hard);
+        assert_eq!(daily_level(p, song, Modifier::None), Difficulty::Normal);
+        p.add_medals(song.id, Difficulty::Hard, 2);
+        d.fe.dirty = true;
+        d.fe.set_day(100);
+        d.frame(MenuInput::default());
+        d.click(Act::Daily);
+        assert_eq!((d.fe.modifier, d.fe.difficulty), (Modifier::Fade, Difficulty::Normal));
+    }
 
     #[test]
     fn one_hand_draw_targets_a_playable_medal_even_on_plain_dates() {
