@@ -209,7 +209,8 @@ impl Chart {
             *kind = match *kind {
                 ObstacleKind::WallLeft => ObstacleKind::WallRight,
                 ObstacleKind::WallRight => ObstacleKind::WallLeft,
-                k => k,
+                ObstacleKind::Slug { az, el } => ObstacleKind::Slug { az: -az, el },
+                ObstacleKind::Beam => ObstacleKind::Beam,
             };
         }
         out

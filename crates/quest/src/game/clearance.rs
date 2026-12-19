@@ -188,6 +188,9 @@ mod tests {
                     // Warning on beat 159, new BPM on beat 160, contact on 161.
                     p.set_obstacles(vec![Obstacle::at(Kind::Beam, 161 * u64::from(PPQ), &song.tempo, rate, false)]);
                 }
+                // Slugs ask for a shot, not a move: no arrow.
+                let walls = p.pending_obstacles().iter().copied().filter(|o| !o.is_slug()).collect();
+                p.set_obstacles(walls);
                 let warnings: Vec<_> = obstacle_audio::warnings(&song, &p).map(|e| e.frame).collect();
                 assert!(!warnings.is_empty());
                 for start in warnings {
