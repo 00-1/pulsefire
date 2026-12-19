@@ -632,13 +632,20 @@ impl FrontEnd {
             if *s != Some(stats) {
                 *s = Some(stats);
                 self.dirty |= song == self.song && self.screen == Screen::SongSelect;
+                if self.screen == Screen::Records {
+                    self.dirty |= self.record_focus.is_some_and(|i| matches!(self.layout.buttons[i].act, Act::Record(n, _) if n == song));
+                }
             }
         }
     }
 
     /// The numbers for the chosen modifier's charts.
     pub fn chart_stats(&self, song: usize) -> Option<&[ChartStats; 4]> {
-        self.chart_stats.get(song).and_then(Option::as_ref).map(|s| &s[usize::from(self.modifier == Modifier::OneHand)])
+        self.stats_for(song, self.modifier)
+    }
+
+    fn stats_for(&self, song: usize, modifier: Modifier) -> Option<&[ChartStats; 4]> {
+        self.chart_stats.get(song).and_then(Option::as_ref).map(|s| &s[usize::from(modifier == Modifier::OneHand)])
     }
 
     /// Shows the CALIBRATE entry; the host must then handle
@@ -3088,6 +3095,41 @@ mod tests {
         // The tutorial never takes one.
         d.fe.activate_quiet(Act::Tutorial, &mut cmds);
         assert_eq!(d.fe.run_modifier(), Modifier::None);
+    }
+
+    #[test]
+    fn records_preview_follows_late_charts_and_the_modifier_that_will_open() {
+        let mut d = Driver::new();
+        d.fe.modifier = Modifier::OneHand;
+        d.click(Act::Records);
+        let song = d.fe.selected_song();
+        let act = Act::Record(song, Difficulty::Normal);
+        let rays = [None, Some(d.ray_at(act))];
+        let hover = || MenuInput { rays, ..Default::default() };
+        d.frame(hover());
+        let totals = d.fe.layout().clone();
+        let mut full = [ChartStats { notes: 999, mines: 10, nps: 12.3, level: 11 }; 4];
+        let single = full;
+        full[Difficulty::Normal as usize].notes = 1234;
+        d.fe.set_chart_stats(song, full, single);
+        d.frame(hover());
+        let check = |fe: &FrontEnd, count: &str| {
+            let l = fe.layout();
+            assert_no_collisions(l, "chart preview");
+            assert_eq!(l.buttons[l.find(act).unwrap()], totals.buttons[totals.find(act).unwrap()]);
+            for text in [count, "LV 11", "10"] {
+                assert!(l.labels.iter().any(|m| m.text == text && m.y < -0.38));
+            }
+            assert!(l.icons.iter().any(|m| m.icon == Icon::Bars(2) && m.colour == ui::ACCENT));
+        };
+        check(&d.fe, "999");
+        d.frame(MenuInput::default());
+        assert_eq!(d.fe.layout(), &totals);
+        d.click(Act::RecordFilter);
+        d.frame(hover());
+        check(&d.fe, "1234");
+        d.click(act);
+        assert_eq!(d.fe.chart_stats(song).unwrap()[Difficulty::Normal as usize].notes, 1234);
     }
 
     #[test]

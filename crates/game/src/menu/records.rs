@@ -168,8 +168,20 @@ impl FrontEnd {
         l.chip(Act::RecordFilter, Rect::new(-0.22, 0.44, 0.35, 0.085), icon, name, true, look);
         l.icon_button(Act::Back, Rect::new(-0.62, -0.445, 0.26, 0.08), Icon::Back, "BACK", true, ButtonLook::Normal);
         let race = self.comparison(&l, self.record_focus);
-        footer(&mut l, p, self.record_focus, &self.songs, race);
+        let preview = self.record_preview(&l);
+        footer(&mut l, p, self.record_focus, &self.songs, race, preview);
         l
+    }
+
+    fn record_preview(&self, l: &Layout<Act>) -> Option<(u32, ChartStats)> {
+        let cell = l.buttons.get(self.record_focus?)?;
+        let Act::Record(song, d) = cell.act else { return None };
+        if !cell.enabled || self.show_crowns {
+            return None;
+        }
+        // Grades retain the card's modifier. A medal overrides it on press.
+        let modifier = if self.record_filter == Modifier::None { self.modifier } else { self.record_filter };
+        Some((self.songs[song].secs, self.stats_for(song, modifier)?[d as usize]))
     }
 
     fn comparison(&self, l: &Layout<Act>, focus: Option<usize>) -> Option<Comparison> {
@@ -202,7 +214,8 @@ impl FrontEnd {
             self.layout.labels.retain(|m| m.y > TOP - HEIGHT);
             self.layout.icons.retain(|m| m.y > TOP - HEIGHT);
             let race = self.comparison(&self.layout, next);
-            footer(&mut self.layout, &self.profile, next, &self.songs, race);
+            let preview = self.record_preview(&self.layout);
+            footer(&mut self.layout, &self.profile, next, &self.songs, race, preview);
         }
     }
 }
@@ -217,7 +230,7 @@ fn points(score: u64) -> String {
     if score < 1_000_000_000 { score.to_string() } else { short(score) }
 }
 
-fn footer(l: &mut Layout<Act>, p: &Profile, focus: Option<usize>, songs: &[SongInfo], race: Option<Comparison>) {
+fn footer(l: &mut Layout<Act>, p: &Profile, focus: Option<usize>, songs: &[SongInfo], race: Option<Comparison>, preview: Option<(u32, ChartStats)>) {
     let cell = focus.and_then(|i| l.buttons.get(i));
     let best = cell.filter(|b| b.enabled).and_then(|b| match b.act {
         Act::Record(song, d) => p.record(songs[song].id, d).filter(|r| r.plays > 0),
@@ -225,7 +238,7 @@ fn footer(l: &mut Layout<Act>, p: &Profile, focus: Option<usize>, songs: &[SongI
     });
     // Two hands and stick focus can light different cells. Trace the
     // footer back to just one row and column, even for a gold FC cell.
-    let target = cell.filter(|_| best.is_some() || race.is_some()).map(|b| b.rect);
+    let target = cell.filter(|_| best.is_some() || race.is_some() || preview.is_some()).map(|b| b.rect);
     for title in l.labels.iter_mut().filter(|m| m.x == TITLE_X) {
         if target.is_some_and(|r| (title.y - 3.5 * ui::SMALL_PX - r.y).abs() < r.hh) {
             title.colour = ui::ACCENT;
@@ -265,12 +278,21 @@ fn footer(l: &mut Layout<Act>, p: &Profile, focus: Option<usize>, songs: &[SongI
             l.icon(Icon::Magnet, 0.70, top, px, ui::WARN);
         }
     } else {
-        // Lifetime totals: time, songs played, targets hit, longest combo.
-        let plays = p.records.iter().fold(0u32, |n, (_, r)| n.saturating_add(r.plays));
-        let c = &p.career;
-        let totals = [(Icon::Clock, hours(c.secs)), (Icon::Play, short(plays.into())), (Icon::Target, short(c.hits)), (Icon::Chain, short(c.combo.into()))];
+        let totals = if let Some((secs, st)) = preview {
+            [
+                (Icon::Clock, mmss(secs)),
+                (Icon::Target, short(st.notes.into())),
+                (Icon::Mine, short(st.mines.into())),
+                (Icon::Speed, format!("LV {}", st.level)),
+            ]
+        } else {
+            // Lifetime totals: time, songs played, targets hit, longest combo.
+            let plays = p.records.iter().fold(0u32, |n, (_, r)| n.saturating_add(r.plays));
+            let c = &p.career;
+            [(Icon::Clock, hours(c.secs)), (Icon::Play, short(plays.into())), (Icon::Target, short(c.hits)), (Icon::Chain, short(c.combo.into()))]
+        };
         for (i, (icon, text)) in totals.into_iter().enumerate() {
-            let x = -0.42 + 0.31 * i as f32;
+            let x = -0.44 + 0.30 * i as f32;
             l.icon(icon, x, -0.445 + 4.5 * ui::SMALL_PX, ui::SMALL_PX, ui::ACCENT);
             l.label(text, x + 0.075, -0.445 + 3.5 * ui::SMALL_PX, ui::SMALL_PX, Align::Left, ui::TEXT);
         }

@@ -109,6 +109,10 @@ fn main() {
     s.fe.set_day(20_805);
     s.frame(MenuInput::default());
     s.shot("01-title", Some(Act::Play));
+    s.click(Act::Records);
+    let glass = s.fe.songs.iter().position(|x| x.id == "glasswork").unwrap();
+    s.shot("24-records-chart", Some(Act::Record(glass, Difficulty::Expert)));
+    s.click(Act::Back);
     // DAILY: its song select, then the title a day later with a streak.
     s.click(Act::Daily);
     s.shot("22-daily-select", None);
