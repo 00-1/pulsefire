@@ -25,7 +25,7 @@ fn tough(d: Difficulty) -> Chart {
         // A sixteenth between shards: 0.125 s, quicker than Hard's one-hand 0.25 s.
         Note { shape: Shape::Split { step: 120, dir: (1.0, 0.0) }, ..Note::tap(7, at(22), NoteKind::Any, 3, 2.0) },
     ];
-    let c = Chart { song: "t".into(), title: "t".into(), difficulty: d, seed: 1, tempo: TempoMap::constant(120_000), lead: None, windows_ms: None, radius: None, notes };
+    let c = Chart { song: "t".into(), title: "t".into(), difficulty: d, seed: 1, tempo: TempoMap::constant(120_000), lead: None, windows_ms: None, radius: None, notes, obstacles: Vec::new() };
     c.validate().unwrap();
     c
 }
