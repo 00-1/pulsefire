@@ -5062,6 +5062,25 @@ mod tests {
     }
 
     #[test]
+    fn daily_uses_the_next_allowed_profile_write() {
+        use pulsefire_core::calibration::AudioRoute;
+        let mut rig = Rig::cold();
+        rig.host.day = 20801;
+        rig.host.read_only = true;
+        rig.step(&[], None, false);
+        rig.app.suspend(&mut rig.host);
+        assert_eq!(rig.host.saves, 0);
+        assert!(rig.app.fe.daily_unsaved());
+
+        rig.host.read_only = false;
+        rig.app.foreground(&mut rig.host);
+        rig.app.set_audio_route(Some(AudioRoute::BuiltIn), &mut rig.host);
+        assert_eq!(rig.host.saved.as_ref().unwrap().1.daily.as_ref().unwrap().day, 20801);
+        rig.app.suspend(&mut rig.host);
+        assert_eq!(rig.host.saves, 1);
+    }
+
+    #[test]
     fn the_title_plays_a_songs_break_and_hands_the_deck_over() {
         let mut rig = Rig::new();
         rig.step(&[], None, false);

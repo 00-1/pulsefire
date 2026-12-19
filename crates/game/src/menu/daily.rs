@@ -431,6 +431,7 @@ mod tests {
             };
             let before = d.fe.profile.daily.clone();
             d.fe.set_day(now);
+            assert_eq!(d.fe.daily_unsaved(), before != d.fe.profile.daily, "step {step}");
             if now == 0 || now == day || now.checked_add(1) == Some(day) {
                 assert_eq!(before, d.fe.profile.daily);
             } else {
@@ -454,6 +455,8 @@ mod tests {
             }
             let p = Profile::parse(&d.fe.profile.to_text()).unwrap();
             assert_eq!(p.daily, d.fe.profile.daily);
+            assert_eq!(p.drawn, d.fe.profile.drawn);
+            d.fe.profile_saved();
             let x = p.daily.as_ref().unwrap();
             assert_eq!((x.day, x.done, x.streak, x.best), (day, done, streak, best), "step {step}");
             d.fe.profile = p;

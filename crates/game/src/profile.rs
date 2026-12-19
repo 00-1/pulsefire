@@ -1165,6 +1165,14 @@ mod tests {
     }
 
     #[test]
+    fn truncated_rotation_is_not_an_empty_history() {
+        let old = "pulsefire-profile 1\ndaily 20801 glasswork 0 1 4\n";
+        for row in ["drawn", "daily 20802 glasswork 0 0", "daily 20802 glasswork 0 0 0 x"] {
+            assert_eq!(Profile::parse(&format!("{old}{row}")), Err(ProfileError::Syntax { line: 3 }));
+        }
+    }
+
+    #[test]
     fn daily_round_trips() {
         let mut p = Profile::default();
         for modifier in Modifier::ALL {
