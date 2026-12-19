@@ -23,6 +23,7 @@ pub mod lifecycle;
 pub mod harness;
 pub mod math;
 pub mod mesh;
+mod obstacle_audio;
 pub mod obstacles;
 pub mod perf;
 pub mod pulse;
