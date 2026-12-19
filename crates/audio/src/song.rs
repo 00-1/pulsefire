@@ -990,7 +990,7 @@ pub const CATALOGUE: [SongSpec; 13] = [
     spec("copper-circuit", "Copper Circuit", 132, 5, 31, Scale::Dorian, T84, (Instr::Bell, Instr::Clap, Instr::Bass, false), Groove::Funk, true, 6, COPPER_CIRCUIT),
     spec("undertow", "Undertow", 145, 6, 37, Scale::Minor, T84, (Instr::Lead, Instr::Snare, Instr::Reese, false), Groove::Broken, false, 9, UNDERTOW),
     spec("parallax-engine", "Parallax Engine", 160, 7, 35, Scale::Phrygian, T84, (Instr::Lead, Instr::Snare, Instr::Bass, true), Groove::Straight, true, 12, PARALLAX_ENGINE).climbing(1),
-    SongSpec { feel: Feel::Shuffle, key_lift: 1, ..spec("moth-parade", "Moth Parade", 112, 8, 34, Scale::Mixolydian, PARADE, (Instr::Pulse, Instr::Clap, Instr::Bass, false), Groove::Straight, false, 14, MOTH_PARADE) },
+    SongSpec { feel: Feel::Shuffle, key_lift: 1, ..spec("moth-parade", "Moth Parade", 118, 8, 34, Scale::Mixolydian, PARADE, (Instr::Pulse, Instr::Clap, Instr::Bass, false), Groove::Straight, false, 14, MOTH_PARADE) },
     spec("salt-radio", "Salt Radio", 104, 9, 40, Scale::Minor, RADIO, (Instr::Pluck, Instr::Snare, Instr::Bass, false), Groove::Dembow, false, 16, SALT_RADIO),
     // 105 to 140 is 3:4, so the echo (a dotted eighth of the first tempo)
     // is exactly a beat of the second: it carries the old pulse into the new.
@@ -2660,7 +2660,7 @@ mod tests {
     fn the_shuffle_swings_its_eighths_and_keeps_its_beats() {
         let spec = find("moth-parade").unwrap();
         let song = Song::generate(spec);
-        let beat = 60.0 / 112.0;
+        let beat = 60.0 / 118.0;
         for b in [0u64, 1, 77, u64::from(song.bars) * 4 + 3] {
             let at = song.tempo.tick_to_seconds(b * BEAT);
             assert!((at - b as f64 * beat).abs() < 1e-9, "beat {b} at {at}");
