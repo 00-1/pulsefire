@@ -5956,6 +5956,10 @@ mod tests {
         assert_eq!(rig.app.screen(), Screen::Replay);
         for _ in 0..90 * 30 {
             rig.step(&[], None, false);
+            // Simulated frames can outrun the disk replay worker under load.
+            if rig.app.replay_load.is_some() {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
             if rig.app.run.as_ref().is_some_and(|r| r.play.score.perfect > 0) {
                 break;
             }
