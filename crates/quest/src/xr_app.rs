@@ -1355,8 +1355,8 @@ unsafe fn run_vulkan(
                 let ticks = (ts[1] & mask).wrapping_sub(ts[0] & mask) & mask;
                 let ns = (ticks as f64 * ts_period_ns) as i64;
                 game.perf.gpu(ns);
-                if game.playing() {
-                    quality.gpu(ns);
+                if game.playing() && quality.gpu(ns) {
+                    log::warn!("quality: gpu time 0, steps off");
                 }
             }
         }

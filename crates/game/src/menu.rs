@@ -11,7 +11,6 @@ use pulsefire_core::modifier::Modifier;
 use crate::calib::{self, CalCommand, Calibration, Step, Stimulus};
 use crate::icon::{self, Icon};
 pub use grade::Tally;
-use grade::Shown;
 use crate::profile::{Key, Profile, ARENAS, ARENA_MISSIONS, BLASTERS, HAND_COLOURS, SHELLS, SHELL_MISSIONS, TRACER_COLOURS, TRACER_STREAKS, TRACER_TOUR};
 use crate::progress::{self, ChartStats, Progress, RunResult, SongInfo};
 use crate::ui::{self, Align, ButtonLook, ButtonState, Label, Layout, PanelPose, Quad, Rect};
@@ -544,7 +543,16 @@ fn mmss(secs: u32) -> String {
 }
 
 fn pct(bp: u32) -> String {
-    format!("{}.{:02}%", bp / 100, bp % 100)
+    Pct(bp).to_string()
+}
+
+/// Hundredths of a percent, as `97.05%`.
+struct Pct(u32);
+
+impl std::fmt::Display for Pct {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "{}.{:02}%", self.0 / 100, self.0 % 100)
+    }
 }
 
 /// The results grade at `scale` times its resting size.
@@ -936,6 +944,11 @@ impl FrontEnd {
             self.hover = self.hover.map(|i| i.and_then(remap));
             self.layout = layout;
             self.dirty = false;
+            if self.screen == Screen::Results {
+                self.set_tally_panel(true);
+            }
+        } else if self.screen == Screen::Results {
+            self.set_tally_panel(false);
         }
 
         // Pointers and hover. Both hands hover (either trigger can select),
@@ -2003,12 +2016,13 @@ impl FrontEnd {
     }
 
     fn results_layout(&self) -> Layout<Act> {
-        self.results_layout_at(Shown::ALL)
+        self.results_layout_at(None)
     }
 
-    /// The results part way through their count. The buttons never change
-    /// with it: presses go by the complete layout.
-    fn results_layout_at(&self, shown: Shown) -> Layout<Act> {
+    /// The complete results, or with `Some` the panel under the count, before
+    /// or after the grade has landed; `build_tally` draws the rest. The
+    /// buttons never change with it: presses go by the complete layout.
+    fn results_layout_at(&self, counting: Option<bool>) -> Layout<Act> {
         let mut l = Layout::new(1.6, 1.304);
         let Some((r, prog)) = &self.result else { return l };
         let s = &self.songs[r.song];
@@ -2017,7 +2031,7 @@ impl FrontEnd {
         if self.details {
             self.results_details(&mut l, r);
         } else {
-            self.results_front(&mut l, r, prog, shown);
+            self.results_front(&mut l, r, prog, counting);
         }
         let weak = self.weakest_label(r);
         if let Some(h) = self.result_offset() {
@@ -2253,9 +2267,9 @@ impl FrontEnd {
         }
         let calm = self.profile.settings.flag(Key::ReduceMotion);
         let flash = self.flash.filter(|(_, t0)| self.t - t0 < FLASH_SECS);
-        let part = (self.screen == Screen::Results && !self.results_settled()).then(|| self.results_layout_at(self.shown()));
+        let part = self.tally_panel();
         // The frame a song ends, `self.layout` is still the last screen's.
-        let layout = part.as_ref().unwrap_or(&self.layout);
+        let layout = part.unwrap_or(&self.layout);
         let state = |i: usize| {
             let b = &layout.buttons[i];
             ButtonState {
@@ -2268,6 +2282,9 @@ impl FrontEnd {
             }
         };
         ui::render(&self.pose, layout, rim, calm, state, out);
+        if part.is_some() {
+            self.build_tally(out);
+        }
         self.build_hold(out);
         if let (Screen::Calibrate, Some(c)) = (self.screen, &self.cal) {
             if self.audio_off() {

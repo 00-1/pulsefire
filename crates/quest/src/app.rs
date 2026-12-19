@@ -697,6 +697,8 @@ pub struct App {
     cal_keep: Vec<Arc<[pulsefire_audio::mixer::FrameEvent]>>,
     verify: Option<VerifyRun>,
     cmds: Vec<Command>,
+    /// Trades places with `cmds` while they run, so that neither is made anew.
+    spare_cmds: Vec<Command>,
     menu_rotation: crate::math::Quat,
     cues: Vec<Cue>,
     /// Hit notes filed for their beat.
@@ -777,7 +779,8 @@ impl App {
             cal_shots: Vec::with_capacity(MAX_GAP_SHOTS),
             cal_keep: Vec::new(),
             verify: None,
-            cmds: Vec::new(),
+            cmds: Vec::with_capacity(16),
+            spare_cmds: Vec::with_capacity(16),
             menu_rotation: crate::math::QUAT_ID,
             // Reserved: a dense frame's first cue burst must not grow it mid-song.
             cues: Vec::with_capacity(128),
@@ -2173,9 +2176,11 @@ impl App {
         let mut guard = 0;
         while !self.cmds.is_empty() && guard < 8 {
             guard += 1;
-            for c in std::mem::take(&mut self.cmds) {
+            let mut batch = std::mem::replace(&mut self.cmds, std::mem::take(&mut self.spare_cmds));
+            for c in batch.drain(..) {
                 self.command(c, host, head);
             }
+            self.spare_cmds = batch;
         }
     }
 

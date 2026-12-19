@@ -5,10 +5,15 @@ on:
     paths: ["assets/charts/**/*.pfc", "crates/**", "!crates/sim/**", "android/**", "tools/app_soak.sh", "tools/assemble_apk.sh", ".github/workflows/android.yml", "Cargo.*"]
   pull_request:
   workflow_dispatch:
+  # Pushes to main replace each other's waiting runs, so on a busy day none may
+  # finish. This one does.
+  schedule:
+    - cron: '37 */2 * * *'
 permissions:
   contents: read
 concurrency:
-  group: android-${{ github.ref }}
+  # A burst of pushes must not replace the scheduled run.
+  group: android-${{ github.event_name }}-${{ github.ref }}
   # Let a running build finish; only the newest pending run is kept.
   # A newer push to a branch replaces its older run; main keeps its running one.
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}

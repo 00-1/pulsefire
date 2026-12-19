@@ -27,6 +27,8 @@ const GAP_PERIODS: i64 = 8;
 /// back a frame or two late, and the runtime's clocks settle.
 const SETTLE_NS: i64 = 1_000_000_000;
 const SECOND_NS: i64 = 1_000_000_000;
+/// Five seconds at 90 Hz.
+const TIMELESS: u32 = 450;
 /// The weather clears over this long.
 const CLEAR_SECS: f32 = 1.5;
 /// Eye rectangles start and end on multiples of this many pixels, so that the
@@ -53,6 +55,8 @@ pub struct Quality {
     /// This second's GPU times, and those that filled the period.
     gpu: u32,
     full: u32,
+    /// Song frames in a row whose GPU time read as nothing.
+    timeless: u32,
     /// The last seconds, newest in bit 0: 1 is bad.
     history: u8,
     weather: f32,
@@ -73,6 +77,7 @@ impl Default for Quality {
             missed: 0,
             gpu: 0,
             full: 0,
+            timeless: 0,
             history: 0,
             weather: 1.0,
         }
@@ -93,7 +98,8 @@ impl Quality {
 
     /// One drawn frame of a running song. Returns the new step when it sheds.
     pub fn frame(&mut self, display_ns: i64, period_ns: i64) -> Option<u8> {
-        if period_ns != self.period_ns {
+        // The runtime's period may wobble by a few nanoseconds.
+        if (period_ns - self.period_ns).abs() * 50 > self.period_ns {
             if period_ns > self.period_ns {
                 // Longer frames: what was too much may fit now.
                 (self.floor, self.trial) = (0, None);
@@ -129,12 +135,15 @@ impl Quality {
         Some(self.step)
     }
 
-    /// GPU time of a frame of a running song.
-    pub fn gpu(&mut self, ns: i64) {
+    /// GPU time of a frame of a running song. True once, when the timer has
+    /// read nothing for so long that steps can never be shed by it.
+    pub fn gpu(&mut self, ns: i64) -> bool {
+        self.timeless = if ns > 0 { 0 } else { self.timeless.saturating_add(1) };
         if self.settle_ns <= 0 {
             self.gpu += 1;
             self.full += u32::from(ns as f32 >= FULL * self.period_ns as f32);
         }
+        self.timeless == TIMELESS
     }
 
     /// Not a running song: the next interval spans something else.
@@ -145,6 +154,8 @@ impl Quality {
     /// A song starts. Returns the new step when one is given back.
     pub fn song(&mut self) -> Option<u8> {
         let strained = std::mem::take(&mut self.strained);
+        // A whole song has passed since: that step has proved itself.
+        self.trial = None;
         self.unsettle();
         if self.fixed || strained || self.step <= self.floor {
             return None;
@@ -315,6 +326,46 @@ mod tests {
         assert_eq!(rig.play(30.0), []);
         assert_eq!(rig.q.song(), Some(0));
         assert_eq!(rig.play(30.0), []);
+    }
+
+    #[test]
+    fn a_step_that_proved_itself_may_come_back_again_later() {
+        let mut rig = Rig::new([14.0, 8.0, 8.0, 8.0, 8.0]);
+        rig.q.song();
+        assert_eq!(rig.play(10.0), [1]);
+        rig.q.song();
+        rig.cost = [8.0; 5];
+        rig.play(10.0);
+        assert_eq!(rig.q.song(), Some(0));
+        assert_eq!(rig.play(10.0), [], "it fits");
+        assert_eq!(rig.q.song(), None);
+        // Much later the headset runs hot for one song.
+        rig.cost = [14.0, 8.0, 8.0, 8.0, 8.0];
+        assert_eq!(rig.play(10.0), [1]);
+        rig.q.song();
+        rig.cost = [8.0; 5];
+        rig.play(10.0);
+        assert_eq!(rig.q.song(), Some(0), "and may try again once it has cooled");
+    }
+
+    #[test]
+    fn a_gpu_timer_that_reads_nothing_is_told_once() {
+        let mut q = Quality::default();
+        let mut told = |ns, n| (0..n).filter(|_| q.gpu(ns)).count();
+        assert_eq!(told(0, 400) + told(5_000_000, 1) + told(0, 400), 0);
+        assert_eq!(told(0, 5000), 1);
+    }
+
+    #[test]
+    fn a_period_that_wobbles_still_sheds() {
+        let mut q = Quality::default();
+        let (mut t, mut shed) = (0, Vec::new());
+        for i in 0..2000 {
+            t += 2 * HZ90;
+            shed.extend(q.frame(t, HZ90 + i % 2));
+            q.gpu(14_000_000);
+        }
+        assert_eq!(shed, [1, 2, 3, 4]);
     }
 
     #[test]
