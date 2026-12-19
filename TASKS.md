@@ -5,7 +5,6 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 **Owner: start with [docs/OWNER_HEADSET_PASS.md](docs/OWNER_HEADSET_PASS.md).** Nothing has run on a headset yet, so one session there decides more than any other task here.
 
 ## Todo
-- [ ] A4 per-song xruns (S, any worker, [04:00 review](docs/reviews/astra-20261219-0400.md)). Separate deltas spanning playback transitions from song rows. Keep the global total and test state/perf interleaving, pause/resume between samples and stream reopen.
 - [ ] **OWNER PRIORITY: VISUAL PASS: everything on the list is in, so it now waits for passes C14 to C17.** Wait for C16 before changing the ride's speed or height, and for C17 before adding light to drops. If the GPU has no room, the weather is the first thing to drop: level 0 in `scenery::weather` skips its work.
 - [ ] After the owner has heard the soundscapes (pass F1; S, any worker): retune the beds that sound like plain noise, or lower the default of WORLD (`Key::range`, `game/src/profile.rs`).
 - [ ] After the owner's speaker A/B (pass F2; any worker, S): if it is preferred, make the stage the default on the built-in speakers (`speaker_stage`, `quest/src/audio_route.rs`); if not, remove it. Tune with `cargo run --release -p pulsefire-sim -- speaker`.
@@ -47,6 +46,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Calibration on Bluetooth (S, after the owner's pass B3): past 250 ms the step refuses the result. Widen `MAX_OFFSET_MS` and `Key::range` together if real headphones need it (the aim queue in `quest/src/game.rs` then has to grow).
 
 ## In progress
+- [ ] Astra 2026-12-19 04:20 UTC — A4 per-song xruns (S, any worker, [04:00 review](docs/reviews/astra-20261219-0400.md)). Separate deltas spanning playback transitions from song rows. Keep the global total and test state/perf interleaving, pause/resume between samples and stream reopen.
 
 ## Done
 - [x] Astra 2026-12-19 04:00 [review](docs/reviews/astra-20261219-0400.md) — A4 frame intervals and startup mesh memory.
