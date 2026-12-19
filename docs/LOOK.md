@@ -74,6 +74,10 @@ The bullfrog’s eyes peek over the armour. Each breath takes two beats, slowing
 
 Compare the hand marks in `kinds-lantern-drift-mono.png` during approach and `kinds-lantern-drift-still.png` as the rings close. Look for the bullfrog behind the targets in `boss-lantern-drift-fight.png` and its burst in `boss-lantern-drift-dead.png`.
 
+## Salt Radio
+
+On the left of the frozen valley stands the [relay station](../crates/quest/src/terrain/structures/relay.rs): a lattice mast in light and dark bands, panel aerials, a beacon on its whip and a hut with a lit window at its foot. Two lamps and the beacon burn all the time; in a drop every band lights on the side facing the player. It stands beyond the field, where the ruined keep used to be.
+
 ## Night Courier
 
 The city at night has [its own street life](../crates/quest/src/enemies/courier.rs). An alley cat sits up in a collar of trim and swishes its tail every two beats. A pigeon beats grey wings on each beat. A traffic signal looks out from under its cap, its lamps lit down the middle. The armoured one is the night tram: eyes behind the windscreen, low headlamps, and a pantograph that snaps up to the wire on each beat and sinks back. On the giant in the last drop it touches every second beat. All moving parts sit behind the bodies, so nothing crosses the ring or reaches the hand marks. Reduce Motion holds the tail and wings still and leaves the pantograph down. Each one keeps the draw budget of the species it replaced. Check `enemies.png`, `kinds-night-courier-mono.png` and `boss-night-courier-fight.png`.

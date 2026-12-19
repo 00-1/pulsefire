@@ -1,8 +1,8 @@
 //! What was built along the way: a gate over it every eight bars, towers and
 //! viaducts beside it, ruins, bridges and loose stones in the valley,
 //! First Light's abbey, Glasswork's crystal towers, Ember Relay's forge,
-//! Static Bloom's garden, Second Wind's lighthouse and jetty (`harbour`),
-//! and Night Courier's railway (`city`).
+//! Static Bloom's garden, Salt Radio's relay mast (`relay`), Second Wind's
+//! lighthouse and jetty (`harbour`), and Night Courier's railway (`city`).
 //!
 //! A gate stands on a bar line, so the player passes under it on a downbeat.
 //! Nothing here enters the targets' space: gates are above [`FIELD_SKY`],
@@ -17,6 +17,7 @@ mod forge;
 mod garden;
 mod glass;
 mod harbour;
+mod relay;
 
 /// Targets stay below this, so a gate may cross the way above it.
 pub(super) const FIELD_SKY: f32 = 15.0;
@@ -48,6 +49,7 @@ enum Side {
     Forge,
     Garden,
     Lighthouse,
+    Relay,
     Tower,
     Stack,
     Temple,
@@ -80,7 +82,7 @@ fn sides(theme: usize) -> [Side; 3] {
         6 => [Temple, Stack, Tower],
         7 => [Viaduct, Tower, Temple],
         8 => [Stack, Tower, Temple],
-        9 => [Tower, Viaduct, Stack],
+        9 => [Relay, Viaduct, Stack],
         10 => [Stack, Lighthouse, Viaduct],
         11 => [Viaduct, Tower, Temple],
         _ => [Tower, Viaduct, Tower],
@@ -256,6 +258,7 @@ impl Faces {
             Side::Forge => self.forge(piece, side),
             Side::Garden => self.garden(piece, side),
             Side::Lighthouse => self.lighthouse(piece, side),
+            Side::Relay => self.relay(piece, side),
             // A ruined keep: battlements, one corner fallen, slits of light.
             Side::Tower => {
                 let h = 11.0 + (4.0 * r(1)).round();
@@ -384,5 +387,35 @@ impl Faces {
             let w = if m == Mat::Glow { 0.2 } else { s };
             self.block([x, y + s / 2.0, z], [w, s, w], m);
         }
+    }
+}
+
+/// What the structure tests share: building one thing alone, its corners,
+/// and how much of it is lit.
+#[cfg(test)]
+mod probe {
+    use super::*;
+
+    pub(super) fn only(drop: bool, build: impl Fn(&mut Faces)) -> Faces {
+        let mut f = Faces { drop, ..Faces::default() };
+        build(&mut f);
+        f
+    }
+
+    pub(super) fn all(f: &Faces) -> impl Iterator<Item = &crate::mesh::Vertex> {
+        f.front.iter().chain(&f.back)
+    }
+
+    /// Square metres of lit faces.
+    pub(super) fn glow(f: &Faces) -> f32 {
+        let v: Vec<_> = all(f).collect();
+        v.chunks(3)
+            .filter(|t| (t[0].nrm.iter().map(|c| c * c).sum::<f32>().sqrt() - 1.0 - Mat::Glow as u8 as f32).abs() < 0.01)
+            .map(|t| {
+                let [a, b] = [1, 2].map(|i| [0, 1, 2].map(|k| t[i].pos[k] - t[0].pos[k]));
+                let c = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+                0.5 * c.iter().map(|x| x * x).sum::<f32>().sqrt()
+            })
+            .sum()
     }
 }

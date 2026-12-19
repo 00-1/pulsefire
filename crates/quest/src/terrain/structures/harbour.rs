@@ -165,35 +165,13 @@ impl Faces {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::super::probe::{all, glow, only};
     use super::super::{side_of, Side};
 
     fn faces(piece: usize, drop: bool) -> Faces {
         let mut f = Faces { drop, ..Faces::default() };
         f.structures(THEME, piece);
         f
-    }
-
-    fn only(drop: bool, build: impl Fn(&mut Faces)) -> Faces {
-        let mut f = Faces { drop, ..Faces::default() };
-        build(&mut f);
-        f
-    }
-
-    fn all(f: &Faces) -> impl Iterator<Item = &crate::mesh::Vertex> {
-        f.front.iter().chain(&f.back)
-    }
-
-    /// Square metres of lit faces.
-    fn glow(f: &Faces) -> f32 {
-        let v: Vec<_> = all(f).collect();
-        v.chunks(3)
-            .filter(|t| (t[0].nrm.iter().map(|c| c * c).sum::<f32>().sqrt() - 1.0 - Mat::Glow as u8 as f32).abs() < 0.01)
-            .map(|t| {
-                let [a, b] = [1, 2].map(|i| [0, 1, 2].map(|k| t[i].pos[k] - t[0].pos[k]));
-                let c = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-                0.5 * c.iter().map(|x| x * x).sum::<f32>().sqrt()
-            })
-            .sum()
     }
 
     #[test]
