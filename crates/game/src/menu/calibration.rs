@@ -57,6 +57,7 @@ impl FrontEnd {
     pub fn calibration_frame(&mut self, now: Option<i64>, display: Option<i64>, cmds: &mut Vec<Command>) {
         if self.screen == Screen::Calibrate && self.cal.as_mut().is_some_and(|c| c.frame(now, display)) {
             self.stop_calibration_stream(cmds);
+            self.plan_steady_taps();
         }
     }
 

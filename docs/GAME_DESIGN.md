@@ -73,7 +73,7 @@ Walls and beams ride in with the land and reach the player on a beat (`core/src/
 * **The red edge goes out once the head is clear**: the next wall's or beam's lit edge fades into its blocks over the first 2 cm past the judged line, and lights again if the head comes back. It never dims for a head that would be hit. WATCH keeps it lit (`edge_out` in `quest/src/obstacles.rs`).
 * **Targets stay in sight**: a player who has moved has a clear line to every target and hold due in the last 0.55 s before it passes, from 0.12 s before each is due. None shares its beat with a twin or the end of a hold. A place with no such kind is left empty. Nothing comes in the first two bars or the last one.
 * During approach, [small openings in the blocks](research/astra1-20261219-0948.md) keep the centre of each enemy, mine and active hold cursor visible to both eyes, even during a boss throw. The arrow can appear elsewhere on the same obstacle to stay clear. These gaps are for aiming. The red edge still marks which way to move.
-* **How many**: at least 32, 24, 16 or 12 beats apart from Easy to Expert. SETTINGS > COMFORT > OBSTACLES: OFF, LOW (double the minimum spacing), FULL (default).
+* **How many**: at least 32, 24, 16 or 12 beats apart from Easy to Expert. SETTINGS > COMFORT > OBSTACLES: OFF, LOW (double the minimum spacing, the default), FULL.
 * **Seated**: no beams, walls only, and a lean of 0.12 m. Calibration has none, the tutorial only in its DODGE lesson.
 
 **Shape rules as implemented** (2026-12-18, Claude worker 4; `pulsefire_core::judge`, CI-tested, not playtested):
@@ -494,14 +494,14 @@ A profile nobody has played on opens a guide instead of the title (`game/src/men
 3. **The tutorial.**
 4. **PLAY** on its results starts Glasswork on Easy. After a launch, song select opens on the difficulty played most (Easy at first).
 
-TOUR, DAILY, RECORDS and REWARDS join the title after a first clear. SKIP leads on from the clicks, and from STAND / SIT to the title. B/Y in the clicks goes back. An unused or emptied player slot opens the guide too. CALIBRATE on the title still has all three steps.
+TOUR, DAILY, RECORDS and REWARDS join the title after a first clear. SKIP leads on from the clicks, and from STAND / SIT to the title. B/Y in the clicks goes back. An unused or emptied player slot opens the guide too. TUTORIAL and CALIBRATE stay on the title only while they are still to do (or the audio output is new). After that the lessons are the First Light card in song select, and CALIBRATE, with all three steps, is in SETTINGS > AUDIO. Song select shows only the song, its difficulties and PLAY until the player has three stars or has tried that song; then NO-FAIL, TEMPO, SECTION, MOD and AUTO join.
 
 ### Calibration flow
 
 Open CALIBRATE on the title or in SETTINGS → AUDIO. Use the FIRE and PULL settings you plan to play with.
 For NO AUDIO, press the title warning or RETRY in Audio settings or calibration. Timing tests wait for sound to return.
 
-**1. AUDIO.** Tap to 24 clicks at 100 BPM. The game discards the first four. ACCEPT sets INPUT to the median tap error.
+**1. AUDIO.** Tap to 24 clicks at 100 BPM. The game discards the first four. ACCEPT sets INPUT to the median tap error. In the first launch, taps within 15 ms of each other (median deviation) and 60 ms of the beat are taken without a press, and no numbers are shown.
 
 **2. VISUAL.** Tap to 16 silent flashes 600 ms apart. The game discards the first two. ACCEPT sets VISUAL to the median flash error minus INPUT. On a new output with prior calibration, the audio step first subtracts the change in INPUT from VISUAL. SKIP keeps that estimate.
 

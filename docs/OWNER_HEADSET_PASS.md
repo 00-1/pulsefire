@@ -19,13 +19,13 @@ Clear space. Launch facing sideways. Panel facing you? Both eyes and sound OK?
 At the title? Press **NO AUDIO** if shown, then PLAYER → unused **+**.
 
 1. Solo? **2 HANDS → 1 HAND → LEFT or RIGHT**.
-2. STAND or SIT → START → tap clicks → ACCEPT. Straight to lessons? Note it.
+2. STAND or SIT → START → tap clicks. Steady taps go straight to the lessons; otherwise ACCEPT or RETRY. Which?
 3. DODGE → follow the white arrow. First confusing lesson?
 4. PLAY → Glasswork Easy. Too easy or hard? SONGS → B/Y.
 
 ## A2 · CALIBRATE (PULL on AUTO)
 
-Title → CALIBRATE. NO AUDIO? RETRY. Still silent? Send log.
+Title → CALIBRATE, or SETTINGS → AUDIO → CALIBRATE once the first launch has set it. NO AUDIO? RETRY. Still silent? Send log.
 
 1. AUDIO → START → tap clicks → ACCEPT.
 2. VISUAL → START → tap flashes → ACCEPT. No ACCEPT? RETRY once. Note error.

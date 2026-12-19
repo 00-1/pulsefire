@@ -1006,8 +1006,7 @@ mod tests {
             steps += 1;
             assert!(steps < 40 * S, "the clicks end");
         }
-        d.idle(S / 2);
-        press(&mut d);
+        d.idle(3 * S / 2);
         assert!(d.app.fe.profile.calibrated, "steady taps were taken");
         // The lessons, then their results.
         d.shoot_start_target();
@@ -1015,7 +1014,7 @@ mod tests {
         assert_eq!(d.screen(), Screen::Results);
         assert!(d.app.fe.profile.tutorial_done);
         d.idle(2 * S);
-        assert_eq!(press(&mut d), 4);
+        assert_eq!(press(&mut d), 3);
         wait_for_track(&mut d);
         assert_eq!((d.app.fe.songs[d.app.fe.selected_song()].id, d.app.fe.chosen_difficulty()), ("glasswork", Difficulty::Easy));
         let minutes = (d.t_ns - began) as f64 / 60e9;

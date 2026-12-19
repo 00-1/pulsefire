@@ -17,10 +17,11 @@ fn the_last_tap_counts_without_pressing_the_new_buttons() {
         rig.step(&[], None, false);
         assert_eq!(rig.app.input_capture(), Some(Screen::Calibrate));
         let (clicks, gen) = rig.app.tap_step().unwrap();
+        // Late enough that the guide leaves ACCEPT to the player.
         // Fifteen taps after warm-up are needed for ACCEPT. The last one
         // is 295 ms late, observed 10 ms later, just as the review opens.
         for &click in &clicks[4..4 + prior] {
-            assert!(rig.app.fe.calibration_tap(click + 20 * 48));
+            assert!(rig.app.fe.calibration_tap(click + 70 * 48));
         }
         let frame = clicks.last().unwrap() + 305 * 48;
         let ns = rig.t_ns + frame * NS_PER_FRAME;
@@ -54,7 +55,7 @@ fn the_last_tap_counts_without_pressing_the_new_buttons() {
         assert_eq!(rig.app.fe.calibration_running(), next == Act::CalRetry);
         assert_eq!(rig.app.fe.profile.calibrated, next == Act::CalAccept);
         if next == Act::CalAccept {
-            assert_eq!(rig.app.fe.profile.settings.get(Key::InputOffset), 20);
+            assert_eq!(rig.app.fe.profile.settings.get(Key::InputOffset), 70);
             assert_eq!(rig.app.screen(), Screen::Playing);
         }
     }

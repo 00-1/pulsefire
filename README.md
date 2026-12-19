@@ -24,7 +24,7 @@ It appears in the library under Unknown Sources. The first launch leads you from
 
 **One controller?** Switch 2 HANDS to 1 HAND and choose LEFT or RIGHT before STAND / SIT. To change this later, set DOMINANT HAND and 1 HAND in SETTINGS → INPUT.
 
-On the title, choose **1 HAND L/R** for solo lessons or **TUTORIAL** for two hands. The saved choice also sets the default for songs, TOUR and ENDLESS. Override it with MOD for a song or the shared 1 HAND switch for TOUR and ENDLESS.
+The title's lesson button follows that choice until the lessons are done. Later they are the First Light card in song select. The saved choice also sets the default for songs, TOUR and ENDLESS. Override it with MOD for a song or the shared 1 HAND switch for TOUR and ENDLESS.
 
 **LEFT LOST or RIGHT LOST?** Wake the named controller. When the warning clears, release the trigger and choose RESUME. In 1 HAND, resuming with the other controller leaves every target assigned to the missing hand.
 

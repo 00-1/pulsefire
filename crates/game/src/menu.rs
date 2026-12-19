@@ -385,6 +385,8 @@ pub struct FrontEnd {
     calibration_enabled: bool,
     /// New players are led through the first launch (`guide.rs`).
     guided: bool,
+    /// When the guide takes the steady taps on screen by itself.
+    cal_auto: Option<f64>,
     cal: Option<Calibration>,
     /// The host holds a replay of the run on the results screen.
     replay_ready: bool,
@@ -456,6 +458,8 @@ fn modifier_look(m: Modifier) -> (Icon, &'static str) {
     }
 }
 const LEVEL_ROW_Y: f32 = 0.045;
+/// Stars that bring the whole of song select.
+const SIMPLE_STARS: u32 = 3;
 
 /// Song select: centres of the practice row (NO-FAIL, TEMPO, SECTION, PLAY)
 /// and the bottom row (BACK, AUTO, FULL, modifier, REPLAY). The section best sits
@@ -573,6 +577,7 @@ impl FrontEnd {
             settings_page: 0,
             calibration_enabled: false,
             guided: false,
+            cal_auto: None,
             cal: None,
             replay_ready: false,
             saved_replays: Vec::new(),
@@ -846,6 +851,7 @@ impl FrontEnd {
             }
             return;
         }
+        self.take_steady_taps(cmds);
         let dyaw = (yaw - self.pose.yaw + core::f32::consts::PI).rem_euclid(core::f32::consts::TAU) - core::f32::consts::PI;
         if self.anchor || dyaw.abs() > FOLLOW_YAW {
             // Move the shared drawing and pointing plane. Keep the usual
@@ -1521,11 +1527,13 @@ impl FrontEnd {
         // Offered once (GAME_DESIGN §7): highlighted until done, after calibration.
         let offer = |first: bool| if first && !self.profile.tutorial_done { ButtonLook::Selected } else { ButtonLook::Normal };
         // PLAY over a two-column grid; a row with one entry spans both.
+        // TUTORIAL and CALIBRATE show while they are still to do: after that
+        // they are the first song card and SETTINGS > AUDIO.
         let row = |y: f32| Rect::new(0.0, y, TITLE_GRID_W, TITLE_ROW_H);
         l.icon_button(Act::Play, Rect::new(0.0, 0.11, TITLE_GRID_W, 0.12), Icon::Play, "PLAY", true, ButtonLook::Primary);
         // A new player has nothing in the first two rows yet.
         let [setup, last] = if self.early() {
-            [TITLE_ROWS_Y[1], TITLE_ROWS_Y[2]]
+            [TITLE_ROWS_Y[0], TITLE_ROWS_Y[1]]
         } else {
             self.daily_title(&mut l, row(TITLE_ROWS_Y[0]));
             let [left, right] = title_cells(row(TITLE_ROWS_Y[1]));
@@ -1533,29 +1541,29 @@ impl FrontEnd {
             l.chip(Act::Rewards, right, Icon::Gift, "REWARDS", true, ButtonLook::Normal);
             [TITLE_ROWS_Y[2], TITLE_ROWS_Y[3]]
         };
-        let cell = |x, w| Rect::new(x, setup, w, TITLE_ROW_H);
-        let (left, right) = (cell(-0.45, 0.47), cell(0.45, 0.47));
         let solo = self.profile.settings.flag(Key::OneHand);
-        l.chip(Act::TutorialOneHand, cell(0.0, 0.40), Icon::OneHand, self.tutorial_hand(), has_tut, offer(solo && (!self.calibration_enabled || self.profile.calibrated)));
-        if self.calibration_enabled {
-            l.chip(Act::Tutorial, left, Icon::Target, tut, has_tut, offer(!solo && self.profile.calibrated));
-            // Uncalibrated players (or a new audio output) see the entry highlighted.
-            let look = self.calibration_look();
-            l.chip(Act::Calibrate, right, Icon::Pulse, "CALIBRATE", !self.audio_off(), look);
-            let mut settings = row(last);
-            if !self.slots.is_empty() {
-                let [left, right] = title_cells(settings);
-                self.player_title(&mut l, right);
-                settings = left;
-            }
-            l.chip(Act::Settings, settings, Icon::Gear, "SETTINGS", true, ButtonLook::Normal);
-        } else {
-            l.chip(Act::Tutorial, left, Icon::Target, tut, has_tut, offer(!solo));
-            l.chip(Act::Settings, right, Icon::Gear, "SETTINGS", true, ButtonLook::Normal);
-            if !self.slots.is_empty() {
-                self.player_title(&mut l, row(last));
-            }
+        let mut todo = Vec::with_capacity(2);
+        if has_tut && (!self.guided || !self.profile.tutorial_done) {
+            let ready = !self.calibration_enabled || self.profile.calibrated;
+            let (act, icon, text) = if solo { (Act::TutorialOneHand, Icon::OneHand, self.tutorial_hand()) } else { (Act::Tutorial, Icon::Target, tut) };
+            todo.push((act, icon, text, true, offer(ready)));
         }
+        // Uncalibrated players (or a new audio output) see the entry highlighted.
+        if self.calibration_enabled && (!self.guided || !self.profile.calibrated || self.route_prompt()) {
+            todo.push((Act::Calibrate, Icon::Pulse, "CALIBRATE", !self.audio_off(), self.calibration_look()));
+        }
+        let both = title_cells(row(setup));
+        for (i, &(act, icon, text, on, look)) in todo.iter().enumerate() {
+            let cell = if todo.len() == 1 { row(setup) } else { both[i] };
+            l.chip(act, cell, icon, text, on, look);
+        }
+        let mut settings = row(if todo.is_empty() { setup } else { last });
+        if !self.slots.is_empty() {
+            let [left, right] = title_cells(settings);
+            self.player_title(&mut l, right);
+            settings = left;
+        }
+        l.chip(Act::Settings, settings, Icon::Gear, "SETTINGS", true, ButtonLook::Normal);
         l.label(format!("* {}", self.profile.total_stars()), -0.66, TITLE_FOOT_Y, ui::BODY_PX, Align::Left, ui::GOLD);
         // Modifier medals opposite the stars, once there is one.
         let medals = self.profile.total_medals();
@@ -1671,6 +1679,20 @@ impl FrontEnd {
         }
     }
 
+    /// A new player's card holds only the song, its difficulties and PLAY.
+    /// The practice row, modifiers and AUTO come with three stars, or with a
+    /// first try at the song, and stay while any of them is switched on.
+    fn simple_select(&self) -> bool {
+        let id = self.songs[self.song].id;
+        self.guided
+            && self.profile.total_stars() < SIMPLE_STARS
+            && !self.profile.records.iter().any(|(s, _)| s == id)
+            && !self.no_fail
+            && self.speed_pct == 100
+            && self.section == 0
+            && self.modifier == Modifier::None
+    }
+
     fn select_layout(&self) -> Layout<Act> {
         let mut l = Layout::new(1.6, 1.08);
         let p = &self.profile;
@@ -1702,20 +1724,23 @@ impl FrontEnd {
                 _ => l.label("-", x, -0.115, ui::SMALL_PX, Align::Centre, ui::DIM),
             }
         }
+        let simple = self.simple_select();
         let nf_look = if self.no_fail { ButtonLook::Selected } else { ButtonLook::Normal };
-        l.chip(Act::NoFail, Rect::new(-0.59, PRACTICE_ROW_Y, 0.38, 0.1), Icon::Heart, "NO-FAIL", unlocked && !s.tutorial, nf_look);
-        // Practice tempo chip: TEMPO at full speed, X0.90 / X0.75 lit when slowed.
-        let (tempo, tempo_look) = match self.speed_pct {
-            100 => ("TEMPO".to_string(), ButtonLook::Normal),
-            p => (speed_label(p), ButtonLook::Selected),
-        };
-        l.chip(Act::Tempo, Rect::new(-0.245, PRACTICE_ROW_Y, 0.29, 0.1), Icon::Clock, tempo, unlocked && !s.tutorial, tempo_look);
-        // Section practice chip: SECTION for the whole song, else the looped section lit.
-        let (sec, sec_look) = match self.section.checked_sub(1).and_then(|i| secs.get(i)) {
-            Some(x) => (x.label.clone(), ButtonLook::Selected),
-            None => ("SECTION".to_string(), ButtonLook::Normal),
-        };
-        l.chip(Act::Section, Rect::new(0.10, PRACTICE_ROW_Y, 0.38, 0.1), Icon::Section, sec, unlocked && !secs.is_empty(), sec_look);
+        if !simple {
+            l.chip(Act::NoFail, Rect::new(-0.59, PRACTICE_ROW_Y, 0.38, 0.1), Icon::Heart, "NO-FAIL", unlocked && !s.tutorial, nf_look);
+            // Practice tempo chip: TEMPO at full speed, X0.90 / X0.75 lit when slowed.
+            let (tempo, tempo_look) = match self.speed_pct {
+                100 => ("TEMPO".to_string(), ButtonLook::Normal),
+                p => (speed_label(p), ButtonLook::Selected),
+            };
+            l.chip(Act::Tempo, Rect::new(-0.245, PRACTICE_ROW_Y, 0.29, 0.1), Icon::Clock, tempo, unlocked && !s.tutorial, tempo_look);
+            // Section practice chip: SECTION for the whole song, else the looped section lit.
+            let (sec, sec_look) = match self.section.checked_sub(1).and_then(|i| secs.get(i)) {
+                Some(x) => (x.label.clone(), ButtonLook::Selected),
+                None => ("SECTION".to_string(), ButtonLook::Normal),
+            };
+            l.chip(Act::Section, Rect::new(0.10, PRACTICE_ROW_Y, 0.38, 0.1), Icon::Section, sec, unlocked && !secs.is_empty(), sec_look);
+        }
         // The chosen section's best full-tempo pass, dim under the chip (no
         // stars, no word: it must stay clear of LOOP on the right).
         if let Some((acc, fc)) = self.section.checked_sub(1).and_then(|i| secs.get(i)).and_then(|x| p.practice_best(s.id, self.difficulty, x.start_bar, x.bars)) {
@@ -1727,7 +1752,8 @@ impl FrontEnd {
         let (icon, play) = if self.section > 0 { (Icon::Loop, "LOOP") } else { (Icon::Play, "PLAY") };
         let solo_lesson = s.tutorial && p.settings.flag(Key::OneHand);
         let start = if solo_lesson { Act::TutorialOneHand } else { Act::Start };
-        l.icon_button(start, Rect::new(0.545, PRACTICE_ROW_Y, 0.47, 0.12), icon, play, can_play, ButtonLook::Primary);
+        let play_x = if simple { 0.0 } else { 0.545 };
+        l.icon_button(start, Rect::new(play_x, PRACTICE_ROW_Y, 0.47, 0.12), icon, play, can_play, ButtonLook::Primary);
         // Fixed slots so dropping FULL never puts another action under the ray.
         if unlocked && !s.tutorial && (self.section != 0 || self.speed_pct != 100) {
             l.chip(Act::ResetPractice, Rect::new(-0.09, BOTTOM_ROW_Y, 0.26, 0.07), Icon::Songs, "FULL", true, ButtonLook::Normal);
@@ -1743,7 +1769,7 @@ impl FrontEnd {
             l.chip(Act::Tutorial, mods, Icon::Target, "2 HANDS", unlocked, ButtonLook::Normal);
         } else if s.tutorial {
             l.chip(Act::TutorialOneHand, mods, Icon::OneHand, self.tutorial_hand(), unlocked, ButtonLook::Normal);
-        } else {
+        } else if !simple {
             let (icon, name) = modifier_look(self.modifier);
             let look = if self.select_modifier() == Modifier::None { ButtonLook::Normal } else { ButtonLook::Selected };
             l.chip(Act::Mods, mods, icon, name, unlocked, look);
@@ -1752,7 +1778,7 @@ impl FrontEnd {
             l.chip(Act::WatchBest, Rect::new(0.62, BOTTOM_ROW_Y, 0.32, 0.07), Icon::Replay, "REPLAY", true, ButtonLook::Normal);
         }
         // Autoplay: a flawless bot plays the chart (GAME_DESIGN §10).
-        if self.can_autoplay() {
+        if !simple && self.can_autoplay() {
             l.chip(Act::Autoplay, Rect::new(-0.37, BOTTOM_ROW_Y, 0.26, 0.07), Icon::Bot, "AUTO", true, ButtonLook::Normal);
         }
         l
@@ -2099,7 +2125,7 @@ impl FrontEnd {
             }
             Step::Review(stim, res) => {
                 let audio = *stim == Stimulus::Click;
-                head(&mut l, if audio { "AUDIO TIMING" } else { "VISUAL TIMING" });
+                head(&mut l, if audio { "AUDIO" } else { "VISUAL" });
                 match res {
                     Ok(r) => {
                         // Histogram: 10 ms bins, 65 ms each side of its centre.
@@ -2112,24 +2138,23 @@ impl FrontEnd {
                         }
                         // Far from zero the ends are numbers, not EARLY / LATE.
                         let mid = r.centre_ms;
-                        let marks = if mid == 0 { ["EARLY".into(), "0".into(), "LATE".into()] } else { [mid - 60, mid, mid + 60].map(|v| format!("{v:+}")) };
+                        let marks = if guide { ["EARLY".into(), String::new(), "LATE".into()] } else if mid == 0 { ["EARLY".into(), "0".into(), "LATE".into()] } else { [mid - 60, mid, mid + 60].map(|v| format!("{v:+}")) };
                         for (text, x) in marks.into_iter().zip([-0.36, 0.0, 0.36]) {
                             l.label(text, x, 0.05, ui::SMALL_PX, Align::Centre, ui::DIM);
                         }
-                        l.label(
-                            format!("MEDIAN {:+.0} MS   SPREAD {:.0} MS", r.median_ms, r.mad_ms),
-                            0.0,
-                            -0.01,
-                            ui::SMALL_PX,
-                            Align::Centre,
-                            ui::TEXT,
-                        );
+                        if self.cal_auto.is_some() {
+                            // Steady taps are taken as they are.
+                            let px = 0.012;
+                            l.icon(Icon::Check, -(crate::icon::SIZE as f32) * px / 2.0, -0.07, px, ui::ACCENT);
+                            return l;
+                        }
                         let proposal = if audio {
                             format!("INPUT OFFSET {:+} MS", Key::InputOffset.clamp_value(r.median_ms.round() as i32))
                         } else {
                             let v = pulsefire_core::calibration::visual_offset_ms(r.median_ms, s.get(Key::InputOffset) as f32);
                             format!("VISUAL OFFSET {:+} MS", Key::VisualOffset.clamp_value(v.round() as i32))
                         };
+                        let proposal = if guide { String::new() } else { proposal };
                         l.label(proposal, 0.0, -0.07, ui::BODY_PX, Align::Centre, ui::GOLD);
                         l.icon_button(Act::CalAccept, Rect::new(-0.17, -0.24, 0.32, 0.1), Icon::Check, "ACCEPT", true, ButtonLook::Primary);
                         l.icon_button(Act::CalRetry, Rect::new(0.17, -0.24, 0.32, 0.1), Icon::Retry, "RETRY", true, ButtonLook::Normal);
@@ -2137,7 +2162,9 @@ impl FrontEnd {
                     Err(e) => {
                         let (a, b) = calib::error_text(e);
                         l.label(a, 0.0, 0.20, ui::BODY_PX, Align::Centre, ui::WARN);
-                        l.label(b, 0.0, 0.12, ui::SMALL_PX, Align::Centre, ui::DIM);
+                        if !guide {
+                            l.label(b, 0.0, 0.12, ui::SMALL_PX, Align::Centre, ui::DIM);
+                        }
                         l.icon_button(Act::CalRetry, Rect::new(-0.17, -0.10, 0.32, 0.1), Icon::Retry, "RETRY", true, ButtonLook::Primary);
                         let (act, icon, text) = if audio && !guide { (Act::Back, Icon::Back, "BACK") } else { (Act::CalSkip, Icon::Skip, "SKIP") };
                         l.icon_button(act, Rect::new(0.17, -0.10, 0.32, 0.1), icon, text, true, ButtonLook::Normal);

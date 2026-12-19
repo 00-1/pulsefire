@@ -8,6 +8,14 @@ use super::*;
 /// player's habit: the picture is then held back to match.
 const LATE_OUTPUT_MS: i32 = 60;
 
+/// The guide takes taps by itself when they were this steady (median
+/// deviation) and this near the beat. Others wait for the player's ACCEPT:
+/// a late output or a habit of tapping off the beat deserves a look.
+const STEADY_MS: f32 = 15.0;
+const NEAR_MS: f32 = LATE_OUTPUT_MS as f32;
+/// How long the result shows before that, seconds.
+const TAKE_SECS: f64 = 0.9;
+
 /// Icons of the steps, along the top of the guide's panels.
 const STEPS: [Icon; 4] = [Icon::Stand, Icon::Pulse, Icon::Target, Icon::Play];
 
@@ -55,6 +63,27 @@ impl FrontEnd {
     /// The calibration on screen is the guide's one step.
     pub(super) fn guiding(&self) -> bool {
         self.screen == Screen::Calibrate && self.cal_return == Screen::Welcome
+    }
+
+    /// A timing step just ended.
+    pub(super) fn plan_steady_taps(&mut self) {
+        let good = match self.cal.as_ref().map(|c| &c.step) {
+            Some(Step::Review(Stimulus::Click, Ok(r))) => r.mad_ms <= STEADY_MS && r.median_ms.abs() <= NEAR_MS,
+            _ => false,
+        };
+        self.cal_auto = (good && self.guiding()).then_some(self.t + TAKE_SECS);
+    }
+
+    /// Goes on to the lessons once steady taps have been shown.
+    pub(super) fn take_steady_taps(&mut self, cmds: &mut Vec<Command>) {
+        let Some(at) = self.cal_auto else { return };
+        if !self.guiding() || self.audio_off() || !matches!(self.cal.as_ref().map(|c| &c.step), Some(Step::Review(..))) {
+            self.cal_auto = None;
+            self.dirty = true;
+        } else if self.t >= at {
+            self.cal_auto = None;
+            self.activate(Act::CalAccept, None, None, cmds);
+        }
     }
 
     pub(super) fn choose_posture(&mut self, seated: bool, cmds: &mut Vec<Command>) {
@@ -162,8 +191,15 @@ mod tests {
         run_step(&mut d, 30, 3);
         assert_no_collisions(d.fe.layout(), "guide, clicks done");
         d.take();
-        // One step, then straight into the lessons.
-        d.click(Act::CalAccept);
+        // Steady taps are taken without a press or a number to read, then
+        // straight into the lessons.
+        assert!(d.fe.layout().buttons.is_empty());
+        assert!(d.fe.layout().labels.iter().all(|l| !l.text.contains("MS") && !l.text.contains(|c: char| c.is_ascii_digit())));
+        let t = d.fe.t;
+        while d.fe.screen() == Screen::Calibrate && d.fe.t < t + 2.0 {
+            d.frame(MenuInput::default());
+        }
+        assert!(d.fe.t - t >= TAKE_SECS - 0.1, "the result shows first");
         let cmds = d.take();
         assert!(started(&cmds, 0) && cmds.contains(&Command::SaveProfile), "{cmds:?}");
         assert_eq!(d.fe.screen(), Screen::Playing);
@@ -194,6 +230,12 @@ mod tests {
         d.click(Act::Posture(false));
         d.click(Act::CalStart);
         run_step(&mut d, 180, 3);
+        // Far off the beat: the player decides, still without numbers.
+        for _ in 0..200 {
+            d.frame(MenuInput::default());
+        }
+        assert_no_collisions(d.fe.layout(), "guide, late taps");
+        assert!(d.fe.layout().labels.iter().all(|l| !l.text.contains("MS")));
         d.click(Act::CalAccept);
         let s = &d.fe.profile.settings;
         assert!((178..=182).contains(&s.get(Key::InputOffset)));
@@ -284,15 +326,62 @@ mod tests {
         d.frame(MenuInput::default());
         assert_no_collisions(d.fe.layout(), "a new player's title");
         assert!(extras.iter().all(|&a| d.fe.layout().find(a).is_none()));
-        for a in [Act::Play, Act::Tutorial, Act::TutorialOneHand, Act::Calibrate, Act::Settings, Act::Players] {
+        for a in [Act::Play, Act::Tutorial, Act::Calibrate, Act::Settings, Act::Players] {
             assert!(d.fe.layout().find(a).is_some(), "{a:?}");
         }
+        assert_eq!(d.fe.layout().buttons.len(), 5);
+        // One lesson button, for the hands chosen.
+        d.fe.profile.settings.set(Key::OneHand, 1);
+        d.fe.dirty = true;
+        d.frame(MenuInput::default());
+        assert!(d.fe.layout().find(Act::TutorialOneHand).is_some() && d.fe.layout().find(Act::Tutorial).is_none());
+        d.fe.profile.settings.set(Key::OneHand, 0);
+        // Done with both: only what is left to do shows.
+        (d.fe.profile.tutorial_done, d.fe.profile.calibrated) = (true, true);
+        d.fe.dirty = true;
+        d.frame(MenuInput::default());
+        assert_eq!(d.fe.layout().buttons.iter().map(|b| b.act).collect::<Vec<_>>(), [Act::Play, Act::Players, Act::Settings]);
+        assert_no_collisions(d.fe.layout(), "title after the guide");
         for (grade, there) in [(Grade::F, false), (Grade::C, true)] {
             d.fe.song_finished(run(1, Difficulty::Easy, grade, 100, false), &mut Vec::new());
             d.click(Act::ToSongSelect);
             d.click(Act::Back);
             d.frame(MenuInput::default());
             assert!(extras.iter().all(|&a| d.fe.layout().find(a).is_some() == there), "{grade:?}");
+        }
+    }
+
+    #[test]
+    fn song_select_shows_practice_choices_after_a_first_try_or_three_stars() {
+        let extras = [Act::NoFail, Act::Tempo, Act::Section, Act::Mods];
+        let shown = |d: &Driver| extras.map(|a| d.fe.layout().find(a).is_some());
+        let mut d = guided();
+        d.click(Act::Back);
+        d.click(Act::Play);
+        assert_eq!(shown(&d), [false; 4]);
+        assert!(d.fe.layout().find(Act::Autoplay).is_none());
+        assert_no_collisions(d.fe.layout(), "a new player's song select");
+        assert_eq!(d.fe.layout().buttons[d.fe.default_focus().unwrap()].act, Act::Start);
+        // Trying the song brings them for it, a fail too, and not for others.
+        let song = d.fe.selected_song();
+        d.fe.song_finished(run(song, Difficulty::Easy, Grade::F, 100, false), &mut Vec::new());
+        d.click(Act::ToSongSelect);
+        assert_eq!(shown(&d), [true; 4]);
+        d.click(Act::NextSong);
+        assert_eq!(shown(&d), [false; 4]);
+        // One already switched on stays in sight.
+        d.fe.no_fail = true;
+        d.fe.dirty = true;
+        d.frame(MenuInput::default());
+        assert_eq!(shown(&d), [true; 4]);
+        d.fe.no_fail = false;
+        // Three stars bring them everywhere.
+        d.fe.song_finished(run(song, Difficulty::Easy, Grade::S, 900, false), &mut Vec::new());
+        assert!(d.fe.profile.total_stars() >= SIMPLE_STARS);
+        d.click(Act::ToSongSelect);
+        for _ in 0..3 {
+            assert_eq!(shown(&d), [true; 4]);
+            d.click(Act::NextSong);
         }
     }
 

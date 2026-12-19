@@ -2977,6 +2977,7 @@ mod tests {
             rig.tracked[1 - h] = false;
             rig.app.fe.profile.settings.set(Key::DominantHand, h as i32);
             rig.app.fe.profile.settings.set(Key::Seated, 1);
+            rig.app.fe.profile.settings.set(Key::OneHand, 1);
             rig.press(pulsefire_game::Act::TutorialOneHand);
             rig.shoot_start_target();
             let mut seen = Vec::new();
@@ -3294,7 +3295,14 @@ mod tests {
                 .collect();
             rig.step(&shots, None, false);
         }
-        rig.press(Act::CalAccept);
+        // Steady taps go on by themselves.
+        for _ in 0..90 * 2 {
+            if rig.app.screen() != Screen::Calibrate {
+                return;
+            }
+            rig.step(&[], None, false);
+        }
+        panic!("steady taps were not taken");
     }
 
     /// A player who does what the panels suggest: STAND, the clicks (tapped
@@ -4603,6 +4611,7 @@ mod tests {
             let mut rig = Rig::new();
             rig.app.fe.profile.settings.set(Key::DominantHand, dominant);
             rig.tracked[dominant as usize] = false;
+            rig.app.fe.profile.settings.set(Key::OneHand, 1);
             rig.press(Act::TutorialOneHand);
             rig.shoot_start_target();
             for _ in 0..120 {
@@ -4705,6 +4714,7 @@ mod tests {
             let mut rig = Rig::new();
             rig.app.fe.profile.settings.set(Key::DominantHand, h as i32);
             rig.tracked[h] = false;
+            rig.app.fe.profile.settings.set(Key::OneHand, 1);
             rig.press(Act::TutorialOneHand);
             rig.shoot_start_target();
             for _ in 0..120 {

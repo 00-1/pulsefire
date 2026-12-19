@@ -245,7 +245,8 @@ impl Key {
             Key::HitVolume | Key::WorldVolume => (0, 100, 10, 100),
             Key::FloorGrid => (0, 1, 1, 1),
             Key::AimAngle => (-30, 30, 1, 0),
-            Key::Obstacles => (0, OBSTACLES.len() as i32 - 1, 1, 2),
+            // LOW: new players meet a few, and FULL is theirs to choose.
+            Key::Obstacles => (0, OBSTACLES.len() as i32 - 1, 1, 1),
             Key::FirePoint => (0, FIRE_POINTS.len() as i32 - 1, 1, 0),
             Key::FireButton => (0, FIRE_BUTTONS.len() as i32 - 1, 1, 0),
         }
