@@ -1,12 +1,15 @@
-//! REWARDS (GAME_DESIGN §7): tracer colours, target shells and arenas in
-//! three columns. Open ones are buttons that put them on; locked ones show
+//! REWARDS (GAME_DESIGN §7): tracer colours, target shells, arenas and
+//! blasters in four columns. Open ones are buttons that put them on; locked ones show
 //! what they ask for.
 
 use super::*;
 use crate::profile::{ARENA_MISSIONS, ARENA_PURE, SHELL_ENDLESS, SHELL_ENDLESS_DROPS, SHELL_MISSIONS, TRACER_MEDAL, TRACER_MEDAL_COUNT, TRACER_STREAK_DAYS};
 
-const W: f32 = 1.7;
-const COL_W: f32 = 0.54;
+const W: f32 = 2.16;
+/// Per column: its setting, name, left edge and the width of its buttons,
+/// as its longest name needs. Only tracers and arenas have a colour in front.
+const COLS: [(Key, &str, f32, f32); 4] =
+    [(Key::TracerColour, "TRACER", -1.04, 0.28), (Key::Shell, "SHELL", -0.575, 0.30), (Key::Arena, "ARENA", 0.01, 0.33), (Key::Blaster, "BLASTER", 0.575, 0.27)];
 const ROW_Y: f32 = 0.27;
 const ROW_PITCH: f32 = 0.088;
 
@@ -21,6 +24,7 @@ pub struct RewardPreview {
     pub panel: PanelPose,
     pub tracer: usize,
     pub shell: usize,
+    pub blaster: usize,
     /// Set only while an arena row is pointed at.
     pub arena: Option<usize>,
     /// When the pointer came to this row: the preview starts over then, with
@@ -64,6 +68,7 @@ impl FrontEnd {
                     (name, None, progress::shell_unlocked(p, i), need)
                 })
                 .collect(),
+            Key::Blaster => BLASTERS.iter().enumerate().map(|(i, &(name, n))| (name, None, progress::blaster_unlocked(p, i), stars(n))).collect(),
             _ => ARENAS
                 .iter()
                 .enumerate()
@@ -109,6 +114,7 @@ impl FrontEnd {
             panel: self.pose,
             tracer: pick(Key::TracerColour, if progress::tracer_unlocked(p, tracer) { tracer } else { 0 }),
             shell: pick(Key::Shell, progress::shell_for(p)),
+            blaster: pick(Key::Blaster, progress::blaster_for(p)),
             arena: self.arena_look.map(usize::from),
             since: self.reward_aim.1,
             shot_first: aimed.is_some_and(|r| r.0 == Key::TracerColour),
@@ -131,20 +137,16 @@ impl FrontEnd {
         let mut l = Layout::new(W, 1.0);
         let p = &self.profile;
         let side = crate::icon::SIZE as f32 * ui::SMALL_PX;
-        l.label("REWARDS", -0.81, 0.47, ui::BODY_PX, Align::Left, ui::TEXT);
+        l.label("REWARDS", -1.04, 0.47, ui::BODY_PX, Align::Left, ui::TEXT);
         // What has been collected towards them.
         let stars = format!("* {}", p.total_stars());
-        l.label(stars, 0.81, 0.47, ui::SMALL_PX, Align::Right, ui::GOLD);
+        l.label(stars, 1.04, 0.47, ui::SMALL_PX, Align::Right, ui::GOLD);
         let streak = p.daily.as_ref().map_or(0, |d| d.best);
         for (icon, text, x) in [(Icon::Spark, p.total_missions().to_string(), -0.18), (Icon::Medal, p.total_medals().to_string(), 0.05), (Icon::Daily, format!("X{streak}"), 0.28)] {
             l.icon(icon, x, 0.47 + 0.0065, ui::SMALL_PX, ui::GOLD);
             l.label(text, x + side + 0.02, 0.47, ui::SMALL_PX, Align::Left, ui::GOLD);
         }
-        for (c, (k, name)) in [(Key::TracerColour, "TRACER"), (Key::Shell, "SHELL"), (Key::Arena, "ARENA")].into_iter().enumerate() {
-            // SHELL has no colours in front: that room goes behind it.
-            let left = -0.81 + COL_W * c as f32 - if k == Key::Shell { 0.03 } else { 0.0 };
-            // Its longest name is shorter, and ATOM asks for three digits.
-            let bw = if k == Key::Shell { 0.30 } else { 0.33 };
+        for (k, name, left, bw) in COLS {
             l.label(name, left + 0.045, 0.375, ui::SMALL_PX, Align::Left, ui::DIM);
             for (i, (name, colour, open, (icon, text))) in self.reward_rows(k).into_iter().enumerate() {
                 let y = ROW_Y - ROW_PITCH * i as f32;
@@ -171,7 +173,7 @@ impl FrontEnd {
                 }
             }
         }
-        l.icon_button(Act::Back, Rect::new(-0.67, -0.445, 0.26, 0.08), Icon::Back, "BACK", true, ButtonLook::Normal);
+        l.icon_button(Act::Back, Rect::new(-0.90, -0.445, 0.26, 0.08), Icon::Back, "BACK", true, ButtonLook::Normal);
         l
     }
 }

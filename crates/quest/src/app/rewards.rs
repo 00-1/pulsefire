@@ -5,7 +5,7 @@ use pulsefire_game::progress::Progress;
 /// a medal or mission and new stars. Give the longest phrase to the unlock alone.
 pub(super) fn chime(p: &Progress, song: &str) -> Option<SfxCmd> {
     let reward = if p.expert_unlocked || p.pure_unlocked || !p.songs_unlocked.is_empty()
-        || !p.tracers_unlocked.is_empty() || !p.shells_unlocked.is_empty() || !p.arenas_unlocked.is_empty()
+        || !p.tracers_unlocked.is_empty() || !p.shells_unlocked.is_empty() || !p.arenas_unlocked.is_empty() || !p.blasters_unlocked.is_empty()
     {
         Reward::Unlock
     } else if p.medal.is_some() || p.missions != 0 {

@@ -46,6 +46,8 @@ pub enum Key {
     Arena,
     /// Target shell style (index into [`SHELLS`]).
     Shell,
+    /// Gun model (index into [`BLASTERS`]), chosen in REWARDS only.
+    Blaster,
     /// Gain of hit/hold-tick/milestone sounds (%); 0 is OFF. Replaces the
     /// older HIT SOUNDS toggle (`hit_sounds 0` loads as 0 %).
     HitVolume,
@@ -91,7 +93,7 @@ impl Key {
         value.clamp(lo, hi)
     }
 
-    pub const ALL: [Key; 29] = [
+    pub const ALL: [Key; 30] = [
         Key::InputOffset,
         Key::VisualOffset,
         Key::Haptics,
@@ -119,6 +121,7 @@ impl Key {
         Key::Assist,
         Key::Arena,
         Key::Shell,
+        Key::Blaster,
         Key::Obstacles,
         Key::LargeMenu,
     ];
@@ -142,6 +145,7 @@ impl Key {
             Key::HandColours => "hand_colours",
             Key::Arena => "arena",
             Key::Shell => "shell",
+            Key::Blaster => "blaster",
             Key::HitVolume => "hit_pct",
             Key::WorldVolume => "world_pct",
             Key::FloorGrid => "floor_grid",
@@ -175,6 +179,7 @@ impl Key {
             Key::HandColours => "HAND COLOURS",
             Key::Arena => "ARENA",
             Key::Shell => "SHELL",
+            Key::Blaster => "BLASTER",
             Key::HitVolume => "HITS",
             Key::WorldVolume => "WORLD",
             Key::FloorGrid => "BEAT LINES",
@@ -209,6 +214,7 @@ impl Key {
             Key::HandColours => Icon::Duo,
             Key::Arena => Icon::Arena,
             Key::Shell => Icon::Gem,
+            Key::Blaster => Icon::Gun,
             Key::HitVolume => Icon::Hit,
             Key::WorldVolume => Icon::Wind,
             Key::FloorGrid => Icon::Grid,
@@ -242,6 +248,7 @@ impl Key {
             Key::HandColours => (0, HAND_COLOURS.len() as i32 - 1, 1, 0),
             Key::Arena => (0, ARENAS.len() as i32 - 1, 1, 0),
             Key::Shell => (0, SHELLS.len() as i32 - 1, 1, 0),
+            Key::Blaster => (0, BLASTERS.len() as i32 - 1, 1, 0),
             Key::HitVolume | Key::WorldVolume => (0, 100, 10, 100),
             Key::FloorGrid => (0, 1, 1, 1),
             Key::AimAngle => (-30, 30, 1, 0),
@@ -327,6 +334,11 @@ pub const SHELL_MISSIONS: [(usize, u32); 3] = [(4, 48), (5, 96), (6, 144)];
 pub const SHELL_ENDLESS: usize = 3;
 pub const SHELL_ENDLESS_DROPS: u32 = 10;
 
+/// Gun models (GAME_DESIGN §7 cosmetic unlocks): name and total stars
+/// needed. Most open past the last arena: the setlist holds 144 stars. The
+/// models are in `quest/src/blaster.rs`. Drawing only: they all aim alike.
+pub const BLASTERS: [(&str, u32); 6] = [("PULSE", 0), ("DRUM", 12), ("RAIL", 35), ("CAGE", 75), ("FANG", 100), ("DRAGON", 130)];
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
     values: [i32; Key::ALL.len()],
@@ -391,6 +403,7 @@ impl Settings {
             Key::HandColours => HAND_COLOURS[v as usize].0.into(),
             Key::Arena => ARENAS[v as usize].0.into(),
             Key::Shell => SHELLS[v as usize].0.into(),
+            Key::Blaster => BLASTERS[v as usize].0.into(),
             Key::FireButton => FIRE_BUTTONS[v as usize].into(),
             Key::Obstacles => OBSTACLES[v as usize].0.into(),
             Key::FirePoint if v == 0 => "AUTO".into(),

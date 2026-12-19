@@ -10,8 +10,8 @@ use pulsefire_game::menu::RewardPreview;
 use pulsefire_game::profile::TRACER_COLOURS;
 
 /// Target centre and the shot's origin, in metres from the panel's centre.
-const TARGET: Vec3 = v3(1.16, 0.08, 0.0);
-const MUZZLE: Vec3 = v3(1.0, -0.42, 0.7);
+const TARGET: Vec3 = v3(1.36, 0.08, 0.0);
+const MUZZLE: Vec3 = v3(1.2, -0.42, 0.7);
 /// About the size a target has at 1.2 s before its beat.
 const SIZE: f32 = 0.12;
 /// One loop: the ring closes until `HIT`, the shot fades for `SHOT` (slower
@@ -80,7 +80,7 @@ mod tests {
         let draw = |t: f64, tracer: usize, shell: usize, calm: bool| {
             let mut sc = Scene::default();
             let view = View { reduce_motion: calm, ..View::default() };
-            super::draw(&mut sc, [0.0, 1.6, 0.0], t, &RewardPreview { panel, tracer, shell, arena: None, since: 0.0, shot_first: false }, &view);
+            super::draw(&mut sc, [0.0, 1.6, 0.0], t, &RewardPreview { panel, tracer, shell, blaster: 0, arena: None, since: 0.0, shot_first: false }, &view);
             sc
         };
         let has = |sc: &Scene, c: [f32; 3]| sc.lists[MeshId::Cube as usize].iter().any(|x| x.color[..3] == c);
@@ -99,7 +99,7 @@ mod tests {
         assert!(has(&draw(HIT + 0.05, 0, 0, false), v.hands[0]) && has(&draw(LOOP + HIT + 0.05, 0, 0, false), v.hands[1]));
         // A row pointed at later starts over: a tracer's with the shot.
         let mut sc = Scene::default();
-        let r = RewardPreview { panel, tracer: 1, shell: 0, arena: None, since: 7.3, shot_first: true };
+        let r = RewardPreview { panel, tracer: 1, shell: 0, blaster: 0, arena: None, since: 7.3, shot_first: true };
         super::draw(&mut sc, [0.0, 1.6, 0.0], 7.31, &r, &v);
         assert!(enemies(&sc) == 0 && has(&sc, ice));
         // REDUCE MOTION: the same picture at any time.

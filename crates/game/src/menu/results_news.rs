@@ -1,6 +1,6 @@
 //! Stars and unlocks on the results panel.
 
-use super::{modifier_look, ui, Act, Align, FrontEnd, Layout, Progress, ARENAS, SHELLS, TRACER_COLOURS};
+use super::{modifier_look, ui, Act, Align, FrontEnd, Layout, Progress, ARENAS, BLASTERS, SHELLS, TRACER_COLOURS};
 
 /// Results unlock rows: 3 rows of up to 36 characters (about 1.4 m at
 /// SMALL_PX) fit between the timing line and the offset button.
@@ -73,6 +73,9 @@ impl FrontEnd {
         }
         for &i in &prog.shells_unlocked {
             news.push(format!("+ SHELL {}", SHELLS[i].0));
+        }
+        for &i in &prog.blasters_unlocked {
+            news.push(format!("+ BLASTER {}", BLASTERS[i].0));
         }
         for &i in &prog.arenas_unlocked {
             news.push(format!("+ ARENA {}", ARENAS[i].0));

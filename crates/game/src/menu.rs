@@ -10,7 +10,7 @@
 use pulsefire_core::modifier::Modifier;
 use crate::calib::{self, CalCommand, Calibration, Step, Stimulus};
 use crate::icon::{self, Icon};
-use crate::profile::{Key, Profile, ARENAS, ARENA_MISSIONS, HAND_COLOURS, SHELLS, SHELL_MISSIONS, TRACER_COLOURS, TRACER_STREAK, TRACER_TOUR};
+use crate::profile::{Key, Profile, ARENAS, ARENA_MISSIONS, BLASTERS, HAND_COLOURS, SHELLS, SHELL_MISSIONS, TRACER_COLOURS, TRACER_STREAK, TRACER_TOUR};
 use crate::progress::{self, ChartStats, Progress, RunResult, SongInfo};
 use crate::ui::{self, Align, ButtonLook, ButtonState, Label, Layout, PanelPose, Quad, Rect};
 use crate::{missions, practice};
@@ -300,7 +300,7 @@ impl SettingsGroup {
     pub fn of(k: Key) -> SettingsGroup {
         match k {
             Key::InputOffset | Key::VisualOffset | Key::DominantHand | Key::OneHand | Key::FireButton | Key::FirePoint | Key::AimAngle | Key::Assist => SettingsGroup::Input,
-            Key::ApproachSpeed | Key::LargeMenu | Key::ShowMs | Key::Brightness | Key::HandColours | Key::TracerColour | Key::Arena | Key::Shell => {
+            Key::ApproachSpeed | Key::LargeMenu | Key::ShowMs | Key::Brightness | Key::HandColours | Key::TracerColour | Key::Arena | Key::Shell | Key::Blaster => {
                 SettingsGroup::Visual
             }
             Key::Seated | Key::Obstacles | Key::RecentreOnStart | Key::ReduceMotion | Key::FloorGrid | Key::RefreshRate | Key::PerfHud | Key::JudgeOverlay => {
@@ -589,7 +589,7 @@ impl FrontEnd {
             grade: grade::Animation::default(),
             offset_advice: OffsetAdvice::Ready,
             settings_dirty: false,
-            visible_keys: Key::ALL.to_vec(),
+            visible_keys: Key::ALL.into_iter().filter(|&k| k != Key::Blaster).collect(),
             pull: [0.0; 2],
             settings_page: 0,
             calibration_enabled: false,
@@ -4731,7 +4731,7 @@ mod tests {
             }
         }
         let mut extra = d.fe.profile.records[0].1;
-        for id in ["a", "b", "c", "d", "e", "f"] {
+        for id in ["a", "b", "c", "d", "e", "f", "g", "h"] {
             for diff in Difficulty::ALL {
                 extra.difficulty = diff;
                 d.fe.profile.insert(id, extra);
@@ -4749,7 +4749,7 @@ mod tests {
         fits(d.fe.layout(), "all earned");
         assert!(d.fe.layout().buttons.iter().all(|b| b.enabled));
         d.take();
-        for (k, n) in [(Key::TracerColour, TRACER_COLOURS.len()), (Key::Shell, SHELLS.len()), (Key::Arena, ARENAS.len())] {
+        for (k, n) in [(Key::TracerColour, TRACER_COLOURS.len()), (Key::Shell, SHELLS.len()), (Key::Arena, ARENAS.len()), (Key::Blaster, BLASTERS.len())] {
             d.click(Act::Equip(k, n as u8 - 1));
             assert_eq!(d.take(), vec![Command::SettingChanged(k)]);
             assert_eq!(d.fe.profile.settings.get(k), n as i32 - 1);

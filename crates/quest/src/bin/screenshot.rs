@@ -363,6 +363,12 @@ fn app_screens(cam: &mut Camera, out: &Path) {
         d.idle(S / 3);
         cam.app(&d, out, &format!("app-rewards-{name}"), Screen::Rewards);
     }
+    // Locked blasters are tried on in both hands.
+    for (i, (name, _)) in pulsefire_game::profile::BLASTERS.iter().enumerate() {
+        d.point(Act::Equip(Key::Blaster, i as u8));
+        d.idle(S / 3);
+        cam.app(&d, out, &format!("app-blaster-{}", name.to_lowercase()), Screen::Rewards);
+    }
     d.point(Act::Equip(Key::Arena, 1));
     d.idle(S / 2);
     cam.app(&d, out, "app-rewards-arena", Screen::Rewards);

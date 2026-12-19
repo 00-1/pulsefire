@@ -167,6 +167,7 @@ pub fn view_of(p: &Profile, song_id: &str) -> game::View {
         overlay: s.flag(Key::JudgeOverlay),
         grid: s.flag(Key::FloorGrid),
         shell: pulsefire_game::progress::shell_for(p) as u8,
+        blaster: pulsefire_game::progress::blaster_for(p) as u8,
         ..game::View::default()
     };
     in_arena(v, pulsefire_game::progress::arena_for(p, song_id), song_id)
@@ -1306,6 +1307,10 @@ impl App {
         let mut menu_view = view_of(&self.fe.profile, song_id);
         if let Some(i) = reward.and_then(|r| r.arena) {
             menu_view = in_arena(menu_view, pulsefire_game::catalogue::arena_palette(i, song_id), song_id);
+        }
+        // A blaster pointed at in REWARDS is tried on, locked or not.
+        if let Some(r) = reward {
+            menu_view.blaster = r.blaster as u8;
         }
         let input_off = self.ms_frames(settings.get(Key::InputOffset));
         let visual_off = self.ms_frames(settings.get(Key::VisualOffset));

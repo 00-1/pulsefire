@@ -162,7 +162,7 @@ mod tests {
         let pages = d.fe.settings_pages();
         assert_eq!(pages, SettingsGroup::ALL.len());
         for g in SettingsGroup::ALL {
-            let n = Key::ALL.iter().filter(|&&k| SettingsGroup::of(k) == g).count();
+            let n = Key::ALL.iter().filter(|&&k| SettingsGroup::of(k) == g && k != Key::Blaster).count();
             assert!((1..=SETTINGS_ROWS).contains(&n), "{g:?} has {n} rows");
         }
         let mut seen = Vec::new();
@@ -182,7 +182,7 @@ mod tests {
         }
         let mut want = Vec::new();
         for g in SettingsGroup::ALL {
-            want.extend(Key::ALL.iter().filter(|&&k| SettingsGroup::of(k) == g));
+            want.extend(Key::ALL.iter().filter(|&&k| SettingsGroup::of(k) == g && k != Key::Blaster));
         }
         assert_eq!(seen, want, "every row once, tab by tab");
         // ARENA: everything locked at 0 stars.

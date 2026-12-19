@@ -50,6 +50,7 @@ use pulsefire_core::score::ScoreState;
 use pulsefire_game::aim::AimPlot;
 use pulsefire_game::tutorial::Demo;
 
+use crate::blaster::{self, AXIS as GUN_AXIS, BARREL as GUN_BARREL};
 use crate::boss::{self, Blow, Boss};
 use crate::debris::{self, Burst, Giant, Made, Voxel};
 use crate::enemies::{self, Species, Stance};
@@ -592,6 +593,8 @@ pub struct View {
     /// Target shell style (`profile::SHELLS`): 0 gem, 1 gem + tumbling
     /// halo, 2 spinning prism (cube), 3 upright crystal. Drawing only.
     pub shell: u8,
+    /// Gun model (`profile::BLASTERS`). Drawing only.
+    pub blaster: u8,
     /// Beat lines on the ground (SETTINGS > BEAT LINES).
     pub grid: bool,
     /// Judgement overlay (SETTINGS > JUDGE OVERLAY, GAME_DESIGN §10): judged
@@ -613,6 +616,7 @@ impl Default for View {
             sky: 1.0,
             demo: None,
             shell: 0,
+            blaster: 0,
             grid: true,
             overlay: false,
         }
@@ -2107,11 +2111,11 @@ impl Play {
                 // The barrel runs hotter with the multiplier.
                 let charge = show::heat_for(self.score.multiplier());
                 if calm {
-                    blaster(scene, hp, h, self.view.hands[h], GunLook { charge, sight, ..GunLook::default() });
+                    blaster(scene, hp, h, self.view.hands[h], GunLook { charge, sight, model: self.view.blaster, ..GunLook::default() });
                     continue;
                 }
                 let flash = (1.0 - ((t - self.last_hit[h]) / 0.15) as f32).clamp(0.0, 1.0);
-                fired_blaster(scene, head, hp, h, self.view.hands[h], t - self.last_shot[h], GunLook { flash, charge, sight, ..GunLook::default() });
+                fired_blaster(scene, head, hp, h, self.view.hands[h], t - self.last_shot[h], GunLook { flash, charge, sight, model: self.view.blaster, ..GunLook::default() });
             }
         }
 
@@ -2409,7 +2413,7 @@ pub fn menu_scene(scene: &mut Scene, head: [f32; 3], t: f64, beat: Option<(f64, 
     let sight = if sights { SIGHT_ALPHA } else { 0.0 };
     for (h, hp) in hands.iter().enumerate() {
         if hp.valid {
-            let look = GunLook { sight, ..GunLook::default() };
+            let look = GunLook { sight, model: view.blaster, ..GunLook::default() };
             match shots[h].filter(|_| !reduce_motion) {
                 Some(t0) => fired_blaster(scene, head, hp, h, view.hands[h], t - t0, look),
                 None => blaster(scene, hp, h, view.hands[h], look),
@@ -2760,24 +2764,8 @@ fn barrel_tip(hp: &HandPose) -> [f32; 3] {
     [hp.pos[0] + o[0], hp.pos[1] + o[1], hp.pos[2] + o[2]]
 }
 
-/// The gun's voxels: side view, muzzle on the left. `c` the glowing barrel,
-/// `d` dark metal, `w` body three voxels wide, `s` the same with a strip in
-/// the hand colour on both sides. The rear sight `m` matches the target side mark.
-const GUN: [&[u8; 15]; 8] = [
-    b"         d   m ",
-    b"  ddddddwwwwww ",
-    b"cccccccccwwwwww",
-    b" dddddddwsssssw",
-    b"         wwwww ",
-    b"         d ww  ",
-    b"         ddww  ",
-    b"           www ",
-];
 /// Voxel edge, metres: the barrel's front face is [`barrel_tip`].
 pub const GUN_VOXEL: f32 = 0.0155;
-/// The row on the aim line, and the barrel's length in voxels.
-const GUN_AXIS: usize = 2;
-const GUN_BARREL: usize = 9;
 
 /// Cubes in one drawn gun.
 #[cfg(test)]
@@ -2798,6 +2786,8 @@ struct GunLook {
     charge: f32,
     /// The laser sight's opacity (0 draws none).
     sight: f32,
+    /// Which one (`blaster::MODELS`).
+    model: u8,
 }
 
 /// The gun's drawn pose `kick` into its recoil.
@@ -2831,46 +2821,40 @@ fn fired_blaster(scene: &mut Scene, head: [f32; 3], hp: &HandPose, hand: usize, 
 
 /// Draws the gun recoiled, its sight along the true aim `hp`.
 fn blaster(scene: &mut Scene, hp: &HandPose, hand: usize, c: [f32; 3], look: GunLook) {
-    let GunLook { flash, kick, charge, sight } = look;
+    let GunLook { flash, kick, charge, sight, model } = look;
     let recoil = RECOIL_M * kick;
     let gun = recoiled(hp, kick);
     let place = |p: &HandPose, local: [f32; 3]| {
         let o = math::quat_rotate(p.rot, local);
         [p.pos[0] + o[0], p.pos[1] + o[1], p.pos[2] + o[2]]
     };
-    let wide = |row: usize, col: usize| GUN.get(row).is_some_and(|r| matches!(r[col], b'w' | b's'));
-    for (row, cells) in GUN.iter().enumerate() {
-        for (col, &cell) in cells.iter().enumerate().filter(|(_, v)| **v != b' ') {
-            let y = (GUN_AXIS as f32 - row as f32) * GUN_VOXEL;
-            let z = -0.13 + (col as f32 + 0.5) * GUN_VOXEL;
-            let mut voxel = |x: i32, z: f32, c: [f32; 3], e: f32| {
-                scene.push(MeshId::Cube, place(&gun, [x as f32 * GUN_VOXEL, y, z]), [GUN_VOXEL; 3], gun.rot, [c[0], c[1], c[2], e]);
-            };
+    let m = blaster::model(model);
+    let outer = if hand == 0 { -1 } else { 1 };
+    for k in 0..blaster::ROWS * blaster::COLS {
+        let (row, col) = (k / blaster::COLS, k % blaster::COLS);
+        let y = (GUN_AXIS as f32 - row as f32) * GUN_VOXEL;
+        for x in [-1, 1, 0] {
+            let cell = if x == 0 { m.middle[row][col] } else { m.sides[row][col] };
+            let mut z = -0.13 + (col as f32 + 0.5) * GUN_VOXEL;
             // Three tones of one metal, fixed per voxel.
-            let metal = |base: [f32; 3], x: i32| scale3(base, 0.75 + 0.25 * (hash01((row * 60 + col * 3) as u32 + (x + 1) as u32) * 3.0).floor());
-            match cell {
+            let metal = |base: [f32; 3]| (scale3(base, 0.75 + 0.25 * (hash01((row * 60 + col * 3) as u32 + (x + 1) as u32) * 3.0).floor()), 0.05);
+            let (c, e) = match cell {
                 b'c' => {
+                    z += recoil;
                     // A hit lights the whole barrel; the light runs out at the muzzle.
                     let lit = flash * GUN_BARREL as f32 > col as f32;
-                    voxel(0, z + recoil, c, if lit { 1.0 } else { 0.45 + 0.15 * (col % 2) as f32 + 0.25 * charge });
+                    (c, if lit { 1.0 } else { 0.45 + 0.15 * (col % 2) as f32 + 0.25 * charge })
                 }
+                b's' => (c, 0.35 + 0.65 * flash),
                 // A fixed outer post, visible from behind even in MONO.
-                b'm' => voxel(if hand == 0 { -1 } else { 1 }, z, c, 1.0),
-                b'd' => voxel(0, z, metal([0.09, 0.10, 0.14], 0), 0.05),
-                _ => {
-                    for x in [-1, 1] {
-                        if cell == b's' {
-                            voxel(x, z, c, 0.35 + 0.65 * flash);
-                        } else {
-                            voxel(x, z, metal([0.2, 0.22, 0.28], x), 0.05);
-                        }
-                    }
-                    // The middle one, unless its neighbours hide it.
-                    let hidden = row > 0 && wide(row - 1, col) && wide(row + 1, col) && col > 0 && wide(row, col - 1) && col + 1 < cells.len() && wide(row, col + 1);
-                    if !hidden {
-                        voxel(0, z, metal([0.2, 0.22, 0.28], 0), 0.05);
-                    }
-                }
+                b'm' if x == outer => (c, 1.0),
+                b'd' => metal(m.dark),
+                b'w' => metal(m.light),
+                b't' => metal(m.trim),
+                _ => continue,
+            };
+            if x != 0 || !m.hidden(row, col) {
+                scene.push(MeshId::Cube, place(&gun, [x as f32 * GUN_VOXEL, y, z]), [GUN_VOXEL; 3], gun.rot, [c[0], c[1], c[2], e]);
             }
         }
     }
@@ -4841,16 +4825,18 @@ mod tests {
     #[test]
     fn the_gun_ends_at_its_muzzle_and_stays_small() {
         let hand = HandPose { pos: [0.0; 3], rot: QUAT_ID, valid: true };
-        let mut sc = Scene::default();
-        blaster(&mut sc, &hand, 0, LEFT_COLOUR, GunLook::default());
-        let cubes = &sc.lists[MeshId::Cube as usize];
-        assert!((80..120).contains(&cubes.len()), "{} voxels", cubes.len());
-        let front = cubes.iter().map(|c| c.pos[2] - c.scale[2] * 0.5).fold(f32::MAX, f32::min);
-        assert!((front - barrel_tip(&hand)[2]).abs() < 1e-4, "{front}");
-        let barrel: Vec<_> = cubes.iter().filter(|c| c.pos[0] == 0.0 && c.color[..3] == LEFT_COLOUR).collect();
-        assert_eq!(barrel.len(), GUN_BARREL);
-        assert!(barrel.iter().all(|c| c.pos[1] == 0.0), "on the aim line");
-        assert!(cubes.iter().all(|c| c.pos[1] <= 2.0 * GUN_VOXEL), "nothing up in the line of sight");
+        for model in 0..blaster::MODELS.len() as u8 {
+            let mut sc = Scene::default();
+            blaster(&mut sc, &hand, 0, LEFT_COLOUR, GunLook { model, ..GunLook::default() });
+            let cubes = &sc.lists[MeshId::Cube as usize];
+            assert!((80..130).contains(&cubes.len()), "{} voxels", cubes.len());
+            let front = cubes.iter().map(|c| c.pos[2] - c.scale[2] * 0.5).fold(f32::MAX, f32::min);
+            assert!((front - barrel_tip(&hand)[2]).abs() < 1e-4, "{front}");
+            let barrel: Vec<_> = cubes.iter().filter(|c| c.pos[0] == 0.0 && c.color[..3] == LEFT_COLOUR).collect();
+            assert_eq!(barrel.len(), GUN_BARREL);
+            assert!(barrel.iter().all(|c| c.pos[1] == 0.0), "on the aim line");
+            assert!(cubes.iter().all(|c| c.pos[1] <= 2.0 * GUN_VOXEL), "nothing up in the line of sight");
+        }
     }
 
     #[test]

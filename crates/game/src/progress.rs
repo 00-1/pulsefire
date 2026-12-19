@@ -4,7 +4,7 @@
 use crate::aim::AimPlot;
 use pulsefire_core::modifier::Modifier;
 use pulsefire_core::rating::rate;
-use crate::profile::{Key, Profile, Record, ARENAS, ARENA_MISSIONS, ARENA_PURE, SHELLS, SHELL_ENDLESS, SHELL_ENDLESS_DROPS, SHELL_MISSIONS, TRACER_COLOURS, TRACER_MEDAL, TRACER_MEDAL_COUNT, TRACER_STREAK, TRACER_STREAK_DAYS, TRACER_TOUR};
+use crate::profile::{Key, Profile, Record, ARENAS, ARENA_MISSIONS, ARENA_PURE, BLASTERS, SHELLS, SHELL_ENDLESS, SHELL_ENDLESS_DROPS, SHELL_MISSIONS, TRACER_COLOURS, TRACER_MEDAL, TRACER_MEDAL_COUNT, TRACER_STREAK, TRACER_STREAK_DAYS, TRACER_TOUR};
 use pulsefire_core::chart::{Chart, Difficulty, NoteKind, Shape};
 use pulsefire_core::score::{Grade, ScoreState};
 
@@ -255,6 +255,16 @@ pub fn shell_for(p: &Profile) -> usize {
     }
 }
 
+pub fn blaster_unlocked(p: &Profile, i: usize) -> bool {
+    BLASTERS.get(i).is_some_and(|b| p.total_stars() >= b.1)
+}
+
+/// Gun model to draw: the BLASTER setting, or PULSE while locked.
+pub fn blaster_for(p: &Profile) -> usize {
+    let i = p.settings.get(Key::Blaster) as usize;
+    if blaster_unlocked(p, i) { i } else { 0 }
+}
+
 /// A full combo on any difficulty of `song_id` (the practice track counts
 /// as its song).
 pub fn song_fc(p: &Profile, song_id: &str) -> bool {
@@ -300,6 +310,8 @@ pub struct Progress {
     pub tracers_unlocked: Vec<usize>,
     /// Indices into SHELLS reached by star or mission milestones.
     pub shells_unlocked: Vec<usize>,
+    /// Indices into BLASTERS reached by star milestones.
+    pub blasters_unlocked: Vec<usize>,
     /// Indices into ARENAS reached by star or mission milestones.
     pub arenas_unlocked: Vec<usize>,
     /// First full combo on this song: its PURE palette is open.
@@ -403,6 +415,7 @@ pub fn record_result(p: &mut Profile, songs: &[SongInfo], r: &RunResult) -> Prog
             })
             .collect(),
         shells_unlocked: (0..SHELLS.len()).filter(|&i| SHELLS[i].1 > before_stars && SHELLS[i].1 <= after).collect(),
+        blasters_unlocked: (0..BLASTERS.len()).filter(|&i| BLASTERS[i].1 > before_stars && BLASTERS[i].1 <= after).collect(),
         arenas_unlocked: (0..ARENAS.len())
             .filter(|&i| i != ARENA_PURE && ARENAS[i].1 > before_stars && ARENAS[i].1 <= after)
             .collect(),
@@ -773,9 +786,12 @@ pub(crate) mod tests {
                 runs.push((s, d));
             }
         }
+        let mut blasters = Vec::new();
         let mut gained = Vec::new();
         for (s, d) in runs {
-            gained.extend(record_result(&mut p, &songs, &run(s, d, Grade::S, 9_000, false)).arenas_unlocked);
+            let prog = record_result(&mut p, &songs, &run(s, d, Grade::S, 9_000, false));
+            gained.extend(prog.arenas_unlocked);
+            blasters.extend(prog.blasters_unlocked);
         }
         assert_eq!(p.total_stars(), 30);
         assert_eq!(gained, vec![1]);
@@ -783,6 +799,11 @@ pub(crate) mod tests {
         p.settings.set(Key::Shell, 2);
         assert_eq!(shell_for(&p), 2);
         assert_eq!(shell_for(&Profile { settings: p.settings.clone(), ..Profile::default() }), 0, "locked at 0 stars");
+        assert_eq!(blasters, vec![1], "at 12 stars, once");
+        p.settings.set(Key::Blaster, 1);
+        assert_eq!(blaster_for(&Profile::parse(&p.to_text()).unwrap()), 1, "worn again after a restart");
+        p.settings.set(Key::Blaster, 5);
+        assert_eq!(blaster_for(&p), 0, "130 stars away");
         assert!(arena_unlocked(&p, 1) && !arena_unlocked(&p, 2));
         assert_eq!(arena_for(&p, "glasswork"), arena_palette(1, "glasswork"));
         // PURE: a No-Fail FC opens nothing; a real FC opens it for that song only.

@@ -11,6 +11,7 @@ pub mod app;
 mod audio_recovery;
 pub mod audio_route;
 pub mod beat;
+pub mod blaster;
 pub mod boss;
 pub mod buffer_tuner;
 pub mod danger;
