@@ -23,6 +23,7 @@ pub mod game;
 pub mod handloss;
 pub mod haptics;
 pub mod hold_tone;
+pub mod life_tone;
 pub mod input_poll;
 pub mod lifecycle;
 #[cfg(any(test, feature = "desktop"))]

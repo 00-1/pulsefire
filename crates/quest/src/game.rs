@@ -2661,7 +2661,9 @@ fn hud(scene: &mut Scene, s: &ScoreState, shown: u64, base: [f32; 3], scale: f32
     let lc = if s.health < crate::danger::LOW { [1.0, 0.2, 0.2, 1.0] } else { [0.3, 1.0, 0.6, 0.8] };
     scene.push(MeshId::Cube, [base[0], base[1] - 1.45 * k, base[2]], [w + 0.06 * scale, 0.1 * scale, 0.02 * scale], QUAT_ID, [0.1, 0.12, 0.2, 0.2]);
     // A row of blocks; the last one lit shrinks with what is left of it.
+    // Tone steps fall back from that edge (`life_tone`).
     let cell = w / LIFE_BLOCKS as f32;
+    let lit = crate::life_tone::lit(life, LIFE_BLOCKS);
     for i in 0..LIFE_BLOCKS {
         let part = (life * LIFE_BLOCKS as f32 - i as f32).min(1.0);
         if part <= 0.0 {
@@ -2669,7 +2671,7 @@ fn hud(scene: &mut Scene, s: &ScoreState, shown: u64, base: [f32; 3], scale: f32
         }
         let wide = cell * 0.86 * part;
         let x = base[0] - w / 2.0 + cell * (i as f32 + 0.07) + wide / 2.0;
-        scene.push(MeshId::Tile, [x, base[1] - 1.45 * k, base[2] + 0.03 * scale], [wide, 0.07 * scale, 1.0], QUAT_ID, lc);
+        scene.push(MeshId::Tile, [x, base[1] - 1.45 * k, base[2] + 0.03 * scale], [wide, 0.07 * scale, 1.0], QUAT_ID, crate::life_tone::tint(lc, i, lit, LIFE_BLOCKS));
     }
     // ENDLESS: the part of the bar that is gone for good.
     let lost = (1.0 - s.health_cap / pulsefire_core::score::HEALTH_MAX).clamp(0.0, 1.0);
