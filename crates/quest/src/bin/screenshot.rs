@@ -831,6 +831,7 @@ fn enemy_gallery(cam: &mut Camera, out: &Path) {
         let body = [[0.85, 0.75, 1.00], hands[0], hands[1]][k % 3];
         let theme = match s {
             Species::Skate | Species::Stingray | Species::Manta | Species::CrownRay => pulsefire_game::catalogue::theme("glasswork"),
+            Species::Crucible | Species::Stamper | Species::Bellows | Species::Furnace => pulsefire_game::catalogue::theme("ember-relay"),
             _ => k as u8,
         };
         enemies::draw(&mut scene, s, &Stance {
@@ -857,7 +858,11 @@ fn enemy_gallery(cam: &mut Camera, out: &Path) {
     let mut mono = Profile::default();
     mono.settings.set(Key::HandColours, 3);
     let rays = pulsefire::app::view_of(&mono, "glasswork");
-    for (name, secs, hits, view) in [("before", 0.85, 0, standard), ("broken", 1.13, 6, standard), ("glasswork-mono", 0.85, 0, rays)] {
+    let forge = pulsefire::app::view_of(&mono, "ember-relay");
+    for (name, secs, hits, view) in [
+        ("before", 0.85, 0, standard), ("broken", 1.13, 6, standard),
+        ("glasswork-mono", 0.85, 0, rays), ("ember-relay-mono", 0.85, 0, forge),
+    ] {
         let mut play = Play::new(&chart, RATE, HEAD);
         play.view = view;
         let frame = (secs * f64::from(RATE)) as i64;

@@ -12,6 +12,7 @@ use crate::math::{self, Quat};
 use crate::mesh::{MeshId, Vertex, BASE_MESHES};
 use std::f32::consts::{PI, TAU};
 
+mod forge;
 mod glass_rays;
 
 /// What a voxel is made of. Carried to `scene.vert` as the length of its
@@ -56,12 +57,20 @@ pub enum Species {
     Stingray,
     Manta,
     CrownRay,
+    Crucible,
+    Stamper,
+    Bellows,
+    Furnace,
 }
 
-pub const SPECIES: usize = 17;
+pub const SPECIES: usize = 21;
 pub const ALL: [Species; SPECIES] = {
     use Species::*;
-    [Moth, Jelly, Crab, Beetle, Fish, Drone, Lantern, Watcher, Owl, Gearbot, Hopper, Sprout, Mite, Skate, Stingray, Manta, CrownRay]
+    [
+        Moth, Jelly, Crab, Beetle, Fish, Drone, Lantern, Watcher, Owl, Gearbot, Hopper, Sprout, Mite,
+        Skate, Stingray, Manta, CrownRay,
+        Crucible, Stamper, Bellows, Furnace,
+    ]
 };
 
 /// Left half of each body with the middle column, top row first.
@@ -83,6 +92,10 @@ const BODIES: [&[&str]; SPECIES] = [
     glass_rays::STINGRAY,
     glass_rays::MANTA,
     glass_rays::CROWN,
+    forge::CRUCIBLE,
+    forge::STAMPER,
+    forge::BELLOWS,
+    forge::FURNACE,
 ];
 
 /// A moving part: a flat picture whose left column is the joint. A `whole`
@@ -100,7 +113,10 @@ const ROTOR: usize = 4;
 const COG: usize = 5;
 const LEAF: usize = 6;
 const SAIL: usize = 7;
-const PARTS: [Part; 8] = [
+const HAMMER: usize = 8;
+const FOLDS: usize = 9;
+const PRESS: usize = 10;
+const PARTS: [Part; 11] = [
     Part { rows: &[".tt.", "tttt", "tbtt", "tttt", "ttt.", ".tt.", ".t.."], whole: false },
     Part { rows: &["..b.b", "..bbb", "bbbb.", "...b."], whole: false },
     Part { rows: &["..t", "ttt", "tst", "ttt", "..t"], whole: false },
@@ -109,6 +125,9 @@ const PARTS: [Part; 8] = [
     Part { rows: &["...tt", ".t.tt", "..ttt", "ttt..", "ttt..", "ttt..", "..ttt", ".t.tt", "...tt"], whole: true },
     Part { rows: &[".tt", "ttt", "tt."], whole: false },
     Part { rows: glass_rays::SAIL, whole: false },
+    Part { rows: forge::HAMMER, whole: false },
+    Part { rows: forge::FOLDS, whole: true },
+    Part { rows: forge::PRESS, whole: true },
 ];
 
 pub const ENEMY_MESHES: usize = SPECIES + PARTS.len();
@@ -128,6 +147,10 @@ enum Move {
     Whirl(f32),
     /// Like a wheel facing the player, turns a beat.
     Wheel(f32),
+    /// Slide vertically, striking on alternate beats for paired hammers.
+    Strike,
+    /// Squeeze both sides of the bellows together.
+    Pump,
 }
 
 struct Limb {
@@ -153,7 +176,10 @@ fn limb(s: Species) -> Option<Limb> {
         Species::Gearbot => one(COG, -0.3, -1.5, Move::Wheel(0.125)),
         Species::Manta => pair(SAIL, 2.0, 0.25, -0.65, Move::Glide(1.0)),
         Species::CrownRay => pair(SAIL, 2.0, 1.0, -0.65, Move::Glide(0.5)),
-        Species::Jelly | Species::Lantern | Species::Watcher | Species::Hopper | Species::Mite | Species::Skate | Species::Stingray => None,
+        Species::Stamper => pair(HAMMER, 2.3, 0.0, -1.25, Move::Strike),
+        Species::Bellows => one(FOLDS, 0.0, -1.25, Move::Pump),
+        Species::Furnace => one(PRESS, 0.0, -1.25, Move::Strike),
+        Species::Jelly | Species::Lantern | Species::Watcher | Species::Hopper | Species::Mite | Species::Skate | Species::Stingray | Species::Crucible => None,
     }
 }
 
@@ -163,7 +189,7 @@ const BIOMES: [[Species; 4]; 13] = {
     [
         [Owl, Jelly, Moth, Beetle],
         [Stingray, Skate, Manta, CrownRay],
-        [Lantern, Beetle, Owl, Gearbot],
+        [Crucible, Stamper, Bellows, Furnace],
         [Sprout, Moth, Hopper, Beetle],
         [Lantern, Moth, Fish, Hopper],
         [Drone, Gearbot, Beetle, Crab],
@@ -277,8 +303,8 @@ pub fn draw(scene: &mut Scene, s: Species, st: &Stance) {
     let about_y = |a| math::quat_axis_angle([0.0, 1.0, 0.0], a);
     let about_z = |a| math::quat_axis_angle([0.0, 0.0, 1.0], a);
     for side in [1.0f32, -1.0].into_iter().take(if l.pair { 2 } else { 1 }) {
-        let j = l.at.map(|v| v * EDGE * st.size);
-        let o = math::quat_rotate(rot, [side * j[0], j[1], j[2]]);
+        let mut joint = l.at;
+        let mut scale = [st.size; 3];
         let own = match l.how {
             Move::Flap(amp, rate) => {
                 let a = amp * st.beat.map_or(0.3, |b| turn(b * f64::from(rate) + phase).cos());
@@ -288,8 +314,18 @@ pub fn draw(scene: &mut Scene, s: Species, st: &Stance) {
             Move::Glide(rate) => glass_rays::glide(st.beat, rate, side),
             Move::Whirl(rate) => about_y(st.beat.map_or(0.0, |b| turn(b * f64::from(rate) + phase))),
             Move::Wheel(rate) => about_z(st.beat.map_or(0.0, |b| turn(b * f64::from(rate) + phase))),
+            Move::Strike => {
+                joint[1] += forge::lift(st.beat, side);
+                if side > 0.0 { math::QUAT_ID } else { [0.0, 1.0, 0.0, 0.0] }
+            }
+            Move::Pump => {
+                scale[0] *= forge::spread(st.beat);
+                math::QUAT_ID
+            }
         };
-        push(scene, SPECIES + l.part, [st.pos[0] + o[0], st.pos[1] + o[1], st.pos[2] + o[2]], [st.size; 3], math::quat_mul(rot, own));
+        let j = joint.map(|v| v * EDGE * st.size);
+        let o = math::quat_rotate(rot, [side * j[0], j[1], j[2]]);
+        push(scene, SPECIES + l.part, [st.pos[0] + o[0], st.pos[1] + o[1], st.pos[2] + o[2]], scale, math::quat_mul(rot, own));
     }
 }
 
