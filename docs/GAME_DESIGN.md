@@ -59,6 +59,7 @@ Walls and beams ride in with the land and reach the player on a beat (`core/src/
 | **Wall** | A broken lattice of dark red blocks over one half of the view, bright edge and white arrow towards the open side | Lean 0.18 m to the open side |
 | **Beam** | The same overhead, on two posts, arrow down | Duck 0.18 m |
 
+* **Two beats before contact**, a short [sound](research/astra1-20261219-0748.md) follows the arrow towards open space. A low single pulse means lean left, a higher double pulse means lean right and a centred falling pitch means duck. Each reaches both ears and follows the SFX volume. The visual arrow works with sound off.
 * **Judged by the head** on the song clock. Being clear at any moment from 80 ms before the beat to 20 ms after is enough. An untracked head never hits one.
 * **A hit** breaks the combo and costs the life of a mine; a Full Combo needs none. The colours drain for 0.3 s and a few blocks break off ahead: no flash, and the player is never moved. **A pass** gives a short whoosh, a light tick in both hands and 100 × multiplier, but no combo.
 * **The edge drawn is kinder than the one judged**: a head that looks clear is clear. Blocks shrink away between 1.1 and 0.4 m from the face.
