@@ -529,13 +529,23 @@ impl Mixer {
 
     /// Scheduled and immediate feedback share the same eight voices. Drop
     /// a cosmetic sound first, counting both steals and outright drops.
+    /// A dodge or duck warning is the one sound that asks the body to move,
+    /// so it takes the oldest voice that is not itself a warning.
     fn sfx_slot(&mut self, sfx: Sfx) -> Option<usize> {
         if let Some(i) = self.sfx.iter().position(|v| !v.active) {
             return Some(i);
         }
         self.stats.sfx_dropped_voices += 1;
         self.queue.count_voice_drop();
-        if sfx.cosmetic() { None } else { self.oldest_cosmetic_sfx() }
+        if sfx.cosmetic() {
+            return None;
+        }
+        let cosmetic = self.oldest_sfx(Sfx::cosmetic);
+        if matches!(sfx, Sfx::Obstacle(_)) {
+            cosmetic.or_else(|| self.oldest_sfx(|s| !matches!(s, Sfx::Obstacle(_))))
+        } else {
+            cosmetic
+        }
     }
 
     fn drain_sfx(&mut self, remaining: &mut usize) {
@@ -574,10 +584,10 @@ impl Mixer {
         }
     }
 
-    /// The longest-playing cosmetic SFX voice, if any.
-    fn oldest_cosmetic_sfx(&self) -> Option<usize> {
+    /// The longest-playing SFX voice whose sound passes `pick`, if any.
+    fn oldest_sfx(&self, pick: impl Fn(Sfx) -> bool) -> Option<usize> {
         (0..self.sfx.len())
-            .filter(|&i| matches!(self.sfx[i].patch, Patch::Sfx(s) if s.cosmetic()))
+            .filter(|&i| matches!(self.sfx[i].patch, Patch::Sfx(s) if pick(s)))
             .min_by_key(|&i| self.sfx[i].serial)
     }
 
@@ -1154,6 +1164,45 @@ mod tests {
         }
         m.render(&mut buf);
         assert!(m.sfx.iter().all(|v| v.active && v.patch == Patch::Sfx(Sfx::Shot)));
+        assert_eq!(m.stats.sfx_dropped_voices, 1);
+    }
+
+    #[test]
+    fn a_warning_takes_the_oldest_feedback_voice_but_never_another_warning() {
+        let q = Arc::new(SfxQueue::new());
+        let mut m = Mixer::new(48_000, q.clone());
+        m.load(Arc::from([FrameEvent::obstacle(64, ObstacleCue::Left)]), 0);
+        m.set_playing(true);
+        for i in 0..SFX_VOICES as u32 {
+            q.push(sfx(Sfx::Shot, i));
+        }
+        let mut buf = vec![0.0; 128];
+        m.render(&mut buf);
+        assert!(m.sfx.iter().all(|v| v.active && v.patch == Patch::Sfx(Sfx::Shot)));
+        // The warning is due at the first sample of the next block.
+        m.render(&mut buf);
+        assert_eq!(m.sfx[0].patch, Patch::Sfx(Sfx::Obstacle(ObstacleCue::Left)), "the oldest shot gave way");
+        assert_eq!(m.sfx.iter().filter(|v| v.active && v.patch == Patch::Sfx(Sfx::Shot)).count(), SFX_VOICES - 1);
+        assert_eq!(m.stats.sfx_dropped_voices, 1);
+        // A cosmetic voice still goes first.
+        let mut m = Mixer::new(48_000, q.clone());
+        m.load(Arc::from([FrameEvent::obstacle(64, ObstacleCue::Duck)]), 0);
+        m.set_playing(true);
+        for i in 0..SFX_VOICES as u32 {
+            q.push(sfx(if i == 5 { Sfx::HoldTick } else { Sfx::Shot }, i));
+        }
+        m.render(&mut buf);
+        m.render(&mut buf);
+        assert_eq!(m.sfx[5].patch, Patch::Sfx(Sfx::Obstacle(ObstacleCue::Duck)));
+        assert_eq!(m.sfx[0].patch, Patch::Sfx(Sfx::Shot));
+        // With every voice a warning, the newest one is dropped.
+        let mut m = Mixer::new(48_000, q.clone());
+        let mut cues: Vec<_> = (0..SFX_VOICES as i64).map(|i| FrameEvent::obstacle(i, ObstacleCue::Right)).collect();
+        cues.push(FrameEvent::obstacle(SFX_VOICES as i64, ObstacleCue::Left));
+        m.load(Arc::from(cues), 0);
+        m.set_playing(true);
+        m.render(&mut buf);
+        assert!(m.sfx.iter().all(|v| v.active && v.patch == Patch::Sfx(Sfx::Obstacle(ObstacleCue::Right))), "no warning replaced another");
         assert_eq!(m.stats.sfx_dropped_voices, 1);
     }
 
