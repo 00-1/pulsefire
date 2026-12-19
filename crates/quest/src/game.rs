@@ -1861,7 +1861,7 @@ impl Play {
         if self.view.reduce_motion {
             return p;
         }
-        let near = 1.0 - (tg.arrive - frame) as f32 / self.judge.lead_frames(tg) as f32;
+        let near = 1.0 - (tg.arrive - frame) as f32 / self.judge.lead_frames(tg).max(1) as f32;
         let near = near.clamp(0.0, 1.0);
         match &self.boss {
             Some(b) if b.throws(tg.frame) => b.thrown(tg.frame, near, p),
