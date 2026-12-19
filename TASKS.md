@@ -160,7 +160,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 
 ## In progress
 - OWNER PRIORITY VISUAL PASS 2, part 4, obstacle follow-ups
-  - Astra 1 12:27 UTC: show live lean and duck distance through the crossing and confirm a clean dodge without covering targets, files: crates/quest/src/{game/clearance.rs,game/dodge.rs,game.rs (draw and tracking hooks),bin/screenshot/obstacles.rs}, docs/GAME_DESIGN.md (Obstacles), docs/research/astra1-20261219-1226.md
+  - Astra 1 12:27 UTC: show live lean and duck distance through the crossing and confirm a clean dodge without covering targets, files: crates/quest/src/{game/clearance.rs,game/dodge.rs,game.rs (draw and tracking hooks),obstacles/sightlines.rs (HUD visibility check),bin/screenshot/obstacles.rs}, docs/GAME_DESIGN.md (Obstacles), docs/research/astra1-20261219-1226.md
 - OWNER PRIORITY VISUAL PASS 2, parts 2 and 3, biome follow-ups
   - Astra 2 12:11 UTC: Copper Circuit’s mesa power station, coil towers and cable bridge with voxel details, files: crates/quest/src/{terrain/structures/{substation.rs,sightlines.rs,paddies.rs (share course and stereo test helpers)},terrain/structures.rs (theme 5 hooks, shared helpers),bin/screenshot.rs (Copper Circuit bank views only)}, docs/LOOK.md (Copper Circuit)
 - Claude cloud implementers (six hourly lanes until 2026-12-20 06:00 UTC: dither, biomes, structures, obstacles, enemies1, enemies2; [how they work](docs/cloud/IMPLEMENTER.md)): one step an hour each, beside the local owners below. They cannot push or claim; commits arrive as "Claude cloud (<lane>)", committed by "Wyse harvester". They start from the last song in the catalogue and go backwards, so local workers please start from the first, and name the files you hold in your claim.
