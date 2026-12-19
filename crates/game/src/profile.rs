@@ -288,9 +288,9 @@ pub const HAND_COLOURS: [(&str, [f32; 3], [f32; 3]); 4] = [
 ];
 
 /// Tracer colours, unlocked at total-star milestones (GAME_DESIGN §7).
-/// The last three are earned otherwise ([`TRACER_MEDAL`], [`TRACER_TOUR`],
-/// [`TRACER_STREAK`]).
-pub const TRACER_COLOURS: [(&str, [f32; 3], u32); 7] = [
+/// The last four are earned otherwise ([`TRACER_MEDAL`], [`TRACER_TOUR`],
+/// [`TRACER_STREAKS`]).
+pub const TRACER_COLOURS: [(&str, [f32; 3], u32); 8] = [
     ("HAND", [1.0, 1.0, 1.0], 0),
     ("ICE", [0.55, 0.95, 1.0], 5),
     ("GOLD", [1.0, 0.82, 0.30], 10),
@@ -298,6 +298,7 @@ pub const TRACER_COLOURS: [(&str, [f32; 3], u32); 7] = [
     ("ROSE", [1.0, 0.45, 0.62], u32::MAX),
     ("MINT", [0.45, 1.0, 0.72], u32::MAX),
     ("COBALT", [0.28, 0.45, 1.0], u32::MAX),
+    ("LIME", [0.72, 1.0, 0.25], u32::MAX),
 ];
 /// Index of the tracer colour that [`TRACER_MEDAL_COUNT`] medals unlock.
 pub const TRACER_MEDAL: usize = 4;
@@ -308,6 +309,9 @@ pub const TRACER_TOUR: usize = 5;
 /// [`TRACER_STREAK_DAYS`] days unlocks for good.
 pub const TRACER_STREAK: usize = 6;
 pub const TRACER_STREAK_DAYS: u32 = 7;
+/// Tracer colours that a DAILY streak opens for good: index and days in a
+/// row. The second keeps a streak paying off long after COBALT.
+pub const TRACER_STREAKS: [(usize, u32); 2] = [(TRACER_STREAK, TRACER_STREAK_DAYS), (7, 30)];
 
 /// Arena palettes (GAME_DESIGN §7 cosmetic unlocks): name and total stars
 /// needed. SONG is each song's own palette; PURE is per song and opens with

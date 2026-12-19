@@ -12,7 +12,7 @@ use crate::calib::{self, CalCommand, Calibration, Step, Stimulus};
 use crate::icon::{self, Icon};
 pub use grade::Tally;
 use grade::Shown;
-use crate::profile::{Key, Profile, ARENAS, ARENA_MISSIONS, BLASTERS, HAND_COLOURS, SHELLS, SHELL_MISSIONS, TRACER_COLOURS, TRACER_STREAK, TRACER_TOUR};
+use crate::profile::{Key, Profile, ARENAS, ARENA_MISSIONS, BLASTERS, HAND_COLOURS, SHELLS, SHELL_MISSIONS, TRACER_COLOURS, TRACER_STREAKS, TRACER_TOUR};
 use crate::progress::{self, ChartStats, Progress, RunResult, SongInfo};
 use crate::ui::{self, Align, ButtonLook, ButtonState, Label, Layout, PanelPose, Quad, Rect};
 use crate::{missions, practice};
@@ -866,12 +866,14 @@ impl FrontEnd {
         if !had_tour && self.profile.tour_cleared() {
             prog.tracers_unlocked.push(TRACER_TOUR);
         }
-        let had_streak = progress::tracer_unlocked(&self.profile, TRACER_STREAK);
+        let had_streak = TRACER_STREAKS.map(|(i, _)| progress::tracer_unlocked(&self.profile, i));
         if !self.estimated_run {
             prog.daily = self.daily_song_finished(&r);
         }
-        if !had_streak && progress::tracer_unlocked(&self.profile, TRACER_STREAK) {
-            prog.tracers_unlocked.push(TRACER_STREAK);
+        for ((i, _), had) in TRACER_STREAKS.into_iter().zip(had_streak) {
+            if !had && progress::tracer_unlocked(&self.profile, i) {
+                prog.tracers_unlocked.push(i);
+            }
         }
         self.result = Some((r, prog));
         self.details = false;
@@ -2327,6 +2329,7 @@ impl FrontEnd {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::profile::TRACER_STREAK;
     use crate::aim;
     use crate::calib::VerifyResult;
 
@@ -4673,6 +4676,39 @@ mod tests {
         d.fe.set_day(20_020);
         let x = d.fe.profile.daily.clone().unwrap();
         assert_eq!((x.streak, x.best), (0, 7));
+        assert!(progress::tracer_unlocked(&d.fe.profile, TRACER_STREAK));
+    }
+
+    #[test]
+    fn thirty_daily_days_unlock_a_second_tracer_after_cobalt() {
+        let long = TRACER_STREAKS[1];
+        assert_eq!((TRACER_COLOURS[long.0].0, long.1), ("LIME", 30));
+        let mut d = tour_driver();
+        let mut won = Vec::new();
+        for day in 20_000..20_000 + long.1 {
+            d.fe.set_day(day);
+            let pick = d.fe.profile.daily.clone().unwrap();
+            let song = d.fe.songs.iter().position(|s| s.id == pick.song).unwrap();
+            let r = RunResult { modifier: pick.modifier, ..run(song, Difficulty::Easy, Grade::B, 8_000, false) };
+            d.fe.song_finished(r, &mut d.cmds);
+            let news = &d.fe.result().unwrap().1.tracers_unlocked;
+            won.push((news.contains(&TRACER_STREAK), news.contains(&long.0)));
+            if news.contains(&long.0) {
+                assert!(d.fe.results_layout().labels.iter().any(|l| l.text.contains("+ TRACER LIME")), "the news names it");
+                assert_no_collisions(&d.fe.results_layout(), "results with LIME");
+            }
+        }
+        let firsts: Vec<_> = won.iter().enumerate().filter(|w| w.1 .0 || w.1 .1).map(|(n, w)| (n + 1, *w)).collect();
+        assert_eq!(firsts, [(7, (true, false)), (30, (false, true))]);
+        // A missed day keeps it, and REWARDS shows it open.
+        d.fe.set_day(20_100);
+        assert_eq!(d.fe.profile.daily.as_ref().map(|x| (x.streak, x.best)), Some((0, 30)));
+        assert!(progress::tracer_unlocked(&d.fe.profile, long.0));
+        assert!(d.fe.reward_rows(Key::TracerColour)[long.0].2);
+        // Below thirty it stays locked and asks for the days in a row.
+        d.fe.profile.daily.as_mut().unwrap().best = 29;
+        let row = &d.fe.reward_rows(Key::TracerColour)[long.0];
+        assert_eq!((row.0, row.2, row.3.0, row.3 .1.as_str()), ("LIME", false, Some(Icon::Daily), "X30"));
         assert!(progress::tracer_unlocked(&d.fe.profile, TRACER_STREAK));
     }
 
