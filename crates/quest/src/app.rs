@@ -2611,6 +2611,7 @@ mod tests {
     mod regrip;
     mod bosses;
     mod beats;
+    mod splits;
     mod timing;
     mod watch_clock;
 
