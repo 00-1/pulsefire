@@ -864,7 +864,7 @@ impl FrontEnd {
         let dt = t - self.t;
         self.t = t;
         if self.screen == Screen::Results && self.result.is_some() {
-            self.run_tally(cmds);
+            self.run_tally(dt, cmds);
         }
         if self.screen == Screen::Playing {
             self.count_play_time(dt);

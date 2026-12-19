@@ -622,7 +622,8 @@ Menu, focus loss and headset-off events pause play. Menu during WATCH stops the 
 
 **The count** (`game/src/menu/grade.rs`). Score, accuracy, combo and counts roll up together. The grade letter slams in on the outro loop's first strong beat (1 or 3) at least 0.9 s later. Each earned star pops half a beat after the last, and the news and missions come after them, so all of it takes two to four seconds. Without a music clock it counts after 0.6 s at 120 BPM.
 
-* Every button works from the first frame. A pull past the buttons shows the rest at once.
+* Every button works from the first frame. After half a second, a pull past the buttons shows the rest at once.
+* Leaving mid-count (system menu, headset off) starts it over on return.
 * Quiet ticks climb the song's chord on the quarter beats. The grade is a thud under an open fifth, with a pulse in both hands. The stars ring root, fifth and octave. Medals, missions and unlocks add one phrase. Sounds are sent 30 ms ahead of the picture, a guess until it is measured. A failed run counts in silence.
 * Reduce Motion shows everything at once, with the grade's sound and the phrase.
 
