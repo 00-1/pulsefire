@@ -3,11 +3,12 @@
 //! at the fair, bollards and kerb stones in the streets, driftwood by the
 //! sea, aerials in the snow, toadstools and logs in the wood, vents and pipes
 //! on the engine's plates, dry scrub, cable drums and lightning rods on the
-//! mesas, rice shoots and stone lanterns in the paddies). Each is under a metre, stays inside its column of ground and keeps
-//! clear of what already stands there.
+//! mesas, rice shoots and stone lanterns in the paddies, daisies in the
+//! meadow, cinders and basalt stubs by the lava). Each is under a metre, stays
+//! inside its column of ground and keeps clear of what already stands there.
 //!
 //! Biomes get their set from the last song of the catalogue backwards;
-//! Undertow is full to its vertex budget and the first four have none yet.
+//! Undertow is full to its vertex budget and the first two have none yet.
 
 use super::{count, land, spot, Faces, Grid, Mat, FIELD_TOP, FIELD_X, FLOOR, HALF, PIECE_M, TOP_SEEN, W};
 
@@ -56,6 +57,12 @@ enum Bit {
     Shoots,
     /// A stone lantern, some of them lit.
     Lantern,
+    /// A daisy: a stem, a ring of petals and a centre, a few of them lit.
+    Daisy,
+    /// A lump of slag with a glowing crack.
+    Cinder,
+    /// The stub of a basalt column, sometimes with a shorter one beside it.
+    Stub,
 }
 
 /// What lies around in a biome, by weight, and the share of level columns that
@@ -79,6 +86,10 @@ fn kit(theme: usize) -> (&'static [(Bit, f32)], f32) {
         5 => (&[(Stone, 3.0), (Scrub, 2.5), (Mound, 1.5), (Coil, 1.0), (Rod, 1.0)], 0.06),
         // Lantern Drift: rice in the paddies, lanterns on their banks.
         4 => (&[(Shoots, 4.0), (Tuft, 1.5), (Stone, 1.5), (Lantern, 1.0)], 0.07),
+        // Static Bloom: a meadow, light, as its garden already fills the view.
+        3 => (&[(Daisy, 3.0), (Mound, 1.5), (Stone, 1.0)], 0.03),
+        // Ember Relay: cooled slag and broken columns on the black rock.
+        2 => (&[(Stub, 3.0), (Cinder, 2.0), (Stone, 2.0), (Mound, 1.0)], 0.09),
         _ => (&[], 0.0),
     }
 }
@@ -182,6 +193,9 @@ fn put(f: &mut Faces, theme: usize, piece: usize, n: usize, bit: Bit, [x, y, z]:
         Bit::Rod => [0.1, 0.1],
         Bit::Shoots => [0.1, 0.4],
         Bit::Lantern => [0.2, 0.2],
+        Bit::Daisy => [0.18, 0.18],
+        Bit::Cinder => [0.3, 0.3],
+        Bit::Stub => [0.32, 0.32],
         _ => [0.45, 0.45],
     };
     let (x, z) = (x + jig(1, size[0]), z + jig(2, size[1]));
@@ -282,6 +296,26 @@ fn put(f: &mut Faces, theme: usize, piece: usize, n: usize, bit: Bit, [x, y, z]:
             f.block([x, y + 0.52, z], [0.26, 0.24, 0.26], if f.drop || r(3) < 0.5 { Mat::Glow } else { Mat::Dark });
             f.block([x, y + 0.7, z], [0.4, 0.1, 0.4], Mat::Rock);
         }
+        Bit::Daisy => {
+            // Lit centres follow the garden's flowers: a few, and not more in a drop.
+            let h = 0.3 + 0.3 * r(3);
+            f.block([x, y + h / 2.0, z], [0.06, h, 0.06], Mat::Leaf);
+            f.block([x, y + h + 0.03, z], [0.3, 0.05, 0.3], Mat::Pale);
+            f.block([x, y + h + 0.07, z], [0.1, 0.04, 0.1], if r(4) < 0.2 { Mat::Glow } else { Mat::Rock });
+        }
+        Bit::Cinder => {
+            let w = 0.42 + 0.14 * r(3);
+            f.block([x, y + 0.13, z], [w, 0.26, w * 0.8], Mat::Dark);
+            // The crack shows on top, as a thin seam across the lump.
+            f.block([x, y + 0.27, z], [w * 0.8, 0.03, 0.06], if r(4) < 0.5 { Mat::Glow } else { Mat::Rock });
+        }
+        Bit::Stub => {
+            let h = 0.35 + 0.45 * r(3);
+            f.block([x, y + h / 2.0, z], [0.36, h, 0.36], Mat::Rock);
+            if r(4) < 0.5 {
+                f.block([x + 0.22, y + 0.12, z - 0.18], [0.22, 0.24, 0.22], Mat::Dark);
+            }
+        }
         Bit::Mound => unreachable!(),
     }
 }
@@ -301,7 +335,7 @@ mod tests {
     #[test]
     fn the_later_songs_have_busy_ground_and_the_rest_none_yet() {
         for theme in 0..THEMES {
-            assert_eq!(covers(theme), theme >= 4 && theme != 6, "theme {theme}");
+            assert_eq!(covers(theme), theme >= 2 && theme != 6, "theme {theme}");
             for piece in 0..PIECES {
                 let n = bits(theme, piece, &grid(theme, piece)).len();
                 if covers(theme) {
