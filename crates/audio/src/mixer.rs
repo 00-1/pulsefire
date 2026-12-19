@@ -1207,6 +1207,10 @@ const CLIP_KNEE: f32 = 0.8;
 /// tanh that leaves the line without a corner (slope and curvature match).
 #[inline]
 pub fn soft_clip(x: f32) -> f32 {
+    // `min` below would turn NaN into full scale, held for good.
+    if !x.is_finite() {
+        return 0.0;
+    }
     let over = x.abs() - CLIP_KNEE;
     if over <= 0.0 {
         return x;
@@ -1221,6 +1225,13 @@ mod tests {
     use super::*;
     use crate::queue::SfxCmd;
     use crate::synth::Instr;
+
+    #[test]
+    fn soft_clip_silences_what_is_not_a_number() {
+        for x in [f32::NAN, -f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            assert_eq!(soft_clip(x), 0.0);
+        }
+    }
 
     /// Level of a steady 60 Hz tone through the music's low cut, with a riser
     /// over song frames 48 000 to 96 000.

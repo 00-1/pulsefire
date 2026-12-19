@@ -75,7 +75,7 @@ fn notes(song: &Song) -> Vec<LayerNote> {
         for (i, st) in (0..BAR / S16).filter(|&st| spec.feel.has_step(st) && (triple || st % 4 != 1)).enumerate() {
             // The root, with the fifth on every third note.
             let n = c[if i % 3 == 2 { 2 } else { 0 }] + up;
-            push(4, t0 + st * S16, Instr::Pulse, n, 0.42, S16, 0.25);
+            push(4, t0 + st * S16, Instr::Pulse, n, 0.42, S16, 0.0);
         }
         for (i, n) in c.into_iter().enumerate() {
             push(3, t0, Instr::Pad, n + up.min(24) + 12, 0.45, BAR, [-0.6, 0.0, 0.6][i]);

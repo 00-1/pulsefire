@@ -199,6 +199,16 @@ mod tests {
     }
 
     #[test]
+    fn a_resume_from_before_the_strike_does_not_flash_it_again() {
+        let mut p = armour();
+        let early = p.judge.targets()[0].frame - RATE as i64 / 4;
+        shoot(&mut p, 0, early, 0.0);
+        assert_eq!(p.plate_rings.len(), 1);
+        p.update(early, early as f64 / f64::from(RATE) - 1.0, &mut Vec::new());
+        assert!(p.plate_rings.is_empty());
+    }
+
+    #[test]
     fn a_hit_on_the_beat_never_rings() {
         let mut p = armour();
         let head = p.judge.targets()[0].frame;

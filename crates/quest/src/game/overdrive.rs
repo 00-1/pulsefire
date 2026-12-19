@@ -18,7 +18,7 @@ const LETTER_PX: f32 = 0.005;
 const LETTER_UP: f32 = 0.085;
 
 impl Play {
-    /// A or X went down at the live judge's frame `now`. False when there is
+    /// A or X went down at the judge's frame `now`. False when there is
     /// nothing to spend, or while a resume counts back in.
     pub fn press_overdrive(&mut self, now: i64) -> bool {
         let queued = self.pending.iter().any(|e| e.kind == InputKind::Overdrive);
