@@ -89,7 +89,9 @@ pub const PIP_RADIUS_SCALE_EASY: f32 = 0.9;
 ///   Recorded song frames still judge as in rules 14.
 /// * 16: use sync time for rejected PULL timestamps and for practice
 ///   without XR clock conversion. Recorded edges still judge as in rules 15.
-pub const RULES: u16 = 16;
+/// * 17: keep the first traversal's head samples on a pause rewind.
+///   Recorded inputs still judge as in rules 16.
+pub const RULES: u16 = 17;
 /// Newest rules a v1-v4 replay (no rules field) can have been recorded
 /// under: those formats predate rules 3.
 pub const RULES_LEGACY_MAX: u16 = 2;

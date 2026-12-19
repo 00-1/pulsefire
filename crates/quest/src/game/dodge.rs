@@ -1,0 +1,124 @@
+//! Match the immediate dodge cue to the head samples sent to the judge.
+
+use super::*;
+use pulsefire_core::obstacle::Obstacle;
+
+impl Play {
+    /// A lesson's own obstacles, before its first frame.
+    pub fn set_obstacles(&mut self, list: Vec<Obstacle>) {
+        self.judge.set_obstacles(list);
+        self.dodge = self.judge.obstacles().clone();
+        self.head_through = i64::MIN;
+        self.heads = AimQueue::default();
+    }
+
+    /// Where the head is at song frame `frame` (as drawn), polled at `now`;
+    /// None while it is not tracked. Call before `update` each frame.
+    pub fn head_input(&mut self, now: i64, frame: i64, head: Option<[f32; 3]>, t: f64, cues: &mut Vec<Cue>) {
+        // A rewind can reach the same window while its original poses
+        // are still queued. Do not overwrite the only clear pose, or
+        // give a second chance to dodge an already answered wall.
+        if frame > self.head_through && self.dodge.wants(frame) {
+            self.head_through = frame;
+            if let Some(h) = head.map(v) {
+                self.dodge.sample(frame, h - self.judge.arena.head);
+                self.heads.push(frame, Input::head(frame, h).ray);
+            }
+        }
+        self.heads.drain_to(now - self.judge.windows.late_grace, Hand::Left, InputKind::Head, &mut self.pending);
+        self.settle_dodge(frame, t, cues);
+    }
+
+    /// A pause can fall between the dodge sound and the score settling
+    /// after late inputs. Only repeat a warning if both are still pending.
+    pub(crate) fn pending_obstacles(&self) -> &[Obstacle] {
+        &self.judge.obstacles().list()[self.first_pending()..]
+    }
+
+    pub(super) fn first_pending(&self) -> usize {
+        self.judge.obstacles().next_index().max(self.dodge.next_index())
+    }
+
+    /// Feedback for an obstacle that has passed by song frame `frame`.
+    pub(super) fn settle_dodge(&mut self, frame: i64, t: f64, cues: &mut Vec<Cue>) {
+        if !self.dodge.closes().is_some_and(|f| frame > f) {
+            return;
+        }
+        let Some((o, hit)) = self.dodge.close().filter(|_| self.fail_t.is_none()) else { return };
+        let (sfx, gain, amplitude, ms) = if hit { (Sfx::MineHit, 0.45, 0.8, 60) } else { (Sfx::Whoosh, 0.6, 0.25, 10) };
+        cues.push(Cue::Sfx(SfxCmd { sfx, pan: obstacles::pan(&o), gain, variant: o.frame as u32 }));
+        for hand in 0..2 {
+            cues.push(Cue::Haptic { hand, amplitude, ms });
+        }
+        if hit && self.view.reduce_motion {
+            // As for a mine: a still mark, out among the targets.
+            self.push_fx(Fx { kind: FxKind::Mark(Judgement::MineHit), pos: obstacles::mark(&o, a(self.judge.arena.head), self.judge.arena.strike), t0: t, colour: MINE_RIM });
+        } else if hit {
+            // The colours drain for a moment, as after a mine.
+            self.mine_hit = t;
+            obstacles::crash(&o, &self.view, a(self.judge.arena.head), &mut self.particles, MAX_PARTICLES, t);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pulsefire_core::obstacle::Level;
+
+    const RATE: u32 = 48_000;
+    const MS: i64 = 48;
+
+    fn run() -> (Chart, Play, Obstacle) {
+        // One obstacle, with room to rewind around it.
+        let chart = Chart::parse(
+            "pulsefire-chart 1\nsong t\nseed 0x1\ndifficulty normal\nppq 480\ntempo 0 120.0\ntap 960 1 any d2\ntap 9600 2 any d2\n",
+        ).unwrap();
+        let mut play = Play::with_arena(&chart, RATE, Arena { obstacles: Level::Full, ..Arena::default() });
+        play.set_no_fail(true);
+        let [wall] = play.pending_obstacles() else { panic!("one obstacle expected") };
+        let wall = *wall;
+        (chart, play, wall)
+    }
+
+    fn poll(play: &mut Play, wall: Obstacle, now: i64, shown: i64, clear: bool, cues: &mut Vec<Cue>) {
+        let h = play.judge.arena.head + if clear { wall.way_out() } else { Vec3::ZERO };
+        let now = wall.frame + now * MS;
+        play.head_input(now, wall.frame + shown * MS, Some(a(h)), 1.0, cues);
+        play.update(now, 1.0, cues);
+    }
+
+    fn check(play: &Play, chart: &Chart, cues: &[Cue], passed: bool) {
+        let sounds: Vec<_> = cues.iter().filter_map(|c| match c {
+            Cue::Sfx(s) if matches!(s.sfx, Sfx::MineHit | Sfx::Whoosh) => Some(s.sfx),
+            _ => None,
+        }).collect();
+        assert_eq!(sounds, [if passed { Sfx::Whoosh } else { Sfx::MineHit }]);
+        let saved = Replay::from_bytes(&play.replay.to_bytes()).unwrap();
+        let (back, _) = saved.play_back(chart).unwrap();
+        for score in [&play.score, &back] {
+            assert_eq!((score.obstacles_passed, score.obstacles_hit), if passed { (1, 0) } else { (0, 1) });
+        }
+    }
+
+    #[test]
+    fn a_rewind_cannot_replace_the_first_lean_or_undo_a_collision() {
+        for clear in [false, true] {
+            for pause in [0, 30] {
+                let (chart, mut play, wall) = run();
+                let mut cues = Vec::new();
+                poll(&mut play, wall, 0, 0, clear, &mut cues);
+                if pause > 0 {
+                    poll(&mut play, wall, pause, pause, false, &mut cues);
+                    assert_eq!(play.first_pending(), 1, "no second wall or warning");
+                }
+                assert_eq!(play.judge.obstacles().current(), Some(&wall));
+                play.replay.record_pause(wall.frame + pause * MS);
+                for f in [-2000, -80, -10, 0, 10, 30, 60, 130] {
+                    poll(&mut play, wall, f, f, f <= 0 && !clear, &mut cues);
+                }
+                check(&play, &chart, &cues, clear);
+            }
+        }
+    }
+}

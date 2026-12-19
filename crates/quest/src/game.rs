@@ -10,6 +10,7 @@
 //! Everything here is deterministic and allocation-free per frame once the
 //! vectors have grown, and is unit-tested on Linux.
 
+mod dodge;
 mod grade;
 mod hit_glow;
 mod hold_input;
@@ -30,7 +31,7 @@ use pulsefire_audio::SfxCmd;
 use pulsefire_core::chart::{Chart, Hand, NoteKind};
 use pulsefire_core::geom::{ray_sphere, Ray, Vec3};
 use pulsefire_core::judge::{Arena, Form, HoldState, Input, InputKind, Judge, Judgement, Outcome, Part, Role, Target, TargetState};
-use pulsefire_core::obstacle::{Obstacle, Tracker};
+use pulsefire_core::obstacle::Tracker;
 use pulsefire_core::replay::{head_at, pose_at, HandSample, PoseSample, Replay};
 use pulsefire_core::score::ScoreState;
 use pulsefire_game::aim::AimPlot;
@@ -538,6 +539,8 @@ pub struct Play {
     aims: [AimQueue; 2],
     /// Head samples as an obstacle passes, waiting like `aims`.
     heads: AimQueue,
+    /// Last display frame visited inside a dodge window, across pause rewinds.
+    head_through: i64,
     /// Obstacles for feedback: decided as they pass. The judge's own decide
     /// the score from the same samples a little later.
     dodge: Tracker,
@@ -623,6 +626,7 @@ impl Play {
             awaiting_regrip: [false; 2],
             aims: [AimQueue::default(); 2],
             heads: AimQueue::default(),
+            head_through: i64::MIN,
             dodge: Tracker::default(),
             outcomes: Vec::with_capacity(32),
             tracers: Vec::with_capacity(16),
@@ -943,56 +947,6 @@ impl Play {
             self.update(now, t, cues);
         } else {
             self.continue_update(now, t, cues);
-        }
-    }
-
-    /// A lesson's own obstacles, before its first frame.
-    pub fn set_obstacles(&mut self, list: Vec<pulsefire_core::obstacle::Obstacle>) {
-        self.judge.set_obstacles(list);
-        self.dodge = self.judge.obstacles().clone();
-    }
-
-    /// Where the head is at song frame `frame` (as drawn), polled at `now`;
-    /// None while it is not tracked. Call before `update` each frame.
-    pub fn head_input(&mut self, now: i64, frame: i64, head: Option<[f32; 3]>, t: f64, cues: &mut Vec<Cue>) {
-        if let Some(h) = head.map(v) {
-            self.dodge.sample(frame, h - self.judge.arena.head);
-            if self.judge.obstacles().wants(frame) {
-                self.heads.push(frame, Input::head(frame, h).ray);
-            }
-        }
-        self.heads.drain_to(now - self.judge.windows.late_grace, Hand::Left, InputKind::Head, &mut self.pending);
-        self.settle_dodge(frame, t, cues);
-    }
-
-    /// A pause can fall between the dodge sound and the score settling
-    /// after late inputs. Only repeat a warning if both are still pending.
-    pub(crate) fn pending_obstacles(&self) -> &[Obstacle] {
-        let scored = self.judge.obstacles();
-        let (Some(score), Some(feedback)) = (scored.current(), self.dodge.current()) else { return &[] };
-        let first = score.frame.max(feedback.frame);
-        let list = scored.list();
-        &list[list.partition_point(|o| o.frame < first)..]
-    }
-
-    /// Feedback for an obstacle that has passed by song frame `frame`.
-    fn settle_dodge(&mut self, frame: i64, t: f64, cues: &mut Vec<Cue>) {
-        if !self.dodge.closes().is_some_and(|f| frame > f) {
-            return;
-        }
-        let Some((o, hit)) = self.dodge.close().filter(|_| self.fail_t.is_none()) else { return };
-        let (sfx, gain, amplitude, ms) = if hit { (Sfx::MineHit, 0.45, 0.8, 60) } else { (Sfx::Whoosh, 0.6, 0.25, 10) };
-        cues.push(Cue::Sfx(SfxCmd { sfx, pan: obstacles::pan(&o), gain, variant: o.frame as u32 }));
-        for hand in 0..2 {
-            cues.push(Cue::Haptic { hand, amplitude, ms });
-        }
-        if hit && self.view.reduce_motion {
-            // As for a mine: a still mark, out among the targets.
-            self.push_fx(Fx { kind: FxKind::Mark(Judgement::MineHit), pos: obstacles::mark(&o, a(self.judge.arena.head), self.judge.arena.strike), t0: t, colour: MINE_RIM });
-        } else if hit {
-            // The colours drain for a moment, as after a mine.
-            self.mine_hit = t;
-            obstacles::crash(&o, &self.view, a(self.judge.arena.head), &mut self.particles, MAX_PARTICLES, t);
         }
     }
 
@@ -1654,7 +1608,7 @@ impl Play {
             }
         }
 
-        obstacles::scene(scene, &self.view, self.judge.obstacles().list(), frame, self.rate, &self.judge.arena, live, pulse.kick);
+        obstacles::scene_from(scene, &self.view, self.judge.obstacles().list(), self.first_pending(), frame, self.rate, &self.judge.arena, live, pulse.kick);
         if live > 0.0 {
             self.hold_scene(frame, spin_time, live, grades, scene);
         }

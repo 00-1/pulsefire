@@ -214,6 +214,10 @@ impl Tracker {
     pub fn list(&self) -> &[Obstacle] {
         &self.list
     }
+    /// First undecided index in `list`, or its length at the end.
+    pub fn next_index(&self) -> usize {
+        self.next
+    }
     /// The next one to be decided.
     pub fn current(&self) -> Option<&Obstacle> {
         self.list.get(self.next)
