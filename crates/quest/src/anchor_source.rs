@@ -120,7 +120,7 @@ pub struct AnchorSource {
     using_cb: bool,
     bad_since: Option<i64>,
     good_run: u32,
-    // One paired delay per fresh timestamp in the return streak.
+    // One paired delay per fresh timestamp after a jump or during a return streak.
     recovery: [Option<i64>; RETURN_GOOD as usize],
     /// Statistics since the stream opened.
     pub switches: u32,
@@ -220,8 +220,10 @@ impl AnchorSource {
         // or count towards a return from callbacks. A reopen gets a new picker.
         let ts = ts.filter(|s| self.ts.sample_frame().is_none_or(|f| s.frame >= f));
         let mut fresh_sample = false;
+        let mut shifted = false;
         if let Some(s) = ts.filter(|s| s.frame > 0) {
             let u = self.ts.update(self.epoch, self.rate, s.frame, s.ns);
+            shifted = u == ClockUpdate::Reset && self.learned;
             fresh_sample = matches!(u, ClockUpdate::Ok { .. } | ClockUpdate::Reset);
         }
         let ts_age = self.ts.sample_age_ns(now_ns);
@@ -258,7 +260,14 @@ impl AnchorSource {
             }
         }
 
-        if self.using_cb {
+        // A confirmed presentation shift can also change the render lead.
+        // At 5% gain a 6 ms change still leaves >5 ms after three pairs.
+        // Reuse the return check while timestamps drive playback. Start
+        // over on another shift, but never postpone a callback exit.
+        if shifted && !self.using_cb {
+            self.good_run = 0;
+        }
+        if self.using_cb || shifted || self.good_run != 0 {
             if !ts_ok {
                 self.good_run = 0;
             } else if fresh_sample {
@@ -270,7 +279,10 @@ impl AnchorSource {
                 self.good_run += 1;
             }
             if self.good_run >= RETURN_GOOD {
-                self.using_cb = false;
+                if self.using_cb {
+                    self.using_cb = false;
+                    self.switches += 1;
+                }
                 // A second outage can start on the very next poll. Commit
                 // only after leaving callbacks so the old anchor still
                 // measures the full switch jump. Never delay the return.
@@ -284,13 +296,13 @@ impl AnchorSource {
                         self.learned = true;
                     }
                 }
-                self.bad_since = None;
                 self.good_run = 0;
-                self.switches += 1;
             }
-        } else if ts_ok {
+        }
+
+        if ts_ok {
             self.bad_since = None;
-        } else {
+        } else if !self.using_cb {
             let since = *self.bad_since.get_or_insert(now_ns);
             if cb_ok && now_ns - since >= SWITCH_NS {
                 self.using_cb = true;
@@ -732,6 +744,52 @@ mod tests {
         let next = sim.run();
         sim.src.update(sim.t, Some(sim.true_ts()), Some(next));
         assert!(sim.src.latency_ns() < grown, "resume smoothing on fresh pairs");
+    }
+
+    #[test]
+    fn a_confirmed_shift_calibrates_the_next_dropout() {
+        for step in [-6_000_000, 6_000_000] {
+            let mut sim = Sim::new(96);
+            for _ in 0..10 {
+                let cb = sim.run();
+                sim.src.update(sim.t, Some(sim.true_ts()), Some(cb));
+            }
+            let mut shot = 0;
+            let mut interrupted = sim.src;
+            for i in 1..=6 {
+                let cb = sim.run();
+                let mut ts = sim.true_ts();
+                // Move the presented position by 288 frames. Timestamp noise
+                // alternates across the cutoff for the four confirming polls.
+                ts.frame -= step * i64::from(RATE) / 1_000_000_000;
+                if i <= 4 {
+                    ts.ns += step.signum() * if i % 2 == 1 { 100_000 } else { -100_000 };
+                }
+                if i == 1 {
+                    shot = sim.t;
+                }
+                let pick = sim.src.update(sim.t, Some(ts), Some(cb));
+                // An unpaired middle stamp must leave ordinary smoothing in charge.
+                interrupted.update(sim.t, Some(ts), (i != 5).then_some(cb));
+                if i < 4 {
+                    assert_eq!(pick, None);
+                } else {
+                    assert_eq!(song_frame(&pick.unwrap(), shot), sim.truth_at(shot - step));
+                }
+            }
+            assert_eq!(sim.src.switches, 0);
+            assert!((interrupted.latency_ns() - LAT_NS as f64).abs() < 1_000_000.0);
+            for i in 1..=15 {
+                let cb = sim.run();
+                let pick = sim.src.update(sim.t, None, Some(cb));
+                if i == 1 || i == 15 {
+                    let p = pick.expect("coast immediately and switch on deadline");
+                    assert_eq!(p.source, if i == 1 { Source::Timestamp } else { Source::Callback });
+                    assert_eq!(song_frame(&p, shot), sim.truth_at(shot - step));
+                }
+            }
+            assert_eq!(sim.src.last_jump_ns, Some(0));
+        }
     }
 
     #[test]
