@@ -552,11 +552,20 @@ impl Replay {
     /// Check a saved record on a worker. Return the matching outcomes for
     /// pace without judging twice. Only commit a legacy rule on success.
     pub fn verify_best(&mut self, chart: &Chart, best: u64) -> Result<Vec<Outcome>, ReplayError> {
+        self.verify_saved(chart, Some(best))
+    }
+
+    /// WATCH can find a file without a profile record. It still needs a
+    /// complete track, and cannot guess legacy rules without a score.
+    pub fn verify_saved(&mut self, chart: &Chart, best: Option<u64>) -> Result<Vec<Outcome>, ReplayError> {
         let recorded = self.header.rules;
+        if recorded == 0 && best.is_none() {
+            return Err(ReplayError::RulesUnresolved);
+        }
         let candidates = if recorded == 0 { RULES_MIN..=RULES_LEGACY_MAX } else { recorded..=recorded };
         for rules in candidates.rev() {
-            let (score, outcomes) = self.play_in(chart, Arena { rules, ..self.arena() })?;
-            if score.score == best {
+            let (score, outcomes) = self.play_in(chart, Arena { rules, ..self.arena() }, true)?;
+            if best.is_none_or(|b| score.score == b) {
                 self.header.rules = rules;
                 return Ok(outcomes);
             }
@@ -566,10 +575,10 @@ impl Replay {
 
     /// Re-run the replay against `chart`. Fails if the chart differs.
     pub fn play_back(&self, chart: &Chart) -> Result<(ScoreState, Vec<Outcome>), ReplayError> {
-        self.play_in(chart, self.arena())
+        self.play_in(chart, self.arena(), false)
     }
 
-    fn play_in(&self, chart: &Chart, arena: Arena) -> Result<(ScoreState, Vec<Outcome>), ReplayError> {
+    fn play_in(&self, chart: &Chart, arena: Arena, saved: bool) -> Result<(ScoreState, Vec<Outcome>), ReplayError> {
         if chart.hash() != self.header.chart_hash {
             return Err(ReplayError::ChartMismatch);
         }
@@ -577,8 +586,27 @@ impl Replay {
         let mut score = ScoreState::new(chart.difficulty, self.header.flags & FLAG_NO_FAIL != 0);
         score.one_life = self.header.flags & FLAG_ONE_LIFE != 0;
         let mut out = Vec::new();
-        for e in &self.inputs {
+        // A wait suppresses every subsequent obstacle until its matching
+        // ready. Check in file order against the actual chart cursor:
+        // even a balanced pair can refer to a wall already settled.
+        let mut waiting = None;
+        let mut answered = None;
+        for (i, e) in self.inputs.iter().enumerate() {
+            if matches!(e.kind, InputKind::DodgeWait | InputKind::DodgeReady) {
+                let ready = e.kind == InputKind::DodgeReady;
+                if waiting.is_some() != ready || answered == Some(e.frame) || judge.obstacles().closes() != Some(e.frame) {
+                    return Err(ReplayError::BadRecord(i));
+                }
+                if ready {
+                    answered = Some(e.frame);
+                }
+                waiting = (!ready).then_some(i);
+            }
             judge.update_inputs(core::slice::from_ref(e), e.frame, &mut out);
+        }
+        // Instant playback can end mid-wait on failure. Saved clears cannot.
+        if let Some(i) = waiting.filter(|_| saved) {
+            return Err(ReplayError::BadRecord(i));
         }
         let end = judge.last_frame() + i64::from(self.header.rate) * 2;
         judge.update_inputs(&[], end, &mut out);

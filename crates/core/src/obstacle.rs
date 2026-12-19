@@ -411,6 +411,44 @@ mod tests {
     }
 
     #[test]
+    fn saved_dodge_markers_must_answer_the_current_wall() {
+        let c = chart(Difficulty::Normal, 3, 2.0);
+        let a = arena(Level::Full, false);
+        let j = Judge::new(&c, RATE, a);
+        let wait = j.dodge_sync(j.last_frame(), false).unwrap();
+        let ready = Input { kind: InputKind::DodgeReady, ..wait };
+        let track = |events: &[Input]| {
+            let mut r = Replay::new(&c, RATE, &a, true);
+            r.record(events);
+            Replay::from_bytes(&r.to_bytes()).unwrap()
+        };
+        let mut late = track(&[]);
+        late.record_pause(wait.frame + i64::from(RATE));
+        let sync = late.inputs[0];
+        for (events, bad) in [
+            (vec![ready], 0),
+            (vec![wait, wait], 1),
+            (vec![wait, ready, wait, ready], 2),
+            (vec![wait, Input { frame: wait.frame + 1, ..ready }], 1),
+            (vec![sync, wait, ready], 1),
+            (vec![wait, sync], 0),
+        ] {
+            let mut r = track(&events);
+            assert_eq!(r.verify_best(&c, 0), Err(ReplayError::BadRecord(bad)));
+            assert_eq!(r.verify_saved(&c, None), Err(ReplayError::BadRecord(bad)));
+        }
+
+        let interrupted = track(&[wait]);
+        assert!(interrupted.play_back(&c).is_ok());
+
+        // A pause may separate the two markers. File order beats timestamps.
+        let mut r = track(&[wait, sync, ready]);
+        let (score, out) = r.play_back(&c).unwrap();
+        assert_eq!(out.iter().filter(|o| o.part == Part::Obstacle).count(), j.obstacles().list().len());
+        assert_eq!(r.verify_best(&c, score.score).unwrap(), out);
+    }
+
+    #[test]
     fn only_the_dodge_waits_for_a_late_display_and_the_replay_keeps_its_order() {
         // One wall and a tap on the same beat. A press at +80 ms
         // advances beyond the normal +70 ms obstacle deadline.
