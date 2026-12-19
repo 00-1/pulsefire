@@ -161,6 +161,8 @@ pub enum Impact {
     Shard = 6,
     PipOdd = 1,
     PipEven = 3,
+    TwinFirst = 5,
+    TwinPair = 7,
 }
 
 impl Impact {
@@ -170,7 +172,7 @@ impl Impact {
 
     pub fn from_variant(seed: u32) -> Self {
         use Impact::*;
-        [Plain, PipOdd, Plate, PipEven, Core, Plain, Shard, Plain][(seed >> 21 & 7) as usize]
+        [Plain, PipOdd, Plate, PipEven, Core, TwinFirst, Shard, TwinPair][(seed >> 21 & 7) as usize]
     }
 }
 
@@ -508,6 +510,16 @@ impl Voice {
         self.impact = Impact::from_variant(variant);
         self.ph[2] = 0.0;
         match self.impact {
+            // Both halves carry the same target pitch. Separate their
+            // fundamentals so a small hand offset cannot null the note.
+            Impact::TwinFirst | Impact::TwinPair => {
+                if self.freq == 0.0 {
+                    self.freq = 660.0;
+                }
+                if self.impact == Impact::TwinFirst {
+                    self.freq *= 1.5;
+                }
+            }
             Impact::Plate => self.cap_len(0.070),
             Impact::Shard => self.cap_len(0.045),
             Impact::PipOdd | Impact::PipEven => self.cap_len(0.060),
@@ -520,7 +532,11 @@ impl Voice {
     fn strike(&mut self, grade: f32, t: f32, dt: f32) -> f32 {
         let root = if self.freq > 0.0 { self.freq } else { 880.0 };
         let (hz, tau) = match self.impact {
-            Impact::Plain => return grade,
+            Impact::Plain | Impact::TwinFirst => return grade,
+            // Close the fifth with a root and octave. Good has only
+            // the falling sweep, so supply the root itself there.
+            Impact::TwinPair if self.patch == Patch::Sfx(Sfx::HitGood) => (root, 0.050),
+            Impact::TwinPair => (root * 2.0, 0.050),
             Impact::Plate => (580.0 + 1000.0 * decay(t, 0.004), 0.014),
             Impact::Core => (root * 0.5, 0.080),
             Impact::Shard => (root * 4.0, 0.012),

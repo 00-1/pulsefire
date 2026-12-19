@@ -151,7 +151,7 @@ mod tests {
     #[test]
     fn both_halves_of_a_twin_play_the_melody_on_its_beat() {
         use pulsefire_audio::song::{Section, SeqEvent, Song, CATALOGUE};
-        use pulsefire_audio::synth::{Instr, Sfx};
+        use pulsefire_audio::synth::{Impact, Instr, Sfx};
         use pulsefire_core::tempo::TempoMap;
         use std::sync::Arc;
 
@@ -168,9 +168,9 @@ mod tests {
         assert_ne!(notes.at(24_000 + 40 * 48), Some(81));
         let mut p = play("twin 480 1 - b2,f2");
         p.tune(&notes);
-        for (i, ms, sfx) in [(0, -30, Sfx::HitGreat), (1, 10, Sfx::HitPerfect)] {
+        for (i, ms, sfx, impact) in [(0, -30, Sfx::HitGreat, Impact::TwinFirst), (1, 10, Sfx::HitPerfect, Impact::TwinPair)] {
             let cues = hit(&mut p, i, ms);
-            assert!(cues.iter().any(|c| matches!(c, Cue::Sfx(cmd) if cmd.sfx == sfx && cmd.variant == Sfx::tuned_variant(81, 1))));
+            assert!(cues.iter().any(|c| matches!(c, Cue::Sfx(cmd) if cmd.sfx == sfx && cmd.variant == impact.variant(Sfx::tuned_variant(81, 1)))));
         }
     }
 

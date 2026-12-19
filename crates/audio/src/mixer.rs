@@ -1648,6 +1648,37 @@ mod tests {
     }
 
     #[test]
+    fn twin_chord_survives_a_half_cycle_between_hands() {
+        use crate::synth::Impact::{TwinFirst, TwinPair};
+        for rate in [44_100, 48_000, 96_000] {
+            for seed in [0, Sfx::tuned_variant(81, u32::MAX)] {
+                let root = if seed == 0 { 660.0 } else { 880.0 };
+                for grade in [Sfx::HitPerfect, Sfx::HitGreat, Sfx::HitGood] {
+                    let play = |gap| {
+                        let q = Arc::new(SfxQueue::new());
+                        let mut m = Mixer::new(rate, q.clone());
+                        q.push(SfxCmd { gain: 0.4, ..sfx(Sfx::HitGreat, TwinFirst.variant(seed)) });
+                        render_all(&mut m, gap, 127);
+                        let gain = if grade == Sfx::HitGood { 0.7 * 0.631 } else { 0.7 };
+                        q.push(SfxCmd { gain, ..sfx(grade, TwinPair.variant(seed)) });
+                        let x = render_all(&mut m, rate as usize / 50, 127);
+                        [1.0, 1.5, 2.0].map(|h| onset_power(&x, rate, root * h))
+                    };
+                    let together = play(0);
+                    let offset = play((rate as f32 / (2.0 * root)).round() as usize);
+                    for chord in [together, offset] {
+                        assert!((0.05..10.0).contains(&(chord[1] / chord[0])));
+                        if grade != Sfx::HitGood {
+                            assert!(chord[2] > 0.1 * chord[0]);
+                        }
+                    }
+                    assert!(offset[0] > 0.5 * together[0]);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn burst_pips_alternate_harmonics_and_clear_the_next_sixteenth() {
         use crate::synth::Impact::{PipEven, PipOdd};
         for rate in [44_100, 48_000, 96_000] {

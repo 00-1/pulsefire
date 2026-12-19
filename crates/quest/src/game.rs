@@ -1328,7 +1328,7 @@ impl Play {
                     self.last_hit[h as usize] = t;
                 }
                 // It breaks at once, under the full hit that comes with the pair.
-                cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::HitGreat, pan, gain: 0.4, variant: tuned }));
+                cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::HitGreat, pan, gain: 0.4, variant: Impact::TwinFirst.variant(tuned) }));
                 self.shatter_note(o, 0.5, variant, t);
                 return;
             }
@@ -1416,6 +1416,7 @@ impl Play {
             // GAME_DESIGN §8: Good plays 4 dB under the other hits.
             let gain = if o.judgement == Judgement::Good { gain * GOOD_DB_GAIN } else { gain };
             let impact = match form {
+                _ if twin.is_some() => Impact::TwinPair,
                 Form::Armour { left: 0 } => Impact::Core,
                 Form::Armour { .. } => Impact::Plate,
                 Form::Shard { .. } => Impact::Shard,
@@ -3854,18 +3855,27 @@ mod tests {
                 p.shoot(frame, hand, aim_at(p, hand as usize, frame), t, cues);
                 p.update(frame + 1, t, cues);
             };
+            let impact = |cues: &[Cue]| {
+                cues.iter().find_map(|c| match c {
+                    Cue::Sfx(s) if s.sfx.is_hit() => Some(Impact::from_variant(s.variant)),
+                    _ => None,
+                })
+            };
             fire(&mut p, first, 48000, &mut cues);
+            assert_eq!(impact(&cues), Some(Impact::TwinFirst));
             assert_eq!((p.particles.len(), p.score.combo), (if calm { 0 } else { 12 }, 0));
             assert!(cues.iter().any(|c| matches!(c, Cue::Sfx(s) if s.sfx == Sfx::HitGreat && s.gain == 0.4)));
             cues.clear();
             fire(&mut p, if first == Hand::Left { Hand::Right } else { Hand::Left }, 48000 + gap, &mut cues);
             if gap == 3360 {
                 // Both shots inside the window, but 70 ms apart.
+                assert_eq!(impact(&cues), None);
                 assert_eq!(p.score.miss, 1);
                 assert!(!cues.iter().any(|c| matches!(c, Cue::Haptic { hand, .. } if *hand == first as usize)));
                 assert!(!p.fx.iter().any(|fx| matches!(fx.kind, FxKind::Shock { .. })));
                 continue;
             }
+            assert_eq!(impact(&cues), Some(Impact::TwinPair));
             assert_eq!((p.particles.len(), p.score.combo), (if calm { 0 } else { 36 }, 1));
             for hand in 0..2 {
                 assert!(cues.contains(&Cue::Haptic { hand, amplitude: 0.9, ms: 25 }));
