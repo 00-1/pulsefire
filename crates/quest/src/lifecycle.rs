@@ -944,13 +944,15 @@ mod tests {
         changed: [bool; 2],
         /// Shots fired by gate presses (menu or gameplay).
         fired: usize,
+        /// Time without a picture before the next frame.
+        stall: i64,
     }
 
     impl Sim {
         fn new() -> Sim {
             let mut d = Driver::new(Profile::default());
             d.idle(3);
-            let mut s = Sim { lc: started(), d, gates: Default::default(), down: [false; 2], changed_at: [0; 2], changed: [false; 2], fired: 0 };
+            let mut s = Sim { lc: started(), d, gates: Default::default(), down: [false; 2], changed_at: [0; 2], changed: [false; 2], fired: 0, stall: 0 };
             s.frames(2); // gates see the triggers up: armed
             s
         }
@@ -976,6 +978,8 @@ mod tests {
                 self.d.tick_audio();
                 return;
             }
+            // The bot plays between frames of this loop: only `stall` counts.
+            self.lc.display_gap(self.d.t_ns - 1_000_000_000 / 90 - std::mem::take(&mut self.stall), false);
             self.lc.display_gap(self.d.t_ns, self.d.app.playing());
             let live = self.lc.view_input(views_ok && should_render, tracked, self.d.t_ns, self.d.app.playing());
             if self.lc.take_gate_reset() {
@@ -1186,6 +1190,19 @@ mod tests {
     }
 
     #[test]
+    fn only_a_gap_between_two_frames_of_play_counts_as_a_stall() {
+        const FRAME: i64 = 11_111_111;
+        let mut lc = started();
+        assert!(!lc.display_gap(90 * STALL_NS, true), "the first frame follows nothing");
+        assert!(!lc.display_gap(90 * STALL_NS + FRAME, true));
+        assert!(!lc.display_gap(92 * STALL_NS, false), "a menu may wait for a song to load");
+        assert!(!lc.display_gap(93 * STALL_NS, true), "exactly the limit");
+        assert!(!lc.take_pause());
+        assert!(lc.display_gap(94 * STALL_NS + 1, true) && lc.take_pause());
+        assert!(!lc.display_gap(96 * STALL_NS, true), "already paused");
+    }
+
+    #[test]
     fn a_long_stall_of_the_picture_pauses_before_unseen_targets_are_judged() {
         for (ms, pauses) in [(200, false), (480, false), (1000, true)] {
             let mut s = Sim::new();
@@ -1198,6 +1215,7 @@ mod tests {
             // The sound plays on; the next frame is this much later.
             for _ in 0..ms * 90 / 1000 {
                 s.d.t_ns += 1_000_000_000 / 90;
+                s.stall += 1_000_000_000 / 90;
                 s.d.tick_audio();
             }
             let misses = s.d.app.running().unwrap().0.score.miss;
