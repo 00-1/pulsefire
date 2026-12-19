@@ -2051,6 +2051,7 @@ impl Play {
         }
         obstacles::scene_from(scene, &self.view, self.judge.obstacles().list(), self.first_pending(), frame, self.rate, &self.dodge_arena(), self.rest.head(), live, pulse.kick);
         let from = self.first_pending();
+        obstacles::gunner::scene(scene, &self.view, self.judge.obstacles().list(), from, frame, self.rate, self.judge.arena.head, live, pulse.kick);
         obstacles::slug::scene(scene, &self.judge.obstacles().list()[from..], frame, self.rate, self.judge.arena.head, self.rest.offset(), live, self.view.reduce_motion);
 
         for tr in &self.tracers {
