@@ -585,6 +585,22 @@ const MOTH_PARADE: Style = Style {
     climb: &[(0, 0, 2), (6, 1, 2), (8, 1, 2), (14, 2, 2)],
     roll: &[0, 6, 8, 10, 12, 14],
 };
+
+// Repeat the root like the opening call sign, then answer in the
+// second 3+3+2. E minor, D, C, D. Descend under the eighth-bar run.
+fn radio_bass(bar: u32, step: u8) -> (i32, f32) {
+    let line = match bar % 8 {
+        0 | 4 => [0, 0, 2, 7, 4, 7],
+        1 | 5 => [6, 6, 3, 1, 3, 6],
+        2 | 6 => [5, 5, 2, 0, 2, 5],
+        3 => [6, 6, 3, 1, 3, 1],
+        _ => [6, 6, 3, 6, 3, 1],
+    };
+    let i = usize::from(step / 8 * 3 + step % 8 / 3);
+    let vel = if bar % 8 == 7 && step >= 8 { 0.74 } else { [1.0, 0.78, 0.94, 0.98, 0.8, 0.95][i] };
+    (line[i], vel)
+}
+
 const SALT_RADIO: Style = Style {
     // i VII VI VII, the tune on the drums' 3+3+2.
     chords: [0, 6, 5, 6],
@@ -1277,6 +1293,8 @@ impl Song {
                             parade_walk(bar_in_sec, st)
                         } else if sec == Drop && spec.id == "undertow" {
                             undertow_bass(bar_in_sec, st)
+                        } else if sec == Drop && spec.id == "salt-radio" {
+                            radio_bass(bar_in_sec, st)
                         } else if bar_in_sec % 4 == 3 && st >= 14 {
                             // Lean into the next chord at the phrase end.
                             (next_degree + 1, 0.9)
