@@ -722,17 +722,24 @@ The three danger rows (`quest/src/danger.rs`) only apply to runs that can fail: 
 
 Everything is also logged once per second to logcat as one line.
 
-**Replay (`.pfr`).** [File layout](../crates/core/src/replay.rs). Replay feeds ordered presses, releases, aim and pause syncs back to the judge at corrected song frames. Never apply offsets twice. With obstacles, v7 also stores their level and head positions during crossings. The separate pose track draws ghost hands and gaze only.
+### REPLAY
 
-A dodge uses the head poses from the first time each part of its window appeared. RESUME keeps those poses and skips walls and beams that already sounded. If the trigger clock reaches an obstacle’s scoring deadline while its window is still on screen, only that decision waits. The shot still gets its grade immediately. Runs that need this wait use v8, with a pair of timing markers keyed to the last legal head frame. WATCH plays the cue from the judged crossing, even if the viewer’s offsets differ. See the [dodge timing review](reviews/astra4-20261219-0942.md).
+* **Results** shows the run you just played, even if you missed your best.
+* **Song select** loads that player's saved best for the song and difficulty. Only a new best replaces the file. A chart update can leave the record intact but make its replay unplayable.
 
-Bump `judge::RULES` for any change that can alter outcomes. Reject incompatible rules or a changed chart. For v1–4, which lack a rules field, use the newest supported rules that reproduce the saved best score or refuse playback.
+**What counts.** Feed presses, releases, aim and pause syncs to the judge in file order. Song frames already include the timing correction. Head inputs during crossings count for dodges. The separate pose track only draws ghost hands and gaze.
 
-**Debug modes**:
+RESUME keeps the first head samples for each part of a crossing and skips obstacles already heard. If the trigger clock reaches the deadline while the crossing is still visible, only the dodge waits. Wait and ready markers identify the last legal head frame. WATCH cues the judged crossing even with different viewer offsets. [Timing details](reviews/astra4-20261219-0942.md).
+
+**[File format](../crates/core/src/replay.rs).** Quest saves use `Replay::encode` (v9). The final four bytes hold Adler-32 over all preceding bytes. Obstacle level and head inputs date from v7, dodge timing markers from v8. `Replay::to_bytes` exports the oldest suitable layout without a checksum.
+
+**Playback checks.** The profile and replay save separately. Before playing a file, Quest checks the audio sample rate, reconstructs the chart with the recorded modifier and rejudges the run. The chart hash must match, as must the score when a record exists. Files from v1–4 require a record to find the newest legacy rules that reproduce it. Refuse playback if no supported rules fit. Bump `judge::RULES` whenever outcomes can change.
+
+### Debug modes
 
 * **Autoplay** (a bot fires Perfect at each note).
 * **Chart preview** with metronome and a lane overlay.
-* **Practice**: a section loop at 50/75/100% tempo. The sequencer re-renders at the new tempo, so no time-stretching is needed. Scores, stars and replays are not saved. As built: tempo X0.90/X0.75, whole-bar count-in before the section, the music fades out over the one tail beat after the section and the loop restarts clean (no tails carried over). Each full-tempo pass merges into a per-section **practice best** (best accuracy, FC if any pass was one), shown dim under the SECTION chip on song select; the in-run LOOP % turns gold when a pass improves it.
+* **Practice**: loop a section at 100%, 90% or 75% tempo. The sequencer re-renders at the new tempo, so no time-stretching is needed. Scores, stars and replays are not saved. Count in for four beats. Fade out over one beat before restarting. Each full-tempo pass merges into a per-section **practice best** (best accuracy, FC if any pass was one), shown dim under the SECTION chip on song select; the in-run LOOP % turns gold when a pass improves it.
 * **Desktop flat mode** loads songs and replays with a free camera and frame stepping, and writes PNG screenshots in CI.
 * **Judgement overlay**: hit volumes as wireframes, and windows as a timeline strip.
 
