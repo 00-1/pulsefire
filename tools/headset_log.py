@@ -379,6 +379,10 @@ def checks(log):
         add("A4", "LOOK" if log.xruns_total else "PASS", f"audio xruns: {log.xruns_total:.0f}")
     if log.mixed_xruns:
         add("A4", "LOOK", f"audio xruns across playback transitions: {log.mixed_xruns:.0f}")
+    for i, opening in enumerate(h["opened"], 1):
+        sharing, mode = opening[3:5]
+        add("B3", "PASS" if mode == "LowLatency" else "LOOK",
+            f"audio open {i} ({sharing}): performance {mode} (requested LowLatency)")
     if h["state"]:
         shared = [g for g in h["state"] if g[1] != "Exclusive"]
         add("B3", "LOOK" if shared else "PASS", f"exclusive audio stream: {len(h['state']) - len(shared)} of {len(h['state'])} reports")
@@ -576,6 +580,16 @@ def self_test():
     tick = tick.replace("over 0", "over 1").replace("xruns 0", "xruns 2")
     stream.line(tick.replace("over 1", "over 0").replace("xruns 2", "xruns 0"))
     opened = "AAudio: rate 48000 ch 2 fmt PCM_Float sharing Exclusive perf LowLatency burst 96 buffer 192/768"
+    modes = Log([])
+    def openings():
+        return [(v, t) for b, v, t in checks(modes) if b == "B3" and t.startswith("audio open ")]
+    assert not openings()
+    modes.line(opened.replace("LowLatency", "None"))
+    modes.line(opened.replace("Exclusive", "Shared"))
+    assert openings() == [
+        ("LOOK", "audio open 1 (Exclusive): performance None (requested LowLatency)"),
+        ("PASS", "audio open 2 (Shared): performance LowLatency (requested LowLatency)"),
+    ]
     for _ in range(2):
         stream.line(opened)
         stream.line(tick)
