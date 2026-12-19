@@ -38,66 +38,112 @@ pub fn speaker_stage(property: &[u8], route: Option<AudioRoute>) -> bool {
 
 /// The desktop stand-in device has no route.
 #[cfg(all(not(target_os = "android"), feature = "xr-desktop"))]
-pub fn route_of_device(_: i32) -> Option<AudioRoute> {
-    None
-}
+#[derive(Clone)]
+pub(crate) struct Routes;
 
-/// Route of output device `device_id` (from `AAudioStream_getDeviceId`).
-/// None if the id is unspecified or the lookup fails (logged).
-#[cfg(target_os = "android")]
-pub fn route_of_device(device_id: i32) -> Option<AudioRoute> {
-    if device_id <= 0 {
-        return None;
+#[cfg(all(not(target_os = "android"), feature = "xr-desktop"))]
+impl Routes {
+    pub fn capture() -> Self {
+        Routes
     }
-    match device_type(device_id) {
-        Ok(Some(t)) => {
-            let r = route_for_type(t);
-            log::info!("audio route: device {device_id} type {t} -> {}", r.key());
-            Some(r)
-        }
-        Ok(None) => {
-            log::warn!("audio route: device {device_id} not among the outputs");
-            None
-        }
-        Err(e) => {
-            log::warn!("audio route lookup failed: {e}");
-            None
-        }
+
+    pub fn route_of_device(&self, _: i32) -> Option<AudioRoute> {
+        None
     }
 }
 
+// Only the startup thread may borrow the Activity. Reopen workers can
+// outlive android_main, so give them a global reference to the application
+// context and the process VM. Query the current devices on every open.
 #[cfg(target_os = "android")]
-fn device_type(device_id: i32) -> Result<Option<i32>, String> {
-    use jni::objects::{JObject, JObjectArray, JValue};
-    let ctx = ndk_context::android_context();
-    // SAFETY: android-activity initialises the context with the process VM
-    // and the activity's global reference, valid for the app's lifetime.
-    let vm = unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) }.map_err(|e| format!("vm: {e}"))?;
-    let mut env = vm.attach_current_thread().map_err(|e| format!("attach: {e}"))?;
-    let activity = unsafe { JObject::from_raw(ctx.context().cast()) };
-    let mut find = || -> jni::errors::Result<Option<i32>> {
-        let name = env.new_string("audio")?;
-        let am = env
-            .call_method(&activity, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", &[(&name).into()])?
-            .l()?;
-        // AudioManager.GET_DEVICES_OUTPUTS = 2
-        let devs: JObjectArray = env.call_method(&am, "getDevices", "(I)[Landroid/media/AudioDeviceInfo;", &[JValue::Int(2)])?.l()?.into();
-        for i in 0..env.get_array_length(&devs)? {
-            let d = env.get_object_array_element(&devs, i)?;
-            let id = env.call_method(&d, "getId", "()I", &[])?.i()?;
-            if id == device_id {
-                return Ok(Some(env.call_method(&d, "getType", "()I", &[])?.i()?));
+#[derive(Clone)]
+pub(crate) struct Routes(Option<std::sync::Arc<Application>>);
+
+#[cfg(target_os = "android")]
+struct Application {
+    vm: jni::JavaVM,
+    context: jni::objects::GlobalRef,
+}
+
+#[cfg(target_os = "android")]
+impl Routes {
+    pub fn capture() -> Self {
+        let service = Application::capture().map_err(|e| log::warn!("audio route lookup failed: {e}")).ok();
+        Routes(service.map(std::sync::Arc::new))
+    }
+
+    pub fn route_of_device(&self, device_id: i32) -> Option<AudioRoute> {
+        let service = self.0.as_ref()?;
+        if device_id <= 0 {
+            return None;
+        }
+        match service.device_type(device_id) {
+            Ok(Some(t)) => {
+                let r = route_for_type(t);
+                log::info!("audio route: device {device_id} type {t} -> {}", r.key());
+                Some(r)
             }
-            env.delete_local_ref(d)?;
+            Ok(None) => {
+                log::warn!("audio route: device {device_id} not among the outputs");
+                None
+            }
+            Err(e) => {
+                log::warn!("audio route lookup failed: {e}");
+                None
+            }
         }
-        Ok(None)
-    };
-    let r = find();
-    if env.exception_check().unwrap_or(false) {
-        let _ = env.exception_describe();
-        let _ = env.exception_clear();
     }
-    r.map_err(|e| e.to_string())
+}
+
+#[cfg(target_os = "android")]
+impl Application {
+    fn capture() -> jni::errors::Result<Self> {
+        let ctx = ndk_context::android_context();
+        // SAFETY: android-activity owns this reference until android_main
+        // returns. The process VM remains valid across Activity recreation.
+        let vm = unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) }?;
+        let activity = unsafe { jni::objects::JObject::from_raw(ctx.context().cast()) };
+        let context = {
+            let mut env = vm.attach_current_thread()?;
+            let result = env.with_local_frame(4, |env| {
+                let app = env.call_method(&activity, "getApplicationContext", "()Landroid/content/Context;", &[])?.l()?;
+                env.new_global_ref(app)
+            });
+            if env.exception_check().unwrap_or(false) {
+                let _ = env.exception_clear();
+            }
+            result?
+        };
+        Ok(Self { vm, context })
+    }
+
+    fn device_type(&self, device_id: i32) -> Result<Option<i32>, String> {
+        use jni::objects::{JObjectArray, JValue};
+        let mut env = self.vm.attach_current_thread().map_err(|e| format!("attach: {e}"))?;
+        let mut find = || -> jni::errors::Result<Option<i32>> {
+            let name = env.new_string("audio")?;
+            let am = env
+                .call_method(self.context.as_obj(), "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", &[(&name).into()])?
+                .l()?;
+            // AudioManager.GET_DEVICES_OUTPUTS = 2
+            let devs: JObjectArray = env.call_method(&am, "getDevices", "(I)[Landroid/media/AudioDeviceInfo;", &[JValue::Int(2)])?.l()?.into();
+            for i in 0..env.get_array_length(&devs)? {
+                let d = env.get_object_array_element(&devs, i)?;
+                let id = env.call_method(&d, "getId", "()I", &[])?.i()?;
+                if id == device_id {
+                    return Ok(Some(env.call_method(&d, "getType", "()I", &[])?.i()?));
+                }
+                env.delete_local_ref(d)?;
+            }
+            Ok(None)
+        };
+        let r = find();
+        if env.exception_check().unwrap_or(false) {
+            let _ = env.exception_describe();
+            let _ = env.exception_clear();
+        }
+        r.map_err(|e| e.to_string())
+    }
 }
 
 #[cfg(test)]

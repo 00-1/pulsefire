@@ -149,8 +149,7 @@ enum Rest {
 /// reopens the stream on the reopen worker.
 static RETRY_AUDIO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-// Route discovery borrows the Activity via ndk_context. Even an early XR
-// error must finish any outstanding JNI work before android_main returns.
+// Keep ownership of an opening stream until it can be handed to the XR loop.
 #[derive(Default)]
 struct ReopenWorker(Option<std::thread::JoinHandle<Option<AudioOut>>>);
 
@@ -638,7 +637,8 @@ unsafe fn run_vulkan(
     let mut head_rot = [0.0, 0.0, 0.0, 1.0];
 
     // Audio drives the clock; without it the game runs on a display-clock stand-in.
-    let mut audio = AudioOut::open().map_err(|e| log::error!("initial audio open failed: {e}")).ok();
+    let routes = crate::audio_route::Routes::capture();
+    let mut audio = AudioOut::open(&routes).map_err(|e| log::error!("initial audio open failed: {e}")).ok();
     // A stream reopen in flight on a worker (close + open block for tens of ms).
     let mut reopening = ReopenWorker::default();
     let mut recovery = crate::audio_recovery::Recovery::default();
@@ -806,6 +806,7 @@ unsafe fn run_vulkan(
             lc.audio_pending(true);
             let old = audio.take();
             let closing = closing.take();
+            let routes = routes.clone();
             let spawned = std::thread::Builder::new().name("audio-reopen".into()).spawn(move || {
                 let t0 = std::time::Instant::now();
                 drop(old);
@@ -813,7 +814,7 @@ unsafe fn run_vulkan(
                 if let Some(c) = closing {
                     let _ = c.join();
                 }
-                let fresh = if give_up { None } else { AudioOut::open().map_err(|e| log::error!("audio reopen failed: {e}")).ok() };
+                let fresh = if give_up { None } else { AudioOut::open(&routes).map_err(|e| log::error!("audio reopen failed: {e}")).ok() };
                 log::info!("audio reopen took {:.1} ms", t0.elapsed().as_secs_f64() * 1e3);
                 fresh
             });

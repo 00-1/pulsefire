@@ -23,6 +23,7 @@ use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering};
 use std::sync::Arc;
 
+use crate::audio_route::Routes;
 use crate::perf::CallbackStats;
 use crate::transport::{Deck, Request, Transport};
 #[cfg(not(target_os = "android"))]
@@ -76,17 +77,17 @@ pub struct AudioOut {
 impl AudioOut {
     /// Open and start the stream (silent until a request arrives):
     /// exclusive low-latency first, shared if that fails.
-    pub fn open() -> Result<AudioOut, String> {
-        match Self::open_with(AudioSharingMode::Exclusive) {
+    pub fn open(routes: &Routes) -> Result<AudioOut, String> {
+        match Self::open_with(routes, AudioSharingMode::Exclusive) {
             Ok(a) => Ok(a),
             Err(e) => {
                 log::warn!("AAudio exclusive stream failed ({e}); trying shared");
-                Self::open_with(AudioSharingMode::Shared)
+                Self::open_with(routes, AudioSharingMode::Shared)
             }
         }
     }
 
-    fn open_with(sharing: AudioSharingMode) -> Result<AudioOut, String> {
+    fn open_with(routes: &Routes, sharing: AudioSharingMode) -> Result<AudioOut, String> {
         let queue = Arc::new(SfxQueue::new());
         let mixer = Mixer::new(RATE, queue.clone());
         let controls = mixer.controls();
@@ -156,7 +157,7 @@ impl AudioOut {
             return Err("AAudio stream incompatible with 48 kHz stereo float mixer".into());
         }
         stream.request_start().map_err(|e| format!("AAudio start: {e:?}"))?;
-        let route = crate::audio_route::route_of_device(stream.device_id());
+        let route = routes.route_of_device(stream.device_id());
         let clock = AnchorSource::new(shared.epoch, RATE, burst, stream.buffer_size_in_frames());
         log::info!("audio clock: timestamp age cutoff {} ms", clock.max_age_ns() / 1_000_000);
         Ok(AudioOut { stream, shared, queue, transport, controls, clock: Cell::new(clock), tuner: Cell::new(BufferTuner::default()), route })
