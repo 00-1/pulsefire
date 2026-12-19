@@ -112,13 +112,14 @@ pub fn sane_time(t: i64, prev_sync: Option<i64>, sync: i64) -> (i64, bool) {
 /// ([`sane_time`]) a doubtful time leans early: the caller ignores presses
 /// from before a panel was seen, and one it cannot place must not count as
 /// the newest. A late report keeps to the start of this sync's interval, an
-/// unset time (0) to the previous sync.
+/// unset time (0) to the previous sync, or the start of the interval on the
+/// first.
 pub fn press_ns(edge: i64, xr_to_mono: Option<i64>, prev_sync: Option<i64>, synced_ns: i64) -> i64 {
     let Some(o) = xr_to_mono else { return synced_ns };
     let sync = synced_ns - o;
     let prev = prev_sync.filter(|&p| p <= sync);
     let lo = prev.map_or(sync - 2 * EDGE_SLACK_NS, |p| p - EDGE_SLACK_NS);
-    o + if edge == 0 { prev.unwrap_or(sync) } else { edge.clamp(lo, sync) }
+    o + if edge == 0 { prev.unwrap_or(lo) } else { edge.clamp(lo, sync) }
 }
 
 impl Edges {
@@ -363,8 +364,8 @@ mod tests {
         assert_eq!(at(0, prev), 989 * MS, "unset: not newer than the previous sync");
         assert_eq!(at(400 * MS, prev), 939 * MS, "late: the start of the interval");
         assert_eq!(at(520 * MS, prev), 1000 * MS, "never in the future");
-        assert_eq!(at(0, None), 1000 * MS);
-        assert_eq!(at(0, Some(600 * MS)), 1000 * MS, "a previous sync after this one says nothing");
+        assert_eq!(at(0, None), 900 * MS, "unset on the first sync: the start of the interval");
+        assert_eq!(at(0, Some(600 * MS)), 900 * MS, "a previous sync after this one says nothing");
         assert_eq!(press_ns(495 * MS, None, prev, 1000 * MS), 1000 * MS);
     }
 

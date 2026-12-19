@@ -556,7 +556,7 @@ Choose **1 HAND** beside TUTORIAL or on the First Light card to practise with [o
 
 #### Lessons before a chart
 
-The first launch leaves L R, TWIN, BURST, MINE and the splitters and shields of TOUGH for later (`FIRST` and `LATER` in `game/src/tutorial.rs`; what a player still has to see is `Profile::untaught`). PLAY on a chart that needs some of them plays those lessons first, one try each, and then starts the song. Each comes once. RESTART goes straight to the song. Section practice and ENDLESS never add lessons. The First Light card always has all nine and counts as having seen them. So does skipping the first lessons, and so do profiles from before this.
+The first launch leaves L R, TWIN, BURST, MINE and the splitters and shields of TOUGH for later (`FIRST` and `LATER` in `game/src/tutorial.rs`; what a player still has to see is `Profile::untaught`). PLAY on a chart that needs some of them plays those lessons first, one try each, and then starts the song. A player who skips the first lessons, or leaves them, gets these too. Each comes once. RESTART goes straight to the song. Section practice and ENDLESS never add lessons. The First Light card always has all nine and counts as having seen them. So does skipping the first lessons, and so do profiles from before this.
 
 Most lessons need 75% hits. MINE and DODGE also require avoiding every hazard. HOLD needs two of three heads and 60% of the ticks. After three failed attempts the next lesson starts anyway.
 
@@ -651,7 +651,7 @@ Shot clicks and judgement sounds go straight to the bounded one-shot queue. The 
 
 **Heartbeat.** On PCM controllers each critical beat gives a low 85 Hz knock, then a softer 20 ms knock at 170 Hz starting 90 ms after the first. The next shot can interrupt the pair. Vibration fallback keeps the single 30 ms pulse.
 
-**On the beat.** The heartbeat and the ticks around a drop leave in the last frame before their beat is heard, with silence in front of them, so they are felt about 5 ms before the sound. Touch behind the sound is noticed sooner than touch ahead of it. The 10 ms allowed for the motor (`MOTOR_NS`, `quest/src/haptics.rs`) is a guess until it is measured. Feedback to a shot never waits. Vibration cannot wait inside a buffer, so it may start up to a frame earlier.
+**On the beat.** The heartbeat and the ticks around a drop leave in the last frame before their beat is heard, with silence in front of them, so they are felt about 5 ms before the sound. Touch behind the sound is noticed sooner than touch ahead of it. The 10 ms allowed for the motor (`MOTOR_NS`, `quest/src/haptics.rs`) is a guess until it is measured. Feedback to a shot never waits, and a shot on the beat carries the rest of the pulse with it: each submission replaces the one before. Only the heartbeat's second knock is cut off. Vibration cannot wait inside a buffer, so it may start up to a frame earlier.
 
 **Setbacks on PCM controllers.** A broken beam falls from 180 to 90 Hz in the holding hand. Losing a long streak gives two descending knocks in both hands (15 ms at 200 Hz, 15 ms silent, then 15 ms at 100 Hz at 70% strength). Failure slides from 240 to 60 Hz with the sound. A mine keeps its steady 90 Hz carrier. Vibration fallback uses the single pulses in the table.
 

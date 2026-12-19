@@ -1294,6 +1294,9 @@ impl FrontEnd {
                 if matches!(self.screen, Screen::Settings | Screen::Rewards | Screen::Welcome) {
                     self.flush_settings(cmds);
                 }
+                if self.screen == Screen::Welcome {
+                    self.leave_lessons_for_later(cmds);
+                }
                 // REWARDS opens from RECORDS.
                 self.go(if self.screen == Screen::Rewards { Screen::Records } else { Screen::Title }, cmds);
             }

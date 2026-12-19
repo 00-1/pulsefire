@@ -380,6 +380,8 @@ impl Driver {
         }
         self.frame_allocs = self.alloc_probe.map_or(0, |p| p() - a0);
         let fullest = self.scene.lists.iter().enumerate().map(|(i, l)| (l.len() * 100).div_ceil(crate::game::reserve(i))).max().unwrap_or(0);
+        // Full and turned away reads as over the limit.
+        let fullest = if std::mem::take(&mut self.scene.over) > 0 { fullest.max(101) } else { fullest };
         self.peak = (self.peak.0.max(self.scene.len()), self.peak.1.max(fullest));
     }
 

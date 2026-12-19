@@ -30,6 +30,7 @@ unsafe impl GlobalAlloc for Counting {
         System.realloc(p, l, n)
     }
     unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+        count();
         System.dealloc(p, l)
     }
 }
@@ -37,31 +38,84 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static GLOBAL: Counting = Counting;
 
-#[test]
-fn steady_play_never_allocates_on_the_frame_thread() {
-    use crate::harness::Driver;
-    use pulsefire_game::{Act, Profile};
+/// Bot frames of one whole song, with a pause in the middle: no frame of
+/// play may allocate or free but those that start, stop or resume it.
+fn plays_without_allocating(mut d: crate::harness::Driver, song: &str, act: &[pulsefire_game::Act]) {
+    use pulsefire_game::{Act, Screen};
 
-    let mut d = Driver::new(Profile { tutorial_done: true, calibrated: true, ..Profile::default() });
     d.alloc_probe = Some(|| CALLS.with(Cell::get));
     d.idle(30);
     d.press(Act::Play);
+    while d.app.fe.songs[d.app.fe.selected_song()].id != song {
+        d.press(Act::NextSong);
+    }
+    for &a in act {
+        d.press(a);
+    }
     d.press(Act::Start);
-    // Count-in and first notes, then 30 s at 90 Hz: a build and a drop.
-    for _ in 0..90 * 8 {
+    let half = d.app.fe.songs[d.app.fe.selected_song()].secs as usize * 45;
+    let (mut bad, mut frames) = (Vec::new(), 0);
+    let mut play = |d: &mut crate::harness::Driver, most: usize| {
         d.bot_step();
-    }
-    let mut bad = Vec::new();
-    for i in 0..90 * 30 {
-        d.bot_step();
-        assert!(d.app.running().is_some(), "still in the song at frame {i}");
-        if d.frame_allocs > 0 {
-            bad.push((i, d.frame_allocs));
+        for i in 0..most {
+            d.bot_step();
+            if d.screen() != Screen::Playing || d.app.running().is_none() {
+                break;
+            }
+            frames += 1;
+            if d.frame_allocs > 0 {
+                bad.push((i, d.frame_allocs));
+            }
         }
-    }
-    assert!(bad.is_empty(), "{} of 2700 steady frames allocated: {:?}", bad.len(), &bad[..bad.len().min(8)]);
+    };
+    play(&mut d, half);
+    assert_eq!(d.screen(), Screen::Playing);
+    d.app.pause(&mut d.host);
+    d.idle(20);
+    d.press(Act::Resume);
+    play(&mut d, 2 * half + 90 * 30);
+    assert_eq!(d.screen(), Screen::Results, "{song} to the end");
+    assert!(frames > half, "{frames} frames");
+    assert!(bad.is_empty(), "{song}: {} of {frames} frames allocated: {:?}", bad.len(), &bad[..bad.len().min(8)]);
+}
+
+#[test]
+fn steady_play_never_allocates_on_the_frame_thread() {
+    let d = crate::harness::Driver::new(pulsefire_game::Profile { tutorial_done: true, calibrated: true, ..Default::default() });
+    plays_without_allocating(d, "glasswork", &[]);
     // The counter works.
     let before = CALLS.with(Cell::get);
-    std::hint::black_box(Vec::<u8>::with_capacity(64));
-    assert!(CALLS.with(Cell::get) > before);
+    drop(std::hint::black_box(Vec::<u8>::with_capacity(64)));
+    assert_eq!(CALLS.with(Cell::get), before + 2);
+}
+
+/// The fullest chart, played by someone who misses, with the words that
+/// REDUCE MOTION keeps.
+#[test]
+fn a_busy_expert_song_never_allocates_on_the_frame_thread() {
+    use pulsefire_core::chart::Difficulty;
+    use pulsefire_game::{Act, Key, Modifier};
+
+    // Stars enough to open every song.
+    let mut p = pulsefire_game::Profile { tutorial_done: true, calibrated: true, ..Default::default() };
+    let star = pulsefire_game::Record {
+        difficulty: Difficulty::Normal,
+        chart_hash: 0,
+        score: 0,
+        acc_bp: 0,
+        grade: pulsefire_core::score::Grade::F,
+        full_combo: false,
+        no_fail: false,
+        plays: 1,
+        stars: 250,
+        assist: false,
+    };
+    p.records.extend((0..4).map(|i| (format!("zz-{i}"), star.clone())));
+    p.settings.set(Key::ReduceMotion, 1);
+    let mut d = crate::harness::Driver::new(p);
+    d.style = crate::harness::BotStyle::human(0x5eed);
+    let mods = Modifier::ALL.iter().position(|&m| m == Modifier::OneHand).unwrap();
+    let mut acts = vec![Act::Diff(Difficulty::Expert)];
+    acts.resize(1 + mods, Act::Mods);
+    plays_without_allocating(d, "parallax-engine", &acts);
 }
