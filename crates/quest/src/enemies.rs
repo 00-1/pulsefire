@@ -14,6 +14,7 @@ use std::f32::consts::{PI, TAU};
 
 mod forge;
 mod glass_rays;
+mod tin;
 
 /// What a voxel is made of. Carried to `scene.vert` as the length of its
 /// normal; 1 is every other mesh's plain colour.
@@ -61,15 +62,20 @@ pub enum Species {
     Stamper,
     Bellows,
     Furnace,
+    Windup,
+    Pony,
+    Drum,
+    Carousel,
 }
 
-pub const SPECIES: usize = 21;
+pub const SPECIES: usize = 25;
 pub const ALL: [Species; SPECIES] = {
     use Species::*;
     [
         Moth, Jelly, Crab, Beetle, Fish, Drone, Lantern, Watcher, Owl, Gearbot, Hopper, Sprout, Mite,
         Skate, Stingray, Manta, CrownRay,
         Crucible, Stamper, Bellows, Furnace,
+        Windup, Pony, Drum, Carousel,
     ]
 };
 
@@ -96,6 +102,10 @@ const BODIES: [&[&str]; SPECIES] = [
     forge::STAMPER,
     forge::BELLOWS,
     forge::FURNACE,
+    tin::WINDUP,
+    tin::PONY,
+    tin::DRUM,
+    tin::CAROUSEL,
 ];
 
 /// A moving part: a flat picture whose left column is the joint. A `whole`
@@ -116,7 +126,9 @@ const SAIL: usize = 7;
 const HAMMER: usize = 8;
 const FOLDS: usize = 9;
 const PRESS: usize = 10;
-const PARTS: [Part; 11] = [
+const KEY: usize = 11;
+const RIDERS: usize = 12;
+const PARTS: [Part; 13] = [
     Part { rows: &[".tt.", "tttt", "tbtt", "tttt", "ttt.", ".tt.", ".t.."], whole: false },
     Part { rows: &["..b.b", "..bbb", "bbbb.", "...b."], whole: false },
     Part { rows: &["..t", "ttt", "tst", "ttt", "..t"], whole: false },
@@ -128,6 +140,8 @@ const PARTS: [Part; 11] = [
     Part { rows: forge::HAMMER, whole: false },
     Part { rows: forge::FOLDS, whole: true },
     Part { rows: forge::PRESS, whole: true },
+    Part { rows: tin::KEY, whole: true },
+    Part { rows: tin::RIDERS, whole: true },
 ];
 
 pub const ENEMY_MESHES: usize = SPECIES + PARTS.len();
@@ -151,6 +165,8 @@ enum Move {
     Strike,
     /// Squeeze both sides of the bellows together.
     Pump,
+    /// Ride a pole up and down, rides a beat.
+    Bob(f64),
 }
 
 struct Limb {
@@ -179,7 +195,10 @@ fn limb(s: Species) -> Option<Limb> {
         Species::Stamper => pair(HAMMER, 2.3, 0.0, -1.25, Move::Strike),
         Species::Bellows => one(FOLDS, 0.0, -1.25, Move::Pump),
         Species::Furnace => one(PRESS, 0.0, -1.25, Move::Strike),
-        Species::Jelly | Species::Lantern | Species::Watcher | Species::Hopper | Species::Mite | Species::Skate | Species::Stingray | Species::Crucible => None,
+        // Far enough back that the turning bows stay behind the ring.
+        Species::Windup => one(KEY, 5.5, -3.0, Move::Whirl(0.5)),
+        Species::Carousel => one(RIDERS, 0.0, -1.25, Move::Bob(0.5)),
+        Species::Jelly | Species::Lantern | Species::Watcher | Species::Hopper | Species::Mite | Species::Skate | Species::Stingray | Species::Crucible | Species::Pony | Species::Drum => None,
     }
 }
 
@@ -199,7 +218,7 @@ const BIOMES: [[Species; 4]; 13] = {
         [Crab, Owl, Watcher, Drone],
         [Owl, Sprout, Fish, Hopper],
         [Drone, Owl, Lantern, Gearbot],
-        [Gearbot, Hopper, Lantern, Drone],
+        [Windup, Pony, Drum, Carousel],
     ]
 };
 
@@ -323,6 +342,10 @@ pub fn draw(scene: &mut Scene, s: Species, st: &Stance) {
             }
             Move::Pump => {
                 scale[0] *= forge::spread(st.beat);
+                math::QUAT_ID
+            }
+            Move::Bob(rate) => {
+                joint[1] += tin::bob(st.beat, rate);
                 math::QUAT_ID
             }
         };

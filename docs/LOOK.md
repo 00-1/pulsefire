@@ -44,4 +44,8 @@ Over the lava river fly [four forge machines](../crates/quest/src/enemies/forge.
 
 Two stacks mark the armoured furnace. Watch the plates come off to reveal its firebox. Both ends of its press strike together every two beats, slowing to once a bar on the giant in the last drop. Reduce Motion holds the hammers level and the bellows open. The crucible and furnace use crimson trim where it stands clear of both hand colours.
 
+## Tin Carousel
+
+The fairground holds [four wind-up toys](../crates/quest/src/enemies/tin.rs). The tin bird turns the key in its back half a turn per beat. A carousel horse faces you, its pole through the forelock, and a drum has its sticks over the rim. The armoured carousel has a canopy over a drum, with a horse on a pole at each side, behind the ring. The horses top out every second beat, and once a bar on the giant in the last drop. Reduce Motion holds the key still and the horses level. Each toy keeps the draw budget of the species it replaced. Check `enemies.png`, `kinds-tin-carousel-mono.png` and `boss-tin-carousel-fight.png`.
+
 In the stereo gallery, compare `enemies.png` with `kinds-ember-relay-mono.png` for the hand marks and armour, then `boss-ember-relay-fight.png` with `boss-ember-relay-dead.png` for the final hit.
