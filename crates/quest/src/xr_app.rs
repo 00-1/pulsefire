@@ -1214,7 +1214,7 @@ unsafe fn run_vulkan(
         for edge in edges.into_iter().flatten() {
             game.perf.edge(edge, t_display);
             if let Some(o) = xr_to_mono {
-                game.perf.lead(t_display + o - now_ns);
+                game.perf.edge_frame(edge + o, now_ns, t_display + o);
             }
         }
         if perf_at.elapsed() >= Duration::from_secs(1) {

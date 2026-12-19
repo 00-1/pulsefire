@@ -184,6 +184,8 @@ pub struct Snapshot {
     /// Predicted display time minus the start of the frame's work, for the
     /// frames that showed a trigger edge (ms): the runtime's part of `edge`.
     pub lead: Pct,
+    /// Trigger to start of its showing frame, clamped at zero (ms).
+    pub frame_wait: Pct,
     /// Frames over 1.5x the display period, since start.
     pub missed: u32,
     pub frames: u32,
@@ -212,6 +214,7 @@ pub struct Perf {
     edge: Window,
     sync: Window,
     lead: Window,
+    frame_wait: Window,
     scratch: Box<[f32; WINDOW]>,
     last_display: Option<i64>,
     period_ns: i64,
@@ -240,6 +243,7 @@ impl Default for Perf {
             edge: Window::default(),
             sync: Window::default(),
             lead: Window::default(),
+            frame_wait: Window::default(),
             scratch: Box::new([0.0; WINDOW]),
             last_display: None,
             period_ns: 0,
@@ -291,9 +295,10 @@ impl Perf {
         self.edge.push((display_ns - edge_ns).max(0) as f32 / 1e6);
     }
 
-    /// The frame that showed an edge began its work `ns` before its display.
-    pub fn lead(&mut self, ns: i64) {
-        self.lead.push(ns.max(0) as f32 / 1e6);
+    /// Pair each press with its own frame before taking percentiles (same clock).
+    pub fn edge_frame(&mut self, edge_ns: i64, start_ns: i64, display_ns: i64) {
+        self.frame_wait.push((start_ns - edge_ns).max(0) as f32 / 1e6);
+        self.lead.push((display_ns - start_ns).max(0) as f32 / 1e6);
     }
 
     /// Trigger edges ever timed, and the display delay of the newest two, ms.
@@ -349,6 +354,7 @@ impl Perf {
             edge: self.edge.percentiles(&mut self.scratch),
             sync: self.sync.percentiles(&mut self.scratch),
             lead: self.lead.percentiles(&mut self.scratch),
+            frame_wait: self.frame_wait.percentiles(&mut self.scratch),
             missed: self.missed,
             frames: self.frames,
             audio,
@@ -478,6 +484,20 @@ pub fn scaled_side(recommended: u32, max: u32, percent: u32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn frame_wait_uses_paired_samples() {
+        let mut perf = Perf::default();
+        for (wait, lead) in [(5, 15), (15, 10), (15, 15)] {
+            let start = wait * 1_000_000;
+            let display = start + lead * 1_000_000;
+            perf.edge(0, display);
+            perf.edge_frame(0, start, display);
+        }
+        let p = perf.tick(None);
+        assert_eq!(p.edge.p50 - p.lead.p50, 10.0);
+        assert_eq!(p.frame_wait.p50, 15.0);
+    }
 
     #[test]
     fn eye_buffer_scale_is_bounded() {

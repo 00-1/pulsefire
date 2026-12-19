@@ -92,8 +92,8 @@ fn main() {
 /// display, so each part has its own limit instead of the sum.
 const PROMPT: &str = "triggers seen within a frame, shown by the next one, 16 ms of display lead";
 fn prompt(p: &Pace) -> bool {
-    let wait = p.edge_ms - p.lead_ms;
-    eprintln!("INFO xr_desktop: trigger to display {:.1} ms: {:.1} to be seen, {wait:.1} until its frame, {:.1} ms lead", p.edge_ms, p.sync_ms, p.lead_ms);
+    let wait = p.frame_wait_ms;
+    eprintln!("INFO xr_desktop: trigger medians (ms) to display {:.1}, to sync {:.1}, to frame start {wait:.1}, frame lead {:.1}", p.edge_ms, p.sync_ms, p.lead_ms);
     p.edge_ms > 0.0 && p.sync_ms < 12.0 && wait < 14.0 && p.lead_ms > 0.0 && p.lead_ms < 16.0
 }
 
