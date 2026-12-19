@@ -6,6 +6,8 @@ on:
     # Keep shared crates, embedded charts and unknown inputs in scope.
     paths-ignore: ["*.md", "docs/**", "tools/**", "android/**", "crates/quest/**"]
   pull_request:
+  # For a branch that changes the sound: the sim runs here only.
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:

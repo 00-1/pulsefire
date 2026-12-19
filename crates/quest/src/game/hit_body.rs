@@ -19,9 +19,6 @@ use pulsefire_core::judge::{Form, Input, InputKind, Judgement, Part, Role, Targe
 /// mixer to the ear, Bluetooth and INPUT OFFSET included.
 const LEAD_SECS: f64 = 0.35;
 
-/// The bits of a hit cue's variant that carry its note id.
-const SEED: u32 = 0x1F_FFFF;
-
 /// One target's note.
 #[derive(Clone, Copy, Debug)]
 struct Filed {
@@ -270,7 +267,7 @@ fn second_half(t: &Target) -> bool {
 
 /// Takes note `id`'s cue `sfx` out of `cues[from..]`.
 fn take(cues: &mut Vec<Cue>, from: usize, sfx: Sfx, id: Option<u32>) {
-    let same = |c: &Cue| matches!(c, Cue::Sfx(s) if s.sfx == sfx && id.is_some_and(|id| s.variant & SEED == id & SEED));
+    let same = |c: &Cue| matches!(c, Cue::Sfx(s) if s.sfx == sfx && id.is_some_and(|id| Sfx::hit_seed(s.variant) == Sfx::hit_seed(id)));
     if let Some(i) = cues[from..].iter().position(same) {
         cues.remove(from + i);
     }
@@ -294,7 +291,7 @@ impl Play {
             sfx: Sfx::HitPerfect,
             pan: self.listener.pan(pos),
             gain: if matches!(t.role, Role::Pip(_)) { 0.5 } else { 0.7 },
-            variant: impact.variant(tuned),
+            variant: Sfx::at_tier(impact.variant(tuned), self.tier()),
         }
     }
 

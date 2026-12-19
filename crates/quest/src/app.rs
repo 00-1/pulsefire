@@ -1463,7 +1463,7 @@ impl App {
                 } else {
                     // At the judge's frame, after every shot up to it.
                     if r.end_t.is_none() && input.confirm.is_some_and(|ns| ns > armed) {
-                        r.play.press_overdrive(now);
+                        r.play.press_overdrive(now, &mut self.cues);
                     }
                     polls.judge(&mut r.play, &r.gap, anc, pass::Pass::Current(r.section.as_ref()), &mut self.cues);
                     r.gap.polls.clear();
@@ -1751,7 +1751,7 @@ impl App {
                         host.cue(c);
                     }
                 }
-                Cue::Sfx(mut cmd) if matches!(cmd.sfx, Sfx::HitPerfect | Sfx::HitGreat | Sfx::HitGood | Sfx::Bullseye | Sfx::Milestone | Sfx::HoldTick) => {
+                Cue::Sfx(mut cmd) if matches!(cmd.sfx, Sfx::HitPerfect | Sfx::HitGreat | Sfx::HitGood | Sfx::Bullseye | Sfx::Split | Sfx::SlugPop | Sfx::Charge(_) | Sfx::Milestone | Sfx::HoldTick) => {
                     if hit_gain > 0.0 {
                         cmd.gain *= hit_gain;
                         host.cue(Cue::Sfx(cmd));

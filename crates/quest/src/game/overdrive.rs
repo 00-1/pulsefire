@@ -6,6 +6,7 @@
 
 use super::*;
 use crate::platform::PLATFORM_M;
+use pulsefire_audio::synth::Charge;
 use pulsefire_core::score::CHARGE_NOTES;
 
 /// Blocks in a full charge, along the outer side of each gun.
@@ -19,10 +20,16 @@ const LETTER_UP: f32 = 0.085;
 
 impl Play {
     /// A or X went down at the live judge's frame `now`. False when there is
-    /// nothing to spend, or while a resume counts back in.
-    pub fn press_overdrive(&mut self, now: i64) -> bool {
+    /// nothing to spend, which a soft tick says, or while a resume counts
+    /// back in.
+    pub fn press_overdrive(&mut self, now: i64, cues: &mut Vec<Cue>) -> bool {
         let queued = self.pending.iter().any(|e| e.kind == InputKind::Overdrive);
-        if !self.can_overdrive || queued || self.score.failed || !self.score.charged() || now < self.judge.settled() {
+        if !self.can_overdrive || queued || self.score.failed || now < self.judge.settled() {
+            return false;
+        }
+        if !self.score.charged() {
+            cues.push(self.charge_cue(Charge::Refused, 0.4));
+            cues.extend((0..2).map(|hand| Cue::Haptic { hand, amplitude: 0.2, ms: 8 }));
             return false;
         }
         let ray = Ray { origin: Vec3::ZERO, dir: Vec3 { x: 0.0, y: 0.0, z: -1.0 } };
@@ -37,10 +44,27 @@ impl Play {
 
     /// The charge has just filled up (`full`) or been spent.
     pub(super) fn overdrive_feels(&mut self, full: bool, cues: &mut Vec<Cue>) {
-        let (sfx, gain, high) = if full { (Sfx::Recover, 0.45, 0) } else { (Sfx::Milestone, 0.8, SfxCmd::HIGH_OCTAVE) };
-        cues.push(Cue::Sfx(SfxCmd { sfx, pan: 0.0, gain, variant: self.milestone_key | high }));
+        cues.push(if full { self.charge_cue(Charge::Full, 0.7) } else { self.charge_cue(Charge::Spent, 0.6) });
         for hand in 0..2 {
             cues.push(if full { Cue::Accent { hand, amplitude: 0.5 } } else { Cue::Haptic { hand, amplitude: 0.9, ms: 60 } });
+        }
+    }
+
+    fn charge_cue(&self, what: Charge, gain: f32) -> Cue {
+        Cue::Sfx(SfxCmd { sfx: Sfx::Charge(what), pan: 0.0, gain, variant: self.milestone_key })
+    }
+
+    /// The last bar of double points has run out by song frame `now`. Told
+    /// once, also when a resume winds back over it, and not after the song.
+    pub(super) fn overdrive_ends(&mut self, now: i64, cues: &mut Vec<Cue>) {
+        let end = self.score.overdrive.end;
+        if self.score.overdrive.is_empty() || now < end || self.overdrive_told == end {
+            return;
+        }
+        self.overdrive_told = end;
+        if !self.score.failed && !self.judge.finished() {
+            cues.push(self.charge_cue(Charge::Over, 0.6));
+            cues.extend((0..2).map(|hand| Cue::Haptic { hand, amplitude: 0.35, ms: 20 }));
         }
     }
 
@@ -155,11 +179,11 @@ mod tests {
         let chart = chart(140);
         let (mut p, mut cues) = (Play::new(&chart, RATE, HEAD), Vec::new());
         hit(&mut p, 0..FULL - 1, &mut cues);
-        assert!(!p.press_overdrive(BEAT * FULL as i64), "not full yet");
+        assert!(!p.press_overdrive(BEAT * FULL as i64, &mut cues), "not full yet");
         hit(&mut p, FULL - 1..FULL, &mut cues);
         assert!(p.score.charged());
         let now = p.judge.targets()[FULL - 1].frame + 1_000;
-        assert!(p.press_overdrive(now) && !p.press_overdrive(now), "one press, one charge");
+        assert!(p.press_overdrive(now, &mut cues) && !p.press_overdrive(now, &mut cues), "one press, one charge");
         let full = gold(&p, now);
         p.update(now, 0.0, &mut cues);
         assert!(p.overdriven(now) && !p.score.charged());
@@ -205,7 +229,7 @@ mod tests {
             let late = tg.frame + p.judge.windows.good;
             // The shot is made in time but delivered after the press.
             if press {
-                assert!(p.press_overdrive(late + 500));
+                assert!(p.press_overdrive(late + 500, &mut cues));
             }
             p.update(late + 500, 0.0, &mut cues);
             let pose = HandPose { pos: HEAD, rot: math::quat_look(a(p.judge.position(&tg, tg.frame) - v(HEAD))), valid: true };
@@ -245,12 +269,25 @@ mod tests {
         let (mut p, mut cues) = (Play::new(&chart(140), RATE, HEAD), Vec::new());
         hit(&mut p, 0..FULL, &mut cues);
         let count = |cues: &[Cue], sfx| cues.iter().filter(|c| matches!(c, Cue::Sfx(s) if s.sfx == sfx)).count();
-        assert_eq!(count(&cues, Sfx::Recover), 1);
+        assert_eq!(count(&cues, Sfx::Charge(Charge::Full)), 1);
         cues.clear();
         let now = p.judge.targets()[FULL - 1].frame + 1_000;
-        p.press_overdrive(now);
+        p.press_overdrive(now, &mut cues);
         p.update(now, 0.0, &mut cues);
-        assert_eq!((cues.len(), count(&cues, Sfx::Milestone)), (3, 1));
+        assert_eq!((cues.len(), count(&cues, Sfx::Charge(Charge::Spent))), (3, 1));
+        // While it runs there is nothing to spend: a tick says so.
+        cues.clear();
+        assert!(!p.press_overdrive(now + 1_000, &mut cues));
+        assert_eq!((cues.len(), count(&cues, Sfx::Charge(Charge::Refused))), (3, 1));
+        // Its end is heard once, though a resume winds back over it.
+        let end = p.score.overdrive.end;
+        cues.clear();
+        p.overdrive_ends(end - 1, &mut cues);
+        assert!(cues.is_empty());
+        for f in [end, end + 500, end - 2_000, end + 1_000] {
+            p.overdrive_ends(f, &mut cues);
+        }
+        assert_eq!(count(&cues, Sfx::Charge(Charge::Over)), 1);
         // A watcher is never asked to press.
         let letters = |can| {
             let mut q = Play::new(&chart(140), RATE, HEAD);

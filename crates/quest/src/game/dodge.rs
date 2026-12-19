@@ -79,7 +79,7 @@ impl Play {
             tr.hit = Some(t);
         }
         // Unpitched: it is on no beat, so it must not sound like a note.
-        cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::MineHit, pan: self.listener.pan(o.pos), gain: 0.3, variant: o.frame as u32 }));
+        cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::SlugPop, pan: self.listener.pan(o.pos), gain: 0.7, variant: o.frame as u32 }));
         cues.push(Cue::Haptic { hand: hand as usize, amplitude: 0.5, ms: 18 });
         let pos = a(o.pos);
         self.push_fx(Fx { kind: FxKind::Shock { radius: 0.7, secs: 0.18 }, pos, t0: t, colour: [0.4, 0.2, 0.16] });
@@ -98,7 +98,7 @@ impl Play {
         if self.fail_t.is_some() {
             return;
         }
-        let (sfx, gain, amplitude, ms) = if hit { (Sfx::MineHit, 0.45, 0.8, 60) } else { (Sfx::Whoosh, 0.6, 0.25, 10) };
+        let (sfx, gain, amplitude, ms) = if hit { (Sfx::MineHit, 0.45, 0.8, 60) } else { (Sfx::Whoosh, 0.6, 0.4, 18) };
         // A beam ducked under goes over and behind, buzzing as it leaves.
         let variant = if hit { o.frame as u32 } else { Sfx::whoosh_variant(o.kind == Kind::Beam, o.frame as u32) };
         cues.push(Cue::Sfx(SfxCmd { sfx, pan: obstacles::pan(&o), gain, variant }));
