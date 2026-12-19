@@ -434,8 +434,8 @@ const INTRO_FRAME: [(f32, f32, f32, f32); 4] = [
 /// totals under it.
 const TITLE_GRID_W: f32 = 1.0;
 const TITLE_ROW_H: f32 = 0.085;
-const TITLE_ROWS_Y: [f32; 4] = [-0.01, -0.11, -0.21, -0.31];
-const TITLE_FOOT_Y: f32 = -0.385;
+const TITLE_ROWS_Y: [f32; 4] = [0.095, -0.005, -0.105, -0.205];
+const TITLE_FOOT_Y: f32 = -0.28;
 
 /// The two cells of a title row.
 fn title_cells(row: Rect) -> [Rect; 2] {
@@ -1553,8 +1553,8 @@ impl FrontEnd {
     }
 
     fn title_layout(&self) -> Layout<Act> {
-        let mut l = Layout::new(1.4, 0.95);
-        l.label("PULSEFIRE", 0.0, 0.40, ui::TITLE_PX, Align::Centre, ui::ACCENT);
+        // The name stands in the valley over the panel (`quest/src/title.rs`).
+        let mut l = Layout::new(1.4, 0.74);
         let has_tut = self.songs.iter().any(|s| s.tutorial);
         let tut = if self.profile.tutorial_done { "TUTORIAL \u{2713}" } else { "TUTORIAL" };
         // Offered once (GAME_DESIGN §7): highlighted until done, after calibration.
@@ -1563,7 +1563,7 @@ impl FrontEnd {
         // TUTORIAL and CALIBRATE show while they are still to do: after that
         // they are the first song card and SETTINGS > AUDIO.
         let row = |y: f32| Rect::new(0.0, y, TITLE_GRID_W, TITLE_ROW_H);
-        l.icon_button(Act::Play, Rect::new(0.0, 0.11, TITLE_GRID_W, 0.12), Icon::Play, "PLAY", true, ButtonLook::Primary);
+        l.icon_button(Act::Play, Rect::new(0.0, 0.215, TITLE_GRID_W, 0.12), Icon::Play, "PLAY", true, ButtonLook::Primary);
         // A new player has no TOUR, DAILY or RECORDS yet. REWARDS is in RECORDS.
         let early = self.early();
         let mut rows = TITLE_ROWS_Y.into_iter().map(row);

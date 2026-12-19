@@ -164,22 +164,22 @@ impl FrontEnd {
 
     pub(super) fn welcome_layout(&self) -> Layout<Act> {
         let mut l = Layout::new(1.4, 0.95);
-        l.label("PULSEFIRE", 0.0, 0.43, 0.020, Align::Centre, ui::ACCENT);
+        // The name stands in the valley over the panel (`quest/src/title.rs`).
         for (seated, icon, text, x) in [(false, Icon::Stand, "STAND", -0.31), (true, Icon::Chair, "SIT", 0.31)] {
             // The last choice, when coming back from the next step.
             let look = if self.profile.settings.flag(Key::Seated) == seated { ButtonLook::Primary } else { ButtonLook::Normal };
-            l.icon_button(Act::Posture(seated), Rect::new(x, -0.03, 0.59, 0.30), icon, text, true, look);
+            l.icon_button(Act::Posture(seated), Rect::new(x, 0.03, 0.59, 0.42), icon, text, true, look);
         }
         let settings = &self.profile.settings;
         let solo = settings.flag(Key::OneHand);
         let look = if solo { ButtonLook::Selected } else { ButtonLook::Normal };
-        l.chip(Act::Toggle(Key::OneHand), Rect::new(-0.42, 0.21, 0.39, 0.09), Icon::OneHand, if solo { "1 HAND" } else { "2 HANDS" }, true, look);
+        l.chip(Act::Toggle(Key::OneHand), Rect::new(-0.42, 0.35, 0.39, 0.09), Icon::OneHand, if solo { "1 HAND" } else { "2 HANDS" }, true, look);
         let hand = Key::DominantHand;
-        l.chip(Act::Toggle(hand), Rect::new(0.0, 0.21, 0.39, 0.09), hand.icon(), settings.display(hand), true, ButtonLook::Normal);
+        l.chip(Act::Toggle(hand), Rect::new(0.0, 0.35, 0.39, 0.09), hand.icon(), settings.display(hand), true, ButtonLook::Normal);
         // REDUCE MOTION, before the first ride rather than after it.
         let calm = Key::ReduceMotion;
         let look = if settings.flag(calm) { ButtonLook::Selected } else { ButtonLook::Normal };
-        l.chip(Act::Toggle(calm), Rect::new(0.42, 0.21, 0.39, 0.09), calm.icon(), "CALM", true, look);
+        l.chip(Act::Toggle(calm), Rect::new(0.42, 0.35, 0.39, 0.09), calm.icon(), "CALM", true, look);
         l.icon_button(Act::Back, Rect::new(0.0, -0.275, 0.36, 0.08), Icon::Skip, "SKIP", true, ButtonLook::Normal);
         if matches!(self.audio_fault, AudioFault::Off | AudioFault::Retrying) {
             let ready = self.audio_fault == AudioFault::Off;

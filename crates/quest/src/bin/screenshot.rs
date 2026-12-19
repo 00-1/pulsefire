@@ -234,6 +234,12 @@ fn app_screens(cam: &mut Camera, out: &Path) {
     d.press(Act::Back);
     d.idle(S / 2);
     cam.app(&d, out, "app-title", Screen::Title);
+    // The name breaks: one letter in the air, one just hit.
+    d.shoot_letter(3);
+    d.idle(S / 5);
+    d.shoot_letter(6);
+    d.idle(3);
+    cam.app(&d, out, "app-title-shot", Screen::Title);
 
     d.press(Act::Settings);
     d.idle(S / 4);
