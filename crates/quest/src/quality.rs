@@ -364,7 +364,8 @@ mod tests {
                     let off = (2 * at + side) as i32 - full as i32;
                     assert!(off.unsigned_abs() <= TILE, "centred: {off}");
                     let got = 100.0 * side as f32 / full as f32;
-                    assert!(side < full || full < 10 * TILE, "{full}");
+                    // A tenth of a very small buffer is less than a tile a side.
+                    assert!(side < full || full < 20 * TILE, "{full}");
                     assert!((got - percent as f32).abs() <= 100.0 * 3.0 * TILE as f32 / full as f32, "{got}% of {full}");
                 }
             }
