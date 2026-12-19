@@ -644,7 +644,8 @@ The three danger rows (`quest/src/danger.rs`) only apply to runs that can fail: 
 
 * run from the barrel to the hit point or 30 m;
 * are 6 mm core plus 20 mm additive halo, depth-tested;
-* last 90 ms with a linear fade, with at most 16 live.
+* are a solid bolt of five touching links in tone steps, brightest at the target and darker towards the hand (`quest/src/tracer_tone.rs`); never dashed, which is the wrong-hand demo;
+* last 90 ms: the links drop away from the hand end and the bolt and halo thin in three steps, with at most 16 live.
 
 **Debris** (`quest/src/debris.rs`) follows brickmap's emissive cube particles: unlit cubes square to the world that fade in steps and shrink to nothing. A body breaks along a 3×3×3 grid into its species' own colours, and the pieces leave with the shot, away from the player, in two fans that keep the aim line and the grade clear. The boss falls apart from its own cells (`fall_apart`). At most 512 live, for 300–500 ms.
 

@@ -52,6 +52,7 @@ use crate::obstacles;
 use crate::scenery::{self, beam, glow};
 use crate::show::{self, Show, ShowTrack};
 use crate::terrain;
+use crate::tracer_tone;
 
 /// One instanced draw (64 bytes, matches the vertex shader's instance inputs).
 #[repr(C)]
@@ -2195,13 +2196,16 @@ fn tether(scene: &mut Scene, p: [f32; 3], q: [f32; 3], size: f32, beat: f64, lev
 pub fn tracer_scene(scene: &mut Scene, head: [f32; 3], from: [f32; 3], to: [f32; 3], age: f32, c: [f32; 3]) {
     let d = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
     let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
-    let mid = [from[0] + d[0] * 0.5, from[1] + d[1] * 0.5, from[2] + d[2] * 0.5];
-    let w = 0.012 * (1.0 - age).max(0.1);
-    scene.push(MeshId::Cube, mid, [w, w, len], math::quat_look(d), [c[0], c[1], c[2], 1.0]);
-    // From the muzzle, not the hand behind it.
-    let k = (TRACER_MUZZLE_M / len.max(TRACER_MUZZLE_M)).min(1.0);
+    // A bolt of links in tone steps that pulls into the target (`tracer_tone`).
+    let (w, rot) = (0.012 * tracer_tone::thickness(age), math::quat_look(d));
+    for (s, e, tone) in tracer_tone::links(age) {
+        let m = (s + e) / 2.0;
+        scene.push(MeshId::Cube, [from[0] + d[0] * m, from[1] + d[1] * m, from[2] + d[2] * m], [w, w, len * (e - s)], rot, [c[0], c[1], c[2], tone]);
+    }
+    // From the muzzle, not the hand behind it, and only along the drawn bolt.
+    let k = (TRACER_MUZZLE_M / len.max(TRACER_MUZZLE_M)).min(1.0).max(tracer_tone::tail(age));
     let muzzle = [from[0] + d[0] * k, from[1] + d[1] * k, from[2] + d[2] * k];
-    beam(scene, head, muzzle, to, TRACER_HALO_M, c, TRACER_HALO * (1.0 - age).clamp(0.0, 1.0));
+    beam(scene, head, muzzle, to, TRACER_HALO_M, c, TRACER_HALO * tracer_tone::thickness(age));
 }
 
 /// A straight glowing line (menu pointers).
