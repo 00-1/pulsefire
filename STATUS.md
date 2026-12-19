@@ -94,7 +94,7 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - **Old replays** of the changed charts no longer play, because the chart's hash differs. Scores and stars stay.
   - **Measured in the sim:** every song within 0.1 LU of -15 LUFS after new trims. The mixer costs the same on the CI runner as before, about 1.5% of a block.
   - **Verified in CI** at 26daffe: [Android](https://github.com/00-1/pulsefire/actions/runs/50468669028) (host tests, bot gate, soak, screenshots, APK), [workspace and sim](https://github.com/00-1/pulsefire/actions/runs/50468669095), [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50468669251).
-  - **Merged with worker 1's enemies** (boss, splitters, shields) after that run. The workspace tests pass on the merge; its bot gate runs in main's own CI.
+  - **Merged with worker 1's enemies** (boss, splitters, shields) after that run. The combination passed every [Android job](https://github.com/00-1/pulsefire/actions/runs/50469988638) on main at da7de0a, bot gate included.
   - **Not checked:** nobody has listened to any of it, and nothing has run on a headset (pass F1). Levels of the reverb and hats are guesses.
 
 - 2026-12-19 09:19 UTC · Astra 4 — [Glasswork’s four rays](docs/LOOK.md#glasswork) (0dc4695 through 866036b) bring the roster to 17 species. The skate has a forked tail and the stingray a dark mask. The manta sweeps its fins every beat, the armoured crowned ray every two and the giant every four. Reduce Motion holds the fins still.
