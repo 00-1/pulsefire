@@ -438,7 +438,7 @@ Each chart has three goals, shown as an icon and a number (`game/src/missions.rs
 
 * A hit is a tap, a hold's head, a pip or a pair of twins. Numbers are rounded down to a ten.
 * They count on full-tempo clears without No-Fail or aim assist, with any modifier. 1 HAND has its own, smaller numbers. Each can be done in a different run, and stays done.
-* Song select shows those of the chosen difficulty, gold once done, and hides them when the settings could not earn them. Results show how far the run came, with a tick on a new one.
+* Song select shows those of the chosen difficulty, gold once done, and hides them when the settings could not earn them. Results show how far the run came, with a tick on a new one. A run that met a new mission but earned no star names, in place of the next star reward, the next arena or shell that missions open and how many are missing (lock, number, spark). A run that earned stars names the star goal as before.
 * Profile line: `mission <song> <difficulty> <bits>` (1 combo, 2 Perfects, 4 clean). Older builds keep it untouched.
 
 ### Rewards
