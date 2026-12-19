@@ -452,6 +452,7 @@ unsafe fn run(out: &Path) {
     debris_gallery(&mut cam, out);
     if std::env::args().nth(2).as_deref() != Some("arenas") {
         gameplay(&mut cam, out);
+        expert_peaks(&mut cam, out);
         stereo_probe(&mut cam, out);
         app_screens(&mut cam, out);
     }
@@ -484,6 +485,99 @@ fn report(mut work: Vec<(String, Work)>, out: &Path) {
     for (name, w) in &work {
         assert!(w.screens <= MAX_SCREENS && w.kverts <= MAX_KVERTS, "{name}: {w:?} is over {MAX_SCREENS} screens or {MAX_KVERTS}k vertices");
     }
+}
+
+/// Retain the exact scene, including the bot's hands and transient effects.
+/// Instance count alone misses expensive meshes (a gem vs a HUD tile).
+#[derive(Default)]
+struct Peak {
+    value: usize,
+    frame: i64,
+    scene: Scene,
+}
+
+impl Peak {
+    fn observe(&mut self, value: usize, frame: i64, scene: &Scene) {
+        if value > self.value {
+            self.value = value;
+            self.frame = frame;
+            self.scene.lists.clone_from(&scene.lists);
+        }
+    }
+}
+
+/// Scan whole Expert runs so drops, stacked hit effects and the finale all
+/// compete. Only send the high-water marks to the software GPU.
+fn expert_peaks(cam: &mut Camera, out: &Path) {
+    use pulsefire::render::MAX_INSTANCES;
+    use pulsefire_core::score::Grade;
+    use pulsefire_game::profile::Record;
+
+    let meshes = pulsefire::mesh::MeshSet::build();
+    let mut profile = Profile { tutorial_done: true, calibrated: true, ..Profile::default() };
+    let songs = pulsefire_game::catalogue::songs();
+    for song in songs.iter().filter(|s| !s.tutorial) {
+        for difficulty in Difficulty::ALL {
+            profile.insert(song.id, Record {
+                difficulty, chart_hash: 0, score: 1, acc_bp: 9_600, grade: Grade::S,
+                full_combo: false, no_fail: false, plays: 1, stars: 3, assist: false,
+            });
+        }
+    }
+    for song in songs.iter().filter(|s| !s.tutorial) {
+        let id = song.id;
+        let mut d = Driver::new(profile.clone());
+        d.idle(5);
+        d.press(Act::Play);
+        for _ in 0..songs.len() {
+            if d.app.fe.songs[d.app.fe.selected_song()].id == id {
+                break;
+            }
+            d.press(Act::NextSong);
+        }
+        assert_eq!(d.app.fe.songs[d.app.fe.selected_song()].id, id);
+        d.press(Act::Diff(Difficulty::Expert));
+        d.press(Act::Start);
+        let mut instances = Peak::default();
+        let mut vertices = Peak::default();
+        for step in 0..90 * 400 {
+            d.bot_step();
+            if d.screen() == Screen::Results {
+                break;
+            }
+            let Some((play, _, frame)) = d.app.running() else { continue };
+            assert_eq!(play.score.difficulty, Difficulty::Expert);
+            let n = d.scene.len();
+            assert!(n <= MAX_INSTANCES, "{id} at {frame}: {n} instances exceed {MAX_INSTANCES}");
+            let v = d.scene.lists.iter().zip(&meshes.ranges)
+                .map(|(list, &(_, count))| list.len() * count as usize).sum();
+            // Use the display step for deduplication even if audio stood still.
+            instances.observe(n, step, &d.scene);
+            vertices.observe(v, step, &d.scene);
+        }
+        assert_eq!(d.screen(), Screen::Results, "{id}");
+        assert!(instances.value > 0 && vertices.value > 0);
+        println!("Expert {id}: {}/{} instances at step {}, {} vertices at step {}",
+            instances.value, MAX_INSTANCES, instances.frame, vertices.value, vertices.frame);
+        let drawn = cam.capture(&instances.scene, &out.join(format!("peak-{id}.png")));
+        assert_eq!(drawn, instances.value);
+        if vertices.frame != instances.frame {
+            cam.capture(&vertices.scene, &out.join(format!("vertices-{id}.png")));
+        }
+    }
+}
+
+#[test]
+fn peak_keeps_first_maximum_even_after_scene_reuse() {
+    let mut peak = Peak::default();
+    let mut scene = Scene::default();
+    scene.push(pulsefire::mesh::MeshId::Cube, [0.0; 3], [1.0; 3], math::QUAT_ID, [1.0; 4]);
+    peak.observe(1, 1, &scene);
+    peak.observe(2, 2, &scene);
+    scene.clear();
+    peak.observe(2, 3, &scene);
+    peak.observe(0, 4, &scene);
+    assert_eq!((peak.value, peak.frame, peak.scene.len()), (2, 2, 1));
 }
 
 /// Every song's arena in its own palette and scenery, mid-chart just after a
