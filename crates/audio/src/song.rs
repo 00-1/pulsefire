@@ -19,6 +19,7 @@ mod runs;
 mod twins;
 mod stage;
 mod courier;
+mod wind;
 pub(crate) mod figures;
 
 pub(crate) const BEAT: u64 = PPQ as u64;
@@ -1419,6 +1420,8 @@ impl Song {
                             carousel_bass(bar_in_sec, st, lift)
                         } else if sec == Drop && spec.id == "night-courier" {
                             courier_bass(bar_in_sec, st, lift)
+                        } else if sec == Drop && spec.id == "second-wind" {
+                            wind::bass(bar_in_sec, st, lift)
                         } else if sec == Drop && spec.id == "copper-circuit" {
                             let (interval, vel) = copper_bass(bar_in_sec, st, up);
                             (degree + interval, vel)
