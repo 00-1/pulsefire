@@ -3980,6 +3980,11 @@ mod tests {
             assert_no_collisions(l, "save status");
             assert_eq!(l.buttons[l.find(Act::Players).unwrap()].text, text);
         }
+        // The host tells every frame: the same news costs no new layout.
+        d.fe.set_player_saves([true, false, false, true]);
+        assert!(!d.fe.dirty);
+        d.fe.set_player_saves([true; players::PLAYERS]);
+        assert!(d.fe.dirty);
     }
 
     #[test]

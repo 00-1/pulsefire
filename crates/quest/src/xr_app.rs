@@ -1210,6 +1210,10 @@ unsafe fn run_vulkan(
                     if game.screen() == pulsefire_game::Screen::SongSelect {
                         slots.take_failed_replays(|name| game.fe.forget_saved_replay(name));
                     }
+                    if game.screen() != pulsefire_game::Screen::Playing {
+                        slots.retry(std::time::Instant::now());
+                        game.fe.set_player_saves(slots.saving());
+                    }
                     game.frame(&input, &mut host, &mut scene);
                     quality.dim(&mut scene, fs.predicted_display_period.as_nanos() as f32 / 1e9);
                     #[cfg(not(target_os = "android"))]

@@ -61,10 +61,11 @@ impl FrontEnd {
         self.dirty = true;
     }
 
-    /// Profiles kept on disk but not loaded can only be played for this session.
+    /// Slots whose progress is not safe: kept on disk but not loaded, or the
+    /// last save failed. May be told every frame: only a change costs a layout.
     pub fn set_player_saves(&mut self, can_save: [bool; PLAYERS]) {
+        self.dirty |= self.can_save != can_save;
         self.can_save = can_save;
-        self.dirty = true;
     }
 
     /// Slot being played (from 0).
