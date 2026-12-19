@@ -140,6 +140,7 @@ impl HandPose {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Cue {
     Sfx(SfxCmd),
+    Hold { hand: usize, amplitude: f32, ms: u32, progress: u8 },
     Accent { hand: usize, amplitude: f32 },
     Haptic { hand: usize, amplitude: f32, ms: u32 },
 }
@@ -1094,7 +1095,7 @@ impl Play {
                 self.stray_feedback(press, i, t, cues);
                 continue;
             }
-            self.feedback(&o, t, cues);
+            self.feedback_at(&o, now, t, cues);
             self.popup(&o, combo, mult, self.score.score - points, t);
             self.boss_feels(&o, t, cues);
         }
@@ -1263,7 +1264,12 @@ impl Play {
         o
     }
 
+    #[cfg(test)]
     fn feedback(&mut self, o: &Outcome, t: f64, cues: &mut Vec<Cue>) {
+        self.feedback_at(o, o.frame, t, cues);
+    }
+
+    fn feedback_at(&mut self, o: &Outcome, now: i64, t: f64, cues: &mut Vec<Cue>) {
         let pan = self.listener.pan(o.pos);
         let variant = o.note_id.unwrap_or(0);
         let pitch = self.hit_notes.as_ref().and_then(|n| n.at(o.target_frame));
@@ -1285,7 +1291,11 @@ impl Play {
                 let variant = Sfx::hold_tick(tuned, k, count);
                 cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::HoldTick, pan, gain: 0.5, variant }));
                 if let Some(h) = o.hand {
-                    cues.push(Cue::Haptic { hand: h as usize, amplitude: 0.35, ms: 8 });
+                    // Leave a gap before the next attack, even on a late poll.
+                    let next = hold.and_then(|h| h.ticks.get(usize::from(k))).copied().unwrap_or(now);
+                    let remaining = (next - now) * 1000 / i64::from(self.rate);
+                    let ms = (remaining - 20).clamp(8, 96) as u32;
+                    cues.push(Cue::Hold { hand: h as usize, amplitude: 0.35, ms, progress: variant as u8 });
                 }
                 return;
             }
@@ -3735,7 +3745,7 @@ mod tests {
         let mut sounds = Vec::new();
         for c in cues {
             match c {
-                Cue::Haptic { hand, amplitude, .. } => buzz[hand] = buzz[hand].max(amplitude),
+                Cue::Hold { hand, amplitude, .. } | Cue::Haptic { hand, amplitude, .. } => buzz[hand] = buzz[hand].max(amplitude),
                 Cue::Sfx(s) => sounds.push((s.sfx, s.gain)),
                 Cue::Accent { .. } => {}
             }
@@ -3809,6 +3819,20 @@ mod tests {
         assert_eq!(sound(Part::Tick(3), Judgement::Perfect, tg.id), Sfx::hold_tick(tuned, 3, 4));
         assert_eq!(sound(Part::Break, Judgement::Miss, tg.id), tuned);
         assert_eq!(Sfx::tuned_hz(sound(Part::Note, Judgement::Miss, u32::MAX)), 0.0);
+    }
+
+    #[test]
+    fn hold_motor_tracks_the_sound_and_leaves_room_for_the_finish() {
+        let mut p = Play::new(&Chart::parse(HOLD_CHART).unwrap(), RATE, [0.0, 1.6, 0.0]);
+        let h = &p.judge.holds()[0];
+        let (id, ticks) = (h.id, h.ticks.clone());
+        for (k, late, ms, progress) in [(1, 0, 96, 0), (3, 170, 60, 255), (3, 245, 8, 255)] {
+            let frame = ticks[k as usize - 1];
+            let o = Outcome { note_id: Some(id), judgement: Judgement::Perfect, error: 0, hand: Some(Hand::Right), frame, target_frame: frame, pos: p.judge.position(&p.judge.targets()[0], frame), part: Part::Tick(k) };
+            let mut cues = Vec::new();
+            p.feedback_at(&o, frame + late * i64::from(RATE) / 1000, 1.0, &mut cues);
+            assert_eq!(cues[1], Cue::Hold { hand: 1, amplitude: 0.35, ms, progress });
+        }
     }
 
     #[test]

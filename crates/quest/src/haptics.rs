@@ -77,6 +77,7 @@ pub struct PcmHaptics {
     rate: [f32; 2],
     buf: [[f32; BUFFER]; 2],
     len: [usize; 2],
+    holding: [bool; 2],
     peak: [f32; 2],
     buzz_ms: [u32; 2],
     partial: [PartialWrites; 2],
@@ -86,7 +87,7 @@ pub struct PcmHaptics {
 
 impl Default for PcmHaptics {
     fn default() -> Self {
-        PcmHaptics { limit: 1.0, rate: [0.0; 2], buf: [[0.0; BUFFER]; 2], len: [0; 2], peak: [0.0; 2], buzz_ms: [0; 2], partial: Default::default(), refused: [0; 2] }
+        PcmHaptics { limit: 1.0, rate: [0.0; 2], buf: [[0.0; BUFFER]; 2], len: [0; 2], holding: [false; 2], peak: [0.0; 2], buzz_ms: [0; 2], partial: Default::default(), refused: [0; 2] }
     }
 }
 
@@ -111,6 +112,9 @@ impl PcmHaptics {
     /// be refused. Returns true if we also mixed PCM samples.
     pub fn add(&mut self, hand: usize, amplitude: f32, ms: u32) -> bool {
         let rate = self.rate[hand];
+        if self.holding[hand] {
+            self.clear(hand);
+        }
         // Preserve grade differences under the trigger click. Summing
         // amplitudes would saturate both Great and Perfect for the entire buzz.
         self.peak[hand] = self.peak[hand].max(amplitude.min(self.limit));
@@ -128,6 +132,30 @@ impl PcmHaptics {
         }
         self.len[hand] = self.len[hand].max(n);
         true
+    }
+
+    /// A tick followed by a soft hum rising a fifth over the hold. Keep
+    /// only the newest tick on catch-up. Any impact wins in either order.
+    pub fn hold(&mut self, hand: usize, amplitude: f32, ms: u32, progress: u8) {
+        if self.buzz_ms[hand] != 0 && !self.holding[hand] {
+            return;
+        }
+        let pcm = self.add(hand, amplitude, 8);
+        self.holding[hand] = true;
+        if !pcm || ms < 32 {
+            return;
+        }
+        let rate = self.rate[hand];
+        let end = len(ms.min(96), rate);
+        let start = self.len[hand];
+        let hz = (90.0 + 45.0 * f32::from(progress) / 255.0).min(rate / 4.0);
+        let step = core::f32::consts::TAU * hz / rate;
+        let ramp = len(8, rate) as f32;
+        for i in start..end {
+            let fade = ((i - start).min(end - 1 - i) as f32 / ramp).min(1.0);
+            self.buf[hand][i] = amplitude.min(self.limit) * 0.3 * fade * (step * (i - start) as f32).sin();
+        }
+        self.len[hand] = end;
     }
 
     /// Submit all three attacks together. A newer shot can interrupt the
@@ -238,6 +266,7 @@ impl PcmHaptics {
 
     /// Call after sending (or dropping) the hand's one-shot.
     pub fn clear(&mut self, hand: usize) {
+        self.holding[hand] = false;
         self.len[hand] = 0;
         self.buzz_ms[hand] = 0;
         self.peak[hand] = 0.0;
@@ -247,6 +276,43 @@ impl PcmHaptics {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hold_hum_rises_but_vibration_stays_a_tick() {
+        let mut p = PcmHaptics::default();
+        for rate in [2000.0, 8000.0] {
+            p.set_rate(1, rate);
+            for (progress, cycles) in [(0, 7), (255, 11)] {
+                p.hold(1, 0.175, 96, progress);
+                let (b, _) = p.pending(1).unwrap();
+                assert_eq!((b[0], b.len(), b[b.len() - 1]), (0.175, len(96, rate), 0.0));
+                let tail = &b[len(8, rate)..];
+                assert!(tail.iter().all(|x| x.abs() <= 0.053));
+                assert_eq!(tail[..tail.len() - 1].windows(2).filter(|w| w[0] < 0.0 && w[1] >= 0.0).count(), cycles);
+                assert_eq!(p.vibration(1), Some((0.175, 8)));
+            }
+            p.hold(1, 0.175, 24, 255);
+            assert_eq!(p.pending(1).unwrap().0.len(), len(8, rate));
+        }
+        p.hold(0, 0.35, 96, 0);
+        assert!(p.pending(0).is_none());
+        assert_eq!(p.vibration(0), Some((0.35, 8)));
+    }
+
+    #[test]
+    fn a_break_owns_the_motor_even_when_ticks_catch_up() {
+        let mut p = PcmHaptics::default();
+        for hand in 0..2 {
+            p.set_rate(hand, 2000.0);
+        }
+        p.hold(0, 0.35, 96, 0);
+        for hand in 0..2 {
+            p.add(hand, 0.4, 35);
+        }
+        p.hold(0, 0.35, 96, 255);
+        assert_eq!(p.pending(0), p.pending(1));
+        assert_eq!(p.vibration(0), Some((0.4, 35)));
+    }
 
     #[test]
     fn vibration_keeps_the_grade_under_a_click_and_a_late_stray() {

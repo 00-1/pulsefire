@@ -84,7 +84,7 @@ impl Danger {
     pub fn update(&mut self, score: &ScoreState, beat: i64, t: f64, key: u32, cues: &mut Vec<Cue>) -> Option<f32> {
         for c in cues.iter() {
             let (hand, ms) = match *c {
-                Cue::Haptic { hand, ms, .. } => (hand, ms),
+                Cue::Hold { hand, ms, .. } | Cue::Haptic { hand, ms, .. } => (hand, ms),
                 // A replacement even in the gaps cancels the remaining taps.
                 Cue::Accent { hand, .. } => (hand, 2 * pulsefire_audio::synth::MILESTONE_STEP_MS + 12),
                 _ => continue,

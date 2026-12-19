@@ -116,7 +116,7 @@ fn replay_shots_cross_the_ring_with_the_ghost_hand() {
                 .host
                 .cues
                 .iter()
-                .any(|c| matches!(c, Cue::Haptic { .. } | Cue::Accent { .. })));
+                .any(|c| matches!(c, Cue::Haptic { .. } | Cue::Hold { .. } | Cue::Accent { .. })));
         }
     }
 }
@@ -161,7 +161,7 @@ fn autoplay_shows_the_last_drop_fight_without_asking_the_viewer_to_move() {
                 .host
                 .cues
                 .iter()
-                .any(|c| matches!(c, Cue::Haptic { .. } | Cue::Accent { .. })));
+                .any(|c| matches!(c, Cue::Haptic { .. } | Cue::Hold { .. } | Cue::Accent { .. })));
             burst = true;
             break;
         }

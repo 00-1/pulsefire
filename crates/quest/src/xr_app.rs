@@ -1396,6 +1396,7 @@ impl Host for XrHost<'_> {
                     a.play(cmd);
                 }
             }
+            Cue::Hold { hand, amplitude, ms, progress } => self.pcm.hold(hand, amplitude, ms, progress),
             Cue::Accent { hand, amplitude } => {
                 self.pcm.milestone(hand, amplitude);
             }

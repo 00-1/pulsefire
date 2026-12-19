@@ -1568,7 +1568,7 @@ impl App {
         let hit_gain = settings.get(Key::HitVolume) as f32 / 100.0;
         for (index, mut c) in self.cues.drain(..).enumerate() {
             match c {
-                Cue::Accent { hand, ref mut amplitude } | Cue::Haptic { hand, ref mut amplitude, .. } => {
+                Cue::Hold { hand, ref mut amplitude, .. } | Cue::Accent { hand, ref mut amplitude } | Cue::Haptic { hand, ref mut amplitude, .. } => {
                     if haptic_scale > 0.0 && (index < gameplay_start || motors[hand]) {
                         *amplitude = amplitude.clamp(0.0, 1.0) * haptic_scale;
                         host.cue(c);
@@ -5501,7 +5501,7 @@ mod tests {
             frames += 1;
         }
         assert!(rig.host.cues.iter().any(|c| matches!(c, Cue::Haptic { hand: 0, .. })));
-        assert!(!rig.host.cues.iter().any(|c| matches!(c, Cue::Haptic { hand: 1, .. } | Cue::Accent { hand: 1, .. })));
+        assert!(!rig.host.cues.iter().any(|c| matches!(c, Cue::Haptic { hand: 1, .. } | Cue::Hold { hand: 1, .. } | Cue::Accent { hand: 1, .. })));
         let (played, progress) = rig.app.fe.result().unwrap().clone();
         assert!(played.cleared() && played.full_combo, "{played:?}");
         assert_eq!(progress.medal, Some(Modifier::OneHand));
@@ -5523,7 +5523,7 @@ mod tests {
             watched = rig.app.run.as_ref().map(|r| r.play.score.score).or(watched);
         }
         assert_eq!(watched, Some(played.score));
-        assert!(!rig.host.cues.iter().any(|c| matches!(c, Cue::Haptic { .. } | Cue::Accent { .. })));
+        assert!(!rig.host.cues.iter().any(|c| matches!(c, Cue::Haptic { .. } | Cue::Hold { .. } | Cue::Accent { .. })));
     }
 
     #[test]
