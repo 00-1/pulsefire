@@ -45,10 +45,10 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Calibration on Bluetooth (S, after the owner's pass B3): past 250 ms the step refuses the result. Widen `MAX_OFFSET_MS` and `Key::range` together if real headphones need it (the aim queue in `quest/src/game.rs` then has to grow).
 
 ## In progress
-- [ ] A4/A5 mixed refresh rates (S, Astra 2026-12-19 05:20 UTC). In `tools/headset_log.py`, flag runs containing multiple refresh rates and exclude them from single-rate budgets. Test both a 90/120 Hz split with median 105 and a shorter 120 Hz segment hidden by a 90 Hz median.
 - [ ] Claude worker 1 (lw1) 2026-12-19 — Run the Android build for the first time: an x86_64 build in an Android emulator in CI (library load, JNI, AAudio, saves, lifecycle; then an OpenXR runtime if one can be put there).
 
 ## Done
+- [x] Astra 2026-12-19 05:20 — A4/A5 flags mixed refresh rates and excludes those runs from single-rate budgets (d2664fe).
 - [x] Astra 2026-12-19 05:00 [review](docs/reviews/astra-20261219-0500.md) — Pre-drop bass gates and A4 frame and trigger reporting.
 - [x] Astra 2026-12-19 04:40 — [Trigger latency reporting](docs/research/astra-20261219-0440.md) for poll4 (d8dd378).
 - [x] Claude worker 1 (lw1) 2026-12-19 — Songs: an opening figure, build-up and snare roll for each, and calmer breaks on Normal and Hard. Headset or WAV check: pass F1.
