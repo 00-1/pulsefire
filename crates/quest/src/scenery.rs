@@ -1,7 +1,7 @@
 //! Sky, stars, and the soft lights other scenes use (GAME_DESIGN §6, §9).
 //! The land below them is `terrain`.
 
-use crate::game::{hash01, Scene};
+use crate::game::{hash01, Instance, Scene};
 use crate::math;
 use crate::mesh::MeshId;
 
@@ -17,12 +17,15 @@ pub fn glow(scene: &mut Scene, eye: [f32; 3], p: [f32; 3], radius: f32, colour: 
     if level <= 0.0 || radius <= 0.0 {
         return;
     }
-    let rot = math::quat_look([eye[0] - p[0], eye[1] - p[1], eye[2] - p[2]]);
-    scene.push(MeshId::Glow, p, [radius; 3], rot, rgba(colour, level));
-    if far {
-        if let Some(i) = scene.lists[MeshId::Glow as usize].last_mut() {
-            i.scale[3] = 1.0;
-        }
+    scene.lists[MeshId::Glow as usize].push(disc(eye, p, radius, rgba(colour, level), far));
+}
+
+fn disc(eye: [f32; 3], p: [f32; 3], radius: f32, color: [f32; 4], far: bool) -> Instance {
+    Instance {
+        pos: [p[0], p[1], p[2], 0.0],
+        scale: [radius, radius, radius, if far { 1.0 } else { 0.0 }],
+        rot: math::quat_look([eye[0] - p[0], eye[1] - p[1], eye[2] - p[2]]),
+        color,
     }
 }
 
@@ -46,7 +49,7 @@ pub fn beam(scene: &mut Scene, eye: [f32; 3], from: [f32; 3], to: [f32; 3], half
 
 /// Direction of the beat sun from a standing head (rings at 0, 16, -48).
 const SUN_DIR: [f32; 3] = [0.0, 0.287_35, -0.957_83];
-const STARS: u32 = 110;
+const STARS: usize = 110;
 
 /// Beats in which the weather drifts through its pattern once.
 const DRIFT_BEATS: f64 = 96.0;
@@ -92,8 +95,19 @@ pub fn sky(scene: &mut Scene, base: [f32; 3], sun: [f32; 3], pulse: f32, level: 
         i.pos[3] = level;
         i.scale[3] = pulse;
     }
-    let eye = [0.0, 1.6, 0.0];
-    for k in 0..STARS {
+    let tint = sun.map(|v| 0.6 + 0.4 * v);
+    for &star in STAR_FIELD.iter() {
+        let light = star.color[3] * level;
+        if light > 0.0 {
+            scene.lists[MeshId::Glow as usize].push(Instance { color: rgba(tint, light), ..star });
+        }
+    }
+}
+
+// Stars always face the same nominal eye. Only tint and level vary.
+static STAR_FIELD: std::sync::LazyLock<[Instance; STARS]> = std::sync::LazyLock::new(|| {
+    std::array::from_fn(|k| {
+        let k = k as u32;
         // Even over azimuth and the sine of elevation, 8 to 80 degrees up.
         let az = hash01(k * 17 + 3) * std::f32::consts::TAU;
         let up = 0.14 + 0.84 * hash01(k * 29 + 11);
@@ -101,16 +115,34 @@ pub fn sky(scene: &mut Scene, base: [f32; 3], sun: [f32; 3], pulse: f32, level: 
         let mag = hash01(k * 41 + 5);
         let p = [60.0 * az.sin() * flat, 1.6 + 60.0 * up, -60.0 * az.cos() * flat];
         // 0.15 to 0.3 degrees: several Quest pixels, so they do not shimmer.
-        let tint = [0, 1, 2].map(|i| 0.6 + 0.4 * sun[i]);
-        glow(scene, eye, p, 0.16 + 0.16 * mag * mag, tint, (0.15 + 0.45 * mag * mag) * level, true);
-    }
-}
+        disc([0.0, 1.6, 0.0], p, 0.16 + 0.16 * mag * mag, rgba([1.; 3], 0.15 + 0.45 * mag * mag), true)
+    })
+});
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
     const EYE: [f32; 3] = [0.0, 1.6, 0.0];
+
+    #[test]
+    fn steady_stars_only_need_relighting() {
+        let mut s = Scene::default();
+        for level in [1., 0., 0.5] {
+            s.clear();
+            crate::game::HASH_CALLS.set(0);
+            sky(&mut s, [0.; 3], [1.; 3], 0., level, [0.; 4]);
+            if level != 1. {
+                assert_eq!(crate::game::HASH_CALLS.get(), 0);
+            }
+            let stars = &s.lists[MeshId::Glow as usize];
+            assert_eq!(stars.len(), if level > 0. { STARS } else { 0 });
+            for (i, star) in stars.iter().zip(STAR_FIELD.iter()) {
+                assert_eq!(i.scale[3], 1.);
+                assert_eq!(i.color, [1., 1., 1., star.color[3] * level]);
+            }
+        }
+    }
 
     #[test]
     fn beams_run_end_to_end_and_turn_their_flat_side_to_the_eye() {
