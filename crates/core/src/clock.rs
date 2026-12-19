@@ -124,6 +124,10 @@ pub struct ClockFilter {
     last_outlier_frame: i64,
     /// First residual in the current sequence of outliers.
     step_ns: i64,
+    // Residuals relative to the first, so even a large jump cancels exactly.
+    step_sum: f64,
+    step_min: f64,
+    step_max: f64,
     /// Disable for callback arrival times, which can move with scheduling.
     pub track_small_steps: bool,
     run: StepRun,
@@ -198,6 +202,9 @@ impl Default for ClockFilter {
             outliers: 0,
             last_outlier_frame: 0,
             step_ns: 0,
+            step_sum: 0.0,
+            step_min: 0.0,
+            step_max: 0.0,
             track_small_steps: true,
             run: StepRun::default(),
             gain: 0.04,
@@ -266,10 +273,26 @@ impl ClockFilter {
             if self.outliers == 0 || residual_ns.abs_diff(self.step_ns) > self.outlier_ns as u64 {
                 self.step_ns = residual_ns;
                 self.outliers = 0;
+                self.step_sum = 0.0;
+                self.step_min = 0.0;
+                self.step_max = 0.0;
             }
+            let offset = residual_ns.saturating_sub(self.step_ns) as f64;
+            self.step_sum += offset;
+            self.step_min = self.step_min.min(offset);
+            self.step_max = self.step_max.max(offset);
             self.outliers += 1;
             if self.outliers >= self.reset_after {
+                // The old mapping was frozen throughout confirmation. Trim
+                // both extremes (median for four) so one late burst cannot
+                // retime all pending shots. Keep raw ns for sample age.
+                let correction = if self.outliers >= 3 {
+                    (self.step_sum - self.step_min - self.step_max) / f64::from(self.outliers - 2) - offset
+                } else {
+                    0.0
+                };
                 self.seed(epoch, rate, frame, ns);
+                self.corr_ns = correction;
                 return ClockUpdate::Reset;
             }
             self.rejected += 1;
@@ -570,6 +593,32 @@ mod tests {
         }
         assert_eq!(fl.resets, 1);
         assert_eq!(fl.rejected, 1);
+    }
+
+    #[test]
+    fn confirmed_jump_discards_one_noisy_burst_in_any_position() {
+        for step in [-30_000_000, 30_000_000] {
+            for noisy in 1..=4 {
+                for jitter in [-5_000_000, 5_000_000] {
+                    let mut fl = ClockFilter::default();
+                    fl.update(1, RATE, 0, T0);
+                    // An abandoned run must contribute nothing.
+                    fl.update(1, RATE, 480, T0 + 10_000_000 - step);
+                    for i in 1..=4 {
+                        let f = (i + 1) * 480;
+                        let ns = true_ns(f, 0.0) + step + if noisy == i { jitter } else { 0 };
+                        let u = fl.update(1, RATE, f, ns);
+                        if i == 4 {
+                            assert_eq!(u, ClockUpdate::Reset);
+                            assert_eq!(fl.sample_age_ns(ns), Some(0));
+                            assert_eq!(err_ns(&fl, 960, 0.0), step);
+                        } else {
+                            assert_eq!(fl.update(1, RATE, f, ns), ClockUpdate::Stale);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]
