@@ -11,7 +11,7 @@ use pulsefire_core::modifier::Modifier;
 use crate::aim::{self, HandAim};
 use crate::calib::{self, CalCommand, Calibration, Step, Stimulus, VerifyResult};
 use crate::icon::{self, Icon};
-use crate::profile::{Key, Profile, Settings, ARENAS, HAND_COLOURS, SHELLS, TRACER_COLOURS, TRACER_STREAK, TRACER_TOUR};
+use crate::profile::{Key, Profile, Settings, ARENAS, FIRE_POINTS, HAND_COLOURS, SHELLS, TRACER_COLOURS, TRACER_STREAK, TRACER_TOUR};
 use crate::progress::{self, ChartStats, Progress, RunResult, SongInfo};
 use crate::ui::{self, Align, ButtonLook, ButtonState, Label, Layout, PanelPose, Quad, Rect};
 use crate::practice;
@@ -355,6 +355,8 @@ pub struct FrontEnd {
     settings_dirty: bool,
     /// Settings rows shown (the host lists the ones it implements).
     visible_keys: Vec<Key>,
+    /// See [`FrontEnd::set_pull`].
+    pull: [f32; 2],
     /// Settings page shown (`SETTINGS_ROWS` rows each).
     settings_page: usize,
     calibration_enabled: bool,
@@ -647,7 +649,7 @@ fn value_strip(l: &mut Layout<Act>, s: &Settings, k: Key, x: f32, y: f32) {
         // Choice 0 takes each hand's own colour.
         Key::TracerColour if v == 0 => cells(2, &hands),
         Key::TracerColour => cells(1, &|_| TRACER_COLOURS[v as usize].1),
-        Key::DominantHand | Key::FireButton | Key::FirePoint | Key::RefreshRate | Key::Arena | Key::Shell => {
+        Key::DominantHand | Key::FireButton | Key::RefreshRate | Key::Arena | Key::Shell => {
             let chosen = ((v - lo) / step) as usize;
             cells(((hi - lo) / step) as usize + 1, &|i| if i == chosen { ui::GOLD } else { OFF });
         }
@@ -664,6 +666,25 @@ fn value_strip(l: &mut Layout<Act>, s: &Settings, k: Key, x: f32, y: f32) {
                 l.fill(Rect::new(x + (a + b) * 0.5, y, b - a, H), ui::GOLD, 1.0);
             }
         }
+    }
+}
+
+/// PULL: the whole pull as a strip, a mark at every choice (the chosen one
+/// gold) and how far each hand's button is pulled now, left over right.
+fn pull_strip(l: &mut Layout<Act>, s: &Settings, pull: [f32; 2], x: f32, y: f32) {
+    const W: f32 = 0.34;
+    const H: f32 = 0.012;
+    let (_, left, right) = HAND_COLOURS[s.get(Key::HandColours) as usize];
+    l.fill(Rect::new(x, y, W, H), [0.14, 0.17, 0.24], 1.0);
+    for (depth, colour, dy) in [(pull[0], left, 0.25 * H), (pull[1], right, -0.25 * H)] {
+        if depth > 0.0 {
+            l.fill(Rect::new(x - W * 0.5 * (1.0 - depth), y + dy, W * depth, 0.4 * H), colour, 1.0);
+        }
+    }
+    for (i, &percent) in FIRE_POINTS.iter().enumerate().skip(1) {
+        let chosen = i as i32 == s.get(Key::FirePoint);
+        let (w, h, colour) = if chosen { (0.008, 1.6 * H, ui::GOLD) } else { (0.004, H, ui::DIM) };
+        l.fill(Rect::new(x + W * (percent as f32 / 100.0 - 0.5), y, w, h), colour, 1.0);
     }
 }
 
@@ -718,6 +739,7 @@ impl FrontEnd {
             offset_applied: false,
             settings_dirty: false,
             visible_keys: Key::ALL.to_vec(),
+            pull: [0.0; 2],
             settings_page: 0,
             calibration_enabled: false,
             cal: None,
@@ -779,6 +801,22 @@ impl FrontEnd {
             return None;
         }
         self.settings_groups().position(|g| g == SettingsGroup::of(k))
+    }
+
+    /// The page with the PULL row is open: the host should call
+    /// [`FrontEnd::set_pull`] every frame.
+    pub fn wants_pull(&self) -> bool {
+        self.screen == Screen::Settings && self.settings_page_of(Key::FirePoint) == Some(self.settings_page)
+    }
+
+    /// How far each hand's fire button is pulled, 0..=1, for the PULL row.
+    pub fn set_pull(&mut self, pull: [f32; 2]) {
+        // In steps of 2%: a resting button does not rebuild the page.
+        let pull = pull.map(|p| (p.clamp(0.0, 1.0) * 50.0).round() / 50.0);
+        if pull != self.pull {
+            self.pull = pull;
+            self.dirty = true;
+        }
     }
 
     /// Rows on settings page `page`, in the host's order.
@@ -1962,7 +2000,10 @@ impl FrontEnd {
                 l.button(Act::Dec(k), Rect::new(0.07, y, 0.10, 0.075), "-", true, ButtonLook::Normal);
                 l.button(Act::Inc(k), Rect::new(0.57, y, 0.10, 0.075), "+", true, ButtonLook::Normal);
                 l.label(s.display(k), 0.32, y + 0.030, ui::SMALL_PX, Align::Centre, ui::GOLD);
-                value_strip(&mut l, s, k, 0.32, y - 0.029);
+                match k {
+                    Key::FirePoint => pull_strip(&mut l, s, self.pull, 0.32, y - 0.029),
+                    _ => value_strip(&mut l, s, k, 0.32, y - 0.029),
+                }
             }
         }
         // GAME_DESIGN §7: calibration is also reachable from Settings. The
@@ -2674,6 +2715,34 @@ mod tests {
         d.click(Act::Back);
         d.click(Act::Settings);
         assert!(d.fe.layout().find(Act::Inc(Key::InputOffset)).is_some());
+    }
+
+    #[test]
+    fn the_pull_row_shows_the_live_depth_against_the_fire_point() {
+        let mut d = Driver::new();
+        assert!(!d.fe.wants_pull());
+        d.click(Act::Settings);
+        d.fe.settings_page = d.fe.settings_page_of(Key::FirePoint).unwrap();
+        assert!(d.fe.wants_pull());
+        d.fe.profile.settings.set(Key::FirePoint, 3);
+        let (_, left, right) = HAND_COLOURS[d.fe.profile.settings.get(Key::HandColours) as usize];
+        // Right end of a hand's bar, and the gold mark.
+        let ends = |d: &Driver| {
+            let l = d.fe.settings_layout();
+            let y = l.buttons[l.find(Act::Inc(Key::FirePoint)).unwrap()].rect.y;
+            [left, right, ui::GOLD].map(|c| l.fills.iter().find(|f| f.1 == c && (f.0.y - y).abs() < 0.04).map(|f| if c == ui::GOLD { f.0.x } else { f.0.x + f.0.hw }))
+        };
+        assert_eq!(ends(&d)[..2], [None, None], "at rest");
+        d.fe.dirty = false;
+        d.fe.set_pull([0.004, 0.0]);
+        assert!(!d.fe.dirty, "a resting button rebuilds nothing");
+        d.fe.set_pull([0.3, 0.6]);
+        assert!(d.fe.dirty);
+        let [l, r, gold] = ends(&d).map(|x| x.unwrap());
+        assert!(l < gold && gold < r, "left short of 50%, right past it: {l} {gold} {r}");
+        d.fe.set_pull([0.5, 1.0]);
+        assert!((ends(&d)[0].unwrap() - gold).abs() < 1e-4, "the bar meets the mark at the fire point");
+        assert_no_collisions(&d.fe.settings_layout(), "pull row");
     }
 
     /// Every row has its own icon and fits at each end of its range, and the

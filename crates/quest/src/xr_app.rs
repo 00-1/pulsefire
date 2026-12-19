@@ -996,6 +996,10 @@ unsafe fn run_vulkan(
             // State of the last sync, whichever thread made it.
             let down = |h: usize| hands.confirm.state(&session, hands.paths[h]).is_ok_and(|s| s.is_active && s.current_state);
             confirm_held = down(0) || down(1);
+            if game.fe.wants_pull() {
+                let depth = |h: usize, i: usize| hands.pulls[i].state(&session, hands.paths[h]).ok().filter(|s| s.is_active).map(|s| s.current_state);
+                game.fe.set_pull([0, 1].map(|h| fire.depth(depth(h, 0), depth(h, 1))));
+            }
         }
         // Resolve shots in this frame's space even if historical tracking failed.
         let mut hand_poses = [HandPose::default(); 2];

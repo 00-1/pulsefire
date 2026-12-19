@@ -41,6 +41,17 @@ impl FireMode {
         }
     }
 
+    /// How far the hand's fire button is pulled, from the trigger's and the
+    /// grip's depth (None = inactive), by the same rules as [`FireMode::sample`].
+    pub fn depth(self, trigger: Option<f32>, grip: Option<f32>) -> f32 {
+        match self {
+            FireMode::Trigger => trigger,
+            FireMode::Grip => grip.or(trigger),
+            FireMode::Both => trigger.into_iter().chain(grip).reduce(f32::max),
+        }
+        .unwrap_or(0.0)
+    }
+
     /// The sample one hand's gate sees, from the trigger and grip actions
     /// (None = inactive). `was_down` is the gate's last synced state
     /// ([`Trigger::down`]).
@@ -296,6 +307,14 @@ impl Trigger {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn depth_follows_the_buttons_that_fire() {
+        use super::FireMode::{Both, Grip, Trigger};
+        assert_eq!([Trigger, Grip, Both].map(|m| m.depth(Some(0.2), Some(0.7))), [0.2, 0.7, 0.7]);
+        assert_eq!([Trigger, Grip, Both].map(|m| m.depth(Some(0.2), None)), [0.2; 3]);
+        assert_eq!(Both.depth(None, None), 0.0);
+    }
+
     #[test]
     fn edge_times_stay_inside_the_sync_interval() {
         const MS: i64 = 1_000_000;

@@ -138,6 +138,8 @@ fn main() {
     s.click(Act::PrevSong);
     s.click(Act::Back);
     s.click(Act::Settings);
+    s.fe.profile.settings.set(pulsefire_game::Key::FirePoint, 3);
+    s.fe.set_pull([0.28, 0.72]);
     s.shot("04-settings", Some(Act::Inc(pulsefire_game::Key::InputOffset)));
     // Last page (ARENA): the Glasswork FC above opens PURE.
     s.fe.profile.settings.set(pulsefire_game::Key::Arena, pulsefire_game::profile::ARENA_PURE as i32);
