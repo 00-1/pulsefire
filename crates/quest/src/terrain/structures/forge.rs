@@ -5,10 +5,10 @@ use super::{Faces, Mat, BRIDGE, FLOOR, MID, PIECE_M};
 
 // The near end of the channel meets the far wall of the left furnace.
 // Its other end turns in towards the valley, above a pool by the bridge.
-const TAP: f32 = 9.5;
+const TAP: f32 = 10.5;
 const LIP: f32 = 4.5;
 const BED: f32 = 3.5;
-const CHUTE: [f32; 2] = [-23.5, -21.5];
+const CHUTE: [f32; 2] = [-23.75, -22.25];
 
 impl Faces {
     pub(super) fn forge(&mut self, piece: usize, side: f32) {
@@ -19,32 +19,37 @@ impl Faces {
         };
         match piece {
             2 => {
-                basalt(19.5, 20.5, -3.0, 1.5, Mat::Rock);
-                basalt(20.5, 18.5, -1.0, 1.75, Mat::Deep);
-                basalt(20.5, 14.5, 1.5, 1.5, Mat::Rock);
-                basalt(21.0, 12.75, 3.25, 1.5, Mat::Dark);
-                basalt(19.5, 6.5, -2.0, 1.5, Mat::Rock);
-                basalt(20.5, 4.5, 0.5, 1.75, Mat::Deep);
-                basalt(21.5, 2.5, 2.75, 1.5, Mat::Rock);
+                basalt(20.0, 20.5, -3.0, 1.25, Mat::Rock);
+                basalt(21.0, 19.0, -1.0, 1.5, Mat::Deep);
+                basalt(21.0, 14.5, 1.5, 1.25, Mat::Rock);
+                basalt(21.5, 13.0, 3.25, 1.5, Mat::Dark);
+                basalt(20.0, 6.5, -2.0, 1.25, Mat::Rock);
+                basalt(21.0, 5.0, 0.5, 1.5, Mat::Deep);
+                basalt(21.75, 3.25, 2.75, 1.5, Mat::Rock);
 
                 self.furnace(side, 17.75, 5.0, 13.5);
                 // A duct across the gap between the furnaces.
-                self.block([24.0, 4.0, 12.25], [2.0, 1.5, 4.5], Mat::Rock);
-                for z in [11.0, 13.5] {
-                    self.block([24.0, 4.0, z], [2.5, 2.0, 0.5], Mat::Pale);
+                self.block([24.0, 2.5, 12.25], [1.25, 1.0, 6.5], Mat::Rock);
+                for z in [10.5, 14.0] {
+                    self.block([24.0, 2.5, z], [1.75, 1.5, 0.5], Mat::Pale);
                 }
                 self.furnace(side, 6.75, 7.0, 18.0);
             }
             0 => {
                 basalt(19.5, 19.0, -3.5, 1.5, Mat::Rock);
-                basalt(21.0, 17.5, 0.0, 2.0, Mat::Deep);
-                basalt(23.5, 18.5, 3.0, 2.5, Mat::Rock);
-                basalt(25.0, 21.5, 5.5, 3.0, Mat::Dark);
+                basalt(21.0, 17.5, 0.0, 1.5, Mat::Deep);
+                basalt(23.5, 18.5, 3.0, 2.25, Mat::Rock);
+                basalt(24.0, 21.0, 5.5, 2.5, Mat::Dark);
                 basalt(20.0, 11.0, 0.5, 1.75, Mat::Rock);
                 basalt(19.5, 5.5, -3.5, 1.5, Mat::Deep);
                 basalt(20.0, 3.75, -1.0, 1.5, Mat::Rock);
 
-                self.furnace(side, TAP + 3.25, 8.0, 16.0);
+                // The return pipe steps down onto the high basalt shelf.
+                self.block([-24.0, 7.0, 21.0], [1.0, 3.0, 1.0], Mat::Rock);
+                self.block([-24.0, 9.0, 20.0], [1.5, 1.5, 3.0], Mat::Leaf);
+                self.block([-24.0, 10.0, 19.0], [1.0, 1.0, 1.0], Mat::Rock);
+                self.block([-24.0, 11.0, 16.625], [1.0, 1.0, 5.75], Mat::Rock);
+                self.furnace(side, TAP + 2.25, 8.0, 16.0);
                 self.channel([0.0, TAP]);
                 self.trestle(4.0);
             }
@@ -61,20 +66,20 @@ impl Faces {
         let x = side * 24.0;
         // Barred fireboxes on both visible walls. Keep the slits
         // just clear of the brickwork.
-        let fire = [shoulder - 3.25, shoulder - 1.75];
-        for gap in [-1.25, 0.0, 1.25] {
-            self.along(side * 21.45, fire, [z + gap - 0.25, z + gap + 0.25], -side, Mat::Glow);
-            self.across([x + gap - 0.25, x + gap + 0.25], fire, z + 3.3, 1.0, Mat::Glow);
+        for gap in [-1.0, 0.0, 1.0] {
+            let fire = [shoulder - 3.25, shoulder - if gap == 0.0 { 1.25 } else { 2.0 }];
+            self.along(side * 22.2, fire, [z + gap - 0.25, z + gap + 0.25], -side, Mat::Glow);
+            self.across([x + gap - 0.25, x + gap + 0.25], fire, z + 2.3, 1.0, Mat::Glow);
         }
         // Iron sills, stepped shoulders and the pale band below the rim.
-        self.block([x, shoulder - 3.75, z], [5.5, 0.5, 7.0], Mat::Rock);
-        self.block([x, (FLOOR + shoulder) * 0.5, z], [5.0, shoulder - FLOOR, 6.5], Mat::Dark);
-        self.block([x, shoulder + 0.5, z], [5.5, 1.0, 7.0], Mat::Pale);
-        self.block([x, shoulder + 1.75, z], [4.0, 1.5, 4.5], Mat::Rock);
+        self.block([x, shoulder - 3.75, z], [4.0, 0.5, 5.0], Mat::Leaf);
+        self.block([x, (FLOOR + shoulder) * 0.5, z], [3.5, shoulder - FLOOR, 4.5], Mat::Dark);
+        self.block([x, shoulder + 0.5, z], [4.25, 1.0, 5.25], Mat::Pale);
+        self.block([x, shoulder + 1.75, z], [3.0, 1.5, 3.5], Mat::Rock);
         let base = shoulder + 2.5;
-        self.block([x, (base + top) * 0.5, z], [2.5, top - base, 2.5], Mat::Dark);
-        self.block([x, top - 2.5, z], [2.75, 1.0, 2.75], Mat::Pale);
-        self.block([x, top - 0.5, z], [3.25, 1.0, 3.25], Mat::Rock);
+        self.block([x, (base + top - 1.0) * 0.5, z], [2.0, top - 1.0 - base, 2.0], Mat::Dark);
+        self.block([x, top - 2.5, z], [2.25, 1.0, 2.25], Mat::Pale);
+        self.block([x, top - 0.5, z], [2.75, 1.0, 2.75], Mat::Leaf);
     }
 
     // Draw only the underside and the open side of the trough. Its two
@@ -86,23 +91,27 @@ impl Faces {
     }
 
     fn trestle(&mut self, z: f32) {
-        self.block([-22.5, (BED - 1.0 + FLOOR) * 0.5, z], [1.5, BED - 1.0 - FLOOR, 1.5], Mat::Dark);
-        self.block([-22.5, BED - 0.5, z], [2.0, 1.0, 3.5], Mat::Pale);
+        self.block([-23.0, (BED - 1.0 + FLOOR) * 0.5, z], [1.25, BED - 1.0 - FLOOR, 1.5], Mat::Dark);
+        self.block([-23.0, BED - 0.5, z], [1.5, 1.0, 3.5], Mat::Pale);
     }
 
     fn spill(&mut self) {
-        // A fall the width of the channel, to a basalt basin on the bank.
+        // The upper fall hits a ledge, then spills over a wider lip
+        // into the pool. The ledge and basin reach into the hillside.
         let z = [MID - 1.0, MID + 1.0];
         self.block([-19.5, -6.0, MID], [3.0, 4.0, 3.5], Mat::Rock);
-        self.level([-20.5, -18.5], -3.95, z, 1.0, Mat::Flow);
-        self.block([-19.75, 0.5, MID], [0.5, 9.0, 2.0], Mat::Flow);
-        self.block([-22.0, (BED + FLOOR) * 0.5, MID], [2.0, BED - FLOOR, 2.5], Mat::Dark);
-        self.level([CHUTE[0], -20.0], BED, z, -1.0, Mat::Dark);
+        self.level([-20.5, -18.25], -3.95, [MID - 1.5, MID + 1.5], 1.0, Mat::Flow);
+        self.block([-19.25, -1.75, MID], [0.5, 4.5, 2.5], Mat::Flow);
+        self.block([-20.5, 0.25, MID], [2.0, 0.5, 2.5], Mat::Flow);
+        self.block([-20.75, -4.0, MID], [2.5, 8.0, 3.0], Mat::Rock);
+        self.block([-21.25, 2.75, MID], [0.5, 4.5, 2.0], Mat::Flow);
+        self.block([-22.75, (BED + FLOOR) * 0.5, MID], [1.5, BED - FLOOR, 2.5], Mat::Dark);
+        self.level([CHUTE[0], -21.5], BED, z, -1.0, Mat::Dark);
         for towards in [-1.0, 1.0] {
             let end = MID + towards;
             let from = if towards > 0.0 { CHUTE[1] } else { CHUTE[0] };
-            self.across([from, -20.0], [BED, LIP], end, towards, Mat::Rock);
-            self.across([from, -20.0], [LIP, LIP + 0.5], end, towards, Mat::Flow);
+            self.across([from, -21.5], [BED, LIP], end, towards, Mat::Rock);
+            self.across([from, -21.5], [LIP, LIP + 0.5], end, towards, Mat::Flow);
         }
     }
 }
@@ -213,14 +222,13 @@ mod tests {
                         let sees = |p, mat| visible(&f, [eye, y, -bank.z], p, mat);
                         match piece {
                             2 => {
-                                assert!(sees([21.45, 4.5, 6.75], Mat::Glow));
-                                assert!(sees([21.45, 2.5, 17.75], Mat::Glow));
+                                assert!(sees([22.2, 4.5, 6.75], Mat::Glow));
+                                assert!(sees([22.2, 2.5, 17.75], Mat::Glow));
                             }
-                            0 => assert!(sees([-21.45, 5.5, 12.75], Mat::Glow)),
+                            0 => assert!(sees([-22.2, 5.5, 12.75], Mat::Glow)),
                             _ => {
-                                for height in [-3.0, 0.5, 4.5] {
-                                    assert!(sees([-19.5, height, MID], Mat::Flow));
-                                }
+                                assert!(sees([-21.0, 3.0, MID], Mat::Flow));
+                                assert!(sees([-19.0, -2.0, MID], Mat::Flow));
                             }
                         }
                     }
