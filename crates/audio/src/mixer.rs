@@ -287,6 +287,51 @@ pub struct MixerStats {
     pub sfx_dropped_voices: u32,
 }
 
+// Keep one millisecond of the outgoing waveform, including its pan.
+// Sum simultaneous releases into one buffer so repeated steals never
+// increase the number of running voices or delay the incoming attack.
+struct SfxRelease {
+    samples: Box<[f32]>,
+    read: usize,
+}
+
+impl SfxRelease {
+    fn new(rate: u32) -> Self {
+        let n = 2 * (rate as usize / 1000).max(2);
+        Self { samples: vec![0.0; n].into_boxed_slice(), read: n }
+    }
+
+    fn add(&mut self, mut voice: Voice, dt: f32, gain: f32) {
+        if voice.age() == 0.0 {
+            return; // Replaced in the same pickup, never heard.
+        }
+        let n = self.samples.len();
+        if self.read != 0 {
+            self.samples.copy_within(self.read.., 0);
+            self.samples[n - self.read..].fill(0.0);
+            self.read = 0;
+        }
+        let step = 1.0 / (n / 2 - 1) as f32;
+        for (i, frame) in self.samples.chunks_exact_mut(2).enumerate() {
+            let mut pair = [0.0; 2];
+            voice.render_add(&mut pair, dt);
+            // Smoothstep has zero slope at both ends.
+            let x = i as f32 * step;
+            let g = gain * (1.0 - x * x * (3.0 - 2.0 * x));
+            frame[0] += pair[0] * g;
+            frame[1] += pair[1] * g;
+        }
+    }
+
+    fn mix(&mut self, out: &mut [f32]) {
+        let tail = &self.samples[self.read..];
+        for (o, s) in out.iter_mut().zip(tail) {
+            *o += s;
+        }
+        self.read += tail.len().min(out.len());
+    }
+}
+
 pub struct Mixer {
     rate: u32,
     dt: f32,
@@ -307,6 +352,7 @@ pub struct Mixer {
     stream: i64,
     music: Box<[Voice]>,
     sfx: Box<[Voice]>,
+    release: SfxRelease,
     sfx_hp: Biquad2,
     drain_frames: usize,
     serial: u64,
@@ -461,6 +507,7 @@ impl Mixer {
             stream: 0,
             music: vec![Voice::default(); MUSIC_VOICES].into_boxed_slice(),
             sfx: vec![Voice::default(); SFX_VOICES].into_boxed_slice(),
+            release: SfxRelease::new(rate),
             sfx_hp: Biquad2::highpass(SFX_HIGHPASS_HZ, rate),
             drain_frames: 0,
             serial: 0,
@@ -673,12 +720,14 @@ impl Mixer {
             return None;
         }
         let warning = matches!(sfx, Sfx::Obstacle(_));
-        self.sfx.iter().enumerate().filter_map(|(i, voice)| match voice.patch {
+        let slot = self.sfx.iter().enumerate().filter_map(|(i, voice)| match voice.patch {
             Patch::Sfx(old) if old.cosmetic() => Some((0, voice.serial, i)),
             Patch::Sfx(Sfx::Obstacle(_)) => None,
             Patch::Sfx(_) if warning => Some((1, voice.serial, i)),
             _ => None,
-        }).min().map(|(_, _, i)| i)
+        }).min().map(|(_, _, i)| i)?;
+        self.release.add(self.sfx[slot], self.dt, 1.0);
+        Some(slot)
     }
 
     fn drain_sfx(&mut self, remaining: &mut usize) -> bool {
@@ -964,6 +1013,7 @@ impl Mixer {
             for v in self.sfx.iter_mut() {
                 v.render_add(scratch, self.dt);
             }
+            self.release.mix(scratch);
             self.sfx_hp.process(scratch);
             ramp_gain(scratch, &mut self.gains[1], sfx_target, 1.0);
             for (o, s) in out.iter_mut().zip(scratch.iter()) {
@@ -1516,6 +1566,40 @@ mod tests {
         m.render(&mut buf);
         assert!(m.sfx.iter().all(|v| v.active && v.patch == Patch::Sfx(Sfx::Shot)));
         assert_eq!(m.stats.sfx_dropped_voices, 1);
+    }
+
+    #[test]
+    fn staggered_steals_preserve_both_channels_across_pickups() {
+        let play = |block, steals| {
+            let q = Arc::new(SfxQueue::new());
+            let mut m = Mixer::new(48_000, q.clone());
+            for i in 0..SFX_VOICES {
+                q.push(SfxCmd {
+                    pan: if i == 0 { 1.0 } else { -1.0 },
+                    gain: if i < 2 { 1.0 } else { 0.0 },
+                    ..sfx(Sfx::HoldTick, i as u32)
+                });
+            }
+            render_all(&mut m, 127, block);
+            let mut out = Vec::new();
+            for (i, frames) in [13, 1024].into_iter().enumerate() {
+                if i < steals {
+                    q.push(SfxCmd { gain: 0.0, ..sfx(Sfx::HitPerfect, 0) });
+                }
+                out.extend(render_all(&mut m, frames, block));
+            }
+            out
+        };
+        let reference = play(192, 0);
+        let cut = play(192, 2);
+        assert_eq!(cut, play(7, 2));
+        // The second steal on the left must leave the right fade intact.
+        assert!(cut[1..].iter().step_by(2).eq(play(192, 1)[1..].iter().step_by(2)));
+        for i in [1, 26] {
+            assert!(reference[i].abs() > 1e-5);
+            assert!((cut[i] - reference[i]).abs() < 1e-6);
+        }
+        assert!(cut[2000..].iter().all(|x| x.abs() < 1e-6));
     }
 
     #[test]
