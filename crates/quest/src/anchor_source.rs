@@ -13,7 +13,8 @@
 //! calibration offsets absorb the rest).
 //!
 //! [`AnchorSource`] picks the source each frame: timestamps while their
-//! newest accepted sample is younger than [`AnchorSource::max_age_ns`],
+//! newest accepted sample is younger than [`AnchorSource::max_age_ns`]
+//! and no jump is pending,
 //! the callback clock once they have been bad for [`SWITCH_NS`] while
 //! callbacks keep arriving, and timestamps again after [`RETURN_GOOD`]
 //! consecutive fresh samples. Device-free; the AAudio side is in
@@ -139,11 +140,15 @@ impl AnchorSource {
     /// `burst` and `buffer` in frames (AAudio frames per burst, buffer size).
     pub fn new(epoch: u32, rate: u32, burst: i32, buffer: i32) -> AnchorSource {
         let per_frame = 1e9 / f64::from(rate);
+        // Callback start times also include scheduling jitter. Keep their
+        // wider tolerance independent of presentation timestamps.
+        let mut cb = ClockFilter::default();
+        cb.outlier_ns = 12_000_000;
         AnchorSource {
             epoch,
             rate,
             ts: ClockFilter::default(),
-            cb: ClockFilter::default(),
+            cb,
             // Timestamps update about once a burst; shared/Bluetooth bursts
             // can be long, so allow four of them.
             max_age_ns: MIN_AGE_NS.max((4.0 * f64::from(burst.max(0)) * per_frame) as i64),
@@ -207,19 +212,17 @@ impl AnchorSource {
         let mut fresh_sample = false;
         if let Some(s) = ts.filter(|s| s.frame > 0) {
             let u = self.ts.update(self.epoch, self.rate, s.frame, s.ns);
-            // A rejected sample breaks recovery even while the previous
-            // anchor is young enough for playback. Duplicate polls leave the count alone.
-            if matches!(u, ClockUpdate::Outlier { .. }) {
-                self.good_run = 0;
-            }
             fresh_sample = matches!(u, ClockUpdate::Ok { .. } | ClockUpdate::Reset);
         }
         let ts_age = self.ts.sample_age_ns(now_ns);
-        let ts_ok = ts.is_some_and(|s| s.frame > 0) && ts_age.is_some_and(|a| a <= self.max_age_ns);
+        // A rejected sample invalidates even a young anchor until corrected
+        // or confirmed. Count this as a gap so App holds stamped inputs,
+        // callback fallback stays available and the return streak restarts.
+        let ts_ok = !self.ts.suspect() && ts.is_some_and(|s| s.frame > 0) && ts_age.is_some_and(|a| a <= self.max_age_ns);
         let cb_ok = match cb {
             Some(c) if now_ns.saturating_sub(c.ns) <= self.max_age_ns => {
                 self.cb.update(self.epoch, self.rate, c.frame, c.ns);
-                true
+                self.cb.sample_age_ns(now_ns).is_some_and(|a| a <= self.max_age_ns)
             }
             _ => false,
         };
@@ -227,7 +230,7 @@ impl AnchorSource {
         // while the callback clock is in use would step the song clock with
         // no source switch (unmeasured). Frozen, the error shows up once, as
         // the jump on the switch back.
-        if ts_ok && cb_ok && fresh_sample && !self.using_cb {
+        if ts_ok && cb_ok && fresh_sample && !self.using_cb && !self.cb.suspect() {
             self.learn();
         }
         if ts_ok && cb_ok {
@@ -320,15 +323,41 @@ mod tests {
     const LAT_NS: i64 = 23_000_000; // render -> speaker on the test device
 
     #[test]
-    fn origin_selection_tracks_filtered_time_across_repeats_and_outliers() {
+    fn a_repeat_keeps_time_but_a_spike_waits_for_correction() {
         let mut src = AnchorSource::new(1, RATE, 96, 192);
         let first = Stamp { frame: 4800, ns: 1_000_000_000 };
         src.update(first.ns, Some(first), None).unwrap();
         let repeat = src.update(first.ns + 20_000_000, Some(first), None).unwrap();
         assert_eq!(repeat.presented, 5760);
-        let bad = Stamp { frame: 48000, ns: first.ns + 30_000_000 };
-        let pick = src.update(bad.ns, Some(bad), None).unwrap();
-        assert_eq!(pick.presented, 6240);
+        let bad = Stamp { frame: 5280, ns: first.ns + 50_000_000 };
+        assert_eq!(src.update(bad.ns, Some(bad), None), None);
+        assert_eq!(src.update(bad.ns + 10_000_000, Some(bad), None), None);
+        let corrected = Stamp { ns: first.ns + 10_000_000, ..bad };
+        let pick = src.update(bad.ns + 20_000_000, Some(corrected), None).unwrap();
+        assert_eq!(pick.presented, 8160);
+        assert_eq!(pick.anchor.song_frame(bad.ns), 7200);
+        assert_eq!(src.switches, 0);
+    }
+
+    #[test]
+    fn a_confirmed_step_remaps_the_first_held_shot() {
+        for step in [10_000_000, -10_000_000, 40_000_000] {
+            let mut src = AnchorSource::new(1, RATE, 96, 192);
+            let first = Stamp { frame: 4800, ns: 1_000_000_000 };
+            src.update(first.ns, Some(first), None).unwrap();
+            let shot = first.ns + 20_000_000 + step;
+            for i in 1..=4 {
+                let ts = Stamp { frame: first.frame + i * 960, ns: first.ns + i * 20_000_000 + step };
+                let pick = src.update(ts.ns, Some(ts), None);
+                if i < 4 {
+                    assert_eq!(pick, None, "step {step} poll {i}");
+                } else {
+                    let p = pick.unwrap();
+                    assert_eq!(p.anchor.song_frame(shot), first.frame + 960);
+                    assert_eq!(p.presented, ts.frame);
+                }
+            }
+        }
     }
 
     /// A stream whose callback renders `BURST` frames every 2 ms from t0
@@ -368,6 +397,32 @@ mod tests {
 
     fn song_frame(p: &Pick, ns: i64) -> i64 {
         p.anchor.song_frame(ns)
+    }
+
+    #[test]
+    fn a_stuck_outlier_still_allows_callback_fallback_and_recovery() {
+        let mut sim = Sim::new(BURST as i32);
+        let cb = sim.run();
+        sim.src.update(sim.t, Some(sim.true_ts()), Some(cb)).unwrap();
+        let bad = Stamp { frame: cb.frame + 4800, ns: cb.ns };
+        let start = sim.t;
+        for _ in 0..20 {
+            let cb = sim.run();
+            let p = sim.src.update(sim.t, Some(bad), Some(cb));
+            if sim.t - start < SWITCH_NS {
+                assert_eq!(p, None);
+            } else if let Some(p) = p {
+                assert_eq!(p.source, Source::Callback);
+                assert!((p.presented - sim.truth_at(sim.t)).abs() <= 1);
+            }
+        }
+        assert_eq!(sim.src.ts.resets, 1);
+        assert_eq!(sim.src.source(), Source::Callback);
+        for k in 1..=RETURN_GOOD {
+            let cb = sim.run();
+            let p = sim.src.update(sim.t, Some(sim.true_ts()), Some(cb)).unwrap();
+            assert_eq!(p.source, if k < RETURN_GOOD { Source::Callback } else { Source::Timestamp });
+        }
     }
 
     #[test]
