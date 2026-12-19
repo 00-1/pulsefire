@@ -750,8 +750,8 @@ impl App {
             cal_keep: Vec::new(),
             verify: None,
             cmds: Vec::new(),
-            // Reserved: a dense frame's first cue burst must not grow it mid-song.
             menu_rotation: crate::math::QUAT_ID,
+            // Reserved: a dense frame's first cue burst must not grow it mid-song.
             cues: Vec::with_capacity(128),
             quads: Vec::new(),
             play_lab: Label { text: String::with_capacity(32), x: 0.0, y: 0.0, px: 0.02, align: Align::Centre, colour: gui::TEXT, scale: 1.0 },

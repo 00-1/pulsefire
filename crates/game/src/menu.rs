@@ -1256,7 +1256,9 @@ impl FrontEnd {
                     let b = self.layout.button_at(x, y);
                     self.hover[h] = b;
                     self.pointer[h] = Some((ray.origin, ray.origin + dir * d, b.is_some()));
-                    if h == pointing && b.is_some() && b != prev && self.layout.buttons[b.unwrap()].enabled {
+                    // A press on entry already gets the stronger selection cue.
+                    let selecting = input.trigger_down[h] && !self.calibration_running();
+                    if h == pointing && !selecting && b != prev && b.is_some_and(|i| self.layout.buttons[i].enabled) {
                         cmds.push(Command::Feedback { hand: Some(hand_of(h)), kind: Feedback::Hover, source: self.button_source(b) });
                     }
                 }
@@ -1319,7 +1321,9 @@ impl FrontEnd {
             };
             if next != self.focus {
                 self.focus = next;
-                cmds.push(Command::Feedback { hand: None, kind: Feedback::Hover, source: self.button_source(next) });
+                if !input.confirm {
+                    cmds.push(Command::Feedback { hand: None, kind: Feedback::Hover, source: self.button_source(next) });
+                }
             }
         }
         if self.screen == Screen::Records && !self.dirty {
@@ -3967,6 +3971,34 @@ mod tests {
         d.fe.song_finished(run(0, Difficulty::Easy, Grade::F, 0, true), &mut d.cmds);
         assert!(d.fe.profile.tutorial_done);
         assert_eq!(d.fe.profile.total_stars(), 0);
+    }
+
+    #[test]
+    fn immediate_selection_plays_once_at_the_button_for_pointer_and_stick() {
+        for pointer in [true, false] {
+            let mut d = Driver::new();
+            let mut input = MenuInput::default();
+            let act = if pointer {
+                input.rays[1] = Some(d.ray_at(Act::Settings));
+                input.trigger_down[1] = true;
+                Act::Settings
+            } else {
+                input.stick = [0.0, 1.0];
+                input.confirm = true;
+                d.fe.layout.buttons[d.fe.default_focus().unwrap()].act
+            };
+            let ray = d.ray_at(act);
+            d.cmds.clear();
+            d.frame(input);
+            let mut cues = d.cmds.iter().filter_map(|c| match c {
+                Command::Feedback { hand, kind, source } => Some((*hand, *kind, *source)),
+                _ => None,
+            });
+            let (hand, kind, source) = cues.next().unwrap();
+            assert_eq!((hand, kind), (pointer.then_some(Hand::Right), Feedback::Select));
+            assert!((source.unwrap() - ray.origin - ray.dir).len() < 1e-5);
+            assert!(cues.next().is_none());
+        }
     }
 
     #[test]
