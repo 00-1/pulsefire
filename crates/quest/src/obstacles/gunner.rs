@@ -20,9 +20,12 @@ const HULL: [&[u8; 5]; 6] = [b"r....", b"bb.bb", b".bbbd", b"..bde", b"..bbd", b
 const EYE_ROW: i32 = 3;
 const DARK: [f32; 3] = [0.02, 0.02, 0.03];
 const HOT: [f32; 3] = [1.0, 0.92, 0.84];
+/// The hull is this much brighter than a wall of the same blocks: it is a
+/// small thing far off, and the walls are near black in the darker worlds.
+const LIFT: f32 = 2.2;
 /// Side of a block, and how far behind the muzzle the hull sits, metres.
-const BLOCK: f32 = 0.24;
-const BEHIND_M: f32 = 0.9;
+const BLOCK: f32 = 0.34;
+const BEHIND_M: f32 = 1.2;
 /// Seconds before the shot that it comes into view, and that it is in place.
 const IN_SECS: (f32, f32) = (1.3, 0.55);
 /// Seconds it takes to leave: gone as its slug arrives.
@@ -102,7 +105,7 @@ pub(crate) fn scene(scene: &mut Scene, view: &View, list: &[Obstacle], first: us
                     b'e' => ([0, 1, 2].map(|i| EDGE[i] + (HOT[i] - EDGE[i]) * p.eye), 0.5 + 0.5 * p.eye, 1.15 + 0.35 * p.eye, 0.5),
                     b'r' => (EDGE, 0.7, 0.94, 0.0),
                     b'd' => (DARK, 0.0, 0.94, 0.2),
-                    _ => (blocks.at(col, row, hash01((n as u32 * 41 + 7).wrapping_add((col * 31 + row * 7 + 300) as u32))), 0.4, 0.94, 0.0),
+                    _ => (blocks.at(col, row, hash01((n as u32 * 41 + 7).wrapping_add((col * 31 + row * 7 + 300) as u32))).map(|v| LIFT * v), 0.4, 0.94, 0.0),
                 };
                 let at = math::quat_rotate(turn, [col as f32 * side, up * side, (fore - 0.5 * wing) * side]);
                 let size = size * side;
@@ -122,12 +125,11 @@ pub(crate) fn burst(o: &Obstacle, view: &View, frame: i64, rate: u32, head: Vec3
     if !view.reduce_motion {
         let along = (p.pos - head).norm();
         let body = Blocks::new(view).body;
-        // Brighter than the hull was: it is far off and gone in half a second.
         let b = Burst {
             pos,
             along: [along.x, along.y, along.z],
-            radius: 1.0,
-            body: body.map(|v| 2.0 * v),
+            radius: 1.3,
+            body: body.map(|v| LIFT * v),
             hot: EDGE,
             made_of: None,
             force: 1.0,

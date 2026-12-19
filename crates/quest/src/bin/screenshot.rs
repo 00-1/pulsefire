@@ -1294,6 +1294,10 @@ fn gunner(cam: &mut Camera, out: &Path, id: &str, chart: &pulsefire_core::Chart,
         play.set_no_fail(true);
         let mut frame = after(ms);
         let secs = |f: i64| f as f64 / f64::from(RATE);
+        let hit = play.judge.targets().iter().filter(|t| t.kind != NoteKind::Mine && t.frame < frame).count();
+        if hit > 0 {
+            render_frame(&mut play, hit);
+        }
         play.update(frame, secs(frame), &mut Vec::new());
         if what == "shot" {
             let origin = pulsefire_core::geom::v3(0.2, 1.2, -0.3);
