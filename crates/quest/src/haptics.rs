@@ -268,8 +268,10 @@ impl PcmHaptics {
     /// that began before the buffer joins part way through.
     fn mix(&mut self, hand: usize, amplitude: f32, ms: u32, at: isize) {
         let rate = self.rate[hand];
+        // One that would not fit waits less: early is better than lost.
+        let at = at.min(BUFFER as isize - len(ms, rate) as isize);
         let end = at + len(ms, rate) as isize;
-        if end <= 0 || end as usize > BUFFER {
+        if end <= 0 {
             return;
         }
         let (start, end) = (at.max(0) as usize, end as usize);
@@ -369,6 +371,12 @@ impl PcmHaptics {
             if result.is_ok() && consumed > 0 {
                 self.record_write(hand, consumed);
                 buzz = None;
+                // Only the silence in front of a pulse was taken: the next
+                // frame sends it again.
+                if let Some(p) = self.pulse[hand].as_mut().filter(|p| p.sent) {
+                    let wait = ((p.at_ns - now_ns) as f32 / 1e9 * rate).round();
+                    p.sent = wait < consumed as f32;
+                }
             } else {
                 // Buzzed instead, or not at all: nothing is left to play on.
                 self.pulse[hand] = None;
@@ -566,6 +574,36 @@ mod tests {
         for [good, great, perfect] in [[15, 20, 25], [7, 9, 11]] {
             assert!(carrier_hz(good) * 1.2 < carrier_hz(great) && carrier_hz(great) * 1.2 < carrier_hz(perfect));
         }
+    }
+
+    /// The runtime may take only the first samples of a buffer.
+    #[test]
+    fn a_pulse_of_which_only_the_silence_was_taken_is_sent_again() {
+        let mut p = PcmHaptics::default();
+        p.set_rate(0, 2000.0);
+        // 10 ms of silence are 20 samples.
+        p.pulse(0, 0.5, 20, 10_000_000);
+        let mut send = |now: i64, take: u32| {
+            let mut first = None;
+            p.dispatch(0, true, now, |b, _| {
+                first = b.iter().position(|&x| x != 0.0);
+                (Ok::<_, ()>(()), take.min(b.len() as u32))
+            });
+            first
+        };
+        assert_eq!(send(0, 20), Some(20));
+        assert_eq!(send(8_000_000, 5), Some(4), "still on its beat");
+        assert_eq!(send(16_000_000, 999), None, "once its knock began it is not repeated");
+    }
+
+    #[test]
+    fn a_wait_too_long_for_the_buffer_is_cut_short() {
+        let mut p = PcmHaptics::default();
+        p.set_rate(0, 8000.0);
+        p.pulse(0, 0.5, FAIL_MS, MAX_WAIT_NS);
+        let b = sent(&mut p, 0);
+        assert_eq!(b.len(), BUFFER);
+        assert!(b.iter().any(|&x| x != 0.0));
     }
 
     #[test]
