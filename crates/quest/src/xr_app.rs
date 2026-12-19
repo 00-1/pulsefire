@@ -23,6 +23,7 @@ use crate::app::{self, App, Host, Input, PlaySpace, Shot};
 use crate::audio_out::{self, AudioOut};
 use crate::game::{Cue, HandPose, Scene};
 use crate::math;
+use crate::xr_exit::{self, runtime, xr_ok, Failure, LoopResult};
 use crate::render::{warm_scene, Renderer, Targets};
 use crate::transport::Request;
 use crate::transport::FakeClock;
@@ -217,8 +218,8 @@ struct PollState {
     shared: std::sync::Mutex<input_poll::Shared>,
     queue: std::sync::Mutex<Option<std::sync::Arc<pulsefire_audio::SfxQueue>>>,
     stop: std::sync::atomic::AtomicBool,
-    /// A sync failed: the frame loop takes input back.
-    failed: std::sync::atomic::AtomicBool,
+    /// Only non-terminal errors allow the frame loop to take input back.
+    failure: std::sync::OnceLock<Failure>,
 }
 
 impl InputPoller {
@@ -234,13 +235,13 @@ impl InputPoller {
             let mut readers: [FireReader; 2] = Default::default();
             let mut menu_gates: [MenuGates; 2] = Default::default();
             let mut read_epoch = 0;
-            let mut read = |raw: &mut [input_poll::Raw; 2], cfg: &input_poll::Config, epoch: u32| -> Res<i64> {
+            let mut read = |raw: &mut [input_poll::Raw; 2], cfg: &input_poll::Config, epoch: u32| -> LoopResult<i64> {
                 if epoch != read_epoch {
                     readers = Default::default();
                     menu_gates = Default::default();
                     read_epoch = epoch;
                 }
-                session.sync_actions(&[(&set).into()]).map_err(xe("sync actions"))?;
+                session.sync_actions(&[(&set).into()]).map_err(runtime("sync actions"))?;
                 let synced_ns = audio_out::mono_now_ns();
                 for (h, r) in raw.iter_mut().enumerate() {
                     let sync_xr = cfg.xr_to_mono.map(|o| synced_ns - o);
@@ -272,8 +273,7 @@ impl InputPoller {
                             });
                         }
                         Err(e) => {
-                            log::error!("input poll stopped: {e}");
-                            shared.failed.store(true, Ordering::Release);
+                            let _ = shared.failure.set(e);
                             return;
                         }
                     }
@@ -297,10 +297,6 @@ impl InputPoller {
                 None
             }
         }
-    }
-
-    fn failed(&self) -> bool {
-        self.state.failed.load(std::sync::atomic::Ordering::Acquire)
     }
 }
 
@@ -338,12 +334,12 @@ fn fire_buttons(
     path: xr::Path,
     (fire, point): (FireMode, Option<f32>),
     sync_xr: Option<i64>,
-) -> Res<[Option<Sample>; 2]> {
+) -> LoopResult<[Option<Sample>; 2]> {
     let (mut samples, mut analog) = ([None; 2], [None; 2]);
     // GRIP still reads the trigger: it fires when the profile has no squeeze.
     for i in 0..if fire == FireMode::Trigger { 1 } else { 2 } {
-        samples[i] = button_sample(buttons[i], session, path).map_err(xe("fire state"))?;
-        let v = pulls[i].state(session, path).map_err(xe("pull state"))?;
+        samples[i] = button_sample(buttons[i], session, path).map_err(runtime("fire state"))?;
+        let v = pulls[i].state(session, path).map_err(runtime("pull state"))?;
         analog[i] = v.is_active.then_some(Analog { value: v.current_state, last_change_time: v.last_change_time.as_nanos() });
     }
     let (samples, line) = reader.read(point, samples, analog, sync_xr);
@@ -679,7 +675,7 @@ unsafe fn run_vulkan(
 
     #[cfg(feature = "fault-injection")]
     let fault = crate::fault::configured();
-    'main: loop {
+    let result: LoopResult<()> = (|| 'main: loop {
         // Android lifecycle: never block while the XR session is running.
         let timeout = if lc.running() { Some(Duration::ZERO) } else { Some(Duration::from_millis(100)) };
         let mut android_input = false;
@@ -699,16 +695,16 @@ unsafe fn run_vulkan(
         if lc.take_exit_request() {
             match session.request_exit() {
                 Ok(()) => quit_by = Some(Instant::now() + QUIT_WAIT),
-                Err(xr::sys::Result::ERROR_SESSION_NOT_RUNNING) => break 'main,
-                Err(e) => return Err(format!("request_exit: {e}")),
+                Err(xr::sys::Result::ERROR_SESSION_NOT_RUNNING) => break 'main Ok(()),
+                Err(e) => return Err(runtime("request_exit")(e)),
             }
         }
         if quit_by.is_some_and(|t| Instant::now() > t) {
             log::warn!("no end of the session {} ms after asking for it: leaving", QUIT_WAIT.as_millis());
-            break 'main;
+            break 'main Ok(());
         }
 
-        while let Some(event) = instance.poll_event(&mut events).map_err(xe("poll event"))? {
+        while let Some(event) = instance.poll_event(&mut events).map_err(runtime("poll event"))? {
             match event {
                 xr::Event::DisplayRefreshRateChangedFB(e) => {
                     log::info!(
@@ -731,7 +727,7 @@ unsafe fn run_vulkan(
                     };
                     match lc.session(state) {
                         SessionAction::Begin => {
-                            session.begin(VIEW_TYPE).map_err(xe("session begin"))?;
+                            session.begin(VIEW_TYPE).map_err(runtime("session begin"))?;
                             poller = poll_ms.and_then(|ms| InputPoller::spawn(&session, &hands, ms));
                             if avail.fb_display_refresh_rate {
                                 set_refresh_rate(&session, game.fe.profile.settings.get(Key::RefreshRate) as f32);
@@ -746,14 +742,14 @@ unsafe fn run_vulkan(
                             rest = Rest::Due;
                             // Join any in-flight action read before ending the session.
                             drop(poller.take());
-                            session.end().map_err(xe("session end"))?;
+                            session.end().map_err(runtime("session end"))?;
                             // Returning to a menu may involve a new standing position.
                             if game.can_recentre() {
                                 recentre.request();
                             }
                             game.perf.gap();
                         }
-                        SessionAction::Exit => break 'main,
+                        SessionAction::Exit => break 'main Ok(()),
                         SessionAction::None => {}
                     }
                 }
@@ -788,7 +784,7 @@ unsafe fn run_vulkan(
                     }
                     log::info!("haptic pcm rate L {} R {} Hz{}", pcm.rate(0), pcm.rate(1), if buzz { " (buzz forced)" } else { "" });
                 }
-                xr::Event::InstanceLossPending(_) => break 'main,
+                xr::Event::InstanceLossPending(_) => break 'main Ok(()),
                 xr::Event::EventsLost(e) => {
                     lc.events_lost();
                     log::warn!("lost {} XR events", e.lost_event_count());
@@ -895,7 +891,7 @@ unsafe fn run_vulkan(
             fault.check(crate::fault::Step::Swapchain)?;
             swapchain = Some(match make_swapchain(instance, system, &session, &renderer, format) {
                 Ok(sc) => sc,
-                Err(e) if renderer.fdm => {
+                Err(Failure::Fatal(e)) if renderer.fdm => {
                     // Nothing has been submitted yet, so the renderer can be swapped.
                     log::warn!("foveated swapchain failed ({e}); rendering without foveation");
                     let plain = Renderer::new(&vk_instance, &device, pdev, format, PIPELINE_DEPTH, false)?;
@@ -914,10 +910,10 @@ unsafe fn run_vulkan(
             }
             log::info!("warm-up draw in {:.1} ms", t0.elapsed().as_secs_f64() * 1e3);
         }
-        let fs = frame_wait.wait().map_err(xe("wait frame"))?;
+        let fs = frame_wait.wait().map_err(runtime("wait frame"))?;
         // CPU frame time: from the frame wait returning to the end-frame call.
         let cpu_t0 = Instant::now();
-        frame_stream.begin().map_err(xe("begin frame"))?;
+        frame_stream.begin().map_err(runtime("begin frame"))?;
         let t_display = fs.predicted_display_time.as_nanos();
         if game.take_recentre_cancel() {
             recentre.cancel();
@@ -939,6 +935,9 @@ unsafe fn run_vulkan(
                     log::info!("recentred: yaw {:.1} deg at ({:.2}, {:.2})", play_space.yaw.to_degrees(), play_space.pos[0], play_space.pos[2]);
                 }
                 Err(e) => {
+                    if let lost @ Failure::Lost(..) = runtime("recentre")(e) {
+                        return Err(lost);
+                    }
                     log::warn!("recentre failed: {e}");
                     recentre.failed();
                 }
@@ -998,7 +997,11 @@ unsafe fn run_vulkan(
             hands.fire = (fire, point);
         }
         early = [false; 2];
-        if poller.as_ref().is_some_and(|p| p.failed()) {
+        if let Some(error) = poller.as_ref().and_then(|p| p.state.failure.get()) {
+            match error {
+                Failure::Lost(op, code) => return Err(Failure::Lost(op, *code)),
+                Failure::Fatal(e) => log::error!("input poll stopped: {e}"),
+            }
             poller = None;
             hands.reset_gates();
             last_sync_xr = None;
@@ -1026,7 +1029,7 @@ unsafe fn run_vulkan(
             (confirm, back, menu, stick) = (got.confirm, got.back, got.menu, got.stick);
             game.perf.clamped += got.clamped;
         } else if live {
-            session.sync_actions(&[(&hands.set).into()]).map_err(xe("sync actions"))?;
+            session.sync_actions(&[(&hands.set).into()]).map_err(runtime("sync actions"))?;
             let synced_ns = audio_out::mono_now_ns();
             let sync_xr = xr_to_mono.map(|o| synced_ns - o);
             for h in 0..2 {
@@ -1145,7 +1148,7 @@ unsafe fn run_vulkan(
             game.perf.gap();
             frame_stream
                 .end(fs.predicted_display_time, blend, &[])
-                .map_err(xe("end frame"))?;
+                .map_err(runtime("end frame"))?;
             continue;
         }
 
@@ -1160,7 +1163,8 @@ unsafe fn run_vulkan(
                         log::info!("foveation level {want:?}");
                         game.perf.fov_level = want.raw() as u8;
                     }
-                    Err(e) => log::warn!("foveation level {want:?}: {e}"),
+                    Err(lost @ Failure::Lost(..)) => return Err(lost),
+                    Err(Failure::Fatal(e)) => log::warn!("foveation level {want:?}: {e}"),
                 }
             }
         }
@@ -1168,7 +1172,7 @@ unsafe fn run_vulkan(
         // Validate before taking an image or unsignalling a frame fence.
         if !views_ok {
             game.perf.gap();
-            frame_stream.end(fs.predicted_display_time, blend, &[]).map_err(xe("end untracked frame"))?;
+            frame_stream.end(fs.predicted_display_time, blend, &[]).map_err(runtime("end untracked frame"))?;
             continue;
         }
 
@@ -1185,7 +1189,7 @@ unsafe fn run_vulkan(
             delta
         };
         let prep = lap();
-        let image = sc.handle.acquire_image().map_err(xe("acquire image"))? as usize;
+        let image = sc.handle.acquire_image().map_err(runtime("acquire image"))? as usize;
         let acquire = lap();
         device.wait_for_fences(&[fences[frame]], true, u64::MAX).map_err(xe("fence wait"))?;
         let fence = lap();
@@ -1218,7 +1222,7 @@ unsafe fn run_vulkan(
         device.end_command_buffer(cmd).map_err(xe("end cmd"))?;
         let record = lap();
 
-        sc.handle.wait_image(xr::Duration::INFINITE).map_err(xe("wait image"))?;
+        sc.handle.wait_image(xr::Duration::INFINITE).map_err(runtime("wait image"))?;
         let wait = lap();
         #[cfg(feature = "fault-injection")]
         fault.check(crate::fault::Step::Submit)?;
@@ -1226,7 +1230,7 @@ unsafe fn run_vulkan(
             .queue_submit(queue, &[vk::SubmitInfo::default().command_buffers(&[cmd])], fences[frame])
             .map_err(xe("submit"))?;
         let submit = lap();
-        sc.handle.release_image().map_err(xe("release image"))?;
+        sc.handle.release_image().map_err(runtime("release image"))?;
         let release = lap();
 
         let rect = xr::Rect2Di {
@@ -1246,7 +1250,7 @@ unsafe fn run_vulkan(
                     ),
                 ])],
             )
-            .map_err(xe("end frame"))?;
+            .map_err(runtime("end frame"))?;
         let cpu = cpu_t0.elapsed();
         game.perf.frame(t_display, fs.predicted_display_period.as_nanos(), cpu.as_nanos() as i64);
         if tracing {
@@ -1321,13 +1325,18 @@ unsafe fn run_vulkan(
         }
 
         frame = (frame + 1) % PIPELINE_DEPTH;
-    }
+    })();
+
+    // No more input clicks once suspend posts the final stop. xrEndSession
+    // belongs to STOPPING only, never to a lost session.
+    drop(poller.take());
+    let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, hands: &hands, pcm: &mut pcm, early: &mut early, slots: &slots, refresh_ext: false };
 
     // Everything drops in reverse order of creation, here and on every
     // early return: the queue drains, then the swapchain and its targets,
     // fences and pools, the renderer, the XR session, the device and the
     // Vulkan instance.
-    Ok(())
+    xr_exit::finish(result, &mut game, &mut host)
 }
 
 /// The game's view of the device: audio transport, haptics, profile storage.
@@ -1386,6 +1395,11 @@ impl Host for XrHost<'_> {
                     a.play(cmd);
                 }
             }
+            Cue::Accent { hand, amplitude } => {
+                if !self.pcm.milestone(hand, amplitude) {
+                    self.cue(Cue::Haptic { hand, amplitude, ms: 36 });
+                }
+            }
             Cue::Haptic { hand, amplitude, ms } => {
                 if self.pcm.add(hand, amplitude, ms) {
                     return;
@@ -1428,6 +1442,11 @@ impl Host for XrHost<'_> {
             a.controls().set_music_lowpass(hz, ms);
         }
     }
+    fn mute_warnings(&mut self) {
+        if let Some(a) = self.audio {
+            a.controls().mute_warnings(true);
+        }
+    }
     fn ambience(&mut self, bed: u8, level: f32) {
         if let Some(a) = self.audio {
             a.controls().set_ambience(bed, level);
@@ -1457,7 +1476,7 @@ fn locate_views(
     space: &xr::Space,
     time: xr::Time,
     out: &mut [xr::View; VIEW_COUNT as usize],
-) -> Res<(xr::ViewStateFlags, usize)> {
+) -> LoopResult<(xr::ViewStateFlags, usize)> {
     use xr::sys;
     let info = sys::ViewLocateInfo {
         ty: sys::ViewLocateInfo::TYPE,
@@ -1479,7 +1498,7 @@ fn locate_views(
         return Ok((sys::ViewStateFlags::EMPTY, count as usize));
     }
     if r.into_raw() < 0 {
-        return Err(format!("locate views: {r}"));
+        return Err(runtime("locate views")(r));
     }
     let flags = state.view_state_flags;
     let n = (count as usize).min(VIEW_COUNT as usize);
@@ -1761,7 +1780,7 @@ fn send_pcm(session: &xr::Session<xr::Vulkan>, hands: &Hands, pcm: &mut PcmHapti
                 let buzz = xr::HapticVibration::new()
                     .amplitude(buf[0])
                     .frequency(xr::FREQUENCY_UNSPECIFIED)
-                    .duration(xr::Duration::from_nanos((buf.len() as f64 * 1e9 / rate as f64) as i64));
+                    .duration(xr::Duration::from_nanos(i64::from(pcm.fallback_ms(h)) * 1_000_000));
                 let _ = hands.haptic.apply_feedback(session, hands.paths[h], &buzz);
                 let give_up = if result.is_err() {
                     pcm.set_rate(h, 0.0);
@@ -1861,12 +1880,12 @@ unsafe fn make_swapchain(
     session: &xr::Session<xr::Vulkan>,
     renderer: &Renderer,
     format: vk::Format,
-) -> Res<Swapchain> {
+) -> LoopResult<Swapchain> {
     let views = instance
         .enumerate_view_configuration_views(system, VIEW_TYPE)
-        .map_err(xe("view config views"))?;
+        .map_err(runtime("view config views"))?;
     if views.len() != VIEW_COUNT as usize {
-        return Err(format!("expected 2 views, got {}", views.len()));
+        return Err(format!("expected 2 views, got {}", views.len()).into());
     }
     // `adb shell setprop debug.pulsefire.scale 123` (then restart) renders
     // Quest 3's panel resolution; its recommendation is lower.
@@ -1894,10 +1913,10 @@ unsafe fn make_swapchain(
             array_size: VIEW_COUNT,
             mip_count: 1,
         })
-        .map_err(xe("create swapchain"))?;
+        .map_err(runtime("create swapchain"))?;
     let images: Vec<vk::Image> = handle
         .enumerate_images()
-        .map_err(xe("swapchain images"))?
+        .map_err(runtime("swapchain images"))?
         .into_iter()
         .map(vk::Image::from_raw)
         .collect();
@@ -1918,9 +1937,9 @@ unsafe fn warm_up(
     renderer: &mut Renderer,
     slot: usize,
     sc: &mut Swapchain,
-) -> Res<()> {
-    let image = sc.handle.acquire_image().map_err(xe("warm-up acquire"))? as usize;
-    sc.handle.wait_image(xr::Duration::INFINITE).map_err(xe("warm-up wait"))?;
+) -> LoopResult<()> {
+    let image = sc.handle.acquire_image().map_err(runtime("warm-up acquire"))? as usize;
+    sc.handle.wait_image(xr::Duration::INFINITE).map_err(runtime("warm-up wait"))?;
     device
         .begin_command_buffer(cmd, &vk::CommandBufferBeginInfo::default().flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT))
         .map_err(xe("warm-up begin"))?;
@@ -1930,16 +1949,9 @@ unsafe fn warm_up(
     device.end_command_buffer(cmd).map_err(xe("warm-up end"))?;
     device.reset_fences(&[fence]).map_err(xe("warm-up fence reset"))?;
     device.queue_submit(queue, &[vk::SubmitInfo::default().command_buffers(&[cmd])], fence).map_err(xe("warm-up submit"))?;
-    sc.handle.release_image().map_err(xe("warm-up release"))?;
-    device.wait_for_fences(&[fence], true, u64::MAX).map_err(xe("warm-up fence"))
-}
-
-fn xr_ok(what: &'static str, r: xr::sys::Result) -> Res<()> {
-    if r == xr::sys::Result::SUCCESS {
-        Ok(())
-    } else {
-        Err(format!("{what}: {r}"))
-    }
+    sc.handle.release_image().map_err(runtime("warm-up release"))?;
+    device.wait_for_fences(&[fence], true, u64::MAX).map_err(xe("warm-up fence"))?;
+    Ok(())
 }
 
 /// Swapchain created with `XrSwapchainCreateInfoFoveationFB`
@@ -1951,7 +1963,7 @@ unsafe fn make_foveated_swapchain(
     session: &xr::Session<xr::Vulkan>,
     format: vk::Format,
     resolution: vk::Extent2D,
-) -> Res<(xr::Swapchain<xr::Vulkan>, Vec<vk::Image>, Vec<vk::Image>)> {
+) -> LoopResult<(xr::Swapchain<xr::Vulkan>, Vec<vk::Image>, Vec<vk::Image>)> {
     use xr::sys::{self, Handle as _};
     let fp = instance.fp();
     let mut fov = sys::SwapchainCreateInfoFoveationFB {
@@ -2006,7 +2018,7 @@ unsafe fn make_foveated_swapchain(
         log::info!("density map {}x{} for {} images", m.width, m.height, count);
     }
     if maps.iter().any(|m| m.image == 0) {
-        return Err("runtime returned no density map image".into());
+        return Err("runtime returned no density map image".to_owned().into());
     }
     Ok((
         handle,
@@ -2017,21 +2029,21 @@ unsafe fn make_foveated_swapchain(
 
 /// Apply a fixed foveation level to the swapchain (XR_FB_foveation). The
 /// profile can be destroyed once applied.
-fn set_foveation(session: &xr::Session<xr::Vulkan>, sc: &xr::Swapchain<xr::Vulkan>, level: foveation::Level) -> Res<()> {
+fn set_foveation(session: &xr::Session<xr::Vulkan>, sc: &xr::Swapchain<xr::Vulkan>, level: foveation::Level) -> LoopResult<()> {
     use xr::sys;
     let ext = session
         .instance()
         .exts()
         .fb_swapchain_update_state
         .as_ref()
-        .ok_or("XR_FB_swapchain_update_state not loaded")?;
+        .ok_or_else(|| "XR_FB_swapchain_update_state not loaded".to_owned())?;
     let profile = session
         .create_foveation_profile(Some(xr::FoveationLevelProfile {
             level: sys::FoveationLevelFB::from_raw(level.raw()),
             vertical_offset: 0.0,
             dynamic: sys::FoveationDynamicFB::DISABLED,
         }))
-        .map_err(xe("foveation profile"))?;
+        .map_err(runtime("foveation profile"))?;
     let state = sys::SwapchainStateFoveationFB {
         ty: sys::SwapchainStateFoveationFB::TYPE,
         next: std::ptr::null_mut(),

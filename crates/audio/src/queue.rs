@@ -19,6 +19,9 @@ pub struct SfxCmd {
 }
 
 impl SfxCmd {
+    /// Independent of the low pitch class and bit 8 (minor third).
+    pub const HIGH_OCTAVE: u32 = 1 << 9;
+
     /// Milestone encodes the root pitch class and whether the third is minor.
     pub fn milestone_key(song: &str) -> u32 {
         crate::song::find(song).map_or(0, |s| {

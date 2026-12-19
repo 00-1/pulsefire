@@ -9,10 +9,11 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
 use std::sync::Arc;
 
 /// Lock-free controls written by gameplay/UI threads and read by the mixer
-/// once per callback. All values are f32 stored as bits.
+/// once per callback. Floating point values are stored as bits.
 pub struct MixerControls {
     music_gain: AtomicU32,
     sfx_gain: AtomicU32,
+    warnings_muted: AtomicBool,
     cutoff_hz: AtomicU32,
     sweep_ms: AtomicU32,
     speaker: AtomicBool,
@@ -26,8 +27,7 @@ const AMBIENCE_FULL: f32 = 0xFF_FFFF as f32;
 
 /// Cutoff at or above which the music low-pass is bypassed.
 pub const LOWPASS_OPEN_HZ: f32 = 18_000.0;
-/// The host asks for this sweep when a run ends in failure. Other
-/// low-pass effects during play must leave movement warnings audible.
+/// Music low-pass target when a run ends in failure.
 pub const FAIL_SWEEP_HZ: f32 = 150.0;
 
 impl Default for MixerControls {
@@ -35,6 +35,7 @@ impl Default for MixerControls {
         MixerControls {
             music_gain: AtomicU32::new(1.0f32.to_bits()),
             sfx_gain: AtomicU32::new(1.0f32.to_bits()),
+            warnings_muted: AtomicBool::new(false),
             cutoff_hz: AtomicU32::new(20_000.0f32.to_bits()),
             sweep_ms: AtomicU32::new(0f32.to_bits()),
             speaker: AtomicBool::new(false),
@@ -52,6 +53,14 @@ impl MixerControls {
     /// Settings volume for feedback sounds, 0..=1.
     pub fn set_sfx_volume(&self, v: f32) {
         self.sfx_gain.store(v.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
+    }
+    /// Suppress pending movement cues while a failed run plays out.
+    /// Loading or seeking a song restores them.
+    pub fn mute_warnings(&self, muted: bool) {
+        self.warnings_muted.store(muted, Ordering::Release);
+    }
+    pub fn warnings_muted(&self) -> bool {
+        self.warnings_muted.load(Ordering::Acquire)
     }
     /// Sweep the music low-pass to `hz` over `ms` (exponential). Use e.g.
     /// `(150.0, 1500.0)` for the fail sweep, `(900.0, 200.0)` for a menu
@@ -427,6 +436,7 @@ impl Mixer {
     /// Cut to song frame `frame`: voices and echo stop at once, with a few
     /// milliseconds of decay from the last level so the cut does not click.
     pub fn seek(&mut self, frame: i64) {
+        self.controls.mute_warnings(false);
         self.declick = self.last;
         (self.duck, self.duck_target) = (0.0, 0.0);
         // The declick tail replaces the low-pass ringing out on its own.
@@ -529,13 +539,23 @@ impl Mixer {
 
     /// Scheduled and immediate feedback share the same eight voices. Drop
     /// a cosmetic sound first, counting both steals and outright drops.
+    /// Movement warnings can also replace the oldest ordinary feedback.
     fn sfx_slot(&mut self, sfx: Sfx) -> Option<usize> {
         if let Some(i) = self.sfx.iter().position(|v| !v.active) {
             return Some(i);
         }
         self.stats.sfx_dropped_voices += 1;
         self.queue.count_voice_drop();
-        if sfx.cosmetic() { None } else { self.oldest_cosmetic_sfx() }
+        if sfx.cosmetic() {
+            return None;
+        }
+        let warning = matches!(sfx, Sfx::Obstacle(_));
+        self.sfx.iter().enumerate().filter_map(|(i, voice)| match voice.patch {
+            Patch::Sfx(old) if old.cosmetic() => Some((0, voice.serial, i)),
+            Patch::Sfx(Sfx::Obstacle(_)) => None,
+            Patch::Sfx(_) if warning => Some((1, voice.serial, i)),
+            _ => None,
+        }).min().map(|(_, _, i)| i)
     }
 
     fn drain_sfx(&mut self, remaining: &mut usize) {
@@ -547,7 +567,11 @@ impl Mixer {
             self.serial += 1;
             let var = (c.variant.wrapping_mul(2_654_435_761) >> 8) as f32 / (1u32 << 24) as f32;
             let freq = match c.sfx {
-                Sfx::Milestone | Sfx::Recover => midi_to_hz(60.0 + (c.variant & 15) as f32),
+                Sfx::Recover => midi_to_hz(60.0 + (c.variant & 15) as f32),
+                Sfx::Milestone => {
+                    let root = midi_to_hz(60.0 + (c.variant & 15) as f32);
+                    if c.variant & crate::SfxCmd::HIGH_OCTAVE != 0 { root * 2.0 } else { root }
+                },
                 Sfx::Shot => Sfx::shot_pitch(c.variant),
                 Sfx::HitPerfect | Sfx::HitGreat | Sfx::HoldTick => Sfx::tuned_hz(c.variant),
                 _ => 0.0,
@@ -572,13 +596,6 @@ impl Mixer {
                 }
             }
         }
-    }
-
-    /// The longest-playing cosmetic SFX voice, if any.
-    fn oldest_cosmetic_sfx(&self) -> Option<usize> {
-        (0..self.sfx.len())
-            .filter(|&i| matches!(self.sfx[i].patch, Patch::Sfx(s) if s.cosmetic()))
-            .min_by_key(|&i| self.sfx[i].serial)
     }
 
     /// Opens the layers `heat` has reached, and starts the fade of those it
@@ -748,9 +765,8 @@ impl Mixer {
             for i in first..self.next {
                 let e = self.events[i];
                 let Patch::Sfx(sfx @ Sfx::Obstacle(_)) = e.patch else { continue };
-                // A stop/section fade or the fail low-pass sweep can play
-                // past a pending warning. No more movement is required.
-                if self.fade.is_some_and(|(from, _)| e.frame >= from) || self.filter.target == FAIL_SWEEP_HZ {
+                // The deck can still be playing after movement has ended.
+                if self.fade.is_some_and(|(from, _)| e.frame >= from) || self.controls.warnings_muted() {
                     continue;
                 }
                 let at = 2 * (e.frame - first_frame).max(0) as usize;
@@ -966,10 +982,10 @@ mod tests {
         m.load(Arc::from([FrameEvent::obstacle(192, ObstacleCue::Right)]), 0);
         m.set_playing(true);
         m.render(&mut [0.0; 384]);
-        m.controls().set_music_lowpass(FAIL_SWEEP_HZ, 1500.0);
+        m.controls().mute_warnings(true);
         assert!(render_all(&mut m, 4800, 192).iter().all(|&s| s == 0.0));
-        m.controls().set_music_lowpass(1400.0, 100.0);
         m.seek(0);
+        m.controls().set_music_lowpass(FAIL_SWEEP_HZ, 1500.0);
         assert_eq!(onset(&render_all(&mut m, 4800, 192)), 193);
     }
 
@@ -1155,6 +1171,40 @@ mod tests {
         m.render(&mut buf);
         assert!(m.sfx.iter().all(|v| v.active && v.patch == Patch::Sfx(Sfx::Shot)));
         assert_eq!(m.stats.sfx_dropped_voices, 1);
+    }
+
+    #[test]
+    fn a_warning_survives_a_full_bank_of_shots_and_protects_other_warnings() {
+        let q = Arc::new(SfxQueue::new());
+        let mut m = Mixer::new(48_000, q.clone());
+        m.load(Arc::from([FrameEvent::obstacle(96, ObstacleCue::Left)]), 0);
+        m.set_playing(true);
+        for i in 0..SFX_VOICES as u32 {
+            assert!(q.push(sfx(Sfx::Shot, i)));
+        }
+        m.render(&mut [0.0; 192]);
+        assert!(m.sfx.iter().all(|v| v.active && v.patch == Patch::Sfx(Sfx::Shot)));
+        m.render(&mut [0.0; 192]);
+        assert_eq!(m.sfx[0].patch, Patch::Sfx(Sfx::Obstacle(ObstacleCue::Left)));
+        assert!(m.sfx[0].active && m.sfx[0].age() > 0.0);
+        assert_eq!(q.voice_drops(), 1);
+
+        // This time the oldest voice is itself a warning and the newest
+        // is expendable. Only after that may a shot give way.
+        let mut m = Mixer::new(48_000, q.clone());
+        m.load(Arc::from([FrameEvent::obstacle(96, ObstacleCue::Right), FrameEvent::obstacle(192, ObstacleCue::Duck)]), 0);
+        m.set_playing(true);
+        assert!(q.push(sfx(Sfx::Obstacle(ObstacleCue::Left), 0)));
+        for i in 1..SFX_VOICES as u32 - 1 {
+            assert!(q.push(sfx(Sfx::Shot, i)));
+        }
+        assert!(q.push(sfx(Sfx::HoldTick, 0)));
+        m.render(&mut [0.0; 576]);
+        assert_eq!(m.sfx[0].patch, Patch::Sfx(Sfx::Obstacle(ObstacleCue::Left)));
+        assert_eq!(m.sfx[SFX_VOICES - 1].patch, Patch::Sfx(Sfx::Obstacle(ObstacleCue::Right)));
+        assert_eq!(m.sfx[1].patch, Patch::Sfx(Sfx::Obstacle(ObstacleCue::Duck)));
+        assert_eq!(m.stats.sfx_dropped_voices, 2);
+        assert_eq!(q.voice_drops(), 3);
     }
 
     /// Steady-state gain (dB) of the SFX bus high-pass for a sine at `hz`.

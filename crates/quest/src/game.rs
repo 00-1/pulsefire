@@ -12,6 +12,9 @@
 
 mod grade;
 mod hold_input;
+mod listener;
+
+pub(crate) use listener::Listener;
 
 use self::grade::Grades;
 use self::hold_input::AimQueue;
@@ -25,6 +28,7 @@ use pulsefire_audio::SfxCmd;
 use pulsefire_core::chart::{Chart, Hand, NoteKind};
 use pulsefire_core::geom::{ray_sphere, Ray, Vec3};
 use pulsefire_core::judge::{Arena, HoldState, Input, InputKind, Judge, Judgement, Outcome, Part, Role, Target, TargetState};
+use pulsefire_core::obstacle::{Obstacle, Tracker};
 use pulsefire_core::replay::{head_at, pose_at, HandSample, PoseSample, Replay};
 use pulsefire_core::score::ScoreState;
 use pulsefire_game::aim::AimPlot;
@@ -36,6 +40,7 @@ use crate::armour;
 use crate::finale::{Finale, Finish};
 use crate::math::{self, Quat, QUAT_ID};
 use crate::mesh::{MeshId, MESH_COUNT, RING_INNER};
+use crate::obstacles;
 use crate::scenery::{self, beam, glow};
 use crate::show::{self, Show, ShowTrack};
 use crate::terrain;
@@ -123,6 +128,7 @@ impl HandPose {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Cue {
     Sfx(SfxCmd),
+    Accent { hand: usize, amplitude: f32 },
     Haptic { hand: usize, amplitude: f32, ms: u32 },
 }
 
@@ -515,8 +521,15 @@ pub struct Play {
     /// Trigger held per hand at the previous `hold_input` (release detection).
     was_held: [bool; 2],
     last_press: [i64; 2],
+    // A hold carried through pause resumes judging its hand at this song frame.
+    regrip_until: [i64; 2],
     /// Aim samples of held triggers waiting `late_grace` (see `hold_input`).
     aims: [AimQueue; 2],
+    /// Head samples as an obstacle passes, waiting like `aims`.
+    heads: AimQueue,
+    /// Obstacles for feedback: decided as they pass. The judge's own decide
+    /// the score from the same samples a little later.
+    dodge: Tracker,
     outcomes: Vec<Outcome>,
     tracers: Vec<Tracer>,
     particles: Vec<Voxel>,
@@ -528,6 +541,7 @@ pub struct Play {
     fx: Vec<Fx>,
     /// Display-clock seconds of the latest combo milestone / combo break.
     combo_swell: f64,
+    combo_ring: Option<[f32; 3]>,
     combo_break: f64,
     mine_hit: f64,
     heat: Heat,
@@ -547,6 +561,7 @@ pub struct Play {
     /// The raced run is another player's: their colour.
     rival: Option<[f32; 3]>,
     pub(crate) milestone_key: u32,
+    pub(crate) listener: Listener,
     /// The song's hit pitches; None (calibration, tests) plays them untuned.
     hit_notes: Option<Arc<HitNotes>>,
     /// Wrong-hand demo: bit 0 the first Left target done, bit 1 the first Right.
@@ -587,7 +602,10 @@ impl Play {
             pending: Vec::with_capacity(8),
             was_held: [false; 2],
             last_press: [i64::MIN; 2],
+            regrip_until: [i64::MIN; 2],
             aims: [AimQueue::default(); 2],
+            heads: AimQueue::default(),
+            dodge: Tracker::default(),
             outcomes: Vec::with_capacity(32),
             tracers: Vec::with_capacity(16),
             particles: Vec::with_capacity(MAX_PARTICLES),
@@ -596,6 +614,7 @@ impl Play {
             kicks: Vec::with_capacity(MAX_KICKS),
             fx: Vec::with_capacity(MAX_FX),
             combo_swell: f64::MIN,
+            combo_ring: None,
             combo_break: f64::MIN,
             mine_hit: f64::MIN,
             heat: Heat::default(),
@@ -607,6 +626,7 @@ impl Play {
             pace: None,
             rival: None,
             milestone_key: SfxCmd::milestone_key(&chart.song),
+            listener: Listener::new(a(arena.head), QUAT_ID),
             hit_notes: None,
             demo_fired: 0,
             demo_shot: None,
@@ -615,6 +635,7 @@ impl Play {
             rate,
             title: chart.title.clone(),
         };
+        p.dodge = p.judge.obstacles().clone();
         // Pose track for the whole song plus count-in and tail, allocated
         // now so recording never reallocates on the XR thread.
         let secs = p.judge.last_frame().max(0) as f64 / f64::from(rate) + 15.0;
@@ -724,6 +745,9 @@ impl Play {
     /// Once the edge has a song frame, trace and judge it without repeating
     /// the click, haptic or muzzle flash.
     pub(crate) fn queue_shot(&mut self, frame: i64, hand: Hand, pose: HandPose, t: f64) {
+        if frame < self.regrip_until[hand as usize] {
+            return;
+        }
         let dir = pose.forward();
         let ray = Ray { origin: v(pose.pos), dir: v(dir) };
         self.pending.push(Input { frame, hand, kind: InputKind::Press, ray });
@@ -847,6 +871,7 @@ impl Play {
                 self.tracers.push(Tracer { from: a(ray.origin), to: a(to), t0: t, colour: self.view.tracer.unwrap_or(self.view.hands[input.hand as usize]) });
             }
             InputKind::Release => self.was_held[h] = false,
+            InputKind::Head => self.dodge.sample(input.frame, input.ray.origin - self.judge.arena.head),
             InputKind::Aim | InputKind::Sync => {}
         }
         self.pending.push(input);
@@ -870,10 +895,56 @@ impl Play {
                 self.continue_update(i.frame, t, cues);
             }
         }
+        // Recorded heads come up to `late_grace` after their frame.
+        self.settle_dodge(now - self.judge.windows.late_grace, t, cues);
         if first {
             self.update(now, t, cues);
         } else {
             self.continue_update(now, t, cues);
+        }
+    }
+
+    /// Where the head is at song frame `frame` (as drawn), polled at `now`;
+    /// None while it is not tracked. Call before `update` each frame.
+    pub fn head_input(&mut self, now: i64, frame: i64, head: Option<[f32; 3]>, t: f64, cues: &mut Vec<Cue>) {
+        if let Some(h) = head.map(v) {
+            self.dodge.sample(frame, h - self.judge.arena.head);
+            if self.judge.obstacles().wants(frame) {
+                self.heads.push(frame, Input::head(frame, h).ray);
+            }
+        }
+        self.heads.drain_to(now - self.judge.windows.late_grace, Hand::Left, InputKind::Head, &mut self.pending);
+        self.settle_dodge(frame, t, cues);
+    }
+
+    /// A pause can fall between the dodge sound and the score settling
+    /// after late inputs. Only repeat a warning if both are still pending.
+    pub(crate) fn pending_obstacles(&self) -> &[Obstacle] {
+        let scored = self.judge.obstacles();
+        let (Some(score), Some(feedback)) = (scored.current(), self.dodge.current()) else { return &[] };
+        let first = score.frame.max(feedback.frame);
+        let list = scored.list();
+        &list[list.partition_point(|o| o.frame < first)..]
+    }
+
+    /// Feedback for an obstacle that has passed by song frame `frame`.
+    fn settle_dodge(&mut self, frame: i64, t: f64, cues: &mut Vec<Cue>) {
+        if !self.dodge.closes().is_some_and(|f| frame > f) {
+            return;
+        }
+        let Some((o, hit)) = self.dodge.close().filter(|_| self.fail_t.is_none()) else { return };
+        let (sfx, gain, amplitude, ms) = if hit { (Sfx::MineHit, 0.45, 0.8, 60) } else { (Sfx::Whoosh, 0.6, 0.25, 10) };
+        cues.push(Cue::Sfx(SfxCmd { sfx, pan: obstacles::pan(&o), gain, variant: o.frame as u32 }));
+        for hand in 0..2 {
+            cues.push(Cue::Haptic { hand, amplitude, ms });
+        }
+        if hit && self.view.reduce_motion {
+            // As for a mine: a still mark, out among the targets.
+            self.push_fx(Fx { kind: FxKind::Mark(Judgement::MineHit), pos: obstacles::mark(&o, a(self.judge.arena.head), self.judge.arena.strike), t0: t, colour: MINE_RIM });
+        } else if hit {
+            // The colours drain for a moment, as after a mine.
+            self.mine_hit = t;
+            obstacles::crash(&o, a(self.judge.arena.head), &mut self.particles, MAX_PARTICLES, t);
         }
     }
 
@@ -901,7 +972,7 @@ impl Play {
         self.judge.update_inputs(&self.pending, now, &mut self.outcomes);
         self.pending.clear();
         let before_mult = self.score.multiplier();
-        let mut milestone = false;
+        let mut milestone = None;
         for i in start..self.outcomes.len() {
             let o = self.outcomes[i];
             let (combo, points) = (self.score.combo, self.score.score);
@@ -924,7 +995,7 @@ impl Play {
                 self.last_err = Some((o.error as f32 * 1000.0 / self.rate as f32, t));
             }
             if combo_milestone(combo, self.score.combo) {
-                milestone = true;
+                milestone = Some((self.score.combo, a(o.pos)));
             }
             if combo >= 10 && self.score.combo == 0 {
                 self.combo_break = t;
@@ -953,10 +1024,13 @@ impl Play {
         let after_mult = self.score.multiplier();
         // One accent per update, however many thresholds were crossed.
         self.heat.set(show::heat_for(after_mult), t);
-        if milestone || after_mult > before_mult {
-            cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Milestone, pan: 0.0, gain: 0.5, variant: self.milestone_key }));
+        if milestone.is_some() || after_mult > before_mult {
+            self.combo_ring = milestone.map(|(_, pos)| pos);
+            let high = matches!(milestone, Some((200.., _)));
+            let variant = self.milestone_key | if high { SfxCmd::HIGH_OCTAVE } else { 0 };
+            cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Milestone, pan: 0.0, gain: 0.5, variant }));
             for hand in 0..2 {
-                cues.push(Cue::Haptic { hand, amplitude: 0.6, ms: 36 });
+                cues.push(if milestone.is_some() { Cue::Accent { hand, amplitude: 0.6 } } else { Cue::Haptic { hand, amplitude: 0.6, ms: 36 } });
             }
             self.combo_swell = t;
         }
@@ -1083,7 +1157,7 @@ impl Play {
     }
 
     fn feedback(&mut self, o: &Outcome, t: f64, cues: &mut Vec<Cue>) {
-        let pan = (o.pos.x / 4.0).clamp(-1.0, 1.0);
+        let pan = self.listener.pan(o.pos);
         let variant = o.note_id.unwrap_or(0);
         // The note due when this target was (`error` = shot - note frame).
         let tuned = self.hit_notes.as_ref().and_then(|n| n.at(o.frame - o.error)).map_or(variant, |n| Sfx::tuned_variant(n, variant));
@@ -1142,6 +1216,8 @@ impl Play {
                 self.push_fx(Fx { kind: FxKind::Ghost { size }, pos: a(o.pos), t0: t, colour: [0.35, 0.35, 0.4] });
                 return;
             }
+            // Answered as it passed (`settle_dodge`).
+            (Part::Obstacle, _) => return,
             _ => {}
         }
         // Use the tier earned on this shot, before the arena lights ease up.
@@ -1415,6 +1491,7 @@ impl Play {
             }
         }
 
+        obstacles::scene(scene, self.judge.obstacles().list(), frame, self.rate, head, live, pulse.kick);
         if live > 0.0 {
             self.hold_scene(frame, spin_time, live, grades, scene);
         }
@@ -1474,6 +1551,13 @@ impl Play {
             }
         }
 
+        // One fine outer rim beyond the grade shock. No second flash.
+        let age = (t - self.combo_swell) / SWELL_SECS;
+        if let Some(pos) = self.combo_ring.filter(|_| !calm && (0.0..1.0).contains(&age) && live > 0.0) {
+            let fade = 1.0 - age as f32;
+            let r = self.judge.radius * (4.5 - 2.5 * fade * fade);
+            scene.push(MeshId::Shock, pos, [r, r, 1.0], self.face_head(pos), [0.34, 0.23, 0.06, fade * live]);
+        }
         let swell = if calm { 0.0 } else { (-((t - self.combo_swell).max(0.0) / SWELL_SECS * 3.0) as f32).exp() };
         let broke = (1.0 - ((t - self.combo_break) / SWELL_SECS) as f32).clamp(0.0, 1.0);
         let (base, k) = (self.hud_base(), self.hud_scale());
@@ -2341,6 +2425,27 @@ mod tests {
     use pulsefire_core::chart::Difficulty;
 
     const RATE: u32 = 48_000;
+
+    #[test]
+    fn a_hit_obstacle_throws_blocks_unless_motion_is_reduced() {
+        use pulsefire_core::obstacle::Level;
+        let chart = Song::generate(find("ember-relay").unwrap()).chart(Difficulty::Hard);
+        for calm in [false, true] {
+            let mut p = Play::with_arena(&chart, RATE, Arena { obstacles: Level::Full, ..Arena::default() });
+            p.view.reduce_motion = calm;
+            let o = p.judge.obstacles().list()[0];
+            let mut cues = Vec::new();
+            // Stands still in its way, then one frame after it has passed.
+            for frame in [o.frame, o.frame + i64::from(RATE) / 10] {
+                p.head_input(frame, frame, Some([0.0, 1.6, 0.0]), 5.0, &mut cues);
+            }
+            // Heard and felt either way.
+            assert!(cues.iter().any(|c| matches!(c, Cue::Sfx(s) if s.sfx == Sfx::MineHit)));
+            assert_eq!(cues.iter().filter(|c| matches!(c, Cue::Haptic { .. })).count(), 2);
+            let marks = p.fx.iter().filter(|f| matches!(f.kind, FxKind::Mark(Judgement::MineHit))).count();
+            assert_eq!((p.particles.is_empty(), marks), (calm, usize::from(calm)), "reduce motion {calm}");
+        }
+    }
 
     #[test]
     fn gaze_point_lies_on_the_shell_along_the_head_forward() {
@@ -3212,6 +3317,7 @@ mod tests {
             match c {
                 Cue::Haptic { hand, amplitude, .. } => buzz[hand] = buzz[hand].max(amplitude),
                 Cue::Sfx(s) => sounds.push((s.sfx, s.gain)),
+                Cue::Accent { .. } => {}
             }
         }
         (p.particles.len(), sounds, buzz)
@@ -3259,6 +3365,27 @@ mod tests {
             }
             assert_eq!(p.score.combo, 0);
             assert_eq!(cues.iter().filter(|c| matches!(c, Cue::Haptic { .. })).count(), want, "combo {combo}");
+        }
+    }
+
+    #[test]
+    fn missing_regrip_breaks_at_reentry_and_the_other_hand_stays_live() {
+        let chart = Chart::parse(HOLD_CHART).unwrap();
+        let mut p = Play::new(&chart, RATE, [0.0, 1.6, 0.0]);
+        let mut cues = Vec::new();
+        let head = p.judge.targets()[0].frame;
+        let c = a(p.judge.position(&p.judge.targets()[0], head));
+        let pose = HandPose { pos: [0.0, 1.6, 0.0], rot: math::quat_look([c[0], c[1] - 1.6, c[2]]), valid: true };
+        p.shoot(head, Hand::Right, pose, 0.0, &mut cues);
+        let from = head + 6000;
+        p.update(from, 0.0, &mut cues);
+        p.resume_holds(from);
+        p.shoot(head, Hand::Left, pose, 0.0, &mut cues);
+        for f in [head, from - 1, from] {
+            p.hold_input(f, f, [false; 2], &[pose; 2], [None; 2]);
+            p.update(f, 0.0, &mut cues);
+            assert_eq!(p.score.holds_broken, u32::from(f == from));
+            assert_eq!(p.score.stray, 1);
         }
     }
 
@@ -3750,6 +3877,9 @@ mod tests {
         assert_eq!(p.score.combo, 25);
         assert_eq!(cues.iter().filter(|c| matches!(c, Cue::Sfx(s) if s.sfx == Sfx::Milestone)).count(), 1);
         assert!(cues.iter().any(|c| matches!(c, Cue::Sfx(s) if s.sfx == Sfx::Milestone && s.variant == SfxCmd::milestone_key("first-light"))));
+        for hand in 0..2 {
+            assert!(cues.contains(&Cue::Accent { hand, amplitude: 0.6 }));
+        }
         assert_eq!(p.combo_swell, 3.0);
         // Marks are capped so a burst can't flood the instance budget.
         for k in 0..20 {
@@ -3759,6 +3889,29 @@ mod tests {
         scene.clear();
         p.build_scene(tg.frame, 3.02, 0.0, &hands, &mut scene);
         assert!(scene.len() < 2000, "instance budget: {}", scene.len());
+    }
+
+    #[test]
+    fn two_hundred_lifts_the_triad_and_adds_one_optional_rim() {
+        let mut p = play();
+        let i = plain(&p, 0);
+        let tg = p.judge.targets()[i];
+        let hand = if tg.kind == NoteKind::Right { Hand::Right } else { Hand::Left };
+        p.score.combo = 199;
+        let mut cues = Vec::new();
+        p.shoot(tg.frame, hand, aim_at(&p, i, tg.frame), 2.0, &mut cues);
+        p.update(tg.frame + 10, 2.0, &mut cues);
+        assert!(cues.iter().any(|c| matches!(c, Cue::Sfx(s) if s.sfx == Sfx::Milestone && s.variant == (p.milestone_key | SfxCmd::HIGH_OCTAVE))));
+        let mut rings = |age, calm| {
+            p.view.reduce_motion = calm;
+            let mut sc = Scene::default();
+            p.build_scene(tg.frame, 2.0 + age, 0.0, &[HandPose::default(); 2], &mut sc);
+            sc.lists[MeshId::Shock as usize].len()
+        };
+        assert_eq!(rings(0.05, false), 2);
+        assert_eq!(rings(0.05, true), 0);
+        assert_eq!(rings(0.25, false), 1);
+        assert_eq!(rings(0.36, false), 0);
     }
 
     #[test]

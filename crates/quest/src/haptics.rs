@@ -14,6 +14,9 @@
 /// the longest cue (the fail, 120 ms) needs 240 at 2 kHz and 960 at 8 kHz.
 pub const MAX_SAMPLES: usize = 1024;
 
+// Keep single cues capped as before. Allow the full 132 ms accent at 8 kHz.
+const BUFFER: usize = 1056;
+
 /// Carrier frequency for a cue of `ms`: short cues are a high tick, hit
 /// thumps sit in the middle, long ones (mine) are a low thud.
 pub fn carrier_hz(ms: u32) -> f32 {
@@ -63,8 +66,9 @@ pub struct PartialWrites {
 /// Per-hand PCM rates and this frame's mixed one-shots.
 pub struct PcmHaptics {
     rate: [f32; 2],
-    buf: [[f32; MAX_SAMPLES]; 2],
+    buf: [[f32; BUFFER]; 2],
     len: [usize; 2],
+    buzz_ms: [u32; 2],
     partial: [PartialWrites; 2],
     /// One-shots refused in a row.
     refused: [u8; 2],
@@ -72,7 +76,7 @@ pub struct PcmHaptics {
 
 impl Default for PcmHaptics {
     fn default() -> Self {
-        PcmHaptics { rate: [0.0; 2], buf: [[0.0; MAX_SAMPLES]; 2], len: [0; 2], partial: Default::default(), refused: [0; 2] }
+        PcmHaptics { rate: [0.0; 2], buf: [[0.0; BUFFER]; 2], len: [0; 2], buzz_ms: [0; 2], partial: Default::default(), refused: [0; 2] }
     }
 }
 
@@ -81,6 +85,7 @@ impl PcmHaptics {
     pub fn set_rate(&mut self, hand: usize, rate: f32) {
         self.rate[hand] = if rate.is_finite() && rate > 0.0 { rate } else { 0.0 };
         self.len[hand] = 0;
+        self.buzz_ms[hand] = 0;
         self.refused[hand] = 0;
     }
 
@@ -95,6 +100,7 @@ impl PcmHaptics {
         if rate <= 0.0 {
             return false;
         }
+        self.buzz_ms[hand] = self.buzz_ms[hand].max(ms);
         let n = len(ms, rate);
         let buf = &mut self.buf[hand];
         for (i, s) in buf[..n].iter_mut().enumerate() {
@@ -104,6 +110,42 @@ impl PcmHaptics {
         }
         self.len[hand] = self.len[hand].max(n);
         true
+    }
+
+    /// Submit all three attacks together. A newer shot can interrupt the
+    /// tail. Never queue a delayed tap behind the next trigger.
+    pub fn milestone(&mut self, hand: usize, amplitude: f32) -> bool {
+        use pulsefire_audio::synth::MILESTONE_STEP_MS;
+        let rate = self.rate[hand];
+        let step = (rate * MILESTONE_STEP_MS as f32 / 1000.0).round() as usize;
+        let n = len(12, rate);
+        if step < n || step > (BUFFER - n) / 2 {
+            // Unusual rate: keep the original thump instead of clipping a tap.
+            return self.add(hand, amplitude, 36);
+        }
+        if !self.add(hand, amplitude, 12) {
+            return false;
+        }
+        self.buzz_ms[hand] = self.buzz_ms[hand].max(36);
+        let end = 2 * step + n;
+        let buf = &mut self.buf[hand];
+        let old = self.len[hand];
+        if old < end {
+            buf[old..end].fill(0.0);
+            self.len[hand] = end;
+        }
+        for i in 0..n {
+            let v = sample(amplitude, 12, rate, i);
+            for j in [step + i, 2 * step + i] {
+                buf[j] = (buf[j] + v).clamp(-1.0, 1.0);
+            }
+        }
+        true
+    }
+
+    /// If PCM is refused, never turn the gaps into continuous vibration.
+    pub fn fallback_ms(&self, hand: usize) -> u32 {
+        self.buzz_ms[hand]
     }
 
     /// The hand's mixed one-shot, if any cue came this frame, with its rate.
@@ -143,12 +185,34 @@ impl PcmHaptics {
     /// Call after sending (or dropping) the hand's one-shot.
     pub fn clear(&mut self, hand: usize) {
         self.len[hand] = 0;
+        self.buzz_ms[hand] = 0;
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn accent_gaps_are_silent_even_after_a_mine() {
+        let mut p = PcmHaptics::default();
+        assert!(!p.milestone(1, 0.6));
+        for hz in [1000, 2000, 8000] {
+            p.set_rate(0, hz as f32);
+            p.add(0, 1.0, 80);
+            p.clear(0);
+            p.add(0, 0.9, 25);
+            assert!(p.milestone(0, 0.3));
+            let (b, _) = p.pending(0).unwrap();
+            let ms = hz / 1000;
+            assert_eq!(p.fallback_ms(0), 36);
+            assert_eq!(b.len(), 132 * ms);
+            assert_eq!([b[0], b[60 * ms], b[120 * ms]], [1.0, 0.3, 0.3]);
+            for gap in [25 * ms..60 * ms, 72 * ms..120 * ms] {
+                assert!(b[gap].iter().all(|&v| v == 0.0));
+            }
+        }
+    }
 
     #[test]
     fn partial_writes_count_mixed_buffers_per_hand_and_interval() {

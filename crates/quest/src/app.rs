@@ -10,6 +10,9 @@
 //! request generation matches the running song; drawing uses the song frame
 //! at the predicted display time, shifted by the visual offset.
 
+mod play_space;
+pub use play_space::{PlaySpace, yaw_of};
+
 use pulsefire_core::modifier::Modifier;
 use pulsefire_core::pace::{Pace, PaceLine};
 use pulsefire_core::replay::Replay;
@@ -30,11 +33,12 @@ use crate::danger::{self, Danger};
 use crate::handloss::HandLoss;
 use crate::game::{self, Cue, HandPose, Play, Scene};
 use crate::mesh::MeshId;
-use crate::{reward_preview, runlog};
+use crate::{obstacle_audio, reward_preview, runlog};
 use crate::songbank::{self, Prepared, SongBank};
 use crate::perf::{Perf, ERR_TICKS};
 use crate::transport::Request;
 use pulsefire_core::judge::{Arena, Judgement, Part};
+use pulsefire_core::obstacle::Level;
 use pulsefire_game::menu::players::PLAYER_COLOURS;
 use pulsefire_game::ui::{self as gui, Align, Label, PanelPose};
 
@@ -57,10 +61,11 @@ pub const GAP_PAUSE_SECS: f64 = 0.3;
 const MAX_GAP_POLLS: usize = 64;
 const MAX_GAP_SHOTS: usize = 2 * MAX_GAP_POLLS;
 
-struct HoldPoll {
+struct GapPoll {
     ns: i64,
-    /// Predicted display time the hand poses were located at.
+    /// Predicted display time the head and hands were located at.
     display_ns: i64,
+    head: HandPose,
     hands: [HandPose; 2],
     held: [bool; 2],
     releases: [Option<i64>; 2],
@@ -99,7 +104,7 @@ enum StartFacing {
 /// Settings rows the Quest host applies, in row order within each tab
 /// (`menu::SettingsGroup`: INPUT, VISUAL, COMFORT, AUDIO; at most
 /// `menu::SETTINGS_ROWS` each).
-pub const VISIBLE_SETTINGS: [Key; 26] = [
+pub const VISIBLE_SETTINGS: [Key; 27] = [
     Key::InputOffset,
     Key::VisualOffset,
     Key::DominantHand,
@@ -115,6 +120,7 @@ pub const VISIBLE_SETTINGS: [Key; 26] = [
     Key::Arena,
     Key::Shell,
     Key::Seated,
+    Key::Obstacles,
     Key::RecentreOnStart,
     Key::ReduceMotion,
     Key::FloorGrid,
@@ -177,6 +183,7 @@ pub fn arena_of(p: &Profile, head: [f32; 3]) -> Arena {
     Arena {
         head: Vec3 { x: head[0], y: head[1], z: head[2] },
         seated: p.settings.flag(Key::Seated),
+        obstacles: p.settings.obstacles(),
         assist: p.settings.flag(Key::Assist),
         // The judge applies it on Easy charts only.
         lean: Some(p.settings.dominant_hand()),
@@ -205,6 +212,8 @@ pub trait Host {
     fn clear_player(&mut self, _player: usize) {}
     fn volumes(&mut self, music: f32, sfx: f32);
     fn lowpass(&mut self, hz: f32, ms: f32);
+    /// End movement prompts while the music continues after a failure.
+    fn mute_warnings(&mut self);
     /// The sound of the world around the player: a bed by
     /// `catalogue::theme`, level 0..=1. Called every frame.
     fn ambience(&mut self, _bed: u8, _level: f32) {}
@@ -519,10 +528,10 @@ struct EndlessDrop {
 }
 
 impl EndlessDrop {
-    fn request(&self, prep: &Prepared, count_in: &CountIn, rate: u32) -> Request {
+    fn request(&self, prep: &Prepared, count_in: &CountIn, rate: u32, warnings: impl Iterator<Item = FrameEvent>) -> Request {
         let events = &prep.events[..prep.events.partition_point(|e| e.frame < self.cut)];
         Request {
-            events: Some(count_in.schedule(events)),
+            events: Some(count_in.schedule_with(events, warnings)),
             start: count_in.start(),
             playing: true,
             // Never reached (the next drop is posted first). With a loop
@@ -553,7 +562,7 @@ struct EndlessCarry {
 #[derive(Default)]
 struct Gap {
     shots: Vec<Shot>,
-    polls: Vec<HoldPoll>,
+    polls: Vec<GapPoll>,
     /// Display time the anchor went missing; None while anchored.
     since: Option<f64>,
     /// Last visual song frame since start or resume. A gap holds this
@@ -819,6 +828,7 @@ impl App {
             if s.pose.valid && ray_hits(s.pose.pos, s.pose.forward(), c, START_TARGET_HIT) {
                 st.hit_t = Some(input.t);
                 self.recentre = true;
+                let pan = game::Listener::new(input.head, input.head_rot).pan(Vec3 { x: c[0], y: c[1], z: c[2] });
                 self.cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::HitPerfect, pan, gain: 0.9, variant: 0 }));
                 self.cues.push(Cue::Haptic { hand: s.hand, amplitude: 0.7, ms: 40 });
                 break;
@@ -1143,6 +1153,9 @@ impl App {
             // Pauses and missing anchors skip judgement. Observers still
             // read this frame and must not count the last hit again.
             r.play.clear_outcomes();
+            // Even in Watch, listen from the viewer, never the recorded head.
+            r.play.listener = game::Listener::new(input.head, input.head_rot);
+            let head = HandPose { pos: input.head, rot: input.head_rot, valid: input.head_rot.iter().any(|c| *c != 0.0) };
             let armed = if live { *r.gap.armed_ns.get_or_insert(input.now_ns) } else { i64::MAX };
             let shots = input.shots.iter().copied().filter(|s| s.mono_ns > armed);
             // XrHost suppresses a poll-thread click only on the frame that
@@ -1171,9 +1184,10 @@ impl App {
                 if r.watch.is_none() && r.gap.polls.len() < MAX_GAP_POLLS {
                     let start = r.gap.shots.len();
                     r.gap.shots.extend(shots.clone());
-                    r.gap.polls.push(HoldPoll {
+                    r.gap.polls.push(GapPoll {
                         ns: input.now_ns,
                         display_ns: input.display_ns,
+                        head,
                         hands: input.hands,
                         held: input.held,
                         releases: input.releases,
@@ -1260,7 +1274,7 @@ impl App {
                     let mut first = true;
                     // Hands are located at the predicted display time, where the
                     // hold cursor is drawn: aim samples are judged at that frame.
-                    let mut poll = |ns, display_ns, held, hands: &[HandPose; 2], releases: [Option<i64>; 2], edges: &[Shot]| {
+                    let mut poll = |ns, display_ns, held, hands: &[HandPose; 2], releases: [Option<i64>; 2], edges: &[Shot], head: &HandPose| {
                         if !in_pass(&ns) {
                             return;
                         }
@@ -1271,20 +1285,21 @@ impl App {
                         let frame = corrected(ns);
                         let aim_frame = drawn_frame(anc.song_frame(display_ns), visual_off);
                         r.play.hold_input(frame, aim_frame, held, hands, releases.map(|edge| edge.filter(in_pass).map(corrected)));
+                        // The only clear sample in a dodge can fall inside a gap.
+                        r.play.head_input(frame, aim_frame, head.valid.then_some(head.pos), input.t, &mut self.cues);
                         if first {
                             r.play.update(frame, input.t, &mut self.cues);
                             first = false;
                         } else {
                             r.play.continue_update(frame, input.t, &mut self.cues);
                         }
+                        r.play.record_pose(aim_frame, hands, head);
                     };
                     for p in r.gap.polls.drain(..) {
-                        poll(p.ns, p.display_ns, p.held, &p.hands, p.releases, &r.gap.shots[p.shots]);
+                        poll(p.ns, p.display_ns, p.held, &p.hands, p.releases, &r.gap.shots[p.shots], &p.head);
                     }
                     r.gap.shots.clear();
-                    poll(input.now_ns, input.display_ns, input.held, &input.hands, input.releases, input.shots);
-                    let head = HandPose { pos: input.head, rot: input.head_rot, valid: input.head_rot.iter().any(|c| *c != 0.0) };
-                    r.play.record_pose(display, &input.hands, &head);
+                    poll(input.now_ns, input.display_ns, input.held, &input.hands, input.releases, input.shots, &head);
                 }
                 let beat = r.prep.beat_index(now, self.rate);
                 if let Some(hz) = r.danger.update(&r.play.score, beat, input.t, r.play.milestone_key, &mut self.cues) {
@@ -1330,6 +1345,7 @@ impl App {
                 } else if r.end_t.is_none() && r.section.is_none() {
                     if r.play.score.failed {
                         r.end_t = Some(input.t + FAIL_SECS);
+                        host.mute_warnings();
                         host.lowpass(pulsefire_audio::mixer::FAIL_SWEEP_HZ, 1500.0);
                     } else if let Some(d) = &r.endless {
                         drop_cleared = r.play.finished() && now > d.end;
@@ -1442,13 +1458,22 @@ impl App {
         // Calibration step 3: judged like a song, with both offsets applied.
         let mut verified = None;
         if let Some(v) = &mut self.verify {
-            if let Some(anc) = input.clock.filter(|(_, g)| *g == v.gen).map(|(a, _)| a) {
+            let clock = input.clock.filter(|(_, g)| *g == v.gen).map(|(a, _)| a);
+            // CHECK should feel like a song even if the grade has to wait.
+            if v.live {
+                for s in input.shots {
+                    let seed = clock.map_or(s.mono_ns, |a| a.song_frame(s.mono_ns) - input_off);
+                    v.play.trigger_feedback(s.hand, seed, input.t, &mut self.cues);
+                }
+            }
+            if let Some(anc) = clock {
                 let now = anc.song_frame(input.now_ns) - input_off;
+                v.play.listener = game::Listener::new(input.head, input.head_rot);
                 v.last_frame = now;
                 v.last_drawn = drawn_frame(anc.song_frame(input.display_ns), visual_off);
                 for s in self.cal_shots.drain(..) {
                     let hand = if s.hand == 0 { Hand::Left } else { Hand::Right };
-                    v.play.shoot(anc.song_frame(s.mono_ns) - input_off, hand, s.pose, input.t, &mut self.cues);
+                    v.play.queue_shot(anc.song_frame(s.mono_ns) - input_off, hand, s.pose, input.t);
                 }
                 v.live = true;
                 v.play.update(now, input.t, &mut self.cues);
@@ -1483,6 +1508,11 @@ impl App {
         let hit_gain = settings.get(Key::HitVolume) as f32 / 100.0;
         for c in self.cues.drain(..) {
             match c {
+                Cue::Accent { hand, amplitude } => {
+                    if haptic_scale > 0.0 {
+                        host.cue(Cue::Accent { hand, amplitude: (amplitude * haptic_scale).min(1.0) });
+                    }
+                }
                 Cue::Haptic { hand, amplitude, ms } => {
                     if haptic_scale > 0.0 {
                         host.cue(Cue::Haptic { hand, amplitude: (amplitude * haptic_scale).min(1.0), ms });
@@ -1933,7 +1963,7 @@ impl App {
                     let prep = ready.clone();
                     let t = Tutorial::new();
                     // The lessons' demos are placed by hand: no Easy lane bias.
-                    let play = Play::with_arena(&t.chart(TUTORIAL_FIRST_BAR), self.rate, Arena { lean: None, ..arena_of(&self.fe.profile, head) });
+                    let play = Play::with_arena(&t.chart(TUTORIAL_FIRST_BAR), self.rate, Arena { lean: None, obstacles: Level::Off, ..arena_of(&self.fe.profile, head) });
                     (prep, play, Some(t))
                 } else {
                     let prep = ready.clone();
@@ -1977,9 +2007,10 @@ impl App {
                 let start = count_in.start();
                 let loop_fade = section.as_ref().map_or(0, |l| l.fade);
                 let endless = endless.map(|e| e.0);
+                let warnings = obstacle_audio::warnings(&prep, &play);
                 let gen = host.post(match &endless {
-                    Some(e) => e.request(&prep, &count_in, self.rate),
-                    None => Request { events: Some(count_in.schedule(&prep.events)), start, playing: true, loop_end, loop_fade, delay_secs: Some(prep.delay_secs), music_trim: Some(prep.music_trim) },
+                    Some(e) => e.request(&prep, &count_in, self.rate, warnings),
+                    None => Request { events: Some(count_in.schedule_with(&prep.events, warnings)), start, playing: true, loop_end, loop_fade, delay_secs: Some(prep.delay_secs), music_trim: Some(prep.music_trim) },
                 });
                 host.lowpass(20_000.0, 100.0);
                 self.preview = None;
@@ -2028,7 +2059,8 @@ impl App {
                             r.play.set_modifier(modifier);
                             r.play.tune(&r.prep.hit_notes);
                             r.play.set_no_fail(true);
-                            r.gen = host.post(Request { events: Some(r.count_in.schedule(&r.prep.events)), start: l.loop_start, playing: true, loop_end: Some(l.loop_end), loop_fade: l.fade, delay_secs: Some(r.prep.delay_secs), music_trim: Some(r.prep.music_trim) });
+                            let warnings = obstacle_audio::warnings(&r.prep, &r.play);
+                            r.gen = host.post(Request { events: Some(r.count_in.schedule_with(&r.prep.events, warnings)), start: l.loop_start, playing: true, loop_end: Some(l.loop_end), loop_fade: l.fade, delay_secs: Some(r.prep.delay_secs), music_trim: Some(r.prep.music_trim) });
                             r.last_frame = l.loop_start;
                         } else {
                             // Rewind into a count-in so the player re-enters on the beat:
@@ -2039,12 +2071,14 @@ impl App {
                             // beats earlier followed by silent beats.
                             let from = p.max(r.resume_from).max(0);
                             r.resume_from = from;
+                            r.play.resume_holds(from);
                             let first = r.prep.beat_index(from, self.rate) - COUNT_IN_BEATS;
                             r.count_in = CountIn::new(&r.prep, first, COUNT_IN_BEATS as usize, self.rate);
                             let start = r.count_in.start();
+                            let warnings = obstacle_audio::warnings(&r.prep, &r.play);
                             r.gen = host.post(match &r.endless {
-                                Some(e) => e.request(&r.prep, &r.count_in, self.rate),
-                                None => Request { events: Some(r.count_in.schedule(&r.prep.events)), start, playing: true, loop_end: None, loop_fade: 0, delay_secs: Some(r.prep.delay_secs), music_trim: Some(r.prep.music_trim) },
+                                Some(e) => e.request(&r.prep, &r.count_in, self.rate, warnings),
+                                None => Request { events: Some(r.count_in.schedule_with(&r.prep.events, warnings)), start, playing: true, loop_end: None, loop_fade: 0, delay_secs: Some(r.prep.delay_secs), music_trim: Some(r.prep.music_trim) },
                             });
                             r.last_frame = start;
                         }
@@ -2298,7 +2332,7 @@ impl App {
                 self.cal_shots.clear();
                 let chart = pulsefire_core::calibration::verify_chart();
                 // Straight-ahead targets: no Easy lane bias in the timing check.
-                let mut play = Play::with_arena(&chart, self.rate, Arena { lean: None, ..arena_of(&self.fe.profile, head) });
+                let mut play = Play::with_arena(&chart, self.rate, Arena { lean: None, obstacles: Level::Off, ..arena_of(&self.fe.profile, head) });
                 play.set_no_fail(true);
                 // Neutral arena palette: not any song's.
                 play.view = view_of(&self.fe.profile, "calibration");
@@ -2342,38 +2376,6 @@ impl WithHands for MenuInput {
     }
 }
 
-/// Offset of the host's play space in its root (STAGE) space: a yaw about
-/// +Y and a floor position (y stays at the root's floor). The arena is built
-/// facing -Z of the play space, so recentring turns it to face the player.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct PlaySpace {
-    pub yaw: f32,
-    pub pos: [f32; 3],
-}
-
-impl PlaySpace {
-    /// Re-anchored on a head seen at `head` facing `yaw` in this play space:
-    /// in the result, that head stands at x = z = 0 facing -Z.
-    pub fn recentred(&self, head: [f32; 3], yaw: f32) -> PlaySpace {
-        let (s, c) = self.yaw.sin_cos();
-        let pos = [self.pos[0] + head[0] * c + head[2] * s, self.pos[1], self.pos[2] - head[0] * s + head[2] * c];
-        let yaw = (self.yaw + yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
-        PlaySpace { yaw, pos }
-    }
-
-    /// Rotation of the play space in the root (x, y, z, w).
-    pub fn orientation(&self) -> crate::math::Quat {
-        let (s, c) = (0.5 * self.yaw).sin_cos();
-        [0.0, s, 0.0, c]
-    }
-
-    /// A play-space point in root coordinates.
-    pub fn to_root(&self, p: [f32; 3]) -> [f32; 3] {
-        let r = crate::math::quat_rotate(self.orientation(), p);
-        [r[0] + self.pos[0], r[1] + self.pos[1], r[2] + self.pos[2]]
-    }
-}
-
 /// Whether a ray from `origin` along unit `dir` passes within `radius` of
 /// `c` ahead of the origin.
 fn ray_hits(origin: [f32; 3], dir: [f32; 3], c: [f32; 3], radius: f32) -> bool {
@@ -2381,12 +2383,6 @@ fn ray_hits(origin: [f32; 3], dir: [f32; 3], c: [f32; 3], radius: f32) -> bool {
     let along = v[0] * dir[0] + v[1] * dir[1] + v[2] * dir[2];
     let d2 = v[0] * v[0] + v[1] * v[1] + v[2] * v[2] - along * along;
     along > 0.0 && d2 <= radius * radius
-}
-
-/// Yaw (radians, about +Y) of a head orientation, matching `PanelPose`.
-pub fn yaw_of(q: crate::math::Quat) -> f32 {
-    let f = crate::math::quat_rotate(q, [0.0, 0.0, -1.0]);
-    (-f[0]).atan2(-f[2])
 }
 
 /// Shrinks `quads` about the eye (same angles, same angular size) until
@@ -2506,6 +2502,9 @@ mod tests {
         fn lowpass(&mut self, hz: f32, _ms: f32) {
             self.lowpass = hz;
         }
+        fn mute_warnings(&mut self) {
+            self.deck.mixer.controls().mute_warnings(true);
+        }
         fn ambience(&mut self, bed: u8, level: f32) {
             self.ambience = (bed, level);
         }
@@ -2606,7 +2605,7 @@ mod tests {
                 t: self.t_ns as f64 / 1e9,
                 now_ns: self.t_ns,
                 display_ns: self.t_ns,
-                head: [0.0, 1.6, 0.0],
+                head: self.dodge(),
                 head_rot: self.head_rot,
                 yaw: 0.0,
                 hands: [0, 1].map(|h| HandPose { valid: self.tracked[h] || self.inferred[h], ..hand }),
@@ -2673,6 +2672,12 @@ mod tests {
 
         /// Like `shots_for_due_notes`, and also keeps the trigger down and
         /// the aim on the cursor while a hold is active.
+        /// The head, out of the way of walls and beams.
+        fn dodge(&self) -> [f32; 3] {
+            let w = self.app.run.as_ref().map_or(Vec3::ZERO, |r| r.play.judge.obstacles().dodge(r.last_frame, RATE));
+            [w.x, 1.6 + w.y, w.z]
+        }
+
         fn bot(&mut self) -> (Vec<Shot>, Option<[f32; 3]>) {
             let (shots, mut aim) = self.shots_for_due_notes();
             // A trigger is down on its press frame.
@@ -2923,7 +2928,10 @@ mod tests {
                 }
             }
             rig.no_clock = gaps && !shots.is_empty();
+            rig.host.cues.clear();
             rig.step(&shots, None, false);
+            let clicks = rig.host.cues.iter().filter(|c| matches!(c, Cue::Sfx(s) if s.sfx == Sfx::Shot)).count();
+            assert_eq!(clicks, shots.len(), "one CHECK click in the press frame only");
             drew_targets |= rig.app.verify.is_some() && gems(&rig) > menu_gems;
         }
         assert!(drew_targets);
@@ -3082,6 +3090,8 @@ mod tests {
     fn endless_change_with_a_recentre_waiting(served: bool) {
         use pulsefire_game::Act;
         let mut rig = Rig::new();
+        // Nothing may score: walls passed would.
+        rig.app.fe.profile.settings.set(Key::Obstacles, 0);
         rig.press(Act::Tour);
         rig.press(Act::PrevTour);
         rig.press(Act::StartTour);
@@ -3218,6 +3228,7 @@ mod tests {
             assert!(n < 90 * 300, "never failed");
         }
         assert!(rig.app.run.as_ref().unwrap().play.score.failed);
+        assert!(rig.host.deck.mixer.controls().warnings_muted());
         rig.app.pause(&mut rig.host);
         assert_eq!(rig.app.screen(), Screen::Playing, "no PAUSED over the fail sweep");
         assert!(rig.app.run.as_ref().unwrap().paused_frame.is_none());
@@ -3510,6 +3521,28 @@ mod tests {
     }
 
     #[test]
+    fn live_music_gets_the_runs_warnings_without_changing_the_preview() {
+        use pulsefire_audio::synth::Patch;
+        let mut rig = Rig::new();
+        let song = pulsefire_audio::song::CATALOGUE.iter().position(|s| s.id == "glasswork").unwrap();
+        let alerts = |events: &[FrameEvent]| {
+            events.iter().copied().filter(|e| matches!(e.patch, Patch::Sfx(Sfx::Obstacle(_)))).collect::<Vec<_>>()
+        };
+        rig.app.fe.profile.settings.set(Key::RecentreOnStart, 0);
+        for level in [2, 1, 0] {
+            rig.app.fe.profile.settings.set(Key::Obstacles, level);
+            let start = Command::StartSong { song, difficulty: Difficulty::Normal, no_fail: true, speed_pct: 100, section: None };
+            rig.app.command(start, &mut rig.host, [0.0, 1.6, 0.0]);
+            rig.host.deck.render(&mut rig.buf);
+            let r = rig.app.run.as_ref().unwrap();
+            let events = alerts(rig.host.deck.mixer.events());
+            assert_eq!(events.is_empty(), level == 0);
+            assert_eq!(events, obstacle_audio::warnings(&r.prep, &r.play).collect::<Vec<_>>());
+            assert!(alerts(&r.prep.events).is_empty());
+        }
+    }
+
+    #[test]
     fn a_pause_in_the_start_count_in_replays_it_into_frame_0() {
         let mut rig = Rig::new();
         rig.start_tutorial();
@@ -3679,6 +3712,30 @@ mod tests {
         let perfect = rig.host.cues.iter().filter(|c| matches!(c, Cue::Sfx(s) if s.sfx == Sfx::HitPerfect)).count();
         assert!(rig.host.cues.iter().all(|c| !matches!(c, Cue::Sfx(s) if s.sfx == Sfx::HitPerfect && Sfx::tuned_hz(s.variant) < 400.0)), "hits ring in the song's key");
         assert!(perfect > 5, "{perfect} perfect hits");
+    }
+
+    #[test]
+    fn turning_moves_the_hit_but_keeps_the_trigger_click_in_hand() {
+        for side in [-1.0, 1.0] {
+            let mut rig = Rig::new();
+            rig.press(pulsefire_game::Act::Play);
+            rig.press(pulsefire_game::Act::Start);
+            rig.head_rot = math::quat_look([side, 0.0, 0.0]);
+            rig.host.cues.clear();
+            for _ in 0..90 * 20 {
+                let (shots, aim) = rig.bot();
+                rig.step(&shots, aim, false);
+                if rig.app.run.as_ref().unwrap().play.score.perfect > 0 {
+                    break;
+                }
+            }
+            let pan = |kind| rig.host.cues.iter().find_map(|c| match c {
+                Cue::Sfx(s) if s.sfx == kind => Some(s.pan),
+                _ => None,
+            }).unwrap();
+            assert!(pan(Sfx::HitPerfect) * side < -0.7);
+            assert_eq!(pan(Sfx::Shot).abs(), 0.5);
+        }
     }
 
     /// 24 s of a song with the bot; with `gaps`, every second the anchor
@@ -3921,6 +3978,57 @@ mod tests {
             let now = rig.song_now(run.gen).unwrap();
             let ahead_ms = (drawn - now) as f64 * 1e3 / f64::from(RATE);
             assert!((ahead_ms - f64::from(offset)).abs() < 35.0, "offset {offset}: drawn {ahead_ms:.0} ms ahead");
+        }
+    }
+
+    #[test]
+    fn a_clock_gap_preserves_dodges_collisions_and_replay_poses() {
+        use pulsefire_core::judge::InputKind;
+        use pulsefire_game::Act;
+        let chart = pulsefire_core::chart::Chart::parse(
+            "pulsefire-chart 1\nsong t\nseed 0x1\ndifficulty normal\nppq 480\ntempo 0 120.0\ntap 960 1 any d2\ntap 9600 2 any d2\n"
+        ).unwrap();
+        let drive = |gap: bool, dodge: bool| {
+            let mut rig = Rig::new();
+            rig.press(Act::Play);
+            rig.press(Act::Start);
+            let run = rig.app.run.as_mut().unwrap();
+            let arena = Arena { obstacles: Level::Full, ..run.play.judge.arena };
+            run.play = Play::with_arena(&chart, RATE, arena);
+            let gen = run.gen;
+            let obstacle = *run.play.judge.obstacles().current().unwrap();
+            let beat = Anchor { epoch: 1, frame: obstacle.frame, ns: rig.t_ns + 200_000_000, rate: RATE, origin: 0 };
+            // 10 ms display lead. Lose the last three polls of a narrow
+            // escape, or the entire window when the player stays put.
+            let missing = if dodge { 0..=2 } else { -8..=2 };
+            for k in -10..=15 {
+                let display_ns = beat.ns + k * 10_000_000;
+                // An untracked pose at the beat must never save a collision.
+                let clear = k == 0 || (dodge && k == 1);
+                let pos = arena.head + if clear { obstacle.way_out() } else { Vec3::ZERO };
+                let input = Input {
+                    t: display_ns as f64 / 1e9,
+                    now_ns: display_ns - 10_000_000,
+                    display_ns,
+                    clock: (!(gap && missing.contains(&k))).then_some((beat, gen)),
+                    head: [pos.x, pos.y, pos.z],
+                    head_rot: if k == 0 { [0.0; 4] } else { math::QUAT_ID },
+                    aim_tracked: [true; 2],
+                    ..Default::default()
+                };
+                rig.app.frame(&input, &mut rig.host, &mut rig.scene);
+            }
+            let play = &rig.app.run.as_ref().unwrap().play;
+            let (back, _) = play.replay.play_back(&chart).unwrap();
+            for score in [&play.score, &back] {
+                assert_eq!((score.obstacles_hit, score.obstacles_passed), if dodge { (0, 1) } else { (1, 0) });
+            }
+            let heads: Vec<_> = play.replay.inputs.iter().copied().filter(|i| i.kind == InputKind::Head).collect();
+            assert!(!heads.is_empty());
+            (heads, play.replay.poses.clone())
+        };
+        for dodge in [false, true] {
+            assert_eq!(drive(true, dodge), drive(false, dodge));
         }
     }
 
@@ -4655,6 +4763,8 @@ mod tests {
     #[test]
     fn best_run_saves_its_replay_and_watch_replay_reproduces_the_score() {
         let mut rig = Rig::new();
+        // The head stays put, so its gaze can be checked exactly.
+        rig.app.fe.profile.settings.set(Key::Obstacles, 0);
         rig.press(pulsefire_game::Act::Play);
         rig.press(pulsefire_game::Act::Start);
         assert_eq!(rig.app.screen(), Screen::Playing);
@@ -5074,6 +5184,8 @@ mod tests {
         rig.host.cues.clear();
         rig.step(&[hit], Some(aim), false);
         assert!(rig.host.cues.iter().any(|c| matches!(c, Cue::Sfx(s) if s.sfx == Sfx::HitPerfect)));
+        assert!(rig.host.cues.iter().any(|c| matches!(c, Cue::Sfx(s) if s.sfx == Sfx::Shot && s.pan > 0.0)), "right trigger");
+        assert!(rig.host.cues.iter().any(|c| matches!(c, Cue::Sfx(s) if s.sfx == Sfx::HitPerfect && s.pan.abs() < 1e-5)), "centre gem");
         assert!(rig.app.take_recentre(), "hit asks the host to recentre");
         assert!(!rig.app.take_recentre(), "once");
         assert!(rig.app.can_recentre(), "no run yet: the play space may move");
@@ -5115,36 +5227,5 @@ mod tests {
             rig.step(&[], None, false);
         }
         assert!(rig.app.run.is_none() && rig.app.start_target().is_none() && rig.app.pending.is_none());
-    }
-
-    #[test]
-    fn play_space_recentre_puts_the_head_at_the_origin_facing_forward() {
-        let close = |a: [f32; 3], b: [f32; 3]| (0..3).all(|i| (a[i] - b[i]).abs() < 1e-4);
-        let p0 = PlaySpace::default();
-        let head = [1.0, 1.6, 2.0];
-        let p1 = p0.recentred(head, 0.5);
-        assert!((p1.yaw - 0.5).abs() < 1e-6);
-        assert!(close(p1.to_root([0.0, 1.6, 0.0]), head), "head now at the play-space origin");
-        assert!((yaw_of(p1.orientation()) - 0.5).abs() < 1e-5, "play-space -Z is where the head faced");
-        assert_eq!(p1.pos[1], 0.0, "floor height kept");
-        // Again from the recentred space: head seen in play-space coordinates.
-        let head2 = [0.5, 1.7, -1.0];
-        let root2 = p1.to_root(head2);
-        let p2 = p1.recentred(head2, -0.2);
-        assert!((p2.yaw - 0.3).abs() < 1e-5);
-        assert!(close(p2.to_root([0.0, 1.7, 0.0]), root2));
-        // Forward in play space 2 = the head's forward in root.
-        let fwd_root = math::quat_rotate(p1.orientation(), math::quat_rotate(math::quat_axis_angle([0.0, 1.0, 0.0], -0.2), [0.0, 0.0, -1.0]));
-        assert!(close(math::quat_rotate(p2.orientation(), [0.0, 0.0, -1.0]), fwd_root));
-        // Yaw wraps into (-pi, pi].
-        let p3 = PlaySpace { yaw: 3.0, pos: [0.0; 3] }.recentred([0.0; 3], 1.0);
-        assert!((p3.yaw - (4.0 - std::f32::consts::TAU)).abs() < 1e-5);
-    }
-
-    #[test]
-    fn yaw_matches_panel_convention() {
-        let q = math::quat_axis_angle([0.0, 1.0, 0.0], 0.5);
-        assert!((yaw_of(q) - 0.5).abs() < 1e-5);
-        assert!(yaw_of(math::QUAT_ID).abs() < 1e-6);
     }
 }

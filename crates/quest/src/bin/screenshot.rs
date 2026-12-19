@@ -68,7 +68,7 @@ const MAX_KVERTS: f64 = 100.0;
 
 impl Camera<'_> {
     /// Render `scene` from the fixed head pose and write a stereo PNG;
-    /// returns the instance count drawn.
+    /// returns the instances drawn or culled, so a dropped one is missed.
     fn capture(&mut self, scene: &Scene, path: &Path) -> usize {
         self.capture_checked(scene, path, |_| {})
     }
@@ -92,7 +92,7 @@ impl Camera<'_> {
             let work = Work { instances: scene.len(), screens: a[1].saturating_sub(blank) as f64 / eyes, glow: a[1].saturating_sub(b[1]) as f64 / eyes, kverts: a[0] as f64 / f64::from(VIEW_COUNT) / 1e3 };
             self.work.push((name, work));
         }
-        self.renderer.last_instances as usize
+        self.renderer.last_instances + self.renderer.last_culled
     }
 
     /// Draw a frame, optionally to a PNG; returns the vertex and fragment
@@ -458,6 +458,7 @@ unsafe fn run(out: &Path) {
     arena_gallery(&mut cam, out);
     mine_gallery(&mut cam, out);
     armour_gallery(&mut cam, out);
+    obstacle_gallery(&mut cam, out);
     show_gallery(&mut cam, out);
     debris_gallery(&mut cam, out);
     if std::env::args().nth(2).as_deref() != Some("arenas") {
@@ -716,6 +717,11 @@ fn expert_peaks(cam: &mut Camera, out: &Path) {
                 }).sum::<usize>();
             // Use the display step for deduplication even if audio stood still.
             instances.observe(n, step, &d.scene);
+            // The former peak had PERFECT across both cyan and amber.
+            // Keep this comparison even when fewer text tiles move the peak.
+            if id == "static-bloom" && step == 11_729 {
+                cam.capture(&d.scene, &out.join("grades-static-bloom.png"));
+            }
             let distinct = d.scene.lists.iter().zip(&unique)
                 .map(|(list, &count)| list.len() * count).sum::<usize>()
                 + d.scene.ground.iter().map(|g| terrain[usize::from(g.piece)][usize::from(g.behind)]).sum::<usize>();
@@ -851,6 +857,40 @@ fn armour_gallery(cam: &mut Camera, out: &Path) {
 
 fn play_targets(chart: &pulsefire_core::Chart) -> Vec<pulsefire_core::judge::Target> {
     Play::new(chart, RATE, HEAD).judge.targets().to_vec()
+}
+
+/// Walls and beams coming up in four worlds, as `obstacle-<song>-<kind>-<cm>.png`:
+/// the first of each kind, far off and close by.
+fn obstacle_gallery(cam: &mut Camera, out: &Path) {
+    use pulsefire_core::obstacle::Level;
+    for id in ["glasswork", "ember-relay", "undertow", "static-bloom"] {
+        let song = Song::generate(find(id).expect("song"));
+        let chart = song.chart(Difficulty::Hard);
+        let arena = pulsefire_core::judge::Arena { obstacles: Level::Full, ..Default::default() };
+        let list = Play::with_arena(&chart, RATE, arena).judge.obstacles().list().to_vec();
+        let mut seen = Vec::new();
+        for o in list {
+            if seen.contains(&o.kind) {
+                continue;
+            }
+            seen.push(o.kind);
+            for metres in [12.0f32, 3.5] {
+                let mut play = Play::with_arena(&chart, RATE, arena);
+                play.view = pulsefire::app::view_of(&Profile::default(), id);
+                let frame = o.frame - (metres / o.speed * RATE as f32) as i64;
+                let hit = play.judge.targets().iter().filter(|t| t.kind != NoteKind::Mine && t.frame < frame).count();
+                if hit > 0 {
+                    render_frame(&mut play, hit);
+                }
+                let t = frame as f64 / f64::from(RATE);
+                play.update(frame, t, &mut Vec::new());
+                let hands = hands_for(&play, frame);
+                let mut scene = Scene::default();
+                play.build_scene_with(frame, t, chart.tempo.beat_at_seconds(t), None, true, &hands, &mut scene);
+                cam.capture(&scene, &out.join(format!("obstacle-{id}-{:?}-{:.0}.png", o.kind, metres * 100.0)));
+            }
+        }
+    }
 }
 
 /// A hit breaking up and a miss crumbling, as `debris-<what>.png`.

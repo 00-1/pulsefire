@@ -171,6 +171,7 @@ fn main() {
         perfect_run: false,
         max_combo: 212,
         counts: [180, 28, 4, 0, 0, 2],
+        obstacles: (12, 12),
         timing_ms: Some((14.6, 21.3)),
         // A slightly late player: ~N(+14.6 ms, 21 ms) over 212 hits.
         hist: histogram(&late_errors(212, 14.6, 21.3), 48_000),
@@ -271,6 +272,9 @@ fn main() {
     s.click(Act::Start);
     s.fe.pause(&mut s.cmds);
     s.shot("18-pause-section", Some(Act::Resume));
+    s.fe.set_audio_route(Some(pulsefire_core::calibration::AudioRoute::BuiltIn), &mut s.cmds);
+    s.shot("18-pause-practice", Some(Act::FullSong));
+    s.fe.set_audio_route(Some(pulsefire_core::calibration::AudioRoute::Usb), &mut s.cmds);
     // TOUR: the first tour opened, then its totals after a fail on song 3.
     s.click(Act::QuitSong);
     s.click(Act::Back);

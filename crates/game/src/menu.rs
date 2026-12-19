@@ -71,6 +71,8 @@ pub enum Act {
     Back,
     Resume,
     Restart,
+    RestartAt(u32),
+    FullSong,
     QuitSong,
     Retry,
     ToSongSelect,
@@ -285,7 +287,7 @@ impl SettingsGroup {
             Key::ApproachSpeed | Key::ShowMs | Key::Brightness | Key::HandColours | Key::TracerColour | Key::Arena | Key::Shell => {
                 SettingsGroup::Visual
             }
-            Key::Seated | Key::RecentreOnStart | Key::ReduceMotion | Key::FloorGrid | Key::RefreshRate | Key::PerfHud | Key::JudgeOverlay => {
+            Key::Seated | Key::Obstacles | Key::RecentreOnStart | Key::ReduceMotion | Key::FloorGrid | Key::RefreshRate | Key::PerfHud | Key::JudgeOverlay => {
                 SettingsGroup::Comfort
             }
             Key::MusicVolume | Key::SfxVolume | Key::HitVolume | Key::WorldVolume | Key::Haptics => SettingsGroup::Audio,
@@ -653,7 +655,7 @@ fn value_strip(l: &mut Layout<Act>, s: &Settings, k: Key, x: f32, y: f32) {
         // Choice 0 takes each hand's own colour.
         Key::TracerColour if v == 0 => cells(2, &hands),
         Key::TracerColour => cells(1, &|_| TRACER_COLOURS[v as usize].1),
-        Key::DominantHand | Key::FireButton | Key::RefreshRate | Key::Arena | Key::Shell => {
+        Key::DominantHand | Key::FireButton | Key::RefreshRate | Key::Arena | Key::Shell | Key::Obstacles => {
             let chosen = ((v - lo) / step) as usize;
             cells(((hi - lo) / step) as usize + 1, &|i| if i == chosen { ui::GOLD } else { OFF });
         }
@@ -1569,11 +1571,17 @@ impl FrontEnd {
                 self.go(Screen::Playing, cmds);
             }
             // A tour or an endless run gives one try.
-            Act::Restart | Act::Retry if self.one_try() => {}
-            Act::Restart | Act::Retry => {
+            Act::Restart | Act::Retry | Act::RestartAt(_) | Act::FullSong if self.one_try() => {}
+            Act::Restart | Act::Retry | Act::RestartAt(_) | Act::FullSong => {
                 if let Some((s, d, nf)) = self.current {
                     let modifier = self.current_modifier;
-                    self.start(s, d, nf, self.current_speed, self.current_section, cmds);
+                    let speed = match act {
+                        Act::FullSong => 100,
+                        Act::RestartAt(p) if PRACTICE_SPEEDS.contains(&p) => p,
+                        _ => self.current_speed,
+                    };
+                    let section = if act == Act::FullSong { None } else { self.current_section };
+                    self.start(s, d, nf, speed, section, cmds);
                     self.current_modifier = modifier;
                     self.start_retry = true;
                 }
@@ -2063,7 +2071,8 @@ impl FrontEnd {
         // left of centre.
         let prompt = self.route_prompt();
         let fault = !prompt && self.audio_fault != AudioFault::None;
-        let cx = if prompt || fault { -0.30 } else { 0.0 };
+        let practice = !self.one_try() && (self.current_section.is_some() || self.current_speed != 100);
+        let cx = if prompt || fault || practice { -0.30 } else { 0.0 };
         l.row_button(Act::Resume, Rect::new(cx, 0.05, 0.62, 0.12), Icon::Play, "RESUME", true, ButtonLook::Primary);
         l.row_button(Act::Restart, Rect::new(cx, -0.11, 0.62, 0.1), Icon::Retry, "RESTART", !self.one_try(), ButtonLook::Normal);
         l.row_button(Act::QuitSong, Rect::new(cx, -0.24, 0.62, 0.1), Icon::Quit, "QUIT", true, ButtonLook::Normal);
@@ -2095,6 +2104,15 @@ impl FrontEnd {
             if matches!(self.audio_fault, AudioFault::Off | AudioFault::Retrying) {
                 let ready = self.audio_fault == AudioFault::Off;
                 l.icon_button(Act::RetryAudio, Rect::new(0.38, -0.11, 0.5, 0.1), Icon::Retry, "RETRY", ready, ButtonLook::Selected);
+            }
+        } else if practice {
+            l.w = 1.5;
+            let other = PRACTICE_SPEEDS.into_iter().filter(|&p| p != self.current_speed);
+            for (speed, y) in other.zip([0.05, -0.11]) {
+                l.row_button(Act::RestartAt(speed), Rect::new(0.38, y, 0.62, 0.1), Icon::Retry, speed_label(speed), true, ButtonLook::Normal);
+            }
+            if self.current_section.is_some() {
+                l.row_button(Act::FullSong, Rect::new(0.38, -0.24, 0.62, 0.1), Icon::Songs, "FULL X1.00", true, ButtonLook::Normal);
             }
         }
         l
@@ -2171,7 +2189,18 @@ impl FrontEnd {
             if n > 0 {
                 l.icon(icon, ix, -0.09, ui::SMALL_PX, col);
                 l.label(format!("{n}"), ix + 0.072, -0.0965, ui::SMALL_PX, Align::Left, ui::TEXT);
-                ix += 0.24;
+                ix += if n < 100 { 0.16 } else { 0.21 };
+            }
+        }
+        // Walls and beams: how many were hit, or a gold tick for none.
+        let (passed, all) = r.obstacles;
+        if all > 0 {
+            let clean = passed == all;
+            l.icon(Icon::Wall, ix, -0.09, ui::SMALL_PX, if clean { ui::GOLD } else { ui::WARN });
+            if clean {
+                l.icon(Icon::Check, ix + 0.072, -0.09, ui::SMALL_PX, ui::GOLD);
+            } else {
+                l.label(format!("{}", all - passed), ix + 0.072, -0.0965, ui::SMALL_PX, Align::Left, ui::TEXT);
             }
         }
         // Left hand above right, in the hand colours, left of the grade.
@@ -3739,6 +3768,50 @@ mod tests {
     }
 
     #[test]
+    fn practice_restarts_at_the_tempo_pointed_at() {
+        let mut d = Driver::new();
+        d.click(Act::Play);
+        d.click(Act::Mods);
+        d.click(Act::Section);
+        d.click(Act::Start);
+        let modifier = d.fe.run_modifier();
+        for speed in [75, 90, 100] {
+            d.fe.pause(&mut d.cmds);
+            d.frame(MenuInput::default());
+            assert_no_collisions(d.fe.layout(), "practice pause");
+            assert!(d.fe.layout().find(Act::RestartAt(d.fe.current_speed)).is_none());
+            d.take();
+            d.click(Act::RestartAt(speed));
+            assert!(d.take().contains(&Command::StartSong { song: 1, difficulty: Difficulty::Normal, no_fail: false, speed_pct: speed, section: Some(0) }));
+            assert_eq!(d.fe.run_modifier(), modifier);
+            assert!(d.fe.start_is_retry());
+        }
+    }
+
+    #[test]
+    fn leave_a_slow_loop_for_the_full_chart() {
+        let mut d = Driver::new();
+        for act in [Act::Play, Act::Tempo, Act::Section, Act::Mods, Act::Start] {
+            d.click(act);
+        }
+        d.fe.pause(&mut d.cmds);
+        d.fe.set_audio_fault(AudioFault::Off);
+        d.frame(MenuInput::default());
+        assert!(d.fe.layout().find(Act::FullSong).is_none());
+        d.fe.set_audio_fault(AudioFault::None);
+        d.frame(MenuInput::default());
+        assert_eq!(d.fe.default_focus(), d.fe.layout().find(Act::Resume));
+        d.take();
+        d.click(Act::FullSong);
+        assert!(d.take().contains(&Command::StartSong { song: 1, difficulty: Difficulty::Normal, no_fail: false, speed_pct: 100, section: None }));
+        assert_eq!(d.fe.run_modifier(), Modifier::Mirror);
+        d.fe.pause(&mut d.cmds);
+        d.frame(MenuInput::default());
+        assert!(d.fe.layout().find(Act::FullSong).is_none());
+        assert!(d.fe.layout().find(Act::RestartAt(75)).is_none());
+    }
+
+    #[test]
     fn section_chip_cycles_sections_and_loops_the_chosen_one() {
         let mut d = Driver::new();
         d.click(Act::Play);
@@ -4123,6 +4196,7 @@ mod tests {
                 timing_ms: Some((-104.0, 38.0)),
                 hist: [9; progress::HIST_BINS],
                 counts: [1_180, 128, 104, 12, 12, 112],
+                obstacles: (18, 24),
                 max_combo: 1_212,
                 sections: vec![crate::progress::SectionAcc { acc_bp: 6_000, judged: 9 }; secs],
                 aim: full_aim(),

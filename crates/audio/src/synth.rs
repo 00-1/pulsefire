@@ -99,6 +99,8 @@ pub enum Sfx {
     Recover,
     /// A rounded whistle before the obstacle reaches the player.
     Obstacle(ObstacleCue),
+    /// Air rushing by: a wall or beam passed cleanly.
+    Whoosh,
 }
 
 /// Marks an [`Sfx`] variant that carries a note ([`Sfx::tuned_variant`]).
@@ -121,7 +123,7 @@ impl Sfx {
     pub fn length_secs(self) -> f32 {
         match self {
             Sfx::Shot => 0.08,
-            Sfx::HitPerfect | Sfx::HitGreat | Sfx::Stray | Sfx::Miss => SFX_TAIL_SECS,
+            Sfx::HitPerfect | Sfx::HitGreat | Sfx::Stray | Sfx::Miss | Sfx::Whoosh => SFX_TAIL_SECS,
             Sfx::HitGood => 0.1,
             Sfx::MineHit => 0.15,
             Sfx::Milestone | Sfx::Recover => 0.2,
@@ -159,7 +161,7 @@ impl Sfx {
     /// these are dropped first. They also lose their voice to a feedback sound.
     /// Feedback sounds are the shot click, judgements, the calibration click and select.
     pub fn cosmetic(self) -> bool {
-        matches!(self, Sfx::Milestone | Sfx::Recover | Sfx::HoldTick | Sfx::Stray | Sfx::UiMove)
+        matches!(self, Sfx::Milestone | Sfx::Recover | Sfx::HoldTick | Sfx::Stray | Sfx::UiMove | Sfx::Whoosh)
     }
 
     /// A judgement sound that a combo accent on the same tick ducks under.
@@ -613,6 +615,15 @@ impl Voice {
                 let s = sine(adv(&mut self.ph[0], f, dt));
                 (n * 0.6 + s * 0.4) * decay(t, 0.01) * v * 0.18
             }
+            Patch::Sfx(Sfx::Whoosh) => {
+                // Band of noise that swells within 25 ms and sinks in pitch,
+                // as something does that has just gone by. No attack click.
+                let x = (t / self.len).min(1.0);
+                let n = self.noise.next();
+                let top = onepole(&mut self.lp, n, 3200.0 - 2300.0 * x, dt);
+                let low = onepole(&mut self.ph[0], top, 420.0, dt);
+                (top - low) * (t / 0.025).min(1.0) * (1.0 - x) * v * 0.6
+            }
             Patch::Sfx(Sfx::Obstacle(cue)) => {
                 // Pitch and pulse count survive mono. Scale the whole gesture
                 // to the tail cap so even the fastest song gets both pulses.
@@ -684,10 +695,14 @@ impl Voice {
     }
 }
 
+/// Spacing shared with the controller accent.
+pub const MILESTONE_STEP_MS: u32 = 60;
+
 // Equal-tempered third and fifth. Sustain the fifth through the decay.
 fn milestone_pitch(root: f32, minor: f32, t: f32) -> f32 {
     let third = if minor > 0.5 { 1.1892071 } else { 1.2599211 };
-    root * if t < 0.06 { 1.0 } else if t < 0.12 { third } else { 1.4983071 }
+    let step = MILESTONE_STEP_MS as f32 / 1000.0;
+    root * if t < step { 1.0 } else if t < 2.0 * step { third } else { 1.4983071 }
 }
 
 #[cfg(test)]
@@ -768,6 +783,7 @@ mod tests {
         Patch::Sfx(Sfx::Obstacle(ObstacleCue::Left)),
         Patch::Sfx(Sfx::Obstacle(ObstacleCue::Right)),
         Patch::Sfx(Sfx::Obstacle(ObstacleCue::Duck)),
+        Patch::Sfx(Sfx::Whoosh),
     ];
 
     #[test]

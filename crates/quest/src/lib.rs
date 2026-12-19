@@ -27,6 +27,8 @@ pub mod math;
 pub mod mesh;
 #[cfg(any(test, target_os = "android", feature = "desktop"))]
 mod ride_cull;
+mod obstacle_audio;
+pub mod obstacles;
 pub mod perf;
 pub mod pulse;
 pub mod reward_preview;
@@ -51,6 +53,8 @@ mod slots;
 pub mod render;
 #[cfg(any(target_os = "android", feature = "xr-desktop"))]
 pub mod xr_app;
+#[cfg(any(test, target_os = "android", feature = "xr-desktop"))]
+mod xr_exit;
 
 #[cfg(target_os = "android")]
 #[no_mangle]
