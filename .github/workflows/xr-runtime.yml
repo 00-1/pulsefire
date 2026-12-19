@@ -14,7 +14,8 @@ permissions:
 concurrency:
   # A burst of pushes must not replace the pending daily session.
   group: xr-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: false
+  # A newer push to a branch replaces its older run; main keeps its running one.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 jobs:
   session:
     runs-on: ubuntu-latest

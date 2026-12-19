@@ -9,7 +9,8 @@ permissions:
 concurrency:
   group: android-${{ github.ref }}
   # Let a running build finish; only the newest pending run is kept.
-  cancel-in-progress: false
+  # A newer push to a branch replaces its older run; main keeps its running one.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 jobs:
   quest-host-tests:
     runs-on: ubuntu-latest
