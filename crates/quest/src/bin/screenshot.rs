@@ -1168,7 +1168,7 @@ fn mine_gallery(cam: &mut Camera, out: &Path) {
 #[path = "screenshot/obstacles.rs"]
 mod obstacle_samples;
 
-/// Walls and beams coming up in four worlds, as `obstacle-<song>-<kind>-<cm>.png`:
+/// Walls, beams and slugs coming up in four worlds, as `obstacle-<song>-<kind>-<cm>.png`:
 /// the first of each kind, far off, at the warning distance and close by.
 fn obstacle_gallery(cam: &mut Camera, out: &Path) {
     use pulsefire_core::obstacle::Level;
@@ -1180,10 +1180,12 @@ fn obstacle_gallery(cam: &mut Camera, out: &Path) {
         let list = Play::with_arena(&chart, RATE, arena).judge.obstacles().list().to_vec();
         let mut seen = Vec::new();
         for o in list {
-            if seen.contains(&o.kind) {
+            // One slug is enough, wherever it comes from.
+            let kind = if o.is_slug() { "Slug".to_string() } else { format!("{:?}", o.kind) };
+            if seen.contains(&kind) {
                 continue;
             }
-            seen.push(o.kind);
+            seen.push(kind.clone());
             for metres in [12.0f32, 6.0, 3.5] {
                 let mut play = Play::with_arena(&chart, RATE, arena);
                 play.view = pulsefire::app::view_of(&Profile::default(), id);
@@ -1197,7 +1199,7 @@ fn obstacle_gallery(cam: &mut Camera, out: &Path) {
                 let hands = hands_for(&play, frame);
                 let mut scene = Scene::default();
                 play.build_scene_with(frame, t, chart.tempo.beat_at_seconds(t), None, true, &hands, &mut scene);
-                cam.capture(&scene, &out.join(format!("obstacle-{id}-{:?}-{:.0}.png", o.kind, metres * 100.0)));
+                cam.capture(&scene, &out.join(format!("obstacle-{id}-{kind}-{:.0}.png", metres * 100.0)));
             }
         }
     }

@@ -312,6 +312,8 @@ impl ObstacleKind {
             ObstacleKind::WallLeft => "left",
             ObstacleKind::WallRight => "right",
             ObstacleKind::Beam => "beam",
+            // Worked out, never written in a chart.
+            ObstacleKind::Slug { .. } => "slug",
         }
     }
     pub fn from_word(s: &str) -> Option<ObstacleKind> {

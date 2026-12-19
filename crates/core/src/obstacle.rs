@@ -1,5 +1,5 @@
-//! Obstacles (GAME_DESIGN §2): walls to lean away from and beams to duck
-//! under. They ride in with the land and pass the player on a beat. They are
+//! Obstacles (GAME_DESIGN §2): walls to lean away from, beams to duck
+//! under and slugs to shoot down or dodge (`slug`). They ride in with the land and pass the player on a beat. They are
 //! not notes: a run's obstacles are worked out from its chart and arena, so
 //! charts, their hashes and the notes' timing stay as they are, and a replay
 //! finds the same ones again.
@@ -8,9 +8,12 @@
 //! of a short window round the beat has passed.
 
 use crate::chart::{Chart, Difficulty};
-use crate::geom::{spherical, v3, Vec3};
+use crate::geom::{ray_sphere, spherical, v3, Ray, Vec3};
 use crate::judge::{Arena, Hold, Role, Target};
 use crate::tempo::{TempoMap, PPQ};
+
+mod slug;
+pub use slug::{SLUG_CLEAR_M, SLUG_M, SLUG_RADIUS_M};
 
 /// OBSTACLES setting.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -30,6 +33,8 @@ pub enum Kind {
     WallRight,
     /// Overhead: duck.
     Beam,
+    /// Flies at the head along this bearing, degrees: shoot it or move aside.
+    Slug { az: i8, el: i8 },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -76,10 +81,14 @@ impl Obstacle {
             speed: M_PER_BEAT * tempo.bpm_at(tick) as f32 / 60.0,
             clear: match (kind, seated) {
                 (Kind::Beam, _) => DUCK_M,
+                (Kind::Slug { .. }, false) => SLUG_CLEAR_M,
                 (_, true) => LEAN_SEATED_M,
                 _ => LEAN_M,
             },
         }
+    }
+    pub fn is_slug(&self) -> bool {
+        matches!(self.kind, Kind::Slug { .. })
     }
     /// Whether a head at `at` (metres from its place at the start) touches it.
     pub fn blocks(&self, at: Vec3) -> bool {
@@ -87,6 +96,7 @@ impl Obstacle {
             Kind::WallLeft => at.x < self.clear,
             Kind::WallRight => at.x > -self.clear,
             Kind::Beam => at.y > -self.clear,
+            Kind::Slug { .. } => self.margin(at) < 0.0,
         }
     }
     /// Metres a head at `at` is past the judged edge on the open side:
@@ -96,6 +106,7 @@ impl Obstacle {
             Kind::WallLeft => at.x - self.clear,
             Kind::WallRight => -at.x - self.clear,
             Kind::Beam => -at.y - self.clear,
+            Kind::Slug { .. } => at.x.hypot(at.y) - self.clear,
         }
     }
     /// Metres in front of the head at song frame `frame` (negative: behind).
@@ -109,6 +120,8 @@ impl Obstacle {
             Kind::WallLeft => v3(m, 0.0, 0.0),
             Kind::WallRight => v3(-m, 0.0, 0.0),
             Kind::Beam => v3(0.0, -m, 0.0),
+            // Away from the side it comes from.
+            Kind::Slug { az, .. } => v3(if az > 0 { -m } else { m }, 0.0, 0.0),
         }
     }
     /// Whether a head that has moved out of the way sees a target at these
@@ -127,6 +140,7 @@ impl Obstacle {
             Kind::WallLeft => x - size >= edge,
             Kind::WallRight => x + size <= -edge,
             Kind::Beam => y + size <= -edge,
+            Kind::Slug { .. } => true, // `slug::plan` keeps it off the targets
         }
     }
 }
@@ -159,7 +173,7 @@ pub(crate) fn plan(chart: &Chart, targets: &[Target], holds: &[Hold], rate: u32,
     // last bar, so the run never ends with one still on its way.
     let (from, to) = (first.tick + 8 * beat, last.saturating_sub(4 * beat));
     if !chart.obstacles.is_empty() {
-        return authored(chart, &place, from..=to, gap);
+        return slug::between(authored(chart, &place, from..=to, gap), &place, arena.rules);
     }
     let mut tick = from.next_multiple_of(4 * beat);
     let mut waited = 0;
@@ -188,7 +202,7 @@ pub(crate) fn plan(chart: &Chart, targets: &[Target], holds: &[Hold], rate: u32,
             waited += 1;
         }
     }
-    out
+    slug::between(out, &place, arena.rules)
 }
 
 /// A chart's own obstacles (`obstacle` lines), kept by the same rules as
@@ -315,6 +329,19 @@ impl Tracker {
     pub fn tracked_clear(&self) -> Option<bool> {
         self.seen.then_some(self.clear)
     }
+    /// A shot along `ray` at `frame`: the slug it brings down, if one is in
+    /// the air, and where. It then counts as passed.
+    pub(crate) fn shoot(&mut self, frame: i64, ray: Ray, head: Vec3, scale: f32, rate: u32) -> Option<(Obstacle, Vec3)> {
+        let o = *self.current()?;
+        if frame > o.frame - self.before {
+            return None;
+        }
+        let pos = head + o.slug_at(frame, rate)?;
+        ray_sphere(ray, pos, SLUG_RADIUS_M * scale)?;
+        self.next += 1;
+        (self.seen, self.clear) = (false, false);
+        Some((o, pos))
+    }
     /// Last frame that can still change the current obstacle.
     pub fn closes(&self) -> Option<i64> {
         self.current().map(|o| o.frame + self.after)
@@ -401,7 +428,7 @@ mod tests {
         assert!(l.iter().any(|o| o.kind == Kind::Beam) && l.iter().any(|o| o.kind == Kind::WallRight));
         // High on the right: only a wall on the left.
         let j = Judge::new(&chart(Difficulty::Expert, 6, 4.0), RATE, arena(Level::Full, false));
-        assert!(!j.obstacles().list().is_empty() && j.obstacles().list().iter().all(|o| o.kind == Kind::WallLeft));
+        assert!(!j.obstacles().list().is_empty() && j.obstacles().list().iter().all(|o| o.kind == Kind::WallLeft || o.is_slug()));
     }
 
     #[test]
@@ -409,7 +436,8 @@ mod tests {
         let j = Judge::new(&chart(Difficulty::Expert, 3, 1.0), RATE, arena(Level::Full, true));
         let l = j.obstacles().list();
         assert!(l.len() > 4 && l.iter().all(|o| o.kind != Kind::Beam && o.clear == LEAN_SEATED_M));
-        assert!(l.windows(2).all(|w| w[0].kind != w[1].kind), "sides take turns");
+        let walls: Vec<_> = l.iter().filter(|o| !o.is_slug()).collect();
+        assert!(walls.windows(2).all(|w| w[0].kind != w[1].kind), "sides take turns");
     }
 
     #[test]
@@ -426,7 +454,8 @@ mod tests {
             // The wrong way is no better.
             let mut j = Judge::new(&c, RATE, arena(Level::Full, seated));
             let (out, _) = run(&mut j, |o| o.way_out() * -1.0);
-            assert!(out.iter().all(|o| o.judgement == Judgement::MineHit));
+            // (A slug can be dodged to either side.)
+            assert!(out.iter().zip(j.obstacles().list()).all(|(o, w)| w.is_slug() || o.judgement == Judgement::MineHit));
         }
     }
 

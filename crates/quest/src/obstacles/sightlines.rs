@@ -282,7 +282,7 @@ mod tests {
                     let mut play = Play::with_arena(&chart, RATE, arena);
                     play.set_boss(boss);
                     let list = play.judge.obstacles().list().to_vec();
-                    for (index, o) in list.iter().enumerate() {
+                    for (index, o) in list.iter().enumerate().filter(|(_, o)| !o.is_slug()) {
                         // Leave all nearby targets on screen, including mines.
                         // Start the lean on the warning, reaching clearance by 3 m.
                         for metres in [12., 9., 7., 6., 5., 4., 3., 2.] {

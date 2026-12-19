@@ -18,11 +18,16 @@ fn warning_frame(song: &Prepared, rate: u32, contact: i64) -> i64 {
 pub(crate) fn warnings<'a>(song: &'a Prepared, play: &'a Play) -> impl Iterator<Item = FrameEvent> + 'a {
     let rate = play.judge.rate();
     play.pending_obstacles().iter().map(move |o| {
+        // Heard as it is fired, from where it is fired.
+        if let Kind::Slug { .. } = o.kind {
+            return FrameEvent { pan: crate::obstacles::pan(o), ..FrameEvent::obstacle(o.fired(rate), ObstacleCue::Slug) };
+        }
         // The wall's name is the blocked side. Cue the arrow.
         let cue = match o.kind {
             Kind::WallLeft => ObstacleCue::Right,
             Kind::WallRight => ObstacleCue::Left,
             Kind::Beam => ObstacleCue::Duck,
+            Kind::Slug { .. } => ObstacleCue::Slug,
         };
         FrameEvent::obstacle(warning_frame(song, rate, o.frame), cue)
     })
@@ -66,6 +71,13 @@ mod tests {
                 assert_eq!(cues.len(), list.len());
                 assert_eq!(cues.is_empty(), obstacles == Level::Off);
                 for (o, e) in list.iter().zip(&cues) {
+                    if o.is_slug() {
+                        // Heard on the beat it is fired, on its own side.
+                        assert_eq!(e.patch, Patch::Sfx(Sfx::Obstacle(ObstacleCue::Slug)));
+                        assert!((song.beat_frame(song.beat_index(e.frame, rate), rate) - e.frame).abs() <= 2);
+                        assert!((e.pan < 0.0) == (o.way_out().x > 0.0));
+                        continue;
+                    }
                     assert_eq!(song.beat_frame(song.beat_index(e.frame, rate) + 2, rate), o.frame);
                     let (i, step) = match e.patch {
                         Patch::Sfx(Sfx::Obstacle(ObstacleCue::Left)) => (0, v3(-o.clear, 0.0, 0.0)),
